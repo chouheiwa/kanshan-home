@@ -216,6 +216,29 @@ export function autoPlace(fp: Floorplan, placements: Placement[], uid: string, i
       })
       .sort((p, q) => p.score - q.score);
   }
+  // 床：优先选床头两侧都能放下床头柜的位置
+  if (item.shape === "bed") {
+    const ns = { w: 0.45, d: 0.4, h: 0.5 } as CatalogItem;
+    for (const c of cands.slice(0, 4000)) {
+      const cand: Placement = { uid, itemId, roomId, x: round(c.x), z: round(c.z), rot: c.rot };
+      if (!validate(fp, placements, cand).ok) continue;
+      const rad = (c.rot * Math.PI) / 180;
+      const ok = [-1, 1].every((s) => {
+        const lx = s * (item.w / 2 + ns.w / 2 + 0.05);
+        const lz = -item.d / 2 + ns.d / 2 + 0.02;
+        const p = { x: c.x + lx * Math.cos(rad) + lz * Math.sin(rad), z: c.z - lx * Math.sin(rad) + lz * Math.cos(rad) };
+        const r = footprint(ns, p.x, p.z, c.rot);
+        const corners = [
+          { x: r.minX, z: r.minZ },
+          { x: r.maxX, z: r.minZ },
+          { x: r.maxX, z: r.maxZ },
+          { x: r.minX, z: r.maxZ },
+        ];
+        return corners.every((q) => pointInPolygon(q, room.polygon)) && fp.doors.every((dr) => Math.hypot(dr.x - p.x, dr.z - p.z) > 0.7);
+      });
+      if (ok) return cand;
+    }
+  }
   for (const c of cands.slice(0, 4000)) {
     const cand: Placement = { uid, itemId, roomId, x: round(c.x), z: round(c.z), rot: c.rot };
     if (validate(fp, placements, cand).ok) return cand;

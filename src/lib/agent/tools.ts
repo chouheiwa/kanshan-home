@@ -165,7 +165,12 @@ export async function runTool(name: string, args: Record<string, unknown>, ctx: 
       if (isMove && !existing) return { ok: false, summary: "no such item", data: { error: "unknown uid" } };
       const itemId = existing?.itemId ?? str("item_id")!;
       const roomId = str("room_id") ?? existing?.roomId ?? "";
-      if (!findItem(itemId)) return { ok: false, summary: `unknown item ${itemId}`, data: { error: "unknown item_id" } };
+      if (!findItem(itemId)) {
+        // 模型编了个 id：给出同前缀的真实 id，下一步就能改对
+        const pre = (itemId ?? "").split("-")[0];
+        const similar = CATALOG.filter((x) => x.id.startsWith(pre)).map((x) => x.id).slice(0, 8);
+        return { ok: false, summary: `unknown item ${itemId}`, data: { error: "unknown item_id — use an item_id exactly as returned by search_catalog", similar_ids: similar } };
+      }
       const uid = existing?.uid ?? newUid(d);
       const others = d.placements.filter((p) => p.uid !== uid);
       let p: Placement | null;
@@ -182,6 +187,16 @@ export async function runTool(name: string, args: Record<string, unknown>, ctx: 
         }
       } else {
         p = autoPlace(fp, others, uid, itemId, roomId, str("near_uid"), str("facing_uid"));
+        // 挨着某件家具放不下时，退一步在同一个房间里另找位置（床头柜除外：只能在床头两侧）
+        let note: string | undefined;
+        if (!p && (str("near_uid") || str("facing_uid")) && findItem(itemId)!.shape !== "nightstand") {
+          p = autoPlace(fp, others, uid, itemId, roomId);
+          if (p) note = "Could not fit next to / facing the requested item, so the engine placed it elsewhere in the same room.";
+        }
+        if (p && note) {
+          d.placements = [...others, p];
+          return { ok: true, summary: `${findItem(itemId)!.name.en}`, data: { ...brief(p), note } };
+        }
         if (!p) return { ok: false, summary: "no space", data: { error: "No valid position in this room (too big, or blocked by other furniture/doors). Try a smaller item or remove something." } };
       }
       d.placements = [...others, p];

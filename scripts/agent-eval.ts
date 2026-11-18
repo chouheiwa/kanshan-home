@@ -27,6 +27,7 @@ async function main() {
   let passed = 0;
   for (const [i, turn] of TURNS.entries()) {
     const used: string[] = [];
+    const failures: string[] = [];
     const t0 = Date.now();
     let text = "";
     try {
@@ -38,6 +39,7 @@ async function main() {
             calls++;
             if (!e.ok) fails++;
             used.push(`${e.ok ? "✓" : "✗"}${e.name}`);
+            if (!e.ok) failures.push(`${e.name}: ${e.summary}`);
           }
           if (e.type === "text") text = e.content;
         },
@@ -52,6 +54,7 @@ async function main() {
     const b = report(d).budget;
     console.log(`\n#${i + 1} ${ok ? "PASS" : "FAIL"} (${((Date.now() - t0) / 1000).toFixed(1)}s) — ${turn.say}`);
     console.log(`   tools: ${used.join(" ")}`);
+    if (failures.length) console.log(`   failed: ${failures.join(" | ")}`);
     console.log(`   items: ${d.placements.length} · total ${b.currency} ${b.totalLocal}`);
     console.log(`   reply: ${text.replace(/\s+/g, " ").slice(0, 240)}`);
   }
