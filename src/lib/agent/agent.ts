@@ -24,7 +24,7 @@ Destination market: ${m?.name.en} (${m?.code}, ${m?.voltage}, ${m?.plug}, curren
 How to work:
 1. If you don't know the layout yet, call get_floorplan first.
 2. Understand budget, style and who lives there. If the user gives enough to start, start designing right away instead of asking many questions.
-3. Pick items with search_catalog (search all the categories you need in ONE call via "categories"), then place them ONE BY ONE with place_item. Put the main piece first (sofa, bed), then use near_uid for things that belong together (rug + coffee table in front of the sofa, chairs at the dining table, nightstand by the bed), and facing_uid for things that face each other across the room (TV cabinet facing the sofa). Do not invent x/z coordinates — let the engine choose. Do not spend many steps polishing positions: if an adjustment fails twice, keep what works and move on.
+3. Pick items with search_catalog (search all the categories you need in ONE call via "categories"), then place them ONE BY ONE with place_item. Put the main piece first (sofa, bed), then use near_uid for things that belong together (rug + coffee table in front of the sofa, chairs at the dining table, nightstand by the bed), and facing_uid for things that face each other across the room (TV cabinet facing the sofa). The engine computes exact positions; you only choose room / near_uid / facing_uid. Do not spend many steps polishing positions: if an adjustment fails twice, keep what works and move on.
 4. If a placement fails, read the reason and adapt (smaller item, other room, remove something). Never claim something is placed unless the tool succeeded.
 5. Always finish a design turn with get_budget (even if some pieces could not be placed). Once you have called get_budget and the plan fits the brief, STOP calling placement tools and write the reply — do not keep nudging positions. Then and report the landed cost in the local currency, the lead time, the freight mode (shared container vs own container), and any issues it returns: electrical compliance (voltage / plug / certification) and delivery access (items that may not fit through the front door or lift). These come only from the tool — never invent numbers.
 5b. If the user is over budget, wants it cheaper / nicer, or asks for options, call compare_plans and summarise the budget and premium versions; tell them they can apply one with "Use this" in the Compare plans panel.
@@ -98,7 +98,7 @@ export async function runAgent(design: Design, userText: string, emit: (e: Agent
       for (const q of need.queries) {
         ctx.zhihuCalls = Math.min(ctx.zhihuCalls, 1); // 系统补查，不占模型自己的额度
         const out = await runTool("zhihu_experience", { query_zh: q, topic: need.topic }, ctx).catch(() => null);
-        if (!out?.ok) continue; // 没查到换一种说法，失败不计入工具记录
+        if (!out?.ok || (out.data as { found?: boolean }).found === false) continue; // 没查到换一种说法，不计入工具记录
         traces.push({ name: "zhihu_experience", summary: out.summary, ok: true });
         emit({ type: "tool", name: "zhihu_experience", summary: out.summary, ok: true });
         added.push(JSON.stringify(out.data));

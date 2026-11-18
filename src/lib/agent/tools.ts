@@ -40,7 +40,7 @@ export const TOOL_DEFS: ToolDef[] = [
     function: {
       name: "place_item",
       description:
-        "Place a catalog item in a room. Prefer letting the engine choose (no x/z) — guessed coordinates usually fail. Without coordinates the layout engine finds a valid spot automatically (wall-aligned items go against a wall facing into the room). Use near_uid to put an item in front of another (coffee table/rug in front of the sofa, chairs at the dining table, lamp next to the sofa). Fails with a reason if it does not fit.",
+        "Place a catalog item in a room. The layout engine always computes the exact position: it finds a valid spot automatically (wall-aligned items go against a wall facing into the room). Use near_uid to put an item in front of another (coffee table/rug in front of the sofa, chairs at the dining table, lamp next to the sofa). Fails with a reason if it does not fit.",
       parameters: {
         type: "object",
         properties: {
@@ -48,9 +48,6 @@ export const TOOL_DEFS: ToolDef[] = [
           room_id: { type: "string" },
           near_uid: { type: "string", description: "uid of an already placed item to place this one in front of / next to" },
           facing_uid: { type: "string", description: "uid of an already placed item this one should face across the room (TV cabinet facing the sofa, sofa facing the TV cabinet). The engine picks the opposite wall." },
-          x: { type: "number" },
-          z: { type: "number" },
-          rot: { type: "number", enum: [0, 90, 180, 270] },
         },
         required: ["item_id", "room_id"],
       },
@@ -60,10 +57,10 @@ export const TOOL_DEFS: ToolDef[] = [
     type: "function",
     function: {
       name: "move_item",
-      description: "Move a placed item. Prefer room_id / near_uid / facing_uid and let the layout engine find the spot; only give x/z/rot if you are sure.",
+      description: "Move a placed item to another spot chosen by the layout engine: another room (room_id), next to / in front of another item (near_uid), or facing another item across the room (facing_uid).",
       parameters: {
         type: "object",
-        properties: { uid: { type: "string" }, room_id: { type: "string" }, near_uid: { type: "string" }, facing_uid: { type: "string" }, x: { type: "number" }, z: { type: "number" }, rot: { type: "number", enum: [0, 90, 180, 270] } },
+        properties: { uid: { type: "string" }, room_id: { type: "string" }, near_uid: { type: "string" }, facing_uid: { type: "string" } },
         required: ["uid"],
       },
     },
@@ -129,7 +126,7 @@ const brief = (p: Placement) => {
   return { uid: p.uid, item_id: p.itemId, name: it.name.en, room_id: p.roomId, x: p.x, z: p.z, rot: p.rot, size_m: `${it.w}×${it.d}×${it.h}` };
 };
 
-type Ctx = { design: Design; zhihuCalls: number; manualFails?: number };
+type Ctx = { design: Design; zhihuCalls: number };
 type Result = { ok: boolean; summary: string; data: unknown };
 
 export async function runTool(name: string, args: Record<string, unknown>, ctx: Ctx): Promise<Result> {
@@ -174,18 +171,7 @@ export async function runTool(name: string, args: Record<string, unknown>, ctx: 
       const uid = existing?.uid ?? newUid(d);
       const others = d.placements.filter((p) => p.uid !== uid);
       let p: Placement | null;
-      if (num("x") !== undefined && num("z") !== undefined) {
-        p = { uid, itemId, roomId, x: num("x")!, z: num("z")!, rot: num("rot") ?? existing?.rot ?? 0 };
-        const v = validate(fp, others, p);
-        if (!v.ok) {
-          ctx.manualFails = (ctx.manualFails ?? 0) + 1;
-          const hint =
-            ctx.manualFails >= 2
-              ? " Stop guessing coordinates: call again WITHOUT x/z and use near_uid or facing_uid, or keep the current position and move on."
-              : " Tip: omit x/z and use near_uid / facing_uid to let the engine find a valid spot.";
-          return { ok: false, summary: v.reason, data: { error: v.reason + hint } };
-        }
-      } else {
+      {
         p = autoPlace(fp, others, uid, itemId, roomId, str("near_uid"), str("facing_uid"));
         // 挨着某件家具放不下时，退一步在同一个房间里另找位置（床头柜除外：只能在床头两侧）
         let note: string | undefined;
@@ -247,11 +233,12 @@ export async function runTool(name: string, args: Record<string, unknown>, ctx: 
       return { ok: true, summary: out.map((o) => `${o.mode} ${o.currency} ${o.total_local.toLocaleString("en")}`).join(" / "), data: { current_total_local: cur, variants: out, note: "The user can apply a variant from the side panel." } };
     }
     case "zhihu_experience": {
-      if (ctx.zhihuCalls >= 2) return { ok: false, summary: "limit", data: { error: "Zhihu lookup limit reached for this reply." } };
+      if (ctx.zhihuCalls >= 2) return { ok: true, summary: "limit", data: { found: false, note: "Zhihu lookup limit reached for this reply — skip it." } };
       ctx.zhihuCalls++;
       const q = str("query_zh") ?? "";
       const ev = await findExperience(q, str("topic") ?? q);
-      if (!ev) return { ok: false, summary: "nothing found", data: { error: "No verified quote found." } };
+      // 搜不到不是工具出错：正常返回「没有结果」，让模型换个说法或跳过
+      if (!ev) return { ok: true, summary: "no result", data: { found: false, note: "No verified quote found for this wording. Try different Simplified Chinese keywords once, or skip." } };
       const note = { query: q, quote: ev.quote, author: ev.source.author, url: ev.source.url, verified: ev.verified };
       d.notes = [...d.notes.filter((n) => n.quote !== note.quote), note];
       return { ok: true, summary: `@${ev.source.author}`, data: { quote_zh: ev.quote, author: ev.source.author, url: ev.source.url, verified_verbatim: true } };

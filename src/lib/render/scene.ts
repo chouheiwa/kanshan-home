@@ -67,7 +67,7 @@ export function buildRenderScene(design: Design, roomId: string, quality: Render
     .map((w) => ({ a: w.a, b: w.b, inward: w.inward, sill: w.sill, height: w.height }));
   return {
     output,
-    quality: quality === "final" ? { samples: 256, width: 1920, height: 1200 } : { samples: 96, width: 1280, height: 800 },
+    quality: quality === "final" ? { samples: 256, width: 1920, height: 1200 } : { samples: 64, width: 1280, height: 800 },
     camera: { ...cam, fovV: room.area < 20 ? 66 : 58 }, // 小房间用更广的视角
     wallHeight: WALL_H,
     rooms: fp.rooms.map((r) => ({ kind: r.kind, polygon: r.polygon })),

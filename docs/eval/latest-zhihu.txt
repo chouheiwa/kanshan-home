@@ -1,0 +1,7 @@
+   zhihu notes: 2 (@today, @王光辉), freight: true
+#1 PASS (73.3s) — We're a couple in Singapore, just got our HDB 4-room. Japandi style, about SGD 6,000 for the living room and master bedroom.
+#2 PASS (13.0s) — Swap the sofa for something cheaper.
+#3 PASS (16.2s) — I work from home — please add a desk and chair in Bedroom 2.
+#4 PASS (8.7s) — We're a bit over budget. What are our options?
+#5 PASS (9.3s) — Can we use the floor lamp in Singapore as is? Any delivery problems?
+结果：5/5 条通过；工具调用 35 次，失败 0 次（成功率 100%）。设计 id：873f79ed82
