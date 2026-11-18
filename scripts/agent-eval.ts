@@ -49,7 +49,13 @@ async function main() {
       text = `ERROR ${(e as Error).message}`;
     }
     const names = used.map((u) => u.slice(1));
-    const ok = turn.expect.every((x) => names.includes(x)) && text.length > 0 && !text.startsWith("ERROR");
+    let ok = turn.expect.every((x) => names.includes(x)) && text.length > 0 && !text.startsWith("ERROR");
+    // 开启知乎时：出完方案后至少 2 条知乎引用，其中 1 条讲海运 / 货代
+    if (zhihu && i === 0) {
+      const freight = d.notes.some((n) => /海运|货代|拼柜|拼箱|物流|运输|搬家|清关|出口/.test(n.query));
+      console.log(`   zhihu notes: ${d.notes.length} (${d.notes.map((n) => "@" + n.author).join(", ")}), freight: ${freight}`);
+      ok = ok && d.notes.length >= 2 && freight;
+    }
     if (ok) passed++;
     const b = report(d).budget;
     console.log(`\n#${i + 1} ${ok ? "PASS" : "FAIL"} (${((Date.now() - t0) / 1000).toFixed(1)}s) — ${turn.say}`);
