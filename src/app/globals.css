@@ -203,6 +203,14 @@ textarea { width: 100%; border: 1px solid var(--line); border-radius: 12px; padd
 .lines { display: grid; grid-template-columns: 1fr auto; gap: 3px 10px; margin: 8px 0 6px; font-size: 13px; }
 .lines dt { color: var(--muted); }
 .lines dd { margin: 0; text-align: right; font-variant-numeric: tabular-nums; }
+.lines2 { margin: 8px 0 6px; font-size: 13px; }
+.lines2 details { border-bottom: 1px dashed #0001; }
+.lines2 summary { display: flex; justify-content: space-between; gap: 10px; padding: 4px 0; cursor: pointer; list-style: none; color: var(--muted); }
+.lines2 summary::-webkit-details-marker { display: none; }
+.lines2 summary span::before { content: "▸ "; font-size: 10px; }
+.lines2 details[open] summary span::before { content: "▾ "; }
+.lines2 summary b { color: var(--ink); font-weight: 500; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.lines2 p { margin: 0 0 6px 12px; font-size: 12px; color: var(--muted); line-height: 1.5; }
 .comp { margin: 0; padding-left: 16px; font-size: 13px; }
 .comp li { margin: 4px 0; }
 .comp li.risk { color: var(--risk); font-weight: 600; }

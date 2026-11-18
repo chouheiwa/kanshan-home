@@ -5,6 +5,7 @@ import { loadFloorplan } from "@/lib/home/floorplan";
 import { findItem } from "@/lib/home/catalog";
 import { findMarket } from "@/lib/home/markets";
 import { report } from "@/lib/home/budget";
+import { explainBudget } from "@/lib/home/budgetExplain";
 import { buildRfqs } from "@/lib/home/rfq";
 import { listJobs } from "@/lib/render/jobs";
 import { LANGS, type Lang } from "@/lib/home/types";
@@ -140,22 +141,20 @@ export default async function ExportPage({ params, searchParams }: { params: Pro
                 {m.currency} {Math.round(b.totalLocal).toLocaleString("en")}
               </b>
             </div>
-            <dl>
-              <dt>{t("goods")}</dt>
-              <dd>{money(b.goodsCny)}</dd>
-              <dt>
-                {t("freight")} · {b.cbm} m³ · {b.freightMode === "FCL20" ? `${b.containers}× ${t("fcl")}` : t("lcl")}
-              </dt>
-              <dd>{money(b.shippingCny)}</dd>
-              <dt>{t("duty")}</dt>
-              <dd>{money(b.dutyCny)}</dd>
-              <dt>{t("tax")}</dt>
-              <dd>{money(b.taxCny)}</dd>
-              <dt>{t("lead")}</dt>
-              <dd>
-                {b.leadDays} + {b.shipDays} {t("days")}
-              </dd>
-            </dl>
+            <div className="lines2">
+              {explainBudget(b, m, lang).map((row) => (
+                <details key={row.key} open>
+                  <summary>
+                    <span>
+                      {t(row.key)}
+                      {row.key === "freight" && ` · ${b.cbm} m³ · ${b.freightMode === "FCL20" ? `${b.containers}× ${t("fcl")}` : t("lcl")}`}
+                    </span>
+                    <b>{row.cny !== undefined ? money(row.cny) : `${b.leadDays} + ${b.shipDays} ${t("days")}`}</b>
+                  </summary>
+                  <p>{row.how}</p>
+                </details>
+              ))}
+            </div>
           </section>
 
           {shots.size > 0 && (

@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import dynamic from "next/dynamic";
 import { T, TOOL_LABEL, starters } from "./i18n";
 import { DEFAULT_ACCESS, type Access } from "@/lib/home/types";
+import { explainBudget } from "@/lib/home/budgetExplain";
 import type { AgentEvent, Budget, CatalogItem, ComplianceIssue, Design, Floorplan, Lang, Market, ToolTrace } from "@/lib/home/types";
 
 const Scene3D = dynamic(() => import("./Scene3D"), { ssr: false, loading: () => <div className="scene-loading">3D…</div> });
@@ -284,22 +285,22 @@ export default function Studio() {
           <div className="total">
             {market.currency} {b.totalLocal.toLocaleString()}
           </div>
-          <dl className="lines">
-            <dt>{t("goods")}</dt>
-            <dd>{fmt(b.goodsCny)}</dd>
-            <dt>
-              {t("freight")} · {b.cbm} m³ · {b.freightMode === "FCL20" ? `${b.containers}× ${t("fcl")}` : t("lcl")}
-            </dt>
-            <dd>{fmt(b.shippingCny)}</dd>
-            <dt>{t("duty")}</dt>
-            <dd>{fmt(b.dutyCny)}</dd>
-            <dt>{t("tax")}</dt>
-            <dd>{fmt(b.taxCny)}</dd>
-            <dt>{t("lead")}</dt>
-            <dd>
-              {b.leadDays} + {b.shipDays} {t("days")}
-            </dd>
-          </dl>
+          {/* 每一项都可以展开看怎么算的 */}
+          <div className="lines2">
+            {explainBudget(b, market, lang).map((row) => (
+              <details key={row.key}>
+                <summary>
+                  <span>
+                    {t(row.key)}
+                    {row.key === "freight" && ` · ${b.cbm} m³ · ${b.freightMode === "FCL20" ? `${b.containers}× ${t("fcl")}` : t("lcl")}`}
+                  </span>
+                  <b>{row.cny !== undefined ? fmt(row.cny) : `${b.leadDays} + ${b.shipDays} ${t("days")}`}</b>
+                </summary>
+                <p>{row.how}</p>
+              </details>
+            ))}
+          </div>
+          <p className="muted tiny">{t("howCalc")}</p>
           <p className="muted tiny">{t("sample")}</p>
         </div>
 

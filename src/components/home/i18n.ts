@@ -56,6 +56,7 @@ export const T = {
   lcl: { en: "shared container (LCL)", "zh-Hant": "拼箱", ja: "混載（LCL）" },
   fcl: { en: "own 20ft container", "zh-Hant": "20 尺整櫃", ja: "20ftコンテナ貸切" },
   compliance2: { en: "Checks before you order", "zh-Hant": "落單前要留意", ja: "発注前のチェック" },
+  howCalc: { en: "Tap a line to see how it's calculated.", "zh-Hant": "撳每一項睇計法。", ja: "各行をタップすると計算方法を表示します。" },
   compare: { en: "Compare plans", "zh-Hant": "方案對比", ja: "プラン比較" },
   planSave: { en: "Budget", "zh-Hant": "慳錢版", ja: "節約" },
   planCurrent: { en: "Current", "zh-Hant": "而家", ja: "現在" },
