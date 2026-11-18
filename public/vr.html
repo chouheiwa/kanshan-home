@@ -1,0 +1,100 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Realsee VR</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #111; overflow: hidden; font-family: -apple-system, "PingFang HK", sans-serif; }
+  #app { position: absolute; inset: 0; }
+  .modes { position: absolute; left: 12px; bottom: 12px; display: flex; gap: 6px; z-index: 2; }
+  .modes button { border: 0; border-radius: 999px; padding: 6px 12px; background: rgba(255,255,255,.85); font-size: 13px; cursor: pointer; }
+  .modes button.on { background: #1d1b18; color: #fff; }
+  .badge { position: absolute; right: 12px; bottom: 12px; color: #fff; font-size: 11px; opacity: .75; z-index: 2; text-align: right; }
+  .msg { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; color: #ddd; font-size: 14px; }
+</style>
+<!-- Five 依赖 three@^0.117（与主应用的 three 版本不同，所以放在独立页面里） -->
+<script src="https://cdn.jsdelivr.net/npm/three@0.117.1/build/three.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@realsee/five@6.9.3/umd/five.js"></script>
+</head>
+<body>
+<div id="app"><div class="msg" id="msg">Loading Realsee VR…</div></div>
+<div class="modes" id="modes"></div>
+<div class="badge" id="badge"></div>
+<script>
+  const MODES = [["Panorama", "VR"], ["Floorplan", "3D"], ["Topview", "Plan"]];
+  let five;
+  const group = new THREE.Group();
+
+  function boxFor(it) {
+    // 简化体块：按家具外形尺寸与主色绘制，半透明以便看到原始空间
+    const isRug = it.shape === "rug";
+    const g = new THREE.BoxGeometry(it.w, isRug ? 0.02 : it.h, it.d);
+    const m = new THREE.MeshLambertMaterial({ color: it.color, transparent: true, opacity: isRug ? 0.7 : 0.82 });
+    const mesh = new THREE.Mesh(g, m);
+    mesh.position.set(it.x, (isRug ? 0.01 : it.h / 2) + it.floorY, it.z);
+    mesh.rotation.y = (it.rot * Math.PI) / 180;
+    const edges = new THREE.LineSegments(new THREE.EdgesGeometry(g), new THREE.LineBasicMaterial({ color: 0xffffff }));
+    mesh.add(edges);
+    return mesh;
+  }
+
+  let floorY = 0;
+  let pending = [];
+  function render(items) {
+    pending = items;
+    if (!five) return;
+    while (group.children.length) group.remove(group.children[0]);
+    items.forEach((it) => group.add(boxFor({ ...it, floorY })));
+    five.needsRender = true;
+  }
+
+  window.addEventListener("message", (e) => {
+    if (e.origin !== location.origin) return;
+    if (e.data && e.data.type === "placements") render(e.data.items || []);
+  });
+
+  // ?work=<id>&overlay=1：只有当 VR 与设计户型是同一套房子时才叠加家具
+  const params = new URLSearchParams(location.search);
+  const WORK = params.get("work") || "";
+  const OVERLAY = params.get("overlay") === "1";
+
+  async function main() {
+    const { Five, parseWork } = window.FiveSDK;
+    document.getElementById("badge").innerHTML = OVERLAY
+      ? "Realsee VR · AI furniture overlay"
+      : (params.get("note") || "Realsee open-works sample scan");
+    five = new Five({ backgroundColor: 0x111111 });
+    const app = document.getElementById("app");
+    five.appendTo(app);
+    window.addEventListener("resize", () => five.refresh());
+    const json = await (await fetch("/api/realsee/work" + (WORK ? "?id=" + encodeURIComponent(WORK) : ""))).json();
+    if (json.error) throw new Error(json.error);
+    await five.load(parseWork(json), { mode: "Floorplan" });
+    document.getElementById("msg").remove();
+    // 地面高度：取模型包围盒底部
+    try {
+      const box = new THREE.Box3().setFromObject(five.model);
+      if (isFinite(box.min.y)) floorY = box.min.y;
+    } catch (_) {}
+    if (OVERLAY) five.scene.add(group);
+    render(pending);
+    const bar = document.getElementById("modes");
+    MODES.forEach(([mode, label]) => {
+      const b = document.createElement("button");
+      b.textContent = label;
+      b.onclick = () => {
+        five.changeMode(mode);
+        [...bar.children].forEach((x) => x.classList.toggle("on", x === b));
+      };
+      if (mode === "Floorplan") b.classList.add("on");
+      bar.appendChild(b);
+    });
+    parent.postMessage({ type: "vr-ready" }, location.origin);
+  }
+  main().catch((err) => {
+    document.getElementById("msg").textContent = "VR failed to load: " + err.message;
+  });
+</script>
+</body>
+</html>

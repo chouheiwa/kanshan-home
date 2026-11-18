@@ -1,0 +1,481 @@
+"use client";
+
+import { Suspense, useMemo, useRef, useState } from "react";
+import { Canvas, useFrame } from "@react-three/fiber";
+import { Environment, Html, OrbitControls, RoundedBox, useGLTF } from "@react-three/drei";
+import { EffectComposer, N8AO, SMAA, ToneMapping, Vignette } from "@react-three/postprocessing";
+import { ToneMappingMode } from "postprocessing";
+import * as THREE from "three";
+import { fabric, tiles, woodFloor, woodGrain } from "./textures";
+import { WALL_H, wallSegments } from "@/lib/home/geometry";
+import type { CatalogItem, Floorplan, Lang, Placement, Pt, Room } from "@/lib/home/types";
+
+const WALL_T = 0.12;
+
+type Props = {
+  floorplan: Floorplan;
+  placements: Placement[];
+  catalog: Map<string, CatalogItem>;
+  lang: Lang;
+  currency: { code: string; perCny: number };
+  highlight?: string | null;
+  top?: boolean;
+};
+
+export default function Scene3D(props: Props) {
+  const { floorplan: fp, top } = props;
+  const cx = (fp.bounds.minX + fp.bounds.maxX) / 2;
+  const cz = (fp.bounds.minZ + fp.bounds.maxZ) / 2;
+  const span = Math.max(fp.bounds.maxX - fp.bounds.minX, fp.bounds.maxZ - fp.bounds.minZ);
+  return (
+    <Canvas
+      key={`${fp.id}-${top ? "top" : "persp"}`}
+      shadows
+      dpr={[1, 2]}
+      gl={{ antialias: false, toneMapping: THREE.NoToneMapping }}
+      camera={{
+        position: top ? [cx, span * 1.7, cz + 0.001] : [cx + span * 0.58, span * 0.95, cz + span * 0.84],
+        fov: 38,
+        near: 0.05,
+        far: 100,
+      }}
+    >
+      <color attach="background" args={["#e9e4dc"]} />
+      <Environment files="/hdri/lebombo_1k.hdr" environmentIntensity={0.45} />
+      <hemisphereLight args={["#fff8ee", "#b9ad99", 0.25]} />
+          <directionalLight
+            position={[cx + 5, 11, cz + 7]}
+            intensity={3.4}
+            color="#ffeacc"
+            castShadow
+            shadow-mapSize={[2048, 2048]}
+            shadow-bias={-0.0004}
+            shadow-normalBias={0.03}
+            shadow-camera-left={-9}
+            shadow-camera-right={9}
+            shadow-camera-top={9}
+            shadow-camera-bottom={-9}
+          />
+      {/* 地基：接住阴影 */}
+      <mesh rotation={[-Math.PI / 2, 0, 0]} position={[cx, -0.02, cz]} receiveShadow>
+        <planeGeometry args={[span * 4, span * 4]} />
+        <meshStandardMaterial color="#e2dcd2" roughness={1} />
+      </mesh>
+      {fp.rooms.map((r) => (
+        <RoomFloor key={r.id} room={r} lang={props.lang} label />
+      ))}
+      <Walls fp={fp} top={!!top} center={{ x: cx, z: cz }} />
+      {props.placements.map((p) => {
+        const it = props.catalog.get(p.itemId);
+        return it ? <Furniture key={p.uid} p={p} item={it} lang={props.lang} currency={props.currency} highlight={props.highlight === p.uid} /> : null;
+      })}
+      <EffectComposer multisampling={0} enableNormalPass={false}>
+        <N8AO aoRadius={0.7} distanceFalloff={0.8} intensity={4.5} quality="high" />
+        <SMAA />
+        <ToneMapping mode={ToneMappingMode.ACES_FILMIC} />
+        <Vignette offset={0.25} darkness={0.35} />
+      </EffectComposer>
+      <OrbitControls makeDefault target={[cx, 0.4, cz]} maxPolarAngle={Math.PI / 2.2} minDistance={3} maxDistance={span * 2.6} enableDamping />
+    </Canvas>
+  );
+}
+
+// ---------------- 房间与墙 ----------------
+
+function RoomFloor({ room, lang, label }: { room: Room; lang: Lang; label: boolean }) {
+  const geo = useMemo(() => new THREE.ShapeGeometry(new THREE.Shape(room.polygon.map((p) => new THREE.Vector2(p.x, -p.z)))), [room]);
+  const map = useMemo(() => {
+    if (room.kind === "living" || room.kind === "bedroom" || room.kind === "other") return woodFloor(room.kind === "bedroom" ? "#cfa77c" : "#c9a27a");
+    if (room.kind === "balcony") return tiles("#bdb8ae", 0.3);
+    return tiles(room.kind === "bathroom" ? "#e6e8e8" : "#ece8e1", 0.6);
+  }, [room.kind]);
+  const c = room.polygon.reduce((a, p) => ({ x: a.x + p.x / room.polygon.length, z: a.z + p.z / room.polygon.length }), { x: 0, z: 0 });
+  return (
+    <group>
+      <mesh geometry={geo} rotation={[-Math.PI / 2, 0, 0]} receiveShadow>
+        <meshStandardMaterial map={map} roughness={room.kind === "bathroom" || room.kind === "kitchen" ? 0.35 : 0.7} envMapIntensity={0.6} />
+      </mesh>
+      {label && (
+        <Html position={[c.x, 0.03, c.z]} center zIndexRange={[5, 0]} style={{ pointerEvents: "none" }}>
+          <div className="room-label">
+            {room.name[lang]} · {room.area}㎡
+          </div>
+        </Html>
+      )}
+    </group>
+  );
+}
+
+type Seg = { a: Pt; b: Pt; mid: Pt; n: Pt; len: number; ang: number };
+
+/** 墙：2.6m 实高 + 踢脚线；朝向镜头一侧的墙自动淡出（剖切视角），俯视时全部实体 */
+function Walls({ fp, top, center }: { fp: Floorplan; top: boolean; center: Pt }) {
+  const segs = useMemo(() => {
+    const out: Seg[] = [];
+    for (const { a, b } of wallSegments(fp)) {
+      const len = Math.hypot(b.x - a.x, b.z - a.z);
+      const mid = { x: (a.x + b.x) / 2, z: (a.z + b.z) / 2 };
+      let n = { x: -(b.z - a.z) / len, z: (b.x - a.x) / len };
+      // 法线朝外（远离户型中心）
+      if (n.x * (mid.x - center.x) + n.z * (mid.z - center.z) < 0) n = { x: -n.x, z: -n.z };
+      out.push({ a, b, mid, n, len, ang: Math.atan2(b.z - a.z, b.x - a.x) });
+    }
+    return out;
+  }, [fp, center.x, center.z]);
+  return (
+    <group>
+      {segs.map((s, i) => (
+        <Wall key={i} s={s} top={top} />
+      ))}
+    </group>
+  );
+}
+
+function Wall({ s, top }: { s: Seg; top: boolean }) {
+  const mat = useRef<THREE.MeshStandardMaterial>(null);
+  const base = useRef<THREE.MeshStandardMaterial>(null);
+  const mesh = useRef<THREE.Mesh>(null);
+  useFrame(({ camera }) => {
+    if (!mat.current || !base.current || !mesh.current) return;
+    const vx = camera.position.x - s.mid.x;
+    const vz = camera.position.z - s.mid.z;
+    const facing = (s.n.x * vx + s.n.z * vz) / Math.hypot(vx, vz);
+    const target = top ? 1 : facing > 0.05 ? 0.06 : 1;
+    const o = mat.current.opacity + (target - mat.current.opacity) * 0.15;
+    mat.current.opacity = o;
+    base.current.opacity = o;
+    mat.current.depthWrite = o > 0.9;
+    mesh.current.castShadow = o > 0.6; // 淡出的墙不投影，免得地上出现「幽灵阴影」
+  });
+  return (
+    <group position={[s.mid.x, 0, s.mid.z]} rotation={[0, -s.ang, 0]}>
+      <mesh ref={mesh} position={[0, WALL_H / 2, 0]} castShadow receiveShadow>
+        <boxGeometry args={[s.len + WALL_T, WALL_H, WALL_T]} />
+        <meshStandardMaterial ref={mat} color="#f6f3ee" roughness={0.92} transparent />
+      </mesh>
+      <mesh position={[0, 0.045, 0]}>
+        <boxGeometry args={[s.len + WALL_T, 0.09, WALL_T + 0.02]} />
+        <meshStandardMaterial ref={base} color="#e3ddd3" roughness={0.6} transparent />
+      </mesh>
+    </group>
+  );
+}
+
+// ---------------- 家具 ----------------
+
+function Furniture({ p, item, lang, currency, highlight, still }: { p: Placement; item: CatalogItem; lang: Lang; currency: { code: string; perCny: number }; highlight: boolean; still?: boolean }) {
+  const ref = useRef<THREE.Group>(null);
+  const born = useRef(performance.now());
+  const [hover, setHover] = useState(false);
+  useFrame(() => {
+    const g = ref.current;
+    if (!g) return;
+    const t = still ? 1 : Math.min(1, (performance.now() - born.current) / 650);
+    const e = 1 - Math.pow(1 - t, 3);
+    g.position.y = (1 - e) * 1.4;
+    g.position.x += (p.x - g.position.x) * 0.2;
+    g.position.z += (p.z - g.position.z) * 0.2;
+  });
+  const local = Math.round(item.priceCny * currency.perCny).toLocaleString();
+  return (
+    <group
+      ref={ref}
+      position={[p.x, still ? 0 : 1.4, p.z]}
+      rotation={[0, (p.rot * Math.PI) / 180, 0]}
+      onPointerOver={(e) => (e.stopPropagation(), !still && setHover(true))}
+      onPointerOut={() => setHover(false)}
+    >
+      {item.model ? (
+        <Suspense fallback={<Procedural item={item} />}>
+          <ModelFit id={item.model} w={item.w} d={item.d} h={item.h} />
+        </Suspense>
+      ) : (
+        <Procedural item={item} />
+      )}
+      {(hover || highlight) && (
+        <>
+          <mesh position={[0, 0.006, 0]} rotation={[-Math.PI / 2, 0, 0]}>
+            <planeGeometry args={[item.w + 0.1, item.d + 0.1]} />
+            <meshBasicMaterial color="#1772f6" transparent opacity={0.22} depthWrite={false} />
+          </mesh>
+          <Html position={[0, item.h + 0.3, 0]} center zIndexRange={[20, 10]} style={{ pointerEvents: "none" }}>
+            <div className="item-tip">
+              <b>{item.name[lang]}</b>
+              <span>
+                {currency.code} {local} · {item.city}
+              </span>
+            </div>
+          </Html>
+        </>
+      )}
+    </group>
+  );
+}
+
+/** 写实模型：按目录尺寸逐轴缩放（目录尺寸按模型原始比例设定，变形很小），底部落地、居中 */
+function ModelFit({ id, w, d, h }: { id: string; w: number; d: number; h: number }) {
+  const { scene } = useGLTF(`/models/${id}/model.gltf`);
+  const obj = useMemo(() => {
+    const o = scene.clone(true);
+    const box = new THREE.Box3().setFromObject(o);
+    const size = box.getSize(new THREE.Vector3());
+    const c = box.getCenter(new THREE.Vector3());
+    const wrap = new THREE.Group();
+    o.position.set(-c.x, -box.min.y, -c.z);
+    wrap.add(o);
+    wrap.scale.set(w / size.x, h / size.y, d / size.z);
+    o.traverse((m) => {
+      if ((m as THREE.Mesh).isMesh) {
+        m.castShadow = true;
+        m.receiveShadow = true;
+      }
+    });
+    return wrap;
+  }, [scene, w, d, h]);
+  return <primitive object={obj} />;
+}
+
+// ---- 程序化家具：圆角体块 + 布料 / 木纹材质 ----
+
+function Fabric({ color, coarse }: { color: string; coarse?: boolean }) {
+  const map = useMemo(() => fabric(color, coarse), [color, coarse]);
+  return <meshStandardMaterial map={map} roughness={0.96} envMapIntensity={0.5} />;
+}
+function Wood({ color }: { color: string }) {
+  const map = useMemo(() => woodGrain(color), [color]);
+  return <meshStandardMaterial map={map} roughness={0.55} envMapIntensity={0.8} />;
+}
+
+function RB({ size, pos, r = 0.03, children }: { size: [number, number, number]; pos: [number, number, number]; r?: number; children: React.ReactNode }) {
+  return (
+    <RoundedBox args={size} radius={Math.min(r, ...size.map((v) => v / 2 - 0.001))} smoothness={4} position={pos} castShadow receiveShadow>
+      {children}
+    </RoundedBox>
+  );
+}
+
+function Leg({ pos, h, color, r = 0.022 }: { pos: [number, number]; h: number; color: string; r?: number }) {
+  return (
+    <mesh position={[pos[0], h / 2, pos[1]]} castShadow>
+      <cylinderGeometry args={[r, r * 0.75, h, 12]} />
+      <meshStandardMaterial color={color} roughness={0.5} />
+    </mesh>
+  );
+}
+
+const darker = (hex: string, k = 0.75) => `#${new THREE.Color(hex).multiplyScalar(k).getHexString()}`;
+const isWoody = (m: string) => /oak|walnut|wood|bamboo|pine|veneer/i.test(m);
+
+function Procedural({ item }: { item: CatalogItem }) {
+  const { w, d, h, color } = item;
+  const legC = isWoody(item.material) ? "#9b7650" : "#2e2e30";
+  switch (item.shape) {
+    case "sofa": {
+      const legH = 0.1;
+      const arm = 0.16;
+      const seatW = w - arm * 2;
+      const n = seatW > 1.6 ? 3 : 2;
+      const cw = seatW / n;
+      return (
+        <group>
+          {[[-1, -1], [1, -1], [-1, 1], [1, 1]].map(([sx, sz], i) => (
+            <Leg key={i} pos={[(sx * (w - 0.12)) / 2, (sz * (d - 0.12)) / 2]} h={legH} color={legC} />
+          ))}
+          <RB size={[w, 0.2, d]} pos={[0, legH + 0.1, 0]} r={0.04}>
+            <Fabric color={darker(color, 0.9)} />
+          </RB>
+          {Array.from({ length: n }).map((_, i) => (
+            <RB key={i} size={[cw - 0.02, 0.16, d - 0.24]} pos={[-seatW / 2 + cw * (i + 0.5), legH + 0.28, 0.1]} r={0.06}>
+              <Fabric color={color} />
+            </RB>
+          ))}
+          {Array.from({ length: n }).map((_, i) => (
+            <RB key={`b${i}`} size={[cw - 0.03, h - legH - 0.3, 0.2]} pos={[-seatW / 2 + cw * (i + 0.5), legH + 0.2 + (h - legH - 0.3) / 2 + 0.08, -d / 2 + 0.16]} r={0.08}>
+              <Fabric color={color} />
+            </RB>
+          ))}
+          <RB size={[w, h - legH - 0.12, 0.14]} pos={[0, legH + (h - legH - 0.12) / 2 + 0.05, -d / 2 + 0.07]} r={0.05}>
+            <Fabric color={darker(color, 0.92)} />
+          </RB>
+          {[-1, 1].map((sx) => (
+            <RB key={sx} size={[arm, 0.42, d]} pos={[(sx * (w - arm)) / 2, legH + 0.21 + 0.06, 0]} r={0.06}>
+              <Fabric color={darker(color, 0.95)} />
+            </RB>
+          ))}
+        </group>
+      );
+    }
+    case "bed": {
+      const frameH = 0.28;
+      return (
+        <group>
+          <RB size={[w, frameH, d]} pos={[0, frameH / 2, 0]} r={0.02}>
+            {isWoody(item.material) ? <Wood color={color} /> : <Fabric color={color} />}
+          </RB>
+          <RB size={[w - 0.08, 0.22, d - 0.12]} pos={[0, frameH + 0.1, 0.03]} r={0.07}>
+            <meshStandardMaterial color="#f7f5f0" roughness={1} />
+          </RB>
+          {/* 被子 */}
+          <RB size={[w - 0.02, 0.07, d * 0.62]} pos={[0, frameH + 0.24, d * 0.17]} r={0.035}>
+            <Fabric color={isWoody(item.material) ? "#d9d2c3" : "#cfd3d8"} />
+          </RB>
+          {/* 床头 */}
+          <RB size={[w + 0.04, h, 0.1]} pos={[0, h / 2, -d / 2 + 0.05]} r={0.04}>
+            {isWoody(item.material) ? <Wood color={darker(color, 0.92)} /> : <Fabric color={color} />}
+          </RB>
+          {[-1, 1].map((sx) => (
+            <RB key={sx} size={[w * 0.38, 0.13, 0.36]} pos={[sx * w * 0.23, frameH + 0.27, -d / 2 + 0.34]} r={0.06}>
+              <meshStandardMaterial color="#ffffff" roughness={1} />
+            </RB>
+          ))}
+        </group>
+      );
+    }
+    case "table":
+    case "desk": {
+      const round = item.shape === "table" && Math.abs(w - d) < 0.01;
+      const top = 0.035;
+      if (round)
+        return (
+          <group>
+            <mesh position={[0, h - top / 2, 0]} castShadow receiveShadow>
+              <cylinderGeometry args={[w / 2, w / 2, top, 64]} />
+              {isWoody(item.material) ? <Wood color={color} /> : <meshStandardMaterial color={color} roughness={0.25} />}
+            </mesh>
+            <mesh position={[0, (h - top) / 2, 0]} castShadow>
+              <cylinderGeometry args={[0.05, 0.16, h - top, 32]} />
+              <meshStandardMaterial color={legC} roughness={0.5} />
+            </mesh>
+          </group>
+        );
+      return (
+        <group>
+          <RB size={[w, top, d]} pos={[0, h - top / 2, 0]} r={0.008}>
+            {isWoody(item.material) ? <Wood color={color} /> : <meshStandardMaterial color={color} roughness={0.4} />}
+          </RB>
+          {[[-1, -1], [1, -1], [-1, 1], [1, 1]].map(([sx, sz], i) => (
+            <Leg key={i} pos={[(sx * (w - 0.1)) / 2, (sz * (d - 0.1)) / 2]} h={h - top} color={isWoody(item.material) ? darker(color, 0.9) : legC} r={0.024} />
+          ))}
+        </group>
+      );
+    }
+    case "chair":
+      return (
+        <group>
+          <RB size={[w, 0.05, d * 0.9]} pos={[0, 0.45, 0.02]} r={0.02}>
+            {isWoody(item.material) ? <Wood color={color} /> : <Fabric color={color} />}
+          </RB>
+          <RB size={[w * 0.9, h - 0.5, 0.04]} pos={[0, 0.5 + (h - 0.5) / 2, -d / 2 + 0.04]} r={0.02}>
+            {isWoody(item.material) ? <Wood color={color} /> : <Fabric color={color} />}
+          </RB>
+          {[[-1, -1], [1, -1], [-1, 1], [1, 1]].map(([sx, sz], i) => (
+            <Leg key={i} pos={[(sx * (w - 0.08)) / 2, (sz * (d - 0.08)) / 2]} h={0.45} color={isWoody(item.material) ? darker(color, 0.9) : legC} r={0.018} />
+          ))}
+        </group>
+      );
+    case "wardrobe":
+      return (
+        <group>
+          <RB size={[w, h, d]} pos={[0, h / 2, 0]} r={0.01}>
+            {isWoody(item.material) ? <Wood color={color} /> : <meshStandardMaterial color={color} roughness={0.45} />}
+          </RB>
+          <mesh position={[0, h / 2, d / 2 + 0.001]}>
+            <planeGeometry args={[0.006, h - 0.04]} />
+            <meshStandardMaterial color={darker(color, 0.6)} />
+          </mesh>
+          {[-1, 1].map((sx) => (
+            <mesh key={sx} position={[sx * 0.05, h * 0.52, d / 2 + 0.02]} castShadow>
+              <boxGeometry args={[0.012, 0.32, 0.02]} />
+              <meshStandardMaterial color="#b9b4ab" metalness={0.8} roughness={0.3} />
+            </mesh>
+          ))}
+        </group>
+      );
+    case "shelf":
+      return (
+        <group>
+          {[0, 1, 2, 3, 4, 5].map((i) => (
+            <RB key={i} size={[w, 0.025, d]} pos={[0, 0.0125 + (i * (h - 0.025)) / 5, 0]} r={0.004}>
+              <Wood color={color} />
+            </RB>
+          ))}
+          {[-1, 1].map((sx) => (
+            <RB key={sx} size={[0.025, h, d]} pos={[(sx * (w - 0.025)) / 2, h / 2, 0]} r={0.004}>
+              <Wood color={darker(color, 0.92)} />
+            </RB>
+          ))}
+          {/* 书 */}
+          {[1, 2, 3].map((i) =>
+            Array.from({ length: 6 }).map((_, j) => (
+              <mesh key={`${i}-${j}`} position={[-w / 2 + 0.08 + j * 0.06, (i * (h - 0.025)) / 5 + 0.13, 0]} castShadow>
+                <boxGeometry args={[0.04, 0.22 + ((i * 7 + j * 3) % 5) * 0.015, d * 0.7]} />
+                <meshStandardMaterial color={["#8a5a44", "#3f5a6b", "#c9b48c", "#6d7d5a", "#a8a39a"][(i + j) % 5]} roughness={0.9} />
+              </mesh>
+            )),
+          )}
+        </group>
+      );
+    case "lamp":
+      if (item.h > 1) {
+        const paper = /paper/i.test(item.material);
+        return (
+          <group>
+            <mesh position={[0, 0.015, 0]} castShadow>
+              <cylinderGeometry args={[0.16, 0.18, 0.03, 32]} />
+              <meshStandardMaterial color={paper ? "#9b7650" : "#e8e4dc"} roughness={paper ? 0.6 : 0.3} />
+            </mesh>
+            <mesh position={[0, h / 2, 0]}>
+              <cylinderGeometry args={[0.012, 0.012, h, 10]} />
+              <meshStandardMaterial color={paper ? "#9b7650" : color} metalness={paper ? 0 : 0.8} roughness={0.35} />
+            </mesh>
+            <mesh position={[0, h - 0.2, 0]}>
+              {paper ? <sphereGeometry args={[0.22, 32, 24]} /> : <coneGeometry args={[0.2, 0.22, 32, 1, true]} />}
+              <meshStandardMaterial color={color} emissive="#ffd9a3" emissiveIntensity={0.9} roughness={1} side={THREE.DoubleSide} />
+            </mesh>
+            <pointLight position={[0, h - 0.2, 0]} intensity={1.2} distance={3} decay={2} color="#ffd29a" />
+          </group>
+        );
+      }
+      return (
+        <group>
+          <mesh position={[0, h * 0.25, 0]} castShadow>
+            <cylinderGeometry args={[0.03, 0.08, h * 0.5, 24]} />
+            <meshStandardMaterial color="#d8d2c6" roughness={0.4} />
+          </mesh>
+          <mesh position={[0, h * 0.7, 0]}>
+            <sphereGeometry args={[w * 0.45, 32, 16, 0, Math.PI * 2, 0, Math.PI / 2]} />
+            <meshStandardMaterial color={color} emissive="#ffd9a3" emissiveIntensity={0.7} side={THREE.DoubleSide} />
+          </mesh>
+        </group>
+      );
+    case "rug":
+      return (
+        <group>
+          <RB size={[w, 0.014, d]} pos={[0, 0.008, 0]} r={0.006}>
+            <Fabric color={color} coarse />
+          </RB>
+          <mesh position={[0, 0.016, 0]} rotation={[-Math.PI / 2, 0, 0]}>
+            <ringGeometry args={[0, 0.001, 4]} />
+            <meshBasicMaterial transparent opacity={0} />
+          </mesh>
+        </group>
+      );
+    case "nightstand":
+    case "cabinet":
+    default:
+      return (
+        <group>
+          {[[-1, -1], [1, -1], [-1, 1], [1, 1]].map(([sx, sz], i) => (
+            <Leg key={i} pos={[(sx * (w - 0.06)) / 2, (sz * (d - 0.06)) / 2]} h={0.08} color={legC} r={0.015} />
+          ))}
+          <RB size={[w, h - 0.08, d]} pos={[0, 0.08 + (h - 0.08) / 2, 0]} r={0.012}>
+            {isWoody(item.material) ? <Wood color={color} /> : <meshStandardMaterial color={color} roughness={0.45} />}
+          </RB>
+          <mesh position={[0, 0.08 + (h - 0.08) * 0.62, d / 2 + 0.001]}>
+            <planeGeometry args={[w - 0.04, 0.005]} />
+            <meshStandardMaterial color={darker(color, 0.55)} />
+          </mesh>
+        </group>
+      );
+  }
+}

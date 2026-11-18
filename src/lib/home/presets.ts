@@ -1,0 +1,158 @@
+// 内置典型户型（示意，按常见户型的尺度手绘，不对应任何真实楼盘）。
+// 坐标单位米，x 向右、z 向「下」（与 3D 世界坐标一致）。房间用矩形拼成，门用墙上的点表示（每个点开 0.9m 门洞，
+// 几个点挨着就是一扇宽推拉门）。
+import type { Door, Floorplan, I18n, Pt, Room } from "./types";
+
+type RoomSpec = { id: string; kind: Room["kind"]; name: I18n; rect: [number, number, number, number] };
+type PresetSpec = { id: string; name: I18n; blurb: I18n; market: string; rooms: RoomSpec[]; doors: [number, number][] };
+
+const N = {
+  living: { en: "Living / Dining", "zh-Hant": "客飯廳", ja: "リビング・ダイニング" },
+  ldk: { en: "LDK", "zh-Hant": "客飯廳（LDK）", ja: "LDK" },
+  kitchen: { en: "Kitchen", "zh-Hant": "廚房", ja: "キッチン" },
+  yard: { en: "Service yard", "zh-Hant": "工作露台", ja: "サービスヤード" },
+  balcony: { en: "Balcony", "zh-Hant": "露台", ja: "バルコニー" },
+  hall: { en: "Hallway", "zh-Hant": "走廊", ja: "廊下" },
+  master: { en: "Master bedroom", "zh-Hant": "主人房", ja: "主寝室" },
+  bed2: { en: "Bedroom 2", "zh-Hant": "睡房二", ja: "寝室2" },
+  bed3: { en: "Bedroom 3", "zh-Hant": "睡房三", ja: "寝室3" },
+  bath: { en: "Bathroom", "zh-Hant": "浴室", ja: "浴室" },
+  bath2: { en: "Bathroom 2", "zh-Hant": "浴室二", ja: "浴室2" },
+} satisfies Record<string, I18n>;
+
+const SPECS: PresetSpec[] = [
+  {
+    id: "sg-hdb-4rm",
+    market: "SG",
+    name: { en: "Singapore HDB 4-room (~95 m²)", "zh-Hant": "新加坡組屋四房式（約 95㎡）", ja: "シンガポール HDB 4ルーム（約95㎡）" },
+    blurb: { en: "3 bedrooms, 2 baths, service yard", "zh-Hant": "三房兩浴、工作露台", ja: "3寝室・2浴室・サービスヤード" },
+    rooms: [
+      { id: "living", kind: "living", name: N.living, rect: [0, 0, 7, 4.4] },
+      { id: "kitchen", kind: "kitchen", name: N.kitchen, rect: [7, 0, 10.4, 3.0] },
+      { id: "yard", kind: "balcony", name: N.yard, rect: [10.4, 0, 11.8, 3.0] },
+      { id: "hall", kind: "other", name: N.hall, rect: [7, 3.0, 10.4, 4.4] },
+      { id: "master", kind: "bedroom", name: N.master, rect: [0, 4.4, 4.2, 8.4] },
+      { id: "bed2", kind: "bedroom", name: N.bed2, rect: [4.2, 4.4, 7.4, 8.4] },
+      { id: "bath", kind: "bathroom", name: N.bath, rect: [7.4, 4.4, 9.0, 6.4] },
+      { id: "bath2", kind: "bathroom", name: N.bath2, rect: [7.4, 6.4, 9.0, 8.4] },
+      { id: "bed3", kind: "bedroom", name: N.bed3, rect: [9.0, 4.4, 11.8, 8.4] },
+    ],
+    doors: [
+      [6.2, 0], // 大门
+      [7, 1.6], // 客厅 ↔ 厨房
+      [10.4, 1.5], // 厨房 ↔ 工作露台
+      [7, 3.7], // 客厅 ↔ 走廊
+      [3.4, 4.4], // 主人房
+      [5.0, 4.4], // 睡房二
+      [8.2, 4.4], // 浴室
+      [7.4, 7.4], // 睡房二 ↔ 浴室二
+      [9.7, 4.4], // 睡房三
+    ],
+  },
+  {
+    id: "sg-condo-2br",
+    market: "SG",
+    name: { en: "Singapore condo 2-bedroom (~70 m²)", "zh-Hant": "新加坡公寓兩房（約 70㎡）", ja: "シンガポール コンド 2寝室（約70㎡）" },
+    blurb: { en: "Open living with balcony sliding doors", "zh-Hant": "開放式客廳、露台趟門", ja: "バルコニー付きオープンリビング" },
+    rooms: [
+      { id: "balcony", kind: "balcony", name: N.balcony, rect: [0, -1.5, 4, 0] },
+      { id: "living", kind: "living", name: N.living, rect: [0, 0, 6, 4.2] },
+      { id: "kitchen", kind: "kitchen", name: N.kitchen, rect: [6, 0, 8.6, 2.6] },
+      { id: "bath", kind: "bathroom", name: N.bath, rect: [6, 2.6, 8.6, 4.2] },
+      { id: "master", kind: "bedroom", name: N.master, rect: [0, 4.2, 3.8, 8.0] },
+      { id: "bed2", kind: "bedroom", name: N.bed2, rect: [3.8, 4.2, 6.8, 7.2] },
+      { id: "bath2", kind: "bathroom", name: N.bath2, rect: [6.8, 4.2, 8.6, 6.2] },
+    ],
+    doors: [
+      [1.2, 0], [2.0, 0], [2.8, 0], // 露台推拉门（约 2.5m 宽）
+      [0, 3.5], // 大门
+      [6, 1.3], // 厨房
+      [6, 3.4], // 浴室
+      [3.0, 4.2], // 主人房
+      [4.6, 4.2], // 睡房二
+      [6.8, 5.2], // 睡房二 ↔ 浴室二
+    ],
+  },
+  {
+    id: "jp-2ldk",
+    market: "JP",
+    name: { en: "Tokyo 2LDK (~55 m²)", "zh-Hant": "東京 2LDK（約 55㎡）", ja: "東京 2LDK（約55㎡）" },
+    blurb: { en: "Compact LDK, two 6-tatami bedrooms", "zh-Hant": "緊湊型 LDK、兩間六疊睡房", ja: "コンパクトLDK・6畳×2" },
+    rooms: [
+      { id: "balcony", kind: "balcony", name: N.balcony, rect: [0, -1.2, 5.5, 0] },
+      { id: "living", kind: "living", name: N.ldk, rect: [0, 0, 5.5, 4.5] },
+      { id: "kitchen", kind: "kitchen", name: N.kitchen, rect: [5.5, 0, 7.5, 2.4] },
+      { id: "bath", kind: "bathroom", name: N.bath, rect: [5.5, 2.4, 7.5, 4.5] },
+      { id: "master", kind: "bedroom", name: N.master, rect: [0, 4.5, 3.4, 7.5] },
+      { id: "bed2", kind: "bedroom", name: N.bed2, rect: [3.4, 4.5, 6.4, 7.5] },
+    ],
+    doors: [
+      [1.5, 0], [2.3, 0], // 阳台推拉门
+      [7.5, 1.2], // 玄关（从厨房一侧进门）
+      [5.5, 1.2], // LDK ↔ 厨房
+      [5.5, 3.6], // 浴室
+      [2.6, 4.5], // 主卧
+      [4.2, 4.5], // 次卧
+    ],
+  },
+];
+
+const rect = ([x0, z0, x1, z1]: RoomSpec["rect"]): Pt[] => [
+  { x: x0, z: z0 },
+  { x: x1, z: z0 },
+  { x: x1, z: z1 },
+  { x: x0, z: z1 },
+];
+
+/** 在每条边上补上落在边内部的其他房间顶点（T 形接头），这样相邻房间的共用墙能完全对齐去重 */
+export function splitTJunctions(rooms: Room[]): Room[] {
+  const all = rooms.flatMap((r) => r.polygon);
+  return rooms.map((r) => {
+    const out: Pt[] = [];
+    const poly = r.polygon;
+    for (let i = 0; i < poly.length; i++) {
+      const a = poly[i];
+      const b = poly[(i + 1) % poly.length];
+      out.push(a);
+      const len = Math.hypot(b.x - a.x, b.z - a.z);
+      const mids = all
+        .map((p) => ({ p, t: ((p.x - a.x) * (b.x - a.x) + (p.z - a.z) * (b.z - a.z)) / (len * len) }))
+        .filter(({ p, t }) => t > 1e-6 && t < 1 - 1e-6 && Math.abs((p.x - a.x) * (b.z - a.z) - (p.z - a.z) * (b.x - a.x)) / len < 1e-6)
+        .sort((u, v) => u.t - v.t);
+      for (const { p } of mids) if (!out.some((q) => Math.hypot(q.x - p.x, q.z - p.z) < 1e-6)) out.push(p);
+    }
+    return { ...r, polygon: out };
+  });
+}
+
+export function boundsOf(rooms: Room[]): Floorplan["bounds"] {
+  const all = rooms.flatMap((r) => r.polygon);
+  return {
+    minX: Math.min(...all.map((p) => p.x)),
+    maxX: Math.max(...all.map((p) => p.x)),
+    minZ: Math.min(...all.map((p) => p.z)),
+    maxZ: Math.max(...all.map((p) => p.z)),
+  };
+}
+
+function build(s: PresetSpec): Floorplan {
+  // 整体平移到以户型中心为原点，3D 视角和渲染机位都更好算
+  const xs = s.rooms.flatMap((r) => [r.rect[0], r.rect[2]]);
+  const zs = s.rooms.flatMap((r) => [r.rect[1], r.rect[3]]);
+  const ox = (Math.min(...xs) + Math.max(...xs)) / 2;
+  const oz = (Math.min(...zs) + Math.max(...zs)) / 2;
+  const sh = (p: Pt): Pt => ({ x: +(p.x - ox).toFixed(3), z: +(p.z - oz).toFixed(3) });
+  const rooms: Room[] = splitTJunctions(
+    s.rooms.map((r) => ({
+      id: r.id,
+      kind: r.kind,
+      name: r.name,
+      polygon: rect(r.rect).map(sh),
+      area: Math.round((r.rect[2] - r.rect[0]) * (r.rect[3] - r.rect[1]) * 10) / 10,
+    })),
+  );
+  const doors: Door[] = s.doors.map(([x, z], i) => ({ id: `d${i}`, ...sh({ x, z }), rad: 0 }));
+  return { id: s.id, name: s.name, blurb: s.blurb, market: s.market, source: "Sample floor plan (hand-drawn, typical layout)", rooms, doors, bounds: boundsOf(rooms) };
+}
+
+export const PRESETS: Floorplan[] = SPECS.map(build);

@@ -1,0 +1,611 @@
+"""
+Blender 后端渲染：读取 scene.json，搭建室内场景并用 Cycles 渲染成照片级效果图。
+
+用法：
+  Blender -b --factory-startup -P render/render_scene.py -- <scene.json>
+
+坐标约定：scene.json 使用 three.js 坐标（Y 向上，单位米，家具局部 +z 为正面），
+这里统一换算到 Blender（Z 向上）：three (x, y, z) → Blender (x, -z, y)；绕 Y 的旋转角 = 绕 Z 的旋转角。
+"""
+import json
+import math
+import os
+import sys
+
+import bmesh
+import bpy
+from mathutils import Vector
+
+ARGS = sys.argv[sys.argv.index("--") + 1 :]
+S = json.load(open(ARGS[0], encoding="utf-8"))
+H = S["wallHeight"]
+T = 0.12  # 墙厚
+
+
+def log(msg):
+    print(f"[kanshan] {msg}", flush=True)
+
+
+def V(x, y, z):
+    return Vector((x, -z, y))
+
+
+# ---------------------------------------------------------------- 渲染设置
+
+bpy.ops.wm.read_factory_settings(use_empty=True)
+scn = bpy.context.scene
+scn.render.engine = "CYCLES"
+try:
+    prefs = bpy.context.preferences.addons["cycles"].preferences
+    prefs.compute_device_type = "METAL"
+    prefs.get_devices()
+    for d in prefs.devices:
+        d.use = d.type == "METAL"
+    scn.cycles.device = "GPU"
+except Exception as e:  # 没有 GPU 就退回 CPU
+    log(f"GPU unavailable: {e}")
+
+q = S["quality"]
+scn.cycles.samples = q["samples"]
+scn.cycles.use_adaptive_sampling = True
+scn.cycles.adaptive_threshold = 0.015
+scn.cycles.use_denoising = True
+scn.cycles.denoiser = "OPENIMAGEDENOISE"
+scn.cycles.max_bounces = 8
+scn.cycles.diffuse_bounces = 5
+scn.cycles.glossy_bounces = 4
+scn.cycles.transparent_max_bounces = 8
+scn.cycles.caustics_reflective = False
+scn.cycles.caustics_refractive = False
+scn.cycles.blur_glossy = 1.0
+scn.cycles.sample_clamp_indirect = 8.0
+scn.render.resolution_x = q["width"]
+scn.render.resolution_y = q["height"]
+scn.render.resolution_percentage = 100
+scn.render.image_settings.file_format = "PNG"
+scn.render.filepath = S["output"]
+try:
+    scn.view_settings.view_transform = "AgX"
+    scn.view_settings.look = "AgX - Medium High Contrast"
+except Exception:
+    pass
+scn.view_settings.exposure = -0.2
+
+
+# ---------------------------------------------------------------- 材质
+
+
+def lin(hexstr):
+    """sRGB 十六进制 → 线性 RGBA"""
+    h = hexstr.lstrip("#")
+    c = [int(h[i : i + 2], 16) / 255 for i in (0, 2, 4)]
+    return tuple(((v / 12.92) if v <= 0.04045 else ((v + 0.055) / 1.055) ** 2.4) for v in c) + (1.0,)
+
+
+def principled(name, color="#ffffff", rough=0.5, metallic=0.0, sheen=0.0, coat=0.0):
+    m = bpy.data.materials.new(name)
+    m.use_nodes = True
+    b = m.node_tree.nodes["Principled BSDF"]
+    b.inputs["Base Color"].default_value = lin(color)
+    b.inputs["Roughness"].default_value = rough
+    b.inputs["Metallic"].default_value = metallic
+    if sheen:
+        b.inputs["Sheen Weight"].default_value = sheen
+    if coat:
+        b.inputs["Coat Weight"].default_value = coat
+    return m, b
+
+
+_cache = {}
+
+
+def mat_paint(color="#f2efe9"):
+    key = ("paint", color)
+    if key not in _cache:
+        m, b = principled("paint", color, rough=0.82)
+        nt = m.node_tree
+        noise = nt.nodes.new("ShaderNodeTexNoise")
+        noise.inputs["Scale"].default_value = 180
+        bump = nt.nodes.new("ShaderNodeBump")
+        bump.inputs["Strength"].default_value = 0.04
+        nt.links.new(noise.outputs["Fac"], bump.inputs["Height"])
+        nt.links.new(bump.outputs["Normal"], b.inputs["Normal"])
+        _cache[key] = m
+    return _cache[key]
+
+
+def mat_wood(color):
+    """实木/饰面：Poly Haven 木纹贴图提供明暗与纹理，色相饱和度取商品颜色"""
+    key = ("wood", color)
+    if key not in _cache:
+        m, b = principled("wood", color, rough=0.42, coat=0.2)
+        nt = m.node_tree
+        tc = nt.nodes.new("ShaderNodeTexCoord")
+        mp = nt.nodes.new("ShaderNodeMapping")
+        mp.inputs["Scale"].default_value = (1.2, 1.2, 1.2)  # 橡木饰面贴图（约 1m 一张）
+        nt.links.new(tc.outputs["Object"], mp.inputs["Vector"])
+        folder = S["assets"]["woodFurniture"]
+
+        def tex(fname, non_color):
+            n = nt.nodes.new("ShaderNodeTexImage")
+            n.image = bpy.data.images.load(os.path.join(folder, fname), check_existing=True)
+            n.projection = "BOX"
+            n.projection_blend = 0.2
+            if non_color:
+                n.image.colorspace_settings.name = "Non-Color"
+            nt.links.new(mp.outputs["Vector"], n.inputs["Vector"])
+            return n
+
+        diff = tex("diff.jpg", False)
+        mix = nt.nodes.new("ShaderNodeMix")
+        mix.data_type = "RGBA"
+        mix.blend_type = "COLOR"
+        mix.inputs["Factor"].default_value = 0.9
+        nt.links.new(diff.outputs["Color"], mix.inputs["A"])
+        mix.inputs["B"].default_value = lin(color)
+        # 按商品颜色的亮度整体提亮/压暗
+        base = lin(color)
+        lum = 0.2126 * base[0] + 0.7152 * base[1] + 0.0722 * base[2]
+        gain = nt.nodes.new("ShaderNodeMix")
+        gain.data_type = "RGBA"
+        gain.blend_type = "MULTIPLY"
+        gain.inputs["Factor"].default_value = 1.0
+        g = max(0.35, min(2.2, lum / 0.2))
+        gain.inputs["B"].default_value = (g, g, g, 1)
+        nt.links.new(mix.outputs["Result"], gain.inputs["A"])
+        nt.links.new(gain.outputs["Result"], b.inputs["Base Color"])
+        nm = nt.nodes.new("ShaderNodeNormalMap")
+        nm.inputs["Strength"].default_value = 0.08
+        nt.links.new(tex("nor.jpg", True).outputs["Color"], nm.inputs["Color"])
+        nt.links.new(nm.outputs["Normal"], b.inputs["Normal"])
+        _cache[key] = m
+    return _cache[key]
+
+
+def mat_fabric(color, coarse=False):
+    key = ("fabric", color, coarse)
+    if key not in _cache:
+        m, b = principled("fabric", color, rough=0.95, sheen=0.6)
+        nt = m.node_tree
+        noise = nt.nodes.new("ShaderNodeTexNoise")
+        noise.inputs["Scale"].default_value = 260 if not coarse else 90
+        noise.inputs["Detail"].default_value = 6
+        bump = nt.nodes.new("ShaderNodeBump")
+        bump.inputs["Strength"].default_value = 0.12 if not coarse else 0.35
+        nt.links.new(noise.outputs["Fac"], bump.inputs["Height"])
+        nt.links.new(bump.outputs["Normal"], b.inputs["Normal"])
+        _cache[key] = m
+    return _cache[key]
+
+
+def mat_simple(color, rough=0.5, metallic=0.0, tag="simple"):
+    key = (tag, color, rough, metallic)
+    if key not in _cache:
+        _cache[key] = principled(tag, color, rough=rough, metallic=metallic)[0]
+    return _cache[key]
+
+
+def mat_emit(color="#fff1dc", strength=6.0):
+    m, b = principled("emit", color, rough=1)
+    b.inputs["Emission Color"].default_value = lin(color)
+    b.inputs["Emission Strength"].default_value = strength
+    return m
+
+
+def mat_image(folder, scale, tag):
+    """Poly Haven PBR 贴图，用物体坐标（米）平铺；scale = 每米重复次数"""
+    key = ("img", folder)
+    if key in _cache:
+        return _cache[key]
+    m, b = principled(tag, rough=0.5)
+    nt = m.node_tree
+    tc = nt.nodes.new("ShaderNodeTexCoord")
+    mp = nt.nodes.new("ShaderNodeMapping")
+    mp.inputs["Scale"].default_value = (scale, scale, scale)
+    nt.links.new(tc.outputs["Object"], mp.inputs["Vector"])
+
+    def tex(fname, non_color):
+        n = nt.nodes.new("ShaderNodeTexImage")
+        n.image = bpy.data.images.load(os.path.join(folder, fname))
+        if non_color:
+            n.image.colorspace_settings.name = "Non-Color"
+        nt.links.new(mp.outputs["Vector"], n.inputs["Vector"])
+        return n
+
+    nt.links.new(tex("diff.jpg", False).outputs["Color"], b.inputs["Base Color"])
+    rough = tex("rough.jpg", True)
+    nt.links.new(rough.outputs["Color"], b.inputs["Roughness"])
+    nm = nt.nodes.new("ShaderNodeNormalMap")
+    nt.links.new(tex("nor.jpg", True).outputs["Color"], nm.inputs["Color"])
+    nt.links.new(nm.outputs["Normal"], b.inputs["Normal"])
+    _cache[key] = m
+    return m
+
+
+# ---------------------------------------------------------------- 几何工具
+
+
+def link(obj):
+    scn.collection.objects.link(obj)
+    return obj
+
+
+def poly_mesh(name, pts, y, flip=False, mat=None):
+    me = bpy.data.meshes.new(name)
+    bm = bmesh.new()
+    verts = [bm.verts.new(V(p["x"], y, p["z"])) for p in pts]
+    f = bm.faces.new(verts)
+    bm.normal_update()
+    if (f.normal.z < 0) != flip:
+        f.normal_flip()
+    bm.to_mesh(me)
+    bm.free()
+    o = link(bpy.data.objects.new(name, me))
+    if mat:
+        o.data.materials.append(mat)
+    return o
+
+
+def box(name, size, loc=(0, 0, 0), mat=None, bevel=0.0, parent=None):
+    """size/loc 用 three 局部坐标（w, h, d）/（x, y, z）"""
+    w, h, d = size
+    me = bpy.data.meshes.new(name)
+    bm = bmesh.new()
+    bmesh.ops.create_cube(bm, size=1.0)
+    for v in bm.verts:
+        v.co = Vector((v.co.x * w, v.co.y * d, v.co.z * h))
+    bm.to_mesh(me)
+    bm.free()
+    o = link(bpy.data.objects.new(name, me))
+    o.location = V(*loc)
+    if mat:
+        o.data.materials.append(mat)
+    if bevel > 0:
+        mod = o.modifiers.new("bevel", "BEVEL")
+        mod.width = min(bevel, w / 2.2, h / 2.2, d / 2.2)
+        mod.segments = 3
+        mod.limit_method = "ANGLE"
+    # 只有倒角的家具件做平滑；墙、天花这类大方块平滑会让法线插值成斜的，产生漏光和发灰的渐变
+    if bevel > 0:
+        for p in o.data.polygons:
+            p.use_smooth = True
+    if parent:
+        o.parent = parent
+    return o
+
+
+def cyl(name, r1, r2, h, loc, mat, parent=None, verts=32):
+    bpy.ops.mesh.primitive_cone_add(vertices=verts, radius1=r1, radius2=r2, depth=h, location=V(*loc))
+    o = bpy.context.active_object
+    o.name = name
+    o.data.materials.append(mat)
+    bpy.ops.object.shade_smooth()
+    if parent:
+        o.parent = parent
+        o.location = V(*loc)
+    return o
+
+
+def sphere(name, r, loc, mat, parent=None):
+    bpy.ops.mesh.primitive_uv_sphere_add(radius=r, location=V(*loc), segments=48, ring_count=24)
+    o = bpy.context.active_object
+    o.name = name
+    o.data.materials.append(mat)
+    bpy.ops.object.shade_smooth()
+    if parent:
+        o.parent = parent
+        o.location = V(*loc)
+    return o
+
+
+# ---------------------------------------------------------------- 户型
+
+log("building rooms")
+wood = mat_image(S["assets"]["wood"], 0.55, "floor_wood")
+tiles = mat_image(S["assets"]["tiles"], 0.9, "floor_tiles")
+for i, r in enumerate(S["rooms"]):
+    floor_mat = wood if r["kind"] in ("living", "bedroom", "other") else tiles
+    poly_mesh(f"floor_{i}", r["polygon"], 0.0, mat=floor_mat)
+
+# 整个户型包围盒上加一块屋顶、下加一块地基，堵住房间之间的漏光缝
+allx = [p["x"] for r in S["rooms"] for p in r["polygon"]]
+allz = [p["z"] for r in S["rooms"] for p in r["polygon"]]
+bw, bd = max(allx) - min(allx) + 1, max(allz) - min(allz) + 1
+bcx, bcz = (max(allx) + min(allx)) / 2, (max(allz) + min(allz)) / 2
+box("roof", (bw, 0.2, bd), (bcx, H + 0.1, bcz), mat_paint("#f7f5f1"))  # 统一的天花板
+box("slab", (bw, 0.2, bd), (bcx, -0.1005, bcz), mat_simple("#77736c", 0.9, tag="slab"))
+box("ground", (600, 0.2, 600), (bcx, -40, bcz), mat_simple("#5f665a", 0.95, tag="ground"))  # 高层公寓：窗外地面在 40m 以下，挡住 HDRI 下半球
+
+wall_mat = mat_paint("#f1ede6")
+base_mat = mat_simple("#e9e5de", 0.35, tag="baseboard")
+walls = []
+for i, s in enumerate(S["walls"]):
+    a, b = s["a"], s["b"]
+    L = math.hypot(b["x"] - a["x"], b["z"] - a["z"])
+    ang = math.atan2(b["z"] - a["z"], b["x"] - a["x"])
+    mx, mz = (a["x"] + b["x"]) / 2, (a["z"] + b["z"]) / 2
+    w = box(f"wall_{i}", (L + T, H + 0.15, T), (mx, (H + 0.15) / 2, mz), wall_mat)  # 顶部插进屋顶板，避免接缝漏光
+    w.rotation_euler = (0, 0, ang)  # three 绕 Y 的 -ang 对应 Blender 绕 Z 的 +ang（因为 z 轴取反）
+    bb = box(f"base_{i}", (L + T, 0.09, T + 0.02), (mx, 0.045, mz), base_mat)
+    bb.rotation_euler = (0, 0, ang)
+    walls.append((w, a, b))
+
+# 门楣：门洞 2.1m 以上补墙
+for i, dg in enumerate(S.get("doors", [])):
+    a, b = dg["a"], dg["b"]
+    L = math.hypot(b["x"] - a["x"], b["z"] - a["z"])
+    ang = math.atan2(b["z"] - a["z"], b["x"] - a["x"])
+    cx_, cz_ = (a["x"] + b["x"]) / 2, (a["z"] + b["z"]) / 2
+    lt = box(f"lintel_{i}", (L, H - 2.1, T), (cx_, (H + 2.1) / 2, cz_), wall_mat)
+    lt.rotation_euler = (0, 0, ang)
+    # 普通门洞装一扇关着的白色门（门框 + 门扇 + 把手）；宽洞（露台推拉门、开放式厨房）保持敞开
+    if L <= 1.0:
+        frame = mat_simple("#efede8", 0.35, tag="doorframe")
+        for side in (-1, 1):
+            f = box(f"jamb_{i}_{side}", (0.04, 2.1, T + 0.02), (cx_ + math.cos(ang) * side * (L / 2 - 0.02), 1.05, cz_ + math.sin(ang) * side * (L / 2 - 0.02)), frame)
+            f.rotation_euler = (0, 0, ang)
+        hd = box(f"head_{i}", (L, 0.04, T + 0.02), (cx_, 2.08, cz_), frame)
+        hd.rotation_euler = (0, 0, ang)
+        leaf = box(f"door_{i}", (L - 0.08, 2.04, 0.04), (cx_, 1.03, cz_), mat_simple("#f4f2ee", 0.4, tag="doorleaf"), bevel=0.004)
+        leaf.rotation_euler = (0, 0, ang)
+        metal = mat_simple("#b8b6b0", 0.25, 0.9, tag="metal")
+        nx, nz = -math.sin(ang), math.cos(ang)
+        for side in (-1, 1):
+            hx = cx_ + math.cos(ang) * (L / 2 - 0.12) + nx * side * 0.04
+            hz = cz_ + math.sin(ang) * (L / 2 - 0.12) + nz * side * 0.04
+            h = box(f"handle_{i}_{side}", (0.13, 0.02, 0.02), (hx, 1.0, hz), metal, bevel=0.005)
+            h.rotation_euler = (0, 0, ang)
+
+# 窗：在外墙上用布尔挖洞，加窗框
+frame_mat = mat_simple("#d9d8d4", 0.3, 0.6, tag="frame")
+for i, win in enumerate(S["windows"]):
+    a, b = win["a"], win["b"]
+    W = math.hypot(b["x"] - a["x"], b["z"] - a["z"])
+    ang = math.atan2(b["z"] - a["z"], b["x"] - a["x"])
+    mx, mz = (a["x"] + b["x"]) / 2, (a["z"] + b["z"]) / 2
+    cy = win["sill"] + win["height"] / 2
+    cutter = box(f"win_cut_{i}", (W, win["height"], 0.8), (mx, cy, mz))
+    cutter.rotation_euler = (0, 0, ang)
+    cutter.hide_render = True
+    cutter.display_type = "WIRE"
+    for w, wa, wb in walls:
+        # 窗所在的墙：中点到墙线距离很小、且在墙段范围内
+        L = math.hypot(wb["x"] - wa["x"], wb["z"] - wa["z"])
+        ux, uz = (wb["x"] - wa["x"]) / L, (wb["z"] - wa["z"]) / L
+        t = (mx - wa["x"]) * ux + (mz - wa["z"]) * uz
+        dist = abs((mx - wa["x"]) * -uz + (mz - wa["z"]) * ux)
+        if dist < 0.15 and -0.1 < t < L + 0.1:
+            mod = w.modifiers.new(f"win{i}", "BOOLEAN")
+            mod.operation = "DIFFERENCE"
+            mod.object = cutter
+            mod.solver = "EXACT"
+    # 窗框（四边 + 中梃）
+    ft = 0.05
+    for name, size, off in [
+        ("top", (W + ft * 2, ft, 0.08), (0, win["height"] / 2 + ft / 2)),
+        ("bot", (W + ft * 2, ft, 0.08), (0, -win["height"] / 2 - ft / 2)),
+        ("l", (ft, win["height"], 0.08), (-W / 2 - ft / 2, 0)),
+        ("r", (ft, win["height"], 0.08), (W / 2 + ft / 2, 0)),
+        ("mid", (0.035, win["height"], 0.06), (0, 0)),
+    ]:
+        dx, dy = off
+        fx = mx + math.cos(ang) * dx
+        fz = mz + math.sin(ang) * dx
+        f = box(f"frame_{i}_{name}", size, (fx, cy + dy, fz), frame_mat, bevel=0.006)
+        f.rotation_euler = (0, 0, ang)
+    # 窗台
+    sill = box(f"sill_{i}", (W + 0.2, 0.03, 0.22), (mx + win["inward"]["x"] * 0.06, win["sill"] - 0.015, mz + win["inward"]["z"] * 0.06), mat_simple("#f4f2ee", 0.25, tag="sill"), bevel=0.008)
+    sill.rotation_euler = (0, 0, ang)
+
+# ---------------------------------------------------------------- 光照
+
+world = bpy.data.worlds.new("world")
+scn.world = world
+world.use_nodes = True
+wn = world.node_tree
+env = wn.nodes.new("ShaderNodeTexEnvironment")
+env.image = bpy.data.images.load(S["assets"]["hdri"])
+bg = wn.nodes["Background"]
+bg.inputs["Strength"].default_value = 1.0
+wn.links.new(env.outputs["Color"], bg.inputs["Color"])
+
+# 太阳：从第一扇窗的外侧斜射进来
+if S.get("sunInward"):
+    n = S["sunInward"]
+    d = Vector((n["x"], -n["z"], -0.75)).normalized()  # 光线方向（Blender 坐标，朝房内、向下）
+    sun = bpy.data.lights.new("sun", "SUN")
+    sun.energy = 4.5
+    sun.angle = math.radians(1.5)
+    sun.color = (1.0, 0.95, 0.87)
+    so = link(bpy.data.objects.new("sun", sun))
+    so.rotation_euler = d.to_track_quat("-Z", "Y").to_euler()
+
+# 吸顶补光：每个房间一块暖白面光源
+for i, r in enumerate(S["rooms"]):
+    xs = [p["x"] for p in r["polygon"]]
+    zs = [p["z"] for p in r["polygon"]]
+    cx, cz = sum(xs) / len(xs), sum(zs) / len(zs)
+    area = (max(xs) - min(xs)) * (max(zs) - min(zs))
+    li = bpy.data.lights.new(f"ceil_{i}", "AREA")
+    li.shape = "RECTANGLE"
+    li.size = max(0.4, (max(xs) - min(xs)) * 0.4)
+    li.size_y = max(0.4, (max(zs) - min(zs)) * 0.4)
+    li.energy = 6 * area
+    li.color = (1.0, 0.9, 0.78)
+    lo = link(bpy.data.objects.new(f"ceil_{i}", li))
+    lo.location = V(cx, H - 0.03, cz)  # 面光源默认朝 -Z（向下）
+    lo.visible_camera = False  # 只当补光，不在画面里露出发光板
+    lo.visible_glossy = False
+
+# ---------------------------------------------------------------- 家具
+
+WOODY = ("oak", "walnut", "wood", "bamboo", "pine", "veneer")
+
+
+def woody(m):
+    return any(w in m.lower() for w in WOODY)
+
+
+def darker(hexstr, k=0.75):
+    h = hexstr.lstrip("#")
+    return "#" + "".join(f"{max(0, min(255, int(int(h[i:i+2], 16) * k))):02x}" for i in (0, 2, 4))
+
+
+def item_root(it):
+    e = bpy.data.objects.new(f"item_{it['uid']}", None)
+    link(e)
+    e.location = V(it["x"], 0, it["z"])
+    e.rotation_euler = (0, 0, math.radians(it["rot"]))
+    return e
+
+
+def leg(root, lx, lz, h, color, r=0.022):
+    cyl("leg", r, r * 0.75, h, (lx, h / 2, lz), mat_simple(color, 0.4, tag="leg"), parent=root, verts=16)
+
+
+def build_procedural(it, root):
+    w, d, h, color, shape = it["w"], it["d"], it["h"], it["color"], it["shape"]
+    wd = woody(it["material"])
+    legc = "#9b7650" if wd else "#2e2e30"
+    body = mat_wood(color) if wd else mat_simple(color, 0.4, tag="lacquer")
+    if shape == "sofa":
+        leg_h, arm = 0.1, 0.16
+        seat_w = w - arm * 2
+        n = 3 if seat_w > 1.6 else 2
+        cw = seat_w / n
+        for sx in (-1, 1):
+            for sz in (-1, 1):
+                leg(root, sx * (w - 0.12) / 2, sz * (d - 0.12) / 2, leg_h, legc)
+        fab = mat_fabric(color)
+        box("base", (w, 0.2, d), (0, leg_h + 0.1, 0), mat_fabric(darker(color, 0.9)), 0.04, root)
+        for i in range(n):
+            box("seat", (cw - 0.015, 0.16, d - 0.24), (-seat_w / 2 + cw * (i + 0.5), leg_h + 0.28, 0.1), fab, 0.06, root)
+            box("back", (cw - 0.02, h - leg_h - 0.3, 0.2), (-seat_w / 2 + cw * (i + 0.5), leg_h + 0.28 + (h - leg_h - 0.3) / 2, -d / 2 + 0.17), fab, 0.08, root)
+        box("backframe", (w, h - leg_h - 0.12, 0.14), (0, leg_h + (h - leg_h - 0.12) / 2 + 0.05, -d / 2 + 0.07), mat_fabric(darker(color, 0.92)), 0.05, root)
+        for sx in (-1, 1):
+            box("arm", (arm, 0.42, d), (sx * (w - arm) / 2, leg_h + 0.27, 0), fab, 0.06, root)
+    elif shape == "bed":
+        fh = 0.28
+        frame = mat_wood(color) if wd else mat_fabric(color)
+        box("frame", (w, fh, d), (0, fh / 2, 0), frame, 0.02, root)
+        box("mattress", (w - 0.08, 0.22, d - 0.12), (0, fh + 0.1, 0.03), mat_fabric("#f6f3ec"), 0.07, root)
+        # 被子：从床尾盖到枕头前，四边垂下，床头一侧翻折；床尾再搭一条颜色更深的盖毯
+        duvet_d = d * 0.7
+        dz = d / 2 - duvet_d / 2 + 0.02
+        box("duvet", (w - 0.02, 0.12, duvet_d), (0, fh + 0.24, dz), mat_fabric("#eeeae2"), 0.055, root)
+        box("duvet_fold", (w - 0.02, 0.05, 0.28), (0, fh + 0.32, dz - duvet_d / 2 + 0.14), mat_fabric("#e4ded3"), 0.024, root)
+        box("throw", (w + 0.02, 0.05, 0.42), (0, fh + 0.32, d / 2 - 0.3), mat_fabric(darker(color, 0.75) if wd else "#8b8f96", coarse=True), 0.024, root)
+        box("headboard", (w + 0.04, h, 0.1), (0, h / 2, -d / 2 + 0.05), mat_wood(darker(color, 0.92)) if wd else mat_fabric(color), 0.04, root)
+        for sx in (-1, 1):
+            box("pillow", (w * 0.38, 0.13, 0.36), (sx * w * 0.23, fh + 0.27, -d / 2 + 0.34), mat_fabric("#fbfaf7"), 0.06, root)
+    elif shape in ("table", "desk"):
+        top_t = 0.035
+        if shape == "table" and abs(w - d) < 0.01:
+            cyl("top", w / 2, w / 2, top_t, (0, h - top_t / 2, 0), body, root, 64)
+            cyl("stem", 0.16, 0.05, h - top_t, (0, (h - top_t) / 2, 0), mat_simple(legc, 0.4, tag="leg"), root)
+        else:
+            box("top", (w, top_t, d), (0, h - top_t / 2, 0), body, 0.008, root)
+            for sx in (-1, 1):
+                for sz in (-1, 1):
+                    leg(root, sx * (w - 0.1) / 2, sz * (d - 0.1) / 2, h - top_t, darker(color, 0.9) if wd else legc, 0.024)
+    elif shape == "chair":
+        m = mat_wood(color) if wd else mat_fabric(color)
+        box("seat", (w, 0.05, d * 0.9), (0, 0.45, 0.02), m, 0.02, root)
+        box("back", (w * 0.9, h - 0.5, 0.04), (0, 0.5 + (h - 0.5) / 2, -d / 2 + 0.04), m, 0.02, root)
+        for sx in (-1, 1):
+            for sz in (-1, 1):
+                leg(root, sx * (w - 0.08) / 2, sz * (d - 0.08) / 2, 0.45, darker(color, 0.9) if wd else legc, 0.018)
+    elif shape == "wardrobe":
+        box("body", (w, h, d), (0, h / 2, 0), body, 0.01, root)
+        box("gap", (0.006, h - 0.04, 0.004), (0, h / 2, d / 2 + 0.001), mat_simple(darker(color, 0.5), tag="gap"), 0, root)
+        for sx in (-1, 1):
+            box("handle", (0.014, 0.32, 0.02), (sx * 0.05, h * 0.52, d / 2 + 0.015), mat_simple("#b9b4ab", 0.25, 0.9, tag="metal"), 0.004, root)
+    elif shape == "shelf":
+        sm = mat_wood(color)
+        for i in range(6):
+            box("board", (w, 0.025, d), (0, 0.0125 + i * (h - 0.025) / 5, 0), sm, 0.004, root)
+        for sx in (-1, 1):
+            box("side", (0.025, h, d), (sx * (w - 0.025) / 2, h / 2, 0), mat_wood(darker(color, 0.92)), 0.004, root)
+        palette = ["#8a5a44", "#3f5a6b", "#c9b48c", "#6d7d5a", "#a8a39a"]
+        for i in (1, 2, 3):
+            for j in range(6):
+                bh = 0.22 + ((i * 7 + j * 3) % 5) * 0.015
+                box("book", (0.04, bh, d * 0.7), (-w / 2 + 0.08 + j * 0.06, i * (h - 0.025) / 5 + 0.025 + bh / 2, 0), mat_simple(palette[(i + j) % 5], 0.8, tag="book"), 0.003, root)
+    elif shape == "lamp":
+        paper = "paper" in it["material"].lower()
+        cyl("base", 0.18, 0.16, 0.03, (0, 0.015, 0), mat_simple("#9b7650" if paper else "#e8e4dc", 0.4, tag="lampbase"), root)
+        cyl("pole", 0.012, 0.012, h, (0, h / 2, 0), mat_simple("#9b7650" if paper else color, 0.3, 0.0 if paper else 0.8, tag="pole"), root, 12)
+        shade = sphere("shade", 0.22, (0, h - 0.2, 0), mat_emit("#ffe2b8", 4.0), root)
+        pl = bpy.data.lights.new("lamp", "POINT")
+        pl.energy = 35
+        pl.color = (1.0, 0.82, 0.6)
+        pl.shadow_soft_size = 0.2
+        po = link(bpy.data.objects.new("lamp_light", pl))
+        po.parent = root
+        po.location = V(0, h - 0.2, 0)
+    elif shape == "rug":
+        box("rug", (w, 0.014, d), (0, 0.008, 0), mat_fabric(color, coarse=True), 0.006, root)
+    else:  # cabinet / nightstand
+        for sx in (-1, 1):
+            for sz in (-1, 1):
+                leg(root, sx * (w - 0.06) / 2, sz * (d - 0.06) / 2, 0.08, legc, 0.015)
+        box("body", (w, h - 0.08, d), (0, 0.08 + (h - 0.08) / 2, 0), body, 0.012, root)
+        box("line", (w - 0.04, 0.005, 0.004), (0, 0.08 + (h - 0.08) * 0.62, d / 2 + 0.001), mat_simple(darker(color, 0.55), tag="gap"), 0, root)
+
+
+def build_model(it, root):
+    before = set(bpy.data.objects)
+    bpy.ops.import_scene.gltf(filepath=it["model"])
+    new = [o for o in bpy.data.objects if o not in before]
+    bpy.context.view_layer.update()
+    pts = []
+    for o in new:
+        if o.type == "MESH":
+            pts += [o.matrix_world @ Vector(c) for c in o.bound_box]
+    if not pts:
+        return
+    mn = Vector((min(p.x for p in pts), min(p.y for p in pts), min(p.z for p in pts)))
+    mx = Vector((max(p.x for p in pts), max(p.y for p in pts), max(p.z for p in pts)))
+    size = mx - mn
+    center = (mn + mx) / 2
+    fit = bpy.data.objects.new("fit", None)
+    link(fit)
+    fit.parent = root
+    # Blender 里 x=宽、y=深、z=高
+    fit.scale = (it["w"] / size.x, it["d"] / size.y, it["h"] / size.z)
+    for o in new:
+        if o.parent is None:
+            o.parent = fit
+            o.location = o.location - Vector((center.x, center.y, mn.z))
+        if o.type == "MESH":
+            for p in o.data.polygons:
+                p.use_smooth = True
+
+
+log(f"placing {len(S['items'])} items")
+for it in S["items"]:
+    root = item_root(it)
+    if it["model"] and os.path.exists(it["model"]):
+        try:
+            build_model(it, root)
+            continue
+        except Exception as e:
+            log(f"model failed, fallback to procedural: {e}")
+    build_procedural(it, root)
+
+# ---------------------------------------------------------------- 相机
+
+c = S["camera"]
+cam = bpy.data.cameras.new("cam")
+cam.sensor_fit = "VERTICAL"
+cam.angle_y = math.radians(c["fovV"])
+cam.clip_start = 0.05
+co = link(bpy.data.objects.new("cam", cam))
+co.location = V(*c["pos"])
+direction = V(*c["target"]) - co.location
+co.rotation_euler = direction.to_track_quat("-Z", "Y").to_euler()
+scn.camera = co
+
+log("rendering")
+bpy.ops.render.render(write_still=True)
+log(f"done {S['output']}")

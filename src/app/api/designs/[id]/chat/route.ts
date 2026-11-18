@@ -1,0 +1,53 @@
+// 和智能体对话：SSE 推送工具调用、设计更新和最终回复
+import { loadDesign, saveDesign } from "@/lib/home/store";
+import { runAgent } from "@/lib/agent/agent";
+import { report } from "@/lib/home/budget";
+import type { AgentEvent } from "@/lib/home/types";
+
+export const maxDuration = 300;
+
+export async function POST(req: Request, ctx: { params: Promise<{ id: string }> }) {
+  const design = await loadDesign((await ctx.params).id);
+  if (!design) return Response.json({ error: "not found" }, { status: 404 });
+  const { message } = (await req.json()) as { message?: string };
+  if (!message?.trim()) return Response.json({ error: "empty message" }, { status: 400 });
+
+  const enc = new TextEncoder();
+  // 浏览器断开（关页面、超时）后不再往流里写，但智能体照常跑完并保存，下次打开能看到结果
+  let open = true;
+  const stream = new ReadableStream({
+    async start(controller) {
+      const write = (chunk: string) => {
+        if (!open) return;
+        try {
+          controller.enqueue(enc.encode(chunk));
+        } catch {
+          open = false;
+        }
+      };
+      // 每次设计变化都带上最新预算和检查结果，侧栏实时跟着变
+      const send = (e: AgentEvent) => write(`data: ${JSON.stringify(e.type === "design" ? { ...e, ...report(e.design) } : e)}\n\n`);
+      const ping = setInterval(() => write(": keep-alive\n\n"), 10_000);
+      try {
+        const next = await runAgent(design, message.trim(), send);
+        await saveDesign(next);
+        send({ type: "design", design: next });
+        send({ type: "done" });
+      } catch (e) {
+        send({ type: "error", message: (e as Error).message });
+      } finally {
+        clearInterval(ping);
+        if (open) {
+          open = false;
+          try {
+            controller.close();
+          } catch {}
+        }
+      }
+    },
+    cancel() {
+      open = false;
+    },
+  });
+  return new Response(stream, { headers: { "Content-Type": "text/event-stream", "Cache-Control": "no-cache" } });
+}
