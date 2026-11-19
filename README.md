@@ -132,6 +132,8 @@ src/app/q/[token]/          工廠回價頁：每張詢價單一個 token，工�
 src/lib/home/estates.ts     樓盤註冊表（示例 BTO / 公寓項目）：揀樓盤即帶出戶型、拎鎖匙日期、拼櫃分組
 src/lib/home/community.ts   同樓盤社群：戶數、全樓盤拼櫃、同戶型熱門款式、預算中位數（匿名，少過 2 戶唔顯示）
 src/app/e/[id]/             同樓盤社群頁；智能體工具 estate_insights
+src/lib/home/renoQuote.ts   核對本地裝修公司報價：按傢俬佈局計出嘅電路點位逐類比對（插座、燈位、開關、網口、專線、配電箱），
+                            仲有逐行算術、合計、示意單價區間、LEW 持牌電工、防空房；智能體工具 review_reno_quote
 src/lib/home/summary.ts     房屋 / 方案摘要（卡片用嘅數字、戶型輪廓、效果圖封面）
 src/app/api/homes/          房屋接口：列表、新增、改名、刪除、加方案
 src/lib/home/floorplan.ts   戶型註冊表；如視戶型數據 → 3D 世界座標（與如視模型座標一致）

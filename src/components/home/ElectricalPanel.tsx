@@ -10,6 +10,7 @@ import {
   type CatalogItem, type Design, type ElectricSettings, type I18n, type Lang,
 } from "@/lib/home/types";
 import { PlanDiagram, type Drawing } from "./PlanTools";
+import { RenoQuoteCard } from "./RenoQuoteCard";
 
 const C = {
   brief: tr("Electrical brief", "电路需求单", "電路需求單", "電気の要望"),
@@ -176,6 +177,8 @@ export function ElectricalPanel({ fp, design, lang, catalog, locked, onSave }: P
         <Totals plan={plan} lang={lang} />
         <p className="muted small">{t(C.caution)}</p>
       </div>
+
+      <RenoQuoteCard design={design} plan={plan} lang={lang} locked={locked} />
     </section>
   );
 }

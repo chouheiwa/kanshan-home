@@ -129,6 +129,7 @@ export type Design = {
   messages: ChatTurn[];
   notes: Evidence[]; // 智能体引用过的知乎经验
   quotes?: FactoryQuote[]; // 工厂回价
+  renoQuotes?: import("./renoQuote").RenoQuote[]; // 本地装修公司报价（最新在前，最多 3 份）
   order?: Partial<Record<OrderStage, string>>; // 订单进度：节点 → 完成日期
 };
 

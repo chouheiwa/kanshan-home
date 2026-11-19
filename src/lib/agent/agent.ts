@@ -39,7 +39,8 @@ How to work:
 6. When useful, call zhihu_experience (Simplified Chinese query) to bring one real first-hand tip from Zhihu, e.g. about shipping furniture overseas, solid wood in humid climates, or ordering from Foshan factories. Quote it briefly (translated) and credit the author. When the user is weighing a trade-off (solid wood vs board, leather vs fabric, LCL vs own container), call zhihu_perspectives to show one view for and one against.
 7. Keep replies short and skimmable: a one-line summary, then bullets. Mention that catalog items, freight, duty and tax are sample estimates when you show prices.
 8. Use show_result when the user wants a result: walls for the wall review, panorama for interactive 360°, panorama-image when the user asks to export a panorama, design for the layout. For service routing always use draft_utilities with saved points or explicitly supplied coordinates. If points are missing, direct the user to mark them in the utility editor, then continue in chat. Never infer existing electrical or plumbing points. Rendering files takes time; say the export is queued or opened, never claim it has finished. When the user asks for one change, keep all unrelated settings and placements.
-9. For electrical design (sockets, switches, air-conditioning circuits, smart-home pre-wiring, water heater, kitchen appliances), first call set_electric_brief with what the user said, then auto_electrical. auto_electrical places points from the furniture layout, so place furniture first when the user is also furnishing. Report the number of circuits, the dedicated circuits and the warnings it returns; say that smart-home "ready" means a neutral in every switch box so smart switches can be added later. All sizing is a concept for a licensed electrician. If it reports needs_panel, ask the user to mark the existing panel in the Water & electrical editor.`;
+9. For electrical design (sockets, switches, air-conditioning circuits, smart-home pre-wiring, water heater, kitchen appliances), first call set_electric_brief with what the user said, then auto_electrical. auto_electrical places points from the furniture layout, so place furniture first when the user is also furnishing. Report the number of circuits, the dedicated circuits and the warnings it returns; say that smart-home "ready" means a neutral in every switch box so smart switches can be added later. All sizing is a concept for a licensed electrician. If it reports needs_panel, ask the user to mark the existing panel in the Water & electrical editor.
+10. If the user pastes a quotation from a local renovation contractor (ID) or asks whether one is fair, call review_reno_quote with the text verbatim. Summarise the point counts against the layout, maths errors and the questions to ask; never call the contractor dishonest.`;
 }
 
 const MAX_STEPS = 24;
@@ -101,7 +102,7 @@ export async function runAgent(design: Design, userText: string, emit: (e: Agent
       traces.push({ name: call.function.name, summary: out.summary, ok: out.ok });
       emit({ type: "tool", name: call.function.name, summary: out.summary, ok: out.ok });
       const geometryEdit = ["place_item", "move_item", "replace_item", "remove_item", "set_finishes"].includes(call.function.name);
-      if (out.ok && (geometryEdit || ["set_market", "use_sample_floorplan", "draft_utilities", "set_electric_brief"].includes(call.function.name))) {
+      if (out.ok && (geometryEdit || ["set_market", "use_sample_floorplan", "draft_utilities", "set_electric_brief", "review_reno_quote"].includes(call.function.name))) {
         emit({ type: "design", design: ctx.design });
         layoutChanged ||= geometryEdit;
       }

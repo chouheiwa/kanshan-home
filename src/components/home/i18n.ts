@@ -349,6 +349,7 @@ export const TOOL_LABEL: Record<string, Record<Lang, string>> = {
   set_move_in: { en: "Move-in date", "zh-Hans": "设入住日", "zh-Hant": "設入伙日", ja: "入居日を設定" },
   fit_budget: { en: "Fit to budget", "zh-Hans": "按预算配", "zh-Hant": "按預算配", ja: "予算に合わせる" },
   pool_estimate: { en: "Container sharing", "zh-Hans": "拼柜估算", "zh-Hant": "拼櫃估算", ja: "共同コンテナ試算" },
+  review_reno_quote: { en: "Check renovation quote", "zh-Hans": "核对装修报价", "zh-Hant": "核對裝修報價", ja: "リフォーム見積の確認" },
   estate_insights: { en: "Estate community", "zh-Hans": "同楼盘社群", "zh-Hant": "同屋苑社群", ja: "物件コミュニティ" },
   find_similar: { en: "Find similar", "zh-Hans": "找同款", "zh-Hant": "搵同款", ja: "類似品を探す" },
   zhihu_perspectives: { en: "Zhihu: for & against", "zh-Hans": "知乎正反观点", "zh-Hant": "知乎正反觀點", ja: "知乎の賛否" },

@@ -12,6 +12,8 @@ import { poolEstimate } from "../home/pool";
 import { ESTATES, findEstate } from "../home/estates";
 import { estateInsights } from "../home/community";
 import { estateMembers } from "../home/communityStore";
+import { CAT_LABEL } from "../home/renoQuote";
+import { parseRenoQuote, reviewForDesign } from "../home/renoQuoteParse";
 import { findSimilar } from "../home/match";
 import { applyConversationPlan, chatArtifact } from "../home/conversation";
 import { utilityRoutes, validateUtilityPoints } from "../home/utilities";
@@ -228,6 +230,14 @@ export const TOOL_DEFS: ToolDef[] = [
       name: "estate_insights",
       description: "For a home in a listed BTO / condo estate: anonymous totals from neighbours in the same estate — how many households, a whole-estate container estimate, the latest RFQ date for shipping together, and popular picks among homes with the same flat type (only shown when 2+ households chose the same piece). Use when the user asks what neighbours chose, about the estate, or about shipping with the estate.",
       parameters: { type: "object", properties: {} },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "review_reno_quote",
+      description: "The user pasted a quotation from a local renovation contractor (ID). Parse it and compare the electrical items (sockets, lighting points, switches, data points, dedicated air-con / heater / hob points, DB) with the electrical plan worked out from the furniture layout; also checks line maths, the stated total, sample unit-price ranges and local rules (licensed electrician, household shelter). Pass the quotation text verbatim.",
+      parameters: { type: "object", properties: { text: { type: "string", description: "the quotation text, verbatim" } }, required: ["text"] },
     },
   },
   {
@@ -487,6 +497,24 @@ export async function runTool(name: string, args: Record<string, unknown>, ctx: 
           ship_together: ins.groupDeadline,
           community_page: `/e/${estate.id}`,
           note: "Anonymous totals only — never guess who chose what.",
+        },
+      };
+    }
+    case "review_reno_quote": {
+      const text = (str("text") ?? "").slice(0, 12000);
+      if (!text.trim()) return { ok: false, summary: "no text", data: { error: "Ask the user to paste the quotation text." } };
+      const quote = await parseRenoQuote(text);
+      if (!quote.lines.length) return { ok: true, summary: "no priced lines", data: { found: false, note: "No lines with quantities or amounts. Ask the user to paste the itemised part." } };
+      ctx.design.renoQuotes = [quote, ...(ctx.design.renoQuotes ?? [])].slice(0, 3);
+      const r = reviewForDesign(ctx.design, quote);
+      return {
+        ok: true,
+        summary: `${quote.lines.length} lines · ${r.issues.filter((i) => i.level !== "info").length} to check`,
+        data: {
+          currency: r.currency, lines_sum: r.sum, stated_total: r.statedTotal, compared_with_layout: r.plannedBasis,
+          by_category: r.rows.map((x) => ({ category: CAT_LABEL[x.cat].en, quoted: x.quoted, layout_needs: x.planned, avg_unit: x.avgUnit, amount: x.amount })),
+          issues: r.issues.map((i) => ({ level: i.level, message: i.message.en })),
+          note: "Unit-price ranges are samples. Present these as questions to ask the contractor, not accusations. The full table is in the Electrical panel.",
         },
       };
     }
