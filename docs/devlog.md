@@ -463,3 +463,8 @@
 - 繁体文案：新增 `scripts/fill-hant.ts`（`npm run fill-hant`）。以后新写文案时，繁体一栏写 `"@auto"`，脚本按简体用 OpenCC（`opencc-js`，开发依赖，香港字形，再把「户」修正为「戶」）生成并写回源文件。支持对象写法和 `tr()` 写法，模板字符串里的变量不受影响。已有的人工粤语文案不会被改动——自动转出来的是繁体书面语，不是粤语口语。`scripts/i18n.test.ts` 检查生成结果和源代码里没有遗留的 `"@auto"`。
 - Node 版本：`package.json` 加 `engines: node >= 22.13.0`（`node:sqlite` 从这个版本起不需要命令行开关），`.npmrc` 打开 `engine-strict`，`.nvmrc` 写 22.21.1。低版本 Node 上 `npm install` 会直接报错。
 - `npm test` 跑全部单元测试（81 项通过）。
+
+## 2026-11-19 · 拆分 Studio.tsx
+
+- `Studio.tsx` 从 1051 行拆到 694 行：子组件挪到 `StudioCards.tsx`（如视 VR 链接、方案对比、送货入屋尺寸）、`RenderPanel.tsx`（后端效果图）、`ChatBubble.tsx`（对话气泡和轻量 Markdown）。只搬代码不改逻辑；对话气泡的工具摘要补上 `estate_insights`、`review_reno_quote`。
+- 验证：`tsc --noEmit` 和 `--noUnusedLocals` 无错误；浏览器里方案对比、送货尺寸、VR 链接、效果图面板都正常渲染，没有运行时错误。

@@ -1,0 +1,200 @@
+"use client";
+
+// 工作台里的几张小卡片：如视 VR 链接、方案对比（省钱版 / 品质版 / 按预算配）、送货入屋尺寸。从 Studio.tsx 拆出。
+import { useEffect, useRef, useState } from "react";
+import { T } from "./i18n";
+import { DEFAULT_ACCESS, type Access, type Design, type Lang } from "@/lib/home/types";
+import type { FlowState as State } from "./Flow";
+
+function realseeUrl(value: string): string | null {
+  try {
+    const url = new URL(value);
+    const allowed = /(^|\.)realsee\.(cn|com|ai)$/.test(url.hostname);
+    if (allowed && url.protocol === "https:" && !url.username && !url.password && !url.port) return url.href;
+  } catch {}
+  return null;
+}
+
+export function HomeVr({ designId, t }: { designId: string; t: (key: keyof typeof T) => string }) {
+  const key = `kanshan-home-vr:${designId}`;
+  const [url, setUrl] = useState(() => {
+    try {
+      return realseeUrl(localStorage.getItem(key) ?? "");
+    } catch {
+      return null;
+    }
+  });
+  const [error, setError] = useState<"vrInvalid" | "vrSaveFailed" | null>(null);
+  const editor = useRef<HTMLDetailsElement>(null);
+
+  function save(link: string | null) {
+    try {
+      if (link) localStorage.setItem(key, link);
+      else localStorage.removeItem(key);
+      setUrl(link);
+      setError(null);
+      if (editor.current) editor.current.open = false;
+    } catch {
+      setError("vrSaveFailed");
+    }
+  }
+
+  return (
+    <div className="home-vr">
+      {url && <a className="link" href={url} target="_blank" rel="noreferrer">{t("vrOpen")} ↗</a>}
+      <details ref={editor}>
+        <summary>{t(url ? "vrEdit" : "vrAdd")}</summary>
+        <form
+          className="home-vr-form"
+          onSubmit={(event) => {
+            event.preventDefault();
+            const form = event.currentTarget;
+            const input = String(new FormData(form).get("vr")).trim();
+            const link = realseeUrl(input);
+            if (!link) {
+              setError("vrInvalid");
+              return;
+            }
+            save(link);
+          }}
+        >
+          <label htmlFor="home-vr-url">{t("vrShareLink")}</label>
+          <input key={url ?? ""} id="home-vr-url" name="vr" type="url" defaultValue={url ?? ""} placeholder="https://realsee.cn/…" required maxLength={2048} />
+          <div className="home-vr-actions">
+            <button className="btn small-btn primary">{t("vrSave")}</button>
+            {url && <button className="btn small-btn" type="button" onClick={() => save(null)}>{t("vrRemove")}</button>}
+          </div>
+          {error && <div className="error" role="alert">{t(error)}</div>}
+        </form>
+      </details>
+    </div>
+  );
+}
+
+type VariantInfo = { mode: "save" | "premium"; totalLocal: number; currency: string; swaps: { uid: string }[] };
+
+/** 省钱版 / 当前 / 品质版 三栏对比，一键采用 */
+export function ComparePlans(props: { designId: string; version: string; t: (k: keyof typeof T) => string; lang: Lang; currency: string; onApply: (s: State) => void }) {
+  const { t } = props;
+  const [data, setData] = useState<{ current: number; variants: VariantInfo[] } | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [target, setTarget] = useState("");
+  const [fit, setFit] = useState<(VariantInfo & { reached: boolean; target: number }) | null>(null);
+  useEffect(() => setFit(null), [props.version]);
+  useEffect(() => {
+    let live = true;
+    fetch(`/api/designs/${props.designId}/variants`)
+      .then((r) => r.json())
+      .then((j) => live && setData(j))
+      .catch(() => {});
+    return () => {
+      live = false;
+    };
+  }, [props.designId, props.version]);
+  if (!data) return null;
+  const save = data.variants.find((v) => v.mode === "save");
+  const prem = data.variants.find((v) => v.mode === "premium");
+  const cur = save?.currency ?? "";
+  const col = (label: string, total: number, v?: VariantInfo) => (
+    <div className={`plan-col ${v ? "" : "on"}`}>
+      <span className="muted tiny">{label}</span>
+      <b>
+        {cur} {Math.round(total).toLocaleString()}
+      </b>
+      {v ? (
+        v.swaps.length ? (
+          <>
+            <span className="muted tiny">
+              {v.swaps.length} {t("swapsN")}
+            </span>
+            <button
+              className="btn-pill ghost small"
+              disabled={busy}
+              onClick={async () => {
+                setBusy(true);
+                const s: State = await fetch(`/api/designs/${props.designId}/variants`, { method: "POST", body: JSON.stringify({ mode: v.mode }) }).then((r) => r.json());
+                props.onApply(s);
+                setBusy(false);
+              }}
+            >
+              {t("apply")}
+            </button>
+          </>
+        ) : (
+          <span className="muted tiny">—</span>
+        )
+      ) : null}
+    </div>
+  );
+  return (
+    <div className="soft-card">
+      <h3 className="serif">{t("compare")}</h3>
+      <div className="plans">
+        {col(t("planSave"), save?.totalLocal ?? data.current, save)}
+        {col(t("planCurrent"), data.current)}
+        {col(t("planPremium"), prem?.totalLocal ?? data.current, prem)}
+      </div>
+      <form className="fit-row" onSubmit={async (e) => {
+        e.preventDefault();
+        const n = Number(target);
+        if (!(n > 0)) return;
+        setBusy(true);
+        const j = await fetch(`/api/designs/${props.designId}/variants?target=${n}`).then((r) => r.json()).catch(() => null);
+        setFit(j?.fit ?? null);
+        setBusy(false);
+      }}>
+        <span className="muted small">{t("fitBudget")}</span>
+        <input type="number" min={1} inputMode="decimal" value={target} onChange={(e) => setTarget(e.target.value)} placeholder={props.currency} aria-label={t("fitBudget")} />
+        <button className="btn-pill ghost small" disabled={busy || !(Number(target) > 0)}>{t("fitGo")}</button>
+      </form>
+      {fit && (
+        <div className="fit-result small">
+          <b>{props.currency} {Math.round(fit.totalLocal).toLocaleString("en")}</b> · {fit.swaps.length} {t("swapsN")}
+          {!fit.reached && <p className="muted tiny">{t("notReached")}</p>}
+          {fit.swaps.length > 0 && (
+            <button type="button" className="btn-pill primary small" disabled={busy} onClick={async () => {
+              setBusy(true);
+              const s: State = await fetch(`/api/designs/${props.designId}/variants`, { method: "POST", body: JSON.stringify({ mode: "fit", target: fit.target }) }).then((r) => r.json());
+              props.onApply(s);
+              setBusy(false);
+            }}>{t("apply")}</button>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** 入户门 / 电梯尺寸：大件能不能送进屋 */
+export function AccessCard({ design, t, onChange }: { design: Design; t: (k: keyof typeof T) => string; onChange: (a: Partial<Access>) => void }) {
+  const a = { ...DEFAULT_ACCESS, ...design.access };
+  const field = (k: "doorW" | "liftDoorW" | "liftDepth", label: string) => (
+    <label className="access-field">
+      <span className="muted small">{label}</span>
+      <span>
+        <input
+          type="number"
+          min={50}
+          max={300}
+          step={5}
+          defaultValue={Math.round(a[k] * 100)}
+          key={`${design.id}-${k}-${a[k]}`}
+          onBlur={(e) => {
+            const v = Number(e.target.value) / 100;
+            if (v && v !== a[k]) onChange({ [k]: v });
+          }}
+        />{" "}
+        cm
+      </span>
+    </label>
+  );
+  return (
+    <div className="soft-card">
+      <h3 className="serif">{t("access")}</h3>
+      {field("doorW", t("doorW"))}
+      {field("liftDoorW", t("liftDoorW"))}
+      {field("liftDepth", t("liftDepth"))}
+      <p className="muted tiny">{t("accessNote")}</p>
+    </div>
+  );
+}
