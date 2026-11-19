@@ -1,17 +1,19 @@
 // 工厂在线回价（简体中文）：工厂打开询价单里的链接，逐项填单价和条件，提交后业主那边自动审阅。
+// 链接里是这张询价单专用的 token，不是方案 id：工厂只能看到、只能回复这一张单。
 import { notFound } from "next/navigation";
-import { loadDesign } from "@/lib/home/store";
+import { loadDesign, resolveRfqToken } from "@/lib/home/store";
 import { buildRfqs } from "@/lib/home/rfq";
 import { findMarket, CN_NAME } from "@/lib/home/markets";
 import FactoryReply from "@/components/home/FactoryReply";
 
 export const dynamic = "force-dynamic";
 
-export default async function QuotePage({ params }: { params: Promise<{ id: string; no: string }> }) {
-  const { id, no } = await params;
-  const d = await loadDesign(id);
-  if (!d || !/^\d{2}$/.test(no)) notFound();
-  const rfq = buildRfqs(d).find((r) => r.no.endsWith(`-${no}`));
+export default async function QuotePage({ params }: { params: Promise<{ token: string }> }) {
+  const { token } = await params;
+  const ref = resolveRfqToken(token);
+  const d = ref ? await loadDesign(ref.designId) : null;
+  if (!ref || !d) notFound();
+  const rfq = buildRfqs(d).find((r) => r.no === ref.rfqNo);
   if (!rfq) notFound();
   const m = findMarket(d.market)!;
   const existing = d.quotes?.find((q) => q.rfqNo === rfq.no);
@@ -29,8 +31,7 @@ export default async function QuotePage({ params }: { params: Promise<{ id: stri
         <ol className="ex-steps">{rfq.requirements.filter((r) => !r.startsWith("在线回价")).map((r, i) => <li key={i}>{r}</li>)}</ol>
       </section>
       <FactoryReply
-        designId={d.id}
-        rfqNo={rfq.no}
+        token={token}
         leadDays={rfq.leadDays}
         electric={rfq.lines.some((l) => l.item.electric) ? m.electricCert : undefined}
         lines={rfq.lines.map((l) => ({ id: l.item.id, name: l.nameCN, qty: l.qty, size: `${Math.round(l.item.w * 100)}×${Math.round(l.item.d * 100)}×${Math.round(l.item.h * 100)}`, target: l.target }))}

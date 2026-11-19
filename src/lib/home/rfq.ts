@@ -78,8 +78,18 @@ export type Rfq = { no: string; factory: string; city: string; lines: RfqLine[];
 /** 目标价：示意出厂价打九二折，取整到 10 元，给业主留出议价空间 */
 export const targetPrice = (it: CatalogItem) => Math.round((it.priceCny * 0.92) / 10) * 10;
 
-/** 询价单号：方案 id + 工厂序号（按工厂第一次出现的顺序） */
-export const rfqNo = (designId: string, i: number) => `RFQ-${designId.toUpperCase()}-${String(i).padStart(2, "0")}`;
+/** 方案 id 的 8 位摘要（FNV-1a）。询价单发给工厂，单号里不能出现方案 id，否则凭单号就能打开整个方案。 */
+export function designTag(designId: string): string {
+  let h = 0x811c9dc5;
+  for (const ch of `kanshan-rfq:${designId}`) {
+    h ^= ch.charCodeAt(0);
+    h = Math.imul(h, 0x01000193) >>> 0;
+  }
+  return h.toString(16).toUpperCase().padStart(8, "0");
+}
+
+/** 询价单号：方案摘要 + 工厂序号（按工厂第一次出现的顺序） */
+export const rfqNo = (designId: string, i: number) => `RFQ-${designTag(designId)}-${String(i).padStart(2, "0")}`;
 
 export function buildRfqs(d: Design, opts: { replyUrl?: (no: string) => string } = {}): Rfq[] {
   const m = findMarket(d.market)!;

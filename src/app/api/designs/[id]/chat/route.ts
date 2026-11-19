@@ -37,7 +37,8 @@ export async function POST(req: Request, ctx: { params: Promise<{ id: string }> 
       const send = (e: AgentEvent) => write(`data: ${JSON.stringify(e.type === "design" ? { ...e, ...report(e.design) } : e)}\n\n`);
       const ping = setInterval(() => write(": keep-alive\n\n"), 10_000);
       try {
-        const next = await updateDesign(id, (current) => runAgent(current, message.trim(), send));
+        // 智能体回合可能几分钟：用合并模式，期间别的修改（拖家具、工厂回价）照常写入，结束时只合并这一轮改过的字段
+        const next = await updateDesign(id, (current) => runAgent(current, message.trim(), send), { merge: true });
         if (!next) throw new Error("Design no longer exists.");
         send({ type: "design", design: next });
         send({ type: "done" });

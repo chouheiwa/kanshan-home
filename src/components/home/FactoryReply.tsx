@@ -5,7 +5,7 @@ import { useState } from "react";
 
 type Line = { id: string; name: string; qty: number; size: string; target: number };
 
-export default function FactoryReply(props: { designId: string; rfqNo: string; leadDays: number; electric?: string; lines: Line[]; existing?: { submittedAt: string } }) {
+export default function FactoryReply(props: { token: string; leadDays: number; electric?: string; lines: Line[]; existing?: { submittedAt: string } }) {
   const [prices, setPrices] = useState<Record<string, string>>({});
   const [moq, setMoq] = useState<Record<string, string>>({});
   const [form, setForm] = useState({ leadDays: "", deposit: "30", packaging: "", certs: "", validDays: "15", notes: "" });
@@ -19,10 +19,9 @@ export default function FactoryReply(props: { designId: string; rfqNo: string; l
     setState("busy");
     setError("");
     try {
-      const res = await fetch(`/api/designs/${props.designId}/quotes`, {
+      const res = await fetch(`/api/rfq/${props.token}`, {
         method: "POST",
         body: JSON.stringify({
-          rfqNo: props.rfqNo, mode: "form",
           lines: props.lines.filter((l) => Number(prices[l.id]) > 0).map((l) => ({ itemId: l.id, unitCny: Number(prices[l.id]), moq: Number(moq[l.id]) || undefined })),
           leadDays: Number(form.leadDays) || undefined, deposit: Number(form.deposit) || undefined,
           payment: form.deposit ? `${form.deposit}% 定金，余款验货后付清` : undefined,

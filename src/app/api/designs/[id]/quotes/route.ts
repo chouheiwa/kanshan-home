@@ -1,8 +1,8 @@
 // 工厂回价：列出每张询价单的回价和审阅结果；提交（在线表单 / 粘贴微信回复）；采用或删除
-import { loadDesign, updateDesign } from "@/lib/home/store";
+import { loadDesign, rfqToken, updateDesign } from "@/lib/home/store";
 import { buildRfqs } from "@/lib/home/rfq";
-import { reviewQuote, validateQuote } from "@/lib/home/quotes";
-import { parseQuoteReply } from "@/lib/home/quoteParse";
+import { reviewQuote } from "@/lib/home/quotes";
+import { QuoteInputError, submitQuote } from "@/lib/home/quoteSubmit";
 import { report } from "@/lib/home/budget";
 import { object } from "@/lib/home/importPlan";
 import { BodyTooLarge, readBody } from "@/lib/requestBody";
@@ -13,7 +13,7 @@ function listing(d: Design) {
     const quote = d.quotes?.find((q) => q.rfqNo === r.no);
     return {
       no: r.no, factory: r.factory, city: r.city, items: r.lines.length,
-      replyPath: `/q/${d.id}/${r.no.slice(-2)}`,
+      replyPath: `/q/${rfqToken(d.id, r.no)}`,
       quote, review: quote ? reviewQuote(quote, r, d.market) : undefined,
     };
   });
@@ -42,20 +42,15 @@ export async function POST(req: Request, ctx: { params: Promise<{ id: string }> 
   if (!d0) return Response.json({ error: "not found" }, { status: 404 });
   const rfq = buildRfqs(d0).find((r) => r.no === input.rfqNo || r.no.endsWith(`-${input.rfqNo}`));
   if (!rfq) return Response.json({ error: "Unknown RFQ." }, { status: 400 });
-  let raw = input;
-  let parser: "form" | "llm" | "rules" = "form";
-  if (input.mode === "text") {
-    if (typeof input.text !== "string" || !input.text.trim() || input.text.length > 8000) return Response.json({ error: "Paste the reply (up to 8000 characters)." }, { status: 400 });
-    ({ raw, parser } = await parseQuoteReply(input.text, rfq));
-  }
-  let quote;
+  let out;
   try {
-    quote = validateQuote(raw, rfq, input.mode === "text" ? "text" : "form");
+    out = await submitQuote(id, rfq, input, input.mode === "text" ? "text" : "form");
   } catch (e) {
-    return Response.json({ error: (e as Error).message, parser }, { status: 422 });
+    if (e instanceof QuoteInputError) return Response.json({ error: e.message, parser: e.parser }, { status: e.status });
+    throw e;
   }
-  const d = await updateDesign(id, (x) => ({ ...x, quotes: [...(x.quotes ?? []).filter((q) => q.rfqNo !== rfq.no), quote] }));
-  if (!d) return Response.json({ error: "not found" }, { status: 404 });
+  if (!out) return Response.json({ error: "not found" }, { status: 404 });
+  const { design: d, quote, parser } = out;
   return Response.json({ parser, quote, review: reviewQuote(quote, rfq, d.market), rfqs: listing(d), ...report(d) });
 }
 

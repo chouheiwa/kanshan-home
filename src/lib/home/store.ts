@@ -1,79 +1,186 @@
 // 存储：SQLite（见 src/lib/db.ts），房屋表 homes、方案表 designs。
-// 户型、目的地、送货尺寸、水电点位属于房屋；方案保留一份副本（智能体、预算、渲染都直接读方案），
-// 任何一边改了这些字段，都会同步到房屋和同一间屋的其他方案。
+//
+// 户型、目的地、送货尺寸、水电点位、入住日、项目名（HOME_FIELDS）只存在房屋里。
+// 读方案时把房屋字段合并进来，所以智能体、预算、渲染照旧直接读 Design；写方案时，改到的房屋字段写回房屋。
+// 同一间屋的其他方案下次读取时自然看到新值，不需要再逐个同步。
+// 房屋换了户型（floorplanRevision 变化），在旧户型上做的摆放读出来为空。
+//
+// 并发：乐观锁。每次修改先读版本号，算完再在一个事务里核对版本：
+//   - 默认：版本变了就用最新数据重跑 change（change 应该是纯函数，比如接口里的校验和赋值）；
+//   - merge 模式（智能体回合，几十秒到几分钟，不能重跑）：三方合并，只把这一轮改过的字段写到最新数据上。
+// 不再有进程内的队列，所以长时间的智能体回合不会挡住其他写入，也可以多进程运行。
 import crypto from "node:crypto";
-import { openDb, transaction } from "../db";
+import { db, planKey, transaction } from "../db";
 import { DEFAULT_FLOORPLAN } from "./floorplan";
 import { projectKey } from "./pool";
 import { HOME_FIELDS, type Design, type Home, type ImportedFloorplan, type Lang } from "./types";
 
 const safe = (id: string) => /^[a-z0-9]{6,20}$/.test(id);
 const newId = () => crypto.randomBytes(10).toString("hex");
+const same = (a: unknown, b: unknown) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
 
-// ---------- 行 ↔ 对象 ----------
-const homeRow = (h: Home) => [h.id, h.market, projectKey(h.project) || null, h.createdAt, h.updatedAt ?? null, JSON.stringify(h)];
-const designRow = (d: Design) => [d.id, d.homeId ?? null, d.createdAt, d.updatedAt ?? null, JSON.stringify(d)];
+type Row = Record<string, unknown>;
+type Loaded = { design: Design; version: number; home: Home | null; homeVersion: number };
 
-const db = () =>
-  openDb({
-    home: (v) => homeRow(v as Home),
-    design: (v) => designRow(v as Design),
-  });
-
-function parse<T>(row: { data?: unknown } | undefined): T | null {
-  if (!row || typeof row.data !== "string") return null;
+function parse<T>(text: unknown): T | null {
+  if (typeof text !== "string") return null;
   try {
-    return JSON.parse(row.data) as T;
+    return JSON.parse(text) as T;
   } catch {
     return null;
   }
 }
 
-const parseAll = <T>(rows: { data?: unknown }[]) => rows.map((r) => parse<T>(r)).filter((x): x is NonNullable<typeof x> => x !== null) as T[];
-
-function writeHome(h: Home) {
-  db().prepare("INSERT OR REPLACE INTO homes (id, market, project_key, created_at, updated_at, data) VALUES (?, ?, ?, ?, ?, ?)").run(...(homeRow(h) as [string, string, string | null, number, number | null, string]));
-}
-
-function writeDesign(d: Design) {
-  db().prepare("INSERT OR REPLACE INTO designs (id, home_id, created_at, updated_at, data) VALUES (?, ?, ?, ?, ?)").run(...(designRow(d) as [string, string | null, number, number | null, string]));
-}
-
-// ---------- 串行写入：同一个 id 的修改排队执行（包括流式的智能体回合） ----------
-const processState = globalThis as typeof globalThis & { kanshanWrites?: Map<string, Promise<unknown>> };
-const writes = (processState.kanshanWrites ??= new Map());
-
-async function serialized<T>(key: string, run: () => Promise<T>): Promise<T> {
-  const previous = writes.get(key);
-  const next = (async () => {
-    await previous?.catch(() => {});
-    return run();
-  })();
-  writes.set(key, next);
-  try {
-    return await next;
-  } finally {
-    if (writes.get(key) === next) writes.delete(key);
+// ---------- 房屋字段 ----------
+function copyHomeFields(from: Design | Home, to: Design | Home) {
+  const target = to as Record<string, unknown>;
+  const source = from as Record<string, unknown>;
+  for (const k of HOME_FIELDS) {
+    if (source[k] === undefined) delete target[k];
+    else target[k] = structuredClone(source[k]);
   }
 }
 
-// ---------- 方案 ----------
-export async function saveDesign(d: Design) {
-  d.updatedAt = Date.now();
-  writeDesign(d);
+function stripHomeFields(d: Design): Record<string, unknown> {
+  const out = { ...d } as Record<string, unknown>;
+  for (const k of HOME_FIELDS) delete out[k];
+  return out;
 }
 
+/** 方案行 + 房屋 → 完整的 Design */
+function assemble(row: Row): Loaded | null {
+  const stored = parse<Design>(row.data);
+  if (!stored) return null;
+  const home = parse<Home>(row.home_data);
+  const design = stored;
+  if (home) {
+    copyHomeFields(home, design);
+    if (row.plan_key !== planKey(home)) design.placements = [];
+  }
+  return { design, version: Number(row.version ?? 0), home, homeVersion: Number(row.home_version ?? 0) };
+}
+
+const SELECT_DESIGN = `SELECT d.data, d.version, d.plan_key, h.data AS home_data, h.version AS home_version
+  FROM designs d LEFT JOIN homes h ON h.id = d.home_id`;
+
+function readDesign(id: string): Loaded | null {
+  const row = db().prepare(`${SELECT_DESIGN} WHERE d.id = ?`).get(id);
+  return row ? assemble(row) : null;
+}
+
+function readHome(id: string): { home: Home; version: number } | null {
+  const row = db().prepare("SELECT data, version FROM homes WHERE id = ?").get(id);
+  const home = row ? parse<Home>(row.data) : null;
+  return home ? { home, version: Number(row!.version ?? 0) } : null;
+}
+
+function writeHomeRow(h: Home, version: number) {
+  db().prepare("INSERT OR REPLACE INTO homes (id, market, project_key, created_at, updated_at, data, version) VALUES (?, ?, ?, ?, ?, ?, ?)")
+    .run(h.id, h.market, projectKey(h.project) || null, h.createdAt, h.updatedAt ?? null, JSON.stringify(h), version);
+}
+
+/** 写方案行。有房屋时去掉房屋字段，记下摆放所在的户型版本；没有房屋的旧方案原样保存。 */
+function writeDesignRow(d: Design, version: number, home: Home | null) {
+  const data = home ? stripHomeFields(d) : d;
+  db().prepare("INSERT OR REPLACE INTO designs (id, home_id, created_at, updated_at, data, version, plan_key) VALUES (?, ?, ?, ?, ?, ?, ?)")
+    .run(d.id, d.homeId ?? null, d.createdAt, d.updatedAt ?? null, JSON.stringify(data), version, home ? planKey(home) : null);
+}
+
+/** 把方案里改动过的房屋字段写进房屋（只写 before → after 变了的字段） */
+function homeWithChanges(home: Home, before: Design, after: Design): Home | null {
+  const changed = HOME_FIELDS.filter((k) => !same(before[k], after[k]));
+  if (!changed.length) return null;
+  const next = structuredClone(home) as Record<string, unknown>;
+  for (const k of changed) {
+    if (after[k] === undefined) delete next[k];
+    else next[k] = structuredClone(after[k]);
+  }
+  (next as Home).updatedAt = Date.now();
+  return next as Home;
+}
+
+// ---------- 三方合并（智能体回合用） ----------
+/**
+ * base：这一轮开始时读到的；mine：这一轮算完的；theirs：现在库里最新的。
+ * 只把 mine 相对 base 改过的字段写到 theirs 上。摆放按 uid 合并；对话、知乎经验按追加合并。
+ * 其他人在这期间换了户型时，这一轮的摆放作废（保持 theirs 的空摆放）。
+ */
+export function mergeDesign(base: Design, mine: Design, theirs: Design): Design {
+  const out = structuredClone(theirs) as Record<string, unknown>;
+  const b = base as Record<string, unknown>;
+  const m = mine as Record<string, unknown>;
+  const planMovedUnderUs = planKey(base) !== planKey(theirs) && planKey(mine) === planKey(base);
+  const planChangedByUs = planKey(mine) !== planKey(base);
+  const keys = new Set([...Object.keys(b), ...Object.keys(m)]);
+  for (const k of keys) {
+    if (k === "updatedAt" || same(b[k], m[k])) continue;
+    if (k === "placements") {
+      if (planMovedUnderUs) continue;
+      if (planChangedByUs) {
+        out.placements = structuredClone(mine.placements); // 这一轮换了户型，摆放从新户型重新开始
+        continue;
+      }
+      out.placements = mergeByKey(base.placements, mine.placements, theirs.placements, (p) => p.uid);
+    } else if (k === "messages" || k === "notes") {
+      const baseList = (b[k] as unknown[]) ?? [];
+      const mineList = (m[k] as unknown[]) ?? [];
+      const theirsList = (out[k] as unknown[]) ?? [];
+      const appended = mineList.slice(baseList.length);
+      const prefixKept = same(mineList.slice(0, baseList.length), baseList);
+      out[k] = prefixKept ? [...theirsList, ...appended.filter((x) => !theirsList.some((y) => same(x, y)))] : mineList;
+    } else if (m[k] === undefined) {
+      delete out[k];
+    } else {
+      out[k] = structuredClone(m[k]);
+    }
+  }
+  return out as Design;
+}
+
+function mergeByKey<T>(base: T[], mine: T[], theirs: T[], key: (x: T) => string): T[] {
+  const baseMap = new Map(base.map((x) => [key(x), x]));
+  const mineMap = new Map(mine.map((x) => [key(x), x]));
+  const out = theirs.filter((x) => {
+    const k = key(x);
+    return !(baseMap.has(k) && !mineMap.has(k)); // 我删掉的
+  }).map((x) => {
+    const k = key(x);
+    const mx = mineMap.get(k);
+    return mx && !same(mx, baseMap.get(k)) ? mx : x; // 我改过的
+  });
+  for (const x of mine) if (!baseMap.has(key(x)) && !out.some((y) => key(y) === key(x))) out.push(x); // 我新加的
+  return out;
+}
+
+// ---------- 方案 ----------
 export async function loadDesign(id: string): Promise<Design | null> {
   if (!safe(id)) return null;
-  return parse<Design>(db().prepare("SELECT data FROM designs WHERE id = ?").get(id));
+  return readDesign(id)?.design ?? null;
 }
 
 export async function listDesigns(): Promise<Design[]> {
-  return parseAll<Design>(db().prepare("SELECT data FROM designs").all());
+  return db().prepare(SELECT_DESIGN).all().flatMap((r) => assemble(r)?.design ?? []);
 }
 
 export async function homeDesigns(homeId: string): Promise<Design[]> {
-  return parseAll<Design>(db().prepare("SELECT data FROM designs WHERE home_id = ? ORDER BY created_at").all(homeId));
+  return db().prepare(`${SELECT_DESIGN} WHERE d.home_id = ? ORDER BY d.created_at`).all(homeId).flatMap((r) => assemble(r)?.design ?? []);
+}
+
+/** 直接保存（脚本用）：方案里的房屋字段原样写进房屋。 */
+export async function saveDesign(d: Design) {
+  d.updatedAt = Date.now();
+  transaction(db(), () => {
+    const current = readDesign(d.id);
+    const home = d.homeId ? readHome(d.homeId) : null;
+    let nextHome = home?.home ?? null;
+    if (home && !HOME_FIELDS.every((k) => same(home.home[k], d[k]))) {
+      nextHome = structuredClone(home.home);
+      copyHomeFields(d, nextHome);
+      nextHome.updatedAt = Date.now();
+      writeHomeRow(nextHome, home.version + 1);
+    }
+    writeDesignRow(d, (current?.version ?? 0) + 1, nextHome);
+  });
 }
 
 type CreateOptions = { homeId?: string; title?: string; name?: string };
@@ -86,105 +193,96 @@ export async function createDesign(market: string, lang: Lang, floorplanId: stri
     awaitingFloorplan: floorplanId === null && !importedFloorplan ? true : undefined,
     importedFloorplan, placements: [], messages: [], notes: [],
   };
+  if (d.awaitingFloorplan === undefined) delete d.awaitingFloorplan;
   if (opts.title) d.title = opts.title;
-  const home = opts.homeId ? await loadHome(opts.homeId) : await saveNewHome(homeFromDesign(d, opts.name));
+  d.updatedAt = d.createdAt;
+  let home: Home | null;
+  if (opts.homeId) home = readHome(opts.homeId)?.home ?? null;
+  else {
+    home = homeFromDesign(d, opts.name);
+    home.updatedAt = d.createdAt;
+  }
   if (!home) throw new Error("Home not found.");
   d.homeId = home.id;
   copyHomeFields(home, d);
-  await saveDesign(d);
+  const h = home;
+  transaction(db(), () => {
+    if (!opts.homeId) writeHomeRow(h, 1);
+    writeDesignRow(d, 1, h);
+  });
   return d;
 }
 
 /** 在房屋里加一个方案，可以从已有方案复制摆放和物料。 */
 export async function createDesignInHome(homeId: string, lang: Lang, opts: { title?: string; from?: string } = {}): Promise<Design | null> {
-  const home = await loadHome(homeId);
+  const home = readHome(homeId)?.home;
   if (!home) return null;
   const source = opts.from ? await loadDesign(opts.from) : null;
   const d: Design = {
     id: newId(), homeId, createdAt: Date.now(), market: home.market, lang,
     placements: source?.homeId === homeId ? structuredClone(source.placements) : [],
-    finishes: source?.homeId === homeId && source.finishes ? { ...source.finishes } : undefined,
     messages: [], notes: [],
   };
+  if (source?.homeId === homeId && source.finishes) d.finishes = { ...source.finishes };
   if (opts.title) d.title = opts.title.slice(0, 60);
+  d.updatedAt = d.createdAt;
   copyHomeFields(home, d);
-  await saveDesign(d);
+  writeDesignRow(d, 1, home);
   return d;
 }
 
-function pickHomeFields(d: Design | Home): string {
-  return JSON.stringify(HOME_FIELDS.map((k) => d[k] ?? null));
-}
+export type UpdateOptions = { merge?: boolean };
 
-function copyHomeFields(from: Design | Home, to: Design | Home) {
-  const target = to as Record<string, unknown>;
-  const source = from as Record<string, unknown>;
-  for (const k of HOME_FIELDS) {
-    if (source[k] === undefined) delete target[k];
-    else target[k] = structuredClone(source[k]);
-  }
-}
-
-/** 房屋 → 方案。户型换了的话，旧户型上的摆放作废。 */
-function applyHomeToDesign(home: Home, d: Design): Design {
-  const planChanged = (d.floorplanRevision ?? 0) !== (home.floorplanRevision ?? 0) || (d.floorplanId ?? null) !== (home.floorplanId ?? null);
-  copyHomeFields(home, d);
-  if (planChanged) d.placements = [];
-  return d;
-}
-
-async function updateDesignRaw(id: string, change: (design: Design) => Design | Promise<Design>): Promise<{ before: Design; after: Design } | null> {
-  return serialized(`design:${id}`, async () => {
-    const current = await loadDesign(id);
-    if (!current) return null;
-    const before = structuredClone(current);
-    const after = await change(current);
-    await saveDesign(after);
-    return { before, after };
-  });
-}
-
-/** 修改方案；如果改到了房屋字段，同步到房屋和兄弟方案。 */
-export async function updateDesign(id: string, change: (design: Design) => Design | Promise<Design>): Promise<Design | null> {
-  const result = await updateDesignRaw(id, change);
-  if (!result) return null;
-  const { before, after } = result;
-  if (after.homeId && pickHomeFields(before) !== pickHomeFields(after)) {
-    const home = await updateHomeRaw(after.homeId, (h) => {
-      copyHomeFields(after, h);
-      return h;
+/**
+ * 修改方案；改到的房屋字段写回房屋（同一间屋的其他方案随之可见）。
+ * change 抛错时不写入，错误原样抛给调用方。
+ */
+export async function updateDesign(id: string, change: (design: Design) => Design | Promise<Design>, opts: UpdateOptions = {}): Promise<Design | null> {
+  if (!safe(id)) return null;
+  for (let attempt = 0; attempt < 12; attempt++) {
+    const loaded = readDesign(id);
+    if (!loaded) return null;
+    const before = structuredClone(loaded.design);
+    const after = await change(structuredClone(loaded.design));
+    after.updatedAt = Date.now();
+    const committed = transaction(db(), (): { gone: true } | { retry: true } | { design: Design } => {
+      const now = readDesign(id);
+      if (!now) return { gone: true };
+      const conflict = now.version !== loaded.version || now.homeVersion !== loaded.homeVersion;
+      if (conflict && !opts.merge) return { retry: true };
+      const result = conflict ? mergeDesign(before, after, now.design) : after;
+      result.updatedAt = after.updatedAt;
+      let home = now.home;
+      if (home) {
+        const changedHome = homeWithChanges(home, conflict ? now.design : before, result);
+        if (changedHome) {
+          writeHomeRow(changedHome, now.homeVersion + 1);
+          home = changedHome;
+        }
+      }
+      // 这一轮换了户型：摆放在新户型上重新开始（applyConversationPlan 已清空），记在新户型版本下
+      writeDesignRow(result, now.version + 1, home);
+      return { design: readDesign(id)!.design };
     });
-    if (home) await propagate(home, after.id);
+    if ("gone" in committed) return null;
+    if ("design" in committed) return committed.design;
+    await new Promise((r) => setTimeout(r, Math.random() * 10 * (attempt + 1)));
   }
-  return after;
+  throw new Error("The design is being changed by someone else. Try again.");
 }
 
 export async function deleteDesign(id: string): Promise<boolean> {
   if (!safe(id)) return false;
-  return serialized(`design:${id}`, async () => Number(db().prepare("DELETE FROM designs WHERE id = ?").run(id).changes) > 0);
+  return transaction(db(), () => {
+    db().prepare("DELETE FROM rfq_tokens WHERE design_id = ?").run(id);
+    return Number(db().prepare("DELETE FROM designs WHERE id = ?").run(id).changes) > 0;
+  });
 }
 
 // ---------- 房屋 ----------
 export async function loadHome(id: string): Promise<Home | null> {
   if (!safe(id)) return null;
-  return parse<Home>(db().prepare("SELECT data FROM homes WHERE id = ?").get(id));
-}
-
-async function saveHome(h: Home) {
-  h.updatedAt = Date.now();
-  writeHome(h);
-}
-
-/** 同项目（拼柜）的房屋：同目的地、项目名归一化后相同 */
-export async function homesInProject(market: string, project: string): Promise<Home[]> {
-  const key = projectKey(project);
-  if (!key) return [];
-  return parseAll<Home>(db().prepare("SELECT data FROM homes WHERE market = ? AND project_key = ?").all(market, key));
-}
-
-async function saveNewHome(h: Home) {
-  await saveHome(h);
-  return h;
+  return readHome(id)?.home ?? null;
 }
 
 /** 名字留空时，界面按当前语言显示户型名 */
@@ -201,67 +299,90 @@ export async function createHome(input: { name: string; market: string; lang: La
   return { home: (await loadHome(d.homeId!))!, design: (await loadDesign(d.id))! };
 }
 
-async function updateHomeRaw(id: string, change: (home: Home) => Home | Promise<Home>): Promise<Home | null> {
-  return serialized(`home:${id}`, async () => {
-    const current = await loadHome(id);
-    if (!current) return null;
-    const next = await change(current);
-    await saveHome(next);
-    return next;
-  });
-}
-
-/** 修改房屋，并把房屋字段推到它的所有方案。 */
+/** 修改房屋（重试式乐观锁）；方案读取时自动看到新值。 */
 export async function updateHome(id: string, change: (home: Home) => Home | Promise<Home>): Promise<Home | null> {
-  const home = await updateHomeRaw(id, change);
-  if (home) await propagate(home);
-  return home;
-}
-
-async function propagate(home: Home, exceptId?: string) {
-  for (const d of await homeDesigns(home.id)) {
-    if (d.id === exceptId || pickHomeFields(d) === pickHomeFields(home)) continue;
-    await updateDesignRaw(d.id, (x) => applyHomeToDesign(home, x));
+  if (!safe(id)) return null;
+  for (let attempt = 0; attempt < 12; attempt++) {
+    const loaded = readHome(id);
+    if (!loaded) return null;
+    const next = await change(structuredClone(loaded.home));
+    next.updatedAt = Date.now();
+    const ok = transaction(db(), () => {
+      const now = readHome(id);
+      if (!now) return null;
+      if (now.version !== loaded.version) return false;
+      writeHomeRow(next, now.version + 1);
+      return true;
+    });
+    if (ok === null) return null;
+    if (ok) return next;
+    await new Promise((r) => setTimeout(r, Math.random() * 10 * (attempt + 1)));
   }
+  throw new Error("The home is being changed by someone else. Try again.");
 }
 
 export async function deleteHome(id: string): Promise<boolean> {
   if (!safe(id)) return false;
-  for (const d of await homeDesigns(id)) await deleteDesign(d.id);
-  return serialized(`home:${id}`, async () => Number(db().prepare("DELETE FROM homes WHERE id = ?").run(id).changes) > 0);
+  return transaction(db(), () => {
+    db().prepare("DELETE FROM rfq_tokens WHERE design_id IN (SELECT id FROM designs WHERE home_id = ?)").run(id);
+    db().prepare("DELETE FROM designs WHERE home_id = ?").run(id);
+    return Number(db().prepare("DELETE FROM homes WHERE id = ?").run(id).changes) > 0;
+  });
+}
+
+/** 同项目（拼柜）的房屋：同目的地、项目名归一化后相同 */
+export async function homesInProject(market: string, project: string): Promise<Home[]> {
+  const key = projectKey(project);
+  if (!key) return [];
+  return db().prepare("SELECT data FROM homes WHERE market = ? AND project_key = ?").all(market, key).flatMap((r) => parse<Home>(r.data) ?? []);
 }
 
 /**
- * 旧数据迁移：没有 homeId 的方案各自生成一间房屋。
+ * 旧数据迁移：没有房屋（或房屋已不存在）的方案各自生成一间房屋。
  * 空方案（没对话、没摆放、没户型）不迁移，打开旧链接时再按需迁移。
  */
 export async function migrateDesigns(opts: { includeEmpty?: boolean; only?: string } = {}): Promise<number> {
   let count = 0;
-  // 没有房屋、或房屋已经不存在的方案
-  const orphans = parseAll<Design>(db().prepare("SELECT d.data FROM designs d LEFT JOIN homes h ON h.id = d.home_id WHERE h.id IS NULL").all());
+  const orphans = db().prepare(`${SELECT_DESIGN} WHERE h.id IS NULL`).all().flatMap((r) => assemble(r)?.design ?? []);
   for (const d of orphans) {
     if (opts.only && d.id !== opts.only) continue;
     const empty = !d.messages.length && !d.placements.length && !d.importedFloorplan;
     if (empty && !opts.includeEmpty && !opts.only) continue;
-    await serialized(`design:${d.id}`, async () => {
-      const current = await loadDesign(d.id);
-      if (!current || (current.homeId && (await loadHome(current.homeId)))) return;
+    const done = transaction(db(), () => {
+      const now = readDesign(d.id);
+      if (!now || now.home) return false;
+      const current = now.design;
       // 迁移不算一次编辑：保留原来的时间
       const home = homeFromDesign(current);
       home.updatedAt = current.updatedAt ?? current.createdAt;
       current.homeId = home.id;
       current.updatedAt ??= current.createdAt;
-      transaction(db(), () => {
-        writeHome(home);
-        writeDesign(current);
-      });
-      count++;
+      writeHomeRow(home, 1);
+      writeDesignRow(current, now.version + 1, home);
+      return true;
     });
+    if (done) count++;
   }
   return count;
 }
 
 export async function listHomes(): Promise<Home[]> {
   await migrateDesigns();
-  return parseAll<Home>(db().prepare("SELECT data FROM homes ORDER BY COALESCE(updated_at, created_at) DESC").all());
+  return db().prepare("SELECT data FROM homes ORDER BY COALESCE(updated_at, created_at) DESC").all().flatMap((r) => parse<Home>(r.data) ?? []);
+}
+
+// ---------- 工厂回价 token ----------
+/** 每张询价单一个 token：工厂凭它只能查看并回复这一张单，看不到方案的其他内容。 */
+export function rfqToken(designId: string, rfqNo: string): string {
+  const row = db().prepare("SELECT token FROM rfq_tokens WHERE design_id = ? AND rfq_no = ?").get(designId, rfqNo);
+  if (row) return String(row.token);
+  const token = crypto.randomBytes(16).toString("base64url");
+  db().prepare("INSERT OR IGNORE INTO rfq_tokens (token, design_id, rfq_no, created_at) VALUES (?, ?, ?, ?)").run(token, designId, rfqNo, Date.now());
+  return String(db().prepare("SELECT token FROM rfq_tokens WHERE design_id = ? AND rfq_no = ?").get(designId, rfqNo)!.token);
+}
+
+export function resolveRfqToken(token: string): { designId: string; rfqNo: string } | null {
+  if (!/^[A-Za-z0-9_-]{16,64}$/.test(token)) return null;
+  const row = db().prepare("SELECT design_id, rfq_no FROM rfq_tokens WHERE token = ?").get(token);
+  return row ? { designId: String(row.design_id), rfqNo: String(row.rfq_no) } : null;
 }

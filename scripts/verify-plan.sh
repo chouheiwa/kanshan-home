@@ -47,7 +47,7 @@ for i in $(seq 1 60); do S=$(curl -s "$B/api/renders/$J" | python3 -c "import js
 T=$(curl -s "$B/api/renders/$J" | python3 -c "import json,sys;j=json.load(sys.stdin);print(round((j['finishedAt']-j['startedAt'])/1000))")
 [ "$S" = done ] && [ "$(curl -s -o /dev/null -w '%{http_code}' "$B/api/renders/$J/image")" = 200 ] && [ "$T" -le 30 ] && ok "P0-6 服务器效果图（客厅预览）${T}s 出图" || bad "P0-6 效果图 status=$S ${T}s"
 H=$(curl -s "$B/d/$D")
-Q=$(echo "$H" | grep -o "RFQ-$(echo $D | tr a-z A-Z)-0[0-9]" | sort -u | wc -l | tr -d ' ')
+Q=$(echo "$H" | grep -oE "RFQ-[0-9A-F]{8}-0[0-9]" | sort -u | wc -l | tr -d ' ')
 echo "$H" | grep -q "规格（宽×深×高 cm）" && echo "$H" | grep -q "目标出厂价" && echo "$H" | grep -q "交期" && echo "$H" | grep -q "出口五层瓦楞纸箱" && [ "$Q" -ge 1 ] && ok "P0-7 导出页：采购清单 + $Q 张询价单（规格/数量/目标价/交期/包装）" || bad "P0-7 导出"
 
 echo "== P1 =="
@@ -64,7 +64,10 @@ curl -s "$B/api/designs/$D/pool?assume=4" | python3 -c "import json,sys;p=json.l
 T=$(curl -s "$B/api/designs/$D" | python3 -c "import json,sys;print(int(json.load(sys.stdin)['budget']['totalLocal']*0.85))")
 curl -s "$B/api/designs/$D/variants?target=$T" | python3 -c "import json,sys;f=json.load(sys.stdin)['fit'];assert f['reached'];print('✅ 按预算自动配：目标', $T, '→', f['totalLocal'], '·', len(f['swaps']), '件换款')" || bad "按预算自动配"
 curl -s -XPOST "$B/api/designs/$D/quotes" -d '{"rfqNo":"01","mode":"form","lines":[{"itemId":"SOF-JP-3","unitCny":3990}],"deposit":60,"totalCny":5000}' | python3 -c "import json,sys;r=json.load(sys.stdin)['review'];lv=[i['level'] for i in r['issues']];assert lv.count('risk')>=2;print('✅ 工厂回价审阅：', len(r['issues']), '个问题（高价 / 合计不符 / 定金过高等）')" || bad "工厂回价"
-curl -s -o /dev/null -w "%{http_code}" "$B/q/$D/01" | grep -q 200 && ok "工厂在线回价页 /q/$D/01" || bad "工厂回价页"
+QP=$(curl -s "$B/api/designs/$D/quotes" | python3 -c "import json,sys;print(json.load(sys.stdin)['rfqs'][0]['replyPath'])")
+curl -s -o /dev/null -w "%{http_code}" "$B$QP" | grep -q 200 && ok "工厂在线回价页 $QP（询价单专用 token）" || bad "工厂回价页"
+curl -s -o /dev/null -w "%{http_code}" "$B/q/$D/01" | grep -q 404 && ok "旧的 /q/<方案id>/01 链接已失效" || bad "旧回价链接仍可访问"
+echo "$H" | grep -q "$D\|$(echo $D | tr a-z A-Z)" && echo "$H" | grep -o "RFQ-[^<]*" | grep -qi "$D" && bad "询价单号里含方案 id" || ok "询价单号不含方案 id"
 curl -s -XPOST "$B/api/designs/$D/match" -d '{"text":"walnut nightstand W48 S$399"}' | python3 -c "import json,sys;r=json.load(sys.stdin);assert r['matches'][0]['item']['category']=='nightstand';print('✅ 找同款（'+r['via']+'）：', r['matches'][0]['item']['id'], '加进方案 +', r['matches'][0]['addedLocal'])" || bad "找同款"
 H2=$(curl -s "$B/d/$D?lang=zh-Hans")
 for k in 可能区间 入住时间线 工厂回价审阅 验货清单 到货验收 分享配家实录 "在线回价："; do echo "$H2" | grep -q "$k" || { bad "导出页缺「$k」"; continue; }; done && ok "导出页：区间 / 时间线 / 回价审阅 / 验货 / 到货 / 分享文章 / 在线回价链接"

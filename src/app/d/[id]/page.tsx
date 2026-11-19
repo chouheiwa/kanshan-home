@@ -1,7 +1,7 @@
 // 方案导出页：给业主的采购清单（界面语言）+ 给工厂的询价单（简体中文）。可分享、可打印成 PDF。
 import { notFound } from "next/navigation";
 import { headers } from "next/headers";
-import { loadDesign } from "@/lib/home/store";
+import { loadDesign, rfqToken } from "@/lib/home/store";
 import { designFloorplan } from "@/lib/home/floorplan";
 import { findItem } from "@/lib/home/catalog";
 import { findMarket } from "@/lib/home/markets";
@@ -122,7 +122,7 @@ export default async function ExportPage({ params, searchParams }: { params: Pro
   const local = (v: number) => `${m.currency} ${Math.round(v).toLocaleString("en")}`;
   const h = await headers();
   const origin = `${h.get("x-forwarded-proto") ?? "http"}://${h.get("x-forwarded-host") ?? h.get("host") ?? "localhost:3000"}`;
-  const replyPath = (no: string) => `/q/${d.id}/${no.slice(-2)}`;
+  const replyPath = (no: string) => `/q/${rfqToken(d.id, no)}`;
   const rfqs = buildRfqs(d, { replyUrl: (no) => `${origin}${replyPath(no)}` });
   const tl = buildTimeline(b, d.moveIn);
   const why = explainRange(b, m, lang);

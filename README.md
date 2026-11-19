@@ -126,8 +126,9 @@ src/app/homes/new/page.tsx  新增房屋：戶型（匯入 / 示意 / 遲啲加�
 src/app/h/[id]/page.tsx     房屋工作台：頂欄切方案，左邊對話，中間 3D / 平面 / 360° / 效果圖，右邊到岸價同清單；
                             「房屋資料」入面改戶型同牆體、水電走線、送貨尺寸
 src/lib/db.ts               SQLite 數據庫（Node 自帶 node:sqlite，唔使裝依賴），默認 data/kanshan.db，KANSHAN_DB 可改路徑
-src/lib/home/store.ts       房屋表 homes + 方案表 designs；戶型、目的地、送貨尺寸、水電屬於房屋，
-                            任何一邊改咗都會同步到房屋同其他方案（方案保留副本，智能體照舊讀方案）
+src/lib/home/store.ts       房屋表 homes + 方案表 designs；戶型、目的地、送貨尺寸、水電只存喺房屋，讀方案時合併入去；
+                            樂觀鎖：一般修改衝突時重跑，智能體回合用三方合併，唔會阻住其他寫入
+src/app/q/[token]/          工廠回價頁：每張詢價單一個 token，工廠只能睇同回覆嗰一張單
 src/lib/home/summary.ts     房屋 / 方案摘要（卡片用嘅數字、戶型輪廓、效果圖封面）
 src/app/api/homes/          房屋接口：列表、新增、改名、刪除、加方案
 src/lib/home/floorplan.ts   戶型註冊表；如視戶型數據 → 3D 世界座標（與如視模型座標一致）

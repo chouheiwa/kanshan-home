@@ -1,46 +1,87 @@
 // SQLite 数据库（Node 自带的 node:sqlite，不需要额外依赖）。默认文件 data/kanshan.db，可用 KANSHAN_DB 改路径（测试用 ":memory:"）。
-// 房屋、方案各一张表：要查询的字段单独成列，其余整体存 JSON（data 列）。
+//
+// 表：
+//   homes       房屋。户型、目的地、送货尺寸、水电、入住日、项目名只存在这里。
+//   designs     方案。只存方案自己的字段；读取时由 store.ts 合并房屋字段。
+//               plan_key 记录摆放是在哪一版户型上做的，房屋换了户型，旧摆放读出来就是空的。
+//   rfq_tokens  工厂回价链接的 token：一个 token 只能看、只能回一张询价单。
+//   kv_cache    外部接口（知乎）的结果缓存，省额度。
+// 每张业务表都有 version 列，用于乐观并发：写入时版本对不上就重试或合并。
+//
 // 第一次建库时把旧版 data/homes、data/designs 下的 JSON 文件导入进来；旧文件保留不删。
 import fs from "node:fs";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import { projectKey } from "./home/pool";
+import { HOME_FIELDS } from "./home/types";
+import { designTag } from "./home/rfq";
 
-const SCHEMA_VERSION = 1;
+/** 摆放属于哪一版户型。换户型（含重新上传）时 floorplanRevision 一定加 1，所以这个值不会回到旧值。 */
+export const planKey = (x: { floorplanId?: string; floorplanRevision?: number }) => `${x.floorplanId ?? ""}|${x.floorplanRevision ?? 0}`;
 
-function migrate(db: DatabaseSync) {
-  const version = Number(db.prepare("PRAGMA user_version").get()?.user_version ?? 0);
-  if (version >= SCHEMA_VERSION) return;
-  db.exec(`
-    CREATE TABLE IF NOT EXISTS homes (
-      id          TEXT PRIMARY KEY,
-      market      TEXT NOT NULL,
-      project_key TEXT,
-      created_at  INTEGER NOT NULL,
-      updated_at  INTEGER,
-      data        TEXT NOT NULL
-    );
-    CREATE INDEX IF NOT EXISTS homes_project ON homes (market, project_key);
-    CREATE TABLE IF NOT EXISTS designs (
-      id         TEXT PRIMARY KEY,
-      home_id    TEXT,
-      created_at INTEGER NOT NULL,
-      updated_at INTEGER,
-      data       TEXT NOT NULL
-    );
-    CREATE INDEX IF NOT EXISTS designs_home ON designs (home_id, created_at);
-  `);
-}
+type Json = Record<string, unknown>;
 
-/** 旧版文件存储 → 数据库。只在两张表都为空时执行一次。 */
-function importJsonFiles(db: DatabaseSync, root: string, rows: { home: (v: Record<string, unknown>) => unknown[]; design: (v: Record<string, unknown>) => unknown[] }) {
-  const count = (t: string) => Number(db.prepare(`SELECT COUNT(*) AS n FROM ${t}`).get()?.n ?? 0);
-  if (count("homes") || count("designs")) return;
+const MIGRATIONS: ((db: DatabaseSync) => void)[] = [
+  // 1：房屋、方案两张表，数据整体存 JSON
+  (db) => {
+    db.exec(`
+      CREATE TABLE IF NOT EXISTS homes (
+        id TEXT PRIMARY KEY, market TEXT NOT NULL, project_key TEXT,
+        created_at INTEGER NOT NULL, updated_at INTEGER, data TEXT NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS homes_project ON homes (market, project_key);
+      CREATE TABLE IF NOT EXISTS designs (
+        id TEXT PRIMARY KEY, home_id TEXT,
+        created_at INTEGER NOT NULL, updated_at INTEGER, data TEXT NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS designs_home ON designs (home_id, created_at);
+    `);
+    importJsonFiles(db);
+  },
+  // 2：方案不再保存房屋字段的副本；加版本号；回价 token；外部接口缓存
+  (db) => {
+    db.exec(`
+      ALTER TABLE homes ADD COLUMN version INTEGER NOT NULL DEFAULT 0;
+      ALTER TABLE designs ADD COLUMN version INTEGER NOT NULL DEFAULT 0;
+      ALTER TABLE designs ADD COLUMN plan_key TEXT;
+      CREATE TABLE IF NOT EXISTS rfq_tokens (
+        token TEXT PRIMARY KEY, design_id TEXT NOT NULL, rfq_no TEXT NOT NULL, created_at INTEGER NOT NULL,
+        UNIQUE (design_id, rfq_no)
+      );
+      CREATE TABLE IF NOT EXISTS kv_cache (key TEXT PRIMARY KEY, value TEXT NOT NULL, expires_at INTEGER NOT NULL);
+    `);
+    const homes = new Set(db.prepare("SELECT id FROM homes").all().map((r) => String(r.id)));
+    const update = db.prepare("UPDATE designs SET data = ?, plan_key = ? WHERE id = ?");
+    for (const row of db.prepare("SELECT id, home_id, data FROM designs").all()) {
+      if (typeof row.home_id !== "string" || !homes.has(row.home_id)) continue; // 没有房屋的旧方案保持完整，迁移时再拆
+      const d = JSON.parse(String(row.data)) as Json;
+      const key = planKey(d as { floorplanId?: string; floorplanRevision?: number });
+      for (const k of HOME_FIELDS) delete d[k];
+      update.run(JSON.stringify(d), key, String(row.id));
+    }
+  },
+  // 3：询价单号不再包含方案 id（RFQ-<方案id>-01 → RFQ-<摘要>-01），已有回价和验货记录跟着改
+  (db) => {
+    const update = db.prepare("UPDATE designs SET data = ? WHERE id = ?");
+    for (const row of db.prepare("SELECT id, data FROM designs").all()) {
+      const id = String(row.id);
+      const old = `RFQ-${id.toUpperCase()}-`;
+      const text = String(row.data);
+      if (text.includes(old)) update.run(text.split(old).join(`RFQ-${designTag(id)}-`), id);
+    }
+  },
+];
+
+/** 旧版文件存储 → 数据库（只在第 1 版建表时执行）。 */
+function importJsonFiles(db: DatabaseSync) {
+  if (process.env.KANSHAN_DB === ":memory:") return;
+  const root = path.join(process.cwd(), "data");
   const read = (dir: string) => {
     try {
       return fs.readdirSync(dir).filter((f) => f.endsWith(".json") && !f.startsWith(".")).flatMap((f) => {
         try {
           const v = JSON.parse(fs.readFileSync(path.join(dir, f), "utf8"));
-          return v && typeof v.id === "string" && f === `${v.id}.json` ? [v as Record<string, unknown>] : [];
+          return v && typeof v.id === "string" && f === `${v.id}.json` ? [v as Json] : [];
         } catch {
           return [];
         }
@@ -54,10 +95,9 @@ function importJsonFiles(db: DatabaseSync, root: string, rows: { home: (v: Recor
   if (!homes.length && !designs.length) return;
   const insertHome = db.prepare("INSERT OR IGNORE INTO homes (id, market, project_key, created_at, updated_at, data) VALUES (?, ?, ?, ?, ?, ?)");
   const insertDesign = db.prepare("INSERT OR IGNORE INTO designs (id, home_id, created_at, updated_at, data) VALUES (?, ?, ?, ?, ?)");
-  transaction(db, () => {
-    for (const h of homes) insertHome.run(...(rows.home(h) as Parameters<typeof insertHome.run>));
-    for (const d of designs) insertDesign.run(...(rows.design(d) as Parameters<typeof insertDesign.run>));
-  });
+  const num = (v: unknown) => (typeof v === "number" ? v : null);
+  for (const h of homes) insertHome.run(String(h.id), String(h.market ?? "SG"), projectKey(h.project as string) || null, num(h.createdAt) ?? 0, num(h.updatedAt), JSON.stringify(h));
+  for (const d of designs) insertDesign.run(String(d.id), typeof d.homeId === "string" ? d.homeId : null, num(d.createdAt) ?? 0, num(d.updatedAt), JSON.stringify(d));
   console.log(`[db] imported ${homes.length} homes and ${designs.length} designs from JSON files`);
 }
 
@@ -73,19 +113,38 @@ export function transaction<T>(db: DatabaseSync, run: () => T): T {
   }
 }
 
+function migrate(db: DatabaseSync) {
+  const version = Number(db.prepare("PRAGMA user_version").get()?.user_version ?? 0);
+  for (let v = version; v < MIGRATIONS.length; v++) {
+    transaction(db, () => {
+      MIGRATIONS[v](db);
+      db.exec(`PRAGMA user_version = ${v + 1}`);
+    });
+  }
+}
+
 // 开发模式热更新会重新执行模块，连接挂在 globalThis 上复用
 const state = globalThis as typeof globalThis & { kanshanDb?: { file: string; db: DatabaseSync } };
 
-export function openDb(rows: Parameters<typeof importJsonFiles>[2]): DatabaseSync {
+export function db(): DatabaseSync {
   const file = process.env.KANSHAN_DB || path.join(process.cwd(), "data/kanshan.db");
   if (state.kanshanDb?.file === file) return state.kanshanDb.db;
   if (file !== ":memory:") fs.mkdirSync(path.dirname(file), { recursive: true });
-  const db = new DatabaseSync(file, { timeout: 5000 }); // 别的进程（脚本）在写时最多等 5 秒
-  if (file !== ":memory:") db.exec("PRAGMA journal_mode = WAL");
-  db.exec("PRAGMA synchronous = NORMAL");
-  migrate(db);
-  if (file !== ":memory:") importJsonFiles(db, path.join(process.cwd(), "data"), rows);
-  db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
-  state.kanshanDb = { file, db };
-  return db;
+  const conn = new DatabaseSync(file, { timeout: 5000 }); // 别的进程（脚本）在写时最多等 5 秒
+  if (file !== ":memory:") conn.exec("PRAGMA journal_mode = WAL");
+  conn.exec("PRAGMA synchronous = NORMAL");
+  migrate(conn);
+  state.kanshanDb = { file, db: conn };
+  return conn;
+}
+
+/** 简单的键值缓存（带过期时间） */
+export function cacheGet<T>(key: string): T | undefined {
+  const row = db().prepare("SELECT value, expires_at FROM kv_cache WHERE key = ?").get(key);
+  if (!row || Number(row.expires_at) < Date.now()) return undefined;
+  return JSON.parse(String(row.value)) as T;
+}
+
+export function cacheSet(key: string, value: unknown, ttlMs: number) {
+  db().prepare("INSERT OR REPLACE INTO kv_cache (key, value, expires_at) VALUES (?, ?, ?)").run(key, JSON.stringify(value), Date.now() + ttlMs);
 }
