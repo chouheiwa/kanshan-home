@@ -18,6 +18,7 @@ const N = {
   bed3: { en: "Bedroom 3", "zh-Hans": "卧室三", "zh-Hant": "睡房三", ja: "寝室3" },
   bath: { en: "Bathroom", "zh-Hans": "浴室", "zh-Hant": "浴室", ja: "浴室" },
   bath2: { en: "Bathroom 2", "zh-Hans": "浴室二", "zh-Hant": "浴室二", ja: "浴室2" },
+  study: { en: "Study", "zh-Hans": "书房", "zh-Hant": "書房", ja: "書斎" },
 } satisfies Record<string, I18n>;
 
 const SPECS: PresetSpec[] = [
@@ -47,6 +48,62 @@ const SPECS: PresetSpec[] = [
       [8.2, 4.4], // 浴室
       [7.4, 7.4], // 睡房二 ↔ 浴室二
       [9.7, 4.4], // 睡房三
+    ],
+  },
+  {
+    id: "sg-hdb-3rm",
+    market: "SG",
+    name: { en: "Singapore HDB 3-room (~67 m²)", "zh-Hans": "新加坡组屋三房式（约 67㎡）", "zh-Hant": "新加坡組屋三房式（約 67㎡）", ja: "シンガポール HDB 3ルーム（約67㎡）" },
+    blurb: { en: "2 bedrooms, 2 baths, service yard", "zh-Hans": "两房两浴、工作露台", "zh-Hant": "兩房兩浴、工作露台", ja: "2寝室・2浴室・サービスヤード" },
+    rooms: [
+      { id: "living", kind: "living", name: N.living, rect: [0, 0, 6, 4] },
+      { id: "kitchen", kind: "kitchen", name: N.kitchen, rect: [6, 0, 8.6, 2.6] },
+      { id: "yard", kind: "balcony", name: N.yard, rect: [8.6, 0, 9.8, 2.6] },
+      { id: "hall", kind: "other", name: N.hall, rect: [6, 2.6, 8.6, 4] },
+      { id: "master", kind: "bedroom", name: N.master, rect: [0, 4, 3.8, 7.6] },
+      { id: "bed2", kind: "bedroom", name: N.bed2, rect: [3.8, 4, 6.6, 7.6] },
+      { id: "bath", kind: "bathroom", name: N.bath, rect: [6.6, 4, 8.2, 5.8] },
+      { id: "bath2", kind: "bathroom", name: N.bath2, rect: [6.6, 5.8, 8.2, 7.6] },
+    ],
+    doors: [
+      [5.2, 0], // 大门
+      [6, 1.3], // 客厅 ↔ 厨房
+      [8.6, 1.3], // 厨房 ↔ 工作露台
+      [6, 3.3], // 客厅 ↔ 走廊
+      [3.0, 4], // 主卧
+      [4.6, 4], // 卧室二
+      [7.4, 4], // 浴室
+      [6.6, 6.8], // 卧室二 ↔ 浴室二
+    ],
+  },
+  {
+    id: "sg-hdb-5rm",
+    market: "SG",
+    name: { en: "Singapore HDB 5-room (~113 m²)", "zh-Hans": "新加坡组屋五房式（约 113㎡）", "zh-Hant": "新加坡組屋五房式（約 113㎡）", ja: "シンガポール HDB 5ルーム（約113㎡）" },
+    blurb: { en: "3 bedrooms + study, 2 baths", "zh-Hans": "三房加书房、两浴", "zh-Hant": "三房加書房、兩浴", ja: "3寝室＋書斎・2浴室" },
+    rooms: [
+      { id: "study", kind: "other", name: N.study, rect: [-2.8, 0, 0, 3.2] },
+      { id: "living", kind: "living", name: N.living, rect: [0, 0, 7.6, 4.6] },
+      { id: "kitchen", kind: "kitchen", name: N.kitchen, rect: [7.6, 0, 11, 3.0] },
+      { id: "yard", kind: "balcony", name: N.yard, rect: [11, 0, 12.4, 3.0] },
+      { id: "hall", kind: "other", name: N.hall, rect: [7.6, 3.0, 11, 4.6] },
+      { id: "master", kind: "bedroom", name: N.master, rect: [0, 4.6, 4.4, 8.8] },
+      { id: "bed2", kind: "bedroom", name: N.bed2, rect: [4.4, 4.6, 7.6, 8.8] },
+      { id: "bath", kind: "bathroom", name: N.bath, rect: [7.6, 4.6, 9.2, 6.6] },
+      { id: "bath2", kind: "bathroom", name: N.bath2, rect: [7.6, 6.6, 9.2, 8.8] },
+      { id: "bed3", kind: "bedroom", name: N.bed3, rect: [9.2, 4.6, 12.4, 8.8] },
+    ],
+    doors: [
+      [6.6, 0], // 大门
+      [7.6, 1.5], // 客厅 ↔ 厨房
+      [11, 1.5], // 厨房 ↔ 工作露台
+      [7.6, 3.9], // 客厅 ↔ 走廊
+      [0, 1.6], // 客厅 ↔ 书房
+      [3.6, 4.6], // 主卧
+      [5.2, 4.6], // 卧室二
+      [8.4, 4.6], // 浴室
+      [7.6, 7.7], // 卧室二 ↔ 浴室二
+      [10.2, 4.6], // 卧室三
     ],
   },
   {

@@ -117,6 +117,9 @@ export function PoolCard({ st, market, t, locked, patch }: Props) {
   return (
     <div className="soft-card">
       <h3 className="serif">{t("pool")}</h3>
+      {d.estateId && (
+        <a className="btn small-btn" href={`/e/${d.estateId}?lang=${d.lang}`} target="_blank" rel="noreferrer">{t("estateCommunity")} ↗</a>
+      )}
       <label className="field compact">
         <span className="muted small">{t("project")}</span>
         <input key={d.project ?? ""} defaultValue={d.project ?? ""} maxLength={80} placeholder={t("projectPh")} disabled={locked}

@@ -9,6 +9,9 @@ import { MARKETS, findMarket } from "../home/markets";
 import { findExperience, findPerspectives } from "../evidence";
 import { buildTimeline, timelineSummary, validDate } from "../home/timeline";
 import { poolEstimate } from "../home/pool";
+import { ESTATES, findEstate } from "../home/estates";
+import { estateInsights } from "../home/community";
+import { estateMembers } from "../home/communityStore";
 import { findSimilar } from "../home/match";
 import { applyConversationPlan, chatArtifact } from "../home/conversation";
 import { utilityRoutes, validateUtilityPoints } from "../home/utilities";
@@ -217,6 +220,14 @@ export const TOOL_DEFS: ToolDef[] = [
       name: "pool_estimate",
       description: "Estimate sea freight if the user shares containers with neighbours from the same housing project (e.g. the same BTO batch). Uses real neighbours with the same project name if any, otherwise assumes `households` similar homes.",
       parameters: { type: "object", properties: { households: { type: "number", description: "assumed households including the user, 2-8" } } },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "estate_insights",
+      description: "For a home in a listed BTO / condo estate: anonymous totals from neighbours in the same estate — how many households, a whole-estate container estimate, the latest RFQ date for shipping together, and popular picks among homes with the same flat type (only shown when 2+ households chose the same piece). Use when the user asks what neighbours chose, about the estate, or about shipping with the estate.",
+      parameters: { type: "object", properties: {} },
     },
   },
   {
@@ -457,6 +468,27 @@ export async function runTool(name: string, args: Record<string, unknown>, ctx: 
       const m = findMarket(d.market)!;
       const loc = (cny: number) => Math.round(cny * m.perCny);
       return { ok: true, summary: `${p.households} homes · save ${m.currency} ${loc(p.savingCny)}`, data: { households: p.households, assumed: true, total_cbm: p.cbm, mode: p.mode, fcl20: p.fcl20, fcl40: p.fcl40, my_share_local: loc(p.myShareCny), solo_local: loc(p.mySoloCny), saving_local: loc(p.savingCny), currency: m.currency, note: "The side panel shows real neighbours with the same project name; this tool assumes similar volumes." } };
+    }
+    case "estate_insights": {
+      const estate = findEstate(d.estateId);
+      if (!estate)
+        return { ok: true, summary: "not in a listed estate", data: { in_estate: false, note: "This home is not linked to a listed estate. The user can pick one when adding a home (sample estates only for now).", listed: ESTATES.filter((e) => e.market === d.market).map((e) => e.name.en) } };
+      const ins = estateInsights(estate, await estateMembers(estate.id));
+      const mine = ins.layouts.find((l) => l.floorplanId === d.floorplanId);
+      const m = findMarket(estate.market)!;
+      const loc = (cny: number) => Math.round(cny * m.perCny);
+      return {
+        ok: true,
+        summary: `${estate.name.en}: ${ins.households} households`,
+        data: {
+          estate: estate.name.en, sample_estate: true, households: ins.households, with_plan: ins.withPlan, currency: m.currency,
+          same_flat_type: mine ? { households: mine.households, median_landed_local: mine.medianLocal, popular_picks: mine.picks.map((p) => ({ item_id: p.itemId, name: findItem(p.itemId)?.name.en, chosen_by: `${p.count} of ${p.of}` })) } : null,
+          pool: ins.pool ? { households: ins.pool.households, total_cbm: ins.pool.cbm, mode: ins.pool.mode, saving_per_household_local: loc(ins.pool.savingPerHouseholdCny), full_container_cheaper_from_cbm: ins.pool.fclFromCbm } : "needs 2+ households with a plan",
+          ship_together: ins.groupDeadline,
+          community_page: `/e/${estate.id}`,
+          note: "Anonymous totals only — never guess who chose what.",
+        },
+      };
     }
     case "find_similar": {
       const r = await findSimilar(d, { text: str("description") ?? "", priceLocal: num("local_price") });

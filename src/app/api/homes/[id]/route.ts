@@ -4,6 +4,7 @@ import { findMarket } from "@/lib/home/markets";
 import { object } from "@/lib/home/importPlan";
 import { mergeAccess } from "@/lib/home/access";
 import { readBody } from "@/lib/requestBody";
+import { estateProject, findEstate } from "@/lib/home/estates";
 
 export async function GET(_req: Request, ctx: { params: Promise<{ id: string }> }) {
   const home = await loadHome((await ctx.params).id);
@@ -19,12 +20,25 @@ export async function PATCH(req: Request, ctx: { params: Promise<{ id: string }>
   } catch {
     return Response.json({ error: "Invalid home data." }, { status: 400 });
   }
-  const home = await updateHome((await ctx.params).id, (h) => {
+  let home;
+  try {
+    home = await updateHome((await ctx.params).id, (h) => {
     if (typeof body.name === "string") h.name = body.name.trim().slice(0, 60);
     if (typeof body.market === "string" && findMarket(body.market)) h.market = body.market.toUpperCase();
     if (body.access && typeof body.access === "object") h.access = mergeAccess(h.access, object(body.access));
+    // 加入 / 退出楼盘社群；加入时项目名改成楼盘名，和同楼盘的人拼柜
+    if (body.estateId === null) delete h.estateId;
+    else if (typeof body.estateId === "string") {
+      const estate = findEstate(body.estateId);
+      if (!estate || estate.market !== h.market) throw new Error("Unknown estate for this destination.");
+      h.estateId = estate.id;
+      h.project = estateProject(estate);
+    }
     return h;
-  });
+    });
+  } catch (e) {
+    return Response.json({ error: (e as Error).message }, { status: 400 });
+  }
   if (!home) return Response.json({ error: "not found" }, { status: 404 });
   return Response.json(homeSummary(home, await homeDesigns(home.id)));
 }

@@ -718,3 +718,11 @@ textarea { width: 100%; border: 1px solid var(--line); border-radius: 12px; padd
 .factory-form .ex-table input { width: 100px; border: 1px solid var(--line-2); border-radius: 8px; padding: 4px 6px; font-size: 13px; text-align: right; }
 .factory-form .field-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 12px; }
 .factory-done { margin-top: 24px; padding: 20px; border-radius: 16px; background: var(--ok-bg); }
+
+/* 选楼盘（新建房屋第一步） */
+.estate-pick { display: flex; flex-direction: column; gap: 6px; margin-bottom: 14px; }
+.estate-card { cursor: default; text-align: left; }
+.estate-card[aria-current="true"] { outline: 2px solid var(--brand); }
+.estate-card .chip-row { margin-top: 6px; }
+.chip-btn[aria-pressed="true"] { background: var(--brand); border-color: var(--brand); color: var(--on-dark); }
+.link-btn { background: none; border: 0; padding: 0; color: var(--muted); text-decoration: underline; cursor: pointer; align-self: flex-start; }

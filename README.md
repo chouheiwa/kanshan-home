@@ -129,6 +129,9 @@ src/lib/db.ts               SQLite 數據庫（Node 自帶 node:sqlite，唔使�
 src/lib/home/store.ts       房屋表 homes + 方案表 designs；戶型、目的地、送貨尺寸、水電只存喺房屋，讀方案時合併入去；
                             樂觀鎖：一般修改衝突時重跑，智能體回合用三方合併，唔會阻住其他寫入
 src/app/q/[token]/          工廠回價頁：每張詢價單一個 token，工廠只能睇同回覆嗰一張單
+src/lib/home/estates.ts     樓盤註冊表（示例 BTO / 公寓項目）：揀樓盤即帶出戶型、拎鎖匙日期、拼櫃分組
+src/lib/home/community.ts   同樓盤社群：戶數、全樓盤拼櫃、同戶型熱門款式、預算中位數（匿名，少過 2 戶唔顯示）
+src/app/e/[id]/             同樓盤社群頁；智能體工具 estate_insights
 src/lib/home/summary.ts     房屋 / 方案摘要（卡片用嘅數字、戶型輪廓、效果圖封面）
 src/app/api/homes/          房屋接口：列表、新增、改名、刪除、加方案
 src/lib/home/floorplan.ts   戶型註冊表；如視戶型數據 → 3D 世界座標（與如視模型座標一致）

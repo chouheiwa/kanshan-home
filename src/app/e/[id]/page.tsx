@@ -1,0 +1,151 @@
+// 同楼盘社群页：同一个 BTO / 公寓项目的业主放在一起看。只显示匿名聚合，少于 2 户的统计不显示。
+import { notFound } from "next/navigation";
+import { findEstate, suggestedMoveIn } from "@/lib/home/estates";
+import { estateMembers } from "@/lib/home/communityStore";
+import { estateInsights, MIN_SHOWN } from "@/lib/home/community";
+import { loadFloorplan } from "@/lib/home/floorplan";
+import { findItem } from "@/lib/home/catalog";
+import { findMarket } from "@/lib/home/markets";
+import { LANGS, type Lang } from "@/lib/home/types";
+
+export const dynamic = "force-dynamic";
+
+const L = {
+  community: { en: "Estate community", "zh-Hans": "同楼盘社群", "zh-Hant": "同屋苑社群", ja: "同じ物件のコミュニティ" },
+  sample: { en: "Sample estate — names, layouts and key dates are illustrative.", "zh-Hans": "示例楼盘：名称、户型和拿钥匙日期均为示意。", "zh-Hant": "示例屋苑：名稱、戶型同攞鎖匙日期都係示意。", ja: "サンプル物件：名称・間取り・鍵渡し日は例示です。" },
+  keys: { en: "Keys (est.)", "zh-Hans": "预计拿钥匙", "zh-Hant": "預計攞鎖匙", ja: "鍵渡し（予定）" },
+  moveIn: { en: "Suggested move-in", "zh-Hans": "建议入住", "zh-Hant": "建議入住", ja: "入居目安" },
+  households: { en: "Households on Kanshan", "zh-Hans": "在看山配家的户数", "zh-Hant": "喺看山配傢俬嘅戶數", ja: "看山を使っている世帯" },
+  withPlan: { en: "with a furniture plan", "zh-Hans": "户已有家具方案", "zh-Hant": "戶已有傢俬方案", ja: "世帯が家具プランあり" },
+  pool: { en: "Ship together", "zh-Hans": "全楼盘拼柜", "zh-Hant": "全屋苑拼櫃", ja: "まとめて輸送" },
+  poolLine: {
+    en: "{n} households, {cbm} m³ in total → {mode}. Freight {group} together vs {solo} separately: about {save} saved per household.",
+    "zh-Hans": "{n} 户共 {cbm} 立方米 → {mode}。一起走 {group}，各自走合计 {solo}，每户约省 {save}。",
+    "zh-Hant": "{n} 戶共 {cbm} 立方米 → {mode}。一齊走 {group}，各自走合共 {solo}，每戶約慳 {save}。",
+    ja: "{n} 世帯・合計 {cbm} m³ → {mode}。まとめて {group}、別々なら {solo}。1 世帯あたり約 {save} の節約。",
+  },
+  poolLcl: {
+    en: "{n} households, {cbm} m³ in total — still shared-container (LCL), which is priced per m³, so shipping together saves nothing yet. From about {fcl} m³ a full container is cheaper.",
+    "zh-Hans": "{n} 户共 {cbm} 立方米，还是拼箱。拼箱按体积计价，一起走暂时省不了运费；凑到约 {fcl} 立方米，整柜就比拼箱便宜。",
+    "zh-Hant": "{n} 戶共 {cbm} 立方米，仲係拼箱。拼箱按體積計價，一齊走暫時慳唔到運費；夠約 {fcl} 立方米，整櫃就平過拼箱。",
+    ja: "{n} 世帯・合計 {cbm} m³。まだ混載（LCL）で容積課金のため、まとめても運賃は変わりません。約 {fcl} m³ からはコンテナ貸切の方が安くなります。",
+  },
+  poolNone: { en: "Shown once at least 2 households have a furniture plan.", "zh-Hans": "至少 2 户有家具方案后显示。", "zh-Hant": "至少 2 戶有傢俬方案之後顯示。", ja: "家具プランのある世帯が 2 つ以上になると表示されます。" },
+  deadline: { en: "One shipment for the estate", "zh-Hans": "一起走一批货", "zh-Hant": "一齊走一批貨", ja: "物件まとめての出荷" },
+  deadlineLine: {
+    en: "To move in by {moveIn}, send RFQs by {rfq} and pay deposits by {order} (slowest lead time in the group: {lead} days).",
+    "zh-Hans": "按 {moveIn} 入住倒推：最晚 {rfq} 发询价、{order} 付定金（全楼盘最慢的交期 {lead} 天）。",
+    "zh-Hant": "按 {moveIn} 入住倒推：最遲 {rfq} 發詢價、{order} 俾訂金（全屋苑最慢交期 {lead} 日）。",
+    ja: "{moveIn} 入居から逆算：見積依頼は {rfq} まで、手付金は {order} まで（グループ内で最長の納期 {lead} 日）。",
+  },
+  layouts: { en: "By flat type", "zh-Hans": "按户型", "zh-Hant": "按戶型", ja: "間取り別" },
+  units: { en: "units", "zh-Hans": "套", "zh-Hant": "個單位", ja: "戸" },
+  onKanshan: { en: "on Kanshan", "zh-Hans": "户在用", "zh-Hant": "戶喺度用", ja: "世帯が利用中" },
+  median: { en: "Median landed cost", "zh-Hans": "到岸价中位数", "zh-Hant": "到岸價中位數", ja: "到着価格の中央値" },
+  picks: { en: "Popular picks", "zh-Hans": "热门选款", "zh-Hant": "熱門款式", ja: "人気の選択" },
+  pickLine: { en: "{count} of {of} households", "zh-Hans": "{of} 户里 {count} 户选了", "zh-Hant": "{of} 戶入面 {count} 戶揀咗", ja: "{of} 世帯中 {count} 世帯" },
+  noPicks: { en: "Not enough plans yet (needs {n} households choosing the same piece).", "zh-Hans": "数据还不够（同一款至少 {n} 户选了才显示）。", "zh-Hant": "數據未夠（同一款至少 {n} 戶揀咗先顯示）。", ja: "まだデータが足りません（同じ品を {n} 世帯以上が選ぶと表示）。" },
+  privacy: {
+    en: "Only anonymous totals are shown. Nobody's name, plan or prices are visible to neighbours.",
+    "zh-Hans": "这里只显示匿名汇总，邻居看不到任何一户的名字、方案或价格。",
+    "zh-Hant": "呢度只顯示匿名總數，鄰居睇唔到任何一戶嘅名、方案或者價錢。",
+    ja: "匿名の集計のみを表示します。近隣に個人の名前・プラン・価格は見えません。",
+  },
+  join: { en: "Add my home in this estate", "zh-Hans": "加入：在这个楼盘新增我的房屋", "zh-Hant": "加入：喺呢個屋苑新增我嘅屋", ja: "この物件で自宅を追加" },
+  back: { en: "My homes", "zh-Hans": "我的房屋", "zh-Hant": "我嘅屋", ja: "マイホーム" },
+} satisfies Record<string, Record<Lang, string>>;
+
+const fill = (s: string, v: Record<string, string | number>) => s.replace(/\{(\w+)\}/g, (_, k) => String(v[k] ?? ""));
+
+export default async function EstatePage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ lang?: string }> }) {
+  const estate = findEstate((await params).id);
+  if (!estate) notFound();
+  const q = await searchParams;
+  const lang: Lang = LANGS.includes(q.lang as Lang) ? (q.lang as Lang) : "zh-Hans";
+  const t = (k: keyof typeof L) => L[k][lang];
+  const m = findMarket(estate.market)!;
+  const ins = estateInsights(estate, await estateMembers(estate.id));
+  const cny = (v: number) => `${m.currency} ${Math.round(v * m.perCny).toLocaleString("en")}`;
+  const local = (v: number) => `${m.currency} ${Math.round(v).toLocaleString("en")}`;
+
+  return (
+    <main className="export estate">
+      <header className="ex-head">
+        <div>
+          <div className="muted small">Kanshan Home · {t("community")}</div>
+          <h1>{estate.name[lang]}</h1>
+          <div className="muted">
+            {estate.town[lang]} · {estate.kind} · {t("keys")} {estate.keys} · {t("moveIn")} {suggestedMoveIn(estate)}
+          </div>
+        </div>
+        <div className="ex-actions">
+          {LANGS.map((l) => (
+            <a key={l} className={`btn small-btn ${l === lang ? "primary" : ""}`} href={`?lang=${l}`}>
+              {l === "en" ? "EN" : l === "zh-Hans" ? "简" : l === "zh-Hant" ? "繁" : "日"}
+            </a>
+          ))}
+          <a className="btn small-btn" href="/">{t("back")}</a>
+          <a className="btn small-btn primary" href={`/homes/new?estate=${estate.id}`}>{t("join")}</a>
+        </div>
+      </header>
+
+      <section className="ex-summary">
+        <div className="ex-total">
+          <small className="muted">{t("households")}</small>
+          <b>{ins.households}</b>
+          <span className="muted small">{ins.withPlan} {t("withPlan")}</span>
+        </div>
+        <div>
+          <h2>{t("pool")}</h2>
+          <p>
+            {ins.pool && ins.pool.savingPerHouseholdCny <= 0
+              ? fill(t("poolLcl"), { n: ins.pool.households, cbm: ins.pool.cbm, fcl: ins.pool.fclFromCbm })
+              : ins.pool
+              ? fill(t("poolLine"), { n: ins.pool.households, cbm: ins.pool.cbm, mode: ins.pool.mode === "FCL" ? `${ins.pool.fcl20 ? `${ins.pool.fcl20}×20GP ` : ""}${ins.pool.fcl40 ? `${ins.pool.fcl40}×40HQ` : ""}`.trim() : "LCL", group: cny(ins.pool.groupCny), solo: cny(ins.pool.soloCny), save: cny(ins.pool.savingPerHouseholdCny) })
+              : t("poolNone")}
+          </p>
+          {ins.groupDeadline && (
+            <>
+              <h2>{t("deadline")}</h2>
+              <p>{fill(t("deadlineLine"), { moveIn: ins.groupDeadline.moveIn, rfq: ins.groupDeadline.latestRfq, order: ins.groupDeadline.latestOrder, lead: ins.groupDeadline.leadDays })}</p>
+            </>
+          )}
+        </div>
+      </section>
+
+      <h2>{t("layouts")}</h2>
+      {estate.layouts.map((l) => {
+        const li = ins.layouts.find((x) => x.floorplanId === l.floorplanId)!;
+        const fp = loadFloorplan(l.floorplanId);
+        return (
+          <section key={l.floorplanId} className="ex-rfq">
+            <div className="ex-rfq-head">
+              <b>{l.flatType[lang]} · {fp.name[lang]}</b>
+              <span className="muted small">{l.units} {t("units")} · {li.households} {t("onKanshan")}{li.medianLocal ? ` · ${t("median")} ${local(li.medianLocal)}` : ""}</span>
+            </div>
+            {li.picks.length ? (
+              <table className="ex-table">
+                <thead><tr><th>{t("picks")}</th><th className="num"></th></tr></thead>
+                <tbody>
+                  {li.picks.map((p) => {
+                    const it = findItem(p.itemId)!;
+                    return (
+                      <tr key={p.itemId}>
+                        <td>{it.name[lang]} <span className="muted small">· {it.city}</span></td>
+                        <td className="num">{fill(t("pickLine"), { count: p.count, of: p.of })}</td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            ) : (
+              <p className="muted small" style={{ padding: "8px 12px" }}>{fill(t("noPicks"), { n: MIN_SHOWN })}</p>
+            )}
+          </section>
+        );
+      })}
+
+      <p className="muted tiny ex-foot">{t("privacy")} {t("sample")}</p>
+    </main>
+  );
+}

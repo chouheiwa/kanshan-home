@@ -98,11 +98,12 @@ export type Home = {
   utilityPoints?: UtilityPoint[];
   moveIn?: string; // 计划入住日 YYYY-MM-DD（拿钥匙 / 交房后）
   project?: string; // 楼盘 / BTO 项目名，用于同项目拼柜
+  estateId?: string; // 选了楼盘注册表里的楼盘（estates.ts）
   electric?: ElectricSettings; // 电路设计的需求单和房屋条件
 };
 
-/** 方案里跟房屋同步的字段（方案保留一份副本，智能体和预算直接读方案）。 */
-export const HOME_FIELDS = ["market", "awaitingFloorplan", "floorplanRevision", "floorplanId", "importedFloorplan", "access", "utilityPoints", "moveIn", "project", "electric"] as const;
+/** 属于房屋的字段：只存在房屋里，读方案时由 store.ts 合并进来，写方案时改到的写回房屋。 */
+export const HOME_FIELDS = ["market", "awaitingFloorplan", "floorplanRevision", "floorplanId", "importedFloorplan", "access", "utilityPoints", "moveIn", "project", "estateId", "electric"] as const;
 export type HomeField = (typeof HOME_FIELDS)[number];
 
 export type Design = {
@@ -122,6 +123,7 @@ export type Design = {
   access?: Access; // 入户门 / 电梯尺寸（米），用于大件能否进门的检查
   moveIn?: string;
   project?: string;
+  estateId?: string;
   electric?: ElectricSettings;
   placements: Placement[];
   messages: ChatTurn[];

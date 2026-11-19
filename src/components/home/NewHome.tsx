@@ -8,6 +8,7 @@ import { FloorplanImport } from "./PlanTools";
 import { BRIEF_KEY, Brand, Icon, LangSwitch, PlanOutlineSvg, count, toOutline, useLang } from "./ui";
 
 type FpSummary = { id: string; name: Record<string, string>; market?: string; area: number; bedrooms: number };
+type EstateSummary = { id: string; market: string; kind: string; name: Record<string, string>; town: Record<string, string>; keys: string; moveIn: string; households: number; layouts: { floorplanId: string; flatType: Record<string, string>; units: number }[] };
 type Choice = { kind: "sample"; id: string } | { kind: "import"; plan: ImportedFloorplan } | { kind: "later" };
 
 export default function NewHome() {
@@ -22,8 +23,21 @@ export default function NewHome() {
   const [brief, setBrief] = useState("");
   const [moveIn, setMoveIn] = useState("");
   const [project, setProject] = useState("");
+  const [estates, setEstates] = useState<EstateSummary[]>([]);
+  const [estateId, setEstateId] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+
+  useEffect(() => {
+    fetch("/api/estates").then((r) => r.json()).then((list: EstateSummary[]) => {
+      setEstates(list);
+      // 从同楼盘社群页「加入」过来：?estate=<id>
+      const pre = new URLSearchParams(location.search).get("estate");
+      const e = list.find((x) => x.id === pre);
+      if (e) pickEstate(e, e.layouts[0].floorplanId);
+    }).catch(() => {});
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   useEffect(() => {
     fetch("/api/floorplan?list=1").then((r) => r.json()).then((list: FpSummary[]) => setSamples(list)).catch((e) => setError(String(e)));
@@ -37,7 +51,16 @@ export default function NewHome() {
     return () => controller.abort();
   }, [choice]);
 
+  function pickEstate(e: EstateSummary, floorplanId: string) {
+    setEstateId(e.id);
+    setChoice({ kind: "sample", id: floorplanId });
+    setMarket(e.market);
+    setProject(e.name.en);
+    setMoveIn(e.moveIn);
+  }
+
   function pickSample(s: FpSummary) {
+    setEstateId(null);
     setChoice({ kind: "sample", id: s.id });
     if (s.market && MARKETS.some((m) => m.code === s.market)) setMarket(s.market);
   }
@@ -56,6 +79,7 @@ export default function NewHome() {
           importedFloorplan: choice.kind === "import" ? choice.plan : undefined,
           access: { doorW: access.doorW / 100, liftDoorW: access.liftDoorW / 100, liftDepth: access.liftDepth / 100 },
           moveIn: moveIn || undefined, project: project.trim() || undefined,
+          estateId: estateId && choice.kind === "sample" ? estateId : undefined,
         }),
       });
       const data = await res.json();
@@ -106,7 +130,31 @@ export default function NewHome() {
 
           <section className="soft-card step" aria-labelledby="step1">
             <div className="step-head"><span className="step-no">1</span><h2 id="step1">{t("stepPlan")}</h2></div>
-            <button type="button" className={`drop-zone ${choice.kind === "import" ? "done" : ""}`} onClick={() => setImportOpen(true)}>
+            {estates.length > 0 && (
+              <div className="estate-pick">
+                <b>{t("estateTitle")}</b>
+                <small className="muted">{t("estateHint")}</small>
+                <div className="sample-grid">
+                  {estates.map((e) => (
+                    <div key={e.id} className="sample estate-card" aria-current={estateId === e.id}>
+                      <b>{e.name[lang]}</b>
+                      <small>{[e.town[lang], e.kind, `${t("estateKeys")} ${e.keys}`, e.households ? `${e.households} ${t("estateHouseholds")}` : null].filter(Boolean).join(" · ")}</small>
+                      <span className="chip-row">
+                        {e.layouts.map((l) => (
+                          <button key={l.floorplanId} type="button" className="chip-btn" aria-pressed={estateId === e.id && choice.kind === "sample" && choice.id === l.floorplanId} onClick={() => pickEstate(e, l.floorplanId)}>
+                            {l.flatType[lang]}
+                          </button>
+                        ))}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+                {estateId && (
+                  <button type="button" className="link-btn small" onClick={() => setEstateId(null)}>{t("estateNone")}</button>
+                )}
+              </div>
+            )}
+            <button type="button" className={`drop-zone ${choice.kind === "import" ? "done" : ""}`} onClick={() => { setEstateId(null); setImportOpen(true); }}>
               <span className="drop-icon"><Icon name="upload" size={26} /></span>
               <span>
                 <b>{choice.kind === "import" ? `${t("imported")} · ${choice.plan.name[lang]}` : t("dropPlan")}</b>
@@ -116,12 +164,12 @@ export default function NewHome() {
             <div className="divider-label"><span>{t("orSample")}</span></div>
             <div className="sample-grid">
               {samples.map((s) => (
-                <button key={s.id} type="button" className="sample" aria-pressed={choice.kind === "sample" && choice.id === s.id} onClick={() => pickSample(s)}>
+                <button key={s.id} type="button" className="sample" aria-pressed={!estateId && choice.kind === "sample" && choice.id === s.id} onClick={() => pickSample(s)}>
                   <b>{s.name[lang]}</b>
                   <small>{[s.market, `${s.area} m²`, s.bedrooms ? count(s.bedrooms, t("bedroomsN"), lang) : null].filter(Boolean).join(" · ")}</small>
                 </button>
               ))}
-              <button type="button" className="sample" aria-pressed={choice.kind === "later"} onClick={() => setChoice({ kind: "later" })}>
+              <button type="button" className="sample" aria-pressed={choice.kind === "later"} onClick={() => { setEstateId(null); setChoice({ kind: "later" }); }}>
                 <b>{t("laterPlan")}</b>
                 <small>{t("laterPlanHint")}</small>
               </button>

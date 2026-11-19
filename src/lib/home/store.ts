@@ -292,10 +292,16 @@ function homeFromDesign(d: Design, name?: string): Home {
   return h;
 }
 
-export async function createHome(input: { name: string; market: string; lang: Lang; floorplanId: string | null; importedFloorplan?: ImportedFloorplan; access?: Home["access"]; title?: string; moveIn?: string; project?: string }) {
+export async function createHome(input: { name: string; market: string; lang: Lang; floorplanId: string | null; importedFloorplan?: ImportedFloorplan; access?: Home["access"]; title?: string; moveIn?: string; project?: string; estateId?: string }) {
   const d = await createDesign(input.market, input.lang, input.floorplanId, input.importedFloorplan, { name: input.name, title: input.title });
-  if (input.access || input.moveIn || input.project)
-    await updateDesign(d.id, (x) => ({ ...x, ...(input.access ? { access: input.access } : {}), ...(input.moveIn ? { moveIn: input.moveIn } : {}), ...(input.project ? { project: input.project } : {}) }));
+  if (input.access || input.moveIn || input.project || input.estateId)
+    await updateDesign(d.id, (x) => ({
+      ...x,
+      ...(input.access ? { access: input.access } : {}),
+      ...(input.moveIn ? { moveIn: input.moveIn } : {}),
+      ...(input.project ? { project: input.project } : {}),
+      ...(input.estateId ? { estateId: input.estateId } : {}),
+    }));
   return { home: (await loadHome(d.homeId!))!, design: (await loadDesign(d.id))! };
 }
 
@@ -335,6 +341,17 @@ export async function homesInProject(market: string, project: string): Promise<H
   const key = projectKey(project);
   if (!key) return [];
   return db().prepare("SELECT data FROM homes WHERE market = ? AND project_key = ?").all(market, key).flatMap((r) => parse<Home>(r.data) ?? []);
+}
+
+/** 同楼盘的房屋（楼盘注册表里的 estateId） */
+export async function homesInEstate(estateId: string): Promise<Home[]> {
+  return db().prepare("SELECT data FROM homes WHERE json_extract(data, '$.estateId') = ?").all(estateId).flatMap((r) => parse<Home>(r.data) ?? []);
+}
+
+/** 每个楼盘有多少户 */
+export function estateCounts(): Map<string, number> {
+  const rows = db().prepare("SELECT json_extract(data, '$.estateId') AS e, COUNT(*) AS n FROM homes WHERE e IS NOT NULL GROUP BY e").all();
+  return new Map(rows.map((r) => [String(r.e), Number(r.n)]));
 }
 
 /**

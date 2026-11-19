@@ -7,6 +7,7 @@ import { object, validateImportedPlan } from "@/lib/home/importPlan";
 import { mergeAccess } from "@/lib/home/access";
 import { validDate } from "@/lib/home/timeline";
 import { LANGS, type ImportedFloorplan, type Lang } from "@/lib/home/types";
+import { estateProject, findEstate, suggestedMoveIn } from "@/lib/home/estates";
 
 /** 我的房屋：每间屋连同方案摘要 */
 export async function GET() {
@@ -42,12 +43,20 @@ export async function POST(req: Request) {
   if (!importedFloorplan && floorplanId !== null && (typeof floorplanId !== "string" || !listFloorplans().some((f) => f.id === floorplanId)))
     return Response.json({ error: "unknown floor plan" }, { status: 400 });
   const access = input.access && typeof input.access === "object" ? mergeAccess(undefined, object(input.access)) : undefined;
-  const project = typeof input.project === "string" ? input.project.replace(/[\x00-\x1f\x7f]/g, " ").trim().slice(0, 80) || undefined : undefined;
+  let project = typeof input.project === "string" ? input.project.replace(/[\x00-\x1f\x7f]/g, " ").trim().slice(0, 80) || undefined : undefined;
+  // 选了楼盘：目的地、户型必须和楼盘一致；项目名用楼盘名（拼柜分组），没填入住日就按拿钥匙日推一个
+  const estate = typeof input.estateId === "string" ? findEstate(input.estateId) : undefined;
+  if (input.estateId !== undefined && input.estateId !== null && !estate) return Response.json({ error: "unknown estate" }, { status: 400 });
+  if (estate) {
+    if (market.toUpperCase() !== estate.market) return Response.json({ error: "The estate is in another market." }, { status: 400 });
+    if (!importedFloorplan && !estate.layouts.some((l) => l.floorplanId === floorplanId)) return Response.json({ error: "Pick one of the estate's flat types." }, { status: 400 });
+    project = estateProject(estate);
+  }
   const created = await createHome({
     name: name.slice(0, 60), market: market.toUpperCase(), lang: lang as Lang,
     floorplanId: importedFloorplan ? null : (floorplanId as string | null), importedFloorplan, access,
     title: typeof title === "string" ? title.slice(0, 60) : undefined,
-    moveIn: validDate(input.moveIn) ? input.moveIn : undefined, project,
+    moveIn: validDate(input.moveIn) ? input.moveIn : estate ? suggestedMoveIn(estate) : undefined, project, estateId: estate?.id,
   });
   return Response.json(created);
 }
