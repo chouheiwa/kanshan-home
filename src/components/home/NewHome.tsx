@@ -1,0 +1,207 @@
+"use client";
+
+// 新增房屋：户型 → 位置和送货 → 第一个方案（可跳过），建好后直接进工作台。
+import { useEffect, useState } from "react";
+import { MARKETS } from "@/lib/home/markets";
+import { DEFAULT_ACCESS, type Floorplan, type ImportedFloorplan } from "@/lib/home/types";
+import { FloorplanImport } from "./PlanTools";
+import { BRIEF_KEY, Brand, Icon, LangSwitch, PlanOutlineSvg, count, toOutline, useLang } from "./ui";
+
+type FpSummary = { id: string; name: Record<string, string>; market?: string; area: number; bedrooms: number };
+type Choice = { kind: "sample"; id: string } | { kind: "import"; plan: ImportedFloorplan } | { kind: "later" };
+
+export default function NewHome() {
+  const [lang, setLang, t] = useLang();
+  const [samples, setSamples] = useState<FpSummary[]>([]);
+  const [choice, setChoice] = useState<Choice>({ kind: "sample", id: "sg-hdb-4rm" });
+  const [preview, setPreview] = useState<Floorplan | null>(null);
+  const [importOpen, setImportOpen] = useState(false);
+  const [name, setName] = useState("");
+  const [market, setMarket] = useState("SG");
+  const [access, setAccess] = useState({ doorW: Math.round(DEFAULT_ACCESS.doorW * 100), liftDoorW: Math.round(DEFAULT_ACCESS.liftDoorW * 100), liftDepth: Math.round(DEFAULT_ACCESS.liftDepth * 100) });
+  const [brief, setBrief] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+
+  useEffect(() => {
+    fetch("/api/floorplan?list=1").then((r) => r.json()).then((list: FpSummary[]) => setSamples(list)).catch((e) => setError(String(e)));
+  }, []);
+
+  useEffect(() => {
+    if (choice.kind === "import") return setPreview(choice.plan);
+    if (choice.kind === "later") return setPreview(null);
+    const controller = new AbortController();
+    fetch(`/api/floorplan?id=${encodeURIComponent(choice.id)}`, { signal: controller.signal }).then((r) => r.json()).then(setPreview).catch(() => {});
+    return () => controller.abort();
+  }, [choice]);
+
+  function pickSample(s: FpSummary) {
+    setChoice({ kind: "sample", id: s.id });
+    if (s.market && MARKETS.some((m) => m.code === s.market)) setMarket(s.market);
+  }
+
+  async function submit(e: React.FormEvent) {
+    e.preventDefault();
+    if (busy) return;
+    setBusy(true);
+    setError("");
+    try {
+      const res = await fetch("/api/homes", {
+        method: "POST",
+        body: JSON.stringify({
+          name: name.trim(), market, lang,
+          floorplanId: choice.kind === "sample" ? choice.id : null,
+          importedFloorplan: choice.kind === "import" ? choice.plan : undefined,
+          access: { doorW: access.doorW / 100, liftDoorW: access.liftDoorW / 100, liftDepth: access.liftDepth / 100 },
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error ?? `HTTP ${res.status}`);
+      try {
+        if (brief.trim()) sessionStorage.setItem(BRIEF_KEY(data.design.id), brief.trim());
+      } catch {}
+      location.href = `/h/${data.home.id}?plan=${data.design.id}`;
+    } catch (err) {
+      setError((err as Error).message);
+      setBusy(false);
+    }
+  }
+
+  const chips = t("styleChips").split("|");
+  const doors = preview?.doors.length ?? 0;
+  const bedrooms = preview?.rooms.filter((r) => r.kind === "bedroom").length ?? 0;
+
+  return (
+    <div className="page">
+      {importOpen && (
+        <FloorplanImport lang={lang} onClose={() => setImportOpen(false)} onSave={async (plan) => {
+          setChoice({ kind: "import", plan });
+          setImportOpen(false);
+          return true;
+        }} />
+      )}
+      <header className="site-head">
+        <div className="site-brand">
+          <Brand label={t("backHomes")} />
+          <nav className="crumbs" aria-label="breadcrumb">
+            <a href="/">{t("myHomes")}</a>
+            <span aria-hidden="true">/</span>
+            <span aria-current="page">{t("addHome")}</span>
+          </nav>
+        </div>
+        <div className="site-head-end">
+          <LangSwitch lang={lang} onChange={setLang} />
+        </div>
+      </header>
+
+      <main className="page-main new-home">
+        <form className="new-home-form" onSubmit={submit}>
+          <div>
+            <h1 className="display">{t("newHomeTitle")}</h1>
+            <p className="lead">{t("newHomeLead")}</p>
+          </div>
+
+          <section className="soft-card step" aria-labelledby="step1">
+            <div className="step-head"><span className="step-no">1</span><h2 id="step1">{t("stepPlan")}</h2></div>
+            <button type="button" className={`drop-zone ${choice.kind === "import" ? "done" : ""}`} onClick={() => setImportOpen(true)}>
+              <span className="drop-icon"><Icon name="upload" size={26} /></span>
+              <span>
+                <b>{choice.kind === "import" ? `${t("imported")} · ${choice.plan.name[lang]}` : t("dropPlan")}</b>
+                <small>{t("dropPlanHint")}</small>
+              </span>
+            </button>
+            <div className="divider-label"><span>{t("orSample")}</span></div>
+            <div className="sample-grid">
+              {samples.map((s) => (
+                <button key={s.id} type="button" className="sample" aria-pressed={choice.kind === "sample" && choice.id === s.id} onClick={() => pickSample(s)}>
+                  <b>{s.name[lang]}</b>
+                  <small>{[s.market, `${s.area} m²`, s.bedrooms ? count(s.bedrooms, t("bedroomsN"), lang) : null].filter(Boolean).join(" · ")}</small>
+                </button>
+              ))}
+              <button type="button" className="sample" aria-pressed={choice.kind === "later"} onClick={() => setChoice({ kind: "later" })}>
+                <b>{t("laterPlan")}</b>
+                <small>{t("laterPlanHint")}</small>
+              </button>
+            </div>
+          </section>
+
+          <section className="soft-card step" aria-labelledby="step2">
+            <div className="step-head"><span className="step-no">2</span><h2 id="step2">{t("stepPlace")}</h2></div>
+            <div className="field-grid">
+              <label className="field">
+                <span>{t("homeName")}</span>
+                <input value={name} maxLength={60} placeholder={t("homeNamePh")} onChange={(e) => setName(e.target.value)} />
+              </label>
+              <label className="field">
+                <span>{t("shipTo")}</span>
+                <select value={market} onChange={(e) => setMarket(e.target.value)}>
+                  {MARKETS.map((m) => <option key={m.code} value={m.code}>{m.name[lang]} · {m.currency}</option>)}
+                </select>
+              </label>
+            </div>
+            <div className="measure-grid">
+              {(["doorW", "liftDoorW", "liftDepth"] as const).map((k) => (
+                <label key={k} className="measure">
+                  <span>{t(k)}</span>
+                  <span className="measure-value">
+                    <input type="number" min={50} max={300} step={5} value={access[k]} onChange={(e) => setAccess((a) => ({ ...a, [k]: Number(e.target.value) }))} />
+                    <small>cm</small>
+                  </span>
+                </label>
+              ))}
+            </div>
+            <p className="hint">{t("accessHint")}</p>
+          </section>
+
+          <section className="soft-card step" aria-labelledby="step3">
+            <div className="step-head"><span className="step-no muted-no">3</span><h2 id="step3">{t("stepBrief")}</h2><span className="muted small">{t("optional")}</span></div>
+            <label className="field">
+              <span>{t("briefLabel")}</span>
+              <textarea rows={2} maxLength={2000} value={brief} onChange={(e) => setBrief(e.target.value)} placeholder={t("chatExampleStyle")} />
+            </label>
+            <div className="chip-row">
+              {chips.map((c) => (
+                <button key={c} type="button" className="chip-btn" onClick={() => setBrief((b) => (b.includes(c) ? b : `${b.trim()}${b.trim() ? lang === "en" ? ", " : "，" : ""}${c}`))}>{c}</button>
+              ))}
+            </div>
+          </section>
+
+          {error && <p className="error" role="alert">{error}</p>}
+          <div className="form-actions">
+            <a className="btn-pill ghost large" href="/">{t("cancel")}</a>
+            <button className="btn-pill primary large" disabled={busy}>
+              {busy ? t("creatingHome") : t("createHome")} <Icon name="arrow" />
+            </button>
+          </div>
+        </form>
+
+        <aside className="new-home-side" aria-label={t("preview")}>
+          <div className="dark-card plan-preview">
+            <div className="row-between">
+              <b className="serif">{t("preview")}</b>
+              {preview && <span className="chip ok">{count(preview.rooms.length, t("roomsN"), lang)} · {toOutline(preview).area} m²</span>}
+            </div>
+            <div className="plan-preview-canvas">
+              {preview ? <PlanOutlineSvg outline={toOutline(preview)} label={preview.name[lang]} /> : <p>{t("noPreview")}</p>}
+            </div>
+            {preview && (
+              <div className="stat-tiles">
+                <div><small>{t("roomsN")}</small><b>{preview.rooms.length}</b></div>
+                <div><small>{t("bedroomsN")}</small><b>{bedrooms}</b></div>
+                <div><small>{t("doorsN")}</small><b>{doors}</b></div>
+              </div>
+            )}
+          </div>
+          <div className="soft-card next-steps">
+            <b className="serif">{t("afterCreate")}</b>
+            <ol>
+              <li>{t("afterCreate1")}</li>
+              <li>{t("afterCreate2")}</li>
+              <li>{t("afterCreate3")}</li>
+            </ol>
+          </div>
+        </aside>
+      </main>
+    </div>
+  );
+}

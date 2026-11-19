@@ -1,17 +1,24 @@
 import { validateFinishes } from "@/lib/home/finishes";
 import { validateUtilityPoints } from "@/lib/home/utilities";
-import { loadDesign, updateDesign } from "@/lib/home/store";
+import { deleteDesign, homeDesigns, loadDesign, migrateDesigns, updateDesign } from "@/lib/home/store";
+import { mergeAccess } from "@/lib/home/access";
 import { BodyTooLarge, readBody } from "@/lib/requestBody";
 import { report } from "@/lib/home/budget";
 import { findMarket } from "@/lib/home/markets";
 import { designFloorplan, listFloorplans } from "@/lib/home/floorplan";
 import { applyConversationPlan } from "@/lib/home/conversation";
 import { object, validateImportedPlan } from "@/lib/home/importPlan";
-import { DEFAULT_ACCESS, LANGS, type Access, type Lang } from "@/lib/home/types";
+import { LANGS, type Lang } from "@/lib/home/types";
 
 export async function GET(_req: Request, ctx: { params: Promise<{ id: string }> }) {
-  const d = await loadDesign((await ctx.params).id);
+  const id = (await ctx.params).id;
+  let d = await loadDesign(id);
   if (!d) return Response.json({ error: "not found" }, { status: 404 });
+  // 旧方案第一次打开时补建房屋
+  if (!d.homeId) {
+    await migrateDesigns({ only: id });
+    d = (await loadDesign(id)) ?? d;
+  }
   return Response.json({ design: d, ...report(d) });
 }
 
@@ -39,15 +46,8 @@ export async function PATCH(req: Request, ctx: { params: Promise<{ id: string }>
         if (!selected) throw new Error("Unknown sample floor plan.");
         applyConversationPlan(d, selected);
       }
-      if (access) {
-        const input = object(access);
-        const a = { ...DEFAULT_ACCESS, ...d.access };
-        for (const k of Object.keys(DEFAULT_ACCESS) as (keyof Access)[]) {
-          const v = Number(input[k]);
-          if (Number.isFinite(v) && v > 0.3 && v < 5) a[k] = Math.round(v * 100) / 100;
-        }
-        d.access = a;
-      }
+      if (access) d.access = mergeAccess(d.access, object(access));
+      if (typeof body.title === "string") d.title = body.title.trim().slice(0, 60) || undefined;
       if (body.finishes !== undefined) d.finishes = validateFinishes(body.finishes);
       if (body.utilityPoints !== undefined) {
         if (d.awaitingFloorplan) throw new Error("Add a floor plan before marking service points.");
@@ -60,4 +60,13 @@ export async function PATCH(req: Request, ctx: { params: Promise<{ id: string }>
   } catch (e) {
     return Response.json({ error: (e as Error).message }, { status: 422 });
   }
+}
+
+/** 删除方案；房屋至少保留一个方案。 */
+export async function DELETE(_req: Request, ctx: { params: Promise<{ id: string }> }) {
+  const d = await loadDesign((await ctx.params).id);
+  if (!d) return Response.json({ error: "not found" }, { status: 404 });
+  if (d.homeId && (await homeDesigns(d.homeId)).length <= 1) return Response.json({ error: "A home keeps at least one plan." }, { status: 409 });
+  await deleteDesign(d.id);
+  return Response.json({ ok: true });
 }

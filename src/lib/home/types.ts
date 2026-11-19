@@ -76,9 +76,31 @@ export type Placement = {
   rot: number; // 度
 };
 
-export type Design = {
+/** 一间房屋：户型、送货条件、水电点位属于房屋，同一间屋的所有方案共用。 */
+export type Home = {
   id: string;
   createdAt: number;
+  updatedAt?: number;
+  name: string;
+  market: string;
+  awaitingFloorplan?: true;
+  floorplanRevision?: number;
+  floorplanId?: string;
+  importedFloorplan?: ImportedFloorplan;
+  access?: Access;
+  utilityPoints?: UtilityPoint[];
+};
+
+/** 方案里跟房屋同步的字段（方案保留一份副本，智能体和预算直接读方案）。 */
+export const HOME_FIELDS = ["market", "awaitingFloorplan", "floorplanRevision", "floorplanId", "importedFloorplan", "access", "utilityPoints"] as const;
+export type HomeField = (typeof HOME_FIELDS)[number];
+
+export type Design = {
+  id: string;
+  homeId?: string;
+  title?: string;
+  createdAt: number;
+  updatedAt?: number;
   market: string;
   lang: Lang;
   awaitingFloorplan?: true;

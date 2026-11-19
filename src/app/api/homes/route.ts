@@ -1,0 +1,50 @@
+import { BodyTooLarge, readBody } from "@/lib/requestBody";
+import { createHome, listDesigns, listHomes } from "@/lib/home/store";
+import { homeSummary } from "@/lib/home/summary";
+import { findMarket } from "@/lib/home/markets";
+import { listFloorplans } from "@/lib/home/floorplan";
+import { object, validateImportedPlan } from "@/lib/home/importPlan";
+import { mergeAccess } from "@/lib/home/access";
+import { LANGS, type ImportedFloorplan, type Lang } from "@/lib/home/types";
+
+/** 我的房屋：每间屋连同方案摘要 */
+export async function GET() {
+  const homes = await listHomes();
+  const byHome = new Map<string, Awaited<ReturnType<typeof listDesigns>>>();
+  for (const d of (await listDesigns()).sort((a, b) => a.createdAt - b.createdAt)) {
+    if (d.homeId) byHome.set(d.homeId, [...(byHome.get(d.homeId) ?? []), d]);
+  }
+  const out = homes.map((h) => homeSummary(h, byHome.get(h.id) ?? []));
+  out.sort((a, b) => b.updatedAt - a.updatedAt);
+  return Response.json({ homes: out });
+}
+
+/** 新增房屋（同时建第一个方案）：{ name, market, lang, floorplanId | importedFloorplan, access } */
+export async function POST(req: Request) {
+  let input: Record<string, unknown>;
+  try {
+    input = object(JSON.parse((await readBody(req, 6 * 1024 * 1024)).toString("utf8")));
+  } catch (error) {
+    return error instanceof BodyTooLarge
+      ? Response.json({ error: "Home payload is too large." }, { status: 413 })
+      : Response.json({ error: "Invalid home data." }, { status: 400 });
+  }
+  const { name = "", market = "SG", lang = "en", floorplanId = null, title } = input;
+  if (typeof name !== "string" || typeof market !== "string" || !findMarket(market) || !LANGS.includes(lang as Lang))
+    return Response.json({ error: "bad name, market or lang" }, { status: 400 });
+  let importedFloorplan: ImportedFloorplan | undefined;
+  try {
+    if (input.importedFloorplan !== undefined) importedFloorplan = validateImportedPlan(input.importedFloorplan);
+  } catch (e) {
+    return Response.json({ error: (e as Error).message }, { status: 422 });
+  }
+  if (!importedFloorplan && floorplanId !== null && (typeof floorplanId !== "string" || !listFloorplans().some((f) => f.id === floorplanId)))
+    return Response.json({ error: "unknown floor plan" }, { status: 400 });
+  const access = input.access && typeof input.access === "object" ? mergeAccess(undefined, object(input.access)) : undefined;
+  const created = await createHome({
+    name: name.slice(0, 60), market: market.toUpperCase(), lang: lang as Lang,
+    floorplanId: importedFloorplan ? null : (floorplanId as string | null), importedFloorplan, access,
+    title: typeof title === "string" ? title.slice(0, 60) : undefined,
+  });
+  return Response.json(created);
+}

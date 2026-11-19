@@ -124,7 +124,7 @@ export default async function ExportPage({ params, searchParams }: { params: Pro
           ))}
           <ShareButton label={t("share")} done={t("copied")} />
           <PrintButton label={t("print")} />
-          <a className="btn small-btn" href={`/?d=${d.id}`}>
+          <a className="btn small-btn" href={d.homeId ? `/h/${d.homeId}?plan=${d.id}` : `/?d=${d.id}`}>
             {t("studio")}
           </a>
         </div>

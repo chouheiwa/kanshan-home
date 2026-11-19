@@ -30,7 +30,8 @@ cp .env.example .env.local      # 填 LLM_API_KEY；知乎經驗需要 ZHIHU_ACC
 npm run dev                     # http://localhost:3000
 ```
 
-- 不經過大模型生成示範設計：`npx tsx scripts/seed-design.ts SG en sg-hdb-4rm`，然後打開 `/?d=<id>`。
+- 不經過大模型生成示範設計：`npx tsx scripts/seed-design.ts SG en sg-hdb-4rm`，然後打開 `/?d=<id>`（會自動跳到它所在嘅房屋）。
+- 舊數據遷移：首頁會自動把有內容嘅舊方案遷移成「房屋 + 方案」；連空方案一齊遷移用 `npx tsx scripts/migrate-homes.ts --all`。
 - 智能體回歸測試（需要 key）：`npx tsx --env-file=.env.local scripts/agent-eval.ts`。
 - 沒有 key 時驗證整條鏈路：`npx tsx scripts/mock-llm.ts` 啟動模擬接口，再用 `LLM_BASE_URL=http://localhost:4010/v1 LLM_API_KEY=mock npm run dev` 啟動。
 - 效果圖需要安裝 Blender，見下文「效果圖（後端渲染）」。
@@ -109,6 +110,14 @@ src/components/ReviewView.tsx  審閱報告頁
 ## 家裝智能體：結構
 
 ```
+src/app/page.tsx            我的房屋（入口）：每間屋一張卡，最近嗰間放大，看山師傅提醒、最近方案
+src/app/homes/new/page.tsx  新增房屋：戶型（匯入 / 示意 / 遲啲加）→ 送到邊度同送貨尺寸 → 第一句需求
+src/app/h/[id]/page.tsx     房屋工作台：頂欄切方案，左邊對話，中間 3D / 平面 / 360° / 效果圖，右邊到岸價同清單；
+                            「房屋資料」入面改戶型同牆體、水電走線、送貨尺寸
+src/lib/home/store.ts       房屋 data/homes + 方案 data/designs；戶型、目的地、送貨尺寸、水電屬於房屋，
+                            任何一邊改咗都會同步到房屋同其他方案（方案保留副本，智能體照舊讀方案）
+src/lib/home/summary.ts     房屋 / 方案摘要（卡片用嘅數字、戶型輪廓、效果圖封面）
+src/app/api/homes/          房屋接口：列表、新增、改名、刪除、加方案
 src/lib/home/floorplan.ts   戶型註冊表；如視戶型數據 → 3D 世界座標（與如視模型座標一致）
 src/lib/home/presets.ts     內置示意戶型（新加坡組屋四房式、新加坡公寓兩房、東京 2LDK）
 src/lib/home/variants.ts    方案對比：慳錢版 / 品質版（同品類、同風格換款，位置盡量不動）

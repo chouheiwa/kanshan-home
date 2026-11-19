@@ -49,6 +49,8 @@ next-env.d.ts
 /scripts/ocr/ocr
 /data/designs/*
 !/data/designs/.gitkeep
+/data/homes/*
+!/data/homes/.gitkeep
 /data/realsee-cache/
 /data/renders/
 /.next-mock/
