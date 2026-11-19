@@ -60,3 +60,6 @@ next-env.d.ts
 /render/hdri/
 /data/kanshan.db
 /data/kanshan.db-*
+
+# 真实楼盘数据（户型按 HDB 售楼资料描绘，版权归 HDB，不提交）
+/data/estates/

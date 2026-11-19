@@ -154,7 +154,7 @@ export default async function EstatePage({ params, searchParams }: { params: Pro
           <section key={l.floorplanId} className="ex-rfq">
             <div className="ex-rfq-head">
               <b>{l.flatType[lang]} · {fp.name[lang]}</b>
-              <span className="muted small">{l.units} {t("units")} · {li.households} {t("onKanshan")}{li.medianLocal ? ` · ${t("median")} ${local(li.medianLocal)}` : ""}</span>
+              <span className="muted small">{l.units > 0 ? `${l.units} ${t("units")} · ` : ""}{li.households} {t("onKanshan")}{li.medianLocal ? ` · ${t("median")} ${local(li.medianLocal)}` : ""}</span>
             </div>
             {li.picks.length ? (
               <table className="ex-table">
