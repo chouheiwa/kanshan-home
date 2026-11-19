@@ -346,8 +346,8 @@ input, select, textarea { font: inherit; color: var(--ink); }
 .budget-lines details { border-bottom: 1px solid rgba(245, 241, 234, 0.1); }
 .budget-lines summary { display: flex; justify-content: space-between; gap: 10px; padding: 6px 0; cursor: pointer; list-style: none; color: var(--on-dark-muted); }
 .budget-lines summary::-webkit-details-marker { display: none; }
-.budget-lines summary span::before { content: "▸ "; font-size: 10px; }
-.budget-lines details[open] summary span::before { content: "▾ "; }
+.budget-lines summary > span::before { content: "▸ "; font-size: 10px; }
+.budget-lines details[open] summary > span::before { content: "▾ "; }
 .budget-lines summary b { color: var(--on-dark); font-weight: 500; font-family: var(--num); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .budget-lines p { margin: 0 0 8px 12px; font-size: 12px; color: var(--on-dark-muted); line-height: 1.55; }
 .checks { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; font-size: 13px; }
@@ -745,3 +745,41 @@ textarea { width: 100%; border: 1px solid var(--line); border-radius: 12px; padd
 .zh-signals a { color: var(--brand-ink); text-decoration: underline; text-underline-offset: 2px; overflow-wrap: anywhere; }
 .zh-questions { margin: 0; padding: 8px 12px 10px 30px; font-size: 14px; line-height: 1.7; }
 .zh-questions a { color: var(--brand-ink); }
+
+/* ---------- 按房间使用智能体 ---------- */
+.scope-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; padding: 10px 12px 0; }
+.scope-chip { border: 1px solid var(--line-2); background: var(--panel); color: var(--ink-2); border-radius: 999px; padding: 3px 10px; font-size: 12px; min-height: 26px; cursor: pointer; }
+.scope-chip[aria-pressed="true"] { background: var(--brand); border-color: var(--brand); color: #fff; }
+.scope-chip:disabled { opacity: 0.55; cursor: default; }
+.bubble-scope { display: inline-block; margin-bottom: 6px; padding: 2px 8px; border-radius: 999px; background: rgba(61, 90, 64, 0.14); color: var(--brand-ink); font-size: 11px; }
+
+/* ---------- 术语白话 ---------- */
+.term { position: relative; border-bottom: 1px dotted currentColor; cursor: help; outline: none; }
+.term:focus-visible { box-shadow: 0 0 0 2px var(--brand); border-radius: 2px; }
+.term-tip { position: fixed; z-index: 80; display: block;
+  background: var(--panel); color: var(--ink); border: 1px solid var(--line-2); border-radius: 12px; padding: 8px 10px; box-shadow: 0 10px 28px rgba(36, 28, 22, 0.18);
+  font-size: 12px; line-height: 1.55; font-weight: 400; font-family: var(--sans, inherit); text-align: left; white-space: normal; text-transform: none; letter-spacing: 0; text-decoration: none; }
+.term-tip[hidden] { display: none; }
+.term-tip b { display: block; margin-bottom: 2px; font-weight: 600; color: var(--brand-ink); }
+.glossary > summary { list-style: none; cursor: pointer; }
+.glossary > summary::-webkit-details-marker { display: none; }
+.glossary > summary h3::after { content: " ▸"; font-size: 12px; color: var(--muted); }
+.glossary[open] > summary h3::after { content: " ▾"; }
+.glossary dl, .ex-glossary dl { margin: 0; display: flex; flex-direction: column; gap: 10px; font-size: 13px; }
+.glossary dt, .ex-glossary dt { font-weight: 600; }
+.glossary dd, .ex-glossary dd { margin: 2px 0 0; color: var(--ink-2); line-height: 1.55; }
+
+/* ---------- 家庭画像 ---------- */
+.household-card > summary { list-style: none; cursor: pointer; }
+.household-card > summary::-webkit-details-marker { display: none; }
+.household-card > summary h3::after { content: " ▸"; font-size: 12px; color: var(--muted); }
+.household-card[open] > summary h3::after { content: " ▾"; }
+.household-card form { display: flex; flex-direction: column; gap: 10px; align-items: flex-start; }
+.household { display: flex; flex-direction: column; gap: 10px; width: 100%; }
+.household-numbers { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+.household-numbers .field span { min-height: 2.6em; display: flex; align-items: flex-end; }
+.household-flags { display: flex; flex-direction: column; gap: 6px; font-size: 13px; }
+.check-row { display: flex; align-items: flex-start; gap: 8px; cursor: pointer; line-height: 1.4; }
+.check-row input { margin-top: 2px; }
+.household-step { display: flex; flex-direction: column; gap: 6px; margin-top: 8px; }
+.bubble.user .bubble-scope { background: rgba(255, 255, 255, 0.16); color: var(--on-dark); }

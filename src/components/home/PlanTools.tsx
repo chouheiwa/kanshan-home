@@ -6,12 +6,14 @@ import { roomInterior, wallSegments } from "@/lib/home/geometry";
 import { distanceToEdge, ROOM_KINDS } from "@/lib/home/importPlan";
 import { pointInPolygon } from "@/lib/home/layout";
 import { utilityRoutes } from "@/lib/home/utilities";
-import { UTILITY_KINDS, type Finishes, type Floorplan, type ImportedFloorplan, type Lang, type Pt, type UtilityPoint } from "@/lib/home/types";
+import { UTILITY_KINDS, type Finishes, type Floorplan, type ImportedFloorplan, type Lang, type Pt, type Units, type UtilityPoint } from "@/lib/home/types";
+import { fmtArea, fmtRoomLen, metresFromBig } from "@/lib/home/units";
 
 const copy = {
   upload: ["Import floor plan", "匯入戶型圖", "間取り図を取り込む", "导入户型图"],
   file: ["Drawing (PNG, DXF, DWG · up to 5 MB)", "圖紙（PNG、DXF、DWG，最多 5 MB）", "図面（PNG・DXF・DWG、最大5 MB）", "图纸（PNG、DXF、DWG，最多 5 MB）"],
   width: ["Actual plan width (m)", "圖上戶型嘅實際闊度（米）", "間取り全体の実際の幅（m）", "户型的实际宽度（米）"],
+  widthFt: ["Actual plan width (ft)", "圖上戶型嘅實際闊度（呎）", "間取り全体の実際の幅（ft）", "户型的实际宽度（英尺）"],
   scale: ["PNG needs a width. CAD can use the drawing’s units.", "PNG 要填實際闊度，CAD 可以用圖紙單位。", "PNGでは幅が必須です。CADは図面の単位を使用できます。", "PNG 需要填写实际宽度，CAD 可以使用图纸单位。"],
   vision: ["If a vision model is configured, the PNG is sent to that service for recognition.", "如果已設定視覺模型，PNG 會交俾該服務識別。", "画像認識モデルが設定されている場合、PNGはそのサービスに送信されます。", "如果已配置视觉模型，PNG 会发送给该服务识别。"],
   recognize: ["Recognize drawing", "識別圖紙", "図面を認識", "识别图纸"],
@@ -119,7 +121,7 @@ export function PlanDiagram({ fp, lang, points = [], routes = [], onPick, childr
   );
 }
 
-export function FloorplanImport({ lang, onClose, onSave }: { lang: Lang; onClose: () => void; onSave: (plan: ImportedFloorplan) => Promise<boolean> }) {
+export function FloorplanImport({ lang, onClose, onSave, units = "metric" }: { lang: Lang; onClose: () => void; onSave: (plan: ImportedFloorplan) => Promise<boolean>; units?: Units }) {
   const t = translate(lang);
   const [plan, setPlan] = useState<ImportedFloorplan | null>(null);
   const [fileName, setFileName] = useState("");
@@ -139,7 +141,8 @@ export function FloorplanImport({ lang, onClose, onSave }: { lang: Lang; onClose
     try {
       const query = new URLSearchParams({ format });
       const width = String(data.get("width") ?? "").trim();
-      if (width) query.set("width", width);
+      // 英制用户填英尺，接口按米收
+      if (width) query.set("width", units === "imperial" ? String(Math.round(metresFromBig(Number(width), "imperial") * 1000) / 1000) : width);
       const res = await fetch(`/api/floorplan/import?${query}`, { method: "POST", headers: { "Content-Type": "application/octet-stream" }, body: file });
       const body = await res.json();
       if (!res.ok) throw new Error(body.error);
@@ -181,7 +184,7 @@ export function FloorplanImport({ lang, onClose, onSave }: { lang: Lang; onClose
       {!plan ? (
         <form className="plan-upload" onSubmit={(e) => { e.preventDefault(); void recognize(e.currentTarget); }}>
           <label>{t("file")}<input name="plan" type="file" accept=".png,.dxf,.dwg" required disabled={busy} onChange={(e) => setFileName(e.target.files?.[0]?.name ?? "")} /></label>
-          <label>{t("width")}<input name="width" type="number" min={1} max={60} step="any" required={format === "png"} disabled={busy} /></label>
+          <label>{t(units === "imperial" ? "widthFt" : "width")}<input name="width" type="number" min={units === "imperial" ? 3 : 1} max={units === "imperial" ? 200 : 60} step="any" required={format === "png"} disabled={busy} /></label>
           <p>{t("scale")}</p>
           {format === "png" && <p>{t("vision")}</p>}
           <button className="btn primary" disabled={busy}>{t(busy ? "recognizing" : "recognize")}</button>
@@ -189,11 +192,11 @@ export function FloorplanImport({ lang, onClose, onSave }: { lang: Lang; onClose
       ) : (
         <div className="plan-review">
           <div className="plan-toolbar">
-            <h3>{t("review")} · {plan.rooms.reduce((sum, room) => sum + room.area, 0).toFixed(1)} m²</h3>
+            <h3>{t("review")} · {fmtArea(plan.rooms.reduce((sum, room) => sum + room.area, 0), units)}</h3>
             <button className="btn small-btn" disabled={busy} onClick={() => { setPlan(null); setSourceImage(""); setError(""); setEditDoors(false); }}>{t("retry")}</button>
           </div>
           <PlanDiagram fp={plan} lang={lang} onPick={editDoors && !busy ? doorAt : undefined} />
-          <p>{(plan.bounds.maxX - plan.bounds.minX).toFixed(2)} m × {(plan.bounds.maxZ - plan.bounds.minZ).toFixed(2)} m</p>
+          <p>{fmtRoomLen(plan.bounds.maxX - plan.bounds.minX, units)} × {fmtRoomLen(plan.bounds.maxZ - plan.bounds.minZ, units)}</p>
           {sourceImage && <details>
             <summary>{t("original")}</summary>
             {/* eslint-disable-next-line @next/next/no-img-element */}
@@ -203,7 +206,7 @@ export function FloorplanImport({ lang, onClose, onSave }: { lang: Lang; onClose
           <label><input type="checkbox" checked={editDoors} onChange={(e) => setEditDoors(e.target.checked)} /> {t("door")}</label>
           {editDoors && <p>{t("doors")}</p>}
           <div className="plan-room-list">
-            {plan.rooms.map((room) => <label key={room.id}>{room.name[lang]} · {room.area} m²
+            {plan.rooms.map((room) => <label key={room.id}>{room.name[lang]} · {fmtArea(room.area, units)}
               <select value={room.kind} disabled={busy} onChange={(e) => {
                 const kind = ROOM_KINDS.find((k) => k === e.target.value);
                 if (!kind) return;

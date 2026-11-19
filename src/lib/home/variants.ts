@@ -11,14 +11,18 @@ export type VariantMode = "save" | "premium" | "fit";
 export type Swap = { uid: string; from: string; to: string };
 export type Variant = { mode: VariantMode; placements: Placement[]; swaps: Swap[]; totalLocal: number; currency: string; target?: number; reached?: boolean };
 
-// 同品类、至少共享一种风格的候选
-const pool = (cur: CatalogItem) => CATALOG.filter((x) => x.category === cur.category && x.id !== cur.id && x.styles.some((s) => cur.styles.includes(s)));
+// 同品类、至少共享一种风格的候选；座位数、鞋柜容量不能比原来少（家庭画像靠它们）
+const pool = (cur: CatalogItem) =>
+  CATALOG.filter((x) => x.category === cur.category && x.id !== cur.id && x.styles.some((s) => cur.styles.includes(s)) && (x.seatsMax ?? x.seats ?? 0) >= (cur.seats ?? 0) && (x.pairs ?? 0) >= (cur.pairs ?? 0));
+
+/** 限定房间时，只换这些房间里的家具；缺省 = 全屋 */
+const scoped = (rooms?: string[]) => (p: Placement) => !rooms?.length || rooms.includes(p.roomId);
 
 /** 把所有 itemId === from 的摆放换成 to；放不下的件保留原款。返回新摆放和实际换掉的件 */
-function swapAll(fp: Floorplan, placements: Placement[], from: string, to: string): { placements: Placement[]; swaps: Swap[] } {
+function swapAll(fp: Floorplan, placements: Placement[], from: string, to: string, rooms?: string[]): { placements: Placement[]; swaps: Swap[] } {
   let out = [...placements];
   const swaps: Swap[] = [];
-  for (const p of placements.filter((q) => q.itemId === from)) {
+  for (const p of placements.filter((q) => q.itemId === from && scoped(rooms)(q))) {
     const others = out.filter((q) => q.uid !== p.uid);
     let np: Placement | null = { ...p, itemId: to };
     if (!validate(fp, others, np).ok) np = autoPlace(fp, others, p.uid, to, p.roomId);
@@ -34,19 +38,19 @@ function keepOrder(original: Placement[], next: Placement[]) {
   return [...next].sort((a, b) => (order.get(a.uid) ?? 0) - (order.get(b.uid) ?? 0));
 }
 
-export function makeVariant(d: Design, mode: "save" | "premium"): Variant {
+export function makeVariant(d: Design, mode: "save" | "premium", rooms?: string[]): Variant {
   const fp = designFloorplan(d);
   let placements = [...d.placements];
   const swaps: Swap[] = [];
   // 同款的多件（4 把餐椅、2 个床头柜）统一换成同一款
-  for (const id of [...new Set(d.placements.map((p) => p.itemId))]) {
+  for (const id of [...new Set(d.placements.filter(scoped(rooms)).map((p) => p.itemId))]) {
     const cur = findItem(id);
     if (!cur) continue;
     const better = pool(cur)
       .filter((x) => (mode === "save" ? x.priceCny < cur.priceCny : x.priceCny > cur.priceCny))
       .sort((a, b) => (mode === "save" ? a.priceCny - b.priceCny : b.priceCny - a.priceCny));
     for (const cand of better) {
-      const r = swapAll(fp, placements, id, cand.id);
+      const r = swapAll(fp, placements, id, cand.id, rooms);
       if (!r.swaps.length) continue;
       placements = r.placements;
       swaps.push(...r.swaps);
@@ -59,18 +63,18 @@ export function makeVariant(d: Design, mode: "save" | "premium"): Variant {
 }
 
 /** 按目标到岸价（当地货币）自动换款 */
-export function fitBudget(d: Design, target: number): Variant {
+export function fitBudget(d: Design, target: number, rooms?: string[]): Variant {
   const fp = designFloorplan(d);
   const total = (ps: Placement[]) => computeBudget(ps, d.market, d.quotes).totalLocal;
   let placements = [...d.placements];
   let current = total(placements);
   const step = (dir: "down" | "up") => {
     let best: { placements: Placement[]; total: number } | null = null;
-    for (const id of new Set(placements.map((p) => p.itemId))) {
+    for (const id of new Set(placements.filter(scoped(rooms)).map((p) => p.itemId))) {
       const cur = findItem(id);
       if (!cur) continue;
       for (const cand of pool(cur).filter((x) => (dir === "down" ? x.priceCny < cur.priceCny : x.priceCny > cur.priceCny))) {
-        const r = swapAll(fp, placements, id, cand.id);
+        const r = swapAll(fp, placements, id, cand.id, rooms);
         if (!r.swaps.length) continue;
         const t = total(r.placements);
         // 往下：省得最多的一步（换得最少就能进预算）；往上：不超预算的前提下升级最多的一步

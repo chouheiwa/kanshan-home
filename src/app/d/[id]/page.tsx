@@ -12,6 +12,8 @@ import { buildTimeline, STEP_LABEL, timelineSummary } from "@/lib/home/timeline"
 import { arrivalChecklist, QC_GENERAL, qcChecklist } from "@/lib/home/checklists";
 import { reviewQuote } from "@/lib/home/quotes";
 import { shareArticle } from "@/lib/home/share";
+import { fmtArea, fmtDims, fmtVolume, unitsOf } from "@/lib/home/units";
+import { termsIn } from "@/lib/home/glossary";
 import { listJobs } from "@/lib/render/jobs";
 import { LANGS, type Lang } from "@/lib/home/types";
 import { CopyButton, PrintButton, ShareButton } from "@/components/home/ExportActions";
@@ -39,6 +41,8 @@ const L = {
   item: { en: "Item", "zh-Hans": "品名", "zh-Hant": "品名", ja: "品名" },
   qty: { en: "Qty", "zh-Hans": "数量", "zh-Hant": "數量", ja: "数量" },
   size: { en: "Size (cm)", "zh-Hans": "尺寸（cm）", "zh-Hant": "尺寸（cm）", ja: "サイズ（cm）" },
+  sizeIn: { en: "Size (in)", "zh-Hans": "尺寸（英寸）", "zh-Hant": "尺寸（英寸）", ja: "サイズ（in）" },
+  glossary: { en: "Jargon in plain words", "zh-Hans": "术语白话", "zh-Hant": "術語白話", ja: "用語をやさしく" },
   origin: { en: "Made in", "zh-Hans": "产地", "zh-Hant": "產地", ja: "産地" },
   unit: { en: "Unit", "zh-Hans": "单价", "zh-Hant": "單價", ja: "単価" },
   sub: { en: "Subtotal", "zh-Hans": "小计", "zh-Hant": "小計", ja: "小計" },
@@ -133,6 +137,9 @@ export default async function ExportPage({ params, searchParams }: { params: Pro
     return q ? [{ q, rv: reviewQuote(q, r, d.market) }] : [];
   });
   const article = shareArticle(d, lang === "zh-Hans" || lang === "zh-Hant" ? "zh-Hans" : "en");
+  const units = unitsOf(d);
+  // 这份导出里出现过的术语，文末统一用白话解释
+  const terms = termsIn(...explainBudget(b, m, lang).map((r) => r.how), why.range, ...compliance.map((c) => c.message[lang]), ...rfqs.map((r) => r.text), t("lcl"), t("fclOwn"));
 
   // 按房间分组、同款合并数量
   const rooms = fp.rooms
@@ -194,7 +201,7 @@ export default async function ExportPage({ params, searchParams }: { params: Pro
                   <summary>
                     <span>
                       {t(row.key)}
-                      {row.key === "freight" && ` · ${b.cbm} m³ · ${b.freightMode === "FCL" ? `${[b.fcl40 ? `${b.fcl40}×40HQ` : "", b.fcl20 ? `${b.fcl20}×20GP` : ""].filter(Boolean).join(" + ")} ${t("fclOwn")}` : t("lcl")}`}
+                      {row.key === "freight" && ` · ${fmtVolume(b.cbm, units)} · ${b.freightMode === "FCL" ? `${[b.fcl40 ? `${b.fcl40}×40HQ` : "", b.fcl20 ? `${b.fcl20}×20GP` : ""].filter(Boolean).join(" + ")} ${t("fclOwn")}` : t("lcl")}`}
                     </span>
                     <b>{row.cny !== undefined ? money(row.cny) : `${b.leadDays} + ${b.shipDays} ${t("days")}`}</b>
                   </summary>
@@ -226,7 +233,7 @@ export default async function ExportPage({ params, searchParams }: { params: Pro
                 <tr>
                   <th>{t("item")}</th>
                   <th>{t("qty")}</th>
-                  <th>{t("size")}</th>
+                  <th>{t(units === "imperial" ? "sizeIn" : "size")}</th>
                   <th>{t("origin")}</th>
                   <th className="num">{t("unit")}</th>
                   <th className="num">{t("sub")}</th>
@@ -236,7 +243,7 @@ export default async function ExportPage({ params, searchParams }: { params: Pro
                 <tbody key={room.id}>
                   <tr className="ex-room">
                     <td colSpan={6}>
-                      {room.name[lang]} · {room.area} m²
+                      {room.name[lang]} · {fmtArea(room.area, units)}
                     </td>
                   </tr>
                   {lines.map(({ it, n }) => (
@@ -249,7 +256,7 @@ export default async function ExportPage({ params, searchParams }: { params: Pro
                       </td>
                       <td>{n}</td>
                       <td>
-                        {Math.round(it.w * 100)}×{Math.round(it.d * 100)}×{Math.round(it.h * 100)}
+                        {fmtDims([it.w, it.d, it.h], units).replace(/ (cm|in)$/, "")}
                       </td>
                       <td>{it.city}</td>
                       <td className="num">{money(it.priceCny)}</td>
@@ -391,6 +398,20 @@ export default async function ExportPage({ params, searchParams }: { params: Pro
             </div>
             <ZhihuQuestions designId={d.id} lang={lang} />
           </section>
+
+          {terms.length > 0 && (
+            <section className="ex-glossary">
+              <h2>{t("glossary")}</h2>
+              <dl>
+                {terms.map((x) => (
+                  <div key={x.id}>
+                    <dt>{x.label[lang]}</dt>
+                    <dd>{x.plain[lang]}</dd>
+                  </div>
+                ))}
+              </dl>
+            </section>
+          )}
         </>
       )}
       <p className="muted tiny ex-foot">{t("disclaimer")}</p>

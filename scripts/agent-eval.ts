@@ -1,13 +1,20 @@
-// 智能体回归测试：用真实大模型跑 9 条典型指令，统计工具调用成功率、摆放数量、预算和回复。
+// 智能体回归测试：用真实大模型跑 12 条典型指令（含按房间限定、家庭画像），统计工具调用成功率、摆放数量、预算和回复。
 // 需要 .env.local 里的 LLM_API_KEY（任意 OpenAI 兼容接口）。
 //   npx tsx --env-file=.env.local scripts/agent-eval.ts            # 默认不调用知乎（省额度）
 //   npx tsx --env-file=.env.local scripts/agent-eval.ts --zhihu    # 连知乎经验一起测
 import { createDesign, saveDesign } from "../src/lib/home/store";
 import { runAgent } from "../src/lib/agent/agent";
 import { report } from "../src/lib/home/budget";
-import type { AgentEvent } from "../src/lib/home/types";
+import { findItem } from "../src/lib/home/catalog";
+import type { AgentEvent, Design } from "../src/lib/home/types";
 
-const TURNS: { say: string; expect: string[] }[] = [
+// 选中房间以外的家具一件都不能变
+const untouched = (rooms: string[]) => (before: Design, after: Design) => {
+  const outside = (d: Design) => JSON.stringify(d.placements.filter((p) => !rooms.includes(p.roomId)).map((p) => [p.uid, p.itemId, p.roomId, p.x, p.z]).sort());
+  return outside(before) === outside(after);
+};
+
+const TURNS: { say: string; expect: string[]; rooms?: string[]; check?: (before: Design, after: Design) => boolean }[] = [
   { say: "We're a couple in Singapore, just got our HDB 4-room. Japandi style, about SGD 6,000 for the living room and master bedroom.", expect: ["place_item", "get_budget"] },
   { say: "Swap the sofa for something cheaper.", expect: ["replace_item"] },
   { say: "I work from home — please add a desk and chair in Bedroom 2.", expect: ["place_item"] },
@@ -17,6 +24,18 @@ const TURNS: { say: string; expect: string[] }[] = [
   { say: "Please fit the whole plan under SGD 5,500.", expect: ["fit_budget"] },
   { say: "Four households in our BTO project are furnishing at the same time. Would sharing a container save us money?", expect: ["pool_estimate"] },
   { say: "I saw a Castlery 3-seater sofa with oak legs, about 210 cm wide, for S$1,899. Can a factory make something similar for less?", expect: ["find_similar"] },
+  {
+    say: "Just this room: make it feel more luxurious — swap the bed for a nicer one.", rooms: ["master"], expect: ["replace_item"],
+    check: (a, b) => untouched(["master"])(a, b) && JSON.stringify(a.placements) !== JSON.stringify(b.placements),
+  },
+  {
+    say: "There are 8 of us living here and we often host 12 for dinner. We sit on the floor a lot, and the family has about 60 pairs of shoes.", expect: ["set_household"],
+    check: (_a, b) => b.household?.people === 8 && b.household?.guests === 12 && b.household?.floorSeating === true && b.household?.shoes === 60,
+  },
+  {
+    say: "Set up a floor-seating corner here with a low table and cushions, and a bigger dining table for the family.", rooms: ["living"], expect: ["place_item"],
+    check: (a, b) => untouched(["living"])(a, b) && b.placements.some((p) => ["floor_table", "floor_cushion"].includes(findItem(p.itemId)?.category ?? "")),
+  },
 ];
 
 async function main() {
@@ -34,6 +53,7 @@ async function main() {
     const failures: string[] = [];
     const t0 = Date.now();
     let text = "";
+    const before = d;
     try {
       d = await runAgent(
         d,
@@ -47,13 +67,13 @@ async function main() {
           }
           if (e.type === "text") text = e.content;
         },
-        { zhihu },
+        { zhihu, rooms: turn.rooms },
       );
     } catch (e) {
       text = `ERROR ${(e as Error).message}`;
     }
     const names = used.map((u) => u.slice(1));
-    let ok = turn.expect.every((x) => names.includes(x)) && text.length > 0 && !text.startsWith("ERROR");
+    let ok = turn.expect.every((x) => names.includes(x)) && text.length > 0 && !text.startsWith("ERROR") && (!turn.check || turn.check(before, d));
     // 开启知乎时：出完方案后至少 2 条知乎引用，其中 1 条讲海运 / 货代
     if (zhihu && i === 0) {
       const freight = d.notes.some((n) => /海运|货代|拼柜|拼箱|物流|运输|搬家|清关|出口/.test(n.query));
@@ -62,7 +82,7 @@ async function main() {
     }
     if (ok) passed++;
     const b = report(d).budget;
-    console.log(`\n#${i + 1} ${ok ? "PASS" : "FAIL"} (${((Date.now() - t0) / 1000).toFixed(1)}s) — ${turn.say}`);
+    console.log(`\n#${i + 1} ${ok ? "PASS" : "FAIL"} (${((Date.now() - t0) / 1000).toFixed(1)}s) — ${turn.rooms ? `[rooms: ${turn.rooms.join(", ")}] ` : ""}${turn.say}`);
     console.log(`   tools: ${used.join(" ")}`);
     if (failures.length) console.log(`   failed: ${failures.join(" | ")}`);
     console.log(`   items: ${d.placements.length} · total ${b.currency} ${b.totalLocal}`);

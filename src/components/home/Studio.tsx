@@ -14,13 +14,17 @@ import type { AgentEvent, Budget, CatalogItem, ChatArtifact, ComplianceIssue, De
 import type { HomeSummary, PlanSummary } from "@/lib/home/summary";
 import { BRIEF_KEY, Brand, Icon, LangSwitch, PlanOutlineSvg, checkLabel, count, money, rememberLang } from "./ui";
 import { BudgetExtras, PoolCard, QuotesCard, SimilarCard, TimelineCard, freightLabel } from "./Flow";
+import { GlossaryCard, gloss } from "./Gloss";
+import { HouseholdCard } from "./Household";
+import { fmtArea, fmtDims, fmtVolume, inputOf, inputRange, inputUnit, metresFrom, unitsOf } from "@/lib/home/units";
+import type { Household, Units } from "@/lib/home/types";
 
 const Scene3D = dynamic(() => import("./Scene3D"), { ssr: false, loading: () => <div className="scene-loading">3D…</div> });
 
 type State = { design: Design; budget: Budget; compliance: ComplianceIssue[] };
 type FpSummary = { id: string; name: Record<Lang, string>; blurb: Record<Lang, string>; market?: string; area: number; bedrooms: number };
-type Pending = { user: string; tools: ToolTrace[]; artifacts: ChatArtifact[] } | null;
-type DesignPatch = { market?: string; lang?: string; floorplanId?: string; access?: Partial<Access>; finishes?: Finishes; utilityPoints?: UtilityPoint[]; electric?: Record<string, unknown> | null; importedFloorplan?: ImportedFloorplan; expectedFloorplanRevision?: number; replacePlan?: boolean; title?: string; moveIn?: string | null; project?: string; orderStage?: { stage: string; done: boolean } };
+type Pending = { user: string; tools: ToolTrace[]; artifacts: ChatArtifact[]; rooms?: string[] } | null;
+type DesignPatch = { market?: string; lang?: string; floorplanId?: string; access?: Partial<Access>; finishes?: Finishes; utilityPoints?: UtilityPoint[]; electric?: Record<string, unknown> | null; importedFloorplan?: ImportedFloorplan; expectedFloorplanRevision?: number; replacePlan?: boolean; title?: string; moveIn?: string | null; project?: string; orderStage?: { stage: string; done: boolean }; units?: Units; household?: Household };
 type View = "design" | "plan" | "panorama" | "photo" | "walls" | "utilities" | "electrical" | "delivery";
 type RenderInfo = { id: string; status: string; quality: string; roomId: string };
 
@@ -32,7 +36,7 @@ const ARTIFACT_LABEL = {
 } as const;
 const planKey = (homeId: string) => `kanshan-plan:${homeId}`;
 const SEG_COLORS = ["#a9c49f", "#d9b878", "#e7cfa6", "#f5f1ea"];
-const KIND_LABEL = { electric: "compliance", access: "access", size: "kindSize", climate: "kindClimate", quarantine: "kindQuarantine", fragile: "kindFragile", local: "kindLocal" } as const;
+const KIND_LABEL = { electric: "compliance", access: "access", size: "kindSize", climate: "kindClimate", quarantine: "kindQuarantine", fragile: "kindFragile", local: "kindLocal", household: "kindHousehold" } as const;
 
 class SceneBoundary extends Component<{ fallback: ReactNode; children: ReactNode }, { failed: boolean }> {
   state = { failed: false };
@@ -60,6 +64,7 @@ export default function Studio({ homeId }: { homeId: string }) {
   const [pending, setPending] = useState<Pending>(null);
   const [error, setError] = useState("");
   const [hl, setHl] = useState<string | null>(null);
+  const [scope, setScope] = useState<string[]>([]); // 这一轮只改哪些房间；空 = 全屋
   const chatLog = useRef<HTMLDivElement>(null);
 
   const lang: Lang = st?.design.lang ?? "en";
@@ -91,6 +96,7 @@ export default function Studio({ homeId }: { homeId: string }) {
     setView("design");
     setError("");
     setInput("");
+    setScope([]);
     setSt(s);
     if (opts.brief) {
       let brief: string | null = null;
@@ -260,10 +266,11 @@ export default function Studio({ homeId }: { homeId: string }) {
     if (!current || pending || savingRef.current || !text.trim()) return;
     if (!base) setInput("");
     let queuedExport: ChatArtifact | undefined;
+    const rooms = base ? [] : scope;
     setError("");
-    setPending({ user: text, tools: [], artifacts: [] });
+    setPending({ user: text, tools: [], artifacts: [], rooms });
     try {
-      const res = await fetch(`/api/designs/${current.design.id}/chat`, { method: "POST", body: JSON.stringify({ message: text }) });
+      const res = await fetch(`/api/designs/${current.design.id}/chat`, { method: "POST", body: JSON.stringify({ message: text, ...(rooms.length ? { rooms } : {}) }) });
       if (!res.ok || !res.body) throw new Error((await res.json()).error ?? `HTTP ${res.status}`);
       const reader = res.body.getReader();
       const dec = new TextDecoder();
@@ -326,12 +333,16 @@ export default function Studio({ homeId }: { homeId: string }) {
   const defaultRoom = readyPlan ? readyPlan.rooms.find((room) => room.kind === "living") ?? readyPlan.rooms[0] : null;
   const activeRoom = readyPlan ? readyPlan.rooms.find((room) => room.id === panoramaRoom) ?? defaultRoom : null;
   const check = checkLabel(st.compliance.filter((c) => c.level === "risk").length, st.compliance.filter((c) => c.level === "warn").length, lang, t);
-  const homeMeta = [market?.name[lang], home.outline ? `${home.outline.area} m²` : null].filter(Boolean).join(" · ");
+  const units = unitsOf(design);
+  const homeMeta = [market?.name[lang], home.outline ? fmtArea(home.outline.area, units) : null].filter(Boolean).join(" · ");
+  const roomName = (id: string) => readyPlan?.rooms.find((r) => r.id === id)?.name[lang] ?? id;
+  const scoped = readyPlan ? scope.filter((id) => readyPlan.rooms.some((r) => r.id === id)) : [];
+  const glossSeen = new Set<string>(); // 预算卡和检查列表里每个术语只标第一次
   const homeView = isHomeView(view);
   const segs = b.totalCny > 0 ? [b.goodsCny, b.originCny + b.shippingCny + b.insuranceCny, b.dutyCny + b.taxCny, b.assemblyCny].map((v) => (v / b.totalCny) * 100) : [];
 
   const importDialog = importOpen && (
-    <FloorplanImport lang={lang} onClose={() => setImportOpen(false)} onSave={async (plan) => {
+    <FloorplanImport lang={lang} units={units} onClose={() => setImportOpen(false)} onSave={async (plan) => {
       const replacing = !design.awaitingFloorplan;
       if (replacing && !confirm(t("switchFp"))) return false;
       const resume = design.messages.at(-1)?.artifacts?.some((artifact) => artifact.kind === "upload");
@@ -408,6 +419,13 @@ export default function Studio({ homeId }: { homeId: string }) {
         </nav>
         <div className="studio-head-end">
           <LangSwitch lang={lang} disabled={locked} onChange={(l) => void patch({ lang: l })} />
+          <div className="lang-switch" role="group" aria-label={t("unitsLabel")} title={t("unitsLabel")}>
+            {(["metric", "imperial"] as const).map((u) => (
+              <button key={u} type="button" aria-pressed={units === u} disabled={locked} onClick={() => units !== u && void patch({ units: u })}>
+                {u === "metric" ? "cm" : "in"}
+              </button>
+            ))}
+          </div>
           <button type="button" className="btn-pill ghost" aria-pressed={homeView} onClick={() => switchView(homeView ? "design" : "walls")}>
             {homeView ? t("backToPlan") : t("homeInfo")}
           </button>
@@ -440,13 +458,13 @@ export default function Studio({ homeId }: { homeId: string }) {
             )}
             {design.messages.map((m, i) => (
               <div key={i}>
-                <Bubble role={m.role} content={m.content} tools={m.tools} lang={lang} />
+                <Bubble role={m.role} content={m.content} tools={m.tools} lang={lang} rooms={m.rooms?.map(roomName)} onlyLabel={t("scopeOnly")} />
                 {m.artifacts && resultButtons(m.artifacts)}
               </div>
             ))}
             {pending && (
               <>
-                <Bubble role="user" content={pending.user} lang={lang} />
+                <Bubble role="user" content={pending.user} lang={lang} rooms={pending.rooms?.map(roomName)} onlyLabel={t("scopeOnly")} />
                 <Bubble role="assistant" content="" tools={pending.tools} lang={lang} working={t("thinking")} />
                 {resultButtons(pending.artifacts)}
               </>
@@ -457,6 +475,22 @@ export default function Studio({ homeId }: { homeId: string }) {
             e.preventDefault();
             send(input);
           }}>
+            {readyPlan && (
+              <div className="scope-bar" role="group" aria-label={t("scopeLabel")} title={t("scopeHint")}>
+                <span className="muted tiny">{t("scopeLabel")}</span>
+                <button type="button" className="scope-chip" aria-pressed={!scoped.length} disabled={locked} onClick={() => setScope([])}>{t("scopeAll")}</button>
+                {readyPlan.rooms.map((r) => (
+                  <button key={r.id} type="button" className="scope-chip" aria-pressed={scoped.includes(r.id)} disabled={locked}
+                    onClick={() => setScope((cur) => {
+                      const next = cur.includes(r.id) ? cur.filter((x) => x !== r.id) : [...cur, r.id];
+                      // 全部选上等于全屋
+                      return next.length >= readyPlan.rooms.length ? [] : next;
+                    })}>
+                    {r.name[lang]}
+                  </button>
+                ))}
+              </div>
+            )}
             <textarea
               aria-label={t("placeholder")}
               maxLength={8000}
@@ -469,7 +503,7 @@ export default function Studio({ homeId }: { homeId: string }) {
                   send(input);
                 }
               }}
-              placeholder={t("placeholder")}
+              placeholder={scoped.length ? t("scopePlaceholder").replace("{rooms}", scoped.map(roomName).join(lang === "en" ? ", " : "、")) : t("placeholder")}
               disabled={locked}
             />
             <div className="chat-input-bar">
@@ -518,7 +552,8 @@ export default function Studio({ homeId }: { homeId: string }) {
                   </div>
                 }>
                   <Scene3D floorplan={readyPlan} placements={design.placements} catalog={catalog} lang={lang} currency={cur} highlight={hl}
-                    top={view === "plan"} finishes={design.finishes} panoramaRoom={view === "panorama" ? activeRoom ?? undefined : undefined} />
+                    top={view === "plan"} finishes={design.finishes} panoramaRoom={view === "panorama" ? activeRoom ?? undefined : undefined}
+                    units={units} focusRooms={scoped} />
                 </SceneBoundary>
               )}
               {readyPlan && photoRoom && (view === "photo" || view === "panorama") && (
@@ -553,7 +588,7 @@ export default function Studio({ homeId }: { homeId: string }) {
                       </select>
                     </label>
                   </div>
-                  <AccessCard design={design} t={t} onChange={(access) => patch({ access })} />
+                  <AccessCard design={design} t={t} units={units} onChange={(access) => patch({ access })} />
                   <div className="soft-card"><HomeVr key={home.id} designId={home.id} t={t} /></div>
                 </div>
               )}
@@ -600,12 +635,12 @@ export default function Studio({ homeId }: { homeId: string }) {
                 <details key={row.key}>
                   <summary>
                     <span>
-                      {t(row.key)}
-                      {row.key === "freight" && ` · ${b.cbm} m³ · ${freightLabel(b, t)}`}
+                      {gloss(t(row.key), lang, glossSeen)}
+                      {row.key === "freight" && <> · {fmtVolume(b.cbm, units)} · {gloss(freightLabel(b, t), lang, glossSeen)}</>}
                     </span>
                     <b>{row.cny !== undefined ? fmt(row.cny) : `${b.leadDays} + ${b.shipDays} ${t("days")}`}</b>
                   </summary>
-                  <p>{row.how}</p>
+                  <p>{gloss(row.how, lang, glossSeen)}</p>
                 </details>
               ))}
             </div>
@@ -619,13 +654,15 @@ export default function Studio({ homeId }: { homeId: string }) {
                 {st.compliance.map((c, i) => (
                   <li key={i} className={c.level} onMouseEnter={() => setHl(c.uid)} onMouseLeave={() => setHl(null)}>
                     <span className="check-tag">{c.level === "risk" ? "RISK" : c.level === "warn" ? "CHECK" : t("tagNote")} · {t(KIND_LABEL[c.kind])}</span>
-                    {c.message[lang]}
+                    <span>{gloss(c.message[lang], lang, glossSeen)}</span>
                   </li>
                 ))}
               </ul>
               {!pending && <ZhihuSignals designId={design.id} issues={st.compliance} lang={lang} labels={Object.fromEntries(Object.entries(KIND_LABEL).map(([k, v]) => [k, t(v)]))} />}
             </div>
           )}
+
+          <HouseholdCard key={design.homeId} value={design.household} t={t} locked={locked} onSave={(household) => patch({ household })} />
 
           {design.placements.length > 0 && !pending && <ComparePlans designId={design.id} version={JSON.stringify(design.placements) + design.market + design.messages.length + JSON.stringify(design.quotes ?? [])} t={t} lang={lang} currency={b.currency} onApply={(s) => { setSt(s); void refreshHome(); }} />}
 
@@ -659,7 +696,7 @@ export default function Studio({ homeId }: { homeId: string }) {
                       <span className="swatch" style={{ background: it.color }} />
                       <span className="it-name">
                         {it.name[lang]}
-                        <small>{it.city} · {Math.round(it.w * 100)}×{Math.round(it.d * 100)} cm</small>
+                        <small>{it.city} · {fmtDims([it.w, it.d], units)}{readyPlan && scoped.length ? ` · ${roomName(p.roomId)}` : ""}</small>
                       </span>
                       <span className="it-price">{fmt(it.priceCny)}</span>
                     </li>
@@ -681,6 +718,7 @@ export default function Studio({ homeId }: { homeId: string }) {
               ))}
             </div>
           )}
+          <GlossaryCard lang={lang} title={t("glossary")} hint={t("glossaryHint")} />
           <p className="muted tiny">{t("sample")}</p>
         </aside>
       </div>
@@ -848,25 +886,26 @@ function ComparePlans(props: { designId: string; version: string; t: (k: keyof t
 }
 
 /** 入户门 / 电梯尺寸：大件能不能送进屋 */
-function AccessCard({ design, t, onChange }: { design: Design; t: (k: keyof typeof T) => string; onChange: (a: Partial<Access>) => void }) {
+function AccessCard({ design, t, units, onChange }: { design: Design; t: (k: keyof typeof T) => string; units: Units; onChange: (a: Partial<Access>) => void }) {
   const a = { ...DEFAULT_ACCESS, ...design.access };
+  const range = inputRange(units);
   const field = (k: "doorW" | "liftDoorW" | "liftDepth", label: string) => (
     <label className="access-field">
       <span className="muted small">{label}</span>
       <span>
         <input
           type="number"
-          min={50}
-          max={300}
-          step={5}
-          defaultValue={Math.round(a[k] * 100)}
-          key={`${design.id}-${k}-${a[k]}`}
+          min={range.min}
+          max={range.max}
+          step={range.step}
+          defaultValue={inputOf(a[k], units)}
+          key={`${design.id}-${k}-${a[k]}-${units}`}
           onBlur={(e) => {
-            const v = Number(e.target.value) / 100;
-            if (v && v !== a[k]) onChange({ [k]: v });
+            const v = Math.round(metresFrom(Number(e.target.value), units) * 100) / 100;
+            if (v && Math.abs(v - a[k]) > 0.005) onChange({ [k]: v });
           }}
         />{" "}
-        cm
+        {inputUnit(units)}
       </span>
     </label>
   );
@@ -1001,7 +1040,7 @@ function RenderPanel(props: { designId: string; version: string; fp: Floorplan; 
   );
 }
 
-function Bubble({ role, content, tools, lang, working }: { role: "user" | "assistant"; content: string; tools?: ToolTrace[]; lang: Lang; working?: string }) {
+function Bubble({ role, content, tools, lang, working, rooms, onlyLabel }: { role: "user" | "assistant"; content: string; tools?: ToolTrace[]; lang: Lang; working?: string; rooms?: string[]; onlyLabel?: string }) {
   return (
     <div className={`bubble-row ${role}`}>
       {role === "assistant" && (
@@ -1009,27 +1048,30 @@ function Bubble({ role, content, tools, lang, working }: { role: "user" | "assis
         <img className="avatar" src={working ? "/kanshan/sway.gif" : "/kanshan/idle.gif"} width={34} height={34} alt="" />
       )}
       <div className={`bubble ${role}`}>
+        {rooms && rooms.length > 0 && <span className="bubble-scope">{onlyLabel} · {rooms.join(lang === "en" ? ", " : "、")}</span>}
         {tools && tools.length > 0 && (
           <div className="tools">
             {tools.map((x, i) => (
               <span key={i} className={`tool ${x.ok ? "" : "fail"}`} title={x.summary}>
                 {TOOL_LABEL[x.name]?.[lang] ?? x.name}
-                {x.summary && ["place_item", "replace_item", "get_budget", "zhihu_experience", "set_market", "set_move_in", "fit_budget", "pool_estimate", "find_similar", "zhihu_perspectives"].includes(x.name) ? ` · ${x.summary}` : ""}
+                {x.summary && ["place_item", "replace_item", "get_budget", "zhihu_experience", "set_market", "set_move_in", "fit_budget", "pool_estimate", "find_similar", "zhihu_perspectives", "set_household"].includes(x.name) ? ` · ${x.summary}` : ""}
               </span>
             ))}
           </div>
         )}
-        {content ? <Markdownish text={content} /> : working ? <span className="muted">{working}</span> : null}
+        {content ? <Markdownish text={content} lang={role === "assistant" ? lang : undefined} /> : working ? <span className="muted">{working}</span> : null}
       </div>
     </div>
   );
 }
 
-/** 轻量渲染：段落、列表、粗体 */
-function Markdownish({ text }: { text: string }) {
+/** 轻量渲染：段落、列表、粗体；传了 lang 就给术语加白话解释（每条回复每个术语只标一次） */
+function Markdownish({ text, lang }: { text: string; lang?: Lang }) {
   const blocks = text.split(/\n{2,}/);
+  const seen = new Set<string>();
+  const plain = (s: string) => (lang ? gloss(s, lang, seen) : s);
   const inline = (s: string) =>
-    s.split(/(\*\*[^*]+\*\*)/g).map((p, i) => (p.startsWith("**") && p.endsWith("**") ? <b key={i}>{p.slice(2, -2)}</b> : <span key={i}>{p}</span>));
+    s.split(/(\*\*[^*]+\*\*)/g).map((p, i) => (p.startsWith("**") && p.endsWith("**") ? <b key={i}>{plain(p.slice(2, -2))}</b> : <span key={i}>{plain(p)}</span>));
   return (
     <div className="md">
       {blocks.map((b, i) => {

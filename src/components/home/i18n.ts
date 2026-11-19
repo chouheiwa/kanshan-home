@@ -302,6 +302,32 @@ export const T = {
   notReached: { en: "Can't reach this target with same-style swaps.", "zh-Hans": "同风格换款达不到这个目标。", "zh-Hant": "同風格換款去唔到呢個目標。", ja: "同じスタイルの入れ替えでは目標に届きません。" },
   stancePro: { en: "For", "zh-Hans": "支持", "zh-Hant": "支持", ja: "賛成" },
   stanceCon: { en: "Against", "zh-Hans": "反对", "zh-Hant": "反對", ja: "反対" },
+  // ---------- 按房间使用智能体 ----------
+  scopeLabel: { en: "Apply to", "zh-Hans": "作用范围", "zh-Hant": "作用範圍", ja: "対象" },
+  scopeAll: { en: "Whole home", "zh-Hans": "全屋", "zh-Hant": "全屋", ja: "家全体" },
+  scopeHint: { en: "Pick one or more rooms and Kanshan will only change the furniture in them. Wall colour and flooring still apply to the whole home.", "zh-Hans": "选一个或多个房间，看山师傅只改这些房间的家具；墙面颜色和地板仍然对全屋生效。", "zh-Hant": "揀一間或者幾間房，看山師傅淨係改呢啲房嘅傢俬；牆身顏色同地板仍然對全屋生效。", ja: "部屋を 1 つ以上選ぶと、その部屋の家具だけを変更します。壁の色と床は家全体に適用されます。" },
+  scopeOnly: { en: "Only", "zh-Hans": "仅限", "zh-Hant": "只限", ja: "対象" },
+  scopePlaceholder: { en: "Tell Kanshan what to change in {rooms}…", "zh-Hans": "说说{rooms}想怎么改…", "zh-Hant": "講吓{rooms}想點改…", ja: "{rooms}をどう変えたいか教えてください…" },
+  // ---------- 尺寸单位 ----------
+  unitsLabel: { en: "Units", "zh-Hans": "尺寸单位", "zh-Hant": "尺寸單位", ja: "単位" },
+  unitsMetric: { en: "cm / m", "zh-Hans": "厘米 / 米", "zh-Hant": "厘米 / 米", ja: "cm / m" },
+  unitsImperial: { en: "in / ft", "zh-Hans": "英寸 / 英尺", "zh-Hant": "英寸 / 英尺", ja: "インチ / フィート" },
+  // ---------- 家庭画像 ----------
+  household: { en: "Household", "zh-Hans": "家庭画像", "zh-Hant": "家庭畫像", ja: "暮らし方" },
+  householdHint: { en: "How you live, so Kanshan can size the dining table, sofa and storage. Only habits are recorded — never religion or ethnicity.", "zh-Hans": "说说你们怎么生活，看山师傅据此决定餐桌、沙发和收纳的大小。这里只记录生活习惯，不记录宗教或民族。", "zh-Hant": "講吓你哋點樣生活，看山師傅據此決定餐枱、梳化同收納大細。呢度只記錄生活習慣，唔記錄宗教或者民族。", ja: "暮らし方に合わせてテーブル・ソファ・収納の大きさを決めます。記録するのは生活習慣だけで、宗教や民族は記録しません。" },
+  hhPeople: { en: "People living here", "zh-Hans": "常住人数", "zh-Hant": "常住人數", ja: "同居人数" },
+  hhGuests: { en: "Most at the table when hosting", "zh-Hans": "宴客时最多同桌", "zh-Hant": "請客最多同枱", ja: "来客時の最大人数" },
+  hhShoes: { en: "Pairs of shoes in total", "zh-Hans": "全家鞋子（双）", "zh-Hant": "全家鞋（對）", ja: "家族の靴（足）" },
+  hhFloor: { en: "We often sit on the floor (cushions, low table)", "zh-Hans": "习惯席地而坐（地垫、矮桌）", "zh-Hant": "習慣坐地（地墊、矮枱）", ja: "床に座ることが多い（クッション・ローテーブル）" },
+  hhPrayer: { en: "Keep a clear prayer area", "zh-Hans": "需要固定的礼拜 / 祈祷空地", "zh-Hant": "需要固定嘅祈禱空位", ja: "礼拝・お祈りのスペースを空けておきたい" },
+  hhAltar: { en: "We want an altar / prayer cabinet", "zh-Hans": "需要神台 / 佛龛 / 祈祷柜", "zh-Hant": "需要神枱 / 佛龕 / 祈禱櫃", ja: "祭壇・仏壇・祈りのキャビネットがほしい" },
+  hhCooking: { en: "Heavy cooking (stir-fry, deep-fry, curries)", "zh-Hans": "做饭油烟重（爆炒、油炸、咖喱）", "zh-Hant": "煮飯油煙大（爆炒、油炸、咖喱）", ja: "油煙の多い料理をよくする（炒め物・揚げ物・カレー）" },
+  hhSave: { en: "Save household", "zh-Hans": "保存画像", "zh-Hant": "儲存畫像", ja: "保存" },
+  hhEmpty: { en: "Not set yet — fill it in and the checks will cover table size, seating, floor space and shoe storage.", "zh-Hans": "还没填写。填好后，下单前检查会核对餐桌、座位、空地和鞋柜是否够用。", "zh-Hant": "未填。填好之後，落單前檢查會核對餐枱、座位、空位同鞋櫃夠唔夠用。", ja: "未設定です。入力すると、テーブル・座席・床のスペース・靴収納が足りるかを確認します。" },
+  kindHousehold: { en: "Household", "zh-Hans": "家庭画像", "zh-Hant": "家庭畫像", ja: "暮らし方" },
+  // ---------- 术语白话 ----------
+  glossary: { en: "Jargon in plain words", "zh-Hans": "术语白话", "zh-Hant": "術語白話", ja: "用語をやさしく" },
+  glossaryHint: { en: "Words with a dotted underline have a plain explanation — tap or hover over them.", "zh-Hans": "带虚线的词，点一下或把鼠标移上去就能看到白话解释。", "zh-Hant": "有虛線嘅詞，撳一下或者將滑鼠移上去就睇到白話解釋。", ja: "点線の付いた言葉は、タップかマウスを重ねるとやさしい説明が出ます。" },
 } satisfies Record<string, Record<Lang, string>>;
 
 /** 开场示例：按当前市场的货币和地名生成，预算约合人民币 3.3 万 */
@@ -346,6 +372,7 @@ export function starters(lang: Lang, m: { name: Record<Lang, string>; currency: 
 }
 
 export const TOOL_LABEL: Record<string, Record<Lang, string>> = {
+  set_household: { en: "Household profile", "zh-Hans": "记录家庭画像", "zh-Hant": "記錄家庭畫像", ja: "暮らし方を保存" },
   set_move_in: { en: "Move-in date", "zh-Hans": "设入住日", "zh-Hant": "設入伙日", ja: "入居日を設定" },
   fit_budget: { en: "Fit to budget", "zh-Hans": "按预算配", "zh-Hant": "按預算配", ja: "予算に合わせる" },
   pool_estimate: { en: "Container sharing", "zh-Hans": "拼柜估算", "zh-Hant": "拼櫃估算", ja: "共同コンテナ試算" },

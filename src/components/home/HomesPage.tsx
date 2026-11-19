@@ -5,6 +5,7 @@ import { useEffect, useMemo, useState } from "react";
 import { MARKETS } from "@/lib/home/markets";
 import type { HomeSummary, PlanSummary } from "@/lib/home/summary";
 import type { Lang } from "@/lib/home/types";
+import { fmtArea } from "@/lib/home/units";
 import { Brand, Icon, LangSwitch, PlanOutlineSvg, ago, checkLabel, count, money, useLang, type Translate } from "./ui";
 
 const marketName = (code: string, lang: Lang) => MARKETS.find((m) => m.code === code)?.name[lang] ?? code;
@@ -210,7 +211,7 @@ function Cover({ h, lang, t, className }: { h: HomeSummary; lang: Lang; t: Trans
 }
 
 function meta(h: HomeSummary, lang: Lang) {
-  return [marketName(h.market, lang), h.outline ? `${h.outline.area} m²` : null, h.planName?.[lang]].filter(Boolean).join(" · ");
+  return [marketName(h.market, lang), h.outline ? fmtArea(h.outline.area, h.units) : null, h.planName?.[lang]].filter(Boolean).join(" · ");
 }
 
 function status(h: HomeSummary, t: Translate): { label: string; tone: string } {
@@ -275,7 +276,7 @@ function HomeCard({ h, lang, t, onRename, onDelete }: { h: HomeSummary; lang: La
         <div className="home-card-body">
           <div className="row-between">
             <b className="serif">{homeName(h, lang, t)}</b>
-            <span className="muted small nowrap">{[h.market, h.outline ? `${h.outline.area} m²` : null].filter(Boolean).join(" · ")}</span>
+            <span className="muted small nowrap">{[h.market, h.outline ? fmtArea(h.outline.area, h.units) : null].filter(Boolean).join(" · ")}</span>
           </div>
           <div className="row-between small">
             <span className="muted">{count(h.plans.length, t("plansN"), lang)}{p?.items ? ` · ${money(p.currency, cheapest)}` : ""}</span>

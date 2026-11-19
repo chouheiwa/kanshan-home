@@ -9,7 +9,8 @@ import * as THREE from "three";
 import { fabric, stripePaper, tiles, woodFloor, woodGrain } from "./textures";
 import { WALL_H, doorGaps, photoCamera, wallSegments } from "@/lib/home/geometry";
 import { footprint } from "@/lib/home/layout";
-import type { CatalogItem, Finishes, Floorplan, Lang, Placement, Pt, Room } from "@/lib/home/types";
+import { fmtArea, fmtDims } from "@/lib/home/units";
+import type { CatalogItem, Finishes, Floorplan, Lang, Placement, Pt, Room, Units } from "@/lib/home/types";
 
 const WALL_T = 0.12;
 
@@ -23,6 +24,8 @@ type Props = {
   top?: boolean;
   finishes?: Finishes;
   panoramaRoom?: Room;
+  units?: Units;
+  focusRooms?: string[]; // 对话限定的房间：地面加一层高亮
 };
 
 export default function Scene3D(props: Props) {
@@ -84,12 +87,12 @@ export default function Scene3D(props: Props) {
         <meshStandardMaterial color="#e2dcd2" roughness={1} />
       </mesh>
       {fp.rooms.map((r) => (
-        <RoomFloor key={r.id} room={r} lang={props.lang} label={!eye} ceiling={!!eye} finishes={finishes} labels={labels} />
+        <RoomFloor key={r.id} room={r} lang={props.lang} label={!eye} ceiling={!!eye} finishes={finishes} labels={labels} units={props.units ?? "metric"} focus={!eye && !!props.focusRooms?.includes(r.id)} />
       ))}
       <Walls fp={fp} top={!!top} panorama={!!eye} center={{ x: cx, z: cz }} finishes={finishes} />
       {props.placements.map((p) => {
         const it = props.catalog.get(p.itemId);
-        return it ? <Furniture key={p.uid} p={p} item={it} lang={props.lang} currency={props.currency} highlight={!eye && props.highlight === p.uid} still={!!eye} labels={labels} /> : null;
+        return it ? <Furniture key={p.uid} p={p} item={it} lang={props.lang} currency={props.currency} highlight={!eye && props.highlight === p.uid} still={!!eye} labels={labels} units={props.units ?? "metric"} /> : null;
       })}
       <EffectComposer multisampling={0} enableNormalPass={false}>
         <N8AO aoRadius={0.7} distanceFalloff={0.8} intensity={4.5} quality="high" />
@@ -153,7 +156,7 @@ function SceneLabel({ layer, position, title, details }: { layer: HTMLDivElement
 
 // ---------------- 房间与墙 ----------------
 
-function RoomFloor({ room, lang, label, ceiling, finishes, labels }: { room: Room; lang: Lang; label: boolean; ceiling: boolean; finishes?: Finishes; labels: HTMLDivElement }) {
+function RoomFloor({ room, lang, label, ceiling, finishes, labels, units, focus }: { room: Room; lang: Lang; label: boolean; ceiling: boolean; finishes?: Finishes; labels: HTMLDivElement; units: Units; focus: boolean }) {
   const geo = useMemo(() => new THREE.ShapeGeometry(new THREE.Shape(room.polygon.map((p) => new THREE.Vector2(p.x, -p.z)))), [room]);
   const map = useMemo(() => {
     if (room.kind === "living" || room.kind === "bedroom" || room.kind === "other") {
@@ -172,8 +175,13 @@ function RoomFloor({ room, lang, label, ceiling, finishes, labels }: { room: Roo
       {ceiling && <mesh geometry={geo} rotation={[-Math.PI / 2, 0, 0]} position={[0, WALL_H, 0]}>
         <meshStandardMaterial color="#f8f5ec" side={THREE.BackSide} roughness={1} />
       </mesh>}
+      {focus && (
+        <mesh geometry={geo} rotation={[-Math.PI / 2, 0, 0]} position={[0, 0.004, 0]}>
+          <meshBasicMaterial color="#3d5a40" transparent opacity={0.22} depthWrite={false} />
+        </mesh>
+      )}
       {label && (
-        <SceneLabel layer={labels} position={[c.x, 0.03, c.z]} title={`${room.name[lang]} · ${room.area}㎡`} />
+        <SceneLabel layer={labels} position={[c.x, 0.03, c.z]} title={`${focus ? "● " : ""}${room.name[lang]} · ${fmtArea(room.area, units)}`} />
       )}
     </group>
   );
@@ -243,7 +251,7 @@ function Wall({ s, top, finishes }: { s: Seg; top: boolean; finishes?: Finishes 
 
 // ---------------- 家具 ----------------
 
-function Furniture({ p, item, lang, currency, highlight, still, labels }: { p: Placement; item: CatalogItem; lang: Lang; currency: { code: string; perCny: number }; highlight: boolean; still?: boolean; labels: HTMLDivElement }) {
+function Furniture({ p, item, lang, currency, highlight, still, labels, units }: { p: Placement; item: CatalogItem; lang: Lang; currency: { code: string; perCny: number }; highlight: boolean; still?: boolean; labels: HTMLDivElement; units: Units }) {
   const ref = useRef<THREE.Group>(null);
   const born = useRef(performance.now());
   const [hover, setHover] = useState(false);
@@ -278,7 +286,7 @@ function Furniture({ p, item, lang, currency, highlight, still, labels }: { p: P
             <planeGeometry args={[item.w + 0.1, item.d + 0.1]} />
             <meshBasicMaterial color="#1772f6" transparent opacity={0.22} depthWrite={false} />
           </mesh>
-          <SceneLabel layer={labels} position={[0, item.h + 0.3, 0]} title={item.name[lang]} details={`${currency.code} ${local} · ${item.city}`} />
+          <SceneLabel layer={labels} position={[0, item.h + 0.3, 0]} title={item.name[lang]} details={`${currency.code} ${local} · ${fmtDims([item.w, item.d, item.h], units)} · ${item.city}`} />
         </>
       )}
     </group>
@@ -520,6 +528,12 @@ function Procedural({ item }: { item: CatalogItem }) {
             <meshStandardMaterial color={color} emissive="#ffd9a3" emissiveIntensity={0.7} side={THREE.DoubleSide} />
           </mesh>
         </group>
+      );
+    case "cushion":
+      return (
+        <RB size={[w, h, d]} pos={[0, h / 2, 0]} r={Math.min(0.05, h / 2.2)}>
+          <Fabric color={color} />
+        </RB>
       );
     case "rug":
       return (

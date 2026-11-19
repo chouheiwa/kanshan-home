@@ -2,11 +2,13 @@
 // 电器合规和送货入屋在 budget.ts。每条规则独立，返回 ComplianceIssue；规则内容是示意，正式使用前须按当地规定核实。
 import { findItem } from "./catalog";
 import { findMarket } from "./markets";
-import type { CatalogItem, ComplianceIssue, Market, Placement } from "./types";
+import { checkHousehold } from "./household";
+import { fmtCm, unitsOf } from "./units";
+import type { CatalogItem, ComplianceIssue, Household, ImportedFloorplan, Market, Placement, Units } from "./types";
 
-type Ctx = { placements: Placement[]; market: string; floorplanId?: string };
+type Ctx = { placements: Placement[]; market: string; floorplanId?: string; importedFloorplan?: ImportedFloorplan; awaitingFloorplan?: true; units?: Units; household?: Household };
 
-const WOOD = /oak|walnut|pine|beech|ash|wood|bamboo/i;
+const WOOD = /oak|walnut|pine|beech|ash|wood|bamboo|teak|acacia/i;
 const FIBER = /rattan|bamboo|jute|paper cord|wicker|cane|seagrass/i;
 const FRAGILE = /marble|sintered stone|glass|ceramic/i;
 
@@ -35,14 +37,16 @@ function bedSize(ctx: Ctx, m: Market): ComplianceIssue[] {
     if (!it.mattress || bedFits(m, it.mattress)) return [];
     const [w, l] = it.mattress;
     const b = nearestBed(m, w);
-    const local = `${b.name} ${b.w}×${b.l}`;
+    const u = unitsOf(ctx);
+    const china = fmtCm([w, l], u);
+    const local = `${b.name} ${fmtCm([b.w, b.l], u)}`;
     return [{
       uid: p.uid, itemId: it.id, level: "warn" as const, kind: "size" as const,
       message: {
-        en: `${it.name.en}: the frame is built for a Chinese ${w}×${l} cm mattress, but ${m.name.en} mattresses and bedding are sized differently (nearest: ${local} cm). Ask the factory to build the frame for a local ${local} cm mattress, or order the mattress from the same factory.`,
-        "zh-Hans": `${it.name["zh-Hans"]}：床架按国内 ${w}×${l}cm 床垫做，${m.name["zh-Hans"]}常见床垫和床品尺寸不同（最接近的是 ${local}cm），在当地买的床垫会放不进或留空。请工厂按当地 ${local}cm 床垫定做内框，或者连床垫一起向工厂订。`,
-        "zh-Hant": `${it.name["zh-Hant"]}：床架按內地 ${w}×${l}cm 床褥做，${m.name["zh-Hant"]}常見床褥同床品尺寸唔同（最接近係 ${local}cm），喺當地買嘅床褥會放唔入或者有罅。請工廠按當地 ${local}cm 床褥度身做內框，或者連床褥一齊向工廠訂。`,
-        ja: `${it.name.ja}：フレームは中国の ${w}×${l}cm マットレス用です。${m.name.ja}のマットレス・寝具とはサイズが異なります（最も近いのは ${local}cm）。現地の ${local}cm マットレスに合わせた内寸で製作するか、同じ工場でマットレスも注文してください。`,
+        en: `${it.name.en}: the frame is built for a Chinese ${china} mattress, but ${m.name.en} mattresses and bedding are sized differently (nearest: ${local}). Ask the factory to build the frame for a local ${local} mattress, or order the mattress from the same factory.`,
+        "zh-Hans": `${it.name["zh-Hans"]}：床架按国内 ${china} 床垫做，${m.name["zh-Hans"]}常见床垫和床品尺寸不同（最接近的是 ${local}），在当地买的床垫会放不进或留空。请工厂按当地 ${local} 床垫定做内框，或者连床垫一起向工厂订。`,
+        "zh-Hant": `${it.name["zh-Hant"]}：床架按內地 ${china} 床褥做，${m.name["zh-Hant"]}常見床褥同床品尺寸唔同（最接近係 ${local}），喺當地買嘅床褥會放唔入或者有罅。請工廠按當地 ${local} 床褥度身做內框，或者連床褥一齊向工廠訂。`,
+        ja: `${it.name.ja}：フレームは中国の ${china} マットレス用です。${m.name.ja}のマットレス・寝具とはサイズが異なります（最も近いのは ${local}）。現地の ${local} マットレスに合わせた内寸で製作するか、同じ工場でマットレスも注文してください。`,
       },
     }];
   });
@@ -120,7 +124,7 @@ function local(ctx: Ctx, m: Market): ComplianceIssue[] {
 export function checkRules(ctx: Ctx): ComplianceIssue[] {
   const m = findMarket(ctx.market);
   if (!m) return [];
-  return [...bedSize(ctx, m), ...climate(ctx, m), ...fiber(ctx, m), ...fragile(ctx), ...local(ctx, m)];
+  return [...bedSize(ctx, m), ...climate(ctx, m), ...fiber(ctx, m), ...fragile(ctx), ...local(ctx, m), ...checkHousehold({ ...ctx, units: unitsOf(ctx) })];
 }
 
 /** 询价单里要写给工厂的定制要求（简体中文） */
@@ -129,7 +133,8 @@ export function factoryRequirements(items: CatalogItem[], m: Market): string[] {
   for (const it of items) {
     if (it.mattress && !bedFits(m, it.mattress)) {
       const b = nearestBed(m, it.mattress[0]);
-      out.push(`床「${it.id}」：目的地常用床垫为 ${b.name} ${b.w}×${b.l}cm，请按此尺寸定做床架内框（默认 ${it.mattress[0]}×${it.mattress[1]}cm 不适用），并注明加价。`);
+      const inch = m.code === "US" ? `（${fmtCm([b.w, b.l], "imperial")}）` : "";
+      out.push(`床「${it.id}」：目的地常用床垫为 ${b.name} ${b.w}×${b.l}cm${inch}，请按此尺寸定做床架内框（默认 ${it.mattress[0]}×${it.mattress[1]}cm 不适用），并注明加价。`);
     }
     if (FIBER.test(it.material)) out.push(`「${it.id}」为天然纤维材质：请做防霉防虫处理，并提供熏蒸或热处理证明${m.code === "AU" ? "（澳洲检疫必需）" : ""}。`);
     if (FRAGILE.test(it.material)) out.push(`「${it.id}」含石材 / 玻璃：请打木架（ISPM-15 标识），装柜前拍打包照片。`);

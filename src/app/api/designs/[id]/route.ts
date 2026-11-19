@@ -11,6 +11,8 @@ import { applyConversationPlan } from "@/lib/home/conversation";
 import { object, validateImportedPlan } from "@/lib/home/importPlan";
 import { LANGS, ORDER_STAGES, type Lang, type OrderStage } from "@/lib/home/types";
 import { validDate } from "@/lib/home/timeline";
+import { isUnits } from "@/lib/home/units";
+import { mergeHousehold } from "@/lib/home/household";
 
 export async function GET(_req: Request, ctx: { params: Promise<{ id: string }> }) {
   const id = (await ctx.params).id;
@@ -69,6 +71,10 @@ export async function PATCH(req: Request, ctx: { params: Promise<{ id: string }>
         d.order = order;
       }
       if (body.finishes !== undefined) d.finishes = validateFinishes(body.finishes);
+      if (body.units === null) delete d.units;
+      else if (isUnits(body.units)) d.units = body.units;
+      if (body.household === null) delete d.household;
+      else if (body.household !== undefined) d.household = mergeHousehold(d.household, object(body.household));
       if (body.utilityPoints !== undefined) {
         if (d.awaitingFloorplan) throw new Error("Add a floor plan before marking service points.");
         d.utilityPoints = validateUtilityPoints(body.utilityPoints, designFloorplan(d));

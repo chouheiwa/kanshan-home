@@ -8,6 +8,8 @@ import { mergeAccess } from "@/lib/home/access";
 import { validDate } from "@/lib/home/timeline";
 import { LANGS, type ImportedFloorplan, type Lang } from "@/lib/home/types";
 import { estateProject, findEstate, suggestedMoveIn } from "@/lib/home/estates";
+import { isUnits } from "@/lib/home/units";
+import { hasHousehold, mergeHousehold } from "@/lib/home/household";
 
 /** 我的房屋：每间屋连同方案摘要 */
 export async function GET() {
@@ -43,6 +45,7 @@ export async function POST(req: Request) {
   if (!importedFloorplan && floorplanId !== null && (typeof floorplanId !== "string" || !listFloorplans().some((f) => f.id === floorplanId)))
     return Response.json({ error: "unknown floor plan" }, { status: 400 });
   const access = input.access && typeof input.access === "object" ? mergeAccess(undefined, object(input.access)) : undefined;
+  const household = input.household && typeof input.household === "object" ? mergeHousehold(undefined, object(input.household)) : undefined;
   let project = typeof input.project === "string" ? input.project.replace(/[\x00-\x1f\x7f]/g, " ").trim().slice(0, 80) || undefined : undefined;
   // 选了楼盘：目的地、户型必须和楼盘一致；项目名用楼盘名（拼柜分组），没填入住日就按拿钥匙日推一个
   const estate = typeof input.estateId === "string" ? findEstate(input.estateId) : undefined;
@@ -57,6 +60,8 @@ export async function POST(req: Request) {
     floorplanId: importedFloorplan ? null : (floorplanId as string | null), importedFloorplan, access,
     title: typeof title === "string" ? title.slice(0, 60) : undefined,
     moveIn: validDate(input.moveIn) ? input.moveIn : estate ? suggestedMoveIn(estate) : undefined, project, estateId: estate?.id,
+    units: isUnits(input.units) ? input.units : undefined,
+    household: household && hasHousehold(household) ? household : undefined,
   });
   return Response.json(created);
 }

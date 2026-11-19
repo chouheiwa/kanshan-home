@@ -2,7 +2,8 @@
 import { findItem } from "./catalog";
 import { findMarket } from "./markets";
 import { checkRules } from "./rules";
-import { DEFAULT_ACCESS, type Access, type Budget, type ComplianceIssue, type FactoryQuote, type Placement } from "./types";
+import { fmtDims, fmtLen, unitsOf } from "./units";
+import { DEFAULT_ACCESS, type Access, type Budget, type ComplianceIssue, type FactoryQuote, type Household, type ImportedFloorplan, type Placement, type Units } from "./types";
 
 // 国内段：工厂到广州 / 佛山集货仓的拖车费（按体积，有起步价）+ 出口报关和单证
 export const ORIGIN = { perCbmCny: 80, minCny: 400, docsCny: 350 };
@@ -187,7 +188,7 @@ export function checkCompliance(placements: Placement[], marketCode: string): Co
 }
 
 /** 大件能否进门、进电梯：包装件最薄的一边要能过门宽，第二长边要能过门高；电梯要能斜放进轿厢。拆装件不用整件过门 */
-export function checkAccess(placements: Placement[], access: Access = DEFAULT_ACCESS): ComplianceIssue[] {
+export function checkAccess(placements: Placement[], access: Access = DEFAULT_ACCESS, units: Units = "metric"): ComplianceIssue[] {
   const out: ComplianceIssue[] = [];
   const seen = new Set<string>();
   for (const p of placements) {
@@ -197,8 +198,8 @@ export function checkAccess(placements: Placement[], access: Access = DEFAULT_AC
     if (it.shape === "rug") continue; // 地毯卷起来运
     if (KNOCK_DOWN.has(it.shape)) continue;
     const box = [it.w, it.d, it.h].map((x) => x + 0.04).sort((a, b) => a - b);
-    const cm = (x: number) => Math.round(x * 100);
-    const size = `${cm(box[2])}×${cm(box[1])}×${cm(box[0])} cm`;
+    const cm = (x: number) => fmtLen(x, units);
+    const size = fmtDims([box[2], box[1], box[0]], units);
     const door = box[0] <= access.doorW && box[1] <= access.doorH;
     const diag = Math.hypot(access.liftDepth, access.liftH);
     const lift = box[0] <= access.liftDoorW && box[2] <= diag && box[1] <= Math.max(access.liftDepth, access.liftH);
@@ -209,10 +210,10 @@ export function checkAccess(placements: Placement[], access: Access = DEFAULT_AC
         level: "risk",
         kind: "access",
         message: {
-          en: `${it.name.en}: carton ~${size} may not fit through a ${cm(access.doorW)} cm door. Ask the factory for a knock-down / modular version.`,
-          "zh-Hans": `${it.name["zh-Hans"]}：包装约 ${size}，${cm(access.doorW)}cm 宽的大门可能进不去，问工厂有没有拆装／模块版本。`,
-          "zh-Hant": `${it.name["zh-Hant"]}：包裝約 ${size}，${cm(access.doorW)}cm 闊嘅大門未必入得，問工廠有冇拆裝／模組版本。`,
-          ja: `${it.name.ja}：梱包 約${size}。幅${cm(access.doorW)}cmの玄関を通らない可能性。分解・モジュール仕様を工場に確認してください。`,
+          en: `${it.name.en}: carton ~${size} may not fit through a ${cm(access.doorW)} door. Ask the factory for a knock-down / modular version.`,
+          "zh-Hans": `${it.name["zh-Hans"]}：包装约 ${size}，${cm(access.doorW)} 宽的大门可能进不去，问工厂有没有拆装／模块版本。`,
+          "zh-Hant": `${it.name["zh-Hant"]}：包裝約 ${size}，${cm(access.doorW)} 闊嘅大門未必入得，問工廠有冇拆裝／模組版本。`,
+          ja: `${it.name.ja}：梱包 約${size}。幅${cm(access.doorW)}の玄関を通らない可能性。分解・モジュール仕様を工場に確認してください。`,
         },
       });
     else if (!lift)
@@ -222,10 +223,10 @@ export function checkAccess(placements: Placement[], access: Access = DEFAULT_AC
         level: "warn",
         kind: "access",
         message: {
-          en: `${it.name.en}: carton ~${size} is tight for the lift (door ${cm(access.liftDoorW)} cm, car ${cm(access.liftDepth)} cm deep). Confirm before ordering.`,
-          "zh-Hans": `${it.name["zh-Hans"]}：包装约 ${size}，进电梯（门宽 ${cm(access.liftDoorW)}cm、深 ${cm(access.liftDepth)}cm）会很紧，下单前量清楚。`,
-          "zh-Hant": `${it.name["zh-Hant"]}：包裝約 ${size}，入𨋢（門闊 ${cm(access.liftDoorW)}cm、深 ${cm(access.liftDepth)}cm）會好緊，落單前度清楚。`,
-          ja: `${it.name.ja}：梱包 約${size}。エレベーター（扉幅${cm(access.liftDoorW)}cm・奥行${cm(access.liftDepth)}cm）にはぎりぎり。発注前に確認を。`,
+          en: `${it.name.en}: carton ~${size} is tight for the lift (door ${cm(access.liftDoorW)}, car ${cm(access.liftDepth)} deep). Confirm before ordering.`,
+          "zh-Hans": `${it.name["zh-Hans"]}：包装约 ${size}，进电梯（门宽 ${cm(access.liftDoorW)}、深 ${cm(access.liftDepth)}）会很紧，下单前量清楚。`,
+          "zh-Hant": `${it.name["zh-Hant"]}：包裝約 ${size}，入𨋢（門闊 ${cm(access.liftDoorW)}、深 ${cm(access.liftDepth)}）會好緊，落單前度清楚。`,
+          ja: `${it.name.ja}：梱包 約${size}。エレベーター（扉幅${cm(access.liftDoorW)}・奥行${cm(access.liftDepth)}）にはぎりぎり。発注前に確認を。`,
         },
       });
   }
@@ -233,10 +234,10 @@ export function checkAccess(placements: Placement[], access: Access = DEFAULT_AC
 }
 
 /** 接口统一返回：预算 + 合规 / 送货 / 尺寸 / 气候 / 检疫等检查 */
-export function report(d: { placements: Placement[]; market: string; access?: Access; floorplanId?: string; quotes?: FactoryQuote[] }) {
+export function report(d: { placements: Placement[]; market: string; access?: Access; floorplanId?: string; quotes?: FactoryQuote[]; importedFloorplan?: ImportedFloorplan; awaitingFloorplan?: true; units?: Units; household?: Household }) {
   return {
     budget: computeBudget(d.placements, d.market, d.quotes),
-    compliance: [...checkCompliance(d.placements, d.market), ...checkAccess(d.placements, d.access), ...checkRules(d)],
+    compliance: [...checkCompliance(d.placements, d.market), ...checkAccess(d.placements, d.access, unitsOf(d)), ...checkRules(d)],
   };
 }
 
