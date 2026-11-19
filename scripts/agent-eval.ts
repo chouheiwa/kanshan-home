@@ -1,13 +1,15 @@
-// 智能体回归测试：用真实大模型跑 9 条典型指令，统计工具调用成功率、摆放数量、预算和回复。
+// 智能体回归测试：用真实大模型跑 11 条典型指令，统计工具调用成功率、摆放数量、预算和回复。
 // 需要 .env.local 里的 LLM_API_KEY（任意 OpenAI 兼容接口）。
 //   npx tsx --env-file=.env.local scripts/agent-eval.ts            # 默认不调用知乎（省额度）
 //   npx tsx --env-file=.env.local scripts/agent-eval.ts --zhihu    # 连知乎经验一起测
-import { createDesign, saveDesign } from "../src/lib/home/store";
+import { createDesign, saveDesign, updateDesign } from "../src/lib/home/store";
+import { SAMPLE_RENO_QUOTE } from "../src/lib/home/renoQuote";
 import { runAgent } from "../src/lib/agent/agent";
 import { report } from "../src/lib/home/budget";
 import type { AgentEvent } from "../src/lib/home/types";
 
-const TURNS: { say: string; expect: string[] }[] = [
+// expect：这一轮必须调用的工具；forbid：这一轮不应该调用的工具（防止答非所问、顺手乱改方案）
+const TURNS: { say: string; expect: string[]; forbid?: string[] }[] = [
   { say: "We're a couple in Singapore, just got our HDB 4-room. Japandi style, about SGD 6,000 for the living room and master bedroom.", expect: ["place_item", "get_budget"] },
   { say: "Swap the sofa for something cheaper.", expect: ["replace_item"] },
   { say: "I work from home — please add a desk and chair in Bedroom 2.", expect: ["place_item"] },
@@ -17,6 +19,8 @@ const TURNS: { say: string; expect: string[] }[] = [
   { say: "Please fit the whole plan under SGD 5,500.", expect: ["fit_budget"] },
   { say: "Four households in our BTO project are furnishing at the same time. Would sharing a container save us money?", expect: ["pool_estimate"] },
   { say: "I saw a Castlery 3-seater sofa with oak legs, about 210 cm wide, for S$1,899. Can a factory make something similar for less?", expect: ["find_similar"] },
+  { say: "What did other households in our estate pick? Anything popular we should consider?", expect: ["estate_insights"], forbid: ["place_item", "replace_item", "remove_item"] },
+  { say: `Our renovation contractor sent this electrical quotation. Is it reasonable?\n${SAMPLE_RENO_QUOTE}`, expect: ["review_reno_quote"], forbid: ["place_item", "replace_item", "remove_item", "move_item"] },
 ];
 
 async function main() {
@@ -26,6 +30,8 @@ async function main() {
   }
   const zhihu = process.argv.includes("--zhihu");
   let d = await createDesign("SG", "en", "sg-hdb-4rm");
+  // 放进示例楼盘，测 estate_insights
+  d = (await updateDesign(d.id, (x) => ({ ...x, estateId: "sg-tengah-a", project: "Tengah Sample BTO A" })))!;
   let calls = 0;
   let fails = 0;
   let passed = 0;
@@ -53,7 +59,9 @@ async function main() {
       text = `ERROR ${(e as Error).message}`;
     }
     const names = used.map((u) => u.slice(1));
-    let ok = turn.expect.every((x) => names.includes(x)) && text.length > 0 && !text.startsWith("ERROR");
+    const forbidden = (turn.forbid ?? []).filter((x) => names.includes(x));
+    if (forbidden.length) failures.push(`should not call: ${forbidden.join(", ")}`);
+    let ok = turn.expect.every((x) => names.includes(x)) && !forbidden.length && text.length > 0 && !text.startsWith("ERROR");
     // 开启知乎时：出完方案后至少 2 条知乎引用，其中 1 条讲海运 / 货代
     if (zhihu && i === 0) {
       const freight = d.notes.some((n) => /海运|货代|拼柜|拼箱|物流|运输|搬家|清关|出口/.test(n.query));
