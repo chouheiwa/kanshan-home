@@ -178,7 +178,7 @@ export function ElectricalPanel({ fp, design, lang, catalog, locked, onSave }: P
         <p className="muted small">{t(C.caution)}</p>
       </div>
 
-      <RenoQuoteCard design={design} plan={plan} lang={lang} locked={locked} />
+      <RenoQuoteCard design={design} plan={plan} fp={fp} lang={lang} locked={locked} />
     </section>
   );
 }

@@ -1,14 +1,23 @@
-// 本地装修公司（新加坡 ID）报价核对：用电路设计按家具算出的点位数，逐类核对报价里的电工项目。
+// 本地装修公司（新加坡 ID）报价核对：
+//   电工项目：用电路设计按家具算出的点位数逐类核对；
+//   定制柜（按英尺计价）：用户型算出的可用墙长核对（衣柜不超过各卧室最长可用墙之和，厨房柜不超过厨房可用墙长）。
 // 纯计算，前后端共用。解析：规则（这里）+ 大模型抄写（renoQuoteParse.ts，服务端）。
 // 参考单价是示意值；结论只是「要问清楚」的提示，不代表报价一定有问题。
 import { tr, type DeviceKind } from "./electric/labels";
 import type { ElectricalPlan } from "./electric/plan";
-import type { I18n } from "./types";
+import type { Floorplan, I18n } from "./types";
 
-export const RENO_CATS = ["power_point", "lighting_point", "switch", "data_point", "dedicated", "db", "wiring", "other"] as const;
+export const RENO_CATS = [
+  "power_point", "lighting_point", "switch", "data_point", "dedicated", "db", "wiring",
+  "wardrobe", "kitchen_base", "kitchen_wall", "shoe_cabinet", "tv_console", "carpentry",
+  "other",
+] as const;
 export type RenoCat = (typeof RENO_CATS)[number];
+/** 按长度（英尺）计价的定制柜类别 */
+export const CARPENTRY: RenoCat[] = ["wardrobe", "kitchen_base", "kitchen_wall", "shoe_cabinet", "tv_console", "carpentry"];
+export const FT_PER_M = 3.2808;
 
-export type RenoLine = { text: string; cat: RenoCat; qty?: number; unit?: number; amount?: number };
+export type RenoLine = { text: string; cat: RenoCat; qty?: number; unit?: number; amount?: number; qtyUnit?: "ft" };
 export type RenoQuote = {
   id: string;
   createdAt: number;
@@ -27,6 +36,12 @@ export const CAT_LABEL: Record<RenoCat, I18n> = {
   dedicated: tr("Dedicated points (air-con, heater, hob, oven)", "专线点位（空调、热水器、电磁炉、烤箱）", "專線位（冷氣、熱水爐、電磁爐、焗爐）", "専用回路（エアコン・給湯器・IH・オーブン）"),
   db: tr("Distribution board", "配电箱", "配電箱", "分電盤"),
   wiring: tr("Wiring / trunking", "布线 / 线槽", "佈線 / 線槽", "配線・モール"),
+  wardrobe: tr("Wardrobes", "衣柜", "衣櫃", "ワードローブ"),
+  kitchen_base: tr("Kitchen base cabinets", "厨房下柜", "廚房地櫃", "キッチン下台"),
+  kitchen_wall: tr("Kitchen wall cabinets", "厨房吊柜", "廚房吊櫃", "キッチン吊戸棚"),
+  shoe_cabinet: tr("Shoe cabinet", "鞋柜", "鞋櫃", "下駄箱"),
+  tv_console: tr("TV console / feature wall", "电视柜 / 电视墙", "電視櫃 / 電視牆", "テレビボード・壁面"),
+  carpentry: tr("Other carpentry", "其他柜体", "其他櫃", "その他造作"),
   other: tr("Other", "其他", "其他", "その他"),
 };
 
@@ -49,6 +64,13 @@ export const SG_UNIT_RANGE: Partial<Record<RenoCat, [number, number]>> = {
   data_point: [80, 150],
   dedicated: [120, 250],
   db: [400, 900],
+  // 定制柜：每英尺（示意）
+  wardrobe: [180, 300],
+  kitchen_base: [130, 200],
+  kitchen_wall: [100, 180],
+  shoe_cabinet: [120, 220],
+  tv_console: [120, 250],
+  carpentry: [100, 250],
 };
 
 // ---------- 规则解析 ----------
@@ -61,10 +83,38 @@ const RX = {
   lighting: /light(ing)?\s*point|lighting|downlight|ceiling\s*light|灯位|灯具|筒灯|吸顶灯/i,
   switch: /switch|开关/i,
   wiring: /trunking|conduit|wiring|rewir|cabling|线管|线槽|布线|换线/i,
+  wardrobe: /wardrobe|closet|衣柜/i,
+  kitchenBase: /(bottom|base|lower)\s*(kitchen\s*)?(cabinet|cab)|kitchen\s*(bottom|base|lower)|下柜|地柜/i,
+  kitchenWall: /(top|upper|wall|hanging)\s*(kitchen\s*)?(cabinet|cab)|kitchen\s*(top|upper|wall)|吊柜/i,
+  shoe: /shoe|鞋柜/i,
+  tv: /tv\s*(console|cabinet|feature)|feature\s*wall|电视柜|电视墙/i,
+  carpentry: /carpentry|cabinet|bookshelf|book\s*shelf|vanity|storage|柜|书架/i,
 };
+
+/** 定制柜类别；同一行里提到插座、灯这类电工项时不算柜体 */
+function carpentryCat(text: string): RenoCat | null {
+  if (RX.power.test(text) || RX.lighting.test(text) || RX.data.test(text) || RX.switch.test(text)) return null;
+  if (RX.wardrobe.test(text)) return "wardrobe";
+  if (RX.kitchenBase.test(text)) return "kitchen_base";
+  if (RX.kitchenWall.test(text)) return "kitchen_wall";
+  if (RX.shoe.test(text)) return "shoe_cabinet";
+  if (RX.tv.test(text)) return "tv_console";
+  if (RX.carpentry.test(text)) return "carpentry";
+  return null;
+}
+
+/** 行里的长度，换算成英尺：18 ft / 18fr / 18' / 5.5 m / 5.5米 */
+export function lengthFt(text: string): number | undefined {
+  const ft = text.match(/(\d+(?:\.\d+)?)\s*(?:ft|feet|foot|fr|')(?![a-z])/i);
+  if (ft) return Number(ft[1]);
+  const m = text.match(/(\d+(?:\.\d+)?)\s*(?:m|米)(?![a-z²2])/i);
+  return m ? Math.round(Number(m[1]) * FT_PER_M * 10) / 10 : undefined;
+}
 
 export function classify(text: string): RenoCat {
   if (/\bhack|chas(e|ing)|凿|开槽/i.test(text)) return "other"; // 凿墙、开槽是土建项，不算点位
+  const carp = carpentryCat(text);
+  if (carp) return carp;
   if (RX.db.test(text)) return "db";
   if (RX.dedicated.test(text)) return "dedicated";
   if (RX.data.test(text)) return "data_point";
@@ -92,7 +142,8 @@ export function parseRenoText(text: string): { lines: RenoLine[]; statedTotal?: 
     const qtyM = line.match(/(\d+)\s*(?:nos?\.?|pcs?|pts?|points?|units?|sets?|个|只|位|套|处)(?![a-z])/i) ?? line.match(/[x×]\s*(\d+)\b/i) ?? line.match(/\b(\d+)\s*[x×]/i);
     const lot = /\b(1\s*)?lot\b|一项|1\s*项/i.test(line);
     const unitM = line.match(/@\s*(?:S?\$|SGD)?\s*([\d,]+(?:\.\d+)?)/i) ?? line.match(/(?:unit|单价)\s*:?\s*(?:S?\$|SGD)?\s*([\d,]+(?:\.\d+)?)/i);
-    const qty = qtyM ? Number(qtyM[1]) : lot ? 1 : undefined;
+    const ft = CARPENTRY.includes(cat) ? lengthFt(line) : undefined;
+    const qty = ft ?? (qtyM ? Number(qtyM[1]) : lot ? 1 : undefined);
     const unit = num(unitM?.[1]);
     // 金额：「=」后面的数，否则最后一个带货币符号、且不是单价的数
     const eqM = line.match(/=\s*(?:S?\$|SGD)?\s*([\d,]+(?:\.\d+)?)/i);
@@ -102,7 +153,7 @@ export function parseRenoText(text: string): { lines: RenoLine[]; statedTotal?: 
       if (rest.length) amount = rest[rest.length - 1];
     }
     if (qty === undefined && unit === undefined && amount === undefined) continue;
-    lines.push({ text: line.slice(0, 200), cat, qty, unit, amount });
+    lines.push({ text: line.slice(0, 200), cat, qty, unit, amount, ...(ft !== undefined ? { qtyUnit: "ft" as const } : {}) });
   }
   return { lines, statedTotal };
 }
@@ -117,13 +168,23 @@ export function normaliseLines(raw: unknown): RenoLine[] {
     if (!text) return [];
     const n = (v: unknown) => (typeof v === "number" && Number.isFinite(v) && v >= 0 && v < 1e7 ? v : typeof v === "string" && /^[\d,.]+$/.test(v) ? Number(v.replace(/,/g, "")) : undefined);
     const cat = RENO_CATS.includes(o.category as RenoCat) ? (o.category as RenoCat) : classify(text);
-    return [{ text, cat, qty: n(o.qty), unit: n(o.unit_price ?? o.unit), amount: n(o.amount) }];
+    let qty = n(o.qty);
+    let unit = n(o.unit_price ?? o.unit);
+    const qu = typeof o.qty_unit === "string" ? o.qty_unit.toLowerCase() : "";
+    // 定制柜的长度统一成英尺；按米报的，单价也换成每英尺
+    if (CARPENTRY.includes(cat) && /^(m|metre|meter|米)$/.test(qu) && qty !== undefined) {
+      qty = Math.round(qty * FT_PER_M * 10) / 10;
+      if (unit !== undefined) unit = Math.round((unit / FT_PER_M) * 100) / 100;
+    }
+    const line: RenoLine = { text, cat, qty, unit, amount: n(o.amount) };
+    if (CARPENTRY.includes(cat) && qty !== undefined && (/^(ft|feet|foot|fr|m|metre|meter|米)$/.test(qu) || lengthFt(text) !== undefined)) line.qtyUnit = "ft";
+    return [line];
   });
 }
 
 // ---------- 核对 ----------
 export type RenoIssue = { level: "risk" | "warn" | "info"; code: string; message: I18n; cat?: RenoCat };
-export type RenoRow = { cat: RenoCat; quoted: number; planned?: number; diff?: number; amount: number; avgUnit?: number };
+export type RenoRow = { cat: RenoCat; quoted: number; planned?: number; diff?: number; amount: number; avgUnit?: number; unit?: "ft"; capacity?: boolean };
 export type RenoReview = { rows: RenoRow[]; issues: RenoIssue[]; sum: number; statedTotal?: number; plannedBasis: boolean; currency: string };
 
 export function plannedCounts(plan: ElectricalPlan): Partial<Record<RenoCat, number>> {
@@ -139,9 +200,40 @@ export function plannedCounts(plan: ElectricalPlan): Partial<Record<RenoCat, num
 const r2 = (n: number) => Math.round(n * 100) / 100;
 const money = (c: string, v: number) => `${c} ${Math.round(v).toLocaleString("en")}`;
 
-export function reviewRenoQuote(q: Pick<RenoQuote, "lines" | "statedTotal" | "text">, plan: ElectricalPlan | null, market: string, currency: string): RenoReview {
+const DOOR_W = 0.9;
+
+/** 一个房间每面墙的可用长度（米）：墙长减去这面墙上的门洞 */
+function usableWalls(fp: Pick<Floorplan, "doors">, polygon: { x: number; z: number }[]): number[] {
+  return polygon.map((a, i) => {
+    const b = polygon[(i + 1) % polygon.length];
+    const len = Math.hypot(b.x - a.x, b.z - a.z);
+    if (len < 1e-6) return 0;
+    const doors = fp.doors.filter((d) => {
+      const t = ((d.x - a.x) * (b.x - a.x) + (d.z - a.z) * (b.z - a.z)) / (len * len);
+      const off = Math.abs((d.x - a.x) * (b.z - a.z) - (d.z - a.z) * (b.x - a.x)) / len;
+      return t >= -0.01 && t <= 1.01 && off < 0.05;
+    }).length;
+    return Math.max(0, len - doors * DOOR_W);
+  });
+}
+
+/**
+ * 户型能放下多长的定制柜（英尺）：
+ *   衣柜：每间卧室最长的一面可用墙，加起来；
+ *   厨房柜：厨房所有墙的可用长度（扣掉门洞）。
+ */
+export function cabinetCapacityFt(fp: Pick<Floorplan, "rooms" | "doors">): { wardrobe: number; kitchen: number; bedrooms: number } {
+  const ft = (m: number) => Math.round(m * FT_PER_M);
+  const beds = fp.rooms.filter((r) => r.kind === "bedroom");
+  const wardrobe = beds.reduce((s, r) => s + Math.max(0, ...usableWalls(fp, r.polygon)), 0);
+  const kitchen = fp.rooms.filter((r) => r.kind === "kitchen").reduce((s, r) => s + usableWalls(fp, r.polygon).reduce((a, b) => a + b, 0), 0);
+  return { wardrobe: ft(wardrobe), kitchen: ft(kitchen), bedrooms: beds.length };
+}
+
+export function reviewRenoQuote(q: Pick<RenoQuote, "lines" | "statedTotal" | "text">, plan: ElectricalPlan | null, market: string, currency: string, fp?: Pick<Floorplan, "rooms" | "doors"> | null): RenoReview {
   const issues: RenoIssue[] = [];
   const planned = plan && plan.points.length ? plannedCounts(plan) : null;
+  const cap = fp ? cabinetCapacityFt(fp) : null;
 
   // 逐行算术
   for (const l of q.lines) {
@@ -183,7 +275,31 @@ export function reviewRenoQuote(q: Pick<RenoQuote, "lines" | "statedTotal" | "te
     const counted = ls.filter((l) => l.qty);
     const avgUnit = counted.length ? r2(counted.reduce((s, l) => s + lineAmount(l), 0) / counted.reduce((s, l) => s + (l.qty ?? 0), 0)) : undefined;
     const row: RenoRow = { cat, quoted, amount, avgUnit };
-    if (planned && cat !== "wiring" && cat !== "other") {
+    if (CARPENTRY.includes(cat)) {
+      row.unit = "ft";
+      const limit = cat === "wardrobe" ? cap?.wardrobe : cat === "kitchen_base" || cat === "kitchen_wall" ? cap?.kitchen : undefined;
+      if (limit !== undefined) {
+        row.planned = limit;
+        row.capacity = true;
+        row.diff = r2(quoted - limit);
+        const name = CAT_LABEL[cat];
+        const where = cat === "wardrobe"
+          ? tr(`the longest free wall of each of your ${cap!.bedrooms} bedrooms adds up to about ${limit} ft`, `你家 ${cap!.bedrooms} 间卧室各取最长的一面可用墙，加起来约 ${limit} 英尺`, `你屋企 ${cap!.bedrooms} 間睡房各揀最長嗰幅可用牆，加埋約 ${limit} 呎`, `${cap!.bedrooms} 寝室それぞれの最も長い壁の合計は約 ${limit} ft`)
+          : tr(`the kitchen's free walls (doorways excluded) total about ${limit} ft`, `厨房扣掉门洞后的可用墙长约 ${limit} 英尺`, `廚房扣咗門口之後可用牆長約 ${limit} 呎`, `キッチンの使える壁（出入口を除く）は約 ${limit} ft`);
+        if (quoted > limit + 1) {
+          const extra = avgUnit ? (quoted - limit) * avgUnit : undefined;
+          issues.push({
+            level: "warn", code: "over_wall", cat,
+            message: tr(
+              `${name.en}: quoted ${quoted} ft, but ${where.en}. Ask for a drawing showing where each run goes${extra ? ` (the excess is about ${money(currency, extra)})` : ""}.`,
+              `${name["zh-Hans"]}：报了 ${quoted} 英尺，但${where["zh-Hans"]}。请装修公司给出每段柜子的位置图${extra ? `（超出部分约 ${money(currency, extra)}）` : ""}。`,
+              `${name["zh-Hant"]}：報咗 ${quoted} 呎，但${where["zh-Hant"]}。叫裝修公司畫出每段櫃喺邊${extra ? `（超出部分約 ${money(currency, extra)}）` : ""}。`,
+              `${name.ja}：見積 ${quoted} ft ですが、${where.ja}。各区間の位置がわかる図面を依頼してください${extra ? `（超過分は約 ${money(currency, extra)}）` : ""}。`,
+            ),
+          });
+        }
+      }
+    } else if (planned && cat !== "wiring" && cat !== "other") {
       row.planned = p ?? 0;
       row.diff = quoted - row.planned;
       const tol = Math.max(2, Math.ceil(row.planned * 0.25));
@@ -216,16 +332,36 @@ export function reviewRenoQuote(q: Pick<RenoQuote, "lines" | "statedTotal" | "te
       const name = CAT_LABEL[cat];
       issues.push({
         level: "warn", code: "unit_high", cat,
-        message: tr(
-          `${name.en}: about ${money(currency, avgUnit)} each, above the usual ${range[0]}–${range[1]} (sample range). Ask what is included (brand, cable size, chasing).`,
-          `${name["zh-Hans"]}：每个约 ${money(currency, avgUnit)}，高于常见的 ${range[0]}–${range[1]}（示意区间）。问清楚包含什么（品牌、线径、开槽）。`,
-          `${name["zh-Hant"]}：每個約 ${money(currency, avgUnit)}，高過常見嘅 ${range[0]}–${range[1]}（示意區間）。問清楚包咩（牌子、線徑、開坑）。`,
-          `${name.ja}：1 か所あたり約 ${money(currency, avgUnit)}。一般的な ${range[0]}〜${range[1]}（目安）より高めです。内容（メーカー・電線サイズ・はつり）を確認してください。`,
-        ),
+        message: CARPENTRY.includes(cat)
+          ? tr(
+              `${name.en}: about ${money(currency, avgUnit)} per foot, above the usual ${range[0]}–${range[1]} (sample range). Ask about board, laminate, hinges and whether the interior fittings are included.`,
+              `${name["zh-Hans"]}：每英尺约 ${money(currency, avgUnit)}，高于常见的 ${range[0]}–${range[1]}（示意区间）。问清楚板材、饰面、五金和内部配件是否包含。`,
+              `${name["zh-Hant"]}：每呎約 ${money(currency, avgUnit)}，高過常見嘅 ${range[0]}–${range[1]}（示意區間）。問清楚板材、飾面、五金同內部配件包唔包。`,
+              `${name.ja}：1 ft あたり約 ${money(currency, avgUnit)}。一般的な ${range[0]}〜${range[1]}（目安）より高めです。板材・化粧材・金物・内部パーツが含まれるか確認してください。`,
+            )
+          : tr(
+              `${name.en}: about ${money(currency, avgUnit)} each, above the usual ${range[0]}–${range[1]} (sample range). Ask what is included (brand, cable size, chasing).`,
+              `${name["zh-Hans"]}：每个约 ${money(currency, avgUnit)}，高于常见的 ${range[0]}–${range[1]}（示意区间）。问清楚包含什么（品牌、线径、开槽）。`,
+              `${name["zh-Hant"]}：每個約 ${money(currency, avgUnit)}，高過常見嘅 ${range[0]}–${range[1]}（示意區間）。問清楚包咩（牌子、線徑、開坑）。`,
+              `${name.ja}：1 か所あたり約 ${money(currency, avgUnit)}。一般的な ${range[0]}〜${range[1]}（目安）より高めです。内容（メーカー・電線サイズ・はつり）を確認してください。`,
+            ),
       });
     }
     rows.push(row);
   }
+
+  const base = rows.find((r) => r.cat === "kitchen_base")?.quoted ?? 0;
+  const wall = rows.find((r) => r.cat === "kitchen_wall")?.quoted ?? 0;
+  if (base > 0 && wall > base + 1)
+    issues.push({
+      level: "info", code: "wall_over_base", cat: "kitchen_wall",
+      message: tr(
+        `Wall cabinets (${wall} ft) are longer than base cabinets (${base} ft). Usually they are the same or shorter (no wall cabinets over the hob hood or window) — check the measurement.`,
+        `吊柜（${wall} 英尺）比下柜（${base} 英尺）还长。一般吊柜和下柜一样长或更短（油烟机、窗户上方不装），核对一下尺寸。`,
+        `吊櫃（${wall} 呎）比地櫃（${base} 呎）仲長。一般吊櫃同地櫃一樣長或者更短（抽油煙機、窗上面唔裝），核對下尺寸。`,
+        `吊戸棚（${wall} ft）が下台（${base} ft）より長くなっています。通常は同じか短め（レンジフードや窓の上には付けない）です。寸法を確認してください。`,
+      ),
+    });
 
   // 当地规则（新加坡）
   const text = `${q.text}\n${q.lines.map((l) => l.text).join("\n")}`;
@@ -250,7 +386,7 @@ export function reviewRenoQuote(q: Pick<RenoQuote, "lines" | "statedTotal" | "te
           "HDB で壁のはつりには許可が必要です。業者に申請と対象の壁の説明を依頼してください。",
         ),
       });
-    if (q.lines.some((l) => l.cat !== "other") && !/\bLEW\b|licen[sc]ed\s+electric|持牌电工/i.test(text))
+    if (q.lines.some((l) => l.cat !== "other" && !CARPENTRY.includes(l.cat)) && !/\bLEW\b|licen[sc]ed\s+electric|持牌电工/i.test(text))
       issues.push({
         level: "info", code: "lew",
         message: tr(
@@ -261,7 +397,7 @@ export function reviewRenoQuote(q: Pick<RenoQuote, "lines" | "statedTotal" | "te
         ),
       });
   }
-  if (!planned)
+  if (!planned && q.lines.some((l) => !CARPENTRY.includes(l.cat) && l.cat !== "other"))
     issues.push({
       level: "info", code: "no_plan",
       message: tr(
@@ -276,6 +412,14 @@ export function reviewRenoQuote(q: Pick<RenoQuote, "lines" | "statedTotal" | "te
   issues.sort((a, b) => order[a.level] - order[b.level]);
   return { rows, issues, sum, statedTotal: q.statedTotal, plannedBasis: !!planned, currency };
 }
+
+/** 定制柜部分的示例（和电工示例合起来用） */
+export const SAMPLE_CARPENTRY_QUOTE = `Carpentry works
+10. Full height wardrobe (master, bedroom 2, bedroom 3)  48 ft @ $230 = $11,040
+11. Kitchen bottom cabinet with quartz top  16 ft @ $160 = $2,560
+12. Kitchen top cabinet  18 ft @ $140 = $2,520
+13. Shoe cabinet  5 ft @ $200 = $1,000
+14. TV console with feature wall  8 ft @ $380 = $3,040`;
 
 export const SAMPLE_RENO_QUOTE = `ABC Renovation Pte Ltd — Quotation Q-2027-118
 Electrical works (by LEW)

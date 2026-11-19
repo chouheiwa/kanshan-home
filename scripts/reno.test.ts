@@ -5,7 +5,7 @@ import { findItem } from "../src/lib/home/catalog";
 import { electricalPlan } from "../src/lib/home/electric/plan";
 import { autoPlace } from "../src/lib/home/layout";
 import { PRESETS } from "../src/lib/home/presets";
-import { classify, normaliseLines, parseRenoText, plannedCounts, reviewRenoQuote, SAMPLE_RENO_QUOTE } from "../src/lib/home/renoQuote";
+import { cabinetCapacityFt, classify, lengthFt, normaliseLines, parseRenoText, plannedCounts, reviewRenoQuote, SAMPLE_CARPENTRY_QUOTE, SAMPLE_RENO_QUOTE } from "../src/lib/home/renoQuote";
 import { runTool } from "../src/lib/agent/tools";
 import type { Design, Placement } from "../src/lib/home/types";
 
@@ -91,4 +91,45 @@ test("智能体工具：解析、存进方案、返回按类别的比较", async
   const data = out.data as { by_category: { category: string; quoted: number; layout_needs?: number }[]; issues: { level: string }[] };
   assert.ok(data.by_category.some((c) => c.category.startsWith("Power points") && c.quoted === 32 && (c.layout_needs ?? 0) > 0));
   assert.ok(data.issues.some((i) => i.level === "risk"));
+});
+
+test("定制柜分类和长度：英尺、米换算；柜体行里提到灯不算柜体", () => {
+  assert.equal(classify("Full height wardrobe 12 ft"), "wardrobe");
+  assert.equal(classify("Kitchen bottom cabinet 16 ft"), "kitchen_base");
+  assert.equal(classify("Top kitchen cabinet 10ft"), "kitchen_wall");
+  assert.equal(classify("Shoe cabinet 5 ft"), "shoe_cabinet");
+  assert.equal(classify("TV console with feature wall"), "tv_console");
+  assert.equal(classify("Wardrobe LED light point 2 nos"), "lighting_point");
+  assert.equal(lengthFt("18 ft @ $230"), 18);
+  assert.equal(lengthFt("衣柜 3.5 米"), 11.5);
+  assert.equal(lengthFt("13A socket 2 nos"), undefined);
+});
+
+test("户型可用墙长：衣柜取每间卧室最长的可用墙，厨房扣门洞", () => {
+  const cap = cabinetCapacityFt(hdb);
+  assert.equal(cap.bedrooms, 3);
+  assert.ok(cap.wardrobe >= 35 && cap.wardrobe <= 45, `wardrobe ${cap.wardrobe}`);
+  assert.ok(cap.kitchen > 20 && cap.kitchen < 42, `kitchen ${cap.kitchen}`);
+});
+
+test("定制柜核对：衣柜超过墙长、吊柜比下柜长、每英尺单价偏高；不提电工的 LEW", () => {
+  const q = { ...parseRenoText(SAMPLE_CARPENTRY_QUOTE), text: SAMPLE_CARPENTRY_QUOTE };
+  assert.deepEqual(q.lines.map((l) => [l.cat, l.qty, l.qtyUnit]), [["wardrobe", 48, "ft"], ["kitchen_base", 16, "ft"], ["kitchen_wall", 18, "ft"], ["shoe_cabinet", 5, "ft"], ["tv_console", 8, "ft"]]);
+  const r = reviewRenoQuote(q, null, "SG", "SGD", hdb);
+  const codes = r.issues.map((i) => `${i.code}:${i.cat ?? ""}`);
+  assert.ok(codes.includes("over_wall:wardrobe"));
+  assert.ok(codes.includes("wall_over_base:kitchen_wall"));
+  assert.ok(codes.includes("unit_high:tv_console"));
+  assert.ok(!codes.some((c) => c.startsWith("lew") || c.startsWith("no_plan")), "只有定制柜时不提电工");
+  const wd = r.rows.find((x) => x.cat === "wardrobe")!;
+  assert.equal(wd.unit, "ft");
+  assert.equal(wd.capacity, true);
+  assert.equal(wd.planned, cabinetCapacityFt(hdb).wardrobe);
+});
+
+test("大模型结果：按米报的柜体换成英尺，单价换成每英尺", () => {
+  const [l] = normaliseLines([{ text: "Wardrobe 3 m", category: "wardrobe", qty: 3, qty_unit: "m", unit_price: 656.16, amount: 1968.48 }]);
+  assert.equal(l.qty, 9.8);
+  assert.equal(l.unit, 200);
+  assert.equal(l.qtyUnit, "ft");
 });

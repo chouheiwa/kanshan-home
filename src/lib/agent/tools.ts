@@ -236,7 +236,7 @@ export const TOOL_DEFS: ToolDef[] = [
     type: "function",
     function: {
       name: "review_reno_quote",
-      description: "The user pasted a quotation from a local renovation contractor (ID). Parse it and compare the electrical items (sockets, lighting points, switches, data points, dedicated air-con / heater / hob points, DB) with the electrical plan worked out from the furniture layout; also checks line maths, the stated total, sample unit-price ranges and local rules (licensed electrician, household shelter). Pass the quotation text verbatim.",
+      description: "The user pasted a quotation from a local renovation contractor (ID). Parse it and compare the electrical items (sockets, lighting points, switches, data points, dedicated air-con / heater / hob points, DB) with the electrical plan worked out from the furniture layout, and carpentry priced per foot (wardrobes, kitchen cabinets) with the free wall length in the floor plan; also checks line maths, the stated total, sample unit-price ranges and local rules (licensed electrician, household shelter). Pass the quotation text verbatim.",
       parameters: { type: "object", properties: { text: { type: "string", description: "the quotation text, verbatim" } }, required: ["text"] },
     },
   },
@@ -512,7 +512,7 @@ export async function runTool(name: string, args: Record<string, unknown>, ctx: 
         summary: `${quote.lines.length} lines · ${r.issues.filter((i) => i.level !== "info").length} to check`,
         data: {
           currency: r.currency, lines_sum: r.sum, stated_total: r.statedTotal, compared_with_layout: r.plannedBasis,
-          by_category: r.rows.map((x) => ({ category: CAT_LABEL[x.cat].en, quoted: x.quoted, layout_needs: x.planned, avg_unit: x.avgUnit, amount: x.amount })),
+          by_category: r.rows.map((x) => ({ category: CAT_LABEL[x.cat].en, quoted: x.unit === "ft" ? `${x.quoted} ft` : x.quoted, ...(x.capacity ? { max_by_walls_ft: x.planned } : { layout_needs: x.planned }), avg_unit: x.avgUnit, amount: x.amount })),
           issues: r.issues.map((i) => ({ level: i.level, message: i.message.en })),
           note: "Unit-price ranges are samples. Present these as questions to ask the contractor, not accusations. The full table is in the Electrical panel.",
         },

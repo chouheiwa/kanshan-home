@@ -745,3 +745,5 @@ textarea { width: 100%; border: 1px solid var(--line); border-radius: 12px; padd
 .zh-signals a { color: var(--brand-ink); text-decoration: underline; text-underline-offset: 2px; overflow-wrap: anywhere; }
 .zh-questions { margin: 0; padding: 8px 12px 10px 30px; font-size: 14px; line-height: 1.7; }
 .zh-questions a { color: var(--brand-ink); }
+.reno-card label.btn-pill { cursor: pointer; }
+.reno-card label.btn-pill.disabled { opacity: 0.5; pointer-events: none; }

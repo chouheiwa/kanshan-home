@@ -1,28 +1,38 @@
 "use client";
 
-// 核对本地装修公司报价：粘贴报价 → 和按家具算出的点位逐类比对。核对在浏览器里用当前电路方案实时算（家具挪了结果跟着变）。
+// 核对本地装修公司报价：粘贴文字或上传截图 → 电工项目和按家具算出的点位比，定制柜和户型的可用墙长比。
+// 核对在浏览器里用当前电路方案和户型实时算（家具挪了结果跟着变）。
 import { useEffect, useState } from "react";
 import { tr } from "@/lib/home/electric/labels";
 import type { ElectricalPlan } from "@/lib/home/electric/plan";
 import { findMarket } from "@/lib/home/markets";
-import { CAT_LABEL, SAMPLE_RENO_QUOTE, reviewRenoQuote, type RenoQuote } from "@/lib/home/renoQuote";
-import type { Design, I18n, Lang } from "@/lib/home/types";
+import { CAT_LABEL, SAMPLE_CARPENTRY_QUOTE, SAMPLE_RENO_QUOTE, reviewRenoQuote, type RenoQuote } from "@/lib/home/renoQuote";
+import type { Design, Floorplan, I18n, Lang } from "@/lib/home/types";
 
 const C = {
   title: tr("Check a renovation quote", "核对装修报价", "核對裝修報價", "リフォーム見積の確認"),
   lead: tr(
-    "Paste the electrical part of your contractor's quotation. Each line is compared with the points your furniture layout needs.",
-    "把装修公司报价里的电工部分贴进来，逐类和按你的家具布局算出的点位比。",
-    "將裝修公司報價入面電工部分貼入嚟，逐類同按你傢俬佈局計出嚟嘅點位比。",
-    "業者の見積の電気工事部分を貼り付けてください。家具配置から求めた器具数と項目ごとに比較します。",
+    "Paste your contractor's quotation or upload a screenshot. Electrical items are compared with the points your furniture needs; carpentry (per foot) with the free wall length in your floor plan.",
+    "把装修公司的报价贴进来或上传截图。电工项目和按家具算出的点位比，定制柜（按英尺）和户型里的可用墙长比。",
+    "將裝修公司報價貼入嚟或者上載截圖。電工項目同按傢俬計出嚟嘅點位比，訂造櫃（按呎）同戶型入面可用牆長比。",
+    "業者の見積を貼り付けるか、スクリーンショットをアップロードしてください。電気工事は家具配置から求めた器具数と、造作家具（ft 単価）は間取りの使える壁の長さと比較します。",
   ),
+  upload: tr("Upload screenshot", "上传截图", "上載截圖", "画像をアップロード"),
+  tooBig: tr("The image is over 5 MB.", "图片超过 5 MB。", "圖片超過 5 MB。", "画像が 5 MB を超えています。"),
+  noVision: tr(
+    "Reading screenshots needs a vision model, which isn't set up here. Paste the text instead.",
+    "识别截图需要视觉模型，这里还没配置。请改为粘贴文字。",
+    "識別截圖要視覺模型，呢度未設定。請改為貼文字。",
+    "画像の読み取りには画像認識モデルが必要ですが、未設定です。テキストを貼り付けてください。",
+  ),
+  wallLimit: tr("free wall", "墙长上限", "牆長上限", "壁の長さ"),
   placeholder: tr("e.g. 13A twin socket 32 nos @ $85 = $2,720", "例如：13A twin socket 32 nos @ $85 = $2,720", "例如：13A twin socket 32 nos @ $85 = $2,720", "例：13A twin socket 32 nos @ $85 = $2,720"),
   sample: tr("Try a sample quote", "用示例报价试试", "用示例報價試吓", "サンプルで試す"),
   check: tr("Check", "核对", "核對", "確認"),
   checking: tr("Reading the quote…", "正在读报价…", "讀緊報價…", "読み取り中…"),
   cat: tr("Item", "项目", "項目", "項目"),
   quoted: tr("Quoted", "报价数量", "報價數量", "見積"),
-  needs: tr("Layout needs", "布局需要", "佈局需要", "配置の目安"),
+  needs: tr("Your layout", "按布局 / 户型", "按佈局 / 戶型", "配置・間取り"),
   unit: tr("Avg. unit", "平均单价", "平均單價", "平均単価"),
   amount: tr("Amount", "金额", "金額", "金額"),
   sum: tr("Lines add up to", "逐行相加", "逐行加埋", "明細合計"),
@@ -37,7 +47,7 @@ const C = {
   ),
 };
 
-export function RenoQuoteCard({ design, plan, lang, locked }: { design: Design; plan: ElectricalPlan; lang: Lang; locked: boolean }) {
+export function RenoQuoteCard({ design, plan, fp, lang, locked }: { design: Design; plan: ElectricalPlan; fp: Pick<Floorplan, "rooms" | "doors">; lang: Lang; locked: boolean }) {
   const t = (x: I18n) => x[lang];
   const [quotes, setQuotes] = useState<RenoQuote[]>(design.renoQuotes ?? []);
   const [text, setText] = useState("");
@@ -47,21 +57,29 @@ export function RenoQuoteCard({ design, plan, lang, locked }: { design: Design; 
 
   useEffect(() => setQuotes(design.renoQuotes ?? []), [design.renoQuotes]);
 
-  async function submit() {
-    if (!text.trim() || busy) return;
+  async function send(body: { text: string } | { image: string }) {
+    if (busy) return;
     setBusy(true);
     setError("");
     try {
-      const res = await fetch(`/api/designs/${design.id}/reno-quote`, { method: "POST", body: JSON.stringify({ text }) });
+      const res = await fetch(`/api/designs/${design.id}/reno-quote`, { method: "POST", body: JSON.stringify(body) });
       const j = await res.json();
-      if (!res.ok) throw new Error(j.error ?? `HTTP ${res.status}`);
+      if (!res.ok) throw new Error(j.code === "no_vision" ? t(C.noVision) : j.error ?? `HTTP ${res.status}`);
       setQuotes(j.quotes.map((x: { quote: RenoQuote }) => x.quote));
-      setText("");
+      if ("text" in body) setText("");
     } catch (e) {
       setError((e as Error).message);
     } finally {
       setBusy(false);
     }
+  }
+
+  function upload(file?: File) {
+    if (!file) return;
+    if (file.size > 5 * 1024 * 1024) return setError(t(C.tooBig));
+    const reader = new FileReader();
+    reader.onload = () => typeof reader.result === "string" && void send({ image: reader.result });
+    reader.readAsDataURL(file);
   }
 
   async function remove(id: string) {
@@ -76,12 +94,16 @@ export function RenoQuoteCard({ design, plan, lang, locked }: { design: Design; 
       <p className="muted small">{t(C.lead)}</p>
       <textarea rows={5} value={text} maxLength={12000} placeholder={t(C.placeholder)} disabled={locked || busy} onChange={(e) => setText(e.target.value)} />
       <div className="row-gap">
-        <button type="button" className="btn-pill ghost" disabled={locked || busy} onClick={() => setText(SAMPLE_RENO_QUOTE)}>{t(C.sample)}</button>
-        <button type="button" className="btn-pill primary" disabled={locked || busy || !text.trim()} onClick={submit}>{busy ? t(C.checking) : t(C.check)}</button>
+        <button type="button" className="btn-pill ghost" disabled={locked || busy} onClick={() => setText(`${SAMPLE_RENO_QUOTE.replace(/\nTotal:.*$/, "")}\n${SAMPLE_CARPENTRY_QUOTE}\nTotal: $27,260`)}>{t(C.sample)}</button>
+        <label className={`btn-pill ghost ${locked || busy ? "disabled" : ""}`}>
+          {t(C.upload)}
+          <input type="file" accept="image/png,image/jpeg,image/webp" hidden disabled={locked || busy} onChange={(e) => { upload(e.target.files?.[0]); e.target.value = ""; }} />
+        </label>
+        <button type="button" className="btn-pill primary" disabled={locked || busy || !text.trim()} onClick={() => void send({ text })}>{busy ? t(C.checking) : t(C.check)}</button>
       </div>
       {error && <p className="error" role="alert">{error}</p>}
       {quotes.map((q) => {
-        const r = reviewRenoQuote(q, plan, design.market, m.currency);
+        const r = reviewRenoQuote(q, plan, design.market, m.currency, fp);
         return (
           <div key={q.id} className="reno-result">
             <div className="row-between">
@@ -92,10 +114,10 @@ export function RenoQuoteCard({ design, plan, lang, locked }: { design: Design; 
               <thead><tr><th>{t(C.cat)}</th><th className="num">{t(C.quoted)}</th><th className="num">{t(C.needs)}</th><th className="num">{t(C.unit)}</th><th className="num">{t(C.amount)}</th></tr></thead>
               <tbody>
                 {r.rows.map((row) => (
-                  <tr key={row.cat} className={row.diff !== undefined && row.diff > Math.max(2, Math.ceil((row.planned ?? 0) * 0.25)) && row.cat !== "db" ? "warn-row" : ""}>
+                  <tr key={row.cat} className={r.issues.some((i) => i.cat === row.cat && i.level !== "info" && (i.code === "over" || i.code === "over_wall")) ? "warn-row" : ""}>
                     <td>{t(CAT_LABEL[row.cat])}</td>
-                    <td className="num">{row.quoted}</td>
-                    <td className="num">{row.planned ?? "—"}</td>
+                    <td className="num">{row.quoted}{row.unit === "ft" ? " ft" : ""}</td>
+                    <td className="num">{row.planned === undefined ? "—" : row.capacity ? `≤ ${row.planned} ft` : row.planned}</td>
                     <td className="num">{row.avgUnit !== undefined ? Math.round(row.avgUnit) : "—"}</td>
                     <td className="num">{Math.round(row.amount).toLocaleString("en")}</td>
                   </tr>
