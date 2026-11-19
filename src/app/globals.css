@@ -754,3 +754,5 @@ textarea { width: 100%; border: 1px solid var(--line); border-radius: 12px; padd
 .group-summary .chip { align-self: flex-start; }
 .group-rfq { margin-top: 8px; }
 .group-rfq pre { white-space: pre-wrap; font-size: 12px; line-height: 1.5; background: var(--bg); border-radius: 10px; padding: 10px; overflow-x: auto; }
+.zh-quote { margin: 2px 0 2px; padding: 6px 10px; border-left: 3px solid var(--brand-soft); background: var(--bg); border-radius: 0 8px 8px 0; font-size: 13px; line-height: 1.6; }
+.zh-quote a { text-decoration: none; }

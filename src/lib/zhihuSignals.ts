@@ -3,17 +3,34 @@
 //   2. 按方案找可以回答的知乎问题，业主可以带着自己的真实数据去回答（配家实录）。
 // 结果缓存在 kv_cache（搜索 7 天、问题 1 天），省开放平台额度。搜索函数可注入，方便测试。
 import { cacheGet, cacheSet } from "./db";
-import { backend, questionRecommend, zhihuSearch, type QuestionItem, type SearchItem } from "./zhihu";
+import { backend, questionRecommend, zhida, zhihuSearch, type QuestionItem, type SearchItem } from "./zhihu";
+import { toSources, verifyQuote } from "./evidence";
+import { extractJson } from "./json";
 import { CN_NAME, findMarket } from "./home/markets";
 import { findItem } from "./home/catalog";
 import { findEstate } from "./home/estates";
 import type { ComplianceIssue, ComplianceKind, Design } from "./home/types";
 
 export type Thread = { title: string; url: string; author: string; votes: number; type: string };
-export type Signal = { kind: ComplianceKind; query: string; count: number; top: Thread[] };
+export type Quote = { text: string; author: string; url: string };
+export type Signal = { kind: ComplianceKind; query: string; count: number; top: Thread[]; quote?: Quote };
 export type QuestionPick = { title: string; url: string; why: string };
 
 type Search = (q: string, n: number) => Promise<SearchItem[]>;
+/** 问答函数（默认知乎直答 zhida-fast），可注入方便测试 */
+export type Ask = (prompt: string) => Promise<string>;
+const zhidaFast: Ask = (prompt) => zhida("zhida-fast-1p5", [{ role: "user", content: prompt }]);
+
+/** 每类提示让直答挑原话时说明的风险点 */
+const KIND_TOPIC: Record<ComplianceKind, string> = {
+  electric: "国内买的电器、灯具运到海外，电压、插头不同，还要当地安全认证",
+  size: "国内床架按国内床垫尺寸做，和当地床垫、床品尺寸对不上",
+  climate: "实木、真皮、藤编家具到了湿热地区容易开裂、发霉",
+  quarantine: "藤、竹等天然材质家具出口要熏蒸、检疫，否则可能被查验",
+  fragile: "岩板、大理石、玻璃家具海运容易破损",
+  access: "大件家具进不了门、进不了电梯",
+  local: "组屋装修的限制，比如防空房不能钻孔、敲墙要申请",
+};
 type Recommend = (q: string, n: number) => Promise<QuestionItem[]>;
 
 const DAY = 86_400_000;
@@ -48,8 +65,41 @@ async function cachedSearch(q: string, search: Search): Promise<SearchItem[]> {
   return items;
 }
 
-/** 一类提示的知乎讨论：依次试检索词，取第一个有结果的；去掉软广和太短的内容 */
-export async function discussionFor(kind: ComplianceKind, market: string, search: Search = zhihuSearch): Promise<Signal | null> {
+/**
+ * 从几条讨论里挑一句过来人原话：直答只能逐字摘录，程序再核对原文，对不上就不要。
+ * 结果（包括「没有合适的」）缓存 7 天，每类提示第一次只用一次直答额度。
+ */
+export async function pickQuote(kind: ComplianceKind, query: string, items: SearchItem[], ask: Ask = zhidaFast): Promise<Quote | undefined> {
+  const key = `zhihu:quote:${kind}:${query}`;
+  const hit = cacheGet<{ quote?: Quote }>(key);
+  if (hit) return hit.quote;
+  const pool = toSources(items, "S").slice(0, 4);
+  if (!pool.length) return undefined;
+  const prompt = `风险点：${KIND_TOPIC[kind]}。
+下面是几篇知乎内容。请挑出一句最能说明这个风险点的原话（过来人的经历或具体做法），必须从原文中逐字复制（15-80 字），一个字都不能改；没有相关内容就输出 {"source":"","quote":""}。不要检索。
+只输出 JSON：{"source":"编号","quote":"逐字原话"}
+
+${pool.map((x) => `[${x.id}] 作者 ${x.author}：${x.text.slice(0, 700)}`).join("\n\n")}`;
+  let raw: string;
+  try {
+    raw = await ask(prompt);
+  } catch {
+    return undefined; // 直答调用失败（额度、网络）不缓存，下次再试
+  }
+  let quote: Quote | undefined;
+  try {
+    const p = extractJson(raw) as { source?: string; quote?: string };
+    const src = pool.find((x) => x.id === p.source);
+    if (src && p.quote && verifyQuote(p.quote, src)) quote = { text: p.quote, author: src.author, url: src.url };
+  } catch {
+    // 有回复但不是 JSON：当作没有合适的原话，照样缓存，避免每次打开页面都重复消耗额度
+  }
+  cacheSet(key, { quote }, 7 * DAY);
+  return quote;
+}
+
+/** 一类提示的知乎讨论：依次试检索词，取第一个有结果的；去掉软广和太短的内容；再挑一句核对过的原话 */
+export async function discussionFor(kind: ComplianceKind, market: string, search: Search = zhihuSearch, ask: Ask | null = zhidaFast): Promise<Signal | null> {
   for (const query of issueQueries(kind, market)) {
     let items: SearchItem[];
     try {
@@ -63,15 +113,16 @@ export async function discussionFor(kind: ComplianceKind, market: string, search
       .sort((a, b) => (b.VoteUpCount ?? 0) - (a.VoteUpCount ?? 0))
       .slice(0, 2)
       .map((it) => ({ title: (it.Title ?? "").replace(/\s*-\s*知乎$/, ""), url: it.Url, author: it.AuthorName || "知乎用户", votes: it.VoteUpCount ?? 0, type: it.ContentType }));
-    return { kind, query, count: good.length, top };
+    const quote = ask ? await pickQuote(kind, query, [...good].sort((a, b) => (b.VoteUpCount ?? 0) - (a.VoteUpCount ?? 0)), ask) : undefined;
+    return { kind, query, count: good.length, top, ...(quote ? { quote } : {}) };
   }
   return null;
 }
 
 /** 当前方案提示涉及的各类，各配一组知乎讨论（每类只查一次） */
-export async function signalsFor(issues: ComplianceIssue[], market: string, search: Search = zhihuSearch): Promise<Signal[]> {
+export async function signalsFor(issues: ComplianceIssue[], market: string, search: Search = zhihuSearch, ask: Ask | null = zhidaFast): Promise<Signal[]> {
   const kinds = [...new Set(issues.filter((i) => i.level !== "info" || i.kind === "climate" || i.kind === "local").map((i) => i.kind))];
-  const out = await Promise.all(kinds.map((k) => discussionFor(k, market, search)));
+  const out = await Promise.all(kinds.map((k) => discussionFor(k, market, search, ask)));
   return out.filter((x): x is Signal => !!x);
 }
 

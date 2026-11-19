@@ -5,13 +5,14 @@ import { useEffect, useState } from "react";
 import type { ComplianceIssue, Lang } from "@/lib/home/types";
 
 type Thread = { title: string; url: string; author: string; votes: number };
-type Signal = { kind: ComplianceIssue["kind"]; query: string; count: number; top: Thread[] };
+type Signal = { kind: ComplianceIssue["kind"]; query: string; count: number; top: Thread[]; quote?: { text: string; author: string; url: string } };
 type Question = { title: string; url: string; why: string };
 
 const L = {
   threads: { en: "On Zhihu", "zh-Hans": "知乎上的相关讨论", "zh-Hant": "知乎上嘅相關討論", ja: "知乎での議論" },
   n: { en: "{n} posts", "zh-Hans": "{n} 篇", "zh-Hant": "{n} 篇", ja: "{n} 件" },
   votes: { en: "{n} upvotes", "zh-Hans": "{n} 赞同", "zh-Hant": "{n} 讚好", ja: "{n} いいね" },
+  verified: { en: "verified verbatim", "zh-Hans": "已逐字核对", "zh-Hant": "已逐字核對", ja: "原文と照合済み" },
   loading: { en: "Looking on Zhihu…", "zh-Hans": "正在知乎上找相关讨论…", "zh-Hant": "喺知乎搵緊相關討論…", ja: "知乎を検索中…" },
   publish: { en: "Copy & open Zhihu editor", "zh-Hans": "复制并打开知乎写文章", "zh-Hant": "複製並打開知乎寫文章", ja: "コピーして知乎の編集画面を開く" },
   published: { en: "Copied — paste into the editor", "zh-Hans": "已复制，在知乎编辑器里粘贴即可", "zh-Hant": "已複製，喺知乎編輯器貼上就得", ja: "コピーしました。編集画面に貼り付けてください" },
@@ -49,6 +50,11 @@ export function ZhihuSignals({ designId, issues, lang, labels }: { designId: str
         {signals.map((s) => (
           <li key={s.kind}>
             <span className="chip plain">{labels[s.kind] ?? s.kind} · {fill(L.n[lang], s.count >= 10 ? "10+" : s.count)}</span>
+            {s.quote && (
+              <blockquote className="zh-quote">
+                “{s.quote.text}” <a href={s.quote.url} target="_blank" rel="noreferrer">— {s.quote.author}</a> <span className="muted tiny">{L.verified[lang]}</span>
+              </blockquote>
+            )}
             {s.top.map((x) => (
               <a key={x.url} href={x.url} target="_blank" rel="noreferrer" title={`${x.author} · ${fill(L.votes[lang], x.votes)}`}>{x.title}</a>
             ))}
