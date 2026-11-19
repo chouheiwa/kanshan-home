@@ -1,0 +1,53 @@
+// 一个拼单：成员凭自己的方案 id 操作。
+//   GET ?designId=  成员可见：汇总 + 合并询价单 + 自己的户号；非成员只看到汇总
+//   POST { designId }  加入（同楼盘的房屋，截单前）；同一户再次加入 = 换成这个方案
+//   DELETE ?designId=  退出
+import { findEstate } from "@/lib/home/estates";
+import { groupMembers, joinGroup, leaveGroup, loadDesign, loadGroup, memberOf } from "@/lib/home/store";
+import { groupRfqs, groupStatus, householdCode, summarise } from "@/lib/home/groupOrder";
+import { object } from "@/lib/home/importPlan";
+import { readBody } from "@/lib/requestBody";
+
+const today = () => new Date().toISOString().slice(0, 10);
+
+async function view(gid: string, designId: string | null) {
+  const g = loadGroup(gid);
+  const estate = g ? findEstate(g.estateId) : undefined;
+  if (!g || !estate) return null;
+  const members = await groupMembers(g.id);
+  const d = designId ? await loadDesign(designId) : null;
+  const mine = d?.homeId ? members.findIndex((m) => m.homeId === d.homeId) : -1;
+  const summary = summarise(g, members, estate.market, today());
+  if (mine < 0) return { summary, member: false };
+  return { summary, member: true, myCode: householdCode(mine), myDesignId: members[mine].design.id, rfqs: groupRfqs(g, members, estate.market, estate.name["zh-Hans"]) };
+}
+
+export async function GET(req: Request, ctx: { params: Promise<{ gid: string }> }) {
+  const out = await view((await ctx.params).gid, new URL(req.url).searchParams.get("designId"));
+  return out ? Response.json(out) : Response.json({ error: "not found" }, { status: 404 });
+}
+
+export async function POST(req: Request, ctx: { params: Promise<{ gid: string }> }) {
+  const gid = (await ctx.params).gid;
+  const g = loadGroup(gid);
+  if (!g) return Response.json({ error: "not found" }, { status: 404 });
+  let body: Record<string, unknown>;
+  try {
+    body = object(JSON.parse((await readBody(req, 4096)).toString("utf8")));
+  } catch {
+    return Response.json({ error: "Invalid request." }, { status: 400 });
+  }
+  const d = typeof body.designId === "string" ? await loadDesign(body.designId) : null;
+  if (!d || d.estateId !== g.estateId || !d.homeId) return Response.json({ error: "Only homes in this estate can join." }, { status: 403 });
+  if (groupStatus(g, today()) === "closed") return Response.json({ error: "This group order has closed." }, { status: 409 });
+  joinGroup(g.id, d.homeId, d.id);
+  return Response.json(await view(g.id, d.id));
+}
+
+export async function DELETE(req: Request, ctx: { params: Promise<{ gid: string }> }) {
+  const gid = (await ctx.params).gid;
+  const d = await loadDesign(new URL(req.url).searchParams.get("designId") ?? "");
+  if (!d?.homeId || !memberOf(gid, d.homeId)) return Response.json({ error: "not a member" }, { status: 404 });
+  leaveGroup(gid, d.homeId);
+  return Response.json((await view(gid, d.id)) ?? { deleted: true });
+}

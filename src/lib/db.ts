@@ -8,6 +8,7 @@
 //   kv_cache    外部接口（知乎）的结果缓存，省额度。
 //   share_tokens 只读分享链接的 token：拿到它只能看导出页，不能改方案、不能调用智能体。
 //   rate_limits 接口限流计数（固定窗口）。
+//   group_orders / group_members 同楼盘拼单：每户一个成员，记下参与拼单的是哪个方案。
 // 每张业务表都有 version 列，用于乐观并发：写入时版本对不上就重试或合并。
 //
 // 第一次建库时把旧版 data/homes、data/designs 下的 JSON 文件导入进来；旧文件保留不删。
@@ -79,7 +80,23 @@ const MIGRATIONS: ((db: DatabaseSync) => void)[] = [
       CREATE TABLE IF NOT EXISTS rate_limits (key TEXT PRIMARY KEY, window_start INTEGER NOT NULL, count INTEGER NOT NULL);
     `);
   },
+  // 5：同楼盘拼单（发起、加入、截单后合并询价）
+  (db) => {
+    db.exec(`
+      CREATE TABLE IF NOT EXISTS group_orders (
+        id TEXT PRIMARY KEY, estate_id TEXT NOT NULL, cutoff TEXT NOT NULL, created_at INTEGER NOT NULL, creator_home TEXT NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS group_orders_estate ON group_orders (estate_id, cutoff);
+      CREATE TABLE IF NOT EXISTS group_members (
+        group_id TEXT NOT NULL, home_id TEXT NOT NULL, design_id TEXT NOT NULL, joined_at INTEGER NOT NULL,
+        PRIMARY KEY (group_id, home_id)
+      );
+    `);
+  },
 ];
+
+/** 当前数据库版本（迁移的个数） */
+export const SCHEMA_VERSION = MIGRATIONS.length;
 
 /** 旧版文件存储 → 数据库（只在第 1 版建表时执行）。 */
 function importJsonFiles(db: DatabaseSync) {
@@ -132,18 +149,26 @@ function migrate(db: DatabaseSync) {
   }
 }
 
-// 开发模式热更新会重新执行模块，连接挂在 globalThis 上复用
-const state = globalThis as typeof globalThis & { kanshanDb?: { file: string; db: DatabaseSync } };
+// 开发模式热更新会重新执行模块，连接挂在 globalThis 上复用；
+// 热更新后代码里的迁移可能变多了，所以同时记下这个连接已经迁移到第几版，不够就补跑。
+const state = globalThis as typeof globalThis & { kanshanDb?: { file: string; db: DatabaseSync; version: number } };
 
 export function db(): DatabaseSync {
   const file = process.env.KANSHAN_DB || path.join(process.cwd(), "data/kanshan.db");
-  if (state.kanshanDb?.file === file) return state.kanshanDb.db;
+  const cached = state.kanshanDb;
+  if (cached?.file === file) {
+    if ((cached.version ?? 0) < MIGRATIONS.length) {
+      migrate(cached.db);
+      cached.version = MIGRATIONS.length;
+    }
+    return cached.db;
+  }
   if (file !== ":memory:") fs.mkdirSync(path.dirname(file), { recursive: true });
   const conn = new DatabaseSync(file, { timeout: 5000 }); // 别的进程（脚本）在写时最多等 5 秒
   if (file !== ":memory:") conn.exec("PRAGMA journal_mode = WAL");
   conn.exec("PRAGMA synchronous = NORMAL");
   migrate(conn);
-  state.kanshanDb = { file, db: conn };
+  state.kanshanDb = { file, db: conn, version: MIGRATIONS.length };
   return conn;
 }
 

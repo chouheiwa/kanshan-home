@@ -9,6 +9,7 @@ import { DEFAULT_ACCESS, type Access } from "@/lib/home/types";
 import { FinishControls, FloorplanImport, UtilityEditor, WallReview } from "./PlanTools";
 import { ElectricalPanel } from "./ElectricalPanel";
 import { ZhihuSignals } from "./ZhihuBits";
+import { GroupOrderCard } from "./GroupOrderCard";
 import { explainBudget } from "@/lib/home/budgetExplain";
 import type { AgentEvent, Budget, CatalogItem, ChatArtifact, ComplianceIssue, Design, Finishes, Floorplan, ImportedFloorplan, Lang, Market, ToolTrace, UtilityPoint } from "@/lib/home/types";
 import type { HomeSummary, PlanSummary } from "@/lib/home/summary";
@@ -635,6 +636,7 @@ export default function Studio({ homeId }: { homeId: string }) {
               <>
                 <TimelineCard {...flow} />
                 <PoolCard {...flow} />
+                {design.estateId && <GroupOrderCard designId={design.id} estateId={design.estateId} market={market} lang={lang} locked={locked} />}
                 <QuotesCard {...flow} />
               </>
             );

@@ -14,6 +14,7 @@ import { db, planKey, transaction } from "../db";
 import { DEFAULT_FLOORPLAN } from "./floorplan";
 import { projectKey } from "./pool";
 import { HOME_FIELDS, type Design, type Home, type ImportedFloorplan, type Lang } from "./types";
+import type { GroupMember, GroupOrder } from "./groupOrder";
 
 const safe = (id: string) => /^[a-z0-9]{6,20}$/.test(id);
 const newId = () => crypto.randomBytes(10).toString("hex");
@@ -333,6 +334,8 @@ export async function deleteHome(id: string): Promise<boolean> {
   return transaction(db(), () => {
     db().prepare("DELETE FROM rfq_tokens WHERE design_id IN (SELECT id FROM designs WHERE home_id = ?)").run(id);
     db().prepare("DELETE FROM share_tokens WHERE design_id IN (SELECT id FROM designs WHERE home_id = ?)").run(id);
+    db().prepare("DELETE FROM group_members WHERE home_id = ?").run(id);
+    db().prepare("DELETE FROM group_orders WHERE id NOT IN (SELECT group_id FROM group_members)").run();
     db().prepare("DELETE FROM designs WHERE home_id = ?").run(id);
     return Number(db().prepare("DELETE FROM homes WHERE id = ?").run(id).changes) > 0;
   });
@@ -425,4 +428,61 @@ export function resolveShareToken(token: string): string | null {
   if (!/^[A-Za-z0-9_-]{16,64}$/.test(token)) return null;
   const row = db().prepare("SELECT design_id FROM share_tokens WHERE token = ?").get(token);
   return row ? String(row.design_id) : null;
+}
+
+// ---------- 同楼盘拼单 ----------
+
+const groupRow = (r: Record<string, unknown>): GroupOrder => ({ id: String(r.id), estateId: String(r.estate_id), cutoff: String(r.cutoff), createdAt: Number(r.created_at), creatorHome: String(r.creator_home) });
+
+export function listGroups(estateId: string): GroupOrder[] {
+  return db().prepare("SELECT * FROM group_orders WHERE estate_id = ? ORDER BY created_at DESC").all(estateId).map(groupRow);
+}
+
+export function loadGroup(id: string): GroupOrder | null {
+  if (!/^[a-f0-9]{12}$/.test(id)) return null;
+  const r = db().prepare("SELECT * FROM group_orders WHERE id = ?").get(id);
+  return r ? groupRow(r) : null;
+}
+
+/** 成员和各自参与拼单的方案（方案已删除的成员跳过） */
+export async function groupMembers(groupId: string): Promise<GroupMember[]> {
+  const rows = db().prepare("SELECT home_id, design_id FROM group_members WHERE group_id = ? ORDER BY joined_at").all(groupId);
+  const out: GroupMember[] = [];
+  for (const r of rows) {
+    const design = await loadDesign(String(r.design_id));
+    if (design && design.homeId === String(r.home_id)) out.push({ homeId: String(r.home_id), design });
+  }
+  return out;
+}
+
+export function memberOf(groupId: string, homeId: string): string | null {
+  const r = db().prepare("SELECT design_id FROM group_members WHERE group_id = ? AND home_id = ?").get(groupId, homeId);
+  return r ? String(r.design_id) : null;
+}
+
+/** 发起拼单（发起人自动加入）。同一楼盘同时只能有一个没截单的拼单。 */
+export function createGroup(estateId: string, homeId: string, designId: string, cutoff: string, today: string): GroupOrder {
+  return transaction(db(), () => {
+    const open = db().prepare("SELECT id FROM group_orders WHERE estate_id = ? AND cutoff >= ?").get(estateId, today);
+    if (open) throw new Error("There is already an open group order in this estate. Join it instead.");
+    const g: GroupOrder = { id: crypto.randomBytes(6).toString("hex"), estateId, cutoff, createdAt: Date.now(), creatorHome: homeId };
+    db().prepare("INSERT INTO group_orders (id, estate_id, cutoff, created_at, creator_home) VALUES (?, ?, ?, ?, ?)").run(g.id, estateId, cutoff, g.createdAt, homeId);
+    db().prepare("INSERT INTO group_members (group_id, home_id, design_id, joined_at) VALUES (?, ?, ?, ?)").run(g.id, homeId, designId, g.createdAt);
+    return g;
+  });
+}
+
+/** 加入（或把参与的方案换成另一个）；每户一个名额 */
+export function joinGroup(groupId: string, homeId: string, designId: string) {
+  db().prepare("INSERT OR REPLACE INTO group_members (group_id, home_id, design_id, joined_at) VALUES (?, ?, ?, COALESCE((SELECT joined_at FROM group_members WHERE group_id = ? AND home_id = ?), ?))")
+    .run(groupId, homeId, designId, groupId, homeId, Date.now());
+}
+
+/** 退出；最后一户退出时拼单一起删掉 */
+export function leaveGroup(groupId: string, homeId: string) {
+  transaction(db(), () => {
+    db().prepare("DELETE FROM group_members WHERE group_id = ? AND home_id = ?").run(groupId, homeId);
+    const left = Number(db().prepare("SELECT COUNT(*) AS n FROM group_members WHERE group_id = ?").get(groupId)!.n);
+    if (!left) db().prepare("DELETE FROM group_orders WHERE id = ?").run(groupId);
+  });
 }

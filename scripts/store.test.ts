@@ -6,7 +6,7 @@ import os from "node:os";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import * as store from "../src/lib/home/store";
-import { db } from "../src/lib/db";
+import { db, SCHEMA_VERSION } from "../src/lib/db";
 import { rfqNo } from "../src/lib/home/rfq";
 import type { Design, Placement } from "../src/lib/home/types";
 
@@ -188,7 +188,7 @@ test("旧库（第 1 版）升级：方案去掉房屋字段，摆放保留，�
   assert.equal(loaded?.moveIn, "2027-02-02");
   const raw = JSON.parse(String(db().prepare("SELECT data FROM designs WHERE id = ?").get(d.id)!.data));
   assert.equal(raw.moveIn, undefined);
-  assert.equal(Number(db().prepare("PRAGMA user_version").get()!.user_version), 4);
+  assert.equal(Number(db().prepare("PRAGMA user_version").get()!.user_version), SCHEMA_VERSION);
   assert.equal(loaded?.quotes?.[0].rfqNo, rfqNo(d.id, 1)); // 旧单号改成不含方案 id 的新单号
   assert.ok(!rfqNo(d.id, 1).toLowerCase().includes(d.id));
 });

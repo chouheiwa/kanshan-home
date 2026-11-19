@@ -7,6 +7,8 @@ import { loadFloorplan } from "@/lib/home/floorplan";
 import { findItem } from "@/lib/home/catalog";
 import { findMarket } from "@/lib/home/markets";
 import { LANGS, type Lang } from "@/lib/home/types";
+import { groupMembers, listGroups } from "@/lib/home/store";
+import { summarise } from "@/lib/home/groupOrder";
 
 export const dynamic = "force-dynamic";
 
@@ -52,6 +54,21 @@ const L = {
     ja: "匿名の集計のみを表示します。近隣に個人の名前・プラン・価格は見えません。",
   },
   join: { en: "Add my home in this estate", "zh-Hans": "加入：在这个楼盘新增我的房屋", "zh-Hant": "加入：喺呢個屋苑新增我嘅屋", ja: "この物件で自宅を追加" },
+  groups: { en: "Group orders", "zh-Hans": "拼单", "zh-Hant": "拼單", ja: "まとめ注文" },
+  groupLine: {
+    en: "{status} · {n} households · {cbm} m³ in total",
+    "zh-Hans": "{status} · {n} 户 · 合计 {cbm} 立方米",
+    "zh-Hant": "{status} · {n} 戶 · 合計 {cbm} 立方米",
+    ja: "{status}・{n} 世帯・合計 {cbm} m³",
+  },
+  groupOpen: { en: "open until {date}", "zh-Hans": "{date} 截单", "zh-Hant": "{date} 截單", ja: "{date} 締切" },
+  groupClosed: { en: "closed {date}", "zh-Hans": "已于 {date} 截单", "zh-Hant": "已喺 {date} 截單", ja: "{date} 締切済み" },
+  groupHow: {
+    en: "Join from your home's workspace (Group order card). Only the household count and total volume are shown here.",
+    "zh-Hans": "在自己房屋的工作台（同楼盘拼单卡片）里加入。这里只显示户数和合计体积。",
+    "zh-Hant": "喺自己屋嘅工作台（同屋苑拼單卡）入面加入。呢度只顯示戶數同合計體積。",
+    ja: "自分の住まいのワークスペース（まとめ注文カード）から参加できます。ここには世帯数と合計容積のみ表示されます。",
+  },
   back: { en: "My homes", "zh-Hans": "我的房屋", "zh-Hant": "我嘅屋", ja: "マイホーム" },
 } satisfies Record<string, Record<Lang, string>>;
 
@@ -65,6 +82,8 @@ export default async function EstatePage({ params, searchParams }: { params: Pro
   const t = (k: keyof typeof L) => L[k][lang];
   const m = findMarket(estate.market)!;
   const ins = estateInsights(estate, await estateMembers(estate.id));
+  const today = new Date().toISOString().slice(0, 10);
+  const groups = await Promise.all(listGroups(estate.id).map(async (g) => summarise(g, await groupMembers(g.id), estate.market, today)));
   const cny = (v: number) => `${m.currency} ${Math.round(v * m.perCny).toLocaleString("en")}`;
   const local = (v: number) => `${m.currency} ${Math.round(v).toLocaleString("en")}`;
 
@@ -112,6 +131,18 @@ export default async function EstatePage({ params, searchParams }: { params: Pro
           )}
         </div>
       </section>
+
+      {groups.length > 0 && (
+        <>
+          <h2>{t("groups")}</h2>
+          <ul className="ex-steps">
+            {groups.map((g) => (
+              <li key={g.id}>{fill(t("groupLine"), { status: fill(t(g.status === "open" ? "groupOpen" : "groupClosed"), { date: g.cutoff }), n: g.households, cbm: g.cbm })}</li>
+            ))}
+          </ul>
+          <p className="muted small">{t("groupHow")}</p>
+        </>
+      )}
 
       <h2>{t("layouts")}</h2>
       {estate.layouts.map((l) => {
