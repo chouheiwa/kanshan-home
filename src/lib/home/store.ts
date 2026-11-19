@@ -1,44 +1,42 @@
-// 存储：房屋 data/homes/<id>.json，方案 data/designs/<id>.json。
+// 存储：SQLite（见 src/lib/db.ts），房屋表 homes、方案表 designs。
 // 户型、目的地、送货尺寸、水电点位属于房屋；方案保留一份副本（智能体、预算、渲染都直接读方案），
 // 任何一边改了这些字段，都会同步到房屋和同一间屋的其他方案。
-import fs from "node:fs/promises";
-import path from "node:path";
 import crypto from "node:crypto";
+import { openDb, transaction } from "../db";
 import { DEFAULT_FLOORPLAN } from "./floorplan";
+import { projectKey } from "./pool";
 import { HOME_FIELDS, type Design, type Home, type ImportedFloorplan, type Lang } from "./types";
 
-const DESIGNS = path.join(process.cwd(), "data/designs");
-const HOMES = path.join(process.cwd(), "data/homes");
 const safe = (id: string) => /^[a-z0-9]{6,20}$/.test(id);
 const newId = () => crypto.randomBytes(10).toString("hex");
 
-async function writeJson(dir: string, id: string, value: unknown) {
-  await fs.mkdir(dir, { recursive: true });
-  const file = path.join(dir, `${id}.json`);
-  const temporary = path.join(dir, `.${id}-${crypto.randomUUID()}.tmp`);
-  try {
-    await fs.writeFile(temporary, JSON.stringify(value, null, 2), { mode: 0o600 });
-    await fs.rename(temporary, file);
-  } finally {
-    await fs.unlink(temporary).catch(() => {});
-  }
-}
+// ---------- 行 ↔ 对象 ----------
+const homeRow = (h: Home) => [h.id, h.market, projectKey(h.project) || null, h.createdAt, h.updatedAt ?? null, JSON.stringify(h)];
+const designRow = (d: Design) => [d.id, d.homeId ?? null, d.createdAt, d.updatedAt ?? null, JSON.stringify(d)];
 
-async function readJson<T>(dir: string, id: string): Promise<T | null> {
-  if (!safe(id)) return null;
+const db = () =>
+  openDb({
+    home: (v) => homeRow(v as Home),
+    design: (v) => designRow(v as Design),
+  });
+
+function parse<T>(row: { data?: unknown } | undefined): T | null {
+  if (!row || typeof row.data !== "string") return null;
   try {
-    return JSON.parse(await fs.readFile(path.join(dir, `${id}.json`), "utf8"));
+    return JSON.parse(row.data) as T;
   } catch {
     return null;
   }
 }
 
-async function listIds(dir: string): Promise<string[]> {
-  try {
-    return (await fs.readdir(dir)).filter((f) => f.endsWith(".json") && !f.startsWith(".")).map((f) => f.slice(0, -5)).filter(safe);
-  } catch {
-    return [];
-  }
+const parseAll = <T>(rows: { data?: unknown }[]) => rows.map((r) => parse<T>(r)).filter((x): x is NonNullable<typeof x> => x !== null) as T[];
+
+function writeHome(h: Home) {
+  db().prepare("INSERT OR REPLACE INTO homes (id, market, project_key, created_at, updated_at, data) VALUES (?, ?, ?, ?, ?, ?)").run(...(homeRow(h) as [string, string, string | null, number, number | null, string]));
+}
+
+function writeDesign(d: Design) {
+  db().prepare("INSERT OR REPLACE INTO designs (id, home_id, created_at, updated_at, data) VALUES (?, ?, ?, ?, ?)").run(...(designRow(d) as [string, string | null, number, number | null, string]));
 }
 
 // ---------- 串行写入：同一个 id 的修改排队执行（包括流式的智能体回合） ----------
@@ -62,18 +60,20 @@ async function serialized<T>(key: string, run: () => Promise<T>): Promise<T> {
 // ---------- 方案 ----------
 export async function saveDesign(d: Design) {
   d.updatedAt = Date.now();
-  await writeJson(DESIGNS, d.id, d);
+  writeDesign(d);
 }
 
-export const loadDesign = (id: string) => readJson<Design>(DESIGNS, id);
+export async function loadDesign(id: string): Promise<Design | null> {
+  if (!safe(id)) return null;
+  return parse<Design>(db().prepare("SELECT data FROM designs WHERE id = ?").get(id));
+}
 
 export async function listDesigns(): Promise<Design[]> {
-  const all = await Promise.all((await listIds(DESIGNS)).map(loadDesign));
-  return all.filter((d): d is Design => !!d);
+  return parseAll<Design>(db().prepare("SELECT data FROM designs").all());
 }
 
 export async function homeDesigns(homeId: string): Promise<Design[]> {
-  return (await listDesigns()).filter((d) => d.homeId === homeId).sort((a, b) => a.createdAt - b.createdAt);
+  return parseAll<Design>(db().prepare("SELECT data FROM designs WHERE home_id = ? ORDER BY created_at").all(homeId));
 }
 
 type CreateOptions = { homeId?: string; title?: string; name?: string };
@@ -161,22 +161,25 @@ export async function updateDesign(id: string, change: (design: Design) => Desig
 
 export async function deleteDesign(id: string): Promise<boolean> {
   if (!safe(id)) return false;
-  return serialized(`design:${id}`, async () => {
-    try {
-      await fs.unlink(path.join(DESIGNS, `${id}.json`));
-      return true;
-    } catch {
-      return false;
-    }
-  });
+  return serialized(`design:${id}`, async () => Number(db().prepare("DELETE FROM designs WHERE id = ?").run(id).changes) > 0);
 }
 
 // ---------- 房屋 ----------
-export const loadHome = (id: string) => readJson<Home>(HOMES, id);
+export async function loadHome(id: string): Promise<Home | null> {
+  if (!safe(id)) return null;
+  return parse<Home>(db().prepare("SELECT data FROM homes WHERE id = ?").get(id));
+}
 
 async function saveHome(h: Home) {
   h.updatedAt = Date.now();
-  await writeJson(HOMES, h.id, h);
+  writeHome(h);
+}
+
+/** 同项目（拼柜）的房屋：同目的地、项目名归一化后相同 */
+export async function homesInProject(market: string, project: string): Promise<Home[]> {
+  const key = projectKey(project);
+  if (!key) return [];
+  return parseAll<Home>(db().prepare("SELECT data FROM homes WHERE market = ? AND project_key = ?").all(market, key));
 }
 
 async function saveNewHome(h: Home) {
@@ -225,14 +228,7 @@ async function propagate(home: Home, exceptId?: string) {
 export async function deleteHome(id: string): Promise<boolean> {
   if (!safe(id)) return false;
   for (const d of await homeDesigns(id)) await deleteDesign(d.id);
-  return serialized(`home:${id}`, async () => {
-    try {
-      await fs.unlink(path.join(HOMES, `${id}.json`));
-      return true;
-    } catch {
-      return false;
-    }
-  });
+  return serialized(`home:${id}`, async () => Number(db().prepare("DELETE FROM homes WHERE id = ?").run(id).changes) > 0);
 }
 
 /**
@@ -241,21 +237,24 @@ export async function deleteHome(id: string): Promise<boolean> {
  */
 export async function migrateDesigns(opts: { includeEmpty?: boolean; only?: string } = {}): Promise<number> {
   let count = 0;
-  for (const d of await listDesigns()) {
-    if (d.homeId && (await loadHome(d.homeId))) continue;
+  // 没有房屋、或房屋已经不存在的方案
+  const orphans = parseAll<Design>(db().prepare("SELECT d.data FROM designs d LEFT JOIN homes h ON h.id = d.home_id WHERE h.id IS NULL").all());
+  for (const d of orphans) {
     if (opts.only && d.id !== opts.only) continue;
     const empty = !d.messages.length && !d.placements.length && !d.importedFloorplan;
     if (empty && !opts.includeEmpty && !opts.only) continue;
     await serialized(`design:${d.id}`, async () => {
       const current = await loadDesign(d.id);
-      if (!current || current.homeId) return;
+      if (!current || (current.homeId && (await loadHome(current.homeId)))) return;
       // 迁移不算一次编辑：保留原来的时间
       const home = homeFromDesign(current);
       home.updatedAt = current.updatedAt ?? current.createdAt;
-      await writeJson(HOMES, home.id, home);
       current.homeId = home.id;
       current.updatedAt ??= current.createdAt;
-      await writeJson(DESIGNS, current.id, current);
+      transaction(db(), () => {
+        writeHome(home);
+        writeDesign(current);
+      });
       count++;
     });
   }
@@ -264,6 +263,5 @@ export async function migrateDesigns(opts: { includeEmpty?: boolean; only?: stri
 
 export async function listHomes(): Promise<Home[]> {
   await migrateDesigns();
-  const all = await Promise.all((await listIds(HOMES)).map(loadHome));
-  return all.filter((h): h is Home => !!h).sort((a, b) => (b.updatedAt ?? b.createdAt) - (a.updatedAt ?? a.createdAt));
+  return parseAll<Home>(db().prepare("SELECT data FROM homes ORDER BY COALESCE(updated_at, created_at) DESC").all());
 }

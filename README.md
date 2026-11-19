@@ -39,10 +39,11 @@ npm run dev                     # http://localhost:3000
 ```
 
 - 不經過大模型生成示範設計：`npx tsx scripts/seed-design.ts SG en sg-hdb-4rm`，然後打開 `/?d=<id>`（會自動跳到它所在嘅房屋）。
+- 數據存喺 SQLite（`data/kanshan.db`，需要 Node 22.13 或以上）。第一次啟動會自動匯入舊版 `data/homes`、`data/designs` 下嘅 JSON 文件（原文件保留）；想重新匯入就刪咗 `data/kanshan.db*` 再啟動。
 - 舊數據遷移：首頁會自動把有內容嘅舊方案遷移成「房屋 + 方案」；連空方案一齊遷移用 `npx tsx scripts/migrate-homes.ts --all`。
 - 智能體回歸測試（需要 key）：`npx tsx --env-file=.env.local scripts/agent-eval.ts`。
 - 沒有 key 時驗證整條鏈路：`npx tsx scripts/mock-llm.ts` 啟動模擬接口，再用 `LLM_BASE_URL=http://localhost:4010/v1 LLM_API_KEY=mock npm run dev` 啟動。
-- 落單流程單元測試（唔使 key）：`npx tsx --test scripts/flow.test.ts`；逐項驗收：開住 dev server 再跑 `bash scripts/verify-plan.sh http://localhost:3000`。
+- 單元測試（唔使 key）：`npx tsx --test scripts/*.test.ts`（存儲層測試用內存數據庫，唔會掂 `data/kanshan.db`）；逐項驗收：開住 dev server 再跑 `bash scripts/verify-plan.sh http://localhost:3000`。
 - 「搵同款」睇截圖要視覺模型：`.env.local` 設 `PRODUCT_VISION_BASE_URL / PRODUCT_VISION_API_KEY / PRODUCT_VISION_MODEL`（冇設就用戶型識別嗰套 `FLOORPLAN_VISION_*`；都冇就只讀文字描述）。
 - 效果圖需要安裝 Blender，見下文「效果圖（後端渲染）」。
 - 演示腳本見 `docs/demo.md`。
@@ -124,7 +125,8 @@ src/app/page.tsx            我的房屋（入口）：每間屋一張卡，最�
 src/app/homes/new/page.tsx  新增房屋：戶型（匯入 / 示意 / 遲啲加）→ 送到邊度同送貨尺寸 → 第一句需求
 src/app/h/[id]/page.tsx     房屋工作台：頂欄切方案，左邊對話，中間 3D / 平面 / 360° / 效果圖，右邊到岸價同清單；
                             「房屋資料」入面改戶型同牆體、水電走線、送貨尺寸
-src/lib/home/store.ts       房屋 data/homes + 方案 data/designs；戶型、目的地、送貨尺寸、水電屬於房屋，
+src/lib/db.ts               SQLite 數據庫（Node 自帶 node:sqlite，唔使裝依賴），默認 data/kanshan.db，KANSHAN_DB 可改路徑
+src/lib/home/store.ts       房屋表 homes + 方案表 designs；戶型、目的地、送貨尺寸、水電屬於房屋，
                             任何一邊改咗都會同步到房屋同其他方案（方案保留副本，智能體照舊讀方案）
 src/lib/home/summary.ts     房屋 / 方案摘要（卡片用嘅數字、戶型輪廓、效果圖封面）
 src/app/api/homes/          房屋接口：列表、新增、改名、刪除、加方案
