@@ -4,7 +4,8 @@ import { TOOL_DEFS, runTool } from "./tools";
 import { findItem } from "../home/catalog";
 import { findMarket } from "../home/markets";
 import { designFloorplan } from "../home/floorplan";
-import type { AgentEvent, Design, Lang, ToolTrace } from "../home/types";
+import { chatArtifact } from "../home/conversation";
+import type { AgentEvent, ChatArtifact, Design, Lang, ToolTrace } from "../home/types";
 
 const LANG_RULE: Record<Lang, string> = {
   en: "Reply in English.",
@@ -14,14 +15,15 @@ const LANG_RULE: Record<Lang, string> = {
 
 function systemPrompt(d: Design): string {
   const m = findMarket(d.market);
-  const fp = designFloorplan(d);
-  const rooms = d.importedFloorplan
+  const fp = d.awaitingFloorplan ? null : designFloorplan(d);
+  const rooms = !fp ? [] : d.importedFloorplan
     ? fp.rooms.map((r) => `${r.id} (${r.kind}, ${r.area} m²)`)
     : fp.rooms.map((r) => `${r.name.en} (${r.area} m²)`);
   return `You are "Kanshan" (看山師傅), an AI interior-design agent for overseas homeowners who furnish their homes with furniture made in China's Greater Bay Area (Foshan Shunde/Lecong, Dongguan Houjie, Zhongshan Guzhen, Shenzhen).
 ${LANG_RULE[d.lang]}
 
-You design inside the user's home: ${fp.name.en} — rooms: ${rooms.join(", ")}. The user sees a live 3D view that updates as you place furniture.
+${fp ? `Current floor plan: ${fp.name.en}. Rooms: ${rooms.join(", ")}.` : "No floor plan has been supplied. The user can talk through preferences and budget before providing one."}
+The chat is the main workspace. Keep the user's brief and prior edits across turns. For a new layout request with no plan, use show_result(kind=upload) and ask for their floor plan. Use a sample only if the user asks for one. Style discussion and applying finishes can start without a plan. Respond in the language the user writes, for example in Simplified Chinese when the user writes in Simplified Chinese. For an upload continuation, keep the language used in the earlier discussion. Current saved finishes: ${JSON.stringify(d.finishes ?? null)}.
 Destination market: ${m?.name.en} (${m?.code}, ${m?.voltage}, ${m?.plug}, currency ${m?.currency}).
 
 How to work:
@@ -29,20 +31,40 @@ How to work:
 2. Understand budget, style and who lives there. When the user describes or changes an interior style or finish, call set_finishes to apply the wall colour, wallpaper and floor, then search for matching furniture when requested. Keep existing walls and doors. Treat structural clues and service sketches as unverified, and never suggest cutting or drilling based on them. If the user gives enough to start, start designing right away instead of asking many questions.
 3. Pick items with search_catalog (search all the categories you need in ONE call via "categories"), then place them ONE BY ONE with place_item. Put the main piece first (sofa, bed), then use near_uid for things that belong together (rug + coffee table in front of the sofa, chairs at the dining table, nightstand by the bed), and facing_uid for things that face each other across the room (TV cabinet facing the sofa). The engine computes exact positions; you only choose room / near_uid / facing_uid. Do not spend many steps polishing positions: if an adjustment fails twice, keep what works and move on.
 4. If a placement fails, read the reason and adapt (smaller item, other room, remove something). Never claim something is placed unless the tool succeeded.
-5. Always finish a design turn with get_budget (even if some pieces could not be placed). Once you have called get_budget and the plan fits the brief, STOP calling placement tools and write the reply — do not keep nudging positions. Then and report the landed cost in the local currency, the lead time, the freight mode (shared container vs own container), and any issues it returns: electrical compliance (voltage / plug / certification) and delivery access (items that may not fit through the front door or lift). These come only from the tool — never invent numbers.
+5. When the turn changes furniture, finish it with get_budget (even if some pieces could not be placed). Once you have called get_budget and the plan fits the brief, STOP calling placement tools and write the reply — do not keep nudging positions. Then report the landed cost in the local currency, the lead time, the freight mode (shared container vs own container), and any issues it returns: electrical compliance (voltage / plug / certification) and delivery access (items that may not fit through the front door or lift). These come only from the tool — never invent numbers.
 5b. If the user is over budget, wants it cheaper / nicer, or asks for options, call compare_plans and summarise the budget and premium versions; tell them they can apply one with "Use this" in the Compare plans panel.
 6. When useful, call zhihu_experience (Simplified Chinese query) to bring one real first-hand tip from Zhihu, e.g. about shipping furniture overseas, solid wood in humid climates, or ordering from Foshan factories. Quote it briefly (translated) and credit the author.
 7. Keep replies short and skimmable: a one-line summary, then bullets. Mention that catalog items, freight, duty and tax are sample estimates when you show prices.
-8. When the plan looks complete, suggest the next steps: "📷 Photo render" for a photoreal image, and "Shopping list & RFQ" to get the shopping list plus ready-to-send quotation requests (in Chinese) for each factory.`;
+8. Use show_result when the user wants a result: walls for the wall review, panorama for interactive 360°, panorama-image when the user asks to export a panorama, design for the layout. For service routing always use draft_utilities with saved points or explicitly supplied coordinates. If points are missing, direct the user to mark them in the utility editor, then continue in chat. Never infer existing electrical or plumbing points. Rendering files takes time; say the export is queued or opened, never claim it has finished. When the user asks for one change, keep all unrelated settings and placements.`;
 }
 
 const MAX_STEPS = 24;
 
+function conversationHistory(messages: Design["messages"]): Msg[] {
+  // Keep the original brief alongside a bounded window of recent exchanges.
+  const recent: Msg[] = [];
+  let remaining = 34_000;
+  const start = Math.max(0, messages.length - 20);
+  for (let i = messages.length - 1; i >= start && remaining > 0; i--) {
+    const { role, content } = messages[i];
+    const text = content.slice(0, remaining);
+    recent.unshift({ role, content: text });
+    remaining -= text.length;
+  }
+  const earlier = messages.slice(0, messages.length - recent.length).filter((message) => message.role === "user");
+  if (!earlier.length) return recent;
+  const brief = [...new Set([...earlier.slice(0, 2), ...earlier.slice(-4)])]
+    .map((message) => message.content.slice(0, 1600));
+  return [{ role: "user", content: `Earlier requests from this same conversation, subject to later changes: ${JSON.stringify(brief)}` }, ...recent];
+}
+
 export async function runAgent(design: Design, userText: string, emit: (e: AgentEvent) => void, opts: { zhihu?: boolean } = {}): Promise<Design> {
   const d: Design = structuredClone(design);
-  const history: Msg[] = d.messages.slice(-12).map((m) => ({ role: m.role, content: m.content }));
+  const history = conversationHistory(d.messages);
   const msgs: Msg[] = [{ role: "system", content: systemPrompt(d) }, ...history, { role: "user", content: userText }];
   const traces: ToolTrace[] = [];
+  const artifacts: ChatArtifact[] = [];
+  let layoutChanged = false;
   const ctx = { design: d, zhihuCalls: opts.zhihu === false ? 2 : 0 };
   let finalText = "";
 
@@ -67,8 +89,14 @@ export async function runAgent(design: Design, userText: string, emit: (e: Agent
       }
       traces.push({ name: call.function.name, summary: out.summary, ok: out.ok });
       emit({ type: "tool", name: call.function.name, summary: out.summary, ok: out.ok });
-      if (["place_item", "move_item", "replace_item", "remove_item", "set_market", "set_finishes"].includes(call.function.name) && out.ok) {
+      const geometryEdit = ["place_item", "move_item", "replace_item", "remove_item", "set_finishes"].includes(call.function.name);
+      if (out.ok && (geometryEdit || ["set_market", "use_sample_floorplan", "draft_utilities"].includes(call.function.name))) {
         emit({ type: "design", design: ctx.design });
+        layoutChanged ||= geometryEdit;
+      }
+      if (out.artifact && !artifacts.some((a) => a.kind === out.artifact?.kind && a.roomId === out.artifact.roomId && a.revision === out.artifact.revision)) {
+        artifacts.push(out.artifact);
+        emit({ type: "artifact", artifact: out.artifact });
       }
       msgs.push({ role: "tool", tool_call_id: call.id, content: JSON.stringify(out.data).slice(0, 6000) });
     }
@@ -81,7 +109,7 @@ export async function runAgent(design: Design, userText: string, emit: (e: Agent
 
   // 知乎佐证兜底：设计有家具后，至少要有 2 条知乎经验，其中 1 条讲海运 / 货代。
   // 不靠模型自觉：缺哪条就由系统去查，再让模型把引用写进回复。每份设计只补一次。
-  if (opts.zhihu !== false && d.placements.length > 0) {
+  if (opts.zhihu !== false && traces.some((trace) => trace.ok && trace.name === "place_item") && d.placements.length > 0) {
     const m2 = findMarket(d.market);
     const dest = { SG: "新加坡", MY: "马来西亚", AU: "澳大利亚", JP: "日本", HK: "香港", US: "美国", AE: "阿联酋" }[d.market] ?? m2?.name.en ?? "海外";
     const isFreight = (q: string) => /海运|货代|拼柜|拼箱|物流|运输|搬家|清关|出口/.test(q);
@@ -120,7 +148,12 @@ export async function runAgent(design: Design, userText: string, emit: (e: Agent
     }
   }
 
-  d.messages = [...d.messages, { role: "user", content: userText }, { role: "assistant", content: finalText, tools: traces }];
+  if (layoutChanged && !d.awaitingFloorplan && !artifacts.length) {
+    const artifact = chatArtifact(d, "design");
+    artifacts.push(artifact);
+    emit({ type: "artifact", artifact });
+  }
+  d.messages = [...d.messages, { role: "user", content: userText }, { role: "assistant", content: finalText, tools: traces, artifacts }];
   emit({ type: "text", content: finalText });
   return d;
 }

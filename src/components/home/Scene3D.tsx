@@ -1,8 +1,8 @@
 "use client";
 
-import { Suspense, useMemo, useRef, useState } from "react";
+import { Suspense, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Canvas, useFrame } from "@react-three/fiber";
-import { Environment, Html, OrbitControls, RoundedBox, useGLTF } from "@react-three/drei";
+import { Environment, OrbitControls, RoundedBox, useGLTF } from "@react-three/drei";
 import { EffectComposer, N8AO, SMAA, ToneMapping, Vignette } from "@react-three/postprocessing";
 import { ToneMappingMode } from "postprocessing";
 import * as THREE from "three";
@@ -27,6 +27,7 @@ type Props = {
 
 export default function Scene3D(props: Props) {
   const { floorplan: fp, top, panoramaRoom, finishes, placements, catalog } = props;
+  const [labels, setLabels] = useState<HTMLDivElement | null>(null);
   const cx = (fp.bounds.minX + fp.bounds.maxX) / 2;
   const cz = (fp.bounds.minZ + fp.bounds.maxZ) / 2;
   const span = Math.max(fp.bounds.maxX - fp.bounds.minX, fp.bounds.maxZ - fp.bounds.minZ);
@@ -46,7 +47,9 @@ export default function Scene3D(props: Props) {
   if (lookVector?.lengthSq() === 0) lookVector.z = 1;
   const cameraPosition = lookTarget && lookVector ? lookTarget.clone().add(lookVector.setLength(0.002)) : null;
   return (
-    <Canvas
+    <div className="scene-surface">
+    <div className="scene-labels" ref={setLabels} />
+    {labels && <Canvas
       key={`${fp.id}-${panoramaRoom?.id ?? (top ? "top" : "persp")}`}
       shadows
       dpr={[1, 2]}
@@ -81,12 +84,12 @@ export default function Scene3D(props: Props) {
         <meshStandardMaterial color="#e2dcd2" roughness={1} />
       </mesh>
       {fp.rooms.map((r) => (
-        <RoomFloor key={r.id} room={r} lang={props.lang} label={!eye} ceiling={!!eye} finishes={finishes} />
+        <RoomFloor key={r.id} room={r} lang={props.lang} label={!eye} ceiling={!!eye} finishes={finishes} labels={labels} />
       ))}
       <Walls fp={fp} top={!!top} panorama={!!eye} center={{ x: cx, z: cz }} finishes={finishes} />
       {props.placements.map((p) => {
         const it = props.catalog.get(p.itemId);
-        return it ? <Furniture key={p.uid} p={p} item={it} lang={props.lang} currency={props.currency} highlight={!eye && props.highlight === p.uid} still={!!eye} /> : null;
+        return it ? <Furniture key={p.uid} p={p} item={it} lang={props.lang} currency={props.currency} highlight={!eye && props.highlight === p.uid} still={!!eye} labels={labels} /> : null;
       })}
       <EffectComposer multisampling={0} enableNormalPass={false}>
         <N8AO aoRadius={0.7} distanceFalloff={0.8} intensity={4.5} quality="high" />
@@ -98,13 +101,59 @@ export default function Scene3D(props: Props) {
         ? <OrbitControls makeDefault target={lookTarget} enablePan={false} enableZoom={false} minDistance={0.002} maxDistance={0.002} enableDamping rotateSpeed={-0.48} minPolarAngle={0.1} maxPolarAngle={Math.PI - 0.1} />
         : <OrbitControls makeDefault target={[cx, 0.4, cz]} maxPolarAngle={Math.PI / 2.2} minDistance={3} maxDistance={span * 2.6} enableDamping />}
 
-    </Canvas>
+    </Canvas>}
+    </div>
   );
+}
+
+/** Project labels into a dedicated overlay so they can be removed safely during view changes. */
+function SceneLabel({ layer, position, title, details }: { layer: HTMLDivElement; position: [number, number, number]; title: string; details?: string }) {
+  const anchor = useRef<THREE.Group>(null);
+  const element = useRef<HTMLDivElement>(null);
+  const projected = useMemo(() => new THREE.Vector3(), []);
+
+  useLayoutEffect(() => {
+    const label = document.createElement("div");
+    label.className = "scene-label";
+    label.hidden = true;
+    const content = document.createElement("div");
+    content.className = details ? "item-tip" : "room-label";
+    if (details) {
+      const heading = document.createElement("b");
+      const description = document.createElement("span");
+      heading.textContent = title;
+      description.textContent = details;
+      content.append(heading, description);
+    } else {
+      content.textContent = title;
+    }
+    label.append(content);
+    layer.append(label);
+    element.current = label;
+    return () => {
+      element.current = null;
+      label.remove();
+    };
+  }, [layer, title, details]);
+
+  useFrame(({ camera, size }) => {
+    const label = element.current;
+    if (!label || !anchor.current) return;
+    anchor.current.getWorldPosition(projected).project(camera);
+    label.hidden = projected.z < -1 || projected.z > 1;
+    if (!label.hidden) {
+      const x = (projected.x + 1) * size.width / 2;
+      const y = (1 - projected.y) * size.height / 2;
+      label.style.transform = `translate3d(${x}px, ${y}px, 0) translate(-50%, -50%)`;
+    }
+  });
+
+  return <group ref={anchor} position={position} />;
 }
 
 // ---------------- 房间与墙 ----------------
 
-function RoomFloor({ room, lang, label, ceiling, finishes }: { room: Room; lang: Lang; label: boolean; ceiling: boolean; finishes?: Finishes }) {
+function RoomFloor({ room, lang, label, ceiling, finishes, labels }: { room: Room; lang: Lang; label: boolean; ceiling: boolean; finishes?: Finishes; labels: HTMLDivElement }) {
   const geo = useMemo(() => new THREE.ShapeGeometry(new THREE.Shape(room.polygon.map((p) => new THREE.Vector2(p.x, -p.z)))), [room]);
   const map = useMemo(() => {
     if (room.kind === "living" || room.kind === "bedroom" || room.kind === "other") {
@@ -124,11 +173,7 @@ function RoomFloor({ room, lang, label, ceiling, finishes }: { room: Room; lang:
         <meshStandardMaterial color="#f8f5ec" side={THREE.BackSide} roughness={1} />
       </mesh>}
       {label && (
-        <Html position={[c.x, 0.03, c.z]} center zIndexRange={[5, 0]} style={{ pointerEvents: "none" }}>
-          <div className="room-label">
-            {room.name[lang]} · {room.area}㎡
-          </div>
-        </Html>
+        <SceneLabel layer={labels} position={[c.x, 0.03, c.z]} title={`${room.name[lang]} · ${room.area}㎡`} />
       )}
     </group>
   );
@@ -198,7 +243,7 @@ function Wall({ s, top, finishes }: { s: Seg; top: boolean; finishes?: Finishes 
 
 // ---------------- 家具 ----------------
 
-function Furniture({ p, item, lang, currency, highlight, still }: { p: Placement; item: CatalogItem; lang: Lang; currency: { code: string; perCny: number }; highlight: boolean; still?: boolean }) {
+function Furniture({ p, item, lang, currency, highlight, still, labels }: { p: Placement; item: CatalogItem; lang: Lang; currency: { code: string; perCny: number }; highlight: boolean; still?: boolean; labels: HTMLDivElement }) {
   const ref = useRef<THREE.Group>(null);
   const born = useRef(performance.now());
   const [hover, setHover] = useState(false);
@@ -233,14 +278,7 @@ function Furniture({ p, item, lang, currency, highlight, still }: { p: Placement
             <planeGeometry args={[item.w + 0.1, item.d + 0.1]} />
             <meshBasicMaterial color="#1772f6" transparent opacity={0.22} depthWrite={false} />
           </mesh>
-          <Html position={[0, item.h + 0.3, 0]} center zIndexRange={[20, 10]} style={{ pointerEvents: "none" }}>
-            <div className="item-tip">
-              <b>{item.name[lang]}</b>
-              <span>
-                {currency.code} {local} · {item.city}
-              </span>
-            </div>
-          </Html>
+          <SceneLabel layer={labels} position={[0, item.h + 0.3, 0]} title={item.name[lang]} details={`${currency.code} ${local} · ${item.city}`} />
         </>
       )}
     </group>

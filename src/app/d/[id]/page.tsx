@@ -81,7 +81,7 @@ const STEPS: Record<Lang, string[]> = {
 
 export default async function ExportPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ lang?: string }> }) {
   const d = await loadDesign((await params).id);
-  if (!d) notFound();
+  if (!d || d.awaitingFloorplan) notFound();
   const q = await searchParams;
   const lang: Lang = LANGS.includes(q.lang as Lang) ? (q.lang as Lang) : d.lang;
   const t = (k: keyof typeof L) => L[k][lang];

@@ -109,12 +109,17 @@ test("a style request updates finishes and places furniture against the imported
   process.env.LLM_API_KEY = "local-test";
   try {
     const design = await runAgent({
-      id: "fixture", createdAt: 0, market: "SG", lang: "en", importedFloorplan: plan, placements: [], messages: [], notes: [],
+      id: "fixture", createdAt: 0, market: "SG", lang: "en", importedFloorplan: plan, placements: [], notes: [],
+      messages: [
+        { role: "user", content: "Keep the budget below SGD 4,000." },
+        ...Array.from({ length: 22 }, (_, i) => ({ role: i % 2 ? "user" as const : "assistant" as const, content: `Earlier turn ${i}` })),
+      ],
     }, userText, () => {}, { zhihu: false });
     assert.equal(design.finishes?.wallpaper, "linen");
     assert.equal(design.finishes?.floor, "walnut");
     assert.equal(design.placements[0]?.roomId, "room-1");
     assert.ok(requests[0].messages.some((m) => m.role === "user" && m.content === userText));
+    assert.ok(requests[0].messages.some((m) => m.role === "user" && m.content.includes("SGD 4,000")));
   } finally {
     server.close();
     if (before.base === undefined) delete process.env.LLM_BASE_URL;
@@ -122,4 +127,25 @@ test("a style request updates finishes and places furniture against the imported
     if (before.key === undefined) delete process.env.LLM_API_KEY;
     else process.env.LLM_API_KEY = before.key;
   }
+});
+
+test("a conversation can start without a plan, then attach one without losing the brief", async () => {
+  const { applyConversationPlan } = await import("../src/lib/home/conversation");
+  const { runTool } = await import("../src/lib/agent/tools");
+  const plan = parseDxf(drawing);
+  const design: import("../src/lib/home/types").Design = {
+    id: "session", createdAt: 0, market: "SG", lang: "en", awaitingFloorplan: true, placements: [],
+    messages: [{ role: "user", content: "Walnut floors and a reading corner." }], notes: [],
+  };
+  const context = { design, zhihuCalls: 0 };
+  const noPlan = await runTool("get_floorplan", {}, context);
+  assert.equal((noPlan.data as { status: string }).status, "awaiting_floorplan");
+  assert.equal((await runTool("place_item", { item_id: "SOF-JP-3", room_id: "living" }, context)).ok, false);
+  applyConversationPlan(design, plan);
+  assert.equal(design.messages[0].content, "Walnut floors and a reading corner.");
+  assert.equal(design.messages.at(-1)?.artifacts?.[0].kind, "walls");
+  assert.equal(design.awaitingFloorplan, undefined);
+  const panorama = await runTool("show_result", { kind: "panorama", room_id: "room-2" }, context);
+  assert.deepEqual(panorama.artifact, { kind: "panorama", roomId: "room-2", revision: 1 });
+  assert.equal((await runTool("show_result", { kind: "panorama", room_id: "invented" }, context)).ok, false);
 });

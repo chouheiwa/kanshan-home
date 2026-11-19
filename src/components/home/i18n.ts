@@ -10,6 +10,18 @@ export const T = {
   shipTo: { en: "Ship to", "zh-Hant": "送到", ja: "配送先" },
   tab3d: { en: "AI 3D design", "zh-Hant": "AI 3D 設計", ja: "AI 3Dデザイン" },
   home: { en: "Home", "zh-Hant": "戶型", ja: "間取り" },
+  chatWelcome: { en: "Let’s plan your home", "zh-Hant": "一齊設計你嘅屋企", ja: "住まいを一緒に考えましょう" },
+  chatWelcomeDetail: { en: "Tell me what you want to change, or attach your floor plan to start designing.", "zh-Hant": "講吓你想點裝，或者喺對話加張戶型圖。", ja: "変えたいところを教えてください。間取り図を添付して始めることもできます。" },
+  chatExampleStyle: { en: "I want a warm Japandi home with light oak floors.", "zh-Hant": "我想要暖色日系原木風，配淺橡木地板。", ja: "明るいオークの床で、温かいジャパンディ風にしたいです。" },
+  chatExampleBudget: { en: "Help me work out what to prioritize for my renovation budget.", "zh-Hant": "幫我諗吓裝修預算應該先用喺邊。", ja: "リフォーム予算の優先順位を一緒に考えてください。" },
+  chatWorkspace: { en: "Your design workspace", "zh-Hant": "你嘅設計工作區", ja: "デザイン作業スペース" },
+  workspaceDetails: { en: "Budget & items", "zh-Hant": "預算同清單", ja: "予算と家具一覧" },
+  chatWorkspaceEmpty: { en: "Your floor plan, room views and service routes will appear here as we work through them in chat.", "zh-Hant": "對話入面整好嘅戶型、全景同水電走線會顯示喺呢度。", ja: "会話で作った間取り、パノラマ、給排水・電気の図面がここに表示されます。" },
+  chatInterrupted: { en: "The reply was interrupted. Check this conversation and retry if needed.", "zh-Hant": "回覆中斷咗，請睇睇對話，有需要可以重試。", ja: "応答が中断されました。会話を確認して、必要なら再試行してください。" },
+  sceneUnavailable: { en: "This browser could not open the 3D view.", "zh-Hant": "呢個瀏覽器開唔到 3D 畫面。", ja: "このブラウザで3D表示を開けませんでした。" },
+  chatAttach: { en: "Floor plan", "zh-Hant": "戶型圖", ja: "間取り図" },
+  continueAfterUpload: { en: "Continue my earlier design request using the floor plan I just attached.", "zh-Hant": "請用我啱啱加嘅戶型圖，繼續頭先嘅設計要求。", ja: "添付した間取り図で、先ほどのデザインの依頼を続けてください。" },
+  previousPlan: { en: "previous plan", "zh-Hant": "舊戶型", ja: "以前の間取り" },
   uploadPlan: { en: "Import floor plan", "zh-Hant": "匯入戶型圖", ja: "間取り図を取り込む" },
   orPreset: { en: "Or choose a sample floor plan", "zh-Hant": "或者揀示意戶型", ja: "サンプルの間取りを選ぶ" },
   tabWalls: { en: "Wall review", "zh-Hant": "牆體核對", ja: "壁の確認" },
@@ -20,12 +32,11 @@ export const T = {
   panoramaHint: { en: "Drag to look around", "zh-Hant": "拖曳畫面睇四周", ja: "ドラッグで見回す" },
   room: { en: "Room", "zh-Hant": "房間", ja: "部屋" },
   chooseHome: { en: "Choose your floor plan", "zh-Hant": "揀你嘅戶型", ja: "間取りを選ぶ" },
-  startDesign: { en: "Start designing", "zh-Hant": "開始設計", ja: "デザインを始める" },
   sampleFp: { en: "Sample floor plan (typical layout, hand-drawn)", "zh-Hant": "示意戶型（按常見格局手繪）", ja: "サンプル間取り（一般的な間取りを作図）" },
   switchFp: {
-    en: "Switch floor plan? Furniture placed in this design will be cleared.",
-    "zh-Hant": "換戶型？呢個設計入面擺好嘅傢俬會清空。",
-    ja: "間取りを切り替えますか？配置済みの家具はクリアされます。",
+    en: "Switch floor plan? Placed furniture and service points will be cleared. This conversation will be kept.",
+    "zh-Hant": "換戶型？會清除已擺好嘅傢俬同水電點位，保留對話。",
+    ja: "間取りを切り替えますか？家具と設備の位置は消去され、会話は残ります。",
   },
   export: { en: "Shopping list & RFQ", "zh-Hant": "採購清單・詢價單", ja: "購入リスト・見積依頼" },
   demoData: {
@@ -103,7 +114,7 @@ export const T = {
     "zh-Hant": "未有家具，同看山師傅講你嘅風格同預算。",
     ja: "まだ家具がありません。スタイルと予算を伝えてください。",
   },
-  newDesign: { en: "New design", "zh-Hant": "重新設計", ja: "新しいデザイン" },
+  newDesign: { en: "New conversation", "zh-Hant": "新對話", ja: "新しい会話" },
   quoteTool: { en: "Check a contractor quote", "zh-Hant": "審裝修報價單", ja: "見積書チェック" },
   noKey: {
     en: "LLM not configured: set LLM_BASE_URL / LLM_API_KEY / LLM_MODEL in .env.local",
@@ -147,6 +158,9 @@ export function starters(lang: Lang, m: { name: Record<Lang, string>; currency: 
 }
 
 export const TOOL_LABEL: Record<string, Record<Lang, string>> = {
+  show_result: { en: "Open result", "zh-Hant": "打開結果", ja: "結果を開く" },
+  draft_utilities: { en: "Draft service routes", "zh-Hant": "出水電走線", ja: "給排水・電気を検討" },
+  use_sample_floorplan: { en: "Use sample floor plan", "zh-Hant": "套用示意戶型", ja: "サンプル間取りを使用" },
   set_finishes: { en: "Apply finishes", "zh-Hant": "套用牆地物料", ja: "仕上げを適用" },
   get_floorplan: { en: "Read floor plan", "zh-Hant": "讀戶型", ja: "間取りを確認" },
   search_catalog: { en: "Search factory catalog", "zh-Hant": "搵工廠目錄", ja: "工場カタログ検索" },

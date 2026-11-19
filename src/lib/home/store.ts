@@ -8,8 +8,8 @@ import type { Design, ImportedFloorplan, Lang } from "./types";
 const DIR = path.join(process.cwd(), "data/designs");
 const safe = (id: string) => /^[a-z0-9]{6,20}$/.test(id);
 
-export async function createDesign(market: string, lang: Lang, floorplanId = DEFAULT_FLOORPLAN, importedFloorplan?: ImportedFloorplan): Promise<Design> {
-  const d: Design = { id: crypto.randomBytes(10).toString("hex"), createdAt: Date.now(), market, lang, floorplanId: importedFloorplan?.id ?? floorplanId, importedFloorplan, placements: [], messages: [], notes: [] };
+export async function createDesign(market: string, lang: Lang, floorplanId: string | null = DEFAULT_FLOORPLAN, importedFloorplan?: ImportedFloorplan): Promise<Design> {
+  const d: Design = { id: crypto.randomBytes(10).toString("hex"), createdAt: Date.now(), market, lang, floorplanId: importedFloorplan?.id ?? floorplanId ?? undefined, awaitingFloorplan: floorplanId === null && !importedFloorplan ? true : undefined, importedFloorplan, placements: [], messages: [], notes: [] };
   await saveDesign(d);
   return d;
 }

@@ -1,0 +1,32 @@
+import type { ChatArtifact, Design, Floorplan, ImportedFloorplan, Lang } from "./types";
+
+const attachmentCopy = {
+  en: { uploaded: "I’ve added my floor plan", sample: "Use this sample floor plan", response: "We can continue planning in this same conversation. You can ask me to furnish a room, review walls, open a panorama or draft service routes." },
+  "zh-Hant": { uploaded: "我已經加咗自己嘅戶型圖", sample: "用呢個示意戶型", response: "可以喺呢段對話繼續設計。你可以叫我佈置房間、核對牆體、開全景或者出水電走線草案。" },
+  ja: { uploaded: "自宅の間取り図を追加しました", sample: "このサンプル間取りを使います", response: "この会話で設計を続けられます。家具の配置、壁の確認、パノラマや給排水・電気の概略図をご依頼ください。" },
+} satisfies Record<Lang, { uploaded: string; sample: string; response: string }>;
+
+export function applyConversationPlan(d: Design, plan: Floorplan | ImportedFloorplan, record = true) {
+  const replacing = !d.awaitingFloorplan;
+  d.floorplanId = plan.id;
+  d.floorplanRevision = (d.floorplanRevision ?? 0) + 1;
+  delete d.awaitingFloorplan;
+  if ("format" in plan) d.importedFloorplan = plan;
+  else delete d.importedFloorplan;
+  if (replacing) {
+    d.placements = [];
+    delete d.utilityPoints;
+  }
+  if (record) {
+    const copy = attachmentCopy[d.lang];
+    const kind = "format" in plan ? "walls" : "design";
+    d.messages.push(
+      { role: "user", content: `${"format" in plan ? copy.uploaded : copy.sample} · ${plan.name[d.lang]}` },
+      { role: "assistant", content: copy.response, artifacts: [chatArtifact(d, kind)] },
+    );
+  }
+}
+
+export function chatArtifact(d: Design, kind: ChatArtifact["kind"], roomId?: string): ChatArtifact {
+  return { kind, ...(roomId ? { roomId } : {}), revision: d.floorplanRevision ?? 0 };
+}

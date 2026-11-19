@@ -153,12 +153,8 @@ textarea { width: 100%; border: 1px solid var(--line); border-radius: 12px; padd
 /* ---------- 家裝工作室 ---------- */
 .tiny { font-size: 11px; }
 .studio-loading { padding: 40px; text-align: center; color: var(--muted); }
-.studio-start { min-height: 100dvh; display: grid; place-items: center; padding: 20px; }
-.studio-start form { display: grid; gap: 10px; width: min(100%, 420px); padding: 24px; }
-.studio-start h1 { margin: 0 0 6px; font-size: 24px; }
-.studio-start button { justify-self: start; margin-top: 6px; }
-.studio-start select, .home-vr-form input { width: 100%; min-width: 0; padding: 6px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); color: var(--ink); font: inherit; }
-.studio { height: 100vh; display: grid; grid-template-columns: 380px minmax(0, 1fr) 320px; grid-template-rows: auto minmax(0, 1fr); }
+.home-vr-form input { width: 100%; min-width: 0; padding: 6px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); color: var(--ink); font: inherit; }
+.studio { height: 100dvh; display: grid; grid-template-columns: minmax(310px, 36%) minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); }
 .studio-top { grid-column: 1 / -1; display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 10px 16px; border-bottom: 1px solid var(--line); background: var(--panel); flex-wrap: wrap; }
 .brand-block { display: flex; align-items: center; gap: 10px; }
 .brand-block div { display: flex; flex-direction: column; line-height: 1.3; }
@@ -204,7 +200,7 @@ textarea { width: 100%; border: 1px solid var(--line); border-radius: 12px; padd
 .item-tip { background: var(--ink); color: #fff; border-radius: 8px; padding: 4px 8px; font-size: 12px; white-space: nowrap; display: flex; flex-direction: column; }
 .item-tip span { opacity: .75; font-size: 11px; }
 
-.side { border-left: 1px solid var(--line); overflow-y: auto; padding: 12px; display: flex; flex-direction: column; gap: 12px; background: #fbfaf7; }
+.workspace-inspector { min-width: 0; border-left: 1px solid var(--line); overflow-y: auto; padding: 12px; display: flex; flex-direction: column; gap: 12px; background: #fbfaf7; }
 .card { background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: 12px 14px; }
 .card h3 { margin: 0 0 8px; font-size: 14px; }
 .total { font-size: 26px; font-weight: 800; letter-spacing: -0.5px; }
@@ -232,15 +228,6 @@ textarea { width: 100%; border: 1px solid var(--line); border-radius: 12px; padd
 .it-name { display: flex; flex-direction: column; }
 .it-price { font-variant-numeric: tabular-nums; }
 
-@media (max-width: 1100px) {
-  .studio { grid-template-columns: 340px minmax(0, 1fr); grid-template-rows: auto 60vh auto; height: auto; }
-  .side { grid-column: 1 / -1; border-left: 0; }
-}
-@media (max-width: 760px) {
-  .studio { grid-template-columns: 1fr; grid-template-rows: auto 50vh auto auto; }
-  .stage { grid-row: 2; }
-  .chat { grid-row: 3; height: 70vh; border-right: 0; }
-}
 .top-toggle { border: 0; border-radius: 999px; padding: 6px 14px; font-size: 13px; background: rgba(255,255,255,.9); box-shadow: 0 2px 8px #0001; }
 .vr-note { position: absolute; left: 12px; right: 12px; top: 56px; z-index: 5; background: rgba(20,20,20,.72); color: #f2f2f2; font-size: 12px; line-height: 1.5; border-radius: 10px; padding: 8px 12px; max-width: 560px; }
 .stage-actions { position: absolute; top: 12px; right: 12px; z-index: 5; display: flex; gap: 8px; }
@@ -303,16 +290,12 @@ textarea { width: 100%; border: 1px solid var(--line); border-radius: 12px; padd
 }
 
 /* Imported plans and room views */
-.setup-heading, .stage-viewbar, .panorama-toolbar, .plan-toolbar, .plan-services, .plan-finish, .studio-view-actions {
+.stage-viewbar, .panorama-toolbar, .plan-toolbar, .plan-services, .plan-finish, .studio-view-actions {
   display: flex;
   align-items: center;
   gap: 8px;
   flex-wrap: wrap;
 }
-.studio-start .setup-heading { flex-wrap: nowrap; justify-content: space-between; gap: 14px; }
-.studio-start .setup-heading h1 { margin: 0; }
-.studio-start .setup-heading select { width: auto; }
-.setup-divider { color: var(--muted); font-size: 13px; border-top: 1px solid var(--line); padding-top: 12px; margin-top: 6px; }
 .stage-viewbar, .panorama-toolbar { padding: 7px 10px; background: var(--panel); border-bottom: 1px solid var(--line); }
 .stage-viewbar button[aria-pressed="true"] { background: #3d493b; color: #fff; border-color: #3d493b; }
 .stage:fullscreen { background: var(--bg); }
@@ -355,8 +338,55 @@ textarea { width: 100%; border: 1px solid var(--line); border-radius: 12px; padd
 .plan-finish label { display: flex; align-items: center; gap: 4px; }
 .plan-finish input[type="color"] { width: 28px; height: 26px; padding: 1px; border: 1px solid var(--line); background: var(--panel); border-radius: 4px; }
 @media (max-width: 760px) {
-  .studio { grid-template-rows: auto minmax(480px, 65vh) auto auto; }
   .studio-view-actions { top: 78px; }
   .plan-dialog { padding: 14px; }
   .plan-dialog .plan-diagram { height: clamp(150px, 27svh, 230px); }
 }
+
+/* Conversation and shared results */
+.workspace { min-height: 0; min-width: 0; display: flex; flex-direction: column; }
+.workspace-header { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px 14px; padding: 9px 14px; background: var(--panel); border-bottom: 1px solid var(--line); }
+.workspace-header h2 { margin: 0; font-size: 15px; font-weight: 650; }
+.workspace-details { white-space: normal; }
+.workspace-details[aria-expanded="true"] { background: #edf1ea; border-color: #ccd5c8; }
+.workspace-details .muted { font-variant-numeric: tabular-nums; white-space: nowrap; }
+.workspace-controls { padding: 6px 12px; background: var(--panel); border-bottom: 1px solid var(--line); }
+.workspace-controls select { min-width: 0; max-width: 100%; }
+.workspace-controls .primary-ghost { margin-inline-start: auto; }
+.workspace-body { position: relative; flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr); }
+.workspace-body[data-inspector-open="true"] { grid-template-columns: minmax(0, 1fr) minmax(235px, 32%); }
+.workspace-inspector[hidden] { display: none; }
+.agent-greeting { max-width: 430px; padding: 24px 4px 2px; }
+.agent-greeting h1 { font-size: clamp(25px, 3vw, 38px); line-height: 1.15; margin: 0 0 12px; }
+.agent-greeting p, .conversation-empty p { margin: 0; color: var(--muted); }
+.studio-conversation .chat-log { padding: clamp(14px, 4vw, 42px); }
+.studio-conversation .chat-input { padding-inline: clamp(12px, 4vw, 42px); }
+.chat-results { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0 0 46px; }
+.chat-result { white-space: normal; color: #344433; border-color: #ccd5c8; background: #edf1ea; }
+.chat-input { align-items: center; }
+.chat-input textarea { min-width: 0; }
+.chat-attach { padding: 7px 10px; font-size: 13px; color: #344433; }
+.chat-attach [aria-hidden="true"] { font-size: 17px; line-height: 1; }
+.conversation-empty { margin: auto 0; padding: clamp(20px, 5vw, 68px); }
+.conversation-empty label { display: grid; gap: 6px; margin-top: 22px; color: var(--muted); }
+.conversation-empty select { max-width: 100%; width: max-content; padding: 6px 8px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); color: var(--ink); font: inherit; }
+@media (max-width: 980px) {
+  .workspace-body[data-inspector-open="true"] { grid-template-columns: minmax(0, 1fr); }
+  .workspace-inspector { position: absolute; inset-block: 0; inset-inline-end: 0; z-index: 7; width: min(330px, 100%); box-shadow: -8px 0 24px #0002; }
+}
+@media (max-width: 760px) {
+  .studio { height: auto; grid-template-columns: minmax(0, 1fr); grid-template-rows: auto auto; }
+  .studio .chat { height: clamp(410px, 72dvh, 650px); border-right: 0; }
+  .workspace { border-top: 1px solid var(--line); }
+  .workspace-body { min-height: clamp(490px, 66dvh, 650px); }
+  .chat-attach { padding: 7px 9px; }
+  .chat-attach span:last-child { display: none; }
+  .conversation-empty { margin: 0; padding: 20px 14px; }
+}
+
+.scene-unavailable { flex-direction: column; gap: 8px; padding: 16px; text-align: center; }
+.scene-unavailable p { margin: 0; }
+
+.scene-surface { position: relative; height: 100%; }
+.scene-labels { position: absolute; inset: 0; z-index: 1; overflow: hidden; pointer-events: none; }
+.scene-label { position: absolute; top: 0; left: 0; }

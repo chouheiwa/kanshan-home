@@ -1,21 +1,31 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Component, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import dynamic from "next/dynamic";
 import { T, TOOL_LABEL, starters } from "./i18n";
 import { DEFAULT_ACCESS, type Access } from "@/lib/home/types";
 import { FinishControls, FloorplanImport, UtilityEditor, WallReview } from "./PlanTools";
 import { explainBudget } from "@/lib/home/budgetExplain";
-import type { AgentEvent, Budget, CatalogItem, ComplianceIssue, Design, Finishes, Floorplan, ImportedFloorplan, Lang, Market, ToolTrace, UtilityPoint } from "@/lib/home/types";
+import type { AgentEvent, Budget, CatalogItem, ChatArtifact, ComplianceIssue, Design, Finishes, Floorplan, ImportedFloorplan, Lang, Market, ToolTrace, UtilityPoint } from "@/lib/home/types";
 
 const Scene3D = dynamic(() => import("./Scene3D"), { ssr: false, loading: () => <div className="scene-loading">3D…</div> });
 
 type State = { design: Design; budget: Budget; compliance: ComplianceIssue[] };
 type FpSummary = { id: string; name: Record<Lang, string>; blurb: Record<Lang, string>; market?: string; area: number; bedrooms: number };
-type Pending = { user: string; tools: ToolTrace[] } | null;
+type Pending = { user: string; tools: ToolTrace[]; artifacts: ChatArtifact[] } | null;
+type DesignPatch = { market?: string; lang?: string; floorplanId?: string; access?: Partial<Access>; finishes?: Finishes; utilityPoints?: UtilityPoint[]; importedFloorplan?: ImportedFloorplan; expectedFloorplanRevision?: number; replacePlan?: boolean };
+const ARTIFACT_LABEL = {
+  design: "tab3d", walls: "tabWalls", panorama: "tabPanorama", "panorama-image": "renderPanorama", utilities: "tabUtilities", upload: "uploadPlan",
+} as const;
 
 const LANG_LABEL: Record<Lang, string> = { en: "EN", "zh-Hant": "繁", ja: "日" };
 const STORE_KEY = "kanshan-home-design";
+
+class SceneBoundary extends Component<{ fallback: ReactNode; children: ReactNode }, { failed: boolean }> {
+  state = { failed: false };
+  static getDerivedStateFromError() { return { failed: true }; }
+  render() { return this.state.failed ? this.props.fallback : this.props.children; }
+}
 
 export default function Studio() {
   const [presetFloorplan, setPresetFloorplan] = useState<Floorplan | null>(null);
@@ -26,6 +36,7 @@ export default function Studio() {
   const [initialized, setInitialized] = useState(false);
   const [creating, setCreating] = useState(false);
   const [top, setTop] = useState(false);
+  const [inspectorOpen, setInspectorOpen] = useState(false);
   const [view, setView] = useState<"design" | "walls" | "panorama" | "utilities">("design");
   const [panoramaRoom, setPanoramaRoom] = useState("");
   const [importOpen, setImportOpen] = useState(false);
@@ -33,15 +44,17 @@ export default function Studio() {
   const [saving, setSaving] = useState(false);
   const savingRef = useRef(false);
   const stageRef = useRef<HTMLElement>(null);
+  const workspaceRef = useRef<HTMLElement>(null);
   const [photoRoom, setPhotoRoom] = useState<string | null>(null);
   const [input, setInput] = useState("");
   const [pending, setPending] = useState<Pending>(null);
   const [error, setError] = useState("");
   const [hl, setHl] = useState<string | null>(null);
-  const chatEnd = useRef<HTMLDivElement>(null);
+  const chatLog = useRef<HTMLDivElement>(null);
 
   const lang: Lang = st?.design.lang ?? setupLang;
-  const fp = st?.design.importedFloorplan ?? presetFloorplan;
+  const fp = st?.design.awaitingFloorplan ? null : st?.design.importedFloorplan ?? presetFloorplan;
+  const readyPlan = fp && (!st?.design.floorplanId || fp.id === st.design.floorplanId) ? fp : null;
   const t = (k: keyof typeof T) => T[k][lang];
   const market = markets.find((m) => m.code === st?.design.market);
 
@@ -67,7 +80,7 @@ export default function Studio() {
   }, []);
 
   // 设计用哪套户型，就加载哪套
-  const fpId = st && !st.design.importedFloorplan ? st.design.floorplanId ?? "" : null;
+  const fpId = st && !st.design.awaitingFloorplan && !st.design.importedFloorplan ? st.design.floorplanId ?? "" : null;
   useEffect(() => {
     if (fpId === null) return;
     const controller = new AbortController();
@@ -80,11 +93,11 @@ export default function Studio() {
     return () => controller.abort();
   }, [fpId]);
 
-  async function newDesign(market: string, l: Lang, floorplanId?: string, importedFloorplan?: ImportedFloorplan) {
+  async function newDesign(market: string, l: Lang) {
     setCreating(true);
     setError("");
     try {
-      const res = await fetch("/api/designs", { method: "POST", body: JSON.stringify({ market, lang: l, floorplanId, importedFloorplan }) });
+      const res = await fetch("/api/designs", { method: "POST", body: JSON.stringify({ market, lang: l, floorplanId: null }) });
       if (!res.ok) throw new Error((await res.json()).error ?? `HTTP ${res.status}`);
       const d: Design = await res.json();
       const state = await fetch(`/api/designs/${d.id}`);
@@ -94,68 +107,96 @@ export default function Studio() {
         localStorage.setItem(STORE_KEY, d.id);
       } catch {}
       const url = new URL(location.href);
-      if (url.searchParams.has("d")) {
-        url.searchParams.set("d", d.id);
-        history.replaceState(history.state, "", url);
-      }
+      url.searchParams.set("d", d.id);
+      history.replaceState(history.state, "", url);
       setPhotoRoom(null);
+      setInspectorOpen(false);
       setView("design");
       setPanoramaRoom("");
       setSt(s);
-      return true;
+      return s;
     } catch (e) {
       setError(String(e));
-      return false;
+      return null;
     } finally {
       setCreating(false);
     }
   }
 
-  const patch = useCallback(
-    async (body: { market?: string; lang?: string; floorplanId?: string; access?: Partial<Access>; finishes?: Finishes; utilityPoints?: UtilityPoint[] }) => {
-      if (!st || creating || pending || savingRef.current) return false;
-      savingRef.current = true;
-      setSaving(true);
-      setError("");
-      try {
-        const res = await fetch(`/api/designs/${st.design.id}`, { method: "PATCH", body: JSON.stringify(body) });
-        const data = await res.json();
-        if (!res.ok) throw new Error(data.error ?? `HTTP ${res.status}`);
-        setSt(data);
-        if (body.floorplanId) { setView("design"); setPanoramaRoom(""); }
-        return true;
-      } catch (e) {
-        setError((e as Error).message);
-        return false;
-      } finally {
-        savingRef.current = false;
-        setSaving(false);
+  async function update(state: State, body: DesignPatch) {
+    if (savingRef.current) return null;
+    savingRef.current = true;
+    setSaving(true);
+    setError("");
+    try {
+      const res = await fetch(`/api/designs/${state.design.id}`, { method: "PATCH", body: JSON.stringify(body) });
+      const data: State & { error?: string } = await res.json();
+      if (!res.ok) throw new Error(data.error ?? `HTTP ${res.status}`);
+      setSt(data);
+      if (body.floorplanId || body.importedFloorplan) {
+        setView(body.importedFloorplan ? "walls" : "design");
+        setPhotoRoom(null);
+        setPanoramaRoom("");
       }
-    },
-    [st, creating, pending],
-  );
+      return data;
+    } catch (e) {
+      setError((e as Error).message);
+      return null;
+    } finally {
+      savingRef.current = false;
+      setSaving(false);
+    }
+  }
+
+  async function patch(body: DesignPatch) {
+    return st && !creating && !pending ? !!(await update(st, body)) : false;
+  }
+
+  function showArtifact(artifact: ChatArtifact, scroll: boolean) {
+    if (artifact.kind === "upload") {
+      if (scroll) setImportOpen(true);
+      return;
+    }
+    const panorama = artifact.kind === "panorama" || artifact.kind === "panorama-image";
+    setView(artifact.kind === "panorama-image" ? "panorama" : artifact.kind);
+    setPanoramaRoom(panorama ? artifact.roomId ?? "" : "");
+    setPhotoRoom(artifact.kind === "panorama-image" ? artifact.roomId ?? "default" : null);
+    if (scroll) requestAnimationFrame(() => workspaceRef.current?.scrollIntoView({ behavior: "smooth", block: "nearest" }));
+  }
 
   const refresh = useCallback(async (id: string) => {
-    const s: State = await fetch(`/api/designs/${id}`).then((r) => r.json());
-    setSt(s);
+    const res = await fetch(`/api/designs/${id}`);
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const state: State = await res.json();
+    setSt(state);
   }, []);
 
   useEffect(() => {
-    chatEnd.current?.scrollIntoView({ behavior: "smooth" });
-  }, [st?.design.messages.length, pending]);
+    const log = chatLog.current;
+    if (log) log.scrollTop = log.scrollHeight;
+  }, [st?.design.messages.length, pending, readyPlan?.id]);
 
   // ---------- 对话 ----------
-  async function send(text: string) {
-    if (!st || pending || creating || savingRef.current || !text.trim()) return;
-    setInput("");
+  async function send(text: string, afterUpload?: State) {
+    if (pending || creating || savingRef.current || !text.trim()) return;
+    if (!afterUpload) setInput("");
+    let current = afterUpload ?? st;
+    let queuedExport: ChatArtifact | undefined;
     setError("");
-    setPending({ user: text, tools: [] });
+    setPending({ user: text, tools: [], artifacts: [] });
     try {
-      const res = await fetch(`/api/designs/${st.design.id}/chat`, { method: "POST", body: JSON.stringify({ message: text }) });
+      current ??= await newDesign("SG", lang);
+      if (!current) {
+        setInput(text);
+        setPending(null);
+        return;
+      }
+      const res = await fetch(`/api/designs/${current.design.id}/chat`, { method: "POST", body: JSON.stringify({ message: text }) });
       if (!res.ok || !res.body) throw new Error((await res.json()).error ?? `HTTP ${res.status}`);
       const reader = res.body.getReader();
       const dec = new TextDecoder();
       let buf = "";
+      let finished = false;
       for (;;) {
         const { value, done } = await reader.read();
         if (done) break;
@@ -168,148 +209,87 @@ export default function Studio() {
           const e = JSON.parse(line.slice(6)) as AgentEvent;
           if (e.type === "tool") setPending((p) => (p ? { ...p, tools: [...p.tools, { name: e.name, summary: e.summary, ok: e.ok }] } : p));
           if (e.type === "design") setSt((s) => (s ? { design: e.design, budget: e.budget ?? s.budget, compliance: e.compliance ?? s.compliance } : s));
+          if (e.type === "artifact") {
+            setPending((p) => p ? { ...p, artifacts: [...p.artifacts, e.artifact] } : p);
+            if (e.artifact.kind === "panorama-image") queuedExport = e.artifact;
+            else showArtifact(e.artifact, false);
+          }
+          if (e.type === "done") finished = true;
           if (e.type === "error") throw new Error(e.message);
         }
       }
       // 同一个同步块里更新设计和清掉「进行中」，避免最后一条回复闪两次
-      const s: State = await fetch(`/api/designs/${st.design.id}`).then((r) => r.json());
-      setSt(s);
+      if (!finished) throw new Error(t("chatInterrupted"));
+      await refresh(current.design.id);
+      if (queuedExport) showArtifact(queuedExport, false);
       setPending(null);
     } catch (e) {
       setError((e as Error).message);
+      if (!afterUpload) setInput(text);
+      if (current) await refresh(current.design.id).catch(() => {});
       setPending(null);
     }
   }
 
+  const locked = !!pending || creating || saving;
   const importDialog = importOpen && (
     <FloorplanImport lang={lang} onClose={() => setImportOpen(false)} onSave={async (plan) => {
-      const success = await newDesign(st?.design.market ?? "SG", lang, undefined, plan);
-      if (success) setImportOpen(false);
-      return success;
+      const replacing = !!(st?.design.placements.length || st?.design.utilityPoints?.length);
+      if (replacing && !confirm(t("switchFp"))) return false;
+      const current = st ?? await newDesign("SG", lang);
+      if (!current) return false;
+      const resume = current.design.messages.at(-1)?.artifacts?.some((artifact) => artifact.kind === "upload");
+      const attached = await update(current, {
+        importedFloorplan: plan, expectedFloorplanRevision: current.design.floorplanRevision ?? 0, replacePlan: replacing,
+      });
+      if (!attached) return false;
+      setImportOpen(false);
+      if (resume) void send(t("continueAfterUpload"), attached);
+      return true;
     }} />
   );
 
-  if (initialized && !st) {
-    return (
-      <main className="studio-start">
-        <form
-          className="card"
-          onSubmit={(event) => {
-            event.preventDefault();
-            const id = new FormData(event.currentTarget).get("floorplan");
-            const selected = fpList.find((f) => f.id === id);
-            if (selected) void newDesign(selected.market ?? "SG", lang, selected.id);
-          }}
-        >
-          <div className="setup-heading">
-            <h1>{t("chooseHome")}</h1>
-            <select aria-label="Language" value={lang} onChange={(e) => setSetupLang(e.target.value as Lang)}>
-              {(["en", "zh-Hant", "ja"] as const).map((l) => <option value={l} key={l}>{LANG_LABEL[l]}</option>)}
-            </select>
-          </div>
-          <button className="btn primary-ghost" type="button" disabled={creating} onClick={() => setImportOpen(true)}>{t("uploadPlan")}</button>
-          <div className="setup-divider">{t("orPreset")}</div>
-          <label htmlFor="start-floorplan">{t("home")}</label>
-          <select id="start-floorplan" name="floorplan" defaultValue="" required disabled={creating}>
-            <option value="" disabled>{t("chooseHome")}</option>
-            {fpList.map((f) => <option key={f.id} value={f.id}>{f.name[lang]}</option>)}
-          </select>
-          <button className="btn primary" disabled={creating}>{t("startDesign")}</button>
-          {error && <p className="error small" role="alert">{error}</p>}
-        </form>
-        {importDialog}
-      </main>
-    );
+  function resultButtons(artifacts: ChatArtifact[]) {
+    if (!artifacts.length) return null;
+    return <div className="chat-results">{artifacts.map((artifact, i) => {
+      const current = artifact.kind === "upload" || (st?.design.floorplanRevision ?? 0) === artifact.revision;
+      return (
+        <button key={i} type="button" className="btn small-btn chat-result" disabled={!current || (artifact.kind !== "upload" && !readyPlan) || ((artifact.kind === "upload" || artifact.kind === "panorama-image") && locked)} onClick={() => showArtifact(artifact, true)}>
+          {t(ARTIFACT_LABEL[artifact.kind])}{current ? " ↗" : ` · ${t("previousPlan")}`}
+        </button>
+      );
+    })}</div>;
   }
-  if (!fp || !st || !market || (st.design.floorplanId && fp.id !== st.design.floorplanId)) return <main className="studio-loading">{error || "Loading…"}</main>;
 
-  const locked = !!pending || creating || saving;
-  const defaultRoom = fp.rooms.find((room) => room.kind === "living") ?? fp.rooms[0];
-  const activeRoom = fp.rooms.find((room) => room.id === panoramaRoom) ?? defaultRoom;
-  const cur = { code: market.currency, perCny: market.perCny };
-  const fmt = (cny: number) => `${market.currency} ${Math.round(cny * market.perCny).toLocaleString()}`;
-  const b = st.budget;
-
-  return (
-    <main className="studio">
-      {importDialog}
-      <header className="studio-top">
-        <div className="brand-block">
-          {/* eslint-disable-next-line @next/next/no-img-element */}
-          <img src="/kanshan/wave.gif" width={40} height={40} alt="" />
-          <div>
-            <b>{t("title")}</b>
-            <span className="muted small">{t("tagline")}</span>
-          </div>
-        </div>
-        <div className="top-controls">
-          <label className="small muted">{t("home")}</label>
-          <select
-            value={fp.id}
-            disabled={locked}
-            onChange={(e) => {
-              if (st.design.placements.length && !confirm(t("switchFp"))) return;
-              patch({ floorplanId: e.target.value });
-            }}
-          >
-            {st.design.importedFloorplan && <option value={fp.id}>{fp.name[lang]}</option>}
-            {fpList.map((f) => (
-              <option key={f.id} value={f.id}>
-                {f.name[lang]}
-              </option>
-            ))}
-          </select>
-          <button className="btn small-btn" onClick={() => setImportOpen(true)} disabled={locked}>{t("uploadPlan")}</button>
-          <label className="small muted">{t("shipTo")}</label>
-          <select value={st.design.market} onChange={(e) => patch({ market: e.target.value })} disabled={locked}>
-            {markets.map((m) => (
-              <option key={m.code} value={m.code}>
-                {m.name[lang]} · {m.currency}
-              </option>
-            ))}
-          </select>
-          <div className="seg">
-            {(["en", "zh-Hant", "ja"] as Lang[]).map((l) => (
-              <button key={l} className={l === lang ? "on" : ""} onClick={() => patch({ lang: l })} disabled={locked}>
-                {LANG_LABEL[l]}
-              </button>
-            ))}
-          </div>
-          <button
-            className="btn small-btn"
-            disabled={locked}
-            onClick={() => newDesign(st.design.market, lang, fp.id, st.design.importedFloorplan)}
-          >
-            {t("newDesign")}
-          </button>
-          <a className="btn small-btn primary-ghost" href={`/d/${st.design.id}`} target="_blank" rel="noreferrer">
-            {t("export")}
-          </a>
-        </div>
-      </header>
-
+  const conversation = (
       <section className="chat">
-        <div className="chat-log">
-          {st.design.messages.length === 0 && !pending && (
+        <div className="chat-log" ref={chatLog} aria-live="polite">
+          {!st?.design.messages.length && !pending && (
+            <div className="agent-greeting"><h1>{t("chatWelcome")}</h1><p>{t("chatWelcomeDetail")}</p></div>
+          )}
+          {!st?.design.messages.length && !pending && (
             <div className="starters">
-              {starters(lang, market, !!st.design.importedFloorplan).map((s) => (
+              {(readyPlan && market ? starters(lang, market, !!st?.design.importedFloorplan) : [t("chatExampleStyle"), t("chatExampleBudget")]).map((s) => (
                 <button key={s} className="starter" onClick={() => send(s)}>
                   {s}
                 </button>
               ))}
             </div>
           )}
-          {st.design.messages.map((m, i) => (
-            <Bubble key={i} role={m.role} content={m.content} tools={m.tools} lang={lang} />
+          {st?.design.messages.map((m, i) => (
+            <div key={i}>
+              <Bubble role={m.role} content={m.content} tools={m.tools} lang={lang} />
+              {m.artifacts && resultButtons(m.artifacts)}
+            </div>
           ))}
           {pending && (
             <>
               <Bubble role="user" content={pending.user} lang={lang} />
               <Bubble role="assistant" content="" tools={pending.tools} lang={lang} working={t("thinking")} />
+              {resultButtons(pending.artifacts)}
             </>
           )}
           {error && <div className="chat-error">{/LLM_API_KEY/.test(error) ? t("noKey") : error}</div>}
-          <div ref={chatEnd} />
         </div>
         <form
           className="chat-input"
@@ -318,7 +298,10 @@ export default function Studio() {
             send(input);
           }}
         >
+          <button className="btn chat-attach" type="button" disabled={locked} onClick={() => setImportOpen(true)} aria-label={t("uploadPlan")} title={t("uploadPlan")}><span aria-hidden="true">＋</span><span>{t("chatAttach")}</span></button>
           <textarea
+            aria-label={t("placeholder")}
+            maxLength={8000}
             value={input}
             rows={2}
             onChange={(e) => setInput(e.target.value)}
@@ -337,133 +320,272 @@ export default function Studio() {
         </form>
       </section>
 
-      <section className="stage" ref={stageRef}>
-        <nav className="stage-viewbar" aria-label={t("tab3d")}>
-          {([
-            ["design", "tab3d"], ["walls", "tabWalls"], ["panorama", "tabPanorama"], ["utilities", "tabUtilities"],
-          ] as const).map(([mode, label]) => (
-            <button key={mode} className="btn small-btn" aria-pressed={view === mode} onClick={() => { setPhotoRoom(null); setView(mode); }}>{t(label)}</button>
-          ))}
-        </nav>
-        {view === "design" && !photoRoom && (
-          <div className="studio-view-actions">
-            <button className="top-toggle" onClick={() => setTop((v) => !v)}>{top ? t("viewPersp") : t("viewTop")}</button>
-            <button className="photo-btn" onClick={() => setPhotoRoom(defaultRoom.id)}>📷 {t("photo")}</button>
+  );
+
+  if (!initialized) return <main className="studio-loading">{error || "Loading…"}</main>;
+  if (!st || !readyPlan || !market) {
+    return (
+      <main className="studio studio-conversation">
+        {importDialog}
+        <header className="studio-top">
+          <div className="brand-block">
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img src="/kanshan/wave.gif" width={40} height={40} alt="" />
+            <b>{t("title")}</b>
           </div>
-        )}
-        {view === "panorama" && (
-          <div className="panorama-toolbar">
-            <label>{t("room")} <select value={activeRoom.id} onChange={(e) => setPanoramaRoom(e.target.value)}>{fp.rooms.map((r) => <option key={r.id} value={r.id}>{r.name[lang]}</option>)}</select></label>
-            <button className="btn small-btn" onClick={() => {
-              if (document.fullscreenElement) void document.exitFullscreen();
-              else void stageRef.current?.requestFullscreen?.().catch(() => {});
-            }}>{t("fullscreen")}</button>
-            <button className="btn small-btn" onClick={() => setPhotoRoom(activeRoom.id)}>{t("renderPanorama")}</button>
-            <span className="muted small">{t("panoramaHint")}</span>
+          <div className="top-controls">
+            <div className="seg" aria-label="Language">
+              {(["en", "zh-Hant", "ja"] as const).map((l) => (
+                <button key={l} className={l === lang ? "on" : ""} onClick={() => st ? void patch({ lang: l }) : setSetupLang(l)} disabled={locked}>{LANG_LABEL[l]}</button>
+              ))}
+            </div>
+            {st?.design.messages.length ? <button className="btn small-btn" disabled={locked} onClick={() => { setInput(""); void newDesign(st.design.market, lang); }}>{t("newDesign")}</button> : null}
           </div>
-        )}
-        {photoRoom && (
-          <RenderPanel designId={st.design.id} version={JSON.stringify([st.design.placements, st.design.finishes])} fp={fp} roomId={photoRoom} setRoomId={setPhotoRoom} lang={lang} t={t} panorama={view === "panorama"} onClose={() => setPhotoRoom(null)} />
-        )}
-        <div className="stage-body">
-          {(view === "design" || view === "panorama") && (
-            <Scene3D floorplan={fp} placements={st.design.placements} catalog={catalog} lang={lang} currency={cur} highlight={hl}
-              top={view === "design" && top} finishes={st.design.finishes} panoramaRoom={view === "panorama" ? activeRoom : undefined} />
-          )}
-          {view === "walls" && <WallReview fp={fp} lang={lang} />}
-          {view === "utilities" && <UtilityEditor key={st.design.id + fp.id} fp={fp} lang={lang} initial={st.design.utilityPoints ?? []} onSave={(utilityPoints) => patch({ utilityPoints })} />}
+        </header>
+        {conversation}
+        <section className="workspace" ref={workspaceRef} aria-labelledby="workspace-heading">
+          <div className="workspace-header"><h2 id="workspace-heading">{t("chatWorkspace")}</h2></div>
+          <div className="conversation-empty">
+            <p>{t("chatWorkspaceEmpty")}</p>
+            <label className="small">{t("orPreset")}
+              <select value="" disabled={locked} onChange={async (e) => {
+                const selected = fpList.find((f) => f.id === e.target.value);
+                if (!selected) return;
+                const current = st ?? await newDesign(selected.market ?? "SG", lang);
+                if (current) await update(current, { floorplanId: selected.id });
+              }}>
+                <option value="" disabled>{t("chooseHome")}</option>
+                {fpList.map((f) => <option key={f.id} value={f.id}>{f.name[lang]}</option>)}
+              </select>
+            </label>
+          </div>
+        </section>
+      </main>
+    );
+  }
+  const activePlan = readyPlan;
+  const defaultRoom = activePlan.rooms.find((room) => room.kind === "living") ?? activePlan.rooms[0];
+  const activeRoom = activePlan.rooms.find((room) => room.id === panoramaRoom) ?? defaultRoom;
+  const cur = { code: market.currency, perCny: market.perCny };
+  const fmt = (cny: number) => `${market.currency} ${Math.round(cny * market.perCny).toLocaleString()}`;
+  const b = st.budget;
+
+  return (
+    <main className="studio">
+      {importDialog}
+      <header className="studio-top">
+        <div className="brand-block">
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img src="/kanshan/wave.gif" width={40} height={40} alt="" />
+          <div>
+            <b>{t("title")}</b>
+            <span className="muted small">{t("tagline")}</span>
+          </div>
         </div>
-        <div className="stage-src muted small">
-          {(view === "design" || view === "panorama") && <FinishControls initial={st.design.finishes} lang={lang} disabled={locked} onSave={(finishes) => void patch({ finishes })} />}
-          <div>{st.design.importedFloorplan ? fp.source : fp.id.startsWith("realsee-") ? fp.source : t("sampleFp")} · {t("demoData")}</div>
-          <HomeVr key={st.design.id} designId={st.design.id} t={t} />
+        <div className="top-controls">
+          <div className="seg">
+            {(["en", "zh-Hant", "ja"] as Lang[]).map((l) => (
+              <button key={l} className={l === lang ? "on" : ""} onClick={() => patch({ lang: l })} disabled={locked}>
+                {LANG_LABEL[l]}
+              </button>
+            ))}
+          </div>
+          <button
+            className="btn small-btn"
+            disabled={locked}
+            onClick={() => { setInput(""); void newDesign(st.design.market, lang); }}
+          >
+            {t("newDesign")}
+          </button>
+        </div>
+      </header>
+
+      {conversation}
+
+      <section className="workspace" ref={workspaceRef} aria-labelledby="workspace-heading">
+        <div className="workspace-header">
+          <h2 id="workspace-heading">{t("chatWorkspace")}</h2>
+          <button
+            className="btn small-btn workspace-details"
+            type="button"
+            aria-expanded={inspectorOpen}
+            aria-controls="workspace-inspector"
+            onClick={() => { setInspectorOpen((open) => !open); setHl(null); }}
+          >
+            {t("workspaceDetails")}
+            <span className="muted">{market.currency} {b.totalLocal.toLocaleString()}</span>
+            <span aria-hidden="true">{inspectorOpen ? "−" : "+"}</span>
+          </button>
+        </div>
+        <div className="workspace-controls top-controls">
+          <label className="small muted" htmlFor="workspace-plan">{t("home")}</label>
+          <select
+            id="workspace-plan"
+            value={activePlan.id}
+            disabled={locked}
+            onChange={(e) => {
+              if ((st.design.placements.length || st.design.utilityPoints?.length) && !confirm(t("switchFp"))) return;
+              patch({ floorplanId: e.target.value });
+            }}
+          >
+            {st.design.importedFloorplan && <option value={activePlan.id}>{activePlan.name[lang]}</option>}
+            {fpList.map((f) => (
+              <option key={f.id} value={f.id}>
+                {f.name[lang]}
+              </option>
+            ))}
+          </select>
+          <label className="small muted" htmlFor="workspace-market">{t("shipTo")}</label>
+          <select id="workspace-market" value={st.design.market} onChange={(e) => patch({ market: e.target.value })} disabled={locked}>
+            {markets.map((m) => (
+              <option key={m.code} value={m.code}>
+                {m.name[lang]} · {m.currency}
+              </option>
+            ))}
+          </select>
+          <a className="btn small-btn primary-ghost" href={`/d/${st.design.id}`} target="_blank" rel="noreferrer">
+            {t("export")}
+          </a>
+        </div>
+        <div className="workspace-body" data-inspector-open={inspectorOpen}>
+          <section className="stage" ref={stageRef}>
+            <nav className="stage-viewbar" aria-label={t("tab3d")}>
+              {([
+                ["design", "tab3d"], ["walls", "tabWalls"], ["panorama", "tabPanorama"], ["utilities", "tabUtilities"],
+              ] as const).map(([mode, label]) => (
+                <button key={mode} className="btn small-btn" aria-pressed={view === mode} onClick={() => { setPhotoRoom(null); setView(mode); }}>{t(label)}</button>
+              ))}
+            </nav>
+            {view === "design" && !photoRoom && (
+              <div className="studio-view-actions">
+                <button className="top-toggle" onClick={() => setTop((v) => !v)}>{top ? t("viewPersp") : t("viewTop")}</button>
+                <button className="photo-btn" onClick={() => setPhotoRoom(defaultRoom.id)}>📷 {t("photo")}</button>
+              </div>
+            )}
+            {view === "panorama" && (
+              <div className="panorama-toolbar">
+                <label>{t("room")} <select value={activeRoom.id} onChange={(e) => setPanoramaRoom(e.target.value)}>{activePlan.rooms.map((r) => <option key={r.id} value={r.id}>{r.name[lang]}</option>)}</select></label>
+                <button className="btn small-btn" onClick={() => {
+                  if (document.fullscreenElement) void document.exitFullscreen();
+                  else void stageRef.current?.requestFullscreen?.().catch(() => {});
+                }}>{t("fullscreen")}</button>
+                <button className="btn small-btn" onClick={() => setPhotoRoom(activeRoom.id)}>{t("renderPanorama")}</button>
+                <span className="muted small">{t("panoramaHint")}</span>
+              </div>
+            )}
+            {photoRoom && (
+              <RenderPanel designId={st.design.id} version={JSON.stringify([st.design.placements, st.design.finishes])} fp={activePlan} roomId={activePlan.rooms.find((room) => room.id === photoRoom)?.id ?? activeRoom.id} setRoomId={setPhotoRoom} lang={lang} t={t} panorama={view === "panorama"} onClose={() => setPhotoRoom(null)} />
+            )}
+            <div className="stage-body">
+              {(view === "design" || view === "panorama") && (
+                <SceneBoundary key={`${st.design.id}/${st.design.floorplanRevision ?? 0}/${view}`} fallback={
+                  <div className="scene-loading scene-unavailable">
+                    <p>{t("sceneUnavailable")}</p>
+                    <button className="btn small-btn" onClick={() => setView("walls")}>{t("tabWalls")}</button>
+                  </div>
+                }>
+                  <Scene3D floorplan={activePlan} placements={st.design.placements} catalog={catalog} lang={lang} currency={cur} highlight={hl}
+                    top={view === "design" && top} finishes={st.design.finishes} panoramaRoom={view === "panorama" ? activeRoom : undefined} />
+                </SceneBoundary>
+              )}
+              {view === "walls" && <WallReview fp={activePlan} lang={lang} />}
+              {view === "utilities" && <UtilityEditor key={`${st.design.id}/${st.design.floorplanRevision ?? 0}/${JSON.stringify(st.design.utilityPoints ?? [])}`} fp={activePlan} lang={lang} initial={st.design.utilityPoints ?? []} onSave={(utilityPoints) => patch({ utilityPoints })} />}
+            </div>
+            <div className="stage-src muted small">
+              {(view === "design" || view === "panorama") && <FinishControls initial={st.design.finishes} lang={lang} disabled={locked} onSave={(finishes) => void patch({ finishes })} />}
+              <div>{st.design.importedFloorplan ? activePlan.source : activePlan.id.startsWith("realsee-") ? activePlan.source : t("sampleFp")} · {t("demoData")}</div>
+              <HomeVr key={st.design.id} designId={st.design.id} t={t} />
+            </div>
+          </section>
+
+          <aside className="workspace-inspector" id="workspace-inspector" hidden={!inspectorOpen} aria-label={t("workspaceDetails")}>
+            {inspectorOpen && <>
+            <div className="card">
+              <h3>{t("budget")}</h3>
+              <div className="total">
+                {market.currency} {b.totalLocal.toLocaleString()}
+              </div>
+              {/* 每一项都可以展开看怎么算的 */}
+              <div className="lines2">
+                {explainBudget(b, market, lang).map((row) => (
+                  <details key={row.key}>
+                    <summary>
+                      <span>
+                        {t(row.key)}
+                        {row.key === "freight" && ` · ${b.cbm} m³ · ${b.freightMode === "FCL20" ? `${b.containers}× ${t("fcl")}` : t("lcl")}`}
+                      </span>
+                      <b>{row.cny !== undefined ? fmt(row.cny) : `${b.leadDays} + ${b.shipDays} ${t("days")}`}</b>
+                    </summary>
+                    <p>{row.how}</p>
+                  </details>
+                ))}
+              </div>
+              <p className="muted tiny">{t("howCalc")}</p>
+              <p className="muted tiny">{t("sample")}</p>
+            </div>
+
+            {st.compliance.length > 0 && (
+              <div className="card">
+                <h3>{t("compliance2")}</h3>
+                <ul className="comp">
+                  {st.compliance.map((c, i) => (
+                    <li key={i} className={c.level} onMouseEnter={() => setHl(c.uid)} onMouseLeave={() => setHl(null)}>
+                      {c.message[lang]}
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
+
+            {st.design.placements.length > 0 && !pending && <ComparePlans designId={st.design.id} version={JSON.stringify(st.design.placements) + st.design.market + st.design.messages.length} t={t} lang={lang} onApply={setSt} />}
+
+            <AccessCard design={st.design} t={t} onChange={(access) => patch({ access })} />
+
+            {st.design.notes.length > 0 && (
+              <div className="card">
+                <h3>{t("zhihu")}</h3>
+                {st.design.notes.map((n, i) => (
+                  <a key={i} className="zh-note" href={n.url} target="_blank" rel="noreferrer">
+                    <blockquote>{n.quote}</blockquote>
+                    <span className="muted tiny">
+                      @{n.author} · ✓ {t("verified")} ↗
+                    </span>
+                  </a>
+                ))}
+              </div>
+            )}
+
+            <div className="card">
+              <h3>
+                {t("items")} · {st.design.placements.length}
+              </h3>
+              {st.design.placements.length === 0 ? (
+                <p className="muted small">{t("empty")}</p>
+              ) : (
+                <ul className="items-list">
+                  {st.design.placements.map((p) => {
+                    const it = catalog.get(p.itemId);
+                    if (!it) return null;
+                    return (
+                      <li key={p.uid} onMouseEnter={() => setHl(p.uid)} onMouseLeave={() => setHl(null)}>
+                        <span className="swatch" style={{ background: it.color }} />
+                        <span className="it-name">
+                          {it.name[lang]}
+                          <span className="muted tiny">
+                            {it.city} · {Math.round(it.w * 100)}×{Math.round(it.d * 100)} cm
+                          </span>
+                        </span>
+                        <span className="it-price">{fmt(it.priceCny)}</span>
+                      </li>
+                    );
+                  })}
+                </ul>
+              )}
+            </div>
+            </>}
+          </aside>
         </div>
       </section>
-
-      <aside className="side">
-        <div className="card">
-          <h3>{t("budget")}</h3>
-          <div className="total">
-            {market.currency} {b.totalLocal.toLocaleString()}
-          </div>
-          {/* 每一项都可以展开看怎么算的 */}
-          <div className="lines2">
-            {explainBudget(b, market, lang).map((row) => (
-              <details key={row.key}>
-                <summary>
-                  <span>
-                    {t(row.key)}
-                    {row.key === "freight" && ` · ${b.cbm} m³ · ${b.freightMode === "FCL20" ? `${b.containers}× ${t("fcl")}` : t("lcl")}`}
-                  </span>
-                  <b>{row.cny !== undefined ? fmt(row.cny) : `${b.leadDays} + ${b.shipDays} ${t("days")}`}</b>
-                </summary>
-                <p>{row.how}</p>
-              </details>
-            ))}
-          </div>
-          <p className="muted tiny">{t("howCalc")}</p>
-          <p className="muted tiny">{t("sample")}</p>
-        </div>
-
-        {st.compliance.length > 0 && (
-          <div className="card">
-            <h3>{t("compliance2")}</h3>
-            <ul className="comp">
-              {st.compliance.map((c, i) => (
-                <li key={i} className={c.level} onMouseEnter={() => setHl(c.uid)} onMouseLeave={() => setHl(null)}>
-                  {c.message[lang]}
-                </li>
-              ))}
-            </ul>
-          </div>
-        )}
-
-        {st.design.placements.length > 0 && !pending && <ComparePlans designId={st.design.id} version={JSON.stringify(st.design.placements) + st.design.market + st.design.messages.length} t={t} lang={lang} onApply={setSt} />}
-
-        <AccessCard design={st.design} t={t} onChange={(access) => patch({ access })} />
-
-        {st.design.notes.length > 0 && (
-          <div className="card">
-            <h3>{t("zhihu")}</h3>
-            {st.design.notes.map((n, i) => (
-              <a key={i} className="zh-note" href={n.url} target="_blank" rel="noreferrer">
-                <blockquote>{n.quote}</blockquote>
-                <span className="muted tiny">
-                  @{n.author} · ✓ {t("verified")} ↗
-                </span>
-              </a>
-            ))}
-          </div>
-        )}
-
-        <div className="card">
-          <h3>
-            {t("items")} · {st.design.placements.length}
-          </h3>
-          {st.design.placements.length === 0 ? (
-            <p className="muted small">{t("empty")}</p>
-          ) : (
-            <ul className="items-list">
-              {st.design.placements.map((p) => {
-                const it = catalog.get(p.itemId);
-                if (!it) return null;
-                return (
-                  <li key={p.uid} onMouseEnter={() => setHl(p.uid)} onMouseLeave={() => setHl(null)}>
-                    <span className="swatch" style={{ background: it.color }} />
-                    <span className="it-name">
-                      {it.name[lang]}
-                      <span className="muted tiny">
-                        {it.city} · {Math.round(it.w * 100)}×{Math.round(it.d * 100)} cm
-                      </span>
-                    </span>
-                    <span className="it-price">{fmt(it.priceCny)}</span>
-                  </li>
-                );
-              })}
-            </ul>
-          )}
-        </div>
-      </aside>
     </main>
   );
 }

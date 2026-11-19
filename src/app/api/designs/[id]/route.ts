@@ -5,7 +5,8 @@ import { BodyTooLarge, readBody } from "@/lib/requestBody";
 import { report } from "@/lib/home/budget";
 import { findMarket } from "@/lib/home/markets";
 import { designFloorplan, listFloorplans } from "@/lib/home/floorplan";
-import { object } from "@/lib/home/importPlan";
+import { applyConversationPlan } from "@/lib/home/conversation";
+import { object, validateImportedPlan } from "@/lib/home/importPlan";
 import { DEFAULT_ACCESS, LANGS, type Access, type Lang } from "@/lib/home/types";
 
 export async function GET(_req: Request, ctx: { params: Promise<{ id: string }> }) {
@@ -18,7 +19,7 @@ export async function GET(_req: Request, ctx: { params: Promise<{ id: string }> 
 export async function PATCH(req: Request, ctx: { params: Promise<{ id: string }> }) {
   let body: Record<string, unknown>;
   try {
-    body = object(JSON.parse((await readBody(req, 32 * 1024)).toString("utf8")));
+    body = object(JSON.parse((await readBody(req, 512 * 1024)).toString("utf8")));
   } catch (error) {
     return error instanceof BodyTooLarge
       ? Response.json({ error: "Design payload is too large." }, { status: 413 })
@@ -29,11 +30,14 @@ export async function PATCH(req: Request, ctx: { params: Promise<{ id: string }>
     const d = await updateDesign((await ctx.params).id, (d) => {
       if (typeof market === "string" && findMarket(market)) d.market = market.toUpperCase();
       if (LANGS.includes(lang as Lang)) d.lang = lang as Lang;
-      if (typeof floorplanId === "string" && floorplanId !== d.floorplanId && listFloorplans().some((f) => f.id === floorplanId)) {
-        d.floorplanId = floorplanId;
-        delete d.importedFloorplan;
-        delete d.utilityPoints;
-        d.placements = [];
+      if (body.importedFloorplan !== undefined) {
+        if ((d.floorplanRevision ?? 0) !== body.expectedFloorplanRevision) throw new Error("The floor plan changed. Reopen the upload before replacing it.");
+        if ((d.placements.length || d.utilityPoints?.length) && body.replacePlan !== true) throw new Error("Confirm replacing the plan and clearing its furniture and service points.");
+        applyConversationPlan(d, validateImportedPlan(body.importedFloorplan));
+      } else if (typeof floorplanId === "string" && floorplanId !== d.floorplanId) {
+        const selected = listFloorplans().find((plan) => plan.id === floorplanId);
+        if (!selected) throw new Error("Unknown sample floor plan.");
+        applyConversationPlan(d, selected);
       }
       if (access) {
         const input = object(access);
@@ -45,7 +49,10 @@ export async function PATCH(req: Request, ctx: { params: Promise<{ id: string }>
         d.access = a;
       }
       if (body.finishes !== undefined) d.finishes = validateFinishes(body.finishes);
-      if (body.utilityPoints !== undefined) d.utilityPoints = validateUtilityPoints(body.utilityPoints, designFloorplan(d));
+      if (body.utilityPoints !== undefined) {
+        if (d.awaitingFloorplan) throw new Error("Add a floor plan before marking service points.");
+        d.utilityPoints = validateUtilityPoints(body.utilityPoints, designFloorplan(d));
+      }
       return d;
     });
     if (!d) return Response.json({ error: "not found" }, { status: 404 });

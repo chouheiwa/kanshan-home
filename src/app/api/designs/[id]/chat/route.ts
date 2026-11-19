@@ -1,6 +1,7 @@
 // 和智能体对话：SSE 推送工具调用、设计更新和最终回复
 import { loadDesign, updateDesign } from "@/lib/home/store";
 import { runAgent } from "@/lib/agent/agent";
+import { readBody, BodyTooLarge } from "@/lib/requestBody";
 import { report } from "@/lib/home/budget";
 import type { AgentEvent } from "@/lib/home/types";
 
@@ -10,8 +11,14 @@ export async function POST(req: Request, ctx: { params: Promise<{ id: string }> 
   const { id } = await ctx.params;
   const design = await loadDesign(id);
   if (!design) return Response.json({ error: "not found" }, { status: 404 });
-  const { message } = (await req.json()) as { message?: string };
-  if (!message?.trim()) return Response.json({ error: "empty message" }, { status: 400 });
+  let message: string;
+  try {
+    const body = JSON.parse((await readBody(req, 32 * 1024)).toString("utf8"));
+    if (typeof body?.message !== "string" || !body.message.trim() || body.message.length > 8000) throw new Error();
+    message = body.message.trim();
+  } catch (e) {
+    return Response.json({ error: "Send a message of 1 to 8000 characters." }, { status: e instanceof BodyTooLarge ? 413 : 400 });
+  }
 
   const enc = new TextEncoder();
   // 浏览器断开（关页面、超时）后不再往流里写，但智能体照常跑完并保存，下次打开能看到结果

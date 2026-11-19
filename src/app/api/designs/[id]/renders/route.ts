@@ -8,6 +8,7 @@ export const runtime = "nodejs";
 export async function POST(req: Request, ctx: { params: Promise<{ id: string }> }) {
   const d = await loadDesign((await ctx.params).id);
   if (!d) return Response.json({ error: "not found" }, { status: 404 });
+  if (d.awaitingFloorplan) return Response.json({ error: "Add a floor plan before rendering." }, { status: 422 });
   if (!blenderAvailable()) return Response.json({ error: "Blender not installed on the render server (set BLENDER_BIN)" }, { status: 503 });
   const { roomId, quality } = (await req.json()) as { roomId?: string; quality?: string };
   if (!designFloorplan(d).rooms.some((r) => r.id === roomId)) return Response.json({ error: "Unknown room" }, { status: 400 });

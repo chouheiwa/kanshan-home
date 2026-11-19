@@ -1,16 +1,48 @@
-import { FLOORS, WALLPAPERS, validateFinishes } from "../home/finishes";
+import { DEFAULT_FINISHES, FLOORS, WALLPAPERS, validateFinishes } from "../home/finishes";
 // 智能体可调用的工具。所有对设计的修改都经过摆放引擎校验；价格、关税、合规全部由程序计算。
 import { CATALOG, CATEGORIES, STYLES, findItem, searchCatalog } from "../home/catalog";
-import { designFloorplan } from "../home/floorplan";
+import { designFloorplan, listFloorplans } from "../home/floorplan";
 import { autoPlace, validate } from "../home/layout";
 import { report } from "../home/budget";
 import { makeVariant } from "../home/variants";
 import { MARKETS, findMarket } from "../home/markets";
 import { findExperience } from "../evidence";
-import type { Design, Placement } from "../home/types";
+import { applyConversationPlan, chatArtifact } from "../home/conversation";
+import { utilityRoutes, validateUtilityPoints } from "../home/utilities";
+import { RESULT_KINDS, UTILITY_KINDS, type ChatArtifact, type Design, type Placement } from "../home/types";
 import type { ToolDef } from "./llm";
 
 export const TOOL_DEFS: ToolDef[] = [
+  {
+    type: "function",
+    function: {
+      name: "show_result",
+      description: "Show an actionable result in the conversation. Use upload to ask the user to attach a floor plan, walls to show unverified wall clues, panorama for an interactive 360° room, panorama-image to open the 360° render exporter, utilities for saved route sketches or the point editor, or design for the current layout.",
+      parameters: { type: "object", properties: { kind: { type: "string", enum: RESULT_KINDS }, room_id: { type: "string" } }, required: ["kind"] },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "use_sample_floorplan",
+      description: "Set a sample plan if the user explicitly asks to use a sample and no plan is set. Call get_floorplan to see sample IDs. Never substitute a sample for a user's uploaded home.",
+      parameters: { type: "object", properties: { floorplan_id: { type: "string" } }, required: ["floorplan_id"] },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "draft_utilities",
+      description: "Review routes using saved points. If the user explicitly supplies measured coordinates, pass the complete updated set (including unaffected points); otherwise omit points. Never guess existing panel, inlet or stack positions. Routes are concept sketches only.",
+      parameters: {
+        type: "object", properties: {
+          points: { type: "array", items: { type: "object", properties: {
+            kind: { type: "string", enum: UTILITY_KINDS }, x: { type: "number" }, z: { type: "number" },
+          }, required: ["kind", "x", "z"] } },
+        },
+      },
+    },
+  },
   {
     type: "function",
     function: {
@@ -23,7 +55,7 @@ export const TOOL_DEFS: ToolDef[] = [
           wallpaper: { type: "string", enum: WALLPAPERS },
           floor: { type: "string", enum: FLOORS },
         },
-        required: ["wallColor", "wallpaper", "floor"],
+
       },
     },
   },
@@ -144,20 +176,65 @@ const brief = (p: Placement) => {
 };
 
 type Ctx = { design: Design; zhihuCalls: number };
-type Result = { ok: boolean; summary: string; data: unknown };
+type Result = { ok: boolean; summary: string; data: unknown; artifact?: ChatArtifact };
 
 export async function runTool(name: string, args: Record<string, unknown>, ctx: Ctx): Promise<Result> {
-  const fp = designFloorplan(ctx.design);
   const d = ctx.design;
+  const fp = d.awaitingFloorplan ? null : designFloorplan(d);
   const str = (k: string) => (typeof args[k] === "string" ? (args[k] as string) : undefined);
   const num = (k: string) => (typeof args[k] === "number" ? (args[k] as number) : undefined);
 
   switch (name) {
     case "set_finishes": {
-      d.finishes = validateFinishes(args);
+      if (!["wallColor", "wallpaper", "floor"].some((key) => Object.hasOwn(args, key))) {
+        return { ok: false, summary: "no finishes supplied", data: { error: "Choose which finish to update." } };
+      }
+      d.finishes = validateFinishes({ ...DEFAULT_FINISHES, ...d.finishes, ...args });
       return { ok: true, summary: `${d.finishes.wallpaper} · ${d.finishes.floor}`, data: d.finishes };
     }
+    case "show_result": {
+      const kind = RESULT_KINDS.find((value) => value === args.kind);
+      if (!kind) return { ok: false, summary: "unknown result", data: { error: "Unknown result kind." } };
+      if (!fp && kind !== "upload") return { ok: false, summary: "needs a floor plan", data: { error: "Ask for an upload using show_result with kind upload." } };
+      const roomId = str("room_id");
+      if (roomId && !fp?.rooms.some((room) => room.id === roomId)) return { ok: false, summary: "unknown room", data: { error: "Use a room_id from get_floorplan." } };
+      const artifact = chatArtifact(d, kind, roomId);
+      const wallClues = kind === "walls" ? (d.importedFloorplan?.wallClues ?? []) : undefined;
+      return {
+        ok: true, summary: kind, artifact,
+        data: {
+          result: kind, room_id: roomId,
+          status: kind === "panorama-image" ? "export view opened; the workspace will queue the image" : "available in the conversation",
+          wall_clues: wallClues && {
+            label: wallClues.filter((clue) => clue.reason === "label").length,
+            thick: wallClues.filter((clue) => clue.reason === "thick").length,
+            verified: false,
+          },
+        },
+      };
+    }
+    case "use_sample_floorplan": {
+      const selected = !fp && listFloorplans().find((plan) => plan.id === str("floorplan_id"));
+      if (!selected) return { ok: false, summary: "sample not applied", data: { error: "A plan already exists or the sample ID is unknown." } };
+      applyConversationPlan(d, selected, false);
+      return { ok: true, summary: selected.name.en, data: { floorplan_id: selected.id }, artifact: chatArtifact(d, "design") };
+    }
+    case "draft_utilities": {
+      if (!fp) return { ok: false, summary: "needs a floor plan", data: { error: "Upload a floor plan first." } };
+      if (args.points !== undefined) d.utilityPoints = validateUtilityPoints(args.points, fp);
+      const points = d.utilityPoints ?? [];
+      const routes = utilityRoutes(fp, points);
+      return {
+        ok: true, summary: `${routes.filter((route) => route.path).length}/${routes.length} concept routes`,
+        data: { points, routes: routes.map((route) => ({ endpoint: route.point, connected: !!route.path })), concept_only: true },
+        artifact: chatArtifact(d, "utilities"),
+      };
+    }
     case "get_floorplan": {
+      if (!fp) return { ok: true, summary: "awaiting floor plan", data: {
+        status: "awaiting_floorplan", finishes: d.finishes,
+        samples: listFloorplans().map((plan) => ({ floorplan_id: plan.id, name: plan.name.en })),
+      } };
       const rooms = fp.rooms.map((r) => {
         const xs = r.polygon.map((p) => p.x);
         const zs = r.polygon.map((p) => p.z);
@@ -178,6 +255,7 @@ export async function runTool(name: string, args: Record<string, unknown>, ctx: 
     }
     case "place_item":
     case "move_item": {
+      if (!fp) return { ok: false, summary: "needs a floor plan", data: { error: "Ask for a floor plan before placing furniture." } };
       const isMove = name === "move_item";
       const existing = isMove ? d.placements.find((p) => p.uid === str("uid")) : undefined;
       if (isMove && !existing) return { ok: false, summary: "no such item", data: { error: "unknown uid" } };
@@ -210,6 +288,7 @@ export async function runTool(name: string, args: Record<string, unknown>, ctx: 
       return { ok: true, summary: `${findItem(itemId)!.name.en}`, data: brief(p) };
     }
     case "replace_item": {
+      if (!fp) return { ok: false, summary: "needs a floor plan", data: { error: "Add a floor plan first." } };
       const old = d.placements.find((p) => p.uid === str("uid"));
       const it = findItem(str("item_id") ?? "");
       if (!old || !it) return { ok: false, summary: "bad uid or item", data: { error: "unknown uid or item_id" } };

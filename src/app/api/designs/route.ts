@@ -25,7 +25,7 @@ export async function POST(req: Request) {
   } catch (e) {
     return Response.json({ error: (e as Error).message }, { status: 422 });
   }
-  if (!importedFloorplan && floorplanId !== undefined && !listFloorplans().some((f) => f.id === floorplanId))
+  if (!importedFloorplan && floorplanId !== undefined && floorplanId !== null && !listFloorplans().some((f) => f.id === floorplanId))
     return Response.json({ error: "unknown floor plan" }, { status: 400 });
-  return Response.json(await createDesign(market.toUpperCase(), lang as Lang, typeof floorplanId === "string" ? floorplanId : undefined, importedFloorplan));
+  return Response.json(await createDesign(market.toUpperCase(), lang as Lang, typeof floorplanId === "string" || floorplanId === null ? floorplanId : undefined, importedFloorplan));
 }

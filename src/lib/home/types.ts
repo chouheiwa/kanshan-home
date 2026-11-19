@@ -81,6 +81,8 @@ export type Design = {
   createdAt: number;
   market: string;
   lang: Lang;
+  awaitingFloorplan?: true;
+  floorplanRevision?: number;
   floorplanId?: string; // 缺省 = 如视扫描户型（早期设计）
   importedFloorplan?: ImportedFloorplan;
   finishes?: Finishes;
@@ -94,7 +96,9 @@ export type Design = {
 export type Access = { doorW: number; doorH: number; liftDoorW: number; liftDepth: number; liftH: number };
 export const DEFAULT_ACCESS: Access = { doorW: 0.9, doorH: 2.1, liftDoorW: 0.9, liftDepth: 1.4, liftH: 2.2 };
 
-export type ChatTurn = { role: "user" | "assistant"; content: string; tools?: ToolTrace[] };
+export const RESULT_KINDS = ["design", "walls", "panorama", "panorama-image", "utilities", "upload"] as const;
+export type ChatArtifact = { kind: (typeof RESULT_KINDS)[number]; revision: number; roomId?: string };
+export type ChatTurn = { role: "user" | "assistant"; content: string; tools?: ToolTrace[]; artifacts?: ChatArtifact[] };
 export type ToolTrace = { name: string; summary: string; ok: boolean };
 
 export type Evidence = { query: string; quote: string; author: string; url: string; verified: boolean };
@@ -124,6 +128,7 @@ export type ComplianceIssue = { uid: string; itemId: string; level: "warn" | "ri
 export type AgentEvent =
   | { type: "tool"; name: string; summary: string; ok: boolean }
   | { type: "design"; design: Design; budget?: Budget; compliance?: ComplianceIssue[] }
+  | { type: "artifact"; artifact: ChatArtifact }
   | { type: "text"; content: string }
   | { type: "done" }
   | { type: "error"; message: string };
