@@ -1,7 +1,7 @@
 // 方案导出页：给业主的采购清单（界面语言）+ 给工厂的询价单（简体中文）。可分享、可打印成 PDF。
 import { notFound } from "next/navigation";
 import { loadDesign } from "@/lib/home/store";
-import { loadFloorplan } from "@/lib/home/floorplan";
+import { designFloorplan } from "@/lib/home/floorplan";
 import { findItem } from "@/lib/home/catalog";
 import { findMarket } from "@/lib/home/markets";
 import { report } from "@/lib/home/budget";
@@ -85,7 +85,7 @@ export default async function ExportPage({ params, searchParams }: { params: Pro
   const q = await searchParams;
   const lang: Lang = LANGS.includes(q.lang as Lang) ? (q.lang as Lang) : d.lang;
   const t = (k: keyof typeof L) => L[k][lang];
-  const fp = loadFloorplan(d.floorplanId);
+  const fp = designFloorplan(d);
   const m = findMarket(d.market)!;
   const { budget: b, compliance } = report(d);
   const money = (cny: number) => `${m.currency} ${Math.round(cny * m.perCny).toLocaleString("en")}`;
@@ -102,7 +102,7 @@ export default async function ExportPage({ params, searchParams }: { params: Pro
 
   // 每个房间取最新的一张图（高清优先）
   const shots = new Map<string, { id: string; roomId: string }>();
-  for (const j of listJobs(d.id).filter((j) => j.status === "done").sort((a, b) => (a.quality === b.quality ? b.createdAt - a.createdAt : a.quality === "final" ? -1 : 1)))
+  for (const j of listJobs(d.id).filter((j) => j.status === "done" && j.quality !== "panorama").sort((a, b) => (a.quality === b.quality ? b.createdAt - a.createdAt : a.quality === "final" ? -1 : 1)))
     if (!shots.has(j.roomId)) shots.set(j.roomId, j);
   const roomName = (id: string) => fp.rooms.find((r) => r.id === id)?.name[lang] ?? id;
 

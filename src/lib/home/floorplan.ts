@@ -4,7 +4,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { PRESETS, boundsOf, splitTJunctions } from "./presets";
-import type { Door, Floorplan, I18n, Pt, Room } from "./types";
+import type { Design, Door, Floorplan, I18n, Pt, Room } from "./types";
 
 export const DEMO_WORK = "81gmMq5a7zbF9leWMk";
 export const REALSEE_ID = "realsee-" + DEMO_WORK;
@@ -13,6 +13,10 @@ export const DEFAULT_FLOORPLAN = "sg-hdb-4rm";
 /** 按 id 取户型；未知或缺省（早期设计）回到如视扫描户型 */
 export function loadFloorplan(id?: string): Floorplan {
   return PRESETS.find((p) => p.id === id) ?? loadRealsee();
+}
+
+export function designFloorplan(design: Design): Floorplan {
+  return design.importedFloorplan ?? loadFloorplan(design.floorplanId);
 }
 
 export function listFloorplans(): Floorplan[] {

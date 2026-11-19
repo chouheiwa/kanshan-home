@@ -12,16 +12,15 @@ const LIVE: Record<string, string> = {
   "80o2183onbPJ4DwKvy": "real/80o2183onbPJ4DwKvy",
   "81RojBlJQdVTglNNMr": "virtual/81RojBlJQdVTglNNMr",
 };
-const DEFAULT_VR_WORK = "80o024DE2xyva3j5BE";
-
 export async function GET(req: Request) {
-  const id = new URL(req.url).searchParams.get("id") ?? DEFAULT_VR_WORK;
+  const id = new URL(req.url).searchParams.get("id");
+  if (!id) return Response.json({ error: "work ID is required" }, { status: 400 });
   if (id === DEMO_WORK) {
     const file = path.join(process.cwd(), "node_modules/@realsee/open-works/virtual", DEMO_WORK, "work.json");
     return new Response(await fs.readFile(file), { headers: { "Content-Type": "application/json" } });
   }
+  if (!Object.hasOwn(LIVE, id)) return Response.json({ error: "unknown work" }, { status: 404 });
   const rel = LIVE[id];
-  if (!rel) return Response.json({ error: "unknown work" }, { status: 404 });
   const cache = path.join(process.cwd(), "data/realsee-cache", `${id}.json`);
   try {
     return new Response(await fs.readFile(cache), { headers: { "Content-Type": "application/json" } });

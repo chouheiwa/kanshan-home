@@ -60,15 +60,16 @@
   const OVERLAY = params.get("overlay") === "1";
 
   async function main() {
+    if (!WORK) throw new Error("Specify a Realsee work ID.");
     const { Five, parseWork } = window.FiveSDK;
-    document.getElementById("badge").innerHTML = OVERLAY
+    document.getElementById("badge").textContent = OVERLAY
       ? "Realsee VR · AI furniture overlay"
       : (params.get("note") || "Realsee open-works sample scan");
     five = new Five({ backgroundColor: 0x111111 });
     const app = document.getElementById("app");
     five.appendTo(app);
     window.addEventListener("resize", () => five.refresh());
-    const json = await (await fetch("/api/realsee/work" + (WORK ? "?id=" + encodeURIComponent(WORK) : ""))).json();
+    const json = await (await fetch("/api/realsee/work?id=" + encodeURIComponent(WORK))).json();
     if (json.error) throw new Error(json.error);
     await five.load(parseWork(json), { mode: "Floorplan" });
     document.getElementById("msg").remove();

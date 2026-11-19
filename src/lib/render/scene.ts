@@ -2,17 +2,18 @@
 // Blender 脚本里统一换算：three (x, y, z) → Blender (x, -z, y)。
 import path from "node:path";
 import { findItem } from "../home/catalog";
-import { loadFloorplan } from "../home/floorplan";
+import { designFloorplan } from "../home/floorplan";
 import { footprint } from "../home/layout";
 import { WALL_H, doorGaps, photoCamera, wallSegments, windowFor } from "../home/geometry";
-import type { Design, Pt, Room } from "../home/types";
+import type { Design, Finishes, Pt, Room } from "../home/types";
 
-export type RenderQuality = "preview" | "final";
+export type RenderQuality = "preview" | "final" | "panorama";
 
 export type RenderScene = {
   output: string;
   quality: { samples: number; width: number; height: number };
-  camera: { pos: [number, number, number]; target: [number, number, number]; fovV: number };
+  finishes?: Finishes;
+  camera: { panorama?: boolean; pos: [number, number, number]; target: [number, number, number]; fovV: number };
   wallHeight: number;
   rooms: { kind: Room["kind"]; polygon: Pt[] }[];
   walls: { a: Pt; b: Pt }[];
@@ -39,7 +40,7 @@ export type RenderScene = {
 const ROOT = process.cwd();
 
 export function buildRenderScene(design: Design, roomId: string, quality: RenderQuality, output: string): RenderScene {
-  const fp = loadFloorplan(design.floorplanId);
+  const fp = designFloorplan(design);
   const room = fp.rooms.find((r) => r.id === roomId) ?? fp.rooms.find((r) => r.kind === "living") ?? fp.rooms[0];
   // 家具轮廓：高于 1m 的（衣柜、书架）算视线遮挡；除地毯外的家具机位都不贴着站（免得前景被柜子挡住）
   const rect = (p: (typeof design.placements)[number]) => {
@@ -60,21 +61,22 @@ export function buildRenderScene(design: Design, roomId: string, quality: Render
     return { x: p.x, z: p.z, area: it.shape === "rug" ? 0.3 : it.w * it.d };
   });
   const cam = photoCamera(room, weighted, [...fp.rooms.map((r) => r.polygon), ...tall], solid, tall, fp.doors);
-  const windows = fp.rooms
+  const windows = (design.importedFloorplan ? [] : fp.rooms)
     .filter((r) => r.kind === "living" || r.kind === "bedroom" || r.kind === "kitchen")
     .map((r) => windowFor(r, fp))
     .filter((w): w is NonNullable<typeof w> => !!w)
     .map((w) => ({ a: w.a, b: w.b, inward: w.inward, sill: w.sill, height: w.height }));
   return {
     output,
-    quality: quality === "final" ? { samples: 256, width: 1920, height: 1200 } : { samples: 64, width: 1280, height: 800 },
-    camera: { ...cam, fovV: room.area < 20 ? 66 : 58 }, // 小房间用更广的视角
+    quality: quality === "panorama" ? { samples: 64, width: 2048, height: 1024 } : quality === "final" ? { samples: 256, width: 1920, height: 1200 } : { samples: 64, width: 1280, height: 800 },
+    finishes: design.finishes,
+    camera: { ...cam, panorama: quality === "panorama", fovV: room.area < 20 ? 66 : 58 }, // 小房间用更广的视角
     wallHeight: WALL_H,
     rooms: fp.rooms.map((r) => ({ kind: r.kind, polygon: r.polygon })),
     walls: wallSegments(fp),
     doors: doorGaps(fp),
     windows,
-    sunInward: (windowFor(room, fp) ?? windows[0])?.inward ?? null,
+    sunInward: design.importedFloorplan ? null : (windowFor(room, fp) ?? windows[0])?.inward ?? null,
     items: design.placements.flatMap((p) => {
       const it = findItem(p.itemId);
       if (!it) return [];

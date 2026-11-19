@@ -6,9 +6,10 @@ import { Environment, Html, OrbitControls, RoundedBox, useGLTF } from "@react-th
 import { EffectComposer, N8AO, SMAA, ToneMapping, Vignette } from "@react-three/postprocessing";
 import { ToneMappingMode } from "postprocessing";
 import * as THREE from "three";
-import { fabric, tiles, woodFloor, woodGrain } from "./textures";
-import { WALL_H, wallSegments } from "@/lib/home/geometry";
-import type { CatalogItem, Floorplan, Lang, Placement, Pt, Room } from "@/lib/home/types";
+import { fabric, stripePaper, tiles, woodFloor, woodGrain } from "./textures";
+import { WALL_H, doorGaps, photoCamera, wallSegments } from "@/lib/home/geometry";
+import { footprint } from "@/lib/home/layout";
+import type { CatalogItem, Finishes, Floorplan, Lang, Placement, Pt, Room } from "@/lib/home/types";
 
 const WALL_T = 0.12;
 
@@ -20,29 +21,47 @@ type Props = {
   currency: { code: string; perCny: number };
   highlight?: string | null;
   top?: boolean;
+  finishes?: Finishes;
+  panoramaRoom?: Room;
 };
 
 export default function Scene3D(props: Props) {
-  const { floorplan: fp, top } = props;
+  const { floorplan: fp, top, panoramaRoom, finishes, placements, catalog } = props;
   const cx = (fp.bounds.minX + fp.bounds.maxX) / 2;
   const cz = (fp.bounds.minZ + fp.bounds.maxZ) / 2;
   const span = Math.max(fp.bounds.maxX - fp.bounds.minX, fp.bounds.maxZ - fp.bounds.minZ);
+  const eye = useMemo(() => {
+    if (!panoramaRoom) return null;
+    const furniture = placements.flatMap((p) => {
+      const item = catalog.get(p.itemId);
+      if (!item || item.shape === "rug" || p.roomId !== panoramaRoom.id) return [];
+      const { minX, minZ, maxX, maxZ } = footprint(item, p.x, p.z, p.rot);
+      return [[{ x: minX, z: minZ }, { x: maxX, z: minZ }, { x: maxX, z: maxZ }, { x: minX, z: maxZ }]];
+    });
+    const cam = photoCamera(panoramaRoom, placements, fp.rooms.map((room) => room.polygon), furniture, furniture, fp.doors);
+    return { ...cam, pos: [cam.pos[0], 1.55, cam.pos[2]] as const };
+  }, [catalog, fp, panoramaRoom, placements]);
+  const lookTarget = eye ? new THREE.Vector3(...eye.pos) : null;
+  const lookVector = eye ? new THREE.Vector3(eye.pos[0] - eye.target[0], 0, eye.pos[2] - eye.target[2]) : null;
+  if (lookVector?.lengthSq() === 0) lookVector.z = 1;
+  const cameraPosition = lookTarget && lookVector ? lookTarget.clone().add(lookVector.setLength(0.002)) : null;
   return (
     <Canvas
-      key={`${fp.id}-${top ? "top" : "persp"}`}
+      key={`${fp.id}-${panoramaRoom?.id ?? (top ? "top" : "persp")}`}
       shadows
       dpr={[1, 2]}
       gl={{ antialias: false, toneMapping: THREE.NoToneMapping }}
       camera={{
-        position: top ? [cx, span * 1.7, cz + 0.001] : [cx + span * 0.58, span * 0.95, cz + span * 0.84],
-        fov: 38,
-        near: 0.05,
+        position: cameraPosition ?? (top ? [cx, span * 1.7, cz + 0.001] : [cx + span * 0.58, span * 0.95, cz + span * 0.84]),
+        fov: eye ? 68 : 38,
+        near: eye ? 0.015 : 0.05,
         far: 100,
       }}
     >
       <color attach="background" args={["#e9e4dc"]} />
       <Environment files="/hdri/lebombo_1k.hdr" environmentIntensity={0.45} />
-      <hemisphereLight args={["#fff8ee", "#b9ad99", 0.25]} />
+      <hemisphereLight args={["#fff8ee", "#b9ad99", eye ? 1.0 : 0.25]} />
+      {eye && <pointLight position={[eye.pos[0], WALL_H - 0.18, eye.pos[2]]} color="#fff4df" intensity={16} decay={2} />}
           <directionalLight
             position={[cx + 5, 11, cz + 7]}
             intensity={3.4}
@@ -62,12 +81,12 @@ export default function Scene3D(props: Props) {
         <meshStandardMaterial color="#e2dcd2" roughness={1} />
       </mesh>
       {fp.rooms.map((r) => (
-        <RoomFloor key={r.id} room={r} lang={props.lang} label />
+        <RoomFloor key={r.id} room={r} lang={props.lang} label={!eye} ceiling={!!eye} finishes={finishes} />
       ))}
-      <Walls fp={fp} top={!!top} center={{ x: cx, z: cz }} />
+      <Walls fp={fp} top={!!top} panorama={!!eye} center={{ x: cx, z: cz }} finishes={finishes} />
       {props.placements.map((p) => {
         const it = props.catalog.get(p.itemId);
-        return it ? <Furniture key={p.uid} p={p} item={it} lang={props.lang} currency={props.currency} highlight={props.highlight === p.uid} /> : null;
+        return it ? <Furniture key={p.uid} p={p} item={it} lang={props.lang} currency={props.currency} highlight={!eye && props.highlight === p.uid} still={!!eye} /> : null;
       })}
       <EffectComposer multisampling={0} enableNormalPass={false}>
         <N8AO aoRadius={0.7} distanceFalloff={0.8} intensity={4.5} quality="high" />
@@ -75,26 +94,35 @@ export default function Scene3D(props: Props) {
         <ToneMapping mode={ToneMappingMode.ACES_FILMIC} />
         <Vignette offset={0.25} darkness={0.35} />
       </EffectComposer>
-      <OrbitControls makeDefault target={[cx, 0.4, cz]} maxPolarAngle={Math.PI / 2.2} minDistance={3} maxDistance={span * 2.6} enableDamping />
+      {lookTarget
+        ? <OrbitControls makeDefault target={lookTarget} enablePan={false} enableZoom={false} minDistance={0.002} maxDistance={0.002} enableDamping rotateSpeed={-0.48} minPolarAngle={0.1} maxPolarAngle={Math.PI - 0.1} />
+        : <OrbitControls makeDefault target={[cx, 0.4, cz]} maxPolarAngle={Math.PI / 2.2} minDistance={3} maxDistance={span * 2.6} enableDamping />}
+
     </Canvas>
   );
 }
 
 // ---------------- 房间与墙 ----------------
 
-function RoomFloor({ room, lang, label }: { room: Room; lang: Lang; label: boolean }) {
+function RoomFloor({ room, lang, label, ceiling, finishes }: { room: Room; lang: Lang; label: boolean; ceiling: boolean; finishes?: Finishes }) {
   const geo = useMemo(() => new THREE.ShapeGeometry(new THREE.Shape(room.polygon.map((p) => new THREE.Vector2(p.x, -p.z)))), [room]);
   const map = useMemo(() => {
-    if (room.kind === "living" || room.kind === "bedroom" || room.kind === "other") return woodFloor(room.kind === "bedroom" ? "#cfa77c" : "#c9a27a");
+    if (room.kind === "living" || room.kind === "bedroom" || room.kind === "other") {
+      if (finishes?.floor === "tile") return tiles("#d8d3c9", 0.6);
+      return woodFloor(finishes?.floor === "walnut" ? "#8f6245" : room.kind === "bedroom" ? "#cfa77c" : "#c9a27a");
+    }
     if (room.kind === "balcony") return tiles("#bdb8ae", 0.3);
     return tiles(room.kind === "bathroom" ? "#e6e8e8" : "#ece8e1", 0.6);
-  }, [room.kind]);
+  }, [room.kind, finishes?.floor]);
   const c = room.polygon.reduce((a, p) => ({ x: a.x + p.x / room.polygon.length, z: a.z + p.z / room.polygon.length }), { x: 0, z: 0 });
   return (
     <group>
       <mesh geometry={geo} rotation={[-Math.PI / 2, 0, 0]} receiveShadow>
         <meshStandardMaterial map={map} roughness={room.kind === "bathroom" || room.kind === "kitchen" ? 0.35 : 0.7} envMapIntensity={0.6} />
       </mesh>
+      {ceiling && <mesh geometry={geo} rotation={[-Math.PI / 2, 0, 0]} position={[0, WALL_H, 0]}>
+        <meshStandardMaterial color="#f8f5ec" side={THREE.BackSide} roughness={1} />
+      </mesh>}
       {label && (
         <Html position={[c.x, 0.03, c.z]} center zIndexRange={[5, 0]} style={{ pointerEvents: "none" }}>
           <div className="room-label">
@@ -109,7 +137,7 @@ function RoomFloor({ room, lang, label }: { room: Room; lang: Lang; label: boole
 type Seg = { a: Pt; b: Pt; mid: Pt; n: Pt; len: number; ang: number };
 
 /** 墙：2.6m 实高 + 踢脚线；朝向镜头一侧的墙自动淡出（剖切视角），俯视时全部实体 */
-function Walls({ fp, top, center }: { fp: Floorplan; top: boolean; center: Pt }) {
+function Walls({ fp, top, center, panorama, finishes }: { fp: Floorplan; top: boolean; center: Pt; panorama: boolean; finishes?: Finishes }) {
   const segs = useMemo(() => {
     const out: Seg[] = [];
     for (const { a, b } of wallSegments(fp)) {
@@ -124,14 +152,21 @@ function Walls({ fp, top, center }: { fp: Floorplan; top: boolean; center: Pt })
   }, [fp, center.x, center.z]);
   return (
     <group>
-      {segs.map((s, i) => (
-        <Wall key={i} s={s} top={top} />
-      ))}
+      {segs.map((s, i) => <Wall key={i} s={s} top={top || panorama} finishes={finishes} />)}
+      {panorama && doorGaps(fp).map(({ a, b }, i) => <mesh key={i}
+        position={[(a.x + b.x) / 2, (WALL_H + 2.1) / 2, (a.z + b.z) / 2]}
+        rotation={[0, -Math.atan2(b.z - a.z, b.x - a.x), 0]}>
+        <boxGeometry args={[Math.hypot(b.x - a.x, b.z - a.z), WALL_H - 2.1, WALL_T]} />
+        <meshStandardMaterial color={finishes?.wallColor ?? "#f6f3ee"} roughness={0.92} />
+      </mesh>)}
     </group>
   );
 }
 
-function Wall({ s, top }: { s: Seg; top: boolean }) {
+function Wall({ s, top, finishes }: { s: Seg; top: boolean; finishes?: Finishes }) {
+  const color = finishes?.wallColor ?? "#f6f3ee";
+  const pattern = finishes?.wallpaper;
+  const texture = useMemo(() => pattern === "linen" ? fabric(color, true) : pattern === "stripe" ? stripePaper(color, Math.max(1, Math.round(s.len / 0.45))) : null, [color, pattern, s.len]);
   const mat = useRef<THREE.MeshStandardMaterial>(null);
   const base = useRef<THREE.MeshStandardMaterial>(null);
   const mesh = useRef<THREE.Mesh>(null);
@@ -139,7 +174,7 @@ function Wall({ s, top }: { s: Seg; top: boolean }) {
     if (!mat.current || !base.current || !mesh.current) return;
     const vx = camera.position.x - s.mid.x;
     const vz = camera.position.z - s.mid.z;
-    const facing = (s.n.x * vx + s.n.z * vz) / Math.hypot(vx, vz);
+    const facing = (s.n.x * vx + s.n.z * vz) / (Math.hypot(vx, vz) || 1);
     const target = top ? 1 : facing > 0.05 ? 0.06 : 1;
     const o = mat.current.opacity + (target - mat.current.opacity) * 0.15;
     mat.current.opacity = o;
@@ -151,7 +186,7 @@ function Wall({ s, top }: { s: Seg; top: boolean }) {
     <group position={[s.mid.x, 0, s.mid.z]} rotation={[0, -s.ang, 0]}>
       <mesh ref={mesh} position={[0, WALL_H / 2, 0]} castShadow receiveShadow>
         <boxGeometry args={[s.len + WALL_T, WALL_H, WALL_T]} />
-        <meshStandardMaterial ref={mat} color="#f6f3ee" roughness={0.92} transparent />
+        <meshStandardMaterial ref={mat} color={texture ? "#ffffff" : color} map={texture} roughness={0.92} transparent />
       </mesh>
       <mesh position={[0, 0.045, 0]}>
         <boxGeometry args={[s.len + WALL_T, 0.09, WALL_T + 0.02]} />

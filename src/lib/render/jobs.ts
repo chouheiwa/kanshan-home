@@ -31,7 +31,7 @@ const TIMEOUT_MS = 10 * 60 * 1000;
 type Store = { jobs: Map<string, RenderJob>; queue: string[]; running: boolean; last: Record<RenderQuality, number> };
 // 挂在 globalThis 上，开发模式热更新时不丢任务
 const g = globalThis as unknown as { __renderStore?: Store; __renderWarm?: boolean };
-const store: Store = (g.__renderStore ??= { jobs: new Map(), queue: [], running: false, last: { preview: 20, final: 60 } });
+const store: Store = (g.__renderStore ??= { jobs: new Map(), queue: [], running: false, last: { preview: 20, final: 60, panorama: 55 } });
 
 export const imagePath = (jobId: string) => path.join(OUT_DIR, `${jobId}.png`);
 
@@ -80,10 +80,10 @@ export function submitRender(design: Design, roomId: string, quality: RenderQual
   // 任务 id = 场景内容哈希：摆放没变就直接复用上一张图
   const probe = buildRenderScene(design, roomId, quality, "");
   // 渲染脚本本身也算进哈希：脚本改了，旧图自动失效
-  const id = crypto.createHash("sha1").update(JSON.stringify(probe)).update(fs.readFileSync(SCRIPT)).digest("hex").slice(0, 16);
+  const id = crypto.createHash("sha1").update(design.id).update(JSON.stringify(probe)).update(fs.readFileSync(SCRIPT)).digest("hex").slice(0, 16);
   const existing = store.jobs.get(id);
   if (existing && existing.status !== "error") return existing;
-  const job: RenderJob = { id, designId: design.id, roomId, quality, status: "queued", createdAt: Date.now(), etaSec: store.last[quality] };
+  const job: RenderJob = { id, designId: design.id, roomId, quality, status: "queued", createdAt: Date.now(), etaSec: store.last[quality] ?? 55 };
   if (fs.existsSync(imagePath(id))) {
     Object.assign(job, { status: "done", startedAt: job.createdAt, finishedAt: job.createdAt, cached: true });
     store.jobs.set(id, job);

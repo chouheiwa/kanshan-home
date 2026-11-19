@@ -153,6 +153,11 @@ textarea { width: 100%; border: 1px solid var(--line); border-radius: 12px; padd
 /* ---------- 家裝工作室 ---------- */
 .tiny { font-size: 11px; }
 .studio-loading { padding: 40px; text-align: center; color: var(--muted); }
+.studio-start { min-height: 100dvh; display: grid; place-items: center; padding: 20px; }
+.studio-start form { display: grid; gap: 10px; width: min(100%, 420px); padding: 24px; }
+.studio-start h1 { margin: 0 0 6px; font-size: 24px; }
+.studio-start button { justify-self: start; margin-top: 6px; }
+.studio-start select, .home-vr-form input { width: 100%; min-width: 0; padding: 6px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); color: var(--ink); font: inherit; }
 .studio { height: 100vh; display: grid; grid-template-columns: 380px minmax(0, 1fr) 320px; grid-template-rows: auto minmax(0, 1fr); }
 .studio-top { grid-column: 1 / -1; display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 10px 16px; border-bottom: 1px solid var(--line); background: var(--panel); flex-wrap: wrap; }
 .brand-block { display: flex; align-items: center; gap: 10px; }
@@ -189,7 +194,10 @@ textarea { width: 100%; border: 1px solid var(--line); border-radius: 12px; padd
 .stage-tabs button { border: 0; background: transparent; border-radius: 999px; padding: 5px 14px; font-size: 13px; }
 .stage-tabs button.on { background: var(--ink); color: #fff; }
 .stage-body { flex: 1; min-height: 0; }
-.stage-src { position: absolute; right: 12px; bottom: 8px; z-index: 5; }
+.stage-src { position: relative; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; padding: 6px 12px; background: var(--panel); border-top: 1px solid var(--line); }
+.home-vr, .home-vr-actions { display: flex; align-items: center; gap: 8px; }
+.home-vr summary { cursor: pointer; text-decoration: underline; }
+.home-vr-form { position: absolute; bottom: 100%; right: 8px; z-index: 5; display: grid; gap: 8px; width: min(340px, calc(100% - 16px)); padding: 12px; background: var(--panel); border: 1px solid var(--line); border-radius: 12px; box-shadow: 0 4px 16px #0002; }
 .scene-loading { height: 100%; display: flex; align-items: center; justify-content: center; color: var(--muted); }
 .vr-frame { width: 100%; height: 100%; border: 0; display: block; background: #111; }
 .room-label { background: rgba(255,255,255,.85); border-radius: 6px; padding: 1px 6px; font-size: 11px; color: #555; white-space: nowrap; }
@@ -292,4 +300,63 @@ textarea { width: 100%; border: 1px solid var(--line); border-radius: 12px; padd
   .export { padding: 0; max-width: none; }
   .ex-rfq { break-inside: avoid; }
   .ex-rfqs { break-before: page; }
+}
+
+/* Imported plans and room views */
+.setup-heading, .stage-viewbar, .panorama-toolbar, .plan-toolbar, .plan-services, .plan-finish, .studio-view-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.studio-start .setup-heading { flex-wrap: nowrap; justify-content: space-between; gap: 14px; }
+.studio-start .setup-heading h1 { margin: 0; }
+.studio-start .setup-heading select { width: auto; }
+.setup-divider { color: var(--muted); font-size: 13px; border-top: 1px solid var(--line); padding-top: 12px; margin-top: 6px; }
+.stage-viewbar, .panorama-toolbar { padding: 7px 10px; background: var(--panel); border-bottom: 1px solid var(--line); }
+.stage-viewbar button[aria-pressed="true"] { background: #3d493b; color: #fff; border-color: #3d493b; }
+.stage:fullscreen { background: var(--bg); }
+.stage-body { position: relative; }
+.studio-view-actions { position: absolute; top: 52px; right: 10px; z-index: 5; }
+.plan-dialog {
+  width: min(720px, calc(100% - 24px));
+  max-height: min(90dvh, 860px);
+  padding: 20px;
+  border: 1px solid var(--line);
+  border-radius: 18px;
+  color: var(--ink);
+  background: #fbf9f3;
+  box-shadow: 0 12px 48px #0002;
+}
+.plan-dialog::backdrop { background: #24282296; }
+.plan-dialog header { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 14px; }
+.plan-dialog h2, .plan-dialog h3 { margin: 0; font-weight: 650; }
+.plan-dialog p, .utility-editor p { color: var(--muted); font-size: 13px; margin: 0; }
+.plan-dialog p.error { color: var(--risk); margin-top: 8px; }
+.plan-upload, .plan-review { display: grid; gap: 10px; }
+.plan-upload label { display: grid; gap: 3px; }
+.plan-upload .btn, .plan-review .btn { justify-self: start; }
+.plan-dialog select, .plan-dialog input:not([type="checkbox"]), .plan-finish select, .panorama-toolbar select, .utility-editor select {
+  padding: 5px 8px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--panel);
+  color: var(--ink);
+  font: inherit;
+}
+.plan-room-list { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 6px; }
+.plan-room-list label { display: grid; font-size: 13px; }
+.plan-diagram { display: block; width: 100%; height: clamp(155px, 36vh, 350px); background: #eeeae1; border: 1px solid var(--line); border-radius: 10px; }
+.plan-diagram-pick { cursor: crosshair; }
+.plan-original { display: block; max-width: 100%; max-height: 300px; margin: 6px auto; object-fit: contain; }
+.utility-editor { height: 100%; overflow: auto; display: grid; align-content: start; gap: 8px; padding: 10px; }
+.utility-editor .plan-diagram { height: clamp(130px, 32vh, 350px); }
+.plan-finish { width: 100%; padding-bottom: 5px; border-bottom: 1px solid var(--line); }
+.plan-finish label { display: flex; align-items: center; gap: 4px; }
+.plan-finish input[type="color"] { width: 28px; height: 26px; padding: 1px; border: 1px solid var(--line); background: var(--panel); border-radius: 4px; }
+@media (max-width: 760px) {
+  .studio { grid-template-rows: auto minmax(480px, 65vh) auto auto; }
+  .studio-view-actions { top: 78px; }
+  .plan-dialog { padding: 14px; }
+  .plan-dialog .plan-diagram { height: clamp(150px, 27svh, 230px); }
 }

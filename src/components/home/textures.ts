@@ -147,3 +147,18 @@ export function fabric(base: string, coarse = false): THREE.Texture {
   g.putImageData(img, 0, 0);
   return finish(c, key, coarse ? 3 : 2);
 }
+
+export function stripePaper(base: string, repeat: number): THREE.Texture {
+  const key = `wall-stripe-${base}-${repeat}`;
+  if (cache.has(key)) return cache.get(key)!;
+  const canvas = document.createElement("canvas");
+  canvas.width = canvas.height = 64;
+  const ctx = canvas.getContext("2d")!;
+  ctx.fillStyle = base;
+  ctx.fillRect(0, 0, 64, 64);
+  ctx.fillStyle = shadeHex(base, -0.055);
+  ctx.fillRect(7, 0, 21, 64);
+  ctx.fillStyle = shadeHex(base, 0.028);
+  ctx.fillRect(30, 0, 3, 64);
+  return finish(canvas, key, repeat);
+}

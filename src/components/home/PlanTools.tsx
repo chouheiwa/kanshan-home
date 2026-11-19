@@ -1,0 +1,300 @@
+"use client";
+
+import { useEffect, useMemo, useState, type MouseEvent, type ReactNode } from "react";
+import { DEFAULT_FINISHES, FLOORS, WALLPAPERS } from "@/lib/home/finishes";
+import { roomInterior, wallSegments } from "@/lib/home/geometry";
+import { distanceToEdge, ROOM_KINDS } from "@/lib/home/importPlan";
+import { pointInPolygon } from "@/lib/home/layout";
+import { utilityRoutes } from "@/lib/home/utilities";
+import { UTILITY_KINDS, type Finishes, type Floorplan, type ImportedFloorplan, type Lang, type Pt, type UtilityPoint } from "@/lib/home/types";
+
+const copy = {
+  upload: ["Import floor plan", "匯入戶型圖", "間取り図を取り込む"],
+  file: ["Drawing (PNG, DXF, DWG · up to 5 MB)", "圖紙（PNG、DXF、DWG，最多 5 MB）", "図面（PNG・DXF・DWG、最大5 MB）"],
+  width: ["Actual plan width (m)", "圖上戶型嘅實際闊度（米）", "間取り全体の実際の幅（m）"],
+  scale: ["PNG needs a width. CAD can use the drawing’s units.", "PNG 要填實際闊度，CAD 可以用圖紙單位。", "PNGでは幅が必須です。CADは図面の単位を使用できます。"],
+  vision: ["If a vision model is configured, the PNG is sent to that service for recognition.", "如果已設定視覺模型，PNG 會交俾該服務識別。", "画像認識モデルが設定されている場合、PNGはそのサービスに送信されます。"],
+  recognize: ["Recognize drawing", "識別圖紙", "図面を認識"],
+  recognizing: ["Recognizing…", "識別緊…", "認識中…"],
+  review: ["Review recognized rooms", "核對識別結果", "認識結果を確認"],
+  retry: ["Choose another drawing", "重新選擇圖紙", "図面を選び直す"],
+  original: ["Original drawing", "原始戶型圖", "元の図面"],
+  clues: ["Wall clues: %s by label · %s by thickness", "牆體線索：圖上標註 %s 段 · 粗牆 %s 段", "壁の手がかり：図面表記 %s 件・厚み %s 件"],
+  clueLabel: ["Structural label on drawing", "圖紙有結構標註", "図面に構造の表記あり"],
+  clueThickness: ["Unusually thick wall", "較厚嘅牆體", "厚みのある壁"],
+  pointType: ["Point type", "點位類型", "設備の種類"],
+  door: ["Edit doors", "修正門位", "ドア位置を修正"],
+  doors: ["Click a wall to add a door. Click a door to remove it.", "點牆加入門位，再點門位可以刪除。", "壁をクリックしてドアを追加し、ドアをクリックして削除します。"],
+  close: ["Close", "關閉", "閉じる"],
+  start: ["Use this floor plan", "用呢個戶型", "この間取りを使う"],
+  saving: ["Saving…", "儲存緊…", "保存中…"],
+  saved: ["Saved", "已儲存", "保存済み"],
+  failed: ["The plan could not be saved. Try again.", "戶型儲存失敗，請再試。", "間取りを保存できませんでした。"],
+  confirm: ["I checked the room outlines and scale.", "我已核對房間輪廓同尺寸。", "部屋の輪郭と縮尺を確認しました。"],
+  structural: ["Orange marks walls to verify. Check the original structural drawings with a qualified professional before any alteration.", "橙色標出待核實牆體。拆改前請合資格專業人士核對原建築結構圖。", "橙色は要確認の壁です。変更前に専門家に構造図面の確認を依頼してください。"],
+  source: ["Mark the existing panel, water inlet and drain stack. Then mark the outlets and fixtures you want.", "先標出現有配電箱、入水位同排水立管，再標想要嘅插座同設備。", "既存の分電盤・給水口・排水立管を指定し、コンセントや器具の位置を追加します。"],
+  caution: ["Concept sketch for site review. A qualified professional should verify routing, levels, drainage falls and protections before installation.", "走線草案供現場覆核。施工前由合資格專業人士確認路徑、標高、排水坡度同保護措施。", "現地確認用の概略図です。施工前に専門家が配線・配管経路、高さ、排水勾配、保護設備を確認してください。"],
+  pending: ["%s points have no route. Check the source and verified doors.", "%s 個點位未搵到路徑，請核對起點同門位。", "%s 点の経路を作成できません。起点と確認済みのドアを確認してください。"],
+  undo: ["Undo point", "撤銷點位", "点を取り消す"],
+  clear: ["Clear points", "清除點位", "点をすべて消す"],
+  save: ["Save", "儲存", "保存"],
+  panel: ["Electrical panel", "配電箱", "分電盤"],
+  supply: ["Water inlet", "入水位", "給水口"],
+  stack: ["Drain stack", "排水立管", "排水立管"],
+  power: ["Outlet", "插座", "コンセント"],
+  water: ["Water fixture", "用水設備", "給水器具"],
+  drain: ["Drain point", "排水點", "排水口"],
+  living: ["Living room", "客飯廳", "リビング"],
+  bedroom: ["Bedroom", "睡房", "寝室"],
+  kitchen: ["Kitchen", "廚房", "キッチン"],
+  bathroom: ["Bathroom", "浴室", "浴室"],
+  balcony: ["Balcony", "露台", "バルコニー"],
+  other: ["Other room", "其他房間", "その他"],
+  wallColor: ["Wall colour", "牆身顏色", "壁の色"],
+  wallpaper: ["Wallpaper", "牆紙", "壁紙"],
+  floor: ["Floor", "地板", "床材"],
+  plain: ["Plain", "素色", "無地"],
+  linen: ["Linen", "亞麻紋", "リネン調"],
+  stripe: ["Stripe", "直間紋", "ストライプ"],
+  oak: ["Oak", "橡木", "オーク"],
+  walnut: ["Walnut", "胡桃木", "ウォールナット"],
+  tile: ["Tile", "瓷磚", "タイル"],
+} satisfies Record<string, [string, string, string]>;
+const languageIndex: Record<Lang, number> = { en: 0, "zh-Hant": 1, ja: 2 };
+function translate(lang: Lang) {
+  return (key: keyof typeof copy) => copy[key][languageIndex[lang]];
+}
+
+function Modal({ children, title, onClose, closeLabel }: { children: ReactNode; title: string; onClose: () => void; closeLabel: string }) {
+  return (
+    <dialog
+      className="plan-dialog"
+      ref={(node) => { if (node && !node.open) node.showModal(); }}
+      onCancel={(event) => { event.preventDefault(); onClose(); }}
+      aria-label={title}
+    >
+      <header><h2>{title}</h2><button className="btn small-btn" onClick={onClose}>{closeLabel}</button></header>
+      {children}
+    </dialog>
+  );
+}
+
+type Drawing = Floorplan & Partial<Pick<ImportedFloorplan, "wallClues">>;
+type DiagramRoutes = ReturnType<typeof utilityRoutes>;
+const colours = { panel: "#955315", power: "#955315", supply: "#205baa", water: "#205baa", stack: "#137564", drain: "#137564" };
+
+function PlanDiagram({ fp, lang, points = [], routes = [], onPick }: { fp: Drawing; lang: Lang; points?: UtilityPoint[]; routes?: DiagramRoutes; onPick?: (p: Pt) => void }) {
+  const { minX, minZ, maxX, maxZ } = fp.bounds;
+  const span = Math.max(maxX - minX, maxZ - minZ);
+  const inset = span * 0.06;
+  const walls = useMemo(() => wallSegments(fp), [fp]);
+  const t = translate(lang);
+
+  function pick(event: MouseEvent<SVGSVGElement>) {
+    if (!onPick) return;
+    const svg = event.currentTarget;
+    const transform = svg.getScreenCTM();
+    if (!transform) return;
+    const location = new DOMPoint(event.clientX, event.clientY).matrixTransform(transform.inverse());
+    onPick({ x: Math.round(location.x * 1000) / 1000, z: Math.round(location.y * 1000) / 1000 });
+  }
+
+  return (
+    <svg className={`plan-diagram${onPick ? " plan-diagram-pick" : ""}`} viewBox={`${minX - inset} ${minZ - inset} ${maxX - minX + inset * 2} ${maxZ - minZ + inset * 2}`} onClick={onPick ? pick : undefined} role="img" aria-label={t("review")}>
+      {fp.rooms.map((room) => {
+        const c = roomInterior(room.polygon);
+        return <g key={room.id}>
+          <polygon fill="#fbf7ef" points={room.polygon.map((p) => `${p.x},${p.z}`).join(" ")} />
+          <text x={c.x} y={c.z} textAnchor="middle" fontSize={Math.min(0.27, span / 45)} fill="#5e594f">{room.name[lang]}</text>
+        </g>;
+      })}
+      {walls.map(({ a, b }, i) => <line key={i} x1={a.x} y1={a.z} x2={b.x} y2={b.z} stroke="#3f463b" strokeWidth={3} vectorEffect="non-scaling-stroke" strokeLinecap="round" />)}
+      {fp.doors.map((d) => <circle key={d.id} cx={d.x} cy={d.z} r={span * 0.013} fill="#7a8d6d"><title>{t("door")}</title></circle>)}
+      {fp.wallClues?.map(({ a, b, reason }, i) => <line key={i} x1={a.x} y1={a.z} x2={b.x} y2={b.z} stroke="#d57527" strokeWidth={4} strokeDasharray={reason === "thick" ? "5 4" : undefined} vectorEffect="non-scaling-stroke"><title>{t(reason === "label" ? "clueLabel" : "clueThickness")}</title></line>)}
+      {routes.flatMap(({ path, point }, i) => path ? <polyline key={i} points={path.map((p) => `${p.x},${p.z}`).join(" ")} fill="none" stroke={colours[point.kind]} strokeWidth={2} strokeDasharray={point.kind === "drain" ? "3 4" : "6 3"} vectorEffect="non-scaling-stroke" /> : [])}
+      {points.map((p, i) => <circle key={i} cx={p.x} cy={p.z} r={span * 0.017} fill={colours[p.kind]} stroke="#fff" strokeWidth={1.5} vectorEffect="non-scaling-stroke"><title>{t(p.kind)}</title></circle>)}
+    </svg>
+  );
+}
+
+export function FloorplanImport({ lang, onClose, onSave }: { lang: Lang; onClose: () => void; onSave: (plan: ImportedFloorplan) => Promise<boolean> }) {
+  const t = translate(lang);
+  const [plan, setPlan] = useState<ImportedFloorplan | null>(null);
+  const [fileName, setFileName] = useState("");
+  const [sourceImage, setSourceImage] = useState("");
+  useEffect(() => () => { if (sourceImage) URL.revokeObjectURL(sourceImage); }, [sourceImage]);
+  const [busy, setBusy] = useState(false);
+  const [confirmed, setConfirmed] = useState(false);
+  const [editDoors, setEditDoors] = useState(false);
+  const [error, setError] = useState("");
+  const format = fileName.split(".").pop()?.toLowerCase();
+  async function recognize(form: HTMLFormElement) {
+    const data = new FormData(form);
+    const file = data.get("plan");
+    if (!(file instanceof File) || !file.size || !format) return;
+    setBusy(true);
+    setError("");
+    try {
+      const query = new URLSearchParams({ format });
+      const width = String(data.get("width") ?? "").trim();
+      if (width) query.set("width", width);
+      const res = await fetch(`/api/floorplan/import?${query}`, { method: "POST", headers: { "Content-Type": "application/octet-stream" }, body: file });
+      const body = await res.json();
+      if (!res.ok) throw new Error(body.error);
+      setPlan(body);
+      setSourceImage(format === "png" ? URL.createObjectURL(file) : "");
+      setConfirmed(false);
+    } catch (e) { setError((e as Error).message); }
+    finally { setBusy(false); }
+  }
+
+  function doorAt(p: Pt) {
+    if (!plan) return;
+    const nearest = plan.doors.find((d) => Math.hypot(p.x - d.x, p.z - d.z) < 0.28);
+    if (nearest) {
+      setPlan({ ...plan, doors: plan.doors.filter((d) => d.id !== nearest.id) });
+      setConfirmed(false);
+      return;
+    }
+    let closest: Pt | null = null;
+    let gap = 0.4;
+    for (const r of plan.rooms) r.polygon.forEach((a, i) => {
+      const b = r.polygon[(i + 1) % r.polygon.length];
+      const dist = distanceToEdge(p, a, b);
+      if (dist >= gap) return;
+      const dx = b.x - a.x, dz = b.z - a.z;
+      const t = Math.max(0, Math.min(1, ((p.x - a.x) * dx + (p.z - a.z) * dz) / (dx * dx + dz * dz)));
+      gap = dist;
+      closest = { x: a.x + t * dx, z: a.z + t * dz };
+    });
+    if (closest && plan.doors.length < 72) {
+      const at: Pt = closest;
+      setPlan({ ...plan, doors: [...plan.doors, { ...at, id: crypto.randomUUID(), rad: 0 }] });
+      setConfirmed(false);
+    }
+  }
+
+  return (
+    <Modal title={t("upload")} onClose={busy ? () => {} : onClose} closeLabel={t("close")}>
+      {!plan ? (
+        <form className="plan-upload" onSubmit={(e) => { e.preventDefault(); void recognize(e.currentTarget); }}>
+          <label>{t("file")}<input name="plan" type="file" accept=".png,.dxf,.dwg" required disabled={busy} onChange={(e) => setFileName(e.target.files?.[0]?.name ?? "")} /></label>
+          <label>{t("width")}<input name="width" type="number" min={1} max={60} step="any" required={format === "png"} disabled={busy} /></label>
+          <p>{t("scale")}</p>
+          {format === "png" && <p>{t("vision")}</p>}
+          <button className="btn primary" disabled={busy}>{t(busy ? "recognizing" : "recognize")}</button>
+        </form>
+      ) : (
+        <div className="plan-review">
+          <div className="plan-toolbar">
+            <h3>{t("review")} · {plan.rooms.reduce((sum, room) => sum + room.area, 0).toFixed(1)} m²</h3>
+            <button className="btn small-btn" disabled={busy} onClick={() => { setPlan(null); setSourceImage(""); setError(""); setEditDoors(false); }}>{t("retry")}</button>
+          </div>
+          <PlanDiagram fp={plan} lang={lang} onPick={editDoors && !busy ? doorAt : undefined} />
+          <p>{(plan.bounds.maxX - plan.bounds.minX).toFixed(2)} m × {(plan.bounds.maxZ - plan.bounds.minZ).toFixed(2)} m</p>
+          {sourceImage && <details>
+            <summary>{t("original")}</summary>
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img className="plan-original" src={sourceImage} alt={t("original")} />
+          </details>}
+          <p>{t("structural")}</p>
+          <label><input type="checkbox" checked={editDoors} onChange={(e) => setEditDoors(e.target.checked)} /> {t("door")}</label>
+          {editDoors && <p>{t("doors")}</p>}
+          <div className="plan-room-list">
+            {plan.rooms.map((room) => <label key={room.id}>{room.name[lang]} · {room.area} m²
+              <select value={room.kind} disabled={busy} onChange={(e) => {
+                const kind = ROOM_KINDS.find((k) => k === e.target.value);
+                if (!kind) return;
+                setPlan({ ...plan, rooms: plan.rooms.map((r) => r.id === room.id ? { ...r, kind } : r) });
+              }}>
+                {ROOM_KINDS.map((kind) => <option key={kind} value={kind}>{t(kind)}</option>)}
+              </select>
+            </label>)}
+          </div>
+          <label><input type="checkbox" checked={confirmed} onChange={(e) => setConfirmed(e.target.checked)} /> {t("confirm")}</label>
+          <button className="btn primary" disabled={!confirmed || busy} onClick={async () => {
+            setBusy(true);
+            setError("");
+            if (!await onSave(plan)) setError(t("failed"));
+            setBusy(false);
+          }}>{t(busy ? "saving" : "start")}</button>
+        </div>
+      )}
+      {error && <p className="error" role="alert">{error}</p>}
+    </Modal>
+  );
+}
+
+export function UtilityEditor({ fp, initial, lang, onSave }: { fp: Drawing; initial: UtilityPoint[]; lang: Lang; onSave: (points: UtilityPoint[]) => Promise<boolean> }) {
+  const t = translate(lang);
+  const [points, setPoints] = useState(initial);
+  const [kind, setKind] = useState<UtilityPoint["kind"]>("panel");
+  const [status, setStatus] = useState<"saving" | "saved" | "failed" | null>(null);
+  const routes = useMemo(() => utilityRoutes(fp, points), [fp, points]);
+  const missing = routes.filter((r) => !r.path).length;
+
+  function change(next: UtilityPoint[]) { setPoints(next); setStatus(null); }
+  return (
+    <section className="utility-editor">
+      <div className="plan-toolbar">
+        <p>{t("source")}</p>
+        <select aria-label={t("pointType")} value={kind} onChange={(e) => setKind(e.target.value as UtilityPoint["kind"])}>
+          {UTILITY_KINDS.map((k) => <option key={k} value={k}>{t(k)}</option>)}
+        </select>
+      </div>
+      <PlanDiagram fp={fp} lang={lang} points={points} routes={routes} onPick={(p) => {
+        if (status === "saving" || !fp.rooms.some((r) => pointInPolygon(p, r.polygon))) return;
+        const base = kind === "panel" || kind === "supply" || kind === "stack" ? points.filter((point) => point.kind !== kind) : points;
+        if (base.length < 36) change([...base, { ...p, kind }]);
+      }} />
+      <div className="plan-services small">
+        {(["power", "water", "drain"] as const).map((id) => <span key={id} style={{ color: colours[id] }}>● {t(id)}</span>)}
+      </div>
+      <div className="plan-toolbar">
+        <button className="btn small-btn" disabled={!points.length || status === "saving"} onClick={() => change(points.slice(0, -1))}>{t("undo")}</button>
+        <button className="btn small-btn" disabled={!points.length || status === "saving"} onClick={() => change([])}>{t("clear")}</button>
+        <button className="btn small-btn primary" disabled={status === "saving"} onClick={async () => {
+          setStatus("saving");
+          setStatus(await onSave(points) ? "saved" : "failed");
+        }}>{t("save")}</button>
+        {status && <span role="status">{t(status)}</span>}
+      </div>
+      {missing > 0 && <p>{t("pending").replace("%s", String(missing))}</p>}
+      <p>{t("caution")}</p>
+    </section>
+  );
+}
+
+export function WallReview({ fp, lang }: { fp: Drawing; lang: Lang }) {
+  const t = translate(lang);
+  const labels = fp.wallClues?.filter((clue) => clue.reason === "label").length ?? 0;
+  const thick = fp.wallClues?.filter((clue) => clue.reason === "thick").length ?? 0;
+  return (
+    <section className="utility-editor">
+      <PlanDiagram fp={fp} lang={lang} />
+      <p>{t("clues").replace("%s", String(labels)).replace("%s", String(thick))}</p>
+      <p>{t("structural")}</p>
+    </section>
+  );
+}
+
+export function FinishControls({ initial, lang, disabled, onSave }: { initial?: Finishes; lang: Lang; disabled: boolean; onSave: (values: Finishes) => void }) {
+  const t = translate(lang);
+  const f = initial ?? DEFAULT_FINISHES;
+  return (
+    <form className="plan-finish" key={JSON.stringify(f)} onSubmit={(e) => {
+      e.preventDefault();
+      const form = new FormData(e.currentTarget);
+      onSave({ wallColor: String(form.get("colour")), wallpaper: form.get("wallpaper") as Finishes["wallpaper"], floor: form.get("floor") as Finishes["floor"] });
+    }}>
+      <label>{t("wallColor")}<input name="colour" type="color" defaultValue={f.wallColor} disabled={disabled} /></label>
+      <label>{t("wallpaper")}<select name="wallpaper" defaultValue={f.wallpaper} disabled={disabled}>
+        {WALLPAPERS.map((w) => <option key={w} value={w}>{t(w)}</option>)}
+      </select></label>
+      <label>{t("floor")}<select name="floor" defaultValue={f.floor} disabled={disabled}>
+        {FLOORS.map((item) => <option key={item} value={item}>{t(item)}</option>)}
+      </select></label>
+      <button className="btn small-btn" disabled={disabled}>{t("save")}</button>
+    </form>
+  );
+}

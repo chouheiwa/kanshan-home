@@ -10,6 +10,17 @@ export const T = {
   shipTo: { en: "Ship to", "zh-Hant": "送到", ja: "配送先" },
   tab3d: { en: "AI 3D design", "zh-Hant": "AI 3D 設計", ja: "AI 3Dデザイン" },
   home: { en: "Home", "zh-Hant": "戶型", ja: "間取り" },
+  uploadPlan: { en: "Import floor plan", "zh-Hant": "匯入戶型圖", ja: "間取り図を取り込む" },
+  orPreset: { en: "Or choose a sample floor plan", "zh-Hant": "或者揀示意戶型", ja: "サンプルの間取りを選ぶ" },
+  tabWalls: { en: "Wall review", "zh-Hant": "牆體核對", ja: "壁の確認" },
+  tabPanorama: { en: "360° panorama", "zh-Hant": "360° 全景", ja: "360° パノラマ" },
+  tabUtilities: { en: "Water & electrical", "zh-Hant": "水電走線", ja: "給排水・電気" },
+  fullscreen: { en: "Fullscreen", "zh-Hant": "全螢幕", ja: "全画面" },
+  renderPanorama: { en: "Export 360° image", "zh-Hant": "輸出 360° 全景圖", ja: "360°画像を書き出す" },
+  panoramaHint: { en: "Drag to look around", "zh-Hant": "拖曳畫面睇四周", ja: "ドラッグで見回す" },
+  room: { en: "Room", "zh-Hant": "房間", ja: "部屋" },
+  chooseHome: { en: "Choose your floor plan", "zh-Hant": "揀你嘅戶型", ja: "間取りを選ぶ" },
+  startDesign: { en: "Start designing", "zh-Hant": "開始設計", ja: "デザインを始める" },
   sampleFp: { en: "Sample floor plan (typical layout, hand-drawn)", "zh-Hant": "示意戶型（按常見格局手繪）", ja: "サンプル間取り（一般的な間取りを作図）" },
   switchFp: {
     en: "Switch floor plan? Furniture placed in this design will be cleared.",
@@ -22,7 +33,14 @@ export const T = {
     "zh-Hant": "目錄、價格、運費、關稅均為示意數據",
     ja: "カタログ・価格・送料・関税はサンプルデータです",
   },
-  vrDemo: { en: "Realsee VR showroom demo", "zh-Hant": "如視 VR 樣板間示例", ja: "Realsee VR モデルルーム例" },
+  vrOpen: { en: "Open home VR", "zh-Hant": "睇屋企實景", ja: "自宅のVRを開く" },
+  vrAdd: { en: "Add home VR", "zh-Hant": "加入屋企實景", ja: "自宅のVRを追加" },
+  vrEdit: { en: "Edit VR link", "zh-Hant": "編輯實景連結", ja: "VRリンクを編集" },
+  vrShareLink: { en: "Realsee share link", "zh-Hant": "如視分享連結", ja: "Realseeの共有リンク" },
+  vrSave: { en: "Save link", "zh-Hant": "儲存連結", ja: "リンクを保存" },
+  vrRemove: { en: "Remove link", "zh-Hant": "移除連結", ja: "リンクを削除" },
+  vrInvalid: { en: "Enter an HTTPS Realsee share link.", "zh-Hant": "請輸入 HTTPS 如視分享連結。", ja: "HTTPSのRealsee共有リンクを入力してください。" },
+  vrSaveFailed: { en: "This browser could not save the link.", "zh-Hant": "呢個瀏覽器儲存唔到連結。", ja: "このブラウザにリンクを保存できませんでした。" },
   photo: { en: "Photo render", "zh-Hant": "生成效果圖", ja: "フォトリアル描画" },
   rendering: { en: "Rendering on server…", "zh-Hant": "伺服器渲染中…", ja: "サーバーで描画中…" },
   queued: { en: "Queued", "zh-Hant": "排隊中", ja: "待機中" },
@@ -41,12 +59,6 @@ export const T = {
   exitPhoto: { en: "Back to design", "zh-Hant": "返回設計", ja: "設計に戻る" },
   viewTop: { en: "Top view", "zh-Hant": "俯視", ja: "真上から" },
   viewPersp: { en: "3D view", "zh-Hant": "立體", ja: "立体表示" },
-  vrNote: {
-    en: "Live Realsee sample scan (a different home). The open dataset's matching scan is offline — connect Realsee OpenAPI to load your own home with the AI furniture overlaid.",
-    "zh-Hant": "如視實景樣板間（同設計戶型唔係同一間）。公開數據入面對應嗰間嘅 VR 資源已下線；接入如視 OpenAPI 就可以載入你自己間屋，再疊加 AI 擺嘅家具。",
-    ja: "Realsee の公開サンプル（設計中の間取りとは別の物件）。対応する物件の VR 素材は公開終了。Realsee OpenAPI を接続すれば自宅のスキャンに AI の家具を重ねて表示できます。",
-  },
-  tabVr: { en: "Realsee VR (real scan)", "zh-Hant": "如視 VR 實景", ja: "Realsee VR 実写" },
   placeholder: { en: "Tell Kanshan what you need…", "zh-Hant": "同看山師傅講你想點裝…", ja: "看山にご要望を…" },
   send: { en: "Send", "zh-Hant": "發送", ja: "送信" },
   thinking: { en: "Kanshan is working…", "zh-Hant": "看山師傅諗緊…", ja: "看山が作業中…" },
@@ -101,13 +113,20 @@ export const T = {
 } satisfies Record<string, Record<Lang, string>>;
 
 /** 开场示例：按当前市场的货币和地名生成，预算约合人民币 3.3 万 */
-export function starters(lang: Lang, m: { name: Record<Lang, string>; currency: string; perCny: number }): string[] {
+export function starters(lang: Lang, m: { name: Record<Lang, string>; currency: string; perCny: number }, imported = false): string[] {
   const amt = (cny: number) => {
     const v = cny * m.perCny;
     const r = v >= 100000 ? 10000 : v >= 10000 ? 1000 : 500;
     return `${m.currency} ${(Math.round(v / r) * r).toLocaleString("en")}`;
   };
   const place = m.name[lang];
+  if (imported) {
+    return ({
+      en: [`Furnish my home in a Japandi style with light oak flooring and warm white walls, around ${amt(33000)}.`, "Try linen wallpaper and walnut flooring with warm lighting."],
+      "zh-Hant": [`我想要日系原木風，淺橡木地板同暖白牆，傢俬預算大約 ${amt(33000)}。`, "想試亞麻牆紙、胡桃木地板，同埋暖色燈光。"],
+      ja: [`明るいオークの床と暖かみのある白い壁で、ジャパンディ風に。家具の予算は ${amt(33000)} です。`, "リネン調の壁紙とウォールナット床、暖色照明にしてください。"],
+    } satisfies Record<Lang, string[]>)[lang];
+  }
   if (lang === "zh-Hant")
     return [
       `我哋兩公婆喺${place}啱啱收樓，想要日系原木風，客廳同主人房預算大約 ${amt(33000)}。`,
@@ -128,6 +147,7 @@ export function starters(lang: Lang, m: { name: Record<Lang, string>; currency: 
 }
 
 export const TOOL_LABEL: Record<string, Record<Lang, string>> = {
+  set_finishes: { en: "Apply finishes", "zh-Hant": "套用牆地物料", ja: "仕上げを適用" },
   get_floorplan: { en: "Read floor plan", "zh-Hant": "讀戶型", ja: "間取りを確認" },
   search_catalog: { en: "Search factory catalog", "zh-Hant": "搵工廠目錄", ja: "工場カタログ検索" },
   place_item: { en: "Place", "zh-Hant": "擺放", ja: "配置" },

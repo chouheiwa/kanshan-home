@@ -8,6 +8,29 @@ export function centroid(poly: Pt[]): Pt {
   return { x: poly.reduce((s, p) => s + p.x, 0) / poly.length, z: poly.reduce((s, p) => s + p.z, 0) / poly.length };
 }
 
+/** Use an interior point even when a concave room's vertex average is outside. */
+export function roomInterior(poly: Pt[]): Pt {
+  const middle = centroid(poly);
+  if (pointInPolygon(middle, poly)) return middle;
+  const levels = [...new Set(poly.map((p) => p.z))].sort((a, b) => a - b);
+  let widest = -1;
+  let interior = middle;
+  for (let i = 1; i < levels.length; i++) {
+    const z = (levels[i - 1] + levels[i]) / 2;
+    const intersections = poly.flatMap((a, j) => {
+      const b = poly[(j + 1) % poly.length];
+      return (a.z > z) === (b.z > z) ? [] : [a.x + (b.x - a.x) * (z - a.z) / (b.z - a.z)];
+    }).sort((a, b) => a - b);
+    for (let j = 0; j + 1 < intersections.length; j += 2) {
+      const width = intersections[j + 1] - intersections[j];
+      if (width <= widest) continue;
+      widest = width;
+      interior = { x: (intersections[j + 1] + intersections[j]) / 2, z };
+    }
+  }
+  return interior;
+}
+
 /** 在门的位置把墙段切开，留出 0.9m 的门洞 */
 export function cutDoors(a: Pt, b: Pt, fp: Floorplan): { a: Pt; b: Pt }[] {
   const len = Math.hypot(b.x - a.x, b.z - a.z);
@@ -137,11 +160,11 @@ export function photoCamera(
   // 对焦点：房间里家具的重心，按占地面积加权（床、沙发这类主件分量更重）
   const inRoom = (items as (Pt & { area?: number })[]).filter((p) => pointInPolygon(p, poly));
   const wsum = inRoom.reduce((s, p) => s + (p.area ?? 1), 0);
+  const cc = roomInterior(poly);
   const c = inRoom.length
     ? { x: inRoom.reduce((s, p) => s + p.x * (p.area ?? 1), 0) / wsum, z: inRoom.reduce((s, p) => s + p.z * (p.area ?? 1), 0) / wsum }
-    : centroid(poly);
-  const target = pointInPolygon(c, poly) ? c : centroid(poly);
-  const cc = centroid(poly);
+    : cc;
+  const target = pointInPolygon(c, poly) ? c : cc;
   const cands: Pt[] = [];
   const loose: Pt[] = []; // 不考虑避让家具时的候选，所有候选都被挡住时兜底
   for (const v of poly) {

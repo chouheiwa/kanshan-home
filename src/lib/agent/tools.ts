@@ -1,6 +1,7 @@
+import { FLOORS, WALLPAPERS, validateFinishes } from "../home/finishes";
 // 智能体可调用的工具。所有对设计的修改都经过摆放引擎校验；价格、关税、合规全部由程序计算。
 import { CATALOG, CATEGORIES, STYLES, findItem, searchCatalog } from "../home/catalog";
-import { loadFloorplan } from "../home/floorplan";
+import { designFloorplan } from "../home/floorplan";
 import { autoPlace, validate } from "../home/layout";
 import { report } from "../home/budget";
 import { makeVariant } from "../home/variants";
@@ -10,6 +11,22 @@ import type { Design, Placement } from "../home/types";
 import type { ToolDef } from "./llm";
 
 export const TOOL_DEFS: ToolDef[] = [
+  {
+    type: "function",
+    function: {
+      name: "set_finishes",
+      description: "Apply the interior style to the 3D scene and panorama. Choose the wall colour, wallpaper pattern, and flooring that fit the user's direction.",
+      parameters: {
+        type: "object",
+        properties: {
+          wallColor: { type: "string", description: "Six-digit hex colour, for example #e7dfd1" },
+          wallpaper: { type: "string", enum: WALLPAPERS },
+          floor: { type: "string", enum: FLOORS },
+        },
+        required: ["wallColor", "wallpaper", "floor"],
+      },
+    },
+  },
   {
     type: "function",
     function: {
@@ -130,19 +147,23 @@ type Ctx = { design: Design; zhihuCalls: number };
 type Result = { ok: boolean; summary: string; data: unknown };
 
 export async function runTool(name: string, args: Record<string, unknown>, ctx: Ctx): Promise<Result> {
-  const fp = loadFloorplan(ctx.design.floorplanId);
+  const fp = designFloorplan(ctx.design);
   const d = ctx.design;
   const str = (k: string) => (typeof args[k] === "string" ? (args[k] as string) : undefined);
   const num = (k: string) => (typeof args[k] === "number" ? (args[k] as number) : undefined);
 
   switch (name) {
+    case "set_finishes": {
+      d.finishes = validateFinishes(args);
+      return { ok: true, summary: `${d.finishes.wallpaper} · ${d.finishes.floor}`, data: d.finishes };
+    }
     case "get_floorplan": {
       const rooms = fp.rooms.map((r) => {
         const xs = r.polygon.map((p) => p.x);
         const zs = r.polygon.map((p) => p.z);
         return { room_id: r.id, type: r.kind, name: r.name.en, area_m2: r.area, size_m: `${(Math.max(...xs) - Math.min(...xs)).toFixed(1)}×${(Math.max(...zs) - Math.min(...zs)).toFixed(1)}` };
       });
-      return { ok: true, summary: `${rooms.length} rooms`, data: { rooms, doors: fp.doors.length, placed: d.placements.map(brief), market: d.market } };
+      return { ok: true, summary: `${rooms.length} rooms`, data: { rooms, doors: fp.doors.length, finishes: d.finishes, placed: d.placements.map(brief), market: d.market } };
     }
     case "search_catalog": {
       const cats = Array.isArray(args.categories) ? (args.categories as unknown[]).filter((c): c is string => typeof c === "string") : [];

@@ -4,8 +4,9 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import dynamic from "next/dynamic";
 import { T, TOOL_LABEL, starters } from "./i18n";
 import { DEFAULT_ACCESS, type Access } from "@/lib/home/types";
+import { FinishControls, FloorplanImport, UtilityEditor, WallReview } from "./PlanTools";
 import { explainBudget } from "@/lib/home/budgetExplain";
-import type { AgentEvent, Budget, CatalogItem, ComplianceIssue, Design, Floorplan, Lang, Market, ToolTrace } from "@/lib/home/types";
+import type { AgentEvent, Budget, CatalogItem, ComplianceIssue, Design, Finishes, Floorplan, ImportedFloorplan, Lang, Market, ToolTrace, UtilityPoint } from "@/lib/home/types";
 
 const Scene3D = dynamic(() => import("./Scene3D"), { ssr: false, loading: () => <div className="scene-loading">3D…</div> });
 
@@ -17,12 +18,21 @@ const LANG_LABEL: Record<Lang, string> = { en: "EN", "zh-Hant": "繁", ja: "日"
 const STORE_KEY = "kanshan-home-design";
 
 export default function Studio() {
-  const [fp, setFp] = useState<Floorplan | null>(null);
+  const [presetFloorplan, setPresetFloorplan] = useState<Floorplan | null>(null);
   const [catalog, setCatalog] = useState<Map<string, CatalogItem>>(new Map());
   const [markets, setMarkets] = useState<Market[]>([]);
   const [st, setSt] = useState<State | null>(null);
   const [fpList, setFpList] = useState<FpSummary[]>([]);
+  const [initialized, setInitialized] = useState(false);
+  const [creating, setCreating] = useState(false);
   const [top, setTop] = useState(false);
+  const [view, setView] = useState<"design" | "walls" | "panorama" | "utilities">("design");
+  const [panoramaRoom, setPanoramaRoom] = useState("");
+  const [importOpen, setImportOpen] = useState(false);
+  const [setupLang, setSetupLang] = useState<Lang>("en");
+  const [saving, setSaving] = useState(false);
+  const savingRef = useRef(false);
+  const stageRef = useRef<HTMLElement>(null);
   const [photoRoom, setPhotoRoom] = useState<string | null>(null);
   const [input, setInput] = useState("");
   const [pending, setPending] = useState<Pending>(null);
@@ -30,7 +40,8 @@ export default function Studio() {
   const [hl, setHl] = useState<string | null>(null);
   const chatEnd = useRef<HTMLDivElement>(null);
 
-  const lang: Lang = st?.design.lang ?? "en";
+  const lang: Lang = st?.design.lang ?? setupLang;
+  const fp = st?.design.importedFloorplan ?? presetFloorplan;
   const t = (k: keyof typeof T) => T[k][lang];
   const market = markets.find((m) => m.code === st?.design.market);
 
@@ -50,38 +61,78 @@ export default function Studio() {
         const r = await fetch(`/api/designs/${id}`);
         if (r.ok) s = await r.json();
       }
-      if (!s) s = await newDesign("SG", "en");
       setSt(s);
+      setInitialized(true);
     })().catch((e) => setError(String(e)));
   }, []);
 
   // 设计用哪套户型，就加载哪套
-  const fpId = st?.design.floorplanId ?? "";
+  const fpId = st && !st.design.importedFloorplan ? st.design.floorplanId ?? "" : null;
   useEffect(() => {
-    if (!st) return;
-    fetch(`/api/floorplan?id=${encodeURIComponent(fpId)}`)
+    if (fpId === null) return;
+    const controller = new AbortController();
+    fetch(`/api/floorplan?id=${encodeURIComponent(fpId)}`, { signal: controller.signal })
       .then((r) => r.json())
-      .then(setFp)
-      .catch((e) => setError(String(e)));
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [fpId, !!st]);
+      .then(setPresetFloorplan)
+      .catch((e) => {
+        if (!controller.signal.aborted) setError(String(e));
+      });
+    return () => controller.abort();
+  }, [fpId]);
 
-  async function newDesign(market: string, l: Lang, floorplanId?: string): Promise<State> {
-    const d: Design = await fetch("/api/designs", { method: "POST", body: JSON.stringify({ market, lang: l, floorplanId }) }).then((r) => r.json());
-    const s: State = await fetch(`/api/designs/${d.id}`).then((r) => r.json());
+  async function newDesign(market: string, l: Lang, floorplanId?: string, importedFloorplan?: ImportedFloorplan) {
+    setCreating(true);
+    setError("");
     try {
-      localStorage.setItem(STORE_KEY, d.id);
-    } catch {}
-    return s;
+      const res = await fetch("/api/designs", { method: "POST", body: JSON.stringify({ market, lang: l, floorplanId, importedFloorplan }) });
+      if (!res.ok) throw new Error((await res.json()).error ?? `HTTP ${res.status}`);
+      const d: Design = await res.json();
+      const state = await fetch(`/api/designs/${d.id}`);
+      if (!state.ok) throw new Error(`HTTP ${state.status}`);
+      const s: State = await state.json();
+      try {
+        localStorage.setItem(STORE_KEY, d.id);
+      } catch {}
+      const url = new URL(location.href);
+      if (url.searchParams.has("d")) {
+        url.searchParams.set("d", d.id);
+        history.replaceState(history.state, "", url);
+      }
+      setPhotoRoom(null);
+      setView("design");
+      setPanoramaRoom("");
+      setSt(s);
+      return true;
+    } catch (e) {
+      setError(String(e));
+      return false;
+    } finally {
+      setCreating(false);
+    }
   }
 
   const patch = useCallback(
-    async (body: { market?: string; lang?: string; floorplanId?: string; access?: Partial<Access> }) => {
-      if (!st) return;
-      const s: State = await fetch(`/api/designs/${st.design.id}`, { method: "PATCH", body: JSON.stringify(body) }).then((r) => r.json());
-      setSt(s);
+    async (body: { market?: string; lang?: string; floorplanId?: string; access?: Partial<Access>; finishes?: Finishes; utilityPoints?: UtilityPoint[] }) => {
+      if (!st || creating || pending || savingRef.current) return false;
+      savingRef.current = true;
+      setSaving(true);
+      setError("");
+      try {
+        const res = await fetch(`/api/designs/${st.design.id}`, { method: "PATCH", body: JSON.stringify(body) });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error ?? `HTTP ${res.status}`);
+        setSt(data);
+        if (body.floorplanId) { setView("design"); setPanoramaRoom(""); }
+        return true;
+      } catch (e) {
+        setError((e as Error).message);
+        return false;
+      } finally {
+        savingRef.current = false;
+        setSaving(false);
+      }
     },
-    [st],
+    [st, creating, pending],
   );
 
   const refresh = useCallback(async (id: string) => {
@@ -95,7 +146,7 @@ export default function Studio() {
 
   // ---------- 对话 ----------
   async function send(text: string) {
-    if (!st || pending || !text.trim()) return;
+    if (!st || pending || creating || savingRef.current || !text.trim()) return;
     setInput("");
     setError("");
     setPending({ user: text, tools: [] });
@@ -130,14 +181,58 @@ export default function Studio() {
     }
   }
 
+  const importDialog = importOpen && (
+    <FloorplanImport lang={lang} onClose={() => setImportOpen(false)} onSave={async (plan) => {
+      const success = await newDesign(st?.design.market ?? "SG", lang, undefined, plan);
+      if (success) setImportOpen(false);
+      return success;
+    }} />
+  );
+
+  if (initialized && !st) {
+    return (
+      <main className="studio-start">
+        <form
+          className="card"
+          onSubmit={(event) => {
+            event.preventDefault();
+            const id = new FormData(event.currentTarget).get("floorplan");
+            const selected = fpList.find((f) => f.id === id);
+            if (selected) void newDesign(selected.market ?? "SG", lang, selected.id);
+          }}
+        >
+          <div className="setup-heading">
+            <h1>{t("chooseHome")}</h1>
+            <select aria-label="Language" value={lang} onChange={(e) => setSetupLang(e.target.value as Lang)}>
+              {(["en", "zh-Hant", "ja"] as const).map((l) => <option value={l} key={l}>{LANG_LABEL[l]}</option>)}
+            </select>
+          </div>
+          <button className="btn primary-ghost" type="button" disabled={creating} onClick={() => setImportOpen(true)}>{t("uploadPlan")}</button>
+          <div className="setup-divider">{t("orPreset")}</div>
+          <label htmlFor="start-floorplan">{t("home")}</label>
+          <select id="start-floorplan" name="floorplan" defaultValue="" required disabled={creating}>
+            <option value="" disabled>{t("chooseHome")}</option>
+            {fpList.map((f) => <option key={f.id} value={f.id}>{f.name[lang]}</option>)}
+          </select>
+          <button className="btn primary" disabled={creating}>{t("startDesign")}</button>
+          {error && <p className="error small" role="alert">{error}</p>}
+        </form>
+        {importDialog}
+      </main>
+    );
+  }
   if (!fp || !st || !market || (st.design.floorplanId && fp.id !== st.design.floorplanId)) return <main className="studio-loading">{error || "Loading…"}</main>;
 
+  const locked = !!pending || creating || saving;
+  const defaultRoom = fp.rooms.find((room) => room.kind === "living") ?? fp.rooms[0];
+  const activeRoom = fp.rooms.find((room) => room.id === panoramaRoom) ?? defaultRoom;
   const cur = { code: market.currency, perCny: market.perCny };
   const fmt = (cny: number) => `${market.currency} ${Math.round(cny * market.perCny).toLocaleString()}`;
   const b = st.budget;
 
   return (
     <main className="studio">
+      {importDialog}
       <header className="studio-top">
         <div className="brand-block">
           {/* eslint-disable-next-line @next/next/no-img-element */}
@@ -151,20 +246,22 @@ export default function Studio() {
           <label className="small muted">{t("home")}</label>
           <select
             value={fp.id}
-            disabled={!!pending}
+            disabled={locked}
             onChange={(e) => {
               if (st.design.placements.length && !confirm(t("switchFp"))) return;
               patch({ floorplanId: e.target.value });
             }}
           >
+            {st.design.importedFloorplan && <option value={fp.id}>{fp.name[lang]}</option>}
             {fpList.map((f) => (
               <option key={f.id} value={f.id}>
                 {f.name[lang]}
               </option>
             ))}
           </select>
+          <button className="btn small-btn" onClick={() => setImportOpen(true)} disabled={locked}>{t("uploadPlan")}</button>
           <label className="small muted">{t("shipTo")}</label>
-          <select value={st.design.market} onChange={(e) => patch({ market: e.target.value })} disabled={!!pending}>
+          <select value={st.design.market} onChange={(e) => patch({ market: e.target.value })} disabled={locked}>
             {markets.map((m) => (
               <option key={m.code} value={m.code}>
                 {m.name[lang]} · {m.currency}
@@ -173,18 +270,15 @@ export default function Studio() {
           </select>
           <div className="seg">
             {(["en", "zh-Hant", "ja"] as Lang[]).map((l) => (
-              <button key={l} className={l === lang ? "on" : ""} onClick={() => patch({ lang: l })} disabled={!!pending}>
+              <button key={l} className={l === lang ? "on" : ""} onClick={() => patch({ lang: l })} disabled={locked}>
                 {LANG_LABEL[l]}
               </button>
             ))}
           </div>
           <button
             className="btn small-btn"
-            disabled={!!pending}
-            onClick={async () => {
-              const s = await newDesign(st.design.market, lang, fp.id);
-              setSt(s);
-            }}
+            disabled={locked}
+            onClick={() => newDesign(st.design.market, lang, fp.id, st.design.importedFloorplan)}
           >
             {t("newDesign")}
           </button>
@@ -198,7 +292,7 @@ export default function Studio() {
         <div className="chat-log">
           {st.design.messages.length === 0 && !pending && (
             <div className="starters">
-              {starters(lang, market).map((s) => (
+              {starters(lang, market, !!st.design.importedFloorplan).map((s) => (
                 <button key={s} className="starter" onClick={() => send(s)}>
                   {s}
                 </button>
@@ -235,47 +329,54 @@ export default function Studio() {
               }
             }}
             placeholder={t("placeholder")}
-            disabled={!!pending}
+            disabled={locked}
           />
-          <button className="btn primary" disabled={!!pending || !input.trim()}>
+          <button className="btn primary" disabled={locked || !input.trim()}>
             {t("send")}
           </button>
         </form>
       </section>
 
-      <section className="stage">
-        {!photoRoom && (
-          <div className="stage-actions">
-            <button className="top-toggle" onClick={() => setTop((v) => !v)}>
-              {top ? t("viewPersp") : t("viewTop")}
-            </button>
-            <button
-              className="photo-btn"
-              onClick={() => setPhotoRoom(fp.rooms.find((r) => r.kind === "living")?.id ?? fp.rooms[0].id)}
-            >
-              📷 {t("photo")}
-            </button>
+      <section className="stage" ref={stageRef}>
+        <nav className="stage-viewbar" aria-label={t("tab3d")}>
+          {([
+            ["design", "tab3d"], ["walls", "tabWalls"], ["panorama", "tabPanorama"], ["utilities", "tabUtilities"],
+          ] as const).map(([mode, label]) => (
+            <button key={mode} className="btn small-btn" aria-pressed={view === mode} onClick={() => { setPhotoRoom(null); setView(mode); }}>{t(label)}</button>
+          ))}
+        </nav>
+        {view === "design" && !photoRoom && (
+          <div className="studio-view-actions">
+            <button className="top-toggle" onClick={() => setTop((v) => !v)}>{top ? t("viewPersp") : t("viewTop")}</button>
+            <button className="photo-btn" onClick={() => setPhotoRoom(defaultRoom.id)}>📷 {t("photo")}</button>
+          </div>
+        )}
+        {view === "panorama" && (
+          <div className="panorama-toolbar">
+            <label>{t("room")} <select value={activeRoom.id} onChange={(e) => setPanoramaRoom(e.target.value)}>{fp.rooms.map((r) => <option key={r.id} value={r.id}>{r.name[lang]}</option>)}</select></label>
+            <button className="btn small-btn" onClick={() => {
+              if (document.fullscreenElement) void document.exitFullscreen();
+              else void stageRef.current?.requestFullscreen?.().catch(() => {});
+            }}>{t("fullscreen")}</button>
+            <button className="btn small-btn" onClick={() => setPhotoRoom(activeRoom.id)}>{t("renderPanorama")}</button>
+            <span className="muted small">{t("panoramaHint")}</span>
           </div>
         )}
         {photoRoom && (
-          <RenderPanel designId={st.design.id} version={JSON.stringify(st.design.placements)} fp={fp} roomId={photoRoom} setRoomId={setPhotoRoom} lang={lang} t={t} onClose={() => setPhotoRoom(null)} />
+          <RenderPanel designId={st.design.id} version={JSON.stringify([st.design.placements, st.design.finishes])} fp={fp} roomId={photoRoom} setRoomId={setPhotoRoom} lang={lang} t={t} panorama={view === "panorama"} onClose={() => setPhotoRoom(null)} />
         )}
         <div className="stage-body">
-          <Scene3D
-              floorplan={fp}
-              placements={st.design.placements}
-              catalog={catalog}
-              lang={lang}
-              currency={cur}
-              highlight={hl}
-              top={top}
-            />
+          {(view === "design" || view === "panorama") && (
+            <Scene3D floorplan={fp} placements={st.design.placements} catalog={catalog} lang={lang} currency={cur} highlight={hl}
+              top={view === "design" && top} finishes={st.design.finishes} panoramaRoom={view === "panorama" ? activeRoom : undefined} />
+          )}
+          {view === "walls" && <WallReview fp={fp} lang={lang} />}
+          {view === "utilities" && <UtilityEditor key={st.design.id + fp.id} fp={fp} lang={lang} initial={st.design.utilityPoints ?? []} onSave={(utilityPoints) => patch({ utilityPoints })} />}
         </div>
         <div className="stage-src muted small">
-          {fp.id.startsWith("realsee-") ? fp.source : t("sampleFp")} · {t("demoData")} ·{" "}
-          <a href="/vr.html?work=80o024DE2xyva3j5BE" target="_blank" rel="noreferrer">
-            {t("vrDemo")} ↗
-          </a>
+          {(view === "design" || view === "panorama") && <FinishControls initial={st.design.finishes} lang={lang} disabled={locked} onSave={(finishes) => void patch({ finishes })} />}
+          <div>{st.design.importedFloorplan ? fp.source : fp.id.startsWith("realsee-") ? fp.source : t("sampleFp")} · {t("demoData")}</div>
+          <HomeVr key={st.design.id} designId={st.design.id} t={t} />
         </div>
       </section>
 
@@ -364,6 +465,71 @@ export default function Studio() {
         </div>
       </aside>
     </main>
+  );
+}
+
+function realseeUrl(value: string): string | null {
+  try {
+    const url = new URL(value);
+    const allowed = /(^|\.)realsee\.(cn|com|ai)$/.test(url.hostname);
+    if (allowed && url.protocol === "https:" && !url.username && !url.password && !url.port) return url.href;
+  } catch {}
+  return null;
+}
+
+function HomeVr({ designId, t }: { designId: string; t: (key: keyof typeof T) => string }) {
+  const key = `kanshan-home-vr:${designId}`;
+  const [url, setUrl] = useState(() => {
+    try {
+      return realseeUrl(localStorage.getItem(key) ?? "");
+    } catch {
+      return null;
+    }
+  });
+  const [error, setError] = useState<"vrInvalid" | "vrSaveFailed" | null>(null);
+  const editor = useRef<HTMLDetailsElement>(null);
+
+  function save(link: string | null) {
+    try {
+      if (link) localStorage.setItem(key, link);
+      else localStorage.removeItem(key);
+      setUrl(link);
+      setError(null);
+      if (editor.current) editor.current.open = false;
+    } catch {
+      setError("vrSaveFailed");
+    }
+  }
+
+  return (
+    <div className="home-vr">
+      {url && <a className="link" href={url} target="_blank" rel="noreferrer">{t("vrOpen")} ↗</a>}
+      <details ref={editor}>
+        <summary>{t(url ? "vrEdit" : "vrAdd")}</summary>
+        <form
+          className="home-vr-form"
+          onSubmit={(event) => {
+            event.preventDefault();
+            const form = event.currentTarget;
+            const input = String(new FormData(form).get("vr")).trim();
+            const link = realseeUrl(input);
+            if (!link) {
+              setError("vrInvalid");
+              return;
+            }
+            save(link);
+          }}
+        >
+          <label htmlFor="home-vr-url">{t("vrShareLink")}</label>
+          <input key={url ?? ""} id="home-vr-url" name="vr" type="url" defaultValue={url ?? ""} placeholder="https://realsee.cn/…" required maxLength={2048} />
+          <div className="home-vr-actions">
+            <button className="btn small-btn primary">{t("vrSave")}</button>
+            {url && <button className="btn small-btn" type="button" onClick={() => save(null)}>{t("vrRemove")}</button>}
+          </div>
+          {error && <div className="error" role="alert">{t(error)}</div>}
+        </form>
+      </details>
+    </div>
   );
 }
 
@@ -468,26 +634,27 @@ function AccessCard({ design, t, onChange }: { design: Design; t: (k: keyof type
 type RenderJob = { id: string; status: "queued" | "running" | "done" | "error"; startedAt?: number; etaSec: number; queue?: number; now?: number; error?: string };
 
 /** 后端效果图：提交任务 → 轮询状态 → 显示服务器渲染好的 PNG */
-function RenderPanel(props: { designId: string; version: string; fp: Floorplan; roomId: string; setRoomId: (id: string) => void; lang: Lang; t: (k: keyof typeof T) => string; onClose: () => void }) {
-  const { designId, fp, roomId, t } = props;
+function RenderPanel(props: { designId: string; version: string; fp: Floorplan; roomId: string; setRoomId: (id: string) => void; lang: Lang; t: (k: keyof typeof T) => string; panorama: boolean; onClose: () => void }) {
+  const { designId, fp, roomId, t, panorama } = props;
   const [quality, setQuality] = useState<"preview" | "final">("preview");
   const [job, setJob] = useState<RenderJob | null>(null);
   const [err, setErr] = useState("");
   const [, tick] = useState(0);
-  const timer = useRef<ReturnType<typeof setInterval> | null>(null);
+  const requestNumber = useRef(0);
 
   const submit = useCallback(async () => {
+    const current = ++requestNumber.current;
     setErr("");
     setJob(null);
     try {
-      const r = await fetch(`/api/designs/${designId}/renders`, { method: "POST", body: JSON.stringify({ roomId, quality }) });
+      const r = await fetch(`/api/designs/${designId}/renders`, { method: "POST", body: JSON.stringify({ roomId, quality: panorama ? "panorama" : quality }) });
       const j = await r.json();
       if (!r.ok) throw new Error(j.error ?? `HTTP ${r.status}`);
-      setJob({ ...j, now: Date.now() });
+      if (requestNumber.current === current) setJob({ ...j, now: Date.now() });
     } catch (e) {
-      setErr((e as Error).message);
+      if (requestNumber.current === current) setErr((e as Error).message);
     }
-  }, [designId, roomId, quality]);
+  }, [designId, roomId, quality, panorama]);
 
   // 换房间 / 换档位 / 设计有变化时自动提交（同一场景服务端会直接返回缓存）
   useEffect(() => {
@@ -495,19 +662,22 @@ function RenderPanel(props: { designId: string; version: string; fp: Floorplan; 
   }, [submit, props.version]);
 
   useEffect(() => {
-    if (timer.current) clearInterval(timer.current);
     if (!job || job.status === "done" || job.status === "error") return;
-    timer.current = setInterval(async () => {
+    let active = true;
+    const timer = setInterval(async () => {
       tick((n) => n + 1);
-      const r = await fetch(`/api/renders/${job.id}`);
-      if (r.ok) {
-        const j: RenderJob = await r.json();
-        if (j.status !== job.status || j.queue !== job.queue) setJob(j);
-        else if (j.status === "running" && !job.startedAt) setJob(j);
+      try {
+        const res = await fetch(`/api/renders/${job.id}`);
+        if (!res.ok) return;
+        const next: RenderJob = await res.json();
+        if (active && (next.status !== job.status || next.queue !== job.queue)) setJob(next);
+      } catch {
+        // Transient polling failures are retried on the next tick.
       }
     }, 1000);
     return () => {
-      if (timer.current) clearInterval(timer.current);
+      active = false;
+      clearInterval(timer);
     };
   }, [job]);
 
@@ -549,24 +719,22 @@ function RenderPanel(props: { designId: string; version: string; fp: Floorplan; 
       </div>
       <div className="photo-bar">
         <div className="photo-rooms">
-          {fp.rooms
-            .filter((r) => r.kind === "living" || r.kind === "bedroom" || r.kind === "kitchen")
-            .map((r) => (
+          {fp.rooms.map((r) => (
               <button key={r.id} className={r.id === roomId ? "on" : ""} onClick={() => props.setRoomId(r.id)}>
                 {r.name[props.lang]}
               </button>
             ))}
         </div>
-        <div className="photo-rooms">
+        {!panorama && <div className="photo-rooms">
           {(["preview", "final"] as const).map((q) => (
             <button key={q} className={q === quality ? "on" : ""} onClick={() => setQuality(q)}>
               {q === "preview" ? t("qPreview") : t("qFinal")}
             </button>
           ))}
-        </div>
+        </div>}
         <span className="photo-progress">{img ? t("rendered") : ""}</span>
         {img && (
-          <a className="btn small-btn" href={img} download={`kanshan-${roomId}-${quality}.png`}>
+          <a className="btn small-btn" href={img} download={`kanshan-${roomId}-${panorama ? "360" : quality}.png`}>
             {t("download")}
           </a>
         )}

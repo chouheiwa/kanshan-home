@@ -12,6 +12,7 @@ export type Room = {
   kind: "bedroom" | "living" | "kitchen" | "bathroom" | "balcony" | "other";
   polygon: Pt[]; // 3D 世界坐标（与如视模型坐标一致）
   area: number; // ㎡
+  importLabel?: string;
 };
 
 export type Door = { id: string; x: number; z: number; rad: number };
@@ -81,6 +82,9 @@ export type Design = {
   market: string;
   lang: Lang;
   floorplanId?: string; // 缺省 = 如视扫描户型（早期设计）
+  importedFloorplan?: ImportedFloorplan;
+  finishes?: Finishes;
+  utilityPoints?: UtilityPoint[];
   access?: Access; // 入户门 / 电梯尺寸（米），用于大件能否进门的检查
   placements: Placement[];
   messages: ChatTurn[];
@@ -123,3 +127,9 @@ export type AgentEvent =
   | { type: "text"; content: string }
   | { type: "done" }
   | { type: "error"; message: string };
+
+export type WallClue = { a: Pt; b: Pt; reason: "label" | "thick" };
+export type ImportedFloorplan = Floorplan & { format: "png" | "dxf" | "dwg"; wallClues: WallClue[] };
+export type Finishes = { wallColor: string; wallpaper: "plain" | "linen" | "stripe"; floor: "oak" | "walnut" | "tile" };
+export const UTILITY_KINDS = ["panel", "supply", "stack", "power", "water", "drain"] as const;
+export type UtilityPoint = Pt & { kind: (typeof UTILITY_KINDS)[number] };

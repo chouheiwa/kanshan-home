@@ -2,7 +2,7 @@
 // 纯规则计算，不调用模型，所以结果稳定、可复现。
 import { CATALOG, findItem } from "./catalog";
 import { computeBudget } from "./budget";
-import { loadFloorplan } from "./floorplan";
+import { designFloorplan } from "./floorplan";
 import { autoPlace, validate } from "./layout";
 import type { Design, Placement } from "./types";
 
@@ -11,7 +11,7 @@ export type Swap = { uid: string; from: string; to: string };
 export type Variant = { mode: VariantMode; placements: Placement[]; swaps: Swap[]; totalLocal: number; currency: string };
 
 export function makeVariant(d: Design, mode: VariantMode): Variant {
-  const fp = loadFloorplan(d.floorplanId);
+  const fp = designFloorplan(d);
   let placements = [...d.placements];
   const swaps: Swap[] = [];
   // 同款的多件（4 把餐椅、2 个床头柜）统一换成同一款

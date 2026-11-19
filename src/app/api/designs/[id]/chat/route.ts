@@ -1,5 +1,5 @@
 // 和智能体对话：SSE 推送工具调用、设计更新和最终回复
-import { loadDesign, saveDesign } from "@/lib/home/store";
+import { loadDesign, updateDesign } from "@/lib/home/store";
 import { runAgent } from "@/lib/agent/agent";
 import { report } from "@/lib/home/budget";
 import type { AgentEvent } from "@/lib/home/types";
@@ -7,7 +7,8 @@ import type { AgentEvent } from "@/lib/home/types";
 export const maxDuration = 300;
 
 export async function POST(req: Request, ctx: { params: Promise<{ id: string }> }) {
-  const design = await loadDesign((await ctx.params).id);
+  const { id } = await ctx.params;
+  const design = await loadDesign(id);
   if (!design) return Response.json({ error: "not found" }, { status: 404 });
   const { message } = (await req.json()) as { message?: string };
   if (!message?.trim()) return Response.json({ error: "empty message" }, { status: 400 });
@@ -29,8 +30,8 @@ export async function POST(req: Request, ctx: { params: Promise<{ id: string }> 
       const send = (e: AgentEvent) => write(`data: ${JSON.stringify(e.type === "design" ? { ...e, ...report(e.design) } : e)}\n\n`);
       const ping = setInterval(() => write(": keep-alive\n\n"), 10_000);
       try {
-        const next = await runAgent(design, message.trim(), send);
-        await saveDesign(next);
+        const next = await updateDesign(id, (current) => runAgent(current, message.trim(), send));
+        if (!next) throw new Error("Design no longer exists.");
         send({ type: "design", design: next });
         send({ type: "done" });
       } catch (e) {

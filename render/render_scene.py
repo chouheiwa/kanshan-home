@@ -99,8 +99,8 @@ def principled(name, color="#ffffff", rough=0.5, metallic=0.0, sheen=0.0, coat=0
 _cache = {}
 
 
-def mat_paint(color="#f2efe9"):
-    key = ("paint", color)
+def mat_paint(color="#f2efe9", pattern="plain"):
+    key = ("paint", color, pattern)
     if key not in _cache:
         m, b = principled("paint", color, rough=0.82)
         nt = m.node_tree
@@ -110,6 +110,20 @@ def mat_paint(color="#f2efe9"):
         bump.inputs["Strength"].default_value = 0.04
         nt.links.new(noise.outputs["Fac"], bump.inputs["Height"])
         nt.links.new(bump.outputs["Normal"], b.inputs["Normal"])
+        if pattern in ("linen", "stripe"):
+            texture = noise
+            if pattern == "stripe":
+                texture = nt.nodes.new("ShaderNodeTexWave")
+                texture.bands_direction = "X"
+                texture.inputs["Scale"].default_value = 3.5
+                coords = nt.nodes.new("ShaderNodeTexCoord")
+                nt.links.new(coords.outputs["Object"], texture.inputs["Vector"])
+            ramp = nt.nodes.new("ShaderNodeValToRGB")
+            red, green, blue, _ = lin(color)
+            ramp.color_ramp.elements[0].color = (red * 0.76, green * 0.76, blue * 0.76, 1.0)
+            ramp.color_ramp.elements[1].color = (red, green, blue, 1.0)
+            nt.links.new(texture.outputs["Fac"], ramp.inputs["Fac"])
+            nt.links.new(ramp.outputs["Color"], b.inputs["Base Color"])
         _cache[key] = m
     return _cache[key]
 
@@ -303,6 +317,11 @@ def sphere(name, r, loc, mat, parent=None):
 log("building rooms")
 wood = mat_image(S["assets"]["wood"], 0.55, "floor_wood")
 tiles = mat_image(S["assets"]["tiles"], 0.9, "floor_tiles")
+finishes = S.get("finishes", {})
+if finishes.get("floor") == "walnut":
+    wood = mat_wood("#8f6245")
+elif finishes.get("floor") == "tile":
+    wood = tiles
 for i, r in enumerate(S["rooms"]):
     floor_mat = wood if r["kind"] in ("living", "bedroom", "other") else tiles
     poly_mesh(f"floor_{i}", r["polygon"], 0.0, mat=floor_mat)
@@ -316,7 +335,7 @@ box("roof", (bw, 0.2, bd), (bcx, H + 0.1, bcz), mat_paint("#f7f5f1"))  # 统一�
 box("slab", (bw, 0.2, bd), (bcx, -0.1005, bcz), mat_simple("#77736c", 0.9, tag="slab"))
 box("ground", (600, 0.2, 600), (bcx, -40, bcz), mat_simple("#5f665a", 0.95, tag="ground"))  # 高层公寓：窗外地面在 40m 以下，挡住 HDRI 下半球
 
-wall_mat = mat_paint("#f1ede6")
+wall_mat = mat_paint(finishes.get("wallColor", "#f1ede6"), finishes.get("wallpaper", "plain"))
 base_mat = mat_simple("#e9e5de", 0.35, tag="baseboard")
 walls = []
 for i, s in enumerate(S["walls"]):
@@ -603,6 +622,12 @@ cam.clip_start = 0.05
 co = link(bpy.data.objects.new("cam", cam))
 co.location = V(*c["pos"])
 direction = V(*c["target"]) - co.location
+if c.get("panorama"):
+    cam.type = "PANO"
+    cam.panorama_type = "EQUIRECTANGULAR"
+    direction.z = 0
+    if direction.length < 1e-6:
+        direction.y = 1
 co.rotation_euler = direction.to_track_quat("-Z", "Y").to_euler()
 scn.camera = co
 

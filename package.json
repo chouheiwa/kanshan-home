@@ -12,11 +12,13 @@
     "@react-three/fiber": "9.8.2",
     "@react-three/postprocessing": "3.2.2",
     "@realsee/open-works": "0.1.2",
+    "dxf-parser": "1.1.2",
     "jsonrepair": "3.13.1",
     "next": "15.5.4",
     "postprocessing": "6.39.6",
     "react": "19.1.0",
     "react-dom": "19.1.0",
+    "sharp": "0.34.5",
     "three": "0.187.0"
   },
   "devDependencies": {
