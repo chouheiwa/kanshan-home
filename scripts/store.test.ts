@@ -152,6 +152,20 @@ test("回价 token：每张询价单一个、可解析、随方案删除", async
   assert.equal(store.resolveRfqToken(t1), null);
 });
 
+test("只读分享 token：稳定、可重新生成、随方案删除", async () => {
+  const { design } = await store.createHome({ name: "share", market: "SG", lang: "en", floorplanId: "sg-hdb-4rm" });
+  const t1 = store.shareToken(design.id);
+  assert.equal(store.shareToken(design.id), t1);
+  assert.ok(!t1.includes(design.id));
+  assert.equal(store.resolveShareToken(t1), design.id);
+  const t2 = store.rotateShareToken(design.id);
+  assert.notEqual(t2, t1);
+  assert.equal(store.resolveShareToken(t1), null);
+  assert.equal(store.resolveShareToken(t2), design.id);
+  await store.deleteDesign(design.id);
+  assert.equal(store.resolveShareToken(t2), null);
+});
+
 // 放最后：切换到临时文件数据库
 test("旧库（第 1 版）升级：方案去掉房屋字段，摆放保留，询价单号换新", async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "kanshan-db-"));
@@ -174,7 +188,7 @@ test("旧库（第 1 版）升级：方案去掉房屋字段，摆放保留，�
   assert.equal(loaded?.moveIn, "2027-02-02");
   const raw = JSON.parse(String(db().prepare("SELECT data FROM designs WHERE id = ?").get(d.id)!.data));
   assert.equal(raw.moveIn, undefined);
-  assert.equal(Number(db().prepare("PRAGMA user_version").get()!.user_version), 3);
+  assert.equal(Number(db().prepare("PRAGMA user_version").get()!.user_version), 4);
   assert.equal(loaded?.quotes?.[0].rfqNo, rfqNo(d.id, 1)); // 旧单号改成不含方案 id 的新单号
   assert.ok(!rfqNo(d.id, 1).toLowerCase().includes(d.id));
 });

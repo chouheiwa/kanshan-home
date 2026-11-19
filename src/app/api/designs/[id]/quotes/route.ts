@@ -1,4 +1,5 @@
 // 工厂回价：列出每张询价单的回价和审阅结果；提交（在线表单 / 粘贴微信回复）；采用或删除
+import { LIMITS, clientKey, limited } from "@/lib/rateLimit";
 import { loadDesign, rfqToken, updateDesign } from "@/lib/home/store";
 import { buildRfqs } from "@/lib/home/rfq";
 import { reviewQuote } from "@/lib/home/quotes";
@@ -31,6 +32,8 @@ async function body(req: Request) {
 
 /** 提交回价：mode=form 直接是结构化字段；mode=text 是粘贴的微信回复，先解析 */
 export async function POST(req: Request, ctx: { params: Promise<{ id: string }> }) {
+  const blocked = limited([LIMITS.llm, clientKey(req)]);
+  if (blocked) return blocked;
   const id = (await ctx.params).id;
   let input: Record<string, unknown>;
   try {

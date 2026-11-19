@@ -1,3 +1,4 @@
+import { LIMITS, clientKey, limited } from "@/lib/rateLimit";
 import { BodyTooLarge, readBody } from "@/lib/requestBody";
 import { createDesign } from "@/lib/home/store";
 import { findMarket } from "@/lib/home/markets";
@@ -6,6 +7,8 @@ import { validateImportedPlan } from "@/lib/home/importPlan";
 import { LANGS, type ImportedFloorplan, type Lang } from "@/lib/home/types";
 
 export async function POST(req: Request) {
+  const blocked = limited([LIMITS.create, clientKey(req)]);
+  if (blocked) return blocked;
   let input: Record<string, unknown>;
   try {
     const body = await readBody(req, 512 * 1024);

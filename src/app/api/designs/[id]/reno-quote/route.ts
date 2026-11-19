@@ -1,4 +1,5 @@
 // 本地装修公司报价核对：粘贴报价文字 → 解析 → 和按家具算出的电路方案逐类比对。最多保留 3 份（最新在前）。
+import { LIMITS, clientKey, limited } from "@/lib/rateLimit";
 import { loadDesign, updateDesign } from "@/lib/home/store";
 import { parseRenoQuote, reviewForDesign } from "@/lib/home/renoQuoteParse";
 import { object } from "@/lib/home/importPlan";
@@ -14,6 +15,8 @@ export async function GET(_req: Request, ctx: { params: Promise<{ id: string }> 
 }
 
 export async function POST(req: Request, ctx: { params: Promise<{ id: string }> }) {
+  const blocked = limited([LIMITS.llm, clientKey(req)]);
+  if (blocked) return blocked;
   const id = (await ctx.params).id;
   let text: string;
   try {

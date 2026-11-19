@@ -6,6 +6,8 @@
 //               plan_key 记录摆放是在哪一版户型上做的，房屋换了户型，旧摆放读出来就是空的。
 //   rfq_tokens  工厂回价链接的 token：一个 token 只能看、只能回一张询价单。
 //   kv_cache    外部接口（知乎）的结果缓存，省额度。
+//   share_tokens 只读分享链接的 token：拿到它只能看导出页，不能改方案、不能调用智能体。
+//   rate_limits 接口限流计数（固定窗口）。
 // 每张业务表都有 version 列，用于乐观并发：写入时版本对不上就重试或合并。
 //
 // 第一次建库时把旧版 data/homes、data/designs 下的 JSON 文件导入进来；旧文件保留不删。
@@ -69,6 +71,13 @@ const MIGRATIONS: ((db: DatabaseSync) => void)[] = [
       const text = String(row.data);
       if (text.includes(old)) update.run(text.split(old).join(`RFQ-${designTag(id)}-`), id);
     }
+  },
+  // 4：只读分享链接（每个方案一个 token，可以重新生成让旧链接失效）；接口限流计数
+  (db) => {
+    db.exec(`
+      CREATE TABLE IF NOT EXISTS share_tokens (token TEXT PRIMARY KEY, design_id TEXT NOT NULL UNIQUE, created_at INTEGER NOT NULL);
+      CREATE TABLE IF NOT EXISTS rate_limits (key TEXT PRIMARY KEY, window_start INTEGER NOT NULL, count INTEGER NOT NULL);
+    `);
   },
 ];
 

@@ -1,4 +1,5 @@
 // 工厂凭询价单 token 在线回价。token 只对应一张询价单：只能提交这张单的报价，拿不到方案的其他内容。
+import { LIMITS, clientKey, limited } from "@/lib/rateLimit";
 import { loadDesign, resolveRfqToken } from "@/lib/home/store";
 import { buildRfqs } from "@/lib/home/rfq";
 import { object } from "@/lib/home/importPlan";
@@ -6,6 +7,8 @@ import { BodyTooLarge, readBody } from "@/lib/requestBody";
 import { QuoteInputError, submitQuote } from "@/lib/home/quoteSubmit";
 
 export async function POST(req: Request, ctx: { params: Promise<{ token: string }> }) {
+  const blocked = limited([LIMITS.factory, (await ctx.params).token], [LIMITS.create, clientKey(req)]);
+  if (blocked) return blocked;
   const ref = resolveRfqToken((await ctx.params).token);
   const d = ref ? await loadDesign(ref.designId) : null;
   const rfq = d && ref ? buildRfqs(d).find((r) => r.no === ref.rfqNo) : undefined;

@@ -1,9 +1,12 @@
+import { LIMITS, clientKey, limited } from "@/lib/rateLimit";
 import { MAX_PLAN_BYTES, readUploadedPlan } from "@/lib/home/readPlan";
 import { BodyTooLarge, readBody } from "@/lib/requestBody";
 
 export const maxDuration = 75;
 
 export async function POST(req: Request) {
+  const blocked = limited([LIMITS.llm, clientKey(req)]);
+  if (blocked) return blocked;
   if (req.headers.get("content-type")?.split(";")[0] !== "application/octet-stream") return Response.json({ error: "Expected a binary plan upload." }, { status: 415 });
   const query = new URL(req.url).searchParams;
   const format = query.get("format") ?? "";

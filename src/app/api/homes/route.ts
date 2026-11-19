@@ -1,3 +1,4 @@
+import { LIMITS, clientKey, limited } from "@/lib/rateLimit";
 import { BodyTooLarge, readBody } from "@/lib/requestBody";
 import { createHome, listDesigns, listHomes } from "@/lib/home/store";
 import { homeSummary } from "@/lib/home/summary";
@@ -23,6 +24,8 @@ export async function GET() {
 
 /** 新增房屋（同时建第一个方案）：{ name, market, lang, floorplanId | importedFloorplan, access } */
 export async function POST(req: Request) {
+  const blocked = limited([LIMITS.create, clientKey(req)]);
+  if (blocked) return blocked;
   let input: Record<string, unknown>;
   try {
     input = object(JSON.parse((await readBody(req, 6 * 1024 * 1024)).toString("utf8")));

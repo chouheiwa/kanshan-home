@@ -275,6 +275,7 @@ export async function deleteDesign(id: string): Promise<boolean> {
   if (!safe(id)) return false;
   return transaction(db(), () => {
     db().prepare("DELETE FROM rfq_tokens WHERE design_id = ?").run(id);
+    db().prepare("DELETE FROM share_tokens WHERE design_id = ?").run(id);
     return Number(db().prepare("DELETE FROM designs WHERE id = ?").run(id).changes) > 0;
   });
 }
@@ -331,6 +332,7 @@ export async function deleteHome(id: string): Promise<boolean> {
   if (!safe(id)) return false;
   return transaction(db(), () => {
     db().prepare("DELETE FROM rfq_tokens WHERE design_id IN (SELECT id FROM designs WHERE home_id = ?)").run(id);
+    db().prepare("DELETE FROM share_tokens WHERE design_id IN (SELECT id FROM designs WHERE home_id = ?)").run(id);
     db().prepare("DELETE FROM designs WHERE home_id = ?").run(id);
     return Number(db().prepare("DELETE FROM homes WHERE id = ?").run(id).changes) > 0;
   });
@@ -402,4 +404,25 @@ export function resolveRfqToken(token: string): { designId: string; rfqNo: strin
   if (!/^[A-Za-z0-9_-]{16,64}$/.test(token)) return null;
   const row = db().prepare("SELECT design_id, rfq_no FROM rfq_tokens WHERE token = ?").get(token);
   return row ? { designId: String(row.design_id), rfqNo: String(row.rfq_no) } : null;
+}
+
+// ---------- 只读分享 token ----------
+/** 方案的只读分享 token：拿到它只能看导出页（不含询价单和方案 id），不能改方案、不能调用智能体。 */
+export function shareToken(designId: string): string {
+  const row = db().prepare("SELECT token FROM share_tokens WHERE design_id = ?").get(designId);
+  if (row) return String(row.token);
+  db().prepare("INSERT OR IGNORE INTO share_tokens (token, design_id, created_at) VALUES (?, ?, ?)").run(crypto.randomBytes(16).toString("base64url"), designId, Date.now());
+  return String(db().prepare("SELECT token FROM share_tokens WHERE design_id = ?").get(designId)!.token);
+}
+
+/** 重新生成分享 token，旧链接立即失效 */
+export function rotateShareToken(designId: string): string {
+  db().prepare("DELETE FROM share_tokens WHERE design_id = ?").run(designId);
+  return shareToken(designId);
+}
+
+export function resolveShareToken(token: string): string | null {
+  if (!/^[A-Za-z0-9_-]{16,64}$/.test(token)) return null;
+  const row = db().prepare("SELECT design_id FROM share_tokens WHERE token = ?").get(token);
+  return row ? String(row.design_id) : null;
 }

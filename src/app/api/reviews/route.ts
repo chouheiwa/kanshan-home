@@ -1,4 +1,5 @@
 // GET 列出審閱；POST 上傳報價單圖片（或貼文字），SSE 推送進度
+import { LIMITS, clientKey, limited } from "@/lib/rateLimit";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { listReviews, newId, reviewDir, saveReview } from "@/lib/store";
@@ -14,6 +15,8 @@ export async function GET() {
 const IMAGE_TYPES: Record<string, string> = { "image/png": "png", "image/jpeg": "jpg", "image/heic": "heic", "image/webp": "webp" };
 
 export async function POST(req: Request) {
+  const blocked = limited([LIMITS.llm, clientKey(req)]);
+  if (blocked) return blocked;
   const form = await req.formData();
   const file = form.get("file");
   const text = String(form.get("text") ?? "");

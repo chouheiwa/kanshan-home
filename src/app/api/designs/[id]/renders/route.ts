@@ -1,3 +1,4 @@
+import { LIMITS, clientKey, limited } from "@/lib/rateLimit";
 import { designFloorplan } from "@/lib/home/floorplan";
 import { loadDesign } from "@/lib/home/store";
 import { blenderAvailable, listJobs, submitRender } from "@/lib/render/jobs";
@@ -6,6 +7,8 @@ export const runtime = "nodejs";
 
 /** 提交一张后端效果图任务：{ roomId, quality: "preview" | "final" | "panorama" } */
 export async function POST(req: Request, ctx: { params: Promise<{ id: string }> }) {
+  const blocked = limited([LIMITS.render, clientKey(req)]);
+  if (blocked) return blocked;
   const d = await loadDesign((await ctx.params).id);
   if (!d) return Response.json({ error: "not found" }, { status: 404 });
   if (d.awaitingFloorplan) return Response.json({ error: "Add a floor plan before rendering." }, { status: 422 });

@@ -14,7 +14,8 @@ export async function parseRenoQuote(text: string): Promise<RenoQuote> {
   const rules = parseRenoText(text);
   const base = { id: crypto.randomBytes(6).toString("hex"), createdAt: Date.now(), text: text.slice(0, 4000) };
   const company = text.split(/\r?\n/).map((l) => l.trim()).find(Boolean)?.slice(0, 80);
-  if (!llmConfig().apiKey) return { ...base, parser: "rules", company, ...rules };
+  // 没配模型，或者文字里一个数字都没有（不可能有报价行），不调用模型
+  if (!llmConfig().apiKey || !/\d/.test(text)) return { ...base, parser: "rules", company, ...rules };
   const prompt = `下面是一份本地装修公司的报价单文字。请逐行抄写其中有数量或金额的项目，整理成 JSON。只抄写原文明确写出的数字，没写的字段省略；不要估算、不要自己求和、不要合并行。
 category 只能是：${RENO_CATS.join(" / ")}（power_point 普通插座，lighting_point 灯位，switch 开关，data_point 网口，dedicated 空调/热水器/电磁炉/烤箱专线，db 配电箱，wiring 布线/线槽/线管，其他一律 other）。
 只输出 JSON：{"company":"公司名","lines":[{"text":"该行原文","category":"...","qty":数量,"unit_price":单价,"amount":该行金额}],"total":报价单写的合计}

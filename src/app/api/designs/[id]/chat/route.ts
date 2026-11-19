@@ -1,4 +1,5 @@
 // 和智能体对话：SSE 推送工具调用、设计更新和最终回复
+import { LIMITS, clientKey, limited } from "@/lib/rateLimit";
 import { loadDesign, updateDesign } from "@/lib/home/store";
 import { runAgent } from "@/lib/agent/agent";
 import { readBody, BodyTooLarge } from "@/lib/requestBody";
@@ -9,6 +10,8 @@ export const maxDuration = 300;
 
 export async function POST(req: Request, ctx: { params: Promise<{ id: string }> }) {
   const { id } = await ctx.params;
+  const blocked = limited([LIMITS.chat, id], [LIMITS.chatIp, clientKey(req)]);
+  if (blocked) return blocked;
   const design = await loadDesign(id);
   if (!design) return Response.json({ error: "not found" }, { status: 404 });
   let message: string;

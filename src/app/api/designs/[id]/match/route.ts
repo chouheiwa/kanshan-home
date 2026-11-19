@@ -1,10 +1,13 @@
 // 找同款：文字描述 / 截图 → 目录里最接近的款 + 加进方案后到岸价的增量
+import { LIMITS, clientKey, limited } from "@/lib/rateLimit";
 import { loadDesign } from "@/lib/home/store";
 import { findSimilar } from "@/lib/home/match";
 import { object } from "@/lib/home/importPlan";
 import { BodyTooLarge, readBody } from "@/lib/requestBody";
 
 export async function POST(req: Request, ctx: { params: Promise<{ id: string }> }) {
+  const blocked = limited([LIMITS.llm, clientKey(req)]);
+  if (blocked) return blocked;
   const d = await loadDesign((await ctx.params).id);
   if (!d) return Response.json({ error: "not found" }, { status: 404 });
   let input: Record<string, unknown>;
