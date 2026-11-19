@@ -623,3 +623,69 @@ textarea { width: 100%; border: 1px solid var(--line); border-radius: 12px; padd
 @media (prefers-reduced-motion: reduce) {
   .steps li.now::before { animation: none; }
 }
+
+/* ---------- 落单流程：区间 / 零售对比 / 时间线 / 拼柜 / 工厂回价 / 找同款 ---------- */
+.checks li.info { background: var(--bg); color: var(--ink-2); }
+.budget-extras { display: flex; flex-direction: column; gap: 4px; font-size: 13px; }
+.budget-extras details { border-bottom: 1px solid rgba(245, 241, 234, 0.1); }
+.budget-extras summary { display: flex; justify-content: space-between; gap: 10px; padding: 4px 0; cursor: pointer; list-style: none; color: var(--on-dark-muted); }
+.budget-extras summary::-webkit-details-marker { display: none; }
+.budget-extras summary b { color: var(--on-dark); font-weight: 500; font-family: var(--num); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.budget-extras p { margin: 0 0 8px; font-size: 12px; color: var(--on-dark-muted); line-height: 1.55; }
+.saving-chip { align-self: flex-start; margin-top: 4px; border-radius: 999px; padding: 4px 12px; background: #a9c49f; color: #1f2e21; font-size: 13px; }
+.date-field { display: flex; flex-direction: column; gap: 2px; align-items: flex-end; }
+.date-field input { border: 1px solid var(--line-2); border-radius: 10px; padding: 4px 8px; font-size: 13px; background: var(--panel); color: var(--ink); }
+.tl-summary { margin: 0; font-size: 13px; line-height: 1.55; padding: 8px 10px; border-radius: 12px; background: var(--bg); }
+.tl-summary.ok { background: var(--ok-bg); color: var(--ok); }
+.tl-summary.tight { background: var(--warn-bg); color: #5f4120; }
+.tl-summary.late { background: var(--risk-bg); color: #6b2416; }
+.tl { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; font-size: 13px; }
+.tl li { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 4px 0; border-bottom: 1px dashed var(--line); }
+.tl li label { display: flex; align-items: center; gap: 8px; cursor: pointer; }
+.tl li.done span { color: var(--muted); text-decoration: line-through; }
+.tl li small { font-family: var(--num); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.tl .tl-end { border-bottom: none; font-weight: 600; }
+.field.compact input { min-height: 38px; font-size: 14px; border-radius: 12px; }
+.pool-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
+.pool-grid > div { display: flex; flex-direction: column; gap: 2px; padding: 8px; border-radius: 12px; background: var(--bg); text-align: center; }
+.pool-grid b { font-size: 13px; font-family: var(--num); font-variant-numeric: tabular-nums; }
+.pool-grid .good, .good { color: var(--ok); }
+.pool-grid .good { background: var(--ok-bg); }
+.quote-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 14px; }
+.quote-list > li { display: flex; flex-direction: column; gap: 8px; padding-bottom: 12px; border-bottom: 1px solid var(--line); }
+.quote-list > li:last-child { border-bottom: none; padding-bottom: 0; }
+.quote-table { width: 100%; border-collapse: collapse; font-size: 12px; }
+.quote-table td { padding: 3px 4px; border-bottom: 1px solid var(--line); }
+.quote-table .num { text-align: right; font-family: var(--num); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.quote-table tr.risk td:first-child { color: var(--risk); }
+.quote-table tr.ok td:first-child { color: var(--ok); }
+.quote-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+.quote-paste { display: flex; flex-direction: column; gap: 6px; align-items: flex-start; }
+.quote-paste textarea, .similar textarea { width: 100%; border: 1px solid var(--line-2); border-radius: 12px; padding: 8px 10px; font: inherit; font-size: 13px; background: var(--panel); color: var(--ink); resize: vertical; }
+.similar > summary { list-style: none; cursor: pointer; }
+.similar > summary::-webkit-details-marker { display: none; }
+.similar > summary h3::after { content: " ▸"; font-size: 12px; color: var(--muted); }
+.similar[open] > summary h3::after { content: " ▾"; }
+.similar form { display: flex; flex-direction: column; gap: 6px; }
+.similar-row { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+.similar-row input[type="number"] { width: 96px; border: 1px solid var(--line-2); border-radius: 10px; padding: 6px 8px; font-size: 13px; background: var(--panel); color: var(--ink); }
+.file-btn { cursor: pointer; }
+.match-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 10px; font-size: 13px; }
+.match-list li { display: grid; grid-template-columns: 30px minmax(0, 1fr) auto; gap: 10px; align-items: center; }
+.match-list li.small { display: block; }
+.match-list .swatch { width: 30px; height: 30px; border-radius: 10px; border: 1px solid rgba(36, 28, 22, 0.08); }
+.fit-row { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; margin-top: 4px; }
+.fit-row input { width: 110px; border: 1px solid var(--line-2); border-radius: 10px; padding: 6px 8px; font-size: 13px; background: var(--panel); color: var(--ink); }
+.fit-result { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.fit-result p { width: 100%; margin: 0; }
+.ex-save { display: inline-block; margin-top: 6px; border-radius: 999px; padding: 3px 12px; background: var(--ok-bg); color: var(--ok); font-size: 14px; font-weight: 600; align-self: flex-start; }
+.ex-timeline { padding-left: 20px; line-height: 1.8; font-size: 14px; }
+.ex-timeline b { font-family: var(--num); font-variant-numeric: tabular-nums; margin-right: 6px; }
+.ex-qc-list { margin: 0; padding: 10px 12px 10px 28px; font-size: 13px; line-height: 1.6; }
+.ex-qc-list ul { padding-left: 18px; margin: 2px 0 8px; }
+.export .comp { margin: 8px 12px; padding-left: 18px; font-size: 13px; line-height: 1.6; }
+.export .comp li.risk { color: var(--risk); }
+.factory-form { display: flex; flex-direction: column; gap: 14px; margin-top: 16px; }
+.factory-form .ex-table input { width: 100px; border: 1px solid var(--line-2); border-radius: 8px; padding: 4px 6px; font-size: 13px; text-align: right; }
+.factory-form .field-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 12px; }
+.factory-done { margin-top: 24px; padding: 20px; border-radius: 16px; background: var(--ok-bg); }

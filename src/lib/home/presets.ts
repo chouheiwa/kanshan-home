@@ -7,25 +7,25 @@ type RoomSpec = { id: string; kind: Room["kind"]; name: I18n; rect: [number, num
 type PresetSpec = { id: string; name: I18n; blurb: I18n; market: string; rooms: RoomSpec[]; doors: [number, number][] };
 
 const N = {
-  living: { en: "Living / Dining", "zh-Hant": "客飯廳", ja: "リビング・ダイニング" },
-  ldk: { en: "LDK", "zh-Hant": "客飯廳（LDK）", ja: "LDK" },
-  kitchen: { en: "Kitchen", "zh-Hant": "廚房", ja: "キッチン" },
-  yard: { en: "Service yard", "zh-Hant": "工作露台", ja: "サービスヤード" },
-  balcony: { en: "Balcony", "zh-Hant": "露台", ja: "バルコニー" },
-  hall: { en: "Hallway", "zh-Hant": "走廊", ja: "廊下" },
-  master: { en: "Master bedroom", "zh-Hant": "主人房", ja: "主寝室" },
-  bed2: { en: "Bedroom 2", "zh-Hant": "睡房二", ja: "寝室2" },
-  bed3: { en: "Bedroom 3", "zh-Hant": "睡房三", ja: "寝室3" },
-  bath: { en: "Bathroom", "zh-Hant": "浴室", ja: "浴室" },
-  bath2: { en: "Bathroom 2", "zh-Hant": "浴室二", ja: "浴室2" },
+  living: { en: "Living / Dining", "zh-Hans": "客饭厅", "zh-Hant": "客飯廳", ja: "リビング・ダイニング" },
+  ldk: { en: "LDK", "zh-Hans": "客饭厅（LDK）", "zh-Hant": "客飯廳（LDK）", ja: "LDK" },
+  kitchen: { en: "Kitchen", "zh-Hans": "厨房", "zh-Hant": "廚房", ja: "キッチン" },
+  yard: { en: "Service yard", "zh-Hans": "工作露台", "zh-Hant": "工作露台", ja: "サービスヤード" },
+  balcony: { en: "Balcony", "zh-Hans": "露台", "zh-Hant": "露台", ja: "バルコニー" },
+  hall: { en: "Hallway", "zh-Hans": "走廊", "zh-Hant": "走廊", ja: "廊下" },
+  master: { en: "Master bedroom", "zh-Hans": "主卧", "zh-Hant": "主人房", ja: "主寝室" },
+  bed2: { en: "Bedroom 2", "zh-Hans": "卧室二", "zh-Hant": "睡房二", ja: "寝室2" },
+  bed3: { en: "Bedroom 3", "zh-Hans": "卧室三", "zh-Hant": "睡房三", ja: "寝室3" },
+  bath: { en: "Bathroom", "zh-Hans": "浴室", "zh-Hant": "浴室", ja: "浴室" },
+  bath2: { en: "Bathroom 2", "zh-Hans": "浴室二", "zh-Hant": "浴室二", ja: "浴室2" },
 } satisfies Record<string, I18n>;
 
 const SPECS: PresetSpec[] = [
   {
     id: "sg-hdb-4rm",
     market: "SG",
-    name: { en: "Singapore HDB 4-room (~95 m²)", "zh-Hant": "新加坡組屋四房式（約 95㎡）", ja: "シンガポール HDB 4ルーム（約95㎡）" },
-    blurb: { en: "3 bedrooms, 2 baths, service yard", "zh-Hant": "三房兩浴、工作露台", ja: "3寝室・2浴室・サービスヤード" },
+    name: { en: "Singapore HDB 4-room (~95 m²)", "zh-Hans": "新加坡组屋四房式（约 95㎡）", "zh-Hant": "新加坡組屋四房式（約 95㎡）", ja: "シンガポール HDB 4ルーム（約95㎡）" },
+    blurb: { en: "3 bedrooms, 2 baths, service yard", "zh-Hans": "三房两浴、工作露台", "zh-Hant": "三房兩浴、工作露台", ja: "3寝室・2浴室・サービスヤード" },
     rooms: [
       { id: "living", kind: "living", name: N.living, rect: [0, 0, 7, 4.4] },
       { id: "kitchen", kind: "kitchen", name: N.kitchen, rect: [7, 0, 10.4, 3.0] },
@@ -52,8 +52,8 @@ const SPECS: PresetSpec[] = [
   {
     id: "sg-condo-2br",
     market: "SG",
-    name: { en: "Singapore condo 2-bedroom (~70 m²)", "zh-Hant": "新加坡公寓兩房（約 70㎡）", ja: "シンガポール コンド 2寝室（約70㎡）" },
-    blurb: { en: "Open living with balcony sliding doors", "zh-Hant": "開放式客廳、露台趟門", ja: "バルコニー付きオープンリビング" },
+    name: { en: "Singapore condo 2-bedroom (~70 m²)", "zh-Hans": "新加坡公寓两房（约 70㎡）", "zh-Hant": "新加坡公寓兩房（約 70㎡）", ja: "シンガポール コンド 2寝室（約70㎡）" },
+    blurb: { en: "Open living with balcony sliding doors", "zh-Hans": "开放式客厅、露台推拉门", "zh-Hant": "開放式客廳、露台趟門", ja: "バルコニー付きオープンリビング" },
     rooms: [
       { id: "balcony", kind: "balcony", name: N.balcony, rect: [0, -1.5, 4, 0] },
       { id: "living", kind: "living", name: N.living, rect: [0, 0, 6, 4.2] },
@@ -76,8 +76,8 @@ const SPECS: PresetSpec[] = [
   {
     id: "jp-2ldk",
     market: "JP",
-    name: { en: "Tokyo 2LDK (~55 m²)", "zh-Hant": "東京 2LDK（約 55㎡）", ja: "東京 2LDK（約55㎡）" },
-    blurb: { en: "Compact LDK, two 6-tatami bedrooms", "zh-Hant": "緊湊型 LDK、兩間六疊睡房", ja: "コンパクトLDK・6畳×2" },
+    name: { en: "Tokyo 2LDK (~55 m²)", "zh-Hans": "东京 2LDK（约 55㎡）", "zh-Hant": "東京 2LDK（約 55㎡）", ja: "東京 2LDK（約55㎡）" },
+    blurb: { en: "Compact LDK, two 6-tatami bedrooms", "zh-Hans": "紧凑型 LDK、两间六叠卧室", "zh-Hant": "緊湊型 LDK、兩間六疊睡房", ja: "コンパクトLDK・6畳×2" },
     rooms: [
       { id: "balcony", kind: "balcony", name: N.balcony, rect: [0, -1.2, 5.5, 0] },
       { id: "living", kind: "living", name: N.ldk, rect: [0, 0, 5.5, 4.5] },

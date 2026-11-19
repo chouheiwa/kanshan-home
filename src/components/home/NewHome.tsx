@@ -20,6 +20,8 @@ export default function NewHome() {
   const [market, setMarket] = useState("SG");
   const [access, setAccess] = useState({ doorW: Math.round(DEFAULT_ACCESS.doorW * 100), liftDoorW: Math.round(DEFAULT_ACCESS.liftDoorW * 100), liftDepth: Math.round(DEFAULT_ACCESS.liftDepth * 100) });
   const [brief, setBrief] = useState("");
+  const [moveIn, setMoveIn] = useState("");
+  const [project, setProject] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
 
@@ -53,6 +55,7 @@ export default function NewHome() {
           floorplanId: choice.kind === "sample" ? choice.id : null,
           importedFloorplan: choice.kind === "import" ? choice.plan : undefined,
           access: { doorW: access.doorW / 100, liftDoorW: access.liftDoorW / 100, liftDepth: access.liftDepth / 100 },
+          moveIn: moveIn || undefined, project: project.trim() || undefined,
         }),
       });
       const data = await res.json();
@@ -137,6 +140,14 @@ export default function NewHome() {
                 <select value={market} onChange={(e) => setMarket(e.target.value)}>
                   {MARKETS.map((m) => <option key={m.code} value={m.code}>{m.name[lang]} · {m.currency}</option>)}
                 </select>
+              </label>
+              <label className="field">
+                <span>{t("moveIn")} <small className="muted">· {t("optional")}</small></span>
+                <input type="date" value={moveIn} onChange={(e) => setMoveIn(e.target.value)} />
+              </label>
+              <label className="field">
+                <span>{t("project")} <small className="muted">· {t("optional")}</small></span>
+                <input value={project} maxLength={80} placeholder={t("projectPh")} onChange={(e) => setProject(e.target.value)} />
               </label>
             </div>
             <div className="measure-grid">

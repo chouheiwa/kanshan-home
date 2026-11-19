@@ -191,9 +191,10 @@ function homeFromDesign(d: Design, name?: string): Home {
   return h;
 }
 
-export async function createHome(input: { name: string; market: string; lang: Lang; floorplanId: string | null; importedFloorplan?: ImportedFloorplan; access?: Home["access"]; title?: string }) {
+export async function createHome(input: { name: string; market: string; lang: Lang; floorplanId: string | null; importedFloorplan?: ImportedFloorplan; access?: Home["access"]; title?: string; moveIn?: string; project?: string }) {
   const d = await createDesign(input.market, input.lang, input.floorplanId, input.importedFloorplan, { name: input.name, title: input.title });
-  if (input.access) await updateDesign(d.id, (x) => ({ ...x, access: input.access }));
+  if (input.access || input.moveIn || input.project)
+    await updateDesign(d.id, (x) => ({ ...x, ...(input.access ? { access: input.access } : {}), ...(input.moveIn ? { moveIn: input.moveIn } : {}), ...(input.project ? { project: input.project } : {}) }));
   return { home: (await loadHome(d.homeId!))!, design: (await loadDesign(d.id))! };
 }
 

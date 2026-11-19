@@ -2,7 +2,7 @@
 
 **幫海外業主用中國大灣區工廠的家具配齊新家：AI 出方案，算清到岸價，用知乎上的真實經驗幫你避坑，最後直接生成發給工廠的詢價單。**
 
-參賽方向：知乎黑客松 S3 · 賽道三「AI × 出海」。主打市場是新加坡（組屋、公寓），也支持馬來西亞、澳洲、日本、香港、美國、阿聯酋。界面語言：英語、繁體中文（粵語）、日語。
+參賽方向：知乎黑客松 S3 · 賽道三「AI × 出海」。主打市場是新加坡（組屋、公寓），也支持馬來西亞、澳洲、日本、香港、美國、阿聯酋。界面語言：英語、簡體中文、繁體中文（粵語）、日語。
 
 ## 一條完整的流程
 
@@ -16,7 +16,15 @@
 ⑥ 知乎經驗佐證    關鍵決策引用知乎過來人原話，引文逐字核對
 ⑦ 照片級效果圖    服務器上 Blender Cycles 渲染（預覽約 15 秒，高清約 70 秒）
 ⑧ 導出            給業主的採購清單（可分享、存 PDF）+ 給每間工廠的簡體中文詢價單
+⑨ 落單流程        入住日倒排時間線 + 訂單進度；同項目（BTO）拼櫃；工廠在線回價 / 貼微信回覆 → 逐項審閱 → 採用報價後到岸價按實價計
+                  驗貨清單、到貨驗收清單；一鍵生成「配家實錄」分享文章（知乎 / 小紅書）
 ```
+
+到岸價除咗貨值、海運、關稅、銷售稅，仲計埋內地拖車 + 出口報關、貨運保險、上門安裝；整櫃喺 20 尺 / 40 尺高櫃之間揀最平嘅組合；
+結果附可能區間（報價、運費、匯率波動）同本地中價零售對比（「約慳 48%」）。落單前檢查係一個規則庫（`src/lib/home/rules.ts`）：
+電器、送貨入屋，加上當地床褥尺寸（例如新加坡 Queen 152×190，內地 1.5 米床按 150×200 做）、濕熱氣候、天然纖維檢疫、易碎件、組屋防空房。
+
+其他輔助：按目標預算自動換款（`fit_budget`）、貼本地商店貨品描述 / 截圖「搵工廠同款」並計加入方案後嘅到岸增量、知乎正反兩方原話（`zhihu_perspectives`）。
 
 所有數字（價格、運費、關稅、合規、能否進門）都由程式計算；大模型只負責理解需求、做決定和調用工具。對話模型可以接任意 OpenAI 兼容接口（默認 DeepSeek），在 `.env.local` 裡設定 `LLM_BASE_URL`、`LLM_API_KEY`、`LLM_MODEL`。
 
@@ -34,6 +42,8 @@ npm run dev                     # http://localhost:3000
 - 舊數據遷移：首頁會自動把有內容嘅舊方案遷移成「房屋 + 方案」；連空方案一齊遷移用 `npx tsx scripts/migrate-homes.ts --all`。
 - 智能體回歸測試（需要 key）：`npx tsx --env-file=.env.local scripts/agent-eval.ts`。
 - 沒有 key 時驗證整條鏈路：`npx tsx scripts/mock-llm.ts` 啟動模擬接口，再用 `LLM_BASE_URL=http://localhost:4010/v1 LLM_API_KEY=mock npm run dev` 啟動。
+- 落單流程單元測試（唔使 key）：`npx tsx --test scripts/flow.test.ts`；逐項驗收：開住 dev server 再跑 `bash scripts/verify-plan.sh http://localhost:3000`。
+- 「搵同款」睇截圖要視覺模型：`.env.local` 設 `PRODUCT_VISION_BASE_URL / PRODUCT_VISION_API_KEY / PRODUCT_VISION_MODEL`（冇設就用戶型識別嗰套 `FLOORPLAN_VISION_*`；都冇就只讀文字描述）。
 - 效果圖需要安裝 Blender，見下文「效果圖（後端渲染）」。
 - 演示腳本見 `docs/demo.md`。
 
@@ -126,7 +136,16 @@ src/app/d/[id]/page.tsx     方案導出頁：採購清單 + 詢價單，可分�
 src/lib/home/catalog.ts     大灣區家居示意目錄
 src/lib/home/markets.ts     目的地市場參數（示意）
 src/lib/home/layout.ts      擺放引擎：校驗與自動佈置、搭配規則
-src/lib/home/budget.ts      到岸預算、電器合規
+src/lib/home/budget.ts      到岸預算（含內地段、保險、安裝、區間、本地零售對比）、電器合規、送貨入屋
+src/lib/home/rules.ts       落單前規則庫：床褥尺寸、氣候、檢疫、易碎、當地規定
+src/lib/home/timeline.ts    入住日倒排時間線
+src/lib/home/pool.ts        同項目拼櫃
+src/lib/home/quotes.ts      工廠回價：校驗、規則解析、逐項審閱；quoteParse.ts 用對話模型整理微信回覆
+src/lib/home/match.ts       搵工廠同款
+src/lib/home/checklists.ts  驗貨清單、到貨驗收清單
+src/lib/home/share.ts       配家實錄分享文章
+src/app/q/[id]/[no]         工廠在線回價頁（簡體中文）
+src/components/home/Flow.tsx  工作台右欄：區間 / 時間線 + 訂單進度 / 拼櫃 / 工廠回價 / 搵同款
 src/lib/agent/llm.ts        OpenAI 兼容客戶端（工具調用）
 src/lib/agent/tools.ts      智能體工具
 src/lib/agent/agent.ts      智能體主循環

@@ -24,11 +24,11 @@ export function listFloorplans(): Floorplan[] {
 }
 
 const ROOM_NAMES: Record<string, { kind: Room["kind"]; name: I18n }> = {
-  卧室: { kind: "bedroom", name: { en: "Bedroom", "zh-Hant": "睡房", ja: "寝室" } },
-  客厅: { kind: "living", name: { en: "Living / Dining", "zh-Hant": "客飯廳", ja: "リビング・ダイニング" } },
-  厨房: { kind: "kitchen", name: { en: "Kitchen", "zh-Hant": "廚房", ja: "キッチン" } },
-  卫生间: { kind: "bathroom", name: { en: "Bathroom", "zh-Hant": "浴室", ja: "浴室" } },
-  阳台: { kind: "balcony", name: { en: "Balcony", "zh-Hant": "露台", ja: "バルコニー" } },
+  卧室: { kind: "bedroom", name: { en: "Bedroom", "zh-Hans": "卧室", "zh-Hant": "睡房", ja: "寝室" } },
+  客厅: { kind: "living", name: { en: "Living / Dining", "zh-Hans": "客饭厅", "zh-Hant": "客飯廳", ja: "リビング・ダイニング" } },
+  厨房: { kind: "kitchen", name: { en: "Kitchen", "zh-Hans": "厨房", "zh-Hant": "廚房", ja: "キッチン" } },
+  卫生间: { kind: "bathroom", name: { en: "Bathroom", "zh-Hans": "浴室", "zh-Hant": "浴室", ja: "浴室" } },
+  阳台: { kind: "balcony", name: { en: "Balcony", "zh-Hans": "露台", "zh-Hant": "露台", ja: "バルコニー" } },
 };
 
 type RawPt = { x: number; y: number };
@@ -62,8 +62,8 @@ function loadRealsee(): Floorplan {
   const rooms = splitTJunctions(rooms0);
   cache = {
     id: REALSEE_ID,
-    name: { en: "Realsee 3D-scanned flat (~51 m²)", "zh-Hant": "如視實景掃描戶型（約 51㎡）", ja: "Realsee 実測スキャン住戸（約51㎡）" },
-    blurb: { en: "Real scan data · 1 bedroom", "zh-Hant": "真實掃描數據・一房", ja: "実測データ・1寝室" },
+    name: { en: "Realsee 3D-scanned flat (~51 m²)", "zh-Hans": "如视实景扫描户型（约 51㎡）", "zh-Hant": "如視實景掃描戶型（約 51㎡）", ja: "Realsee 実測スキャン住戸（約51㎡）" },
+    blurb: { en: "Real scan data · 1 bedroom", "zh-Hans": "真实扫描数据・一房", "zh-Hant": "真實掃描數據・一房", ja: "実測データ・1寝室" },
     source: "Realsee open-works (debug dataset) · " + DEMO_WORK,
     rooms,
     doors,

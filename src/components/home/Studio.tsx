@@ -11,13 +11,14 @@ import { explainBudget } from "@/lib/home/budgetExplain";
 import type { AgentEvent, Budget, CatalogItem, ChatArtifact, ComplianceIssue, Design, Finishes, Floorplan, ImportedFloorplan, Lang, Market, ToolTrace, UtilityPoint } from "@/lib/home/types";
 import type { HomeSummary, PlanSummary } from "@/lib/home/summary";
 import { BRIEF_KEY, Brand, Icon, LangSwitch, PlanOutlineSvg, checkLabel, count, money, rememberLang } from "./ui";
+import { BudgetExtras, PoolCard, QuotesCard, SimilarCard, TimelineCard, freightLabel } from "./Flow";
 
 const Scene3D = dynamic(() => import("./Scene3D"), { ssr: false, loading: () => <div className="scene-loading">3D…</div> });
 
 type State = { design: Design; budget: Budget; compliance: ComplianceIssue[] };
 type FpSummary = { id: string; name: Record<Lang, string>; blurb: Record<Lang, string>; market?: string; area: number; bedrooms: number };
 type Pending = { user: string; tools: ToolTrace[]; artifacts: ChatArtifact[] } | null;
-type DesignPatch = { market?: string; lang?: string; floorplanId?: string; access?: Partial<Access>; finishes?: Finishes; utilityPoints?: UtilityPoint[]; importedFloorplan?: ImportedFloorplan; expectedFloorplanRevision?: number; replacePlan?: boolean; title?: string };
+type DesignPatch = { market?: string; lang?: string; floorplanId?: string; access?: Partial<Access>; finishes?: Finishes; utilityPoints?: UtilityPoint[]; importedFloorplan?: ImportedFloorplan; expectedFloorplanRevision?: number; replacePlan?: boolean; title?: string; moveIn?: string | null; project?: string; orderStage?: { stage: string; done: boolean } };
 type View = "design" | "plan" | "panorama" | "photo" | "walls" | "utilities" | "delivery";
 type RenderInfo = { id: string; status: string; quality: string; roomId: string };
 
@@ -29,6 +30,7 @@ const ARTIFACT_LABEL = {
 } as const;
 const planKey = (homeId: string) => `kanshan-plan:${homeId}`;
 const SEG_COLORS = ["#a9c49f", "#d9b878", "#e7cfa6", "#f5f1ea"];
+const KIND_LABEL = { electric: "compliance", access: "access", size: "kindSize", climate: "kindClimate", quarantine: "kindQuarantine", fragile: "kindFragile", local: "kindLocal" } as const;
 
 class SceneBoundary extends Component<{ fallback: ReactNode; children: ReactNode }, { failed: boolean }> {
   state = { failed: false };
@@ -324,7 +326,7 @@ export default function Studio({ homeId }: { homeId: string }) {
   const check = checkLabel(st.compliance.filter((c) => c.level === "risk").length, st.compliance.filter((c) => c.level === "warn").length, lang, t);
   const homeMeta = [market?.name[lang], home.outline ? `${home.outline.area} m²` : null].filter(Boolean).join(" · ");
   const homeView = isHomeView(view);
-  const segs = b.totalCny > 0 ? [b.goodsCny, b.shippingCny, b.dutyCny, b.taxCny].map((v) => (v / b.totalCny) * 100) : [];
+  const segs = b.totalCny > 0 ? [b.goodsCny, b.originCny + b.shippingCny + b.insuranceCny, b.dutyCny + b.taxCny, b.assemblyCny].map((v) => (v / b.totalCny) * 100) : [];
 
   const importDialog = importOpen && (
     <FloorplanImport lang={lang} onClose={() => setImportOpen(false)} onSave={async (plan) => {
@@ -587,13 +589,14 @@ export default function Studio({ homeId }: { homeId: string }) {
                 {segs.map((w, i) => <i key={i} style={{ width: `${w}%`, background: SEG_COLORS[i] }} />)}
               </div>
             )}
+            {market && <BudgetExtras b={b} market={market} lang={lang} t={t} />}
             <div className="budget-lines">
               {explainBudget(b, market!, lang).map((row) => (
                 <details key={row.key}>
                   <summary>
                     <span>
                       {t(row.key)}
-                      {row.key === "freight" && ` · ${b.cbm} m³ · ${b.freightMode === "FCL20" ? `${b.containers}× ${t("fcl")}` : t("lcl")}`}
+                      {row.key === "freight" && ` · ${b.cbm} m³ · ${freightLabel(b, t)}`}
                     </span>
                     <b>{row.cny !== undefined ? fmt(row.cny) : `${b.leadDays} + ${b.shipDays} ${t("days")}`}</b>
                   </summary>
@@ -610,7 +613,7 @@ export default function Studio({ homeId }: { homeId: string }) {
               <ul className="checks">
                 {st.compliance.map((c, i) => (
                   <li key={i} className={c.level} onMouseEnter={() => setHl(c.uid)} onMouseLeave={() => setHl(null)}>
-                    <span className="check-tag">{c.level === "risk" ? "RISK" : "CHECK"} · {c.kind === "access" ? t("access") : t("compliance")}</span>
+                    <span className="check-tag">{c.level === "risk" ? "RISK" : c.level === "warn" ? "CHECK" : t("tagNote")} · {t(KIND_LABEL[c.kind])}</span>
                     {c.message[lang]}
                   </li>
                 ))}
@@ -618,7 +621,19 @@ export default function Studio({ homeId }: { homeId: string }) {
             </div>
           )}
 
-          {design.placements.length > 0 && !pending && <ComparePlans designId={design.id} version={JSON.stringify(design.placements) + design.market + design.messages.length} t={t} lang={lang} onApply={(s) => { setSt(s); void refreshHome(); }} />}
+          {design.placements.length > 0 && !pending && <ComparePlans designId={design.id} version={JSON.stringify(design.placements) + design.market + design.messages.length + JSON.stringify(design.quotes ?? [])} t={t} lang={lang} currency={b.currency} onApply={(s) => { setSt(s); void refreshHome(); }} />}
+
+          {design.placements.length > 0 && market && (() => {
+            const flow = { st, market, lang, t, locked, onState: (s: State) => { setSt(s); void refreshHome(); }, patch: (body: Record<string, unknown>) => patch(body as DesignPatch) };
+            return (
+              <>
+                <TimelineCard {...flow} />
+                <PoolCard {...flow} />
+                <QuotesCard {...flow} />
+              </>
+            );
+          })()}
+          {readyPlan && market && !pending && <SimilarCard st={st} market={market} lang={lang} t={t} locked={locked} onState={(s) => { setSt(s); void refreshHome(); }} patch={(body) => patch(body as DesignPatch)} />}
 
           <div className="soft-card">
             <div className="row-between">
@@ -653,6 +668,7 @@ export default function Studio({ homeId }: { homeId: string }) {
               <span className="eyebrow">{t("zhihu")}</span>
               {design.notes.map((n, i) => (
                 <a key={i} className="zh-note" href={n.url} target="_blank" rel="noreferrer">
+                  {n.stance && <span className={`chip ${n.stance === "pro" ? "ok" : "warn"}`}>{t(n.stance === "pro" ? "stancePro" : "stanceCon")}{n.decision ? ` · ${n.decision}` : ""}</span>}
                   <blockquote>「{n.quote}」</blockquote>
                   <span>@{n.author} · ✓ {t("verified")} ↗</span>
                 </a>
@@ -734,10 +750,13 @@ function HomeVr({ designId, t }: { designId: string; t: (key: keyof typeof T) =>
 type VariantInfo = { mode: "save" | "premium"; totalLocal: number; currency: string; swaps: { uid: string }[] };
 
 /** 省钱版 / 当前 / 品质版 三栏对比，一键采用 */
-function ComparePlans(props: { designId: string; version: string; t: (k: keyof typeof T) => string; lang: Lang; onApply: (s: State) => void }) {
+function ComparePlans(props: { designId: string; version: string; t: (k: keyof typeof T) => string; lang: Lang; currency: string; onApply: (s: State) => void }) {
   const { t } = props;
   const [data, setData] = useState<{ current: number; variants: VariantInfo[] } | null>(null);
   const [busy, setBusy] = useState(false);
+  const [target, setTarget] = useState("");
+  const [fit, setFit] = useState<(VariantInfo & { reached: boolean; target: number }) | null>(null);
+  useEffect(() => setFit(null), [props.version]);
   useEffect(() => {
     let live = true;
     fetch(`/api/designs/${props.designId}/variants`)
@@ -791,6 +810,33 @@ function ComparePlans(props: { designId: string; version: string; t: (k: keyof t
         {col(t("planCurrent"), data.current)}
         {col(t("planPremium"), prem?.totalLocal ?? data.current, prem)}
       </div>
+      <form className="fit-row" onSubmit={async (e) => {
+        e.preventDefault();
+        const n = Number(target);
+        if (!(n > 0)) return;
+        setBusy(true);
+        const j = await fetch(`/api/designs/${props.designId}/variants?target=${n}`).then((r) => r.json()).catch(() => null);
+        setFit(j?.fit ?? null);
+        setBusy(false);
+      }}>
+        <span className="muted small">{t("fitBudget")}</span>
+        <input type="number" min={1} inputMode="decimal" value={target} onChange={(e) => setTarget(e.target.value)} placeholder={props.currency} aria-label={t("fitBudget")} />
+        <button className="btn-pill ghost small" disabled={busy || !(Number(target) > 0)}>{t("fitGo")}</button>
+      </form>
+      {fit && (
+        <div className="fit-result small">
+          <b>{props.currency} {Math.round(fit.totalLocal).toLocaleString("en")}</b> · {fit.swaps.length} {t("swapsN")}
+          {!fit.reached && <p className="muted tiny">{t("notReached")}</p>}
+          {fit.swaps.length > 0 && (
+            <button type="button" className="btn-pill primary small" disabled={busy} onClick={async () => {
+              setBusy(true);
+              const s: State = await fetch(`/api/designs/${props.designId}/variants`, { method: "POST", body: JSON.stringify({ mode: "fit", target: fit.target }) }).then((r) => r.json());
+              props.onApply(s);
+              setBusy(false);
+            }}>{t("apply")}</button>
+          )}
+        </div>
+      )}
     </div>
   );
 }
@@ -962,7 +1008,7 @@ function Bubble({ role, content, tools, lang, working }: { role: "user" | "assis
             {tools.map((x, i) => (
               <span key={i} className={`tool ${x.ok ? "" : "fail"}`} title={x.summary}>
                 {TOOL_LABEL[x.name]?.[lang] ?? x.name}
-                {x.summary && ["place_item", "replace_item", "get_budget", "zhihu_experience", "set_market"].includes(x.name) ? ` · ${x.summary}` : ""}
+                {x.summary && ["place_item", "replace_item", "get_budget", "zhihu_experience", "set_market", "set_move_in", "fit_budget", "pool_estimate", "find_similar", "zhihu_perspectives"].includes(x.name) ? ` · ${x.summary}` : ""}
               </span>
             ))}
           </div>

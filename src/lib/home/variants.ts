@@ -1,52 +1,102 @@
 // 方案对比：在当前摆放的基础上，同品类换成更省钱 / 更有品质的款，位置尽量不动（放不下就在同房间重新找位置）。
+// 按预算自动配：给一个目标到岸价，贪心地换款，先用最少的换款压到预算内，有余量再升级。
 // 纯规则计算，不调用模型，所以结果稳定、可复现。
 import { CATALOG, findItem } from "./catalog";
 import { computeBudget } from "./budget";
 import { designFloorplan } from "./floorplan";
 import { autoPlace, validate } from "./layout";
-import type { Design, Placement } from "./types";
+import type { CatalogItem, Design, Floorplan, Placement } from "./types";
 
-export type VariantMode = "save" | "premium";
+export type VariantMode = "save" | "premium" | "fit";
 export type Swap = { uid: string; from: string; to: string };
-export type Variant = { mode: VariantMode; placements: Placement[]; swaps: Swap[]; totalLocal: number; currency: string };
+export type Variant = { mode: VariantMode; placements: Placement[]; swaps: Swap[]; totalLocal: number; currency: string; target?: number; reached?: boolean };
 
-export function makeVariant(d: Design, mode: VariantMode): Variant {
+// 同品类、至少共享一种风格的候选
+const pool = (cur: CatalogItem) => CATALOG.filter((x) => x.category === cur.category && x.id !== cur.id && x.styles.some((s) => cur.styles.includes(s)));
+
+/** 把所有 itemId === from 的摆放换成 to；放不下的件保留原款。返回新摆放和实际换掉的件 */
+function swapAll(fp: Floorplan, placements: Placement[], from: string, to: string): { placements: Placement[]; swaps: Swap[] } {
+  let out = [...placements];
+  const swaps: Swap[] = [];
+  for (const p of placements.filter((q) => q.itemId === from)) {
+    const others = out.filter((q) => q.uid !== p.uid);
+    let np: Placement | null = { ...p, itemId: to };
+    if (!validate(fp, others, np).ok) np = autoPlace(fp, others, p.uid, to, p.roomId);
+    if (!np) continue;
+    out = [...others, np];
+    swaps.push({ uid: p.uid, from, to });
+  }
+  return { placements: out, swaps };
+}
+
+function keepOrder(original: Placement[], next: Placement[]) {
+  const order = new Map(original.map((p, i) => [p.uid, i]));
+  return [...next].sort((a, b) => (order.get(a.uid) ?? 0) - (order.get(b.uid) ?? 0));
+}
+
+export function makeVariant(d: Design, mode: "save" | "premium"): Variant {
   const fp = designFloorplan(d);
   let placements = [...d.placements];
   const swaps: Swap[] = [];
   // 同款的多件（4 把餐椅、2 个床头柜）统一换成同一款
-  const chosen = new Map<string, string>();
-  for (const p of d.placements) {
-    const cur = findItem(p.itemId);
+  for (const id of [...new Set(d.placements.map((p) => p.itemId))]) {
+    const cur = findItem(id);
     if (!cur) continue;
-    let target = chosen.get(cur.id);
-    if (!target) {
-      // 只在风格相同（至少共享一种风格）的同品类商品里换，整体风格不跑偏
-      const pool = CATALOG.filter((x) => x.category === cur.category && x.id !== cur.id && x.styles.some((s) => cur.styles.includes(s)));
-      pool.sort((a, b) => (mode === "save" ? a.priceCny - b.priceCny : b.priceCny - a.priceCny));
-      const better = pool.filter((x) => (mode === "save" ? x.priceCny < cur.priceCny : x.priceCny > cur.priceCny));
-      target = cur.id;
-      for (const cand of better) {
-        const others = placements.filter((q) => q.uid !== p.uid);
-        const same: Placement = { ...p, itemId: cand.id };
-        if (validate(fp, others, same).ok || autoPlace(fp, others, p.uid, cand.id, p.roomId)) {
-          target = cand.id;
-          break;
-        }
-      }
-      chosen.set(cur.id, target);
+    const better = pool(cur)
+      .filter((x) => (mode === "save" ? x.priceCny < cur.priceCny : x.priceCny > cur.priceCny))
+      .sort((a, b) => (mode === "save" ? a.priceCny - b.priceCny : b.priceCny - a.priceCny));
+    for (const cand of better) {
+      const r = swapAll(fp, placements, id, cand.id);
+      if (!r.swaps.length) continue;
+      placements = r.placements;
+      swaps.push(...r.swaps);
+      break;
     }
-    if (target === cur.id) continue;
-    const others = placements.filter((q) => q.uid !== p.uid);
-    let np: Placement | null = { ...p, itemId: target };
-    if (!validate(fp, others, np).ok) np = autoPlace(fp, others, p.uid, target, p.roomId);
-    if (!np) continue;
-    placements = [...others, np];
-    swaps.push({ uid: p.uid, from: cur.id, to: target });
   }
-  // 保持原来的顺序，界面上的清单不会乱跳
-  const order = new Map(d.placements.map((p, i) => [p.uid, i]));
-  placements.sort((a, b) => (order.get(a.uid) ?? 0) - (order.get(b.uid) ?? 0));
-  const b = computeBudget(placements, d.market);
+  placements = keepOrder(d.placements, placements);
+  const b = computeBudget(placements, d.market, d.quotes);
   return { mode, placements, swaps, totalLocal: b.totalLocal, currency: b.currency };
+}
+
+/** 按目标到岸价（当地货币）自动换款 */
+export function fitBudget(d: Design, target: number): Variant {
+  const fp = designFloorplan(d);
+  const total = (ps: Placement[]) => computeBudget(ps, d.market, d.quotes).totalLocal;
+  let placements = [...d.placements];
+  let current = total(placements);
+  const step = (dir: "down" | "up") => {
+    let best: { placements: Placement[]; total: number } | null = null;
+    for (const id of new Set(placements.map((p) => p.itemId))) {
+      const cur = findItem(id);
+      if (!cur) continue;
+      for (const cand of pool(cur).filter((x) => (dir === "down" ? x.priceCny < cur.priceCny : x.priceCny > cur.priceCny))) {
+        const r = swapAll(fp, placements, id, cand.id);
+        if (!r.swaps.length) continue;
+        const t = total(r.placements);
+        // 往下：省得最多的一步（换得最少就能进预算）；往上：不超预算的前提下升级最多的一步
+        if (dir === "down" ? !best || t < best.total : t <= target && (!best || t > best.total)) best = { placements: r.placements, total: t };
+      }
+    }
+    return best;
+  };
+  for (let i = 0; i < 40 && current > target; i++) {
+    const s = step("down");
+    if (!s || s.total >= current) break;
+    ({ placements } = s);
+    current = s.total;
+  }
+  for (let i = 0; i < 40 && current < target * 0.97; i++) {
+    const s = step("up");
+    if (!s || s.total <= current) break;
+    ({ placements } = s);
+    current = s.total;
+  }
+  placements = keepOrder(d.placements, placements);
+  const b = computeBudget(placements, d.market, d.quotes);
+  // 同一件可能先降后升，只保留最终和原来不同的
+  const finalSwaps = placements.flatMap((p) => {
+    const orig = d.placements.find((q) => q.uid === p.uid);
+    return orig && orig.itemId !== p.itemId ? [{ uid: p.uid, from: orig.itemId, to: p.itemId }] : [];
+  });
+  return { mode: "fit", placements, swaps: finalSwaps, totalLocal: b.totalLocal, currency: b.currency, target, reached: b.totalLocal <= target };
 }

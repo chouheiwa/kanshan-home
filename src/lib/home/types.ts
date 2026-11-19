@@ -1,7 +1,7 @@
 // 家装智能体的领域类型。长度单位一律是米（m），角度是度（0/90/180/270）。
 
-export type Lang = "en" | "zh-Hant" | "ja";
-export const LANGS: Lang[] = ["en", "zh-Hant", "ja"];
+export type Lang = "en" | "zh-Hans" | "zh-Hant" | "ja";
+export const LANGS: Lang[] = ["en", "zh-Hans", "zh-Hant", "ja"];
 export type I18n = Record<Lang, string>;
 
 export type Pt = { x: number; z: number };
@@ -47,6 +47,7 @@ export type CatalogItem = {
   leadDays: number;
   cbm: number; // 包装体积（立方米），用于海运估算
   electric?: { voltages: string[]; plugSwap: boolean; certs: string[] }; // 带电产品
+  mattress?: [number, number]; // 床：按哪种床垫尺寸做的内框（宽×长，厘米）
   wallAligned: boolean; // 是否靠墙摆放（床、柜、沙发）
   model?: string; // 写实模型（public/models/<id>，Poly Haven CC0）；没有则用程序化外形
 };
@@ -64,7 +65,13 @@ export type Market = {
   salesTax: number; // GST / VAT / 消费税
   shipPerCbmCny: number; // 拼箱海运 + 目的港清关派送（示意，人民币/立方米）
   fcl20Cny: number; // 20 尺整柜海运 + 目的港清关派送（示意，人民币/柜，约可装 28m³）
+  fcl40Cny: number; // 40 尺高柜（示意，人民币/柜，家具约可装 60m³）
   shipDays: string;
+  clearDays: number; // 到港后清关 + 派送的天数（示意）
+  assemblyCny: number; // 上门安装，每件拆装家具（示意，折合人民币）
+  retail: [number, number]; // 本地同类零售价 ≈ 出厂价 × 倍数（低、高），示意
+  humid: boolean; // 全年湿热
+  beds: { name: string; w: number; l: number }[]; // 当地常见床垫尺寸（厘米）
 };
 
 export type Placement = {
@@ -89,10 +96,12 @@ export type Home = {
   importedFloorplan?: ImportedFloorplan;
   access?: Access;
   utilityPoints?: UtilityPoint[];
+  moveIn?: string; // 计划入住日 YYYY-MM-DD（拿钥匙 / 交房后）
+  project?: string; // 楼盘 / BTO 项目名，用于同项目拼柜
 };
 
 /** 方案里跟房屋同步的字段（方案保留一份副本，智能体和预算直接读方案）。 */
-export const HOME_FIELDS = ["market", "awaitingFloorplan", "floorplanRevision", "floorplanId", "importedFloorplan", "access", "utilityPoints"] as const;
+export const HOME_FIELDS = ["market", "awaitingFloorplan", "floorplanRevision", "floorplanId", "importedFloorplan", "access", "utilityPoints", "moveIn", "project"] as const;
 export type HomeField = (typeof HOME_FIELDS)[number];
 
 export type Design = {
@@ -110,10 +119,36 @@ export type Design = {
   finishes?: Finishes;
   utilityPoints?: UtilityPoint[];
   access?: Access; // 入户门 / 电梯尺寸（米），用于大件能否进门的检查
+  moveIn?: string;
+  project?: string;
   placements: Placement[];
   messages: ChatTurn[];
   notes: Evidence[]; // 智能体引用过的知乎经验
+  quotes?: FactoryQuote[]; // 工厂回价
+  order?: Partial<Record<OrderStage, string>>; // 订单进度：节点 → 完成日期
 };
+
+/** 工厂按询价单回的报价（在线填写或粘贴微信回复后解析） */
+export type QuoteLine = { itemId: string; unitCny: number; moq?: number };
+export type FactoryQuote = {
+  rfqNo: string;
+  factory: string;
+  createdAt: number;
+  source: "form" | "text";
+  lines: QuoteLine[];
+  leadDays?: number;
+  deposit?: number; // 定金比例 0–1
+  payment?: string;
+  packaging?: string;
+  certs?: string;
+  validDays?: number;
+  totalCny?: number; // 工厂自己写的合计（用来核对）
+  notes?: string;
+  accepted?: boolean; // 采用后，到岸价按这份报价计算
+};
+
+export const ORDER_STAGES = ["rfq_sent", "quoted", "deposit", "production", "qc", "warehouse", "shipped", "arrived", "delivered"] as const;
+export type OrderStage = (typeof ORDER_STAGES)[number];
 
 export type Access = { doorW: number; doorH: number; liftDoorW: number; liftDepth: number; liftH: number };
 export const DEFAULT_ACCESS: Access = { doorW: 0.9, doorH: 2.1, liftDoorW: 0.9, liftDepth: 1.4, liftH: 2.2 };
@@ -123,29 +158,46 @@ export type ChatArtifact = { kind: (typeof RESULT_KINDS)[number]; revision: numb
 export type ChatTurn = { role: "user" | "assistant"; content: string; tools?: ToolTrace[]; artifacts?: ChatArtifact[] };
 export type ToolTrace = { name: string; summary: string; ok: boolean };
 
-export type Evidence = { query: string; quote: string; author: string; url: string; verified: boolean };
+export type Evidence = { query: string; quote: string; author: string; url: string; verified: boolean; stance?: "pro" | "con"; decision?: string };
 
-export type BudgetLine = { uid: string; itemId: string; name: string; cny: number; cbm: number; electric: boolean };
+export type BudgetLine = { uid: string; itemId: string; name: string; cny: number; cbm: number; electric: boolean; quoted: boolean };
 export type Budget = {
   market: string;
   currency: string;
   lines: BudgetLine[];
   goodsCny: number;
+  originCny: number; // 工厂到集货仓拖车 + 出口报关
   shippingCny: number;
-  freightMode: "LCL" | "FCL20";
+  freightMode: "LCL" | "FCL";
   lclCny: number;
   fclCny: number;
   containers: number;
+  fcl20: number; // 整柜方案里 20 尺柜的数量
+  fcl40: number; // 40 尺高柜的数量
+  fill: number; // 整柜装载率 0–1（拼箱时为 20 尺柜的装载率，供凑柜参考）
+  breakEvenCbm: number; // 超过这个体积，整柜比拼箱便宜
+  insuranceCny: number;
   dutyCny: number;
   taxCny: number;
+  assemblyCny: number;
+  assemblyItems: number;
   totalCny: number;
   totalLocal: number;
+  lowLocal: number; // 区间：报价、运价、汇率的波动
+  highLocal: number;
+  confidence: "sample" | "partial" | "quoted"; // 示意价 / 部分已报价 / 全部按工厂报价
+  quotedItems: number;
+  retailLowLocal: number; // 本地同类零售参考
+  retailHighLocal: number;
+  savingLocal: number; // 相对本地零售中位数节省
+  savingPct: number;
   cbm: number;
   leadDays: number;
   shipDays: string;
 };
 
-export type ComplianceIssue = { uid: string; itemId: string; level: "warn" | "risk"; kind: "electric" | "access"; message: I18n };
+export type ComplianceKind = "electric" | "access" | "size" | "climate" | "quarantine" | "fragile" | "local";
+export type ComplianceIssue = { uid: string; itemId: string; level: "info" | "warn" | "risk"; kind: ComplianceKind; message: I18n };
 
 export type AgentEvent =
   | { type: "tool"; name: string; summary: string; ok: boolean }

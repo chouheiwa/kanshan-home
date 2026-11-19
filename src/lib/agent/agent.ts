@@ -2,13 +2,14 @@
 import { chat, type Msg } from "./llm";
 import { TOOL_DEFS, runTool } from "./tools";
 import { findItem } from "../home/catalog";
-import { findMarket } from "../home/markets";
+import { CN_NAME, findMarket } from "../home/markets";
 import { designFloorplan } from "../home/floorplan";
 import { chatArtifact } from "../home/conversation";
 import type { AgentEvent, ChatArtifact, Design, Lang, ToolTrace } from "../home/types";
 
 const LANG_RULE: Record<Lang, string> = {
   en: "Reply in English.",
+  "zh-Hans": "用简体中文（普通话书面语）回复。",
   "zh-Hant": "用繁體中文、香港粵語口語回覆（例如「呢張梳化」「放喺窗邊」）。",
   ja: "日本語（です・ます調）で返答してください。",
 };
@@ -32,13 +33,22 @@ How to work:
 3. Pick items with search_catalog (search all the categories you need in ONE call via "categories"), then place them ONE BY ONE with place_item. Put the main piece first (sofa, bed), then use near_uid for things that belong together (rug + coffee table in front of the sofa, chairs at the dining table, nightstand by the bed), and facing_uid for things that face each other across the room (TV cabinet facing the sofa). The engine computes exact positions; you only choose room / near_uid / facing_uid. Do not spend many steps polishing positions: if an adjustment fails twice, keep what works and move on.
 4. If a placement fails, read the reason and adapt (smaller item, other room, remove something). Never claim something is placed unless the tool succeeded.
 5. When the turn changes furniture, finish it with get_budget (even if some pieces could not be placed). Once you have called get_budget and the plan fits the brief, STOP calling placement tools and write the reply — do not keep nudging positions. Then report the landed cost in the local currency, the lead time, the freight mode (shared container vs own container), and any issues it returns: electrical compliance (voltage / plug / certification) and delivery access (items that may not fit through the front door or lift). These come only from the tool — never invent numbers.
-5b. If the user is over budget, wants it cheaper / nicer, or asks for options, call compare_plans and summarise the budget and premium versions; tell them they can apply one with "Use this" in the Compare plans panel.
-6. When useful, call zhihu_experience (Simplified Chinese query) to bring one real first-hand tip from Zhihu, e.g. about shipping furniture overseas, solid wood in humid climates, or ordering from Foshan factories. Quote it briefly (translated) and credit the author.
+5a. get_budget also returns a cost range, the local retail comparison and a move-in timeline. Mention the saving vs local retail in one line, and the latest date to send RFQs if a move-in date is set. If the user mentions when they get the keys or move in, call set_move_in first. Mention bed-size warnings (local mattress sizes differ from Chinese ones) whenever they appear.
+5b. If the user is over budget, wants it cheaper / nicer, or asks for options, call compare_plans and summarise the budget and premium versions; tell them they can apply one with "Use this" in the Compare plans panel. If they give a target number, call fit_budget with it instead.
+5c. If the user asks about sharing a container with neighbours, the same BTO / project, or cutting freight, call pool_estimate. If they describe a product they saw locally (store, link, price), call find_similar and compare its price with what the factory version adds to the landed total.
+6. When useful, call zhihu_experience (Simplified Chinese query) to bring one real first-hand tip from Zhihu, e.g. about shipping furniture overseas, solid wood in humid climates, or ordering from Foshan factories. Quote it briefly (translated) and credit the author. When the user is weighing a trade-off (solid wood vs board, leather vs fabric, LCL vs own container), call zhihu_perspectives to show one view for and one against.
 7. Keep replies short and skimmable: a one-line summary, then bullets. Mention that catalog items, freight, duty and tax are sample estimates when you show prices.
 8. Use show_result when the user wants a result: walls for the wall review, panorama for interactive 360°, panorama-image when the user asks to export a panorama, design for the layout. For service routing always use draft_utilities with saved points or explicitly supplied coordinates. If points are missing, direct the user to mark them in the utility editor, then continue in chat. Never infer existing electrical or plumbing points. Rendering files takes time; say the export is queued or opened, never claim it has finished. When the user asks for one change, keep all unrelated settings and placements.`;
 }
 
 const MAX_STEPS = 24;
+
+/** 实木保养的知乎查询按目的地气候选词：「回南天」是广东、香港的说法，热带用「潮湿 发霉」 */
+export function woodQueries(market: string, dest: string): string[] {
+  if (market === "HK") return ["实木家具 回南天 防潮 保养", "实木家具 开裂 原因", "实木家具 潮湿 开裂 保养"];
+  if (findMarket(market)?.humid) return [`实木家具 ${dest} 潮湿 发霉`, "热带 潮湿 实木家具 保养", "实木家具 潮湿 开裂 保养", "实木家具 开裂 原因"];
+  return [`实木家具 ${dest} 干燥 开裂`, "实木家具 开裂 原因", "实木家具 暖气 干燥 保养"];
+}
 
 function conversationHistory(messages: Design["messages"]): Msg[] {
   // Keep the original brief alongside a bounded window of recent exchanges.
@@ -111,7 +121,7 @@ export async function runAgent(design: Design, userText: string, emit: (e: Agent
   // 不靠模型自觉：缺哪条就由系统去查，再让模型把引用写进回复。每份设计只补一次。
   if (opts.zhihu !== false && traces.some((trace) => trace.ok && trace.name === "place_item") && d.placements.length > 0) {
     const m2 = findMarket(d.market);
-    const dest = { SG: "新加坡", MY: "马来西亚", AU: "澳大利亚", JP: "日本", HK: "香港", US: "美国", AE: "阿联酋" }[d.market] ?? m2?.name.en ?? "海外";
+    const dest = CN_NAME[d.market] ?? m2?.name.en ?? "海外";
     const isFreight = (q: string) => /海运|货代|拼柜|拼箱|物流|运输|搬家|清关|出口/.test(q);
     // 知乎搜索对措辞很敏感：每类准备几条候选，依次试，查到一条就停
     const needs: { topic: string; queries: string[] }[] = [];
@@ -121,7 +131,7 @@ export async function runAgent(design: Design, userText: string, emit: (e: Agent
     if (d.notes.length + needs.length < 2)
       needs.push(
         woody
-          ? { topic: "solid wood care", queries: ["实木家具 回南天 防潮 保养", "实木家具 开裂 原因", "实木家具 潮湿 开裂 保养"] }
+          ? { topic: "solid wood care", queries: woodQueries(d.market, dest) }
           : { topic: "buying from Foshan factories", queries: ["佛山 家具 工厂 直接买 注意事项", "佛山乐从 买家具 经验", "家具厂 验货 注意事项"] },
       );
     const added: string[] = [];

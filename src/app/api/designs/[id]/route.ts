@@ -8,7 +8,8 @@ import { findMarket } from "@/lib/home/markets";
 import { designFloorplan, listFloorplans } from "@/lib/home/floorplan";
 import { applyConversationPlan } from "@/lib/home/conversation";
 import { object, validateImportedPlan } from "@/lib/home/importPlan";
-import { LANGS, type Lang } from "@/lib/home/types";
+import { LANGS, ORDER_STAGES, type Lang, type OrderStage } from "@/lib/home/types";
+import { validDate } from "@/lib/home/timeline";
 
 export async function GET(_req: Request, ctx: { params: Promise<{ id: string }> }) {
   const id = (await ctx.params).id;
@@ -48,6 +49,24 @@ export async function PATCH(req: Request, ctx: { params: Promise<{ id: string }>
       }
       if (access) d.access = mergeAccess(d.access, object(access));
       if (typeof body.title === "string") d.title = body.title.trim().slice(0, 60) || undefined;
+      if (body.moveIn !== undefined) {
+        if (body.moveIn === null || body.moveIn === "") delete d.moveIn;
+        else if (validDate(body.moveIn)) d.moveIn = body.moveIn;
+        else throw new Error("Use a move-in date like 2027-03-01.");
+      }
+      if (typeof body.project === "string") {
+        const project = body.project.replace(/[\x00-\x1f\x7f]/g, " ").trim().slice(0, 80);
+        if (project) d.project = project;
+        else delete d.project;
+      }
+      if (body.orderStage !== undefined) {
+        const { stage, done } = object(body.orderStage);
+        if (!ORDER_STAGES.includes(stage as OrderStage)) throw new Error("Unknown order stage.");
+        const order = { ...d.order };
+        if (done) order[stage as OrderStage] = new Date().toISOString().slice(0, 10);
+        else delete order[stage as OrderStage];
+        d.order = order;
+      }
       if (body.finishes !== undefined) d.finishes = validateFinishes(body.finishes);
       if (body.utilityPoints !== undefined) {
         if (d.awaitingFloorplan) throw new Error("Add a floor plan before marking service points.");

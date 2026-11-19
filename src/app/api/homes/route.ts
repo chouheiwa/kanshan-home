@@ -5,6 +5,7 @@ import { findMarket } from "@/lib/home/markets";
 import { listFloorplans } from "@/lib/home/floorplan";
 import { object, validateImportedPlan } from "@/lib/home/importPlan";
 import { mergeAccess } from "@/lib/home/access";
+import { validDate } from "@/lib/home/timeline";
 import { LANGS, type ImportedFloorplan, type Lang } from "@/lib/home/types";
 
 /** 我的房屋：每间屋连同方案摘要 */
@@ -41,10 +42,12 @@ export async function POST(req: Request) {
   if (!importedFloorplan && floorplanId !== null && (typeof floorplanId !== "string" || !listFloorplans().some((f) => f.id === floorplanId)))
     return Response.json({ error: "unknown floor plan" }, { status: 400 });
   const access = input.access && typeof input.access === "object" ? mergeAccess(undefined, object(input.access)) : undefined;
+  const project = typeof input.project === "string" ? input.project.replace(/[\x00-\x1f\x7f]/g, " ").trim().slice(0, 80) || undefined : undefined;
   const created = await createHome({
     name: name.slice(0, 60), market: market.toUpperCase(), lang: lang as Lang,
     floorplanId: importedFloorplan ? null : (floorplanId as string | null), importedFloorplan, access,
     title: typeof title === "string" ? title.slice(0, 60) : undefined,
+    moveIn: validDate(input.moveIn) ? input.moveIn : undefined, project,
   });
   return Response.json(created);
 }

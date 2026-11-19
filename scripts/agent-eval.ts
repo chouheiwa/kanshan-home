@@ -1,4 +1,4 @@
-// 智能体回归测试：用真实大模型跑 5 条典型指令，统计工具调用成功率、摆放数量、预算和回复。
+// 智能体回归测试：用真实大模型跑 9 条典型指令，统计工具调用成功率、摆放数量、预算和回复。
 // 需要 .env.local 里的 LLM_API_KEY（任意 OpenAI 兼容接口）。
 //   npx tsx --env-file=.env.local scripts/agent-eval.ts            # 默认不调用知乎（省额度）
 //   npx tsx --env-file=.env.local scripts/agent-eval.ts --zhihu    # 连知乎经验一起测
@@ -13,6 +13,10 @@ const TURNS: { say: string; expect: string[] }[] = [
   { say: "I work from home — please add a desk and chair in Bedroom 2.", expect: ["place_item"] },
   { say: "We're a bit over budget. What are our options?", expect: ["compare_plans"] },
   { say: "Can we use the floor lamp in Singapore as is? Any delivery problems?", expect: ["get_budget"] },
+  { say: "We collect our keys on 2027-03-01. When is the latest we must order?", expect: ["set_move_in"] },
+  { say: "Please fit the whole plan under SGD 5,500.", expect: ["fit_budget"] },
+  { say: "Four households in our BTO project are furnishing at the same time. Would sharing a container save us money?", expect: ["pool_estimate"] },
+  { say: "I saw a Castlery 3-seater sofa with oak legs, about 210 cm wide, for S$1,899. Can a factory make something similar for less?", expect: ["find_similar"] },
 ];
 
 async function main() {

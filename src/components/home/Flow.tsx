@@ -1,0 +1,357 @@
+"use client";
+
+// 工作台右栏的「落单流程」卡片：到岸价区间和本地零售对比、入住时间线 + 订单进度、同项目拼柜、
+// 工厂回价审阅、找工厂同款。数字都来自服务端或 lib/home 里的纯计算，界面只负责展示和提交。
+import { useEffect, useState } from "react";
+import { T } from "./i18n";
+import { explainRange } from "@/lib/home/budgetExplain";
+import { buildTimeline, DURATIONS, STEP_LABEL, timelineSummary, type TimelineStep } from "@/lib/home/timeline";
+import { ORDER_STAGES, type Budget, type ComplianceIssue, type Design, type Lang, type Market, type OrderStage } from "@/lib/home/types";
+import type { PoolEstimate } from "@/lib/home/pool";
+import type { QuoteReview } from "@/lib/home/quotes";
+import type { MatchReport } from "@/lib/home/match";
+import type { FactoryQuote } from "@/lib/home/types";
+
+type Translate = (k: keyof typeof T) => string;
+export type FlowState = { design: Design; budget: Budget; compliance: ComplianceIssue[] };
+type Props = { st: FlowState; market: Market; lang: Lang; t: Translate; locked: boolean; onState: (s: FlowState) => void; patch: (body: Record<string, unknown>) => Promise<boolean> };
+
+const fmt = (currency: string, v: number) => `${currency} ${Math.round(v).toLocaleString("en")}`;
+
+export function freightLabel(b: Budget, t: Translate) {
+  if (b.freightMode === "LCL") return t("lcl");
+  return `${[b.fcl40 ? `${b.fcl40}×40HQ` : "", b.fcl20 ? `${b.fcl20}×20GP` : ""].filter(Boolean).join(" + ")} ${t("fclOwn")}`;
+}
+
+/** 到岸价下面：可能区间、本地零售对比、已按报价的件数 */
+export function BudgetExtras({ b, market, lang, t }: { b: Budget; market: Market; lang: Lang; t: Translate }) {
+  if (!b.lines.length) return null;
+  const why = explainRange(b, market, lang);
+  return (
+    <div className="budget-extras">
+      <details>
+        <summary>
+          <span>{t("range")}</span>
+          <b>{fmt(b.currency, b.lowLocal)} – {Math.round(b.highLocal).toLocaleString("en")}</b>
+        </summary>
+        <p>{why.range}</p>
+      </details>
+      <details>
+        <summary>
+          <span>{t("retailRef")}</span>
+          <b>{fmt(b.currency, b.retailLowLocal)} – {Math.round(b.retailHighLocal).toLocaleString("en")}</b>
+        </summary>
+        <p>{why.retail}</p>
+      </details>
+      {b.savingPct > 0 && (
+        <div className="saving-chip">
+          {t("saveAbout")} <b>{b.savingPct}%</b> · {fmt(b.currency, b.savingLocal)}
+        </div>
+      )}
+      {b.quotedItems > 0 && <p className="on-dark-muted tiny">{b.quotedItems} {t("quotedN")}</p>}
+    </div>
+  );
+}
+
+// 时间线节点 ↔ 订单进度
+const STAGE_STEP: Record<OrderStage, TimelineStep | "quoted"> = {
+  rfq_sent: "rfq", quoted: "quoted", deposit: "order", production: "production", qc: "qc", warehouse: "warehouse", shipped: "depart", arrived: "arrive", delivered: "deliver",
+};
+
+/** 入住日倒排 + 订单进度打勾 */
+export function TimelineCard({ st, lang, t, locked, patch }: Props) {
+  const d = st.design;
+  const tl = buildTimeline(st.budget, d.moveIn);
+  const date = (step: TimelineStep | "quoted") => {
+    if (step !== "quoted") return tl.milestones.find((m) => m.step === step)?.date ?? "";
+    const rfq = Date.parse(`${tl.latestRfq}T00:00:00Z`);
+    return new Date(rfq + DURATIONS.quoting * 86_400_000).toISOString().slice(0, 10);
+  };
+  const order = d.order ?? {};
+  return (
+    <div className="soft-card">
+      <div className="row-between">
+        <h3 className="serif">{t("timeline")}</h3>
+        <label className="date-field">
+          <span className="muted small">{t("moveIn")}</span>
+          <input type="date" value={d.moveIn ?? ""} disabled={locked} onChange={(e) => void patch({ moveIn: e.target.value || null })} />
+        </label>
+      </div>
+      <p className={`tl-summary ${tl.fromMoveIn ? tl.status : ""}`}>{timelineSummary(tl, lang)}</p>
+      <ol className="tl">
+        {ORDER_STAGES.map((stage) => {
+          const done = order[stage];
+          return (
+            <li key={stage} className={done ? "done" : ""}>
+              <label>
+                <input type="checkbox" checked={!!done} disabled={locked} onChange={(e) => void patch({ orderStage: { stage, done: e.target.checked } })} />
+                <span>{t(`stage_${stage}` as keyof typeof T)}</span>
+              </label>
+              <small className="muted">{done ? `✓ ${done}` : `${t("planned")} ${date(STAGE_STEP[stage])}`}</small>
+            </li>
+          );
+        })}
+        <li className="tl-end">
+          <span>{STEP_LABEL.movein[lang]}</span>
+          <small className="muted">{tl.moveIn}</small>
+        </li>
+      </ol>
+    </div>
+  );
+}
+
+/** 同项目拼柜 */
+export function PoolCard({ st, market, t, locked, patch }: Props) {
+  const d = st.design;
+  const [pool, setPool] = useState<PoolEstimate | null>(null);
+  const [assume, setAssume] = useState(3);
+  const version = JSON.stringify([d.placements.length, st.budget.cbm, d.project, d.market, assume]);
+  useEffect(() => {
+    let live = true;
+    fetch(`/api/designs/${d.id}/pool?assume=${assume}`).then((r) => r.json()).then((p) => live && setPool(p)).catch(() => {});
+    return () => {
+      live = false;
+    };
+  }, [d.id, version, assume]);
+  const loc = (cny: number) => fmt(market.currency, cny * market.perCny);
+  return (
+    <div className="soft-card">
+      <h3 className="serif">{t("pool")}</h3>
+      <label className="field compact">
+        <span className="muted small">{t("project")}</span>
+        <input key={d.project ?? ""} defaultValue={d.project ?? ""} maxLength={80} placeholder={t("projectPh")} disabled={locked}
+          onBlur={(e) => e.target.value.trim() !== (d.project ?? "") && void patch({ project: e.target.value })} />
+      </label>
+      {pool && pool.cbm > 0 && (
+        <>
+          <p className="small">
+            {pool.hypothetical ? (
+              <>
+                {t("poolHypo")}{" "}
+                <select value={assume} onChange={(e) => setAssume(Number(e.target.value))} aria-label={t("households")}>
+                  {[2, 3, 4, 5, 6, 8].map((n) => <option key={n} value={n}>{n}</option>)}
+                </select>{" "}
+                {t("households")}
+              </>
+            ) : (
+              <><b>{pool.households}</b> {t("poolReal")}</>
+            )}
+            {" · "}{pool.cbm} m³ · {pool.mode === "LCL" ? t("lcl") : [pool.fcl40 ? `${pool.fcl40}×40HQ` : "", pool.fcl20 ? `${pool.fcl20}×20GP` : ""].filter(Boolean).join(" + ")}
+            {pool.mode === "FCL" ? ` · ${Math.round(pool.fill * 100)}%` : ""}
+          </p>
+          <div className="pool-grid">
+            <div><small className="muted">{t("poolSolo")}</small><b>{loc(pool.mySoloCny)}</b></div>
+            <div><small className="muted">{t("poolShare")}</small><b>{loc(pool.myShareCny)}</b></div>
+            <div className={pool.savingCny > 0 ? "good" : ""}><small className="muted">{t("poolSave")}</small><b>{loc(Math.max(0, pool.savingCny))}</b></div>
+          </div>
+        </>
+      )}
+      <p className="muted tiny">{t("poolHint")}</p>
+    </div>
+  );
+}
+
+type RfqRow = { no: string; factory: string; city: string; items: number; replyPath: string; quote?: FactoryQuote; review?: QuoteReview };
+
+/** 工厂回价：回价链接、粘贴微信回复、逐项审阅、采用报价 */
+export function QuotesCard({ st, lang, t, locked, onState }: Props) {
+  const d = st.design;
+  const [rows, setRows] = useState<RfqRow[]>([]);
+  const [open, setOpen] = useState<string | null>(null);
+  const [text, setText] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const [copied, setCopied] = useState("");
+  const version = JSON.stringify([d.placements.map((p) => p.itemId), d.market, d.quotes?.length]);
+  useEffect(() => {
+    let live = true;
+    fetch(`/api/designs/${d.id}/quotes`).then((r) => r.json()).then((j) => live && setRows(j.rfqs ?? [])).catch(() => {});
+    return () => {
+      live = false;
+    };
+  }, [d.id, version]);
+
+  async function send(no: string) {
+    setBusy(true);
+    setError("");
+    try {
+      const r = await fetch(`/api/designs/${d.id}/quotes`, { method: "POST", body: JSON.stringify({ rfqNo: no, mode: "text", text }) });
+      const j = await r.json();
+      if (!r.ok) throw new Error(j.error ?? `HTTP ${r.status}`);
+      setRows(j.rfqs);
+      setText("");
+      setOpen(null);
+      const s = await fetch(`/api/designs/${d.id}`).then((x) => x.json());
+      onState(s);
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function update(no: string, body: Record<string, unknown>) {
+    setBusy(true);
+    try {
+      const r = await fetch(`/api/designs/${d.id}/quotes`, { method: "PATCH", body: JSON.stringify({ rfqNo: no, ...body }) });
+      const j = await r.json();
+      if (r.ok) {
+        setRows(j.rfqs);
+        onState({ design: j.design, budget: j.budget, compliance: j.compliance });
+      }
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  if (!rows.length) return null;
+  return (
+    <div className="soft-card">
+      <h3 className="serif">{t("quotes")}</h3>
+      <p className="muted tiny">{t("quotesHint")}</p>
+      <ul className="quote-list">
+        {rows.map((r) => {
+          const rv = r.review;
+          return (
+            <li key={r.no}>
+              <div className="row-between">
+                <span className="small"><b>{r.factory}</b><br /><small className="muted">{r.no} · {r.city}</small></span>
+                <span className={`chip ${rv ? rv.level : ""}`}>{rv ? (rv.issues.length ? `${rv.issues.length} ⚑` : "✓") : t("awaiting")}</span>
+              </div>
+              {rv && (
+                <>
+                  <table className="quote-table">
+                    <tbody>
+                      {rv.lines.map((l) => (
+                        <tr key={l.itemId} className={l.level}>
+                          <td>{l.nameCN} ×{l.qty}</td>
+                          <td className="num">{l.unit !== undefined ? `¥${l.unit}` : "—"}</td>
+                          <td className="num muted">{l.deltaPct !== undefined ? `${l.deltaPct > 0 ? "+" : ""}${l.deltaPct}%` : ""}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                  <p className="tiny muted">{t("quotedTotal")} ¥{rv.computedTotal.toLocaleString("en")} · % = {t("vsRef")}</p>
+                  {rv.issues.length ? (
+                    <ul className="checks">{rv.issues.map((i, k) => <li key={k} className={i.level}>{i.message[lang]}</li>)}</ul>
+                  ) : <p className="small">{t("noIssues")}</p>}
+                </>
+              )}
+              <div className="quote-actions">
+                <button type="button" className="btn-pill ghost small" onClick={async () => {
+                  await navigator.clipboard.writeText(`${location.origin}${r.replyPath}`).catch(() => {});
+                  setCopied(r.no);
+                  setTimeout(() => setCopied(""), 1500);
+                }}>{copied === r.no ? t("copied") : t("replyLink")}</button>
+                <button type="button" className="btn-pill ghost small" disabled={locked || busy} onClick={() => setOpen(open === r.no ? null : r.no)}>{t("pasteReply")}</button>
+                {r.quote && (
+                  <>
+                    <button type="button" className={`btn-pill small ${r.quote.accepted ? "primary" : "ghost"}`} disabled={locked || busy} onClick={() => void update(r.no, { accepted: !r.quote!.accepted })}>
+                      {r.quote.accepted ? t("pricesInUse") : t("usePrices")}
+                    </button>
+                    <button type="button" className="btn-pill ghost small" disabled={locked || busy} onClick={() => void update(r.no, { remove: true })}>{t("remove")}</button>
+                  </>
+                )}
+              </div>
+              {open === r.no && (
+                <form className="quote-paste" onSubmit={(e) => {
+                  e.preventDefault();
+                  void send(r.no);
+                }}>
+                  <textarea rows={5} maxLength={8000} value={text} onChange={(e) => setText(e.target.value)} placeholder={t("pasteReply")} aria-label={t("pasteReply")} />
+                  <button className="btn-pill primary small" disabled={busy || !text.trim()}>{busy ? t("reading") : t("readReply")}</button>
+                  {error && <p className="error small" role="alert">{error}</p>}
+                </form>
+              )}
+            </li>
+          );
+        })}
+      </ul>
+    </div>
+  );
+}
+
+/** 找工厂同款：描述 / 截图 → 目录里接近的款 */
+export function SimilarCard({ st, market, t, locked, onState }: Props) {
+  const d = st.design;
+  const [text, setText] = useState("");
+  const [price, setPrice] = useState("");
+  const [image, setImage] = useState<string | undefined>();
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const [res, setRes] = useState<MatchReport | null>(null);
+  async function find() {
+    setBusy(true);
+    setError("");
+    try {
+      const r = await fetch(`/api/designs/${d.id}/match`, { method: "POST", body: JSON.stringify({ text, image, priceLocal: Number(price) || undefined }) });
+      const j = await r.json();
+      if (!r.ok) throw new Error(j.error ?? `HTTP ${r.status}`);
+      setRes(j);
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+  async function add(itemId: string) {
+    setBusy(true);
+    setError("");
+    try {
+      const r = await fetch(`/api/designs/${d.id}/place`, { method: "POST", body: JSON.stringify({ itemId }) });
+      const j = await r.json();
+      if (!r.ok) throw new Error(j.error ?? `HTTP ${r.status}`);
+      onState(j);
+      setRes(null);
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <details className="soft-card similar">
+      <summary><h3 className="serif">{t("similar")}</h3></summary>
+      <p className="muted tiny">{t("similarHint")}</p>
+      <form onSubmit={(e) => {
+        e.preventDefault();
+        void find();
+      }}>
+        <textarea rows={2} maxLength={2000} value={text} onChange={(e) => setText(e.target.value)} placeholder={t("similarPh")} aria-label={t("similar")} />
+        <div className="similar-row">
+          <input type="number" min={0} inputMode="decimal" value={price} onChange={(e) => setPrice(e.target.value)} placeholder={`${market.currency}`} aria-label={market.currency} />
+          <label className="btn-pill ghost small file-btn">
+            {image ? "✓ " : ""}{t("screenshot")}
+            <input type="file" accept="image/png,image/jpeg,image/webp" hidden onChange={(e) => {
+              const f = e.target.files?.[0];
+              if (!f) return;
+              if (f.size > 4 * 1024 * 1024) return setError("Max 4 MB");
+              const reader = new FileReader();
+              reader.onload = () => setImage(String(reader.result));
+              reader.readAsDataURL(f);
+            }} />
+          </label>
+          <button className="btn-pill primary small" disabled={busy || locked || (!text.trim() && !image)}>{t("findIt")}</button>
+        </div>
+      </form>
+      {error && <p className="error small" role="alert">{error}</p>}
+      {res && (
+        res.matches.length ? (
+          <ul className="match-list">
+            {res.matches.map((m) => (
+              <li key={m.item.id}>
+                <span className="swatch" style={{ background: m.item.color }} />
+                <span className="it-name">
+                  {m.item.name[st.design.lang]}
+                  <small>{m.item.city} · {Math.round(m.item.w * 100)}×{Math.round(m.item.d * 100)} cm · {t("addsToTotal")} {fmt(res.currency, m.addedLocal)}</small>
+                </span>
+                <button type="button" className="btn-pill ghost small" disabled={busy || locked} onClick={() => void add(m.item.id)}>{t("addToPlan")}</button>
+              </li>
+            ))}
+            {res.savingLocal !== undefined && res.savingLocal > 0 && <li className="small good">{t("seenPrice")} {fmt(res.currency, res.savingLocal)}</li>}
+          </ul>
+        ) : <p className="small muted">{t("noMatch")}</p>
+      )}
+    </details>
+  );
+}

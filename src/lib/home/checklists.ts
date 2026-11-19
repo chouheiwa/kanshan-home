@@ -1,0 +1,86 @@
+// 验货清单（简体中文，发给工厂 / 第三方验货员）和到货验收清单（业主的语言）。按方案里的商品生成，纯规则。
+import { findItem } from "./catalog";
+import { findMarket } from "./markets";
+import { bedFits, nearestBed } from "./rules";
+import { buildRfqs } from "./rfq";
+import type { Design, Lang } from "./types";
+
+export type QcSection = { rfqNo: string; factory: string; items: { id: string; name: string; qty: number; checks: string[] }[] };
+
+export const QC_GENERAL = [
+  "按询价单逐项核对型号、数量，抽检比例不低于 20%（每款至少 1 件）。",
+  "尺寸：长宽高与询价单规格相差不超过 ±5mm，拍卷尺对着实物的照片。",
+  "颜色和材质：与确认过的面料 / 木色小样同光源对比拍照。",
+  "表面：无划痕、裂纹、鼓包、色差、漆面流挂；拼缝平整。",
+  "包装：出口五层瓦楞纸箱、护角、珍珠棉；外箱唛头写订单号和箱号；装箱单与实物一致。",
+  "木架 / 托盘：有 ISPM-15（IPPC）标识。",
+];
+
+export function qcChecklist(d: Design): QcSection[] {
+  const m = findMarket(d.market)!;
+  return buildRfqs(d).map((r) => ({
+    rfqNo: r.no,
+    factory: r.factory,
+    items: r.lines.map((l) => {
+      const it = l.item;
+      const checks: string[] = [];
+      if (/oak|walnut|pine|beech|ash|wood/i.test(it.material)) checks.push(`实木含水率用含水率仪测 3 个点，要求 10%–12%${m.humid ? "（目的地湿热，偏高容易发霉、偏低到货后会吸湿变形）" : ""}。`);
+      if (["sofa", "chair"].includes(it.shape) && !it.electric) checks.push("坐垫回弹、缝线均匀无跳线，坐上去无异响；脚垫齐全、四脚不晃。");
+      if (["wardrobe", "cabinet", "nightstand", "desk"].includes(it.shape)) checks.push("门板、抽屉开合顺滑，对缝均匀；铰链、滑轨品牌与报价一致；配齐安装五金和说明书。");
+      if (it.shape === "bed") {
+        checks.push("床板条间距不大于 7cm，排骨架无开裂；床头与床架连接件配齐。");
+        if (it.mattress && !bedFits(m, it.mattress)) {
+          const b = nearestBed(m, it.mattress[0]);
+          checks.push(`内框尺寸按目的地 ${b.name} ${b.w}×${b.l}cm 床垫定做，实测内框宽、长。`);
+        }
+      }
+      if (it.shape === "table") checks.push("台面平整、无翘曲；桌脚着地平稳；石材 / 玻璃台面检查崩边。");
+      if (it.shape === "rug") checks.push("尺寸、毛高、背胶无异味；边缘锁边牢固。");
+      if (it.electric) checks.push(`通电测试；铭牌电压写 ${m.voltage}、插头为 ${m.plug}；随货附 ${m.electricCert} 认证文件。`);
+      if (/marble|sintered stone|glass/i.test(it.material)) checks.push("易碎件：单独木架包装，四角加固，拍打包过程照片。");
+      if (/rattan|bamboo|jute|paper cord/i.test(it.material)) checks.push("天然纤维：无霉点、虫眼；附熏蒸或热处理证明。");
+      return { id: it.id, name: l.nameCN, qty: l.qty, checks };
+    }),
+  }));
+}
+
+const ARRIVAL: Record<Lang, (n: number, boxes: number) => string[]> = {
+  en: (n, boxes) => [
+    `Before signing, count the cartons against the packing list (about ${boxes} cartons for ${n} items) and photograph any crushed or wet carton with the delivery note.`,
+    "Film an unboxing video for every carton without cutting — it is your evidence for insurance claims.",
+    "Measure each piece against the shopping list; check colour, hardware and that all fittings and manuals are there.",
+    "Plug in and test every lamp or electrical item before the installer leaves.",
+    "Report any damage to the freight forwarder and the insurer within 48 hours, with photos, the video and the packing list.",
+    "Keep a few spare parts (screws, felt pads, touch-up pen) that the factory packed — ask for them if missing.",
+  ],
+  "zh-Hans": (n, boxes) => [
+    `签收前按装箱单点数（${n} 件家具约 ${boxes} 箱），外箱压坏、受潮的当场拍照，并在签收单上注明。`,
+    "每一箱拆箱都拍连续视频，不剪辑——这是保险理赔的证据。",
+    "对着采购清单量尺寸，核对颜色、五金，安装配件和说明书是否齐全。",
+    "灯具和带电产品在安装师傅离开前通电测试。",
+    "发现破损，48 小时内带照片、视频和装箱单通知货代和保险公司。",
+    "留好工厂随货附的备用件（螺丝、脚垫、补漆笔），缺了就向工厂要。",
+  ],
+  "zh-Hant": (n, boxes) => [
+    `簽收前按裝箱單點數（${n} 件傢俬大約 ${boxes} 箱），外箱壓爛、受潮嘅當場影相，喺簽收單上註明。`,
+    "每一箱拆箱都影連續片，唔好剪接——呢個係保險索償嘅證據。",
+    "對住採購清單度尺寸，核對顏色、五金，安裝配件同說明書齊唔齊。",
+    "燈具同帶電產品喺安裝師傅走之前通電試。",
+    "發現損壞，48 小時內帶相、片同裝箱單通知貨代同保險公司。",
+    "留好工廠隨貨附嘅後備件（螺絲、腳墊、補油筆），唔夠就問工廠攞。",
+  ],
+  ja: (n, boxes) => [
+    `受領前にパッキングリストと箱数を照合し（家具 ${n} 点で約 ${boxes} 箱）、つぶれ・濡れのある箱は写真を撮って受領書に記載してください。`,
+    "開梱はすべて途切れない動画で撮影してください。保険請求の証拠になります。",
+    "購入リストと寸法・色・金具を照合し、付属品と説明書がそろっているか確認します。",
+    "照明・電気製品は施工業者が帰る前に通電テストをします。",
+    "破損は 48 時間以内に、写真・動画・パッキングリストを添えてフォワーダーと保険会社へ連絡します。",
+    "工場が同梱した予備部品（ネジ・フェルト・補修ペン）を保管し、不足していれば請求します。",
+  ],
+};
+
+/** 到货验收清单：按件数估算箱数（拆装件约 2 箱，其他 1 箱） */
+export function arrivalChecklist(d: Design, lang: Lang): string[] {
+  const boxes = d.placements.reduce((s, p) => s + (["bed", "wardrobe", "desk", "table", "shelf"].includes(findItem(p.itemId)?.shape ?? "") ? 2 : 1), 0);
+  return ARRIVAL[lang](d.placements.length, boxes);
+}

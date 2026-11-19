@@ -6,7 +6,7 @@ import { T } from "./i18n";
 import { LANGS, type Floorplan, type Lang, type Room } from "@/lib/home/types";
 import type { PlanOutline } from "@/lib/home/summary";
 
-export const LANG_LABEL: Record<Lang, string> = { en: "EN", "zh-Hant": "繁中", ja: "日本語" };
+export const LANG_LABEL: Record<Lang, string> = { en: "EN", "zh-Hans": "简中", "zh-Hant": "繁中", ja: "日本語" };
 const LANG_KEY = "kanshan-lang";
 /** 新增房屋时填的第一句需求，进工作台后自动发给看山师傅 */
 export const BRIEF_KEY = (designId: string) => `kanshan-brief:${designId}`;

@@ -79,6 +79,51 @@ export async function attachEvidence(risks: Risk[]): Promise<void> {
   );
 }
 
+export type Perspective = { stance: "pro" | "con"; quote: string; source: Source };
+type Ask = (prompt: string) => Promise<string>;
+
+/** 从候选回答里各挑一句支持、反对某个选择的原话，逐字核对；挑不出或核对不过的一方不返回 */
+export async function pickPerspectives(decision: string, pool: Source[], ask: Ask): Promise<Perspective[]> {
+  if (pool.length < 1) return [];
+  const srcs = pool.map((s) => `[${s.id}] 作者 ${s.author}：${s.text.slice(0, 700)}`).join("\n\n");
+  const prompt = `决策：${decision}
+下面是几篇知乎回答。请各挑一句原话：一句支持这个选择（pro），一句反对或提醒它的代价（con）。两句最好来自不同作者。
+quote 必须从回答中逐字复制（15-80字），一个字都不能改；某一方找不到就留空。不要检索。
+只输出 JSON：{"pro":{"source":"编号","quote":"逐字原话"},"con":{"source":"编号","quote":"逐字原话"}}
+
+${srcs}`;
+  let raw = "";
+  try {
+    raw = await ask(prompt);
+    const p = extractJson(raw) as Record<string, { source?: string; quote?: string } | undefined>;
+    return (["pro", "con"] as const).flatMap((stance) => {
+      const pick = p[stance];
+      const source = pool.find((s) => s.id === pick?.source);
+      return source && pick?.quote && verifyQuote(pick.quote, source) ? [{ stance, quote: pick.quote, source }] : [];
+    });
+  } catch {
+    await dumpRaw("perspectives", raw);
+    return [];
+  }
+}
+
+/** 知乎多立场：同一个决策（实木还是板材、拼箱还是整柜…）找一句支持、一句反对的过来人原话 */
+export async function findPerspectives(query: string, decision: string): Promise<Perspective[]> {
+  let pool: Source[] = [];
+  try {
+    pool = toSources(await zhihuSearch(query, 10), "P-").slice(0, 6);
+  } catch {
+    return [];
+  }
+  const ask = (model: "zhida-fast-1p5" | "zhida-thinking-1p5") => (prompt: string) => zhida(model, [{ role: "user", content: prompt }]);
+  let out = await pickPerspectives(decision, pool, ask("zhida-fast-1p5"));
+  if (out.length < 2) {
+    const again = await pickPerspectives(decision, pool, ask("zhida-thinking-1p5"));
+    if (again.length > out.length) out = again;
+  }
+  return out;
+}
+
 /** 通用：按话题搜知乎，挑一句逐字核对过的过来人原话（家装智能体用） */
 export async function findExperience(query: string, topic: string): Promise<Evidence | undefined> {
   let pool: Source[] = [];

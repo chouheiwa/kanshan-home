@@ -1,7 +1,8 @@
 // 给工厂的询价单（简体中文）：按工厂分组，写清规格、数量、目标价、交期、包装和带电要求。
 // 商品名在目录里是繁体 / 粤语用词，这里换成内地工厂习惯的简体叫法。
 import { findItem } from "./catalog";
-import { findMarket } from "./markets";
+import { CN_NAME, findMarket } from "./markets";
+import { factoryRequirements } from "./rules";
 import type { CatalogItem, Design } from "./types";
 
 const TERMS: [string, string][] = [
@@ -71,12 +72,16 @@ const MATERIAL: [RegExp, string][] = [
 ];
 export const materialCN = (m: string) => MATERIAL.reduce((s, [re, to]) => s.replace(re, to), m);
 
-const CN_NAME: Record<string, string> = { SG: "新加坡", MY: "马来西亚", AU: "澳大利亚", JP: "日本", HK: "香港", US: "美国", AE: "阿联酋" };
+export type RfqLine = { item: CatalogItem; nameCN: string; qty: number; target: number };
+export type Rfq = { no: string; factory: string; city: string; lines: RfqLine[]; requirements: string[]; leadDays: number; text: string };
 
-export type RfqLine = { item: CatalogItem; nameCN: string; qty: number };
-export type Rfq = { no: string; factory: string; city: string; lines: RfqLine[]; requirements: string[]; text: string };
+/** 目标价：示意出厂价打九二折，取整到 10 元，给业主留出议价空间 */
+export const targetPrice = (it: CatalogItem) => Math.round((it.priceCny * 0.92) / 10) * 10;
 
-export function buildRfqs(d: Design): Rfq[] {
+/** 询价单号：方案 id + 工厂序号（按工厂第一次出现的顺序） */
+export const rfqNo = (designId: string, i: number) => `RFQ-${designId.toUpperCase()}-${String(i).padStart(2, "0")}`;
+
+export function buildRfqs(d: Design, opts: { replyUrl?: (no: string) => string } = {}): Rfq[] {
   const m = findMarket(d.market)!;
   const qty = new Map<string, number>();
   for (const p of d.placements) qty.set(p.itemId, (qty.get(p.itemId) ?? 0) + 1);
@@ -85,18 +90,18 @@ export function buildRfqs(d: Design): Rfq[] {
     const it = findItem(id);
     if (!it) continue;
     const list = byFactory.get(it.factory) ?? [];
-    list.push({ item: it, nameCN: zhCN(it.name["zh-Hant"]), qty: n });
+    list.push({ item: it, nameCN: it.name["zh-Hans"] ?? zhCN(it.name["zh-Hant"]), qty: n, target: targetPrice(it) });
     byFactory.set(it.factory, list);
   }
   let i = 0;
   return [...byFactory].map(([factory, lines]) => {
     i++;
-    const no = `RFQ-${d.id.toUpperCase()}-${String(i).padStart(2, "0")}`;
+    const no = rfqNo(d.id, i);
     const city = lines[0].item.city;
     const lead = Math.max(...lines.map((l) => l.item.leadDays));
     const wood = lines.some((l) => /oak|walnut|pine|beech|ash|wood/i.test(l.item.material));
     const electric = lines.filter((l) => l.item.electric);
-    const humid = ["SG", "MY", "HK", "AE"].includes(m.code);
+    const humid = m.humid;
     const req = [
       `交期：请确认 ${lead} 天内可出货（以收到定金起算），并注明大货生产周期。`,
       "包装：出口五层瓦楞纸箱 + 护角 + 珍珠棉；单件毛重超过 30kg 或易碎件加打木架。请提供每箱尺寸、毛重和体积（装箱单）。",
@@ -106,10 +111,12 @@ export function buildRfqs(d: Design): Rfq[] {
         (l) =>
           `带电产品「${l.nameCN}」：目的地${CN_NAME[m.code] ?? m.code}电压 ${m.voltage}，插头请改为 ${m.plug}；请提供 ${m.electricCert} 认证证书，没有的话请说明可否办理及费用。`,
       ),
+      ...factoryRequirements(lines.map((l) => l.item), m),
+      "验货：出货前请提供大货实拍和开箱视频（尺寸、颜色、五金、包装），买方可能安排第三方或视频验货，合格后付尾款。",
       "送货：送至广州/佛山的拼箱集货仓（地址另行提供），外箱唛头写明订单号和箱号。",
-      "报价请包含：含税出厂单价、起订量（MOQ）、包装尺寸与体积、付款方式（建议 30% 定金，70% 出货前付清），以及大货实拍和面料/木色小样。",
+      "报价请包含：含税出厂单价、起订量（MOQ）、包装尺寸与体积、付款方式（建议 30% 定金，70% 验货合格后付清）、报价有效期，以及面料/木色小样。",
+      ...(opts.replyUrl ? [`在线回价：请打开 ${opts.replyUrl(no)} 逐项填写单价和条件（也可以直接回复微信）。`] : []),
     ];
-    const target = (l: RfqLine) => l.item.priceCny;
     const text = [
       `【询价单】${no}`,
       `致：${factory.replace(" (sample)", "")}（${city}）`,
@@ -118,7 +125,7 @@ export function buildRfqs(d: Design): Rfq[] {
       "序号 | 型号 | 品名 | 规格（宽×深×高 cm） | 材质 | 数量 | 目标出厂价（元/件）",
       ...lines.map(
         (l, k) =>
-          `${k + 1} | ${l.item.id} | ${l.nameCN} | ${Math.round(l.item.w * 100)}×${Math.round(l.item.d * 100)}×${Math.round(l.item.h * 100)} | ${materialCN(l.item.material)} | ${l.qty} | ${target(l)}`,
+          `${k + 1} | ${l.item.id} | ${l.nameCN} | ${Math.round(l.item.w * 100)}×${Math.round(l.item.d * 100)}×${Math.round(l.item.h * 100)} | ${materialCN(l.item.material)} | ${l.qty} | ${l.target}`,
       ),
       "",
       "要求：",
@@ -126,6 +133,6 @@ export function buildRfqs(d: Design): Rfq[] {
       "",
       "（本询价单由看山家装生成；目录与价格为示意数据，请以工厂正式报价为准。）",
     ].join("\n");
-    return { no, factory: factory.replace(" (sample)", ""), city, lines, requirements: req, text };
+    return { no, factory: factory.replace(" (sample)", ""), city, lines, requirements: req, leadDays: lead, text };
   });
 }

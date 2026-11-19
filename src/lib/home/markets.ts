@@ -1,15 +1,64 @@
-// 目的地市场参数（示意）：汇率、电压插头、带电产品认证、关税、销售税、拼箱海运单价。
-// 数字是公开资料量级的估算，用于演示计算流程；正式使用前须按海关和认证机构最新规定核实。
+// 目的地市场参数（示意）：汇率、电压插头、带电产品认证、关税、销售税、海运单价、清关天数、安装费、
+// 本地零售加价倍数、气候和当地床垫尺寸。数字是公开资料量级的估算，用于演示计算流程；正式使用前须按海关、
+// 认证机构、货代和本地零售商的最新数据核实。
 import type { Market } from "./types";
 
+// 当地常见床垫尺寸（厘米）
+const BEDS_SG = [
+  { name: "Single", w: 91, l: 190 },
+  { name: "Super Single", w: 107, l: 190 },
+  { name: "Queen", w: 152, l: 190 },
+  { name: "King", w: 183, l: 190 },
+];
+const BEDS_AU = [
+  { name: "Single", w: 92, l: 188 },
+  { name: "King Single", w: 107, l: 203 },
+  { name: "Double", w: 137, l: 188 },
+  { name: "Queen", w: 153, l: 203 },
+  { name: "King", w: 183, l: 203 },
+];
+const BEDS_JP = [
+  { name: "シングル", w: 97, l: 195 },
+  { name: "セミダブル", w: 120, l: 195 },
+  { name: "ダブル", w: 140, l: 195 },
+  { name: "クイーン", w: 160, l: 195 },
+  { name: "キング", w: 180, l: 195 },
+];
+const BEDS_HK = [
+  { name: "3呎", w: 91, l: 190 },
+  { name: "4呎", w: 122, l: 190 },
+  { name: "4呎半", w: 137, l: 190 },
+  { name: "5呎", w: 152, l: 190 },
+  { name: "6呎", w: 183, l: 190 },
+];
+const BEDS_US = [
+  { name: "Twin", w: 97, l: 191 },
+  { name: "Full", w: 137, l: 191 },
+  { name: "Queen", w: 152, l: 203 },
+  { name: "King", w: 193, l: 203 },
+];
+const BEDS_EU = [
+  { name: "90×200", w: 90, l: 200 },
+  { name: "140×200", w: 140, l: 200 },
+  { name: "160×200", w: 160, l: 200 },
+  { name: "180×200", w: 180, l: 200 },
+  { name: "Queen (US)", w: 152, l: 203 },
+];
+
 export const MARKETS: Market[] = [
-  { code: "SG", name: { en: "Singapore", "zh-Hant": "新加坡", ja: "シンガポール" }, currency: "SGD", perCny: 0.18, voltage: "230V", plug: "Type G (UK)", electricCert: "Safety Mark (CPS)", dutyFurniture: 0, dutyLighting: 0, salesTax: 0.09, shipPerCbmCny: 900, fcl20Cny: 9000, shipDays: "10-15" },
-  { code: "MY", name: { en: "Malaysia", "zh-Hant": "馬來西亞", ja: "マレーシア" }, currency: "MYR", perCny: 0.62, voltage: "240V", plug: "Type G (UK)", electricCert: "SIRIM / ST-SIRIM COA", dutyFurniture: 0, dutyLighting: 0, salesTax: 0.1, shipPerCbmCny: 850, fcl20Cny: 8500, shipDays: "10-18" },
-  { code: "AU", name: { en: "Australia", "zh-Hant": "澳洲", ja: "オーストラリア" }, currency: "AUD", perCny: 0.21, voltage: "230V", plug: "Type I", electricCert: "RCM (SAA)", dutyFurniture: 0, dutyLighting: 0, salesTax: 0.1, shipPerCbmCny: 1300, fcl20Cny: 17000, shipDays: "18-28" },
-  { code: "JP", name: { en: "Japan", "zh-Hant": "日本", ja: "日本" }, currency: "JPY", perCny: 21, voltage: "100V", plug: "Type A", electricCert: "PSE", dutyFurniture: 0, dutyLighting: 0, salesTax: 0.1, shipPerCbmCny: 1100, fcl20Cny: 11000, shipDays: "7-12" },
-  { code: "HK", name: { en: "Hong Kong", "zh-Hant": "香港", ja: "香港" }, currency: "HKD", perCny: 1.08, voltage: "220V", plug: "Type G (UK)", electricCert: "Certificate of Safety Compliance (EMSD)", dutyFurniture: 0, dutyLighting: 0, salesTax: 0, shipPerCbmCny: 450, fcl20Cny: 4500, shipDays: "3-5" },
-  { code: "US", name: { en: "United States", "zh-Hant": "美國", ja: "アメリカ" }, currency: "USD", perCny: 0.14, voltage: "120V", plug: "Type A/B", electricCert: "UL / ETL listing", dutyFurniture: 0.25, dutyLighting: 0.25, salesTax: 0.07, shipPerCbmCny: 1600, fcl20Cny: 24000, shipDays: "20-35" },
-  { code: "AE", name: { en: "UAE", "zh-Hant": "阿聯酋", ja: "UAE" }, currency: "AED", perCny: 0.51, voltage: "230V", plug: "Type G (UK)", electricCert: "ECAS / ESMA", dutyFurniture: 0.05, dutyLighting: 0.05, salesTax: 0.05, shipPerCbmCny: 1000, fcl20Cny: 12000, shipDays: "15-22" },
+  { code: "SG", name: { en: "Singapore", "zh-Hans": "新加坡", "zh-Hant": "新加坡", ja: "シンガポール" }, currency: "SGD", perCny: 0.18, voltage: "230V", plug: "Type G (UK)", electricCert: "Safety Mark (CPS)", dutyFurniture: 0, dutyLighting: 0, salesTax: 0.09, shipPerCbmCny: 900, fcl20Cny: 9000, fcl40Cny: 16000, shipDays: "10-15", clearDays: 4, assemblyCny: 300, retail: [2.4, 3.6], humid: true, beds: BEDS_SG },
+  { code: "MY", name: { en: "Malaysia", "zh-Hans": "马来西亚", "zh-Hant": "馬來西亞", ja: "マレーシア" }, currency: "MYR", perCny: 0.62, voltage: "240V", plug: "Type G (UK)", electricCert: "SIRIM / ST-SIRIM COA", dutyFurniture: 0, dutyLighting: 0, salesTax: 0.1, shipPerCbmCny: 850, fcl20Cny: 8500, fcl40Cny: 15000, shipDays: "10-18", clearDays: 5, assemblyCny: 150, retail: [1.6, 2.4], humid: true, beds: BEDS_SG },
+  { code: "AU", name: { en: "Australia", "zh-Hans": "澳洲", "zh-Hant": "澳洲", ja: "オーストラリア" }, currency: "AUD", perCny: 0.21, voltage: "230V", plug: "Type I", electricCert: "RCM (SAA)", dutyFurniture: 0, dutyLighting: 0, salesTax: 0.1, shipPerCbmCny: 1300, fcl20Cny: 17000, fcl40Cny: 28000, shipDays: "18-28", clearDays: 7, assemblyCny: 450, retail: [2.8, 4.2], humid: false, beds: BEDS_AU },
+  { code: "JP", name: { en: "Japan", "zh-Hans": "日本", "zh-Hant": "日本", ja: "日本" }, currency: "JPY", perCny: 21, voltage: "100V", plug: "Type A", electricCert: "PSE", dutyFurniture: 0, dutyLighting: 0, salesTax: 0.1, shipPerCbmCny: 1100, fcl20Cny: 11000, fcl40Cny: 19000, shipDays: "7-12", clearDays: 5, assemblyCny: 400, retail: [2.2, 3.4], humid: false, beds: BEDS_JP },
+  { code: "HK", name: { en: "Hong Kong", "zh-Hans": "香港", "zh-Hant": "香港", ja: "香港" }, currency: "HKD", perCny: 1.08, voltage: "220V", plug: "Type G (UK)", electricCert: "Certificate of Safety Compliance (EMSD)", dutyFurniture: 0, dutyLighting: 0, salesTax: 0, shipPerCbmCny: 450, fcl20Cny: 4500, fcl40Cny: 8000, shipDays: "3-5", clearDays: 2, assemblyCny: 300, retail: [2.2, 3.2], humid: true, beds: BEDS_HK },
+  { code: "US", name: { en: "United States", "zh-Hans": "美国", "zh-Hant": "美國", ja: "アメリカ" }, currency: "USD", perCny: 0.14, voltage: "120V", plug: "Type A/B", electricCert: "UL / ETL listing", dutyFurniture: 0.25, dutyLighting: 0.25, salesTax: 0.07, shipPerCbmCny: 1600, fcl20Cny: 24000, fcl40Cny: 38000, shipDays: "20-35", clearDays: 7, assemblyCny: 500, retail: [2.6, 4.0], humid: false, beds: BEDS_US },
+  { code: "AE", name: { en: "UAE", "zh-Hans": "阿联酋", "zh-Hant": "阿聯酋", ja: "UAE" }, currency: "AED", perCny: 0.51, voltage: "230V", plug: "Type G (UK)", electricCert: "ECAS / ESMA", dutyFurniture: 0.05, dutyLighting: 0.05, salesTax: 0.05, shipPerCbmCny: 1000, fcl20Cny: 12000, fcl40Cny: 20000, shipDays: "15-22", clearDays: 5, assemblyCny: 220, retail: [2.2, 3.4], humid: true, beds: BEDS_EU },
 ];
 
 export const findMarket = (code: string) => MARKETS.find((m) => m.code === code.toUpperCase());
+
+/** 船期字符串 "10-15" 的上限天数 */
+export const shipDaysMax = (m: { shipDays: string }) => Math.max(...m.shipDays.split("-").map(Number).filter(Number.isFinite));
+
+/** 目的地的简体中文名（询价单、知乎检索用） */
+export const CN_NAME: Record<string, string> = { SG: "新加坡", MY: "马来西亚", AU: "澳大利亚", JP: "日本", HK: "香港", US: "美国", AE: "阿联酋" };

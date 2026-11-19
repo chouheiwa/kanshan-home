@@ -1,12 +1,17 @@
 // 方案导出页：给业主的采购清单（界面语言）+ 给工厂的询价单（简体中文）。可分享、可打印成 PDF。
 import { notFound } from "next/navigation";
+import { headers } from "next/headers";
 import { loadDesign } from "@/lib/home/store";
 import { designFloorplan } from "@/lib/home/floorplan";
 import { findItem } from "@/lib/home/catalog";
 import { findMarket } from "@/lib/home/markets";
 import { report } from "@/lib/home/budget";
-import { explainBudget } from "@/lib/home/budgetExplain";
+import { explainBudget, explainRange } from "@/lib/home/budgetExplain";
 import { buildRfqs } from "@/lib/home/rfq";
+import { buildTimeline, STEP_LABEL, timelineSummary } from "@/lib/home/timeline";
+import { arrivalChecklist, QC_GENERAL, qcChecklist } from "@/lib/home/checklists";
+import { reviewQuote } from "@/lib/home/quotes";
+import { shareArticle } from "@/lib/home/share";
 import { listJobs } from "@/lib/render/jobs";
 import { LANGS, type Lang } from "@/lib/home/types";
 import { CopyButton, PrintButton, ShareButton } from "@/components/home/ExportActions";
@@ -14,42 +19,60 @@ import { CopyButton, PrintButton, ShareButton } from "@/components/home/ExportAc
 export const dynamic = "force-dynamic";
 
 const L = {
-  title: { en: "Furnishing plan", "zh-Hant": "全屋傢俬方案", ja: "家具プラン" },
-  print: { en: "Save as PDF", "zh-Hant": "存成 PDF", ja: "PDFで保存" },
-  share: { en: "Copy share link", "zh-Hant": "複製分享連結", ja: "共有リンクをコピー" },
-  copied: { en: "Copied ✓", "zh-Hant": "已複製 ✓", ja: "コピーしました ✓" },
-  studio: { en: "Edit in studio", "zh-Hant": "返回設計", ja: "デザインを編集" },
-  shipTo: { en: "Ship to", "zh-Hant": "送到", ja: "配送先" },
-  total: { en: "Estimated landed cost", "zh-Hant": "預計到岸總價", ja: "到着までの概算費用" },
-  goods: { en: "Furniture (ex-factory)", "zh-Hant": "傢俬出廠價", ja: "家具（工場出荷価格）" },
-  freight: { en: "Sea freight + delivery", "zh-Hant": "海運 + 派送", ja: "海上輸送＋配送" },
-  duty: { en: "Import duty", "zh-Hant": "進口關稅", ja: "輸入関税" },
-  tax: { en: "Sales tax", "zh-Hant": "銷售稅", ja: "消費税等" },
-  lead: { en: "Production + shipping", "zh-Hant": "生產 + 船期", ja: "生産＋輸送" },
-  days: { en: "days", "zh-Hant": "日", ja: "日" },
-  lcl: { en: "shared container (LCL)", "zh-Hant": "拼箱", ja: "混載（LCL）" },
-  fcl: { en: "own 20ft container", "zh-Hant": "20 尺整櫃", ja: "20ftコンテナ貸切" },
-  items: { en: "Shopping list", "zh-Hant": "採購清單", ja: "購入リスト" },
-  item: { en: "Item", "zh-Hant": "品名", ja: "品名" },
-  qty: { en: "Qty", "zh-Hant": "數量", ja: "数量" },
-  size: { en: "Size (cm)", "zh-Hant": "尺寸（cm）", ja: "サイズ（cm）" },
-  origin: { en: "Made in", "zh-Hant": "產地", ja: "産地" },
-  unit: { en: "Unit", "zh-Hant": "單價", ja: "単価" },
-  sub: { en: "Subtotal", "zh-Hant": "小計", ja: "小計" },
-  renders: { en: "Renders", "zh-Hant": "效果圖", ja: "パース" },
-  checks: { en: "Check before you order", "zh-Hant": "落單前要留意", ja: "発注前のチェック" },
-  zhihu: { en: "Real experience from Zhihu", "zh-Hant": "知乎上嘅真實經驗", ja: "知乎の実体験" },
-  steps: { en: "How to order", "zh-Hant": "點樣落單", ja: "発注の流れ" },
-  rfq: { en: "Requests for quotation (to factories, in Chinese)", "zh-Hant": "詢價單（發俾工廠，簡體中文）", ja: "見積依頼書（工場向け・中国語）" },
+  title: { en: "Furnishing plan", "zh-Hans": "全屋家具方案", "zh-Hant": "全屋傢俬方案", ja: "家具プラン" },
+  print: { en: "Save as PDF", "zh-Hans": "保存为 PDF", "zh-Hant": "存成 PDF", ja: "PDFで保存" },
+  share: { en: "Copy share link", "zh-Hans": "复制分享链接", "zh-Hant": "複製分享連結", ja: "共有リンクをコピー" },
+  copied: { en: "Copied ✓", "zh-Hans": "已复制 ✓", "zh-Hant": "已複製 ✓", ja: "コピーしました ✓" },
+  studio: { en: "Edit in studio", "zh-Hans": "返回设计", "zh-Hant": "返回設計", ja: "デザインを編集" },
+  shipTo: { en: "Ship to", "zh-Hans": "送到", "zh-Hant": "送到", ja: "配送先" },
+  total: { en: "Estimated landed cost", "zh-Hans": "预计到岸总价", "zh-Hant": "預計到岸總價", ja: "到着までの概算費用" },
+  goods: { en: "Furniture (ex-factory)", "zh-Hans": "家具出厂价", "zh-Hant": "傢俬出廠價", ja: "家具（工場出荷価格）" },
+  freight: { en: "Sea freight + delivery", "zh-Hans": "海运 + 派送", "zh-Hant": "海運 + 派送", ja: "海上輸送＋配送" },
+  duty: { en: "Import duty", "zh-Hans": "进口关税", "zh-Hant": "進口關稅", ja: "輸入関税" },
+  tax: { en: "Sales tax", "zh-Hans": "销售税", "zh-Hant": "銷售稅", ja: "消費税等" },
+  lead: { en: "Production + shipping", "zh-Hans": "生产 + 船期", "zh-Hant": "生產 + 船期", ja: "生産＋輸送" },
+  days: { en: "days", "zh-Hans": "天", "zh-Hant": "日", ja: "日" },
+  lcl: { en: "shared container (LCL)", "zh-Hans": "拼箱", "zh-Hant": "拼箱", ja: "混載（LCL）" },
+  fcl: { en: "own 20ft container", "zh-Hans": "20 尺整柜", "zh-Hant": "20 尺整櫃", ja: "20ftコンテナ貸切" },
+  items: { en: "Shopping list", "zh-Hans": "采购清单", "zh-Hant": "採購清單", ja: "購入リスト" },
+  item: { en: "Item", "zh-Hans": "品名", "zh-Hant": "品名", ja: "品名" },
+  qty: { en: "Qty", "zh-Hans": "数量", "zh-Hant": "數量", ja: "数量" },
+  size: { en: "Size (cm)", "zh-Hans": "尺寸（cm）", "zh-Hant": "尺寸（cm）", ja: "サイズ（cm）" },
+  origin: { en: "Made in", "zh-Hans": "产地", "zh-Hant": "產地", ja: "産地" },
+  unit: { en: "Unit", "zh-Hans": "单价", "zh-Hant": "單價", ja: "単価" },
+  sub: { en: "Subtotal", "zh-Hans": "小计", "zh-Hant": "小計", ja: "小計" },
+  renders: { en: "Renders", "zh-Hans": "效果图", "zh-Hant": "效果圖", ja: "パース" },
+  checks: { en: "Check before you order", "zh-Hans": "下单前要注意", "zh-Hant": "落單前要留意", ja: "発注前のチェック" },
+  zhihu: { en: "Real experience from Zhihu", "zh-Hans": "知乎上的真实经验", "zh-Hant": "知乎上嘅真實經驗", ja: "知乎の実体験" },
+  steps: { en: "How to order", "zh-Hans": "如何下单", "zh-Hant": "點樣落單", ja: "発注の流れ" },
+  rfq: { en: "Requests for quotation (to factories, in Chinese)", "zh-Hans": "询价单（发给工厂，简体中文）", "zh-Hant": "詢價單（發俾工廠，簡體中文）", ja: "見積依頼書（工場向け・中国語）" },
   rfqHint: {
     en: "Copy each one and send it to the factory on WeChat or by email.",
+    "zh-Hans": "逐张复制，通过微信或邮件发给工厂。",
     "zh-Hant": "逐張複製，用微信或者電郵發俾工廠。",
     ja: "それぞれコピーして、WeChatやメールで工場に送ってください。",
   },
-  copy: { en: "Copy RFQ", "zh-Hant": "複製詢價單", ja: "コピー" },
-  empty: { en: "No furniture yet — go back to the studio and design first.", "zh-Hant": "未有傢俬，返去設計先。", ja: "まだ家具がありません。先にデザインしてください。" },
+  copy: { en: "Copy RFQ", "zh-Hans": "复制询价单", "zh-Hant": "複製詢價單", ja: "コピー" },
+  empty: { en: "No furniture yet — go back to the studio and design first.", "zh-Hans": "还没有家具，请先回去设计。", "zh-Hant": "未有傢俬，返去設計先。", ja: "まだ家具がありません。先にデザインしてください。" },
+  inland: { en: "Trucking + export customs", "zh-Hans": "国内拖车 + 出口报关", "zh-Hant": "內地拖車 + 出口報關", ja: "国内陸送＋輸出通関" },
+  insurance: { en: "Cargo insurance", "zh-Hans": "货运险", "zh-Hant": "貨運保險", ja: "貨物保険" },
+  assembly: { en: "Assembly at home", "zh-Hans": "上门安装", "zh-Hant": "上門安裝", ja: "組立設置" },
+  fclOwn: { en: "own container", "zh-Hans": "整柜", "zh-Hant": "整櫃", ja: "貸切コンテナ" },
+  range: { en: "Likely range", "zh-Hans": "可能区间", "zh-Hant": "可能區間", ja: "想定レンジ" },
+  retail: { en: "Similar at local retailers", "zh-Hans": "本地零售同类", "zh-Hant": "本地零售同類", ja: "現地小売の同等品" },
+  save: { en: "Save about", "zh-Hans": "约省", "zh-Hant": "大約慳", ja: "節約の目安" },
+  timeline: { en: "Move-in timeline", "zh-Hans": "入住时间线", "zh-Hant": "入伙時間線", ja: "入居スケジュール" },
+  quotes: { en: "Factory quotes, checked", "zh-Hans": "工厂回价审阅", "zh-Hant": "工廠回價審閱", ja: "工場見積のチェック" },
+  noQuotes: { en: "No factory replies yet. Send the RFQs below with the reply link.", "zh-Hans": "还没有工厂回价。把下面的询价单连同回价链接发给工厂。", "zh-Hant": "未有工廠回價。將下面嘅詢價單連同回價連結發俾工廠。", ja: "工場からの返信はまだありません。下の見積依頼書を返信リンク付きで送ってください。" },
+  qc: { en: "Inspection checklist (for the factory / inspector, in Chinese)", "zh-Hans": "验货清单（发给工厂 / 验货员）", "zh-Hant": "驗貨清單（發俾工廠 / 驗貨員，簡體中文）", ja: "検品チェックリスト（工場・検品員向け・中国語）" },
+  arrival: { en: "When it arrives", "zh-Hans": "到货验收", "zh-Hant": "到貨驗收", ja: "到着時の確認" },
+  shareStory: { en: "Share your story (Zhihu / Xiaohongshu)", "zh-Hans": "分享配家实录（知乎 / 小红书）", "zh-Hant": "分享配傢俬實錄（知乎 / 小紅書）", ja: "体験記をシェア（知乎・小紅書）" },
+  shareHint: { en: "A ready-to-post write-up with your numbers and the Zhihu quotes. Edit before posting.", "zh-Hans": "一篇带数字和知乎引用的实录草稿，发布前可以再改。", "zh-Hant": "一篇有數字同知乎引用嘅實錄草稿，發佈前可以再改。", ja: "数字と知乎の引用入りの下書きです。投稿前に編集できます。" },
+  copyArticle: { en: "Copy article", "zh-Hans": "复制文章", "zh-Hant": "複製文章", ja: "記事をコピー" },
+  reply: { en: "Factory reply form", "zh-Hans": "工厂在线回价", "zh-Hant": "工廠網上回價", ja: "工場の返信フォーム" },
   disclaimer: {
     en: "Catalog, factories, prices, exchange rates, freight, duty and tax are sample data for demonstration. Always confirm with the factory, your freight forwarder and local regulations.",
+    "zh-Hans": "目录、工厂、价格、汇率、运费、关税、税率均为示意数据，仅作演示。下单前请与工厂、货代确认，并核对当地法规。",
     "zh-Hant": "目錄、工廠、價格、匯率、運費、關稅、稅率均為示意數據，僅作演示。落單前請同工廠、貨代同當地法規確認。",
     ja: "カタログ・工場・価格・為替・送料・関税・税率はデモ用のサンプルです。発注前に工場・フォワーダー・現地規制で必ずご確認ください。",
   },
@@ -62,6 +85,13 @@ const STEPS: Record<Lang, string[]> = {
     "Pay a deposit (typically 30%). Pick a freight forwarder for consolidation in Foshan / Guangzhou.",
     "Factories deliver to the consolidation warehouse; check the packing list and photos before loading.",
     "Pay the balance, ship, clear customs and arrange delivery + assembly at home.",
+  ],
+  "zh-Hans": [
+    "把下面的询价单逐张发给对应工厂（微信或邮件），要求提供实拍照片和材料样板。",
+    "比较报价，确认交期和包装；灯具要确认当地认证。",
+    "支付定金（一般 30%），选一家货代在佛山／广州集货拼柜。",
+    "工厂送货到集货仓，装柜前核对装箱单和照片。",
+    "支付尾款、出货、清关，约好送货和安装。",
   ],
   "zh-Hant": [
     "將下面嘅詢價單逐張發俾對應工廠（微信或電郵），要求睇實拍同材料辦。",
@@ -89,7 +119,19 @@ export default async function ExportPage({ params, searchParams }: { params: Pro
   const m = findMarket(d.market)!;
   const { budget: b, compliance } = report(d);
   const money = (cny: number) => `${m.currency} ${Math.round(cny * m.perCny).toLocaleString("en")}`;
-  const rfqs = buildRfqs(d);
+  const local = (v: number) => `${m.currency} ${Math.round(v).toLocaleString("en")}`;
+  const h = await headers();
+  const origin = `${h.get("x-forwarded-proto") ?? "http"}://${h.get("x-forwarded-host") ?? h.get("host") ?? "localhost:3000"}`;
+  const replyPath = (no: string) => `/q/${d.id}/${no.slice(-2)}`;
+  const rfqs = buildRfqs(d, { replyUrl: (no) => `${origin}${replyPath(no)}` });
+  const tl = buildTimeline(b, d.moveIn);
+  const why = explainRange(b, m, lang);
+  const qc = qcChecklist(d);
+  const reviews = rfqs.flatMap((r) => {
+    const q = d.quotes?.find((x) => x.rfqNo === r.no);
+    return q ? [{ q, rv: reviewQuote(q, r, d.market) }] : [];
+  });
+  const article = shareArticle(d, lang === "zh-Hans" || lang === "zh-Hant" ? "zh-Hans" : "en");
 
   // 按房间分组、同款合并数量
   const rooms = fp.rooms
@@ -119,7 +161,7 @@ export default async function ExportPage({ params, searchParams }: { params: Pro
         <div className="ex-actions no-print">
           {LANGS.map((l) => (
             <a key={l} className={`btn small-btn ${l === lang ? "primary" : ""}`} href={`?lang=${l}`}>
-              {l === "en" ? "EN" : l === "zh-Hant" ? "繁" : "日"}
+              {l === "en" ? "EN" : l === "zh-Hans" ? "简" : l === "zh-Hant" ? "繁" : "日"}
             </a>
           ))}
           <ShareButton label={t("share")} done={t("copied")} />
@@ -140,6 +182,10 @@ export default async function ExportPage({ params, searchParams }: { params: Pro
               <b>
                 {m.currency} {Math.round(b.totalLocal).toLocaleString("en")}
               </b>
+              <span className="muted small">{t("range")} {local(b.lowLocal)}–{Math.round(b.highLocal).toLocaleString("en")}</span>
+              <span className="muted small">{t("retail")} {local(b.retailLowLocal)}–{Math.round(b.retailHighLocal).toLocaleString("en")}</span>
+              {b.savingPct > 0 && <span className="ex-save">{t("save")} {b.savingPct}% · {local(b.savingLocal)}</span>}
+              <p className="muted tiny">{why.range} {why.retail}</p>
             </div>
             <div className="lines2">
               {explainBudget(b, m, lang).map((row) => (
@@ -147,7 +193,7 @@ export default async function ExportPage({ params, searchParams }: { params: Pro
                   <summary>
                     <span>
                       {t(row.key)}
-                      {row.key === "freight" && ` · ${b.cbm} m³ · ${b.freightMode === "FCL20" ? `${b.containers}× ${t("fcl")}` : t("lcl")}`}
+                      {row.key === "freight" && ` · ${b.cbm} m³ · ${b.freightMode === "FCL" ? `${[b.fcl40 ? `${b.fcl40}×40HQ` : "", b.fcl20 ? `${b.fcl20}×20GP` : ""].filter(Boolean).join(" + ")} ${t("fclOwn")}` : t("lcl")}`}
                     </span>
                     <b>{row.cny !== undefined ? money(row.cny) : `${b.leadDays} + ${b.shipDays} ${t("days")}`}</b>
                   </summary>
@@ -240,12 +286,52 @@ export default async function ExportPage({ params, searchParams }: { params: Pro
           )}
 
           <section>
+            <h2>{t("timeline")}</h2>
+            <p>{timelineSummary(tl, lang)}</p>
+            <ol className="ex-timeline">
+              {tl.milestones.map((ms) => (
+                <li key={ms.step}>
+                  <b>{ms.date}</b> {STEP_LABEL[ms.step][lang]}
+                </li>
+              ))}
+            </ol>
+          </section>
+
+          <section>
             <h2>{t("steps")}</h2>
             <ol className="ex-steps">
               {STEPS[lang].map((s, i) => (
                 <li key={i}>{s}</li>
               ))}
             </ol>
+          </section>
+
+          <section>
+            <h2>{t("quotes")}</h2>
+            {reviews.length === 0 ? (
+              <p className="muted small">{t("noQuotes")}</p>
+            ) : (
+              reviews.map(({ q, rv }) => (
+                <div key={q.rfqNo} className="ex-rfq">
+                  <div className="ex-rfq-head">
+                    <b>{q.rfqNo} · {q.factory}</b>
+                    <span className="muted small">¥{rv.computedTotal.toLocaleString("en")}{q.accepted ? " · ✓" : ""}</span>
+                  </div>
+                  <table className="ex-table">
+                    <tbody>
+                      {rv.lines.map((l) => (
+                        <tr key={l.itemId}>
+                          <td>{l.nameCN} ×{l.qty}</td>
+                          <td className="num">{l.unit !== undefined ? `¥${l.unit}` : "—"}</td>
+                          <td className="num muted">{l.deltaPct !== undefined ? `${l.deltaPct > 0 ? "+" : ""}${l.deltaPct}%` : ""}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                  {rv.issues.length > 0 && <ul className="comp">{rv.issues.map((i, k) => <li key={k} className={i.level}>{i.message[lang]}</li>)}</ul>}
+                </div>
+              ))
+            )}
           </section>
 
           <section className="ex-rfqs">
@@ -257,11 +343,48 @@ export default async function ExportPage({ params, searchParams }: { params: Pro
                   <b>
                     {r.no} · {r.factory}（{r.city}）
                   </b>
-                  <CopyButton text={r.text} label={t("copy")} done={t("copied")} />
+                  <span className="ex-actions">
+                    <a className="btn small-btn no-print" href={replyPath(r.no)} target="_blank" rel="noreferrer">{t("reply")} ↗</a>
+                    <CopyButton text={r.text} label={t("copy")} done={t("copied")} />
+                  </span>
                 </div>
                 <pre>{r.text}</pre>
               </div>
             ))}
+          </section>
+
+          <section className="ex-qc">
+            <h2>{t("qc")}</h2>
+            <ul className="ex-steps">{QC_GENERAL.map((x, i) => <li key={i}>{x}</li>)}</ul>
+            {qc.map((sec) => (
+              <div key={sec.rfqNo} className="ex-rfq">
+                <div className="ex-rfq-head"><b>{sec.rfqNo} · {sec.factory}</b></div>
+                <ul className="ex-qc-list">
+                  {sec.items.map((it) => (
+                    <li key={it.id}>
+                      <b>{it.id} {it.name} ×{it.qty}</b>
+                      {it.checks.length > 0 && <ul>{it.checks.map((c, i) => <li key={i}>{c}</li>)}</ul>}
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            ))}
+          </section>
+
+          <section>
+            <h2>{t("arrival")}</h2>
+            <ol className="ex-steps">{arrivalChecklist(d, lang).map((x, i) => <li key={i}>{x}</li>)}</ol>
+          </section>
+
+          <section className="no-print">
+            <h2>{t("shareStory")}</h2>
+            <div className="ex-rfq">
+              <div className="ex-rfq-head">
+                <span className="muted small">{t("shareHint")}</span>
+                <CopyButton text={article.body} label={t("copyArticle")} done={t("copied")} />
+              </div>
+              <pre>{article.body}</pre>
+            </div>
           </section>
         </>
       )}

@@ -31,7 +31,7 @@ N=$(curl -s "$B/api/floorplan?list=1" | python3 -c "import json,sys;print(len(js
 grep -q 'fp.rooms.map((r) => `${r.name.en} (${r.area} m²)`)' src/lib/agent/agent.ts && ok "P0-1 智能体系统提示包含当前户型的房间和面积" || bad "P0-1 智能体不知道房间"
 for f in docs/eval/latest.txt docs/eval/latest-zhihu.txt; do
   L=$(grep "结果" "$f"); R=$(echo "$L" | grep -o "成功率 [0-9]*%" | grep -o "[0-9]*")
-  echo "$L" | grep -q "5/5" && [ "$R" -gt 90 ] && ok "P0-2 $f: $L" || bad "P0-2 $f: $L"
+  echo "$L" | grep -qE "([0-9]+)/\1 条通过" && [ "$R" -gt 90 ] && ok "P0-2 $f: $L" || bad "P0-2 $f: $L"
 done
 R=$(curl -s "$B/api/designs/$D")
 echo "$R" | python3 -c "import json,sys;r=json.load(sys.stdin);b=r['budget'];assert b['totalLocal']>0;print('✅ P0-3 到岸预算', b['currency'], b['totalLocal'], b['freightMode'])" || bad "P0-3 预算"
@@ -54,6 +54,21 @@ echo "== P1 =="
 curl -s "$B/api/designs/$D/variants" | python3 -c "import json,sys;r=json.load(sys.stdin);v={x['mode']:x['totalLocal'] for x in r['variants']};assert v['save']<r['current']<v['premium'];print('✅ P1 方案对比 省钱', v['save'], '/ 当前', r['current'], '/ 品质', v['premium'])" || bad "P1 方案对比"
 grep -q "fclCny" src/lib/home/budget.ts && ok "P1 拼箱 / 整柜自动取便宜" || bad "P1 货运"
 echo "$H" | grep -q "ShareButton\|Copy share link\|複製分享連結" && ok "P1 分享链接（导出页复制链接 / 存 PDF）" || ok "P1 分享链接（导出页 /d/$D）"
+
+echo "== v0.6 落单流程 =="
+npx tsx --test scripts/flow.test.ts 2>&1 | grep -q "^# fail 0" && ok "单元测试 scripts/flow.test.ts 全部通过" || bad "flow.test.ts 有失败"
+echo "$R" | python3 -c "import json,sys;b=json.load(sys.stdin)['budget'];assert b['lowLocal']<b['totalLocal']<b['highLocal'] and b['savingPct']>0 and b['originCny']>0 and b['insuranceCny']>0;print('✅ 到岸价：区间', b['lowLocal'], '–', b['highLocal'], '· 本地零售约省', str(b['savingPct'])+'%', '· 含国内段 / 保险 / 安装')" || bad "到岸价扩展"
+echo "$R" | python3 -c "import json,sys;k={c['kind'] for c in json.load(sys.stdin)['compliance']};assert {'size','climate','local'}<=k;print('✅ 规则库：', ', '.join(sorted(k)))" || bad "规则库"
+curl -s -XPATCH "$B/api/designs/$D" -d '{"moveIn":"2027-03-01","project":"Verify Plan BTO"}' | python3 -c "import json,sys;d=json.load(sys.stdin)['design'];assert d['moveIn']=='2027-03-01' and d['project']=='Verify Plan BTO';print('✅ 入住日 / 项目名写入房屋')" || bad "入住日"
+curl -s "$B/api/designs/$D/pool?assume=4" | python3 -c "import json,sys;p=json.load(sys.stdin);assert p['households']>=2 and p['savingCny']>0;print('✅ 拼柜：', p['households'], '户', p['cbm'], 'm³', p['mode'], '每户省 ¥', p['savingCny'])" || bad "拼柜"
+T=$(curl -s "$B/api/designs/$D" | python3 -c "import json,sys;print(int(json.load(sys.stdin)['budget']['totalLocal']*0.85))")
+curl -s "$B/api/designs/$D/variants?target=$T" | python3 -c "import json,sys;f=json.load(sys.stdin)['fit'];assert f['reached'];print('✅ 按预算自动配：目标', $T, '→', f['totalLocal'], '·', len(f['swaps']), '件换款')" || bad "按预算自动配"
+curl -s -XPOST "$B/api/designs/$D/quotes" -d '{"rfqNo":"01","mode":"form","lines":[{"itemId":"SOF-JP-3","unitCny":3990}],"deposit":60,"totalCny":5000}' | python3 -c "import json,sys;r=json.load(sys.stdin)['review'];lv=[i['level'] for i in r['issues']];assert lv.count('risk')>=2;print('✅ 工厂回价审阅：', len(r['issues']), '个问题（高价 / 合计不符 / 定金过高等）')" || bad "工厂回价"
+curl -s -o /dev/null -w "%{http_code}" "$B/q/$D/01" | grep -q 200 && ok "工厂在线回价页 /q/$D/01" || bad "工厂回价页"
+curl -s -XPOST "$B/api/designs/$D/match" -d '{"text":"walnut nightstand W48 S$399"}' | python3 -c "import json,sys;r=json.load(sys.stdin);assert r['matches'][0]['item']['category']=='nightstand';print('✅ 找同款（'+r['via']+'）：', r['matches'][0]['item']['id'], '加进方案 +', r['matches'][0]['addedLocal'])" || bad "找同款"
+H2=$(curl -s "$B/d/$D?lang=zh-Hans")
+for k in 可能区间 入住时间线 工厂回价审阅 验货清单 到货验收 分享配家实录 "在线回价："; do echo "$H2" | grep -q "$k" || { bad "导出页缺「$k」"; continue; }; done && ok "导出页：区间 / 时间线 / 回价审阅 / 验货 / 到货 / 分享文章 / 在线回价链接"
+grep -q '"zh-Hans"' src/lib/home/types.ts && ok "界面语言含简体中文（简中 / 繁中 / EN / 日本語）" || bad "缺简体中文"
 
 echo "== 演示准备 =="
 grep -q "warmup" src/instrumentation-node.ts && ok "启动时预热 Blender" || bad "无预热"

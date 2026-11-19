@@ -3,13 +3,13 @@ import { boundsOf, splitTJunctions } from "./presets";
 import type { ImportedFloorplan, Pt, Room, WallClue } from "./types";
 
 export const ROOM_KINDS = ["living", "bedroom", "kitchen", "bathroom", "balcony", "other"] as const;
-const labels = {
-  living: ["Living room", "客飯廳", "リビング"],
-  bedroom: ["Bedroom", "睡房", "寝室"],
-  kitchen: ["Kitchen", "廚房", "キッチン"],
-  bathroom: ["Bathroom", "浴室", "浴室"],
-  balcony: ["Balcony", "露台", "バルコニー"],
-  other: ["Room", "房間", "部屋"],
+const labels: Record<Room["kind"], [string, string, string, string]> = {
+  living: ["Living room", "客飯廳", "リビング", "客饭厅"],
+  bedroom: ["Bedroom", "睡房", "寝室", "卧室"],
+  kitchen: ["Kitchen", "廚房", "キッチン", "厨房"],
+  bathroom: ["Bathroom", "浴室", "浴室", "浴室"],
+  balcony: ["Balcony", "露台", "バルコニー", "阳台"],
+  other: ["Room", "房間", "部屋", "房间"],
 };
 
 export function roomKind(label: string): Room["kind"] {
@@ -81,7 +81,7 @@ export function validateImportedPlan(input: unknown): ImportedFloorplan {
     const names = labels[kind];
     const label = typeof custom === "string" ? custom.replace(/[\x00-\x1f\x7f]/g, " ").trim().slice(0, 55) : "";
     return { id: `room-${i + 1}`, kind, area: Math.round(area * 10) / 10, polygon, importLabel: label || undefined,
-      name: label ? { en: label, "zh-Hant": label, ja: label } : { en: `${names[0]} ${i + 1}`, "zh-Hant": `${names[1]} ${i + 1}`, ja: `${names[2]} ${i + 1}` } };
+      name: label ? { en: label, "zh-Hans": label, "zh-Hant": label, ja: label } : { en: `${names[0]} ${i + 1}`, "zh-Hans": `${names[3]} ${i + 1}`, "zh-Hant": `${names[1]} ${i + 1}`, ja: `${names[2]} ${i + 1}` } };
   });
   for (let i = 0; i < rooms.length; i++) for (let j = i + 1; j < rooms.length; j++) {
     const a = rooms[i].polygon, b = rooms[j].polygon;
@@ -109,8 +109,8 @@ export function validateImportedPlan(input: unknown): ImportedFloorplan {
   // Bounds and room IDs are always regenerated, including on confirmation.
   return {
     id: "imported", format, rooms: splitTJunctions(rooms), doors, wallClues, bounds,
-    name: { en: "My imported home", "zh-Hant": "我嘅戶型", ja: "取り込んだ間取り" },
-    blurb: { en: "Imported floor plan", "zh-Hant": "匯入戶型", ja: "取り込んだ間取り" },
+    name: { en: "My imported home", "zh-Hans": "我的户型", "zh-Hant": "我嘅戶型", ja: "取り込んだ間取り" },
+    blurb: { en: "Imported floor plan", "zh-Hans": "导入户型", "zh-Hant": "匯入戶型", ja: "取り込んだ間取り" },
     source: format.toUpperCase(),
   };
 }

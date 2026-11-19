@@ -4,9 +4,12 @@ import { CATALOG, CATEGORIES, STYLES, findItem, searchCatalog } from "../home/ca
 import { designFloorplan, listFloorplans } from "../home/floorplan";
 import { autoPlace, validate } from "../home/layout";
 import { report } from "../home/budget";
-import { makeVariant } from "../home/variants";
+import { fitBudget, makeVariant } from "../home/variants";
 import { MARKETS, findMarket } from "../home/markets";
-import { findExperience } from "../evidence";
+import { findExperience, findPerspectives } from "../evidence";
+import { buildTimeline, timelineSummary, validDate } from "../home/timeline";
+import { poolEstimate } from "../home/pool";
+import { findSimilar } from "../home/match";
 import { applyConversationPlan, chatArtifact } from "../home/conversation";
 import { utilityRoutes, validateUtilityPoints } from "../home/utilities";
 import { RESULT_KINDS, UTILITY_KINDS, type ChatArtifact, type Design, type Placement } from "../home/types";
@@ -157,6 +160,46 @@ export const TOOL_DEFS: ToolDef[] = [
       description:
         "Look up real first-hand experience on Zhihu (Chinese Q&A community) about a topic, e.g. shipping furniture overseas, buying from Foshan factories, solid wood cracking in humid climates. Returns one verbatim quote with author and link. Query must be in Simplified Chinese. Use at most twice per reply.",
       parameters: { type: "object", properties: { query_zh: { type: "string" }, topic: { type: "string" } }, required: ["query_zh", "topic"] },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "set_move_in",
+      description: "Save the planned move-in date (key collection / handover) as YYYY-MM-DD. get_budget then returns the latest dates to send RFQs and pay deposits.",
+      parameters: { type: "object", properties: { date: { type: "string", description: "YYYY-MM-DD" } }, required: ["date"] },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "fit_budget",
+      description: "Automatically swap items (same category and style, positions kept) so the landed total lands at or just under a target in the local currency. Returns the proposal; the user applies it from the Compare plans panel.",
+      parameters: { type: "object", properties: { target_local: { type: "number" } }, required: ["target_local"] },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "pool_estimate",
+      description: "Estimate sea freight if the user shares containers with neighbours from the same housing project (e.g. the same BTO batch). Uses real neighbours with the same project name if any, otherwise assumes `households` similar homes.",
+      parameters: { type: "object", properties: { households: { type: "number", description: "assumed households including the user, 2-8" } } },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "find_similar",
+      description: "The user saw a product at a local store (name, link title, description, price). Find the closest Greater Bay Area catalog items and how much each would add to the landed total.",
+      parameters: { type: "object", properties: { description: { type: "string" }, local_price: { type: "number" } }, required: ["description"] },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "zhihu_perspectives",
+      description: "For a decision with trade-offs (solid wood vs board, LCL vs own container, leather vs fabric), find one verbatim Zhihu quote for and one against. Query in Simplified Chinese. Counts toward the Zhihu limit.",
+      parameters: { type: "object", properties: { query_zh: { type: "string" }, decision: { type: "string", description: "the choice being weighed, in Simplified Chinese" } }, required: ["query_zh", "decision"] },
     },
   },
 ];
@@ -319,10 +362,60 @@ export async function runTool(name: string, args: Record<string, unknown>, ctx: 
           ...b,
           lines: undefined,
           items: b.lines.length,
+          range_local: [b.lowLocal, b.highLocal],
+          local_retail_range: [b.retailLowLocal, b.retailHighLocal],
+          saving_vs_local_retail_pct: b.savingPct,
           compliance: c.map((x) => ({ level: x.level, kind: x.kind, message: x.message.en })),
-          note: "Rates, freight, duty and tax are sample estimates. freightMode LCL = shared container, FCL20 = own 20ft container.",
+          timeline: timelineSummary(buildTimeline(b, d.moveIn), "en"),
+          note: "Rates, freight, duty, tax and retail mark-ups are sample estimates. freightMode LCL = shared container, FCL = own container(s) (fcl20 × 20ft, fcl40 × 40ft HQ).",
         },
       };
+    }
+    case "set_move_in": {
+      const date = str("date");
+      if (!validDate(date)) return { ok: false, summary: "bad date", data: { error: "Use YYYY-MM-DD." } };
+      d.moveIn = date;
+      const tl = buildTimeline(report(d).budget, d.moveIn);
+      return { ok: true, summary: date, data: { move_in: date, latest_rfq: tl.latestRfq, latest_deposit: tl.latestOrder, status: tl.status, summary: timelineSummary(tl, "en") } };
+    }
+    case "fit_budget": {
+      const target = num("target_local");
+      if (!target || target <= 0) return { ok: false, summary: "bad target", data: { error: "target_local must be a positive number in the local currency." } };
+      const v = fitBudget(d, target);
+      return {
+        ok: true,
+        summary: `${v.currency} ${v.totalLocal.toLocaleString("en")}${v.reached ? "" : " (not reached)"}`,
+        data: { target_local: target, current_total_local: report(d).budget.totalLocal, proposed_total_local: v.totalLocal, reached: v.reached, swaps: v.swaps.map((x) => `${findItem(x.from)?.name.en} → ${findItem(x.to)?.name.en}`), note: "Not applied yet. The user can apply it with 'Fit to budget' in the Compare plans panel." },
+      };
+    }
+    case "pool_estimate": {
+      const b = report(d).budget;
+      const n = Math.min(8, Math.max(2, Math.round(num("households") ?? 3)));
+      const p = poolEstimate(d.project ?? "", d.market, b.cbm, [], n);
+      const m = findMarket(d.market)!;
+      const loc = (cny: number) => Math.round(cny * m.perCny);
+      return { ok: true, summary: `${p.households} homes · save ${m.currency} ${loc(p.savingCny)}`, data: { households: p.households, assumed: true, total_cbm: p.cbm, mode: p.mode, fcl20: p.fcl20, fcl40: p.fcl40, my_share_local: loc(p.myShareCny), solo_local: loc(p.mySoloCny), saving_local: loc(p.savingCny), currency: m.currency, note: "The side panel shows real neighbours with the same project name; this tool assumes similar volumes." } };
+    }
+    case "find_similar": {
+      const r = await findSimilar(d, { text: str("description") ?? "", priceLocal: num("local_price") });
+      return {
+        ok: true,
+        summary: r.matches[0]?.item.name.en ?? "no match",
+        data: { recognised: r.hint, matches: r.matches.map((x) => ({ item_id: x.item.id, name: x.item.name.en, origin: x.item.city, size_m: `${x.item.w}×${x.item.d}×${x.item.h}`, adds_to_landed_local: x.addedLocal })), currency: r.currency, saving_vs_seen_price_local: r.savingLocal },
+      };
+    }
+    case "zhihu_perspectives": {
+      if (ctx.zhihuCalls >= 2) return { ok: true, summary: "limit", data: { found: false, note: "Zhihu lookup limit reached for this reply — skip it." } };
+      ctx.zhihuCalls++;
+      const q = str("query_zh") ?? "";
+      const decision = str("decision") ?? q;
+      const ps = await findPerspectives(q, decision);
+      if (!ps.length) return { ok: true, summary: "no result", data: { found: false, note: "No verified quotes for this decision. Skip it." } };
+      for (const p of ps) {
+        const note = { query: q, quote: p.quote, author: p.source.author, url: p.source.url, verified: true, stance: p.stance, decision };
+        d.notes = [...d.notes.filter((n) => n.quote !== note.quote), note];
+      }
+      return { ok: true, summary: ps.map((p) => `${p.stance} @${p.source.author}`).join(" · "), data: { decision, quotes: ps.map((p) => ({ stance: p.stance, quote_zh: p.quote, author: p.source.author, url: p.source.url })) } };
     }
     case "compare_plans": {
       const out = (["save", "premium"] as const).map((m) => {
