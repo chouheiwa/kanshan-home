@@ -8,7 +8,7 @@ import { toSources, verifyQuote } from "./evidence";
 import { extractJson } from "./json";
 import { CN_NAME, findMarket } from "./home/markets";
 import { findItem } from "./home/catalog";
-import { findEstate } from "./home/estates";
+import { findEstate } from "./home/estateStore";
 import type { ComplianceIssue, ComplianceKind, Design } from "./home/types";
 
 export type Thread = { title: string; url: string; author: string; votes: number; type: string };

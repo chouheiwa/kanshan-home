@@ -8,7 +8,8 @@ import { object, validateImportedPlan } from "@/lib/home/importPlan";
 import { mergeAccess } from "@/lib/home/access";
 import { validDate } from "@/lib/home/timeline";
 import { LANGS, type ImportedFloorplan, type Lang } from "@/lib/home/types";
-import { estateProject, findEstate, suggestedMoveIn } from "@/lib/home/estates";
+import { estateProject, suggestedMoveIn } from "@/lib/home/estates";
+import { estateLayout, findEstate } from "@/lib/home/estateStore";
 
 /** 我的房屋：每间屋连同方案摘要 */
 export async function GET() {
@@ -43,8 +44,6 @@ export async function POST(req: Request) {
   } catch (e) {
     return Response.json({ error: (e as Error).message }, { status: 422 });
   }
-  if (!importedFloorplan && floorplanId !== null && (typeof floorplanId !== "string" || !listFloorplans().some((f) => f.id === floorplanId)))
-    return Response.json({ error: "unknown floor plan" }, { status: 400 });
   const access = input.access && typeof input.access === "object" ? mergeAccess(undefined, object(input.access)) : undefined;
   let project = typeof input.project === "string" ? input.project.replace(/[\x00-\x1f\x7f]/g, " ").trim().slice(0, 80) || undefined : undefined;
   // 选了楼盘：目的地、户型必须和楼盘一致；项目名用楼盘名（拼柜分组），没填入住日就按拿钥匙日推一个
@@ -52,9 +51,15 @@ export async function POST(req: Request) {
   if (input.estateId !== undefined && input.estateId !== null && !estate) return Response.json({ error: "unknown estate" }, { status: 400 });
   if (estate) {
     if (market.toUpperCase() !== estate.market) return Response.json({ error: "The estate is in another market." }, { status: 400 });
-    if (!importedFloorplan && !estate.layouts.some((l) => l.floorplanId === floorplanId)) return Response.json({ error: "Pick one of the estate's flat types." }, { status: 400 });
+    const layout = typeof floorplanId === "string" ? estateLayout(estate, floorplanId) : undefined;
+    if (!importedFloorplan && !layout) return Response.json({ error: "Pick one of the estate's flat types." }, { status: 400 });
+    // 楼盘里导入的真实户型：直接把户型带进房屋
+    if (layout?.importedFloorplan) importedFloorplan = layout.importedFloorplan;
     project = estateProject(estate);
   }
+  // 没选楼盘（或选的是内置示意户型）：户型 id 必须是内置的
+  if (!importedFloorplan && floorplanId !== null && (typeof floorplanId !== "string" || !listFloorplans().some((f) => f.id === floorplanId)))
+    return Response.json({ error: "unknown floor plan" }, { status: 400 });
   const created = await createHome({
     name: name.slice(0, 60), market: market.toUpperCase(), lang: lang as Lang,
     floorplanId: importedFloorplan ? null : (floorplanId as string | null), importedFloorplan, access,

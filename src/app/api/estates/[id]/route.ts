@@ -1,5 +1,6 @@
 // 同楼盘社群：匿名聚合（户数、全楼盘拼柜、同户型热门选款、预算中位数、一起走货的最晚询价日）
-import { findEstate, suggestedMoveIn } from "@/lib/home/estates";
+import { suggestedMoveIn } from "@/lib/home/estates";
+import { findEstate } from "@/lib/home/estateStore";
 import { estateMembers } from "@/lib/home/communityStore";
 import { estateInsights } from "@/lib/home/community";
 

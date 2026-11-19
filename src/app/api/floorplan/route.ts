@@ -1,4 +1,5 @@
 import { listFloorplans, loadFloorplan } from "@/lib/home/floorplan";
+import { estateImportedPlan } from "@/lib/home/estateStore";
 
 /** ?id=<户型 id> 返回完整户型；?list=1 返回可选户型列表 */
 export async function GET(req: Request) {
@@ -14,5 +15,8 @@ export async function GET(req: Request) {
         bedrooms: f.rooms.filter((r) => r.kind === "bedroom").length,
       })),
     );
-  return Response.json(loadFloorplan(u.searchParams.get("id") ?? undefined));
+  const id = u.searchParams.get("id") ?? undefined;
+  // 楼盘里导入的真实户型（新建房屋时预览）
+  const imported = id ? estateImportedPlan(id) : undefined;
+  return Response.json(imported ?? loadFloorplan(id));
 }

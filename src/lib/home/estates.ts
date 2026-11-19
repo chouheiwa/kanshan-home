@@ -1,17 +1,21 @@
-// 楼盘（BTO / 公寓项目）注册表。选楼盘就能带出户型、目的地、项目名（拼柜分组）和大致拿钥匙日期。
-// 示意数据：楼盘名是「示例项目」，不对应任何真实的 HDB / 开发商项目；户型用内置的示意户型。
-// 正式版可以按 HDB 每期 BTO 公开的户型图录入。
-import type { I18n } from "./types";
+// 楼盘（BTO / 公寓项目）：选楼盘就能带出户型、目的地、项目名（拼柜分组）和大致拿钥匙日期。
+// 这里是类型、内置示例楼盘和纯函数（前后端都能用）。真实楼盘存在数据库里（estateStore.ts），
+// 用 scripts/import-estate.ts 按 HDB / 开发商公开的户型图录入。
+// 示例楼盘名是「示例项目」，不对应任何真实项目；户型用内置的示意户型。
+import type { I18n, ImportedFloorplan } from "./types";
 
-export type EstateLayout = { floorplanId: string; flatType: I18n; units: number };
+/** floorplanId：内置示意户型的 id，或导入户型的 id（此时 importedFloorplan 带着完整户型） */
+export type EstateLayout = { floorplanId: string; flatType: I18n; units: number; importedFloorplan?: ImportedFloorplan };
 export type Estate = {
   id: string;
   market: string;
   kind: "BTO" | "condo";
   name: I18n;
   town: I18n;
-  keys: string; // 预计拿钥匙日期 YYYY-MM-DD（示意）
+  keys: string; // 预计拿钥匙日期 YYYY-MM-DD
   layouts: EstateLayout[];
+  sample?: boolean; // 内置示例楼盘（非真实项目）
+  source?: string; // 真实楼盘的数据来源说明（例如「HDB 2027 年 2 月期售楼资料」）
 };
 
 const FT = {
@@ -21,7 +25,7 @@ const FT = {
   c2: { en: "2-bedroom", "zh-Hans": "两房", "zh-Hant": "兩房", ja: "2寝室" },
 } satisfies Record<string, I18n>;
 
-export const ESTATES: Estate[] = [
+export const SAMPLE_ESTATES: Estate[] = [
   {
     id: "sg-tengah-a",
     market: "SG",
@@ -58,7 +62,7 @@ export const ESTATES: Estate[] = [
   },
 ];
 
-export const findEstate = (id?: string) => ESTATES.find((e) => e.id === id);
+for (const e of SAMPLE_ESTATES) e.sample = true;
 
 /** 项目名（拼柜分组用）：楼盘的英文名，保证同楼盘的房屋分到同一组 */
 export const estateProject = (e: Estate) => e.name.en;

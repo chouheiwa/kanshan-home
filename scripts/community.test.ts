@@ -1,7 +1,8 @@
 // 楼盘与同楼盘社群：npx tsx --test scripts/community.test.ts（内存数据库）
 import assert from "node:assert/strict";
 import test from "node:test";
-import { ESTATES, findEstate, suggestedMoveIn } from "../src/lib/home/estates";
+import { SAMPLE_ESTATES as ESTATES, suggestedMoveIn } from "../src/lib/home/estates";
+import { findEstate } from "../src/lib/home/estateStore";
 import { estateInsights, MIN_SHOWN, type EstateMember } from "../src/lib/home/community";
 import { loadFloorplan } from "../src/lib/home/floorplan";
 import { CATALOG } from "../src/lib/home/catalog";
@@ -80,4 +81,27 @@ test("建房屋时选楼盘；按楼盘查邻居；智能体工具只给匿名�
   assert.equal(data.households, 2);
   assert.deepEqual(data.same_flat_type.popular_picks.map((p) => [p.item_id, p.chosen_by]), [[sofa.id, "2 of 2"]]);
   assert.ok(!JSON.stringify(out.data).includes("\"B\"")); // 不含邻居名字
+});
+
+test("录入真实楼盘：校验、导入户型、覆盖同 id 示例、建房屋时带上导入户型", async () => {
+  const { validateEstate, saveEstate, findEstate: find, listEstates, estateImportedPlan, deleteEstate } = await import("../src/lib/home/estateStore");
+  const { parseDxf } = await import("../src/lib/home/cad");
+  const dxf = (pairs: (string | number)[][]) => pairs.flat().join("\n");
+  const room = (kind: string, x: number) => [[0, "LWPOLYLINE"], [8, kind], [90, 4], [70, 1], [10, x], [20, 0], [10, x + 4000], [20, 0], [10, x + 4000], [20, -4000], [10, x], [20, -4000]];
+  const plan = parseDxf(dxf([[0, "SECTION"], [2, "HEADER"], [9, "$INSUNITS"], [70, 4], [0, "ENDSEC"], [0, "SECTION"], [2, "ENTITIES"], ...room("ROOM_LIVING", 0), ...room("ROOM_BEDROOM", 4000), [0, "ENDSEC"], [0, "EOF"]]));
+  plan.id = "real-a-2room";
+  assert.throws(() => validateEstate({ id: "X", market: "SG", kind: "BTO", name: "A", town: "T", keys: "2028-01-01", layouts: [] }), /id/);
+  assert.throws(() => validateEstate({ id: "real-a", market: "SG", kind: "BTO", name: "A", town: "T", keys: "2028-01-01", layouts: [{ flatType: "x", units: 1, floorplanId: "nope" }] }), /unknown sample/);
+  const e = validateEstate({ id: "real-a", market: "sg", kind: "BTO", name: { en: "Real A", "zh-Hans": "真实 A" }, town: "Town", keys: "2028-01-31", source: "test", layouts: [{ flatType: "2-room", units: 100, importedFloorplan: plan }, { flatType: "4-room", units: 300, floorplanId: "sg-hdb-4rm" }] });
+  saveEstate(e);
+  assert.equal(find("real-a")?.name["zh-Hans"], "真实 A");
+  assert.equal(find("real-a")?.sample, undefined);
+  assert.equal(estateImportedPlan("real-a-2room")?.rooms.length, 2);
+  assert.ok(listEstates().some((x) => x.id === "sg-tengah-a" && x.sample));
+  // 同 id 覆盖示例
+  saveEstate({ ...validateEstate({ id: "sg-tengah-a", market: "SG", kind: "BTO", name: "Override", town: "T", keys: "2028-01-01", layouts: [{ flatType: "4-room", units: 1, floorplanId: "sg-hdb-4rm" }] }) });
+  assert.equal(find("sg-tengah-a")?.name.en, "Override");
+  assert.equal(listEstates().filter((x) => x.id === "sg-tengah-a").length, 1);
+  deleteEstate("sg-tengah-a");
+  assert.equal(find("sg-tengah-a")?.sample, true, "删掉录入的，回到示例");
 });

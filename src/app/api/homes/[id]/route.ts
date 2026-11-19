@@ -4,7 +4,8 @@ import { findMarket } from "@/lib/home/markets";
 import { object } from "@/lib/home/importPlan";
 import { mergeAccess } from "@/lib/home/access";
 import { readBody } from "@/lib/requestBody";
-import { estateProject, findEstate } from "@/lib/home/estates";
+import { estateProject } from "@/lib/home/estates";
+import { findEstate } from "@/lib/home/estateStore";
 
 export async function GET(_req: Request, ctx: { params: Promise<{ id: string }> }) {
   const home = await loadHome((await ctx.params).id);

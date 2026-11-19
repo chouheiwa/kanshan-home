@@ -2,7 +2,7 @@
 //   GET ?designId=  成员可见：汇总 + 合并询价单 + 自己的户号；非成员只看到汇总
 //   POST { designId }  加入（同楼盘的房屋，截单前）；同一户再次加入 = 换成这个方案
 //   DELETE ?designId=  退出
-import { findEstate } from "@/lib/home/estates";
+import { findEstate } from "@/lib/home/estateStore";
 import { groupMembers, joinGroup, leaveGroup, loadDesign, loadGroup, memberOf } from "@/lib/home/store";
 import { groupRfqs, groupStatus, householdCode, summarise } from "@/lib/home/groupOrder";
 import { object } from "@/lib/home/importPlan";

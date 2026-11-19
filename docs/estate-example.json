@@ -1,0 +1,13 @@
+{
+  "id": "sg-example-estate",
+  "market": "SG",
+  "kind": "BTO",
+  "name": { "en": "Example Estate (replace)", "zh-Hans": "示例楼盘（请替换）" },
+  "town": { "en": "Town", "zh-Hans": "镇区" },
+  "keys": "2028-03-31",
+  "source": "请写明户型图出处，例如：HDB 某年某月期售楼资料",
+  "layouts": [
+    { "flatType": { "en": "4-room", "zh-Hans": "四房式" }, "units": 400, "floorplanId": "sg-hdb-4rm" },
+    { "flatType": { "en": "5-room", "zh-Hans": "五房式" }, "units": 200, "plan": "plans/5-room.png", "widthMetres": 13 }
+  ]
+}

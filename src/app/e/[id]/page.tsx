@@ -1,6 +1,7 @@
 // 同楼盘社群页：同一个 BTO / 公寓项目的业主放在一起看。只显示匿名聚合，少于 2 户的统计不显示。
 import { notFound } from "next/navigation";
-import { findEstate, suggestedMoveIn } from "@/lib/home/estates";
+import { suggestedMoveIn } from "@/lib/home/estates";
+import { findEstate } from "@/lib/home/estateStore";
 import { estateMembers } from "@/lib/home/communityStore";
 import { estateInsights, MIN_SHOWN } from "@/lib/home/community";
 import { loadFloorplan } from "@/lib/home/floorplan";
@@ -15,6 +16,7 @@ export const dynamic = "force-dynamic";
 const L = {
   community: { en: "Estate community", "zh-Hans": "同楼盘社群", "zh-Hant": "同屋苑社群", ja: "同じ物件のコミュニティ" },
   sample: { en: "Sample estate — names, layouts and key dates are illustrative.", "zh-Hans": "示例楼盘：名称、户型和拿钥匙日期均为示意。", "zh-Hant": "示例屋苑：名稱、戶型同攞鎖匙日期都係示意。", ja: "サンプル物件：名称・間取り・鍵渡し日は例示です。" },
+  sourceLabel: { en: "Floor plans: ", "zh-Hans": "户型来源：", "zh-Hant": "戶型來源：", ja: "間取りの出典：" },
   keys: { en: "Keys (est.)", "zh-Hans": "预计拿钥匙", "zh-Hant": "預計攞鎖匙", ja: "鍵渡し（予定）" },
   moveIn: { en: "Suggested move-in", "zh-Hans": "建议入住", "zh-Hant": "建議入住", ja: "入居目安" },
   households: { en: "Households on Kanshan", "zh-Hans": "在看山配家的户数", "zh-Hant": "喺看山配傢俬嘅戶數", ja: "看山を使っている世帯" },
@@ -176,7 +178,7 @@ export default async function EstatePage({ params, searchParams }: { params: Pro
         );
       })}
 
-      <p className="muted tiny ex-foot">{t("privacy")} {t("sample")}</p>
+      <p className="muted tiny ex-foot">{t("privacy")} {estate.sample ? t("sample") : estate.source ? `${t("sourceLabel")}${estate.source}` : ""}</p>
     </main>
   );
 }

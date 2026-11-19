@@ -8,6 +8,7 @@
 //   kv_cache    外部接口（知乎）的结果缓存，省额度。
 //   share_tokens 只读分享链接的 token：拿到它只能看导出页，不能改方案、不能调用智能体。
 //   rate_limits 接口限流计数（固定窗口）。
+//   estates     楼盘（真实项目）；没有时用代码里的示例楼盘。
 //   group_orders / group_members 同楼盘拼单：每户一个成员，记下参与拼单的是哪个方案。
 // 每张业务表都有 version 列，用于乐观并发：写入时版本对不上就重试或合并。
 //
@@ -92,6 +93,10 @@ const MIGRATIONS: ((db: DatabaseSync) => void)[] = [
         PRIMARY KEY (group_id, home_id)
       );
     `);
+  },
+  // 6：楼盘（真实项目，用 scripts/import-estate.ts 录入；同 id 覆盖内置示例）
+  (db) => {
+    db.exec(`CREATE TABLE IF NOT EXISTS estates (id TEXT PRIMARY KEY, market TEXT NOT NULL, data TEXT NOT NULL, updated_at INTEGER NOT NULL);`);
   },
 ];
 

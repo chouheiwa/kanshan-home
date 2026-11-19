@@ -1,5 +1,5 @@
 // 楼盘的拼单：GET 公开列表（只有截单日、户数、合计体积）；POST 发起拼单 { designId, cutoff }
-import { findEstate } from "@/lib/home/estates";
+import { findEstate } from "@/lib/home/estateStore";
 import { createGroup, groupMembers, listGroups, loadDesign } from "@/lib/home/store";
 import { summarise } from "@/lib/home/groupOrder";
 import { validDate } from "@/lib/home/timeline";
