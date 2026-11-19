@@ -8,6 +8,7 @@ import { T, TOOL_LABEL, starters } from "./i18n";
 import { DEFAULT_ACCESS, type Access } from "@/lib/home/types";
 import { FinishControls, FloorplanImport, UtilityEditor, WallReview } from "./PlanTools";
 import { ElectricalPanel } from "./ElectricalPanel";
+import { ZhihuSignals } from "./ZhihuBits";
 import { explainBudget } from "@/lib/home/budgetExplain";
 import type { AgentEvent, Budget, CatalogItem, ChatArtifact, ComplianceIssue, Design, Finishes, Floorplan, ImportedFloorplan, Lang, Market, ToolTrace, UtilityPoint } from "@/lib/home/types";
 import type { HomeSummary, PlanSummary } from "@/lib/home/summary";
@@ -622,6 +623,7 @@ export default function Studio({ homeId }: { homeId: string }) {
                   </li>
                 ))}
               </ul>
+              {!pending && <ZhihuSignals designId={design.id} issues={st.compliance} lang={lang} labels={Object.fromEntries(Object.entries(KIND_LABEL).map(([k, v]) => [k, t(v)]))} />}
             </div>
           )}
 

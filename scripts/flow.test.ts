@@ -166,6 +166,8 @@ test("QC and arrival checklists, and the share article", async () => {
   assert.equal(arrivalChecklist(d, "zh-Hans").length, 6);
   const zh = shareArticle({ ...d, notes: [{ query: "q", quote: "拼箱一定要问清楚目的港费用", author: "测试", url: "https://www.zhihu.com/answer/1", verified: true }] }, "zh-Hans");
   assert.match(zh.title, /新加坡/);
+  assert.doesNotMatch(zh.title, /新加坡新加坡/); // 户型名带地名时不重复
+  assert.doesNotMatch(shareArticle(d, "en").title, /Singapore.*in Singapore/);
   assert.match(zh.body, /本地中端零售同类约 SGD/);
   assert.match(zh.body, /> 拼箱一定要问清楚目的港费用/);
   assert.match(shareArticle(d, "en").body, /Landed cost/);

@@ -736,3 +736,12 @@ textarea { width: 100%; border: 1px solid var(--line); border-radius: 12px; padd
 .reno-result .warn-row td { background: var(--warn-bg); }
 .elec-panel > * { min-width: 0; }
 .reno-result .row-between { flex-wrap: wrap; }
+
+/* 知乎讨论（下单前要注意）和可以回答的问题（导出页） */
+.zh-signals { border-top: 1px solid var(--line); margin-top: 10px; padding-top: 10px; display: flex; flex-direction: column; gap: 6px; }
+.zh-signals ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.zh-signals li { display: flex; flex-direction: column; gap: 3px; font-size: 13px; }
+.zh-signals li .chip { align-self: flex-start; }
+.zh-signals a { color: var(--brand-ink); text-decoration: underline; text-underline-offset: 2px; overflow-wrap: anywhere; }
+.zh-questions { margin: 0; padding: 8px 12px 10px 30px; font-size: 14px; line-height: 1.7; }
+.zh-questions a { color: var(--brand-ink); }

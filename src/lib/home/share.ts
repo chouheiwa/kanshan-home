@@ -23,7 +23,8 @@ export function shareArticle(d: Design, lang: "zh-Hans" | "en"): { title: string
   const tips = compliance.filter((c) => c.level !== "info").slice(0, 5).map((c) => c.message[zh ? "zh-Hans" : "en"]);
   const notes = d.notes.slice(0, 4);
   if (zh) {
-    const title = `${m.name["zh-Hans"]}${name}：从大湾区工厂配齐 ${d.placements.length} 件家具，到岸约 ${money(b.totalLocal)}${b.savingPct > 0 ? `，比本地零售省约 ${b.savingPct}%` : ""}`;
+    // 户型名本身带地名（「新加坡组屋四房式」）时不再重复
+    const title = `${name.startsWith(m.name["zh-Hans"]) ? "" : m.name["zh-Hans"]}${name}：从大湾区工厂配齐 ${d.placements.length} 件家具，到岸约 ${money(b.totalLocal)}${b.savingPct > 0 ? `，比本地零售省约 ${b.savingPct}%` : ""}`;
     const body = [
       `# ${title}`,
       "",
@@ -51,7 +52,7 @@ export function shareArticle(d: Design, lang: "zh-Hans" | "en"): { title: string
     ].join("\n");
     return { title, body };
   }
-  const title = `Furnishing a ${name} in ${m.name.en} from Greater Bay Area factories: ${d.placements.length} pieces, about ${money(b.totalLocal)} landed${b.savingPct > 0 ? ` (~${b.savingPct}% under local retail)` : ""}`;
+  const title = `Furnishing a ${name}${name.includes(m.name.en) ? "" : ` in ${m.name.en}`} from Greater Bay Area factories: ${d.placements.length} pieces, about ${money(b.totalLocal)} landed${b.savingPct > 0 ? ` (~${b.savingPct}% under local retail)` : ""}`;
   const body = [
     `# ${title}`,
     "",

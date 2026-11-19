@@ -153,3 +153,16 @@ async function zhidaOnce(model: ZhidaModel, messages: ChatMessage[]): Promise<st
       : messages.map((m) => `【${m.role === "assistant" ? "助手" : m.role === "system" ? "设定" : "用户"}】${m.content}`).join("\n\n");
   return runCli(["answer", "--model", model, "--query", query, "--stream", "--output", "text", "--timeout", "240s"]);
 }
+
+export type QuestionItem = { Title: string; Url: string };
+
+/** 开放平台「适合回答的问题」（按话题推荐，需要 Access Secret 或已登录的 zhihu-cli） */
+export async function questionRecommend(query: string, count = 10): Promise<QuestionItem[]> {
+  return withRetry(async () => {
+    const env =
+      backend() === "http"
+        ? await getJson<{ Items: QuestionItem[] }>("/api/v1/user/question_recommendations", { Query: query, Count: count })
+        : (JSON.parse(await runCli(["question", "recommend", "--query", query, "--count", String(count)])) as Envelope<{ Items: QuestionItem[] }>);
+    return unwrap(env, "问题推荐").Items ?? [];
+  });
+}

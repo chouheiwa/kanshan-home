@@ -15,6 +15,7 @@ import { shareArticle } from "@/lib/home/share";
 import { listJobs } from "@/lib/render/jobs";
 import { LANGS, type Lang } from "@/lib/home/types";
 import { CopyButton, PrintButton, ShareButton } from "@/components/home/ExportActions";
+import { PublishToZhihu, ZhihuQuestions } from "@/components/home/ZhihuBits";
 
 export const dynamic = "force-dynamic";
 
@@ -381,10 +382,14 @@ export default async function ExportPage({ params, searchParams }: { params: Pro
             <div className="ex-rfq">
               <div className="ex-rfq-head">
                 <span className="muted small">{t("shareHint")}</span>
-                <CopyButton text={article.body} label={t("copyArticle")} done={t("copied")} />
+                <span className="ex-actions">
+                  <CopyButton text={article.body} label={t("copyArticle")} done={t("copied")} />
+                  <PublishToZhihu body={article.body} lang={lang} />
+                </span>
               </div>
               <pre>{article.body}</pre>
             </div>
+            <ZhihuQuestions designId={d.id} lang={lang} />
           </section>
         </>
       )}
