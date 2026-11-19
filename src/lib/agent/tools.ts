@@ -12,7 +12,10 @@ import { poolEstimate } from "../home/pool";
 import { findSimilar } from "../home/match";
 import { applyConversationPlan, chatArtifact } from "../home/conversation";
 import { utilityRoutes, validateUtilityPoints } from "../home/utilities";
-import { RESULT_KINDS, UTILITY_KINDS, type ChatArtifact, type Design, type Placement } from "../home/types";
+import { mergeElectric } from "../home/electric/settings";
+import { electricalPlan } from "../home/electric/plan";
+import { CLASS_LABEL, DEVICE_LABEL } from "../home/electric/labels";
+import { INSTALL_METHODS, KITCHEN_APPLIANCES, LAUNDRY_APPLIANCES, RESULT_KINDS, SMART_LEVELS, UTILITY_KINDS, WATER_HEATERS, type ChatArtifact, type Design, type Placement } from "../home/types";
 import type { ToolDef } from "./llm";
 
 export const TOOL_DEFS: ToolDef[] = [
@@ -20,7 +23,7 @@ export const TOOL_DEFS: ToolDef[] = [
     type: "function",
     function: {
       name: "show_result",
-      description: "Show an actionable result in the conversation. Use upload to ask the user to attach a floor plan, walls to show unverified wall clues, panorama for an interactive 360° room, panorama-image to open the 360° render exporter, utilities for saved route sketches or the point editor, or design for the current layout.",
+      description: "Show an actionable result in the conversation. Use upload to ask the user to attach a floor plan, walls to show unverified wall clues, panorama for an interactive 360° room, panorama-image to open the 360° render exporter, utilities for saved route sketches or the point editor, electrical for the electrical design, or design for the current layout.",
       parameters: { type: "object", properties: { kind: { type: "string", enum: RESULT_KINDS }, room_id: { type: "string" } }, required: ["kind"] },
     },
   },
@@ -44,6 +47,36 @@ export const TOOL_DEFS: ToolDef[] = [
           }, required: ["kind", "x", "z"] } },
         },
       },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "set_electric_brief",
+      description: "Save the electrical brief from what the user said. Pass only the fields the user mentioned; the rest keep their saved or default values. smart_level ready pre-wires for smart home (neutral in every switch box, curtain power, network points); none is a traditional layout. Remove hob if the user cooks with gas. Never guess panel_ways, main_breaker_a or the household shelter; set them only when the user states them.",
+      parameters: {
+        type: "object",
+        properties: {
+          smart_level: { type: "string", enum: SMART_LEVELS },
+          water_heater: { type: "string", enum: WATER_HEATERS },
+          kitchen: { type: "array", items: { type: "string", enum: KITCHEN_APPLIANCES }, description: "complete list of electric kitchen appliances" },
+          laundry: { type: "array", items: { type: "string", enum: LAUNDRY_APPLIANCES }, description: "complete list of laundry appliances" },
+          install: { type: "string", enum: INSTALL_METHODS, description: "concealed in walls, surface trunking, or in a false ceiling" },
+          ac_rooms: { type: "array", items: { type: "string" }, description: "room_ids that get a split air-con; default is every bedroom and the living room" },
+          ceiling_height_m: { type: "number" },
+          panel_ways: { type: "number", description: "spare breaker ways in the existing panel" },
+          main_breaker_a: { type: "number", description: "main switch rating in amps" },
+          shelter_room_id: { type: "string", description: "room_id of the HDB household shelter; empty string clears it" },
+        },
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "auto_electrical",
+      description: "Draft the electrical design from the saved brief, the furniture layout and the marked panel: sockets, switches, lights, dedicated circuits (air-con, water heater, hob, oven), circuit grouping with breaker and cable sizes, wall-following routes, voltage drop, panel ways and supply checks. Concept only, for a licensed electrician to verify.",
+      parameters: { type: "object", properties: {} },
     },
   },
   {
@@ -271,6 +304,35 @@ export async function runTool(name: string, args: Record<string, unknown>, ctx: 
         ok: true, summary: `${routes.filter((route) => route.path).length}/${routes.length} concept routes`,
         data: { points, routes: routes.map((route) => ({ endpoint: route.point, connected: !!route.path })), concept_only: true },
         artifact: chatArtifact(d, "utilities"),
+      };
+    }
+    case "set_electric_brief": {
+      if (!fp) return { ok: false, summary: "needs a floor plan", data: { error: "Upload a floor plan first." } };
+      const keys = { smart_level: "smartLevel", water_heater: "waterHeater", kitchen: "kitchen", laundry: "laundry", install: "install", ac_rooms: "acRooms", ceiling_height_m: "ceilingH", panel_ways: "panelWays", main_breaker_a: "mainA", shelter_room_id: "shelterRoomId" } as const;
+      const input = Object.fromEntries(Object.entries(keys).filter(([k]) => args[k] !== undefined).map(([k, v]) => [v, args[k]]));
+      d.electric = mergeElectric(d.electric, input, fp, d.market);
+      return { ok: true, summary: `${d.electric.smartLevel} · ${d.electric.install}`, data: { saved: d.electric, note: "Call auto_electrical to draft the design." } };
+    }
+    case "auto_electrical": {
+      if (!fp) return { ok: false, summary: "needs a floor plan", data: { error: "Upload a floor plan first." } };
+      const plan = electricalPlan({ fp, placements: d.placements, utilityPoints: d.utilityPoints, settings: d.electric, market: d.market, lookup: findItem });
+      const devices: Record<string, number> = {};
+      for (const p of plan.points) devices[DEVICE_LABEL[p.device].en] = (devices[DEVICE_LABEL[p.device].en] ?? 0) + 1;
+      return {
+        ok: true,
+        summary: plan.panel ? `${plan.circuits.length} circuits · ${plan.points.length} points` : "needs the panel position",
+        data: {
+          status: plan.panel ? "drafted" : "needs_panel",
+          voltage: plan.voltage,
+          brief: plan.settings,
+          devices,
+          circuits: plan.circuits.map((c) => ({ id: c.id, purpose: CLASS_LABEL[c.cls].en, points: c.points.length, load_w: c.loadW, breaker_a: c.breakerA, cable_mm2: c.cableMm2, rcd: c.rcd, conduit_m: c.lengthM, voltage_drop_pct: c.dropPct, unrouted: c.unreached.length })),
+          issues: plan.issues.map((i) => ({ level: i.level, message: i.message.en })),
+          totals: plan.totals,
+          concept_only: true,
+          note: plan.panel ? "Sizing, loads and limits are sample values. A licensed electrician must verify before work." : "Ask the user to mark the existing electrical panel in the Water & electrical editor, then run auto_electrical again.",
+        },
+        artifact: chatArtifact(d, "electrical"),
       };
     }
     case "get_floorplan": {

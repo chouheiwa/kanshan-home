@@ -178,6 +178,7 @@ render/render_scene.py      Blender Cycles 渲染腳本
 - **PNG**：本機先具備清晰平面線稿的輪廓和門洞識別。若要從複雜掃描讀取房間標籤或結構註記，可設定 `FLOORPLAN_VISION_BASE_URL`、`FLOORPLAN_VISION_API_KEY`、`FLOORPLAN_VISION_MODEL`。設定後 PNG 會送往該模型識別，本服務只將確認後的戶型幾何存入方案。
 - **CAD**：2D 封閉房間多段線或可圍合的牆線最適合。原生 DWG 由 GNU LibreDWG 的 `dwg2dxf` 轉換，服務器可透過 `DWG2DXF_BIN` 指向可執行檔。若圖紙主要依賴未展開的塊或外部參照，先在 CAD 中展開相關圖層，再匯出 2D ASCII DXF 或 PNG。
 - 自動回歸測試：`npx tsx --test scripts/home-import.test.ts`。
+- 電路設計（插座、開關、分迴路、走線）單元測試：`npx tsx --test scripts/electrical.test.ts`，設計稿見 `docs/electrical.md`。
 
 ## 如視數據說明
 

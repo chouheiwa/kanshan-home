@@ -465,6 +465,35 @@ input, select, textarea { font: inherit; color: var(--ink); }
 .plan-original { display: block; max-width: 100%; max-height: 300px; margin: 6px auto; object-fit: contain; }
 .utility-editor { height: 100%; overflow: auto; display: grid; align-content: start; gap: 8px; padding: 10px; }
 .utility-editor .plan-diagram { height: clamp(130px, 32vh, 350px); }
+/* 电路设计（ElectricalPanel） */
+.elec-panel { display: grid; gap: 12px; align-content: start; }
+.elec-card { gap: 10px; }
+.elec-card h3 { margin: 0; font-size: 16px; }
+.elec-card summary { cursor: pointer; font-size: 16px; font-weight: 600; }
+.elec-card .plan-diagram { height: clamp(220px, 46vh, 460px); }
+.elec-form { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 180px), 1fr)); gap: 8px 12px; margin-top: 10px; }
+.elec-form label { display: grid; gap: 3px; font-size: 12px; color: var(--muted); }
+.elec-form select, .elec-form input { min-height: 34px; padding: 4px 8px; border: 1px solid var(--line-2); border-radius: 8px; background: var(--panel); }
+.elec-checks { display: flex; flex-wrap: wrap; gap: 6px 14px; border: 0; padding: 0; margin: 0; font-size: 13px; }
+.elec-checks legend { width: 100%; padding: 0 0 2px; font-size: 12px; color: var(--muted); }
+.elec-checks label { display: inline-flex; align-items: center; gap: 5px; }
+.elec-legend { display: flex; flex-wrap: wrap; gap: 4px 14px; color: var(--ink-2); }
+.elec-legend i, .elec-dot { display: inline-block; width: 9px; height: 9px; border-radius: 50%; margin-right: 6px; vertical-align: 0; }
+.elec-table-wrap { overflow-x: auto; }
+.elec-table { width: 100%; min-width: 640px; border-collapse: collapse; font-size: 13px; }
+.elec-table th { text-align: left; font-weight: 500; font-size: 12px; color: var(--muted); padding: 6px 8px; border-bottom: 1px solid var(--line); white-space: nowrap; }
+.elec-table td { padding: 7px 8px; border-bottom: 1px solid var(--line); vertical-align: top; }
+.elec-table .num { text-align: right; font-family: var(--num); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.elec-table tbody tr { cursor: pointer; }
+.elec-table tbody tr:hover, .elec-table tr[aria-selected="true"] { background: var(--bg); }
+.elec-table .chip { margin-left: 4px; padding: 0 6px; }
+.elec-table .elec-id { white-space: nowrap; }
+.elec-detail { display: grid; gap: 6px; font-size: 13px; background: var(--bg); border-radius: 12px; padding: 10px 12px; }
+.elec-detail code { font-family: var(--num); font-size: 12px; white-space: normal; overflow-wrap: anywhere; color: var(--ink-2); }
+.elec-detail ul, .elec-issues, .elec-totals { margin: 0; padding: 0; list-style: none; display: grid; gap: 6px; }
+.elec-issues li { display: flex; gap: 8px; align-items: flex-start; font-size: 13px; }
+.elec-issues .chip { min-width: 22px; justify-content: center; padding: 1px 6px; }
+.elec-totals li::before { content: "· "; color: var(--muted); }
 .plan-finish { width: 100%; font-size: 13px; color: var(--ink-2); }
 .plan-finish label { display: flex; align-items: center; gap: 4px; }
 .plan-finish input[type="color"] { width: 28px; height: 26px; padding: 1px; border: 1px solid var(--line); background: var(--panel); border-radius: 4px; }

@@ -1,6 +1,6 @@
 # 水电自动设计：电路部分
 
-> 2026-11-19 设计稿，尚未实现。文中的高度、负荷、间距、线径都是可配置的默认值，不是规范原文；主市场按新加坡考虑，按市场的数值放进 `src/lib/home/markets.ts`，界面和导出页标"示意"。施工须由当地持牌电工完成。
+> 2026-11-19 设计稿。第 1 阶段已实现（见第 12 节），其余阶段未做。文中的高度、负荷、间距、线径都是可配置的默认值，不是规范原文；主市场按新加坡考虑，按市场的数值放进 `src/lib/home/markets.ts`，界面和导出页标"示意"。施工须由当地持牌电工完成。
 
 ## 0. 现状和总体拆分
 
@@ -182,7 +182,7 @@ type Run = { circuitId: string; path: { x: number; y: number; z: number }[];
   layer: "ceiling" | "wall" | "floor"; conduitMm: number; bends: number };
 ```
 
-建议的文件拆分：`fixtures.ts`（设备和点位推导）、`circuits.ts`（分回路和检查）、`routing.ts`（通道图、A*、树）、`mepRules.ts`（规则检查）。
+实际文件（`src/lib/home/electric/`）：`settings.ts`（需求单默认值、校验、示意参数）、`walls.ts`（墙段、共用墙、门）、`fixtures.ts`（设备 → 点位）、`routing.ts`（顶部通道图、每个回路一棵树）、`circuits.ts`（分回路、断路器、线径、电压降）、`plan.ts`（入口、检查、材料汇总）、`labels.ts`（四语文案）。界面在 `src/components/home/ElectricalPanel.tsx`，测试在 `scripts/electrical.test.ts`。
 
 ## 10. 接入现有系统
 
@@ -200,7 +200,9 @@ type Run = { circuitId: string; path: { x: number; y: number; z: number }[];
 
 ## 12. 分阶段
 
-1. **基础版：** 需求单、点位规则、分回路、走线、电压降和配电箱检查。只支持分体空调，智能等级只做 none 和 ready。
+1. **基础版（已实现）：** 需求单、点位规则、分回路、走线、电压降和配电箱检查。只支持分体空调，智能等级只做 none 和 ready。
+   - 和上文的出入：检查结果目前只在「电路设计」页和 `auto_electrical` 工具里列出，还没并进 `budget.ts` 的合规清单；ready 等级的网口只定位、不走线（弱电图在第 2 阶段）；空调室内机按外墙优先选位，还没用到外机位；淋浴位置没标注时按离门最远的一端假定。
+   - 走线树没有在搜索时罚弯头（沿墙通道本身是横平竖直的），弯头和分支接线盒在成树后统计。
 2. **全屋智能：** wireless 等级、弱电图、信号覆盖检查、智能设备进商品目录。
 3. **空调扩展：** 一拖多、风管机、冷媒管和冷凝水（冷凝水接水路模块）。
 4. **展示：** 墙面展开图、3D 显示。

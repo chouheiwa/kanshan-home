@@ -79,11 +79,12 @@ function Modal({ children, title, onClose, closeLabel }: { children: ReactNode; 
   );
 }
 
-type Drawing = Floorplan & Partial<Pick<ImportedFloorplan, "wallClues">>;
+export type Drawing = Floorplan & Partial<Pick<ImportedFloorplan, "wallClues">>;
 type DiagramRoutes = ReturnType<typeof utilityRoutes>;
 const colours = { panel: "#955315", power: "#955315", supply: "#205baa", water: "#205baa", stack: "#137564", drain: "#137564" };
 
-function PlanDiagram({ fp, lang, points = [], routes = [], onPick }: { fp: Drawing; lang: Lang; points?: UtilityPoint[]; routes?: DiagramRoutes; onPick?: (p: Pt) => void }) {
+/** children：叠加在户型上的 SVG（坐标 = 户型米制坐标，y 轴即 z） */
+export function PlanDiagram({ fp, lang, points = [], routes = [], onPick, children }: { fp: Drawing; lang: Lang; points?: UtilityPoint[]; routes?: DiagramRoutes; onPick?: (p: Pt) => void; children?: ReactNode }) {
   const { minX, minZ, maxX, maxZ } = fp.bounds;
   const span = Math.max(maxX - minX, maxZ - minZ);
   const inset = span * 0.06;
@@ -113,6 +114,7 @@ function PlanDiagram({ fp, lang, points = [], routes = [], onPick }: { fp: Drawi
       {fp.wallClues?.map(({ a, b, reason }, i) => <line key={i} x1={a.x} y1={a.z} x2={b.x} y2={b.z} stroke="#d57527" strokeWidth={4} strokeDasharray={reason === "thick" ? "5 4" : undefined} vectorEffect="non-scaling-stroke"><title>{t(reason === "label" ? "clueLabel" : "clueThickness")}</title></line>)}
       {routes.flatMap(({ path, point }, i) => path ? <polyline key={i} points={path.map((p) => `${p.x},${p.z}`).join(" ")} fill="none" stroke={colours[point.kind]} strokeWidth={2} strokeDasharray={point.kind === "drain" ? "3 4" : "6 3"} vectorEffect="non-scaling-stroke" /> : [])}
       {points.map((p, i) => <circle key={i} cx={p.x} cy={p.z} r={span * 0.017} fill={colours[p.kind]} stroke="#fff" strokeWidth={1.5} vectorEffect="non-scaling-stroke"><title>{t(p.kind)}</title></circle>)}
+      {children}
     </svg>
   );
 }

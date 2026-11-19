@@ -1,0 +1,55 @@
+// 电路设计的四语文案：设备、回路类别。
+import type { I18n } from "../types";
+
+export const tr = (en: string, hans: string, hant: string, ja: string): I18n => ({ en, "zh-Hans": hans, "zh-Hant": hant, ja });
+
+export const DEVICE_KINDS = [
+  "panel", "light", "fan", "switch", "socket", "tv", "desk", "ac", "water_heater", "hob", "oven", "hood", "fridge", "counter",
+  "dishwasher", "purifier", "disposer", "washer", "dryer", "rack", "mirror", "curtain", "doorbell", "data",
+] as const;
+export type DeviceKind = (typeof DEVICE_KINDS)[number];
+
+export const CIRCUIT_CLASSES = ["lighting", "general", "kitchen", "bathroom", "laundry", "ac", "water_heater", "hob", "oven", "data"] as const;
+export type CircuitClass = (typeof CIRCUIT_CLASSES)[number];
+/** 一台设备一路的专线类 */
+export const DEDICATED: CircuitClass[] = ["ac", "water_heater", "hob", "oven"];
+
+export const DEVICE_LABEL: Record<DeviceKind, I18n> = {
+  panel: tr("Electrical panel", "配电箱", "配電箱", "分電盤"),
+  light: tr("Ceiling light", "顶灯", "天花燈", "シーリングライト"),
+  fan: tr("Exhaust fan", "排气扇", "抽氣扇", "換気扇"),
+  switch: tr("Light switch", "灯开关", "燈掣", "照明スイッチ"),
+  socket: tr("Socket", "插座", "插座", "コンセント"),
+  tv: tr("TV socket group", "电视插座组", "電視插座組", "テレビ用コンセント"),
+  desk: tr("Desk sockets", "书桌插座", "書枱插座", "デスク用コンセント"),
+  ac: tr("Air-con socket", "空调插座", "冷氣插座", "エアコン用コンセント"),
+  water_heater: tr("Water heater", "热水器", "熱水爐", "給湯器"),
+  hob: tr("Induction hob", "电磁炉", "電磁爐", "IHコンロ"),
+  oven: tr("Oven", "烤箱", "焗爐", "オーブン"),
+  hood: tr("Cooker hood", "油烟机", "抽油煙機", "レンジフード"),
+  fridge: tr("Fridge", "冰箱", "雪櫃", "冷蔵庫"),
+  counter: tr("Counter socket", "台面插座", "枱面插座", "カウンター用コンセント"),
+  dishwasher: tr("Dishwasher", "洗碗机", "洗碗碟機", "食洗機"),
+  purifier: tr("Water purifier", "净水器", "濾水器", "浄水器"),
+  disposer: tr("Food waste disposer", "垃圾处理器", "廚餘機", "ディスポーザー"),
+  washer: tr("Washing machine", "洗衣机", "洗衣機", "洗濯機"),
+  dryer: tr("Dryer", "烘干机", "乾衣機", "乾燥機"),
+  rack: tr("Electric drying rack", "电动晾衣架", "電動晾衫架", "電動物干し"),
+  mirror: tr("Mirror light / cabinet", "镜前灯 / 镜柜", "鏡前燈 / 鏡櫃", "ミラーライト・ミラーキャビネット"),
+  curtain: tr("Curtain motor power", "电动窗帘电源", "電動窗簾電源", "電動カーテン電源"),
+  doorbell: tr("Doorbell / smart lock power", "门铃 / 智能门锁电源", "門鐘 / 智能門鎖電源", "ドアホン・スマートロック電源"),
+  data: tr("Network point", "网口", "網絡插座", "LANコンセント"),
+};
+
+export const CLASS_LABEL: Record<CircuitClass, I18n> = {
+  lighting: tr("Lighting", "照明", "照明", "照明"),
+  general: tr("Sockets", "普通插座", "普通插座", "一般コンセント"),
+  kitchen: tr("Kitchen sockets", "厨房插座", "廚房插座", "キッチン"),
+  bathroom: tr("Bathroom", "卫生间", "浴室", "浴室"),
+  laundry: tr("Laundry", "洗衣", "洗衣", "洗濯"),
+  ac: tr("Air-con", "空调", "冷氣", "エアコン"),
+  water_heater: tr("Water heater", "热水器", "熱水爐", "給湯器"),
+  hob: tr("Induction hob", "电磁炉", "電磁爐", "IHコンロ"),
+  oven: tr("Oven", "烤箱", "焗爐", "オーブン"),
+  data: tr("Network (low voltage)", "网络（弱电）", "網絡（弱電）", "LAN（弱電）"),
+};

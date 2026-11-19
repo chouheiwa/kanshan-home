@@ -7,6 +7,7 @@ import dynamic from "next/dynamic";
 import { T, TOOL_LABEL, starters } from "./i18n";
 import { DEFAULT_ACCESS, type Access } from "@/lib/home/types";
 import { FinishControls, FloorplanImport, UtilityEditor, WallReview } from "./PlanTools";
+import { ElectricalPanel } from "./ElectricalPanel";
 import { explainBudget } from "@/lib/home/budgetExplain";
 import type { AgentEvent, Budget, CatalogItem, ChatArtifact, ComplianceIssue, Design, Finishes, Floorplan, ImportedFloorplan, Lang, Market, ToolTrace, UtilityPoint } from "@/lib/home/types";
 import type { HomeSummary, PlanSummary } from "@/lib/home/summary";
@@ -18,15 +19,15 @@ const Scene3D = dynamic(() => import("./Scene3D"), { ssr: false, loading: () => 
 type State = { design: Design; budget: Budget; compliance: ComplianceIssue[] };
 type FpSummary = { id: string; name: Record<Lang, string>; blurb: Record<Lang, string>; market?: string; area: number; bedrooms: number };
 type Pending = { user: string; tools: ToolTrace[]; artifacts: ChatArtifact[] } | null;
-type DesignPatch = { market?: string; lang?: string; floorplanId?: string; access?: Partial<Access>; finishes?: Finishes; utilityPoints?: UtilityPoint[]; importedFloorplan?: ImportedFloorplan; expectedFloorplanRevision?: number; replacePlan?: boolean; title?: string; moveIn?: string | null; project?: string; orderStage?: { stage: string; done: boolean } };
-type View = "design" | "plan" | "panorama" | "photo" | "walls" | "utilities" | "delivery";
+type DesignPatch = { market?: string; lang?: string; floorplanId?: string; access?: Partial<Access>; finishes?: Finishes; utilityPoints?: UtilityPoint[]; electric?: Record<string, unknown> | null; importedFloorplan?: ImportedFloorplan; expectedFloorplanRevision?: number; replacePlan?: boolean; title?: string; moveIn?: string | null; project?: string; orderStage?: { stage: string; done: boolean } };
+type View = "design" | "plan" | "panorama" | "photo" | "walls" | "utilities" | "electrical" | "delivery";
 type RenderInfo = { id: string; status: string; quality: string; roomId: string };
 
 const PLAN_VIEWS = [["design", "view3d"], ["plan", "viewPlan"], ["panorama", "view360"], ["photo", "viewPhoto"]] as const;
-const HOME_VIEWS = [["walls", "homeWalls"], ["utilities", "tabUtilities"], ["delivery", "homeDelivery"]] as const;
-const isHomeView = (v: View) => v === "walls" || v === "utilities" || v === "delivery";
+const HOME_VIEWS = [["walls", "homeWalls"], ["utilities", "tabUtilities"], ["electrical", "tabElectrical"], ["delivery", "homeDelivery"]] as const;
+const isHomeView = (v: View) => v === "walls" || v === "utilities" || v === "electrical" || v === "delivery";
 const ARTIFACT_LABEL = {
-  design: "tab3d", walls: "tabWalls", panorama: "tabPanorama", "panorama-image": "renderPanorama", utilities: "tabUtilities", upload: "uploadPlan",
+  design: "tab3d", walls: "tabWalls", panorama: "tabPanorama", "panorama-image": "renderPanorama", utilities: "tabUtilities", electrical: "tabElectrical", upload: "uploadPlan",
 } as const;
 const planKey = (homeId: string) => `kanshan-plan:${homeId}`;
 const SEG_COLORS = ["#a9c49f", "#d9b878", "#e7cfa6", "#f5f1ea"];
@@ -533,6 +534,9 @@ export default function Studio({ homeId }: { homeId: string }) {
               )}
               {view === "utilities" && (readyPlan
                 ? <UtilityEditor key={`${design.id}/${design.floorplanRevision ?? 0}/${JSON.stringify(design.utilityPoints ?? [])}`} fp={readyPlan} lang={lang} initial={design.utilityPoints ?? []} onSave={(utilityPoints) => patch({ utilityPoints })} />
+                : <div className="stage-empty"><p>{t("awaitingStage")}</p></div>)}
+              {view === "electrical" && (readyPlan
+                ? <div className="home-panel"><ElectricalPanel fp={readyPlan} design={design} lang={lang} catalog={catalog} locked={locked} onSave={(electric) => patch({ electric })} /></div>
                 : <div className="stage-empty"><p>{t("awaitingStage")}</p></div>)}
               {view === "delivery" && (
                 <div className="home-panel delivery">

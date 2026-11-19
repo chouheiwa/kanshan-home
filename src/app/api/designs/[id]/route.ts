@@ -1,5 +1,6 @@
 import { validateFinishes } from "@/lib/home/finishes";
 import { validateUtilityPoints } from "@/lib/home/utilities";
+import { mergeElectric } from "@/lib/home/electric/settings";
 import { deleteDesign, homeDesigns, loadDesign, migrateDesigns, updateDesign } from "@/lib/home/store";
 import { mergeAccess } from "@/lib/home/access";
 import { BodyTooLarge, readBody } from "@/lib/requestBody";
@@ -23,7 +24,7 @@ export async function GET(_req: Request, ctx: { params: Promise<{ id: string }> 
   return Response.json({ design: d, ...report(d) });
 }
 
-/** 用户在界面上切换设置、填写尺寸或保存水电点位。 */
+/** 用户在界面上切换设置、填写尺寸、保存水电点位或电路需求单。 */
 export async function PATCH(req: Request, ctx: { params: Promise<{ id: string }> }) {
   let body: Record<string, unknown>;
   try {
@@ -71,6 +72,11 @@ export async function PATCH(req: Request, ctx: { params: Promise<{ id: string }>
       if (body.utilityPoints !== undefined) {
         if (d.awaitingFloorplan) throw new Error("Add a floor plan before marking service points.");
         d.utilityPoints = validateUtilityPoints(body.utilityPoints, designFloorplan(d));
+      }
+      if (body.electric !== undefined) {
+        if (d.awaitingFloorplan) throw new Error("Add a floor plan before the electrical brief.");
+        if (body.electric === null) delete d.electric;
+        else d.electric = mergeElectric(d.electric, body.electric, designFloorplan(d), d.market);
       }
       return d;
     });

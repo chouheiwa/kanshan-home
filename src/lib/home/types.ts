@@ -98,10 +98,11 @@ export type Home = {
   utilityPoints?: UtilityPoint[];
   moveIn?: string; // 计划入住日 YYYY-MM-DD（拿钥匙 / 交房后）
   project?: string; // 楼盘 / BTO 项目名，用于同项目拼柜
+  electric?: ElectricSettings; // 电路设计的需求单和房屋条件
 };
 
 /** 方案里跟房屋同步的字段（方案保留一份副本，智能体和预算直接读方案）。 */
-export const HOME_FIELDS = ["market", "awaitingFloorplan", "floorplanRevision", "floorplanId", "importedFloorplan", "access", "utilityPoints", "moveIn", "project"] as const;
+export const HOME_FIELDS = ["market", "awaitingFloorplan", "floorplanRevision", "floorplanId", "importedFloorplan", "access", "utilityPoints", "moveIn", "project", "electric"] as const;
 export type HomeField = (typeof HOME_FIELDS)[number];
 
 export type Design = {
@@ -121,6 +122,7 @@ export type Design = {
   access?: Access; // 入户门 / 电梯尺寸（米），用于大件能否进门的检查
   moveIn?: string;
   project?: string;
+  electric?: ElectricSettings;
   placements: Placement[];
   messages: ChatTurn[];
   notes: Evidence[]; // 智能体引用过的知乎经验
@@ -153,7 +155,7 @@ export type OrderStage = (typeof ORDER_STAGES)[number];
 export type Access = { doorW: number; doorH: number; liftDoorW: number; liftDepth: number; liftH: number };
 export const DEFAULT_ACCESS: Access = { doorW: 0.9, doorH: 2.1, liftDoorW: 0.9, liftDepth: 1.4, liftH: 2.2 };
 
-export const RESULT_KINDS = ["design", "walls", "panorama", "panorama-image", "utilities", "upload"] as const;
+export const RESULT_KINDS = ["design", "walls", "panorama", "panorama-image", "utilities", "electrical", "upload"] as const;
 export type ChatArtifact = { kind: (typeof RESULT_KINDS)[number]; revision: number; roomId?: string };
 export type ChatTurn = { role: "user" | "assistant"; content: string; tools?: ToolTrace[]; artifacts?: ChatArtifact[] };
 export type ToolTrace = { name: string; summary: string; ok: boolean };
@@ -212,3 +214,26 @@ export type ImportedFloorplan = Floorplan & { format: "png" | "dxf" | "dwg"; wal
 export type Finishes = { wallColor: string; wallpaper: "plain" | "linen" | "stripe"; floor: "oak" | "walnut" | "tile" };
 export const UTILITY_KINDS = ["panel", "supply", "stack", "power", "water", "drain"] as const;
 export type UtilityPoint = Pt & { kind: (typeof UTILITY_KINDS)[number] };
+
+// ---------- 电路设计（docs/electrical.md） ----------
+export const SMART_LEVELS = ["none", "ready"] as const;
+export const WATER_HEATERS = ["storage", "instant", "none"] as const;
+export const KITCHEN_APPLIANCES = ["hob", "oven", "dishwasher", "purifier", "disposer"] as const;
+export const LAUNDRY_APPLIANCES = ["washer", "dryer", "rack"] as const;
+export const INSTALL_METHODS = ["concealed", "trunking", "ceilingVoid"] as const;
+export type KitchenAppliance = (typeof KITCHEN_APPLIANCES)[number];
+export type LaundryAppliance = (typeof LAUNDRY_APPLIANCES)[number];
+
+/** 电路需求单 + 房屋条件。房间相关的字段（空调房间、防空房）换户型时清掉。 */
+export type ElectricSettings = {
+  smartLevel: (typeof SMART_LEVELS)[number]; // none 传统；ready 预留（开关盒带零线、窗帘电源、网口点位）
+  waterHeater: (typeof WATER_HEATERS)[number];
+  kitchen: KitchenAppliance[];
+  laundry: LaundryAppliance[];
+  install: (typeof INSTALL_METHODS)[number]; // 暗埋 / 明线槽 / 吊顶内
+  acRooms?: string[]; // 装分体空调的房间；缺省 = 全部卧室和客厅
+  ceilingH?: number; // 层高（米），缺省 2.6
+  panelWays?: number; // 配电箱空余开关位
+  mainA?: number; // 总开关额定电流（安）
+  shelterRoomId?: string; // 新加坡组屋防空房：不钻孔、不走线、不加点位
+};
