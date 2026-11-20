@@ -1,4 +1,4 @@
-// 智能体回归测试：用真实大模型跑 12 条典型指令（含按房间限定、家庭画像），统计工具调用成功率、摆放数量、预算和回复。
+// 智能体回归测试：用真实大模型跑 13 条典型指令（含按房间限定、家庭画像、家庭成员），统计工具调用成功率、摆放数量、预算和回复。
 // 需要 .env.local 里的 LLM_API_KEY（任意 OpenAI 兼容接口）。
 //   npx tsx --env-file=.env.local scripts/agent-eval.ts            # 默认不调用知乎（省额度）
 //   npx tsx --env-file=.env.local scripts/agent-eval.ts --zhihu    # 连知乎经验一起测
@@ -31,6 +31,14 @@ const TURNS: { say: string; expect: string[]; rooms?: string[]; check?: (before:
   {
     say: "There are 8 of us living here and we often host 12 for dinner. We sit on the floor a lot, and the family has about 60 pairs of shoes.", expect: ["set_household"],
     check: (_a, b) => b.household?.people === 8 && b.household?.guests === 12 && b.household?.floorSeating === true && b.household?.shoes === 60,
+  },
+  {
+    say: "Actually my parents will move in with us: both are over 70 and my dad uses a walker; they'll take Bedroom 3. We also have a baby on the way and a cat. Please make the home work for them.", expect: ["set_household"],
+    check: (_a, b) => {
+      const ms = b.household?.members ?? [];
+      return ms.filter((m) => m.age === "senior").length === 2 && ms.some((m) => m.mobility === "walker" && m.roomId === "bed3") && (b.household?.cats ?? 0) >= 1
+        && b.placements.some((p) => (findItem(p.itemId)?.seatH ?? 0) >= 0.45 && p.roomId === "bed3" && findItem(p.itemId)?.shape === "bed");
+    },
   },
   {
     say: "Set up a floor-seating corner here with a low table and cushions, and a bigger dining table for the family.", rooms: ["living"], expect: ["place_item"],

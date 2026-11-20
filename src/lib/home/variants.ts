@@ -1,6 +1,7 @@
 // 方案对比：在当前摆放的基础上，同品类换成更省钱 / 更有品质的款，位置尽量不动（放不下就在同房间重新找位置）。
 // 按预算自动配：给一个目标到岸价，贪心地换款，先用最少的换款压到预算内，有余量再升级。
 // 纯规则计算，不调用模型，所以结果稳定、可复现。
+import { bedSleeps } from "./members";
 import { CATALOG, findItem } from "./catalog";
 import { computeBudget } from "./budget";
 import { designFloorplan } from "./floorplan";
@@ -11,9 +12,12 @@ export type VariantMode = "save" | "premium" | "fit";
 export type Swap = { uid: string; from: string; to: string };
 export type Variant = { mode: VariantMode; placements: Placement[]; swaps: Swap[]; totalLocal: number; currency: string; target?: number; reached?: boolean };
 
-// 同品类、至少共享一种风格的候选；座位数、鞋柜容量不能比原来少（家庭画像靠它们）
+// 同品类、至少共享一种风格的候选；座位数、鞋柜容量、床位不能比原来少，适合长者的坐高 / 床高和扶手不能丢（家庭画像靠它们）
 const pool = (cur: CatalogItem) =>
-  CATALOG.filter((x) => x.category === cur.category && x.id !== cur.id && x.styles.some((s) => cur.styles.includes(s)) && (x.seatsMax ?? x.seats ?? 0) >= (cur.seats ?? 0) && (x.pairs ?? 0) >= (cur.pairs ?? 0));
+  CATALOG.filter((x) => x.category === cur.category && x.id !== cur.id && x.styles.some((s) => cur.styles.includes(s))
+    && (x.seatsMax ?? x.seats ?? 0) >= (cur.seats ?? 0) && (x.pairs ?? 0) >= (cur.pairs ?? 0)
+    && (x.shape !== "bed" || bedSleeps(x) >= bedSleeps(cur))
+    && ((cur.seatH ?? 0) < 0.45 || (x.seatH ?? 0) >= 0.45) && (!cur.arms || !!x.arms));
 
 /** 限定房间时，只换这些房间里的家具；缺省 = 全屋 */
 const scoped = (rooms?: string[]) => (p: Placement) => !rooms?.length || rooms.includes(p.roomId);

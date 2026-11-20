@@ -217,6 +217,26 @@ export const GLOSSARY: Term[] = [
       "細く長い電線で失われる電圧。大きすぎると機器の不調や発熱の原因になり、太い線や短い配線で解決します。",
     ),
   },
+  {
+    id: "antitip", forms: ["STURDY", "anti-tip", "防倾倒", "防傾倒", "転倒防止"],
+    label: I("Anti-tip (STURDY)", "防倾倒（STURDY）", "防傾倒（STURDY）", "転倒防止（STURDY）"),
+    plain: I(
+      "Tall wardrobes, bookcases and chests can fall on a child who climbs them or pulls out drawers. Anti-tip kits fix them to the wall; in the US, clothing storage 27 in or taller must pass the STURDY tip-over test.",
+      "高衣柜、书柜、斗柜在孩子攀爬或拉抽屉时可能翻倒砸到人。防倾倒件把柜子固定在墙上；美国规定 27 英寸以上的衣物收纳柜必须通过 STURDY 防倾倒测试。",
+      "高衣櫃、書櫃、櫃桶櫃喺小朋友爬或者拉櫃桶時可能冧落嚟。防傾倒件將櫃鎖喺牆；美國規定 27 吋以上嘅衣物收納櫃要通過 STURDY 防傾倒測試。",
+      "背の高いワードローブや本棚は、子どもがよじ登ったり引き出しを引いたりすると倒れることがあります。転倒防止金具で壁に固定します。米国では 27 インチ以上の衣類収納に STURDY 試験が必須です。",
+    ),
+  },
+  {
+    id: "cpc", forms: ["CPC", "Children's Product Certificate", "儿童产品证书", "兒童產品證書", "児童製品証明書"],
+    label: I("CPC (Children's Product Certificate)", "儿童产品证书（CPC）", "兒童產品證書（CPC）", "児童製品証明書（CPC）"),
+    plain: I(
+      "A US certificate that a children's product (cribs, bunk beds, kids' furniture) passed the required safety tests at a CPSC-accepted lab. Without one, the product cannot be sold in the US.",
+      "美国的儿童产品证书：证明婴儿床、上下铺、儿童家具等在 CPSC 认可的实验室通过了强制安全测试。没有证书的产品不能在美国销售。",
+      "美國嘅兒童產品證書：證明嬰兒床、碌架床、兒童傢俬喺 CPSC 認可實驗室通過咗強制安全測試。冇證書嘅產品唔可以喺美國賣。",
+      "米国の児童製品証明書。ベビーベッドや二段ベッドなどが CPSC 認定ラボで必要な安全試験に合格したことを示します。ないと米国で販売できません。",
+    ),
+  },
 ];
 
 export const findTerm = (id: string) => GLOSSARY.find((t) => t.id === id);

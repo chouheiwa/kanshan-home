@@ -9,6 +9,7 @@ import { validDate } from "@/lib/home/timeline";
 import { LANGS, type ImportedFloorplan, type Lang } from "@/lib/home/types";
 import { estateProject, findEstate, suggestedMoveIn } from "@/lib/home/estates";
 import { isUnits } from "@/lib/home/units";
+import { normNorth } from "@/lib/home/north";
 import { hasHousehold, mergeHousehold } from "@/lib/home/household";
 
 /** 我的房屋：每间屋连同方案摘要 */
@@ -61,6 +62,7 @@ export async function POST(req: Request) {
     title: typeof title === "string" ? title.slice(0, 60) : undefined,
     moveIn: validDate(input.moveIn) ? input.moveIn : estate ? suggestedMoveIn(estate) : undefined, project, estateId: estate?.id,
     units: isUnits(input.units) ? input.units : undefined,
+    north: normNorth(input.north),
     household: household && hasHousehold(household) ? household : undefined,
   });
   return Response.json(created);

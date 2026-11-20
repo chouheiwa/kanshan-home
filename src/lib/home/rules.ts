@@ -3,10 +3,11 @@
 import { findItem } from "./catalog";
 import { findMarket } from "./markets";
 import { checkHousehold } from "./household";
+import { memberRequirements } from "./members";
 import { fmtCm, unitsOf } from "./units";
 import type { CatalogItem, ComplianceIssue, Household, ImportedFloorplan, Market, Placement, Units } from "./types";
 
-type Ctx = { placements: Placement[]; market: string; floorplanId?: string; importedFloorplan?: ImportedFloorplan; awaitingFloorplan?: true; units?: Units; household?: Household };
+type Ctx = { placements: Placement[]; market: string; floorplanId?: string; importedFloorplan?: ImportedFloorplan; awaitingFloorplan?: true; units?: Units; household?: Household; electric?: { shelterRoomId?: string }; north?: number };
 
 const WOOD = /oak|walnut|pine|beech|ash|wood|bamboo|teak|acacia/i;
 const FIBER = /rattan|bamboo|jute|paper cord|wicker|cane|seagrass/i;
@@ -121,15 +122,52 @@ function local(ctx: Ctx, m: Market): ComplianceIssue[] {
   }];
 }
 
+// 美国：儿童相关的强制安全标准。即使是个人进口，没有达标的家具也同样有危险
+const STURDY_H = 0.686; // 27 英寸
+function usChildSafety(ctx: Ctx, m: Market): ComplianceIssue[] {
+  if (m.code !== "US") return [];
+  return unique(ctx).flatMap(({ p, it }): ComplianceIssue[] => {
+    const at = { uid: p.uid, itemId: it.id, level: "warn" as const, kind: "local" as const };
+    if (it.category === "wardrobe" && it.h >= STURDY_H)
+      return [{ ...at, message: {
+        en: `${it.name.en}: in the US, clothing storage 27 in or taller must meet the STURDY tip-over standard (16 CFR 1261, ASTM F2057-23) with a warning label and anchor kit. Ask the factory for the test report and kit, and anchor it to the wall.`,
+        "zh-Hans": `${it.name["zh-Hans"]}：美国规定 27 英寸（约 69 厘米）以上的衣物收纳柜必须符合 STURDY 防倾倒标准（16 CFR 1261、ASTM F2057-23），带警示标签和防倾倒固定件。请工厂提供测试报告和固定件，到家后固定在墙上。`,
+        "zh-Hant": `${it.name["zh-Hant"]}：美國規定 27 吋（約 69 厘米）以上嘅衣物收納櫃要符合 STURDY 防傾倒標準（16 CFR 1261、ASTM F2057-23），有警告標籤同防傾倒固定件。請工廠提供測試報告同固定件，到屋企後鎖喺牆。`,
+        ja: `${it.name.ja}：米国では高さ 27 インチ以上の衣類収納は STURDY 転倒防止基準（16 CFR 1261、ASTM F2057-23）への適合と警告ラベル・固定金具が必要です。試験報告書と金具を工場に求め、壁に固定してください。`,
+      } }];
+    if (it.category === "crib")
+      return [{ ...at, message: {
+        en: `${it.name.en}: in the US, full-size cribs must meet 16 CFR 1220 and come with a Children's Product Certificate (CPC) from a CPSC-accepted lab; US crib mattresses are about 28 × 52 in. Without a CPC, buy the crib locally.`,
+        "zh-Hans": `${it.name["zh-Hans"]}：美国的标准婴儿床必须符合 16 CFR 1220，并有 CPSC 认可实验室出具的儿童产品证书（CPC）；美国婴儿床垫约 28 × 52 英寸。工厂拿不出 CPC 的话，建议在当地买婴儿床。`,
+        "zh-Hant": `${it.name["zh-Hant"]}：美國標準嬰兒床要符合 16 CFR 1220，仲要有 CPSC 認可實驗室出嘅兒童產品證書（CPC）；美國嬰兒床褥大約 28 × 52 吋。工廠攞唔出 CPC 嘅話，建議喺當地買。`,
+        ja: `${it.name.ja}：米国のフルサイズベビーベッドは 16 CFR 1220 への適合と、CPSC 認定ラボによる児童製品証明書（CPC）が必要です。マットレスは約 28 × 52 インチ。CPC がなければ現地購入を。`,
+      } }];
+    if (it.category === "bunk_bed")
+      return [{ ...at, message: {
+        en: `${it.name.en}: in the US, bunk beds must meet 16 CFR 1513 (ASTM F1427 guard rails and entrapment gaps) and come with a Children's Product Certificate (CPC). Ask the factory for both.`,
+        "zh-Hans": `${it.name["zh-Hans"]}：美国的上下铺必须符合 16 CFR 1513（ASTM F1427 护栏和防卡夹间隙），并有儿童产品证书（CPC）。请工厂两样都提供。`,
+        "zh-Hant": `${it.name["zh-Hant"]}：美國嘅碌架床要符合 16 CFR 1513（ASTM F1427 圍欄同防夾間隙），仲要有兒童產品證書（CPC）。請工廠兩樣都提供。`,
+        ja: `${it.name.ja}：米国の二段ベッドは 16 CFR 1513（ASTM F1427 のガードと挟み込み隙間）への適合と児童製品証明書（CPC）が必要です。工場に両方を求めてください。`,
+      } }];
+    return [];
+  });
+}
+
 export function checkRules(ctx: Ctx): ComplianceIssue[] {
   const m = findMarket(ctx.market);
   if (!m) return [];
-  return [...bedSize(ctx, m), ...climate(ctx, m), ...fiber(ctx, m), ...fragile(ctx), ...local(ctx, m), ...checkHousehold({ ...ctx, units: unitsOf(ctx) })];
+  return [...bedSize(ctx, m), ...climate(ctx, m), ...fiber(ctx, m), ...fragile(ctx), ...local(ctx, m), ...usChildSafety(ctx, m), ...checkHousehold({ ...ctx, units: unitsOf(ctx), market: m.code })];
 }
 
 /** 询价单里要写给工厂的定制要求（简体中文） */
-export function factoryRequirements(items: CatalogItem[], m: Market): string[] {
+export function factoryRequirements(items: CatalogItem[], m: Market, household?: Household): string[] {
   const out: string[] = [];
+  if (m.code === "US") {
+    for (const it of items.filter((x) => x.category === "wardrobe" && x.h >= STURDY_H)) out.push(`「${it.id}」：目的地美国，衣物收纳柜须符合 STURDY 防倾倒标准（16 CFR 1261 / ASTM F2057-23），请提供第三方测试报告、警示标签和防倾倒固定件。`);
+    for (const it of items.filter((x) => x.category === "crib" || x.category === "bunk_bed"))
+      out.push(`「${it.id}」：目的地美国，${it.category === "crib" ? "婴儿床须符合 16 CFR 1220" : "上下铺须符合 16 CFR 1513 / ASTM F1427"}，请提供 CPSC 认可实验室测试报告和儿童产品证书（CPC），没有的话请说明。`);
+  }
+  out.push(...memberRequirements(items, household));
   for (const it of items) {
     if (it.mattress && !bedFits(m, it.mattress)) {
       const b = nearestBed(m, it.mattress[0]);

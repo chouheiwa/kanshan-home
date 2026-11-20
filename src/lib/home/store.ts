@@ -292,11 +292,12 @@ function homeFromDesign(d: Design, name?: string): Home {
   return h;
 }
 
-export async function createHome(input: { name: string; market: string; lang: Lang; floorplanId: string | null; importedFloorplan?: ImportedFloorplan; access?: Home["access"]; title?: string; moveIn?: string; project?: string; estateId?: string; units?: Home["units"]; household?: Home["household"] }) {
+export async function createHome(input: { name: string; market: string; lang: Lang; floorplanId: string | null; importedFloorplan?: ImportedFloorplan; access?: Home["access"]; title?: string; moveIn?: string; project?: string; estateId?: string; units?: Home["units"]; household?: Home["household"]; north?: number }) {
   const d = await createDesign(input.market, input.lang, input.floorplanId, input.importedFloorplan, { name: input.name, title: input.title });
-  if (input.access || input.moveIn || input.project || input.estateId || input.units || input.household)
+  if (input.access || input.moveIn || input.project || input.estateId || input.units || input.household || input.north !== undefined)
     await updateDesign(d.id, (x) => ({
       ...x,
+      ...(input.north !== undefined ? { north: input.north } : {}),
       ...(input.units ? { units: input.units } : {}),
       ...(input.household ? { household: input.household } : {}),
       ...(input.access ? { access: input.access } : {}),

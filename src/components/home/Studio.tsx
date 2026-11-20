@@ -16,6 +16,7 @@ import { BRIEF_KEY, Brand, Icon, LangSwitch, PlanOutlineSvg, checkLabel, count, 
 import { BudgetExtras, PoolCard, QuotesCard, SimilarCard, TimelineCard, freightLabel } from "./Flow";
 import { GlossaryCard, gloss } from "./Gloss";
 import { HouseholdCard } from "./Household";
+import { NorthArrow } from "./NorthArrow";
 import { fmtArea, fmtDims, fmtVolume, inputOf, inputRange, inputUnit, metresFrom, unitsOf } from "@/lib/home/units";
 import type { Household, Units } from "@/lib/home/types";
 
@@ -24,7 +25,7 @@ const Scene3D = dynamic(() => import("./Scene3D"), { ssr: false, loading: () => 
 type State = { design: Design; budget: Budget; compliance: ComplianceIssue[] };
 type FpSummary = { id: string; name: Record<Lang, string>; blurb: Record<Lang, string>; market?: string; area: number; bedrooms: number };
 type Pending = { user: string; tools: ToolTrace[]; artifacts: ChatArtifact[]; rooms?: string[] } | null;
-type DesignPatch = { market?: string; lang?: string; floorplanId?: string; access?: Partial<Access>; finishes?: Finishes; utilityPoints?: UtilityPoint[]; electric?: Record<string, unknown> | null; importedFloorplan?: ImportedFloorplan; expectedFloorplanRevision?: number; replacePlan?: boolean; title?: string; moveIn?: string | null; project?: string; orderStage?: { stage: string; done: boolean }; units?: Units; household?: Household };
+type DesignPatch = { market?: string; lang?: string; floorplanId?: string; access?: Partial<Access>; finishes?: Finishes; utilityPoints?: UtilityPoint[]; electric?: Record<string, unknown> | null; importedFloorplan?: ImportedFloorplan; expectedFloorplanRevision?: number; replacePlan?: boolean; title?: string; moveIn?: string | null; project?: string; orderStage?: { stage: string; done: boolean }; units?: Units; household?: Household; north?: number | null };
 type View = "design" | "plan" | "panorama" | "photo" | "walls" | "utilities" | "electrical" | "delivery";
 type RenderInfo = { id: string; status: string; quality: string; roomId: string };
 
@@ -565,7 +566,12 @@ export default function Studio({ homeId }: { homeId: string }) {
                     <button type="button" className="btn-pill primary" disabled={locked} onClick={() => setImportOpen(true)}><Icon name="upload" /> {readyPlan ? t("replacePlan") : t("uploadPlan")}</button>
                     {samplePicker}
                   </div>
-                  {readyPlan ? <WallReview fp={readyPlan} lang={lang} /> : <p className="muted">{t("awaitingStage")}</p>}
+                  {readyPlan ? (
+                    <div className="plan-north-wrap">
+                      <WallReview fp={readyPlan} lang={lang} />
+                      <NorthArrow deg={design.north} lang={lang} disabled={locked} onChange={(north) => void patch({ north })} />
+                    </div>
+                  ) : <p className="muted">{t("awaitingStage")}</p>}
                 </div>
               )}
               {view === "utilities" && (readyPlan
@@ -662,7 +668,8 @@ export default function Studio({ homeId }: { homeId: string }) {
             </div>
           )}
 
-          <HouseholdCard key={design.homeId} value={design.household} t={t} locked={locked} onSave={(household) => patch({ household })} />
+          <HouseholdCard key={design.homeId} value={design.household} t={t} lang={lang} locked={locked} onSave={(household) => patch({ household })}
+            rooms={readyPlan?.rooms.filter((r) => r.kind === "bedroom" || r.kind === "other" || r.kind === "living").map((r) => ({ id: r.id, name: r.name[lang] }))} />
 
           {design.placements.length > 0 && !pending && <ComparePlans designId={design.id} version={JSON.stringify(design.placements) + design.market + design.messages.length + JSON.stringify(design.quotes ?? [])} t={t} lang={lang} currency={b.currency} onApply={(s) => { setSt(s); void refreshHome(); }} />}
 

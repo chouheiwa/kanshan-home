@@ -121,7 +121,7 @@ export function buildRfqs(d: Design, opts: { replyUrl?: (no: string) => string }
         (l) =>
           `带电产品「${l.nameCN}」：目的地${CN_NAME[m.code] ?? m.code}电压 ${m.voltage}，插头请改为 ${m.plug}；请提供 ${m.electricCert} 认证证书，没有的话请说明可否办理及费用。`,
       ),
-      ...factoryRequirements(lines.map((l) => l.item), m),
+      ...factoryRequirements(lines.map((l) => l.item), m, d.household),
       "验货：出货前请提供大货实拍和开箱视频（尺寸、颜色、五金、包装），买方可能安排第三方或视频验货，合格后付尾款。",
       "送货：送至广州/佛山的拼箱集货仓（地址另行提供），外箱唛头写明订单号和箱号。",
       "报价请包含：含税出厂单价、起订量（MOQ）、包装尺寸与体积、付款方式（建议 30% 定金，70% 验货合格后付清）、报价有效期，以及面料/木色小样。",

@@ -19,7 +19,8 @@ import { applyConversationPlan, chatArtifact } from "../home/conversation";
 import { utilityRoutes, validateUtilityPoints } from "../home/utilities";
 import { mergeElectric } from "../home/electric/settings";
 import { householdBrief, mergeHousehold } from "../home/household";
-import { fmtArea, fmtDims, fmtRoomLen, unitsOf } from "../home/units";
+import { fmtArea, fmtDims, fmtLen, fmtRoomLen, unitsOf } from "../home/units";
+import { bedSleeps } from "../home/members";
 import { electricalPlan } from "../home/electric/plan";
 import { CLASS_LABEL, DEVICE_LABEL } from "../home/electric/labels";
 import { INSTALL_METHODS, KITCHEN_APPLIANCES, LAUNDRY_APPLIANCES, RESULT_KINDS, SMART_LEVELS, UTILITY_KINDS, WATER_HEATERS, type ChatArtifact, type Design, type Placement } from "../home/types";
@@ -125,6 +126,8 @@ export const TOOL_DEFS: ToolDef[] = [
           max_price_cny: { type: "number" },
           min_seats: { type: "number", description: "sofas, dining tables, floor tables: seats at least this many (extendable tables count their extended size)" },
           min_pairs: { type: "number", description: "shoe cabinets: holds at least this many pairs" },
+          min_seat_height_m: { type: "number", description: "sofas, chairs: seat height; beds: sleeping height with a standard mattress. 0.45 suits older people" },
+          arms: { type: "boolean", description: "only seats with armrests" },
         },
       },
     },
@@ -208,11 +211,27 @@ export const TOOL_DEFS: ToolDef[] = [
     type: "function",
     function: {
       name: "set_household",
-      description: "Save the household profile when the user tells you about how they live: how many people live there, how many they seat when hosting, whether they sit on the floor, whether they need a clear prayer area or an altar / prayer cabinet, roughly how many pairs of shoes, and whether they cook with heavy oil and smoke (stir-fry, deep-fry, curries). Pass only what the user said; never infer religion or ethnicity. get_budget then checks the plan against it (table and sofa seats, floor space, prayer area, shoe storage, fabric near the kitchen).",
+      description: "Save the household profile when the user tells you who lives there and how they live: the family members (age band, walker / wheelchair, live-in helper, which room they sleep in), cats and dogs, how many they seat when hosting, whether they sit on the floor, whether they need a clear prayer area or an altar / prayer cabinet, roughly how many pairs of shoes, and whether they cook with heavy oil and smoke (stir-fry, deep-fry, curries). Pass only what the user said; never infer religion or ethnicity. get_budget then checks the plan against it (beds per person, seat and bed height for older people, walkways for walkers and wheelchairs, anti-tip and table corners for children, the helper's room, fabrics with cats, table and sofa seats, floor space, prayer area, shoe storage).",
       parameters: {
         type: "object",
         properties: {
-          people: { type: "number" },
+          members: {
+            type: "array",
+            description: "Everyone who lives there, including the user. Replaces the saved list, so pass the whole household. Babies count too.",
+            items: {
+              type: "object",
+              properties: {
+                age: { type: "string", enum: ["infant", "child", "teen", "adult", "senior"], description: "infant 0-2, child 3-12, teen 13-17, adult 18-64, senior 65+" },
+                mobility: { type: "string", enum: ["walker", "wheelchair"], description: "omit if they walk unaided" },
+                helper: { type: "boolean", description: "live-in domestic helper" },
+                room_id: { type: "string", description: "room they sleep in, if the user said" },
+              },
+              required: ["age"],
+            },
+          },
+          cats: { type: "number" },
+          dogs: { type: "number" },
+          people: { type: "number", description: "only if the user gave a head count without saying who; prefer members" },
           guests: { type: "number", description: "most people at the table when hosting; 0 if they rarely host" },
           floor_seating: { type: "boolean" },
           prayer_space: { type: "boolean" },
@@ -409,7 +428,7 @@ export async function runTool(name: string, args: Record<string, unknown>, ctx: 
     case "search_catalog": {
       const cats = Array.isArray(args.categories) ? (args.categories as unknown[]).filter((c): c is string => typeof c === "string") : [];
       if (str("category")) cats.push(str("category")!);
-      const q = { style: str("style"), maxWidth: num("max_width_m"), maxPriceCny: num("max_price_cny"), minSeats: num("min_seats"), minPairs: num("min_pairs") };
+      const q = { style: str("style"), maxWidth: num("max_width_m"), maxPriceCny: num("max_price_cny"), minSeats: num("min_seats"), minPairs: num("min_pairs"), minSeatH: num("min_seat_height_m"), arms: args.arms === true || undefined };
       const items = cats.length ? [...new Set(cats)].flatMap((category) => searchCatalog({ ...q, category })) : searchCatalog(q);
       return {
         ok: true,
@@ -417,6 +436,7 @@ export async function runTool(name: string, args: Record<string, unknown>, ctx: 
         data: items.map((x) => ({
           item_id: x.id, category: x.category, name: x.name.en, styles: x.styles, size: fmtDims([x.w, x.d, x.h], units), price_cny: x.priceCny, origin: x.city, lead_days: x.leadDays,
           electric: x.electric ? x.electric.voltages.join("/") : undefined, seats: x.seats, seats_extended: x.seatsMax, shoe_pairs: x.pairs,
+          seat_height: x.seatH ? fmtLen(x.seatH, units) : undefined, arms: x.arms, sleeps: x.shape === "bed" ? (x.infant ? "1 baby" : bedSleeps(x)) : undefined,
         })),
       };
     }
@@ -503,12 +523,19 @@ export async function runTool(name: string, args: Record<string, unknown>, ctx: 
       };
     }
     case "set_household": {
-      const keys = { people: "people", guests: "guests", floor_seating: "floorSeating", prayer_space: "prayerSpace", altar: "altar", shoes: "shoes", heavy_cooking: "heavyCooking" } as const;
-      const input = Object.fromEntries(Object.entries(keys).filter(([k]) => args[k] !== undefined).map(([k, v]) => [v, args[k]]));
+      const keys = { people: "people", guests: "guests", floor_seating: "floorSeating", prayer_space: "prayerSpace", altar: "altar", shoes: "shoes", heavy_cooking: "heavyCooking", cats: "cats", dogs: "dogs" } as const;
+      const input: Record<string, unknown> = Object.fromEntries(Object.entries(keys).filter(([k]) => args[k] !== undefined).map(([k, v]) => [v, args[k]]));
+      if (Array.isArray(args.members)) {
+        const rooms = new Set(d.awaitingFloorplan ? [] : designFloorplan(d).rooms.map((r) => r.id));
+        input.members = (args.members as Record<string, unknown>[]).map((m, i) => ({
+          id: `m${i + 1}`, age: m?.age, mobility: m?.mobility, helper: m?.helper,
+          roomId: typeof m?.room_id === "string" && rooms.has(m.room_id) ? m.room_id : undefined,
+        }));
+      }
       if (!Object.keys(input).length) return { ok: false, summary: "nothing to save", data: { error: "Pass at least one field the user mentioned." } };
       d.household = mergeHousehold(d.household, input);
       const issues = report(d).compliance.filter((x) => x.kind === "household");
-      return { ok: true, summary: householdBrief(d.household).slice(0, 80), data: { saved: d.household, checks: issues.map((x) => ({ level: x.level, message: x.message.en })), note: "Use search_catalog with min_seats / min_pairs and the categories floor_table, floor_cushion, altar_cabinet, shoe_cabinet to fix the checks." } };
+      return { ok: true, summary: householdBrief(d.household).slice(0, 80), data: { saved: d.household, checks: issues.map((x) => ({ level: x.level, message: x.message.en })), note: "Use search_catalog to fix the checks: min_seats / min_pairs; min_seat_height_m 0.45 with arms for older people (armchair, sofa, bed); categories bed (single beds), bunk_bed, crib, desk, wardrobe, floor_table, floor_cushion, altar_cabinet, shoe_cabinet." } };
     }
     case "set_move_in": {
       const date = str("date");

@@ -13,6 +13,7 @@ import { LANGS, ORDER_STAGES, type Lang, type OrderStage } from "@/lib/home/type
 import { validDate } from "@/lib/home/timeline";
 import { isUnits } from "@/lib/home/units";
 import { mergeHousehold } from "@/lib/home/household";
+import { normNorth } from "@/lib/home/north";
 
 export async function GET(_req: Request, ctx: { params: Promise<{ id: string }> }) {
   const id = (await ctx.params).id;
@@ -71,6 +72,12 @@ export async function PATCH(req: Request, ctx: { params: Promise<{ id: string }>
         d.order = order;
       }
       if (body.finishes !== undefined) d.finishes = validateFinishes(body.finishes);
+      if (body.north === null) delete d.north;
+      else if (body.north !== undefined) {
+        const north = normNorth(body.north);
+        if (north === undefined) throw new Error("North must be an angle in degrees.");
+        d.north = north;
+      }
       if (body.units === null) delete d.units;
       else if (isUnits(body.units)) d.units = body.units;
       if (body.household === null) delete d.household;

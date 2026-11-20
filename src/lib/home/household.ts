@@ -1,9 +1,10 @@
-// 家庭画像：几口人、多常在家请客、是否席地而坐、需不需要礼拜空地或神台、鞋子多少、做饭油烟重不重。
+// 家庭画像：家庭成员（见 members.ts）、多常在家请客、是否席地而坐、需不需要礼拜空地或神台、鞋子多少、做饭油烟重不重。
 // 只记生活习惯，不记民族或宗教身份；规则按习惯判断，不按身份推测。
 // 规则是确定性的（不靠模型），返回 ComplianceIssue（kind = household），和其他下单前检查一起显示。
 import { findItem } from "./catalog";
 import { PRESETS } from "./presets";
 import { fmtArea, fmtRoomLen } from "./units";
+import { checkMembers, membersBrief, peopleOf, seatedOf, validMembers } from "./members";
 import type { ComplianceIssue, Floorplan, Household, I18n, ImportedFloorplan, Placement, Room, Units } from "./types";
 
 export type HouseholdCtx = {
@@ -13,6 +14,9 @@ export type HouseholdCtx = {
   importedFloorplan?: ImportedFloorplan;
   awaitingFloorplan?: true;
   units: Units;
+  market?: string;
+  electric?: { shelterRoomId?: string };
+  north?: number;
 };
 
 const int = (v: unknown, min: number, max: number) => {
@@ -29,6 +33,18 @@ export function mergeHousehold(base: Household | undefined, input: Record<string
     else if (v !== undefined) out[k] = v;
   };
   set("people", int(input.people, 1, 20));
+  set("cats", int(input.cats, 0, 10));
+  set("dogs", int(input.dogs, 0, 10));
+  if (input.members !== undefined) {
+    const members = input.members === null ? [] : validMembers(input.members);
+    if (members) {
+      // 有成员表时，常住人数跟着成员数走
+      if (members.length) {
+        out.members = members;
+        out.people = members.length;
+      } else delete out.members;
+    }
+  }
   set("guests", int(input.guests, 0, 40));
   set("shoes", int(input.shoes, 0, 300));
   set("floorSeating", bool(input.floorSeating));
@@ -38,13 +54,14 @@ export function mergeHousehold(base: Household | undefined, input: Record<string
   return out;
 }
 
-export const hasHousehold = (h?: Household) => !!h && Object.values(h).some((v) => v !== undefined && v !== false && v !== 0);
+export const hasHousehold = (h?: Household) => !!h && Object.values(h).some((v) => v !== undefined && v !== false && v !== 0 && !(Array.isArray(v) && !v.length));
 
 /** 给智能体的一句话画像 */
 export function householdBrief(h?: Household): string {
   if (!hasHousehold(h)) return "not set";
   const parts = [
-    h!.people ? `${h!.people} people live here` : "",
+    peopleOf(h) ? `${peopleOf(h)} people live here` : "",
+    membersBrief(h),
     h!.guests ? `hosts up to ${h!.guests} at the table` : "",
     h!.floorSeating ? "often sits on the floor (floor cushions, low table, large rug)" : "",
     h!.prayerSpace ? "needs a clear prayer area kept free of furniture" : "",
@@ -85,7 +102,7 @@ export function checkHousehold(ctx: HouseholdCtx): ComplianceIssue[] {
     const a = anchor(at as { p: Placement });
     if (a) out.push({ uid: a.p.uid, itemId: a.p.itemId, level, kind: "household", message });
   };
-  const people = h!.people ?? 0;
+  const people = seatedOf(h); // 餐桌、沙发座位：婴儿不算
   const guests = h!.guests ?? 0;
 
   // 1. 餐桌够不够坐：常住人数看平时的座位，宴客人数看可延伸后的座位
@@ -179,11 +196,19 @@ export function checkHousehold(ctx: HouseholdCtx): ComplianceIssue[] {
       ));
     } else {
       const name = best.r.name;
+      // 设了指北针就让用户照着图上的北找方向；没设就提醒户型图没有方位
+      const set = ctx.north !== undefined;
+      const dir = I(
+        set ? "Use the north arrow on the floor plan to work out the direction, then confirm on site with a phone compass" : "The floor plan has no compass bearing yet (set the north arrow on the floor plan), so check the direction with a phone compass before fixing the layout",
+        set ? "可以按户型图上的指北针判断朝向，到现场再用手机指南针确认" : "户型图还没有方位（可以在户型图上设置指北针），定位置前用手机指南针确认朝向",
+        set ? "可以按戶型圖上嘅指北針判斷方向，到現場再用手機指南針確認" : "戶型圖仲未有方位（可以喺戶型圖設定指北針），定位前用手機指南針確認方向",
+        set ? "間取り図の方位記号で向きを確かめ、現地でスマホのコンパスで確認してください" : "間取り図にまだ方位がないため（間取り図で方位記号を設定できます）、スマホのコンパスで向きを確認し",
+      );
       push("info", undefined, I(
-        `Prayer area: ${name.en} keeps about ${fmtArea(best.free, ctx.units)} clear. The floor plan has no compass bearing, so check the direction with a phone compass before fixing the layout, and keep a low cabinet nearby for mats and garments.`,
-        `礼拜空地：${name["zh-Hans"]}还有约 ${fmtArea(best.free, ctx.units)} 空地。户型图没有方位，定位置前用手机指南针确认朝向；旁边可以放一个矮柜收礼拜毯和衣物。`,
-        `祈禱空位：${name["zh-Hant"]}仲有大約 ${fmtArea(best.free, ctx.units)} 空位。戶型圖冇方位，定位前用手機指南針確認方向；側邊可以放個矮櫃收拜墊同衣物。`,
-        `礼拝スペース：${name.ja}に約 ${fmtArea(best.free, ctx.units)} の空きがあります。間取り図に方位がないため、スマホのコンパスで向きを確認し、近くにマットや衣類用の低い収納を置きましょう。`,
+        `Prayer area: ${name.en} keeps about ${fmtArea(best.free, ctx.units)} clear. ${dir.en}, and keep a low cabinet nearby for mats and garments.`,
+        `礼拜空地：${name["zh-Hans"]}还有约 ${fmtArea(best.free, ctx.units)} 空地。${dir["zh-Hans"]}；旁边可以放一个矮柜收礼拜毯和衣物。`,
+        `祈禱空位：${name["zh-Hant"]}仲有大約 ${fmtArea(best.free, ctx.units)} 空位。${dir["zh-Hant"]}；側邊可以放個矮櫃收拜墊同衣物。`,
+        `礼拝スペース：${name.ja}に約 ${fmtArea(best.free, ctx.units)} の空きがあります。${dir.ja}${set ? "。" : "、"}近くにマットや衣類用の低い収納を置きましょう。`,
       ));
     }
   }
@@ -199,7 +224,7 @@ export function checkHousehold(ctx: HouseholdCtx): ComplianceIssue[] {
   }
 
   // 6. 鞋柜容量：没填鞋子数就按每人 8 双估
-  const shoes = h!.shoes ?? (people ? people * 8 : 0);
+  const shoes = h!.shoes ?? (peopleOf(h) ? peopleOf(h) * 8 : 0);
   if (shoes) {
     const cabinets = all.filter(({ it }) => it.category === "shoe_cabinet");
     const cap = cabinets.reduce((s, { it }) => s + (it.pairs ?? 0), 0);
@@ -227,5 +252,6 @@ export function checkHousehold(ctx: HouseholdCtx): ComplianceIssue[] {
       `油煙が多い調理：吸込量の大きいレンジフード（${ctx.units === "imperial" ? "約 700 CFM" : "約 20 m³/分"} 以上）を選び、キッチンの扉かガラス間仕切りを残しましょう。${soft.length ? `LD の布張り家具 ${soft.length} 点は油の匂いを吸いやすいので、革・テックファブリック・カバーリングを検討してください。` : ""}`,
     ));
   }
+  out.push(...checkMembers({ placements: ctx.placements, household: h!, fp, units: ctx.units, market: ctx.market, shelterRoomId: ctx.electric?.shelterRoomId }));
   return out;
 }

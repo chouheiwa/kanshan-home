@@ -7,6 +7,7 @@ import { DEFAULT_ACCESS, type Floorplan, type Household, type ImportedFloorplan,
 import { defaultUnits, fmtArea, inputOf, inputRange, inputUnit, metresFrom } from "@/lib/home/units";
 import { FloorplanImport } from "./PlanTools";
 import { HouseholdFields } from "./Household";
+import { NorthArrow } from "./NorthArrow";
 import { BRIEF_KEY, Brand, Icon, LangSwitch, PlanOutlineSvg, count, toOutline, useLang } from "./ui";
 
 type FpSummary = { id: string; name: Record<string, string>; market?: string; area: number; bedrooms: number };
@@ -26,6 +27,7 @@ export default function NewHome() {
   const [unitChoice, setUnitChoice] = useState<Units | null>(null);
   const units: Units = unitChoice ?? defaultUnits(market);
   const [household, setHousehold] = useState<Household>({});
+  const [north, setNorth] = useState<number | undefined>();
   const [brief, setBrief] = useState("");
   const [moveIn, setMoveIn] = useState("");
   const [project, setProject] = useState("");
@@ -83,7 +85,7 @@ export default function NewHome() {
           name: name.trim(), market, lang,
           floorplanId: choice.kind === "sample" ? choice.id : null,
           importedFloorplan: choice.kind === "import" ? choice.plan : undefined,
-          access, units, household,
+          access, units, household, north,
           moveIn: moveIn || undefined, project: project.trim() || undefined,
           estateId: estateId && choice.kind === "sample" ? estateId : undefined,
         }),
@@ -239,7 +241,7 @@ export default function NewHome() {
             <div className="household-step">
               <b className="small">{t("household")}</b>
               <small className="muted">{t("householdHint")}</small>
-              <HouseholdFields value={household} onChange={setHousehold} t={t} />
+              <HouseholdFields value={household} onChange={setHousehold} t={t} lang={lang} />
             </div>
           </section>
 
@@ -260,6 +262,7 @@ export default function NewHome() {
             </div>
             <div className="plan-preview-canvas">
               {preview ? <PlanOutlineSvg outline={toOutline(preview)} label={preview.name[lang]} /> : <p>{t("noPreview")}</p>}
+              {preview && <NorthArrow deg={north} lang={lang} onChange={(d) => setNorth(d ?? undefined)} />}
             </div>
             {preview && (
               <div className="stat-tiles">

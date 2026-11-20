@@ -36,7 +36,7 @@ export function issueQueries(kind: ComplianceKind, market: string): string[] {
     case "fragile": return ["岩板 大理石 家具 海运 破损", "家具海运 破损 索赔"];
     case "access": return [`${dest} 搬家具 电梯 进不了门`, "沙发 进不了门 电梯 尺寸"];
     case "local": return market === "SG" ? ["新加坡 组屋 防空房 装修", "新加坡 HDB 装修 规定"] : [`${dest} 装修 规定 注意`];
-    case "household": return ["大家庭 餐桌 多大 合适", "鞋柜 容量 不够 怎么办", "厨房 油烟大 开放式 后悔"];
+    case "household": return ["大家庭 餐桌 多大 合适", "适老化 家具 沙发 坐高", "儿童 衣柜 防倾倒", "养猫 沙发 面料 推荐"];
   }
 }
 
