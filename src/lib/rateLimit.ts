@@ -12,6 +12,7 @@ export const LIMITS = {
   render: { name: "render", limit: 20, windowMs: 10 * 60_000 },
   create: { name: "create", limit: 30, windowMs: 60 * 60_000 },
   factory: { name: "factory", limit: 10, windowMs: 60 * 60_000 }, // 每个回价 token
+  feedback: { name: "feedback", limit: 30, windowMs: 10 * 60_000 }, // 每个分享 token
 } satisfies Record<string, Limit>;
 
 /** 客户端标识：反向代理传来的第一个 IP；本机直连没有这个头时归为 local */

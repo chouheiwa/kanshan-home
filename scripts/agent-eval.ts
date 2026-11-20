@@ -1,4 +1,4 @@
-// 智能体回归测试：用真实大模型跑 11 条典型指令，统计工具调用成功率、摆放数量、预算和回复。
+// 智能体回归测试：用真实大模型跑 12 条典型指令，统计工具调用成功率、摆放数量、预算和回复。
 // 需要 .env.local 里的 LLM_API_KEY（任意 OpenAI 兼容接口）。
 //   npx tsx --env-file=.env.local scripts/agent-eval.ts            # 默认不调用知乎（省额度）
 //   npx tsx --env-file=.env.local scripts/agent-eval.ts --zhihu    # 连知乎经验一起测
@@ -21,6 +21,7 @@ const TURNS: { say: string; expect: string[]; forbid?: string[] }[] = [
   { say: "I saw a Castlery 3-seater sofa with oak legs, about 210 cm wide, for S$1,899. Can a factory make something similar for less?", expect: ["find_similar"] },
   { say: "What did other households in our estate pick? Anything popular we should consider?", expect: ["estate_insights"], forbid: ["place_item", "replace_item", "remove_item"] },
   { say: `Our renovation contractor sent this electrical quotation. Is it reasonable?\n${SAMPLE_RENO_QUOTE}`, expect: ["review_reno_quote"], forbid: ["place_item", "replace_item", "remove_item", "move_item"] },
+  { say: "Here's our Castlery cart:\n- Mori 3-seater sofa, oak legs, linen, 210cm — S$1,899\n- Round oak coffee table 90cm — S$459\n- Slatted walnut TV console 195cm — S$799\n- Wishbone dining chair ×4 — S$1,196\nCan we furnish the same set from China for less?", expect: ["match_set"], forbid: ["place_item", "replace_item", "remove_item"] },
 ];
 
 async function main() {

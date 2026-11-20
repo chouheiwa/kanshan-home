@@ -10,21 +10,23 @@ import { FinishControls, FloorplanImport, UtilityEditor, WallReview } from "./Pl
 import { ElectricalPanel } from "./ElectricalPanel";
 import { ZhihuSignals } from "./ZhihuBits";
 import { GroupOrderCard } from "./GroupOrderCard";
-import { AccessCard, ComparePlans, HomeVr } from "./StudioCards";
+import { AccessCard, AdvisoryCard, ComparePlans, HomeVr } from "./StudioCards";
 import { RenderPanel } from "./RenderPanel";
 import { Bubble } from "./ChatBubble";
+import { FeedbackWidget } from "./Feedback";
+import { Gloss } from "./Gloss";
 import { explainBudget } from "@/lib/home/budgetExplain";
-import type { AgentEvent, Budget, CatalogItem, ChatArtifact, ComplianceIssue, Design, Finishes, Floorplan, ImportedFloorplan, Lang, Market, ToolTrace, UtilityPoint } from "@/lib/home/types";
+import type { AgentEvent, Budget, CatalogItem, ChatArtifact, ComplianceIssue, Design, Finishes, Floorplan, ImportedFloorplan, Lang, Market, Placement, ToolTrace, UtilityPoint } from "@/lib/home/types";
 import type { HomeSummary, PlanSummary } from "@/lib/home/summary";
 import { BRIEF_KEY, Brand, Icon, LangSwitch, PlanOutlineSvg, checkLabel, count, money, rememberLang } from "./ui";
-import { BudgetExtras, PoolCard, QuotesCard, SimilarCard, TimelineCard, freightLabel } from "./Flow";
+import { BudgetExtras, PoolCard, QuotesCard, SetMatchCard, SimilarCard, TimelineCard, freightLabel } from "./Flow";
 
 const Scene3D = dynamic(() => import("./Scene3D"), { ssr: false, loading: () => <div className="scene-loading">3D…</div> });
 
 type State = { design: Design; budget: Budget; compliance: ComplianceIssue[] };
 type FpSummary = { id: string; name: Record<Lang, string>; blurb: Record<Lang, string>; market?: string; area: number; bedrooms: number };
 type Pending = { user: string; tools: ToolTrace[]; artifacts: ChatArtifact[] } | null;
-type DesignPatch = { market?: string; lang?: string; floorplanId?: string; access?: Partial<Access>; finishes?: Finishes; utilityPoints?: UtilityPoint[]; electric?: Record<string, unknown> | null; importedFloorplan?: ImportedFloorplan; expectedFloorplanRevision?: number; replacePlan?: boolean; title?: string; moveIn?: string | null; project?: string; orderStage?: { stage: string; done: boolean } };
+type DesignPatch = { market?: string; lang?: string; floorplanId?: string; access?: Partial<Access>; finishes?: Finishes; utilityPoints?: UtilityPoint[]; electric?: Record<string, unknown> | null; importedFloorplan?: ImportedFloorplan; expectedFloorplanRevision?: number; replacePlan?: boolean; title?: string; moveIn?: string | null; project?: string; orderStage?: { stage: string; done: boolean }; movePlacement?: { uid: string; x: number; z: number }; restore?: { placements: Placement[]; finishes?: Finishes }; gallery?: boolean };
 type View = "design" | "plan" | "panorama" | "photo" | "walls" | "utilities" | "electrical" | "delivery";
 type RenderInfo = { id: string; status: string; quality: string; roomId: string };
 
@@ -194,6 +196,64 @@ export default function Studio({ homeId }: { homeId: string }) {
 
   async function patch(body: DesignPatch) {
     return st && !pending ? !!(await update(st, body)) : false;
+  }
+
+  // ---------- 撤销（会话级快照栈）与 3D 拖拽 ----------
+  const undoStack = useRef<{ placements: Placement[]; finishes?: Finishes }[]>([]);
+  const undoing = useRef(false);
+  const prevSnap = useRef<{ id: string; key: string; placements: Placement[]; finishes?: Finishes } | null>(null);
+  const [undoN, setUndoN] = useState(0);
+  useEffect(() => {
+    if (!st) return;
+    const d = st.design;
+    const key = `${JSON.stringify(d.placements)}|${JSON.stringify(d.finishes ?? null)}`;
+    const prev = prevSnap.current;
+    if (prev && prev.id === d.id && prev.key !== key) {
+      if (!undoing.current) {
+        undoStack.current.push({ placements: prev.placements, finishes: prev.finishes });
+        if (undoStack.current.length > 20) undoStack.current.shift();
+        setUndoN(undoStack.current.length);
+      }
+      undoing.current = false;
+    } else if (!prev || prev.id !== d.id) {
+      undoStack.current = [];
+      setUndoN(0);
+    }
+    prevSnap.current = { id: d.id, key, placements: d.placements, finishes: d.finishes };
+  }, [st?.design.id, st?.design.placements, st?.design.finishes]);
+
+  async function undo() {
+    if (!st || locked) return;
+    const snap = undoStack.current.pop();
+    if (!snap) return;
+    setUndoN(undoStack.current.length);
+    undoing.current = true;
+    try {
+      const res = await fetch(`/api/designs/${st.design.id}`, { method: "PATCH", body: JSON.stringify({ restore: snap }) });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error ?? `HTTP ${res.status}`);
+      setSt(data);
+    } catch (e) {
+      undoStack.current.push(snap);
+      setUndoN(undoStack.current.length);
+      undoing.current = false;
+      setError((e as Error).message);
+    }
+  }
+
+  async function moveItem(uid: string, x: number, z: number) {
+    if (!st || locked) return;
+    const prev = st;
+    setSt({ ...st, design: { ...st.design, placements: st.design.placements.map((p) => (p.uid === uid ? { ...p, x, z } : p)) } });
+    try {
+      const res = await fetch(`/api/designs/${st.design.id}`, { method: "PATCH", body: JSON.stringify({ movePlacement: { uid, x, z } }) });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error ?? `HTTP ${res.status}`);
+      setSt(data);
+    } catch (e) {
+      setSt(prev);
+      setError((e as Error).message);
+    }
   }
 
   async function newPlan(from?: string) {
@@ -490,8 +550,14 @@ export default function Studio({ homeId }: { homeId: string }) {
                 <button key={mode} type="button" aria-pressed={view === mode} disabled={!homeView && !readyPlan} onClick={() => switchView(mode)}>{t(label)}</button>
               ))}
             </nav>
-            {view === "design" && readyPlan && (
-              <span className="stage-badge">{activeTitle} · {count(design.placements.length, t("itemsN"), lang)}</span>
+            {(view === "design" || view === "plan") && readyPlan && (
+              <span className="stage-badge">
+                {activeTitle} · {count(design.placements.length, t("itemsN"), lang)}
+                {undoN > 0 && <button type="button" className="undo-btn" disabled={locked} onClick={() => void undo()}>↩ {t("undo")}</button>}
+              </span>
+            )}
+            {(view === "design" || view === "plan") && readyPlan && !locked && design.placements.length > 0 && (
+              <p className="drag-hint">{t("dragHint")}</p>
             )}
             {view === "panorama" && activeRoom && readyPlan && !photoRoom && (
               <div className="stage-tools">
@@ -522,7 +588,8 @@ export default function Studio({ homeId }: { homeId: string }) {
                   </div>
                 }>
                   <Scene3D floorplan={readyPlan} placements={design.placements} catalog={catalog} lang={lang} currency={cur} highlight={hl}
-                    top={view === "plan"} finishes={design.finishes} panoramaRoom={view === "panorama" ? activeRoom ?? undefined : undefined} />
+                    top={view === "plan"} finishes={design.finishes} panoramaRoom={view === "panorama" ? activeRoom ?? undefined : undefined}
+                    onMove={(view === "design" || view === "plan") && !locked ? (uid, x, z) => void moveItem(uid, x, z) : undefined} />
                 </SceneBoundary>
               )}
               {readyPlan && photoRoom && (view === "photo" || view === "panorama") && (
@@ -577,6 +644,11 @@ export default function Studio({ homeId }: { homeId: string }) {
                   </a>
                 ))}
                 <button type="button" className="render-add" onClick={() => switchView("photo")}>{t("newRender")}</button>
+                {design.estateId && (
+                  <button type="button" className="render-add" disabled={locked} onClick={() => void patch({ gallery: !design.gallery })}>
+                    {design.gallery ? t("galleryShared") : t("galleryShare")}
+                  </button>
+                )}
               </div>
             </div>
           )}
@@ -645,6 +717,8 @@ export default function Studio({ homeId }: { homeId: string }) {
             );
           })()}
           {readyPlan && market && !pending && <SimilarCard st={st} market={market} lang={lang} t={t} locked={locked} onState={(s) => { setSt(s); void refreshHome(); }} patch={(body) => patch(body as DesignPatch)} />}
+          {readyPlan && market && !pending && <SetMatchCard st={st} market={market} lang={lang} t={t} locked={locked} onState={(s) => { setSt(s); void refreshHome(); }} patch={(body) => patch(body as DesignPatch)} />}
+          <AdvisoryCard lang={lang} t={t} />
 
           <div className="soft-card">
             <div className="row-between">
@@ -674,6 +748,24 @@ export default function Studio({ homeId }: { homeId: string }) {
             )}
           </div>
 
+          {design.feedback && Object.values(design.feedback).some((f) => f.up + f.down > 0 || f.comments.length > 0) && (
+            <div className="soft-card">
+              <h3 className="serif">{t("familyFeedback")}</h3>
+              <p className="muted tiny">{t("feedbackHint")}</p>
+              {Object.entries(design.feedback).map(([itemId, fb]) => {
+                const it = catalog.get(itemId);
+                if (!it || (fb.up + fb.down === 0 && !fb.comments.length)) return null;
+                return (
+                  <div key={itemId} className="fb-row">
+                    <span className="swatch" style={{ background: it.color }} />
+                    <span className="it-name">{it.name[lang]}</span>
+                    <FeedbackWidget itemId={itemId} initial={fb} lang={lang} />
+                  </div>
+                );
+              })}
+            </div>
+          )}
+
           {design.notes.length > 0 && (
             <div className="green-card">
               <span className="eyebrow">{t("zhihu")}</span>
@@ -681,6 +773,7 @@ export default function Studio({ homeId }: { homeId: string }) {
                 <a key={i} className="zh-note" href={n.url} target="_blank" rel="noreferrer">
                   {n.stance && <span className={`chip ${n.stance === "pro" ? "ok" : "warn"}`}>{t(n.stance === "pro" ? "stancePro" : "stanceCon")}{n.decision ? ` · ${n.decision}` : ""}</span>}
                   <blockquote>「{n.quote}」</blockquote>
+                  <Gloss text={n.quote} lang={lang} />
                   <span>@{n.author} · ✓ {t("verified")} ↗</span>
                 </a>
               ))}

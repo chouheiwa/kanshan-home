@@ -1,7 +1,7 @@
 import { loadDesign, updateDesign } from "@/lib/home/store";
 import { report } from "@/lib/home/budget";
 import { findItem } from "@/lib/home/catalog";
-import { fitBudget, makeVariant, type VariantMode } from "@/lib/home/variants";
+import { fitBudget, localVsImport, makeVariant, type VariantMode } from "@/lib/home/variants";
 
 /** 省钱版 / 品质版 对比 */
 export async function GET(req: Request, ctx: { params: Promise<{ id: string }> }) {
@@ -21,7 +21,7 @@ export async function GET(req: Request, ctx: { params: Promise<{ id: string }> }
       swaps: v.swaps.map((s) => ({ uid: s.uid, from: findItem(s.from)?.name, to: findItem(s.to)?.name })),
     };
   });
-  return Response.json({ current: report(d).budget.totalLocal, variants: out });
+  return Response.json({ current: report(d).budget.totalLocal, variants: out, localAdvice: localVsImport(d) });
 }
 
 /** 采用某个对比方案 */

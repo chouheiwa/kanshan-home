@@ -14,7 +14,7 @@ import { estateInsights } from "../home/community";
 import { estateMembers } from "../home/communityStore";
 import { CAT_LABEL } from "../home/renoQuote";
 import { parseRenoQuote, reviewForDesign } from "../home/renoQuoteParse";
-import { findSimilar } from "../home/match";
+import { findSimilar, matchSet } from "../home/match";
 import { applyConversationPlan, chatArtifact } from "../home/conversation";
 import { utilityRoutes, validateUtilityPoints } from "../home/utilities";
 import { mergeElectric } from "../home/electric/settings";
@@ -246,6 +246,14 @@ export const TOOL_DEFS: ToolDef[] = [
       name: "find_similar",
       description: "The user saw a product at a local store (name, link title, description, price). Find the closest Greater Bay Area catalog items and how much each would add to the landed total.",
       parameters: { type: "object", properties: { description: { type: "string" }, local_price: { type: "number" } }, required: ["description"] },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "match_set",
+      description: "The user pastes a whole local store cart or quotation (several furniture lines with prices). Match every line to the catalog and report the landed cost of the whole set vs the local total. Use this instead of find_similar when there are multiple products.",
+      parameters: { type: "object", properties: { cart_text: { type: "string", description: "the cart or quotation text, verbatim, one product per line" } }, required: ["cart_text"] },
     },
   },
   {
@@ -524,6 +532,18 @@ export async function runTool(name: string, args: Record<string, unknown>, ctx: 
         ok: true,
         summary: r.matches[0]?.item.name.en ?? "no match",
         data: { recognised: r.hint, matches: r.matches.map((x) => ({ item_id: x.item.id, name: x.item.name.en, origin: x.item.city, size_m: `${x.item.w}×${x.item.d}×${x.item.h}`, adds_to_landed_local: x.addedLocal })), currency: r.currency, saving_vs_seen_price_local: r.savingLocal },
+      };
+    }
+    case "match_set": {
+      const r = await matchSet(d, str("cart_text") ?? "");
+      return {
+        ok: r.matched > 0,
+        summary: `${r.matched}/${r.lines.length} lines matched`,
+        data: {
+          lines: r.lines.map((l) => ({ title: l.title, qty: l.qty, local_price: l.priceLocal, match: l.match ? { item_id: l.match.item.id, name: l.match.item.name.en, adds_to_landed_local: l.match.addedLocal } : null })),
+          currency: r.currency, local_total: r.localTotal, landed_total: r.landedTotal, saving_local: r.savingLocal, saving_pct: r.savingPct,
+          note: "Prices are sample data. To add the matched items, call place_item for each (qty times).",
+        },
       };
     }
     case "zhihu_perspectives": {

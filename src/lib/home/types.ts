@@ -131,7 +131,12 @@ export type Design = {
   quotes?: FactoryQuote[]; // 工厂回价
   renoQuotes?: import("./renoQuote").RenoQuote[]; // 本地装修公司报价（最新在前，最多 3 份）
   order?: Partial<Record<OrderStage, string>>; // 订单进度：节点 → 完成日期
+  feedback?: Record<string, ItemFeedback>; // 家人对每件家具的 👍/👎 和留言（按 itemId，分享页提交）
+  gallery?: { sharedAt: number }; // 自愿把效果图匿名分享到同楼盘社群画廊
 };
+
+/** 家人反馈：匿名计数 + 留言。投票按浏览器去重（界面层），服务端只计数。 */
+export type ItemFeedback = { up: number; down: number; comments: { text: string; at: number }[] };
 
 /** 工厂按询价单回的报价（在线填写或粘贴微信回复后解析） */
 export type QuoteLine = { itemId: string; unitCny: number; moq?: number };

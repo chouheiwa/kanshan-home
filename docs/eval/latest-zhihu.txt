@@ -1,7 +1,83 @@
-   zhihu notes: 2 (@today, @王光辉), freight: true
-#1 PASS (73.3s) — We're a couple in Singapore, just got our HDB 4-room. Japandi style, about SGD 6,000 for the living room and master bedroom.
-#2 PASS (13.0s) — Swap the sofa for something cheaper.
-#3 PASS (16.2s) — I work from home — please add a desk and chair in Bedroom 2.
-#4 PASS (8.7s) — We're a bit over budget. What are our options?
-#5 PASS (9.3s) — Can we use the floor lamp in Singapore as is? Any delivery problems?
-结果：5/5 条通过；工具调用 35 次，失败 0 次（成功率 100%）。设计 id：873f79ed82
+[db] imported 35 homes and 40 designs from JSON files
+(node:47045) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+(Use `node --trace-warnings ...` to show where the warning was created)
+   zhihu notes: 2 (@华联新世界, @中欧大件物流张峰), freight: true
+
+#1 PASS (59.7s) — We're a couple in Singapore, just got our HDB 4-room. Japandi style, about SGD 6,000 for the living room and master bedroom.
+   tools: ✓get_floorplan ✓set_finishes ✓search_catalog ✓place_item ✓place_item ✓place_item ✓place_item ✓place_item ✓place_item ✓place_item ✓get_floorplan ✓place_item ✓place_item ✓place_item ✓place_item ✓place_item ✓place_item ✓place_item ✓place_item ✓get_budget ✓show_result ✓zhihu_experience ✓zhihu_experience
+   items: 15 · total SGD 6055.41
+   reply: Japandi living + master for a couple, landed at **SGD 6,055** — just inside your SGD 6,000-ish target (sample estimates). **What's in the plan** - Living: oak-frame 3-seat linen sofa, 2×3 m oatmeal wool rug, round oak coffee table, rattan l
+
+#2 PASS (11.4s) — Swap the sofa for something cheaper.
+   tools: ✓get_floorplan ✓search_catalog ✓replace_item ✓get_budget
+   items: 15 · total SGD 5760.62
+   reply: Swapped to the **Pine-leg 3-seat sofa, cotton** (2.0 m, SGD ~5760 landed total). Same spot, same japandi look. **New totals** (sample estimates) - Landed total: **SGD 5,761** (range 5,149–6,738) — down SGD 294 from 6,055 - Saving vs local r
+
+#3 PASS (26.1s) — I work from home — please add a desk and chair in Bedroom 2.
+   tools: ✓get_floorplan ✓search_catalog ✓search_catalog ✓search_catalog ✓place_item ✓place_item ✓get_budget
+   items: 17 · total SGD 6220.41
+   reply: Desk setup added in Bedroom 2 — landed total now **SGD 6,220**, slightly over your ~SGD 6,000. **Placed in Bedroom 2 (3.2×4.0 m)** - Pine desk 1.0 m against the wall — the cheapest japandi desk in the catalog (CNY 560), and same pine family
+
+#4 PASS (14.3s) — We're a bit over budget. What are our options?
+   tools: ✓compare_plans ✓fit_budget
+   items: 17 · total SGD 6220.41
+   reply: Three routes to choose from — all applied from the **Compare plans** panel (sample estimates). **1. Fit to budget — SGD 5,985** *(closest to your target)* - Low oak platform bed → pine platform bed (queen) - Both oak nightstands → walnut ni
+
+#5 PASS (15.9s) — Can we use the floor lamp in Singapore as is? Any delivery problems?
+   tools: ✓get_budget ✓zhihu_experience
+   items: 17 · total SGD 6220.41
+   reply: Short answer: **almost** — one change needed (the plug), and no delivery-access problems flagged. **Electrical** - The washi floor lamp is export-certified for 220–240V, which is exactly Singapore's supply (230V, 50Hz) — so the lamp itself 
+
+#6 PASS (7.2s) — We collect our keys on 2027-03-01. When is the latest we must order?
+   tools: ✓set_move_in ✓get_budget
+   items: 17 · total SGD 6220.41
+   reply: **Send RFQs by 2026-12-08, pay deposits by 2026-12-25.** That gives you 18 days of slack against your 1 Mar 2027 key collection. **How that date works back from 1 Mar 2027** - 35 days production + 10–15 days sea freight + customs/clearance 
+
+#7 PASS (6.5s) — Please fit the whole plan under SGD 5,500.
+   tools: ✓fit_budget
+   items: 17 · total SGD 6220.41
+   reply: Proposal ready in the **Compare plans** panel — apply with "Fit to budget" (sample estimates). **Fit to SGD 5,500 → SGD 5,355** (was 6,220, down SGD 865) - Low oak platform bed, queen → **pine platform bed, queen** - 2-door oak wardrobe 1.2
+
+#8 PASS (11.8s) — Four households in our BTO project are furnishing at the same time. Would sharing a container save us money?
+   tools: ✓pool_estimate ✓estate_insights
+   items: 17 · total SGD 6220.41
+   reply: **Yes — sharing gets you to roughly SGD 720 each instead of SGD 1,218 on your own, so about SGD 498 saved per household.** (Sample estimate.) **The maths** - 4 households × ~7.5 cbm ≈ **30.08 cbm** total — that fills one **40ft container** 
+
+#9 PASS (16.5s) — I saw a Castlery 3-seater sofa with oak legs, about 210 cm wide, for S$1,899. Can a factory make something similar for less?
+   tools: ✓find_similar
+   items: 17 · total SGD 6220.41
+   reply: **Yes — the same spec (2.1 m, oak legs, fabric) lands at about SGD 955, roughly half the S$1,899.** (Sample estimates, landed incl. freight, duty and GST.) **Closest factory matches** | Item | Size | Adds to landed total | vs S$1,899 | |---
+
+#10 PASS (7.3s) — What did other households in our estate pick? Anything popular we should consider?
+   tools: ✓estate_insights
+   items: 17 · total SGD 6220.41
+   reply: **Nothing to report yet — no neighbours in Tengah Sample BTO A have saved a plan.** So there are no popular picks to compare against. **What the estate view shows** - **1 household** listed in the estate, **0 with a plan** - Popular picks n
+
+#11 PASS (31.6s) — Our renovation contractor sent this electrical quotation. Is it reasonable?
+ABC Renovation Pte Ltd — Quotation Q-2027-118
+Electrical works (by LEW)
+1. Supply & install 13A twin switched socket outlet  32 nos @ $85 = $2,720
+2. Lighting point incl. wiring  14 nos @ $55 = $770
+3. 1-gang / 2-gang switch  12 nos @ $30 = $360
+4. Data point Cat6  6 nos @ $120 = $720
+5. Aircon isolator 20A power point  3 nos @ $180 = $540
+6. Water heater point  1 no @ $160 = $160
+7. DB box replacement with RCCB  1 lot = $780
+8. Surface trunking  1 lot = $450
+9. Hacking of wall in household shelter for new socket  1 lot = $300
+Total: $7,100
+   tools: ✓review_reno_quote
+   items: 17 · total SGD 6220.41
+   reply: **Mixed verdict: the unit prices are on the high side, the total doesn't add up, and one line should be deleted outright.** (Sample unit-price ranges — present these as questions, not accusations.) **Must-fix items** - **Maths error:** the 
+
+#12 PASS (25.1s) — Here's our Castlery cart:
+- Mori 3-seater sofa, oak legs, linen, 210cm — S$1,899
+- Round oak coffee table 90cm — S$459
+- Slatted walnut TV console 195cm — S$799
+- Wishbone dining chair ×4 — S$1,196
+Can we furnish the same set from China for less?
+   tools: ✓match_set
+   items: 17 · total SGD 6220.41
+   reply: **Yes — the whole cart lands at roughly SGD 2,360 from Greater Bay Area factories, versus SGD 4,353 at Castlery — about 58% less.** (Sample estimates, landed incl. freight, duty and GST.) **Line by line** | Castlery | Local | Factory match 
+
+结果：12/12 条通过；工具调用 47 次，失败 0 次（成功率 100%）。设计 id：a1fe71b72fa1251dda15

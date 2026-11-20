@@ -481,3 +481,33 @@
 - 先试了现有的 PNG 自动识别：售楼资料的单元图里有文字、门的弧线、虚线和邻户墙，识别报错「房间轮廓自相交」。改为在 300 dpi 渲染图上按比例尺（10 米 = 314 像素）手工量出 10 个房间的轮廓和 10 扇门，生成导入户型 JSON，再经 `scripts/import-estate.ts` 和同一套导入校验录入。室内面积合计约 85 ㎡（普通卧室约 9 ㎡、主卧约 14 ㎡），和 HDB 四房式的常见尺度吻合；误差约 ±10cm。
 - 验证：选这个楼盘和户型新建房屋，户型带进房屋；摆放引擎把沙发、电视柜、床、床头柜、衣柜、书桌都放进了对应房间；3D 平面和原图格局一致；社群页显示户型来源。
 - 版权：HDB 售楼资料写明「HDB 拥有本手册所有信息、地图和平面图的版权」。描绘出的户型只存在本机数据库和 `data/estates/teban_heights.estate.json`（已加入 `.gitignore`），不提交到公开仓库。公开演示或部署前需要确认使用许可。
+
+## 2026-11-20 · v0.7 产品增强：和家人一起定、对工厂放心
+
+### 为什么
+
+- 审计结论：「算得清」已经做得很深，缺口在「人」这一侧——配家是夫妻一起定的、跨境买家具最怕厂不靠谱、不知道要什么风格的人面对空白对话框无从下手。本轮按用户价值补了十项。
+
+### 做了什么
+
+- 家人反馈：Design.feedback 按 itemId 存 👍/ 和留言；`/api/share/[token]/feedback` 凭只读 token 提交（限流、留言 200 字、每方案每商品留言上限 30）；分享页表格内嵌投票组件（localStorage 每设备一票），工作台「家人反馈」卡片汇总。
+- 整套对标：match.ts 加 matchSet（LLM 解析购物车成多行 hint、规则逐行兜底、数量 ×4 解析）；到岸增量按整单累计（共享运费保险税）；`/api/designs/[id]/match-set`；智能体工具 match_set；工作台「整套对标」卡片一键全加进方案。回归套件加第 12 条（Castlery 购物车）。
+- 本地更值：variants.ts 加 localVsImport（逐件边际到岸价 vs 本地零售中位价，容差 10% / 缺认证 30%），变体接口带回 localAdvice，方案对比卡片展示。新加坡示意加价下全部进口更值（诚实结果）；马来西亚铁架床单件测试证明本地分支会触发。
+- 发货前照片确认：checklists.ts 加 photoRequest（按厂生成微信模板，带电加铭牌 / 通电、实木加含水率，序号连续）；QC_GENERAL 加「业主书面确认后再收尾款」；时间线验货节点内嵌复制按钮。
+- 工厂匿名评价：数据库第 7 版 factory_reviews 表（UNIQUE(factory, design_id)）；factoryReviews.ts（采用报价才能评、聚合统计、memberFactories）；标签抽到 reviewTags.ts 纯模块避免客户端拉进 db；提交接口 + 公开只读聚合接口；询价单卡片评价表单（星 / 标签 / 留言），社群页「工厂口碑」板块。
+- 冷启动：starter.ts 五种风格（色板 + 物料 + 摆放程序）× 三种居住结构；`/api/homes/[id]/starter` 逐件调摆放引擎、set finishes、fitBudget 压预算；新建房屋页第三步「不知道要什么风格？」三问面板。
+- 译文：gloss.ts（可注入翻译器、sha1 缓存 7 天、空结果不缓存）+ `/api/gloss`；Gloss 组件接在工作台知乎引用、导出页引用、风险提示原话三处，仅 en/ja 懒加载。
+- 延期推演：timeline.ts 加 delayScenario（月末日钳制、整单推迟 vs 仓储费对比、四语建议）和 orderReminder / STAGE_LABEL；时间线卡片延期选择器 + 复制提醒按钮。
+- 拖拽 + 撤销：PATCH 加 movePlacement（服务端 validate，非法 422）和 restore（快照逐件校验）；Scene3D 家具指针拖拽（ray 投地面、拖时禁用 OrbitControls、橙色高亮）；工作台乐观更新 + 失败回弹、会话级撤销栈（≤20 步、切方案清空）。
+- 品类建议：advisory.ts 七品类（定制柜本地、活动家具进口、灯具认证 + LEW、床垫先试、家电本地、窗帘本地、地板本地），工作台卡片 + 导出页板块。
+- 顺手修复：verify-plan.sh 四个 bug（bash 3.2 全角括号变量名崩溃、BSD grep 反向引用误报、两处 grep 没跟上 ExportView 重构）；撤销按钮 pointer-events 被 badge 的 none 挡住；移动端 badge 隐藏时撤销不可见（:has 恢复）。
+
+### 验证
+
+- 新增 6 个测试文件 31 项（product 11、feedback 3、reviews 5、gloss 2、starter 6、drag 4），全套 112 项通过；tsc 无错误；next build 成功（修了一处客户端误拉 db 的导入）。
+- 真实大模型回归 12/12 两轮（含 --zhihu：notes 2、freight true），证据更新到 docs/eval/。
+- 浏览器实测（CDP Chrome + SwiftShader WebGL）：三问建屋 18 件压进 SGD 5,996；拖拽沙发服务端校验持久化、非法位置回弹、撤销恢复；整套对标 LLM 3/3 匹配省 59%、一键加 6 件；延期 +3 月推演；分享页 👍 + 留言回流工作台；五星评价提交 → 社群页口碑；英文界面译文带「译文」标签；iPhone 视口回价页无横向溢出。
+- 逐项验收脚本全部通过（效果图 11 秒）。
+- 社群画廊（补完审计清单最后一项）：Design.gallery 自愿标记；PATCH gallery 校验已有完成效果图；communityStore.galleryEntries 聚合（效果图 + 户型 + 500 取整预算，无名字 / 方案 id）；社群页「邻居的家（匿名）」板块；工作台效果图条「匿名分享到楼盘画廊」开关。jobs.ts 渲染目录改 KANSHAN_RENDERS 环境变量（懒读取）便于测试。gallery.test.ts 2 项：无图不能分享 / 取消下架、聚合匿名性。全套 114 项通过。
+- 画廊浏览器端到端：建房（带楼盘）→ 三问起步 → Blender 真渲染客厅 → 「匿名分享到楼盘画廊」→ 社群页「邻居的家（匿名）」显示效果图 + 四房式 + 约 SGD 5,500。另录了新界面走查视频 docs/demo-v07.webm（拖拽 + 撤销、家人投票、社群画廊，无声约 1 分钟，不入库）。
+- 工程教训：`next build` 不要和 `next dev --turbopack` 同时跑——共用 .next 会把开发缓存弄坏，验收脚本会大面积误报；重启 dev 即恢复。最终验收在干净重启后全部通过（35 项）。

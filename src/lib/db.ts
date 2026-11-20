@@ -98,6 +98,17 @@ const MIGRATIONS: ((db: DatabaseSync) => void)[] = [
   (db) => {
     db.exec(`CREATE TABLE IF NOT EXISTS estates (id TEXT PRIMARY KEY, market TEXT NOT NULL, data TEXT NOT NULL, updated_at INTEGER NOT NULL);`);
   },
+  // 7：工厂匿名评价（采用过报价的方案才能评，每方案每厂一条；社群页聚合显示）
+  (db) => {
+    db.exec(`
+      CREATE TABLE IF NOT EXISTS factory_reviews (
+        id TEXT PRIMARY KEY, factory TEXT NOT NULL, design_id TEXT NOT NULL,
+        rating INTEGER NOT NULL, tags TEXT NOT NULL, comment TEXT NOT NULL, created_at INTEGER NOT NULL,
+        UNIQUE (factory, design_id)
+      );
+      CREATE INDEX IF NOT EXISTS factory_reviews_factory ON factory_reviews (factory);
+    `);
+  },
 ];
 
 /** 当前数据库版本（迁移的个数） */

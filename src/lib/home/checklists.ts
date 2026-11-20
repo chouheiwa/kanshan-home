@@ -14,7 +14,34 @@ export const QC_GENERAL = [
   "表面：无划痕、裂纹、鼓包、色差、漆面流挂；拼缝平整。",
   "包装：出口五层瓦楞纸箱、护角、珍珠棉；外箱唛头写订单号和箱号；装箱单与实物一致。",
   "木架 / 托盘：有 ISPM-15（IPPC）标识。",
+  "出货前把以上照片发给业主远程确认，业主书面确认后再收尾款。",
 ];
+
+/** 发给工厂的「发货前照片确认」模板（简体中文，微信直接粘贴）：业主不用飞佛山，照片核对后再付尾款。 */
+export function photoRequest(d: Design): { rfqNo: string; factory: string; text: string }[] {
+  const m = findMarket(d.market)!;
+  return buildRfqs(d).map((r) => {
+    const lines = r.lines.map((l) => `- ${l.nameCN} ×${l.qty}（${l.item.id}）`).join("\n");
+    const electric = r.lines.some((l) => l.item.electric);
+    const wood = r.lines.some((l) => /oak|walnut|pine|beech|ash|wood/i.test(l.item.material));
+    let n = 3;
+    const extra: string[] = [];
+    if (electric) extra.push(`${n++}. 带电产品：铭牌照片（电压 ${m.voltage}、插头 ${m.plug}）+ 通电测试视频，随货附 ${m.electricCert} 认证文件；`);
+    if (wood) extra.push(`${n++}. 实木件：含水率仪测 3 个点的读数照片（要求 10%–12%）；`);
+    extra.push(`${n++}. 包装照：五层瓦楞纸箱 + 护角，外箱唛头（订单号 + 箱号）；木架 / 托盘的 ISPM-15 标识；`);
+    extra.push(`${n}. 装箱单照片。`);
+    const text = [
+      `你好，订单 ${r.no} 出货前请拍以下照片发我确认，我确认后再付尾款：`,
+      `本单商品：`,
+      lines,
+      `1. 每款整体照（正面 + 侧面），卷尺对着实物拍长宽高；`,
+      `2. 细节照：缝线 / 拼缝、五金件、脚部；`,
+      ...extra,
+      `照片请按款号命名。谢谢！`,
+    ].join("\n");
+    return { rfqNo: r.no, factory: r.factory, text };
+  });
+}
 
 export function qcChecklist(d: Design): QcSection[] {
   const m = findMarket(d.market)!;

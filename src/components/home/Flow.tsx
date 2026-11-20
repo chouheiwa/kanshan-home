@@ -5,12 +5,14 @@
 import { useEffect, useState } from "react";
 import { T } from "./i18n";
 import { explainRange } from "@/lib/home/budgetExplain";
-import { buildTimeline, DURATIONS, STEP_LABEL, timelineSummary, type TimelineStep } from "@/lib/home/timeline";
+import { buildTimeline, delayScenario, DURATIONS, orderReminder, STEP_LABEL, STAGE_STEP, timelineSummary, type TimelineStep } from "@/lib/home/timeline";
+import { photoRequest } from "@/lib/home/checklists";
 import { ORDER_STAGES, type Budget, type ComplianceIssue, type Design, type Lang, type Market, type OrderStage } from "@/lib/home/types";
 import type { PoolEstimate } from "@/lib/home/pool";
 import type { QuoteReview } from "@/lib/home/quotes";
-import type { MatchReport } from "@/lib/home/match";
+import type { MatchReport, SetReport } from "@/lib/home/match";
 import type { FactoryQuote } from "@/lib/home/types";
+import { FactoryReview } from "./FactoryReview";
 
 type Translate = (k: keyof typeof T) => string;
 export type FlowState = { design: Design; budget: Budget; compliance: ComplianceIssue[] };
@@ -53,21 +55,27 @@ export function BudgetExtras({ b, market, lang, t }: { b: Budget; market: Market
   );
 }
 
-// 时间线节点 ↔ 订单进度
-const STAGE_STEP: Record<OrderStage, TimelineStep | "quoted"> = {
-  rfq_sent: "rfq", quoted: "quoted", deposit: "order", production: "production", qc: "qc", warehouse: "warehouse", shipped: "depart", arrived: "arrive", delivered: "deliver",
-};
-
-/** 入住日倒排 + 订单进度打勾 */
+/** 入住日倒排 + 订单进度打勾 + 钥匙延期推演 + 下一步提醒 + 发货前照片确认 */
 export function TimelineCard({ st, lang, t, locked, patch }: Props) {
   const d = st.design;
   const tl = buildTimeline(st.budget, d.moveIn);
+  const [delay, setDelay] = useState(0);
+  const [copied, setCopied] = useState("");
   const date = (step: TimelineStep | "quoted") => {
     if (step !== "quoted") return tl.milestones.find((m) => m.step === step)?.date ?? "";
     const rfq = Date.parse(`${tl.latestRfq}T00:00:00Z`);
     return new Date(rfq + DURATIONS.quoting * 86_400_000).toISOString().slice(0, 10);
   };
   const order = d.order ?? {};
+  const reminder = orderReminder(order, tl, lang, d.title);
+  const scenario = delay > 0 && d.moveIn ? delayScenario(st.budget, d.moveIn, delay, { orderStarted: !!order.deposit }) : null;
+  const photos = photoRequest(d);
+  const copy = async (key: string, text: string) => {
+    await navigator.clipboard.writeText(text).catch(() => {});
+    setCopied(key);
+    setTimeout(() => setCopied(""), 1500);
+  };
+  const loc = (cny: number) => fmt(st.budget.currency, cny * (st.budget.totalCny > 0 ? st.budget.totalLocal / st.budget.totalCny : 0));
   return (
     <div className="soft-card">
       <div className="row-between">
@@ -78,6 +86,13 @@ export function TimelineCard({ st, lang, t, locked, patch }: Props) {
         </label>
       </div>
       <p className={`tl-summary ${tl.fromMoveIn ? tl.status : ""}`}>{timelineSummary(tl, lang)}</p>
+      {reminder && (
+        <div className="row-gap" style={{ display: "flex", gap: 8, flexWrap: "wrap", marginBottom: 6 }}>
+          <button type="button" className="btn-pill ghost small" onClick={() => void copy("reminder", reminder.text)} title={t("reminderHint")}>
+            {copied === "reminder" ? t("copied") : t("copyReminder")}
+          </button>
+        </div>
+      )}
       <ol className="tl">
         {ORDER_STAGES.map((stage) => {
           const done = order[stage];
@@ -88,6 +103,14 @@ export function TimelineCard({ st, lang, t, locked, patch }: Props) {
                 <span>{t(`stage_${stage}` as keyof typeof T)}</span>
               </label>
               <small className="muted">{done ? `✓ ${done}` : `${t("planned")} ${date(STAGE_STEP[stage])}`}</small>
+              {stage === "qc" && !done && photos.length > 0 && (
+                <div className="delay-box">
+                  <p className="muted tiny" style={{ margin: 0 }}>{t("photoConfirmHint")}</p>
+                  <button type="button" className="btn-pill ghost small" onClick={() => void copy("photos", photos.map((p) => `【${p.factory} · ${p.rfqNo}】\n${p.text}`).join("\n\n"))}>
+                    {copied === "photos" ? t("copied") : t("copyPhotoRequest")}
+                  </button>
+                </div>
+              )}
             </li>
           );
         })}
@@ -96,6 +119,29 @@ export function TimelineCard({ st, lang, t, locked, patch }: Props) {
           <small className="muted">{tl.moveIn}</small>
         </li>
       </ol>
+      {tl.fromMoveIn && st.budget.cbm > 0 && (
+        <div className="delay-box">
+          <div className="delay-row">
+            <span className="muted small">{t("delayWhatIf")}</span>
+            <select value={delay} onChange={(e) => setDelay(Number(e.target.value))} aria-label={t("delayWhatIf")}>
+              <option value={0}>—</option>
+              {[1, 2, 3, 6].map((n) => <option key={n} value={n}>+{n} {t("delayMonths")}</option>)}
+            </select>
+          </div>
+          {scenario && (
+            <>
+              <p className="delay-advice">{scenario.advice[lang]}</p>
+              {!scenario.canShift && scenario.storageDays > 0 && (
+                <div className="delay-grid">
+                  <div><small className="muted">{t("factoryStorage")} · {scenario.storageDays} {t("days")}</small><b>{loc(scenario.factoryCny)}</b></div>
+                  <div><small className="muted">{t("forwarderStorage")} · {scenario.storageDays} {t("days")}</small><b>{loc(scenario.forwarderCny)}</b></div>
+                </div>
+              )}
+              <p className="muted tiny" style={{ margin: 0 }}>{t("delayHint")}</p>
+            </>
+          )}
+        </div>
+      )}
     </div>
   );
 }
@@ -266,6 +312,7 @@ export function QuotesCard({ st, lang, t, locked, onState }: Props) {
                   {error && <p className="error small" role="alert">{error}</p>}
                 </form>
               )}
+              <FactoryReview designId={d.id} factory={r.factory} lang={lang} canReview={!!r.quote?.accepted} />
             </li>
           );
         })}
@@ -354,6 +401,96 @@ export function SimilarCard({ st, market, t, locked, onState }: Props) {
             {res.savingLocal !== undefined && res.savingLocal > 0 && <li className="small good">{t("seenPrice")} {fmt(res.currency, res.savingLocal)}</li>}
           </ul>
         ) : <p className="small muted">{t("noMatch")}</p>
+      )}
+    </details>
+  );
+}
+
+/** 整套对标：贴本地购物车 / 报价单 → 逐件匹配 + 整套到岸价 vs 本地总价，一键全加进方案 */
+export function SetMatchCard({ st, market, t, locked, onState }: Props) {
+  const d = st.design;
+  const [text, setText] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const [res, setRes] = useState<SetReport | null>(null);
+  const [added, setAdded] = useState(0);
+  async function match() {
+    setBusy(true);
+    setError("");
+    setAdded(0);
+    try {
+      const r = await fetch(`/api/designs/${d.id}/match-set`, { method: "POST", body: JSON.stringify({ text }) });
+      const j = await r.json();
+      if (!r.ok) throw new Error(j.error ?? `HTTP ${r.status}`);
+      setRes(j);
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+  async function addAll() {
+    if (!res) return;
+    setBusy(true);
+    setError("");
+    let n = 0;
+    let last: FlowState | null = null;
+    try {
+      for (const line of res.lines) {
+        if (!line.match) continue;
+        for (let k = 0; k < line.qty; k++) {
+          const r = await fetch(`/api/designs/${d.id}/place`, { method: "POST", body: JSON.stringify({ itemId: line.match.item.id }) });
+          const j = await r.json();
+          if (!r.ok) { setError(j.error ?? `HTTP ${r.status}`); break; }
+          last = j;
+          n++;
+        }
+      }
+      if (last) onState(last);
+      setAdded(n);
+      if (n > 0) setRes(null);
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <details className="soft-card set-match">
+      <summary><h3 className="serif">{t("setMatch")}</h3></summary>
+      <p className="muted tiny">{t("setMatchHint")}</p>
+      <form onSubmit={(e) => { e.preventDefault(); void match(); }}>
+        <textarea rows={4} maxLength={6000} value={text} onChange={(e) => setText(e.target.value)} placeholder={t("setMatchPh")} aria-label={t("setMatch")} />
+        <div className="row-gap" style={{ display: "flex", gap: 8, marginTop: 6 }}>
+          <button className="btn-pill primary small" disabled={busy || locked || !text.trim()}>{busy ? t("reading") : t("matchSetGo")}</button>
+        </div>
+      </form>
+      {error && <p className="error small" role="alert">{error}</p>}
+      {added > 0 && <p className="small good">✓ {added} {t("itemsN")}</p>}
+      {res && (
+        <>
+          <p className="muted tiny">{res.matched}/{res.lines.length} {t("matchedOf")} · {res.via === "llm" ? "AI" : "rules"}</p>
+          <ul className="set-lines">
+            {res.lines.map((l, i) => (
+              <li key={i}>
+                <span className="set-title">
+                  {l.match ? l.match.item.name[st.design.lang] : l.title}
+                  <small>×{l.qty}{l.match ? ` · ${l.match.item.city}` : ` · ${t("unmatched")}`}</small>
+                </span>
+                {l.priceLocal !== undefined && <span className="num muted">{fmt(res.currency, l.priceLocal)}</span>}
+                {l.match && <span className="num">→ {fmt(res.currency, l.match.addedLocal)}</span>}
+              </li>
+            ))}
+          </ul>
+          {res.matched > 0 && (
+            <div className="set-totals">
+              <span>{t("setLocalTotal")} <b>{fmt(res.currency, res.localTotal)}</b></span>
+              <span>{t("setLandedTotal")} <b>{fmt(res.currency, res.landedTotal)}</b></span>
+              {res.savingLocal > 0 && <span className="good">{t("setSaving")} <b>{res.savingPct}% · {fmt(res.currency, res.savingLocal)}</b></span>}
+            </div>
+          )}
+          {res.matched > 0 && (
+            <button type="button" className="btn-pill primary small" style={{ marginTop: 8 }} disabled={busy || locked} onClick={() => void addAll()}>{t("addAll")}</button>
+          )}
+        </>
       )}
     </details>
   );

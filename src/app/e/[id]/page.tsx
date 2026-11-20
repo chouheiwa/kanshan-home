@@ -2,7 +2,7 @@
 import { notFound } from "next/navigation";
 import { suggestedMoveIn } from "@/lib/home/estates";
 import { findEstate } from "@/lib/home/estateStore";
-import { estateMembers } from "@/lib/home/communityStore";
+import { estateMembers, galleryEntries } from "@/lib/home/communityStore";
 import { estateInsights, MIN_SHOWN } from "@/lib/home/community";
 import { loadFloorplan } from "@/lib/home/floorplan";
 import { findItem } from "@/lib/home/catalog";
@@ -10,6 +10,8 @@ import { findMarket } from "@/lib/home/markets";
 import { LANGS, type Lang } from "@/lib/home/types";
 import { groupMembers, listGroups } from "@/lib/home/store";
 import { summarise } from "@/lib/home/groupOrder";
+import { factoryStats, memberFactories, type FactoryStats, type ReviewTag } from "@/lib/home/factoryReviews";
+import { T } from "@/components/home/i18n";
 
 export const dynamic = "force-dynamic";
 
@@ -72,7 +74,17 @@ const L = {
     ja: "自分の住まいのワークスペース（まとめ注文カード）から参加できます。ここには世帯数と合計容積のみ表示されます。",
   },
   back: { en: "My homes", "zh-Hans": "我的房屋", "zh-Hant": "我嘅屋", ja: "マイホーム" },
+  reputation: { en: "Factory reputation", "zh-Hans": "工厂口碑", "zh-Hant": "工廠口碑", ja: "工場の評判" },
+  reputationHint: { en: "Anonymous reviews from owners who accepted quotes. Sample factories — for demonstration.", "zh-Hans": "采用过报价的业主的匿名评价。工厂为示意数据，仅作演示。", "zh-Hant": "採用過報價的業主的匿名評價。工廠為示意數據，僅作演示。", ja: "見積を採用したオーナーの匿名レビュー。工場はデモ用のサンプルです。" },
+  reviewsN: { en: "reviews", "zh-Hans": "条评价", "zh-Hant": "條評價", ja: "件のレビュー" },
+  gallery: { en: "Neighbors' homes (anonymous)", "zh-Hans": "邻居的家（匿名）", "zh-Hant": "鄰居的家（匿名）", ja: "邻居の家（匿名）" },
+  galleryHint: { en: "Shared voluntarily by owners: only the render, flat type and a rounded budget. No names, no plan links.", "zh-Hans": "业主自愿分享：只有效果图、户型和取整后的预算，没有名字、没有方案链接。", "zh-Hant": "業主自願分享：只有效果圖、戶型和取整後的預算，沒有名字、沒有方案鏈接。", ja: "オーナーが自発的に共有：パース・間取り・丸めた予算のみ。名前もプランリンクもありません。" },
+  galleryAbout: { en: "about", "zh-Hans": "约", "zh-Hant": "約", ja: "約" },
 } satisfies Record<string, Record<Lang, string>>;
+
+const TAG_KEY: Record<ReviewTag, keyof typeof T> = {
+  onTime: "tagOnTime", goodPack: "tagGoodPack", asDescribed: "tagAsDescribed", responsive: "tagResponsive", fairPrice: "tagFairPrice",
+};
 
 const fill = (s: string, v: Record<string, string | number>) => s.replace(/\{(\w+)\}/g, (_, k) => String(v[k] ?? ""));
 
@@ -83,7 +95,10 @@ export default async function EstatePage({ params, searchParams }: { params: Pro
   const lang: Lang = LANGS.includes(q.lang as Lang) ? (q.lang as Lang) : "zh-Hans";
   const t = (k: keyof typeof L) => L[k][lang];
   const m = findMarket(estate.market)!;
-  const ins = estateInsights(estate, await estateMembers(estate.id));
+  const members = await estateMembers(estate.id);
+  const ins = estateInsights(estate, members);
+  const reps = memberFactories(members.map((x) => x.plan)).map((f) => factoryStats(f)).filter((s): s is FactoryStats => !!s);
+  const gallery = galleryEntries(members, estate);
   const today = new Date().toISOString().slice(0, 10);
   const groups = await Promise.all(listGroups(estate.id).map(async (g) => summarise(g, await groupMembers(g.id), estate.market, today)));
   const cny = (v: number) => `${m.currency} ${Math.round(v * m.perCny).toLocaleString("en")}`;
@@ -143,6 +158,40 @@ export default async function EstatePage({ params, searchParams }: { params: Pro
             ))}
           </ul>
           <p className="muted small">{t("groupHow")}</p>
+        </>
+      )}
+
+      {reps.length > 0 && (
+        <>
+          <h2>{t("reputation")}</h2>
+          <p className="muted small">{t("reputationHint")}</p>
+          {reps.map((s) => (
+            <section key={s.factory} className="ex-rfq">
+              <div className="ex-rfq-head">
+                <b>{s.factory}</b>
+                <span className="muted small">★ {s.avg} · {s.count} {t("reviewsN")}{s.tags.slice(0, 3).map((x) => ` · ${T[TAG_KEY[x.tag]][lang]}×${x.n}`).join("")}</span>
+              </div>
+              {s.comments.slice(0, 2).map((c, i) => (
+                <p key={i} className="fb-comment" style={{ padding: "4px 12px" }}>「{c.text}」 <span className="muted tiny">★{c.rating}</span></p>
+              ))}
+            </section>
+          ))}
+        </>
+      )}
+
+      {gallery.length > 0 && (
+        <>
+          <h2>{t("gallery")}</h2>
+          <p className="muted small">{t("galleryHint")}</p>
+          <div className="ex-shots">
+            {gallery.map((g) => (
+              <figure key={g.jobId}>
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img src={`/api/renders/${g.jobId}/image`} alt={g.fpName[lang]} />
+                <figcaption className="muted small">{g.flatType?.[lang] ?? g.fpName[lang]} · {t("galleryAbout")} {g.currency} {g.budgetRounded.toLocaleString("en")}</figcaption>
+              </figure>
+            ))}
+          </div>
         </>
       )}
 

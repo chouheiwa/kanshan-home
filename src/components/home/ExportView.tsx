@@ -18,6 +18,10 @@ import { listJobs } from "@/lib/render/jobs";
 import { LANGS, type Design, type Lang } from "@/lib/home/types";
 import { CopyButton, PrintButton, ShareButton } from "@/components/home/ExportActions";
 import { PublishToZhihu, ZhihuQuestions } from "@/components/home/ZhihuBits";
+import { FeedbackWidget } from "@/components/home/Feedback";
+import { ADVISORIES } from "@/lib/home/advisory";
+import { T } from "@/components/home/i18n";
+import { Gloss } from "@/components/home/Gloss";
 
 
 const L = {
@@ -111,7 +115,7 @@ const STEPS: Record<Lang, string[]> = {
   ],
 };
 
-export default async function ExportView({ d, langParam, mode }: { d: Design; langParam?: string; mode: "owner" | "share" }) {
+export default async function ExportView({ d, langParam, mode, shareToken: token }: { d: Design; langParam?: string; mode: "owner" | "share"; shareToken?: string }) {
   const owner = mode === "owner";
   const lang: Lang = LANGS.includes(langParam as Lang) ? (langParam as Lang) : d.lang;
   const t = (k: keyof typeof L) => L[k][lang];
@@ -248,6 +252,7 @@ export default async function ExportView({ d, langParam, mode }: { d: Design; la
                         <div className="muted tiny">
                           {it.id} · {it.material}
                         </div>
+                        <FeedbackWidget token={token} itemId={it.id} initial={d.feedback?.[it.id]} lang={lang} compact />
                       </td>
                       <td>{n}</td>
                       <td>
@@ -282,6 +287,7 @@ export default async function ExportView({ d, langParam, mode }: { d: Design; la
               {d.notes.map((n, i) => (
                 <a key={i} className="zh-note" href={n.url} target="_blank" rel="noreferrer">
                   <blockquote>{n.quote}</blockquote>
+                  <Gloss text={n.quote} lang={lang} />
                   <span className="muted tiny">@{n.author} ↗</span>
                 </a>
               ))}
@@ -377,6 +383,23 @@ export default async function ExportView({ d, langParam, mode }: { d: Design; la
           <section>
             <h2>{t("arrival")}</h2>
             <ol className="ex-steps">{arrivalChecklist(d, lang).map((x, i) => <li key={i}>{x}</li>)}</ol>
+          </section>
+
+          <section>
+            <h2>{T.advisory[lang]}</h2>
+            <p className="muted small">{T.advisoryHint[lang]}</p>
+            <ul className="advisory-list">
+              {ADVISORIES.map((a) => (
+                <li key={a.id}>
+                  <span className={`chip ${a.verdict === "local" ? "warn" : a.verdict === "import" ? "ok" : ""}`}>
+                    {T[a.verdict === "local" ? "verdictLocal" : a.verdict === "import" ? "verdictImport" : "verdictEither"][lang]}
+                  </span>
+                  <b>{a.name[lang]}</b>
+                  <p className="muted">{a.why[lang]}</p>
+                  <p>{a.tip[lang]}</p>
+                </li>
+              ))}
+            </ul>
           </section>
 
           {owner && <section className="no-print">

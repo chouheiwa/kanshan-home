@@ -6,8 +6,9 @@ import ExportView from "@/components/home/ExportView";
 export const dynamic = "force-dynamic";
 
 export default async function SharePage({ params, searchParams }: { params: Promise<{ token: string }>; searchParams: Promise<{ lang?: string }> }) {
-  const id = resolveShareToken((await params).token);
+  const token = (await params).token;
+  const id = resolveShareToken(token);
   const d = id ? await loadDesign(id) : null;
   if (!d || d.awaitingFloorplan) notFound();
-  return <ExportView d={d} langParam={(await searchParams).lang} mode="share" />;
+  return <ExportView d={d} langParam={(await searchParams).lang} mode="share" shareToken={token} />;
 }

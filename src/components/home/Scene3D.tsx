@@ -23,11 +23,13 @@ type Props = {
   top?: boolean;
   finishes?: Finishes;
   panoramaRoom?: Room;
+  onMove?: (uid: string, x: number, z: number) => void;
 };
 
 export default function Scene3D(props: Props) {
   const { floorplan: fp, top, panoramaRoom, finishes, placements, catalog } = props;
   const [labels, setLabels] = useState<HTMLDivElement | null>(null);
+  const [dragging, setDragging] = useState(false);
   const cx = (fp.bounds.minX + fp.bounds.maxX) / 2;
   const cz = (fp.bounds.minZ + fp.bounds.maxZ) / 2;
   const span = Math.max(fp.bounds.maxX - fp.bounds.minX, fp.bounds.maxZ - fp.bounds.minZ);
@@ -89,7 +91,7 @@ export default function Scene3D(props: Props) {
       <Walls fp={fp} top={!!top} panorama={!!eye} center={{ x: cx, z: cz }} finishes={finishes} />
       {props.placements.map((p) => {
         const it = props.catalog.get(p.itemId);
-        return it ? <Furniture key={p.uid} p={p} item={it} lang={props.lang} currency={props.currency} highlight={!eye && props.highlight === p.uid} still={!!eye} labels={labels} /> : null;
+        return it ? <Furniture key={p.uid} p={p} item={it} lang={props.lang} currency={props.currency} highlight={!eye && props.highlight === p.uid} still={!!eye} labels={labels} onMove={eye ? undefined : props.onMove} setDragging={setDragging} /> : null;
       })}
       <EffectComposer multisampling={0} enableNormalPass={false}>
         <N8AO aoRadius={0.7} distanceFalloff={0.8} intensity={4.5} quality="high" />
@@ -99,7 +101,7 @@ export default function Scene3D(props: Props) {
       </EffectComposer>
       {lookTarget
         ? <OrbitControls makeDefault target={lookTarget} enablePan={false} enableZoom={false} minDistance={0.002} maxDistance={0.002} enableDamping rotateSpeed={-0.48} minPolarAngle={0.1} maxPolarAngle={Math.PI - 0.1} />
-        : <OrbitControls makeDefault target={[cx, 0.4, cz]} maxPolarAngle={Math.PI / 2.2} minDistance={3} maxDistance={span * 2.6} enableDamping />}
+        : <OrbitControls makeDefault enabled={!dragging} target={[cx, 0.4, cz]} maxPolarAngle={Math.PI / 2.2} minDistance={3} maxDistance={span * 2.6} enableDamping />}
 
     </Canvas>}
     </div>
@@ -243,18 +245,25 @@ function Wall({ s, top, finishes }: { s: Seg; top: boolean; finishes?: Finishes 
 
 // ---------------- 家具 ----------------
 
-function Furniture({ p, item, lang, currency, highlight, still, labels }: { p: Placement; item: CatalogItem; lang: Lang; currency: { code: string; perCny: number }; highlight: boolean; still?: boolean; labels: HTMLDivElement }) {
+function Furniture({ p, item, lang, currency, highlight, still, labels, onMove, setDragging }: { p: Placement; item: CatalogItem; lang: Lang; currency: { code: string; perCny: number }; highlight: boolean; still?: boolean; labels: HTMLDivElement; onMove?: (uid: string, x: number, z: number) => void; setDragging: (v: boolean) => void }) {
   const ref = useRef<THREE.Group>(null);
   const born = useRef(performance.now());
   const [hover, setHover] = useState(false);
+  const [drag, setDrag] = useState(false);
+  const dragPos = useRef<{ dx: number; dz: number; x: number; z: number } | null>(null);
+  const plane = useMemo(() => new THREE.Plane(new THREE.Vector3(0, 1, 0), 0), []);
+  const hit = useMemo(() => new THREE.Vector3(), []);
   useFrame(() => {
     const g = ref.current;
     if (!g) return;
     const t = still ? 1 : Math.min(1, (performance.now() - born.current) / 650);
     const e = 1 - Math.pow(1 - t, 3);
     g.position.y = (1 - e) * 1.4;
-    g.position.x += (p.x - g.position.x) * 0.2;
-    g.position.z += (p.z - g.position.z) * 0.2;
+    const tx = dragPos.current?.x ?? p.x;
+    const tz = dragPos.current?.z ?? p.z;
+    const k = dragPos.current ? 0.55 : 0.2;
+    g.position.x += (tx - g.position.x) * k;
+    g.position.z += (tz - g.position.z) * k;
   });
   const local = Math.round(item.priceCny * currency.perCny).toLocaleString();
   return (
@@ -264,6 +273,33 @@ function Furniture({ p, item, lang, currency, highlight, still, labels }: { p: P
       rotation={[0, (p.rot * Math.PI) / 180, 0]}
       onPointerOver={(e) => (e.stopPropagation(), !still && setHover(true))}
       onPointerOut={() => setHover(false)}
+      onPointerDown={(e) => {
+        if (!onMove || still) return;
+        e.stopPropagation();
+        (e.target as Element & { setPointerCapture: (id: number) => void }).setPointerCapture(e.pointerId);
+        if (!e.ray.intersectPlane(plane, hit)) return;
+        dragPos.current = { dx: p.x - hit.x, dz: p.z - hit.z, x: p.x, z: p.z };
+        setDrag(true);
+        setDragging(true);
+      }}
+      onPointerMove={(e) => {
+        if (!dragPos.current) return;
+        e.stopPropagation();
+        if (e.ray.intersectPlane(plane, hit)) {
+          dragPos.current.x = hit.x + dragPos.current.dx;
+          dragPos.current.z = hit.z + dragPos.current.dz;
+        }
+      }}
+      onPointerUp={(e) => {
+        if (!dragPos.current || !onMove) return;
+        e.stopPropagation();
+        (e.target as Element & { releasePointerCapture: (id: number) => void }).releasePointerCapture(e.pointerId);
+        const { x, z } = dragPos.current;
+        dragPos.current = null;
+        setDrag(false);
+        setDragging(false);
+        onMove(p.uid, Math.round(x * 100) / 100, Math.round(z * 100) / 100);
+      }}
     >
       {item.model ? (
         <Suspense fallback={<Procedural item={item} />}>
@@ -272,11 +308,11 @@ function Furniture({ p, item, lang, currency, highlight, still, labels }: { p: P
       ) : (
         <Procedural item={item} />
       )}
-      {(hover || highlight) && (
+      {(hover || highlight || drag) && (
         <>
           <mesh position={[0, 0.006, 0]} rotation={[-Math.PI / 2, 0, 0]}>
             <planeGeometry args={[item.w + 0.1, item.d + 0.1]} />
-            <meshBasicMaterial color="#1772f6" transparent opacity={0.22} depthWrite={false} />
+            <meshBasicMaterial color={drag ? "#e07b2a" : "#1772f6"} transparent opacity={0.22} depthWrite={false} />
           </mesh>
           <SceneLabel layer={labels} position={[0, item.h + 0.3, 0]} title={item.name[lang]} details={`${currency.code} ${local} · ${item.city}`} />
         </>

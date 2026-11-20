@@ -4,6 +4,8 @@
 import { useEffect, useRef, useState } from "react";
 import { T } from "./i18n";
 import { DEFAULT_ACCESS, type Access, type Design, type Lang } from "@/lib/home/types";
+import { ADVISORIES } from "@/lib/home/advisory";
+import type { LocalAdvice } from "@/lib/home/variants";
 import type { FlowState as State } from "./Flow";
 
 function realseeUrl(value: string): string | null {
@@ -76,7 +78,7 @@ type VariantInfo = { mode: "save" | "premium"; totalLocal: number; currency: str
 /** 省钱版 / 当前 / 品质版 三栏对比，一键采用 */
 export function ComparePlans(props: { designId: string; version: string; t: (k: keyof typeof T) => string; lang: Lang; currency: string; onApply: (s: State) => void }) {
   const { t } = props;
-  const [data, setData] = useState<{ current: number; variants: VariantInfo[] } | null>(null);
+  const [data, setData] = useState<{ current: number; variants: VariantInfo[]; localAdvice?: LocalAdvice[] } | null>(null);
   const [busy, setBusy] = useState(false);
   const [target, setTarget] = useState("");
   const [fit, setFit] = useState<(VariantInfo & { reached: boolean; target: number }) | null>(null);
@@ -161,6 +163,19 @@ export function ComparePlans(props: { designId: string; version: string; t: (k: 
           )}
         </div>
       )}
+      {data.localAdvice && data.localAdvice.length > 0 && (
+        <details>
+          <summary className="small">{t("localVsImport")}</summary>
+          <ul className="local-advice">
+            {data.localAdvice.map((a) => (
+              <li key={a.itemId}>
+                <span className={`chip ${a.verdict === "local" ? "warn" : "ok"}`}>{t(a.verdict === "local" ? "localBetter" : "importBetter")}</span>
+                <span>{a.name[props.lang]} — {a.reason[props.lang]}</span>
+              </li>
+            ))}
+          </ul>
+        </details>
+      )}
     </div>
   );
 }
@@ -196,5 +211,27 @@ export function AccessCard({ design, t, onChange }: { design: Design; t: (k: key
       {field("liftDepth", t("liftDepth"))}
       <p className="muted tiny">{t("accessNote")}</p>
     </div>
+  );
+}
+
+/** 品类级「本地做 vs 国内运」建议：不是所有东西都值得跨境 */
+export function AdvisoryCard({ lang, t }: { lang: Lang; t: (k: keyof typeof T) => string }) {
+  const verdictLabel = { local: t("verdictLocal"), import: t("verdictImport"), either: t("verdictEither") } as const;
+  const verdictTone = { local: "warn", import: "ok", either: "" } as const;
+  return (
+    <details className="soft-card">
+      <summary><h3 className="serif">{t("advisory")}</h3></summary>
+      <p className="muted tiny">{t("advisoryHint")}</p>
+      <ul className="advisory-list">
+        {ADVISORIES.map((a) => (
+          <li key={a.id}>
+            <span className={`chip ${verdictTone[a.verdict]}`}>{verdictLabel[a.verdict]}</span>
+            <b>{a.name[lang]}</b>
+            <p className="muted">{a.why[lang]}</p>
+            <p>{a.tip[lang]}</p>
+          </li>
+        ))}
+      </ul>
+    </details>
   );
 }

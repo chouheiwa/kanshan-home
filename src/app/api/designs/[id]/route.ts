@@ -6,10 +6,13 @@ import { mergeAccess } from "@/lib/home/access";
 import { BodyTooLarge, readBody } from "@/lib/requestBody";
 import { report } from "@/lib/home/budget";
 import { findMarket } from "@/lib/home/markets";
+import { findItem } from "@/lib/home/catalog";
 import { designFloorplan, listFloorplans } from "@/lib/home/floorplan";
+import { validate } from "@/lib/home/layout";
 import { applyConversationPlan } from "@/lib/home/conversation";
+import { listJobs } from "@/lib/render/jobs";
 import { object, validateImportedPlan } from "@/lib/home/importPlan";
-import { LANGS, ORDER_STAGES, type Lang, type OrderStage } from "@/lib/home/types";
+import { LANGS, ORDER_STAGES, type Lang, type OrderStage, type Placement } from "@/lib/home/types";
 import { validDate } from "@/lib/home/timeline";
 
 export async function GET(_req: Request, ctx: { params: Promise<{ id: string }> }) {
@@ -69,6 +72,41 @@ export async function PATCH(req: Request, ctx: { params: Promise<{ id: string }>
         d.order = order;
       }
       if (body.finishes !== undefined) d.finishes = validateFinishes(body.finishes);
+      if (body.gallery !== undefined) {
+        if (body.gallery === true) {
+          if (!listJobs(d.id).some((j) => j.status === "done" && j.quality !== "panorama")) throw new Error("Generate a render first — the gallery shows your render, anonymously.");
+          d.gallery = { sharedAt: Date.now() };
+        } else {
+          delete d.gallery;
+        }
+      }
+      if (body.movePlacement !== undefined) {
+        if (d.awaitingFloorplan) throw new Error("Add a floor plan first.");
+        const { uid, x, z } = object(body.movePlacement);
+        const p = d.placements.find((q) => q.uid === uid);
+        if (!p) throw new Error("Unknown placement.");
+        if (typeof x !== "number" || typeof z !== "number" || !Number.isFinite(x) || !Number.isFinite(z)) throw new Error("Invalid position.");
+        const fp = designFloorplan(d);
+        const np = { ...p, x: Math.round(x * 100) / 100, z: Math.round(z * 100) / 100 };
+        if (!validate(fp, d.placements.filter((q) => q.uid !== uid), np).ok) throw new Error("That spot is blocked by a wall, a door or another piece.");
+        d.placements = d.placements.map((q) => (q.uid === uid ? np : q));
+      }
+      if (body.restore !== undefined) {
+        if (d.awaitingFloorplan) throw new Error("Add a floor plan first.");
+        const { placements, finishes } = object(body.restore);
+        if (!Array.isArray(placements)) throw new Error("Invalid snapshot.");
+        const fp = designFloorplan(d);
+        const clean: Placement[] = [];
+        for (const raw of placements.slice(0, 200)) {
+          const p = object(raw);
+          if (typeof p.uid !== "string" || typeof p.itemId !== "string" || typeof p.roomId !== "string" || typeof p.x !== "number" || typeof p.z !== "number" || typeof p.rot !== "number") continue;
+          if (!findItem(p.itemId) || !fp.rooms.some((r) => r.id === p.roomId)) continue;
+          const cand: Placement = { uid: p.uid, itemId: p.itemId, roomId: p.roomId, x: p.x, z: p.z, rot: p.rot };
+          if (validate(fp, clean, cand).ok) clean.push(cand);
+        }
+        d.placements = clean;
+        if (finishes !== undefined) d.finishes = validateFinishes(finishes);
+      }
       if (body.utilityPoints !== undefined) {
         if (d.awaitingFloorplan) throw new Error("Add a floor plan before marking service points.");
         d.utilityPoints = validateUtilityPoints(body.utilityPoints, designFloorplan(d));

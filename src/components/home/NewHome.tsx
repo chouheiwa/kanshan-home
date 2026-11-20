@@ -4,6 +4,7 @@
 import { useEffect, useState } from "react";
 import { MARKETS } from "@/lib/home/markets";
 import { DEFAULT_ACCESS, type Floorplan, type ImportedFloorplan } from "@/lib/home/types";
+import { STARTER_STYLES, type Occupants } from "@/lib/home/starter";
 import { FloorplanImport } from "./PlanTools";
 import { BRIEF_KEY, Brand, Icon, LangSwitch, PlanOutlineSvg, count, toOutline, useLang } from "./ui";
 
@@ -27,6 +28,10 @@ export default function NewHome() {
   const [estateId, setEstateId] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [qsOn, setQsOn] = useState(false);
+  const [qsOcc, setQsOcc] = useState<Occupants>("couple");
+  const [qsStyle, setQsStyle] = useState("japandi");
+  const [qsBudget, setQsBudget] = useState("");
 
   useEffect(() => {
     fetch("/api/estates").then((r) => r.json()).then((list: EstateSummary[]) => {
@@ -84,6 +89,17 @@ export default function NewHome() {
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error ?? `HTTP ${res.status}`);
+      if (qsOn) {
+        const sr = await fetch(`/api/homes/${data.home.id}/starter`, {
+          method: "POST",
+          body: JSON.stringify({ style: qsStyle, occupants: qsOcc, budget: Number(qsBudget) || undefined, lang }),
+        });
+        const sj = await sr.json();
+        if (sr.ok) {
+          location.href = `/h/${data.home.id}?plan=${sj.design.id}`;
+          return;
+        }
+      }
       try {
         if (brief.trim()) sessionStorage.setItem(BRIEF_KEY(data.design.id), brief.trim());
       } catch {}
@@ -214,15 +230,49 @@ export default function NewHome() {
 
           <section className="soft-card step" aria-labelledby="step3">
             <div className="step-head"><span className="step-no muted-no">3</span><h2 id="step3">{t("stepBrief")}</h2><span className="muted small">{t("optional")}</span></div>
-            <label className="field">
-              <span>{t("briefLabel")}</span>
-              <textarea rows={2} maxLength={2000} value={brief} onChange={(e) => setBrief(e.target.value)} placeholder={t("chatExampleStyle")} />
-            </label>
-            <div className="chip-row">
-              {chips.map((c) => (
-                <button key={c} type="button" className="chip-btn" onClick={() => setBrief((b) => (b.includes(c) ? b : `${b.trim()}${b.trim() ? lang === "en" ? ", " : "，" : ""}${c}`))}>{c}</button>
-              ))}
-            </div>
+            <button type="button" className="link-btn small" aria-pressed={qsOn} onClick={() => setQsOn(!qsOn)}>{t("quickStart")}</button>
+            {qsOn ? (
+              <div className="quick-start">
+                <p className="muted small" style={{ margin: 0 }}>{t("quickStartHint")}</p>
+                <div className="qs-row">
+                  <span className="muted small">{t("whoLives")}</span>
+                  {(["couple", "family", "solo"] as const).map((o) => (
+                    <button key={o} type="button" className={`qs-opt${qsOcc === o ? " picked" : ""}`} aria-pressed={qsOcc === o} onClick={() => setQsOcc(o)}>
+                      {t(o === "couple" ? "occCouple" : o === "family" ? "occFamily" : "occSolo")}
+                    </button>
+                  ))}
+                </div>
+                <div>
+                  <span className="muted small">{t("stylePick")}</span>
+                  <div className="style-cards" style={{ marginTop: 6 }}>
+                    {STARTER_STYLES.map((s) => (
+                      <button key={s.id} type="button" className={`style-card${qsStyle === s.id ? " picked" : ""}`} aria-pressed={qsStyle === s.id} onClick={() => setQsStyle(s.id)}>
+                        <span className="style-dots">{s.palette.map((c) => <i key={c} style={{ background: c }} />)}</span>
+                        <b>{s.name[lang]}</b>
+                        <small className="muted">{s.blurb[lang]}</small>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+                <div className="qs-row">
+                  <span className="muted small">{t("budgetTotal")}</span>
+                  <input type="number" min={0} inputMode="decimal" value={qsBudget} onChange={(e) => setQsBudget(e.target.value)} placeholder={MARKETS.find((m) => m.code === market)?.currency} aria-label={t("budgetTotal")} />
+                  <small className="muted">{MARKETS.find((m) => m.code === market)?.currency} · {t("optional")}</small>
+                </div>
+              </div>
+            ) : (
+              <>
+                <label className="field">
+                  <span>{t("briefLabel")}</span>
+                  <textarea rows={2} maxLength={2000} value={brief} onChange={(e) => setBrief(e.target.value)} placeholder={t("chatExampleStyle")} />
+                </label>
+                <div className="chip-row">
+                  {chips.map((c) => (
+                    <button key={c} type="button" className="chip-btn" onClick={() => setBrief((b) => (b.includes(c) ? b : `${b.trim()}${b.trim() ? lang === "en" ? ", " : "，" : ""}${c}`))}>{c}</button>
+                  ))}
+                </div>
+              </>
+            )}
           </section>
 
           {error && <p className="error" role="alert">{error}</p>}
