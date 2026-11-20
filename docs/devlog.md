@@ -564,3 +564,4 @@
 - 验收脚本 P0-1 检查跟上 agent 重构（房间提示 now 带 room id + fmtArea）。
 - 验证：合并后单测 145/145（含远端 household / north 31 项）、tsc 无错、build 通过、逐项验收 35 项全过；浏览器确认新建页与工作台双方功能共存（Units / Household / NorthArrow + 三问 / 整套对标 / 品类建议 / 术语卡）。
 - 合并后回归 16/16 两轮（含 --zhihu：notes 2、freight true）；工具成功率 97–98%，失败调用全是多成员家庭拥挤回合里的 place_item「no space」/ replace_item「doesn't fit」守卫，智能体移除 / 换位后恢复，回合判定全过。证据刷新到 docs/eval/。
+- 按 demo.md 主流程重录新界面演示 docs/demo-chat-v07.webm（约 3 分钟，无声不入库）：Teban Heights 四房式 → 示例需求 → 17 件摆放 + 合规 + 知乎逐字引用 → 预算算法展开 → 省钱版采用（SGD 5,402）→ 客厅效果图完成 → 导出页 + 复制分享链接；画面含按房间作用范围、cm/in 切换、画廊开关。演示准备欠账清完。

@@ -57,6 +57,7 @@ next-env.d.ts
 /docs/demo-backup.mp4
 /docs/demo-chat.mp4
 /docs/demo-v07.webm
+/docs/demo-chat-v07.webm
 /render/textures/
 /render/hdri/
 /data/kanshan.db
