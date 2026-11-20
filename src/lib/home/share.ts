@@ -5,12 +5,14 @@ import { designFloorplan } from "./floorplan";
 import { findMarket } from "./markets";
 import { report } from "./budget";
 import { buildTimeline } from "./timeline";
+import { fmtDims, fmtVolume, unitsOf } from "./units";
 import type { Design } from "./types";
 
 export function shareArticle(d: Design, lang: "zh-Hans" | "en"): { title: string; body: string } {
   const fp = designFloorplan(d);
   const m = findMarket(d.market)!;
   const { budget: b, compliance } = report(d);
+  const units = unitsOf(d);
   const tl = buildTimeline(b, d.moveIn);
   const money = (local: number) => `${m.currency} ${Math.round(local).toLocaleString("en")}`;
   const fromCny = (cny: number) => money(cny * m.perCny);
@@ -31,12 +33,12 @@ export function shareArticle(d: Design, lang: "zh-Hans" | "en"): { title: string
       `新家在${m.name["zh-Hans"]}，户型是${name}。家具全部从${cities.join("、")}的工厂直接订，用「看山家装」排方案、算到岸价、出询价单。`,
       "",
       "## 清单",
-      ...items.map(({ it, n }) => `- ${it.name["zh-Hans"]} × ${n}（${it.city}，${Math.round(it.w * 100)}×${Math.round(it.d * 100)}cm）`),
+      ...items.map(({ it, n }) => `- ${it.name["zh-Hans"]} × ${n}（${it.city}，${fmtDims([it.w, it.d], units)}）`),
       "",
       "## 到岸价怎么算",
       `- 家具出厂价：${fromCny(b.goodsCny)}`,
       `- 国内拖车 + 出口报关：${fromCny(b.originCny)}`,
-      `- 海运（${b.freightMode === "LCL" ? "拼箱" : "整柜"}，约 ${b.cbm} m³）：${fromCny(b.shippingCny)}`,
+      `- 海运（${b.freightMode === "LCL" ? "拼箱" : "整柜"}，约 ${fmtVolume(b.cbm, units)}）：${fromCny(b.shippingCny)}`,
       `- 保险 + 关税 + 销售税：${fromCny(b.insuranceCny + b.dutyCny + b.taxCny)}`,
       ...(b.assemblyCny ? [`- 上门安装：${fromCny(b.assemblyCny)}`] : []),
       `- 合计约 ${money(b.totalLocal)}（区间 ${money(b.lowLocal)}–${money(b.highLocal)}）`,
@@ -59,12 +61,12 @@ export function shareArticle(d: Design, lang: "zh-Hans" | "en"): { title: string
     `Our new home is a ${name} in ${m.name.en}. Everything is ordered directly from factories in ${cities.join(", ")}, planned with Kanshan Home: layout, landed cost and RFQs.`,
     "",
     "## The list",
-    ...items.map(({ it, n }) => `- ${it.name.en} × ${n} (${it.city}, ${Math.round(it.w * 100)}×${Math.round(it.d * 100)} cm)`),
+    ...items.map(({ it, n }) => `- ${it.name.en} × ${n} (${it.city}, ${fmtDims([it.w, it.d], units)})`),
     "",
     "## Landed cost",
     `- Furniture ex-factory: ${fromCny(b.goodsCny)}`,
     `- Trucking + export customs: ${fromCny(b.originCny)}`,
-    `- Sea freight (${b.freightMode === "LCL" ? "shared container" : "own container"}, ~${b.cbm} m³): ${fromCny(b.shippingCny)}`,
+    `- Sea freight (${b.freightMode === "LCL" ? "shared container" : "own container"}, ~${fmtVolume(b.cbm, units)}): ${fromCny(b.shippingCny)}`,
     `- Insurance + duty + sales tax: ${fromCny(b.insuranceCny + b.dutyCny + b.taxCny)}`,
     ...(b.assemblyCny ? [`- Assembly at home: ${fromCny(b.assemblyCny)}`] : []),
     `- Total about ${money(b.totalLocal)} (range ${money(b.lowLocal)}–${money(b.highLocal)})`,

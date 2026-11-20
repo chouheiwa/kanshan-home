@@ -18,6 +18,9 @@ import { findSimilar, matchSet } from "../home/match";
 import { applyConversationPlan, chatArtifact } from "../home/conversation";
 import { utilityRoutes, validateUtilityPoints } from "../home/utilities";
 import { mergeElectric } from "../home/electric/settings";
+import { householdBrief, mergeHousehold } from "../home/household";
+import { fmtArea, fmtDims, fmtLen, fmtRoomLen, unitsOf } from "../home/units";
+import { bedSleeps } from "../home/members";
 import { electricalPlan } from "../home/electric/plan";
 import { CLASS_LABEL, DEVICE_LABEL } from "../home/electric/labels";
 import { INSTALL_METHODS, KITCHEN_APPLIANCES, LAUNDRY_APPLIANCES, RESULT_KINDS, SMART_LEVELS, UTILITY_KINDS, WATER_HEATERS, type ChatArtifact, type Design, type Placement } from "../home/types";
@@ -121,6 +124,10 @@ export const TOOL_DEFS: ToolDef[] = [
           style: { type: "string", enum: STYLES },
           max_width_m: { type: "number" },
           max_price_cny: { type: "number" },
+          min_seats: { type: "number", description: "sofas, dining tables, floor tables: seats at least this many (extendable tables count their extended size)" },
+          min_pairs: { type: "number", description: "shoe cabinets: holds at least this many pairs" },
+          min_seat_height_m: { type: "number", description: "sofas, chairs: seat height; beds: sleeping height with a standard mattress. 0.45 suits older people" },
+          arms: { type: "boolean", description: "only seats with armrests" },
         },
       },
     },
@@ -203,6 +210,41 @@ export const TOOL_DEFS: ToolDef[] = [
   {
     type: "function",
     function: {
+      name: "set_household",
+      description: "Save the household profile when the user tells you who lives there and how they live: the family members (age band, walker / wheelchair, live-in helper, which room they sleep in), cats and dogs, how many they seat when hosting, whether they sit on the floor, whether they need a clear prayer area or an altar / prayer cabinet, roughly how many pairs of shoes, and whether they cook with heavy oil and smoke (stir-fry, deep-fry, curries). Pass only what the user said; never infer religion or ethnicity. get_budget then checks the plan against it (beds per person, seat and bed height for older people, walkways for walkers and wheelchairs, anti-tip and table corners for children, the helper's room, fabrics with cats, table and sofa seats, floor space, prayer area, shoe storage).",
+      parameters: {
+        type: "object",
+        properties: {
+          members: {
+            type: "array",
+            description: "Everyone who lives there, including the user. Replaces the saved list, so pass the whole household. Babies count too.",
+            items: {
+              type: "object",
+              properties: {
+                age: { type: "string", enum: ["infant", "child", "teen", "adult", "senior"], description: "infant 0-2, child 3-12, teen 13-17, adult 18-64, senior 65+" },
+                mobility: { type: "string", enum: ["walker", "wheelchair"], description: "omit if they walk unaided" },
+                helper: { type: "boolean", description: "live-in domestic helper" },
+                room_id: { type: "string", description: "room they sleep in, if the user said" },
+              },
+              required: ["age"],
+            },
+          },
+          cats: { type: "number" },
+          dogs: { type: "number" },
+          people: { type: "number", description: "only if the user gave a head count without saying who; prefer members" },
+          guests: { type: "number", description: "most people at the table when hosting; 0 if they rarely host" },
+          floor_seating: { type: "boolean" },
+          prayer_space: { type: "boolean" },
+          altar: { type: "boolean" },
+          shoes: { type: "number", description: "pairs of shoes in total" },
+          heavy_cooking: { type: "boolean" },
+        },
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
       name: "set_move_in",
       description: "Save the planned move-in date (key collection / handover) as YYYY-MM-DD. get_budget then returns the latest dates to send RFQs and pay deposits.",
       parameters: { type: "object", properties: { date: { type: "string", description: "YYYY-MM-DD" } }, required: ["date"] },
@@ -275,12 +317,13 @@ const newUid = (d: Design) => {
   return u;
 };
 
-const brief = (p: Placement) => {
+const brief = (p: Placement, d: Design) => {
   const it = findItem(p.itemId)!;
-  return { uid: p.uid, item_id: p.itemId, name: it.name.en, room_id: p.roomId, x: p.x, z: p.z, rot: p.rot, size_m: `${it.w}×${it.d}×${it.h}` };
+  return { uid: p.uid, item_id: p.itemId, name: it.name.en, room_id: p.roomId, x: p.x, z: p.z, rot: p.rot, size: fmtDims([it.w, it.d, it.h], unitsOf(d)) };
 };
 
-type Ctx = { design: Design; zhihuCalls: number };
+/** rooms：这一轮用户限定的房间（缺省 = 全屋）。范围外的家具只读，不能放、挪、换、删 */
+type Ctx = { design: Design; zhihuCalls: number; rooms?: string[] };
 type Result = { ok: boolean; summary: string; data: unknown; artifact?: ChatArtifact };
 
 export async function runTool(name: string, args: Record<string, unknown>, ctx: Ctx): Promise<Result> {
@@ -288,6 +331,13 @@ export async function runTool(name: string, args: Record<string, unknown>, ctx: 
   const fp = d.awaitingFloorplan ? null : designFloorplan(d);
   const str = (k: string) => (typeof args[k] === "string" ? (args[k] as string) : undefined);
   const num = (k: string) => (typeof args[k] === "number" ? (args[k] as number) : undefined);
+  const scope = ctx.rooms?.length ? ctx.rooms : null;
+  const outOfScope = (roomId: string) => !!scope && !scope.includes(roomId);
+  const scopeError = (roomId: string) => ({
+    ok: false, summary: "outside the selected rooms",
+    data: { error: `This turn is limited to rooms ${scope!.join(", ")}; ${roomId || "that room"} is outside. Leave it unchanged, or tell the user to add it to the selected rooms.`, selected_rooms: scope },
+  });
+  const units = unitsOf(d);
 
   switch (name) {
     case "set_finishes": {
@@ -372,19 +422,30 @@ export async function runTool(name: string, args: Record<string, unknown>, ctx: 
       const rooms = fp.rooms.map((r) => {
         const xs = r.polygon.map((p) => p.x);
         const zs = r.polygon.map((p) => p.z);
-        return { room_id: r.id, type: r.kind, name: r.name.en, area_m2: r.area, size_m: `${(Math.max(...xs) - Math.min(...xs)).toFixed(1)}×${(Math.max(...zs) - Math.min(...zs)).toFixed(1)}` };
+        const [w, l] = [Math.max(...xs) - Math.min(...xs), Math.max(...zs) - Math.min(...zs)];
+        return {
+          room_id: r.id, type: r.kind, name: r.name.en, area: fmtArea(r.area, units), size: `${fmtRoomLen(w, units)} × ${fmtRoomLen(l, units)}`,
+          ...(scope ? { in_selected_rooms: scope.includes(r.id) } : {}),
+        };
       });
-      return { ok: true, summary: `${rooms.length} rooms`, data: { rooms, doors: fp.doors.length, finishes: d.finishes, placed: d.placements.map(brief), market: d.market } };
+      return {
+        ok: true, summary: `${rooms.length} rooms`,
+        data: { rooms, doors: fp.doors.length, finishes: d.finishes, placed: d.placements.map((p) => brief(p, d)), market: d.market, units, household: householdBrief(d.household), ...(scope ? { selected_rooms: scope, note: "Only change furniture in the selected rooms this turn." } : {}) },
+      };
     }
     case "search_catalog": {
       const cats = Array.isArray(args.categories) ? (args.categories as unknown[]).filter((c): c is string => typeof c === "string") : [];
       if (str("category")) cats.push(str("category")!);
-      const q = { style: str("style"), maxWidth: num("max_width_m"), maxPriceCny: num("max_price_cny") };
+      const q = { style: str("style"), maxWidth: num("max_width_m"), maxPriceCny: num("max_price_cny"), minSeats: num("min_seats"), minPairs: num("min_pairs"), minSeatH: num("min_seat_height_m"), arms: args.arms === true || undefined };
       const items = cats.length ? [...new Set(cats)].flatMap((category) => searchCatalog({ ...q, category })) : searchCatalog(q);
       return {
         ok: true,
         summary: `${items.length} items`,
-        data: items.map((x) => ({ item_id: x.id, category: x.category, name: x.name.en, styles: x.styles, size_m: `${x.w}×${x.d}×${x.h}`, price_cny: x.priceCny, origin: x.city, lead_days: x.leadDays, electric: x.electric ? x.electric.voltages.join("/") : undefined })),
+        data: items.map((x) => ({
+          item_id: x.id, category: x.category, name: x.name.en, styles: x.styles, size: fmtDims([x.w, x.d, x.h], units), price_cny: x.priceCny, origin: x.city, lead_days: x.leadDays,
+          electric: x.electric ? x.electric.voltages.join("/") : undefined, seats: x.seats, seats_extended: x.seatsMax, shoe_pairs: x.pairs,
+          seat_height: x.seatH ? fmtLen(x.seatH, units) : undefined, arms: x.arms, sleeps: x.shape === "bed" ? (x.infant ? "1 baby" : bedSleeps(x)) : undefined,
+        })),
       };
     }
     case "place_item":
@@ -395,6 +456,8 @@ export async function runTool(name: string, args: Record<string, unknown>, ctx: 
       if (isMove && !existing) return { ok: false, summary: "no such item", data: { error: "unknown uid" } };
       const itemId = existing?.itemId ?? str("item_id")!;
       const roomId = str("room_id") ?? existing?.roomId ?? "";
+      if (existing && outOfScope(existing.roomId)) return scopeError(existing.roomId);
+      if (outOfScope(roomId)) return scopeError(roomId);
       if (!findItem(itemId)) {
         // 模型编了个 id：给出同前缀的真实 id，下一步就能改对
         const pre = (itemId ?? "").split("-")[0];
@@ -414,26 +477,29 @@ export async function runTool(name: string, args: Record<string, unknown>, ctx: 
         }
         if (p && note) {
           d.placements = [...others, p];
-          return { ok: true, summary: `${findItem(itemId)!.name.en}`, data: { ...brief(p), note } };
+          return { ok: true, summary: `${findItem(itemId)!.name.en}`, data: { ...brief(p, d), note } };
         }
         if (!p) return { ok: false, summary: "no space", data: { error: "No valid position in this room (too big, or blocked by other furniture/doors). Try a smaller item or remove something." } };
       }
       d.placements = [...others, p];
-      return { ok: true, summary: `${findItem(itemId)!.name.en}`, data: brief(p) };
+      return { ok: true, summary: `${findItem(itemId)!.name.en}`, data: brief(p, d) };
     }
     case "replace_item": {
       if (!fp) return { ok: false, summary: "needs a floor plan", data: { error: "Add a floor plan first." } };
       const old = d.placements.find((p) => p.uid === str("uid"));
       const it = findItem(str("item_id") ?? "");
       if (!old || !it) return { ok: false, summary: "bad uid or item", data: { error: "unknown uid or item_id" } };
+      if (outOfScope(old.roomId)) return scopeError(old.roomId);
       const others = d.placements.filter((p) => p.uid !== old.uid);
       let p: Placement | null = { ...old, itemId: it.id };
       if (!validate(fp, others, p).ok) p = autoPlace(fp, others, old.uid, it.id, old.roomId);
       if (!p) return { ok: false, summary: "doesn't fit", data: { error: "The new item does not fit in that room." } };
       d.placements = [...others, p];
-      return { ok: true, summary: it.name.en, data: brief(p) };
+      return { ok: true, summary: it.name.en, data: brief(p, d) };
     }
     case "remove_item": {
+      const target = d.placements.find((p) => p.uid === str("uid"));
+      if (target && outOfScope(target.roomId)) return scopeError(target.roomId);
       const before = d.placements.length;
       d.placements = d.placements.filter((p) => p.uid !== str("uid"));
       return { ok: before !== d.placements.length, summary: "removed", data: { remaining: d.placements.length } };
@@ -457,10 +523,27 @@ export async function runTool(name: string, args: Record<string, unknown>, ctx: 
           local_retail_range: [b.retailLowLocal, b.retailHighLocal],
           saving_vs_local_retail_pct: b.savingPct,
           compliance: c.map((x) => ({ level: x.level, kind: x.kind, message: x.message.en })),
+          household: householdBrief(d.household),
           timeline: timelineSummary(buildTimeline(b, d.moveIn), "en"),
+          ...(scope ? { selected_rooms: { rooms: scope, items: b.lines.filter((l) => scope.includes(d.placements.find((p) => p.uid === l.uid)?.roomId ?? "")).length, goods_local: Math.round(b.lines.filter((l) => scope.includes(d.placements.find((p) => p.uid === l.uid)?.roomId ?? "")).reduce((s, l) => s + l.cny, 0) * (findMarket(d.market)?.perCny ?? 1)) } } : {}),
           note: "Rates, freight, duty, tax and retail mark-ups are sample estimates. freightMode LCL = shared container, FCL = own container(s) (fcl20 × 20ft, fcl40 × 40ft HQ).",
         },
       };
+    }
+    case "set_household": {
+      const keys = { people: "people", guests: "guests", floor_seating: "floorSeating", prayer_space: "prayerSpace", altar: "altar", shoes: "shoes", heavy_cooking: "heavyCooking", cats: "cats", dogs: "dogs" } as const;
+      const input: Record<string, unknown> = Object.fromEntries(Object.entries(keys).filter(([k]) => args[k] !== undefined).map(([k, v]) => [v, args[k]]));
+      if (Array.isArray(args.members)) {
+        const rooms = new Set(d.awaitingFloorplan ? [] : designFloorplan(d).rooms.map((r) => r.id));
+        input.members = (args.members as Record<string, unknown>[]).map((m, i) => ({
+          id: `m${i + 1}`, age: m?.age, mobility: m?.mobility, helper: m?.helper,
+          roomId: typeof m?.room_id === "string" && rooms.has(m.room_id) ? m.room_id : undefined,
+        }));
+      }
+      if (!Object.keys(input).length) return { ok: false, summary: "nothing to save", data: { error: "Pass at least one field the user mentioned." } };
+      d.household = mergeHousehold(d.household, input);
+      const issues = report(d).compliance.filter((x) => x.kind === "household");
+      return { ok: true, summary: householdBrief(d.household).slice(0, 80), data: { saved: d.household, checks: issues.map((x) => ({ level: x.level, message: x.message.en })), note: "Use search_catalog to fix the checks: min_seats / min_pairs; min_seat_height_m 0.45 with arms for older people (armchair, sofa, bed); categories bed (single beds), bunk_bed, crib, desk, wardrobe, floor_table, floor_cushion, altar_cabinet, shoe_cabinet." } };
     }
     case "set_move_in": {
       const date = str("date");
@@ -472,7 +555,7 @@ export async function runTool(name: string, args: Record<string, unknown>, ctx: 
     case "fit_budget": {
       const target = num("target_local");
       if (!target || target <= 0) return { ok: false, summary: "bad target", data: { error: "target_local must be a positive number in the local currency." } };
-      const v = fitBudget(d, target);
+      const v = fitBudget(d, target, scope ?? undefined);
       return {
         ok: true,
         summary: `${v.currency} ${v.totalLocal.toLocaleString("en")}${v.reached ? "" : " (not reached)"}`,
@@ -561,7 +644,7 @@ export async function runTool(name: string, args: Record<string, unknown>, ctx: 
     }
     case "compare_plans": {
       const out = (["save", "premium"] as const).map((m) => {
-        const v = makeVariant(d, m);
+        const v = makeVariant(d, m, scope ?? undefined);
         return { mode: m, total_local: v.totalLocal, currency: v.currency, swaps: v.swaps.map((s) => `${findItem(s.from)?.name.en} → ${findItem(s.to)?.name.en}`) };
       });
       const cur = report(d).budget.totalLocal;

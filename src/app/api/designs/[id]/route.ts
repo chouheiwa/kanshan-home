@@ -14,6 +14,9 @@ import { listJobs } from "@/lib/render/jobs";
 import { object, validateImportedPlan } from "@/lib/home/importPlan";
 import { LANGS, ORDER_STAGES, type Lang, type OrderStage, type Placement } from "@/lib/home/types";
 import { validDate } from "@/lib/home/timeline";
+import { isUnits } from "@/lib/home/units";
+import { mergeHousehold } from "@/lib/home/household";
+import { normNorth } from "@/lib/home/north";
 
 export async function GET(_req: Request, ctx: { params: Promise<{ id: string }> }) {
   const id = (await ctx.params).id;
@@ -107,6 +110,16 @@ export async function PATCH(req: Request, ctx: { params: Promise<{ id: string }>
         d.placements = clean;
         if (finishes !== undefined) d.finishes = validateFinishes(finishes);
       }
+      if (body.north === null) delete d.north;
+      else if (body.north !== undefined) {
+        const north = normNorth(body.north);
+        if (north === undefined) throw new Error("North must be an angle in degrees.");
+        d.north = north;
+      }
+      if (body.units === null) delete d.units;
+      else if (isUnits(body.units)) d.units = body.units;
+      if (body.household === null) delete d.household;
+      else if (body.household !== undefined) d.household = mergeHousehold(d.household, object(body.household));
       if (body.utilityPoints !== undefined) {
         if (d.awaitingFloorplan) throw new Error("Add a floor plan before marking service points.");
         d.utilityPoints = validateUtilityPoints(body.utilityPoints, designFloorplan(d));

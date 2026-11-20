@@ -7,9 +7,10 @@ import { CLASS_LABEL, DEVICE_LABEL, tr, type CircuitClass } from "@/lib/home/ele
 import { COPPER_RHO, DROP_LIMIT, SIMULTANEITY } from "@/lib/home/electric/settings";
 import {
   INSTALL_METHODS, KITCHEN_APPLIANCES, LAUNDRY_APPLIANCES, SMART_LEVELS, WATER_HEATERS,
-  type CatalogItem, type Design, type ElectricSettings, type I18n, type Lang,
+  type CatalogItem, type Design, type ElectricSettings, type I18n, type Lang, type Units,
 } from "@/lib/home/types";
 import { PlanDiagram, type Drawing } from "./PlanTools";
+import { bigInputOf, fmtRoomLen, metresFromBig, unitsOf } from "@/lib/home/units";
 import { RenoQuoteCard } from "./RenoQuoteCard";
 
 const C = {
@@ -29,6 +30,8 @@ const C = {
   laundry: tr("Laundry", "洗衣", "洗衣", "洗濯"),
   acRooms: tr("Split air-con in", "装分体空调的房间", "裝分體冷氣嘅房", "エアコンを付ける部屋"),
   ceilingH: tr("Ceiling height (m)", "层高（米）", "樓底（米）", "天井高（m）"),
+  ceilingHFt: tr("Ceiling height (ft)", "层高（英尺）", "樓底（呎）", "天井高（ft）"),
+  conduitFt: tr("Conduit ft", "线管 ft", "線管 ft", "配管 ft"),
   panelWays: tr("Spare breaker ways", "配电箱空余开关位", "配電箱空餘掣位", "分電盤の空き"),
   mainA: tr("Main switch (A)", "总开关（安）", "總掣（安）", "主幹ブレーカー（A）"),
   shelter: tr("Household shelter", "防空房", "防空房", "シェルター"),
@@ -94,6 +97,9 @@ export function ElectricalPanel({ fp, design, lang, catalog, locked, onSave }: P
   const circuit = plan.circuits.find((c) => c.id === selected) ?? null;
   const pointById = new Map(plan.points.map((p) => [p.id, p]));
   const roomName = (id: string) => fp.rooms.find((r) => r.id === id)?.name[lang] ?? id;
+  const units = unitsOf(design);
+  // 点位高度、线管长度按房屋单位显示；电压降公式仍按米计算
+  const len = (m: number) => fmtRoomLen(m, units);
   const { minX, maxX, minZ, maxZ } = fp.bounds;
   const span = Math.max(maxX - minX, maxZ - minZ);
   const colour = (cls: CircuitClass) => CLASS_COLOUR[cls];
@@ -101,7 +107,7 @@ export function ElectricalPanel({ fp, design, lang, catalog, locked, onSave }: P
 
   return (
     <section className="elec-panel">
-      <BriefForm key={JSON.stringify(design.electric ?? null) + fp.id} fp={fp} lang={lang} settings={plan.settings} market={design.market} locked={locked} onSave={onSave} open={!design.electric} />
+      <BriefForm key={JSON.stringify(design.electric ?? null) + fp.id + units} fp={fp} lang={lang} settings={plan.settings} market={design.market} locked={locked} onSave={onSave} open={!design.electric} units={units} />
 
       <div className="soft-card elec-card">
         <p className="muted small">{t(C.basis)}</p>
@@ -116,7 +122,7 @@ export function ElectricalPanel({ fp, design, lang, catalog, locked, onSave }: P
           {plan.points.map((p) => {
             const r = span * (p.mount === "ceiling" ? 0.011 : 0.009);
             const fill = colour(p.cls);
-            const title = `${t(DEVICE_LABEL[p.device])} · ${roomName(p.roomId)} · ${t(C.height)} ${p.h} m${p.circuitId ? ` · ${p.circuitId}` : ""}${p.neutral ? ` · ${t(C.neutral)}` : ""}\n${t(p.reason)}`;
+            const title = `${t(DEVICE_LABEL[p.device])} · ${roomName(p.roomId)} · ${t(C.height)} ${len(p.h)}${p.circuitId ? ` · ${p.circuitId}` : ""}${p.neutral ? ` · ${t(C.neutral)}` : ""}\n${t(p.reason)}`;
             const onClick = () => setSelected(p.circuitId && p.circuitId !== selected ? p.circuitId : null);
             const common = { opacity: dim(p.circuitId), onClick, style: { cursor: "pointer" } };
             if (p.device === "switch") return <rect key={p.id} {...common} x={p.at.x - r} y={p.at.z - r} width={r * 2} height={r * 2} fill="#fff" stroke={fill} strokeWidth={1.5} vectorEffect="non-scaling-stroke"><title>{title}</title></rect>;
@@ -141,7 +147,7 @@ export function ElectricalPanel({ fp, design, lang, catalog, locked, onSave }: P
         </div>
         <div className="elec-table-wrap">
           <table className="elec-table">
-            <thead><tr>{[C.id, C.purpose, C.points, C.load, C.current, C.breaker, C.cable, C.rcd, C.conduit, C.drop].map((h, i) => <th key={i} className={i > 1 ? "num" : undefined}>{t(h)}</th>)}</tr></thead>
+            <thead><tr>{[C.id, C.purpose, C.points, C.load, C.current, C.breaker, C.cable, C.rcd, units === "imperial" ? C.conduitFt : C.conduit, C.drop].map((h, i) => <th key={i} className={i > 1 ? "num" : undefined}>{t(h)}</th>)}</tr></thead>
             <tbody>
               {plan.circuits.map((c) => (
                 <tr key={c.id} aria-selected={selected === c.id} onClick={() => setSelected(selected === c.id ? null : c.id)}>
@@ -153,14 +159,14 @@ export function ElectricalPanel({ fp, design, lang, catalog, locked, onSave }: P
                   <td className="num">{c.breakerA} A</td>
                   <td className="num">{c.cableMm2} mm²</td>
                   <td className="num">{c.rcd ? t(C.yes) : t(C.no)}</td>
-                  <td className="num">{plan.panel ? c.lengthM : "—"}</td>
+                  <td className="num">{plan.panel ? (units === "imperial" ? Math.round(c.lengthM * 3.2808 * 10) / 10 : c.lengthM) : "—"}</td>
                   <td className="num">{plan.panel ? c.dropPct : "—"}</td>
                 </tr>
               ))}
             </tbody>
           </table>
         </div>
-        {circuit && <CircuitDetail c={circuit} voltage={plan.voltage} lang={lang} points={circuit.points.map((id) => pointById.get(id)!).filter(Boolean)} roomName={roomName} />}
+        {circuit && <CircuitDetail c={circuit} voltage={plan.voltage} lang={lang} points={circuit.points.map((id) => pointById.get(id)!).filter(Boolean)} roomName={roomName} len={len} />}
       </div>
 
       <div className="soft-card elec-card">
@@ -195,7 +201,7 @@ function Totals({ plan, lang }: { plan: ReturnType<typeof electricalPlan>; lang:
   return <ul className="elec-totals small">{lines.map((l, i) => <li key={i}>{l[lang]}</li>)}</ul>;
 }
 
-function CircuitDetail({ c, voltage, lang, points, roomName }: { c: Circuit; voltage: number; lang: Lang; points: ReturnType<typeof electricalPlan>["points"]; roomName: (id: string) => string }) {
+function CircuitDetail({ c, voltage, lang, points, roomName, len }: { c: Circuit; voltage: number; lang: Lang; points: ReturnType<typeof electricalPlan>["points"]; roomName: (id: string) => string; len: (m: number) => string }) {
   const sizing = tr(
     `I = ${c.loadW} W × ${c.diversity} ÷ ${voltage} V = ${c.designA} A → ${c.breakerA} A breaker (≥ 1.25 × I and the minimum for ${CLASS_LABEL[c.cls].en.toLowerCase()}) → ${c.baseCableMm2} mm²`,
     `I = ${c.loadW} W × ${c.diversity} ÷ ${voltage} V = ${c.designA} A → ${c.breakerA} A 断路器（≥ 1.25 × I，且不低于${CLASS_LABEL[c.cls]["zh-Hans"]}回路下限）→ ${c.baseCableMm2} mm²`,
@@ -216,7 +222,7 @@ function CircuitDetail({ c, voltage, lang, points, roomName }: { c: Circuit; vol
       <ul>
         {points.map((p) => (
           <li key={p.id}>
-            <b>{DEVICE_LABEL[p.device][lang]}</b> · {roomName(p.roomId)} · {C.height[lang]} {p.h} m{p.loadW ? ` · ${p.loadW} W` : ""}
+            <b>{DEVICE_LABEL[p.device][lang]}</b> · {roomName(p.roomId)} · {C.height[lang]} {len(p.h)}{p.loadW ? ` · ${p.loadW} W` : ""}
             <span className="muted"> — {p.reason[lang]}{p.neutral ? ` · ${C.neutral[lang]}` : ""}</span>
           </li>
         ))}
@@ -225,7 +231,7 @@ function CircuitDetail({ c, voltage, lang, points, roomName }: { c: Circuit; vol
   );
 }
 
-function BriefForm({ fp, lang, settings, market, locked, onSave, open }: { fp: Drawing; lang: Lang; settings: ReturnType<typeof electricalPlan>["settings"]; market: string; locked: boolean; onSave: Props["onSave"]; open: boolean }) {
+function BriefForm({ fp, lang, settings, market, locked, onSave, open, units }: { fp: Drawing; lang: Lang; settings: ReturnType<typeof electricalPlan>["settings"]; market: string; locked: boolean; onSave: Props["onSave"]; open: boolean; units: Units }) {
   const t = (x: I18n) => x[lang];
   const [draft, setDraft] = useState(settings);
   const [status, setStatus] = useState<"saving" | "saved" | "failed" | null>(null);
@@ -266,8 +272,10 @@ function BriefForm({ fp, lang, settings, market, locked, onSave, open }: { fp: D
             {INSTALL_METHODS.map((v) => <option key={v} value={v}>{t(INSTALL_LABEL[v])}</option>)}
           </select>
         </label>
-        <label>{t(C.ceilingH)}
-          <input type="number" min={2.2} max={4} step={0.05} value={draft.ceilingH} disabled={locked} onChange={(e) => change({ ceilingH: num(e.target.value) ?? 2.6 })} />
+        <label>{t(units === "imperial" ? C.ceilingHFt : C.ceilingH)}
+          {units === "imperial"
+            ? <input type="number" min={7.2} max={13.1} step={0.1} defaultValue={bigInputOf(draft.ceilingH ?? 2.6, units)} disabled={locked} onChange={(e) => change({ ceilingH: Math.round(metresFromBig(num(e.target.value) ?? 8.5, units) * 100) / 100 })} />
+            : <input type="number" min={2.2} max={4} step={0.05} value={draft.ceilingH} disabled={locked} onChange={(e) => change({ ceilingH: num(e.target.value) ?? 2.6 })} />}
         </label>
         <label>{t(C.panelWays)}
           <input type="number" min={1} max={60} step={1} placeholder={t(C.optional)} value={draft.panelWays ?? ""} disabled={locked} onChange={(e) => change({ panelWays: num(e.target.value) })} />

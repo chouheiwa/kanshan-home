@@ -2,7 +2,7 @@
 
 ## 演示前准备
 
-1. `.env.local` 已填 `LLM_API_KEY`（当前用硅基流动 DeepSeek，注意余额），本机 zhihu-cli 已登录或填了 `ZHIHU_ACCESS_SECRET`。先跑一遍回归：`KANSHAN_DB=/tmp/eval.db npx tsx --env-file=.env.local scripts/agent-eval.ts`，确认 12 条全部 PASS。
+1. `.env.local` 已填 `LLM_API_KEY`（当前用硅基流动 DeepSeek，注意余额），本机 zhihu-cli 已登录或填了 `ZHIHU_ACCESS_SECRET`。先跑一遍回归：`KANSHAN_DB=/tmp/eval.db npx tsx --env-file=.env.local scripts/agent-eval.ts`，确认 16 条全部 PASS。
 2. 用 `RATE_LIMIT=0 npm run dev` 启动（演示时会频繁新建和刷新，避免触发限流）。服务启动时会用 Blender 预热一张小图（终端出现 `[render] warm-up finished`）。新机器第一次运行要编译 GPU 内核，约 4 分钟，务必提前做。**Intel 版 Blender 用 CPU 渲染，一张预览约 7 分钟，效果图环节要换 M 系列机器，或者提前渲染好命中缓存。**
 3. 兜底设计：`npx tsx scripts/seed-design.ts SG zh-Hans sg-hdb-4rm`，记下 id。大模型临时出问题时直接打开 `/?d=<id>`，从第 4 步开始讲。提前把客厅、主卧各渲染一张高清图（同一布局之后会直接命中缓存）。
 4. 预热知乎缓存：打开兜底设计的工作台和导出页各一次，「下单前要注意」的知乎讨论和「可以回答的知乎问题」会缓存下来，演示时秒出。

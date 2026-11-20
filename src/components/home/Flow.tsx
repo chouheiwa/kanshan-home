@@ -13,6 +13,8 @@ import type { QuoteReview } from "@/lib/home/quotes";
 import type { MatchReport, SetReport } from "@/lib/home/match";
 import type { FactoryQuote } from "@/lib/home/types";
 import { FactoryReview } from "./FactoryReview";
+import { fmtDims, fmtVolume, unitsOf } from "@/lib/home/units";
+import { gloss } from "./Gloss";
 
 type Translate = (k: keyof typeof T) => string;
 export type FlowState = { design: Design; budget: Budget; compliance: ComplianceIssue[] };
@@ -85,7 +87,7 @@ export function TimelineCard({ st, lang, t, locked, patch }: Props) {
           <input type="date" value={d.moveIn ?? ""} disabled={locked} onChange={(e) => void patch({ moveIn: e.target.value || null })} />
         </label>
       </div>
-      <p className={`tl-summary ${tl.fromMoveIn ? tl.status : ""}`}>{timelineSummary(tl, lang)}</p>
+      <p className={`tl-summary ${tl.fromMoveIn ? tl.status : ""}`}>{gloss(timelineSummary(tl, lang), lang)}</p>
       {reminder && (
         <div className="row-gap" style={{ display: "flex", gap: 8, flexWrap: "wrap", marginBottom: 6 }}>
           <button type="button" className="btn-pill ghost small" onClick={() => void copy("reminder", reminder.text)} title={t("reminderHint")}>
@@ -100,7 +102,7 @@ export function TimelineCard({ st, lang, t, locked, patch }: Props) {
             <li key={stage} className={done ? "done" : ""}>
               <label>
                 <input type="checkbox" checked={!!done} disabled={locked} onChange={(e) => void patch({ orderStage: { stage, done: e.target.checked } })} />
-                <span>{t(`stage_${stage}` as keyof typeof T)}</span>
+                <span>{gloss(t(`stage_${stage}` as keyof typeof T), lang)}</span>
               </label>
               <small className="muted">{done ? `✓ ${done}` : `${t("planned")} ${date(STAGE_STEP[stage])}`}</small>
               {stage === "qc" && !done && photos.length > 0 && (
@@ -147,7 +149,7 @@ export function TimelineCard({ st, lang, t, locked, patch }: Props) {
 }
 
 /** 同项目拼柜 */
-export function PoolCard({ st, market, t, locked, patch }: Props) {
+export function PoolCard({ st, market, lang, t, locked, patch }: Props) {
   const d = st.design;
   const [pool, setPool] = useState<PoolEstimate | null>(null);
   const [assume, setAssume] = useState(3);
@@ -185,7 +187,7 @@ export function PoolCard({ st, market, t, locked, patch }: Props) {
             ) : (
               <><b>{pool.households}</b> {t("poolReal")}</>
             )}
-            {" · "}{pool.cbm} m³ · {pool.mode === "LCL" ? t("lcl") : [pool.fcl40 ? `${pool.fcl40}×40HQ` : "", pool.fcl20 ? `${pool.fcl20}×20GP` : ""].filter(Boolean).join(" + ")}
+            {" · "}{fmtVolume(pool.cbm, unitsOf(d))} · {gloss(pool.mode === "LCL" ? t("lcl") : [pool.fcl40 ? `${pool.fcl40}×40HQ` : "", pool.fcl20 ? `${pool.fcl20}×20GP` : ""].filter(Boolean).join(" + "), lang)}
             {pool.mode === "FCL" ? ` · ${Math.round(pool.fill * 100)}%` : ""}
           </p>
           <div className="pool-grid">
@@ -257,7 +259,7 @@ export function QuotesCard({ st, lang, t, locked, onState }: Props) {
   return (
     <div className="soft-card">
       <h3 className="serif">{t("quotes")}</h3>
-      <p className="muted tiny">{t("quotesHint")}</p>
+      <p className="muted tiny">{gloss(t("quotesHint"), lang)}</p>
       <ul className="quote-list">
         {rows.map((r) => {
           const rv = r.review;
@@ -393,7 +395,7 @@ export function SimilarCard({ st, market, t, locked, onState }: Props) {
                 <span className="swatch" style={{ background: m.item.color }} />
                 <span className="it-name">
                   {m.item.name[st.design.lang]}
-                  <small>{m.item.city} · {Math.round(m.item.w * 100)}×{Math.round(m.item.d * 100)} cm · {t("addsToTotal")} {fmt(res.currency, m.addedLocal)}</small>
+                  <small>{m.item.city} · {fmtDims([m.item.w, m.item.d], unitsOf(st.design))} · {t("addsToTotal")} {fmt(res.currency, m.addedLocal)}</small>
                 </span>
                 <button type="button" className="btn-pill ghost small" disabled={busy || locked} onClick={() => void add(m.item.id)}>{t("addToPlan")}</button>
               </li>

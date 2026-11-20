@@ -564,6 +564,8 @@ def build_procedural(it, root):
         po.location = V(0, h - 0.2, 0)
     elif shape == "rug":
         box("rug", (w, 0.014, d), (0, 0.008, 0), mat_fabric(color, coarse=True), 0.006, root)
+    elif shape == "cushion":
+        box("cushion", (w, h, d), (0, h / 2, 0), mat_fabric(color), min(0.05, h / 2.2), root)
     else:  # cabinet / nightstand
         for sx in (-1, 1):
             for sz in (-1, 1):

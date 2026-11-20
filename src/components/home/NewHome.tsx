@@ -3,9 +3,12 @@
 // 新增房屋：户型 → 位置和送货 → 第一个方案（可跳过），建好后直接进工作台。
 import { useEffect, useState } from "react";
 import { MARKETS } from "@/lib/home/markets";
-import { DEFAULT_ACCESS, type Floorplan, type ImportedFloorplan } from "@/lib/home/types";
+import { DEFAULT_ACCESS, type Floorplan, type Household, type ImportedFloorplan, type Units } from "@/lib/home/types";
 import { STARTER_STYLES, type Occupants } from "@/lib/home/starter";
+import { defaultUnits, fmtArea, inputOf, inputRange, inputUnit, metresFrom } from "@/lib/home/units";
 import { FloorplanImport } from "./PlanTools";
+import { HouseholdFields } from "./Household";
+import { NorthArrow } from "./NorthArrow";
 import { BRIEF_KEY, Brand, Icon, LangSwitch, PlanOutlineSvg, count, toOutline, useLang } from "./ui";
 
 type FpSummary = { id: string; name: Record<string, string>; market?: string; area: number; bedrooms: number };
@@ -20,7 +23,12 @@ export default function NewHome() {
   const [importOpen, setImportOpen] = useState(false);
   const [name, setName] = useState("");
   const [market, setMarket] = useState("SG");
-  const [access, setAccess] = useState({ doorW: Math.round(DEFAULT_ACCESS.doorW * 100), liftDoorW: Math.round(DEFAULT_ACCESS.liftDoorW * 100), liftDepth: Math.round(DEFAULT_ACCESS.liftDepth * 100) });
+  // 送货尺寸存米，输入框按单位显示
+  const [access, setAccess] = useState({ doorW: DEFAULT_ACCESS.doorW, liftDoorW: DEFAULT_ACCESS.liftDoorW, liftDepth: DEFAULT_ACCESS.liftDepth });
+  const [unitChoice, setUnitChoice] = useState<Units | null>(null);
+  const units: Units = unitChoice ?? defaultUnits(market);
+  const [household, setHousehold] = useState<Household>({});
+  const [north, setNorth] = useState<number | undefined>();
   const [brief, setBrief] = useState("");
   const [moveIn, setMoveIn] = useState("");
   const [project, setProject] = useState("");
@@ -82,7 +90,7 @@ export default function NewHome() {
           name: name.trim(), market, lang,
           floorplanId: choice.kind === "sample" ? choice.id : null,
           importedFloorplan: choice.kind === "import" ? choice.plan : undefined,
-          access: { doorW: access.doorW / 100, liftDoorW: access.liftDoorW / 100, liftDepth: access.liftDepth / 100 },
+          access, units, household, north,
           moveIn: moveIn || undefined, project: project.trim() || undefined,
           estateId: estateId && choice.kind === "sample" ? estateId : undefined,
         }),
@@ -117,7 +125,7 @@ export default function NewHome() {
   return (
     <div className="page">
       {importOpen && (
-        <FloorplanImport lang={lang} onClose={() => setImportOpen(false)} onSave={async (plan) => {
+        <FloorplanImport lang={lang} units={units} onClose={() => setImportOpen(false)} onSave={async (plan) => {
           setChoice({ kind: "import", plan });
           setImportOpen(false);
           return true;
@@ -182,7 +190,7 @@ export default function NewHome() {
               {samples.map((s) => (
                 <button key={s.id} type="button" className="sample" aria-pressed={!estateId && choice.kind === "sample" && choice.id === s.id} onClick={() => pickSample(s)}>
                   <b>{s.name[lang]}</b>
-                  <small>{[s.market, `${s.area} m²`, s.bedrooms ? count(s.bedrooms, t("bedroomsN"), lang) : null].filter(Boolean).join(" · ")}</small>
+                  <small>{[s.market, fmtArea(s.area, units), s.bedrooms ? count(s.bedrooms, t("bedroomsN"), lang) : null].filter(Boolean).join(" · ")}</small>
                 </button>
               ))}
               <button type="button" className="sample" aria-pressed={choice.kind === "later"} onClick={() => { setEstateId(null); setChoice({ kind: "later" }); }}>
@@ -206,6 +214,13 @@ export default function NewHome() {
                 </select>
               </label>
               <label className="field">
+                <span>{t("unitsLabel")}</span>
+                <select value={units} onChange={(e) => setUnitChoice(e.target.value as Units)}>
+                  <option value="metric">{t("unitsMetric")}</option>
+                  <option value="imperial">{t("unitsImperial")}</option>
+                </select>
+              </label>
+              <label className="field">
                 <span>{t("moveIn")} <small className="muted">· {t("optional")}</small></span>
                 <input type="date" value={moveIn} onChange={(e) => setMoveIn(e.target.value)} />
               </label>
@@ -219,8 +234,8 @@ export default function NewHome() {
                 <label key={k} className="measure">
                   <span>{t(k)}</span>
                   <span className="measure-value">
-                    <input type="number" min={50} max={300} step={5} value={access[k]} onChange={(e) => setAccess((a) => ({ ...a, [k]: Number(e.target.value) }))} />
-                    <small>cm</small>
+                    <input type="number" {...inputRange(units)} value={inputOf(access[k], units)} onChange={(e) => setAccess((a) => ({ ...a, [k]: metresFrom(Number(e.target.value), units) }))} />
+                    <small>{inputUnit(units)}</small>
                   </span>
                 </label>
               ))}
@@ -273,6 +288,11 @@ export default function NewHome() {
                 </div>
               </>
             )}
+            <div className="household-step">
+              <b className="small">{t("household")}</b>
+              <small className="muted">{t("householdHint")}</small>
+              <HouseholdFields value={household} onChange={setHousehold} t={t} lang={lang} />
+            </div>
           </section>
 
           {error && <p className="error" role="alert">{error}</p>}
@@ -288,10 +308,11 @@ export default function NewHome() {
           <div className="dark-card plan-preview">
             <div className="row-between">
               <b className="serif">{t("preview")}</b>
-              {preview && <span className="chip ok">{count(preview.rooms.length, t("roomsN"), lang)} · {toOutline(preview).area} m²</span>}
+              {preview && <span className="chip ok">{count(preview.rooms.length, t("roomsN"), lang)} · {fmtArea(toOutline(preview).area, units)}</span>}
             </div>
             <div className="plan-preview-canvas">
               {preview ? <PlanOutlineSvg outline={toOutline(preview)} label={preview.name[lang]} /> : <p>{t("noPreview")}</p>}
+              {preview && <NorthArrow deg={north} lang={lang} onChange={(d) => setNorth(d ?? undefined)} />}
             </div>
             {preview && (
               <div className="stat-tiles">

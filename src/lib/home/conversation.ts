@@ -22,6 +22,9 @@ export function applyConversationPlan(d: Design, plan: Floorplan | ImportedFloor
       const { acRooms: _ac, shelterRoomId: _shelter, ...rest } = d.electric;
       d.electric = rest;
     }
+    // 新户型的方向和房间都不一样：指北针重新设，家庭成员「睡哪间房」清掉
+    delete d.north;
+    if (d.household?.members?.some((m) => m.roomId)) d.household = { ...d.household, members: d.household.members.map(({ roomId: _r, ...m }) => m) };
   }
   if (record) {
     const copy = attachmentCopy[d.lang];

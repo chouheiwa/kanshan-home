@@ -2,7 +2,8 @@
 import { report } from "./budget";
 import { loadFloorplan } from "./floorplan";
 import { listJobs } from "../render/jobs";
-import type { Design, Home, Room } from "./types";
+import { unitsOf } from "./units";
+import type { Design, Home, Room, Units } from "./types";
 
 export type PlanSummary = {
   id: string;
@@ -24,6 +25,7 @@ export type HomeSummary = {
   id: string;
   name: string;
   market: string;
+  units: Units;
   createdAt: number;
   updatedAt: number;
   awaitingFloorplan: boolean;
@@ -59,7 +61,7 @@ export function homeSummary(home: Home, designs: Design[]): HomeSummary {
   const fp = home.awaitingFloorplan ? null : home.importedFloorplan ?? loadFloorplan(home.floorplanId);
   const latest = [...plans].sort((a, b) => b.updatedAt - a.updatedAt);
   return {
-    id: home.id, name: home.name, market: home.market, createdAt: home.createdAt,
+    id: home.id, name: home.name, market: home.market, units: unitsOf(home), createdAt: home.createdAt,
     updatedAt: Math.max(home.updatedAt ?? home.createdAt, ...plans.map((p) => p.updatedAt)),
     awaitingFloorplan: !fp,
     planName: fp?.name,

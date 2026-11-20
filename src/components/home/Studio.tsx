@@ -14,19 +14,24 @@ import { AccessCard, AdvisoryCard, ComparePlans, HomeVr } from "./StudioCards";
 import { RenderPanel } from "./RenderPanel";
 import { Bubble } from "./ChatBubble";
 import { FeedbackWidget } from "./Feedback";
-import { Gloss } from "./Gloss";
+import { QuoteGloss } from "./QuoteGloss";
 import { explainBudget } from "@/lib/home/budgetExplain";
 import type { AgentEvent, Budget, CatalogItem, ChatArtifact, ComplianceIssue, Design, Finishes, Floorplan, ImportedFloorplan, Lang, Market, Placement, ToolTrace, UtilityPoint } from "@/lib/home/types";
 import type { HomeSummary, PlanSummary } from "@/lib/home/summary";
 import { BRIEF_KEY, Brand, Icon, LangSwitch, PlanOutlineSvg, checkLabel, count, money, rememberLang } from "./ui";
 import { BudgetExtras, PoolCard, QuotesCard, SetMatchCard, SimilarCard, TimelineCard, freightLabel } from "./Flow";
+import { GlossaryCard, gloss } from "./Gloss";
+import { HouseholdCard } from "./Household";
+import { NorthArrow } from "./NorthArrow";
+import { fmtArea, fmtDims, fmtVolume, inputOf, inputRange, inputUnit, metresFrom, unitsOf } from "@/lib/home/units";
+import type { Household, Units } from "@/lib/home/types";
 
 const Scene3D = dynamic(() => import("./Scene3D"), { ssr: false, loading: () => <div className="scene-loading">3D…</div> });
 
 type State = { design: Design; budget: Budget; compliance: ComplianceIssue[] };
 type FpSummary = { id: string; name: Record<Lang, string>; blurb: Record<Lang, string>; market?: string; area: number; bedrooms: number };
-type Pending = { user: string; tools: ToolTrace[]; artifacts: ChatArtifact[] } | null;
-type DesignPatch = { market?: string; lang?: string; floorplanId?: string; access?: Partial<Access>; finishes?: Finishes; utilityPoints?: UtilityPoint[]; electric?: Record<string, unknown> | null; importedFloorplan?: ImportedFloorplan; expectedFloorplanRevision?: number; replacePlan?: boolean; title?: string; moveIn?: string | null; project?: string; orderStage?: { stage: string; done: boolean }; movePlacement?: { uid: string; x: number; z: number }; restore?: { placements: Placement[]; finishes?: Finishes }; gallery?: boolean };
+type Pending = { user: string; tools: ToolTrace[]; artifacts: ChatArtifact[]; rooms?: string[] } | null;
+type DesignPatch = { market?: string; lang?: string; floorplanId?: string; access?: Partial<Access>; finishes?: Finishes; utilityPoints?: UtilityPoint[]; electric?: Record<string, unknown> | null; importedFloorplan?: ImportedFloorplan; expectedFloorplanRevision?: number; replacePlan?: boolean; title?: string; moveIn?: string | null; project?: string; orderStage?: { stage: string; done: boolean }; movePlacement?: { uid: string; x: number; z: number }; restore?: { placements: Placement[]; finishes?: Finishes }; gallery?: boolean; units?: Units; household?: Household; north?: number | null };
 type View = "design" | "plan" | "panorama" | "photo" | "walls" | "utilities" | "electrical" | "delivery";
 type RenderInfo = { id: string; status: string; quality: string; roomId: string };
 
@@ -38,7 +43,7 @@ const ARTIFACT_LABEL = {
 } as const;
 const planKey = (homeId: string) => `kanshan-plan:${homeId}`;
 const SEG_COLORS = ["#a9c49f", "#d9b878", "#e7cfa6", "#f5f1ea"];
-const KIND_LABEL = { electric: "compliance", access: "access", size: "kindSize", climate: "kindClimate", quarantine: "kindQuarantine", fragile: "kindFragile", local: "kindLocal" } as const;
+const KIND_LABEL = { electric: "compliance", access: "access", size: "kindSize", climate: "kindClimate", quarantine: "kindQuarantine", fragile: "kindFragile", local: "kindLocal", household: "kindHousehold" } as const;
 
 class SceneBoundary extends Component<{ fallback: ReactNode; children: ReactNode }, { failed: boolean }> {
   state = { failed: false };
@@ -66,6 +71,7 @@ export default function Studio({ homeId }: { homeId: string }) {
   const [pending, setPending] = useState<Pending>(null);
   const [error, setError] = useState("");
   const [hl, setHl] = useState<string | null>(null);
+  const [scope, setScope] = useState<string[]>([]); // 这一轮只改哪些房间；空 = 全屋
   const chatLog = useRef<HTMLDivElement>(null);
 
   const lang: Lang = st?.design.lang ?? "en";
@@ -97,6 +103,7 @@ export default function Studio({ homeId }: { homeId: string }) {
     setView("design");
     setError("");
     setInput("");
+    setScope([]);
     setSt(s);
     if (opts.brief) {
       let brief: string | null = null;
@@ -324,10 +331,11 @@ export default function Studio({ homeId }: { homeId: string }) {
     if (!current || pending || savingRef.current || !text.trim()) return;
     if (!base) setInput("");
     let queuedExport: ChatArtifact | undefined;
+    const rooms = base ? [] : scope;
     setError("");
-    setPending({ user: text, tools: [], artifacts: [] });
+    setPending({ user: text, tools: [], artifacts: [], rooms });
     try {
-      const res = await fetch(`/api/designs/${current.design.id}/chat`, { method: "POST", body: JSON.stringify({ message: text }) });
+      const res = await fetch(`/api/designs/${current.design.id}/chat`, { method: "POST", body: JSON.stringify({ message: text, ...(rooms.length ? { rooms } : {}) }) });
       if (!res.ok || !res.body) throw new Error((await res.json()).error ?? `HTTP ${res.status}`);
       const reader = res.body.getReader();
       const dec = new TextDecoder();
@@ -390,12 +398,16 @@ export default function Studio({ homeId }: { homeId: string }) {
   const defaultRoom = readyPlan ? readyPlan.rooms.find((room) => room.kind === "living") ?? readyPlan.rooms[0] : null;
   const activeRoom = readyPlan ? readyPlan.rooms.find((room) => room.id === panoramaRoom) ?? defaultRoom : null;
   const check = checkLabel(st.compliance.filter((c) => c.level === "risk").length, st.compliance.filter((c) => c.level === "warn").length, lang, t);
-  const homeMeta = [market?.name[lang], home.outline ? `${home.outline.area} m²` : null].filter(Boolean).join(" · ");
+  const units = unitsOf(design);
+  const homeMeta = [market?.name[lang], home.outline ? fmtArea(home.outline.area, units) : null].filter(Boolean).join(" · ");
+  const roomName = (id: string) => readyPlan?.rooms.find((r) => r.id === id)?.name[lang] ?? id;
+  const scoped = readyPlan ? scope.filter((id) => readyPlan.rooms.some((r) => r.id === id)) : [];
+  const glossSeen = new Set<string>(); // 预算卡和检查列表里每个术语只标第一次
   const homeView = isHomeView(view);
   const segs = b.totalCny > 0 ? [b.goodsCny, b.originCny + b.shippingCny + b.insuranceCny, b.dutyCny + b.taxCny, b.assemblyCny].map((v) => (v / b.totalCny) * 100) : [];
 
   const importDialog = importOpen && (
-    <FloorplanImport lang={lang} onClose={() => setImportOpen(false)} onSave={async (plan) => {
+    <FloorplanImport lang={lang} units={units} onClose={() => setImportOpen(false)} onSave={async (plan) => {
       const replacing = !design.awaitingFloorplan;
       if (replacing && !confirm(t("switchFp"))) return false;
       const resume = design.messages.at(-1)?.artifacts?.some((artifact) => artifact.kind === "upload");
@@ -472,6 +484,13 @@ export default function Studio({ homeId }: { homeId: string }) {
         </nav>
         <div className="studio-head-end">
           <LangSwitch lang={lang} disabled={locked} onChange={(l) => void patch({ lang: l })} />
+          <div className="lang-switch" role="group" aria-label={t("unitsLabel")} title={t("unitsLabel")}>
+            {(["metric", "imperial"] as const).map((u) => (
+              <button key={u} type="button" aria-pressed={units === u} disabled={locked} onClick={() => units !== u && void patch({ units: u })}>
+                {u === "metric" ? "cm" : "in"}
+              </button>
+            ))}
+          </div>
           <button type="button" className="btn-pill ghost" aria-pressed={homeView} onClick={() => switchView(homeView ? "design" : "walls")}>
             {homeView ? t("backToPlan") : t("homeInfo")}
           </button>
@@ -504,13 +523,13 @@ export default function Studio({ homeId }: { homeId: string }) {
             )}
             {design.messages.map((m, i) => (
               <div key={i}>
-                <Bubble role={m.role} content={m.content} tools={m.tools} lang={lang} />
+                <Bubble role={m.role} content={m.content} tools={m.tools} lang={lang} rooms={m.rooms?.map(roomName)} onlyLabel={t("scopeOnly")} />
                 {m.artifacts && resultButtons(m.artifacts)}
               </div>
             ))}
             {pending && (
               <>
-                <Bubble role="user" content={pending.user} lang={lang} />
+                <Bubble role="user" content={pending.user} lang={lang} rooms={pending.rooms?.map(roomName)} onlyLabel={t("scopeOnly")} />
                 <Bubble role="assistant" content="" tools={pending.tools} lang={lang} working={t("thinking")} />
                 {resultButtons(pending.artifacts)}
               </>
@@ -521,6 +540,22 @@ export default function Studio({ homeId }: { homeId: string }) {
             e.preventDefault();
             send(input);
           }}>
+            {readyPlan && (
+              <div className="scope-bar" role="group" aria-label={t("scopeLabel")} title={t("scopeHint")}>
+                <span className="muted tiny">{t("scopeLabel")}</span>
+                <button type="button" className="scope-chip" aria-pressed={!scoped.length} disabled={locked} onClick={() => setScope([])}>{t("scopeAll")}</button>
+                {readyPlan.rooms.map((r) => (
+                  <button key={r.id} type="button" className="scope-chip" aria-pressed={scoped.includes(r.id)} disabled={locked}
+                    onClick={() => setScope((cur) => {
+                      const next = cur.includes(r.id) ? cur.filter((x) => x !== r.id) : [...cur, r.id];
+                      // 全部选上等于全屋
+                      return next.length >= readyPlan.rooms.length ? [] : next;
+                    })}>
+                    {r.name[lang]}
+                  </button>
+                ))}
+              </div>
+            )}
             <textarea
               aria-label={t("placeholder")}
               maxLength={8000}
@@ -533,7 +568,7 @@ export default function Studio({ homeId }: { homeId: string }) {
                   send(input);
                 }
               }}
-              placeholder={t("placeholder")}
+              placeholder={scoped.length ? t("scopePlaceholder").replace("{rooms}", scoped.map(roomName).join(lang === "en" ? ", " : "、")) : t("placeholder")}
               disabled={locked}
             />
             <div className="chat-input-bar">
@@ -589,7 +624,8 @@ export default function Studio({ homeId }: { homeId: string }) {
                 }>
                   <Scene3D floorplan={readyPlan} placements={design.placements} catalog={catalog} lang={lang} currency={cur} highlight={hl}
                     top={view === "plan"} finishes={design.finishes} panoramaRoom={view === "panorama" ? activeRoom ?? undefined : undefined}
-                    onMove={(view === "design" || view === "plan") && !locked ? (uid, x, z) => void moveItem(uid, x, z) : undefined} />
+                    onMove={(view === "design" || view === "plan") && !locked ? (uid, x, z) => void moveItem(uid, x, z) : undefined}
+                    units={units} focusRooms={scoped} />
                 </SceneBoundary>
               )}
               {readyPlan && photoRoom && (view === "photo" || view === "panorama") && (
@@ -601,7 +637,12 @@ export default function Studio({ homeId }: { homeId: string }) {
                     <button type="button" className="btn-pill primary" disabled={locked} onClick={() => setImportOpen(true)}><Icon name="upload" /> {readyPlan ? t("replacePlan") : t("uploadPlan")}</button>
                     {samplePicker}
                   </div>
-                  {readyPlan ? <WallReview fp={readyPlan} lang={lang} /> : <p className="muted">{t("awaitingStage")}</p>}
+                  {readyPlan ? (
+                    <div className="plan-north-wrap">
+                      <WallReview fp={readyPlan} lang={lang} />
+                      <NorthArrow deg={design.north} lang={lang} disabled={locked} onChange={(north) => void patch({ north })} />
+                    </div>
+                  ) : <p className="muted">{t("awaitingStage")}</p>}
                 </div>
               )}
               {view === "utilities" && (readyPlan
@@ -624,7 +665,7 @@ export default function Studio({ homeId }: { homeId: string }) {
                       </select>
                     </label>
                   </div>
-                  <AccessCard design={design} t={t} onChange={(access) => patch({ access })} />
+                  <AccessCard design={design} t={t} units={units} onChange={(access) => patch({ access })} />
                   <div className="soft-card"><HomeVr key={home.id} designId={home.id} t={t} /></div>
                 </div>
               )}
@@ -676,12 +717,12 @@ export default function Studio({ homeId }: { homeId: string }) {
                 <details key={row.key}>
                   <summary>
                     <span>
-                      {t(row.key)}
-                      {row.key === "freight" && ` · ${b.cbm} m³ · ${freightLabel(b, t)}`}
+                      {gloss(t(row.key), lang, glossSeen)}
+                      {row.key === "freight" && <> · {fmtVolume(b.cbm, units)} · {gloss(freightLabel(b, t), lang, glossSeen)}</>}
                     </span>
                     <b>{row.cny !== undefined ? fmt(row.cny) : `${b.leadDays} + ${b.shipDays} ${t("days")}`}</b>
                   </summary>
-                  <p>{row.how}</p>
+                  <p>{gloss(row.how, lang, glossSeen)}</p>
                 </details>
               ))}
             </div>
@@ -695,13 +736,16 @@ export default function Studio({ homeId }: { homeId: string }) {
                 {st.compliance.map((c, i) => (
                   <li key={i} className={c.level} onMouseEnter={() => setHl(c.uid)} onMouseLeave={() => setHl(null)}>
                     <span className="check-tag">{c.level === "risk" ? "RISK" : c.level === "warn" ? "CHECK" : t("tagNote")} · {t(KIND_LABEL[c.kind])}</span>
-                    {c.message[lang]}
+                    <span>{gloss(c.message[lang], lang, glossSeen)}</span>
                   </li>
                 ))}
               </ul>
               {!pending && <ZhihuSignals designId={design.id} issues={st.compliance} lang={lang} labels={Object.fromEntries(Object.entries(KIND_LABEL).map(([k, v]) => [k, t(v)]))} />}
             </div>
           )}
+
+          <HouseholdCard key={design.homeId} value={design.household} t={t} lang={lang} locked={locked} onSave={(household) => patch({ household })}
+            rooms={readyPlan?.rooms.filter((r) => r.kind === "bedroom" || r.kind === "other" || r.kind === "living").map((r) => ({ id: r.id, name: r.name[lang] }))} />
 
           {design.placements.length > 0 && !pending && <ComparePlans designId={design.id} version={JSON.stringify(design.placements) + design.market + design.messages.length + JSON.stringify(design.quotes ?? [])} t={t} lang={lang} currency={b.currency} onApply={(s) => { setSt(s); void refreshHome(); }} />}
 
@@ -738,7 +782,7 @@ export default function Studio({ homeId }: { homeId: string }) {
                       <span className="swatch" style={{ background: it.color }} />
                       <span className="it-name">
                         {it.name[lang]}
-                        <small>{it.city} · {Math.round(it.w * 100)}×{Math.round(it.d * 100)} cm</small>
+                        <small>{it.city} · {fmtDims([it.w, it.d], units)}{readyPlan && scoped.length ? ` · ${roomName(p.roomId)}` : ""}</small>
                       </span>
                       <span className="it-price">{fmt(it.priceCny)}</span>
                     </li>
@@ -773,12 +817,13 @@ export default function Studio({ homeId }: { homeId: string }) {
                 <a key={i} className="zh-note" href={n.url} target="_blank" rel="noreferrer">
                   {n.stance && <span className={`chip ${n.stance === "pro" ? "ok" : "warn"}`}>{t(n.stance === "pro" ? "stancePro" : "stanceCon")}{n.decision ? ` · ${n.decision}` : ""}</span>}
                   <blockquote>「{n.quote}」</blockquote>
-                  <Gloss text={n.quote} lang={lang} />
+                  <QuoteGloss text={n.quote} lang={lang} />
                   <span>@{n.author} · ✓ {t("verified")} ↗</span>
                 </a>
               ))}
             </div>
           )}
+          <GlossaryCard lang={lang} title={t("glossary")} hint={t("glossaryHint")} />
           <p className="muted tiny">{t("sample")}</p>
         </aside>
       </div>

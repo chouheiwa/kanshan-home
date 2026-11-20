@@ -3,8 +3,9 @@
 // 工作台里的几张小卡片：如视 VR 链接、方案对比（省钱版 / 品质版 / 按预算配）、送货入屋尺寸。从 Studio.tsx 拆出。
 import { useEffect, useRef, useState } from "react";
 import { T } from "./i18n";
-import { DEFAULT_ACCESS, type Access, type Design, type Lang } from "@/lib/home/types";
+import { DEFAULT_ACCESS, type Access, type Design, type Lang, type Units } from "@/lib/home/types";
 import { ADVISORIES } from "@/lib/home/advisory";
+import { inputOf, inputRange, inputUnit, metresFrom } from "@/lib/home/units";
 import type { LocalAdvice } from "@/lib/home/variants";
 import type { FlowState as State } from "./Flow";
 
@@ -180,26 +181,27 @@ export function ComparePlans(props: { designId: string; version: string; t: (k: 
   );
 }
 
-/** 入户门 / 电梯尺寸：大件能不能送进屋 */
-export function AccessCard({ design, t, onChange }: { design: Design; t: (k: keyof typeof T) => string; onChange: (a: Partial<Access>) => void }) {
+/** 入户门 / 电梯尺寸：大件能不能送进屋（跟随尺寸单位） */
+export function AccessCard({ design, t, units, onChange }: { design: Design; t: (k: keyof typeof T) => string; units: Units; onChange: (a: Partial<Access>) => void }) {
   const a = { ...DEFAULT_ACCESS, ...design.access };
+  const range = inputRange(units);
   const field = (k: "doorW" | "liftDoorW" | "liftDepth", label: string) => (
     <label className="access-field">
       <span className="muted small">{label}</span>
       <span>
         <input
           type="number"
-          min={50}
-          max={300}
-          step={5}
-          defaultValue={Math.round(a[k] * 100)}
-          key={`${design.id}-${k}-${a[k]}`}
+          min={range.min}
+          max={range.max}
+          step={range.step}
+          defaultValue={inputOf(a[k], units)}
+          key={`${design.id}-${k}-${a[k]}-${units}`}
           onBlur={(e) => {
-            const v = Number(e.target.value) / 100;
-            if (v && v !== a[k]) onChange({ [k]: v });
+            const v = Math.round(metresFrom(Number(e.target.value), units) * 100) / 100;
+            if (v && Math.abs(v - a[k]) > 0.005) onChange({ [k]: v });
           }}
         />{" "}
-        cm
+        {inputUnit(units)}
       </span>
     </label>
   );

@@ -1,4 +1,4 @@
-// 智能体回归测试：用真实大模型跑 12 条典型指令，统计工具调用成功率、摆放数量、预算和回复。
+// 智能体回归测试：用真实大模型跑 16 条典型指令（含整套对标、按房间限定、家庭画像、家庭成员），统计工具调用成功率、摆放数量、预算和回复。
 // 需要 .env.local 里的 LLM_API_KEY（任意 OpenAI 兼容接口）。
 //   npx tsx --env-file=.env.local scripts/agent-eval.ts            # 默认不调用知乎（省额度）
 //   npx tsx --env-file=.env.local scripts/agent-eval.ts --zhihu    # 连知乎经验一起测
@@ -6,10 +6,17 @@ import { createDesign, saveDesign, updateDesign } from "../src/lib/home/store";
 import { SAMPLE_RENO_QUOTE } from "../src/lib/home/renoQuote";
 import { runAgent } from "../src/lib/agent/agent";
 import { report } from "../src/lib/home/budget";
-import type { AgentEvent } from "../src/lib/home/types";
+import { findItem } from "../src/lib/home/catalog";
+import type { AgentEvent, Design } from "../src/lib/home/types";
 
 // expect：这一轮必须调用的工具；forbid：这一轮不应该调用的工具（防止答非所问、顺手乱改方案）
-const TURNS: { say: string; expect: string[]; forbid?: string[] }[] = [
+// 选中房间以外的家具一件都不能变
+const untouched = (rooms: string[]) => (before: Design, after: Design) => {
+  const outside = (d: Design) => JSON.stringify(d.placements.filter((p) => !rooms.includes(p.roomId)).map((p) => [p.uid, p.itemId, p.roomId, p.x, p.z]).sort());
+  return outside(before) === outside(after);
+};
+
+const TURNS: { say: string; expect: string[]; forbid?: string[]; rooms?: string[]; check?: (before: Design, after: Design) => boolean }[] = [
   { say: "We're a couple in Singapore, just got our HDB 4-room. Japandi style, about SGD 6,000 for the living room and master bedroom.", expect: ["place_item", "get_budget"] },
   { say: "Swap the sofa for something cheaper.", expect: ["replace_item"] },
   { say: "I work from home — please add a desk and chair in Bedroom 2.", expect: ["place_item"] },
@@ -22,6 +29,26 @@ const TURNS: { say: string; expect: string[]; forbid?: string[] }[] = [
   { say: "What did other households in our estate pick? Anything popular we should consider?", expect: ["estate_insights"], forbid: ["place_item", "replace_item", "remove_item"] },
   { say: `Our renovation contractor sent this electrical quotation. Is it reasonable?\n${SAMPLE_RENO_QUOTE}`, expect: ["review_reno_quote"], forbid: ["place_item", "replace_item", "remove_item", "move_item"] },
   { say: "Here's our Castlery cart:\n- Mori 3-seater sofa, oak legs, linen, 210cm — S$1,899\n- Round oak coffee table 90cm — S$459\n- Slatted walnut TV console 195cm — S$799\n- Wishbone dining chair ×4 — S$1,196\nCan we furnish the same set from China for less?", expect: ["match_set"], forbid: ["place_item", "replace_item", "remove_item"] },
+  {
+    say: "Just this room: make it feel more luxurious — swap the bed for a nicer one.", rooms: ["master"], expect: ["replace_item"],
+    check: (a, b) => untouched(["master"])(a, b) && JSON.stringify(a.placements) !== JSON.stringify(b.placements),
+  },
+  {
+    say: "There are 8 of us living here and we often host 12 for dinner. We sit on the floor a lot, and the family has about 60 pairs of shoes.", expect: ["set_household"],
+    check: (_a, b) => b.household?.people === 8 && b.household?.guests === 12 && b.household?.floorSeating === true && b.household?.shoes === 60,
+  },
+  {
+    say: "Actually my parents will move in with us: both are over 70 and my dad uses a walker; they'll take Bedroom 3. We also have a baby on the way and a cat. Please make the home work for them.", expect: ["set_household"],
+    check: (_a, b) => {
+      const ms = b.household?.members ?? [];
+      return ms.filter((m) => m.age === "senior").length === 2 && ms.some((m) => m.mobility === "walker" && m.roomId === "bed3") && (b.household?.cats ?? 0) >= 1
+        && b.placements.some((p) => (findItem(p.itemId)?.seatH ?? 0) >= 0.45 && p.roomId === "bed3" && findItem(p.itemId)?.shape === "bed");
+    },
+  },
+  {
+    say: "Set up a floor-seating corner here with a low table and cushions, and a bigger dining table for the family.", rooms: ["living"], expect: ["place_item"],
+    check: (a, b) => untouched(["living"])(a, b) && b.placements.some((p) => ["floor_table", "floor_cushion"].includes(findItem(p.itemId)?.category ?? "")),
+  },
 ];
 
 async function main() {
@@ -41,6 +68,7 @@ async function main() {
     const failures: string[] = [];
     const t0 = Date.now();
     let text = "";
+    const before = d;
     try {
       d = await runAgent(
         d,
@@ -54,7 +82,7 @@ async function main() {
           }
           if (e.type === "text") text = e.content;
         },
-        { zhihu },
+        { zhihu, rooms: turn.rooms },
       );
     } catch (e) {
       text = `ERROR ${(e as Error).message}`;
@@ -62,7 +90,7 @@ async function main() {
     const names = used.map((u) => u.slice(1));
     const forbidden = (turn.forbid ?? []).filter((x) => names.includes(x));
     if (forbidden.length) failures.push(`should not call: ${forbidden.join(", ")}`);
-    let ok = turn.expect.every((x) => names.includes(x)) && !forbidden.length && text.length > 0 && !text.startsWith("ERROR");
+    let ok = turn.expect.every((x) => names.includes(x)) && !forbidden.length && text.length > 0 && !text.startsWith("ERROR") && (!turn.check || turn.check(before, d));
     // 开启知乎时：出完方案后至少 2 条知乎引用，其中 1 条讲海运 / 货代
     if (zhihu && i === 0) {
       const freight = d.notes.some((n) => /海运|货代|拼柜|拼箱|物流|运输|搬家|清关|出口/.test(n.query));
@@ -71,7 +99,7 @@ async function main() {
     }
     if (ok) passed++;
     const b = report(d).budget;
-    console.log(`\n#${i + 1} ${ok ? "PASS" : "FAIL"} (${((Date.now() - t0) / 1000).toFixed(1)}s) — ${turn.say}`);
+    console.log(`\n#${i + 1} ${ok ? "PASS" : "FAIL"} (${((Date.now() - t0) / 1000).toFixed(1)}s) — ${turn.rooms ? `[rooms: ${turn.rooms.join(", ")}] ` : ""}${turn.say}`);
     console.log(`   tools: ${used.join(" ")}`);
     if (failures.length) console.log(`   failed: ${failures.join(" | ")}`);
     console.log(`   items: ${d.placements.length} · total ${b.currency} ${b.totalLocal}`);

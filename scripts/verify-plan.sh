@@ -28,7 +28,7 @@ grep -q 'demoData' src/components/home/Studio.tsx && grep -q 'disclaimer' src/co
 echo "== P0 =="
 N=$(curl -s "$B/api/floorplan?list=1" | python3 -c "import json,sys;print(len(json.load(sys.stdin)))")
 [ "$N" -ge 4 ] && ok "P0-1 可选户型 $N 套" || bad "P0-1 户型不足"
-grep -q 'fp.rooms.map((r) => `${r.name.en} (${r.area} m²)`)' src/lib/agent/agent.ts && ok "P0-1 智能体系统提示包含当前户型的房间和面积" || bad "P0-1 智能体不知道房间"
+grep -q 'rooms.map((r) => `${r.id} (' src/lib/agent/agent.ts && ok "P0-1 智能体系统提示包含当前户型的房间和面积" || bad "P0-1 智能体不知道房间"
 for f in docs/eval/latest.txt docs/eval/latest-zhihu.txt; do
   L=$(grep "结果" "$f")
   echo "$L" | python3 -c "

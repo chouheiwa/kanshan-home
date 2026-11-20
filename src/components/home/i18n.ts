@@ -377,6 +377,51 @@ export const T = {
   noReviews: { en: "No reviews yet.", "zh-Hans": "还没有评价。", "zh-Hant": "還沒有評價。", ja: "レビューはまだありません。" },
   galleryShare: { en: "Share to estate gallery (anonymous)", "zh-Hans": "匿名分享到楼盘画廊", "zh-Hant": "匿名分享到樓盤畫廊", ja: "物件ギャラリーに匿名共有" },
   galleryShared: { en: "Shared anonymously ✓", "zh-Hans": "已匿名分享 ✓", "zh-Hant": "已匿名分享 ✓", ja: "匿名共有済み ✓" },
+  // ---------- 按房间使用智能体 ----------
+  scopeLabel: { en: "Apply to", "zh-Hans": "作用范围", "zh-Hant": "作用範圍", ja: "対象" },
+  scopeAll: { en: "Whole home", "zh-Hans": "全屋", "zh-Hant": "全屋", ja: "家全体" },
+  scopeHint: { en: "Pick one or more rooms and Kanshan will only change the furniture in them. Wall colour and flooring still apply to the whole home.", "zh-Hans": "选一个或多个房间，看山师傅只改这些房间的家具；墙面颜色和地板仍然对全屋生效。", "zh-Hant": "揀一間或者幾間房，看山師傅淨係改呢啲房嘅傢俬；牆身顏色同地板仍然對全屋生效。", ja: "部屋を 1 つ以上選ぶと、その部屋の家具だけを変更します。壁の色と床は家全体に適用されます。" },
+  scopeOnly: { en: "Only", "zh-Hans": "仅限", "zh-Hant": "只限", ja: "対象" },
+  scopePlaceholder: { en: "Tell Kanshan what to change in {rooms}…", "zh-Hans": "说说{rooms}想怎么改…", "zh-Hant": "講吓{rooms}想點改…", ja: "{rooms}をどう変えたいか教えてください…" },
+  // ---------- 尺寸单位 ----------
+  unitsLabel: { en: "Units", "zh-Hans": "尺寸单位", "zh-Hant": "尺寸單位", ja: "単位" },
+  unitsMetric: { en: "cm / m", "zh-Hans": "厘米 / 米", "zh-Hant": "厘米 / 米", ja: "cm / m" },
+  unitsImperial: { en: "in / ft", "zh-Hans": "英寸 / 英尺", "zh-Hant": "英寸 / 英尺", ja: "インチ / フィート" },
+  // ---------- 家庭画像 ----------
+  household: { en: "Household", "zh-Hans": "家庭画像", "zh-Hant": "家庭畫像", ja: "暮らし方" },
+  householdHint: { en: "Who lives here and how you live, so Kanshan can check beds, seat heights, walkways, child safety and storage. Only age bands and habits are recorded — never names, religion or ethnicity.", "zh-Hans": "谁住在这里、怎么生活，看山师傅据此核对床位、坐高、通道、儿童安全和收纳。只记录年龄段和生活习惯，不记录姓名、宗教或民族。", "zh-Hant": "邊個住喺度、點樣生活，看山師傅據此核對床位、座高、通道、兒童安全同收納。淨係記錄年齡段同生活習慣，唔記錄姓名、宗教或者民族。", ja: "誰がどう暮らすかに合わせて、ベッド数・座面の高さ・通路・子どもの安全・収納を確認します。記録するのは年齢層と生活習慣だけで、名前・宗教・民族は記録しません。" },
+  hhPeople: { en: "People living here", "zh-Hans": "常住人数", "zh-Hant": "常住人數", ja: "同居人数" },
+  hhGuests: { en: "Most at the table when hosting", "zh-Hans": "宴客时最多同桌", "zh-Hant": "請客最多同枱", ja: "来客時の最大人数" },
+  hhShoes: { en: "Pairs of shoes in total", "zh-Hans": "全家鞋子（双）", "zh-Hant": "全家鞋（對）", ja: "家族の靴（足）" },
+  hhFloor: { en: "We often sit on the floor (cushions, low table)", "zh-Hans": "习惯席地而坐（地垫、矮桌）", "zh-Hant": "習慣坐地（地墊、矮枱）", ja: "床に座ることが多い（クッション・ローテーブル）" },
+  hhPrayer: { en: "Keep a clear prayer area", "zh-Hans": "需要固定的礼拜 / 祈祷空地", "zh-Hant": "需要固定嘅祈禱空位", ja: "礼拝・お祈りのスペースを空けておきたい" },
+  hhAltar: { en: "We want an altar / prayer cabinet", "zh-Hans": "需要神台 / 佛龛 / 祈祷柜", "zh-Hant": "需要神枱 / 佛龕 / 祈禱櫃", ja: "祭壇・仏壇・祈りのキャビネットがほしい" },
+  hhCooking: { en: "Heavy cooking (stir-fry, deep-fry, curries)", "zh-Hans": "做饭油烟重（爆炒、油炸、咖喱）", "zh-Hant": "煮飯油煙大（爆炒、油炸、咖喱）", ja: "油煙の多い料理をよくする（炒め物・揚げ物・カレー）" },
+  hhSave: { en: "Save household", "zh-Hans": "保存画像", "zh-Hant": "儲存畫像", ja: "保存" },
+  hhEmpty: { en: "Not set yet — pick a template or add family members, and the checks will cover beds, seating, walkways, child safety and storage.", "zh-Hans": "还没填写。选一个模板或添加家庭成员后，下单前检查会核对床位、座位、通道、儿童安全和收纳。", "zh-Hant": "未填。揀個範本或者加家庭成員之後，落單前檢查會核對床位、座位、通道、兒童安全同收納。", ja: "未設定です。テンプレートを選ぶか家族を追加すると、ベッド数・座席・通路・子どもの安全・収納を確認します。" },
+  kindHousehold: { en: "Household", "zh-Hans": "家庭画像", "zh-Hant": "家庭畫像", ja: "暮らし方" },
+  // ---------- 术语白话 ----------
+  glossary: { en: "Jargon in plain words", "zh-Hans": "术语白话", "zh-Hant": "術語白話", ja: "用語をやさしく" },
+  glossaryHint: { en: "Words with a dotted underline have a plain explanation — tap or hover over them.", "zh-Hans": "带虚线的词，点一下或把鼠标移上去就能看到白话解释。", "zh-Hant": "有虛線嘅詞，撳一下或者將滑鼠移上去就睇到白話解釋。", ja: "点線の付いた言葉は、タップかマウスを重ねるとやさしい説明が出ます。" },
+  hhTemplates: { en: "Quick start", "zh-Hans": "快速选择", "zh-Hant": "快速揀", ja: "かんたん設定" },
+  hhMembers: { en: "Family members", "zh-Hans": "家庭成员", "zh-Hant": "家庭成員", ja: "家族" },
+  hhAddMember: { en: "Add a person", "zh-Hans": "添加成员", "zh-Hant": "加成員", ja: "追加" },
+  hhRemove: { en: "Remove", "zh-Hans": "移除", "zh-Hant": "移除", ja: "削除" },
+  hhAge: { en: "Age", "zh-Hans": "年龄段", "zh-Hant": "年齡段", ja: "年齢" },
+  hhMobility: { en: "Getting around", "zh-Hans": "行动", "zh-Hant": "行動", ja: "移動" },
+  hhRoom: { en: "Sleeps in", "zh-Hans": "睡哪间", "zh-Hant": "瞓邊間", ja: "寝る部屋" },
+  hhRoomAny: { en: "Room not set", "zh-Hans": "未指定房间", "zh-Hant": "未指定房", ja: "部屋未指定" },
+  hhHelper: { en: "Live-in helper", "zh-Hans": "住家阿姨", "zh-Hant": "住家姐姐", ja: "住み込みヘルパー" },
+  hhCats: { en: "Cats", "zh-Hans": "猫", "zh-Hant": "貓", ja: "猫" },
+  hhDogs: { en: "Dogs", "zh-Hans": "狗", "zh-Hant": "狗", ja: "犬" },
+  ageInfant: { en: "Baby 0–2", "zh-Hans": "婴儿 0–2 岁", "zh-Hant": "BB 0–2 歲", ja: "乳児 0〜2歳" },
+  ageChild: { en: "Child 3–12", "zh-Hans": "儿童 3–12 岁", "zh-Hant": "小朋友 3–12 歲", ja: "子ども 3〜12歳" },
+  ageTeen: { en: "Teen 13–17", "zh-Hans": "少年 13–17 岁", "zh-Hant": "青少年 13–17 歲", ja: "10代 13〜17歳" },
+  ageAdult: { en: "Adult", "zh-Hans": "成年人", "zh-Hant": "成年人", ja: "大人" },
+  ageSenior: { en: "65+", "zh-Hans": "长者 65+", "zh-Hant": "長者 65+", ja: "65歳以上" },
+  mobNone: { en: "Walks unaided", "zh-Hans": "行动自如", "zh-Hant": "行動自如", ja: "自立歩行" },
+  mobWalker: { en: "Uses a walker", "zh-Hans": "用助行器", "zh-Hant": "用助行架", ja: "歩行器" },
+  mobWheelchair: { en: "Uses a wheelchair", "zh-Hans": "用轮椅", "zh-Hant": "用輪椅", ja: "車いす" },
 } satisfies Record<string, Record<Lang, string>>;
 
 /** 开场示例：按当前市场的货币和地名生成，预算约合人民币 3.3 万 */
@@ -421,6 +466,7 @@ export function starters(lang: Lang, m: { name: Record<Lang, string>; currency: 
 }
 
 export const TOOL_LABEL: Record<string, Record<Lang, string>> = {
+  set_household: { en: "Household profile", "zh-Hans": "记录家庭画像", "zh-Hant": "記錄家庭畫像", ja: "暮らし方を保存" },
   set_move_in: { en: "Move-in date", "zh-Hans": "设入住日", "zh-Hant": "設入伙日", ja: "入居日を設定" },
   fit_budget: { en: "Fit to budget", "zh-Hans": "按预算配", "zh-Hant": "按預算配", ja: "予算に合わせる" },
   pool_estimate: { en: "Container sharing", "zh-Hans": "拼柜估算", "zh-Hant": "拼櫃估算", ja: "共同コンテナ試算" },

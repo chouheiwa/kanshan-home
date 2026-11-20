@@ -28,14 +28,14 @@ export type Floorplan = {
   bounds: { minX: number; maxX: number; minZ: number; maxZ: number };
 };
 
-export type Shape = "sofa" | "bed" | "table" | "chair" | "cabinet" | "wardrobe" | "desk" | "lamp" | "rug" | "shelf" | "nightstand";
+export type Shape = "sofa" | "bed" | "table" | "chair" | "cabinet" | "wardrobe" | "desk" | "lamp" | "rug" | "shelf" | "nightstand" | "cushion";
 
 export type CatalogItem = {
   id: string;
   category: string; // sofa / bed / dining_table ...
   shape: Shape;
   name: I18n;
-  styles: string[]; // japandi / modern / nordic / industrial / classic
+  styles: string[]; // japandi / modern / nordic / industrial / classic / luxe / tropical
   w: number; // 宽（沿墙方向）
   d: number; // 深
   h: number;
@@ -48,6 +48,13 @@ export type CatalogItem = {
   cbm: number; // 包装体积（立方米），用于海运估算
   electric?: { voltages: string[]; plugSwap: boolean; certs: string[] }; // 带电产品
   mattress?: [number, number]; // 床：按哪种床垫尺寸做的内框（宽×长，厘米）
+  seats?: number; // 沙发、餐桌、地坐矮桌：能坐几个人
+  seatsMax?: number; // 可延伸餐桌拉开后能坐几个人
+  pairs?: number; // 鞋柜：能放几双鞋
+  seatH?: number; // 坐面高度（米）：沙发、椅子；床是铺好常规床垫后的睡面高度（长者起身、上下床用）
+  arms?: boolean; // 有扶手（长者起身借力）
+  sleeps?: number; // 床能睡几个人；缺省按床宽（1.35 米以上两人）。婴儿床写 1
+  infant?: boolean; // 婴儿床：只给婴儿睡，不算大人床位
   wallAligned: boolean; // 是否靠墙摆放（床、柜、沙发）
   model?: string; // 写实模型（public/models/<id>，Poly Haven CC0）；没有则用程序化外形
 };
@@ -100,10 +107,44 @@ export type Home = {
   project?: string; // 楼盘 / BTO 项目名，用于同项目拼柜
   estateId?: string; // 选了楼盘注册表里的楼盘（estates.ts）
   electric?: ElectricSettings; // 电路设计的需求单和房屋条件
+  units?: Units; // 尺寸单位；缺省按市场（美国用英制）
+  household?: Household; // 家庭画像：几口人、宴客、地坐、祈祷、鞋子、做饭习惯
+  north?: number; // 指北针：户型图上北方相对「图的正上方」顺时针转了多少度（0–359）；缺省 = 没设置，按上北显示
+};
+
+/** 尺寸单位：公制（厘米 / 米）或英制（英寸 / 英尺） */
+export const UNIT_SYSTEMS = ["metric", "imperial"] as const;
+export type Units = (typeof UNIT_SYSTEMS)[number];
+
+/** 家庭成员：只记年龄段、行动能力、是否住家帮佣、睡哪间房；不记姓名、民族或宗教 */
+export const MEMBER_AGES = ["infant", "child", "teen", "adult", "senior"] as const; // 0–2 / 3–12 / 13–17 / 18–64 / 65+
+export type MemberAge = (typeof MEMBER_AGES)[number];
+export const MOBILITY = ["walker", "wheelchair"] as const; // 缺省 = 行动自如
+export type Mobility = (typeof MOBILITY)[number];
+export type Member = {
+  id: string;
+  age: MemberAge;
+  mobility?: Mobility;
+  helper?: boolean; // 住家帮佣（外佣）
+  roomId?: string; // 睡哪间房（可不填）
+};
+
+/** 家庭画像：只记生活习惯，不记民族或宗教身份。规则见 household.ts */
+export type Household = {
+  members?: Member[]; // 家庭成员；填了以后常住人数 = 成员数
+  cats?: number;
+  dogs?: number;
+  people?: number; // 常住人数（没填成员时用）
+  guests?: number; // 宴客时同桌最多几人（0 = 很少在家请客）
+  floorSeating?: boolean; // 习惯席地而坐（地垫、矮桌）
+  prayerSpace?: boolean; // 需要一块固定的礼拜 / 祈祷空地
+  altar?: boolean; // 需要神台 / 佛龛 / 祈祷柜
+  shoes?: number; // 全家鞋子大约几双
+  heavyCooking?: boolean; // 常爆炒、油炸、煮咖喱，油烟重
 };
 
 /** 属于房屋的字段：只存在房屋里，读方案时由 store.ts 合并进来，写方案时改到的写回房屋。 */
-export const HOME_FIELDS = ["market", "awaitingFloorplan", "floorplanRevision", "floorplanId", "importedFloorplan", "access", "utilityPoints", "moveIn", "project", "estateId", "electric"] as const;
+export const HOME_FIELDS = ["market", "awaitingFloorplan", "floorplanRevision", "floorplanId", "importedFloorplan", "access", "utilityPoints", "moveIn", "project", "estateId", "electric", "units", "household", "north"] as const;
 export type HomeField = (typeof HOME_FIELDS)[number];
 
 export type Design = {
@@ -125,6 +166,9 @@ export type Design = {
   project?: string;
   estateId?: string;
   electric?: ElectricSettings;
+  units?: Units;
+  household?: Household;
+  north?: number;
   placements: Placement[];
   messages: ChatTurn[];
   notes: Evidence[]; // 智能体引用过的知乎经验
@@ -165,7 +209,7 @@ export const DEFAULT_ACCESS: Access = { doorW: 0.9, doorH: 2.1, liftDoorW: 0.9, 
 
 export const RESULT_KINDS = ["design", "walls", "panorama", "panorama-image", "utilities", "electrical", "upload"] as const;
 export type ChatArtifact = { kind: (typeof RESULT_KINDS)[number]; revision: number; roomId?: string };
-export type ChatTurn = { role: "user" | "assistant"; content: string; tools?: ToolTrace[]; artifacts?: ChatArtifact[] };
+export type ChatTurn = { role: "user" | "assistant"; content: string; tools?: ToolTrace[]; artifacts?: ChatArtifact[]; rooms?: string[] }; // rooms：这一轮只改哪些房间（缺省 = 全屋）
 export type ToolTrace = { name: string; summary: string; ok: boolean };
 
 export type Evidence = { query: string; quote: string; author: string; url: string; verified: boolean; stance?: "pro" | "con"; decision?: string };
@@ -206,7 +250,7 @@ export type Budget = {
   shipDays: string;
 };
 
-export type ComplianceKind = "electric" | "access" | "size" | "climate" | "quarantine" | "fragile" | "local";
+export type ComplianceKind = "electric" | "access" | "size" | "climate" | "quarantine" | "fragile" | "local" | "household";
 export type ComplianceIssue = { uid: string; itemId: string; level: "info" | "warn" | "risk"; kind: ComplianceKind; message: I18n };
 
 export type AgentEvent =

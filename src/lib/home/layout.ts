@@ -157,15 +157,16 @@ function pairedCandidates(item: CatalogItem, anchor: { p: Placement; item: Catal
     const p = toWorld(lx, lz);
     out.push({ ...p, rot: rot ?? facing(p), score: out.length });
   };
-  if (item.shape === "chair" && (ai.shape === "table" || ai.shape === "desk")) {
+  if ((item.shape === "chair" || item.shape === "cushion") && (ai.shape === "table" || ai.shape === "desk")) {
     if (ai.shape === "desk") push(0, ai.d / 2 + item.d / 2 + 0.02);
     else {
-      // 长桌：两条长边各放两把，再放两端；圆桌：四面
+      // 长桌：两条长边按每 0.65 米一个座位排（至少两个），再放两端；圆桌：四面
       const gapZ = ai.d / 2 + item.d / 2 + 0.02; // 紧贴桌边（重叠检查不允许塞进桌下）
       const gapX = ai.w / 2 + item.d / 2 + 0.02;
       const long = ai.w > ai.d + 0.2;
       if (long) {
-        for (const lx of [-ai.w / 4, ai.w / 4]) {
+        const n = Math.max(2, Math.floor(ai.w / 0.65));
+        for (const lx of Array.from({ length: n }, (_, i) => -ai.w / 2 + (ai.w * (i + 0.5)) / n)) {
           push(lx, gapZ);
           push(lx, -gapZ);
         }

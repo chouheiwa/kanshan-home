@@ -15,10 +15,13 @@ export async function POST(req: Request, ctx: { params: Promise<{ id: string }> 
   const design = await loadDesign(id);
   if (!design) return Response.json({ error: "not found" }, { status: 404 });
   let message: string;
+  let rooms: string[] | undefined;
   try {
     const body = JSON.parse((await readBody(req, 32 * 1024)).toString("utf8"));
     if (typeof body?.message !== "string" || !body.message.trim() || body.message.length > 8000) throw new Error();
     message = body.message.trim();
+    // 只改选中的房间：房间 id 由 runAgent 按户型再核对一次
+    if (Array.isArray(body.rooms)) rooms = body.rooms.filter((r: unknown): r is string => typeof r === "string" && r.length <= 80).slice(0, 30);
   } catch (e) {
     return Response.json({ error: "Send a message of 1 to 8000 characters." }, { status: e instanceof BodyTooLarge ? 413 : 400 });
   }
@@ -41,7 +44,7 @@ export async function POST(req: Request, ctx: { params: Promise<{ id: string }> 
       const ping = setInterval(() => write(": keep-alive\n\n"), 10_000);
       try {
         // 智能体回合可能几分钟：用合并模式，期间别的修改（拖家具、工厂回价）照常写入，结束时只合并这一轮改过的字段
-        const next = await updateDesign(id, (current) => runAgent(current, message.trim(), send), { merge: true });
+        const next = await updateDesign(id, (current) => runAgent(current, message.trim(), send, { rooms }), { merge: true });
         if (!next) throw new Error("Design no longer exists.");
         send({ type: "design", design: next });
         send({ type: "done" });

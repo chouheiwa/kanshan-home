@@ -3,7 +3,7 @@
 // 知乎相关的小组件：风险提示配知乎讨论、发配家实录到知乎、可以回答的知乎问题。
 import { useEffect, useState } from "react";
 import type { ComplianceIssue, Lang } from "@/lib/home/types";
-import { Gloss } from "./Gloss";
+import { QuoteGloss } from "./QuoteGloss";
 
 type Thread = { title: string; url: string; author: string; votes: number };
 type Signal = { kind: ComplianceIssue["kind"]; query: string; count: number; top: Thread[]; quote?: { text: string; author: string; url: string } };
@@ -54,7 +54,7 @@ export function ZhihuSignals({ designId, issues, lang, labels }: { designId: str
             {s.quote && (
               <blockquote className="zh-quote">
                 “{s.quote.text}” <a href={s.quote.url} target="_blank" rel="noreferrer">— {s.quote.author}</a> <span className="muted tiny">{L.verified[lang]}</span>
-                <Gloss text={s.quote.text} lang={lang} />
+                <QuoteGloss text={s.quote.text} lang={lang} />
               </blockquote>
             )}
             {s.top.map((x) => (
