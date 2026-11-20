@@ -3,7 +3,18 @@
 // UV 单位为米：ShapeGeometry 的 UV 直接取形状坐标，所以 1 个纹理周期 = 1 米 × repeat 的倒数。
 import * as THREE from "three";
 
-const cache = new Map<string, THREE.Texture>();
+const rendererCaches = new WeakMap<THREE.WebGLRenderer, Map<string, THREE.Texture>>();
+const fallbackCache = new Map<string, THREE.Texture>();
+
+function storeFor(gl?: THREE.WebGLRenderer): Map<string, THREE.Texture> {
+  if (!gl) return fallbackCache;
+  let m = rendererCaches.get(gl);
+  if (!m) {
+    m = new Map();
+    rendererCaches.set(gl, m);
+  }
+  return m;
+}
 
 function rng(seed: number) {
   let s = seed >>> 0;
@@ -16,18 +27,19 @@ function shadeHex(hex: string, k: number) {
   return `#${c.getHexString()}`;
 }
 
-function finish(canvas: HTMLCanvasElement, key: string, repeat: number, srgb = true) {
+function finish(canvas: HTMLCanvasElement, key: string, repeat: number, srgb = true, gl?: THREE.WebGLRenderer) {
   const t = new THREE.CanvasTexture(canvas);
   t.wrapS = t.wrapT = THREE.RepeatWrapping;
   t.repeat.set(repeat, repeat);
   t.anisotropy = 8;
   if (srgb) t.colorSpace = THREE.SRGBColorSpace;
-  cache.set(key, t);
+  storeFor(gl).set(key, t);
   return t;
 }
 
 /** 橡木地板：一个纹理周期 1.2m，宽 15cm 的板条错缝排列 */
-export function woodFloor(base = "#c9a27a"): THREE.Texture {
+export function woodFloor(base = "#c9a27a", gl?: THREE.WebGLRenderer): THREE.Texture {
+  const cache = storeFor(gl);
   const key = `floor-${base}`;
   if (cache.has(key)) return cache.get(key)!;
   const S = 1024;
@@ -63,11 +75,12 @@ export function woodFloor(base = "#c9a27a"): THREE.Texture {
     g.fillStyle = shadeHex(base, -0.2);
     g.fillRect(0, i * h, S, 2);
   }
-  return finish(c, key, 1 / 1.2);
+  return finish(c, key, 1 / 1.2, true, gl);
 }
 
 /** 瓷砖：60cm 方砖，浅色勾缝 */
-export function tiles(base = "#e9e6e0", size = 0.6): THREE.Texture {
+export function tiles(base = "#e9e6e0", size = 0.6, gl?: THREE.WebGLRenderer): THREE.Texture {
+  const cache = storeFor(gl);
   const key = `tile-${base}-${size}`;
   if (cache.has(key)) return cache.get(key)!;
   const S = 512;
@@ -97,11 +110,12 @@ export function tiles(base = "#e9e6e0", size = 0.6): THREE.Texture {
     g.fillRect(i * t - 2, 0, 4, S);
     g.fillRect(0, i * t - 2, S, 4);
   }
-  return finish(c, key, 1 / (size * n));
+  return finish(c, key, 1 / (size * n), true, gl);
 }
 
 /** 家具用木纹（贴在 0~1 UV 的盒子面上） */
-export function woodGrain(base: string): THREE.Texture {
+export function woodGrain(base: string, gl?: THREE.WebGLRenderer): THREE.Texture {
+  const cache = storeFor(gl);
   const key = `grain-${base}`;
   if (cache.has(key)) return cache.get(key)!;
   const S = 512;
@@ -122,11 +136,12 @@ export function woodGrain(base: string): THREE.Texture {
     g.stroke();
   }
   g.globalAlpha = 1;
-  return finish(c, key, 1);
+  return finish(c, key, 1, true, gl);
 }
 
 /** 羊毛 / 织物：细噪点，让布面不那么塑料 */
-export function fabric(base: string, coarse = false): THREE.Texture {
+export function fabric(base: string, coarse = false, gl?: THREE.WebGLRenderer): THREE.Texture {
+  const cache = storeFor(gl);
   const key = `fabric-${base}-${coarse}`;
   if (cache.has(key)) return cache.get(key)!;
   const S = 256;
@@ -145,10 +160,11 @@ export function fabric(base: string, coarse = false): THREE.Texture {
     img.data[i + 2] += n;
   }
   g.putImageData(img, 0, 0);
-  return finish(c, key, coarse ? 3 : 2);
+  return finish(c, key, coarse ? 3 : 2, true, gl);
 }
 
-export function stripePaper(base: string, repeat: number): THREE.Texture {
+export function stripePaper(base: string, repeat: number, gl?: THREE.WebGLRenderer): THREE.Texture {
+  const cache = storeFor(gl);
   const key = `wall-stripe-${base}-${repeat}`;
   if (cache.has(key)) return cache.get(key)!;
   const canvas = document.createElement("canvas");
@@ -160,5 +176,5 @@ export function stripePaper(base: string, repeat: number): THREE.Texture {
   ctx.fillRect(7, 0, 21, 64);
   ctx.fillStyle = shadeHex(base, 0.028);
   ctx.fillRect(30, 0, 3, 64);
-  return finish(canvas, key, repeat);
+  return finish(canvas, key, repeat, true, gl);
 }

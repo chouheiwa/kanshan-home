@@ -23,6 +23,7 @@ import { BudgetExtras, PoolCard, QuotesCard, SetMatchCard, SimilarCard, Timeline
 import { GlossaryCard, gloss } from "./Gloss";
 import { HouseholdCard } from "./Household";
 import { NorthArrow } from "./NorthArrow";
+import { useActionDialog } from "./ActionDialog";
 import { fmtArea, fmtDims, fmtVolume, inputOf, inputRange, inputUnit, metresFrom, unitsOf } from "@/lib/home/units";
 import type { Household, Units } from "@/lib/home/types";
 
@@ -78,6 +79,8 @@ export default function Studio({ homeId }: { homeId: string }) {
   const fp = st?.design.awaitingFloorplan ? null : st?.design.importedFloorplan ?? presetFloorplan;
   const readyPlan = fp && (!st?.design.floorplanId || fp.id === st.design.floorplanId) ? fp : null;
   const t = (k: keyof typeof T) => T[k][lang];
+  const { confirm: askConfirm, prompt: askPrompt, dialog: actionDialog } = useActionDialog(t);
+  const chatAbort = useRef<AbortController | null>(null);
   const market = markets.find((m) => m.code === st?.design.market);
 
   const refreshHome = useCallback(async () => {
@@ -130,7 +133,7 @@ export default function Studio({ homeId }: { homeId: string }) {
         try {
           l = (localStorage.getItem("kanshan-lang") as Lang) || "en";
         } catch {}
-        await fetch(`/api/homes/${homeId}/designs`, { method: "POST", body: JSON.stringify({ lang: l }) });
+        await fetch(`/api/homes/${homeId}/designs`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ lang: l }) });
         summary = await fetch(`/api/homes/${homeId}`).then((r) => r.json());
       }
       setHome(summary);
@@ -180,7 +183,7 @@ export default function Studio({ homeId }: { homeId: string }) {
     setSaving(true);
     setError("");
     try {
-      const res = await fetch(`/api/designs/${state.design.id}`, { method: "PATCH", body: JSON.stringify(body) });
+      const res = await fetch(`/api/designs/${state.design.id}`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
       const data: State & { error?: string } = await res.json();
       if (!res.ok) throw new Error(data.error ?? `HTTP ${res.status}`);
       setSt(data);
@@ -236,7 +239,7 @@ export default function Studio({ homeId }: { homeId: string }) {
     setUndoN(undoStack.current.length);
     undoing.current = true;
     try {
-      const res = await fetch(`/api/designs/${st.design.id}`, { method: "PATCH", body: JSON.stringify({ restore: snap }) });
+      const res = await fetch(`/api/designs/${st.design.id}`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ restore: snap }) });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error ?? `HTTP ${res.status}`);
       setSt(data);
@@ -251,13 +254,20 @@ export default function Studio({ homeId }: { homeId: string }) {
   async function moveItem(uid: string, x: number, z: number) {
     if (!st || locked) return;
     const prev = st;
+    // 乐观更新时不入撤销栈，等服务端校验通过后再记录，避免非法回弹污染撤销栈
+    undoing.current = true;
     setSt({ ...st, design: { ...st.design, placements: st.design.placements.map((p) => (p.uid === uid ? { ...p, x, z } : p)) } });
     try {
-      const res = await fetch(`/api/designs/${st.design.id}`, { method: "PATCH", body: JSON.stringify({ movePlacement: { uid, x, z } }) });
+      const res = await fetch(`/api/designs/${st.design.id}`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ movePlacement: { uid, x, z } }) });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error ?? `HTTP ${res.status}`);
+      undoStack.current.push({ placements: prev.design.placements, finishes: prev.design.finishes });
+      if (undoStack.current.length > 20) undoStack.current.shift();
+      setUndoN(undoStack.current.length);
+      undoing.current = true;
       setSt(data);
     } catch (e) {
+      undoing.current = true;
       setSt(prev);
       setError((e as Error).message);
     }
@@ -265,7 +275,7 @@ export default function Studio({ homeId }: { homeId: string }) {
 
   async function newPlan(from?: string) {
     if (locked) return;
-    const r = await fetch(`/api/homes/${homeId}/designs`, { method: "POST", body: JSON.stringify({ lang, from }) });
+    const r = await fetch(`/api/homes/${homeId}/designs`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ lang, from }) });
     if (!r.ok) return setError((await r.json()).error ?? `HTTP ${r.status}`);
     const d: Design = await r.json();
     await refreshHome();
@@ -274,12 +284,12 @@ export default function Studio({ homeId }: { homeId: string }) {
 
   async function renamePlan(current: PlanSummary | undefined) {
     if (!st) return;
-    const title = prompt(t("namePrompt"), current?.title ?? "");
+    const title = await askPrompt(t("namePrompt"), current?.title ?? "");
     if (title !== null) await patch({ title });
   }
 
   async function deletePlan() {
-    if (!st || !home || home.plans.length < 2 || !confirm(t("confirmDeletePlan"))) return;
+    if (!st || !home || home.plans.length < 2 || !(await askConfirm(t("confirmDeletePlan"), { danger: true }))) return;
     const r = await fetch(`/api/designs/${st.design.id}`, { method: "DELETE" });
     if (!r.ok) return setError((await r.json()).error ?? `HTTP ${r.status}`);
     const next = home.plans.find((p) => p.id !== st.design.id)!;
@@ -289,9 +299,9 @@ export default function Studio({ homeId }: { homeId: string }) {
 
   async function renameHome() {
     if (!home) return;
-    const name = prompt(t("namePrompt"), home.name);
+    const name = await askPrompt(t("namePrompt"), home.name);
     if (name === null) return;
-    const r = await fetch(`/api/homes/${homeId}`, { method: "PATCH", body: JSON.stringify({ name }) });
+    const r = await fetch(`/api/homes/${homeId}`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name }) });
     if (r.ok) setHome(await r.json());
   }
 
@@ -332,10 +342,17 @@ export default function Studio({ homeId }: { homeId: string }) {
     if (!base) setInput("");
     let queuedExport: ChatArtifact | undefined;
     const rooms = base ? [] : scope;
+    const controller = new AbortController();
+    chatAbort.current = controller;
     setError("");
     setPending({ user: text, tools: [], artifacts: [], rooms });
     try {
-      const res = await fetch(`/api/designs/${current.design.id}/chat`, { method: "POST", body: JSON.stringify({ message: text, ...(rooms.length ? { rooms } : {}) }) });
+      const res = await fetch(`/api/designs/${current.design.id}/chat`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ message: text, ...(rooms.length ? { rooms } : {}) }),
+        signal: controller.signal,
+      });
       if (!res.ok || !res.body) throw new Error((await res.json()).error ?? `HTTP ${res.status}`);
       const reader = res.body.getReader();
       const dec = new TextDecoder();
@@ -367,10 +384,16 @@ export default function Studio({ homeId }: { homeId: string }) {
       if (queuedExport) showArtifact(queuedExport);
       setPending(null);
     } catch (e) {
-      setError((e as Error).message);
+      if (controller.signal.aborted) {
+        setError(t("chatStopped"));
+      } else {
+        setError((e as Error).message);
+      }
       if (!base) setInput(text);
       await refresh(current.design.id).catch(() => {});
       setPending(null);
+    } finally {
+      if (chatAbort.current === controller) chatAbort.current = null;
     }
   }
 
@@ -409,7 +432,7 @@ export default function Studio({ homeId }: { homeId: string }) {
   const importDialog = importOpen && (
     <FloorplanImport lang={lang} units={units} onClose={() => setImportOpen(false)} onSave={async (plan) => {
       const replacing = !design.awaitingFloorplan;
-      if (replacing && !confirm(t("switchFp"))) return false;
+      if (replacing && !(await askConfirm(t("switchFp"), { danger: true }))) return false;
       const resume = design.messages.at(-1)?.artifacts?.some((artifact) => artifact.kind === "upload");
       const attached = await update(st, { importedFloorplan: plan, expectedFloorplanRevision: design.floorplanRevision ?? 0, replacePlan: replacing });
       if (!attached) return false;
@@ -422,10 +445,10 @@ export default function Studio({ homeId }: { homeId: string }) {
   const samplePicker = (
     <label className="inline-field">
       <span>{t("useSample")}</span>
-      <select value="" disabled={locked} onChange={(e) => {
+      <select value="" disabled={locked} onChange={async (e) => {
         const id = e.target.value;
         if (!id) return;
-        if (!design.awaitingFloorplan && !confirm(t("switchFp"))) return;
+        if (!design.awaitingFloorplan && !(await askConfirm(t("switchFp"), { danger: true }))) return;
         void patch({ floorplanId: id });
       }}>
         <option value="" disabled>{t("chooseHome")}</option>
@@ -448,6 +471,7 @@ export default function Studio({ homeId }: { homeId: string }) {
 
   return (
     <div className="studio">
+      {actionDialog}
       {importDialog}
       <header className="studio-head">
         <Brand label={t("backHomes")} />
@@ -573,7 +597,13 @@ export default function Studio({ homeId }: { homeId: string }) {
             />
             <div className="chat-input-bar">
               <button className="icon-btn" type="button" disabled={locked} onClick={() => setImportOpen(true)} aria-label={t("uploadPlan")} title={t("uploadPlan")}><Icon name="plus" /></button>
-              <button className="send-btn" disabled={locked || !input.trim()} aria-label={t("send")}><Icon name="send" /></button>
+              {pending ? (
+                <button className="btn-pill ghost small stop-btn" type="button" onClick={() => chatAbort.current?.abort()}>
+                  ■ {t("stop")}
+                </button>
+              ) : (
+                <button className="send-btn" disabled={locked || !input.trim()} aria-label={t("send")}><Icon name="send" /></button>
+              )}
             </div>
           </form>
         </section>
@@ -747,7 +777,7 @@ export default function Studio({ homeId }: { homeId: string }) {
           <HouseholdCard key={design.homeId} value={design.household} t={t} lang={lang} locked={locked} onSave={(household) => patch({ household })}
             rooms={readyPlan?.rooms.filter((r) => r.kind === "bedroom" || r.kind === "other" || r.kind === "living").map((r) => ({ id: r.id, name: r.name[lang] }))} />
 
-          {design.placements.length > 0 && !pending && <ComparePlans designId={design.id} version={JSON.stringify(design.placements) + design.market + design.messages.length + JSON.stringify(design.quotes ?? [])} t={t} lang={lang} currency={b.currency} onApply={(s) => { setSt(s); void refreshHome(); }} />}
+          {design.placements.length > 0 && !pending && <ComparePlans designId={design.id} version={JSON.stringify(design.placements) + design.market + design.messages.length + JSON.stringify(design.quotes ?? [])} rooms={scoped} roomNames={scoped.map(roomName)} t={t} lang={lang} currency={b.currency} onApply={(s) => { setSt(s); void refreshHome(); }} />}
 
           {design.placements.length > 0 && market && (() => {
             const flow = { st, market, lang, t, locked, onState: (s: State) => { setSt(s); void refreshHome(); }, patch: (body: Record<string, unknown>) => patch(body as DesignPatch) };

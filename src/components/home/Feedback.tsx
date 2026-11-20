@@ -29,7 +29,7 @@ export function FeedbackWidget({ token, itemId, initial, lang, compact = false }
     if (!token || busy) return;
     setBusy(true);
     try {
-      const r = await fetch(`/api/share/${token}/feedback`, { method: "POST", body: JSON.stringify({ itemId, ...body }) });
+      const r = await fetch(`/api/share/${token}/feedback`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ itemId, ...body }) });
       const j = await r.json();
       if (r.ok) {
         setFb(j.feedback);

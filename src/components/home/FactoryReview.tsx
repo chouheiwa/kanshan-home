@@ -33,7 +33,7 @@ export function FactoryReview({ designId, factory, lang, canReview }: { designId
     setBusy(true);
     setError("");
     try {
-      const r = await fetch(`/api/designs/${designId}/factory-review`, { method: "POST", body: JSON.stringify({ factory, rating, tags, comment }) });
+      const r = await fetch(`/api/designs/${designId}/factory-review`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ factory, rating, tags, comment }) });
       const j = await r.json();
       if (!r.ok) throw new Error(j.error ?? `HTTP ${r.status}`);
       setDone(true);

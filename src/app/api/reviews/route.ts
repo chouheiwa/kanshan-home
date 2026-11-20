@@ -35,10 +35,19 @@ export async function POST(req: Request) {
   }
 
   const enc = new TextEncoder();
+  let open = true;
   const stream = new ReadableStream({
     async start(controller) {
-      const send = (e: ReviewEvent) => controller.enqueue(enc.encode(`data: ${JSON.stringify(e)}\n\n`));
-      const ping = setInterval(() => controller.enqueue(enc.encode(": keep-alive\n\n")), 10_000);
+      const write = (chunk: string) => {
+        if (!open) return;
+        try {
+          controller.enqueue(enc.encode(chunk));
+        } catch {
+          open = false;
+        }
+      };
+      const send = (e: ReviewEvent) => write(`data: ${JSON.stringify(e)}\n\n`);
+      const ping = setInterval(() => write(": keep-alive\n\n"), 10_000);
       try {
         const result = await reviewQuote(
           { imagePath: image ? path.join(reviewDir(id), image) : undefined, text },
@@ -50,8 +59,16 @@ export async function POST(req: Request) {
         send({ type: "error", message: (e as Error).message });
       } finally {
         clearInterval(ping);
-        controller.close();
+        if (open) {
+          open = false;
+          try {
+            controller.close();
+          } catch {}
+        }
       }
+    },
+    cancel() {
+      open = false;
     },
   });
   return new Response(stream, { headers: { "Content-Type": "text/event-stream", "Cache-Control": "no-cache" } });

@@ -6,6 +6,7 @@ import { MARKETS } from "@/lib/home/markets";
 import type { HomeSummary, PlanSummary } from "@/lib/home/summary";
 import type { Lang } from "@/lib/home/types";
 import { fmtArea } from "@/lib/home/units";
+import { useActionDialog } from "./ActionDialog";
 import { Brand, Icon, LangSwitch, PlanOutlineSvg, ago, checkLabel, count, money, useLang, type Translate } from "./ui";
 
 const marketName = (code: string, lang: Lang) => MARKETS.find((m) => m.code === code)?.name[lang] ?? code;
@@ -16,6 +17,7 @@ const homeLink = (h: HomeSummary, p?: PlanSummary) => `/h/${h.id}${p ? `?plan=${
 
 export default function HomesPage() {
   const [lang, setLang, t] = useLang();
+  const { confirm: askConfirm, prompt: askPrompt, dialog: actionDialog } = useActionDialog(t);
   const [homes, setHomes] = useState<HomeSummary[] | null>(null);
   const [error, setError] = useState("");
 
@@ -37,9 +39,9 @@ export default function HomesPage() {
   }, []);
 
   async function rename(h: HomeSummary) {
-    const name = prompt(t("namePrompt"), homeName(h, lang, t));
+    const name = await askPrompt(t("namePrompt"), homeName(h, lang, t));
     if (name === null) return;
-    const r = await fetch(`/api/homes/${h.id}`, { method: "PATCH", body: JSON.stringify({ name }) });
+    const r = await fetch(`/api/homes/${h.id}`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name }) });
     if (r.ok) {
       const next: HomeSummary = await r.json();
       setHomes((list) => list?.map((x) => (x.id === h.id ? next : x)) ?? null);
@@ -47,7 +49,7 @@ export default function HomesPage() {
   }
 
   async function remove(h: HomeSummary) {
-    if (!confirm(t("confirmDeleteHome"))) return;
+    if (!(await askConfirm(t("confirmDeleteHome"), { danger: true }))) return;
     const r = await fetch(`/api/homes/${h.id}`, { method: "DELETE" });
     if (r.ok) setHomes((list) => list?.filter((x) => x.id !== h.id) ?? null);
   }
@@ -73,6 +75,7 @@ export default function HomesPage() {
 
   return (
     <div className="page">
+      {actionDialog}
       <header className="site-head">
         <div className="site-brand">
           <Brand label={t("myHomes")} />

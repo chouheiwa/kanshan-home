@@ -109,6 +109,14 @@ const MIGRATIONS: ((db: DatabaseSync) => void)[] = [
       CREATE INDEX IF NOT EXISTS factory_reviews_factory ON factory_reviews (factory);
     `);
   },
+  // 8：房屋表增加 estate_id 索引列，避免同楼盘查询全表扫描 json_extract
+  (db) => {
+    db.exec(`
+      ALTER TABLE homes ADD COLUMN estate_id TEXT;
+      UPDATE homes SET estate_id = json_extract(data, '$.estateId') WHERE estate_id IS NULL;
+      CREATE INDEX IF NOT EXISTS homes_estate ON homes (estate_id);
+    `);
+  },
 ];
 
 /** 当前数据库版本（迁移的个数） */
@@ -195,6 +203,11 @@ export function cacheGet<T>(key: string): T | undefined {
   return JSON.parse(String(row.value)) as T;
 }
 
+let cacheWrites = 0;
+
 export function cacheSet(key: string, value: unknown, ttlMs: number) {
-  db().prepare("INSERT OR REPLACE INTO kv_cache (key, value, expires_at) VALUES (?, ?, ?)").run(key, JSON.stringify(value), Date.now() + ttlMs);
+  const now = Date.now();
+  const conn = db();
+  conn.prepare("INSERT OR REPLACE INTO kv_cache (key, value, expires_at) VALUES (?, ?, ?)").run(key, JSON.stringify(value), now + ttlMs);
+  if (++cacheWrites % 50 === 0) conn.prepare("DELETE FROM kv_cache WHERE expires_at < ?").run(now);
 }

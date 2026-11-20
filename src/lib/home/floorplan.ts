@@ -50,7 +50,7 @@ function loadRealsee(): Floorplan {
   const toW = (p: RawPt): Pt => ({ x: round((p.x - o.x) / 1000), z: round(-(p.y - o.y) / 1000) });
 
   const rooms0: Room[] = raw.computed_data.floor_datas[0].rooms.map((r) => {
-    const meta = ROOM_NAMES[r.name] ?? { kind: "other" as const, name: { en: r.name, "zh-Hant": r.name, ja: r.name } };
+    const meta = ROOM_NAMES[r.name] ?? { kind: "other" as const, name: { en: r.name, "zh-Hans": r.name, "zh-Hant": r.name, ja: r.name } };
     return { id: r.id, kind: meta.kind, name: meta.name, polygon: dedupe(r.path.map(toW)), area: round(r.size / 1e6, 1) };
   });
   // 同一扇门在两侧房间各记一次，按位置去重

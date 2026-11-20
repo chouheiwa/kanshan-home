@@ -86,6 +86,7 @@ export default function NewHome() {
     try {
       const res = await fetch("/api/homes", {
         method: "POST",
+        headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           name: name.trim(), market, lang,
           floorplanId: choice.kind === "sample" ? choice.id : null,
@@ -100,6 +101,7 @@ export default function NewHome() {
       if (qsOn) {
         const sr = await fetch(`/api/homes/${data.home.id}/starter`, {
           method: "POST",
+          headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ style: qsStyle, occupants: qsOcc, budget: Number(qsBudget) || undefined, lang }),
         });
         const sj = await sr.json();

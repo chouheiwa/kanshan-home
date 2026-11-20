@@ -11,17 +11,17 @@
 ```
 ① 选楼盘和户型     「登加某期 BTO 四房式」→ 自动带出户型、拿钥匙日期、拼柜分组（也可以上传 PNG / DXF / DWG 户型图）
 ② 说需求           「日系原木风，客厅加主卧，6000 新币」
-③ AI 出方案        看山师傅调用工具逐件摆放，3D 实时更新；摆放、价格、合规都由程序计算
+③ AI 出方案        看山师傅调用工具摆放家具，3D 实时更新；摆放、价格、合规都由程序计算
 ④ 算清楚           到岸价 = 出厂价 + 国内拖车报关 + 海运（拼箱 / 整柜取便宜）+ 保险 + 关税 + 销售税 + 上门安装
                    附可能区间和本地零售对比（「约省 46%」）
-⑤ 下单前检查       电器认证和插头、能否进门进电梯、床垫尺寸、湿热气候、天然纤维检疫、易碎件、组屋防空房
+⑤ 下单前检查       电器认证和插头、能否进门进电梯、床垫尺寸、湿热气候、天然纤维检疫、易碎件、组屋防空房、家庭成员安全
                    每类提示配知乎上的相关讨论和一句逐字核对过的过来人原话
-⑥ 方案对比         省钱版 / 当前 / 品质版，或输入目标预算自动换款
+⑥ 方案对比         省钱版 / 当前 / 品质版，或输入目标预算自动换款（支持按选中房间局部换款）
 ⑦ 效果图           服务器上 Blender Cycles 渲染（M 系列 GPU 预览约 15 秒）
 ⑧ 导出             给自己的采购清单（可存 PDF、可发只读分享链接）+ 给每间工厂的简体中文询价单
 ⑨ 落单             入住日倒排时间线、订单进度；工厂在线回价 / 贴微信回复 → 逐项审阅 → 按实价算到岸价
                    验货清单、到货验收清单；「配家实录」一键复制并打开知乎写文章，附可以去回答的知乎问题
-⑩ 同楼盘           社群页看邻居的匿名汇总（热门选款、预算中位数、全楼盘拼柜）；发起或加入拼单，
+⑩ 同楼盘           社群页看邻居的匿名汇总（热门选款、预算中位数、全楼盘拼柜、匿名画廊）；发起或加入拼单，
                    截单后自动合并成按工厂分组的询价单（匿名户号、按户分开包装、阶梯价）
 ⑪ 装修报价核对     贴装修公司（ID）的报价或上传截图：电工项目和按家具算出的点位比，
                    定制柜（按英尺）和户型里的可用墙长比；另查逐行算术、合计、单价区间、持牌电工、防空房
@@ -30,19 +30,6 @@
 大模型只负责理解需求、做决定和调用工具；所有数字都由程序计算。对话模型接任意 OpenAI 兼容接口（默认 DeepSeek）。
 
 ## 快速开始
-對話可以揀「作用範圍」：全屋，或者一間 / 幾間房。揀咗房之後，看山師傅淨係改呢啲房嘅傢俬（工具層會拒絕改範圍外嘅傢俬），省錢版 / 品質版同按預算配都淨係喺呢啲房換款；3D 入面選中嘅房會高亮。
-
-家庭成員（`src/lib/home/members.ts`）：每個人記年齡段（BB / 小朋友 / 青少年 / 成年 / 65 歲以上）、用唔用助行架或者輪椅、係唔係住家姐姐、瞓邊間房，另外記貓狗數目；有「三代同堂」「有小朋友」「三代同堂 + 姐姐」「長者夫婦」「兩人一貓」等快速範本。落單前檢查會核對：除 BB 外每人有冇床位（分咗房就逐間核對）、BB 有冇嬰兒床；長者嘅客廳座高（45 cm 以上、有扶手）同床高（45–55 cm）；助行架 / 輪椅喺床邊、座位前、櫃門前有冇 90 cm 通道，輪椅有冇 1.5 米迴轉空位；有小朋友時高櫃防傾倒、枱角圓角、碌架床、每人一張書枱；住家姐姐有冇自己嘅床同衣櫃，用防空房做姐姐房嘅限制；養貓時易抓爛嘅面料。美國市場另外檢查 STURDY 防傾倒（衣物收納櫃）、嬰兒床同碌架床嘅 CPC 證書，並寫入詢價單。目錄加咗高座梳化、高座扶手椅、加高床、單人床、碌架床、嬰兒床、兒童升降書枱、窄身衣櫃。
-
-指北針：新增房屋嘅「戶型預覽」同工作台「戶型和牆體」右上角都有指北針，拖動指針（或者用方向鍵）對準實際嘅北方，角度存喺房屋入面（換戶型會清走）。未設定時按上北畫成虛線；看山師傅同祈禱空位提示會用到呢個方向。
-
-家庭畫像（`src/lib/home/household.ts`）：常住人數、請客最多幾人同枱、習慣坐地、要唔要祈禱空位或神枱 / 佛龕、全家幾多對鞋、煮飯油煙大唔大。淨係記生活習慣，唔記宗教或者民族。落單前檢查會核對餐枱同沙發座位、坐地要嘅空位、祈禱空位、鞋櫃容量、近廚房嘅布藝傢俬；目錄加咗 8–10 人餐枱、伸縮餐枱、L / U 形沙發、矮枱同地墊、大地氈、神枱 / 祈禱櫃、鞋櫃，同埋輕奢、熱帶兩種風格。
-
-術語白話（`src/lib/home/glossary.ts`）：拼箱、整櫃、立方米、ISPM-15、起訂量、詢價單、到岸價、清關、訂金、驗貨、熏蒸、電器認證、漏電保護等 21 個詞，四種語言各有一句白話。界面同看山師傅嘅回覆入面第一次出現嘅術語會加虛線，撳一下或者滑鼠移上去就睇到解釋；導出頁文末列出用到嘅術語。
-
-尺寸單位：每間屋可以揀公制（cm / m / m²）或者英制（in / ft / sq ft），美國默認英制。家具尺寸、房間面積、送貨尺寸、床褥提示、電路點位高度同導出頁都跟住換；海運體積照用立方米（運費按呢個計），英制時附立方呎。詢價單照用厘米寫俾工廠，美國用戶嘅床褥要求附英寸。
-
-其他輔助：按目標預算自動換款（`fit_budget`）、貼本地商店貨品描述 / 截圖「搵工廠同款」並計加入方案後嘅到岸增量、知乎正反兩方原話（`zhihu_perspectives`）。
 
 需要 **Node 22.13 或以上**（用到 Node 自带的 `node:sqlite`，`.nvmrc` 写的是 22.21.1）。
 
@@ -50,7 +37,7 @@
 npm install
 cp .env.example .env.local      # 填 LLM_API_KEY；知乎功能需要 ZHIHU_ACCESS_SECRET 或本机已登录的 zhihu-cli
 npm run dev                     # http://localhost:3000
-npm test                        # 全部单元测试（不需要任何 key）
+npm run check                   # TypeScript 类型检查 + 全部单元测试（不需要任何 key）
 ```
 
 - **数据**：存在 SQLite（`data/kanshan.db`，`KANSHAN_DB` 可改路径）。第一次启动会自动导入旧版 `data/homes`、`data/designs` 下的 JSON 文件（原文件保留）。
@@ -60,7 +47,7 @@ npm test                        # 全部单元测试（不需要任何 key）
 - **示范设计**（不经过大模型）：`npx tsx scripts/seed-design.ts SG en sg-hdb-4rm`，然后打开 `/?d=<id>`。
 - **录入真实楼盘**：`npx tsx scripts/import-estate.ts <estate.json>`，模板见 `docs/estate-example.json`。户型可以直接给 DXF / PNG 户型图，请在 `source` 写明出处。
 - **截图识别**（找同款、装修报价截图）需要视觉模型：`.env.local` 设 `PRODUCT_VISION_BASE_URL / PRODUCT_VISION_API_KEY / PRODUCT_VISION_MODEL`；没设时只能贴文字。
-- **接口限流**：大模型、知乎、渲染、新建数据等接口按 IP 和方案限流，`RATE_LIMIT=0` 关闭。
+- **接口限流**：大模型、知乎、渲染、新建数据等接口按 IP 和方案限流，`RATE_LIMIT=0` 关闭；直接公网暴露时可设 `TRUST_PROXY=0` 防止伪造 `X-Forwarded-For`。
 - **繁体文案**：新文案的繁体一栏写 `"@auto"`，运行 `npm run fill-hant` 从简体生成。
 - 效果图需要安装 Blender，见下文「效果图」。演示脚本见 `docs/demo.md`，开发过程见 `docs/devlog.md`。
 
@@ -90,6 +77,15 @@ npm test                        # 全部单元测试（不需要任何 key）
 - **直接操作**：3D / 俯视图里拖动家具直接改位置（摆放引擎校验，不合法自动回弹）；「撤销上一步」回退最近一次改动。
 - **下一步提醒**：时间线一键复制第一个未完成节点的提醒文案（含计划日期和要做的事），粘贴到 WhatsApp / 微信。
 
+## 覆盖更多家庭结构与出海市场
+
+- **按房间对话**：对话区可选「作用范围」（全屋，或一个 / 多个房间）。选中房间后，看山师傅只改动所选房间的家具（工具层拒绝改动范围外的家具），右侧方案对比 / 按预算配也仅在选中房间内换款，3D 视图同步高亮所选房间。
+- **家庭成员与安全规则**（`src/lib/home/members.ts`）：按年龄段（婴儿 / 儿童 / 青少年 / 成年 / 65+）、助行器或轮椅、住家帮佣、睡眠房间和猫狗数量建档，支持「三代同堂」「有娃家庭」「三代同堂 + 住家阿姨」「长者夫妇」「两人一猫」等快速模板。下单前检查自动核对床位、长者座高（≥45 cm 带扶手）与床高（45–55 cm）、轮椅/助行器 90 cm 通道与 1.5 m 回转空地、儿童高柜防倾倒 / 圆角 / 上下铺 / 书桌、帮佣房合规、防猫抓面料，以及美国市场 STURDY（16 CFR 1261）与 CPC 证书要求。
+- **家庭生活习惯**（`src/lib/home/household.ts`）：记录常住人数、宴客同桌人数、席地而坐、礼拜空地 / 神台、鞋柜容量、重油烟烹饪（只记习惯，不记姓名、宗教或民族），目录补齐 8–10 人餐桌、可延伸餐桌、L / U 形沙发、矮桌地垫、鞋柜与神台柜。
+- **户型指北针**（`src/lib/home/north.ts`）：新增房屋「户型预览」与工作台「户型和墙体」右上角可拖动指针（或方向键）校准实际北方，供看山师傅与礼拜空地提示参考。
+- **术语白话**（`src/lib/home/glossary.ts`）：21 个跨境家居与海运术语（拼箱、整柜、立方米、ISPM-15、起订量、到岸价、防倾倒、CPC 等）提供四语白话解释；首次出现时加虚线下划线，点击/悬停即看，导出页文末自动汇总。
+- **公制 / 英制切换**（`src/lib/home/units.ts`）：每套房屋可选公制（cm / m / m²）或英制（in / ft / sq ft，美国默认英制）；发给工厂的询价单保持厘米，美国床垫要求同步附英寸。
+
 ## 安全与隐私
 
 - 方案 id 相当于编辑权限，不对外暴露：
@@ -102,34 +98,40 @@ npm test                        # 全部单元测试（不需要任何 key）
 ## 代码结构
 
 ```
-src/lib/db.ts               SQLite（node:sqlite）：建表和迁移、键值缓存
-src/lib/home/store.ts       房屋 / 方案存储：户型等房屋字段只存在房屋里，读方案时合并；乐观并发
-                            （一般修改冲突时重跑，智能体回合三方合并）；回价 token、分享 token、拼单
-src/lib/agent/              智能体：llm.ts（OpenAI 兼容客户端）、tools.ts（工具）、agent.ts（主循环）
-src/lib/home/catalog.ts     大湾区家居示意目录
-src/lib/home/layout.ts      摆放引擎：校验、自动布置、搭配规则
-src/lib/home/budget.ts      到岸价、电器合规、送货入屋；budgetExplain.ts 每项算法说明
-src/lib/home/rules.ts       下单前规则库：床垫尺寸、气候、检疫、易碎、当地规定
-src/lib/home/variants.ts    方案对比、按预算自动配
-src/lib/home/rfq.ts         给工厂的简体中文询价单；quotes.ts / quoteParse.ts / quoteSubmit.ts 工厂回价
-src/lib/home/timeline.ts    入住日倒排时间线；pool.ts 同项目拼柜估算
-src/lib/home/estates.ts     楼盘类型和示例楼盘；estateStore.ts 数据库里的真实楼盘
-src/lib/home/community.ts   同楼盘社群统计；groupOrder.ts 拼单汇总和合并询价单
-src/lib/home/renoQuote.ts   装修报价核对（电工点位、定制柜墙长）；renoQuoteParse.ts 文字 / 截图解析
-src/lib/home/starter.ts     冷启动三问 → 五种风格起步方案（纯规则摆放）
-src/lib/home/advisory.ts    品类级「本地做 vs 国内运」建议
+src/lib/db.ts                  SQLite（node:sqlite）：建表和迁移、键值缓存
+src/lib/home/store.ts          房屋 / 方案存储：户型等房屋字段只存在房屋里，读方案时合并；乐观并发
+                               （一般修改冲突时重跑，智能体回合三方合并）；回价 token、分享 token、拼单
+src/lib/agent/                 智能体：llm.ts（OpenAI 兼容客户端）、tools.ts（工具含批量摆放）、agent.ts（主循环）
+src/lib/home/catalog.ts        大湾区家居示意目录
+src/lib/home/layout.ts         摆放引擎：校验、自动布置、搭配规则
+src/lib/home/budget.ts         到岸价、电器合规、送货入屋；budgetExplain.ts 每项算法说明
+src/lib/home/rules.ts          下单前规则库：床垫尺寸、气候、检疫、易碎、当地规定
+src/lib/home/household.ts      家庭生活习惯校验与规则
+src/lib/home/members.ts        家庭成员表、快速模板、床位 / 长者 / 轮椅通道 / 儿童安全 / 帮佣 / 宠物规则
+src/lib/home/north.ts          户型指北针角度校验与文字说明
+src/lib/home/units.ts          公制 / 英制格式化与换算
+src/lib/home/glossary.ts       21 个跨境术语四语白话词表
+src/lib/home/variants.ts       方案对比（省钱 / 品质 / 按预算自动配，支持按房间范围）
+src/lib/home/rfq.ts            给工厂的简体中文询价单；quotes.ts / quoteParse.ts / quoteSubmit.ts 工厂回价
+src/lib/home/timeline.ts       入住日倒排时间线；pool.ts 同项目拼柜估算
+src/lib/home/estates.ts        楼盘类型和示例楼盘；estateStore.ts 数据库里的真实楼盘
+src/lib/home/community.ts      同楼盘社群统计；groupOrder.ts 拼单汇总和合并询价单
+src/lib/home/renoQuote.ts      装修报价核对（电工点位、定制柜墙长）；renoQuoteParse.ts 文字 / 截图解析
+src/lib/home/starter.ts        冷启动三问 → 五种风格起步方案（纯规则摆放）
+src/lib/home/advisory.ts       品类级「本地做 vs 国内运」建议
 src/lib/home/factoryReviews.ts 工厂匿名评价（采用报价才能评）；reviewTags.ts 标签
-src/lib/gloss.ts            知乎原话英 / 日译文（缓存 7 天）
-src/lib/home/electric/      电路设计：点位、分回路、沿墙走线、电压降（设计稿 docs/electrical.md）
-src/lib/zhihu.ts            知乎开放平台（HTTP 或 zhihu-cli）；evidence.ts 挑原话和逐字核对
-src/lib/zhihuSignals.ts     风险提示的知乎讨论、可以回答的问题
-src/lib/rateLimit.ts        接口限流
-src/lib/render/             效果图：scene.ts（设计 → Blender 场景）、jobs.ts（任务队列和缓存）
-src/app/                    页面：/（我的房屋）、/homes/new、/h/[id]（工作台）、/d/[id]（导出）、
-                            /s/[token]（只读分享）、/q/[token]（工厂回价）、/e/[id]（同楼盘社群）
-src/components/home/        工作台界面、3D 视图（react-three-fiber）、各卡片和面板
-scripts/                    单元测试（*.test.ts）、智能体回归、逐项验收、楼盘录入、繁体生成等
-render/render_scene.py      Blender Cycles 渲染脚本
+src/lib/home/electric/         电路设计：点位、分回路、沿墙走线、电压降（设计稿 docs/electrical.md）
+src/lib/home/geometry.ts       墙段 / 门洞 / 开窗 / 效果图机位（前后端共用）
+src/lib/gloss.ts               知乎原话英 / 日译文（缓存 7 天）
+src/lib/zhihu.ts               知乎开放平台（HTTP 或 zhihu-cli）；evidence.ts 挑原话和逐字核对
+src/lib/zhihuSignals.ts        风险提示的知乎讨论、可以回答的问题
+src/lib/rateLimit.ts           接口限流
+src/lib/render/                效果图：scene.ts（设计 → Blender 场景）、jobs.ts（任务队列和缓存）
+src/app/                       页面：/（我的房屋）、/homes/new、/h/[id]（工作台）、/d/[id]（导出）、
+                               /s/[token]（只读分享）、/q/[token]（工厂回价）、/e/[id]（同楼盘社群）
+src/components/home/           工作台界面、3D 视图（react-three-fiber）、各卡片和面板
+scripts/                       单元测试（*.test.ts）、智能体回归、逐项验收、楼盘录入、繁体生成等
+render/render_scene.py         Blender Cycles 渲染脚本（自动探测 Metal / OptiX / CUDA / HIP / CPU）
 ```
 
 ## 效果图（后端渲染）
@@ -137,130 +139,25 @@ render/render_scene.py      Blender Cycles 渲染脚本
 效果图由服务器上的 Blender 渲染，浏览器只负责提交任务和等图。
 
 - 安装 [Blender](https://www.blender.org/download/)，已在 5.2 LTS 上测试。macOS 默认路径是 `/Applications/Blender.app/Contents/MacOS/Blender`，其他位置用环境变量 `BLENDER_BIN` 指定。
-- 下载渲染素材（Poly Haven，CC0，不入库）：`python3 scripts/fetch-render-assets.py`，包括地板、瓷砖、橡木饰面三套贴图和天空 HDRI。
+- 下载渲染素材（Poly Haven，CC0，不入库）：`python3 scripts/fetch-render-assets.py`，包括地板、瓷砖、橡木饰面三套贴图和天空 HDRI（`kloofendal_48d_partly_cloudy_puresky`）。
 - 单独测试：`Blender -b --factory-startup -P render/render_scene.py -- scene.json`。
 - Apple M5 实测：预览约 15 秒，高清约 70 秒。首次运行要编译 GPU 内核，约 4 分钟。Intel 版 Blender 用 CPU 渲染，一张预览约 7 分钟。
 
 ## 导入自己的户型
 
-1. 在对话输入栏点「户型图」，上传 5 MB 以内的 PNG、ASCII DXF 或 DWG。PNG 请裁到单一住户并填写实际宽度；CAD 优先读取图纸单位。
+1. 在对话输入栏点「+」或工作区「导入户型图」，上传 5 MB 以内的 PNG、ASCII DXF 或 DWG。PNG 请裁到单一住户并填写实际宽度；CAD 优先读取图纸单位。
 2. 核对房间轮廓、面积和门的位置，可以修正房间用途、补上或移除门。墙体核对页用橙色列出图纸里的结构标注和粗墙线索；拆改前须由有资质的专业人士核对原结构图。
 3. 在对话里描述风格、材质和家具需求，看山师傅会套用墙色、墙纸、地板，并按导入的房间摆放家具。
-4. 可以让看山师傅出水电走线和电路设计，再在工作区标出现有配电箱、进水口、排水立管。走线是概念方案，施工须由当地持牌人员核实。
+4. 可以让看山师傅查看房间 360° 全景或导出 2048×1024 等距柱状全景图，也可以生成水电走线和电路设计（需先在工作区标出现有配电箱、进水口、排水立管；走线与电路均为概念方案，施工须由当地持牌人员核实）。
 
 - **PNG**：本机能识别清晰平面线稿的轮廓和门洞。要从复杂扫描件读取房间标签或结构注记，可设置 `FLOORPLAN_VISION_BASE_URL`、`FLOORPLAN_VISION_API_KEY`、`FLOORPLAN_VISION_MODEL`。
-- **CAD**：2D 封闭房间多段线或可围合的墙线效果最好。DWG 由 GNU LibreDWG 的 `dwg2dxf` 转换（`DWG2DXF_BIN` 可指定路径）。
+- **CAD**：2D 封闭房间多段线或可围合的墙线效果最好。DWG 由 GNU LibreDWG 的 `dwg2dxf` 转换（`DWG2DXF_BIN` 可指定路径）。若图纸主要依赖未展开的块或外部参照，请先在 CAD 中展开相关图层再导出。
 
 ## 如视数据说明
 
-- 工作室底部可以为当前方案加入自己的如视 VR 分享链接，链接按方案保存在当前浏览器。
-- 如视扫描示意户型使用 `@realsee/open-works` 的 `81gmMq5a7zbF9leWMk`；调试页 `vr.html?work=<id>` 需要指定公开作品 ID。
+- 房屋设置里可以为当前房屋加入自己的如视 VR 分享链接，链接按房屋保存在当前浏览器。
+- 如视扫描示意户型使用 `@realsee/open-works` 的 `81gmMq5a7zbF9leWMk`；独立调试页 `vr.html?work=<id>` 需要指定公开作品 ID。
 - 如视 SDK 和数据集受 Realsee SDK License 约束，仅限开发和测试，公开部署前需联系如视。
-每審一張報價單大約調用知乎直答 7–10 次：審閱 1–2 次，每個風險點挑原話 1–2 次。開放平台的直答額度默認是每天 100 次。
-
-## 結構
-
-```
-scripts/ocr/ocr.swift   本機文字識別（macOS Vision），輸出帶座標的 JSON
-src/lib/review.ts       識別結果按行還原表格 → 直答審閱 → 質量檢查 → 程式核算
-src/lib/evidence.ts     知乎搜索 + 挑原話 + 逐字核對
-src/lib/zhihu.ts        知乎開放平台（HTTP 或 zhihu-cli），限流退避、空回覆重試
-src/components/ReviewView.tsx  審閱報告頁
-```
-
-## 參考與引用披露
-
-- 知乎開放平台：知乎搜索、知乎直答。
-- 劉看山官方 IP 素材包：賽事開放。
-- macOS Vision：系統自帶的文字識別。
-- Next.js、React、jsonrepair：開源組件。
-- 開發過程借助 AI 編碼助手完成，過程記錄見 `docs/devlog.md`。
-- 本工具只提供參考，不構成法律或工程意見。
-
-
-## 家裝智能體：結構
-
-```
-src/app/page.tsx            我的房屋（入口）：每間屋一張卡，最近嗰間放大，看山師傅提醒、最近方案
-src/app/homes/new/page.tsx  新增房屋：戶型（匯入 / 示意 / 遲啲加）→ 送到邊度同送貨尺寸 → 第一句需求
-src/app/h/[id]/page.tsx     房屋工作台：頂欄切方案，左邊對話，中間 3D / 平面 / 360° / 效果圖，右邊到岸價同清單；
-                            「房屋資料」入面改戶型同牆體、水電走線、送貨尺寸
-src/lib/db.ts               SQLite 數據庫（Node 自帶 node:sqlite，唔使裝依賴），默認 data/kanshan.db，KANSHAN_DB 可改路徑
-src/lib/home/store.ts       房屋表 homes + 方案表 designs；戶型、目的地、送貨尺寸、水電只存喺房屋，讀方案時合併入去；
-                            樂觀鎖：一般修改衝突時重跑，智能體回合用三方合併，唔會阻住其他寫入
-src/app/q/[token]/          工廠回價頁：每張詢價單一個 token，工廠只能睇同回覆嗰一張單
-src/lib/home/estates.ts     樓盤註冊表（示例 BTO / 公寓項目）：揀樓盤即帶出戶型、拎鎖匙日期、拼櫃分組
-src/lib/home/community.ts   同樓盤社群：戶數、全樓盤拼櫃、同戶型熱門款式、預算中位數（匿名，少過 2 戶唔顯示）
-src/app/e/[id]/             同樓盤社群頁；智能體工具 estate_insights
-src/lib/home/renoQuote.ts   核對本地裝修公司報價：按傢俬佈局計出嘅電路點位逐類比對（插座、燈位、開關、網口、專線、配電箱），
-                            仲有逐行算術、合計、示意單價區間、LEW 持牌電工、防空房；智能體工具 review_reno_quote
-src/lib/zhihuSignals.ts     知乎信號：每類「落單前要留意」配知乎相關討論（去軟廣、按讚好排序、緩存 7 日）；
-                            按方案搵可以去答嘅知乎問題；導出頁「複製並打開知乎寫文章」
-src/lib/home/summary.ts     房屋 / 方案摘要（卡片用嘅數字、戶型輪廓、效果圖封面）
-src/app/api/homes/          房屋接口：列表、新增、改名、刪除、加方案
-src/lib/home/floorplan.ts   戶型註冊表；如視戶型數據 → 3D 世界座標（與如視模型座標一致）
-src/lib/home/presets.ts     內置示意戶型（新加坡組屋四房式、新加坡公寓兩房、東京 2LDK）
-src/lib/home/variants.ts    方案對比：慳錢版 / 品質版（同品類、同風格換款，位置盡量不動）
-src/lib/home/rfq.ts         給工廠的簡體中文詢價單（按工廠分組）
-src/app/d/[id]/page.tsx     方案導出頁：採購清單 + 詢價單，可分享、可打印成 PDF
-src/lib/home/catalog.ts     大灣區家居示意目錄
-src/lib/home/markets.ts     目的地市場參數（示意）
-src/lib/home/layout.ts      擺放引擎：校驗與自動佈置、搭配規則
-src/lib/home/budget.ts      到岸預算（含內地段、保險、安裝、區間、本地零售對比）、電器合規、送貨入屋
-src/lib/home/rules.ts       落單前規則庫：床褥尺寸、氣候、檢疫、易碎、當地規定
-src/lib/home/household.ts   家庭畫像：校驗同規則（座位、坐地、祈禱空位、神枱、鞋櫃、油煙）
-src/lib/home/members.ts     家庭成員：成員表、快速範本、床位 / 長者 / 輪椅通道 / 兒童安全 / 住家姐姐 / 貓狗規則
-src/lib/home/north.ts       指北針：角度校驗、「北喺圖嘅邊個方向」嘅文字說明
-src/lib/home/units.ts       尺寸單位：公制 / 英制格式化同輸入換算
-src/lib/home/glossary.ts    術語白話：術語表、喺文字入面搵術語
-src/lib/home/timeline.ts    入住日倒排時間線
-src/lib/home/pool.ts        同項目拼櫃
-src/lib/home/quotes.ts      工廠回價：校驗、規則解析、逐項審閱；quoteParse.ts 用對話模型整理微信回覆
-src/lib/home/match.ts       搵工廠同款
-src/lib/home/checklists.ts  驗貨清單、到貨驗收清單
-src/lib/home/share.ts       配家實錄分享文章
-src/app/q/[id]/[no]         工廠在線回價頁（簡體中文）
-src/components/home/Flow.tsx  工作台右欄：區間 / 時間線 + 訂單進度 / 拼櫃 / 工廠回價 / 搵同款
-src/lib/agent/llm.ts        OpenAI 兼容客戶端（工具調用）
-src/lib/agent/tools.ts      智能體工具
-src/lib/agent/agent.ts      智能體主循環
-src/components/home/        工作室界面、3D 視圖（react-three-fiber）
-public/vr.html              如視 Five SDK 實景頁（獨立頁面，使用 three@0.117）
-scripts/seed-design.ts      不經過大模型，直接用工具生成示範設計
-src/lib/home/geometry.ts    牆段 / 門洞 / 開窗 / 效果圖機位（前後端共用）
-src/lib/render/scene.ts     設計 → Blender 場景描述
-src/lib/render/jobs.ts      後端效果圖任務隊列（單併發、按場景哈希緩存）
-render/render_scene.py      Blender Cycles 渲染腳本
-```
-
-## 效果圖（後端渲染）
-
-效果圖由服務器上的 Blender 渲染，瀏覽器只負責提交任務和等圖。
-
-- 安裝 [Blender](https://www.blender.org/download/)。已在 5.2 LTS 上測試。macOS 默認路徑是 `/Applications/Blender.app/Contents/MacOS/Blender`，其他位置可以用環境變量 `BLENDER_BIN` 指定。
-- 下載渲染素材（Poly Haven，CC0，不入庫）：`python3 scripts/fetch-render-assets.py`，會下載地板、瓷磚、橡木飾面三套貼圖和天空 HDRI（`kloofendal_48d_partly_cloudy_puresky`）。
-- 單獨測試：`Blender -b --factory-startup -P render/render_scene.py -- scene.json`。
-- Apple M5 實測：預覽約 15 秒，高清約 70 秒。首次運行要編譯 GPU 內核，約 4 分鐘。
-
-## 匯入自己的戶型
-
-1. 喺對話輸入欄點「戶型圖」，上傳不超過 5 MB 的 PNG、ASCII DXF 或 DWG。PNG 請裁到單一住戶並填寫實際闊度。CAD 優先讀取圖紙單位，無單位時可手動填寫闊度。
-2. 核對房間輪廓、面積及門位，確認後會加到同一段對話。可修正房間用途、補上或移除門位。牆體核對頁用橙色列出圖紙結構標註和粗牆線索。要拆改時需由合資格專業人士核對原結構圖。
-3. 在對話描述風格、材質和傢俬需求。看山師傅可以套用牆色、牆紙、地板並按匯入的房間擺放傢俬。工作室也可以手動改材質。
-4. 可以同看山師傅講「睇客廳全景」。對話會顯示可打開嘅結果，工作區可逐個房間拖曳查看。需要可下載的等距柱狀全景時，點「輸出 360° 全景圖」，由 Blender 生成 2048×1024 PNG。
-5. 可以喺對話叫看山師傅出水電走線，再喺工作區標示現有配電箱、進水口、排水立管及預計使用的插座與設備。工作室按房間及確認門位產生可保存的概念路線。現場核對範圍包括標高、排水坡度、保護措施與現有管線。
-
-- **PNG**：本機先具備清晰平面線稿的輪廓和門洞識別。若要從複雜掃描讀取房間標籤或結構註記，可設定 `FLOORPLAN_VISION_BASE_URL`、`FLOORPLAN_VISION_API_KEY`、`FLOORPLAN_VISION_MODEL`。設定後 PNG 會送往該模型識別，本服務只將確認後的戶型幾何存入方案。
-- **CAD**：2D 封閉房間多段線或可圍合的牆線最適合。原生 DWG 由 GNU LibreDWG 的 `dwg2dxf` 轉換，服務器可透過 `DWG2DXF_BIN` 指向可執行檔。若圖紙主要依賴未展開的塊或外部參照，先在 CAD 中展開相關圖層，再匯出 2D ASCII DXF 或 PNG。
-- 自動回歸測試：`npx tsx --test scripts/home-import.test.ts`。
-- 電路設計（插座、開關、分迴路、走線）單元測試：`npx tsx --test scripts/electrical.test.ts`，設計稿見 `docs/electrical.md`。
-
-## 如視數據說明
-
-- 首次進入工作室即可開始對話。已有方案繼續使用各自的戶型；工作室底部可為當前方案加入自己的如視 VR 分享連結。連結按方案保存在當前瀏覽器，打開時會前往如視。
-- 如視掃描示意戶型使用 `@realsee/open-works` 的 `81gmMq5a7zbF9leWMk`。獨立的調試頁 `vr.html?work=<id>` 需要明確指定公開作品 ID。
-- 設計擺放使用工作室選定的戶型。若要從如視匯入真實戶型並將家具疊加到 VR，需要用如視 OpenAPI 取得同一房源的戶型與 Work 數據。
-- 如視 SDK 和數據集受 Realsee SDK License 約束，僅限開發和測試，公開部署前需聯繫如視。
 
 ## 3D 素材
 

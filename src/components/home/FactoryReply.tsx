@@ -21,6 +21,7 @@ export default function FactoryReply(props: { token: string; leadDays: number; e
     try {
       const res = await fetch(`/api/rfq/${props.token}`, {
         method: "POST",
+        headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           lines: props.lines.filter((l) => Number(prices[l.id]) > 0).map((l) => ({ itemId: l.id, unitCny: Number(prices[l.id]), moq: Number(moq[l.id]) || undefined })),
           leadDays: Number(form.leadDays) || undefined, deposit: Number(form.deposit) || undefined,

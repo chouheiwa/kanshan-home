@@ -166,6 +166,15 @@ test("只读分享 token：稳定、可重新生成、随方案删除", async ()
   assert.equal(store.resolveShareToken(t2), null);
 });
 
+test("删除方案时清理同楼盘拼单成员和空拼单，estate_id 索引查询准确", async () => {
+  const { home, design } = await store.createHome({ name: "拼单清理", market: "SG", lang: "en", floorplanId: "sg-hdb-4rm", estateId: "tengah-a" });
+  const g = store.createGroup("tengah-a", home.id, design.id, "2099-01-01", "2026-01-01");
+  assert.equal(store.estateCounts().get("tengah-a"), 1);
+  assert.equal((await store.homesInEstate("tengah-a")).length, 1);
+  await store.deleteDesign(design.id);
+  assert.equal(store.loadGroup(g.id), null);
+});
+
 // 放最后：切换到临时文件数据库
 test("旧库（第 1 版）升级：方案去掉房屋字段，摆放保留，询价单号换新", async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "kanshan-db-"));
@@ -176,7 +185,7 @@ test("旧库（第 1 版）升级：方案去掉房屋字段，摆放保留，�
     CREATE TABLE designs (id TEXT PRIMARY KEY, home_id TEXT, created_at INTEGER NOT NULL, updated_at INTEGER, data TEXT NOT NULL);
     PRAGMA user_version = 1;
   `);
-  const home = { id: "home000001", createdAt: 1, name: "", market: "SG", floorplanId: "sg-hdb-4rm", floorplanRevision: 2, moveIn: "2027-02-02" };
+  const home = { id: "home000001", createdAt: 1, name: "", market: "SG", floorplanId: "sg-hdb-4rm", floorplanRevision: 2, moveIn: "2027-02-02", estateId: "tengah-a" };
   const d = { id: "design0001", homeId: home.id, createdAt: 1, market: "SG", lang: "en", floorplanId: "sg-hdb-4rm", floorplanRevision: 2, moveIn: "2027-02-02", placements: [sofa("a")], messages: [], notes: [],
     quotes: [{ rfqNo: "RFQ-DESIGN0001-01", factory: "F", createdAt: 1, source: "form", lines: [] }] };
   old.prepare("INSERT INTO homes VALUES (?, ?, ?, ?, ?, ?)").run(home.id, "SG", null, 1, 1, JSON.stringify(home));
@@ -189,6 +198,8 @@ test("旧库（第 1 版）升级：方案去掉房屋字段，摆放保留，�
   const raw = JSON.parse(String(db().prepare("SELECT data FROM designs WHERE id = ?").get(d.id)!.data));
   assert.equal(raw.moveIn, undefined);
   assert.equal(Number(db().prepare("PRAGMA user_version").get()!.user_version), SCHEMA_VERSION);
+  assert.equal(store.estateCounts().get("tengah-a"), 1);
+  assert.equal((await store.homesInEstate("tengah-a")).length, 1);
   assert.equal(loaded?.quotes?.[0].rfqNo, rfqNo(d.id, 1)); // 旧单号改成不含方案 id 的新单号
   assert.ok(!rfqNo(d.id, 1).toLowerCase().includes(d.id));
 });

@@ -1,8 +1,9 @@
 "use client";
 
-import { Suspense, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { Canvas, useFrame } from "@react-three/fiber";
+import { Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { Canvas, useFrame, useThree } from "@react-three/fiber";
 import { Environment, OrbitControls, RoundedBox, useGLTF } from "@react-three/drei";
+import type { ComponentRef } from "react";
 import { EffectComposer, N8AO, SMAA, ToneMapping, Vignette } from "@react-three/postprocessing";
 import { ToneMappingMode } from "postprocessing";
 import * as THREE from "three";
@@ -55,7 +56,7 @@ export default function Scene3D(props: Props) {
     <div className="scene-surface">
     <div className="scene-labels" ref={setLabels} />
     {labels && <Canvas
-      key={`${fp.id}-${panoramaRoom?.id ?? (top ? "top" : "persp")}`}
+      key={`${fp.id}-${panoramaRoom ? `pano-${panoramaRoom.id}` : "scene"}`}
       shadows
       dpr={[1, 2]}
       gl={{ antialias: false, toneMapping: THREE.NoToneMapping }}
@@ -104,11 +105,33 @@ export default function Scene3D(props: Props) {
       </EffectComposer>
       {lookTarget
         ? <OrbitControls makeDefault target={lookTarget} enablePan={false} enableZoom={false} minDistance={0.002} maxDistance={0.002} enableDamping rotateSpeed={-0.48} minPolarAngle={0.1} maxPolarAngle={Math.PI - 0.1} />
-        : <OrbitControls makeDefault enabled={!dragging} target={[cx, 0.4, cz]} maxPolarAngle={Math.PI / 2.2} minDistance={3} maxDistance={span * 2.6} enableDamping />}
+        : <SceneOrbitControls top={!!top} cx={cx} cz={cz} span={span} dragging={dragging} />}
 
     </Canvas>}
     </div>
   );
+}
+
+/** 3D / 俯视共用同一个 WebGL 上下文：切视图时直接调整相机与控制器，不重建 Canvas */
+function SceneOrbitControls({ top, cx, cz, span, dragging }: { top: boolean; cx: number; cz: number; span: number; dragging: boolean }) {
+  const { camera } = useThree();
+  const controls = useRef<ComponentRef<typeof OrbitControls>>(null);
+  const first = useRef(true);
+  useEffect(() => {
+    if (first.current) {
+      first.current = false;
+      return;
+    }
+    if (top) camera.position.set(cx, span * 1.7, cz + 0.001);
+    else camera.position.set(cx + span * 0.58, span * 0.95, cz + span * 0.84);
+    if (controls.current) {
+      controls.current.target.set(cx, 0.4, cz);
+      controls.current.update();
+    } else {
+      camera.lookAt(cx, 0.4, cz);
+    }
+  }, [top, cx, cz, span, camera]);
+  return <OrbitControls ref={controls} makeDefault enabled={!dragging} target={[cx, 0.4, cz]} maxPolarAngle={Math.PI / 2.2} minDistance={3} maxDistance={span * 2.6} enableDamping />;
 }
 
 /** Project labels into a dedicated overlay so they can be removed safely during view changes. */
@@ -159,15 +182,17 @@ function SceneLabel({ layer, position, title, details }: { layer: HTMLDivElement
 // ---------------- 房间与墙 ----------------
 
 function RoomFloor({ room, lang, label, ceiling, finishes, labels, units, focus }: { room: Room; lang: Lang; label: boolean; ceiling: boolean; finishes?: Finishes; labels: HTMLDivElement; units: Units; focus: boolean }) {
+  const gl = useThree((s) => s.gl);
   const geo = useMemo(() => new THREE.ShapeGeometry(new THREE.Shape(room.polygon.map((p) => new THREE.Vector2(p.x, -p.z)))), [room]);
+  useEffect(() => () => geo.dispose(), [geo]);
   const map = useMemo(() => {
     if (room.kind === "living" || room.kind === "bedroom" || room.kind === "other") {
-      if (finishes?.floor === "tile") return tiles("#d8d3c9", 0.6);
-      return woodFloor(finishes?.floor === "walnut" ? "#8f6245" : room.kind === "bedroom" ? "#cfa77c" : "#c9a27a");
+      if (finishes?.floor === "tile") return tiles("#d8d3c9", 0.6, gl);
+      return woodFloor(finishes?.floor === "walnut" ? "#8f6245" : room.kind === "bedroom" ? "#cfa77c" : "#c9a27a", gl);
     }
-    if (room.kind === "balcony") return tiles("#bdb8ae", 0.3);
-    return tiles(room.kind === "bathroom" ? "#e6e8e8" : "#ece8e1", 0.6);
-  }, [room.kind, finishes?.floor]);
+    if (room.kind === "balcony") return tiles("#bdb8ae", 0.3, gl);
+    return tiles(room.kind === "bathroom" ? "#e6e8e8" : "#ece8e1", 0.6, gl);
+  }, [room.kind, finishes?.floor, gl]);
   const c = room.polygon.reduce((a, p) => ({ x: a.x + p.x / room.polygon.length, z: a.z + p.z / room.polygon.length }), { x: 0, z: 0 });
   return (
     <group>
@@ -219,9 +244,10 @@ function Walls({ fp, top, center, panorama, finishes }: { fp: Floorplan; top: bo
 }
 
 function Wall({ s, top, finishes }: { s: Seg; top: boolean; finishes?: Finishes }) {
+  const gl = useThree((s) => s.gl);
   const color = finishes?.wallColor ?? "#f6f3ee";
   const pattern = finishes?.wallpaper;
-  const texture = useMemo(() => pattern === "linen" ? fabric(color, true) : pattern === "stripe" ? stripePaper(color, Math.max(1, Math.round(s.len / 0.45))) : null, [color, pattern, s.len]);
+  const texture = useMemo(() => pattern === "linen" ? fabric(color, true, gl) : pattern === "stripe" ? stripePaper(color, Math.max(1, Math.round(s.len / 0.45)), gl) : null, [color, pattern, s.len, gl]);
   const mat = useRef<THREE.MeshStandardMaterial>(null);
   const base = useRef<THREE.MeshStandardMaterial>(null);
   const mesh = useRef<THREE.Mesh>(null);
@@ -284,7 +310,9 @@ function Furniture({ p, item, lang, currency, highlight, still, labels, onMove, 
       onPointerDown={(e) => {
         if (!onMove || still) return;
         e.stopPropagation();
-        (e.target as Element & { setPointerCapture: (id: number) => void }).setPointerCapture(e.pointerId);
+        try {
+          (e.target as Element & { setPointerCapture: (id: number) => void }).setPointerCapture(e.pointerId);
+        } catch {}
         if (!e.ray.intersectPlane(plane, hit)) return;
         dragPos.current = { dx: p.x - hit.x, dz: p.z - hit.z, x: p.x, z: p.z };
         setDrag(true);
@@ -301,12 +329,22 @@ function Furniture({ p, item, lang, currency, highlight, still, labels, onMove, 
       onPointerUp={(e) => {
         if (!dragPos.current || !onMove) return;
         e.stopPropagation();
-        (e.target as Element & { releasePointerCapture: (id: number) => void }).releasePointerCapture(e.pointerId);
+        try {
+          (e.target as Element & { releasePointerCapture: (id: number) => void }).releasePointerCapture(e.pointerId);
+        } catch {}
         const { x, z } = dragPos.current;
         dragPos.current = null;
         setDrag(false);
         setDragging(false);
-        onMove(p.uid, Math.round(x * 100) / 100, Math.round(z * 100) / 100);
+        const nx = Math.round(x * 100) / 100;
+        const nz = Math.round(z * 100) / 100;
+        if (Math.hypot(nx - p.x, nz - p.z) >= 0.01) onMove(p.uid, nx, nz);
+      }}
+      onPointerCancel={() => {
+        if (!dragPos.current) return;
+        dragPos.current = null;
+        setDrag(false);
+        setDragging(false);
       }}
     >
       {item.model ? (
@@ -355,11 +393,13 @@ function ModelFit({ id, w, d, h }: { id: string; w: number; d: number; h: number
 // ---- 程序化家具：圆角体块 + 布料 / 木纹材质 ----
 
 function Fabric({ color, coarse }: { color: string; coarse?: boolean }) {
-  const map = useMemo(() => fabric(color, coarse), [color, coarse]);
+  const gl = useThree((s) => s.gl);
+  const map = useMemo(() => fabric(color, coarse, gl), [color, coarse, gl]);
   return <meshStandardMaterial map={map} roughness={0.96} envMapIntensity={0.5} />;
 }
 function Wood({ color }: { color: string }) {
-  const map = useMemo(() => woodGrain(color), [color]);
+  const gl = useThree((s) => s.gl);
+  const map = useMemo(() => woodGrain(color, gl), [color, gl]);
   return <meshStandardMaterial map={map} roughness={0.55} envMapIntensity={0.8} />;
 }
 

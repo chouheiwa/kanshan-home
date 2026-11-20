@@ -76,28 +76,43 @@ export function HomeVr({ designId, t }: { designId: string; t: (key: keyof typeo
 
 type VariantInfo = { mode: "save" | "premium"; totalLocal: number; currency: string; swaps: { uid: string }[] };
 
-/** 省钱版 / 当前 / 品质版 三栏对比，一键采用 */
-export function ComparePlans(props: { designId: string; version: string; t: (k: keyof typeof T) => string; lang: Lang; currency: string; onApply: (s: State) => void }) {
-  const { t } = props;
+/** 省钱版 / 当前 / 品质版 三栏对比，一键采用（支持按房间范围过滤） */
+export function ComparePlans(props: { designId: string; version: string; rooms?: string[]; roomNames?: string[]; t: (k: keyof typeof T) => string; lang: Lang; currency: string; onApply: (s: State) => void }) {
+  const { t, rooms, roomNames } = props;
+  const roomsKey = rooms?.length ? rooms.join(",") : "";
   const [data, setData] = useState<{ current: number; variants: VariantInfo[]; localAdvice?: LocalAdvice[] } | null>(null);
   const [busy, setBusy] = useState(false);
   const [target, setTarget] = useState("");
   const [fit, setFit] = useState<(VariantInfo & { reached: boolean; target: number }) | null>(null);
-  useEffect(() => setFit(null), [props.version]);
+  useEffect(() => setFit(null), [props.version, roomsKey]);
   useEffect(() => {
     let live = true;
-    fetch(`/api/designs/${props.designId}/variants`)
-      .then((r) => r.json())
-      .then((j) => live && setData(j))
+    const qs = roomsKey ? `?rooms=${encodeURIComponent(roomsKey)}` : "";
+    fetch(`/api/designs/${props.designId}/variants${qs}`)
+      .then((r) => (r.ok ? r.json() : null))
+      .then((j) => live && j && setData(j))
       .catch(() => {});
     return () => {
       live = false;
     };
-  }, [props.designId, props.version]);
+  }, [props.designId, props.version, roomsKey]);
   if (!data) return null;
   const save = data.variants.find((v) => v.mode === "save");
   const prem = data.variants.find((v) => v.mode === "premium");
   const cur = save?.currency ?? "";
+  const applyVariant = async (payload: { mode: "save" | "premium" | "fit"; target?: number }) => {
+    setBusy(true);
+    try {
+      const r = await fetch(`/api/designs/${props.designId}/variants`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ ...payload, ...(rooms?.length ? { rooms } : {}) }),
+      });
+      if (r.ok) props.onApply(await r.json());
+    } finally {
+      setBusy(false);
+    }
+  };
   const col = (label: string, total: number, v?: VariantInfo) => (
     <div className={`plan-col ${v ? "" : "on"}`}>
       <span className="muted tiny">{label}</span>
@@ -113,12 +128,7 @@ export function ComparePlans(props: { designId: string; version: string; t: (k: 
             <button
               className="btn-pill ghost small"
               disabled={busy}
-              onClick={async () => {
-                setBusy(true);
-                const s: State = await fetch(`/api/designs/${props.designId}/variants`, { method: "POST", body: JSON.stringify({ mode: v.mode }) }).then((r) => r.json());
-                props.onApply(s);
-                setBusy(false);
-              }}
+              onClick={() => void applyVariant({ mode: v.mode })}
             >
               {t("apply")}
             </button>
@@ -131,7 +141,12 @@ export function ComparePlans(props: { designId: string; version: string; t: (k: 
   );
   return (
     <div className="soft-card">
-      <h3 className="serif">{t("compare")}</h3>
+      <div className="row-between">
+        <h3 className="serif">{t("compare")}</h3>
+        {roomNames && roomNames.length > 0 && (
+          <span className="chip plain">{t("scopeOnly")} · {roomNames.join(props.lang === "en" ? ", " : "、")}</span>
+        )}
+      </div>
       <div className="plans">
         {col(t("planSave"), save?.totalLocal ?? data.current, save)}
         {col(t("planCurrent"), data.current)}
@@ -142,7 +157,9 @@ export function ComparePlans(props: { designId: string; version: string; t: (k: 
         const n = Number(target);
         if (!(n > 0)) return;
         setBusy(true);
-        const j = await fetch(`/api/designs/${props.designId}/variants?target=${n}`).then((r) => r.json()).catch(() => null);
+        const qs = new URLSearchParams({ target: String(n) });
+        if (roomsKey) qs.set("rooms", roomsKey);
+        const j = await fetch(`/api/designs/${props.designId}/variants?${qs}`).then((r) => (r.ok ? r.json() : null)).catch(() => null);
         setFit(j?.fit ?? null);
         setBusy(false);
       }}>
@@ -155,12 +172,7 @@ export function ComparePlans(props: { designId: string; version: string; t: (k: 
           <b>{props.currency} {Math.round(fit.totalLocal).toLocaleString("en")}</b> · {fit.swaps.length} {t("swapsN")}
           {!fit.reached && <p className="muted tiny">{t("notReached")}</p>}
           {fit.swaps.length > 0 && (
-            <button type="button" className="btn-pill primary small" disabled={busy} onClick={async () => {
-              setBusy(true);
-              const s: State = await fetch(`/api/designs/${props.designId}/variants`, { method: "POST", body: JSON.stringify({ mode: "fit", target: fit.target }) }).then((r) => r.json());
-              props.onApply(s);
-              setBusy(false);
-            }}>{t("apply")}</button>
+            <button type="button" className="btn-pill primary small" disabled={busy} onClick={() => void applyVariant({ mode: "fit", target: fit.target })}>{t("apply")}</button>
           )}
         </div>
       )}

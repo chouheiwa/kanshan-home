@@ -21,7 +21,7 @@ export function RenderPanel(props: { designId: string; version: string; fp: Floo
     setErr("");
     setJob(null);
     try {
-      const r = await fetch(`/api/designs/${designId}/renders`, { method: "POST", body: JSON.stringify({ roomId, quality: panorama ? "panorama" : quality }) });
+      const r = await fetch(`/api/designs/${designId}/renders`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ roomId, quality: panorama ? "panorama" : quality }) });
       const j = await r.json();
       if (!r.ok) throw new Error(j.error ?? `HTTP ${r.status}`);
       if (requestNumber.current === current) setJob({ ...j, now: Date.now() });

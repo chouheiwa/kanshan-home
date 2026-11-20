@@ -24,17 +24,35 @@ export function llmConfig() {
   };
 }
 
-export async function chat(messages: Msg[], tools: ToolDef[]): Promise<{ content: string | null; tool_calls?: ToolCall[] }> {
+export type ChatOptions = { signal?: AbortSignal; timeoutMs?: number };
+
+export async function chat(messages: Msg[], tools: ToolDef[], opts: ChatOptions = {}): Promise<{ content: string | null; tool_calls?: ToolCall[] }> {
   const c = llmConfig();
   if (!c.apiKey) throw new Error("没有配置 LLM_API_KEY（或 DEEPSEEK_API_KEY），请在 .env.local 里设置后重启");
   const url = /\/v\d+$/.test(c.baseUrl) || c.baseUrl.endsWith("/compatible-mode/v1") ? `${c.baseUrl}/chat/completions` : `${c.baseUrl}/v1/chat/completions`;
+  const timeoutMs = opts.timeoutMs ?? (Number(process.env.LLM_TIMEOUT_MS) || 90_000);
   let lastErr = "";
   for (let attempt = 0; attempt < 3; attempt++) {
-    const res = await fetch(url, {
-      method: "POST",
-      headers: { Authorization: `Bearer ${c.apiKey}`, "Content-Type": "application/json" },
-      body: JSON.stringify(tools.length ? { model: c.model, messages, tools, tool_choice: "auto", temperature: 0.4 } : { model: c.model, messages, temperature: 0.4 }),
-    });
+    if (opts.signal?.aborted) throw new Error("Request cancelled.");
+    const timer = AbortSignal.timeout(timeoutMs);
+    const signal = opts.signal ? AbortSignal.any([opts.signal, timer]) : timer;
+    let res: Response;
+    try {
+      res = await fetch(url, {
+        method: "POST",
+        headers: { Authorization: `Bearer ${c.apiKey}`, "Content-Type": "application/json" },
+        body: JSON.stringify(tools.length ? { model: c.model, messages, tools, tool_choice: "auto", temperature: 0.4 } : { model: c.model, messages, temperature: 0.4 }),
+        signal,
+      });
+    } catch (e) {
+      if (opts.signal?.aborted) throw new Error("Request cancelled.");
+      lastErr = (e as Error).name === "TimeoutError" ? `timeout after ${Math.round(timeoutMs / 1000)}s` : (e as Error).message;
+      if (attempt < 2) {
+        await new Promise((r) => setTimeout(r, 1500 * (attempt + 1)));
+        continue;
+      }
+      break;
+    }
     if (res.ok) {
       const body = await res.json();
       const m = body.choices?.[0]?.message ?? {};

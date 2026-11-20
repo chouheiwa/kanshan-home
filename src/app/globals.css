@@ -22,9 +22,9 @@
   --ok-bg: #e4ebdf;
   --radius: 22px;
   --shadow: 0 1px 2px rgba(36, 28, 22, 0.06), 0 12px 32px rgba(36, 28, 22, 0.06);
-  --serif: "Noto Serif TC", "Songti TC", "PMingLiU", serif;
-  --sans: "Noto Sans TC", -apple-system, BlinkMacSystemFont, "PingFang HK", "PingFang TC", "Microsoft JhengHei", sans-serif;
-  --num: "Inter", -apple-system, "Helvetica Neue", sans-serif;
+  --serif: "Songti SC", "Songti TC", "Noto Serif SC", "Noto Serif TC", "Hiragino Mincho ProN", "PMingLiU", serif;
+  --sans: -apple-system, BlinkMacSystemFont, "PingFang SC", "PingFang HK", "PingFang TC", "Hiragino Sans", "Noto Sans SC", "Microsoft YaHei", "Microsoft JhengHei", sans-serif;
+  --num: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Inter", "Helvetica Neue", sans-serif;
 }
 
 * { box-sizing: border-box; }
@@ -448,6 +448,14 @@ input, select, textarea { font: inherit; color: var(--ink); }
 .plan-dialog h2, .plan-dialog h3 { margin: 0; font-weight: 650; }
 .plan-dialog p, .utility-editor p { color: var(--muted); font-size: 13px; margin: 0; }
 .plan-dialog p.error { color: var(--risk); margin-top: 8px; }
+.action-dialog { width: min(420px, calc(100% - 24px)); }
+.action-dialog form { display: grid; gap: 14px; }
+.action-dialog-msg { color: var(--ink) !important; font-size: 15px !important; line-height: 1.5; }
+.action-dialog-input { width: 100%; padding: 9px 12px !important; border-radius: 10px !important; font-size: 14px; }
+.action-dialog-bar { display: flex; justify-content: flex-end; gap: 8px; }
+.btn-pill.danger-btn { background: var(--risk); color: #fff; }
+.btn-pill.danger-btn:hover { filter: brightness(0.92); }
+.stop-btn { color: var(--risk); border-color: var(--risk); }
 .plan-upload, .plan-review { display: grid; gap: 10px; }
 .plan-upload label { display: grid; gap: 3px; }
 .plan-upload .btn, .plan-review .btn { justify-self: start; }

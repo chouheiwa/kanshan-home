@@ -226,7 +226,7 @@ export function QuotesCard({ st, lang, t, locked, onState }: Props) {
     setBusy(true);
     setError("");
     try {
-      const r = await fetch(`/api/designs/${d.id}/quotes`, { method: "POST", body: JSON.stringify({ rfqNo: no, mode: "text", text }) });
+      const r = await fetch(`/api/designs/${d.id}/quotes`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ rfqNo: no, mode: "text", text }) });
       const j = await r.json();
       if (!r.ok) throw new Error(j.error ?? `HTTP ${r.status}`);
       setRows(j.rfqs);
@@ -244,7 +244,7 @@ export function QuotesCard({ st, lang, t, locked, onState }: Props) {
   async function update(no: string, body: Record<string, unknown>) {
     setBusy(true);
     try {
-      const r = await fetch(`/api/designs/${d.id}/quotes`, { method: "PATCH", body: JSON.stringify({ rfqNo: no, ...body }) });
+      const r = await fetch(`/api/designs/${d.id}/quotes`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ rfqNo: no, ...body }) });
       const j = await r.json();
       if (r.ok) {
         setRows(j.rfqs);
@@ -336,7 +336,7 @@ export function SimilarCard({ st, market, t, locked, onState }: Props) {
     setBusy(true);
     setError("");
     try {
-      const r = await fetch(`/api/designs/${d.id}/match`, { method: "POST", body: JSON.stringify({ text, image, priceLocal: Number(price) || undefined }) });
+      const r = await fetch(`/api/designs/${d.id}/match`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text, image, priceLocal: Number(price) || undefined }) });
       const j = await r.json();
       if (!r.ok) throw new Error(j.error ?? `HTTP ${r.status}`);
       setRes(j);
@@ -350,7 +350,7 @@ export function SimilarCard({ st, market, t, locked, onState }: Props) {
     setBusy(true);
     setError("");
     try {
-      const r = await fetch(`/api/designs/${d.id}/place`, { method: "POST", body: JSON.stringify({ itemId }) });
+      const r = await fetch(`/api/designs/${d.id}/place`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ itemId }) });
       const j = await r.json();
       if (!r.ok) throw new Error(j.error ?? `HTTP ${r.status}`);
       onState(j);
@@ -421,7 +421,7 @@ export function SetMatchCard({ st, market, t, locked, onState }: Props) {
     setError("");
     setAdded(0);
     try {
-      const r = await fetch(`/api/designs/${d.id}/match-set`, { method: "POST", body: JSON.stringify({ text }) });
+      const r = await fetch(`/api/designs/${d.id}/match-set`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text }) });
       const j = await r.json();
       if (!r.ok) throw new Error(j.error ?? `HTTP ${r.status}`);
       setRes(j);
@@ -441,7 +441,7 @@ export function SetMatchCard({ st, market, t, locked, onState }: Props) {
       for (const line of res.lines) {
         if (!line.match) continue;
         for (let k = 0; k < line.qty; k++) {
-          const r = await fetch(`/api/designs/${d.id}/place`, { method: "POST", body: JSON.stringify({ itemId: line.match.item.id }) });
+          const r = await fetch(`/api/designs/${d.id}/place`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ itemId: line.match.item.id }) });
           const j = await r.json();
           if (!r.ok) { setError(j.error ?? `HTTP ${r.status}`); break; }
           last = j;

@@ -27,7 +27,11 @@ test("limited 返回 429 和 Retry-After；RATE_LIMIT=0 时不限", async () => 
   delete process.env.RATE_LIMIT;
 });
 
-test("客户端标识取 x-forwarded-for 的第一个", () => {
+test("客户端标识取 x-forwarded-for 的第一个，TRUST_PROXY=0 时忽略代理头且清理非法字符", () => {
   assert.equal(clientKey(new Request("http://x", { headers: { "x-forwarded-for": "1.2.3.4, 10.0.0.1" } })), "1.2.3.4");
+  assert.equal(clientKey(new Request("http://x", { headers: { "x-forwarded-for": " 2001:db8::1 ; bad" } })), "2001:db8::1bad");
   assert.equal(clientKey(new Request("http://x")), "local");
+  process.env.TRUST_PROXY = "0";
+  assert.equal(clientKey(new Request("http://x", { headers: { "x-forwarded-for": "1.2.3.4" } })), "local");
+  delete process.env.TRUST_PROXY;
 });

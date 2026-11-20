@@ -6,7 +6,9 @@
     "dev": "next dev --turbopack",
     "build": "next build --turbopack",
     "start": "next start",
+    "typecheck": "tsc --noEmit",
     "test": "tsx --test scripts/*.test.ts",
+    "check": "tsc --noEmit && npm test",
     "fill-hant": "tsx scripts/fill-hant.ts"
   },
   "dependencies": {

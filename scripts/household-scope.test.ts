@@ -4,6 +4,8 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { runTool } from "../src/lib/agent/tools";
 import { validRooms } from "../src/lib/agent/agent";
+import { GET as getVariants, POST as postVariants } from "../src/app/api/designs/[id]/variants/route";
+import * as store from "../src/lib/home/store";
 import { report } from "../src/lib/home/budget";
 import { CATALOG, findItem, searchCatalog } from "../src/lib/home/catalog";
 import { checkHousehold, freeArea, mergeHousehold } from "../src/lib/home/household";
@@ -233,4 +235,67 @@ test("glossary: the export picks up the jargon used in the RFQs", async () => {
   const { d } = await home();
   const ids = termsIn(...buildRfqs(d).map((r) => r.text)).map((t) => t.id);
   for (const id of ["ispm15", "moq", "consolidation", "deposit"]) assert.ok(ids.includes(id), `${id} in ${ids.join(",")}`);
+});
+
+// ---------- 批量摆放、清空房间、按房间方案对比接口 ----------
+
+test("batch tools: place_items supports ref/$ref & qty and clear_room respects room scope", async () => {
+  const d: Design = { id: "batchtest1", createdAt: 0, market: "SG", lang: "en", floorplanId: "sg-hdb-4rm", placements: [], messages: [], notes: [] };
+  const c = { design: d, zhihuCalls: 2 };
+  const r = await runTool("place_items", {
+    items: [
+      { ref: "tbl", item_id: "TBL-DIN-4", room_id: "living" },
+      { item_id: "CHR-DIN-WD", room_id: "living", near_uid: "$tbl", qty: 4 },
+      { item_id: "BED-Q-OAK", room_id: "master" },
+    ],
+  }, c);
+  assert.equal(r.ok, true);
+  assert.equal((r.data as { placed: unknown[] }).placed.length, 6);
+  assert.equal(d.placements.filter((p) => p.roomId === "living").length, 5);
+  assert.equal(d.placements.filter((p) => p.roomId === "master").length, 1);
+
+  // 限定房间为 master 时，place_items 和 clear_room 都不能动 living
+  const scopedCtx = { design: d, zhihuCalls: 2, rooms: ["master"] };
+  const blockedPlace = await runTool("place_items", { items: [{ item_id: "LMP-FLR-LINEN", room_id: "living" }] }, scopedCtx);
+  assert.equal(blockedPlace.ok, false);
+  const blockedClear = await runTool("clear_room", { room_id: "living" }, scopedCtx);
+  assert.equal(blockedClear.ok, false);
+  assert.equal(d.placements.filter((p) => p.roomId === "living").length, 5);
+
+  const clearedMaster = await runTool("clear_room", { room_id: "master" }, scopedCtx);
+  assert.equal(clearedMaster.ok, true);
+  assert.equal(d.placements.filter((p) => p.roomId === "master").length, 0);
+  assert.equal(d.placements.filter((p) => p.roomId === "living").length, 5);
+});
+
+test("variants API: GET and POST respect rooms scope and reject bad JSON with 400", async () => {
+  process.env.KANSHAN_DB = ":memory:";
+  const { design } = await store.createHome({ name: "对比范围", market: "SG", lang: "en", floorplanId: "sg-hdb-4rm" });
+  const c = { design, zhihuCalls: 2 };
+  await runTool("place_item", { item_id: "SOF-JP-3", room_id: "living" }, c);
+  await runTool("place_item", { item_id: "BED-Q-PINE", room_id: "bed2" }, c);
+  await store.saveDesign(design);
+
+  const g = await getVariants(new Request("http://localhost/api/designs/x/variants?rooms=bed2"), { params: Promise.resolve({ id: design.id }) });
+  assert.equal(g.status, 200);
+  const gj = await g.json();
+  assert.deepEqual(gj.rooms, ["bed2"]);
+  const premSwaps = gj.variants.find((v: { mode: string }) => v.mode === "premium").swaps;
+  assert.ok(premSwaps.length > 0);
+  assert.ok(premSwaps.every((s: { uid: string }) => design.placements.find((p) => p.uid === s.uid)?.roomId === "bed2"));
+
+  const p = await postVariants(
+    new Request("http://localhost/api/designs/x/variants", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ mode: "premium", rooms: ["bed2"] }) }),
+    { params: Promise.resolve({ id: design.id }) },
+  );
+  assert.equal(p.status, 200);
+  const pj = await p.json();
+  assert.equal(pj.design.placements.find((x: { roomId: string }) => x.roomId === "living").itemId, "SOF-JP-3", "living room untouched");
+  assert.notEqual(pj.design.placements.find((x: { roomId: string }) => x.roomId === "bed2").itemId, "BED-Q-PINE", "bed2 upgraded");
+
+  const bad = await postVariants(
+    new Request("http://localhost/api/designs/x/variants", { method: "POST", body: "{not json" }),
+    { params: Promise.resolve({ id: design.id }) },
+  );
+  assert.equal(bad.status, 400);
 });

@@ -422,6 +422,10 @@ export const T = {
   mobNone: { en: "Walks unaided", "zh-Hans": "行动自如", "zh-Hant": "行動自如", ja: "自立歩行" },
   mobWalker: { en: "Uses a walker", "zh-Hans": "用助行器", "zh-Hant": "用助行架", ja: "歩行器" },
   mobWheelchair: { en: "Uses a wheelchair", "zh-Hans": "用轮椅", "zh-Hant": "用輪椅", ja: "車いす" },
+  stop: { en: "Stop", "zh-Hans": "停止", "zh-Hant": "停止", ja: "停止" },
+  confirm: { en: "Confirm", "zh-Hans": "确认", "zh-Hant": "確認", ja: "確認" },
+  save: { en: "Save", "zh-Hans": "保存", "zh-Hant": "儲存", ja: "保存" },
+  chatStopped: { en: "Generation stopped.", "zh-Hans": "已停止生成。", "zh-Hant": "已停止生成。", ja: "生成を停止しました。" },
 } satisfies Record<string, Record<Lang, string>>;
 
 /** 开场示例：按当前市场的货币和地名生成，预算约合人民币 3.3 万 */
@@ -484,6 +488,8 @@ export const TOOL_LABEL: Record<string, Record<Lang, string>> = {
   get_floorplan: { en: "Read floor plan", "zh-Hans": "读取户型", "zh-Hant": "讀戶型", ja: "間取りを確認" },
   search_catalog: { en: "Search factory catalog", "zh-Hans": "搜索工厂目录", "zh-Hant": "搵工廠目錄", ja: "工場カタログ検索" },
   place_item: { en: "Place", "zh-Hans": "摆放", "zh-Hant": "擺放", ja: "配置" },
+  place_items: { en: "Place items", "zh-Hans": "批量摆放", "zh-Hant": "批量擺放", ja: "まとめて配置" },
+  clear_room: { en: "Clear room", "zh-Hans": "清空房间", "zh-Hant": "清空房間", ja: "部屋をクリア" },
   compare_plans: { en: "Compare plans", "zh-Hans": "方案对比", "zh-Hant": "方案對比", ja: "プラン比較" },
   move_item: { en: "Move", "zh-Hans": "移动", "zh-Hant": "移動", ja: "移動" },
   replace_item: { en: "Swap", "zh-Hans": "替换", "zh-Hant": "替換", ja: "入れ替え" },

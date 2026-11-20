@@ -77,7 +77,7 @@ const L = {
   reputation: { en: "Factory reputation", "zh-Hans": "工厂口碑", "zh-Hant": "工廠口碑", ja: "工場の評判" },
   reputationHint: { en: "Anonymous reviews from owners who accepted quotes. Sample factories — for demonstration.", "zh-Hans": "采用过报价的业主的匿名评价。工厂为示意数据，仅作演示。", "zh-Hant": "採用過報價的業主的匿名評價。工廠為示意數據，僅作演示。", ja: "見積を採用したオーナーの匿名レビュー。工場はデモ用のサンプルです。" },
   reviewsN: { en: "reviews", "zh-Hans": "条评价", "zh-Hant": "條評價", ja: "件のレビュー" },
-  gallery: { en: "Neighbors' homes (anonymous)", "zh-Hans": "邻居的家（匿名）", "zh-Hant": "鄰居的家（匿名）", ja: "邻居の家（匿名）" },
+  gallery: { en: "Neighbors' homes (anonymous)", "zh-Hans": "邻居的家（匿名）", "zh-Hant": "鄰居的家（匿名）", ja: "近隣の家（匿名）" },
   galleryHint: { en: "Shared voluntarily by owners: only the render, flat type and a rounded budget. No names, no plan links.", "zh-Hans": "业主自愿分享：只有效果图、户型和取整后的预算，没有名字、没有方案链接。", "zh-Hant": "業主自願分享：只有效果圖、戶型和取整後的預算，沒有名字、沒有方案鏈接。", ja: "オーナーが自発的に共有：パース・間取り・丸めた予算のみ。名前もプランリンクもありません。" },
   galleryAbout: { en: "about", "zh-Hans": "约", "zh-Hant": "約", ja: "約" },
 } satisfies Record<string, Record<Lang, string>>;
@@ -198,7 +198,7 @@ export default async function EstatePage({ params, searchParams }: { params: Pro
       <h2>{t("layouts")}</h2>
       {estate.layouts.map((l) => {
         const li = ins.layouts.find((x) => x.floorplanId === l.floorplanId)!;
-        const fp = loadFloorplan(l.floorplanId);
+        const fp = l.importedFloorplan ?? loadFloorplan(l.floorplanId);
         return (
           <section key={l.floorplanId} className="ex-rfq">
             <div className="ex-rfq-head">

@@ -76,8 +76,8 @@ function readHome(id: string): { home: Home; version: number } | null {
 }
 
 function writeHomeRow(h: Home, version: number) {
-  db().prepare("INSERT OR REPLACE INTO homes (id, market, project_key, created_at, updated_at, data, version) VALUES (?, ?, ?, ?, ?, ?, ?)")
-    .run(h.id, h.market, projectKey(h.project) || null, h.createdAt, h.updatedAt ?? null, JSON.stringify(h), version);
+  db().prepare("INSERT OR REPLACE INTO homes (id, market, project_key, estate_id, created_at, updated_at, data, version) VALUES (?, ?, ?, ?, ?, ?, ?, ?)")
+    .run(h.id, h.market, projectKey(h.project) || null, h.estateId ?? null, h.createdAt, h.updatedAt ?? null, JSON.stringify(h), version);
 }
 
 /** 写方案行。有房屋时去掉房屋字段，记下摆放所在的户型版本；没有房屋的旧方案原样保存。 */
@@ -277,6 +277,8 @@ export async function deleteDesign(id: string): Promise<boolean> {
   return transaction(db(), () => {
     db().prepare("DELETE FROM rfq_tokens WHERE design_id = ?").run(id);
     db().prepare("DELETE FROM share_tokens WHERE design_id = ?").run(id);
+    db().prepare("DELETE FROM group_members WHERE design_id = ?").run(id);
+    db().prepare("DELETE FROM group_orders WHERE id NOT IN (SELECT group_id FROM group_members)").run();
     return Number(db().prepare("DELETE FROM designs WHERE id = ?").run(id).changes) > 0;
   });
 }
@@ -353,12 +355,12 @@ export async function homesInProject(market: string, project: string): Promise<H
 
 /** 同楼盘的房屋（楼盘注册表里的 estateId） */
 export async function homesInEstate(estateId: string): Promise<Home[]> {
-  return db().prepare("SELECT data FROM homes WHERE json_extract(data, '$.estateId') = ?").all(estateId).flatMap((r) => parse<Home>(r.data) ?? []);
+  return db().prepare("SELECT data FROM homes WHERE estate_id = ?").all(estateId).flatMap((r) => parse<Home>(r.data) ?? []);
 }
 
 /** 每个楼盘有多少户 */
 export function estateCounts(): Map<string, number> {
-  const rows = db().prepare("SELECT json_extract(data, '$.estateId') AS e, COUNT(*) AS n FROM homes WHERE e IS NOT NULL GROUP BY e").all();
+  const rows = db().prepare("SELECT estate_id AS e, COUNT(*) AS n FROM homes WHERE estate_id IS NOT NULL GROUP BY estate_id").all();
   return new Map(rows.map((r) => [String(r.e), Number(r.n)]));
 }
 
@@ -392,7 +394,9 @@ export async function migrateDesigns(opts: { includeEmpty?: boolean; only?: stri
 }
 
 export async function listHomes(): Promise<Home[]> {
-  await migrateDesigns();
+  if (db().prepare("SELECT 1 FROM designs d LEFT JOIN homes h ON h.id = d.home_id WHERE h.id IS NULL LIMIT 1").get()) {
+    await migrateDesigns();
+  }
   return db().prepare("SELECT data FROM homes ORDER BY COALESCE(updated_at, created_at) DESC").all().flatMap((r) => parse<Home>(r.data) ?? []);
 }
 

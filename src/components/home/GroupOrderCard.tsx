@@ -102,7 +102,7 @@ export function GroupOrderCard({ designId, estateId, market, lang, locked }: { d
           {s.savingPerHouseholdCny <= 0 && s.households > 0 && <p className="small muted">{fill(t("lcl"), { fcl: s.fclFromCbm })}</p>}
           {view?.member && <p className="small"><b>{fill(t("you"), { code: view.myCode ?? "" })}</b></p>}
           {view?.member && view.myDesignId !== designId && open && (
-            <p className="small muted">{t("otherPlan")} <button type="button" className="link-btn" disabled={locked || busy} onClick={() => act(`/api/groups/${gid}`, { method: "POST", body: JSON.stringify({ designId }) })}>{t("switchPlan")}</button></p>
+            <p className="small muted">{t("otherPlan")} <button type="button" className="link-btn" disabled={locked || busy} onClick={() => act(`/api/groups/${gid}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ designId }) })}>{t("switchPlan")}</button></p>
           )}
         </div>
       )}
@@ -110,12 +110,12 @@ export function GroupOrderCard({ designId, estateId, market, lang, locked }: { d
         {!s || !open ? (
           <>
             <label className="field compact"><span className="muted small">{t("cutoff")}</span><input type="date" value={cutoff} min={inDays(0)} onChange={(e) => setCutoff(e.target.value)} disabled={locked || busy} /></label>
-            <button type="button" className="btn-pill primary" disabled={locked || busy} onClick={() => act(`/api/estates/${estateId}/groups`, { method: "POST", body: JSON.stringify({ designId, cutoff }) })}>{t("start")}</button>
+            <button type="button" className="btn-pill primary" disabled={locked || busy} onClick={() => act(`/api/estates/${estateId}/groups`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ designId, cutoff }) })}>{t("start")}</button>
           </>
         ) : view?.member ? (
           <button type="button" className="btn-pill ghost" disabled={locked || busy} onClick={() => act(`/api/groups/${gid}?designId=${designId}`, { method: "DELETE" })}>{t("leave")}</button>
         ) : (
-          <button type="button" className="btn-pill primary" disabled={locked || busy} onClick={() => act(`/api/groups/${gid}`, { method: "POST", body: JSON.stringify({ designId }) })}>{t("join")}</button>
+          <button type="button" className="btn-pill primary" disabled={locked || busy} onClick={() => act(`/api/groups/${gid}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ designId }) })}>{t("join")}</button>
         )}
       </div>
       {error && <p className="error" role="alert">{error}</p>}

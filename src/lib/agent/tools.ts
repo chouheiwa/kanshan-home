@@ -137,7 +137,7 @@ export const TOOL_DEFS: ToolDef[] = [
     function: {
       name: "place_item",
       description:
-        "Place a catalog item in a room. The layout engine always computes the exact position: it finds a valid spot automatically (wall-aligned items go against a wall facing into the room). Use near_uid to put an item in front of another (coffee table/rug in front of the sofa, chairs at the dining table, lamp next to the sofa). Fails with a reason if it does not fit.",
+        "Place a single catalog item in a room. The layout engine always computes the exact position: it finds a valid spot automatically (wall-aligned items go against a wall facing into the room). Use near_uid to put an item in front of another (coffee table/rug in front of the sofa, chairs at the dining table, lamp next to the sofa). Fails with a reason if it does not fit.",
       parameters: {
         type: "object",
         properties: {
@@ -148,6 +148,43 @@ export const TOOL_DEFS: ToolDef[] = [
         },
         required: ["item_id", "room_id"],
       },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "place_items",
+      description:
+        "Place multiple catalog items in one call (up to 20 total pieces, e.g. a whole room or a dining table with 6 chairs). Items are placed in order; give an earlier item a 'ref' name (e.g. 'sofa', 'table') and reference it as '$sofa' or '$table' in later items' near_uid / facing_uid. Set qty (1–8) to repeat identical chairs or cushions.",
+      parameters: {
+        type: "object",
+        properties: {
+          items: {
+            type: "array",
+            items: {
+              type: "object",
+              properties: {
+                item_id: { type: "string" },
+                room_id: { type: "string" },
+                qty: { type: "number", description: "how many copies to place (default 1, max 8)" },
+                ref: { type: "string", description: "optional short alias so later entries in this batch can pass '$<ref>' to near_uid or facing_uid" },
+                near_uid: { type: "string" },
+                facing_uid: { type: "string" },
+              },
+              required: ["item_id", "room_id"],
+            },
+          },
+        },
+        required: ["items"],
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "clear_room",
+      description: "Remove all placed furniture in one room before refurnishing it. Respects room scope.",
+      parameters: { type: "object", properties: { room_id: { type: "string" } }, required: ["room_id"] },
     },
   },
   {
@@ -483,6 +520,63 @@ export async function runTool(name: string, args: Record<string, unknown>, ctx: 
       }
       d.placements = [...others, p];
       return { ok: true, summary: `${findItem(itemId)!.name.en}`, data: brief(p, d) };
+    }
+    case "place_items": {
+      if (!fp) return { ok: false, summary: "needs a floor plan", data: { error: "Ask for a floor plan before placing furniture." } };
+      if (!Array.isArray(args.items) || !args.items.length) return { ok: false, summary: "no items", data: { error: "Pass a non-empty items array." } };
+      const refs = new Map<string, string>();
+      const resolveRef = (v: unknown) => {
+        if (typeof v !== "string" || !v) return undefined;
+        return v.startsWith("$") ? refs.get(v.slice(1)) : v;
+      };
+      const placed: ReturnType<typeof brief>[] = [];
+      const failed: { item_id: string; room_id: string; error: string }[] = [];
+      let budget = 20;
+      for (const raw of args.items as Record<string, unknown>[]) {
+        if (budget <= 0) break;
+        const itemId = typeof raw?.item_id === "string" ? raw.item_id : "";
+        const roomId = typeof raw?.room_id === "string" ? raw.room_id : "";
+        const qty = Math.min(8, Math.max(1, Math.round(typeof raw?.qty === "number" ? raw.qty : 1)));
+        const ref = typeof raw?.ref === "string" && raw.ref.trim() ? raw.ref.trim() : undefined;
+        if (outOfScope(roomId)) {
+          failed.push({ item_id: itemId, room_id: roomId, error: scopeError(roomId).data.error });
+          continue;
+        }
+        const it = findItem(itemId);
+        if (!it) {
+          failed.push({ item_id: itemId, room_id: roomId, error: "unknown item_id" });
+          continue;
+        }
+        const nearUid = resolveRef(raw?.near_uid);
+        const facingUid = resolveRef(raw?.facing_uid);
+        for (let k = 0; k < qty && budget > 0; k++, budget--) {
+          const uid = newUid(d);
+          let p = autoPlace(fp, d.placements, uid, itemId, roomId, nearUid, facingUid);
+          if (!p && (nearUid || facingUid) && it.shape !== "nightstand") p = autoPlace(fp, d.placements, uid, itemId, roomId);
+          if (!p) {
+            failed.push({ item_id: itemId, room_id: roomId, error: "no space" });
+            break;
+          }
+          d.placements = [...d.placements, p];
+          if (ref && k === 0) refs.set(ref, p.uid);
+          placed.push(brief(p, d));
+        }
+      }
+      return {
+        ok: placed.length > 0,
+        summary: `${placed.length} placed${failed.length ? ` · ${failed.length} skipped` : ""}`,
+        data: { placed, failed },
+      };
+    }
+    case "clear_room": {
+      if (!fp) return { ok: false, summary: "needs a floor plan", data: { error: "Add a floor plan first." } };
+      const roomId = str("room_id") ?? "";
+      if (!fp.rooms.some((r) => r.id === roomId)) return { ok: false, summary: "unknown room", data: { error: "Use a room_id from get_floorplan." } };
+      if (outOfScope(roomId)) return scopeError(roomId);
+      const before = d.placements.length;
+      d.placements = d.placements.filter((p) => p.roomId !== roomId);
+      const removed = before - d.placements.length;
+      return { ok: true, summary: `${removed} removed`, data: { room_id: roomId, removed, remaining: d.placements.length } };
     }
     case "replace_item": {
       if (!fp) return { ok: false, summary: "needs a floor plan", data: { error: "Add a floor plan first." } };

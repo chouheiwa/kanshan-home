@@ -37,11 +37,24 @@ scn = bpy.context.scene
 scn.render.engine = "CYCLES"
 try:
     prefs = bpy.context.preferences.addons["cycles"].preferences
-    prefs.compute_device_type = "METAL"
-    prefs.get_devices()
-    for d in prefs.devices:
-        d.use = d.type == "METAL"
-    scn.cycles.device = "GPU"
+    gpu_ready = False
+    for backend in ("METAL", "OPTIX", "CUDA", "HIP", "ONEAPI"):
+        try:
+            prefs.compute_device_type = backend
+            prefs.get_devices()
+            matched = [d for d in prefs.devices if d.type == backend]
+            if matched:
+                for d in prefs.devices:
+                    d.use = d.type == backend
+                scn.cycles.device = "GPU"
+                log(f"GPU enabled: {backend} ({len(matched)} device(s))")
+                gpu_ready = True
+                break
+        except Exception:
+            continue
+    if not gpu_ready:
+        scn.cycles.device = "CPU"
+        log("GPU unavailable, falling back to CPU")
 except Exception as e:  # 没有 GPU 就退回 CPU
     log(f"GPU unavailable: {e}")
 
@@ -133,45 +146,46 @@ def mat_wood(color):
     key = ("wood", color)
     if key not in _cache:
         m, b = principled("wood", color, rough=0.42, coat=0.2)
-        nt = m.node_tree
-        tc = nt.nodes.new("ShaderNodeTexCoord")
-        mp = nt.nodes.new("ShaderNodeMapping")
-        mp.inputs["Scale"].default_value = (1.2, 1.2, 1.2)  # 橡木饰面贴图（约 1m 一张）
-        nt.links.new(tc.outputs["Object"], mp.inputs["Vector"])
         folder = S["assets"]["woodFurniture"]
+        if os.path.exists(os.path.join(folder, "diff.jpg")) and os.path.exists(os.path.join(folder, "nor.jpg")):
+            nt = m.node_tree
+            tc = nt.nodes.new("ShaderNodeTexCoord")
+            mp = nt.nodes.new("ShaderNodeMapping")
+            mp.inputs["Scale"].default_value = (1.2, 1.2, 1.2)  # 橡木饰面贴图（约 1m 一张）
+            nt.links.new(tc.outputs["Object"], mp.inputs["Vector"])
 
-        def tex(fname, non_color):
-            n = nt.nodes.new("ShaderNodeTexImage")
-            n.image = bpy.data.images.load(os.path.join(folder, fname), check_existing=True)
-            n.projection = "BOX"
-            n.projection_blend = 0.2
-            if non_color:
-                n.image.colorspace_settings.name = "Non-Color"
-            nt.links.new(mp.outputs["Vector"], n.inputs["Vector"])
-            return n
+            def tex(fname, non_color):
+                n = nt.nodes.new("ShaderNodeTexImage")
+                n.image = bpy.data.images.load(os.path.join(folder, fname), check_existing=True)
+                n.projection = "BOX"
+                n.projection_blend = 0.2
+                if non_color:
+                    n.image.colorspace_settings.name = "Non-Color"
+                nt.links.new(mp.outputs["Vector"], n.inputs["Vector"])
+                return n
 
-        diff = tex("diff.jpg", False)
-        mix = nt.nodes.new("ShaderNodeMix")
-        mix.data_type = "RGBA"
-        mix.blend_type = "COLOR"
-        mix.inputs["Factor"].default_value = 0.9
-        nt.links.new(diff.outputs["Color"], mix.inputs["A"])
-        mix.inputs["B"].default_value = lin(color)
-        # 按商品颜色的亮度整体提亮/压暗
-        base = lin(color)
-        lum = 0.2126 * base[0] + 0.7152 * base[1] + 0.0722 * base[2]
-        gain = nt.nodes.new("ShaderNodeMix")
-        gain.data_type = "RGBA"
-        gain.blend_type = "MULTIPLY"
-        gain.inputs["Factor"].default_value = 1.0
-        g = max(0.35, min(2.2, lum / 0.2))
-        gain.inputs["B"].default_value = (g, g, g, 1)
-        nt.links.new(mix.outputs["Result"], gain.inputs["A"])
-        nt.links.new(gain.outputs["Result"], b.inputs["Base Color"])
-        nm = nt.nodes.new("ShaderNodeNormalMap")
-        nm.inputs["Strength"].default_value = 0.08
-        nt.links.new(tex("nor.jpg", True).outputs["Color"], nm.inputs["Color"])
-        nt.links.new(nm.outputs["Normal"], b.inputs["Normal"])
+            diff = tex("diff.jpg", False)
+            mix = nt.nodes.new("ShaderNodeMix")
+            mix.data_type = "RGBA"
+            mix.blend_type = "COLOR"
+            mix.inputs["Factor"].default_value = 0.9
+            nt.links.new(diff.outputs["Color"], mix.inputs["A"])
+            mix.inputs["B"].default_value = lin(color)
+            # 按商品颜色的亮度整体提亮/压暗
+            base = lin(color)
+            lum = 0.2126 * base[0] + 0.7152 * base[1] + 0.0722 * base[2]
+            gain = nt.nodes.new("ShaderNodeMix")
+            gain.data_type = "RGBA"
+            gain.blend_type = "MULTIPLY"
+            gain.inputs["Factor"].default_value = 1.0
+            g = max(0.35, min(2.2, lum / 0.2))
+            gain.inputs["B"].default_value = (g, g, g, 1)
+            nt.links.new(mix.outputs["Result"], gain.inputs["A"])
+            nt.links.new(gain.outputs["Result"], b.inputs["Base Color"])
+            nm = nt.nodes.new("ShaderNodeNormalMap")
+            nm.inputs["Strength"].default_value = 0.08
+            nt.links.new(tex("nor.jpg", True).outputs["Color"], nm.inputs["Color"])
+            nt.links.new(nm.outputs["Normal"], b.inputs["Normal"])
         _cache[key] = m
     return _cache[key]
 
@@ -206,32 +220,33 @@ def mat_emit(color="#fff1dc", strength=6.0):
     return m
 
 
-def mat_image(folder, scale, tag):
-    """Poly Haven PBR 贴图，用物体坐标（米）平铺；scale = 每米重复次数"""
+def mat_image(folder, scale, tag, fallback_color="#c9a27a"):
+    """Poly Haven PBR 贴图，用物体坐标（米）平铺；scale = 每米重复次数；缺少贴图时降级为纯色材质"""
     key = ("img", folder)
     if key in _cache:
         return _cache[key]
-    m, b = principled(tag, rough=0.5)
-    nt = m.node_tree
-    tc = nt.nodes.new("ShaderNodeTexCoord")
-    mp = nt.nodes.new("ShaderNodeMapping")
-    mp.inputs["Scale"].default_value = (scale, scale, scale)
-    nt.links.new(tc.outputs["Object"], mp.inputs["Vector"])
+    m, b = principled(tag, fallback_color, rough=0.5)
+    if os.path.exists(os.path.join(folder, "diff.jpg")) and os.path.exists(os.path.join(folder, "rough.jpg")) and os.path.exists(os.path.join(folder, "nor.jpg")):
+        nt = m.node_tree
+        tc = nt.nodes.new("ShaderNodeTexCoord")
+        mp = nt.nodes.new("ShaderNodeMapping")
+        mp.inputs["Scale"].default_value = (scale, scale, scale)
+        nt.links.new(tc.outputs["Object"], mp.inputs["Vector"])
 
-    def tex(fname, non_color):
-        n = nt.nodes.new("ShaderNodeTexImage")
-        n.image = bpy.data.images.load(os.path.join(folder, fname))
-        if non_color:
-            n.image.colorspace_settings.name = "Non-Color"
-        nt.links.new(mp.outputs["Vector"], n.inputs["Vector"])
-        return n
+        def tex(fname, non_color):
+            n = nt.nodes.new("ShaderNodeTexImage")
+            n.image = bpy.data.images.load(os.path.join(folder, fname))
+            if non_color:
+                n.image.colorspace_settings.name = "Non-Color"
+            nt.links.new(mp.outputs["Vector"], n.inputs["Vector"])
+            return n
 
-    nt.links.new(tex("diff.jpg", False).outputs["Color"], b.inputs["Base Color"])
-    rough = tex("rough.jpg", True)
-    nt.links.new(rough.outputs["Color"], b.inputs["Roughness"])
-    nm = nt.nodes.new("ShaderNodeNormalMap")
-    nt.links.new(tex("nor.jpg", True).outputs["Color"], nm.inputs["Color"])
-    nt.links.new(nm.outputs["Normal"], b.inputs["Normal"])
+        nt.links.new(tex("diff.jpg", False).outputs["Color"], b.inputs["Base Color"])
+        rough = tex("rough.jpg", True)
+        nt.links.new(rough.outputs["Color"], b.inputs["Roughness"])
+        nm = nt.nodes.new("ShaderNodeNormalMap")
+        nt.links.new(tex("nor.jpg", True).outputs["Color"], nm.inputs["Color"])
+        nt.links.new(nm.outputs["Normal"], b.inputs["Normal"])
     _cache[key] = m
     return m
 
@@ -422,11 +437,14 @@ world = bpy.data.worlds.new("world")
 scn.world = world
 world.use_nodes = True
 wn = world.node_tree
-env = wn.nodes.new("ShaderNodeTexEnvironment")
-env.image = bpy.data.images.load(S["assets"]["hdri"])
 bg = wn.nodes["Background"]
 bg.inputs["Strength"].default_value = 1.0
-wn.links.new(env.outputs["Color"], bg.inputs["Color"])
+if os.path.exists(S["assets"]["hdri"]):
+    env = wn.nodes.new("ShaderNodeTexEnvironment")
+    env.image = bpy.data.images.load(S["assets"]["hdri"])
+    wn.links.new(env.outputs["Color"], bg.inputs["Color"])
+else:
+    bg.inputs["Color"].default_value = (0.78, 0.84, 0.92, 1.0)
 
 # 太阳：从第一扇窗的外侧斜射进来
 if S.get("sunInward"):
@@ -552,16 +570,28 @@ def build_procedural(it, root):
                 box("book", (0.04, bh, d * 0.7), (-w / 2 + 0.08 + j * 0.06, i * (h - 0.025) / 5 + 0.025 + bh / 2, 0), mat_simple(palette[(i + j) % 5], 0.8, tag="book"), 0.003, root)
     elif shape == "lamp":
         paper = "paper" in it["material"].lower()
-        cyl("base", 0.18, 0.16, 0.03, (0, 0.015, 0), mat_simple("#9b7650" if paper else "#e8e4dc", 0.4, tag="lampbase"), root)
-        cyl("pole", 0.012, 0.012, h, (0, h / 2, 0), mat_simple("#9b7650" if paper else color, 0.3, 0.0 if paper else 0.8, tag="pole"), root, 12)
-        shade = sphere("shade", 0.22, (0, h - 0.2, 0), mat_emit("#ffe2b8", 4.0), root)
-        pl = bpy.data.lights.new("lamp", "POINT")
-        pl.energy = 35
-        pl.color = (1.0, 0.82, 0.6)
-        pl.shadow_soft_size = 0.2
-        po = link(bpy.data.objects.new("lamp_light", pl))
-        po.parent = root
-        po.location = V(0, h - 0.2, 0)
+        if h > 1.0:
+            cyl("base", 0.18, 0.16, 0.03, (0, 0.015, 0), mat_simple("#9b7650" if paper else "#e8e4dc", 0.4, tag="lampbase"), root)
+            cyl("pole", 0.012, 0.012, h, (0, h / 2, 0), mat_simple("#9b7650" if paper else color, 0.3, 0.0 if paper else 0.8, tag="pole"), root, 12)
+            sphere("shade", 0.22, (0, h - 0.2, 0), mat_emit("#ffe2b8", 4.0), root)
+            pl = bpy.data.lights.new("lamp", "POINT")
+            pl.energy = 35
+            pl.color = (1.0, 0.82, 0.6)
+            pl.shadow_soft_size = 0.2
+            po = link(bpy.data.objects.new("lamp_light", pl))
+            po.parent = root
+            po.location = V(0, h - 0.2, 0)
+        else:
+            # 台灯：矮底座 + 小灯罩 + 柔和点光源
+            cyl("base", min(0.08, w * 0.32), min(0.04, w * 0.16), h * 0.5, (0, h * 0.25, 0), mat_simple("#d8d2c6", 0.4, tag="lampbase"), root, 24)
+            cyl("shade", w * 0.45, w * 0.28, h * 0.42, (0, h * 0.72, 0), mat_emit("#ffe5c2", 3.0), root, 28)
+            pl = bpy.data.lights.new("table_lamp", "POINT")
+            pl.energy = 12
+            pl.color = (1.0, 0.85, 0.65)
+            pl.shadow_soft_size = 0.12
+            po = link(bpy.data.objects.new("lamp_light", pl))
+            po.parent = root
+            po.location = V(0, h * 0.7, 0)
     elif shape == "rug":
         box("rug", (w, 0.014, d), (0, 0.008, 0), mat_fabric(color, coarse=True), 0.006, root)
     elif shape == "cushion":

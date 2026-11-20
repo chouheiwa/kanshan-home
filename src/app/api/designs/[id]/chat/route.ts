@@ -27,7 +27,8 @@ export async function POST(req: Request, ctx: { params: Promise<{ id: string }> 
   }
 
   const enc = new TextEncoder();
-  // 浏览器断开（关页面、超时）后不再往流里写，但智能体照常跑完并保存，下次打开能看到结果
+  const abort = new AbortController();
+  req.signal.addEventListener("abort", () => abort.abort(), { once: true });
   let open = true;
   const stream = new ReadableStream({
     async start(controller) {
@@ -44,12 +45,12 @@ export async function POST(req: Request, ctx: { params: Promise<{ id: string }> 
       const ping = setInterval(() => write(": keep-alive\n\n"), 10_000);
       try {
         // 智能体回合可能几分钟：用合并模式，期间别的修改（拖家具、工厂回价）照常写入，结束时只合并这一轮改过的字段
-        const next = await updateDesign(id, (current) => runAgent(current, message.trim(), send, { rooms }), { merge: true });
+        const next = await updateDesign(id, (current) => runAgent(current, message.trim(), send, { rooms, signal: abort.signal }), { merge: true });
         if (!next) throw new Error("Design no longer exists.");
         send({ type: "design", design: next });
         send({ type: "done" });
       } catch (e) {
-        send({ type: "error", message: (e as Error).message });
+        if (!abort.signal.aborted) send({ type: "error", message: (e as Error).message });
       } finally {
         clearInterval(ping);
         if (open) {
@@ -62,6 +63,7 @@ export async function POST(req: Request, ctx: { params: Promise<{ id: string }> 
     },
     cancel() {
       open = false;
+      abort.abort();
     },
   });
   return new Response(stream, { headers: { "Content-Type": "text/event-stream", "Cache-Control": "no-cache" } });

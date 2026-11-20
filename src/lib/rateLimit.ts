@@ -15,10 +15,15 @@ export const LIMITS = {
   feedback: { name: "feedback", limit: 30, windowMs: 10 * 60_000 }, // 每个分享 token
 } satisfies Record<string, Limit>;
 
-/** 客户端标识：反向代理传来的第一个 IP；本机直连没有这个头时归为 local */
+const MAX_WINDOW_MS = Math.max(...Object.values(LIMITS).map((l) => l.windowMs));
+let hitCount = 0;
+
+/** 客户端标识：默认取反向代理传来的第一个 IP；设 TRUST_PROXY=0 时忽略代理头，防止伪造 X-Forwarded-For 绕过限流 */
 export function clientKey(req: Request): string {
-  const fwd = req.headers.get("x-forwarded-for")?.split(",")[0]?.trim();
-  return fwd || req.headers.get("x-real-ip") || "local";
+  if (process.env.TRUST_PROXY === "0") return "local";
+  const raw = req.headers.get("x-forwarded-for")?.split(",")[0]?.trim() || req.headers.get("x-real-ip")?.trim() || "";
+  const clean = raw.replace(/[^0-9a-fA-F:.\-]/g, "").slice(0, 64);
+  return clean || "local";
 }
 
 /** 计一次；超限返回需要等待的秒数，没超返回 0 */
@@ -26,15 +31,17 @@ export function hit(l: Limit, subject: string, now = Date.now()): number {
   if (process.env.RATE_LIMIT === "0") return 0;
   const key = `${l.name}:${subject}`;
   return transaction(db(), () => {
-    const row = db().prepare("SELECT window_start, count FROM rate_limits WHERE key = ?").get(key);
+    const conn = db();
+    if (++hitCount % 100 === 0) conn.prepare("DELETE FROM rate_limits WHERE window_start < ?").run(now - MAX_WINDOW_MS * 2);
+    const row = conn.prepare("SELECT window_start, count FROM rate_limits WHERE key = ?").get(key);
     const start = row ? Number(row.window_start) : 0;
     if (!row || now - start >= l.windowMs) {
-      db().prepare("INSERT OR REPLACE INTO rate_limits (key, window_start, count) VALUES (?, ?, 1)").run(key, now);
+      conn.prepare("INSERT OR REPLACE INTO rate_limits (key, window_start, count) VALUES (?, ?, 1)").run(key, now);
       return 0;
     }
     const count = Number(row.count);
     if (count >= l.limit) return Math.ceil((start + l.windowMs - now) / 1000);
-    db().prepare("UPDATE rate_limits SET count = ? WHERE key = ?").run(count + 1, key);
+    conn.prepare("UPDATE rate_limits SET count = ? WHERE key = ?").run(count + 1, key);
     return 0;
   });
 }

@@ -12,7 +12,7 @@ export function QuoteGloss({ text, lang }: { text: string; lang: Lang }) {
     if (lang !== "en" && lang !== "ja") return;
     let live = true;
     setLoading(true);
-    fetch("/api/gloss", { method: "POST", body: JSON.stringify({ text, lang }) })
+    fetch("/api/gloss", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text, lang }) })
       .then((r) => (r.ok ? r.json() : null))
       .then((j) => { if (live && j?.gloss) setGloss(j.gloss); })
       .catch(() => {})

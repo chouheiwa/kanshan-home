@@ -62,7 +62,7 @@ export function RenoQuoteCard({ design, plan, fp, lang, locked }: { design: Desi
     setBusy(true);
     setError("");
     try {
-      const res = await fetch(`/api/designs/${design.id}/reno-quote`, { method: "POST", body: JSON.stringify(body) });
+      const res = await fetch(`/api/designs/${design.id}/reno-quote`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
       const j = await res.json();
       if (!res.ok) throw new Error(j.code === "no_vision" ? t(C.noVision) : j.error ?? `HTTP ${res.status}`);
       setQuotes(j.quotes.map((x: { quote: RenoQuote }) => x.quote));
