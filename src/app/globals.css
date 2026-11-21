@@ -911,3 +911,33 @@ textarea { width: 100%; border: 1px solid var(--line); border-radius: 12px; padd
 .north-arrow.unset .north-needle { fill: #9a8f80; }
 .north-caption { pointer-events: auto; max-width: 120px; white-space: nowrap; text-align: right; font-size: 11px; line-height: 1.35; color: var(--muted); background: rgba(255, 253, 249, 0.86); border-radius: 8px; padding: 2px 6px; }
 .north-caption button { border: 0; background: transparent; padding: 0; color: var(--brand-ink); text-decoration: underline; font-size: 11px; cursor: pointer; }
+
+/* ---------- 右栏分阶段 Tab、知乎一键采纳、辩论卡、刘看山微交互 ---------- */
+.chip-clickable { border: 0; cursor: pointer; }
+.chip-clickable:hover { filter: brightness(0.95); }
+.inspector-tabs { position: sticky; top: 8px; z-index: 6; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 4px; background: var(--bg-deep); border-radius: 999px; padding: 4px; box-shadow: 0 4px 12px rgba(36, 28, 22, 0.08); }
+.inspector-tabs button { border: 0; background: transparent; border-radius: 999px; padding: 7px 6px; font-size: 12px; font-weight: 500; color: var(--ink-2); display: inline-flex; align-items: center; justify-content: center; gap: 4px; white-space: nowrap; }
+.inspector-tabs button[aria-selected="true"] { background: var(--panel); color: var(--ink); font-weight: 600; box-shadow: 0 1px 4px rgba(36, 28, 22, 0.14); }
+.tab-badge { font-style: normal; font-family: var(--num); font-size: 10px; line-height: 1; padding: 2px 5px; border-radius: 999px; background: var(--bg-deep); color: var(--ink-2); }
+.tab-badge.risk { background: var(--risk); color: #fff; }
+.tab-badge.ok { background: var(--brand-soft); color: var(--brand); }
+.fix-btn { align-self: flex-start; margin-top: 6px; border: 1px solid var(--brand); background: var(--panel); color: var(--brand-ink); border-radius: 999px; padding: 4px 10px; font-size: 12px; font-weight: 500; }
+.fix-btn:hover:not(:disabled) { background: var(--brand); color: #fff; }
+.zh-badge { display: inline-block; font-style: normal; font-size: 11px; padding: 0 6px; margin-left: 5px; border-radius: 999px; background: rgba(61, 90, 64, 0.12); color: var(--brand-ink); }
+.zh-meta { font-size: 12px; color: var(--brand); display: flex; flex-wrap: wrap; align-items: center; gap: 2px; }
+.zh-debate { display: flex; flex-direction: column; gap: 8px; padding-top: 6px; border-top: 1px dashed rgba(61, 90, 64, 0.2); }
+.zh-debate-grid { display: flex; flex-direction: column; gap: 8px; }
+.zh-side { background: rgba(255, 253, 249, 0.72); border-radius: 12px; padding: 10px 12px; border-left: 3px solid var(--brand); }
+.zh-side.con { border-left-color: var(--warn); }
+.kanshan-toast { position: absolute; left: 50%; bottom: 16px; transform: translateX(-50%); z-index: 10; display: inline-flex; align-items: center; gap: 8px; max-width: calc(100% - 32px); padding: 8px 14px 8px 10px; border-radius: 999px; background: rgba(36, 28, 22, 0.9); color: var(--on-dark); font-size: 13px; box-shadow: 0 8px 24px rgba(36, 28, 22, 0.25); }
+.kanshan-toast.warn { background: #6b2416; }
+.kanshan-toast img { border-radius: 50%; background: var(--brand-soft); flex: none; }
+.quick-bar { flex-direction: row; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 12px; padding: 12px 18px; }
+.quick-bar-copy { display: flex; align-items: center; gap: 10px; }
+.quick-bar-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.drop-img-zone { border: 1.5px dashed var(--line-2); border-radius: 12px; padding: 10px 12px; text-align: center; font-size: 12px; color: var(--muted); cursor: pointer; background: var(--bg); }
+.drop-img-zone.over { border-color: var(--brand); background: var(--brand-soft); color: var(--brand-ink); }
+.cbm-bar { display: flex; flex-direction: column; gap: 4px; background: var(--bg); border-radius: 10px; padding: 8px 10px; font-size: 12px; }
+.cbm-bar-track { height: 6px; border-radius: 999px; background: var(--line); overflow: hidden; }
+.cbm-bar-track i { display: block; height: 100%; background: var(--brand); }
+.cbm-bar-track i.over { background: var(--risk); }

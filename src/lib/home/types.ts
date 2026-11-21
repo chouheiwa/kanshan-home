@@ -110,6 +110,8 @@ export type Home = {
   units?: Units; // 尺寸单位；缺省按市场（美国用英制）
   household?: Household; // 家庭画像：几口人、宴客、地坐、祈祷、鞋子、做饭习惯
   north?: number; // 指北针：户型图上北方相对「图的正上方」顺时针转了多少度（0–359）；缺省 = 没设置，按上北显示
+  ownerSid?: string; // 匿名沙盒访客会话 ID（SANDBOX_MODE=1 时用于隔离）
+  isDemo?: boolean; // 官方示范屋（所有访客可见，可一键复制为自己的方案）
 };
 
 /** 尺寸单位：公制（厘米 / 米）或英制（英寸 / 英尺） */
@@ -174,6 +176,7 @@ export type Design = {
   notes: Evidence[]; // 智能体引用过的知乎经验
   quotes?: FactoryQuote[]; // 工厂回价
   renoQuotes?: import("./renoQuote").RenoQuote[]; // 本地装修公司报价（最新在前，最多 3 份）
+  freightQuotes?: import("./freightQuote").FreightQuote[]; // 货代 / 集运仓海运报价（最新在前，最多 3 份）
   order?: Partial<Record<OrderStage, string>>; // 订单进度：节点 → 完成日期
   feedback?: Record<string, ItemFeedback>; // 家人对每件家具的 👍/👎 和留言（按 itemId，分享页提交）
   gallery?: { sharedAt: number }; // 自愿把效果图匿名分享到同楼盘社群画廊
@@ -212,7 +215,7 @@ export type ChatArtifact = { kind: (typeof RESULT_KINDS)[number]; revision: numb
 export type ChatTurn = { role: "user" | "assistant"; content: string; tools?: ToolTrace[]; artifacts?: ChatArtifact[]; rooms?: string[] }; // rooms：这一轮只改哪些房间（缺省 = 全屋）
 export type ToolTrace = { name: string; summary: string; ok: boolean };
 
-export type Evidence = { query: string; quote: string; author: string; url: string; verified: boolean; stance?: "pro" | "con"; decision?: string };
+export type Evidence = { query: string; quote: string; author: string; badge?: string; votes?: number; url: string; verified: boolean; stance?: "pro" | "con"; decision?: string };
 
 export type BudgetLine = { uid: string; itemId: string; name: string; cny: number; cbm: number; electric: boolean; quoted: boolean };
 export type Budget = {
@@ -257,6 +260,7 @@ export type AgentEvent =
   | { type: "tool"; name: string; summary: string; ok: boolean }
   | { type: "design"; design: Design; budget?: Budget; compliance?: ComplianceIssue[] }
   | { type: "artifact"; artifact: ChatArtifact }
+  | { type: "delta"; content: string }
   | { type: "text"; content: string }
   | { type: "done" }
   | { type: "error"; message: string };

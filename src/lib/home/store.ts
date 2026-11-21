@@ -76,8 +76,8 @@ function readHome(id: string): { home: Home; version: number } | null {
 }
 
 function writeHomeRow(h: Home, version: number) {
-  db().prepare("INSERT OR REPLACE INTO homes (id, market, project_key, estate_id, created_at, updated_at, data, version) VALUES (?, ?, ?, ?, ?, ?, ?, ?)")
-    .run(h.id, h.market, projectKey(h.project) || null, h.estateId ?? null, h.createdAt, h.updatedAt ?? null, JSON.stringify(h), version);
+  db().prepare("INSERT OR REPLACE INTO homes (id, market, project_key, estate_id, owner_sid, is_demo, created_at, updated_at, data, version) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
+    .run(h.id, h.market, projectKey(h.project) || null, h.estateId ?? null, h.ownerSid ?? null, h.isDemo ? 1 : 0, h.createdAt, h.updatedAt ?? null, JSON.stringify(h), version);
 }
 
 /** 写方案行。有房屋时去掉房屋字段，记下摆放所在的户型版本；没有房屋的旧方案原样保存。 */
@@ -296,7 +296,7 @@ function homeFromDesign(d: Design, name?: string): Home {
   return h;
 }
 
-export async function createHome(input: { name: string; market: string; lang: Lang; floorplanId: string | null; importedFloorplan?: ImportedFloorplan; access?: Home["access"]; title?: string; moveIn?: string; project?: string; estateId?: string; units?: Home["units"]; household?: Home["household"]; north?: number }) {
+export async function createHome(input: { name: string; market: string; lang: Lang; floorplanId: string | null; importedFloorplan?: ImportedFloorplan; access?: Home["access"]; title?: string; moveIn?: string; project?: string; estateId?: string; units?: Home["units"]; household?: Home["household"]; north?: number; ownerSid?: string; isDemo?: boolean }) {
   const d = await createDesign(input.market, input.lang, input.floorplanId, input.importedFloorplan, { name: input.name, title: input.title });
   if (input.access || input.moveIn || input.project || input.estateId || input.units || input.household || input.north !== undefined)
     await updateDesign(d.id, (x) => ({
@@ -309,7 +309,53 @@ export async function createHome(input: { name: string; market: string; lang: La
       ...(input.project ? { project: input.project } : {}),
       ...(input.estateId ? { estateId: input.estateId } : {}),
     }));
+  if (input.ownerSid || input.isDemo) {
+    await updateHome(d.homeId!, (h) => ({
+      ...h,
+      ...(input.ownerSid ? { ownerSid: input.ownerSid } : {}),
+      ...(input.isDemo ? { isDemo: true } : {}),
+    }));
+  }
   return { home: (await loadHome(d.homeId!))!, design: (await loadDesign(d.id))! };
+}
+
+/** 克隆一整套房屋及其全部方案到新访客名下（用于复制官方示范屋，避免多评委互相覆盖）。 */
+export async function cloneHome(sourceHomeId: string, ownerSid?: string): Promise<{ home: Home; design: Design } | null> {
+  const srcHome = await loadHome(sourceHomeId);
+  if (!srcHome) return null;
+  const srcPlans = await homeDesigns(sourceHomeId);
+  const now = Date.now();
+  const nextHome: Home = {
+    ...structuredClone(srcHome),
+    id: newId(),
+    createdAt: now,
+    updatedAt: now,
+    ownerSid,
+    isDemo: undefined,
+  };
+  delete nextHome.isDemo;
+  if (!ownerSid) delete nextHome.ownerSid;
+  const clonedPlans: Design[] = [];
+  transaction(db(), () => {
+    writeHomeRow(nextHome, 1);
+    const list = srcPlans.length
+      ? srcPlans
+      : [{ id: newId(), homeId: nextHome.id, createdAt: now, updatedAt: now, market: nextHome.market, lang: "zh-Hans" as Lang, placements: [], messages: [], notes: [] }];
+    for (const p of list) {
+      const nextPlan: Design = {
+        ...structuredClone(p),
+        id: newId(),
+        homeId: nextHome.id,
+        createdAt: now,
+        updatedAt: now,
+      };
+      delete nextPlan.gallery;
+      copyHomeFields(nextHome, nextPlan);
+      writeDesignRow(nextPlan, 1, nextHome);
+      clonedPlans.push(nextPlan);
+    }
+  });
+  return { home: nextHome, design: clonedPlans[0] };
 }
 
 /** 修改房屋（重试式乐观锁）；方案读取时自动看到新值。 */
@@ -393,9 +439,15 @@ export async function migrateDesigns(opts: { includeEmpty?: boolean; only?: stri
   return count;
 }
 
-export async function listHomes(): Promise<Home[]> {
+export async function listHomes(opts?: { ownerSid?: string; includeDemo?: boolean }): Promise<Home[]> {
   if (db().prepare("SELECT 1 FROM designs d LEFT JOIN homes h ON h.id = d.home_id WHERE h.id IS NULL LIMIT 1").get()) {
     await migrateDesigns();
+  }
+  if (opts?.ownerSid) {
+    const sql = opts.includeDemo !== false
+      ? "SELECT data FROM homes WHERE owner_sid = ? OR is_demo = 1 ORDER BY is_demo ASC, COALESCE(updated_at, created_at) DESC"
+      : "SELECT data FROM homes WHERE owner_sid = ? ORDER BY COALESCE(updated_at, created_at) DESC";
+    return db().prepare(sql).all(opts.ownerSid).flatMap((r) => parse<Home>(r.data) ?? []);
   }
   return db().prepare("SELECT data FROM homes ORDER BY COALESCE(updated_at, created_at) DESC").all().flatMap((r) => parse<Home>(r.data) ?? []);
 }

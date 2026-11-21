@@ -4,6 +4,7 @@
 //   npx tsx --env-file=.env.local scripts/agent-eval.ts --zhihu    # 连知乎经验一起测
 import { createDesign, saveDesign, updateDesign } from "../src/lib/home/store";
 import { SAMPLE_RENO_QUOTE } from "../src/lib/home/renoQuote";
+import { SAMPLE_FREIGHT_QUOTE } from "../src/lib/home/freightQuote";
 import { runAgent } from "../src/lib/agent/agent";
 import { report } from "../src/lib/home/budget";
 import { findItem } from "../src/lib/home/catalog";
@@ -17,9 +18,9 @@ const untouched = (rooms: string[]) => (before: Design, after: Design) => {
 };
 
 const TURNS: { say: string; expect: string[]; forbid?: string[]; rooms?: string[]; check?: (before: Design, after: Design) => boolean }[] = [
-  { say: "We're a couple in Singapore, just got our HDB 4-room. Japandi style, about SGD 6,000 for the living room and master bedroom.", expect: ["place_item", "get_budget"] },
+  { say: "We're a couple in Singapore, just got our HDB 4-room. Japandi style, about SGD 6,000 for the living room and master bedroom.", expect: ["place_item|place_items", "get_budget"] },
   { say: "Swap the sofa for something cheaper.", expect: ["replace_item"] },
-  { say: "I work from home — please add a desk and chair in Bedroom 2.", expect: ["place_item"] },
+  { say: "I work from home — please add a desk and chair in Bedroom 2.", expect: ["place_item|place_items"] },
   { say: "We're a bit over budget. What are our options?", expect: ["compare_plans"] },
   { say: "Can we use the floor lamp in Singapore as is? Any delivery problems?", expect: ["get_budget"] },
   { say: "We collect our keys on 2027-03-01. When is the latest we must order?", expect: ["set_move_in"] },
@@ -46,8 +47,14 @@ const TURNS: { say: string; expect: string[]; forbid?: string[]; rooms?: string[
     },
   },
   {
-    say: "Set up a floor-seating corner here with a low table and cushions, and a bigger dining table for the family.", rooms: ["living"], expect: ["place_item"],
+    say: "Set up a floor-seating corner here with a low table and cushions, and a bigger dining table for the family.", rooms: ["living"], expect: ["place_item|place_items"],
     check: (a, b) => untouched(["living"])(a, b) && b.placements.some((p) => ["floor_table", "floor_cushion"].includes(findItem(p.itemId)?.category ?? "")),
+  },
+  {
+    say: `Our sea-freight forwarder sent this warehouse CBM bill. Does it look fair?\n${SAMPLE_FREIGHT_QUOTE}`,
+    expect: ["review_freight_quote"],
+    forbid: ["place_item", "place_items", "replace_item", "remove_item", "move_item"],
+    check: (_a, b) => (b.freightQuotes?.length ?? 0) >= 1,
   },
 ];
 
@@ -90,7 +97,7 @@ async function main() {
     const names = used.map((u) => u.slice(1));
     const forbidden = (turn.forbid ?? []).filter((x) => names.includes(x));
     if (forbidden.length) failures.push(`should not call: ${forbidden.join(", ")}`);
-    let ok = turn.expect.every((x) => names.includes(x)) && !forbidden.length && text.length > 0 && !text.startsWith("ERROR") && (!turn.check || turn.check(before, d));
+    let ok = turn.expect.every((x) => x.split("|").some((alt) => names.includes(alt))) && !forbidden.length && text.length > 0 && !text.startsWith("ERROR") && (!turn.check || turn.check(before, d));
     // 开启知乎时：出完方案后至少 2 条知乎引用，其中 1 条讲海运 / 货代
     if (zhihu && i === 0) {
       const freight = d.notes.some((n) => /海运|货代|拼柜|拼箱|物流|运输|搬家|清关|出口/.test(n.query));

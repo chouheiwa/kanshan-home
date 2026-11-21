@@ -19,20 +19,22 @@ import { explainBudget } from "@/lib/home/budgetExplain";
 import type { AgentEvent, Budget, CatalogItem, ChatArtifact, ComplianceIssue, Design, Finishes, Floorplan, ImportedFloorplan, Lang, Market, Placement, ToolTrace, UtilityPoint } from "@/lib/home/types";
 import type { HomeSummary, PlanSummary } from "@/lib/home/summary";
 import { BRIEF_KEY, Brand, Icon, LangSwitch, PlanOutlineSvg, checkLabel, count, money, rememberLang } from "./ui";
-import { BudgetExtras, PoolCard, QuotesCard, SetMatchCard, SimilarCard, TimelineCard, freightLabel } from "./Flow";
+import { BudgetExtras, FreightQuoteCard, PoolCard, QuotesCard, SetMatchCard, SimilarCard, TimelineCard, freightLabel } from "./Flow";
 import { GlossaryCard, gloss } from "./Gloss";
 import { HouseholdCard } from "./Household";
 import { NorthArrow } from "./NorthArrow";
 import { useActionDialog } from "./ActionDialog";
 import { fmtArea, fmtDims, fmtVolume, inputOf, inputRange, inputUnit, metresFrom, unitsOf } from "@/lib/home/units";
+import { issueKey, suggestFixes } from "@/lib/home/fixes";
 import type { Household, Units } from "@/lib/home/types";
 
 const Scene3D = dynamic(() => import("./Scene3D"), { ssr: false, loading: () => <div className="scene-loading">3D…</div> });
 
 type State = { design: Design; budget: Budget; compliance: ComplianceIssue[] };
 type FpSummary = { id: string; name: Record<Lang, string>; blurb: Record<Lang, string>; market?: string; area: number; bedrooms: number };
-type Pending = { user: string; tools: ToolTrace[]; artifacts: ChatArtifact[]; rooms?: string[] } | null;
-type DesignPatch = { market?: string; lang?: string; floorplanId?: string; access?: Partial<Access>; finishes?: Finishes; utilityPoints?: UtilityPoint[]; electric?: Record<string, unknown> | null; importedFloorplan?: ImportedFloorplan; expectedFloorplanRevision?: number; replacePlan?: boolean; title?: string; moveIn?: string | null; project?: string; orderStage?: { stage: string; done: boolean }; movePlacement?: { uid: string; x: number; z: number }; restore?: { placements: Placement[]; finishes?: Finishes }; gallery?: boolean; units?: Units; household?: Household; north?: number | null };
+type Pending = { user: string; tools: ToolTrace[]; artifacts: ChatArtifact[]; rooms?: string[]; streamed?: string } | null;
+type InspectorTab = "plan" | "check" | "order" | "tools";
+type DesignPatch = { market?: string; lang?: string; floorplanId?: string; access?: Partial<Access>; finishes?: Finishes; utilityPoints?: UtilityPoint[]; electric?: Record<string, unknown> | null; importedFloorplan?: ImportedFloorplan; expectedFloorplanRevision?: number; replacePlan?: boolean; title?: string; moveIn?: string | null; project?: string; orderStage?: { stage: string; done: boolean }; movePlacement?: { uid: string; x: number; z: number }; applyFix?: { uid: string; toItemId: string }; restore?: { placements: Placement[]; finishes?: Finishes }; gallery?: boolean; units?: Units; household?: Household; north?: number | null };
 type View = "design" | "plan" | "panorama" | "photo" | "walls" | "utilities" | "electrical" | "delivery";
 type RenderInfo = { id: string; status: string; quality: string; roomId: string };
 
@@ -73,7 +75,21 @@ export default function Studio({ homeId }: { homeId: string }) {
   const [error, setError] = useState("");
   const [hl, setHl] = useState<string | null>(null);
   const [scope, setScope] = useState<string[]>([]); // 这一轮只改哪些房间；空 = 全屋
+  const [tab, setTab] = useState<InspectorTab>("plan");
+  const [kanshanWave, setKanshanWave] = useState(false);
+  const [toast, setToast] = useState<{ text: string; tone: "ok" | "warn" } | null>(null);
+  const toastTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const chatLog = useRef<HTMLDivElement>(null);
+
+  const flashKanshan = useCallback((text: string, tone: "ok" | "warn" = "ok") => {
+    setToast({ text, tone });
+    if (tone === "ok") setKanshanWave(true);
+    if (toastTimer.current) clearTimeout(toastTimer.current);
+    toastTimer.current = setTimeout(() => {
+      setToast(null);
+      setKanshanWave(false);
+    }, 4500);
+  }, []);
 
   const lang: Lang = st?.design.lang ?? "en";
   const fp = st?.design.awaitingFloorplan ? null : st?.design.importedFloorplan ?? presetFloorplan;
@@ -270,7 +286,14 @@ export default function Studio({ homeId }: { homeId: string }) {
       undoing.current = true;
       setSt(prev);
       setError((e as Error).message);
+      flashKanshan(t("kanshanBlocked"), "warn");
     }
+  }
+
+  async function applyFix(uid: string, toItemId: string) {
+    if (!st || locked) return;
+    const ok = await patch({ applyFix: { uid, toItemId } });
+    if (ok) flashKanshan(t("kanshanFixed"), "ok");
   }
 
   async function newPlan(from?: string) {
@@ -369,6 +392,7 @@ export default function Studio({ homeId }: { homeId: string }) {
           if (!line) continue;
           const e = JSON.parse(line.slice(6)) as AgentEvent;
           if (e.type === "tool") setPending((p) => (p ? { ...p, tools: [...p.tools, { name: e.name, summary: e.summary, ok: e.ok }] } : p));
+          if (e.type === "delta") setPending((p) => (p ? { ...p, streamed: (p.streamed ?? "") + e.content } : p));
           if (e.type === "design") setSt((s) => (s && s.design.id === e.design.id ? { design: e.design, budget: e.budget ?? s.budget, compliance: e.compliance ?? s.compliance } : s));
           if (e.type === "artifact") {
             setPending((p) => (p ? { ...p, artifacts: [...p.artifacts, e.artifact] } : p));
@@ -380,7 +404,16 @@ export default function Studio({ homeId }: { homeId: string }) {
         }
       }
       if (!finished) throw new Error(t("chatInterrupted"));
-      await refresh(current.design.id);
+      const refreshed = await fetch(`/api/designs/${current.design.id}`).then((r) => (r.ok ? r.json() : null)) as State | null;
+      if (refreshed) {
+        setSt(refreshed);
+        void refreshHome();
+        if (refreshed.budget.savingPct >= 30 && refreshed.design.placements.length > 0) {
+          flashKanshan(t("kanshanSaved").replace("{pct}", String(refreshed.budget.savingPct)), "ok");
+        }
+      } else {
+        await refresh(current.design.id);
+      }
       if (queuedExport) showArtifact(queuedExport);
       setPending(null);
     } catch (e) {
@@ -528,7 +561,7 @@ export default function Studio({ homeId }: { homeId: string }) {
         <section className="chat-card" aria-label={t("kanshan")}>
           <div className="chat-head">
             {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img className="chat-avatar" src={pending ? "/kanshan/sway.gif" : "/kanshan/idle.gif"} width={40} height={40} alt="" />
+            <img className="chat-avatar" src={pending ? "/kanshan/sway.gif" : kanshanWave ? "/kanshan/wave.gif" : "/kanshan/idle.gif"} width={40} height={40} alt="" />
             <div>
               <b>{t("kanshan")}</b>
               <small><i className="dot ok" aria-hidden="true" /> {t("chattingAbout")} · {activeTitle}</small>
@@ -554,7 +587,7 @@ export default function Studio({ homeId }: { homeId: string }) {
             {pending && (
               <>
                 <Bubble role="user" content={pending.user} lang={lang} rooms={pending.rooms?.map(roomName)} onlyLabel={t("scopeOnly")} />
-                <Bubble role="assistant" content="" tools={pending.tools} lang={lang} working={t("thinking")} />
+                <Bubble role="assistant" content={pending.streamed ?? ""} tools={pending.tools} lang={lang} working={pending.streamed ? undefined : t("thinking")} />
                 {resultButtons(pending.artifacts)}
               </>
             )}
@@ -623,6 +656,13 @@ export default function Studio({ homeId }: { homeId: string }) {
             )}
             {(view === "design" || view === "plan") && readyPlan && !locked && design.placements.length > 0 && (
               <p className="drag-hint">{t("dragHint")}</p>
+            )}
+            {toast && (
+              <div className={`kanshan-toast ${toast.tone}`} role="status">
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img src={toast.tone === "ok" ? "/kanshan/wave.gif" : "/kanshan/sway.gif"} width={28} height={28} alt="" />
+                <span>{toast.text}</span>
+              </div>
             )}
             {view === "panorama" && activeRoom && readyPlan && !photoRoom && (
               <div className="stage-tools">
@@ -730,7 +770,11 @@ export default function Studio({ homeId }: { homeId: string }) {
           <div className="dark-card budget-card">
             <div className="row-between">
               <span className="on-dark-muted">{t("landedTotal")}</span>
-              {b.lines.length > 0 && <span className={`chip ${check.tone}`}>{check.text}</span>}
+              {b.lines.length > 0 && (
+                <button type="button" className={`chip ${check.tone} chip-clickable`} onClick={() => setTab("check")}>
+                  {check.text}
+                </button>
+              )}
             </div>
             <div className="big-money on-dark">
               <small>{cur.code}</small>
@@ -759,101 +803,196 @@ export default function Studio({ homeId }: { homeId: string }) {
             <p className="on-dark-muted tiny">{t("howCalc")}</p>
           </div>
 
-          {st.compliance.length > 0 && (
-            <div className="soft-card">
-              <h3 className="serif">{t("compliance2")}</h3>
-              <ul className="checks">
-                {st.compliance.map((c, i) => (
-                  <li key={i} className={c.level} onMouseEnter={() => setHl(c.uid)} onMouseLeave={() => setHl(null)}>
-                    <span className="check-tag">{c.level === "risk" ? "RISK" : c.level === "warn" ? "CHECK" : t("tagNote")} · {t(KIND_LABEL[c.kind])}</span>
-                    <span>{gloss(c.message[lang], lang, glossSeen)}</span>
-                  </li>
-                ))}
-              </ul>
-              {!pending && <ZhihuSignals designId={design.id} issues={st.compliance} lang={lang} labels={Object.fromEntries(Object.entries(KIND_LABEL).map(([k, v]) => [k, t(v)]))} />}
-            </div>
-          )}
-
-          <HouseholdCard key={design.homeId} value={design.household} t={t} lang={lang} locked={locked} onSave={(household) => patch({ household })}
-            rooms={readyPlan?.rooms.filter((r) => r.kind === "bedroom" || r.kind === "other" || r.kind === "living").map((r) => ({ id: r.id, name: r.name[lang] }))} />
-
-          {design.placements.length > 0 && !pending && <ComparePlans designId={design.id} version={JSON.stringify(design.placements) + design.market + design.messages.length + JSON.stringify(design.quotes ?? [])} rooms={scoped} roomNames={scoped.map(roomName)} t={t} lang={lang} currency={b.currency} onApply={(s) => { setSt(s); void refreshHome(); }} />}
-
-          {design.placements.length > 0 && market && (() => {
-            const flow = { st, market, lang, t, locked, onState: (s: State) => { setSt(s); void refreshHome(); }, patch: (body: Record<string, unknown>) => patch(body as DesignPatch) };
+          {(() => {
+            const issueCount = st.compliance.filter((c) => c.level === "risk" || c.level === "warn").length;
+            const fbCount = Object.values(design.feedback ?? {}).reduce((s, f) => s + f.up + f.down + f.comments.length, 0);
+            const orderBadge = (design.quotes?.length ?? 0);
+            const fixes = suggestFixes(design, st.compliance);
+            const debates = new Map<string, { decision: string; pro: typeof design.notes; con: typeof design.notes }>();
+            const plainNotes: typeof design.notes = [];
+            for (const n of design.notes) {
+              if (n.stance) {
+                const k = n.decision || n.query;
+                const g = debates.get(k) ?? { decision: k, pro: [], con: [] };
+                (n.stance === "pro" ? g.pro : g.con).push(n);
+                debates.set(k, g);
+              } else {
+                plainNotes.push(n);
+              }
+            }
+            const flow = market ? { st, market, lang, t, locked, onState: (s: State) => { setSt(s); void refreshHome(); }, patch: (body: Record<string, unknown>) => patch(body as DesignPatch) } : null;
             return (
               <>
-                <TimelineCard {...flow} />
-                <PoolCard {...flow} />
-                {design.estateId && <GroupOrderCard designId={design.id} estateId={design.estateId} market={market} lang={lang} locked={locked} />}
-                <QuotesCard {...flow} />
+                <nav className="inspector-tabs" role="tablist" aria-label={t("workspaceDetails")}>
+                  {([
+                    ["plan", t("tabPlan"), design.placements.length || 0, "plain"],
+                    ["check", t("tabCheck"), issueCount, issueCount > 0 ? "risk" : "ok"],
+                    ["order", t("tabOrder"), orderBadge, "plain"],
+                    ["tools", t("tabTools"), fbCount, "plain"],
+                  ] as const).map(([id, label, badge, tone]) => (
+                    <button key={id} type="button" role="tab" aria-selected={tab === id} onClick={() => setTab(id)}>
+                      <span>{label}</span>
+                      {badge > 0 && <em className={`tab-badge ${tone}`}>{badge}</em>}
+                    </button>
+                  ))}
+                </nav>
+
+                {tab === "plan" && (
+                  <>
+                    {design.placements.length > 0 && !pending && (
+                      <ComparePlans designId={design.id} version={JSON.stringify(design.placements) + design.market + design.messages.length + JSON.stringify(design.quotes ?? [])} rooms={scoped} roomNames={scoped.map(roomName)} t={t} lang={lang} currency={b.currency} onApply={(s) => { setSt(s); void refreshHome(); }} />
+                    )}
+                    <div className="soft-card">
+                      <div className="row-between">
+                        <h3 className="serif">{t("items")}</h3>
+                        <span className="muted small">{count(design.placements.length, t("itemsN"), lang)}</span>
+                      </div>
+                      {design.placements.length === 0 ? (
+                        <p className="muted small">{t("empty")}</p>
+                      ) : (
+                        <ul className="items-list">
+                          {design.placements.map((p) => {
+                            const it = catalog.get(p.itemId);
+                            if (!it) return null;
+                            const flagged = st.compliance.some((c) => c.uid === p.uid && c.level === "risk");
+                            return (
+                              <li key={p.uid} className={flagged ? "flagged" : ""} onMouseEnter={() => setHl(p.uid)} onMouseLeave={() => setHl(null)}>
+                                <span className="swatch" style={{ background: it.color }} />
+                                <span className="it-name">
+                                  {it.name[lang]}
+                                  <small>{it.city} · {fmtDims([it.w, it.d], units)}{readyPlan && scoped.length ? ` · ${roomName(p.roomId)}` : ""}</small>
+                                </span>
+                                <span className="it-price">{fmt(it.priceCny)}</span>
+                              </li>
+                            );
+                          })}
+                        </ul>
+                      )}
+                    </div>
+                    <GlossaryCard lang={lang} title={t("glossary")} hint={t("glossaryHint")} />
+                  </>
+                )}
+
+                {tab === "check" && (
+                  <>
+                    <div className="soft-card">
+                      <h3 className="serif">{t("compliance2")}</h3>
+                      {st.compliance.length === 0 ? (
+                        <p className="muted small">{t("noChecksYet")}</p>
+                      ) : (
+                        <ul className="checks">
+                          {st.compliance.map((c, i) => {
+                            const fix = fixes[issueKey(c)];
+                            return (
+                              <li key={i} className={c.level} onMouseEnter={() => setHl(c.uid)} onMouseLeave={() => setHl(null)}>
+                                <span className="check-tag">{c.level === "risk" ? "RISK" : c.level === "warn" ? "CHECK" : t("tagNote")} · {t(KIND_LABEL[c.kind])}</span>
+                                <span>{gloss(c.message[lang], lang, glossSeen)}</span>
+                                {fix && (
+                                  <button type="button" className="fix-btn" disabled={locked} onClick={() => void applyFix(fix.uid, fix.toItemId)} title={fix.reason[lang]}>
+                                    ✨ {t("applyFix")} {fix.toName[lang]} ({fix.deltaLocal >= 0 ? "+" : ""}{money(fix.currency, fix.deltaLocal)})
+                                  </button>
+                                )}
+                              </li>
+                            );
+                          })}
+                        </ul>
+                      )}
+                      {!pending && st.compliance.length > 0 && (
+                        <ZhihuSignals designId={design.id} issues={st.compliance} lang={lang} labels={Object.fromEntries(Object.entries(KIND_LABEL).map(([k, v]) => [k, t(v)]))} />
+                      )}
+                    </div>
+
+                    {design.notes.length > 0 && (
+                      <div className="green-card">
+                        <span className="eyebrow">{t("zhihu")}</span>
+                        {[...debates.values()].map((g, gi) => (
+                          <div key={`deb-${gi}`} className="zh-debate">
+                            <b className="small">{t("zhihuDebate")} · {g.decision}</b>
+                            <div className="zh-debate-grid">
+                              {[...g.pro, ...g.con].map((n, ni) => (
+                                <a key={ni} className={`zh-note zh-side ${n.stance}`} href={n.url} target="_blank" rel="noreferrer">
+                                  <span className={`chip ${n.stance === "pro" ? "ok" : "warn"}`}>{t(n.stance === "pro" ? "stancePro" : "stanceCon")}</span>
+                                  <blockquote>「{n.quote}」</blockquote>
+                                  <QuoteGloss text={n.quote} lang={lang} />
+                                  <span className="zh-meta">
+                                    @{n.author}
+                                    {n.badge && <em className="zh-badge">{n.badge}</em>}
+                                    {typeof n.votes === "number" && n.votes > 0 && <> · {n.votes} {t("zhihuVotes")}</>}
+                                    {" "}· ✓ {t("verified")} ↗
+                                  </span>
+                                </a>
+                              ))}
+                            </div>
+                          </div>
+                        ))}
+                        {plainNotes.map((n, i) => (
+                          <a key={i} className="zh-note" href={n.url} target="_blank" rel="noreferrer">
+                            <blockquote>「{n.quote}」</blockquote>
+                            <QuoteGloss text={n.quote} lang={lang} />
+                            <span className="zh-meta">
+                              @{n.author}
+                              {n.badge && <em className="zh-badge">{n.badge}</em>}
+                              {typeof n.votes === "number" && n.votes > 0 && <> · {n.votes} {t("zhihuVotes")}</>}
+                              {" "}· ✓ {t("verified")} ↗
+                            </span>
+                          </a>
+                        ))}
+                      </div>
+                    )}
+
+                    <HouseholdCard key={design.homeId} value={design.household} t={t} lang={lang} locked={locked} onSave={(household) => patch({ household })}
+                      rooms={readyPlan?.rooms.filter((r) => r.kind === "bedroom" || r.kind === "other" || r.kind === "living").map((r) => ({ id: r.id, name: r.name[lang] }))} />
+                    <AdvisoryCard lang={lang} t={t} />
+                  </>
+                )}
+
+                {tab === "order" && (
+                  design.placements.length > 0 && flow && market ? (
+                    <>
+                      <TimelineCard {...flow} />
+                      <FreightQuoteCard {...flow} />
+                      <PoolCard {...flow} />
+                      {design.estateId && <GroupOrderCard designId={design.id} estateId={design.estateId} market={market} lang={lang} locked={locked} />}
+                      <QuotesCard {...flow} />
+                    </>
+                  ) : (
+                    <div className="soft-card"><p className="muted small">{t("orderTabEmpty")}</p></div>
+                  )
+                )}
+
+                {tab === "tools" && (
+                  <>
+                    {readyPlan && market && !pending && <SetMatchCard st={st} market={market} lang={lang} t={t} locked={locked} onState={(s) => { setSt(s); void refreshHome(); }} patch={(body) => patch(body as DesignPatch)} />}
+                    {readyPlan && market && !pending && <SimilarCard st={st} market={market} lang={lang} t={t} locked={locked} onState={(s) => { setSt(s); void refreshHome(); }} patch={(body) => patch(body as DesignPatch)} />}
+                    {readyPlan && (
+                      <div className="soft-card">
+                        <button type="button" className="btn-pill ghost small" onClick={() => switchView("electrical")}>
+                          {t("openRenoCheck")}
+                        </button>
+                      </div>
+                    )}
+                    {design.feedback && Object.values(design.feedback).some((f) => f.up + f.down > 0 || f.comments.length > 0) && (
+                      <div className="soft-card">
+                        <h3 className="serif">{t("familyFeedback")}</h3>
+                        <p className="muted tiny">{t("feedbackHint")}</p>
+                        {Object.entries(design.feedback).map(([itemId, fb]) => {
+                          const it = catalog.get(itemId);
+                          if (!it || (fb.up + fb.down === 0 && !fb.comments.length)) return null;
+                          return (
+                            <div key={itemId} className="fb-row">
+                              <span className="swatch" style={{ background: it.color }} />
+                              <span className="it-name">{it.name[lang]}</span>
+                              <FeedbackWidget itemId={itemId} initial={fb} lang={lang} />
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </>
+                )}
               </>
             );
           })()}
-          {readyPlan && market && !pending && <SimilarCard st={st} market={market} lang={lang} t={t} locked={locked} onState={(s) => { setSt(s); void refreshHome(); }} patch={(body) => patch(body as DesignPatch)} />}
-          {readyPlan && market && !pending && <SetMatchCard st={st} market={market} lang={lang} t={t} locked={locked} onState={(s) => { setSt(s); void refreshHome(); }} patch={(body) => patch(body as DesignPatch)} />}
-          <AdvisoryCard lang={lang} t={t} />
-
-          <div className="soft-card">
-            <div className="row-between">
-              <h3 className="serif">{t("items")}</h3>
-              <span className="muted small">{count(design.placements.length, t("itemsN"), lang)}</span>
-            </div>
-            {design.placements.length === 0 ? (
-              <p className="muted small">{t("empty")}</p>
-            ) : (
-              <ul className="items-list">
-                {design.placements.map((p) => {
-                  const it = catalog.get(p.itemId);
-                  if (!it) return null;
-                  const flagged = st.compliance.some((c) => c.uid === p.uid && c.level === "risk");
-                  return (
-                    <li key={p.uid} className={flagged ? "flagged" : ""} onMouseEnter={() => setHl(p.uid)} onMouseLeave={() => setHl(null)}>
-                      <span className="swatch" style={{ background: it.color }} />
-                      <span className="it-name">
-                        {it.name[lang]}
-                        <small>{it.city} · {fmtDims([it.w, it.d], units)}{readyPlan && scoped.length ? ` · ${roomName(p.roomId)}` : ""}</small>
-                      </span>
-                      <span className="it-price">{fmt(it.priceCny)}</span>
-                    </li>
-                  );
-                })}
-              </ul>
-            )}
-          </div>
-
-          {design.feedback && Object.values(design.feedback).some((f) => f.up + f.down > 0 || f.comments.length > 0) && (
-            <div className="soft-card">
-              <h3 className="serif">{t("familyFeedback")}</h3>
-              <p className="muted tiny">{t("feedbackHint")}</p>
-              {Object.entries(design.feedback).map(([itemId, fb]) => {
-                const it = catalog.get(itemId);
-                if (!it || (fb.up + fb.down === 0 && !fb.comments.length)) return null;
-                return (
-                  <div key={itemId} className="fb-row">
-                    <span className="swatch" style={{ background: it.color }} />
-                    <span className="it-name">{it.name[lang]}</span>
-                    <FeedbackWidget itemId={itemId} initial={fb} lang={lang} />
-                  </div>
-                );
-              })}
-            </div>
-          )}
-
-          {design.notes.length > 0 && (
-            <div className="green-card">
-              <span className="eyebrow">{t("zhihu")}</span>
-              {design.notes.map((n, i) => (
-                <a key={i} className="zh-note" href={n.url} target="_blank" rel="noreferrer">
-                  {n.stance && <span className={`chip ${n.stance === "pro" ? "ok" : "warn"}`}>{t(n.stance === "pro" ? "stancePro" : "stanceCon")}{n.decision ? ` · ${n.decision}` : ""}</span>}
-                  <blockquote>「{n.quote}」</blockquote>
-                  <QuoteGloss text={n.quote} lang={lang} />
-                  <span>@{n.author} · ✓ {t("verified")} ↗</span>
-                </a>
-              ))}
-            </div>
-          )}
-          <GlossaryCard lang={lang} title={t("glossary")} hint={t("glossaryHint")} />
           <p className="muted tiny">{t("sample")}</p>
         </aside>
       </div>

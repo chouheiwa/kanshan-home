@@ -17,6 +17,7 @@ import { validDate } from "@/lib/home/timeline";
 import { isUnits } from "@/lib/home/units";
 import { mergeHousehold } from "@/lib/home/household";
 import { normNorth } from "@/lib/home/north";
+import { applyFixToPlacements } from "@/lib/home/fixes";
 
 export async function GET(_req: Request, ctx: { params: Promise<{ id: string }> }) {
   const id = (await ctx.params).id;
@@ -82,6 +83,14 @@ export async function PATCH(req: Request, ctx: { params: Promise<{ id: string }>
         } else {
           delete d.gallery;
         }
+      }
+      if (body.applyFix !== undefined) {
+        if (d.awaitingFloorplan) throw new Error("Add a floor plan first.");
+        const { uid, toItemId } = object(body.applyFix);
+        if (typeof uid !== "string" || typeof toItemId !== "string") throw new Error("Invalid fix target.");
+        const res = applyFixToPlacements(designFloorplan(d), d.placements, uid, toItemId);
+        if (!res.ok) throw new Error(res.error);
+        d.placements = res.placements;
       }
       if (body.movePlacement !== undefined) {
         if (d.awaitingFloorplan) throw new Error("Add a floor plan first.");

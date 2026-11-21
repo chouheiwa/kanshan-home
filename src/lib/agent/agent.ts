@@ -59,7 +59,8 @@ How to work:
 7. Keep replies short and skimmable: a one-line summary, then bullets. Mention that catalog items, freight, duty and tax are sample estimates when you show prices. Write for someone who has never imported anything: the first time you use a trade term, add a few plain words in brackets, e.g. "LCL (sharing a container with other people's goods, priced per m³)". Terms: ${glossaryPrompt("en")}.
 8. Use show_result when the user wants a result: walls for the wall review, panorama for interactive 360°, panorama-image when the user asks to export a panorama, design for the layout. For service routing always use draft_utilities with saved points or explicitly supplied coordinates. If points are missing, direct the user to mark them in the utility editor, then continue in chat. Never infer existing electrical or plumbing points. Rendering files takes time; say the export is queued or opened, never claim it has finished. When the user asks for one change, keep all unrelated settings and placements.
 9. For electrical design (sockets, switches, air-conditioning circuits, smart-home pre-wiring, water heater, kitchen appliances), first call set_electric_brief with what the user said, then auto_electrical. auto_electrical places points from the furniture layout, so place furniture first when the user is also furnishing. Report the number of circuits, the dedicated circuits and the warnings it returns; say that smart-home "ready" means a neutral in every switch box so smart switches can be added later. All sizing is a concept for a licensed electrician. If it reports needs_panel, ask the user to mark the existing panel in the Water & electrical editor.
-10. If the user pastes a quotation from a local renovation contractor (ID) or asks whether one is fair, call review_reno_quote with the text verbatim. Summarise the point counts against the layout, maths errors and the questions to ask; never call the contractor dishonest.`;
+10. If the user pastes a quotation from a local renovation contractor (ID) or asks whether one is fair, call review_reno_quote with the text verbatim. Summarise the point counts against the layout, maths errors and the questions to ask; never call the contractor dishonest.
+11. If the user pastes a sea-freight forwarder or consolidation warehouse quotation / CBM measurement bill, call review_freight_quote verbatim (never alter furniture placements). Highlight any CBM inflation against the plan volume, maths mismatches, missing GST / lift delivery / crate disposal, and offer the Chinese follow-up message to ask for tape-measure photos.`;
 }
 
 const MAX_STEPS = 24;
@@ -116,7 +117,7 @@ export async function runAgent(design: Design, userText: string, emit: (e: Agent
   const tools = opts.zhihu === false ? TOOL_DEFS.filter((t) => t.function.name !== "zhihu_experience" && t.function.name !== "zhihu_perspectives") : TOOL_DEFS;
   for (let step = 0; step < MAX_STEPS; step++) {
     if (opts.signal?.aborted) throw new Error("Request cancelled.");
-    const res = await chat(msgs, tools, { signal: opts.signal });
+    const res = await chat(msgs, tools, { signal: opts.signal, onDelta: (chunk) => emit({ type: "delta", content: chunk }) });
     if (!res.tool_calls?.length) {
       finalText = res.content?.trim() ?? "";
       break;
@@ -137,7 +138,7 @@ export async function runAgent(design: Design, userText: string, emit: (e: Agent
       traces.push({ name: call.function.name, summary: out.summary, ok: out.ok });
       emit({ type: "tool", name: call.function.name, summary: out.summary, ok: out.ok });
       const geometryEdit = ["place_item", "place_items", "move_item", "replace_item", "remove_item", "clear_room", "set_finishes"].includes(call.function.name);
-      if (out.ok && (geometryEdit || ["set_market", "use_sample_floorplan", "draft_utilities", "set_electric_brief", "review_reno_quote", "set_household"].includes(call.function.name))) {
+      if (out.ok && (geometryEdit || ["set_market", "use_sample_floorplan", "draft_utilities", "set_electric_brief", "review_reno_quote", "review_freight_quote", "set_household"].includes(call.function.name))) {
         emit({ type: "design", design: ctx.design });
         layoutChanged ||= geometryEdit;
       }
@@ -152,7 +153,7 @@ export async function runAgent(design: Design, userText: string, emit: (e: Agent
   if (!finalText) {
     if (opts.signal?.aborted) throw new Error("Request cancelled.");
     msgs.push({ role: "user", content: "(System: step limit reached. Do not call tools. Summarise what you have done so far and what is left, following the reply rules.)" });
-    finalText = (await chat(msgs, [], { signal: opts.signal }).catch(() => ({ content: "" }))).content?.trim() || "…";
+    finalText = (await chat(msgs, [], { signal: opts.signal, onDelta: (chunk) => emit({ type: "delta", content: chunk }) }).catch(() => ({ content: "" }))).content?.trim() || "…";
   }
 
   // 知乎佐证兜底：设计有家具后，至少要有 2 条知乎经验，其中 1 条讲海运 / 货代。

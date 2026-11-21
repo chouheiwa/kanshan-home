@@ -19,6 +19,7 @@ export default function HomesPage() {
   const [lang, setLang, t] = useLang();
   const { confirm: askConfirm, prompt: askPrompt, dialog: actionDialog } = useActionDialog(t);
   const [homes, setHomes] = useState<HomeSummary[] | null>(null);
+  const [cloning, setCloning] = useState<string | null>(null);
   const [error, setError] = useState("");
 
   useEffect(() => {
@@ -52,6 +53,20 @@ export default function HomesPage() {
     if (!(await askConfirm(t("confirmDeleteHome"), { danger: true }))) return;
     const r = await fetch(`/api/homes/${h.id}`, { method: "DELETE" });
     if (r.ok) setHomes((list) => list?.filter((x) => x.id !== h.id) ?? null);
+  }
+
+  async function cloneDemo(h: HomeSummary) {
+    if (cloning) return;
+    setCloning(h.id);
+    try {
+      const r = await fetch(`/api/homes/${h.id}/clone`, { method: "POST" });
+      const j = await r.json();
+      if (!r.ok) throw new Error(j.error ?? `HTTP ${r.status}`);
+      location.href = `/h/${j.home.id}?plan=${j.design.id}`;
+    } catch (e) {
+      setError((e as Error).message);
+      setCloning(null);
+    }
   }
 
   const featured = homes?.[0];
@@ -92,6 +107,20 @@ export default function HomesPage() {
       <main className="page-main">
         {error && <p className="error" role="alert">{error}</p>}
         {!homes && !error && <p className="muted page-loading">{t("homeLoading")}</p>}
+
+        {homes && (
+          <section className="quick-bar soft-card" aria-label={t("estateCommunity")}>
+            <div className="quick-bar-copy">
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img src="/kanshan/wave.gif" width={36} height={36} alt="" className="chat-avatar" />
+              <span className="small muted">{t("quickShowcaseHint")}</span>
+            </div>
+            <div className="quick-bar-actions">
+              <a className="btn-pill ghost small" href="/e/sg-tengah-a" target="_blank" rel="noreferrer">{t("quickCommunity")}</a>
+              <a className="btn-pill primary small" href="/homes/new"><Icon name="plus" size={14} /> {t("addHome")}</a>
+            </div>
+          </section>
+        )}
 
         {homes && !featured && (
           <section className="empty-hero">
@@ -155,7 +184,7 @@ export default function HomesPage() {
             </div>
             <div className="home-grid">
               {homes.map((h) => (
-                <HomeCard key={h.id} h={h} lang={lang} t={t} onRename={() => rename(h)} onDelete={() => remove(h)} />
+                <HomeCard key={h.id} h={h} lang={lang} t={t} cloning={cloning === h.id} onClone={() => void cloneDemo(h)} onRename={() => rename(h)} onDelete={() => remove(h)} />
               ))}
               <a className="home-card add" href="/homes/new">
                 <span className="add-icon"><Icon name="upload" size={30} /></span>
@@ -264,7 +293,7 @@ function FeatureBudget({ h, lang, t }: { h: HomeSummary; lang: Lang; t: Translat
   );
 }
 
-function HomeCard({ h, lang, t, onRename, onDelete }: { h: HomeSummary; lang: Lang; t: Translate; onRename: () => void; onDelete: () => void }) {
+function HomeCard({ h, lang, t, cloning, onClone, onRename, onDelete }: { h: HomeSummary; lang: Lang; t: Translate; cloning: boolean; onClone: () => void; onRename: () => void; onDelete: () => void }) {
   const s = status(h, t);
   const p = latestPlan(h);
   const check = checkLabel(h.plans.reduce((n, x) => n + x.risks, 0), h.plans.reduce((n, x) => n + x.warns, 0), lang, t);
@@ -274,7 +303,7 @@ function HomeCard({ h, lang, t, onRename, onDelete }: { h: HomeSummary; lang: La
       <a className="home-card-link" href={homeLink(h, p)}>
         <div className="home-card-cover">
           <Cover h={h} lang={lang} t={t} className="home-card-img" />
-          <span className={`chip floating ${s.tone}`}>{s.label}</span>
+          <span className={`chip floating ${h.isDemo ? "ok" : s.tone}`}>{h.isDemo ? t("demoBadge") : s.label}</span>
         </div>
         <div className="home-card-body">
           <div className="row-between">
@@ -287,13 +316,21 @@ function HomeCard({ h, lang, t, onRename, onDelete }: { h: HomeSummary; lang: La
           </div>
         </div>
       </a>
-      <details className="card-menu">
-        <summary aria-label={t("planActions")}><Icon name="more" /></summary>
-        <div>
-          <button type="button" onClick={onRename}>{t("renameHome")}</button>
-          <button type="button" className="danger" onClick={onDelete}>{t("deleteHome")}</button>
+      {h.isDemo ? (
+        <div style={{ padding: "0 20px 16px" }}>
+          <button type="button" className="btn-pill primary small" disabled={cloning} onClick={onClone}>
+            {cloning ? t("cloningDemo") : t("cloneDemo")}
+          </button>
         </div>
-      </details>
+      ) : (
+        <details className="card-menu">
+          <summary aria-label={t("planActions")}><Icon name="more" /></summary>
+          <div>
+            <button type="button" onClick={onRename}>{t("renameHome")}</button>
+            <button type="button" className="danger" onClick={onDelete}>{t("deleteHome")}</button>
+          </div>
+        </details>
+      )}
     </article>
   );
 }

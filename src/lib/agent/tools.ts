@@ -14,6 +14,8 @@ import { estateInsights } from "../home/community";
 import { estateMembers } from "../home/communityStore";
 import { CAT_LABEL } from "../home/renoQuote";
 import { parseRenoQuote, reviewForDesign } from "../home/renoQuoteParse";
+import { reviewFreightQuote } from "../home/freightQuote";
+import { parseFreightQuote } from "../home/freightQuoteParse";
 import { findSimilar, matchSet } from "../home/match";
 import { applyConversationPlan, chatArtifact } from "../home/conversation";
 import { utilityRoutes, validateUtilityPoints } from "../home/utilities";
@@ -317,6 +319,14 @@ export const TOOL_DEFS: ToolDef[] = [
       name: "review_reno_quote",
       description: "The user pasted a quotation from a local renovation contractor (ID). Parse it and compare the electrical items (sockets, lighting points, switches, data points, dedicated air-con / heater / hob points, DB) with the electrical plan worked out from the furniture layout, and carpentry priced per foot (wardrobes, kitchen cabinets) with the free wall length in the floor plan; also checks line maths, the stated total, sample unit-price ranges and local rules (licensed electrician, household shelter). Pass the quotation text verbatim.",
       parameters: { type: "object", properties: { text: { type: "string", description: "the quotation text, verbatim" } }, required: ["text"] },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "review_freight_quote",
+      description: "The user pasted a sea-freight forwarder or consolidation warehouse quotation / CBM measurement list. Parse it, verify line maths and total, compare billed CBM against the plan's estimated furniture packing volume (flagging inflated CBM >20% with a Chinese photo-verification message), and check hidden charges (GST, door-to-door lift delivery, wooden crate disposal, fumigation-free plywood crates). Pass the quote text verbatim.",
+      parameters: { type: "object", properties: { text: { type: "string", description: "the forwarder quotation or warehouse CBM text, verbatim" } }, required: ["text"] },
     },
   },
   {
@@ -703,6 +713,30 @@ export async function runTool(name: string, args: Record<string, unknown>, ctx: 
         },
       };
     }
+    case "review_freight_quote": {
+      const text = (str("text") ?? "").slice(0, 12000);
+      if (!text.trim()) return { ok: false, summary: "no text", data: { error: "Ask the user to paste the forwarder quote." } };
+      const quote = await parseFreightQuote(text);
+      if (!quote.lines.length && !quote.quotedCbm) return { ok: true, summary: "no priced lines", data: { found: false, note: "No priced lines or CBM numbers found." } };
+      ctx.design.freightQuotes = [quote, ...(ctx.design.freightQuotes ?? [])].slice(0, 3);
+      const planCbm = report(ctx.design).budget.cbm;
+      const r = reviewFreightQuote(quote, planCbm, ctx.design.market);
+      return {
+        ok: true,
+        summary: `${quote.quotedCbm ? `${quote.quotedCbm} m³ · ` : ""}${r.issues.filter((i) => i.level !== "info").length} to check`,
+        data: {
+          currency: r.currency,
+          plan_cbm: r.planCbm,
+          quoted_cbm: r.quotedCbm,
+          cbm_diff_pct: r.cbmDiffPct,
+          lines_sum: r.sum,
+          stated_total: r.statedTotal,
+          issues: r.issues.map((i) => ({ level: i.level, message: i.message.en })),
+          cbm_followup_cn: r.cbmFollowupCN,
+          note: "Present findings as clear questions to verify with the forwarder; the full check card is in the Order tab.",
+        },
+      };
+    }
     case "find_similar": {
       const r = await findSimilar(d, { text: str("description") ?? "", priceLocal: num("local_price") });
       return {
@@ -731,7 +765,7 @@ export async function runTool(name: string, args: Record<string, unknown>, ctx: 
       const ps = await findPerspectives(q, decision);
       if (!ps.length) return { ok: true, summary: "no result", data: { found: false, note: "No verified quotes for this decision. Skip it." } };
       for (const p of ps) {
-        const note = { query: q, quote: p.quote, author: p.source.author, url: p.source.url, verified: true, stance: p.stance, decision };
+        const note = { query: q, quote: p.quote, author: p.source.author, ...(p.source.badge ? { badge: p.source.badge } : {}), ...(p.source.votes ? { votes: p.source.votes } : {}), url: p.source.url, verified: true, stance: p.stance, decision };
         d.notes = [...d.notes.filter((n) => n.quote !== note.quote), note];
       }
       return { ok: true, summary: ps.map((p) => `${p.stance} @${p.source.author}`).join(" · "), data: { decision, quotes: ps.map((p) => ({ stance: p.stance, quote_zh: p.quote, author: p.source.author, url: p.source.url })) } };
@@ -751,7 +785,7 @@ export async function runTool(name: string, args: Record<string, unknown>, ctx: 
       const ev = await findExperience(q, str("topic") ?? q);
       // 搜不到不是工具出错：正常返回「没有结果」，让模型换个说法或跳过
       if (!ev) return { ok: true, summary: "no result", data: { found: false, note: "No verified quote found for this wording. Try different Simplified Chinese keywords once, or skip." } };
-      const note = { query: q, quote: ev.quote, author: ev.source.author, url: ev.source.url, verified: ev.verified };
+      const note = { query: q, quote: ev.quote, author: ev.source.author, ...(ev.source.badge ? { badge: ev.source.badge } : {}), ...(ev.source.votes ? { votes: ev.source.votes } : {}), url: ev.source.url, verified: ev.verified };
       d.notes = [...d.notes.filter((n) => n.quote !== note.quote), note];
       return { ok: true, summary: `@${ev.source.author}`, data: { quote_zh: ev.quote, author: ev.source.author, url: ev.source.url, verified_verbatim: true } };
     }

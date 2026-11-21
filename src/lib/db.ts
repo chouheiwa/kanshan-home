@@ -117,6 +117,14 @@ const MIGRATIONS: ((db: DatabaseSync) => void)[] = [
       CREATE INDEX IF NOT EXISTS homes_estate ON homes (estate_id);
     `);
   },
+  // 9：公网沙盒模式（owner_sid 访客隔离 + is_demo 官方只读示范屋）
+  (db) => {
+    db.exec(`
+      ALTER TABLE homes ADD COLUMN owner_sid TEXT;
+      ALTER TABLE homes ADD COLUMN is_demo INTEGER NOT NULL DEFAULT 0;
+      CREATE INDEX IF NOT EXISTS homes_owner ON homes (owner_sid, is_demo);
+    `);
+  },
 ];
 
 /** 当前数据库版本（迁移的个数） */

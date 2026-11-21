@@ -24,13 +24,14 @@ export function llmConfig() {
   };
 }
 
-export type ChatOptions = { signal?: AbortSignal; timeoutMs?: number };
+export type ChatOptions = { signal?: AbortSignal; timeoutMs?: number; onDelta?: (text: string) => void };
 
 export async function chat(messages: Msg[], tools: ToolDef[], opts: ChatOptions = {}): Promise<{ content: string | null; tool_calls?: ToolCall[] }> {
   const c = llmConfig();
   if (!c.apiKey) throw new Error("没有配置 LLM_API_KEY（或 DEEPSEEK_API_KEY），请在 .env.local 里设置后重启");
   const url = /\/v\d+$/.test(c.baseUrl) || c.baseUrl.endsWith("/compatible-mode/v1") ? `${c.baseUrl}/chat/completions` : `${c.baseUrl}/v1/chat/completions`;
   const timeoutMs = opts.timeoutMs ?? (Number(process.env.LLM_TIMEOUT_MS) || 90_000);
+  const wantStream = !!opts.onDelta;
   let lastErr = "";
   for (let attempt = 0; attempt < 3; attempt++) {
     if (opts.signal?.aborted) throw new Error("Request cancelled.");
@@ -38,10 +39,13 @@ export async function chat(messages: Msg[], tools: ToolDef[], opts: ChatOptions 
     const signal = opts.signal ? AbortSignal.any([opts.signal, timer]) : timer;
     let res: Response;
     try {
+      const payload = tools.length
+        ? { model: c.model, messages, tools, tool_choice: "auto", temperature: 0.4, ...(wantStream ? { stream: true } : {}) }
+        : { model: c.model, messages, temperature: 0.4, ...(wantStream ? { stream: true } : {}) };
       res = await fetch(url, {
         method: "POST",
         headers: { Authorization: `Bearer ${c.apiKey}`, "Content-Type": "application/json" },
-        body: JSON.stringify(tools.length ? { model: c.model, messages, tools, tool_choice: "auto", temperature: 0.4 } : { model: c.model, messages, temperature: 0.4 }),
+        body: JSON.stringify(payload),
         signal,
       });
     } catch (e) {
@@ -54,8 +58,13 @@ export async function chat(messages: Msg[], tools: ToolDef[], opts: ChatOptions 
       break;
     }
     if (res.ok) {
+      const ct = res.headers.get("content-type") ?? "";
+      if (wantStream && ct.includes("text/event-stream") && res.body) {
+        return readSseChat(res.body, opts.onDelta!);
+      }
       const body = await res.json();
       const m = body.choices?.[0]?.message ?? {};
+      if (wantStream && m.content && !m.tool_calls?.length) opts.onDelta!(String(m.content));
       return { content: m.content ?? null, tool_calls: m.tool_calls?.length ? m.tool_calls : undefined };
     }
     lastErr = `${res.status} ${(await res.text()).slice(0, 300)}`;
@@ -63,4 +72,51 @@ export async function chat(messages: Msg[], tools: ToolDef[], opts: ChatOptions 
     await new Promise((r) => setTimeout(r, 1500 * (attempt + 1)));
   }
   throw new Error(`模型调用失败：${lastErr}`);
+}
+
+/** 解析 OpenAI 兼容 SSE 流：同时聚合 tool_calls 增量与文本 delta 实时回调。 */
+async function readSseChat(body: ReadableStream<Uint8Array>, onDelta: (text: string) => void): Promise<{ content: string | null; tool_calls?: ToolCall[] }> {
+  const reader = body.getReader();
+  const dec = new TextDecoder();
+  let buf = "";
+  let content = "";
+  const calls = new Map<number, ToolCall>();
+  for (;;) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    buf += dec.decode(value, { stream: true });
+    const lines = buf.split("\n");
+    buf = lines.pop() ?? "";
+    for (const raw of lines) {
+      const line = raw.trim();
+      if (!line.startsWith("data:")) continue;
+      const data = line.slice(5).trim();
+      if (!data || data === "[DONE]") continue;
+      try {
+        const chunk = JSON.parse(data) as {
+          choices?: { delta?: { content?: string; tool_calls?: { index?: number; id?: string; type?: string; function?: { name?: string; arguments?: string } }[] } }[];
+        };
+        const delta = chunk.choices?.[0]?.delta;
+        if (!delta) continue;
+        if (typeof delta.content === "string" && delta.content) {
+          content += delta.content;
+          if (calls.size === 0) onDelta(delta.content);
+        }
+        if (Array.isArray(delta.tool_calls)) {
+          for (const tc of delta.tool_calls) {
+            const idx = tc.index ?? 0;
+            const cur = calls.get(idx) ?? { id: tc.id ?? `call_${idx}`, type: "function" as const, function: { name: "", arguments: "" } };
+            if (tc.id) cur.id = tc.id;
+            if (tc.function?.name) cur.function.name += tc.function.name;
+            if (tc.function?.arguments) cur.function.arguments += tc.function.arguments;
+            calls.set(idx, cur);
+          }
+        }
+      } catch {
+        // 跳过不完整或心跳片段
+      }
+    }
+  }
+  const tool_calls = [...calls.entries()].sort((a, b) => a[0] - b[0]).map(([, c]) => c);
+  return { content: content || null, tool_calls: tool_calls.length ? tool_calls : undefined };
 }

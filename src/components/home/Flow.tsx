@@ -6,7 +6,8 @@ import { useEffect, useState } from "react";
 import { T } from "./i18n";
 import { explainRange } from "@/lib/home/budgetExplain";
 import { buildTimeline, delayScenario, DURATIONS, orderReminder, STEP_LABEL, STAGE_STEP, timelineSummary, type TimelineStep } from "@/lib/home/timeline";
-import { photoRequest } from "@/lib/home/checklists";
+import { photoRequest, swatchRequest } from "@/lib/home/checklists";
+import { SAMPLE_FREIGHT_QUOTE, reviewFreightQuote, type FreightQuote, type FreightReview } from "@/lib/home/freightQuote";
 import { ORDER_STAGES, type Budget, type ComplianceIssue, type Design, type Lang, type Market, type OrderStage } from "@/lib/home/types";
 import type { PoolEstimate } from "@/lib/home/pool";
 import type { QuoteReview } from "@/lib/home/quotes";
@@ -72,6 +73,7 @@ export function TimelineCard({ st, lang, t, locked, patch }: Props) {
   const reminder = orderReminder(order, tl, lang, d.title);
   const scenario = delay > 0 && d.moveIn ? delayScenario(st.budget, d.moveIn, delay, { orderStarted: !!order.deposit }) : null;
   const photos = photoRequest(d);
+  const swatches = swatchRequest(d);
   const copy = async (key: string, text: string) => {
     await navigator.clipboard.writeText(text).catch(() => {});
     setCopied(key);
@@ -93,8 +95,14 @@ export function TimelineCard({ st, lang, t, locked, patch }: Props) {
           <button type="button" className="btn-pill ghost small" onClick={() => void copy("reminder", reminder.text)} title={t("reminderHint")}>
             {copied === "reminder" ? t("copied") : t("copyReminder")}
           </button>
+          {swatches.length > 0 && (
+            <button type="button" className="btn-pill ghost small" onClick={() => void copy("swatches", swatches.map((s) => `【${s.factory} · ${s.rfqNo}】\n${s.text}`).join("\n\n"))}>
+              {copied === "swatches" ? t("copied") : t("copySwatchRequest")}
+            </button>
+          )}
         </div>
       )}
+      {st.budget.lines.length > 0 && <p className="muted tiny" style={{ margin: "0 0 6px" }}>{t("airOutHint")}</p>}
       <ol className="tl">
         {ORDER_STAGES.map((stage) => {
           const done = order[stage];
@@ -323,15 +331,25 @@ export function QuotesCard({ st, lang, t, locked, onState }: Props) {
   );
 }
 
-/** 找工厂同款：描述 / 截图 → 目录里接近的款 */
+/** 找工厂同款：描述 / 拖拽截图（直连多模态）→ 目录里接近的款 → 一键摆进 3D */
 export function SimilarCard({ st, market, t, locked, onState }: Props) {
   const d = st.design;
   const [text, setText] = useState("");
   const [price, setPrice] = useState("");
   const [image, setImage] = useState<string | undefined>();
+  const [dragOver, setDragOver] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [res, setRes] = useState<MatchReport | null>(null);
+  function readFile(f?: File) {
+    if (!f) return;
+    if (!/^image\/(png|jpeg|webp)$/.test(f.type)) return setError("PNG / JPEG / WebP only");
+    if (f.size > 4 * 1024 * 1024) return setError("Max 4 MB");
+    setError("");
+    const reader = new FileReader();
+    reader.onload = () => setImage(String(reader.result));
+    reader.readAsDataURL(f);
+  }
   async function find() {
     setBusy(true);
     setError("");
@@ -362,28 +380,39 @@ export function SimilarCard({ st, market, t, locked, onState }: Props) {
     }
   }
   return (
-    <details className="soft-card similar">
+    <details className="soft-card similar" open>
       <summary><h3 className="serif">{t("similar")}</h3></summary>
       <p className="muted tiny">{t("similarHint")}</p>
       <form onSubmit={(e) => {
         e.preventDefault();
         void find();
       }}>
+        <label
+          className={`drop-img-zone ${dragOver ? "over" : ""}`}
+          onDragOver={(e) => { e.preventDefault(); setDragOver(true); }}
+          onDragLeave={() => setDragOver(false)}
+          onDrop={(e) => {
+            e.preventDefault();
+            setDragOver(false);
+            readFile(e.dataTransfer.files?.[0]);
+          }}
+        >
+          {image ? (
+            <div style={{ display: "flex", alignItems: "center", gap: 8, justifyContent: "center" }}>
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img src={image} alt="" style={{ width: 44, height: 44, objectFit: "cover", borderRadius: 8 }} />
+              <span>✓ {t("screenshot")}</span>
+              <button type="button" className="link-btn tiny" onClick={(e) => { e.preventDefault(); setImage(undefined); }}>{t("clear")}</button>
+            </div>
+          ) : (
+            <span>📷 {t("dropImageHint")}</span>
+          )}
+          <input type="file" accept="image/png,image/jpeg,image/webp" hidden onChange={(e) => readFile(e.target.files?.[0])} />
+        </label>
         <textarea rows={2} maxLength={2000} value={text} onChange={(e) => setText(e.target.value)} placeholder={t("similarPh")} aria-label={t("similar")} />
         <div className="similar-row">
           <input type="number" min={0} inputMode="decimal" value={price} onChange={(e) => setPrice(e.target.value)} placeholder={`${market.currency}`} aria-label={market.currency} />
-          <label className="btn-pill ghost small file-btn">
-            {image ? "✓ " : ""}{t("screenshot")}
-            <input type="file" accept="image/png,image/jpeg,image/webp" hidden onChange={(e) => {
-              const f = e.target.files?.[0];
-              if (!f) return;
-              if (f.size > 4 * 1024 * 1024) return setError("Max 4 MB");
-              const reader = new FileReader();
-              reader.onload = () => setImage(String(reader.result));
-              reader.readAsDataURL(f);
-            }} />
-          </label>
-          <button className="btn-pill primary small" disabled={busy || locked || (!text.trim() && !image)}>{t("findIt")}</button>
+          <button className="btn-pill primary small" disabled={busy || locked || (!text.trim() && !image)}>{busy ? t("reading") : t("findIt")}</button>
         </div>
       </form>
       {error && <p className="error small" role="alert">{error}</p>}
@@ -489,11 +518,117 @@ export function SetMatchCard({ st, market, t, locked, onState }: Props) {
               {res.savingLocal > 0 && <span className="good">{t("setSaving")} <b>{res.savingPct}% · {fmt(res.currency, res.savingLocal)}</b></span>}
             </div>
           )}
-          {res.matched > 0 && (
+      {res && res.matched > 0 && (
             <button type="button" className="btn-pill primary small" style={{ marginTop: 8 }} disabled={busy || locked} onClick={() => void addAll()}>{t("addAll")}</button>
           )}
         </>
       )}
     </details>
+  );
+}
+
+/** 货代 / 集运仓报价与体积（CBM）核对卡片：揪出虚报体积、算术差错和隐形收费 */
+export function FreightQuoteCard({ st, lang, t, locked }: Props) {
+  const d = st.design;
+  const [text, setText] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const [copied, setCopied] = useState("");
+  const [list, setList] = useState<{ quote: FreightQuote; review: FreightReview }[]>(() =>
+    (d.freightQuotes ?? []).map((q) => ({ quote: q, review: reviewFreightQuote(q, st.budget.cbm, d.market) })),
+  );
+
+  useEffect(() => {
+    setList((d.freightQuotes ?? []).map((q) => ({ quote: q, review: reviewFreightQuote(q, st.budget.cbm, d.market) })));
+  }, [d.freightQuotes, st.budget.cbm, d.market]);
+
+  async function submit(bodyText: string) {
+    if (!bodyText.trim()) return;
+    setBusy(true);
+    setError("");
+    try {
+      const r = await fetch(`/api/designs/${d.id}/freight-quote`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ text: bodyText }),
+      });
+      const j = await r.json();
+      if (!r.ok) throw new Error(j.error ?? `HTTP ${r.status}`);
+      setList(j.quotes ?? []);
+      setText("");
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function remove(qid: string) {
+    setBusy(true);
+    try {
+      const r = await fetch(`/api/designs/${d.id}/freight-quote?qid=${encodeURIComponent(qid)}`, { method: "DELETE" });
+      const j = await r.json();
+      if (r.ok) setList(j.quotes ?? []);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div className="soft-card reno-card">
+      <h3 className="serif">{t("freightCheck")}</h3>
+      <p className="muted tiny">{gloss(t("freightCheckHint"), lang)}</p>
+      <textarea rows={4} maxLength={12000} value={text} onChange={(e) => setText(e.target.value)} placeholder={t("freightCheckPh")} aria-label={t("freightCheck")} />
+      <div className="row-gap">
+        <button type="button" className="btn-pill primary small" disabled={busy || locked || !text.trim()} onClick={() => void submit(text)}>
+          {busy ? t("reading") : t("freightCheckGo")}
+        </button>
+        <button type="button" className="btn-pill ghost small" disabled={busy || locked} onClick={() => { setText(SAMPLE_FREIGHT_QUOTE); void submit(SAMPLE_FREIGHT_QUOTE); }}>
+          {t("freightCheckSample")}
+        </button>
+      </div>
+      {error && <p className="error small" role="alert">{error}</p>}
+      {list.map(({ quote, review }) => {
+        const over = (review.cbmDiffPct ?? 0) > 20;
+        const pct = review.quotedCbm && review.planCbm > 0 ? Math.min(100, Math.round((review.planCbm / Math.max(review.quotedCbm, review.planCbm)) * 100)) : 0;
+        return (
+          <div key={quote.id} className="reno-result">
+            <div className="row-between">
+              <b className="small">{quote.company || t("freightCheck")}</b>
+              <button type="button" className="link-btn tiny" disabled={busy || locked} onClick={() => void remove(quote.id)}>{t("remove")}</button>
+            </div>
+            {review.quotedCbm !== undefined && review.planCbm > 0 && (
+              <div className="cbm-bar">
+                <div className="row-between">
+                  <span>CBM: <b>{review.quotedCbm} m³</b> vs ~{review.planCbm} m³</span>
+                  <span className={over ? "risk-text" : "ok-text"}>{review.cbmDiffPct! > 0 ? `+${review.cbmDiffPct}%` : `${review.cbmDiffPct}%`}</span>
+                </div>
+                <div className="cbm-bar-track"><i className={over ? "over" : ""} style={{ width: `${over ? 100 : Math.max(20, pct)}%` }} /></div>
+              </div>
+            )}
+            <p className="tiny muted" style={{ margin: 0 }}>
+              {t("quotedTotal")}: {review.currency} {review.sum.toLocaleString("en")}
+              {review.statedTotal !== undefined && review.statedTotal !== review.sum ? ` (bill: ${review.statedTotal.toLocaleString("en")})` : ""}
+            </p>
+            {review.issues.length ? (
+              <ul className="checks">
+                {review.issues.map((it, idx) => <li key={idx} className={it.level}>{it.message[lang]}</li>)}
+              </ul>
+            ) : (
+              <p className="small ok-text">{t("noIssues")}</p>
+            )}
+            {review.cbmFollowupCN && (
+              <button type="button" className="btn-pill ghost small" onClick={async () => {
+                await navigator.clipboard.writeText(review.cbmFollowupCN!).catch(() => {});
+                setCopied(quote.id);
+                setTimeout(() => setCopied(""), 1500);
+              }}>
+                {copied === quote.id ? t("copied") : t("copyCbmFollowup")}
+              </button>
+            )}
+          </div>
+        );
+      })}
+    </div>
   );
 }

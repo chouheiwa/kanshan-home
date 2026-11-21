@@ -6,7 +6,7 @@ import { gloss } from "./Gloss";
 import type { Lang, ToolTrace } from "@/lib/home/types";
 
 /** 这些工具的摘要（件数、金额等）直接显示在标签上 */
-const SHOW_SUMMARY = ["place_item", "place_items", "clear_room", "replace_item", "get_budget", "zhihu_experience", "set_market", "set_move_in", "fit_budget", "pool_estimate", "find_similar", "zhihu_perspectives", "estate_insights", "review_reno_quote", "set_household"];
+const SHOW_SUMMARY = ["place_item", "place_items", "clear_room", "replace_item", "get_budget", "zhihu_experience", "set_market", "set_move_in", "fit_budget", "pool_estimate", "find_similar", "zhihu_perspectives", "estate_insights", "review_reno_quote", "review_freight_quote", "set_household"];
 
 export function Bubble({ role, content, tools, lang, working, rooms, onlyLabel }: { role: "user" | "assistant"; content: string; tools?: ToolTrace[]; lang: Lang; working?: string; rooms?: string[]; onlyLabel?: string }) {
   return (

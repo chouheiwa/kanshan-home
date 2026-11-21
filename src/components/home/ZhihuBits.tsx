@@ -5,8 +5,8 @@ import { useEffect, useState } from "react";
 import type { ComplianceIssue, Lang } from "@/lib/home/types";
 import { QuoteGloss } from "./QuoteGloss";
 
-type Thread = { title: string; url: string; author: string; votes: number };
-type Signal = { kind: ComplianceIssue["kind"]; query: string; count: number; top: Thread[]; quote?: { text: string; author: string; url: string } };
+type Thread = { title: string; url: string; author: string; badge?: string; votes: number };
+type Signal = { kind: ComplianceIssue["kind"]; query: string; count: number; top: Thread[]; quote?: { text: string; author: string; badge?: string; votes?: number; url: string } };
 type Question = { title: string; url: string; why: string };
 
 const L = {
@@ -53,12 +53,19 @@ export function ZhihuSignals({ designId, issues, lang, labels }: { designId: str
             <span className="chip plain">{labels[s.kind] ?? s.kind} · {fill(L.n[lang], s.count >= 10 ? "10+" : s.count)}</span>
             {s.quote && (
               <blockquote className="zh-quote">
-                “{s.quote.text}” <a href={s.quote.url} target="_blank" rel="noreferrer">— {s.quote.author}</a> <span className="muted tiny">{L.verified[lang]}</span>
+                “{s.quote.text}”{" "}
+                <a href={s.quote.url} target="_blank" rel="noreferrer">— @{s.quote.author}</a>
+                {s.quote.badge && <span className="zh-badge">{s.quote.badge}</span>}
+                {typeof s.quote.votes === "number" && s.quote.votes > 0 && <span className="muted tiny"> · {fill(L.votes[lang], s.quote.votes)}</span>}
+                {" "}<span className="muted tiny">· ✓ {L.verified[lang]}</span>
                 <QuoteGloss text={s.quote.text} lang={lang} />
               </blockquote>
             )}
             {s.top.map((x) => (
-              <a key={x.url} href={x.url} target="_blank" rel="noreferrer" title={`${x.author} · ${fill(L.votes[lang], x.votes)}`}>{x.title}</a>
+              <a key={x.url} href={x.url} target="_blank" rel="noreferrer" title={`${x.author}${x.badge ? ` (${x.badge})` : ""} · ${fill(L.votes[lang], x.votes)}`}>
+                {x.title}
+                <span className="muted tiny"> · {fill(L.votes[lang], x.votes)}</span>
+              </a>
             ))}
           </li>
         ))}

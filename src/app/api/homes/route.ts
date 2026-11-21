@@ -13,17 +13,22 @@ import { estateLayout, findEstate } from "@/lib/home/estateStore";
 import { isUnits } from "@/lib/home/units";
 import { normNorth } from "@/lib/home/north";
 import { hasHousehold, mergeHousehold } from "@/lib/home/household";
+import { sandboxEnabled, sessionFrom, withSessionCookie } from "@/lib/session";
 
-/** 我的房屋：每间屋连同方案摘要 */
-export async function GET() {
-  const homes = await listHomes();
+/** 我的房屋：每间屋连同方案摘要。开启 SANDBOX_MODE=1 时按匿名会话隔离并附带官方示范屋。 */
+export async function GET(req: Request) {
+  const sandbox = sandboxEnabled();
+  const sess = sandbox ? sessionFrom(req) : null;
+  const homes = await listHomes(sess ? { ownerSid: sess.sid, includeDemo: true } : undefined);
+  const homeIds = new Set(homes.map((h) => h.id));
   const byHome = new Map<string, Awaited<ReturnType<typeof listDesigns>>>();
   for (const d of (await listDesigns()).sort((a, b) => a.createdAt - b.createdAt)) {
-    if (d.homeId) byHome.set(d.homeId, [...(byHome.get(d.homeId) ?? []), d]);
+    if (d.homeId && homeIds.has(d.homeId)) byHome.set(d.homeId, [...(byHome.get(d.homeId) ?? []), d]);
   }
   const out = homes.map((h) => homeSummary(h, byHome.get(h.id) ?? []));
-  out.sort((a, b) => b.updatedAt - a.updatedAt);
-  return Response.json({ homes: out });
+  out.sort((a, b) => (a.isDemo ? 1 : 0) - (b.isDemo ? 1 : 0) || b.updatedAt - a.updatedAt);
+  const res = Response.json({ homes: out, sandbox });
+  return sess ? withSessionCookie(res, sess) : res;
 }
 
 /** 新增房屋（同时建第一个方案）：{ name, market, lang, floorplanId | importedFloorplan, access } */
@@ -64,6 +69,8 @@ export async function POST(req: Request) {
   // 没选楼盘（或选的是内置示意户型）：户型 id 必须是内置的
   if (!importedFloorplan && floorplanId !== null && (typeof floorplanId !== "string" || !listFloorplans().some((f) => f.id === floorplanId)))
     return Response.json({ error: "unknown floor plan" }, { status: 400 });
+  const sandbox = sandboxEnabled();
+  const sess = sandbox ? sessionFrom(req) : null;
   const created = await createHome({
     name: name.slice(0, 60), market: market.toUpperCase(), lang: lang as Lang,
     floorplanId: importedFloorplan ? null : (floorplanId as string | null), importedFloorplan, access,
@@ -72,6 +79,8 @@ export async function POST(req: Request) {
     units: isUnits(input.units) ? input.units : undefined,
     north: normNorth(input.north),
     household: household && hasHousehold(household) ? household : undefined,
+    ownerSid: sess?.sid,
   });
-  return Response.json(created);
+  const res = Response.json(created);
+  return sess ? withSessionCookie(res, sess) : res;
 }

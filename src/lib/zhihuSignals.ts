@@ -11,8 +11,8 @@ import { findItem } from "./home/catalog";
 import { findEstate } from "./home/estateStore";
 import type { ComplianceIssue, ComplianceKind, Design } from "./home/types";
 
-export type Thread = { title: string; url: string; author: string; votes: number; type: string };
-export type Quote = { text: string; author: string; url: string };
+export type Thread = { title: string; url: string; author: string; badge?: string; votes: number; type: string };
+export type Quote = { text: string; author: string; badge?: string; votes?: number; url: string };
 export type Signal = { kind: ComplianceKind; query: string; count: number; top: Thread[]; quote?: Quote };
 export type QuestionPick = { title: string; url: string; why: string };
 
@@ -92,7 +92,7 @@ ${pool.map((x) => `[${x.id}] 作者 ${x.author}：${x.text.slice(0, 700)}`).join
   try {
     const p = extractJson(raw) as { source?: string; quote?: string };
     const src = pool.find((x) => x.id === p.source);
-    if (src && p.quote && verifyQuote(p.quote, src)) quote = { text: p.quote, author: src.author, url: src.url };
+    if (src && p.quote && verifyQuote(p.quote, src)) quote = { text: p.quote, author: src.author, ...(src.badge ? { badge: src.badge } : {}), ...(src.votes ? { votes: src.votes } : {}), url: src.url };
   } catch {
     // 有回复但不是 JSON：当作没有合适的原话，照样缓存，避免每次打开页面都重复消耗额度
   }
@@ -114,7 +114,7 @@ export async function discussionFor(kind: ComplianceKind, market: string, search
     const top = [...good]
       .sort((a, b) => (b.VoteUpCount ?? 0) - (a.VoteUpCount ?? 0))
       .slice(0, 2)
-      .map((it) => ({ title: (it.Title ?? "").replace(/\s*-\s*知乎$/, ""), url: it.Url, author: it.AuthorName || "知乎用户", votes: it.VoteUpCount ?? 0, type: it.ContentType }));
+      .map((it) => ({ title: (it.Title ?? "").replace(/\s*-\s*知乎$/, ""), url: it.Url, author: it.AuthorName || "知乎用户", ...(it.AuthorBadgeText ? { badge: it.AuthorBadgeText } : {}), votes: it.VoteUpCount ?? 0, type: it.ContentType }));
     const quote = ask ? await pickQuote(kind, query, [...good].sort((a, b) => (b.VoteUpCount ?? 0) - (a.VoteUpCount ?? 0)), ask) : undefined;
     return { kind, query, count: good.length, top, ...(quote ? { quote } : {}) };
   }

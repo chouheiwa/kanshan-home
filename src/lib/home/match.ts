@@ -77,11 +77,14 @@ function cleanHint(raw: Record<string, unknown>, fallback: ProductHint): Product
 }
 
 async function visionHint(image: string, text: string, fallback: ProductHint): Promise<ProductHint | null> {
-  const base = (process.env.PRODUCT_VISION_BASE_URL || process.env.FLOORPLAN_VISION_BASE_URL)?.replace(/\/+$/, "");
-  const model = process.env.PRODUCT_VISION_MODEL || process.env.FLOORPLAN_VISION_MODEL;
-  const key = process.env.PRODUCT_VISION_API_KEY || process.env.FLOORPLAN_VISION_API_KEY || "";
-  if (!base || !model) return null;
-  const res = await fetch(`${base}/chat/completions`, {
+  const main = llmConfig();
+  const rawBase = process.env.PRODUCT_VISION_BASE_URL || process.env.FLOORPLAN_VISION_BASE_URL || (main.apiKey ? main.baseUrl : "");
+  const base = rawBase.replace(/\/+$/, "");
+  const model = process.env.PRODUCT_VISION_MODEL || process.env.FLOORPLAN_VISION_MODEL || (main.apiKey ? main.model : "");
+  const key = process.env.PRODUCT_VISION_API_KEY || process.env.FLOORPLAN_VISION_API_KEY || main.apiKey;
+  if (!base || !model || !key) return null;
+  const endpoint = /\/v\d+$/.test(base) || base.endsWith("/compatible-mode/v1") ? `${base}/chat/completions` : `${base}/v1/chat/completions`;
+  const res = await fetch(endpoint, {
     method: "POST",
     headers: { "Content-Type": "application/json", Authorization: `Bearer ${key}` },
     signal: AbortSignal.timeout(45_000),
