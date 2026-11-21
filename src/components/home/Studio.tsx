@@ -23,6 +23,7 @@ import { BudgetExtras, PoolCard, QuotesCard, SetMatchCard, SimilarCard, Timeline
 import { GlossaryCard, gloss } from "./Gloss";
 import { HouseholdCard } from "./Household";
 import { NorthArrow } from "./NorthArrow";
+import { Kanshan } from "./Kanshan";
 import { useActionDialog } from "./ActionDialog";
 import { fmtArea, fmtDims, fmtVolume, inputOf, inputRange, inputUnit, metresFrom, unitsOf } from "@/lib/home/units";
 import type { Household, Units } from "@/lib/home/types";
@@ -31,7 +32,7 @@ const Scene3D = dynamic(() => import("./Scene3D"), { ssr: false, loading: () => 
 
 type State = { design: Design; budget: Budget; compliance: ComplianceIssue[] };
 type FpSummary = { id: string; name: Record<Lang, string>; blurb: Record<Lang, string>; market?: string; area: number; bedrooms: number };
-type Pending = { user: string; tools: ToolTrace[]; artifacts: ChatArtifact[]; rooms?: string[] } | null;
+type Pending = { user: string; tools: ToolTrace[]; artifacts: ChatArtifact[]; rooms?: string[]; since: number } | null;
 type DesignPatch = { market?: string; lang?: string; floorplanId?: string; access?: Partial<Access>; finishes?: Finishes; utilityPoints?: UtilityPoint[]; electric?: Record<string, unknown> | null; importedFloorplan?: ImportedFloorplan; expectedFloorplanRevision?: number; replacePlan?: boolean; title?: string; moveIn?: string | null; project?: string; orderStage?: { stage: string; done: boolean }; movePlacement?: { uid: string; x: number; z: number }; restore?: { placements: Placement[]; finishes?: Finishes }; gallery?: boolean; units?: Units; household?: Household; north?: number | null };
 type View = "design" | "plan" | "panorama" | "photo" | "walls" | "utilities" | "electrical" | "delivery";
 type RenderInfo = { id: string; status: string; quality: string; roomId: string };
@@ -345,7 +346,7 @@ export default function Studio({ homeId }: { homeId: string }) {
     const controller = new AbortController();
     chatAbort.current = controller;
     setError("");
-    setPending({ user: text, tools: [], artifacts: [], rooms });
+    setPending({ user: text, tools: [], artifacts: [], rooms, since: Date.now() });
     try {
       const res = await fetch(`/api/designs/${current.design.id}/chat`, {
         method: "POST",
@@ -402,12 +403,13 @@ export default function Studio({ homeId }: { homeId: string }) {
   if (missing) {
     return (
       <main className="studio-loading">
+        <Kanshan mood="idle" size={120} />
         <p>{t("homeMissing")}</p>
         <a className="btn-pill primary" href="/">{t("backHomes")}</a>
       </main>
     );
   }
-  if (!st || !home) return <main className="studio-loading">{error || t("homeLoading")}</main>;
+  if (!st || !home) return <main className="studio-loading"><Kanshan mood={error ? "idle" : "working"} size={96} /><span>{error || t("homeLoading")}</span></main>;
 
   const design = st.design;
   const activePlan = home.plans.find((p) => p.id === design.id);
@@ -527,8 +529,7 @@ export default function Studio({ homeId }: { homeId: string }) {
       <div className="studio-body">
         <section className="chat-card" aria-label={t("kanshan")}>
           <div className="chat-head">
-            {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img className="chat-avatar" src={pending ? "/kanshan/sway.gif" : "/kanshan/idle.gif"} width={40} height={40} alt="" />
+            <Kanshan mood={pending ? "working" : "idle"} size={40} className="chat-avatar" />
             <div>
               <b>{t("kanshan")}</b>
               <small><i className="dot ok" aria-hidden="true" /> {t("chattingAbout")} · {activeTitle}</small>
@@ -537,7 +538,14 @@ export default function Studio({ homeId }: { homeId: string }) {
           <div className="chat-log" ref={chatLog} aria-live="polite">
             {!design.messages.length && !pending && (
               <>
-                <div className="agent-greeting"><h2>{t("chatWelcome")}</h2><p>{t("chatWelcomeDetail")}</p></div>
+                <div className="agent-greeting">
+                  <Kanshan mood="wave" size={96} className="greeting-kanshan" alt={t("kanshan")} />
+                  <div>
+                    <h2>{t("chatWelcome")}</h2>
+                    <p className="kanshan-intro">{t("kanshanIntro")}</p>
+                    <p>{t("chatWelcomeDetail")}</p>
+                  </div>
+                </div>
                 <div className="starters">
                   {(readyPlan && market ? starters(lang, market, !!design.importedFloorplan) : [t("chatExampleStyle"), t("chatExampleBudget")]).map((s) => (
                     <button key={s} type="button" className="starter" disabled={locked} onClick={() => send(s)}>{s}</button>
@@ -554,7 +562,7 @@ export default function Studio({ homeId }: { homeId: string }) {
             {pending && (
               <>
                 <Bubble role="user" content={pending.user} lang={lang} rooms={pending.rooms?.map(roomName)} onlyLabel={t("scopeOnly")} />
-                <Bubble role="assistant" content="" tools={pending.tools} lang={lang} working={t("thinking")} />
+                <Bubble role="assistant" content="" tools={pending.tools} lang={lang} working={t("thinking")} since={pending.since} />
                 {resultButtons(pending.artifacts)}
               </>
             )}

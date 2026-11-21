@@ -27,7 +27,9 @@
                    定制柜（按英尺）和户型里的可用墙长比；另查逐行算术、合计、单价区间、持牌电工、防空房
 ```
 
-大模型只负责理解需求、做决定和调用工具；所有数字都由程序计算。对话模型接任意 OpenAI 兼容接口（默认 DeepSeek）。
+大模型只负责理解需求、做决定和调用工具；所有数字都由程序计算。对话模型接任意 OpenAI 兼容接口（默认 DeepSeek）。一轮对话改了家具却没在最后算价格（模型忘了，或者步数用完）时，系统会自动补算，并在回复末尾附上程序生成的到岸价小结。
+
+**两边都能用：** 海外业主这一侧是 AI 设计和算账；大湾区工厂这一侧是「工厂工作台」，集中收询价、看交期、看同楼盘拼单和海外需求，一键回价。中间是知乎过来人的经验和同楼盘社群。
 
 ## 快速开始
 
@@ -45,6 +47,7 @@ npm run check                   # TypeScript 类型检查 + 全部单元测试�
 - **没有 key 时验证整条链路**：`npx tsx scripts/mock-llm.ts` 启动模拟接口，再用 `LLM_BASE_URL=http://localhost:4010/v1 LLM_API_KEY=mock npm run dev` 启动。
 - **逐项验收**：开着开发服务器跑 `bash scripts/verify-plan.sh http://localhost:3000`（建议开发服务器用 `RATE_LIMIT=0` 启动）。
 - **示范设计**（不经过大模型）：`npx tsx scripts/seed-design.ts SG en sg-hdb-4rm`，然后打开 `/?d=<id>`。
+- **工厂工作台演示数据**：`npx tsx scripts/seed-factory-demo.ts` 建 5 户演示房屋（新加坡三户同楼盘拼单、美国有娃家庭、赶入住的澳洲业主），签发询价单、回一份价、采用一份，最后打印各工厂的工作台链接；开发环境也可以打开 `/dev/factories` 找链接。再跑一次会先删掉上次的演示房屋（名称以「[工厂演示]」开头）。
 - **录入真实楼盘**：`npx tsx scripts/import-estate.ts <estate.json>`，模板见 `docs/estate-example.json`。户型可以直接给 DXF / PNG 户型图，请在 `source` 写明出处。
 - **截图识别**（找同款、装修报价截图）需要视觉模型：`.env.local` 设 `PRODUCT_VISION_BASE_URL / PRODUCT_VISION_API_KEY / PRODUCT_VISION_MODEL`；没设时只能贴文字。
 - **接口限流**：大模型、知乎、渲染、新建数据等接口按 IP 和方案限流，`RATE_LIMIT=0` 关闭；直接公网暴露时可设 `TRUST_PROXY=0` 防止伪造 `X-Forwarded-For`。
@@ -63,6 +66,20 @@ npm run check                   # TypeScript 类型检查 + 全部单元测试�
 | 导出页 | 配家实录（清单、到岸价拆分、时间线、踩坑、知乎引用）一键复制并打开知乎写文章；列出可以去回答的知乎问题 |
 
 额度：搜索结果缓存 7 天、可回答的问题缓存 1 天、挑原话的结果缓存 7 天。开放平台直答默认每天 100 次。英文 / 日文界面下，知乎原话下面会附一行译文（懒加载、缓存 7 天、标注「译文」）；逐字核对仍以中文原文为准。
+
+## 工厂工作台（大湾区工厂这一侧）
+
+`/f/<token>`，简体中文，每家工厂一个专用链接，由平台发给入驻工厂；业主那边任何页面都不出现这个链接。
+
+- **看山师傅帮你整理**：几张单等回价、合计货值多少；最急的一张最晚哪天要下定金；同楼盘拼单几户、合计几件、哪天截单；哪些单要写明认证（带电产品、美国 STURDY、CPC）。
+- **询价单列表**：待回价在前，按交期紧迫排序。每张写明目的地和楼盘、件数、目标货值、要求交期、最晚交到集货仓的日期（按业主入住日倒排），以及程序从方案推出的需求要点：插头和认证、实木含水率、家有长者（坐高、扶手）、助行器、小孩（防倾倒、圆角）、养猫（防抓面料）、美国儿童安全、同楼盘拼单。点「去回价」进入原来的在线回价页。
+- **同楼盘拼单**：户数、截单日、每款合并数量和涉及几户，方便报阶梯价。
+- **海外需求洞察**：热门款、风格偏好、家庭特征；业主口碑（采用过报价的业主评的分和标签）。
+- **隐私**：只给询价需要的信息，不含方案 id、户型、业主姓名和联系方式。需求要点、交期和统计都由程序算，不经过大模型。
+
+## 刘看山
+
+看山师傅用的是赛事开放的刘看山官方 IP 素材（待机、忙碌、挥手三段动图）。`scripts/kanshan-assets.ts` 把原始 GIF（约 1 MB 一段）转成 WebP（150–310 KB）和静态首帧；系统开启「减少动态效果」时只显示静态图。出现在对话头像、对话欢迎区（自我介绍）、等待回复时（显示正在做的那一步和已用时间）、我的房屋空状态和提醒卡片、新增房屋的户型预览空状态、加载页、导出页和分享页、工厂工作台、效果图渲染中、404 页。
 
 ## 和家人一起定、对工厂放心
 
@@ -91,6 +108,7 @@ npm run check                   # TypeScript 类型检查 + 全部单元测试�
 - 方案 id 相当于编辑权限，不对外暴露：
   - 发给家人朋友的是只读分享链接 `/s/<token>`，可以重新生成让旧链接失效；
   - 发给工厂的是每张询价单专用的回价链接 `/q/<token>`，询价单号也只用方案 id 的摘要。
+  - 工厂工作台 `/f/<token>` 每家工厂一个 token，由平台单独发给入驻工厂，业主那边不出现；里面只有询价需要的信息。没有账号体系前，拿到链接的人都能看到这家工厂的收件箱，所以要提醒工厂不要转发。
 - 同楼盘社群只显示匿名汇总，少于 2 户的统计不显示；合并询价单只用匿名户号。
 - 接口按 IP 和方案限流（`src/lib/rateLimit.ts`）。
 - 没有账号体系：知道方案 id 的人可以编辑方案。正式上线前需要加登录。
@@ -116,6 +134,9 @@ src/lib/home/rfq.ts            给工厂的简体中文询价单；quotes.ts / q
 src/lib/home/timeline.ts       入住日倒排时间线；pool.ts 同项目拼柜估算
 src/lib/home/estates.ts        楼盘类型和示例楼盘；estateStore.ts 数据库里的真实楼盘
 src/lib/home/community.ts      同楼盘社群统计；groupOrder.ts 拼单汇总和合并询价单
+src/lib/home/factoryInbox.ts   工厂工作台（纯计算）：收件箱、需求要点、统计、需求洞察、拼单、看山师傅的提醒；factoryDesk.ts 取数
+src/lib/agent/priceCheck.ts    回合结束时强制算价格：是否要补算、四种语言的价格小结
+src/components/home/Kanshan.tsx 刘看山形象（待机 / 忙碌 / 挥手，WebP + 静态图）
 src/lib/home/renoQuote.ts      装修报价核对（电工点位、定制柜墙长）；renoQuoteParse.ts 文字 / 截图解析
 src/lib/home/starter.ts        冷启动三问 → 五种风格起步方案（纯规则摆放）
 src/lib/home/advisory.ts       品类级「本地做 vs 国内运」建议
@@ -128,7 +149,8 @@ src/lib/zhihuSignals.ts        风险提示的知乎讨论、可以回答的问�
 src/lib/rateLimit.ts           接口限流
 src/lib/render/                效果图：scene.ts（设计 → Blender 场景）、jobs.ts（任务队列和缓存）
 src/app/                       页面：/（我的房屋）、/homes/new、/h/[id]（工作台）、/d/[id]（导出）、
-                               /s/[token]（只读分享）、/q/[token]（工厂回价）、/e/[id]（同楼盘社群）
+                               /s/[token]（只读分享）、/q/[token]（工厂回价）、/f/[token]（工厂工作台）、/e/[id]（同楼盘社群）、
+                               /dev/factories（演示入口，只在开发环境或 KANSHAN_DEMO=1 时开放）
 src/components/home/           工作台界面、3D 视图（react-three-fiber）、各卡片和面板
 scripts/                       单元测试（*.test.ts）、智能体回归、逐项验收、楼盘录入、繁体生成等
 render/render_scene.py         Blender Cycles 渲染脚本（自动探测 Metal / OptiX / CUDA / HIP / CPU）
@@ -168,7 +190,7 @@ render/render_scene.py         Blender Cycles 渲染脚本（自动探测 Metal 
 ## 参考与引用披露
 
 - 知乎开放平台：知乎搜索、知乎直答、问题推荐。
-- 刘看山官方 IP 素材包：赛事开放。
+- 刘看山官方 IP 素材包：赛事开放（`public/kanshan/`，看山师傅的形象；WebP 和静态图由原始 GIF 转换）。
 - Poly Haven（CC0）、如视 Open Works（开发测试用）、OpenCC（繁体生成，开发依赖）。
 - Next.js、React、three.js / react-three-fiber、dxf-parser、jsonrepair、sharp：开源组件。
 - 开发过程借助 AI 编码助手完成，过程记录见 `docs/devlog.md`。

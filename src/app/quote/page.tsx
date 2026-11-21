@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import type { ReviewEvent } from "@/lib/types";
+import { Kanshan } from "@/components/home/Kanshan";
 
 type Meta = { id: string; title: string; summary: string; risks: number; demo: boolean };
 
@@ -82,8 +83,7 @@ export default function Home() {
   return (
     <main className="home">
       <section className="hero">
-        {/* eslint-disable-next-line @next/next/no-img-element */}
-        <img src={busy ? "/kanshan/sway.gif" : "/kanshan/wave.gif"} width={150} height={150} alt="刘看山" className="hero-kanshan" />
+        <Kanshan mood={busy ? "working" : "wave"} size={150} alt="刘看山" className="hero-kanshan" />
         <h1>北上裝修通</h1>
         <p className="tagline">
           喺深圳、珠海、中山買咗樓要裝修？影低內地裝修公司嘅報價單，看山師傅幫你逐項用廣東話講清楚、標出啲坑，每個坑都有知乎過來人嘅真實經歷，仲幫你寫埋用普通話問師傅嘅說話。

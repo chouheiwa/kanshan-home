@@ -9,6 +9,7 @@ import { householdBrief } from "../home/household";
 import { fmtArea, unitsOf } from "../home/units";
 import { glossaryPrompt } from "../home/glossary";
 import { northBrief } from "../home/north";
+import { needsPriceCheck, priceFooter } from "./priceCheck";
 import type { AgentEvent, ChatArtifact, Design, Floorplan, Lang, ToolTrace } from "../home/types";
 
 const LANG_RULE: Record<Lang, string> = {
@@ -148,10 +149,22 @@ export async function runAgent(design: Design, userText: string, emit: (e: Agent
       msgs.push({ role: "tool", tool_call_id: call.id, content: JSON.stringify(out.data).slice(0, 6000) });
     }
   }
+  // 改了家具却没在最后一次改动后算价格（模型忘了或步数用完）：系统补算，回复末尾附程序生成的价格小结
+  let footer: string | null = null;
+  if (!opts.signal?.aborted && needsPriceCheck(traces)) {
+    const out = await runTool("get_budget", {}, ctx).catch(() => null);
+    if (out?.ok) {
+      traces.push({ name: "get_budget", summary: out.summary, ok: true });
+      emit({ type: "tool", name: "get_budget", summary: out.summary, ok: true });
+      footer = priceFooter(d, d.lang);
+    }
+  }
+
   // 步数用完还没收尾：不给工具，让模型根据已经做完的事写总结
   if (!finalText) {
     if (opts.signal?.aborted) throw new Error("Request cancelled.");
-    msgs.push({ role: "user", content: "(System: step limit reached. Do not call tools. Summarise what you have done so far and what is left, following the reply rules.)" });
+    const priceNote = footer ? " The system has already checked the price and will append it to your reply, so do not say the price is missing or unknown, and do not repeat the total." : "";
+    msgs.push({ role: "user", content: `(System: step limit reached. Do not call tools. Summarise what you have done so far and what is left, following the reply rules.${priceNote})` });
     finalText = (await chat(msgs, [], { signal: opts.signal }).catch(() => ({ content: "" }))).content?.trim() || "…";
   }
 
@@ -201,6 +214,7 @@ export async function runAgent(design: Design, userText: string, emit: (e: Agent
     artifacts.push(artifact);
     emit({ type: "artifact", artifact });
   }
+  if (footer) finalText = finalText && finalText !== "…" ? `${finalText}\n\n${footer}` : footer;
   d.messages = [...d.messages, { role: "user", content: userText, ...(rooms ? { rooms } : {}) }, { role: "assistant", content: finalText, tools: traces, artifacts }];
   emit({ type: "text", content: finalText });
   return d;

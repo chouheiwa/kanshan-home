@@ -217,6 +217,7 @@ export const T = {
   replacePlan: { en: "Replace floor plan", "zh-Hans": "换户型图", "zh-Hant": "換戶型圖", ja: "間取りを差し替え" },
   useSample: { en: "Use a sample plan", "zh-Hans": "改用示意户型", "zh-Hant": "改用示意戶型", ja: "サンプル間取りを使う" },
   kanshan: { en: "Kanshan", "zh-Hans": "看山师傅", "zh-Hant": "看山師傅", ja: "看山" },
+  kanshanIntro: { en: "I'm Kanshan — Zhihu's Liu Kanshan, here as your furnishing guide. I lay out furniture from Greater Bay Area factories, work out the landed cost, and check the risks against first-hand experience shared on Zhihu.", "zh-Hans": "我是看山师傅（知乎的刘看山）。我会用大湾区工厂的家具帮你摆好，算清到岸价，再用知乎过来人的经验帮你避坑。", "zh-Hant": "我係看山師傅（知乎嘅劉看山）。我會用大灣區工廠嘅傢俬幫你擺好，計清到岸價，再用知乎過來人嘅經驗幫你避坑。", ja: "看山です（知乎の劉看山）。大湾区の工場の家具でレイアウトし、到着価格を計算して、知乎の経験談でリスクを確認します。" },
   chattingAbout: { en: "Working on", "zh-Hans": "正在讨论", "zh-Hant": "傾緊", ja: "作業中のプラン" },
   seeAllItems: { en: "See all", "zh-Hans": "查看全部", "zh-Hant": "睇晒", ja: "すべて表示" },
   leadTime: { en: "Lead time", "zh-Hans": "交期", "zh-Hant": "交期", ja: "納期" },

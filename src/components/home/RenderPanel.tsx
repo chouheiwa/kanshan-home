@@ -3,6 +3,7 @@
 // 后端效果图面板：提交任务 → 轮询状态 → 显示服务器渲染好的 PNG。从 Studio.tsx 拆出。
 import { useCallback, useEffect, useRef, useState } from "react";
 import { T } from "./i18n";
+import { Kanshan } from "./Kanshan";
 import type { Floorplan, Lang } from "@/lib/home/types";
 
 type RenderJob = { id: string; status: "queued" | "running" | "done" | "error"; startedAt?: number; etaSec: number; queue?: number; now?: number; error?: string };
@@ -77,8 +78,7 @@ export function RenderPanel(props: { designId: string; version: string; fp: Floo
               </span>
             ) : (
               <>
-                {/* eslint-disable-next-line @next/next/no-img-element */}
-                <img src="/kanshan/sway.gif" width={56} height={56} alt="" />
+                <Kanshan mood="working" size={56} />
                 <span>
                   {job?.status === "running" ? `${t("rendering")} ${pct}% · ${Math.round(elapsed)}s` : `${t("queued")}${job?.queue && job.queue > 0 ? ` #${job.queue}` : ""}`}
                 </span>

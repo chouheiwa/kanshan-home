@@ -90,7 +90,9 @@ async function main() {
     const names = used.map((u) => u.slice(1));
     const forbidden = (turn.forbid ?? []).filter((x) => names.includes(x));
     if (forbidden.length) failures.push(`should not call: ${forbidden.join(", ")}`);
-    let ok = turn.expect.every((x) => names.includes(x)) && !forbidden.length && text.length > 0 && !text.startsWith("ERROR") && (!turn.check || turn.check(before, d));
+    // 批量摆放 place_items 和单件 place_item 是同一件事（系统提示要求优先用批量）
+    const called = (x: string) => names.includes(x) || (x === "place_item" && names.includes("place_items"));
+    let ok = turn.expect.every(called) && !forbidden.length && text.length > 0 && !text.startsWith("ERROR") && (!turn.check || turn.check(before, d));
     // 开启知乎时：出完方案后至少 2 条知乎引用，其中 1 条讲海运 / 货代
     if (zhihu && i === 0) {
       const freight = d.notes.some((n) => /海运|货代|拼柜|拼箱|物流|运输|搬家|清关|出口/.test(n.query));
@@ -104,6 +106,7 @@ async function main() {
     if (failures.length) console.log(`   failed: ${failures.join(" | ")}`);
     console.log(`   items: ${d.placements.length} · total ${b.currency} ${b.totalLocal}`);
     console.log(`   reply: ${text.replace(/\s+/g, " ").slice(0, 240)}`);
+    if (/\(checked by the system\)|（系统核算）|（系統核算）|（システム試算）/.test(text)) console.log("   price: added by the system (no get_budget after the last furniture change)");
   }
   await saveDesign(d);
   console.log(`\n结果：${passed}/${TURNS.length} 条通过；工具调用 ${calls} 次，失败 ${fails} 次（成功率 ${calls ? Math.round(((calls - fails) / calls) * 100) : 0}%）。设计 id：${d.id}`);
