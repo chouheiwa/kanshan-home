@@ -7,6 +7,7 @@ import type { HomeSummary, PlanSummary } from "@/lib/home/summary";
 import type { Lang } from "@/lib/home/types";
 import { fmtArea } from "@/lib/home/units";
 import { useActionDialog } from "./ActionDialog";
+import { Kanshan } from "./Kanshan";
 import { Brand, Icon, LangSwitch, PlanOutlineSvg, ago, checkLabel, count, money, useLang, type Translate } from "./ui";
 
 const marketName = (code: string, lang: Lang) => MARKETS.find((m) => m.code === code)?.name[lang] ?? code;
@@ -106,7 +107,7 @@ export default function HomesPage() {
 
       <main className="page-main">
         {error && <p className="error" role="alert">{error}</p>}
-        {!homes && !error && <p className="muted page-loading">{t("homeLoading")}</p>}
+        {!homes && !error && <div className="muted page-loading"><Kanshan mood="working" size={72} /><p>{t("homeLoading")}</p></div>}
 
         {homes && (
           <section className="quick-bar soft-card" aria-label={t("estateCommunity")}>
@@ -124,6 +125,7 @@ export default function HomesPage() {
 
         {homes && !featured && (
           <section className="empty-hero">
+            <Kanshan mood="wave" size={160} className="empty-kanshan" alt={t("kanshan")} />
             <div>
               <h1>{t("noHomes")}</h1>
               <p>{t("noHomesLead")}</p>
@@ -146,7 +148,7 @@ export default function HomesPage() {
               <FeatureBudget h={featured} lang={lang} t={t} />
               <div className="dark-card reminders">
                 <div className="reminders-head">
-                  <span className="avatar-mark" aria-hidden="true">山</span>
+                  <Kanshan mood="idle" size={36} className="reminder-kanshan" />
                   <b>{t("reminders")}</b>
                 </div>
                 {reminders.length ? (

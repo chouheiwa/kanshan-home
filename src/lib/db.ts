@@ -10,6 +10,7 @@
 //   rate_limits 接口限流计数（固定窗口）。
 //   estates     楼盘（真实项目）；没有时用代码里的示例楼盘。
 //   group_orders / group_members 同楼盘拼单：每户一个成员，记下参与拼单的是哪个方案。
+//   factory_tokens 工厂工作台链接的 token：平台发给入驻工厂，凭它只能看这家工厂收到的询价（不含方案 id 和业主信息）。
 // 每张业务表都有 version 列，用于乐观并发：写入时版本对不上就重试或合并。
 //
 // 第一次建库时把旧版 data/homes、data/designs 下的 JSON 文件导入进来；旧文件保留不删。
@@ -117,13 +118,19 @@ const MIGRATIONS: ((db: DatabaseSync) => void)[] = [
       CREATE INDEX IF NOT EXISTS homes_estate ON homes (estate_id);
     `);
   },
-  // 9：公网沙盒模式（owner_sid 访客隔离 + is_demo 官方只读示范屋）
+  // 9：工厂工作台（每家工厂一个 token）；询价 token 按签发时间列出
   (db) => {
     db.exec(`
-      ALTER TABLE homes ADD COLUMN owner_sid TEXT;
-      ALTER TABLE homes ADD COLUMN is_demo INTEGER NOT NULL DEFAULT 0;
-      CREATE INDEX IF NOT EXISTS homes_owner ON homes (owner_sid, is_demo);
+      CREATE TABLE IF NOT EXISTS factory_tokens (token TEXT PRIMARY KEY, factory TEXT NOT NULL UNIQUE, created_at INTEGER NOT NULL);
+      CREATE INDEX IF NOT EXISTS rfq_tokens_created ON rfq_tokens (created_at);
     `);
+  },
+  // 10：公网沙盒模式（owner_sid 访客隔离 + is_demo 官方只读示范屋）
+  (db) => {
+    const cols = new Set(db.prepare("PRAGMA table_info(homes)").all().map((r) => String(r.name)));
+    if (!cols.has("owner_sid")) db.exec("ALTER TABLE homes ADD COLUMN owner_sid TEXT;");
+    if (!cols.has("is_demo")) db.exec("ALTER TABLE homes ADD COLUMN is_demo INTEGER NOT NULL DEFAULT 0;");
+    db.exec("CREATE INDEX IF NOT EXISTS homes_owner ON homes (owner_sid, is_demo);");
   },
 ];
 

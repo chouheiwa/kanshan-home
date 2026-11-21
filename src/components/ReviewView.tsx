@@ -3,6 +3,7 @@
 import { useState } from "react";
 import Link from "next/link";
 import type { Level, Review } from "@/lib/types";
+import { Kanshan } from "./home/Kanshan";
 
 const LEVEL: Record<Level, { label: string; cls: string }> = {
   ok: { label: "合理", cls: "lv-ok" },
@@ -38,8 +39,7 @@ export default function ReviewView({ review: r }: { review: Review }) {
       </header>
 
       <section className="verdict">
-        {/* eslint-disable-next-line @next/next/no-img-element */}
-        <img src="/kanshan/idle.gif" width={120} height={120} alt="刘看山" />
+        <Kanshan mood="idle" size={120} alt="刘看山" />
         <div className="verdict-body">
           <div className="verdict-addr">
             {r.meta.address}

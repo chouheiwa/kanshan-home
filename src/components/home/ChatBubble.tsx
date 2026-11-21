@@ -1,20 +1,46 @@
 "use client";
 
 // 对话气泡：工具调用标签 + 轻量 Markdown（段落、列表、粗体）+ 按房间对话的范围标签 + 术语白话。从 Studio.tsx 拆出。
+import { useEffect, useState } from "react";
 import { TOOL_LABEL } from "./i18n";
 import { gloss } from "./Gloss";
+import { Kanshan } from "./Kanshan";
 import type { Lang, ToolTrace } from "@/lib/home/types";
 
 /** 这些工具的摘要（件数、金额等）直接显示在标签上 */
 const SHOW_SUMMARY = ["place_item", "place_items", "clear_room", "replace_item", "get_budget", "zhihu_experience", "set_market", "set_move_in", "fit_budget", "pool_estimate", "find_similar", "zhihu_perspectives", "estate_insights", "review_reno_quote", "review_freight_quote", "set_household"];
 
-export function Bubble({ role, content, tools, lang, working, rooms, onlyLabel }: { role: "user" | "assistant"; content: string; tools?: ToolTrace[]; lang: Lang; working?: string; rooms?: string[]; onlyLabel?: string }) {
+const DOING: Record<Lang, (s: string) => string> = {
+  en: (s) => `Kanshan is on it: ${s}…`,
+  "zh-Hans": (s) => `看山师傅正在：${s}…`,
+  "zh-Hant": (s) => `看山師傅做緊：${s}…`,
+  ja: (s) => `看山が作業中：${s}…`,
+};
+const SECONDS: Record<Lang, (n: number) => string> = { en: (n) => `${n}s`, "zh-Hans": (n) => `${n} 秒`, "zh-Hant": (n) => `${n} 秒`, ja: (n) => `${n} 秒` };
+
+/** 等回复时：看山师傅正在做的那一步 + 已用时间（单轮可能要一两分钟，让人知道没卡住） */
+function Working({ text, tools, since, lang }: { text: string; tools?: ToolTrace[]; since?: number; lang: Lang }) {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    if (!since) return;
+    const id = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(id);
+  }, [since]);
+  const last = tools?.[tools.length - 1];
+  const step = last ? TOOL_LABEL[last.name]?.[lang] : undefined;
+  const secs = since ? Math.max(0, Math.floor((now - since) / 1000)) : 0;
+  return (
+    <span className="muted working-note">
+      {step ? DOING[lang](step) : text}
+      {since && secs >= 3 ? <small> · {SECONDS[lang](secs)}</small> : null}
+    </span>
+  );
+}
+
+export function Bubble({ role, content, tools, lang, working, since, rooms, onlyLabel }: { role: "user" | "assistant"; content: string; tools?: ToolTrace[]; lang: Lang; working?: string; since?: number; rooms?: string[]; onlyLabel?: string }) {
   return (
     <div className={`bubble-row ${role}`}>
-      {role === "assistant" && (
-        // eslint-disable-next-line @next/next/no-img-element
-        <img className="avatar" src={working ? "/kanshan/sway.gif" : "/kanshan/idle.gif"} width={34} height={34} alt="" />
-      )}
+      {role === "assistant" && <Kanshan mood={working ? "working" : "idle"} size={34} className="avatar" />}
       <div className={`bubble ${role}`}>
         {rooms && rooms.length > 0 && <span className="bubble-scope">{onlyLabel} · {rooms.join(lang === "en" ? ", " : "、")}</span>}
         {tools && tools.length > 0 && (
@@ -27,7 +53,7 @@ export function Bubble({ role, content, tools, lang, working, rooms, onlyLabel }
             ))}
           </div>
         )}
-        {content ? <Markdownish text={content} lang={role === "assistant" ? lang : undefined} /> : working ? <span className="muted">{working}</span> : null}
+        {content ? <Markdownish text={content} lang={role === "assistant" ? lang : undefined} /> : working ? <Working text={working} tools={tools} since={since} lang={lang} /> : null}
       </div>
     </div>
   );

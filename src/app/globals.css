@@ -941,3 +941,60 @@ textarea { width: 100%; border: 1px solid var(--line); border-radius: 12px; padd
 .cbm-bar-track { height: 6px; border-radius: 999px; background: var(--line); overflow: hidden; }
 .cbm-bar-track i { display: block; height: 100%; background: var(--brand); }
 .cbm-bar-track i.over { background: var(--risk); }
+
+/* ---------- 刘看山（看山师傅形象） ---------- */
+picture.kanshan { display: contents; }
+.agent-greeting { display: flex; align-items: flex-start; gap: 14px; }
+.agent-greeting .greeting-kanshan { flex: none; width: 96px; height: 96px; margin-top: -4px; }
+.agent-greeting .kanshan-intro { color: var(--ink, inherit); margin-bottom: 6px; line-height: 1.55; }
+.chat-avatar, .bubble-row .avatar { object-fit: contain; }
+.working-note small { opacity: 0.75; font-variant-numeric: tabular-nums; }
+.empty-hero .empty-kanshan { flex: none; width: 160px; height: 160px; align-self: center; }
+.reminder-kanshan { width: 36px; height: 36px; border-radius: 50%; background: var(--brand-soft); flex: none; object-fit: contain; }
+.preview-empty { display: flex; flex-direction: column; align-items: center; gap: 8px; }
+.page-loading { display: flex; flex-direction: column; align-items: center; gap: 8px; }
+.page-loading p { margin: 0; }
+.ex-brand { display: flex; align-items: center; gap: 14px; }
+.ex-kanshan { flex: none; width: 72px; height: 72px; }
+.not-found h1 { font-family: var(--serif); font-size: clamp(24px, 3vw, 34px); margin: 0; color: var(--ink, #241c16); }
+.not-found p { margin: 0; max-width: 520px; line-height: 1.6; }
+@media (max-width: 560px) {
+  .agent-greeting .greeting-kanshan { width: 64px; height: 64px; }
+  .empty-hero .empty-kanshan { width: 112px; height: 112px; }
+}
+@media print { .ex-kanshan { width: 48px; height: 48px; } }
+
+/* ---------- 工厂工作台（/f/<token>） ---------- */
+.factory-desk h3 { font-size: 14px; margin: 0 0 8px; }
+.fd-brief { display: flex; gap: 12px; align-items: flex-start; margin-top: 18px; padding: 14px 16px; border-radius: 16px; background: var(--brand-soft); }
+.fd-brief-avatar { flex: none; width: 40px; height: 40px; border-radius: 50%; background: var(--panel); object-fit: contain; }
+.fd-brief b { display: block; margin-bottom: 4px; }
+.fd-brief p { margin: 2px 0; line-height: 1.6; }
+.fd-kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; margin-top: 16px; }
+.fd-kpis > div { display: flex; flex-direction: column; gap: 2px; padding: 12px 14px; border: 1px solid var(--line); border-radius: 14px; background: var(--panel); }
+.fd-kpis small { color: var(--muted); font-size: 12px; }
+.fd-kpis b { font-size: 24px; font-variant-numeric: tabular-nums; }
+.fd-kpis b.fd-dests { font-size: 15px; line-height: 1.5; }
+.fd-kpis span { color: var(--muted); font-size: 12px; }
+.fd-list { display: flex; flex-direction: column; gap: 12px; }
+.fd-rfq { border: 1px solid var(--line); border-radius: 16px; padding: 14px 16px; background: var(--panel); display: flex; flex-direction: column; gap: 10px; }
+.fd-rfq.new { border-left: 4px solid var(--warn); }
+.fd-rfq.accepted { border-left: 4px solid var(--ok); }
+.fd-rfq-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; flex-wrap: wrap; }
+.fd-rfq-head b { font-variant-numeric: tabular-nums; }
+.fd-meta { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 6px 16px; margin: 0; }
+.fd-meta dt { color: var(--muted); font-size: 12px; }
+.fd-meta dd { margin: 0; font-weight: 600; font-variant-numeric: tabular-nums; }
+.fd-meta dd.risk { color: var(--risk); }
+.fd-meta dd.warn { color: var(--warn); }
+.fd-quoted { margin: 0; }
+.fd-rfq details summary { cursor: pointer; color: var(--brand-ink); font-size: 13px; }
+.fd-rfq details table { margin-top: 8px; }
+.fd-group-sum { display: flex; flex-direction: column; align-items: flex-end; }
+.fd-insights { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 16px; }
+.fd-insights > div { border: 1px solid var(--line); border-radius: 14px; padding: 12px 14px; background: var(--panel); }
+.fd-insights ol, .fd-insights ul { margin: 0; padding-left: 20px; line-height: 1.8; font-size: 14px; }
+.fd-bar { display: grid; grid-template-columns: 72px 1fr 40px; align-items: center; gap: 8px; font-size: 13px; margin: 4px 0; }
+.fd-bar i { display: block; height: 8px; border-radius: 4px; background: var(--brand); }
+.fd-bar small { text-align: right; color: var(--muted); font-variant-numeric: tabular-nums; }
+.fd-comments { padding-left: 20px; line-height: 1.7; }

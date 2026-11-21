@@ -9,6 +9,7 @@ import { defaultUnits, fmtArea, inputOf, inputRange, inputUnit, metresFrom } fro
 import { FloorplanImport } from "./PlanTools";
 import { HouseholdFields } from "./Household";
 import { NorthArrow } from "./NorthArrow";
+import { Kanshan } from "./Kanshan";
 import { BRIEF_KEY, Brand, Icon, LangSwitch, PlanOutlineSvg, count, toOutline, useLang } from "./ui";
 
 type FpSummary = { id: string; name: Record<string, string>; market?: string; area: number; bedrooms: number };
@@ -313,7 +314,7 @@ export default function NewHome() {
               {preview && <span className="chip ok">{count(preview.rooms.length, t("roomsN"), lang)} · {fmtArea(toOutline(preview).area, units)}</span>}
             </div>
             <div className="plan-preview-canvas">
-              {preview ? <PlanOutlineSvg outline={toOutline(preview)} label={preview.name[lang]} /> : <p>{t("noPreview")}</p>}
+              {preview ? <PlanOutlineSvg outline={toOutline(preview)} label={preview.name[lang]} /> : <div className="preview-empty"><Kanshan mood="idle" size={96} /><p>{t("noPreview")}</p></div>}
               {preview && <NorthArrow deg={north} lang={lang} onChange={(d) => setNorth(d ?? undefined)} />}
             </div>
             {preview && (

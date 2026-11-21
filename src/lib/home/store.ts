@@ -468,6 +468,27 @@ export function resolveRfqToken(token: string): { designId: string; rfqNo: strin
   return row ? { designId: String(row.design_id), rfqNo: String(row.rfq_no) } : null;
 }
 
+/** 签发过回价链接的询价单（业主打开过询价单 = 已经发给工厂），最新在前 */
+export function issuedRfqs(): { token: string; designId: string; rfqNo: string; issuedAt: number }[] {
+  return db().prepare("SELECT token, design_id, rfq_no, created_at FROM rfq_tokens ORDER BY created_at DESC LIMIT 2000").all()
+    .map((r) => ({ token: String(r.token), designId: String(r.design_id), rfqNo: String(r.rfq_no), issuedAt: Number(r.created_at) }));
+}
+
+// ---------- 工厂工作台 token ----------
+/** 每家工厂一个工作台 token：由平台发给入驻工厂，业主那边任何页面都不出现这个链接。 */
+export function factoryToken(factory: string): string {
+  const row = db().prepare("SELECT token FROM factory_tokens WHERE factory = ?").get(factory);
+  if (row) return String(row.token);
+  db().prepare("INSERT OR IGNORE INTO factory_tokens (token, factory, created_at) VALUES (?, ?, ?)").run(crypto.randomBytes(16).toString("base64url"), factory, Date.now());
+  return String(db().prepare("SELECT token FROM factory_tokens WHERE factory = ?").get(factory)!.token);
+}
+
+export function resolveFactoryToken(token: string): string | null {
+  if (!/^[A-Za-z0-9_-]{16,64}$/.test(token)) return null;
+  const row = db().prepare("SELECT factory FROM factory_tokens WHERE token = ?").get(token);
+  return row ? String(row.factory) : null;
+}
+
 // ---------- 只读分享 token ----------
 /** 方案的只读分享 token：拿到它只能看导出页（不含询价单和方案 id），不能改方案、不能调用智能体。 */
 export function shareToken(designId: string): string {
@@ -495,6 +516,10 @@ const groupRow = (r: Record<string, unknown>): GroupOrder => ({ id: String(r.id)
 
 export function listGroups(estateId: string): GroupOrder[] {
   return db().prepare("SELECT * FROM group_orders WHERE estate_id = ? ORDER BY created_at DESC").all(estateId).map(groupRow);
+}
+
+export function allGroups(): GroupOrder[] {
+  return db().prepare("SELECT * FROM group_orders ORDER BY created_at DESC LIMIT 500").all().map(groupRow);
 }
 
 export function loadGroup(id: string): GroupOrder | null {

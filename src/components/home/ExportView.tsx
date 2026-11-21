@@ -24,10 +24,12 @@ import { FeedbackWidget } from "@/components/home/Feedback";
 import { ADVISORIES } from "@/lib/home/advisory";
 import { T } from "@/components/home/i18n";
 import { QuoteGloss } from "@/components/home/QuoteGloss";
+import { Kanshan } from "@/components/home/Kanshan";
 
 
 const L = {
   title: { en: "Furnishing plan", "zh-Hans": "全屋家具方案", "zh-Hant": "全屋傢俬方案", ja: "家具プラン" },
+  by: { en: "Planned with Kanshan", "zh-Hans": "看山师傅出品", "zh-Hant": "看山師傅出品", ja: "看山と一緒に作成" },
   print: { en: "Save as PDF", "zh-Hans": "保存为 PDF", "zh-Hant": "存成 PDF", ja: "PDFで保存" },
   share: { en: "Copy share link", "zh-Hans": "复制分享链接", "zh-Hant": "複製分享連結", ja: "共有リンクをコピー" },
   copied: { en: "Copied ✓", "zh-Hans": "已复制 ✓", "zh-Hant": "已複製 ✓", ja: "コピーしました ✓" },
@@ -163,11 +165,14 @@ export default async function ExportView({ d, langParam, mode, shareToken: token
   return (
     <main className="export">
       <header className="ex-head">
-        <div>
-          <div className="muted small">Kanshan Home · 看山家裝</div>
-          <h1>{t("title")}</h1>
-          <div className="muted">
-            {fp.name[lang]} · {t("shipTo")} {m.name[lang]} · {new Date(d.createdAt).toISOString().slice(0, 10)}{owner ? ` · #${d.id}` : ""}
+        <div className="ex-brand">
+          <Kanshan mood="wave" size={72} className="ex-kanshan" alt={t("by")} />
+          <div>
+            <div className="muted small">Kanshan Home · 看山家裝 · {t("by")}</div>
+            <h1>{t("title")}</h1>
+            <div className="muted">
+              {fp.name[lang]} · {t("shipTo")} {m.name[lang]} · {new Date(d.createdAt).toISOString().slice(0, 10)}{owner ? ` · #${d.id}` : ""}
+            </div>
           </div>
         </div>
         <div className="ex-actions no-print">
