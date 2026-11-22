@@ -3,11 +3,13 @@
 // 再跑一次会先删掉上次建的演示房屋（名称以「[工厂演示]」开头）。最后打印各工厂的工作台链接。
 import { runTool } from "../src/lib/agent/tools";
 import { loadFloorplan } from "../src/lib/home/floorplan";
-import { buildRfqs } from "../src/lib/home/rfq";
+import { buildRfqs, snapshotRfq } from "../src/lib/home/rfq";
 import { buildTimeline } from "../src/lib/home/timeline";
 import { submitQuote } from "../src/lib/home/quoteSubmit";
 import { CATALOG } from "../src/lib/home/catalog";
-import { catalogFactories } from "../src/lib/home/factoryInbox";
+import { catalogFactories, factoryName } from "../src/lib/home/factoryInbox";
+import { groupRfqs } from "../src/lib/home/groupOrder";
+import { validateGroupQuote } from "../src/lib/home/groupQuote";
 import * as store from "../src/lib/home/store";
 import type { Home, Lang } from "../src/lib/home/types";
 
@@ -70,8 +72,8 @@ async function main() {
     }
     await store.updateDesign(design.id, (x) => ({ ...x, placements: ctx.design.placements }));
     const saved = (await store.loadDesign(design.id))!;
-    // 业主打开询价单 = 签发每张单的回价链接
-    for (const r of buildRfqs(saved)) store.rfqToken(saved.id, r.no);
+    // 业主打开询价单 = 签发每张单的回价链接（并保存规格快照）
+    for (const r of buildRfqs(saved)) store.rfqToken(saved.id, r.no, snapshotRfq(r, saved.market, saved.household));
     made.push({ homeId: home.id, designId: design.id });
     console.log(`✓ ${spec.name}：${saved.placements.length} 件，${buildRfqs(saved).length} 张询价单`);
   }
@@ -81,15 +83,51 @@ async function main() {
     const d = (await store.loadDesign(made[i].designId))!;
     const rfq = buildRfqs(d).find((r) => r.factory === "Shunde Mulin Furniture");
     if (!rfq) continue;
-    await submitQuote(d.id, rfq, { lines: rfq.lines.map((l) => ({ itemId: l.item.id, unitCny: l.target })), leadDays: rfq.leadDays, deposit: 30, packaging: "五层瓦楞纸箱 + 护角，床架打木架（ISPM-15 热处理）", validDays: 30 }, "form");
+    await submitQuote(
+      d.id,
+      rfq,
+      {
+        lines: rfq.lines.map((l) => ({ itemId: l.item.id, unitCny: l.target })),
+        taxMode: "ex_tax",
+        extras: { cratingCny: 480, deliveryCny: 280 },
+        leadDays: rfq.leadDays,
+        deposit: 30,
+        packaging: "五层瓦楞纸箱 + 护角，床架打免熏蒸夹板木架（ISPM-15 热处理）",
+        validDays: 30,
+      },
+      "form",
+    );
     if (accept) await store.updateDesign(d.id, (x) => ({ ...x, quotes: x.quotes?.map((q) => (q.rfqNo === rfq.no ? { ...q, accepted: true } : q)) }));
   }
 
-  // 登加三户拼单，两周后截单
+  // 登加三户拼单，两周后截单，并由木林家具提交一份拼单阶梯报价示例
   const tengah = made.slice(0, 3);
   const g = store.createGroup("sg-tengah-a", tengah[0].homeId, tengah[0].designId, addDays(14), today);
   for (const m of tengah.slice(1)) store.joinGroup(g.id, m.homeId, m.designId);
-  console.log(`✓ 拼单：登加 示例 BTO 项目 A，${tengah.length} 户，${addDays(14)} 截单`);
+  const gMembers = await store.groupMembers(g.id);
+  const mulinGroupRfq = groupRfqs(g, gMembers, "SG", "登加 示例 BTO 项目 A").find((r) => factoryName(r.factory) === "Shunde Mulin Furniture");
+  if (mulinGroupRfq) {
+    const gq = validateGroupQuote(
+      {
+        lines: mulinGroupRfq.lines.map((l) => ({ itemId: l.itemId, baseUnitCny: CATALOG.find((c) => c.id === l.itemId)!.priceCny })),
+        tiers: [
+          { minHouseholds: 2, discountPct: 5 },
+          { minHouseholds: 4, discountPct: 10, freeDelivery: true },
+          { minHouseholds: 6, discountPct: 15, freeDelivery: true, freeCrating: true },
+        ],
+        leadDays: 22,
+        deposit: 30,
+        validDays: 20,
+        perHouseholdPack: true,
+        notes: "按户贴 A/B/C 户号唛头分包出货，截单前免费寄橡木色板与面料小样。",
+      },
+      mulinGroupRfq,
+      g.id,
+      "Shunde Mulin Furniture",
+    );
+    store.saveGroupQuote(gq);
+  }
+  console.log(`✓ 拼单：登加 示例 BTO 项目 A，${tengah.length} 户，${addDays(14)} 截单（已附木林家具阶梯报价）`);
 
   console.log("\n工厂工作台：");
   for (const f of catalogFactories(CATALOG)) console.log(`  ${f.factory.padEnd(28)} /f/${store.factoryToken(f.factory)}`);

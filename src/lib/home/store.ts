@@ -13,8 +13,9 @@ import crypto from "node:crypto";
 import { db, planKey, transaction } from "../db";
 import { DEFAULT_FLOORPLAN } from "./floorplan";
 import { projectKey } from "./pool";
-import { HOME_FIELDS, type Design, type Home, type ImportedFloorplan, type Lang } from "./types";
+import { HOME_FIELDS, type Design, type FactoryTemplate, type Home, type ImportedFloorplan, type Lang, type RfqSnapshot } from "./types";
 import type { GroupMember, GroupOrder } from "./groupOrder";
+import type { GroupFactoryQuote } from "./groupQuote";
 
 const safe = (id: string) => /^[a-z0-9]{6,20}$/.test(id);
 const newId = () => crypto.randomBytes(10).toString("hex");
@@ -279,6 +280,7 @@ export async function deleteDesign(id: string): Promise<boolean> {
     db().prepare("DELETE FROM share_tokens WHERE design_id = ?").run(id);
     db().prepare("DELETE FROM group_members WHERE design_id = ?").run(id);
     db().prepare("DELETE FROM group_orders WHERE id NOT IN (SELECT group_id FROM group_members)").run();
+    db().prepare("DELETE FROM group_quotes WHERE group_id NOT IN (SELECT id FROM group_orders)").run();
     return Number(db().prepare("DELETE FROM designs WHERE id = ?").run(id).changes) > 0;
   });
 }
@@ -387,6 +389,7 @@ export async function deleteHome(id: string): Promise<boolean> {
     db().prepare("DELETE FROM share_tokens WHERE design_id IN (SELECT id FROM designs WHERE home_id = ?)").run(id);
     db().prepare("DELETE FROM group_members WHERE home_id = ?").run(id);
     db().prepare("DELETE FROM group_orders WHERE id NOT IN (SELECT group_id FROM group_members)").run();
+    db().prepare("DELETE FROM group_quotes WHERE group_id NOT IN (SELECT id FROM group_orders)").run();
     db().prepare("DELETE FROM designs WHERE home_id = ?").run(id);
     return Number(db().prepare("DELETE FROM homes WHERE id = ?").run(id).changes) > 0;
   });
@@ -453,25 +456,53 @@ export async function listHomes(opts?: { ownerSid?: string; includeDemo?: boolea
 }
 
 // ---------- 工厂回价 token ----------
-/** 每张询价单一个 token：工厂凭它只能查看并回复这一张单，看不到方案的其他内容。 */
-export function rfqToken(designId: string, rfqNo: string): string {
-  const row = db().prepare("SELECT token FROM rfq_tokens WHERE design_id = ? AND rfq_no = ?").get(designId, rfqNo);
-  if (row) return String(row.token);
+/** 每张询价单一个 token：工厂凭它只能查看并回复这一张单，看不到方案的其他内容。签发时可同步保存规格快照。 */
+export function rfqToken(designId: string, rfqNo: string, snapshot?: RfqSnapshot): string {
+  const row = db().prepare("SELECT token, snapshot FROM rfq_tokens WHERE design_id = ? AND rfq_no = ?").get(designId, rfqNo);
+  if (row) {
+    if (snapshot && !row.snapshot) {
+      db().prepare("UPDATE rfq_tokens SET snapshot = ? WHERE token = ?").run(JSON.stringify(snapshot), String(row.token));
+    }
+    return String(row.token);
+  }
   const token = crypto.randomBytes(16).toString("base64url");
-  db().prepare("INSERT OR IGNORE INTO rfq_tokens (token, design_id, rfq_no, created_at) VALUES (?, ?, ?, ?)").run(token, designId, rfqNo, Date.now());
+  db().prepare("INSERT OR IGNORE INTO rfq_tokens (token, design_id, rfq_no, created_at, snapshot) VALUES (?, ?, ?, ?, ?)")
+    .run(token, designId, rfqNo, Date.now(), snapshot ? JSON.stringify(snapshot) : null);
   return String(db().prepare("SELECT token FROM rfq_tokens WHERE design_id = ? AND rfq_no = ?").get(designId, rfqNo)!.token);
 }
 
-export function resolveRfqToken(token: string): { designId: string; rfqNo: string } | null {
+/** 更新某张询价单 token 对应的规格快照（例如工厂按最新需求重新报价时同步） */
+export function saveRfqSnapshot(token: string, snapshot: RfqSnapshot) {
+  if (!/^[A-Za-z0-9_-]{16,64}$/.test(token)) return;
+  db().prepare("UPDATE rfq_tokens SET snapshot = ? WHERE token = ?").run(JSON.stringify(snapshot), token);
+}
+
+export function resolveRfqToken(token: string): { designId: string; rfqNo: string; snapshot?: RfqSnapshot } | null {
   if (!/^[A-Za-z0-9_-]{16,64}$/.test(token)) return null;
-  const row = db().prepare("SELECT design_id, rfq_no FROM rfq_tokens WHERE token = ?").get(token);
-  return row ? { designId: String(row.design_id), rfqNo: String(row.rfq_no) } : null;
+  const row = db().prepare("SELECT design_id, rfq_no, snapshot FROM rfq_tokens WHERE token = ?").get(token);
+  if (!row) return null;
+  const snapshot = parse<RfqSnapshot>(row.snapshot) ?? undefined;
+  return { designId: String(row.design_id), rfqNo: String(row.rfq_no), ...(snapshot ? { snapshot } : {}) };
 }
 
 /** 签发过回价链接的询价单（业主打开过询价单 = 已经发给工厂），最新在前 */
-export function issuedRfqs(): { token: string; designId: string; rfqNo: string; issuedAt: number }[] {
-  return db().prepare("SELECT token, design_id, rfq_no, created_at FROM rfq_tokens ORDER BY created_at DESC LIMIT 2000").all()
-    .map((r) => ({ token: String(r.token), designId: String(r.design_id), rfqNo: String(r.rfq_no), issuedAt: Number(r.created_at) }));
+export function issuedRfqs(): { token: string; designId: string; rfqNo: string; issuedAt: number; snapshot?: RfqSnapshot }[] {
+  return db().prepare("SELECT token, design_id, rfq_no, created_at, snapshot FROM rfq_tokens ORDER BY created_at DESC LIMIT 2000").all()
+    .map((r) => {
+      const snapshot = parse<RfqSnapshot>(r.snapshot) ?? undefined;
+      return { token: String(r.token), designId: String(r.design_id), rfqNo: String(r.rfq_no), issuedAt: Number(r.created_at), ...(snapshot ? { snapshot } : {}) };
+    });
+}
+
+// ---------- 工厂常用条款模板 ----------
+export function loadFactoryTemplate(factory: string): FactoryTemplate | null {
+  const row = db().prepare("SELECT data FROM factory_templates WHERE factory = ?").get(factory);
+  return row ? parse<FactoryTemplate>(row.data) : null;
+}
+
+export function saveFactoryTemplate(factory: string, tpl: FactoryTemplate) {
+  db().prepare("INSERT OR REPLACE INTO factory_templates (factory, data, updated_at) VALUES (?, ?, ?)")
+    .run(factory, JSON.stringify(tpl), Date.now());
 }
 
 // ---------- 工厂工作台 token ----------
@@ -567,6 +598,25 @@ export function leaveGroup(groupId: string, homeId: string) {
   transaction(db(), () => {
     db().prepare("DELETE FROM group_members WHERE group_id = ? AND home_id = ?").run(groupId, homeId);
     const left = Number(db().prepare("SELECT COUNT(*) AS n FROM group_members WHERE group_id = ?").get(groupId)!.n);
-    if (!left) db().prepare("DELETE FROM group_orders WHERE id = ?").run(groupId);
+    if (!left) {
+      db().prepare("DELETE FROM group_orders WHERE id = ?").run(groupId);
+      db().prepare("DELETE FROM group_quotes WHERE group_id = ?").run(groupId);
+    }
   });
+}
+
+// ---------- 同楼盘拼单阶梯报价 ----------
+export function saveGroupQuote(q: GroupFactoryQuote) {
+  db().prepare("INSERT OR REPLACE INTO group_quotes (group_id, factory, data, updated_at) VALUES (?, ?, ?, ?)")
+    .run(q.groupId, q.factory, JSON.stringify(q), q.updatedAt);
+}
+
+export function loadGroupQuotes(groupId: string): GroupFactoryQuote[] {
+  return db().prepare("SELECT data FROM group_quotes WHERE group_id = ? ORDER BY updated_at DESC").all(groupId)
+    .flatMap((r) => parse<GroupFactoryQuote>(r.data) ?? []);
+}
+
+export function loadFactoryGroupQuotes(factory: string): GroupFactoryQuote[] {
+  return db().prepare("SELECT data FROM group_quotes WHERE factory = ? ORDER BY updated_at DESC").all(factory)
+    .flatMap((r) => parse<GroupFactoryQuote>(r.data) ?? []);
 }

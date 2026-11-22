@@ -132,6 +132,27 @@ const MIGRATIONS: ((db: DatabaseSync) => void)[] = [
     if (!cols.has("is_demo")) db.exec("ALTER TABLE homes ADD COLUMN is_demo INTEGER NOT NULL DEFAULT 0;");
     db.exec("CREATE INDEX IF NOT EXISTS homes_owner ON homes (owner_sid, is_demo);");
   },
+  // 11：佛山工厂端升级 — 询价单快照（rfq_tokens.snapshot）、工厂常用条款模板（factory_templates）、同楼盘拼单阶梯报价（group_quotes）
+  (db) => {
+    const rfqCols = new Set(db.prepare("PRAGMA table_info(rfq_tokens)").all().map((r) => String(r.name)));
+    if (!rfqCols.has("snapshot")) db.exec("ALTER TABLE rfq_tokens ADD COLUMN snapshot TEXT;");
+    db.exec(`
+      CREATE TABLE IF NOT EXISTS factory_templates (
+        factory TEXT PRIMARY KEY,
+        data TEXT NOT NULL,
+        updated_at INTEGER NOT NULL
+      );
+      CREATE TABLE IF NOT EXISTS group_quotes (
+        group_id TEXT NOT NULL,
+        factory TEXT NOT NULL,
+        data TEXT NOT NULL,
+        updated_at INTEGER NOT NULL,
+        PRIMARY KEY (group_id, factory)
+      );
+      CREATE INDEX IF NOT EXISTS group_quotes_group ON group_quotes (group_id);
+      CREATE INDEX IF NOT EXISTS group_quotes_factory ON group_quotes (factory);
+    `);
+  },
 ];
 
 /** 当前数据库版本（迁移的个数） */

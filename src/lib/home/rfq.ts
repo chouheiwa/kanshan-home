@@ -3,7 +3,7 @@
 import { findItem } from "./catalog";
 import { CN_NAME, findMarket } from "./markets";
 import { factoryRequirements } from "./rules";
-import type { CatalogItem, Design } from "./types";
+import type { CatalogItem, Design, Household, Market, RfqSnapshot, RfqSnapshotLine } from "./types";
 
 const TERMS: [string, string][] = [
   ["梳化", "沙发"],
@@ -34,6 +34,8 @@ const MATERIAL: [RegExp, string][] = [
   [/solid oak/g, "橡木实木"],
   [/solid walnut/g, "北美黑胡桃实木"],
   [/solid pine/g, "松木实木"],
+  [/solid ash/g, "白蜡木实木"],
+  [/solid beech/g, "榉木实木"],
   [/walnut veneer/g, "胡桃木皮"],
   [/oak veneer/g, "橡木木皮"],
   [/ENF (particle )?board/g, "ENF 级刨花板"],
@@ -145,4 +147,127 @@ export function buildRfqs(d: Design, opts: { replyUrl?: (no: string) => string }
     ].join("\n");
     return { no, factory: factory.replace(" (sample)", ""), city, lines, requirements: req, leadDays: lead, text };
   });
+}
+
+const WOOD_RE = /oak|walnut|pine|beech|ash|wood/i;
+const CAT_RISK_RE = /boucl[eé]|linen|velvet|rattan|paper cord|jute/i;
+const FRAGILE_RE = /marble|sintered stone|glass/i;
+
+/** 单件商品的车间工艺与合规标签（简体中文），让工厂逐行一眼看清该件具体要注意什么 */
+export function itemSpecsCN(item: CatalogItem, market: Market, household?: Household): string[] {
+  const out: string[] = [];
+  if (item.electric) {
+    out.push(`带电 ${market.voltage} · ${market.plug} · ${market.electricCert}`);
+  }
+  if (item.mattress) {
+    const [mw, ml] = item.mattress;
+    const match = market.beds.some((b) => Math.abs(b.w - mw) <= 3 && Math.abs(b.l - ml) <= 3);
+    if (match) {
+      out.push(`床垫内框 ${mw}×${ml}cm`);
+    } else {
+      const closest = [...market.beds].sort((a, b) => Math.abs(a.w - mw) + Math.abs(a.l - ml) - (Math.abs(b.w - mw) + Math.abs(b.l - ml)))[0];
+      out.push(closest ? `标准内框 ${mw}×${ml}cm → 建议改 ${closest.name} ${closest.w}×${closest.l}cm` : `床垫内框 ${mw}×${ml}cm`);
+    }
+  }
+  if (item.seatH) {
+    const cm = Math.round(item.seatH * 100);
+    out.push(`${item.shape === "bed" ? "睡面高" : "坐高"} ${cm}cm${item.arms ? " · 带扶手" : ""}`);
+  } else if (item.arms) {
+    out.push("带扶手");
+  }
+  if (WOOD_RE.test(item.material)) {
+    out.push(`含水率 10–12%${market.humid ? "（湿热地区防潮）" : ""}`);
+  }
+  if (FRAGILE_RE.test(item.material)) {
+    out.push("易碎：需打免熏蒸木架");
+  }
+  const members = household?.members ?? [];
+  if (members.some((x) => x.age === "senior") && ["sofa", "armchair", "bed", "dining_chair"].includes(item.category)) {
+    out.push("长者适用");
+  }
+  if (members.some((x) => x.age === "infant" || x.age === "child")) {
+    if (["wardrobe", "shelf", "cabinet", "shoe_cabinet"].includes(item.category) && item.h >= 0.69) {
+      out.push(market.code === "US" ? "需配防倾倒件（STURDY）" : "需配防倾倒件");
+    }
+    if (["coffee_table", "dining_table", "desk"].includes(item.category)) {
+      out.push("建议圆角 R≥10mm");
+    }
+    if (item.infant || item.category === "bunk_bed") {
+      out.push(market.code === "US" ? "水性漆 · 需 CPC 证书" : "儿童睡具：水性环保漆");
+    }
+  }
+  if ((household?.cats ?? 0) > 0 && CAT_RISK_RE.test(item.material)) {
+    out.push("养猫：建议换防猫抓面料");
+  }
+  if ((household?.dogs ?? 0) > 0 && ["sofa", "armchair"].includes(item.category)) {
+    out.push("养狗：建议可拆洗套");
+  }
+  return out;
+}
+
+/** 捕获询价单快照（签发 / 报价时落库，防止后续方案变动导致工厂单据悄悄漂移） */
+export function snapshotRfq(rfq: Rfq, marketCode: string, household?: Household): RfqSnapshot {
+  const m = findMarket(marketCode)!;
+  const lines: RfqSnapshotLine[] = rfq.lines.map((l) => ({
+    id: l.item.id,
+    nameCN: l.nameCN,
+    qty: l.qty,
+    target: l.target,
+    size: `${Math.round(l.item.w * 100)}×${Math.round(l.item.d * 100)}×${Math.round(l.item.h * 100)}`,
+    material: materialCN(l.item.material),
+    color: l.item.color,
+    specs: itemSpecsCN(l.item, m, household),
+  }));
+  return {
+    no: rfq.no,
+    factory: rfq.factory,
+    city: rfq.city,
+    market: m.code,
+    leadDays: rfq.leadDays,
+    lines,
+    requirements: rfq.requirements.filter((r) => !r.startsWith("在线回价")),
+    capturedAt: Date.now(),
+  };
+}
+
+/** 从快照还原 Rfq（当业主删除了该厂所有款式时，仍能稳定查看历史单据并校验） */
+export function rfqFromSnapshot(snap: RfqSnapshot): Rfq {
+  const lines: RfqLine[] = snap.lines.flatMap((l) => {
+    const it = findItem(l.id);
+    return it ? [{ item: it, nameCN: l.nameCN, qty: l.qty, target: l.target }] : [];
+  });
+  return {
+    no: snap.no,
+    factory: snap.factory,
+    city: snap.city,
+    lines,
+    requirements: snap.requirements,
+    leadDays: snap.leadDays,
+    text: "",
+  };
+}
+
+export type RfqDiffChange = { itemId: string; nameCN: string; kind: "added" | "removed" | "qty"; oldQty?: number; newQty?: number };
+export type RfqDiff = { removedOrder: boolean; changes: RfqDiffChange[] };
+
+/** 对比签发/报价时的快照与方案最新询价单的差异；无差异返回 null */
+export function diffRfqSnapshot(snap: RfqSnapshot, current: Rfq | undefined): RfqDiff | null {
+  if (!current || current.factory !== snap.factory) {
+    return {
+      removedOrder: true,
+      changes: snap.lines.map((l) => ({ itemId: l.id, nameCN: l.nameCN, kind: "removed", oldQty: l.qty })),
+    };
+  }
+  const oldMap = new Map(snap.lines.map((l) => [l.id, l]));
+  const curMap = new Map(current.lines.map((l) => [l.item.id, l]));
+  const changes: RfqDiffChange[] = [];
+  for (const [id, old] of oldMap) {
+    const cur = curMap.get(id);
+    if (!cur) changes.push({ itemId: id, nameCN: old.nameCN, kind: "removed", oldQty: old.qty });
+    else if (cur.qty !== old.qty) changes.push({ itemId: id, nameCN: old.nameCN, kind: "qty", oldQty: old.qty, newQty: cur.qty });
+  }
+  for (const [id, cur] of curMap) {
+    if (!oldMap.has(id)) changes.push({ itemId: id, nameCN: cur.nameCN, kind: "added", newQty: cur.qty });
+  }
+  return changes.length ? { removedOrder: false, changes } : null;
 }

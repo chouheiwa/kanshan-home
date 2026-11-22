@@ -3,7 +3,7 @@ import { CATALOG } from "./catalog";
 import { findEstate } from "./estateStore";
 import { factoryStats } from "./factoryReviews";
 import { catalogFactories, deskBrief, factoryGroups, factoryInbox, inboxInsights, inboxStats, type InboxSource } from "./factoryInbox";
-import { allGroups, groupMembers, issuedRfqs, loadDesign } from "./store";
+import { allGroups, groupMembers, issuedRfqs, loadDesign, loadFactoryGroupQuotes } from "./store";
 import type { Design } from "./types";
 
 export async function loadFactoryDesk(factory: string, today = new Date().toISOString().slice(0, 10)) {
@@ -23,10 +23,19 @@ export async function loadFactoryDesk(factory: string, today = new Date().toISOS
   for (const t of issuedRfqs()) {
     if (!cache.has(t.designId)) cache.set(t.designId, await loadDesign(t.designId));
     const design = cache.get(t.designId);
-    if (!design?.placements.length) continue;
-    sources.push({ design, rfqNo: t.rfqNo, token: t.token, issuedAt: t.issuedAt, estate: findEstate(design.estateId)?.name["zh-Hans"], group: inGroup.get(design.id) });
+    if (!design) continue;
+    if (!design.placements.length && !t.snapshot) continue;
+    sources.push({
+      design,
+      rfqNo: t.rfqNo,
+      token: t.token,
+      issuedAt: t.issuedAt,
+      estate: findEstate(design.estateId)?.name["zh-Hans"],
+      group: inGroup.get(design.id),
+      snapshot: t.snapshot,
+    });
   }
   const rfqs = factoryInbox(factory, sources, today);
-  const fg = factoryGroups(factory, groups, today);
+  const fg = factoryGroups(factory, groups, today, loadFactoryGroupQuotes(factory));
   return { factory, city: info?.city, catalogItems: info?.items ?? 0, rfqs, stats: inboxStats(rfqs), insights: inboxInsights(rfqs), groups: fg, brief: deskBrief(rfqs, fg), reviews: factoryStats(factory) };
 }

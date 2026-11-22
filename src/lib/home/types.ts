@@ -186,6 +186,12 @@ export type Design = {
 export type ItemFeedback = { up: number; down: number; comments: { text: string; at: number }[] };
 
 /** 工厂按询价单回的报价（在线填写或粘贴微信回复后解析） */
+export type TaxMode = "ex_tax" | "vat13"; // 出厂未税价（小单拼箱常见）/ 含 13% 增值税专票
+export type QuoteExtras = {
+  cratingCny?: number; // 打木架 / 出口加固包装费
+  customCny?: number; // 非标改尺 / 换面料 / 改插头认证费
+  deliveryCny?: number; // 工厂送至广州/佛山集货仓短驳运费
+};
 export type QuoteLine = { itemId: string; unitCny: number; moq?: number };
 export type FactoryQuote = {
   rfqNo: string;
@@ -193,6 +199,8 @@ export type FactoryQuote = {
   createdAt: number;
   source: "form" | "text";
   lines: QuoteLine[];
+  taxMode?: TaxMode;
+  extras?: QuoteExtras;
   leadDays?: number;
   deposit?: number; // 定金比例 0–1
   payment?: string;
@@ -202,6 +210,40 @@ export type FactoryQuote = {
   totalCny?: number; // 工厂自己写的合计（用来核对）
   notes?: string;
   accepted?: boolean; // 采用后，到岸价按这份报价计算
+  revision?: number; // 修订版次（首次提交为 1，修订递增）
+  needsReconfirm?: boolean; // 已采用报价被工厂修订后标记，提醒业主重新核对采用
+};
+
+/** 询价单签发 / 报价时的规格快照，防止业主后续改动方案导致工厂单据悄悄漂移 */
+export type RfqSnapshotLine = {
+  id: string;
+  nameCN: string;
+  qty: number;
+  target: number;
+  size: string;
+  material: string;
+  color: string;
+  specs: string[];
+};
+export type RfqSnapshot = {
+  no: string;
+  factory: string;
+  city: string;
+  market: string;
+  leadDays: number;
+  lines: RfqSnapshotLine[];
+  requirements: string[];
+  capturedAt: number;
+};
+
+/** 工厂常用回价条款模板（跨单一键套用） */
+export type FactoryTemplate = {
+  taxMode?: TaxMode;
+  deposit?: number; // 百分比 0–100
+  packaging?: string;
+  certs?: string;
+  validDays?: number;
+  notes?: string;
 };
 
 export const ORDER_STAGES = ["rfq_sent", "quoted", "deposit", "production", "qc", "warehouse", "shipped", "arrived", "delivered"] as const;

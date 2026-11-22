@@ -8,8 +8,10 @@ import { loadFloorplan } from "@/lib/home/floorplan";
 import { findItem } from "@/lib/home/catalog";
 import { findMarket } from "@/lib/home/markets";
 import { LANGS, type Lang } from "@/lib/home/types";
-import { groupMembers, listGroups } from "@/lib/home/store";
-import { summarise } from "@/lib/home/groupOrder";
+import { groupMembers, listGroups, loadGroupQuotes } from "@/lib/home/store";
+import { groupRfqs, summarise } from "@/lib/home/groupOrder";
+import { factoryName } from "@/lib/home/factoryInbox";
+import { discountLabelCN, evaluateGroupQuote, type GroupQuoteEval } from "@/lib/home/groupQuote";
 import { factoryStats, memberFactories, type FactoryStats, type ReviewTag } from "@/lib/home/factoryReviews";
 import { T } from "@/components/home/i18n";
 
@@ -73,6 +75,22 @@ const L = {
     "zh-Hant": "喺自己屋嘅工作台（同屋苑拼單卡）入面加入。呢度只顯示戶數同合計體積。",
     ja: "自分の住まいのワークスペース（まとめ注文カード）から参加できます。ここには世帯数と合計容積のみ表示されます。",
   },
+  tieredTitle: { en: "Factory tiered group offers", "zh-Hans": "工厂已给拼单阶梯价", "zh-Hant": "工廠已給拼單階梯價", ja: "工場のまとめ割見積" },
+  tierUnlocked: {
+    en: "Unlocked at {n} households: {off}% off (~{save} saved / household)",
+    "zh-Hans": "当前 {n} 户已享 {zhe}（户均约省 {save}）",
+    "zh-Hant": "目前 {n} 戶已享 {zhe}（戶均約慳 {save}）",
+    ja: "現在 {n} 世帯で {off}% OFF（1世帯あたり約 {save} 節約）",
+  },
+  tierNext: {
+    en: "{need} more household(s) to unlock {off}% off{perks} (+{extra} saved / household)",
+    "zh-Hans": "再差 {need} 户解锁 {zhe}{perks}（户均再省约 {extra}）",
+    "zh-Hant": "仲差 {need} 戶解鎖 {zhe}{perks}（戶均再慳約 {extra}）",
+    ja: "あと {need} 世帯で {off}% OFF{perks}（1世帯あたりさらに約 {extra} 節約）",
+  },
+  perkDelivery: { en: " + free warehouse delivery", "zh-Hans": " + 免送仓费", "zh-Hant": " + 免送倉費", ja: "＋倉庫搬入無料" },
+  perkCrating: { en: " + free crating", "zh-Hans": " + 免木架费", "zh-Hant": " + 免木架費", ja: "＋木枠無料" },
+  perPack: { en: "Packed & labelled per household", "zh-Hans": "承诺按户分包贴标", "zh-Hant": "承諾按戶分包貼標", ja: "世帯別梱包・ラベル対応" },
   back: { en: "My homes", "zh-Hans": "我的房屋", "zh-Hant": "我嘅屋", ja: "マイホーム" },
   reputation: { en: "Factory reputation", "zh-Hans": "工厂口碑", "zh-Hant": "工廠口碑", ja: "工場の評判" },
   reputationHint: { en: "Anonymous reviews from owners who accepted quotes. Sample factories — for demonstration.", "zh-Hans": "采用过报价的业主的匿名评价。工厂为示意数据，仅作演示。", "zh-Hant": "採用過報價的業主的匿名評價。工廠為示意數據，僅作演示。", ja: "見積を採用したオーナーの匿名レビュー。工場はデモ用のサンプルです。" },
@@ -100,7 +118,19 @@ export default async function EstatePage({ params, searchParams }: { params: Pro
   const reps = memberFactories(members.map((x) => x.plan)).map((f) => factoryStats(f)).filter((s): s is FactoryStats => !!s);
   const gallery = galleryEntries(members, estate);
   const today = new Date().toISOString().slice(0, 10);
-  const groups = await Promise.all(listGroups(estate.id).map(async (g) => summarise(g, await groupMembers(g.id), estate.market, today)));
+  const groups = await Promise.all(
+    listGroups(estate.id).map(async (g) => {
+      const gms = await groupMembers(g.id);
+      const summary = summarise(g, gms, estate.market, today);
+      const rfqs = gms.length >= 2 ? groupRfqs(g, gms, estate.market, estate.name["zh-Hans"]) : [];
+      const byFactory = new Map(rfqs.map((r) => [factoryName(r.factory), r]));
+      const quotes: GroupQuoteEval[] = loadGroupQuotes(g.id).flatMap((q) => {
+        const r = byFactory.get(q.factory);
+        return r ? [evaluateGroupQuote(q, r, gms.length)] : [];
+      });
+      return { ...summary, quotes };
+    }),
+  );
   const cny = (v: number) => `${m.currency} ${Math.round(v * m.perCny).toLocaleString("en")}`;
   const local = (v: number) => `${m.currency} ${Math.round(v).toLocaleString("en")}`;
 
@@ -152,11 +182,55 @@ export default async function EstatePage({ params, searchParams }: { params: Pro
       {groups.length > 0 && (
         <>
           <h2>{t("groups")}</h2>
-          <ul className="ex-steps">
-            {groups.map((g) => (
-              <li key={g.id}>{fill(t("groupLine"), { status: fill(t(g.status === "open" ? "groupOpen" : "groupClosed"), { date: g.cutoff }), n: g.households, cbm: g.cbm })}</li>
-            ))}
-          </ul>
+          {groups.map((g) => (
+            <section key={g.id} className="ex-rfq">
+              <div className="ex-rfq-head">
+                <b>{fill(t("groupLine"), { status: fill(t(g.status === "open" ? "groupOpen" : "groupClosed"), { date: g.cutoff }), n: g.households, cbm: g.cbm })}</b>
+                {g.quotes.length > 0 && <span className="chip ok">{t("tieredTitle")} · {g.quotes.length}</span>}
+              </div>
+              {g.quotes.length > 0 && (
+                <div className="estate-gq-list">
+                  {g.quotes.map((gq) => {
+                    const perks = (tier: { freeDelivery?: boolean; freeCrating?: boolean }) =>
+                      `${tier.freeDelivery ? t("perkDelivery") : ""}${tier.freeCrating ? t("perkCrating") : ""}`;
+                    return (
+                      <div key={gq.factory} className="estate-gq">
+                        <div className="row-between">
+                          <b>{gq.factory} <span className="muted small">· {gq.city}</span></b>
+                          {gq.perHouseholdPack && <span className="chip plain">{t("perPack")}</span>}
+                        </div>
+                        {gq.activeTier && (
+                          <p className="small">
+                            <span className="chip ok">✓</span>{" "}
+                            {fill(t("tierUnlocked"), {
+                              n: gq.households,
+                              off: gq.activeTier.discountPct,
+                              zhe: discountLabelCN(gq.activeTier.discountPct),
+                              save: cny(gq.savingPerHouseholdCny),
+                            })}
+                            {perks(gq.activeTier)}
+                          </p>
+                        )}
+                        {gq.nextTier && (
+                          <p className="small gq-nudge">
+                            <b>
+                              {fill(t("tierNext"), {
+                                need: gq.nextTier.householdsNeeded,
+                                off: gq.nextTier.discountPct,
+                                zhe: discountLabelCN(gq.nextTier.discountPct),
+                                perks: perks(gq.nextTier),
+                                extra: cny(gq.extraSavingPerHouseholdAtNextCny ?? 0),
+                              })}
+                            </b>
+                          </p>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </section>
+          ))}
           <p className="muted small">{t("groupHow")}</p>
         </>
       )}

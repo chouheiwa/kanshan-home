@@ -290,7 +290,13 @@ export function QuotesCard({ st, lang, t, locked, onState }: Props) {
                       ))}
                     </tbody>
                   </table>
-                  <p className="tiny muted">{t("quotedTotal")} ¥{rv.computedTotal.toLocaleString("en")} · % = {t("vsRef")}</p>
+                  <p className="tiny muted">
+                    {t("quotedTotal")} ¥{rv.computedTotal.toLocaleString("en")}
+                    {rv.extrasTotal > 0 && <> (¥{rv.linesTotal.toLocaleString("en")} + ¥{rv.extrasTotal.toLocaleString("en")})</>}
+                    {rv.taxMode && <> · {rv.taxMode === "vat13" ? "VAT 13%" : "Ex-tax"}</>}
+                    {r.quote?.revision && r.quote.revision > 1 && <> · v{r.quote.revision}</>}
+                    {" · % = "}{t("vsRef")}
+                  </p>
                   {rv.issues.length ? (
                     <ul className="checks">{rv.issues.map((i, k) => <li key={k} className={i.level}>{i.message[lang]}</li>)}</ul>
                   ) : <p className="small">{t("noIssues")}</p>}
