@@ -1,6 +1,6 @@
 "use client";
 
-import { Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { memo, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Canvas, useFrame, useThree } from "@react-three/fiber";
 import { Environment, OrbitControls, RoundedBox, useGLTF } from "@react-three/drei";
 import type { ComponentRef } from "react";
@@ -41,10 +41,23 @@ type Props = {
   mep?: { electrical: ElectricalPlan; plumbing: PlumbingPlan } | null;
 };
 
-export default function Scene3D(props: Props) {
+function Scene3DInner(props: Props) {
   const { floorplan: fp, top, panoramaRoom, finishes, placements, catalog } = props;
   const [labels, setLabels] = useState<HTMLDivElement | null>(null);
   const [dragging, setDragging] = useState(false);
+  const [orbiting, setOrbiting] = useState(false);
+  const settleTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const handleOrbit = useCallback((active: boolean) => {
+    if (settleTimer.current) {
+      clearTimeout(settleTimer.current);
+      settleTimer.current = null;
+    }
+    if (active) setOrbiting(true);
+    else settleTimer.current = setTimeout(() => setOrbiting(false), 180);
+  }, []);
+  useEffect(() => () => {
+    if (settleTimer.current) clearTimeout(settleTimer.current);
+  }, []);
   const cx = (fp.bounds.minX + fp.bounds.maxX) / 2;
   const cz = (fp.bounds.minZ + fp.bounds.maxZ) / 2;
   const span = Math.max(fp.bounds.maxX - fp.bounds.minX, fp.bounds.maxZ - fp.bounds.minZ);
@@ -68,9 +81,10 @@ export default function Scene3D(props: Props) {
     <div className="scene-labels" ref={setLabels} />
     {labels && <Canvas
       key={`${fp.id}-${panoramaRoom ? `pano-${panoramaRoom.id}` : "scene"}`}
+      frameloop="demand"
       shadows
-      dpr={[1, 2]}
-      gl={{ antialias: false, toneMapping: THREE.NoToneMapping }}
+      dpr={orbiting || dragging ? 1 : [1, 1.75]}
+      gl={{ antialias: false, toneMapping: THREE.NoToneMapping, powerPreference: "high-performance" }}
       camera={{
         position: cameraPosition ?? (top ? [cx, span * 1.7, cz + 0.001] : [cx + span * 0.58, span * 0.95, cz + span * 0.84]),
         fov: eye ? 68 : 38,
@@ -78,6 +92,7 @@ export default function Scene3D(props: Props) {
         far: 100,
       }}
     >
+      <DemandSync trigger={[fp, placements, finishes, top, props.highlight, props.xray, props.mep, props.focusRooms, panoramaRoom, orbiting, dragging]} />
       <color attach="background" args={["#e9e4dc"]} />
       <Environment files="/hdri/lebombo_1k.hdr" environmentIntensity={0.45} />
       <hemisphereLight args={["#fff8ee", "#b9ad99", eye ? 1.0 : 0.25]} />
@@ -110,23 +125,35 @@ export default function Scene3D(props: Props) {
         return it ? <Furniture key={p.uid} p={p} item={it} lang={props.lang} currency={props.currency} highlight={!eye && props.highlight === p.uid} still={!!eye} labels={labels} onMove={eye ? undefined : props.onMove} setDragging={setDragging} units={props.units ?? "metric"} /> : null;
       })}
       <EffectComposer multisampling={0} enableNormalPass={false}>
-        <N8AO aoRadius={0.7} distanceFalloff={0.8} intensity={4.5} quality="high" />
+        <N8AO halfRes aoRadius={0.7} distanceFalloff={0.8} intensity={4.5} quality="medium" />
         <SMAA />
         <ToneMapping mode={ToneMappingMode.ACES_FILMIC} />
         <Vignette offset={0.25} darkness={0.35} />
       </EffectComposer>
       {lookTarget
-        ? <OrbitControls makeDefault target={lookTarget} enablePan={false} enableZoom={false} minDistance={0.002} maxDistance={0.002} enableDamping rotateSpeed={-0.48} minPolarAngle={0.1} maxPolarAngle={Math.PI - 0.1} />
-        : <SceneOrbitControls top={!!top} cx={cx} cz={cz} span={span} dragging={dragging} />}
+        ? <OrbitControls makeDefault target={lookTarget} enablePan={false} enableZoom={false} minDistance={0.002} maxDistance={0.002} enableDamping rotateSpeed={-0.48} minPolarAngle={0.1} maxPolarAngle={Math.PI - 0.1} onStart={() => handleOrbit(true)} onEnd={() => handleOrbit(false)} />
+        : <SceneOrbitControls top={!!top} cx={cx} cz={cz} span={span} dragging={dragging} onInteract={handleOrbit} />}
 
     </Canvas>}
     </div>
   );
 }
 
+const Scene3D = memo(Scene3DInner);
+export default Scene3D;
+
+/** 按需渲染同步器：状态变化时主动请求一帧重绘，静止后 GPU 占用归零 */
+function DemandSync({ trigger }: { trigger: unknown[] }) {
+  const invalidate = useThree((s) => s.invalidate);
+  useEffect(() => {
+    invalidate();
+  }, [invalidate, trigger]);
+  return null;
+}
+
 /** 3D / 俯视共用同一个 WebGL 上下文：切视图时直接调整相机与控制器，不重建 Canvas */
-function SceneOrbitControls({ top, cx, cz, span, dragging }: { top: boolean; cx: number; cz: number; span: number; dragging: boolean }) {
-  const { camera } = useThree();
+function SceneOrbitControls({ top, cx, cz, span, dragging, onInteract }: { top: boolean; cx: number; cz: number; span: number; dragging: boolean; onInteract: (active: boolean) => void }) {
+  const { camera, invalidate } = useThree();
   const controls = useRef<ComponentRef<typeof OrbitControls>>(null);
   const first = useRef(true);
   useEffect(() => {
@@ -142,8 +169,9 @@ function SceneOrbitControls({ top, cx, cz, span, dragging }: { top: boolean; cx:
     } else {
       camera.lookAt(cx, 0.4, cz);
     }
-  }, [top, cx, cz, span, camera]);
-  return <OrbitControls ref={controls} makeDefault enabled={!dragging} target={[cx, 0.4, cz]} maxPolarAngle={Math.PI / 2.2} minDistance={3} maxDistance={span * 2.6} enableDamping />;
+    invalidate();
+  }, [top, cx, cz, span, camera, invalidate]);
+  return <OrbitControls ref={controls} makeDefault enabled={!dragging} target={[cx, 0.4, cz]} maxPolarAngle={Math.PI / 2.2} minDistance={3} maxDistance={span * 2.6} enableDamping onStart={() => onInteract(true)} onEnd={() => onInteract(false)} />;
 }
 
 /** Project labels into a dedicated overlay so they can be removed safely during view changes. */
@@ -151,6 +179,8 @@ function SceneLabel({ layer, position, title, details }: { layer: HTMLDivElement
   const anchor = useRef<THREE.Group>(null);
   const element = useRef<HTMLDivElement>(null);
   const projected = useMemo(() => new THREE.Vector3(), []);
+  const last = useRef<{ x: number; y: number; hidden: boolean } | null>(null);
+  const invalidate = useThree((s) => s.invalidate);
 
   useLayoutEffect(() => {
     const label = document.createElement("div");
@@ -170,22 +200,26 @@ function SceneLabel({ layer, position, title, details }: { layer: HTMLDivElement
     label.append(content);
     layer.append(label);
     element.current = label;
+    last.current = null;
+    invalidate();
     return () => {
       element.current = null;
       label.remove();
     };
-  }, [layer, title, details]);
+  }, [layer, title, details, invalidate]);
 
   useFrame(({ camera, size }) => {
     const label = element.current;
     if (!label || !anchor.current) return;
     anchor.current.getWorldPosition(projected).project(camera);
-    label.hidden = projected.z < -1 || projected.z > 1;
-    if (!label.hidden) {
-      const x = (projected.x + 1) * size.width / 2;
-      const y = (1 - projected.y) * size.height / 2;
-      label.style.transform = `translate3d(${x}px, ${y}px, 0) translate(-50%, -50%)`;
-    }
+    const hidden = projected.z < -1 || projected.z > 1;
+    const x = (projected.x + 1) * size.width / 2;
+    const y = (1 - projected.y) * size.height / 2;
+    const prev = last.current;
+    if (prev && prev.hidden === hidden && (hidden || (Math.abs(x - prev.x) < 0.5 && Math.abs(y - prev.y) < 0.5))) return;
+    last.current = { x, y, hidden };
+    label.hidden = hidden;
+    if (!hidden) label.style.transform = `translate3d(${x}px, ${y}px, 0) translate(-50%, -50%)`;
   });
 
   return <group ref={anchor} position={position} />;
@@ -263,17 +297,27 @@ function Wall({ s, top, xray, finishes }: { s: Seg; top: boolean; xray: boolean;
   const mat = useRef<THREE.MeshStandardMaterial>(null);
   const base = useRef<THREE.MeshStandardMaterial>(null);
   const mesh = useRef<THREE.Mesh>(null);
-  useFrame(({ camera }) => {
+  useFrame(({ camera, invalidate }) => {
     if (!mat.current || !base.current || !mesh.current) return;
     const vx = camera.position.x - s.mid.x;
     const vz = camera.position.z - s.mid.z;
     const facing = (s.n.x * vx + s.n.z * vz) / (Math.hypot(vx, vz) || 1);
     const target = xray ? 0.16 : top ? 1 : facing > 0.05 ? 0.06 : 1;
-    const o = mat.current.opacity + (target - mat.current.opacity) * 0.15;
+    const diff = target - mat.current.opacity;
+    if (Math.abs(diff) < 0.005) {
+      if (mat.current.opacity === target) return;
+      mat.current.opacity = target;
+      base.current.opacity = target;
+      mat.current.depthWrite = target > 0.9;
+      mesh.current.castShadow = target > 0.6;
+      return;
+    }
+    const o = mat.current.opacity + diff * 0.18;
     mat.current.opacity = o;
     base.current.opacity = o;
     mat.current.depthWrite = o > 0.9;
     mesh.current.castShadow = o > 0.6; // 淡出的墙不投影，免得地上出现「幽灵阴影」
+    invalidate();
   });
   return (
     <group position={[s.mid.x, 0, s.mid.z]} rotation={[0, -s.ang, 0]}>
@@ -389,17 +433,28 @@ function Furniture({ p, item, lang, currency, highlight, still, labels, onMove, 
   const dragPos = useRef<{ dx: number; dz: number; x: number; z: number } | null>(null);
   const plane = useMemo(() => new THREE.Plane(new THREE.Vector3(0, 1, 0), 0), []);
   const hit = useMemo(() => new THREE.Vector3(), []);
-  useFrame(() => {
+  const invalidate = useThree((s) => s.invalidate);
+  useFrame(({ invalidate: inv }) => {
     const g = ref.current;
     if (!g) return;
     const t = still ? 1 : Math.min(1, (performance.now() - born.current) / 650);
-    const e = 1 - Math.pow(1 - t, 3);
-    g.position.y = (1 - e) * 1.4;
     const tx = dragPos.current?.x ?? p.x;
     const tz = dragPos.current?.z ?? p.z;
-    const k = dragPos.current ? 0.55 : 0.2;
-    g.position.x += (tx - g.position.x) * k;
-    g.position.z += (tz - g.position.z) * k;
+    const dx = tx - g.position.x;
+    const dz = tz - g.position.z;
+    const settled = t >= 1 && !dragPos.current && Math.abs(dx) < 0.002 && Math.abs(dz) < 0.002 && g.position.y === 0;
+    if (settled) return;
+    const e = 1 - Math.pow(1 - t, 3);
+    g.position.y = t >= 1 ? 0 : (1 - e) * 1.4;
+    if (Math.abs(dx) < 0.002 && Math.abs(dz) < 0.002) {
+      g.position.x = tx;
+      g.position.z = tz;
+    } else {
+      const k = dragPos.current ? 0.55 : 0.22;
+      g.position.x += dx * k;
+      g.position.z += dz * k;
+    }
+    inv();
   });
   const local = Math.round(item.priceCny * currency.perCny).toLocaleString();
   return (
@@ -426,6 +481,7 @@ function Furniture({ p, item, lang, currency, highlight, still, labels, onMove, 
         if (e.ray.intersectPlane(plane, hit)) {
           dragPos.current.x = hit.x + dragPos.current.dx;
           dragPos.current.z = hit.z + dragPos.current.dz;
+          invalidate();
         }
       }}
       onPointerUp={(e) => {
@@ -472,6 +528,7 @@ function Furniture({ p, item, lang, currency, highlight, still, labels, onMove, 
 /** 写实模型：按目录尺寸逐轴缩放（目录尺寸按模型原始比例设定，变形很小），底部落地、居中 */
 function ModelFit({ id, w, d, h }: { id: string; w: number; d: number; h: number }) {
   const { scene } = useGLTF(`/models/${id}/model.gltf`);
+  const invalidate = useThree((s) => s.invalidate);
   const obj = useMemo(() => {
     const o = scene.clone(true);
     const box = new THREE.Box3().setFromObject(o);
@@ -489,6 +546,9 @@ function ModelFit({ id, w, d, h }: { id: string; w: number; d: number; h: number
     });
     return wrap;
   }, [scene, w, d, h]);
+  useLayoutEffect(() => {
+    invalidate();
+  }, [obj, invalidate]);
   return <primitive object={obj} />;
 }
 

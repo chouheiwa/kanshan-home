@@ -2,7 +2,7 @@
 
 // 房屋工作台：顶栏切房屋 / 切方案，左边对话，中间 3D / 平面 / 全景 / 效果图，右边到岸价和清单。
 // 户型、水电、送货条件属于房屋，在「房屋资料」里改，会同步到这间屋的所有方案。
-import { Component, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { Component, memo, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import dynamic from "next/dynamic";
 import { T, starters } from "./i18n";
 import type { Access } from "@/lib/home/types";
@@ -57,6 +57,82 @@ class SceneBoundary extends Component<{ fallback: ReactNode; children: ReactNode
   render() { return this.state.failed ? this.props.fallback : this.props.children; }
 }
 
+/** 独立聊天输入组件：打字只重渲染输入栏本身，不再触发整页 Studio、Scene3D 与右侧预算/合规重算 */
+const ChatComposer = memo(function ChatComposer(props: {
+  draftReset: { text: string; seq: number };
+  readyPlan: Floorplan | null;
+  scoped: string[];
+  setScope: React.Dispatch<React.SetStateAction<string[]>>;
+  lang: Lang;
+  locked: boolean;
+  pending: boolean;
+  placeholder: string;
+  scopeLabel: string;
+  scopeHint: string;
+  scopeAll: string;
+  uploadLabel: string;
+  stopLabel: string;
+  sendLabel: string;
+  onSend: (text: string) => void;
+  onStop: () => void;
+  onOpenImport: () => void;
+}) {
+  const [text, setText] = useState("");
+  useEffect(() => {
+    setText(props.draftReset.text);
+  }, [props.draftReset]);
+  const submit = () => {
+    if (props.locked || !text.trim()) return;
+    const msg = text;
+    setText("");
+    props.onSend(msg);
+  };
+  return (
+    <form className="chat-input" onSubmit={(e) => { e.preventDefault(); submit(); }}>
+      {props.readyPlan && (
+        <div className="scope-bar" role="group" aria-label={props.scopeLabel} title={props.scopeHint}>
+          <span className="muted tiny">{props.scopeLabel}</span>
+          <button type="button" className="scope-chip" aria-pressed={!props.scoped.length} disabled={props.locked} onClick={() => props.setScope([])}>{props.scopeAll}</button>
+          {props.readyPlan.rooms.map((r) => (
+            <button key={r.id} type="button" className="scope-chip" aria-pressed={props.scoped.includes(r.id)} disabled={props.locked}
+              onClick={() => props.setScope((cur) => {
+                const next = cur.includes(r.id) ? cur.filter((x) => x !== r.id) : [...cur, r.id];
+                return next.length >= props.readyPlan!.rooms.length ? [] : next;
+              })}>
+              {r.name[props.lang]}
+            </button>
+          ))}
+        </div>
+      )}
+      <textarea
+        aria-label={props.placeholder}
+        maxLength={8000}
+        value={text}
+        rows={2}
+        onChange={(e) => setText(e.target.value)}
+        onKeyDown={(e) => {
+          if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
+            e.preventDefault();
+            submit();
+          }
+        }}
+        placeholder={props.placeholder}
+        disabled={props.locked}
+      />
+      <div className="chat-input-bar">
+        <button className="icon-btn" type="button" disabled={props.locked} onClick={props.onOpenImport} aria-label={props.uploadLabel} title={props.uploadLabel}><Icon name="plus" /></button>
+        {props.pending ? (
+          <button className="btn-pill ghost small stop-btn" type="button" onClick={props.onStop}>
+            ■ {props.stopLabel}
+          </button>
+        ) : (
+          <button className="send-btn" disabled={props.locked || !text.trim()} aria-label={props.sendLabel}><Icon name="send" /></button>
+        )}
+      </div>
+    </form>
+  );
+});
+
 export default function Studio({ homeId }: { homeId: string }) {
   const [presetFloorplan, setPresetFloorplan] = useState<Floorplan | null>(null);
   const [catalog, setCatalog] = useState<Map<string, CatalogItem>>(new Map());
@@ -73,7 +149,9 @@ export default function Studio({ homeId }: { homeId: string }) {
   const stageRef = useRef<HTMLElement>(null);
   const [photoRoom, setPhotoRoom] = useState<string | null>(null);
   const [renders, setRenders] = useState<RenderInfo[]>([]);
-  const [input, setInput] = useState("");
+  const [draftReset, setDraftReset] = useState({ text: "", seq: 0 });
+  const resetDraft = useCallback((text: string) => setDraftReset((d) => ({ text, seq: d.seq + 1 })), []);
+  const openPlanAbort = useRef<AbortController | null>(null);
   const [pending, setPending] = useState<Pending>(null);
   const [error, setError] = useState("");
   const [hl, setHl] = useState<string | null>(null);
@@ -119,9 +197,14 @@ export default function Studio({ homeId }: { homeId: string }) {
 
   // ---------- 打开方案 ----------
   async function openPlan(id: string, opts: { brief?: boolean } = {}) {
-    const res = await fetch(`/api/designs/${id}`);
+    openPlanAbort.current?.abort();
+    const ctrl = new AbortController();
+    openPlanAbort.current = ctrl;
+    const res = await fetch(`/api/designs/${id}`, { signal: ctrl.signal });
+    if (ctrl.signal.aborted) return;
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const s: State = await res.json();
+    if (ctrl.signal.aborted) return;
     try {
       localStorage.setItem(planKey(homeId), id);
       rememberLang(s.design.lang);
@@ -133,7 +216,7 @@ export default function Studio({ homeId }: { homeId: string }) {
     setPanoramaRoom("");
     setView("design");
     setError("");
-    setInput("");
+    resetDraft("");
     setScope([]);
     setSt(s);
     if (opts.brief) {
@@ -374,13 +457,25 @@ export default function Studio({ homeId }: { homeId: string }) {
   async function send(text: string, base?: State) {
     const current = base ?? st;
     if (!current || pending || savingRef.current || !text.trim()) return;
-    if (!base) setInput("");
     let queuedExport: ChatArtifact | undefined;
     const rooms = base ? [] : scope;
     const controller = new AbortController();
     chatAbort.current = controller;
     setError("");
     setPending({ user: text, tools: [], artifacts: [], rooms, since: Date.now() });
+    // SSE 流式吐字按 60ms 批量合帧刷新，避免每个 token 触发整页 React 重渲染造成卡顿
+    let deltaBuf = "";
+    let deltaTimer: ReturnType<typeof setTimeout> | null = null;
+    const flushDelta = () => {
+      if (deltaTimer) {
+        clearTimeout(deltaTimer);
+        deltaTimer = null;
+      }
+      if (!deltaBuf) return;
+      const chunk = deltaBuf;
+      deltaBuf = "";
+      setPending((p) => (p ? { ...p, streamed: (p.streamed ?? "") + chunk } : p));
+    };
     try {
       const res = await fetch(`/api/designs/${current.design.id}/chat`, {
         method: "POST",
@@ -403,8 +498,13 @@ export default function Studio({ homeId }: { homeId: string }) {
           const line = part.split("\n").find((l) => l.startsWith("data: "));
           if (!line) continue;
           const e = JSON.parse(line.slice(6)) as AgentEvent;
+          if (e.type === "delta") {
+            deltaBuf += e.content;
+            if (!deltaTimer) deltaTimer = setTimeout(flushDelta, 60);
+            continue;
+          }
+          flushDelta();
           if (e.type === "tool") setPending((p) => (p ? { ...p, tools: [...p.tools, { name: e.name, summary: e.summary, ok: e.ok }] } : p));
-          if (e.type === "delta") setPending((p) => (p ? { ...p, streamed: (p.streamed ?? "") + e.content } : p));
           if (e.type === "design") setSt((s) => (s && s.design.id === e.design.id ? { design: e.design, budget: e.budget ?? s.budget, compliance: e.compliance ?? s.compliance } : s));
           if (e.type === "artifact") {
             setPending((p) => (p ? { ...p, artifacts: [...p.artifacts, e.artifact] } : p));
@@ -415,6 +515,7 @@ export default function Studio({ homeId }: { homeId: string }) {
           if (e.type === "error") throw new Error(e.message);
         }
       }
+      flushDelta();
       if (!finished) throw new Error(t("chatInterrupted"));
       const refreshed = await fetch(`/api/designs/${current.design.id}`).then((r) => (r.ok ? r.json() : null)) as State | null;
       if (refreshed) {
@@ -429,20 +530,62 @@ export default function Studio({ homeId }: { homeId: string }) {
       if (queuedExport) showArtifact(queuedExport);
       setPending(null);
     } catch (e) {
+      flushDelta();
       if (controller.signal.aborted) {
         setError(t("chatStopped"));
       } else {
         setError((e as Error).message);
       }
-      if (!base) setInput(text);
+      if (!base) resetDraft(text);
       await refresh(current.design.id).catch(() => {});
       setPending(null);
     } finally {
+      if (deltaTimer) clearTimeout(deltaTimer);
       if (chatAbort.current === controller) chatAbort.current = null;
     }
   }
 
   const locked = !!pending || saving;
+  const sendRef = useRef(send);
+  sendRef.current = send;
+  const moveItemRef = useRef(moveItem);
+  moveItemRef.current = moveItem;
+  const handleSendText = useCallback((msg: string) => { void sendRef.current(msg); }, []);
+  const handleStopChat = useCallback(() => { chatAbort.current?.abort(); }, []);
+  const handleOpenImport = useCallback(() => { setImportOpen(true); }, []);
+  const handleSceneMove = useCallback((uid: string, x: number, z: number) => { void moveItemRef.current(uid, x, z); }, []);
+
+  const cur = useMemo(
+    () => (market ? { code: market.currency, perCny: market.perCny } : { code: st?.budget.currency ?? "SGD", perCny: 1 }),
+    [market, st?.budget.currency],
+  );
+  const scoped = useMemo(
+    () => (readyPlan ? scope.filter((id) => readyPlan.rooms.some((r) => r.id === id)) : []),
+    [readyPlan, scope],
+  );
+  const budgetRows = useMemo(
+    () => (st && market ? explainBudget(st.budget, market, lang) : []),
+    [st, market, lang],
+  );
+  const fixes = useMemo(
+    () => (st ? suggestFixes(st.design, st.compliance) : {}),
+    [st],
+  );
+  const { debates, plainNotes } = useMemo(() => {
+    const map = new Map<string, { decision: string; pro: Design["notes"]; con: Design["notes"] }>();
+    const plain: Design["notes"] = [];
+    for (const n of st?.design.notes ?? []) {
+      if (n.stance) {
+        const k = n.decision || n.query;
+        const g = map.get(k) ?? { decision: k, pro: [], con: [] };
+        (n.stance === "pro" ? g.pro : g.con).push(n);
+        map.set(k, g);
+      } else {
+        plain.push(n);
+      }
+    }
+    return { debates: map, plainNotes: plain };
+  }, [st?.design.notes]);
 
   if (missing) {
     return (
@@ -462,7 +605,6 @@ export default function Studio({ homeId }: { homeId: string }) {
   const activeTitle = activePlan ? planLabel(activePlan, planIndex) : t("plan");
   const homeTitle = home.name || home.planName?.[lang] || t("untitledHome");
   const b = st.budget;
-  const cur = market ? { code: market.currency, perCny: market.perCny } : { code: b.currency, perCny: 1 };
   const fmt = (cny: number) => money(cur.code, cny * cur.perCny);
   const defaultRoom = readyPlan ? readyPlan.rooms.find((room) => room.kind === "living") ?? readyPlan.rooms[0] : null;
   const activeRoom = readyPlan ? readyPlan.rooms.find((room) => room.id === panoramaRoom) ?? defaultRoom : null;
@@ -470,7 +612,6 @@ export default function Studio({ homeId }: { homeId: string }) {
   const units = unitsOf(design);
   const homeMeta = [market?.name[lang], home.outline ? fmtArea(home.outline.area, units) : null].filter(Boolean).join(" · ");
   const roomName = (id: string) => readyPlan?.rooms.find((r) => r.id === id)?.name[lang] ?? id;
-  const scoped = readyPlan ? scope.filter((id) => readyPlan.rooms.some((r) => r.id === id)) : [];
   const glossSeen = new Set<string>(); // 预算卡和检查列表里每个术语只标第一次
   const homeView = isHomeView(view);
   const segs = b.totalCny > 0 ? [b.goodsCny, b.originCny + b.shippingCny + b.insuranceCny, b.dutyCny + b.taxCny, b.assemblyCny].map((v) => (v / b.totalCny) * 100) : [];
@@ -612,52 +753,25 @@ export default function Studio({ homeId }: { homeId: string }) {
             )}
             {error && <div className="chat-error" role="alert">{/LLM_API_KEY/.test(error) ? t("noKey") : error}</div>}
           </div>
-          <form className="chat-input" onSubmit={(e) => {
-            e.preventDefault();
-            send(input);
-          }}>
-            {readyPlan && (
-              <div className="scope-bar" role="group" aria-label={t("scopeLabel")} title={t("scopeHint")}>
-                <span className="muted tiny">{t("scopeLabel")}</span>
-                <button type="button" className="scope-chip" aria-pressed={!scoped.length} disabled={locked} onClick={() => setScope([])}>{t("scopeAll")}</button>
-                {readyPlan.rooms.map((r) => (
-                  <button key={r.id} type="button" className="scope-chip" aria-pressed={scoped.includes(r.id)} disabled={locked}
-                    onClick={() => setScope((cur) => {
-                      const next = cur.includes(r.id) ? cur.filter((x) => x !== r.id) : [...cur, r.id];
-                      // 全部选上等于全屋
-                      return next.length >= readyPlan.rooms.length ? [] : next;
-                    })}>
-                    {r.name[lang]}
-                  </button>
-                ))}
-              </div>
-            )}
-            <textarea
-              aria-label={t("placeholder")}
-              maxLength={8000}
-              value={input}
-              rows={2}
-              onChange={(e) => setInput(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
-                  e.preventDefault();
-                  send(input);
-                }
-              }}
-              placeholder={scoped.length ? t("scopePlaceholder").replace("{rooms}", scoped.map(roomName).join(lang === "en" ? ", " : "、")) : t("placeholder")}
-              disabled={locked}
-            />
-            <div className="chat-input-bar">
-              <button className="icon-btn" type="button" disabled={locked} onClick={() => setImportOpen(true)} aria-label={t("uploadPlan")} title={t("uploadPlan")}><Icon name="plus" /></button>
-              {pending ? (
-                <button className="btn-pill ghost small stop-btn" type="button" onClick={() => chatAbort.current?.abort()}>
-                  ■ {t("stop")}
-                </button>
-              ) : (
-                <button className="send-btn" disabled={locked || !input.trim()} aria-label={t("send")}><Icon name="send" /></button>
-              )}
-            </div>
-          </form>
+          <ChatComposer
+            draftReset={draftReset}
+            readyPlan={readyPlan}
+            scoped={scoped}
+            setScope={setScope}
+            lang={lang}
+            locked={locked}
+            pending={!!pending}
+            placeholder={scoped.length ? t("scopePlaceholder").replace("{rooms}", scoped.map(roomName).join(lang === "en" ? ", " : "、")) : t("placeholder")}
+            scopeLabel={t("scopeLabel")}
+            scopeHint={t("scopeHint")}
+            scopeAll={t("scopeAll")}
+            uploadLabel={t("uploadPlan")}
+            stopLabel={t("stop")}
+            sendLabel={t("send")}
+            onSend={handleSendText}
+            onStop={handleStopChat}
+            onOpenImport={handleOpenImport}
+          />
         </section>
 
         <section className="stage-col" ref={stageRef} aria-label={homeView ? t("homeInfo") : activeTitle}>
@@ -721,7 +835,7 @@ export default function Studio({ homeId }: { homeId: string }) {
                 }>
                   <Scene3D floorplan={readyPlan} placements={design.placements} catalog={catalog} lang={lang} currency={cur} highlight={hl}
                     top={view === "plan"} finishes={design.finishes} panoramaRoom={view === "panorama" ? activeRoom ?? undefined : undefined}
-                    onMove={(view === "design" || view === "plan") && !locked ? (uid, x, z) => void moveItem(uid, x, z) : undefined}
+                    onMove={(view === "design" || view === "plan") && !locked ? handleSceneMove : undefined}
                     units={units} focusRooms={scoped} xray={xray && (view === "design" || view === "plan")} mep={mepPlans} />
                 </SceneBoundary>
               )}
@@ -814,7 +928,7 @@ export default function Studio({ homeId }: { homeId: string }) {
             )}
             {market && <BudgetExtras b={b} market={market} lang={lang} t={t} />}
             <div className="budget-lines">
-              {explainBudget(b, market!, lang).map((row) => (
+              {budgetRows.map((row) => (
                 <details key={row.key}>
                   <summary>
                     <span>
@@ -834,19 +948,6 @@ export default function Studio({ homeId }: { homeId: string }) {
             const issueCount = st.compliance.filter((c) => c.level === "risk" || c.level === "warn").length;
             const fbCount = Object.values(design.feedback ?? {}).reduce((s, f) => s + f.up + f.down + f.comments.length, 0);
             const orderBadge = (design.quotes?.length ?? 0);
-            const fixes = suggestFixes(design, st.compliance);
-            const debates = new Map<string, { decision: string; pro: typeof design.notes; con: typeof design.notes }>();
-            const plainNotes: typeof design.notes = [];
-            for (const n of design.notes) {
-              if (n.stance) {
-                const k = n.decision || n.query;
-                const g = debates.get(k) ?? { decision: k, pro: [], con: [] };
-                (n.stance === "pro" ? g.pro : g.con).push(n);
-                debates.set(k, g);
-              } else {
-                plainNotes.push(n);
-              }
-            }
             const flow = market ? { st, market, lang, t, locked, onState: (s: State) => { setSt(s); void refreshHome(); }, patch: (body: Record<string, unknown>) => patch(body as DesignPatch) } : null;
             return (
               <>

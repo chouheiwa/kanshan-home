@@ -1,9 +1,17 @@
 import { expect, test } from "@playwright/test";
 import { readMeta, trackPageErrors } from "./helpers";
 
-test("studio smoke E2E: stage views (3D / plan / walls / utilities / electrical / delivery) & 4 inspector tabs render with zero runtime errors", async ({ page }) => {
+test("studio smoke E2E: stage views (3D / plan / walls / utilities / electrical / delivery) & 4 inspector tabs render with zero runtime errors", async ({ page, request }) => {
   const errors = trackPageErrors(page);
   const meta = readMeta();
+
+  // 验证静态数据接口与 3D/素材资源的 Cache-Control 缓存头生效
+  const catRes = await request.get("/api/catalog");
+  expect(catRes.headers()["cache-control"]).toContain("max-age=3600");
+  const fpRes = await request.get("/api/floorplan?list=1");
+  expect(fpRes.headers()["cache-control"]).toContain("max-age=3600");
+  const modelRes = await request.head("/models/coffee_table_round_01/model.gltf");
+  expect(modelRes.headers()["cache-control"]).toContain("immutable");
 
   await page.goto(`/h/${meta.demoHomeId}`);
   await expect(page.locator(".budget-card")).toBeVisible();

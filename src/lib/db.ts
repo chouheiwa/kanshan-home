@@ -227,6 +227,8 @@ export function db(): DatabaseSync {
   const conn = new DatabaseSync(file, { timeout: 5000 }); // 别的进程（脚本）在写时最多等 5 秒
   if (file !== ":memory:") conn.exec("PRAGMA journal_mode = WAL");
   conn.exec("PRAGMA synchronous = NORMAL");
+  conn.exec("PRAGMA temp_store = MEMORY");
+  conn.exec("PRAGMA cache_size = -16000");
   migrate(conn);
   state.kanshanDb = { file, db: conn, version: MIGRATIONS.length };
   return conn;

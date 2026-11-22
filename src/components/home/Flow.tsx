@@ -163,11 +163,12 @@ export function PoolCard({ st, market, lang, t, locked, patch }: Props) {
   const [assume, setAssume] = useState(3);
   const version = JSON.stringify([d.placements.length, st.budget.cbm, d.project, d.market, assume]);
   useEffect(() => {
-    let live = true;
-    fetch(`/api/designs/${d.id}/pool?assume=${assume}`).then((r) => r.json()).then((p) => live && setPool(p)).catch(() => {});
-    return () => {
-      live = false;
-    };
+    const ctrl = new AbortController();
+    fetch(`/api/designs/${d.id}/pool?assume=${assume}`, { signal: ctrl.signal })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((p) => !ctrl.signal.aborted && p && setPool(p))
+      .catch(() => {});
+    return () => ctrl.abort();
   }, [d.id, version, assume]);
   const loc = (cny: number) => fmt(market.currency, cny * market.perCny);
   return (
@@ -223,11 +224,12 @@ export function QuotesCard({ st, lang, t, locked, onState }: Props) {
   const [copied, setCopied] = useState("");
   const version = JSON.stringify([d.placements.map((p) => p.itemId), d.market, d.quotes?.length]);
   useEffect(() => {
-    let live = true;
-    fetch(`/api/designs/${d.id}/quotes`).then((r) => r.json()).then((j) => live && setRows(j.rfqs ?? [])).catch(() => {});
-    return () => {
-      live = false;
-    };
+    const ctrl = new AbortController();
+    fetch(`/api/designs/${d.id}/quotes`, { signal: ctrl.signal })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((j) => !ctrl.signal.aborted && j && setRows(j.rfqs ?? []))
+      .catch(() => {});
+    return () => ctrl.abort();
   }, [d.id, version]);
 
   async function send(no: string) {

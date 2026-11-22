@@ -35,12 +35,13 @@ export function ZhihuSignals({ designId, issues, lang, labels }: { designId: str
   const kinds = [...new Set(issues.map((i) => i.kind))].sort().join(",");
   useEffect(() => {
     if (!kinds) return;
-    let live = true;
+    const ctrl = new AbortController();
     setSignals(null);
-    fetch(`/api/designs/${designId}/zhihu?signals=1`).then((r) => r.json()).then((j) => live && setSignals(j.available ? j.signals : [])).catch(() => live && setSignals([]));
-    return () => {
-      live = false;
-    };
+    fetch(`/api/designs/${designId}/zhihu?signals=1`, { signal: ctrl.signal })
+      .then((r) => r.json())
+      .then((j) => !ctrl.signal.aborted && setSignals(j.available ? j.signals : []))
+      .catch(() => !ctrl.signal.aborted && setSignals([]));
+    return () => ctrl.abort();
   }, [designId, kinds]);
   if (signals === null) return <p className="muted tiny">{L.loading[lang]}</p>;
   if (!signals.length) return null;
@@ -98,10 +99,16 @@ export function ZhihuQuestions({ designId, lang }: { designId: string; lang: Lan
   const [qs, setQs] = useState<Question[] | null>(null);
   const [available, setAvailable] = useState(true);
   useEffect(() => {
-    fetch(`/api/designs/${designId}/zhihu?questions=1`).then((r) => r.json()).then((j) => {
-      setAvailable(!!j.available);
-      setQs(j.questions ?? []);
-    }).catch(() => setQs([]));
+    const ctrl = new AbortController();
+    fetch(`/api/designs/${designId}/zhihu?questions=1`, { signal: ctrl.signal })
+      .then((r) => r.json())
+      .then((j) => {
+        if (ctrl.signal.aborted) return;
+        setAvailable(!!j.available);
+        setQs(j.questions ?? []);
+      })
+      .catch(() => !ctrl.signal.aborted && setQs([]));
+    return () => ctrl.abort();
   }, [designId]);
   if (!available) return null;
   return (
