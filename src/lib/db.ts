@@ -163,6 +163,27 @@ const MIGRATIONS: ((db: DatabaseSync) => void)[] = [
       CREATE INDEX IF NOT EXISTS group_members_group_joined ON group_members (group_id, joined_at);
     `);
   },
+  // 13：账号与登录会话表（支持账号密码登录、注册与记住登录状态）
+  (db) => {
+    db.exec(`
+      CREATE TABLE IF NOT EXISTS users (
+        id TEXT PRIMARY KEY,
+        username TEXT NOT NULL UNIQUE,
+        password_hash TEXT NOT NULL,
+        display_name TEXT NOT NULL,
+        role TEXT NOT NULL DEFAULT 'owner',
+        created_at INTEGER NOT NULL
+      );
+      CREATE TABLE IF NOT EXISTS auth_sessions (
+        token TEXT PRIMARY KEY,
+        user_id TEXT NOT NULL,
+        expires_at INTEGER NOT NULL,
+        created_at INTEGER NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS auth_sessions_user ON auth_sessions (user_id);
+      CREATE INDEX IF NOT EXISTS auth_sessions_expires ON auth_sessions (expires_at);
+    `);
+  },
 ];
 
 /** 当前数据库版本（迁移的个数） */

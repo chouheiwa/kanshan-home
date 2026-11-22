@@ -461,6 +461,8 @@ export const T = {
   mepXray: { en: "MEP X-Ray", "zh-Hans": "水电透视", "zh-Hant": "水電透視", ja: "配管・配線透過" },
   mepXrayOn: { en: "MEP X-Ray ON", "zh-Hans": "关闭水电透视", "zh-Hant": "關閉水電透視", ja: "配管透過 ON" },
   mepXrayLegend: { en: "Power · Data · Cold · Hot · Drain", "zh-Hans": "强电 · 弱电 · 冷水 · 热水 · 排水", "zh-Hant": "強電 · 弱電 · 冷水 · 熱水 · 排水", ja: "強電・弱電・給水・給湯・排水" },
+  signIn: { en: "Sign in", "zh-Hans": "登录", "zh-Hant": "登入", ja: "ログイン" },
+  signOut: { en: "Sign out", "zh-Hans": "退出", "zh-Hant": "登出", ja: "ログアウト" },
 } satisfies Record<string, Record<Lang, string>>;
 
 /** 开场示例：按当前市场的货币和地名生成，预算约合人民币 3.3 万 */
