@@ -457,6 +457,10 @@ export const T = {
   demoBadge: { en: "Official demo", "zh-Hans": "官方示范", "zh-Hant": "官方示範", ja: "公式デモ" },
   cloneDemo: { en: "Clone to edit", "zh-Hans": "复制为我的方案", "zh-Hant": "複製為我的方案", ja: "コピーして編集" },
   cloningDemo: { en: "Cloning…", "zh-Hans": "复制中…", "zh-Hant": "複製中…", ja: "コピー中…" },
+  // ---------- 3D 水电透视 ----------
+  mepXray: { en: "MEP X-Ray", "zh-Hans": "水电透视", "zh-Hant": "水電透視", ja: "配管・配線透過" },
+  mepXrayOn: { en: "MEP X-Ray ON", "zh-Hans": "关闭水电透视", "zh-Hant": "關閉水電透視", ja: "配管透過 ON" },
+  mepXrayLegend: { en: "Power · Data · Cold · Hot · Drain", "zh-Hans": "强电 · 弱电 · 冷水 · 热水 · 排水", "zh-Hant": "強電 · 弱電 · 冷水 · 熱水 · 排水", ja: "強電・弱電・給水・給湯・排水" },
 } satisfies Record<string, Record<Lang, string>>;
 
 /** 开场示例：按当前市场的货币和地名生成，预算约合人民币 3.3 万 */
@@ -513,8 +517,9 @@ export const TOOL_LABEL: Record<string, Record<Lang, string>> = {
   zhihu_perspectives: { en: "Zhihu: for & against", "zh-Hans": "知乎正反观点", "zh-Hant": "知乎正反觀點", ja: "知乎の賛否" },
   show_result: { en: "Open result", "zh-Hans": "打开结果", "zh-Hant": "打開結果", ja: "結果を開く" },
   draft_utilities: { en: "Draft service routes", "zh-Hans": "生成水电走线", "zh-Hant": "出水電走線", ja: "給排水・電気を検討" },
-  set_electric_brief: { en: "Electrical brief", "zh-Hans": "记下电路需求", "zh-Hant": "記低電路需求", ja: "電気の要望を保存" },
+  set_electric_brief: { en: "Electrical brief", "zh-Hans": "记下水电需求", "zh-Hant": "記低水電需求", ja: "設備要望を保存" },
   auto_electrical: { en: "Electrical design", "zh-Hans": "生成电路设计", "zh-Hant": "出電路設計", ja: "電気設計を作成" },
+  auto_plumbing: { en: "Plumbing design", "zh-Hans": "生成水路设计", "zh-Hant": "出水路設計", ja: "給排水設計を作成" },
   use_sample_floorplan: { en: "Use sample floor plan", "zh-Hans": "套用示意户型", "zh-Hant": "套用示意戶型", ja: "サンプル間取りを使用" },
   set_finishes: { en: "Apply finishes", "zh-Hans": "套用墙地物料", "zh-Hant": "套用牆地物料", ja: "仕上げを適用" },
   get_floorplan: { en: "Read floor plan", "zh-Hans": "读取户型", "zh-Hant": "讀戶型", ja: "間取りを確認" },

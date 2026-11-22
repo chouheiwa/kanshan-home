@@ -11,9 +11,18 @@ import { fabric, stripePaper, tiles, woodFloor, woodGrain } from "./textures";
 import { WALL_H, doorGaps, photoCamera, wallSegments } from "@/lib/home/geometry";
 import { footprint } from "@/lib/home/layout";
 import { fmtArea, fmtDims } from "@/lib/home/units";
+import type { ElectricalPlan } from "@/lib/home/electric/plan";
+import type { CircuitClass } from "@/lib/home/electric/labels";
+import type { P3 } from "@/lib/home/electric/routing";
+import type { PlumbingPlan } from "@/lib/home/plumbing/plan";
+import { PLUMB_COLOUR } from "@/lib/home/plumbing/labels";
 import type { CatalogItem, Finishes, Floorplan, Lang, Placement, Pt, Room, Units } from "@/lib/home/types";
 
 const WALL_T = 0.12;
+const ELEC_COLOUR: Record<CircuitClass, string> = {
+  lighting: "#eab308", general: "#22c55e", kitchen: "#ef4444", bathroom: "#3b82f6", laundry: "#a855f7",
+  ac: "#14b8a6", water_heater: "#f97316", hob: "#ec4899", oven: "#d97706", data: "#8b5cf6",
+};
 
 type Props = {
   floorplan: Floorplan;
@@ -28,6 +37,8 @@ type Props = {
   onMove?: (uid: string, x: number, z: number) => void;
   units?: Units;
   focusRooms?: string[]; // 对话限定的房间：地面加一层高亮
+  xray?: boolean; // 3D 水电透视模式
+  mep?: { electrical: ElectricalPlan; plumbing: PlumbingPlan } | null;
 };
 
 export default function Scene3D(props: Props) {
@@ -92,7 +103,8 @@ export default function Scene3D(props: Props) {
       {fp.rooms.map((r) => (
         <RoomFloor key={r.id} room={r} lang={props.lang} label={!eye} ceiling={!!eye} finishes={finishes} labels={labels} units={props.units ?? "metric"} focus={!eye && !!props.focusRooms?.includes(r.id)} />
       ))}
-      <Walls fp={fp} top={!!top} panorama={!!eye} center={{ x: cx, z: cz }} finishes={finishes} />
+      <Walls fp={fp} top={!!top} panorama={!!eye} xray={!!props.xray && !eye} center={{ x: cx, z: cz }} finishes={finishes} />
+      {props.xray && !eye && props.mep && <MepOverlay electrical={props.mep.electrical} plumbing={props.mep.plumbing} />}
       {props.placements.map((p) => {
         const it = props.catalog.get(p.itemId);
         return it ? <Furniture key={p.uid} p={p} item={it} lang={props.lang} currency={props.currency} highlight={!eye && props.highlight === p.uid} still={!!eye} labels={labels} onMove={eye ? undefined : props.onMove} setDragging={setDragging} units={props.units ?? "metric"} /> : null;
@@ -217,7 +229,7 @@ function RoomFloor({ room, lang, label, ceiling, finishes, labels, units, focus 
 type Seg = { a: Pt; b: Pt; mid: Pt; n: Pt; len: number; ang: number };
 
 /** 墙：2.6m 实高 + 踢脚线；朝向镜头一侧的墙自动淡出（剖切视角），俯视时全部实体 */
-function Walls({ fp, top, center, panorama, finishes }: { fp: Floorplan; top: boolean; center: Pt; panorama: boolean; finishes?: Finishes }) {
+function Walls({ fp, top, center, panorama, xray, finishes }: { fp: Floorplan; top: boolean; center: Pt; panorama: boolean; xray?: boolean; finishes?: Finishes }) {
   const segs = useMemo(() => {
     const out: Seg[] = [];
     for (const { a, b } of wallSegments(fp)) {
@@ -232,7 +244,7 @@ function Walls({ fp, top, center, panorama, finishes }: { fp: Floorplan; top: bo
   }, [fp, center.x, center.z]);
   return (
     <group>
-      {segs.map((s, i) => <Wall key={i} s={s} top={top || panorama} finishes={finishes} />)}
+      {segs.map((s, i) => <Wall key={i} s={s} top={top || panorama} xray={!!xray} finishes={finishes} />)}
       {panorama && doorGaps(fp).map(({ a, b }, i) => <mesh key={i}
         position={[(a.x + b.x) / 2, (WALL_H + 2.1) / 2, (a.z + b.z) / 2]}
         rotation={[0, -Math.atan2(b.z - a.z, b.x - a.x), 0]}>
@@ -243,7 +255,7 @@ function Walls({ fp, top, center, panorama, finishes }: { fp: Floorplan; top: bo
   );
 }
 
-function Wall({ s, top, finishes }: { s: Seg; top: boolean; finishes?: Finishes }) {
+function Wall({ s, top, xray, finishes }: { s: Seg; top: boolean; xray: boolean; finishes?: Finishes }) {
   const gl = useThree((s) => s.gl);
   const color = finishes?.wallColor ?? "#f6f3ee";
   const pattern = finishes?.wallpaper;
@@ -256,7 +268,7 @@ function Wall({ s, top, finishes }: { s: Seg; top: boolean; finishes?: Finishes 
     const vx = camera.position.x - s.mid.x;
     const vz = camera.position.z - s.mid.z;
     const facing = (s.n.x * vx + s.n.z * vz) / (Math.hypot(vx, vz) || 1);
-    const target = top ? 1 : facing > 0.05 ? 0.06 : 1;
+    const target = xray ? 0.16 : top ? 1 : facing > 0.05 ? 0.06 : 1;
     const o = mat.current.opacity + (target - mat.current.opacity) * 0.15;
     mat.current.opacity = o;
     base.current.opacity = o;
@@ -273,6 +285,96 @@ function Wall({ s, top, finishes }: { s: Seg; top: boolean; finishes?: Finishes 
         <boxGeometry args={[s.len + WALL_T, 0.09, WALL_T + 0.02]} />
         <meshStandardMaterial ref={base} color="#e3ddd3" roughness={0.6} transparent />
       </mesh>
+    </group>
+  );
+}
+
+// ---------------- 3D 水电透视叠加层 ----------------
+
+type PipeSeg = { a: P3; b: P3; color: string; radius: number };
+
+function MepOverlay({ electrical, plumbing }: { electrical: ElectricalPlan; plumbing: PlumbingPlan }) {
+  const unitCyl = useMemo(() => new THREE.CylinderGeometry(1, 1, 1, 8), []);
+  const unitBox = useMemo(() => new THREE.BoxGeometry(0.08, 0.08, 0.04), []);
+  const unitSph = useMemo(() => new THREE.SphereGeometry(0.055, 12, 12), []);
+  useEffect(() => () => { unitCyl.dispose(); unitBox.dispose(); unitSph.dispose(); }, [unitCyl, unitBox, unitSph]);
+
+  const pipes = useMemo(() => {
+    const out: PipeSeg[] = [];
+    for (const c of electrical.circuits) {
+      const col = ELEC_COLOUR[c.cls];
+      for (const s of c.segments) out.push({ a: s.a, b: s.b, color: col, radius: 0.011 });
+    }
+    if (electrical.dataRoute) {
+      for (const s of electrical.dataRoute.segments) out.push({ a: s.a, b: s.b, color: "#8b5cf6", radius: 0.010 });
+    }
+    if (electrical.refrigerant) {
+      for (const s of electrical.refrigerant.segments) out.push({ a: s.a, b: s.b, color: "#0f766e", radius: 0.016 });
+    }
+    for (const r of plumbing.runs) {
+      const col = PLUMB_COLOUR[r.system];
+      const rad = r.system === "drain" ? (r.pipeMm >= 110 ? 0.03 : 0.02) : 0.014;
+      for (const s of r.segments) out.push({ a: s.a, b: s.b, color: col, radius: rad });
+    }
+    const up = new THREE.Vector3(0, 1, 0);
+    return out.flatMap((seg, i) => {
+      const va = new THREE.Vector3(seg.a.x, seg.a.y, seg.a.z);
+      const vb = new THREE.Vector3(seg.b.x, seg.b.y, seg.b.z);
+      const dir = vb.clone().sub(va);
+      const len = dir.length();
+      if (len < 0.01) return [];
+      const mid = va.clone().add(vb).multiplyScalar(0.5);
+      const quat = new THREE.Quaternion().setFromUnitVectors(up, dir.normalize());
+      return [{ key: i, pos: [mid.x, mid.y, mid.z] as [number, number, number], quat, scale: [seg.radius, len, seg.radius] as [number, number, number], color: seg.color }];
+    });
+  }, [electrical, plumbing]);
+
+  return (
+    <group>
+      {pipes.map((p) => (
+        <mesh key={p.key} geometry={unitCyl} position={p.pos} quaternion={p.quat} scale={p.scale}>
+          <meshStandardMaterial color={p.color} emissive={p.color} emissiveIntensity={0.35} roughness={0.35} />
+        </mesh>
+      ))}
+      {/* 强弱电点位 */}
+      {electrical.points.map((pt) => (
+        <mesh key={pt.id} geometry={pt.mount === "ceiling" ? unitSph : unitBox} position={[pt.at.x, pt.h, pt.at.z]}>
+          <meshStandardMaterial color={ELEC_COLOUR[pt.cls]} emissive={ELEC_COLOUR[pt.cls]} emissiveIntensity={0.45} roughness={0.3} />
+        </mesh>
+      ))}
+      {electrical.panel && (
+        <mesh position={[electrical.panel.at.x, electrical.panel.h, electrical.panel.at.z]}>
+          <boxGeometry args={[0.26, 0.34, 0.09]} />
+          <meshStandardMaterial color="#1f2937" emissive="#f59e0b" emissiveIntensity={0.25} roughness={0.4} />
+        </mesh>
+      )}
+      {electrical.networkBox && (
+        <mesh position={[electrical.networkBox.at.x, electrical.networkBox.h, electrical.networkBox.at.z]}>
+          <boxGeometry args={[0.24, 0.24, 0.08]} />
+          <meshStandardMaterial color="#7c3aed" emissive="#8b5cf6" emissiveIntensity={0.35} roughness={0.4} />
+        </mesh>
+      )}
+      {/* 水路点位与起点 */}
+      {plumbing.fixtures.map((f) => {
+        const col = f.systems.includes("hot") ? PLUMB_COLOUR.hot : f.systems.includes("cold") ? PLUMB_COLOUR.cold : PLUMB_COLOUR.drain;
+        return (
+          <mesh key={f.id} geometry={unitSph} position={[f.at.x, f.h, f.at.z]}>
+            <meshStandardMaterial color={col} emissive={col} emissiveIntensity={0.4} roughness={0.3} />
+          </mesh>
+        );
+      })}
+      {plumbing.supply && (
+        <mesh position={[plumbing.supply.at.x, plumbing.supply.h, plumbing.supply.at.z]}>
+          <cylinderGeometry args={[0.04, 0.04, 0.4, 12]} />
+          <meshStandardMaterial color={PLUMB_COLOUR.cold} emissive={PLUMB_COLOUR.cold} emissiveIntensity={0.45} />
+        </mesh>
+      )}
+      {plumbing.stacks.map((st) => (
+        <mesh key={st.id} position={[st.at.x, WALL_H / 2, st.at.z]}>
+          <cylinderGeometry args={[0.055, 0.055, WALL_H, 12]} />
+          <meshStandardMaterial color={PLUMB_COLOUR.drain} emissive="#64748b" emissiveIntensity={0.35} />
+        </mesh>
+      ))}
     </group>
   );
 }

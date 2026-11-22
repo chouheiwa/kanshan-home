@@ -31,8 +31,8 @@ function inset(walls: Wall[], d: number): Pt[] {
   });
 }
 
-export function buildNetwork(fp: Floorplan, idx: WallIndex, points: ElecPoint[], opts: { H: number; install: string; shelter?: string; panel?: ElecPoint }): Network {
-  const band = opts.H - 0.1;
+export function buildNetwork(fp: Floorplan, idx: WallIndex, points: ElecPoint[], opts: { H: number; install: string; shelter?: string; panel?: ElecPoint; bandY?: number; includeData?: boolean }): Network {
+  const band = opts.bandY ?? opts.H - 0.1;
   const crossCost = opts.install === "trunking" ? 2 : 1; // 明线槽横穿天花中间难看，代价加倍
   const clues = ((fp as Partial<ImportedFloorplan>).wallClues ?? []).filter((c) => c.reason === "label" || c.reason === "thick");
   const nodes: Network["nodes"] = [];
@@ -105,7 +105,7 @@ export function buildNetwork(fp: Floorplan, idx: WallIndex, points: ElecPoint[],
   // 点位：墙上的点竖直落到顶部通道；天花上的点垂直接到最近的墙
   const all = opts.panel ? [opts.panel, ...points] : points;
   for (const pt of all) {
-    if (pt.roomId === opts.shelter || pt.cls === "data") continue;
+    if (pt.roomId === opts.shelter || (!opts.includeData && pt.cls === "data")) continue;
     const walls = idx.byRoom.get(pt.roomId) ?? [];
     const node = add({ x: pt.at.x, y: pt.h, z: pt.at.z }, pt.id);
     deviceNode.set(pt.id, node);
@@ -128,7 +128,7 @@ export function buildNetwork(fp: Floorplan, idx: WallIndex, points: ElecPoint[],
   // 同一面墙上、同一高度的相邻低位点（安全区里点位所在的水平线）可以横向直连
   const byWall = new Map<string, ElecPoint[]>();
   for (const pt of points) {
-    if (pt.mount !== "wall" || pt.h > 1.5 || pt.cls === "data" || pt.roomId === opts.shelter) continue;
+    if (pt.mount !== "wall" || pt.h > 1.5 || (!opts.includeData && pt.cls === "data") || pt.roomId === opts.shelter) continue;
     const key = `${pt.roomId}#${pt.wall}`;
     byWall.set(key, [...(byWall.get(key) ?? []), pt]);
   }

@@ -6,16 +6,20 @@ const sourceKind = { power: "panel", water: "supply", drain: "stack" } as const;
 const distance = (a: Pt, b: Pt) => Math.hypot(a.x - b.x, a.z - b.z);
 
 export function validateUtilityPoints(input: unknown, fp: Floorplan): UtilityPoint[] {
-  if (!Array.isArray(input) || input.length > 36) throw new Error("Use up to 36 service points.");
+  if (!Array.isArray(input) || input.length > 48) throw new Error("Use up to 48 service points.");
   const origins = new Set<string>();
+  const multiCounts: Record<string, number> = {};
   return input.map((item) => {
     const raw = object(item);
     const kind = UTILITY_KINDS.find((k) => k === raw.kind);
     const point = metricPoint(raw);
     if (!kind || !fp.rooms.some((r) => pointInPolygon(point, r.polygon))) throw new Error("Place each service point inside a room.");
-    if (kind === "panel" || kind === "supply" || kind === "stack") {
+    if (kind === "panel" || kind === "supply" || kind === "network") {
       if (origins.has(kind)) throw new Error("Mark one existing origin per service.");
       origins.add(kind);
+    } else if (kind === "stack" || kind === "ac_outdoor") {
+      multiCounts[kind] = (multiCounts[kind] ?? 0) + 1;
+      if (multiCounts[kind] > 4) throw new Error("Mark up to 4 drain stacks or outdoor AC units.");
     }
     return { ...point, kind };
   });
@@ -103,7 +107,7 @@ export function utilityRoutes(fp: Floorplan, points: UtilityPoint[]): UtilityRou
     }
   }
 
-  const paths = new Map<number, number[]>();
+  const paths = new Map<number, { previous: number[]; totals: number[] }>();
   function shortest(origin: number) {
     const previous = Array<number>(graph.length).fill(-1);
     const totals = Array<number>(graph.length).fill(Infinity);
@@ -112,7 +116,7 @@ export function utilityRoutes(fp: Floorplan, points: UtilityPoint[]): UtilityRou
     for (;;) {
       let best = -1;
       for (let i = 0; i < graph.length; i++) if (!visited[i] && totals[i] < (best === -1 ? Infinity : totals[best])) best = i;
-      if (best === -1) return previous;
+      if (best === -1) return { previous, totals };
       visited[best] = 1;
       for (const { to, cost } of graph[best].edges) {
         if (totals[best] + cost >= totals[to]) continue;
@@ -125,13 +129,21 @@ export function utilityRoutes(fp: Floorplan, points: UtilityPoint[]): UtilityRou
   return points.flatMap((point, i): UtilityRoute[] => {
     if (point.kind !== "power" && point.kind !== "water" && point.kind !== "drain") return [];
     const source = sourceKind[point.kind];
-    const origin = points.findIndex((p) => p.kind === source);
-    if (origin < 0) return [{ point, path: null }];
-    let previous = paths.get(origin);
-    if (!previous) { previous = shortest(origin); paths.set(origin, previous); }
-    if (previous[i] < 0) return [{ point, path: null }];
+    const originIndices = points.flatMap((p, idx) => (p.kind === source ? [idx] : []));
+    if (!originIndices.length) return [{ point, path: null }];
+    let bestPrev: number[] | null = null;
+    let bestCost = Infinity;
+    for (const origin of originIndices) {
+      let sp = paths.get(origin);
+      if (!sp) { sp = shortest(origin); paths.set(origin, sp); }
+      if (sp.previous[i] >= 0 && sp.totals[i] < bestCost) {
+        bestCost = sp.totals[i];
+        bestPrev = sp.previous;
+      }
+    }
+    if (!bestPrev) return [{ point, path: null }];
     const result: Pt[] = [];
-    for (let node = i; node >= 0; node = previous[node]) result.push(graph[node].p);
+    for (let node = i; node >= 0; node = bestPrev[node]) result.push(graph[node].p);
     return [{ point, path: result.reverse() }];
   });
 }

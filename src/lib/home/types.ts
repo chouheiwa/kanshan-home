@@ -268,11 +268,13 @@ export type AgentEvent =
 export type WallClue = { a: Pt; b: Pt; reason: "label" | "thick" };
 export type ImportedFloorplan = Floorplan & { format: "png" | "dxf" | "dwg"; wallClues: WallClue[] };
 export type Finishes = { wallColor: string; wallpaper: "plain" | "linen" | "stripe"; floor: "oak" | "walnut" | "tile" };
-export const UTILITY_KINDS = ["panel", "supply", "stack", "power", "water", "drain"] as const;
+export const UTILITY_KINDS = ["panel", "supply", "stack", "network", "ac_outdoor", "power", "water", "drain"] as const;
 export type UtilityPoint = Pt & { kind: (typeof UTILITY_KINDS)[number] };
 
-// ---------- 电路设计（docs/electrical.md） ----------
-export const SMART_LEVELS = ["none", "ready"] as const;
+// ---------- 电路与水路设计（docs/electrical.md） ----------
+export const SMART_LEVELS = ["none", "ready", "wireless", "wired"] as const;
+export const SMART_PROTOCOLS = ["wifi", "zigbee", "matter"] as const;
+export const AC_TYPES = ["split", "multi", "ducted"] as const;
 export const WATER_HEATERS = ["storage", "instant", "none"] as const;
 export const KITCHEN_APPLIANCES = ["hob", "oven", "dishwasher", "purifier", "disposer"] as const;
 export const LAUNDRY_APPLIANCES = ["washer", "dryer", "rack"] as const;
@@ -282,13 +284,16 @@ export type LaundryAppliance = (typeof LAUNDRY_APPLIANCES)[number];
 
 /** 电路需求单 + 房屋条件。房间相关的字段（空调房间、防空房）换户型时清掉。 */
 export type ElectricSettings = {
-  smartLevel: (typeof SMART_LEVELS)[number]; // none 传统；ready 预留（开关盒带零线、窗帘电源、网口点位）
+  smartLevel: (typeof SMART_LEVELS)[number]; // none 传统；ready 预留；wireless 无线全屋智能（含 AP 覆盖）；wired 有线总线（需专业深化）
   waterHeater: (typeof WATER_HEATERS)[number];
   kitchen: KitchenAppliance[];
   laundry: LaundryAppliance[];
   install: (typeof INSTALL_METHODS)[number]; // 暗埋 / 明线槽 / 吊顶内
-  acRooms?: string[]; // 装分体空调的房间；缺省 = 全部卧室和客厅
+  acType?: (typeof AC_TYPES)[number]; // split 分体；multi 一拖多（System 3/4）；ducted 风管机
+  protocol?: (typeof SMART_PROTOCOLS)[number]; // 无线智能协议（wifi / zigbee / matter）
+  acRooms?: string[]; // 装空调的房间；缺省 = 全部卧室和客厅
   ceilingH?: number; // 层高（米），缺省 2.6
+  floorRaiseMm?: number; // 湿区可接受的地面抬高（毫米），缺省 80，用于排水坡度校验
   panelWays?: number; // 配电箱空余开关位
   mainA?: number; // 总开关额定电流（安）
   shelterRoomId?: string; // 新加坡组屋防空房：不钻孔、不走线、不加点位

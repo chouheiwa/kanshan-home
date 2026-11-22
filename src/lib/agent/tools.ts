@@ -25,7 +25,8 @@ import { fmtArea, fmtDims, fmtLen, fmtRoomLen, unitsOf } from "../home/units";
 import { bedSleeps } from "../home/members";
 import { electricalPlan } from "../home/electric/plan";
 import { CLASS_LABEL, DEVICE_LABEL } from "../home/electric/labels";
-import { INSTALL_METHODS, KITCHEN_APPLIANCES, LAUNDRY_APPLIANCES, RESULT_KINDS, SMART_LEVELS, UTILITY_KINDS, WATER_HEATERS, type ChatArtifact, type Design, type Placement } from "../home/types";
+import { plumbingPlan, PLUMB_KIND_LABEL, PLUMB_SYSTEM_LABEL } from "../home/plumbing/plan";
+import { AC_TYPES, INSTALL_METHODS, KITCHEN_APPLIANCES, LAUNDRY_APPLIANCES, RESULT_KINDS, SMART_LEVELS, SMART_PROTOCOLS, UTILITY_KINDS, WATER_HEATERS, type ChatArtifact, type Design, type Placement } from "../home/types";
 import type { ToolDef } from "./llm";
 
 export const TOOL_DEFS: ToolDef[] = [
@@ -68,12 +69,15 @@ export const TOOL_DEFS: ToolDef[] = [
         type: "object",
         properties: {
           smart_level: { type: "string", enum: SMART_LEVELS },
+          protocol: { type: "string", enum: SMART_PROTOCOLS, description: "wireless smart-home protocol (wifi, zigbee, matter)" },
+          ac_type: { type: "string", enum: AC_TYPES, description: "split (1 circuit per unit), multi (System 3/4 shared condenser + refrigerant trunk), or ducted (ceiling void + thermostats)" },
           water_heater: { type: "string", enum: WATER_HEATERS },
           kitchen: { type: "array", items: { type: "string", enum: KITCHEN_APPLIANCES }, description: "complete list of electric kitchen appliances" },
           laundry: { type: "array", items: { type: "string", enum: LAUNDRY_APPLIANCES }, description: "complete list of laundry appliances" },
           install: { type: "string", enum: INSTALL_METHODS, description: "concealed in walls, surface trunking, or in a false ceiling" },
-          ac_rooms: { type: "array", items: { type: "string" }, description: "room_ids that get a split air-con; default is every bedroom and the living room" },
+          ac_rooms: { type: "array", items: { type: "string" }, description: "room_ids that get air-con; default is every bedroom and the living room" },
           ceiling_height_m: { type: "number" },
+          floor_raise_mm: { type: "number", description: "acceptable wet-zone floor raise in mm for gravity drain slope checks (default 80)" },
           panel_ways: { type: "number", description: "spare breaker ways in the existing panel" },
           main_breaker_a: { type: "number", description: "main switch rating in amps" },
           shelter_room_id: { type: "string", description: "room_id of the HDB household shelter; empty string clears it" },
@@ -85,7 +89,15 @@ export const TOOL_DEFS: ToolDef[] = [
     type: "function",
     function: {
       name: "auto_electrical",
-      description: "Draft the electrical design from the saved brief, the furniture layout and the marked panel: sockets, switches, lights, dedicated circuits (air-con, water heater, hob, oven), circuit grouping with breaker and cable sizes, wall-following routes, voltage drop, panel ways and supply checks. Concept only, for a licensed electrician to verify.",
+      description: "Draft the electrical, low-voltage network, wireless AP coverage and multi-split refrigerant design from the saved brief, furniture layout and marked panel / fibre box / outdoor AC unit. Concept only, for a licensed electrician to verify.",
+      parameters: { type: "object", properties: {} },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "auto_plumbing",
+      description: "Draft the automatic plumbing design (cold water tree, hot water tree from water heater, multi-stack gravity drainage trees with slope/fall checks, dry-zone crossing warnings, toilet relocation distance check, and pipe materials) from the floor plan, saved brief and marked water inlet / drain stacks. Never guess inlet or stack positions.",
       parameters: { type: "object", properties: {} },
     },
   },
@@ -434,10 +446,10 @@ export async function runTool(name: string, args: Record<string, unknown>, ctx: 
     }
     case "set_electric_brief": {
       if (!fp) return { ok: false, summary: "needs a floor plan", data: { error: "Upload a floor plan first." } };
-      const keys = { smart_level: "smartLevel", water_heater: "waterHeater", kitchen: "kitchen", laundry: "laundry", install: "install", ac_rooms: "acRooms", ceiling_height_m: "ceilingH", panel_ways: "panelWays", main_breaker_a: "mainA", shelter_room_id: "shelterRoomId" } as const;
+      const keys = { smart_level: "smartLevel", protocol: "protocol", ac_type: "acType", water_heater: "waterHeater", kitchen: "kitchen", laundry: "laundry", install: "install", ac_rooms: "acRooms", ceiling_height_m: "ceilingH", floor_raise_mm: "floorRaiseMm", panel_ways: "panelWays", main_breaker_a: "mainA", shelter_room_id: "shelterRoomId" } as const;
       const input = Object.fromEntries(Object.entries(keys).filter(([k]) => args[k] !== undefined).map(([k, v]) => [v, args[k]]));
       d.electric = mergeElectric(d.electric, input, fp, d.market);
-      return { ok: true, summary: `${d.electric.smartLevel} · ${d.electric.install}`, data: { saved: d.electric, note: "Call auto_electrical to draft the design." } };
+      return { ok: true, summary: `${d.electric.smartLevel} · ${d.electric.acType ?? "split"} · ${d.electric.install}`, data: { saved: d.electric, note: "Call auto_electrical or auto_plumbing to draft the MEP design." } };
     }
     case "auto_electrical": {
       if (!fp) return { ok: false, summary: "needs a floor plan", data: { error: "Upload a floor plan first." } };
@@ -453,10 +465,35 @@ export async function runTool(name: string, args: Record<string, unknown>, ctx: 
           brief: plan.settings,
           devices,
           circuits: plan.circuits.map((c) => ({ id: c.id, purpose: CLASS_LABEL[c.cls].en, points: c.points.length, load_w: c.loadW, breaker_a: c.breakerA, cable_mm2: c.cableMm2, rcd: c.rcd, conduit_m: c.lengthM, voltage_drop_pct: c.dropPct, unrouted: c.unreached.length })),
+          network_route: plan.dataRoute ? { points: plan.dataRoute.points.length, cat6_m: plan.dataRoute.lengthM, unrouted: plan.dataRoute.unreached.length } : null,
+          wireless_coverage: plan.wireless ? { aps_added: plan.wireless.aps.length, rooms: plan.wireless.rooms } : null,
+          refrigerant_pipe: plan.refrigerant ? { marked_outdoor: plan.refrigerant.marked, indoor_units: plan.refrigerant.indoorPoints.length, length_m: plan.refrigerant.lengthM } : null,
           issues: plan.issues.map((i) => ({ level: i.level, message: i.message.en })),
           totals: plan.totals,
           concept_only: true,
           note: plan.panel ? "Sizing, loads and limits are sample values. A licensed electrician must verify before work." : "Ask the user to mark the existing electrical panel in the Water & electrical editor, then run auto_electrical again.",
+        },
+        artifact: chatArtifact(d, "electrical"),
+      };
+    }
+    case "auto_plumbing": {
+      if (!fp) return { ok: false, summary: "needs a floor plan", data: { error: "Upload a floor plan first." } };
+      const plan = plumbingPlan({ fp, utilityPoints: d.utilityPoints, settings: d.electric, market: d.market });
+      const fixtures: Record<string, number> = {};
+      for (const f of plan.fixtures) fixtures[PLUMB_KIND_LABEL[f.kind].en] = (fixtures[PLUMB_KIND_LABEL[f.kind].en] ?? 0) + 1;
+      return {
+        ok: true,
+        summary: plan.supply || plan.stacks.length ? `${plan.runs.length} runs · ${plan.fixtures.length} fixtures` : "needs inlet & stack",
+        data: {
+          status: plan.supply && plan.stacks.length ? "drafted" : "needs_origins",
+          supply_marked: !!plan.supply,
+          stacks_marked: plan.stacks.length,
+          fixtures,
+          runs: plan.runs.map((r) => ({ id: r.id, system: PLUMB_SYSTEM_LABEL[r.system].en, pipe_mm: r.pipeMm, fixtures: r.fixtures.length, length_m: r.lengthM, farthest_m: r.farthestM, fall_mm: r.fallMm, crosses_dry_room: r.crossesDryRoom, unrouted: r.unreached.length })),
+          issues: plan.issues.map((i) => ({ level: i.level, message: i.message.en })),
+          totals: plan.totals,
+          concept_only: true,
+          note: plan.supply && plan.stacks.length ? "Concept plumbing sketch with sample diameters and 1.5-2% drainage slopes. A licensed plumber must verify on site." : "Ask the user to mark the existing water inlet and drain stack(s) in Water & electrical, then run auto_plumbing again.",
         },
         artifact: chatArtifact(d, "electrical"),
       };

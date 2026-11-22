@@ -3,11 +3,12 @@
 import { object } from "../importPlan";
 import { findMarket } from "../markets";
 import {
-  INSTALL_METHODS, KITCHEN_APPLIANCES, LAUNDRY_APPLIANCES, SMART_LEVELS, WATER_HEATERS,
+  AC_TYPES, INSTALL_METHODS, KITCHEN_APPLIANCES, LAUNDRY_APPLIANCES, SMART_LEVELS, SMART_PROTOCOLS, WATER_HEATERS,
   type ElectricSettings, type Floorplan, type KitchenAppliance, type LaundryAppliance,
 } from "../types";
 
 export const DEFAULT_CEILING_H = 2.6;
+export const DEFAULT_FLOOR_RAISE_MM = 80;
 
 /** 新加坡组屋墙体改动限制多，明线槽很常见；其他市场默认暗埋 */
 export function defaultElectric(market: string): ElectricSettings {
@@ -17,6 +18,8 @@ export function defaultElectric(market: string): ElectricSettings {
     kitchen: ["hob"],
     laundry: ["washer"],
     install: market.toUpperCase() === "SG" ? "trunking" : "concealed",
+    acType: "split",
+    protocol: "wifi",
   };
 }
 
@@ -25,7 +28,13 @@ export function defaultAcRooms(fp: Floorplan): string[] {
   return fp.rooms.filter((r) => r.kind === "bedroom" || r.kind === "living").map((r) => r.id);
 }
 
-export type ResolvedElectric = ElectricSettings & { acRooms: string[]; ceilingH: number };
+export type ResolvedElectric = ElectricSettings & {
+  acRooms: string[];
+  ceilingH: number;
+  acType: (typeof AC_TYPES)[number];
+  protocol: (typeof SMART_PROTOCOLS)[number];
+  floorRaiseMm: number;
+};
 
 /** 计算时用的完整设置：补默认值、丢掉户型里已经不存在的房间 */
 export function resolveElectric(settings: ElectricSettings | undefined, fp: Floorplan, market: string): ResolvedElectric {
@@ -36,6 +45,9 @@ export function resolveElectric(settings: ElectricSettings | undefined, fp: Floo
     ...s,
     acRooms: (s.acRooms ?? defaultAcRooms(fp)).filter((id) => ids.has(id) && id !== shelterRoomId),
     ceilingH: s.ceilingH ?? DEFAULT_CEILING_H,
+    acType: s.acType ?? "split",
+    protocol: s.protocol ?? "wifi",
+    floorRaiseMm: s.floorRaiseMm ?? DEFAULT_FLOOR_RAISE_MM,
     shelterRoomId,
   };
 }
@@ -68,6 +80,8 @@ export function mergeElectric(base: ElectricSettings | undefined, input: unknown
   if (raw.kitchen !== undefined) out.kitchen = pickAll<KitchenAppliance>(KITCHEN_APPLIANCES, raw.kitchen, "kitchen");
   if (raw.laundry !== undefined) out.laundry = pickAll<LaundryAppliance>(LAUNDRY_APPLIANCES, raw.laundry, "laundry");
   if (raw.install !== undefined) out.install = pick(INSTALL_METHODS, raw.install, "install");
+  if (raw.acType !== undefined) out.acType = pick(AC_TYPES, raw.acType, "acType");
+  if (raw.protocol !== undefined) out.protocol = pick(SMART_PROTOCOLS, raw.protocol, "protocol");
   if (raw.acRooms !== undefined) {
     if (cleared("acRooms")) delete out.acRooms;
     else {
@@ -75,7 +89,7 @@ export function mergeElectric(base: ElectricSettings | undefined, input: unknown
       out.acRooms = [...new Set(raw.acRooms as string[])];
     }
   }
-  for (const [key, min, max, integer] of [["ceilingH", 2.2, 4, false], ["panelWays", 1, 60, true], ["mainA", 10, 200, true]] as const) {
+  for (const [key, min, max, integer] of [["ceilingH", 2.2, 4, false], ["floorRaiseMm", 20, 250, true], ["panelWays", 1, 60, true], ["mainA", 10, 200, true]] as const) {
     if (raw[key] === undefined) continue;
     if (cleared(key)) delete out[key];
     else out[key] = range(raw[key], min, max, key, integer);

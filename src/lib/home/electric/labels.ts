@@ -4,8 +4,8 @@ import type { I18n } from "../types";
 export const tr = (en: string, hans: string, hant: string, ja: string): I18n => ({ en, "zh-Hans": hans, "zh-Hant": hant, ja });
 
 export const DEVICE_KINDS = [
-  "panel", "light", "fan", "switch", "socket", "tv", "desk", "ac", "water_heater", "hob", "oven", "hood", "fridge", "counter",
-  "dishwasher", "purifier", "disposer", "washer", "dryer", "rack", "mirror", "curtain", "doorbell", "data",
+  "panel", "light", "fan", "switch", "socket", "tv", "desk", "ac", "ac_outdoor", "thermostat", "water_heater", "hob", "oven", "hood", "fridge", "counter",
+  "dishwasher", "purifier", "disposer", "washer", "dryer", "rack", "mirror", "curtain", "doorbell", "data", "network_box", "ap",
 ] as const;
 export type DeviceKind = (typeof DEVICE_KINDS)[number];
 
@@ -23,6 +23,8 @@ export const DEVICE_LABEL: Record<DeviceKind, I18n> = {
   tv: tr("TV socket group", "电视插座组", "電視插座組", "テレビ用コンセント"),
   desk: tr("Desk sockets", "书桌插座", "書枱插座", "デスク用コンセント"),
   ac: tr("Air-con socket", "空调插座", "冷氣插座", "エアコン用コンセント"),
+  ac_outdoor: tr("Outdoor AC unit", "空调外机", "冷氣室外機", "エアコン室外機"),
+  thermostat: tr("AC wall thermostat", "空调温控面板", "冷氣溫控面板", "エアコンリモコン"),
   water_heater: tr("Water heater", "热水器", "熱水爐", "給湯器"),
   hob: tr("Induction hob", "电磁炉", "電磁爐", "IHコンロ"),
   oven: tr("Oven", "烤箱", "焗爐", "オーブン"),
@@ -39,6 +41,8 @@ export const DEVICE_LABEL: Record<DeviceKind, I18n> = {
   curtain: tr("Curtain motor power", "电动窗帘电源", "電動窗簾電源", "電動カーテン電源"),
   doorbell: tr("Doorbell / smart lock power", "门铃 / 智能门锁电源", "門鐘 / 智能門鎖電源", "ドアホン・スマートロック電源"),
   data: tr("Network point", "网口", "網絡插座", "LANコンセント"),
+  network_box: tr("Fibre / weak-current box", "光纤 / 弱电箱", "光纖 / 弱電箱", "光回線・弱電ボックス"),
+  ap: tr("Ceiling Wi-Fi AP", "吸顶无线 AP", "吸頂無線 AP", "天井Wi-Fiアクセスポイント"),
 };
 
 export const CLASS_LABEL: Record<CircuitClass, I18n> = {

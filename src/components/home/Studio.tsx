@@ -2,10 +2,12 @@
 
 // 房屋工作台：顶栏切房屋 / 切方案，左边对话，中间 3D / 平面 / 全景 / 效果图，右边到岸价和清单。
 // 户型、水电、送货条件属于房屋，在「房屋资料」里改，会同步到这间屋的所有方案。
-import { Component, useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { Component, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import dynamic from "next/dynamic";
 import { T, starters } from "./i18n";
 import type { Access } from "@/lib/home/types";
+import { electricalPlan } from "@/lib/home/electric/plan";
+import { plumbingPlan } from "@/lib/home/plumbing/plan";
 import { FinishControls, FloorplanImport, UtilityEditor, WallReview } from "./PlanTools";
 import { ElectricalPanel } from "./ElectricalPanel";
 import { ZhihuSignals } from "./ZhihuBits";
@@ -77,6 +79,7 @@ export default function Studio({ homeId }: { homeId: string }) {
   const [hl, setHl] = useState<string | null>(null);
   const [scope, setScope] = useState<string[]>([]); // 这一轮只改哪些房间；空 = 全屋
   const [tab, setTab] = useState<InspectorTab>("plan");
+  const [xray, setXray] = useState(false); // 3D 水电透视模式
   const [kanshanWave, setKanshanWave] = useState(false);
   const [toast, setToast] = useState<{ text: string; tone: "ok" | "warn" } | null>(null);
   const toastTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -95,6 +98,14 @@ export default function Studio({ homeId }: { homeId: string }) {
   const lang: Lang = st?.design.lang ?? "en";
   const fp = st?.design.awaitingFloorplan ? null : st?.design.importedFloorplan ?? presetFloorplan;
   const readyPlan = fp && (!st?.design.floorplanId || fp.id === st.design.floorplanId) ? fp : null;
+  const mepPlans = useMemo(() => {
+    if (!xray || !readyPlan || !st) return null;
+    const d = st.design;
+    return {
+      electrical: electricalPlan({ fp: readyPlan, placements: d.placements, utilityPoints: d.utilityPoints, settings: d.electric, market: d.market, lookup: (id) => catalog.get(id) }),
+      plumbing: plumbingPlan({ fp: readyPlan, utilityPoints: d.utilityPoints, settings: d.electric, market: d.market }),
+    };
+  }, [xray, readyPlan, st, catalog]);
   const t = (k: keyof typeof T) => T[k][lang];
   const { confirm: askConfirm, prompt: askPrompt, dialog: actionDialog } = useActionDialog(t);
   const chatAbort = useRef<AbortController | null>(null);
@@ -659,8 +670,16 @@ export default function Studio({ homeId }: { homeId: string }) {
             {(view === "design" || view === "plan") && readyPlan && (
               <span className="stage-badge">
                 {activeTitle} · {count(design.placements.length, t("itemsN"), lang)}
+                <button type="button" className={`xray-btn${xray ? " on" : ""}`} aria-pressed={xray} onClick={() => setXray((v) => !v)}>
+                  ⚡ {xray ? t("mepXrayOn") : t("mepXray")}
+                </button>
                 {undoN > 0 && <button type="button" className="undo-btn" disabled={locked} onClick={() => void undo()}>↩ {t("undo")}</button>}
               </span>
+            )}
+            {(view === "design" || view === "plan") && readyPlan && xray && (
+              <div className="xray-legend" aria-hidden="true">
+                <span><i style={{ background: "#eab308" }} />{t("mepXrayLegend")}</span>
+              </div>
             )}
             {(view === "design" || view === "plan") && readyPlan && !locked && design.placements.length > 0 && (
               <p className="drag-hint">{t("dragHint")}</p>
@@ -703,7 +722,7 @@ export default function Studio({ homeId }: { homeId: string }) {
                   <Scene3D floorplan={readyPlan} placements={design.placements} catalog={catalog} lang={lang} currency={cur} highlight={hl}
                     top={view === "plan"} finishes={design.finishes} panoramaRoom={view === "panorama" ? activeRoom ?? undefined : undefined}
                     onMove={(view === "design" || view === "plan") && !locked ? (uid, x, z) => void moveItem(uid, x, z) : undefined}
-                    units={units} focusRooms={scoped} />
+                    units={units} focusRooms={scoped} xray={xray && (view === "design" || view === "plan")} mep={mepPlans} />
                 </SceneBoundary>
               )}
               {readyPlan && photoRoom && (view === "photo" || view === "panorama") && (

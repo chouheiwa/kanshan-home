@@ -7,8 +7,8 @@ import { BREAKERS, CABLES, CABLE_FOR_BREAKER, COPPER_RHO, DROP_LIMIT, MIN_BREAKE
 export type CircuitDraft = { cls: CircuitClass; points: ElecPoint[] };
 const SHARED_ORDER = ["lighting", "general", "kitchen", "bathroom", "laundry"] as const;
 
-/** roomOrder：房间按离配电箱从近到远排好 */
-export function groupCircuits(points: ElecPoint[], roomOrder: string[]): CircuitDraft[] {
+/** roomOrder：房间按离配电箱从近到远排好。multi/ducted 空调合并为 1 路室外机专线 */
+export function groupCircuits(points: ElecPoint[], roomOrder: string[], opts?: { acType?: "split" | "multi" | "ducted" }): CircuitDraft[] {
   const rank = (id: string) => {
     const i = roomOrder.indexOf(id);
     return i < 0 ? roomOrder.length : i;
@@ -51,7 +51,11 @@ export function groupCircuits(points: ElecPoint[], roomOrder: string[]): Circuit
   }
   for (const cls of DEDICATED) {
     const list = points.filter((p) => p.cls === cls).sort((a, b) => rank(a.roomId) - rank(b.roomId));
-    for (const p of list) out.push({ cls, points: [p] });
+    if (cls === "ac" && (opts?.acType === "multi" || opts?.acType === "ducted") && list.length > 0) {
+      out.push({ cls, points: list });
+    } else {
+      for (const p of list) out.push({ cls, points: [p] });
+    }
   }
   return out;
 }

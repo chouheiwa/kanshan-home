@@ -1,12 +1,14 @@
-// 电路设计入口：点位 → 分回路 → 走线 → 检查 → 材料汇总。前后端共用，纯计算，不靠模型。
+// 电路设计入口：点位 → 分回路 → 走线（强电 + 弱电独立通道 + 多联机冷媒管）→ 覆盖与间距检查 → 材料汇总。前后端共用，纯计算。
+import { roomInterior } from "../geometry";
 import { pointInPolygon } from "../layout";
 import type { CatalogItem, ElectricSettings, Floorplan, I18n, Placement, UtilityPoint } from "../types";
 import { groupCircuits, sizeCircuit, type Sizing } from "./circuits";
 import { electricPoints, type ElecPoint } from "./fixtures";
-import { CLASS_LABEL, DEVICE_LABEL, tr, type CircuitClass } from "./labels";
+import { CLASS_LABEL, DEVICE_LABEL, tr, type CircuitClass, type DeviceKind } from "./labels";
 import { buildNetwork, routeTree, type P3 } from "./routing";
 import { DROP_LIMIT, SIMULTANEITY, marketVoltage, resolveElectric, type ResolvedElectric } from "./settings";
 import { dist, project, toSegment, wallIndex } from "./walls";
+import { checkStrongWeakClearance, evaluateWireless, type LowVoltageRoute, type WirelessCoverage } from "./wireless";
 
 export type Circuit = Sizing & {
   id: string;
@@ -21,14 +23,39 @@ export type Circuit = Sizing & {
   segments: { a: P3; b: P3 }[];
 };
 export type ElecIssue = { level: "info" | "warn" | "risk"; code: string; message: I18n; circuitId?: string; pointId?: string };
+export type RefrigerantRun = {
+  originId: string;
+  marked: boolean;
+  indoorPoints: string[];
+  lengthM: number;
+  unreached: string[];
+  segments: { a: P3; b: P3 }[];
+};
 export type ElectricalPlan = {
   settings: ResolvedElectric;
   voltage: number;
   panel?: ElecPoint;
+  networkBox?: ElecPoint;
+  acOutdoors: ElecPoint[];
   points: ElecPoint[];
   circuits: Circuit[];
+  dataRoute?: LowVoltageRoute;
+  wireless?: WirelessCoverage;
+  refrigerant?: RefrigerantRun;
   issues: ElecIssue[];
-  totals: { circuits: number; demandA: number; conduitM: number; cableM: Record<string, number>; boxes: number; junctions: number; neutralSwitches: number; dataPoints: number };
+  totals: {
+    circuits: number;
+    demandA: number;
+    conduitM: number;
+    cableM: Record<string, number>;
+    cat6M: number;
+    refrigerantM: number;
+    boxes: number;
+    junctions: number;
+    neutralSwitches: number;
+    dataPoints: number;
+    apCount: number;
+  };
 };
 
 export type PlanInput = {
@@ -42,6 +69,27 @@ export type PlanInput = {
 
 const r1 = (n: number) => Math.round(n * 10) / 10;
 
+function snapMarkedPoint(
+  fp: Floorplan,
+  idx: ReturnType<typeof wallIndex>,
+  marked: UtilityPoint,
+  id: string,
+  device: DeviceKind,
+  cls: CircuitClass,
+  h: number,
+  reason: I18n,
+): ElecPoint | undefined {
+  const room = fp.rooms.find((r) => pointInPolygon(marked, r.polygon));
+  const wall = room && [...(idx.byRoom.get(room.id) ?? [])].sort((a, b) => toSegment(a, marked) - toSegment(b, marked))[0];
+  if (!room || !wall) return undefined;
+  const at = Math.max(0.15, Math.min(wall.len - 0.15, project(wall, marked).s));
+  return {
+    id, device, cls, roomId: room.id, mount: "wall", wall: wall.index, s: at, h, loadW: 0,
+    at: { x: wall.a.x + wall.u.x * at, z: wall.a.z + wall.u.z * at },
+    reason,
+  };
+}
+
 export function electricalPlan(input: PlanInput): ElectricalPlan {
   const { fp, placements, market, lookup } = input;
   const s = resolveElectric(input.settings, fp, market);
@@ -51,18 +99,22 @@ export function electricalPlan(input: PlanInput): ElectricalPlan {
   const issues: ElecIssue[] = [];
   const roomName = (id: string) => fp.rooms.find((r) => r.id === id)?.name ?? tr(id, id, id, id);
 
-  // 配电箱：用户标的点，吸附到所在房间最近的墙上，离地 1.6m
-  const marked = input.utilityPoints?.find((p) => p.kind === "panel");
-  const panelRoom = marked && fp.rooms.find((r) => pointInPolygon(marked, r.polygon));
-  const panelWall = panelRoom && [...(idx.byRoom.get(panelRoom.id) ?? [])].sort((a, b) => toSegment(a, marked!) - toSegment(b, marked!))[0];
-  const panel: ElecPoint | undefined = panelWall && marked ? (() => {
-    const at = Math.max(0.15, Math.min(panelWall.len - 0.15, project(panelWall, marked).s));
-    return {
-      id: "panel", device: "panel", cls: "lighting", roomId: panelRoom!.id, mount: "wall", wall: panelWall.index, s: at, h: 1.6, loadW: 0,
-      at: { x: panelWall.a.x + panelWall.u.x * at, z: panelWall.a.z + panelWall.u.z * at },
-      reason: tr("Existing electrical panel (marked by you)", "现有配电箱（你标的位置）", "現有配電箱（你標嘅位置）", "既存の分電盤（指定位置）"),
-    };
-  })() : undefined;
+  // 1. 起点吸附：配电箱、光纤/弱电箱、空调外机
+  const markedPanel = input.utilityPoints?.find((p) => p.kind === "panel");
+  const panel = markedPanel
+    ? snapMarkedPoint(fp, idx, markedPanel, "panel", "panel", "lighting", 1.6, tr("Existing electrical panel (marked by you)", "现有配电箱（你标的位置）", "現有配電箱（你標嘅位置）", "既存の分電盤（指定位置）"))
+    : undefined;
+
+  const markedNetwork = input.utilityPoints?.find((p) => p.kind === "network");
+  const networkBox = markedNetwork
+    ? snapMarkedPoint(fp, idx, markedNetwork, "network", "network_box", "data", 0.5, tr("Existing fibre / weak-current box (marked by you)", "现有光纤 / 弱电箱（你标的位置）", "現有光纖 / 弱電箱（你標嘅位置）", "既存の光回線・弱電ボックス（指定位置）"))
+    : undefined;
+
+  const acOutdoors = (input.utilityPoints ?? [])
+    .filter((p) => p.kind === "ac_outdoor")
+    .map((pt, i) => snapMarkedPoint(fp, idx, pt, `ac-out-${i + 1}`, "ac_outdoor", "ac", 2.2, tr(`Outdoor AC unit #${i + 1} (marked by you)`, `空调外机 #${i + 1}（你标的位置）`, `冷氣室外機 #${i + 1}（你標嘅位置）`, `エアコン室外機 #${i + 1}（指定位置）`)))
+    .filter((x): x is ElecPoint => !!x);
+
   if (!panel) issues.push({ level: "warn", code: "no_panel", message: tr(
     "Mark the existing electrical panel in Water & electrical to route the circuits. Points and circuits below are a draft without routes.",
     "在「水电走线」里标出现有配电箱后才能走线。下面的点位和回路先按草案列出，没有走线。",
@@ -76,14 +128,36 @@ export function electricalPlan(input: PlanInput): ElectricalPlan {
     "分電盤がシェルター内に指定されています。シェルター内は配線できないため、位置を確認してください。",
   ) });
 
-  // 回路：房间按离配电箱从近到远
+  // 2. 无线智能覆盖与吸顶 AP 推荐（wireless 档位下贪心放 AP；ready/wireless 都可算覆盖）
+  let wireless: WirelessCoverage | undefined;
+  if (s.smartLevel === "wireless" || networkBox) {
+    const living = fp.rooms.find((r) => r.kind === "living") ?? fp.rooms[0];
+    const wifiOrigin = networkBox?.at ?? panel?.at ?? (living ? roomInterior(living.polygon) : { x: 0, z: 0 });
+    wireless = evaluateWireless(fp, idx, wifiOrigin, {
+      ceilingH: s.ceilingH,
+      shelterRoomId: s.shelterRoomId,
+      placeAps: s.smartLevel === "wireless",
+      protocol: s.protocol,
+    });
+    for (const ap of wireless.aps) points.push(ap);
+  }
+  if (s.smartLevel === "wired") {
+    issues.push({ level: "info", code: "wired_bus", message: tr(
+      "Wired smart-home bus (KNX / RS485 / DALI) requires a dedicated integrator for bus topology, DIN-rail relays and low-voltage dimming. Switches below include deep boxes + neutral as baseline.",
+      "有线全屋智能（KNX / RS485 / DALI）需专业系统集成商深化总线拓扑与强电箱 DIN 导轨模块。下方先按深底盒 + 零线预留基准输出。",
+      "有線全屋智能（KNX / RS485 / DALI）需要系統集成商深化總線拓撲同強電箱 DIN 模組。下方先按深底盒 + 零線預留基準輸出。",
+      "有線スマートホーム（KNX・DALI等）は専門業者によるバス設計が必要です。以下は深型ボックス・中性線ありの基準案です。",
+    ) });
+  }
+
+  // 3. 强电回路：房间按离配电箱从近到远
   const origin = panel?.at ?? fp.rooms[0]?.polygon[0];
   const roomOrder = [...fp.rooms].sort((a, b) => {
     const da = Math.min(...a.polygon.map((p) => dist(p, origin ?? p)));
     const db = Math.min(...b.polygon.map((p) => dist(p, origin ?? p)));
     return da - db;
   }).map((r) => r.id);
-  const drafts = groupCircuits(points.filter((p) => p.cls !== "data"), roomOrder);
+  const drafts = groupCircuits(points.filter((p) => p.cls !== "data"), roomOrder, { acType: s.acType });
   const net = panel ? buildNetwork(fp, idx, points, { H: s.ceilingH, install: s.install, shelter: s.shelterRoomId, panel }) : null;
 
   const circuits: Circuit[] = drafts.map((draft, i) => {
@@ -104,6 +178,76 @@ export function electricalPlan(input: PlanInput): ElectricalPlan {
       segments: tree.edges.map(([a, b]) => ({ a: net.nodes[a].p, b: net.nodes[b].p })),
     };
   });
+
+  // 4. 弱电独立走线（从光纤/弱电箱到全部网口与吸顶 AP，顶带降到 H - 0.35m，与强电顶带 H - 0.10m 保持 250mm 间距）
+  const dataPts = points.filter((p) => p.cls === "data");
+  let dataRoute: LowVoltageRoute | undefined;
+  if (networkBox && dataPts.length && networkBox.roomId !== s.shelterRoomId) {
+    const dataNet = buildNetwork(fp, idx, dataPts, {
+      H: s.ceilingH,
+      install: s.install,
+      shelter: s.shelterRoomId,
+      panel: networkBox,
+      bandY: Math.max(2.0, s.ceilingH - 0.35),
+      includeData: true,
+    });
+    const root = dataNet.deviceNode.get(networkBox.id)!;
+    const terms = dataPts.map((p) => dataNet.deviceNode.get(p.id)).filter((n): n is number => n !== undefined);
+    const tree = routeTree(dataNet, root, terms);
+    const reachedIds = new Set([...tree.reached].map((n) => dataNet.nodes[n].device));
+    dataRoute = {
+      originId: networkBox.id,
+      points: dataPts.map((p) => p.id),
+      lengthM: r1(tree.lengthM),
+      bends: tree.bends,
+      unreached: dataPts.filter((p) => !reachedIds.has(p.id)).map((p) => p.id),
+      segments: tree.edges.map(([a, b]) => ({ a: dataNet.nodes[a].p, b: dataNet.nodes[b].p })),
+    };
+  }
+
+  // 5. 多联机（System 3/4）或风管机：冷媒管路由（从空调外机到各室内机，走顶 H - 0.14m）
+  let refrigerant: RefrigerantRun | undefined;
+  const acIndoor = points.filter((p) => p.device === "ac");
+  if ((s.acType === "multi" || s.acType === "ducted") && acIndoor.length) {
+    const refOrigin = acOutdoors[0] ?? acIndoor[0];
+    const refNet = buildNetwork(fp, idx, acIndoor, {
+      H: s.ceilingH,
+      install: s.install,
+      shelter: s.shelterRoomId,
+      panel: acOutdoors[0] ? refOrigin : undefined,
+      bandY: Math.max(2.1, s.ceilingH - 0.14),
+    });
+    const root = refNet.deviceNode.get(refOrigin.id);
+    if (root !== undefined) {
+      const terms = acIndoor.map((p) => refNet.deviceNode.get(p.id)).filter((n): n is number => n !== undefined && n !== root);
+      const tree = routeTree(refNet, root, terms);
+      const reachedIds = new Set([...tree.reached].map((n) => refNet.nodes[n].device));
+      refrigerant = {
+        originId: refOrigin.id,
+        marked: !!acOutdoors[0],
+        indoorPoints: acIndoor.map((p) => p.id),
+        lengthM: r1(tree.lengthM),
+        unreached: acIndoor.filter((p) => p.id !== refOrigin.id && !reachedIds.has(p.id)).map((p) => p.id),
+        segments: tree.edges.map(([a, b]) => ({ a: refNet.nodes[a].p, b: refNet.nodes[b].p })),
+      };
+    }
+    if (s.acType === "ducted" && s.ceilingH < 2.75) {
+      issues.push({ level: "warn", code: "ducted_ceiling", message: tr(
+        `Ducted AC typically needs 280–320 mm ceiling drop. With ceiling height ${s.ceilingH} m, finished headroom may fall under 2.4 m; consider multi-split wall units instead.`,
+        `风管机通常需要 280–320mm 吊顶空间，当前层高 ${s.ceilingH} m，吊顶后净高可能低于 2.4m，建议评估是否改用壁挂一拖多。`,
+        `風管機一般要 280–320mm 假天花空間，目前樓底 ${s.ceilingH} m，造完假天花可能低過 2.4m，建議評估改用掛牆一拖多。`,
+        `ダクト式エアコンは天井懐 280〜320mm が必要です。天井高 ${s.ceilingH} m では仕上がり高が 2.4m を下回る恐れがあります。`,
+      ) });
+    }
+    if (!acOutdoors.length) {
+      issues.push({ level: "info", code: "no_ac_outdoor", message: tr(
+        "Mark the outdoor AC ledge in Water & electrical to measure exact refrigerant pipe runs from the condenser to each room.",
+        "在「水电走线」里标出空调外机位后，可精确测算外机到各房间内机的冷媒管长度。",
+        "喺「水電走線」標出冷氣室外機位，就可以準確計出外機到各房間內機嘅雪種喉長度。",
+        "「給排水・電気」でエアコン室外機の位置を指定すると、各室内機までの冷媒管長を正確に算出できます。",
+      ) });
+    }
+  }
 
   // ---------- 检查 ----------
   const label = (c: Circuit) => CLASS_LABEL[c.cls];
@@ -172,28 +316,77 @@ export function electricalPlan(input: PlanInput): ElectricalPlan {
     `${roomName(sk.roomId)["zh-Hant"]}嘅${DEVICE_LABEL[sk.device]["zh-Hant"]}：牆上搵唔到空位，請現場定位。`,
     `${roomName(sk.roomId).ja}の${DEVICE_LABEL[sk.device].ja}：壁に空きがないため現場で位置を決めてください。`,
   ) });
-  const dataPoints = points.filter((p) => p.cls === "data").length;
-  if (dataPoints) issues.push({ level: "info", code: "data", message: tr(
-    `${dataPoints} network points are placed; network cabling from the fibre point is routed in phase 2.`,
-    `已定位 ${dataPoints} 个网口；从光纤入户点出发的网线走线在第 2 阶段做。`,
-    `已定位 ${dataPoints} 個網絡插座；由光纖入戶點出發嘅網線走線喺第 2 階段做。`,
-    `LANコンセント ${dataPoints} 箇所を配置しました。光回線の引込点からの配線は第2段階で行います。`,
-  ) });
+
+  const dataPoints = dataPts.length;
+  const apCount = wireless?.aps.length ?? 0;
+  if (dataPoints && !dataRoute) {
+    issues.push({ level: "info", code: "data", message: tr(
+      `${dataPoints} network point(s) placed. Mark the fibre / weak-current box in Water & electrical to route independent Cat6 conduits.`,
+      `已定位 ${dataPoints} 个弱电网口${apCount ? `（含 ${apCount} 个吸顶 AP）` : ""}；在「水电走线」里标出光纤/弱电箱后自动生成独立六类网线走线。`,
+      `已定位 ${dataPoints} 個弱電網口${apCount ? `（含 ${apCount} 個吸頂 AP）` : ""}；喺「水電走線」標出光纖／弱電箱後會自動生成獨立六類網線走線。`,
+      `LANポイント ${dataPoints} 箇所を配置しました。「給排水・電気」で光回線ボックスを指定すると独立したCat6配線経路を作成します。`,
+    ) });
+  } else if (dataRoute) {
+    issues.push({ level: "info", code: "data_routed", message: tr(
+      `Low-voltage network routed from fibre box to ${dataPoints} point(s) (${dataRoute.lengthM} m Cat6) along an independent ceiling band separated from power circuits.`,
+      `弱电网线已从弱电箱独立路由至 ${dataPoints} 个点位（约 ${dataRoute.lengthM} m 六类线），顶带与强电分层错开防干扰。`,
+      `弱電網線已由弱電箱獨立路由到 ${dataPoints} 個點位（約 ${dataRoute.lengthM} m 六類線），頂帶同強電分層錯開防干擾。`,
+      `光回線ボックスから ${dataPoints} 箇所へ独立した弱電経路（Cat6 約 ${dataRoute.lengthM} m）を作成しました。`,
+    ) });
+    if (dataRoute.unreached.length) {
+      issues.push({ level: "warn", code: "data_unreached", message: tr(
+        `Low-voltage network: ${dataRoute.unreached.length} data point(s) could not be reached from the fibre box.`,
+        `弱电走线：有 ${dataRoute.unreached.length} 个网口无法从弱电箱连通，请核对门位与承重墙线索。`,
+        `弱電走線：有 ${dataRoute.unreached.length} 個網口無法由弱電箱連通，請核對門位同承重牆線索。`,
+        `弱電配線：${dataRoute.unreached.length} 箇所が光回線ボックスから到達できません。`,
+      ) });
+    }
+  }
+  const clearances = checkStrongWeakClearance(points);
+  if (clearances.length) {
+    issues.push({ level: "info", code: "sw_clearance", message: tr(
+      `${clearances.length} network point(s) sit within 300 mm of a power drop on the same wall (closest ${Math.min(...clearances.map((c) => c.gapMm))} mm). Keep conduits ≥ 300 mm apart or wrap crossings in shielding foil.`,
+      `有 ${clearances.length} 处网口与同墙强电竖管间距不足 300mm（最近 ${Math.min(...clearances.map((c) => c.gapMm))} mm）。施工时请拉开 ≥ 300mm 间距，或交叉处包锡箔纸防电磁干扰。`,
+      `有 ${clearances.length} 處網口同牆強電豎管間距唔夠 300mm（最近 ${Math.min(...clearances.map((c) => c.gapMm))} mm）。施工時請拉開 ≥ 300mm 或交叉處包錫紙防干擾。`,
+      `${clearances.length} 箇所でLAN配管と強電縦配管が 300mm 未満に近接しています（最小 ${Math.min(...clearances.map((c) => c.gapMm))} mm）。300mm 以上離すか交差部をシールド処理してください。`,
+    ) });
+  }
+  if (wireless) {
+    const weakRooms = wireless.rooms.filter((r) => r.quality === "weak");
+    if (weakRooms.length) {
+      issues.push({ level: "warn", code: "wifi_weak", message: tr(
+        `Estimated Wi-Fi signal is weak (< -75 dBm) in ${weakRooms.map((r) => roomName(r.roomId).en).join(", ")}. Switch Smart home to "Wireless + AP" to add ceiling APs.`,
+        `估算无线信号较弱（< -75 dBm）的房间：${weakRooms.map((r) => roomName(r.roomId)["zh-Hans"]).join("、")}。可在需求单切到「无线全屋智能」自动补吸顶 AP。`,
+        `估算無線訊號較弱（< -75 dBm）嘅房間：${weakRooms.map((r) => roomName(r.roomId)["zh-Hant"]).join("、")}。可喺需求單轉做「無線全屋智能」自動加吸頂 AP。`,
+        `${weakRooms.map((r) => roomName(r.roomId).ja).join("・")} はWi-Fi電波が弱い予測（-75 dBm未満）です。「ワイヤレス＋AP」へ切り替えると天井APを追加します。`,
+      ) });
+    } else if (apCount) {
+      issues.push({ level: "info", code: "wifi_ok", message: tr(
+        `Added ${apCount} ceiling PoE AP(s) for full ${s.protocol.toUpperCase()} / 5 GHz coverage across all dry rooms.`,
+        `已自动规划 ${apCount} 个吸顶 PoE AP，全屋干区 ${s.protocol.toUpperCase()} / 5GHz 信号均达标（≥ -65 dBm）。`,
+        `已自動規劃 ${apCount} 個吸頂 PoE AP，全屋乾區 ${s.protocol.toUpperCase()} / 5GHz 訊號全部達標（≥ -65 dBm）。`,
+        `天井PoE APを ${apCount} 台追加し、全居室で ${s.protocol.toUpperCase()}・5GHz が良好（-65 dBm以上）になりました。`,
+      ) });
+    }
+  }
 
   // ---------- 材料：一管一回路；电线按火、零、地三根算 ----------
   const cableM: Record<string, number> = {};
   for (const c of circuits) cableM[String(c.cableMm2)] = r1((cableM[String(c.cableMm2)] ?? 0) + c.lengthM * 3);
   return {
-    settings: s, voltage, panel, points, circuits, issues,
+    settings: s, voltage, panel, networkBox, acOutdoors, points, circuits, dataRoute, wireless, refrigerant, issues,
     totals: {
       circuits: circuits.length,
       demandA,
       conduitM: r1(circuits.reduce((sum, c) => sum + c.lengthM, 0)),
       cableM,
+      cat6M: dataRoute?.lengthM ?? 0,
+      refrigerantM: refrigerant?.lengthM ?? 0,
       boxes: points.filter((p) => p.mount === "wall").length,
       junctions: circuits.reduce((sum, c) => sum + c.junctions, 0),
       neutralSwitches,
       dataPoints,
+      apCount,
     },
   };
 }

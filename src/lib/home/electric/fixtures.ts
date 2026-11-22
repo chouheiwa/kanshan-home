@@ -51,7 +51,8 @@ const R = {
   light: tr("Ceiling light", "顶灯", "天花燈", "シーリングライト"),
   curtain: tr("Power at one end of the curtain box for a motorised curtain", "窗帘盒一端预留电动窗帘电源", "窗簾盒一邊預留電動窗簾電源", "カーテンボックスの端に電動カーテン用電源"),
   doorbell: tr("Power for a video doorbell or smart lock by the entrance", "入户门旁预留可视门铃 / 智能门锁电源", "大門旁預留視像門鐘 / 智能門鎖電源", "玄関横にドアホン・スマートロック用電源"),
-  data: tr("Network point (cabling comes in phase 2)", "网口（网线走线在第 2 阶段）", "網絡插座（網線走線喺第 2 階段）", "LANコンセント（配線は第2段階）"),
+  data: tr("Network point (Cat6 low-voltage run from weak-current box)", "网口（六类网线独立弱电通道）", "網絡插座（六類網線獨立弱電通道）", "LANコンセント（弱電ボックスからのCat6配線）"),
+  thermostat: tr("Wall thermostat for ducted air-con, 1.4 m high near door", "风管机墙面温控面板，离地 1.4m，靠门安装", "風管機牆面溫控面板，離地 1.4m，近門安裝", "ダクト式エアコンの壁面リモコン（高さ1.4m）"),
 };
 
 function acReason(btu: number, exterior: boolean): I18n {
@@ -214,7 +215,7 @@ export function electricPoints(fp: Floorplan, placements: Placement[], lookup: (
       continue;
     }
     sw.serves = r.id;
-    if (s.smartLevel === "ready") sw.neutral = true;
+    if (s.smartLevel !== "none") sw.neutral = true;
     switches.set(r.id, sw);
     if (r.kind === "bedroom" || r.kind === "living" || (r.kind === "other" && r.area >= 6))
       place({ device: "socket", cls: "general", wall: wallAt(idx, sw.roomId, sw.wall)!, s: sw.s!, h: 0.3, loadW: 150, reason: R.doorSocket, maxShift: 0.6 });
@@ -244,6 +245,13 @@ export function electricPoints(fp: Floorplan, placements: Placement[], lookup: (
     blockers.push({ wall: best.wall, s0: best.at - 0.5, s1: best.at + 0.5, bottom: 2.1, top: H });
     const dir = best.at + 0.65 <= best.wall.len - 0.15 ? 1 : -1;
     place({ device: "ac", cls: "ac", wall: best.wall, s: best.at + dir * 0.65, h: 2.2, loadW, reason, maxShift: 0.3, ignoreShower: true });
+    if (s.acType === "ducted") {
+      const sw = switches.get(id);
+      const swWall = sw && wallAt(idx, id, sw.wall);
+      if (swWall && sw) {
+        place({ device: "thermostat", cls: "ac", wall: swWall, s: sw.s! + 0.25, h: 1.4, loadW: 10, reason: R.thermostat, maxShift: 0.6, quiet: true });
+      }
+    }
   }
 
   // ---------- 厨房 ----------
@@ -313,8 +321,8 @@ export function electricPoints(fp: Floorplan, placements: Placement[], lookup: (
     if (s.laundry.includes("rack")) ceiling("rack", "laundry", laundry.id, roomInterior(laundry.polygon), 200, R.rack);
   }
 
-  // ---------- 智能预留 ----------
-  if (s.smartLevel === "ready") {
+  // ---------- 智能预留 / 无线智能 ----------
+  if (s.smartLevel !== "none") {
     for (const r of rooms.filter((x) => x.kind === "bedroom" || x.kind === "living")) {
       const win = windows.get(r.id);
       if (!win) continue;

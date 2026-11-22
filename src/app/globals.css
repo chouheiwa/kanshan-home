@@ -998,3 +998,18 @@ picture.kanshan { display: contents; }
 .fd-bar i { display: block; height: 8px; border-radius: 4px; background: var(--brand); }
 .fd-bar small { text-align: right; color: var(--muted); font-variant-numeric: tabular-nums; }
 .fd-comments { padding-left: 20px; line-height: 1.7; }
+
+/* ---------- 水电全栈：三标签切换 / 无线覆盖 / 墙面展开图 / 3D 透视 ---------- */
+.mep-tabs { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 4px; background: var(--bg-deep); border-radius: 999px; padding: 4px; }
+.mep-tabs button { border: 0; background: transparent; border-radius: 999px; padding: 7px 10px; font-size: 13px; font-weight: 500; color: var(--ink-2); display: inline-flex; align-items: center; justify-content: center; gap: 6px; cursor: pointer; }
+.mep-tabs button[aria-selected="true"] { background: var(--panel); color: var(--ink); font-weight: 600; box-shadow: 0 1px 4px rgba(36, 28, 22, 0.14); }
+.wifi-grid { display: flex; flex-wrap: wrap; gap: 6px; }
+.wifi-pill { display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px; border-radius: 999px; font-size: 12px; background: var(--bg); border: 1px solid var(--line); }
+.wifi-pill.good { background: var(--ok-bg); color: var(--ok); border-color: rgba(61, 90, 64, 0.25); }
+.wifi-pill.fair { background: var(--warn-bg); color: #5f4120; }
+.wifi-pill.weak { background: var(--risk-bg); color: var(--risk); }
+.elevation-svg { width: 100%; height: auto; max-height: 360px; display: block; background: var(--bg); border-radius: 12px; border: 1px solid var(--line); }
+.stage-badge .xray-btn { margin-left: 8px; font: inherit; font-size: 12px; padding: 2px 10px; border: 1px solid var(--line-2); border-radius: 999px; background: var(--panel); color: var(--ink); cursor: pointer; pointer-events: auto; }
+.stage-badge .xray-btn.on { background: #1e293b; color: #fff; border-color: #1e293b; }
+.xray-legend { position: absolute; left: 14px; bottom: 14px; z-index: 6; padding: 4px 10px; border-radius: 999px; background: rgba(30, 41, 59, 0.85); color: #f8fafc; font-size: 11px; pointer-events: none; }
+.xray-legend i { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 6px; vertical-align: middle; }

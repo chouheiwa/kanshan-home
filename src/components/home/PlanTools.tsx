@@ -34,7 +34,7 @@ const copy = {
   failed: ["The plan could not be saved. Try again.", "戶型儲存失敗，請再試。", "間取りを保存できませんでした。", "户型保存失败，请重试。"],
   confirm: ["I checked the room outlines and scale.", "我已核對房間輪廓同尺寸。", "部屋の輪郭と縮尺を確認しました。", "我已核对房间轮廓和尺寸。"],
   structural: ["Orange marks walls to verify. Check the original structural drawings with a qualified professional before any alteration.", "橙色標出待核實牆體。拆改前請合資格專業人士核對原建築結構圖。", "橙色は要確認の壁です。変更前に専門家に構造図面の確認を依頼してください。", "橙色标出的是待核实墙体。拆改前请让有资质的专业人士核对原建筑结构图。"],
-  source: ["Mark the existing panel, water inlet and drain stack. Then mark the outlets and fixtures you want.", "先標出現有配電箱、入水位同排水立管，再標想要嘅插座同設備。", "既存の分電盤・給水口・排水立管を指定し、コンセントや器具の位置を追加します。", "先标出现有配电箱、进水口和排水立管，再标出想要的插座和设备。"],
+  source: ["Mark the existing panel, water inlet, drain stack(s), fibre box and outdoor AC ledge. Then add any extra outlets or fixtures.", "先標出現有配電箱、入水位、排水立管（可標多條）、弱電箱同冷氣室外機位。", "既存の分電盤・給水口・排水立管（複数可）・光回線ボックス・室外機位置を指定します。", "先标出现有配电箱、进水口、排水立管（可标多根）、弱电箱和空调外机位。"],
   caution: ["Concept sketch for site review. A qualified professional should verify routing, levels, drainage falls and protections before installation.", "走線草案供現場覆核。施工前由合資格專業人士確認路徑、標高、排水坡度同保護措施。", "現地確認用の概略図です。施工前に専門家が配線・配管経路、高さ、排水勾配、保護設備を確認してください。", "走线草案仅供现场复核。施工前须由有资质的专业人士确认路径、标高、排水坡度和保护措施。"],
   pending: ["%s points have no route. Check the source and verified doors.", "%s 個點位未搵到路徑，請核對起點同門位。", "%s 点の経路を作成できません。起点と確認済みのドアを確認してください。", "%s 个点位没有找到路径，请核对起点和门位。"],
   undo: ["Undo point", "撤銷點位", "点を取り消す", "撤销点位"],
@@ -42,7 +42,9 @@ const copy = {
   save: ["Save", "儲存", "保存", "保存"],
   panel: ["Electrical panel", "配電箱", "分電盤", "配电箱"],
   supply: ["Water inlet", "入水位", "給水口", "进水口"],
-  stack: ["Drain stack", "排水立管", "排水立管", "排水立管"],
+  stack: ["Drain stack (multi)", "排水立管（可多標）", "排水立管（複数可）", "排水立管（可标多根）"],
+  network: ["Fibre / weak-current box", "光纖 / 弱電箱", "光回線・弱電ボックス", "光纤 / 弱电箱"],
+  ac_outdoor: ["Outdoor AC ledge (multi)", "冷氣外機位（可多標）", "室外機位置（複数可）", "空调外机位（可标多个）"],
   power: ["Outlet", "插座", "コンセント", "插座"],
   water: ["Water fixture", "用水設備", "給水器具", "用水设备"],
   drain: ["Drain point", "排水點", "排水口", "排水点"],
@@ -83,7 +85,13 @@ function Modal({ children, title, onClose, closeLabel }: { children: ReactNode; 
 
 export type Drawing = Floorplan & Partial<Pick<ImportedFloorplan, "wallClues">>;
 type DiagramRoutes = ReturnType<typeof utilityRoutes>;
-const colours = { panel: "#955315", power: "#955315", supply: "#205baa", water: "#205baa", stack: "#137564", drain: "#137564" };
+const colours: Record<UtilityPoint["kind"], string> = {
+  panel: "#955315", power: "#955315",
+  supply: "#205baa", water: "#205baa",
+  stack: "#137564", drain: "#137564",
+  network: "#7c3aed",
+  ac_outdoor: "#0f766e",
+};
 
 /** children：叠加在户型上的 SVG（坐标 = 户型米制坐标，y 轴即 z） */
 export function PlanDiagram({ fp, lang, points = [], routes = [], onPick, children }: { fp: Drawing; lang: Lang; points?: UtilityPoint[]; routes?: DiagramRoutes; onPick?: (p: Pt) => void; children?: ReactNode }) {
@@ -249,11 +257,13 @@ export function UtilityEditor({ fp, initial, lang, onSave }: { fp: Drawing; init
       </div>
       <PlanDiagram fp={fp} lang={lang} points={points} routes={routes} onPick={(p) => {
         if (status === "saving" || !fp.rooms.some((r) => pointInPolygon(p, r.polygon))) return;
-        const base = kind === "panel" || kind === "supply" || kind === "stack" ? points.filter((point) => point.kind !== kind) : points;
-        if (base.length < 36) change([...base, { ...p, kind }]);
+        const singleOrigin = kind === "panel" || kind === "supply" || kind === "network";
+        const base = singleOrigin ? points.filter((point) => point.kind !== kind) : points;
+        if ((kind === "stack" || kind === "ac_outdoor") && base.filter((pt) => pt.kind === kind).length >= 4) return;
+        if (base.length < 48) change([...base, { ...p, kind }]);
       }} />
       <div className="plan-services small">
-        {(["power", "water", "drain"] as const).map((id) => <span key={id} style={{ color: colours[id] }}>● {t(id)}</span>)}
+        {(["panel", "supply", "stack", "network", "ac_outdoor"] as const).map((id) => <span key={id} style={{ color: colours[id] }}>● {t(id)}</span>)}
       </div>
       <div className="plan-toolbar">
         <button className="btn small-btn" disabled={!points.length || status === "saving"} onClick={() => change(points.slice(0, -1))}>{t("undo")}</button>

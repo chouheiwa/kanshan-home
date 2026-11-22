@@ -1,0 +1,134 @@
+// 水路点位推导（确定性规则，不靠模型）：由户型湿区房间（厨房、卫生间、阳台）和需求单推出冷热水与排水点位。
+import { roomInterior } from "../geometry";
+import { pointInPolygon } from "../layout";
+import type { Floorplan, I18n, Pt } from "../types";
+import { tr } from "../electric/labels";
+import type { ResolvedElectric } from "../electric/settings";
+import { along, dist, doorsOf, project, wallIndex, type Wall, type WallIndex } from "../electric/walls";
+import type { PlumbKind, PlumbSystem } from "./labels";
+
+export type PlumbFixture = {
+  id: string;
+  kind: PlumbKind;
+  roomId: string;
+  at: Pt;
+  h: number; // 出水口 / 排水口标高（米）
+  mount: "wall" | "floor";
+  wall?: number;
+  s?: number;
+  systems: PlumbSystem[];
+  drainDiameterMm?: 50 | 110;
+  reason: I18n;
+};
+
+const R = {
+  sink: tr("Kitchen sink (cold, hot & DN50 waste under counter)", "厨房水槽（台下冷热水角阀 + DN50 排水）", "廚房星盆（枱底冷熱水角閥 + DN50 排水）", "キッチンシンク（給水・給湯・DN50排水）"),
+  dishwasher: tr("Dishwasher cold inlet & shared DN50 drain beside sink", "洗碗机冷水口与排水，紧邻水槽", "洗碗碟機冷水口同排水，緊鄰星盆", "食洗機の給水・排水（シンク横）"),
+  purifier: tr("Under-sink purifier cold tee & waste line", "水槽下净水器冷水三通与浓缩水排水", "星盆底濾水器冷水三通同排水", "シンク下浄水器の分岐給水・排水"),
+  disposer: tr("Under-sink food waste disposer drain connection", "水槽下垃圾处理器排水接口", "星盆底廚餘機排水接口", "ディスポーザー排水接続"),
+  basin: tr("Bathroom basin near the door side (cold, hot & DN50 drain)", "浴室洗手盆，靠门一侧（冷热水 + DN50 排水）", "浴室洗手盆，近門嗰邊（冷熱水 + DN50 排水）", "洗面台（入口側、給水・給湯・DN50排水）"),
+  shower: tr("Shower mixer at the far end from the door (cold & hot, 1.1 m high)", "淋浴花洒，在离门最远一端（冷热水，离地 1.1m）", "淋浴花灑，喺離門最遠嗰邊（冷熱水，離地 1.1m）", "シャワー水栓（ドアから最も遠い側、高さ1.1m）"),
+  showerDrain: tr("Shower floor drain (DN50 trap)", "淋浴区地漏（DN50 存水弯）", "淋浴區地漏（DN50 隔氣）", "シャワー床排水口（DN50トラップ）"),
+  toilet: tr("Toilet cold angle valve & DN110 soil outlet", "马桶冷水角阀与 DN110 排污口", "坐廁冷水角閥同 DN110 排污口", "トイレ給水・DN110汚水管"),
+  heater: tr("Water heater cold inlet & hot outlet manifold", "热水器冷水进水与热水总出口", "熱水爐冷水入水同熱水總出口", "給湯器の給水入口・給湯出口"),
+  washer: tr("Washing machine cold tap (1.1 m) & DN50 drain", "洗衣机冷水龙头（离地 1.1m）与 DN50 排水", "洗衣機冷水龍頭（離地 1.1m）同 DN50 排水", "洗濯機水栓（高さ1.1m）とDN50排水"),
+  balconyDrain: tr("Balcony / laundry floor drain (DN50)", "阳台 / 洗衣区地漏（DN50）", "露台 / 洗衣區地漏（DN50）", "バルコニー・洗濯場床排水口（DN50）"),
+};
+
+const r3 = (n: number) => Math.round(n * 1000) / 1000;
+
+export function plumbingFixtures(fp: Floorplan, s: ResolvedElectric, idx: WallIndex = wallIndex(fp)): PlumbFixture[] {
+  const rooms = fp.rooms.filter((r) => r.id !== s.shelterRoomId);
+  const wallsOf = (id: string) => idx.byRoom.get(id) ?? [];
+  const doors = new Map(rooms.map((r) => [r.id, doorsOf(fp, idx, r.id)]));
+  const hasHot = s.waterHeater !== "none";
+  const out: PlumbFixture[] = [];
+  let seq = 0;
+
+  const wallPt = (kind: PlumbKind, wall: Wall, atS: number, h: number, systems: PlumbSystem[], reason: I18n, drainDiameterMm?: 50 | 110): PlumbFixture => {
+    const clamped = Math.max(0.2, Math.min(wall.len - 0.2, atS));
+    const p = along(wall, clamped);
+    const fx: PlumbFixture = {
+      id: `w${++seq}`, kind, roomId: wall.roomId, at: { x: r3(p.x), z: r3(p.z) }, h, mount: "wall",
+      wall: wall.index, s: r3(clamped), systems, reason,
+      ...(drainDiameterMm ? { drainDiameterMm } : {}),
+    };
+    out.push(fx);
+    return fx;
+  };
+
+  const floorPt = (kind: PlumbKind, roomId: string, at: Pt, systems: PlumbSystem[], reason: I18n, drainDiameterMm: 50 | 110 = 50): PlumbFixture => {
+    const fx: PlumbFixture = {
+      id: `w${++seq}`, kind, roomId, at: { x: r3(at.x), z: r3(at.z) }, h: 0.05, mount: "floor",
+      systems, drainDiameterMm, reason,
+    };
+    out.push(fx);
+    return fx;
+  };
+
+  // ---------- 厨房 ----------
+  for (const r of rooms.filter((x) => x.kind === "kitchen")) {
+    const walls = wallsOf(r.id).filter((w) => w.len >= 1.2);
+    const doorWalls = new Set(doors.get(r.id)!.map((d) => d.wall));
+    const counter = [...walls].sort((a, b) => (doorWalls.has(a) ? 1 : 0) - (doorWalls.has(b) ? 1 : 0) || b.len - a.len)[0] ?? wallsOf(r.id)[0];
+    if (!counter) continue;
+    const sinkS = counter.len / 3;
+    wallPt("sink", counter, sinkS, 0.5, hasHot ? ["cold", "hot", "drain"] : ["cold", "drain"], R.sink, 50);
+    if (s.kitchen.includes("dishwasher")) wallPt("dishwasher", counter, sinkS - 0.4, 0.45, ["cold", "drain"], R.dishwasher, 50);
+    if (s.kitchen.includes("purifier")) wallPt("purifier", counter, sinkS + 0.2, 0.45, ["cold", "drain"], R.purifier, 50);
+    if (s.kitchen.includes("disposer")) wallPt("disposer", counter, sinkS + 0.35, 0.4, ["drain"], R.disposer, 50);
+  }
+
+  // ---------- 卫生间 ----------
+  for (const r of rooms.filter((x) => x.kind === "bathroom")) {
+    const walls = wallsOf(r.id);
+    if (!walls.length) continue;
+    const door = doors.get(r.id)![0];
+    const doorAt = door?.at ?? walls[0].a;
+    const nonDoor = walls.filter((w) => w !== door?.wall);
+    const candidates = nonDoor.length ? nonDoor : walls;
+
+    // 1. 洗手盆：离门最近的非门墙
+    const basinWall = [...candidates].sort((a, b) => dist(along(a, a.len / 2), doorAt) - dist(along(b, b.len / 2), doorAt))[0];
+    const basinS = Math.max(0.35, Math.min(basinWall.len - 0.35, project(basinWall, doorAt).s));
+    wallPt("basin", basinWall, basinS, 0.55, hasHot ? ["cold", "hot", "drain"] : ["cold", "drain"], R.basin, 50);
+
+    // 2. 淋浴：离门最远的墙
+    const showerWall = [...candidates].sort((a, b) => dist(along(b, b.len / 2), doorAt) - dist(along(a, a.len / 2), doorAt))[0];
+    const showerS = showerWall.len / 2;
+    wallPt("shower", showerWall, showerS, 1.1, hasHot ? ["cold", "hot"] : ["cold"], R.shower);
+    const inside = roomInterior(r.polygon);
+    const shPos = along(showerWall, showerS);
+    const drainAt = { x: shPos.x + showerWall.n.x * 0.35, z: shPos.z + showerWall.n.z * 0.35 };
+    floorPt("floor_drain", r.id, pointInPolygon(drainAt, r.polygon) ? drainAt : inside, ["drain"], R.showerDrain, 50);
+
+    // 3. 马桶：优先选既不是淋浴也不是洗手盆的第三面墙，否则放到洗手盆同墙另一侧
+    const thirdWall = candidates.find((w) => w !== basinWall && w !== showerWall) ?? basinWall;
+    const toiletS = thirdWall === basinWall
+      ? (basinS < thirdWall.len / 2 ? Math.min(thirdWall.len - 0.35, basinS + 0.75) : Math.max(0.35, basinS - 0.75))
+      : thirdWall.len / 2;
+    wallPt("toilet", thirdWall, toiletS, 0.25, ["cold", "drain"], R.toilet, 110);
+
+    // 4. 热水器：离门最远墙的高位
+    if (hasHot) {
+      wallPt("water_heater", showerWall, Math.max(0.3, showerWall.len - 0.35), s.waterHeater === "storage" ? 1.9 : 1.75, ["cold", "hot"], R.heater);
+    }
+  }
+
+  // ---------- 洗衣（和厨房相邻的阳台优先，其次任意阳台，否则厨房） ----------
+  const kitchens = rooms.filter((x) => x.kind === "kitchen").map((x) => x.id);
+  const balconies = rooms.filter((x) => x.kind === "balcony");
+  const laundry = balconies.find((b) => idx.shared.some((sp) => (sp.a.roomId === b.id && kitchens.includes(sp.b.roomId)) || (sp.b.roomId === b.id && kitchens.includes(sp.a.roomId))))
+    ?? balconies[0] ?? rooms.find((x) => x.kind === "kitchen");
+  if (laundry && s.laundry.includes("washer")) {
+    const doorWalls = new Set(doors.get(laundry.id)!.map((d) => d.wall));
+    const wall = wallsOf(laundry.id).filter((w) => !doorWalls.has(w)).sort((a, b) => b.len - a.len)[0] ?? wallsOf(laundry.id)[0];
+    if (wall) {
+      wallPt("washer", wall, wall.len / 2, 1.1, ["cold", "drain"], R.washer, 50);
+      const fd = { x: along(wall, wall.len / 2).x + wall.n.x * 0.35, z: along(wall, wall.len / 2).z + wall.n.z * 0.35 };
+      if (laundry.kind === "balcony") floorPt("floor_drain", laundry.id, pointInPolygon(fd, laundry.polygon) ? fd : roomInterior(laundry.polygon), ["drain"], R.balconyDrain, 50);
+    }
+  }
+
+  return out;
+}
