@@ -65,3 +65,8 @@ next-env.d.ts
 
 # 真实楼盘数据（户型按 HDB 售楼资料描绘，版权归 HDB，不提交）
 /data/estates/
+
+# Playwright E2E 产物
+/.next-e2e/
+/playwright-report/
+/test-results/

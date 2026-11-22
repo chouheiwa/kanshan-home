@@ -1,0 +1,50 @@
+name: Agent Eval (Nightly)
+
+on:
+  schedule:
+    - cron: "0 2 * * *" # 每天北京时间 10:00 自动跑一轮真实大模型回归
+  workflow_dispatch:
+    inputs:
+      zhihu:
+        description: "同时测试知乎经验检索与逐字核对（消耗知乎直答额度）"
+        type: boolean
+        default: false
+
+jobs:
+  eval:
+    name: LLM Agent Regression
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - name: Guard API Key
+        run: |
+          if [ -z "${LLM_API_KEY}" ]; then
+            echo "未配置仓库 Secret LLM_API_KEY，跳过真实大模型回归。"
+            exit 0
+          fi
+        env:
+          LLM_API_KEY: ${{ secrets.LLM_API_KEY }}
+      - run: npm ci
+      - name: Run Agent Eval
+        if: ${{ secrets.LLM_API_KEY != '' }}
+        env:
+          KANSHAN_DB: /tmp/kanshan-eval.db
+          RATE_LIMIT: "0"
+          LLM_BASE_URL: ${{ secrets.LLM_BASE_URL || 'https://api.deepseek.com' }}
+          LLM_API_KEY: ${{ secrets.LLM_API_KEY }}
+          LLM_MODEL: ${{ secrets.LLM_MODEL || 'deepseek-chat' }}
+          ZHIHU_ACCESS_SECRET: ${{ secrets.ZHIHU_ACCESS_SECRET }}
+        run: |
+          FLAGS=""
+          if [ "${{ inputs.zhihu }}" = "true" ]; then FLAGS="--zhihu"; fi
+          npx tsx scripts/agent-eval.ts $FLAGS | tee eval-output.txt
+      - uses: actions/upload-artifact@v4
+        if: always() && hashFiles('eval-output.txt') != ''
+        with:
+          name: agent-eval-report
+          path: eval-output.txt
+          retention-days: 14

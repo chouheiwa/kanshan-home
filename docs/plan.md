@@ -155,3 +155,13 @@ WhatsApp 推送接入、支付托管、如视正式授权。
 | S-2 | 询价单快照与单品工艺增强（P0-2） | `rfq_tokens` 签发/报价时持久化规格快照（Migration v11）；业主后续增删改方案时工作台与回价页不丢失单据，展示精准变更 Diff；逐行展示款式色块 swatch 与单品级工艺标签（床垫内框建议改尺、带电电压插头认证、长者座高/扶手、儿童防倾倒/圆角/CPC、养猫防抓面料、实木含水率） |
 | S-3 | 工厂工作台筛选与车间导出（P0-3） | `/f/<token>` 支持状态 Tab（全部 / 待回价 / 已回价 / 已采用 / 交期急）、目的地筛选、单号/楼盘/款号搜索；一键复制「车间核价 / 排产单」与导出 UTF-8 BOM CSV（不含方案 id 与业主信息） |
 | S-4 | 同楼盘拼单阶梯价回价（P1） | 数据库新增 `group_quotes` 表，工作台拼单卡片支持直接提交/修改满户阶梯报价（每款基准价 + 1–4 档满户折扣与免送仓/免木架权益 + 按户贴标分包确认），通过 `/api/factory/<token>/group-quotes` 严格按厂 token 鉴权；实时反哺至同楼盘社群页 `/e/<id>` 与业主工作台 `GroupOrderCard`，展示当前户数已享优惠与「再差 K 户解锁下一档」促团提示 |
+
+---
+
+# v1.2 自动化测试与 CI 体系（2026-11-22）
+
+| # | 需求 | 验收标准 |
+|---|---|---|
+| QA-1 | GitHub Actions CI 模板 | `docs/ci/ci.yml`（复制到 `.github/workflows/` 启用）锁定 `.nvmrc` Node 22，每次 push / PR 自动执行 `npm run check`、`npm run build` 和 Playwright E2E；`docs/ci/agent-eval.yml` 支持每日定时与手动触发真实大模型回归 |
+| QA-2 | Playwright 端到端测试 | `playwright.config.ts` 自动拉起隔离临时库 `/tmp/kanshan-e2e.db` + `scripts/mock-llm.ts`，零外部 Key 跑通 5 条核心主链路（业主对话与货代核对、佛山工厂双边阶梯价与回价锁定、只读分享投票与 Token 轮换、390px 移动端无横向溢出、工作台多视图与四阶段右栏冒烟） |
+| QA-3 | 隐私与 Token 隔离巡检 | `scripts/security-privacy.test.ts` 随 `npm test` 每次必跑，集中验证所有对外 Token 路由与 `SANDBOX_MODE=1` 绝不泄露 `designId`、`homeId`、`ownerSid` 或跨厂 Token |

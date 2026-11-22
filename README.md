@@ -39,8 +39,14 @@
 npm install
 cp .env.example .env.local      # 填 LLM_API_KEY；知乎功能需要 ZHIHU_ACCESS_SECRET 或本机已登录的 zhihu-cli
 npm run dev                     # http://localhost:3000
-npm run check                   # TypeScript 类型检查 + 全部单元测试（不需要任何 key）
+npm run check                   # TypeScript 类型检查 + 全部单元测试与隐私边界测试（不需要任何 key）
+npm run test:e2e                # Playwright 端到端浏览器测试（自动起隔离库 + mock-llm，不需要任何 key）
 ```
+
+- **自动化测试与 CI**：
+  - `docs/ci/ci.yml`（复制到 `.github/workflows/` 即可启用）：Push / PR 自动执行 `npm run check`、`npm run build` 和 Playwright E2E（桌面端 + 移动端视口）；
+  - `docs/ci/agent-eval.yml`（复制到 `.github/workflows/` 即可启用）：每日定时 / 手动触发真实大模型回归（需配置仓库 Secret `LLM_API_KEY`）；
+  - `scripts/security-privacy.test.ts`：集中巡检 `/f/[token]`、`/q/[token]`、`/s/[token]`、`/e/[id]` 与 `SANDBOX_MODE=1` 的隐私与 Token 隔离边界。
 
 - **数据**：存在 SQLite（`data/kanshan.db`，`KANSHAN_DB` 可改路径）。第一次启动会自动导入旧版 `data/homes`、`data/designs` 下的 JSON 文件（原文件保留）。
 - **智能体回归测试**（需要 key）：`KANSHAN_DB=/tmp/eval.db npx tsx --env-file=.env.local scripts/agent-eval.ts`，16 条典型指令（含整套对标、按房间限定、家庭画像），最近两轮 16/16；工具调用成功率 97–98%（失败均为摆放引擎「放不下」守卫，智能体自行换位置恢复）（`docs/eval/latest.txt`）。
