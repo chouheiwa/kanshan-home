@@ -1,6 +1,6 @@
 // 楼盘的拼单：GET 公开列表（只有截单日、户数、合计体积）；POST 发起拼单 { designId, cutoff }
 import { findEstate } from "@/lib/home/estateStore";
-import { createGroup, groupMembers, listGroups, loadDesign } from "@/lib/home/store";
+import { createGroup, groupMembers, groupMembersBatch, listGroups, loadDesign } from "@/lib/home/store";
 import { summarise } from "@/lib/home/groupOrder";
 import { validDate } from "@/lib/home/timeline";
 import { object } from "@/lib/home/importPlan";
@@ -12,7 +12,9 @@ const today = () => new Date().toISOString().slice(0, 10);
 export async function GET(_req: Request, ctx: { params: Promise<{ id: string }> }) {
   const estate = findEstate((await ctx.params).id);
   if (!estate) return Response.json({ error: "not found" }, { status: 404 });
-  const groups = await Promise.all(listGroups(estate.id).map(async (g) => summarise(g, await groupMembers(g.id), estate.market, today())));
+  const rawGroups = listGroups(estate.id);
+  const membersByGroup = await groupMembersBatch(rawGroups.map((g) => g.id));
+  const groups = rawGroups.map((g) => summarise(g, membersByGroup.get(g.id) ?? [], estate.market, today()));
   return Response.json({ groups });
 }
 

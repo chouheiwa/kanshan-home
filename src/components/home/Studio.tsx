@@ -9,11 +9,8 @@ import type { Access } from "@/lib/home/types";
 import { electricalPlan } from "@/lib/home/electric/plan";
 import { plumbingPlan } from "@/lib/home/plumbing/plan";
 import { FinishControls, FloorplanImport, UtilityEditor, WallReview } from "./PlanTools";
-import { ElectricalPanel } from "./ElectricalPanel";
 import { ZhihuSignals } from "./ZhihuBits";
-import { GroupOrderCard } from "./GroupOrderCard";
 import { AccessCard, AdvisoryCard, ComparePlans, HomeVr } from "./StudioCards";
-import { RenderPanel } from "./RenderPanel";
 import { Bubble } from "./ChatBubble";
 import { FeedbackWidget } from "./Feedback";
 import { QuoteGloss } from "./QuoteGloss";
@@ -32,6 +29,9 @@ import { issueKey, suggestFixes } from "@/lib/home/fixes";
 import type { Household, Units } from "@/lib/home/types";
 
 const Scene3D = dynamic(() => import("./Scene3D"), { ssr: false, loading: () => <div className="scene-loading">3D…</div> });
+const ElectricalPanel = dynamic(() => import("./ElectricalPanel").then((m) => m.ElectricalPanel), { ssr: false, loading: () => <div className="scene-loading">…</div> });
+const RenderPanel = dynamic(() => import("./RenderPanel").then((m) => m.RenderPanel), { ssr: false, loading: () => <div className="scene-loading">…</div> });
+const GroupOrderCard = dynamic(() => import("./GroupOrderCard").then((m) => m.GroupOrderCard), { ssr: false });
 
 type State = { design: Design; budget: Budget; compliance: ComplianceIssue[] };
 type FpSummary = { id: string; name: Record<Lang, string>; blurb: Record<Lang, string>; market?: string; area: number; bedrooms: number };
@@ -40,6 +40,17 @@ type InspectorTab = "plan" | "check" | "order" | "tools";
 type DesignPatch = { market?: string; lang?: string; floorplanId?: string; access?: Partial<Access>; finishes?: Finishes; utilityPoints?: UtilityPoint[]; electric?: Record<string, unknown> | null; importedFloorplan?: ImportedFloorplan; expectedFloorplanRevision?: number; replacePlan?: boolean; title?: string; moveIn?: string | null; project?: string; orderStage?: { stage: string; done: boolean }; movePlacement?: { uid: string; x: number; z: number }; applyFix?: { uid: string; toItemId: string }; restore?: { placements: Placement[]; finishes?: Finishes }; gallery?: boolean; units?: Units; household?: Household; north?: number | null };
 type View = "design" | "plan" | "panorama" | "photo" | "walls" | "utilities" | "electrical" | "delivery";
 type RenderInfo = { id: string; status: string; quality: string; roomId: string };
+
+export type StudioInitialData = {
+  missing?: boolean;
+  fpList: FpSummary[];
+  catalog: CatalogItem[];
+  markets: Market[];
+  home?: HomeSummary;
+  state?: State;
+  presetFloorplan?: Floorplan | null;
+  renders?: RenderInfo[];
+};
 
 const PLAN_VIEWS = [["design", "view3d"], ["plan", "viewPlan"], ["panorama", "view360"], ["photo", "viewPhoto"]] as const;
 const HOME_VIEWS = [["walls", "homeWalls"], ["utilities", "tabUtilities"], ["electrical", "tabElectrical"], ["delivery", "homeDelivery"]] as const;
@@ -133,14 +144,14 @@ const ChatComposer = memo(function ChatComposer(props: {
   );
 });
 
-export default function Studio({ homeId }: { homeId: string }) {
-  const [presetFloorplan, setPresetFloorplan] = useState<Floorplan | null>(null);
-  const [catalog, setCatalog] = useState<Map<string, CatalogItem>>(new Map());
-  const [markets, setMarkets] = useState<Market[]>([]);
-  const [home, setHome] = useState<HomeSummary | null>(null);
-  const [missing, setMissing] = useState(false);
-  const [st, setSt] = useState<State | null>(null);
-  const [fpList, setFpList] = useState<FpSummary[]>([]);
+export default function Studio({ homeId, initial }: { homeId: string; initial?: StudioInitialData }) {
+  const [presetFloorplan, setPresetFloorplan] = useState<Floorplan | null>(() => initial?.presetFloorplan ?? null);
+  const [catalog, setCatalog] = useState<Map<string, CatalogItem>>(() => new Map((initial?.catalog ?? []).map((x) => [x.id, x])));
+  const [markets, setMarkets] = useState<Market[]>(() => initial?.markets ?? []);
+  const [home, setHome] = useState<HomeSummary | null>(() => initial?.home ?? null);
+  const [missing, setMissing] = useState(() => Boolean(initial?.missing));
+  const [st, setSt] = useState<State | null>(() => initial?.state ?? null);
+  const [fpList, setFpList] = useState<FpSummary[]>(() => initial?.fpList ?? []);
   const [view, setView] = useState<View>("design");
   const [panoramaRoom, setPanoramaRoom] = useState("");
   const [importOpen, setImportOpen] = useState(false);
@@ -148,15 +159,27 @@ export default function Studio({ homeId }: { homeId: string }) {
   const savingRef = useRef(false);
   const stageRef = useRef<HTMLElement>(null);
   const [photoRoom, setPhotoRoom] = useState<string | null>(null);
-  const [renders, setRenders] = useState<RenderInfo[]>([]);
+  const [renders, setRenders] = useState<RenderInfo[]>(() => initial?.renders ?? []);
   const [draftReset, setDraftReset] = useState({ text: "", seq: 0 });
   const resetDraft = useCallback((text: string) => setDraftReset((d) => ({ text, seq: d.seq + 1 })), []);
   const openPlanAbort = useRef<AbortController | null>(null);
+  const hydratedHomeRef = useRef<string | null>(initial ? homeId : null);
+  const loadedFpIdRef = useRef<string | null>(
+    initial?.presetFloorplan && initial.state && !initial.state.design.awaitingFloorplan && !initial.state.design.importedFloorplan
+      ? (initial.state.design.floorplanId ?? "")
+      : null,
+  );
+  const rendersHydratedRef = useRef<string | null>(initial?.renders && initial.state ? initial.state.design.id : null);
   const [pending, setPending] = useState<Pending>(null);
   const [error, setError] = useState("");
   const [hl, setHl] = useState<string | null>(null);
   const [scope, setScope] = useState<string[]>([]); // 这一轮只改哪些房间；空 = 全屋
   const [tab, setTab] = useState<InspectorTab>("plan");
+  const [visitedTabs, setVisitedTabs] = useState<Set<InspectorTab>>(() => new Set(["plan"]));
+  const selectTab = useCallback((next: InspectorTab) => {
+    setTab(next);
+    setVisitedTabs((prev) => (prev.has(next) ? prev : new Set(prev).add(next)));
+  }, []);
   const [xray, setXray] = useState(false); // 3D 水电透视模式
   const [kanshanWave, setKanshanWave] = useState(false);
   const [toast, setToast] = useState<{ text: string; tone: "ok" | "warn" } | null>(null);
@@ -218,6 +241,8 @@ export default function Studio({ homeId }: { homeId: string }) {
     setError("");
     resetDraft("");
     setScope([]);
+    setTab("plan");
+    setVisitedTabs(new Set(["plan"]));
     setSt(s);
     if (opts.brief) {
       let brief: string | null = null;
@@ -232,6 +257,53 @@ export default function Studio({ homeId }: { homeId: string }) {
 
   // ---------- 初始化 ----------
   useEffect(() => {
+    // SSR 已预加载首屏数据时直接水合，消除 3 级串行客户端瀑布流请求
+    if (hydratedHomeRef.current === homeId && initial) {
+      hydratedHomeRef.current = null;
+      if (initial.missing) return;
+      if (initial.home && initial.state) {
+        const activeId = initial.state.design.id;
+        const urlPlan = new URLSearchParams(location.search).get("plan");
+        let savedPlan: string | null = null;
+        try {
+          savedPlan = localStorage.getItem(planKey(homeId));
+        } catch {}
+        if (!urlPlan && savedPlan && savedPlan !== activeId && initial.home.plans.some((p) => p.id === savedPlan)) {
+          void openPlan(savedPlan, { brief: true }).catch((e) => setError(String(e)));
+          return;
+        }
+        try {
+          localStorage.setItem(planKey(homeId), activeId);
+          rememberLang(initial.state.design.lang);
+        } catch {}
+        if (urlPlan !== activeId) {
+          const url = new URL(location.href);
+          url.searchParams.set("plan", activeId);
+          history.replaceState(history.state, "", url);
+        }
+        let brief: string | null = null;
+        try {
+          brief = sessionStorage.getItem(BRIEF_KEY(activeId));
+          sessionStorage.removeItem(BRIEF_KEY(activeId));
+        } catch {}
+        if (brief && !initial.state.design.messages.length) void send(brief, initial.state);
+        return;
+      }
+      if (initial.home && !initial.home.plans.length) {
+        (async () => {
+          let l: Lang = "en";
+          try {
+            l = (localStorage.getItem("kanshan-lang") as Lang) || "en";
+          } catch {}
+          await fetch(`/api/homes/${homeId}/designs`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ lang: l }) });
+          const summary: HomeSummary = await fetch(`/api/homes/${homeId}`).then((r) => r.json());
+          setHome(summary);
+          const id = [...summary.plans].sort((a, b) => b.updatedAt - a.updatedAt)[0].id;
+          await openPlan(id, { brief: true });
+        })().catch((e) => setError(String(e)));
+        return;
+      }
+    }
     (async () => {
       const [list, c, h] = await Promise.all([fetch("/api/floorplan?list=1").then((r) => r.json()), fetch("/api/catalog").then((r) => r.json()), fetch(`/api/homes/${homeId}`)]);
       setFpList(list);
@@ -260,24 +332,33 @@ export default function Studio({ homeId }: { homeId: string }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [homeId]);
 
-  // 方案用哪套户型，就加载哪套
+  // 方案用哪套户型，就加载哪套（已由 SSR 或上次加载缓存的相同 fpId 跳过重复请求）
   const fpId = st && !st.design.awaitingFloorplan && !st.design.importedFloorplan ? st.design.floorplanId ?? "" : null;
   useEffect(() => {
     if (fpId === null) return;
+    if (loadedFpIdRef.current === fpId && presetFloorplan) return;
     const controller = new AbortController();
     fetch(`/api/floorplan?id=${encodeURIComponent(fpId)}`, { signal: controller.signal })
       .then((r) => r.json())
-      .then(setPresetFloorplan)
+      .then((fpData) => {
+        loadedFpIdRef.current = fpId;
+        setPresetFloorplan(fpData);
+      })
       .catch((e) => {
         if (!controller.signal.aborted) setError(String(e));
       });
     return () => controller.abort();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [fpId]);
 
   // 已经出过的效果图（显示在舞台下面）
   const designId = st?.design.id;
   useEffect(() => {
     if (!designId || view === "photo") return;
+    if (rendersHydratedRef.current === designId) {
+      rendersHydratedRef.current = null;
+      return;
+    }
     let live = true;
     fetch(`/api/designs/${designId}/renders`)
       .then((r) => r.json())
@@ -912,7 +993,7 @@ export default function Studio({ homeId }: { homeId: string }) {
             <div className="row-between">
               <span className="on-dark-muted">{t("landedTotal")}</span>
               {b.lines.length > 0 && (
-                <button type="button" className={`chip ${check.tone} chip-clickable`} onClick={() => setTab("check")}>
+                <button type="button" className={`chip ${check.tone} chip-clickable`} onClick={() => selectTab("check")}>
                   {check.text}
                 </button>
               )}
@@ -958,15 +1039,15 @@ export default function Studio({ homeId }: { homeId: string }) {
                     ["order", t("tabOrder"), orderBadge, "plain"],
                     ["tools", t("tabTools"), fbCount, "plain"],
                   ] as const).map(([id, label, badge, tone]) => (
-                    <button key={id} type="button" role="tab" aria-selected={tab === id} onClick={() => setTab(id)}>
+                    <button key={id} type="button" role="tab" aria-selected={tab === id} onClick={() => selectTab(id)}>
                       <span>{label}</span>
                       {badge > 0 && <em className={`tab-badge ${tone}`}>{badge}</em>}
                     </button>
                   ))}
                 </nav>
 
-                {tab === "plan" && (
-                  <>
+                {visitedTabs.has("plan") && (
+                  <div className="inspector-panel" data-tab="plan" hidden={tab !== "plan"}>
                     {design.placements.length > 0 && !pending && (
                       <ComparePlans designId={design.id} version={JSON.stringify(design.placements) + design.market + design.messages.length + JSON.stringify(design.quotes ?? [])} rooms={scoped} roomNames={scoped.map(roomName)} t={t} lang={lang} currency={b.currency} onApply={(s) => { setSt(s); void refreshHome(); }} />
                     )}
@@ -998,11 +1079,11 @@ export default function Studio({ homeId }: { homeId: string }) {
                       )}
                     </div>
                     <GlossaryCard lang={lang} title={t("glossary")} hint={t("glossaryHint")} />
-                  </>
+                  </div>
                 )}
 
-                {tab === "check" && (
-                  <>
+                {visitedTabs.has("check") && (
+                  <div className="inspector-panel" data-tab="check" hidden={tab !== "check"}>
                     <div className="soft-card">
                       <h3 className="serif">{t("compliance2")}</h3>
                       {st.compliance.length === 0 ? (
@@ -1071,25 +1152,27 @@ export default function Studio({ homeId }: { homeId: string }) {
                     <HouseholdCard key={design.homeId} value={design.household} t={t} lang={lang} locked={locked} onSave={(household) => patch({ household })}
                       rooms={readyPlan?.rooms.filter((r) => r.kind === "bedroom" || r.kind === "other" || r.kind === "living").map((r) => ({ id: r.id, name: r.name[lang] }))} />
                     <AdvisoryCard lang={lang} t={t} />
-                  </>
+                  </div>
                 )}
 
-                {tab === "order" && (
-                  design.placements.length > 0 && flow && market ? (
-                    <>
-                      <TimelineCard {...flow} />
-                      <FreightQuoteCard {...flow} />
-                      <PoolCard {...flow} />
-                      {design.estateId && <GroupOrderCard designId={design.id} estateId={design.estateId} market={market} lang={lang} locked={locked} />}
-                      <QuotesCard {...flow} />
-                    </>
-                  ) : (
-                    <div className="soft-card"><p className="muted small">{t("orderTabEmpty")}</p></div>
-                  )
+                {visitedTabs.has("order") && (
+                  <div className="inspector-panel" data-tab="order" hidden={tab !== "order"}>
+                    {design.placements.length > 0 && flow && market ? (
+                      <>
+                        <TimelineCard {...flow} />
+                        <FreightQuoteCard {...flow} />
+                        <PoolCard {...flow} />
+                        {design.estateId && <GroupOrderCard designId={design.id} estateId={design.estateId} market={market} lang={lang} locked={locked} />}
+                        <QuotesCard {...flow} />
+                      </>
+                    ) : (
+                      <div className="soft-card"><p className="muted small">{t("orderTabEmpty")}</p></div>
+                    )}
+                  </div>
                 )}
 
-                {tab === "tools" && (
-                  <>
+                {visitedTabs.has("tools") && (
+                  <div className="inspector-panel" data-tab="tools" hidden={tab !== "tools"}>
                     {readyPlan && market && !pending && <SetMatchCard st={st} market={market} lang={lang} t={t} locked={locked} onState={(s) => { setSt(s); void refreshHome(); }} patch={(body) => patch(body as DesignPatch)} />}
                     {readyPlan && market && !pending && <SimilarCard st={st} market={market} lang={lang} t={t} locked={locked} onState={(s) => { setSt(s); void refreshHome(); }} patch={(body) => patch(body as DesignPatch)} />}
                     {readyPlan && (
@@ -1116,7 +1199,7 @@ export default function Studio({ homeId }: { homeId: string }) {
                         })}
                       </div>
                     )}
-                  </>
+                  </div>
                 )}
               </>
             );

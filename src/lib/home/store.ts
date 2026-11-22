@@ -155,9 +155,28 @@ function mergeByKey<T>(base: T[], mine: T[], theirs: T[], key: (x: T) => string)
 }
 
 // ---------- 方案 ----------
+const SQL_BATCH = 400;
+
 export async function loadDesign(id: string): Promise<Design | null> {
   if (!safe(id)) return null;
   return readDesign(id)?.design ?? null;
+}
+
+/** 批量按 id 读取方案（单次 IN 查询，避免 N+1） */
+export async function loadDesignsByIds(ids: string[]): Promise<Map<string, Design>> {
+  const unique = [...new Set(ids.filter(safe))];
+  const out = new Map<string, Design>();
+  if (!unique.length) return out;
+  for (let i = 0; i < unique.length; i += SQL_BATCH) {
+    const chunk = unique.slice(i, i + SQL_BATCH);
+    const placeholders = chunk.map(() => "?").join(",");
+    const rows = db().prepare(`${SELECT_DESIGN} WHERE d.id IN (${placeholders})`).all(...chunk);
+    for (const r of rows) {
+      const d = assemble(r)?.design;
+      if (d) out.set(d.id, d);
+    }
+  }
+  return out;
 }
 
 export async function listDesigns(): Promise<Design[]> {
@@ -166,6 +185,26 @@ export async function listDesigns(): Promise<Design[]> {
 
 export async function homeDesigns(homeId: string): Promise<Design[]> {
   return db().prepare(`${SELECT_DESIGN} WHERE d.home_id = ? ORDER BY d.created_at`).all(homeId).flatMap((r) => assemble(r)?.design ?? []);
+}
+
+/** 批量按 homeId 读取多套房屋的所有方案（按 created_at 升序），避免 N+1 与全库扫描 */
+export async function homeDesignsBatch(homeIds: string[]): Promise<Map<string, Design[]>> {
+  const unique = [...new Set(homeIds.filter(Boolean))];
+  const out = new Map<string, Design[]>();
+  if (!unique.length) return out;
+  for (let i = 0; i < unique.length; i += SQL_BATCH) {
+    const chunk = unique.slice(i, i + SQL_BATCH);
+    const placeholders = chunk.map(() => "?").join(",");
+    const rows = db().prepare(`${SELECT_DESIGN} WHERE d.home_id IN (${placeholders}) ORDER BY d.created_at`).all(...chunk);
+    for (const r of rows) {
+      const d = assemble(r)?.design;
+      if (!d?.homeId) continue;
+      const list = out.get(d.homeId);
+      if (list) list.push(d);
+      else out.set(d.homeId, [d]);
+    }
+  }
+  return out;
 }
 
 /** 直接保存（脚本用）：方案里的房屋字段原样写进房屋。 */
@@ -456,25 +495,28 @@ export async function listHomes(opts?: { ownerSid?: string; includeDemo?: boolea
 }
 
 // ---------- 工厂回价 token ----------
-/** 每张询价单一个 token：工厂凭它只能查看并回复这一张单，看不到方案的其他内容。签发时可同步保存规格快照。 */
-export function rfqToken(designId: string, rfqNo: string, snapshot?: RfqSnapshot): string {
-  const row = db().prepare("SELECT token, snapshot FROM rfq_tokens WHERE design_id = ? AND rfq_no = ?").get(designId, rfqNo);
+/** 每张询价单一个 token：工厂凭它只能查看并回复这一张单，看不到方案的其他内容。签发时可同步保存规格快照与工厂名索引。 */
+export function rfqToken(designId: string, rfqNo: string, snapshot?: RfqSnapshot, factory?: string): string {
+  const fac = snapshot?.factory ?? factory ?? null;
+  const row = db().prepare("SELECT token, snapshot, factory FROM rfq_tokens WHERE design_id = ? AND rfq_no = ?").get(designId, rfqNo);
   if (row) {
     if (snapshot && !row.snapshot) {
-      db().prepare("UPDATE rfq_tokens SET snapshot = ? WHERE token = ?").run(JSON.stringify(snapshot), String(row.token));
+      db().prepare("UPDATE rfq_tokens SET snapshot = ?, factory = COALESCE(factory, ?) WHERE token = ?").run(JSON.stringify(snapshot), fac, String(row.token));
+    } else if (fac && !row.factory) {
+      db().prepare("UPDATE rfq_tokens SET factory = ? WHERE token = ?").run(fac, String(row.token));
     }
     return String(row.token);
   }
   const token = crypto.randomBytes(16).toString("base64url");
-  db().prepare("INSERT OR IGNORE INTO rfq_tokens (token, design_id, rfq_no, created_at, snapshot) VALUES (?, ?, ?, ?, ?)")
-    .run(token, designId, rfqNo, Date.now(), snapshot ? JSON.stringify(snapshot) : null);
+  db().prepare("INSERT OR IGNORE INTO rfq_tokens (token, design_id, rfq_no, created_at, snapshot, factory) VALUES (?, ?, ?, ?, ?, ?)")
+    .run(token, designId, rfqNo, Date.now(), snapshot ? JSON.stringify(snapshot) : null, fac);
   return String(db().prepare("SELECT token FROM rfq_tokens WHERE design_id = ? AND rfq_no = ?").get(designId, rfqNo)!.token);
 }
 
 /** 更新某张询价单 token 对应的规格快照（例如工厂按最新需求重新报价时同步） */
 export function saveRfqSnapshot(token: string, snapshot: RfqSnapshot) {
   if (!/^[A-Za-z0-9_-]{16,64}$/.test(token)) return;
-  db().prepare("UPDATE rfq_tokens SET snapshot = ? WHERE token = ?").run(JSON.stringify(snapshot), token);
+  db().prepare("UPDATE rfq_tokens SET snapshot = ?, factory = ? WHERE token = ?").run(JSON.stringify(snapshot), snapshot.factory, token);
 }
 
 export function resolveRfqToken(token: string): { designId: string; rfqNo: string; snapshot?: RfqSnapshot } | null {
@@ -485,13 +527,15 @@ export function resolveRfqToken(token: string): { designId: string; rfqNo: strin
   return { designId: String(row.design_id), rfqNo: String(row.rfq_no), ...(snapshot ? { snapshot } : {}) };
 }
 
-/** 签发过回价链接的询价单（业主打开过询价单 = 已经发给工厂），最新在前 */
-export function issuedRfqs(): { token: string; designId: string; rfqNo: string; issuedAt: number; snapshot?: RfqSnapshot }[] {
-  return db().prepare("SELECT token, design_id, rfq_no, created_at, snapshot FROM rfq_tokens ORDER BY created_at DESC LIMIT 2000").all()
-    .map((r) => {
-      const snapshot = parse<RfqSnapshot>(r.snapshot) ?? undefined;
-      return { token: String(r.token), designId: String(r.design_id), rfqNo: String(r.rfq_no), issuedAt: Number(r.created_at), ...(snapshot ? { snapshot } : {}) };
-    });
+/** 签发过回价链接的询价单（业主打开过询价单 = 已经发给工厂），最新在前；传入 factory 时走索引只查该厂及旧版无索引记录 */
+export function issuedRfqs(factory?: string): { token: string; designId: string; rfqNo: string; issuedAt: number; snapshot?: RfqSnapshot }[] {
+  const rows = factory
+    ? db().prepare("SELECT token, design_id, rfq_no, created_at, snapshot FROM rfq_tokens WHERE factory = ? OR factory IS NULL ORDER BY created_at DESC LIMIT 2000").all(factory)
+    : db().prepare("SELECT token, design_id, rfq_no, created_at, snapshot FROM rfq_tokens ORDER BY created_at DESC LIMIT 2000").all();
+  return rows.map((r) => {
+    const snapshot = parse<RfqSnapshot>(r.snapshot) ?? undefined;
+    return { token: String(r.token), designId: String(r.design_id), rfqNo: String(r.rfq_no), issuedAt: Number(r.created_at), ...(snapshot ? { snapshot } : {}) };
+  });
 }
 
 // ---------- 工厂常用条款模板 ----------
@@ -559,13 +603,50 @@ export function loadGroup(id: string): GroupOrder | null {
   return r ? groupRow(r) : null;
 }
 
-/** 成员和各自参与拼单的方案（方案已删除的成员跳过） */
+/** 成员和各自参与拼单的方案（单次 JOIN 查询，方案已删除的成员跳过） */
 export async function groupMembers(groupId: string): Promise<GroupMember[]> {
-  const rows = db().prepare("SELECT home_id, design_id FROM group_members WHERE group_id = ? ORDER BY joined_at").all(groupId);
+  const rows = db().prepare(
+    `SELECT gm.home_id AS gm_home_id, d.data, d.version, d.plan_key, h.data AS home_data, h.version AS home_version
+     FROM group_members gm
+     JOIN designs d ON d.id = gm.design_id
+     LEFT JOIN homes h ON h.id = d.home_id
+     WHERE gm.group_id = ?
+     ORDER BY gm.joined_at`,
+  ).all(groupId);
   const out: GroupMember[] = [];
   for (const r of rows) {
-    const design = await loadDesign(String(r.design_id));
-    if (design && design.homeId === String(r.home_id)) out.push({ homeId: String(r.home_id), design });
+    const design = assemble(r)?.design;
+    const homeId = String(r.gm_home_id);
+    if (design && design.homeId === homeId) out.push({ homeId, design });
+  }
+  return out;
+}
+
+/** 批量读取多个拼单的成员与方案（单次 JOIN + IN 查询，消除 N+1） */
+export async function groupMembersBatch(groupIds: string[]): Promise<Map<string, GroupMember[]>> {
+  const unique = [...new Set(groupIds.filter(Boolean))];
+  const out = new Map<string, GroupMember[]>();
+  if (!unique.length) return out;
+  for (let i = 0; i < unique.length; i += SQL_BATCH) {
+    const chunk = unique.slice(i, i + SQL_BATCH);
+    const placeholders = chunk.map(() => "?").join(",");
+    const rows = db().prepare(
+      `SELECT gm.group_id AS gm_group_id, gm.home_id AS gm_home_id, d.data, d.version, d.plan_key, h.data AS home_data, h.version AS home_version
+       FROM group_members gm
+       JOIN designs d ON d.id = gm.design_id
+       LEFT JOIN homes h ON h.id = d.home_id
+       WHERE gm.group_id IN (${placeholders})
+       ORDER BY gm.joined_at`,
+    ).all(...chunk);
+    for (const r of rows) {
+      const design = assemble(r)?.design;
+      const homeId = String(r.gm_home_id);
+      const gid = String(r.gm_group_id);
+      if (!design || design.homeId !== homeId) continue;
+      const list = out.get(gid);
+      if (list) list.push({ homeId, design });
+      else out.set(gid, [{ homeId, design }]);
+    }
   }
   return out;
 }

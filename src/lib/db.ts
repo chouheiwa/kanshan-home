@@ -153,6 +153,16 @@ const MIGRATIONS: ((db: DatabaseSync) => void)[] = [
       CREATE INDEX IF NOT EXISTS group_quotes_factory ON group_quotes (factory);
     `);
   },
+  // 12：性能优化 — rfq_tokens 增加 factory 索引列（避免工厂工作台全表扫描），拼单成员按入组时间建索引
+  (db) => {
+    const rfqCols = new Set(db.prepare("PRAGMA table_info(rfq_tokens)").all().map((r) => String(r.name)));
+    if (!rfqCols.has("factory")) db.exec("ALTER TABLE rfq_tokens ADD COLUMN factory TEXT;");
+    db.exec(`
+      UPDATE rfq_tokens SET factory = json_extract(snapshot, '$.factory') WHERE factory IS NULL AND snapshot IS NOT NULL;
+      CREATE INDEX IF NOT EXISTS rfq_tokens_factory ON rfq_tokens (factory, created_at DESC);
+      CREATE INDEX IF NOT EXISTS group_members_group_joined ON group_members (group_id, joined_at);
+    `);
+  },
 ];
 
 /** 当前数据库版本（迁移的个数） */

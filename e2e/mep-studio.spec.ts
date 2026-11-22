@@ -10,11 +10,21 @@ test("studio smoke E2E: stage views (3D / plan / walls / utilities / electrical 
   expect(catRes.headers()["cache-control"]).toContain("max-age=3600");
   const fpRes = await request.get("/api/floorplan?list=1");
   expect(fpRes.headers()["cache-control"]).toContain("max-age=3600");
-  const modelRes = await request.head("/models/coffee_table_round_01/model.gltf");
+  const modelRes = await request.head("/models/coffee_table_round_01/model.glb");
+  expect(modelRes.status()).toBe(200);
   expect(modelRes.headers()["cache-control"]).toContain("immutable");
+
+  // 监测首屏 SSR 水合与 Tab 切回时的网络请求，确认消除瀑布流与重复拉取
+  const apiHits: string[] = [];
+  page.on("request", (req) => {
+    const u = new URL(req.url());
+    if (u.pathname.startsWith("/api/")) apiHits.push(`${u.pathname}${u.search}`);
+  });
 
   await page.goto(`/h/${meta.demoHomeId}`);
   await expect(page.locator(".budget-card")).toBeVisible();
+  expect(apiHits).not.toContain("/api/catalog");
+  expect(apiHits).not.toContain("/api/floorplan?list=1");
 
   // 切换右侧四阶段 Tab：方案 / 检查 / 下单 / 工具
   const tabs = page.locator('.inspector-tabs [role="tab"]');
@@ -24,9 +34,13 @@ test("studio smoke E2E: stage views (3D / plan / walls / utilities / electrical 
     await expect(tabs.nth(i)).toHaveAttribute("aria-selected", "true");
   }
 
-  // 切回「检查」Tab，确认合规检查列表与家庭画像卡渲染
+  // 切回「检查」和「落单」Tab，确认 keep-alive 生效：可见性正确且不重复拉取 /quotes
+  const quotesBefore = apiHits.filter((p) => p.endsWith("/quotes")).length;
   await tabs.nth(1).click();
-  await expect(page.locator(".checks")).toBeVisible();
+  await expect(page.locator('[data-tab="check"] .checks')).toBeVisible();
+  await tabs.nth(2).click();
+  await expect(page.locator('[data-tab="check"] .checks')).toBeHidden();
+  expect(apiHits.filter((p) => p.endsWith("/quotes")).length).toBe(quotesBefore);
 
   // 切换中间舞台视图（平面、房屋资料下的墙体/水电/电路/送货）
   const stageNavButtons = page.locator(".stage-nav button");

@@ -527,7 +527,7 @@ function Furniture({ p, item, lang, currency, highlight, still, labels, onMove, 
 
 /** 写实模型：按目录尺寸逐轴缩放（目录尺寸按模型原始比例设定，变形很小），底部落地、居中 */
 function ModelFit({ id, w, d, h }: { id: string; w: number; d: number; h: number }) {
-  const { scene } = useGLTF(`/models/${id}/model.gltf`);
+  const { scene } = useGLTF(`/models/${id}/model.glb`);
   const invalidate = useThree((s) => s.invalidate);
   const obj = useMemo(() => {
     const o = scene.clone(true);

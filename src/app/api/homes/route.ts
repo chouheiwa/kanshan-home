@@ -1,6 +1,6 @@
 import { LIMITS, clientKey, limited } from "@/lib/rateLimit";
 import { BodyTooLarge, readBody } from "@/lib/requestBody";
-import { createHome, listDesigns, listHomes } from "@/lib/home/store";
+import { createHome, homeDesignsBatch, listHomes } from "@/lib/home/store";
 import { homeSummary } from "@/lib/home/summary";
 import { findMarket } from "@/lib/home/markets";
 import { listFloorplans } from "@/lib/home/floorplan";
@@ -20,11 +20,7 @@ export async function GET(req: Request) {
   const sandbox = sandboxEnabled();
   const sess = sandbox ? sessionFrom(req) : null;
   const homes = await listHomes(sess ? { ownerSid: sess.sid, includeDemo: true } : undefined);
-  const homeIds = new Set(homes.map((h) => h.id));
-  const byHome = new Map<string, Awaited<ReturnType<typeof listDesigns>>>();
-  for (const d of (await listDesigns()).sort((a, b) => a.createdAt - b.createdAt)) {
-    if (d.homeId && homeIds.has(d.homeId)) byHome.set(d.homeId, [...(byHome.get(d.homeId) ?? []), d]);
-  }
+  const byHome = await homeDesignsBatch(homes.map((h) => h.id));
   const out = homes.map((h) => homeSummary(h, byHome.get(h.id) ?? []));
   out.sort((a, b) => (a.isDemo ? 1 : 0) - (b.isDemo ? 1 : 0) || b.updatedAt - a.updatedAt);
   const res = Response.json({ homes: out, sandbox });

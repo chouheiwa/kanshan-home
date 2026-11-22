@@ -3,26 +3,28 @@ import { CATALOG } from "./catalog";
 import { findEstate } from "./estateStore";
 import { factoryStats } from "./factoryReviews";
 import { catalogFactories, deskBrief, factoryGroups, factoryInbox, inboxInsights, inboxStats, type InboxSource } from "./factoryInbox";
-import { allGroups, groupMembers, issuedRfqs, loadDesign, loadFactoryGroupQuotes } from "./store";
-import type { Design } from "./types";
+import { allGroups, groupMembersBatch, issuedRfqs, loadDesignsByIds, loadFactoryGroupQuotes } from "./store";
 
 export async function loadFactoryDesk(factory: string, today = new Date().toISOString().slice(0, 10)) {
   const info = catalogFactories(CATALOG).find((f) => f.factory === factory);
-  // 拼单：每个方案属于哪个拼单（户数、截单日），以及有这家工厂款式的合并数量
+  // 拼单：批量单次 JOIN 查出所有拼单成员（消除 G×M 次 N+1 查询）
+  const rawGroups = allGroups();
+  const membersByGroup = await groupMembersBatch(rawGroups.map((g) => g.id));
   const groups = [];
   const inGroup = new Map<string, { households: number; cutoff: string }>();
-  for (const g of allGroups()) {
-    const members = await groupMembers(g.id);
+  for (const g of rawGroups) {
+    const members = membersByGroup.get(g.id) ?? [];
     const estate = findEstate(g.estateId);
     if (!estate || !members.length) continue;
     for (const m of members) if (members.length > 1) inGroup.set(m.design.id, { households: members.length, cutoff: g.cutoff });
     groups.push({ g, members, market: estate.market, estate: estate.name["zh-Hans"] });
   }
-  const cache = new Map<string, Design | null>();
+  // 询价单：走 rfq_tokens.factory 索引只取本厂（+ 兼容旧版未填 factory 的行），并批量读取涉及的方案
+  const tokens = issuedRfqs(factory);
+  const designs = await loadDesignsByIds(tokens.map((t) => t.designId));
   const sources: InboxSource[] = [];
-  for (const t of issuedRfqs()) {
-    if (!cache.has(t.designId)) cache.set(t.designId, await loadDesign(t.designId));
-    const design = cache.get(t.designId);
+  for (const t of tokens) {
+    const design = designs.get(t.designId);
     if (!design) continue;
     if (!design.placements.length && !t.snapshot) continue;
     sources.push({

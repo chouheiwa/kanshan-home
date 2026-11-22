@@ -10,7 +10,7 @@ const ALL = ["modern_wooden_cabinet", "coffee_table_round_01", "dining_chair_02"
 const IDS = typeof window !== "undefined" && new URLSearchParams(location.search).get("ids") ? new URLSearchParams(location.search).get("ids")!.split(",") : ALL;
 
 function Model({ id, x, z }: { id: string; x: number; z: number }) {
-  const { scene } = useGLTF(`/models/${id}/model.gltf`);
+  const { scene } = useGLTF(`/models/${id}/model.glb`);
   const { obj, size } = useMemo(() => {
     const o = scene.clone(true);
     const b = new THREE.Box3().setFromObject(o);

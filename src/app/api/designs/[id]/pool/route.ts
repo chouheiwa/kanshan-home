@@ -1,5 +1,5 @@
 // 同项目拼柜：找同一项目名、同一目的地的其他房屋，按体积合并估算运费
-import { homeDesigns, homesInProject, loadDesign } from "@/lib/home/store";
+import { homeDesignsBatch, homesInProject, loadDesign } from "@/lib/home/store";
 import { computeBudget } from "@/lib/home/budget";
 import { poolEstimate } from "@/lib/home/pool";
 
@@ -10,10 +10,11 @@ export async function GET(req: Request, ctx: { params: Promise<{ id: string }> }
   const mine = computeBudget(d.placements, d.market, d.quotes).cbm;
   const neighbours: number[] = [];
   if (d.project) {
-    for (const h of await homesInProject(d.market, d.project)) {
-      if (h.id === d.homeId) continue;
+    const others = (await homesInProject(d.market, d.project)).filter((h) => h.id !== d.homeId);
+    const byHome = await homeDesignsBatch(others.map((h) => h.id));
+    for (const h of others) {
       // 每间屋取最近改过、有家具的方案
-      const plan = (await homeDesigns(h.id)).filter((x) => x.placements.length).sort((a, b) => (b.updatedAt ?? 0) - (a.updatedAt ?? 0))[0];
+      const plan = (byHome.get(h.id) ?? []).filter((x) => x.placements.length).sort((a, b) => (b.updatedAt ?? 0) - (a.updatedAt ?? 0))[0];
       if (plan) neighbours.push(computeBudget(plan.placements, plan.market, plan.quotes).cbm);
     }
   }

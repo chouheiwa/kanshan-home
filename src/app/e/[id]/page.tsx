@@ -8,7 +8,7 @@ import { loadFloorplan } from "@/lib/home/floorplan";
 import { findItem } from "@/lib/home/catalog";
 import { findMarket } from "@/lib/home/markets";
 import { LANGS, type Lang } from "@/lib/home/types";
-import { groupMembers, listGroups, loadGroupQuotes } from "@/lib/home/store";
+import { groupMembersBatch, listGroups, loadGroupQuotes } from "@/lib/home/store";
 import { groupRfqs, summarise } from "@/lib/home/groupOrder";
 import { factoryName } from "@/lib/home/factoryInbox";
 import { discountLabelCN, evaluateGroupQuote, type GroupQuoteEval } from "@/lib/home/groupQuote";
@@ -118,19 +118,19 @@ export default async function EstatePage({ params, searchParams }: { params: Pro
   const reps = memberFactories(members.map((x) => x.plan)).map((f) => factoryStats(f)).filter((s): s is FactoryStats => !!s);
   const gallery = galleryEntries(members, estate);
   const today = new Date().toISOString().slice(0, 10);
-  const groups = await Promise.all(
-    listGroups(estate.id).map(async (g) => {
-      const gms = await groupMembers(g.id);
-      const summary = summarise(g, gms, estate.market, today);
-      const rfqs = gms.length >= 2 ? groupRfqs(g, gms, estate.market, estate.name["zh-Hans"]) : [];
-      const byFactory = new Map(rfqs.map((r) => [factoryName(r.factory), r]));
-      const quotes: GroupQuoteEval[] = loadGroupQuotes(g.id).flatMap((q) => {
-        const r = byFactory.get(q.factory);
-        return r ? [evaluateGroupQuote(q, r, gms.length)] : [];
-      });
-      return { ...summary, quotes };
-    }),
-  );
+  const rawGroups = listGroups(estate.id);
+  const membersByGroup = await groupMembersBatch(rawGroups.map((g) => g.id));
+  const groups = rawGroups.map((g) => {
+    const gms = membersByGroup.get(g.id) ?? [];
+    const summary = summarise(g, gms, estate.market, today);
+    const rfqs = gms.length >= 2 ? groupRfqs(g, gms, estate.market, estate.name["zh-Hans"]) : [];
+    const byFactory = new Map(rfqs.map((r) => [factoryName(r.factory), r]));
+    const quotes: GroupQuoteEval[] = loadGroupQuotes(g.id).flatMap((q) => {
+      const r = byFactory.get(q.factory);
+      return r ? [evaluateGroupQuote(q, r, gms.length)] : [];
+    });
+    return { ...summary, quotes };
+  });
   const cny = (v: number) => `${m.currency} ${Math.round(v * m.perCny).toLocaleString("en")}`;
   const local = (v: number) => `${m.currency} ${Math.round(v).toLocaleString("en")}`;
 

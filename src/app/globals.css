@@ -339,6 +339,8 @@ input, select, textarea { font: inherit; color: var(--ink); }
 .stage-src { margin: 0; }
 
 .inspector { min-width: 0; display: flex; flex-direction: column; gap: 14px; }
+.inspector-panel { display: contents; }
+.inspector-panel[hidden] { display: none !important; }
 .budget-card { gap: 12px; }
 .seg-bar { display: flex; height: 8px; border-radius: 999px; overflow: hidden; background: rgba(245, 241, 234, 0.15); }
 .seg-bar i { display: block; height: 100%; }
