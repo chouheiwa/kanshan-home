@@ -57,3 +57,11 @@ All Stage 3 modules were written from scratch in pure clean-room TypeScript with
 6. **`src/lib/home/cabinet/`** (`types.ts`, `presets.ts`, `geometry.ts`, `optimizer.ts`, `costing.ts`, `export.ts`, `agentTools.ts`) & **`src/components/home/CabinetStudio.tsx`**, **`src/components/home/CabinetMeshes.tsx`**
    - Inspired by **`RajwanYair/WoodworkingShop`** — License: **MIT** (https://github.com/RajwanYair/WoodworkingShop)
    - Concepts adapted in clean-room TypeScript: parametric 6-kind custom cabinet carcass/door/drawer decomposition, deterministic 2D MaxRects + Guillotine sheet nesting with saw kerf and wood-grain rotation constraints, reusable offcut tracking, transparent projection-area vs expanded-area vs factory-direct costing with anti-pitfall checks, 3D parametric cabinet meshes, and pure-TS ASCII DXF / CSV / glTF 2.0 factory export.
+
+## Clean-Room Stage 4 Inspirations (Spatial Usage-Field Clearance Kernel & Optional Local MCP Server)
+
+All Stage 4 modules were written from scratch in pure zero-dependency TypeScript with zero third-party source code vendored and zero heavy runtime dependencies (no Bun/WebGPU rewrite or external MCP SDK bloat):
+
+7. **`src/lib/home/spatial/`** (`usageField.ts`, `index.ts`), **`src/lib/agent/mcp.ts`**, & **`scripts/mcp-server.ts`**
+   - Inspired by **`pascalorg/editor`** — License: **MIT** (https://github.com/pascalorg/editor)
+   - Concepts adapted in clean-room TypeScript: 2D spatial usage-field and continuous clearance kernel (`packages/core/src/spatial/usage-field` pattern) extended for arbitrary angled/non-axis-aligned walls, oriented furniture & custom cabinet footprints, swept door-swing arcs, widest-path 60 cm / 90 cm wheelchair corridor reachability, and a lightweight JSON-RPC 2.0 local stdio MCP adapter (`packages/mcp` pattern) exposing deterministic tools and read-only design summary resources with strict local design-ID scoping.

@@ -58,6 +58,7 @@ npm run test:e2e                # Playwright 端到端浏览器测试（自动�
 - **截图识别**（找同款、装修报价截图）需要视觉模型：`.env.local` 设 `PRODUCT_VISION_BASE_URL / PRODUCT_VISION_API_KEY / PRODUCT_VISION_MODEL`；没设时只能贴文字。
 - **接口限流**：大模型、知乎、渲染、新建数据等接口按 IP 和方案限流，`RATE_LIMIT=0` 关闭；直接公网暴露时可设 `TRUST_PROXY=0` 防止伪造 `X-Forwarded-For`。
 - **繁体文案**：新文案的繁体一栏写 `"@auto"`，运行 `npm run fill-hant` 从简体生成。
+- **可选本地 MCP 服务**：`npm run mcp -- --design <design_id>` 启动零依赖 JSON-RPC 2.0 stdio MCP 服务，供 Antigravity / Claude / Cursor 等外部 AI 工具安全调用确定性算量、排砖、定制柜、空间净空与到岸价引擎，详见 [docs/mcp.md](docs/mcp.md)。
 - 效果图需要安装 Blender，见下文「效果图」。演示脚本见 `docs/demo.md`，开发过程见 `docs/devlog.md`。
 
 ## 知乎在产品里做什么

@@ -12,7 +12,8 @@
     "test:e2e:fast": "playwright test",
     "test:e2e:headed": "playwright test --headed",
     "check": "tsc --noEmit && npm test",
-    "fill-hant": "tsx scripts/fill-hant.ts"
+    "fill-hant": "tsx scripts/fill-hant.ts",
+    "mcp": "tsx scripts/mcp-server.ts"
   },
   "dependencies": {
     "@react-three/drei": "10.7.6",

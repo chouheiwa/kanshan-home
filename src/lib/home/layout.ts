@@ -1,18 +1,44 @@
 // 摆放引擎（确定性，不靠模型）：校验与自动布置。
-// 约定：家具局部坐标 +z 为「正面」，rot 绕 y 轴（度）。rot 只取 0/90/180/270，因此占地是轴对齐矩形。
+// 约定：家具局部坐标 +z 为「正面」，rot 绕 y 轴（度）；支持正交 0/90/180/270 与任意角度斜墙摆放。
 import { findItem } from "./catalog";
+import type { CabinetSettings } from "./cabinet/types";
+import {
+  cabinetFloorObb,
+  cabinetLabel,
+  makeOrientedBox,
+  obbAabb,
+  obbCorners,
+  obbDoorSwingPenetration,
+  obbInsidePolygon,
+  obbOverlaps,
+  pointToObbDist,
+  resolveRoomDoorSwings,
+} from "./spatial/usageField";
 import type { CatalogItem, Floorplan, Placement, Pt, Room } from "./types";
 
 export type Rect = { minX: number; maxX: number; minZ: number; maxZ: number };
+
+export type ValidateOptions = {
+  /** Optional custom cabinets (Design.cabinets) to prevent furniture-vs-cabinet collisions. */
+  cabinets?: CabinetSettings;
+  /** When true, reject placements that obstruct an inward-swinging room door arc. */
+  checkDoorSwing?: boolean;
+  /** Door leaf swing radius in metres (default 0.82m when checkDoorSwing is true). */
+  doorLeafM?: number;
+};
 
 const DOOR_CLEAR = 0.5; // 门口留出的通道
 const WALL_GAP = 0.02;
 
 export function footprint(item: CatalogItem, x: number, z: number, rot: number): Rect {
-  const turned = ((Math.round(rot / 90) % 2) + 2) % 2 === 1;
-  const hw = (turned ? item.d : item.w) / 2;
-  const hd = (turned ? item.w : item.d) / 2;
-  return { minX: x - hw, maxX: x + hw, minZ: z - hd, maxZ: z + hd };
+  const norm = ((rot % 90) + 90) % 90;
+  if (norm < 1e-4 || Math.abs(norm - 90) < 1e-4) {
+    const turned = ((Math.round(rot / 90) % 2) + 2) % 2 === 1;
+    const hw = (turned ? item.d : item.w) / 2;
+    const hd = (turned ? item.w : item.d) / 2;
+    return { minX: x - hw, maxX: x + hw, minZ: z - hd, maxZ: z + hd };
+  }
+  return obbAabb(makeOrientedBox(x, z, item.w, item.d, rot));
 }
 
 export function pointInPolygon(p: Pt, poly: Pt[]): boolean {
@@ -25,38 +51,28 @@ export function pointInPolygon(p: Pt, poly: Pt[]): boolean {
   return inside;
 }
 
-function rectInRoom(r: Rect, room: Room): boolean {
-  const e = 0.01;
-  const pts: Pt[] = [];
-  for (const fx of [0, 0.25, 0.5, 0.75, 1]) {
-    for (const fz of [0, 0.25, 0.5, 0.75, 1]) {
-      pts.push({ x: r.minX + e + (r.maxX - r.minX - 2 * e) * fx, z: r.minZ + e + (r.maxZ - r.minZ - 2 * e) * fz });
-    }
-  }
-  return pts.every((p) => pointInPolygon(p, room.polygon));
-}
-
-const overlaps = (a: Rect, b: Rect) => a.minX < b.maxX - 0.005 && a.maxX > b.minX + 0.005 && a.minZ < b.maxZ - 0.005 && a.maxZ > b.minZ + 0.005;
-
-function distToRect(p: Pt, r: Rect) {
-  const dx = Math.max(r.minX - p.x, 0, p.x - r.maxX);
-  const dz = Math.max(r.minZ - p.z, 0, p.z - r.maxZ);
-  return Math.hypot(dx, dz);
-}
-
 export type Check = { ok: true } | { ok: false; reason: string };
 
-/** 校验一个摆放：在房间内、不与其他家具重叠（地毯可以压在家具下）、不挡门 */
-export function validate(fp: Floorplan, placements: Placement[], cand: Placement): Check {
+/** 校验一个摆放：在房间内（支持斜墙与任意角度旋转）、不与其他家具或定制柜重叠（地毯可以压在家具下）、不挡门 */
+export function validate(fp: Floorplan, placements: Placement[], cand: Placement, opts?: ValidateOptions): Check {
   const item = findItem(cand.itemId);
   const room = fp.rooms.find((r) => r.id === cand.roomId);
   if (!item) return { ok: false, reason: `unknown item ${cand.itemId}` };
   if (!room) return { ok: false, reason: `unknown room ${cand.roomId}` };
-  const r = footprint(item, cand.x, cand.z, cand.rot);
-  if (!rectInRoom(r, room)) return { ok: false, reason: `does not fit inside ${room.name.en} at this position` };
+  const obb = makeOrientedBox(cand.x, cand.z, item.w, item.d, cand.rot);
+  if (!obbInsidePolygon(obb, room.polygon, 0.01)) return { ok: false, reason: `does not fit inside ${room.name.en} at this position` };
   if (item.shape !== "rug") {
     for (const d of fp.doors) {
-      if (distToRect(d, r) < DOOR_CLEAR) return { ok: false, reason: `blocks a doorway (needs ${DOOR_CLEAR * 100}cm clearance)` };
+      if (pointToObbDist(d, obb) < DOOR_CLEAR) return { ok: false, reason: `blocks a doorway (needs ${DOOR_CLEAR * 100}cm clearance)` };
+    }
+    if (opts?.checkDoorSwing) {
+      const swings = resolveRoomDoorSwings(room, fp.doors, { fp, doorLeafM: opts.doorLeafM });
+      for (const swing of swings) {
+        const pen = obbDoorSwingPenetration(obb, swing);
+        if (pen > 0) {
+          return { ok: false, reason: `blocks door ${swing.doorId} swing arc by ${Math.round(pen * 100)}cm` };
+        }
+      }
     }
   }
   for (const p of placements) {
@@ -66,7 +82,18 @@ export function validate(fp: Floorplan, placements: Placement[], cand: Placement
     const rugInvolved = item.shape === "rug" || other.shape === "rug";
     const bothRugs = item.shape === "rug" && other.shape === "rug";
     if (rugInvolved && !bothRugs) continue;
-    if (overlaps(r, footprint(other, p.x, p.z, p.rot))) return { ok: false, reason: `overlaps ${other.name.en}` };
+    const otherObb = makeOrientedBox(p.x, p.z, other.w, other.d, p.rot);
+    if (obbOverlaps(obb, otherObb, 0.005)) return { ok: false, reason: `overlaps ${other.name.en}` };
+  }
+  if (item.shape !== "rug" && opts?.cabinets?.items?.length) {
+    for (const cab of opts.cabinets.items) {
+      if (cab.roomId && cab.roomId !== room.id) continue;
+      const cabObb = cabinetFloorObb(cab);
+      if (!cabObb) continue;
+      if (obbOverlaps(obb, cabObb, 0.005)) {
+        return { ok: false, reason: `overlaps custom cabinet ${cabinetLabel(cab).en}` };
+      }
+    }
   }
   return { ok: true };
 }
@@ -75,7 +102,7 @@ function centroid(poly: Pt[]): Pt {
   return { x: poly.reduce((s, p) => s + p.x, 0) / poly.length, z: poly.reduce((s, p) => s + p.z, 0) / poly.length };
 }
 
-/** 墙面候选：轴对齐的墙段，背靠墙、正面朝房内 */
+/** 墙面候选：支持正交墙与斜墙（背靠墙、正面沿墙内法线朝房内） */
 function wallCandidates(item: CatalogItem, room: Room): { x: number; z: number; rot: number; score: number }[] {
   const out: { x: number; z: number; rot: number; score: number }[] = [];
   const poly = room.polygon;
@@ -86,7 +113,6 @@ function wallCandidates(item: CatalogItem, room: Room): { x: number; z: number; 
     if (len < item.w + 0.05) continue;
     const horizontal = Math.abs(a.z - b.z) < 0.02;
     const vertical = Math.abs(a.x - b.x) < 0.02;
-    if (!horizontal && !vertical) continue;
     const ux = (b.x - a.x) / len;
     const uz = (b.z - a.z) / len;
     // 法线朝房内：两个方向里取中点偏移后仍在房内的那个
@@ -97,15 +123,25 @@ function wallCandidates(item: CatalogItem, room: Room): { x: number; z: number; 
       nx = -nx;
       nz = -nz;
     }
-    const rot = nz > 0.5 ? 0 : nx > 0.5 ? 90 : nz < -0.5 ? 180 : 270;
+    const rot =
+      horizontal || vertical
+        ? nz > 0.5
+          ? 0
+          : nx > 0.5
+            ? 90
+            : nz < -0.5
+              ? 180
+              : 270
+        : ((Math.round((Math.atan2(nx, nz) * 180) / Math.PI) % 360) + 360) % 360;
     const half = item.w / 2;
     const off = item.d / 2 + WALL_GAP;
-    // 从墙段中点向两侧扫描，越靠中间越优先；长墙优先
+    // 稍微优先正交墙（保持现有正交户型行为一致），斜墙同样按中点优先、长墙优先
+    const anglePenalty = horizontal || vertical ? 0 : 0.15;
     for (let s = 0; s <= len / 2; s += 0.1) {
       for (const sign of s === 0 ? [1] : [1, -1]) {
         const t = len / 2 + sign * s;
         if (t < half || t > len - half) continue;
-        out.push({ x: a.x + ux * t + nx * off, z: a.z + uz * t + nz * off, rot, score: s - len * 0.5 });
+        out.push({ x: a.x + ux * t + nx * off, z: a.z + uz * t + nz * off, rot, score: s - len * 0.5 + anglePenalty });
       }
     }
   }
@@ -188,8 +224,17 @@ function pairedCandidates(item: CatalogItem, anchor: { p: Placement; item: Catal
   return out;
 }
 
-/** 自动找一个合法位置：靠墙类家具贴墙，其他家具靠近锚点或房间中心 */
-export function autoPlace(fp: Floorplan, placements: Placement[], uid: string, itemId: string, roomId: string, nearUid?: string, facingUid?: string): Placement | null {
+/** 自动找一个合法位置：靠墙类家具贴墙（支持斜墙），其他家具靠近锚点或房间中心 */
+export function autoPlace(
+  fp: Floorplan,
+  placements: Placement[],
+  uid: string,
+  itemId: string,
+  roomId: string,
+  nearUid?: string,
+  facingUid?: string,
+  opts?: ValidateOptions,
+): Placement | null {
   const item = findItem(itemId);
   const room = fp.rooms.find((r) => r.id === roomId);
   if (!item || !room) return null;
@@ -222,19 +267,13 @@ export function autoPlace(fp: Floorplan, placements: Placement[], uid: string, i
     const ns = { w: 0.45, d: 0.4, h: 0.5 } as CatalogItem;
     for (const c of cands.slice(0, 4000)) {
       const cand: Placement = { uid, itemId, roomId, x: round(c.x), z: round(c.z), rot: c.rot };
-      if (!validate(fp, placements, cand).ok) continue;
+      if (!validate(fp, placements, cand, opts).ok) continue;
       const rad = (c.rot * Math.PI) / 180;
       const ok = [-1, 1].every((s) => {
         const lx = s * (item.w / 2 + ns.w / 2 + 0.05);
         const lz = -item.d / 2 + ns.d / 2 + 0.02;
         const p = { x: c.x + lx * Math.cos(rad) + lz * Math.sin(rad), z: c.z - lx * Math.sin(rad) + lz * Math.cos(rad) };
-        const r = footprint(ns, p.x, p.z, c.rot);
-        const corners = [
-          { x: r.minX, z: r.minZ },
-          { x: r.maxX, z: r.minZ },
-          { x: r.maxX, z: r.maxZ },
-          { x: r.minX, z: r.maxZ },
-        ];
+        const corners = obbCorners(makeOrientedBox(p.x, p.z, ns.w, ns.d, c.rot));
         return corners.every((q) => pointInPolygon(q, room.polygon)) && fp.doors.every((dr) => Math.hypot(dr.x - p.x, dr.z - p.z) > 0.7);
       });
       if (ok) return cand;
@@ -242,7 +281,7 @@ export function autoPlace(fp: Floorplan, placements: Placement[], uid: string, i
   }
   for (const c of cands.slice(0, 4000)) {
     const cand: Placement = { uid, itemId, roomId, x: round(c.x), z: round(c.z), rot: c.rot };
-    if (validate(fp, placements, cand).ok) return cand;
+    if (validate(fp, placements, cand, opts).ok) return cand;
   }
   return null;
 }

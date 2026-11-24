@@ -31,6 +31,7 @@ import { HEATING_PATTERNS, HEATING_SYSTEMS, heatingPlan, mergeHeatingSettings } 
 import { buildMepBom } from "../home/mepBom";
 import { auditRenovationContract } from "../home/contractAudit";
 import { CABINET_TOOL_DEFS, isCabinetTool, runCabinetTool } from "../home/cabinet/agentTools";
+import { analyzeFloorplanUsage } from "../home/spatial";
 import {
   DOOR_JOINTS,
   FLOOR_PRESETS,
@@ -499,6 +500,23 @@ export const TOOL_DEFS: ToolDef[] = [
   },
   // Stage 3: Custom Cabinet Studio tools
   ...CABINET_TOOL_DEFS,
+  // Stage 4: Spatial Usage-Field & Accessibility Clearance check
+  {
+    type: "function",
+    function: {
+      name: "check_spatial_clearance",
+      description:
+        "Run the deterministic 2D spatial usage-field & accessibility clearance kernel across the floor plan (supports angled/non-rectangular walls, furniture placements, custom cabinets, inward door-swing arc collisions, and continuous widest-path corridor reachability from doors to beds/sofas/dining/desks/cabinets/bathroom fixtures at 60cm standard or 90cm wheelchair/elderly width).",
+      parameters: {
+        type: "object",
+        properties: {
+          room_ids: { type: "array", items: { type: "string" }, description: "optional room IDs to inspect; omit to check all rooms" },
+          required_clearance_m: { type: "number", description: "optional required passage width in metres (default 0.60, or 0.90 automatically when household has a wheelchair/walker member)" },
+          include_bathroom_fixtures: { type: "boolean", description: "check reachability to bathroom fixtures (default true)" },
+        },
+      },
+    },
+  },
 ];
 
 let seq = 0;
@@ -875,13 +893,14 @@ export async function runTool(name: string, args: Record<string, unknown>, ctx: 
       }
       const uid = existing?.uid ?? newUid(d);
       const others = d.placements.filter((p) => p.uid !== uid);
+      const placeOpts = d.cabinets?.items?.length ? { cabinets: d.cabinets } : undefined;
       let p: Placement | null;
       {
-        p = autoPlace(fp, others, uid, itemId, roomId, str("near_uid"), str("facing_uid"));
+        p = autoPlace(fp, others, uid, itemId, roomId, str("near_uid"), str("facing_uid"), placeOpts);
         // 挨着某件家具放不下时，退一步在同一个房间里另找位置（床头柜除外：只能在床头两侧）
         let note: string | undefined;
         if (!p && (str("near_uid") || str("facing_uid")) && findItem(itemId)!.shape !== "nightstand") {
-          p = autoPlace(fp, others, uid, itemId, roomId);
+          p = autoPlace(fp, others, uid, itemId, roomId, undefined, undefined, placeOpts);
           if (p) note = "Could not fit next to / facing the requested item, so the engine placed it elsewhere in the same room.";
         }
         if (p && note) {
@@ -921,10 +940,11 @@ export async function runTool(name: string, args: Record<string, unknown>, ctx: 
         }
         const nearUid = resolveRef(raw?.near_uid);
         const facingUid = resolveRef(raw?.facing_uid);
+        const placeOpts = d.cabinets?.items?.length ? { cabinets: d.cabinets } : undefined;
         for (let k = 0; k < qty && budget > 0; k++, budget--) {
           const uid = newUid(d);
-          let p = autoPlace(fp, d.placements, uid, itemId, roomId, nearUid, facingUid);
-          if (!p && (nearUid || facingUid) && it.shape !== "nightstand") p = autoPlace(fp, d.placements, uid, itemId, roomId);
+          let p = autoPlace(fp, d.placements, uid, itemId, roomId, nearUid, facingUid, placeOpts);
+          if (!p && (nearUid || facingUid) && it.shape !== "nightstand") p = autoPlace(fp, d.placements, uid, itemId, roomId, undefined, undefined, placeOpts);
           if (!p) {
             failed.push({ item_id: itemId, room_id: roomId, error: "no space" });
             break;
@@ -1304,6 +1324,64 @@ export async function runTool(name: string, args: Record<string, unknown>, ctx: 
           })),
           explain: res.explain.map((e) => e.en),
           note: "Deterministic clause-risk checklist — not formal legal advice. Present each risk with the concrete amendment to negotiate before signing.",
+        },
+      };
+    }
+    // Stage 4: deterministic 2D spatial usage-field & accessibility clearance kernel
+    case "check_spatial_clearance": {
+      if (!fp) return { ok: false, summary: "needs a floor plan", data: { error: "Upload a floor plan first." } };
+      const reqRooms = Array.isArray(args.room_ids)
+        ? (args.room_ids as unknown[]).filter((id): id is string => typeof id === "string" && fp.rooms.some((r) => r.id === id))
+        : scope ?? undefined;
+      const reqClear = num("required_clearance_m");
+      const spatial = analyzeFloorplanUsage(fp, d.placements, {
+        cabinets: d.cabinets,
+        household: d.household,
+        units,
+        roomIds: reqRooms,
+        requiredClearanceM: reqClear,
+        includeBathroomFixtures: args.include_bathroom_fixtures !== false,
+      });
+      return {
+        ok: true,
+        summary: spatial.passed
+          ? `passed · min ${spatial.minCorridorClearanceM !== null ? fmtLen(spatial.minCorridorClearanceM, units) : fmtLen(spatial.requiredClearanceM, units)}`
+          : `${spatial.doorSwingConflicts.length} door conflicts · ${spatial.unreachableTargets.length} blocked paths`,
+        data: {
+          passed: spatial.passed,
+          accessibility_mode: spatial.accessibilityMode,
+          required_clearance_m: spatial.requiredClearanceM,
+          min_corridor_clearance_m: spatial.minCorridorClearanceM,
+          angled_wall_rooms: spatial.angledWallRooms,
+          door_swing_conflicts: spatial.doorSwingConflicts.map((c) => ({
+            door_id: c.doorId,
+            room_id: c.roomId,
+            obstacle_id: c.obstacleId,
+            source: c.obstacleSource,
+            label: c.obstacleLabel.en,
+            penetration_m: c.penetrationM,
+            message: c.message.en,
+          })),
+          unreachable_targets: spatial.unreachableTargets.map((t) => ({
+            room_id: t.roomId,
+            target_id: t.targetId,
+            kind: t.kind,
+            label: t.label.en,
+            bottleneck_width_m: t.bottleneckWidthM,
+            required_width_m: t.requiredWidthM,
+          })),
+          rooms: spatial.rooms.map((r) => ({
+            room_id: r.roomId,
+            name: r.roomName.en,
+            has_angled_walls: r.hasAngledWalls,
+            required_clearance_m: r.requiredClearanceM,
+            min_corridor_clearance_m: r.minCorridorClearanceM,
+            max_open_diameter_m: r.maxOpenDiameterM,
+            walkable_area_m2: r.walkableAreaM2,
+            passed: r.passed,
+            explain: r.explain.map((e) => e.en),
+          })),
+          explain: spatial.explain.map((e) => e.en),
         },
       };
     }

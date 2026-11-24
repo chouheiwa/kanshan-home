@@ -4,10 +4,13 @@ import { findItem } from "./catalog";
 import { findMarket } from "./markets";
 import { checkHousehold } from "./household";
 import { memberRequirements } from "./members";
+import { PRESETS } from "./presets";
+import { analyzeFloorplanUsage } from "./spatial";
 import { fmtCm, unitsOf } from "./units";
-import type { CatalogItem, ComplianceIssue, ElectricSettings, Household, ImportedFloorplan, Market, Placement, Units } from "./types";
+import type { CabinetSettings } from "./cabinet/types";
+import type { CatalogItem, ComplianceIssue, ElectricSettings, Floorplan, Household, ImportedFloorplan, Market, Placement, Units } from "./types";
 
-type Ctx = { placements: Placement[]; market: string; floorplanId?: string; importedFloorplan?: ImportedFloorplan; awaitingFloorplan?: true; units?: Units; household?: Household; electric?: Partial<ElectricSettings>; north?: number };
+type Ctx = { placements: Placement[]; market: string; floorplanId?: string; importedFloorplan?: ImportedFloorplan; awaitingFloorplan?: true; units?: Units; household?: Household; electric?: Partial<ElectricSettings>; north?: number; cabinets?: CabinetSettings };
 
 const WOOD = /oak|walnut|pine|beech|ash|wood|bamboo|teak|acacia/i;
 const FIBER = /rattan|bamboo|jute|paper cord|wicker|cane|seagrass/i;
@@ -233,6 +236,75 @@ function applianceClearance(ctx: Ctx): ComplianceIssue[] {
   return out;
 }
 
+// Stage 4: Spatial Usage-Field verification (angled walls, door-swing arcs, custom cabinet overlaps & continuous corridor reachability)
+function spatialClearance(ctx: Ctx): ComplianceIssue[] {
+  const hasCabinets = (ctx.cabinets?.items?.some((c) => !!c.worldPos) ?? false);
+  if (ctx.awaitingFloorplan || (!ctx.placements.length && !hasCabinets)) return [];
+  const fp: Floorplan | null = ctx.importedFloorplan ?? PRESETS.find((p) => p.id === ctx.floorplanId) ?? null;
+  if (!fp) return [];
+
+  // Only inspect rooms that actually contain placed furniture or positioned custom cabinets
+  const activeRoomIds = new Set<string>();
+  for (const p of ctx.placements) activeRoomIds.add(p.roomId);
+  for (const c of ctx.cabinets?.items ?? []) {
+    if (c.roomId && c.worldPos) activeRoomIds.add(c.roomId);
+  }
+  if (!activeRoomIds.size) return [];
+
+  const usage = analyzeFloorplanUsage(fp, ctx.placements, {
+    cabinets: ctx.cabinets,
+    household: ctx.household,
+    units: unitsOf(ctx),
+    roomIds: [...activeRoomIds],
+    includeBathroomFixtures: false,
+  });
+
+  const out: ComplianceIssue[] = [];
+  const fallbackUid = ctx.placements[0]?.uid ?? "spatial";
+  const fallbackItem = ctx.placements[0]?.itemId ?? "SPATIAL-CLEARANCE";
+
+  for (const conflict of usage.doorSwingConflicts) {
+    out.push({
+      uid: conflict.obstacleId,
+      itemId: conflict.obstacleItemId,
+      level: "warn",
+      kind: "local",
+      message: conflict.message,
+    });
+  }
+
+  for (const ov of usage.obstacleOverlaps) {
+    out.push({
+      uid: ov.aId,
+      itemId: "SPATIAL-CABINET-OVERLAP",
+      level: "warn",
+      kind: "local",
+      message: ov.message,
+    });
+  }
+
+  for (const room of usage.rooms) {
+    const isMobilityRoom = usage.accessibilityMode === "mobility" && room.requiredClearanceM >= 0.85;
+    for (const t of room.unreachableTargets) {
+      const msg = room.explain.find((e) => e.en.includes(t.label.en)) ?? {
+        en: `${room.roomName.en}: blocked corridor to ${t.label.en} (${Math.round(t.bottleneckWidthM * 100)} cm < ${Math.round(t.requiredWidthM * 100)} cm).`,
+        "zh-Hans": `${room.roomName["zh-Hans"]}：通往${t.label["zh-Hans"]}的动线受阻（${Math.round(t.bottleneckWidthM * 100)} cm < ${Math.round(t.requiredWidthM * 100)} cm）。`,
+        "zh-Hant": `${room.roomName["zh-Hant"]}：去${t.label["zh-Hant"]}嘅動線受阻（${Math.round(t.bottleneckWidthM * 100)} cm < ${Math.round(t.requiredWidthM * 100)} cm）。`,
+        ja: `${room.roomName.ja}：${t.label.ja}への動線が狭すぎます（${Math.round(t.bottleneckWidthM * 100)}cm < ${Math.round(t.requiredWidthM * 100)}cm）。`,
+      };
+      out.push({
+        uid: t.targetId || fallbackUid,
+        itemId: t.itemId ?? fallbackItem,
+        level: "warn",
+        kind: isMobilityRoom ? "household" : "local",
+        message: msg,
+      });
+    }
+  }
+
+  return out;
+}
+
 export function checkRules(ctx: Ctx): ComplianceIssue[] {
   const m = findMarket(ctx.market);
   if (!m) return [];
@@ -246,6 +318,7 @@ export function checkRules(ctx: Ctx): ComplianceIssue[] {
     ...checkHousehold({ ...ctx, units: unitsOf(ctx), market: m.code }),
     ...elderlyChildSafety(ctx),
     ...applianceClearance(ctx),
+    ...spatialClearance(ctx),
   ];
 }
 
