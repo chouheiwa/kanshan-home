@@ -6,6 +6,8 @@ import { headers } from "next/headers";
 import { rfqToken, shareToken } from "@/lib/home/store";
 import { designFloorplan } from "@/lib/home/floorplan";
 import { findItem } from "@/lib/home/catalog";
+import { electricalPlan } from "@/lib/home/electric/plan";
+import { plumbingPlan } from "@/lib/home/plumbing/plan";
 import { findMarket } from "@/lib/home/markets";
 import { report } from "@/lib/home/budget";
 import { explainBudget, explainRange } from "@/lib/home/budgetExplain";
@@ -18,7 +20,7 @@ import { fmtArea, fmtDims, fmtVolume, unitsOf } from "@/lib/home/units";
 import { termsIn } from "@/lib/home/glossary";
 import { listJobs } from "@/lib/render/jobs";
 import { LANGS, type Design, type Lang } from "@/lib/home/types";
-import { CopyButton, PrintButton, ShareButton } from "@/components/home/ExportActions";
+import { CopyButton, ExportPlanButtons, PrintButton, ShareButton } from "@/components/home/ExportActions";
 import { PublishToZhihu, ZhihuQuestions } from "@/components/home/ZhihuBits";
 import { FeedbackWidget } from "@/components/home/Feedback";
 import { ADVISORIES } from "@/lib/home/advisory";
@@ -31,6 +33,8 @@ const L = {
   title: { en: "Furnishing plan", "zh-Hans": "全屋家具方案", "zh-Hant": "全屋傢俬方案", ja: "家具プラン" },
   by: { en: "Planned with Kanshan", "zh-Hans": "看山师傅出品", "zh-Hant": "看山師傅出品", ja: "看山と一緒に作成" },
   print: { en: "Save as PDF", "zh-Hans": "保存为 PDF", "zh-Hant": "存成 PDF", ja: "PDFで保存" },
+  exportDxf: { en: "Export DXF", "zh-Hans": "导出 DXF", "zh-Hant": "匯出 DXF", ja: "DXF出力" },
+  exportMarkedPdf: { en: "Export Annotated PDF", "zh-Hans": "导出标注 PDF", "zh-Hant": "匯出標註 PDF", ja: "寸法入りPDF" },
   share: { en: "Copy share link", "zh-Hans": "复制分享链接", "zh-Hant": "複製分享連結", ja: "共有リンクをコピー" },
   copied: { en: "Copied ✓", "zh-Hans": "已复制 ✓", "zh-Hant": "已複製 ✓", ja: "コピーしました ✓" },
   studio: { en: "Edit in studio", "zh-Hans": "返回设计", "zh-Hant": "返回設計", ja: "デザインを編集" },
@@ -146,6 +150,10 @@ export default async function ExportView({ d, langParam, mode, shareToken: token
   });
   const article = shareArticle(d, lang === "zh-Hans" || lang === "zh-Hant" ? "zh-Hans" : "en");
   const units = unitsOf(d);
+  const usedCatalog = [...new Set(d.placements.map((p) => p.itemId))].map((id) => findItem(id)).filter((it): it is NonNullable<typeof it> => !!it);
+  const hasMep = Boolean(d.electric || d.utilityPoints?.length);
+  const mepElec = hasMep ? electricalPlan({ fp, placements: d.placements, utilityPoints: d.utilityPoints, settings: d.electric, market: d.market, lookup: findItem }) : undefined;
+  const mepPlumb = hasMep ? plumbingPlan({ fp, utilityPoints: d.utilityPoints, settings: d.electric, market: d.market }) : undefined;
   // 这份导出里出现过的术语，文末统一用白话解释
   const terms = termsIn(...explainBudget(b, m, lang).map((r) => r.how), why.range, ...compliance.map((c) => c.message[lang]), ...rfqs.map((r) => r.text), t("lcl"), t("fclOwn"));
 
@@ -184,6 +192,20 @@ export default async function ExportView({ d, langParam, mode, shareToken: token
             </a>
           ))}
           {owner && <ShareButton url={shareUrl} label={t("share")} done={t("copied")} />}
+          <ExportPlanButtons
+            fp={fp}
+            lang={lang}
+            units={units}
+            dxfLabel={t("exportDxf")}
+            pdfLabel={t("exportMarkedPdf")}
+            title={fp.name[lang]}
+            filenameBase={`kanshan-${d.id}`}
+            placements={d.placements}
+            catalogItems={usedCatalog}
+            electrical={mepElec}
+            plumbing={mepPlumb}
+            northDeg={d.north}
+          />
           <PrintButton label={t("print")} />
           {owner && (
             <a className="btn small-btn" href={d.homeId ? `/h/${d.homeId}?plan=${d.id}` : `/?d=${d.id}`}>

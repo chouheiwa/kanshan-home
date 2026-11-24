@@ -308,7 +308,11 @@ export type AgentEvent =
   | { type: "error"; message: string };
 
 export type WallClue = { a: Pt; b: Pt; reason: "label" | "thick" };
-export type ImportedFloorplan = Floorplan & { format: "png" | "dxf" | "dwg"; wallClues: WallClue[] };
+export type ImportedFloorplan = Floorplan & {
+  format: "png" | "dxf" | "dwg" | "pdf";
+  wallClues: WallClue[];
+  scaleProvenance?: import("./takeoff/scale").ScaleProvenance;
+};
 export type Finishes = { wallColor: string; wallpaper: "plain" | "linen" | "stripe"; floor: "oak" | "walnut" | "tile" };
 export const UTILITY_KINDS = ["panel", "supply", "stack", "network", "ac_outdoor", "power", "water", "drain"] as const;
 export type UtilityPoint = Pt & { kind: (typeof UTILITY_KINDS)[number] };

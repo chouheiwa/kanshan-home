@@ -1,5 +1,6 @@
 import { pointInPolygon } from "./layout";
 import { boundsOf, splitTJunctions } from "./presets";
+import { sanitizeScaleProvenance } from "./takeoff/scale";
 import type { ImportedFloorplan, Pt, Room, WallClue } from "./types";
 
 export const ROOM_KINDS = ["living", "bedroom", "kitchen", "bathroom", "balcony", "other"] as const;
@@ -59,7 +60,7 @@ function intersects(a: Pt, b: Pt, c: Pt, d: Pt): boolean {
 export function validateImportedPlan(input: unknown): ImportedFloorplan {
   const raw = object(input);
   const format = raw.format;
-  if (format !== "png" && format !== "dxf" && format !== "dwg") throw new Error("Unknown floor-plan format.");
+  if (format !== "png" && format !== "dxf" && format !== "dwg" && format !== "pdf") throw new Error("Unknown floor-plan format.");
   if (!Array.isArray(raw.rooms) || !raw.rooms.length || raw.rooms.length > 36) throw new Error("No usable room outlines (maximum 36 rooms).");
   const rooms = raw.rooms.map((value, i): Room => {
     const room = object(value);
@@ -106,9 +107,11 @@ export function validateImportedPlan(input: unknown): ImportedFloorplan {
     const a = metricPoint(start), b = metricPoint(end);
     return onPlan(a) && onPlan(b) && distance(a, b) >= 0.2 ? [{ a, b, reason }] : [];
   });
+  const scaleProvenance = sanitizeScaleProvenance(raw.scaleProvenance);
   // Bounds and room IDs are always regenerated, including on confirmation.
   return {
     id: "imported", format, rooms: splitTJunctions(rooms), doors, wallClues, bounds,
+    ...(scaleProvenance ? { scaleProvenance } : {}),
     name: { en: "My imported home", "zh-Hans": "我的户型", "zh-Hant": "我嘅戶型", ja: "取り込んだ間取り" },
     blurb: { en: "Imported floor plan", "zh-Hans": "导入户型", "zh-Hant": "匯入戶型", ja: "取り込んだ間取り" },
     source: format.toUpperCase(),

@@ -1,6 +1,12 @@
 "use client";
 
 import { useState } from "react";
+import { exportPlanToDxf } from "@/lib/home/plan2d/dxfExport";
+import { exportMarkedPdf } from "@/lib/home/takeoff/markedPdf";
+import type { ScaleProvenance } from "@/lib/home/takeoff/scale";
+import type { ElectricalPlan } from "@/lib/home/electric/plan";
+import type { PlumbingPlan } from "@/lib/home/plumbing/plan";
+import type { CatalogItem, Floorplan, Lang, Placement, Units, WallClue } from "@/lib/home/types";
 
 export function CopyButton({ text, label, done }: { text: string; label: string; done: string }) {
   const [ok, setOk] = useState(false);
@@ -44,5 +50,114 @@ export function ShareButton({ url, label, done }: { url?: string; label: string;
     >
       {ok ? done : label}
     </button>
+  );
+}
+
+function triggerDownload(blob: Blob, filename: string) {
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+export type PlanExportButtonsProps = {
+  fp: Floorplan & { wallClues?: WallClue[]; scaleProvenance?: ScaleProvenance };
+  lang: Lang;
+  units: Units;
+  dxfLabel: string;
+  pdfLabel: string;
+  busyLabel?: string;
+  title?: string;
+  filenameBase?: string;
+  placements?: Placement[];
+  catalogItems?: CatalogItem[];
+  electrical?: ElectricalPlan;
+  plumbing?: PlumbingPlan;
+  northDeg?: number;
+};
+
+/**
+ * Pure client-side CAD DXF & Annotated Takeoff PDF download buttons (zero server/WASM dependency).
+ */
+export function ExportPlanButtons({
+  fp,
+  lang,
+  units,
+  dxfLabel,
+  pdfLabel,
+  busyLabel = "…",
+  title,
+  filenameBase = "kanshan-floorplan",
+  placements,
+  catalogItems,
+  electrical,
+  plumbing,
+  northDeg,
+}: PlanExportButtonsProps) {
+  const [busy, setBusy] = useState<"dxf" | "pdf" | null>(null);
+  const lookup = catalogItems?.length
+    ? (() => {
+        const map = new Map(catalogItems.map((c) => [c.id, c]));
+        return (id: string) => map.get(id);
+      })()
+    : undefined;
+
+  const safeBase = filenameBase.replace(/[^a-zA-Z0-9_-]+/g, "-").slice(0, 48) || "kanshan-floorplan";
+
+  function downloadDxf() {
+    setBusy("dxf");
+    try {
+      const content = exportPlanToDxf(fp, {
+        lang,
+        units,
+        title,
+        placements,
+        lookup,
+        wallClues: fp.wallClues,
+        electrical,
+        plumbing,
+      });
+      triggerDownload(new Blob([content], { type: "application/dxf;charset=utf-8" }), `${safeBase}.dxf`);
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  async function downloadPdf() {
+    setBusy("pdf");
+    try {
+      const bytes = await exportMarkedPdf(fp, {
+        lang,
+        units,
+        title,
+        placements,
+        lookup,
+        wallClues: fp.wallClues,
+        electrical,
+        plumbing,
+        provenance: fp.scaleProvenance,
+        northDeg,
+      });
+      const copy = new Uint8Array(bytes.byteLength);
+      copy.set(bytes);
+      triggerDownload(new Blob([copy], { type: "application/pdf" }), `${safeBase}-annotated.pdf`);
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  return (
+    <>
+      <button type="button" className="btn small-btn no-print" disabled={busy !== null} onClick={downloadDxf}>
+        {busy === "dxf" ? busyLabel : dxfLabel}
+      </button>
+      <button type="button" className="btn small-btn no-print" disabled={busy !== null} onClick={() => void downloadPdf()}>
+        {busy === "pdf" ? busyLabel : pdfLabel}
+      </button>
+    </>
   );
 }

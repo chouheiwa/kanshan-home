@@ -1005,7 +1005,7 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
                   </div>
                   {readyPlan ? (
                     <div className="plan-north-wrap">
-                      <WallReview fp={readyPlan} lang={lang} />
+                      <WallReview fp={readyPlan} lang={lang} units={units} placements={design.placements} catalog={catalog} northDeg={design.north} />
                       <NorthArrow deg={design.north} lang={lang} disabled={locked} onChange={(north) => void patch({ north })} />
                     </div>
                   ) : <p className="muted">{t("awaitingStage")}</p>}
