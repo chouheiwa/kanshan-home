@@ -1,0 +1,1797 @@
+// Stage 7: Kujiale-Standard 6-Sheet Construction Drawing Pack (Multi-Page PDF via pdf-lib + Layered ASCII DXF).
+// 100% clean-room native TypeScript, zero WASM/GPL dependencies, works identically in Node and browser.
+// Sheets:
+//   01/06 A-01 Original Dimensions & Room Areas (原始尺寸图)
+//   02/06 A-02 Furniture & Circulation Layout (平面布置图)
+//   03/06 A-03 Floor Tiling & Material Spec Plan (地面铺贴图)
+//   04/06 A-04 Ceiling & Lighting Layout Plan (天花吊顶及灯位图)
+//   05/06 A-05 Electrical, Plumbing & Heating MEP Plan (水电暖通点位图)
+//   06/06 A-06 Custom Cabinet & Key Wall Elevations (定制柜与立面图)
+
+import { LineCapStyle, PDFDocument, StandardFonts, rgb, type PDFFont, type PDFPage } from "pdf-lib";
+import { buildCabinetBom } from "../cabinet";
+import { BOARD_MATERIAL_LABEL, CABINET_KIND_LABEL, DOOR_STYLE_LABEL, HARDWARE_TIER_LABEL } from "../cabinet/presets";
+import type { CabinetSettings, CabinetSpec } from "../cabinet/types";
+import { findItem } from "../catalog";
+import { tr } from "../electric/labels";
+import { electricalPlan, type ElectricalPlan } from "../electric/plan";
+import { roomInterior } from "../geometry";
+import { heatingPlan } from "../heating";
+import type { HeatingPlan } from "../heating/types";
+import { plumbingPlan, type PlumbingPlan } from "../plumbing/plan";
+import { toPdfSafeText } from "../takeoff/markedPdf";
+import { CEILING_STYLE_LABEL, LIGHTING_MOOD_LABEL } from "../themes/presets";
+import type { ThemeMetadata } from "../themes/types";
+import { tilingPlan } from "../tiling";
+import { fmtTileSize } from "../tiling/presets";
+import type { TilingPlan, TilingSettings } from "../tiling/types";
+import type { CatalogItem, Design, Floorplan, I18n, Lang, Placement, Pt, Room, Units, WallClue } from "../types";
+import { fmtArea, fmtDims, fmtRoomLen, unitsOf } from "../units";
+import { computeDimensionChains, computeQuantities } from "./dimensions";
+import { computeWallMitres, fromFloorplan, openingWorldEndpoints, type Plan2DModel } from "./walls";
+
+export type SheetId =
+  | "dimensions"
+  | "layout"
+  | "tiling"
+  | "ceiling_lighting"
+  | "mep"
+  | "cabinets_elevations";
+
+export type SheetMeta = {
+  index: number; // 1..6
+  sheetNo: string; // "01/06".."06/06"
+  code: string; // "A-01".."A-06"
+  id: SheetId;
+  title: I18n;
+  pdfTitle: string; // WinAnsi-safe architectural sheet title
+};
+
+export const CONSTRUCTION_SHEETS: SheetMeta[] = [
+  {
+    index: 1,
+    sheetNo: "01/06",
+    code: "A-01",
+    id: "dimensions",
+    title: tr("Original Dimensions & Room Areas", "01 原始尺寸图", "01 原始尺寸圖", "01 現況寸法・面積図"),
+    pdfTitle: "SHEET 01/06 - ORIGINAL DIMENSIONS & ROOM AREAS",
+  },
+  {
+    index: 2,
+    sheetNo: "02/06",
+    code: "A-02",
+    id: "layout",
+    title: tr("Furniture & Circulation Layout", "02 平面布置图", "02 平面佈置圖", "02 家具レイアウト図"),
+    pdfTitle: "SHEET 02/06 - FURNITURE & CIRCULATION LAYOUT",
+  },
+  {
+    index: 3,
+    sheetNo: "03/06",
+    code: "A-03",
+    id: "tiling",
+    title: tr("Floor Tiling & Material Spec Plan", "03 地面铺贴图", "03 地面鋪貼圖", "03 床タイル割付・仕様図"),
+    pdfTitle: "SHEET 03/06 - FLOOR TILING & MATERIAL SPEC PLAN",
+  },
+  {
+    index: 4,
+    sheetNo: "04/06",
+    code: "A-04",
+    id: "ceiling_lighting",
+    title: tr("Ceiling & Lighting Layout Plan", "04 天花吊顶及灯位图", "04 天花假天花及燈位圖", "04 天井伏・照明配置図"),
+    pdfTitle: "SHEET 04/06 - CEILING & LIGHTING LAYOUT PLAN",
+  },
+  {
+    index: 5,
+    sheetNo: "05/06",
+    code: "A-05",
+    id: "mep",
+    title: tr("Electrical, Plumbing & Heating MEP Plan", "05 水电暖通点位图", "05 水電暖通點位圖", "05 電気・給排水・床暖房設備図"),
+    pdfTitle: "SHEET 05/06 - ELECTRICAL, PLUMBING & HEATING MEP PLAN",
+  },
+  {
+    index: 6,
+    sheetNo: "06/06",
+    code: "A-06",
+    id: "cabinets_elevations",
+    title: tr("Custom Cabinet & Key Wall Elevations", "06 定制柜与立面图", "06 訂造櫃與立面圖", "06 造作収納・主要立面図"),
+    pdfTitle: "SHEET 06/06 - CUSTOM CABINET & KEY WALL ELEVATIONS",
+  },
+];
+
+export type SheetPackInput = {
+  fp: Floorplan & { wallClues?: WallClue[] };
+  /** Privacy-safe project display name (never pass designId in share mode). */
+  projectName?: string;
+  market?: string;
+  lang?: Lang;
+  units?: Units;
+  pageSize?: "A4" | "A3";
+  dxfUnit?: "mm" | "m";
+  placements?: Placement[];
+  lookup?: (id: string) => CatalogItem | undefined;
+  tiling?: TilingSettings;
+  cabinets?: CabinetSettings;
+  themeMeta?: ThemeMetadata;
+  electrical?: ElectricalPlan;
+  plumbing?: PlumbingPlan;
+  heating?: HeatingPlan | null;
+  electricSettings?: Design["electric"];
+  utilityPoints?: Design["utilityPoints"];
+  ceilingH?: number;
+  northDeg?: number;
+  createdAt?: number;
+};
+
+export type SheetPackSummary = {
+  projectName: string;
+  sheetCount: 6;
+  totalAreaM2: number;
+  roomCount: number;
+  furnitureCount: number;
+  tileSpecCount: number;
+  lightingFixtureCount: number;
+  mepPointCount: number;
+  cabinetCount: number;
+  sheets: Array<SheetMeta & { itemCount: number }>;
+};
+
+const ROOM_FILL: Record<Room["kind"], [number, number, number]> = {
+  living: [0.975, 0.96, 0.925],
+  bedroom: [0.945, 0.96, 0.985],
+  kitchen: [0.985, 0.945, 0.915],
+  bathroom: [0.915, 0.965, 0.97],
+  balcony: [0.935, 0.975, 0.935],
+  other: [0.96, 0.96, 0.95],
+};
+
+const KIND_ASCII: Record<Room["kind"], string> = {
+  living: "Living",
+  bedroom: "Bedroom",
+  kitchen: "Kitchen",
+  bathroom: "Bathroom",
+  balcony: "Balcony",
+  other: "Room",
+};
+
+const CEIL_DEVICES = new Set(["light", "fan", "mirror", "curtain", "ap"]);
+
+type ResolvedPackContext = {
+  fp: Floorplan & { wallClues?: WallClue[] };
+  projectName: string;
+  market: string;
+  lang: Lang;
+  units: Units;
+  ceilingH: number;
+  northDeg: number;
+  createdAt: number;
+  model: Plan2DModel;
+  placements: Placement[];
+  lookup: (id: string) => CatalogItem | undefined;
+  tiling: TilingPlan;
+  electrical: ElectricalPlan;
+  plumbing: PlumbingPlan;
+  heating: HeatingPlan | null;
+  cabinets?: CabinetSettings;
+  themeMeta?: ThemeMetadata;
+};
+
+function resolveContext(input: SheetPackInput): ResolvedPackContext {
+  const market = (input.market ?? input.fp.market ?? "SG").toUpperCase();
+  const lang = input.lang ?? "en";
+  const units = input.units ?? unitsOf({ market });
+  const ceilingH = input.ceilingH ?? input.electricSettings?.ceilingH ?? 2.6;
+  const placements = input.placements ?? [];
+  const lookup = input.lookup ?? findItem;
+  const model = fromFloorplan(input.fp, { includeInferredWindows: true });
+
+  const electrical =
+    input.electrical ??
+    electricalPlan({
+      fp: input.fp,
+      placements,
+      utilityPoints: input.utilityPoints,
+      settings: input.electricSettings,
+      market,
+      lookup,
+    });
+
+  const plumbing =
+    input.plumbing ??
+    plumbingPlan({
+      fp: input.fp,
+      utilityPoints: input.utilityPoints,
+      settings: input.electricSettings,
+      market,
+    });
+
+  const heating =
+    input.heating !== undefined
+      ? input.heating
+      : input.electricSettings?.heating?.enabled
+        ? heatingPlan({
+            fp: input.fp,
+            market,
+            settings: input.electricSettings.heating,
+            utilityPoints: input.utilityPoints,
+            shelterRoomId: input.electricSettings.shelterRoomId,
+          })
+        : null;
+
+  const tiling = tilingPlan({
+    fp: input.fp,
+    settings: input.tiling,
+    placements,
+    lookup,
+    elecPlan: electrical,
+    plumbPlan: plumbing,
+    ceilingH,
+  });
+
+  const projectName = toPdfSafeText(
+    input.projectName ?? input.fp.name.en ?? input.fp.name[lang] ?? "Kanshan Home Project",
+    "Kanshan Home Project",
+  );
+
+  return {
+    fp: input.fp,
+    projectName,
+    market,
+    lang,
+    units,
+    ceilingH,
+    northDeg: input.northDeg ?? 0,
+    createdAt: input.createdAt ?? Date.now(),
+    model,
+    placements,
+    lookup,
+    tiling,
+    electrical,
+    plumbing,
+    heating,
+    cabinets: input.cabinets,
+    themeMeta: input.themeMeta,
+  };
+}
+
+/** Build structured metadata summary for all 6 construction sheets (useful for UI badges & verification). */
+export function buildSheetPackSummary(input: SheetPackInput): SheetPackSummary {
+  const ctx = resolveContext(input);
+  const qty = computeQuantities(ctx.model);
+  const lightCount = ctx.electrical.points.filter((p) => CEIL_DEVICES.has(p.device)).length;
+  const mepCount =
+    ctx.electrical.points.length +
+    ctx.plumbing.fixtures.length +
+    (ctx.heating?.enabled ? ctx.heating.loops.length : 0);
+  const cabCount = ctx.cabinets?.items?.length ?? 0;
+
+  const counts: Record<SheetId, number> = {
+    dimensions: qty.rooms.length,
+    layout: ctx.placements.length,
+    tiling: ctx.tiling.bom.lines.length,
+    ceiling_lighting: lightCount,
+    mep: mepCount,
+    cabinets_elevations: cabCount || Math.min(2, qty.rooms.length),
+  };
+
+  return {
+    projectName: ctx.projectName,
+    sheetCount: 6,
+    totalAreaM2: qty.totalAreaM2,
+    roomCount: qty.rooms.length,
+    furnitureCount: ctx.placements.length,
+    tileSpecCount: ctx.tiling.bom.lines.length,
+    lightingFixtureCount: lightCount,
+    mepPointCount: mepCount,
+    cabinetCount: cabCount,
+    sheets: CONSTRUCTION_SHEETS.map((s) => ({ ...s, itemCount: counts[s.id] })),
+  };
+}
+
+// ---------- Shared Geometry & PDF Helpers ----------
+
+function pdfRoomName(room: Pick<Room, "id" | "name" | "kind">, lang: Lang): string {
+  const preferred = toPdfSafeText(room.name[lang] ?? "");
+  if (preferred) return preferred;
+  const english = toPdfSafeText(room.name.en ?? "");
+  if (english) return english;
+  return `${KIND_ASCII[room.kind]} (${room.id})`;
+}
+
+function drawPolygonPath(
+  page: PDFPage,
+  pts: Array<{ x: number; y: number }>,
+  opts: { fill?: ReturnType<typeof rgb>; stroke?: ReturnType<typeof rgb>; strokeWidth?: number; opacity?: number },
+): void {
+  if (pts.length < 3) return;
+  const h = page.getHeight();
+  const svgParts = pts.map((p, i) => `${i === 0 ? "M" : "L"} ${p.x.toFixed(2)} ${(h - p.y).toFixed(2)}`);
+  svgParts.push("Z");
+  page.drawSvgPath(svgParts.join(" "), {
+    x: 0,
+    y: h,
+    color: opts.fill,
+    borderColor: opts.stroke,
+    borderWidth: opts.strokeWidth ?? 0,
+    opacity: opts.opacity ?? 1,
+  });
+}
+
+function drawCenteredText(
+  page: PDFPage,
+  font: PDFFont,
+  text: string,
+  cx: number,
+  cy: number,
+  size: number,
+  color: ReturnType<typeof rgb>,
+): void {
+  const safe = toPdfSafeText(text);
+  if (!safe) return;
+  const w = font.widthOfTextAtSize(safe, size);
+  page.drawText(safe, { x: cx - w / 2, y: cy - size / 3, size, font, color });
+}
+
+function furnitureBox(p: Placement, item: CatalogItem): Pt[] {
+  const rad = (p.rot * Math.PI) / 180;
+  const cos = Math.cos(rad);
+  const sin = Math.sin(rad);
+  const hw = item.w / 2;
+  const hd = item.d / 2;
+  return [
+    [-hw, -hd],
+    [hw, -hd],
+    [hw, hd],
+    [-hw, hd],
+  ].map(([lx, lz]) => ({
+    x: p.x + lx * cos - lz * sin,
+    z: p.z + lx * sin + lz * cos,
+  }));
+}
+
+function cabinetFootprint(spec: CabinetSpec): Pt[] | null {
+  if (!spec.worldPos) return null;
+  const rad = (spec.worldPos.rot * Math.PI) / 180;
+  const cos = Math.cos(rad);
+  const sin = Math.sin(rad);
+  const hw = spec.widthMm / 2000;
+  const hd = spec.depthMm / 2000;
+  return [
+    [-hw, -hd],
+    [hw, -hd],
+    [hw, hd],
+    [-hw, hd],
+  ].map(([lx, lz]) => ({
+    x: spec.worldPos!.x + lx * cos - lz * sin,
+    z: spec.worldPos!.z + lx * sin + lz * cos,
+  }));
+}
+
+/** Inset a room polygon slightly toward its interior center for reflected ceiling soffit outlines. */
+function insetPolygon(poly: Pt[], insetM: number): Pt[] {
+  const c = roomInterior(poly);
+  return poly.map((p) => {
+    const dx = c.x - p.x;
+    const dz = c.z - p.z;
+    const d = Math.hypot(dx, dz) || 1;
+    const step = Math.min(insetM, d * 0.35);
+    return { x: p.x + (dx / d) * step, z: p.z + (dz / d) * step };
+  });
+}
+
+type ViewportTransform = {
+  vpX: number;
+  vpY: number;
+  vpW: number;
+  vpH: number;
+  ptPerM: number;
+  worldW: number;
+  toPdf: (p: Pt) => { x: number; y: number };
+};
+
+function createViewportTransform(
+  fp: Floorplan,
+  vpX: number,
+  vpY: number,
+  vpW: number,
+  vpH: number,
+  padM = 1.35,
+): ViewportTransform {
+  const worldMinX = fp.bounds.minX - padM;
+  const worldMaxX = fp.bounds.maxX + padM;
+  const worldMinZ = fp.bounds.minZ - padM;
+  const worldMaxZ = fp.bounds.maxZ + padM;
+  const worldW = Math.max(1, worldMaxX - worldMinX);
+  const worldD = Math.max(1, worldMaxZ - worldMinZ);
+  const ptPerM = Math.min((vpW - 22) / worldW, (vpH - 36) / worldD);
+  const offsetX = vpX + (vpW - worldW * ptPerM) / 2;
+  const offsetY = vpY + 18 + (vpH - 26 - worldD * ptPerM) / 2;
+  return {
+    vpX,
+    vpY,
+    vpW,
+    vpH,
+    ptPerM,
+    worldW,
+    toPdf: (p: Pt) => ({
+      x: offsetX + (p.x - worldMinX) * ptPerM,
+      y: offsetY + (worldMaxZ - p.z) * ptPerM,
+    }),
+  };
+}
+
+// ---------- Unified Architectural Sheet Frame (Title Block + North Arrow + Scale Bar + Legend) ----------
+
+const COLORS = {
+  ink: rgb(0.16, 0.18, 0.16),
+  muted: rgb(0.44, 0.44, 0.42),
+  line: rgb(0.82, 0.81, 0.78),
+  accent: rgb(0.16, 0.42, 0.31),
+  warn: rgb(0.82, 0.42, 0.14),
+  blue: rgb(0.14, 0.38, 0.68),
+  teal: rgb(0.08, 0.48, 0.40),
+  violet: rgb(0.46, 0.25, 0.72),
+  heat: rgb(0.86, 0.32, 0.10),
+  gold: rgb(0.72, 0.53, 0.12),
+};
+
+function drawNorthArrow(page: PDFPage, font: PDFFont, bold: PDFFont, cx: number, cy: number, radius: number, northDeg: number): void {
+  page.drawCircle({ x: cx, y: cy, size: radius, borderColor: COLORS.ink, borderWidth: 0.8, color: rgb(1, 1, 1) });
+  // northDeg is clockwise from up (+Y in PDF)
+  const rad = ((90 - northDeg) * Math.PI) / 180;
+  const tipX = cx + Math.cos(rad) * (radius - 2);
+  const tipY = cy + Math.sin(rad) * (radius - 2);
+  const tailX = cx - Math.cos(rad) * (radius * 0.65);
+  const tailY = cy - Math.sin(rad) * (radius * 0.65);
+  const leftRad = rad + (140 * Math.PI) / 180;
+  const rightRad = rad - (140 * Math.PI) / 180;
+  const lx = cx + Math.cos(leftRad) * (radius * 0.58);
+  const ly = cy + Math.sin(leftRad) * (radius * 0.58);
+  const rx = cx + Math.cos(rightRad) * (radius * 0.58);
+  const ry = cy + Math.sin(rightRad) * (radius * 0.58);
+  drawPolygonPath(page, [{ x: tipX, y: tipY }, { x: lx, y: ly }, { x: cx, y: cy }], { fill: COLORS.ink });
+  drawPolygonPath(page, [{ x: tipX, y: tipY }, { x: cx, y: cy }, { x: rx, y: ry }], { fill: rgb(0.95, 0.95, 0.95), stroke: COLORS.ink, strokeWidth: 0.5 });
+  page.drawLine({ start: { x: cx, y: cy }, end: { x: tailX, y: tailY }, thickness: 0.6, color: COLORS.muted });
+  const nx = cx + Math.cos(rad) * (radius + 6.5);
+  const ny = cy + Math.sin(rad) * (radius + 6.5);
+  drawCenteredText(page, bold, "N", nx, ny, 7, COLORS.ink);
+  if (northDeg !== 0) {
+    drawCenteredText(page, font, `${Math.round(northDeg)} deg`, cx, cy - radius - 7, 5.5, COLORS.muted);
+  }
+}
+
+function drawScaleBar(page: PDFPage, font: PDFFont, vp: ViewportTransform, units: Units): void {
+  const barMetres = vp.worldW > 12 ? 2 : 1;
+  const barPt = barMetres * vp.ptPerM;
+  const barX = vp.vpX + 12;
+  const barY = vp.vpY + 10;
+  page.drawRectangle({ x: barX, y: barY, width: barPt / 2, height: 3.5, color: COLORS.ink });
+  page.drawRectangle({ x: barX + barPt / 2, y: barY, width: barPt / 2, height: 3.5, borderColor: COLORS.ink, borderWidth: 0.6, color: rgb(1, 1, 1) });
+  page.drawText("0", { x: barX - 2, y: barY + 5.5, size: 6.2, font, color: COLORS.muted });
+  page.drawText(toPdfSafeText(fmtRoomLen(barMetres, units)), { x: barX + barPt - 10, y: barY + 5.5, size: 6.2, font, color: COLORS.muted });
+  const printRatio = Math.max(10, Math.round((1 / (vp.ptPerM / (72 / 0.0254))) / 5) * 5);
+  page.drawText(`SCALE ~ 1:${printRatio}`, { x: barX + barPt + 12, y: barY + 0.5, size: 6.5, font, color: COLORS.muted });
+}
+
+function drawBasePlan(
+  page: PDFPage,
+  ctx: ResolvedPackContext,
+  vp: ViewportTransform,
+  opts: { fillRooms?: boolean; highlightStructural?: boolean; fadeWalls?: boolean } = {},
+): void {
+  const mitres = computeWallMitres(ctx.model);
+  const wallById = new Map(ctx.model.walls.map((w) => [w.id, w]));
+
+  // Rooms
+  for (const room of ctx.model.rooms) {
+    const [r, g, b] = ROOM_FILL[room.kind] ?? ROOM_FILL.other;
+    drawPolygonPath(page, room.polygon.map(vp.toPdf), {
+      fill: opts.fillRooms ? rgb(r, g, b) : rgb(0.995, 0.992, 0.985),
+      stroke: COLORS.line,
+      strokeWidth: 0.4,
+    });
+  }
+
+  // Thick walls
+  for (const mitre of mitres) {
+    const wall = wallById.get(mitre.wallId);
+    const isStructural = opts.highlightStructural && wall?.role === "structural";
+    drawPolygonPath(page, mitre.outline.map(vp.toPdf), {
+      fill: isStructural ? COLORS.warn : opts.fadeWalls ? rgb(0.56, 0.58, 0.56) : rgb(0.24, 0.27, 0.23),
+      stroke: opts.fadeWalls ? rgb(0.45, 0.47, 0.45) : rgb(0.15, 0.17, 0.15),
+      strokeWidth: 0.45,
+    });
+  }
+
+  // Structural wall clues
+  if (opts.highlightStructural) {
+    for (const clue of ctx.model.wallClues ?? ctx.fp.wallClues ?? []) {
+      page.drawLine({
+        start: vp.toPdf(clue.a),
+        end: vp.toPdf(clue.b),
+        thickness: 2,
+        color: COLORS.warn,
+        dashArray: clue.reason === "thick" ? [4, 2] : undefined,
+        lineCap: LineCapStyle.Round,
+      });
+    }
+  }
+
+  // Doors & Windows
+  for (const op of ctx.model.openings) {
+    const geom = openingWorldEndpoints(op, ctx.model);
+    if (!geom) continue;
+    const pa = vp.toPdf(geom.a);
+    const pb = vp.toPdf(geom.b);
+    if (op.kind === "door") {
+      page.drawLine({ start: pa, end: pb, thickness: Math.max(2.6, 0.22 * vp.ptPerM), color: rgb(1, 1, 1) });
+      const swing = op.swingDir ?? 1;
+      const leafEnd: Pt = { x: geom.a.x + geom.nx * swing * op.width, z: geom.a.z + geom.nz * swing * op.width };
+      page.drawLine({ start: pa, end: vp.toPdf(leafEnd), thickness: 0.9, color: COLORS.accent });
+      let prev = pb;
+      for (let s = 1; s <= 6; s++) {
+        const theta = (s / 6) * (Math.PI / 2);
+        const arcPt: Pt = {
+          x: geom.a.x + (geom.ux * Math.cos(theta) + geom.nx * swing * Math.sin(theta)) * op.width,
+          z: geom.a.z + (geom.uz * Math.cos(theta) + geom.nz * swing * Math.sin(theta)) * op.width,
+        };
+        const cur = vp.toPdf(arcPt);
+        page.drawLine({ start: prev, end: cur, thickness: 0.55, color: COLORS.accent, dashArray: [2, 2] });
+        prev = cur;
+      }
+    } else {
+      page.drawLine({ start: pa, end: pb, thickness: Math.max(2.2, 0.16 * vp.ptPerM), color: rgb(0.95, 0.98, 1) });
+      page.drawLine({ start: pa, end: pb, thickness: 1, color: COLORS.blue });
+    }
+  }
+}
+
+function drawRoomTags(page: PDFPage, ctx: ResolvedPackContext, vp: ViewportTransform, font: PDFFont, bold: PDFFont, showArea = true): void {
+  for (const room of ctx.model.rooms) {
+    const c = vp.toPdf(roomInterior(room.polygon));
+    drawCenteredText(page, bold, pdfRoomName(room, ctx.lang), c.x, c.y + (showArea ? 3.5 : 0), 7.2, COLORS.ink);
+    if (showArea) {
+      drawCenteredText(page, font, fmtArea(room.area, ctx.units), c.x, c.y - 5.5, 6.4, COLORS.muted);
+    }
+  }
+}
+
+function drawLegendBox(
+  page: PDFPage,
+  font: PDFFont,
+  bold: PDFFont,
+  x: number,
+  y: number,
+  w: number,
+  items: Array<{ label: string; color: ReturnType<typeof rgb>; dashed?: boolean; circle?: boolean }>,
+): void {
+  const rowH = 11.5;
+  const h = 18 + items.length * rowH;
+  page.drawRectangle({
+    x,
+    y,
+    width: w,
+    height: h,
+    color: rgb(0.98, 0.975, 0.96),
+    borderColor: COLORS.line,
+    borderWidth: 0.7,
+  });
+  page.drawText("LEGEND", { x: x + 6, y: y + h - 12, size: 7.2, font: bold, color: COLORS.accent });
+  let cy = y + h - 23;
+  for (const it of items) {
+    if (it.circle) {
+      page.drawCircle({ x: x + 12, y: cy + 2.5, size: 3.2, color: it.color });
+    } else {
+      page.drawLine({
+        start: { x: x + 6, y: cy + 2.5 },
+        end: { x: x + 19, y: cy + 2.5 },
+        thickness: 2,
+        color: it.color,
+        dashArray: it.dashed ? [3, 2] : undefined,
+      });
+    }
+    page.drawText(toPdfSafeText(it.label).slice(0, 34), { x: x + 24, y: cy, size: 6.8, font, color: COLORS.ink });
+    cy -= rowH;
+  }
+}
+
+function setupSheetFrame(
+  doc: PDFDocument,
+  meta: SheetMeta,
+  ctx: ResolvedPackContext,
+  pageSize: "A4" | "A3",
+  font: PDFFont,
+  bold: PDFFont,
+) {
+  const [pageW, pageH] = pageSize === "A3" ? [1190.55, 841.89] : [841.89, 595.28];
+  const page = doc.addPage([pageW, pageH]);
+  const margin = 22;
+  const headerH = 42;
+  const sidebarW = pageSize === "A3" ? 285 : 220;
+
+  // Outer architectural border
+  page.drawRectangle({
+    x: margin,
+    y: margin,
+    width: pageW - margin * 2,
+    height: pageH - margin * 2,
+    borderColor: COLORS.ink,
+    borderWidth: 1.1,
+    color: rgb(1, 1, 1),
+  });
+
+  // Top Title Block
+  const headerY = pageH - margin - headerH;
+  page.drawRectangle({
+    x: margin,
+    y: headerY,
+    width: pageW - margin * 2,
+    height: headerH,
+    color: rgb(0.965, 0.955, 0.925),
+    borderColor: COLORS.line,
+    borderWidth: 0.8,
+  });
+
+  // Sheet Code Badge (left)
+  page.drawRectangle({
+    x: margin,
+    y: headerY,
+    width: 66,
+    height: headerH,
+    color: COLORS.accent,
+  });
+  drawCenteredText(page, bold, meta.code, margin + 33, headerY + 25, 11.5, rgb(1, 1, 1));
+  drawCenteredText(page, font, meta.sheetNo, margin + 33, headerY + 11, 7.5, rgb(0.92, 0.96, 0.93));
+
+  // Project + Sheet Title
+  const dateStr = new Date(ctx.createdAt).toISOString().slice(0, 10);
+  page.drawText(meta.pdfTitle, { x: margin + 76, y: headerY + 24, size: 11.5, font: bold, color: COLORS.ink });
+  const sub = `${ctx.projectName}  |  Market: ${ctx.market} (${ctx.units})  |  Ceiling: ${ctx.ceilingH.toFixed(2)}m  |  ${dateStr}`;
+  page.drawText(toPdfSafeText(sub).slice(0, 96), { x: margin + 76, y: headerY + 9, size: 7.8, font, color: COLORS.muted });
+
+  // Brand mark (right)
+  page.drawText("KANSHAN HOME", { x: pageW - margin - 92, y: headerY + 23, size: 9, font: bold, color: COLORS.accent });
+  page.drawText("CONSTRUCTION PACK", { x: pageW - margin - 92, y: headerY + 11, size: 6.4, font, color: COLORS.muted });
+
+  // Plan viewport rectangle
+  const vpX = margin + 9;
+  const vpY = margin + 12;
+  const vpW = pageW - margin * 2 - sidebarW - 18;
+  const vpH = headerY - margin - 20;
+  page.drawRectangle({
+    x: vpX,
+    y: vpY,
+    width: vpW,
+    height: vpH,
+    color: rgb(0.992, 0.988, 0.978),
+    borderColor: COLORS.line,
+    borderWidth: 0.7,
+  });
+
+  // Footer disclaimer
+  page.drawText(
+    "Kanshan Home 6-Sheet Construction Drawing Pack (Concept & Site Verification). Verify structural walls, beams & tolerances on site before fabrication.",
+    { x: margin + 9, y: margin + 3, size: 6, font, color: COLORS.muted },
+  );
+
+  return {
+    page,
+    margin,
+    headerY,
+    sidebarW,
+    sideX: vpX + vpW + 10,
+    vpX,
+    vpY,
+    vpW,
+    vpH,
+  };
+}
+
+// ---------- Individual Sheet Renderers ----------
+
+function renderSheet01Dimensions(
+  doc: PDFDocument,
+  ctx: ResolvedPackContext,
+  pageSize: "A4" | "A3",
+  font: PDFFont,
+  bold: PDFFont,
+): void {
+  const frame = setupSheetFrame(doc, CONSTRUCTION_SHEETS[0], ctx, pageSize, font, bold);
+  const { page, sideX, sidebarW, headerY, margin } = frame;
+  const vp = createViewportTransform(ctx.fp, frame.vpX, frame.vpY, frame.vpW, frame.vpH, 1.45);
+  const qty = computeQuantities(ctx.model);
+  const dims = computeDimensionChains(ctx.model, { units: ctx.units });
+
+  drawBasePlan(page, ctx, vp, { fillRooms: true, highlightStructural: true });
+
+  // Dimension chains
+  const dimColor = rgb(0.28, 0.30, 0.28);
+  for (const dim of dims) {
+    const oa = vp.toPdf(dim.offsetA);
+    const ob = vp.toPdf(dim.offsetB);
+    page.drawLine({ start: oa, end: ob, thickness: dim.kind === "exterior_overall" ? 0.8 : 0.55, color: dimColor });
+    if (dim.kind !== "interior") {
+      page.drawLine({ start: vp.toPdf(dim.a), end: oa, thickness: 0.35, color: COLORS.line });
+      page.drawLine({ start: vp.toPdf(dim.b), end: ob, thickness: 0.35, color: COLORS.line });
+    }
+    page.drawLine({ start: { x: oa.x - 2, y: oa.y - 2 }, end: { x: oa.x + 2, y: oa.y + 2 }, thickness: 0.7, color: dimColor });
+    page.drawLine({ start: { x: ob.x - 2, y: ob.y - 2 }, end: { x: ob.x + 2, y: ob.y + 2 }, thickness: 0.7, color: dimColor });
+    const mx = (oa.x + ob.x) / 2;
+    const my = (oa.y + ob.y) / 2;
+    drawCenteredText(page, font, dim.label, dim.orientation === "vertical" ? mx - 9 : mx, dim.orientation === "vertical" ? my : my + 5, 6.2, dimColor);
+  }
+
+  drawRoomTags(page, ctx, vp, font, bold, true);
+  drawScaleBar(page, font, vp, ctx.units);
+  drawNorthArrow(page, font, bold, vp.vpX + vp.vpW - 26, vp.vpY + 28, 12, ctx.northDeg);
+
+  // Sidebar: Room Area & Perimeter Takeoff
+  let y = headerY - 16;
+  page.drawText("ROOM AREA SCHEDULE", { x: sideX, y, size: 8.2, font: bold, color: COLORS.accent });
+  y -= 13;
+  page.drawText("Room", { x: sideX, y, size: 6.8, font: bold, color: COLORS.muted });
+  page.drawText("Area", { x: sideX + sidebarW - 92, y, size: 6.8, font: bold, color: COLORS.muted });
+  page.drawText("Perim.", { x: sideX + sidebarW - 44, y, size: 6.8, font: bold, color: COLORS.muted });
+  y -= 11;
+  for (const r of qty.rooms.slice(0, 14)) {
+    page.drawText(pdfRoomName({ id: r.roomId, name: r.name, kind: r.kind }, ctx.lang).slice(0, 18), { x: sideX, y, size: 7.1, font, color: COLORS.ink });
+    page.drawText(toPdfSafeText(fmtArea(r.areaM2, ctx.units)), { x: sideX + sidebarW - 92, y, size: 7.1, font, color: COLORS.ink });
+    page.drawText(toPdfSafeText(fmtRoomLen(r.perimeterM, ctx.units)), { x: sideX + sidebarW - 44, y, size: 7.1, font, color: COLORS.muted });
+    y -= 11.5;
+  }
+  page.drawLine({ start: { x: sideX, y: y + 6 }, end: { x: sideX + sidebarW - 8, y: y + 6 }, thickness: 0.75, color: COLORS.ink });
+  page.drawText("TOTAL NET AREA", { x: sideX, y: y - 4, size: 7.4, font: bold, color: COLORS.ink });
+  page.drawText(toPdfSafeText(fmtArea(qty.totalAreaM2, ctx.units)), { x: sideX + sidebarW - 72, y: y - 4, size: 7.8, font: bold, color: COLORS.accent });
+  y -= 20;
+
+  const stats = [
+    `Footprint: ${toPdfSafeText(fmtRoomLen(qty.overallWidthM, ctx.units))} x ${toPdfSafeText(fmtRoomLen(qty.overallDepthM, ctx.units))}`,
+    `Total Walls: ${toPdfSafeText(fmtRoomLen(qty.totalWallLengthM, ctx.units))}`,
+    `Net Wall Area: ${toPdfSafeText(fmtArea(qty.totalNetWallAreaM2, ctx.units))}`,
+    `Openings: ${qty.doorCount} doors, ${qty.windowCount} windows`,
+  ];
+  for (const s of stats) {
+    page.drawText(s, { x: sideX, y, size: 7, font, color: COLORS.ink });
+    y -= 10.5;
+  }
+
+  drawLegendBox(page, font, bold, sideX, margin + 12, sidebarW - 8, [
+    { label: "Partition / Interior Wall", color: rgb(0.24, 0.27, 0.23) },
+    { label: "Structural / Load-Bearing Clue", color: COLORS.warn },
+    { label: "Door Swing & Opening", color: COLORS.accent },
+    { label: "Exterior Window Glazing", color: COLORS.blue },
+  ]);
+}
+
+function renderSheet02Layout(
+  doc: PDFDocument,
+  ctx: ResolvedPackContext,
+  pageSize: "A4" | "A3",
+  font: PDFFont,
+  bold: PDFFont,
+): void {
+  const frame = setupSheetFrame(doc, CONSTRUCTION_SHEETS[1], ctx, pageSize, font, bold);
+  const { page, sideX, sidebarW, headerY, margin } = frame;
+  const vp = createViewportTransform(ctx.fp, frame.vpX, frame.vpY, frame.vpW, frame.vpH, 1.15);
+
+  drawBasePlan(page, ctx, vp, { fillRooms: false });
+
+  // Furniture footprints & short labels
+  const itemCounts = new Map<string, { item: CatalogItem; count: number; roomIds: Set<string> }>();
+  for (const p of ctx.placements) {
+    const item = ctx.lookup(p.itemId);
+    if (!item) continue;
+    const rec = itemCounts.get(item.id) ?? { item, count: 0, roomIds: new Set<string>() };
+    rec.count++;
+    rec.roomIds.add(p.roomId);
+    itemCounts.set(item.id, rec);
+
+    const box = furnitureBox(p, item).map(vp.toPdf);
+    drawPolygonPath(page, box, {
+      fill: rgb(0.91, 0.87, 0.79),
+      stroke: rgb(0.45, 0.37, 0.28),
+      strokeWidth: 0.75,
+      opacity: 0.85,
+    });
+    const center = vp.toPdf({ x: p.x, z: p.z });
+    drawCenteredText(page, font, item.shape.toUpperCase().slice(0, 6), center.x, center.y, 5.4, COLORS.ink);
+  }
+
+  // Also show custom cabinet footprints on layout plan
+  for (const cab of ctx.cabinets?.items ?? []) {
+    const poly = cabinetFootprint(cab);
+    if (!poly) continue;
+    drawPolygonPath(page, poly.map(vp.toPdf), {
+      fill: rgb(0.84, 0.90, 0.85),
+      stroke: COLORS.accent,
+      strokeWidth: 0.85,
+    });
+  }
+
+  drawRoomTags(page, ctx, vp, font, bold, false);
+  drawScaleBar(page, font, vp, ctx.units);
+  drawNorthArrow(page, font, bold, vp.vpX + vp.vpW - 26, vp.vpY + 28, 12, ctx.northDeg);
+
+  // Sidebar: Furniture Schedule
+  let y = headerY - 16;
+  page.drawText("FURNITURE & LAYOUT SCHEDULE", { x: sideX, y, size: 8, font: bold, color: COLORS.accent });
+  y -= 13;
+  if (!itemCounts.size) {
+    page.drawText("No loose furniture placed yet.", { x: sideX, y, size: 7.2, font, color: COLORS.muted });
+  } else {
+    for (const { item, count } of [...itemCounts.values()].slice(0, 17)) {
+      const label = toPdfSafeText(item.name.en, item.id).slice(0, 22);
+      const dims = toPdfSafeText(fmtDims([item.w, item.d], ctx.units));
+      page.drawText(`${label} x${count}`, { x: sideX, y, size: 7, font: bold, color: COLORS.ink });
+      page.drawText(dims, { x: sideX + sidebarW - 58, y, size: 6.5, font, color: COLORS.muted });
+      y -= 11;
+    }
+  }
+
+  drawLegendBox(page, font, bold, sideX, margin + 12, sidebarW - 8, [
+    { label: "Loose Furniture Footprint", color: rgb(0.55, 0.46, 0.35) },
+    { label: "Built-In Custom Cabinet", color: COLORS.accent },
+    { label: "Door Swing Clearance", color: COLORS.accent, dashed: true },
+  ]);
+}
+
+function renderSheet03Tiling(
+  doc: PDFDocument,
+  ctx: ResolvedPackContext,
+  pageSize: "A4" | "A3",
+  font: PDFFont,
+  bold: PDFFont,
+): void {
+  const frame = setupSheetFrame(doc, CONSTRUCTION_SHEETS[2], ctx, pageSize, font, bold);
+  const { page, sideX, sidebarW, headerY, margin } = frame;
+  const vp = createViewportTransform(ctx.fp, frame.vpX, frame.vpY, frame.vpW, frame.vpH, 1.15);
+
+  drawBasePlan(page, ctx, vp, { fillRooms: false, fadeWalls: false });
+
+  // Draw clipped floor tile grid per room (cap per-room tile polygons to keep PDF lightweight & fast)
+  const tileStroke = rgb(0.68, 0.65, 0.60);
+  const cutFill = rgb(0.97, 0.94, 0.88);
+  for (const rt of ctx.tiling.rooms) {
+    const stride = rt.tiles.length > 260 ? Math.ceil(rt.tiles.length / 220) : 1;
+    for (let i = 0; i < rt.tiles.length; i += stride) {
+      const tile = rt.tiles[i];
+      if (tile.poly.length < 3) continue;
+      drawPolygonPath(page, tile.poly.map(vp.toPdf), {
+        fill: tile.kind === "cut" ? cutFill : undefined,
+        stroke: tileStroke,
+        strokeWidth: 0.32,
+      });
+    }
+    // Origin crosshair
+    const orig = vp.toPdf(rt.origin);
+    page.drawCircle({ x: orig.x, y: orig.y, size: 2.8, borderColor: COLORS.warn, borderWidth: 0.8 });
+    page.drawLine({ start: { x: orig.x - 4.5, y: orig.y }, end: { x: orig.x + 4.5, y: orig.y }, thickness: 0.7, color: COLORS.warn });
+    page.drawLine({ start: { x: orig.x, y: orig.y - 4.5 }, end: { x: orig.x, y: orig.y + 4.5 }, thickness: 0.7, color: COLORS.warn });
+
+    // Room spec code badge
+    const room = ctx.model.rooms.find((r) => r.id === rt.roomId);
+    if (room) {
+      const c = vp.toPdf(roomInterior(room.polygon));
+      page.drawRectangle({ x: c.x - 18, y: c.y - 7, width: 36, height: 14, color: rgb(1, 1, 1), borderColor: COLORS.accent, borderWidth: 0.7 });
+      drawCenteredText(page, bold, rt.specCode, c.x, c.y, 7.2, COLORS.accent);
+    }
+  }
+
+  // Door joint markers
+  for (const d of ctx.tiling.doors) {
+    if (!d.roomB) continue;
+    const p = vp.toPdf(d.at);
+    const tag = d.joint === "continuous" ? "==" : d.joint === "strip" ? "TR" : "TH";
+    drawCenteredText(page, bold, tag, p.x, p.y, 5.5, d.joint === "continuous" ? COLORS.accent : COLORS.warn);
+  }
+
+  drawScaleBar(page, font, vp, ctx.units);
+  drawNorthArrow(page, font, bold, vp.vpX + vp.vpW - 26, vp.vpY + 28, 12, ctx.northDeg);
+
+  // Sidebar: Tiling Material Spec & BOM
+  let y = headerY - 16;
+  page.drawText("TILING & FLOORING SPEC BOM", { x: sideX, y, size: 8, font: bold, color: COLORS.accent });
+  y -= 13;
+  for (const line of ctx.tiling.bom.lines.slice(0, 10)) {
+    const sizeTxt = toPdfSafeText(fmtTileSize(line.tileW, line.tileH, ctx.units));
+    page.drawText(`${line.specCode} [${line.role.toUpperCase()}] ${sizeTxt}`, { x: sideX, y, size: 7.1, font: bold, color: COLORS.ink });
+    y -= 9.5;
+    page.drawText(
+      `Net ${toPdfSafeText(fmtArea(line.netAreaM2, ctx.units))} | Buy ${line.buyCount} pcs (${line.boxes} box, +${line.wastagePct}%)`,
+      { x: sideX + 4, y, size: 6.5, font, color: COLORS.muted },
+    );
+    y -= 11;
+  }
+
+  y -= 4;
+  page.drawLine({ start: { x: sideX, y: y + 6 }, end: { x: sideX + sidebarW - 8, y: y + 6 }, thickness: 0.7, color: COLORS.ink });
+  const aux = [
+    `Total Buy Area: ${toPdfSafeText(fmtArea(ctx.tiling.bom.totalBuyAreaM2, ctx.units))}`,
+    `Offcuts Reused: -${ctx.tiling.bom.totalOffcutSaved} tiles`,
+    `Grout: ${ctx.tiling.bom.totalGroutTubes} tubes (${ctx.tiling.bom.totalGroutLengthM} m)`,
+    `Adhesive: ${ctx.tiling.bom.totalAdhesiveBags} bags (20 kg)`,
+    `Skirting: ${ctx.tiling.bom.skirtingLengthM} m (${ctx.tiling.bom.skirtingPieces} pcs)`,
+    `Thresholds: ${ctx.tiling.bom.thresholdCount}  |  Strips: ${ctx.tiling.bom.stripCount}`,
+  ];
+  for (const a of aux) {
+    page.drawText(a, { x: sideX, y: y - 4, size: 6.9, font, color: COLORS.ink });
+    y -= 10.5;
+  }
+
+  drawLegendBox(page, font, bold, sideX, margin + 12, sidebarW - 8, [
+    { label: "Tile Layout Grid / Cut Edge", color: tileStroke },
+    { label: "Start Origin Crosshair (+)", color: COLORS.warn, circle: true },
+    { label: "== Continuous / TH Threshold", color: COLORS.accent },
+  ]);
+}
+
+function renderSheet04CeilingLighting(
+  doc: PDFDocument,
+  ctx: ResolvedPackContext,
+  pageSize: "A4" | "A3",
+  font: PDFFont,
+  bold: PDFFont,
+): void {
+  const frame = setupSheetFrame(doc, CONSTRUCTION_SHEETS[3], ctx, pageSize, font, bold);
+  const { page, sideX, sidebarW, headerY, margin } = frame;
+  const vp = createViewportTransform(ctx.fp, frame.vpX, frame.vpY, frame.vpW, frame.vpH, 1.15);
+
+  drawBasePlan(page, ctx, vp, { fillRooms: false, fadeWalls: true });
+
+  const ceilingStyle = ctx.themeMeta?.ceilingStyle ?? "eyelid_border";
+  const hasCove = ctx.themeMeta?.ceilingCoveLight ?? ceilingStyle !== "flat";
+  const dropDepthM = ceilingStyle === "flat" ? 0 : ceilingStyle === "floating_trimless" ? 0.18 : 0.14;
+
+  // Reflected ceiling soffit/cove lines per dry room
+  for (const room of ctx.model.rooms) {
+    if (room.polygon.length < 3) continue;
+    const isDry = room.kind === "living" || room.kind === "bedroom" || room.kind === "other";
+    if (isDry && ceilingStyle !== "flat") {
+      const inner = insetPolygon(room.polygon, 0.35).map(vp.toPdf);
+      for (let i = 0; i < inner.length; i++) {
+        const a = inner[i];
+        const b = inner[(i + 1) % inner.length];
+        page.drawLine({
+          start: a,
+          end: b,
+          thickness: 0.9,
+          color: hasCove ? COLORS.gold : COLORS.muted,
+          dashArray: [4, 2.5],
+        });
+      }
+      if (ceilingStyle === "two_tier_cove" || ceilingStyle === "french_moulding") {
+        const inner2 = insetPolygon(room.polygon, 0.52).map(vp.toPdf);
+        for (let i = 0; i < inner2.length; i++) {
+          page.drawLine({
+            start: inner2[i],
+            end: inner2[(i + 1) % inner2.length],
+            thickness: 0.55,
+            color: COLORS.muted,
+            dashArray: [2, 2],
+          });
+        }
+      }
+    }
+    const c = vp.toPdf(roomInterior(room.polygon));
+    const netH = (ctx.ceilingH - (isDry ? dropDepthM : 0.12)).toFixed(2);
+    drawCenteredText(page, font, `CH ${netH}m`, c.x, c.y - 11, 5.8, COLORS.muted);
+  }
+
+  // Lighting fixtures & switch control arcs
+  const lights = ctx.electrical.points.filter((p) => CEIL_DEVICES.has(p.device));
+  const switches = ctx.electrical.points.filter((p) => p.device === "switch");
+
+  for (const sw of switches) {
+    const sp = vp.toPdf(sw.at);
+    page.drawRectangle({ x: sp.x - 3, y: sp.y - 3, width: 6, height: 6, borderColor: COLORS.accent, borderWidth: 0.8, color: rgb(1, 1, 1) });
+    drawCenteredText(page, bold, "S", sp.x, sp.y, 5, COLORS.accent);
+    // Dashed control line to lights in the same room
+    for (const lt of lights.filter((l) => l.roomId === sw.roomId && (l.device === "light" || l.device === "fan"))) {
+      page.drawLine({
+        start: sp,
+        end: vp.toPdf(lt.at),
+        thickness: 0.55,
+        color: COLORS.gold,
+        dashArray: [2.5, 2.5],
+      });
+    }
+  }
+
+  for (const pt of lights) {
+    const p = vp.toPdf(pt.at);
+    if (pt.device === "light" || pt.device === "mirror") {
+      page.drawCircle({ x: p.x, y: p.y, size: 4.5, borderColor: COLORS.gold, borderWidth: 1, color: rgb(1, 0.98, 0.90) });
+      page.drawLine({ start: { x: p.x - 3, y: p.y - 3 }, end: { x: p.x + 3, y: p.y + 3 }, thickness: 0.65, color: COLORS.gold });
+      page.drawLine({ start: { x: p.x - 3, y: p.y + 3 }, end: { x: p.x + 3, y: p.y - 3 }, thickness: 0.65, color: COLORS.gold });
+    } else if (pt.device === "fan") {
+      page.drawRectangle({ x: p.x - 4.5, y: p.y - 4.5, width: 9, height: 9, borderColor: COLORS.teal, borderWidth: 0.9, color: rgb(0.93, 0.98, 0.97) });
+      drawCenteredText(page, bold, "EF", p.x, p.y, 5.2, COLORS.teal);
+    } else if (pt.device === "ap") {
+      page.drawCircle({ x: p.x, y: p.y, size: 4.5, borderColor: COLORS.violet, borderWidth: 0.9, color: rgb(0.96, 0.94, 1) });
+      drawCenteredText(page, bold, "AP", p.x, p.y, 5, COLORS.violet);
+    } else {
+      page.drawCircle({ x: p.x, y: p.y, size: 3.5, borderColor: COLORS.blue, borderWidth: 0.8, color: rgb(0.94, 0.97, 1) });
+    }
+  }
+
+  drawRoomTags(page, ctx, vp, font, bold, false);
+  drawScaleBar(page, font, vp, ctx.units);
+  drawNorthArrow(page, font, bold, vp.vpX + vp.vpW - 26, vp.vpY + 28, 12, ctx.northDeg);
+
+  // Sidebar: Reflected Ceiling & Lighting Schedule
+  let y = headerY - 16;
+  page.drawText("CEILING & LIGHTING SCHEDULE", { x: sideX, y, size: 8, font: bold, color: COLORS.accent });
+  y -= 13;
+  const moodLabel = ctx.themeMeta?.lightingMood
+    ? LIGHTING_MOOD_LABEL[ctx.themeMeta.lightingMood].en
+    : `Warm White (${ctx.themeMeta?.colorTempK ?? 3500}K)`;
+  const ceilMeta = [
+    `Slab Height: ${ctx.ceilingH.toFixed(2)} m`,
+    `Ceiling Style: ${CEILING_STYLE_LABEL[ceilingStyle].en}`,
+    `Indirect Cove: ${hasCove ? "Included (LED strip)" : "None"}`,
+    `Lighting Mood: ${moodLabel}`,
+    `Ceiling Fixtures: ${lights.length}  |  Switches: ${switches.length}`,
+  ];
+  for (const line of ceilMeta) {
+    page.drawText(toPdfSafeText(line).slice(0, 38), { x: sideX, y, size: 7, font, color: COLORS.ink });
+    y -= 11;
+  }
+
+  y -= 6;
+  page.drawText("FIXTURES BY ROOM", { x: sideX, y, size: 7.4, font: bold, color: COLORS.accent });
+  y -= 11;
+  for (const room of ctx.model.rooms.slice(0, 10)) {
+    const rLights = lights.filter((l) => l.roomId === room.id).length;
+    const rSw = switches.filter((s) => s.roomId === room.id).length;
+    page.drawText(pdfRoomName(room, ctx.lang).slice(0, 18), { x: sideX, y, size: 7, font, color: COLORS.ink });
+    page.drawText(`${rLights} fixt / ${rSw} sw`, { x: sideX + sidebarW - 68, y, size: 6.8, font, color: COLORS.muted });
+    y -= 10.5;
+  }
+
+  drawLegendBox(page, font, bold, sideX, margin + 12, sidebarW - 8, [
+    { label: "Ceiling Light / Mirror Light", color: COLORS.gold, circle: true },
+    { label: "S - Wall Switch & Control Arc", color: COLORS.accent, dashed: true },
+    { label: "EF - Exhaust Fan (Wet Zone)", color: COLORS.teal },
+    { label: "Soffit / Cove Ceiling Line", color: COLORS.gold, dashed: true },
+  ]);
+}
+
+function renderSheet05Mep(
+  doc: PDFDocument,
+  ctx: ResolvedPackContext,
+  pageSize: "A4" | "A3",
+  font: PDFFont,
+  bold: PDFFont,
+): void {
+  const frame = setupSheetFrame(doc, CONSTRUCTION_SHEETS[4], ctx, pageSize, font, bold);
+  const { page, sideX, sidebarW, headerY, margin } = frame;
+  const vp = createViewportTransform(ctx.fp, frame.vpX, frame.vpY, frame.vpW, frame.vpH, 1.15);
+
+  drawBasePlan(page, ctx, vp, { fillRooms: false, fadeWalls: true });
+
+  // Underfloor heating loops (if enabled)
+  if (ctx.heating?.enabled) {
+    for (const loop of ctx.heating.loops) {
+      for (const seg of loop.segments) {
+        page.drawLine({
+          start: vp.toPdf(seg.a),
+          end: vp.toPdf(seg.b),
+          thickness: 0.7,
+          color: COLORS.heat,
+          opacity: 0.75,
+        });
+      }
+    }
+    if (ctx.heating.manifold) {
+      const mp = vp.toPdf(ctx.heating.manifold.at);
+      page.drawRectangle({ x: mp.x - 5, y: mp.y - 3, width: 10, height: 6, color: COLORS.heat });
+    }
+  }
+
+  // Electrical circuits & data routes
+  for (const c of ctx.electrical.circuits) {
+    for (const seg of c.segments) {
+      page.drawLine({
+        start: vp.toPdf({ x: seg.a.x, z: seg.a.z }),
+        end: vp.toPdf({ x: seg.b.x, z: seg.b.z }),
+        thickness: 0.85,
+        color: COLORS.warn,
+        dashArray: [3, 2],
+      });
+    }
+  }
+  if (ctx.electrical.dataRoute) {
+    for (const seg of ctx.electrical.dataRoute.segments) {
+      page.drawLine({
+        start: vp.toPdf({ x: seg.a.x, z: seg.a.z }),
+        end: vp.toPdf({ x: seg.b.x, z: seg.b.z }),
+        thickness: 0.8,
+        color: COLORS.violet,
+        dashArray: [2, 2],
+      });
+    }
+  }
+
+  // Electrical points & panel
+  for (const pt of ctx.electrical.points) {
+    if (CEIL_DEVICES.has(pt.device)) continue;
+    const p = vp.toPdf(pt.at);
+    page.drawCircle({
+      x: p.x,
+      y: p.y,
+      size: 2.4,
+      color: pt.cls === "data" ? COLORS.violet : COLORS.warn,
+    });
+  }
+  if (ctx.electrical.panel) {
+    const p = vp.toPdf(ctx.electrical.panel.at);
+    page.drawRectangle({ x: p.x - 5, y: p.y - 4, width: 10, height: 8, color: COLORS.warn });
+    drawCenteredText(page, bold, "DB", p.x, p.y, 5.2, rgb(1, 1, 1));
+  }
+
+  // Plumbing runs & fixtures
+  for (const run of ctx.plumbing.runs) {
+    const col = run.system === "drain" ? COLORS.teal : run.system === "hot" ? rgb(0.84, 0.34, 0.16) : COLORS.blue;
+    for (const seg of run.segments) {
+      page.drawLine({
+        start: vp.toPdf({ x: seg.a.x, z: seg.a.z }),
+        end: vp.toPdf({ x: seg.b.x, z: seg.b.z }),
+        thickness: 1.0,
+        color: col,
+        dashArray: run.system === "drain" ? [2, 2] : undefined,
+      });
+    }
+  }
+  for (const fx of ctx.plumbing.fixtures) {
+    const p = vp.toPdf(fx.at);
+    page.drawCircle({ x: p.x, y: p.y, size: 2.8, borderColor: COLORS.blue, borderWidth: 0.8, color: rgb(0.92, 0.96, 1) });
+  }
+  if (ctx.plumbing.supply) {
+    const p = vp.toPdf(ctx.plumbing.supply.at);
+    page.drawCircle({ x: p.x, y: p.y, size: 4, color: COLORS.blue });
+  }
+  for (const st of ctx.plumbing.stacks) {
+    const p = vp.toPdf(st.at);
+    page.drawCircle({ x: p.x, y: p.y, size: 4, color: COLORS.teal });
+  }
+
+  drawRoomTags(page, ctx, vp, font, bold, false);
+  drawScaleBar(page, font, vp, ctx.units);
+  drawNorthArrow(page, font, bold, vp.vpX + vp.vpW - 26, vp.vpY + 28, 12, ctx.northDeg);
+
+  // Sidebar: MEP BOM Summary
+  let y = headerY - 16;
+  page.drawText("MEP & HEATING BOM SUMMARY", { x: sideX, y, size: 8, font: bold, color: COLORS.accent });
+  y -= 14;
+  const mepLines = [
+    `Voltage: ${ctx.electrical.voltage}V  |  Circuits: ${ctx.electrical.totals.circuits}`,
+    `Peak Demand: ${ctx.electrical.totals.demandA} A  |  Boxes: ${ctx.electrical.totals.boxes}`,
+    `Power Conduit: ${ctx.electrical.totals.conduitM} m`,
+    `Cat6 Data Cable: ${ctx.electrical.totals.cat6M} m (${ctx.electrical.totals.dataPoints} pts)`,
+    `AC Refrigerant Pipe: ${ctx.electrical.totals.refrigerantM} m`,
+    `Cold Water Pipe: ${ctx.plumbing.totals.coldPipeM} m`,
+    `Hot Water Pipe: ${ctx.plumbing.totals.hotPipeM} m`,
+    `Drainage Pipe: ${Math.round((ctx.plumbing.totals.drain50M + ctx.plumbing.totals.drain110M) * 10) / 10} m`,
+    `Plumbing Fixtures: ${ctx.plumbing.fixtures.length}`,
+  ];
+  if (ctx.heating?.enabled) {
+    mepLines.push(
+      `Underfloor Heating: ${ctx.heating.totals.loopCount} loops`,
+      `Heating Pipe: ${ctx.heating.totals.pipeLengthM} m (${ctx.heating.totals.heatedAreaM2} m2)`,
+      `Manifold: ${ctx.heating.totals.manifoldPorts}-port  |  Load: ${ctx.heating.totals.totalHeatLoadW} W`,
+    );
+  } else {
+    mepLines.push("Underfloor Heating: Not enabled");
+  }
+  for (const line of mepLines) {
+    page.drawText(toPdfSafeText(line), { x: sideX, y, size: 7.1, font, color: COLORS.ink });
+    y -= 11.5;
+  }
+
+  drawLegendBox(page, font, bold, sideX, margin + 12, sidebarW - 8, [
+    { label: "DB / Strong Power Circuits", color: COLORS.warn, dashed: true },
+    { label: "Weak Current / Cat6 Data", color: COLORS.violet, dashed: true },
+    { label: "Cold / Hot Water Supply", color: COLORS.blue },
+    { label: "Drainage Stack & Waste Pipe", color: COLORS.teal, dashed: true },
+    { label: "Underfloor Heating Loops", color: COLORS.heat },
+  ]);
+}
+
+function drawCabinetFrontElevation(
+  page: PDFPage,
+  spec: CabinetSpec,
+  index: number,
+  boxX: number,
+  boxY: number,
+  boxW: number,
+  boxH: number,
+  units: Units,
+  font: PDFFont,
+  bold: PDFFont,
+): void {
+  const padTop = 18;
+  const padBot = 20;
+  const padSide = 16;
+  const availW = boxW - padSide * 2;
+  const availH = boxH - padTop - padBot;
+  const scale = Math.min(availW / spec.widthMm, availH / spec.heightMm);
+  const drawW = spec.widthMm * scale;
+  const drawH = spec.heightMm * scale;
+  const x0 = boxX + (boxW - drawW) / 2;
+  const y0 = boxY + padBot;
+
+  // Frame box
+  page.drawRectangle({ x: boxX, y: boxY, width: boxW, height: boxH, borderColor: COLORS.line, borderWidth: 0.6, color: rgb(1, 1, 1) });
+  const title = `E${index + 1}: ${CABINET_KIND_LABEL[spec.kind].en} (${spec.id})`;
+  page.drawText(toPdfSafeText(title).slice(0, 34), { x: boxX + 6, y: boxY + boxH - 11, size: 7, font: bold, color: COLORS.accent });
+
+  // Outer cabinet carcass
+  page.drawRectangle({ x: x0, y: y0, width: drawW, height: drawH, borderColor: COLORS.ink, borderWidth: 1.0, color: rgb(0.96, 0.94, 0.90) });
+
+  // Toe-kick
+  const kickH = spec.toeKickMm * scale;
+  if (kickH > 1) {
+    page.drawRectangle({ x: x0, y: y0, width: drawW, height: kickH, color: rgb(0.84, 0.80, 0.74), borderColor: COLORS.ink, borderWidth: 0.5 });
+  }
+
+  // Zones (bays, dividers, shelves, drawers, rods)
+  const totalRatio = spec.zones.reduce((s, z) => s + z.widthRatio, 0) || 1;
+  let curX = x0;
+  const bodyY0 = y0 + kickH;
+  const bodyH = Math.max(4, drawH - kickH);
+
+  for (let zi = 0; zi < spec.zones.length; zi++) {
+    const z = spec.zones[zi];
+    const zw = (z.widthRatio / totalRatio) * drawW;
+    if (zi > 0) {
+      page.drawLine({ start: { x: curX, y: bodyY0 }, end: { x: curX, y: y0 + drawH }, thickness: 0.7, color: COLORS.ink });
+    }
+    const drawerCount = z.drawers ?? 0;
+    const shelfCount = z.shelves ?? 0;
+    const rodCount = z.hangingRods ?? 0;
+
+    // Drawers at bottom of bay
+    const drawerBandH = drawerCount > 0 ? Math.min(bodyH * 0.45, drawerCount * 180 * scale) : 0;
+    if (drawerCount > 0) {
+      const dh = drawerBandH / drawerCount;
+      for (let d = 0; d < drawerCount; d++) {
+        const dy = bodyY0 + d * dh;
+        page.drawRectangle({ x: curX + 1.5, y: dy + 1, width: Math.max(2, zw - 3), height: Math.max(2, dh - 2), borderColor: COLORS.muted, borderWidth: 0.5, color: rgb(0.92, 0.89, 0.84) });
+        // Handle bar
+        page.drawLine({ start: { x: curX + zw * 0.35, y: dy + dh / 2 }, end: { x: curX + zw * 0.65, y: dy + dh / 2 }, thickness: 0.9, color: COLORS.ink });
+      }
+    }
+
+    // Shelves in upper zone
+    const upperY0 = bodyY0 + drawerBandH;
+    const upperH = Math.max(2, bodyH - drawerBandH);
+    if (shelfCount > 0) {
+      for (let s = 1; s <= shelfCount; s++) {
+        const sy = upperY0 + (upperH * s) / (shelfCount + 1);
+        page.drawLine({ start: { x: curX + 1, y: sy }, end: { x: curX + zw - 1, y: sy }, thickness: 0.55, color: COLORS.muted });
+      }
+    }
+
+    // Hanging rods (dashed)
+    if (rodCount > 0) {
+      for (let r = 0; r < rodCount; r++) {
+        const ry = upperY0 + upperH * (rodCount === 1 ? 0.84 : r === 0 ? 0.86 : 0.44);
+        page.drawLine({ start: { x: curX + 2, y: ry }, end: { x: curX + zw - 2, y: ry }, thickness: 1.0, color: COLORS.accent, dashArray: [2, 1.5] });
+      }
+    }
+
+    curX += zw;
+  }
+
+  // Width & Height dimension labels
+  const dimsText = toPdfSafeText(fmtDims([spec.widthMm / 1000, spec.depthMm / 1000, spec.heightMm / 1000], units));
+  drawCenteredText(page, font, `W x D x H: ${dimsText}`, boxX + boxW / 2, boxY + 8, 6.2, COLORS.muted);
+}
+
+function renderSheet06CabinetsElevations(
+  doc: PDFDocument,
+  ctx: ResolvedPackContext,
+  pageSize: "A4" | "A3",
+  font: PDFFont,
+  bold: PDFFont,
+): void {
+  const frame = setupSheetFrame(doc, CONSTRUCTION_SHEETS[5], ctx, pageSize, font, bold);
+  const { page, sideX, sidebarW, headerY, margin, vpX, vpY, vpW, vpH } = frame;
+
+  // Top 40% of viewport: Key Plan showing cabinet locations / elevation callouts
+  const keyH = vpH * 0.40;
+  const elevH = vpH - keyH - 8;
+  const keyVp = createViewportTransform(ctx.fp, vpX + 4, vpY + elevH + 6, vpW - 8, keyH - 4, 0.9);
+  drawBasePlan(page, ctx, keyVp, { fillRooms: false, fadeWalls: true });
+
+  const cabinets = ctx.cabinets?.items ?? [];
+  for (let i = 0; i < cabinets.length; i++) {
+    const cab = cabinets[i];
+    const poly = cabinetFootprint(cab);
+    if (poly) {
+      drawPolygonPath(page, poly.map(keyVp.toPdf), {
+        fill: rgb(0.80, 0.90, 0.82),
+        stroke: COLORS.accent,
+        strokeWidth: 1.0,
+      });
+      const c = keyVp.toPdf({ x: cab.worldPos!.x, z: cab.worldPos!.z });
+      drawCenteredText(page, bold, `E${i + 1}`, c.x, c.y, 6.2, COLORS.ink);
+    }
+  }
+  drawScaleBar(page, font, keyVp, ctx.units);
+  drawNorthArrow(page, font, bold, keyVp.vpX + keyVp.vpW - 22, keyVp.vpY + 24, 10, ctx.northDeg);
+
+  // Bottom 58% of viewport: Scaled Elevation Grid (up to 4 cabinets, or 2 key room wall elevations)
+  if (cabinets.length > 0) {
+    const shown = cabinets.slice(0, 4);
+    const cols = shown.length === 1 ? 1 : 2;
+    const rows = shown.length > 2 ? 2 : 1;
+    const cellW = (vpW - 14 - (cols - 1) * 6) / cols;
+    const cellH = (elevH - 10 - (rows - 1) * 6) / rows;
+    shown.forEach((cab, idx) => {
+      const col = idx % cols;
+      const row = Math.floor(idx / cols);
+      const bx = vpX + 7 + col * (cellW + 6);
+      const by = vpY + elevH - 4 - (row + 1) * cellH - row * 6;
+      drawCabinetFrontElevation(page, cab, idx, bx, by, cellW, cellH, ctx.units, font, bold);
+    });
+  } else {
+    // Graceful fallback when no custom cabinets are configured: draw 2 key interior wall elevations (living + master)
+    const keyRooms = [
+      ctx.model.rooms.find((r) => r.kind === "living"),
+      ctx.model.rooms.find((r) => r.kind === "bedroom"),
+    ].filter((r): r is NonNullable<typeof r> => Boolean(r));
+    const shownRooms = keyRooms.length ? keyRooms : ctx.model.rooms.slice(0, 2);
+    const cols = Math.max(1, shownRooms.length);
+    const cellW = (vpW - 14 - (cols - 1) * 6) / cols;
+    const cellH = elevH - 10;
+    shownRooms.forEach((room, idx) => {
+      const bx = vpX + 7 + idx * (cellW + 6);
+      const by = vpY + 6;
+      page.drawRectangle({ x: bx, y: by, width: cellW, height: cellH, borderColor: COLORS.line, borderWidth: 0.6, color: rgb(1, 1, 1) });
+      page.drawText(`E${idx + 1}: ${pdfRoomName(room, ctx.lang)} Key Wall Elevation`, { x: bx + 6, y: by + cellH - 12, size: 7.2, font: bold, color: COLORS.accent });
+
+      // Compute longest edge length of room for schematic elevation
+      let wallLen = 3.2;
+      for (let i = 0; i < room.polygon.length; i++) {
+        const a = room.polygon[i];
+        const b = room.polygon[(i + 1) % room.polygon.length];
+        wallLen = Math.max(wallLen, Math.hypot(b.x - a.x, b.z - a.z));
+      }
+      const sc = Math.min((cellW - 36) / wallLen, (cellH - 48) / ctx.ceilingH);
+      const wPt = wallLen * sc;
+      const hPt = ctx.ceilingH * sc;
+      const wx0 = bx + (cellW - wPt) / 2;
+      const wy0 = by + 22;
+
+      page.drawRectangle({ x: wx0, y: wy0, width: wPt, height: hPt, borderColor: COLORS.ink, borderWidth: 1, color: rgb(0.98, 0.975, 0.96) });
+      // Skirting band (80mm) & soffit band (140mm)
+      page.drawLine({ start: { x: wx0, y: wy0 + 0.08 * sc }, end: { x: wx0 + wPt, y: wy0 + 0.08 * sc }, thickness: 0.5, color: COLORS.muted });
+      page.drawLine({ start: { x: wx0, y: wy0 + hPt - 0.14 * sc }, end: { x: wx0 + wPt, y: wy0 + hPt - 0.14 * sc }, thickness: 0.6, color: COLORS.gold, dashArray: [3, 2] });
+      // Standard outlet / switch datum lines (0.3m & 1.3m)
+      page.drawLine({ start: { x: wx0, y: wy0 + 0.3 * sc }, end: { x: wx0 + wPt, y: wy0 + 0.3 * sc }, thickness: 0.4, color: COLORS.warn, dashArray: [2, 3] });
+      page.drawLine({ start: { x: wx0, y: wy0 + 1.3 * sc }, end: { x: wx0 + wPt, y: wy0 + 1.3 * sc }, thickness: 0.4, color: COLORS.accent, dashArray: [2, 3] });
+      drawCenteredText(
+        page,
+        font,
+        `Wall ${toPdfSafeText(fmtRoomLen(wallLen, ctx.units))} x H ${toPdfSafeText(fmtRoomLen(ctx.ceilingH, ctx.units))} | Sockets +300mm / Switches +1300mm`,
+        bx + cellW / 2,
+        by + 10,
+        6,
+        COLORS.muted,
+      );
+    });
+  }
+
+  // Sidebar: Custom Cabinet / Wall Elevation Schedule
+  let y = headerY - 16;
+  page.drawText("CABINET & ELEVATION SCHEDULE", { x: sideX, y, size: 8, font: bold, color: COLORS.accent });
+  y -= 13;
+
+  if (cabinets.length > 0) {
+    const bom = buildCabinetBom(ctx.cabinets!, ctx.market);
+    for (let i = 0; i < Math.min(cabinets.length, 8); i++) {
+      const c = cabinets[i];
+      page.drawText(`E${i + 1} ${CABINET_KIND_LABEL[c.kind].en} (${c.widthMm}x${c.heightMm}x${c.depthMm})`, { x: sideX, y, size: 6.9, font: bold, color: COLORS.ink });
+      y -= 9.5;
+      page.drawText(
+        `${toPdfSafeText(BOARD_MATERIAL_LABEL[c.material].en).slice(0, 18)} | ${toPdfSafeText(DOOR_STYLE_LABEL[c.doorStyle].en).slice(0, 14)}`,
+        { x: sideX + 4, y, size: 6.3, font, color: COLORS.muted },
+      );
+      y -= 10.5;
+    }
+    y -= 3;
+    page.drawLine({ start: { x: sideX, y: y + 6 }, end: { x: sideX + sidebarW - 8, y: y + 6 }, thickness: 0.7, color: COLORS.ink });
+    const totals = [
+      `Total Cabinets: ${bom.totalCabinets} (${bom.totalPanels} panels)`,
+      `2D Cut Sheets: ${bom.totalSheets} (${bom.layout.overallUtilizationPct}% util.)`,
+      `PUR Edge Banding: ${bom.totalEdgeBandingM} m`,
+      `Hardware: ${toPdfSafeText(HARDWARE_TIER_LABEL[cabinets[0].hardwareTier].en).slice(0, 26)}`,
+      `Flat-Pack: ${bom.flatPackCbm} m3 / ${bom.flatPackWeightKg} kg`,
+    ];
+    for (const t of totals) {
+      page.drawText(t, { x: sideX, y: y - 4, size: 6.9, font, color: COLORS.ink });
+      y -= 10.5;
+    }
+  } else {
+    const notes = [
+      "No custom cabinets configured yet.",
+      "Showing standard interior wall elevations:",
+      `- Ceiling slab height: ${ctx.ceilingH.toFixed(2)} m`,
+      "- Baseboard / skirting datum: +80 mm",
+      "- General socket datum: +300 mm",
+      "- Light switch datum: +1300 mm",
+      "Configure cabinets in Cabinet Studio",
+      "to populate cutlists & elevations.",
+    ];
+    for (const n of notes) {
+      page.drawText(n, { x: sideX, y, size: 7, font, color: COLORS.ink });
+      y -= 11;
+    }
+  }
+
+  drawLegendBox(page, font, bold, sideX, margin + 12, sidebarW - 8, [
+    { label: "Cabinet Footprint / Carcass", color: COLORS.accent },
+    { label: "Shelves & Drawer Fronts", color: COLORS.muted },
+    { label: "Hanging Rod / Cove Datum", color: COLORS.gold, dashed: true },
+  ]);
+}
+
+/**
+ * Export the complete 6-Sheet Construction Drawing Pack as a 6-page PDF (Uint8Array) using pdf-lib.
+ */
+export async function exportConstructionPackPdf(input: SheetPackInput): Promise<Uint8Array> {
+  const ctx = resolveContext(input);
+  const pageSize = input.pageSize ?? "A4";
+  const doc = await PDFDocument.create();
+  doc.setTitle(`${ctx.projectName} - 6-Sheet Construction Drawing Pack`);
+  doc.setCreator("Kanshan Home (kanshan-home)");
+  doc.setProducer("pdf-lib (MIT)");
+
+  const font = await doc.embedFont(StandardFonts.Helvetica);
+  const bold = await doc.embedFont(StandardFonts.HelveticaBold);
+
+  renderSheet01Dimensions(doc, ctx, pageSize, font, bold);
+  renderSheet02Layout(doc, ctx, pageSize, font, bold);
+  renderSheet03Tiling(doc, ctx, pageSize, font, bold);
+  renderSheet04CeilingLighting(doc, ctx, pageSize, font, bold);
+  renderSheet05Mep(doc, ctx, pageSize, font, bold);
+  renderSheet06CabinetsElevations(doc, ctx, pageSize, font, bold);
+
+  return doc.save();
+}
+
+// ---------- Layered 6-Sheet Construction Pack ASCII DXF Exporter ----------
+
+type PackDxfLayer = { name: string; color: number; linetype?: string };
+
+export const CONSTRUCTION_PACK_DXF_LAYERS: PackDxfLayer[] = [
+  { name: "0", color: 7 },
+  { name: "A-WALL", color: 7 },
+  { name: "S-WALL", color: 30 },
+  { name: "A-ROOM", color: 3 },
+  { name: "A-ROOM-TEXT", color: 7 },
+  { name: "A-DOOR", color: 1 },
+  { name: "A-WIND", color: 4 },
+  { name: "A-DIM", color: 8 },
+  { name: "A-FURN", color: 2 },
+  { name: "A-TILE", color: 9 },
+  { name: "A-TILE-TEXT", color: 40 },
+  { name: "A-CEIL", color: 51 },
+  { name: "E-LIGHT", color: 50 },
+  { name: "E-ELEC", color: 30 },
+  { name: "E-DATA", color: 6 },
+  { name: "P-WATER", color: 5 },
+  { name: "P-DRAIN", color: 3 },
+  { name: "H-HEAT", color: 10 },
+  { name: "A-CAB", color: 3 },
+  { name: "A-ELEV", color: 7 },
+  { name: "A-TITLE", color: 7 },
+];
+
+function cleanDxfText(text: string): string {
+  return text.replace(/[\r\n\t]+/g, " ").replace(/[^\x20-\x7e\u4e00-\u9fff\u3040-\u30ff]/g, " ").trim();
+}
+
+function fmtDxfNum(n: number): string {
+  const v = Math.abs(n) < 1e-9 ? 0 : n;
+  return (Math.round(v * 1000) / 1000).toString();
+}
+
+class PackDxfBuilder {
+  private readonly out: string[] = [];
+  private readonly scale: number;
+
+  constructor(unit: "mm" | "m") {
+    this.scale = unit === "mm" ? 1000 : 1;
+  }
+
+  private x(v: number): number {
+    return v * this.scale;
+  }
+  private y(v: number): number {
+    return -v * this.scale;
+  }
+  private len(v: number): number {
+    return v * this.scale;
+  }
+
+  pair(code: number, value: string | number): void {
+    this.out.push(String(code), typeof value === "number" ? fmtDxfNum(value) : value);
+  }
+
+  line(layer: string, a: Pt, b: Pt): void {
+    this.pair(0, "LINE");
+    this.pair(8, layer);
+    this.pair(10, this.x(a.x));
+    this.pair(20, this.y(a.z));
+    this.pair(11, this.x(b.x));
+    this.pair(21, this.y(b.z));
+  }
+
+  lwpolyline(layer: string, pts: Pt[], closed: boolean): void {
+    if (pts.length < 2) return;
+    this.pair(0, "LWPOLYLINE");
+    this.pair(8, layer);
+    this.pair(90, pts.length);
+    this.pair(70, closed ? 1 : 0);
+    for (const p of pts) {
+      this.pair(10, this.x(p.x));
+      this.pair(20, this.y(p.z));
+    }
+  }
+
+  point(layer: string, p: Pt): void {
+    this.pair(0, "POINT");
+    this.pair(8, layer);
+    this.pair(10, this.x(p.x));
+    this.pair(20, this.y(p.z));
+  }
+
+  circle(layer: string, center: Pt, radiusM: number): void {
+    this.pair(0, "CIRCLE");
+    this.pair(8, layer);
+    this.pair(10, this.x(center.x));
+    this.pair(20, this.y(center.z));
+    this.pair(40, this.len(radiusM));
+  }
+
+  arc(layer: string, center: Pt, radiusM: number, startDeg: number, endDeg: number): void {
+    this.pair(0, "ARC");
+    this.pair(8, layer);
+    this.pair(10, this.x(center.x));
+    this.pair(20, this.y(center.z));
+    this.pair(40, this.len(radiusM));
+    this.pair(50, ((startDeg % 360) + 360) % 360);
+    this.pair(51, ((endDeg % 360) + 360) % 360);
+  }
+
+  text(layer: string, pos: Pt, heightM: number, content: string, rotationDeg = 0): void {
+    const clean = cleanDxfText(content);
+    if (!clean) return;
+    this.pair(0, "TEXT");
+    this.pair(8, layer);
+    this.pair(10, this.x(pos.x));
+    this.pair(20, this.y(pos.z));
+    this.pair(40, this.len(heightM));
+    this.pair(1, clean);
+    if (Math.abs(rotationDeg) > 0.1) this.pair(50, rotationDeg);
+  }
+
+  build(dxfUnit: "mm" | "m", bounds: { minX: number; maxX: number; minZ: number; maxZ: number }): string {
+    const header: string[] = [];
+    const push = (code: number, value: string | number) => {
+      header.push(String(code), typeof value === "number" ? fmtDxfNum(value) : value);
+    };
+
+    push(0, "SECTION");
+    push(2, "HEADER");
+    push(9, "$ACADVER");
+    push(1, "AC1015");
+    push(9, "$INSUNITS");
+    push(70, dxfUnit === "mm" ? 4 : 6);
+    push(9, "$EXTMIN");
+    push(10, this.x(bounds.minX - 2));
+    push(20, this.y(bounds.maxZ + 6));
+    push(9, "$EXTMAX");
+    push(10, this.x(bounds.maxX + 2));
+    push(20, this.y(bounds.minZ - 2));
+    push(0, "ENDSEC");
+
+    push(0, "SECTION");
+    push(2, "TABLES");
+    push(0, "TABLE");
+    push(2, "LAYER");
+    push(70, CONSTRUCTION_PACK_DXF_LAYERS.length);
+    for (const layer of CONSTRUCTION_PACK_DXF_LAYERS) {
+      push(0, "LAYER");
+      push(2, layer.name);
+      push(70, 0);
+      push(62, layer.color);
+      push(6, layer.linetype ?? "CONTINUOUS");
+    }
+    push(0, "ENDTAB");
+    push(0, "ENDSEC");
+
+    push(0, "SECTION");
+    push(2, "ENTITIES");
+
+    return [...header, ...this.out, "0", "ENDSEC", "0", "EOF", ""].join("\n");
+  }
+}
+
+/**
+ * Export the complete 6-Sheet Construction Pack as a multi-layer ASCII DXF (parseable by dxf-parser / AutoCAD / LibreCAD).
+ * Layers cleanly separate all 6 sheets: Dimensions, Furniture, Floor Tiling, Ceiling & Lighting, MEP & Heating, and Cabinet/Wall Elevations.
+ */
+export function exportConstructionPackDxf(input: SheetPackInput): string {
+  const ctx = resolveContext(input);
+  const dxfUnit = input.dxfUnit ?? "mm";
+  const dxf = new PackDxfBuilder(dxfUnit);
+  const mitres = computeWallMitres(ctx.model);
+  const wallById = new Map(ctx.model.walls.map((w) => [w.id, w]));
+  const qty = computeQuantities(ctx.model);
+
+  // Sheet 01 Layers: A-ROOM, A-ROOM-TEXT, A-WALL, S-WALL, A-DOOR, A-WIND, A-DIM
+  for (const room of ctx.model.rooms) {
+    if (room.polygon.length >= 3) {
+      dxf.lwpolyline("A-ROOM", room.polygon, true);
+      const c = roomInterior(room.polygon);
+      dxf.text("A-ROOM-TEXT", { x: c.x - 0.35, z: c.z - 0.08 }, 0.16, room.name[ctx.lang] || room.name.en || room.id);
+      dxf.text("A-ROOM-TEXT", { x: c.x - 0.3, z: c.z + 0.16 }, 0.12, fmtArea(room.area, ctx.units));
+    }
+  }
+  for (const mitre of mitres) {
+    const wall = wallById.get(mitre.wallId);
+    dxf.lwpolyline(wall?.role === "structural" ? "S-WALL" : "A-WALL", mitre.outline, true);
+  }
+  for (const clue of ctx.model.wallClues ?? ctx.fp.wallClues ?? []) {
+    dxf.line("S-WALL", clue.a, clue.b);
+  }
+  for (const op of ctx.model.openings) {
+    const geom = openingWorldEndpoints(op, ctx.model);
+    if (!geom) continue;
+    if (op.kind === "door") {
+      dxf.point("A-DOOR", geom.center);
+      const swing = op.swingDir ?? 1;
+      const leafEnd: Pt = { x: geom.a.x + geom.nx * swing * op.width, z: geom.a.z + geom.nz * swing * op.width };
+      dxf.line("A-DOOR", geom.a, leafEnd);
+      const angClosed = (Math.atan2(-(geom.b.z - geom.a.z), geom.b.x - geom.a.x) * 180) / Math.PI;
+      const angOpen = (Math.atan2(-(leafEnd.z - geom.a.z), leafEnd.x - geom.a.x) * 180) / Math.PI;
+      const diff = (((angOpen - angClosed) % 360) + 360) % 360;
+      dxf.arc("A-DOOR", geom.a, op.width, diff <= 180 ? angClosed : angOpen, diff <= 180 ? angOpen : angClosed);
+    } else {
+      dxf.line("A-WIND", geom.a, geom.b);
+    }
+  }
+  for (const dim of computeDimensionChains(ctx.model, { units: ctx.units })) {
+    dxf.line("A-DIM", dim.offsetA, dim.offsetB);
+    if (dim.kind !== "interior") {
+      dxf.line("A-DIM", dim.a, dim.offsetA);
+      dxf.line("A-DIM", dim.b, dim.offsetB);
+    }
+    const mid: Pt = { x: (dim.offsetA.x + dim.offsetB.x) / 2, z: (dim.offsetA.z + dim.offsetB.z) / 2 };
+    dxf.text("A-DIM", mid, 0.11, dim.label, dim.orientation === "vertical" ? 90 : 0);
+  }
+
+  // Sheet 02 Layer: A-FURN
+  for (const p of ctx.placements) {
+    const item = ctx.lookup(p.itemId);
+    if (!item) continue;
+    dxf.lwpolyline("A-FURN", furnitureBox(p, item), true);
+    dxf.text("A-FURN", { x: p.x - 0.25, z: p.z }, 0.09, item.name[ctx.lang] || item.name.en);
+  }
+
+  // Sheet 03 Layers: A-TILE, A-TILE-TEXT
+  for (const rt of ctx.tiling.rooms) {
+    const stride = rt.tiles.length > 200 ? Math.ceil(rt.tiles.length / 180) : 1;
+    for (let i = 0; i < rt.tiles.length; i += stride) {
+      if (rt.tiles[i].poly.length >= 3) {
+        dxf.lwpolyline("A-TILE", rt.tiles[i].poly, true);
+      }
+    }
+    dxf.circle("A-TILE-TEXT", rt.origin, 0.08);
+    dxf.text("A-TILE-TEXT", { x: rt.origin.x + 0.1, z: rt.origin.z }, 0.1, `${rt.specCode} ${rt.spec.tileW}x${rt.spec.tileH}`);
+  }
+
+  // Sheet 04 Layers: A-CEIL, E-LIGHT
+  const ceilingStyle = ctx.themeMeta?.ceilingStyle ?? "eyelid_border";
+  for (const room of ctx.model.rooms) {
+    if (room.polygon.length >= 3 && (room.kind === "living" || room.kind === "bedroom" || room.kind === "other")) {
+      dxf.lwpolyline("A-CEIL", insetPolygon(room.polygon, 0.35), true);
+    }
+  }
+  for (const pt of ctx.electrical.points.filter((p) => CEIL_DEVICES.has(p.device) || p.device === "switch")) {
+    dxf.circle("E-LIGHT", pt.at, pt.device === "switch" ? 0.06 : 0.11);
+    dxf.text("E-LIGHT", { x: pt.at.x + 0.12, z: pt.at.z }, 0.08, pt.device.toUpperCase());
+  }
+
+  // Sheet 05 Layers: E-ELEC, E-DATA, P-WATER, P-DRAIN, H-HEAT
+  if (ctx.electrical.panel) {
+    dxf.circle("E-ELEC", ctx.electrical.panel.at, 0.14);
+    dxf.text("E-ELEC", { x: ctx.electrical.panel.at.x + 0.16, z: ctx.electrical.panel.at.z }, 0.11, "DB");
+  }
+  for (const pt of ctx.electrical.points.filter((p) => !CEIL_DEVICES.has(p.device))) {
+    dxf.circle(pt.cls === "data" ? "E-DATA" : "E-ELEC", pt.at, 0.07);
+  }
+  for (const c of ctx.electrical.circuits) {
+    for (const seg of c.segments) dxf.line("E-ELEC", { x: seg.a.x, z: seg.a.z }, { x: seg.b.x, z: seg.b.z });
+  }
+  if (ctx.electrical.dataRoute) {
+    for (const seg of ctx.electrical.dataRoute.segments) dxf.line("E-DATA", { x: seg.a.x, z: seg.a.z }, { x: seg.b.x, z: seg.b.z });
+  }
+  if (ctx.plumbing.supply) {
+    dxf.circle("P-WATER", ctx.plumbing.supply.at, 0.12);
+    dxf.text("P-WATER", { x: ctx.plumbing.supply.at.x + 0.14, z: ctx.plumbing.supply.at.z }, 0.1, "W-IN");
+  }
+  for (const st of ctx.plumbing.stacks) {
+    dxf.circle("P-DRAIN", st.at, 0.12);
+    dxf.text("P-DRAIN", { x: st.at.x + 0.14, z: st.at.z }, 0.1, "STACK");
+  }
+  for (const run of ctx.plumbing.runs) {
+    const layer = run.system === "drain" ? "P-DRAIN" : "P-WATER";
+    for (const seg of run.segments) dxf.line(layer, { x: seg.a.x, z: seg.a.z }, { x: seg.b.x, z: seg.b.z });
+  }
+  if (ctx.heating?.enabled) {
+    for (const loop of ctx.heating.loops) {
+      for (const seg of loop.segments) dxf.line("H-HEAT", seg.a, seg.b);
+    }
+  }
+
+  // Sheet 06 Layers: A-CAB (plan footprints) + A-ELEV (cabinet/wall elevations placed below the plan)
+  const cabinets = ctx.cabinets?.items ?? [];
+  let elevX = ctx.fp.bounds.minX;
+  const elevBaseZ = ctx.fp.bounds.maxZ + 2.4;
+  if (cabinets.length > 0) {
+    for (let i = 0; i < cabinets.length; i++) {
+      const cab = cabinets[i];
+      const fpPoly = cabinetFootprint(cab);
+      if (fpPoly) {
+        dxf.lwpolyline("A-CAB", fpPoly, true);
+        dxf.text("A-CAB", { x: cab.worldPos!.x, z: cab.worldPos!.z }, 0.1, `E${i + 1}`);
+      }
+      const wM = cab.widthMm / 1000;
+      const hM = cab.heightMm / 1000;
+      const kickM = cab.toeKickMm / 1000;
+      // Elevation rectangle (Z downward in world, so top is elevBaseZ and bottom is elevBaseZ + hM)
+      dxf.lwpolyline(
+        "A-ELEV",
+        [
+          { x: elevX, z: elevBaseZ },
+          { x: elevX + wM, z: elevBaseZ },
+          { x: elevX + wM, z: elevBaseZ + hM },
+          { x: elevX, z: elevBaseZ + hM },
+        ],
+        true,
+      );
+      if (kickM > 0.01) {
+        dxf.line("A-ELEV", { x: elevX, z: elevBaseZ + hM - kickM }, { x: elevX + wM, z: elevBaseZ + hM - kickM });
+      }
+      dxf.text("A-ELEV", { x: elevX, z: elevBaseZ - 0.18 }, 0.11, `E${i + 1} ${cab.kind} ${cab.widthMm}x${cab.heightMm}mm`);
+      elevX += wM + 0.8;
+    }
+  } else {
+    // Emit schematic interior wall elevation on A-ELEV
+    const wallW = Math.max(3, Math.min(6, qty.overallWidthM * 0.5));
+    dxf.lwpolyline(
+      "A-ELEV",
+      [
+        { x: elevX, z: elevBaseZ },
+        { x: elevX + wallW, z: elevBaseZ },
+        { x: elevX + wallW, z: elevBaseZ + ctx.ceilingH },
+        { x: elevX, z: elevBaseZ + ctx.ceilingH },
+      ],
+      true,
+    );
+    dxf.text("A-ELEV", { x: elevX, z: elevBaseZ - 0.18 }, 0.12, `E1 KEY WALL ELEVATION H=${ctx.ceilingH.toFixed(2)}m`);
+  }
+
+  // Title Block & 6-Sheet Index (A-TITLE)
+  dxf.text(
+    "A-TITLE",
+    { x: ctx.fp.bounds.minX, z: ctx.fp.bounds.maxZ + 1.15 },
+    0.18,
+    `${ctx.projectName} | 6-SHEET CONSTRUCTION PACK (A-01..A-06) | Area: ${fmtArea(qty.totalAreaM2, ctx.units)} | Ceiling: ${ceilingStyle} | Units: ${dxfUnit}`,
+  );
+
+  return dxf.build(dxfUnit, ctx.fp.bounds);
+}

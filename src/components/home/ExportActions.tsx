@@ -2,10 +2,15 @@
 
 import { useState } from "react";
 import { exportPlanToDxf } from "@/lib/home/plan2d/dxfExport";
+import { exportConstructionPackDxf, exportConstructionPackPdf } from "@/lib/home/plan2d/sheetPack"; // Stage 7
 import { exportMarkedPdf } from "@/lib/home/takeoff/markedPdf";
 import type { ScaleProvenance } from "@/lib/home/takeoff/scale";
 import type { ElectricalPlan } from "@/lib/home/electric/plan";
+import type { HeatingPlan } from "@/lib/home/heating/types"; // Stage 7
 import type { PlumbingPlan } from "@/lib/home/plumbing/plan";
+import type { CabinetSettings } from "@/lib/home/cabinet/types"; // Stage 7
+import type { ThemeMetadata } from "@/lib/home/themes/types"; // Stage 7
+import type { TilingSettings } from "@/lib/home/tiling/types"; // Stage 7
 import type { CatalogItem, Floorplan, Lang, Placement, Units, WallClue } from "@/lib/home/types";
 
 export function CopyButton({ text, label, done }: { text: string; label: string; done: string }) {
@@ -77,11 +82,19 @@ export type PlanExportButtonsProps = {
   catalogItems?: CatalogItem[];
   electrical?: ElectricalPlan;
   plumbing?: PlumbingPlan;
+  heating?: HeatingPlan | null; // Stage 7
+  tiling?: TilingSettings; // Stage 7
+  cabinets?: CabinetSettings; // Stage 7
+  themeMeta?: ThemeMetadata; // Stage 7
+  market?: string; // Stage 7
+  ceilingH?: number; // Stage 7
+  packPdfLabel?: string; // Stage 7
+  packDxfLabel?: string; // Stage 7
   northDeg?: number;
 };
 
 /**
- * Pure client-side CAD DXF & Annotated Takeoff PDF download buttons (zero server/WASM dependency).
+ * Pure client-side CAD DXF, Annotated Takeoff PDF & 6-Sheet Construction Pack download buttons (zero server/WASM dependency).
  */
 export function ExportPlanButtons({
   fp,
@@ -96,9 +109,17 @@ export function ExportPlanButtons({
   catalogItems,
   electrical,
   plumbing,
+  heating,
+  tiling,
+  cabinets,
+  themeMeta,
+  market,
+  ceilingH,
+  packPdfLabel,
+  packDxfLabel,
   northDeg,
 }: PlanExportButtonsProps) {
-  const [busy, setBusy] = useState<"dxf" | "pdf" | null>(null);
+  const [busy, setBusy] = useState<"dxf" | "pdf" | "pack-pdf" | "pack-dxf" | null>(null);
   const lookup = catalogItems?.length
     ? (() => {
         const map = new Map(catalogItems.map((c) => [c.id, c]));
@@ -150,6 +171,61 @@ export function ExportPlanButtons({
     }
   }
 
+  // Stage 7: 6-Sheet Construction Drawing Pack (PDF + Layered DXF)
+  async function downloadPackPdf() {
+    setBusy("pack-pdf");
+    try {
+      const bytes = await exportConstructionPackPdf({
+        fp,
+        projectName: title,
+        market,
+        lang,
+        units,
+        placements,
+        lookup,
+        tiling,
+        cabinets,
+        themeMeta,
+        electrical,
+        plumbing,
+        heating,
+        ceilingH,
+        northDeg,
+      });
+      const copy = new Uint8Array(bytes.byteLength);
+      copy.set(bytes);
+      triggerDownload(new Blob([copy], { type: "application/pdf" }), `${safeBase}-6sheet-pack.pdf`);
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  function downloadPackDxf() {
+    setBusy("pack-dxf");
+    try {
+      const content = exportConstructionPackDxf({
+        fp,
+        projectName: title,
+        market,
+        lang,
+        units,
+        placements,
+        lookup,
+        tiling,
+        cabinets,
+        themeMeta,
+        electrical,
+        plumbing,
+        heating,
+        ceilingH,
+        northDeg,
+      });
+      triggerDownload(new Blob([content], { type: "application/dxf;charset=utf-8" }), `${safeBase}-6sheet-pack.dxf`);
+    } finally {
+      setBusy(null);
+    }
+  }
+
   return (
     <>
       <button type="button" className="btn small-btn no-print" disabled={busy !== null} onClick={downloadDxf}>
@@ -158,6 +234,28 @@ export function ExportPlanButtons({
       <button type="button" className="btn small-btn no-print" disabled={busy !== null} onClick={() => void downloadPdf()}>
         {busy === "pdf" ? busyLabel : pdfLabel}
       </button>
+      {packPdfLabel && (
+        <button
+          type="button"
+          className="btn small-btn no-print"
+          disabled={busy !== null}
+          onClick={() => void downloadPackPdf()}
+          data-testid="export-pack-pdf"
+        >
+          {busy === "pack-pdf" ? busyLabel : packPdfLabel}
+        </button>
+      )}
+      {packDxfLabel && (
+        <button
+          type="button"
+          className="btn small-btn no-print"
+          disabled={busy !== null}
+          onClick={downloadPackDxf}
+          data-testid="export-pack-dxf"
+        >
+          {busy === "pack-dxf" ? busyLabel : packDxfLabel}
+        </button>
+      )}
     </>
   );
 }

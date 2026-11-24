@@ -164,6 +164,7 @@ export type Design = {
   finishes?: Finishes;
   tiling?: import("./tiling/types").TilingSettings;
   cabinets?: import("./cabinet/types").CabinetSettings; // Stage 3
+  themeMeta?: import("./themes/types").ThemeMetadata; // Stage 7
   utilityPoints?: UtilityPoint[];
   access?: Access; // 入户门 / 电梯尺寸（米），用于大件能否进门的检查
   moveIn?: string;

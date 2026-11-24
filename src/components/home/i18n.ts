@@ -481,6 +481,10 @@ export const T = {
   // Stage 3: Custom Cabinet Studio
   viewCabinets: { en: "Cabinets", "zh-Hans": "定制柜", "zh-Hant": "訂造櫃", ja: "カスタム収納" },
   tabCabinets: { en: "Custom cabinets", "zh-Hans": "定制柜工坊", "zh-Hant": "訂造櫃工坊", ja: "カスタム収納スタジオ" },
+  // Stage 7: Whole-Home Style Themes, Budget Sandbox & 720° Hotspot Tour
+  viewThemes: { en: "Themes & Budget", "zh-Hans": "整屋换装", "zh-Hant": "整屋換裝", ja: "スタイル・予算" },
+  tourHotspotMode: { en: "720° Hotspot Tour", "zh-Hans": "720° 热点漫游", "zh-Hant": "720° 熱點漫遊", ja: "720° ホットスポット" },
+  tour3dMode: { en: "3D Room Orbit", "zh-Hans": "3D 室内环视", "zh-Hant": "3D 室內環視", ja: "3D 室内ビュー" },
 } satisfies Record<string, Record<Lang, string>>;
 
 /** 开场示例：按当前市场的货币和地名生成，预算约合人民币 3.3 万 */
