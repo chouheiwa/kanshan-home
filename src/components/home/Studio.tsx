@@ -30,7 +30,7 @@ import type { LightingSettings } from "@/lib/home/lighting/types"; // Stage 6
 import type { OpeningsSettings } from "@/lib/home/openings/types"; // Stage 8
 import type { LevelsSettings } from "@/lib/home/levels/types"; // Stage 8
 import type { HomeSummary, PlanSummary } from "@/lib/home/summary";
-import { BRIEF_KEY, Brand, Icon, LangSwitch, PlanOutlineSvg, checkLabel, count, money, rememberLang, type IconName } from "./ui";
+import { BRIEF_KEY, Brand, Icon, LangSwitch, PlanOutlineSvg, checkLabel, count, displayHomeName, money, rememberLang, type IconName } from "./ui";
 import { BudgetExtras, FreightQuoteCard, PoolCard, QuotesCard, SetMatchCard, SimilarCard, TimelineCard, freightLabel } from "./Flow";
 import { GlossaryCard, gloss } from "./Gloss";
 import { HouseholdCard } from "./Household";
@@ -938,7 +938,7 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
   const planIndex = currentHome.plans.findIndex((p) => p.id === design.id);
   const planLabel = (p: PlanSummary, i: number) => p.title || `${t("plan")} ${i + 1}`;
   const activeTitle = activePlan ? planLabel(activePlan, planIndex) : t("plan");
-  const homeTitle = currentHome.name || currentHome.planName?.[lang] || t("untitledHome");
+  const homeTitle = displayHomeName(currentHome.name, currentHome.planName, lang, t("untitledHome"));
   const b = currentSt.budget;
   const fmt = (cny: number) => money(cur.code, cny * cur.perCny);
   const fmtLocalVal = (v: number) => money(cur.code, v);
