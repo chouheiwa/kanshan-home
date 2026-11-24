@@ -42,6 +42,8 @@ const TilingPanel = dynamic(() => import("./TilingPanel").then((m) => m.TilingPa
 const CabinetStudio = dynamic(() => import("./CabinetStudio").then((m) => m.CabinetStudio), { ssr: false, loading: () => <div className="scene-loading">…</div> }); // Stage 3
 const CeilingWallPanel = dynamic(() => import("./CeilingWallPanel").then((m) => m.CeilingWallPanel), { ssr: false, loading: () => <div className="scene-loading">…</div> }); // Stage 5
 const LightingPanel = dynamic(() => import("./LightingPanel").then((m) => m.LightingPanel), { ssr: false, loading: () => <div className="scene-loading">…</div> }); // Stage 6
+const ThemeSandboxPanel = dynamic(() => import("./ThemeSandboxPanel").then((m) => m.ThemeSandboxPanel), { ssr: false, loading: () => <div className="scene-loading">…</div> }); // Stage 7
+const PanoramaTour = dynamic(() => import("./PanoramaTour").then((m) => m.PanoramaTour), { ssr: false, loading: () => <div className="scene-loading">…</div> }); // Stage 7
 const RenderPanel = dynamic(() => import("./RenderPanel").then((m) => m.RenderPanel), { ssr: false, loading: () => <div className="scene-loading">…</div> });
 const GroupOrderCard = dynamic(() => import("./GroupOrderCard").then((m) => m.GroupOrderCard), { ssr: false });
 
@@ -49,8 +51,8 @@ type State = { design: Design; budget: Budget; compliance: ComplianceIssue[] };
 type FpSummary = { id: string; name: Record<Lang, string>; blurb: Record<Lang, string>; market?: string; area: number; bedrooms: number };
 type Pending = { user: string; tools: ToolTrace[]; artifacts: ChatArtifact[]; rooms?: string[]; since: number; streamed?: string } | null;
 type InspectorTab = "plan" | "check" | "order" | "tools";
-type DesignPatch = { market?: string; lang?: string; floorplanId?: string; access?: Partial<Access>; finishes?: Finishes; tiling?: TilingSettings | null; cabinets?: CabinetSettings | null; ceilingWall?: CeilingWallSettings | null; lighting?: LightingSettings | null; utilityPoints?: UtilityPoint[]; electric?: Record<string, unknown> | null; importedFloorplan?: ImportedFloorplan; expectedFloorplanRevision?: number; replacePlan?: boolean; title?: string; moveIn?: string | null; project?: string; orderStage?: { stage: string; done: boolean }; movePlacement?: { uid: string; x: number; z: number }; applyFix?: { uid: string; toItemId: string }; restore?: { placements: Placement[]; finishes?: Finishes }; gallery?: boolean; units?: Units; household?: Household; north?: number | null }; // Stage 3 + Stage 5 + Stage 6
-type View = "design" | "plan" | "tiling" | "cabinets" | "ceiling_wall" | "lighting" | "panorama" | "photo" | "walls" | "utilities" | "electrical" | "delivery"; // Stage 3 + Stage 5 + Stage 6
+type DesignPatch = { market?: string; lang?: string; floorplanId?: string; access?: Partial<Access>; finishes?: Finishes; tiling?: TilingSettings | null; cabinets?: CabinetSettings | null; ceilingWall?: CeilingWallSettings | null; lighting?: LightingSettings | null; utilityPoints?: UtilityPoint[]; electric?: Record<string, unknown> | null; importedFloorplan?: ImportedFloorplan; expectedFloorplanRevision?: number; replacePlan?: boolean; title?: string; moveIn?: string | null; project?: string; orderStage?: { stage: string; done: boolean }; movePlacement?: { uid: string; x: number; z: number }; applyFix?: { uid: string; toItemId: string }; restore?: { placements: Placement[]; finishes?: Finishes }; gallery?: boolean; units?: Units; household?: Household; north?: number | null }; // Stage 3 + Stage 5 + Stage 6 + Stage 7
+type View = "design" | "plan" | "themes" | "tiling" | "cabinets" | "ceiling_wall" | "lighting" | "panorama" | "photo" | "walls" | "utilities" | "electrical" | "delivery"; // Stage 3 + Stage 5 + Stage 6 + Stage 7
 type RenderInfo = { id: string; status: string; quality: string; roomId: string };
 
 export type StudioInitialData = {
@@ -64,7 +66,7 @@ export type StudioInitialData = {
   renders?: RenderInfo[];
 };
 
-const PLAN_VIEWS = [["design", "view3d"], ["plan", "viewPlan"], ["tiling", "viewTiling"], ["cabinets", "viewCabinets"], ["ceiling_wall", "viewCeilingWall"], ["lighting", "viewLighting"], ["panorama", "view360"], ["photo", "viewPhoto"]] as const; // Stage 3 + Stage 5 + Stage 6
+const PLAN_VIEWS = [["design", "view3d"], ["plan", "viewPlan"], ["themes", "viewThemes"], ["tiling", "viewTiling"], ["cabinets", "viewCabinets"], ["ceiling_wall", "viewCeilingWall"], ["lighting", "viewLighting"], ["panorama", "view360"], ["photo", "viewPhoto"]] as const; // Stage 3 + Stage 5 + Stage 6 + Stage 7
 const HOME_VIEWS = [["walls", "homeWalls"], ["utilities", "tabUtilities"], ["electrical", "tabElectrical"], ["delivery", "homeDelivery"]] as const;
 const isHomeView = (v: View) => v === "walls" || v === "utilities" || v === "electrical" || v === "delivery";
 const ARTIFACT_LABEL = {
@@ -203,6 +205,7 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
   }, []);
   const [xray, setXray] = useState(false); // 3D 水电透视模式
   const [cutaway, setCutaway] = useState(false); // Stage 2: 低墙剖视 / 鸟瞰模式
+  const [tour3d, setTour3d] = useState(false); // Stage 7: 720° hotspot tour (default) vs 3D WebGL panorama orbit
   const [mepTab, setMepTab] = useState<MepSubTab>("electric");
   const [utilityKind, setUtilityKind] = useState<UtilityPoint["kind"] | undefined>(undefined);
   const [cloningDemo, setCloningDemo] = useState(false);
@@ -992,7 +995,11 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
             )}
             {view === "panorama" && activeRoom && readyPlan && !photoRoom && (
               <div className="stage-tools">
-                <select aria-label={t("room")} value={activeRoom.id} onChange={(e) => setPanoramaRoom(e.target.value)}>{readyPlan.rooms.map((r) => <option key={r.id} value={r.id}>{r.name[lang]}</option>)}</select>
+                <button type="button" aria-pressed={!tour3d} onClick={() => setTour3d(false)}>{t("tourHotspotMode")}</button>
+                <button type="button" aria-pressed={tour3d} onClick={() => setTour3d(true)}>{t("tour3dMode")}</button>
+                {tour3d && (
+                  <select aria-label={t("room")} value={activeRoom.id} onChange={(e) => setPanoramaRoom(e.target.value)}>{readyPlan.rooms.map((r) => <option key={r.id} value={r.id}>{r.name[lang]}</option>)}</select>
+                )}
                 <button type="button" onClick={() => {
                   if (document.fullscreenElement) void document.exitFullscreen();
                   else void stageRef.current?.requestFullscreen?.().catch(() => {});
@@ -1011,7 +1018,23 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
                   {samplePicker}
                 </div>
               )}
-              {readyPlan && (view === "design" || view === "plan" || view === "panorama") && (
+              {/* Stage 7: Multi-Room 720° Interactive Hotspot Panorama Tour */}
+              {readyPlan && view === "panorama" && !tour3d && !photoRoom && (
+                <PanoramaTour
+                  fp={readyPlan}
+                  placements={design.placements}
+                  catalog={catalog}
+                  finishes={design.finishes}
+                  tiling={design.tiling}
+                  themeMeta={design.themeMeta}
+                  lang={lang}
+                  units={units}
+                  northDeg={design.north}
+                  initialRoomId={activeRoom?.id}
+                  onRoomChange={setPanoramaRoom}
+                />
+              )}
+              {readyPlan && (view === "design" || view === "plan" || (view === "panorama" && tour3d)) && (
                 <SceneBoundary key={`${design.id}/${design.floorplanRevision ?? 0}/${view === "panorama" ? "pano" : "3d"}`} fallback={
                   <div className="scene-loading scene-unavailable">
                     <p>{t("sceneUnavailable")}</p>
@@ -1023,6 +1046,27 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
                     onMove={(view === "design" || view === "plan") && !locked ? handleSceneMove : undefined}
                     units={units} focusRooms={scoped} xray={xray && (view === "design" || view === "plan")} mep={mepPlans} ceilingH={design.electric?.ceilingH} />
                 </SceneBoundary>
+              )}
+              {/* Stage 7: One-Click Whole-Home Style Themes & Interactive Budget Slider Sandbox */}
+              {readyPlan && view === "themes" && (
+                <div className="home-panel">
+                  <ThemeSandboxPanel
+                    fp={readyPlan}
+                    design={design}
+                    lang={lang}
+                    locked={locked}
+                    onApply={async (nextDesign, summaryText) => {
+                      const ok = await patch({
+                        restore: { placements: nextDesign.placements, finishes: nextDesign.finishes },
+                        finishes: nextDesign.finishes,
+                        tiling: nextDesign.tiling,
+                        ...(nextDesign.cabinets ? { cabinets: nextDesign.cabinets } : {}),
+                      });
+                      if (ok) flashKanshan(summaryText, "ok");
+                      return ok;
+                    }}
+                  />
+                </div>
               )}
               {readyPlan && view === "tiling" && (
                 <div className="home-panel">

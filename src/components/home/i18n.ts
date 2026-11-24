@@ -487,6 +487,10 @@ export const T = {
   // Stage 6: Lighting Simulation & Year-Round Sun Study
   viewLighting: { en: "Lighting", "zh-Hans": "光影日照", "zh-Hant": "光影日照", ja: "照明・日照" },
   tabLighting: { en: "Lighting & sun study", "zh-Hans": "照明与日照仿真", "zh-Hant": "照明與日照模擬", ja: "照明・日照シミュレーション" },
+  // Stage 7: Whole-Home Style Themes, Budget Sandbox & 720° Hotspot Tour
+  viewThemes: { en: "Themes & Budget", "zh-Hans": "整屋换装", "zh-Hant": "整屋換裝", ja: "スタイル・予算" },
+  tourHotspotMode: { en: "720° Hotspot Tour", "zh-Hans": "720° 热点漫游", "zh-Hant": "720° 熱點漫遊", ja: "720° ホットスポット" },
+  tour3dMode: { en: "3D Room Orbit", "zh-Hans": "3D 室内环视", "zh-Hant": "3D 室內環視", ja: "3D 室内ビュー" },
 } satisfies Record<string, Record<Lang, string>>;
 
 /** 开场示例：按当前市场的货币和地名生成，预算约合人民币 3.3 万 */

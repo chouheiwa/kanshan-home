@@ -7,6 +7,7 @@ import { rfqToken, shareToken } from "@/lib/home/store";
 import { designFloorplan } from "@/lib/home/floorplan";
 import { findItem } from "@/lib/home/catalog";
 import { electricalPlan } from "@/lib/home/electric/plan";
+import { heatingPlan } from "@/lib/home/heating"; // Stage 7
 import { plumbingPlan } from "@/lib/home/plumbing/plan";
 import { findMarket } from "@/lib/home/markets";
 import { report } from "@/lib/home/budget";
@@ -22,6 +23,7 @@ import { termsIn } from "@/lib/home/glossary";
 import { listJobs } from "@/lib/render/jobs";
 import { LANGS, type Design, type Lang } from "@/lib/home/types";
 import { CopyButton, ExportPlanButtons, PrintButton, ShareButton } from "@/components/home/ExportActions";
+import { PanoramaTour } from "@/components/home/PanoramaTour"; // Stage 7
 import { PublishToZhihu, ZhihuQuestions } from "@/components/home/ZhihuBits";
 import { FeedbackWidget } from "@/components/home/Feedback";
 import { ADVISORIES } from "@/lib/home/advisory";
@@ -36,6 +38,9 @@ const L = {
   print: { en: "Save as PDF", "zh-Hans": "保存为 PDF", "zh-Hant": "存成 PDF", ja: "PDFで保存" },
   exportDxf: { en: "Export DXF", "zh-Hans": "导出 DXF", "zh-Hant": "匯出 DXF", ja: "DXF出力" },
   exportMarkedPdf: { en: "Export Annotated PDF", "zh-Hans": "导出标注 PDF", "zh-Hant": "匯出標註 PDF", ja: "寸法入りPDF" },
+  exportPackPdf: { en: "6-Sheet Pack (PDF)", "zh-Hans": "导出 6 联施工图 (PDF)", "zh-Hant": "匯出 6 聯施工圖 (PDF)", ja: "6面施工図セット (PDF)" }, // Stage 7
+  exportPackDxf: { en: "6-Sheet Pack (DXF)", "zh-Hans": "导出 6 联施工图 (DXF)", "zh-Hant": "匯出 6 聯施工圖 (DXF)", ja: "6面施工図セット (DXF)" }, // Stage 7
+  tourHeading: { en: "720° Multi-Room Interactive Tour", "zh-Hans": "720° 多房间热点漫游", "zh-Hant": "720° 多房間熱點漫遊", ja: "720° マルチルーム体験ツアー" }, // Stage 7
   share: { en: "Copy share link", "zh-Hans": "复制分享链接", "zh-Hant": "複製分享連結", ja: "共有リンクをコピー" },
   copied: { en: "Copied ✓", "zh-Hans": "已复制 ✓", "zh-Hant": "已複製 ✓", ja: "コピーしました ✓" },
   studio: { en: "Edit in studio", "zh-Hans": "返回设计", "zh-Hant": "返回設計", ja: "デザインを編集" },
@@ -174,6 +179,9 @@ export default async function ExportView({ d, langParam, mode, shareToken: token
   const hasMep = Boolean(d.electric || d.utilityPoints?.length);
   const mepElec = hasMep ? electricalPlan({ fp, placements: d.placements, utilityPoints: d.utilityPoints, settings: d.electric, market: d.market, lookup: findItem }) : undefined;
   const mepPlumb = hasMep ? plumbingPlan({ fp, utilityPoints: d.utilityPoints, settings: d.electric, market: d.market }) : undefined;
+  const mepHeat = d.electric?.heating?.enabled
+    ? heatingPlan({ fp, market: d.market, settings: d.electric.heating, utilityPoints: d.utilityPoints, shelterRoomId: d.electric.shelterRoomId })
+    : null; // Stage 7
   const tiling = d.tiling
     ? tilingPlan({
         fp,
@@ -319,12 +327,20 @@ export default async function ExportView({ d, langParam, mode, shareToken: token
             units={units}
             dxfLabel={t("exportDxf")}
             pdfLabel={t("exportMarkedPdf")}
+            packPdfLabel={t("exportPackPdf")}
+            packDxfLabel={t("exportPackDxf")}
             title={fp.name[lang]}
             filenameBase={owner ? `kanshan-${d.id}` : `kanshan-${fp.id}`}
             placements={d.placements}
             catalogItems={usedCatalog}
             electrical={mepElec}
             plumbing={mepPlumb}
+            heating={mepHeat}
+            tiling={d.tiling}
+            cabinets={d.cabinets}
+            themeMeta={d.themeMeta}
+            market={d.market}
+            ceilingH={d.electric?.ceilingH}
             northDeg={d.north}
           />
           <PrintButton label={t("print")} />
@@ -335,6 +351,23 @@ export default async function ExportView({ d, langParam, mode, shareToken: token
           )}
         </div>
       </header>
+
+      {/* Stage 7: Multi-Room 720° Hotspot Panorama Tour (strictly share-token safe — no designId passed) */}
+      <section className="ex-tour no-print" data-testid="export-panorama-tour">
+        <h2>{t("tourHeading")}</h2>
+        <PanoramaTour
+          fp={fp}
+          placements={d.placements}
+          catalog={usedCatalog}
+          finishes={d.finishes}
+          tiling={d.tiling}
+          themeMeta={d.themeMeta}
+          lang={lang}
+          units={units}
+          northDeg={d.north}
+          compact
+        />
+      </section>
 
       {d.placements.length === 0 ? (
         <>

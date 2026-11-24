@@ -166,6 +166,7 @@ export type Design = {
   cabinets?: import("./cabinet/types").CabinetSettings; // Stage 3
   ceilingWall?: import("./ceilingWall/types").CeilingWallSettings; // Stage 5
   lighting?: import("./lighting/types").LightingSettings; // Stage 6
+  themeMeta?: import("./themes/types").ThemeMetadata; // Stage 7
   utilityPoints?: UtilityPoint[];
   access?: Access; // 入户门 / 电梯尺寸（米），用于大件能否进门的检查
   moveIn?: string;
