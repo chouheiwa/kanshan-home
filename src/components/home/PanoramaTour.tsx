@@ -2,7 +2,7 @@
 
 // Stage 7: Multi-Room 720° Interactive Hotspot Panorama Tour with 2D Minimap Radar & Day/Evening toggle.
 // Strictly share-token safe: pure client projection with zero private IDs or API fetches.
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { buildWallOpenings, WALL_H } from "@/lib/home/geometry";
 import { tr } from "@/lib/home/electric/labels";
 import {
@@ -30,6 +30,8 @@ export type PanoramaTourProps = {
   initialRoomId?: string;
   onRoomChange?: (roomId: string) => void;
   compact?: boolean;
+  extraControls?: ReactNode;
+  onFullscreen?: () => void;
 };
 
 const L = {
@@ -183,6 +185,8 @@ export function PanoramaTour({
   initialRoomId,
   onRoomChange,
   compact = false,
+  extraControls,
+  onFullscreen,
 }: PanoramaTourProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -553,6 +557,7 @@ export function PanoramaTour({
           ))}
         </div>
         <div className="pano-controls">
+          {extraControls}
           <div className="pano-mode-switch" role="group" aria-label="Lighting mode">
             <button
               type="button"
@@ -584,8 +589,13 @@ export function PanoramaTour({
             type="button"
             className="pano-ctrl-btn"
             onClick={() => {
-              if (document.fullscreenElement) void document.exitFullscreen();
-              else void containerRef.current?.requestFullscreen?.().catch(() => {});
+              if (onFullscreen) {
+                onFullscreen();
+              } else if (document.fullscreenElement) {
+                void document.exitFullscreen();
+              } else {
+                void containerRef.current?.requestFullscreen?.().catch(() => {});
+              }
             }}
           >
             {L.fullscreen[lang]}

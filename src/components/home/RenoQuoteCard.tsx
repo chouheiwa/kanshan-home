@@ -12,6 +12,7 @@ import { CAT_LABEL, SAMPLE_CARPENTRY_QUOTE, SAMPLE_FULL_TRADE_QUOTE, SAMPLE_RENO
 import { ceilingWallPlan } from "@/lib/home/ceilingWall"; // Stage 5
 import { tilingPlan } from "@/lib/home/tiling";
 import type { Design, Floorplan, I18n, Lang } from "@/lib/home/types";
+import { PanelHeader, SegmentedTabs } from "./PanelPrimitives";
 
 const C = {
   title: tr("Check a renovation quote & contract", "核对全工种装修报价与合同", "核對全工種裝修報價與合約", "リフォーム見積・契約チェック"),
@@ -113,14 +114,16 @@ export function RenoQuoteCard({ design, plan, fp, lang, locked, mepBom }: { desi
   const money = (v: number) => `${m.currency} ${Math.round(v).toLocaleString("en")}`;
   return (
     <div className="soft-card elec-card reno-card">
-      <div className="row-between">
-        <h3 className="serif">{t(C.title)}</h3>
-        <div className="row-gap">
-          <button type="button" className={`btn-pill small ${mode === "quote" ? "primary" : "ghost"}`} onClick={() => setMode("quote")}>{t(C.modeQuote)}</button>
-          <button type="button" className={`btn-pill small ${mode === "contract" ? "primary" : "ghost"}`} onClick={() => setMode("contract")}>{t(C.modeContract)}</button>
-        </div>
-      </div>
-      <p className="muted small">{t(C.lead)}</p>
+      <PanelHeader title={t(C.title)} subtitle={t(C.lead)} lang={lang} />
+      <SegmentedTabs
+        value={mode}
+        onChange={setMode}
+        ariaLabel={t(C.title)}
+        items={[
+          { id: "quote", label: t(C.modeQuote) },
+          { id: "contract", label: t(C.modeContract) },
+        ]}
+      />
       {mode === "contract" ? (
         <>
           <textarea rows={5} value={contractText} maxLength={24000} placeholder={t(C.contractPh)} onChange={(e) => setContractText(e.target.value)} />

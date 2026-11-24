@@ -103,8 +103,37 @@ export function ago(ts: number, lang: Lang) {
   return rtf.format(0, "minute");
 }
 
-export function Icon({ name, size = 16 }: { name: "plus" | "arrow" | "back" | "download" | "upload" | "send" | "more" | "home" | "bolt" | "plan" | "chevron"; size?: number }) {
-  const paths: Record<typeof name, React.ReactNode> = {
+export type IconName =
+  | "plus"
+  | "arrow"
+  | "back"
+  | "download"
+  | "upload"
+  | "send"
+  | "more"
+  | "home"
+  | "bolt"
+  | "plan"
+  | "chevron"
+  | "palette"
+  | "layers"
+  | "cabinet"
+  | "sun"
+  | "wallet"
+  | "settings"
+  | "close"
+  | "expand"
+  | "collapse"
+  | "chat"
+  | "cube"
+  | "tour"
+  | "camera"
+  | "fullscreen"
+  | "undo"
+  | "cutaway";
+
+export function Icon({ name, size = 16 }: { name: IconName; size?: number }) {
+  const paths: Record<IconName, React.ReactNode> = {
     plus: <><path d="M12 5v14" /><path d="M5 12h14" /></>,
     arrow: <><path d="M5 12h14" /><path d="M13 6l6 6-6 6" /></>,
     back: <path d="M15 6l-6 6 6 6" />,
@@ -114,11 +143,27 @@ export function Icon({ name, size = 16 }: { name: "plus" | "arrow" | "back" | "d
     more: <><circle cx="5" cy="12" r="1" /><circle cx="12" cy="12" r="1" /><circle cx="19" cy="12" r="1" /></>,
     home: <><path d="M4 21V9l8-6 8 6v12" /><path d="M10 21v-6h4v6" /></>,
     bolt: <path d="M13 3L5 14h6l-1 7 8-11h-6z" />,
-    plan: <><rect x="3" y="3" width="18" height="18" /><path d="M3 12h9V3" /></>,
+    plan: <><rect x="3" y="3" width="18" height="18" rx="2" /><path d="M3 12h9V3" /></>,
     chevron: <path d="M6 9l6 6 6-6" />,
+    palette: <><circle cx="12" cy="12" r="9" /><circle cx="9" cy="10" r="1" /><circle cx="15" cy="10" r="1" /><circle cx="12" cy="15" r="1" /></>,
+    layers: <><path d="M12 3l9 4.5-9 4.5-9-4.5L12 3z" /><path d="M3 12l9 4.5 9-4.5" /><path d="M3 16.5l9 4.5 9-4.5" /></>,
+    cabinet: <><rect x="3" y="3" width="18" height="18" rx="2" /><path d="M12 3v18" /><path d="M9 11v2" /><path d="M15 11v2" /></>,
+    sun: <><circle cx="12" cy="12" r="4" /><path d="M12 2v2" /><path d="M12 20v2" /><path d="M4.93 4.93l1.41 1.41" /><path d="M17.66 17.66l1.41 1.41" /><path d="M2 12h2" /><path d="M20 12h2" /><path d="M6.34 17.66l-1.41 1.41" /><path d="M19.07 4.93l-1.41 1.41" /></>,
+    wallet: <><rect x="3" y="6" width="18" height="13" rx="2" /><path d="M3 10h18" /><path d="M16 14h2" /></>,
+    settings: <><circle cx="12" cy="12" r="3" /><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.01a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.01a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" /></>,
+    close: <><path d="M18 6L6 18" /><path d="M6 6l12 12" /></>,
+    expand: <><path d="M15 3h6v6" /><path d="M9 21H3v-6" /><path d="M21 3l-7 7" /><path d="M3 21l7-7" /></>,
+    collapse: <><path d="M4 14h6v6" /><path d="M20 10h-6V4" /><path d="M14 10l7-7" /><path d="M3 21l7-7" /></>,
+    chat: <path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z" />,
+    cube: <><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z" /><path d="M3.27 6.96L12 12.01l8.73-5.05" /><path d="M12 22.08V12" /></>,
+    tour: <><circle cx="12" cy="12" r="9" /><path d="M3 12h18" /><path d="M12 3a14 14 0 0 1 0 18" /><path d="M12 3a14 14 0 0 0 0 18" /></>,
+    camera: <><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z" /><circle cx="12" cy="13" r="4" /></>,
+    fullscreen: <><path d="M8 3H5a2 2 0 0 0-2 2v3" /><path d="M21 8V5a2 2 0 0 0-2-2h-3" /><path d="M3 16v3a2 2 0 0 0 2 2h3" /><path d="M16 21h3a2 2 0 0 0 2-2v-3" /></>,
+    undo: <><path d="M9 14L4 9l5-5" /><path d="M20 20v-7a4 4 0 0 0-4-4H4" /></>,
+    cutaway: <><rect x="3" y="4" width="18" height="16" rx="2" /><path d="M3 12h18" /><path d="M12 12v8" /></>,
   };
   return (
-    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.9} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
       {paths[name]}
     </svg>
   );

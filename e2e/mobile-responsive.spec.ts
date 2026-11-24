@@ -1,7 +1,7 @@
 import { expect, test } from "@playwright/test";
 import { readMeta, trackPageErrors } from "./helpers";
 
-test("mobile E2E (390x844): factory reply & desk pages fit viewport cleanly without horizontal overflow", async ({ page }) => {
+test("mobile E2E (390x844): factory reply, desk & Option A Studio fit viewport cleanly without horizontal overflow", async ({ page }) => {
   const errors = trackPageErrors(page);
   const meta = readMeta();
 
@@ -21,9 +21,13 @@ test("mobile E2E (390x844): factory reply & desk pages fit viewport cleanly with
   const deskOverflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
   expect(deskOverflow).toBeLessThanOrEqual(2);
 
-  // 3. 手机端打开 Phase II 示范房屋工作台：导航条可横向滚动、整页零横向溢出
+  // 3. 手机端打开 Option A 示范房屋工作台：顶栏 <= 56px 单行、底部导航可见、整页零横向溢出
   await page.goto(`/h/${meta.demoHomeId}`);
-  await expect(page.locator(".stage-nav")).toBeVisible();
+  await expect(page.locator(".wb-topbar")).toBeVisible();
+  await expect(page.locator(".wb-mobile-bar")).toBeVisible();
+  const topBox = await page.locator(".wb-topbar").boundingBox();
+  expect(topBox).toBeTruthy();
+  expect(topBox!.height).toBeLessThanOrEqual(56);
   const studioOverflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
   expect(studioOverflow).toBeLessThanOrEqual(2);
 

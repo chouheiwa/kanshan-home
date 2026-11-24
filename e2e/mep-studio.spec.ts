@@ -1,7 +1,7 @@
 import { expect, test } from "@playwright/test";
 import { readMeta, trackPageErrors } from "./helpers";
 
-test("studio smoke E2E: stage views (3D / plan / walls / utilities / electrical / delivery) & 4 inspector tabs render with zero runtime errors", async ({ page, request }) => {
+test("studio smoke E2E: Option A viewport modes, left rail tools, preferences popover & 4 inspector tabs render with zero runtime errors", async ({ page, request }) => {
   const errors = trackPageErrors(page);
   const meta = readMeta();
 
@@ -26,7 +26,7 @@ test("studio smoke E2E: stage views (3D / plan / walls / utilities / electrical 
   expect(apiHits).not.toContain("/api/catalog");
   expect(apiHits).not.toContain("/api/floorplan?list=1");
 
-  // 切换右侧四阶段 Tab：方案 / 检查 / 下单 / 工具
+  // 切换预算避坑四阶段 Tab：方案 / 避坑审核 / 落单 / 工具
   const tabs = page.locator('.inspector-tabs [role="tab"]');
   await expect(tabs).toHaveCount(4);
   for (let i = 0; i < 4; i++) {
@@ -34,7 +34,7 @@ test("studio smoke E2E: stage views (3D / plan / walls / utilities / electrical 
     await expect(tabs.nth(i)).toHaveAttribute("aria-selected", "true");
   }
 
-  // 切回「检查」和「落单」Tab，确认 keep-alive 生效：可见性正确且不重复拉取 /quotes
+  // 切回「避坑审核」和「落单」Tab，确认 keep-alive 生效：可见性正确且不重复拉取 /quotes
   const quotesBefore = apiHits.filter((p) => p.endsWith("/quotes")).length;
   await tabs.nth(1).click();
   await expect(page.locator('[data-tab="check"] .checks')).toBeVisible();
@@ -42,22 +42,21 @@ test("studio smoke E2E: stage views (3D / plan / walls / utilities / electrical 
   await expect(page.locator('[data-tab="check"] .checks')).toBeHidden();
   expect(apiHits.filter((p) => p.endsWith("/quotes")).length).toBe(quotesBefore);
 
-  // 切换中间舞台视图（平面、房屋资料下的墙体/水电/电路/送货）
-  const stageNavButtons = page.locator(".stage-nav button");
-  const btnCount = await stageNavButtons.count();
-  expect(btnCount).toBeGreaterThanOrEqual(2);
-  await stageNavButtons.nth(1).click(); // 平面图
+  // 切换顶部 4 项纯视口模式（3D 实景 / 2D 平面 / 720° 漫游 / 效果图）
+  const vpButtons = page.locator(".wb-viewport-nav button");
+  await expect(vpButtons).toHaveCount(4);
+  await vpButtons.nth(1).click(); // 2D 平面
+  await expect(vpButtons.nth(1)).toHaveAttribute("aria-pressed", "true");
 
-  // 打开「房屋资料」下的视图（墙体、电路设计）
-  const homeToggle = page.locator(".stage-bar button", { hasText: /房屋|Home/ }).first();
-  if (await homeToggle.isVisible()) {
-    await homeToggle.click();
-    const elecBtn = page.locator(".stage-nav button", { hasText: /电路|水电|Electrical/ }).first();
-    if (await elecBtn.isVisible()) {
-      await elecBtn.click();
-      await expect(page.locator(".home-panel")).toBeVisible();
-    }
-  }
+  // 验证右上角 ⚙ 偏好弹窗包含 4 语言与 cm/in 单位切换，且点击工具轨自动收起弹窗
+  await page.getByTestId("topbar-prefs").click();
+  await expect(page.locator(".wb-prefs-pop .lang-switch")).toHaveCount(2);
+
+  // 打开左侧工具轨「户型水电」下的墙体与水电电路
+  await page.locator('.wb-rail [data-rail="home"]').click();
+  await expect(page.locator(".wb-prefs-pop")).toBeHidden();
+  await page.locator('.wb-drawer .ks-segmented [role="tab"]', { hasText: /水电电路|MEP Design/ }).click();
+  await expect(page.locator(".elec-panel")).toBeVisible();
 
   expect(errors).toEqual([]);
 });

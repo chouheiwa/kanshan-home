@@ -5,7 +5,6 @@ import { trackPageErrors } from "./helpers";
 test("integrated Stage 1 (2D/PDF/DXF) & Native Tiling E2E: TilingPanel optimize/save -> PlanTools 2D/PDF -> ExportView DXF/PDF/Tiling BOM", async ({ page, request }) => {
   const errors = trackPageErrors(page);
 
-  // Create a clean test home on sg-hdb-4rm so tiling saves & ExportView checks stay isolated
   const created = await request.post("/api/homes", {
     data: { name: "[E2E] Stage1 + Tiling 集成验证屋", market: "SG", lang: "zh-Hans", floorplanId: "sg-hdb-4rm" },
   });
@@ -15,31 +14,29 @@ test("integrated Stage 1 (2D/PDF/DXF) & Native Tiling E2E: TilingPanel optimize/
   expect(design.id).toBeTruthy();
 
   await page.goto(`/h/${home.id}`);
-  await expect(page.locator(".stage-nav")).toBeVisible();
+  await expect(page.locator(".wb-rail")).toBeVisible();
 
-  // 1. Open TilingPanel from stage nav
-  const tilingNavBtn = page.locator(".stage-nav button", { hasText: /铺砖算料|Tiling/ }).first();
-  await expect(tilingNavBtn).toBeVisible();
-  await tilingNavBtn.click();
+  // 1. Open TilingPanel from Left Rail -> 硬装门窗 -> 铺砖
+  await page.locator('.wb-rail [data-rail="decor"]').click();
+  await page.getByTestId("decor-tab-tiling").click();
   const panel = page.locator(".tiling-panel");
   await expect(panel).toBeVisible();
   await expect(panel.locator(".tiling-room-pills button").first()).toBeVisible();
 
-  // Configure room pattern & run deterministic origin optimizer
   const patternSelect = panel.locator(".elec-form label", { hasText: /铺法|Pattern/ }).locator("select");
   await patternSelect.selectOption("brick");
 
   await panel.getByRole("button", { name: /一键优排省砖|Optimize origin/ }).click();
   await expect(panel.locator(".tiling-actions .chip.ok")).toContainText(/窄条砖|Slivers/);
 
-  // Check Wall & drill holes sub-tab
-  const wallTab = panel.locator('.mep-tabs [role="tab"]', { hasText: /墙面贴砖|Wall/ });
+  // Check Wall & drill holes sub-tab via unified .ks-segmented
+  const wallTab = panel.locator('.ks-segmented [role="tab"]', { hasText: /墙面贴砖|Wall/ });
   await wallTab.click();
   await expect(wallTab).toHaveAttribute("aria-selected", "true");
   await expect(panel.locator(".tiling-wall-controls")).toBeVisible();
 
   // Check Material BOM sub-tab
-  const bomTab = panel.locator('.mep-tabs [role="tab"]', { hasText: /算料清单|Material BOM/ });
+  const bomTab = panel.locator('.ks-segmented [role="tab"]', { hasText: /算料清单|Material BOM/ });
   await bomTab.click();
   await expect(bomTab).toHaveAttribute("aria-selected", "true");
   await expect(panel.locator(".tiling-kpis .tiling-kpi")).toHaveCount(6);
@@ -49,18 +46,10 @@ test("integrated Stage 1 (2D/PDF/DXF) & Native Tiling E2E: TilingPanel optimize/
   // Save tiling plan to Design.tiling
   const saveBtn = panel.getByRole("button", { name: /保存铺贴方案|Save tiling/ });
   await saveBtn.click();
-  await expect(panel.locator('.tiling-actions [role="status"]', { hasText: /已保存|Saved/ })).toBeVisible({ timeout: 10_000 });
+  await expect(panel.locator('.ks-status-chip[role="status"]', { hasText: /已保存|Saved/ })).toBeVisible({ timeout: 10_000 });
 
-  // 2. Open PlanTools 2D wall/dimension controls in Home -> Walls view
-  const homeToggle = page.locator("button", { hasText: /房屋信息|房屋资料|Home/ }).first();
-  if (await homeToggle.isVisible()) {
-    await homeToggle.click();
-  }
-  const wallsBtn = page.locator(".stage-nav button", { hasText: /墙体|Walls/ }).first();
-  await expect(wallsBtn).toBeVisible();
-  await wallsBtn.click();
-
-  // Dimension chains render by default on WallReview
+  // 2. Open PlanTools 2D wall/dimension controls in Left Rail -> 户型水电 -> 户型墙体
+  await page.locator('.wb-rail [data-rail="home"]').click();
   await expect(page.locator(".plan-dim-chain").first()).toBeVisible();
   await expect(page.getByRole("button", { name: /导出 DXF|Export DXF/ })).toBeVisible();
   await expect(page.getByRole("button", { name: /导出标注 PDF|Export Annotated PDF/ })).toBeVisible();
@@ -71,7 +60,7 @@ test("integrated Stage 1 (2D/PDF/DXF) & Native Tiling E2E: TilingPanel optimize/
   await expect(page.locator(".plan2d-editor")).toBeVisible();
 
   // Open Floor Plan Import modal and confirm PDF / PNG / DXF / DWG input is active
-  const importBtn = page.locator("button", { hasText: /导入户型|上传户型|Import floor plan|Upload plan/ }).first();
+  const importBtn = page.locator("button", { hasText: /导入户型|上传户型|换一张户型图|Import floor plan|Upload plan|Replace floor plan/ }).first();
   if (await importBtn.isVisible()) {
     await importBtn.click();
     const dialog = page.locator("dialog.plan-dialog");
@@ -82,7 +71,7 @@ test("integrated Stage 1 (2D/PDF/DXF) & Native Tiling E2E: TilingPanel optimize/
     await expect(dialog).toBeHidden();
   }
 
-  // 3. Visit ExportView (/d/[id]) and verify Tiling BOM + DXF & Annotated PDF exports
+  // 3. Visit ExportView (/d/[id]) and verify Tiling BOM + grouped CAD Menu DXF & Annotated PDF exports
   await page.goto(`/d/${design.id}`);
   const exportBom = page.getByTestId("export-tiling-bom");
   await expect(exportBom).toBeVisible();
@@ -96,7 +85,8 @@ test("integrated Stage 1 (2D/PDF/DXF) & Native Tiling E2E: TilingPanel optimize/
   await expect(page.getByTestId("export-tiling-bom")).toContainText("Tiling & material BOM");
   await expect(page.getByTestId("export-tiling-bom")).toContainText("Skirting");
 
-  // Trigger pure client-side DXF export and verify valid DXF output
+  // Open grouped CAD/Drawings menu and trigger pure client-side DXF export
+  await page.getByTestId("export-cad-menu").click();
   const dxfDownloadPromise = page.waitForEvent("download");
   await page.getByRole("button", { name: "Export DXF" }).click();
   const dxfDownload = await dxfDownloadPromise;

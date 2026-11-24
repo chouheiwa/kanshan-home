@@ -37,8 +37,16 @@ import { polygonBounds } from "@/lib/home/tiling/geometry";
 import type { CatalogItem, Design, Floorplan, I18n, Lang, Units } from "@/lib/home/types";
 import { fmtArea, fmtRoomLen, unitsOf } from "@/lib/home/units";
 import { wallIndex } from "@/lib/home/walls";
+import { PanelHeader, SegmentedTabs, type PanelStatus } from "./PanelPrimitives";
 
 const C = {
+  panelTitle: tr("Ceiling & Feature Walls", "吊顶与背景墙造型", "吊頂與背景牆造型", "天井・アクセント壁"),
+  panelSub: tr(
+    "Set clear height, ceiling drop, curtain box & feature walls with live 3D preview.",
+    "配吊顶样式、窗帘盒与电视/床头背景墙，实时校核净高并联动 3D。",
+    "配吊頂樣式、窗簾盒與電視/床頭背景牆，即時校核淨高並聯動 3D。",
+    "天井形状・カーテンボックス・アクセント壁を3D連動で設計します。",
+  ),
   tabCeiling: tr("Ceiling builder", "顶面吊顶", "頂面吊頂", "天井デザイン"),
   tabFeature: tr("Feature walls", "背景墙造型", "背景牆造型", "アクセント壁"),
   tabBom: tr("Carpentry BOM", "木工算量清单", "木工算料清單", "造作BOM積算"),
@@ -102,6 +110,7 @@ type Props = {
   catalog: Map<string, CatalogItem>;
   locked: boolean;
   onSave: (ceilingWall: CeilingWallSettings) => Promise<boolean>;
+  onPreview?: (ceilingWall: CeilingWallSettings) => void;
 };
 
 function CeilingSvgPreview({
@@ -338,7 +347,7 @@ function FeatureWallSvgPreview({
   );
 }
 
-export function CeilingWallPanel({ fp, design, lang, catalog, locked, onSave }: Props) {
+export function CeilingWallPanel({ fp, design, lang, catalog, locked, onSave, onPreview }: Props) {
   const t = (x: I18n) => x[lang];
   const units: Units = unitsOf(design);
   const defaultSlabH = design.ceilingWall?.ceilingHeightM ?? design.electric?.ceilingH ?? 2.6;
@@ -351,6 +360,10 @@ export function CeilingWallPanel({ fp, design, lang, catalog, locked, onSave }: 
   const [saveState, setSaveState] = useState<"saving" | "saved" | "failed" | null>(null);
   const [selectedRoomId, setSelectedRoomId] = useState<string>(() => fp.rooms[0]?.id ?? "");
   const [selectedFwId, setSelectedFwId] = useState<string>(() => draft.featureWalls[0]?.id ?? "");
+
+  useEffect(() => {
+    onPreview?.(draft);
+  }, [draft, onPreview]);
 
   const savingSelfRef = useRef(false);
   const syncKey = JSON.stringify(design.ceilingWall ?? null) + "|" + fp.id;
@@ -474,54 +487,19 @@ export function CeilingWallPanel({ fp, design, lang, catalog, locked, onSave }: 
   const moneyRange = (range: [number, number]) =>
     `${plan.bom.currency} ${range[0].toLocaleString("en")}–${range[1].toLocaleString("en")}`;
 
+  const cwStatus: PanelStatus =
+    saveState === "saving" ? "saving" : saveState === "saved" ? "saved" : saveState === "failed" ? "error" : dirty ? "unsaved" : "idle";
+
   return (
     <div className="cw-panel">
       {/* Top toolbar */}
       <div className="soft-card cw-toolbar">
-        <div className="row-between">
-          <div className="row-gap">
-            {(["ceiling", "feature", "bom"] as const).map((k) => (
-              <button
-                key={k}
-                type="button"
-                className={`btn-pill small ${subTab === k ? "primary" : "ghost"}`}
-                onClick={() => setSubTab(k)}
-              >
-                {k === "ceiling" ? t(C.tabCeiling) : k === "feature" ? t(C.tabFeature) : t(C.tabBom)}
-              </button>
-            ))}
-          </div>
-          <div className="row-gap">
-            <label className="cw-inline-select">
-              <span className="muted tiny">{t(C.slabHeight)}</span>
-              <select
-                value={plan.slabHeightM.toFixed(2)}
-                disabled={locked}
-                onChange={(e) =>
-                  updateDraft((cur) => ({ ...cur, ceilingHeightM: Number(e.target.value) }))
-                }
-              >
-                {[2.5, 2.6, 2.7, 2.8, 2.9, 3.0, 3.2, 3.4].map((h) => (
-                  <option key={h} value={h.toFixed(2)}>
-                    {fmtHeightM(h, units)}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <button
-              type="button"
-              className="btn-pill ghost small"
-              disabled={locked}
-              onClick={() => {
-                const auto = defaultCeilingWallSettings(fp, plan.slabHeightM);
-                setDraft(auto);
-                setDirty(true);
-                setSaveState(null);
-                if (auto.featureWalls[0]) setSelectedFwId(auto.featureWalls[0].id);
-              }}
-            >
-              ✨ {t(C.autoStyle)}
-            </button>
+        <PanelHeader
+          title={t(C.panelTitle)}
+          subtitle={t(C.panelSub)}
+          status={cwStatus}
+          lang={lang}
+          actions={
             <button
               type="button"
               className="btn-pill primary small"
@@ -530,13 +508,50 @@ export function CeilingWallPanel({ fp, design, lang, catalog, locked, onSave }: 
             >
               {saveState === "saving" ? t(C.saving) : t(C.save)}
             </button>
-          </div>
+          }
+        />
+        <SegmentedTabs
+          value={subTab}
+          onChange={setSubTab}
+          ariaLabel={t(C.panelTitle)}
+          items={[
+            { id: "ceiling", label: t(C.tabCeiling) },
+            { id: "feature", label: t(C.tabFeature) },
+            { id: "bom", label: t(C.tabBom) },
+          ]}
+        />
+        <div className="row-gap">
+          <label className="cw-inline-select">
+            <span className="muted tiny">{t(C.slabHeight)}</span>
+            <select
+              value={plan.slabHeightM.toFixed(2)}
+              disabled={locked}
+              onChange={(e) =>
+                updateDraft((cur) => ({ ...cur, ceilingHeightM: Number(e.target.value) }))
+              }
+            >
+              {[2.5, 2.6, 2.7, 2.8, 2.9, 3.0, 3.2, 3.4].map((h) => (
+                <option key={h} value={h.toFixed(2)}>
+                  {fmtHeightM(h, units)}
+                </option>
+              ))}
+            </select>
+          </label>
+          <button
+            type="button"
+            className="btn-pill ghost small"
+            disabled={locked}
+            onClick={() => {
+              const auto = defaultCeilingWallSettings(fp, plan.slabHeightM);
+              setDraft(auto);
+              setDirty(true);
+              setSaveState(null);
+              if (auto.featureWalls[0]) setSelectedFwId(auto.featureWalls[0].id);
+            }}
+          >
+            ✨ {t(C.autoStyle)}
+          </button>
         </div>
-        {(dirty || saveState === "saved" || saveState === "failed") && (
-          <div className="tiny muted">
-            {saveState === "saved" ? `✓ ${t(C.saved)}` : saveState === "failed" ? t(C.failed) : `• ${t(C.unsaved)}`}
-          </div>
-        )}
       </div>
 
       {/* SUBTAB 1: CEILING BUILDER */}
@@ -565,8 +580,8 @@ export function CeilingWallPanel({ fp, design, lang, catalog, locked, onSave }: 
           <div className="cw-grid">
             {/* Left: SVG reflected ceiling plan & clear-height badge */}
             <div className="soft-card cw-preview">
-              <div className="row-between">
-                <b>{t(C.rcpTitle)} · {activeRoom.name[lang]}</b>
+              <div className="cw-preview-head">
+                <b className="serif">{t(C.rcpTitle)} · {activeRoom.name[lang]}</b>
                 <span
                   className={`chip ${
                     activeCeiling.clearHeight.status === "ok"
@@ -586,9 +601,9 @@ export function CeilingWallPanel({ fp, design, lang, catalog, locked, onSave }: 
               </div>
               <CeilingSvgPreview room={activeCeiling} units={units} lang={lang} />
               <div className="cw-legend tiny muted">
-                <span><i style={{ background: "#f59e0b" }} />{t(C.legendCove)} ({activeCeiling.covePerimeterM} m)</span>
-                <span><i style={{ background: "#2563eb" }} />{t(C.legendCurtain)} ({activeCeiling.curtainBox?.lengthM ?? 0} m)</span>
-                <span><i style={{ background: "#d97706" }} />{t(C.legendDownlight)} ({activeCeiling.downlights.length})</span>
+                <span><i style={{ background: "#b67c32" }} />{t(C.legendCove)} ({activeCeiling.covePerimeterM} m)</span>
+                <span><i style={{ background: "#4a6b7c" }} />{t(C.legendCurtain)} ({activeCeiling.curtainBox?.lengthM ?? 0} m)</span>
+                <span><i style={{ background: "#8a5f2c" }} />{t(C.legendDownlight)} ({activeCeiling.downlights.length})</span>
               </div>
               {activeCeiling.clearHeight.warning && (
                 <div className={`cw-alert ${activeCeiling.clearHeight.status}`}>

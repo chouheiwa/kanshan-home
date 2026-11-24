@@ -40,6 +40,7 @@ const L = {
   exportMarkedPdf: { en: "Export Annotated PDF", "zh-Hans": "导出标注 PDF", "zh-Hant": "匯出標註 PDF", ja: "寸法入りPDF" },
   exportPackPdf: { en: "6-Sheet Pack (PDF)", "zh-Hans": "导出 6 联施工图 (PDF)", "zh-Hant": "匯出 6 聯施工圖 (PDF)", ja: "6面施工図セット (PDF)" }, // Stage 7
   exportPackDxf: { en: "6-Sheet Pack (DXF)", "zh-Hans": "导出 6 联施工图 (DXF)", "zh-Hant": "匯出 6 聯施工圖 (DXF)", ja: "6面施工図セット (DXF)" }, // Stage 7
+  cadMenu: { en: "Drawings & CAD", "zh-Hans": "施工图 / CAD", "zh-Hant": "施工圖 / CAD", ja: "施工図・CAD" },
   tourHeading: { en: "720° Multi-Room Interactive Tour", "zh-Hans": "720° 多房间热点漫游", "zh-Hant": "720° 多房間熱點漫遊", ja: "720° マルチルーム体験ツアー" }, // Stage 7
   share: { en: "Copy share link", "zh-Hans": "复制分享链接", "zh-Hant": "複製分享連結", ja: "共有リンクをコピー" },
   copied: { en: "Copied ✓", "zh-Hans": "已复制 ✓", "zh-Hant": "已複製 ✓", ja: "コピーしました ✓" },
@@ -315,16 +316,12 @@ export default async function ExportView({ d, langParam, mode, shareToken: token
           </div>
         </div>
         <div className="ex-actions no-print">
-          {LANGS.map((l) => (
-            <a key={l} className={`btn small-btn ${l === lang ? "primary" : ""}`} href={`?lang=${l}`}>
-              {l === "en" ? "EN" : l === "zh-Hans" ? "简" : l === "zh-Hant" ? "繁" : "日"}
-            </a>
-          ))}
-          {owner && <ShareButton url={shareUrl} label={t("share")} done={t("copied")} />}
+          <PrintButton label={t("print")} />
           <ExportPlanButtons
             fp={fp}
             lang={lang}
             units={units}
+            menuLabel={t("cadMenu")}
             dxfLabel={t("exportDxf")}
             pdfLabel={t("exportMarkedPdf")}
             packPdfLabel={t("exportPackPdf")}
@@ -344,12 +341,24 @@ export default async function ExportView({ d, langParam, mode, shareToken: token
             ceilingH={d.electric?.ceilingH}
             northDeg={d.north}
           />
-          <PrintButton label={t("print")} />
+          {owner && <ShareButton url={shareUrl} label={t("share")} done={t("copied")} />}
           {owner && (
-            <a className="btn small-btn" href={d.homeId ? `/h/${d.homeId}?plan=${d.id}` : `/?d=${d.id}`}>
+            <a className="btn-pill ghost small" href={d.homeId ? `/h/${d.homeId}?plan=${d.id}` : `/?d=${d.id}`}>
               {t("studio")}
             </a>
           )}
+          <details className="ex-menu ex-lang-menu">
+            <summary className="btn-pill ghost small">
+              {lang === "en" ? "EN" : lang === "zh-Hans" ? "简" : lang === "zh-Hant" ? "繁" : "日"} ▾
+            </summary>
+            <div className="ex-menu-pop">
+              {LANGS.map((l) => (
+                <a key={l} className={l === lang ? "on" : undefined} href={`?lang=${l}`}>
+                  {l === "en" ? "English (EN)" : l === "zh-Hans" ? "简体中文" : l === "zh-Hant" ? "繁體中文" : "日本語"}
+                </a>
+              ))}
+            </div>
+          </details>
         </div>
       </header>
 

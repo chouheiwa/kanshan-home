@@ -40,12 +40,21 @@ import {
 } from "@/lib/home/cabinet";
 import type { Design, Floorplan, Lang, Units } from "@/lib/home/types";
 import { fmtArea, fmtDims, fmtLen, fmtVolume, unitsOf } from "@/lib/home/units";
+import { CollapsibleAdvanced, PanelHeader, SegmentedTabs, type PanelStatus } from "./PanelPrimitives";
 import { money } from "./ui";
 
 const C = {
-  tabDesign: tr("Design & elevation", "柜体配置与立面", "櫃體配置與立面", "設計・立面プレビュー"),
-  tabCost: tr("Cost & anti-pitfall", "透明核价与防坑", "透明核價與防坑", "見積比較・注意点"),
-  tabCutlist: tr("Sheet cutlist & export", "板材排料与工厂导出", "板材排料與工廠導出", "板取り・工場データ出力"),
+  studioTitle: tr("Custom Cabinet Studio", "全屋定制柜工坊", "全屋訂造櫃工坊", "カスタム収納スタジオ"),
+  studioSub: tr(
+    "Design wardrobes & kitchen runs with live 3D preview, transparent pricing & factory cutlists.",
+    "选房间配置衣柜、橱柜与玄关柜，实时联动 3D、对比投影/展开报价与工厂排料图。",
+    "揀房間配置衣櫃、廚櫃與玄關櫃，即時聯動 3D、對比投影/展開報價與工廠排料圖。",
+    "部屋ごとに造作収納を設計し、3D・透明見積・工場カットリストを連動します。",
+  ),
+  advTitle: tr("Board grain & back-panel specs", "进阶板材工艺参数（纹路/背板）", "進階板材工藝參數（紋路/背板）", "木目方向・背板仕様（詳細）"),
+  tabDesign: tr("Design", "柜体立面", "櫃體立面", "設計・立面"),
+  tabCost: tr("Pricing", "透明核价", "透明核價", "見積・防坑"),
+  tabCutlist: tr("Cutlist", "板材排料", "板材排料", "板取り出力"),
   autoSuggest: tr("Auto-design for home", "按户型一键配柜", "按戶型一鍵配櫃", "間取りから自動提案"),
   addPreset: tr("+ Add template…", "+ 添加柜体模板…", "+ 新增櫃體模板…", "+ テンプレートを追加…"),
   save: tr("Save cabinets", "保存定制柜方案", "儲存訂造櫃方案", "収納プランを保存"),
@@ -127,6 +136,7 @@ type Props = {
   lang: Lang;
   locked: boolean;
   onSave: (cabinets: CabinetSettings) => Promise<boolean>;
+  onPreview?: (cabinets: CabinetSettings) => void;
 };
 
 function triggerDownload(filename: string, content: string, mime: string) {
@@ -567,7 +577,7 @@ function CutSheetSvg({ sheet }: { sheet: CutSheet }) {
   );
 }
 
-export function CabinetStudio({ fp, design, lang, locked, onSave }: Props) {
+export function CabinetStudio({ fp, design, lang, locked, onSave, onPreview }: Props) {
   const units = unitsOf(design);
   const initialSettings = useMemo<CabinetSettings>(
     () =>
@@ -583,6 +593,11 @@ export function CabinetStudio({ fp, design, lang, locked, onSave }: Props) {
   const [peekInside, setPeekInside] = useState(true);
   const [activeSheetIdx, setActiveSheetIdx] = useState(0);
   const [saveState, setSaveState] = useState<"idle" | "saving" | "saved" | "error">("idle");
+
+  // Sync live draft edits to the adjacent 3D viewport
+  useEffect(() => {
+    onPreview?.(draft);
+  }, [draft, onPreview]);
 
   // Sync when switching designs or after external update
   const savingSelfRef = useRef(false);
@@ -685,31 +700,40 @@ export function CabinetStudio({ fp, design, lang, locked, onSave }: Props) {
   const fmtLocal = (cny: number) => money(curCode, cny * bom.cost.perCny);
   const activeSheet = bom.layout.sheets[Math.min(activeSheetIdx, Math.max(0, bom.layout.sheets.length - 1))];
 
+  const headerStatus: PanelStatus =
+    saveState === "saving" ? "saving" : saveState === "saved" ? "saved" : saveState === "error" ? "error" : dirty ? "unsaved" : "idle";
+
   return (
     <div className="cab-studio">
       {/* Top Toolbar */}
       <div className="soft-card cab-toolbar">
+        <PanelHeader
+          title={C.studioTitle[lang]}
+          subtitle={C.studioSub[lang]}
+          status={headerStatus}
+          lang={lang}
+          actions={
+            <button
+              type="button"
+              className="btn-pill primary small"
+              disabled={locked || saveState === "saving" || !dirty}
+              onClick={() => void handleSave()}
+            >
+              {saveState === "saving" ? C.saving[lang] : C.save[lang]}
+            </button>
+          }
+        />
+        <SegmentedTabs
+          value={subTab}
+          onChange={setSubTab}
+          ariaLabel={C.studioTitle[lang]}
+          items={[
+            { id: "design", label: C.tabDesign[lang] },
+            { id: "cost", label: C.tabCost[lang] },
+            { id: "cutlist", label: C.tabCutlist[lang] },
+          ]}
+        />
         <div className="cab-actions">
-          <div className="seg-tabs" role="tablist">
-            {(
-              [
-                ["design", C.tabDesign[lang]],
-                ["cost", C.tabCost[lang]],
-                ["cutlist", C.tabCutlist[lang]],
-              ] as const
-            ).map(([k, label]) => (
-              <button
-                key={k}
-                type="button"
-                role="tab"
-                aria-selected={subTab === k}
-                className={subTab === k ? "active" : ""}
-                onClick={() => setSubTab(k)}
-              >
-                {label}
-              </button>
-            ))}
-          </div>
           <button type="button" className="btn-pill ghost small" disabled={locked} onClick={autoGenerate}>
             ✨ {C.autoSuggest[lang]}
           </button>
@@ -729,23 +753,6 @@ export function CabinetStudio({ fp, design, lang, locked, onSave }: Props) {
               </option>
             ))}
           </select>
-          <button
-            type="button"
-            className="btn-pill primary small"
-            disabled={locked || saveState === "saving" || !dirty}
-            onClick={() => void handleSave()}
-          >
-            {saveState === "saving" ? C.saving[lang] : C.save[lang]}
-          </button>
-          <span className="muted tiny" role="status">
-            {saveState === "saved"
-              ? `✓ ${C.saved[lang]}`
-              : saveState === "error"
-              ? C.failed[lang]
-              : dirty
-              ? C.unsaved[lang]
-              : ""}
-          </span>
         </div>
 
         {/* Cabinet Strip */}
@@ -938,32 +945,37 @@ export function CabinetStudio({ fp, design, lang, locked, onSave }: Props) {
                       ))}
                     </select>
                   </label>
-                  <label className="field">
-                    <span>{C.grain[lang]}</span>
-                    <select
-                      value={selected.grainDirection}
-                      disabled={locked}
-                      onChange={(e) => updateSelected({ grainDirection: e.target.value as GrainDirection })}
-                    >
-                      {GRAIN_DIRECTIONS.map((g) => (
-                        <option key={g} value={g}>
-                          {GRAIN_DIR_LABEL[g][lang]}
-                        </option>
-                      ))}
-                    </select>
-                  </label>
-                  <label className="field">
-                    <span>{C.backThick[lang]}</span>
-                    <select
-                      value={selected.backThicknessMm}
-                      disabled={locked}
-                      onChange={(e) => updateSelected({ backThicknessMm: Number(e.target.value) })}
-                    >
-                      <option value={9}>{C.back9[lang]}</option>
-                      <option value={5}>{C.back5[lang]}</option>
-                    </select>
-                  </label>
                 </div>
+
+                <CollapsibleAdvanced title={C.advTitle[lang]}>
+                  <div className="cab-form-grid">
+                    <label className="field">
+                      <span>{C.grain[lang]}</span>
+                      <select
+                        value={selected.grainDirection}
+                        disabled={locked}
+                        onChange={(e) => updateSelected({ grainDirection: e.target.value as GrainDirection })}
+                      >
+                        {GRAIN_DIRECTIONS.map((g) => (
+                          <option key={g} value={g}>
+                            {GRAIN_DIR_LABEL[g][lang]}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                    <label className="field">
+                      <span>{C.backThick[lang]}</span>
+                      <select
+                        value={selected.backThicknessMm}
+                        disabled={locked}
+                        onChange={(e) => updateSelected({ backThicknessMm: Number(e.target.value) })}
+                      >
+                        <option value={9}>{C.back9[lang]}</option>
+                        <option value={5}>{C.back5[lang]}</option>
+                      </select>
+                    </label>
+                  </div>
+                </CollapsibleAdvanced>
 
                 {/* Colour swatches */}
                 <div className="tiling-subrow">
@@ -1272,7 +1284,7 @@ export function CabinetStudio({ fp, design, lang, locked, onSave }: Props) {
                       {C.legendPart[lang]}
                     </span>
                     <span>
-                      <i style={{ background: "#dcfce7", border: "1px dashed #15803d" }} />
+                      <i style={{ background: "var(--ok-bg)", border: "1px dashed var(--ok)" }} />
                       {C.legendOffcut[lang]}
                     </span>
                     <span>{C.legendGrain[lang]}</span>

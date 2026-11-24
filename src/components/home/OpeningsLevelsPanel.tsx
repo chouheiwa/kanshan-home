@@ -41,6 +41,7 @@ import {
 } from "@/lib/home/levels";
 import type { Design, Floorplan, I18n, Lang, Units } from "@/lib/home/types";
 import { fmtArea, fmtLen, fmtRoomLen, inputOf, inputUnit, metresFrom, unitsOf } from "@/lib/home/units";
+import { PanelHeader, SegmentedTabs } from "./PanelPrimitives";
 import { money } from "./ui";
 
 const tr = (en: string, hans: string, hant: string, ja: string): I18n => ({
@@ -399,26 +400,21 @@ export function OpeningsLevelsPanel({
 
   return (
     <div className="st8-panel">
-      {/* Sub-tab bar */}
-      <div className="st8-subtabs" role="tablist">
-        <button
-          type="button"
-          role="tab"
-          aria-selected={subTab === "openings"}
-          className={`scope-chip${subTab === "openings" ? " active" : ""}`}
-          onClick={() => setSubTab("openings")}
-        >
-          {COPY.subOpenings[lang]} ({bom.totalOpenings})
-        </button>
-        <button
-          type="button"
-          role="tab"
-          aria-selected={subTab === "levels"}
-          className={`scope-chip${subTab === "levels" ? " active" : ""}`}
-          onClick={() => setSubTab("levels")}
-        >
-          {COPY.subLevels[lang]} ({levelSummary.levelCount}F)
-        </button>
+      <div className="soft-card st8-head-card">
+        <PanelHeader
+          title={subTab === "openings" ? COPY.subOpenings[lang] : COPY.subLevels[lang]}
+          lang={lang}
+        />
+        <SegmentedTabs
+          value={subTab}
+          onChange={setSubTab}
+          ariaLabel={COPY.subOpenings[lang]}
+          className="st8-subtabs"
+          items={[
+            { id: "openings", label: COPY.subOpenings[lang], badge: bom.totalOpenings },
+            { id: "levels", label: COPY.subLevels[lang], badge: `${levelSummary.levelCount}F` },
+          ]}
+        />
       </div>
 
       {subTab === "openings" && (

@@ -1,7 +1,7 @@
 "use client";
 
-// 房屋工作台：顶栏切房屋 / 切方案，左边对话，中间 3D / 平面 / 全景 / 效果图，右边到岸价和清单。
-// 户型、水电、送货条件属于房屋，在「房屋资料」里改，会同步到这间屋的所有方案。
+// 房屋工作台（Option A · 暖木画廊全幅沉浸画布工作台）：
+// 顶部单行极简栏 + 左侧 5+1 业主心智工具轨 + 全幅 3D/2D/720°/效果图主画布 + 右侧可收起上下文属性抽屉 + 底部浮动看山师傅 AI 副驾。
 import { Component, memo, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import dynamic from "next/dynamic";
 import { T, starters } from "./i18n";
@@ -11,6 +11,8 @@ import { CLASS_COLOUR } from "@/lib/home/electric/labels";
 import { heatingPlan } from "@/lib/home/heating"; // Stage 2
 import { plumbingPlan } from "@/lib/home/plumbing/plan";
 import { PLUMB_COLOUR } from "@/lib/home/plumbing/labels";
+import { buildMepBom } from "@/lib/home/mepBom";
+import { computeThemeCostBreakdown } from "@/lib/home/themes/apply";
 import { FinishControls, FloorplanImport, UtilityEditor, WallReview } from "./PlanTools";
 import type { MepSubTab } from "./ElectricalPanel";
 import { ZhihuSignals } from "./ZhihuBits";
@@ -18,6 +20,7 @@ import { AccessCard, AdvisoryCard, ComparePlans, HomeVr } from "./StudioCards";
 import { Bubble } from "./ChatBubble";
 import { FeedbackWidget } from "./Feedback";
 import { QuoteGloss } from "./QuoteGloss";
+import { PanelHeader, SegmentedTabs } from "./PanelPrimitives";
 import { explainBudget } from "@/lib/home/budgetExplain";
 import type { AgentEvent, Budget, CatalogItem, ChatArtifact, ComplianceIssue, Design, Finishes, Floorplan, ImportedFloorplan, Lang, Market, Placement, ToolTrace, UtilityPoint } from "@/lib/home/types";
 import type { TilingSettings } from "@/lib/home/tiling/types";
@@ -27,14 +30,14 @@ import type { LightingSettings } from "@/lib/home/lighting/types"; // Stage 6
 import type { OpeningsSettings } from "@/lib/home/openings/types"; // Stage 8
 import type { LevelsSettings } from "@/lib/home/levels/types"; // Stage 8
 import type { HomeSummary, PlanSummary } from "@/lib/home/summary";
-import { BRIEF_KEY, Brand, Icon, LangSwitch, PlanOutlineSvg, checkLabel, count, money, rememberLang } from "./ui";
+import { BRIEF_KEY, Brand, Icon, LangSwitch, PlanOutlineSvg, checkLabel, count, money, rememberLang, type IconName } from "./ui";
 import { BudgetExtras, FreightQuoteCard, PoolCard, QuotesCard, SetMatchCard, SimilarCard, TimelineCard, freightLabel } from "./Flow";
 import { GlossaryCard, gloss } from "./Gloss";
 import { HouseholdCard } from "./Household";
 import { NorthArrow } from "./NorthArrow";
 import { Kanshan } from "./Kanshan";
 import { useActionDialog } from "./ActionDialog";
-import { fmtArea, fmtDims, fmtVolume, inputOf, inputRange, inputUnit, metresFrom, unitsOf } from "@/lib/home/units";
+import { fmtArea, fmtDims, fmtVolume, unitsOf } from "@/lib/home/units";
 import { issueKey, suggestFixes } from "@/lib/home/fixes";
 import type { Household, Units } from "@/lib/home/types";
 
@@ -49,14 +52,48 @@ const PanoramaTour = dynamic(() => import("./PanoramaTour").then((m) => m.Panora
 const OpeningsLevelsPanel = dynamic(() => import("./OpeningsLevelsPanel").then((m) => m.OpeningsLevelsPanel), { ssr: false, loading: () => <div className="scene-loading">…</div> }); // Stage 8
 const RenderPanel = dynamic(() => import("./RenderPanel").then((m) => m.RenderPanel), { ssr: false, loading: () => <div className="scene-loading">…</div> });
 const GroupOrderCard = dynamic(() => import("./GroupOrderCard").then((m) => m.GroupOrderCard), { ssr: false });
+const RenoQuoteCard = dynamic(() => import("./RenoQuoteCard").then((m) => m.RenoQuoteCard), { ssr: false });
 
 type State = { design: Design; budget: Budget; compliance: ComplianceIssue[] };
 type FpSummary = { id: string; name: Record<Lang, string>; blurb: Record<Lang, string>; market?: string; area: number; bedrooms: number };
 type Pending = { user: string; tools: ToolTrace[]; artifacts: ChatArtifact[]; rooms?: string[]; since: number; streamed?: string } | null;
 type InspectorTab = "plan" | "check" | "order" | "tools";
-type DesignPatch = { market?: string; lang?: string; floorplanId?: string; access?: Partial<Access>; finishes?: Finishes; tiling?: TilingSettings | null; cabinets?: CabinetSettings | null; ceilingWall?: CeilingWallSettings | null; lighting?: LightingSettings | null; themeMeta?: import("@/lib/home/themes/types").ThemeMetadata | null; openings?: OpeningsSettings | null; levels?: LevelsSettings | null; utilityPoints?: UtilityPoint[]; electric?: Record<string, unknown> | null; importedFloorplan?: ImportedFloorplan; expectedFloorplanRevision?: number; replacePlan?: boolean; title?: string; moveIn?: string | null; project?: string; orderStage?: { stage: string; done: boolean }; movePlacement?: { uid: string; x: number; z: number }; applyFix?: { uid: string; toItemId: string }; restore?: { placements: Placement[]; finishes?: Finishes }; gallery?: boolean; units?: Units; household?: Household; north?: number | null }; // Stage 3 + Stage 5–8
-type View = "design" | "plan" | "themes" | "tiling" | "cabinets" | "ceiling_wall" | "lighting" | "openings" | "panorama" | "photo" | "walls" | "utilities" | "electrical" | "delivery"; // Stage 3 + Stage 5–8
-type RenderInfo = { id: string; status: string; quality: string; roomId: string };
+type ViewportMode = "design" | "plan" | "panorama" | "photo";
+type RailTool = "home" | "style" | "decor" | "cabinets" | "lighting" | "budget";
+type HomeSubTab = "walls" | "utilities" | "electrical" | "delivery";
+type StyleSubTab = "themes" | "finishes" | "furniture";
+type DecorSubTab = "tiling" | "ceiling_wall" | "openings";
+
+type DesignPatch = {
+  market?: string;
+  lang?: string;
+  floorplanId?: string;
+  access?: Partial<Access>;
+  finishes?: Finishes;
+  tiling?: TilingSettings | null;
+  cabinets?: CabinetSettings | null;
+  ceilingWall?: CeilingWallSettings | null;
+  lighting?: LightingSettings | null;
+  themeMeta?: import("@/lib/home/themes/types").ThemeMetadata | null;
+  openings?: OpeningsSettings | null;
+  levels?: LevelsSettings | null;
+  utilityPoints?: UtilityPoint[];
+  electric?: Record<string, unknown> | null;
+  importedFloorplan?: ImportedFloorplan;
+  expectedFloorplanRevision?: number;
+  replacePlan?: boolean;
+  title?: string;
+  moveIn?: string | null;
+  project?: string;
+  orderStage?: { stage: string; done: boolean };
+  movePlacement?: { uid: string; x: number; z: number };
+  applyFix?: { uid: string; toItemId: string };
+  restore?: { placements: Placement[]; finishes?: Finishes };
+  gallery?: boolean;
+  units?: Units;
+  household?: Household;
+  north?: number | null;
+};
 
 export type StudioInitialData = {
   missing?: boolean;
@@ -69,9 +106,23 @@ export type StudioInitialData = {
   renders?: RenderInfo[];
 };
 
-const PLAN_VIEWS = [["design", "view3d"], ["plan", "viewPlan"], ["themes", "viewThemes"], ["tiling", "viewTiling"], ["cabinets", "viewCabinets"], ["ceiling_wall", "viewCeilingWall"], ["lighting", "viewLighting"], ["openings", "viewOpenings"], ["panorama", "view360"], ["photo", "viewPhoto"]] as const; // Stage 3 + Stage 5–8
-const HOME_VIEWS = [["walls", "homeWalls"], ["utilities", "tabUtilities"], ["electrical", "tabElectrical"], ["delivery", "homeDelivery"]] as const;
-const isHomeView = (v: View) => v === "walls" || v === "utilities" || v === "electrical" || v === "delivery";
+type RenderInfo = { id: string; status: string; quality: string; roomId: string };
+
+const VIEWPORT_MODES: readonly [ViewportMode, keyof typeof T, IconName][] = [
+  ["design", "vp3d", "cube"],
+  ["plan", "vp2d", "plan"],
+  ["panorama", "vp720", "tour"],
+  ["photo", "vpRender", "camera"],
+];
+
+const RAIL_TOOLS: readonly { id: Exclude<RailTool, "budget">; label: keyof typeof T; icon: IconName }[] = [
+  { id: "home", label: "railHome", icon: "plan" },
+  { id: "style", label: "railStyle", icon: "palette" },
+  { id: "decor", label: "railDecor", icon: "layers" },
+  { id: "cabinets", label: "railCabinets", icon: "cabinet" },
+  { id: "lighting", label: "railLighting", icon: "sun" },
+];
+
 const ARTIFACT_LABEL = {
   design: "tab3d", walls: "tabWalls", panorama: "tabPanorama", "panorama-image": "renderPanorama", utilities: "tabUtilities", electrical: "tabElectrical", plumbing: "tabPlumbing", tiling: "tabTiling", heating: "tabHeating", cabinets: "tabCabinets", ceiling_wall: "tabCeilingWall", lighting: "tabLighting", themes: "tabThemes", openings: "tabOpenings", upload: "uploadPlan",
 } as const;
@@ -84,8 +135,9 @@ async function readError(res: Response): Promise<string> {
   } catch {}
   return `HTTP ${res.status}`;
 }
+
 const planKey = (homeId: string) => `kanshan-plan:${homeId}`;
-const SEG_COLORS = ["#a9c49f", "#d9b878", "#e7cfa6", "#f5f1ea"];
+const WHOLE_HOME_COLORS = ["#98a88d", "#d4a96a", "#6f8c7a", "#c9bba8"];
 const KIND_LABEL = { electric: "compliance", access: "access", size: "kindSize", climate: "kindClimate", quarantine: "kindQuarantine", fragile: "kindFragile", local: "kindLocal", household: "kindHousehold" } as const;
 
 class SceneBoundary extends Component<{ fallback: ReactNode; children: ReactNode }, { failed: boolean }> {
@@ -94,7 +146,7 @@ class SceneBoundary extends Component<{ fallback: ReactNode; children: ReactNode
   render() { return this.state.failed ? this.props.fallback : this.props.children; }
 }
 
-/** 独立聊天输入组件：打字只重渲染输入栏本身，不再触发整页 Studio、Scene3D 与右侧预算/合规重算 */
+/** 独立聊天输入组件：打字只重渲染输入栏本身，不再触发整页 Studio、Scene3D 与预算重算 */
 const ChatComposer = memo(function ChatComposer(props: {
   draftReset: { text: string; seq: number };
   readyPlan: Floorplan | null;
@@ -178,7 +230,23 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
   const [missing, setMissing] = useState(() => Boolean(initial?.missing));
   const [st, setSt] = useState<State | null>(() => initial?.state ?? null);
   const [fpList, setFpList] = useState<FpSummary[]>(() => initial?.fpList ?? []);
-  const [view, setView] = useState<View>("design");
+
+  // Option A Shell State: pure 4-mode viewport + left rail contextual right drawer + floating AI copilot
+  const [viewport, setViewport] = useState<ViewportMode>("design");
+  const [activeTool, setActiveTool] = useState<RailTool | null>("budget");
+  const [drawerWide, setDrawerWide] = useState(false);
+  const [homeSub, setHomeSub] = useState<HomeSubTab>("walls");
+  const [styleSub, setStyleSub] = useState<StyleSubTab>("themes");
+  const [decorSub, setDecorSub] = useState<DecorSubTab>("tiling");
+  const [chatOpen, setChatOpen] = useState(false);
+  const [mobileSheet, setMobileSheet] = useState<RailTool | "chat" | null>(null);
+
+  // Live WYSIWYG draft preview overlays (instant 3D canvas feedback while editing drawer panels)
+  const [previewTiling, setPreviewTiling] = useState<TilingSettings | null>(null);
+  const [previewCabinets, setPreviewCabinets] = useState<CabinetSettings | null>(null);
+  const [previewCeilingWall, setPreviewCeilingWall] = useState<CeilingWallSettings | null>(null);
+  const [previewLighting, setPreviewLighting] = useState<LightingSettings | null>(null);
+
   const [panoramaRoom, setPanoramaRoom] = useState("");
   const [importOpen, setImportOpen] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -199,16 +267,16 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
   const [pending, setPending] = useState<Pending>(null);
   const [error, setError] = useState("");
   const [hl, setHl] = useState<string | null>(null);
-  const [scope, setScope] = useState<string[]>([]); // 这一轮只改哪些房间；空 = 全屋
+  const [scope, setScope] = useState<string[]>([]);
   const [tab, setTab] = useState<InspectorTab>("plan");
   const [visitedTabs, setVisitedTabs] = useState<Set<InspectorTab>>(() => new Set(["plan"]));
   const selectTab = useCallback((next: InspectorTab) => {
     setTab(next);
     setVisitedTabs((prev) => (prev.has(next) ? prev : new Set(prev).add(next)));
   }, []);
-  const [xray, setXray] = useState(false); // 3D 水电透视模式
-  const [cutaway, setCutaway] = useState(false); // Stage 2: 低墙剖视 / 鸟瞰模式
-  const [tour3d, setTour3d] = useState(false); // Stage 7: 720° hotspot tour (default) vs 3D WebGL panorama orbit
+  const [xray, setXray] = useState(false);
+  const [cutaway, setCutaway] = useState(false);
+  const [tour3d, setTour3d] = useState(false);
   const [mepTab, setMepTab] = useState<MepSubTab>("electric");
   const [utilityKind, setUtilityKind] = useState<UtilityPoint["kind"] | undefined>(undefined);
   const [cloningDemo, setCloningDemo] = useState(false);
@@ -216,6 +284,8 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
   const [toast, setToast] = useState<{ text: string; tone: "ok" | "warn" } | null>(null);
   const toastTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const chatLog = useRef<HTMLDivElement>(null);
+  const planMenuRef = useRef<HTMLDetailsElement>(null);
+  const prefsMenuRef = useRef<HTMLDetailsElement>(null);
 
   const flashKanshan = useCallback((text: string, tone: "ok" | "warn" = "ok") => {
     setToast({ text, tone });
@@ -234,20 +304,52 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
   const dUtilityPoints = st?.design.utilityPoints;
   const dElectric = st?.design.electric;
   const dMarket = st?.design.market;
+
+  // Clear live draft overlays when active design changes or tool switches away
+  const activeDesignId = st?.design.id;
+  useEffect(() => {
+    setPreviewTiling(null);
+    setPreviewCabinets(null);
+    setPreviewCeilingWall(null);
+    setPreviewLighting(null);
+  }, [activeDesignId]);
+
+  const effectiveTiling = previewTiling ?? st?.design.tiling;
+  const effectiveCabinets = previewCabinets ?? st?.design.cabinets;
+  const effectiveCeilingWall = previewCeilingWall ?? st?.design.ceilingWall;
+  const effectiveLighting = previewLighting ?? st?.design.lighting;
+
+  const needMepForAudit = activeTool === "budget" && tab === "check";
   const elecPlan = useMemo(() => {
-    if (!xray || !readyPlan || !dPlacements || !dMarket) return null;
+    if ((!xray && !needMepForAudit) || !readyPlan || !dPlacements || !dMarket) return null;
     return electricalPlan({ fp: readyPlan, placements: dPlacements, utilityPoints: dUtilityPoints, settings: dElectric, market: dMarket, lookup: (id) => catalog.get(id) });
-  }, [xray, readyPlan, dPlacements, dUtilityPoints, dElectric, dMarket, catalog]);
+  }, [xray, needMepForAudit, readyPlan, dPlacements, dUtilityPoints, dElectric, dMarket, catalog]);
   const plumbPlan = useMemo(() => {
-    if (!xray || !readyPlan || !dMarket) return null;
+    if ((!xray && !needMepForAudit) || !readyPlan || !dMarket) return null;
     return plumbingPlan({ fp: readyPlan, utilityPoints: dUtilityPoints, settings: dElectric, market: dMarket });
-  }, [xray, readyPlan, dUtilityPoints, dElectric, dMarket]);
-  // Stage 2: optional underfloor heating X-ray overlay
+  }, [xray, needMepForAudit, readyPlan, dUtilityPoints, dElectric, dMarket]);
   const heatPlan = useMemo(() => {
-    if (!xray || !readyPlan || !dMarket || !dElectric?.heating?.enabled) return null;
+    if ((!xray && !needMepForAudit) || !readyPlan || !dMarket || !dElectric?.heating?.enabled) return null;
     return heatingPlan({ fp: readyPlan, market: dMarket, settings: dElectric.heating, utilityPoints: dUtilityPoints, shelterRoomId: dElectric.shelterRoomId });
-  }, [xray, readyPlan, dMarket, dElectric, dUtilityPoints]);
+  }, [xray, needMepForAudit, readyPlan, dMarket, dElectric, dUtilityPoints]);
   const mepPlans = useMemo(() => (elecPlan && plumbPlan ? { electrical: elecPlan, plumbing: plumbPlan, heating: heatPlan } : null), [elecPlan, plumbPlan, heatPlan]);
+  const auditMepBom = useMemo(() => {
+    if (!needMepForAudit || !elecPlan || !plumbPlan || !st) return null;
+    return buildMepBom({ electrical: elecPlan, plumbing: plumbPlan, heating: heatPlan ?? undefined, market: st.design.market, units: unitsOf(st.design) });
+  }, [needMepForAudit, elecPlan, plumbPlan, heatPlan, st]);
+
+  // Unified Whole-Home Budget Ledger (single source of truth across Top Bar Pill, Budget Card & Theme Sandbox)
+  const wholeHomeCost = useMemo(() => {
+    if (!readyPlan || !st) return null;
+    const designForCost: Design = {
+      ...st.design,
+      tiling: effectiveTiling ?? st.design.tiling,
+      cabinets: effectiveCabinets ?? st.design.cabinets,
+      ceilingWall: effectiveCeilingWall ?? st.design.ceilingWall,
+    };
+    return computeThemeCostBreakdown(designForCost, designForCost.market, undefined, readyPlan);
+  }, [readyPlan, st, effectiveTiling, effectiveCabinets, effectiveCeilingWall]);
+
   const t = (k: keyof typeof T) => T[k][lang];
   const { confirm: askConfirm, prompt: askPrompt, dialog: actionDialog } = useActionDialog(t);
   const chatAbort = useRef<AbortController | null>(null);
@@ -258,6 +360,20 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
     if (r.status === 404) return setMissing(true);
     if (r.ok) setHome(await r.json());
   }, [homeId]);
+
+  const openTool = useCallback((tool: RailTool, opts?: { homeSub?: HomeSubTab; decorSub?: DecorSubTab; styleSub?: StyleSubTab; budgetTab?: InspectorTab; toggle?: boolean; mobile?: boolean }) => {
+    if (planMenuRef.current) planMenuRef.current.open = false;
+    if (prefsMenuRef.current) prefsMenuRef.current.open = false;
+    if (opts?.homeSub) setHomeSub(opts.homeSub);
+    if (opts?.decorSub) setDecorSub(opts.decorSub);
+    if (opts?.styleSub) setStyleSub(opts.styleSub);
+    if (opts?.budgetTab) selectTab(opts.budgetTab);
+    if (opts?.mobile) {
+      setMobileSheet((cur) => (opts?.toggle && cur === tool ? null : tool));
+    } else {
+      setActiveTool((cur) => (opts?.toggle && cur === tool ? null : tool));
+    }
+  }, [selectTab]);
 
   // ---------- 打开方案 ----------
   async function openPlan(id: string, opts: { brief?: boolean } = {}) {
@@ -278,27 +394,30 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
     history.replaceState(history.state, "", url);
     setPhotoRoom(null);
     setPanoramaRoom("");
-    setView("design");
+    setViewport("design");
     setError("");
     resetDraft("");
     setScope([]);
     setTab("plan");
     setVisitedTabs(new Set(["plan"]));
     setSt(s);
+    if (planMenuRef.current) planMenuRef.current.open = false;
     if (opts.brief) {
       let brief: string | null = null;
       try {
         brief = sessionStorage.getItem(BRIEF_KEY(id));
         sessionStorage.removeItem(BRIEF_KEY(id));
       } catch {}
-      if (brief && !s.design.messages.length) void send(brief, s);
+      if (brief && !s.design.messages.length) {
+        setChatOpen(true);
+        void send(brief, s);
+      }
     }
     return s;
   }
 
   // ---------- 初始化 ----------
   useEffect(() => {
-    // SSR 已预加载首屏数据时直接水合，消除 3 级串行客户端瀑布流请求
     if (hydratedHomeRef.current === homeId && initial) {
       hydratedHomeRef.current = null;
       if (initial.missing) return;
@@ -327,7 +446,10 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
           brief = sessionStorage.getItem(BRIEF_KEY(activeId));
           sessionStorage.removeItem(BRIEF_KEY(activeId));
         } catch {}
-        if (brief && !initial.state.design.messages.length) void send(brief, initial.state);
+        if (brief && !initial.state.design.messages.length) {
+          setChatOpen(true);
+          void send(brief, initial.state);
+        }
         return;
       }
       if (initial.home && !initial.home.plans.length) {
@@ -373,7 +495,7 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [homeId]);
 
-  // 方案用哪套户型，就加载哪套（已由 SSR 或上次加载缓存的相同 fpId 跳过重复请求）
+  // 方案用哪套户型，就加载哪套
   const fpId = st && !st.design.awaitingFloorplan && !st.design.importedFloorplan ? st.design.floorplanId ?? "" : null;
   useEffect(() => {
     if (fpId === null) return;
@@ -392,10 +514,10 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [fpId]);
 
-  // 已经出过的效果图（显示在舞台下面）
+  // 已经出过的效果图
   const designId = st?.design.id;
   useEffect(() => {
-    if (!designId || view === "photo") return;
+    if (!designId || viewport === "photo") return;
     if (rendersHydratedRef.current === designId) {
       rendersHydratedRef.current = null;
       return;
@@ -408,7 +530,7 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
     return () => {
       live = false;
     };
-  }, [designId, view]);
+  }, [designId, viewport]);
 
   async function update(state: State, body: DesignPatch) {
     if (savingRef.current) return null;
@@ -420,8 +542,13 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
       const data: State & { error?: string } = await res.json();
       if (!res.ok) throw new Error(data.error ?? `HTTP ${res.status}`);
       setSt(data);
+      if (body.tiling !== undefined) setPreviewTiling(null);
+      if (body.cabinets !== undefined) setPreviewCabinets(null);
+      if (body.ceilingWall !== undefined) setPreviewCeilingWall(null);
+      if (body.lighting !== undefined) setPreviewLighting(null);
       if (body.floorplanId || body.importedFloorplan) {
-        setView(body.importedFloorplan ? "walls" : "design");
+        if (body.importedFloorplan) openTool("home", { homeSub: "walls" });
+        setViewport("design");
         setPhotoRoom(null);
         setPanoramaRoom("");
       }
@@ -487,7 +614,6 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
   async function moveItem(uid: string, x: number, z: number) {
     if (!st || locked) return;
     const prev = st;
-    // 乐观更新时不入撤销栈，等服务端校验通过后再记录，避免非法回弹污染撤销栈
     undoing.current = true;
     setSt({ ...st, design: { ...st.design, placements: st.design.placements.map((p) => (p.uid === uid ? { ...p, x, z } : p)) } });
     try {
@@ -545,39 +671,84 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
     if (r.ok) setHome(await r.json());
   }
 
+  function switchViewport(next: ViewportMode) {
+    setPhotoRoom(next === "photo" && readyPlan ? (readyPlan.rooms.find((r) => r.kind === "living") ?? readyPlan.rooms[0]).id : null);
+    setViewport(next);
+  }
+
   function showArtifact(artifact: ChatArtifact) {
     if (artifact.kind === "upload") return setImportOpen(true);
     if (artifact.kind === "plumbing") {
       setPhotoRoom(null);
       setMepTab("plumbing");
-      setView("electrical");
+      openTool("home", { homeSub: "electrical" });
       return;
     }
-    if (artifact.kind === "heating") { // Stage 2
+    if (artifact.kind === "heating") {
       setPhotoRoom(null);
       setMepTab("heating");
-      setView("electrical");
+      openTool("home", { homeSub: "electrical" });
       return;
     }
     if (artifact.kind === "electrical") {
       setPhotoRoom(null);
       setMepTab("electric");
-      setView("electrical");
+      openTool("home", { homeSub: "electrical" });
+      return;
+    }
+    if (artifact.kind === "walls") {
+      setPhotoRoom(null);
+      openTool("home", { homeSub: "walls" });
+      return;
+    }
+    if (artifact.kind === "utilities") {
+      setPhotoRoom(null);
+      openTool("home", { homeSub: "utilities" });
+      return;
+    }
+    if (artifact.kind === "tiling") {
+      setPhotoRoom(null);
+      openTool("decor", { decorSub: "tiling" });
+      return;
+    }
+    if (artifact.kind === "ceiling_wall") {
+      setPhotoRoom(null);
+      openTool("decor", { decorSub: "ceiling_wall" });
+      return;
+    }
+    if (artifact.kind === "openings") {
+      setPhotoRoom(null);
+      openTool("decor", { decorSub: "openings" });
+      return;
+    }
+    if (artifact.kind === "cabinets") {
+      setPhotoRoom(null);
+      openTool("cabinets");
+      return;
+    }
+    if (artifact.kind === "lighting") {
+      setPhotoRoom(null);
+      openTool("lighting");
+      return;
+    }
+    if (artifact.kind === "themes") {
+      setPhotoRoom(null);
+      openTool("style", { styleSub: "themes" });
       return;
     }
     if (artifact.kind === "panorama" || artifact.kind === "panorama-image") {
-      setView("panorama");
+      setViewport("panorama");
       setPanoramaRoom(artifact.roomId ?? "");
       setPhotoRoom(artifact.kind === "panorama-image" ? artifact.roomId ?? "default" : null);
       return;
     }
     setPhotoRoom(null);
-    setView(artifact.kind);
+    setViewport("design");
   }
 
   function openUtilities(kind?: UtilityPoint["kind"]) {
     setUtilityKind(kind);
-    switchView("utilities");
+    openTool("home", { homeSub: "utilities" });
   }
 
   async function cloneThisDemo() {
@@ -596,11 +767,6 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
     }
   }
 
-  function switchView(next: View) {
-    setPhotoRoom(next === "photo" && readyPlan ? (readyPlan.rooms.find((r) => r.kind === "living") ?? readyPlan.rooms[0]).id : null);
-    setView(next);
-  }
-
   const refresh = useCallback(async (id: string) => {
     const res = await fetch(`/api/designs/${id}`);
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
@@ -609,10 +775,16 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
     void refreshHome();
   }, [refreshHome]);
 
+  // Fix Bug d: NEVER auto-scroll .chat-log past the welcome greeting & Liu Kanshan avatar when there are no messages yet!
   useEffect(() => {
     const log = chatLog.current;
-    if (log) log.scrollTop = log.scrollHeight;
-  }, [st?.design.messages.length, pending, readyPlan?.id]);
+    if (!log) return;
+    if ((st?.design.messages.length ?? 0) > 0 || pending) {
+      log.scrollTop = log.scrollHeight;
+    } else {
+      log.scrollTop = 0;
+    }
+  }, [st?.design.messages.length, pending, readyPlan?.id, chatOpen, mobileSheet]);
 
   // ---------- 对话 ----------
   async function send(text: string, base?: State) {
@@ -624,7 +796,6 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
     chatAbort.current = controller;
     setError("");
     setPending({ user: text, tools: [], artifacts: [], rooms, since: Date.now() });
-    // SSE 流式吐字按 60ms 批量合帧刷新，避免每个 token 触发整页 React 重渲染造成卡顿
     let deltaBuf = "";
     let deltaTimer: ReturnType<typeof setTimeout> | null = null;
     const flushDelta = () => {
@@ -760,23 +931,44 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
   }
   if (!st || !home) return <main className="studio-loading"><Kanshan mood={error ? "idle" : "working"} size={96} /><span>{error || t("homeLoading")}</span></main>;
 
-  const design = st.design;
-  const activePlan = home.plans.find((p) => p.id === design.id);
-  const planIndex = home.plans.findIndex((p) => p.id === design.id);
+  const currentSt = st;
+  const currentHome = home;
+  const design = currentSt.design;
+  const activePlan = currentHome.plans.find((p) => p.id === design.id);
+  const planIndex = currentHome.plans.findIndex((p) => p.id === design.id);
   const planLabel = (p: PlanSummary, i: number) => p.title || `${t("plan")} ${i + 1}`;
   const activeTitle = activePlan ? planLabel(activePlan, planIndex) : t("plan");
-  const homeTitle = home.name || home.planName?.[lang] || t("untitledHome");
-  const b = st.budget;
+  const homeTitle = currentHome.name || currentHome.planName?.[lang] || t("untitledHome");
+  const b = currentSt.budget;
   const fmt = (cny: number) => money(cur.code, cny * cur.perCny);
+  const fmtLocalVal = (v: number) => money(cur.code, v);
   const defaultRoom = readyPlan ? readyPlan.rooms.find((room) => room.kind === "living") ?? readyPlan.rooms[0] : null;
   const activeRoom = readyPlan ? readyPlan.rooms.find((room) => room.id === panoramaRoom) ?? defaultRoom : null;
-  const check = checkLabel(st.compliance.filter((c) => c.level === "risk").length, st.compliance.filter((c) => c.level === "warn").length, lang, t);
+  const riskCount = st.compliance.filter((c) => c.level === "risk").length;
+  const warnCount = st.compliance.filter((c) => c.level === "warn").length;
+  const issueCount = riskCount + warnCount;
+  const check = checkLabel(riskCount, warnCount, lang, t);
   const units = unitsOf(design);
   const homeMeta = [market?.name[lang], home.outline ? fmtArea(home.outline.area, units) : null].filter(Boolean).join(" · ");
   const roomName = (id: string) => readyPlan?.rooms.find((r) => r.id === id)?.name[lang] ?? id;
-  const glossSeen = new Set<string>(); // 预算卡和检查列表里每个术语只标第一次
-  const homeView = isHomeView(view);
-  const segs = b.totalCny > 0 ? [b.goodsCny, b.originCny + b.shippingCny + b.insuranceCny, b.dutyCny + b.taxCny, b.assemblyCny].map((v) => (v / b.totalCny) * 100) : [];
+  const glossSeen = new Set<string>();
+
+  const cabinetCount = effectiveCabinets?.items?.length ?? 0;
+  const looseItemCount = design.placements.length;
+  const displayTotalLocal = wholeHomeCost ? wholeHomeCost.totalLocal : b.totalLocal;
+  const wholeSegs = wholeHomeCost && wholeHomeCost.totalLocal > 0
+    ? [
+        wholeHomeCost.hardDecorLocal,
+        wholeHomeCost.tilingLocal,
+        wholeHomeCost.cabinetsLocal,
+        wholeHomeCost.furnitureLocal,
+      ].map((v) => (v / wholeHomeCost.totalLocal) * 100)
+    : [];
+
+  const toggleFullscreen = () => {
+    if (document.fullscreenElement) void document.exitFullscreen();
+    else void stageRef.current?.requestFullscreen?.().catch(() => {});
+  };
 
   const importDialog = importOpen && (
     <FloorplanImport lang={lang} units={units} onClose={() => setImportOpen(false)} onSave={async (plan) => {
@@ -786,7 +978,10 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
       const attached = await update(st, { importedFloorplan: plan, expectedFloorplanRevision: design.floorplanRevision ?? 0, replacePlan: replacing });
       if (!attached) return false;
       setImportOpen(false);
-      if (resume) void send(t("continueAfterUpload"), attached);
+      if (resume) {
+        setChatOpen(true);
+        void send(t("continueAfterUpload"), attached);
+      }
       return true;
     }} />
   );
@@ -818,60 +1013,695 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
     })}</div>;
   }
 
+  // Reusable Furniture List Card (shared between Style -> Furniture and Budget -> Plan)
+  const furnitureListCard = (
+    <div className="soft-card">
+      <div className="row-between">
+        <h3 className="serif">{t("items")}</h3>
+        <span className="muted small">{count(looseItemCount, t("itemsN"), lang)}</span>
+      </div>
+      {looseItemCount === 0 ? (
+        <p className="muted small">{t("empty")}</p>
+      ) : (
+        <ul className="items-list">
+          {design.placements.map((p) => {
+            const it = catalog.get(p.itemId);
+            if (!it) return null;
+            const flagged = st.compliance.some((c) => c.uid === p.uid && c.level === "risk");
+            return (
+              <li key={p.uid} className={flagged ? "flagged" : ""} onMouseEnter={() => setHl(p.uid)} onMouseLeave={() => setHl(null)}>
+                <span className="swatch" style={{ background: it.color }} />
+                <span className="it-name">
+                  {it.name[lang]}
+                  <small>{it.city} · {fmtDims([it.w, it.d], units)}{readyPlan && scoped.length ? ` · ${roomName(p.roomId)}` : ""}</small>
+                </span>
+                <span className="it-price">{fmt(it.priceCny)}</span>
+              </li>
+            );
+          })}
+        </ul>
+      )}
+    </div>
+  );
+
+  // Reusable AI Copilot chat panel (rendered inside Desktop Floating Drawer OR Mobile Bottom Sheet)
+  const chatContent = (onCloseChat: () => void) => (
+    <section className="chat-card wb-copilot-card" aria-label={t("kanshan")}>
+      <div className="chat-head">
+        <Kanshan mood={pending ? "working" : kanshanWave ? "wave" : "idle"} size={36} className="chat-avatar" />
+        <div className="wb-chat-head-copy">
+          <b>{t("kanshan")}</b>
+          <small><i className="dot ok" aria-hidden="true" /> {t("chattingAbout")} · {activeTitle}</small>
+        </div>
+        <button type="button" className="icon-btn wb-close-btn" onClick={onCloseChat} aria-label={t("copilotMinimize")} title={t("copilotMinimize")}>
+          <Icon name="close" size={16} />
+        </button>
+      </div>
+      <div className="chat-log" ref={chatLog} aria-live="polite">
+        {!design.messages.length && !pending && (
+          <>
+            <div className="agent-greeting">
+              <Kanshan mood="wave" size={84} className="greeting-kanshan" alt={t("kanshan")} />
+              <div>
+                <h2>{t("chatWelcome")}</h2>
+                <p className="kanshan-intro">{t("kanshanIntro")}</p>
+                <p>{t("chatWelcomeDetail")}</p>
+              </div>
+            </div>
+            <div className="starters">
+              {(readyPlan && market ? starters(lang, market, !!design.importedFloorplan) : [t("chatExampleStyle"), t("chatExampleBudget")]).map((s) => (
+                <button key={s} type="button" className="starter" disabled={locked} onClick={() => send(s)}>{s}</button>
+              ))}
+            </div>
+          </>
+        )}
+        {design.messages.map((m, i) => (
+          <div key={i}>
+            <Bubble role={m.role} content={m.content} tools={m.tools} lang={lang} rooms={m.rooms?.map(roomName)} onlyLabel={t("scopeOnly")} />
+            {m.artifacts && resultButtons(m.artifacts)}
+          </div>
+        ))}
+        {pending && (
+          <>
+            <Bubble role="user" content={pending.user} lang={lang} rooms={pending.rooms?.map(roomName)} onlyLabel={t("scopeOnly")} />
+            <Bubble role="assistant" content={pending.streamed ?? ""} tools={pending.tools} lang={lang} working={pending.streamed ? undefined : t("thinking")} since={pending.since} />
+            {resultButtons(pending.artifacts)}
+          </>
+        )}
+        {error && <div className="chat-error" role="alert">{/LLM_API_KEY/.test(error) ? t("noKey") : error}</div>}
+      </div>
+      <ChatComposer
+        draftReset={draftReset}
+        readyPlan={readyPlan}
+        scoped={scoped}
+        setScope={setScope}
+        lang={lang}
+        locked={locked}
+        pending={!!pending}
+        placeholder={scoped.length ? t("scopePlaceholder").replace("{rooms}", scoped.map(roomName).join(lang === "en" ? ", " : "、")) : t("placeholder")}
+        scopeLabel={t("scopeLabel")}
+        scopeHint={t("scopeHint")}
+        scopeAll={t("scopeAll")}
+        uploadLabel={t("uploadPlan")}
+        stopLabel={t("stop")}
+        sendLabel={t("send")}
+        onSend={handleSendText}
+        onStop={handleStopChat}
+        onOpenImport={handleOpenImport}
+      />
+    </section>
+  );
+
+  // Contextual Right Drawer Body by RailTool
+  function renderDrawerBody(tool: RailTool) {
+    if (tool === "home") {
+      return (
+        <div className="wb-drawer-stack">
+          <SegmentedTabs
+            value={homeSub}
+            onChange={setHomeSub}
+            ariaLabel={t("railHome")}
+            compact
+            items={[
+              { id: "walls", label: t("railHomeWalls") },
+              { id: "utilities", label: t("railHomeUtilities") },
+              { id: "electrical", label: t("railHomeElectrical") },
+              { id: "delivery", label: t("railHomeDelivery") },
+            ]}
+          />
+          {homeSub === "walls" && (
+            <div className="wb-drawer-section">
+              <div className="soft-card">
+                <PanelHeader title={t("homeWalls")} lang={lang} />
+                <div className="home-panel-bar">
+                  <button type="button" className="btn-pill primary small" disabled={locked} onClick={() => setImportOpen(true)}>
+                    <Icon name="upload" size={14} /> {readyPlan ? t("replacePlan") : t("uploadPlan")}
+                  </button>
+                  {samplePicker}
+                </div>
+              </div>
+              {readyPlan ? (
+                <div className="soft-card plan-north-wrap">
+                  <WallReview fp={readyPlan} lang={lang} units={units} placements={design.placements} catalog={catalog} northDeg={design.north} />
+                  <NorthArrow deg={design.north} lang={lang} disabled={locked} onChange={(north) => void patch({ north })} />
+                </div>
+              ) : (
+                <div className="soft-card"><p className="muted small">{t("awaitingStage")}</p></div>
+              )}
+            </div>
+          )}
+          {homeSub === "utilities" && (
+            readyPlan ? (
+              <div className="soft-card wb-utility-wrap">
+                <UtilityEditor
+                  key={`${design.id}/${design.floorplanRevision ?? 0}/${JSON.stringify(design.utilityPoints ?? [])}`}
+                  fp={readyPlan}
+                  lang={lang}
+                  initial={design.utilityPoints ?? []}
+                  initialKind={utilityKind}
+                  onSave={(utilityPoints) => patch({ utilityPoints })}
+                />
+              </div>
+            ) : <div className="soft-card"><p className="muted small">{t("awaitingStage")}</p></div>
+          )}
+          {homeSub === "electrical" && (
+            readyPlan ? (
+              <ElectricalPanel
+                fp={readyPlan}
+                design={design}
+                lang={lang}
+                catalog={catalog}
+                locked={locked}
+                initialTab={mepTab}
+                onOpenUtilities={openUtilities}
+                onSave={(electric) => patch({ electric })}
+                hideRenoQuote
+              />
+            ) : <div className="soft-card"><p className="muted small">{t("awaitingStage")}</p></div>
+          )}
+          {homeSub === "delivery" && (
+            <div className="wb-drawer-section">
+              <div className="soft-card">
+                <div className="row-between">
+                  <h3 className="serif">{homeTitle}</h3>
+                  <button type="button" className="btn-pill ghost small" onClick={() => void renameHome()}>{t("renameHome")}</button>
+                </div>
+                <label className="field">
+                  <span>{t("shipTo")}</span>
+                  <select value={design.market} disabled={locked} onChange={(e) => patch({ market: e.target.value })}>
+                    {markets.map((m) => <option key={m.code} value={m.code}>{m.name[lang]} · {m.currency}</option>)}
+                  </select>
+                </label>
+              </div>
+              <AccessCard design={design} t={t} units={units} onChange={(access) => patch({ access })} />
+              <div className="soft-card"><HomeVr key={currentHome.id} designId={currentHome.id} t={t} /></div>
+            </div>
+          )}
+        </div>
+      );
+    }
+
+    if (tool === "style") {
+      return (
+        <div className="wb-drawer-stack">
+          <SegmentedTabs
+            value={styleSub}
+            onChange={setStyleSub}
+            ariaLabel={t("railStyle")}
+            compact
+            items={[
+              { id: "themes", label: t("styleTabThemes") },
+              { id: "finishes", label: t("styleTabFinishes") },
+              { id: "furniture", label: t("styleTabFurniture"), badge: looseItemCount },
+            ]}
+          />
+          {styleSub === "themes" && (
+            readyPlan ? (
+              <ThemeSandboxPanel
+                fp={readyPlan}
+                design={design}
+                lang={lang}
+                locked={locked}
+                onApply={async (nextDesign, summaryText) => {
+                  const ok = await patch({
+                    restore: { placements: nextDesign.placements, finishes: nextDesign.finishes },
+                    finishes: nextDesign.finishes,
+                    tiling: nextDesign.tiling,
+                    ...(nextDesign.cabinets ? { cabinets: nextDesign.cabinets } : {}),
+                    ...(nextDesign.ceilingWall ? { ceilingWall: nextDesign.ceilingWall } : {}),
+                    ...(nextDesign.lighting ? { lighting: nextDesign.lighting } : {}),
+                    ...(nextDesign.themeMeta ? { themeMeta: nextDesign.themeMeta } : {}),
+                  });
+                  if (ok) flashKanshan(summaryText, "ok");
+                  return ok;
+                }}
+              />
+            ) : <div className="soft-card"><p className="muted small">{t("awaitingStage")}</p></div>
+          )}
+          {styleSub === "finishes" && readyPlan && (
+            <div className="wb-drawer-section">
+              <div className="soft-card">
+                <PanelHeader title={t("styleTabFinishes")} lang={lang} />
+                <FinishControls initial={design.finishes} lang={lang} disabled={locked} onSave={(finishes) => void patch({ finishes })} />
+              </div>
+              <div className="soft-card">
+                <PanelHeader title={t("renders")} lang={lang} />
+                <div className="render-strip" aria-label={t("renders")}>
+                  {renders.map((r) => (
+                    <a key={r.id} href={`/api/renders/${r.id}/image`} target="_blank" rel="noreferrer">
+                      {/* eslint-disable-next-line @next/next/no-img-element */}
+                      <img src={`/api/renders/${r.id}/image`} alt={readyPlan.rooms.find((x) => x.id === r.roomId)?.name[lang] ?? t("renders")} />
+                    </a>
+                  ))}
+                  <button type="button" className="render-add" onClick={() => switchViewport("photo")}>{t("newRender")}</button>
+                  {design.estateId && (
+                    <button type="button" className="render-add" disabled={locked} onClick={() => void patch({ gallery: !design.gallery })}>
+                      {design.gallery ? t("galleryShared") : t("galleryShare")}
+                    </button>
+                  )}
+                </div>
+              </div>
+            </div>
+          )}
+          {styleSub === "furniture" && (
+            <div className="wb-drawer-section">
+              {design.placements.length > 0 && !pending && (
+                <ComparePlans
+                  designId={design.id}
+                  version={JSON.stringify(design.placements) + design.market + design.messages.length + JSON.stringify(design.quotes ?? [])}
+                  rooms={scoped}
+                  roomNames={scoped.map(roomName)}
+                  t={t}
+                  lang={lang}
+                  currency={b.currency}
+                  onApply={(s) => { setSt(s); void refreshHome(); }}
+                />
+              )}
+              {furnitureListCard}
+            </div>
+          )}
+        </div>
+      );
+    }
+
+    if (tool === "decor") {
+      return (
+        <div className="wb-drawer-stack">
+          <SegmentedTabs
+            value={decorSub}
+            onChange={setDecorSub}
+            ariaLabel={t("railDecor")}
+            compact
+            items={[
+              { id: "tiling", label: t("railDecorTiling"), testId: "decor-tab-tiling" },
+              { id: "ceiling_wall", label: t("railDecorCeiling"), testId: "decor-tab-ceiling" },
+              { id: "openings", label: t("railDecorOpenings"), testId: "decor-tab-openings" },
+            ]}
+          />
+          {!readyPlan ? (
+            <div className="soft-card"><p className="muted small">{t("awaitingStage")}</p></div>
+          ) : decorSub === "tiling" ? (
+            <TilingPanel fp={readyPlan} design={design} lang={lang} catalog={catalog} locked={locked} onSave={(tiling) => patch({ tiling })} onPreview={setPreviewTiling} />
+          ) : decorSub === "ceiling_wall" ? (
+            <CeilingWallPanel fp={readyPlan} design={design} lang={lang} catalog={catalog} locked={locked} onSave={(ceilingWall) => patch({ ceilingWall })} onPreview={setPreviewCeilingWall} />
+          ) : (
+            <OpeningsLevelsPanel fp={readyPlan} design={design} lang={lang} locked={locked} onSaveOpenings={(openings) => patch({ openings })} onSaveLevels={(levels) => patch({ levels })} />
+          )}
+        </div>
+      );
+    }
+
+    if (tool === "cabinets") {
+      return readyPlan ? (
+        <CabinetStudio fp={readyPlan} design={design} lang={lang} locked={locked} onSave={(cabinets) => patch({ cabinets })} onPreview={setPreviewCabinets} />
+      ) : (
+        <div className="soft-card"><p className="muted small">{t("awaitingStage")}</p></div>
+      );
+    }
+
+    if (tool === "lighting") {
+      return readyPlan ? (
+        <LightingPanel
+          fp={readyPlan}
+          design={design}
+          catalog={catalog}
+          lang={lang}
+          locked={locked}
+          onSave={(lighting) => patch({ lighting })}
+          onOpenNorth={() => openTool("home", { homeSub: "walls" })}
+          onPreview={setPreviewLighting}
+        />
+      ) : (
+        <div className="soft-card"><p className="muted small">{t("awaitingStage")}</p></div>
+      );
+    }
+
+    // tool === "budget": Unified Whole-Home Budget Ledger + Checks/Audit + Order + Tools
+    const fbCount = Object.values(design.feedback ?? {}).reduce((s, f) => s + f.up + f.down + f.comments.length, 0);
+    const orderBadge = design.quotes?.length ?? 0;
+    const flow = market
+      ? {
+          st: currentSt,
+          market,
+          lang,
+          t,
+          locked,
+          onState: (s: State) => { setSt(s); void refreshHome(); },
+          patch: (body: Record<string, unknown>) => patch(body as DesignPatch),
+        }
+      : null;
+
+    return (
+      <div className="wb-drawer-stack inspector" aria-label={t("workspaceDetails")}>
+        {/* Unified Whole-Home Budget Dark Card */}
+        <div className="dark-card budget-card">
+          <div className="row-between">
+            <span className="on-dark-muted small">{wholeHomeCost ? t("wholeHomeTotal") : t("landedTotal")}</span>
+            {(b.lines.length > 0 || issueCount > 0) && (
+              <button type="button" className={`chip ${check.tone} chip-clickable`} onClick={() => selectTab("check")}>
+                {check.text}
+              </button>
+            )}
+          </div>
+          <div className="big-money on-dark">
+            <small>{cur.code}</small>
+            <b>{Math.round(displayTotalLocal).toLocaleString("en")}</b>
+          </div>
+
+          {wholeHomeCost && wholeSegs.length > 0 && (
+            <>
+              <div className="seg-bar" aria-hidden="true">
+                {wholeSegs.map((w, i) => w > 0 && <i key={i} style={{ width: `${w}%`, background: WHOLE_HOME_COLORS[i] }} />)}
+              </div>
+              <div className="wb-ledger-buckets">
+                <div className="wb-ledger-row">
+                  <span><i style={{ background: WHOLE_HOME_COLORS[3] }} />{t("bucketFurniture")} · {count(looseItemCount, t("itemsN"), lang)}</span>
+                  <b>{fmtLocalVal(wholeHomeCost.furnitureLocal)}</b>
+                </div>
+                <div className="wb-ledger-row">
+                  <span><i style={{ background: WHOLE_HOME_COLORS[2] }} />{t("bucketCabinets")} · {count(cabinetCount, t("cabinetsN"), lang)}</span>
+                  <b>{fmtLocalVal(wholeHomeCost.cabinetsLocal)}</b>
+                </div>
+                <div className="wb-ledger-row">
+                  <span><i style={{ background: WHOLE_HOME_COLORS[1] }} />{t("bucketTiling")}</span>
+                  <b>{fmtLocalVal(wholeHomeCost.tilingLocal)}</b>
+                </div>
+                <div className="wb-ledger-row">
+                  <span><i style={{ background: WHOLE_HOME_COLORS[0] }} />{t("bucketHardDecor")}</span>
+                  <b>{fmtLocalVal(wholeHomeCost.hardDecorLocal)}</b>
+                </div>
+              </div>
+            </>
+          )}
+
+          {b.totalLocal > 0 && (
+            <details className="wb-crossborder-details">
+              <summary>
+                <span>{t("crossBorderDetail")}</span>
+                <b>{fmtLocalVal(b.totalLocal)}</b>
+              </summary>
+              {market && <BudgetExtras b={b} market={market} lang={lang} t={t} />}
+              <div className="budget-lines">
+                {budgetRows.map((row) => {
+                  const rowTitle =
+                    row.key === "goods" && looseItemCount === 0 && cabinetCount > 0
+                      ? t("cabinetGoodsOnly")
+                      : row.key === "goods" && looseItemCount > 0 && cabinetCount > 0
+                      ? t("furnAndCabGoods")
+                      : t(row.key);
+                  return (
+                    <details key={row.key}>
+                      <summary>
+                        <span>
+                          {gloss(rowTitle, lang, glossSeen)}
+                          {row.key === "freight" && <> · {fmtVolume(b.cbm, units)} · {gloss(freightLabel(b, t), lang, glossSeen)}</>}
+                        </span>
+                        <b>{row.cny !== undefined ? fmt(row.cny) : `${b.leadDays} + ${b.shipDays} ${t("days")}`}</b>
+                      </summary>
+                      <p>{gloss(row.how, lang, glossSeen)}</p>
+                    </details>
+                  );
+                })}
+              </div>
+            </details>
+          )}
+          <p className="on-dark-muted tiny" style={{ margin: 0 }}>{t("howCalc")}</p>
+        </div>
+
+        <SegmentedTabs
+          value={tab}
+          onChange={selectTab}
+          ariaLabel={t("workspaceDetails")}
+          className="inspector-tabs"
+          compact
+          items={[
+            { id: "plan", label: t("tabPlan"), badge: looseItemCount },
+            { id: "check", label: t("auditTabLabel"), badge: issueCount, badgeTone: issueCount > 0 ? "risk" : "ok" },
+            { id: "order", label: t("tabOrder"), badge: orderBadge },
+            { id: "tools", label: t("tabTools"), badge: fbCount },
+          ]}
+        />
+
+        {visitedTabs.has("plan") && (
+          <div className="inspector-panel" data-tab="plan" hidden={tab !== "plan"}>
+            {design.placements.length > 0 && !pending && (
+              <ComparePlans
+                designId={design.id}
+                version={JSON.stringify(design.placements) + design.market + design.messages.length + JSON.stringify(design.quotes ?? [])}
+                rooms={scoped}
+                roomNames={scoped.map(roomName)}
+                t={t}
+                lang={lang}
+                currency={b.currency}
+                onApply={(s) => { setSt(s); void refreshHome(); }}
+              />
+            )}
+            {furnitureListCard}
+            <GlossaryCard lang={lang} title={t("glossary")} hint={t("glossaryHint")} />
+          </div>
+        )}
+
+        {visitedTabs.has("check") && (
+          <div className="inspector-panel" data-tab="check" hidden={tab !== "check"}>
+            <div className="soft-card">
+              <h3 className="serif">{t("compliance2")}</h3>
+              {currentSt.compliance.length === 0 ? (
+                <p className="muted small">{t("noChecksYet")}</p>
+              ) : (
+                <ul className="checks">
+                  {currentSt.compliance.map((c, i) => {
+                    const fix = fixes[issueKey(c)];
+                    return (
+                      <li key={i} className={c.level} onMouseEnter={() => setHl(c.uid)} onMouseLeave={() => setHl(null)}>
+                        <span className="check-tag">{c.level === "risk" ? "RISK" : c.level === "warn" ? "CHECK" : t("tagNote")} · {t(KIND_LABEL[c.kind])}</span>
+                        <span>{gloss(c.message[lang], lang, glossSeen)}</span>
+                        {fix && (
+                          <button type="button" className="fix-btn" disabled={locked} onClick={() => void applyFix(fix.uid, fix.toItemId)} title={fix.reason[lang]}>
+                            ✨ {t("applyFix")} {fix.toName[lang]} ({fix.deltaLocal >= 0 ? "+" : ""}{money(fix.currency, fix.deltaLocal)})
+                          </button>
+                        )}
+                      </li>
+                    );
+                  })}
+                </ul>
+              )}
+              {!pending && currentSt.compliance.length > 0 && (
+                <ZhihuSignals designId={design.id} issues={currentSt.compliance} lang={lang} labels={Object.fromEntries(Object.entries(KIND_LABEL).map(([k, v]) => [k, t(v)]))} />
+              )}
+            </div>
+
+            {/* Unified Renovation Quote & Contract Risk Audit Card (promoted from buried Electrical panel!) */}
+            {readyPlan && elecPlan && (
+              <RenoQuoteCard design={design} plan={elecPlan} fp={readyPlan} lang={lang} locked={locked} mepBom={auditMepBom} />
+            )}
+
+            {design.notes.length > 0 && (
+              <div className="green-card">
+                <span className="eyebrow">{t("zhihu")}</span>
+                {[...debates.values()].map((g, gi) => (
+                  <div key={`deb-${gi}`} className="zh-debate">
+                    <b className="small">{t("zhihuDebate")} · {g.decision}</b>
+                    <div className="zh-debate-grid">
+                      {[...g.pro, ...g.con].map((n, ni) => (
+                        <a key={ni} className={`zh-note zh-side ${n.stance}`} href={n.url} target="_blank" rel="noreferrer">
+                          <span className={`chip ${n.stance === "pro" ? "ok" : "warn"}`}>{t(n.stance === "pro" ? "stancePro" : "stanceCon")}</span>
+                          <blockquote>「{n.quote}」</blockquote>
+                          <QuoteGloss text={n.quote} lang={lang} />
+                          <span className="zh-meta">
+                            @{n.author}
+                            {n.badge && <em className="zh-badge">{n.badge}</em>}
+                            {typeof n.votes === "number" && n.votes > 0 && <> · {n.votes} {t("zhihuVotes")}</>}
+                            {" "}· ✓ {t("verified")} ↗
+                          </span>
+                        </a>
+                      ))}
+                    </div>
+                  </div>
+                ))}
+                {plainNotes.map((n, i) => (
+                  <a key={i} className="zh-note" href={n.url} target="_blank" rel="noreferrer">
+                    <blockquote>「{n.quote}」</blockquote>
+                    <QuoteGloss text={n.quote} lang={lang} />
+                    <span className="zh-meta">
+                      @{n.author}
+                      {n.badge && <em className="zh-badge">{n.badge}</em>}
+                      {typeof n.votes === "number" && n.votes > 0 && <> · {n.votes} {t("zhihuVotes")}</>}
+                      {" "}· ✓ {t("verified")} ↗
+                    </span>
+                  </a>
+                ))}
+              </div>
+            )}
+
+            <HouseholdCard
+              key={design.homeId}
+              value={design.household}
+              t={t}
+              lang={lang}
+              locked={locked}
+              onSave={(household) => patch({ household })}
+              rooms={readyPlan?.rooms.filter((r) => r.kind === "bedroom" || r.kind === "other" || r.kind === "living").map((r) => ({ id: r.id, name: r.name[lang] }))}
+            />
+            <AdvisoryCard lang={lang} t={t} />
+          </div>
+        )}
+
+        {visitedTabs.has("order") && (
+          <div className="inspector-panel" data-tab="order" hidden={tab !== "order"}>
+            {design.placements.length > 0 && flow && market ? (
+              <>
+                <TimelineCard {...flow} />
+                <FreightQuoteCard {...flow} />
+                <PoolCard {...flow} />
+                {design.estateId && <GroupOrderCard designId={design.id} estateId={design.estateId} market={market} lang={lang} locked={locked} />}
+                <QuotesCard {...flow} />
+              </>
+            ) : (
+              <div className="soft-card"><p className="muted small">{t("orderTabEmpty")}</p></div>
+            )}
+          </div>
+        )}
+
+        {visitedTabs.has("tools") && (
+          <div className="inspector-panel" data-tab="tools" hidden={tab !== "tools"}>
+            {readyPlan && market && !pending && <SetMatchCard st={currentSt} market={market} lang={lang} t={t} locked={locked} onState={(s) => { setSt(s); void refreshHome(); }} patch={(body) => patch(body as DesignPatch)} />}
+            {readyPlan && market && !pending && <SimilarCard st={currentSt} market={market} lang={lang} t={t} locked={locked} onState={(s) => { setSt(s); void refreshHome(); }} patch={(body) => patch(body as DesignPatch)} />}
+            {design.feedback && Object.values(design.feedback).some((f) => f.up + f.down > 0 || f.comments.length > 0) && (
+              <div className="soft-card">
+                <h3 className="serif">{t("familyFeedback")}</h3>
+                <p className="muted tiny">{t("feedbackHint")}</p>
+                {Object.entries(design.feedback).map(([itemId, fb]) => {
+                  const it = catalog.get(itemId);
+                  if (!it || (fb.up + fb.down === 0 && !fb.comments.length)) return null;
+                  return (
+                    <div key={itemId} className="fb-row">
+                      <span className="swatch" style={{ background: it.color }} />
+                      <span className="it-name">{it.name[lang]}</span>
+                      <FeedbackWidget itemId={itemId} initial={fb} lang={lang} />
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        )}
+        <p className="muted tiny" style={{ margin: "2px 4px" }}>{t("sample")}</p>
+      </div>
+    );
+  }
+
+  const drawerTitleKey: Record<RailTool, keyof typeof T> = {
+    home: "railHome",
+    style: "railStyle",
+    decor: "railDecor",
+    cabinets: "railCabinets",
+    lighting: "railLighting",
+    budget: "railBudget",
+  };
+
   return (
-    <div className="studio">
+    <div className="studio wb-shell">
       {actionDialog}
       {importDialog}
-      <header className="studio-head">
-        <Brand label={t("backHomes")} />
-        <a className="home-pill" href="/" title={t("backHomes")}>
-          <span className="home-pill-thumb">
-            {home.cover ? (
-              // eslint-disable-next-line @next/next/no-img-element
-              <img src={home.cover} alt="" />
-            ) : home.outline ? <PlanOutlineSvg outline={home.outline} /> : <Icon name="home" />}
-          </span>
-          <span className="home-pill-text">
-            <b>{homeTitle}</b>
-            <small>{homeMeta || t("awaitingPlan")}</small>
-          </span>
-        </a>
-        <nav className="plan-tabs" aria-label={t("plan")}>
-          {home.plans.map((p, i) => (
-            <button key={p.id} type="button" aria-current={p.id === design.id ? "page" : undefined} disabled={locked && p.id !== design.id} onClick={() => p.id !== design.id && void openPlan(p.id)}>
-              {planLabel(p, i)}
-              {p.risks > 0 && <i className="dot risk" aria-label={count(p.risks, t("risksN"), lang)} />}
-            </button>
-          ))}
-          <button type="button" className="plan-add" aria-label={t("newPlan")} title={t("newPlan")} disabled={locked} onClick={() => void newPlan()}>
-            <Icon name="plus" />
-          </button>
-          <details className="card-menu plan-menu">
-            <summary aria-label={t("planActions")}><Icon name="more" /></summary>
-            <div>
+
+      {/* 1. Slim Single-Row Top Bar (<= 52px desktop, <= 56px mobile) */}
+      <header className="studio-head wb-topbar">
+        <div className="wb-top-left">
+          <Brand label={t("backHomes")} />
+          <a className="wb-home-link" href="/" title={`${homeTitle}${homeMeta ? ` · ${homeMeta}` : ""}`}>
+            <b className="serif">{homeTitle}</b>
+            {homeMeta && <small className="wb-home-meta">{homeMeta}</small>}
+          </a>
+          <details className="card-menu wb-plan-picker" ref={planMenuRef}>
+            <summary className="wb-plan-trigger" aria-label={t("plan")}>
+              <span>{activeTitle}</span>
+              {activePlan && activePlan.risks > 0 && <i className="dot risk" aria-hidden="true" />}
+              <Icon name="chevron" size={14} />
+            </summary>
+            <div className="wb-plan-menu">
+              {home.plans.map((p, i) => (
+                <button
+                  key={p.id}
+                  type="button"
+                  aria-current={p.id === design.id ? "page" : undefined}
+                  disabled={locked && p.id !== design.id}
+                  onClick={() => p.id !== design.id && void openPlan(p.id)}
+                >
+                  <span>{planLabel(p, i)}</span>
+                  {p.risks > 0 && <i className="dot risk" aria-hidden="true" />}
+                </button>
+              ))}
+              <hr className="wb-menu-sep" />
+              <button type="button" disabled={locked} onClick={() => void newPlan()}>+ {t("newPlan")}</button>
               <button type="button" disabled={locked} onClick={() => void renamePlan(activePlan)}>{t("renamePlan")}</button>
               <button type="button" disabled={locked} onClick={() => void newPlan(design.id)}>{t("duplicatePlan")}</button>
               <button type="button" className="danger" disabled={locked || home.plans.length < 2} onClick={() => void deletePlan()}>{t("deletePlan")}</button>
             </div>
           </details>
+        </div>
+
+        {/* Center: ONLY 4 pure viewport modes */}
+        <nav className="stage-nav wb-viewport-nav" aria-label={t("plan")}>
+          {VIEWPORT_MODES.map(([mode, label, icon]) => (
+            <button
+              key={mode}
+              type="button"
+              aria-pressed={viewport === mode}
+              disabled={!readyPlan}
+              data-viewport={mode}
+              onClick={() => switchViewport(mode)}
+            >
+              <Icon name={icon} size={14} />
+              <span>{t(label)}</span>
+            </button>
+          ))}
         </nav>
-        <div className="studio-head-end">
-          <LangSwitch lang={lang} disabled={locked} onChange={(l) => void patch({ lang: l })} />
-          <div className="lang-switch" role="group" aria-label={t("unitsLabel")} title={t("unitsLabel")}>
-            {(["metric", "imperial"] as const).map((u) => (
-              <button key={u} type="button" aria-pressed={units === u} disabled={locked} onClick={() => units !== u && void patch({ units: u })}>
-                {u === "metric" ? "cm" : "in"}
-              </button>
-            ))}
-          </div>
-          <button type="button" className="btn-pill ghost" aria-pressed={homeView} onClick={() => switchView(homeView ? "design" : "walls")}>
-            {homeView ? t("backToPlan") : t("homeInfo")}
+
+        {/* Right: Unified Budget Pill + Single Preferences Popover + Export CTA */}
+        <div className="studio-head-end wb-top-right">
+          <button
+            type="button"
+            className={`wb-budget-pill${activeTool === "budget" ? " active" : ""}`}
+            onClick={() => openTool("budget", { toggle: true })}
+            data-testid="topbar-budget-pill"
+          >
+            <span className="wb-budget-amt">{fmtLocalVal(displayTotalLocal)}</span>
+            {issueCount > 0 && (
+              <span className={`wb-budget-badge ${riskCount > 0 ? "risk" : "warn"}`}>
+                {issueCount}
+              </span>
+            )}
           </button>
-          <a className="btn-pill primary" href={`/d/${design.id}`} target="_blank" rel="noreferrer">
-            <Icon name="download" /> {t("export")}
+
+          <details className="card-menu wb-prefs-menu" ref={prefsMenuRef}>
+            <summary className="wb-icon-pill" aria-label={t("prefsLabel")} title={t("prefsLabel")} data-testid="topbar-prefs">
+              <Icon name="settings" size={16} />
+            </summary>
+            <div className="wb-prefs-pop">
+              <div className="wb-prefs-group">
+                <span className="muted tiny">{t("langLabel")}</span>
+                <LangSwitch lang={lang} disabled={locked} onChange={(l) => void patch({ lang: l })} />
+              </div>
+              <div className="wb-prefs-group">
+                <span className="muted tiny">{t("unitsLabel")}</span>
+                <div className="lang-switch" role="group" aria-label={t("unitsLabel")}>
+                  {(["metric", "imperial"] as const).map((u) => (
+                    <button key={u} type="button" aria-pressed={units === u} disabled={locked} onClick={() => units !== u && void patch({ units: u })}>
+                      {u === "metric" ? "cm" : "in"}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            </div>
+          </details>
+
+          <a className="btn-pill primary small wb-export-cta" href={`/d/${design.id}`} target="_blank" rel="noreferrer">
+            <Icon name="download" size={14} />
+            <span>{t("exportDeliver")}</span>
           </a>
         </div>
       </header>
+
       {isDemoReadOnly && (
         <div className="demo-banner" role="status">
           <span>✨ {t("demoReadOnlyBanner")}</span>
@@ -881,94 +1711,60 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
         </div>
       )}
 
-      <div className="studio-body">
-        <section className="chat-card" aria-label={t("kanshan")}>
-          <div className="chat-head">
-            <Kanshan mood={pending ? "working" : kanshanWave ? "wave" : "idle"} size={40} className="chat-avatar" />
-            <div>
-              <b>{t("kanshan")}</b>
-              <small><i className="dot ok" aria-hidden="true" /> {t("chattingAbout")} · {activeTitle}</small>
-            </div>
-          </div>
-          <div className="chat-log" ref={chatLog} aria-live="polite">
-            {!design.messages.length && !pending && (
-              <>
-                <div className="agent-greeting">
-                  <Kanshan mood="wave" size={96} className="greeting-kanshan" alt={t("kanshan")} />
-                  <div>
-                    <h2>{t("chatWelcome")}</h2>
-                    <p className="kanshan-intro">{t("kanshanIntro")}</p>
-                    <p>{t("chatWelcomeDetail")}</p>
-                  </div>
-                </div>
-                <div className="starters">
-                  {(readyPlan && market ? starters(lang, market, !!design.importedFloorplan) : [t("chatExampleStyle"), t("chatExampleBudget")]).map((s) => (
-                    <button key={s} type="button" className="starter" disabled={locked} onClick={() => send(s)}>{s}</button>
-                  ))}
-                </div>
-              </>
-            )}
-            {design.messages.map((m, i) => (
-              <div key={i}>
-                <Bubble role={m.role} content={m.content} tools={m.tools} lang={lang} rooms={m.rooms?.map(roomName)} onlyLabel={t("scopeOnly")} />
-                {m.artifacts && resultButtons(m.artifacts)}
-              </div>
+      {/* 2. Workbench Main Body: Left Vertical Tool Rail + Full-Bleed Live Canvas + Contextual Right Drawer */}
+      <div className="wb-body">
+        {/* Left Vertical Tool Rail (Desktop) */}
+        <nav className="wb-rail" aria-label={t("workspaceDetails")}>
+          <div className="wb-rail-top">
+            {RAIL_TOOLS.map((tool) => (
+              <button
+                key={tool.id}
+                type="button"
+                className="wb-rail-btn"
+                aria-pressed={activeTool === tool.id}
+                data-rail={tool.id}
+                onClick={() => openTool(tool.id, { toggle: true })}
+              >
+                <Icon name={tool.icon} size={19} />
+                <span>{t(tool.label)}</span>
+              </button>
             ))}
-            {pending && (
-              <>
-                <Bubble role="user" content={pending.user} lang={lang} rooms={pending.rooms?.map(roomName)} onlyLabel={t("scopeOnly")} />
-                <Bubble role="assistant" content={pending.streamed ?? ""} tools={pending.tools} lang={lang} working={pending.streamed ? undefined : t("thinking")} since={pending.since} />
-                {resultButtons(pending.artifacts)}
-              </>
-            )}
-            {error && <div className="chat-error" role="alert">{/LLM_API_KEY/.test(error) ? t("noKey") : error}</div>}
           </div>
-          <ChatComposer
-            draftReset={draftReset}
-            readyPlan={readyPlan}
-            scoped={scoped}
-            setScope={setScope}
-            lang={lang}
-            locked={locked}
-            pending={!!pending}
-            placeholder={scoped.length ? t("scopePlaceholder").replace("{rooms}", scoped.map(roomName).join(lang === "en" ? ", " : "、")) : t("placeholder")}
-            scopeLabel={t("scopeLabel")}
-            scopeHint={t("scopeHint")}
-            scopeAll={t("scopeAll")}
-            uploadLabel={t("uploadPlan")}
-            stopLabel={t("stop")}
-            sendLabel={t("send")}
-            onSend={handleSendText}
-            onStop={handleStopChat}
-            onOpenImport={handleOpenImport}
-          />
-        </section>
+          <div className="wb-rail-bottom">
+            <button
+              type="button"
+              className="wb-rail-btn wb-rail-budget"
+              aria-pressed={activeTool === "budget"}
+              data-rail="budget"
+              onClick={() => openTool("budget", { toggle: true })}
+            >
+              <Icon name="wallet" size={19} />
+              <span>{t("railBudget")}</span>
+              {issueCount > 0 && <i className={`wb-rail-dot ${riskCount > 0 ? "risk" : "warn"}`} aria-hidden="true" />}
+            </button>
+          </div>
+        </nav>
 
-        <section className="stage-col" ref={stageRef} aria-label={homeView ? t("homeInfo") : activeTitle}>
-          <div className="stage-card">
-            <div className="stage-top-bar">
-              <nav className="stage-nav" aria-label={homeView ? t("homeInfo") : t("plan")}>
-                {(homeView ? HOME_VIEWS : PLAN_VIEWS).map(([mode, label]) => (
-                  <button key={mode} type="button" aria-pressed={view === mode} disabled={!homeView && !readyPlan} onClick={() => switchView(mode)}>{t(label)}</button>
-                ))}
-              </nav>
-              {(view === "design" || view === "plan") && readyPlan && (
-                <span className="stage-badge">
-                  {activeTitle} · {count(design.placements.length, t("itemsN"), lang)}
-                  <button type="button" className={`xray-btn${xray ? " on" : ""}`} aria-pressed={xray} onClick={() => setXray((v) => !v)}>
-                    ⚡ {xray ? t("mepXrayOn") : t("mepXray")}
-                  </button>
-                  {/* Stage 2: Low-Wall Cutaway / Dollhouse toggle */}
-                  {view === "design" && (
-                    <button type="button" className={`xray-btn${cutaway ? " on" : ""}`} aria-pressed={cutaway} onClick={() => setCutaway((v) => !v)}>
-                      ◫ {cutaway ? t("cutawayViewOn") : t("cutawayView")}
-                    </button>
-                  )}
-                  {undoN > 0 && <button type="button" className="undo-btn" disabled={locked} onClick={() => void undo()}>↩ {t("undo")}</button>}
-                </span>
-              )}
-            </div>
-            {(view === "design" || view === "plan") && readyPlan && xray && (
+        {/* Dominant Full-Bleed Live Canvas */}
+        <section className="wb-canvas-wrap stage-col" ref={stageRef} aria-label={activeTitle}>
+          <div className="stage-card wb-canvas-card">
+            {/* Mobile-only compact 4-mode viewport switcher pill at top of canvas */}
+            <nav className="wb-mobile-vp" aria-label={t("plan")}>
+              {VIEWPORT_MODES.map(([mode, label]) => (
+                <button
+                  key={mode}
+                  type="button"
+                  aria-pressed={viewport === mode}
+                  disabled={!readyPlan}
+                  onClick={() => switchViewport(mode)}
+                >
+                  {t(label)}
+                </button>
+              ))}
+            </nav>
+
+            {/* X-Ray Legend & Empty Notice */}
+            {(viewport === "design" || viewport === "plan") && readyPlan && xray && (
               <>
                 {mepPlans && !mepPlans.electrical.panel && !mepPlans.plumbing.supply && !mepPlans.plumbing.stacks.length && (
                   <div className="xray-empty" role="status">
@@ -982,13 +1778,11 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
                   <span><i style={{ background: PLUMB_COLOUR.cold }} />{t("mepCold")}</span>
                   <span><i style={{ background: PLUMB_COLOUR.hot }} />{t("mepHot")}</span>
                   <span><i style={{ background: PLUMB_COLOUR.drain }} />{t("mepDrain")}</span>
-                  {heatPlan?.enabled && <span><i style={{ background: "#ea580c" }} />{t("mepHeating")}</span>}
+                  {heatPlan?.enabled && <span><i style={{ background: "#c26d2d" }} />{t("mepHeating")}</span>}
                 </div>
               </>
             )}
-            {(view === "design" || view === "plan") && readyPlan && !locked && design.placements.length > 0 && (
-              <p className="drag-hint">{t("dragHint")}</p>
-            )}
+
             {toast && (
               <div className={`kanshan-toast ${toast.tone}`} role="status">
                 {/* eslint-disable-next-line @next/next/no-img-element */}
@@ -996,24 +1790,23 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
                 <span>{toast.text}</span>
               </div>
             )}
-            {view === "panorama" && activeRoom && readyPlan && !photoRoom && (
+
+            {/* Single unified toolbar ONLY when in 3D Orbit mode inside Panorama (Hotspot mode embeds controls cleanly inside PanoramaTour's single topbar) */}
+            {viewport === "panorama" && tour3d && activeRoom && readyPlan && !photoRoom && (
               <div className="stage-tools">
                 <button type="button" aria-pressed={!tour3d} onClick={() => setTour3d(false)}>{t("tourHotspotMode")}</button>
                 <button type="button" aria-pressed={tour3d} onClick={() => setTour3d(true)}>{t("tour3dMode")}</button>
-                {tour3d && (
-                  <select aria-label={t("room")} value={activeRoom.id} onChange={(e) => setPanoramaRoom(e.target.value)}>{readyPlan.rooms.map((r) => <option key={r.id} value={r.id}>{r.name[lang]}</option>)}</select>
-                )}
-                <button type="button" onClick={() => {
-                  if (document.fullscreenElement) void document.exitFullscreen();
-                  else void stageRef.current?.requestFullscreen?.().catch(() => {});
-                }}>{t("fullscreen")}</button>
+                <select aria-label={t("room")} value={activeRoom.id} onChange={(e) => setPanoramaRoom(e.target.value)}>
+                  {readyPlan.rooms.map((r) => <option key={r.id} value={r.id}>{r.name[lang]}</option>)}
+                </select>
                 <button type="button" onClick={() => setPhotoRoom(activeRoom.id)}>{t("renderPanorama")}</button>
+                <button type="button" onClick={toggleFullscreen}>{t("fullscreen")}</button>
               </div>
             )}
 
             <div className="stage-body">
-              {!readyPlan && !homeView && !design.awaitingFloorplan && <div className="scene-loading">3D…</div>}
-              {!readyPlan && !homeView && design.awaitingFloorplan && (
+              {!readyPlan && !design.awaitingFloorplan && <div className="scene-loading">3D…</div>}
+              {!readyPlan && design.awaitingFloorplan && (
                 <div className="stage-empty">
                   <span className="drop-icon"><Icon name="upload" size={28} /></span>
                   <p>{t("awaitingStage")}</p>
@@ -1021,380 +1814,251 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
                   {samplePicker}
                 </div>
               )}
-              {/* Stage 7: Multi-Room 720° Interactive Hotspot Panorama Tour */}
-              {readyPlan && view === "panorama" && !tour3d && !photoRoom && (
+
+              {/* 720° Multi-Room Interactive Hotspot Panorama Tour (single unified toolbar, zero duplicate Fullscreen!) */}
+              {readyPlan && viewport === "panorama" && !tour3d && !photoRoom && (
                 <div className="stage-pano-wrap">
                   <PanoramaTour
                     fp={readyPlan}
                     placements={design.placements}
                     catalog={catalog}
                     finishes={design.finishes}
-                    tiling={design.tiling}
+                    tiling={effectiveTiling}
                     themeMeta={design.themeMeta}
                     lang={lang}
                     units={units}
                     northDeg={design.north}
                     initialRoomId={activeRoom?.id}
                     onRoomChange={setPanoramaRoom}
+                    onFullscreen={toggleFullscreen}
+                    extraControls={
+                      <>
+                        <div className="pano-mode-switch" role="group" aria-label={t("vp720")}>
+                          <button type="button" aria-pressed={!tour3d} onClick={() => setTour3d(false)}>{t("tourHotspotMode")}</button>
+                          <button type="button" aria-pressed={tour3d} onClick={() => setTour3d(true)}>{t("tour3dMode")}</button>
+                        </div>
+                        {activeRoom && (
+                          <button type="button" className="pano-ctrl-btn" onClick={() => setPhotoRoom(activeRoom.id)}>
+                            {t("renderPanorama")}
+                          </button>
+                        )}
+                      </>
+                    }
                   />
                 </div>
               )}
-              {readyPlan && (view === "design" || view === "plan" || (view === "panorama" && tour3d)) && (
-                <SceneBoundary key={`${design.id}/${design.floorplanRevision ?? 0}/${view === "panorama" ? "pano" : "3d"}`} fallback={
+
+              {/* Live Interactive 3D / 2D Plan / 3D Room Orbit Viewport */}
+              {readyPlan && (viewport === "design" || viewport === "plan" || (viewport === "panorama" && tour3d)) && (
+                <SceneBoundary key={`${design.id}/${design.floorplanRevision ?? 0}/${viewport === "panorama" ? "pano" : "3d"}`} fallback={
                   <div className="scene-loading scene-unavailable">
                     <p>{t("sceneUnavailable")}</p>
-                    <button type="button" className="btn-pill ghost" onClick={() => switchView("walls")}>{t("tabWalls")}</button>
+                    <button type="button" className="btn-pill ghost" onClick={() => openTool("home", { homeSub: "walls" })}>{t("tabWalls")}</button>
                   </div>
                 }>
-                  <Scene3D floorplan={readyPlan} placements={design.placements} catalog={catalog} lang={lang} currency={cur} highlight={hl}
-                    top={view === "plan"} cutaway={cutaway && view === "design"} finishes={design.finishes} tiling={design.tiling} cabinets={design.cabinets}
-                    ceilingWall={design.ceilingWall} lighting={design.lighting} openings={design.openings} levels={design.levels}
-                    market={design.market} north={design.north} household={design.household}
-                    panoramaRoom={view === "panorama" ? activeRoom ?? undefined : undefined}
-                    onMove={(view === "design" || view === "plan") && !locked ? handleSceneMove : undefined}
-                    units={units} focusRooms={scoped} xray={xray && (view === "design" || view === "plan")} mep={mepPlans} ceilingH={design.ceilingWall?.ceilingHeightM ?? design.electric?.ceilingH} />
+                  <Scene3D
+                    floorplan={readyPlan}
+                    placements={design.placements}
+                    catalog={catalog}
+                    lang={lang}
+                    currency={cur}
+                    highlight={hl}
+                    top={viewport === "plan"}
+                    cutaway={cutaway && viewport === "design"}
+                    finishes={design.finishes}
+                    tiling={effectiveTiling}
+                    cabinets={effectiveCabinets}
+                    ceilingWall={effectiveCeilingWall}
+                    lighting={effectiveLighting}
+                    openings={design.openings}
+                    levels={design.levels}
+                    market={design.market}
+                    north={design.north}
+                    household={design.household}
+                    panoramaRoom={viewport === "panorama" ? activeRoom ?? undefined : undefined}
+                    onMove={(viewport === "design" || viewport === "plan") && !locked ? handleSceneMove : undefined}
+                    units={units}
+                    focusRooms={scoped}
+                    xray={xray && (viewport === "design" || viewport === "plan")}
+                    mep={mepPlans}
+                    ceilingH={effectiveCeilingWall?.ceilingHeightM ?? design.electric?.ceilingH}
+                  />
                 </SceneBoundary>
               )}
-              {/* Stage 7: One-Click Whole-Home Style Themes & Interactive Budget Slider Sandbox */}
-              {readyPlan && view === "themes" && (
-                <div className="home-panel">
-                  <ThemeSandboxPanel
-                    fp={readyPlan}
-                    design={design}
-                    lang={lang}
-                    locked={locked}
-                    onApply={async (nextDesign, summaryText) => {
-                      const ok = await patch({
-                        restore: { placements: nextDesign.placements, finishes: nextDesign.finishes },
-                        finishes: nextDesign.finishes,
-                        tiling: nextDesign.tiling,
-                        ...(nextDesign.cabinets ? { cabinets: nextDesign.cabinets } : {}),
-                        ...(nextDesign.ceilingWall ? { ceilingWall: nextDesign.ceilingWall } : {}),
-                        ...(nextDesign.lighting ? { lighting: nextDesign.lighting } : {}),
-                        ...(nextDesign.themeMeta ? { themeMeta: nextDesign.themeMeta } : {}),
-                      });
-                      if (ok) flashKanshan(summaryText, "ok");
-                      return ok;
-                    }}
-                  />
-                </div>
-              )}
-              {readyPlan && view === "tiling" && (
-                <div className="home-panel">
-                  <TilingPanel fp={readyPlan} design={design} lang={lang} catalog={catalog} locked={locked} onSave={(tiling) => patch({ tiling })} />
-                </div>
-              )}
-              {/* Stage 3: C-end Custom Cabinet Studio */}
-              {readyPlan && view === "cabinets" && (
-                <div className="home-panel">
-                  <CabinetStudio fp={readyPlan} design={design} lang={lang} locked={locked} onSave={(cabinets) => patch({ cabinets })} />
-                </div>
-              )}
-              {/* Stage 5: C-end Ceiling & Feature Wall Builder */}
-              {readyPlan && view === "ceiling_wall" && (
-                <div className="home-panel">
-                  <CeilingWallPanel fp={readyPlan} design={design} lang={lang} catalog={catalog} locked={locked} onSave={(ceilingWall) => patch({ ceilingWall })} />
-                </div>
-              )}
-              {/* Stage 6: Lighting Simulation & Year-Round Sun Study */}
-              {readyPlan && view === "lighting" && (
-                <div className="home-panel">
-                  <LightingPanel fp={readyPlan} design={design} catalog={catalog} lang={lang} locked={locked} onSave={(lighting) => patch({ lighting })} onOpenNorth={() => switchView("walls")} />
-                </div>
-              )}
-              {/* Stage 8: Parametric Openings / Balcony Enclosure & Multi-Level / Staircase Studio */}
-              {readyPlan && view === "openings" && (
-                <div className="home-panel">
-                  <OpeningsLevelsPanel fp={readyPlan} design={design} lang={lang} locked={locked} onSaveOpenings={(openings) => patch({ openings })} onSaveLevels={(levels) => patch({ levels })} />
-                </div>
-              )}
-              {readyPlan && photoRoom && (view === "photo" || view === "panorama") && (
-                <RenderPanel designId={design.id} version={JSON.stringify([design.placements, design.finishes, design.tiling, design.ceilingWall, design.lighting])} fp={readyPlan} roomId={readyPlan.rooms.find((room) => room.id === photoRoom)?.id ?? activeRoom!.id} setRoomId={setPhotoRoom} lang={lang} t={t} panorama={view === "panorama"} onClose={() => view === "photo" ? switchView("design") : setPhotoRoom(null)} />
-              )}
-              {view === "walls" && (
-                <div className="home-panel">
-                  <div className="home-panel-bar">
-                    <button type="button" className="btn-pill primary" disabled={locked} onClick={() => setImportOpen(true)}><Icon name="upload" /> {readyPlan ? t("replacePlan") : t("uploadPlan")}</button>
-                    {samplePicker}
-                  </div>
-                  {readyPlan ? (
-                    <div className="plan-north-wrap">
-                      <WallReview fp={readyPlan} lang={lang} units={units} placements={design.placements} catalog={catalog} northDeg={design.north} />
-                      <NorthArrow deg={design.north} lang={lang} disabled={locked} onChange={(north) => void patch({ north })} />
-                    </div>
-                  ) : <p className="muted">{t("awaitingStage")}</p>}
-                </div>
-              )}
-              {view === "utilities" && (readyPlan
-                ? <UtilityEditor key={`${design.id}/${design.floorplanRevision ?? 0}/${JSON.stringify(design.utilityPoints ?? [])}`} fp={readyPlan} lang={lang} initial={design.utilityPoints ?? []} initialKind={utilityKind} onSave={(utilityPoints) => patch({ utilityPoints })} />
-                : <div className="stage-empty"><p>{t("awaitingStage")}</p></div>)}
-              {view === "electrical" && (readyPlan
-                ? <div className="home-panel"><ElectricalPanel fp={readyPlan} design={design} lang={lang} catalog={catalog} locked={locked} initialTab={mepTab} onOpenUtilities={openUtilities} onSave={(electric) => patch({ electric })} /></div>
-                : <div className="stage-empty"><p>{t("awaitingStage")}</p></div>)}
-              {view === "delivery" && (
-                <div className="home-panel delivery">
-                  <div className="soft-card">
-                    <div className="row-between">
-                      <h3 className="serif">{homeTitle}</h3>
-                      <button type="button" className="btn-pill ghost" onClick={() => void renameHome()}>{t("renameHome")}</button>
-                    </div>
-                    <label className="field">
-                      <span>{t("shipTo")}</span>
-                      <select value={design.market} disabled={locked} onChange={(e) => patch({ market: e.target.value })}>
-                        {markets.map((m) => <option key={m.code} value={m.code}>{m.name[lang]} · {m.currency}</option>)}
-                      </select>
-                    </label>
-                  </div>
-                  <AccessCard design={design} t={t} units={units} onChange={(access) => patch({ access })} />
-                  <div className="soft-card"><HomeVr key={home.id} designId={home.id} t={t} /></div>
-                </div>
-              )}
-            </div>
-          </div>
 
-          {readyPlan && !homeView && (
-            <div className="stage-strip">
-              <div className="soft-card finish-card">
-                <FinishControls initial={design.finishes} lang={lang} disabled={locked} onSave={(finishes) => void patch({ finishes })} />
-              </div>
-              <div className="render-strip" aria-label={t("renders")}>
-                {renders.map((r) => (
-                  <a key={r.id} href={`/api/renders/${r.id}/image`} target="_blank" rel="noreferrer">
-                    {/* eslint-disable-next-line @next/next/no-img-element */}
-                    <img src={`/api/renders/${r.id}/image`} alt={readyPlan.rooms.find((x) => x.id === r.roomId)?.name[lang] ?? t("renders")} />
-                  </a>
-                ))}
-                <button type="button" className="render-add" onClick={() => switchView("photo")}>{t("newRender")}</button>
-                {design.estateId && (
-                  <button type="button" className="render-add" disabled={locked} onClick={() => void patch({ gallery: !design.gallery })}>
-                    {design.gallery ? t("galleryShared") : t("galleryShare")}
-                  </button>
-                )}
-              </div>
-            </div>
-          )}
-          <p className="stage-src muted tiny">{design.importedFloorplan ? readyPlan?.source : t("sampleFp")} · {t("demoData")}</p>
-        </section>
-
-        <aside className="inspector" aria-label={t("workspaceDetails")}>
-          <div className="dark-card budget-card">
-            <div className="row-between">
-              <span className="on-dark-muted">{t("landedTotal")}</span>
-              {b.lines.length > 0 && (
-                <button type="button" className={`chip ${check.tone} chip-clickable`} onClick={() => selectTab("check")}>
-                  {check.text}
-                </button>
+              {/* Photorealistic Render Panel */}
+              {readyPlan && photoRoom && (viewport === "photo" || viewport === "panorama") && (
+                <RenderPanel
+                  designId={design.id}
+                  version={JSON.stringify([design.placements, design.finishes, effectiveTiling, effectiveCeilingWall, effectiveLighting])}
+                  fp={readyPlan}
+                  roomId={readyPlan.rooms.find((room) => room.id === photoRoom)?.id ?? activeRoom!.id}
+                  setRoomId={setPhotoRoom}
+                  lang={lang}
+                  t={t}
+                  panorama={viewport === "panorama"}
+                  onClose={() => viewport === "photo" ? switchViewport("design") : setPhotoRoom(null)}
+                />
               )}
             </div>
-            <div className="big-money on-dark">
-              <small>{cur.code}</small>
-              <b>{Math.round(b.totalLocal).toLocaleString("en")}</b>
-            </div>
-            {segs.length > 0 && (
-              <div className="seg-bar" aria-hidden="true">
-                {segs.map((w, i) => <i key={i} style={{ width: `${w}%`, background: SEG_COLORS[i] }} />)}
+
+            {/* Floating Desktop AI Copilot Drawer (docked bottom-left inside canvas when open) */}
+            {chatOpen && (
+              <div className="wb-copilot-overlay" data-testid="copilot-drawer">
+                {chatContent(() => setChatOpen(false))}
               </div>
             )}
-            {market && <BudgetExtras b={b} market={market} lang={lang} t={t} />}
-            <div className="budget-lines">
-              {budgetRows.map((row) => (
-                <details key={row.key}>
-                  <summary>
-                    <span>
-                      {gloss(t(row.key), lang, glossSeen)}
-                      {row.key === "freight" && <> · {fmtVolume(b.cbm, units)} · {gloss(freightLabel(b, t), lang, glossSeen)}</>}
+
+            {/* Bottom Floating Bar: Left = AI Copilot Trigger, Right/Center = Compact Canvas Viewport Controls */}
+            {viewport !== "photo" && (
+              <div className="wb-canvas-bottom">
+                {!chatOpen ? (
+                  <button
+                    type="button"
+                    className="wb-copilot-trigger"
+                    onClick={() => setChatOpen(true)}
+                    data-testid="copilot-trigger"
+                  >
+                    <Kanshan mood={pending ? "working" : kanshanWave ? "wave" : "idle"} size={34} className="chat-avatar" />
+                    <span className="wb-copilot-placeholder">{t("copilotPrompt")}</span>
+                    <span className="wb-copilot-cta">
+                      {t("copilotOpen")}
+                      {design.messages.length > 0 && <em>{design.messages.length}</em>}
                     </span>
-                    <b>{row.cny !== undefined ? fmt(row.cny) : `${b.leadDays} + ${b.shipDays} ${t("days")}`}</b>
-                  </summary>
-                  <p>{gloss(row.how, lang, glossSeen)}</p>
-                </details>
-              ))}
-            </div>
-            <p className="on-dark-muted tiny">{t("howCalc")}</p>
-          </div>
+                  </button>
+                ) : (
+                  <span aria-hidden="true" />
+                )}
 
-          {(() => {
-            const issueCount = st.compliance.filter((c) => c.level === "risk" || c.level === "warn").length;
-            const fbCount = Object.values(design.feedback ?? {}).reduce((s, f) => s + f.up + f.down + f.comments.length, 0);
-            const orderBadge = (design.quotes?.length ?? 0);
-            const flow = market ? { st, market, lang, t, locked, onState: (s: State) => { setSt(s); void refreshHome(); }, patch: (body: Record<string, unknown>) => patch(body as DesignPatch) } : null;
-            return (
-              <>
-                <nav className="inspector-tabs" role="tablist" aria-label={t("workspaceDetails")}>
-                  {([
-                    ["plan", t("tabPlan"), design.placements.length || 0, "plain"],
-                    ["check", t("tabCheck"), issueCount, issueCount > 0 ? "risk" : "ok"],
-                    ["order", t("tabOrder"), orderBadge, "plain"],
-                    ["tools", t("tabTools"), fbCount, "plain"],
-                  ] as const).map(([id, label, badge, tone]) => (
-                    <button key={id} type="button" role="tab" aria-selected={tab === id} onClick={() => selectTab(id)}>
-                      <span>{label}</span>
-                      {badge > 0 && <em className={`tab-badge ${tone}`}>{badge}</em>}
+                {(viewport === "design" || viewport === "plan") && readyPlan && (
+                  <div className="stage-badge wb-canvas-controls" role="toolbar" aria-label={t("plan")}>
+                    <button
+                      type="button"
+                      className={`xray-btn${xray ? " on" : ""}`}
+                      aria-pressed={xray}
+                      onClick={() => setXray((v) => !v)}
+                    >
+                      ⚡ {xray ? t("mepXrayOn") : t("mepXray")}
                     </button>
-                  ))}
-                </nav>
-
-                {visitedTabs.has("plan") && (
-                  <div className="inspector-panel" data-tab="plan" hidden={tab !== "plan"}>
-                    {design.placements.length > 0 && !pending && (
-                      <ComparePlans designId={design.id} version={JSON.stringify(design.placements) + design.market + design.messages.length + JSON.stringify(design.quotes ?? [])} rooms={scoped} roomNames={scoped.map(roomName)} t={t} lang={lang} currency={b.currency} onApply={(s) => { setSt(s); void refreshHome(); }} />
+                    {viewport === "design" && (
+                      <button
+                        type="button"
+                        className={`xray-btn${cutaway ? " on" : ""}`}
+                        aria-pressed={cutaway}
+                        onClick={() => setCutaway((v) => !v)}
+                      >
+                        ◫ {cutaway ? t("cutawayViewOn") : t("cutawayView")}
+                      </button>
                     )}
-                    <div className="soft-card">
-                      <div className="row-between">
-                        <h3 className="serif">{t("items")}</h3>
-                        <span className="muted small">{count(design.placements.length, t("itemsN"), lang)}</span>
-                      </div>
-                      {design.placements.length === 0 ? (
-                        <p className="muted small">{t("empty")}</p>
-                      ) : (
-                        <ul className="items-list">
-                          {design.placements.map((p) => {
-                            const it = catalog.get(p.itemId);
-                            if (!it) return null;
-                            const flagged = st.compliance.some((c) => c.uid === p.uid && c.level === "risk");
-                            return (
-                              <li key={p.uid} className={flagged ? "flagged" : ""} onMouseEnter={() => setHl(p.uid)} onMouseLeave={() => setHl(null)}>
-                                <span className="swatch" style={{ background: it.color }} />
-                                <span className="it-name">
-                                  {it.name[lang]}
-                                  <small>{it.city} · {fmtDims([it.w, it.d], units)}{readyPlan && scoped.length ? ` · ${roomName(p.roomId)}` : ""}</small>
-                                </span>
-                                <span className="it-price">{fmt(it.priceCny)}</span>
-                              </li>
-                            );
-                          })}
-                        </ul>
-                      )}
-                    </div>
-                    <GlossaryCard lang={lang} title={t("glossary")} hint={t("glossaryHint")} />
+                    {undoN > 0 && (
+                      <button type="button" className="undo-btn" disabled={locked} onClick={() => void undo()}>
+                        ↩ {t("undo")}
+                      </button>
+                    )}
+                    <button type="button" className="xray-btn" onClick={toggleFullscreen} title={t("fullscreen")} aria-label={t("fullscreen")}>
+                      <Icon name="fullscreen" size={13} />
+                    </button>
                   </div>
                 )}
+              </div>
+            )}
+          </div>
+        </section>
 
-                {visitedTabs.has("check") && (
-                  <div className="inspector-panel" data-tab="check" hidden={tab !== "check"}>
-                    <div className="soft-card">
-                      <h3 className="serif">{t("compliance2")}</h3>
-                      {st.compliance.length === 0 ? (
-                        <p className="muted small">{t("noChecksYet")}</p>
-                      ) : (
-                        <ul className="checks">
-                          {st.compliance.map((c, i) => {
-                            const fix = fixes[issueKey(c)];
-                            return (
-                              <li key={i} className={c.level} onMouseEnter={() => setHl(c.uid)} onMouseLeave={() => setHl(null)}>
-                                <span className="check-tag">{c.level === "risk" ? "RISK" : c.level === "warn" ? "CHECK" : t("tagNote")} · {t(KIND_LABEL[c.kind])}</span>
-                                <span>{gloss(c.message[lang], lang, glossSeen)}</span>
-                                {fix && (
-                                  <button type="button" className="fix-btn" disabled={locked} onClick={() => void applyFix(fix.uid, fix.toItemId)} title={fix.reason[lang]}>
-                                    ✨ {t("applyFix")} {fix.toName[lang]} ({fix.deltaLocal >= 0 ? "+" : ""}{money(fix.currency, fix.deltaLocal)})
-                                  </button>
-                                )}
-                              </li>
-                            );
-                          })}
-                        </ul>
-                      )}
-                      {!pending && st.compliance.length > 0 && (
-                        <ZhihuSignals designId={design.id} issues={st.compliance} lang={lang} labels={Object.fromEntries(Object.entries(KIND_LABEL).map(([k, v]) => [k, t(v)]))} />
-                      )}
-                    </div>
-
-                    {design.notes.length > 0 && (
-                      <div className="green-card">
-                        <span className="eyebrow">{t("zhihu")}</span>
-                        {[...debates.values()].map((g, gi) => (
-                          <div key={`deb-${gi}`} className="zh-debate">
-                            <b className="small">{t("zhihuDebate")} · {g.decision}</b>
-                            <div className="zh-debate-grid">
-                              {[...g.pro, ...g.con].map((n, ni) => (
-                                <a key={ni} className={`zh-note zh-side ${n.stance}`} href={n.url} target="_blank" rel="noreferrer">
-                                  <span className={`chip ${n.stance === "pro" ? "ok" : "warn"}`}>{t(n.stance === "pro" ? "stancePro" : "stanceCon")}</span>
-                                  <blockquote>「{n.quote}」</blockquote>
-                                  <QuoteGloss text={n.quote} lang={lang} />
-                                  <span className="zh-meta">
-                                    @{n.author}
-                                    {n.badge && <em className="zh-badge">{n.badge}</em>}
-                                    {typeof n.votes === "number" && n.votes > 0 && <> · {n.votes} {t("zhihuVotes")}</>}
-                                    {" "}· ✓ {t("verified")} ↗
-                                  </span>
-                                </a>
-                              ))}
-                            </div>
-                          </div>
-                        ))}
-                        {plainNotes.map((n, i) => (
-                          <a key={i} className="zh-note" href={n.url} target="_blank" rel="noreferrer">
-                            <blockquote>「{n.quote}」</blockquote>
-                            <QuoteGloss text={n.quote} lang={lang} />
-                            <span className="zh-meta">
-                              @{n.author}
-                              {n.badge && <em className="zh-badge">{n.badge}</em>}
-                              {typeof n.votes === "number" && n.votes > 0 && <> · {n.votes} {t("zhihuVotes")}</>}
-                              {" "}· ✓ {t("verified")} ↗
-                            </span>
-                          </a>
-                        ))}
-                      </div>
-                    )}
-
-                    <HouseholdCard key={design.homeId} value={design.household} t={t} lang={lang} locked={locked} onSave={(household) => patch({ household })}
-                      rooms={readyPlan?.rooms.filter((r) => r.kind === "bedroom" || r.kind === "other" || r.kind === "living").map((r) => ({ id: r.id, name: r.name[lang] }))} />
-                    <AdvisoryCard lang={lang} t={t} />
-                  </div>
-                )}
-
-                {visitedTabs.has("order") && (
-                  <div className="inspector-panel" data-tab="order" hidden={tab !== "order"}>
-                    {design.placements.length > 0 && flow && market ? (
-                      <>
-                        <TimelineCard {...flow} />
-                        <FreightQuoteCard {...flow} />
-                        <PoolCard {...flow} />
-                        {design.estateId && <GroupOrderCard designId={design.id} estateId={design.estateId} market={market} lang={lang} locked={locked} />}
-                        <QuotesCard {...flow} />
-                      </>
-                    ) : (
-                      <div className="soft-card"><p className="muted small">{t("orderTabEmpty")}</p></div>
-                    )}
-                  </div>
-                )}
-
-                {visitedTabs.has("tools") && (
-                  <div className="inspector-panel" data-tab="tools" hidden={tab !== "tools"}>
-                    {readyPlan && market && !pending && <SetMatchCard st={st} market={market} lang={lang} t={t} locked={locked} onState={(s) => { setSt(s); void refreshHome(); }} patch={(body) => patch(body as DesignPatch)} />}
-                    {readyPlan && market && !pending && <SimilarCard st={st} market={market} lang={lang} t={t} locked={locked} onState={(s) => { setSt(s); void refreshHome(); }} patch={(body) => patch(body as DesignPatch)} />}
-                    {readyPlan && (
-                      <div className="soft-card">
-                        <button type="button" className="btn-pill ghost small" onClick={() => switchView("electrical")}>
-                          {t("openRenoCheck")}
-                        </button>
-                      </div>
-                    )}
-                    {design.feedback && Object.values(design.feedback).some((f) => f.up + f.down > 0 || f.comments.length > 0) && (
-                      <div className="soft-card">
-                        <h3 className="serif">{t("familyFeedback")}</h3>
-                        <p className="muted tiny">{t("feedbackHint")}</p>
-                        {Object.entries(design.feedback).map(([itemId, fb]) => {
-                          const it = catalog.get(itemId);
-                          if (!it || (fb.up + fb.down === 0 && !fb.comments.length)) return null;
-                          return (
-                            <div key={itemId} className="fb-row">
-                              <span className="swatch" style={{ background: it.color }} />
-                              <span className="it-name">{it.name[lang]}</span>
-                              <FeedbackWidget itemId={itemId} initial={fb} lang={lang} />
-                            </div>
-                          );
-                        })}
-                      </div>
-                    )}
-                  </div>
-                )}
-              </>
-            );
-          })()}
-          <p className="muted tiny">{t("sample")}</p>
-        </aside>
+        {/* Contextual Right Drawer (Desktop, 360-400px, collapsible to expand canvas to 90%+) */}
+        {activeTool && (
+          <aside className={`wb-drawer${drawerWide ? " wide" : ""}`} data-tool={activeTool} data-testid="workbench-drawer" aria-label={t(drawerTitleKey[activeTool])}>
+            <div className="wb-drawer-head">
+              <h2 className="serif">{t(drawerTitleKey[activeTool])}</h2>
+              <div className="wb-drawer-head-actions">
+                <button
+                  type="button"
+                  className="icon-btn wb-close-btn"
+                  onClick={() => setDrawerWide((w) => !w)}
+                  aria-label={drawerWide ? t("drawerCollapse") : t("drawerExpand")}
+                  title={drawerWide ? t("drawerCollapse") : t("drawerExpand")}
+                >
+                  <Icon name={drawerWide ? "collapse" : "expand"} size={15} />
+                </button>
+                <button
+                  type="button"
+                  className="icon-btn wb-close-btn"
+                  onClick={() => setActiveTool(null)}
+                  aria-label={t("drawerClose")}
+                  title={t("drawerClose")}
+                  data-testid="drawer-close"
+                >
+                  <Icon name="close" size={16} />
+                </button>
+              </div>
+            </div>
+            <div className="wb-drawer-scroll">
+              {renderDrawerBody(activeTool)}
+            </div>
+          </aside>
+        )}
       </div>
+
+      {/* 3. Mobile Native-Feeling Slide-Up Bottom Sheet + Fixed Bottom Navigation Bar */}
+      {mobileSheet && (
+        <div className="wb-mobile-sheet-backdrop" onClick={() => setMobileSheet(null)}>
+          <div className="wb-mobile-sheet" data-testid="mobile-sheet" onClick={(e) => e.stopPropagation()}>
+            <div className="wb-sheet-handle" aria-hidden="true" />
+            {mobileSheet === "chat" ? (
+              chatContent(() => setMobileSheet(null))
+            ) : (
+              <>
+                <div className="wb-drawer-head">
+                  <h2 className="serif">{t(drawerTitleKey[mobileSheet])}</h2>
+                  <button type="button" className="icon-btn wb-close-btn" onClick={() => setMobileSheet(null)} aria-label={t("drawerClose")}>
+                    <Icon name="close" size={16} />
+                  </button>
+                </div>
+                <div className="wb-drawer-scroll">
+                  {renderDrawerBody(mobileSheet)}
+                </div>
+              </>
+            )}
+          </div>
+        </div>
+      )}
+
+      <nav className="wb-mobile-bar" aria-label={t("workspaceDetails")}>
+        <button
+          type="button"
+          className="wb-mobile-btn"
+          aria-pressed={mobileSheet === "chat"}
+          data-mobile-nav="chat"
+          onClick={() => setMobileSheet((cur) => (cur === "chat" ? null : "chat"))}
+        >
+          <Icon name="chat" size={18} />
+          <span>{t("railAi")}</span>
+        </button>
+        {RAIL_TOOLS.map((tool) => (
+          <button
+            key={tool.id}
+            type="button"
+            className="wb-mobile-btn"
+            aria-pressed={mobileSheet === tool.id}
+            data-mobile-nav={tool.id}
+            onClick={() => openTool(tool.id, { toggle: true, mobile: true })}
+          >
+            <Icon name={tool.icon} size={18} />
+            <span>{t(tool.label)}</span>
+          </button>
+        ))}
+        <button
+          type="button"
+          className="wb-mobile-btn"
+          aria-pressed={mobileSheet === "budget"}
+          data-mobile-nav="budget"
+          onClick={() => openTool("budget", { toggle: true, mobile: true })}
+        >
+          <Icon name="wallet" size={18} />
+          <span>{t("railBudget")}</span>
+          {issueCount > 0 && <i className={`wb-rail-dot ${riskCount > 0 ? "risk" : "warn"}`} aria-hidden="true" />}
+        </button>
+      </nav>
     </div>
   );
 }

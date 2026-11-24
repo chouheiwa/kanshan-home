@@ -25,11 +25,12 @@ import {
 import { northText } from "@/lib/home/north";
 import type { CatalogItem, Design, Floorplan, Lang } from "@/lib/home/types";
 import { fmtArea, fmtRoomLen, unitsOf } from "@/lib/home/units";
+import { CollapsibleAdvanced, MetricStrip, PanelHeader, type PanelStatus } from "./PanelPrimitives";
 
 const L = {
   title: tr("Lighting & Sun Study", "灯光氛围与全年日照仿真", "燈光氛圍與全年日照模擬", "照明・年間日照シミュレーション"),
-  moodsHeading: tr("1. One-click lighting moods", "1. 一键灯光氛围", "1. 一鍵燈光氛圍", "1. ワンクリック照明モード"),
-  sunHeading: tr("2. Year-round sun path & penetration", "2. 全年日照进深与西晒模拟", "2. 全年日照進深與西斜模擬", "2. 年間日照・西日シミュレーター"),
+  moodsHeading: tr("One-click lighting moods", "一键灯光氛围", "一鍵燈光氛圍", "ワンクリック照明モード"),
+  sunHeading: tr("Year-round sun path & penetration", "全年日照进深与西晒模拟", "全年日照進深與西斜模擬", "年間日照・西日シミュレーター"),
   season: tr("Season", "节气", "節氣", "季節"),
   timeOfDay: tr("Solar time", "日照时段", "日照時段", "太陽時"),
   heatmap3d: tr("3D Lux heatmap", "3D 照度热力图", "3D 照度熱力圖", "3D 照度ヒートマップ"),
@@ -57,7 +58,7 @@ const L = {
   westHigh: tr("High west sun", "重度西晒", "重度西斜", "強い西日"),
   westMod: tr("Afternoon glare", "午后西晒", "午後西斜", "西日あり"),
   noWindow: tr("No window", "无外窗", "無外窗", "無窓"),
-  roomsHeading: tr("3. Room-by-room Lux & sun health check", "3. 逐房照度体检与防暗角建议", "3. 逐房照度體檢與防暗角建議", "3. 部屋別の照度診断・改善提案"),
+  roomsHeading: tr("Room-by-room Lux & sun health check", "逐房照度体检与防暗角建议", "逐房照度體檢與防暗角建議", "部屋別の照度診断・改善提案"),
   target: tr("Target", "参考标准", "參考標準", "推奨照度"),
   uniformity: tr("Uniformity", "均匀度", "均勻度", "均斉度"),
   sunHours: tr("Direct sun", "日均直晒", "日均直曬", "直射時間"),
@@ -84,6 +85,7 @@ type Props = {
   locked: boolean;
   onSave: (lighting: LightingSettings) => Promise<boolean>;
   onOpenNorth?: () => void;
+  onPreview?: (lighting: LightingSettings) => void;
 };
 
 function fmtHour(h: number): string {
@@ -93,11 +95,11 @@ function fmtHour(h: number): string {
 }
 
 function cellFill(normalized: number): string {
-  if (normalized < 0.35) return "#2563eb";
-  if (normalized < 0.65) return "#0d9488";
-  if (normalized < 0.95) return "#22c55e";
-  if (normalized < 1.2) return "#f59e0b";
-  return "#ef4444";
+  if (normalized < 0.35) return "#4a6b7c";
+  if (normalized < 0.65) return "#5d8278";
+  if (normalized < 0.95) return "#3d5a40";
+  if (normalized < 1.2) return "#b67c32";
+  return "#b23a26";
 }
 
 function LightingPlanSvg({
@@ -310,7 +312,7 @@ function LightingPlanSvg({
   );
 }
 
-export function LightingPanel({ fp, design, catalog, lang, locked, onSave, onOpenNorth }: Props) {
+export function LightingPanel({ fp, design, catalog, lang, locked, onSave, onOpenNorth, onPreview }: Props) {
   const initialSettings = useMemo(
     () => design.lighting ?? defaultLightingSettings(design.household),
     [design.lighting, design.household],
@@ -323,6 +325,10 @@ export function LightingPanel({ fp, design, catalog, lang, locked, onSave, onOpe
   useEffect(() => {
     setDraft(design.lighting ?? defaultLightingSettings(design.household));
   }, [design.id, design.lighting, design.household]);
+
+  useEffect(() => {
+    onPreview?.(draft);
+  }, [draft, onPreview]);
 
   useEffect(() => {
     if (selectedRoomId && !fp.rooms.some((r) => r.id === selectedRoomId)) {
@@ -408,49 +414,41 @@ export function LightingPanel({ fp, design, catalog, lang, locked, onSave, onOpe
   const { sun, marketProfile } = analysis.sunStudy;
   const hemiStr = marketProfile.latitude < 0 ? `${Math.abs(marketProfile.latitude)}°S` : `${marketProfile.latitude}°N`;
 
+  const lightStatus: PanelStatus =
+    saveState === "saving" ? "saving" : saveState === "saved" && !dirty ? "saved" : saveState === "failed" ? "error" : dirty ? "unsaved" : "idle";
+
   return (
     <div className="lighting-panel">
       {/* Header toolbar */}
       <div className="soft-card lighting-toolbar">
-        <div className="row-between">
-          <div>
-            <h3 className="serif">{L.title[lang]}</h3>
-            <p className="muted tiny">{analysis.explain[lang]}</p>
-          </div>
-          <div className="lighting-save-bar">
-            {dirty && <span className="muted tiny">{L.unsaved[lang]}</span>}
-            {saveState === "saved" && !dirty && <span className="chip ok">{L.saved[lang]} ✓</span>}
-            {saveState === "failed" && <span className="chip risk">{L.failed[lang]}</span>}
-            <button
-              type="button"
-              className="btn-pill primary small"
-              disabled={locked || saveState === "saving"}
-              onClick={() => void handleSave()}
-            >
-              {saveState === "saving" ? L.saving[lang] : L.save[lang]}
-            </button>
-          </div>
-        </div>
+        <PanelHeader
+          title={L.title[lang]}
+          subtitle={analysis.explain[lang]}
+          status={lightStatus}
+          lang={lang}
+          actions={
+            <div className="lighting-save-bar">
+              <button
+                type="button"
+                className="btn-pill primary small"
+                disabled={locked || saveState === "saving"}
+                onClick={() => void handleSave()}
+              >
+                {saveState === "saving" ? L.saving[lang] : L.save[lang]}
+              </button>
+            </div>
+          }
+        />
 
         {/* KPI summary bar */}
-        <div className="lighting-kpis">
-          <div className="lighting-kpi">
-            <small>{L.kpiScore[lang]}</small>
-            <b>{analysis.overallScore}/100</b>
-          </div>
-          <div className="lighting-kpi">
-            <small>{L.kpiPass[lang]}</small>
-            <b>{analysis.passCount}/{analysis.rooms.length}</b>
-          </div>
-          <div className="lighting-kpi">
-            <small>{L.kpiSun[lang]}</small>
-            <b>{analysis.sunStudy.avgDailySunHours} h</b>
-          </div>
-          <div className="lighting-kpi">
-            <small>{L.kpiPower[lang]}</small>
-            <b>{analysis.totalLightingWatts} W</b>
-          </div>
-        </div>
+        <MetricStrip
+          items={[
+            { label: L.kpiScore[lang], value: `${analysis.overallScore}/100`, tone: analysis.overallScore >= 80 ? "ok" : "warn" },
+            { label: L.kpiPass[lang], value: `${analysis.passCount}/${analysis.rooms.length}` },
+            { label: L.kpiSun[lang], value: `${analysis.sunStudy.avgDailySunHours} h` },
+            { label: L.kpiPower[lang], value: `${analysis.totalLightingWatts} W` },
+          ]}
+        />
       </div>
 
       {/* 1. Five one-click C-end lighting mood cards */}
@@ -592,10 +590,10 @@ export function LightingPanel({ fp, design, catalog, lang, locked, onSave, onOpe
               </button>
             ))}
             <span className="lighting-legend tiny muted">
-              <span><i style={{ background: "#2563eb" }} />{L.legendDark[lang]}</span>
-              <span><i style={{ background: "#22c55e" }} />{L.legendOk[lang]}</span>
-              <span><i style={{ background: "#ef4444" }} />{L.legendBright[lang]}</span>
-              <span><i style={{ background: "#f59e0b" }} />{L.legendSunPatch[lang]}</span>
+              <span><i style={{ background: "#4a6b7c" }} />{L.legendDark[lang]}</span>
+              <span><i style={{ background: "#3d5a40" }} />{L.legendOk[lang]}</span>
+              <span><i style={{ background: "#b23a26" }} />{L.legendBright[lang]}</span>
+              <span><i style={{ background: "#b67c32" }} />{L.legendSunPatch[lang]}</span>
             </span>
           </div>
           <LightingPlanSvg
@@ -610,14 +608,16 @@ export function LightingPanel({ fp, design, catalog, lang, locked, onSave, onOpe
         </div>
       </div>
 
-      {/* 3. Per-room Lux & Sun Health Cards */}
-      <div className="soft-card lighting-section">
-        <div className="row-between">
-          <h4>{L.roomsHeading[lang]}</h4>
-          {!analysis.kelvinConsistent && (
+      {/* 3. Per-room Lux & Sun Health Cards (progressive disclosure) */}
+      <CollapsibleAdvanced
+        title={L.roomsHeading[lang]}
+        badge={`${analysis.passCount}/${analysis.rooms.length}`}
+      >
+        {!analysis.kelvinConsistent && (
+          <div style={{ marginBottom: 8 }}>
             <span className="chip warn">{L.kelvinWarn[lang]} ({analysis.kelvinSpreadK}K)</span>
-          )}
-        </div>
+          </div>
+        )}
         <div className="lighting-room-grid">
           {analysis.rooms.map((rep: RoomIlluminanceReport) => {
             const sunRep = sunByRoom.get(rep.roomId);
@@ -755,7 +755,7 @@ export function LightingPanel({ fp, design, catalog, lang, locked, onSave, onOpe
             );
           })}
         </div>
-      </div>
+      </CollapsibleAdvanced>
     </div>
   );
 }

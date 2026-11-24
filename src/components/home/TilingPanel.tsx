@@ -36,9 +36,18 @@ import {
 } from "@/lib/home/tiling";
 import type { CatalogItem, Design, I18n, Lang, Units } from "@/lib/home/types";
 import { fmtArea, fmtRoomLen, fmtVolume, unitsOf } from "@/lib/home/units";
+import { CollapsibleAdvanced, PanelHeader, SegmentedTabs, type PanelStatus } from "./PanelPrimitives";
 import { PlanDiagram, type Drawing } from "./PlanTools";
 
 const C = {
+  panelTitle: tr("Tiling & Material Takeoff", "全屋铺砖与算料", "全屋鋪磚與算料", "タイル割付・積算"),
+  panelSub: tr(
+    "Pick floor & wall tiles per room, eliminate narrow slivers, and auto-calculate boxes & grout.",
+    "按房间选瓷砖地板规格与铺法，一键优排消除窄条砖并自动算出采购箱数与美缝。",
+    "按房間揀瓷磚地板規格與鋪法，一鍵優排消除窄條磚並自動計出採購箱數與美縫。",
+    "部屋ごとにタイル仕様と割付を選び、端材を最適化して箱数・目地を自動算出します。",
+  ),
+  advTitle: tr("Grout, wastage & start-point fine tuning", "进阶施工参数（缝宽/损耗/起铺点）", "進階施工參數（縫寬/損耗/起鋪點）", "目地・ロス率・割付起点（詳細）"),
   tabFloor: tr("Floor layout", "地面排砖", "地面排磚", "床レイアウト"),
   tabWall: tr("Wall & drill holes", "墙面贴砖与打孔", "牆面貼磚與開孔", "壁タイル・穴あけ"),
   tabBom: tr("Material BOM", "算料清单", "算料清單", "資材積算（BOM）"),
@@ -102,11 +111,11 @@ const C = {
 const SWATCHES = ["#e8e3da", "#dfd9cf", "#d4d7d4", "#cca47a", "#8f6346", "#dcd8d0", "#c9c5bc", "#f2efe9"];
 
 const JOINT_BADGE: Record<DoorJoint, { bg: string; fg: string }> = {
-  continuous: { bg: "#15803d", fg: "#ffffff" },
-  threshold: { bg: "#92400e", fg: "#ffffff" },
-  align: { bg: "#1d4ed8", fg: "#ffffff" },
-  strip: { bg: "#6b21a8", fg: "#ffffff" },
-  hard: { bg: "#57534e", fg: "#ffffff" },
+  continuous: { bg: "#3d5a40", fg: "#ffffff" },
+  threshold: { bg: "#8a5f2c", fg: "#ffffff" },
+  align: { bg: "#4a6b7c", fg: "#ffffff" },
+  strip: { bg: "#6c567b", fg: "#ffffff" },
+  hard: { bg: "#5b5048", fg: "#ffffff" },
 };
 
 type SubTab = "floor" | "wall" | "bom";
@@ -118,9 +127,10 @@ type Props = {
   catalog: Map<string, CatalogItem>;
   locked: boolean;
   onSave: (tiling: TilingSettings) => Promise<boolean>;
+  onPreview?: (tiling: TilingSettings) => void;
 };
 
-export function TilingPanel({ fp, design, lang, catalog, locked, onSave }: Props) {
+export function TilingPanel({ fp, design, lang, catalog, locked, onSave, onPreview }: Props) {
   const t = (x: I18n) => x[lang];
   const units: Units = unitsOf(design);
   const [subTab, setSubTab] = useState<SubTab>("floor");
@@ -149,6 +159,10 @@ export function TilingPanel({ fp, design, lang, catalog, locked, onSave }: Props
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [tilingKey]);
+
+  useEffect(() => {
+    onPreview?.(draft);
+  }, [draft, onPreview]);
 
   const elecPlan = useMemo(
     () => electricalPlan({ fp, placements: design.placements, utilityPoints: design.utilityPoints, settings: design.electric, market: design.market, lookup: (id) => catalog.get(id) }),
@@ -241,21 +255,33 @@ export function TilingPanel({ fp, design, lang, catalog, locked, onSave }: Props
   const span = Math.max(maxX - minX, maxZ - minZ);
   const totalSlivers = plan.rooms.reduce((s, r) => s + r.sliverCount, 0);
 
+  const tileStatus: PanelStatus =
+    saveState === "saving" ? "saving" : saveState === "saved" ? "saved" : saveState === "failed" ? "error" : dirty ? "unsaved" : "idle";
+
   return (
     <section className="elec-panel tiling-panel">
-      <div className="tiling-toolbar">
-        <nav className="mep-tabs" role="tablist" aria-label={t(C.tabFloor)}>
-          {([
-            ["floor", C.tabFloor, plan.rooms.length],
-            ["wall", C.tabWall, plan.bom.drillHoleCount],
-            ["bom", C.tabBom, plan.bom.lines.length],
-          ] as const).map(([id, label, badge]) => (
-            <button key={id} type="button" role="tab" aria-selected={subTab === id} onClick={() => setSubTab(id)}>
-              <span>{t(label)}</span>
-              {badge > 0 && <em className="tab-badge plain">{badge}</em>}
+      <div className="soft-card tiling-toolbar">
+        <PanelHeader
+          title={t(C.panelTitle)}
+          subtitle={t(C.panelSub)}
+          status={tileStatus}
+          lang={lang}
+          actions={
+            <button type="button" className="btn-pill primary small" disabled={locked || saveState === "saving" || (!dirty && !!design.tiling)} onClick={() => void handleSave()}>
+              {saveState === "saving" ? t(C.saving) : t(C.save)}
             </button>
-          ))}
-        </nav>
+          }
+        />
+        <SegmentedTabs
+          value={subTab}
+          onChange={setSubTab}
+          ariaLabel={t(C.tabFloor)}
+          items={[
+            { id: "floor", label: t(C.tabFloor), badge: plan.rooms.length },
+            { id: "wall", label: t(C.tabWall), badge: plan.bom.drillHoleCount },
+            { id: "bom", label: t(C.tabBom), badge: plan.bom.lines.length },
+          ]}
+        />
 
         <div className="tiling-actions">
           <button type="button" className="btn-pill ghost small" disabled={locked} onClick={handleOptimize}>
@@ -264,12 +290,6 @@ export function TilingPanel({ fp, design, lang, catalog, locked, onSave }: Props
           <button type="button" className="btn-pill ghost small" disabled={locked} onClick={handleResetDefaults}>
             {t(C.resetDefaults)}
           </button>
-          <button type="button" className="btn-pill primary small" disabled={locked || saveState === "saving" || (!dirty && !!design.tiling)} onClick={() => void handleSave()}>
-            {saveState === "saving" ? t(C.saving) : t(C.save)}
-          </button>
-          {saveState === "saved" && <span className="muted tiny" role="status">✓ {t(C.saved)}</span>}
-          {saveState === "failed" && <span className="tiny" role="status" style={{ color: "var(--risk)" }}>{t(C.failed)}</span>}
-          {dirty && !saveState && <span className="muted tiny">{t(C.unsaved)}</span>}
           {optFeedback && (
             <span className="chip ok" role="status">
               {t(C.optSummary)}: {optFeedback.before} → {optFeedback.after}
@@ -373,9 +393,9 @@ export function TilingPanel({ fp, design, lang, catalog, locked, onSave }: Props
             <div className="elec-legend small">
               <span><i style={{ background: activeRoomSpec?.color ?? "#e8e3da", border: "1px solid #999" }} />{t(C.legendFull)} ({plan.bom.totalFullTiles})</span>
               <span><i style={{ background: activeRoomSpec?.color ?? "#e8e3da", opacity: 0.55, border: "1px dashed #666" }} />{t(C.legendCut)} ({plan.bom.totalCutTiles})</span>
-              <span><i style={{ background: "#f59e0b" }} />{t(C.legendSliver)} ({totalSlivers})</span>
-              <span><i style={{ background: "#15803d" }} />{t(DOOR_JOINT_LABEL.continuous)}</span>
-              <span><i style={{ background: "#92400e" }} />{t(DOOR_JOINT_LABEL.threshold)}</span>
+              <span><i style={{ background: "#c27d38" }} />{t(C.legendSliver)} ({totalSlivers})</span>
+              <span><i style={{ background: "#3d5a40" }} />{t(DOOR_JOINT_LABEL.continuous)}</span>
+              <span><i style={{ background: "#8a5f2c" }} />{t(DOOR_JOINT_LABEL.threshold)}</span>
             </div>
             {continuousGroups.length > 0 && (
               <p className="muted tiny">
@@ -459,39 +479,6 @@ export function TilingPanel({ fp, design, lang, catalog, locked, onSave }: Props
                     onChange={(e) => patchRoomSpec(activeRoom.id, { tileH: Math.max(50, Number(e.target.value) || 600), presetId: undefined })}
                   />
                 </label>
-
-                <label>{t(C.groutMm)}
-                  <input
-                    type="number"
-                    min={0}
-                    max={15}
-                    step={0.5}
-                    value={activeRoomSpec.groutMm}
-                    disabled={locked}
-                    onChange={(e) => patchRoomSpec(activeRoom.id, { groutMm: Math.max(0, Number(e.target.value) || 0) })}
-                  />
-                </label>
-
-                <label>{t(C.wastage)}
-                  <input
-                    type="number"
-                    min={0}
-                    max={40}
-                    step={1}
-                    value={activeRoomSpec.wastagePct ?? 8}
-                    disabled={locked}
-                    onChange={(e) => patchRoomSpec(activeRoom.id, { wastagePct: Math.max(0, Number(e.target.value) || 0) })}
-                  />
-                </label>
-
-                <label>{t(C.groutColor)}
-                  <input
-                    type="color"
-                    value={activeRoomSpec.groutColor}
-                    disabled={locked}
-                    onChange={(e) => patchRoomSpec(activeRoom.id, { groutColor: e.target.value })}
-                  />
-                </label>
               </div>
 
               <div className="tiling-subrow">
@@ -525,14 +512,49 @@ export function TilingPanel({ fp, design, lang, catalog, locked, onSave }: Props
                   />
                   {t(C.skirting)}
                 </label>
-                <div className="tiling-nudge small">
+              </div>
+
+              <CollapsibleAdvanced title={t(C.advTitle)}>
+                <div className="elec-form">
+                  <label>{t(C.groutMm)}
+                    <input
+                      type="number"
+                      min={0}
+                      max={15}
+                      step={0.5}
+                      value={activeRoomSpec.groutMm}
+                      disabled={locked}
+                      onChange={(e) => patchRoomSpec(activeRoom.id, { groutMm: Math.max(0, Number(e.target.value) || 0) })}
+                    />
+                  </label>
+                  <label>{t(C.wastage)}
+                    <input
+                      type="number"
+                      min={0}
+                      max={40}
+                      step={1}
+                      value={activeRoomSpec.wastagePct ?? 8}
+                      disabled={locked}
+                      onChange={(e) => patchRoomSpec(activeRoom.id, { wastagePct: Math.max(0, Number(e.target.value) || 0) })}
+                    />
+                  </label>
+                  <label>{t(C.groutColor)}
+                    <input
+                      type="color"
+                      value={activeRoomSpec.groutColor}
+                      disabled={locked}
+                      onChange={(e) => patchRoomSpec(activeRoom.id, { groutColor: e.target.value })}
+                    />
+                  </label>
+                </div>
+                <div className="tiling-nudge small" style={{ marginTop: 8, marginLeft: 0 }}>
                   <span className="muted">{t(C.origin)}:</span>
                   <button type="button" className="btn-pill ghost tiny" disabled={locked} onClick={() => patchRoomSpec(activeRoom.id, { originX: Math.round(((activeRoomResult?.origin.x ?? 0) - 0.05) * 1000) / 1000, originZ: activeRoomResult?.origin.z ?? 0 })}>←</button>
                   <button type="button" className="btn-pill ghost tiny" disabled={locked} onClick={() => patchRoomSpec(activeRoom.id, { originX: Math.round(((activeRoomResult?.origin.x ?? 0) + 0.05) * 1000) / 1000, originZ: activeRoomResult?.origin.z ?? 0 })}>→</button>
                   <button type="button" className="btn-pill ghost tiny" disabled={locked} onClick={() => patchRoomSpec(activeRoom.id, { originX: activeRoomResult?.origin.x ?? 0, originZ: Math.round(((activeRoomResult?.origin.z ?? 0) - 0.05) * 1000) / 1000 })}>↑</button>
                   <button type="button" className="btn-pill ghost tiny" disabled={locked} onClick={() => patchRoomSpec(activeRoom.id, { originX: activeRoomResult?.origin.x ?? 0, originZ: Math.round(((activeRoomResult?.origin.z ?? 0) + 0.05) * 1000) / 1000 })}>↓</button>
                 </div>
-              </div>
+              </CollapsibleAdvanced>
             </div>
           )}
 

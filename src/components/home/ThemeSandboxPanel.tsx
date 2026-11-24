@@ -16,6 +16,7 @@ import {
   type StyleThemeId,
 } from "@/lib/home/themes";
 import type { Design, Floorplan, I18n, Lang } from "@/lib/home/types";
+import { PanelHeader } from "./PanelPrimitives";
 
 export type ThemeSandboxPanelProps = {
   fp: Floorplan;
@@ -147,22 +148,23 @@ export function ThemeSandboxPanel({ fp, design, lang, locked, onApply }: ThemeSa
     <div className="theme-sandbox" data-testid="theme-sandbox-panel">
       {/* Section 1: 5 Curated Style Themes */}
       <section className="soft-card theme-section">
-        <div className="row-between">
-          <div>
-            <h3 className="serif">{L.themesHeading[lang]}</h3>
-            <p className="muted small" style={{ margin: "2px 0 0" }}>{L.themesHint[lang]}</p>
-          </div>
-          {!design.cabinets?.items?.length && (
-            <label className="theme-check small">
-              <input
-                type="checkbox"
-                checked={ensureCabinets}
-                onChange={(e) => setEnsureCabinets(e.target.checked)}
-              />
-              <span>{L.includeCabinets[lang]}</span>
-            </label>
-          )}
-        </div>
+        <PanelHeader
+          title={L.themesHeading[lang]}
+          subtitle={L.themesHint[lang]}
+          lang={lang}
+          actions={
+            !design.cabinets?.items?.length ? (
+              <label className="theme-check small">
+                <input
+                  type="checkbox"
+                  checked={ensureCabinets}
+                  onChange={(e) => setEnsureCabinets(e.target.checked)}
+                />
+                <span>{L.includeCabinets[lang]}</span>
+              </label>
+            ) : undefined
+          }
+        />
 
         <div className="theme-grid">
           {STYLE_THEMES.map((preset) => {

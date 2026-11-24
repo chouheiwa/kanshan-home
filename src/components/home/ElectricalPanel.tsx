@@ -17,6 +17,7 @@ import {
 } from "@/lib/home/types";
 import { PlanDiagram, type Drawing } from "./PlanTools";
 import { bigInputOf, fmtArea, fmtRoomLen, metresFromBig, unitsOf } from "@/lib/home/units";
+import { PanelHeader, SegmentedTabs } from "./PanelPrimitives";
 import { RenoQuoteCard } from "./RenoQuoteCard";
 
 const C = {
@@ -158,9 +159,10 @@ type Props = {
   initialTab?: MepSubTab;
   onOpenUtilities?: (kind?: UtilityPoint["kind"]) => void;
   onSave: (electric: Record<string, unknown>) => Promise<boolean>;
+  hideRenoQuote?: boolean;
 };
 
-export function ElectricalPanel({ fp, design, lang, catalog, locked, initialTab, onOpenUtilities, onSave }: Props) {
+export function ElectricalPanel({ fp, design, lang, catalog, locked, initialTab, onOpenUtilities, onSave, hideRenoQuote = false }: Props) {
   const t = (x: I18n) => x[lang];
   const [subTab, setSubTab] = useState<MepSubTab>(initialTab ?? "electric");
   useEffect(() => { if (initialTab) setSubTab(initialTab); }, [initialTab]);
@@ -205,21 +207,22 @@ export function ElectricalPanel({ fp, design, lang, catalog, locked, initialTab,
 
   return (
     <section className="elec-panel">
-      <nav className="mep-tabs" role="tablist" aria-label={t(C.brief)}>
-        {([
-          ["electric", C.tabElectric, plan.circuits.length],
-          ["plumbing", C.tabPlumbing, plumb.runs.length || plumb.fixtures.length],
-          ["heating", C.tabHeating, heat.enabled ? heat.loops.length : mepBom.lines.length],
-          ["elevation", C.tabElevation, 0],
-        ] as const).map(([id, label, countBadge]) => (
-          <button key={id} type="button" role="tab" aria-selected={subTab === id} onClick={() => setSubTab(id)}>
-            <span>{t(label)}</span>
-            {countBadge > 0 && <em className="tab-badge plain">{countBadge}</em>}
-          </button>
-        ))}
-      </nav>
+      <div className="soft-card elec-card">
+        <PanelHeader title={t(C.brief)} lang={lang} />
+        <SegmentedTabs
+          value={subTab}
+          onChange={setSubTab}
+          ariaLabel={t(C.brief)}
+          items={[
+            { id: "electric", label: t(C.tabElectric), badge: plan.circuits.length },
+            { id: "plumbing", label: t(C.tabPlumbing), badge: plumb.runs.length || plumb.fixtures.length },
+            { id: "heating", label: t(C.tabHeating), badge: heat.enabled ? heat.loops.length : mepBom.lines.length },
+            { id: "elevation", label: t(C.tabElevation) },
+          ]}
+        />
+      </div>
 
-      <BriefForm key={JSON.stringify(design.electric ?? null) + fp.id + units} fp={fp} lang={lang} settings={plan.settings} market={design.market} locked={locked} onSave={onSave} open={!design.electric && subTab === "electric"} units={units} />
+      <BriefForm key={JSON.stringify(design.electric ?? null) + fp.id + units} fp={fp} lang={lang} settings={plan.settings} market={design.market} locked={locked} onSave={onSave} open={false} units={units} />
 
       {subTab === "electric" && (
         <>
@@ -354,7 +357,7 @@ export function ElectricalPanel({ fp, design, lang, catalog, locked, initialTab,
             <p className="muted small">{t(C.caution)}</p>
           </div>
 
-          <RenoQuoteCard design={design} plan={plan} fp={fp} lang={lang} locked={locked} mepBom={mepBom} />
+          {!hideRenoQuote && <RenoQuoteCard design={design} plan={plan} fp={fp} lang={lang} locked={locked} mepBom={mepBom} />}
         </>
       )}
 

@@ -93,6 +93,7 @@ export type PlanExportButtonsProps = {
   packPdfLabel?: string; // Stage 7
   packDxfLabel?: string; // Stage 7
   northDeg?: number;
+  menuLabel?: string;
 };
 
 /**
@@ -121,6 +122,7 @@ export function ExportPlanButtons({
   packPdfLabel,
   packDxfLabel,
   northDeg,
+  menuLabel,
 }: PlanExportButtonsProps) {
   const [busy, setBusy] = useState<"dxf" | "pdf" | "pack-pdf" | "pack-dxf" | null>(null);
   const lookup = catalogItems?.length
@@ -229,6 +231,44 @@ export function ExportPlanButtons({
     } finally {
       setBusy(null);
     }
+  }
+
+  if (menuLabel) {
+    return (
+      <details className="ex-menu no-print">
+        <summary className="btn-pill ghost small" data-testid="export-cad-menu">
+          {busy ? busyLabel : `${menuLabel} ▾`}
+        </summary>
+        <div className="ex-menu-pop">
+          {packPdfLabel && (
+            <button
+              type="button"
+              disabled={busy !== null}
+              onClick={() => void downloadPackPdf()}
+              data-testid="export-pack-pdf"
+            >
+              {busy === "pack-pdf" ? busyLabel : packPdfLabel}
+            </button>
+          )}
+          {packDxfLabel && (
+            <button
+              type="button"
+              disabled={busy !== null}
+              onClick={downloadPackDxf}
+              data-testid="export-pack-dxf"
+            >
+              {busy === "pack-dxf" ? busyLabel : packDxfLabel}
+            </button>
+          )}
+          <button type="button" disabled={busy !== null} onClick={() => void downloadPdf()}>
+            {busy === "pdf" ? busyLabel : pdfLabel}
+          </button>
+          <button type="button" disabled={busy !== null} onClick={downloadDxf}>
+            {busy === "dxf" ? busyLabel : dxfLabel}
+          </button>
+        </div>
+      </details>
+    );
   }
 
   return (
