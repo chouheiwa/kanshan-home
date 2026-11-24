@@ -1,0 +1,1289 @@
+"use client";
+
+// Stage 3: C-end Parametric Custom Cabinet Studio (Wardrobe / Kitchen / Entryway / TV Wall).
+// Intuitive building-block configurator with live SVG front elevation, transparent projection-vs-expanded-vs-factory
+// anti-pitfall cost breakdown, 2D cut-sheet utilization preview, and one-click DXF / CSV / glTF factory exports.
+import { useEffect, useMemo, useRef, useState } from "react";
+import { tr } from "@/lib/home/electric/labels";
+import {
+  BOARD_FORMATS,
+  BOARD_MATERIAL_LABEL,
+  BOARD_MATERIALS,
+  CABINET_KIND_LABEL,
+  CABINET_KINDS,
+  CABINET_PRESETS,
+  DOOR_STYLE_LABEL,
+  DOOR_STYLES,
+  GRAIN_DIR_LABEL,
+  GRAIN_DIRECTIONS,
+  HARDWARE_TIER_LABEL,
+  HARDWARE_TIERS,
+  ZONE_KIND_LABEL,
+  ZONE_KINDS,
+  buildCabinetBom,
+  createCabinetFromPreset,
+  decomposeCabinet,
+  exportCabinetBomToCsv,
+  exportCabinetsToGltf,
+  exportCutlistToDxf,
+  suggestCabinetsForFloorplan,
+  type BoardMaterial,
+  type CabinetKind,
+  type CabinetSettings,
+  type CabinetSpec,
+  type CutSheet,
+  type DoorStyle,
+  type GrainDirection,
+  type HardwareTier,
+  type ZoneConfig,
+  type ZoneKind,
+} from "@/lib/home/cabinet";
+import type { Design, Floorplan, Lang, Units } from "@/lib/home/types";
+import { fmtArea, fmtDims, fmtLen, fmtVolume, unitsOf } from "@/lib/home/units";
+import { money } from "./ui";
+
+const C = {
+  tabDesign: tr("Design & elevation", "柜体配置与立面", "櫃體配置與立面", "設計・立面プレビュー"),
+  tabCost: tr("Cost & anti-pitfall", "透明核价与防坑", "透明核價與防坑", "見積比較・注意点"),
+  tabCutlist: tr("Sheet cutlist & export", "板材排料与工厂导出", "板材排料與工廠導出", "板取り・工場データ出力"),
+  autoSuggest: tr("Auto-design for home", "按户型一键配柜", "按戶型一鍵配櫃", "間取りから自動提案"),
+  addPreset: tr("+ Add template…", "+ 添加柜体模板…", "+ 新增櫃體模板…", "+ テンプレートを追加…"),
+  save: tr("Save cabinets", "保存定制柜方案", "儲存訂造櫃方案", "収納プランを保存"),
+  saving: tr("Saving…", "保存中…", "儲存緊…", "保存中…"),
+  saved: tr("Saved", "已保存", "已儲存", "保存済み"),
+  unsaved: tr("Unsaved changes", "有未保存更改", "有未儲存更改", "未保存の変更あり"),
+  failed: tr("Could not save", "保存失败", "儲存失敗", "保存できませんでした"),
+  emptyHint: tr(
+    "No custom cabinets yet. Click “Auto-design for home” or add a wardrobe / kitchen template above.",
+    "还没有配置定制柜。点击上方「按户型一键配柜」或选择一个衣柜/橱柜模板开始。",
+    "仲未配置訂造櫃。撳上方「按戶型一鍵配櫃」或揀一個衣櫃/櫥櫃模板開始。",
+    "カスタム収納がまだありません。「間取りから自動提案」またはテンプレートから追加してください。",
+  ),
+  duplicate: tr("Duplicate", "复制", "複製", "複製"),
+  remove: tr("Delete", "删除", "刪除", "削除"),
+  peekInside: tr("Show interior", "透视内部格局", "透視內部格局", "内部を表示"),
+  showDoors: tr("Closed doors", "关闭门板外观", "關閉門板外觀", "扉を閉じて表示"),
+  room: tr("Room", "所属房间", "所屬房間", "配置する部屋"),
+  unassigned: tr("Unassigned", "未绑定房间", "未綁定房間", "未指定"),
+  kind: tr("Cabinet type", "柜体品类", "櫃體品類", "キャビネット種別"),
+  width: tr("Width", "柜宽", "櫃闊", "幅"),
+  height: tr("Height", "柜高", "櫃高", "高さ"),
+  depth: tr("Depth", "柜深", "櫃深", "奥行"),
+  material: tr("Board material", "板材材质", "板材材質", "板材素材"),
+  doorStyle: tr("Door style", "门板工艺", "門板工藝", "扉デザイン"),
+  hardware: tr("Hardware tier", "五金档位", "五金檔位", "金物グレード"),
+  grain: tr("Wood grain", "木纹方向", "木紋方向", "木目方向"),
+  backThick: tr("Back panel", "背板厚度", "背板厚度", "背板厚"),
+  back9: tr("9mm dado (recommended)", "9mm 插槽背板（推荐）", "9mm 插槽背板（推薦）", "9mm 溝入れ（推奨）"),
+  back5: tr("5mm thin back (budget)", "5mm 薄背板（不推荐）", "5mm 薄背板（不推薦）", "5mm 薄板（非推奨）"),
+  carcassColor: tr("Carcass colour", "柜体色", "櫃體色", "本体色"),
+  doorColor: tr("Door colour", "门板色", "門板色", "扉色"),
+  zonesTitle: tr("Internal building blocks (bays)", "内部格局分区（积木式组合）", "內部格局分區（積木式組合）", "内部レイアウト区画"),
+  addZone: tr("+ Add bay", "+ 增加分区", "+ 增加分區", "+ 区画を追加"),
+  shelves: tr("Shelves", "层板", "層板", "棚板"),
+  drawers: tr("Drawers", "抽屉", "抽屜", "引出し"),
+  ratio: tr("Width share", "宽度比例", "闊度比例", "幅比率"),
+  projCard: tr("Showroom projection quote", "展厅按「投影面积」报价参考", "展廳按「投影面積」報價參考", "店舗の投影面積見積目安"),
+  expCard: tr("Showroom expanded quote", "展厅按「展开面积」报价参考", "展廳按「展開面積」報價參考", "店舗の展開面積見積目安"),
+  factoryCard: tr("GBA / Foshan factory direct", "佛山定制厂拆单直供估算", "佛山訂造廠拆單直供估算", "工場ダイレクト明細見積"),
+  ratioBadge: tr("Expanded / Projection", "展开 / 投影比", "展開 / 投影比", "展開 / 投影比"),
+  pitfallTitle: tr("Homeowner anti-pitfall checks", "业主避坑核对清单", "業主避坑核對清單", "見積もりチェックポイント"),
+  freightTitle: tr("Flat-pack shipping & landed estimate", "平板拆装出口与到岸参考", "平板拆裝出口與到岸參考", "フラットパック輸送・到着目安"),
+  estLanded: tr("Est. landed total", "预估含运税安装到岸", "預估連運稅安裝到岸", "輸送・関税・組立込目安"),
+  localRetail: tr("Local custom retail", "当地同类定制参考", "當地同類訂造參考", "現地オーダー参考価格"),
+  volumeWeight: tr("Flat-pack volume / weight", "平板包装体积 / 毛重", "平板包裝體積 / 毛重", "梱包体積 / 重量"),
+  hwTitle: tr("Itemized hardware BOM", "五金配件明细清单", "五金配件明細清單", "金物明細（BOM）"),
+  colItem: tr("Hardware", "五金名称", "五金名稱", "金物名"),
+  colQty: tr("Qty", "数量", "數量", "数量"),
+  colUnit: tr("Unit (CNY)", "单价", "單價", "単価"),
+  colSub: tr("Subtotal", "小计", "小計", "小計"),
+  howCalc: tr("Transparent cost breakdown", "算价明细说明", "算價明細說明", "積算の内訳"),
+  boardFormat: tr("Sheet format", "原板规格", "原板規格", "定尺板サイズ"),
+  kpiSheets: tr("Total sheets", "原板总张数", "原板總張數", "必要板枚数"),
+  kpiUtil: tr("Board utilization", "排料利用率", "排料利用率", "歩留まり"),
+  kpiOffcuts: tr("Reusable offcuts", "可用余料", "可用餘料", "再利用端材"),
+  kpiEdge: tr("PUR edge banding", "PUR 封边总长", "PUR 封邊總長", "エッジ材延長"),
+  downloadDxf: tr("Download DXF cutlist", "下载工厂 DXF 排料图", "下載工廠 DXF 排料圖", "DXF板取り図を出力"),
+  downloadCsv: tr("Download CSV BOM", "下载 CSV 板件/五金表", "下載 CSV 板件/五金表", "CSV部品表を出力"),
+  downloadGltf: tr("Download 3D glTF", "下载 3D glTF 模型", "下載 3D glTF 模型", "3D glTFを出力"),
+  legendPart: tr("Nested panel", "排料板件", "排料板件", "配置部材"),
+  legendOffcut: tr("Reusable offcut", "可回收余料", "可回收餘料", "再利用端材"),
+  legendGrain: tr("[G] Grain locked · [R] Rotated", "[G] 顺纹锁定 · [R] 已旋转", "[G] 順紋鎖定 · [R] 已旋轉", "[G] 木目固定・[R] 回転済"),
+  sheetGroup: {
+    carcass: tr("Carcass", "柜体板", "櫃體板", "本体板"),
+    door: tr("Door", "门板", "門板", "扉板"),
+    back: tr("Back", "背板", "背板", "背板"),
+  },
+};
+
+const CARCASS_SWATCHES = ["#e8dfd2", "#ebe8e2", "#dfc9ac", "#c9a87c", "#9c7a56", "#d8d4cc"];
+const DOOR_SWATCHES = ["#f3efe8", "#ede7dc", "#d9dfd8", "#cad4dc", "#7b7873", "#c8a986", "#4a4642"];
+
+type SubTab = "design" | "cost" | "cutlist";
+
+type Props = {
+  fp: Floorplan;
+  design: Design;
+  lang: Lang;
+  locked: boolean;
+  onSave: (cabinets: CabinetSettings) => Promise<boolean>;
+};
+
+function triggerDownload(filename: string, content: string, mime: string) {
+  const blob = new Blob([content], { type: mime });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+/** Crisp SVG Front Elevation preview of a single custom cabinet (with optional X-ray door toggle). */
+function CabinetElevationSvg({
+  spec,
+  units,
+  lang,
+  peekInside,
+}: {
+  spec: CabinetSpec;
+  units: Units;
+  lang: Lang;
+  peekInside: boolean;
+}) {
+  const W = spec.widthMm;
+  const H = spec.heightMm;
+  const padX = Math.max(240, W * 0.14);
+  const padY = Math.max(220, H * 0.12);
+  const vbW = W + padX * 2;
+  const vbH = H + padY * 2;
+  const ox = padX;
+  const oy = padY;
+  const T = spec.carcassThicknessMm;
+  const kick = spec.kind === "kitchen_wall" ? 0 : spec.toeKickMm;
+  const innerW = Math.max(200, W - 2 * T);
+  const innerH = Math.max(200, H - kick - 2 * T);
+  const zones = spec.zones.length ? spec.zones : [{ id: "z1", kind: "shelves" as const, widthRatio: 1, shelves: 3 }];
+  const divCount = Math.max(0, zones.length - 1);
+  const totalRatio = zones.reduce((s, z) => s + Math.max(0.2, z.widthRatio), 0);
+  const usableW = Math.max(150 * zones.length, innerW - divCount * T);
+
+  const bayLayouts: { zone: ZoneConfig; x: number; w: number; idx: number }[] = [];
+  let cx = ox + T;
+  zones.forEach((zone, idx) => {
+    const bw = (usableW * Math.max(0.2, zone.widthRatio)) / totalRatio;
+    bayLayouts.push({ zone, x: cx, w: bw, idx });
+    cx += bw + T;
+  });
+
+  const showClosedDoors = !peekInside && spec.doorStyle !== "open";
+  const fontSize = Math.max(46, Math.min(72, Math.max(W, H) * 0.028));
+
+  return (
+    <svg
+      className="cab-elev-svg"
+      viewBox={`0 0 ${vbW} ${vbH}`}
+      role="img"
+      aria-label={`${CABINET_KIND_LABEL[spec.kind][lang]} ${fmtDims([W / 1000, spec.depthMm / 1000, H / 1000], units)}`}
+    >
+      {/* Subtle floor line */}
+      <line
+        x1={ox - padX * 0.45}
+        y1={oy + H}
+        x2={ox + W + padX * 0.45}
+        y2={oy + H}
+        stroke="#b7aea0"
+        strokeWidth={6}
+        strokeDasharray="18 12"
+      />
+
+      {/* Outer carcass shell */}
+      <rect x={ox} y={oy} width={W} height={H} fill={spec.carcassColor} stroke="#5a5248" strokeWidth={8} rx={4} />
+
+      {/* Toe-kick recess */}
+      {kick > 0 && (
+        <rect
+          x={ox + T}
+          y={oy + H - kick}
+          width={innerW}
+          height={kick}
+          fill="#787066"
+          fillOpacity={0.32}
+          stroke="#5a5248"
+          strokeWidth={4}
+        />
+      )}
+
+      {/* Interior shadow cavity */}
+      <rect
+        x={ox + T}
+        y={oy + T}
+        width={innerW}
+        height={innerH}
+        fill="#2e2923"
+        fillOpacity={0.07}
+      />
+
+      {/* Interior zones (dividers, shelves, rods, drawers, appliance niches) */}
+      {bayLayouts.map(({ zone, x, w, idx }) => {
+        const yTop = oy + T;
+        const yBot = oy + H - kick - T;
+        const drawers = zone.drawers ?? (zone.kind === "drawers" ? 3 : 0);
+        const drawerH = drawers > 0 ? Math.min(innerH * 0.52, drawers * 185) / drawers : 0;
+        const drawerZoneH = drawers * drawerH;
+        const shelves =
+          zone.shelves ??
+          (zone.kind === "shoe_rack"
+            ? 6
+            : zone.kind === "hanging_long" || zone.kind === "hanging_double"
+            ? 1
+            : zone.kind === "tv_niche"
+            ? 1
+            : 3);
+        const rods =
+          zone.hangingRods ?? (zone.kind === "hanging_double" ? 2 : zone.kind === "hanging_long" ? 1 : 0);
+        const availH = Math.max(120, innerH - drawerZoneH);
+
+        return (
+          <g key={zone.id}>
+            {/* Right divider */}
+            {idx < bayLayouts.length - 1 && (
+              <rect x={x + w} y={yTop} width={T} height={innerH} fill={spec.carcassColor} stroke="#6d6458" strokeWidth={4} />
+            )}
+
+            {/* Drawers at bottom of bay */}
+            {Array.from({ length: drawers }).map((_, di) => {
+              const dy = yBot - (di + 1) * drawerH;
+              return (
+                <g key={`dr-${di}`}>
+                  <rect
+                    x={x + 8}
+                    y={dy + 6}
+                    width={Math.max(20, w - 16)}
+                    height={Math.max(20, drawerH - 12)}
+                    fill={spec.doorColor}
+                    stroke="#6d6458"
+                    strokeWidth={4}
+                    rx={3}
+                  />
+                  <line
+                    x1={x + w * 0.36}
+                    y1={dy + drawerH * 0.42}
+                    x2={x + w * 0.64}
+                    y2={dy + drawerH * 0.42}
+                    stroke="#5a5248"
+                    strokeWidth={8}
+                    strokeLinecap="round"
+                  />
+                </g>
+              );
+            })}
+
+            {/* Shelves */}
+            {Array.from({ length: shelves }).map((_, si) => {
+              let sy: number;
+              if (zone.kind === "hanging_long" || zone.kind === "hanging_double") {
+                sy = yTop + 360 + si * 320;
+              } else if (zone.kind === "tv_niche") {
+                sy = yTop + 400 + si * 300;
+              } else {
+                sy = yTop + (availH * (si + 1)) / (shelves + 1);
+              }
+              sy = Math.max(yTop + 80, Math.min(yBot - drawerZoneH - 40, sy));
+              return (
+                <rect
+                  key={`sh-${si}`}
+                  x={x + 2}
+                  y={sy}
+                  width={Math.max(10, w - 4)}
+                  height={T}
+                  fill={spec.carcassColor}
+                  stroke="#6d6458"
+                  strokeWidth={3}
+                />
+              );
+            })}
+
+            {/* Hanging rods */}
+            {Array.from({ length: rods }).map((_, ri) => {
+              const ry =
+                ri === 0
+                  ? yTop + 450
+                  : yTop + 450 + Math.max(360, (availH - 450) * 0.52);
+              return (
+                <g key={`rd-${ri}`}>
+                  <line
+                    x1={x + 14}
+                    y1={Math.min(yBot - drawerZoneH - 80, ry)}
+                    x2={x + w - 14}
+                    y2={Math.min(yBot - drawerZoneH - 80, ry)}
+                    stroke="#6b7280"
+                    strokeWidth={14}
+                    strokeLinecap="round"
+                  />
+                </g>
+              );
+            })}
+
+            {/* TV or Appliance niche indicator */}
+            {(zone.kind === "tv_niche" || zone.kind === "appliance_bay") && (
+              <g>
+                <rect
+                  x={x + w * 0.12}
+                  y={yTop + Math.max(460, availH * 0.34)}
+                  width={w * 0.76}
+                  height={Math.min(620, availH * 0.44)}
+                  fill="#2c3036"
+                  fillOpacity={0.85}
+                  rx={12}
+                />
+                <text
+                  x={x + w / 2}
+                  y={yTop + Math.max(460, availH * 0.34) + Math.min(620, availH * 0.44) / 2 + fontSize * 0.3}
+                  textAnchor="middle"
+                  fontSize={fontSize * 0.85}
+                  fill="#f3f4f6"
+                >
+                  {zone.kind === "tv_niche" ? "TV" : (zone.applianceLabel || "APP").toUpperCase()}
+                </text>
+              </g>
+            )}
+
+            {/* Closed door overlay (semi-transparent glass when glass_alu) */}
+            {showClosedDoors &&
+              spec.doorStyle !== "sliding" &&
+              zone.kind !== "open_display" &&
+              zone.kind !== "tv_niche" &&
+              !(spec.kind === "kitchen_base" && zone.kind === "drawers") && (() => {
+                const leafCount = zone.doorCount ?? (w <= 580 ? 1 : 2);
+                const leafW = (w - (leafCount + 1) * 6) / leafCount;
+                const isGlass = spec.doorStyle === "glass_alu";
+                return Array.from({ length: leafCount }).map((_, li) => {
+                  const lx = x + 6 + li * (leafW + 6);
+                  const hx = leafCount === 2 ? lx + (li === 0 ? leafW - 36 : 36) : lx + leafW - 36;
+                  const hy = spec.kind === "kitchen_wall" ? yBot - 160 : yTop + innerH * 0.48;
+                  return (
+                    <g key={`drleaf-${li}`}>
+                      <rect
+                        x={lx}
+                        y={yTop + 4}
+                        width={leafW}
+                        height={innerH - 8}
+                        fill={isGlass ? "#93a5b1" : spec.doorColor}
+                        fillOpacity={isGlass ? 0.38 : 0.94}
+                        stroke={isGlass ? "#3b4046" : "#6b6257"}
+                        strokeWidth={isGlass ? 10 : 5}
+                        rx={3}
+                      />
+                      {spec.doorStyle === "shaker" && (
+                        <rect
+                          x={lx + 42}
+                          y={yTop + 46}
+                          width={Math.max(10, leafW - 84)}
+                          height={Math.max(20, innerH - 92)}
+                          fill="none"
+                          stroke="#8d8376"
+                          strokeWidth={4}
+                        />
+                      )}
+                      <line
+                        x1={hx}
+                        y1={hy - 70}
+                        x2={hx}
+                        y2={hy + 70}
+                        stroke="#4b4640"
+                        strokeWidth={11}
+                        strokeLinecap="round"
+                      />
+                    </g>
+                  );
+                });
+              })()}
+          </g>
+        );
+      })}
+
+      {/* Sliding doors overlay */}
+      {showClosedDoors && spec.doorStyle === "sliding" && (() => {
+        const leaves = W >= 2400 ? 3 : 2;
+        const leafW = innerW / leaves + 18;
+        return Array.from({ length: leaves }).map((_, li) => {
+          const lx = ox + T + li * ((innerW - leafW) / Math.max(1, leaves - 1));
+          return (
+            <g key={`sl-${li}`}>
+              <rect
+                x={lx}
+                y={oy + T + 8}
+                width={leafW}
+                height={innerH - 16}
+                fill={spec.doorColor}
+                fillOpacity={0.92}
+                stroke="#5f574d"
+                strokeWidth={7}
+              />
+              <line
+                x1={lx + (li === 0 ? 40 : leafW - 40)}
+                y1={oy + H * 0.44}
+                x2={lx + (li === 0 ? 40 : leafW - 40)}
+                y2={oy + H * 0.56}
+                stroke="#4b4640"
+                strokeWidth={10}
+                strokeLinecap="round"
+              />
+            </g>
+          );
+        });
+      })()}
+
+      {/* Top Width Dimension */}
+      <line x1={ox} y1={oy - 70} x2={ox + W} y2={oy - 70} stroke="#3b523e" strokeWidth={5} />
+      <line x1={ox} y1={oy - 95} x2={ox} y2={oy - 45} stroke="#3b523e" strokeWidth={5} />
+      <line x1={ox + W} y1={oy - 95} x2={ox + W} y2={oy - 45} stroke="#3b523e" strokeWidth={5} />
+      <text x={ox + W / 2} y={oy - 95} textAnchor="middle" fontSize={fontSize} fontWeight={600} fill="#2d3b2e">
+        {fmtLen(W / 1000, units)}
+      </text>
+
+      {/* Right Height Dimension */}
+      <line x1={ox + W + 75} y1={oy} x2={ox + W + 75} y2={oy + H} stroke="#3b523e" strokeWidth={5} />
+      <line x1={ox + W + 50} y1={oy} x2={ox + W + 100} y2={oy} stroke="#3b523e" strokeWidth={5} />
+      <line x1={ox + W + 50} y1={oy + H} x2={ox + W + 100} y2={oy + H} stroke="#3b523e" strokeWidth={5} />
+      <text
+        x={ox + W + 115}
+        y={oy + H / 2}
+        textAnchor="middle"
+        fontSize={fontSize}
+        fontWeight={600}
+        fill="#2d3b2e"
+        transform={`rotate(90 ${ox + W + 115} ${oy + H / 2})`}
+      >
+        {fmtLen(H / 1000, units)}
+      </text>
+    </svg>
+  );
+}
+
+/** 2D Cut-Sheet SVG Visualizer showing nested panels, grain-lock indicators, and reusable offcuts. */
+function CutSheetSvg({ sheet }: { sheet: CutSheet }) {
+  const pad = 45;
+  const vbW = sheet.boardWidthMm + pad * 2;
+  const vbH = sheet.boardLengthMm + pad * 2;
+
+  return (
+    <svg
+      className="cab-sheet-svg"
+      viewBox={`0 0 ${vbW} ${vbH}`}
+      role="img"
+      aria-label={`Sheet #${sheet.sheetIndex} ${sheet.boardWidthMm}x${sheet.boardLengthMm}mm`}
+    >
+      {/* Raw sheet background */}
+      <rect
+        x={pad}
+        y={pad}
+        width={sheet.boardWidthMm}
+        height={sheet.boardLengthMm}
+        fill="#f2ede4"
+        stroke="#5a5248"
+        strokeWidth={6}
+      />
+
+      {/* Reusable offcuts (dashed green) */}
+      {sheet.offcuts.map((o, i) => (
+        <g key={`off-${i}`}>
+          <rect
+            x={pad + o.xMm}
+            y={pad + o.yMm}
+            width={o.widthMm}
+            height={o.lengthMm}
+            fill="#dcfce7"
+            fillOpacity={0.55}
+            stroke="#15803d"
+            strokeWidth={4}
+            strokeDasharray="16 10"
+          />
+          {o.widthMm >= 180 && o.lengthMm >= 160 && (
+            <text
+              x={pad + o.xMm + o.widthMm / 2}
+              y={pad + o.yMm + o.lengthMm / 2 + 12}
+              textAnchor="middle"
+              fontSize={32}
+              fill="#166534"
+            >
+              {o.widthMm}×{o.lengthMm}
+            </text>
+          )}
+        </g>
+      ))}
+
+      {/* Nested panel parts */}
+      {sheet.placements.map((p, i) => {
+        const fontSize = Math.max(24, Math.min(44, Math.min(p.widthMm, p.lengthMm) * 0.17));
+        const fill =
+          p.role === "door" || p.role === "drawer_front"
+            ? "#d9e7dc"
+            : p.role === "back" || p.role === "drawer_bottom"
+            ? "#e3e8ee"
+            : "#ecd9bf";
+        return (
+          <g key={`${p.partId}-${p.instanceIndex}-${i}`}>
+            <rect
+              x={pad + p.xMm}
+              y={pad + p.yMm}
+              width={p.widthMm}
+              height={p.lengthMm}
+              fill={fill}
+              stroke="#3b362f"
+              strokeWidth={4}
+            />
+            {p.widthMm >= 110 && p.lengthMm >= 110 && (
+              <>
+                <text
+                  x={pad + p.xMm + p.widthMm / 2}
+                  y={pad + p.yMm + p.lengthMm / 2 - fontSize * 0.15}
+                  textAnchor="middle"
+                  fontSize={fontSize}
+                  fontWeight={600}
+                  fill="#241e18"
+                >
+                  {p.role.toUpperCase()}
+                  {p.grainLock ? " [G]" : p.rotated ? " [R]" : ""}
+                </text>
+                <text
+                  x={pad + p.xMm + p.widthMm / 2}
+                  y={pad + p.yMm + p.lengthMm / 2 + fontSize * 0.95}
+                  textAnchor="middle"
+                  fontSize={fontSize * 0.82}
+                  fill="#524a42"
+                >
+                  {p.widthMm}×{p.lengthMm}
+                </text>
+              </>
+            )}
+          </g>
+        );
+      })}
+    </svg>
+  );
+}
+
+export function CabinetStudio({ fp, design, lang, locked, onSave }: Props) {
+  const units = unitsOf(design);
+  const initialSettings = useMemo<CabinetSettings>(
+    () =>
+      design.cabinets
+        ? structuredClone(design.cabinets)
+        : { items: [], boardFormatId: "std_1220x2440", kerfMm: 3, minOffcutMm: 150 },
+    [design.cabinets],
+  );
+
+  const [draft, setDraft] = useState<CabinetSettings>(initialSettings);
+  const [selectedId, setSelectedId] = useState<string>(initialSettings.items[0]?.id ?? "");
+  const [subTab, setSubTab] = useState<SubTab>("design");
+  const [peekInside, setPeekInside] = useState(true);
+  const [activeSheetIdx, setActiveSheetIdx] = useState(0);
+  const [saveState, setSaveState] = useState<"idle" | "saving" | "saved" | "error">("idle");
+
+  // Sync when switching designs or after external update
+  const savingSelfRef = useRef(false);
+  const savedKey = JSON.stringify(design.cabinets ?? null);
+  useEffect(() => {
+    const next = design.cabinets
+      ? structuredClone(design.cabinets)
+      : { items: [], boardFormatId: "std_1220x2440", kerfMm: 3, minOffcutMm: 150 };
+    setDraft(next);
+    setSelectedId((prev) => (next.items.some((c) => c.id === prev) ? prev : (next.items[0]?.id ?? "")));
+    if (savingSelfRef.current) {
+      savingSelfRef.current = false;
+    } else {
+      setSaveState("idle");
+    }
+  }, [design.id, design.floorplanRevision, savedKey]);
+
+  const dirty = useMemo(() => JSON.stringify(draft) !== JSON.stringify(initialSettings), [draft, initialSettings]);
+  const bom = useMemo(() => buildCabinetBom(draft, design.market), [draft, design.market]);
+  const selected = useMemo(
+    () => draft.items.find((c) => c.id === selectedId) ?? draft.items[0] ?? null,
+    [draft.items, selectedId],
+  );
+  const selectedDec = useMemo(() => (selected ? decomposeCabinet(selected) : null), [selected]);
+
+  const updateSelected = (patch: Partial<CabinetSpec>) => {
+    if (!selected) return;
+    setDraft((prev) => ({
+      ...prev,
+      items: prev.items.map((c) => (c.id === selected.id ? { ...c, ...patch } : c)),
+    }));
+    setSaveState("idle");
+  };
+
+  const updateZone = (zoneId: string, patch: Partial<ZoneConfig>) => {
+    if (!selected) return;
+    updateSelected({
+      zones: selected.zones.map((z) => (z.id === zoneId ? { ...z, ...patch } : z)),
+    });
+  };
+
+  const addZone = () => {
+    if (!selected || selected.zones.length >= 6) return;
+    const nextIdx = selected.zones.length + 1;
+    updateSelected({
+      zones: [...selected.zones, { id: `z${Date.now().toString(36).slice(-4)}${nextIdx}`, kind: "shelves", widthRatio: 1, shelves: 3 }],
+    });
+  };
+
+  const removeZone = (zoneId: string) => {
+    if (!selected || selected.zones.length <= 1) return;
+    updateSelected({ zones: selected.zones.filter((z) => z.id !== zoneId) });
+  };
+
+  const addFromPreset = (presetId: string) => {
+    if (!presetId) return;
+    const id = `cab-${Date.now().toString(36).slice(-5)}`;
+    const nextItem = createCabinetFromPreset(presetId, { id });
+    setDraft((prev) => ({ ...prev, items: [...prev.items, nextItem] }));
+    setSelectedId(id);
+    setSaveState("idle");
+  };
+
+  const duplicateSelected = () => {
+    if (!selected || draft.items.length >= 24) return;
+    const id = `cab-${Date.now().toString(36).slice(-5)}`;
+    const copy: CabinetSpec = { ...structuredClone(selected), id, name: selected.name ? `${selected.name} 2` : undefined };
+    setDraft((prev) => ({ ...prev, items: [...prev.items, copy] }));
+    setSelectedId(id);
+    setSaveState("idle");
+  };
+
+  const removeSelected = () => {
+    if (!selected) return;
+    const remaining = draft.items.filter((c) => c.id !== selected.id);
+    setDraft((prev) => ({ ...prev, items: remaining }));
+    setSelectedId(remaining[0]?.id ?? "");
+    setSaveState("idle");
+  };
+
+  const autoGenerate = () => {
+    const suggested = suggestCabinetsForFloorplan(fp, design.electric?.ceilingH ?? 2.6);
+    setDraft(suggested);
+    setSelectedId(suggested.items[0]?.id ?? "");
+    setActiveSheetIdx(0);
+    setSaveState("idle");
+  };
+
+  const handleSave = async () => {
+    if (locked) return;
+    savingSelfRef.current = true;
+    setSaveState("saving");
+    const ok = await onSave(draft);
+    if (!ok) savingSelfRef.current = false;
+    setSaveState(ok ? "saved" : "error");
+  };
+
+  const roomName = (roomId?: string) => fp.rooms.find((r) => r.id === roomId)?.name[lang];
+  const curCode = bom.cost.currency;
+  const fmtLocal = (cny: number) => money(curCode, cny * bom.cost.perCny);
+  const activeSheet = bom.layout.sheets[Math.min(activeSheetIdx, Math.max(0, bom.layout.sheets.length - 1))];
+
+  return (
+    <div className="cab-studio">
+      {/* Top Toolbar */}
+      <div className="soft-card cab-toolbar">
+        <div className="cab-actions">
+          <div className="seg-tabs" role="tablist">
+            {(
+              [
+                ["design", C.tabDesign[lang]],
+                ["cost", C.tabCost[lang]],
+                ["cutlist", C.tabCutlist[lang]],
+              ] as const
+            ).map(([k, label]) => (
+              <button
+                key={k}
+                type="button"
+                role="tab"
+                aria-selected={subTab === k}
+                className={subTab === k ? "active" : ""}
+                onClick={() => setSubTab(k)}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+          <button type="button" className="btn-pill ghost small" disabled={locked} onClick={autoGenerate}>
+            ✨ {C.autoSuggest[lang]}
+          </button>
+          <select
+            className="cab-preset-select"
+            value=""
+            disabled={locked || draft.items.length >= 24}
+            aria-label={C.addPreset[lang]}
+            onChange={(e) => addFromPreset(e.target.value)}
+          >
+            <option value="" disabled>
+              {C.addPreset[lang]}
+            </option>
+            {CABINET_PRESETS.map((p) => (
+              <option key={p.id} value={p.id}>
+                {p.label[lang]}
+              </option>
+            ))}
+          </select>
+          <button
+            type="button"
+            className="btn-pill primary small"
+            disabled={locked || saveState === "saving" || !dirty}
+            onClick={() => void handleSave()}
+          >
+            {saveState === "saving" ? C.saving[lang] : C.save[lang]}
+          </button>
+          <span className="muted tiny" role="status">
+            {saveState === "saved"
+              ? `✓ ${C.saved[lang]}`
+              : saveState === "error"
+              ? C.failed[lang]
+              : dirty
+              ? C.unsaved[lang]
+              : ""}
+          </span>
+        </div>
+
+        {/* Cabinet Strip */}
+        {draft.items.length > 0 && (
+          <div className="cab-pills">
+            {draft.items.map((c) => {
+              const rName = roomName(c.roomId);
+              return (
+                <button
+                  key={c.id}
+                  type="button"
+                  className={`scope-chip${selected?.id === c.id ? " active" : ""}`}
+                  onClick={() => setSelectedId(c.id)}
+                >
+                  {c.name || CABINET_KIND_LABEL[c.kind][lang]}
+                  {rName ? ` · ${rName}` : ""} · {fmtLen(c.widthMm / 1000, units)}
+                </button>
+              );
+            })}
+          </div>
+        )}
+      </div>
+
+      {!draft.items.length ? (
+        <div className="soft-card cab-empty">
+          <p className="muted">{C.emptyHint[lang]}</p>
+          <div className="cab-preset-grid">
+            {CABINET_PRESETS.slice(0, 6).map((p) => (
+              <button
+                key={p.id}
+                type="button"
+                className="cab-preset-card"
+                disabled={locked}
+                onClick={() => addFromPreset(p.id)}
+              >
+                <b>{p.label[lang]}</b>
+                <small className="muted">{p.blurb[lang]}</small>
+              </button>
+            ))}
+          </div>
+        </div>
+      ) : (
+        <>
+          {/* TAB 1: DESIGN & ELEVATION */}
+          {subTab === "design" && selected && selectedDec && (
+            <div className="cab-design-grid">
+              <div className="soft-card cab-preview-card">
+                <div className="row-between">
+                  <div>
+                    <h4 className="serif">
+                      {selected.name || CABINET_KIND_LABEL[selected.kind][lang]}
+                    </h4>
+                    <small className="muted">
+                      {fmtDims([selected.widthMm / 1000, selected.depthMm / 1000, selected.heightMm / 1000], units)} ·{" "}
+                      {fmtArea(selectedDec.projectionAreaM2, units)} → {fmtArea(selectedDec.expandedPanelAreaM2, units)} (
+                      {selectedDec.expandedToProjectionRatio}×)
+                    </small>
+                  </div>
+                  <div className="cab-inline-btns">
+                    <button
+                      type="button"
+                      className="btn-pill ghost small"
+                      onClick={() => setPeekInside((v) => !v)}
+                    >
+                      {peekInside ? C.showDoors[lang] : C.peekInside[lang]}
+                    </button>
+                    <button type="button" className="btn-pill ghost small" disabled={locked} onClick={duplicateSelected}>
+                      {C.duplicate[lang]}
+                    </button>
+                    <button type="button" className="btn-pill ghost small danger" disabled={locked} onClick={removeSelected}>
+                      {C.remove[lang]}
+                    </button>
+                  </div>
+                </div>
+                <CabinetElevationSvg spec={selected} units={units} lang={lang} peekInside={peekInside} />
+              </div>
+
+              <div className="soft-card cab-controls-card">
+                <div className="cab-form-grid">
+                  <label className="field">
+                    <span>{C.room[lang]}</span>
+                    <select
+                      value={selected.roomId ?? ""}
+                      disabled={locked}
+                      onChange={(e) => updateSelected({ roomId: e.target.value || undefined })}
+                    >
+                      <option value="">{C.unassigned[lang]}</option>
+                      {fp.rooms.map((r) => (
+                        <option key={r.id} value={r.id}>
+                          {r.name[lang]}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <label className="field">
+                    <span>{C.kind[lang]}</span>
+                    <select
+                      value={selected.kind}
+                      disabled={locked}
+                      onChange={(e) => updateSelected({ kind: e.target.value as CabinetKind })}
+                    >
+                      {CABINET_KINDS.map((k) => (
+                        <option key={k} value={k}>
+                          {CABINET_KIND_LABEL[k][lang]}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <label className="field">
+                    <span>
+                      {C.width[lang]} · <b>{fmtLen(selected.widthMm / 1000, units)}</b>
+                    </span>
+                    <input
+                      type="range"
+                      min={600}
+                      max={4200}
+                      step={50}
+                      value={selected.widthMm}
+                      disabled={locked}
+                      onChange={(e) => updateSelected({ widthMm: Number(e.target.value) })}
+                    />
+                  </label>
+                  <label className="field">
+                    <span>
+                      {C.height[lang]} · <b>{fmtLen(selected.heightMm / 1000, units)}</b>
+                    </span>
+                    <input
+                      type="range"
+                      min={500}
+                      max={2700}
+                      step={50}
+                      value={selected.heightMm}
+                      disabled={locked}
+                      onChange={(e) => updateSelected({ heightMm: Number(e.target.value) })}
+                    />
+                  </label>
+                  <label className="field">
+                    <span>
+                      {C.depth[lang]} · <b>{fmtLen(selected.depthMm / 1000, units)}</b>
+                    </span>
+                    <input
+                      type="range"
+                      min={280}
+                      max={750}
+                      step={20}
+                      value={selected.depthMm}
+                      disabled={locked}
+                      onChange={(e) => updateSelected({ depthMm: Number(e.target.value) })}
+                    />
+                  </label>
+                  <label className="field">
+                    <span>{C.material[lang]}</span>
+                    <select
+                      value={selected.material}
+                      disabled={locked}
+                      onChange={(e) => updateSelected({ material: e.target.value as BoardMaterial })}
+                    >
+                      {BOARD_MATERIALS.map((m) => (
+                        <option key={m} value={m}>
+                          {BOARD_MATERIAL_LABEL[m][lang]}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <label className="field">
+                    <span>{C.doorStyle[lang]}</span>
+                    <select
+                      value={selected.doorStyle}
+                      disabled={locked}
+                      onChange={(e) => updateSelected({ doorStyle: e.target.value as DoorStyle })}
+                    >
+                      {DOOR_STYLES.map((ds) => (
+                        <option key={ds} value={ds}>
+                          {DOOR_STYLE_LABEL[ds][lang]}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <label className="field">
+                    <span>{C.hardware[lang]}</span>
+                    <select
+                      value={selected.hardwareTier}
+                      disabled={locked}
+                      onChange={(e) => updateSelected({ hardwareTier: e.target.value as HardwareTier })}
+                    >
+                      {HARDWARE_TIERS.map((ht) => (
+                        <option key={ht} value={ht}>
+                          {HARDWARE_TIER_LABEL[ht][lang]}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <label className="field">
+                    <span>{C.grain[lang]}</span>
+                    <select
+                      value={selected.grainDirection}
+                      disabled={locked}
+                      onChange={(e) => updateSelected({ grainDirection: e.target.value as GrainDirection })}
+                    >
+                      {GRAIN_DIRECTIONS.map((g) => (
+                        <option key={g} value={g}>
+                          {GRAIN_DIR_LABEL[g][lang]}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <label className="field">
+                    <span>{C.backThick[lang]}</span>
+                    <select
+                      value={selected.backThicknessMm}
+                      disabled={locked}
+                      onChange={(e) => updateSelected({ backThicknessMm: Number(e.target.value) })}
+                    >
+                      <option value={9}>{C.back9[lang]}</option>
+                      <option value={5}>{C.back5[lang]}</option>
+                    </select>
+                  </label>
+                </div>
+
+                {/* Colour swatches */}
+                <div className="tiling-subrow">
+                  <div className="tiling-swatches">
+                    <span className="muted tiny">{C.carcassColor[lang]}</span>
+                    {CARCASS_SWATCHES.map((col) => (
+                      <button
+                        key={col}
+                        type="button"
+                        className={`tiling-swatch${selected.carcassColor === col ? " on" : ""}`}
+                        style={{ background: col }}
+                        disabled={locked}
+                        aria-label={col}
+                        onClick={() => updateSelected({ carcassColor: col })}
+                      />
+                    ))}
+                  </div>
+                  <div className="tiling-swatches">
+                    <span className="muted tiny">{C.doorColor[lang]}</span>
+                    {DOOR_SWATCHES.map((col) => (
+                      <button
+                        key={col}
+                        type="button"
+                        className={`tiling-swatch${selected.doorColor === col ? " on" : ""}`}
+                        style={{ background: col }}
+                        disabled={locked}
+                        aria-label={col}
+                        onClick={() => updateSelected({ doorColor: col })}
+                      />
+                    ))}
+                  </div>
+                </div>
+
+                {/* Building-block zones */}
+                <div className="cab-zones">
+                  <div className="row-between">
+                    <b className="tiny">{C.zonesTitle[lang]}</b>
+                    <button
+                      type="button"
+                      className="btn-pill ghost small"
+                      disabled={locked || selected.zones.length >= 6}
+                      onClick={addZone}
+                    >
+                      {C.addZone[lang]}
+                    </button>
+                  </div>
+                  <div className="cab-zone-list">
+                    {selected.zones.map((z, idx) => (
+                      <div key={z.id} className="cab-zone-row">
+                        <span className="cab-zone-num">#{idx + 1}</span>
+                        <select
+                          value={z.kind}
+                          disabled={locked}
+                          onChange={(e) => updateZone(z.id, { kind: e.target.value as ZoneKind })}
+                        >
+                          {ZONE_KINDS.map((zk) => (
+                            <option key={zk} value={zk}>
+                              {ZONE_KIND_LABEL[zk][lang]}
+                            </option>
+                          ))}
+                        </select>
+                        <label className="tiny">
+                          {C.shelves[lang]}
+                          <input
+                            type="number"
+                            min={0}
+                            max={8}
+                            value={z.shelves ?? 2}
+                            disabled={locked}
+                            onChange={(e) => updateZone(z.id, { shelves: Number(e.target.value) })}
+                          />
+                        </label>
+                        <label className="tiny">
+                          {C.drawers[lang]}
+                          <input
+                            type="number"
+                            min={0}
+                            max={6}
+                            value={z.drawers ?? 0}
+                            disabled={locked}
+                            onChange={(e) => updateZone(z.id, { drawers: Number(e.target.value) })}
+                          />
+                        </label>
+                        <button
+                          type="button"
+                          className="icon-btn"
+                          disabled={locked || selected.zones.length <= 1}
+                          aria-label={C.remove[lang]}
+                          onClick={() => removeZone(z.id)}
+                        >
+                          ×
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* TAB 2: TRANSPARENT COST & ANTI-PITFALL */}
+          {subTab === "cost" && (
+            <div className="cab-cost-stack">
+              <div className="cab-compare-grid">
+                <div className="soft-card cab-price-card">
+                  <span className="muted tiny">{C.projCard[lang]}</span>
+                  <b className="cab-price-big">¥{Math.round(bom.cost.projectionQuoteCny).toLocaleString("en")}</b>
+                  <small className="muted">
+                    {fmtLocal(bom.cost.projectionQuoteCny)} · {fmtArea(bom.cost.projectionAreaM2, units)}
+                  </small>
+                </div>
+                <div className="soft-card cab-price-card warn">
+                  <span className="muted tiny">{C.expCard[lang]}</span>
+                  <b className="cab-price-big">¥{Math.round(bom.cost.expandedQuoteCny).toLocaleString("en")}</b>
+                  <small className="muted">
+                    {fmtLocal(bom.cost.expandedQuoteCny)} · {fmtArea(bom.cost.expandedAreaM2, units)} ({C.ratioBadge[lang]}{" "}
+                    <b>{bom.cost.expandedRatio}×</b>)
+                  </small>
+                </div>
+                <div className="soft-card cab-price-card best">
+                  <span className="muted tiny">{C.factoryCard[lang]}</span>
+                  <b className="cab-price-big">¥{Math.round(bom.cost.factoryDirectCny).toLocaleString("en")}</b>
+                  <small className="muted">
+                    {fmtLocal(bom.cost.factoryDirectCny)} · {bom.totalSheets} {C.kpiSheets[lang]} ({bom.layout.overallUtilizationPct}%)
+                  </small>
+                </div>
+              </div>
+
+              {bom.cost.pitfallAlerts.length > 0 && (
+                <div className="soft-card cab-pitfalls">
+                  <h4>🛡 {C.pitfallTitle[lang]}</h4>
+                  <ul>
+                    {bom.cost.pitfallAlerts.map((a, i) => (
+                      <li key={i}>{a[lang]}</li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+
+              <div className="soft-card">
+                <h4>{C.freightTitle[lang]}</h4>
+                <div className="tiling-kpis">
+                  <div className="tiling-kpi">
+                    <span className="muted tiny">{C.estLanded[lang]}</span>
+                    <b>{money(curCode, bom.cost.factoryLandedLocal)}</b>
+                  </div>
+                  <div className="tiling-kpi">
+                    <span className="muted tiny">{C.localRetail[lang]}</span>
+                    <b>
+                      {money(curCode, bom.cost.localRetailLowLocal)}–{money(curCode, bom.cost.localRetailHighLocal)}
+                    </b>
+                  </div>
+                  <div className="tiling-kpi">
+                    <span className="muted tiny">{C.volumeWeight[lang]}</span>
+                    <b>
+                      {fmtVolume(bom.flatPackCbm, units)} · {bom.flatPackWeightKg} kg
+                    </b>
+                  </div>
+                </div>
+                <details className="tiling-explain">
+                  <summary>{C.howCalc[lang]}</summary>
+                  <ul>
+                    {bom.cost.explain.map((e, i) => (
+                      <li key={i} className="muted tiny">
+                        {e[lang]}
+                      </li>
+                    ))}
+                  </ul>
+                </details>
+              </div>
+
+              <div className="soft-card">
+                <h4>{C.hwTitle[lang]}</h4>
+                <table className="cab-table">
+                  <thead>
+                    <tr>
+                      <th>{C.colItem[lang]}</th>
+                      <th>{C.colQty[lang]}</th>
+                      <th>{C.colUnit[lang]}</th>
+                      <th>{C.colSub[lang]}</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {bom.hardwareSummary.map((h) => (
+                      <tr key={`${h.kind}-${h.tier}`}>
+                        <td>{h.label[lang]}</td>
+                        <td>
+                          {h.qty} {h.unit[lang]}
+                        </td>
+                        <td>¥{h.unitPriceCny}</td>
+                        <td>¥{Math.round(h.totalCny).toLocaleString("en")}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )}
+
+          {/* TAB 3: 2D CUT-SHEET PREVIEW & FACTORY EXPORTS */}
+          {subTab === "cutlist" && (
+            <div className="cab-cutlist-stack">
+              <div className="soft-card">
+                <div className="cab-actions">
+                  <label className="inline-field">
+                    <span>{C.boardFormat[lang]}</span>
+                    <select
+                      value={draft.boardFormatId ?? "std_1220x2440"}
+                      disabled={locked}
+                      onChange={(e) => {
+                        setDraft((prev) => ({ ...prev, boardFormatId: e.target.value }));
+                        setActiveSheetIdx(0);
+                        setSaveState("idle");
+                      }}
+                    >
+                      {BOARD_FORMATS.map((bf) => (
+                        <option key={bf.id} value={bf.id}>
+                          {bf.label[lang]}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <button
+                    type="button"
+                    className="btn-pill primary small"
+                    onClick={() =>
+                      triggerDownload(
+                        `kanshan-cabinets-cutlist-${design.id}.dxf`,
+                        exportCutlistToDxf(bom.layout, { title: `Kanshan Cabinet Cutlist (${bom.totalSheets} sheets)` }),
+                        "application/dxf",
+                      )
+                    }
+                  >
+                    ⬇ {C.downloadDxf[lang]}
+                  </button>
+                  <button
+                    type="button"
+                    className="btn-pill ghost small"
+                    onClick={() =>
+                      triggerDownload(
+                        `kanshan-cabinets-bom-${design.id}.csv`,
+                        exportCabinetBomToCsv(bom, lang),
+                        "text/csv;charset=utf-8",
+                      )
+                    }
+                  >
+                    ⬇ {C.downloadCsv[lang]}
+                  </button>
+                  <button
+                    type="button"
+                    className="btn-pill ghost small"
+                    onClick={() =>
+                      triggerDownload(
+                        `kanshan-cabinets-${design.id}.gltf`,
+                        JSON.stringify(exportCabinetsToGltf(bom.decompositions), null, 2),
+                        "model/gltf+json",
+                      )
+                    }
+                  >
+                    ⬇ {C.downloadGltf[lang]}
+                  </button>
+                </div>
+
+                <div className="tiling-kpis" style={{ marginTop: 10 }}>
+                  <div className="tiling-kpi">
+                    <span className="muted tiny">{C.kpiSheets[lang]}</span>
+                    <b>{bom.totalSheets}</b>
+                  </div>
+                  <div className="tiling-kpi">
+                    <span className="muted tiny">{C.kpiUtil[lang]}</span>
+                    <b>{bom.layout.overallUtilizationPct}%</b>
+                  </div>
+                  <div className="tiling-kpi">
+                    <span className="muted tiny">{C.kpiOffcuts[lang]}</span>
+                    <b>
+                      {bom.layout.reusableOffcutCount} ({bom.layout.reusableOffcutAreaM2} m²)
+                    </b>
+                  </div>
+                  <div className="tiling-kpi">
+                    <span className="muted tiny">{C.kpiEdge[lang]}</span>
+                    <b>{bom.totalEdgeBandingM} m</b>
+                  </div>
+                </div>
+                <p className="muted tiny" style={{ marginTop: 8 }}>
+                  {bom.layout.explain[lang]}
+                </p>
+              </div>
+
+              {bom.layout.sheets.length > 0 && activeSheet && (
+                <div className="soft-card">
+                  <div className="cab-pills" style={{ marginBottom: 10 }}>
+                    {bom.layout.sheets.map((sh, idx) => (
+                      <button
+                        key={sh.sheetIndex}
+                        type="button"
+                        className={`scope-chip${idx === activeSheetIdx ? " active" : ""}`}
+                        onClick={() => setActiveSheetIdx(idx)}
+                      >
+                        #{sh.sheetIndex} · {C.sheetGroup[sh.materialGroup][lang]} {sh.thicknessMm}mm · {sh.utilizationPct}%
+                      </button>
+                    ))}
+                  </div>
+                  <div className="cab-sheet-legend muted tiny">
+                    <span>
+                      <i style={{ background: "#ecd9bf" }} />
+                      {C.legendPart[lang]}
+                    </span>
+                    <span>
+                      <i style={{ background: "#dcfce7", border: "1px dashed #15803d" }} />
+                      {C.legendOffcut[lang]}
+                    </span>
+                    <span>{C.legendGrain[lang]}</span>
+                  </div>
+                  <CutSheetSvg sheet={activeSheet} />
+                </div>
+              )}
+            </div>
+          )}
+        </>
+      )}
+    </div>
+  );
+}

@@ -1,6 +1,8 @@
 // 给工厂的询价单（简体中文）：按工厂分组，写清规格、数量、目标价、交期、包装和带电要求。
 // 商品名在目录里是繁体 / 粤语用词，这里换成内地工厂习惯的简体叫法。
 import { findItem } from "./catalog";
+import { buildCabinetBom } from "./cabinet"; // Stage 3
+import { BOARD_MATERIAL_LABEL, CABINET_KIND_LABEL, DOOR_STYLE_LABEL, HARDWARE_TIER_LABEL } from "./cabinet/presets"; // Stage 3
 import { CN_NAME, findMarket } from "./markets";
 import { factoryRequirements } from "./rules";
 import type { CatalogItem, Design, Household, Market, RfqSnapshot, RfqSnapshotLine } from "./types";
@@ -106,7 +108,7 @@ export function buildRfqs(d: Design, opts: { replyUrl?: (no: string) => string }
     byFactory.set(it.factory, list);
   }
   let i = 0;
-  return [...byFactory].map(([factory, lines]) => {
+  const out: Rfq[] = [...byFactory].map(([factory, lines]) => {
     i++;
     const no = rfqNo(d.id, i);
     const city = lines[0].item.city;
@@ -147,6 +149,111 @@ export function buildRfqs(d: Design, opts: { replyUrl?: (no: string) => string }
     ].join("\n");
     return { no, factory: factory.replace(" (sample)", ""), city, lines, requirements: req, leadDays: lead, text };
   });
+  // Stage 3: Append custom cabinet factory RFQ when design has configured cabinets
+  const cabRfq = buildCabinetRfq(d, i + 1, opts);
+  if (cabRfq) out.push(cabRfq);
+  return out;
+}
+
+// Stage 3: Custom cabinet factory RFQ builder (cleanly appended when design.cabinets has items)
+export const CABINET_FACTORY_NAME = "佛山顺德全屋定制板式厂";
+
+function cabinetMaterialTag(m: string): string {
+  switch (m) {
+    case "plywood_multi":
+      return "ENF 多层实木板";
+    case "osb_enf":
+      return "ENF 级欧松板 (OSB)";
+    case "mdf_lacquer":
+      return "MDF lacquer";
+    case "solid_oak":
+      return "solid oak";
+    default:
+      return "ENF particle board";
+  }
+}
+
+export function buildCabinetRfq(d: Design, index: number, opts: { replyUrl?: (no: string) => string } = {}): Rfq | null {
+  if (!d.cabinets?.items?.length) return null;
+  const m = findMarket(d.market)!;
+  const bom = buildCabinetBom(d.cabinets, d.market);
+  const no = rfqNo(d.id, index);
+  const city = "佛山顺德";
+  const lead = 25;
+  const totalExp = bom.decompositions.reduce((s, dec) => s + dec.expandedPanelAreaM2, 0) || 1;
+
+  const lines: RfqLine[] = bom.decompositions.map((dec) => {
+    const share = dec.expandedPanelAreaM2 / totalExp;
+    const priceCny = Math.max(200, Math.round((bom.cost.factoryDirectCny * share) / 10) * 10);
+    const cbm = Math.max(0.05, Math.round(bom.flatPackCbm * share * 100) / 100);
+    const kindCN = CABINET_KIND_LABEL[dec.spec.kind]["zh-Hans"];
+    const nameCN = dec.spec.name ? `${kindCN}（${dec.spec.name}）` : `${kindCN} ${Math.round(dec.spec.widthMm / 10)}cm`;
+    const id = `CAB-CUSTOM-${dec.spec.id.toUpperCase()}`;
+    const item: CatalogItem = {
+      id,
+      category: dec.spec.kind === "wardrobe" ? "wardrobe" : "cabinet",
+      shape: dec.spec.kind === "wardrobe" ? "wardrobe" : "cabinet",
+      name: {
+        en: dec.spec.name || CABINET_KIND_LABEL[dec.spec.kind].en,
+        "zh-Hans": nameCN,
+        "zh-Hant": dec.spec.name || CABINET_KIND_LABEL[dec.spec.kind]["zh-Hant"],
+        ja: dec.spec.name || CABINET_KIND_LABEL[dec.spec.kind].ja,
+      },
+      styles: ["modern"],
+      w: dec.spec.widthMm / 1000,
+      d: dec.spec.depthMm / 1000,
+      h: dec.spec.heightMm / 1000,
+      color: dec.spec.doorColor,
+      material: cabinetMaterialTag(dec.spec.material),
+      priceCny,
+      factory: CABINET_FACTORY_NAME,
+      city,
+      leadDays: lead,
+      cbm,
+      wallAligned: true,
+    };
+    return { item, nameCN, qty: 1, target: targetPrice(item) };
+  });
+
+  const boardFmt = bom.layout.boardFormat;
+  const hwText = bom.hardwareSummary
+    .map((h) => `${h.label["zh-Hans"]}×${h.qty}${h.unit["zh-Hans"]}`)
+    .join("，");
+  const specSummary = bom.settings.items
+    .map(
+      (c, idx) =>
+        `#${idx + 1} ${CABINET_KIND_LABEL[c.kind]["zh-Hans"]}（${BOARD_MATERIAL_LABEL[c.material]["zh-Hans"]} / ${DOOR_STYLE_LABEL[c.doorStyle]["zh-Hans"]} / ${HARDWARE_TIER_LABEL[c.hardwareTier]["zh-Hans"]} / 背板 ${c.backThicknessMm}mm）`,
+    )
+    .join("；");
+
+  const req = [
+    `板材开料：按 ${boardFmt.widthMm}×${boardFmt.lengthMm}mm 原板排料共需 ${bom.totalSheets} 张（柜体 ${bom.layout.byGroup.carcass.sheets} 张 / 门板 ${bom.layout.byGroup.door.sheets} 张 / 背板 ${bom.layout.byGroup.back.sheets} 张，利用率 ${bom.layout.overallUtilizationPct}%），随单附 DXF 排料图与 CSV 板件清单。`,
+    `封边工艺：PUR 封边共 ${bom.totalEdgeBandingM} 米（柜体 1mm / 门板四边 2mm 同色激光/PUR 封边），背板采用插槽工艺。`,
+    `五金明细：${hwText || "按标准缓冲五金配套"}。`,
+    `工艺配置：${specSummary}。`,
+    `平板出口包装：预估平放打包装箱体积约 ${bom.flatPackCbm} m³、毛重约 ${bom.flatPackWeightKg} kg；每块板件贴编号标签，出口五层纸箱 + 珍珠棉 + 护角，外加免熏蒸木架（ISPM-15 / IPPC 标识）。`,
+    `交期与验货：请确认 ${lead} 天内完成开料封边并试装拍照验货，送至广州/佛山拼箱集货仓。`,
+    ...(opts.replyUrl ? [`在线回价：请打开 ${opts.replyUrl(no)} 逐项填写单价和条件（也可以直接回复微信）。`] : []),
+  ];
+
+  const text = [
+    `【定制柜体询价单】${no}`,
+    `致：${CABINET_FACTORY_NAME}（${city}）`,
+    `项目：海外业主全屋定制柜体（平板拆装），目的地 ${CN_NAME[m.code] ?? m.code}，共 ${lines.length} 组柜体 / ${bom.totalPanels} 块板件 / ${bom.totalSheets} 张原板`,
+    "",
+    "序号 | 型号 | 品名 | 规格（宽×深×高 cm） | 材质 | 数量 | 目标出厂价（元/组）",
+    ...lines.map(
+      (l, k) =>
+        `${k + 1} | ${l.item.id} | ${l.nameCN} | ${Math.round(l.item.w * 100)}×${Math.round(l.item.d * 100)}×${Math.round(l.item.h * 100)} | ${materialCN(l.item.material)} | ${l.qty} | ${l.target}`,
+    ),
+    "",
+    "定制生产与出口包装要求：",
+    ...req.map((r, k) => `${k + 1}. ${r}`),
+    "",
+    "（本询价单由看山家装定制柜工坊生成；原板张数与价格为拆单估算，请以工厂复尺及正式报价为准。）",
+  ].join("\n");
+
+  return { no, factory: CABINET_FACTORY_NAME, city, lines, requirements: req, leadDays: lead, text };
 }
 
 const WOOD_RE = /oak|walnut|pine|beech|ash|wood/i;
@@ -234,7 +341,31 @@ export function snapshotRfq(rfq: Rfq, marketCode: string, household?: Household)
 export function rfqFromSnapshot(snap: RfqSnapshot): Rfq {
   const lines: RfqLine[] = snap.lines.flatMap((l) => {
     const it = findItem(l.id);
-    return it ? [{ item: it, nameCN: l.nameCN, qty: l.qty, target: l.target }] : [];
+    if (it) return [{ item: it, nameCN: l.nameCN, qty: l.qty, target: l.target }];
+    // Stage 3: restore custom cabinet RFQ lines cleanly from snapshot
+    if (l.id.startsWith("CAB-CUSTOM-")) {
+      const dims = l.size.split("×").map((n) => Number(n) / 100);
+      const synth: CatalogItem = {
+        id: l.id,
+        category: "cabinet",
+        shape: "cabinet",
+        name: { en: l.nameCN, "zh-Hans": l.nameCN, "zh-Hant": l.nameCN, ja: l.nameCN },
+        styles: ["modern"],
+        w: dims[0] || 1.2,
+        d: dims[1] || 0.6,
+        h: dims[2] || 2.4,
+        color: l.color || "#f0ece4",
+        material: l.material,
+        priceCny: Math.round(l.target / 0.92),
+        factory: snap.factory,
+        city: snap.city,
+        leadDays: snap.leadDays,
+        cbm: 0.4,
+        wallAligned: true,
+      };
+      return [{ item: synth, nameCN: l.nameCN, qty: l.qty, target: l.target }];
+    }
+    return [];
   });
   return {
     no: snap.no,

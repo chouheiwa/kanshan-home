@@ -30,6 +30,7 @@ import { CALCULATOR_IDS, estimateWholeHomeMaterials, type CalculatorId, type Fas
 import { HEATING_PATTERNS, HEATING_SYSTEMS, heatingPlan, mergeHeatingSettings } from "../home/heating";
 import { buildMepBom } from "../home/mepBom";
 import { auditRenovationContract } from "../home/contractAudit";
+import { CABINET_TOOL_DEFS, isCabinetTool, runCabinetTool } from "../home/cabinet/agentTools";
 import {
   DOOR_JOINTS,
   FLOOR_PRESETS,
@@ -51,7 +52,7 @@ export const TOOL_DEFS: ToolDef[] = [
     type: "function",
     function: {
       name: "show_result",
-      description: "Show an actionable result in the conversation. Use upload to ask the user to attach a floor plan, walls to show unverified wall clues, panorama for an interactive 360° room, panorama-image to open the 360° render exporter, utilities for saved route sketches or the point editor, electrical for the electrical design, plumbing for the plumbing design, tiling for the tiling layout & BOM, or design for the current layout.",
+      description: "Show an actionable result in the conversation. Use upload to ask the user to attach a floor plan, walls to show unverified wall clues, panorama for an interactive 360° room, panorama-image to open the 360° render exporter, utilities for saved route sketches or the point editor, electrical for the electrical design, plumbing for the plumbing design, heating for underfloor heating & MEP BOM, tiling for the tiling layout & BOM, cabinets for the custom cabinet studio, or design for the current layout.",
       parameters: { type: "object", properties: { kind: { type: "string", enum: RESULT_KINDS }, room_id: { type: "string" } }, required: ["kind"] },
     },
   },
@@ -496,6 +497,8 @@ export const TOOL_DEFS: ToolDef[] = [
       },
     },
   },
+  // Stage 3: Custom Cabinet Studio tools
+  ...CABINET_TOOL_DEFS,
 ];
 
 let seq = 0;
@@ -528,6 +531,10 @@ export async function runTool(name: string, args: Record<string, unknown>, ctx: 
     data: { error: `This turn is limited to rooms ${scope!.join(", ")}; ${roomId || "that room"} is outside. Leave it unchanged, or tell the user to add it to the selected rooms.`, selected_rooms: scope },
   });
   const units = unitsOf(d);
+
+  if (isCabinetTool(name)) {
+    return runCabinetTool(name, args, { design: d, scope: scope ?? undefined });
+  }
 
   switch (name) {
     case "set_finishes": {

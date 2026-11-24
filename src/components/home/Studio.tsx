@@ -21,6 +21,7 @@ import { QuoteGloss } from "./QuoteGloss";
 import { explainBudget } from "@/lib/home/budgetExplain";
 import type { AgentEvent, Budget, CatalogItem, ChatArtifact, ComplianceIssue, Design, Finishes, Floorplan, ImportedFloorplan, Lang, Market, Placement, ToolTrace, UtilityPoint } from "@/lib/home/types";
 import type { TilingSettings } from "@/lib/home/tiling/types";
+import type { CabinetSettings } from "@/lib/home/cabinet/types"; // Stage 3
 import type { HomeSummary, PlanSummary } from "@/lib/home/summary";
 import { BRIEF_KEY, Brand, Icon, LangSwitch, PlanOutlineSvg, checkLabel, count, money, rememberLang } from "./ui";
 import { BudgetExtras, FreightQuoteCard, PoolCard, QuotesCard, SetMatchCard, SimilarCard, TimelineCard, freightLabel } from "./Flow";
@@ -36,6 +37,7 @@ import type { Household, Units } from "@/lib/home/types";
 const Scene3D = dynamic(() => import("./Scene3D"), { ssr: false, loading: () => <div className="scene-loading">3D…</div> });
 const ElectricalPanel = dynamic(() => import("./ElectricalPanel").then((m) => m.ElectricalPanel), { ssr: false, loading: () => <div className="scene-loading">…</div> });
 const TilingPanel = dynamic(() => import("./TilingPanel").then((m) => m.TilingPanel), { ssr: false, loading: () => <div className="scene-loading">…</div> });
+const CabinetStudio = dynamic(() => import("./CabinetStudio").then((m) => m.CabinetStudio), { ssr: false, loading: () => <div className="scene-loading">…</div> }); // Stage 3
 const RenderPanel = dynamic(() => import("./RenderPanel").then((m) => m.RenderPanel), { ssr: false, loading: () => <div className="scene-loading">…</div> });
 const GroupOrderCard = dynamic(() => import("./GroupOrderCard").then((m) => m.GroupOrderCard), { ssr: false });
 
@@ -43,8 +45,8 @@ type State = { design: Design; budget: Budget; compliance: ComplianceIssue[] };
 type FpSummary = { id: string; name: Record<Lang, string>; blurb: Record<Lang, string>; market?: string; area: number; bedrooms: number };
 type Pending = { user: string; tools: ToolTrace[]; artifacts: ChatArtifact[]; rooms?: string[]; since: number; streamed?: string } | null;
 type InspectorTab = "plan" | "check" | "order" | "tools";
-type DesignPatch = { market?: string; lang?: string; floorplanId?: string; access?: Partial<Access>; finishes?: Finishes; tiling?: TilingSettings | null; utilityPoints?: UtilityPoint[]; electric?: Record<string, unknown> | null; importedFloorplan?: ImportedFloorplan; expectedFloorplanRevision?: number; replacePlan?: boolean; title?: string; moveIn?: string | null; project?: string; orderStage?: { stage: string; done: boolean }; movePlacement?: { uid: string; x: number; z: number }; applyFix?: { uid: string; toItemId: string }; restore?: { placements: Placement[]; finishes?: Finishes }; gallery?: boolean; units?: Units; household?: Household; north?: number | null };
-type View = "design" | "plan" | "tiling" | "panorama" | "photo" | "walls" | "utilities" | "electrical" | "delivery";
+type DesignPatch = { market?: string; lang?: string; floorplanId?: string; access?: Partial<Access>; finishes?: Finishes; tiling?: TilingSettings | null; cabinets?: CabinetSettings | null; utilityPoints?: UtilityPoint[]; electric?: Record<string, unknown> | null; importedFloorplan?: ImportedFloorplan; expectedFloorplanRevision?: number; replacePlan?: boolean; title?: string; moveIn?: string | null; project?: string; orderStage?: { stage: string; done: boolean }; movePlacement?: { uid: string; x: number; z: number }; applyFix?: { uid: string; toItemId: string }; restore?: { placements: Placement[]; finishes?: Finishes }; gallery?: boolean; units?: Units; household?: Household; north?: number | null }; // Stage 3
+type View = "design" | "plan" | "tiling" | "cabinets" | "panorama" | "photo" | "walls" | "utilities" | "electrical" | "delivery"; // Stage 3
 type RenderInfo = { id: string; status: string; quality: string; roomId: string };
 
 export type StudioInitialData = {
@@ -58,11 +60,11 @@ export type StudioInitialData = {
   renders?: RenderInfo[];
 };
 
-const PLAN_VIEWS = [["design", "view3d"], ["plan", "viewPlan"], ["tiling", "viewTiling"], ["panorama", "view360"], ["photo", "viewPhoto"]] as const;
+const PLAN_VIEWS = [["design", "view3d"], ["plan", "viewPlan"], ["tiling", "viewTiling"], ["cabinets", "viewCabinets"], ["panorama", "view360"], ["photo", "viewPhoto"]] as const; // Stage 3
 const HOME_VIEWS = [["walls", "homeWalls"], ["utilities", "tabUtilities"], ["electrical", "tabElectrical"], ["delivery", "homeDelivery"]] as const;
 const isHomeView = (v: View) => v === "walls" || v === "utilities" || v === "electrical" || v === "delivery";
 const ARTIFACT_LABEL = {
-  design: "tab3d", walls: "tabWalls", panorama: "tabPanorama", "panorama-image": "renderPanorama", utilities: "tabUtilities", electrical: "tabElectrical", plumbing: "tabPlumbing", tiling: "tabTiling", heating: "tabHeating", upload: "uploadPlan", // Stage 2: heating
+  design: "tab3d", walls: "tabWalls", panorama: "tabPanorama", "panorama-image": "renderPanorama", utilities: "tabUtilities", electrical: "tabElectrical", plumbing: "tabPlumbing", tiling: "tabTiling", heating: "tabHeating", cabinets: "tabCabinets", upload: "uploadPlan",
 } as const;
 
 async function readError(res: Response): Promise<string> {
@@ -934,26 +936,28 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
 
         <section className="stage-col" ref={stageRef} aria-label={homeView ? t("homeInfo") : activeTitle}>
           <div className="stage-card">
-            <nav className="stage-nav" aria-label={homeView ? t("homeInfo") : t("plan")}>
-              {(homeView ? HOME_VIEWS : PLAN_VIEWS).map(([mode, label]) => (
-                <button key={mode} type="button" aria-pressed={view === mode} disabled={!homeView && !readyPlan} onClick={() => switchView(mode)}>{t(label)}</button>
-              ))}
-            </nav>
-            {(view === "design" || view === "plan") && readyPlan && (
-              <span className="stage-badge">
-                {activeTitle} · {count(design.placements.length, t("itemsN"), lang)}
-                <button type="button" className={`xray-btn${xray ? " on" : ""}`} aria-pressed={xray} onClick={() => setXray((v) => !v)}>
-                  ⚡ {xray ? t("mepXrayOn") : t("mepXray")}
-                </button>
-                {/* Stage 2: Low-Wall Cutaway / Dollhouse toggle */}
-                {view === "design" && (
-                  <button type="button" className={`xray-btn${cutaway ? " on" : ""}`} aria-pressed={cutaway} onClick={() => setCutaway((v) => !v)}>
-                    ◫ {cutaway ? t("cutawayViewOn") : t("cutawayView")}
+            <div className="stage-top-bar">
+              <nav className="stage-nav" aria-label={homeView ? t("homeInfo") : t("plan")}>
+                {(homeView ? HOME_VIEWS : PLAN_VIEWS).map(([mode, label]) => (
+                  <button key={mode} type="button" aria-pressed={view === mode} disabled={!homeView && !readyPlan} onClick={() => switchView(mode)}>{t(label)}</button>
+                ))}
+              </nav>
+              {(view === "design" || view === "plan") && readyPlan && (
+                <span className="stage-badge">
+                  {activeTitle} · {count(design.placements.length, t("itemsN"), lang)}
+                  <button type="button" className={`xray-btn${xray ? " on" : ""}`} aria-pressed={xray} onClick={() => setXray((v) => !v)}>
+                    ⚡ {xray ? t("mepXrayOn") : t("mepXray")}
                   </button>
-                )}
-                {undoN > 0 && <button type="button" className="undo-btn" disabled={locked} onClick={() => void undo()}>↩ {t("undo")}</button>}
-              </span>
-            )}
+                  {/* Stage 2: Low-Wall Cutaway / Dollhouse toggle */}
+                  {view === "design" && (
+                    <button type="button" className={`xray-btn${cutaway ? " on" : ""}`} aria-pressed={cutaway} onClick={() => setCutaway((v) => !v)}>
+                      ◫ {cutaway ? t("cutawayViewOn") : t("cutawayView")}
+                    </button>
+                  )}
+                  {undoN > 0 && <button type="button" className="undo-btn" disabled={locked} onClick={() => void undo()}>↩ {t("undo")}</button>}
+                </span>
+              )}
+            </div>
             {(view === "design" || view === "plan") && readyPlan && xray && (
               <>
                 {mepPlans && !mepPlans.electrical.panel && !mepPlans.plumbing.supply && !mepPlans.plumbing.stacks.length && (
@@ -1011,7 +1015,7 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
                   </div>
                 }>
                   <Scene3D floorplan={readyPlan} placements={design.placements} catalog={catalog} lang={lang} currency={cur} highlight={hl}
-                    top={view === "plan"} cutaway={cutaway && view === "design"} finishes={design.finishes} tiling={design.tiling} panoramaRoom={view === "panorama" ? activeRoom ?? undefined : undefined}
+                    top={view === "plan"} cutaway={cutaway && view === "design"} finishes={design.finishes} tiling={design.tiling} cabinets={design.cabinets} panoramaRoom={view === "panorama" ? activeRoom ?? undefined : undefined}
                     onMove={(view === "design" || view === "plan") && !locked ? handleSceneMove : undefined}
                     units={units} focusRooms={scoped} xray={xray && (view === "design" || view === "plan")} mep={mepPlans} ceilingH={design.electric?.ceilingH} />
                 </SceneBoundary>
@@ -1019,6 +1023,12 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
               {readyPlan && view === "tiling" && (
                 <div className="home-panel">
                   <TilingPanel fp={readyPlan} design={design} lang={lang} catalog={catalog} locked={locked} onSave={(tiling) => patch({ tiling })} />
+                </div>
+              )}
+              {/* Stage 3: C-end Custom Cabinet Studio */}
+              {readyPlan && view === "cabinets" && (
+                <div className="home-panel">
+                  <CabinetStudio fp={readyPlan} design={design} lang={lang} locked={locked} onSave={(cabinets) => patch({ cabinets })} />
                 </div>
               )}
               {readyPlan && photoRoom && (view === "photo" || view === "panorama") && (

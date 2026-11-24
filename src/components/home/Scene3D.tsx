@@ -17,6 +17,8 @@ import type { P3 } from "@/lib/home/electric/routing";
 import type { HeatingPlan } from "@/lib/home/heating/types";
 import type { PlumbingPlan } from "@/lib/home/plumbing/plan";
 import { PLUMB_COLOUR } from "@/lib/home/plumbing/labels";
+import { CabinetMeshes } from "./CabinetMeshes";
+import type { CabinetSettings } from "@/lib/home/cabinet/types";
 import type { RoomFloorTiling, TilingSettings } from "@/lib/home/tiling/types";
 import type { CatalogItem, Finishes, Floorplan, Lang, Placement, Pt, Room, Units } from "@/lib/home/types";
 
@@ -34,6 +36,7 @@ type Props = {
   cutaway?: boolean; // Stage 2: 低墙剖视 / 鸟瞰模式
   finishes?: Finishes;
   tiling?: TilingSettings;
+  cabinets?: CabinetSettings; // Stage 3: 3D 参数化定制柜
   panoramaRoom?: Room;
   onMove?: (uid: string, x: number, z: number) => void;
   units?: Units;
@@ -95,7 +98,7 @@ function Scene3DInner(props: Props) {
         far: 100,
       }}
     >
-      <DemandSync trigger={[fp, placements, finishes, props.tiling, top, props.cutaway, props.highlight, props.xray, props.mep, wallH, props.focusRooms, panoramaRoom, orbiting, dragging]} />
+      <DemandSync trigger={[fp, placements, finishes, props.tiling, props.cabinets, top, props.cutaway, props.highlight, props.xray, props.mep, wallH, props.focusRooms, panoramaRoom, orbiting, dragging]} />
       <color attach="background" args={["#e9e4dc"]} />
       <Environment files="/hdri/lebombo_1k.hdr" environmentIntensity={0.45} />
       <hemisphereLight args={["#fff8ee", "#b9ad99", eye ? 1.0 : 0.25]} />
@@ -127,6 +130,7 @@ function Scene3DInner(props: Props) {
         const it = props.catalog.get(p.itemId);
         return it ? <Furniture key={p.uid} p={p} item={it} lang={props.lang} currency={props.currency} highlight={!eye && props.highlight === p.uid} still={!!eye} labels={labels} onMove={eye ? undefined : props.onMove} setDragging={setDragging} units={props.units ?? "metric"} /> : null;
       })}
+      <CabinetMeshes cabinets={props.cabinets} floorplan={fp} />
       <EffectComposer multisampling={0} enableNormalPass={false}>
         <N8AO halfRes aoRadius={0.7} distanceFalloff={0.8} intensity={4.5} quality="medium" />
         <SMAA />

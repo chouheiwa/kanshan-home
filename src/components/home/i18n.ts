@@ -478,6 +478,9 @@ export const T = {
   mepHeating: { en: "Heating", "zh-Hans": "地暖", "zh-Hant": "地暖", ja: "床暖房" },
   cutawayView: { en: "Low-Wall", "zh-Hans": "低墙剖视", "zh-Hant": "低牆剖視", ja: "低壁カット" },
   cutawayViewOn: { en: "Full Wall", "zh-Hans": "恢复全高墙", "zh-Hant": "恢復全高牆", ja: "通常壁に戻す" },
+  // Stage 3: Custom Cabinet Studio
+  viewCabinets: { en: "Cabinets", "zh-Hans": "定制柜", "zh-Hant": "訂造櫃", ja: "カスタム収納" },
+  tabCabinets: { en: "Custom cabinets", "zh-Hans": "定制柜工坊", "zh-Hant": "訂造櫃工坊", ja: "カスタム収納スタジオ" },
 } satisfies Record<string, Record<Lang, string>>;
 
 /** 开场示例：按当前市场的货币和地名生成，预算约合人民币 3.3 万 */
@@ -544,6 +547,10 @@ export const TOOL_LABEL: Record<string, Record<Lang, string>> = {
   estimate_materials: { en: "Material takeoff", "zh-Hans": "硬装主材算量", "zh-Hant": "硬裝主材算量", ja: "内装資材積算" },
   auto_heating: { en: "Underfloor heating & MEP BOM", "zh-Hans": "地暖与水电BOM", "zh-Hant": "地暖與水電BOM", ja: "床暖房・設備BOM" },
   audit_contract: { en: "Contract risk audit", "zh-Hans": "合同避坑审核", "zh-Hant": "合約避坑審核", ja: "契約リスク監査" },
+  // Stage 3: Custom Cabinet agent tools
+  add_cabinet: { en: "Add custom cabinet", "zh-Hans": "配置定制柜", "zh-Hant": "配置訂造櫃", ja: "カスタム収納を追加" },
+  auto_cabinets: { en: "Auto custom cabinets", "zh-Hans": "一键配全屋定制柜", "zh-Hant": "一鍵配全屋訂造櫃", ja: "カスタム収納を自動提案" },
+  get_cabinet_bom: { en: "Cabinet cutlist & cost", "zh-Hans": "定制柜开料核价", "zh-Hant": "訂造櫃開料核價", ja: "収納の板取り・見積" },
   use_sample_floorplan: { en: "Use sample floor plan", "zh-Hans": "套用示意户型", "zh-Hant": "套用示意戶型", ja: "サンプル間取りを使用" },
   set_finishes: { en: "Apply finishes", "zh-Hans": "套用墙地物料", "zh-Hant": "套用牆地物料", ja: "仕上げを適用" },
   get_floorplan: { en: "Read floor plan", "zh-Hans": "读取户型", "zh-Hant": "讀戶型", ja: "間取りを確認" },

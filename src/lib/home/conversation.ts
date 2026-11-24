@@ -1,3 +1,4 @@
+import { detachCabinetRoomRefs } from "./cabinet/presets"; // Stage 3
 import type { ChatArtifact, Design, Floorplan, ImportedFloorplan, Lang } from "./types";
 
 const attachmentCopy = {
@@ -17,6 +18,7 @@ export function applyConversationPlan(d: Design, plan: Floorplan | ImportedFloor
   if (replacing) {
     d.placements = [];
     delete d.tiling;
+    if (d.cabinets) d.cabinets = detachCabinetRoomRefs(d.cabinets); // Stage 3
     delete d.utilityPoints;
     // 换了户型，房间相关的电路/地暖设置（空调房间、防空房、地暖指定房间）作废，其余需求保留
     if (d.electric) {

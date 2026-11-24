@@ -314,10 +314,11 @@ input, select, textarea { font: inherit; color: var(--ink); }
 .stage-col { min-width: 0; display: flex; flex-direction: column; gap: 14px; }
 .stage-card { position: relative; border-radius: 24px; overflow: hidden; background: #e8e1d5; box-shadow: 0 12px 32px rgba(36, 28, 22, 0.12); height: clamp(460px, calc(100dvh - 250px), 820px); display: flex; flex-direction: column; }
 .stage-card:fullscreen { border-radius: 0; height: 100%; }
-.stage-nav { position: absolute; top: 16px; left: 16px; z-index: 8; display: flex; gap: 2px; background: rgba(255, 253, 249, 0.92); border-radius: 999px; padding: 4px; box-shadow: 0 4px 14px rgba(36, 28, 22, 0.12); max-width: calc(100% - 32px); overflow-x: auto; scrollbar-width: none; }
-.stage-nav button { border: 0; background: transparent; border-radius: 999px; padding: 0 14px; min-height: 34px; font-size: 13px; white-space: nowrap; }
+.stage-top-bar { position: absolute; top: 14px; left: 14px; right: 14px; z-index: 8; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; pointer-events: none; }
+.stage-nav { display: flex; gap: 2px; background: rgba(255, 253, 249, 0.92); border-radius: 999px; padding: 4px; box-shadow: 0 4px 14px rgba(36, 28, 22, 0.12); max-width: 100%; overflow-x: auto; scrollbar-width: none; pointer-events: auto; }
+.stage-nav button { border: 0; background: transparent; border-radius: 999px; padding: 0 12px; min-height: 34px; font-size: 13px; white-space: nowrap; }
 .stage-nav button[aria-pressed="true"] { background: var(--dark); color: var(--on-dark); }
-.stage-badge { position: absolute; top: 18px; right: 16px; z-index: 7; background: rgba(36, 28, 22, 0.62); color: #fff; border-radius: 999px; padding: 6px 12px; font-size: 12px; pointer-events: none; }
+.stage-badge { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px; background: rgba(36, 28, 22, 0.68); color: #fff; border-radius: 999px; padding: 5px 12px; font-size: 12px; pointer-events: none; max-width: 100%; }
 .stage-tools { position: absolute; top: 64px; left: 16px; z-index: 7; display: flex; flex-wrap: wrap; gap: 6px; }
 .stage-tools select, .stage-tools button { min-height: 34px; border: 0; background: rgba(255, 253, 249, 0.92); border-radius: 999px; padding: 0 12px; font-size: 13px; box-shadow: 0 2px 8px rgba(36, 28, 22, 0.1); }
 .stage-body { position: relative; flex: 1; min-height: 0; }
@@ -1025,7 +1026,7 @@ picture.kanshan { display: contents; }
 .stage-badge .xray-btn.on { background: #1e293b; color: #fff; border-color: #1e293b; }
 .xray-legend { position: absolute; left: 14px; bottom: 14px; z-index: 6; display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: 5px 12px; border-radius: 999px; background: rgba(30, 41, 59, 0.88); color: #f8fafc; font-size: 11px; }
 .xray-legend i { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 5px; vertical-align: middle; }
-.xray-empty { position: absolute; left: 50%; top: 56px; transform: translateX(-50%); z-index: 6; display: inline-flex; align-items: center; gap: 8px; padding: 6px 12px; border-radius: 999px; background: rgba(36, 28, 22, 0.88); color: var(--on-dark); font-size: 12px; white-space: nowrap; }
+.xray-empty { position: absolute; left: 50%; bottom: 48px; transform: translateX(-50%); z-index: 6; display: inline-flex; align-items: center; gap: 8px; padding: 6px 12px; border-radius: 999px; background: rgba(36, 28, 22, 0.88); color: var(--on-dark); font-size: 12px; white-space: nowrap; }
 .xray-empty button { border: 0; border-radius: 999px; padding: 2px 10px; background: var(--brand); color: #fff; font-size: 12px; cursor: pointer; }
 .demo-banner { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; padding: 8px 18px; background: #241c16; color: #f5f1ea; font-size: 13px; }
 
@@ -1340,3 +1341,41 @@ picture.kanshan { display: contents; }
 .tiling-explain summary { cursor: pointer; font-weight: 500; }
 .ex-tiling-meta { display: flex; flex-wrap: wrap; gap: 6px 14px; margin: 8px 0 12px; font-size: 13px; color: var(--ink-2); }
 .ex-tiling-meta b { color: var(--ink); font-variant-numeric: tabular-nums; }
+
+/* Stage 3: Custom Cabinet Studio */
+.cab-studio { display: grid; gap: 12px; }
+.cab-toolbar { display: grid; gap: 10px; }
+.cab-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.cab-preset-select { font-size: 12px; padding: 6px 10px; border-radius: 999px; border: 1px solid var(--line); background: var(--surface); color: var(--ink); }
+.cab-pills { display: flex; flex-wrap: wrap; gap: 6px; }
+.cab-pills .scope-chip.active { background: var(--brand); color: #fff; border-color: var(--brand); }
+.cab-empty { display: grid; gap: 12px; }
+.cab-preset-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 10px; }
+.cab-preset-card { display: grid; gap: 4px; text-align: left; padding: 12px; border-radius: 12px; border: 1px solid var(--line); background: var(--bg-deep); cursor: pointer; }
+.cab-preset-card:hover { border-color: var(--brand); }
+.cab-design-grid { display: grid; grid-template-columns: minmax(280px, 1.05fr) minmax(300px, 1fr); gap: 12px; align-items: start; }
+@media (max-width: 960px) { .cab-design-grid { grid-template-columns: 1fr; } }
+.cab-preview-card { display: grid; gap: 10px; }
+.cab-inline-btns { display: flex; flex-wrap: wrap; gap: 6px; }
+.cab-elev-svg { width: 100%; max-height: 420px; height: auto; background: var(--bg-deep); border-radius: 10px; }
+.cab-controls-card { display: grid; gap: 12px; }
+.cab-form-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(165px, 1fr)); gap: 10px; }
+.cab-zones { display: grid; gap: 8px; padding-top: 8px; border-top: 1px solid var(--line); }
+.cab-zone-list { display: grid; gap: 6px; }
+.cab-zone-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 6px 8px; border-radius: 10px; background: var(--bg-deep); }
+.cab-zone-row select { flex: 1 1 130px; font-size: 12px; padding: 4px 6px; border-radius: 6px; }
+.cab-zone-row input[type="number"] { width: 48px; margin-left: 4px; padding: 3px 5px; font-size: 12px; border-radius: 6px; border: 1px solid var(--line); }
+.cab-zone-num { font-size: 12px; font-weight: 600; color: var(--ink-2); }
+.cab-cost-stack, .cab-cutlist-stack { display: grid; gap: 12px; }
+.cab-compare-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 10px; }
+.cab-price-card { display: grid; gap: 4px; padding: 14px; }
+.cab-price-card.warn { border-color: #d97706; background: rgba(254, 243, 199, 0.35); }
+.cab-price-card.best { border-color: var(--brand); background: rgba(220, 252, 231, 0.35); }
+.cab-price-big { font-size: 22px; font-variant-numeric: tabular-nums; color: var(--ink); }
+.cab-pitfalls ul { margin: 8px 0 0; padding-left: 18px; display: grid; gap: 6px; font-size: 13px; }
+.cab-table { width: 100%; border-collapse: collapse; font-size: 13px; margin-top: 8px; }
+.cab-table th, .cab-table td { padding: 6px 8px; border-bottom: 1px solid var(--line); text-align: left; }
+.cab-table th { font-weight: 600; color: var(--ink-2); }
+.cab-sheet-legend { display: flex; flex-wrap: wrap; gap: 12px; margin-bottom: 8px; align-items: center; }
+.cab-sheet-legend i { display: inline-block; width: 12px; height: 12px; margin-right: 5px; border-radius: 3px; vertical-align: middle; border: 1px solid #5a5248; }
+.cab-sheet-svg { width: 100%; max-height: 480px; height: auto; background: #faf8f4; border-radius: 10px; border: 1px solid var(--line); }

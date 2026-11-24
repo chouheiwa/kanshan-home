@@ -9,7 +9,7 @@ import { wallElevation } from "@/lib/home/electric/elevation";
 import { wallIndex } from "@/lib/home/electric/walls";
 import { plumbingPlan, PLUMB_KIND_LABEL, PLUMB_SYSTEM_LABEL } from "@/lib/home/plumbing/plan";
 import { PLUMB_COLOUR, type PlumbSystem } from "@/lib/home/plumbing/labels";
-import { HEATING_PATTERNS, HEATING_SYSTEMS, heatingPlan, type HeatingPattern, type HeatingSystem } from "@/lib/home/heating";
+import { HEATING_PATTERNS, HEATING_SYSTEMS, heatingPlan, type HeatingPattern, type HeatingSettings, type HeatingSystem } from "@/lib/home/heating";
 import { buildMepBom, mepBomToCsv } from "@/lib/home/mepBom";
 import {
   AC_TYPES, INSTALL_METHODS, KITCHEN_APPLIANCES, LAUNDRY_APPLIANCES, SMART_LEVELS, SMART_PROTOCOLS, WATER_HEATERS,
@@ -172,9 +172,19 @@ export function ElectricalPanel({ fp, design, lang, catalog, locked, initialTab,
     () => plumbingPlan({ fp, utilityPoints: design.utilityPoints, settings: design.electric, market: design.market }),
     [fp, design.utilityPoints, design.electric, design.market],
   );
+  const [heatingOverride, setHeatingOverride] = useState<HeatingSettings | null>(null);
+  const heatingKey = JSON.stringify(design.electric?.heating ?? null);
+  useEffect(() => { setHeatingOverride(null); }, [design.id, heatingKey]);
+  const effectiveHeating = heatingOverride ?? design.electric?.heating;
+  const updateHeating = async (patch: Partial<HeatingSettings>) => {
+    const next: HeatingSettings = { ...(effectiveHeating ?? {}), ...patch };
+    setHeatingOverride(next);
+    const ok = await onSave({ heating: next });
+    if (!ok) setHeatingOverride(null);
+  };
   const heat = useMemo(
-    () => heatingPlan({ fp, market: design.market, settings: design.electric?.heating, utilityPoints: design.utilityPoints, shelterRoomId: design.electric?.shelterRoomId }),
-    [fp, design.market, design.electric?.heating, design.utilityPoints, design.electric?.shelterRoomId],
+    () => heatingPlan({ fp, market: design.market, settings: effectiveHeating, utilityPoints: design.utilityPoints, shelterRoomId: design.electric?.shelterRoomId }),
+    [fp, design.market, effectiveHeating, design.utilityPoints, design.electric?.shelterRoomId],
   );
   const mepBom = useMemo(
     () => buildMepBom({ electrical: plan, plumbing: plumb, heating: heat, market: design.market, units: unitsOf(design) }),
@@ -486,7 +496,7 @@ export function ElectricalPanel({ fp, design, lang, catalog, locked, initialTab,
                   type="checkbox"
                   checked={heat.enabled}
                   disabled={locked}
-                  onChange={(e) => void onSave({ heating: { ...(design.electric?.heating ?? {}), enabled: e.target.checked } })}
+                  onChange={(e) => void updateHeating({ enabled: e.target.checked })}
                 />
                 {t(C.heatingEnable)}
               </label>
@@ -499,7 +509,7 @@ export function ElectricalPanel({ fp, design, lang, catalog, locked, initialTab,
                     <select
                       value={heat.system}
                       disabled={locked}
-                      onChange={(e) => void onSave({ heating: { ...(design.electric?.heating ?? {}), enabled: true, system: e.target.value as HeatingSystem } })}
+                      onChange={(e) => void updateHeating({ enabled: true, system: e.target.value as HeatingSystem })}
                     >
                       {HEATING_SYSTEMS.map((v) => <option key={v} value={v}>{v === "hydronic" ? t(C.heatingHydronic) : t(C.heatingElectric)}</option>)}
                     </select>
@@ -508,7 +518,7 @@ export function ElectricalPanel({ fp, design, lang, catalog, locked, initialTab,
                     <select
                       value={heat.pattern}
                       disabled={locked}
-                      onChange={(e) => void onSave({ heating: { ...(design.electric?.heating ?? {}), enabled: true, pattern: e.target.value as HeatingPattern } })}
+                      onChange={(e) => void updateHeating({ enabled: true, pattern: e.target.value as HeatingPattern })}
                     >
                       {HEATING_PATTERNS.map((v) => <option key={v} value={v}>{v === "spiral" ? t(C.heatingSpiral) : t(C.heatingSerp)}</option>)}
                     </select>
@@ -517,7 +527,7 @@ export function ElectricalPanel({ fp, design, lang, catalog, locked, initialTab,
                     <select
                       value={heat.spacingMm}
                       disabled={locked}
-                      onChange={(e) => void onSave({ heating: { ...(design.electric?.heating ?? {}), enabled: true, spacingMm: Number(e.target.value) } })}
+                      onChange={(e) => void updateHeating({ enabled: true, spacingMm: Number(e.target.value) })}
                     >
                       {[150, 200, 250].map((sp) => <option key={sp} value={sp}>{sp} mm</option>)}
                     </select>

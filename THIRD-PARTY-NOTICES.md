@@ -49,3 +49,11 @@ All Stage 2 modules were written from scratch in pure clean-room TypeScript with
 5. **`src/lib/home/contractAudit.ts`**, **`src/lib/home/renoQuote.ts`**, **`src/lib/home/checklists.ts`**, & **`src/lib/home/rules.ts`**
    - Inspired by **`zx029w/zhuangxiu-skills`** — License: **MIT** (https://github.com/zx029w/zhuangxiu-skills)
    - Compliance boundary strictly enforced: ZERO third-party reference articles or verbatim prose were copied. Only structured renovation engineering rules, numerical inspection thresholds (e.g., 0.8 MPa water pressure test, 24–48h waterproofing flood test, 1.8 m shower wall waterproofing, ≤ 5% tile hollowness, 30–35% deposit / 5–10% retention / ≤ 5–8% variation caps, elderly/child safety & appliance clearance thresholds) were distilled and rewritten originally in `kanshan-home`'s 4 languages (`en`, `zh-Hans`, `zh-Hant`, `ja`).
+
+## Clean-Room Stage 3 Inspirations (Custom Cabinet Studio, 2D Sheet Cutlist & Factory Exports)
+
+All Stage 3 modules were written from scratch in pure clean-room TypeScript with zero third-party source code vendored:
+
+6. **`src/lib/home/cabinet/`** (`types.ts`, `presets.ts`, `geometry.ts`, `optimizer.ts`, `costing.ts`, `export.ts`, `agentTools.ts`) & **`src/components/home/CabinetStudio.tsx`**, **`src/components/home/CabinetMeshes.tsx`**
+   - Inspired by **`RajwanYair/WoodworkingShop`** — License: **MIT** (https://github.com/RajwanYair/WoodworkingShop)
+   - Concepts adapted in clean-room TypeScript: parametric 6-kind custom cabinet carcass/door/drawer decomposition, deterministic 2D MaxRects + Guillotine sheet nesting with saw kerf and wood-grain rotation constraints, reusable offcut tracking, transparent projection-area vs expanded-area vs factory-direct costing with anti-pitfall checks, 3D parametric cabinet meshes, and pure-TS ASCII DXF / CSV / glTF 2.0 factory export.
