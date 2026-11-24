@@ -22,6 +22,8 @@ import { explainBudget } from "@/lib/home/budgetExplain";
 import type { AgentEvent, Budget, CatalogItem, ChatArtifact, ComplianceIssue, Design, Finishes, Floorplan, ImportedFloorplan, Lang, Market, Placement, ToolTrace, UtilityPoint } from "@/lib/home/types";
 import type { TilingSettings } from "@/lib/home/tiling/types";
 import type { CabinetSettings } from "@/lib/home/cabinet/types"; // Stage 3
+import type { OpeningsSettings } from "@/lib/home/openings/types"; // Stage 8
+import type { LevelsSettings } from "@/lib/home/levels/types"; // Stage 8
 import type { HomeSummary, PlanSummary } from "@/lib/home/summary";
 import { BRIEF_KEY, Brand, Icon, LangSwitch, PlanOutlineSvg, checkLabel, count, money, rememberLang } from "./ui";
 import { BudgetExtras, FreightQuoteCard, PoolCard, QuotesCard, SetMatchCard, SimilarCard, TimelineCard, freightLabel } from "./Flow";
@@ -38,6 +40,7 @@ const Scene3D = dynamic(() => import("./Scene3D"), { ssr: false, loading: () => 
 const ElectricalPanel = dynamic(() => import("./ElectricalPanel").then((m) => m.ElectricalPanel), { ssr: false, loading: () => <div className="scene-loading">…</div> });
 const TilingPanel = dynamic(() => import("./TilingPanel").then((m) => m.TilingPanel), { ssr: false, loading: () => <div className="scene-loading">…</div> });
 const CabinetStudio = dynamic(() => import("./CabinetStudio").then((m) => m.CabinetStudio), { ssr: false, loading: () => <div className="scene-loading">…</div> }); // Stage 3
+const OpeningsLevelsPanel = dynamic(() => import("./OpeningsLevelsPanel").then((m) => m.OpeningsLevelsPanel), { ssr: false, loading: () => <div className="scene-loading">…</div> }); // Stage 8
 const RenderPanel = dynamic(() => import("./RenderPanel").then((m) => m.RenderPanel), { ssr: false, loading: () => <div className="scene-loading">…</div> });
 const GroupOrderCard = dynamic(() => import("./GroupOrderCard").then((m) => m.GroupOrderCard), { ssr: false });
 
@@ -45,8 +48,8 @@ type State = { design: Design; budget: Budget; compliance: ComplianceIssue[] };
 type FpSummary = { id: string; name: Record<Lang, string>; blurb: Record<Lang, string>; market?: string; area: number; bedrooms: number };
 type Pending = { user: string; tools: ToolTrace[]; artifacts: ChatArtifact[]; rooms?: string[]; since: number; streamed?: string } | null;
 type InspectorTab = "plan" | "check" | "order" | "tools";
-type DesignPatch = { market?: string; lang?: string; floorplanId?: string; access?: Partial<Access>; finishes?: Finishes; tiling?: TilingSettings | null; cabinets?: CabinetSettings | null; utilityPoints?: UtilityPoint[]; electric?: Record<string, unknown> | null; importedFloorplan?: ImportedFloorplan; expectedFloorplanRevision?: number; replacePlan?: boolean; title?: string; moveIn?: string | null; project?: string; orderStage?: { stage: string; done: boolean }; movePlacement?: { uid: string; x: number; z: number }; applyFix?: { uid: string; toItemId: string }; restore?: { placements: Placement[]; finishes?: Finishes }; gallery?: boolean; units?: Units; household?: Household; north?: number | null }; // Stage 3
-type View = "design" | "plan" | "tiling" | "cabinets" | "panorama" | "photo" | "walls" | "utilities" | "electrical" | "delivery"; // Stage 3
+type DesignPatch = { market?: string; lang?: string; floorplanId?: string; access?: Partial<Access>; finishes?: Finishes; tiling?: TilingSettings | null; cabinets?: CabinetSettings | null; openings?: OpeningsSettings | null; levels?: LevelsSettings | null; utilityPoints?: UtilityPoint[]; electric?: Record<string, unknown> | null; importedFloorplan?: ImportedFloorplan; expectedFloorplanRevision?: number; replacePlan?: boolean; title?: string; moveIn?: string | null; project?: string; orderStage?: { stage: string; done: boolean }; movePlacement?: { uid: string; x: number; z: number }; applyFix?: { uid: string; toItemId: string }; restore?: { placements: Placement[]; finishes?: Finishes }; gallery?: boolean; units?: Units; household?: Household; north?: number | null }; // Stage 3 + Stage 8
+type View = "design" | "plan" | "tiling" | "cabinets" | "openings" | "panorama" | "photo" | "walls" | "utilities" | "electrical" | "delivery"; // Stage 3 + Stage 8
 type RenderInfo = { id: string; status: string; quality: string; roomId: string };
 
 export type StudioInitialData = {
@@ -60,12 +63,12 @@ export type StudioInitialData = {
   renders?: RenderInfo[];
 };
 
-const PLAN_VIEWS = [["design", "view3d"], ["plan", "viewPlan"], ["tiling", "viewTiling"], ["cabinets", "viewCabinets"], ["panorama", "view360"], ["photo", "viewPhoto"]] as const; // Stage 3
+const PLAN_VIEWS = [["design", "view3d"], ["plan", "viewPlan"], ["tiling", "viewTiling"], ["cabinets", "viewCabinets"], ["openings", "viewOpenings"], ["panorama", "view360"], ["photo", "viewPhoto"]] as const; // Stage 3 + Stage 8
 const HOME_VIEWS = [["walls", "homeWalls"], ["utilities", "tabUtilities"], ["electrical", "tabElectrical"], ["delivery", "homeDelivery"]] as const;
 const isHomeView = (v: View) => v === "walls" || v === "utilities" || v === "electrical" || v === "delivery";
 const ARTIFACT_LABEL = {
-  design: "tab3d", walls: "tabWalls", panorama: "tabPanorama", "panorama-image": "renderPanorama", utilities: "tabUtilities", electrical: "tabElectrical", plumbing: "tabPlumbing", tiling: "tabTiling", heating: "tabHeating", cabinets: "tabCabinets", upload: "uploadPlan",
-} as const;
+  design: "tab3d", walls: "tabWalls", panorama: "tabPanorama", "panorama-image": "renderPanorama", utilities: "tabUtilities", electrical: "tabElectrical", plumbing: "tabPlumbing", tiling: "tabTiling", heating: "tabHeating", cabinets: "tabCabinets", openings: "tabOpenings", upload: "uploadPlan",
+} as const; // Stage 8
 
 async function readError(res: Response): Promise<string> {
   const txt = await res.text().catch(() => "");
@@ -1029,6 +1032,12 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
               {readyPlan && view === "cabinets" && (
                 <div className="home-panel">
                   <CabinetStudio fp={readyPlan} design={design} lang={lang} locked={locked} onSave={(cabinets) => patch({ cabinets })} />
+                </div>
+              )}
+              {/* Stage 8: Parametric Openings / Balcony Enclosure & Multi-Level / Staircase Studio */}
+              {readyPlan && view === "openings" && (
+                <div className="home-panel">
+                  <OpeningsLevelsPanel fp={readyPlan} design={design} lang={lang} locked={locked} onSaveOpenings={(openings) => patch({ openings })} onSaveLevels={(levels) => patch({ levels })} />
                 </div>
               )}
               {readyPlan && photoRoom && (view === "photo" || view === "panorama") && (

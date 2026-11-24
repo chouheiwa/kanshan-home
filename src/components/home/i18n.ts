@@ -481,6 +481,9 @@ export const T = {
   // Stage 3: Custom Cabinet Studio
   viewCabinets: { en: "Cabinets", "zh-Hans": "定制柜", "zh-Hant": "訂造櫃", ja: "カスタム収納" },
   tabCabinets: { en: "Custom cabinets", "zh-Hans": "定制柜工坊", "zh-Hant": "訂造櫃工坊", ja: "カスタム収納スタジオ" },
+  // Stage 8
+  viewOpenings: { en: "Openings & Floors", "zh-Hans": "门窗与多楼层", "zh-Hant": "門窗與多樓層", ja: "窓・多階層" },
+  tabOpenings: { en: "Openings & multi-level", "zh-Hans": "门窗核价与多楼层", "zh-Hant": "門窗核價與多樓層", ja: "窓見積・多階層階段" },
 } satisfies Record<string, Record<Lang, string>>;
 
 /** 开场示例：按当前市场的货币和地名生成，预算约合人民币 3.3 万 */
@@ -551,6 +554,11 @@ export const TOOL_LABEL: Record<string, Record<Lang, string>> = {
   add_cabinet: { en: "Add custom cabinet", "zh-Hans": "配置定制柜", "zh-Hant": "配置訂造櫃", ja: "カスタム収納を追加" },
   auto_cabinets: { en: "Auto custom cabinets", "zh-Hans": "一键配全屋定制柜", "zh-Hant": "一鍵配全屋訂造櫃", ja: "カスタム収納を自動提案" },
   get_cabinet_bom: { en: "Cabinet cutlist & cost", "zh-Hans": "定制柜开料核价", "zh-Hant": "訂造櫃開料核價", ja: "収納の板取り・見積" },
+  // Stage 8: Openings & Multi-Level agent tools
+  configure_opening: { en: "Configure window / door", "zh-Hans": "配置门窗/封阳台", "zh-Hant": "配置門窗/封露台", ja: "窓・ドアを設定" },
+  auto_openings: { en: "Auto whole-home openings", "zh-Hans": "一键配全屋门窗", "zh-Hant": "一鍵配全屋門窗", ja: "全室の窓・ドアを提案" },
+  audit_balcony_enclosure: { en: "Audit balcony quote", "zh-Hans": "封阳台报价避坑审核", "zh-Hant": "封露台報價避坑審核", ja: "バルコニー見積チェック" },
+  add_level_staircase: { en: "Multi-level & staircase", "zh-Hans": "配置多楼层与楼梯", "zh-Hant": "配置多樓層與樓梯", ja: "多階層・階段を設定" },
   use_sample_floorplan: { en: "Use sample floor plan", "zh-Hans": "套用示意户型", "zh-Hant": "套用示意戶型", ja: "サンプル間取りを使用" },
   set_finishes: { en: "Apply finishes", "zh-Hans": "套用墙地物料", "zh-Hant": "套用牆地物料", ja: "仕上げを適用" },
   get_floorplan: { en: "Read floor plan", "zh-Hans": "读取户型", "zh-Hant": "讀戶型", ja: "間取りを確認" },

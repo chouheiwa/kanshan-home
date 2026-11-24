@@ -1,6 +1,8 @@
 import { validateFinishes } from "@/lib/home/finishes";
 import { mergeTilingSettings } from "@/lib/home/tiling/presets";
 import { mergeCabinetSettings } from "@/lib/home/cabinet/presets"; // Stage 3
+import { mergeOpeningsSettings } from "@/lib/home/openings/presets"; // Stage 8
+import { mergeLevelsSettings } from "@/lib/home/levels/multiLevel"; // Stage 8
 import { validateUtilityPoints } from "@/lib/home/utilities";
 import { mergeElectric } from "@/lib/home/electric/settings";
 import { deleteDesign, homeDesigns, loadDesign, migrateDesigns, updateDesign } from "@/lib/home/store";
@@ -93,6 +95,15 @@ export async function PATCH(req: Request, ctx: { params: Promise<{ id: string }>
       if (body.cabinets !== undefined) {
         if (body.cabinets === null) delete d.cabinets;
         else d.cabinets = mergeCabinetSettings(d.cabinets, body.cabinets, d.awaitingFloorplan ? undefined : designFloorplan(d));
+      }
+      // Stage 8: parametric openings & multi-level/staircase persistence
+      if (body.openings !== undefined) {
+        if (body.openings === null) delete d.openings;
+        else d.openings = mergeOpeningsSettings(d.openings, body.openings, d.awaitingFloorplan ? undefined : designFloorplan(d));
+      }
+      if (body.levels !== undefined) {
+        if (body.levels === null) delete d.levels;
+        else d.levels = mergeLevelsSettings(d.levels, body.levels, d.awaitingFloorplan ? undefined : designFloorplan(d));
       }
       if (body.gallery !== undefined) {
         if (body.gallery === true) {
