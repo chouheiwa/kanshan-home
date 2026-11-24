@@ -1,6 +1,7 @@
 import { validateFinishes } from "@/lib/home/finishes";
 import { mergeTilingSettings } from "@/lib/home/tiling/presets";
 import { mergeCabinetSettings } from "@/lib/home/cabinet/presets"; // Stage 3
+import { mergeLightingSettings } from "@/lib/home/lighting/presets"; // Stage 6
 import { validateUtilityPoints } from "@/lib/home/utilities";
 import { mergeElectric } from "@/lib/home/electric/settings";
 import { deleteDesign, homeDesigns, loadDesign, migrateDesigns, updateDesign } from "@/lib/home/store";
@@ -93,6 +94,11 @@ export async function PATCH(req: Request, ctx: { params: Promise<{ id: string }>
       if (body.cabinets !== undefined) {
         if (body.cabinets === null) delete d.cabinets;
         else d.cabinets = mergeCabinetSettings(d.cabinets, body.cabinets, d.awaitingFloorplan ? undefined : designFloorplan(d));
+      }
+      // Stage 6: lighting simulation & sun study settings persistence
+      if (body.lighting !== undefined) {
+        if (body.lighting === null) delete d.lighting;
+        else d.lighting = mergeLightingSettings(d.lighting, body.lighting, d.awaitingFloorplan ? undefined : designFloorplan(d));
       }
       if (body.gallery !== undefined) {
         if (body.gallery === true) {

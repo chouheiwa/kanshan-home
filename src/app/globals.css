@@ -1379,3 +1379,52 @@ picture.kanshan { display: contents; }
 .cab-sheet-legend { display: flex; flex-wrap: wrap; gap: 12px; margin-bottom: 8px; align-items: center; }
 .cab-sheet-legend i { display: inline-block; width: 12px; height: 12px; margin-right: 5px; border-radius: 3px; vertical-align: middle; border: 1px solid #5a5248; }
 .cab-sheet-svg { width: 100%; max-height: 480px; height: auto; background: #faf8f4; border-radius: 10px; border: 1px solid var(--line); }
+
+
+/* Stage 6: Lighting Simulation & Year-Round Sun Study */
+.lighting-panel { display: grid; gap: 12px; }
+.lighting-toolbar { display: grid; gap: 10px; }
+.lighting-save-bar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.lighting-kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: 8px; }
+.lighting-kpi { display: grid; gap: 2px; padding: 8px 10px; border-radius: 10px; background: var(--bg-deep); }
+.lighting-kpi small { font-size: 11px; color: var(--muted); }
+.lighting-kpi b { font-size: 17px; font-variant-numeric: tabular-nums; color: var(--ink); }
+.lighting-section { display: grid; gap: 10px; }
+.lighting-section h4 { margin: 0; font-size: 14px; }
+.lighting-toggles { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; }
+.lighting-mood-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(175px, 1fr)); gap: 8px; }
+.lighting-mood-card { display: grid; gap: 4px; text-align: left; padding: 10px 12px; border-radius: 12px; border: 1px solid var(--line); background: var(--bg-deep); cursor: pointer; }
+.lighting-mood-card:hover { border-color: var(--brand); }
+.lighting-mood-card.active { border-color: var(--brand); background: var(--brand-soft); box-shadow: 0 0 0 1px var(--brand); }
+.lighting-mood-card p { margin: 0; line-height: 1.4; }
+.lighting-mood-head { display: flex; align-items: center; gap: 6px; font-size: 13px; }
+.lighting-swatch { width: 14px; height: 14px; border-radius: 50%; flex: none; border: 1px solid rgba(36, 28, 22, 0.22); }
+.lighting-k-tag { margin-left: auto; font-size: 11px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.lighting-sun-controls { display: grid; gap: 10px; }
+.lighting-season-pills { display: flex; flex-wrap: wrap; gap: 6px; }
+.lighting-season-pills .scope-chip.active, .lighting-hour-quick .scope-chip.active, .lighting-layer-bar .scope-chip.active { background: var(--brand); color: #fff; border-color: var(--brand); }
+.lighting-hour-wrap { display: grid; gap: 6px; padding: 10px 12px; border-radius: 12px; background: var(--bg-deep); }
+.lighting-hour-label { display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px; font-size: 13px; }
+.lighting-hour-label b { font-variant-numeric: tabular-nums; font-size: 15px; }
+.lighting-hour-wrap input[type="range"] { width: 100%; accent-color: var(--brand); }
+.lighting-hour-quick { display: flex; flex-wrap: wrap; gap: 5px; }
+.lighting-link-btn { border: 0; background: transparent; padding: 0; color: var(--brand-ink); text-decoration: underline; cursor: pointer; font-size: inherit; }
+.lighting-svg-wrap { display: grid; gap: 8px; }
+.lighting-layer-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.lighting-legend { display: flex; flex-wrap: wrap; gap: 10px; margin-left: auto; align-items: center; }
+.lighting-legend i { display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-right: 4px; vertical-align: middle; }
+.lighting-plan-svg { width: 100%; max-height: 360px; height: auto; border-radius: 12px; border: 1px solid var(--line); background: #f2eee6; }
+.lighting-room-poly { cursor: pointer; }
+.lighting-room-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 10px; }
+.lighting-room-card { display: grid; gap: 8px; padding: 12px; border-radius: 12px; border: 1px solid var(--line); background: var(--bg-deep); cursor: pointer; }
+.lighting-room-card.selected { border-color: var(--brand); box-shadow: 0 0 0 1px var(--brand); }
+.lighting-badges { display: flex; flex-wrap: wrap; gap: 4px; }
+.lighting-metrics { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px 10px; font-size: 12px; }
+.lighting-metrics > div { display: grid; gap: 1px; }
+.lighting-metrics small { font-size: 11px; color: var(--muted); }
+.lighting-metrics b { font-variant-numeric: tabular-nums; }
+.lighting-room-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding-top: 6px; border-top: 1px dashed var(--line); }
+.lighting-room-controls label { display: inline-flex; align-items: center; gap: 4px; color: var(--ink-2); }
+.lighting-room-controls select { font-size: 11px; padding: 2px 5px; border-radius: 6px; border: 1px solid var(--line); background: var(--panel); }
+.lighting-room-controls input[type="range"] { width: 64px; accent-color: var(--brand); }
+.lighting-tips { margin: 0; padding-left: 16px; display: grid; gap: 4px; font-size: 12px; color: var(--ink-2); line-height: 1.45; }

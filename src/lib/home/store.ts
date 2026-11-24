@@ -128,7 +128,7 @@ export function mergeDesign(base: Design, mine: Design, theirs: Design): Design 
         continue;
       }
       out.placements = mergeByKey(base.placements, mine.placements, theirs.placements, (p) => p.uid);
-    } else if (k === "tiling" || k === "cabinets") { // Stage 3
+    } else if (k === "tiling" || k === "cabinets" || k === "lighting") { // Stage 3 + Stage 6
       if (planMovedUnderUs) continue;
       if (m[k] === undefined) delete out[k];
       else out[k] = structuredClone(m[k]);
@@ -276,6 +276,7 @@ export async function createDesignInHome(homeId: string, lang: Lang, opts: { tit
   if (source?.homeId === homeId && source.finishes) d.finishes = { ...source.finishes };
   if (source?.homeId === homeId && source.tiling) d.tiling = structuredClone(source.tiling);
   if (source?.homeId === homeId && source.cabinets) d.cabinets = structuredClone(source.cabinets); // Stage 3
+  if (source?.homeId === homeId && source.lighting) d.lighting = structuredClone(source.lighting); // Stage 6
   if (opts.title) d.title = opts.title.slice(0, 60);
   d.updatedAt = d.createdAt;
   copyHomeFields(home, d);

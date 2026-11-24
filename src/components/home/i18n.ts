@@ -481,6 +481,9 @@ export const T = {
   // Stage 3: Custom Cabinet Studio
   viewCabinets: { en: "Cabinets", "zh-Hans": "定制柜", "zh-Hant": "訂造櫃", ja: "カスタム収納" },
   tabCabinets: { en: "Custom cabinets", "zh-Hans": "定制柜工坊", "zh-Hant": "訂造櫃工坊", ja: "カスタム収納スタジオ" },
+  // Stage 6: Lighting Simulation & Year-Round Sun Study
+  viewLighting: { en: "Lighting", "zh-Hans": "光影日照", "zh-Hant": "光影日照", ja: "照明・日照" },
+  tabLighting: { en: "Lighting & sun study", "zh-Hans": "照明与日照仿真", "zh-Hant": "照明與日照模擬", ja: "照明・日照シミュレーション" },
 } satisfies Record<string, Record<Lang, string>>;
 
 /** 开场示例：按当前市场的货币和地名生成，预算约合人民币 3.3 万 */
@@ -551,6 +554,10 @@ export const TOOL_LABEL: Record<string, Record<Lang, string>> = {
   add_cabinet: { en: "Add custom cabinet", "zh-Hans": "配置定制柜", "zh-Hant": "配置訂造櫃", ja: "カスタム収納を追加" },
   auto_cabinets: { en: "Auto custom cabinets", "zh-Hans": "一键配全屋定制柜", "zh-Hant": "一鍵配全屋訂造櫃", ja: "カスタム収納を自動提案" },
   get_cabinet_bom: { en: "Cabinet cutlist & cost", "zh-Hans": "定制柜开料核价", "zh-Hant": "訂造櫃開料核價", ja: "収納の板取り・見積" },
+  // Stage 6: Lighting & Sun Study agent tools
+  set_lighting_mood: { en: "Set lighting mood", "zh-Hans": "切换灯光氛围", "zh-Hant": "切換燈光氛圍", ja: "照明モードを設定" },
+  simulate_lighting: { en: "Simulate room Lux", "zh-Hans": "照度体检仿真", "zh-Hant": "照度體檢模擬", ja: "照度シミュレーション" },
+  sun_study: { en: "Sun path study", "zh-Hans": "全年日照分析", "zh-Hant": "全年日照分析", ja: "年間日照解析" },
   use_sample_floorplan: { en: "Use sample floor plan", "zh-Hans": "套用示意户型", "zh-Hant": "套用示意戶型", ja: "サンプル間取りを使用" },
   set_finishes: { en: "Apply finishes", "zh-Hans": "套用墙地物料", "zh-Hant": "套用牆地物料", ja: "仕上げを適用" },
   get_floorplan: { en: "Read floor plan", "zh-Hans": "读取户型", "zh-Hant": "讀戶型", ja: "間取りを確認" },
