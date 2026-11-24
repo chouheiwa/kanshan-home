@@ -14,6 +14,7 @@ import { db, planKey, transaction } from "../db";
 import { DEFAULT_FLOORPLAN } from "./floorplan";
 import { detachCabinetRoomRefs } from "./cabinet/presets"; // Stage 3
 import { detachCeilingWallRoomRefs } from "./ceilingWall/presets"; // Stage 5
+import { detachOpeningRoomRefs } from "./openings/presets"; // Stage 8
 import { projectKey } from "./pool";
 import { HOME_FIELDS, type Design, type FactoryTemplate, type Home, type ImportedFloorplan, type Lang, type RfqSnapshot } from "./types";
 import type { GroupMember, GroupOrder } from "./groupOrder";
@@ -68,6 +69,8 @@ function assemble(row: Row): Loaded | null {
         if (cleaned) design.ceilingWall = cleaned;
         else delete design.ceilingWall;
       }
+      if (design.openings) design.openings = detachOpeningRoomRefs(design.openings); // Stage 8
+      delete design.levels; // Stage 8
     }
   }
   return { design, version: Number(row.version ?? 0), home, homeVersion: Number(row.home_version ?? 0) };
@@ -134,7 +137,7 @@ export function mergeDesign(base: Design, mine: Design, theirs: Design): Design 
         continue;
       }
       out.placements = mergeByKey(base.placements, mine.placements, theirs.placements, (p) => p.uid);
-    } else if (k === "tiling" || k === "cabinets" || k === "ceilingWall" || k === "lighting") { // Stage 3 + Stage 5 + Stage 6
+    } else if (k === "tiling" || k === "cabinets" || k === "ceilingWall" || k === "lighting" || k === "openings" || k === "levels") { // Stage 3 + Stage 5 + Stage 6 + Stage 8
       if (planMovedUnderUs) continue;
       if (m[k] === undefined) delete out[k];
       else out[k] = structuredClone(m[k]);
@@ -284,6 +287,8 @@ export async function createDesignInHome(homeId: string, lang: Lang, opts: { tit
   if (source?.homeId === homeId && source.cabinets) d.cabinets = structuredClone(source.cabinets); // Stage 3
   if (source?.homeId === homeId && source.ceilingWall) d.ceilingWall = structuredClone(source.ceilingWall); // Stage 5
   if (source?.homeId === homeId && source.lighting) d.lighting = structuredClone(source.lighting); // Stage 6
+  if (source?.homeId === homeId && source.openings) d.openings = structuredClone(source.openings); // Stage 8
+  if (source?.homeId === homeId && source.levels) d.levels = structuredClone(source.levels); // Stage 8
   if (opts.title) d.title = opts.title.slice(0, 60);
   d.updatedAt = d.createdAt;
   copyHomeFields(home, d);

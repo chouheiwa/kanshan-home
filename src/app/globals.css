@@ -1527,3 +1527,26 @@ picture.kanshan { display: contents; }
 .mini-dot { fill: #6e6259; cursor: pointer; }
 .mini-dot.active { fill: #b23a26; stroke: #fff; stroke-width: 0.08; }
 .ex-tour { margin: 18px 0 24px; }
+
+/* Stage 8: Parametric Openings / Balcony Enclosure & Multi-Level Staircase Studio */
+.st8-panel, .st8-stack { display: grid; gap: 12px; }
+.st8-subtabs, .st8-actions, .st8-pills, .st8-checks { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.st8-subtabs .scope-chip.active, .st8-pills .scope-chip.active { background: var(--brand); color: #fff; border-color: var(--brand); }
+.st8-toolbar, .st8-card, .st8-empty { display: grid; gap: 10px; }
+.st8-grid-2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; align-items: start; }
+@media (max-width: 960px) { .st8-grid-2 { grid-template-columns: 1fr; } }
+.st8-elev-svg { width: 100%; max-height: 290px; height: auto; background: #faf8f4; border-radius: 10px; border: 1px solid var(--line); }
+.st8-kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: 8px; }
+.st8-kpi { padding: 8px 10px; border-radius: 10px; background: var(--bg-deep); display: grid; gap: 2px; }
+.st8-kpi small { font-size: 11px; color: var(--ink-2); }
+.st8-kpi b { font-size: 15px; font-variant-numeric: tabular-nums; color: var(--ink); }
+.st8-warn-txt { color: #b45309 !important; font-weight: 600; }
+.st8-alerts { margin: 6px 0 0; padding-left: 18px; display: grid; gap: 5px; font-size: 12.5px; }
+.st8-lvl-risk { color: #b91c1c; font-weight: 500; }
+.st8-lvl-warn { color: #b45309; }
+.st8-lvl-info { color: var(--ink-2); }
+.st8-audit-box { padding: 10px 12px; border-radius: 10px; border: 1px solid var(--line); display: grid; gap: 6px; }
+.st8-audit-box.ok { border-color: var(--brand); background: rgba(220, 252, 231, 0.35); }
+.st8-audit-box.warn { border-color: #d97706; background: rgba(254, 243, 199, 0.4); }
+.st8-compliance { padding-top: 8px; border-top: 1px solid var(--line); display: grid; gap: 4px; }
+.st8-compliance h5 { margin: 0; font-size: 13px; color: var(--ink); }

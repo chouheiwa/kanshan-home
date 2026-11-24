@@ -489,8 +489,12 @@ export const T = {
   tabLighting: { en: "Lighting & sun study", "zh-Hans": "照明与日照仿真", "zh-Hant": "照明與日照模擬", ja: "照明・日照シミュレーション" },
   // Stage 7: Whole-Home Style Themes, Budget Sandbox & 720° Hotspot Tour
   viewThemes: { en: "Themes & Budget", "zh-Hans": "整屋换装", "zh-Hant": "整屋換裝", ja: "スタイル・予算" },
+  tabThemes: { en: "Themes & budget sandbox", "zh-Hans": "整屋主题与预算沙盘", "zh-Hant": "整屋主題與預算沙盤", ja: "スタイル・予算サンドボックス" },
   tourHotspotMode: { en: "720° Hotspot Tour", "zh-Hans": "720° 热点漫游", "zh-Hant": "720° 熱點漫遊", ja: "720° ホットスポット" },
   tour3dMode: { en: "3D Room Orbit", "zh-Hans": "3D 室内环视", "zh-Hant": "3D 室內環視", ja: "3D 室内ビュー" },
+  // Stage 8
+  viewOpenings: { en: "Openings & Floors", "zh-Hans": "门窗与多楼层", "zh-Hant": "門窗與多樓層", ja: "窓・多階層" },
+  tabOpenings: { en: "Openings & multi-level", "zh-Hans": "门窗核价与多楼层", "zh-Hant": "門窗核價與多樓層", ja: "窓見積・多階層階段" },
 } satisfies Record<string, Record<Lang, string>>;
 
 /** 开场示例：按当前市场的货币和地名生成，预算约合人民币 3.3 万 */
@@ -569,6 +573,11 @@ export const TOOL_LABEL: Record<string, Record<Lang, string>> = {
   set_lighting_mood: { en: "Set lighting mood", "zh-Hans": "切换灯光氛围", "zh-Hant": "切換燈光氛圍", ja: "照明モードを設定" },
   simulate_lighting: { en: "Simulate room Lux", "zh-Hans": "照度体检仿真", "zh-Hant": "照度體檢模擬", ja: "照度シミュレーション" },
   sun_study: { en: "Sun path study", "zh-Hans": "全年日照分析", "zh-Hant": "全年日照分析", ja: "年間日照解析" },
+  // Stage 8: Openings & Multi-Level agent tools
+  configure_opening: { en: "Configure window / door", "zh-Hans": "配置门窗/封阳台", "zh-Hant": "配置門窗/封露台", ja: "窓・ドアを設定" },
+  auto_openings: { en: "Auto whole-home openings", "zh-Hans": "一键配全屋门窗", "zh-Hant": "一鍵配全屋門窗", ja: "全室の窓・ドアを提案" },
+  audit_balcony_enclosure: { en: "Audit balcony quote", "zh-Hans": "封阳台报价避坑审核", "zh-Hant": "封露台報價避坑審核", ja: "バルコニー見積チェック" },
+  add_level_staircase: { en: "Multi-level & staircase", "zh-Hans": "配置多楼层与楼梯", "zh-Hant": "配置多樓層與樓梯", ja: "多階層・階段を設定" },
   use_sample_floorplan: { en: "Use sample floor plan", "zh-Hans": "套用示意户型", "zh-Hant": "套用示意戶型", ja: "サンプル間取りを使用" },
   set_finishes: { en: "Apply finishes", "zh-Hans": "套用墙地物料", "zh-Hant": "套用牆地物料", ja: "仕上げを適用" },
   get_floorplan: { en: "Read floor plan", "zh-Hans": "读取户型", "zh-Hant": "讀戶型", ja: "間取りを確認" },
