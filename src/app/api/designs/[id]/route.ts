@@ -1,5 +1,6 @@
 import { validateFinishes } from "@/lib/home/finishes";
 import { mergeTilingSettings } from "@/lib/home/tiling/presets";
+import { mergeCabinetSettings } from "@/lib/home/cabinet/presets"; // Stage 3
 import { validateUtilityPoints } from "@/lib/home/utilities";
 import { mergeElectric } from "@/lib/home/electric/settings";
 import { deleteDesign, homeDesigns, loadDesign, migrateDesigns, updateDesign } from "@/lib/home/store";
@@ -87,6 +88,11 @@ export async function PATCH(req: Request, ctx: { params: Promise<{ id: string }>
         if (d.awaitingFloorplan) throw new Error("Add a floor plan before configuring tiling.");
         if (body.tiling === null) delete d.tiling;
         else d.tiling = mergeTilingSettings(d.tiling, body.tiling, designFloorplan(d));
+      }
+      // Stage 3: custom cabinet settings persistence
+      if (body.cabinets !== undefined) {
+        if (body.cabinets === null) delete d.cabinets;
+        else d.cabinets = mergeCabinetSettings(d.cabinets, body.cabinets, d.awaitingFloorplan ? undefined : designFloorplan(d));
       }
       if (body.gallery !== undefined) {
         if (body.gallery === true) {

@@ -1,5 +1,8 @@
 // 到岸预算与合规检查（确定性计算，不靠模型）。所有参数均为示意值，见 markets.ts。
 import { findItem } from "./catalog";
+import { buildCabinetBom } from "./cabinet"; // Stage 3
+import { CABINET_KIND_LABEL } from "./cabinet/presets"; // Stage 3
+import type { CabinetSettings } from "./cabinet/types"; // Stage 3
 import { findMarket } from "./markets";
 import { checkRules } from "./rules";
 import { fmtDims, fmtLen, unitsOf } from "./units";
@@ -48,16 +51,42 @@ export function bestContainers(cbm: number, fcl20Cny: number, fcl40Cny: number) 
   return best;
 }
 
-export function computeBudget(placements: Placement[], marketCode: string, quotes?: FactoryQuote[]): Budget {
+export function computeBudget(placements: Placement[], marketCode: string, quotes?: FactoryQuote[], cabinets?: CabinetSettings): Budget {
   const m = findMarket(marketCode);
   if (!m) throw new Error(`unknown market ${marketCode}`);
   const quoted = quotedPrices(quotes);
+  const samplePriceById = new Map<string, number>();
   const lines = placements.flatMap((p) => {
     const it = findItem(p.itemId);
     if (!it) return [];
     const q = quoted.get(it.id);
+    samplePriceById.set(it.id, it.priceCny);
     return [{ uid: p.uid, itemId: it.id, name: it.name.en, cny: q ?? it.priceCny, cbm: it.cbm, electric: !!it.electric, quoted: q !== undefined }];
   });
+  // Stage 3: append custom cabinet factory lines when cabinets are configured
+  let cabinetLeadDays = 0;
+  if (cabinets?.items?.length) {
+    const bom = buildCabinetBom(cabinets, marketCode);
+    const totalExp = bom.decompositions.reduce((s, dec) => s + dec.expandedPanelAreaM2, 0) || 1;
+    cabinetLeadDays = 25;
+    for (const dec of bom.decompositions) {
+      const share = dec.expandedPanelAreaM2 / totalExp;
+      const itemId = `CAB-CUSTOM-${dec.spec.id.toUpperCase()}`;
+      const sampleCny = Math.max(200, Math.round((bom.cost.factoryDirectCny * share) / 10) * 10);
+      const cbm = Math.max(0.05, r2(bom.flatPackCbm * share));
+      const q = quoted.get(itemId);
+      samplePriceById.set(itemId, sampleCny);
+      lines.push({
+        uid: `cab-${dec.spec.id}`,
+        itemId,
+        name: dec.spec.name || `${CABINET_KIND_LABEL[dec.spec.kind].en} (${Math.round(dec.spec.widthMm / 10)}cm)`,
+        cny: q ?? sampleCny,
+        cbm,
+        electric: false,
+        quoted: q !== undefined,
+      });
+    }
+  }
   const any = lines.length > 0;
   const qx = any ? quotedExtras(quotes) : { goodsExtraCny: 0, deliveryExtraCny: 0 };
   const goodsCny = sum(lines.map((l) => l.cny)) + qx.goodsExtraCny;
@@ -78,7 +107,7 @@ export function computeBudget(placements: Placement[], marketCode: string, quote
     sum(lines.map((l) => (l.cny + (lineGoods ? (l.cny / lineGoods) * extras : 0)) * (l.electric ? m.dutyLighting : m.dutyFurniture))) +
     qx.goodsExtraCny * m.dutyFurniture;
   const taxCny = (goodsCny + extras + dutyCny) * m.salesTax;
-  const assemblyItems = lines.filter((l) => KNOCK_DOWN.has(findItem(l.itemId)?.shape ?? "")).length;
+  const assemblyItems = lines.filter((l) => l.itemId.startsWith("CAB-CUSTOM-") || KNOCK_DOWN.has(findItem(l.itemId)?.shape ?? "")).length;
   const assemblyCny = assemblyItems * m.assemblyCny;
   const totalCny = goodsCny + extras + dutyCny + taxCny + assemblyCny;
 
@@ -90,12 +119,12 @@ export function computeBudget(placements: Placement[], marketCode: string, quote
   const quotedItems = lines.filter((l) => l.quoted).length;
 
   // 本地同类零售参考：按示意出厂价 × 当地中端品牌常见加价倍数（含当地税）
-  const catalogGoods = sum(lines.map((l) => findItem(l.itemId)!.priceCny));
+  const catalogGoods = sum(lines.map((l) => samplePriceById.get(l.itemId) ?? findItem(l.itemId)?.priceCny ?? l.cny));
   const retailLowLocal = catalogGoods * m.retail[0] * m.perCny;
   const retailHighLocal = catalogGoods * m.retail[1] * m.perCny;
   const totalLocal = totalCny * m.perCny;
   const retailMid = (retailLowLocal + retailHighLocal) / 2;
-  const lead = Math.max(0, ...placements.map((p) => findItem(p.itemId)?.leadDays ?? 0));
+  const lead = Math.max(cabinetLeadDays, ...placements.map((p) => findItem(p.itemId)?.leadDays ?? 0));
   return {
     market: m.code,
     currency: m.currency,
@@ -249,9 +278,9 @@ export function checkAccess(placements: Placement[], access: Access = DEFAULT_AC
 }
 
 /** 接口统一返回：预算 + 合规 / 送货 / 尺寸 / 气候 / 检疫等检查 */
-export function report(d: { placements: Placement[]; market: string; access?: Access; floorplanId?: string; quotes?: FactoryQuote[]; importedFloorplan?: ImportedFloorplan; awaitingFloorplan?: true; units?: Units; household?: Household; electric?: { shelterRoomId?: string }; north?: number }) {
+export function report(d: { placements: Placement[]; market: string; access?: Access; floorplanId?: string; quotes?: FactoryQuote[]; importedFloorplan?: ImportedFloorplan; awaitingFloorplan?: true; units?: Units; household?: Household; electric?: { shelterRoomId?: string }; north?: number; cabinets?: CabinetSettings }) {
   return {
-    budget: computeBudget(d.placements, d.market, d.quotes),
+    budget: computeBudget(d.placements, d.market, d.quotes, d.cabinets),
     compliance: [...checkCompliance(d.placements, d.market), ...checkAccess(d.placements, d.access, unitsOf(d)), ...checkRules(d)],
   };
 }
