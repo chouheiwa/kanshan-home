@@ -7,6 +7,7 @@ import { tr, type DeviceKind } from "./electric/labels";
 import type { ElectricalPlan } from "./electric/plan";
 import type { MepBom } from "./mepBom";
 import { extractFloorplanMetrics } from "./calculators/metrics";
+import type { CeilingWallPlan } from "./ceilingWall/types"; // Stage 5
 import type { TilingPlan } from "./tiling/types";
 import type { Floorplan, I18n } from "./types";
 import { FT2_PER_M2 } from "./units";
@@ -345,6 +346,7 @@ export function reviewRenoQuote(
   fp?: Pick<Floorplan, "rooms" | "doors"> | null,
   tiling?: TilingPlan | null,
   mepBom?: MepBom | null,
+  ceilingWall?: CeilingWallPlan | null, // Stage 5
 ): RenoReview {
   const issues: RenoIssue[] = [];
   const planned = plan && plan.points.length ? plannedCounts(plan) : null;
@@ -489,7 +491,9 @@ export function reviewRenoQuote(
         row.unit = "sqft";
         const name = CAT_LABEL[cat];
         let refM2: number | undefined;
-        if (fpMetrics) {
+        if (cat === "ceiling" && ceilingWall && ceilingWall.bom.gypsumAreaM2 > 0) { // Stage 5
+          refM2 = ceilingWall.bom.gypsumAreaM2;
+        } else if (fpMetrics) {
           if (cat === "waterproofing") refM2 = fpMetrics.totalWaterproofAreaM2;
           else if (cat === "painting") {
             const dry = fpMetrics.rooms.filter((rm) => rm.kind !== "bathroom" && rm.kind !== "balcony");
@@ -748,6 +752,54 @@ export function reviewRenoQuote(
           `床暖房見積 ${money(currency, heatRow.amount)} は積算目安（${money(currency, htLow)}〜${money(currency, htHigh)}）より高めです。熱源機込みか確認してください。`,
         ),
       });
+    }
+  }
+
+  // Stage 5: Optional Ceiling & Feature Wall carpentry BOM cross-check
+  if (ceilingWall) {
+    const ceilRow = rows.find((r) => r.cat === "ceiling");
+    const [cwCeilLow, cwCeilHigh] = ceilingWall.bom.ceilingLocalRange;
+    if (ceilRow && cwCeilHigh > 0 && ceilRow.amount > cwCeilHigh * 1.35) {
+      issues.push({
+        level: "warn", code: "cw_ceiling_high", cat: "ceiling",
+        message: tr(
+          `Drywall & false ceiling quoted at ${money(currency, ceilRow.amount)}, above the designed ceiling BOM range (${money(currency, cwCeilLow)}–${money(currency, cwCeilHigh)} for ${ceilingWall.bom.gypsumBoards} sheets & ${ceilingWall.bom.lightSteelKeelM} m keel). Ask for room-by-room drop & LED breakdown.`,
+          `吊顶/石膏板报价 ${money(currency, ceilRow.amount)}，高于按当前吊顶方案算出的木工清单区间（${money(currency, cwCeilLow)}–${money(currency, cwCeilHigh)}，含石膏板 ${ceilingWall.bom.gypsumBoards} 张、轻钢龙骨 ${ceilingWall.bom.lightSteelKeelM} 米）。请核对各房吊顶展开面积与灯带明细。`,
+          `假天花／石膏板報價 ${money(currency, ceilRow.amount)}，高過按吊頂方案計出嘅清單區間（${money(currency, cwCeilLow)}–${money(currency, cwCeilHigh)}）。請核對展開面積與燈帶明細。`,
+          `吊り天井見積 ${money(currency, ceilRow.amount)} は天井BOM目安（${money(currency, cwCeilLow)}〜${money(currency, cwCeilHigh)}、石膏ボード ${ceilingWall.bom.gypsumBoards} 枚）より高めです。部屋別内訳を確認してください。`,
+        ),
+      });
+    }
+    if (ceilRow && ceilingWall.bom.ledStripM > 0 && !/led|cove|strip|driver|transformer|灯带|燈帶|变压器/i.test(text)) {
+      issues.push({
+        level: "info", code: "cw_cove_led_check", cat: "ceiling",
+        message: tr(
+          `Your ceiling plan includes ${ceilingWall.bom.ledStripM} m of recessed LED cove (${ceilingWall.bom.ledDrivers} driver(s)), which is not explicitly listed in the quote — confirm whether aluminium channels, COB strips, and drivers are included.`,
+          `当前吊顶方案含 ${ceilingWall.bom.ledStripM} 米暗藏灯带（配 ${ceilingWall.bom.ledDrivers} 台变压器），报价未写明，请确认铝槽、灯带与变压器是否另计。`,
+          `目前吊頂方案含 ${ceilingWall.bom.ledStripM} 米暗藏燈帶（配 ${ceilingWall.bom.ledDrivers} 部火牛），報價未寫明，請確認是否另計。`,
+          `天井プランに間接照明LED（${ceilingWall.bom.ledStripM} m・ドライバ ${ceilingWall.bom.ledDrivers} 台）がありますが、見積に明記がありません。別途費用にならないか確認してください。`,
+        ),
+      });
+    }
+    const tvRow = rows.find((r) => r.cat === "tv_console");
+    const [cwFwLow, cwFwHigh] = ceilingWall.bom.featureWallLocalRange;
+    if (tvRow && ceilingWall.featureWalls.length > 0) {
+      const plannedFwFt = Math.round(ceilingWall.featureWalls.reduce((s, fw) => s + fw.lenM, 0) * FT_PER_M);
+      if (tvRow.planned === undefined && plannedFwFt > 0) {
+        tvRow.planned = plannedFwFt;
+        tvRow.diff = r2(tvRow.quoted - plannedFwFt);
+      }
+      if (cwFwHigh > 0 && tvRow.amount > cwFwHigh * 1.35) {
+        issues.push({
+          level: "warn", code: "cw_feature_wall_high", cat: "tv_console",
+          message: tr(
+            `Feature wall / TV console quoted at ${money(currency, tvRow.amount)}, above the designed feature-wall BOM range (${money(currency, cwFwLow)}–${money(currency, cwFwHigh)}). Confirm sintered stone thickness, wood slat material, and steel bracket specs.`,
+            `背景墙/电视柜报价 ${money(currency, tvRow.amount)}，高于当前背景墙造型清单区间（${money(currency, cwFwLow)}–${money(currency, cwFwHigh)}）。请核对岩板厚度、格栅材质及悬浮钢架规格。`,
+            `背景牆／電視櫃報價 ${money(currency, tvRow.amount)}，高過背景牆清單區間（${money(currency, cwFwLow)}–${money(currency, cwFwHigh)}）。請核對岩板與木格柵規格。`,
+            `アクセントウォール・TVボード見積 ${money(currency, tvRow.amount)} は設計BOM目安（${money(currency, cwFwLow)}〜${money(currency, cwFwHigh)}）より高めです。石材・ルーバー仕様を確認してください。`,
+          ),
+        });
+      }
     }
   }
 
