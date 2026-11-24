@@ -18,9 +18,16 @@ import type { HeatingPlan } from "@/lib/home/heating/types";
 import type { PlumbingPlan } from "@/lib/home/plumbing/plan";
 import { PLUMB_COLOUR } from "@/lib/home/plumbing/labels";
 import { CabinetMeshes } from "./CabinetMeshes";
+import { CeilingWallMeshes } from "./CeilingWallMeshes"; // Stage 5
+import { LightingRig } from "./LightingRig"; // Stage 6
+import { OpeningsLevelsMeshes } from "./OpeningsLevelsMeshes"; // Stage 8
 import type { CabinetSettings } from "@/lib/home/cabinet/types";
+import type { CeilingWallSettings } from "@/lib/home/ceilingWall/types"; // Stage 5
+import type { LightingSettings } from "@/lib/home/lighting/types"; // Stage 6
+import type { OpeningsSettings } from "@/lib/home/openings/types"; // Stage 8
+import type { LevelsSettings } from "@/lib/home/levels/types"; // Stage 8
 import type { RoomFloorTiling, TilingSettings } from "@/lib/home/tiling/types";
-import type { CatalogItem, Finishes, Floorplan, Lang, Placement, Pt, Room, Units } from "@/lib/home/types";
+import type { CatalogItem, Finishes, Floorplan, Household, Lang, Placement, Pt, Room, Units } from "@/lib/home/types";
 
 const WALL_T = 0.12;
 const CUTAWAY_H = 1.08; // Stage 2: Low-Wall Cutaway / Dollhouse view height (m)
@@ -37,6 +44,13 @@ type Props = {
   finishes?: Finishes;
   tiling?: TilingSettings;
   cabinets?: CabinetSettings; // Stage 3: 3D 参数化定制柜
+  ceilingWall?: CeilingWallSettings; // Stage 5: 3D 吊顶与背景墙
+  lighting?: LightingSettings; // Stage 6: 动态光影与全年日照
+  openings?: OpeningsSettings; // Stage 8: 参数化门窗与封阳台
+  levels?: LevelsSettings; // Stage 8: 多楼层楼板与参数化楼梯
+  market?: string;
+  north?: number;
+  household?: Household;
   panoramaRoom?: Room;
   onMove?: (uid: string, x: number, z: number) => void;
   units?: Units;
@@ -98,24 +112,22 @@ function Scene3DInner(props: Props) {
         far: 100,
       }}
     >
-      <DemandSync trigger={[fp, placements, finishes, props.tiling, props.cabinets, top, props.cutaway, props.highlight, props.xray, props.mep, wallH, props.focusRooms, panoramaRoom, orbiting, dragging]} />
+      <DemandSync trigger={[fp, placements, finishes, props.tiling, props.cabinets, props.ceilingWall, props.lighting, props.openings, props.levels, props.north, top, props.cutaway, props.highlight, props.xray, props.mep, wallH, props.focusRooms, panoramaRoom, orbiting, dragging]} />
       <color attach="background" args={["#e9e4dc"]} />
       <Environment files="/hdri/lebombo_1k.hdr" environmentIntensity={0.45} />
-      <hemisphereLight args={["#fff8ee", "#b9ad99", eye ? 1.0 : 0.25]} />
-      {eye && <pointLight position={[eye.pos[0], wallH - 0.18, eye.pos[2]]} color="#fff4df" intensity={16} decay={2} />}
-          <directionalLight
-            position={[cx + 5, 11, cz + 7]}
-            intensity={3.4}
-            color="#ffeacc"
-            castShadow
-            shadow-mapSize={[2048, 2048]}
-            shadow-bias={-0.0004}
-            shadow-normalBias={0.03}
-            shadow-camera-left={-9}
-            shadow-camera-right={9}
-            shadow-camera-top={9}
-            shadow-camera-bottom={-9}
-          />
+      <LightingRig
+        floorplan={fp}
+        lighting={props.lighting}
+        market={props.market ?? "SG"}
+        northDeg={props.north}
+        household={props.household}
+        finishes={finishes}
+        placements={placements}
+        catalog={catalog}
+        electrical={props.mep?.electrical}
+        wallH={wallH}
+        panorama={!!eye}
+      />
       {/* 地基：接住阴影 */}
       <mesh rotation={[-Math.PI / 2, 0, 0]} position={[cx, -0.02, cz]} receiveShadow>
         <planeGeometry args={[span * 4, span * 4]} />
@@ -131,6 +143,8 @@ function Scene3DInner(props: Props) {
         return it ? <Furniture key={p.uid} p={p} item={it} lang={props.lang} currency={props.currency} highlight={!eye && props.highlight === p.uid} still={!!eye} labels={labels} onMove={eye ? undefined : props.onMove} setDragging={setDragging} units={props.units ?? "metric"} /> : null;
       })}
       <CabinetMeshes cabinets={props.cabinets} floorplan={fp} />
+      <CeilingWallMeshes ceilingWall={props.ceilingWall} floorplan={fp} wallH={wallH} showCeiling={!!eye || (!top && !props.cutaway)} />
+      <OpeningsLevelsMeshes openings={props.openings} levels={props.levels} floorplan={fp} household={props.household} />
       <EffectComposer multisampling={0} enableNormalPass={false}>
         <N8AO halfRes aoRadius={0.7} distanceFalloff={0.8} intensity={4.5} quality="medium" />
         <SMAA />

@@ -5,6 +5,7 @@ import { mergeCeilingWallSettings } from "@/lib/home/ceilingWall/presets"; // St
 import { mergeLightingSettings } from "@/lib/home/lighting/presets"; // Stage 6
 import { mergeOpeningsSettings } from "@/lib/home/openings/presets"; // Stage 8
 import { mergeLevelsSettings } from "@/lib/home/levels/multiLevel"; // Stage 8
+import { STYLE_THEME_IDS, type StyleThemeId, type ThemeCeilingStyleHint, type ThemeLightingMoodHint, type ThemeMetadata } from "@/lib/home/themes/types"; // Stage 7
 import { validateUtilityPoints } from "@/lib/home/utilities";
 import { mergeElectric } from "@/lib/home/electric/settings";
 import { deleteDesign, homeDesigns, loadDesign, migrateDesigns, updateDesign } from "@/lib/home/store";
@@ -108,6 +109,34 @@ export async function PATCH(req: Request, ctx: { params: Promise<{ id: string }>
       if (body.lighting !== undefined) {
         if (body.lighting === null) delete d.lighting;
         else d.lighting = mergeLightingSettings(d.lighting, body.lighting, d.awaitingFloorplan ? undefined : designFloorplan(d));
+      }
+      // Stage 7: whole-home style theme metadata persistence
+      if (body.themeMeta !== undefined) {
+        if (body.themeMeta === null) {
+          delete d.themeMeta;
+        } else {
+          const tm = object(body.themeMeta);
+          if (typeof tm.themeId !== "string" || !(STYLE_THEME_IDS as readonly string[]).includes(tm.themeId)) {
+            throw new Error("Unknown style theme.");
+          }
+          const validCeil = ["flat", "eyelid_border", "two_tier_cove", "floating_trimless", "french_moulding"] as const;
+          const validMood = ["warm_home", "daylight_crisp", "wabi_amber", "soft_romantic", "senior_bright"] as const;
+          const nextMeta: ThemeMetadata = {
+            themeId: tm.themeId as StyleThemeId,
+            ...(typeof tm.ceilingStyle === "string" && (validCeil as readonly string[]).includes(tm.ceilingStyle)
+              ? { ceilingStyle: tm.ceilingStyle as ThemeCeilingStyleHint }
+              : {}),
+            ...(typeof tm.ceilingCoveLight === "boolean" ? { ceilingCoveLight: tm.ceilingCoveLight } : {}),
+            ...(typeof tm.lightingMood === "string" && (validMood as readonly string[]).includes(tm.lightingMood)
+              ? { lightingMood: tm.lightingMood as ThemeLightingMoodHint }
+              : {}),
+            ...(typeof tm.colorTempK === "number" && Number.isFinite(tm.colorTempK)
+              ? { colorTempK: Math.max(1800, Math.min(10000, Math.round(tm.colorTempK))) }
+              : {}),
+            appliedAt: typeof tm.appliedAt === "number" && Number.isFinite(tm.appliedAt) ? tm.appliedAt : Date.now(),
+          };
+          d.themeMeta = nextMeta;
+        }
       }
       // Stage 8: parametric openings & multi-level/staircase persistence
       if (body.openings !== undefined) {

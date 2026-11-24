@@ -21,5 +21,11 @@ test("mobile E2E (390x844): factory reply & desk pages fit viewport cleanly with
   const deskOverflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
   expect(deskOverflow).toBeLessThanOrEqual(2);
 
+  // 3. 手机端打开 Phase II 示范房屋工作台：导航条可横向滚动、整页零横向溢出
+  await page.goto(`/h/${meta.demoHomeId}`);
+  await expect(page.locator(".stage-nav")).toBeVisible();
+  const studioOverflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+  expect(studioOverflow).toBeLessThanOrEqual(2);
+
   expect(errors).toEqual([]);
 });

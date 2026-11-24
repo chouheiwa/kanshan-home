@@ -287,6 +287,7 @@ export async function createDesignInHome(homeId: string, lang: Lang, opts: { tit
   if (source?.homeId === homeId && source.cabinets) d.cabinets = structuredClone(source.cabinets); // Stage 3
   if (source?.homeId === homeId && source.ceilingWall) d.ceilingWall = structuredClone(source.ceilingWall); // Stage 5
   if (source?.homeId === homeId && source.lighting) d.lighting = structuredClone(source.lighting); // Stage 6
+  if (source?.homeId === homeId && source.themeMeta) d.themeMeta = structuredClone(source.themeMeta); // Stage 7
   if (source?.homeId === homeId && source.openings) d.openings = structuredClone(source.openings); // Stage 8
   if (source?.homeId === homeId && source.levels) d.levels = structuredClone(source.levels); // Stage 8
   if (opts.title) d.title = opts.title.slice(0, 60);

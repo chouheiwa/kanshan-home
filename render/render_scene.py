@@ -641,23 +641,200 @@ for i, win in enumerate(S["windows"]):
     sill = box(f"sill_{i}", (W + 0.2, 0.03, 0.22), (mx + win["inward"]["x"] * 0.06, win["sill"] - 0.015, mz + win["inward"]["z"] * 0.06), mat_simple("#f4f2ee", 0.25, tag="sill"), bevel=0.008)
     sill.rotation_euler = (0, 0, ang)
 
+# ---------------------------------------------------------------- Stage 5: 吊顶与背景墙（可选，缺省 100% 向后兼容）
+
+
+def poly_prism(name, pts, y_bottom, depth, mat=None):
+    """沿 +Y（Blender +Z）将二维多边形挤出成实体块。"""
+    if len(pts) < 3 or depth <= 0.005:
+        return None
+    me = bpy.data.meshes.new(name)
+    bm = bmesh.new()
+    bot = [bm.verts.new(V(p["x"], y_bottom, p["z"])) for p in pts]
+    top = [bm.verts.new(V(p["x"], y_bottom + depth, p["z"])) for p in pts]
+    try:
+        bm.faces.new(bot)
+        bm.faces.new(list(reversed(top)))
+        n = len(pts)
+        for idx in range(n):
+            nxt = (idx + 1) % n
+            bm.faces.new([bot[idx], bot[nxt], top[nxt], top[idx]])
+        bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
+    except ValueError:
+        bm.free()
+        return None
+    bm.to_mesh(me)
+    bm.free()
+    o = link(bpy.data.objects.new(name, me))
+    if mat:
+        o.data.materials.append(mat)
+    return o
+
+
+def build_ring_bands(prefix, outer_pts, inner_pts, y_bottom, depth, mat):
+    """将外环与内环之间的周边吊顶拆成逐边梯形棱柱，兼容凸/L形多边形且避免打洞退化。"""
+    if len(outer_pts) < 3 or len(outer_pts) != len(inner_pts) or depth <= 0.005:
+        return
+    n = len(outer_pts)
+    for idx in range(n):
+        nxt = (idx + 1) % n
+        quad = [outer_pts[idx], outer_pts[nxt], inner_pts[nxt], inner_pts[idx]]
+        poly_prism(f"{prefix}_{idx}", quad, y_bottom, depth, mat)
+
+
+cw = S.get("ceilingWall")
+if cw:
+    log("building ceiling & feature walls")
+    slab_h = float(cw.get("slabHeightM") or H)
+    cove_emit = mat_emit("#ffd58a", 5.5)
+    dl_bezel_mat = mat_simple("#2c2a27", 0.45, 0.25, tag="dl_bezel")
+    dl_lens_mat = mat_emit("#ffe2aa", 4.2)
+
+    for ri, cr in enumerate(cw.get("rooms", [])):
+        style = cr.get("style", "flat")
+        drop_m = max(0.0, float(cr.get("dropMm") or 0) / 1000.0)
+        cmat = mat_paint(cr.get("accentColor") or "#f8f6f1")
+        poly = cr.get("polygon") or []
+        inner = cr.get("innerPolygon") or []
+
+        if style == "flat" and drop_m > 0.01:
+            poly_prism(f"ceil_flat_{ri}", poly, slab_h - drop_m, drop_m, cmat)
+        elif style == "suspended":
+            target_poly = inner if len(inner) >= 3 else poly
+            d_eff = max(0.06, drop_m)
+            poly_prism(f"ceil_susp_{ri}", target_poly, slab_h - d_eff, d_eff, cmat)
+        elif style == "double_eyelid" and len(inner) >= 3:
+            steps = cr.get("eyelidStepsMm") or []
+            outer_d = float(steps[1]) / 1000.0 if len(steps) >= 2 else max(0.05, drop_m)
+            inner_d = float(steps[0]) / 1000.0 if len(steps) >= 1 else max(0.04, drop_m - 0.035)
+            build_ring_bands(f"ceil_eye_out_{ri}", poly, inner, slab_h - outer_d, max(0.05, outer_d), cmat)
+            build_ring_bands(f"ceil_eye_step_{ri}", poly, inner, slab_h - inner_d - 0.012, max(0.03, inner_d), mat_paint("#f1ede4"))
+        elif len(inner) >= 3:
+            d_eff = max(0.08, drop_m)
+            build_ring_bands(f"ceil_cove_{ri}", poly, inner, slab_h - d_eff, d_eff, cmat)
+
+        cb = cr.get("curtainBox")
+        if cb:
+            ca, cb_b, cin = cb["a"], cb["b"], cb["inward"]
+            clen = math.hypot(cb_b["x"] - ca["x"], cb_b["z"] - ca["z"])
+            if clen >= 0.1:
+                cang = math.atan2(cb_b["z"] - ca["z"], cb_b["x"] - ca["x"])
+                cd = float(cb.get("depthMm") or 180) / 1000.0
+                ch = float(cb.get("dropMm") or 200) / 1000.0
+                mx = (ca["x"] + cb_b["x"]) / 2.0 + cin["x"] * cd
+                mz = (ca["z"] + cb_b["z"]) / 2.0 + cin["z"] * cd
+                baffle = box(f"curtain_box_{ri}", (clen, ch, 0.036), (mx, slab_h - ch / 2.0, mz), cmat)
+                baffle.rotation_euler = (0, 0, cang)
+
+        for ci, seg in enumerate(cr.get("coveSegments", [])):
+            sa, sb = seg["a"], seg["b"]
+            slen = math.hypot(sb["x"] - sa["x"], sb["z"] - sa["z"])
+            if slen < 0.05:
+                continue
+            sang = math.atan2(sb["z"] - sa["z"], sb["x"] - sa["x"])
+            smx, smz = (sa["x"] + sb["x"]) / 2.0, (sa["z"] + sb["z"]) / 2.0
+            strip = box(f"cove_led_{ri}_{ci}", (slen, 0.016, 0.018), (smx, float(seg["elevationM"]), smz), cove_emit)
+            strip.rotation_euler = (0, 0, sang)
+
+        for di, dl in enumerate(cr.get("downlights", [])):
+            dx, dy, dz = float(dl["x"]), float(dl["y"]), float(dl["z"])
+            cyl(f"dl_bezel_{ri}_{di}", 0.052, 0.052, 0.008, (dx, dy - 0.004, dz), dl_bezel_mat, verts=16)
+            cyl(f"dl_lens_{ri}_{di}", 0.036, 0.036, 0.004, (dx, dy - 0.008, dz), dl_lens_mat, verts=16)
+
+    for fi, fw in enumerate(cw.get("featureWalls", [])):
+        wa, wu, winw = fw["wallA"], fw["wallU"], fw["inward"]
+        ang = math.atan2(wu["z"], wu["x"])
+        local_z_dot = -wu["z"] * winw["x"] + wu["x"] * winw["z"]
+        side = 1.0 if local_z_dot >= 0 else -1.0
+        base_z = side * (T / 2.0 + 0.004)
+        fw_root = bpy.data.objects.new(f"feature_wall_{fi}", None)
+        link(fw_root)
+        fw_root.location = V(wa["x"], 0.0, wa["z"])
+        fw_root.rotation_euler = (0, 0, ang)
+
+        for pi, p in enumerate(fw.get("panels", [])):
+            pw = float(p["s1"]) - float(p["s0"])
+            ph = float(p["y1"]) - float(p["y0"])
+            if pw < 0.02 or ph < 0.02:
+                continue
+            role = p.get("role", "paint")
+            pdepth = 0.018 if role == "stone" else (0.008 if role == "backing" else 0.006)
+            pmat = mat_simple(p["color"], 0.32, 0.04, tag=f"fw_{role}") if role == "stone" else mat_paint(p["color"])
+            box(f"fw_panel_{fi}_{pi}", (pw, ph, pdepth), ((p["s0"] + p["s1"]) / 2.0, (p["y0"] + p["y1"]) / 2.0, base_z + side * (pdepth / 2.0)), pmat, parent=fw_root)
+
+        slat_mat = mat_wood(fw.get("accentColor") or "#b88b5a")
+        for si, sl in enumerate(fw.get("slats", [])):
+            sw = float(sl["s1"]) - float(sl["s0"])
+            sh = float(sl["y1"]) - float(sl["y0"])
+            if sw < 0.005 or sh < 0.02:
+                continue
+            box(f"fw_slat_{fi}_{si}", (sw, sh, 0.024), ((sl["s0"] + sl["s1"]) / 2.0, (sl["y0"] + sl["y1"]) / 2.0, base_z + side * 0.02), slat_mat, bevel=0.002, parent=fw_root)
+
+        mold_mat = mat_paint("#f6f3ed")
+        for mi, mf in enumerate(fw.get("moldingFrames", [])):
+            mw = float(mf["s1"]) - float(mf["s0"])
+            mh = float(mf["y1"]) - float(mf["y0"])
+            if mw < 0.06 or mh < 0.06:
+                continue
+            bar, mdepth = 0.024, 0.015
+            mz = base_z + side * (0.006 + mdepth / 2.0)
+            mcx, mcy = (mf["s0"] + mf["s1"]) / 2.0, (mf["y0"] + mf["y1"]) / 2.0
+            box(f"fw_mt_{fi}_{mi}", (mw, bar, mdepth), (mcx, mf["y1"] - bar / 2.0, mz), mold_mat, parent=fw_root)
+            box(f"fw_mb_{fi}_{mi}", (mw, bar, mdepth), (mcx, mf["y0"] + bar / 2.0, mz), mold_mat, parent=fw_root)
+            box(f"fw_ml_{fi}_{mi}", (bar, mh, mdepth), (mf["s0"] + bar / 2.0, mcy, mz), mold_mat, parent=fw_root)
+            box(f"fw_mr_{fi}_{mi}", (bar, mh, mdepth), (mf["s1"] - bar / 2.0, mcy, mz), mold_mat, parent=fw_root)
+
+        fc = fw.get("floatingConsole")
+        if fc:
+            fcx = (fc["s0"] + fc["s1"]) / 2.0
+            fcy = float(fc["elevationM"]) + float(fc["heightM"]) / 2.0
+            fcz = base_z + side * (float(fc["depthM"]) / 2.0 + 0.012)
+            box(f"fw_console_{fi}", (float(fc["widthM"]), float(fc["heightM"]), float(fc["depthM"])), (fcx, fcy, fcz), mat_wood(fc.get("color") or "#8c6b4d"), bevel=0.008, parent=fw_root)
+            if fw.get("ledBacklight"):
+                box(f"fw_console_led_{fi}", (float(fc["widthM"]) * 0.92, 0.01, 0.014), (fcx, float(fc["elevationM"]) - 0.006, base_z + side * (float(fc["depthM"]) * 0.45)), cove_emit, parent=fw_root)
+
 # ---------------------------------------------------------------- 光照
 
+lighting_cfg = S.get("lighting")
 world = bpy.data.worlds.new("world")
 scn.world = world
 world.use_nodes = True
 wn = world.node_tree
 bg = wn.nodes["Background"]
-bg.inputs["Strength"].default_value = 1.0
+if lighting_cfg and isinstance(lighting_cfg.get("envIntensity"), (int, float)):
+    bg.inputs["Strength"].default_value = max(0.2, min(1.8, float(lighting_cfg["envIntensity"]) * 2.0))
+else:
+    bg.inputs["Strength"].default_value = 1.0
 if os.path.exists(S["assets"]["hdri"]):
     env = wn.nodes.new("ShaderNodeTexEnvironment")
     env.image = bpy.data.images.load(S["assets"]["hdri"])
     wn.links.new(env.outputs["Color"], bg.inputs["Color"])
 else:
-    bg.inputs["Color"].default_value = (0.78, 0.84, 0.92, 1.0)
+    if lighting_cfg and lighting_cfg.get("skyColorHex"):
+        bg.inputs["Color"].default_value = lin(lighting_cfg["skyColorHex"])
+    else:
+        bg.inputs["Color"].default_value = (0.78, 0.84, 0.92, 1.0)
 
-# 太阳：从第一扇窗的外侧斜射进来
-if S.get("sunInward"):
+# 太阳：优先按 Stage 6 日照分析 sunVector3D / sunColorHex 定向；无 lighting 配置时保持原窗口斜射回退
+if lighting_cfg and lighting_cfg.get("sunVector3D"):
+    sx, sy, sz = lighting_cfg["sunVector3D"]
+    # sunVector3D 指向太阳，光线传播方向为其反方向 (-sx, -sy, -sz) → Blender (-sx, sz, -sy)
+    d = Vector((-float(sx), float(sz), -max(0.12, float(sy)))).normalized()
+    is_day = bool(lighting_cfg.get("isDaylight", True))
+    alt_deg = float(lighting_cfg.get("altitudeDeg") or 35.0)
+    scale = float(lighting_cfg.get("sunIntensityScale") or 1.0)
+    sun = bpy.data.lights.new("sun", "SUN")
+    if is_day:
+        alt_fac = max(0.2, math.sin(math.radians(max(4.0, alt_deg))))
+        sun.energy = max(0.35, 4.8 * alt_fac * scale)
+        sun.color = lin(lighting_cfg.get("sunColorHex") or "#fff2db")[:3]
+    else:
+        sun.energy = 0.25
+        sun.color = lin(lighting_cfg.get("skyColorHex") or "#9fb4d9")[:3]
+    sun.angle = math.radians(1.5)
+    so = link(bpy.data.objects.new("sun", sun))
+    so.rotation_euler = d.to_track_quat("-Z", "Y").to_euler()
+elif S.get("sunInward"):
     n = S["sunInward"]
     d = Vector((n["x"], -n["z"], -0.75)).normalized()  # 光线方向（Blender 坐标，朝房内、向下）
     sun = bpy.data.lights.new("sun", "SUN")
@@ -667,7 +844,8 @@ if S.get("sunInward"):
     so = link(bpy.data.objects.new("sun", sun))
     so.rotation_euler = d.to_track_quat("-Z", "Y").to_euler()
 
-# 吸顶补光：每个房间一块暖白面光源
+# 吸顶补光：每个房间一块面光源；有 Stage 6 lighting 分析时按房间色温与流明自动驱动
+room_lights_by_id = {rm["roomId"]: rm for rm in (lighting_cfg.get("rooms", []) if lighting_cfg else []) if rm.get("roomId")}
 for i, r in enumerate(S["rooms"]):
     xs = [p["x"] for p in r["polygon"]]
     zs = [p["z"] for p in r["polygon"]]
@@ -677,8 +855,14 @@ for i, r in enumerate(S["rooms"]):
     li.shape = "RECTANGLE"
     li.size = max(0.4, (max(xs) - min(xs)) * 0.4)
     li.size_y = max(0.4, (max(zs) - min(zs)) * 0.4)
-    li.energy = 6 * area
-    li.color = (1.0, 0.9, 0.78)
+    rl = room_lights_by_id.get(r.get("id"))
+    if rl:
+        lumens = float(rl.get("totalLumens") or (area * 180.0))
+        li.energy = max(4.0, lumens / 28.0)
+        li.color = lin(rl.get("colorHex") or "#ffe6cc")[:3]
+    else:
+        li.energy = 6 * area
+        li.color = (1.0, 0.9, 0.78)
     lo = link(bpy.data.objects.new(f"ceil_{i}", li))
     lo.location = V(cx, H - 0.03, cz)  # 面光源默认朝 -Z（向下）
     lo.visible_camera = False  # 只当补光，不在画面里露出发光板

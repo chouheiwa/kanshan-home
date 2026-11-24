@@ -149,6 +149,8 @@ export function runThemeTool(
     d.finishes = res.design.finishes;
     d.tiling = res.design.tiling;
     if (res.design.cabinets) d.cabinets = res.design.cabinets;
+    if (res.design.ceilingWall) d.ceilingWall = res.design.ceilingWall;
+    if (res.design.lighting) d.lighting = res.design.lighting;
     d.placements = res.design.placements;
     d.themeMeta = res.design.themeMeta;
 

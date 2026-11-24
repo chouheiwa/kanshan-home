@@ -12,6 +12,8 @@ import { LineCapStyle, PDFDocument, StandardFonts, rgb, type PDFFont, type PDFPa
 import { buildCabinetBom } from "../cabinet";
 import { BOARD_MATERIAL_LABEL, CABINET_KIND_LABEL, DOOR_STYLE_LABEL, HARDWARE_TIER_LABEL } from "../cabinet/presets";
 import type { CabinetSettings, CabinetSpec } from "../cabinet/types";
+import { ceilingWallPlan } from "../ceilingWall"; // Stage 5 synergy
+import type { CeilingWallPlan, CeilingWallSettings } from "../ceilingWall/types"; // Stage 5 synergy
 import { findItem } from "../catalog";
 import { tr } from "../electric/labels";
 import { electricalPlan, type ElectricalPlan } from "../electric/plan";
@@ -111,6 +113,7 @@ export type SheetPackInput = {
   lookup?: (id: string) => CatalogItem | undefined;
   tiling?: TilingSettings;
   cabinets?: CabinetSettings;
+  ceilingWall?: CeilingWallSettings; // Stage 5 synergy
   themeMeta?: ThemeMetadata;
   electrical?: ElectricalPlan;
   plumbing?: PlumbingPlan;
@@ -172,6 +175,7 @@ type ResolvedPackContext = {
   plumbing: PlumbingPlan;
   heating: HeatingPlan | null;
   cabinets?: CabinetSettings;
+  ceilingPlan: CeilingWallPlan | null;
   themeMeta?: ThemeMetadata;
 };
 
@@ -179,7 +183,7 @@ function resolveContext(input: SheetPackInput): ResolvedPackContext {
   const market = (input.market ?? input.fp.market ?? "SG").toUpperCase();
   const lang = input.lang ?? "en";
   const units = input.units ?? unitsOf({ market });
-  const ceilingH = input.ceilingH ?? input.electricSettings?.ceilingH ?? 2.6;
+  const ceilingH = input.ceilingH ?? input.ceilingWall?.ceilingHeightM ?? input.electricSettings?.ceilingH ?? 2.6;
   const placements = input.placements ?? [];
   const lookup = input.lookup ?? findItem;
   const model = fromFloorplan(input.fp, { includeInferredWindows: true });
@@ -227,6 +231,10 @@ function resolveContext(input: SheetPackInput): ResolvedPackContext {
     ceilingH,
   });
 
+  const ceilingPlan = input.ceilingWall
+    ? ceilingWallPlan({ fp: input.fp, settings: input.ceilingWall, ceilingH, elecPlan: electrical })
+    : null;
+
   const projectName = toPdfSafeText(
     input.projectName ?? input.fp.name.en ?? input.fp.name[lang] ?? "Kanshan Home Project",
     "Kanshan Home Project",
@@ -249,6 +257,7 @@ function resolveContext(input: SheetPackInput): ResolvedPackContext {
     plumbing,
     heating,
     cabinets: input.cabinets,
+    ceilingPlan,
     themeMeta: input.themeMeta,
   };
 }
@@ -938,42 +947,92 @@ function renderSheet04CeilingLighting(
   drawBasePlan(page, ctx, vp, { fillRooms: false, fadeWalls: true });
 
   const ceilingStyle = ctx.themeMeta?.ceilingStyle ?? "eyelid_border";
-  const hasCove = ctx.themeMeta?.ceilingCoveLight ?? ceilingStyle !== "flat";
+  const hasCove = ctx.ceilingPlan
+    ? ctx.ceilingPlan.rooms.some((r) => r.config.coveLed)
+    : ctx.themeMeta?.ceilingCoveLight ?? ceilingStyle !== "flat";
   const dropDepthM = ceilingStyle === "flat" ? 0 : ceilingStyle === "floating_trimless" ? 0.18 : 0.14;
+  const ceilByRoom = new Map((ctx.ceilingPlan?.rooms ?? []).map((r) => [r.roomId, r]));
 
-  // Reflected ceiling soffit/cove lines per dry room
+  // Reflected ceiling soffit/cove lines, curtain boxes & downlights per room (live Stage 5 ceilingWall when present)
+  let liveDownlightTotal = 0;
+  let liveCurtainBoxM = 0;
   for (const room of ctx.model.rooms) {
     if (room.polygon.length < 3) continue;
-    const isDry = room.kind === "living" || room.kind === "bedroom" || room.kind === "other";
-    if (isDry && ceilingStyle !== "flat") {
-      const inner = insetPolygon(room.polygon, 0.35).map(vp.toPdf);
-      for (let i = 0; i < inner.length; i++) {
-        const a = inner[i];
-        const b = inner[(i + 1) % inner.length];
-        page.drawLine({
-          start: a,
-          end: b,
-          thickness: 0.9,
-          color: hasCove ? COLORS.gold : COLORS.muted,
-          dashArray: [4, 2.5],
-        });
-      }
-      if (ceilingStyle === "two_tier_cove" || ceilingStyle === "french_moulding") {
-        const inner2 = insetPolygon(room.polygon, 0.52).map(vp.toPdf);
-        for (let i = 0; i < inner2.length; i++) {
+    const rc = ceilByRoom.get(room.id);
+    if (rc) {
+      if (rc.innerPolygon.length >= 3 && rc.config.style !== "flat") {
+        const inner = rc.innerPolygon.map(vp.toPdf);
+        for (let i = 0; i < inner.length; i++) {
           page.drawLine({
-            start: inner2[i],
-            end: inner2[(i + 1) % inner2.length],
-            thickness: 0.55,
-            color: COLORS.muted,
-            dashArray: [2, 2],
+            start: inner[i],
+            end: inner[(i + 1) % inner.length],
+            thickness: 0.9,
+            color: rc.config.coveLed ? COLORS.gold : COLORS.muted,
+            dashArray: [4, 2.5],
           });
         }
+        if (rc.config.style === "double_eyelid" || rc.config.style === "cove") {
+          const inner2 = insetPolygon(rc.innerPolygon, 0.16).map(vp.toPdf);
+          for (let i = 0; i < inner2.length; i++) {
+            page.drawLine({
+              start: inner2[i],
+              end: inner2[(i + 1) % inner2.length],
+              thickness: 0.55,
+              color: COLORS.muted,
+              dashArray: [2, 2],
+            });
+          }
+        }
       }
+      if (rc.curtainBox) {
+        const cb = rc.curtainBox;
+        liveCurtainBoxM += cb.lengthM;
+        const depthM = cb.depthMm / 1000;
+        const a2 = vp.toPdf({ x: cb.a.x + cb.inward.x * depthM, z: cb.a.z + cb.inward.z * depthM });
+        const b2 = vp.toPdf({ x: cb.b.x + cb.inward.x * depthM, z: cb.b.z + cb.inward.z * depthM });
+        page.drawLine({ start: a2, end: b2, thickness: 1.1, color: COLORS.blue });
+        drawCenteredText(page, bold, "CB", (a2.x + b2.x) / 2, (a2.y + b2.y) / 2 + 4, 4.8, COLORS.blue);
+      }
+      for (const dl of rc.downlights) {
+        liveDownlightTotal += 1;
+        const dp = vp.toPdf({ x: dl.x, z: dl.z });
+        page.drawCircle({ x: dp.x, y: dp.y, size: 2.8, borderColor: COLORS.gold, borderWidth: 0.85, color: rgb(1, 0.97, 0.86) });
+      }
+      const c = vp.toPdf(roomInterior(room.polygon));
+      const netH = rc.clearHeight.mainClearHeightM.toFixed(2);
+      drawCenteredText(page, font, `CH ${netH}m (-${rc.config.dropMm}mm)`, c.x, c.y - 11, 5.4, COLORS.muted);
+    } else {
+      const isDry = room.kind === "living" || room.kind === "bedroom" || room.kind === "other";
+      if (isDry && ceilingStyle !== "flat") {
+        const inner = insetPolygon(room.polygon, 0.35).map(vp.toPdf);
+        for (let i = 0; i < inner.length; i++) {
+          const a = inner[i];
+          const b = inner[(i + 1) % inner.length];
+          page.drawLine({
+            start: a,
+            end: b,
+            thickness: 0.9,
+            color: hasCove ? COLORS.gold : COLORS.muted,
+            dashArray: [4, 2.5],
+          });
+        }
+        if (ceilingStyle === "two_tier_cove" || ceilingStyle === "french_moulding") {
+          const inner2 = insetPolygon(room.polygon, 0.52).map(vp.toPdf);
+          for (let i = 0; i < inner2.length; i++) {
+            page.drawLine({
+              start: inner2[i],
+              end: inner2[(i + 1) % inner2.length],
+              thickness: 0.55,
+              color: COLORS.muted,
+              dashArray: [2, 2],
+            });
+          }
+        }
+      }
+      const c = vp.toPdf(roomInterior(room.polygon));
+      const netH = (ctx.ceilingH - (isDry ? dropDepthM : 0.12)).toFixed(2);
+      drawCenteredText(page, font, `CH ${netH}m`, c.x, c.y - 11, 5.8, COLORS.muted);
     }
-    const c = vp.toPdf(roomInterior(room.polygon));
-    const netH = (ctx.ceilingH - (isDry ? dropDepthM : 0.12)).toFixed(2);
-    drawCenteredText(page, font, `CH ${netH}m`, c.x, c.y - 11, 5.8, COLORS.muted);
   }
 
   // Lighting fixtures & switch control arcs
@@ -1025,11 +1084,12 @@ function renderSheet04CeilingLighting(
     ? LIGHTING_MOOD_LABEL[ctx.themeMeta.lightingMood].en
     : `Warm White (${ctx.themeMeta?.colorTempK ?? 3500}K)`;
   const ceilMeta = [
-    `Slab Height: ${ctx.ceilingH.toFixed(2)} m`,
-    `Ceiling Style: ${CEILING_STYLE_LABEL[ceilingStyle].en}`,
-    `Indirect Cove: ${hasCove ? "Included (LED strip)" : "None"}`,
+    `Slab Height: ${(ctx.ceilingPlan?.slabHeightM ?? ctx.ceilingH).toFixed(2)} m`,
+    `Ceiling Style: ${ctx.ceilingPlan ? `Live (${ctx.ceilingPlan.rooms.length} rooms)` : CEILING_STYLE_LABEL[ceilingStyle].en}`,
+    `Indirect Cove: ${hasCove ? (ctx.ceilingPlan ? `${ctx.ceilingPlan.bom.ledStripM.toFixed(1)} m LED strip` : "Included (LED strip)") : "None"}`,
+    ...(liveCurtainBoxM > 0 ? [`Curtain Boxes: ${liveCurtainBoxM.toFixed(1)} m recessed`] : []),
     `Lighting Mood: ${moodLabel}`,
-    `Ceiling Fixtures: ${lights.length}  |  Switches: ${switches.length}`,
+    `Ceiling Fixtures: ${lights.length}${liveDownlightTotal > 0 ? ` + ${liveDownlightTotal} DL` : ""}  |  Switches: ${switches.length}`,
   ];
   for (const line of ceilMeta) {
     page.drawText(toPdfSafeText(line).slice(0, 38), { x: sideX, y, size: 7, font, color: COLORS.ink });
@@ -1693,10 +1753,28 @@ export function exportConstructionPackDxf(input: SheetPackInput): string {
     dxf.text("A-TILE-TEXT", { x: rt.origin.x + 0.1, z: rt.origin.z }, 0.1, `${rt.specCode} ${rt.spec.tileW}x${rt.spec.tileH}`);
   }
 
-  // Sheet 04 Layers: A-CEIL, E-LIGHT
+  // Sheet 04 Layers: A-CEIL, E-LIGHT (uses live Stage 5 ceilingWall when present)
   const ceilingStyle = ctx.themeMeta?.ceilingStyle ?? "eyelid_border";
+  const dxfCeilByRoom = new Map((ctx.ceilingPlan?.rooms ?? []).map((r) => [r.roomId, r]));
   for (const room of ctx.model.rooms) {
-    if (room.polygon.length >= 3 && (room.kind === "living" || room.kind === "bedroom" || room.kind === "other")) {
+    const rc = dxfCeilByRoom.get(room.id);
+    if (rc) {
+      if (rc.innerPolygon.length >= 3 && rc.config.style !== "flat") {
+        dxf.lwpolyline("A-CEIL", rc.innerPolygon, true);
+      }
+      if (rc.curtainBox) {
+        const cb = rc.curtainBox;
+        const dm = cb.depthMm / 1000;
+        dxf.line(
+          "A-CEIL",
+          { x: cb.a.x + cb.inward.x * dm, z: cb.a.z + cb.inward.z * dm },
+          { x: cb.b.x + cb.inward.x * dm, z: cb.b.z + cb.inward.z * dm },
+        );
+      }
+      for (const dl of rc.downlights) {
+        dxf.circle("E-LIGHT", { x: dl.x, z: dl.z }, 0.06);
+      }
+    } else if (room.polygon.length >= 3 && (room.kind === "living" || room.kind === "bedroom" || room.kind === "other")) {
       dxf.lwpolyline("A-CEIL", insetPolygon(room.polygon, 0.35), true);
     }
   }

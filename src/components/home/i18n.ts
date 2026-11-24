@@ -565,6 +565,8 @@ export const TOOL_LABEL: Record<string, Record<Lang, string>> = {
   add_cabinet: { en: "Add custom cabinet", "zh-Hans": "配置定制柜", "zh-Hant": "配置訂造櫃", ja: "カスタム収納を追加" },
   auto_cabinets: { en: "Auto custom cabinets", "zh-Hans": "一键配全屋定制柜", "zh-Hant": "一鍵配全屋訂造櫃", ja: "カスタム収納を自動提案" },
   get_cabinet_bom: { en: "Cabinet cutlist & cost", "zh-Hans": "定制柜开料核价", "zh-Hant": "訂造櫃開料核價", ja: "収納の板取り・見積" },
+  // Stage 4: Spatial clearance
+  check_spatial_clearance: { en: "Spatial clearance check", "zh-Hans": "通行净距与动线检查", "zh-Hant": "通行淨距與動線檢查", ja: "動線・有効幅チェック" },
   // Stage 5: Ceiling & Feature Wall agent tools
   set_room_ceiling: { en: "Configure room ceiling", "zh-Hans": "配置房间吊顶", "zh-Hant": "配置房間吊頂", ja: "天井デザイン設定" },
   set_feature_wall: { en: "Design feature wall", "zh-Hans": "设计背景墙", "zh-Hant": "設計背景牆", ja: "アクセント壁設定" },
@@ -573,6 +575,10 @@ export const TOOL_LABEL: Record<string, Record<Lang, string>> = {
   set_lighting_mood: { en: "Set lighting mood", "zh-Hans": "切换灯光氛围", "zh-Hant": "切換燈光氛圍", ja: "照明モードを設定" },
   simulate_lighting: { en: "Simulate room Lux", "zh-Hans": "照度体检仿真", "zh-Hant": "照度體檢模擬", ja: "照度シミュレーション" },
   sun_study: { en: "Sun path study", "zh-Hans": "全年日照分析", "zh-Hant": "全年日照分析", ja: "年間日照解析" },
+  // Stage 7: Whole-Home Style Themes & Budget Sandbox agent tools
+  apply_style_theme: { en: "Apply style theme", "zh-Hans": "一键套用整屋风格", "zh-Hant": "一鍵套用整屋風格", ja: "スタイルテーマを適用" },
+  compare_style_themes: { en: "Compare 5 themes", "zh-Hans": "对比五套风格造价", "zh-Hant": "對比五套風格造價", ja: "5スタイルを比較" },
+  optimize_budget_sandbox: { en: "Budget sandbox", "zh-Hans": "预算沙盘自动调档", "zh-Hant": "預算沙盤自動調檔", ja: "予算サンドボックス最適化" },
   // Stage 8: Openings & Multi-Level agent tools
   configure_opening: { en: "Configure window / door", "zh-Hans": "配置门窗/封阳台", "zh-Hant": "配置門窗/封露台", ja: "窓・ドアを設定" },
   auto_openings: { en: "Auto whole-home openings", "zh-Hans": "一键配全屋门窗", "zh-Hant": "一鍵配全屋門窗", ja: "全室の窓・ドアを提案" },

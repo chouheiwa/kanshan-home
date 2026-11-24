@@ -1,5 +1,6 @@
 import { detachCabinetRoomRefs } from "./cabinet/presets"; // Stage 3
 import { detachCeilingWallRoomRefs } from "./ceilingWall/presets"; // Stage 5
+import { detachOpeningRoomRefs } from "./openings/presets"; // Stage 8
 import type { ChatArtifact, Design, Floorplan, ImportedFloorplan, Lang } from "./types";
 
 const attachmentCopy = {
@@ -25,6 +26,12 @@ export function applyConversationPlan(d: Design, plan: Floorplan | ImportedFloor
       if (cleaned) d.ceilingWall = cleaned;
       else delete d.ceilingWall;
     }
+    if (d.lighting?.roomOverrides) { // Stage 6
+      const { roomOverrides: _ro, ...lRest } = d.lighting;
+      d.lighting = lRest;
+    }
+    if (d.openings) d.openings = detachOpeningRoomRefs(d.openings); // Stage 8
+    delete d.levels; // Stage 8
     delete d.utilityPoints;
     // 换了户型，房间相关的电路/地暖设置（空调房间、防空房、地暖指定房间）作废，其余需求保留
     if (d.electric) {

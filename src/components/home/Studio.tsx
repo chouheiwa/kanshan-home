@@ -1023,19 +1023,21 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
               )}
               {/* Stage 7: Multi-Room 720° Interactive Hotspot Panorama Tour */}
               {readyPlan && view === "panorama" && !tour3d && !photoRoom && (
-                <PanoramaTour
-                  fp={readyPlan}
-                  placements={design.placements}
-                  catalog={catalog}
-                  finishes={design.finishes}
-                  tiling={design.tiling}
-                  themeMeta={design.themeMeta}
-                  lang={lang}
-                  units={units}
-                  northDeg={design.north}
-                  initialRoomId={activeRoom?.id}
-                  onRoomChange={setPanoramaRoom}
-                />
+                <div className="stage-pano-wrap">
+                  <PanoramaTour
+                    fp={readyPlan}
+                    placements={design.placements}
+                    catalog={catalog}
+                    finishes={design.finishes}
+                    tiling={design.tiling}
+                    themeMeta={design.themeMeta}
+                    lang={lang}
+                    units={units}
+                    northDeg={design.north}
+                    initialRoomId={activeRoom?.id}
+                    onRoomChange={setPanoramaRoom}
+                  />
+                </div>
               )}
               {readyPlan && (view === "design" || view === "plan" || (view === "panorama" && tour3d)) && (
                 <SceneBoundary key={`${design.id}/${design.floorplanRevision ?? 0}/${view === "panorama" ? "pano" : "3d"}`} fallback={
@@ -1045,9 +1047,12 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
                   </div>
                 }>
                   <Scene3D floorplan={readyPlan} placements={design.placements} catalog={catalog} lang={lang} currency={cur} highlight={hl}
-                    top={view === "plan"} cutaway={cutaway && view === "design"} finishes={design.finishes} tiling={design.tiling} cabinets={design.cabinets} panoramaRoom={view === "panorama" ? activeRoom ?? undefined : undefined}
+                    top={view === "plan"} cutaway={cutaway && view === "design"} finishes={design.finishes} tiling={design.tiling} cabinets={design.cabinets}
+                    ceilingWall={design.ceilingWall} lighting={design.lighting} openings={design.openings} levels={design.levels}
+                    market={design.market} north={design.north} household={design.household}
+                    panoramaRoom={view === "panorama" ? activeRoom ?? undefined : undefined}
                     onMove={(view === "design" || view === "plan") && !locked ? handleSceneMove : undefined}
-                    units={units} focusRooms={scoped} xray={xray && (view === "design" || view === "plan")} mep={mepPlans} ceilingH={design.electric?.ceilingH} />
+                    units={units} focusRooms={scoped} xray={xray && (view === "design" || view === "plan")} mep={mepPlans} ceilingH={design.ceilingWall?.ceilingHeightM ?? design.electric?.ceilingH} />
                 </SceneBoundary>
               )}
               {/* Stage 7: One-Click Whole-Home Style Themes & Interactive Budget Slider Sandbox */}
@@ -1064,6 +1069,9 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
                         finishes: nextDesign.finishes,
                         tiling: nextDesign.tiling,
                         ...(nextDesign.cabinets ? { cabinets: nextDesign.cabinets } : {}),
+                        ...(nextDesign.ceilingWall ? { ceilingWall: nextDesign.ceilingWall } : {}),
+                        ...(nextDesign.lighting ? { lighting: nextDesign.lighting } : {}),
+                        ...(nextDesign.themeMeta ? { themeMeta: nextDesign.themeMeta } : {}),
                       });
                       if (ok) flashKanshan(summaryText, "ok");
                       return ok;
@@ -1101,7 +1109,7 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
                 </div>
               )}
               {readyPlan && photoRoom && (view === "photo" || view === "panorama") && (
-                <RenderPanel designId={design.id} version={JSON.stringify([design.placements, design.finishes, design.tiling])} fp={readyPlan} roomId={readyPlan.rooms.find((room) => room.id === photoRoom)?.id ?? activeRoom!.id} setRoomId={setPhotoRoom} lang={lang} t={t} panorama={view === "panorama"} onClose={() => view === "photo" ? switchView("design") : setPhotoRoom(null)} />
+                <RenderPanel designId={design.id} version={JSON.stringify([design.placements, design.finishes, design.tiling, design.ceilingWall, design.lighting])} fp={readyPlan} roomId={readyPlan.rooms.find((room) => room.id === photoRoom)?.id ?? activeRoom!.id} setRoomId={setPhotoRoom} lang={lang} t={t} panorama={view === "panorama"} onClose={() => view === "photo" ? switchView("design") : setPhotoRoom(null)} />
               )}
               {view === "walls" && (
                 <div className="home-panel">

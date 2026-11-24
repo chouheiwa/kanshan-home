@@ -4,6 +4,10 @@ import { computeBudget } from "../budget";
 import { buildCabinetBom } from "../cabinet";
 import { suggestCabinetsForFloorplan } from "../cabinet/presets";
 import type { CabinetSettings } from "../cabinet/types";
+import { defaultCeilingWallSettings } from "../ceilingWall/presets"; // Stage 5 synergy
+import type { CeilingStyle, CeilingWallSettings } from "../ceilingWall/types"; // Stage 5 synergy
+import { LIGHTING_PRESETS, mergeLightingSettings } from "../lighting/presets"; // Stage 6 synergy
+import type { LightingMood, LightingSettings } from "../lighting/types"; // Stage 6 synergy
 import { resolveMarketRates, localRange } from "../calculators/pricing";
 import { CATALOG, findItem } from "../catalog";
 import { tr } from "../electric/labels";
@@ -312,6 +316,67 @@ export function restylePlacementsForTheme(
   return { placements: out, swaps };
 }
 
+const THEME_TO_CEILING_STYLE: Record<StyleThemePreset["ceilingStyle"], { style: CeilingStyle; dropMm: number }> = {
+  flat: { style: "flat", dropMm: 40 },
+  eyelid_border: { style: "double_eyelid", dropMm: 160 },
+  two_tier_cove: { style: "cove", dropMm: 200 },
+  floating_trimless: { style: "suspended", dropMm: 180 },
+  french_moulding: { style: "double_eyelid", dropMm: 180 },
+};
+
+const THEME_TO_LIGHTING_MOOD: Record<StyleThemePreset["lightingMood"], { mood: LightingMood; elderlyBoost?: boolean }> = {
+  warm_home: { mood: "warm_home" },
+  daylight_crisp: { mood: "daylight" },
+  wabi_amber: { mood: "warm_home" },
+  soft_romantic: { mood: "cinema" },
+  senior_bright: { mood: "elderly_bright", elderlyBoost: true },
+};
+
+/** Non-destructively coordinate Stage 5 ceilingWall settings with the applied Style Theme. */
+export function applyThemeToCeilingWall(
+  fp: Floorplan,
+  existing: CeilingWallSettings | undefined,
+  theme: StyleThemePreset,
+  ceilingH?: number,
+): CeilingWallSettings {
+  const base = existing ? structuredClone(existing) : defaultCeilingWallSettings(fp, ceilingH);
+  const mapped = THEME_TO_CEILING_STYLE[theme.ceilingStyle];
+  const rooms = { ...base.rooms };
+  for (const room of fp.rooms) {
+    const cur = rooms[room.id];
+    if (!cur) continue;
+    const isDry = room.kind === "living" || room.kind === "bedroom" || room.kind === "other";
+    if (!isDry) continue;
+    rooms[room.id] = {
+      ...cur,
+      style: mapped.style,
+      dropMm: mapped.dropMm,
+      coveLed: mapped.style === "flat" ? false : theme.ceilingCoveLight,
+      accentColor: theme.finishes.wallColor,
+    };
+  }
+  return { ...base, rooms };
+}
+
+/** Non-destructively coordinate Stage 6 lighting settings with the applied Style Theme. */
+export function applyThemeToLighting(
+  fp: Floorplan,
+  existing: LightingSettings | undefined,
+  theme: StyleThemePreset,
+): LightingSettings {
+  const mapped = THEME_TO_LIGHTING_MOOD[theme.lightingMood];
+  const preset = LIGHTING_PRESETS[mapped.mood];
+  return mergeLightingSettings(
+    existing,
+    {
+      mood: mapped.mood,
+      hour: preset.recommendedHour,
+      ...(mapped.elderlyBoost ? { elderlyBoost: true } : {}),
+    },
+    fp,
+  );
+}
+
 /** Build a non-destructive design with the specified style theme applied (without computing comparison). */
 function buildThemedDesign(
   design: Design,
@@ -324,6 +389,8 @@ function buildThemedDesign(
     ensureCabinets: opts.ensureCabinets,
     ceilingH: design.electric?.ceilingH,
   });
+  const ceilingWall = applyThemeToCeilingWall(fp, design.ceilingWall, theme, design.electric?.ceilingH);
+  const lighting = applyThemeToLighting(fp, design.lighting, theme);
   const { placements, swaps } = restylePlacementsForTheme(fp, design.placements, theme);
 
   const nextDesign: Design = {
@@ -331,6 +398,8 @@ function buildThemedDesign(
     finishes: { ...theme.finishes },
     tiling,
     ...(cabinets ? { cabinets } : {}),
+    ceilingWall,
+    lighting,
     placements,
     themeMeta: {
       themeId: theme.id,
