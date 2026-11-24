@@ -166,7 +166,7 @@ function OpeningElevationSvg({ cfg, units }: { cfg: OpeningConfig; units: Units 
         return (
           <g key={`${cell.col}-${cell.row}`}>
             {cell.operable && (
-              <rect x={x + 1.5} y={y + 1.5} width={Math.max(4, w - 3)} height={Math.max(4, h - 3)} fill="none" stroke="#f5f1ea" strokeWidth={1.2} strokeDasharray="3 2" />
+              <rect x={x + 1.5} y={y + 1.5} width={Math.max(4, w - 3)} height={Math.max(4, h - 3)} fill="none" stroke="#F8FAFC" strokeWidth={1.2} strokeDasharray="3 2" />
             )}
             <rect
               x={x + inset}

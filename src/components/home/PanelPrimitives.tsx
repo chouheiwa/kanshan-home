@@ -1,6 +1,6 @@
 "use client";
 
-// Warm-Wood Gallery unified panel primitives shared across Stage 1–8 workbench drawers.
+// Modern Pure-White Tech unified panel primitives shared across Stage 1–8 workbench drawers.
 import type { ReactNode } from "react";
 import type { Lang } from "@/lib/home/types";
 

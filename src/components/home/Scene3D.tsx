@@ -113,7 +113,7 @@ function Scene3DInner(props: Props) {
       }}
     >
       <DemandSync trigger={[fp, placements, finishes, props.tiling, props.cabinets, props.ceilingWall, props.lighting, props.openings, props.levels, props.north, top, props.cutaway, props.highlight, props.xray, props.mep, wallH, props.focusRooms, panoramaRoom, orbiting, dragging]} />
-      <color attach="background" args={["#e9e4dc"]} />
+      <color attach="background" args={["#EEF2F6"]} />
       <Environment files="/hdri/lebombo_1k.hdr" environmentIntensity={0.45} />
       <LightingRig
         floorplan={fp}
@@ -131,7 +131,7 @@ function Scene3DInner(props: Props) {
       {/* 地基：接住阴影 */}
       <mesh rotation={[-Math.PI / 2, 0, 0]} position={[cx, -0.02, cz]} receiveShadow>
         <planeGeometry args={[span * 4, span * 4]} />
-        <meshStandardMaterial color="#e2dcd2" roughness={1} />
+        <meshStandardMaterial color="#E2E8F0" roughness={1} />
       </mesh>
       {fp.rooms.map((r) => (
         <RoomFloor key={r.id} room={r} lang={props.lang} label={!eye} ceiling={!!eye} wallH={wallH} finishes={finishes} roomTiling={props.tiling?.rooms?.[r.id]} labels={labels} units={props.units ?? "metric"} focus={!eye && !!props.focusRooms?.includes(r.id)} />
@@ -281,7 +281,7 @@ function RoomFloor({ room, lang, label, ceiling, wallH, finishes, roomTiling, la
       </mesh>}
       {focus && (
         <mesh geometry={geo} rotation={[-Math.PI / 2, 0, 0]} position={[0, 0.004, 0]}>
-          <meshBasicMaterial color="#3d5a40" transparent opacity={0.22} depthWrite={false} />
+          <meshBasicMaterial color="#2563EB" transparent opacity={0.22} depthWrite={false} />
         </mesh>
       )}
       {label && (

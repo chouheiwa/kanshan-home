@@ -1,18 +1,47 @@
-// 刘看山（知乎官方 IP，赛事开放素材）：看山师傅的形象。
-// 待机 / 忙碌 / 挥手三种状态；动图用 WebP（scripts/kanshan-assets.ts 从官方 GIF 生成），
-// 系统开启「减少动态效果」时只显示静态首帧。不含交互，服务端和客户端组件都能用。
+// Modern geometric AI Sparkle / Architectural Studio emblem (replaces legacy mascot).
+// Preserves the KanshanMood prop interface for seamless compatibility across server & client components.
 export type KanshanMood = "idle" | "working" | "wave";
 
-const FILE: Record<KanshanMood, string> = { idle: "idle", working: "sway", wave: "wave" };
-
-export function Kanshan({ mood = "idle", size = 40, className, alt = "" }: { mood?: KanshanMood; size?: number; className?: string; alt?: string }) {
-  const px = size > 80 ? 240 : 160;
-  const base = `/kanshan/${FILE[mood]}-${px}`;
+export function Kanshan({
+  mood = "idle",
+  size = 40,
+  className,
+  alt = "",
+}: {
+  mood?: KanshanMood;
+  size?: number;
+  className?: string;
+  alt?: string;
+}) {
+  const cls = ["ks-ai-emblem", `mood-${mood}`, className].filter(Boolean).join(" ");
+  const strokeW = size <= 32 ? 1.8 : 1.6;
   return (
-    <picture className="kanshan">
-      <source srcSet={`${base}.webp`} type="image/webp" media="(prefers-reduced-motion: no-preference)" />
-      {/* eslint-disable-next-line @next/next/no-img-element */}
-      <img className={className} src={`${base}.png`} width={size} height={size} alt={alt} decoding="async" draggable={false} />
-    </picture>
+    <span
+      className={cls}
+      style={{ width: size, height: size }}
+      role={alt ? "img" : undefined}
+      aria-label={alt || undefined}
+      aria-hidden={alt ? undefined : true}
+    >
+      <svg
+        width={Math.round(size * 0.62)}
+        height={Math.round(size * 0.62)}
+        viewBox="0 0 24 24"
+        fill="none"
+        aria-hidden="true"
+      >
+        {/* Architectural AI 4-point sparkle + precision grid accent */}
+        <path
+          d="M12 2.5L14.3 9.7L21.5 12L14.3 14.3L12 21.5L9.7 14.3L2.5 12L9.7 9.7L12 2.5Z"
+          fill="currentColor"
+          fillOpacity="0.16"
+          stroke="currentColor"
+          strokeWidth={strokeW}
+          strokeLinejoin="round"
+        />
+        <circle cx="18.8" cy="5.2" r="1.4" fill="currentColor" />
+        <circle cx="5.2" cy="18.8" r="1" fill="currentColor" fillOpacity="0.6" />
+      </svg>
+    </span>
   );
 }

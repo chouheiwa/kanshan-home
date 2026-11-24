@@ -56,7 +56,7 @@ export function LangSwitch({ lang, onChange, disabled }: { lang: Lang; onChange:
 }
 
 const ROOM_FILL: Record<Room["kind"], string> = {
-  living: "#dfe7d8", bedroom: "#efe2cc", kitchen: "#e8ddd0", bathroom: "#dde5e8", balcony: "#e9eee2", other: "#ece6dc",
+  living: "#EFF6FF", bedroom: "#F1F5F9", kitchen: "#ECFDF5", bathroom: "#E0F2FE", balcony: "#F0FDF4", other: "#F8FAFC",
 };
 
 export function toOutline(fp: Floorplan): PlanOutline {
@@ -73,7 +73,7 @@ export function PlanOutlineSvg({ outline, label, className }: { outline: PlanOut
   return (
     <svg className={className} viewBox={`${minX - pad} ${minZ - pad} ${w} ${h}`} preserveAspectRatio="xMidYMid meet" role={label ? "img" : undefined} aria-label={label} aria-hidden={label ? undefined : true}>
       {outline.rooms.map((r, i) => (
-        <polygon key={i} points={r.polygon.map(([x, z]) => `${x},${z}`).join(" ")} fill={ROOM_FILL[r.kind]} stroke="#241c16" strokeWidth={stroke} strokeLinejoin="round" />
+        <polygon key={i} points={r.polygon.map(([x, z]) => `${x},${z}`).join(" ")} fill={ROOM_FILL[r.kind]} stroke="#0F172A" strokeWidth={stroke} strokeLinejoin="round" />
       ))}
     </svg>
   );

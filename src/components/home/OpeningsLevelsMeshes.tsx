@@ -65,7 +65,7 @@ const OpeningMeshUnit = memo(function OpeningMeshUnit({
   const frameDepth = cfg.profile === "al_108" ? 0.108 : cfg.profile === "al_80" ? 0.08 : cfg.profile === "al_70" ? 0.07 : 0.036;
   const frameFace = cfg.profile === "slim_16" ? 0.022 : 0.055;
   const glassStyle = GLASS_TINT[cfg.glass];
-  const emissive = highlighted ? "#3d5a40" : "#000000";
+  const emissive = highlighted ? "#2563EB" : "#000000";
   const emissiveInt = highlighted ? 0.25 : 0;
 
   return (

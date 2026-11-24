@@ -111,9 +111,9 @@ const C = {
 const SWATCHES = ["#e8e3da", "#dfd9cf", "#d4d7d4", "#cca47a", "#8f6346", "#dcd8d0", "#c9c5bc", "#f2efe9"];
 
 const JOINT_BADGE: Record<DoorJoint, { bg: string; fg: string }> = {
-  continuous: { bg: "#3d5a40", fg: "#ffffff" },
-  threshold: { bg: "#8a5f2c", fg: "#ffffff" },
-  align: { bg: "#4a6b7c", fg: "#ffffff" },
+  continuous: { bg: "#059669", fg: "#ffffff" },
+  threshold: { bg: "#D97706", fg: "#ffffff" },
+  align: { bg: "#2563EB", fg: "#ffffff" },
   strip: { bg: "#6c567b", fg: "#ffffff" },
   hard: { bg: "#5b5048", fg: "#ffffff" },
 };
@@ -394,8 +394,8 @@ export function TilingPanel({ fp, design, lang, catalog, locked, onSave, onPrevi
               <span><i style={{ background: activeRoomSpec?.color ?? "#e8e3da", border: "1px solid #999" }} />{t(C.legendFull)} ({plan.bom.totalFullTiles})</span>
               <span><i style={{ background: activeRoomSpec?.color ?? "#e8e3da", opacity: 0.55, border: "1px dashed #666" }} />{t(C.legendCut)} ({plan.bom.totalCutTiles})</span>
               <span><i style={{ background: "#c27d38" }} />{t(C.legendSliver)} ({totalSlivers})</span>
-              <span><i style={{ background: "#3d5a40" }} />{t(DOOR_JOINT_LABEL.continuous)}</span>
-              <span><i style={{ background: "#8a5f2c" }} />{t(DOOR_JOINT_LABEL.threshold)}</span>
+              <span><i style={{ background: "#059669" }} />{t(DOOR_JOINT_LABEL.continuous)}</span>
+              <span><i style={{ background: "#D97706" }} />{t(DOOR_JOINT_LABEL.threshold)}</span>
             </div>
             {continuousGroups.length > 0 && (
               <p className="muted tiny">
@@ -688,7 +688,7 @@ export function TilingPanel({ fp, design, lang, catalog, locked, onSave, onPrevi
                   <div className="tiling-wall-preview">
                     <svg className="plan-svg" viewBox={`0 0 ${vbW} ${vbH}`} role="img" aria-label={t(C.wallLabel)}>
                       {/* Base wall rectangle */}
-                      <rect x={padX} y={padY} width={activeWallFace.lenM} height={activeWallFace.ceilingH} fill="#f7f4ee" stroke="#241c16" strokeWidth={0.025} />
+                      <rect x={padX} y={padY} width={activeWallFace.lenM} height={activeWallFace.ceilingH} fill="#F8FAFC" stroke="#0F172A" strokeWidth={0.025} />
                       {/* Clipped wall tiles */}
                       {activeWallFace.tiles.map((trc, idx) => (
                         <rect

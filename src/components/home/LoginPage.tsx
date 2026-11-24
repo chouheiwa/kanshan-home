@@ -1,27 +1,37 @@
 "use client";
 
-// 登录页（暖木画廊 · 双栏展示版）：左侧 3D 样板间 + 到岸价透明核算浮层 + 刘看山，右侧业主账号密码 / 佛山合作工厂双边入口。
+// Modern Kujiale / Coohom Pure-White Tech Login Page (2-Column Architectural Showcase + Minimal White Card)
 import { useState, type FormEvent } from "react";
 import type { AuthUser } from "@/lib/auth";
 import type { Lang } from "@/lib/home/types";
-import { Kanshan } from "./Kanshan";
 import { Brand, LangSwitch, useLang } from "./ui";
 
 const COPY = {
   brandName: { en: "Kanshan Home", "zh-Hans": "看山家装", "zh-Hant": "看山家裝", ja: "看山ホーム" },
   brandSub: {
-    en: "Kanshan Home · Greater Bay Area Factory Direct & AI Interior Studio",
-    "zh-Hans": "Kanshan Home · 大湾区家具直采与 AI 家装工作台",
-    "zh-Hant": "Kanshan Home · 大灣區傢俱直採與 AI 家裝工作台",
-    ja: "Kanshan Home · 大湾区工場直結 AI インテリアスタジオ",
+    en: "Cloud 3D Whole-Home Studio · Greater Bay Area Factory Direct",
+    "zh-Hans": "云端 3D 全屋家装工作台 · 大湾区工厂直采",
+    "zh-Hant": "雲端 3D 全屋家裝工作台 · 大灣區工廠直採",
+    ja: "クラウド 3D 全室スタジオ · 大湾区工場直結",
+  },
+  showcaseTag: {
+    en: "Cloud 3D Interior Workbench",
+    "zh-Hans": "云端 3D 全屋设计工作台",
+    "zh-Hant": "雲端 3D 全屋設計工作台",
+    ja: "クラウド 3D インテリアスタジオ",
+  },
+  showcaseHeadline: {
+    en: "Design in 3D, audit every cost, source direct from Foshan",
+    "zh-Hans": "3D 实时漫游设计，到岸总价透明核算，源头工厂一键直采",
+    "zh-Hant": "3D 即時漫遊設計，到岸總價透明核算，源頭工廠一鍵直採",
+    ja: "3D設計・透明見積・工場直結を一つのワークベンチで",
   },
   tryDemo: { en: "Try demo home", "zh-Hans": "免登录体验示范屋", "zh-Hant": "免登入體驗示範屋", ja: "ログインなしで試す" },
   landedTitle: { en: "Transparent Landed Cost", "zh-Hans": "到岸价透明核算", "zh-Hant": "到岸價透明核算", ja: "到着総額の透明試算" },
   landedCheck: { en: "Voltage & doorway dimensions verified", "zh-Hans": "电压与入户尺寸已核对", "zh-Hant": "電壓與入戶尺寸已核對", ja: "電圧・搬入寸法を確認済み" },
-  bubble: { en: "Welcome back — let's keep shaping your new home", "zh-Hans": "欢迎回来，继续打磨你的新家", "zh-Hant": "歡迎回來，繼續打磨你的新家", ja: "おかえりなさい。新しい住まいを仕上げましょう" },
   pillar1: { en: "3D Layout & MEP X-Ray", "zh-Hans": "3D 实时摆放与水电透视", "zh-Hant": "3D 即時擺放與水電透視", ja: "3D 配置・設備透視" },
   pillar2: { en: "Foshan Factory Direct Quotes", "zh-Hans": "佛山源头工厂直连报价", "zh-Hant": "佛山源頭工廠直連報價", ja: "仏山工場の直接見積" },
-  pillar3: { en: "SG / HK / JP / US Compliance & Pooling", "zh-Hans": "新港日美合规与拼柜省运", "zh-Hant": "新港日美合規與拼櫃省運", ja: "各国規格・混載配送" },
+  pillar3: { en: "6-Sheet CAD & Compliance", "zh-Hans": "6 联施工图与新港日美合规", "zh-Hant": "6 聯施工圖與新港日美合規", ja: "6面施工図・各国規格対応" },
   roleOwner: { en: "Homeowner", "zh-Hans": "业主登录", "zh-Hant": "業主登入", ja: "オーナー" },
   roleFactory: { en: "Foshan Factory", "zh-Hans": "佛山合作工厂", "zh-Hant": "佛山合作工廠", ja: "仏山提携工場" },
   ownerTitle: { en: "Sign in to your home studio", "zh-Hans": "登录你的房屋工作台", "zh-Hant": "登入你的房屋工作台", ja: "住まいスタジオにログイン" },
@@ -94,167 +104,6 @@ const COPY = {
 } as const;
 
 type CopyKey = keyof typeof COPY;
-
-/** 暖木等轴 3D 客卧建筑示意图：纯矢量 SVG，Retina 高清零外部依赖，还原暖象牙/鼠尾草绿/暖橡木材质与尺寸标注 */
-function IsometricHomeSvg() {
-  return (
-    <svg className="login-iso-svg" viewBox="0 0 640 430" fill="none" role="img" aria-label="Kanshan Home 3D isometric warm-wood apartment preview">
-      <defs>
-        <linearGradient id="floorWood" x1="120" y1="220" x2="520" y2="390" gradientUnits="userSpaceOnUse">
-          <stop offset="0%" stopColor="#efe0c8" />
-          <stop offset="55%" stopColor="#e4cfb0" />
-          <stop offset="100%" stopColor="#d8be98" />
-        </linearGradient>
-        <linearGradient id="wallSage" x1="180" y1="80" x2="340" y2="260" gradientUnits="userSpaceOnUse">
-          <stop offset="0%" stopColor="#e3ecdf" />
-          <stop offset="100%" stopColor="#cedbc8" />
-        </linearGradient>
-        <linearGradient id="wallSand" x1="340" y1="80" x2="510" y2="250" gradientUnits="userSpaceOnUse">
-          <stop offset="0%" stopColor="#f5e9d5" />
-          <stop offset="100%" stopColor="#e9d8bc" />
-        </linearGradient>
-        <linearGradient id="wallLeft" x1="90" y1="140" x2="210" y2="290" gradientUnits="userSpaceOnUse">
-          <stop offset="0%" stopColor="#f7f0e5" />
-          <stop offset="100%" stopColor="#ebe1d1" />
-        </linearGradient>
-        <linearGradient id="sunGlow" x1="120" y1="160" x2="360" y2="340" gradientUnits="userSpaceOnUse">
-          <stop offset="0%" stopColor="#fffdf6" stopOpacity="0.62" />
-          <stop offset="100%" stopColor="#fffdf6" stopOpacity="0" />
-        </linearGradient>
-        <filter id="softDrop" x="-10%" y="-10%" width="120%" height="130%">
-          <feDropShadow dx="0" dy="10" stdDeviation="12" floodColor="#241c16" floodOpacity="0.09" />
-        </filter>
-      </defs>
-
-      {/* 建筑尺寸标注线 */}
-      <g stroke="#9b8f81" strokeWidth="1" fill="#7c7063" fontSize="11" fontFamily="var(--num)">
-        {/* 左上 5800 */}
-        <line x1="92" y1="142" x2="225" y2="66" />
-        <line x1="88" y1="136" x2="96" y2="148" />
-        <line x1="221" y1="60" x2="229" y2="72" />
-        <text x="148" y="96" transform="rotate(-30 148 96)" textAnchor="middle">5800</text>
-        {/* 中左 3300 */}
-        <line x1="236" y1="66" x2="316" y2="112" />
-        <text x="281" y="84" transform="rotate(30 281 84)" textAnchor="middle">3300</text>
-        {/* 中右 2300 */}
-        <line x1="326" y1="112" x2="386" y2="78" />
-        <text x="354" y="88" transform="rotate(-30 354 88)" textAnchor="middle">2300</text>
-        {/* 右上 4000 */}
-        <line x1="396" y1="78" x2="532" y2="156" />
-        <line x1="392" y1="84" x2="400" y2="72" />
-        <line x1="528" y1="162" x2="536" y2="150" />
-        <text x="472" y="109" transform="rotate(30 472 109)" textAnchor="middle">4000</text>
-        {/* 左侧高 2900 */}
-        <line x1="76" y1="165" x2="76" y2="275" />
-        <line x1="70" y1="165" x2="82" y2="165" />
-        <line x1="70" y1="275" x2="82" y2="275" />
-        <text x="66" y="222" transform="rotate(-90 66 222)" textAnchor="middle">2900</text>
-        {/* 右侧高 1800 */}
-        <line x1="548" y1="172" x2="548" y2="278" />
-        <text x="560" y="226" transform="rotate(-90 560 226)" textAnchor="middle">1800</text>
-        {/* 底边 3000 */}
-        <line x1="312" y1="404" x2="528" y2="280" />
-        <text x="430" y="352" transform="rotate(-30 430 352)" textAnchor="middle">3000</text>
-      </g>
-
-      {/* 整体等轴户型主体 */}
-      <g filter="url(#softDrop)">
-        {/* 地面木地板 */}
-        <polygon points="94,274 228,196 318,248 392,205 524,281 312,404" fill="url(#floorWood)" stroke="#c7b295" strokeWidth="1.2" />
-        {/* 地板木纹细线 */}
-        <g stroke="#cfa97b" strokeOpacity="0.34" strokeWidth="1">
-          <line x1="128" y1="294" x2="352" y2="164" />
-          <line x1="164" y1="315" x2="394" y2="182" />
-          <line x1="200" y1="336" x2="430" y2="203" />
-          <line x1="236" y1="357" x2="466" y2="224" />
-          <line x1="272" y1="378" x2="500" y2="246" />
-        </g>
-
-        {/* 左外墙（落地窗） */}
-        <polygon points="94,162 228,84 228,196 94,274" fill="url(#wallLeft)" stroke="#d2c4b0" strokeWidth="1.2" />
-        {/* 落地窗框与日光 */}
-        <polygon points="114,168 206,115 206,204 114,257" fill="#fbf7ee" stroke="#c8b9a3" strokeWidth="1.4" />
-        <line x1="160" y1="141" x2="160" y2="230" stroke="#c8b9a3" strokeWidth="1.2" />
-        <polygon points="114,257 206,204 338,280 246,333" fill="url(#sunGlow)" />
-
-        {/* 中左鼠尾草绿墙（客厅背景墙） */}
-        <polygon points="228,84 318,136 318,248 228,196" fill="url(#wallSage)" stroke="#becbb8" strokeWidth="1.2" />
-        {/* 客厅极简装饰挂画 */}
-        <polygon points="256,144 294,166 294,194 256,172" fill="#f7f3eb" stroke="#c8bda9" strokeWidth="1" />
-
-        {/* 中间隔断墙 */}
-        <polygon points="318,136 392,93 392,205 318,248" fill="#dbe5d5" stroke="#bccab5" strokeWidth="1.2" />
-
-        {/* 右侧暖沙色卧室墙 */}
-        <polygon points="392,93 524,169 524,281 392,205" fill="url(#wallSand)" stroke="#d6c2a5" strokeWidth="1.2" />
-        {/* 卧室小窗 */}
-        <polygon points="468,162 504,183 504,228 468,207" fill="#fcf9f1" stroke="#cbb89d" strokeWidth="1.3" />
-        <line x1="486" y1="172" x2="486" y2="217" stroke="#cbb89d" strokeWidth="1" />
-
-        {/* 墙顶厚度切面 */}
-        <polygon points="88,159 228,78 318,130 392,87 530,166 524,169 392,93 318,136 228,84 94,162" fill="#e5dac9" stroke="#cbbca7" strokeWidth="0.9" />
-      </g>
-
-      {/* 客厅地毯 */}
-      <polygon points="154,296 254,238 352,295 252,353" fill="#e6e2d6" stroke="#d4cec0" strokeWidth="1" />
-
-      {/* 客厅亚麻三人沙发 */}
-      <g>
-        {/* 沙发底座 */}
-        <polygon points="136,274 222,224 252,241 166,291" fill="#e8dcc8" stroke="#cbb99e" strokeWidth="1" />
-        <polygon points="136,274 166,291 166,304 136,287" fill="#d7c6ab" />
-        <polygon points="166,291 252,241 252,254 166,304" fill="#ccb99b" />
-        {/* 沙发靠背 */}
-        <polygon points="136,252 222,202 234,209 148,259" fill="#efe5d5" stroke="#cbb99e" strokeWidth="1" />
-        <polygon points="148,259 234,209 234,232 148,282" fill="#e2d3bc" />
-        {/* 抱枕 */}
-        <polygon points="162,255 180,245 184,262 166,272" fill="#d7e1d1" stroke="#b9c7b2" strokeWidth="0.8" />
-        <polygon points="200,234 218,224 222,240 204,250" fill="#dcc7a6" stroke="#c3aa85" strokeWidth="0.8" />
-      </g>
-
-      {/* 洞石茶几 */}
-      <g>
-        <polygon points="212,286 254,262 290,283 248,307" fill="#f3ede2" stroke="#cfc3b1" strokeWidth="1" />
-        <polygon points="212,286 248,307 248,315 212,294" fill="#ddd2c1" />
-        <polygon points="248,307 290,283 290,291 248,315" fill="#d0c3af" />
-      </g>
-
-      {/* 电视柜与超薄电视 */}
-      <g>
-        <polygon points="278,342 352,299 374,312 300,355" fill="#f4eee4" stroke="#cfc3b0" strokeWidth="1" />
-        <polygon points="278,342 300,355 300,368 278,355" fill="#dfd4c2" />
-        <polygon points="300,355 374,312 374,325 300,368" fill="#d1c4b0" />
-        {/* 电视屏幕 */}
-        <polygon points="304,314 354,285 354,316 304,345" fill="#faf7f0" stroke="#cbc0ae" strokeWidth="1.2" />
-      </g>
-
-      {/* 橄榄绿龟背竹盆栽 */}
-      <g>
-        <ellipse cx="132" cy="256" rx="11" ry="6" fill="#c9b499" />
-        <path d="M121,256 L124,273 C128,276 136,276 140,273 L143,256 Z" fill="#b79f83" />
-        <circle cx="126" cy="240" r="10" fill="#4f6d52" />
-        <circle cx="138" cy="238" r="11" fill="#3d5a40" />
-        <circle cx="132" cy="227" r="9" fill="#5e7f61" />
-        <circle cx="121" cy="232" r="7" fill="#6b8c6e" />
-      </g>
-
-      {/* 卧室暖木双人床 */}
-      <g>
-        {/* 床头板 */}
-        <polygon points="348,200 412,163 422,169 358,206" fill="#d7c2a3" stroke="#bda583" strokeWidth="1" />
-        <polygon points="358,206 422,169 422,196 358,233" fill="#cbb391" />
-        {/* 床垫与被褥 */}
-        <polygon points="360,224 422,188 486,225 424,261" fill="#f6f0e5" stroke="#d5c6af" strokeWidth="1" />
-        <polygon points="384,238 446,202 486,225 424,261" fill="#e5d3b5" stroke="#ccb592" strokeWidth="0.9" />
-        <polygon points="360,224 424,261 424,275 360,238" fill="#d4bf9e" />
-        <polygon points="424,261 486,225 486,239 424,275" fill="#c7b08c" />
-        {/* 枕头 */}
-        <polygon points="370,214 392,201 404,208 382,221" fill="#fffdf8" stroke="#d9cebd" strokeWidth="0.8" />
-        <polygon points="396,199 418,186 430,193 408,206" fill="#fffdf8" stroke="#d9cebd" strokeWidth="0.8" />
-      </g>
-    </svg>
-  );
-}
 
 function GoogleIcon() {
   return (
@@ -381,7 +230,7 @@ export default function LoginPage({ initialUser, nextPath }: { initialUser: Auth
         <div className="site-brand">
           <Brand label={c("brandName")} />
           <div>
-            <b className="serif">{c("brandName")}</b>
+            <b>{c("brandName")}</b>
             <span>{c("brandSub")}</span>
           </div>
         </div>
@@ -392,10 +241,21 @@ export default function LoginPage({ initialUser, nextPath }: { initialUser: Auth
       </header>
 
       <main className="login-main">
-        {/* 左侧：暖木 3D 样板间 + 到岸价透明核算浮层 + 刘看山 + 三大价值胶囊 */}
+        {/* Left: Photorealistic 3D Architectural Showcase + Transparent Cost Overlay */}
         <section className="login-visual" aria-label={c("brandName")}>
-          <div className="soft-card login-showcase">
-            <IsometricHomeSvg />
+          <div className="login-showcase login-photo-showcase">
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img
+              src="/showcase/hero-living.jpg"
+              alt={c("brandName")}
+              className="login-showcase-img"
+            />
+            <div className="login-showcase-scrim" aria-hidden="true" />
+
+            <div className="login-showcase-top">
+              <span className="login-showcase-badge">{c("showcaseTag")}</span>
+              <h2>{c("showcaseHeadline")}</h2>
+            </div>
 
             <div className="dark-card login-budget-float">
               <span className="on-dark-muted small">{c("landedTitle")}</span>
@@ -404,20 +264,15 @@ export default function LoginPage({ initialUser, nextPath }: { initialUser: Auth
                 <b>18,600</b>
               </div>
               <div className="seg-bar" aria-hidden="true">
-                <i style={{ width: "44%", background: "#a9c49f" }} />
-                <i style={{ width: "24%", background: "#d9b878" }} />
-                <i style={{ width: "18%", background: "#e7cfa6" }} />
-                <i style={{ width: "14%", background: "#f5f1ea" }} />
+                <i style={{ width: "44%", background: "#3B82F6" }} />
+                <i style={{ width: "24%", background: "#10B981" }} />
+                <i style={{ width: "18%", background: "#F59E0B" }} />
+                <i style={{ width: "14%", background: "#94A3B8" }} />
               </div>
               <span className="login-budget-check">
                 <span className="login-check-dot" aria-hidden="true">✓</span>
                 {c("landedCheck")}
               </span>
-            </div>
-
-            <div className="login-mascot-wrap">
-              <div className="login-bubble">{c("bubble")}</div>
-              <Kanshan mood="wave" size={96} className="login-mascot" alt={c("brandName")} />
             </div>
           </div>
 
@@ -428,7 +283,7 @@ export default function LoginPage({ initialUser, nextPath }: { initialUser: Auth
           </div>
         </section>
 
-        {/* 右侧：双角色登录卡片 */}
+        {/* Right: Clean Pure-White Auth Card */}
         <section className="login-panel-col">
           <div className="soft-card login-card">
             <div className="login-role-switch" role="tablist" aria-label="Account role">
@@ -453,7 +308,7 @@ export default function LoginPage({ initialUser, nextPath }: { initialUser: Auth
             {role === "owner" ? (
               user ? (
                 <div className="login-signed-box">
-                  <h1 className="serif">{c("ownerTitle")}</h1>
+                  <h1>{c("ownerTitle")}</h1>
                   <p className="muted small">
                     {c("alreadySignedIn")}：<b>{user.displayName}</b>（<code>{user.username}</code>）
                   </p>
@@ -467,7 +322,7 @@ export default function LoginPage({ initialUser, nextPath }: { initialUser: Auth
               ) : (
                 <>
                   <div className="login-title-block">
-                    <h1 className="serif">{mode === "register" ? c("registerTitle") : c("ownerTitle")}</h1>
+                    <h1>{mode === "register" ? c("registerTitle") : c("ownerTitle")}</h1>
                     <p className="muted small">{c("ownerSub")}</p>
                   </div>
 
@@ -653,7 +508,7 @@ export default function LoginPage({ initialUser, nextPath }: { initialUser: Auth
             ) : (
               <div className="login-factory-block">
                 <div className="login-title-block">
-                  <h1 className="serif">{c("factoryTitle")}</h1>
+                  <h1>{c("factoryTitle")}</h1>
                   <p className="muted small">{c("factorySub")}</p>
                 </div>
                 <form className="login-form" onSubmit={handleFactorySubmit}>

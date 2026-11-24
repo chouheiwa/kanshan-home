@@ -232,7 +232,7 @@ export function ElectricalPanel({ fp, design, lang, catalog, locked, initialTab,
               {(["halo", "run"] as const).map((layer) => <g key={layer}>
                 {plan.circuits.flatMap((c) => c.segments.filter((s) => Math.hypot(s.a.x - s.b.x, s.a.z - s.b.z) > 0.005).map((s, i) => (
                   <line key={`${c.id}-${i}`} x1={s.a.x} y1={s.a.z} x2={s.b.x} y2={s.b.z} vectorEffect="non-scaling-stroke" strokeLinecap="round"
-                    stroke={layer === "halo" ? "#fffdf9" : colour(c.cls)} strokeOpacity={layer === "halo" ? dim(c.id) * 0.9 : dim(c.id)}
+                    stroke={layer === "halo" ? "#FFFFFF" : colour(c.cls)} strokeOpacity={layer === "halo" ? dim(c.id) * 0.9 : dim(c.id)}
                     strokeWidth={(selected === c.id ? 3 : 1.8) + (layer === "halo" ? 2.4 : 0)} />
                 )))}
               </g>)}
@@ -265,7 +265,7 @@ export function ElectricalPanel({ fp, design, lang, catalog, locked, initialTab,
                 return <circle key={p.id} {...common} cx={p.at.x} cy={p.at.z} r={r} fill={p.mount === "ceiling" ? "#fff" : fill} stroke={fill} strokeWidth={p.mount === "ceiling" ? 2 : 1} vectorEffect="non-scaling-stroke"><title>{title}</title></circle>;
               })}
               {plan.panel && <g>
-                <rect x={plan.panel.at.x - span * 0.022} y={plan.panel.at.z - span * 0.015} width={span * 0.044} height={span * 0.03} fill="#241c16" rx={span * 0.004} />
+                <rect x={plan.panel.at.x - span * 0.022} y={plan.panel.at.z - span * 0.015} width={span * 0.044} height={span * 0.03} fill="#0F172A" rx={span * 0.004} />
                 <text x={plan.panel.at.x} y={plan.panel.at.z + span * 0.008} textAnchor="middle" fontSize={span * 0.02} fill="#fff">DB</text>
                 <title>{t(DEVICE_LABEL.panel)}</title>
               </g>}
@@ -369,7 +369,7 @@ export function ElectricalPanel({ fp, design, lang, catalog, locked, initialTab,
               {(["halo", "run"] as const).map((layer) => <g key={layer}>
                 {plumb.runs.flatMap((r) => r.segments.filter((s) => Math.hypot(s.a.x - s.b.x, s.a.z - s.b.z) > 0.005).map((s, i) => (
                   <line key={`${r.id}-${i}`} x1={s.a.x} y1={s.a.z} x2={s.b.x} y2={s.b.z} vectorEffect="non-scaling-stroke" strokeLinecap="round"
-                    stroke={layer === "halo" ? "#fffdf9" : PLUMB_COLOUR[r.system]}
+                    stroke={layer === "halo" ? "#FFFFFF" : PLUMB_COLOUR[r.system]}
                     strokeDasharray={layer === "run" && r.system === "drain" ? "6 4" : undefined}
                     strokeOpacity={layer === "halo" ? dimRun(r.id) * 0.9 : dimRun(r.id)}
                     strokeWidth={(selectedRun === r.id ? 3.5 : r.system === "drain" ? 2.6 : 2) + (layer === "halo" ? 2.4 : 0)} />
@@ -718,7 +718,7 @@ function WallElevationCard({ fp, placements, catalog, elecPlan, plumbPlan, lang,
         {elev.openings.map((op, i) => (
           <g key={`op-${i}`}>
             <rect x={xOf(op.s0)} y={yOf(op.top)} width={op.s1 - op.s0} height={op.top - op.bottom}
-              fill={op.kind === "window" ? "#e6f2f8" : "#efe8dc"} stroke="#7a8d6d" strokeWidth={0.018} />
+              fill={op.kind === "window" ? "#E0F2FE" : "#F1F5F9"} stroke="#64748B" strokeWidth={0.018} />
             <text x={xOf((op.s0 + op.s1) / 2)} y={yOf((op.top + op.bottom) / 2)} textAnchor="middle" fontSize={0.11} fill="#5e594f">
               {op.kind === "window" ? "WIN" : "DOOR"}
             </text>
@@ -747,8 +747,8 @@ function WallElevationCard({ fp, placements, catalog, elecPlan, plumbPlan, lang,
               <rect x={sx - 0.055} y={py - 0.055} width={0.11} height={0.11} rx={0.015} fill={col} stroke="#fff" strokeWidth={0.012}>
                 <title>{`${t(DEVICE_LABEL[p.device])} · ${t(C.height)} ${len(p.h)} · s=${len(p.s ?? 0)}`}</title>
               </rect>
-              <text x={sx} y={py + 0.15} textAnchor="middle" fontSize={0.08} fill="#241c16">{len(p.h)}</text>
-              <text x={sx} y={padY + elev.ceilingH + 0.12} textAnchor="middle" fontSize={0.07} fill="#7a7368">{len(p.s ?? 0)}</text>
+              <text x={sx} y={py + 0.15} textAnchor="middle" fontSize={0.08} fill="#0F172A">{len(p.h)}</text>
+              <text x={sx} y={padY + elev.ceilingH + 0.12} textAnchor="middle" fontSize={0.07} fill="#64748B">{len(p.s ?? 0)}</text>
             </g>
           );
         })}

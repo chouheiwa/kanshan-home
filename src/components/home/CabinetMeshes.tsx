@@ -63,7 +63,7 @@ const CabinetMeshUnit = memo(function CabinetMeshUnit({ spec, floorplan, highlig
               metalness={isMetal ? 0.82 : isGlass ? 0.1 : 0.02}
               transparent={isGlass}
               opacity={isGlass ? 0.42 : 1}
-              emissive={highlighted ? "#3d5a40" : "#000000"}
+              emissive={highlighted ? "#2563EB" : "#000000"}
               emissiveIntensity={highlighted ? 0.18 : 0}
             />
           </mesh>

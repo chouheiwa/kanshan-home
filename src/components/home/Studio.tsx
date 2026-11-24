@@ -137,7 +137,7 @@ async function readError(res: Response): Promise<string> {
 }
 
 const planKey = (homeId: string) => `kanshan-plan:${homeId}`;
-const WHOLE_HOME_COLORS = ["#98a88d", "#d4a96a", "#6f8c7a", "#c9bba8"];
+const WHOLE_HOME_COLORS = ["#60A5FA", "#34D399", "#FBBF24", "#CBD5E1"];
 const KIND_LABEL = { electric: "compliance", access: "access", size: "kindSize", climate: "kindClimate", quarantine: "kindQuarantine", fragile: "kindFragile", local: "kindLocal", household: "kindHousehold" } as const;
 
 class SceneBoundary extends Component<{ fallback: ReactNode; children: ReactNode }, { failed: boolean }> {
@@ -1785,8 +1785,7 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
 
             {toast && (
               <div className={`kanshan-toast ${toast.tone}`} role="status">
-                {/* eslint-disable-next-line @next/next/no-img-element */}
-                <img src={toast.tone === "ok" ? "/kanshan/wave.gif" : "/kanshan/sway.gif"} width={28} height={28} alt="" />
+                <Kanshan mood={toast.tone === "ok" ? "wave" : "working"} size={24} className="toast-ai-icon" />
                 <span>{toast.text}</span>
               </div>
             )}

@@ -95,11 +95,11 @@ function fmtHour(h: number): string {
 }
 
 function cellFill(normalized: number): string {
-  if (normalized < 0.35) return "#4a6b7c";
-  if (normalized < 0.65) return "#5d8278";
-  if (normalized < 0.95) return "#3d5a40";
-  if (normalized < 1.2) return "#b67c32";
-  return "#b23a26";
+  if (normalized < 0.35) return "#3B82F6";
+  if (normalized < 0.65) return "#0EA5E9";
+  if (normalized < 0.95) return "#059669";
+  if (normalized < 1.2) return "#D97706";
+  return "#DC2626";
 }
 
 function LightingPlanSvg({
@@ -153,8 +153,8 @@ function LightingPlanSvg({
           <polygon
             key={`floor-${room.id}`}
             points={pts}
-            fill={selected ? "#f4efe4" : "#faf8f4"}
-            stroke={selected ? "#3d5a40" : "#cfc7ba"}
+            fill={selected ? "#EFF6FF" : "#F8FAFC"}
+            stroke={selected ? "#2563EB" : "#CBD5E1"}
             strokeWidth={selected ? 0.08 : 0.03}
             className="lighting-room-poly"
             onClick={() => onSelectRoom(room.id)}
@@ -262,8 +262,8 @@ function LightingPlanSvg({
               textAnchor="middle"
               fontSize={fontSize}
               fontWeight={600}
-              fill="#241c16"
-              stroke="rgba(255,253,249,0.9)"
+              fill="#0F172A"
+              stroke="rgba(255,255,255,0.92)"
               strokeWidth={fontSize * 0.22}
               paintOrder="stroke"
             >
@@ -590,10 +590,10 @@ export function LightingPanel({ fp, design, catalog, lang, locked, onSave, onOpe
               </button>
             ))}
             <span className="lighting-legend tiny muted">
-              <span><i style={{ background: "#4a6b7c" }} />{L.legendDark[lang]}</span>
-              <span><i style={{ background: "#3d5a40" }} />{L.legendOk[lang]}</span>
-              <span><i style={{ background: "#b23a26" }} />{L.legendBright[lang]}</span>
-              <span><i style={{ background: "#b67c32" }} />{L.legendSunPatch[lang]}</span>
+              <span><i style={{ background: "#3B82F6" }} />{L.legendDark[lang]}</span>
+              <span><i style={{ background: "#059669" }} />{L.legendOk[lang]}</span>
+              <span><i style={{ background: "#DC2626" }} />{L.legendBright[lang]}</span>
+              <span><i style={{ background: "#D97706" }} />{L.legendSunPatch[lang]}</span>
             </span>
           </div>
           <LightingPlanSvg
