@@ -5,6 +5,8 @@
 // 参考单价是示意值；结论只是「要问清楚」的提示，不代表报价一定有问题。
 import { tr, type DeviceKind } from "./electric/labels";
 import type { ElectricalPlan } from "./electric/plan";
+import type { MepBom } from "./mepBom";
+import { extractFloorplanMetrics } from "./calculators/metrics";
 import type { TilingPlan } from "./tiling/types";
 import type { Floorplan, I18n } from "./types";
 import { FT2_PER_M2 } from "./units";
@@ -13,6 +15,7 @@ export const RENO_CATS = [
   "power_point", "lighting_point", "switch", "data_point", "dedicated", "db", "wiring",
   "wardrobe", "kitchen_base", "kitchen_wall", "shoe_cabinet", "tv_console", "carpentry",
   "floor_tiling", "wall_tiling", "skirting", "grout",
+  "waterproofing", "painting", "ceiling", "demolition", "plumbing", "heating", "management", "addon",
   "other",
 ] as const;
 export type RenoCat = (typeof RENO_CATS)[number];
@@ -21,6 +24,22 @@ export const CARPENTRY: RenoCat[] = ["wardrobe", "kitchen_base", "kitchen_wall",
 /** 铺贴与美缝类别 */
 export const TILING_CATS: RenoCat[] = ["floor_tiling", "wall_tiling", "skirting", "grout"];
 export const TILING_AREA_CATS: RenoCat[] = ["floor_tiling", "wall_tiling"];
+/** Stage 2: 按面积核对的硬装类别（防水、油漆、吊顶） */
+export const FINISH_AREA_CATS: RenoCat[] = ["waterproofing", "painting", "ceiling"];
+/** Stage 2: 非电工主点位类别（不触发电工 LEW / no_plan 提示） */
+const NON_ELEC_CATS = new Set<RenoCat>([
+  ...CARPENTRY,
+  ...TILING_CATS,
+  "waterproofing",
+  "painting",
+  "ceiling",
+  "demolition",
+  "plumbing",
+  "heating",
+  "management",
+  "addon",
+  "other",
+]);
 export const FT_PER_M = 3.2808;
 
 export type RenoLine = { text: string; cat: RenoCat; qty?: number; unit?: number; amount?: number; qtyUnit?: "ft" | "sqft" };
@@ -52,6 +71,14 @@ export const CAT_LABEL: Record<RenoCat, I18n> = {
   wall_tiling: tr("Wall tiling", "墙面贴砖", "牆面貼磚", "壁タイル"),
   skirting: tr("Skirting", "踢脚线", "腳線", "巾木"),
   grout: tr("Epoxy grout / jointing", "美缝 / 勾缝", "美縫 / 掃口", "目地材・シーリング"),
+  waterproofing: tr("Waterproofing", "厨卫防水", "廚衛防水", "防水工事"),
+  painting: tr("Painting & plastering", "油漆 / 腻子找平", "油漆 / 批灰", "塗装・パテ下地"),
+  ceiling: tr("Drywall & false ceiling", "石膏板 / 吊顶", "石膏板 / 假天花", "石膏ボード・吊り天井"),
+  demolition: tr("Demolition & debris haulage", "拆改 / 打拆与垃圾清运", "清拆與泥頭清運", "解体・廃材搬出"),
+  plumbing: tr("Plumbing & sanitary rough-in", "水路改造 / 排水管", "水路改造 / 排水喉", "給排水配管"),
+  heating: tr("Underfloor heating", "地暖系统", "地暖系統", "床暖房設備"),
+  management: tr("Management / supervision fee", "工程管理费 / 统筹费", "工程管理費 / 統籌費", "現場管理・諸経費"),
+  addon: tr("Ancillary / hidden add-on items", "易漏辅项（倒角/包立管/过门石/墙固）", "易漏輔項（倒角/包管/門檻石）", "付帯工事（見切り・配管囲い等）"),
   other: tr("Other", "其他", "其他", "その他"),
 };
 
@@ -86,6 +113,10 @@ export const SG_UNIT_RANGE: Partial<Record<RenoCat, [number, number]>> = {
   wall_tiling: [9, 20],
   skirting: [6, 15],
   grout: [18, 45],
+  // Stage 2: 防水 / 油漆 / 吊顶（每平方英尺，示意）
+  waterproofing: [5, 14],
+  painting: [2.5, 6.5],
+  ceiling: [6, 15],
 };
 
 // ---------- 规则解析 ----------
@@ -108,6 +139,15 @@ const RX = {
   grout: /grout|epoxy\s*joint|美缝|美縫|勾缝|扫口/i,
   wallTile: /wall\s*til(e|ing)|kitchen\s*wall\s*tile|bath(room)?\s*wall\s*tile|墙砖|牆磚|贴墙砖|墙面贴砖|墙面铺砖/i,
   floorTile: /floor\s*til(e|ing)|flooring|homogeneous\s*tile|porcelain\s*tile|ceramic\s*tile|vinyl\s*floor|parquet|wood\s*floor|地砖|地磚|铺砖|鋪磚|木地板|通铺|地面铺贴/i,
+  // Stage 2: full-trade categories
+  waterproofing: /waterproof(?:ing)?|membrane|flood\s*test|防水|闭水|試水/i,
+  painting: /\bpaint(?:ing)?\b|emulsion|nippon|dulux|plaster(?:ing)?|skim\s*coat|putty|乳胶漆|刷漆|油漆|批腻子|腻子|批灰|墙漆/i,
+  ceiling: /false\s*ceiling|gypsum|drywall|partition\s*wall|l-?box|cornice|cove\s*ceiling|吊顶|假天花|石膏板|轻钢龙骨/i,
+  demolition: /demolit|dismantl|haulage|debris|clearing|disposal|hack(?:ing)?\s*(?:of\s*)?(?:floor|tiles?|kitchen|bath|cabinet|partition)|拆改|拆除|打拆|砸墙|垃圾清运|泥头清运|清运/i,
+  plumbing: /plumb(?:ing)?|ppr\s*pipe|water\s*pipe|drain(?:age)?\s*pipe|repip(?:e|ing)|sanitary\s*pip|水路|水管|改水|排水管|排污管|水喉/i,
+  heating: /underfloor\s*heat|floor\s*heat|radiant\s*heat|manifold|pex-?a|地暖|采暖盘管|分集水器/i,
+  management: /management\s*fee|project\s*management|supervision\s*fee|coordination\s*fee|preliminar(?:y|ies)|管理费|项目管理|统筹费|监理费|工程管理/i,
+  addon: /mitre|bevel|pipe\s*box|boxing\s*up|threshold|kerb|wall\s*binder|floor\s*binder|level(?:l)?ing\s*screed|倒角|海棠角|包立管|过门石|门槛石|墙固|地固|基层找平|界面剂/i,
 };
 
 /** 铺贴与美缝类别 */
@@ -150,7 +190,17 @@ export function areaSqFt(text: string): { qty: number; wasMetric: boolean } | un
 }
 
 export function classify(text: string): RenoCat {
-  if (/\bhack|chas(e|ing)|凿|开槽/i.test(text)) return "other"; // 凿墙、开槽是土建项，不算点位
+  // Preserve electrical wall-chasing / socket hacking as "other" (backward compatible with reno.test.ts)
+  if (/(?:hack(?:ing)?\s+(?:of\s+)?wall\b.*?(?:socket|point|wire|switch|cable)|chas(e|ing)|开槽)/i.test(text)) return "other";
+  if (RX.management.test(text)) return "management";
+  if (RX.demolition.test(text)) return "demolition";
+  if (/\bhack|凿/i.test(text)) return "other";
+  if (RX.waterproofing.test(text)) return "waterproofing";
+  if (RX.heating.test(text)) return "heating";
+  if (RX.plumbing.test(text)) return "plumbing";
+  if (RX.addon.test(text)) return "addon";
+  if (RX.ceiling.test(text) && !RX.lighting.test(text)) return "ceiling";
+  if (RX.painting.test(text)) return "painting";
   const tile = tilingCat(text);
   if (tile) return tile;
   const carp = carpentryCat(text);
@@ -182,7 +232,7 @@ export function parseRenoText(text: string): { lines: RenoLine[]; statedTotal?: 
     const qtyM = line.match(/(\d+)\s*(?:nos?\.?|pcs?|pts?|points?|units?|sets?|tubes?|bottles?|个|只|位|套|处|支|组)(?![a-z])/i) ?? line.match(/[x×]\s*(\d+)\b/i) ?? line.match(/\b(\d+)\s*[x×]/i);
     const lot = /\b(1\s*)?lot\b|一项|1\s*项/i.test(line);
     const unitM = line.match(/@\s*(?:S?\$|SGD)?\s*([\d,]+(?:\.\d+)?)/i) ?? line.match(/(?:unit|单价)\s*:?\s*(?:S?\$|SGD)?\s*([\d,]+(?:\.\d+)?)/i);
-    const area = TILING_AREA_CATS.includes(cat) ? areaSqFt(line) : undefined;
+    const area = TILING_AREA_CATS.includes(cat) || FINISH_AREA_CATS.includes(cat) ? areaSqFt(line) : undefined;
     const ft = CARPENTRY.includes(cat) || cat === "skirting" ? lengthFt(line) : undefined;
     const qty = area?.qty ?? ft ?? (qtyM ? Number(qtyM[1]) : lot ? 1 : undefined);
     let unit = num(unitM?.[1]);
@@ -227,14 +277,14 @@ export function normaliseLines(raw: unknown): RenoLine[] {
       qty = Math.round(qty * FT_PER_M * 10) / 10;
       if (unit !== undefined) unit = Math.round((unit / FT_PER_M) * 100) / 100;
     }
-    // 铺贴面积统一成平方英尺；按平米报的，单价也换成每平方英尺
-    if (TILING_AREA_CATS.includes(cat) && /^(m2|m²|sqm|sq\.?\s*m|平米|平方米|㎡)$/.test(qu) && qty !== undefined) {
+    // 铺贴与油漆/防水/吊顶面积统一成平方英尺；按平米报的，单价也换成每平方英尺
+    if ((TILING_AREA_CATS.includes(cat) || FINISH_AREA_CATS.includes(cat)) && /^(m2|m²|sqm|sq\.?\s*m|平米|平方米|㎡)$/.test(qu) && qty !== undefined) {
       qty = Math.round(qty * FT2_PER_M2 * 10) / 10;
       if (unit !== undefined) unit = Math.round((unit / FT2_PER_M2) * 100) / 100;
     }
     const line: RenoLine = { text, cat, qty, unit, amount: n(o.amount) };
     if ((CARPENTRY.includes(cat) || cat === "skirting") && qty !== undefined && (/^(ft|feet|foot|fr|m|metre|meter|米)$/.test(qu) || lengthFt(text) !== undefined)) line.qtyUnit = "ft";
-    if (TILING_AREA_CATS.includes(cat) && qty !== undefined && (/^(sqft|sq\.?\s*ft|sf|ft2|ft²|m2|m²|sqm|sq\.?\s*m|平米|平方米|㎡)$/.test(qu) || areaSqFt(text) !== undefined)) line.qtyUnit = "sqft";
+    if ((TILING_AREA_CATS.includes(cat) || FINISH_AREA_CATS.includes(cat)) && qty !== undefined && (/^(sqft|sq\.?\s*ft|sf|ft2|ft²|m2|m²|sqm|sq\.?\s*m|平米|平方米|㎡)$/.test(qu) || areaSqFt(text) !== undefined)) line.qtyUnit = "sqft";
     return [line];
   });
 }
@@ -294,10 +344,12 @@ export function reviewRenoQuote(
   currency: string,
   fp?: Pick<Floorplan, "rooms" | "doors"> | null,
   tiling?: TilingPlan | null,
+  mepBom?: MepBom | null,
 ): RenoReview {
   const issues: RenoIssue[] = [];
   const planned = plan && plan.points.length ? plannedCounts(plan) : null;
   const cap = fp ? cabinetCapacityFt(fp) : null;
+  const fpMetrics = fp && "bounds" in fp ? extractFloorplanMetrics(fp as Floorplan, { ceilingH: plan?.settings.ceilingH }) : null;
 
   // 逐行算术
   for (const l of q.lines) {
@@ -334,7 +386,7 @@ export function reviewRenoQuote(
     const ls = q.lines.filter((l) => l.cat === cat);
     const p = planned?.[cat];
     if (!ls.length && !p) continue;
-    const quoted = ls.reduce((s, l) => s + (l.qty ?? (cat === "db" || cat === "wiring" || cat === "other" ? 1 : 0)), 0);
+    const quoted = ls.reduce((s, l) => s + (l.qty ?? (cat === "db" || cat === "wiring" || cat === "other" || cat === "demolition" || cat === "plumbing" || cat === "heating" || cat === "management" || cat === "addon" ? 1 : 0)), 0);
     const amount = r2(ls.reduce((s, l) => s + lineAmount(l), 0));
     const counted = ls.filter((l) => l.qty);
     const avgUnit = counted.length ? r2(counted.reduce((s, l) => s + lineAmount(l), 0) / counted.reduce((s, l) => s + (l.qty ?? 0), 0)) : undefined;
@@ -431,7 +483,38 @@ export function reviewRenoQuote(
           });
         }
       }
-    } else if (planned && cat !== "wiring" && cat !== "other") {
+    } else if (FINISH_AREA_CATS.includes(cat)) {
+      const hasArea = ls.some((l) => l.qtyUnit === "sqft");
+      if (hasArea) {
+        row.unit = "sqft";
+        const name = CAT_LABEL[cat];
+        let refM2: number | undefined;
+        if (fpMetrics) {
+          if (cat === "waterproofing") refM2 = fpMetrics.totalWaterproofAreaM2;
+          else if (cat === "painting") {
+            const dry = fpMetrics.rooms.filter((rm) => rm.kind !== "bathroom" && rm.kind !== "balcony");
+            refM2 = dry.reduce((s, rm) => s + rm.netWallAreaM2 + rm.ceilingAreaM2, 0);
+          } else if (cat === "ceiling") refM2 = fpMetrics.totalCeilingAreaM2;
+        }
+        if (refM2 !== undefined && refM2 > 0) {
+          const refSqFt = Math.round(refM2 * FT2_PER_M2);
+          row.planned = refSqFt;
+          row.diff = r2(quoted - refSqFt);
+          if (quoted > refSqFt * 1.2 + 20) {
+            const extra = avgUnit ? (quoted - refSqFt) * avgUnit : undefined;
+            issues.push({
+              level: "warn", code: "over_finish_area", cat,
+              message: tr(
+                `${name.en}: quoted ${quoted} sq ft, while the floor plan estimates about ${refSqFt} sq ft (openings deducted). Ask for room-by-room dimensions${extra ? ` (excess ~${money(currency, extra)})` : ""}.`,
+                `${name["zh-Hans"]}：报了 ${quoted} 平方英尺，按户型扣门窗估算约 ${refSqFt} 平方英尺。请核对各房间实测面积${extra ? `（超出约 ${money(currency, extra)}）` : ""}。`,
+                `${name["zh-Hant"]}：報咗 ${quoted} 平方呎，按戶型扣門窗估算約 ${refSqFt} 平方呎。請核對房間面積明細${extra ? `（超出約 ${money(currency, extra)}）` : ""}。`,
+                `${name.ja}：見積 ${quoted} sq ft に対し、間取り計算（開口控除後）は約 ${refSqFt} sq ft です。部屋別内訳を確認してください${extra ? `（超過約 ${money(currency, extra)}）` : ""}。`,
+              ),
+            });
+          }
+        }
+      }
+    } else if (planned && !NON_ELEC_CATS.has(cat) && cat !== "wiring") {
       row.planned = p ?? 0;
       row.diff = quoted - row.planned;
       const tol = Math.max(2, Math.ceil(row.planned * 0.25));
@@ -464,12 +547,12 @@ export function reviewRenoQuote(
       const name = CAT_LABEL[cat];
       issues.push({
         level: "warn", code: "unit_high", cat,
-        message: TILING_AREA_CATS.includes(cat)
+        message: TILING_AREA_CATS.includes(cat) || FINISH_AREA_CATS.includes(cat)
           ? tr(
-              `${name.en}: about ${money(currency, avgUnit)} per sq ft, above the usual ${range[0]}–${range[1]} (sample range). Ask whether tile supply, adhesive, levelling and waterproofing are included.`,
-              `${name["zh-Hans"]}：每平方英尺约 ${money(currency, avgUnit)}，高于常见的 ${range[0]}–${range[1]}（示意区间）。问清楚是否含主砖、瓷砖胶、找平和防水。`,
-              `${name["zh-Hant"]}：每平方呎約 ${money(currency, avgUnit)}，高過常見嘅 ${range[0]}–${range[1]}（示意區間）。問清楚包唔包主磚、膠泥、找平同防水。`,
-              `${name.ja}：1 sq ft あたり約 ${money(currency, avgUnit)}。一般的な ${range[0]}〜${range[1]}（目安）より高めです。タイル本体・接着剤・下地調整・防水が含まれるか確認してください。`,
+              `${name.en}: about ${money(currency, avgUnit)} per sq ft, above the usual ${range[0]}–${range[1]} (sample range). Ask whether main materials, prep/levelling and labour are all included.`,
+              `${name["zh-Hans"]}：每平方英尺约 ${money(currency, avgUnit)}，高于常见的 ${range[0]}–${range[1]}（示意区间）。问清楚是否含主材、基层处理、找平及人工。`,
+              `${name["zh-Hant"]}：每平方呎約 ${money(currency, avgUnit)}，高過常見嘅 ${range[0]}–${range[1]}（示意區間）。問清楚包唔包主材、基層處理同人工。`,
+              `${name.ja}：1 sq ft あたり約 ${money(currency, avgUnit)}。一般的な ${range[0]}〜${range[1]}（目安）より高めです。材料・下地処理・施工費が含まれるか確認してください。`,
             )
           : CARPENTRY.includes(cat) || cat === "skirting"
           ? tr(
@@ -525,7 +608,7 @@ export function reviewRenoQuote(
           "HDB で壁のはつりには許可が必要です。業者に申請と対象の壁の説明を依頼してください。",
         ),
       });
-    if (q.lines.some((l) => l.cat !== "other" && !CARPENTRY.includes(l.cat) && !TILING_CATS.includes(l.cat)) && !/\bLEW\b|licen[sc]ed\s+electric|持牌电工/i.test(text))
+    if (q.lines.some((l) => !NON_ELEC_CATS.has(l.cat)) && !/\bLEW\b|licen[sc]ed\s+electric|持牌电工/i.test(text))
       issues.push({
         level: "info", code: "lew",
         message: tr(
@@ -536,7 +619,7 @@ export function reviewRenoQuote(
         ),
       });
   }
-  if (!planned && q.lines.some((l) => !CARPENTRY.includes(l.cat) && !TILING_CATS.includes(l.cat) && l.cat !== "other"))
+  if (!planned && q.lines.some((l) => !NON_ELEC_CATS.has(l.cat)))
     issues.push({
       level: "info", code: "no_plan",
       message: tr(
@@ -547,10 +630,143 @@ export function reviewRenoQuote(
       ),
     });
 
+  // ---------- Stage 2: Full-trade audit flags (management fee cap, vague/provisional traps, hidden add-ons & missing items, MEP BOM cross-check) ----------
+  const mgmtRow = rows.find((r) => r.cat === "management");
+  const baseSum = Math.max(0, sum - (mgmtRow?.amount ?? 0));
+  if (mgmtRow && baseSum > 0) {
+    const pct = Math.round((mgmtRow.amount / baseSum) * 1000) / 10;
+    if (pct > 15) {
+      issues.push({
+        level: "risk", code: "mgmt_fee_high", cat: "management",
+        message: tr(
+          `Management / supervision fee is ${pct}% of direct works (${money(currency, mgmtRow.amount)}). Typical range is 5–10% — ask what site supervision and permits are covered.`,
+          `管理费/统筹费占直接工程款 ${pct}%（${money(currency, mgmtRow.amount)}），明显偏高（常见 5–10%）。请核实包含哪些巡检与报建服务。`,
+          `管理費佔直接工程款 ${pct}%（${money(currency, mgmtRow.amount)}），明顯偏高（常見 5–10%）。請核實服務內容。`,
+          `管理・諸経費が直接工事費の ${pct}%（${money(currency, mgmtRow.amount)}）と高めです（一般的な目安 5〜10%）。内訳を確認してください。`,
+        ),
+      });
+    } else if (pct > 10) {
+      issues.push({
+        level: "warn", code: "mgmt_fee_warn", cat: "management",
+        message: tr(
+          `Management fee is ${pct}% of direct works (above the usual 5–10% range). Confirm whether haulage, site protection and permits are already included.`,
+          `管理费占直接工程款 ${pct}%（高于常见 5–10% 区间），确认是否已含成品保护、报建和现场统筹，避免重复收费。`,
+          `管理費佔直接工程款 ${pct}%（高於常見 5–10%），確認係咪已包成品保護同報建。`,
+          `管理費が ${pct}%（一般的な目安 5〜10% 超）です。養生や申請費が含まれるか確認してください。`,
+        ),
+      });
+    }
+  }
+
+  // Vague "actual site measurement / provisional / unit-only" add-on trap
+  const vagueLines = q.lines.filter((l) => /actual\s*(?:site\s*)?measur|as\s*per\s*site|provisional|\btbc\b|按实结算|按实际|待定|另计/i.test(l.text));
+  if (vagueLines.length) {
+    issues.push({
+      level: "warn", code: "vague_provisional",
+      message: tr(
+        `${vagueLines.length} line(s) are marked provisional / "actual site measurement" (e.g. "${vagueLines[0].text.slice(0, 50)}"). Ask for a capped quantity or fixed lump sum before signing to avoid variation shocks.`,
+        `有 ${vagueLines.length} 项写着「按实结算 / 待定 / 另计」（如「${vagueLines[0].text.slice(0, 50)}」）。签约前请给出估算工程量及封顶上限，防止后期巨额增项。`,
+        `有 ${vagueLines.length} 項寫「按實結算／待定」（如「${vagueLines[0].text.slice(0, 50)}」）。簽約前請要求封頂上限，避免後期大額增項。`,
+        `${vagueLines.length} 項目が「実数精算・別途・仮金額」となっています（例：「${vagueLines[0].text.slice(0, 50)}」）。契約前に概算数量と上限を確認してください。`,
+      ),
+    });
+  }
+
+  // Missing-item checks for multi-trade quotes
+  const hasTiling = q.lines.some((l) => l.cat === "floor_tiling" || l.cat === "wall_tiling");
+  const hasWaterproof = q.lines.some((l) => l.cat === "waterproofing") || /waterproof|防水/i.test(text);
+  const hasDemo = q.lines.some((l) => l.cat === "demolition");
+  if (hasTiling && !hasWaterproof && /bath|toilet|kitchen|wet|厨|卫|浴/i.test(text)) {
+    issues.push({
+      level: "warn", code: "missing_waterproofing", cat: "waterproofing",
+      message: tr(
+        "Wet-zone tiling is quoted, but waterproofing (1.8 m shower wall + 24–48h flood test) is not explicitly itemised. Confirm it is included in writing.",
+        "报价包含厨卫贴砖，但未单列「防水涂刷（淋浴墙 1.8m）与 24–48h 闭水试验」。请书面确认是否包含，防止漏项或漏水返工。",
+        "報價有廚衛貼磚，但未列明「防水（淋浴牆 1.8m）與試水」。請書面確認避免漏項。",
+        "水回りタイルが含まれていますが、防水工事（浴室1.8m立上げ・湛水試験）の記載がありません。含まれるか書面で確認してください。",
+      ),
+    });
+  }
+  if (hasTiling && !/mitre|bevel|threshold|kerb|pipe\s*box|倒角|海棠角|过门石|包立管|找平/i.test(text)) {
+    issues.push({
+      level: "info", code: "tiling_addons_check", cat: "addon",
+      message: tr(
+        "Check whether tiling ancillaries — 45° mitred corners, stone thresholds, pipe boxing, and base screed levelling — are included or billed as extras.",
+        "核对贴砖高频增项：阳角 45° 倒角/海棠角、过门石、包立管、薄贴瓷砖胶与地面找平是否含在单价内，避免开工后逐项加钱。",
+        "核對貼磚常見增項：海棠角／倒角、門檻石、包喉管、瓷磚膠同地面找平包唔包。",
+        "タイル関連の付帯項目（留め加工・見切り材・配管囲い・下地調整）が含まれるか別途か確認してください。",
+      ),
+    });
+  }
+  if (hasDemo && !/haulage|debris|disposal|clear(?:ing)?|清运|垃圾|泥头/i.test(text)) {
+    issues.push({
+      level: "warn", code: "missing_haulage", cat: "demolition",
+      message: tr(
+        "Demolition is listed without mentioning debris haulage / disposal. Confirm rubble bagging, lift protection, and skip disposal are included.",
+        "报价含拆改/打拆，但未写明「建筑垃圾装袋清运与电梯成品保护」。问清楚是否另收清运费和上楼搬运费。",
+        "報價有清拆但未寫明「泥頭清運同保護」。問清楚會唔會另收清運費。",
+        "解体工事の記載がありますが、廃材搬出・処分費・養生費の記載がありません。別途請求にならないか確認してください。",
+      ),
+    });
+  }
+  if (/墙固|地固|wall\s*binder|floor\s*binder/i.test(text)) {
+    issues.push({
+      level: "info", code: "binder_check", cat: "addon",
+      message: tr(
+        "Wall/floor binder (interface primer) is listed separately — check its unit rate and confirm it is only applied on dusty/chalky substrates, not as a bundled upsell.",
+        "报价单列了「墙固/地固」：正常仅用于基层起砂封固，核对单价是否虚高或与乳胶漆底漆重复计费。",
+        "報價單列咗牆固／地固：核對單價有冇偏高或同底漆重複收費。",
+        "シーラー／バインダーが別計上されています。下地状態に必要か、塗装下塗りと重複していないか確認してください。",
+      ),
+    });
+  }
+
+  // Optional MEP BOM cross-check for plumbing & heating
+  if (mepBom) {
+    const plumbRow = rows.find((r) => r.cat === "plumbing");
+    const [plLow, plHigh] = mepBom.subtotals.plumbing;
+    if (plumbRow && plHigh > 0 && plumbRow.amount > plHigh * 1.35) {
+      issues.push({
+        level: "warn", code: "mep_plumbing_high", cat: "plumbing",
+        message: tr(
+          `Plumbing quoted at ${money(currency, plumbRow.amount)}, above the calculated MEP BOM sample range (${money(currency, plLow)}–${money(currency, plHigh)}). Ask for pipe lengths, PPR brand, and sanitary fixture breakdown.`,
+          `水路报价 ${money(currency, plumbRow.amount)}，高于按户型算出的 MEP 清单示意区间（${money(currency, plLow)}–${money(currency, plHigh)}）。请核对冷热管米数、PPR 品牌及是否含洁具安装。`,
+          `水路報價 ${money(currency, plumbRow.amount)}，高過按戶型計出嘅 MEP 清單區間（${money(currency, plLow)}–${money(currency, plHigh)}）。請核對喉管米數同品牌。`,
+          `給排水見積 ${money(currency, plumbRow.amount)} は設備BOM目安（${money(currency, plLow)}〜${money(currency, plHigh)}）より高めです。配管延長と器具内訳を確認してください。`,
+        ),
+      });
+    }
+    const heatRow = rows.find((r) => r.cat === "heating");
+    const [htLow, htHigh] = mepBom.subtotals.heating;
+    if (heatRow && htHigh > 0 && heatRow.amount > htHigh * 1.35) {
+      issues.push({
+        level: "warn", code: "mep_heating_high", cat: "heating",
+        message: tr(
+          `Underfloor heating quoted at ${money(currency, heatRow.amount)}, above the calculated heating BOM range (${money(currency, htLow)}–${money(currency, htHigh)}). Check whether boiler/heat pump is bundled.`,
+          `地暖报价 ${money(currency, heatRow.amount)}，高于按户型盘管算出的示意区间（${money(currency, htLow)}–${money(currency, htHigh)}）。确认是否打包了壁挂炉/热泵主机或分室温控。`,
+          `地暖報價 ${money(currency, heatRow.amount)}，高過盤管清單區間（${money(currency, htLow)}–${money(currency, htHigh)}）。確認係咪包埋主機。`,
+          `床暖房見積 ${money(currency, heatRow.amount)} は積算目安（${money(currency, htLow)}〜${money(currency, htHigh)}）より高めです。熱源機込みか確認してください。`,
+        ),
+      });
+    }
+  }
+
   const order = { risk: 0, warn: 1, info: 2 } as const;
   issues.sort((a, b) => order[a.level] - order[b.level]);
   return { rows, issues, sum, statedTotal: q.statedTotal, plannedBasis: !!planned, currency };
 }
+
+/** Stage 2: 全工种扩展示例报价（含防水、油漆、吊顶、拆改、管理费与按实结算陷阱） */
+export const SAMPLE_FULL_TRADE_QUOTE = `Full-Trade Renovation Quotation — Q-2027-205
+1. Demolition of kitchen & bathroom partition walls 1 lot = $1,800
+2. Floor tiling living & kitchen 680 sqft @ $15 = $10,200
+3. Bathroom wall tiling 260 sqft @ $16 = $4,160
+4. Whole-house interior painting & skim coat 3,600 sqft @ $4 = $14,400
+5. False ceiling & gypsum L-box 1,100 sqft @ $12 = $13,200
+6. Plumbing cold & hot PPR repiping (actual site measurement) 1 lot = $4,800
+7. Wall binder & floor binder application 1 lot = $1,200
+8. Project management & supervision fee 1 lot = $8,500
+Total: $58,260`;
 
 /** 定制柜部分的示例（和电工示例合起来用） */
 export const SAMPLE_CARPENTRY_QUOTE = `Carpentry works

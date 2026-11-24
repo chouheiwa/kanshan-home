@@ -5,9 +5,9 @@ import { findMarket } from "./markets";
 import { checkHousehold } from "./household";
 import { memberRequirements } from "./members";
 import { fmtCm, unitsOf } from "./units";
-import type { CatalogItem, ComplianceIssue, Household, ImportedFloorplan, Market, Placement, Units } from "./types";
+import type { CatalogItem, ComplianceIssue, ElectricSettings, Household, ImportedFloorplan, Market, Placement, Units } from "./types";
 
-type Ctx = { placements: Placement[]; market: string; floorplanId?: string; importedFloorplan?: ImportedFloorplan; awaitingFloorplan?: true; units?: Units; household?: Household; electric?: { shelterRoomId?: string }; north?: number };
+type Ctx = { placements: Placement[]; market: string; floorplanId?: string; importedFloorplan?: ImportedFloorplan; awaitingFloorplan?: true; units?: Units; household?: Household; electric?: Partial<ElectricSettings>; north?: number };
 
 const WOOD = /oak|walnut|pine|beech|ash|wood|bamboo|teak|acacia/i;
 const FIBER = /rattan|bamboo|jute|paper cord|wicker|cane|seagrass/i;
@@ -153,10 +153,100 @@ function usChildSafety(ctx: Ctx, m: Market): ComplianceIssue[] {
   });
 }
 
+// Stage 2: Deterministic elderly/child home-safety & embedded-appliance ventilation clearance checks
+function elderlyChildSafety(ctx: Ctx): ComplianceIssue[] {
+  const members = ctx.household?.members;
+  if (!members?.length || !ctx.placements.length) return [];
+  const anchor = ctx.placements[0];
+  const out: ComplianceIssue[] = [];
+  const hasSenior = members.some((m) => m.age === "senior" || m.mobility !== undefined);
+  const hasYoungChild = members.some((m) => m.age === "infant" || m.age === "child");
+
+  if (hasSenior) {
+    out.push({
+      uid: anchor.uid,
+      itemId: anchor.itemId,
+      level: "warn",
+      kind: "household",
+      message: {
+        en: "Older-adult / mobility safety: specify R10–R11 matte anti-slip wet-zone floor tiles, reinforce bathroom walls for grab bars (75–85 cm height), keep thresholds ≤ 15 mm, and fit motion night-lights along bedroom-to-bath paths.",
+        "zh-Hans": "适老化安全建议：厨卫地面选 R10–R11 哑光防滑砖、卫生间马桶与淋浴旁预埋扶手加固层（离地 75–85 cm）、门洞尽量零门槛（≤ 15 mm），并在卧室至卫生间动线加装感应小夜灯。",
+        "zh-Hant": "長者安全建議：廚衛地磚揀 R10–R11 防滑磚、浴室預埋扶手加固（離地 75–85 cm）、盡量零門檻（≤ 15 mm），並喺睡房去浴室動線加感應夜燈。",
+        ja: "シニア・バリアフリー対策：水回り床は防滑タイル（R10〜R11）、浴室壁へ手すり下地補強（高さ 75〜85cm）、段差 15mm 以下、寝室〜トイレ間に足元センサー灯を計画してください。",
+      },
+    });
+  }
+
+  if (hasYoungChild) {
+    out.push({
+      uid: anchor.uid,
+      itemId: anchor.itemId,
+      level: "warn",
+      kind: "household",
+      message: {
+        en: "Child safety: install window opening restrictors (max 10 cm gap), tamper-resistant shuttered sockets on all low outlets (30–40 cm), and soft-close / anti-pinch door stoppers.",
+        "zh-Hans": "适童化安全建议：窗户加装限位器（最大开启 ≤ 10 cm 防坠落）、全屋低位插座选带安全保护门款式、房门加防夹手缓冲器并妥善收纳窗帘拉绳。",
+        "zh-Hant": "兒童安全建議：窗戶加裝限位器（開口 ≤ 10 cm）、低位插座用安全保護門款、房門配防夾手緩衝器並收好窗簾拉繩。",
+        ja: "チャイルドセーフティ：窓の開口ストッパー（10cm以下）、低位置コンセントの感電防止シャッター、指挟み防止ドアストッパーを設置してください。",
+      },
+    });
+  }
+  return out;
+}
+
+function applianceClearance(ctx: Ctx): ComplianceIssue[] {
+  const kitchen = ctx.electric?.kitchen;
+  if (!kitchen?.length || !ctx.placements.length) return [];
+  const anchor = ctx.placements[0];
+  const out: ComplianceIssue[] = [];
+
+  if (kitchen.includes("oven")) {
+    out.push({
+      uid: anchor.uid,
+      itemId: anchor.itemId,
+      level: "info",
+      kind: "local",
+      message: {
+        en: "Embedded oven / steam-oven clearance: reserve ≥ 45–50 mm rear ventilation plenum, a dedicated 20 A circuit behind an adjacent cabinet (not directly behind the oven body), and ≥ 50 mm thermal baffle if placed beside a refrigerator.",
+        "zh-Hans": "嵌入式烤箱/蒸烤箱散热预留：背板后留 ≥ 45–50 mm 散热风道，20A 专线插座装在相邻柜体侧（勿装机身正后方），若紧邻冰箱须加 ≥ 50 mm 隔热板。",
+        "zh-Hant": "嵌入式焗爐散熱預留：背後留 ≥ 45–50 mm 散熱位，20A 專線插座放喺隔籬櫃（勿放機背正中），鄰近雪櫃須加 ≥ 50 mm 隔熱板。",
+        ja: "ビルトインオーブン放熱クリアランス：背面 45〜50mm 以上の排熱空間を確保し、専用電源は隣接キャビネット内へ配置。冷蔵庫隣接時は 50mm 以上の断熱仕切りを。",
+      },
+    });
+  }
+
+  if (kitchen.includes("hob")) {
+    out.push({
+      uid: anchor.uid,
+      itemId: anchor.itemId,
+      level: "info",
+      kind: "local",
+      message: {
+        en: "Cooktop & refrigerator clearance: keep ≥ 300 mm landing space on both sides of the hob, 650–750 mm clearance to the cooker hood, and allow 50–100 mm side/top ventilation for standard refrigerators (or ≥ 5–10 mm + unobstructed kickplate for zero-clearance models).",
+        "zh-Hans": "灶具与冰箱散热预留：灶台两侧留 ≥ 300 mm 备餐安全距、距油烟机 650–750 mm；普通冰箱两侧及顶部留 50–100 mm 散热缝（底部散热零嵌款也须留 5–10 mm 缝并保证踢脚板进风通畅及开门 ≥ 90° 铰链距）。",
+        "zh-Hant": "爐灶與雪櫃散熱預留：爐頭兩邊留 ≥ 300 mm、離油煙機 650–750 mm；普通雪櫃兩側及頂部留 50–100 mm 散熱位（零嵌底散熱款亦須留 5–10 mm 並確保門鉸開合順暢）。",
+        ja: "コンロ・冷蔵庫の離隔：コンロ両脇 300mm 以上、レンジフードまで 650〜750mm。一般冷蔵庫は側面・上部 50〜100mm の放熱隙間（前面放熱型でも 5〜10mm と扉開閉クリアランス）を確保してください。",
+      },
+    });
+  }
+
+  return out;
+}
+
 export function checkRules(ctx: Ctx): ComplianceIssue[] {
   const m = findMarket(ctx.market);
   if (!m) return [];
-  return [...bedSize(ctx, m), ...climate(ctx, m), ...fiber(ctx, m), ...fragile(ctx), ...local(ctx, m), ...usChildSafety(ctx, m), ...checkHousehold({ ...ctx, units: unitsOf(ctx), market: m.code })];
+  return [
+    ...bedSize(ctx, m),
+    ...climate(ctx, m),
+    ...fiber(ctx, m),
+    ...fragile(ctx),
+    ...local(ctx, m),
+    ...usChildSafety(ctx, m),
+    ...checkHousehold({ ...ctx, units: unitsOf(ctx), market: m.code }),
+    ...elderlyChildSafety(ctx),
+    ...applianceClearance(ctx),
+  ];
 }
 
 /** 询价单里要写给工厂的定制要求（简体中文） */

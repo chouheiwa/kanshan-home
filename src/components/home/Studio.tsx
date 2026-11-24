@@ -8,6 +8,7 @@ import { T, starters } from "./i18n";
 import type { Access } from "@/lib/home/types";
 import { electricalPlan } from "@/lib/home/electric/plan";
 import { CLASS_COLOUR } from "@/lib/home/electric/labels";
+import { heatingPlan } from "@/lib/home/heating"; // Stage 2
 import { plumbingPlan } from "@/lib/home/plumbing/plan";
 import { PLUMB_COLOUR } from "@/lib/home/plumbing/labels";
 import { FinishControls, FloorplanImport, UtilityEditor, WallReview } from "./PlanTools";
@@ -61,7 +62,7 @@ const PLAN_VIEWS = [["design", "view3d"], ["plan", "viewPlan"], ["tiling", "view
 const HOME_VIEWS = [["walls", "homeWalls"], ["utilities", "tabUtilities"], ["electrical", "tabElectrical"], ["delivery", "homeDelivery"]] as const;
 const isHomeView = (v: View) => v === "walls" || v === "utilities" || v === "electrical" || v === "delivery";
 const ARTIFACT_LABEL = {
-  design: "tab3d", walls: "tabWalls", panorama: "tabPanorama", "panorama-image": "renderPanorama", utilities: "tabUtilities", electrical: "tabElectrical", plumbing: "tabPlumbing", tiling: "tabTiling", upload: "uploadPlan",
+  design: "tab3d", walls: "tabWalls", panorama: "tabPanorama", "panorama-image": "renderPanorama", utilities: "tabUtilities", electrical: "tabElectrical", plumbing: "tabPlumbing", tiling: "tabTiling", heating: "tabHeating", upload: "uploadPlan", // Stage 2: heating
 } as const;
 
 async function readError(res: Response): Promise<string> {
@@ -195,6 +196,7 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
     setVisitedTabs((prev) => (prev.has(next) ? prev : new Set(prev).add(next)));
   }, []);
   const [xray, setXray] = useState(false); // 3D 水电透视模式
+  const [cutaway, setCutaway] = useState(false); // Stage 2: 低墙剖视 / 鸟瞰模式
   const [mepTab, setMepTab] = useState<MepSubTab>("electric");
   const [utilityKind, setUtilityKind] = useState<UtilityPoint["kind"] | undefined>(undefined);
   const [cloningDemo, setCloningDemo] = useState(false);
@@ -228,7 +230,12 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
     if (!xray || !readyPlan || !dMarket) return null;
     return plumbingPlan({ fp: readyPlan, utilityPoints: dUtilityPoints, settings: dElectric, market: dMarket });
   }, [xray, readyPlan, dUtilityPoints, dElectric, dMarket]);
-  const mepPlans = useMemo(() => (elecPlan && plumbPlan ? { electrical: elecPlan, plumbing: plumbPlan } : null), [elecPlan, plumbPlan]);
+  // Stage 2: optional underfloor heating X-ray overlay
+  const heatPlan = useMemo(() => {
+    if (!xray || !readyPlan || !dMarket || !dElectric?.heating?.enabled) return null;
+    return heatingPlan({ fp: readyPlan, market: dMarket, settings: dElectric.heating, utilityPoints: dUtilityPoints, shelterRoomId: dElectric.shelterRoomId });
+  }, [xray, readyPlan, dMarket, dElectric, dUtilityPoints]);
+  const mepPlans = useMemo(() => (elecPlan && plumbPlan ? { electrical: elecPlan, plumbing: plumbPlan, heating: heatPlan } : null), [elecPlan, plumbPlan, heatPlan]);
   const t = (k: keyof typeof T) => T[k][lang];
   const { confirm: askConfirm, prompt: askPrompt, dialog: actionDialog } = useActionDialog(t);
   const chatAbort = useRef<AbortController | null>(null);
@@ -531,6 +538,12 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
     if (artifact.kind === "plumbing") {
       setPhotoRoom(null);
       setMepTab("plumbing");
+      setView("electrical");
+      return;
+    }
+    if (artifact.kind === "heating") { // Stage 2
+      setPhotoRoom(null);
+      setMepTab("heating");
       setView("electrical");
       return;
     }
@@ -932,6 +945,12 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
                 <button type="button" className={`xray-btn${xray ? " on" : ""}`} aria-pressed={xray} onClick={() => setXray((v) => !v)}>
                   ⚡ {xray ? t("mepXrayOn") : t("mepXray")}
                 </button>
+                {/* Stage 2: Low-Wall Cutaway / Dollhouse toggle */}
+                {view === "design" && (
+                  <button type="button" className={`xray-btn${cutaway ? " on" : ""}`} aria-pressed={cutaway} onClick={() => setCutaway((v) => !v)}>
+                    ◫ {cutaway ? t("cutawayViewOn") : t("cutawayView")}
+                  </button>
+                )}
                 {undoN > 0 && <button type="button" className="undo-btn" disabled={locked} onClick={() => void undo()}>↩ {t("undo")}</button>}
               </span>
             )}
@@ -949,6 +968,7 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
                   <span><i style={{ background: PLUMB_COLOUR.cold }} />{t("mepCold")}</span>
                   <span><i style={{ background: PLUMB_COLOUR.hot }} />{t("mepHot")}</span>
                   <span><i style={{ background: PLUMB_COLOUR.drain }} />{t("mepDrain")}</span>
+                  {heatPlan?.enabled && <span><i style={{ background: "#ea580c" }} />{t("mepHeating")}</span>}
                 </div>
               </>
             )}
@@ -991,7 +1011,7 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
                   </div>
                 }>
                   <Scene3D floorplan={readyPlan} placements={design.placements} catalog={catalog} lang={lang} currency={cur} highlight={hl}
-                    top={view === "plan"} finishes={design.finishes} tiling={design.tiling} panoramaRoom={view === "panorama" ? activeRoom ?? undefined : undefined}
+                    top={view === "plan"} cutaway={cutaway && view === "design"} finishes={design.finishes} tiling={design.tiling} panoramaRoom={view === "panorama" ? activeRoom ?? undefined : undefined}
                     onMove={(view === "design" || view === "plan") && !locked ? handleSceneMove : undefined}
                     units={units} focusRooms={scoped} xray={xray && (view === "design" || view === "plan")} mep={mepPlans} ceilingH={design.electric?.ceilingH} />
                 </SceneBoundary>

@@ -1,0 +1,78 @@
+// Stage 2: Underfloor heating layout & hydraulic calculation types.
+// Clean-room native TypeScript inspired by MIT egmalt/house-planner heating network module.
+import type { I18n, Pt } from "../types";
+
+export const HEATING_SYSTEMS = ["hydronic", "electric_mat"] as const;
+export type HeatingSystem = (typeof HEATING_SYSTEMS)[number];
+
+export const HEATING_PATTERNS = ["spiral", "serpentine"] as const;
+export type HeatingPattern = (typeof HEATING_PATTERNS)[number];
+
+export type HeatingSettings = {
+  enabled?: boolean;
+  system?: HeatingSystem;
+  pattern?: HeatingPattern;
+  /** Pipe center-to-center spacing in mm (100–300, default 150 for bathrooms, 200 for living/bedrooms) */
+  spacingMm?: number;
+  /** Target room IDs to heat; omitted = all living + bedrooms + bathrooms (excluding balcony & shelter) */
+  rooms?: string[];
+  /** Supply water temperature in °C for hydronic (default 45°C) */
+  supplyTempC?: number;
+};
+
+export type HeatingLoop = {
+  id: string;
+  roomId: string;
+  roomName: I18n;
+  zoneIndex: number;
+  roomAreaM2: number;
+  heatedAreaM2: number;
+  spacingMm: number;
+  /** Coil length inside the room (m) */
+  coilLengthM: number;
+  /** Feed + return tails from manifold to room entry (m) */
+  tailLengthM: number;
+  /** Total pipe length = coilLengthM + tailLengthM (m) */
+  pipeLengthM: number;
+  heatLoadW: number;
+  /** Estimated hydraulic pressure drop (kPa) for DN16 PEX-a */
+  pressureDropKpa: number;
+  balanced: boolean;
+  /** 2D path coordinates on floor plane (for 2D SVG & 3D X-ray visualization) */
+  path: Pt[];
+  segments: { a: Pt; b: Pt }[];
+};
+
+export type HeatingIssue = {
+  level: "info" | "warn" | "risk";
+  code: string;
+  message: I18n;
+  loopId?: string;
+};
+
+export type HeatingPlan = {
+  enabled: boolean;
+  recommendedForMarket: boolean;
+  climateNote: I18n;
+  system: HeatingSystem;
+  pattern: HeatingPattern;
+  spacingMm: number;
+  supplyTempC: number;
+  manifold?: { roomId: string; at: Pt; ports: number; reason: I18n };
+  loops: HeatingLoop[];
+  issues: HeatingIssue[];
+  totals: {
+    heatedAreaM2: number;
+    loopCount: number;
+    pipeLengthM: number;
+    totalHeatLoadW: number;
+    manifoldPorts: number;
+    thermostats: number;
+    insulationM2: number;
+    screedM3: number;
+    maxLoopM: number;
+    minLoopM: number;
+    balanceRatio: number;
+  };
+  explain: I18n[];
+};

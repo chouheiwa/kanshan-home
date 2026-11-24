@@ -1012,7 +1012,7 @@ picture.kanshan { display: contents; }
 .fd-comments { padding-left: 20px; line-height: 1.7; }
 
 /* ---------- 水电全栈：三标签切换 / 无线覆盖 / 墙面展开图 / 3D 透视 ---------- */
-.mep-tabs { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 4px; background: var(--bg-deep); border-radius: 999px; padding: 4px; }
+.mep-tabs { display: grid; grid-template-columns: repeat(auto-fit, minmax(0, 1fr)); gap: 4px; background: var(--bg-deep); border-radius: 999px; padding: 4px; }
 .mep-tabs button { border: 0; background: transparent; border-radius: 999px; padding: 7px 10px; font-size: 13px; font-weight: 500; color: var(--ink-2); display: inline-flex; align-items: center; justify-content: center; gap: 6px; cursor: pointer; }
 .mep-tabs button[aria-selected="true"] { background: var(--panel); color: var(--ink); font-weight: 600; box-shadow: 0 1px 4px rgba(36, 28, 22, 0.14); }
 .wifi-grid { display: flex; flex-wrap: wrap; gap: 6px; }

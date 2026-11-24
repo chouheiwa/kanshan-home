@@ -3,21 +3,28 @@
 // 核对本地装修公司报价：粘贴文字或上传截图 → 电工项目和按家具算出的点位比，定制柜和户型的可用墙长比。
 // 核对在浏览器里用当前电路方案和户型实时算（家具挪了结果跟着变）。
 import { useEffect, useMemo, useState } from "react";
+import { auditRenovationContract, SAMPLE_CONTRACT_TEXT } from "@/lib/home/contractAudit";
 import { tr } from "@/lib/home/electric/labels";
 import type { ElectricalPlan } from "@/lib/home/electric/plan";
 import { findMarket } from "@/lib/home/markets";
-import { CAT_LABEL, SAMPLE_CARPENTRY_QUOTE, SAMPLE_RENO_QUOTE, reviewRenoQuote, type RenoQuote } from "@/lib/home/renoQuote";
+import type { MepBom } from "@/lib/home/mepBom";
+import { CAT_LABEL, SAMPLE_CARPENTRY_QUOTE, SAMPLE_FULL_TRADE_QUOTE, SAMPLE_RENO_QUOTE, reviewRenoQuote, type RenoQuote } from "@/lib/home/renoQuote";
 import { tilingPlan } from "@/lib/home/tiling";
 import type { Design, Floorplan, I18n, Lang } from "@/lib/home/types";
 
 const C = {
-  title: tr("Check a renovation quote", "核对装修报价", "核對裝修報價", "リフォーム見積の確認"),
+  title: tr("Check a renovation quote & contract", "核对全工种装修报价与合同", "核對全工種裝修報價與合約", "リフォーム見積・契約チェック"),
   lead: tr(
-    "Paste your contractor's quotation or upload a screenshot. Electrical items are compared with the points your furniture needs; carpentry (per foot) with the free wall length in your floor plan.",
-    "把装修公司的报价贴进来或上传截图。电工项目和按家具算出的点位比，定制柜（按英尺）和户型里的可用墙长比。",
-    "將裝修公司報價貼入嚟或者上載截圖。電工項目同按傢俬計出嚟嘅點位比，訂造櫃（按呎）同戶型入面可用牆長比。",
-    "業者の見積を貼り付けるか、スクリーンショットをアップロードしてください。電気工事は家具配置から求めた器具数と、造作家具（ft 単価）は間取りの使える壁の長さと比較します。",
+    "Paste your contractor's quotation (electrical, carpentry, tiling, painting, waterproofing, demolition & fees) or audit renovation contract clauses for hidden traps.",
+    "粘贴装修公司全工种报价（水电、定制柜、铺砖、油漆、防水、拆改与管理费）或上传截图，也可直接审核装修合同风险条款。",
+    "貼上裝修公司全工種報價（水電、訂造櫃、鋪磚、油漆、防水、清拆與管理費），或直接審核裝修合約風險條款。",
+    "業者の見積（電気・造作・タイル・塗装・防水・解体・管理費）または契約書文面を貼り付けて確認できます。",
   ),
+  modeQuote: tr("Quotation audit", "报价单核对", "報價單核對", "見積チェック"),
+  modeContract: tr("Contract risk audit", "合同避坑审核", "合約避坑審核", "契約リスク監査"),
+  sampleFull: tr("Full-trade sample", "全工种避坑示例", "全工種避坑示例", "全工種サンプル"),
+  contractPh: tr("Paste renovation contract clauses (payment %, warranty, variation cap, materials, delay)…", "粘贴装修合同条款（付款节点、保修年限、增项上限、材料约定、工期违约金）…", "貼上裝修合約條款（付款比例、保養年期、增項上限、材料約定）…", "契約書の条項（支払条件・保証・追加工事上限・材料指定・遅延罰則など）を貼り付け…"),
+  contractSample: tr("Try risky contract sample", "用高风险合同示例试试", "用高風險合約示例試吓", "高リスク契約例で試す"),
   upload: tr("Upload screenshot", "上传截图", "上載截圖", "画像をアップロード"),
   tooBig: tr("The image is over 5 MB.", "图片超过 5 MB。", "圖片超過 5 MB。", "画像が 5 MB を超えています。"),
   noVision: tr(
@@ -48,10 +55,12 @@ const C = {
   ),
 };
 
-export function RenoQuoteCard({ design, plan, fp, lang, locked }: { design: Design; plan: ElectricalPlan; fp: Pick<Floorplan, "rooms" | "doors">; lang: Lang; locked: boolean }) {
+export function RenoQuoteCard({ design, plan, fp, lang, locked, mepBom }: { design: Design; plan: ElectricalPlan; fp: Pick<Floorplan, "rooms" | "doors">; lang: Lang; locked: boolean; mepBom?: MepBom | null }) {
   const t = (x: I18n) => x[lang];
+  const [mode, setMode] = useState<"quote" | "contract">("quote");
   const [quotes, setQuotes] = useState<RenoQuote[]>(design.renoQuotes ?? []);
   const [text, setText] = useState("");
+  const [contractText, setContractText] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const m = findMarket(design.market)!;
@@ -59,6 +68,10 @@ export function RenoQuoteCard({ design, plan, fp, lang, locked }: { design: Desi
     if (!("bounds" in fp)) return null;
     return tilingPlan({ fp: fp as Floorplan, settings: design.tiling, elecPlan: plan });
   }, [fp, design.tiling, plan]);
+  const contractAudit = useMemo(
+    () => (contractText.trim() ? auditRenovationContract(contractText, { market: design.market, currency: m.currency }) : null),
+    [contractText, design.market, m.currency],
+  );
 
   useEffect(() => setQuotes(design.renoQuotes ?? []), [design.renoQuotes]);
 
@@ -95,11 +108,50 @@ export function RenoQuoteCard({ design, plan, fp, lang, locked }: { design: Desi
   const money = (v: number) => `${m.currency} ${Math.round(v).toLocaleString("en")}`;
   return (
     <div className="soft-card elec-card reno-card">
-      <h3 className="serif">{t(C.title)}</h3>
+      <div className="row-between">
+        <h3 className="serif">{t(C.title)}</h3>
+        <div className="row-gap">
+          <button type="button" className={`btn-pill small ${mode === "quote" ? "primary" : "ghost"}`} onClick={() => setMode("quote")}>{t(C.modeQuote)}</button>
+          <button type="button" className={`btn-pill small ${mode === "contract" ? "primary" : "ghost"}`} onClick={() => setMode("contract")}>{t(C.modeContract)}</button>
+        </div>
+      </div>
       <p className="muted small">{t(C.lead)}</p>
+      {mode === "contract" ? (
+        <>
+          <textarea rows={5} value={contractText} maxLength={24000} placeholder={t(C.contractPh)} onChange={(e) => setContractText(e.target.value)} />
+          <div className="row-gap">
+            <button type="button" className="btn-pill ghost" onClick={() => setContractText(SAMPLE_CONTRACT_TEXT)}>{t(C.contractSample)}</button>
+          </div>
+          {contractAudit && (
+            <div className="reno-result">
+              <p className="small">
+                <span className={`chip ${contractAudit.riskLevel === "high" ? "risk" : contractAudit.riskLevel === "medium" ? "warn" : "ok"}`}>
+                  {contractAudit.score}/100
+                </span>{" "}
+                <b>{t(contractAudit.summary)}</b>
+              </p>
+              <ul className="elec-issues">
+                {contractAudit.checks.map((c) => (
+                  <li key={c.id}>
+                    <span className={`chip ${c.status === "pass" ? "ok" : c.status === "risk" ? "risk" : "warn"}`}>
+                      {c.status === "pass" ? "✓" : "!"}
+                    </span>
+                    <span>
+                      <b>{t(c.title)}</b>{c.threshold ? ` (${c.threshold})` : ""} — {t(c.finding)}
+                      <div className="muted small">→ {t(c.question)}</div>
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+        </>
+      ) : (
+        <>
       <textarea rows={5} value={text} maxLength={12000} placeholder={t(C.placeholder)} disabled={locked || busy} onChange={(e) => setText(e.target.value)} />
       <div className="row-gap">
         <button type="button" className="btn-pill ghost" disabled={locked || busy} onClick={() => setText(`${SAMPLE_RENO_QUOTE.replace(/\nTotal:.*$/, "")}\n${SAMPLE_CARPENTRY_QUOTE}\nTotal: $27,260`)}>{t(C.sample)}</button>
+        <button type="button" className="btn-pill ghost" disabled={locked || busy} onClick={() => setText(SAMPLE_FULL_TRADE_QUOTE)}>{t(C.sampleFull)}</button>
         <label className={`btn-pill ghost ${locked || busy ? "disabled" : ""}`}>
           {t(C.upload)}
           <input type="file" accept="image/png,image/jpeg,image/webp" hidden disabled={locked || busy} onChange={(e) => { upload(e.target.files?.[0]); e.target.value = ""; }} />
@@ -108,7 +160,7 @@ export function RenoQuoteCard({ design, plan, fp, lang, locked }: { design: Desi
       </div>
       {error && <p className="error" role="alert">{error}</p>}
       {quotes.map((q) => {
-        const r = reviewRenoQuote(q, plan, design.market, m.currency, fp, tiling);
+        const r = reviewRenoQuote(q, plan, design.market, m.currency, fp, tiling, mepBom);
         return (
           <div key={q.id} className="reno-result">
             <div className="row-between">
@@ -121,7 +173,7 @@ export function RenoQuoteCard({ design, plan, fp, lang, locked }: { design: Desi
                 {r.rows.map((row) => {
                   const unitSuffix = row.unit === "sqft" ? " sq ft" : row.unit === "ft" ? " ft" : "";
                   return (
-                    <tr key={row.cat} className={r.issues.some((i) => i.cat === row.cat && i.level !== "info" && (i.code === "over" || i.code === "over_wall" || i.code === "over_area" || i.code === "over_skirting")) ? "warn-row" : ""}>
+                    <tr key={row.cat} className={r.issues.some((i) => i.cat === row.cat && i.level !== "info" && (i.code === "over" || i.code === "over_wall" || i.code === "over_area" || i.code === "over_skirting" || i.code === "over_finish_area" || i.code === "mgmt_fee_high")) ? "warn-row" : ""}>
                       <td>{t(CAT_LABEL[row.cat])}</td>
                       <td className="num">{row.quoted}{unitSuffix}</td>
                       <td className="num">{row.planned === undefined ? "—" : row.capacity ? `≤ ${row.planned} ft` : `${row.planned}${unitSuffix}`}</td>
@@ -145,6 +197,8 @@ export function RenoQuoteCard({ design, plan, fp, lang, locked }: { design: Desi
         );
       })}
       <p className="muted tiny">{t(C.note)}</p>
+        </>
+      )}
     </div>
   );
 }

@@ -264,3 +264,166 @@ function segDist(p: Pt, a: Pt, b: Pt): number {
   const t = Math.max(0, Math.min(1, ((p.x - a.x) * dx + (p.z - a.z) * dz) / (dx * dx + dz * dz || 1)));
   return Math.hypot(p.x - (a.x + dx * t), p.z - (a.z + dz * t));
 }
+
+// Stage 2: Parametric wall opening breakdown (doors + exterior windows) for true 3D cutouts & low-wall cutaway mode.
+export type WallSpanOpening = {
+  kind: "door" | "window";
+  /** Start and end offset along wall segment [0..len] in metres */
+  s0: number;
+  s1: number;
+  bottom: number;
+  top: number;
+};
+
+export type WallBoxPart = {
+  /** Center offset along wall [0..len], width along wall, bottom y, height */
+  cx: number;
+  w: number;
+  y0: number;
+  h: number;
+};
+
+export type WallWithOpenings = {
+  a: Pt;
+  b: Pt;
+  mid: Pt;
+  n: Pt;
+  len: number;
+  ang: number;
+  openings: WallSpanOpening[];
+  /** Solid wall rectangular panels remaining after subtracting door & window openings */
+  panels: WallBoxPart[];
+  /** Skirting segments along wall base (omitted inside door openings) */
+  skirting: { cx: number; w: number }[];
+};
+
+const DOOR_H_3D = 2.1;
+
+/**
+ * Deduplicate all room walls and compute exact door + exterior window cutouts on each wall,
+ * returning solid wall panels (piers, sills, lintels), skirting spans, and opening specs for frames/glass.
+ * Supports optional `maxH` clamping for Low-Wall Cutaway / Dollhouse view.
+ */
+export function buildWallOpenings(
+  fp: Floorplan,
+  wallH = WALL_H,
+  center?: Pt,
+  maxH?: number,
+): WallWithOpenings[] {
+  const H = maxH !== undefined ? Math.min(wallH, maxH) : wallH;
+  const c = center ?? {
+    x: (fp.bounds.minX + fp.bounds.maxX) / 2,
+    z: (fp.bounds.minZ + fp.bounds.maxZ) / 2,
+  };
+  const roomWindows = fp.rooms
+    .map((r) => windowFor(r, fp))
+    .filter((w): w is WindowSpec => !!w);
+
+  const out: WallWithOpenings[] = [];
+  const key = (a: Pt, b: Pt) => [a, b].map((p) => `${p.x.toFixed(1)},${p.z.toFixed(1)}`).sort().join("|");
+  const seen = new Set<string>();
+
+  for (const r of fp.rooms) {
+    const poly = r.polygon;
+    for (let i = 0; i < poly.length; i++) {
+      const a = poly[i];
+      const b = poly[(i + 1) % poly.length];
+      const k = key(a, b);
+      if (seen.has(k)) continue;
+      seen.add(k);
+      const len = Math.hypot(b.x - a.x, b.z - a.z);
+      if (len < 0.05) continue;
+      const ux = (b.x - a.x) / len;
+      const uz = (b.z - a.z) / len;
+      const mid = { x: (a.x + b.x) / 2, z: (a.z + b.z) / 2 };
+      let n = { x: -uz, z: ux };
+      if (n.x * (mid.x - c.x) + n.z * (mid.z - c.z) < 0) n = { x: -n.x, z: -n.z };
+
+      const rawOpenings: WallSpanOpening[] = [];
+      // Doors on this wall
+      const doorSpans: [number, number][] = [];
+      for (const d of fp.doors) {
+        const t = (d.x - a.x) * ux + (d.z - a.z) * uz;
+        const dist = Math.abs((d.x - a.x) * -uz + (d.z - a.z) * ux);
+        if (dist < 0.2 && t > 0 && t < len) {
+          doorSpans.push([Math.max(0.02, t - 0.45), Math.min(len - 0.02, t + 0.45)]);
+        }
+      }
+      doorSpans.sort((p, q) => p[0] - q[0]);
+      const mergedDoors: [number, number][] = [];
+      for (const sp of doorSpans) {
+        const last = mergedDoors[mergedDoors.length - 1];
+        if (last && sp[0] <= last[1] + 0.02) last[1] = Math.max(last[1], sp[1]);
+        else mergedDoors.push([...sp]);
+      }
+      for (const [s0, s1] of mergedDoors) {
+        if (s1 - s0 > 0.1) rawOpenings.push({ kind: "door", s0, s1, bottom: 0, top: Math.min(wallH, DOOR_H_3D) });
+      }
+
+      // Exterior windows on this wall
+      for (const win of roomWindows) {
+        if (segDist(win.a, a, b) < 0.08 && segDist(win.b, a, b) < 0.08) {
+          const ta = (win.a.x - a.x) * ux + (win.a.z - a.z) * uz;
+          const tb = (win.b.x - a.x) * ux + (win.b.z - a.z) * uz;
+          const s0 = Math.max(0.05, Math.min(ta, tb));
+          const s1 = Math.min(len - 0.05, Math.max(ta, tb));
+          if (s1 - s0 > 0.25 && !rawOpenings.some((o) => !(s1 <= o.s0 || s0 >= o.s1))) {
+            rawOpenings.push({
+              kind: "window",
+              s0,
+              s1,
+              bottom: win.sill,
+              top: Math.min(wallH - 0.12, win.sill + win.height),
+            });
+          }
+        }
+      }
+
+      rawOpenings.sort((p, q) => p.s0 - q.s0);
+
+      const panels: WallBoxPart[] = [];
+      const skirting: { cx: number; w: number }[] = [];
+      let cursor = 0;
+
+      const pushSolidSpan = (s0: number, s1: number) => {
+        if (s1 - s0 > 0.02) {
+          panels.push({ cx: (s0 + s1) / 2 - len / 2, w: s1 - s0, y0: 0, h: H });
+          skirting.push({ cx: (s0 + s1) / 2 - len / 2, w: s1 - s0 });
+        }
+      };
+
+      for (const op of rawOpenings) {
+        pushSolidSpan(cursor, op.s0);
+        const cx = (op.s0 + op.s1) / 2 - len / 2;
+        const w = op.s1 - op.s0;
+        // Sill wall below window (clamped to H in cutaway mode)
+        if (op.bottom > 0.02) {
+          const sillH = Math.min(op.bottom, H);
+          if (sillH > 0.02) {
+            panels.push({ cx, w, y0: 0, h: sillH });
+            skirting.push({ cx, w });
+          }
+        }
+        // Lintel wall above door or window (only visible when wall height exceeds opening top)
+        if (H > op.top + 0.02) {
+          panels.push({ cx, w, y0: op.top, h: H - op.top });
+        }
+        cursor = op.s1;
+      }
+      pushSolidSpan(cursor, len);
+
+      out.push({
+        a,
+        b,
+        mid,
+        n,
+        len,
+        ang: Math.atan2(b.z - a.z, b.x - a.x),
+        openings: rawOpenings,
+        panels,
+        skirting,
+      });
+    }
+  }
+  return out;
+}

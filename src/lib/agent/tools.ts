@@ -26,6 +26,10 @@ import { bedSleeps } from "../home/members";
 import { electricalPlan } from "../home/electric/plan";
 import { CLASS_LABEL, DEVICE_LABEL } from "../home/electric/labels";
 import { plumbingPlan, PLUMB_KIND_LABEL, PLUMB_SYSTEM_LABEL } from "../home/plumbing/plan";
+import { CALCULATOR_IDS, estimateWholeHomeMaterials, type CalculatorId, type FastTilePattern, type RemodelTier } from "../home/calculators";
+import { HEATING_PATTERNS, HEATING_SYSTEMS, heatingPlan, mergeHeatingSettings } from "../home/heating";
+import { buildMepBom } from "../home/mepBom";
+import { auditRenovationContract } from "../home/contractAudit";
 import {
   DOOR_JOINTS,
   FLOOR_PRESETS,
@@ -439,6 +443,57 @@ export const TOOL_DEFS: ToolDef[] = [
       name: "zhihu_perspectives",
       description: "For a decision with trade-offs (solid wood vs board, LCL vs own container, leather vs fabric), find one verbatim Zhihu quote for and one against. Query in Simplified Chinese. Counts toward the Zhihu limit.",
       parameters: { type: "object", properties: { query_zh: { type: "string" }, decision: { type: "string", description: "the choice being weighed, in Simplified Chinese" } }, required: ["query_zh", "decision"] },
+    },
+  },
+  // Stage 2: Indoor material takeoff calculators, underfloor heating + MEP BOM, and renovation contract audit
+  {
+    type: "function",
+    function: {
+      name: "estimate_materials",
+      description: `Compute full-home or room-specific indoor renovation material quantities and market-aware sample cost ranges directly from the floor plan (auto-reading room areas, perimeters, and net wall areas minus doors/windows). Available calculators: ${CALCULATOR_IDS.join(", ")}.`,
+      parameters: {
+        type: "object",
+        properties: {
+          calculators: { type: "array", items: { type: "string", enum: CALCULATOR_IDS }, description: "optional subset of calculators to run; omit for the standard whole-home indoor finish bundle" },
+          room_ids: { type: "array", items: { type: "string" }, description: "optional room IDs; omit for whole home" },
+          tier: { type: "string", enum: ["economy", "mid", "premium"], description: "budget tier for kitchen/bathroom remodel estimates" },
+          coats: { type: "number", description: "number of paint topcoats (default 2)" },
+          tile_pattern: { type: "string", enum: ["straight", "diagonal", "herringbone"] },
+        },
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "auto_heating",
+      description: "Design deterministic underfloor heating loops (spiral/serpentine spacing, manifold placement, hydraulic balance, heat load) and build a unified market-priced MEP BOM combining Electrical + Plumbing + Heating. Optional for cold-climate markets (US/JP/AU/CN); keeps tropical markets (SG/MY) off unless explicitly enabled.",
+      parameters: {
+        type: "object",
+        properties: {
+          enabled: { type: "boolean", description: "whether to enable underfloor heating loops (default true when user asks for underfloor heating)" },
+          system: { type: "string", enum: HEATING_SYSTEMS, description: "hydronic (PEX-a water) or electric_mat" },
+          pattern: { type: "string", enum: HEATING_PATTERNS, description: "spiral (counter-flow) or serpentine" },
+          spacing_mm: { type: "number", description: "pipe pitch in mm (100–300, default 200; bathrooms clamp ≤150)" },
+          room_ids: { type: "array", items: { type: "string" }, description: "optional target room IDs" },
+          include_mep_bom: { type: "boolean", description: "include unified Electrical + Plumbing + Heating priced BOM (default true)" },
+        },
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "audit_contract",
+      description: "Audit a renovation contract or agreement text for homeowner risk clauses: upfront deposit %, handover retention %, variation order (VO) cap and written sign-off, general & waterproofing warranty years, material brand/model lock ('equivalent brand' loopholes), asymmetric delay penalties, unauthorized subcontracting, and itemized BOQ attachment.",
+      parameters: {
+        type: "object",
+        properties: {
+          text: { type: "string", description: "the renovation contract or clause text verbatim" },
+          total_amount: { type: "number", description: "optional contract total in local currency" },
+        },
+        required: ["text"],
+      },
     },
   },
 ];
@@ -1088,6 +1143,162 @@ export async function runTool(name: string, args: Record<string, unknown>, ctx: 
       const note = { query: q, quote: ev.quote, author: ev.source.author, ...(ev.source.badge ? { badge: ev.source.badge } : {}), ...(ev.source.votes ? { votes: ev.source.votes } : {}), url: ev.source.url, verified: ev.verified };
       d.notes = [...d.notes.filter((n) => n.quote !== note.quote), note];
       return { ok: true, summary: `@${ev.source.author}`, data: { quote_zh: ev.quote, author: ev.source.author, url: ev.source.url, verified_verbatim: true } };
+    }
+    // Stage 2: deterministic indoor material calculators, underfloor heating + MEP BOM, and contract audit
+    case "estimate_materials": {
+      if (!fp) return { ok: false, summary: "needs a floor plan", data: { error: "Upload a floor plan first." } };
+      const reqCalcs = Array.isArray(args.calculators)
+        ? (args.calculators as unknown[]).filter((c): c is CalculatorId => typeof c === "string" && CALCULATOR_IDS.includes(c as CalculatorId))
+        : undefined;
+      const reqRooms = Array.isArray(args.room_ids)
+        ? (args.room_ids as unknown[]).filter((id): id is string => typeof id === "string" && fp.rooms.some((r) => r.id === id))
+        : scope ?? undefined;
+      const tier = (["economy", "mid", "premium"] as const).find((v) => v === args.tier) as RemodelTier | undefined;
+      const tilePattern = (["straight", "diagonal", "herringbone"] as const).find((v) => v === args.tile_pattern) as FastTilePattern | undefined;
+      const est = estimateWholeHomeMaterials({
+        fp,
+        market: d.market,
+        units,
+        ceilingH: d.electric?.ceilingH,
+        roomIds: reqRooms,
+        calculators: reqCalcs,
+        tier,
+        coats: num("coats"),
+        tilePattern,
+      });
+      return {
+        ok: true,
+        summary: `${est.calculators.length} trades · ${est.currency} ${est.grandTotalLow.toLocaleString("en")}–${est.grandTotalHigh.toLocaleString("en")}`,
+        data: {
+          market: est.market,
+          currency: est.currency,
+          units: est.units,
+          floorplan_metrics: {
+            rooms: est.metrics.rooms.length,
+            floor_area: fmtArea(est.metrics.totalFloorAreaM2, units),
+            net_wall_area: fmtArea(est.metrics.totalNetWallAreaM2, units),
+            openings_deducted: fmtArea(est.metrics.totalOpeningAreaM2, units),
+            waterproof_area: fmtArea(est.metrics.totalWaterproofAreaM2, units),
+          },
+          calculators: est.calculators.map((c) => ({
+            id: c.id,
+            label: c.label.en,
+            basis_area: c.basisAreaDisplay,
+            quantities: c.quantities,
+            cost_range: [c.costRange.low, c.costRange.high],
+            materials: c.materials.map((m) => ({ code: m.code, label: m.label.en, qty: m.displayQty, range: [m.totalLow, m.totalHigh] })),
+            explain: c.explain.map((e) => e.en),
+          })),
+          subtotal_range: [est.subtotalLow, est.subtotalHigh],
+          markup_and_contingency: {
+            range: [est.markup.costRange.low, est.markup.costRange.high],
+            explain: est.markup.explain.map((e) => e.en),
+          },
+          grand_total_range: [est.grandTotalLow, est.grandTotalHigh],
+          explain: est.explain.map((e) => e.en),
+          note: "All quantities are computed deterministically from the floor plan geometry; cost ranges are sample local-market estimates.",
+        },
+      };
+    }
+    case "auto_heating": {
+      if (!fp) return { ok: false, summary: "needs a floor plan", data: { error: "Upload a floor plan first." } };
+      const patchObj: Record<string, unknown> = {
+        enabled: typeof args.enabled === "boolean" ? args.enabled : true,
+      };
+      if (str("system")) patchObj.system = str("system");
+      if (str("pattern")) patchObj.pattern = str("pattern");
+      if (num("spacing_mm") !== undefined) patchObj.spacingMm = num("spacing_mm");
+      if (Array.isArray(args.room_ids)) patchObj.rooms = args.room_ids;
+
+      const nextHeating = mergeHeatingSettings(d.electric?.heating, patchObj, fp);
+      d.electric = mergeElectric(d.electric, { heating: nextHeating }, fp, d.market);
+
+      const heat = heatingPlan({
+        fp,
+        market: d.market,
+        settings: d.electric.heating,
+        utilityPoints: d.utilityPoints,
+        shelterRoomId: d.electric.shelterRoomId,
+      });
+      const includeBom = args.include_mep_bom !== false;
+      const elec = includeBom
+        ? electricalPlan({ fp, placements: d.placements, utilityPoints: d.utilityPoints, settings: d.electric, market: d.market, lookup: findItem })
+        : null;
+      const plumb = includeBom
+        ? plumbingPlan({ fp, utilityPoints: d.utilityPoints, settings: d.electric, market: d.market })
+        : null;
+      const bom = includeBom ? buildMepBom({ electrical: elec, plumbing: plumb, heating: heat, market: d.market, units }) : null;
+
+      return {
+        ok: true,
+        summary: heat.enabled
+          ? `${heat.totals.loopCount} loops · ${heat.totals.pipeLengthM} m · ${(heat.totals.totalHeatLoadW / 1000).toFixed(1)} kW`
+          : "heating off · MEP BOM ready",
+        data: {
+          enabled: heat.enabled,
+          recommended_for_market: heat.recommendedForMarket,
+          climate_note: heat.climateNote.en,
+          system: heat.system,
+          pattern: heat.pattern,
+          spacing_mm: heat.spacingMm,
+          manifold: heat.manifold ? { room_id: heat.manifold.roomId, ports: heat.manifold.ports, reason: heat.manifold.reason.en } : null,
+          loops: heat.loops.map((l) => ({
+            id: l.id,
+            room_id: l.roomId,
+            room: l.roomName.en,
+            heated_area: fmtArea(l.heatedAreaM2, units),
+            spacing_mm: l.spacingMm,
+            pipe_length_m: l.pipeLengthM,
+            heat_load_w: l.heatLoadW,
+            pressure_drop_kpa: l.pressureDropKpa,
+            balanced: l.balanced,
+          })),
+          totals: heat.totals,
+          issues: heat.issues.map((i) => ({ level: i.level, code: i.code, message: i.message.en })),
+          explain: heat.explain.map((e) => e.en),
+          mep_bom: bom
+            ? {
+                currency: bom.currency,
+                subtotals: bom.subtotals,
+                total_range: [bom.totalLow, bom.totalHigh],
+                lines: bom.lines.map((l) => ({ trade: l.trade, code: l.code, label: l.label.en, qty: l.displayQty, range: [l.totalLow, l.totalHigh] })),
+                explain: bom.explain.map((e) => e.en),
+              }
+            : null,
+        },
+        artifact: chatArtifact(d, "heating"),
+      };
+    }
+    case "audit_contract": {
+      const text = (str("text") ?? "").slice(0, 24000);
+      if (!text.trim()) return { ok: false, summary: "no contract text", data: { error: "Ask the user to paste the contract clauses." } };
+      const m = findMarket(d.market);
+      const res = auditRenovationContract(text, {
+        market: d.market,
+        currency: m?.currency ?? "SGD",
+        totalAmount: num("total_amount"),
+      });
+      return {
+        ok: true,
+        summary: `score ${res.score}/100 (${res.riskLevel} risk)`,
+        data: {
+          score: res.score,
+          risk_level: res.riskLevel,
+          summary: res.summary.en,
+          extracted: res.extracted,
+          checks: res.checks.map((c) => ({
+            id: c.id,
+            category: c.category,
+            status: c.status,
+            threshold: c.threshold,
+            title: c.title.en,
+            finding: c.finding.en,
+            question: c.question.en,
+          })),
+          explain: res.explain.map((e) => e.en),
+          note: "Deterministic clause-risk checklist — not formal legal advice. Present each risk with the concrete amendment to negotiate before signing.",
+        },
+      };
     }
   }
   return { ok: false, summary: "unknown tool", data: { error: `unknown tool ${name}` } };

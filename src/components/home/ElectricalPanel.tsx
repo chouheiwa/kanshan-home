@@ -9,18 +9,35 @@ import { wallElevation } from "@/lib/home/electric/elevation";
 import { wallIndex } from "@/lib/home/electric/walls";
 import { plumbingPlan, PLUMB_KIND_LABEL, PLUMB_SYSTEM_LABEL } from "@/lib/home/plumbing/plan";
 import { PLUMB_COLOUR, type PlumbSystem } from "@/lib/home/plumbing/labels";
+import { HEATING_PATTERNS, HEATING_SYSTEMS, heatingPlan, type HeatingPattern, type HeatingSystem } from "@/lib/home/heating";
+import { buildMepBom, mepBomToCsv } from "@/lib/home/mepBom";
 import {
   AC_TYPES, INSTALL_METHODS, KITCHEN_APPLIANCES, LAUNDRY_APPLIANCES, SMART_LEVELS, SMART_PROTOCOLS, WATER_HEATERS,
   type CatalogItem, type Design, type ElectricSettings, type I18n, type Lang, type Units, type UtilityPoint,
 } from "@/lib/home/types";
 import { PlanDiagram, type Drawing } from "./PlanTools";
-import { bigInputOf, fmtRoomLen, metresFromBig, unitsOf } from "@/lib/home/units";
+import { bigInputOf, fmtArea, fmtRoomLen, metresFromBig, unitsOf } from "@/lib/home/units";
 import { RenoQuoteCard } from "./RenoQuoteCard";
 
 const C = {
   tabElectric: tr("Electrical & Smart", "电路与弱电", "電路與弱電", "電気・弱電"),
   tabPlumbing: tr("Plumbing", "水路自动走管", "水路自動走喉", "給排水配管"),
+  tabHeating: tr("Heating & BOM", "地暖与水电BOM", "地暖與水電BOM", "床暖房・積算BOM"),
   tabElevation: tr("Wall elevation", "墙面展开图", "牆面展開圖", "壁面展開図"),
+  heatingTitle: tr("Underfloor Heating (Optional)", "地暖盘管排布（按需选配）", "地暖盤管排佈（按需選配）", "床暖房レイアウト（任意）"),
+  heatingEnable: tr("Enable underfloor heating", "开启地暖排布", "開啟地暖排佈", "床暖房を有効にする"),
+  heatingSys: tr("System", "形式", "形式", "方式"),
+  heatingHydronic: tr("Hydronic (PEX-a water)", "水地暖（PEX-a）", "水地暖（PEX-a）", "温水式（PEX-a）"),
+  heatingElectric: tr("Electric heating mat", "电地暖（发热膜/电缆）", "電地暖", "電気式マット"),
+  heatingPat: tr("Loop pattern", "盘管方式", "盤管方式", "配管パターン"),
+  heatingSpiral: tr("Counter-flow spiral", "双回字形", "雙回字形", "渦巻き"),
+  heatingSerp: tr("Serpentine meander", "蛇形", "蛇形", "蛇行"),
+  heatingSpacing: tr("Spacing (mm)", "管间距 (mm)", "管間距 (mm)", "ピッチ (mm)"),
+  mepBomTitle: tr("Unified Priced MEP BOM", "水电暖通综合计价清单（BOM）", "水電暖通綜合計價清單（BOM）", "設備統合積算BOM"),
+  downloadCsv: tr("Download CSV", "导出 CSV 清单", "匯出 CSV 清單", "CSV出力"),
+  tradeCol: tr("Trade", "工种", "工種", "工種"),
+  qtyCol: tr("Qty", "工程量", "工程量", "数量"),
+  rangeCol: tr("Est. range", "示意造价区间", "示意造價區間", "概算レンジ"),
   brief: tr("MEP brief", "水电需求单", "水電需求單", "設備の要望"),
   smartLevel: tr("Smart home", "全屋智能", "全屋智能", "スマートホーム"),
   none: tr("Traditional", "传统布线", "傳統佈線", "従来型"),
@@ -131,7 +148,7 @@ const ISSUE_JUMP_KIND: Record<string, UtilityPoint["kind"]> = {
   no_stack: "stack", stack_in_shelter: "stack",
 };
 
-export type MepSubTab = "electric" | "plumbing" | "elevation";
+export type MepSubTab = "electric" | "plumbing" | "heating" | "elevation";
 type Props = {
   fp: Drawing;
   design: Design;
@@ -155,6 +172,14 @@ export function ElectricalPanel({ fp, design, lang, catalog, locked, initialTab,
     () => plumbingPlan({ fp, utilityPoints: design.utilityPoints, settings: design.electric, market: design.market }),
     [fp, design.utilityPoints, design.electric, design.market],
   );
+  const heat = useMemo(
+    () => heatingPlan({ fp, market: design.market, settings: design.electric?.heating, utilityPoints: design.utilityPoints, shelterRoomId: design.electric?.shelterRoomId }),
+    [fp, design.market, design.electric?.heating, design.utilityPoints, design.electric?.shelterRoomId],
+  );
+  const mepBom = useMemo(
+    () => buildMepBom({ electrical: plan, plumbing: plumb, heating: heat, market: design.market, units: unitsOf(design) }),
+    [plan, plumb, heat, design],
+  );
   const [selected, setSelected] = useState<string | null>(null);
   const [selectedRun, setSelectedRun] = useState<string | null>(null);
   const circuit = plan.circuits.find((c) => c.id === selected) ?? null;
@@ -174,6 +199,7 @@ export function ElectricalPanel({ fp, design, lang, catalog, locked, initialTab,
         {([
           ["electric", C.tabElectric, plan.circuits.length],
           ["plumbing", C.tabPlumbing, plumb.runs.length || plumb.fixtures.length],
+          ["heating", C.tabHeating, heat.enabled ? heat.loops.length : mepBom.lines.length],
           ["elevation", C.tabElevation, 0],
         ] as const).map(([id, label, countBadge]) => (
           <button key={id} type="button" role="tab" aria-selected={subTab === id} onClick={() => setSubTab(id)}>
@@ -318,7 +344,7 @@ export function ElectricalPanel({ fp, design, lang, catalog, locked, initialTab,
             <p className="muted small">{t(C.caution)}</p>
           </div>
 
-          <RenoQuoteCard design={design} plan={plan} fp={fp} lang={lang} locked={locked} />
+          <RenoQuoteCard design={design} plan={plan} fp={fp} lang={lang} locked={locked} mepBom={mepBom} />
         </>
       )}
 
@@ -446,6 +472,163 @@ export function ElectricalPanel({ fp, design, lang, catalog, locked, initialTab,
               )[lang]}</li>
             </ul>
             <p className="muted small">{t(C.caution)}</p>
+          </div>
+        </>
+      )}
+
+      {subTab === "heating" && (
+        <>
+          <div className="soft-card elec-card">
+            <div className="row-between">
+              <h3 className="serif">{t(C.heatingTitle)}</h3>
+              <label className="small" style={{ display: "inline-flex", alignItems: "center", gap: 6, cursor: "pointer" }}>
+                <input
+                  type="checkbox"
+                  checked={heat.enabled}
+                  disabled={locked}
+                  onChange={(e) => void onSave({ heating: { ...(design.electric?.heating ?? {}), enabled: e.target.checked } })}
+                />
+                {t(C.heatingEnable)}
+              </label>
+            </div>
+            <p className="muted small">{t(heat.climateNote)}</p>
+            {heat.enabled && (
+              <>
+                <div className="elec-form">
+                  <label>{t(C.heatingSys)}
+                    <select
+                      value={heat.system}
+                      disabled={locked}
+                      onChange={(e) => void onSave({ heating: { ...(design.electric?.heating ?? {}), enabled: true, system: e.target.value as HeatingSystem } })}
+                    >
+                      {HEATING_SYSTEMS.map((v) => <option key={v} value={v}>{v === "hydronic" ? t(C.heatingHydronic) : t(C.heatingElectric)}</option>)}
+                    </select>
+                  </label>
+                  <label>{t(C.heatingPat)}
+                    <select
+                      value={heat.pattern}
+                      disabled={locked}
+                      onChange={(e) => void onSave({ heating: { ...(design.electric?.heating ?? {}), enabled: true, pattern: e.target.value as HeatingPattern } })}
+                    >
+                      {HEATING_PATTERNS.map((v) => <option key={v} value={v}>{v === "spiral" ? t(C.heatingSpiral) : t(C.heatingSerp)}</option>)}
+                    </select>
+                  </label>
+                  <label>{t(C.heatingSpacing)}
+                    <select
+                      value={heat.spacingMm}
+                      disabled={locked}
+                      onChange={(e) => void onSave({ heating: { ...(design.electric?.heating ?? {}), enabled: true, spacingMm: Number(e.target.value) } })}
+                    >
+                      {[150, 200, 250].map((sp) => <option key={sp} value={sp}>{sp} mm</option>)}
+                    </select>
+                  </label>
+                </div>
+                <PlanDiagram fp={fp} lang={lang}>
+                  {heat.loops.map((loop, li) => (
+                    <g key={loop.id}>
+                      {loop.segments.map((seg, si) => (
+                        <line
+                          key={`${loop.id}-${si}`}
+                          x1={seg.a.x}
+                          y1={seg.a.z}
+                          x2={seg.b.x}
+                          y2={seg.b.z}
+                          stroke={li % 2 === 0 ? "#ea580c" : "#c2410c"}
+                          strokeWidth={1.6}
+                          strokeLinecap="round"
+                          vectorEffect="non-scaling-stroke"
+                          opacity={0.88}
+                        />
+                      ))}
+                    </g>
+                  ))}
+                  {heat.manifold && (
+                    <g>
+                      <rect x={heat.manifold.at.x - span * 0.025} y={heat.manifold.at.z - span * 0.015} width={span * 0.05} height={span * 0.03} fill="#b45309" rx={span * 0.004} />
+                      <text x={heat.manifold.at.x} y={heat.manifold.at.z + span * 0.008} textAnchor="middle" fontSize={span * 0.017} fill="#fff">UFH</text>
+                    </g>
+                  )}
+                </PlanDiagram>
+                <div className="elec-table-wrap">
+                  <table className="elec-table">
+                    <thead>
+                      <tr>
+                        <th>{t(C.id)}</th>
+                        <th>{t(C.roomLabel)}</th>
+                        <th className="num">{tr("Area", "面积", "面積", "面積")[lang]}</th>
+                        <th className="num">{t(C.lengthCol)}</th>
+                        <th className="num">{t(C.load)}</th>
+                        <th className="num">ΔP kPa</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {heat.loops.map((loop) => (
+                        <tr key={loop.id} className={!loop.balanced ? "warn-row" : ""}>
+                          <td>{loop.id}</td>
+                          <td>{loop.roomName[lang]}</td>
+                          <td className="num">{fmtArea(loop.heatedAreaM2, units)}</td>
+                          <td className="num">{loop.pipeLengthM}</td>
+                          <td className="num">{loop.heatLoadW}</td>
+                          <td className="num">{loop.pressureDropKpa}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+                <ul className="elec-issues">
+                  {heat.issues.map((i, k) => (
+                    <li key={k}>
+                      <span className={`chip ${i.level === "info" ? "plain" : i.level}`}>{i.level === "info" ? "i" : "!"}</span>
+                      <span>{t(i.message)}</span>
+                    </li>
+                  ))}
+                </ul>
+              </>
+            )}
+          </div>
+
+          <div className="soft-card elec-card">
+            <div className="row-between">
+              <h3 className="serif">{t(C.mepBomTitle)} · {mepBom.currency} {mepBom.totalLow.toLocaleString("en")}–{mepBom.totalHigh.toLocaleString("en")}</h3>
+              <button
+                type="button"
+                className="btn-pill ghost small"
+                onClick={() => {
+                  const blob = new Blob([mepBomToCsv(mepBom, lang)], { type: "text/csv;charset=utf-8" });
+                  const url = URL.createObjectURL(blob);
+                  const a = document.createElement("a");
+                  a.href = url;
+                  a.download = `mep-bom-${design.id}.csv`;
+                  a.click();
+                  URL.revokeObjectURL(url);
+                }}
+              >
+                {t(C.downloadCsv)}
+              </button>
+            </div>
+            <div className="elec-table-wrap">
+              <table className="elec-table">
+                <thead>
+                  <tr>
+                    <th>{t(C.tradeCol)}</th>
+                    <th>{t(C.purpose)}</th>
+                    <th className="num">{t(C.qtyCol)}</th>
+                    <th className="num">{t(C.rangeCol)}</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {mepBom.lines.map((l) => (
+                    <tr key={l.id}>
+                      <td>{l.trade.toUpperCase()}</td>
+                      <td>{t(l.label)}<div className="muted tiny">{t(l.explain)}</div></td>
+                      <td className="num">{l.displayQty}</td>
+                      <td className="num">{mepBom.currency} {l.totalLow.toLocaleString("en")}–{l.totalHigh.toLocaleString("en")}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+            <p className="muted small">{t(mepBom.explain[0])}</p>
           </div>
         </>
       )}

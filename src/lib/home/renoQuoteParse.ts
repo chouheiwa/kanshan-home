@@ -8,6 +8,9 @@ import { extractJson } from "../json";
 import { RENO_CATS, normaliseLines, parseRenoText, reviewRenoQuote, type RenoQuote } from "./renoQuote";
 import { designFloorplan } from "./floorplan";
 import { electricalPlan } from "./electric/plan";
+import { plumbingPlan } from "./plumbing/plan";
+import { heatingPlan } from "./heating";
+import { buildMepBom } from "./mepBom";
 import { tilingPlan } from "./tiling";
 import { findItem } from "./catalog";
 import { findMarket } from "./markets";
@@ -16,7 +19,8 @@ import type { Design } from "./types";
 const CATEGORY_HELP = `category 只能是：${RENO_CATS.join(" / ")}。
 电工：power_point 普通插座，lighting_point 灯位，switch 开关，data_point 网口，dedicated 空调/热水器/电磁炉/烤箱专线，db 配电箱，wiring 布线/线槽/线管。
 定制柜（按长度计价）：wardrobe 衣柜，kitchen_base 厨房下柜/地柜，kitchen_wall 厨房吊柜，shoe_cabinet 鞋柜，tv_console 电视柜/电视墙，carpentry 其他柜体。
-铺贴与美缝：floor_tiling 地面铺砖/木地板，wall_tiling 墙面贴砖，skirting 踢脚线，grout 美缝/勾缝。其他一律 other。
+铺贴与美缝：floor_tiling 地面铺砖/木地板，wall_tiling 墙面贴砖，skirting 踢脚线，grout 美缝/勾缝。
+硬装全工种：waterproofing 防水，painting 油漆/腻子，ceiling 吊顶/石膏板，demolition 拆改/清运，plumbing 水路改造，heating 地暖，management 管理费/统筹费，addon 倒角/包立管/过门石/墙固地固等辅项。其他一律 other。
 qty 填数量、长度或面积的数字，qty_unit 照抄原文单位（nos / ft / m / sqft / m2 等）。`;
 
 const JSON_SHAPE = `只输出 JSON：{"company":"公司名","lines":[{"text":"该行原文","category":"...","qty":数字,"qty_unit":"原文单位","unit_price":单价,"amount":该行金额}],"total":报价单写的合计}`;
@@ -86,11 +90,14 @@ ${JSON_SHAPE}
   return { id: crypto.randomBytes(6).toString("hex"), createdAt: Date.now(), parser: "llm", company: p.company, lines: p.lines, statedTotal: p.total, text: text.slice(0, 4000) };
 }
 
-/** 按方案当前的家具布局算电路方案与铺贴方案，再核对报价（服务端：户型可能要读文件） */
+/** 按方案当前的家具布局算电路、水路、地暖与铺贴方案，再核对全工种报价（服务端：户型可能要读文件） */
 export function reviewForDesign(d: Design, q: RenoQuote) {
   const fp = d.awaitingFloorplan ? null : designFloorplan(d);
   const plan = fp ? electricalPlan({ fp, placements: d.placements, utilityPoints: d.utilityPoints, settings: d.electric, market: d.market, lookup: findItem }) : null;
-  const tiling = fp ? tilingPlan({ fp, settings: d.tiling, placements: d.placements, lookup: findItem, elecPlan: plan }) : null;
+  const plumb = fp ? plumbingPlan({ fp, utilityPoints: d.utilityPoints, settings: d.electric, market: d.market }) : null;
+  const heat = fp ? heatingPlan({ fp, market: d.market, settings: d.electric?.heating, utilityPoints: d.utilityPoints, shelterRoomId: d.electric?.shelterRoomId }) : null;
+  const mepBom = fp ? buildMepBom({ electrical: plan, plumbing: plumb, heating: heat, market: d.market, units: d.units }) : null;
+  const tiling = fp ? tilingPlan({ fp, settings: d.tiling, placements: d.placements, lookup: findItem, elecPlan: plan, plumbPlan: plumb }) : null;
   const m = findMarket(d.market)!;
-  return reviewRenoQuote(q, plan, d.market, m.currency, fp, tiling);
+  return reviewRenoQuote(q, plan, d.market, m.currency, fp, tiling, mepBom);
 }

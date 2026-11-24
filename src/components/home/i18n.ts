@@ -473,6 +473,11 @@ export const T = {
   signOut: { en: "Sign out", "zh-Hans": "退出", "zh-Hant": "登出", ja: "ログアウト" },
   viewTiling: { en: "Tiling", "zh-Hans": "铺砖算料", "zh-Hant": "鋪磚算料", ja: "タイル割付" },
   tabTiling: { en: "Tiling & takeoff", "zh-Hans": "铺砖与算料", "zh-Hant": "鋪磚與算料", ja: "タイル割付・積算" },
+  // Stage 2: 3D Low-Wall Cutaway & Underfloor Heating
+  tabHeating: { en: "Heating & MEP BOM", "zh-Hans": "地暖与水电BOM", "zh-Hant": "地暖與水電BOM", ja: "床暖房・設備BOM" },
+  mepHeating: { en: "Heating", "zh-Hans": "地暖", "zh-Hant": "地暖", ja: "床暖房" },
+  cutawayView: { en: "Low-Wall", "zh-Hans": "低墙剖视", "zh-Hant": "低牆剖視", ja: "低壁カット" },
+  cutawayViewOn: { en: "Full Wall", "zh-Hans": "恢复全高墙", "zh-Hant": "恢復全高牆", ja: "通常壁に戻す" },
 } satisfies Record<string, Record<Lang, string>>;
 
 /** 开场示例：按当前市场的货币和地名生成，预算约合人民币 3.3 万 */
@@ -535,6 +540,10 @@ export const TOOL_LABEL: Record<string, Record<Lang, string>> = {
   set_room_tiling: { en: "Room tiling", "zh-Hans": "设置地面铺贴", "zh-Hant": "設定地面鋪貼", ja: "床タイルを設定" },
   set_wall_tiling: { en: "Wall tiling", "zh-Hans": "设置墙面贴砖", "zh-Hant": "設定牆面貼磚", ja: "壁タイルを設定" },
   auto_tiling: { en: "Auto tiling & BOM", "zh-Hans": "一键排砖算料", "zh-Hant": "一鍵排磚算料", ja: "自動割付・積算" },
+  // Stage 2
+  estimate_materials: { en: "Material takeoff", "zh-Hans": "硬装主材算量", "zh-Hant": "硬裝主材算量", ja: "内装資材積算" },
+  auto_heating: { en: "Underfloor heating & MEP BOM", "zh-Hans": "地暖与水电BOM", "zh-Hant": "地暖與水電BOM", ja: "床暖房・設備BOM" },
+  audit_contract: { en: "Contract risk audit", "zh-Hans": "合同避坑审核", "zh-Hant": "合約避坑審核", ja: "契約リスク監査" },
   use_sample_floorplan: { en: "Use sample floor plan", "zh-Hans": "套用示意户型", "zh-Hant": "套用示意戶型", ja: "サンプル間取りを使用" },
   set_finishes: { en: "Apply finishes", "zh-Hans": "套用墙地物料", "zh-Hant": "套用牆地物料", ja: "仕上げを適用" },
   get_floorplan: { en: "Read floor plan", "zh-Hans": "读取户型", "zh-Hant": "讀戶型", ja: "間取りを確認" },

@@ -253,7 +253,7 @@ export type OrderStage = (typeof ORDER_STAGES)[number];
 export type Access = { doorW: number; doorH: number; liftDoorW: number; liftDepth: number; liftH: number };
 export const DEFAULT_ACCESS: Access = { doorW: 0.9, doorH: 2.1, liftDoorW: 0.9, liftDepth: 1.4, liftH: 2.2 };
 
-export const RESULT_KINDS = ["design", "walls", "panorama", "panorama-image", "utilities", "electrical", "plumbing", "tiling", "upload"] as const;
+export const RESULT_KINDS = ["design", "walls", "panorama", "panorama-image", "utilities", "electrical", "plumbing", "tiling", "heating", "upload"] as const; // Stage 2: added "heating"
 export type ChatArtifact = { kind: (typeof RESULT_KINDS)[number]; revision: number; roomId?: string };
 export type ChatTurn = { role: "user" | "assistant"; content: string; tools?: ToolTrace[]; artifacts?: ChatArtifact[]; rooms?: string[] }; // rooms：这一轮只改哪些房间（缺省 = 全屋）
 export type ToolTrace = { name: string; summary: string; ok: boolean };
@@ -344,4 +344,5 @@ export type ElectricSettings = {
   panelWays?: number; // 配电箱空余开关位
   mainA?: number; // 总开关额定电流（安）
   shelterRoomId?: string; // 新加坡组屋防空房：不钻孔、不走线、不加点位
+  heating?: import("./heating/types").HeatingSettings; // Stage 2: optional underfloor heating settings
 };

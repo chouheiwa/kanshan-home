@@ -33,3 +33,19 @@ The following clean-room TypeScript modules in `kanshan-home` were written from 
 2. **`src/lib/home/plan2d/`** (`walls.ts`, `dimensions.ts`, `dxfExport.ts`)
    - Inspired by **`laurent512/opencalque`** — License: **MIT** (https://github.com/laurent512/opencalque)
    - Concepts adapted in clean-room TypeScript: 2D wall-graph topology with thickness and mitre joints, planar room closure detection, wall-hosted doors and windows, deterministic exterior/interior dimension chains, room quantity schedules, and pure-TS ASCII DXF export.
+
+## Clean-Room Stage 2 Inspirations (3D Cutaway, Heating/MEP BOM, 14 Calculators & Renovation Audit)
+
+All Stage 2 modules were written from scratch in pure clean-room TypeScript with zero GPL/AGPL/unlicensed code and zero third-party prose copied:
+
+3. **`src/lib/home/calculators/`** (14 indoor material calculators + automatic floorplan metrics + 7-market pricing)
+   - Inspired by **`estimatorsuite/construction-calculators`** — License: **MIT** (https://github.com/estimatorsuite/construction-calculators)
+   - Concepts adapted in clean-room metric-native TypeScript: paint, wallpaper (pattern-repeat waste), drywall/ceiling, fast tile, laminate/hardwood/epoxy/carpet flooring, wet-zone waterproofing, fast MEP, kitchen/bathroom remodel tiers, and markup/tax/contingency summaries integrated with `Floorplan`, `units.ts`, and `markets.ts`.
+
+4. **`src/lib/home/heating/`**, **`src/lib/home/mepBom.ts`**, & **`src/components/home/Scene3D.tsx`** (true parametric wall openings + Low-Wall Cutaway / Dollhouse view)
+   - Inspired by **`egmalt/house-planner`** — License: **MIT** (https://github.com/egmalt/house-planner)
+   - Concepts adapted in clean-room TypeScript: spiral/serpentine underfloor heating loop layout, manifold placement, hydraulic length balance & heat load calculation, unified priced MEP engineering BOM with CSV export, true door/window wall cutouts with frames/sills, and one-click Low-Wall Cutaway view.
+
+5. **`src/lib/home/contractAudit.ts`**, **`src/lib/home/renoQuote.ts`**, **`src/lib/home/checklists.ts`**, & **`src/lib/home/rules.ts`**
+   - Inspired by **`zx029w/zhuangxiu-skills`** — License: **MIT** (https://github.com/zx029w/zhuangxiu-skills)
+   - Compliance boundary strictly enforced: ZERO third-party reference articles or verbatim prose were copied. Only structured renovation engineering rules, numerical inspection thresholds (e.g., 0.8 MPa water pressure test, 24–48h waterproofing flood test, 1.8 m shower wall waterproofing, ≤ 5% tile hollowness, 30–35% deposit / 5–10% retention / ≤ 5–8% variation caps, elderly/child safety & appliance clearance thresholds) were distilled and rewritten originally in `kanshan-home`'s 4 languages (`en`, `zh-Hans`, `zh-Hant`, `ja`).

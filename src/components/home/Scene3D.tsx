@@ -8,18 +8,20 @@ import { EffectComposer, N8AO, SMAA, ToneMapping, Vignette } from "@react-three/
 import { ToneMappingMode } from "postprocessing";
 import * as THREE from "three";
 import { fabric, stripePaper, tiles, tilingTexture, woodFloor, woodGrain } from "./textures";
-import { WALL_H, doorGaps, photoCamera, wallSegments } from "@/lib/home/geometry";
+import { WALL_H, buildWallOpenings, photoCamera, type WallWithOpenings } from "@/lib/home/geometry";
 import { footprint } from "@/lib/home/layout";
 import { fmtArea, fmtDims } from "@/lib/home/units";
 import type { ElectricalPlan } from "@/lib/home/electric/plan";
 import { CLASS_COLOUR } from "@/lib/home/electric/labels";
 import type { P3 } from "@/lib/home/electric/routing";
+import type { HeatingPlan } from "@/lib/home/heating/types";
 import type { PlumbingPlan } from "@/lib/home/plumbing/plan";
 import { PLUMB_COLOUR } from "@/lib/home/plumbing/labels";
 import type { RoomFloorTiling, TilingSettings } from "@/lib/home/tiling/types";
 import type { CatalogItem, Finishes, Floorplan, Lang, Placement, Pt, Room, Units } from "@/lib/home/types";
 
 const WALL_T = 0.12;
+const CUTAWAY_H = 1.08; // Stage 2: Low-Wall Cutaway / Dollhouse view height (m)
 
 type Props = {
   floorplan: Floorplan;
@@ -29,6 +31,7 @@ type Props = {
   currency: { code: string; perCny: number };
   highlight?: string | null;
   top?: boolean;
+  cutaway?: boolean; // Stage 2: 低墙剖视 / 鸟瞰模式
   finishes?: Finishes;
   tiling?: TilingSettings;
   panoramaRoom?: Room;
@@ -36,7 +39,7 @@ type Props = {
   units?: Units;
   focusRooms?: string[]; // 对话限定的房间：地面加一层高亮
   xray?: boolean; // 3D 水电透视模式
-  mep?: { electrical: ElectricalPlan; plumbing: PlumbingPlan } | null;
+  mep?: { electrical: ElectricalPlan; plumbing: PlumbingPlan; heating?: HeatingPlan | null } | null;
   ceilingH?: number; // 实际层高（米），缺省 WALL_H (2.6m)
 };
 
@@ -92,7 +95,7 @@ function Scene3DInner(props: Props) {
         far: 100,
       }}
     >
-      <DemandSync trigger={[fp, placements, finishes, props.tiling, top, props.highlight, props.xray, props.mep, wallH, props.focusRooms, panoramaRoom, orbiting, dragging]} />
+      <DemandSync trigger={[fp, placements, finishes, props.tiling, top, props.cutaway, props.highlight, props.xray, props.mep, wallH, props.focusRooms, panoramaRoom, orbiting, dragging]} />
       <color attach="background" args={["#e9e4dc"]} />
       <Environment files="/hdri/lebombo_1k.hdr" environmentIntensity={0.45} />
       <hemisphereLight args={["#fff8ee", "#b9ad99", eye ? 1.0 : 0.25]} />
@@ -118,8 +121,8 @@ function Scene3DInner(props: Props) {
       {fp.rooms.map((r) => (
         <RoomFloor key={r.id} room={r} lang={props.lang} label={!eye} ceiling={!!eye} wallH={wallH} finishes={finishes} roomTiling={props.tiling?.rooms?.[r.id]} labels={labels} units={props.units ?? "metric"} focus={!eye && !!props.focusRooms?.includes(r.id)} />
       ))}
-      <Walls fp={fp} top={!!top} panorama={!!eye} xray={!!props.xray && !eye} wallH={wallH} center={{ x: cx, z: cz }} finishes={finishes} />
-      {props.xray && !eye && props.mep && <MepOverlay electrical={props.mep.electrical} plumbing={props.mep.plumbing} wallH={wallH} />}
+      <Walls fp={fp} top={!!top} cutaway={!!props.cutaway && !eye && !top} panorama={!!eye} xray={!!props.xray && !eye} wallH={wallH} center={{ x: cx, z: cz }} finishes={finishes} />
+      {props.xray && !eye && props.mep && <MepOverlay electrical={props.mep.electrical} plumbing={props.mep.plumbing} heating={props.mep.heating} wallH={wallH} />}
       {props.placements.map((p) => {
         const it = props.catalog.get(p.itemId);
         return it ? <Furniture key={p.uid} p={p} item={it} lang={props.lang} currency={props.currency} highlight={!eye && props.highlight === p.uid} still={!!eye} labels={labels} onMove={eye ? undefined : props.onMove} setDragging={setDragging} units={props.units ?? "metric"} /> : null;
@@ -270,75 +273,164 @@ function RoomFloor({ room, lang, label, ceiling, wallH, finishes, roomTiling, la
   );
 }
 
-type Seg = { a: Pt; b: Pt; mid: Pt; n: Pt; len: number; ang: number };
-
-/** 墙：2.6m 实高 + 踢脚线；朝向镜头一侧的墙自动淡出（剖切视角），俯视时全部实体 */
-function Walls({ fp, top, center, panorama, xray, wallH, finishes }: { fp: Floorplan; top: boolean; center: Pt; panorama: boolean; xray?: boolean; wallH: number; finishes?: Finishes }) {
-  const segs = useMemo(() => {
-    const out: Seg[] = [];
-    for (const { a, b } of wallSegments(fp)) {
-      const len = Math.hypot(b.x - a.x, b.z - a.z);
-      const mid = { x: (a.x + b.x) / 2, z: (a.z + b.z) / 2 };
-      let n = { x: -(b.z - a.z) / len, z: (b.x - a.x) / len };
-      // 法线朝外（远离户型中心）
-      if (n.x * (mid.x - center.x) + n.z * (mid.z - center.z) < 0) n = { x: -n.x, z: -n.z };
-      out.push({ a, b, mid, n, len, ang: Math.atan2(b.z - a.z, b.x - a.x) });
-    }
-    return out;
-  }, [fp, center.x, center.z]);
+/** Stage 2: 墙体真实门窗开洞 + 参数化门套/窗框/窗台板/玻璃 + 低墙剖视（Dollhouse）模式 */
+function Walls({ fp, top, cutaway, center, panorama, xray, wallH, finishes }: { fp: Floorplan; top: boolean; cutaway: boolean; center: Pt; panorama: boolean; xray?: boolean; wallH: number; finishes?: Finishes }) {
+  const effectiveH = cutaway ? Math.min(wallH, CUTAWAY_H) : wallH;
+  const walls = useMemo(
+    () => buildWallOpenings(fp, wallH, center, cutaway ? CUTAWAY_H : undefined),
+    [fp, wallH, center.x, center.z, cutaway],
+  );
   return (
     <group>
-      {segs.map((s, i) => <Wall key={i} s={s} top={top || panorama} xray={!!xray} wallH={wallH} finishes={finishes} />)}
-      {panorama && doorGaps(fp).map(({ a, b }, i) => <mesh key={i}
-        position={[(a.x + b.x) / 2, (wallH + 2.1) / 2, (a.z + b.z) / 2]}
-        rotation={[0, -Math.atan2(b.z - a.z, b.x - a.x), 0]}>
-        <boxGeometry args={[Math.hypot(b.x - a.x, b.z - a.z), Math.max(0.1, wallH - 2.1), WALL_T]} />
-        <meshStandardMaterial color={finishes?.wallColor ?? "#f6f3ee"} roughness={0.92} />
-      </mesh>)}
+      {walls.map((w, i) => (
+        <Wall
+          key={i}
+          w={w}
+          solid={top || panorama || cutaway}
+          cutaway={cutaway}
+          xray={!!xray}
+          effectiveH={effectiveH}
+          finishes={finishes}
+        />
+      ))}
     </group>
   );
 }
 
-function Wall({ s, top, xray, wallH, finishes }: { s: Seg; top: boolean; xray: boolean; wallH: number; finishes?: Finishes }) {
+const FRAME_T = 0.045;
+const DOOR_FRAME_COLOR = "#d4c4ae";
+const WIN_FRAME_COLOR = "#46494e";
+const WIN_SILL_COLOR = "#ebe6dc";
+const CUT_CAP_COLOR = "#6f675c";
+
+function Wall({ w, solid, cutaway, xray, effectiveH, finishes }: { w: WallWithOpenings; solid: boolean; cutaway: boolean; xray: boolean; effectiveH: number; finishes?: Finishes }) {
   const gl = useThree((s) => s.gl);
   const color = finishes?.wallColor ?? "#f6f3ee";
   const pattern = finishes?.wallpaper;
-  const texture = useMemo(() => pattern === "linen" ? fabric(color, true, gl) : pattern === "stripe" ? stripePaper(color, Math.max(1, Math.round(s.len / 0.45)), gl) : null, [color, pattern, s.len, gl]);
-  const mat = useRef<THREE.MeshStandardMaterial>(null);
-  const base = useRef<THREE.MeshStandardMaterial>(null);
-  const mesh = useRef<THREE.Mesh>(null);
+  const texture = useMemo(() => pattern === "linen" ? fabric(color, true, gl) : pattern === "stripe" ? stripePaper(color, Math.max(1, Math.round(w.len / 0.45)), gl) : null, [color, pattern, w.len, gl]);
+  const groupRef = useRef<THREE.Group>(null);
+  const opacityRef = useRef(1);
+
   useFrame(({ camera, invalidate }) => {
-    if (!mat.current || !base.current || !mesh.current) return;
-    const vx = camera.position.x - s.mid.x;
-    const vz = camera.position.z - s.mid.z;
-    const facing = (s.n.x * vx + s.n.z * vz) / (Math.hypot(vx, vz) || 1);
-    const target = xray ? 0.16 : top ? 1 : facing > 0.05 ? 0.06 : 1;
-    const diff = target - mat.current.opacity;
-    if (Math.abs(diff) < 0.005) {
-      if (mat.current.opacity === target) return;
-      mat.current.opacity = target;
-      base.current.opacity = target;
-      mat.current.depthWrite = target > 0.9;
-      mesh.current.castShadow = target > 0.6;
-      return;
-    }
-    const o = mat.current.opacity + diff * 0.18;
-    mat.current.opacity = o;
-    base.current.opacity = o;
-    mat.current.depthWrite = o > 0.9;
-    mesh.current.castShadow = o > 0.6; // 淡出的墙不投影，免得地上出现「幽灵阴影」
-    invalidate();
+    if (!groupRef.current) return;
+    const vx = camera.position.x - w.mid.x;
+    const vz = camera.position.z - w.mid.z;
+    const facing = (w.n.x * vx + w.n.z * vz) / (Math.hypot(vx, vz) || 1);
+    const target = xray ? 0.16 : solid ? 1 : facing > 0.05 ? 0.06 : 1;
+    const cur = opacityRef.current;
+    const diff = target - cur;
+    const next = Math.abs(diff) < 0.005 ? target : cur + diff * 0.18;
+    if (next === cur) return;
+    opacityRef.current = next;
+    groupRef.current.traverse((obj) => {
+      const m = obj as THREE.Mesh;
+      if (!m.isMesh || !m.material) return;
+      const mat = m.material as THREE.MeshStandardMaterial;
+      if (obj.userData.glass) {
+        mat.opacity = next * 0.24;
+      } else {
+        mat.opacity = next;
+        mat.depthWrite = next > 0.9;
+      }
+      if (obj.userData.wallPanel) m.castShadow = next > 0.6;
+    });
+    if (next !== target) invalidate();
   });
+
   return (
-    <group position={[s.mid.x, 0, s.mid.z]} rotation={[0, -s.ang, 0]}>
-      <mesh ref={mesh} position={[0, wallH / 2, 0]} castShadow receiveShadow>
-        <boxGeometry args={[s.len + WALL_T, wallH, WALL_T]} />
-        <meshStandardMaterial ref={mat} color={texture ? "#ffffff" : color} map={texture} roughness={0.92} transparent />
-      </mesh>
-      <mesh position={[0, 0.045, 0]}>
-        <boxGeometry args={[s.len + WALL_T, 0.09, WALL_T + 0.02]} />
-        <meshStandardMaterial ref={base} color="#e3ddd3" roughness={0.6} transparent />
-      </mesh>
+    <group ref={groupRef} position={[w.mid.x, 0, w.mid.z]} rotation={[0, -w.ang, 0]}>
+      {w.panels.map((p, idx) => (
+        <group key={`p-${idx}`}>
+          <mesh position={[p.cx, p.y0 + p.h / 2, 0]} castShadow receiveShadow userData={{ wallPanel: true }}>
+            <boxGeometry args={[p.w + (w.openings.length ? 0.01 : WALL_T), p.h, WALL_T]} />
+            <meshStandardMaterial color={texture ? "#ffffff" : color} map={texture} roughness={0.92} transparent />
+          </mesh>
+          {/* Low-wall cutaway architectural top section cap */}
+          {cutaway && p.y0 + p.h >= effectiveH - 0.02 && (
+            <mesh position={[p.cx, effectiveH + 0.008, 0]}>
+              <boxGeometry args={[p.w + (w.openings.length ? 0.012 : WALL_T), 0.016, WALL_T + 0.008]} />
+              <meshStandardMaterial color={CUT_CAP_COLOR} roughness={0.85} transparent />
+            </mesh>
+          )}
+        </group>
+      ))}
+      {w.skirting.map((sk, idx) => (
+        <mesh key={`sk-${idx}`} position={[sk.cx, 0.045, 0]}>
+          <boxGeometry args={[sk.w + (w.openings.length ? 0.01 : WALL_T), 0.09, WALL_T + 0.018]} />
+          <meshStandardMaterial color="#e3ddd3" roughness={0.6} transparent />
+        </mesh>
+      ))}
+      {/* Parametric door casings & window frames / sills / mullions / glass */}
+      {w.openings.map((op, idx) => {
+        const cx = (op.s0 + op.s1) / 2 - w.len / 2;
+        const ow = op.s1 - op.s0;
+        const visTop = Math.min(op.top, effectiveH);
+        const visH = Math.max(0, visTop - op.bottom);
+        if (visH <= 0.03) return null;
+
+        if (op.kind === "door") {
+          const hasHeader = effectiveH >= op.top - 0.02;
+          return (
+            <group key={`op-${idx}`}>
+              {/* Left & right door jamb casings */}
+              <mesh position={[cx - ow / 2 + FRAME_T / 2, visH / 2, 0]} castShadow>
+                <boxGeometry args={[FRAME_T, visH, WALL_T + 0.022]} />
+                <meshStandardMaterial color={DOOR_FRAME_COLOR} roughness={0.55} transparent />
+              </mesh>
+              <mesh position={[cx + ow / 2 - FRAME_T / 2, visH / 2, 0]} castShadow>
+                <boxGeometry args={[FRAME_T, visH, WALL_T + 0.022]} />
+                <meshStandardMaterial color={DOOR_FRAME_COLOR} roughness={0.55} transparent />
+              </mesh>
+              {hasHeader && (
+                <mesh position={[cx, op.top - FRAME_T / 2, 0]} castShadow>
+                  <boxGeometry args={[ow, FRAME_T, WALL_T + 0.022]} />
+                  <meshStandardMaterial color={DOOR_FRAME_COLOR} roughness={0.55} transparent />
+                </mesh>
+              )}
+            </group>
+          );
+        }
+
+        // Window: sill ledge + outer frame + center mullion + tinted glass pane
+        const hasTopBar = effectiveH >= op.top - 0.02;
+        const cy = op.bottom + visH / 2;
+        return (
+          <group key={`op-${idx}`}>
+            {/* Protruding stone/wood window sill ledge */}
+            <mesh position={[cx, op.bottom + 0.015, 0]} castShadow receiveShadow>
+              <boxGeometry args={[ow + 0.06, 0.032, WALL_T + 0.055]} />
+              <meshStandardMaterial color={WIN_SILL_COLOR} roughness={0.45} transparent />
+            </mesh>
+            {/* Left & right window jamb frames */}
+            <mesh position={[cx - ow / 2 + FRAME_T / 2, cy, 0]}>
+              <boxGeometry args={[FRAME_T, visH, WALL_T * 0.72]} />
+              <meshStandardMaterial color={WIN_FRAME_COLOR} metalness={0.35} roughness={0.4} transparent />
+            </mesh>
+            <mesh position={[cx + ow / 2 - FRAME_T / 2, cy, 0]}>
+              <boxGeometry args={[FRAME_T, visH, WALL_T * 0.72]} />
+              <meshStandardMaterial color={WIN_FRAME_COLOR} metalness={0.35} roughness={0.4} transparent />
+            </mesh>
+            {/* Center vertical mullion for wider windows */}
+            {ow >= 1.1 && (
+              <mesh position={[cx, cy, 0]}>
+                <boxGeometry args={[FRAME_T * 0.7, visH, WALL_T * 0.55]} />
+                <meshStandardMaterial color={WIN_FRAME_COLOR} metalness={0.35} roughness={0.4} transparent />
+              </mesh>
+            )}
+            {hasTopBar && (
+              <mesh position={[cx, op.top - FRAME_T / 2, 0]}>
+                <boxGeometry args={[ow, FRAME_T, WALL_T * 0.72]} />
+                <meshStandardMaterial color={WIN_FRAME_COLOR} metalness={0.35} roughness={0.4} transparent />
+              </mesh>
+            )}
+            {/* Semi-transparent glass pane */}
+            <mesh position={[cx, cy, 0]} userData={{ glass: true }}>
+              <boxGeometry args={[Math.max(0.05, ow - FRAME_T * 2), Math.max(0.05, visH - FRAME_T), 0.012]} />
+              <meshStandardMaterial color="#cce4f2" roughness={0.1} metalness={0.15} transparent opacity={0.24} depthWrite={false} />
+            </mesh>
+          </group>
+        );
+      })}
     </group>
   );
 }
@@ -364,7 +456,7 @@ function InstancedPipes({ geometry, color, matrices }: { geometry: THREE.BufferG
   );
 }
 
-function MepOverlay({ electrical, plumbing, wallH }: { electrical: ElectricalPlan; plumbing: PlumbingPlan; wallH: number }) {
+function MepOverlay({ electrical, plumbing, heating, wallH }: { electrical: ElectricalPlan; plumbing: PlumbingPlan; heating?: HeatingPlan | null; wallH: number }) {
   const unitCyl = useMemo(() => new THREE.CylinderGeometry(1, 1, 1, 8), []);
   const unitBox = useMemo(() => new THREE.BoxGeometry(0.08, 0.08, 0.04), []);
   const unitSph = useMemo(() => new THREE.SphereGeometry(0.055, 12, 12), []);
@@ -390,6 +482,19 @@ function MepOverlay({ electrical, plumbing, wallH }: { electrical: ElectricalPla
         out.push({ a: s.a, b: s.b, color: col, radius: rad });
       }
     }
+    // Stage 2: optional underfloor heating loops rendered at floor level (y = 0.024)
+    if (heating?.enabled && heating.loops.length) {
+      for (const loop of heating.loops) {
+        for (const s of loop.segments) {
+          out.push({
+            a: { x: s.a.x, y: 0.024, z: s.a.z },
+            b: { x: s.b.x, y: 0.024, z: s.b.z },
+            color: "#ea580c",
+            radius: 0.012,
+          });
+        }
+      }
+    }
     const up = new THREE.Vector3(0, 1, 0);
     const byColor = new Map<string, THREE.Matrix4[]>();
     for (const seg of out) {
@@ -406,7 +511,7 @@ function MepOverlay({ electrical, plumbing, wallH }: { electrical: ElectricalPla
       else byColor.set(seg.color, [mat]);
     }
     return [...byColor.entries()];
-  }, [electrical, plumbing]);
+  }, [electrical, plumbing, heating]);
 
   // 点位同样按几何 + 颜色合批
   const { boxGroups, sphGroups } = useMemo(() => {
@@ -463,6 +568,12 @@ function MepOverlay({ electrical, plumbing, wallH }: { electrical: ElectricalPla
           <meshStandardMaterial color={PLUMB_COLOUR.drain} emissive="#64748b" emissiveIntensity={0.35} />
         </mesh>
       ))}
+      {heating?.enabled && heating.manifold && (
+        <mesh position={[heating.manifold.at.x, 0.45, heating.manifold.at.z]}>
+          <boxGeometry args={[0.32, 0.24, 0.09]} />
+          <meshStandardMaterial color="#ea580c" emissive="#f97316" emissiveIntensity={0.45} roughness={0.35} />
+        </mesh>
+      )}
     </group>
   );
 }

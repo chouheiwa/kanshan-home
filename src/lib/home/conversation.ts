@@ -18,10 +18,15 @@ export function applyConversationPlan(d: Design, plan: Floorplan | ImportedFloor
     d.placements = [];
     delete d.tiling;
     delete d.utilityPoints;
-    // 换了户型，房间相关的电路设置（空调房间、防空房）作废，其余需求保留
+    // 换了户型，房间相关的电路/地暖设置（空调房间、防空房、地暖指定房间）作废，其余需求保留
     if (d.electric) {
-      const { acRooms: _ac, shelterRoomId: _shelter, ...rest } = d.electric;
-      d.electric = rest;
+      const { acRooms: _ac, shelterRoomId: _shelter, heating, ...rest } = d.electric;
+      if (heating) {
+        const { rooms: _hr, ...hRest } = heating;
+        d.electric = { ...rest, heating: hRest };
+      } else {
+        d.electric = rest;
+      }
     }
     // 新户型的方向和房间都不一样：指北针重新设，家庭成员「睡哪间房」清掉
     delete d.north;

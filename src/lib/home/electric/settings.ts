@@ -2,6 +2,7 @@
 // 数值都是示意（演示计算流程用），施工前须由当地持牌电工按当地规范核实。
 import { object } from "../importPlan";
 import { findMarket } from "../markets";
+import { mergeHeatingSettings } from "../heating/layout";
 import {
   AC_TYPES, INSTALL_METHODS, KITCHEN_APPLIANCES, LAUNDRY_APPLIANCES, SMART_LEVELS, SMART_PROTOCOLS, WATER_HEATERS,
   type ElectricSettings, type Floorplan, type KitchenAppliance, type LaundryAppliance,
@@ -98,6 +99,11 @@ export function mergeElectric(base: ElectricSettings | undefined, input: unknown
     if (cleared("shelterRoomId")) delete out.shelterRoomId;
     else if (typeof raw.shelterRoomId === "string" && roomIds.has(raw.shelterRoomId)) out.shelterRoomId = raw.shelterRoomId;
     else throw new Error("shelterRoomId must be a room id from the floor plan.");
+  }
+  // Stage 2: optional underfloor heating settings stored alongside MEP brief
+  if (raw.heating !== undefined) {
+    if (cleared("heating")) delete out.heating;
+    else out.heating = mergeHeatingSettings(out.heating, raw.heating, fp);
   }
   return out;
 }
