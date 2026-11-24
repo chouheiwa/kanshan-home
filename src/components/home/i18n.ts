@@ -471,6 +471,8 @@ export const T = {
   mepDrain: { en: "Drain", "zh-Hans": "排水", "zh-Hant": "排水", ja: "排水" },
   signIn: { en: "Sign in", "zh-Hans": "登录", "zh-Hant": "登入", ja: "ログイン" },
   signOut: { en: "Sign out", "zh-Hans": "退出", "zh-Hant": "登出", ja: "ログアウト" },
+  viewTiling: { en: "Tiling", "zh-Hans": "铺砖算料", "zh-Hant": "鋪磚算料", ja: "タイル割付" },
+  tabTiling: { en: "Tiling & takeoff", "zh-Hans": "铺砖与算料", "zh-Hant": "鋪磚與算料", ja: "タイル割付・積算" },
 } satisfies Record<string, Record<Lang, string>>;
 
 /** 开场示例：按当前市场的货币和地名生成，预算约合人民币 3.3 万 */
@@ -530,6 +532,9 @@ export const TOOL_LABEL: Record<string, Record<Lang, string>> = {
   set_electric_brief: { en: "Electrical brief", "zh-Hans": "记下水电需求", "zh-Hant": "記低水電需求", ja: "設備要望を保存" },
   auto_electrical: { en: "Electrical design", "zh-Hans": "生成电路设计", "zh-Hant": "出電路設計", ja: "電気設計を作成" },
   auto_plumbing: { en: "Plumbing design", "zh-Hans": "生成水路设计", "zh-Hant": "出水路設計", ja: "給排水設計を作成" },
+  set_room_tiling: { en: "Room tiling", "zh-Hans": "设置地面铺贴", "zh-Hant": "設定地面鋪貼", ja: "床タイルを設定" },
+  set_wall_tiling: { en: "Wall tiling", "zh-Hans": "设置墙面贴砖", "zh-Hant": "設定牆面貼磚", ja: "壁タイルを設定" },
+  auto_tiling: { en: "Auto tiling & BOM", "zh-Hans": "一键排砖算料", "zh-Hant": "一鍵排磚算料", ja: "自動割付・積算" },
   use_sample_floorplan: { en: "Use sample floor plan", "zh-Hans": "套用示意户型", "zh-Hant": "套用示意戶型", ja: "サンプル間取りを使用" },
   set_finishes: { en: "Apply finishes", "zh-Hans": "套用墙地物料", "zh-Hant": "套用牆地物料", ja: "仕上げを適用" },
   get_floorplan: { en: "Read floor plan", "zh-Hans": "读取户型", "zh-Hant": "讀戶型", ja: "間取りを確認" },

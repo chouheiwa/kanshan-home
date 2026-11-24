@@ -1304,3 +1304,27 @@ picture.kanshan { display: contents; }
   .login-pillars { grid-template-columns: minmax(0, 1fr); }
   .login-card { padding: 22px 20px; }
 }
+
+/* ---------- Native Tiling & Takeoff Studio ---------- */
+.tiling-panel { gap: 12px; }
+.tiling-toolbar { display: grid; gap: 10px; }
+.tiling-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.tiling-room-pills { display: flex; flex-wrap: wrap; gap: 6px; }
+.tiling-room-pills .scope-chip.active { background: var(--brand); color: #fff; border-color: var(--brand); }
+.tiling-subrow { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--line); }
+.tiling-swatches { display: inline-flex; align-items: center; gap: 6px; }
+.tiling-swatch { width: 22px; height: 22px; border-radius: 50%; border: 1.5px solid rgba(36, 28, 22, 0.2); cursor: pointer; padding: 0; }
+.tiling-swatch.on { outline: 2px solid var(--brand); outline-offset: 2px; }
+.tiling-check { display: inline-flex; align-items: center; gap: 6px; cursor: pointer; }
+.tiling-nudge { display: inline-flex; align-items: center; gap: 4px; margin-left: auto; }
+.tiling-doors { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 8px; }
+.tiling-door-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 6px 10px; border-radius: 10px; background: var(--bg-deep); }
+.tiling-door-row select { font-size: 12px; padding: 4px 8px; border-radius: 8px; }
+.tiling-wall-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 14px; margin-bottom: 10px; }
+.tiling-wall-controls select { margin-left: 6px; }
+.tiling-wall-preview { display: grid; gap: 10px; margin-top: 10px; }
+.tiling-kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(155px, 1fr)); gap: 8px; }
+.tiling-kpi { display: grid; gap: 2px; padding: 10px 12px; }
+.tiling-kpi b { font-size: 17px; color: var(--ink); }
+.tiling-explain { margin-top: 10px; }
+.tiling-explain summary { cursor: pointer; font-weight: 500; }

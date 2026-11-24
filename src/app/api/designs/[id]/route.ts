@@ -1,4 +1,5 @@
 import { validateFinishes } from "@/lib/home/finishes";
+import { mergeTilingSettings } from "@/lib/home/tiling/presets";
 import { validateUtilityPoints } from "@/lib/home/utilities";
 import { mergeElectric } from "@/lib/home/electric/settings";
 import { deleteDesign, homeDesigns, loadDesign, migrateDesigns, updateDesign } from "@/lib/home/store";
@@ -82,6 +83,11 @@ export async function PATCH(req: Request, ctx: { params: Promise<{ id: string }>
         d.order = order;
       }
       if (body.finishes !== undefined) d.finishes = validateFinishes(body.finishes);
+      if (body.tiling !== undefined) {
+        if (d.awaitingFloorplan) throw new Error("Add a floor plan before configuring tiling.");
+        if (body.tiling === null) delete d.tiling;
+        else d.tiling = mergeTilingSettings(d.tiling, body.tiling, designFloorplan(d));
+      }
       if (body.gallery !== undefined) {
         if (body.gallery === true) {
           if (!listJobs(d.id).some((j) => j.status === "done" && j.quality !== "panorama")) throw new Error("Generate a render first — the gallery shows your render, anonymously.");

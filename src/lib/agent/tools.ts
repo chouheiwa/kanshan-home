@@ -26,6 +26,19 @@ import { bedSleeps } from "../home/members";
 import { electricalPlan } from "../home/electric/plan";
 import { CLASS_LABEL, DEVICE_LABEL } from "../home/electric/labels";
 import { plumbingPlan, PLUMB_KIND_LABEL, PLUMB_SYSTEM_LABEL } from "../home/plumbing/plan";
+import {
+  DOOR_JOINTS,
+  FLOOR_PRESETS,
+  TILING_MATERIALS,
+  TILING_PATTERNS,
+  WALL_PRESETS,
+  WALL_TILING_PATTERNS,
+  defaultTilingSettings,
+  fmtTileSize,
+  mergeTilingSettings,
+  optimizeAllOrigins,
+  tilingPlan,
+} from "../home/tiling";
 import { AC_TYPES, INSTALL_METHODS, KITCHEN_APPLIANCES, LAUNDRY_APPLIANCES, RESULT_KINDS, SMART_LEVELS, SMART_PROTOCOLS, UTILITY_KINDS, WATER_HEATERS, type ChatArtifact, type Design, type Placement } from "../home/types";
 import type { ToolDef } from "./llm";
 
@@ -34,7 +47,7 @@ export const TOOL_DEFS: ToolDef[] = [
     type: "function",
     function: {
       name: "show_result",
-      description: "Show an actionable result in the conversation. Use upload to ask the user to attach a floor plan, walls to show unverified wall clues, panorama for an interactive 360° room, panorama-image to open the 360° render exporter, utilities for saved route sketches or the point editor, electrical for the electrical design, or design for the current layout.",
+      description: "Show an actionable result in the conversation. Use upload to ask the user to attach a floor plan, walls to show unverified wall clues, panorama for an interactive 360° room, panorama-image to open the 360° render exporter, utilities for saved route sketches or the point editor, electrical for the electrical design, plumbing for the plumbing design, tiling for the tiling layout & BOM, or design for the current layout.",
       parameters: { type: "object", properties: { kind: { type: "string", enum: RESULT_KINDS }, room_id: { type: "string" } }, required: ["kind"] },
     },
   },
@@ -99,6 +112,69 @@ export const TOOL_DEFS: ToolDef[] = [
       name: "auto_plumbing",
       description: "Draft the automatic plumbing design (cold water tree, hot water tree from water heater, multi-stack gravity drainage trees with slope/fall checks, dry-zone crossing warnings, toilet relocation distance check, and pipe materials) from the floor plan, saved brief and marked water inlet / drain stacks. Never guess inlet or stack positions.",
       parameters: { type: "object", properties: {} },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "set_room_tiling",
+      description: `Configure floor tiling or wood planking for one or more rooms (and optionally door joints between rooms). Floor presets: ${FLOOR_PRESETS.map((p) => `${p.id} (${p.tileW}×${p.tileH}mm)`).join(", ")}. Door joints: continuous (seamless across doorway), threshold (stone threshold), align (aligned seams), strip (transition strip), hard (butt joint).`,
+      parameters: {
+        type: "object",
+        properties: {
+          room_ids: { type: "array", items: { type: "string" }, description: "room IDs to update; omit to update all rooms in scope" },
+          room_id: { type: "string", description: "single room_id shortcut" },
+          preset_id: { type: "string", enum: FLOOR_PRESETS.map((p) => p.id) },
+          material: { type: "string", enum: TILING_MATERIALS },
+          tile_w_mm: { type: "number", description: "tile width in mm (50–3000)" },
+          tile_h_mm: { type: "number", description: "tile length/height in mm (50–3000)" },
+          pattern: { type: "string", enum: TILING_PATTERNS },
+          grout_mm: { type: "number", description: "grout joint width in mm (0–15)" },
+          grout_color: { type: "string", description: "six-digit hex colour for grout" },
+          color: { type: "string", description: "six-digit hex base colour" },
+          skirting: { type: "boolean", description: "include skirting along non-door walls" },
+          wastage_pct: { type: "number", description: "extra wastage percentage (0–40)" },
+          door_joint: { type: "string", enum: DOOR_JOINTS, description: "optional joint mode to apply to interior doors touching these rooms" },
+          optimize: { type: "boolean", description: "run the deterministic origin optimizer right after updating (default true)" },
+        },
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "set_wall_tiling",
+      description: `Configure wall tiling or moisture-proof wallboard for one or more rooms (typically kitchen or bathroom wet zones). Wall presets: ${WALL_PRESETS.map((p) => `${p.id} (${p.tileW}×${p.tileH}mm)`).join(", ")}.`,
+      parameters: {
+        type: "object",
+        properties: {
+          room_ids: { type: "array", items: { type: "string" } },
+          room_id: { type: "string" },
+          enabled: { type: "boolean", description: "enable or disable wall tiling (default true)" },
+          preset_id: { type: "string", enum: WALL_PRESETS.map((p) => p.id) },
+          material: { type: "string", enum: TILING_MATERIALS },
+          tile_w_mm: { type: "number" },
+          tile_h_mm: { type: "number" },
+          pattern: { type: "string", enum: WALL_TILING_PATTERNS },
+          grout_mm: { type: "number" },
+          color: { type: "string" },
+          bottom_m: { type: "number", description: "start height in metres (default 0)" },
+          top_m: { type: "number", description: "end height in metres (default ceiling height)" },
+        },
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "auto_tiling",
+      description: "Generate a complete per-room floor & wet-zone wall tiling plan (sensible defaults by room type, continuous living/hallway tile, bedroom wood plank, wet-zone anti-slip + wall tiles), run the deterministic origin optimizer to minimize ugly narrow slivers, and return the full offcut-reusing BOM (tiles, boxes, wastage, grout, adhesive, skirting, thresholds, MEP drill holes, weight & CBM).",
+      parameters: {
+        type: "object",
+        properties: {
+          reset: { type: "boolean", description: "if true, reset all rooms to room-kind defaults before optimizing; otherwise preserve existing room customisations" },
+        },
+      },
     },
   },
   {
@@ -496,6 +572,193 @@ export async function runTool(name: string, args: Record<string, unknown>, ctx: 
           note: plan.supply && plan.stacks.length ? "Concept plumbing sketch with sample diameters and 1.5-2% drainage slopes. A licensed plumber must verify on site." : "Ask the user to mark the existing water inlet and drain stack(s) in Water & electrical, then run auto_plumbing again.",
         },
         artifact: chatArtifact(d, "plumbing"),
+      };
+    }
+    case "set_room_tiling": {
+      if (!fp) return { ok: false, summary: "needs a floor plan", data: { error: "Upload a floor plan first." } };
+      const rawIds: string[] = [];
+      if (Array.isArray(args.room_ids)) {
+        for (const id of args.room_ids) if (typeof id === "string") rawIds.push(id);
+      }
+      if (str("room_id")) rawIds.push(str("room_id")!);
+      const targetIds = rawIds.length ? [...new Set(rawIds)] : (scope ?? fp.rooms.map((r) => r.id));
+      for (const rid of targetIds) {
+        if (!fp.rooms.some((r) => r.id === rid)) return { ok: false, summary: "unknown room", data: { error: `Unknown room_id ${rid}. Use get_floorplan.` } };
+        if (outOfScope(rid)) return scopeError(rid);
+      }
+      const patchObj: Record<string, unknown> = {};
+      if (str("preset_id")) patchObj.presetId = str("preset_id");
+      if (str("material")) patchObj.material = str("material");
+      if (num("tile_w_mm") !== undefined) patchObj.tileW = num("tile_w_mm");
+      if (num("tile_h_mm") !== undefined) patchObj.tileH = num("tile_h_mm");
+      if (str("pattern")) patchObj.pattern = str("pattern");
+      if (num("grout_mm") !== undefined) patchObj.groutMm = num("grout_mm");
+      if (str("grout_color")) patchObj.groutColor = str("grout_color");
+      if (str("color")) patchObj.color = str("color");
+      if (typeof args.skirting === "boolean") patchObj.skirting = args.skirting;
+      if (num("wastage_pct") !== undefined) patchObj.wastagePct = num("wastage_pct");
+
+      const base = d.tiling ?? defaultTilingSettings(fp);
+      const roomsPatch: Record<string, unknown> = {};
+      for (const rid of targetIds) roomsPatch[rid] = patchObj;
+      let next = mergeTilingSettings(base, { rooms: roomsPatch }, fp);
+
+      const dj = str("door_joint");
+      if (dj && DOOR_JOINTS.includes(dj as (typeof DOOR_JOINTS)[number])) {
+        const preliminary = tilingPlan({ fp, settings: next });
+        const targetSet = new Set(targetIds);
+        const doorPatch: Record<string, unknown> = {};
+        for (const door of preliminary.doors) {
+          if (door.roomB && (targetSet.has(door.roomA) || targetSet.has(door.roomB))) {
+            doorPatch[door.doorId] = dj;
+          }
+        }
+        next = mergeTilingSettings(next, { doors: doorPatch }, fp);
+      }
+
+      if (args.optimize !== false) {
+        next = optimizeAllOrigins(fp, next).settings;
+      }
+      d.tiling = next;
+      const elec = electricalPlan({ fp, placements: d.placements, utilityPoints: d.utilityPoints, settings: d.electric, market: d.market, lookup: findItem });
+      const plumb = plumbingPlan({ fp, utilityPoints: d.utilityPoints, settings: d.electric, market: d.market });
+      const plan = tilingPlan({ fp, settings: d.tiling, placements: d.placements, lookup: findItem, elecPlan: elec, plumbPlan: plumb });
+      return {
+        ok: true,
+        summary: `${targetIds.length} rooms · ${plan.bom.totalBuyTiles} pcs (${plan.bom.totalBoxes} boxes)`,
+        data: {
+          updated_rooms: targetIds,
+          rooms: plan.rooms.filter((r) => targetIds.includes(r.roomId)).map((r) => ({
+            room_id: r.roomId,
+            spec_code: r.specCode,
+            material: r.spec.material,
+            size: fmtTileSize(r.spec.tileW, r.spec.tileH, units),
+            pattern: r.spec.pattern,
+            full: r.fullCount,
+            cut: r.cutCount,
+            slivers: r.sliverCount,
+          })),
+          bom_summary: {
+            floor_area: fmtArea(plan.bom.totalFloorAreaM2, units),
+            buy_area: fmtArea(plan.bom.totalBuyAreaM2, units),
+            buy_tiles: plan.bom.totalBuyTiles,
+            boxes: plan.bom.totalBoxes,
+            offcut_saved: plan.bom.totalOffcutSaved,
+            grout_tubes: plan.bom.totalGroutTubes,
+            skirting_m: plan.bom.skirtingLengthM,
+            thresholds: plan.bom.thresholdCount,
+            strips: plan.bom.stripCount,
+          },
+        },
+        artifact: chatArtifact(d, "tiling"),
+      };
+    }
+    case "set_wall_tiling": {
+      if (!fp) return { ok: false, summary: "needs a floor plan", data: { error: "Upload a floor plan first." } };
+      const rawIds: string[] = [];
+      if (Array.isArray(args.room_ids)) {
+        for (const id of args.room_ids) if (typeof id === "string") rawIds.push(id);
+      }
+      if (str("room_id")) rawIds.push(str("room_id")!);
+      const targetIds = rawIds.length ? [...new Set(rawIds)] : fp.rooms.filter((r) => r.kind === "bathroom" || r.kind === "kitchen").map((r) => r.id);
+      if (!targetIds.length) return { ok: false, summary: "no wet rooms", data: { error: "Specify room_id(s) for wall tiling." } };
+      for (const rid of targetIds) {
+        if (!fp.rooms.some((r) => r.id === rid)) return { ok: false, summary: "unknown room", data: { error: `Unknown room_id ${rid}.` } };
+        if (outOfScope(rid)) return scopeError(rid);
+      }
+      const wallObj: Record<string, unknown> = { enabled: args.enabled !== false };
+      if (str("preset_id")) wallObj.presetId = str("preset_id");
+      if (str("material")) wallObj.material = str("material");
+      if (num("tile_w_mm") !== undefined) wallObj.tileW = num("tile_w_mm");
+      if (num("tile_h_mm") !== undefined) wallObj.tileH = num("tile_h_mm");
+      if (str("pattern")) wallObj.pattern = str("pattern");
+      if (num("grout_mm") !== undefined) wallObj.groutMm = num("grout_mm");
+      if (str("color")) wallObj.color = str("color");
+      if (num("bottom_m") !== undefined) wallObj.bottomM = num("bottom_m");
+      if (num("top_m") !== undefined) wallObj.topM = num("top_m");
+
+      const base = d.tiling ?? defaultTilingSettings(fp);
+      const wallsPatch: Record<string, unknown> = {};
+      for (const rid of targetIds) wallsPatch[rid] = wallObj;
+      d.tiling = mergeTilingSettings(base, { walls: wallsPatch }, fp);
+
+      const elec = electricalPlan({ fp, placements: d.placements, utilityPoints: d.utilityPoints, settings: d.electric, market: d.market, lookup: findItem });
+      const plumb = plumbingPlan({ fp, utilityPoints: d.utilityPoints, settings: d.electric, market: d.market });
+      const plan = tilingPlan({ fp, settings: d.tiling, placements: d.placements, lookup: findItem, elecPlan: elec, plumbPlan: plumb });
+      return {
+        ok: true,
+        summary: `${plan.walls.length} wall faces · ${plan.bom.drillHoleCount} drill holes`,
+        data: {
+          updated_rooms: targetIds,
+          wall_area: fmtArea(plan.bom.totalWallAreaM2, units),
+          wall_buy_area: fmtArea(plan.bom.totalWallBuyAreaM2, units),
+          drill_holes: plan.bom.drillHoleCount,
+          wall_faces: plan.walls.filter((w) => targetIds.includes(w.roomId)).map((w) => ({
+            room_id: w.roomId,
+            wall: w.wallIndex,
+            spec_code: w.specCode,
+            net_area_m2: w.netAreaM2,
+            full: w.fullCount,
+            cut: w.cutCount,
+            drill_holes: w.drillHoles.length,
+          })),
+        },
+        artifact: chatArtifact(d, "tiling"),
+      };
+    }
+    case "auto_tiling": {
+      if (!fp) return { ok: false, summary: "needs a floor plan", data: { error: "Upload a floor plan first." } };
+      const base = args.reset === true || !d.tiling ? defaultTilingSettings(fp) : mergeTilingSettings(defaultTilingSettings(fp), d.tiling, fp);
+      const opt = optimizeAllOrigins(fp, base);
+      d.tiling = opt.settings;
+      const elec = electricalPlan({ fp, placements: d.placements, utilityPoints: d.utilityPoints, settings: d.electric, market: d.market, lookup: findItem });
+      const plumb = plumbingPlan({ fp, utilityPoints: d.utilityPoints, settings: d.electric, market: d.market });
+      const plan = tilingPlan({ fp, settings: d.tiling, placements: d.placements, lookup: findItem, elecPlan: elec, plumbPlan: plumb });
+      return {
+        ok: true,
+        summary: `${plan.bom.totalBuyTiles} pcs (${plan.bom.totalBoxes} boxes) · saved ${plan.bom.totalOffcutSaved} offcuts`,
+        data: {
+          slivers_before: opt.sliversBefore,
+          slivers_after: opt.sliversAfter,
+          merge_groups: plan.mergeGroups.filter((g) => g.length > 1),
+          lines: plan.bom.lines.map((l) => ({
+            spec_code: l.specCode,
+            role: l.role,
+            label: l.label.en,
+            size: fmtTileSize(l.tileW, l.tileH, units),
+            pattern: l.pattern,
+            net_area: fmtArea(l.netAreaM2, units),
+            full: l.fullCount,
+            cut: l.cutCount,
+            offcut_saved: l.offcutSaved,
+            buy_count: l.buyCount,
+            boxes: l.boxes,
+            wastage_pct: l.wastagePct,
+            grout_tubes: l.groutTubes,
+            adhesive_bags: l.adhesiveBags,
+            weight_kg: l.weightKg,
+            cbm: l.cbm,
+          })),
+          totals: {
+            floor_area: fmtArea(plan.bom.totalFloorAreaM2, units),
+            wall_area: fmtArea(plan.bom.totalWallAreaM2, units),
+            total_buy_tiles: plan.bom.totalBuyTiles,
+            total_boxes: plan.bom.totalBoxes,
+            offcut_saved: plan.bom.totalOffcutSaved,
+            grout_length_m: plan.bom.totalGroutLengthM,
+            grout_tubes: plan.bom.totalGroutTubes,
+            adhesive_bags: plan.bom.totalAdhesiveBags,
+            skirting_m: plan.bom.skirtingLengthM,
+            skirting_pcs: plan.bom.skirtingPieces,
+            thresholds: plan.bom.thresholdCount,
+            strips: plan.bom.stripCount,
+            mep_drill_holes: plan.bom.drillHoleCount,
+            weight_kg: plan.bom.totalWeightKg,
+            cbm: plan.bom.totalCbm,
+          },
+          explain: plan.bom.explain.map((e) => e.en),
+        },
+        artifact: chatArtifact(d, "tiling"),
       };
     }
     case "get_floorplan": {

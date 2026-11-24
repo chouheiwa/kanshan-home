@@ -1,7 +1,8 @@
 "use client";
-// 程序化纹理（Canvas 生成，不依赖外部图片）：木地板、瓷砖、木纹、羊毛地毯。
+// 程序化纹理（Canvas 生成，不依赖外部图片）：木地板、瓷砖、木纹、羊毛地毯、按房间规格生成的铺贴纹理。
 // UV 单位为米：ShapeGeometry 的 UV 直接取形状坐标，所以 1 个纹理周期 = 1 米 × repeat 的倒数。
 import * as THREE from "three";
+import type { RoomFloorTiling } from "@/lib/home/tiling/types";
 
 const rendererCaches = new WeakMap<THREE.WebGLRenderer, Map<string, THREE.Texture>>();
 const fallbackCache = new Map<string, THREE.Texture>();
@@ -177,4 +178,135 @@ export function stripePaper(base: string, repeat: number, gl?: THREE.WebGLRender
   ctx.fillStyle = shadeHex(base, 0.028);
   ctx.fillRect(30, 0, 3, 64);
   return finish(canvas, key, repeat, true, gl);
+}
+
+/**
+ * Parameterized procedural floor texture driven by a room's exact RoomFloorTiling spec:
+ * accurate tileW × tileH aspect ratio, straight / brick (1/2) / stagger_369 (1/3) / diagonal (45°),
+ * grout width & colour, material veining/wood grain, and world-metre UV repeat + origin offset.
+ */
+export function tilingTexture(spec: RoomFloorTiling, gl?: THREE.WebGLRenderer): THREE.Texture {
+  const cache = storeFor(gl);
+  const ox = Math.round((spec.originX ?? 0) * 1000) / 1000;
+  const oz = Math.round((spec.originZ ?? 0) * 1000) / 1000;
+  const rotDeg = spec.rotationDeg ?? 0;
+  const key = `tiling-${spec.material}-${spec.tileW}x${spec.tileH}-${spec.pattern}-${spec.groutMm}-${spec.groutColor}-${spec.color}-${ox}-${oz}-${rotDeg}`;
+  if (cache.has(key)) return cache.get(key)!;
+
+  const tileWm = Math.max(0.05, spec.tileW / 1000);
+  const tileHm = Math.max(0.05, spec.tileH / 1000);
+  const groutM = Math.max(0, spec.groutMm) / 1000;
+  const stepX = tileWm + groutM;
+  const stepY = tileHm + groutM;
+
+  // Choose tile grid repeat counts so the pattern tiles seamlessly on a single canvas period
+  const cols = spec.pattern === "stagger_369" ? 3 : 2;
+  const rows = spec.pattern === "stagger_369" ? 3 : 2;
+  const periodX = cols * stepX;
+  const periodY = rows * stepY;
+
+  const maxPx = 1024;
+  const aspect = periodX / periodY;
+  const W = aspect >= 1 ? maxPx : Math.max(256, Math.round(maxPx * aspect));
+  const H = aspect >= 1 ? Math.max(256, Math.round(maxPx / aspect)) : maxPx;
+
+  const c = document.createElement("canvas");
+  c.width = W;
+  c.height = H;
+  const g = c.getContext("2d")!;
+  const seed = Math.abs(
+    spec.tileW * 31 + spec.tileH * 17 + spec.color.split("").reduce((a, ch) => a * 33 + ch.charCodeAt(0), 7),
+  );
+  const r = rng(seed);
+
+  // Fill grout background
+  g.fillStyle = spec.groutColor || "#cfc9be";
+  g.fillRect(0, 0, W, H);
+
+  const cellW = W / cols;
+  const cellH = H / rows;
+  const groutPxX = Math.max(spec.groutMm > 0 ? 1.5 : 0, (groutM / periodX) * W);
+  const groutPxY = Math.max(spec.groutMm > 0 ? 1.5 : 0, (groutM / periodY) * H);
+
+  const drawTile = (x: number, y: number, w: number, h: number) => {
+    const shade = (r() - 0.5) * (spec.material === "wood" ? 0.08 : 0.035);
+    g.fillStyle = shadeHex(spec.color, shade);
+    g.fillRect(x, y, w, h);
+
+    if (spec.material === "wood") {
+      g.save();
+      g.beginPath();
+      g.rect(x, y, w, h);
+      g.clip();
+      g.globalAlpha = 0.13;
+      const lines = 12;
+      for (let k = 0; k < lines; k++) {
+        g.strokeStyle = shadeHex(spec.color, -0.14 - r() * 0.08);
+        g.lineWidth = 1 + r() * 1.4;
+        g.beginPath();
+        const ly = y + r() * h;
+        g.moveTo(x, ly);
+        g.bezierCurveTo(x + w * 0.33, ly + (r() - 0.5) * 7, x + w * 0.66, ly + (r() - 0.5) * 7, x + w, ly + (r() - 0.5) * 5);
+        g.stroke();
+      }
+      g.restore();
+    } else if (spec.material === "stone") {
+      // Subtle terrazzo / stone flecks
+      g.save();
+      g.beginPath();
+      g.rect(x, y, w, h);
+      g.clip();
+      g.globalAlpha = 0.18;
+      for (let k = 0; k < 28; k++) {
+        g.fillStyle = shadeHex(spec.color, (r() - 0.55) * 0.35);
+        g.beginPath();
+        g.arc(x + r() * w, y + r() * h, 1.5 + r() * 3.5, 0, Math.PI * 2);
+        g.fill();
+      }
+      g.restore();
+    } else {
+      // Subtle porcelain / ceramic mineral veining
+      g.save();
+      g.beginPath();
+      g.rect(x, y, w, h);
+      g.clip();
+      g.globalAlpha = 0.07;
+      for (let k = 0; k < 5; k++) {
+        g.strokeStyle = shadeHex(spec.color, -0.22);
+        g.lineWidth = 1 + r() * 1.2;
+        g.beginPath();
+        g.moveTo(x + r() * w, y + r() * h);
+        g.bezierCurveTo(x + r() * w, y + r() * h, x + r() * w, y + r() * h, x + r() * w, y + r() * h);
+        g.stroke();
+      }
+      g.restore();
+    }
+  };
+
+  for (let row = 0; row < rows; row++) {
+    const frac = spec.pattern === "brick" ? (row % 2) * 0.5 : spec.pattern === "stagger_369" ? (row % 3) / 3 : 0;
+    const shiftPx = frac * cellW;
+    for (let col = -1; col <= cols; col++) {
+      const tx = col * cellW + shiftPx + groutPxX / 2;
+      const ty = row * cellH + groutPxY / 2;
+      const tw = Math.max(2, cellW - groutPxX);
+      const th = Math.max(2, cellH - groutPxY);
+      if (tx + tw < 0 || tx > W) continue;
+      drawTile(tx, ty, tw, th);
+    }
+  }
+
+  const t = new THREE.CanvasTexture(c);
+  t.wrapS = t.wrapT = THREE.RepeatWrapping;
+  t.repeat.set(1 / periodX, 1 / periodY);
+  // Align UV offset to room origin (ShapeGeometry UVs are (x, -z))
+  t.offset.set(-ox / periodX, oz / periodY);
+  const angleRad = ((spec.pattern === "diagonal" ? 45 : 0) + rotDeg) * (Math.PI / 180);
+  if (Math.abs(angleRad) > 1e-4) {
+    t.rotation = angleRad;
+  }
+  t.anisotropy = 8;
+  t.colorSpace = THREE.SRGBColorSpace;
+  cache.set(key, t);
+  return t;
 }
