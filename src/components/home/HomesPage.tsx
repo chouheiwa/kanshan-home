@@ -20,8 +20,29 @@ export default function HomesPage() {
   const [lang, setLang, t] = useLang();
   const { confirm: askConfirm, prompt: askPrompt, dialog: actionDialog } = useActionDialog(t);
   const [homes, setHomes] = useState<HomeSummary[] | null>(null);
+  const [authUser, setAuthUser] = useState<{ username: string; displayName: string } | null | undefined>(undefined);
   const [cloning, setCloning] = useState<string | null>(null);
   const [error, setError] = useState("");
+
+  useEffect(() => {
+    let live = true;
+    fetch("/api/auth/me")
+      .then((r) => (r.ok ? r.json() : { user: null }))
+      .then((j: { user: { username: string; displayName: string } | null }) => {
+        if (live) setAuthUser(j.user ?? null);
+      })
+      .catch(() => {
+        if (live) setAuthUser(null);
+      });
+    return () => {
+      live = false;
+    };
+  }, []);
+
+  async function logout() {
+    await fetch("/api/auth/logout", { method: "POST" }).catch(() => {});
+    setAuthUser(null);
+  }
 
   useEffect(() => {
     (async () => {
@@ -102,6 +123,15 @@ export default function HomesPage() {
         </div>
         <div className="site-head-end">
           <LangSwitch lang={lang} onChange={setLang} />
+          {authUser ? (
+            <div className="auth-pill">
+              <span className="auth-avatar" aria-hidden="true">{authUser.displayName.slice(0, 1).toUpperCase()}</span>
+              <span className="small">{authUser.username}</span>
+              <button type="button" className="auth-logout" onClick={() => void logout()}>{t("signOut")}</button>
+            </div>
+          ) : authUser === null ? (
+            <a className="btn-pill ghost small" href="/login">{t("signIn")}</a>
+          ) : null}
         </div>
       </header>
 

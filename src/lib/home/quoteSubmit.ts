@@ -11,7 +11,13 @@ export class QuoteInputError extends Error {
   }
 }
 
-export async function submitQuote(designId: string, rfq: Rfq, input: Record<string, unknown>, mode: "form" | "text"): Promise<{ design: Design; quote: FactoryQuote; parser: "form" | "llm" | "rules" } | null> {
+export async function submitQuote(
+  designId: string,
+  rfq: Rfq,
+  input: Record<string, unknown>,
+  mode: "form" | "text",
+  opts: { allowRevision?: boolean } = {},
+): Promise<{ design: Design; quote: FactoryQuote; parser: "form" | "llm" | "rules" } | null> {
   let raw = input;
   let parser: "form" | "llm" | "rules" = "form";
   if (mode === "text") {
@@ -24,6 +30,19 @@ export async function submitQuote(designId: string, rfq: Rfq, input: Record<stri
   } catch (e) {
     throw new QuoteInputError((e as Error).message, 422, parser);
   }
-  const design = await updateDesign(designId, (x) => ({ ...x, quotes: [...(x.quotes ?? []).filter((q) => q.rfqNo !== rfq.no), quote] }));
-  return design ? { design, quote, parser } : null;
+  let savedQuote = quote;
+  const design = await updateDesign(designId, (x) => {
+    const prev = (x.quotes ?? []).find((q) => q.rfqNo === rfq.no);
+    if (prev?.accepted && !opts.allowRevision) {
+      throw new QuoteInputError("业主已采用此报价，如需修改请先点击「解锁修订」确认。", 409, parser);
+    }
+    const next: FactoryQuote = {
+      ...quote,
+      revision: prev ? (prev.revision ?? 1) + 1 : 1,
+      ...(prev?.accepted ? { accepted: false, needsReconfirm: true } : {}),
+    };
+    savedQuote = next;
+    return { ...x, quotes: [...(x.quotes ?? []).filter((q) => q.rfqNo !== rfq.no), next] };
+  });
+  return design ? { design, quote: savedQuote, parser } : null;
 }

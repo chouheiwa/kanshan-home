@@ -4,12 +4,30 @@ import { CERT_KEYS } from "./budget";
 import { findItem } from "./catalog";
 import { findMarket } from "./markets";
 import type { Rfq } from "./rfq";
-import type { FactoryQuote, I18n, QuoteLine } from "./types";
+import type { FactoryQuote, I18n, QuoteExtras, QuoteLine, TaxMode } from "./types";
 
 export type QuoteIssueLevel = "risk" | "warn" | "info" | "ok";
 export type QuoteIssue = { level: QuoteIssueLevel; message: I18n };
 export type QuoteLineReview = { itemId: string; nameCN: string; qty: number; target: number; ref: number; unit?: number; deltaPct?: number; level: QuoteIssueLevel };
-export type QuoteReview = { rfqNo: string; factory: string; lines: QuoteLineReview[]; issues: QuoteIssue[]; computedTotal: number; statedTotal?: number; quotedItems: number; level: QuoteIssueLevel };
+export type QuoteReview = {
+  rfqNo: string;
+  factory: string;
+  lines: QuoteLineReview[];
+  issues: QuoteIssue[];
+  linesTotal: number;
+  extrasTotal: number;
+  computedTotal: number;
+  statedTotal?: number;
+  quotedItems: number;
+  taxMode?: TaxMode;
+  extras?: QuoteExtras;
+  level: QuoteIssueLevel;
+};
+
+export function extrasTotalOf(extras?: QuoteExtras): number {
+  if (!extras) return 0;
+  return Math.round(((extras.cratingCny ?? 0) + (extras.customCny ?? 0) + (extras.deliveryCny ?? 0)) * 100) / 100;
+}
 
 const num = (v: unknown, max: number) => {
   const n = typeof v === "string" ? Number(v.replace(/[,，\s¥￥]/g, "")) : v;
@@ -32,6 +50,19 @@ export function validateQuote(raw: Record<string, unknown>, rfq: Rfq, source: Fa
   if (!uniq.length) throw new Error("No prices for the items in this RFQ.");
   const deposit = num(raw.deposit, 100);
   const q: FactoryQuote = { rfqNo: rfq.no, factory: rfq.factory, createdAt: Date.now(), source, lines: uniq };
+  const taxMode = raw.taxMode ?? raw.tax_mode;
+  if (taxMode === "ex_tax" || taxMode === "vat13") q.taxMode = taxMode;
+  const exRaw = (raw.extras && typeof raw.extras === "object" ? raw.extras : {}) as Record<string, unknown>;
+  const cratingCny = num(exRaw.cratingCny ?? raw.cratingCny, 500_000);
+  const customCny = num(exRaw.customCny ?? raw.customCny, 500_000);
+  const deliveryCny = num(exRaw.deliveryCny ?? raw.deliveryCny, 500_000);
+  if (cratingCny || customCny || deliveryCny) {
+    q.extras = {
+      ...(cratingCny ? { cratingCny } : {}),
+      ...(customCny ? { customCny } : {}),
+      ...(deliveryCny ? { deliveryCny } : {}),
+    };
+  }
   const lead = num(raw.leadDays ?? raw.lead_days, 365);
   if (lead) q.leadDays = Math.round(lead);
   if (deposit !== undefined) q.deposit = deposit > 1 ? deposit / 100 : deposit;
@@ -83,20 +114,25 @@ export function parseQuoteText(input: string, rfq: Rfq): Record<string, unknown>
 
 const I = (en: string, hans: string, hant: string, ja: string): I18n => ({ en, "zh-Hans": hans, "zh-Hant": hant, ja });
 
-/** 逐项审阅：和目标价、示意参考价比；核对合计；检查交期、付款、包装、认证、有效期 */
+/** 逐项审阅：和目标价、示意参考价比；核对合计（商品 + 附加费）；检查交期、付款、包装、认证、税票、有效期 */
 export function reviewQuote(q: FactoryQuote, rfq: Rfq, marketCode: string): QuoteReview {
   const m = findMarket(marketCode)!;
   const byId = new Map(q.lines.map((l) => [l.itemId, l]));
   const issues: QuoteIssue[] = [];
+  // 客观容差：含 13% 增值税专票时放宽 +13%；单件散单放宽 +5%，避免误杀老实报全包价的合规工厂
+  const vatAllowance = q.taxMode === "vat13" ? 13 : 0;
   const lines: QuoteLineReview[] = rfq.lines.map((l) => {
     const ref = l.item.priceCny;
     const got = byId.get(l.item.id);
     if (!got) return { itemId: l.item.id, nameCN: l.nameCN, qty: l.qty, target: l.target, ref, level: "warn" as const };
     const deltaPct = Math.round(((got.unitCny - ref) / ref) * 100);
-    const level: QuoteIssueLevel = deltaPct > 15 ? "risk" : deltaPct < -25 ? "warn" : got.unitCny <= l.target ? "ok" : "info";
+    const highThreshold = 15 + vatAllowance + (l.qty === 1 ? 5 : 0);
+    const level: QuoteIssueLevel = deltaPct > highThreshold ? "risk" : deltaPct < -25 ? "warn" : got.unitCny <= l.target ? "ok" : "info";
     return { itemId: l.item.id, nameCN: l.nameCN, qty: l.qty, target: l.target, ref, unit: got.unitCny, deltaPct, level };
   });
-  const computedTotal = Math.round(lines.reduce((s, l) => s + (l.unit ?? 0) * l.qty, 0) * 100) / 100;
+  const linesTotal = Math.round(lines.reduce((s, l) => s + (l.unit ?? 0) * l.qty, 0) * 100) / 100;
+  const extrasTotal = extrasTotalOf(q.extras);
+  const computedTotal = Math.round((linesTotal + extrasTotal) * 100) / 100;
 
   for (const l of lines) {
     const it = findItem(l.itemId)!;
@@ -108,7 +144,13 @@ export function reviewQuote(q: FactoryQuote, rfq: Rfq, marketCode: string): Quot
       issues.push({ level: "warn", message: I(`${it.name.en}: ¥${l.unit} is ${-l.deltaPct!}% below the reference. Check the material, thickness and hardware have not been downgraded.`, `${l.nameCN}：报价 ¥${l.unit}，比参考价低 ${-l.deltaPct!}%。确认材质、板厚、五金没有降级。`, `${it.name["zh-Hant"]}：報價 ¥${l.unit}，比參考價低 ${-l.deltaPct!}%。確認材質、板厚、五金冇降級。`, `${it.name.ja}：¥${l.unit} は参考価格より ${-l.deltaPct!}% 安いです。素材・板厚・金具の格下げがないか確認してください。`) });
   }
   if (q.totalCny !== undefined && Math.abs(q.totalCny - computedTotal) > 1)
-    issues.push({ level: "risk", message: I(`The factory's total ¥${q.totalCny} does not match unit price × quantity = ¥${computedTotal} (difference ¥${Math.round((q.totalCny - computedTotal) * 100) / 100}).`, `工厂写的合计 ¥${q.totalCny}，和单价 × 数量算出的 ¥${computedTotal} 不一致（差 ¥${Math.round((q.totalCny - computedTotal) * 100) / 100}）。`, `工廠寫嘅合計 ¥${q.totalCny}，同單價 × 數量計出嚟嘅 ¥${computedTotal} 唔夾（差 ¥${Math.round((q.totalCny - computedTotal) * 100) / 100}）。`, `工場の合計 ¥${q.totalCny} が単価 × 数量 = ¥${computedTotal} と一致しません（差額 ¥${Math.round((q.totalCny - computedTotal) * 100) / 100}）。`) });
+    issues.push({ level: "risk", message: I(`The factory's total ¥${q.totalCny} does not match ${extrasTotal ? "items + extras" : "unit price × quantity"} = ¥${computedTotal} (difference ¥${Math.round((q.totalCny - computedTotal) * 100) / 100}).`, `工厂写的合计 ¥${q.totalCny}，和${extrasTotal ? "商品小计 + 附加费" : "单价 × 数量"}算出的 ¥${computedTotal} 不一致（差 ¥${Math.round((q.totalCny - computedTotal) * 100) / 100}）。`, `工廠寫嘅合計 ¥${q.totalCny}，同${extrasTotal ? "商品小計 + 附加費" : "單價 × 數量"}計出嚟嘅 ¥${computedTotal} 唔夾（差 ¥${Math.round((q.totalCny - computedTotal) * 100) / 100}）。`, `工場の合計 ¥${q.totalCny} が${extrasTotal ? "明細＋付帯費用" : "単価 × 数量"} = ¥${computedTotal} と一致しません（差額 ¥${Math.round((q.totalCny - computedTotal) * 100) / 100}）。`) });
+  if (q.needsReconfirm)
+    issues.push({ level: "warn", message: I(`Factory submitted revision v${q.revision ?? 2} after you accepted the previous quote. Review the updated prices and click "Use these prices" again.`, `工厂提交了修订版报价（v${q.revision ?? 2}），请重新核对最新价格和条款后再点击「按报价算」。`, `工廠提交咗修訂版報價（v${q.revision ?? 2}），請重新核對最新價錢同條款再撳「按報價計」。`, `工場が改訂版見積（v${q.revision ?? 2}）を提出しました。最新内容を確認のうえ再採用してください。`) });
+  if (q.taxMode === "ex_tax")
+    issues.push({ level: "info", message: I("Ex-factory price without China VAT invoice (standard for personal LCL consolidation via forwarder).", "报价为出厂未税价（个人找货代拼箱买单出口常见做法；如需开 13% 增值税专票通常另加税点）。", "報價為出廠未稅價（個人搵貨代拼箱買單出口常見做法；如需開 13% 增值稅專票通常另加稅點）。", "中国国内付加価値税（増値税）抜きの工場渡し価格です（個人混載輸送では一般的）。") });
+  if (q.taxMode === "vat13")
+    issues.push({ level: "info", message: I("Includes 13% China VAT invoice (formal export / tax refund eligible).", "报价含 13% 增值税专票（适用于正规报关出口）。", "報價含 13% 增值稅專票（適用於正規報關出口）。", "中国 13% 増値税インボイス込みの見積です。") });
   if (q.leadDays === undefined)
     issues.push({ level: "warn", message: I("No lead time stated. Ask for the production time from deposit.", "没写交期，请问清从付定金起算的生产周期。", "冇寫交期，要問清由俾訂金計起嘅生產期。", "納期の記載がありません。手付金からの生産期間を確認してください。") });
   else if (q.leadDays > rfq.leadDays)
@@ -128,5 +170,5 @@ export function reviewQuote(q: FactoryQuote, rfq: Rfq, marketCode: string): Quot
   if (q.validDays !== undefined && q.validDays < 7)
     issues.push({ level: "info", message: I(`Quote valid for only ${q.validDays} days.`, `报价只在 ${q.validDays} 天内有效。`, `報價只係 ${q.validDays} 日內有效。`, `見積の有効期限は ${q.validDays} 日のみです。`) });
   const level: QuoteIssueLevel = issues.some((i) => i.level === "risk") ? "risk" : issues.some((i) => i.level === "warn") ? "warn" : "ok";
-  return { rfqNo: rfq.no, factory: rfq.factory, lines, issues, computedTotal, statedTotal: q.totalCny, quotedItems: q.lines.length, level };
+  return { rfqNo: rfq.no, factory: rfq.factory, lines, issues, linesTotal, extrasTotal, computedTotal, statedTotal: q.totalCny, quotedItems: q.lines.length, taxMode: q.taxMode, extras: q.extras, level };
 }

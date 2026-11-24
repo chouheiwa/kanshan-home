@@ -3,8 +3,10 @@
 //   POST { designId }  加入（同楼盘的房屋，截单前）；同一户再次加入 = 换成这个方案
 //   DELETE ?designId=  退出
 import { findEstate } from "@/lib/home/estateStore";
-import { groupMembers, joinGroup, leaveGroup, loadDesign, loadGroup, memberOf } from "@/lib/home/store";
+import { factoryName } from "@/lib/home/factoryInbox";
+import { groupMembers, joinGroup, leaveGroup, loadDesign, loadGroup, loadGroupQuotes, memberOf } from "@/lib/home/store";
 import { groupRfqs, groupStatus, householdCode, summarise } from "@/lib/home/groupOrder";
+import { evaluateGroupQuote, type GroupQuoteEval } from "@/lib/home/groupQuote";
 import { object } from "@/lib/home/importPlan";
 import { readBody } from "@/lib/requestBody";
 
@@ -18,8 +20,14 @@ async function view(gid: string, designId: string | null) {
   const d = designId ? await loadDesign(designId) : null;
   const mine = d?.homeId ? members.findIndex((m) => m.homeId === d.homeId) : -1;
   const summary = summarise(g, members, estate.market, today());
-  if (mine < 0) return { summary, member: false };
-  return { summary, member: true, myCode: householdCode(mine), myDesignId: members[mine].design.id, rfqs: groupRfqs(g, members, estate.market, estate.name["zh-Hans"]) };
+  const allRfqs = members.length >= 2 ? groupRfqs(g, members, estate.market, estate.name["zh-Hans"]) : [];
+  const rfqByFactory = new Map(allRfqs.map((r) => [factoryName(r.factory), r]));
+  const groupQuotes: GroupQuoteEval[] = loadGroupQuotes(g.id).flatMap((q) => {
+    const r = rfqByFactory.get(q.factory);
+    return r ? [evaluateGroupQuote(q, r, members.length)] : [];
+  });
+  if (mine < 0) return { summary, member: false, groupQuotes };
+  return { summary, member: true, myCode: householdCode(mine), myDesignId: members[mine].design.id, rfqs: groupRfqs(g, members, estate.market, estate.name["zh-Hans"]), groupQuotes };
 }
 
 export async function GET(req: Request, ctx: { params: Promise<{ gid: string }> }) {

@@ -163,11 +163,12 @@ export function PoolCard({ st, market, lang, t, locked, patch }: Props) {
   const [assume, setAssume] = useState(3);
   const version = JSON.stringify([d.placements.length, st.budget.cbm, d.project, d.market, assume]);
   useEffect(() => {
-    let live = true;
-    fetch(`/api/designs/${d.id}/pool?assume=${assume}`).then((r) => r.json()).then((p) => live && setPool(p)).catch(() => {});
-    return () => {
-      live = false;
-    };
+    const ctrl = new AbortController();
+    fetch(`/api/designs/${d.id}/pool?assume=${assume}`, { signal: ctrl.signal })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((p) => !ctrl.signal.aborted && p && setPool(p))
+      .catch(() => {});
+    return () => ctrl.abort();
   }, [d.id, version, assume]);
   const loc = (cny: number) => fmt(market.currency, cny * market.perCny);
   return (
@@ -223,11 +224,12 @@ export function QuotesCard({ st, lang, t, locked, onState }: Props) {
   const [copied, setCopied] = useState("");
   const version = JSON.stringify([d.placements.map((p) => p.itemId), d.market, d.quotes?.length]);
   useEffect(() => {
-    let live = true;
-    fetch(`/api/designs/${d.id}/quotes`).then((r) => r.json()).then((j) => live && setRows(j.rfqs ?? [])).catch(() => {});
-    return () => {
-      live = false;
-    };
+    const ctrl = new AbortController();
+    fetch(`/api/designs/${d.id}/quotes`, { signal: ctrl.signal })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((j) => !ctrl.signal.aborted && j && setRows(j.rfqs ?? []))
+      .catch(() => {});
+    return () => ctrl.abort();
   }, [d.id, version]);
 
   async function send(no: string) {
@@ -290,7 +292,13 @@ export function QuotesCard({ st, lang, t, locked, onState }: Props) {
                       ))}
                     </tbody>
                   </table>
-                  <p className="tiny muted">{t("quotedTotal")} ¥{rv.computedTotal.toLocaleString("en")} · % = {t("vsRef")}</p>
+                  <p className="tiny muted">
+                    {t("quotedTotal")} ¥{rv.computedTotal.toLocaleString("en")}
+                    {rv.extrasTotal > 0 && <> (¥{rv.linesTotal.toLocaleString("en")} + ¥{rv.extrasTotal.toLocaleString("en")})</>}
+                    {rv.taxMode && <> · {rv.taxMode === "vat13" ? "VAT 13%" : "Ex-tax"}</>}
+                    {r.quote?.revision && r.quote.revision > 1 && <> · v{r.quote.revision}</>}
+                    {" · % = "}{t("vsRef")}
+                  </p>
                   {rv.issues.length ? (
                     <ul className="checks">{rv.issues.map((i, k) => <li key={k} className={i.level}>{i.message[lang]}</li>)}</ul>
                   ) : <p className="small">{t("noIssues")}</p>}

@@ -1,7 +1,7 @@
 // 工厂回价：列出每张询价单的回价和审阅结果；提交（在线表单 / 粘贴微信回复）；采用或删除
 import { LIMITS, clientKey, limited } from "@/lib/rateLimit";
 import { loadDesign, rfqToken, updateDesign } from "@/lib/home/store";
-import { buildRfqs } from "@/lib/home/rfq";
+import { buildRfqs, snapshotRfq } from "@/lib/home/rfq";
 import { reviewQuote } from "@/lib/home/quotes";
 import { QuoteInputError, submitQuote } from "@/lib/home/quoteSubmit";
 import { report } from "@/lib/home/budget";
@@ -15,7 +15,7 @@ function listing(d: Design) {
     const quote = d.quotes?.find((q) => q.rfqNo === r.no);
     return {
       no: r.no, factory: r.factory, city: r.city, items: r.lines.length,
-      replyPath: `/q/${rfqToken(d.id, r.no)}`,
+      replyPath: `/q/${rfqToken(d.id, r.no, snapshotRfq(r, d.market, d.household))}`,
       quote, review: quote ? reviewQuote(quote, r, d.market) : undefined,
     };
   });
@@ -75,7 +75,7 @@ export async function PATCH(req: Request, ctx: { params: Promise<{ id: string }>
     return Response.json({ error: "Invalid request." }, { status: 400 });
   }
   const d = await updateDesign(id, (x) => {
-    const quotes = (x.quotes ?? []).flatMap((q) => (q.rfqNo !== input.rfqNo ? [q] : input.remove ? [] : [{ ...q, accepted: !!input.accepted }]));
+    const quotes = (x.quotes ?? []).flatMap((q) => (q.rfqNo !== input.rfqNo ? [q] : input.remove ? [] : [{ ...q, accepted: !!input.accepted, ...(input.accepted ? { needsReconfirm: undefined } : {}) }]));
     return { ...x, quotes };
   });
   if (!d) return Response.json({ error: "not found" }, { status: 404 });

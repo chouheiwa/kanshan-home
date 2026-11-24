@@ -1,21 +1,100 @@
 "use client";
 
-// 工厂在线回价表单（简体中文）
+// 工厂在线回价表单（简体中文）：支持历史报价完整回填、已采用锁定修订、附加费与税票拆分、常用条款一键套用、移动端友好输入。
 import { useState } from "react";
+import type { FactoryTemplate, QuoteExtras, QuoteLine, TaxMode } from "@/lib/home/types";
 
-type Line = { id: string; name: string; qty: number; size: string; target: number };
+type Line = {
+  id: string;
+  name: string;
+  qty: number;
+  size: string;
+  material: string;
+  color: string;
+  specs: string[];
+  target: number;
+};
 
-export default function FactoryReply(props: { token: string; leadDays: number; electric?: string; lines: Line[]; existing?: { submittedAt: string } }) {
-  const [prices, setPrices] = useState<Record<string, string>>({});
-  const [moq, setMoq] = useState<Record<string, string>>({});
-  const [form, setForm] = useState({ leadDays: "", deposit: "30", packaging: "", certs: "", validDays: "15", notes: "" });
+type ExistingQuote = {
+  submittedAt: string;
+  lines: QuoteLine[];
+  taxMode?: TaxMode;
+  extras?: QuoteExtras;
+  leadDays?: number;
+  deposit?: number;
+  packaging?: string;
+  certs?: string;
+  validDays?: number;
+  notes?: string;
+  accepted?: boolean;
+  revision?: number;
+  needsReconfirm?: boolean;
+};
+
+export default function FactoryReply(props: {
+  token: string;
+  leadDays: number;
+  electric?: string;
+  lines: Line[];
+  existing?: ExistingQuote;
+  template?: FactoryTemplate;
+}) {
+  const ex = props.existing;
+  const [prices, setPrices] = useState<Record<string, string>>(() =>
+    Object.fromEntries((ex?.lines ?? []).map((l) => [l.itemId, String(l.unitCny)])),
+  );
+  const [moq, setMoq] = useState<Record<string, string>>(() =>
+    Object.fromEntries((ex?.lines ?? []).filter((l) => l.moq).map((l) => [l.itemId, String(l.moq)])),
+  );
+  const [taxMode, setTaxMode] = useState<TaxMode>(ex?.taxMode ?? "ex_tax");
+  const [extras, setExtras] = useState({
+    cratingCny: ex?.extras?.cratingCny ? String(ex.extras.cratingCny) : "",
+    customCny: ex?.extras?.customCny ? String(ex.extras.customCny) : "",
+    deliveryCny: ex?.extras?.deliveryCny ? String(ex.extras.deliveryCny) : "",
+  });
+  const [form, setForm] = useState({
+    leadDays: ex?.leadDays ? String(ex.leadDays) : "",
+    deposit: ex?.deposit !== undefined ? String(Math.round(ex.deposit * 100)) : "30",
+    packaging: ex?.packaging ?? "",
+    certs: ex?.certs ?? "",
+    validDays: ex?.validDays ? String(ex.validDays) : "15",
+    notes: ex?.notes ?? "",
+  });
+  const [saveTemplate, setSaveTemplate] = useState(false);
+  const [unlocked, setUnlocked] = useState(!ex?.accepted);
   const [state, setState] = useState<"idle" | "busy" | "done">("idle");
+  const [doneInfo, setDoneInfo] = useState<{ revision: number; needsReconfirm: boolean } | null>(null);
   const [error, setError] = useState("");
-  const total = props.lines.reduce((s, l) => s + (Number(prices[l.id]) || 0) * l.qty, 0);
+
+  const locked = Boolean(ex?.accepted && !unlocked);
+  const linesTotal = props.lines.reduce((s, l) => s + (Number(prices[l.id]) || 0) * l.qty, 0);
+  const extrasTotal = (Number(extras.cratingCny) || 0) + (Number(extras.customCny) || 0) + (Number(extras.deliveryCny) || 0);
+  const total = Math.round((linesTotal + extrasTotal) * 100) / 100;
+
   const set = (k: keyof typeof form) => (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => setForm((f) => ({ ...f, [k]: e.target.value }));
+  const setEx = (k: keyof typeof extras) => (e: React.ChangeEvent<HTMLInputElement>) => setExtras((x) => ({ ...x, [k]: e.target.value }));
+
+  function fillTargets() {
+    setPrices(Object.fromEntries(props.lines.map((l) => [l.id, String(l.target)])));
+  }
+
+  function applyTemplate() {
+    const tpl = props.template;
+    if (!tpl) return;
+    if (tpl.taxMode) setTaxMode(tpl.taxMode);
+    setForm((f) => ({
+      ...f,
+      deposit: tpl.deposit !== undefined ? String(tpl.deposit) : f.deposit,
+      packaging: tpl.packaging ?? f.packaging,
+      certs: tpl.certs ?? f.certs,
+      validDays: tpl.validDays !== undefined ? String(tpl.validDays) : f.validDays,
+      notes: tpl.notes ?? f.notes,
+    }));
+  }
 
   async function submit(e: React.FormEvent) {
     e.preventDefault();
+    if (locked) return;
     setState("busy");
     setError("");
     try {
@@ -23,15 +102,30 @@ export default function FactoryReply(props: { token: string; leadDays: number; e
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          lines: props.lines.filter((l) => Number(prices[l.id]) > 0).map((l) => ({ itemId: l.id, unitCny: Number(prices[l.id]), moq: Number(moq[l.id]) || undefined })),
-          leadDays: Number(form.leadDays) || undefined, deposit: Number(form.deposit) || undefined,
+          lines: props.lines
+            .filter((l) => Number(prices[l.id]) > 0)
+            .map((l) => ({ itemId: l.id, unitCny: Number(prices[l.id]), moq: Number(moq[l.id]) || undefined })),
+          taxMode,
+          extras: {
+            cratingCny: Number(extras.cratingCny) || undefined,
+            customCny: Number(extras.customCny) || undefined,
+            deliveryCny: Number(extras.deliveryCny) || undefined,
+          },
+          leadDays: Number(form.leadDays) || undefined,
+          deposit: Number(form.deposit) || undefined,
           payment: form.deposit ? `${form.deposit}% 定金，余款验货后付清` : undefined,
-          packaging: form.packaging, certs: form.certs, validDays: Number(form.validDays) || undefined, notes: form.notes,
+          packaging: form.packaging,
+          certs: form.certs,
+          validDays: Number(form.validDays) || undefined,
+          notes: form.notes,
           totalCny: total || undefined,
+          allowRevision: Boolean(ex?.accepted && unlocked),
+          saveTemplate,
         }),
       });
       const j = await res.json();
       if (!res.ok) throw new Error(j.error === "No prices for the items in this RFQ." ? "请至少填写一项单价。" : j.error ?? `HTTP ${res.status}`);
+      setDoneInfo({ revision: j.revision ?? 1, needsReconfirm: !!j.needsReconfirm });
       setState("done");
     } catch (err) {
       setError((err as Error).message);
@@ -39,34 +133,172 @@ export default function FactoryReply(props: { token: string; leadDays: number; e
     }
   }
 
-  if (state === "done") return <section className="factory-done"><h2>已提交，谢谢！</h2><p>业主会收到逐项核对结果，如有问题会通过微信联系您。需要修改可以重新提交，以最后一次为准。</p></section>;
+  if (state === "done") {
+    return (
+      <section className="factory-done">
+        <h2>已提交{doneInfo && doneInfo.revision > 1 ? `（修订版 v${doneInfo.revision}）` : ""}，谢谢！</h2>
+        <p>
+          {doneInfo?.needsReconfirm
+            ? "修订版报价已同步给业主，系统会提醒业主重新核对最新价格和条款后再次确认采用。"
+            : "业主会收到逐项核对结果（含附加费与税票明细），如有问题会通过微信联系您。需要修改可以刷新页面重新提交。"}
+        </p>
+      </section>
+    );
+  }
+
   return (
     <form className="factory-form" onSubmit={submit}>
-      {props.existing && <p className="muted small">此询价单已于 {props.existing.submittedAt} 回价，重新提交会覆盖。</p>}
-      <h2>逐项报价</h2>
-      <table className="ex-table">
-        <thead><tr><th>型号</th><th>品名</th><th>规格 cm</th><th>数量</th><th className="num">目标价</th><th className="num">含税出厂单价（元）</th><th className="num">起订量</th></tr></thead>
+      {ex?.accepted && (
+        <div className="fd-banner ok" role="status">
+          <div className="row-between">
+            <div>
+              <b>业主已采用此报价{ex.revision ? `（v${ex.revision}）` : ""}</b>
+              <p className="small">提交于 {ex.submittedAt}。为防止误覆盖已确认订单，表单默认锁定；如因改尺、材料变动需调价，请解锁后提交修订版（业主需重新确认）。</p>
+            </div>
+            {!unlocked && (
+              <button type="button" className="btn-pill ghost" onClick={() => setUnlocked(true)}>
+                解锁修改（提交修订版）
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+      {ex && !ex.accepted && (
+        <p className="muted small">
+          此询价单已于 {ex.submittedAt} 回价{ex.revision && ex.revision > 1 ? `（v${ex.revision}）` : ""}，已为您自动回填上次填写内容，修改后提交将更新报价。
+          {ex.needsReconfirm ? "（等待业主重新核对采用）" : ""}
+        </p>
+      )}
+
+      <div className="row-between factory-bar">
+        <h2>逐项报价</h2>
+        {!locked && (
+          <div className="row-gap">
+            <button type="button" className="btn-pill ghost small" onClick={fillTargets}>一键按目标价填入</button>
+            {props.template && (
+              <button type="button" className="btn-pill ghost small" onClick={applyTemplate}>套用本厂常用条款</button>
+            )}
+          </div>
+        )}
+      </div>
+
+      <table className="ex-table factory-table">
+        <thead>
+          <tr>
+            <th>款式与工艺要求</th>
+            <th>规格 / 材质</th>
+            <th className="num">数量</th>
+            <th className="num">目标价</th>
+            <th className="num">出厂单价（元）</th>
+            <th className="num">起订量</th>
+          </tr>
+        </thead>
         <tbody>
           {props.lines.map((l) => (
             <tr key={l.id}>
-              <td>{l.id}</td><td>{l.name}</td><td>{l.size}</td><td>{l.qty}</td><td className="num">{l.target}</td>
-              <td className="num"><input type="number" min={0} step="0.01" required={false} value={prices[l.id] ?? ""} onChange={(e) => setPrices((p) => ({ ...p, [l.id]: e.target.value }))} aria-label={`${l.name} 单价`} /></td>
-              <td className="num"><input type="number" min={0} value={moq[l.id] ?? ""} onChange={(e) => setMoq((p) => ({ ...p, [l.id]: e.target.value }))} aria-label={`${l.name} 起订量`} /></td>
+              <td data-label="款式">
+                <div className="fr-item">
+                  <span className="swatch" style={{ background: l.color }} title={`色号 ${l.color}`} />
+                  <div>
+                    <b>{l.name}</b> <span className="muted tiny">{l.id}</span>
+                    {l.specs.length > 0 && (
+                      <div className="chip-row fr-specs">
+                        {l.specs.map((sp) => (
+                          <span key={sp} className={`chip ${/带电|STURDY|CPC|易碎|建议改/.test(sp) ? "warn" : "plain"}`}>{sp}</span>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                </div>
+              </td>
+              <td data-label="规格 / 材质">
+                <div>{l.size} cm</div>
+                <div className="muted tiny">{l.material}</div>
+              </td>
+              <td className="num" data-label="数量">{l.qty}</td>
+              <td className="num" data-label="目标价">¥{l.target.toLocaleString("en")}</td>
+              <td className="num" data-label="出厂单价（元）">
+                <input
+                  type="number"
+                  min={0}
+                  step="0.01"
+                  disabled={locked}
+                  placeholder={String(l.target)}
+                  value={prices[l.id] ?? ""}
+                  onChange={(e) => setPrices((p) => ({ ...p, [l.id]: e.target.value }))}
+                  aria-label={`${l.name} 单价`}
+                />
+              </td>
+              <td className="num" data-label="起订量">
+                <input
+                  type="number"
+                  min={0}
+                  disabled={locked}
+                  placeholder="1"
+                  value={moq[l.id] ?? ""}
+                  onChange={(e) => setMoq((p) => ({ ...p, [l.id]: e.target.value }))}
+                  aria-label={`${l.name} 起订量`}
+                />
+              </td>
             </tr>
           ))}
         </tbody>
       </table>
-      <p className="small">合计（自动计算）：<b>¥{total.toLocaleString("en")}</b></p>
+
+      <section className="fr-extras">
+        <h3>税票与附加费用（可选，单独列明不挤占商品单价）</h3>
+        <div className="fr-tax-row" role="radiogroup" aria-label="税票类型">
+          <label className={`fr-radio ${taxMode === "ex_tax" ? "on" : ""}`}>
+            <input type="radio" name="taxMode" value="ex_tax" disabled={locked} checked={taxMode === "ex_tax"} onChange={() => setTaxMode("ex_tax")} />
+            <span>出厂未税价 <small className="muted">（拼箱买单出口常见）</small></span>
+          </label>
+          <label className={`fr-radio ${taxMode === "vat13" ? "on" : ""}`}>
+            <input type="radio" name="taxMode" value="vat13" disabled={locked} checked={taxMode === "vat13"} onChange={() => setTaxMode("vat13")} />
+            <span>含 13% 增值税专票 <small className="muted">（正规报关退税）</small></span>
+          </label>
+        </div>
+        <div className="field-grid">
+          <label className="field">
+            <span>打木架 / 出口加固包装费（元）</span>
+            <input type="number" min={0} step="1" disabled={locked} value={extras.cratingCny} onChange={setEx("cratingCny")} placeholder="例如：600（免熏蒸夹板木架）" />
+          </label>
+          <label className="field">
+            <span>非标改尺 / 换面料 / 改插头认证费（元）</span>
+            <input type="number" min={0} step="1" disabled={locked} value={extras.customCny} onChange={setEx("customCny")} placeholder="例如：450（改新加坡 Queen 内框等）" />
+          </label>
+          <label className="field">
+            <span>送广州 / 佛山集货仓短驳运费（元）</span>
+            <input type="number" min={0} step="1" disabled={locked} value={extras.deliveryCny} onChange={setEx("deliveryCny")} placeholder="例如：300" />
+          </label>
+        </div>
+        <div className="fr-total-bar">
+          <span>商品小计：<b>¥{Math.round(linesTotal).toLocaleString("en")}</b></span>
+          <span>附加费合计：<b>¥{Math.round(extrasTotal).toLocaleString("en")}</b></span>
+          <span className="fr-grand">报价总计（{taxMode === "vat13" ? "含13%专票" : "出厂未税"}）：<b>¥{total.toLocaleString("en")}</b></span>
+        </div>
+      </section>
+
       <div className="field-grid">
-        <label className="field"><span>交期（天，从收到定金起算；要求 {props.leadDays} 天内）</span><input type="number" min={1} value={form.leadDays} onChange={set("leadDays")} /></label>
-        <label className="field"><span>定金比例（%）</span><input type="number" min={0} max={100} value={form.deposit} onChange={set("deposit")} /></label>
-        <label className="field"><span>包装方式</span><input value={form.packaging} onChange={set("packaging")} placeholder="例如：五层瓦楞纸箱 + 护角 + 珍珠棉，石材件打木架（ISPM-15）" /></label>
-        <label className="field"><span>认证 / 熏蒸证明{props.electric ? `（带电产品需要 ${props.electric}）` : ""}</span><input value={form.certs} onChange={set("certs")} placeholder="例如：Safety Mark、ISPM-15 熏蒸" /></label>
-        <label className="field"><span>报价有效期（天）</span><input type="number" min={1} value={form.validDays} onChange={set("validDays")} /></label>
+        <label className="field"><span>交期（天，从收到定金起算；要求 {props.leadDays} 天内）</span><input type="number" min={1} disabled={locked} value={form.leadDays} onChange={set("leadDays")} /></label>
+        <label className="field"><span>定金比例（%）</span><input type="number" min={0} max={100} disabled={locked} value={form.deposit} onChange={set("deposit")} /></label>
+        <label className="field"><span>包装方式</span><input disabled={locked} value={form.packaging} onChange={set("packaging")} placeholder="例如：五层瓦楞纸箱 + 护角 + 珍珠棉，石材件打免熏蒸夹板木架（ISPM-15）" /></label>
+        <label className="field"><span>认证 / 熏蒸证明{props.electric ? `（带电产品需要 ${props.electric}）` : ""}</span><input disabled={locked} value={form.certs} onChange={set("certs")} placeholder="例如：Safety Mark、ISPM-15 熏蒸" /></label>
+        <label className="field"><span>报价有效期（天）</span><input type="number" min={1} disabled={locked} value={form.validDays} onChange={set("validDays")} /></label>
       </div>
-      <label className="field"><span>备注</span><textarea rows={3} maxLength={600} value={form.notes} onChange={set("notes")} /></label>
+      <label className="field"><span>备注</span><textarea rows={3} maxLength={600} disabled={locked} value={form.notes} onChange={set("notes")} placeholder="可补充色卡寄送说明、非标工艺细节或货期说明" /></label>
+
+      {!locked && (
+        <label className="fr-check">
+          <input type="checkbox" checked={saveTemplate} onChange={(e) => setSaveTemplate(e.target.checked)} />
+          <span>将本次税票、定金、包装、认证与有效期保存为「本厂常用条款模板」，后续询价单可一键套用</span>
+        </label>
+      )}
       {error && <p className="error" role="alert">{error}</p>}
-      <button className="btn-pill primary large" disabled={state === "busy"}>{state === "busy" ? "提交中…" : "提交报价"}</button>
+      {!locked && (
+        <button className="btn-pill primary large" disabled={state === "busy"}>
+          {state === "busy" ? "提交中…" : ex?.accepted ? "提交修订版报价" : ex ? "更新报价" : "提交报价"}
+        </button>
+      )}
     </form>
   );
 }

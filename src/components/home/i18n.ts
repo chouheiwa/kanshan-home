@@ -469,6 +469,8 @@ export const T = {
   mepCold: { en: "Cold", "zh-Hans": "冷水", "zh-Hant": "冷水", ja: "給水" },
   mepHot: { en: "Hot", "zh-Hans": "热水", "zh-Hant": "熱水", ja: "給湯" },
   mepDrain: { en: "Drain", "zh-Hans": "排水", "zh-Hant": "排水", ja: "排水" },
+  signIn: { en: "Sign in", "zh-Hans": "登录", "zh-Hant": "登入", ja: "ログイン" },
+  signOut: { en: "Sign out", "zh-Hans": "退出", "zh-Hant": "登出", ja: "ログアウト" },
 } satisfies Record<string, Record<Lang, string>>;
 
 /** 开场示例：按当前市场的货币和地名生成，预算约合人民币 3.3 万 */

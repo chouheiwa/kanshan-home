@@ -86,15 +86,13 @@ export function ComparePlans(props: { designId: string; version: string; rooms?:
   const [fit, setFit] = useState<(VariantInfo & { reached: boolean; target: number }) | null>(null);
   useEffect(() => setFit(null), [props.version, roomsKey]);
   useEffect(() => {
-    let live = true;
+    const ctrl = new AbortController();
     const qs = roomsKey ? `?rooms=${encodeURIComponent(roomsKey)}` : "";
-    fetch(`/api/designs/${props.designId}/variants${qs}`)
+    fetch(`/api/designs/${props.designId}/variants${qs}`, { signal: ctrl.signal })
       .then((r) => (r.ok ? r.json() : null))
-      .then((j) => live && j && setData(j))
+      .then((j) => !ctrl.signal.aborted && j && setData(j))
       .catch(() => {});
-    return () => {
-      live = false;
-    };
+    return () => ctrl.abort();
   }, [props.designId, props.version, roomsKey]);
   if (!data) return null;
   const save = data.variants.find((v) => v.mode === "save");

@@ -3,9 +3,10 @@
 // 工作台右栏：同楼盘拼单。发起（定截单日）/ 加入 / 退出；成员可以看到合并询价单（按工厂汇总、匿名户号）。
 import { useCallback, useEffect, useState } from "react";
 import type { GroupRfq, GroupSummary } from "@/lib/home/groupOrder";
+import { discountLabelCN, type GroupQuoteEval } from "@/lib/home/groupQuote";
 import type { Lang, Market } from "@/lib/home/types";
 
-type View = { summary: GroupSummary; member: boolean; myCode?: string; myDesignId?: string; rfqs?: GroupRfq[] };
+type View = { summary: GroupSummary; member: boolean; myCode?: string; myDesignId?: string; rfqs?: GroupRfq[]; groupQuotes?: GroupQuoteEval[] };
 
 const L = {
   title: { en: "Group order with neighbours", "zh-Hans": "同楼盘拼单", "zh-Hant": "同屋苑拼單", ja: "近隣とまとめて注文" },
@@ -44,6 +45,21 @@ const L = {
     "zh-Hant": "鄰居只睇到戶數同合計體積；工廠只睇到合計數量同匿名戶號。",
     ja: "近隣に見えるのは世帯数と合計容積のみ。工場には合計数量と匿名の世帯番号だけが伝わります。",
   },
+  tieredTitle: { en: "Factory tiered offers", "zh-Hans": "工厂拼单阶梯价", "zh-Hant": "工廠拼單階梯價", ja: "工場のまとめ割見積" },
+  tierNow: {
+    en: "{off}% off now (~{save}/home)",
+    "zh-Hans": "当前已享 {zhe}（户均省约 {save}）",
+    "zh-Hant": "目前己享 {zhe}（戶均慳約 {save}）",
+    ja: "現在 {off}% OFF（1世帯約 {save} 節約）",
+  },
+  tierNext: {
+    en: "{need} more home(s) → {off}% off{perks}",
+    "zh-Hans": "再差 {need} 户解锁 {zhe}{perks}",
+    "zh-Hant": "仲差 {need} 戶解鎖 {zhe}{perks}",
+    ja: "あと {need} 世帯で {off}% OFF{perks}",
+  },
+  perkDel: { en: " + free delivery", "zh-Hans": "+免送仓", "zh-Hant": "+免送倉", ja: "+搬入無料" },
+  perkCrate: { en: " + free crating", "zh-Hans": "+免木架", "zh-Hant": "+免木架", ja: "+木枠無料" },
 } satisfies Record<string, Record<Lang, string>>;
 
 const fill = (s: string, v: Record<string, string | number>) => s.replace(/\{(\w+)\}/g, (_, k) => String(v[k] ?? ""));
@@ -119,6 +135,37 @@ export function GroupOrderCard({ designId, estateId, market, lang, locked }: { d
         )}
       </div>
       {error && <p className="error" role="alert">{error}</p>}
+      {view?.groupQuotes && view.groupQuotes.length > 0 && (
+        <div className="gq-card-list">
+          <b className="small">{t("tieredTitle")}</b>
+          {view.groupQuotes.map((gq) => {
+            const perks = (tier: { freeDelivery?: boolean; freeCrating?: boolean }) =>
+              `${tier.freeDelivery ? t("perkDel") : ""}${tier.freeCrating ? t("perkCrate") : ""}`;
+            return (
+              <div key={gq.factory} className="gq-mini">
+                <div className="row-between">
+                  <b className="small">{gq.factory}</b>
+                  {gq.activeTier && (
+                    <span className="chip ok">
+                      {fill(t("tierNow"), { off: gq.activeTier.discountPct, zhe: discountLabelCN(gq.activeTier.discountPct), save: money(gq.savingPerHouseholdCny) })}
+                    </span>
+                  )}
+                </div>
+                {gq.nextTier && (
+                  <p className="tiny gq-nudge">
+                    {fill(t("tierNext"), {
+                      need: gq.nextTier.householdsNeeded,
+                      off: gq.nextTier.discountPct,
+                      zhe: discountLabelCN(gq.nextTier.discountPct),
+                      perks: perks(gq.nextTier),
+                    })}
+                  </p>
+                )}
+              </div>
+            );
+          })}
+        </div>
+      )}
       {view?.member && view.rfqs && view.rfqs.length > 0 && (
         <details>
           <summary className="small">{t("rfq")} · {view.rfqs.length}</summary>

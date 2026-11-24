@@ -25,6 +25,17 @@ export function quotedPrices(quotes: FactoryQuote[] = []): Map<string, number> {
   return out;
 }
 
+/** 已采用的工厂报价里单独列出的附加费用（木架 / 非标改尺费计入货值，送仓短驳费计入国内段） */
+export function quotedExtras(quotes: FactoryQuote[] = []): { goodsExtraCny: number; deliveryExtraCny: number } {
+  let goodsExtraCny = 0;
+  let deliveryExtraCny = 0;
+  for (const q of quotes.filter((x) => x.accepted)) {
+    goodsExtraCny += (q.extras?.cratingCny ?? 0) + (q.extras?.customCny ?? 0);
+    deliveryExtraCny += q.extras?.deliveryCny ?? 0;
+  }
+  return { goodsExtraCny: r2(goodsExtraCny), deliveryExtraCny: r2(deliveryExtraCny) };
+}
+
 /** 整柜组合：20 尺 / 40 尺怎么搭最便宜 */
 export function bestContainers(cbm: number, fcl20Cny: number, fcl40Cny: number) {
   let best = { c20: Math.max(1, Math.ceil(cbm / CBM20)), c40: 0, cny: Math.max(1, Math.ceil(cbm / CBM20)) * fcl20Cny };
@@ -48,9 +59,10 @@ export function computeBudget(placements: Placement[], marketCode: string, quote
     return [{ uid: p.uid, itemId: it.id, name: it.name.en, cny: q ?? it.priceCny, cbm: it.cbm, electric: !!it.electric, quoted: q !== undefined }];
   });
   const any = lines.length > 0;
-  const goodsCny = sum(lines.map((l) => l.cny));
+  const qx = any ? quotedExtras(quotes) : { goodsExtraCny: 0, deliveryExtraCny: 0 };
+  const goodsCny = sum(lines.map((l) => l.cny)) + qx.goodsExtraCny;
   const cbm = r2(sum(lines.map((l) => l.cbm)));
-  const originCny = any ? Math.max(ORIGIN.minCny, cbm * ORIGIN.perCbmCny) + ORIGIN.docsCny : 0;
+  const originCny = any ? Math.max(ORIGIN.minCny, cbm * ORIGIN.perCbmCny) + ORIGIN.docsCny + qx.deliveryExtraCny : 0;
   // 拼箱（LCL）最少按 1 立方米计费；整柜在 20 尺 / 40 尺之间取最便宜的组合。两种都算，取便宜的
   const lclCny = any ? Math.max(1, cbm) * m.shipPerCbmCny : 0;
   const box = bestContainers(cbm, m.fcl20Cny, m.fcl40Cny);
@@ -61,7 +73,10 @@ export function computeBudget(placements: Placement[], marketCode: string, quote
   const insuranceCny = any ? Math.max(INSURANCE.minCny, (goodsCny + shippingCny) * INSURANCE.markup * INSURANCE.rate) : 0;
   // 关税按到岸价（货值 + 国内段 + 运费 + 保险，按货值比例分摊）计
   const extras = originCny + shippingCny + insuranceCny;
-  const dutyCny = sum(lines.map((l) => (l.cny + (goodsCny ? (l.cny / goodsCny) * extras : 0)) * (l.electric ? m.dutyLighting : m.dutyFurniture)));
+  const lineGoods = sum(lines.map((l) => l.cny));
+  const dutyCny =
+    sum(lines.map((l) => (l.cny + (lineGoods ? (l.cny / lineGoods) * extras : 0)) * (l.electric ? m.dutyLighting : m.dutyFurniture))) +
+    qx.goodsExtraCny * m.dutyFurniture;
   const taxCny = (goodsCny + extras + dutyCny) * m.salesTax;
   const assemblyItems = lines.filter((l) => KNOCK_DOWN.has(findItem(l.itemId)?.shape ?? "")).length;
   const assemblyCny = assemblyItems * m.assemblyCny;

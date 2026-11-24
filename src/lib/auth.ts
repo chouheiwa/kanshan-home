@@ -1,0 +1,154 @@
+// 账号密码认证与服务端会话（SQLite users + auth_sessions，密码使用 scrypt 加盐哈希）。
+import crypto from "node:crypto";
+import { db } from "./db";
+
+export const AUTH_COOKIE = "kanshan_auth";
+const TOKEN_RE = /^[A-Za-z0-9_-]{24,64}$/;
+const USERNAME_RE = /^[a-zA-Z0-9_\u4e00-\u9fff.-]{3,32}$/;
+const REMEMBER_MS = 30 * 24 * 60 * 60 * 1000;
+const SESSION_MS = 24 * 60 * 60 * 1000;
+
+export type AuthUser = {
+  id: string;
+  username: string;
+  displayName: string;
+  role: "admin" | "owner";
+};
+
+export function hashPassword(password: string): string {
+  const salt = crypto.randomBytes(16).toString("hex");
+  const derived = crypto.scryptSync(password, salt, 64).toString("hex");
+  return `scrypt:${salt}:${derived}`;
+}
+
+export function verifyPassword(password: string, stored: string): boolean {
+  const parts = stored.split(":");
+  if (parts.length !== 3 || parts[0] !== "scrypt") return false;
+  const [, salt, hashHex] = parts;
+  if (!salt || !hashHex) return false;
+  try {
+    const derived = crypto.scryptSync(password, salt, 64);
+    const expected = Buffer.from(hashHex, "hex");
+    return derived.length === expected.length && crypto.timingSafeEqual(derived, expected);
+  } catch {
+    return false;
+  }
+}
+
+/** 幂等初始化默认演示账户（默认 admin / 123456，可通过环境变量覆盖） */
+export function ensureDefaultAdmin(): void {
+  const username = (process.env.AUTH_DEFAULT_USER || "admin").trim().toLowerCase();
+  const password = process.env.AUTH_DEFAULT_PASS || "123456";
+  const existing = db().prepare("SELECT id FROM users WHERE username = ?").get(username);
+  if (existing) return;
+  db().prepare(
+    "INSERT OR IGNORE INTO users (id, username, password_hash, display_name, role, created_at) VALUES (?, ?, ?, ?, ?, ?)",
+  ).run(crypto.randomBytes(10).toString("hex"), username, hashPassword(password), username === "admin" ? "Admin" : username, "admin", Date.now());
+}
+
+export function authenticateUser(rawUsername: string, password: string): AuthUser | null {
+  ensureDefaultAdmin();
+  const username = rawUsername.trim().toLowerCase();
+  if (!username || !password) return null;
+  const row = db().prepare("SELECT id, username, password_hash, display_name, role FROM users WHERE username = ?").get(username);
+  if (!row) return null;
+  if (!verifyPassword(password, String(row.password_hash))) return null;
+  return {
+    id: String(row.id),
+    username: String(row.username),
+    displayName: String(row.display_name),
+    role: row.role === "admin" ? "admin" : "owner",
+  };
+}
+
+export function registerUser(rawUsername: string, password: string, displayName?: string): { ok: true; user: AuthUser } | { ok: false; status: 400 | 409; error: string } {
+  ensureDefaultAdmin();
+  const trimmed = rawUsername.trim();
+  const username = trimmed.toLowerCase();
+  if (!USERNAME_RE.test(trimmed)) {
+    return { ok: false, status: 400, error: "Username must be 3–32 characters (letters, numbers, _, -, or Chinese)." };
+  }
+  if (typeof password !== "string" || password.length < 6 || password.length > 128) {
+    return { ok: false, status: 400, error: "Password must be 6–128 characters." };
+  }
+  const exists = db().prepare("SELECT 1 FROM users WHERE username = ?").get(username);
+  if (exists) {
+    return { ok: false, status: 409, error: "This username is already taken." };
+  }
+  const id = crypto.randomBytes(10).toString("hex");
+  const name = (displayName ?? trimmed).trim().slice(0, 40) || trimmed;
+  db().prepare(
+    "INSERT INTO users (id, username, password_hash, display_name, role, created_at) VALUES (?, ?, ?, ?, ?, ?)",
+  ).run(id, username, hashPassword(password), name, "owner", Date.now());
+  return { ok: true, user: { id, username, displayName: name, role: "owner" } };
+}
+
+let sessionWrites = 0;
+
+export function createAuthSession(userId: string, remember = false): { token: string; expiresAt: number } {
+  const now = Date.now();
+  const token = crypto.randomBytes(24).toString("base64url");
+  const expiresAt = now + (remember ? REMEMBER_MS : SESSION_MS);
+  const conn = db();
+  conn.prepare("INSERT INTO auth_sessions (token, user_id, expires_at, created_at) VALUES (?, ?, ?, ?)").run(token, userId, expiresAt, now);
+  if (++sessionWrites % 50 === 0) conn.prepare("DELETE FROM auth_sessions WHERE expires_at < ?").run(now);
+  return { token, expiresAt };
+}
+
+export function authTokenFromCookieHeader(cookieHeader: string | null | undefined): string | null {
+  if (!cookieHeader) return null;
+  for (const part of cookieHeader.split(";")) {
+    const [k, ...rest] = part.trim().split("=");
+    if (k === AUTH_COOKIE) {
+      const val = rest.join("=").trim();
+      if (TOKEN_RE.test(val)) return val;
+    }
+  }
+  return null;
+}
+
+export function resolveAuthToken(token: string | null | undefined): AuthUser | null {
+  if (!token || !TOKEN_RE.test(token)) return null;
+  const now = Date.now();
+  const row = db().prepare(
+    `SELECT u.id, u.username, u.display_name, u.role
+     FROM auth_sessions s
+     JOIN users u ON u.id = s.user_id
+     WHERE s.token = ? AND s.expires_at > ?`,
+  ).get(token, now);
+  if (!row) return null;
+  return {
+    id: String(row.id),
+    username: String(row.username),
+    displayName: String(row.display_name),
+    role: row.role === "admin" ? "admin" : "owner",
+  };
+}
+
+export function resolveAuthSession(req: Request): AuthUser | null {
+  return resolveAuthToken(authTokenFromCookieHeader(req.headers.get("cookie")));
+}
+
+export function deleteAuthSession(token: string | null | undefined): void {
+  if (!token || !TOKEN_RE.test(token)) return;
+  db().prepare("DELETE FROM auth_sessions WHERE token = ?").run(token);
+}
+
+export function withAuthCookie(res: Response, token: string, remember: boolean): Response {
+  const headers = new Headers(res.headers);
+  const maxAge = remember ? `; Max-Age=${Math.floor(REMEMBER_MS / 1000)}` : "";
+  headers.append("Set-Cookie", `${AUTH_COOKIE}=${token}; Path=/; HttpOnly; SameSite=Lax${maxAge}`);
+  return new Response(res.body, { status: res.status, statusText: res.statusText, headers });
+}
+
+export function withoutAuthCookie(res: Response): Response {
+  const headers = new Headers(res.headers);
+  headers.append("Set-Cookie", `${AUTH_COOKIE}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0`);
+  return new Response(res.body, { status: res.status, statusText: res.statusText, headers });
+}
+
+/** 仅允许站内相对跳转路径，防止开放重定向 */
+export function safeNextPath(next: string | null | undefined): string {
+  if (!next || !next.startsWith("/") || next.startsWith("//") || next.startsWith("/\\")) return "/";
+  return next;
+}

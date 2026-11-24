@@ -132,6 +132,58 @@ const MIGRATIONS: ((db: DatabaseSync) => void)[] = [
     if (!cols.has("is_demo")) db.exec("ALTER TABLE homes ADD COLUMN is_demo INTEGER NOT NULL DEFAULT 0;");
     db.exec("CREATE INDEX IF NOT EXISTS homes_owner ON homes (owner_sid, is_demo);");
   },
+  // 11：佛山工厂端升级 — 询价单快照（rfq_tokens.snapshot）、工厂常用条款模板（factory_templates）、同楼盘拼单阶梯报价（group_quotes）
+  (db) => {
+    const rfqCols = new Set(db.prepare("PRAGMA table_info(rfq_tokens)").all().map((r) => String(r.name)));
+    if (!rfqCols.has("snapshot")) db.exec("ALTER TABLE rfq_tokens ADD COLUMN snapshot TEXT;");
+    db.exec(`
+      CREATE TABLE IF NOT EXISTS factory_templates (
+        factory TEXT PRIMARY KEY,
+        data TEXT NOT NULL,
+        updated_at INTEGER NOT NULL
+      );
+      CREATE TABLE IF NOT EXISTS group_quotes (
+        group_id TEXT NOT NULL,
+        factory TEXT NOT NULL,
+        data TEXT NOT NULL,
+        updated_at INTEGER NOT NULL,
+        PRIMARY KEY (group_id, factory)
+      );
+      CREATE INDEX IF NOT EXISTS group_quotes_group ON group_quotes (group_id);
+      CREATE INDEX IF NOT EXISTS group_quotes_factory ON group_quotes (factory);
+    `);
+  },
+  // 12：性能优化 — rfq_tokens 增加 factory 索引列（避免工厂工作台全表扫描），拼单成员按入组时间建索引
+  (db) => {
+    const rfqCols = new Set(db.prepare("PRAGMA table_info(rfq_tokens)").all().map((r) => String(r.name)));
+    if (!rfqCols.has("factory")) db.exec("ALTER TABLE rfq_tokens ADD COLUMN factory TEXT;");
+    db.exec(`
+      UPDATE rfq_tokens SET factory = json_extract(snapshot, '$.factory') WHERE factory IS NULL AND snapshot IS NOT NULL;
+      CREATE INDEX IF NOT EXISTS rfq_tokens_factory ON rfq_tokens (factory, created_at DESC);
+      CREATE INDEX IF NOT EXISTS group_members_group_joined ON group_members (group_id, joined_at);
+    `);
+  },
+  // 13：账号与登录会话表（支持账号密码登录、注册与记住登录状态）
+  (db) => {
+    db.exec(`
+      CREATE TABLE IF NOT EXISTS users (
+        id TEXT PRIMARY KEY,
+        username TEXT NOT NULL UNIQUE,
+        password_hash TEXT NOT NULL,
+        display_name TEXT NOT NULL,
+        role TEXT NOT NULL DEFAULT 'owner',
+        created_at INTEGER NOT NULL
+      );
+      CREATE TABLE IF NOT EXISTS auth_sessions (
+        token TEXT PRIMARY KEY,
+        user_id TEXT NOT NULL,
+        expires_at INTEGER NOT NULL,
+        created_at INTEGER NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS auth_sessions_user ON auth_sessions (user_id);
+      CREATE INDEX IF NOT EXISTS auth_sessions_expires ON auth_sessions (expires_at);
+    `);
+  },
 ];
 
 /** 当前数据库版本（迁移的个数） */
@@ -206,6 +258,8 @@ export function db(): DatabaseSync {
   const conn = new DatabaseSync(file, { timeout: 5000 }); // 别的进程（脚本）在写时最多等 5 秒
   if (file !== ":memory:") conn.exec("PRAGMA journal_mode = WAL");
   conn.exec("PRAGMA synchronous = NORMAL");
+  conn.exec("PRAGMA temp_store = MEMORY");
+  conn.exec("PRAGMA cache_size = -16000");
   migrate(conn);
   state.kanshanDb = { file, db: conn, version: MIGRATIONS.length };
   return conn;

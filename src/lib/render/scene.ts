@@ -84,7 +84,7 @@ export function buildRenderScene(design: Design, roomId: string, quality: Render
         {
           uid: p.uid,
           shape: it.shape,
-          model: it.model ? path.join(ROOT, "public/models", it.model, "model.gltf") : null,
+          model: it.model ? path.join(ROOT, "public/models", it.model, "model.glb") : null,
           w: it.w,
           d: it.d,
           h: it.h,

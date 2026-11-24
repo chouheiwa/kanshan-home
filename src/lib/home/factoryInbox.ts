@@ -3,12 +3,25 @@
 // 不出现方案 id、户型、业主姓名或联系方式。需求要点由程序从方案里推出来，不经过大模型。
 import { findItem } from "./catalog";
 import { groupRfqs, type GroupMember, type GroupOrder, groupStatus } from "./groupOrder";
+import { evaluateGroupQuote, type GroupFactoryQuote, type GroupQuoteEval } from "./groupQuote";
 import { findMarket, CN_NAME } from "./markets";
-import { buildRfqs, materialCN, targetPrice, type RfqLine } from "./rfq";
+import { extrasTotalOf } from "./quotes";
+import { buildRfqs, diffRfqSnapshot, itemSpecsCN, materialCN, rfqFromSnapshot, targetPrice, type RfqDiff, type RfqLine } from "./rfq";
 import { buildTimeline } from "./timeline";
-import type { Design } from "./types";
+import type { Design, RfqSnapshot, TaxMode } from "./types";
 
 export type InboxStatus = "new" | "quoted" | "accepted";
+
+export type InboxLine = {
+  id: string;
+  nameCN: string;
+  qty: number;
+  target: number;
+  size: string;
+  material: string;
+  color: string;
+  specs: string[];
+};
 
 export type InboxRfq = {
   no: string;
@@ -18,7 +31,7 @@ export type InboxRfq = {
   dest: string;
   estate?: string;
   qty: number;
-  lines: { id: string; nameCN: string; qty: number; target: number; size: string; material: string }[];
+  lines: InboxLine[];
   targetCny: number;
   leadDays: number;
   /** 按业主入住日倒排：最晚下定金、最晚交到集货仓；没填入住日时没有 */
@@ -27,10 +40,11 @@ export type InboxRfq = {
   urgency: "late" | "tight" | "ok" | "open";
   tags: string[];
   status: InboxStatus;
-  quote?: { totalCny: number; leadDays?: number; at: number };
+  quote?: { totalCny: number; extrasTotal?: number; taxMode?: TaxMode; leadDays?: number; revision?: number; needsReconfirm?: boolean; at: number };
+  diff?: RfqDiff; // 业主在签发 / 报价后改动了方案时的差异说明
 };
 
-export type InboxSource = { design: Design; rfqNo: string; token: string; issuedAt: number; estate?: string; group?: { households: number; cutoff: string } };
+export type InboxSource = { design: Design; rfqNo: string; token: string; issuedAt: number; estate?: string; group?: { households: number; cutoff: string }; snapshot?: RfqSnapshot };
 
 const DAY = 86_400_000;
 const days = (from: string, to: string) => Math.round((Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / DAY);
@@ -76,10 +90,12 @@ export function factoryInbox(factory: string, sources: InboxSource[], today: str
   const seen = new Set<string>();
   for (const s of sources) {
     if (seen.has(s.token)) continue;
-    const rfq = buildRfqs(s.design).find((r) => r.no === s.rfqNo);
-    // 方案改过以后这个单号可能换成了别的工厂，或者整张单没了
-    if (!rfq || rfq.factory !== factory) continue;
+    const currentRfq = buildRfqs(s.design).find((r) => r.no === s.rfqNo);
+    const snap = s.snapshot && s.snapshot.factory === factory ? s.snapshot : undefined;
+    const rfq = currentRfq && currentRfq.factory === factory ? currentRfq : snap ? rfqFromSnapshot(snap) : undefined;
+    if (!rfq) continue;
     seen.add(s.token);
+    const diff = snap ? diffRfqSnapshot(snap, currentRfq) ?? undefined : undefined;
     const m = findMarket(s.design.market)!;
     const quote = s.design.quotes?.find((q) => q.rfqNo === rfq.no);
     const byId = new Map(quote?.lines.map((l) => [l.itemId, l.unitCny]) ?? []);
@@ -96,6 +112,8 @@ export function factoryInbox(factory: string, sources: InboxSource[], today: str
     const tags = tagsFor(s.design, rfq.lines, rfq.requirements, s.group);
     if (urgency === "late") tags.unshift("交期已紧：需加急");
     else if (urgency === "tight") tags.unshift("两周内要下定金");
+    const extrasTotal = quote ? extrasTotalOf(quote.extras) : 0;
+    const quoteLinesSum = quote ? rfq.lines.reduce((n, l) => n + (byId.get(l.item.id) ?? 0) * l.qty, 0) : 0;
     out.push({
       no: rfq.no,
       token: s.token,
@@ -104,7 +122,16 @@ export function factoryInbox(factory: string, sources: InboxSource[], today: str
       dest: CN_NAME[m.code] ?? m.code,
       estate: s.estate,
       qty: rfq.lines.reduce((n, l) => n + l.qty, 0),
-      lines: rfq.lines.map((l) => ({ id: l.item.id, nameCN: l.nameCN, qty: l.qty, target: l.target, size: `${Math.round(l.item.w * 100)}×${Math.round(l.item.d * 100)}×${Math.round(l.item.h * 100)}`, material: materialCN(l.item.material) })),
+      lines: rfq.lines.map((l) => ({
+        id: l.item.id,
+        nameCN: l.nameCN,
+        qty: l.qty,
+        target: l.target,
+        size: `${Math.round(l.item.w * 100)}×${Math.round(l.item.d * 100)}×${Math.round(l.item.h * 100)}`,
+        material: materialCN(l.item.material),
+        color: l.item.color,
+        specs: itemSpecsCN(l.item, m, s.design.household),
+      })),
       targetCny: lineValue(rfq.lines),
       leadDays: rfq.leadDays,
       latestDeposit,
@@ -112,7 +139,18 @@ export function factoryInbox(factory: string, sources: InboxSource[], today: str
       urgency,
       tags,
       status: quote?.accepted ? "accepted" : quote ? "quoted" : "new",
-      quote: quote ? { totalCny: Math.round(rfq.lines.reduce((n, l) => n + (byId.get(l.item.id) ?? 0) * l.qty, 0)), leadDays: quote.leadDays, at: quote.createdAt } : undefined,
+      quote: quote
+        ? {
+            totalCny: Math.round(quoteLinesSum + extrasTotal),
+            ...(extrasTotal > 0 ? { extrasTotal } : {}),
+            ...(quote.taxMode ? { taxMode: quote.taxMode } : {}),
+            leadDays: quote.leadDays,
+            revision: quote.revision,
+            needsReconfirm: quote.needsReconfirm,
+            at: quote.createdAt,
+          }
+        : undefined,
+      ...(diff ? { diff } : {}),
     });
   }
   const statusRank: Record<InboxStatus, number> = { new: 0, quoted: 1, accepted: 2 };
@@ -169,19 +207,73 @@ export function inboxInsights(rfqs: InboxRfq[]): InboxInsights {
   };
 }
 
-export type FactoryGroup = { id: string; estate: string; dest: string; households: number; cutoff: string; status: "open" | "closed"; lines: { id: string; nameCN: string; total: number; households: number }[]; qty: number; targetCny: number };
+export type FactoryGroupLine = {
+  id: string;
+  nameCN: string;
+  total: number;
+  households: number;
+  size: string;
+  material: string;
+  color: string;
+  target: number;
+};
 
-/** 同楼盘拼单里有这家工厂的款：只给户数和合并数量 */
-export function factoryGroups(factory: string, groups: { g: GroupOrder; members: GroupMember[]; market: string; estate: string }[], today: string): FactoryGroup[] {
+export type FactoryGroup = {
+  id: string;
+  estate: string;
+  dest: string;
+  households: number;
+  cutoff: string;
+  status: "open" | "closed";
+  leadDays: number;
+  lines: FactoryGroupLine[];
+  qty: number;
+  targetCny: number;
+  quote?: GroupFactoryQuote;
+  eval?: GroupQuoteEval;
+};
+
+/** 同楼盘拼单里有这家工厂的款：只给户数和合并数量，附已提交的拼单阶梯报价及计算结果 */
+export function factoryGroups(
+  factory: string,
+  groups: { g: GroupOrder; members: GroupMember[]; market: string; estate: string }[],
+  today: string,
+  quotes: GroupFactoryQuote[] = [],
+): FactoryGroup[] {
+  const quoteByGroup = new Map(quotes.filter((q) => q.factory === factory).map((q) => [q.groupId, q]));
   return groups.flatMap(({ g, members, market, estate }) => {
     if (members.length < 2) return [];
     const mine = groupRfqs(g, members, market, estate).find((r) => factoryName(r.factory) === factory);
     if (!mine) return [];
-    const lines = mine.lines.map((l) => ({ id: l.itemId, nameCN: l.nameCN, total: l.total, households: Object.keys(l.byHousehold).length }));
+    const lines: FactoryGroupLine[] = mine.lines.map((l) => {
+      const it = findItem(l.itemId)!;
+      return {
+        id: l.itemId,
+        nameCN: l.nameCN,
+        total: l.total,
+        households: Object.keys(l.byHousehold).length,
+        size: `${Math.round(it.w * 100)}×${Math.round(it.d * 100)}×${Math.round(it.h * 100)}`,
+        material: materialCN(it.material),
+        color: it.color,
+        target: targetPrice(it),
+      };
+    });
+    const leadDays = Math.max(...mine.lines.map((l) => findItem(l.itemId)?.leadDays ?? 20));
+    const q = quoteByGroup.get(g.id);
+    const ev = q ? evaluateGroupQuote(q, mine, members.length) : undefined;
     return [{
-      id: g.id, estate, dest: CN_NAME[market] ?? market, households: members.length, cutoff: g.cutoff, status: groupStatus(g, today), lines,
+      id: g.id,
+      estate,
+      dest: CN_NAME[market] ?? market,
+      households: members.length,
+      cutoff: g.cutoff,
+      status: groupStatus(g, today),
+      leadDays,
+      lines,
       qty: lines.reduce((s, l) => s + l.total, 0),
       targetCny: mine.lines.reduce((s, l) => s + l.total * targetPrice(findItem(l.itemId)!), 0),
+      ...(q ? { quote: q } : {}),
+      ...(ev ? { eval: ev } : {}),
     }];
   });
 }
@@ -197,12 +289,63 @@ export function deskBrief(rfqs: InboxRfq[], groups: FactoryGroup[]): string[] {
     const urgent = open.find((r) => r.urgency === "late" || r.urgency === "tight");
     if (urgent?.latestDeposit) out.push(`最急的是 ${urgent.no}（送往${urgent.dest}${urgent.estate ? `，${urgent.estate}` : ""}）：业主最晚 ${urgent.latestDeposit} 要下定金，请优先回价。`);
   } else if (rfqs.length) out.push("询价单都已经回过价了。业主采用后会在这里显示「已采用」。");
+  const changed = rfqs.filter((r) => r.diff);
+  if (changed.length) {
+    out.push(`有 ${changed.length} 张单（如 ${changed[0].no}）在发单后业主改动了方案，请核对明细变动后再排产或重报。`);
+  }
   const g = groups.find((x) => x.status === "open");
-  if (g) out.push(`${g.estate} 有 ${g.households} 户在拼单，你家的款合计 ${g.qty} 件，${g.cutoff} 截单；可以按合并数量报阶梯价。`);
+  if (g) {
+    out.push(
+      g.quote
+        ? `${g.estate} 有 ${g.households} 户拼单（合计 ${g.qty} 件，${g.cutoff} 截单），你已提交阶梯价，可随时调整档位促成团。`
+        : `${g.estate} 有 ${g.households} 户在拼单，你家的款合计 ${g.qty} 件，${g.cutoff} 截单；可以直接在下方提交满户阶梯价，吸引邻居进团。`,
+    );
+  }
   const top = rfqs.flatMap((r) => r.tags).filter((t) => /^(带电|美国|儿童产品)/.test(t));
   if (top.length) {
     const list = [...new Set(top.map((t) => (t.startsWith("带电") ? "带电产品" : t.split("：")[0])))].join("、");
     out.push(`注意：请在报价里写明${list}${/[A-Za-z0-9]$/.test(list) ? " " : ""}的认证或测试要求。`);
   }
   return out;
+}
+
+/** 一键复制给车间师傅 / 财务的简体中文核价与排产单（不含任何业主隐私和方案 id） */
+export function workshopCopyText(r: InboxRfq): string {
+  const head = [
+    `【车间核价 / 排产单】${r.no}`,
+    `出口目的地：${r.dest}${r.estate ? `（${r.estate}）` : ""} | 总计：${r.qty} 件 / ${r.lines.length} 款`,
+    `要求交期：${r.leadDays} 天内出货${r.latestWarehouse ? ` | 最晚交集货仓：${r.latestWarehouse}` : ""}`,
+    ...(r.tags.length ? [`整单注意点：${r.tags.join("；")}`] : []),
+    "",
+    "明细：",
+    ...r.lines.map((l, i) => `${i + 1}. [${l.id}] ${l.nameCN} × ${l.qty} | ${l.size}cm | ${l.material} | 色号 ${l.color} | 目标价 ¥${l.target}${l.specs.length ? `\n   工艺要求：${l.specs.join("；")}` : ""}`),
+  ];
+  return head.join("\n");
+}
+
+const csvCell = (v: string | number | undefined) => {
+  const s = String(v ?? "");
+  return /[",\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+};
+
+/** 导出工作台询价列表为 CSV（带 UTF-8 BOM，Excel 直接打开不乱码，不含业主隐私和方案 id） */
+export function inboxToCsv(rfqs: InboxRfq[]): string {
+  const statusCN: Record<InboxStatus, string> = { new: "待回价", quoted: "已回价", accepted: "业主已采用" };
+  const header = ["询价单号", "状态", "目的地", "楼盘", "件数", "款数", "目标货值(元)", "已报总价(元)", "税票类型", "要求交期(天)", "最晚送仓日", "需求要点", "款号明细"];
+  const rows = rfqs.map((r) => [
+    r.no,
+    statusCN[r.status],
+    r.dest,
+    r.estate ?? "",
+    r.qty,
+    r.lines.length,
+    r.targetCny,
+    r.quote?.totalCny ?? "",
+    r.quote?.taxMode === "vat13" ? "含13%专票" : r.quote?.taxMode === "ex_tax" ? "出厂未税" : "",
+    r.leadDays,
+    r.latestWarehouse ?? "",
+    r.tags.join(" / "),
+    r.lines.map((l) => `${l.id} ${l.nameCN}×${l.qty}`).join("；"),
+  ]);
+  return "\uFEFF" + [header, ...rows].map((row) => row.map(csvCell).join(",")).join("\r\n");
 }

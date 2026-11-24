@@ -1,0 +1,25 @@
+import { expect, test } from "@playwright/test";
+import { readMeta, trackPageErrors } from "./helpers";
+
+test("mobile E2E (390x844): factory reply & desk pages fit viewport cleanly without horizontal overflow", async ({ page }) => {
+  const errors = trackPageErrors(page);
+  const meta = readMeta();
+
+  // 1. 手机微信端打开在线回价页（未回价单）：无横向滚动条、表格切为逐品卡片、可一键填入目标价
+  await page.goto(meta.openReplyPath);
+  await expect(page.locator(".factory-form")).toBeVisible();
+  const replyOverflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+  expect(replyOverflow).toBeLessThanOrEqual(2);
+
+  await page.getByRole("button", { name: "一键按目标价填入" }).click();
+  const firstInput = page.locator(".factory-table tbody tr").first().locator('input[type="number"]').first();
+  expect(Number(await firstInput.inputValue())).toBeGreaterThan(0);
+
+  // 2. 手机端打开工厂工作台：无横向溢出、标题与筛选可见
+  await page.goto(meta.mulinDeskPath);
+  await expect(page.locator("h1")).toContainText("Shunde Mulin Furniture");
+  const deskOverflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+  expect(deskOverflow).toBeLessThanOrEqual(2);
+
+  expect(errors).toEqual([]);
+});

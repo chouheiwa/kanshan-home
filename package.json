@@ -8,6 +8,9 @@
     "start": "next start",
     "typecheck": "tsc --noEmit",
     "test": "tsx --test scripts/*.test.ts",
+    "test:e2e": "NEXT_DIST_DIR=.next-build next build --turbopack && playwright test",
+    "test:e2e:fast": "playwright test",
+    "test:e2e:headed": "playwright test --headed",
     "check": "tsc --noEmit && npm test",
     "fill-hant": "tsx scripts/fill-hant.ts"
   },
@@ -26,6 +29,7 @@
     "three": "0.187.0"
   },
   "devDependencies": {
+    "@playwright/test": "^1.65.1",
     "@types/node": "^20",
     "@types/react": "^19",
     "@types/react-dom": "^19",

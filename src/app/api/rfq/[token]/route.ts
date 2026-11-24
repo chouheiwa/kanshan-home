@@ -1,18 +1,25 @@
 // 工厂凭询价单 token 在线回价。token 只对应一张询价单：只能提交这张单的报价，拿不到方案的其他内容。
 import { LIMITS, clientKey, limited } from "@/lib/rateLimit";
-import { loadDesign, resolveRfqToken } from "@/lib/home/store";
-import { buildRfqs } from "@/lib/home/rfq";
+import { loadDesign, resolveRfqToken, saveFactoryTemplate, saveRfqSnapshot } from "@/lib/home/store";
+import { buildRfqs, rfqFromSnapshot, snapshotRfq } from "@/lib/home/rfq";
 import { object } from "@/lib/home/importPlan";
 import { BodyTooLarge, readBody } from "@/lib/requestBody";
 import { QuoteInputError, submitQuote } from "@/lib/home/quoteSubmit";
+import type { FactoryTemplate } from "@/lib/home/types";
 
 export async function POST(req: Request, ctx: { params: Promise<{ token: string }> }) {
-  const blocked = limited([LIMITS.factory, (await ctx.params).token], [LIMITS.create, clientKey(req)]);
+  const token = (await ctx.params).token;
+  const blocked = limited([LIMITS.factory, token], [LIMITS.create, clientKey(req)]);
   if (blocked) return blocked;
-  const ref = resolveRfqToken((await ctx.params).token);
+  const ref = resolveRfqToken(token);
   const d = ref ? await loadDesign(ref.designId) : null;
-  const rfq = d && ref ? buildRfqs(d).find((r) => r.no === ref.rfqNo) : undefined;
-  if (!ref || !rfq) return Response.json({ error: "询价单不存在或已失效。" }, { status: 404 });
+  const currentRfq = d && ref ? buildRfqs(d).find((r) => r.no === ref.rfqNo) : undefined;
+  const rfq = currentRfq && (!ref?.snapshot || currentRfq.factory === ref.snapshot.factory)
+    ? currentRfq
+    : ref?.snapshot
+    ? rfqFromSnapshot(ref.snapshot)
+    : undefined;
+  if (!ref || !d || !rfq) return Response.json({ error: "询价单不存在或已失效。" }, { status: 404 });
   let input: Record<string, unknown>;
   try {
     input = object(JSON.parse((await readBody(req, 64 * 1024)).toString("utf8")));
@@ -20,9 +27,26 @@ export async function POST(req: Request, ctx: { params: Promise<{ token: string 
     return Response.json({ error: "提交内容无效。" }, { status: e instanceof BodyTooLarge ? 413 : 400 });
   }
   try {
-    const out = await submitQuote(ref.designId, rfq, input, "form");
+    const out = await submitQuote(ref.designId, rfq, input, "form", { allowRevision: input.allowRevision === true });
     if (!out) return Response.json({ error: "询价单不存在或已失效。" }, { status: 404 });
-    return Response.json({ ok: true, rfqNo: rfq.no }); // 不回传方案、预算或审阅结果
+    // 如果按最新方案提交了报价，同步更新快照，避免下次继续报差异
+    if (currentRfq && currentRfq.factory === rfq.factory) {
+      saveRfqSnapshot(token, snapshotRfq(currentRfq, d.market, d.household));
+    }
+    // 可选：保存为本厂默认回价条款模板（跨单一键套用）
+    if (input.saveTemplate === true) {
+      const q = out.quote;
+      const tpl: FactoryTemplate = {
+        ...(q.taxMode ? { taxMode: q.taxMode } : {}),
+        ...(q.deposit !== undefined ? { deposit: Math.round(q.deposit * 100) } : {}),
+        ...(q.packaging ? { packaging: q.packaging } : {}),
+        ...(q.certs ? { certs: q.certs } : {}),
+        ...(q.validDays ? { validDays: q.validDays } : {}),
+        ...(q.notes ? { notes: q.notes } : {}),
+      };
+      saveFactoryTemplate(rfq.factory, tpl);
+    }
+    return Response.json({ ok: true, rfqNo: rfq.no, revision: out.quote.revision ?? 1, needsReconfirm: !!out.quote.needsReconfirm }); // 不回传方案、预算或审阅结果
   } catch (e) {
     if (e instanceof QuoteInputError) return Response.json({ error: e.message }, { status: e.status });
     throw e;
