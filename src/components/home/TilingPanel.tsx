@@ -3,7 +3,7 @@
 // C-end homeowner tiling & flooring studio: interactive 2D tile layout overlay, per-room material/size/pattern picker,
 // door-joint toggle (通铺/过门石/对缝/压边条), one-click deterministic origin optimizer, wall-elevation tiling + MEP drill holes,
 // and live offcut-reusing BOM in all 4 languages + metric/imperial units.
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { tr } from "@/lib/home/electric/labels";
 import { electricalPlan } from "@/lib/home/electric/plan";
 import { plumbingPlan } from "@/lib/home/plumbing/plan";
@@ -134,11 +134,16 @@ export function TilingPanel({ fp, design, lang, catalog, locked, onSave }: Props
   const [selectedWallIdx, setSelectedWallIdx] = useState<number>(0);
 
   // Sync draft when design.tiling changes from outside (e.g. AI agent call or floorplan switch)
+  const savingSelfRef = useRef(false);
   const tilingKey = JSON.stringify(design.tiling ?? null) + "|" + fp.id;
   useEffect(() => {
     setDraft(design.tiling ? structuredClone(design.tiling) : defaultTilingSettings(fp));
     setDirty(false);
-    setSaveState(null);
+    if (savingSelfRef.current) {
+      savingSelfRef.current = false;
+    } else {
+      setSaveState(null);
+    }
     if (!fp.rooms.some((r) => r.id === selectedRoomId)) {
       setSelectedRoomId(fp.rooms[0]?.id ?? "");
     }
@@ -219,7 +224,9 @@ export function TilingPanel({ fp, design, lang, catalog, locked, onSave }: Props
   const handleSave = async () => {
     if (locked || saveState === "saving") return;
     setSaveState("saving");
+    savingSelfRef.current = true;
     const ok = await onSave(draft);
+    if (!ok) savingSelfRef.current = false;
     setSaveState(ok ? "saved" : "failed");
     if (ok) setDirty(false);
   };

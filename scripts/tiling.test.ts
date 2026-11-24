@@ -33,6 +33,7 @@ import {
 import type { Design, Floorplan, Placement, Pt } from "../src/lib/home/types";
 import { wallElevation, wallIndex } from "../src/lib/home/walls";
 import { runTool } from "../src/lib/agent/tools";
+import { buildRenderScene } from "../src/lib/render/scene";
 
 process.env.KANSHAN_DB = ":memory:";
 
@@ -430,4 +431,32 @@ test("renoQuote audit: classifies floor_tiling, wall_tiling, skirting, grout and
   assert.equal(norm.qtyUnit, "sqft");
   assert.ok(Math.abs((norm.qty ?? 0) - 538.2) < 0.2);
   assert.ok(Math.abs((norm.unit ?? 0) - 13.94) < 0.1);
+});
+
+test("render scene sync: passes per-room floorTiling & wallTiling when design.tiling is set and omits them when absent", () => {
+  const baseDesign: Design = {
+    id: "render-tiling-test",
+    createdAt: Date.now(),
+    market: "SG",
+    lang: "en",
+    floorplanId: hdb.id,
+    placements: [],
+    messages: [],
+    notes: [],
+  };
+
+  // Without design.tiling -> clean fallback (no floorTiling/wallTiling emitted)
+  const fallbackScene = buildRenderScene(baseDesign, "living", "preview", "/tmp/out.png");
+  assert.equal(fallbackScene.rooms.length, hdb.rooms.length);
+  assert.ok(fallbackScene.rooms.every((r) => r.floorTiling === undefined && r.wallTiling === undefined));
+
+  // With design.tiling -> per-room floorTiling & enabled wallTiling synced into RenderScene.rooms[]
+  const tiledDesign: Design = { ...baseDesign, tiling: defaultTilingSettings(hdb) };
+  const tiledScene = buildRenderScene(tiledDesign, "living", "preview", "/tmp/out-tiled.png");
+  const living = tiledScene.rooms.find((r) => r.id === "living");
+  assert.ok(living?.floorTiling, "living room floorTiling should be present");
+  assert.equal(living!.floorTiling!.tileW, tiledDesign.tiling!.rooms!.living.tileW);
+  const bath = tiledScene.rooms.find((r) => r.kind === "bathroom");
+  assert.ok(bath?.wallTiling, "bathroom enabled wallTiling should be synced");
+  assert.ok(bath!.wallTiling!.tileW > 0 && bath!.wallTiling!.tileH > 0);
 });

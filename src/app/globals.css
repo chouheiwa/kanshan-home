@@ -1338,3 +1338,5 @@ picture.kanshan { display: contents; }
 .tiling-kpi b { font-size: 17px; color: var(--ink); }
 .tiling-explain { margin-top: 10px; }
 .tiling-explain summary { cursor: pointer; font-weight: 500; }
+.ex-tiling-meta { display: flex; flex-wrap: wrap; gap: 6px 14px; margin: 8px 0 12px; font-size: 13px; color: var(--ink-2); }
+.ex-tiling-meta b { color: var(--ink); font-variant-numeric: tabular-nums; }

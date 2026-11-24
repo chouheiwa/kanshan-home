@@ -6,8 +6,34 @@ import { designFloorplan } from "../home/floorplan";
 import { footprint } from "../home/layout";
 import { WALL_H, doorGaps, photoCamera, wallSegments, windowFor } from "../home/geometry";
 import type { Design, Finishes, Pt, Room } from "../home/types";
+import type { TilingMaterial, TilingPattern, WallTilingPattern } from "../home/tiling/types";
 
 export type RenderQuality = "preview" | "final" | "panorama";
+
+export type RenderRoomFloorTiling = {
+  material: TilingMaterial;
+  tileW: number;
+  tileH: number;
+  pattern: TilingPattern;
+  groutMm: number;
+  groutColor: string;
+  color: string;
+  originX?: number;
+  originZ?: number;
+  rotationDeg?: number;
+};
+
+export type RenderRoomWallTiling = {
+  material: TilingMaterial;
+  tileW: number;
+  tileH: number;
+  pattern: WallTilingPattern;
+  groutMm: number;
+  groutColor: string;
+  color: string;
+  bottomM?: number;
+  topM?: number;
+};
 
 export type RenderScene = {
   output: string;
@@ -15,7 +41,13 @@ export type RenderScene = {
   finishes?: Finishes;
   camera: { panorama?: boolean; pos: [number, number, number]; target: [number, number, number]; fovV: number };
   wallHeight: number;
-  rooms: { kind: Room["kind"]; polygon: Pt[] }[];
+  rooms: {
+    id?: string;
+    kind: Room["kind"];
+    polygon: Pt[];
+    floorTiling?: RenderRoomFloorTiling;
+    wallTiling?: RenderRoomWallTiling;
+  }[];
   walls: { a: Pt; b: Pt }[];
   doors: { a: Pt; b: Pt }[];
   windows: { a: Pt; b: Pt; inward: Pt; sill: number; height: number }[];
@@ -72,7 +104,46 @@ export function buildRenderScene(design: Design, roomId: string, quality: Render
     finishes: design.finishes,
     camera: { ...cam, panorama: quality === "panorama", fovV: room.area < 20 ? 66 : 58 }, // 小房间用更广的视角
     wallHeight: WALL_H,
-    rooms: fp.rooms.map((r) => ({ kind: r.kind, polygon: r.polygon })),
+    rooms: fp.rooms.map((r) => {
+      const ft = design.tiling?.rooms?.[r.id];
+      const wt = design.tiling?.walls?.[r.id];
+      return {
+        id: r.id,
+        kind: r.kind,
+        polygon: r.polygon,
+        ...(ft
+          ? {
+              floorTiling: {
+                material: ft.material,
+                tileW: ft.tileW,
+                tileH: ft.tileH,
+                pattern: ft.pattern,
+                groutMm: ft.groutMm,
+                groutColor: ft.groutColor,
+                color: ft.color,
+                originX: ft.originX,
+                originZ: ft.originZ,
+                rotationDeg: ft.rotationDeg,
+              },
+            }
+          : {}),
+        ...(wt?.enabled
+          ? {
+              wallTiling: {
+                material: wt.material,
+                tileW: wt.tileW,
+                tileH: wt.tileH,
+                pattern: wt.pattern,
+                groutMm: wt.groutMm,
+                groutColor: wt.groutColor,
+                color: wt.color,
+                bottomM: wt.bottomM,
+                topM: wt.topM,
+              },
+            }
+          : {}),
+      };
+    }),
     walls: wallSegments(fp),
     doors: doorGaps(fp),
     windows,

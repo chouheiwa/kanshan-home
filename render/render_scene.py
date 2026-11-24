@@ -95,6 +95,11 @@ def lin(hexstr):
     return tuple(((v / 12.92) if v <= 0.04045 else ((v + 0.055) / 1.055) ** 2.4) for v in c) + (1.0,)
 
 
+def darker(hexstr, k=0.75):
+    h = hexstr.lstrip("#")
+    return "#" + "".join(f"{max(0, min(255, int(int(h[i:i+2], 16) * k))):02x}" for i in (0, 2, 4))
+
+
 def principled(name, color="#ffffff", rough=0.5, metallic=0.0, sheen=0.0, coat=0.0):
     m = bpy.data.materials.new(name)
     m.use_nodes = True
@@ -251,6 +256,148 @@ def mat_image(folder, scale, tag, fallback_color="#c9a27a"):
     return m
 
 
+def _tiling_brick_material(name, spec, is_wall=False):
+    """基于 room floorTiling / wallTiling 参数生成程序化 Brick / Wood 材质节点"""
+    material = spec.get("material", "porcelain")
+    pattern = spec.get("pattern", "straight")
+    tile_w = max(0.05, float(spec.get("tileW", 600)) / 1000.0)
+    tile_h = max(0.05, float(spec.get("tileH", 600)) / 1000.0)
+    grout_m = max(0.0, float(spec.get("groutMm", 2.0)) / 1000.0)
+    color = spec.get("color", "#e8e3da")
+    grout_color = spec.get("groutColor", "#cfc9be")
+    ox = float(spec.get("originX") or 0.0)
+    oz = float(spec.get("originZ") or 0.0)
+    rot_deg = float(spec.get("rotationDeg") or 0.0)
+
+    key = ("tiling", is_wall, material, pattern, round(tile_w, 4), round(tile_h, 4), round(grout_m, 4), color, grout_color, round(ox, 3), round(oz, 3), round(rot_deg, 1))
+    if key in _cache:
+        return _cache[key]
+
+    if material == "wood":
+        rough, coat = 0.38, 0.18
+    elif material == "porcelain":
+        rough, coat = 0.22, 0.25
+    elif material == "ceramic":
+        rough, coat = 0.30, 0.20
+    elif material == "stone":
+        rough, coat = 0.46, 0.06
+    else:
+        rough, coat = 0.52, 0.04
+
+    m, b = principled(name, color, rough=rough, coat=coat)
+    nt = m.node_tree
+    tc = nt.nodes.new("ShaderNodeTexCoord")
+
+    vec_out = tc.outputs["Object"]
+    if is_wall:
+        # 墙面贴砖面板的局部坐标：X=沿墙水平方向，Z=竖直高度 → 映射到 Brick 的 (X, Y)
+        sep = nt.nodes.new("ShaderNodeSeparateXYZ")
+        comb = nt.nodes.new("ShaderNodeCombineXYZ")
+        nt.links.new(tc.outputs["Object"], sep.inputs["Vector"])
+        if pattern == "vbrick":
+            nt.links.new(sep.outputs["Z"], comb.inputs["X"])
+            nt.links.new(sep.outputs["X"], comb.inputs["Y"])
+        else:
+            nt.links.new(sep.outputs["X"], comb.inputs["X"])
+            nt.links.new(sep.outputs["Z"], comb.inputs["Y"])
+        nt.links.new(sep.outputs["Y"], comb.inputs["Z"])
+        vec_out = comb.outputs["Vector"]
+
+    mp = nt.nodes.new("ShaderNodeMapping")
+    if not is_wall:
+        mp.inputs["Location"].default_value = (-ox, oz, 0.0)
+        angle = math.radians(rot_deg + (45.0 if pattern == "diagonal" else 0.0))
+        mp.inputs["Rotation"].default_value = (0.0, 0.0, angle)
+    nt.links.new(vec_out, mp.inputs["Vector"])
+
+    brick = nt.nodes.new("ShaderNodeTexBrick")
+    if pattern in ("brick", "vbrick"):
+        brick.offset = 0.5
+        brick.offset_frequency = 2
+    elif pattern == "stagger_369":
+        brick.offset = 1.0 / 3.0
+        brick.offset_frequency = 3
+    else:
+        brick.offset = 0.0
+        brick.offset_frequency = 2
+    brick.inputs["Scale"].default_value = 1.0
+    if is_wall and pattern == "vbrick":
+        brick.inputs["Brick Width"].default_value = tile_h
+        brick.inputs["Row Height"].default_value = tile_w
+    else:
+        brick.inputs["Brick Width"].default_value = tile_w
+        brick.inputs["Row Height"].default_value = tile_h
+    brick.inputs["Mortar Size"].default_value = max(0.0008, grout_m) if grout_m > 0 else 0.0005
+    brick.inputs["Mortar Smooth"].default_value = 0.1
+    brick.inputs["Color1"].default_value = lin(color)
+    brick.inputs["Color2"].default_value = lin(darker(color, 0.89 if material == "wood" else 0.94))
+    brick.inputs["Mortar"].default_value = lin(grout_color)
+    nt.links.new(mp.outputs["Vector"], brick.inputs["Vector"])
+
+    if material == "wood":
+        # 木地板 / 木纹砖：叠加沿板长方向的程序化木纹波浪纹理
+        wmp = nt.nodes.new("ShaderNodeMapping")
+        wmp.inputs["Scale"].default_value = (1.6, 12.0, 1.0)
+        nt.links.new(mp.outputs["Vector"], wmp.inputs["Vector"])
+        wave = nt.nodes.new("ShaderNodeTexWave")
+        wave.wave_type = "BANDS"
+        wave.bands_direction = "Y"
+        wave.inputs["Scale"].default_value = 2.8
+        wave.inputs["Distortion"].default_value = 4.5
+        wave.inputs["Detail"].default_value = 4.0
+        nt.links.new(wmp.outputs["Vector"], wave.inputs["Vector"])
+
+        ramp = nt.nodes.new("ShaderNodeValToRGB")
+        ramp.color_ramp.elements[0].color = (0.76, 0.72, 0.68, 1.0)
+        ramp.color_ramp.elements[1].color = (1.0, 1.0, 1.0, 1.0)
+        nt.links.new(wave.outputs["Fac"], ramp.inputs["Fac"])
+
+        mix = nt.nodes.new("ShaderNodeMix")
+        mix.data_type = "RGBA"
+        mix.blend_type = "MULTIPLY"
+        mix.inputs["Factor"].default_value = 0.35
+        nt.links.new(brick.outputs["Color"], mix.inputs["A"])
+        nt.links.new(ramp.outputs["Color"], mix.inputs["B"])
+        nt.links.new(mix.outputs["Result"], b.inputs["Base Color"])
+    else:
+        # 瓷砖 / 岩板 / 石材：叠加细微石纹噪点
+        noise = nt.nodes.new("ShaderNodeTexNoise")
+        noise.inputs["Scale"].default_value = 42.0 if material == "stone" else 5.5
+        noise.inputs["Detail"].default_value = 5.0
+        nt.links.new(mp.outputs["Vector"], noise.inputs["Vector"])
+
+        ramp = nt.nodes.new("ShaderNodeValToRGB")
+        ramp.color_ramp.elements[0].color = lin(darker(color, 0.86 if material == "stone" else 0.92))
+        ramp.color_ramp.elements[1].color = lin(color)
+        nt.links.new(noise.outputs["Fac"], ramp.inputs["Fac"])
+
+        mix = nt.nodes.new("ShaderNodeMix")
+        mix.data_type = "RGBA"
+        mix.blend_type = "MIX"
+        mix.inputs["Factor"].default_value = 0.14 if material == "stone" else 0.08
+        nt.links.new(brick.outputs["Color"], mix.inputs["A"])
+        nt.links.new(ramp.outputs["Color"], mix.inputs["B"])
+        nt.links.new(mix.outputs["Result"], b.inputs["Base Color"])
+
+    bump = nt.nodes.new("ShaderNodeBump")
+    bump.invert = True
+    bump.inputs["Strength"].default_value = 0.08
+    bump.inputs["Distance"].default_value = 0.004
+    nt.links.new(brick.outputs["Fac"], bump.inputs["Height"])
+    nt.links.new(bump.outputs["Normal"], b.inputs["Normal"])
+
+    _cache[key] = m
+    return m
+
+
+def mat_tiling_floor(spec):
+    return _tiling_brick_material("tiling_floor", spec, is_wall=False)
+
+
+def mat_tiling_wall(spec):
+    return _tiling_brick_material("tiling_wall", spec, is_wall=True)
+
+
 # ---------------------------------------------------------------- 几何工具
 
 
@@ -338,7 +485,11 @@ if finishes.get("floor") == "walnut":
 elif finishes.get("floor") == "tile":
     wood = tiles
 for i, r in enumerate(S["rooms"]):
-    floor_mat = wood if r["kind"] in ("living", "bedroom", "other") else tiles
+    ft = r.get("floorTiling")
+    if ft:
+        floor_mat = mat_tiling_floor(ft)
+    else:
+        floor_mat = wood if r["kind"] in ("living", "bedroom", "other") else tiles
     poly_mesh(f"floor_{i}", r["polygon"], 0.0, mat=floor_mat)
 
 # 整个户型包围盒上加一块屋顶、下加一块地基，堵住房间之间的漏光缝
@@ -363,6 +514,65 @@ for i, s in enumerate(S["walls"]):
     bb = box(f"base_{i}", (L + T, 0.09, T + 0.02), (mx, 0.045, mz), base_mat)
     bb.rotation_euler = (0, 0, ang)
     walls.append((w, a, b))
+
+# 房间墙面贴砖饰面板（仅当 room.wallTiling 存在时启用，默认无缝回退到 finishes 乳胶漆墙面）
+for ri, r in enumerate(S["rooms"]):
+    wt = r.get("wallTiling")
+    if not wt:
+        continue
+    pts = r["polygon"]
+    if len(pts) < 3:
+        continue
+    # 估算多边形有向面积以确定每条边的朝内法线
+    area2 = sum(pts[k]["x"] * pts[(k + 1) % len(pts)]["z"] - pts[(k + 1) % len(pts)]["x"] * pts[k]["z"] for k in range(len(pts)))
+    sign = 1.0 if area2 >= 0 else -1.0
+    bottom_m = max(0.0, float(wt.get("bottomM") or 0.0))
+    top_m = min(H, float(wt.get("topM") or H))
+    h_span = top_m - bottom_m
+    if h_span <= 0.05:
+        continue
+    wmat = mat_tiling_wall(wt)
+    inset = T / 2 + 0.003
+    for ei in range(len(pts)):
+        a = pts[ei]
+        b = pts[(ei + 1) % len(pts)]
+        L = math.hypot(b["x"] - a["x"], b["z"] - a["z"])
+        if L <= 0.12:
+            continue
+        ux, uz = (b["x"] - a["x"]) / L, (b["z"] - a["z"]) / L
+        # 朝房间内部法线
+        nx, nz = -uz * sign, ux * sign
+        ang = math.atan2(b["z"] - a["z"], b["x"] - a["x"])
+        # 挖除本墙段上的门洞（0–2.1m 高度区间）
+        cuts = []
+        if bottom_m < 2.1:
+            for dg in S.get("doors", []):
+                da, db = dg["a"], dg["b"]
+                dmx, dmz = (da["x"] + db["x"]) / 2, (da["z"] + db["z"]) / 2
+                dist = abs((dmx - a["x"]) * -uz + (dmz - a["z"]) * ux)
+                if dist < 0.2:
+                    t0 = (da["x"] - a["x"]) * ux + (da["z"] - a["z"]) * uz
+                    t1 = (db["x"] - a["x"]) * ux + (db["z"] - a["z"]) * uz
+                    s0, s1 = max(0.0, min(t0, t1)), min(L, max(t0, t1))
+                    if s1 - s0 > 0.05:
+                        cuts.append((s0, s1))
+        cuts.sort()
+        spans = []
+        cur = 0.0
+        for s0, s1 in cuts:
+            if s0 > cur + 0.04:
+                spans.append((cur, s0))
+            cur = max(cur, s1)
+        if L > cur + 0.04:
+            spans.append((cur, L))
+        for si, (s0, s1) in enumerate(spans):
+            sl = s1 - s0
+            sm = (s0 + s1) / 2
+            px = a["x"] + ux * sm + nx * inset
+            pz = a["z"] + uz * sm + nz * inset
+            panel = box(f"wall_tile_{ri}_{ei}_{si}", (sl, h_span, 0.004), (px, bottom_m + h_span / 2, pz), wmat)
+            panel.rotation_euler = (0, 0, ang)
+            walls.append((panel, a, b))
 
 # 门楣：门洞 2.1m 以上补墙
 for i, dg in enumerate(S.get("doors", [])):
@@ -481,11 +691,6 @@ WOODY = ("oak", "walnut", "wood", "bamboo", "pine", "veneer")
 
 def woody(m):
     return any(w in m.lower() for w in WOODY)
-
-
-def darker(hexstr, k=0.75):
-    h = hexstr.lstrip("#")
-    return "#" + "".join(f"{max(0, min(255, int(int(h[i:i+2], 16) * k))):02x}" for i in (0, 2, 4))
 
 
 def item_root(it):

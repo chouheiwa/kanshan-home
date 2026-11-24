@@ -16,7 +16,8 @@ import { buildTimeline, STEP_LABEL, timelineSummary } from "@/lib/home/timeline"
 import { arrivalChecklist, QC_GENERAL, qcChecklist } from "@/lib/home/checklists";
 import { reviewQuote } from "@/lib/home/quotes";
 import { shareArticle } from "@/lib/home/share";
-import { fmtArea, fmtDims, fmtVolume, unitsOf } from "@/lib/home/units";
+import { fmtArea, fmtDims, fmtRoomLen, fmtVolume, unitsOf } from "@/lib/home/units";
+import { fmtTileSize, tilingPlan } from "@/lib/home/tiling";
 import { termsIn } from "@/lib/home/glossary";
 import { listJobs } from "@/lib/render/jobs";
 import { LANGS, type Design, type Lang } from "@/lib/home/types";
@@ -86,6 +87,25 @@ const L = {
   shareHint: { en: "A ready-to-post write-up with your numbers and the Zhihu quotes. Edit before posting.", "zh-Hans": "一篇带数字和知乎引用的实录草稿，发布前可以再改。", "zh-Hant": "一篇有數字同知乎引用嘅實錄草稿，發佈前可以再改。", ja: "数字と知乎の引用入りの下書きです。投稿前に編集できます。" },
   copyArticle: { en: "Copy article", "zh-Hans": "复制文章", "zh-Hant": "複製文章", ja: "記事をコピー" },
   reply: { en: "Factory reply form", "zh-Hans": "工厂在线回价", "zh-Hant": "工廠網上回價", ja: "工場の返信フォーム" },
+  tilingTitle: { en: "Tiling & material BOM", "zh-Hans": "铺砖与主材算料清单", "zh-Hant": "鋪磚與主材算料清單", ja: "タイル割付・資材積算" },
+  tilingRoom: { en: "Room", "zh-Hans": "空间", "zh-Hant": "空間", ja: "部屋" },
+  tilingSpec: { en: "Spec & size", "zh-Hans": "规格编号与尺寸", "zh-Hant": "規格編號與尺寸", ja: "仕様コード・寸法" },
+  tilingNet: { en: "Net area", "zh-Hans": "净面积", "zh-Hant": "淨面積", ja: "正味面積" },
+  tilingBuyBoxes: { en: "Buy / Boxes", "zh-Hans": "采购片数 / 箱数", "zh-Hant": "採購塊數 / 箱數", ja: "購入枚数 / 箱数" },
+  tilingGrout: { en: "Grout", "zh-Hans": "美缝", "zh-Hant": "美縫", ja: "目地" },
+  tilingFloor: { en: "Floor", "zh-Hans": "地面", "zh-Hant": "地面", ja: "床" },
+  tilingWall: { en: "Wall", "zh-Hans": "墙面", "zh-Hant": "牆面", ja: "壁" },
+  tilingSkirting: { en: "Skirting", "zh-Hans": "踢脚线", "zh-Hant": "腳線", ja: "巾木" },
+  tilingThresholds: { en: "Thresholds", "zh-Hans": "过门石", "zh-Hant": "過門石", ja: "沓摺" },
+  tilingStrips: { en: "Transition strips", "zh-Hans": "压边条", "zh-Hant": "壓邊條", ja: "見切り材" },
+  tilingAdhesive: { en: "Adhesive", "zh-Hans": "瓷砖胶", "zh-Hant": "瓷磚膠", ja: "接着剤" },
+  tilingTubes: { en: "tubes", "zh-Hans": "组", "zh-Hant": "支", ja: "本" },
+  tilingBags: { en: "bags", "zh-Hans": "袋", "zh-Hant": "袋", ja: "袋" },
+  tilingPcs: { en: "pcs", "zh-Hans": "片", "zh-Hant": "塊", ja: "枚" },
+  tilingBoxes: { en: "boxes", "zh-Hans": "箱", "zh-Hant": "箱", ja: "箱" },
+  tilingReused: { en: "Offcuts reused", "zh-Hans": "余料复用省砖", "zh-Hant": "餘料復用慳磚", ja: "端材再利用" },
+  tilingDrills: { en: "MEP drill holes", "zh-Hans": "水钻打孔", "zh-Hant": "水鑽開孔", ja: "設備穴あけ" },
+  tilingTotalBuy: { en: "Total buy", "zh-Hans": "建议采购总计", "zh-Hant": "建議採購總計", ja: "購入目安合計" },
   disclaimer: {
     en: "Catalog, factories, prices, exchange rates, freight, duty and tax are sample data for demonstration. Always confirm with the factory, your freight forwarder and local regulations.",
     "zh-Hans": "目录、工厂、价格、汇率、运费、关税、税率均为示意数据，仅作演示。下单前请与工厂、货代确认，并核对当地法规。",
@@ -154,6 +174,17 @@ export default async function ExportView({ d, langParam, mode, shareToken: token
   const hasMep = Boolean(d.electric || d.utilityPoints?.length);
   const mepElec = hasMep ? electricalPlan({ fp, placements: d.placements, utilityPoints: d.utilityPoints, settings: d.electric, market: d.market, lookup: findItem }) : undefined;
   const mepPlumb = hasMep ? plumbingPlan({ fp, utilityPoints: d.utilityPoints, settings: d.electric, market: d.market }) : undefined;
+  const tiling = d.tiling
+    ? tilingPlan({
+        fp,
+        settings: d.tiling,
+        placements: d.placements,
+        lookup: findItem,
+        elecPlan: mepElec,
+        plumbPlan: mepPlumb,
+        ceilingH: d.electric?.ceilingH,
+      })
+    : undefined;
   // 这份导出里出现过的术语，文末统一用白话解释
   const terms = termsIn(...explainBudget(b, m, lang).map((r) => r.how), why.range, ...compliance.map((c) => c.message[lang]), ...rfqs.map((r) => r.text), t("lcl"), t("fclOwn"));
 
@@ -171,6 +202,96 @@ export default async function ExportView({ d, langParam, mode, shareToken: token
   for (const j of listJobs(d.id).filter((j) => j.status === "done" && j.quality !== "panorama").sort((a, b) => (a.quality === b.quality ? b.createdAt - a.createdAt : a.quality === "final" ? -1 : 1)))
     if (!shots.has(j.roomId)) shots.set(j.roomId, j);
   const roomName = (id: string) => fp.rooms.find((r) => r.id === id)?.name[lang] ?? id;
+
+  const tilingSection = tiling ? (
+    <section className="ex-tiling" data-testid="export-tiling-bom">
+      <h2>{t("tilingTitle")}</h2>
+      <div className="ex-tiling-meta">
+        <span>
+          {t("tilingTotalBuy")}: <b>{fmtArea(tiling.bom.totalBuyAreaM2, units)}</b> ·{" "}
+          <b>
+            {tiling.bom.totalBuyTiles} {t("tilingPcs")} / {tiling.bom.totalBoxes} {t("tilingBoxes")}
+          </b>
+          {tiling.bom.totalOffcutSaved > 0 ? ` (${t("tilingReused")} −${tiling.bom.totalOffcutSaved})` : ""}
+        </span>
+        <span>
+          {t("tilingGrout")}:{" "}
+          <b>
+            {tiling.bom.totalGroutTubes} {t("tilingTubes")}
+          </b>{" "}
+          ({fmtRoomLen(tiling.bom.totalGroutLengthM, units)})
+        </span>
+        {tiling.bom.totalAdhesiveBags > 0 && (
+          <span>
+            {t("tilingAdhesive")}:{" "}
+            <b>
+              {tiling.bom.totalAdhesiveBags} {t("tilingBags")}
+            </b>
+          </span>
+        )}
+        <span>
+          {t("tilingSkirting")}: <b>{fmtRoomLen(tiling.bom.skirtingLengthM, units)}</b> ({tiling.bom.skirtingPieces} {t("tilingPcs")})
+        </span>
+        <span>
+          {t("tilingThresholds")}: <b>{tiling.bom.thresholdCount}</b> · {t("tilingStrips")}: <b>{tiling.bom.stripCount}</b>
+        </span>
+        {tiling.bom.drillHoleCount > 0 && (
+          <span>
+            {t("tilingDrills")}: <b>{tiling.bom.drillHoleCount}</b>
+          </span>
+        )}
+      </div>
+      <table className="ex-table">
+        <thead>
+          <tr>
+            <th>{t("tilingRoom")}</th>
+            <th>{t("tilingSpec")}</th>
+            <th className="num">{t("tilingNet")}</th>
+            <th className="num">{t("tilingBuyBoxes")}</th>
+            <th className="num">{t("tilingGrout")}</th>
+          </tr>
+        </thead>
+        <tbody>
+          {tiling.bom.lines.map((line) => {
+            const roomSkirt =
+              line.role === "floor"
+                ? tiling.rooms
+                    .filter((r) => line.roomIds.includes(r.roomId) && r.skirtingLengthM > 0)
+                    .map((r) => `${roomName(r.roomId)} ${fmtRoomLen(r.skirtingLengthM, units)}`)
+                : [];
+            return (
+              <tr key={line.specCode}>
+                <td>
+                  <div>
+                    <span className="chip">{t(line.role === "floor" ? "tilingFloor" : "tilingWall")}</span>{" "}
+                    {line.roomIds.map(roomName).join(" · ")}
+                  </div>
+                  {roomSkirt.length > 0 && (
+                    <div className="muted tiny">
+                      {t("tilingSkirting")}: {roomSkirt.join(" · ")}
+                    </div>
+                  )}
+                </td>
+                <td>
+                  <div>
+                    <b>{line.specCode}</b> · {line.label[lang]}
+                  </div>
+                  <div className="muted tiny">{fmtTileSize(line.tileW, line.tileH, units)}</div>
+                </td>
+                <td className="num">{fmtArea(line.netAreaM2, units)}</td>
+                <td className="num">
+                  <b>{line.buyCount}</b> <span className="muted tiny">(+{line.wastagePct}%)</span> / {line.boxes}
+                </td>
+                <td className="num">
+                  {line.groutTubes > 0 ? `${line.groutTubes} ${t("tilingTubes")}` : "—"}
+                </td>
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
+    </section>
+  ) : null;
 
   return (
     <main className="export">
@@ -199,7 +320,7 @@ export default async function ExportView({ d, langParam, mode, shareToken: token
             dxfLabel={t("exportDxf")}
             pdfLabel={t("exportMarkedPdf")}
             title={fp.name[lang]}
-            filenameBase={`kanshan-${d.id}`}
+            filenameBase={owner ? `kanshan-${d.id}` : `kanshan-${fp.id}`}
             placements={d.placements}
             catalogItems={usedCatalog}
             electrical={mepElec}
@@ -216,7 +337,10 @@ export default async function ExportView({ d, langParam, mode, shareToken: token
       </header>
 
       {d.placements.length === 0 ? (
-        <p className="muted">{t("empty")}</p>
+        <>
+          <p className="muted">{t("empty")}</p>
+          {tilingSection}
+        </>
       ) : (
         <>
           <section className="ex-summary">
@@ -303,6 +427,8 @@ export default async function ExportView({ d, langParam, mode, shareToken: token
               ))}
             </table>
           </section>
+
+          {tilingSection}
 
           {compliance.length > 0 && (
             <section>

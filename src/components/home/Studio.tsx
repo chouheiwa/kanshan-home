@@ -1002,7 +1002,7 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
                 </div>
               )}
               {readyPlan && photoRoom && (view === "photo" || view === "panorama") && (
-                <RenderPanel designId={design.id} version={JSON.stringify([design.placements, design.finishes])} fp={readyPlan} roomId={readyPlan.rooms.find((room) => room.id === photoRoom)?.id ?? activeRoom!.id} setRoomId={setPhotoRoom} lang={lang} t={t} panorama={view === "panorama"} onClose={() => view === "photo" ? switchView("design") : setPhotoRoom(null)} />
+                <RenderPanel designId={design.id} version={JSON.stringify([design.placements, design.finishes, design.tiling])} fp={readyPlan} roomId={readyPlan.rooms.find((room) => room.id === photoRoom)?.id ?? activeRoom!.id} setRoomId={setPhotoRoom} lang={lang} t={t} panorama={view === "panorama"} onClose={() => view === "photo" ? switchView("design") : setPhotoRoom(null)} />
               )}
               {view === "walls" && (
                 <div className="home-panel">
