@@ -9,6 +9,7 @@ import type { ElectricalPlan } from "@/lib/home/electric/plan";
 import { findMarket } from "@/lib/home/markets";
 import type { MepBom } from "@/lib/home/mepBom";
 import { CAT_LABEL, SAMPLE_CARPENTRY_QUOTE, SAMPLE_FULL_TRADE_QUOTE, SAMPLE_RENO_QUOTE, reviewRenoQuote, type RenoQuote } from "@/lib/home/renoQuote";
+import { ceilingWallPlan } from "@/lib/home/ceilingWall"; // Stage 5
 import { tilingPlan } from "@/lib/home/tiling";
 import type { Design, Floorplan, I18n, Lang } from "@/lib/home/types";
 
@@ -68,6 +69,10 @@ export function RenoQuoteCard({ design, plan, fp, lang, locked, mepBom }: { desi
     if (!("bounds" in fp)) return null;
     return tilingPlan({ fp: fp as Floorplan, settings: design.tiling, elecPlan: plan });
   }, [fp, design.tiling, plan]);
+  const cwPlan = useMemo(() => { // Stage 5
+    if (!design.ceilingWall || !("bounds" in fp)) return null;
+    return ceilingWallPlan({ fp: fp as Floorplan, settings: design.ceilingWall, market: design.market, elecPlan: plan });
+  }, [fp, design.ceilingWall, design.market, plan]);
   const contractAudit = useMemo(
     () => (contractText.trim() ? auditRenovationContract(contractText, { market: design.market, currency: m.currency }) : null),
     [contractText, design.market, m.currency],
@@ -160,7 +165,7 @@ export function RenoQuoteCard({ design, plan, fp, lang, locked, mepBom }: { desi
       </div>
       {error && <p className="error" role="alert">{error}</p>}
       {quotes.map((q) => {
-        const r = reviewRenoQuote(q, plan, design.market, m.currency, fp, tiling, mepBom);
+        const r = reviewRenoQuote(q, plan, design.market, m.currency, fp, tiling, mepBom, cwPlan); // Stage 5
         return (
           <div key={q.id} className="reno-result">
             <div className="row-between">

@@ -1,6 +1,7 @@
 import { validateFinishes } from "@/lib/home/finishes";
 import { mergeTilingSettings } from "@/lib/home/tiling/presets";
 import { mergeCabinetSettings } from "@/lib/home/cabinet/presets"; // Stage 3
+import { mergeCeilingWallSettings } from "@/lib/home/ceilingWall/presets"; // Stage 5
 import { validateUtilityPoints } from "@/lib/home/utilities";
 import { mergeElectric } from "@/lib/home/electric/settings";
 import { deleteDesign, homeDesigns, loadDesign, migrateDesigns, updateDesign } from "@/lib/home/store";
@@ -93,6 +94,12 @@ export async function PATCH(req: Request, ctx: { params: Promise<{ id: string }>
       if (body.cabinets !== undefined) {
         if (body.cabinets === null) delete d.cabinets;
         else d.cabinets = mergeCabinetSettings(d.cabinets, body.cabinets, d.awaitingFloorplan ? undefined : designFloorplan(d));
+      }
+      // Stage 5: ceiling & feature wall settings persistence
+      if (body.ceilingWall !== undefined) {
+        if (d.awaitingFloorplan) throw new Error("Add a floor plan before configuring ceilings and feature walls.");
+        if (body.ceilingWall === null) delete d.ceilingWall;
+        else d.ceilingWall = mergeCeilingWallSettings(d.ceilingWall, body.ceilingWall, designFloorplan(d));
       }
       if (body.gallery !== undefined) {
         if (body.gallery === true) {
