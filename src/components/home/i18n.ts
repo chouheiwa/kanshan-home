@@ -484,6 +484,9 @@ export const T = {
   // Stage 5: Ceiling & Feature Wall Builder
   viewCeilingWall: { en: "Ceiling & Wall", "zh-Hans": "吊顶与背景墙", "zh-Hant": "吊頂與背景牆", ja: "天井・壁面" },
   tabCeilingWall: { en: "Ceiling & feature walls", "zh-Hans": "吊顶与背景墙造型", "zh-Hant": "吊頂與背景牆造型", ja: "天井・アクセント壁" },
+  // Stage 6: Lighting Simulation & Year-Round Sun Study
+  viewLighting: { en: "Lighting", "zh-Hans": "光影日照", "zh-Hant": "光影日照", ja: "照明・日照" },
+  tabLighting: { en: "Lighting & sun study", "zh-Hans": "照明与日照仿真", "zh-Hant": "照明與日照模擬", ja: "照明・日照シミュレーション" },
 } satisfies Record<string, Record<Lang, string>>;
 
 /** 开场示例：按当前市场的货币和地名生成，预算约合人民币 3.3 万 */
@@ -558,6 +561,10 @@ export const TOOL_LABEL: Record<string, Record<Lang, string>> = {
   set_room_ceiling: { en: "Configure room ceiling", "zh-Hans": "配置房间吊顶", "zh-Hant": "配置房間吊頂", ja: "天井デザイン設定" },
   set_feature_wall: { en: "Design feature wall", "zh-Hans": "设计背景墙", "zh-Hant": "設計背景牆", ja: "アクセント壁設定" },
   auto_ceiling_wall: { en: "Auto ceiling & feature walls", "zh-Hans": "一键配顶墙造型", "zh-Hant": "一鍵配頂牆造型", ja: "天井・壁面を自動提案" },
+  // Stage 6: Lighting & Sun Study agent tools
+  set_lighting_mood: { en: "Set lighting mood", "zh-Hans": "切换灯光氛围", "zh-Hant": "切換燈光氛圍", ja: "照明モードを設定" },
+  simulate_lighting: { en: "Simulate room Lux", "zh-Hans": "照度体检仿真", "zh-Hant": "照度體檢模擬", ja: "照度シミュレーション" },
+  sun_study: { en: "Sun path study", "zh-Hans": "全年日照分析", "zh-Hant": "全年日照分析", ja: "年間日照解析" },
   use_sample_floorplan: { en: "Use sample floor plan", "zh-Hans": "套用示意户型", "zh-Hant": "套用示意戶型", ja: "サンプル間取りを使用" },
   set_finishes: { en: "Apply finishes", "zh-Hans": "套用墙地物料", "zh-Hant": "套用牆地物料", ja: "仕上げを適用" },
   get_floorplan: { en: "Read floor plan", "zh-Hans": "读取户型", "zh-Hant": "讀戶型", ja: "間取りを確認" },

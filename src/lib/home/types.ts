@@ -165,6 +165,7 @@ export type Design = {
   tiling?: import("./tiling/types").TilingSettings;
   cabinets?: import("./cabinet/types").CabinetSettings; // Stage 3
   ceilingWall?: import("./ceilingWall/types").CeilingWallSettings; // Stage 5
+  lighting?: import("./lighting/types").LightingSettings; // Stage 6
   utilityPoints?: UtilityPoint[];
   access?: Access; // 入户门 / 电梯尺寸（米），用于大件能否进门的检查
   moveIn?: string;
@@ -255,8 +256,8 @@ export type OrderStage = (typeof ORDER_STAGES)[number];
 export type Access = { doorW: number; doorH: number; liftDoorW: number; liftDepth: number; liftH: number };
 export const DEFAULT_ACCESS: Access = { doorW: 0.9, doorH: 2.1, liftDoorW: 0.9, liftDepth: 1.4, liftH: 2.2 };
 
-// Stage 2 + Stage 3 + Stage 5: includes "heating", "cabinets", and "ceiling_wall" chat artifact kinds
-export const RESULT_KINDS = ["design", "walls", "panorama", "panorama-image", "utilities", "electrical", "plumbing", "tiling", "heating", "cabinets", "ceiling_wall", "upload"] as const;
+// Stage 2 + Stage 3 + Stage 5 + Stage 6: includes "heating", "cabinets", "ceiling_wall", and "lighting" chat artifact kinds
+export const RESULT_KINDS = ["design", "walls", "panorama", "panorama-image", "utilities", "electrical", "plumbing", "tiling", "heating", "cabinets", "ceiling_wall", "lighting", "upload"] as const;
 export type ChatArtifact = { kind: (typeof RESULT_KINDS)[number]; revision: number; roomId?: string };
 export type ChatTurn = { role: "user" | "assistant"; content: string; tools?: ToolTrace[]; artifacts?: ChatArtifact[]; rooms?: string[] }; // rooms：这一轮只改哪些房间（缺省 = 全屋）
 export type ToolTrace = { name: string; summary: string; ok: boolean };
