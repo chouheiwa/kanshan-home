@@ -18,9 +18,12 @@ import { isUnits } from "@/lib/home/units";
 import { mergeHousehold } from "@/lib/home/household";
 import { normNorth } from "@/lib/home/north";
 import { applyFixToPlacements } from "@/lib/home/fixes";
+import { assertDesignAccess } from "@/lib/session";
 
-export async function GET(_req: Request, ctx: { params: Promise<{ id: string }> }) {
+export async function GET(req: Request, ctx: { params: Promise<{ id: string }> }) {
   const id = (await ctx.params).id;
+  const denied = await assertDesignAccess(req, id, "read");
+  if (denied) return denied;
   let d = await loadDesign(id);
   if (!d) return Response.json({ error: "not found" }, { status: 404 });
   // 旧方案第一次打开时补建房屋
@@ -33,6 +36,9 @@ export async function GET(_req: Request, ctx: { params: Promise<{ id: string }> 
 
 /** 用户在界面上切换设置、填写尺寸、保存水电点位或电路需求单。 */
 export async function PATCH(req: Request, ctx: { params: Promise<{ id: string }> }) {
+  const id = (await ctx.params).id;
+  const denied = await assertDesignAccess(req, id, "write");
+  if (denied) return denied;
   let body: Record<string, unknown>;
   try {
     body = object(JSON.parse((await readBody(req, 512 * 1024)).toString("utf8")));
@@ -43,7 +49,7 @@ export async function PATCH(req: Request, ctx: { params: Promise<{ id: string }>
   }
   const { market, lang, floorplanId, access } = body;
   try {
-    const d = await updateDesign((await ctx.params).id, (d) => {
+    const d = await updateDesign(id, (d) => {
       if (typeof market === "string" && findMarket(market)) d.market = market.toUpperCase();
       if (LANGS.includes(lang as Lang)) d.lang = lang as Lang;
       if (body.importedFloorplan !== undefined) {
@@ -148,8 +154,11 @@ export async function PATCH(req: Request, ctx: { params: Promise<{ id: string }>
 }
 
 /** 删除方案；房屋至少保留一个方案。 */
-export async function DELETE(_req: Request, ctx: { params: Promise<{ id: string }> }) {
-  const d = await loadDesign((await ctx.params).id);
+export async function DELETE(req: Request, ctx: { params: Promise<{ id: string }> }) {
+  const id = (await ctx.params).id;
+  const denied = await assertDesignAccess(req, id, "write");
+  if (denied) return denied;
+  const d = await loadDesign(id);
   if (!d) return Response.json({ error: "not found" }, { status: 404 });
   if (d.homeId && (await homeDesigns(d.homeId)).length <= 1) return Response.json({ error: "A home keeps at least one plan." }, { status: 409 });
   await deleteDesign(d.id);

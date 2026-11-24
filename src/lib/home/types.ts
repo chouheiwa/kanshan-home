@@ -210,7 +210,7 @@ export type OrderStage = (typeof ORDER_STAGES)[number];
 export type Access = { doorW: number; doorH: number; liftDoorW: number; liftDepth: number; liftH: number };
 export const DEFAULT_ACCESS: Access = { doorW: 0.9, doorH: 2.1, liftDoorW: 0.9, liftDepth: 1.4, liftH: 2.2 };
 
-export const RESULT_KINDS = ["design", "walls", "panorama", "panorama-image", "utilities", "electrical", "upload"] as const;
+export const RESULT_KINDS = ["design", "walls", "panorama", "panorama-image", "utilities", "electrical", "plumbing", "upload"] as const;
 export type ChatArtifact = { kind: (typeof RESULT_KINDS)[number]; revision: number; roomId?: string };
 export type ChatTurn = { role: "user" | "assistant"; content: string; tools?: ToolTrace[]; artifacts?: ChatArtifact[]; rooms?: string[] }; // rooms：这一轮只改哪些房间（缺省 = 全屋）
 export type ToolTrace = { name: string; summary: string; ok: boolean };

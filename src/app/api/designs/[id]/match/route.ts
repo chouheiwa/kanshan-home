@@ -4,11 +4,15 @@ import { loadDesign } from "@/lib/home/store";
 import { findSimilar } from "@/lib/home/match";
 import { object } from "@/lib/home/importPlan";
 import { BodyTooLarge, readBody } from "@/lib/requestBody";
+import { assertDesignAccess } from "@/lib/session";
 
 export async function POST(req: Request, ctx: { params: Promise<{ id: string }> }) {
+  const id = (await ctx.params).id;
+  const denied = await assertDesignAccess(req, id, "read");
+  if (denied) return denied;
   const blocked = limited([LIMITS.llm, clientKey(req)]);
   if (blocked) return blocked;
-  const d = await loadDesign((await ctx.params).id);
+  const d = await loadDesign(id);
   if (!d) return Response.json({ error: "not found" }, { status: 404 });
   let input: Record<string, unknown>;
   try {

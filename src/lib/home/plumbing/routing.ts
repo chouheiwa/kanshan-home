@@ -174,14 +174,71 @@ export function shortestCost(net: Network, root: number): number[] {
   return d;
 }
 
-/** 路由一棵水管树，并返回经过的房间与水平最长支路 */
-export function routePlumbTree(net: Network & { nodeRoom: string[] }, root: number, terminals: number[]) {
+/** 路由一棵水管树，并返回经过的房间、逐边管径（仅通向马桶的干管按 DN110，其余支管按 DN50）与逐终端精确最大落差 */
+export function routePlumbTree(
+  net: Network & { nodeRoom: string[] },
+  root: number,
+  terminals: number[],
+  toiletNodes?: Set<number>,
+) {
   const tree = routeTree(net, root, terminals);
   const rooms = new Set<string>();
+
+  // 建树邻接表并从 root BFS 定父子关系，用于自底向上标记 DN110 干管和逐终端计算坡度落差
+  const adj = new Map<number, { to: number; len: number }[]>();
+  const segLen = (a: P3, b: P3) => Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z);
+  for (const [a, b] of tree.edges) {
+    const len = segLen(net.nodes[a].p, net.nodes[b].p);
+    adj.set(a, [...(adj.get(a) ?? []), { to: b, len }]);
+    adj.set(b, [...(adj.get(b) ?? []), { to: a, len }]);
+  }
+  const parent = new Map<number, number>();
+  const depthLen = new Map<number, number>([[root, 0]]);
+  const order: number[] = [root];
+  for (let i = 0; i < order.length; i++) {
+    const u = order[i];
+    for (const { to, len } of adj.get(u) ?? []) {
+      if (to === parent.get(u) || depthLen.has(to)) continue;
+      parent.set(to, u);
+      depthLen.set(to, depthLen.get(u)! + len);
+      order.push(to);
+    }
+  }
+  const hasToiletBelow = new Set<number>();
+  if (toiletNodes?.size) {
+    for (let i = order.length - 1; i >= 0; i--) {
+      const u = order[i];
+      if (toiletNodes.has(u)) hasToiletBelow.add(u);
+      if (hasToiletBelow.has(u)) {
+        const p = parent.get(u);
+        if (p !== undefined) hasToiletBelow.add(p);
+      }
+    }
+  }
+
+  let drain50M = 0;
+  let drain110M = 0;
   const segments = tree.edges.map(([a, b]) => {
     rooms.add(net.nodeRoom[a]);
     rooms.add(net.nodeRoom[b]);
-    return { a: net.nodes[a].p, b: net.nodes[b].p };
+    const child = parent.get(b) === a ? b : a;
+    const dn: 50 | 110 | undefined = toiletNodes ? (hasToiletBelow.has(child) ? 110 : 50) : undefined;
+    const len = segLen(net.nodes[a].p, net.nodes[b].p);
+    if (dn === 110) drain110M += len;
+    else if (dn === 50) drain50M += len;
+    return dn ? { a: net.nodes[a].p, b: net.nodes[b].p, dn } : { a: net.nodes[a].p, b: net.nodes[b].p };
   });
-  return { ...tree, rooms: [...rooms], segments };
+
+  // 逐终端计算所需落差：马桶支路按 1.5% (15 mm/m)，普通排水按 2% (20 mm/m)，取最大值
+  let maxFallMm = 0;
+  if (toiletNodes) {
+    for (const t of terminals) {
+      const d = depthLen.get(t);
+      if (d === undefined) continue;
+      const slope = toiletNodes.has(t) ? 15 : 20;
+      maxFallMm = Math.max(maxFallMm, Math.round(d * slope));
+    }
+  }
+
+  return { ...tree, rooms: [...rooms], segments, drain50M, drain110M, maxFallMm };
 }

@@ -5,7 +5,10 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { cloneHome, createHome, listHomes, loadDesign, saveDesign } from "../src/lib/home/store";
 import { GET as getHomes, POST as postHome } from "../src/app/api/homes/route";
+import { GET as getHome, PATCH as patchHome, DELETE as deleteHomeRoute } from "../src/app/api/homes/[id]/route";
 import { POST as postClone } from "../src/app/api/homes/[id]/clone/route";
+import { PATCH as patchDesign, DELETE as deleteDesignRoute } from "../src/app/api/designs/[id]/route";
+import { POST as postChat } from "../src/app/api/designs/[id]/chat/route";
 
 test("SANDBOX_MODE=1 isolates visitors by anonymous cookie and exposes official demo homes", async () => {
   const prev = process.env.SANDBOX_MODE;
@@ -56,6 +59,47 @@ test("SANDBOX_MODE=1 isolates visitors by anonymous cookie and exposes official 
     const jA2 = (await (await getHomes(new Request("http://localhost/api/homes", { headers: { Cookie: cookieA } }))).json()) as { homes: { id: string }[] };
     assert.ok(jA2.homes.some((h) => h.id === createdA.home.id));
     assert.ok(!jA2.homes.some((h) => h.id === cloned.home.id));
+
+    // 7. 权限隔离（P0-1）：官方示范屋只读（PATCH/DELETE/chat 返回 403），他人私有房屋读写/删/克隆全部返回 404
+    const demoPatch = await patchHome(new Request(`http://localhost/api/homes/${demo.home.id}`, {
+      method: "PATCH", headers: { "Content-Type": "application/json", Cookie: cookieB }, body: JSON.stringify({ name: "Hacked" }),
+    }), { params: Promise.resolve({ id: demo.home.id }) });
+    assert.equal(demoPatch.status, 403, "demo home PATCH must be rejected");
+
+    const demoDel = await deleteHomeRoute(new Request(`http://localhost/api/homes/${demo.home.id}`, {
+      method: "DELETE", headers: { Cookie: cookieB },
+    }), { params: Promise.resolve({ id: demo.home.id }) });
+    assert.equal(demoDel.status, 403, "demo home DELETE must be rejected");
+
+    const demoChat = await postChat(new Request(`http://localhost/api/designs/${demo.design.id}/chat`, {
+      method: "POST", headers: { "Content-Type": "application/json", Cookie: cookieB }, body: JSON.stringify({ message: "hi" }),
+    }), { params: Promise.resolve({ id: demo.design.id }) });
+    assert.equal(demoChat.status, 403, "demo design chat must be rejected");
+
+    const demoDesignPatch = await patchDesign(new Request(`http://localhost/api/designs/${demo.design.id}`, {
+      method: "PATCH", headers: { "Content-Type": "application/json", Cookie: cookieB }, body: JSON.stringify({ title: "x" }),
+    }), { params: Promise.resolve({ id: demo.design.id }) });
+    assert.equal(demoDesignPatch.status, 403, "demo design PATCH must be rejected");
+
+    const crossRead = await getHome(new Request(`http://localhost/api/homes/${createdA.home.id}`, {
+      headers: { Cookie: cookieB },
+    }), { params: Promise.resolve({ id: createdA.home.id }) });
+    assert.equal(crossRead.status, 404, "Visitor B cannot read Visitor A's home");
+
+    const crossDel = await deleteHomeRoute(new Request(`http://localhost/api/homes/${createdA.home.id}`, {
+      method: "DELETE", headers: { Cookie: cookieB },
+    }), { params: Promise.resolve({ id: createdA.home.id }) });
+    assert.equal(crossDel.status, 404, "Visitor B cannot delete Visitor A's home");
+
+    const crossClone = await postClone(new Request(`http://localhost/api/homes/${createdA.home.id}/clone`, {
+      method: "POST", headers: { Cookie: cookieB },
+    }), { params: Promise.resolve({ id: createdA.home.id }) });
+    assert.equal(crossClone.status, 404, "Visitor B cannot clone Visitor A's private home");
+
+    const crossDesignDel = await deleteDesignRoute(new Request(`http://localhost/api/designs/${cloned.design.id}`, {
+      method: "DELETE", headers: { Cookie: cookieA },
+    }), { params: Promise.resolve({ id: cloned.design.id }) });
+    assert.equal(crossDesignDel.status, 404, "Visitor A cannot delete Visitor B's cloned design");
   } finally {
     if (prev === undefined) delete process.env.SANDBOX_MODE;
     else process.env.SANDBOX_MODE = prev;

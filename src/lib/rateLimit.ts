@@ -1,6 +1,8 @@
 // 接口限流：固定窗口计数，存在 SQLite（rate_limits 表），多进程共用。
 // 只拦会花钱或花资源的接口（大模型、知乎、渲染、建数据）。RATE_LIMIT=0 关闭（回归测试用）。
+// 支持 RATE_LIMIT_SCALE（例如路演时设 5）放宽上限；沙盒模式优先按匿名会话 Cookie 限流，避免场馆共用 NAT 导致全场共享一个桶。
 import { db, transaction } from "./db";
+import { readSessionId, sandboxEnabled } from "./session";
 
 export type Limit = { name: string; limit: number; windowMs: number };
 
@@ -18,10 +20,24 @@ export const LIMITS = {
 const MAX_WINDOW_MS = Math.max(...Object.values(LIMITS).map((l) => l.windowMs));
 let hitCount = 0;
 
-/** 客户端标识：默认取反向代理传来的第一个 IP；设 TRUST_PROXY=0 时忽略代理头，防止伪造 X-Forwarded-For 绕过限流 */
+function limitScale(): number {
+  const n = Number(process.env.RATE_LIMIT_SCALE);
+  return Number.isFinite(n) && n >= 1 ? Math.min(20, n) : 1;
+}
+
+/** 客户端标识：
+ * 1) 沙盒模式（SANDBOX_MODE=1）下若带合法会话 Cookie，按会话隔离限流，避免路演场馆同 NAT 互相挤占；
+ * 2) 否则取反向代理追加的真实 IP（优先 x-real-ip，其次 x-forwarded-for 最右端，防止客户端伪造最左端绕过限流）；
+ * 3) 设 TRUST_PROXY=0 时忽略代理头。
+ */
 export function clientKey(req: Request): string {
+  if (sandboxEnabled()) {
+    const sid = readSessionId(req);
+    if (sid) return `sid:${sid}`;
+  }
   if (process.env.TRUST_PROXY === "0") return "local";
-  const raw = req.headers.get("x-forwarded-for")?.split(",")[0]?.trim() || req.headers.get("x-real-ip")?.trim() || "";
+  // 优先取 Nginx 设置的 x-real-ip（客户端不可伪造）；否则取 x-forwarded-for
+  const raw = req.headers.get("x-real-ip")?.trim() || req.headers.get("x-forwarded-for")?.split(",")[0]?.trim() || "";
   const clean = raw.replace(/[^0-9a-fA-F:.\-]/g, "").slice(0, 64);
   return clean || "local";
 }
@@ -29,6 +45,7 @@ export function clientKey(req: Request): string {
 /** 计一次；超限返回需要等待的秒数，没超返回 0 */
 export function hit(l: Limit, subject: string, now = Date.now()): number {
   if (process.env.RATE_LIMIT === "0") return 0;
+  const maxAllowed = Math.max(1, Math.round(l.limit * limitScale()));
   const key = `${l.name}:${subject}`;
   return transaction(db(), () => {
     const conn = db();
@@ -40,7 +57,7 @@ export function hit(l: Limit, subject: string, now = Date.now()): number {
       return 0;
     }
     const count = Number(row.count);
-    if (count >= l.limit) return Math.ceil((start + l.windowMs - now) / 1000);
+    if (count >= maxAllowed) return Math.ceil((start + l.windowMs - now) / 1000);
     conn.prepare("UPDATE rate_limits SET count = ? WHERE key = ?").run(count + 1, key);
     return 0;
   });

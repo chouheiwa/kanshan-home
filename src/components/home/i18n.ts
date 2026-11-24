@@ -455,12 +455,20 @@ export const T = {
   dropImageHint: { en: "Drag & drop or pick a product screenshot (supported directly by multimodal LLM)", "zh-Hans": "拖入或选择商品截图（直连多模态模型识图找同款）", "zh-Hant": "拖入或選擇商品截圖（直連多模態模型識圖找同款）", ja: "商品スクリーンショットをドロップまたは選択（マルチモーダル認識）" },
   // ---------- Phase 4：示范屋克隆 ----------
   demoBadge: { en: "Official demo", "zh-Hans": "官方示范", "zh-Hant": "官方示範", ja: "公式デモ" },
+  demoReadOnlyBanner: { en: "Read-only official demo — clone to your workspace to edit & chat.", "zh-Hans": "当前为只读官方示范屋 — 点右侧按钮复制为你的专属方案即可自由对话与编辑。", "zh-Hant": "目前為只讀官方示範屋 — 撳右邊按鈕複製成你嘅專屬方案即可自由對話同編輯。", ja: "閲覧専用の公式デモです。右のボタンで自分のワークスペースにコピーすると編集・チャットできます。" },
   cloneDemo: { en: "Clone to edit", "zh-Hans": "复制为我的方案", "zh-Hant": "複製為我的方案", ja: "コピーして編集" },
   cloningDemo: { en: "Cloning…", "zh-Hans": "复制中…", "zh-Hant": "複製中…", ja: "コピー中…" },
   // ---------- 3D 水电透视 ----------
+  tabPlumbing: { en: "Plumbing design", "zh-Hans": "水路设计", "zh-Hant": "水路設計", ja: "給排水設計" },
   mepXray: { en: "MEP X-Ray", "zh-Hans": "水电透视", "zh-Hant": "水電透視", ja: "配管・配線透過" },
-  mepXrayOn: { en: "MEP X-Ray ON", "zh-Hans": "关闭水电透视", "zh-Hant": "關閉水電透視", ja: "配管透過 ON" },
-  mepXrayLegend: { en: "Power · Data · Cold · Hot · Drain", "zh-Hans": "强电 · 弱电 · 冷水 · 热水 · 排水", "zh-Hant": "強電 · 弱電 · 冷水 · 熱水 · 排水", ja: "強電・弱電・給水・給湯・排水" },
+  mepXrayOn: { en: "Exit X-Ray", "zh-Hans": "退出透视", "zh-Hant": "退出透視", ja: "透過を終了" },
+  mepXrayEmpty: { en: "Mark panel / water inlet / drain stack first to render 3D routes", "zh-Hans": "尚未标注水电起点，去标点后即可在 3D 中显示完整管线", "zh-Hant": "未標註水電起點，去標點後即可喺 3D 顯示完整管線", ja: "分電盤・給水口・立管を指定すると3D配管が表示されます" },
+  goMarkOrigins: { en: "Mark origins →", "zh-Hans": "去标水电起点 →", "zh-Hant": "去標水電起點 →", ja: "起点を指定 →" },
+  mepPower: { en: "Power", "zh-Hans": "强电", "zh-Hant": "強電", ja: "強電" },
+  mepData: { en: "Data", "zh-Hans": "弱电", "zh-Hant": "弱電", ja: "弱電" },
+  mepCold: { en: "Cold", "zh-Hans": "冷水", "zh-Hant": "冷水", ja: "給水" },
+  mepHot: { en: "Hot", "zh-Hans": "热水", "zh-Hant": "熱水", ja: "給湯" },
+  mepDrain: { en: "Drain", "zh-Hans": "排水", "zh-Hant": "排水", ja: "排水" },
 } satisfies Record<string, Record<Lang, string>>;
 
 /** 开场示例：按当前市场的货币和地名生成，预算约合人民币 3.3 万 */

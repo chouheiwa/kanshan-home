@@ -5,10 +5,14 @@ import { fitBudget, localVsImport, makeVariant, type VariantMode } from "@/lib/h
 import { validRooms } from "@/lib/agent/agent";
 import { object } from "@/lib/home/importPlan";
 import { BodyTooLarge, readBody } from "@/lib/requestBody";
+import { assertDesignAccess } from "@/lib/session";
 
 /** 省钱版 / 品质版 对比（支持按选中房间过滤） */
 export async function GET(req: Request, ctx: { params: Promise<{ id: string }> }) {
-  const d = await loadDesign((await ctx.params).id);
+  const id = (await ctx.params).id;
+  const denied = await assertDesignAccess(req, id, "read");
+  if (denied) return denied;
+  const d = await loadDesign(id);
   if (!d) return Response.json({ error: "not found" }, { status: 404 });
   const qs = new URL(req.url).searchParams;
   const rawRooms = qs.get("rooms")?.split(",").map((s) => s.trim()).filter(Boolean);
@@ -32,6 +36,9 @@ export async function GET(req: Request, ctx: { params: Promise<{ id: string }> }
 
 /** 采用某个对比方案 */
 export async function POST(req: Request, ctx: { params: Promise<{ id: string }> }) {
+  const id = (await ctx.params).id;
+  const denied = await assertDesignAccess(req, id, "write");
+  if (denied) return denied;
   let body: Record<string, unknown>;
   try {
     body = object(JSON.parse((await readBody(req, 16 * 1024)).toString("utf8")));
@@ -43,7 +50,7 @@ export async function POST(req: Request, ctx: { params: Promise<{ id: string }> 
   const rawRooms = Array.isArray(body.rooms) ? body.rooms : undefined;
   if (mode !== "save" && mode !== "premium" && mode !== "fit") return Response.json({ error: "bad mode" }, { status: 400 });
   if (mode === "fit" && !(typeof target === "number" && Number.isFinite(target) && target > 0)) return Response.json({ error: "bad target" }, { status: 400 });
-  const d = await updateDesign((await ctx.params).id, (current) => {
+  const d = await updateDesign(id, (current) => {
     const rooms = validRooms(current, rawRooms);
     return {
       ...current,

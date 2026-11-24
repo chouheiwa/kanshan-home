@@ -7,9 +7,11 @@ import dynamic from "next/dynamic";
 import { T, starters } from "./i18n";
 import type { Access } from "@/lib/home/types";
 import { electricalPlan } from "@/lib/home/electric/plan";
+import { CLASS_COLOUR } from "@/lib/home/electric/labels";
 import { plumbingPlan } from "@/lib/home/plumbing/plan";
+import { PLUMB_COLOUR } from "@/lib/home/plumbing/labels";
 import { FinishControls, FloorplanImport, UtilityEditor, WallReview } from "./PlanTools";
-import { ElectricalPanel } from "./ElectricalPanel";
+import { ElectricalPanel, type MepSubTab } from "./ElectricalPanel";
 import { ZhihuSignals } from "./ZhihuBits";
 import { GroupOrderCard } from "./GroupOrderCard";
 import { AccessCard, AdvisoryCard, ComparePlans, HomeVr } from "./StudioCards";
@@ -45,8 +47,17 @@ const PLAN_VIEWS = [["design", "view3d"], ["plan", "viewPlan"], ["panorama", "vi
 const HOME_VIEWS = [["walls", "homeWalls"], ["utilities", "tabUtilities"], ["electrical", "tabElectrical"], ["delivery", "homeDelivery"]] as const;
 const isHomeView = (v: View) => v === "walls" || v === "utilities" || v === "electrical" || v === "delivery";
 const ARTIFACT_LABEL = {
-  design: "tab3d", walls: "tabWalls", panorama: "tabPanorama", "panorama-image": "renderPanorama", utilities: "tabUtilities", electrical: "tabElectrical", upload: "uploadPlan",
+  design: "tab3d", walls: "tabWalls", panorama: "tabPanorama", "panorama-image": "renderPanorama", utilities: "tabUtilities", electrical: "tabElectrical", plumbing: "tabPlumbing", upload: "uploadPlan",
 } as const;
+
+async function readError(res: Response): Promise<string> {
+  const txt = await res.text().catch(() => "");
+  try {
+    const parsed = JSON.parse(txt) as { error?: string };
+    if (parsed?.error) return parsed.error;
+  } catch {}
+  return `HTTP ${res.status}`;
+}
 const planKey = (homeId: string) => `kanshan-plan:${homeId}`;
 const SEG_COLORS = ["#a9c49f", "#d9b878", "#e7cfa6", "#f5f1ea"];
 const KIND_LABEL = { electric: "compliance", access: "access", size: "kindSize", climate: "kindClimate", quarantine: "kindQuarantine", fragile: "kindFragile", local: "kindLocal", household: "kindHousehold" } as const;
@@ -80,6 +91,9 @@ export default function Studio({ homeId }: { homeId: string }) {
   const [scope, setScope] = useState<string[]>([]); // 这一轮只改哪些房间；空 = 全屋
   const [tab, setTab] = useState<InspectorTab>("plan");
   const [xray, setXray] = useState(false); // 3D 水电透视模式
+  const [mepTab, setMepTab] = useState<MepSubTab>("electric");
+  const [utilityKind, setUtilityKind] = useState<UtilityPoint["kind"] | undefined>(undefined);
+  const [cloningDemo, setCloningDemo] = useState(false);
   const [kanshanWave, setKanshanWave] = useState(false);
   const [toast, setToast] = useState<{ text: string; tone: "ok" | "warn" } | null>(null);
   const toastTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -98,14 +112,19 @@ export default function Studio({ homeId }: { homeId: string }) {
   const lang: Lang = st?.design.lang ?? "en";
   const fp = st?.design.awaitingFloorplan ? null : st?.design.importedFloorplan ?? presetFloorplan;
   const readyPlan = fp && (!st?.design.floorplanId || fp.id === st.design.floorplanId) ? fp : null;
-  const mepPlans = useMemo(() => {
-    if (!xray || !readyPlan || !st) return null;
-    const d = st.design;
-    return {
-      electrical: electricalPlan({ fp: readyPlan, placements: d.placements, utilityPoints: d.utilityPoints, settings: d.electric, market: d.market, lookup: (id) => catalog.get(id) }),
-      plumbing: plumbingPlan({ fp: readyPlan, utilityPoints: d.utilityPoints, settings: d.electric, market: d.market }),
-    };
-  }, [xray, readyPlan, st, catalog]);
+  const dPlacements = st?.design.placements;
+  const dUtilityPoints = st?.design.utilityPoints;
+  const dElectric = st?.design.electric;
+  const dMarket = st?.design.market;
+  const elecPlan = useMemo(() => {
+    if (!xray || !readyPlan || !dPlacements || !dMarket) return null;
+    return electricalPlan({ fp: readyPlan, placements: dPlacements, utilityPoints: dUtilityPoints, settings: dElectric, market: dMarket, lookup: (id) => catalog.get(id) });
+  }, [xray, readyPlan, dPlacements, dUtilityPoints, dElectric, dMarket, catalog]);
+  const plumbPlan = useMemo(() => {
+    if (!xray || !readyPlan || !dMarket) return null;
+    return plumbingPlan({ fp: readyPlan, utilityPoints: dUtilityPoints, settings: dElectric, market: dMarket });
+  }, [xray, readyPlan, dUtilityPoints, dElectric, dMarket]);
+  const mepPlans = useMemo(() => (elecPlan && plumbPlan ? { electrical: elecPlan, plumbing: plumbPlan } : null), [elecPlan, plumbPlan]);
   const t = (k: keyof typeof T) => T[k][lang];
   const { confirm: askConfirm, prompt: askPrompt, dialog: actionDialog } = useActionDialog(t);
   const chatAbort = useRef<AbortController | null>(null);
@@ -342,6 +361,18 @@ export default function Studio({ homeId }: { homeId: string }) {
 
   function showArtifact(artifact: ChatArtifact) {
     if (artifact.kind === "upload") return setImportOpen(true);
+    if (artifact.kind === "plumbing") {
+      setPhotoRoom(null);
+      setMepTab("plumbing");
+      setView("electrical");
+      return;
+    }
+    if (artifact.kind === "electrical") {
+      setPhotoRoom(null);
+      setMepTab("electric");
+      setView("electrical");
+      return;
+    }
     if (artifact.kind === "panorama" || artifact.kind === "panorama-image") {
       setView("panorama");
       setPanoramaRoom(artifact.roomId ?? "");
@@ -350,6 +381,27 @@ export default function Studio({ homeId }: { homeId: string }) {
     }
     setPhotoRoom(null);
     setView(artifact.kind);
+  }
+
+  function openUtilities(kind?: UtilityPoint["kind"]) {
+    setUtilityKind(kind);
+    switchView("utilities");
+  }
+
+  async function cloneThisDemo() {
+    if (!home || cloningDemo) return;
+    setCloningDemo(true);
+    try {
+      const r = await fetch(`/api/homes/${home.id}/clone`, { method: "POST" });
+      if (!r.ok) {
+        setError(await readError(r));
+        return;
+      }
+      const created = (await r.json()) as { home: { id: string }; design: { id: string } };
+      location.href = `/h/${created.home.id}?plan=${created.design.id}`;
+    } finally {
+      setCloningDemo(false);
+    }
   }
 
   function switchView(next: View) {
@@ -388,7 +440,7 @@ export default function Studio({ homeId }: { homeId: string }) {
         body: JSON.stringify({ message: text, ...(rooms.length ? { rooms } : {}) }),
         signal: controller.signal,
       });
-      if (!res.ok || !res.body) throw new Error((await res.json()).error ?? `HTTP ${res.status}`);
+      if (!res.ok || !res.body) throw new Error(await readError(res));
       const reader = res.body.getReader();
       const dec = new TextDecoder();
       let buf = "";
@@ -442,7 +494,8 @@ export default function Studio({ homeId }: { homeId: string }) {
     }
   }
 
-  const locked = !!pending || saving;
+  const isDemoReadOnly = !!home?.isDemo;
+  const locked = !!pending || saving || isDemoReadOnly;
 
   if (missing) {
     return (
@@ -569,6 +622,14 @@ export default function Studio({ homeId }: { homeId: string }) {
           </a>
         </div>
       </header>
+      {isDemoReadOnly && (
+        <div className="demo-banner" role="status">
+          <span>✨ {t("demoReadOnlyBanner")}</span>
+          <button type="button" className="btn-pill primary small" disabled={cloningDemo} onClick={() => void cloneThisDemo()}>
+            {cloningDemo ? t("cloningDemo") : t("cloneDemo")}
+          </button>
+        </div>
+      )}
 
       <div className="studio-body">
         <section className="chat-card" aria-label={t("kanshan")}>
@@ -677,9 +738,21 @@ export default function Studio({ homeId }: { homeId: string }) {
               </span>
             )}
             {(view === "design" || view === "plan") && readyPlan && xray && (
-              <div className="xray-legend" aria-hidden="true">
-                <span><i style={{ background: "#eab308" }} />{t("mepXrayLegend")}</span>
-              </div>
+              <>
+                {mepPlans && !mepPlans.electrical.panel && !mepPlans.plumbing.supply && !mepPlans.plumbing.stacks.length && (
+                  <div className="xray-empty" role="status">
+                    <span>{t("mepXrayEmpty")}</span>
+                    <button type="button" onClick={() => openUtilities("panel")}>{t("goMarkOrigins")}</button>
+                  </div>
+                )}
+                <div className="xray-legend" aria-hidden="true">
+                  <span><i style={{ background: CLASS_COLOUR.lighting }} />{t("mepPower")}</span>
+                  <span><i style={{ background: CLASS_COLOUR.data }} />{t("mepData")}</span>
+                  <span><i style={{ background: PLUMB_COLOUR.cold }} />{t("mepCold")}</span>
+                  <span><i style={{ background: PLUMB_COLOUR.hot }} />{t("mepHot")}</span>
+                  <span><i style={{ background: PLUMB_COLOUR.drain }} />{t("mepDrain")}</span>
+                </div>
+              </>
             )}
             {(view === "design" || view === "plan") && readyPlan && !locked && design.placements.length > 0 && (
               <p className="drag-hint">{t("dragHint")}</p>
@@ -722,7 +795,7 @@ export default function Studio({ homeId }: { homeId: string }) {
                   <Scene3D floorplan={readyPlan} placements={design.placements} catalog={catalog} lang={lang} currency={cur} highlight={hl}
                     top={view === "plan"} finishes={design.finishes} panoramaRoom={view === "panorama" ? activeRoom ?? undefined : undefined}
                     onMove={(view === "design" || view === "plan") && !locked ? (uid, x, z) => void moveItem(uid, x, z) : undefined}
-                    units={units} focusRooms={scoped} xray={xray && (view === "design" || view === "plan")} mep={mepPlans} />
+                    units={units} focusRooms={scoped} xray={xray && (view === "design" || view === "plan")} mep={mepPlans} ceilingH={design.electric?.ceilingH} />
                 </SceneBoundary>
               )}
               {readyPlan && photoRoom && (view === "photo" || view === "panorama") && (
@@ -743,10 +816,10 @@ export default function Studio({ homeId }: { homeId: string }) {
                 </div>
               )}
               {view === "utilities" && (readyPlan
-                ? <UtilityEditor key={`${design.id}/${design.floorplanRevision ?? 0}/${JSON.stringify(design.utilityPoints ?? [])}`} fp={readyPlan} lang={lang} initial={design.utilityPoints ?? []} onSave={(utilityPoints) => patch({ utilityPoints })} />
+                ? <UtilityEditor key={`${design.id}/${design.floorplanRevision ?? 0}/${JSON.stringify(design.utilityPoints ?? [])}`} fp={readyPlan} lang={lang} initial={design.utilityPoints ?? []} initialKind={utilityKind} onSave={(utilityPoints) => patch({ utilityPoints })} />
                 : <div className="stage-empty"><p>{t("awaitingStage")}</p></div>)}
               {view === "electrical" && (readyPlan
-                ? <div className="home-panel"><ElectricalPanel fp={readyPlan} design={design} lang={lang} catalog={catalog} locked={locked} onSave={(electric) => patch({ electric })} /></div>
+                ? <div className="home-panel"><ElectricalPanel fp={readyPlan} design={design} lang={lang} catalog={catalog} locked={locked} initialTab={mepTab} onOpenUtilities={openUtilities} onSave={(electric) => patch({ electric })} /></div>
                 : <div className="stage-empty"><p>{t("awaitingStage")}</p></div>)}
               {view === "delivery" && (
                 <div className="home-panel delivery">

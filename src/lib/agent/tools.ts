@@ -495,7 +495,7 @@ export async function runTool(name: string, args: Record<string, unknown>, ctx: 
           concept_only: true,
           note: plan.supply && plan.stacks.length ? "Concept plumbing sketch with sample diameters and 1.5-2% drainage slopes. A licensed plumber must verify on site." : "Ask the user to mark the existing water inlet and drain stack(s) in Water & electrical, then run auto_plumbing again.",
         },
-        artifact: chatArtifact(d, "electrical"),
+        artifact: chatArtifact(d, "plumbing"),
       };
     }
     case "get_floorplan": {

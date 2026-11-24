@@ -43,9 +43,11 @@ test("low-voltage network box routes independent Cat6 conduits while keeping dat
   for (const p of plan.points) {
     if (p.cls === "data") assert.equal(p.circuitId, undefined);
   }
-  // 弱电走线高度与强电顶带（H - 0.1）保持分层分离
+  // 弱电走线高度与强电顶带（H - 0.1）保持 ≥ 350mm 分层分离
   const dataY = plan.dataRoute.segments.map((s) => Math.max(s.a.y, s.b.y));
-  assert.ok(dataY.some((y) => Math.abs(y - (plan.settings.ceilingH - 0.35)) < 0.05));
+  assert.ok(dataY.some((y) => Math.abs(y - (plan.settings.ceilingH - 0.45)) < 0.05));
+  // 已经是 wireless 档位时，不应对阳台/厨卫发自相矛盾的“请切到无线智能”告警
+  assert.ok(!plan.issues.some((i) => i.code === "wifi_weak" && i.message.en.includes('Switch Smart home')));
 });
 
 test("multi-split and ducted AC combine into one outdoor circuit and route refrigerant trunk", () => {
@@ -116,4 +118,25 @@ test("set_electric_brief + auto_electrical support ac_type multi and smart_level
   assert.ok(data.network_route && data.network_route.cat6_m > 0);
   assert.ok(data.wireless_coverage && data.wireless_coverage.rooms.length === hdb.rooms.length);
   assert.ok(data.refrigerant_pipe && data.refrigerant_pipe.length_m > 0);
+});
+
+test("ac_outdoor can be placed on an exterior ledge up to 0.85m outside walls and snaps to nearest wall", () => {
+  const maxX = Math.max(...kitchen.polygon.map((p) => p.x));
+  const kitC = centre(kitchen.polygon);
+  const outsideAc: UtilityPoint[] = [
+    { kind: "panel", ...centre(living.polygon) },
+    { kind: "ac_outdoor", x: Math.round((maxX + 0.4) * 100) / 100, z: kitC.z },
+  ];
+  const validated = validateUtilityPoints(outsideAc, hdb);
+  assert.equal(validated.length, 2);
+  const plan = electricalPlan({
+    fp: hdb,
+    placements: [],
+    utilityPoints: validated,
+    settings: { smartLevel: "ready", acType: "multi", waterHeater: "storage", kitchen: ["hob"], laundry: ["washer"], install: "trunking" },
+    market: "SG",
+    lookup: findItem,
+  });
+  assert.equal(plan.acOutdoors.length, 1);
+  assert.ok(plan.refrigerant && plan.refrigerant.marked && plan.refrigerant.lengthM > 0);
 });

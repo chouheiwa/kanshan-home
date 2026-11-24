@@ -6,6 +6,7 @@ import { autoPlace } from "@/lib/home/layout";
 import { report } from "@/lib/home/budget";
 import { object } from "@/lib/home/importPlan";
 import { readBody } from "@/lib/requestBody";
+import { assertDesignAccess } from "@/lib/session";
 import type { Room } from "@/lib/home/types";
 
 const ROOM_FOR: Record<string, Room["kind"][]> = {
@@ -13,6 +14,9 @@ const ROOM_FOR: Record<string, Room["kind"][]> = {
 };
 
 export async function POST(req: Request, ctx: { params: Promise<{ id: string }> }) {
+  const id = (await ctx.params).id;
+  const denied = await assertDesignAccess(req, id, "write");
+  if (denied) return denied;
   let itemId = "";
   try {
     itemId = String(object(JSON.parse((await readBody(req, 4096)).toString("utf8"))).itemId ?? "");
@@ -22,7 +26,7 @@ export async function POST(req: Request, ctx: { params: Promise<{ id: string }> 
   const it = findItem(itemId);
   if (!it) return Response.json({ error: "Unknown item." }, { status: 400 });
   let placed = false;
-  const d = await updateDesign((await ctx.params).id, (x) => {
+  const d = await updateDesign(id, (x) => {
     if (x.awaitingFloorplan) return x;
     const fp = designFloorplan(x);
     const kinds = ROOM_FOR[it.category] ?? ["living"];

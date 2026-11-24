@@ -9,13 +9,16 @@ import { findStarterStyle, starterOps, type Occupants } from "@/lib/home/starter
 import { object } from "@/lib/home/importPlan";
 import { readBody } from "@/lib/requestBody";
 import { LANGS, type Lang } from "@/lib/home/types";
+import { assertHomeAccess } from "@/lib/session";
 
 const OCCUPANTS: Occupants[] = ["couple", "family", "solo"];
 
 export async function POST(req: Request, ctx: { params: Promise<{ id: string }> }) {
+  const homeId = (await ctx.params).id;
+  const denied = await assertHomeAccess(req, homeId, "write");
+  if (denied) return denied;
   const blocked = limited([LIMITS.create, clientKey(req)]);
   if (blocked) return blocked;
-  const homeId = (await ctx.params).id;
   const home = await loadHome(homeId);
   if (!home) return Response.json({ error: "not found" }, { status: 404 });
   if (home.awaitingFloorplan) return Response.json({ error: "Choose a floor plan first." }, { status: 400 });

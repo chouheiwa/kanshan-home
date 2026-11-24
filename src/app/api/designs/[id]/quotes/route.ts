@@ -7,6 +7,7 @@ import { QuoteInputError, submitQuote } from "@/lib/home/quoteSubmit";
 import { report } from "@/lib/home/budget";
 import { object } from "@/lib/home/importPlan";
 import { BodyTooLarge, readBody } from "@/lib/requestBody";
+import { assertDesignAccess } from "@/lib/session";
 import type { Design } from "@/lib/home/types";
 
 function listing(d: Design) {
@@ -20,8 +21,11 @@ function listing(d: Design) {
   });
 }
 
-export async function GET(_req: Request, ctx: { params: Promise<{ id: string }> }) {
-  const d = await loadDesign((await ctx.params).id);
+export async function GET(req: Request, ctx: { params: Promise<{ id: string }> }) {
+  const id = (await ctx.params).id;
+  const denied = await assertDesignAccess(req, id, "read");
+  if (denied) return denied;
+  const d = await loadDesign(id);
   if (!d) return Response.json({ error: "not found" }, { status: 404 });
   return Response.json({ rfqs: listing(d) });
 }
@@ -32,9 +36,11 @@ async function body(req: Request) {
 
 /** 提交回价：mode=form 直接是结构化字段；mode=text 是粘贴的微信回复，先解析 */
 export async function POST(req: Request, ctx: { params: Promise<{ id: string }> }) {
+  const id = (await ctx.params).id;
+  const denied = await assertDesignAccess(req, id, "write");
+  if (denied) return denied;
   const blocked = limited([LIMITS.llm, clientKey(req)]);
   if (blocked) return blocked;
-  const id = (await ctx.params).id;
   let input: Record<string, unknown>;
   try {
     input = await body(req);
@@ -59,13 +65,16 @@ export async function POST(req: Request, ctx: { params: Promise<{ id: string }> 
 
 /** 采用 / 取消采用（采用后到岸价按报价单价算），或删除 */
 export async function PATCH(req: Request, ctx: { params: Promise<{ id: string }> }) {
+  const id = (await ctx.params).id;
+  const denied = await assertDesignAccess(req, id, "write");
+  if (denied) return denied;
   let input: Record<string, unknown>;
   try {
     input = await body(req);
   } catch {
     return Response.json({ error: "Invalid request." }, { status: 400 });
   }
-  const d = await updateDesign((await ctx.params).id, (x) => {
+  const d = await updateDesign(id, (x) => {
     const quotes = (x.quotes ?? []).flatMap((q) => (q.rfqNo !== input.rfqNo ? [q] : input.remove ? [] : [{ ...q, accepted: !!input.accepted }]));
     return { ...x, quotes };
   });

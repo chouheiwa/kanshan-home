@@ -4,12 +4,15 @@ import { loadDesign, updateDesign } from "@/lib/home/store";
 import { runAgent } from "@/lib/agent/agent";
 import { readBody, BodyTooLarge } from "@/lib/requestBody";
 import { report } from "@/lib/home/budget";
+import { assertDesignAccess } from "@/lib/session";
 import type { AgentEvent } from "@/lib/home/types";
 
 export const maxDuration = 300;
 
 export async function POST(req: Request, ctx: { params: Promise<{ id: string }> }) {
   const { id } = await ctx.params;
+  const denied = await assertDesignAccess(req, id, "write");
+  if (denied) return denied;
   const blocked = limited([LIMITS.chat, id], [LIMITS.chatIp, clientKey(req)]);
   if (blocked) return blocked;
   const design = await loadDesign(id);
@@ -66,5 +69,12 @@ export async function POST(req: Request, ctx: { params: Promise<{ id: string }> 
       abort.abort();
     },
   });
-  return new Response(stream, { headers: { "Content-Type": "text/event-stream", "Cache-Control": "no-cache" } });
+  return new Response(stream, {
+    headers: {
+      "Content-Type": "text/event-stream; charset=utf-8",
+      "Cache-Control": "no-cache, no-transform",
+      "X-Accel-Buffering": "no",
+      Connection: "keep-alive",
+    },
+  });
 }

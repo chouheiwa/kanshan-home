@@ -57,3 +57,9 @@ export const CLASS_LABEL: Record<CircuitClass, I18n> = {
   oven: tr("Oven", "烤箱", "焗爐", "オーブン"),
   data: tr("Network (low voltage)", "网络（弱电）", "網絡（弱電）", "LAN（弱電）"),
 };
+
+/** 2D 平面图、墙面展开图与 3D 透视共用的回路配色表 */
+export const CLASS_COLOUR: Record<CircuitClass, string> = {
+  lighting: "#b7861f", general: "#3d5a40", kitchen: "#b23a26", bathroom: "#205baa", laundry: "#6b4fa0",
+  ac: "#137564", water_heater: "#d57527", hob: "#8a2b4f", oven: "#7a5a2e", data: "#7c3aed",
+};

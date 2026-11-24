@@ -79,8 +79,14 @@ function snapMarkedPoint(
   h: number,
   reason: I18n,
 ): ElecPoint | undefined {
-  const room = fp.rooms.find((r) => pointInPolygon(marked, r.polygon));
-  const wall = room && [...(idx.byRoom.get(room.id) ?? [])].sort((a, b) => toSegment(a, marked) - toSegment(b, marked))[0];
+  let room = fp.rooms.find((r) => pointInPolygon(marked, r.polygon));
+  let wall = room && [...(idx.byRoom.get(room.id) ?? [])].sort((a, b) => toSegment(a, marked) - toSegment(b, marked))[0];
+  if ((!room || !wall) && marked.kind === "ac_outdoor") {
+    // 空调外机允许标在外墙外侧设备平台（≤ 0.85m），自动吸附到全屋最近的外墙
+    const allWalls = [...idx.byRoom.values()].flat().sort((a, b) => toSegment(a, marked) - toSegment(b, marked));
+    wall = allWalls[0];
+    room = wall ? fp.rooms.find((r) => r.id === wall!.roomId) : undefined;
+  }
   if (!room || !wall) return undefined;
   const at = Math.max(0.15, Math.min(wall.len - 0.15, project(wall, marked).s));
   return {
@@ -179,7 +185,7 @@ export function electricalPlan(input: PlanInput): ElectricalPlan {
     };
   });
 
-  // 4. 弱电独立走线（从光纤/弱电箱到全部网口与吸顶 AP，顶带降到 H - 0.35m，与强电顶带 H - 0.10m 保持 250mm 间距）
+  // 4. 弱电独立走线（从光纤/弱电箱到全部网口与吸顶 AP，顶带降到 H - 0.45m，与强电顶带 H - 0.10m 保持 ≥ 350mm 间距，满足 300mm 规范）
   const dataPts = points.filter((p) => p.cls === "data");
   let dataRoute: LowVoltageRoute | undefined;
   if (networkBox && dataPts.length && networkBox.roomId !== s.shelterRoomId) {
@@ -188,7 +194,7 @@ export function electricalPlan(input: PlanInput): ElectricalPlan {
       install: s.install,
       shelter: s.shelterRoomId,
       panel: networkBox,
-      bandY: Math.max(2.0, s.ceilingH - 0.35),
+      bandY: Math.max(1.9, s.ceilingH - 0.45),
       includeData: true,
     });
     const root = dataNet.deviceNode.get(networkBox.id)!;
@@ -352,13 +358,19 @@ export function electricalPlan(input: PlanInput): ElectricalPlan {
     ) });
   }
   if (wireless) {
-    const weakRooms = wireless.rooms.filter((r) => r.quality === "weak");
-    if (weakRooms.length) {
+    const roomById = new Map(fp.rooms.map((r) => [r.id, r]));
+    const isDryEligible = (id: string) => {
+      const r = roomById.get(id);
+      return !!r && r.id !== s.shelterRoomId && r.kind !== "bathroom" && r.kind !== "balcony";
+    };
+    const weakDry = wireless.rooms.filter((r) => r.quality === "weak" && isDryEligible(r.roomId));
+    const weakAux = wireless.rooms.filter((r) => r.quality === "weak" && !isDryEligible(r.roomId) && r.roomId !== s.shelterRoomId);
+    if (weakDry.length) {
       issues.push({ level: "warn", code: "wifi_weak", message: tr(
-        `Estimated Wi-Fi signal is weak (< -75 dBm) in ${weakRooms.map((r) => roomName(r.roomId).en).join(", ")}. Switch Smart home to "Wireless + AP" to add ceiling APs.`,
-        `估算无线信号较弱（< -75 dBm）的房间：${weakRooms.map((r) => roomName(r.roomId)["zh-Hans"]).join("、")}。可在需求单切到「无线全屋智能」自动补吸顶 AP。`,
-        `估算無線訊號較弱（< -75 dBm）嘅房間：${weakRooms.map((r) => roomName(r.roomId)["zh-Hant"]).join("、")}。可喺需求單轉做「無線全屋智能」自動加吸頂 AP。`,
-        `${weakRooms.map((r) => roomName(r.roomId).ja).join("・")} はWi-Fi電波が弱い予測（-75 dBm未満）です。「ワイヤレス＋AP」へ切り替えると天井APを追加します。`,
+        `Estimated Wi-Fi signal is weak (< -75 dBm) in ${weakDry.map((r) => roomName(r.roomId).en).join(", ")}.${s.smartLevel === "wireless" ? " Consider adding a wired Mesh node." : ' Switch Smart home to "Wireless + APs" to add ceiling APs.'}`,
+        `估算无线信号较弱（< -75 dBm）的居室：${weakDry.map((r) => roomName(r.roomId)["zh-Hans"]).join("、")}。${s.smartLevel === "wireless" ? "建议增配回程 Mesh 节点。" : "可在需求单切到「无线智能 + AP覆盖」自动补吸顶 AP。"}`,
+        `估算無線訊號較弱（< -75 dBm）嘅居室：${weakDry.map((r) => roomName(r.roomId)["zh-Hant"]).join("、")}。${s.smartLevel === "wireless" ? "建議加配 Mesh 節點。" : "可喺需求單轉做「無線智能 + AP覆蓋」自動加吸頂 AP。"}`,
+        `${weakDry.map((r) => roomName(r.roomId).ja).join("・")} はWi-Fi電波が弱い予測（-75 dBm未満）です。${s.smartLevel === "wireless" ? "Meshノードの追加を検討してください。" : "「ワイヤレス＋AP」へ切り替えると天井APを追加します。"}`,
       ) });
     } else if (apCount) {
       issues.push({ level: "info", code: "wifi_ok", message: tr(
@@ -366,6 +378,14 @@ export function electricalPlan(input: PlanInput): ElectricalPlan {
         `已自动规划 ${apCount} 个吸顶 PoE AP，全屋干区 ${s.protocol.toUpperCase()} / 5GHz 信号均达标（≥ -65 dBm）。`,
         `已自動規劃 ${apCount} 個吸頂 PoE AP，全屋乾區 ${s.protocol.toUpperCase()} / 5GHz 訊號全部達標（≥ -65 dBm）。`,
         `天井PoE APを ${apCount} 台追加し、全居室で ${s.protocol.toUpperCase()}・5GHz が良好（-65 dBm以上）になりました。`,
+      ) });
+    }
+    if (weakAux.length && s.smartLevel === "wireless") {
+      issues.push({ level: "info", code: "wifi_aux_weak", message: tr(
+        `Utility / wet zones (${weakAux.map((r) => roomName(r.roomId).en).join(", ")}) have weaker 5 GHz signal; add a weatherproof outdoor AP or Mesh node if needed.`,
+        `厨卫/阳台等辅助空间（${weakAux.map((r) => roomName(r.roomId)["zh-Hans"]).join("、")}）5GHz 信号偏弱；如需覆盖可按需加防水面板 AP。`,
+        `廚衛／露台等輔助空間（${weakAux.map((r) => roomName(r.roomId)["zh-Hant"]).join("、")}）5GHz 訊號偏弱；如有需要可加防水面板 AP。`,
+        `浴室・バルコニー等（${weakAux.map((r) => roomName(r.roomId).ja).join("・")}）は5GHzが弱めです。必要に応じ防水AP等を検討してください。`,
       ) });
     }
   }

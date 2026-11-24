@@ -5,22 +5,28 @@ import { BodyTooLarge, readBody } from "@/lib/requestBody";
 import { computeBudget } from "@/lib/home/budget";
 import { reviewFreightQuote } from "@/lib/home/freightQuote";
 import { parseFreightQuote } from "@/lib/home/freightQuoteParse";
+import { assertDesignAccess } from "@/lib/session";
 
 function formatList(d: NonNullable<Awaited<ReturnType<typeof loadDesign>>>) {
   const cbm = computeBudget(d.placements, d.market, d.quotes).cbm;
   return (d.freightQuotes ?? []).map((q) => ({ quote: q, review: reviewFreightQuote(q, cbm, d.market) }));
 }
 
-export async function GET(_req: Request, ctx: { params: Promise<{ id: string }> }) {
-  const d = await loadDesign((await ctx.params).id);
+export async function GET(req: Request, ctx: { params: Promise<{ id: string }> }) {
+  const id = (await ctx.params).id;
+  const denied = await assertDesignAccess(req, id, "read");
+  if (denied) return denied;
+  const d = await loadDesign(id);
   if (!d) return Response.json({ error: "not found" }, { status: 404 });
   return Response.json({ quotes: formatList(d) });
 }
 
 export async function POST(req: Request, ctx: { params: Promise<{ id: string }> }) {
+  const id = (await ctx.params).id;
+  const denied = await assertDesignAccess(req, id, "write");
+  if (denied) return denied;
   const blocked = limited([LIMITS.llm, clientKey(req)]);
   if (blocked) return blocked;
-  const id = (await ctx.params).id;
   const existing = await loadDesign(id);
   if (!existing) return Response.json({ error: "not found" }, { status: 404 });
   let text = "";
@@ -45,6 +51,8 @@ export async function POST(req: Request, ctx: { params: Promise<{ id: string }> 
 
 export async function DELETE(req: Request, ctx: { params: Promise<{ id: string }> }) {
   const id = (await ctx.params).id;
+  const denied = await assertDesignAccess(req, id, "write");
+  if (denied) return denied;
   const qid = new URL(req.url).searchParams.get("qid");
   if (!qid) return Response.json({ error: "missing qid" }, { status: 400 });
   const updated = await updateDesign(id, (d) => {

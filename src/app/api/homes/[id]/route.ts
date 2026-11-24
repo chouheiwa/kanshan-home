@@ -6,15 +6,22 @@ import { mergeAccess } from "@/lib/home/access";
 import { readBody } from "@/lib/requestBody";
 import { estateProject } from "@/lib/home/estates";
 import { findEstate } from "@/lib/home/estateStore";
+import { assertHomeAccess } from "@/lib/session";
 
-export async function GET(_req: Request, ctx: { params: Promise<{ id: string }> }) {
-  const home = await loadHome((await ctx.params).id);
+export async function GET(req: Request, ctx: { params: Promise<{ id: string }> }) {
+  const id = (await ctx.params).id;
+  const denied = await assertHomeAccess(req, id, "read");
+  if (denied) return denied;
+  const home = await loadHome(id);
   if (!home) return Response.json({ error: "not found" }, { status: 404 });
   return Response.json(homeSummary(home, await homeDesigns(home.id)));
 }
 
 /** 改房屋名、目的地、送货尺寸；会同步到这间屋的所有方案。户型和水电点位经方案接口修改。 */
 export async function PATCH(req: Request, ctx: { params: Promise<{ id: string }> }) {
+  const id = (await ctx.params).id;
+  const denied = await assertHomeAccess(req, id, "write");
+  if (denied) return denied;
   let body: Record<string, unknown>;
   try {
     body = object(JSON.parse((await readBody(req, 64 * 1024)).toString("utf8")));
@@ -23,7 +30,7 @@ export async function PATCH(req: Request, ctx: { params: Promise<{ id: string }>
   }
   let home;
   try {
-    home = await updateHome((await ctx.params).id, (h) => {
+    home = await updateHome(id, (h) => {
     if (typeof body.name === "string") h.name = body.name.trim().slice(0, 60);
     if (typeof body.market === "string" && findMarket(body.market)) h.market = body.market.toUpperCase();
     if (body.access && typeof body.access === "object") h.access = mergeAccess(h.access, object(body.access));
@@ -44,7 +51,10 @@ export async function PATCH(req: Request, ctx: { params: Promise<{ id: string }>
   return Response.json(homeSummary(home, await homeDesigns(home.id)));
 }
 
-export async function DELETE(_req: Request, ctx: { params: Promise<{ id: string }> }) {
-  const ok = await deleteHome((await ctx.params).id);
+export async function DELETE(req: Request, ctx: { params: Promise<{ id: string }> }) {
+  const id = (await ctx.params).id;
+  const denied = await assertHomeAccess(req, id, "write");
+  if (denied) return denied;
+  const ok = await deleteHome(id);
   return ok ? Response.json({ ok }) : Response.json({ error: "not found" }, { status: 404 });
 }

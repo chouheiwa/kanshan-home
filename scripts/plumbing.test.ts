@@ -47,8 +47,9 @@ test("multi-stack plumbing routes cold, hot and gravity drains orthogonally to n
   assert.ok(drains.length >= 2, "multiple drain stacks split drainage into multiple gravity trees");
   assert.ok(drains.every((r) => r.unreached.length === 0 && typeof r.fallMm === "number"), "every drain fixture reaches its nearest stack");
   assert.ok(plan.totals.coldPipeM > 0 && plan.totals.hotPipeM > 0);
-  assert.ok(plan.totals.drain50M + plan.totals.drain110M > 0);
-  assert.ok(plan.totals.angleValves >= 6);
+  assert.ok(plan.totals.drain50M > 0, "DN50 branch pipe length must be non-zero even when a toilet shares the tree");
+  assert.ok(plan.totals.drain110M > 0, "DN110 toilet trunk length must be non-zero");
+  assert.ok(plan.totals.angleValves >= 6 && plan.totals.angleValves <= 14, "angle valves exclude shower mixer and water heater");
 });
 
 test("single distant stack triggers slope/dry-zone engineering checks and shelter forbids pipes", () => {
@@ -87,10 +88,23 @@ test("auto_plumbing agent tool returns deterministic runs and materials", async 
   };
   const res = await runTool("auto_plumbing", {}, { design: d, zhihuCalls: 0 });
   assert.equal(res.ok, true);
-  assert.equal(res.artifact?.kind, "electrical");
+  assert.equal(res.artifact?.kind, "plumbing");
   const data = res.data as { status: string; stacks_marked: number; runs: { system: string; length_m: number }[] };
   assert.equal(data.status, "drafted");
   assert.equal(data.stacks_marked, 1 + baths.length);
   assert.ok(data.runs.some((r) => r.system === "Cold water" && r.length_m > 0));
   assert.ok(data.runs.some((r) => r.system === "Drainage" && r.length_m > 0));
+});
+
+test("kitchen-only floor plan without bathroom emits no_heater warning", () => {
+  const noBathFp = { ...hdb, rooms: hdb.rooms.filter((r) => r.kind !== "bathroom") };
+  const plan = plumbingPlan({
+    fp: noBathFp,
+    utilityPoints: [
+      { kind: "supply", ...centre(kitchen.polygon) },
+      { kind: "stack", ...centre(kitchen.polygon) },
+    ],
+    market: "SG",
+  });
+  assert.ok(plan.issues.some((i) => i.code === "no_heater" && i.level === "warn"));
 });

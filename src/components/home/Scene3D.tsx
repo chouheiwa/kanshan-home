@@ -12,17 +12,13 @@ import { WALL_H, doorGaps, photoCamera, wallSegments } from "@/lib/home/geometry
 import { footprint } from "@/lib/home/layout";
 import { fmtArea, fmtDims } from "@/lib/home/units";
 import type { ElectricalPlan } from "@/lib/home/electric/plan";
-import type { CircuitClass } from "@/lib/home/electric/labels";
+import { CLASS_COLOUR } from "@/lib/home/electric/labels";
 import type { P3 } from "@/lib/home/electric/routing";
 import type { PlumbingPlan } from "@/lib/home/plumbing/plan";
 import { PLUMB_COLOUR } from "@/lib/home/plumbing/labels";
 import type { CatalogItem, Finishes, Floorplan, Lang, Placement, Pt, Room, Units } from "@/lib/home/types";
 
 const WALL_T = 0.12;
-const ELEC_COLOUR: Record<CircuitClass, string> = {
-  lighting: "#eab308", general: "#22c55e", kitchen: "#ef4444", bathroom: "#3b82f6", laundry: "#a855f7",
-  ac: "#14b8a6", water_heater: "#f97316", hob: "#ec4899", oven: "#d97706", data: "#8b5cf6",
-};
 
 type Props = {
   floorplan: Floorplan;
@@ -39,10 +35,12 @@ type Props = {
   focusRooms?: string[]; // 对话限定的房间：地面加一层高亮
   xray?: boolean; // 3D 水电透视模式
   mep?: { electrical: ElectricalPlan; plumbing: PlumbingPlan } | null;
+  ceilingH?: number; // 实际层高（米），缺省 WALL_H (2.6m)
 };
 
 export default function Scene3D(props: Props) {
   const { floorplan: fp, top, panoramaRoom, finishes, placements, catalog } = props;
+  const wallH = props.ceilingH ?? props.mep?.electrical.settings.ceilingH ?? WALL_H;
   const [labels, setLabels] = useState<HTMLDivElement | null>(null);
   const [dragging, setDragging] = useState(false);
   const cx = (fp.bounds.minX + fp.bounds.maxX) / 2;
@@ -81,7 +79,7 @@ export default function Scene3D(props: Props) {
       <color attach="background" args={["#e9e4dc"]} />
       <Environment files="/hdri/lebombo_1k.hdr" environmentIntensity={0.45} />
       <hemisphereLight args={["#fff8ee", "#b9ad99", eye ? 1.0 : 0.25]} />
-      {eye && <pointLight position={[eye.pos[0], WALL_H - 0.18, eye.pos[2]]} color="#fff4df" intensity={16} decay={2} />}
+      {eye && <pointLight position={[eye.pos[0], wallH - 0.18, eye.pos[2]]} color="#fff4df" intensity={16} decay={2} />}
           <directionalLight
             position={[cx + 5, 11, cz + 7]}
             intensity={3.4}
@@ -101,10 +99,10 @@ export default function Scene3D(props: Props) {
         <meshStandardMaterial color="#e2dcd2" roughness={1} />
       </mesh>
       {fp.rooms.map((r) => (
-        <RoomFloor key={r.id} room={r} lang={props.lang} label={!eye} ceiling={!!eye} finishes={finishes} labels={labels} units={props.units ?? "metric"} focus={!eye && !!props.focusRooms?.includes(r.id)} />
+        <RoomFloor key={r.id} room={r} lang={props.lang} label={!eye} ceiling={!!eye} wallH={wallH} finishes={finishes} labels={labels} units={props.units ?? "metric"} focus={!eye && !!props.focusRooms?.includes(r.id)} />
       ))}
-      <Walls fp={fp} top={!!top} panorama={!!eye} xray={!!props.xray && !eye} center={{ x: cx, z: cz }} finishes={finishes} />
-      {props.xray && !eye && props.mep && <MepOverlay electrical={props.mep.electrical} plumbing={props.mep.plumbing} />}
+      <Walls fp={fp} top={!!top} panorama={!!eye} xray={!!props.xray && !eye} wallH={wallH} center={{ x: cx, z: cz }} finishes={finishes} />
+      {props.xray && !eye && props.mep && <MepOverlay electrical={props.mep.electrical} plumbing={props.mep.plumbing} wallH={wallH} />}
       {props.placements.map((p) => {
         const it = props.catalog.get(p.itemId);
         return it ? <Furniture key={p.uid} p={p} item={it} lang={props.lang} currency={props.currency} highlight={!eye && props.highlight === p.uid} still={!!eye} labels={labels} onMove={eye ? undefined : props.onMove} setDragging={setDragging} units={props.units ?? "metric"} /> : null;
@@ -193,7 +191,7 @@ function SceneLabel({ layer, position, title, details }: { layer: HTMLDivElement
 
 // ---------------- 房间与墙 ----------------
 
-function RoomFloor({ room, lang, label, ceiling, finishes, labels, units, focus }: { room: Room; lang: Lang; label: boolean; ceiling: boolean; finishes?: Finishes; labels: HTMLDivElement; units: Units; focus: boolean }) {
+function RoomFloor({ room, lang, label, ceiling, wallH, finishes, labels, units, focus }: { room: Room; lang: Lang; label: boolean; ceiling: boolean; wallH: number; finishes?: Finishes; labels: HTMLDivElement; units: Units; focus: boolean }) {
   const gl = useThree((s) => s.gl);
   const geo = useMemo(() => new THREE.ShapeGeometry(new THREE.Shape(room.polygon.map((p) => new THREE.Vector2(p.x, -p.z)))), [room]);
   useEffect(() => () => geo.dispose(), [geo]);
@@ -211,7 +209,7 @@ function RoomFloor({ room, lang, label, ceiling, finishes, labels, units, focus 
       <mesh geometry={geo} rotation={[-Math.PI / 2, 0, 0]} receiveShadow>
         <meshStandardMaterial map={map} roughness={room.kind === "bathroom" || room.kind === "kitchen" ? 0.35 : 0.7} envMapIntensity={0.6} />
       </mesh>
-      {ceiling && <mesh geometry={geo} rotation={[-Math.PI / 2, 0, 0]} position={[0, WALL_H, 0]}>
+      {ceiling && <mesh geometry={geo} rotation={[-Math.PI / 2, 0, 0]} position={[0, wallH, 0]}>
         <meshStandardMaterial color="#f8f5ec" side={THREE.BackSide} roughness={1} />
       </mesh>}
       {focus && (
@@ -229,7 +227,7 @@ function RoomFloor({ room, lang, label, ceiling, finishes, labels, units, focus 
 type Seg = { a: Pt; b: Pt; mid: Pt; n: Pt; len: number; ang: number };
 
 /** 墙：2.6m 实高 + 踢脚线；朝向镜头一侧的墙自动淡出（剖切视角），俯视时全部实体 */
-function Walls({ fp, top, center, panorama, xray, finishes }: { fp: Floorplan; top: boolean; center: Pt; panorama: boolean; xray?: boolean; finishes?: Finishes }) {
+function Walls({ fp, top, center, panorama, xray, wallH, finishes }: { fp: Floorplan; top: boolean; center: Pt; panorama: boolean; xray?: boolean; wallH: number; finishes?: Finishes }) {
   const segs = useMemo(() => {
     const out: Seg[] = [];
     for (const { a, b } of wallSegments(fp)) {
@@ -244,18 +242,18 @@ function Walls({ fp, top, center, panorama, xray, finishes }: { fp: Floorplan; t
   }, [fp, center.x, center.z]);
   return (
     <group>
-      {segs.map((s, i) => <Wall key={i} s={s} top={top || panorama} xray={!!xray} finishes={finishes} />)}
+      {segs.map((s, i) => <Wall key={i} s={s} top={top || panorama} xray={!!xray} wallH={wallH} finishes={finishes} />)}
       {panorama && doorGaps(fp).map(({ a, b }, i) => <mesh key={i}
-        position={[(a.x + b.x) / 2, (WALL_H + 2.1) / 2, (a.z + b.z) / 2]}
+        position={[(a.x + b.x) / 2, (wallH + 2.1) / 2, (a.z + b.z) / 2]}
         rotation={[0, -Math.atan2(b.z - a.z, b.x - a.x), 0]}>
-        <boxGeometry args={[Math.hypot(b.x - a.x, b.z - a.z), WALL_H - 2.1, WALL_T]} />
+        <boxGeometry args={[Math.hypot(b.x - a.x, b.z - a.z), Math.max(0.1, wallH - 2.1), WALL_T]} />
         <meshStandardMaterial color={finishes?.wallColor ?? "#f6f3ee"} roughness={0.92} />
       </mesh>)}
     </group>
   );
 }
 
-function Wall({ s, top, xray, finishes }: { s: Seg; top: boolean; xray: boolean; finishes?: Finishes }) {
+function Wall({ s, top, xray, wallH, finishes }: { s: Seg; top: boolean; xray: boolean; wallH: number; finishes?: Finishes }) {
   const gl = useThree((s) => s.gl);
   const color = finishes?.wallColor ?? "#f6f3ee";
   const pattern = finishes?.wallpaper;
@@ -277,8 +275,8 @@ function Wall({ s, top, xray, finishes }: { s: Seg; top: boolean; xray: boolean;
   });
   return (
     <group position={[s.mid.x, 0, s.mid.z]} rotation={[0, -s.ang, 0]}>
-      <mesh ref={mesh} position={[0, WALL_H / 2, 0]} castShadow receiveShadow>
-        <boxGeometry args={[s.len + WALL_T, WALL_H, WALL_T]} />
+      <mesh ref={mesh} position={[0, wallH / 2, 0]} castShadow receiveShadow>
+        <boxGeometry args={[s.len + WALL_T, wallH, WALL_T]} />
         <meshStandardMaterial ref={mat} color={texture ? "#ffffff" : color} map={texture} roughness={0.92} transparent />
       </mesh>
       <mesh position={[0, 0.045, 0]}>
@@ -289,58 +287,101 @@ function Wall({ s, top, xray, finishes }: { s: Seg; top: boolean; xray: boolean;
   );
 }
 
-// ---------------- 3D 水电透视叠加层 ----------------
+// ---------------- 3D 水电透视叠加层（按颜色分组的 InstancedMesh，大幅降低 draw call） ----------------
 
 type PipeSeg = { a: P3; b: P3; color: string; radius: number };
 
-function MepOverlay({ electrical, plumbing }: { electrical: ElectricalPlan; plumbing: PlumbingPlan }) {
+function InstancedPipes({ geometry, color, matrices }: { geometry: THREE.BufferGeometry; color: string; matrices: THREE.Matrix4[] }) {
+  const ref = useRef<THREE.InstancedMesh>(null);
+  useLayoutEffect(() => {
+    const mesh = ref.current;
+    if (!mesh) return;
+    matrices.forEach((m, i) => mesh.setMatrixAt(i, m));
+    mesh.instanceMatrix.needsUpdate = true;
+    mesh.computeBoundingSphere();
+  }, [matrices]);
+  if (!matrices.length) return null;
+  return (
+    <instancedMesh ref={ref} args={[geometry, undefined, matrices.length]} frustumCulled={false}>
+      <meshStandardMaterial color={color} emissive={color} emissiveIntensity={0.32} roughness={0.35} />
+    </instancedMesh>
+  );
+}
+
+function MepOverlay({ electrical, plumbing, wallH }: { electrical: ElectricalPlan; plumbing: PlumbingPlan; wallH: number }) {
   const unitCyl = useMemo(() => new THREE.CylinderGeometry(1, 1, 1, 8), []);
   const unitBox = useMemo(() => new THREE.BoxGeometry(0.08, 0.08, 0.04), []);
   const unitSph = useMemo(() => new THREE.SphereGeometry(0.055, 12, 12), []);
   useEffect(() => () => { unitCyl.dispose(); unitBox.dispose(); unitSph.dispose(); }, [unitCyl, unitBox, unitSph]);
 
-  const pipes = useMemo(() => {
+  // 按颜色分组构造变换矩阵，每组只需 1 次 draw call
+  const pipeGroups = useMemo(() => {
     const out: PipeSeg[] = [];
     for (const c of electrical.circuits) {
-      const col = ELEC_COLOUR[c.cls];
+      const col = CLASS_COLOUR[c.cls];
       for (const s of c.segments) out.push({ a: s.a, b: s.b, color: col, radius: 0.011 });
     }
     if (electrical.dataRoute) {
-      for (const s of electrical.dataRoute.segments) out.push({ a: s.a, b: s.b, color: "#8b5cf6", radius: 0.010 });
+      for (const s of electrical.dataRoute.segments) out.push({ a: s.a, b: s.b, color: CLASS_COLOUR.data, radius: 0.010 });
     }
     if (electrical.refrigerant) {
       for (const s of electrical.refrigerant.segments) out.push({ a: s.a, b: s.b, color: "#0f766e", radius: 0.016 });
     }
     for (const r of plumbing.runs) {
       const col = PLUMB_COLOUR[r.system];
-      const rad = r.system === "drain" ? (r.pipeMm >= 110 ? 0.03 : 0.02) : 0.014;
-      for (const s of r.segments) out.push({ a: s.a, b: s.b, color: col, radius: rad });
+      for (const s of r.segments) {
+        const rad = r.system === "drain" ? ((s.dn ?? r.pipeMm) >= 110 ? 0.032 : 0.019) : 0.014;
+        out.push({ a: s.a, b: s.b, color: col, radius: rad });
+      }
     }
     const up = new THREE.Vector3(0, 1, 0);
-    return out.flatMap((seg, i) => {
+    const byColor = new Map<string, THREE.Matrix4[]>();
+    for (const seg of out) {
       const va = new THREE.Vector3(seg.a.x, seg.a.y, seg.a.z);
       const vb = new THREE.Vector3(seg.b.x, seg.b.y, seg.b.z);
       const dir = vb.clone().sub(va);
       const len = dir.length();
-      if (len < 0.01) return [];
+      if (len < 0.01) continue;
       const mid = va.clone().add(vb).multiplyScalar(0.5);
       const quat = new THREE.Quaternion().setFromUnitVectors(up, dir.normalize());
-      return [{ key: i, pos: [mid.x, mid.y, mid.z] as [number, number, number], quat, scale: [seg.radius, len, seg.radius] as [number, number, number], color: seg.color }];
-    });
+      const mat = new THREE.Matrix4().compose(mid, quat, new THREE.Vector3(seg.radius, len, seg.radius));
+      const list = byColor.get(seg.color);
+      if (list) list.push(mat);
+      else byColor.set(seg.color, [mat]);
+    }
+    return [...byColor.entries()];
   }, [electrical, plumbing]);
+
+  // 点位同样按几何 + 颜色合批
+  const { boxGroups, sphGroups } = useMemo(() => {
+    const boxes = new Map<string, THREE.Matrix4[]>();
+    const sphs = new Map<string, THREE.Matrix4[]>();
+    const push = (map: Map<string, THREE.Matrix4[]>, col: string, x: number, y: number, z: number) => {
+      const m = new THREE.Matrix4().makeTranslation(x, y, z);
+      const arr = map.get(col);
+      if (arr) arr.push(m);
+      else map.set(col, [m]);
+    };
+    for (const pt of electrical.points) {
+      push(pt.mount === "ceiling" ? sphs : boxes, CLASS_COLOUR[pt.cls], pt.at.x, pt.h, pt.at.z);
+    }
+    for (const f of plumbing.fixtures) {
+      const col = f.systems.includes("hot") ? PLUMB_COLOUR.hot : f.systems.includes("cold") ? PLUMB_COLOUR.cold : PLUMB_COLOUR.drain;
+      push(sphs, col, f.at.x, f.h, f.at.z);
+    }
+    return { boxGroups: [...boxes.entries()], sphGroups: [...sphs.entries()] };
+  }, [electrical.points, plumbing.fixtures]);
 
   return (
     <group>
-      {pipes.map((p) => (
-        <mesh key={p.key} geometry={unitCyl} position={p.pos} quaternion={p.quat} scale={p.scale}>
-          <meshStandardMaterial color={p.color} emissive={p.color} emissiveIntensity={0.35} roughness={0.35} />
-        </mesh>
+      {pipeGroups.map(([color, matrices]) => (
+        <InstancedPipes key={`p-${color}`} geometry={unitCyl} color={color} matrices={matrices} />
       ))}
-      {/* 强弱电点位 */}
-      {electrical.points.map((pt) => (
-        <mesh key={pt.id} geometry={pt.mount === "ceiling" ? unitSph : unitBox} position={[pt.at.x, pt.h, pt.at.z]}>
-          <meshStandardMaterial color={ELEC_COLOUR[pt.cls]} emissive={ELEC_COLOUR[pt.cls]} emissiveIntensity={0.45} roughness={0.3} />
-        </mesh>
+      {boxGroups.map(([color, matrices]) => (
+        <InstancedPipes key={`b-${color}`} geometry={unitBox} color={color} matrices={matrices} />
+      ))}
+      {sphGroups.map(([color, matrices]) => (
+        <InstancedPipes key={`s-${color}`} geometry={unitSph} color={color} matrices={matrices} />
       ))}
       {electrical.panel && (
         <mesh position={[electrical.panel.at.x, electrical.panel.h, electrical.panel.at.z]}>
@@ -351,18 +392,9 @@ function MepOverlay({ electrical, plumbing }: { electrical: ElectricalPlan; plum
       {electrical.networkBox && (
         <mesh position={[electrical.networkBox.at.x, electrical.networkBox.h, electrical.networkBox.at.z]}>
           <boxGeometry args={[0.24, 0.24, 0.08]} />
-          <meshStandardMaterial color="#7c3aed" emissive="#8b5cf6" emissiveIntensity={0.35} roughness={0.4} />
+          <meshStandardMaterial color={CLASS_COLOUR.data} emissive={CLASS_COLOUR.data} emissiveIntensity={0.35} roughness={0.4} />
         </mesh>
       )}
-      {/* 水路点位与起点 */}
-      {plumbing.fixtures.map((f) => {
-        const col = f.systems.includes("hot") ? PLUMB_COLOUR.hot : f.systems.includes("cold") ? PLUMB_COLOUR.cold : PLUMB_COLOUR.drain;
-        return (
-          <mesh key={f.id} geometry={unitSph} position={[f.at.x, f.h, f.at.z]}>
-            <meshStandardMaterial color={col} emissive={col} emissiveIntensity={0.4} roughness={0.3} />
-          </mesh>
-        );
-      })}
       {plumbing.supply && (
         <mesh position={[plumbing.supply.at.x, plumbing.supply.h, plumbing.supply.at.z]}>
           <cylinderGeometry args={[0.04, 0.04, 0.4, 12]} />
@@ -370,8 +402,8 @@ function MepOverlay({ electrical, plumbing }: { electrical: ElectricalPlan; plum
         </mesh>
       )}
       {plumbing.stacks.map((st) => (
-        <mesh key={st.id} position={[st.at.x, WALL_H / 2, st.at.z]}>
-          <cylinderGeometry args={[0.055, 0.055, WALL_H, 12]} />
+        <mesh key={st.id} position={[st.at.x, wallH / 2, st.at.z]}>
+          <cylinderGeometry args={[0.055, 0.055, wallH, 12]} />
           <meshStandardMaterial color={PLUMB_COLOUR.drain} emissive="#64748b" emissiveIntensity={0.35} />
         </mesh>
       ))}

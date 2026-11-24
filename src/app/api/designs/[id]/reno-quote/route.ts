@@ -4,20 +4,26 @@ import { loadDesign, updateDesign } from "@/lib/home/store";
 import { NoVisionModel, parseRenoImage, parseRenoQuote, reviewForDesign } from "@/lib/home/renoQuoteParse";
 import { object } from "@/lib/home/importPlan";
 import { BodyTooLarge, readBody } from "@/lib/requestBody";
+import { assertDesignAccess } from "@/lib/session";
 import type { Design } from "@/lib/home/types";
 
 const listing = (d: Design) => (d.renoQuotes ?? []).map((q) => ({ quote: q, review: reviewForDesign(d, q) }));
 
-export async function GET(_req: Request, ctx: { params: Promise<{ id: string }> }) {
-  const d = await loadDesign((await ctx.params).id);
+export async function GET(req: Request, ctx: { params: Promise<{ id: string }> }) {
+  const id = (await ctx.params).id;
+  const denied = await assertDesignAccess(req, id, "read");
+  if (denied) return denied;
+  const d = await loadDesign(id);
   if (!d) return Response.json({ error: "not found" }, { status: 404 });
   return Response.json({ quotes: listing(d) });
 }
 
 export async function POST(req: Request, ctx: { params: Promise<{ id: string }> }) {
+  const id = (await ctx.params).id;
+  const denied = await assertDesignAccess(req, id, "write");
+  if (denied) return denied;
   const blocked = limited([LIMITS.llm, clientKey(req)]);
   if (blocked) return blocked;
-  const id = (await ctx.params).id;
   let text = "";
   let image: string | undefined;
   try {
@@ -47,8 +53,11 @@ export async function POST(req: Request, ctx: { params: Promise<{ id: string }> 
 }
 
 export async function DELETE(req: Request, ctx: { params: Promise<{ id: string }> }) {
+  const id = (await ctx.params).id;
+  const denied = await assertDesignAccess(req, id, "write");
+  if (denied) return denied;
   const quoteId = new URL(req.url).searchParams.get("quote");
-  const d = await updateDesign((await ctx.params).id, (x) => ({ ...x, renoQuotes: (x.renoQuotes ?? []).filter((q) => q.id !== quoteId) }));
+  const d = await updateDesign(id, (x) => ({ ...x, renoQuotes: (x.renoQuotes ?? []).filter((q) => q.id !== quoteId) }));
   if (!d) return Response.json({ error: "not found" }, { status: 404 });
   return Response.json({ quotes: listing(d) });
 }

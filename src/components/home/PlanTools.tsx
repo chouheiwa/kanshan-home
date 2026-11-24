@@ -238,13 +238,18 @@ export function FloorplanImport({ lang, onClose, onSave, units = "metric" }: { l
   );
 }
 
-export function UtilityEditor({ fp, initial, lang, onSave }: { fp: Drawing; initial: UtilityPoint[]; lang: Lang; onSave: (points: UtilityPoint[]) => Promise<boolean> }) {
+export function UtilityEditor({ fp, initial, initialKind, lang, onSave }: { fp: Drawing; initial: UtilityPoint[]; initialKind?: UtilityPoint["kind"]; lang: Lang; onSave: (points: UtilityPoint[]) => Promise<boolean> }) {
   const t = translate(lang);
   const [points, setPoints] = useState(initial);
-  const [kind, setKind] = useState<UtilityPoint["kind"]>("panel");
+  const [kind, setKind] = useState<UtilityPoint["kind"]>(initialKind ?? "panel");
+  useEffect(() => { if (initialKind) setKind(initialKind); }, [initialKind]);
   const [status, setStatus] = useState<"saving" | "saved" | "failed" | null>(null);
   const routes = useMemo(() => utilityRoutes(fp, points), [fp, points]);
   const missing = routes.filter((r) => !r.path).length;
+
+  function nearExterior(p: Pt) {
+    return fp.rooms.some((r) => r.polygon.some((a, i) => distanceToEdge(p, a, r.polygon[(i + 1) % r.polygon.length]) <= 0.85));
+  }
 
   function change(next: UtilityPoint[]) { setPoints(next); setStatus(null); }
   return (
@@ -256,7 +261,9 @@ export function UtilityEditor({ fp, initial, lang, onSave }: { fp: Drawing; init
         </select>
       </div>
       <PlanDiagram fp={fp} lang={lang} points={points} routes={routes} onPick={(p) => {
-        if (status === "saving" || !fp.rooms.some((r) => pointInPolygon(p, r.polygon))) return;
+        if (status === "saving") return;
+        const inside = fp.rooms.some((r) => pointInPolygon(p, r.polygon));
+        if (!inside && !(kind === "ac_outdoor" && nearExterior(p))) return;
         const singleOrigin = kind === "panel" || kind === "supply" || kind === "network";
         const base = singleOrigin ? points.filter((point) => point.kind !== kind) : points;
         if ((kind === "stack" || kind === "ac_outdoor") && base.filter((pt) => pt.kind === kind).length >= 4) return;

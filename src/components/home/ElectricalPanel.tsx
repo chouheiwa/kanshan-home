@@ -1,9 +1,9 @@
 "use client";
 
 // 水电自动设计面板：强弱电电路 + 水路自动走管 + 墙面展开图 + 装修报价核对。所有数字来自 lib/home/electric 与 lib/home/plumbing（纯计算）。
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { electricalPlan, type Circuit } from "@/lib/home/electric/plan";
-import { CLASS_LABEL, DEVICE_LABEL, tr, type CircuitClass } from "@/lib/home/electric/labels";
+import { CLASS_COLOUR, CLASS_LABEL, DEVICE_LABEL, tr, type CircuitClass } from "@/lib/home/electric/labels";
 import { COPPER_RHO, DROP_LIMIT, SIMULTANEITY } from "@/lib/home/electric/settings";
 import { wallElevation } from "@/lib/home/electric/elevation";
 import { wallIndex } from "@/lib/home/electric/walls";
@@ -11,7 +11,7 @@ import { plumbingPlan, PLUMB_KIND_LABEL, PLUMB_SYSTEM_LABEL } from "@/lib/home/p
 import { PLUMB_COLOUR, type PlumbSystem } from "@/lib/home/plumbing/labels";
 import {
   AC_TYPES, INSTALL_METHODS, KITCHEN_APPLIANCES, LAUNDRY_APPLIANCES, SMART_LEVELS, SMART_PROTOCOLS, WATER_HEATERS,
-  type CatalogItem, type Design, type ElectricSettings, type I18n, type Lang, type Units,
+  type CatalogItem, type Design, type ElectricSettings, type I18n, type Lang, type Units, type UtilityPoint,
 } from "@/lib/home/types";
 import { PlanDiagram, type Drawing } from "./PlanTools";
 import { bigInputOf, fmtRoomLen, metresFromBig, unitsOf } from "@/lib/home/units";
@@ -101,11 +101,12 @@ const C = {
   exteriorTag: tr("Exterior wall", "外墙", "外牆", "外壁"),
   interiorTag: tr("Interior wall", "内隔墙", "內隔牆", "内壁"),
   noWallPoints: tr("No electrical or plumbing points on this wall.", "这面墙上目前没有强弱电或水路点位。", "呢面牆目前冇水電點位。", "この壁に電気・給排水器具はありません。"),
+  markNow: tr("Mark in editor →", "去标点 →", "去標點 →", "位置を指定 →"),
   basis: tr(
-    "Points follow the current plan's furniture. Strong-power runs along the ceiling band (H−0.1m), low-voltage network separates at H−0.35m, never through suspected structural walls.",
-    "点位按当前方案家具生成。强电走顶部通道（H−0.10m），弱电网线分层走 H−0.35m，房间之间从门顶或普通隔墙穿过，不穿疑似承重墙。",
-    "點位按目前方案傢俬生成。強電走頂部通道（H−0.10m），弱電網線分層走 H−0.35m，唔穿疑似承重牆。",
-    "器具は家具配置から自動決定。強電は天井際(H-0.1m)、弱電はH-0.35mで分離し、構造壁の疑いがある壁は通しません。",
+    "Points follow the current plan's furniture. Strong-power runs along the ceiling band (H−0.1m), low-voltage network separates at H−0.45m (≥350 mm), never through suspected structural walls.",
+    "点位按当前方案家具生成。强电走顶部通道（H−0.10m），弱电网线分层走 H−0.45m（≥350mm 防干扰），房间之间从门顶或普通隔墙穿过，不穿疑似承重墙。",
+    "點位按目前方案傢俬生成。強電走頂部通道（H−0.10m），弱電網線分層走 H−0.45m（≥350mm 防干擾），唔穿疑似承重牆。",
+    "器具は家具配置から自動決定。強電は天井際(H-0.1m)、弱電はH-0.45m(350mm離隔)で分離し、構造壁の疑いがある壁は通しません。",
   ),
   caution: tr(
     "Concept design with sample loads, limits and pipe sizes. Licensed electricians and plumbers must verify against local rules before any work.",
@@ -115,10 +116,6 @@ const C = {
   ),
 };
 
-export const CLASS_COLOUR: Record<CircuitClass, string> = {
-  lighting: "#b7861f", general: "#3d5a40", kitchen: "#b23a26", bathroom: "#205baa", laundry: "#6b4fa0",
-  ac: "#137564", water_heater: "#d57527", hob: "#8a2b4f", oven: "#7a5a2e", data: "#7c3aed",
-};
 const KITCHEN_LABEL: Record<(typeof KITCHEN_APPLIANCES)[number], I18n> = {
   hob: DEVICE_LABEL.hob, oven: DEVICE_LABEL.oven, dishwasher: DEVICE_LABEL.dishwasher, purifier: DEVICE_LABEL.purifier, disposer: DEVICE_LABEL.disposer,
 };
@@ -127,13 +124,29 @@ const LEVEL_LABEL = { none: C.none, ready: C.ready, wireless: C.wireless, wired:
 const AC_TYPE_LABEL = { split: C.acSplit, multi: C.acMulti, ducted: C.acDucted } as const;
 const HEATER_LABEL = { storage: C.storage, instant: C.instant, none: C.noHeater } as const;
 const INSTALL_LABEL = { concealed: C.concealed, trunking: C.trunking, ceilingVoid: C.ceilingVoid } as const;
+const ISSUE_JUMP_KIND: Record<string, UtilityPoint["kind"]> = {
+  no_panel: "panel", panel_in_shelter: "panel",
+  data: "network", no_ac_outdoor: "ac_outdoor",
+  no_supply: "supply", supply_in_shelter: "supply",
+  no_stack: "stack", stack_in_shelter: "stack",
+};
 
-type SubTab = "electric" | "plumbing" | "elevation";
-type Props = { fp: Drawing; design: Design; lang: Lang; catalog: Map<string, CatalogItem>; locked: boolean; onSave: (electric: Record<string, unknown>) => Promise<boolean> };
+export type MepSubTab = "electric" | "plumbing" | "elevation";
+type Props = {
+  fp: Drawing;
+  design: Design;
+  lang: Lang;
+  catalog: Map<string, CatalogItem>;
+  locked: boolean;
+  initialTab?: MepSubTab;
+  onOpenUtilities?: (kind?: UtilityPoint["kind"]) => void;
+  onSave: (electric: Record<string, unknown>) => Promise<boolean>;
+};
 
-export function ElectricalPanel({ fp, design, lang, catalog, locked, onSave }: Props) {
+export function ElectricalPanel({ fp, design, lang, catalog, locked, initialTab, onOpenUtilities, onSave }: Props) {
   const t = (x: I18n) => x[lang];
-  const [subTab, setSubTab] = useState<SubTab>("electric");
+  const [subTab, setSubTab] = useState<MepSubTab>(initialTab ?? "electric");
+  useEffect(() => { if (initialTab) setSubTab(initialTab); }, [initialTab]);
   const plan = useMemo(
     () => electricalPlan({ fp, placements: design.placements, utilityPoints: design.utilityPoints, settings: design.electric, market: design.market, lookup: (id) => catalog.get(id) }),
     [fp, design.placements, design.utilityPoints, design.electric, design.market, catalog],
@@ -283,12 +296,22 @@ export function ElectricalPanel({ fp, design, lang, catalog, locked, onSave }: P
           <div className="soft-card elec-card">
             <h3 className="serif">{t(C.checks)}</h3>
             <ul className="elec-issues">
-              {plan.issues.map((i, k) => (
-                <li key={k} onClick={i.circuitId ? () => setSelected(i.circuitId!) : undefined}>
-                  <span className={`chip ${i.level === "info" ? "plain" : i.level}`}>{i.level === "info" ? "i" : "!"}</span>
-                  <span>{t(i.message)}</span>
-                </li>
-              ))}
+              {plan.issues.map((i, k) => {
+                const jumpKind = ISSUE_JUMP_KIND[i.code];
+                return (
+                  <li key={k} onClick={i.circuitId ? () => setSelected(i.circuitId!) : undefined}>
+                    <span className={`chip ${i.level === "info" ? "plain" : i.level}`}>{i.level === "info" ? "i" : "!"}</span>
+                    <span>
+                      {t(i.message)}
+                      {jumpKind && onOpenUtilities && (
+                        <button type="button" className="link-btn" style={{ marginLeft: 8 }} onClick={(e) => { e.stopPropagation(); onOpenUtilities(jumpKind); }}>
+                          {t(C.markNow)}
+                        </button>
+                      )}
+                    </span>
+                  </li>
+                );
+              })}
             </ul>
             <h3 className="serif">{t(C.totals)}</h3>
             <Totals plan={plan} lang={lang} />
@@ -384,12 +407,22 @@ export function ElectricalPanel({ fp, design, lang, catalog, locked, onSave }: P
           <div className="soft-card elec-card">
             <h3 className="serif">{t(C.checks)}</h3>
             <ul className="elec-issues">
-              {plumb.issues.map((i, k) => (
-                <li key={k} onClick={i.runId ? () => setSelectedRun(i.runId!) : undefined}>
-                  <span className={`chip ${i.level === "info" ? "plain" : i.level}`}>{i.level === "info" ? "i" : "!"}</span>
-                  <span>{t(i.message)}</span>
-                </li>
-              ))}
+              {plumb.issues.map((i, k) => {
+                const jumpKind = ISSUE_JUMP_KIND[i.code];
+                return (
+                  <li key={k} onClick={i.runId ? () => setSelectedRun(i.runId!) : undefined}>
+                    <span className={`chip ${i.level === "info" ? "plain" : i.level}`}>{i.level === "info" ? "i" : "!"}</span>
+                    <span>
+                      {t(i.message)}
+                      {jumpKind && onOpenUtilities && (
+                        <button type="button" className="link-btn" style={{ marginLeft: 8 }} onClick={(e) => { e.stopPropagation(); onOpenUtilities(jumpKind); }}>
+                          {t(C.markNow)}
+                        </button>
+                      )}
+                    </span>
+                  </li>
+                );
+              })}
             </ul>
             <h3 className="serif">{t(C.totals)}</h3>
             <ul className="elec-totals small">
@@ -479,10 +512,11 @@ function WallElevationCard({ fp, placements, catalog, elecPlan, plumbPlan, lang,
       <svg className="elevation-svg" viewBox={`0 0 ${vbW} ${vbH}`} role="img" aria-label={t(C.tabElevation)}>
         {/* 墙面底板 */}
         <rect x={padX} y={padY} width={elev.len} height={elev.ceilingH} fill="#fbf7ef" stroke="#3f463b" strokeWidth={0.025} />
-        {/* 顶部水平走线/走管带 */}
-        <line x1={padX} y1={yOf(elev.ceilingH - 0.1)} x2={padX + elev.len} y2={yOf(elev.ceilingH - 0.1)} stroke="#b7861f" strokeWidth={0.012} strokeDasharray="0.06 0.04" opacity={0.7} />
-        <line x1={padX} y1={yOf(elev.ceilingH - 0.16)} x2={padX + elev.len} y2={yOf(elev.ceilingH - 0.16)} stroke={PLUMB_COLOUR.cold} strokeWidth={0.01} strokeDasharray="0.05 0.04" opacity={0.55} />
-        <line x1={padX} y1={yOf(elev.ceilingH - 0.35)} x2={padX + elev.len} y2={yOf(elev.ceilingH - 0.35)} stroke="#7c3aed" strokeWidth={0.01} strokeDasharray="0.04 0.04" opacity={0.55} />
+        {/* 顶部水平走线/走管带（强电 H-0.10 / 冷水 H-0.20 / 热水 H-0.42 / 弱电 H-0.45） */}
+        <line x1={padX} y1={yOf(elev.ceilingH - 0.1)} x2={padX + elev.len} y2={yOf(elev.ceilingH - 0.1)} stroke="#b7861f" strokeWidth={0.012} strokeDasharray="0.06 0.04" opacity={0.75} />
+        <line x1={padX} y1={yOf(elev.ceilingH - 0.2)} x2={padX + elev.len} y2={yOf(elev.ceilingH - 0.2)} stroke={PLUMB_COLOUR.cold} strokeWidth={0.011} strokeDasharray="0.05 0.04" opacity={0.65} />
+        <line x1={padX} y1={yOf(elev.ceilingH - 0.42)} x2={padX + elev.len} y2={yOf(elev.ceilingH - 0.42)} stroke={PLUMB_COLOUR.hot} strokeWidth={0.011} strokeDasharray="0.05 0.04" opacity={0.65} />
+        <line x1={padX} y1={yOf(elev.ceilingH - 0.45)} x2={padX + elev.len} y2={yOf(elev.ceilingH - 0.45)} stroke={CLASS_COLOUR.data} strokeWidth={0.01} strokeDasharray="0.04 0.04" opacity={0.65} />
 
         {/* 门窗洞 */}
         {elev.openings.map((op, i) => (
@@ -510,14 +544,15 @@ function WallElevationCard({ fp, placements, catalog, elecPlan, plumbPlan, lang,
         {elev.electric.map((p) => {
           const sx = xOf(p.s ?? 0), py = yOf(p.h);
           const col = CLASS_COLOUR[p.cls];
-          const topY = yOf(p.cls === "data" ? elev.ceilingH - 0.35 : elev.ceilingH - 0.1);
+          const topY = yOf(p.cls === "data" ? elev.ceilingH - 0.45 : elev.ceilingH - 0.1);
           return (
             <g key={p.id}>
               <line x1={sx} y1={topY} x2={sx} y2={py} stroke={col} strokeWidth={0.016} strokeDasharray={p.cls === "data" ? "0.05 0.03" : undefined} opacity={0.85} />
               <rect x={sx - 0.055} y={py - 0.055} width={0.11} height={0.11} rx={0.015} fill={col} stroke="#fff" strokeWidth={0.012}>
-                <title>{`${t(DEVICE_LABEL[p.device])} · ${t(C.height)} ${len(p.h)}`}</title>
+                <title>{`${t(DEVICE_LABEL[p.device])} · ${t(C.height)} ${len(p.h)} · s=${len(p.s ?? 0)}`}</title>
               </rect>
-              <text x={sx} y={py + 0.15} textAnchor="middle" fontSize={0.085} fill="#241c16">{len(p.h)}</text>
+              <text x={sx} y={py + 0.15} textAnchor="middle" fontSize={0.08} fill="#241c16">{len(p.h)}</text>
+              <text x={sx} y={padY + elev.ceilingH + 0.12} textAnchor="middle" fontSize={0.07} fill="#7a7368">{len(p.s ?? 0)}</text>
             </g>
           );
         })}
@@ -530,13 +565,14 @@ function WallElevationCard({ fp, placements, catalog, elecPlan, plumbPlan, lang,
           const hasDrain = f.systems.includes("drain");
           return (
             <g key={f.id}>
-              {hasCold && <line x1={sx - 0.025} y1={yOf(elev.ceilingH - 0.16)} x2={sx - 0.025} y2={py} stroke={PLUMB_COLOUR.cold} strokeWidth={0.018} opacity={0.85} />}
-              {hasHot && <line x1={sx + 0.025} y1={yOf(elev.ceilingH - 0.22)} x2={sx + 0.025} y2={py} stroke={PLUMB_COLOUR.hot} strokeWidth={0.018} opacity={0.85} />}
+              {hasCold && <line x1={sx - 0.025} y1={yOf(elev.ceilingH - 0.2)} x2={sx - 0.025} y2={py} stroke={PLUMB_COLOUR.cold} strokeWidth={0.018} opacity={0.85} />}
+              {hasHot && <line x1={sx + 0.025} y1={yOf(elev.ceilingH - 0.42)} x2={sx + 0.025} y2={py} stroke={PLUMB_COLOUR.hot} strokeWidth={0.018} opacity={0.85} />}
               {hasDrain && <line x1={sx} y1={py} x2={sx} y2={yOf(0.05)} stroke={PLUMB_COLOUR.drain} strokeWidth={0.025} opacity={0.85} />}
               <circle cx={sx} cy={py} r={0.055} fill={hasHot ? PLUMB_COLOUR.hot : hasCold ? PLUMB_COLOUR.cold : PLUMB_COLOUR.drain} stroke="#fff" strokeWidth={0.012}>
-                <title>{`${t(PLUMB_KIND_LABEL[f.kind])} · ${t(C.height)} ${len(f.h)}`}</title>
+                <title>{`${t(PLUMB_KIND_LABEL[f.kind])} · ${t(C.height)} ${len(f.h)} · s=${len(f.s ?? 0)}`}</title>
               </circle>
-              <text x={sx} y={py - 0.09} textAnchor="middle" fontSize={0.085} fill="#205baa">{len(f.h)}</text>
+              <text x={sx} y={py - 0.09} textAnchor="middle" fontSize={0.08} fill="#205baa">{len(f.h)}</text>
+              <text x={sx} y={padY + elev.ceilingH + 0.12} textAnchor="middle" fontSize={0.07} fill="#205baa">{len(f.s ?? 0)}</text>
             </g>
           );
         })}

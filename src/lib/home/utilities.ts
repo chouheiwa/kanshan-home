@@ -5,6 +5,12 @@ import { UTILITY_KINDS, type Floorplan, type ImportedFloorplan, type Pt, type Ro
 const sourceKind = { power: "panel", water: "supply", drain: "stack" } as const;
 const distance = (a: Pt, b: Pt) => Math.hypot(a.x - b.x, a.z - b.z);
 
+function nearRoomEdge(p: Pt, fp: Floorplan, maxDist: number): boolean {
+  return fp.rooms.some((r) =>
+    r.polygon.some((a, i) => distanceToEdge(p, a, r.polygon[(i + 1) % r.polygon.length]) <= maxDist),
+  );
+}
+
 export function validateUtilityPoints(input: unknown, fp: Floorplan): UtilityPoint[] {
   if (!Array.isArray(input) || input.length > 48) throw new Error("Use up to 48 service points.");
   const origins = new Set<string>();
@@ -13,7 +19,9 @@ export function validateUtilityPoints(input: unknown, fp: Floorplan): UtilityPoi
     const raw = object(item);
     const kind = UTILITY_KINDS.find((k) => k === raw.kind);
     const point = metricPoint(raw);
-    if (!kind || !fp.rooms.some((r) => pointInPolygon(point, r.polygon))) throw new Error("Place each service point inside a room.");
+    const inside = fp.rooms.some((r) => pointInPolygon(point, r.polygon));
+    const allowedOutside = kind === "ac_outdoor" && nearRoomEdge(point, fp, 0.85);
+    if (!kind || (!inside && !allowedOutside)) throw new Error("Place each service point inside a room.");
     if (kind === "panel" || kind === "supply" || kind === "network") {
       if (origins.has(kind)) throw new Error("Mark one existing origin per service.");
       origins.add(kind);

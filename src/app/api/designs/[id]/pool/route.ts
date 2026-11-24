@@ -2,9 +2,13 @@
 import { homeDesigns, homesInProject, loadDesign } from "@/lib/home/store";
 import { computeBudget } from "@/lib/home/budget";
 import { poolEstimate } from "@/lib/home/pool";
+import { assertDesignAccess } from "@/lib/session";
 
 export async function GET(req: Request, ctx: { params: Promise<{ id: string }> }) {
-  const d = await loadDesign((await ctx.params).id);
+  const id = (await ctx.params).id;
+  const denied = await assertDesignAccess(req, id, "read");
+  if (denied) return denied;
+  const d = await loadDesign(id);
   if (!d) return Response.json({ error: "not found" }, { status: 404 });
   const assume = Math.min(8, Math.max(2, Number(new URL(req.url).searchParams.get("assume")) || 3));
   const mine = computeBudget(d.placements, d.market, d.quotes).cbm;

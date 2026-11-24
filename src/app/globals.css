@@ -1011,5 +1011,8 @@ picture.kanshan { display: contents; }
 .elevation-svg { width: 100%; height: auto; max-height: 360px; display: block; background: var(--bg); border-radius: 12px; border: 1px solid var(--line); }
 .stage-badge .xray-btn { margin-left: 8px; font: inherit; font-size: 12px; padding: 2px 10px; border: 1px solid var(--line-2); border-radius: 999px; background: var(--panel); color: var(--ink); cursor: pointer; pointer-events: auto; }
 .stage-badge .xray-btn.on { background: #1e293b; color: #fff; border-color: #1e293b; }
-.xray-legend { position: absolute; left: 14px; bottom: 14px; z-index: 6; padding: 4px 10px; border-radius: 999px; background: rgba(30, 41, 59, 0.85); color: #f8fafc; font-size: 11px; pointer-events: none; }
-.xray-legend i { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 6px; vertical-align: middle; }
+.xray-legend { position: absolute; left: 14px; bottom: 14px; z-index: 6; display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: 5px 12px; border-radius: 999px; background: rgba(30, 41, 59, 0.88); color: #f8fafc; font-size: 11px; }
+.xray-legend i { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 5px; vertical-align: middle; }
+.xray-empty { position: absolute; left: 50%; top: 56px; transform: translateX(-50%); z-index: 6; display: inline-flex; align-items: center; gap: 8px; padding: 6px 12px; border-radius: 999px; background: rgba(36, 28, 22, 0.88); color: var(--on-dark); font-size: 12px; white-space: nowrap; }
+.xray-empty button { border: 0; border-radius: 999px; padding: 2px 10px; background: var(--brand); color: #fff; font-size: 12px; cursor: pointer; }
+.demo-banner { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; padding: 8px 18px; background: #241c16; color: #f5f1ea; font-size: 13px; }
