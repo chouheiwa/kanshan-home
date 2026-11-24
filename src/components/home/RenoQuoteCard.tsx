@@ -2,11 +2,12 @@
 
 // 核对本地装修公司报价：粘贴文字或上传截图 → 电工项目和按家具算出的点位比，定制柜和户型的可用墙长比。
 // 核对在浏览器里用当前电路方案和户型实时算（家具挪了结果跟着变）。
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { tr } from "@/lib/home/electric/labels";
 import type { ElectricalPlan } from "@/lib/home/electric/plan";
 import { findMarket } from "@/lib/home/markets";
 import { CAT_LABEL, SAMPLE_CARPENTRY_QUOTE, SAMPLE_RENO_QUOTE, reviewRenoQuote, type RenoQuote } from "@/lib/home/renoQuote";
+import { tilingPlan } from "@/lib/home/tiling";
 import type { Design, Floorplan, I18n, Lang } from "@/lib/home/types";
 
 const C = {
@@ -54,6 +55,10 @@ export function RenoQuoteCard({ design, plan, fp, lang, locked }: { design: Desi
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const m = findMarket(design.market)!;
+  const tiling = useMemo(() => {
+    if (!("bounds" in fp)) return null;
+    return tilingPlan({ fp: fp as Floorplan, settings: design.tiling, elecPlan: plan });
+  }, [fp, design.tiling, plan]);
 
   useEffect(() => setQuotes(design.renoQuotes ?? []), [design.renoQuotes]);
 
@@ -103,7 +108,7 @@ export function RenoQuoteCard({ design, plan, fp, lang, locked }: { design: Desi
       </div>
       {error && <p className="error" role="alert">{error}</p>}
       {quotes.map((q) => {
-        const r = reviewRenoQuote(q, plan, design.market, m.currency, fp);
+        const r = reviewRenoQuote(q, plan, design.market, m.currency, fp, tiling);
         return (
           <div key={q.id} className="reno-result">
             <div className="row-between">
@@ -113,15 +118,18 @@ export function RenoQuoteCard({ design, plan, fp, lang, locked }: { design: Desi
             <div className="elec-table-wrap"><table className="elec-table">
               <thead><tr><th>{t(C.cat)}</th><th className="num">{t(C.quoted)}</th><th className="num">{t(C.needs)}</th><th className="num">{t(C.unit)}</th><th className="num">{t(C.amount)}</th></tr></thead>
               <tbody>
-                {r.rows.map((row) => (
-                  <tr key={row.cat} className={r.issues.some((i) => i.cat === row.cat && i.level !== "info" && (i.code === "over" || i.code === "over_wall")) ? "warn-row" : ""}>
-                    <td>{t(CAT_LABEL[row.cat])}</td>
-                    <td className="num">{row.quoted}{row.unit === "ft" ? " ft" : ""}</td>
-                    <td className="num">{row.planned === undefined ? "—" : row.capacity ? `≤ ${row.planned} ft` : row.planned}</td>
-                    <td className="num">{row.avgUnit !== undefined ? Math.round(row.avgUnit) : "—"}</td>
-                    <td className="num">{Math.round(row.amount).toLocaleString("en")}</td>
-                  </tr>
-                ))}
+                {r.rows.map((row) => {
+                  const unitSuffix = row.unit === "sqft" ? " sq ft" : row.unit === "ft" ? " ft" : "";
+                  return (
+                    <tr key={row.cat} className={r.issues.some((i) => i.cat === row.cat && i.level !== "info" && (i.code === "over" || i.code === "over_wall" || i.code === "over_area" || i.code === "over_skirting")) ? "warn-row" : ""}>
+                      <td>{t(CAT_LABEL[row.cat])}</td>
+                      <td className="num">{row.quoted}{unitSuffix}</td>
+                      <td className="num">{row.planned === undefined ? "—" : row.capacity ? `≤ ${row.planned} ft` : `${row.planned}${unitSuffix}`}</td>
+                      <td className="num">{row.avgUnit !== undefined ? Math.round(row.avgUnit) : "—"}</td>
+                      <td className="num">{Math.round(row.amount).toLocaleString("en")}</td>
+                    </tr>
+                  );
+                })}
               </tbody>
             </table></div>
             <p className="small">{t(C.sum)} <b>{money(r.sum)}</b>{r.statedTotal !== undefined ? ` · ${t(C.stated)} ${money(r.statedTotal)}` : ""}</p>

@@ -7,7 +7,7 @@ import type { ComponentRef } from "react";
 import { EffectComposer, N8AO, SMAA, ToneMapping, Vignette } from "@react-three/postprocessing";
 import { ToneMappingMode } from "postprocessing";
 import * as THREE from "three";
-import { fabric, stripePaper, tiles, woodFloor, woodGrain } from "./textures";
+import { fabric, stripePaper, tiles, tilingTexture, woodFloor, woodGrain } from "./textures";
 import { WALL_H, doorGaps, photoCamera, wallSegments } from "@/lib/home/geometry";
 import { footprint } from "@/lib/home/layout";
 import { fmtArea, fmtDims } from "@/lib/home/units";
@@ -16,6 +16,7 @@ import { CLASS_COLOUR } from "@/lib/home/electric/labels";
 import type { P3 } from "@/lib/home/electric/routing";
 import type { PlumbingPlan } from "@/lib/home/plumbing/plan";
 import { PLUMB_COLOUR } from "@/lib/home/plumbing/labels";
+import type { RoomFloorTiling, TilingSettings } from "@/lib/home/tiling/types";
 import type { CatalogItem, Finishes, Floorplan, Lang, Placement, Pt, Room, Units } from "@/lib/home/types";
 
 const WALL_T = 0.12;
@@ -29,6 +30,7 @@ type Props = {
   highlight?: string | null;
   top?: boolean;
   finishes?: Finishes;
+  tiling?: TilingSettings;
   panoramaRoom?: Room;
   onMove?: (uid: string, x: number, z: number) => void;
   units?: Units;
@@ -90,7 +92,7 @@ function Scene3DInner(props: Props) {
         far: 100,
       }}
     >
-      <DemandSync trigger={[fp, placements, finishes, top, props.highlight, props.xray, props.mep, wallH, props.focusRooms, panoramaRoom, orbiting, dragging]} />
+      <DemandSync trigger={[fp, placements, finishes, props.tiling, top, props.highlight, props.xray, props.mep, wallH, props.focusRooms, panoramaRoom, orbiting, dragging]} />
       <color attach="background" args={["#e9e4dc"]} />
       <Environment files="/hdri/lebombo_1k.hdr" environmentIntensity={0.45} />
       <hemisphereLight args={["#fff8ee", "#b9ad99", eye ? 1.0 : 0.25]} />
@@ -114,7 +116,7 @@ function Scene3DInner(props: Props) {
         <meshStandardMaterial color="#e2dcd2" roughness={1} />
       </mesh>
       {fp.rooms.map((r) => (
-        <RoomFloor key={r.id} room={r} lang={props.lang} label={!eye} ceiling={!!eye} wallH={wallH} finishes={finishes} labels={labels} units={props.units ?? "metric"} focus={!eye && !!props.focusRooms?.includes(r.id)} />
+        <RoomFloor key={r.id} room={r} lang={props.lang} label={!eye} ceiling={!!eye} wallH={wallH} finishes={finishes} roomTiling={props.tiling?.rooms?.[r.id]} labels={labels} units={props.units ?? "metric"} focus={!eye && !!props.focusRooms?.includes(r.id)} />
       ))}
       <Walls fp={fp} top={!!top} panorama={!!eye} xray={!!props.xray && !eye} wallH={wallH} center={{ x: cx, z: cz }} finishes={finishes} />
       {props.xray && !eye && props.mep && <MepOverlay electrical={props.mep.electrical} plumbing={props.mep.plumbing} wallH={wallH} />}
@@ -225,23 +227,33 @@ function SceneLabel({ layer, position, title, details }: { layer: HTMLDivElement
 
 // ---------------- 房间与墙 ----------------
 
-function RoomFloor({ room, lang, label, ceiling, wallH, finishes, labels, units, focus }: { room: Room; lang: Lang; label: boolean; ceiling: boolean; wallH: number; finishes?: Finishes; labels: HTMLDivElement; units: Units; focus: boolean }) {
+function RoomFloor({ room, lang, label, ceiling, wallH, finishes, roomTiling, labels, units, focus }: { room: Room; lang: Lang; label: boolean; ceiling: boolean; wallH: number; finishes?: Finishes; roomTiling?: RoomFloorTiling; labels: HTMLDivElement; units: Units; focus: boolean }) {
   const gl = useThree((s) => s.gl);
   const geo = useMemo(() => new THREE.ShapeGeometry(new THREE.Shape(room.polygon.map((p) => new THREE.Vector2(p.x, -p.z)))), [room]);
   useEffect(() => () => geo.dispose(), [geo]);
   const map = useMemo(() => {
+    if (roomTiling) return tilingTexture(roomTiling, gl);
     if (room.kind === "living" || room.kind === "bedroom" || room.kind === "other") {
       if (finishes?.floor === "tile") return tiles("#d8d3c9", 0.6, gl);
       return woodFloor(finishes?.floor === "walnut" ? "#8f6245" : room.kind === "bedroom" ? "#cfa77c" : "#c9a27a", gl);
     }
     if (room.kind === "balcony") return tiles("#bdb8ae", 0.3, gl);
     return tiles(room.kind === "bathroom" ? "#e6e8e8" : "#ece8e1", 0.6, gl);
-  }, [room.kind, finishes?.floor, gl]);
+  }, [room.kind, finishes?.floor, roomTiling, gl]);
+  const roughness = roomTiling
+    ? roomTiling.material === "wood"
+      ? 0.65
+      : roomTiling.material === "stone"
+      ? 0.48
+      : 0.36
+    : room.kind === "bathroom" || room.kind === "kitchen"
+    ? 0.35
+    : 0.7;
   const c = room.polygon.reduce((a, p) => ({ x: a.x + p.x / room.polygon.length, z: a.z + p.z / room.polygon.length }), { x: 0, z: 0 });
   return (
     <group>
       <mesh geometry={geo} rotation={[-Math.PI / 2, 0, 0]} receiveShadow>
-        <meshStandardMaterial map={map} roughness={room.kind === "bathroom" || room.kind === "kitchen" ? 0.35 : 0.7} envMapIntensity={0.6} />
+        <meshStandardMaterial map={map} roughness={roughness} envMapIntensity={0.6} />
       </mesh>
       {ceiling && <mesh geometry={geo} rotation={[-Math.PI / 2, 0, 0]} position={[0, wallH, 0]}>
         <meshStandardMaterial color="#f8f5ec" side={THREE.BackSide} roughness={1} />

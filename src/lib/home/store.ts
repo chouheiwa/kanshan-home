@@ -57,7 +57,10 @@ function assemble(row: Row): Loaded | null {
   const design = stored;
   if (home) {
     copyHomeFields(home, design);
-    if (row.plan_key !== planKey(home)) design.placements = [];
+    if (row.plan_key !== planKey(home)) {
+      design.placements = [];
+      delete design.tiling;
+    }
   }
   return { design, version: Number(row.version ?? 0), home, homeVersion: Number(row.home_version ?? 0) };
 }
@@ -123,6 +126,10 @@ export function mergeDesign(base: Design, mine: Design, theirs: Design): Design 
         continue;
       }
       out.placements = mergeByKey(base.placements, mine.placements, theirs.placements, (p) => p.uid);
+    } else if (k === "tiling") {
+      if (planMovedUnderUs) continue;
+      if (m[k] === undefined) delete out[k];
+      else out[k] = structuredClone(m[k]);
     } else if (k === "messages" || k === "notes") {
       const baseList = (b[k] as unknown[]) ?? [];
       const mineList = (m[k] as unknown[]) ?? [];
@@ -265,6 +272,7 @@ export async function createDesignInHome(homeId: string, lang: Lang, opts: { tit
     messages: [], notes: [],
   };
   if (source?.homeId === homeId && source.finishes) d.finishes = { ...source.finishes };
+  if (source?.homeId === homeId && source.tiling) d.tiling = structuredClone(source.tiling);
   if (opts.title) d.title = opts.title.slice(0, 60);
   d.updatedAt = d.createdAt;
   copyHomeFields(home, d);

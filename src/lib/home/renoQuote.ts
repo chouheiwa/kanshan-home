@@ -5,19 +5,25 @@
 // 参考单价是示意值；结论只是「要问清楚」的提示，不代表报价一定有问题。
 import { tr, type DeviceKind } from "./electric/labels";
 import type { ElectricalPlan } from "./electric/plan";
+import type { TilingPlan } from "./tiling/types";
 import type { Floorplan, I18n } from "./types";
+import { FT2_PER_M2 } from "./units";
 
 export const RENO_CATS = [
   "power_point", "lighting_point", "switch", "data_point", "dedicated", "db", "wiring",
   "wardrobe", "kitchen_base", "kitchen_wall", "shoe_cabinet", "tv_console", "carpentry",
+  "floor_tiling", "wall_tiling", "skirting", "grout",
   "other",
 ] as const;
 export type RenoCat = (typeof RENO_CATS)[number];
 /** 按长度（英尺）计价的定制柜类别 */
 export const CARPENTRY: RenoCat[] = ["wardrobe", "kitchen_base", "kitchen_wall", "shoe_cabinet", "tv_console", "carpentry"];
+/** 铺贴与美缝类别 */
+export const TILING_CATS: RenoCat[] = ["floor_tiling", "wall_tiling", "skirting", "grout"];
+export const TILING_AREA_CATS: RenoCat[] = ["floor_tiling", "wall_tiling"];
 export const FT_PER_M = 3.2808;
 
-export type RenoLine = { text: string; cat: RenoCat; qty?: number; unit?: number; amount?: number; qtyUnit?: "ft" };
+export type RenoLine = { text: string; cat: RenoCat; qty?: number; unit?: number; amount?: number; qtyUnit?: "ft" | "sqft" };
 export type RenoQuote = {
   id: string;
   createdAt: number;
@@ -42,6 +48,10 @@ export const CAT_LABEL: Record<RenoCat, I18n> = {
   shoe_cabinet: tr("Shoe cabinet", "鞋柜", "鞋櫃", "下駄箱"),
   tv_console: tr("TV console / feature wall", "电视柜 / 电视墙", "電視櫃 / 電視牆", "テレビボード・壁面"),
   carpentry: tr("Other carpentry", "其他柜体", "其他櫃", "その他造作"),
+  floor_tiling: tr("Floor tiling / flooring", "地面铺砖 / 地板", "地面鋪磚 / 地板", "床タイル・フローリング"),
+  wall_tiling: tr("Wall tiling", "墙面贴砖", "牆面貼磚", "壁タイル"),
+  skirting: tr("Skirting", "踢脚线", "腳線", "巾木"),
+  grout: tr("Epoxy grout / jointing", "美缝 / 勾缝", "美縫 / 掃口", "目地材・シーリング"),
   other: tr("Other", "其他", "其他", "その他"),
 };
 
@@ -71,6 +81,11 @@ export const SG_UNIT_RANGE: Partial<Record<RenoCat, [number, number]>> = {
   shoe_cabinet: [120, 220],
   tv_console: [120, 250],
   carpentry: [100, 250],
+  // 铺贴：每平方英尺 / 踢脚线每英尺 / 美缝每支（示意）
+  floor_tiling: [8, 18],
+  wall_tiling: [9, 20],
+  skirting: [6, 15],
+  grout: [18, 45],
 };
 
 // ---------- 规则解析 ----------
@@ -89,7 +104,21 @@ const RX = {
   shoe: /shoe|鞋柜/i,
   tv: /tv\s*(console|cabinet|feature)|feature\s*wall|电视柜|电视墙/i,
   carpentry: /carpentry|cabinet|bookshelf|book\s*shelf|vanity|storage|柜|书架/i,
+  skirting: /skirting|baseboard|踢脚线|腳線|地脚线/i,
+  grout: /grout|epoxy\s*joint|美缝|美縫|勾缝|扫口/i,
+  wallTile: /wall\s*til(e|ing)|kitchen\s*wall\s*tile|bath(room)?\s*wall\s*tile|墙砖|牆磚|贴墙砖|墙面贴砖|墙面铺砖/i,
+  floorTile: /floor\s*til(e|ing)|flooring|homogeneous\s*tile|porcelain\s*tile|ceramic\s*tile|vinyl\s*floor|parquet|wood\s*floor|地砖|地磚|铺砖|鋪磚|木地板|通铺|地面铺贴/i,
 };
+
+/** 铺贴与美缝类别 */
+function tilingCat(text: string): RenoCat | null {
+  if (RX.power.test(text) || RX.lighting.test(text) || RX.data.test(text) || RX.switch.test(text)) return null;
+  if (RX.skirting.test(text)) return "skirting";
+  if (RX.grout.test(text)) return "grout";
+  if (RX.wallTile.test(text)) return "wall_tiling";
+  if (RX.floorTile.test(text)) return "floor_tiling";
+  return null;
+}
 
 /** 定制柜类别；同一行里提到插座、灯这类电工项时不算柜体 */
 function carpentryCat(text: string): RenoCat | null {
@@ -105,14 +134,25 @@ function carpentryCat(text: string): RenoCat | null {
 
 /** 行里的长度，换算成英尺：18 ft / 18fr / 18' / 5.5 m / 5.5米 */
 export function lengthFt(text: string): number | undefined {
-  const ft = text.match(/(\d+(?:\.\d+)?)\s*(?:ft|feet|foot|fr|')(?![a-z])/i);
+  const ft = text.match(/(\d+(?:\.\d+)?)\s*(?:ft|feet|foot|fr|')(?![a-z²2])/i);
   if (ft) return Number(ft[1]);
   const m = text.match(/(\d+(?:\.\d+)?)\s*(?:m|米)(?![a-z²2])/i);
   return m ? Math.round(Number(m[1]) * FT_PER_M * 10) / 10 : undefined;
 }
 
+/** 行里的面积，换算成平方英尺：650 sqft / 650 sq ft / 650 sf / 60 m² / 60 sqm / 60平米 */
+export function areaSqFt(text: string): { qty: number; wasMetric: boolean } | undefined {
+  const sf = text.match(/(\d+(?:,\d{3})*(?:\.\d+)?)\s*(?:sq\.?\s*ft|sqft|sf|ft²|ft2|平方英尺|平方呎|呎²)(?![a-z])/i);
+  if (sf) return { qty: Math.round(Number(sf[1].replace(/,/g, "")) * 10) / 10, wasMetric: false };
+  const sm = text.match(/(\d+(?:,\d{3})*(?:\.\d+)?)\s*(?:m²|m2|sqm|sq\.?\s*m|平米|平方米|㎡|平)(?![a-z])/i);
+  if (sm) return { qty: Math.round(Number(sm[1].replace(/,/g, "")) * FT2_PER_M2 * 10) / 10, wasMetric: true };
+  return undefined;
+}
+
 export function classify(text: string): RenoCat {
   if (/\bhack|chas(e|ing)|凿|开槽/i.test(text)) return "other"; // 凿墙、开槽是土建项，不算点位
+  const tile = tilingCat(text);
+  if (tile) return tile;
   const carp = carpentryCat(text);
   if (carp) return carp;
   if (RX.db.test(text)) return "db";
@@ -139,21 +179,32 @@ export function parseRenoText(text: string): { lines: RenoLine[]; statedTotal?: 
       continue;
     }
     const cat = classify(line);
-    const qtyM = line.match(/(\d+)\s*(?:nos?\.?|pcs?|pts?|points?|units?|sets?|个|只|位|套|处)(?![a-z])/i) ?? line.match(/[x×]\s*(\d+)\b/i) ?? line.match(/\b(\d+)\s*[x×]/i);
+    const qtyM = line.match(/(\d+)\s*(?:nos?\.?|pcs?|pts?|points?|units?|sets?|tubes?|bottles?|个|只|位|套|处|支|组)(?![a-z])/i) ?? line.match(/[x×]\s*(\d+)\b/i) ?? line.match(/\b(\d+)\s*[x×]/i);
     const lot = /\b(1\s*)?lot\b|一项|1\s*项/i.test(line);
     const unitM = line.match(/@\s*(?:S?\$|SGD)?\s*([\d,]+(?:\.\d+)?)/i) ?? line.match(/(?:unit|单价)\s*:?\s*(?:S?\$|SGD)?\s*([\d,]+(?:\.\d+)?)/i);
-    const ft = CARPENTRY.includes(cat) ? lengthFt(line) : undefined;
-    const qty = ft ?? (qtyM ? Number(qtyM[1]) : lot ? 1 : undefined);
-    const unit = num(unitM?.[1]);
+    const area = TILING_AREA_CATS.includes(cat) ? areaSqFt(line) : undefined;
+    const ft = CARPENTRY.includes(cat) || cat === "skirting" ? lengthFt(line) : undefined;
+    const qty = area?.qty ?? ft ?? (qtyM ? Number(qtyM[1]) : lot ? 1 : undefined);
+    let unit = num(unitM?.[1]);
+    if (area?.wasMetric && unit !== undefined) {
+      unit = Math.round((unit / FT2_PER_M2) * 100) / 100;
+    }
     // 金额：「=」后面的数，否则最后一个带货币符号、且不是单价的数
     const eqM = line.match(/=\s*(?:S?\$|SGD)?\s*([\d,]+(?:\.\d+)?)/i);
     let amount = num(eqM?.[1]);
     if (amount === undefined) {
-      const rest = money.filter((v) => v !== unit);
+      const rest = money.filter((v) => v !== num(unitM?.[1]));
       if (rest.length) amount = rest[rest.length - 1];
     }
     if (qty === undefined && unit === undefined && amount === undefined) continue;
-    lines.push({ text: line.slice(0, 200), cat, qty, unit, amount, ...(ft !== undefined ? { qtyUnit: "ft" as const } : {}) });
+    lines.push({
+      text: line.slice(0, 200),
+      cat,
+      qty,
+      unit,
+      amount,
+      ...(area !== undefined ? { qtyUnit: "sqft" as const } : ft !== undefined ? { qtyUnit: "ft" as const } : {}),
+    });
   }
   return { lines, statedTotal };
 }
@@ -170,21 +221,27 @@ export function normaliseLines(raw: unknown): RenoLine[] {
     const cat = RENO_CATS.includes(o.category as RenoCat) ? (o.category as RenoCat) : classify(text);
     let qty = n(o.qty);
     let unit = n(o.unit_price ?? o.unit);
-    const qu = typeof o.qty_unit === "string" ? o.qty_unit.toLowerCase() : "";
-    // 定制柜的长度统一成英尺；按米报的，单价也换成每英尺
-    if (CARPENTRY.includes(cat) && /^(m|metre|meter|米)$/.test(qu) && qty !== undefined) {
+    const qu = typeof o.qty_unit === "string" ? o.qty_unit.toLowerCase().trim() : "";
+    // 定制柜与踢脚线的长度统一成英尺；按米报的，单价也换成每英尺
+    if ((CARPENTRY.includes(cat) || cat === "skirting") && /^(m|metre|meter|米)$/.test(qu) && qty !== undefined) {
       qty = Math.round(qty * FT_PER_M * 10) / 10;
       if (unit !== undefined) unit = Math.round((unit / FT_PER_M) * 100) / 100;
     }
+    // 铺贴面积统一成平方英尺；按平米报的，单价也换成每平方英尺
+    if (TILING_AREA_CATS.includes(cat) && /^(m2|m²|sqm|sq\.?\s*m|平米|平方米|㎡)$/.test(qu) && qty !== undefined) {
+      qty = Math.round(qty * FT2_PER_M2 * 10) / 10;
+      if (unit !== undefined) unit = Math.round((unit / FT2_PER_M2) * 100) / 100;
+    }
     const line: RenoLine = { text, cat, qty, unit, amount: n(o.amount) };
-    if (CARPENTRY.includes(cat) && qty !== undefined && (/^(ft|feet|foot|fr|m|metre|meter|米)$/.test(qu) || lengthFt(text) !== undefined)) line.qtyUnit = "ft";
+    if ((CARPENTRY.includes(cat) || cat === "skirting") && qty !== undefined && (/^(ft|feet|foot|fr|m|metre|meter|米)$/.test(qu) || lengthFt(text) !== undefined)) line.qtyUnit = "ft";
+    if (TILING_AREA_CATS.includes(cat) && qty !== undefined && (/^(sqft|sq\.?\s*ft|sf|ft2|ft²|m2|m²|sqm|sq\.?\s*m|平米|平方米|㎡)$/.test(qu) || areaSqFt(text) !== undefined)) line.qtyUnit = "sqft";
     return [line];
   });
 }
 
 // ---------- 核对 ----------
 export type RenoIssue = { level: "risk" | "warn" | "info"; code: string; message: I18n; cat?: RenoCat };
-export type RenoRow = { cat: RenoCat; quoted: number; planned?: number; diff?: number; amount: number; avgUnit?: number; unit?: "ft"; capacity?: boolean };
+export type RenoRow = { cat: RenoCat; quoted: number; planned?: number; diff?: number; amount: number; avgUnit?: number; unit?: "ft" | "sqft"; capacity?: boolean };
 export type RenoReview = { rows: RenoRow[]; issues: RenoIssue[]; sum: number; statedTotal?: number; plannedBasis: boolean; currency: string };
 
 export function plannedCounts(plan: ElectricalPlan): Partial<Record<RenoCat, number>> {
@@ -230,7 +287,14 @@ export function cabinetCapacityFt(fp: Pick<Floorplan, "rooms" | "doors">): { war
   return { wardrobe: ft(wardrobe), kitchen: ft(kitchen), bedrooms: beds.length };
 }
 
-export function reviewRenoQuote(q: Pick<RenoQuote, "lines" | "statedTotal" | "text">, plan: ElectricalPlan | null, market: string, currency: string, fp?: Pick<Floorplan, "rooms" | "doors"> | null): RenoReview {
+export function reviewRenoQuote(
+  q: Pick<RenoQuote, "lines" | "statedTotal" | "text">,
+  plan: ElectricalPlan | null,
+  market: string,
+  currency: string,
+  fp?: Pick<Floorplan, "rooms" | "doors"> | null,
+  tiling?: TilingPlan | null,
+): RenoReview {
   const issues: RenoIssue[] = [];
   const planned = plan && plan.points.length ? plannedCounts(plan) : null;
   const cap = fp ? cabinetCapacityFt(fp) : null;
@@ -299,6 +363,74 @@ export function reviewRenoQuote(q: Pick<RenoQuote, "lines" | "statedTotal" | "te
           });
         }
       }
+    } else if (TILING_CATS.includes(cat)) {
+      const name = CAT_LABEL[cat];
+      if (TILING_AREA_CATS.includes(cat)) {
+        row.unit = "sqft";
+        const netM2 = cat === "floor_tiling" ? tiling?.bom.totalFloorAreaM2 : tiling?.bom.totalWallAreaM2;
+        const buyM2 = cat === "floor_tiling" ? tiling?.bom.totalFloorBuyAreaM2 : tiling?.bom.totalWallBuyAreaM2;
+        if (tiling && netM2 !== undefined && buyM2 !== undefined && netM2 > 0) {
+          const netSqFt = Math.round(netM2 * FT2_PER_M2);
+          const buySqFt = Math.round(buyM2 * FT2_PER_M2);
+          row.planned = buySqFt;
+          row.diff = r2(quoted - buySqFt);
+          if (quoted > buySqFt * 1.15 + 15) {
+            const extra = avgUnit ? (quoted - buySqFt) * avgUnit : undefined;
+            issues.push({
+              level: "warn", code: "over_area", cat,
+              message: tr(
+                `${name.en}: quoted ${quoted} sq ft, while the plan calculates ~${netSqFt} sq ft net (~${buySqFt} sq ft incl. wastage). Ask for the room-by-room area breakdown${extra ? ` (difference about ${money(currency, extra)})` : ""}.`,
+                `${name["zh-Hans"]}：报了 ${quoted} 平方英尺，按户型铺贴算净面积约 ${netSqFt} 平方英尺（含损耗约 ${buySqFt} 平方英尺）。请核对各房间实测面积明细${extra ? `（差额约 ${money(currency, extra)}）` : ""}。`,
+                `${name["zh-Hant"]}：報咗 ${quoted} 平方呎，按戶型鋪貼計淨面積約 ${netSqFt} 平方呎（含損耗約 ${buySqFt} 平方呎）。請核對各房間面積明細${extra ? `（差額約 ${money(currency, extra)}）` : ""}。`,
+                `${name.ja}：見積 ${quoted} sq ft に対し、間取り計算は正味約 ${netSqFt} sq ft（ロス込み約 ${buySqFt} sq ft）。部屋別の面積内訳を確認してください${extra ? `（差額約 ${money(currency, extra)}）` : ""}。`,
+              ),
+            });
+          } else if (quoted > 0 && quoted < netSqFt * 0.92) {
+            issues.push({
+              level: "info", code: "under_area", cat,
+              message: tr(
+                `${name.en}: quoted ${quoted} sq ft, below the net tiled area (~${netSqFt} sq ft). Confirm whether wastage allowance or some rooms are excluded.`,
+                `${name["zh-Hans"]}：报了 ${quoted} 平方英尺，低于按户型算出的净铺贴面积（约 ${netSqFt} 平方英尺）。确认是否未含损耗或漏算部分房间，避免施工增项。`,
+                `${name["zh-Hant"]}：報咗 ${quoted} 平方呎，低於戶型淨鋪貼面積（約 ${netSqFt} 平方呎）。確認係咪未計損耗或者漏計部分房間。`,
+                `${name.ja}：見積 ${quoted} sq ft は正味面積（約 ${netSqFt} sq ft）を下回っています。ロス分や対象部屋の漏れがないか確認してください。`,
+              ),
+            });
+          }
+        }
+      } else if (cat === "skirting") {
+        row.unit = "ft";
+        if (tiling && tiling.bom.skirtingLengthM > 0) {
+          const plannedFt = Math.round(tiling.bom.skirtingLengthM * FT_PER_M);
+          row.planned = plannedFt;
+          row.diff = r2(quoted - plannedFt);
+          if (quoted > plannedFt * 1.2 + 5) {
+            const extra = avgUnit ? (quoted - plannedFt) * avgUnit : undefined;
+            issues.push({
+              level: "warn", code: "over_skirting", cat,
+              message: tr(
+                `${name.en}: quoted ${quoted} ft, while the perimeter excluding doorways is about ${plannedFt} ft. Ask which walls are included${extra ? ` (excess ~${money(currency, extra)})` : ""}.`,
+                `${name["zh-Hans"]}：报了 ${quoted} 英尺，按户型扣掉门洞后的踢脚线总长约 ${plannedFt} 英尺。请核对计入哪些墙面${extra ? `（超出约 ${money(currency, extra)}）` : ""}。`,
+                `${name["zh-Hant"]}：報咗 ${quoted} 呎，按戶型扣門洞後腳線總長約 ${plannedFt} 呎。請核對計咗邊啲牆${extra ? `（超出約 ${money(currency, extra)}）` : ""}。`,
+                `${name.ja}：見積 ${quoted} ft に対し、出入口を除いた巾木延長は約 ${plannedFt} ft です。対象壁面を確認してください${extra ? `（超過約 ${money(currency, extra)}）` : ""}。`,
+              ),
+            });
+          }
+        }
+      } else if (cat === "grout" && tiling && tiling.bom.totalGroutTubes > 0) {
+        row.planned = tiling.bom.totalGroutTubes;
+        row.diff = r2(quoted - tiling.bom.totalGroutTubes);
+        if (quoted > tiling.bom.totalGroutTubes * 1.4 + 3) {
+          issues.push({
+            level: "warn", code: "over_grout", cat,
+            message: tr(
+              `${name.en}: quoted ${quoted} tubes, while calculated joint length (${tiling.bom.totalGroutLengthM} m) needs about ${tiling.bom.totalGroutTubes} tubes.`,
+              `${name["zh-Hans"]}：报了 ${quoted} 支，按砖缝总长（${tiling.bom.totalGroutLengthM} m）估算约需 ${tiling.bom.totalGroutTubes} 支。`,
+              `${name["zh-Hant"]}：報咗 ${quoted} 支，按磚縫總長（${tiling.bom.totalGroutLengthM} m）估算約需 ${tiling.bom.totalGroutTubes} 支。`,
+              `${name.ja}：見積 ${quoted} 本に対し、目地総延長（${tiling.bom.totalGroutLengthM} m）からの目安は約 ${tiling.bom.totalGroutTubes} 本です。`,
+            ),
+          });
+        }
+      }
     } else if (planned && cat !== "wiring" && cat !== "other") {
       row.planned = p ?? 0;
       row.diff = quoted - row.planned;
@@ -332,7 +464,14 @@ export function reviewRenoQuote(q: Pick<RenoQuote, "lines" | "statedTotal" | "te
       const name = CAT_LABEL[cat];
       issues.push({
         level: "warn", code: "unit_high", cat,
-        message: CARPENTRY.includes(cat)
+        message: TILING_AREA_CATS.includes(cat)
+          ? tr(
+              `${name.en}: about ${money(currency, avgUnit)} per sq ft, above the usual ${range[0]}–${range[1]} (sample range). Ask whether tile supply, adhesive, levelling and waterproofing are included.`,
+              `${name["zh-Hans"]}：每平方英尺约 ${money(currency, avgUnit)}，高于常见的 ${range[0]}–${range[1]}（示意区间）。问清楚是否含主砖、瓷砖胶、找平和防水。`,
+              `${name["zh-Hant"]}：每平方呎約 ${money(currency, avgUnit)}，高過常見嘅 ${range[0]}–${range[1]}（示意區間）。問清楚包唔包主磚、膠泥、找平同防水。`,
+              `${name.ja}：1 sq ft あたり約 ${money(currency, avgUnit)}。一般的な ${range[0]}〜${range[1]}（目安）より高めです。タイル本体・接着剤・下地調整・防水が含まれるか確認してください。`,
+            )
+          : CARPENTRY.includes(cat) || cat === "skirting"
           ? tr(
               `${name.en}: about ${money(currency, avgUnit)} per foot, above the usual ${range[0]}–${range[1]} (sample range). Ask about board, laminate, hinges and whether the interior fittings are included.`,
               `${name["zh-Hans"]}：每英尺约 ${money(currency, avgUnit)}，高于常见的 ${range[0]}–${range[1]}（示意区间）。问清楚板材、饰面、五金和内部配件是否包含。`,
@@ -386,7 +525,7 @@ export function reviewRenoQuote(q: Pick<RenoQuote, "lines" | "statedTotal" | "te
           "HDB で壁のはつりには許可が必要です。業者に申請と対象の壁の説明を依頼してください。",
         ),
       });
-    if (q.lines.some((l) => l.cat !== "other" && !CARPENTRY.includes(l.cat)) && !/\bLEW\b|licen[sc]ed\s+electric|持牌电工/i.test(text))
+    if (q.lines.some((l) => l.cat !== "other" && !CARPENTRY.includes(l.cat) && !TILING_CATS.includes(l.cat)) && !/\bLEW\b|licen[sc]ed\s+electric|持牌电工/i.test(text))
       issues.push({
         level: "info", code: "lew",
         message: tr(
@@ -397,7 +536,7 @@ export function reviewRenoQuote(q: Pick<RenoQuote, "lines" | "statedTotal" | "te
         ),
       });
   }
-  if (!planned && q.lines.some((l) => !CARPENTRY.includes(l.cat) && l.cat !== "other"))
+  if (!planned && q.lines.some((l) => !CARPENTRY.includes(l.cat) && !TILING_CATS.includes(l.cat) && l.cat !== "other"))
     issues.push({
       level: "info", code: "no_plan",
       message: tr(
