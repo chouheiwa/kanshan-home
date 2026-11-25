@@ -90,7 +90,7 @@ echo "$FH" | grep -q "$D" && bad "G-2 工作台里出现方案 id" || ok "G-2 �
 grep -q "needsPriceCheck(traces)" src/lib/agent/agent.ts && ok "G-3 回合结束强制算价格（单测见 scripts/price-check.test.ts）" || bad "G-3 没有接入智能体"
 
 echo "== 演示准备 =="
-grep -q "warmup" src/instrumentation-node.ts && ok "启动时预热 Blender" || bad "无预热"
+[ -f src/app/api/designs/\[id\]/ai-render/route.ts ] && ok "AI 10 秒快渲与工作台预览管线就绪（零外部渲染器依赖）" || bad "缺 AI 快渲路由"
 [ -f docs/demo.md ] && ok "演示脚本 docs/demo.md" || bad "无演示脚本"
 for v in docs/demo-chat.mp4 docs/demo-backup.mp4; do [ -s "$v" ] && ok "备份视频 $v ($(du -h "$v" | cut -f1))" || bad "缺 $v"; done
 echo

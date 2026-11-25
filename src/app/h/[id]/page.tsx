@@ -6,7 +6,7 @@ import { listFloorplans, loadFloorplan } from "@/lib/home/floorplan";
 import { MARKETS } from "@/lib/home/markets";
 import { homeDesigns, loadHome } from "@/lib/home/store";
 import { homeSummary } from "@/lib/home/summary";
-import { listJobs } from "@/lib/render/jobs";
+import { listJobs } from "@/lib/home/aiRender/store"; // Stage 10
 
 export const dynamic = "force-dynamic";
 

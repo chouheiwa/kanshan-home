@@ -33,7 +33,7 @@ import {
 import type { Design, Floorplan, Placement, Pt } from "../src/lib/home/types";
 import { wallElevation, wallIndex } from "../src/lib/home/walls";
 import { runTool } from "../src/lib/agent/tools";
-import { buildRenderScene } from "../src/lib/render/scene";
+import { buildArchitecturalPrompt } from "../src/lib/home/aiRender";
 
 process.env.KANSHAN_DB = ":memory:";
 
@@ -433,7 +433,7 @@ test("renoQuote audit: classifies floor_tiling, wall_tiling, skirting, grout and
   assert.ok(Math.abs((norm.unit ?? 0) - 13.94) < 0.1);
 });
 
-test("render scene sync: passes per-room floorTiling & wallTiling when design.tiling is set and omits them when absent", () => {
+test("render prompt sync: includes per-room floorTiling when design.tiling is set and omits it when absent", () => {
   const baseDesign: Design = {
     id: "render-tiling-test",
     createdAt: Date.now(),
@@ -445,18 +445,16 @@ test("render scene sync: passes per-room floorTiling & wallTiling when design.ti
     notes: [],
   };
 
-  // Without design.tiling -> clean fallback (no floorTiling/wallTiling emitted)
-  const fallbackScene = buildRenderScene(baseDesign, "living", "preview", "/tmp/out.png");
-  assert.equal(fallbackScene.rooms.length, hdb.rooms.length);
-  assert.ok(fallbackScene.rooms.every((r) => r.floorTiling === undefined && r.wallTiling === undefined));
+  // Without design.tiling -> no tiling material description emitted
+  const fallbackBundle = buildArchitecturalPrompt(baseDesign, hdb, { roomId: "living", style: "cream_wood" });
+  assert.equal(fallbackBundle.materialsUsed.some((m) => m.includes("floor tiles")), false);
 
-  // With design.tiling -> per-room floorTiling & enabled wallTiling synced into RenderScene.rooms[]
+  // With design.tiling -> living room tiling specs synced cleanly into architectural prompt
   const tiledDesign: Design = { ...baseDesign, tiling: defaultTilingSettings(hdb) };
-  const tiledScene = buildRenderScene(tiledDesign, "living", "preview", "/tmp/out-tiled.png");
-  const living = tiledScene.rooms.find((r) => r.id === "living");
-  assert.ok(living?.floorTiling, "living room floorTiling should be present");
-  assert.equal(living!.floorTiling!.tileW, tiledDesign.tiling!.rooms!.living.tileW);
-  const bath = tiledScene.rooms.find((r) => r.kind === "bathroom");
-  assert.ok(bath?.wallTiling, "bathroom enabled wallTiling should be synced");
-  assert.ok(bath!.wallTiling!.tileW > 0 && bath!.wallTiling!.tileH > 0);
+  const tiledBundle = buildArchitecturalPrompt(tiledDesign, hdb, { roomId: "living", style: "cream_wood" });
+  const livingTile = tiledDesign.tiling!.rooms!.living;
+  assert.ok(
+    tiledBundle.materialsUsed.some((m) => m.includes(`${livingTile.tileW}x${livingTile.tileH}mm`)),
+    "living room floor tiling dimensions should sync into AI render prompt",
+  );
 });

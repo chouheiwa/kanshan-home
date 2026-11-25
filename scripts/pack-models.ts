@@ -2,7 +2,7 @@
  * 将 public/models/<id>/model.gltf + .bin + textures/*.jpg 打包并压缩为单文件标准 GLB 2.0（model.glb）：
  * - 漫反射贴图（_diff）：最大 768px，mozjpeg quality 82
  * - 法线 / 粗糙度 / AO 贴图（_nor_ / _arm_ / _rough_）：最大 512px，mozjpeg quality 80
- * - 标准 glTF 2.0 内嵌 JPEG，Three.js GLTFLoader 与 Blender import_scene.gltf 均 100% 原生兼容
+ * - 标准 glTF 2.0 内嵌 JPEG，Three.js GLTFLoader 100% 原生兼容
  *
  * 用法：
  *   npx tsx scripts/pack-models.ts           # 生成 model.glb，保留原文件用于对比

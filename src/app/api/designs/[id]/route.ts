@@ -17,7 +17,7 @@ import { findItem } from "@/lib/home/catalog";
 import { designFloorplan, listFloorplans } from "@/lib/home/floorplan";
 import { validate } from "@/lib/home/layout";
 import { applyConversationPlan } from "@/lib/home/conversation";
-import { listJobs } from "@/lib/render/jobs";
+import { listJobs } from "@/lib/home/aiRender/store"; // Stage 10
 import { object, validateImportedPlan } from "@/lib/home/importPlan";
 import { LANGS, ORDER_STAGES, type Lang, type OrderStage, type Placement } from "@/lib/home/types";
 import { validDate } from "@/lib/home/timeline";
