@@ -43,6 +43,54 @@ export type HelpFaqItem = {
   answer: LocalizedText;
 };
 
+/** Normalize help search text: case-insensitive, whitespace-agnostic, and CJK shape aliases (L形 ↔ L型, U形 ↔ U型). */
+export function normalizeHelpSearchText(input: string): string {
+  return input
+    .trim()
+    .toLowerCase()
+    .replace(/\s+/g, "")
+    .replace(/([lu])形/g, "$1型");
+}
+
+/** Match a query against a card haystack supporting both compact space-stripped phrases and multi-token queries. */
+export function matchesHelpQuery(haystackRaw: string, queryRaw: string): boolean {
+  const compactQ = normalizeHelpSearchText(queryRaw);
+  if (!compactQ) return true;
+  const compactH = normalizeHelpSearchText(haystackRaw);
+  if (compactH.includes(compactQ)) return true;
+  const tokens = queryRaw
+    .trim()
+    .toLowerCase()
+    .split(/\s+/)
+    .map((tok) => normalizeHelpSearchText(tok))
+    .filter(Boolean);
+  return tokens.length > 1 && tokens.every((tok) => compactH.includes(tok));
+}
+
+export function filterHelpFeatures(
+  query: string,
+  category: HelpCategoryId,
+  lang: Lang,
+): readonly HelpFeatureItem[] {
+  return HELP_FEATURES.filter((feat) => {
+    if (category !== "all" && feat.category !== category) return false;
+    if (!query.trim()) return true;
+    const haystack = [
+      feat.title[lang],
+      feat.title.en,
+      feat.title["zh-Hans"],
+      feat.title["zh-Hant"],
+      feat.where[lang],
+      feat.desc[lang],
+      feat.desc.en,
+      feat.desc["zh-Hans"],
+      feat.desc["zh-Hant"],
+      ...feat.tags.flatMap((tag) => [tag[lang], tag.en, tag["zh-Hans"], tag["zh-Hant"]]),
+    ].join(" ");
+    return matchesHelpQuery(haystack, query);
+  });
+}
+
 export const HELP_STEPS: readonly HelpStepItem[] = [
   {
     step: "01",

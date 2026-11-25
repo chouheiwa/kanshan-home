@@ -1,11 +1,12 @@
 // Pure, DOM-free lightweight Markdown block & inline parser for ChatBubble.
-// Supports GFM pipe tables, headings, unordered/ordered lists (even directly following a heading/bold line
-// with only a single newline), horizontal rules, paragraphs, **bold**, and `inline code`.
+// Supports GFM pipe tables, headings, blockquotes, unordered/ordered lists (even directly following a heading/bold line
+// with only a single newline), horizontal rules, paragraphs, **bold**, *italic*, and `inline code`.
 
 export type TableAlign = "left" | "center" | "right";
 
 export type MarkdownBlock =
   | { type: "heading"; level: number; text: string }
+  | { type: "blockquote"; lines: string[] }
   | { type: "p"; lines: string[] }
   | { type: "ul"; items: string[] }
   | { type: "ol"; items: string[] }
@@ -15,9 +16,11 @@ export type MarkdownBlock =
 export type InlineToken =
   | { type: "text"; text: string }
   | { type: "bold"; text: string }
+  | { type: "italic"; text: string }
   | { type: "code"; text: string };
 
 const HEADING_RE = /^\s*(#{1,6})\s+(.+?)\s*#*$/;
+const BLOCKQUOTE_RE = /^\s*>\s?(.*)$/;
 const HR_RE = /^\s*(?:[-*_]\s*){3,}$/;
 const UL_RE = /^\s*[-*•]\s+(.+)$/;
 const OL_RE = /^\s*\d+[.)]\s+(.+)$/;
@@ -120,6 +123,22 @@ export function parseMarkdownBlocks(text: string): MarkdownBlock[] {
       continue;
     }
 
+    // 3b. Blockquote (> ...)
+    if (BLOCKQUOTE_RE.test(line)) {
+      const qLines: string[] = [];
+      while (i < lines.length) {
+        const m = lines[i].match(BLOCKQUOTE_RE);
+        if (!m) break;
+        const inner = m[1].trim();
+        if (inner) qLines.push(inner);
+        i++;
+      }
+      if (qLines.length > 0) {
+        blocks.push({ type: "blockquote", lines: qLines });
+      }
+      continue;
+    }
+
     // 4. Unordered list (- / * / •)
     const ulMatch = line.match(UL_RE);
     if (ulMatch) {
@@ -127,7 +146,7 @@ export function parseMarkdownBlocks(text: string): MarkdownBlock[] {
       i++;
       while (i < lines.length) {
         const nextTrim = lines[i].trim();
-        if (!nextTrim || HR_RE.test(nextTrim) || isTableStart(lines, i)) break;
+        if (!nextTrim || HR_RE.test(nextTrim) || BLOCKQUOTE_RE.test(lines[i]) || isTableStart(lines, i)) break;
         const m = lines[i].match(UL_RE);
         if (!m) break;
         items.push(m[1].trim());
@@ -144,7 +163,7 @@ export function parseMarkdownBlocks(text: string): MarkdownBlock[] {
       i++;
       while (i < lines.length) {
         const nextTrim = lines[i].trim();
-        if (!nextTrim || HR_RE.test(nextTrim) || isTableStart(lines, i)) break;
+        if (!nextTrim || HR_RE.test(nextTrim) || BLOCKQUOTE_RE.test(lines[i]) || isTableStart(lines, i)) break;
         const m = lines[i].match(OL_RE);
         if (!m) break;
         items.push(m[1].trim());
@@ -154,7 +173,7 @@ export function parseMarkdownBlocks(text: string): MarkdownBlock[] {
       continue;
     }
 
-    // 6. Paragraph — stops immediately before blank line, heading, hr, list, or table
+    // 6. Paragraph — stops immediately before blank line, heading, blockquote, hr, list, or table
     const pLines: string[] = [trimmed];
     i++;
     while (i < lines.length) {
@@ -165,6 +184,7 @@ export function parseMarkdownBlocks(text: string): MarkdownBlock[] {
         isTableStart(lines, i) ||
         HR_RE.test(nextTrim) ||
         HEADING_RE.test(next) ||
+        BLOCKQUOTE_RE.test(next) ||
         UL_RE.test(next) ||
         OL_RE.test(next)
       ) {
@@ -179,9 +199,9 @@ export function parseMarkdownBlocks(text: string): MarkdownBlock[] {
   return blocks;
 }
 
-const INLINE_RE = /(`[^`\n]+`|\*\*[^*\n]+\*\*)/g;
+const INLINE_RE = /(`[^`\n]+`|\*\*[^*\n]+\*\*|\*(?!\s)[^*\n]+?(?<!\s)\*)/g;
 
-/** Tokenize inline `code` and **bold** spans cleanly. */
+/** Tokenize inline `code`, **bold**, and *italic* spans cleanly without breaking bullet lists or multiplication. */
 export function parseInlineTokens(s: string): InlineToken[] {
   if (!s) return [];
   const out: InlineToken[] = [];
@@ -194,6 +214,8 @@ export function parseInlineTokens(s: string): InlineToken[] {
       out.push({ type: "code", text: raw.slice(1, -1) });
     } else if (raw.startsWith("**") && raw.endsWith("**") && raw.length >= 4) {
       out.push({ type: "bold", text: raw.slice(2, -2) });
+    } else if (raw.startsWith("*") && raw.endsWith("*") && raw.length >= 3) {
+      out.push({ type: "italic", text: raw.slice(1, -1) });
     } else {
       out.push({ type: "text", text: raw });
     }

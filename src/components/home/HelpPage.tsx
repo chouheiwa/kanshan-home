@@ -3,9 +3,9 @@
 import { useMemo, useState } from "react";
 import { Brand, Icon, LangSwitch, useLang } from "./ui";
 import {
+  filterHelpFeatures,
   HELP_CATEGORIES,
   HELP_FAQS,
-  HELP_FEATURES,
   HELP_PROMPTS,
   HELP_STEPS,
   type HelpCategoryId,
@@ -43,27 +43,10 @@ export default function HelpPage() {
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [openFaqId, setOpenFaqId] = useState<string | null>(HELP_FAQS[0].id);
 
-  const normalizedQuery = query.trim().toLowerCase();
-
-  const filteredFeatures = useMemo(() => {
-    return HELP_FEATURES.filter((feat) => {
-      if (category !== "all" && feat.category !== category) return false;
-      if (!normalizedQuery) return true;
-      const haystack = [
-        feat.title[lang],
-        feat.title.en,
-        feat.title["zh-Hans"],
-        feat.where[lang],
-        feat.desc[lang],
-        feat.desc.en,
-        feat.desc["zh-Hans"],
-        ...feat.tags.flatMap((tag) => [tag[lang], tag.en, tag["zh-Hans"]]),
-      ]
-        .join(" ")
-        .toLowerCase();
-      return haystack.includes(normalizedQuery);
-    });
-  }, [category, normalizedQuery, lang]);
+  const filteredFeatures = useMemo(
+    () => filterHelpFeatures(query, category, lang),
+    [category, query, lang],
+  );
 
   async function handleCopy(id: string, text: string) {
     await copyTextToClipboard(text);

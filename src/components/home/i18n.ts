@@ -72,6 +72,7 @@ export const T = {
   },
   rendered: { en: "Ready", "zh-Hans": "已完成", "zh-Hant": "已完成", ja: "完了" },
   download: { en: "Download PNG", "zh-Hans": "下载 PNG", "zh-Hant": "下載 PNG", ja: "PNG を保存" },
+  downloadFile: { en: "Download", "zh-Hans": "下载", "zh-Hant": "下載", ja: "保存" },
   exitPhoto: { en: "Back to design", "zh-Hans": "返回设计", "zh-Hant": "返回設計", ja: "設計に戻る" },
   viewTop: { en: "Top view", "zh-Hans": "俯视", "zh-Hant": "俯視", ja: "真上から" },
   viewPersp: { en: "3D view", "zh-Hans": "立体", "zh-Hant": "立體", ja: "立体表示" },

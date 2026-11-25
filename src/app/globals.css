@@ -326,6 +326,11 @@ input[type="range"], input[type="checkbox"], input[type="radio"] { accent-color:
 .md code { font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; font-size: 12.5px; padding: 1px 5px; border-radius: 5px; background: #F1F5F9; border: 1px solid #E2E8F0; color: #0F172A; }
 .bubble.user .md code { background: rgba(255, 255, 255, 0.16); border-color: rgba(255, 255, 255, 0.25); color: #FFFFFF; }
 .md-hr { border: 0; border-top: 1px solid #E2E8F0; margin: 10px 0; }
+.md-quote { margin: 8px 0; padding: 6px 10px; border-left: 3px solid var(--line-2); background: rgba(15, 23, 42, 0.035); border-radius: 0 8px 8px 0; color: var(--ink-2); font-size: 13px; line-height: 1.55; }
+.md-quote:last-child { margin-bottom: 0; }
+.bubble.user .md-quote { border-left-color: rgba(255, 255, 255, 0.45); background: rgba(255, 255, 255, 0.1); color: var(--on-dark); }
+.md em { font-style: italic; color: var(--ink-2); }
+.bubble.user .md em { color: rgba(248, 250, 252, 0.88); }
 .md-table-wrap { width: 100%; max-width: 100%; overflow-x: auto; margin: 8px 0; border-radius: 10px; border: 1px solid #E2E8F0; background: #FFFFFF; -webkit-overflow-scrolling: touch; }
 .md-table-wrap:last-child { margin-bottom: 0; }
 .md-table { width: 100%; border-collapse: collapse; font-size: 12.5px; line-height: 1.45; font-variant-numeric: tabular-nums; }
@@ -362,8 +367,10 @@ input[type="range"], input[type="checkbox"], input[type="radio"] { accent-color:
 .stage-body { position: relative; flex: 1; min-height: 0; }
 .stage-empty { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px; text-align: center; padding: 80px 24px 24px; color: var(--ink-2); }
 .stage-empty p { margin: 0; max-width: 380px; }
-.inline-field { display: inline-flex; align-items: center; gap: 8px; font-size: 13px; color: var(--muted); }
-.inline-field select { min-height: 38px; border: 1px solid var(--line-2); border-radius: 999px; padding: 0 12px; background: var(--panel); }
+.inline-field { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 8px; width: 100%; max-width: 100%; min-width: 0; font-size: 13px; color: var(--muted); }
+.inline-field > span { white-space: nowrap; flex: none; }
+.inline-field select { min-height: 38px; min-width: 0; max-width: 100%; width: 100%; flex: 1 1 180px; border: 1px solid var(--line-2); border-radius: 999px; padding: 0 12px; background: var(--panel); overflow: hidden; text-overflow: ellipsis; }
+.stage-empty .inline-field { width: auto; max-width: min(360px, 100%); justify-content: center; }
 .home-panel { position: absolute; inset: 0; overflow: auto; padding: 72px 18px 18px; display: flex; flex-direction: column; gap: 12px; background: var(--bg); }
 .home-panel-bar { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; }
 .home-panel.delivery { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr)); align-content: start; }
@@ -2363,6 +2370,28 @@ picture.kanshan { display: contents; }
   border-radius: 10px;
   font-size: 13px;
 }
+.wb-drawer .inline-field,
+.wb-mobile-sheet .inline-field {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 6px;
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+}
+.wb-drawer .inline-field select,
+.wb-mobile-sheet .inline-field select {
+  flex: none;
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
+  min-height: 36px;
+  border-radius: 10px;
+  padding: 0 10px;
+  font-size: 13px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
 .wb-drawer .lighting-section > .row-between,
 .wb-mobile-sheet .lighting-section > .row-between {
   flex-direction: column;
@@ -2535,6 +2564,9 @@ picture.kanshan { display: contents; }
   }
   .wb-canvas-controls {
     display: inline-flex !important;
+  }
+  .wb-shell.demo-active .wb-canvas-controls {
+    display: none !important;
   }
 
   /* Fixed Native Mobile Bottom Bar */
@@ -4762,7 +4794,7 @@ picture.kanshan { display: contents; }
   .demo-director.with-copilot {
     left: 10px;
     right: 10px;
-    bottom: 54px;
+    bottom: 12px;
     transform: none;
     width: auto;
     max-width: calc(100% - 20px);

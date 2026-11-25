@@ -22,6 +22,7 @@ import { FeedbackWidget } from "./Feedback";
 import { QuoteGloss } from "./QuoteGloss";
 import { PanelHeader, SegmentedTabs } from "./PanelPrimitives";
 import { explainBudget } from "@/lib/home/budgetExplain";
+import { dedupeChatArtifacts } from "@/lib/home/conversation";
 import type { AgentEvent, Budget, CatalogItem, ChatArtifact, ComplianceIssue, Design, Finishes, Floorplan, ImportedFloorplan, Lang, Market, Placement, ToolTrace, UtilityPoint } from "@/lib/home/types";
 import type { TilingSettings } from "@/lib/home/tiling/types";
 import type { CabinetSettings } from "@/lib/home/cabinet/types"; // Stage 3
@@ -1205,7 +1206,7 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
   );
 
   const samplePicker = (
-    <label className="inline-field">
+    <label className="inline-field sample-picker">
       <span>{t("useSample")}</span>
       <select value="" disabled={locked} onChange={async (e) => {
         const id = e.target.value;
@@ -1220,8 +1221,9 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
   );
 
   function resultButtons(artifacts: ChatArtifact[]) {
-    if (!artifacts.length) return null;
-    return <div className="chat-results">{artifacts.map((artifact, i) => {
+    const unique = dedupeChatArtifacts(artifacts);
+    if (!unique.length) return null;
+    return <div className="chat-results">{unique.map((artifact, i) => {
       const current = artifact.kind === "upload" || (design.floorplanRevision ?? 0) === artifact.revision;
       return (
         <button key={i} type="button" className="chat-result" disabled={!current || (artifact.kind !== "upload" && !readyPlan) || ((artifact.kind === "upload" || artifact.kind === "panorama-image") && locked)} onClick={() => showArtifact(artifact)}>
@@ -1906,7 +1908,7 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
   };
 
   return (
-    <div className="studio wb-shell">
+    <div className={`studio wb-shell${demo.active ? " demo-active" : ""}`}>
       {actionDialog}
       {importDialog}
       {/* Stage 9: Custom Showroom Texture Cropper & .glb Upload Modal */}

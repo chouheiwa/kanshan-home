@@ -473,7 +473,7 @@ export function AiRenderPanel(props: {
                   download={`kanshan-${mode}-${style}.png`}
                   data-testid="ai-render-download"
                 >
-                  {t("download")} PNG
+                  {t("downloadFile")} PNG
                 </a>
               </>
             )}

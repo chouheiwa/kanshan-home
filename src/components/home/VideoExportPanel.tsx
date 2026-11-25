@@ -381,7 +381,7 @@ export function VideoExportPanel(props: {
                 ✓ {exportInfo.mode === "video" ? t("videoExportReady") : t("videoExportStoryboard")}
               </span>
               <a className="btn-pill ghost small" href={exportInfo.url} download={exportInfo.filename}>
-                {t("download")} {exportInfo.filename}
+                {t("downloadFile")} {exportInfo.filename}
               </a>
             </div>
           )}

@@ -86,9 +86,9 @@ export default function NewHome() {
         : libArea === "m"
           ? { minAreaM2: 75, maxAreaM2: 110 }
           : libArea === "l"
-            ? { minAreaM2: 111, maxAreaM2: 140 }
+            ? { minAreaM2: 111, maxAreaM2: 139 }
             : libArea === "xl"
-              ? { minAreaM2: 141 }
+              ? { minAreaM2: 140 }
               : {};
     return searchEstateFloorplans({
       query: libQuery,

@@ -111,6 +111,7 @@ function Markdownish({ text, lang }: { text: string; lang?: Lang }) {
   const inline = (s: string) =>
     parseInlineTokens(s).map((tok, i) => {
       if (tok.type === "bold") return <b key={i}>{plain(tok.text)}</b>;
+      if (tok.type === "italic") return <em key={i}>{plain(tok.text)}</em>;
       if (tok.type === "code") return <code key={i}>{tok.text}</code>;
       return <Fragment key={i}>{plain(tok.text)}</Fragment>;
     });
@@ -123,6 +124,18 @@ function Markdownish({ text, lang }: { text: string; lang?: Lang }) {
             <div key={i} className={`md-h md-h-${Math.min(4, b.level)}`}>
               {inline(b.text)}
             </div>
+          );
+        }
+        if (b.type === "blockquote") {
+          return (
+            <blockquote key={i} className="md-quote">
+              {b.lines.map((l, j) => (
+                <Fragment key={j}>
+                  {j > 0 && <br />}
+                  {inline(l)}
+                </Fragment>
+              ))}
+            </blockquote>
           );
         }
         if (b.type === "hr") {

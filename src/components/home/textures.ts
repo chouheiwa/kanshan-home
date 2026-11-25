@@ -52,6 +52,32 @@ function shadeHex(hex: string, k: number) {
   return `#${c.getHexString()}`;
 }
 
+/** Convert a CSS hex color to same-hue rgba() in sRGB space (never fall back to transparent black). */
+export function hexToRgba(hex: string, alpha: number): string {
+  const a = Math.max(0, Math.min(1, alpha));
+  const cleaned = hex.trim().replace(/^#/, "");
+  let r = 246;
+  let g = 243;
+  let b = 238;
+  if (/^[0-9a-f]{6}$/i.test(cleaned)) {
+    r = parseInt(cleaned.slice(0, 2), 16);
+    g = parseInt(cleaned.slice(2, 4), 16);
+    b = parseInt(cleaned.slice(4, 6), 16);
+  } else if (/^[0-9a-f]{3}$/i.test(cleaned)) {
+    r = parseInt(cleaned[0] + cleaned[0], 16);
+    g = parseInt(cleaned[1] + cleaned[1], 16);
+    b = parseInt(cleaned[2] + cleaned[2], 16);
+  } else {
+    const c = new THREE.Color(hex);
+    const out = { r: 0, g: 0, b: 0 };
+    c.getRGB(out, THREE.SRGBColorSpace);
+    r = Math.round(out.r * 255);
+    g = Math.round(out.g * 255);
+    b = Math.round(out.b * 255);
+  }
+  return `rgba(${r}, ${g}, ${b}, ${a})`;
+}
+
 function gray(v: number): string {
   const n = Math.max(0, Math.min(255, Math.round(v)));
   return `rgb(${n},${n},${n})`;
@@ -370,9 +396,9 @@ export function pbrTileFloor(
         const vy = ty + r() * th;
         const rad = 18 + r() * 52;
         const grad = gAlb.createRadialGradient(vx, vy, 2, vx, vy, rad);
-        grad.addColorStop(0, shadeHex(base, (r() - 0.5) * 0.09));
-        grad.addColorStop(1, "rgba(0,0,0,0)");
-        gAlb.globalAlpha = 0.25;
+        grad.addColorStop(0, shadeHex(base, (r() - 0.5) * 0.06));
+        grad.addColorStop(1, hexToRgba(base, 0));
+        gAlb.globalAlpha = 0.22;
         gAlb.fillStyle = grad;
         gAlb.fillRect(tx, ty, tw, th);
       }
@@ -685,16 +711,19 @@ export function pbrPlasterWall(
     gRgh.putImageData(imgRgh, 0, 0);
   } else {
     // Micro-textured matte plaster (subtle Venetian trowel modulation + ultra-fine mineral grain)
-    for (let k = 0; k < 24; k++) {
+    gAlb.save();
+    gAlb.globalAlpha = 0.24;
+    for (let k = 0; k < 20; k++) {
       const cx = r() * S;
       const cy = r() * S;
-      const rad = 24 + r() * 58;
+      const rad = 28 + r() * 60;
       const g = gAlb.createRadialGradient(cx, cy, 4, cx, cy, rad);
-      g.addColorStop(0, shadeHex(baseHex, (r() - 0.5) * 0.024));
-      g.addColorStop(1, "rgba(0,0,0,0)");
+      g.addColorStop(0, shadeHex(baseHex, (r() - 0.5) * 0.018));
+      g.addColorStop(1, hexToRgba(baseHex, 0));
       gAlb.fillStyle = g;
       gAlb.fillRect(0, 0, S, S);
     }
+    gAlb.restore();
     const imgBmp = gBmp.getImageData(0, 0, S, S);
     const imgRgh = gRgh.getImageData(0, 0, S, S);
     for (let i = 0; i < imgBmp.data.length; i += 4) {

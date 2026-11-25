@@ -61,3 +61,17 @@ export function applyConversationPlan(d: Design, plan: Floorplan | ImportedFloor
 export function chatArtifact(d: Design, kind: ChatArtifact["kind"], roomId?: string): ChatArtifact {
   return { kind, ...(roomId ? { roomId } : {}), revision: d.floorplanRevision ?? 0 };
 }
+
+/** Deduplicate repeated chat artifact buttons emitted by multi-tool turns (e.g. add_cabinet + get_cabinet_bom). */
+export function dedupeChatArtifacts(artifacts: readonly ChatArtifact[]): ChatArtifact[] {
+  const seen = new Set<string>();
+  const out: ChatArtifact[] = [];
+  for (const a of artifacts) {
+    const target = a.kind === "panorama" || a.kind === "panorama-image" ? (a.roomId ?? "") : "";
+    const key = `${a.kind}:${a.revision}:${target}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(a);
+  }
+  return out;
+}

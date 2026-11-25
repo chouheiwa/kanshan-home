@@ -127,7 +127,7 @@ function Scene3DInner(props: Props) {
     {labels && <Canvas
       key={`${fp.id}-${panoramaRoom ? `pano-${panoramaRoom.id}` : "scene"}`}
       frameloop="demand"
-      shadows
+      shadows={{ enabled: true, type: THREE.PCFShadowMap }}
       dpr={orbiting || dragging ? 1 : [1, 1.75]}
       gl={{ antialias: false, toneMapping: THREE.NoToneMapping, powerPreference: "high-performance" }}
       camera={{
