@@ -126,11 +126,12 @@ type Props = {
   lang: Lang;
   catalog: Map<string, CatalogItem>;
   locked: boolean;
+  focusRoomId?: string | null; // Stage 9: direct jump from 3D canvas room selection
   onSave: (tiling: TilingSettings) => Promise<boolean>;
   onPreview?: (tiling: TilingSettings) => void;
 };
 
-export function TilingPanel({ fp, design, lang, catalog, locked, onSave, onPreview }: Props) {
+export function TilingPanel({ fp, design, lang, catalog, locked, focusRoomId, onSave, onPreview }: Props) {
   const t = (x: I18n) => x[lang];
   const units: Units = unitsOf(design);
   const [subTab, setSubTab] = useState<SubTab>("floor");
@@ -140,8 +141,16 @@ export function TilingPanel({ fp, design, lang, catalog, locked, onSave, onPrevi
   const [dirty, setDirty] = useState(false);
   const [saveState, setSaveState] = useState<"saving" | "saved" | "failed" | null>(null);
   const [optFeedback, setOptFeedback] = useState<{ before: number; after: number } | null>(null);
-  const [selectedRoomId, setSelectedRoomId] = useState<string>(() => fp.rooms[0]?.id ?? "");
+  const [selectedRoomId, setSelectedRoomId] = useState<string>(() => (focusRoomId && fp.rooms.some((r) => r.id === focusRoomId) ? focusRoomId : fp.rooms[0]?.id ?? ""));
   const [selectedWallIdx, setSelectedWallIdx] = useState<number>(0);
+
+  // Stage 9: sync selected room when jumping from 3D canvas context bar
+  useEffect(() => {
+    if (focusRoomId && fp.rooms.some((r) => r.id === focusRoomId)) {
+      setSelectedRoomId(focusRoomId);
+      setSubTab("floor");
+    }
+  }, [focusRoomId, fp.rooms]);
 
   // Sync draft when design.tiling changes from outside (e.g. AI agent call or floorplan switch)
   const savingSelfRef = useRef(false);

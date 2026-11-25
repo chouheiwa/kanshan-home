@@ -53,6 +53,7 @@ next-env.d.ts
 !/data/homes/.gitkeep
 /data/realsee-cache/
 /data/renders/
+/data/uploads/
 /.next-mock/
 /docs/demo-backup.mp4
 /docs/demo-chat.mp4

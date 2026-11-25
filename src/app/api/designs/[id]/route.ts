@@ -5,6 +5,7 @@ import { mergeCeilingWallSettings } from "@/lib/home/ceilingWall/presets"; // St
 import { mergeLightingSettings } from "@/lib/home/lighting/presets"; // Stage 6
 import { mergeOpeningsSettings } from "@/lib/home/openings/presets"; // Stage 8
 import { mergeLevelsSettings } from "@/lib/home/levels/multiLevel"; // Stage 8
+import { isCustomModelItemId, customModelItemId, mergeCustomAssets } from "@/lib/home/customAssets"; // Stage 9
 import { STYLE_THEME_IDS, type StyleThemeId, type ThemeCeilingStyleHint, type ThemeLightingMoodHint, type ThemeMetadata } from "@/lib/home/themes/types"; // Stage 7
 import { validateUtilityPoints } from "@/lib/home/utilities";
 import { mergeElectric } from "@/lib/home/electric/settings";
@@ -15,7 +16,8 @@ import { report } from "@/lib/home/budget";
 import { findMarket } from "@/lib/home/markets";
 import { findItem } from "@/lib/home/catalog";
 import { designFloorplan, listFloorplans } from "@/lib/home/floorplan";
-import { validate } from "@/lib/home/layout";
+import { roomInterior } from "@/lib/home/geometry"; // Stage 9
+import { autoPlace, pointInPolygon, validate } from "@/lib/home/layout"; // Stage 9
 import { applyConversationPlan } from "@/lib/home/conversation";
 import { listJobs } from "@/lib/render/jobs";
 import { object, validateImportedPlan } from "@/lib/home/importPlan";
@@ -147,6 +149,11 @@ export async function PATCH(req: Request, ctx: { params: Promise<{ id: string }>
         if (body.levels === null) delete d.levels;
         else d.levels = mergeLevelsSettings(d.levels, body.levels, d.awaitingFloorplan ? undefined : designFloorplan(d));
       }
+      // Stage 9: custom showroom textures & GLB model metadata persistence
+      if (body.customAssets !== undefined) {
+        if (body.customAssets === null) delete d.customAssets;
+        else d.customAssets = mergeCustomAssets(d.customAssets, body.customAssets, d.awaitingFloorplan ? undefined : designFloorplan(d));
+      }
       if (body.gallery !== undefined) {
         if (body.gallery === true) {
           if (!listJobs(d.id).some((j) => j.status === "done" && j.quality !== "panorama")) throw new Error("Generate a render first — the gallery shows your render, anonymously.");
@@ -163,6 +170,97 @@ export async function PATCH(req: Request, ctx: { params: Promise<{ id: string }>
         if (!res.ok) throw new Error(res.error);
         d.placements = res.placements;
       }
+      // Stage 9: direct canvas manipulation actions (rotate / duplicate / swap / delete / place custom GLB)
+      if (body.placementAction !== undefined) {
+        if (d.awaitingFloorplan) throw new Error("Add a floor plan first.");
+        const act = object(body.placementAction);
+        const op = String(act.op ?? "");
+        const fp = designFloorplan(d);
+        if (op === "delete") {
+          const uid = String(act.uid ?? "");
+          if (!d.placements.some((q) => q.uid === uid)) throw new Error("Unknown placement.");
+          d.placements = d.placements.filter((q) => q.uid !== uid);
+        } else if (op === "rotate") {
+          const uid = String(act.uid ?? "");
+          const p = d.placements.find((q) => q.uid === uid);
+          if (!p) throw new Error("Unknown placement.");
+          const delta = typeof act.deltaDeg === "number" && Number.isFinite(act.deltaDeg) ? act.deltaDeg : 90;
+          const nextRot = (((p.rot + delta) % 360) + 360) % 360;
+          const others = d.placements.filter((q) => q.uid !== uid);
+          if (isCustomModelItemId(p.itemId)) {
+            d.placements = d.placements.map((q) => (q.uid === uid ? { ...q, rot: nextRot } : q));
+          } else {
+            const exact: Placement = { ...p, rot: nextRot };
+            if (validate(fp, others, exact).ok) {
+              d.placements = d.placements.map((q) => (q.uid === uid ? exact : q));
+            } else {
+              // Nudge inward inside room so rotating a wall-hugging sofa/bed (2.1m wide vs 0.88m deep) succeeds cleanly
+              let placed: Placement | null = null;
+              for (const r of [0.1, 0.25, 0.45, 0.65, 0.85, 1.1, 1.4]) {
+                for (const [dx, dz] of [[r, 0], [-r, 0], [0, r], [0, -r], [r, r], [-r, -r], [r, -r], [-r, r]]) {
+                  const cand: Placement = { ...exact, x: Math.round((p.x + dx) * 100) / 100, z: Math.round((p.z + dz) * 100) / 100 };
+                  if (validate(fp, others, cand).ok) { placed = cand; break; }
+                }
+                if (placed) break;
+              }
+              if (!placed) {
+                const room = fp.rooms.find((r) => r.id === p.roomId);
+                if (room) {
+                  const ctr = roomInterior(room.polygon);
+                  const cand: Placement = { ...exact, x: Math.round(ctr.x * 100) / 100, z: Math.round(ctr.z * 100) / 100 };
+                  if (validate(fp, others, cand).ok) placed = cand;
+                }
+              }
+              if (!placed) throw new Error("Not enough clearance to rotate here.");
+              d.placements = d.placements.map((q) => (q.uid === uid ? placed : q));
+            }
+          }
+        } else if (op === "duplicate") {
+          const uid = String(act.uid ?? "");
+          const p = d.placements.find((q) => q.uid === uid);
+          if (!p) throw new Error("Unknown placement.");
+          const newUid = `d${Date.now().toString(36)}${Math.random().toString(36).slice(2, 5)}`;
+          if (isCustomModelItemId(p.itemId)) {
+            const room = fp.rooms.find((r) => r.id === p.roomId);
+            if (!room) throw new Error("Unknown room.");
+            const candPt = pointInPolygon({ x: p.x + 0.35, z: p.z + 0.35 }, room.polygon)
+              ? { x: Math.round((p.x + 0.35) * 100) / 100, z: Math.round((p.z + 0.35) * 100) / 100 }
+              : roomInterior(room.polygon);
+            d.placements = [...d.placements, { uid: newUid, itemId: p.itemId, roomId: p.roomId, x: candPt.x, z: candPt.z, rot: p.rot }];
+          } else {
+            const placed = autoPlace(fp, d.placements, newUid, p.itemId, p.roomId);
+            if (!placed) throw new Error("No space left in this room to duplicate this piece.");
+            d.placements = [...d.placements, placed];
+          }
+        } else if (op === "swap") {
+          const uid = String(act.uid ?? "");
+          const toItemId = String(act.toItemId ?? "");
+          const p = d.placements.find((q) => q.uid === uid);
+          if (!p) throw new Error("Unknown placement.");
+          if (!findItem(toItemId)) throw new Error("Unknown replacement item.");
+          const others = d.placements.filter((q) => q.uid !== uid);
+          const direct: Placement = { ...p, itemId: toItemId };
+          if (validate(fp, others, direct).ok) {
+            d.placements = d.placements.map((q) => (q.uid === uid ? direct : q));
+          } else {
+            const placed = autoPlace(fp, others, uid, toItemId, p.roomId);
+            if (!placed) throw new Error("Replacement piece does not fit in this room.");
+            d.placements = d.placements.map((q) => (q.uid === uid ? placed : q));
+          }
+        } else if (op === "add_custom") {
+          const assetId = String(act.assetId ?? "");
+          const glb = d.customAssets?.items?.find((a) => a.kind === "glb" && a.id === assetId);
+          if (!glb) throw new Error("Unknown custom 3D model.");
+          const roomId = typeof act.roomId === "string" ? act.roomId : "";
+          const room = fp.rooms.find((r) => r.id === roomId) ?? fp.rooms.find((r) => r.kind === "living") ?? fp.rooms[0];
+          if (!room) throw new Error("No room available.");
+          const pt = roomInterior(room.polygon);
+          const newUid = `cg${Date.now().toString(36)}${Math.random().toString(36).slice(2, 5)}`;
+          d.placements = [...d.placements, { uid: newUid, itemId: customModelItemId(glb.id), roomId: room.id, x: Math.round(pt.x * 100) / 100, z: Math.round(pt.z * 100) / 100, rot: 0 }];
+        } else {
+          throw new Error("Unknown placement action.");
+        }
+      }
       if (body.movePlacement !== undefined) {
         if (d.awaitingFloorplan) throw new Error("Add a floor plan first.");
         const { uid, x, z } = object(body.movePlacement);
@@ -171,24 +269,86 @@ export async function PATCH(req: Request, ctx: { params: Promise<{ id: string }>
         if (typeof x !== "number" || typeof z !== "number" || !Number.isFinite(x) || !Number.isFinite(z)) throw new Error("Invalid position.");
         const fp = designFloorplan(d);
         const np = { ...p, x: Math.round(x * 100) / 100, z: Math.round(z * 100) / 100 };
-        if (!validate(fp, d.placements.filter((q) => q.uid !== uid), np).ok) throw new Error("That spot is blocked by a wall, a door or another piece.");
+        if (isCustomModelItemId(p.itemId)) { // Stage 9: allow moving uploaded custom GLB inside its room
+          const room = fp.rooms.find((r) => r.id === p.roomId);
+          if (!room || !pointInPolygon({ x: np.x, z: np.z }, room.polygon)) throw new Error("Keep the custom model inside the room.");
+        } else if (!validate(fp, d.placements.filter((q) => q.uid !== uid), np).ok) {
+          throw new Error("That spot is blocked by a wall, a door or another piece.");
+        }
         d.placements = d.placements.map((q) => (q.uid === uid ? np : q));
       }
       if (body.restore !== undefined) {
         if (d.awaitingFloorplan) throw new Error("Add a floor plan first.");
-        const { placements, finishes } = object(body.restore);
+        const snap = object(body.restore);
+        const { placements, finishes } = snap;
         if (!Array.isArray(placements)) throw new Error("Invalid snapshot.");
         const fp = designFloorplan(d);
+        // Stage 9: restore multi-module snapshot fields first so customAssets is available when validating custom GLB placements
+        const isFull = snap.fullSnapshot === true;
+        if (snap.customAssets !== undefined) {
+          if (snap.customAssets === null) delete d.customAssets;
+          else d.customAssets = mergeCustomAssets(d.customAssets, snap.customAssets, fp);
+        } else if (isFull) {
+          delete d.customAssets;
+        }
+        const customGlbIds = new Set((d.customAssets?.items ?? []).filter((a) => a.kind === "glb").map((a) => customModelItemId(a.id)));
         const clean: Placement[] = [];
         for (const raw of placements.slice(0, 200)) {
           const p = object(raw);
           if (typeof p.uid !== "string" || typeof p.itemId !== "string" || typeof p.roomId !== "string" || typeof p.x !== "number" || typeof p.z !== "number" || typeof p.rot !== "number") continue;
-          if (!findItem(p.itemId) || !fp.rooms.some((r) => r.id === p.roomId)) continue;
+          const room = fp.rooms.find((r) => r.id === p.roomId);
+          if (!room) continue;
           const cand: Placement = { uid: p.uid, itemId: p.itemId, roomId: p.roomId, x: p.x, z: p.z, rot: p.rot };
-          if (validate(fp, clean, cand).ok) clean.push(cand);
+          if (customGlbIds.has(p.itemId)) {
+            if (pointInPolygon({ x: cand.x, z: cand.z }, room.polygon)) clean.push(cand);
+          } else if (findItem(p.itemId) && validate(fp, clean, cand).ok) {
+            clean.push(cand);
+          }
         }
         d.placements = clean;
-        if (finishes !== undefined) d.finishes = validateFinishes(finishes);
+        if (finishes !== undefined) {
+          if (finishes === null) delete d.finishes;
+          else d.finishes = validateFinishes(finishes);
+        } else if (isFull) {
+          delete d.finishes;
+        }
+        // Stage 9: multi-module global undo/redo restore
+        if (snap.tiling !== undefined) {
+          if (snap.tiling === null) delete d.tiling;
+          else d.tiling = mergeTilingSettings(undefined, snap.tiling, fp);
+        } else if (isFull) {
+          delete d.tiling;
+        }
+        if (snap.cabinets !== undefined) {
+          if (snap.cabinets === null) delete d.cabinets;
+          else d.cabinets = mergeCabinetSettings(undefined, snap.cabinets, fp);
+        } else if (isFull) {
+          delete d.cabinets;
+        }
+        if (snap.ceilingWall !== undefined) {
+          if (snap.ceilingWall === null) delete d.ceilingWall;
+          else d.ceilingWall = mergeCeilingWallSettings(undefined, snap.ceilingWall, fp);
+        } else if (isFull) {
+          delete d.ceilingWall;
+        }
+        if (snap.lighting !== undefined) {
+          if (snap.lighting === null) delete d.lighting;
+          else d.lighting = mergeLightingSettings(undefined, snap.lighting, fp);
+        } else if (isFull) {
+          delete d.lighting;
+        }
+        if (snap.openings !== undefined) {
+          if (snap.openings === null) delete d.openings;
+          else d.openings = mergeOpeningsSettings(undefined, snap.openings, fp);
+        } else if (isFull) {
+          delete d.openings;
+        }
+        if (snap.levels !== undefined) {
+          if (snap.levels === null) delete d.levels;
+          else d.levels = mergeLevelsSettings(undefined, snap.levels, fp);
+        } else if (isFull) {
+          delete d.levels;
+        }
       }
       if (body.north === null) delete d.north;
       else if (body.north !== undefined) {

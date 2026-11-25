@@ -169,6 +169,7 @@ export type Design = {
   themeMeta?: import("./themes/types").ThemeMetadata; // Stage 7
   openings?: import("./openings/types").OpeningsSettings; // Stage 8
   levels?: import("./levels/types").LevelsSettings; // Stage 8
+  customAssets?: import("./customAssets").CustomAssetsState; // Stage 9
   utilityPoints?: UtilityPoint[];
   access?: Access; // 入户门 / 电梯尺寸（米），用于大件能否进门的检查
   moveIn?: string;
