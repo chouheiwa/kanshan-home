@@ -112,18 +112,20 @@ npm run test:e2e                # Playwright 端到端浏览器测试（自动�
 
 ## 安全与隐私
 
-- 方案 id 相当于编辑权限，不对外暴露：
+- **账号登录与会话体系（`src/lib/auth.ts`）**：已内置基于 SQLite（`users` / `auth_sessions`，Migration v13）的账号密码注册/登录（`/login` 及 `/api/auth/{login,register,logout,me}`），密码使用 Node 原生 `crypto.scryptSync` 加盐哈希与 `timingSafeEqual` 校验，签发 `HttpOnly` `SameSite=Lax` 会话 Cookie（默认演示账号 `admin` / `123456`，可通过 `AUTH_DEFAULT_USER` / `AUTH_DEFAULT_PASS` 覆盖；公网部署可设 `SANDBOX_MODE=1` 开启访客会话隔离）。为降低体验门槛，当前默认仍保留免登录示范屋与按方案 id 编辑的轻量模式，正式多租户上线时可直接复用 `resolveAuthSession(req)` 将写操作绑定至 `user.id`。
+- **对外链接 Token 隔离（方案 id 绝不对外暴露）**：
   - 发给家人朋友的是只读分享链接 `/s/<token>`，可以重新生成让旧链接失效；
-  - 发给工厂的是每张询价单专用的回价链接 `/q/<token>`，询价单号也只用方案 id 的摘要。
-  - 工厂工作台 `/f/<token>` 每家工厂一个 token，由平台单独发给入驻工厂，业主那边不出现；里面只有询价需要的信息。没有账号体系前，拿到链接的人都能看到这家工厂的收件箱，所以要提醒工厂不要转发。
+  - 发给工厂的是每张询价单专用的回价链接 `/q/<token>`，询价单号也只用方案 id 的摘要；
+  - 工厂工作台 `/f/<token>` 每家工厂一个独立 token，由平台单独发给入驻工厂，业主侧页面不出现且不含业主信息；采用无账号轻量模式以降低工厂接入成本，需提醒工厂妥善保管链接勿随意转发。
 - 同楼盘社群只显示匿名汇总，少于 2 户的统计不显示；合并询价单只用匿名户号。
 - 接口按 IP 和方案限流（`src/lib/rateLimit.ts`）。
-- 没有账号体系：知道方案 id 的人可以编辑方案。正式上线前需要加登录。
+- 早期遗留路由 `/quote`、`/r/[id]` 与 `/api/reviews*` 默认关闭并返回 `404`（仅显式设置 `ENABLE_LEGACY_QUOTE=1` 时启用）。
 
 ## 代码结构
 
 ```
 src/lib/db.ts                  SQLite（node:sqlite）：建表和迁移、键值缓存
+src/lib/auth.ts                账号密码认证与服务端会话（scrypt 加盐哈希、HttpOnly Cookie、防开放重定向）
 src/lib/home/store.ts          房屋 / 方案存储：户型等房屋字段只存在房屋里，读方案时合并；乐观并发
                                （一般修改冲突时重跑，智能体回合三方合并）；回价 token、分享 token、拼单
 src/lib/agent/                 智能体：llm.ts（OpenAI 兼容客户端）、tools.ts（工具含批量摆放）、agent.ts（主循环）
@@ -156,7 +158,7 @@ src/lib/zhihuSignals.ts        风险提示的知乎讨论、可以回答的问�
 src/lib/rateLimit.ts           接口限流
 src/lib/home/aiRender/         AI 10 秒快渲、Sobel 结构引导、局部重绘、毛坯照翻新与渲染产物存储
 src/lib/home/videoExport.ts    Catmull-Rom 3D 漫游相机轨迹、5 阶段水电生长时间轴与浏览器视频导出
-src/app/                       页面：/（我的房屋）、/homes/new、/h/[id]（工作台）、/d/[id]（导出）、
+src/app/                       页面：/（我的房屋）、/login（账号登录）、/homes/new、/h/[id]（工作台）、/d/[id]（导出）、
                                /s/[token]（只读分享）、/q/[token]（工厂回价）、/f/[token]（工厂工作台）、/e/[id]（同楼盘社群）、
                                /dev/factories（演示入口，只在开发环境或 KANSHAN_DEMO=1 时开放）
 src/components/home/           工作台界面、3D 视图（react-three-fiber）、各卡片和面板
@@ -205,9 +207,9 @@ scripts/                       单元测试（*.test.ts）、智能体回归、�
 
 ---
 
-## 附录：北上装修通（报价单审阅，/quote）
+## 附录：北上装修通（历史归档，默认关闭）
 
-> 项目早期方向留下的独立工具，已从主界面导航移除，路由 `/quote` 仍可访问。思路后来用到了工厂回价审阅和本地装修报价核对上。
+> 项目早期方向留下的独立工具，已从主界面导航移除且**默认关闭（访问 `/quote`、`/r/[id]` 与 `/api/reviews*` 均返回 `404`）**；仅在显式设置 `ENABLE_LEGACY_QUOTE=1` 时开放供历史参考。其核心思路已完整吸收到工厂回价审阅和工作台本地装修报价核对中。
 
 香港业主在深圳、珠海、中山等地买楼装修时，可以拍下内地装修公司的报价单交给看山师傅审阅：逐项用粤语解释并标红黄绿灯；由程序逐行核算数量 × 单价、管理费和合计（示例单里藏的「管理费多收 180.5」「合计多出 1,800」都能抓出来）；每个风险点附逐字核对过的知乎过来人原话；写好普通话追问；提示两地在面积计法、付款节点、工期写法上的差异。
 

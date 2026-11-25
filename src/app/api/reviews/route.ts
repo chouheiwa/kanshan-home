@@ -9,12 +9,14 @@ import type { ReviewEvent } from "@/lib/types";
 export const maxDuration = 300;
 
 export async function GET() {
+  if (process.env.ENABLE_LEGACY_QUOTE !== "1") return Response.json({ error: "not found" }, { status: 404 });
   return Response.json({ reviews: await listReviews() });
 }
 
 const IMAGE_TYPES: Record<string, string> = { "image/png": "png", "image/jpeg": "jpg", "image/heic": "heic", "image/webp": "webp" };
 
 export async function POST(req: Request) {
+  if (process.env.ENABLE_LEGACY_QUOTE !== "1") return Response.json({ error: "not found" }, { status: 404 });
   const blocked = limited([LIMITS.llm, clientKey(req)]);
   if (blocked) return blocked;
   const form = await req.formData();

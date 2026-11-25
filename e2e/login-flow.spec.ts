@@ -1,8 +1,12 @@
 import { expect, test } from "@playwright/test";
 import { trackPageErrors } from "./helpers";
 
-test("login E2E: double-column UI renders, rejects wrong password, signs in with admin/123456, and logs out cleanly", async ({ page }) => {
+test("login E2E: double-column UI renders, rejects wrong password, signs in with admin/123456, and logs out cleanly", async ({ page, request }) => {
   const errors = trackPageErrors(page);
+
+  // 早期遗留 /quote 与 /api/reviews 默认关闭（404）
+  expect((await request.get("/quote")).status()).toBe(404);
+  expect((await request.get("/api/reviews")).status()).toBe(404);
 
   await page.goto("/login");
   // 切到简体中文（默认 localStorage 可能为 en），使用紧凑单按钮语言下拉菜单
