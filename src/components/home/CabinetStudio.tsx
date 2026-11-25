@@ -26,7 +26,11 @@ import {
   exportCabinetBomToCsv,
   exportCabinetsToGltf,
   exportCutlistToDxf,
+  isFlutedGlassDoor,
+  isHandlelessDoor,
+  reorderCabinetZones,
   suggestCabinetsForFloorplan,
+  TALL_DOOR_STRAIGHTENER_THRESHOLD_MM,
   type BoardMaterial,
   type CabinetKind,
   type CabinetSettings,
@@ -72,6 +76,20 @@ const C = {
   remove: tr("Delete", "删除", "刪除", "削除"),
   peekInside: tr("Show interior", "透视内部格局", "透視內部格局", "内部を表示"),
   showDoors: tr("Closed doors", "关闭门板外观", "關閉門板外觀", "扉を閉じて表示"),
+  // Stage 11: Interactive 3D Door/Drawer Animation & Non-Standard Cabinet Controls
+  animOpenDoors: tr("Demo Open Doors/Drawers", "演示开关门/抽屉", "演示開關門/抽屜", "扉・引出し開閉デモ"),
+  animCloseDoors: tr("Close Doors/Drawers", "还原关闭门/抽屉", "還原關閉門/抽屜", "扉・引出しを閉じる"),
+  cornerWing: tr("L-Corner Return Wing", "L型转角延伸柜", "L型轉角延伸櫃", "L字コーナー袖"),
+  cornerSideLeft: tr("Left return", "左侧转角", "左側轉角", "左L字"),
+  cornerSideRight: tr("Right return", "右侧转角", "右側轉角", "右L字"),
+  beamNotch: tr("Ceiling-Beam Notch Cutout", "顶梁避让切角（到顶衣柜）", "頂樑避讓切角（到頂衣櫃）", "天井梁欠き込み加工"),
+  beamNotchW: tr("Notch W", "切角宽", "切角闊", "欠き幅"),
+  beamNotchH: tr("Notch H", "切角高", "切角高", "欠き高"),
+  interiorLed: tr("Interior Motion-Sensor LED Strips", "柜内感应 LED 灯带", "櫃內感應 LED 燈帶", "庫内センサーLED照明"),
+  straightenerAuto: tr("Auto straightener bars (>2.2m)", "已自动配门板拉直器 (>2.2m)", "已自動配門板拉直器 (>2.2m)", "反り止め金具自動追加 (>2.2m)"),
+  moveUp: tr("Move up", "上移", "上移", "上へ"),
+  moveDown: tr("Move down", "下移", "下移", "下へ"),
+  nonStdTitle: tr("Non-standard corner, beam notch & LED", "非标转角 / 避梁切角 / 柜内灯带", "非標轉角 / 避樑切角 / 櫃內燈帶", "L字コーナー・梁欠き・庫内LED"),
   room: tr("Room", "所属房间", "所屬房間", "配置する部屋"),
   unassigned: tr("Unassigned", "未绑定房间", "未綁定房間", "未指定"),
   kind: tr("Cabinet type", "柜体品类", "櫃體品類", "キャビネット種別"),
@@ -137,6 +155,9 @@ type Props = {
   locked: boolean;
   onSave: (cabinets: CabinetSettings) => Promise<boolean>;
   onPreview?: (cabinets: CabinetSettings) => void;
+  // Stage 11: interactive 3D door/drawer open animation state synced to Studio/Scene3D
+  doorsOpen?: boolean;
+  onToggleDoorsOpen?: (open: boolean) => void;
 };
 
 function triggerDownload(filename: string, content: string, mime: string) {
@@ -157,11 +178,13 @@ function CabinetElevationSvg({
   units,
   lang,
   peekInside,
+  doorsOpen = false,
 }: {
   spec: CabinetSpec;
   units: Units;
   lang: Lang;
   peekInside: boolean;
+  doorsOpen?: boolean;
 }) {
   const W = spec.widthMm;
   const H = spec.heightMm;
@@ -188,7 +211,7 @@ function CabinetElevationSvg({
     cx += bw + T;
   });
 
-  const showClosedDoors = !peekInside && spec.doorStyle !== "open";
+  const showClosedDoors = !peekInside && !doorsOpen && spec.doorStyle !== "open";
   const fontSize = Math.max(46, Math.min(72, Math.max(W, H) * 0.028));
 
   return (
@@ -361,7 +384,7 @@ function CabinetElevationSvg({
               </g>
             )}
 
-            {/* Closed door overlay (semi-transparent glass when glass_alu) */}
+            {/* Closed door overlay (semi-transparent glass when glass_alu / fluted_glass) */}
             {showClosedDoors &&
               spec.doorStyle !== "sliding" &&
               zone.kind !== "open_display" &&
@@ -369,7 +392,8 @@ function CabinetElevationSvg({
               !(spec.kind === "kitchen_base" && zone.kind === "drawers") && (() => {
                 const leafCount = zone.doorCount ?? (w <= 580 ? 1 : 2);
                 const leafW = (w - (leafCount + 1) * 6) / leafCount;
-                const isGlass = spec.doorStyle === "glass_alu";
+                const isGlass = isFlutedGlassDoor(spec.doorStyle);
+                const handleless = isHandlelessDoor(spec.doorStyle);
                 return Array.from({ length: leafCount }).map((_, li) => {
                   const lx = x + 6 + li * (leafW + 6);
                   const hx = leafCount === 2 ? lx + (li === 0 ? leafW - 36 : 36) : lx + leafW - 36;
@@ -387,6 +411,19 @@ function CabinetElevationSvg({
                         strokeWidth={isGlass ? 10 : 5}
                         rx={3}
                       />
+                      {spec.doorStyle === "fluted_glass" &&
+                        Array.from({ length: 6 }).map((_, fi) => (
+                          <line
+                            key={`fl-${fi}`}
+                            x1={lx + ((fi + 1) * leafW) / 7}
+                            y1={yTop + 14}
+                            x2={lx + ((fi + 1) * leafW) / 7}
+                            y2={yTop + innerH - 14}
+                            stroke="#e2e8f0"
+                            strokeWidth={4}
+                            opacity={0.75}
+                          />
+                        ))}
                       {spec.doorStyle === "shaker" && (
                         <rect
                           x={lx + 42}
@@ -398,19 +435,46 @@ function CabinetElevationSvg({
                           strokeWidth={4}
                         />
                       )}
-                      <line
-                        x1={hx}
-                        y1={hy - 70}
-                        x2={hx}
-                        y2={hy + 70}
-                        stroke="#4b4640"
-                        strokeWidth={11}
-                        strokeLinecap="round"
-                      />
+                      {!handleless && (
+                        <line
+                          x1={hx}
+                          y1={hy - 70}
+                          x2={hx}
+                          y2={hy + 70}
+                          stroke="#4b4640"
+                          strokeWidth={11}
+                          strokeLinecap="round"
+                        />
+                      )}
                     </g>
                   );
                 });
               })()}
+
+            {/* Stage 11: Animated Open-Door Swing Indicator in SVG Elevation */}
+            {doorsOpen && spec.doorStyle !== "open" && zone.kind !== "open_display" && zone.kind !== "tv_niche" && (
+              <g opacity={0.7}>
+                <polygon
+                  points={`${x + 4},${yTop + 8} ${x + 56},${yTop - 36} ${x + 56},${yBot + 24} ${x + 4},${yBot - 8}`}
+                  fill={spec.doorColor}
+                  stroke="#2563EB"
+                  strokeWidth={6}
+                />
+                {drawers > 0 && (
+                  <rect
+                    x={x + 18}
+                    y={yBot - drawerZoneH + 10}
+                    width={Math.max(20, w - 36)}
+                    height={Math.max(20, drawerZoneH - 20)}
+                    fill="#DBEAFE"
+                    fillOpacity={0.35}
+                    stroke="#2563EB"
+                    strokeWidth={6}
+                    strokeDasharray="16 10"
+                  />
+                )}
+              </g>
+            )}
           </g>
         );
       })}
@@ -446,6 +510,73 @@ function CabinetElevationSvg({
           );
         });
       })()}
+
+      {/* Stage 11: Interior Sensor LED Strip glow bar */}
+      {spec.interiorLed && (
+        <rect
+          x={ox + T + 18}
+          y={oy + T + 6}
+          width={Math.max(40, innerW - 36)}
+          height={18}
+          fill="#FDE047"
+          stroke="#CA8A04"
+          strokeWidth={3}
+          rx={6}
+        />
+      )}
+
+      {/* Stage 11: Ceiling-Beam Notch Cutout hatch at upper-right corner */}
+      {spec.beamNotchMm && spec.beamNotchMm.widthMm >= 80 && spec.beamNotchMm.heightMm >= 80 && (
+        <g>
+          <rect
+            x={ox + W - Math.min(W * 0.45, spec.beamNotchMm.widthMm)}
+            y={oy}
+            width={Math.min(W * 0.45, spec.beamNotchMm.widthMm)}
+            height={Math.min(H * 0.35, spec.beamNotchMm.heightMm)}
+            fill="#E2E8F0"
+            stroke="#475569"
+            strokeWidth={7}
+            strokeDasharray="16 10"
+          />
+          <text
+            x={ox + W - Math.min(W * 0.45, spec.beamNotchMm.widthMm) / 2}
+            y={oy + Math.min(H * 0.35, spec.beamNotchMm.heightMm) / 2 + fontSize * 0.25}
+            textAnchor="middle"
+            fontSize={fontSize * 0.65}
+            fontWeight={700}
+            fill="#334155"
+          >
+            BEAM {spec.beamNotchMm.widthMm}×{spec.beamNotchMm.heightMm}
+          </text>
+        </g>
+      )}
+
+      {/* Stage 11: L-Shaped Corner Return Wing badge */}
+      {spec.cornerWingMm && spec.cornerWingMm >= 600 && (
+        <g>
+          <rect
+            x={spec.cornerWingSide === "left" ? ox - 110 : ox + W + 14}
+            y={oy + H * 0.2}
+            width={96}
+            height={H * 0.6}
+            fill="#DBEAFE"
+            stroke="#2563EB"
+            strokeWidth={6}
+            rx={8}
+          />
+          <text
+            x={spec.cornerWingSide === "left" ? ox - 62 : ox + W + 62}
+            y={oy + H * 0.5}
+            textAnchor="middle"
+            fontSize={fontSize * 0.62}
+            fontWeight={700}
+            fill="#1D4ED8"
+            transform={`rotate(90 ${spec.cornerWingSide === "left" ? ox - 62 : ox + W + 62} ${oy + H * 0.5})`}
+          >
+            L +{spec.cornerWingMm}mm
+          </text>
+        </g>
+      )}
 
       {/* Top Width Dimension */}
       <line x1={ox} y1={oy - 70} x2={ox + W} y2={oy - 70} stroke="#3b523e" strokeWidth={5} />
@@ -577,7 +708,7 @@ function CutSheetSvg({ sheet }: { sheet: CutSheet }) {
   );
 }
 
-export function CabinetStudio({ fp, design, lang, locked, onSave, onPreview }: Props) {
+export function CabinetStudio({ fp, design, lang, locked, onSave, onPreview, doorsOpen: controlledDoorsOpen, onToggleDoorsOpen }: Props) {
   const units = unitsOf(design);
   const initialSettings = useMemo<CabinetSettings>(
     () =>
@@ -591,6 +722,13 @@ export function CabinetStudio({ fp, design, lang, locked, onSave, onPreview }: P
   const [selectedId, setSelectedId] = useState<string>(initialSettings.items[0]?.id ?? "");
   const [subTab, setSubTab] = useState<SubTab>("design");
   const [peekInside, setPeekInside] = useState(true);
+  const [localDoorsOpen, setLocalDoorsOpen] = useState(false); // Stage 11
+  const doorsOpen = controlledDoorsOpen ?? localDoorsOpen;
+  const toggleDoorsOpen = () => {
+    const next = !doorsOpen;
+    setLocalDoorsOpen(next);
+    onToggleDoorsOpen?.(next);
+  };
   const [activeSheetIdx, setActiveSheetIdx] = useState(0);
   const [saveState, setSaveState] = useState<"idle" | "saving" | "saved" | "error">("idle");
 
@@ -650,6 +788,12 @@ export function CabinetStudio({ fp, design, lang, locked, onSave, onPreview }: P
   const removeZone = (zoneId: string) => {
     if (!selected || selected.zones.length <= 1) return;
     updateSelected({ zones: selected.zones.filter((z) => z.id !== zoneId) });
+  };
+
+  // Stage 11: Zone reorder (up/down)
+  const moveZone = (index: number, direction: "up" | "down") => {
+    if (!selected) return;
+    updateSelected({ zones: reorderCabinetZones(selected.zones, index, direction) });
   };
 
   const addFromPreset = (presetId: string) => {
@@ -814,6 +958,15 @@ export function CabinetStudio({ fp, design, lang, locked, onSave, onPreview }: P
                   <div className="cab-inline-btns">
                     <button
                       type="button"
+                      className={`btn-pill small ${doorsOpen ? "primary" : "ghost"}`}
+                      aria-pressed={doorsOpen}
+                      data-testid="cab-toggle-doors-anim"
+                      onClick={toggleDoorsOpen}
+                    >
+                      {doorsOpen ? `⏹ ${C.animCloseDoors[lang]}` : `▶ ${C.animOpenDoors[lang]}`}
+                    </button>
+                    <button
+                      type="button"
                       className="btn-pill ghost small"
                       onClick={() => setPeekInside((v) => !v)}
                     >
@@ -827,7 +980,7 @@ export function CabinetStudio({ fp, design, lang, locked, onSave, onPreview }: P
                     </button>
                   </div>
                 </div>
-                <CabinetElevationSvg spec={selected} units={units} lang={lang} peekInside={peekInside} />
+                <CabinetElevationSvg spec={selected} units={units} lang={lang} peekInside={peekInside} doorsOpen={doorsOpen} />
               </div>
 
               <div className="soft-card cab-controls-card">
@@ -947,6 +1100,122 @@ export function CabinetStudio({ fp, design, lang, locked, onSave, onPreview }: P
                   </label>
                 </div>
 
+                {/* Stage 11: Non-standard L-Corner Return, Ceiling-Beam Notch, Interior LED & Auto Door Straightener */}
+                <div className="cab-nonstd-box" data-testid="cab-nonstd-controls">
+                  <div className="row-between">
+                    <b className="tiny">{C.nonStdTitle[lang]}</b>
+                    {selected.heightMm - selected.toeKickMm > TALL_DOOR_STRAIGHTENER_THRESHOLD_MM && selected.doorStyle !== "open" && (
+                      <span className="chip ok" data-testid="cab-straightener-badge">
+                        ✓ {C.straightenerAuto[lang]} (×{selectedDec.hardware.find((h) => h.kind === "door_straightener")?.qty ?? 0})
+                      </span>
+                    )}
+                  </div>
+                  <div className="cab-nonstd-row">
+                    <label className="reno-checkbox-row">
+                      <input
+                        type="checkbox"
+                        checked={Boolean(selected.cornerWingMm && selected.cornerWingMm >= 600)}
+                        disabled={locked}
+                        data-testid="cab-lcorner-toggle"
+                        onChange={(e) =>
+                          updateSelected({
+                            cornerWingMm: e.target.checked ? 1000 : undefined,
+                            cornerWingSide: e.target.checked ? (selected.cornerWingSide ?? "right") : undefined,
+                          })
+                        }
+                      />
+                      <span>{C.cornerWing[lang]}</span>
+                    </label>
+                    {selected.cornerWingMm && selected.cornerWingMm >= 600 && (
+                      <div className="cab-nonstd-inline">
+                        <input
+                          type="range"
+                          min={600}
+                          max={2400}
+                          step={50}
+                          value={selected.cornerWingMm}
+                          disabled={locked}
+                          aria-label={C.cornerWing[lang]}
+                          onChange={(e) => updateSelected({ cornerWingMm: Number(e.target.value) })}
+                        />
+                        <b className="tiny">{fmtLen(selected.cornerWingMm / 1000, units)}</b>
+                        <select
+                          value={selected.cornerWingSide ?? "right"}
+                          disabled={locked}
+                          onChange={(e) => updateSelected({ cornerWingSide: e.target.value as "left" | "right" })}
+                        >
+                          <option value="right">{C.cornerSideRight[lang]}</option>
+                          <option value="left">{C.cornerSideLeft[lang]}</option>
+                        </select>
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="cab-nonstd-row">
+                    <label className="reno-checkbox-row">
+                      <input
+                        type="checkbox"
+                        checked={Boolean(selected.beamNotchMm)}
+                        disabled={locked}
+                        data-testid="cab-beam-notch-toggle"
+                        onChange={(e) =>
+                          updateSelected({
+                            beamNotchMm: e.target.checked ? { widthMm: 300, heightMm: 280 } : undefined,
+                          })
+                        }
+                      />
+                      <span>{C.beamNotch[lang]}</span>
+                    </label>
+                    {selected.beamNotchMm && (
+                      <div className="cab-nonstd-inline">
+                        <label className="tiny">
+                          {C.beamNotchW[lang]}
+                          <input
+                            type="number"
+                            min={80}
+                            max={800}
+                            step={20}
+                            value={selected.beamNotchMm.widthMm}
+                            disabled={locked}
+                            onChange={(e) =>
+                              updateSelected({
+                                beamNotchMm: { ...selected.beamNotchMm!, widthMm: Number(e.target.value) },
+                              })
+                            }
+                          />
+                        </label>
+                        <label className="tiny">
+                          {C.beamNotchH[lang]}
+                          <input
+                            type="number"
+                            min={80}
+                            max={650}
+                            step={20}
+                            value={selected.beamNotchMm.heightMm}
+                            disabled={locked}
+                            onChange={(e) =>
+                              updateSelected({
+                                beamNotchMm: { ...selected.beamNotchMm!, heightMm: Number(e.target.value) },
+                              })
+                            }
+                          />
+                        </label>
+                      </div>
+                    )}
+                  </div>
+
+                  <label className="reno-checkbox-row">
+                    <input
+                      type="checkbox"
+                      checked={Boolean(selected.interiorLed)}
+                      disabled={locked}
+                      data-testid="cab-interior-led-toggle"
+                      onChange={(e) => updateSelected({ interiorLed: e.target.checked })}
+                    />
+                    <span>✨ {C.interiorLed[lang]}</span>
+                  </label>
+                </div>
+
                 <CollapsibleAdvanced title={C.advTitle[lang]}>
                   <div className="cab-form-grid">
                     <label className="field">
@@ -1059,15 +1328,37 @@ export function CabinetStudio({ fp, design, lang, locked, onSave, onPreview }: P
                             onChange={(e) => updateZone(z.id, { drawers: Number(e.target.value) })}
                           />
                         </label>
-                        <button
-                          type="button"
-                          className="icon-btn"
-                          disabled={locked || selected.zones.length <= 1}
-                          aria-label={C.remove[lang]}
-                          onClick={() => removeZone(z.id)}
-                        >
-                          ×
-                        </button>
+                        <div className="cab-zone-order-btns">
+                          <button
+                            type="button"
+                            className="icon-btn"
+                            disabled={locked || idx === 0}
+                            aria-label={C.moveUp[lang]}
+                            title={C.moveUp[lang]}
+                            onClick={() => moveZone(idx, "up")}
+                          >
+                            ↑
+                          </button>
+                          <button
+                            type="button"
+                            className="icon-btn"
+                            disabled={locked || idx === selected.zones.length - 1}
+                            aria-label={C.moveDown[lang]}
+                            title={C.moveDown[lang]}
+                            onClick={() => moveZone(idx, "down")}
+                          >
+                            ↓
+                          </button>
+                          <button
+                            type="button"
+                            className="icon-btn"
+                            disabled={locked || selected.zones.length <= 1}
+                            aria-label={C.remove[lang]}
+                            onClick={() => removeZone(z.id)}
+                          >
+                            ×
+                          </button>
+                        </div>
                       </div>
                     ))}
                   </div>

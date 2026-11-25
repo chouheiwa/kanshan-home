@@ -75,6 +75,7 @@ function assemble(row: Row): Loaded | null {
         delete design.customAssets.roomFloors;
         delete design.customAssets.roomWalls;
       }
+      delete design.renovation; // Stage 11
     }
   }
   return { design, version: Number(row.version ?? 0), home, homeVersion: Number(row.home_version ?? 0) };
@@ -141,7 +142,7 @@ export function mergeDesign(base: Design, mine: Design, theirs: Design): Design 
         continue;
       }
       out.placements = mergeByKey(base.placements, mine.placements, theirs.placements, (p) => p.uid);
-    } else if (k === "tiling" || k === "cabinets" || k === "ceilingWall" || k === "lighting" || k === "openings" || k === "levels" || k === "customAssets") { // Stage 3 + Stage 5 + Stage 6 + Stage 8 + Stage 9
+    } else if (k === "tiling" || k === "cabinets" || k === "ceilingWall" || k === "lighting" || k === "openings" || k === "levels" || k === "customAssets" || k === "renovation") { // Stage 3 + Stage 5 + Stage 6 + Stage 8 + Stage 9 + Stage 11
       if (planMovedUnderUs) continue;
       if (m[k] === undefined) delete out[k];
       else out[k] = structuredClone(m[k]);
@@ -295,6 +296,7 @@ export async function createDesignInHome(homeId: string, lang: Lang, opts: { tit
   if (source?.homeId === homeId && source.openings) d.openings = structuredClone(source.openings); // Stage 8
   if (source?.homeId === homeId && source.levels) d.levels = structuredClone(source.levels); // Stage 8
   if (source?.homeId === homeId && source.customAssets) d.customAssets = structuredClone(source.customAssets); // Stage 9
+  if (source?.homeId === homeId && source.renovation) d.renovation = structuredClone(source.renovation); // Stage 11
   if (opts.title) d.title = opts.title.slice(0, 60);
   d.updatedAt = d.createdAt;
   copyHomeFields(home, d);

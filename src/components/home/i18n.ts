@@ -857,6 +857,9 @@ export const T = {
   videoExportWebmBtn: { en: "Record & Export Video (.webm)", "zh-Hans": "录制并导出视频 (.webm)", "zh-Hant": "錄製並匯出影片 (.webm)", ja: "動画を録画して書き出す (.webm)" },
   videoExportReady: { en: "Video exported", "zh-Hans": "视频已导出", "zh-Hant": "影片已匯出", ja: "動画を書き出しました" },
   videoExportStoryboard: { en: "Storyboard PNG exported", "zh-Hans": "已导出分镜长图 PNG", "zh-Hant": "已匯出分鏡長圖 PNG", ja: "ストーリーボードPNGを出力しました" },
+  // Stage 11: Non-Standard Renovation & Demolition
+  railHomeRenovation: { en: "Demolition & Shapes", "zh-Hans": "拆改造型", "zh-Hant": "拆改造型", ja: "解体・造作" },
+  tabRenovation: { en: "Demolition & Structural", "zh-Hans": "拆改与造型", "zh-Hant": "拆改與造型", ja: "解体・構造造作" },
 } satisfies Record<string, Record<Lang, string>>;
 
 /** 开场示例：按当前市场的货币和地名生成，预算约合人民币 3.3 万 */
@@ -949,6 +952,11 @@ export const TOOL_LABEL: Record<string, Record<Lang, string>> = {
   // Stage 10: AI Render & Virtual Staging agent tools
   generate_ai_render: { en: "AI 10s photoreal render", "zh-Hans": "AI 10 秒快渲", "zh-Hant": "AI 10 秒快渲", ja: "AI 10秒レンダリング" },
   virtual_stage_room: { en: "Raw room virtual staging", "zh-Hans": "毛坯照一键翻新", "zh-Hant": "毛坯照一鍵翻新", ja: "スケルトン一括改装" },
+  // Stage 11: Non-Standard Renovation & Estate Library agent tools
+  plan_wall_demolition: { en: "Plan wall demolition / rebuild", "zh-Hans": "规划拆砌墙（红蓝图）", "zh-Hant": "規劃拆砌牆（紅藍圖）", ja: "解体・新設壁を設計" },
+  add_structural_element: { en: "Add structural element", "zh-Hans": "添加结构柱/烟道/拱门/壁龛", "zh-Hant": "新增結構柱/煙道/拱門/壁龕", ja: "構造柱・煙道・アーチを追加" },
+  configure_floor_border_track: { en: "Floor border & magnetic track", "zh-Hans": "配置波打线与磁吸轨道", "zh-Hant": "配置波打線與磁吸軌道", ja: "床ボーダー・マグネットレール" },
+  search_estate_floorplans: { en: "Search estate floorplans", "zh-Hans": "检索小区户型库", "zh-Hant": "檢索屋苑戶型庫", ja: "物件間取りライブラリ検索" },
   use_sample_floorplan: { en: "Use sample floor plan", "zh-Hans": "套用示意户型", "zh-Hant": "套用示意戶型", ja: "サンプル間取りを使用" },
   set_finishes: { en: "Apply finishes", "zh-Hans": "套用墙地物料", "zh-Hant": "套用牆地物料", ja: "仕上げを適用" },
   get_floorplan: { en: "Read floor plan", "zh-Hans": "读取户型", "zh-Hant": "讀戶型", ja: "間取りを確認" },

@@ -29,6 +29,10 @@ export const DOOR_STYLES = [
   "glass_alu",
   "sliding",
   "open",
+  // Stage 11: extended door front styles
+  "flat",
+  "fluted_glass",
+  "handleless_tall",
 ] as const;
 export type DoorStyle = (typeof DOOR_STYLES)[number];
 
@@ -116,6 +120,15 @@ export type CabinetSpec = {
   doorColor: string;
   zones: ZoneConfig[];
   worldPos?: CabinetWorldPos;
+  // Stage 11: Advanced non-standard custom cabinetry (100% backward-compatible)
+  /** L-shaped corner return wing length in mm (0 or 600–2400). */
+  cornerWingMm?: number;
+  /** Which end the L-corner return wing extends forward from (default "right"). */
+  cornerWingSide?: "left" | "right";
+  /** Top ceiling-beam cutout notch dimensions in mm for full-height wardrobes. */
+  beamNotchMm?: { widthMm: number; heightMm: number };
+  /** Integrated interior motion-sensor LED strips. */
+  interiorLed?: boolean;
 };
 
 /** Persisted per-design custom cabinet configuration (stored on Design.cabinets). */
@@ -141,7 +154,13 @@ export type PanelRole =
   | "drawer_back"
   | "drawer_bottom"
   | "toe_kick"
-  | "top_stretcher";
+  | "top_stretcher"
+  // Stage 11: L-corner & ceiling-beam notch panel roles
+  | "corner_wing_side"
+  | "corner_wing_shelf"
+  | "corner_wing_door"
+  | "corner_blind_filler"
+  | "beam_notch_filler";
 
 export type PanelPart = {
   id: string;
@@ -176,7 +195,12 @@ export type HardwareKind =
   | "cam_connector"
   | "sliding_track_set"
   | "anti_tip_bracket"
-  | "adjustable_foot";
+  | "adjustable_foot"
+  // Stage 11: Advanced hardware
+  | "door_straightener"
+  | "corner_carousel"
+  | "corner_hinge_165"
+  | "sensor_led_strip";
 
 export type HardwareItem = {
   kind: HardwareKind;
@@ -199,7 +223,16 @@ export type BoxMesh3D = {
   sy: number;
   sz: number;
   color: string;
-  materialGroup: MaterialGroup | "metal" | "glass";
+  materialGroup: MaterialGroup | "metal" | "glass" | "led";
+  // Stage 11: optional interactive 3D door/drawer open-close animation metadata
+  anim?: {
+    kind: "hinged_door" | "sliding_door" | "drawer";
+    hingeX?: number;
+    hingeZ?: number;
+    swingSign?: 1 | -1;
+    slideAxis?: "x" | "z";
+    slideDist?: number;
+  };
 };
 
 export type CabinetDecomposition = {

@@ -7,6 +7,7 @@ import type { CabinetBom, CabinetSettings, HardwareItem, HardwareKind } from "./
 export * from "./types";
 export * from "./presets";
 export * from "./geometry";
+export * from "./advanced"; // Stage 11
 export * from "./optimizer";
 export * from "./costing";
 export * from "./export";
@@ -43,8 +44,12 @@ export function buildCabinetBom(settings: CabinetSettings, marketCode = "SG"): C
   }
   const kindOrder: HardwareKind[] = [
     "hinge_soft_close",
+    "corner_hinge_165",
+    "door_straightener",
     "drawer_slide_pair",
+    "corner_carousel",
     "sliding_track_set",
+    "sensor_led_strip",
     "hanging_rod",
     "handle",
     "shelf_pin",

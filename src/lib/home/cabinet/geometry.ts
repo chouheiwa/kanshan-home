@@ -2,6 +2,7 @@
 // Clean-room native TypeScript inspired by RajwanYair/WoodworkingShop (MIT).
 import { tr } from "../electric/labels";
 import type { I18n } from "../types";
+import { computeAdvancedCabinetExtras, isFlutedGlassDoor, isHandlelessDoor } from "./advanced"; // Stage 11
 import type {
   BoxMesh3D,
   CabinetDecomposition,
@@ -72,6 +73,27 @@ export const HARDWARE_CATALOG: Record<
     label: tr("Heavy-duty levelling foot", "橱柜可调承重地脚", "櫥櫃可調承重地腳", "アジャスター脚"),
     unit: tr("pcs", "个", "個", "個"),
     prices: { domestic_dtc: 6, mid_hettich: 10, premium_blum: 15 },
+  },
+  // Stage 11: Advanced non-standard hardware
+  door_straightener: {
+    label: tr("Tall-door aluminium straightener bar (>2.2m)", "一门到顶铝合金门板拉直器 (>2.2m)", "一門到頂鋁合金門板拉直器 (>2.2m)", "トール扉用アルミ反り止め金具"),
+    unit: tr("pcs", "根", "支", "本"),
+    prices: { domestic_dtc: 65, mid_hettich: 110, premium_blum: 165 },
+  },
+  corner_carousel: {
+    label: tr("270° L-corner pull-out carousel", "L型转角 270° 飞碟拉篮", "L型轉角 270° 飛碟拉籃", "L字コーナー回転バスケット"),
+    unit: tr("sets", "套", "套", "式"),
+    prices: { domestic_dtc: 680, mid_hettich: 1280, premium_blum: 2150 },
+  },
+  corner_hinge_165: {
+    label: tr("165° wide-angle corner hinge", "165° 转角大角度缓冲铰链", "165° 轉角大角度緩衝門鉸", "165°広角コーナー丁番"),
+    unit: tr("pcs", "只", "隻", "個"),
+    prices: { domestic_dtc: 26, mid_hettich: 54, premium_blum: 92 },
+  },
+  sensor_led_strip: {
+    label: tr("Interior motion-sensor LED strip + driver", "柜内手扫/门磁感应 LED 灯带套装", "櫃內手掃/門磁感應 LED 燈帶套裝", "庫内センサーLED照明セット"),
+    unit: tr("sets", "套", "套", "式"),
+    prices: { domestic_dtc: 135, mid_hettich: 210, premium_blum: 320 },
   },
 };
 
@@ -374,6 +396,9 @@ export function decomposeCabinet(spec: CabinetSpec): CabinetDecomposition {
   let totalRods = 0;
   let totalHinges = 0;
   let totalHandles = 0;
+  let totalDoorLeaves = 0; // Stage 11
+  let maxDoorLeafW = 0; // Stage 11
+  let maxDoorH = 0; // Stage 11
 
   let cursorX = -W / 2 + T; // left inner edge of current zone (mm)
   const internalCenterZ = carcassBackZ + BACK_SETBACK_MM + BT + internalDepth / 2;
@@ -484,6 +509,7 @@ export function decomposeCabinet(spec: CabinetSpec): CabinetDecomposition {
           sz: toM(DT),
           color: spec.doorColor,
           materialGroup: "door",
+          anim: { kind: "drawer", slideAxis: "z", slideDist: r3(Math.min(0.36, toM(boxD) * 0.65)) }, // Stage 11
         });
       }
       if (spec.kind === "kitchen_base" || zone.kind === "tv_niche" || spec.doorStyle === "open") {
@@ -585,7 +611,8 @@ export function decomposeCabinet(spec: CabinetSpec): CabinetDecomposition {
       if (leafCount > 0) {
         const doorH = boxHeight - 2 * DOOR_GAP_MM;
         const leafW = Math.round((bayOuterW - (leafCount + 1) * DOOR_GAP_MM) / leafCount);
-        const doorMatGroup: BoxMesh3D["materialGroup"] = spec.doorStyle === "glass_alu" ? "glass" : "door";
+        const doorMatGroup: BoxMesh3D["materialGroup"] = isFlutedGlassDoor(spec.doorStyle) ? "glass" : "door"; // Stage 11
+        const handleless = isHandlelessDoor(spec.doorStyle); // Stage 11
 
         addPanel({
           role: "door",
@@ -601,13 +628,25 @@ export function decomposeCabinet(spec: CabinetSpec): CabinetDecomposition {
           qty: leafCount,
         });
 
+        totalDoorLeaves += leafCount;
+        maxDoorLeafW = Math.max(maxDoorLeafW, leafW);
+        maxDoorH = Math.max(maxDoorH, doorH);
         totalHinges += leafCount * hingesPerDoor(doorH);
-        totalHandles += leafCount;
+        if (!handleless) totalHandles += leafCount;
 
         const bayLeftOuter = cursorX - (zi === 0 ? T : T / 2);
         for (let li = 0; li < leafCount; li++) {
           const lx = bayLeftOuter + DOOR_GAP_MM + leafW * (li + 0.5) + li * DOOR_GAP_MM;
           const doorZ = carcassFrontZ + DT / 2 + 1;
+          const isLeftHinge = leafCount === 2 ? li === 0 : true;
+          const hingeX = isLeftHinge ? lx - leafW / 2 : lx + leafW / 2;
+          const swingSign: 1 | -1 = isLeftHinge ? -1 : 1;
+          const doorAnim: BoxMesh3D["anim"] = {
+            kind: "hinged_door",
+            hingeX: toM(hingeX),
+            hingeZ: toM(doorZ),
+            swingSign,
+          };
           addMesh({
             role: "door",
             cx: toM(lx),
@@ -618,21 +657,25 @@ export function decomposeCabinet(spec: CabinetSpec): CabinetDecomposition {
             sz: toM(DT),
             color: spec.doorColor,
             materialGroup: doorMatGroup,
+            anim: doorAnim, // Stage 11
           });
-          // Sleek vertical bar handle on the meeting edge
-          const handleX = leafCount === 2 ? lx + (li === 0 ? leafW * 0.4 : -leafW * 0.4) : lx + leafW * 0.4;
-          const handleY = spec.kind === "kitchen_wall" ? boxBottomY + 110 : Math.min(boxBottomY + boxHeight * 0.5, 1100);
-          addMesh({
-            role: "handle",
-            cx: toM(handleX),
-            cy: toM(handleY),
-            cz: toM(doorZ + DT / 2 + 10),
-            sx: 0.014,
-            sy: 0.16,
-            sz: 0.018,
-            color: "#4b4640",
-            materialGroup: "metal",
-          });
+          // Sleek vertical bar handle on the meeting edge (omitted for handleless_tall)
+          if (!handleless) {
+            const handleX = leafCount === 2 ? lx + (li === 0 ? leafW * 0.4 : -leafW * 0.4) : lx + leafW * 0.4;
+            const handleY = spec.kind === "kitchen_wall" ? boxBottomY + 110 : Math.min(boxBottomY + boxHeight * 0.5, 1100);
+            addMesh({
+              role: "handle",
+              cx: toM(handleX),
+              cy: toM(handleY),
+              cz: toM(doorZ + DT / 2 + 10),
+              sx: 0.014,
+              sy: 0.16,
+              sz: 0.018,
+              color: "#4b4640",
+              materialGroup: "metal",
+              anim: doorAnim, // Stage 11: swings with its parent door leaf
+            });
+          }
         }
       }
     }
@@ -646,6 +689,9 @@ export function decomposeCabinet(spec: CabinetSpec): CabinetDecomposition {
     const overlapMm = 25;
     const leafW = Math.round((innerW + overlapMm * (leaves - 1)) / leaves);
     const doorH = innerH - 40;
+    totalDoorLeaves += leaves;
+    maxDoorLeafW = Math.max(maxDoorLeafW, leafW);
+    maxDoorH = Math.max(maxDoorH, doorH);
     addPanel({
       role: "door",
       label: tr("Sliding door leaf", "推拉移门门板", "推拉趟門門板", "引き戸扉パネル"),
@@ -662,6 +708,7 @@ export function decomposeCabinet(spec: CabinetSpec): CabinetDecomposition {
     for (let li = 0; li < leaves; li++) {
       const lx = -innerW / 2 + leafW / 2 + li * ((innerW - leafW) / Math.max(1, leaves - 1));
       const lz = carcassFrontZ - (li % 2 === 0 ? 15 : 42);
+      const slideDist = li === 0 ? toM(leafW * 0.65) : li === leaves - 1 ? -toM(leafW * 0.65) : 0;
       addMesh({
         role: "door",
         cx: toM(lx),
@@ -672,8 +719,27 @@ export function decomposeCabinet(spec: CabinetSpec): CabinetDecomposition {
         sz: toM(DT),
         color: spec.doorColor,
         materialGroup: "door",
+        ...(slideDist !== 0 ? { anim: { kind: "sliding_door" as const, slideAxis: "x" as const, slideDist: r3(slideDist) } } : {}), // Stage 11
       });
     }
+  }
+
+  // Stage 11: Advanced non-standard extras (L-corner wing, beam notch, tall-door straighteners, interior LED)
+  const adv = computeAdvancedCabinetExtras(spec, {
+    doorLeafCount: totalDoorLeaves,
+    doorHeightMm: maxDoorH,
+    doorLeafWidthMm: maxDoorLeafW,
+    carcassDepthMm: carcassDepth,
+    carcassFrontZMm: carcassFrontZ,
+    carcassBackZMm: carcassBackZ,
+    boxBottomYMm: boxBottomY,
+    boxHeightMm: boxHeight,
+  });
+  for (const p of adv.panels) {
+    panels.push({ ...p, id: `${spec.id}-p${seq++}` });
+  }
+  for (const m of adv.meshes) {
+    addMesh(m);
   }
 
   // 7. Hardware BOM aggregation
@@ -696,12 +762,12 @@ export function decomposeCabinet(spec: CabinetSpec): CabinetDecomposition {
   pushHw("hinge_soft_close", totalHinges);
   pushHw("drawer_slide_pair", totalDrawers);
   pushHw("hanging_rod", totalRods);
-  pushHw("shelf_pin", totalShelves * 4);
-  pushHw("handle", totalHandles);
+  pushHw("shelf_pin", totalShelves * 4 + (adv.hardwareCounts.shelf_pin ?? 0));
+  pushHw("handle", totalHandles + (adv.hardwareCounts.handle ?? 0));
   if (isSliding) pushHw("sliding_track_set", 1);
 
   // Structural 3-in-1 cam connectors: top (4) + bottom (4) + dividers (4 each) + toe-kick (4)
-  const camQty = 8 + dividerCount * 6 + (kick > 0 ? 4 : 0);
+  const camQty = 8 + dividerCount * 6 + (kick > 0 ? 4 : 0) + (adv.hardwareCounts.cam_connector ?? 0);
   pushHw("cam_connector", camQty);
 
   if (spec.kind === "kitchen_base" || spec.kind === "kitchen_tall") {
@@ -710,6 +776,11 @@ export function decomposeCabinet(spec: CabinetSpec): CabinetDecomposition {
   if (H >= 1200 && spec.kind !== "kitchen_wall") {
     pushHw("anti_tip_bracket", Math.max(2, Math.ceil(W / 1200)));
   }
+  // Stage 11: advanced hardware entries
+  pushHw("door_straightener", adv.hardwareCounts.door_straightener ?? 0);
+  pushHw("corner_carousel", adv.hardwareCounts.corner_carousel ?? 0);
+  pushHw("corner_hinge_165", adv.hardwareCounts.corner_hinge_165 ?? 0);
+  pushHw("sensor_led_strip", adv.hardwareCounts.sensor_led_strip ?? 0);
 
   // 8. Area & edge-banding rollups
   let carcassAreaM2 = 0;
@@ -725,7 +796,7 @@ export function decomposeCabinet(spec: CabinetSpec): CabinetDecomposition {
     edgeBandingMm += p.edgeBandMm * p.qty;
   }
 
-  const projectionAreaM2 = r2((W * H) / 1e6);
+  const projectionAreaM2 = r2((W * H) / 1e6 + adv.extraProjectionAreaM2);
   const expandedPanelAreaM2 = r2(carcassAreaM2 + doorAreaM2 + backAreaM2);
   const expandedToProjectionRatio = projectionAreaM2 > 0 ? r2(expandedPanelAreaM2 / projectionAreaM2) : 0;
 

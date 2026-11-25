@@ -29,6 +29,7 @@ import type { CeilingWallSettings } from "@/lib/home/ceilingWall/types"; // Stag
 import type { LightingSettings } from "@/lib/home/lighting/types"; // Stage 6
 import type { OpeningsSettings } from "@/lib/home/openings/types"; // Stage 8
 import type { LevelsSettings } from "@/lib/home/levels/types"; // Stage 8
+import type { RenovationSettings } from "@/lib/home/renovation/types"; // Stage 11
 import type { HomeSummary, PlanSummary } from "@/lib/home/summary";
 import { BRIEF_KEY, Brand, Icon, LangSwitch, PlanOutlineSvg, checkLabel, count, displayHomeName, money, rememberLang, type IconName } from "./ui";
 import { BudgetExtras, FreightQuoteCard, PoolCard, QuotesCard, SetMatchCard, SimilarCard, TimelineCard, freightLabel } from "./Flow";
@@ -81,6 +82,7 @@ const LightingPanel = dynamic(() => import("./LightingPanel").then((m) => m.Ligh
 const ThemeSandboxPanel = dynamic(() => import("./ThemeSandboxPanel").then((m) => m.ThemeSandboxPanel), { ssr: false, loading: () => <div className="scene-loading">…</div> }); // Stage 7
 const PanoramaTour = dynamic(() => import("./PanoramaTour").then((m) => m.PanoramaTour), { ssr: false, loading: () => <div className="scene-loading">…</div> }); // Stage 7
 const OpeningsLevelsPanel = dynamic(() => import("./OpeningsLevelsPanel").then((m) => m.OpeningsLevelsPanel), { ssr: false, loading: () => <div className="scene-loading">…</div> }); // Stage 8
+const RenovationPanel = dynamic(() => import("./RenovationPanel").then((m) => m.RenovationPanel), { ssr: false, loading: () => <div className="scene-loading">…</div> }); // Stage 11
 const RenderPanel = dynamic(() => import("./RenderPanel").then((m) => m.RenderPanel), { ssr: false, loading: () => <div className="scene-loading">…</div> });
 const GroupOrderCard = dynamic(() => import("./GroupOrderCard").then((m) => m.GroupOrderCard), { ssr: false });
 const RenoQuoteCard = dynamic(() => import("./RenoQuoteCard").then((m) => m.RenoQuoteCard), { ssr: false });
@@ -91,7 +93,7 @@ type Pending = { user: string; tools: ToolTrace[]; artifacts: ChatArtifact[]; ro
 type InspectorTab = "plan" | "check" | "order" | "tools";
 type ViewportMode = "design" | "plan" | "panorama" | "photo";
 type RailTool = "home" | "style" | "decor" | "cabinets" | "lighting" | "budget";
-type HomeSubTab = "walls" | "utilities" | "electrical" | "delivery";
+type HomeSubTab = "walls" | "renovation" | "utilities" | "electrical" | "delivery"; // Stage 11: added renovation sub-tab
 type StyleSubTab = "themes" | "finishes" | "furniture";
 type DecorSubTab = "tiling" | "ceiling_wall" | "openings";
 
@@ -108,6 +110,7 @@ type DesignPatch = {
   themeMeta?: import("@/lib/home/themes/types").ThemeMetadata | null;
   openings?: OpeningsSettings | null;
   levels?: LevelsSettings | null;
+  renovation?: RenovationSettings | null; // Stage 11
   utilityPoints?: UtilityPoint[];
   electric?: Record<string, unknown> | null;
   importedFloorplan?: ImportedFloorplan;
@@ -157,7 +160,7 @@ const RAIL_TOOLS: readonly { id: Exclude<RailTool, "budget">; label: keyof typeo
 ];
 
 const ARTIFACT_LABEL = {
-  design: "tab3d", walls: "tabWalls", panorama: "tabPanorama", "panorama-image": "renderPanorama", utilities: "tabUtilities", electrical: "tabElectrical", plumbing: "tabPlumbing", tiling: "tabTiling", heating: "tabHeating", cabinets: "tabCabinets", ceiling_wall: "tabCeilingWall", lighting: "tabLighting", themes: "tabThemes", openings: "tabOpenings", upload: "uploadPlan",
+  design: "tab3d", walls: "tabWalls", panorama: "tabPanorama", "panorama-image": "renderPanorama", utilities: "tabUtilities", electrical: "tabElectrical", plumbing: "tabPlumbing", tiling: "tabTiling", heating: "tabHeating", cabinets: "tabCabinets", ceiling_wall: "tabCeilingWall", lighting: "tabLighting", themes: "tabThemes", openings: "tabOpenings", renovation: "tabRenovation", upload: "uploadPlan", // Stage 11
 } as const;
 
 async function readError(res: Response): Promise<string> {
@@ -279,6 +282,8 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
   const [previewCabinets, setPreviewCabinets] = useState<CabinetSettings | null>(null);
   const [previewCeilingWall, setPreviewCeilingWall] = useState<CeilingWallSettings | null>(null);
   const [previewLighting, setPreviewLighting] = useState<LightingSettings | null>(null);
+  const [_previewRenovation, setPreviewRenovation] = useState<RenovationSettings | null>(null); // Stage 11: ready for Phase III Scene3D mount
+  const [cabinetDoorsOpen, setCabinetDoorsOpen] = useState(false); // Stage 11: interactive 3D cabinet door/drawer open state
 
   const [panoramaRoom, setPanoramaRoom] = useState("");
   const [importOpen, setImportOpen] = useState(false);
@@ -835,6 +840,11 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
 
   function showArtifact(artifact: ChatArtifact) {
     if (artifact.kind === "upload") return setImportOpen(true);
+    if (artifact.kind === "renovation") { // Stage 11
+      setPhotoRoom(null);
+      openTool("home", { homeSub: "renovation" });
+      return;
+    }
     if (artifact.kind === "plumbing") {
       setPhotoRoom(null);
       setMepTab("plumbing");
@@ -1346,11 +1356,24 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
             compact
             items={[
               { id: "walls", label: t("railHomeWalls") },
+              { id: "renovation", label: t("railHomeRenovation"), testId: "home-tab-renovation" }, // Stage 11
               { id: "utilities", label: t("railHomeUtilities") },
               { id: "electrical", label: t("railHomeElectrical") },
               { id: "delivery", label: t("railHomeDelivery") },
             ]}
           />
+          {homeSub === "renovation" && ( // Stage 11
+            readyPlan ? (
+              <RenovationPanel
+                fp={readyPlan}
+                design={demoDesign ?? design}
+                lang={lang}
+                locked={locked}
+                onSave={(renovation) => patch({ renovation })}
+                onPreview={setPreviewRenovation}
+              />
+            ) : <div className="soft-card"><p className="muted small">{t("awaitingStage")}</p></div>
+          )}
           {homeSub === "walls" && (
             <div className="wb-drawer-section">
               <div className="soft-card">
@@ -1546,7 +1569,16 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
 
     if (tool === "cabinets") {
       return readyPlan ? (
-        <CabinetStudio fp={readyPlan} design={demoDesign ?? design} lang={lang} locked={locked} onSave={(cabinets) => patch({ cabinets })} onPreview={setPreviewCabinets} />
+        <CabinetStudio
+          fp={readyPlan}
+          design={demoDesign ?? design}
+          lang={lang}
+          locked={locked}
+          onSave={(cabinets) => patch({ cabinets })}
+          onPreview={setPreviewCabinets}
+          doorsOpen={cabinetDoorsOpen}
+          onToggleDoorsOpen={setCabinetDoorsOpen}
+        />
       ) : (
         <div className="soft-card"><p className="muted small">{t("awaitingStage")}</p></div>
       );

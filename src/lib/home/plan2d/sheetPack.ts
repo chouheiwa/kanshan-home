@@ -27,6 +27,8 @@ import type { ThemeMetadata } from "../themes/types";
 import { tilingPlan } from "../tiling";
 import { fmtTileSize } from "../tiling/presets";
 import type { TilingPlan, TilingSettings } from "../tiling/types";
+import { evaluateDemolition } from "../renovation/demolition"; // Stage 11
+import type { RenovationSettings } from "../renovation/types"; // Stage 11
 import type { CatalogItem, Design, Floorplan, I18n, Lang, Placement, Pt, Room, Units, WallClue } from "../types";
 import { fmtArea, fmtDims, fmtRoomLen, unitsOf } from "../units";
 import { computeDimensionChains, computeQuantities } from "./dimensions";
@@ -114,6 +116,7 @@ export type SheetPackInput = {
   tiling?: TilingSettings;
   cabinets?: CabinetSettings;
   ceilingWall?: CeilingWallSettings; // Stage 5 synergy
+  renovation?: RenovationSettings; // Stage 11: Red/Blue demolition & structural overlay on Sheet 01
   themeMeta?: ThemeMetadata;
   electrical?: ElectricalPlan;
   plumbing?: PlumbingPlan;
@@ -176,6 +179,7 @@ type ResolvedPackContext = {
   heating: HeatingPlan | null;
   cabinets?: CabinetSettings;
   ceilingPlan: CeilingWallPlan | null;
+  renovation?: RenovationSettings; // Stage 11
   themeMeta?: ThemeMetadata;
 };
 
@@ -258,6 +262,7 @@ function resolveContext(input: SheetPackInput): ResolvedPackContext {
     heating,
     cabinets: input.cabinets,
     ceilingPlan,
+    renovation: input.renovation, // Stage 11
     themeMeta: input.themeMeta,
   };
 }
@@ -712,6 +717,50 @@ function renderSheet01Dimensions(
 
   drawBasePlan(page, ctx, vp, { fillRooms: true, highlightStructural: true });
 
+  // Stage 11: Red/Blue Wall Demolition & Reconstruction + Structural Overlay on Sheet 01
+  const reno = ctx.renovation;
+  const demoSummary = reno?.walls?.length ? evaluateDemolition(reno.walls, { fp: ctx.fp, marketCode: ctx.market }) : null;
+  if (reno) {
+    const RED_DEMO = rgb(0.86, 0.15, 0.15);
+    const BLUE_NEW = rgb(0.15, 0.39, 0.92);
+    const STRUCT_CLR = rgb(0.45, 0.35, 0.65);
+    for (const w of reno.walls) {
+      const a = vp.toPdf(w.p1);
+      const b = vp.toPdf(w.p2);
+      const thickPx = Math.max(2.6, Math.min(7, (w.thicknessMm / 1000) * vp.ptPerM));
+      if (w.kind === "demolish") {
+        page.drawLine({
+          start: a,
+          end: b,
+          thickness: thickPx,
+          color: RED_DEMO,
+          dashArray: w.isLoadBearing ? [2, 2] : [5, 3],
+        });
+      } else {
+        page.drawLine({
+          start: a,
+          end: b,
+          thickness: thickPx,
+          color: BLUE_NEW,
+        });
+      }
+    }
+    for (const el of reno.structural) {
+      const p = vp.toPdf({ x: el.x, z: el.z });
+      const rw = Math.max(4, (el.widthMm / 1000) * vp.ptPerM);
+      const rd = Math.max(4, (el.depthMm / 1000) * vp.ptPerM);
+      page.drawRectangle({
+        x: p.x - rw / 2,
+        y: p.y - rd / 2,
+        width: rw,
+        height: rd,
+        color: rgb(0.93, 0.91, 0.97),
+        borderColor: STRUCT_CLR,
+        borderWidth: 1.0,
+      });
+    }
+  }
+
   // Dimension chains
   const dimColor = rgb(0.28, 0.30, 0.28);
   for (const dim of dims) {
@@ -757,6 +806,12 @@ function renderSheet01Dimensions(
     `Total Walls: ${toPdfSafeText(fmtRoomLen(qty.totalWallLengthM, ctx.units))}`,
     `Net Wall Area: ${toPdfSafeText(fmtArea(qty.totalNetWallAreaM2, ctx.units))}`,
     `Openings: ${qty.doorCount} doors, ${qty.windowCount} windows`,
+    ...(demoSummary
+      ? [
+          `Demo (Red): ${toPdfSafeText(fmtArea(demoSummary.demolishAreaM2, ctx.units))} (${demoSummary.rubbleBags} bags)`,
+          `New Wall (Blue): ${toPdfSafeText(fmtArea(demoSummary.newWallAreaM2, ctx.units))}`,
+        ]
+      : []),
   ];
   for (const s of stats) {
     page.drawText(s, { x: sideX, y, size: 7, font, color: COLORS.ink });
@@ -768,6 +823,12 @@ function renderSheet01Dimensions(
     { label: "Structural / Load-Bearing Clue", color: COLORS.warn },
     { label: "Door Swing & Opening", color: COLORS.accent },
     { label: "Exterior Window Glazing", color: COLORS.blue },
+    ...(reno?.walls?.length
+      ? [
+          { label: "Demolish Wall (Red)", color: rgb(0.86, 0.15, 0.15), dashed: true },
+          { label: "Build New Wall (Blue)", color: rgb(0.15, 0.39, 0.92) },
+        ]
+      : []),
   ]);
 }
 
@@ -1546,6 +1607,10 @@ export const CONSTRUCTION_PACK_DXF_LAYERS: PackDxfLayer[] = [
   { name: "A-CAB", color: 3 },
   { name: "A-ELEV", color: 7 },
   { name: "A-TITLE", color: 7 },
+  // Stage 11: Demolition/Reconstruction & Structural CAD layers
+  { name: "A-DEMO", color: 1, linetype: "DASHED" },
+  { name: "A-NEW-WALL", color: 5 },
+  { name: "A-STRUCT", color: 6 },
 ];
 
 function cleanDxfText(text: string): string {
@@ -1706,6 +1771,27 @@ export function exportConstructionPackDxf(input: SheetPackInput): string {
   }
   for (const clue of ctx.model.wallClues ?? ctx.fp.wallClues ?? []) {
     dxf.line("S-WALL", clue.a, clue.b);
+  }
+  // Stage 11: Red/Blue Demolition & New-Wall + Structural DXF layers
+  if (ctx.renovation) {
+    for (const w of ctx.renovation.walls) {
+      dxf.line(w.kind === "demolish" ? "A-DEMO" : "A-NEW-WALL", w.p1, w.p2);
+    }
+    for (const el of ctx.renovation.structural) {
+      const hw = el.widthMm / 2000;
+      const hd = el.depthMm / 2000;
+      dxf.lwpolyline(
+        "A-STRUCT",
+        [
+          { x: el.x - hw, z: el.z - hd },
+          { x: el.x + hw, z: el.z - hd },
+          { x: el.x + hw, z: el.z + hd },
+          { x: el.x - hw, z: el.z + hd },
+        ],
+        true,
+      );
+      dxf.text("A-STRUCT", { x: el.x, z: el.z }, 0.1, el.kind.toUpperCase());
+    }
   }
   for (const op of ctx.model.openings) {
     const geom = openingWorldEndpoints(op, ctx.model);
