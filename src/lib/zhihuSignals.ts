@@ -4,17 +4,31 @@
 // 结果缓存在 kv_cache（搜索 7 天、问题 1 天），省开放平台额度。搜索函数可注入，方便测试。
 import { cacheGet, cacheSet } from "./db";
 import { backend, questionRecommend, zhida, zhihuSearch, type QuestionItem, type SearchItem } from "./zhihu";
-import { toSources, verifyQuote } from "./evidence";
+import {
+  auditQuoteCandidates,
+  emptyCitationAudit,
+  mergeCitationAudits,
+  toSources,
+  truncateSnippet,
+  verifyQuoteDetailed,
+  type CitationAuditSummary,
+} from "./evidence";
 import { extractJson } from "./json";
 import { CN_NAME, findMarket } from "./home/markets";
 import { findItem } from "./home/catalog";
 import { findEstate } from "./home/estateStore";
 import type { ComplianceIssue, ComplianceKind, Design } from "./home/types";
+import type { Source } from "./types";
 
 export type Thread = { title: string; url: string; author: string; badge?: string; votes: number; type: string };
 export type Quote = { text: string; author: string; badge?: string; votes?: number; url: string };
-export type Signal = { kind: ComplianceKind; query: string; count: number; top: Thread[]; quote?: Quote };
+export type Signal = { kind: ComplianceKind; query: string; count: number; top: Thread[]; quote?: Quote; audit?: CitationAuditSummary };
 export type QuestionPick = { title: string; url: string; why: string };
+export type SignalsAuditResult = {
+  signals: Signal[];
+  audit: CitationAuditSummary;
+  auditSource: "live" | "gate_self_check";
+};
 
 type Search = (q: string, n: number) => Promise<SearchItem[]>;
 /** 问答函数（默认知乎直答 zhida-fast），可注入方便测试 */
@@ -67,16 +81,32 @@ async function cachedSearch(q: string, search: Search): Promise<SearchItem[]> {
   return items;
 }
 
-/**
- * 从几条讨论里挑一句过来人原话：直答只能逐字摘录，程序再核对原文，对不上就不要。
- * 结果（包括「没有合适的」）缓存 7 天，每类提示第一次只用一次直答额度。
- */
-export async function pickQuote(kind: ComplianceKind, query: string, items: SearchItem[], ask: Ask = zhidaFast): Promise<Quote | undefined> {
+type PickQuoteDetailedResult = {
+  quote?: Quote;
+  audit: CitationAuditSummary;
+};
+
+/** 内部带审计统计的原话挑选与逐字核对 */
+async function pickQuoteWithAudit(
+  kind: ComplianceKind,
+  query: string,
+  items: SearchItem[],
+  ask: Ask = zhidaFast,
+): Promise<PickQuoteDetailedResult> {
   const key = `zhihu:quote:${kind}:${query}`;
-  const hit = cacheGet<{ quote?: Quote }>(key);
-  if (hit) return hit.quote;
+  const hit = cacheGet<{ quote?: Quote; audit?: CitationAuditSummary }>(key);
+  if (hit) {
+    const fallbackAudit = hit.audit ?? {
+      totalCandidates: hit.quote ? 1 : 0,
+      verifiedCount: hit.quote ? 1 : 0,
+      droppedUnverifiedCount: 0,
+      filteredAdCount: 0,
+      samplesDropped: [],
+    };
+    return { quote: hit.quote, audit: fallbackAudit };
+  }
   const pool = toSources(items, "S").slice(0, 4);
-  if (!pool.length) return undefined;
+  if (!pool.length) return { quote: undefined, audit: emptyCitationAudit() };
   const prompt = `风险点：${KIND_TOPIC[kind]}。
 下面是几篇知乎内容。请挑出一句最能说明这个风险点的原话（过来人的经历或具体做法），必须从原文中逐字复制（15-80 字），一个字都不能改；没有相关内容就输出 {"source":"","quote":""}。不要检索。
 只输出 JSON：{"source":"编号","quote":"逐字原话"}
@@ -86,18 +116,47 @@ ${pool.map((x) => `[${x.id}] 作者 ${x.author}：${x.text.slice(0, 700)}`).join
   try {
     raw = await ask(prompt);
   } catch {
-    return undefined; // 直答调用失败（额度、网络）不缓存，下次再试
+    return { quote: undefined, audit: emptyCitationAudit() }; // 直答调用失败（额度、网络）不缓存，下次再试
   }
   let quote: Quote | undefined;
+  const audit = emptyCitationAudit();
   try {
     const p = extractJson(raw) as { source?: string; quote?: string };
     const src = pool.find((x) => x.id === p.source);
-    if (src && p.quote && verifyQuote(p.quote, src)) quote = { text: p.quote, author: src.author, ...(src.badge ? { badge: src.badge } : {}), ...(src.votes ? { votes: src.votes } : {}), url: src.url };
+    if (p.quote && p.quote.trim()) {
+      audit.totalCandidates = 1;
+      const check = verifyQuoteDetailed(p.quote, src);
+      if (src && check.ok) {
+        audit.verifiedCount = 1;
+        quote = {
+          text: p.quote,
+          author: src.author,
+          ...(src.badge ? { badge: src.badge } : {}),
+          ...(src.votes ? { votes: src.votes } : {}),
+          url: src.url,
+        };
+      } else {
+        audit.droppedUnverifiedCount = 1;
+        audit.samplesDropped.push({
+          snippet: truncateSnippet(p.quote),
+          reason: check.ok ? "not_verbatim" : check.reason,
+        });
+      }
+    }
   } catch {
     // 有回复但不是 JSON：当作没有合适的原话，照样缓存，避免每次打开页面都重复消耗额度
   }
-  cacheSet(key, { quote }, 7 * DAY);
-  return quote;
+  cacheSet(key, { quote, audit }, 7 * DAY);
+  return { quote, audit };
+}
+
+/**
+ * 从几条讨论里挑一句过来人原话：直答只能逐字摘录，程序再核对原文，对不上就不要。
+ * 结果（包括「没有合适的」）缓存 7 天，每类提示第一次只用一次直答额度。
+ */
+export async function pickQuote(kind: ComplianceKind, query: string, items: SearchItem[], ask: Ask = zhidaFast): Promise<Quote | undefined> {
+  const res = await pickQuoteWithAudit(kind, query, items, ask);
+  return res.quote;
 }
 
 /** 一类提示的知乎讨论：依次试检索词，取第一个有结果的；去掉软广和太短的内容；再挑一句核对过的原话 */
@@ -109,14 +168,27 @@ export async function discussionFor(kind: ComplianceKind, market: string, search
     } catch {
       continue;
     }
+    const ads = items.filter((it) => looksLikeAd(it));
+    const tooShort = items.filter((it) => !looksLikeAd(it) && strip(it.ContentText).length < 40);
     const good = items.filter((it) => !looksLikeAd(it) && strip(it.ContentText).length >= 40 && it.Url);
     if (!good.length) continue;
-    const top = [...good]
-      .sort((a, b) => (b.VoteUpCount ?? 0) - (a.VoteUpCount ?? 0))
+    const sorted = [...good].sort((a, b) => (b.VoteUpCount ?? 0) - (a.VoteUpCount ?? 0));
+    const top = sorted
       .slice(0, 2)
       .map((it) => ({ title: (it.Title ?? "").replace(/\s*-\s*知乎$/, ""), url: it.Url, author: it.AuthorName || "知乎用户", ...(it.AuthorBadgeText ? { badge: it.AuthorBadgeText } : {}), votes: it.VoteUpCount ?? 0, type: it.ContentType }));
-    const quote = ask ? await pickQuote(kind, query, [...good].sort((a, b) => (b.VoteUpCount ?? 0) - (a.VoteUpCount ?? 0)), ask) : undefined;
-    return { kind, query, count: good.length, top, ...(quote ? { quote } : {}) };
+    const picked = ask ? await pickQuoteWithAudit(kind, query, sorted, ask) : { quote: undefined, audit: emptyCitationAudit() };
+    const filterAudit: CitationAuditSummary = {
+      totalCandidates: ads.length + tooShort.length,
+      verifiedCount: 0,
+      droppedUnverifiedCount: tooShort.length,
+      filteredAdCount: ads.length,
+      samplesDropped: [
+        ...ads.slice(0, 2).map((it) => ({ snippet: truncateSnippet(`${it.Title ?? ""} ${strip(it.ContentText ?? "")}`), reason: "ad_filtered" as const })),
+        ...tooShort.slice(0, 1).map((it) => ({ snippet: truncateSnippet(strip(it.ContentText ?? "") || it.Title || "短内容"), reason: "too_short" as const })),
+      ],
+    };
+    const audit = mergeCitationAudits([picked.audit, filterAudit]);
+    return { kind, query, count: good.length, top, ...(picked.quote ? { quote: picked.quote } : {}), audit };
   }
   return null;
 }
@@ -126,6 +198,108 @@ export async function signalsFor(issues: ComplianceIssue[], market: string, sear
   const kinds = [...new Set(issues.filter((i) => i.level !== "info" || i.kind === "climate" || i.kind === "local").map((i) => i.kind))];
   const out = await Promise.all(kinds.map((k) => discussionFor(k, market, search, ask)));
   return out.filter((x): x is Signal => !!x);
+}
+
+/**
+ * 离线 / 无知乎凭证模式下的确定性逐字核对闸门自检：
+ * 真实调用 verifyQuoteDetailed() 与 looksLikeAd() 对内置代表性候选池执行核对，
+ * 既验证合法逐字原话可通过，也证明篡改/脑补引文（not_verbatim）与软广（ad_filtered）会被稳定拦截。
+ */
+export function runCitationGateSelfCheck(issues: ComplianceIssue[], market = "SG"): CitationAuditSummary {
+  const kinds = new Set(issues.map((i) => i.kind));
+  const dest = CN_NAME[market.toUpperCase()] ?? "海外";
+
+  const srcLocal: Source = {
+    id: "GATE-1",
+    title: `${dest} 装修与收货核查经验`,
+    url: "https://www.zhihu.com/",
+    author: "离线核对样本",
+    badge: "",
+    votes: 0,
+    text: "新加坡组屋的防空房墙体绝对不能打孔或敲改，提前和装修队确认好 HDB 装修许可再进场，能省掉后面返工的麻烦。",
+  };
+  const srcSize: Source = {
+    id: "GATE-2",
+    title: "海外床架与床垫尺寸匹配经验",
+    url: "https://www.zhihu.com/",
+    author: "离线核对样本",
+    badge: "",
+    votes: 0,
+    text: "国内常规一米五乘两米的床架运到新加坡后，配当地 Queen 床垫一米五二乘一米九就会发现长宽对不上，下单前务必让工厂按当地床垫尺寸改内径。",
+  };
+  const srcFreight: Source = {
+    id: "GATE-3",
+    title: "跨境家具海运拼箱与清关经验",
+    url: "https://www.zhihu.com/",
+    author: "离线核对样本",
+    badge: "",
+    votes: 0,
+    text: "拼箱海运一定要提前问清起运港报关、目的港清关和送货上楼费是否全包，另外到新加坡还要按到岸总价缴纳 9% GST 消费税。",
+  };
+
+  const adItem: SearchItem = {
+    Title: `佛山家具海运到${dest}专线`,
+    ContentType: "Answer",
+    ContentID: "gate-ad-1",
+    ContentText: "全网最低海运专线一站式搞定，需要的加微信 foshan888 免费报价。",
+    Url: "https://www.zhihu.com/",
+    CommentCount: 0,
+    VoteUpCount: 0,
+    AuthorName: "推广号",
+    AuthorAvatar: "",
+    AuthorBadgeText: "",
+    EditTime: 0,
+    AuthorityLevel: "",
+  };
+
+  const candidates: Array<{ quote: string; source?: Source; isAd?: boolean }> = [
+    {
+      quote: kinds.has("size")
+        ? "下单前务必让工厂按当地床垫尺寸改内径"
+        : "防空房墙体绝对不能打孔或敲改",
+      source: kinds.has("size") ? srcSize : srcLocal,
+    },
+    {
+      quote: "到新加坡还要按到岸总价缴纳 9% GST 消费税",
+      source: srcFreight,
+    },
+    // 故意构造的「模型脑补改写句」（非原文逐字子串），用于证明核对闸门实时拦截
+    {
+      quote: "组屋防空壕只要用小号膨胀螺丝打孔挂画就完全没问题",
+      source: srcLocal,
+    },
+    // 故意构造的「过短无效摘录」（<6 字）
+    {
+      quote: "注意尺寸",
+      source: srcSize,
+    },
+    // 真实走 looksLikeAd() 正则拦截的软广样本
+    {
+      quote: adItem.ContentText,
+      isAd: looksLikeAd(adItem),
+    },
+  ];
+
+  return auditQuoteCandidates(candidates);
+}
+
+/** 带核对审计遥测的知乎信号汇总（在线返回真实运行时统计，离线/无凭证返回确定性核对闸门自检）。 */
+export async function signalsWithAuditFor(
+  issues: ComplianceIssue[],
+  market: string,
+  search: Search = zhihuSearch,
+  ask: Ask | null = zhidaFast,
+): Promise<SignalsAuditResult> {
+  const signals = await signalsFor(issues, market, search, ask);
+  const liveAudit = mergeCitationAudits(signals.map((s) => s.audit));
+  if (signals.length > 0 || liveAudit.totalCandidates > 0) {
+    return { signals, audit: liveAudit, auditSource: "live" };
+  }
+  return {
+    signals: [],
+    audit: runCitationGateSelfCheck(issues, market),
+    auditSource: "gate_self_check",
+  };
 }
 
 /** 回答链接 → 问题链接 */

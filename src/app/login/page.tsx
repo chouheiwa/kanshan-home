@@ -8,7 +8,7 @@ export const dynamic = "force-dynamic";
 export default async function Page({
   searchParams,
 }: {
-  searchParams: Promise<{ next?: string; tab?: string }>;
+  searchParams: Promise<{ next?: string; tab?: string; zhihu_oauth?: string; error?: string }>;
 }) {
   ensureDefaultAdmin();
   ensureDemoFactoryAccounts();
@@ -29,6 +29,8 @@ export default async function Page({
       }
       initialTab={initialTab}
       nextPath={nextPath}
+      initialZhihuOAuth={sp.zhihu_oauth}
+      initialErrorParam={sp.error}
     />
   );
 }

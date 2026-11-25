@@ -2,6 +2,7 @@
 
 // 对话气泡：工具调用标签 + 轻量 Markdown（段落、标题、列表、表格、粗体、行内代码）+ 按房间对话的范围标签 + 术语白话。从 Studio.tsx 拆出。
 import { Fragment, useEffect, useState } from "react";
+import { AI_DIVISION_POLICY } from "@/lib/home/anchors";
 import { parseInlineTokens, parseMarkdownBlocks } from "@/lib/home/markdown";
 import { TOOL_LABEL } from "./i18n";
 import { gloss } from "./Gloss";
@@ -82,6 +83,11 @@ function Working({ text, tools, since, lang }: { text: string; tools?: ToolTrace
 }
 
 export function Bubble({ role, content, tools, lang, working, since, rooms, onlyLabel }: { role: "user" | "assistant"; content: string; tools?: ToolTrace[]; lang: Lang; working?: string; since?: number; rooms?: string[]; onlyLabel?: string }) {
+  const verifiedTools = role === "assistant" && !working && tools && tools.length > 0 ? tools : null;
+  const distinctToolLabels = verifiedTools
+    ? [...new Set(verifiedTools.map((x) => TOOL_LABEL[x.name]?.[lang] ?? x.name))]
+    : [];
+
   return (
     <div className={`bubble-row ${role}`}>
       {role === "assistant" && <Kanshan mood={working ? "working" : "idle"} size={34} className="avatar" />}
@@ -98,6 +104,27 @@ export function Bubble({ role, content, tools, lang, working, since, rooms, only
           </div>
         )}
         {content ? <Markdownish text={content} lang={role === "assistant" ? lang : undefined} /> : working ? <Working text={working} tools={tools} since={since} lang={lang} /> : null}
+        {verifiedTools && (
+          <details className="ai-trust-audit" data-testid="ai-trust-audit">
+            <summary className="ai-trust-summary">
+              <span className="ai-trust-badge">✓ {AI_DIVISION_POLICY.badge[lang]}</span>
+              <span className="ai-trust-zero">{AI_DIVISION_POLICY.zeroHallucination[lang]}</span>
+            </summary>
+            <div className="ai-trust-body">
+              <div className="ai-trust-row">
+                <span className="ai-trust-tag ai">{AI_DIVISION_POLICY.aiRoleLabel[lang]}</span>
+                <span>
+                  {AI_DIVISION_POLICY.aiRoleDesc[lang]}{" "}
+                  <b>{distinctToolLabels.join(lang === "en" ? ", " : "、")}</b>
+                </span>
+              </div>
+              <div className="ai-trust-row">
+                <span className="ai-trust-tag engine">{AI_DIVISION_POLICY.engineRoleLabel[lang]}</span>
+                <span>{AI_DIVISION_POLICY.engineRoleDesc[lang]}</span>
+              </div>
+            </div>
+          </details>
+        )}
       </div>
     </div>
   );

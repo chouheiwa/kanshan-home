@@ -66,6 +66,18 @@ const COPY = {
     "zh-Hant": "當前演示環境未設定第三方 OAuth 金鑰，可直接點選下方預設帳號 admin / 123456 登入體驗。",
     ja: "デモ環境では外部 OAuth 未設定のため、admin / 123456 でログインできます。",
   },
+  zhihuUnconfiguredNotice: {
+    en: "Zhihu OAuth adapter is installed and ready (set ZHIHU_OAUTH_APP_ID / SECRET / REDIRECT_URI in .env.local to enable). Meanwhile, use the 1-click judge demo account admin / 123456 below.",
+    "zh-Hans": "知乎 OAuth 2.0 适配层已就绪（当前未配置 ZHIHU_OAUTH_* 环境变量）。评委可直接点击下方一键填入 admin / 123456，或切至「佛山合作工厂」体验三角色演示账号。",
+    "zh-Hant": "知乎 OAuth 2.0 適配層已就緒（目前未設定 ZHIHU_OAUTH_* 環境變數）。評委可直接點擊下方一鍵填入 admin / 123456 登入體驗。",
+    ja: "知乎 OAuth 2.0 アダプタは導入済みです（環境変数 ZHIHU_OAUTH_* 未設定）。下の admin / 123456 ワンクリック入力ですぐにログインできます。",
+  },
+  zhihuErrorNotice: {
+    en: "Zhihu OAuth sign-in did not complete. Please try again or sign in with the demo account admin / 123456.",
+    "zh-Hans": "知乎授权登录未完成，请重试或直接使用下方演示账号 admin / 123456 登录。",
+    "zh-Hant": "知乎授權登入未完成，請重試或直接使用下方示範帳號 admin / 123456 登入。",
+    ja: "知乎 OAuth ログインが完了しませんでした。再試行するか admin / 123456 をご利用ください。",
+  },
   phonePlaceholder: { en: "Mobile number (e.g. +86 138… / +65 9…)", "zh-Hans": "请输入手机号（支持中国大陆 / 新加坡 / 香港）", "zh-Hant": "請輸入手機號（支援中國大陸 / 新加坡 / 香港）", ja: "携帯電話番号を入力" },
   phoneNotice: {
     en: "SMS gateway is not enabled in this deployment. Switch to Account & Password (admin / 123456) to sign in immediately.",
@@ -166,11 +178,15 @@ export default function LoginPage({
   initialFactory,
   initialTab = "owner",
   nextPath,
+  initialZhihuOAuth,
+  initialErrorParam,
 }: {
   initialUser: AuthUser | null;
   initialFactory?: { id: string; name: string; role: FactoryRole } | null;
   initialTab?: "owner" | "factory";
   nextPath: string;
+  initialZhihuOAuth?: string;
+  initialErrorParam?: string;
 }) {
   const [lang, setLang] = useLang();
   const c = (k: CopyKey) => COPY[k][lang as Lang];
@@ -198,8 +214,14 @@ export default function LoginPage({
   const [facCity, setFacCity] = useState("佛山顺德");
   const [facDisplayName, setFacDisplayName] = useState("");
 
-  // Optional Zhihu OAuth status (gracefully degrades if S3 worker route not installed)
+  // Optional Zhihu OAuth status (probed live from /api/auth/zhihu/status)
   const [zhihuOAuthReady, setZhihuOAuthReady] = useState(false);
+  const [zhihuStatusChecked, setZhihuStatusChecked] = useState(false);
+  const [zhihuParamNotice, setZhihuParamNotice] = useState<"unconfigured" | "error" | null>(() => {
+    if (initialZhihuOAuth === "unconfigured") return "unconfigured";
+    if (initialZhihuOAuth || initialErrorParam) return "error";
+    return null;
+  });
 
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -210,11 +232,15 @@ export default function LoginPage({
     fetch("/api/auth/zhihu/status")
       .then((r) => (r.ok ? r.json() : null))
       .then((j: { configured?: boolean; enabled?: boolean } | null) => {
-        if (live && j && (j.configured === true || j.enabled === true)) {
+        if (!live) return;
+        setZhihuStatusChecked(true);
+        if (j && (j.configured === true || j.enabled === true)) {
           setZhihuOAuthReady(true);
         }
       })
-      .catch(() => {});
+      .catch(() => {
+        if (live) setZhihuStatusChecked(true);
+      });
     return () => {
       live = false;
     };
@@ -224,6 +250,7 @@ export default function LoginPage({
     e.preventDefault();
     setError("");
     setNotice("");
+    setZhihuParamNotice(null);
     if (mode === "register" && password !== confirmPass) {
       setError(c("mismatchPass"));
       return;
@@ -331,6 +358,7 @@ export default function LoginPage({
     setPassword("123456");
     setError("");
     setNotice("");
+    setZhihuParamNotice(null);
   }
 
   function fillFactoryDemo(u: string) {
@@ -343,13 +371,21 @@ export default function LoginPage({
   }
 
   function handleZhihuClick() {
-    if (zhihuOAuthReady) {
-      location.href = `/api/auth/zhihu/start?next=${encodeURIComponent(nextPath || "/")}`;
-      return;
-    }
     setError("");
-    setNotice(c("oauthNotice"));
+    setNotice("");
+    // Always hit the server-side /api/auth/zhihu/start route:
+    // - If configured, it issues the HttpOnly CSRF state cookie and 302s to Zhihu OAuth.
+    // - If unconfigured, it cleanly 302s back to /login?zhihu_oauth=unconfigured where we show the notice.
+    location.href = `/api/auth/zhihu/start?next=${encodeURIComponent(nextPath || "/")}`;
   }
+
+  const activeNotice =
+    notice ||
+    (zhihuParamNotice === "unconfigured"
+      ? c("zhihuUnconfiguredNotice")
+      : zhihuParamNotice === "error"
+        ? c("zhihuErrorNotice")
+        : "");
 
   return (
     <div className="login-page">
@@ -428,7 +464,7 @@ export default function LoginPage({
                 role="tab"
                 aria-selected={role === "factory"}
                 data-testid="login-tab-factory"
-                onClick={() => { setRole("factory"); setError(""); setNotice(""); }}
+                onClick={() => { setRole("factory"); setError(""); setNotice(""); setZhihuParamNotice(null); }}
               >
                 {c("roleFactory")}
               </button>
@@ -552,7 +588,15 @@ export default function LoginPage({
                       </div>
 
                       {error && <p className="login-alert error" role="alert">{error}</p>}
-                      {notice && <p className="login-alert info" role="status">{notice}</p>}
+                      {activeNotice && (
+                        <p
+                          className="login-alert info"
+                          role="status"
+                          data-testid={zhihuParamNotice ? "zhihu-oauth-notice" : undefined}
+                        >
+                          {activeNotice}
+                        </p>
+                      )}
 
                       <button type="submit" className="btn-pill primary large login-submit" disabled={busy}>
                         {busy ? c("submitting") : mode === "register" ? c("submitRegister") : c("submitLogin")}
@@ -603,6 +647,8 @@ export default function LoginPage({
                     <button
                       type="button"
                       className="btn-pill ghost login-oauth-btn"
+                      data-testid="login-zhihu-btn"
+                      data-zhihu-configured={zhihuStatusChecked ? String(zhihuOAuthReady) : "pending"}
                       onClick={handleZhihuClick}
                     >
                       <ZhihuIcon />

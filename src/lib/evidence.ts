@@ -27,11 +27,96 @@ export function toSources(items: SearchItem[], prefix: string): Source[] {
 
 const norm = (s: string) => s.replace(/[\s“”"'‘’「」『』，,。.！!？?：:；;、…—\-（）()]/g, "");
 
+export type CitationDropReason = "not_verbatim" | "too_short" | "ad_filtered";
+
+export type CitationAuditSummary = {
+  totalCandidates: number;
+  verifiedCount: number;
+  droppedUnverifiedCount: number;
+  filteredAdCount: number;
+  samplesDropped: Array<{ snippet: string; reason: CitationDropReason }>;
+};
+
+export function emptyCitationAudit(): CitationAuditSummary {
+  return {
+    totalCandidates: 0,
+    verifiedCount: 0,
+    droppedUnverifiedCount: 0,
+    filteredAdCount: 0,
+    samplesDropped: [],
+  };
+}
+
+export function truncateSnippet(text: string, maxLen = 46): string {
+  const clean = text.replace(/<[^>]+>/g, "").replace(/\s+/g, " ").trim();
+  if (clean.length <= maxLen) return clean;
+  return `${clean.slice(0, maxLen - 1)}…`;
+}
+
+/** 详细逐字核对：返回是否通过及未通过原因（too_short / not_verbatim） */
+export function verifyQuoteDetailed(
+  quote: string,
+  source?: Source,
+): { ok: true } | { ok: false; reason: "not_verbatim" | "too_short" } {
+  const q = norm(quote ?? "");
+  if (q.length < 6) return { ok: false, reason: "too_short" };
+  if (!source || !norm(source.text).includes(q)) return { ok: false, reason: "not_verbatim" };
+  return { ok: true };
+}
+
 /** 摘句能否在原文中逐字找到：防止模型张冠李戴 */
 export function verifyQuote(quote: string, source?: Source): boolean {
-  if (!source || !quote) return false;
-  const q = norm(quote);
-  return q.length >= 6 && norm(source.text).includes(q);
+  return verifyQuoteDetailed(quote, source).ok;
+}
+
+/** 对一组候选摘录运行逐字核对 + 软广标记，生成结构化核对审计摘要 */
+export function auditQuoteCandidates(
+  candidates: ReadonlyArray<{ quote: string; source?: Source; isAd?: boolean }>,
+  maxSamples = 6,
+): CitationAuditSummary {
+  const out = emptyCitationAudit();
+  out.totalCandidates = candidates.length;
+  for (const c of candidates) {
+    if (c.isAd) {
+      out.filteredAdCount += 1;
+      if (out.samplesDropped.length < maxSamples) {
+        out.samplesDropped.push({ snippet: truncateSnippet(c.quote || c.source?.text || "推广内容"), reason: "ad_filtered" });
+      }
+      continue;
+    }
+    const check = verifyQuoteDetailed(c.quote, c.source);
+    if (check.ok) {
+      out.verifiedCount += 1;
+    } else {
+      out.droppedUnverifiedCount += 1;
+      if (out.samplesDropped.length < maxSamples) {
+        out.samplesDropped.push({ snippet: truncateSnippet(c.quote || "(空引文)"), reason: check.reason });
+      }
+    }
+  }
+  return out;
+}
+
+export function mergeCitationAudits(
+  audits: ReadonlyArray<CitationAuditSummary | undefined>,
+  maxSamples = 6,
+): CitationAuditSummary {
+  const out = emptyCitationAudit();
+  const seenSnippets = new Set<string>();
+  for (const a of audits) {
+    if (!a) continue;
+    out.totalCandidates += a.totalCandidates;
+    out.verifiedCount += a.verifiedCount;
+    out.droppedUnverifiedCount += a.droppedUnverifiedCount;
+    out.filteredAdCount += a.filteredAdCount;
+    for (const sample of a.samplesDropped) {
+      const key = `${sample.reason}:${sample.snippet}`;
+      if (out.samplesDropped.length >= maxSamples || seenSnippets.has(key)) continue;
+      seenSnippets.add(key);
+      out.samplesDropped.push(sample);
+    }
+  }
+  return out;
 }
 
 /** 为一个风险点挑一句知乎过来人原话：只在候选回答里逐字摘录 */

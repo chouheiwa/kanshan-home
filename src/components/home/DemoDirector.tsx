@@ -2,9 +2,16 @@
 
 // Demo Mode: Floating Demo Director Overlay — compact Coohom/Linear-grade step controller driving live Studio.
 import { useEffect } from "react";
-import { DEMO_STEPS, getDemoStep } from "@/lib/home/demoScript";
+import { DEMO_BILATERAL_LINKS, DEMO_STEPS, getDemoStep } from "@/lib/home/demoScript";
 import type { Lang } from "@/lib/home/types";
 import { T } from "./i18n";
+
+const FACTORY_CTA_LABEL: Record<Lang, string> = {
+  en: "Foshan Factory Portal",
+  "zh-Hans": "切换佛山工厂工作台视角",
+  "zh-Hant": "切換佛山工廠工作台視角",
+  ja: "仏山工場ポータルへ切替",
+};
 
 type Props = {
   lang: Lang;
@@ -192,10 +199,17 @@ export function DemoDirector({
             <>
               <a
                 className="demo-btn create-home"
-                href="/homes/new"
+                href={DEMO_BILATERAL_LINKS.createHome}
                 data-testid="demo-create-home"
               >
                 <span>{t("demoCreateMyHome")}</span>
+              </a>
+              <a
+                className="demo-btn factory-portal"
+                href={DEMO_BILATERAL_LINKS.factoryPortal}
+                data-testid="demo-factory-portal"
+              >
+                <span>{FACTORY_CTA_LABEL[lang]}</span>
               </a>
               <button
                 type="button"
