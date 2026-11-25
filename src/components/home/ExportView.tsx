@@ -27,6 +27,7 @@ import { PanoramaTour } from "@/components/home/PanoramaTour"; // Stage 7
 import { PublishToZhihu, ZhihuQuestions } from "@/components/home/ZhihuBits";
 import { FeedbackWidget } from "@/components/home/Feedback";
 import { ADVISORIES } from "@/lib/home/advisory";
+import { anchorsForMarket } from "@/lib/home/anchors";
 import { T } from "@/components/home/i18n";
 import { QuoteGloss } from "@/components/home/QuoteGloss";
 import { Kanshan } from "@/components/home/Kanshan";
@@ -121,6 +122,14 @@ const L = {
   tilingReused: { en: "Offcuts reused", "zh-Hans": "余料复用省砖", "zh-Hant": "餘料復用慳磚", ja: "端材再利用" },
   tilingDrills: { en: "MEP drill holes", "zh-Hans": "水钻打孔", "zh-Hant": "水鑽開孔", ja: "設備穴あけ" },
   tilingTotalBuy: { en: "Total buy", "zh-Hans": "建议采购总计", "zh-Hant": "建議採購總計", ja: "購入目安合計" },
+  anchorsTitle: {
+    en: "Verified Regulatory & Industry Anchors vs. Illustrative Boundaries",
+    "zh-Hans": "真实法规/产业锚点 vs 示意参考边界",
+    "zh-Hant": "真實法規/產業錨點 vs 示意參考邊界",
+    ja: "実在する法規・業界基準 vs 参考価格の境界",
+  },
+  anchorVerifiedBadge: { en: "Verified Anchor", "zh-Hans": "真实锚点", "zh-Hant": "真實錨點", ja: "実在基準" },
+  anchorBoundaryBadge: { en: "Illustrative Boundary", "zh-Hans": "示意边界", "zh-Hant": "示意邊界", ja: "参考境界" },
   disclaimer: {
     en: "Catalog, factories, prices, exchange rates, freight, duty and tax are sample data for demonstration. Always confirm with the factory, your freight forwarder and local regulations.",
     "zh-Hans": "目录、工厂、价格、汇率、运费、关税、税率均为示意数据，仅作演示。下单前请与工厂、货代确认，并核对当地法规。",
@@ -320,6 +329,8 @@ export default async function ExportView({ d, langParam, mode, shareToken: token
       d.levels?.enabled,
   );
   const pageTitle = d.placements.length === 0 && hasHardDecorOrCustom ? t("titleDesign") : t("title");
+
+  const { verified: verifiedAnchors, boundaries: boundaryAnchors } = anchorsForMarket(d.market);
 
   return (
     <main className="export">
@@ -680,6 +691,33 @@ export default async function ExportView({ d, langParam, mode, shareToken: token
           )}
         </>
       )}
+      <section className="ex-anchors" data-testid="export-anchors">
+        <h2>{t("anchorsTitle")}</h2>
+        <div className="ex-anchor-grid">
+          {verifiedAnchors.map((a) => (
+            <div key={a.id} className="ex-anchor-card verified">
+              <div className="ex-anchor-head">
+                <span className="chip ok">{t("anchorVerifiedBadge")}</span>
+                <code>{a.code}</code>
+              </div>
+              <b>{a.title[lang]}</b>
+              <div className="ex-anchor-metric">{a.metric[lang]}</div>
+              <p className="muted small">{a.detail[lang]}</p>
+            </div>
+          ))}
+          {boundaryAnchors.map((a) => (
+            <div key={a.id} className="ex-anchor-card boundary">
+              <div className="ex-anchor-head">
+                <span className="chip warn">{t("anchorBoundaryBadge")}</span>
+                <code>{a.code}</code>
+              </div>
+              <b>{a.title[lang]}</b>
+              <div className="ex-anchor-metric">{a.metric[lang]}</div>
+              <p className="muted small">{a.detail[lang]}</p>
+            </div>
+          ))}
+        </div>
+      </section>
       <p className="muted tiny ex-foot">{t("disclaimer")}</p>
     </main>
   );

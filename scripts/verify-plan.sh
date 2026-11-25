@@ -79,10 +79,10 @@ for k in 可能区间 入住时间线 工厂回价审阅 验货清单 到货验�
 grep -q '"zh-Hans"' src/lib/home/types.ts && ok "界面语言含简体中文（简中 / 繁中 / EN / 日本語）" || bad "缺简体中文"
 
 echo "== v1.0 评审 P0 =="
-for f in idle sway wave; do for n in 160 240; do [ -s "public/kanshan/$f-$n.webp" ] && [ -s "public/kanshan/$f-$n.png" ] || bad "缺 public/kanshan/$f-$n"; done; done && ok "G-1 刘看山 WebP 动图 + 静态图"
-echo "$H" | grep -q "/kanshan/wave-" && ok "G-1 导出页有刘看山" || bad "G-1 导出页没有刘看山"
+grep -q 'ks-ai-emblem' src/components/home/Kanshan.tsx && ok "G-1 现代几何 SVG 徽标组件 ks-ai-emblem（Kanshan.tsx）" || bad "缺 ks-ai-emblem 徽标"
+echo "$H" | grep -q 'ks-ai-emblem' && ok "G-1 导出页包含 ks-ai-emblem 徽标" || bad "G-1 导出页没有 ks-ai-emblem 徽标"
 NF=$(curl -s -w "%{http_code}" "$B/f/not-a-real-token-123456")
-echo "$NF" | grep -q "404$" && echo "$NF" | grep -q "/kanshan/idle-" && ok "G-1 / G-2 未知工作台链接 → 刘看山 404 页" || bad "未知工作台 token"
+echo "$NF" | grep -q "404$" && echo "$NF" | grep -q 'ks-ai-emblem' && ok "G-1 / G-2 未知工作台链接 → ks-ai-emblem 404 页" || bad "未知工作台 token"
 FT=$(curl -s "$B/dev/factories" | grep -o '/f/[A-Za-z0-9_-]*' | head -1)
 FH=$(curl -s "$B$FT")
 [ -n "$FT" ] && echo "$FH" | grep -q "看山师傅帮你整理" && echo "$FH" | grep -q "询价单" && ok "G-2 工厂工作台 $FT" || bad "G-2 工厂工作台"
