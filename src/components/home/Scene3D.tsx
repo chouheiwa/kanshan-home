@@ -29,11 +29,13 @@ import { CabinetMeshes } from "./CabinetMeshes";
 import { CeilingWallMeshes } from "./CeilingWallMeshes"; // Stage 5
 import { LightingRig } from "./LightingRig"; // Stage 6
 import { OpeningsLevelsMeshes } from "./OpeningsLevelsMeshes"; // Stage 8
+import { RenovationMeshes } from "./RenovationMeshes"; // Stage 11
 import type { CabinetSettings } from "@/lib/home/cabinet/types";
 import type { CeilingWallSettings } from "@/lib/home/ceilingWall/types"; // Stage 5
 import type { LightingSettings } from "@/lib/home/lighting/types"; // Stage 6
 import type { OpeningsSettings } from "@/lib/home/openings/types"; // Stage 8
 import type { LevelsSettings } from "@/lib/home/levels/types"; // Stage 8
+import type { RenovationSettings } from "@/lib/home/renovation/types"; // Stage 11
 import type { RoomFloorTiling, TilingSettings } from "@/lib/home/tiling/types";
 import type { CatalogItem, Finishes, Floorplan, Household, Lang, Placement, Pt, Room, Units } from "@/lib/home/types";
 // Stage 9: PBR assets, Sky Dome palette, Custom Showroom Textures & Direct Manipulation selection
@@ -60,6 +62,8 @@ type Props = {
   lighting?: LightingSettings; // Stage 6: 动态光影与全年日照
   openings?: OpeningsSettings; // Stage 8: 参数化门窗与封阳台
   levels?: LevelsSettings; // Stage 8: 多楼层楼板与参数化楼梯
+  renovation?: RenovationSettings; // Stage 11: 红蓝拆砌墙、结构柱/烟道/拱门/壁龛、波打线与磁吸轨道
+  cabinetDoorsOpen?: boolean; // Stage 11: 3D 柜门/抽屉互动开合动画
   designId?: string; // Stage 9: design ID for custom texture URL resolution
   customAssets?: CustomAssetsState; // Stage 9: custom floor/wall showroom textures
   selection?: CanvasSelection | null; // Stage 9: active direct manipulation selection
@@ -136,7 +140,7 @@ function Scene3DInner(props: Props) {
         if (selectable) props.onSelect?.(null);
       }}
     >
-      <DemandSync trigger={[fp, placements, finishes, props.tiling, props.cabinets, props.ceilingWall, props.lighting, props.openings, props.levels, props.customAssets, props.selection, props.north, top, props.cutaway, props.highlight, props.xray, props.mep, wallH, props.focusRooms, panoramaRoom, orbiting, dragging]} />
+      <DemandSync trigger={[fp, placements, finishes, props.tiling, props.cabinets, props.cabinetDoorsOpen, props.ceilingWall, props.lighting, props.openings, props.levels, props.renovation, props.customAssets, props.selection, props.north, top, props.cutaway, props.highlight, props.xray, props.mep, wallH, props.focusRooms, panoramaRoom, orbiting, dragging]} />
       <color attach="background" args={[skyPalette.backgroundHex]} />
       {/* Stage 9: Outdoor Horizon & Sky Environment Dome driven by LightingSettings hour/mood */}
       <OutdoorSkyDome center={[cx, 0, cz]} radius={Math.max(46, span * 4.2)} palette={skyPalette} />
@@ -240,10 +244,11 @@ function Scene3DInner(props: Props) {
           }
         }}
       >
-        <CabinetMeshes cabinets={props.cabinets} floorplan={fp} highlightId={selectedCabinetId} />
+        <CabinetMeshes cabinets={props.cabinets} floorplan={fp} highlightId={selectedCabinetId} doorsOpen={props.cabinetDoorsOpen} />
       </group>
       <CeilingWallMeshes ceilingWall={props.ceilingWall} floorplan={fp} wallH={wallH} showCeiling={!!eye || (!top && !props.cutaway)} />
       <OpeningsLevelsMeshes openings={props.openings} levels={props.levels} floorplan={fp} household={props.household} />
+      <RenovationMeshes renovation={props.renovation} floorplan={fp} ceilingH={wallH} />
       <EffectComposer multisampling={0} enableNormalPass={false}>
         <N8AO halfRes aoRadius={0.7} distanceFalloff={0.8} intensity={4.5} quality="medium" />
         <SMAA />

@@ -35,6 +35,8 @@ import { CEILING_WALL_TOOL_DEFS, isCeilingWallTool, runCeilingWallTool } from ".
 import { LIGHTING_TOOL_DEFS, isLightingTool, runLightingTool } from "../home/lighting/agentTools"; // Stage 6
 import { THEME_TOOL_DEFS, isThemeTool, runThemeTool } from "../home/themes/agentTools"; // Stage 7
 import { OPENINGS_LEVELS_TOOL_DEFS, isOpeningsLevelsTool, runOpeningsLevelsTool } from "../home/openings/agentTools"; // Stage 8
+import { AI_RENDER_TOOL_DEFS, isAiRenderTool, runAiRenderTool } from "../home/aiRender/agentTools"; // Stage 10
+import { RENOVATION_TOOL_DEFS, isRenovationTool, runRenovationTool } from "../home/renovation/agentTools"; // Stage 11
 import { analyzeFloorplanUsage } from "../home/spatial";
 import {
   DOOR_JOINTS,
@@ -57,7 +59,7 @@ export const TOOL_DEFS: ToolDef[] = [
     type: "function",
     function: {
       name: "show_result",
-      description: "Show an actionable result in the conversation. Use upload to ask the user to attach a floor plan, walls to show unverified wall clues, panorama for an interactive 360°/720° room tour, panorama-image to open the 360° render exporter, utilities for saved route sketches or the point editor, electrical for the electrical design, plumbing for the plumbing design, heating for underfloor heating & MEP BOM, tiling for the tiling layout & BOM, cabinets for the custom cabinet studio, ceiling_wall for the ceiling & feature wall builder, lighting for the lighting simulation & sun study, themes for the whole-home style themes & budget sandbox, openings for parametric windows/balcony & multi-level staircases, or design for the current layout.",
+      description: "Show an actionable result in the conversation. Use upload to ask the user to attach a floor plan, walls to show unverified wall clues, renovation for red/blue wall demolition, structural columns/arches/niches & floor borders/tracks, panorama for an interactive 360°/720° room tour, panorama-image to open the 360° render exporter, utilities for saved route sketches or the point editor, electrical for the electrical design, plumbing for the plumbing design, heating for underfloor heating & MEP BOM, tiling for the tiling layout & BOM, cabinets for the custom cabinet studio, ceiling_wall for the ceiling & feature wall builder, lighting for the lighting simulation & sun study, themes for the whole-home style themes & budget sandbox, openings for parametric windows/balcony & multi-level staircases, or design for the current layout.",
       parameters: { type: "object", properties: { kind: { type: "string", enum: RESULT_KINDS }, room_id: { type: "string" } }, required: ["kind"] },
     },
   },
@@ -529,6 +531,10 @@ export const TOOL_DEFS: ToolDef[] = [
   ...THEME_TOOL_DEFS,
   // Stage 8: Parametric Openings / Balcony Audit & Multi-Level / Staircase tools
   ...OPENINGS_LEVELS_TOOL_DEFS,
+  // Stage 10: Geometry-Constrained AI 10s Photoreal Render & Raw-Room Virtual Staging tools
+  ...AI_RENDER_TOOL_DEFS,
+  // Stage 11: Red/Blue Wall Demolition, Structural Elements, Floor Borders/Tracks & Estate Floorplan Library tools
+  ...RENOVATION_TOOL_DEFS,
 ];
 
 let seq = 0;
@@ -576,6 +582,12 @@ export async function runTool(name: string, args: Record<string, unknown>, ctx: 
   }
   if (isOpeningsLevelsTool(name)) {
     return runOpeningsLevelsTool(name, args, { design: d, scope: scope ?? undefined });
+  }
+  if (isAiRenderTool(name)) {
+    return runAiRenderTool(name, args, { design: d, scope: scope ?? undefined });
+  }
+  if (isRenovationTool(name)) {
+    return runRenovationTool(name, args, { design: d, scope: scope ?? undefined });
   }
 
   switch (name) {

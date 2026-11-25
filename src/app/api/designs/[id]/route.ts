@@ -356,6 +356,13 @@ export async function PATCH(req: Request, ctx: { params: Promise<{ id: string }>
         } else if (isFull) {
           delete d.levels;
         }
+        // Stage 11: restore wall demolition/reconstruction, structural elements, floor borders & magnetic tracks
+        if (snap.renovation !== undefined) {
+          if (snap.renovation === null) delete d.renovation;
+          else d.renovation = mergeRenovationSettings(undefined, snap.renovation, fp);
+        } else if (isFull) {
+          delete d.renovation;
+        }
       }
       if (body.north === null) delete d.north;
       else if (body.north !== undefined) {

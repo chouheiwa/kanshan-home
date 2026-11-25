@@ -355,6 +355,7 @@ export default async function ExportView({ d, langParam, mode, shareToken: token
             tiling={d.tiling}
             cabinets={d.cabinets}
             ceilingWall={d.ceilingWall}
+            renovation={d.renovation}
             themeMeta={d.themeMeta}
             market={d.market}
             ceilingH={d.electric?.ceilingH}

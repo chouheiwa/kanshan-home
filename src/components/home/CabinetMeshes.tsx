@@ -29,14 +29,18 @@ const AnimatedCabinetBox = memo(function AnimatedCabinetBox({
   const animGroupRef = useRef<THREE.Group>(null);
   const ratioRef = useRef(0);
 
-  useFrame((_, delta) => {
+  useFrame((state, delta) => {
     const grp = animGroupRef.current;
     if (!grp || !box.anim) return;
+    if (Math.abs(ratioRef.current - targetOpenRatio) < 0.0005 && ratioRef.current === targetOpenRatio) {
+      return;
+    }
     const next = THREE.MathUtils.damp(ratioRef.current, targetOpenRatio, 6.5, Math.min(delta, 0.1));
-    if (Math.abs(next - ratioRef.current) < 0.0005 && Math.abs(next - targetOpenRatio) < 0.0005) {
+    if (Math.abs(next - targetOpenRatio) < 0.001) {
       ratioRef.current = targetOpenRatio;
     } else {
       ratioRef.current = next;
+      state.invalidate();
     }
     const r = ratioRef.current;
     if (box.anim.kind === "hinged_door") {

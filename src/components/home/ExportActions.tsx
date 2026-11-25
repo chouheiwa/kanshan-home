@@ -10,6 +10,7 @@ import type { HeatingPlan } from "@/lib/home/heating/types"; // Stage 7
 import type { PlumbingPlan } from "@/lib/home/plumbing/plan";
 import type { CabinetSettings } from "@/lib/home/cabinet/types"; // Stage 7
 import type { CeilingWallSettings } from "@/lib/home/ceilingWall/types"; // Stage 5 + 7 synergy
+import type { RenovationSettings } from "@/lib/home/renovation/types"; // Stage 11
 import type { ThemeMetadata } from "@/lib/home/themes/types"; // Stage 7
 import type { TilingSettings } from "@/lib/home/tiling/types"; // Stage 7
 import type { CatalogItem, Floorplan, Lang, Placement, Units, WallClue } from "@/lib/home/types";
@@ -87,6 +88,7 @@ export type PlanExportButtonsProps = {
   tiling?: TilingSettings; // Stage 7
   cabinets?: CabinetSettings; // Stage 7
   ceilingWall?: CeilingWallSettings; // Stage 5 + 7 synergy
+  renovation?: RenovationSettings; // Stage 11: Sheet 01 Red/Blue demolition & structural overlay
   themeMeta?: ThemeMetadata; // Stage 7
   market?: string; // Stage 7
   ceilingH?: number; // Stage 7
@@ -116,6 +118,7 @@ export function ExportPlanButtons({
   tiling,
   cabinets,
   ceilingWall,
+  renovation,
   themeMeta,
   market,
   ceilingH,
@@ -191,6 +194,7 @@ export function ExportPlanButtons({
         tiling,
         cabinets,
         ceilingWall,
+        renovation,
         themeMeta,
         electrical,
         plumbing,
@@ -220,6 +224,7 @@ export function ExportPlanButtons({
         tiling,
         cabinets,
         ceilingWall,
+        renovation,
         themeMeta,
         electrical,
         plumbing,

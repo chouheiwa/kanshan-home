@@ -1,11 +1,12 @@
-// Stage 9: Pure-TS Global Multi-Module Undo/Redo History Stack (max 40 snapshots).
-// Captures full design state across placements, finishes, tiling, ceilingWall, cabinets, lighting, openings, levels, themeMeta, and customAssets.
+// Stage 9 + Stage 11: Pure-TS Global Multi-Module Undo/Redo History Stack (max 40 snapshots).
+// Captures full design state across placements, finishes, tiling, ceilingWall, cabinets, lighting, openings, levels, themeMeta, customAssets, and renovation.
 import type { CabinetSettings } from "./cabinet/types";
 import type { CeilingWallSettings } from "./ceilingWall/types";
 import type { CustomAssetsState } from "./customAssets";
 import type { LevelsSettings } from "./levels/types";
 import type { LightingSettings } from "./lighting/types";
 import type { OpeningsSettings } from "./openings/types";
+import type { RenovationSettings } from "./renovation/types"; // Stage 11
 import type { ThemeMetadata } from "./themes/types";
 import type { TilingSettings } from "./tiling/types";
 import type { Design, Finishes, Placement } from "./types";
@@ -23,6 +24,7 @@ export type DesignSnapshot = {
   levels?: LevelsSettings;
   themeMeta?: ThemeMetadata;
   customAssets?: CustomAssetsState;
+  renovation?: RenovationSettings;
 };
 
 export type HistoryState<T = DesignSnapshot> = {
@@ -39,7 +41,7 @@ function cloneValue<T>(value: T): T {
 /** Extract a clean multi-module undoable snapshot from a full Design document. */
 export function snapshotFromDesign(design: Pick<
   Design,
-  "placements" | "finishes" | "tiling" | "ceilingWall" | "cabinets" | "lighting" | "openings" | "levels" | "themeMeta" | "customAssets"
+  "placements" | "finishes" | "tiling" | "ceilingWall" | "cabinets" | "lighting" | "openings" | "levels" | "themeMeta" | "customAssets" | "renovation"
 >): DesignSnapshot {
   const snap: DesignSnapshot = {
     placements: cloneValue(design.placements ?? []),
@@ -53,6 +55,7 @@ export function snapshotFromDesign(design: Pick<
   if (design.levels !== undefined) snap.levels = cloneValue(design.levels);
   if (design.themeMeta !== undefined) snap.themeMeta = cloneValue(design.themeMeta);
   if (design.customAssets !== undefined) snap.customAssets = cloneValue(design.customAssets);
+  if (design.renovation !== undefined) snap.renovation = cloneValue(design.renovation);
   return snap;
 }
 
@@ -69,6 +72,7 @@ export function snapshotKey(snap: DesignSnapshot): string {
     snap.levels ?? null,
     snap.themeMeta ?? null,
     snap.customAssets ?? null,
+    snap.renovation ?? null,
   ]);
 }
 

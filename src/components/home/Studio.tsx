@@ -282,7 +282,7 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
   const [previewCabinets, setPreviewCabinets] = useState<CabinetSettings | null>(null);
   const [previewCeilingWall, setPreviewCeilingWall] = useState<CeilingWallSettings | null>(null);
   const [previewLighting, setPreviewLighting] = useState<LightingSettings | null>(null);
-  const [_previewRenovation, setPreviewRenovation] = useState<RenovationSettings | null>(null); // Stage 11: ready for Phase III Scene3D mount
+  const [previewRenovation, setPreviewRenovation] = useState<RenovationSettings | null>(null); // Stage 11: live 3D renovation preview
   const [cabinetDoorsOpen, setCabinetDoorsOpen] = useState(false); // Stage 11: interactive 3D cabinet door/drawer open state
 
   const [panoramaRoom, setPanoramaRoom] = useState("");
@@ -389,12 +389,14 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
   const effectiveCabinets = previewCabinets ?? demoDesign?.cabinets ?? st?.design.cabinets;
   const effectiveCeilingWall = previewCeilingWall ?? demoDesign?.ceilingWall ?? st?.design.ceilingWall;
   const effectiveLighting = previewLighting ?? demoDesign?.lighting ?? st?.design.lighting;
+  const effectiveRenovation = previewRenovation ?? demoDesign?.renovation ?? st?.design.renovation;
 
   const startDemo = useCallback(() => {
     setPreviewTiling(null);
     setPreviewCabinets(null);
     setPreviewCeilingWall(null);
     setPreviewLighting(null);
+    setPreviewRenovation(null);
     setDemo(createInitialDemoState(true));
   }, []);
 
@@ -405,6 +407,7 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
     setPreviewCabinets(null);
     setPreviewCeilingWall(null);
     setPreviewLighting(null);
+    setPreviewRenovation(null);
     if (demoPromptSetRef.current) {
       resetDraft("");
       demoPromptSetRef.current = false;
@@ -750,6 +753,7 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
       setPreviewCabinets(null);
       setPreviewCeilingWall(null);
       setPreviewLighting(null);
+      setPreviewRenovation(null);
       setSt(data);
       void refreshHome();
     } catch (e) {
@@ -2259,10 +2263,12 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
                     finishes={design.finishes}
                     tiling={effectiveTiling}
                     cabinets={effectiveCabinets}
+                    cabinetDoorsOpen={cabinetDoorsOpen}
                     ceilingWall={effectiveCeilingWall}
                     lighting={effectiveLighting}
                     openings={design.openings}
                     levels={design.levels}
+                    renovation={effectiveRenovation}
                     designId={design.id}
                     customAssets={design.customAssets}
                     selection={selection}
@@ -2285,7 +2291,7 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
               {readyPlan && photoRoom && (viewport === "photo" || viewport === "panorama") && (
                 <RenderPanel
                   designId={design.id}
-                  version={JSON.stringify([design.placements, design.finishes, effectiveTiling, effectiveCeilingWall, effectiveLighting])}
+                  version={JSON.stringify([design.placements, design.finishes, effectiveTiling, effectiveCeilingWall, effectiveLighting, effectiveRenovation])}
                   fp={readyPlan}
                   roomId={readyPlan.rooms.find((room) => room.id === photoRoom)?.id ?? activeRoom!.id}
                   setRoomId={setPhotoRoom}
