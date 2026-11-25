@@ -262,6 +262,84 @@ export function checkLabel(risks: number, warns: number, lang: Lang, t: Translat
   return { text: t("allClear"), tone: "ok" };
 }
 
+/** 内置示例 / 演示 / 样板间房屋名称的四语映射：切换界面语言时同步切换显示名称，自定义命名原样保留 */
+const BUILTIN_HOME_NAMES: readonly Record<Lang, string>[] = [
+  {
+    en: "[Demo] Multi-Gen Family · Tengah 4-Room",
+    "zh-Hans": "[工厂演示] 三代同堂 · 登加四房",
+    "zh-Hant": "[工廠演示] 三代同堂 · 登加四房",
+    ja: "[デモ] 三世代家族・テンガ 4-Room",
+  },
+  {
+    en: "[Demo] Young Couple · Tengah 4-Room",
+    "zh-Hans": "[工厂演示] 年轻夫妇 · 登加四房",
+    "zh-Hant": "[工廠演示] 年輕夫婦 · 登加四房",
+    ja: "[デモ] 若い夫婦・テンガ 4-Room",
+  },
+  {
+    en: "[Demo] Modern Style · Tengah 5-Room",
+    "zh-Hans": "[工厂演示] 现代风 · 登加五房",
+    "zh-Hant": "[工廠演示] 現代風 · 登加五房",
+    ja: "[デモ] モダン・テンガ 5-Room",
+  },
+  {
+    en: "[Demo] Family with Baby · US",
+    "zh-Hans": "[工厂演示] 有娃家庭 · 美国",
+    "zh-Hant": "[工廠演示] 有娃家庭 · 美國",
+    ja: "[デモ] 子育て世帯・アメリカ",
+  },
+  {
+    en: "[Demo] Tight Move-in · Australia",
+    "zh-Hans": "[工厂演示] 赶入住 · 澳洲",
+    "zh-Hant": "[工廠演示] 趕入住 · 澳洲",
+    ja: "[デモ] 急ぎ入居・オーストラリア",
+  },
+  {
+    en: "QA: Large Family · Tengah",
+    "zh-Hans": "验收：大家庭 Tengah",
+    "zh-Hant": "驗收：大家庭 Tengah",
+    ja: "検証：大家族 Tengah",
+  },
+  {
+    en: "QA · Tengah",
+    "zh-Hans": "验收用 Tengah",
+    "zh-Hant": "驗收用 Tengah",
+    ja: "検証用 Tengah",
+  },
+  {
+    en: "Neighbor A",
+    "zh-Hans": "邻居 A",
+    "zh-Hant": "鄰居 A",
+    ja: "ご近所 A",
+  },
+  {
+    en: "[E2E] Singapore 4-Room Test Home",
+    "zh-Hans": "[E2E] 新加坡四房式测试屋",
+    "zh-Hant": "[E2E] 新加坡四房式測試屋",
+    ja: "[E2E] シンガポール 4-Room テスト住宅",
+  },
+  T.sr1Title,
+  T.sr2Title,
+  T.sr3Title,
+];
+
+const DEMO_PREFIX: Record<Lang, string> = {
+  en: "[Demo]",
+  "zh-Hans": "[工厂演示]",
+  "zh-Hant": "[工廠演示]",
+  ja: "[デモ]",
+};
+
+export function displayHomeName(name: string | undefined, planName: Record<string, string> | undefined, lang: Lang, fallback: string): string {
+  const raw = name?.trim();
+  if (!raw) return planName?.[lang] || fallback;
+  for (const entry of BUILTIN_HOME_NAMES) {
+    if (Object.values(entry).includes(raw)) return entry[lang];
+  }
+  if (raw.startsWith("[工厂演示]")) return `${DEMO_PREFIX[lang]}${raw.slice("[工厂演示]".length)}`;
+  return raw;
+}
+
 export function money(currency: string, value: number) {
   return `${currency} ${Math.round(value).toLocaleString("en")}`;
 }

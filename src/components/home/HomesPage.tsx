@@ -7,11 +7,11 @@ import type { Lang } from "@/lib/home/types";
 import { fmtArea } from "@/lib/home/units";
 import { appendDemoQuery } from "@/lib/home/demoScript"; // Demo Mode
 import { useActionDialog } from "./ActionDialog";
-import { Brand, Icon, LangSwitch, PlanOutlineSvg, ago, checkLabel, count, money, useLang, type IconName, type Translate } from "./ui";
+import { Brand, Icon, LangSwitch, PlanOutlineSvg, ago, checkLabel, count, displayHomeName, money, useLang, type IconName, type Translate } from "./ui";
 
 const latestPlan = (h: HomeSummary) => [...h.plans].sort((a, b) => b.updatedAt - a.updatedAt)[0] as PlanSummary | undefined;
 const planTitle = (h: HomeSummary, p: PlanSummary, t: Translate) => p.title || `${t("plan")} ${h.plans.indexOf(p) + 1}`;
-const homeName = (h: HomeSummary, lang: Lang, t: Translate) => h.name || h.planName?.[lang] || t("untitledHome");
+const homeName = (h: HomeSummary, lang: Lang, t: Translate) => displayHomeName(h.name, h.planName, lang, t("untitledHome"));
 const homeLink = (h: HomeSummary, p?: PlanSummary) => `/h/${h.id}${p ? `?plan=${p.id}` : ""}`;
 
 type ShowroomCardSpec = {
