@@ -765,6 +765,38 @@ export const T = {
     "zh-Hant": "唯讀演示預覽 · 已預填業主示例提問（不會自動呼叫付費 AI 介面）",
     ja: "閲覧専用デモ · 質問プロンプト例をプレビュー中（自動課金なし）",
   },
+  // Stage 9: Global Undo/Redo, Direct Manipulation & Custom Assets
+  redo: { en: "Redo", "zh-Hans": "重做", "zh-Hant": "重做", ja: "やり直し" },
+  undoStepsTip: {
+    en: "Undo ({n} steps) · Cmd/Ctrl+Z",
+    "zh-Hans": "撤销（可回退 {n} 步）· Cmd/Ctrl+Z",
+    "zh-Hant": "復原（可回退 {n} 步）· Cmd/Ctrl+Z",
+    ja: "元に戻す（{n}ステップ）· Cmd/Ctrl+Z",
+  },
+  redoStepsTip: {
+    en: "Redo ({n} steps) · Cmd/Ctrl+Shift+Z",
+    "zh-Hans": "重做（可恢复 {n} 步）· Cmd/Ctrl+Shift+Z",
+    "zh-Hant": "重做（可恢復 {n} 步）· Cmd/Ctrl+Shift+Z",
+    ja: "やり直し（{n}ステップ）· Cmd/Ctrl+Shift+Z",
+  },
+  uploadAssets: {
+    en: "Upload Texture & GLB",
+    "zh-Hans": "上传素材 · 贴图 & GLB",
+    "zh-Hant": "上傳素材 · 貼圖 & GLB",
+    ja: "素材アップロード · 貼付 & GLB",
+  },
+  uploadAssetsShort: {
+    en: "Assets",
+    "zh-Hans": "上传素材",
+    "zh-Hant": "上傳素材",
+    ja: "素材追加",
+  },
+  assetApplied: {
+    en: "Custom asset applied to 3D viewport",
+    "zh-Hans": "自定义素材已实时应用到 3D 视口",
+    "zh-Hant": "自訂素材已即時套用到 3D 視口",
+    ja: "カスタム素材を3Dビューに適用しました",
+  },
 } satisfies Record<string, Record<Lang, string>>;
 
 /** 开场示例：按当前市场的货币和地名生成，预算约合人民币 3.3 万 */

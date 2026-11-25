@@ -53,8 +53,25 @@ import {
   type DemoPlaybackState,
 } from "@/lib/home/demoScript";
 import { DemoDirector } from "./DemoDirector";
+// Stage 9: Global Multi-Module Undo/Redo, Canvas Direct Manipulation & Custom Asset Upload
+import {
+  canRedo as historyCanRedo,
+  canUndo as historyCanUndo,
+  createHistory,
+  DEFAULT_MAX_HISTORY,
+  pushSnapshot,
+  redo as historyRedo,
+  snapshotFromDesign,
+  snapshotKey,
+  undo as historyUndo,
+  type DesignSnapshot,
+  type HistoryState,
+} from "@/lib/home/history";
+import { customAssetToCatalogItem, type CustomAssetsState } from "@/lib/home/customAssets";
+import { CanvasContextBar, type CanvasSelection } from "./CanvasContextBar";
 
 const Scene3D = dynamic(() => import("./Scene3D"), { ssr: false, loading: () => <div className="scene-loading">3D…</div> });
+const AssetUploadModal = dynamic(() => import("./AssetUploadModal").then((m) => m.AssetUploadModal), { ssr: false }); // Stage 9
 const ElectricalPanel = dynamic(() => import("./ElectricalPanel").then((m) => m.ElectricalPanel), { ssr: false, loading: () => <div className="scene-loading">…</div> });
 const TilingPanel = dynamic(() => import("./TilingPanel").then((m) => m.TilingPanel), { ssr: false, loading: () => <div className="scene-loading">…</div> });
 const CabinetStudio = dynamic(() => import("./CabinetStudio").then((m) => m.CabinetStudio), { ssr: false, loading: () => <div className="scene-loading">…</div> }); // Stage 3
@@ -100,8 +117,10 @@ type DesignPatch = {
   project?: string;
   orderStage?: { stage: string; done: boolean };
   movePlacement?: { uid: string; x: number; z: number };
+  placementAction?: { op: "rotate" | "duplicate" | "swap" | "delete" | "add_custom"; uid?: string; deltaDeg?: number; toItemId?: string; assetId?: string; roomId?: string }; // Stage 9
+  customAssets?: CustomAssetsState | null; // Stage 9
   applyFix?: { uid: string; toItemId: string };
-  restore?: { placements: Placement[]; finishes?: Finishes };
+  restore?: DesignSnapshot & { fullSnapshot?: boolean }; // Stage 9
   gallery?: boolean;
   units?: Units;
   household?: Household;
@@ -262,6 +281,11 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
 
   const [panoramaRoom, setPanoramaRoom] = useState("");
   const [importOpen, setImportOpen] = useState(false);
+  // Stage 9: Canvas direct manipulation selection, focused drawer room & custom asset modal
+  const [selection, setSelection] = useState<CanvasSelection | null>(null);
+  const [focusRoomId, setFocusRoomId] = useState<string | null>(null);
+  const [focusCwSubTab, setFocusCwSubTab] = useState<"ceiling" | "feature" | null>(null);
+  const [assetModal, setAssetModal] = useState<{ open: boolean; tab?: "texture" | "glb"; surface?: "floor" | "wall"; roomId?: string }>({ open: false });
   const [saving, setSaving] = useState(false);
   const savingRef = useRef(false);
   const stageRef = useRef<HTMLElement>(null);
@@ -332,7 +356,22 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
     setPreviewCabinets(null);
     setPreviewCeilingWall(null);
     setPreviewLighting(null);
+    setSelection(null); // Stage 9
   }, [activeDesignId]);
+
+  // Stage 9: Merge user-uploaded custom .glb models into the live catalog map
+  const effectiveCatalog = useMemo(() => {
+    const customGlbs = st?.design.customAssets?.items?.filter((a) => a.kind === "glb");
+    if (!st || !customGlbs?.length) return catalog;
+    const merged = new Map(catalog);
+    for (const a of customGlbs) {
+      if (a.kind === "glb") {
+        const ci = customAssetToCatalogItem(a, st.design.id);
+        merged.set(ci.id, ci);
+      }
+    }
+    return merged;
+  }, [catalog, st]);
 
   const demoDesign = useMemo(
     () => (demo.active && readyPlan && st ? enrichDesignForDemo(readyPlan, st.design, demoStep ?? undefined) : null),
@@ -653,65 +692,92 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
     return st && !pending ? !!(await update(st, body)) : false;
   }
 
-  // ---------- 撤销（会话级快照栈）与 3D 拖拽 ----------
-  const undoStack = useRef<{ placements: Placement[]; finishes?: Finishes }[]>([]);
-  const undoing = useRef(false);
-  const prevSnap = useRef<{ id: string; key: string; placements: Placement[]; finishes?: Finishes } | null>(null);
-  const [undoN, setUndoN] = useState(0);
+  // ---------- Stage 9: 全局多模块 Undo/Redo 历史栈（最多 40 步）与 3D 拖拽 ----------
+  const historyRef = useRef<{ designId: string; state: HistoryState<DesignSnapshot> } | null>(null);
+  const historyApplying = useRef(false);
+  const [historyMeta, setHistoryMeta] = useState<{ undo: number; redo: number }>({ undo: 0, redo: 0 });
+  const designSnapKey = st ? snapshotKey(snapshotFromDesign(st.design)) : "";
+
   useEffect(() => {
     if (!st) return;
     const d = st.design;
-    const key = `${JSON.stringify(d.placements)}|${JSON.stringify(d.finishes ?? null)}`;
-    const prev = prevSnap.current;
-    if (prev && prev.id === d.id && prev.key !== key) {
-      if (!undoing.current) {
-        undoStack.current.push({ placements: prev.placements, finishes: prev.finishes });
-        if (undoStack.current.length > 20) undoStack.current.shift();
-        setUndoN(undoStack.current.length);
-      }
-      undoing.current = false;
-    } else if (!prev || prev.id !== d.id) {
-      undoStack.current = [];
-      setUndoN(0);
+    const snap = snapshotFromDesign(d);
+    const cur = historyRef.current;
+    if (!cur || cur.designId !== d.id) {
+      historyRef.current = { designId: d.id, state: createHistory(snap, DEFAULT_MAX_HISTORY) };
+      historyApplying.current = false;
+      setHistoryMeta({ undo: 0, redo: 0 });
+      return;
     }
-    prevSnap.current = { id: d.id, key, placements: d.placements, finishes: d.finishes };
-  }, [st?.design.id, st?.design.placements, st?.design.finishes]);
+    if (historyApplying.current) {
+      historyApplying.current = false;
+      cur.state = { ...cur.state, present: snap };
+      setHistoryMeta({ undo: cur.state.past.length, redo: cur.state.future.length });
+      return;
+    }
+    const next = pushSnapshot(cur.state, snap, (a, b) => snapshotKey(a) === snapshotKey(b));
+    if (next !== cur.state) {
+      cur.state = next;
+      setHistoryMeta({ undo: next.past.length, redo: next.future.length });
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [st?.design.id, designSnapKey]);
 
-  async function undo() {
-    if (!st || locked) return;
-    const snap = undoStack.current.pop();
-    if (!snap) return;
-    setUndoN(undoStack.current.length);
-    undoing.current = true;
+  async function applyHistory(dir: "undo" | "redo") {
+    if (!st || locked || !historyRef.current || historyRef.current.designId !== st.design.id) return;
+    const prevState = historyRef.current.state;
+    if (dir === "undo" ? !historyCanUndo(prevState) : !historyCanRedo(prevState)) return;
+    const nextState = dir === "undo" ? historyUndo(prevState) : historyRedo(prevState);
+    historyRef.current.state = nextState;
+    setHistoryMeta({ undo: nextState.past.length, redo: nextState.future.length });
+    historyApplying.current = true;
     try {
-      const res = await fetch(`/api/designs/${st.design.id}`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ restore: snap }) });
+      const res = await fetch(`/api/designs/${st.design.id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ restore: { ...nextState.present, fullSnapshot: true } }),
+      });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error ?? `HTTP ${res.status}`);
+      setPreviewTiling(null);
+      setPreviewCabinets(null);
+      setPreviewCeilingWall(null);
+      setPreviewLighting(null);
       setSt(data);
+      void refreshHome();
     } catch (e) {
-      undoStack.current.push(snap);
-      setUndoN(undoStack.current.length);
-      undoing.current = false;
+      historyRef.current.state = prevState;
+      setHistoryMeta({ undo: prevState.past.length, redo: prevState.future.length });
+      historyApplying.current = false;
       setError((e as Error).message);
     }
+  }
+
+  async function undo() {
+    await applyHistory("undo");
+  }
+
+  async function redo() {
+    await applyHistory("redo");
   }
 
   async function moveItem(uid: string, x: number, z: number) {
     if (!st || locked) return;
     const prev = st;
-    undoing.current = true;
+    historyApplying.current = true;
     setSt({ ...st, design: { ...st.design, placements: st.design.placements.map((p) => (p.uid === uid ? { ...p, x, z } : p)) } });
     try {
       const res = await fetch(`/api/designs/${st.design.id}`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ movePlacement: { uid, x, z } }) });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error ?? `HTTP ${res.status}`);
-      undoStack.current.push({ placements: prev.design.placements, finishes: prev.design.finishes });
-      if (undoStack.current.length > 20) undoStack.current.shift();
-      setUndoN(undoStack.current.length);
-      undoing.current = true;
+      // Let useEffect push the committed move onto the multi-module history stack cleanly
+      if (historyRef.current && historyRef.current.designId === prev.design.id) {
+        historyRef.current.state = { ...historyRef.current.state, present: snapshotFromDesign(prev.design) };
+      }
+      historyApplying.current = false;
       setSt(data);
     } catch (e) {
-      undoing.current = true;
+      historyApplying.current = true;
       setSt(prev);
       setError((e as Error).message);
       flashKanshan(t("kanshanBlocked"), "warn");
@@ -970,6 +1036,51 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
   sendRef.current = send;
   const moveItemRef = useRef(moveItem);
   moveItemRef.current = moveItem;
+  const undoRef = useRef(undo);
+  undoRef.current = undo;
+  const redoRef = useRef(redo);
+  redoRef.current = redo;
+
+  // Stage 9: Clear canvas selection in Demo Mode or non-interactive viewports
+  useEffect(() => {
+    if (demo.active || isDemoReadOnly || (viewport !== "design" && viewport !== "plan")) {
+      setSelection(null);
+    }
+  }, [demo.active, isDemoReadOnly, viewport]);
+
+  // Stage 9: Global Cmd/Ctrl+Z (undo) & Cmd/Ctrl+Shift+Z / Ctrl+Y (redo) + Escape (dismiss selection)
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        setSelection(null);
+        return;
+      }
+      if (locked) return;
+      const target = e.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === "INPUT" ||
+          target.tagName === "TEXTAREA" ||
+          target.tagName === "SELECT" ||
+          target.isContentEditable)
+      ) {
+        return;
+      }
+      const mod = e.metaKey || e.ctrlKey;
+      if (!mod) return;
+      const key = e.key.toLowerCase();
+      if (key === "z" && !e.shiftKey) {
+        e.preventDefault();
+        void undoRef.current();
+      } else if ((key === "z" && e.shiftKey) || (key === "y" && !e.metaKey)) {
+        e.preventDefault();
+        void redoRef.current();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [locked]);
+
   const handleSendText = useCallback((msg: string) => { void sendRef.current(msg); }, []);
   const handleStopChat = useCallback(() => { chatAbort.current?.abort(); }, []);
   const handleOpenImport = useCallback(() => { setImportOpen(true); }, []);
@@ -1112,17 +1223,29 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
       ) : (
         <ul className="items-list">
           {design.placements.map((p) => {
-            const it = catalog.get(p.itemId);
+            const it = effectiveCatalog.get(p.itemId);
             if (!it) return null;
             const flagged = st.compliance.some((c) => c.uid === p.uid && c.level === "risk");
+            const isSel = selection?.kind === "furniture" && selection.uid === p.uid;
             return (
-              <li key={p.uid} className={flagged ? "flagged" : ""} onMouseEnter={() => setHl(p.uid)} onMouseLeave={() => setHl(null)}>
+              <li
+                key={p.uid}
+                className={`${flagged ? "flagged " : ""}${!locked ? "selectable " : ""}${isSel ? "selected" : ""}`.trim()}
+                data-placement-uid={p.uid}
+                onMouseEnter={() => setHl(p.uid)}
+                onMouseLeave={() => setHl(null)}
+                onClick={() => {
+                  if (!locked && (viewport === "design" || viewport === "plan")) {
+                    setSelection({ kind: "furniture", uid: p.uid });
+                  }
+                }}
+              >
                 <span className="swatch" style={{ background: it.color }} />
                 <span className="it-name">
                   {it.name[lang]}
                   <small>{it.city} · {fmtDims([it.w, it.d], units)}{readyPlan && scoped.length ? ` · ${roomName(p.roomId)}` : ""}</small>
                 </span>
-                <span className="it-price">{fmt(it.priceCny)}</span>
+                <span className="it-price">{it.priceCny > 0 ? fmt(it.priceCny) : "GLB"}</span>
               </li>
             );
           })}
@@ -1336,6 +1459,17 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
               <div className="soft-card">
                 <PanelHeader title={t("styleTabFinishes")} lang={lang} />
                 <FinishControls initial={design.finishes} lang={lang} disabled={locked} onSave={(finishes) => void patch({ finishes })} />
+                {/* Stage 9: Custom showroom texture & GLB upload entry */}
+                <div style={{ marginTop: 10 }}>
+                  <button
+                    type="button"
+                    className="btn-pill ghost small"
+                    disabled={locked}
+                    onClick={() => setAssetModal({ open: true, tab: "texture" })}
+                  >
+                    <Icon name="upload" size={14} /> {t("uploadAssets")}
+                  </button>
+                </div>
               </div>
               <div className="soft-card">
                 <PanelHeader title={t("renders")} lang={lang} />
@@ -1394,9 +1528,9 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
           {!readyPlan ? (
             <div className="soft-card"><p className="muted small">{t("awaitingStage")}</p></div>
           ) : decorSub === "tiling" ? (
-            <TilingPanel fp={readyPlan} design={demoDesign ?? design} lang={lang} catalog={catalog} locked={locked} onSave={(tiling) => patch({ tiling })} onPreview={setPreviewTiling} />
+            <TilingPanel fp={readyPlan} design={demoDesign ?? design} lang={lang} catalog={effectiveCatalog} locked={locked} focusRoomId={focusRoomId} onSave={(tiling) => patch({ tiling })} onPreview={setPreviewTiling} />
           ) : decorSub === "ceiling_wall" ? (
-            <CeilingWallPanel fp={readyPlan} design={demoDesign ?? design} lang={lang} catalog={catalog} locked={locked} onSave={(ceilingWall) => patch({ ceilingWall })} onPreview={setPreviewCeilingWall} />
+            <CeilingWallPanel fp={readyPlan} design={demoDesign ?? design} lang={lang} catalog={effectiveCatalog} locked={locked} focusRoomId={focusRoomId} focusSubTab={focusCwSubTab} onSave={(ceilingWall) => patch({ ceilingWall })} onPreview={setPreviewCeilingWall} />
           ) : (
             <OpeningsLevelsPanel fp={readyPlan} design={design} lang={lang} locked={locked} onSaveOpenings={(openings) => patch({ openings })} onSaveLevels={(levels) => patch({ levels })} />
           )}
@@ -1692,10 +1826,68 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
     budget: "railBudget",
   };
 
+  // Stage 9: Canvas Direct Manipulation handlers ("点谁改谁")
+  const selectedPlacement = selection?.kind === "furniture" ? design.placements.find((p) => p.uid === selection.uid) : undefined;
+  const selectedCatalogItem = selectedPlacement ? effectiveCatalog.get(selectedPlacement.itemId) : undefined;
+  const selectedCategoryVariants = selectedCatalogItem
+    ? [...catalog.values()].filter((it) => it.category === selectedCatalogItem.category)
+    : [];
+  const selectedRoom = selection?.kind === "room" && readyPlan ? readyPlan.rooms.find((r) => r.id === selection.roomId) : undefined;
+  const selectedCabinet = selection?.kind === "cabinet" ? effectiveCabinets?.items?.find((c) => c.id === selection.cabinetId) : undefined;
+
+  const handleRotateFurniture = async (uid: string) => {
+    await patch({ placementAction: { op: "rotate", uid, deltaDeg: 90 } });
+  };
+  const handleDuplicateFurniture = async (uid: string) => {
+    await patch({ placementAction: { op: "duplicate", uid } });
+  };
+  const handleSwapFurniture = async (uid: string) => {
+    const p = design.placements.find((x) => x.uid === uid);
+    const curItem = p ? catalog.get(p.itemId) : undefined;
+    if (!p || !curItem) return;
+    const sameCat = [...catalog.values()].filter((x) => x.category === curItem.category);
+    if (sameCat.length < 2) return;
+    const idx = sameCat.findIndex((x) => x.id === curItem.id);
+    const nextItem = sameCat[(idx + 1) % sameCat.length];
+    await patch({ placementAction: { op: "swap", uid, toItemId: nextItem.id } });
+  };
+  const handleDeleteFurniture = async (uid: string) => {
+    const ok = await patch({ placementAction: { op: "delete", uid } });
+    if (ok) setSelection(null);
+  };
+  const handleStepCabinetWidth = async (cabinetId: string, deltaMm: number) => {
+    if (!effectiveCabinets?.items?.length) return;
+    const nextItems = effectiveCabinets.items.map((c) =>
+      c.id === cabinetId ? { ...c, widthMm: Math.max(400, Math.min(4800, c.widthMm + deltaMm)) } : c,
+    );
+    await patch({ cabinets: { ...effectiveCabinets, items: nextItems } });
+  };
+
   return (
     <div className="studio wb-shell">
       {actionDialog}
       {importDialog}
+      {/* Stage 9: Custom Showroom Texture Cropper & .glb Upload Modal */}
+      {assetModal.open && readyPlan && (
+        <AssetUploadModal
+          designId={design.id}
+          fp={readyPlan}
+          customAssets={design.customAssets}
+          lang={lang}
+          locked={locked}
+          initialTab={assetModal.tab}
+          initialSurface={assetModal.surface}
+          initialRoomId={assetModal.roomId}
+          onClose={() => setAssetModal({ open: false })}
+          onStateUpdated={(nextState) => {
+            setSt(nextState);
+            void refreshHome();
+            flashKanshan(t("assetApplied"), "ok");
+          }}
+          onPatchCustomAssets={(customAssets) => patch({ customAssets })}
+          onPlaceCustomGlb={(assetId, roomId) => patch({ placementAction: { op: "add_custom", assetId, roomId } })}
+        />
+      )}
 
       {/* 1. Slim Single-Row Top Bar (<= 52px desktop, <= 56px mobile) */}
       <header className="studio-head wb-topbar">
@@ -1913,6 +2105,45 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
               </div>
             )}
 
+            {/* Stage 9: Floating Coohom/Figma-style Direct Manipulation Context Bar ("点谁改谁") */}
+            {selection && readyPlan && (viewport === "design" || viewport === "plan") && !demo.active && !isDemoReadOnly && (
+              <CanvasContextBar
+                selection={selection}
+                lang={lang}
+                units={units}
+                locked={locked}
+                placement={selectedPlacement}
+                catalogItem={selectedCatalogItem}
+                canSwapVariant={selectedCategoryVariants.length >= 2}
+                room={selectedRoom}
+                cabinet={selectedCabinet}
+                onClose={() => setSelection(null)}
+                onRotateFurniture={(uid) => void handleRotateFurniture(uid)}
+                onDuplicateFurniture={(uid) => void handleDuplicateFurniture(uid)}
+                onSwapFurniture={(uid) => void handleSwapFurniture(uid)}
+                onDeleteFurniture={(uid) => void handleDeleteFurniture(uid)}
+                onOpenRoomTiling={(roomId) => {
+                  setFocusRoomId(roomId);
+                  openTool("decor", { decorSub: "tiling" });
+                }}
+                onOpenRoomCeiling={(roomId) => {
+                  setFocusRoomId(roomId);
+                  setFocusCwSubTab("ceiling");
+                  openTool("decor", { decorSub: "ceiling_wall" });
+                }}
+                onOpenStyleThemes={() => openTool("style", { styleSub: "themes" })}
+                onOpenAssetUpload={(surface, roomId) => setAssetModal({ open: true, tab: "texture", surface, roomId })}
+                onOpenFeatureWall={(roomId) => {
+                  if (roomId) setFocusRoomId(roomId);
+                  setFocusCwSubTab("feature");
+                  openTool("decor", { decorSub: "ceiling_wall" });
+                }}
+                onOpenOpenings={() => openTool("decor", { decorSub: "openings" })}
+                onEditCabinet={() => openTool("cabinets")}
+                onStepCabinetWidth={(cabId, deltaMm) => void handleStepCabinetWidth(cabId, deltaMm)}
+              />
+            )}
+
             {/* Single unified toolbar ONLY when in 3D Orbit mode inside Panorama (Hotspot mode embeds controls cleanly inside PanoramaTour's single topbar) */}
             {viewport === "panorama" && tour3d && activeRoom && readyPlan && !photoRoom && (
               <div className="stage-tools">
@@ -1981,7 +2212,7 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
                   <Scene3D
                     floorplan={readyPlan}
                     placements={design.placements}
-                    catalog={catalog}
+                    catalog={effectiveCatalog}
                     lang={lang}
                     currency={cur}
                     highlight={hl}
@@ -1994,6 +2225,10 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
                     lighting={effectiveLighting}
                     openings={design.openings}
                     levels={design.levels}
+                    designId={design.id}
+                    customAssets={design.customAssets}
+                    selection={selection}
+                    onSelect={(viewport === "design" || viewport === "plan") && !locked ? setSelection : undefined}
                     market={design.market}
                     north={design.north}
                     household={design.household}
@@ -2087,11 +2322,44 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
                         ◫ {cutaway ? t("cutawayViewOn") : t("cutawayView")}
                       </button>
                     )}
-                    {undoN > 0 && (
-                      <button type="button" className="undo-btn" disabled={locked} onClick={() => void undo()}>
+                    {/* Stage 9: Custom Showroom Texture & GLB Upload trigger */}
+                    <button
+                      type="button"
+                      className="xray-btn"
+                      disabled={locked}
+                      title={t("uploadAssets")}
+                      data-testid="open-asset-upload-btn"
+                      onClick={() => setAssetModal({ open: true, tab: "texture" })}
+                    >
+                      <Icon name="upload" size={12} /> {t("uploadAssetsShort")}
+                    </button>
+                    {/* Stage 9: Global Multi-Module Undo / Redo with step-count tooltips */}
+                    <span className="wb-history-group" role="group" aria-label={`${t("undo")} / ${t("redo")}`}>
+                      <button
+                        type="button"
+                        className="wb-history-btn"
+                        disabled={locked || historyMeta.undo === 0}
+                        title={t("undoStepsTip").replace("{n}", String(historyMeta.undo))}
+                        aria-label={t("undoStepsTip").replace("{n}", String(historyMeta.undo))}
+                        data-testid="undo-btn"
+                        onClick={() => void undo()}
+                      >
                         ↩ {t("undo")}
+                        {historyMeta.undo > 0 && <em>{historyMeta.undo}</em>}
                       </button>
-                    )}
+                      <button
+                        type="button"
+                        className="wb-history-btn"
+                        disabled={locked || historyMeta.redo === 0}
+                        title={t("redoStepsTip").replace("{n}", String(historyMeta.redo))}
+                        aria-label={t("redoStepsTip").replace("{n}", String(historyMeta.redo))}
+                        data-testid="redo-btn"
+                        onClick={() => void redo()}
+                      >
+                        ↪ {t("redo")}
+                        {historyMeta.redo > 0 && <em>{historyMeta.redo}</em>}
+                      </button>
+                    </span>
                     <button type="button" className="xray-btn" onClick={toggleFullscreen} title={t("fullscreen")} aria-label={t("fullscreen")}>
                       <Icon name="fullscreen" size={13} />
                     </button>

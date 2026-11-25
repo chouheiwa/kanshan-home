@@ -109,6 +109,8 @@ type Props = {
   lang: Lang;
   catalog: Map<string, CatalogItem>;
   locked: boolean;
+  focusRoomId?: string | null; // Stage 9: direct jump from 3D canvas selection
+  focusSubTab?: "ceiling" | "feature" | null; // Stage 9
   onSave: (ceilingWall: CeilingWallSettings) => Promise<boolean>;
   onPreview?: (ceilingWall: CeilingWallSettings) => void;
 };
@@ -347,19 +349,27 @@ function FeatureWallSvgPreview({
   );
 }
 
-export function CeilingWallPanel({ fp, design, lang, catalog, locked, onSave, onPreview }: Props) {
+export function CeilingWallPanel({ fp, design, lang, catalog, locked, focusRoomId, focusSubTab, onSave, onPreview }: Props) {
   const t = (x: I18n) => x[lang];
   const units: Units = unitsOf(design);
   const defaultSlabH = design.ceilingWall?.ceilingHeightM ?? design.electric?.ceilingH ?? 2.6;
 
-  const [subTab, setSubTab] = useState<SubTab>("ceiling");
+  const [subTab, setSubTab] = useState<SubTab>(() => focusSubTab ?? "ceiling");
   const [draft, setDraft] = useState<CeilingWallSettings>(() =>
     design.ceilingWall ? structuredClone(design.ceilingWall) : defaultCeilingWallSettings(fp, defaultSlabH),
   );
   const [dirty, setDirty] = useState(false);
   const [saveState, setSaveState] = useState<"saving" | "saved" | "failed" | null>(null);
-  const [selectedRoomId, setSelectedRoomId] = useState<string>(() => fp.rooms[0]?.id ?? "");
+  const [selectedRoomId, setSelectedRoomId] = useState<string>(() => (focusRoomId && fp.rooms.some((r) => r.id === focusRoomId) ? focusRoomId : fp.rooms[0]?.id ?? ""));
   const [selectedFwId, setSelectedFwId] = useState<string>(() => draft.featureWalls[0]?.id ?? "");
+
+  // Stage 9: sync room & sub-tab when jumping from 3D canvas context bar
+  useEffect(() => {
+    if (focusRoomId && fp.rooms.some((r) => r.id === focusRoomId)) {
+      setSelectedRoomId(focusRoomId);
+    }
+    if (focusSubTab) setSubTab(focusSubTab);
+  }, [focusRoomId, focusSubTab, fp.rooms]);
 
   useEffect(() => {
     onPreview?.(draft);

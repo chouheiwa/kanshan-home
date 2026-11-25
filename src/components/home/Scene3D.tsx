@@ -7,9 +7,17 @@ import type { ComponentRef } from "react";
 import { EffectComposer, N8AO, SMAA, ToneMapping, Vignette } from "@react-three/postprocessing";
 import { ToneMappingMode } from "postprocessing";
 import * as THREE from "three";
-import { fabric, stripePaper, tiles, tilingTexture, woodFloor, woodGrain } from "./textures";
+import {
+  contactShadowTexture,
+  pbrFabricSet,
+  pbrPlasterWall,
+  pbrTileFloor,
+  pbrTilingSet,
+  pbrWoodFloor,
+  pbrWoodGrainSet,
+} from "./textures";
 import { WALL_H, buildWallOpenings, photoCamera, type WallWithOpenings } from "@/lib/home/geometry";
-import { footprint } from "@/lib/home/layout";
+import { footprint, pointInPolygon } from "@/lib/home/layout";
 import { fmtArea, fmtDims } from "@/lib/home/units";
 import type { ElectricalPlan } from "@/lib/home/electric/plan";
 import { CLASS_COLOUR } from "@/lib/home/electric/labels";
@@ -28,6 +36,10 @@ import type { OpeningsSettings } from "@/lib/home/openings/types"; // Stage 8
 import type { LevelsSettings } from "@/lib/home/levels/types"; // Stage 8
 import type { RoomFloorTiling, TilingSettings } from "@/lib/home/tiling/types";
 import type { CatalogItem, Finishes, Floorplan, Household, Lang, Placement, Pt, Room, Units } from "@/lib/home/types";
+// Stage 9: PBR assets, Sky Dome palette, Custom Showroom Textures & Direct Manipulation selection
+import { resolveSkyDomePalette, type SkyDomePalette } from "@/lib/home/pbrAssets";
+import { customAssetUrl, type CustomAssetsState, type CustomSurfaceBinding } from "@/lib/home/customAssets";
+import type { CanvasSelection } from "./CanvasContextBar";
 
 const WALL_T = 0.12;
 const CUTAWAY_H = 1.08; // Stage 2: Low-Wall Cutaway / Dollhouse view height (m)
@@ -48,6 +60,10 @@ type Props = {
   lighting?: LightingSettings; // Stage 6: 动态光影与全年日照
   openings?: OpeningsSettings; // Stage 8: 参数化门窗与封阳台
   levels?: LevelsSettings; // Stage 8: 多楼层楼板与参数化楼梯
+  designId?: string; // Stage 9: design ID for custom texture URL resolution
+  customAssets?: CustomAssetsState; // Stage 9: custom floor/wall showroom textures
+  selection?: CanvasSelection | null; // Stage 9: active direct manipulation selection
+  onSelect?: (sel: CanvasSelection | null) => void; // Stage 9: raycast selection callback (undefined in Demo Mode)
   market?: string;
   north?: number;
   household?: Household;
@@ -81,6 +97,10 @@ function Scene3DInner(props: Props) {
   const cx = (fp.bounds.minX + fp.bounds.maxX) / 2;
   const cz = (fp.bounds.minZ + fp.bounds.maxZ) / 2;
   const span = Math.max(fp.bounds.maxX - fp.bounds.minX, fp.bounds.maxZ - fp.bounds.minZ);
+  const skyPalette = useMemo(() => resolveSkyDomePalette(props.lighting), [props.lighting]);
+  const selectable = !!props.onSelect && !panoramaRoom;
+  const selectedCabinetId = props.selection?.kind === "cabinet" ? props.selection.cabinetId : null;
+
   const eye = useMemo(() => {
     if (!panoramaRoom) return null;
     const furniture = placements.flatMap((p) => {
@@ -96,6 +116,7 @@ function Scene3DInner(props: Props) {
   const lookVector = eye ? new THREE.Vector3(eye.pos[0] - eye.target[0], 0, eye.pos[2] - eye.target[2]) : null;
   if (lookVector?.lengthSq() === 0) lookVector.z = 1;
   const cameraPosition = lookTarget && lookVector ? lookTarget.clone().add(lookVector.setLength(0.002)) : null;
+
   return (
     <div className="scene-surface">
     <div className="scene-labels" ref={setLabels} />
@@ -109,12 +130,17 @@ function Scene3DInner(props: Props) {
         position: cameraPosition ?? (top ? [cx, span * 1.7, cz + 0.001] : [cx + span * 0.58, span * 0.95, cz + span * 0.84]),
         fov: eye ? 68 : 38,
         near: eye ? 0.015 : 0.05,
-        far: 100,
+        far: 160,
+      }}
+      onPointerMissed={() => {
+        if (selectable) props.onSelect?.(null);
       }}
     >
-      <DemandSync trigger={[fp, placements, finishes, props.tiling, props.cabinets, props.ceilingWall, props.lighting, props.openings, props.levels, props.north, top, props.cutaway, props.highlight, props.xray, props.mep, wallH, props.focusRooms, panoramaRoom, orbiting, dragging]} />
-      <color attach="background" args={["#EEF2F6"]} />
-      <Environment files="/hdri/lebombo_1k.hdr" environmentIntensity={0.45} />
+      <DemandSync trigger={[fp, placements, finishes, props.tiling, props.cabinets, props.ceilingWall, props.lighting, props.openings, props.levels, props.customAssets, props.selection, props.north, top, props.cutaway, props.highlight, props.xray, props.mep, wallH, props.focusRooms, panoramaRoom, orbiting, dragging]} />
+      <color attach="background" args={[skyPalette.backgroundHex]} />
+      {/* Stage 9: Outdoor Horizon & Sky Environment Dome driven by LightingSettings hour/mood */}
+      <OutdoorSkyDome center={[cx, 0, cz]} radius={Math.max(46, span * 4.2)} palette={skyPalette} />
+      <Environment files="/hdri/lebombo_1k.hdr" environmentIntensity={skyPalette.envIntensity} />
       <LightingRig
         floorplan={fp}
         lighting={props.lighting}
@@ -128,28 +154,101 @@ function Scene3DInner(props: Props) {
         wallH={wallH}
         panorama={!!eye}
       />
-      {/* 地基：接住阴影 */}
-      <mesh rotation={[-Math.PI / 2, 0, 0]} position={[cx, -0.02, cz]} receiveShadow>
+      {/* 地基：接住阴影（点击空白处清除选中） */}
+      <mesh
+        rotation={[-Math.PI / 2, 0, 0]}
+        position={[cx, -0.02, cz]}
+        receiveShadow
+        onClick={(e) => {
+          if (!selectable) return;
+          e.stopPropagation();
+          props.onSelect?.(null);
+        }}
+      >
         <planeGeometry args={[span * 4, span * 4]} />
-        <meshStandardMaterial color="#E2E8F0" roughness={1} />
+        <meshStandardMaterial color={skyPalette.groundHex} roughness={0.95} />
       </mesh>
       {fp.rooms.map((r) => (
-        <RoomFloor key={r.id} room={r} lang={props.lang} label={!eye} ceiling={!!eye} wallH={wallH} finishes={finishes} roomTiling={props.tiling?.rooms?.[r.id]} labels={labels} units={props.units ?? "metric"} focus={!eye && !!props.focusRooms?.includes(r.id)} />
+        <RoomFloor
+          key={r.id}
+          room={r}
+          lang={props.lang}
+          label={!eye}
+          ceiling={!!eye}
+          wallH={wallH}
+          finishes={finishes}
+          roomTiling={props.tiling?.rooms?.[r.id]}
+          designId={props.designId}
+          customFloor={props.customAssets?.roomFloors?.[r.id]}
+          labels={labels}
+          units={props.units ?? "metric"}
+          focus={!eye && !!props.focusRooms?.includes(r.id)}
+          selected={props.selection?.kind === "room" && props.selection.roomId === r.id}
+          onSelect={selectable ? () => props.onSelect?.({ kind: "room", roomId: r.id }) : undefined}
+        />
       ))}
-      <Walls fp={fp} top={!!top} cutaway={!!props.cutaway && !eye && !top} panorama={!!eye} xray={!!props.xray && !eye} wallH={wallH} center={{ x: cx, z: cz }} finishes={finishes} />
+      <Walls
+        fp={fp}
+        lang={props.lang}
+        top={!!top}
+        cutaway={!!props.cutaway && !eye && !top}
+        panorama={!!eye}
+        xray={!!props.xray && !eye}
+        wallH={wallH}
+        center={{ x: cx, z: cz }}
+        finishes={finishes}
+        designId={props.designId}
+        customWalls={props.customAssets?.roomWalls}
+        glassReflectivity={skyPalette.glassReflectivity}
+        selectedWallIdx={props.selection?.kind === "wall" ? props.selection.wallIdx : null}
+        onSelectWall={selectable ? (sel) => props.onSelect?.(sel) : undefined}
+      />
       {props.xray && !eye && props.mep && <MepOverlay electrical={props.mep.electrical} plumbing={props.mep.plumbing} heating={props.mep.heating} wallH={wallH} />}
       {props.placements.map((p) => {
         const it = props.catalog.get(p.itemId);
-        return it ? <Furniture key={p.uid} p={p} item={it} lang={props.lang} currency={props.currency} highlight={!eye && props.highlight === p.uid} still={!!eye} labels={labels} onMove={eye ? undefined : props.onMove} setDragging={setDragging} units={props.units ?? "metric"} /> : null;
+        const isSel = props.selection?.kind === "furniture" && props.selection.uid === p.uid;
+        return it ? (
+          <Furniture
+            key={p.uid}
+            p={p}
+            item={it}
+            lang={props.lang}
+            currency={props.currency}
+            highlight={!eye && (props.highlight === p.uid || isSel)}
+            selected={isSel}
+            still={!!eye}
+            labels={labels}
+            onMove={eye ? undefined : props.onMove}
+            onSelect={selectable ? () => props.onSelect?.({ kind: "furniture", uid: p.uid }) : undefined}
+            setDragging={setDragging}
+            units={props.units ?? "metric"}
+          />
+        ) : null;
       })}
-      <CabinetMeshes cabinets={props.cabinets} floorplan={fp} />
+      {/* Stage 9: Raycast selection wrapper around CabinetMeshes (zero modification to CabinetMeshes.tsx!) */}
+      <group
+        onClick={(e) => {
+          if (!selectable) return;
+          let obj: THREE.Object3D | null = e.object;
+          while (obj) {
+            if (obj.name.startsWith("custom-cabinet-")) {
+              e.stopPropagation();
+              props.onSelect?.({ kind: "cabinet", cabinetId: obj.name.slice("custom-cabinet-".length) });
+              return;
+            }
+            obj = obj.parent;
+          }
+        }}
+      >
+        <CabinetMeshes cabinets={props.cabinets} floorplan={fp} highlightId={selectedCabinetId} />
+      </group>
       <CeilingWallMeshes ceilingWall={props.ceilingWall} floorplan={fp} wallH={wallH} showCeiling={!!eye || (!top && !props.cutaway)} />
       <OpeningsLevelsMeshes openings={props.openings} levels={props.levels} floorplan={fp} household={props.household} />
       <EffectComposer multisampling={0} enableNormalPass={false}>
         <N8AO halfRes aoRadius={0.7} distanceFalloff={0.8} intensity={4.5} quality="medium" />
         <SMAA />
         <ToneMapping mode={ToneMappingMode.ACES_FILMIC} />
-        <Vignette offset={0.25} darkness={0.35} />
+        <Vignette offset={0.25} darkness={0.28} />
       </EffectComposer>
       {lookTarget
         ? <OrbitControls makeDefault target={lookTarget} enablePan={false} enableZoom={false} minDistance={0.002} maxDistance={0.002} enableDamping rotateSpeed={-0.48} minPolarAngle={0.1} maxPolarAngle={Math.PI - 0.1} onStart={() => handleOrbit(true)} onEnd={() => handleOrbit(false)} />
@@ -162,6 +261,133 @@ function Scene3DInner(props: Props) {
 
 const Scene3D = memo(Scene3DInner);
 export default Scene3D;
+
+// ---------------- Stage 9: Outdoor Sky & Horizon Environment Dome ----------------
+
+const SKY_VERT = /* glsl */ `
+  varying vec3 vWorldDir;
+  void main() {
+    vec4 wp = modelMatrix * vec4(position, 1.0);
+    vWorldDir = normalize(position);
+    gl_Position = projectionMatrix * viewMatrix * wp;
+  }
+`;
+
+const SKY_FRAG = /* glsl */ `
+  uniform vec3 uZenith;
+  uniform vec3 uHorizon;
+  uniform vec3 uGround;
+  uniform vec3 uSunHalo;
+  uniform vec3 uSunDir;
+  varying vec3 vWorldDir;
+  void main() {
+    vec3 d = normalize(vWorldDir);
+    float h = d.y;
+    vec3 col;
+    if (h >= 0.0) {
+      float t = pow(clamp(h, 0.0, 1.0), 0.58);
+      col = mix(uHorizon, uZenith, t);
+    } else {
+      float t = pow(clamp(-h * 2.2, 0.0, 1.0), 0.7);
+      col = mix(uHorizon, uGround, t);
+    }
+    // Soft horizon atmospheric glow & golden-hour solar halo
+    float sunDot = max(dot(d, normalize(uSunDir)), 0.0);
+    float halo = pow(sunDot, 12.0) * 0.38 + pow(sunDot, 96.0) * 0.55;
+    float horizonBand = exp(-abs(h) * 14.0) * 0.14;
+    col = mix(col, uSunHalo, clamp(halo + horizonBand * max(sunDot, 0.25), 0.0, 0.85));
+    gl_FragColor = vec4(col, 1.0);
+  }
+`;
+
+function OutdoorSkyDome({ center, radius, palette }: { center: [number, number, number]; radius: number; palette: SkyDomePalette }) {
+  const mat = useMemo(() => {
+    const elev = palette.sunElevationNorm * (Math.PI * 0.45);
+    const sunDir = new THREE.Vector3(
+      Math.cos(elev) * Math.sin(palette.sunAzimuthRad),
+      Math.sin(elev),
+      Math.cos(elev) * Math.cos(palette.sunAzimuthRad),
+    ).normalize();
+    return new THREE.ShaderMaterial({
+      vertexShader: SKY_VERT,
+      fragmentShader: SKY_FRAG,
+      side: THREE.BackSide,
+      depthWrite: false,
+      uniforms: {
+        uZenith: { value: new THREE.Color(palette.zenithHex) },
+        uHorizon: { value: new THREE.Color(palette.horizonHex) },
+        uGround: { value: new THREE.Color(palette.groundHex) },
+        uSunHalo: { value: new THREE.Color(palette.sunHaloHex) },
+        uSunDir: { value: sunDir },
+      },
+    });
+  }, [palette]);
+
+  useEffect(() => () => mat.dispose(), [mat]);
+
+  return (
+    <mesh position={center} material={mat} renderOrder={-10} raycast={() => null}>
+      <sphereGeometry args={[radius, 32, 20]} />
+    </mesh>
+  );
+}
+
+/** Stage 9: Loads an uploaded custom showroom texture and calibrates RepeatWrapping to real-world mm dimensions. */
+function useCustomSurfaceTexture(
+  designId: string | undefined,
+  binding: CustomSurfaceBinding | undefined,
+  repeatScaleX = 1,
+  repeatScaleY = 1,
+): THREE.Texture | null {
+  const invalidate = useThree((s) => s.invalidate);
+  const [tex, setTex] = useState<THREE.Texture | null>(null);
+  const url = designId && binding ? customAssetUrl(designId, binding.assetId) : null;
+  const wMm = binding?.widthMm ?? 800;
+  const hMm = binding?.heightMm ?? 800;
+
+  useEffect(() => {
+    if (!url) {
+      setTex(null);
+      return;
+    }
+    let alive = true;
+    const loader = new THREE.TextureLoader();
+    loader.load(
+      url,
+      (loaded) => {
+        if (!alive) {
+          loaded.dispose();
+          return;
+        }
+        loaded.wrapS = THREE.RepeatWrapping;
+        loaded.wrapT = THREE.RepeatWrapping;
+        const rx = repeatScaleX / Math.max(0.05, wMm / 1000);
+        const ry = repeatScaleY / Math.max(0.05, hMm / 1000);
+        loaded.repeat.set(rx, ry);
+        loaded.anisotropy = 8;
+        loaded.colorSpace = THREE.SRGBColorSpace;
+        loaded.needsUpdate = true;
+        setTex(loaded);
+        invalidate();
+      },
+      undefined,
+      () => {
+        if (alive) setTex(null);
+      },
+    );
+    return () => {
+      alive = false;
+    };
+  }, [url, wMm, hMm, repeatScaleX, repeatScaleY, invalidate]);
+
+  useEffect(() => {
+    return () => {
+      tex?.dispose();
+    };
+  }, [tex]);
+
+  return tex;
+}
 
 /** 按需渲染同步器：状态变化时主动请求一帧重绘，静止后 GPU 占用归零 */
 function DemandSync({ trigger }: { trigger: unknown[] }) {
@@ -248,51 +474,146 @@ function SceneLabel({ layer, position, title, details }: { layer: HTMLDivElement
 
 // ---------------- 房间与墙 ----------------
 
-function RoomFloor({ room, lang, label, ceiling, wallH, finishes, roomTiling, labels, units, focus }: { room: Room; lang: Lang; label: boolean; ceiling: boolean; wallH: number; finishes?: Finishes; roomTiling?: RoomFloorTiling; labels: HTMLDivElement; units: Units; focus: boolean }) {
+function RoomFloor({
+  room,
+  lang,
+  label,
+  ceiling,
+  wallH,
+  finishes,
+  roomTiling,
+  designId,
+  customFloor,
+  labels,
+  units,
+  focus,
+  selected,
+  onSelect,
+}: {
+  room: Room;
+  lang: Lang;
+  label: boolean;
+  ceiling: boolean;
+  wallH: number;
+  finishes?: Finishes;
+  roomTiling?: RoomFloorTiling;
+  designId?: string;
+  customFloor?: CustomSurfaceBinding;
+  labels: HTMLDivElement;
+  units: Units;
+  focus: boolean;
+  selected?: boolean;
+  onSelect?: () => void;
+}) {
   const gl = useThree((s) => s.gl);
   const geo = useMemo(() => new THREE.ShapeGeometry(new THREE.Shape(room.polygon.map((p) => new THREE.Vector2(p.x, -p.z)))), [room]);
   useEffect(() => () => geo.dispose(), [geo]);
-  const map = useMemo(() => {
-    if (roomTiling) return tilingTexture(roomTiling, gl);
+
+  // Stage 9: Matched procedural PBR texture triplet (albedo + bumpMap + roughnessMap)
+  const pbr = useMemo(() => {
+    if (roomTiling) return pbrTilingSet(roomTiling, gl);
     if (room.kind === "living" || room.kind === "bedroom" || room.kind === "other") {
-      if (finishes?.floor === "tile") return tiles("#d8d3c9", 0.6, gl);
-      return woodFloor(finishes?.floor === "walnut" ? "#8f6245" : room.kind === "bedroom" ? "#cfa77c" : "#c9a27a", gl);
+      if (finishes?.floor === "tile") return pbrTileFloor("#dcd6cb", 0.6, "travertine", gl);
+      if (finishes?.floor === "walnut") return pbrWoodFloor("walnut", "#84573b", gl);
+      return pbrWoodFloor("oak", room.kind === "bedroom" ? "#cfa77c" : "#c9a27a", gl);
     }
-    if (room.kind === "balcony") return tiles("#bdb8ae", 0.3, gl);
-    return tiles(room.kind === "bathroom" ? "#e6e8e8" : "#ece8e1", 0.6, gl);
+    if (room.kind === "balcony") return pbrTileFloor("#bdb8ae", 0.3, "travertine", gl);
+    return pbrTileFloor(room.kind === "bathroom" ? "#e6e8e8" : "#ece8e1", 0.6, "porcelain", gl);
   }, [room.kind, finishes?.floor, roomTiling, gl]);
-  const roughness = roomTiling
-    ? roomTiling.material === "wood"
-      ? 0.65
-      : roomTiling.material === "stone"
-      ? 0.48
-      : 0.36
-    : room.kind === "bathroom" || room.kind === "kitchen"
-    ? 0.35
-    : 0.7;
+
+  // Optional custom uploaded showroom texture override
+  const customMap = useCustomSurfaceTexture(designId, customFloor, 1, 1);
+
   const c = room.polygon.reduce((a, p) => ({ x: a.x + p.x / room.polygon.length, z: a.z + p.z / room.polygon.length }), { x: 0, z: 0 });
   return (
     <group>
-      <mesh geometry={geo} rotation={[-Math.PI / 2, 0, 0]} receiveShadow>
-        <meshStandardMaterial map={map} roughness={roughness} envMapIntensity={0.6} />
+      <mesh
+        geometry={geo}
+        rotation={[-Math.PI / 2, 0, 0]}
+        receiveShadow
+        onClick={(e) => {
+          if (!onSelect) return;
+          e.stopPropagation();
+          onSelect();
+        }}
+      >
+        <meshStandardMaterial
+          map={customMap ?? pbr.map}
+          bumpMap={customMap ? null : pbr.bumpMap}
+          bumpScale={customMap ? 0 : pbr.bumpScale}
+          roughnessMap={customMap ? null : pbr.roughnessMap}
+          roughness={customMap ? 0.52 : pbr.roughness}
+          metalness={pbr.metalness}
+          envMapIntensity={pbr.envMapIntensity}
+        />
       </mesh>
       {ceiling && <mesh geometry={geo} rotation={[-Math.PI / 2, 0, 0]} position={[0, wallH, 0]}>
         <meshStandardMaterial color="#f8f5ec" side={THREE.BackSide} roughness={1} />
       </mesh>}
-      {focus && (
+      {(focus || selected) && (
         <mesh geometry={geo} rotation={[-Math.PI / 2, 0, 0]} position={[0, 0.004, 0]}>
-          <meshBasicMaterial color="#2563EB" transparent opacity={0.22} depthWrite={false} />
+          <meshBasicMaterial color="#2563EB" transparent opacity={selected ? 0.16 : 0.22} depthWrite={false} />
         </mesh>
       )}
       {label && (
-        <SceneLabel layer={labels} position={[c.x, 0.03, c.z]} title={`${focus ? "● " : ""}${room.name[lang]} · ${fmtArea(room.area, units)}`} />
+        <SceneLabel layer={labels} position={[c.x, 0.03, c.z]} title={`${focus || selected ? "● " : ""}${room.name[lang]} · ${fmtArea(room.area, units)}`} />
       )}
     </group>
   );
 }
 
-/** Stage 2: 墙体真实门窗开洞 + 参数化门套/窗框/窗台板/玻璃 + 低墙剖视（Dollhouse）模式 */
-function Walls({ fp, top, cutaway, center, panorama, xray, wallH, finishes }: { fp: Floorplan; top: boolean; cutaway: boolean; center: Pt; panorama: boolean; xray?: boolean; wallH: number; finishes?: Finishes }) {
+const DIR_LABELS: Record<"N" | "S" | "E" | "W", Record<Lang, string>> = {
+  N: { en: "North wall", "zh-Hans": "北墙", "zh-Hant": "北牆", ja: "北壁" },
+  S: { en: "South wall", "zh-Hans": "南墙", "zh-Hant": "南牆", ja: "南壁" },
+  E: { en: "East wall", "zh-Hans": "东墙", "zh-Hant": "東牆", ja: "東壁" },
+  W: { en: "West wall", "zh-Hans": "西墙", "zh-Hant": "西牆", ja: "西壁" },
+};
+
+function wallOwnerInfo(w: WallWithOpenings, fp: Floorplan, lang: Lang): { roomId?: string; label: string } {
+  const probeA = { x: w.mid.x - w.n.x * 0.22, z: w.mid.z - w.n.z * 0.22 };
+  const probeB = { x: w.mid.x + w.n.x * 0.22, z: w.mid.z + w.n.z * 0.22 };
+  const room = fp.rooms.find((r) => pointInPolygon(probeA, r.polygon)) ?? fp.rooms.find((r) => pointInPolygon(probeB, r.polygon));
+  const dir: "N" | "S" | "E" | "W" =
+    Math.abs(w.n.z) >= Math.abs(w.n.x) ? (w.n.z < 0 ? "N" : "S") : w.n.x >= 0 ? "E" : "W";
+  const dirText = DIR_LABELS[dir][lang];
+  return {
+    roomId: room?.id,
+    label: room ? `${room.name[lang]} · ${dirText}` : dirText,
+  };
+}
+
+/** Stage 2 + Stage 9: 墙体真实门窗开洞 + PBR 物理材质 + 物理玻璃反射 + 点击选中墙面 */
+function Walls({
+  fp,
+  lang,
+  top,
+  cutaway,
+  center,
+  panorama,
+  xray,
+  wallH,
+  finishes,
+  designId,
+  customWalls,
+  glassReflectivity,
+  selectedWallIdx,
+  onSelectWall,
+}: {
+  fp: Floorplan;
+  lang: Lang;
+  top: boolean;
+  cutaway: boolean;
+  center: Pt;
+  panorama: boolean;
+  xray?: boolean;
+  wallH: number;
+  finishes?: Finishes;
+  designId?: string;
+  customWalls?: Record<string, CustomSurfaceBinding>;
+  glassReflectivity: number;
+  selectedWallIdx: number | null;
+  onSelectWall?: (sel: Extract<CanvasSelection, { kind: "wall" }>) => void;
+}) {
   const effectiveH = cutaway ? Math.min(wallH, CUTAWAY_H) : wallH;
   const walls = useMemo(
     () => buildWallOpenings(fp, wallH, center, cutaway ? CUTAWAY_H : undefined),
@@ -300,32 +621,70 @@ function Walls({ fp, top, cutaway, center, panorama, xray, wallH, finishes }: { 
   );
   return (
     <group>
-      {walls.map((w, i) => (
-        <Wall
-          key={i}
-          w={w}
-          solid={top || panorama || cutaway}
-          cutaway={cutaway}
-          xray={!!xray}
-          effectiveH={effectiveH}
-          finishes={finishes}
-        />
-      ))}
+      {walls.map((w, i) => {
+        const owner = wallOwnerInfo(w, fp, lang);
+        const wallBinding = (owner.roomId ? customWalls?.[owner.roomId] : undefined) ?? customWalls?.["*"];
+        return (
+          <Wall
+            key={i}
+            w={w}
+            solid={top || panorama || cutaway}
+            cutaway={cutaway}
+            xray={!!xray}
+            effectiveH={effectiveH}
+            finishes={finishes}
+            designId={designId}
+            customWall={wallBinding}
+            glassReflectivity={glassReflectivity}
+            selected={selectedWallIdx === i}
+            onSelect={
+              onSelectWall
+                ? () => onSelectWall({ kind: "wall", wallIdx: i, roomId: owner.roomId, label: owner.label, lenM: w.len })
+                : undefined
+            }
+          />
+        );
+      })}
     </group>
   );
 }
 
 const FRAME_T = 0.045;
 const DOOR_FRAME_COLOR = "#d4c4ae";
-const WIN_FRAME_COLOR = "#46494e";
+const WIN_FRAME_COLOR = "#383c42";
 const WIN_SILL_COLOR = "#ebe6dc";
 const CUT_CAP_COLOR = "#6f675c";
 
-function Wall({ w, solid, cutaway, xray, effectiveH, finishes }: { w: WallWithOpenings; solid: boolean; cutaway: boolean; xray: boolean; effectiveH: number; finishes?: Finishes }) {
+function Wall({
+  w,
+  solid,
+  cutaway,
+  xray,
+  effectiveH,
+  finishes,
+  designId,
+  customWall,
+  glassReflectivity,
+  selected,
+  onSelect,
+}: {
+  w: WallWithOpenings;
+  solid: boolean;
+  cutaway: boolean;
+  xray: boolean;
+  effectiveH: number;
+  finishes?: Finishes;
+  designId?: string;
+  customWall?: CustomSurfaceBinding;
+  glassReflectivity: number;
+  selected?: boolean;
+  onSelect?: () => void;
+}) {
   const gl = useThree((s) => s.gl);
   const color = finishes?.wallColor ?? "#f6f3ee";
-  const pattern = finishes?.wallpaper;
-  const texture = useMemo(() => pattern === "linen" ? fabric(color, true, gl) : pattern === "stripe" ? stripePaper(color, Math.max(1, Math.round(w.len / 0.45)), gl) : null, [color, pattern, w.len, gl]);
+  const pattern = finishes?.wallpaper ?? "plain";
+  const pbr = useMemo(() => pbrPlasterWall(color, pattern, w.len, gl), [color, pattern, w.len, gl]);
+  const customMap = useCustomSurfaceTexture(designId, customWall, Math.max(0.5, w.len), Math.max(0.5, effectiveH));
   const groupRef = useRef<THREE.Group>(null);
   const opacityRef = useRef(1);
 
@@ -345,7 +704,7 @@ function Wall({ w, solid, cutaway, xray, effectiveH, finishes }: { w: WallWithOp
       if (!m.isMesh || !m.material) return;
       const mat = m.material as THREE.MeshStandardMaterial;
       if (obj.userData.glass) {
-        mat.opacity = next * 0.24;
+        mat.opacity = next * 0.28;
       } else {
         mat.opacity = next;
         mat.depthWrite = next > 0.9;
@@ -359,9 +718,30 @@ function Wall({ w, solid, cutaway, xray, effectiveH, finishes }: { w: WallWithOp
     <group ref={groupRef} position={[w.mid.x, 0, w.mid.z]} rotation={[0, -w.ang, 0]}>
       {w.panels.map((p, idx) => (
         <group key={`p-${idx}`}>
-          <mesh position={[p.cx, p.y0 + p.h / 2, 0]} castShadow receiveShadow userData={{ wallPanel: true }}>
+          <mesh
+            position={[p.cx, p.y0 + p.h / 2, 0]}
+            castShadow
+            receiveShadow
+            userData={{ wallPanel: true }}
+            onClick={(e) => {
+              if (!onSelect || opacityRef.current < 0.5) return;
+              e.stopPropagation();
+              onSelect();
+            }}
+          >
             <boxGeometry args={[p.w + (w.openings.length ? 0.01 : WALL_T), p.h, WALL_T]} />
-            <meshStandardMaterial color={texture ? "#ffffff" : color} map={texture} roughness={0.92} transparent />
+            <meshStandardMaterial
+              color="#ffffff"
+              map={customMap ?? pbr.map}
+              bumpMap={customMap ? null : pbr.bumpMap}
+              bumpScale={customMap ? 0 : pbr.bumpScale}
+              roughnessMap={customMap ? null : pbr.roughnessMap}
+              roughness={customMap ? 0.78 : pbr.roughness}
+              envMapIntensity={pbr.envMapIntensity}
+              emissive={selected ? "#2563EB" : "#000000"}
+              emissiveIntensity={selected ? 0.14 : 0}
+              transparent
+            />
           </mesh>
           {/* Low-wall cutaway architectural top section cap */}
           {cutaway && p.y0 + p.h >= effectiveH - 0.02 && (
@@ -375,10 +755,10 @@ function Wall({ w, solid, cutaway, xray, effectiveH, finishes }: { w: WallWithOp
       {w.skirting.map((sk, idx) => (
         <mesh key={`sk-${idx}`} position={[sk.cx, 0.045, 0]}>
           <boxGeometry args={[sk.w + (w.openings.length ? 0.01 : WALL_T), 0.09, WALL_T + 0.018]} />
-          <meshStandardMaterial color="#e3ddd3" roughness={0.6} transparent />
+          <meshStandardMaterial color="#e3ddd3" roughness={0.55} transparent />
         </mesh>
       ))}
-      {/* Parametric door casings & window frames / sills / mullions / glass */}
+      {/* Parametric door casings & window frames / sills / mullions / physical reflective glass */}
       {w.openings.map((op, idx) => {
         const cx = (op.s0 + op.s1) / 2 - w.len / 2;
         const ow = op.s1 - op.s0;
@@ -390,61 +770,69 @@ function Wall({ w, solid, cutaway, xray, effectiveH, finishes }: { w: WallWithOp
           const hasHeader = effectiveH >= op.top - 0.02;
           return (
             <group key={`op-${idx}`}>
-              {/* Left & right door jamb casings */}
               <mesh position={[cx - ow / 2 + FRAME_T / 2, visH / 2, 0]} castShadow>
                 <boxGeometry args={[FRAME_T, visH, WALL_T + 0.022]} />
-                <meshStandardMaterial color={DOOR_FRAME_COLOR} roughness={0.55} transparent />
+                <meshStandardMaterial color={DOOR_FRAME_COLOR} roughness={0.52} transparent />
               </mesh>
               <mesh position={[cx + ow / 2 - FRAME_T / 2, visH / 2, 0]} castShadow>
                 <boxGeometry args={[FRAME_T, visH, WALL_T + 0.022]} />
-                <meshStandardMaterial color={DOOR_FRAME_COLOR} roughness={0.55} transparent />
+                <meshStandardMaterial color={DOOR_FRAME_COLOR} roughness={0.52} transparent />
               </mesh>
               {hasHeader && (
                 <mesh position={[cx, op.top - FRAME_T / 2, 0]} castShadow>
                   <boxGeometry args={[ow, FRAME_T, WALL_T + 0.022]} />
-                  <meshStandardMaterial color={DOOR_FRAME_COLOR} roughness={0.55} transparent />
+                  <meshStandardMaterial color={DOOR_FRAME_COLOR} roughness={0.52} transparent />
                 </mesh>
               )}
             </group>
           );
         }
 
-        // Window: sill ledge + outer frame + center mullion + tinted glass pane
+        // Window: sill ledge + outer anodized frame + center mullion + physical specular glass pane
         const hasTopBar = effectiveH >= op.top - 0.02;
         const cy = op.bottom + visH / 2;
         return (
           <group key={`op-${idx}`}>
-            {/* Protruding stone/wood window sill ledge */}
             <mesh position={[cx, op.bottom + 0.015, 0]} castShadow receiveShadow>
               <boxGeometry args={[ow + 0.06, 0.032, WALL_T + 0.055]} />
-              <meshStandardMaterial color={WIN_SILL_COLOR} roughness={0.45} transparent />
+              <meshStandardMaterial color={WIN_SILL_COLOR} roughness={0.42} envMapIntensity={0.8} transparent />
             </mesh>
-            {/* Left & right window jamb frames */}
             <mesh position={[cx - ow / 2 + FRAME_T / 2, cy, 0]}>
               <boxGeometry args={[FRAME_T, visH, WALL_T * 0.72]} />
-              <meshStandardMaterial color={WIN_FRAME_COLOR} metalness={0.35} roughness={0.4} transparent />
+              <meshStandardMaterial color={WIN_FRAME_COLOR} metalness={0.45} roughness={0.34} transparent />
             </mesh>
             <mesh position={[cx + ow / 2 - FRAME_T / 2, cy, 0]}>
               <boxGeometry args={[FRAME_T, visH, WALL_T * 0.72]} />
-              <meshStandardMaterial color={WIN_FRAME_COLOR} metalness={0.35} roughness={0.4} transparent />
+              <meshStandardMaterial color={WIN_FRAME_COLOR} metalness={0.45} roughness={0.34} transparent />
             </mesh>
-            {/* Center vertical mullion for wider windows */}
             {ow >= 1.1 && (
               <mesh position={[cx, cy, 0]}>
                 <boxGeometry args={[FRAME_T * 0.7, visH, WALL_T * 0.55]} />
-                <meshStandardMaterial color={WIN_FRAME_COLOR} metalness={0.35} roughness={0.4} transparent />
+                <meshStandardMaterial color={WIN_FRAME_COLOR} metalness={0.45} roughness={0.34} transparent />
               </mesh>
             )}
             {hasTopBar && (
               <mesh position={[cx, op.top - FRAME_T / 2, 0]}>
                 <boxGeometry args={[ow, FRAME_T, WALL_T * 0.72]} />
-                <meshStandardMaterial color={WIN_FRAME_COLOR} metalness={0.35} roughness={0.4} transparent />
+                <meshStandardMaterial color={WIN_FRAME_COLOR} metalness={0.45} roughness={0.34} transparent />
               </mesh>
             )}
-            {/* Semi-transparent glass pane */}
+            {/* Stage 9: Physical window glass pane with realistic clearcoat sheen & HDRI reflection */}
             <mesh position={[cx, cy, 0]} userData={{ glass: true }}>
-              <boxGeometry args={[Math.max(0.05, ow - FRAME_T * 2), Math.max(0.05, visH - FRAME_T), 0.012]} />
-              <meshStandardMaterial color="#cce4f2" roughness={0.1} metalness={0.15} transparent opacity={0.24} depthWrite={false} />
+              <boxGeometry args={[Math.max(0.05, ow - FRAME_T * 2), Math.max(0.05, visH - FRAME_T), 0.014]} />
+              <meshPhysicalMaterial
+                color="#d8eefc"
+                roughness={0.05}
+                metalness={0.08}
+                reflectivity={glassReflectivity}
+                clearcoat={1}
+                clearcoatRoughness={0.04}
+                ior={1.52}
+                envMapIntensity={1.4}
+                transparent
+                opacity={0.28}
+                depthWrite={false}
+              />
             </mesh>
           </group>
         );
@@ -480,7 +868,6 @@ function MepOverlay({ electrical, plumbing, heating, wallH }: { electrical: Elec
   const unitSph = useMemo(() => new THREE.SphereGeometry(0.055, 12, 12), []);
   useEffect(() => () => { unitCyl.dispose(); unitBox.dispose(); unitSph.dispose(); }, [unitCyl, unitBox, unitSph]);
 
-  // 按颜色分组构造变换矩阵，每组只需 1 次 draw call
   const pipeGroups = useMemo(() => {
     const out: PipeSeg[] = [];
     for (const c of electrical.circuits) {
@@ -500,7 +887,6 @@ function MepOverlay({ electrical, plumbing, heating, wallH }: { electrical: Elec
         out.push({ a: s.a, b: s.b, color: col, radius: rad });
       }
     }
-    // Stage 2: optional underfloor heating loops rendered at floor level (y = 0.024)
     if (heating?.enabled && heating.loops.length) {
       for (const loop of heating.loops) {
         for (const s of loop.segments) {
@@ -531,7 +917,6 @@ function MepOverlay({ electrical, plumbing, heating, wallH }: { electrical: Elec
     return [...byColor.entries()];
   }, [electrical, plumbing, heating]);
 
-  // 点位同样按几何 + 颜色合批
   const { boxGroups, sphGroups } = useMemo(() => {
     const boxes = new Map<string, THREE.Matrix4[]>();
     const sphs = new Map<string, THREE.Matrix4[]>();
@@ -598,7 +983,34 @@ function MepOverlay({ electrical, plumbing, heating, wallH }: { electrical: Elec
 
 // ---------------- 家具 ----------------
 
-function Furniture({ p, item, lang, currency, highlight, still, labels, onMove, setDragging, units }: { p: Placement; item: CatalogItem; lang: Lang; currency: { code: string; perCny: number }; highlight: boolean; still?: boolean; labels: HTMLDivElement; onMove?: (uid: string, x: number, z: number) => void; setDragging: (v: boolean) => void; units: Units }) {
+function Furniture({
+  p,
+  item,
+  lang,
+  currency,
+  highlight,
+  selected,
+  still,
+  labels,
+  onMove,
+  onSelect,
+  setDragging,
+  units,
+}: {
+  p: Placement;
+  item: CatalogItem;
+  lang: Lang;
+  currency: { code: string; perCny: number };
+  highlight: boolean;
+  selected?: boolean;
+  still?: boolean;
+  labels: HTMLDivElement;
+  onMove?: (uid: string, x: number, z: number) => void;
+  onSelect?: () => void;
+  setDragging: (v: boolean) => void;
+  units: Units;
+}) {
+  const gl = useThree((s) => s.gl);
   const ref = useRef<THREE.Group>(null);
   const born = useRef(performance.now());
   const [hover, setHover] = useState(false);
@@ -606,7 +1018,9 @@ function Furniture({ p, item, lang, currency, highlight, still, labels, onMove, 
   const dragPos = useRef<{ dx: number; dz: number; x: number; z: number } | null>(null);
   const plane = useMemo(() => new THREE.Plane(new THREE.Vector3(0, 1, 0), 0), []);
   const hit = useMemo(() => new THREE.Vector3(), []);
+  const shadowTex = useMemo(() => contactShadowTexture(gl), [gl]);
   const invalidate = useThree((s) => s.invalidate);
+
   useFrame(({ invalidate: inv }) => {
     const g = ref.current;
     if (!g) return;
@@ -638,8 +1052,12 @@ function Furniture({ p, item, lang, currency, highlight, still, labels, onMove, 
       onPointerOver={(e) => (e.stopPropagation(), !still && setHover(true))}
       onPointerOut={() => setHover(false)}
       onPointerDown={(e) => {
-        if (!onMove || still) return;
+        if ((!onMove && !onSelect) || still) return;
         e.stopPropagation();
+        if (!onMove) {
+          onSelect?.();
+          return;
+        }
         try {
           (e.target as Element & { setPointerCapture: (id: number) => void }).setPointerCapture(e.pointerId);
         } catch {}
@@ -669,7 +1087,12 @@ function Furniture({ p, item, lang, currency, highlight, still, labels, onMove, 
         setDragging(false);
         const nx = Math.round(x * 100) / 100;
         const nz = Math.round(z * 100) / 100;
-        if (Math.hypot(nx - p.x, nz - p.z) >= 0.01) onMove(p.uid, nx, nz);
+        if (Math.hypot(nx - p.x, nz - p.z) >= 0.015) {
+          onMove(p.uid, nx, nz);
+        } else {
+          // Stage 9: clean click without dragging selects this furniture item for the floating context bar
+          onSelect?.();
+        }
       }}
       onPointerCancel={() => {
         if (!dragPos.current) return;
@@ -678,6 +1101,13 @@ function Furniture({ p, item, lang, currency, highlight, still, labels, onMove, 
         setDragging(false);
       }}
     >
+      {/* Stage 9: Subtle contact grounding shadow decal under furniture */}
+      {item.shape !== "rug" && (
+        <mesh position={[0, 0.003, 0]} rotation={[-Math.PI / 2, 0, 0]} raycast={() => null}>
+          <planeGeometry args={[item.w * 1.18, item.d * 1.18]} />
+          <meshBasicMaterial map={shadowTex} transparent opacity={0.44} depthWrite={false} />
+        </mesh>
+      )}
       {item.model ? (
         <Suspense fallback={<Procedural item={item} />}>
           <ModelFit id={item.model} w={item.w} d={item.d} h={item.h} />
@@ -685,22 +1115,23 @@ function Furniture({ p, item, lang, currency, highlight, still, labels, onMove, 
       ) : (
         <Procedural item={item} />
       )}
-      {(hover || highlight || drag) && (
+      {(hover || highlight || drag || selected) && (
         <>
-          <mesh position={[0, 0.006, 0]} rotation={[-Math.PI / 2, 0, 0]}>
-            <planeGeometry args={[item.w + 0.1, item.d + 0.1]} />
-            <meshBasicMaterial color={drag ? "#e07b2a" : "#1772f6"} transparent opacity={0.22} depthWrite={false} />
+          <mesh position={[0, 0.007, 0]} rotation={[-Math.PI / 2, 0, 0]}>
+            <planeGeometry args={[item.w + 0.12, item.d + 0.12]} />
+            <meshBasicMaterial color={drag ? "#e07b2a" : "#2563EB"} transparent opacity={selected ? 0.28 : 0.2} depthWrite={false} />
           </mesh>
-          <SceneLabel layer={labels} position={[0, item.h + 0.3, 0]} title={item.name[lang]} details={`${currency.code} ${local} · ${fmtDims([item.w, item.d, item.h], units)} · ${item.city}`} />
+          <SceneLabel layer={labels} position={[0, item.h + 0.3, 0]} title={item.name[lang]} details={`${item.priceCny > 0 ? `${currency.code} ${local} · ` : ""}${fmtDims([item.w, item.d, item.h], units)} · ${item.city}`} />
         </>
       )}
     </group>
   );
 }
 
-/** 写实模型：按目录尺寸逐轴缩放（目录尺寸按模型原始比例设定，变形很小），底部落地、居中 */
+/** 写实模型（支持内置 /models/<id>/model.glb 与用户自定义上传 /api/designs/.../assets/...）：按目录尺寸逐轴缩放，底部落地、居中 */
 function ModelFit({ id, w, d, h }: { id: string; w: number; d: number; h: number }) {
-  const { scene } = useGLTF(`/models/${id}/model.glb`);
+  const url = id.startsWith("/") || id.startsWith("http") ? id : `/models/${id}/model.glb`;
+  const { scene } = useGLTF(url);
   const invalidate = useThree((s) => s.invalidate);
   const obj = useMemo(() => {
     const o = scene.clone(true);
@@ -710,7 +1141,11 @@ function ModelFit({ id, w, d, h }: { id: string; w: number; d: number; h: number
     const wrap = new THREE.Group();
     o.position.set(-c.x, -box.min.y, -c.z);
     wrap.add(o);
-    wrap.scale.set(w / size.x, h / size.y, d / size.z);
+    wrap.scale.set(
+      size.x > 1e-4 ? w / size.x : 1,
+      size.y > 1e-4 ? h / size.y : 1,
+      size.z > 1e-4 ? d / size.z : 1,
+    );
     o.traverse((m) => {
       if ((m as THREE.Mesh).isMesh) {
         m.castShadow = true;
@@ -725,17 +1160,36 @@ function ModelFit({ id, w, d, h }: { id: string; w: number; d: number; h: number
   return <primitive object={obj} />;
 }
 
-// ---- 程序化家具：圆角体块 + 布料 / 木纹材质 ----
+// ---- 程序化家具：圆角体块 + Stage 9 PBR 布料 / 木纹三贴图材质 ----
 
 function Fabric({ color, coarse }: { color: string; coarse?: boolean }) {
   const gl = useThree((s) => s.gl);
-  const map = useMemo(() => fabric(color, coarse, gl), [color, coarse, gl]);
-  return <meshStandardMaterial map={map} roughness={0.96} envMapIntensity={0.5} />;
+  const pbr = useMemo(() => pbrFabricSet(color, coarse, gl), [color, coarse, gl]);
+  return (
+    <meshStandardMaterial
+      map={pbr.map}
+      bumpMap={pbr.bumpMap}
+      bumpScale={pbr.bumpScale}
+      roughnessMap={pbr.roughnessMap}
+      roughness={pbr.roughness}
+      envMapIntensity={pbr.envMapIntensity}
+    />
+  );
 }
 function Wood({ color }: { color: string }) {
   const gl = useThree((s) => s.gl);
-  const map = useMemo(() => woodGrain(color, gl), [color, gl]);
-  return <meshStandardMaterial map={map} roughness={0.55} envMapIntensity={0.8} />;
+  const pbr = useMemo(() => pbrWoodGrainSet(color, gl), [color, gl]);
+  return (
+    <meshStandardMaterial
+      map={pbr.map}
+      bumpMap={pbr.bumpMap}
+      bumpScale={pbr.bumpScale}
+      roughnessMap={pbr.roughnessMap}
+      roughness={pbr.roughness}
+      metalness={pbr.metalness}
+      envMapIntensity={pbr.envMapIntensity}
+    />
+  );
 }
 
 function RB({ size, pos, r = 0.03, children }: { size: [number, number, number]; pos: [number, number, number]; r?: number; children: React.ReactNode }) {
@@ -807,11 +1261,9 @@ function Procedural({ item }: { item: CatalogItem }) {
           <RB size={[w - 0.08, 0.22, d - 0.12]} pos={[0, frameH + 0.1, 0.03]} r={0.07}>
             <meshStandardMaterial color="#f7f5f0" roughness={1} />
           </RB>
-          {/* 被子 */}
           <RB size={[w - 0.02, 0.07, d * 0.62]} pos={[0, frameH + 0.24, d * 0.17]} r={0.035}>
             <Fabric color={isWoody(item.material) ? "#d9d2c3" : "#cfd3d8"} />
           </RB>
-          {/* 床头 */}
           <RB size={[w + 0.04, h, 0.1]} pos={[0, h / 2, -d / 2 + 0.05]} r={0.04}>
             {isWoody(item.material) ? <Wood color={darker(color, 0.92)} /> : <Fabric color={color} />}
           </RB>
@@ -832,7 +1284,7 @@ function Procedural({ item }: { item: CatalogItem }) {
           <group>
             <mesh position={[0, h - top / 2, 0]} castShadow receiveShadow>
               <cylinderGeometry args={[w / 2, w / 2, top, 64]} />
-              {isWoody(item.material) ? <Wood color={color} /> : <meshStandardMaterial color={color} roughness={0.25} />}
+              {isWoody(item.material) ? <Wood color={color} /> : <meshStandardMaterial color={color} roughness={0.25} envMapIntensity={1} />}
             </mesh>
             <mesh position={[0, (h - top) / 2, 0]} castShadow>
               <cylinderGeometry args={[0.05, 0.16, h - top, 32]} />
@@ -896,7 +1348,6 @@ function Procedural({ item }: { item: CatalogItem }) {
               <Wood color={darker(color, 0.92)} />
             </RB>
           ))}
-          {/* 书 */}
           {[1, 2, 3].map((i) =>
             Array.from({ length: 6 }).map((_, j) => (
               <mesh key={`${i}-${j}`} position={[-w / 2 + 0.08 + j * 0.06, (i * (h - 0.025)) / 5 + 0.13, 0]} castShadow>
