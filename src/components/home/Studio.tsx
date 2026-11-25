@@ -40,6 +40,19 @@ import { useActionDialog } from "./ActionDialog";
 import { fmtArea, fmtDims, fmtVolume, unitsOf } from "@/lib/home/units";
 import { issueKey, suggestFixes } from "@/lib/home/fixes";
 import type { Household, Units } from "@/lib/home/types";
+// Demo Mode
+import {
+  createInitialDemoState,
+  enrichDesignForDemo,
+  getDemoStep,
+  jumpToDemoStep,
+  nextDemoStep,
+  prevDemoStep,
+  shouldAutoStartDemo,
+  toggleDemoPlay,
+  type DemoPlaybackState,
+} from "@/lib/home/demoScript";
+import { DemoDirector } from "./DemoDirector";
 
 const Scene3D = dynamic(() => import("./Scene3D"), { ssr: false, loading: () => <div className="scene-loading">3D…</div> });
 const ElectricalPanel = dynamic(() => import("./ElectricalPanel").then((m) => m.ElectricalPanel), { ssr: false, loading: () => <div className="scene-loading">…</div> });
@@ -305,6 +318,13 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
   const dElectric = st?.design.electric;
   const dMarket = st?.design.market;
 
+  // Demo Mode: guided interactive walkthrough state & non-destructive in-memory enrichment
+  const [demo, setDemo] = useState<DemoPlaybackState>(() => createInitialDemoState(false));
+  const demoAutoInitRef = useRef(false);
+  const demoPromptSetRef = useRef(false);
+  const demoStep = demo.active ? getDemoStep(demo.stepIndex) : null;
+  const demoHighlight = demoStep?.action.highlightTarget ?? null;
+
   // Clear live draft overlays when active design changes or tool switches away
   const activeDesignId = st?.design.id;
   useEffect(() => {
@@ -314,10 +334,74 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
     setPreviewLighting(null);
   }, [activeDesignId]);
 
-  const effectiveTiling = previewTiling ?? st?.design.tiling;
-  const effectiveCabinets = previewCabinets ?? st?.design.cabinets;
-  const effectiveCeilingWall = previewCeilingWall ?? st?.design.ceilingWall;
-  const effectiveLighting = previewLighting ?? st?.design.lighting;
+  const demoDesign = useMemo(
+    () => (demo.active && readyPlan && st ? enrichDesignForDemo(readyPlan, st.design, demoStep ?? undefined) : null),
+    [demo.active, readyPlan, st, demoStep],
+  );
+
+  const effectiveTiling = previewTiling ?? demoDesign?.tiling ?? st?.design.tiling;
+  const effectiveCabinets = previewCabinets ?? demoDesign?.cabinets ?? st?.design.cabinets;
+  const effectiveCeilingWall = previewCeilingWall ?? demoDesign?.ceilingWall ?? st?.design.ceilingWall;
+  const effectiveLighting = previewLighting ?? demoDesign?.lighting ?? st?.design.lighting;
+
+  const startDemo = useCallback(() => {
+    setPreviewTiling(null);
+    setPreviewCabinets(null);
+    setPreviewCeilingWall(null);
+    setPreviewLighting(null);
+    setDemo(createInitialDemoState(true));
+  }, []);
+
+  // Demo Mode: strict read-only exit always navigates cleanly back to Homepage "/" (never hands over demo design for editing)
+  const exitDemo = useCallback(() => {
+    setDemo(createInitialDemoState(false));
+    setPreviewTiling(null);
+    setPreviewCabinets(null);
+    setPreviewCeilingWall(null);
+    setPreviewLighting(null);
+    if (demoPromptSetRef.current) {
+      resetDraft("");
+      demoPromptSetRef.current = false;
+    }
+    location.href = "/";
+  }, [resetDraft]);
+
+  useEffect(() => {
+    if (demoAutoInitRef.current || !readyPlan) return;
+    demoAutoInitRef.current = true;
+    if (shouldAutoStartDemo(location.search)) {
+      setDemo(createInitialDemoState(true));
+    }
+  }, [readyPlan]);
+
+  useEffect(() => {
+    if (!demo.active || !readyPlan) return;
+    const step = getDemoStep(demo.stepIndex);
+    const act = step.action;
+    if (planMenuRef.current) planMenuRef.current.open = false;
+    if (prefsMenuRef.current) prefsMenuRef.current.open = false;
+    setPhotoRoom(null);
+    setViewport(act.viewport);
+    setTour3d(Boolean(act.tour3d));
+    setActiveTool(act.activeTool);
+    setDrawerWide(Boolean(act.drawerWide));
+    if (act.homeSub) setHomeSub(act.homeSub);
+    if (act.styleSub) setStyleSub(act.styleSub);
+    if (act.decorSub) setDecorSub(act.decorSub);
+    if (act.budgetTab) selectTab(act.budgetTab);
+    setCutaway(act.cutaway);
+    setXray(act.xray);
+    setChatOpen(act.copilotOpen);
+    setMobileSheet(null);
+    if (act.lightingMood) setPreviewLighting(null);
+    if (act.copilotSamplePrompt) {
+      resetDraft(act.copilotSamplePrompt[lang]);
+      demoPromptSetRef.current = true;
+    } else if (demoPromptSetRef.current) {
+      resetDraft("");
+      demoPromptSetRef.current = false;
+    }
+  }, [demo.active, demo.stepIndex, readyPlan, lang, selectTab, resetDraft]);
 
   const needMepForAudit = activeTool === "budget" && tab === "check";
   const elecPlan = useMemo(() => {
@@ -533,7 +617,8 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
   }, [designId, viewport]);
 
   async function update(state: State, body: DesignPatch) {
-    if (savingRef.current) return null;
+    // Demo Mode: strictly read-only — never persist mutations to SQLite during guided demo
+    if (savingRef.current || demo.active) return null;
     savingRef.current = true;
     setSaving(true);
     setError("");
@@ -649,13 +734,13 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
   }
 
   async function renamePlan(current: PlanSummary | undefined) {
-    if (!st) return;
+    if (!st || locked) return;
     const title = await askPrompt(t("namePrompt"), current?.title ?? "");
     if (title !== null) await patch({ title });
   }
 
   async function deletePlan() {
-    if (!st || !home || home.plans.length < 2 || !(await askConfirm(t("confirmDeletePlan"), { danger: true }))) return;
+    if (!st || !home || locked || home.plans.length < 2 || !(await askConfirm(t("confirmDeletePlan"), { danger: true }))) return;
     const r = await fetch(`/api/designs/${st.design.id}`, { method: "DELETE" });
     if (!r.ok) return setError((await r.json()).error ?? `HTTP ${r.status}`);
     const next = home.plans.find((p) => p.id !== st.design.id)!;
@@ -664,7 +749,7 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
   }
 
   async function renameHome() {
-    if (!home) return;
+    if (!home || locked) return;
     const name = await askPrompt(t("namePrompt"), home.name);
     if (name === null) return;
     const r = await fetch(`/api/homes/${homeId}`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name }) });
@@ -789,7 +874,8 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
   // ---------- 对话 ----------
   async function send(text: string, base?: State) {
     const current = base ?? st;
-    if (!current || pending || savingRef.current || !text.trim()) return;
+    // Demo Mode: strictly read-only — never fire chat / LLM mutations during guided demo
+    if (!current || pending || savingRef.current || demo.active || !text.trim()) return;
     let queuedExport: ChatArtifact | undefined;
     const rooms = base ? [] : scope;
     const controller = new AbortController();
@@ -878,7 +964,8 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
   }
 
   const isDemoReadOnly = !!home?.isDemo;
-  const locked = !!pending || saving || isDemoReadOnly;
+  // Demo Mode: keep entire Studio strictly read-only while guided demo is active
+  const locked = !!pending || saving || isDemoReadOnly || demo.active;
   const sendRef = useRef(send);
   sendRef.current = send;
   const moveItemRef = useRef(moveItem);
@@ -1057,6 +1144,12 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
           <Icon name="close" size={16} />
         </button>
       </div>
+      {/* Demo Mode: sample prompt preview notice */}
+      {demo.active && demoStep?.action.copilotSamplePrompt && (
+        <div className="demo-copilot-banner" data-testid="demo-copilot-preview" role="status">
+          <span>✨ {t("demoCopilotPreviewBadge")}</span>
+        </div>
+      )}
       <div className="chat-log" ref={chatLog} aria-live="polite">
         {!design.messages.length && !pending && (
           <>
@@ -1219,7 +1312,7 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
             readyPlan ? (
               <ThemeSandboxPanel
                 fp={readyPlan}
-                design={design}
+                design={demoDesign ?? design}
                 lang={lang}
                 locked={locked}
                 onApply={async (nextDesign, summaryText) => {
@@ -1301,9 +1394,9 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
           {!readyPlan ? (
             <div className="soft-card"><p className="muted small">{t("awaitingStage")}</p></div>
           ) : decorSub === "tiling" ? (
-            <TilingPanel fp={readyPlan} design={design} lang={lang} catalog={catalog} locked={locked} onSave={(tiling) => patch({ tiling })} onPreview={setPreviewTiling} />
+            <TilingPanel fp={readyPlan} design={demoDesign ?? design} lang={lang} catalog={catalog} locked={locked} onSave={(tiling) => patch({ tiling })} onPreview={setPreviewTiling} />
           ) : decorSub === "ceiling_wall" ? (
-            <CeilingWallPanel fp={readyPlan} design={design} lang={lang} catalog={catalog} locked={locked} onSave={(ceilingWall) => patch({ ceilingWall })} onPreview={setPreviewCeilingWall} />
+            <CeilingWallPanel fp={readyPlan} design={demoDesign ?? design} lang={lang} catalog={catalog} locked={locked} onSave={(ceilingWall) => patch({ ceilingWall })} onPreview={setPreviewCeilingWall} />
           ) : (
             <OpeningsLevelsPanel fp={readyPlan} design={design} lang={lang} locked={locked} onSaveOpenings={(openings) => patch({ openings })} onSaveLevels={(levels) => patch({ levels })} />
           )}
@@ -1313,7 +1406,7 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
 
     if (tool === "cabinets") {
       return readyPlan ? (
-        <CabinetStudio fp={readyPlan} design={design} lang={lang} locked={locked} onSave={(cabinets) => patch({ cabinets })} onPreview={setPreviewCabinets} />
+        <CabinetStudio fp={readyPlan} design={demoDesign ?? design} lang={lang} locked={locked} onSave={(cabinets) => patch({ cabinets })} onPreview={setPreviewCabinets} />
       ) : (
         <div className="soft-card"><p className="muted small">{t("awaitingStage")}</p></div>
       );
@@ -1323,7 +1416,7 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
       return readyPlan ? (
         <LightingPanel
           fp={readyPlan}
-          design={design}
+          design={demoDesign ?? design}
           catalog={catalog}
           lang={lang}
           locked={locked}
@@ -1646,6 +1739,7 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
             <button
               key={mode}
               type="button"
+              className={mode === "plan" && demoHighlight === "viewport-2d" ? "demo-spotlight" : undefined}
               aria-pressed={viewport === mode}
               disabled={!readyPlan}
               data-viewport={mode}
@@ -1657,8 +1751,25 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
           ))}
         </nav>
 
-        {/* Right: Unified Budget Pill + Single Preferences Popover + Export CTA */}
+        {/* Right: Demo Trigger + Unified Budget Pill + Single Preferences Popover + Export CTA */}
         <div className="studio-head-end wb-top-right">
+          {/* Demo Mode */}
+          <button
+            type="button"
+            className={`wb-demo-trigger${demo.active ? " active" : ""}`}
+            aria-pressed={demo.active}
+            disabled={!readyPlan}
+            title={demo.active ? t("demoExit") : t("heroCtaGuidedDemo")}
+            aria-label={demo.active ? t("topbarDemoActive") : t("topbarDemoTrigger")}
+            data-testid="topbar-demo-trigger"
+            onClick={() => (demo.active ? exitDemo() : startDemo())}
+          >
+            <svg width={11} height={11} viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+              <path d="M7 4.8v14.4c0 .7.8 1.1 1.4.7l11.2-7.2a.85.85 0 0 0 0-1.4L8.4 4.1A.85.85 0 0 0 7 4.8z" />
+            </svg>
+            <span>{demo.active ? t("topbarDemoActive") : t("topbarDemoTrigger")}</span>
+          </button>
+
           <button
             type="button"
             className={`wb-budget-pill${activeTool === "budget" ? " active" : ""}`}
@@ -1707,14 +1818,14 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
             </div>
           </details>
 
-          <a className="btn-pill primary small wb-export-cta" href={`/d/${design.id}`} target="_blank" rel="noreferrer">
+          <a className={`btn-pill primary small wb-export-cta${demoHighlight === "topbar-export" ? " demo-spotlight" : ""}`} href={`/d/${design.id}`} target="_blank" rel="noreferrer">
             <Icon name="download" size={14} />
             <span>{t("exportDeliver")}</span>
           </a>
         </div>
       </header>
 
-      {isDemoReadOnly && (
+      {isDemoReadOnly && !demo.active && (
         <div className="demo-banner" role="status">
           <span>✨ {t("demoReadOnlyBanner")}</span>
           <button type="button" className="btn-pill primary small" disabled={cloningDemo} onClick={() => void cloneThisDemo()}>
@@ -1920,6 +2031,21 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
               </div>
             )}
 
+            {/* Demo Mode: Floating Interactive Full-Flow Demo Director Overlay */}
+            {demo.active && readyPlan && (
+              <DemoDirector
+                lang={lang}
+                stepIndex={demo.stepIndex}
+                playing={demo.playing}
+                withCopilot={chatOpen}
+                onPrev={() => setDemo((s) => prevDemoStep(s))}
+                onNext={() => setDemo((s) => nextDemoStep(s))}
+                onJump={(idx) => setDemo((s) => jumpToDemoStep(s, idx))}
+                onTogglePlay={() => setDemo((s) => toggleDemoPlay(s))}
+                onExit={exitDemo}
+              />
+            )}
+
             {/* Bottom Floating Bar: Left = AI Copilot Trigger, Right/Center = Compact Canvas Viewport Controls */}
             {viewport !== "photo" && (
               <div className="wb-canvas-bottom">
@@ -1942,7 +2068,7 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
                 )}
 
                 {(viewport === "design" || viewport === "plan") && readyPlan && (
-                  <div className="stage-badge wb-canvas-controls" role="toolbar" aria-label={t("plan")}>
+                  <div className={`stage-badge wb-canvas-controls${demoHighlight === "controls-mep-cutaway" ? " demo-spotlight" : ""}`} role="toolbar" aria-label={t("plan")}>
                     <button
                       type="button"
                       className={`xray-btn${xray ? " on" : ""}`}

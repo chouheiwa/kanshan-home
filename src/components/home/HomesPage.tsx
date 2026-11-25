@@ -5,6 +5,7 @@ import { useEffect, useMemo, useState } from "react";
 import type { HomeSummary, PlanSummary } from "@/lib/home/summary";
 import type { Lang } from "@/lib/home/types";
 import { fmtArea } from "@/lib/home/units";
+import { appendDemoQuery } from "@/lib/home/demoScript"; // Demo Mode
 import { useActionDialog } from "./ActionDialog";
 import { Brand, Icon, LangSwitch, PlanOutlineSvg, ago, checkLabel, count, money, useLang, type IconName, type Translate } from "./ui";
 
@@ -154,9 +155,9 @@ export default function HomesPage() {
     }
   }
 
-  async function launchShowroom(spec: ShowroomCardSpec) {
+  async function launchShowroom(spec: ShowroomCardSpec, opts?: { demo?: boolean; launchKey?: string }) {
     if (launching) return;
-    setLaunching(spec.id);
+    setLaunching(opts?.launchKey ?? spec.id);
     setError("");
     try {
       const createRes = await fetch("/api/homes", {
@@ -181,12 +182,10 @@ export default function HomesPage() {
           lang,
         }),
       });
-      if (starterRes.ok) {
-        const starter = await starterRes.json();
-        location.href = `/h/${created.home.id}?plan=${starter.design.id}`;
-        return;
-      }
-      location.href = `/h/${created.home.id}?plan=${created.design.id}`;
+      const baseUrl = starterRes.ok
+        ? `/h/${created.home.id}?plan=${(await starterRes.json()).design.id}`
+        : `/h/${created.home.id}?plan=${created.design.id}`;
+      location.href = opts?.demo ? appendDemoQuery(baseUrl) : baseUrl;
     } catch (e) {
       setError((e as Error).message);
       setLaunching(null);
@@ -201,6 +200,33 @@ export default function HomesPage() {
       return;
     }
     await launchShowroom(SHOWROOMS[0]);
+  }
+
+  // Demo Mode: one-click entry into the live 8-step read-only guided interactive Studio walkthrough
+  async function openGuidedDemo() {
+    if (launching) return;
+    setLaunching("guided-demo");
+    setError("");
+    try {
+      let list = homes;
+      if (list === null) {
+        const r = await fetch("/api/homes");
+        if (r.ok) {
+          list = (await r.json()).homes as HomeSummary[];
+          setHomes(list);
+        }
+      }
+      const existingDemo = list?.find((h) => h.isDemo) ?? list?.[0];
+      if (existingDemo) {
+        location.href = appendDemoQuery(homeLink(existingDemo, latestPlan(existingDemo)));
+        return;
+      }
+      setLaunching(null);
+      await launchShowroom(SHOWROOMS[0], { demo: true, launchKey: "guided-demo" });
+    } catch (e) {
+      setError((e as Error).message);
+      setLaunching(null);
+    }
   }
 
   const recent = useMemo(
@@ -294,6 +320,19 @@ export default function HomesPage() {
                 >
                   <Icon name="cube" size={16} />
                   <span>{launching === SHOWROOMS[0].id ? t("heroOpeningDemo") : t("heroCtaDemo")}</span>
+                </button>
+                {/* Demo Mode */}
+                <button
+                  type="button"
+                  className="btn-pill ghost large kh-hero-demo-btn"
+                  disabled={launching !== null}
+                  data-testid="hero-guided-demo-btn"
+                  onClick={() => void openGuidedDemo()}
+                >
+                  <svg width={14} height={14} viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                    <path d="M7 4.8v14.4c0 .7.8 1.1 1.4.7l11.2-7.2a.85.85 0 0 0 0-1.4L8.4 4.1A.85.85 0 0 0 7 4.8z" />
+                  </svg>
+                  <span>{launching === "guided-demo" ? t("heroOpeningGuidedDemo") : t("heroCtaGuidedDemo")}</span>
                 </button>
               </div>
               <div className="kh-hero-badges">

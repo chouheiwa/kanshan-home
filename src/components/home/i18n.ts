@@ -745,6 +745,26 @@ export const T = {
     "zh-Hant": "新建我的戶型項目",
     ja: "新規プロジェクトを作成",
   },
+  // Demo Mode
+  heroCtaGuidedDemo: { en: "Watch Full-Flow Demo", "zh-Hans": "观看全流程演示", "zh-Hant": "觀看全流程演示", ja: "全フローデモを見る" },
+  heroOpeningGuidedDemo: { en: "Launching Demo…", "zh-Hans": "正在启动演示…", "zh-Hant": "正在啟動演示…", ja: "デモを起動中…" },
+  topbarDemoTrigger: { en: "Demo", "zh-Hans": "演示", "zh-Hant": "演示", ja: "デモ" },
+  topbarDemoActive: { en: "Demo (Read-Only)", "zh-Hans": "演示中（只读）", "zh-Hant": "演示中（唯讀）", ja: "デモ中（閲覧専用）" },
+  demoModeLabel: { en: "Demo Mode (Read-Only)", "zh-Hans": "演示模式（只读）", "zh-Hant": "演示模式（唯讀）", ja: "デモモード（閲覧専用）" },
+  demoPrev: { en: "Previous", "zh-Hans": "上一步", "zh-Hant": "上一步", ja: "前へ" },
+  demoNext: { en: "Next", "zh-Hans": "下一步", "zh-Hant": "下一步", ja: "次へ" },
+  demoPlay: { en: "Auto-Play", "zh-Hans": "自动播放", "zh-Hant": "自動播放", ja: "自動再生" },
+  demoPause: { en: "Pause", "zh-Hans": "暂停", "zh-Hant": "暫停", ja: "一時停止" },
+  demoReplay: { en: "Replay", "zh-Hans": "重播演示", "zh-Hant": "重播演示", ja: "最初から再生" },
+  demoExit: { en: "Exit Demo", "zh-Hans": "退出演示", "zh-Hant": "退出演示", ja: "デモを終了" },
+  demoCreateMyHome: { en: "Create My New Home", "zh-Hans": "创建我的新房屋", "zh-Hant": "建立我的新房屋", ja: "自分の住まいを作成" },
+  demoStepJump: { en: "Jump to demo step", "zh-Hans": "跳转至演示步骤", "zh-Hant": "跳轉至演示步驟", ja: "デモステップへ移動" },
+  demoCopilotPreviewBadge: {
+    en: "Read-Only Demo · Sample prompt previewed below (never auto-billed)",
+    "zh-Hans": "只读演示预览 · 已预填业主示例提问（不会自动调用付费 AI 接口）",
+    "zh-Hant": "唯讀演示預覽 · 已預填業主示例提問（不會自動呼叫付費 AI 介面）",
+    ja: "閲覧専用デモ · 質問プロンプト例をプレビュー中（自動課金なし）",
+  },
 } satisfies Record<string, Record<Lang, string>>;
 
 /** 开场示例：按当前市场的货币和地名生成，预算约合人民币 3.3 万 */
