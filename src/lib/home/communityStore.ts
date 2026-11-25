@@ -10,7 +10,7 @@ export async function estateMembers(estateId: string): Promise<EstateMember[]> {
 
 // ---------- 社群画廊（自愿、匿名） ----------
 // 业主把自己方案的效果图分享进同楼盘画廊：只出现效果图、户型和取整预算，没有名字、方案 id 或链接。
-import { listJobs } from "../render/jobs";
+import { listJobs } from "./aiRender/store"; // Stage 10
 import { computeBudget } from "./budget";
 import { designFloorplan } from "./floorplan";
 import type { Estate } from "./estates";

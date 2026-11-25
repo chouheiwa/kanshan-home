@@ -17,7 +17,7 @@
 ⑤ 下单前检查       电器认证和插头、能否进门进电梯、床垫尺寸、湿热气候、天然纤维检疫、易碎件、组屋防空房、家庭成员安全
                    每类提示配知乎上的相关讨论和一句逐字核对过的过来人原话
 ⑥ 方案对比         省钱版 / 当前 / 品质版，或输入目标预算自动换款（支持按选中房间局部换款）
-⑦ 效果图           服务器上 Blender Cycles 渲染（M 系列 GPU 预览约 15 秒）
+⑦ 效果图与视频     几何约束 AI 10 秒快渲（含局部涂抹重绘）、毛坯照一键翻新、5 阶段水电生长与 3D 漫游视频导出（纯 Web/TS，零外部渲染器依赖）
 ⑧ 导出             给自己的采购清单（可存 PDF、可发只读分享链接）+ 给每间工厂的简体中文询价单
 ⑨ 落单             入住日倒排时间线、订单进度；工厂在线回价 / 贴微信回复 → 逐项审阅 → 按实价算到岸价
                    验货清单、到货验收清单；「配家实录」一键复制并打开知乎写文章，附可以去回答的知乎问题
@@ -59,7 +59,7 @@ npm run test:e2e                # Playwright 端到端浏览器测试（自动�
 - **接口限流**：大模型、知乎、渲染、新建数据等接口按 IP 和方案限流，`RATE_LIMIT=0` 关闭；直接公网暴露时可设 `TRUST_PROXY=0` 防止伪造 `X-Forwarded-For`。
 - **繁体文案**：新文案的繁体一栏写 `"@auto"`，运行 `npm run fill-hant` 从简体生成。
 - **可选本地 MCP 服务**：`npm run mcp -- --design <design_id>` 启动零依赖 JSON-RPC 2.0 stdio MCP 服务，供 Antigravity / Claude / Cursor 等外部 AI 工具安全调用确定性算量、排砖、定制柜、空间净空与到岸价引擎，详见 [docs/mcp.md](docs/mcp.md)。
-- 效果图需要安装 Blender，见下文「效果图」。演示脚本见 `docs/demo.md`，开发过程见 `docs/devlog.md`。
+- 效果图与视频导出 100% 纯 Web / TypeScript 原生运行，开箱即用无需安装本地渲染器或 ffmpeg，见下文「效果图与视频导出」。演示脚本见 `docs/demo.md`，开发过程见 `docs/devlog.md`。
 
 ## 知乎在产品里做什么
 
@@ -154,23 +154,23 @@ src/lib/gloss.ts               知乎原话英 / 日译文（缓存 7 天）
 src/lib/zhihu.ts               知乎开放平台（HTTP 或 zhihu-cli）；evidence.ts 挑原话和逐字核对
 src/lib/zhihuSignals.ts        风险提示的知乎讨论、可以回答的问题
 src/lib/rateLimit.ts           接口限流
-src/lib/render/                效果图：scene.ts（设计 → Blender 场景）、jobs.ts（任务队列和缓存）
+src/lib/home/aiRender/         AI 10 秒快渲、Sobel 结构引导、局部重绘、毛坯照翻新与渲染产物存储
+src/lib/home/videoExport.ts    Catmull-Rom 3D 漫游相机轨迹、5 阶段水电生长时间轴与浏览器视频导出
 src/app/                       页面：/（我的房屋）、/homes/new、/h/[id]（工作台）、/d/[id]（导出）、
                                /s/[token]（只读分享）、/q/[token]（工厂回价）、/f/[token]（工厂工作台）、/e/[id]（同楼盘社群）、
                                /dev/factories（演示入口，只在开发环境或 KANSHAN_DEMO=1 时开放）
 src/components/home/           工作台界面、3D 视图（react-three-fiber）、各卡片和面板
 scripts/                       单元测试（*.test.ts）、智能体回归、逐项验收、楼盘录入、繁体生成等
-render/render_scene.py         Blender Cycles 渲染脚本（自动探测 Metal / OptiX / CUDA / HIP / CPU）
 ```
 
-## 效果图（后端渲染）
+## 效果图与视频导出（纯 Web / AI 管线）
 
-效果图由服务器上的 Blender 渲染，浏览器只负责提交任务和等图。
+效果图工作区完全基于原生 TypeScript + Canvas + `sharp` 实现，**无需安装本地渲染器或 ffmpeg**，包含三大工作流：
 
-- 安装 [Blender](https://www.blender.org/download/)，已在 5.2 LTS 上测试。macOS 默认路径是 `/Applications/Blender.app/Contents/MacOS/Blender`，其他位置用环境变量 `BLENDER_BIN` 指定。
-- 下载渲染素材（Poly Haven，CC0，不入库）：`python3 scripts/fetch-render-assets.py`，包括地板、瓷砖、橡木饰面三套贴图和天空 HDRI（`kloofendal_48d_partly_cloudy_puresky`）。
-- 单独测试：`Blender -b --factory-startup -P render/render_scene.py -- scene.json`。
-- Apple M5 实测：预览约 15 秒，高清约 70 秒。首次运行要编译 GPU 内核，约 4 分钟。Intel 版 Blender 用 CPU 渲染，一张预览约 7 分钟。
+- **AI 10 秒快渲 & 局部涂抹重绘**：提取当前房间真实户型尺寸、材质与 Sobel 线稿/深度结构引导，提供 6 套精选风格预设与交互式局部笔刷重绘，生成前后对比拉杆与 PNG 下载。
+- **毛坯照一键翻新（Virtual Staging）**：上传手机实拍毛坯房照片（或一键载入示范毛坯图），锁定原有建筑结构生成翻新前后对比与对应主材造价估算。
+- **漫游与水电生长视频**：自动生成无穿墙 Catmull-Rom 室间相机漫游轨迹与 5 阶段水电生长动画，支持浏览器直接录制导出 `.webm` 视频。
+- 未配置付费生图 API Key 时自动启用内置「工作台电影级质感引擎」；如需对接云端生图模型，在 `.env.local` 配置 `AI_RENDER_API_KEY`（及可选 `AI_RENDER_BASE_URL` / `AI_RENDER_MODEL`）即可。
 
 ## 导入自己的户型
 

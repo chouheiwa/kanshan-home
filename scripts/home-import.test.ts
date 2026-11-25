@@ -42,21 +42,21 @@ test("a PNG drawing becomes scaled rooms and thick-wall clues without a vision m
   await assert.rejects(readUploadedPlan(png, "png"), /width/i);
 });
 
-test("the agent saves validated finishes and the 360° render uses the imported room", async () => {
+test("the agent saves validated finishes and the AI render prompt uses the imported room", async () => {
   const { runTool } = await import("../src/lib/agent/tools");
-  const { buildRenderScene } = await import("../src/lib/render/scene");
+  const { buildArchitecturalPrompt } = await import("../src/lib/home/aiRender");
   const plan = parseDxf(drawing);
   const design: import("../src/lib/home/types").Design = {
     id: "fixture", createdAt: 0, market: "SG", lang: "en", importedFloorplan: plan, placements: [], messages: [], notes: [],
   };
   const ctx = { design, zhihuCalls: 0 };
   await runTool("set_finishes", { wallColor: "#EFE3D1", wallpaper: "stripe", floor: "walnut" }, ctx);
-  const scene = buildRenderScene(design, plan.rooms[1].id, "panorama", "preview.png");
-  assert.deepEqual(scene.finishes, { wallColor: "#efe3d1", wallpaper: "stripe", floor: "walnut" });
-  assert.equal(scene.camera.panorama, true);
-  assert.equal(scene.quality.width, 2 * scene.quality.height);
-  assert.equal(scene.rooms[1].kind, "kitchen");
-  assert.equal(scene.windows.length, 0);
+  assert.deepEqual(design.finishes, { wallColor: "#efe3d1", wallpaper: "stripe", floor: "walnut" });
+  const bundle = buildArchitecturalPrompt(design, plan, { roomId: plan.rooms[1].id, style: "cream_wood" });
+  assert.equal(bundle.roomId, plan.rooms[1].id);
+  assert.equal(plan.rooms[1].kind, "kitchen");
+  assert.match(bundle.prompt, /#efe3d1/);
+  assert.match(bundle.prompt, /walnut flooring/);
   await assert.rejects(runTool("set_finishes", { wallColor: "invalid", wallpaper: "plain", floor: "oak" }, ctx));
 });
 

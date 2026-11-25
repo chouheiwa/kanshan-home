@@ -899,10 +899,10 @@ export const HELP_FAQS: readonly HelpFaqItem[] = [
       ja: "3D空間・720°ツアー・パースの違いは何ですか？高性能なGPUが必要ですか？",
     },
     answer: {
-      en: "No dedicated GPU is needed. 3D View & 2D Plan run lightweight WebGL right in your browser for instant dragging and X-ray inspection; 720° Tour switches smoothly between doorway hotspots across rooms; and Render generates high-resolution photorealistic lighting images on the server (including Blender Cycles when enabled) without heating up your laptop or phone.",
-      "zh-Hans": "普通笔记本和手机浏览器都能流畅使用，不需要独立显卡。「3D 实景 / 2D 平面」是浏览器实时轻量预览，方便秒级拖拽摆位与水电透视；「720° 漫游」支持在房间门口热点间沉浸式穿梭看全屋；「效果图」则由服务端渲染（支持接入 Blender 写实光影）输出高清成图，不吃本地显卡。",
-      "zh-Hant": "普通手提電腦和手機瀏覽器都能流暢使用，不需要獨立顯卡。「3D 實景 / 2D 平面」是瀏覽器即時輕量預覽，方便秒級拖拽擺位與水電透視；「720° 漫遊」支援在房間門口熱點間沉浸式穿梭看全屋；「效果圖」則由伺服端渲染（支援接入 Blender 寫實光影）輸出高清成圖，不吃本地顯卡。",
-      ja: "専用GPUは不要です。「3D空間・2D平面」はブラウザ上で軽快に編集でき、「720°ツアー」は部屋間をスムーズに散策可能。「パース」はサーバー側で高精細な光影レンダリング（Blender対応）を生成するため、PCやスマホに負荷をかけません。",
+      en: "No dedicated GPU or local renderer is needed. 3D View & 2D Plan run lightweight WebGL right in your browser for instant dragging and X-ray inspection; 720° Tour switches smoothly between doorway hotspots across rooms; and Render Studio delivers geometry-constrained AI 10-second photoreal renders (with local brush mask redraw), raw-room Virtual Staging, and browser-exported Walkthrough & 5-stage MEP Growth videos directly on the web.",
+      "zh-Hans": "普通笔记本和手机浏览器都能流畅使用，无需独立显卡或任何本地渲染软件。「3D 实景 / 2D 平面」是浏览器实时轻量预览，方便秒级拖拽摆位与水电透视；「720° 漫游」支持在房间门口热点间沉浸式穿梭看全屋；「效果图」内置几何约束 AI 10 秒快渲（含局部涂抹重绘）、毛坯照一键翻新以及浏览器直出漫游与水电 5 阶段生长视频。",
+      "zh-Hant": "普通手提電腦和手機瀏覽器都能流暢使用，無需獨立顯卡或任何本機渲染軟件。「3D 實景 / 2D 平面」是瀏覽器即時輕量預覽，方便秒級拖拽擺位與水電透視；「720° 漫遊」支援在房間門口熱點間沉浸式穿梭看全屋；「效果圖」內置幾何約束 AI 10 秒快渲（含局部塗抹重繪）、毛坯照一鍵翻新以及瀏覽器直出漫遊與水電 5 階段生長影片。",
+      ja: "専用GPUや外部レンダラーは一切不要です。「3D空間・2D平面」はブラウザ上で軽快に編集でき、「720°ツアー」は部屋間をスムーズに散策可能。「パース」ではジオメトリ制約AI 10秒レンダリング（部分マスク再描画対応）、スケルトン写真一括改装、ウォークスルー＆設備5段階成長動画の書き出しまでWeb上で完結します。",
     },
   },
   {

@@ -8,7 +8,7 @@ import { exportConstructionPackDxf, exportConstructionPackPdf } from "../src/lib
 import { PRESETS } from "../src/lib/home/presets";
 import { applyStyleTheme } from "../src/lib/home/themes/apply";
 import { RESULT_KINDS, type Design } from "../src/lib/home/types";
-import { buildRenderScene } from "../src/lib/render/scene";
+import { buildArchitecturalPrompt } from "../src/lib/home/aiRender";
 import { TOOL_LABEL } from "../src/components/home/i18n";
 
 function sampleDesign(): Design {
@@ -102,27 +102,20 @@ test("Phase II integration: applyStyleTheme coordinates ceilingWall & lighting a
   assert.equal(minimalLiving.coveLed, true);
 });
 
-test("Phase II integration: buildRenderScene serializes optional ceilingWall & lighting cleanly", () => {
+test("Phase II integration: buildArchitecturalPrompt serializes optional ceilingWall & lighting cleanly", () => {
   const fp = PRESETS.find((p) => p.id === "sg-hdb-4rm") ?? PRESETS[0];
   const plain = sampleDesign();
-  const plainScene = buildRenderScene(plain, fp.rooms[0].id, "preview", "/tmp/out.png");
-  assert.equal(plainScene.ceilingWall, undefined);
-  assert.equal(plainScene.lighting, undefined);
+  const plainBundle = buildArchitecturalPrompt(plain, fp, { roomId: fp.rooms[0].id, style: "modern_minimal" });
+  assert.equal(plainBundle.materialsUsed.some((m) => m.includes("ceiling")), false);
 
   const enriched: Design = {
     ...plain,
     ceilingWall: defaultCeilingWallSettings(fp, 2.75),
     lighting: { ...defaultLightingSettings(), mood: "focus", season: "summer", hour: 15 },
   };
-  const enrichedScene = buildRenderScene(enriched, fp.rooms[0].id, "preview", "/tmp/out2.png");
-  assert.equal(enrichedScene.wallHeight, 2.75);
-  assert.ok(enrichedScene.ceilingWall);
-  assert.equal(enrichedScene.ceilingWall!.rooms.length, fp.rooms.length);
-  assert.ok(enrichedScene.lighting);
-  assert.equal(enrichedScene.lighting!.mood, "focus");
-  assert.equal(enrichedScene.lighting!.sunVector3D.length, 3);
-  assert.match(enrichedScene.lighting!.sunColorHex, /^#[0-9a-f]{6}$/i);
-  assert.equal(enrichedScene.lighting!.rooms.length, fp.rooms.length);
+  const enrichedBundle = buildArchitecturalPrompt(enriched, fp, { roomId: fp.rooms[0].id, style: "modern_minimal" });
+  assert.match(enrichedBundle.prompt, /mood set to focus/);
+  assert.ok(enrichedBundle.materialsUsed.some((m) => m.includes("ceiling")));
 });
 
 test("Phase II integration: Sheet 04 (PDF & DXF) reads live ceilingWall drop heights, curtain boxes & downlights", async () => {

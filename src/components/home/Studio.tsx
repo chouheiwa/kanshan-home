@@ -69,6 +69,7 @@ import {
 } from "@/lib/home/history";
 import { customAssetToCatalogItem, type CustomAssetsState } from "@/lib/home/customAssets";
 import { CanvasContextBar, type CanvasSelection } from "./CanvasContextBar";
+import { captureStageCanvasDataUrl } from "@/lib/home/aiRender"; // Stage 10
 
 const Scene3D = dynamic(() => import("./Scene3D"), { ssr: false, loading: () => <div className="scene-loading">3D…</div> });
 const AssetUploadModal = dynamic(() => import("./AssetUploadModal").then((m) => m.AssetUploadModal), { ssr: false }); // Stage 9
@@ -290,6 +291,7 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
   const savingRef = useRef(false);
   const stageRef = useRef<HTMLElement>(null);
   const [photoRoom, setPhotoRoom] = useState<string | null>(null);
+  const [stageCaptureUrl, setStageCaptureUrl] = useState<string | null>(null); // Stage 10
   const [renders, setRenders] = useState<RenderInfo[]>(() => initial?.renders ?? []);
   const [draftReset, setDraftReset] = useState({ text: "", seq: 0 });
   const resetDraft = useCallback((text: string) => setDraftReset((d) => ({ text, seq: d.seq + 1 })), []);
@@ -823,6 +825,10 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
   }
 
   function switchViewport(next: ViewportMode) {
+    // Stage 10: capture current 3D WebGL frame before Scene3D unmounts into 效果图
+    if (next === "photo" && viewport !== "photo") {
+      setStageCaptureUrl(captureStageCanvasDataUrl(stageRef.current));
+    }
     setPhotoRoom(next === "photo" && readyPlan ? (readyPlan.rooms.find((r) => r.kind === "living") ?? readyPlan.rooms[0]).id : null);
     setViewport(next);
   }
@@ -2255,6 +2261,10 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
                   t={t}
                   panorama={viewport === "panorama"}
                   onClose={() => viewport === "photo" ? switchViewport("design") : setPhotoRoom(null)}
+                  design={demoDesign ?? design}
+                  catalog={catalog}
+                  locked={locked}
+                  initialCaptureDataUrl={stageCaptureUrl}
                 />
               )}
             </div>

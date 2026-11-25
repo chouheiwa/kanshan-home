@@ -1,7 +1,7 @@
 // 房屋列表 / 房屋页用的摘要：不带对话全文和导入户型原图，只带卡片需要的数字。
 import { report } from "./budget";
 import { loadFloorplan } from "./floorplan";
-import { listJobs } from "../render/jobs";
+import { listJobs } from "./aiRender/store"; // Stage 10
 import { unitsOf } from "./units";
 import type { Design, Home, Room, Units } from "./types";
 

@@ -20,7 +20,7 @@ import { shareArticle } from "@/lib/home/share";
 import { fmtArea, fmtDims, fmtRoomLen, fmtVolume, unitsOf } from "@/lib/home/units";
 import { fmtTileSize, tilingPlan } from "@/lib/home/tiling";
 import { termsIn } from "@/lib/home/glossary";
-import { listJobs } from "@/lib/render/jobs";
+import { listJobs } from "@/lib/home/aiRender/store"; // Stage 10
 import { LANGS, type Design, type Lang } from "@/lib/home/types";
 import { CopyButton, ExportPlanButtons, PrintButton, ShareButton } from "@/components/home/ExportActions";
 import { PanoramaTour } from "@/components/home/PanoramaTour"; // Stage 7

@@ -19,7 +19,7 @@ import { designFloorplan, listFloorplans } from "@/lib/home/floorplan";
 import { roomInterior } from "@/lib/home/geometry"; // Stage 9
 import { autoPlace, pointInPolygon, validate } from "@/lib/home/layout"; // Stage 9
 import { applyConversationPlan } from "@/lib/home/conversation";
-import { listJobs } from "@/lib/render/jobs";
+import { listJobs } from "@/lib/home/aiRender/store"; // Stage 10
 import { object, validateImportedPlan } from "@/lib/home/importPlan";
 import { LANGS, ORDER_STAGES, type Lang, type OrderStage, type Placement } from "@/lib/home/types";
 import { validDate } from "@/lib/home/timeline";
