@@ -40,6 +40,10 @@ const DOOR_STYLE_SHEET_ADDER_CNY: Record<DoorStyle, number> = {
   glass_alu: 380,
   sliding: 210,
   open: 0,
+  // Stage 11
+  flat: 40,
+  fluted_glass: 410,
+  handleless_tall: 220,
 };
 
 // Typical C-end showroom / interior-designer benchmark rates (CNY / m²)
@@ -139,6 +143,12 @@ export function computeCabinetCost(
         hardwareWeightKg += hw.qty * 0.85;
       } else if (hw.kind === "sliding_track_set") {
         hardwareWeightKg += hw.qty * 4.5;
+      } else if (hw.kind === "door_straightener") { // Stage 11
+        hardwareWeightKg += hw.qty * 1.1;
+      } else if (hw.kind === "corner_carousel") { // Stage 11
+        hardwareWeightKg += hw.qty * 8.5;
+      } else if (hw.kind === "sensor_led_strip") { // Stage 11
+        hardwareWeightKg += hw.qty * 0.45;
       } else {
         hardwareWeightKg += hw.qty * 0.05;
       }
@@ -156,9 +166,9 @@ export function computeCabinetCost(
   for (const dec of decompositions) {
     const tierMult = TIER_PROJECTION_MULT[dec.spec.hardwareTier];
     const doorMult =
-      dec.spec.doorStyle === "glass_alu"
-        ? 1.22
-        : dec.spec.doorStyle === "shaker"
+      dec.spec.doorStyle === "glass_alu" || dec.spec.doorStyle === "fluted_glass"
+        ? 1.24
+        : dec.spec.doorStyle === "shaker" || dec.spec.doorStyle === "handleless_tall"
         ? 1.15
         : dec.spec.doorStyle === "pet_skin"
         ? 1.08

@@ -4834,3 +4834,270 @@ picture.kanshan { display: contents; }
     gap: 5px;
   }
 }
+
+/* Stage 11: Non-Standard Renovation, Estate Floorplan Library & Advanced Custom Cabinets */
+.estate-lib {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-top: 10px;
+}
+.estate-lib-search {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 8px;
+}
+.estate-lib-search input[type="search"],
+.estate-lib-search select {
+  height: 38px;
+  border-radius: 10px;
+  border: 1px solid var(--line, #E2E8F0);
+  background: #FFFFFF;
+  color: #0F172A;
+  padding: 0 12px;
+  font-size: 13px;
+}
+.estate-lib-search input[type="search"]:focus,
+.estate-lib-search select:focus {
+  outline: 2px solid rgba(37, 99, 235, 0.22);
+  border-color: #2563EB;
+}
+.estate-lib-filters {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.estate-lib-filters .chip-btn.active {
+  background: #2563EB;
+  border-color: #2563EB;
+  color: #FFFFFF;
+}
+.estate-lib-count {
+  margin-left: auto;
+  align-self: center;
+}
+.estate-lib-grid {
+  max-height: 410px;
+  overflow-y: auto;
+  padding-right: 2px;
+}
+.estate-lib-card {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  text-align: left;
+  background: #FFFFFF;
+  border: 1px solid var(--line, #E2E8F0);
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+.estate-lib-card.picked,
+.estate-lib-card[aria-pressed="true"] {
+  border-color: #2563EB;
+  background: #EFF6FF;
+  box-shadow: 0 0 0 2px rgba(37, 99, 235, 0.14);
+}
+.estate-lib-tag {
+  color: #1E293B;
+  font-weight: 500;
+}
+.estate-picked-badge {
+  align-self: flex-start;
+  margin-top: 2px;
+}
+.estate-lib-empty {
+  padding: 18px;
+  border-radius: 12px;
+  background: #F5F6F8;
+  text-align: center;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+}
+
+.reno-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.reno-svg-card {
+  margin-top: 10px;
+  padding: 10px;
+  border-radius: 12px;
+  background: #FFFFFF;
+  border: 1px solid var(--line, #E2E8F0);
+}
+.reno-plan-svg {
+  width: 100%;
+  height: auto;
+  max-height: 220px;
+  display: block;
+}
+.reno-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-top: 6px;
+  justify-content: center;
+}
+.reno-legend span {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.reno-legend i {
+  width: 10px;
+  height: 10px;
+  border-radius: 2px;
+  display: inline-block;
+}
+.reno-safety-alert {
+  margin-top: 10px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: #FEF2F2;
+  border: 1px solid #FCA5A5;
+  color: #991B1B;
+  font-size: 12.5px;
+}
+.reno-safety-alert ul,
+.reno-warn-alert ul {
+  margin: 6px 0 0 16px;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.reno-warn-alert {
+  margin-top: 8px;
+  padding: 8px 12px;
+  border-radius: 10px;
+  background: #FFFBEB;
+  border: 1px solid #FDE68A;
+  color: #92400E;
+  font-size: 12px;
+}
+.reno-section {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.reno-action-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+.reno-btn-red {
+  border-color: rgba(239, 68, 68, 0.35);
+  color: #DC2626;
+}
+.reno-btn-red:hover:not(:disabled) {
+  background: #FEF2F2;
+  border-color: #EF4444;
+}
+.reno-btn-blue {
+  border-color: rgba(37, 99, 235, 0.35);
+  color: #2563EB;
+}
+.reno-btn-blue:hover:not(:disabled) {
+  background: #EFF6FF;
+  border-color: #2563EB;
+}
+.reno-item-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.reno-item-card {
+  padding: 10px;
+  border-radius: 10px;
+  background: #F5F6F8;
+  border: 1px solid var(--line, #E2E8F0);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.reno-item-card.is-red {
+  border-left: 3px solid #EF4444;
+}
+.reno-item-card.is-blue {
+  border-left: 3px solid #2563EB;
+}
+.reno-item-card.is-blocked {
+  background: #FEF2F2;
+  border-color: #FCA5A5;
+}
+.reno-item-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.reno-form-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+.reno-checkbox-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12.5px;
+  color: #0F172A;
+  cursor: pointer;
+}
+.reno-check-group {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+.reno-explain-list {
+  margin: 0;
+  padding-left: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  font-size: 12.5px;
+}
+
+.cab-nonstd-box {
+  margin-top: 10px;
+  padding: 10px;
+  border-radius: 10px;
+  background: #F5F6F8;
+  border: 1px solid var(--line, #E2E8F0);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.cab-nonstd-row {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.cab-nonstd-inline {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding-left: 20px;
+}
+.cab-nonstd-inline input[type="number"] {
+  width: 68px;
+  margin-left: 4px;
+}
+.cab-zone-order-btns {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+
+@media (max-width: 640px) {
+  .estate-lib-search {
+    grid-template-columns: 1fr;
+  }
+  .reno-form-grid {
+    grid-template-columns: 1fr;
+  }
+}

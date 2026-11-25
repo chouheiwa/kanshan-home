@@ -5,6 +5,7 @@ import { mergeCeilingWallSettings } from "@/lib/home/ceilingWall/presets"; // St
 import { mergeLightingSettings } from "@/lib/home/lighting/presets"; // Stage 6
 import { mergeOpeningsSettings } from "@/lib/home/openings/presets"; // Stage 8
 import { mergeLevelsSettings } from "@/lib/home/levels/multiLevel"; // Stage 8
+import { mergeRenovationSettings } from "@/lib/home/renovation/decorAdvanced"; // Stage 11
 import { STYLE_THEME_IDS, type StyleThemeId, type ThemeCeilingStyleHint, type ThemeLightingMoodHint, type ThemeMetadata } from "@/lib/home/themes/types"; // Stage 7
 import { validateUtilityPoints } from "@/lib/home/utilities";
 import { mergeElectric } from "@/lib/home/electric/settings";
@@ -146,6 +147,12 @@ export async function PATCH(req: Request, ctx: { params: Promise<{ id: string }>
       if (body.levels !== undefined) {
         if (body.levels === null) delete d.levels;
         else d.levels = mergeLevelsSettings(d.levels, body.levels, d.awaitingFloorplan ? undefined : designFloorplan(d));
+      }
+      // Stage 11: wall demolition/reconstruction, structural elements, floor borders & magnetic tracks persistence
+      if (body.renovation !== undefined) {
+        if (d.awaitingFloorplan) throw new Error("Add a floor plan before configuring renovation changes.");
+        if (body.renovation === null) delete d.renovation;
+        else d.renovation = mergeRenovationSettings(d.renovation, body.renovation, designFloorplan(d));
       }
       if (body.gallery !== undefined) {
         if (body.gallery === true) {

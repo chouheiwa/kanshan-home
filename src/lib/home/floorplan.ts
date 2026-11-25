@@ -4,6 +4,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { PRESETS, boundsOf, splitTJunctions } from "./presets";
+import { ESTATE_FLOORPLANS, findEstateFloorplan } from "./estateLibrary"; // Stage 11
 import type { Design, Door, Floorplan, I18n, Pt, Room } from "./types";
 
 export const DEMO_WORK = "81gmMq5a7zbF9leWMk";
@@ -12,7 +13,7 @@ export const DEFAULT_FLOORPLAN = "sg-hdb-4rm";
 
 /** 按 id 取户型；未知或缺省（早期设计）回到如视扫描户型 */
 export function loadFloorplan(id?: string): Floorplan {
-  return PRESETS.find((p) => p.id === id) ?? loadRealsee();
+  return PRESETS.find((p) => p.id === id) ?? findEstateFloorplan(id) ?? loadRealsee(); // Stage 11
 }
 
 export function designFloorplan(design: Design): Floorplan {
@@ -20,7 +21,7 @@ export function designFloorplan(design: Design): Floorplan {
 }
 
 export function listFloorplans(): Floorplan[] {
-  return [...PRESETS, loadRealsee()];
+  return [...PRESETS, ...ESTATE_FLOORPLANS.map((e) => e.floorplan), loadRealsee()]; // Stage 11
 }
 
 const ROOM_NAMES: Record<string, { kind: Room["kind"]; name: I18n }> = {

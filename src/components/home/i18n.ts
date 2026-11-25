@@ -765,6 +765,9 @@ export const T = {
     "zh-Hant": "唯讀演示預覽 · 已預填業主示例提問（不會自動呼叫付費 AI 介面）",
     ja: "閲覧専用デモ · 質問プロンプト例をプレビュー中（自動課金なし）",
   },
+  // Stage 11: Non-Standard Renovation & Demolition
+  railHomeRenovation: { en: "Demolition & Shapes", "zh-Hans": "拆改造型", "zh-Hant": "拆改造型", ja: "解体・造作" },
+  tabRenovation: { en: "Demolition & Structural", "zh-Hans": "拆改与造型", "zh-Hant": "拆改與造型", ja: "解体・構造造作" },
 } satisfies Record<string, Record<Lang, string>>;
 
 /** 开场示例：按当前市场的货币和地名生成，预算约合人民币 3.3 万 */
@@ -854,6 +857,11 @@ export const TOOL_LABEL: Record<string, Record<Lang, string>> = {
   auto_openings: { en: "Auto whole-home openings", "zh-Hans": "一键配全屋门窗", "zh-Hant": "一鍵配全屋門窗", ja: "全室の窓・ドアを提案" },
   audit_balcony_enclosure: { en: "Audit balcony quote", "zh-Hans": "封阳台报价避坑审核", "zh-Hant": "封露台報價避坑審核", ja: "バルコニー見積チェック" },
   add_level_staircase: { en: "Multi-level & staircase", "zh-Hans": "配置多楼层与楼梯", "zh-Hant": "配置多樓層與樓梯", ja: "多階層・階段を設定" },
+  // Stage 11: Non-Standard Renovation & Estate Library agent tools
+  plan_wall_demolition: { en: "Plan wall demolition / rebuild", "zh-Hans": "规划拆砌墙（红蓝图）", "zh-Hant": "規劃拆砌牆（紅藍圖）", ja: "解体・新設壁を設計" },
+  add_structural_element: { en: "Add structural element", "zh-Hans": "添加结构柱/烟道/拱门/壁龛", "zh-Hant": "新增結構柱/煙道/拱門/壁龕", ja: "構造柱・煙道・アーチを追加" },
+  configure_floor_border_track: { en: "Floor border & magnetic track", "zh-Hans": "配置波打线与磁吸轨道", "zh-Hant": "配置波打線與磁吸軌道", ja: "床ボーダー・マグネットレール" },
+  search_estate_floorplans: { en: "Search estate floorplans", "zh-Hans": "检索小区户型库", "zh-Hant": "檢索屋苑戶型庫", ja: "物件間取りライブラリ検索" },
   use_sample_floorplan: { en: "Use sample floor plan", "zh-Hans": "套用示意户型", "zh-Hant": "套用示意戶型", ja: "サンプル間取りを使用" },
   set_finishes: { en: "Apply finishes", "zh-Hans": "套用墙地物料", "zh-Hant": "套用牆地物料", ja: "仕上げを適用" },
   get_floorplan: { en: "Read floor plan", "zh-Hans": "读取户型", "zh-Hant": "讀戶型", ja: "間取りを確認" },

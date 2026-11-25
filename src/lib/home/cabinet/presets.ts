@@ -46,6 +46,10 @@ export const DOOR_STYLE_LABEL: Record<DoorStyle, I18n> = {
   glass_alu: tr("Aluminium-framed tinted glass", "极窄铝框长虹/茶玻门", "極窄鋁框長虹/茶玻門", "アルミフレームガラス扉"),
   sliding: tr("Sliding door (space-saving)", "推拉移门（省过道）", "推拉趟門（慳過道）", "引き戸（省スペース）"),
   open: tr("Open shelving (no doors)", "开放格（无门板）", "開放格（無門板）", "オープン収納（扉なし）"),
+  // Stage 11
+  flat: tr("Minimalist flat door", "极简纯平板门", "極簡純平板門", "ミニマルフラット扉"),
+  fluted_glass: tr("Fluted glass aluminium door", "长虹玻璃极窄铝框门", "長虹玻璃極窄鋁框門", "モールガラスアルミ扉"),
+  handleless_tall: tr("Handleless tall J-pull door", "免拉手一门到顶高门", "免拉手一門到頂高門", "ハンドルレス・トール扉"),
 };
 
 export const HARDWARE_TIER_LABEL: Record<HardwareTier, I18n> = {
@@ -683,6 +687,31 @@ function sanitizeCabinetSpec(raw: unknown, idx: number, validRooms?: Set<string>
     }
   }
 
+  // Stage 11: sanitize optional L-corner wing, ceiling-beam notch & interior sensor LED
+  const cornerWingMm =
+    typeof o.cornerWingMm === "number" && Number.isFinite(o.cornerWingMm) && o.cornerWingMm >= 600
+      ? Math.round(clamp(o.cornerWingMm, 600, 2400))
+      : undefined;
+  const cornerWingSide = o.cornerWingSide === "left" || o.cornerWingSide === "right" ? o.cornerWingSide : undefined;
+  let beamNotchMm: CabinetSpec["beamNotchMm"];
+  if (o.beamNotchMm && typeof o.beamNotchMm === "object" && !Array.isArray(o.beamNotchMm)) {
+    const bn = o.beamNotchMm as Record<string, unknown>;
+    if (
+      typeof bn.widthMm === "number" &&
+      Number.isFinite(bn.widthMm) &&
+      typeof bn.heightMm === "number" &&
+      Number.isFinite(bn.heightMm) &&
+      bn.widthMm >= 80 &&
+      bn.heightMm >= 80
+    ) {
+      beamNotchMm = {
+        widthMm: Math.round(clamp(bn.widthMm, 80, 800)),
+        heightMm: Math.round(clamp(bn.heightMm, 80, 650)),
+      };
+    }
+  }
+  const interiorLed = typeof o.interiorLed === "boolean" ? o.interiorLed : undefined;
+
   return {
     id,
     ...(roomId ? { roomId } : {}),
@@ -704,6 +733,10 @@ function sanitizeCabinetSpec(raw: unknown, idx: number, validRooms?: Set<string>
     doorColor: typeof o.doorColor === "string" && HEX_RE.test(o.doorColor) ? o.doorColor.toLowerCase() : base.doorColor,
     zones,
     ...(worldPos ? { worldPos } : {}),
+    ...(cornerWingMm ? { cornerWingMm } : {}),
+    ...(cornerWingSide ? { cornerWingSide } : {}),
+    ...(beamNotchMm ? { beamNotchMm } : {}),
+    ...(interiorLed !== undefined ? { interiorLed } : {}),
   };
 }
 

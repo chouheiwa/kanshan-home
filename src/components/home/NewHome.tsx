@@ -1,7 +1,15 @@
 "use client";
 
 // 新增房屋：户型 → 位置和送货 → 第一个方案（可跳过），建好后直接进工作台。
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
+import { tr } from "@/lib/home/electric/labels"; // Stage 11
+import {
+  ESTATE_FLOORPLANS,
+  ESTATE_REGION_LABEL,
+  searchEstateFloorplans,
+  type EstateFloorplanEntry,
+  type EstateRegion,
+} from "@/lib/home/estateLibrary"; // Stage 11
 import { MARKETS } from "@/lib/home/markets";
 import { DEFAULT_ACCESS, type Floorplan, type Household, type ImportedFloorplan, type Units } from "@/lib/home/types";
 import { STARTER_STYLES, type Occupants } from "@/lib/home/starter";
@@ -10,7 +18,30 @@ import { FloorplanImport } from "./PlanTools";
 import { HouseholdFields } from "./Household";
 import { NorthArrow } from "./NorthArrow";
 import { Kanshan } from "./Kanshan";
+import { SegmentedTabs } from "./PanelPrimitives"; // Stage 11
 import { BRIEF_KEY, Brand, Icon, LangSwitch, PlanOutlineSvg, count, toOutline, useLang } from "./ui";
+
+// Stage 11: Searchable Estate Floorplan Library UI labels (4 languages)
+const EL = {
+  tabLibrary: tr("Estate Floorplan Library", "小区户型库", "屋苑戶型庫", "物件間取りライブラリ"),
+  tabQuick: tr("Upload / Quick Samples", "上传图纸 / 快捷样板", "上傳圖紙 / 快捷樣板", "図面アップロード・サンプル"),
+  searchPh: tr("Search estate, city, keyword (e.g. 143, BTO, Tokyo, Loft)…", "搜索小区、城市或关键词（如：143、横厅、万科、BTO、Loft、东京）…", "搜尋屋苑、城市或關鍵字（如：143、橫廳、太古城、BTO、Loft）…", "物件名・都市・キーワード検索（例：143, BTO, 2LDK, Loft）…"),
+  allBeds: tr("Any BR", "不限房型", "不限房型", "間取り不問"),
+  bedN: tr("BR", "房", "房", "寝室"),
+  bed4p: tr("4BR+", "4房+", "4房+", "4寝室+"),
+  areaAll: tr("Any area", "不限面积", "不限面積", "面積不問"),
+  areaS: tr("< 75 m²", "75㎡ 以下", "75㎡ 以下", "75㎡ 未満"),
+  areaM: tr("75–110 m²", "75–110㎡", "75–110㎡", "75〜110㎡"),
+  areaL: tr("110–140 m²", "110–140㎡", "110–140㎡", "110〜140㎡"),
+  areaXL: tr("140 m²+", "140㎡ 以上", "140㎡ 以上", "140㎡ 以上"),
+  matchCount: tr("layouts matched", "套匹配户型", "套匹配戶型", "件の間取りが一致"),
+  noMatches: tr("No estate floorplans matched your filters. Try clearing the keyword or switching region.", "没有找到匹配的小区户型，试试清空关键词或切换区域筛选。", "沒有找到匹配的屋苑戶型，試試清空關鍵字或切換區域篩選。", "条件に一致する間取りが見つかりません。キーワードや地域を緩めてお試しください。"),
+  reset: tr("Reset filters", "重置筛选", "重設篩選", "条件をリセット"),
+  selected: tr("Selected", "已选用", "已選用", "選択中"),
+};
+
+type PlanTab = "library" | "quick";
+type AreaBand = "all" | "s" | "m" | "l" | "xl";
 
 type FpSummary = { id: string; name: Record<string, string>; market?: string; area: number; bedrooms: number };
 type EstateSummary = { id: string; market: string; kind: string; name: Record<string, string>; town: Record<string, string>; keys: string; moveIn: string; households: number; layouts: { floorplanId: string; flatType: Record<string, string>; units: number }[] };
@@ -41,6 +72,39 @@ export default function NewHome() {
   const [qsOcc, setQsOcc] = useState<Occupants>("couple");
   const [qsStyle, setQsStyle] = useState("japandi");
   const [qsBudget, setQsBudget] = useState("");
+  // Stage 11: Searchable Estate Floorplan Library state
+  const [planTab, setPlanTab] = useState<PlanTab>("library");
+  const [libQuery, setLibQuery] = useState("");
+  const [libRegion, setLibRegion] = useState<EstateRegion | "ALL">("ALL");
+  const [libBeds, setLibBeds] = useState<number | "all" | "4+">("all");
+  const [libArea, setLibArea] = useState<AreaBand>("all");
+
+  const filteredEstatePlans = useMemo(() => {
+    const areaRange =
+      libArea === "s"
+        ? { maxAreaM2: 74 }
+        : libArea === "m"
+          ? { minAreaM2: 75, maxAreaM2: 110 }
+          : libArea === "l"
+            ? { minAreaM2: 111, maxAreaM2: 140 }
+            : libArea === "xl"
+              ? { minAreaM2: 141 }
+              : {};
+    return searchEstateFloorplans({
+      query: libQuery,
+      region: libRegion,
+      bedrooms: libBeds,
+      ...areaRange,
+    });
+  }, [libQuery, libRegion, libBeds, libArea]);
+
+  function pickLibraryEntry(entry: EstateFloorplanEntry) {
+    setEstateId(null);
+    setChoice({ kind: "sample", id: entry.id });
+    setPreview(entry.floorplan);
+    setProject(entry.estateName[lang]);
+    if (MARKETS.some((m) => m.code === entry.market)) setMarket(entry.market);
+  }
 
   useEffect(() => {
     fetch("/api/estates").then((r) => r.json()).then((list: EstateSummary[]) => {
@@ -157,50 +221,163 @@ export default function NewHome() {
 
           <section className="soft-card step" aria-labelledby="step1">
             <div className="step-head"><span className="step-no">1</span><h2 id="step1">{t("stepPlan")}</h2></div>
-            {estates.length > 0 && (
-              <div className="estate-pick">
-                <b>{t("estateTitle")}</b>
-                <small className="muted">{t("estateHint")}</small>
-                <div className="sample-grid">
-                  {estates.map((e) => (
-                    <div key={e.id} className="sample estate-card" aria-current={estateId === e.id}>
-                      <b>{e.name[lang]}</b>
-                      <small>{[e.town[lang], e.kind, `${t("estateKeys")} ${e.keys}`, e.households ? `${e.households} ${t("estateHouseholds")}` : null].filter(Boolean).join(" · ")}</small>
-                      <span className="chip-row">
-                        {e.layouts.map((l) => (
-                          <button key={l.floorplanId} type="button" className="chip-btn" aria-pressed={estateId === e.id && choice.kind === "sample" && choice.id === l.floorplanId} onClick={() => pickEstate(e, l.floorplanId)}>
-                            {l.flatType[lang]}
-                          </button>
-                        ))}
-                      </span>
-                    </div>
-                  ))}
+            {/* Stage 11: Searchable Estate Floorplan Library ("小区户型库") vs Upload/Quick Samples */}
+            <SegmentedTabs
+              value={planTab}
+              onChange={setPlanTab}
+              ariaLabel={t("stepPlan")}
+              compact
+              items={[
+                { id: "library", label: EL.tabLibrary[lang], badge: ESTATE_FLOORPLANS.length, testId: "newhome-tab-library" },
+                { id: "quick", label: EL.tabQuick[lang], testId: "newhome-tab-quick" },
+              ]}
+            />
+
+            {planTab === "library" ? (
+              <div className="estate-lib" data-testid="estate-floorplan-library">
+                <div className="estate-lib-search">
+                  <input
+                    type="search"
+                    value={libQuery}
+                    placeholder={EL.searchPh[lang]}
+                    aria-label={EL.tabLibrary[lang]}
+                    data-testid="estate-lib-search-input"
+                    onChange={(e) => setLibQuery(e.target.value)}
+                  />
+                  <select
+                    value={libArea}
+                    aria-label={EL.areaAll[lang]}
+                    data-testid="estate-lib-area-select"
+                    onChange={(e) => setLibArea(e.target.value as AreaBand)}
+                  >
+                    <option value="all">{EL.areaAll[lang]}</option>
+                    <option value="s">{EL.areaS[lang]}</option>
+                    <option value="m">{EL.areaM[lang]}</option>
+                    <option value="l">{EL.areaL[lang]}</option>
+                    <option value="xl">{EL.areaXL[lang]}</option>
+                  </select>
                 </div>
-                {estateId && (
-                  <button type="button" className="link-btn small" onClick={() => setEstateId(null)}>{t("estateNone")}</button>
+
+                <div className="estate-lib-filters">
+                  <div className="chip-row" role="group" aria-label="region">
+                    {(["ALL", "SG", "CN", "HK", "JP", "AU", "US"] as const).map((reg) => (
+                      <button
+                        key={reg}
+                        type="button"
+                        className={`chip-btn${libRegion === reg ? " active" : ""}`}
+                        aria-pressed={libRegion === reg}
+                        data-testid={`estate-region-${reg}`}
+                        onClick={() => setLibRegion(reg)}
+                      >
+                        {ESTATE_REGION_LABEL[reg][lang]}
+                      </button>
+                    ))}
+                  </div>
+                  <div className="chip-row" role="group" aria-label="bedrooms">
+                    {(["all", 2, 3, "4+"] as const).map((b) => (
+                      <button
+                        key={String(b)}
+                        type="button"
+                        className={`chip-btn${libBeds === b ? " active" : ""}`}
+                        aria-pressed={libBeds === b}
+                        data-testid={`estate-beds-${b}`}
+                        onClick={() => setLibBeds(b)}
+                      >
+                        {b === "all" ? EL.allBeds[lang] : b === "4+" ? EL.bed4p[lang] : `${b}${EL.bedN[lang]}`}
+                      </button>
+                    ))}
+                    <span className="muted tiny estate-lib-count" data-testid="estate-lib-count">
+                      {filteredEstatePlans.length} {EL.matchCount[lang]}
+                    </span>
+                  </div>
+                </div>
+
+                {filteredEstatePlans.length === 0 ? (
+                  <div className="estate-lib-empty">
+                    <p className="muted small">{EL.noMatches[lang]}</p>
+                    <button
+                      type="button"
+                      className="btn-pill ghost small"
+                      onClick={() => { setLibQuery(""); setLibRegion("ALL"); setLibBeds("all"); setLibArea("all"); }}
+                    >
+                      {EL.reset[lang]}
+                    </button>
+                  </div>
+                ) : (
+                  <div className="sample-grid estate-lib-grid">
+                    {filteredEstatePlans.map((entry) => {
+                      const picked = choice.kind === "sample" && choice.id === entry.id;
+                      return (
+                        <button
+                          key={entry.id}
+                          type="button"
+                          className={`sample estate-lib-card${picked ? " picked" : ""}`}
+                          aria-pressed={picked}
+                          data-testid={`estate-card-${entry.id}`}
+                          onClick={() => pickLibraryEntry(entry)}
+                        >
+                          <div className="row-between">
+                            <span className="chip plain">{entry.region}</span>
+                            <span className="muted tiny">{fmtArea(entry.areaM2, units)}</span>
+                          </div>
+                          <b>{entry.estateName[lang]}</b>
+                          <small className="estate-lib-tag">{entry.layoutTag[lang]} · {entry.city[lang]}</small>
+                          <small className="muted">{entry.highlights[lang]}</small>
+                          {picked && <span className="chip ok estate-picked-badge">✓ {EL.selected[lang]}</span>}
+                        </button>
+                      );
+                    })}
+                  </div>
                 )}
               </div>
-            )}
-            <button type="button" className={`drop-zone ${choice.kind === "import" ? "done" : ""}`} onClick={() => { setEstateId(null); setImportOpen(true); }}>
-              <span className="drop-icon"><Icon name="upload" size={26} /></span>
-              <span>
-                <b>{choice.kind === "import" ? `${t("imported")} · ${choice.plan.name[lang]}` : t("dropPlan")}</b>
-                <small>{t("dropPlanHint")}</small>
-              </span>
-            </button>
-            <div className="divider-label"><span>{t("orSample")}</span></div>
-            <div className="sample-grid">
-              {samples.map((s) => (
-                <button key={s.id} type="button" className="sample" aria-pressed={!estateId && choice.kind === "sample" && choice.id === s.id} onClick={() => pickSample(s)}>
-                  <b>{s.name[lang]}</b>
-                  <small>{[s.market, fmtArea(s.area, units), s.bedrooms ? count(s.bedrooms, t("bedroomsN"), lang) : null].filter(Boolean).join(" · ")}</small>
+            ) : (
+              <>
+                {estates.length > 0 && (
+                  <div className="estate-pick">
+                    <b>{t("estateTitle")}</b>
+                    <small className="muted">{t("estateHint")}</small>
+                    <div className="sample-grid">
+                      {estates.map((e) => (
+                        <div key={e.id} className="sample estate-card" aria-current={estateId === e.id}>
+                          <b>{e.name[lang]}</b>
+                          <small>{[e.town[lang], e.kind, `${t("estateKeys")} ${e.keys}`, e.households ? `${e.households} ${t("estateHouseholds")}` : null].filter(Boolean).join(" · ")}</small>
+                          <span className="chip-row">
+                            {e.layouts.map((l) => (
+                              <button key={l.floorplanId} type="button" className="chip-btn" aria-pressed={estateId === e.id && choice.kind === "sample" && choice.id === l.floorplanId} onClick={() => pickEstate(e, l.floorplanId)}>
+                                {l.flatType[lang]}
+                              </button>
+                            ))}
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                    {estateId && (
+                      <button type="button" className="link-btn small" onClick={() => setEstateId(null)}>{t("estateNone")}</button>
+                    )}
+                  </div>
+                )}
+                <button type="button" className={`drop-zone ${choice.kind === "import" ? "done" : ""}`} onClick={() => { setEstateId(null); setImportOpen(true); }}>
+                  <span className="drop-icon"><Icon name="upload" size={26} /></span>
+                  <span>
+                    <b>{choice.kind === "import" ? `${t("imported")} · ${choice.plan.name[lang]}` : t("dropPlan")}</b>
+                    <small>{t("dropPlanHint")}</small>
+                  </span>
                 </button>
-              ))}
-              <button type="button" className="sample" aria-pressed={choice.kind === "later"} onClick={() => { setEstateId(null); setChoice({ kind: "later" }); }}>
-                <b>{t("laterPlan")}</b>
-                <small>{t("laterPlanHint")}</small>
-              </button>
-            </div>
+                <div className="divider-label"><span>{t("orSample")}</span></div>
+                <div className="sample-grid">
+                  {samples.filter((s) => !s.id.startsWith("est-")).map((s) => (
+                    <button key={s.id} type="button" className="sample" aria-pressed={!estateId && choice.kind === "sample" && choice.id === s.id} onClick={() => pickSample(s)}>
+                      <b>{s.name[lang]}</b>
+                      <small>{[s.market, fmtArea(s.area, units), s.bedrooms ? count(s.bedrooms, t("bedroomsN"), lang) : null].filter(Boolean).join(" · ")}</small>
+                    </button>
+                  ))}
+                  <button type="button" className="sample" aria-pressed={choice.kind === "later"} onClick={() => { setEstateId(null); setChoice({ kind: "later" }); }}>
+                    <b>{t("laterPlan")}</b>
+                    <small>{t("laterPlanHint")}</small>
+                  </button>
+                </div>
+              </>
+            )}
           </section>
 
           <section className="soft-card step" aria-labelledby="step2">
