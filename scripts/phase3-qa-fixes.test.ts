@@ -181,3 +181,14 @@ test("P2-6 & P2-7: RenovationPanel uses concise non-truncating sub-tabs and Scen
   assert.match(sceneSrc, /shadows=\{\{\s*enabled:\s*true,\s*type:\s*THREE\.PCFShadowMap\s*\}\}/);
   assert.equal(/PCFSoftShadowMap/.test(sceneSrc), false);
 });
+
+// ── Visual polish: unscoped .risk card rule must not bloat .dot.risk / .wb-rail-dot.risk ──
+test("Visual polish: ReviewView card rule is scoped to .risks > .risk so .dot.risk and .wb-rail-dot.risk stay compact dots", () => {
+  const css = fs.readFileSync(path.join(ROOT, "src/app/globals.css"), "utf8");
+  assert.match(css, /\.risks\s*>\s*\.risk\s*\{/);
+  assert.equal(
+    /(?:^|\n)\.risk\s*\{/.test(css),
+    false,
+    "globals.css must not define an unscoped global .risk card rule that collides with .dot.risk / .wb-rail-dot.risk",
+  );
+});
