@@ -1,5 +1,5 @@
 // Playwright 全局初始化：使用独立临时数据库 /tmp/kanshan-e2e.db 写入演示数据，
-// 并将动态生成的工厂工作台链接、回价链接与演示方案 ID 写入 /tmp/kanshan-e2e-meta.json 供用例读取。
+// 并将动态生成的工厂工作台路径、回价链接与演示方案 ID 写入 /tmp/kanshan-e2e-meta.json 供用例读取。
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
@@ -8,7 +8,7 @@ export const E2E_DB = process.env.KANSHAN_DB || "/tmp/kanshan-e2e.db";
 export const E2E_META_PATH = "/tmp/kanshan-e2e-meta.json";
 
 export type E2eMeta = {
-  mulinDeskPath: string;
+  factoryPortalPath: string;
   acceptedReplyPath: string;
   openReplyPath: string;
   demoHomeId: string;
@@ -32,7 +32,6 @@ export default async function globalSetup() {
       import { loadFactoryDesk } from "./src/lib/home/factoryDesk";
       (async () => {
         const factory = "Shunde Mulin Furniture";
-        const mulinDeskPath = "/f/" + store.factoryToken(factory);
         const desk = await loadFactoryDesk(factory);
         const accepted = desk.rfqs.find((r) => r.status === "accepted");
         const open = desk.rfqs.find((r) => r.status === "new");
@@ -40,7 +39,7 @@ export default async function globalSetup() {
         const demoHome = homes.find((h) => h.name.includes("三代同堂"));
         const designs = demoHome ? await store.homeDesigns(demoHome.id) : [];
         console.log(JSON.stringify({
-          mulinDeskPath,
+          factoryPortalPath: "/factory",
           acceptedReplyPath: accepted ? "/q/" + accepted.token : "",
           openReplyPath: open ? "/q/" + open.token : "",
           demoHomeId: demoHome?.id ?? "",
@@ -54,7 +53,7 @@ export default async function globalSetup() {
   );
   const line = out.trim().split("\n").pop()!;
   const meta = JSON.parse(line) as E2eMeta;
-  if (!meta.mulinDeskPath || !meta.acceptedReplyPath || !meta.demoHomeId || !meta.demoDesignId) {
+  if (!meta.factoryPortalPath || !meta.acceptedReplyPath || !meta.demoHomeId || !meta.demoDesignId) {
     throw new Error(`E2E globalSetup failed to resolve seeded metadata: ${line}`);
   }
   fs.writeFileSync(E2E_META_PATH, JSON.stringify(meta, null, 2), "utf8");

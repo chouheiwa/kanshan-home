@@ -22,5 +22,5 @@ export async function POST(req: Request) {
     return Response.json({ error: res.error }, { status: res.status });
   }
   const { token } = createAuthSession(res.user.id, remember);
-  return withAuthCookie(Response.json({ user: res.user }, { status: 201 }), token, remember);
+  return withAuthCookie(Response.json({ user: res.user }, { status: 201 }), token, remember, req);
 }

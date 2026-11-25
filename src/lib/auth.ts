@@ -134,16 +134,34 @@ export function deleteAuthSession(token: string | null | undefined): void {
   db().prepare("DELETE FROM auth_sessions WHERE token = ?").run(token);
 }
 
-export function withAuthCookie(res: Response, token: string, remember: boolean): Response {
+function isHttpsRequest(req?: Request): boolean {
+  if (!req) return false;
+  const proto = req.headers.get("x-forwarded-proto")?.split(",")[0]?.trim().toLowerCase();
+  if (proto === "https") return true;
+  if (proto === "http") return false;
+  try {
+    return new URL(req.url).protocol === "https:";
+  } catch {
+    return false;
+  }
+}
+
+function secureCookieFlag(req?: Request): string {
+  return process.env.NODE_ENV === "production" && isHttpsRequest(req) ? "; Secure" : "";
+}
+
+export function withAuthCookie(res: Response, token: string, remember: boolean, req?: Request): Response {
   const headers = new Headers(res.headers);
   const maxAge = remember ? `; Max-Age=${Math.floor(REMEMBER_MS / 1000)}` : "";
-  headers.append("Set-Cookie", `${AUTH_COOKIE}=${token}; Path=/; HttpOnly; SameSite=Lax${maxAge}`);
+  const secure = secureCookieFlag(req);
+  headers.append("Set-Cookie", `${AUTH_COOKIE}=${token}; Path=/; HttpOnly; SameSite=Lax${secure}${maxAge}`);
   return new Response(res.body, { status: res.status, statusText: res.statusText, headers });
 }
 
-export function withoutAuthCookie(res: Response): Response {
+export function withoutAuthCookie(res: Response, req?: Request): Response {
   const headers = new Headers(res.headers);
-  headers.append("Set-Cookie", `${AUTH_COOKIE}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0`);
+  const secure = secureCookieFlag(req);
+  headers.append("Set-Cookie", `${AUTH_COOKIE}=; Path=/; HttpOnly; SameSite=Lax${secure}; Max-Age=0`);
   return new Response(res.body, { status: res.status, statusText: res.statusText, headers });
 }
 

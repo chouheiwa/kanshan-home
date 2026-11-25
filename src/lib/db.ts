@@ -10,7 +10,7 @@
 //   rate_limits 接口限流计数（固定窗口）。
 //   estates     楼盘（真实项目）；没有时用代码里的示例楼盘。
 //   group_orders / group_members 同楼盘拼单：每户一个成员，记下参与拼单的是哪个方案。
-//   factory_tokens 工厂工作台链接的 token：平台发给入驻工厂，凭它只能看这家工厂收到的询价（不含方案 id 和业主信息）。
+//   factories / factory_members / factory_orders / factory_order_events 佛山合作工厂认证、三角色权限与多单排产履约表。
 // 每张业务表都有 version 列，用于乐观并发：写入时版本对不上就重试或合并。
 //
 // 第一次建库时把旧版 data/homes、data/designs 下的 JSON 文件导入进来；旧文件保留不删。
@@ -182,6 +182,70 @@ const MIGRATIONS: ((db: DatabaseSync) => void)[] = [
       );
       CREATE INDEX IF NOT EXISTS auth_sessions_user ON auth_sessions (user_id);
       CREATE INDEX IF NOT EXISTS auth_sessions_expires ON auth_sessions (expires_at);
+    `);
+  },
+  // 14：佛山 B2B 认证工厂端（factories / factory_members / factory_orders / factory_order_events）+ users 知乎绑定字段
+  (db) => {
+    const userCols = new Set(db.prepare("PRAGMA table_info(users)").all().map((r) => String(r.name)));
+    if (!userCols.has("zhihu_uid")) db.exec("ALTER TABLE users ADD COLUMN zhihu_uid TEXT;");
+    if (!userCols.has("auth_provider")) db.exec("ALTER TABLE users ADD COLUMN auth_provider TEXT NOT NULL DEFAULT 'local';");
+    db.exec(`
+      CREATE UNIQUE INDEX IF NOT EXISTS users_zhihu_uid ON users (zhihu_uid) WHERE zhihu_uid IS NOT NULL;
+      CREATE TABLE IF NOT EXISTS factories (
+        id TEXT PRIMARY KEY,
+        slug TEXT NOT NULL UNIQUE,
+        name TEXT NOT NULL,
+        catalog_key TEXT,
+        city TEXT,
+        specialties TEXT,
+        supported_ports TEXT,
+        lead_days INTEGER NOT NULL DEFAULT 18,
+        moq_cny INTEGER NOT NULL DEFAULT 15000,
+        status TEXT NOT NULL DEFAULT 'active',
+        created_at TEXT NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS factories_catalog_key ON factories (catalog_key);
+      CREATE TABLE IF NOT EXISTS factory_members (
+        id TEXT PRIMARY KEY,
+        factory_id TEXT NOT NULL,
+        user_id TEXT NOT NULL,
+        role TEXT NOT NULL,
+        title TEXT,
+        status TEXT NOT NULL DEFAULT 'active',
+        created_at TEXT NOT NULL,
+        UNIQUE (factory_id, user_id)
+      );
+      CREATE INDEX IF NOT EXISTS factory_members_user ON factory_members (user_id);
+      CREATE INDEX IF NOT EXISTS factory_members_factory ON factory_members (factory_id);
+      CREATE TABLE IF NOT EXISTS factory_orders (
+        id TEXT PRIMARY KEY,
+        factory_id TEXT NOT NULL,
+        design_id TEXT,
+        rfq_no TEXT,
+        group_id TEXT,
+        title TEXT NOT NULL,
+        destination_country TEXT NOT NULL,
+        item_count INTEGER NOT NULL,
+        amount_cny INTEGER,
+        stage TEXT NOT NULL DEFAULT 'confirmed',
+        eta_days INTEGER,
+        cutlist_summary TEXT,
+        updated_at TEXT NOT NULL,
+        created_at TEXT NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS factory_orders_factory ON factory_orders (factory_id, updated_at DESC);
+      CREATE TABLE IF NOT EXISTS factory_order_events (
+        id TEXT PRIMARY KEY,
+        order_id TEXT NOT NULL,
+        actor_user_id TEXT,
+        actor_name TEXT,
+        actor_role TEXT,
+        from_stage TEXT,
+        to_stage TEXT,
+        note TEXT,
+        created_at TEXT NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS factory_order_events_order ON factory_order_events (order_id, created_at DESC);
     `);
   },
 ];

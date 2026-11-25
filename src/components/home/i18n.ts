@@ -546,6 +546,7 @@ export const T = {
   navShowroom: { en: "Showroom", "zh-Hans": "样板间", "zh-Hant": "示範單位", ja: "ショールーム" },
   navMyProjects: { en: "My Projects", "zh-Hans": "我的项目", "zh-Hant": "我的項目", ja: "マイプロジェクト" },
   navGroupBuy: { en: "Estate Pooling", "zh-Hans": "同楼盘拼单", "zh-Hant": "同屋苑拼單", ja: "物件共同購入" },
+  navFactory: { en: "Factory Portal", "zh-Hans": "工厂工作台", "zh-Hant": "工廠工作台", ja: "工場ポータル" },
   navNewProject: { en: "New Project", "zh-Hans": "新建项目", "zh-Hant": "新建項目", ja: "新規作成" },
   heroEyebrow: {
     en: "Cloud 3D Whole-Home Studio · AI Powered",

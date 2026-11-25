@@ -1,17 +1,24 @@
-// 隐私与无账号 Token 隔离集中回归测试：
-// 覆盖所有对外公开/令牌路由（/f/[token]、/q/[token]、/s/[token]、/e/[id]、SANDBOX_MODE=1），
-// 确保任何响应都不泄露方案 ID、房屋 ID、访客 SID 或跨厂工作台 Token。
+// 隐私与租户隔离集中回归测试：
+// 覆盖认证工厂端（/api/factory/*）、回价令牌（/q/[token]）、分享页（/s/[token]）、拼单（/e/[id]）、SANDBOX_MODE=1，
+// 确保任何响应都不泄露方案 ID、房屋 ID、访客 SID、业主隐私或跨厂数据，且旧版无认证 /f/[token] 路由已彻底移除。
 process.env.KANSHAN_DB = ":memory:";
+process.env.RATE_LIMIT = "0";
 
 import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
 import test from "node:test";
+import { createAuthSession, authenticateUser } from "../src/lib/auth";
+import { DEMO_FACTORY_PASS, ensureDemoFactoryAccounts } from "../src/lib/factoryAuth";
 import { loadFactoryDesk } from "../src/lib/home/factoryDesk";
 import { factoryName, inboxToCsv, workshopCopyText } from "../src/lib/home/factoryInbox";
 import { groupRfqs } from "../src/lib/home/groupOrder";
 import { validateGroupQuote } from "../src/lib/home/groupQuote";
 import { buildRfqs, snapshotRfq } from "../src/lib/home/rfq";
 import * as store from "../src/lib/home/store";
-import { POST as postGroupQuote } from "../src/app/api/factory/[token]/group-quotes/route";
+import { GET as getFactoryDesk } from "../src/app/api/factory/desk/route";
+import { POST as postGroupQuote } from "../src/app/api/factory/group-quotes/route";
+import { GET as getCutlist } from "../src/app/api/factory/orders/[orderId]/cutlist/route";
 import { GET as getGroup } from "../src/app/api/groups/[gid]/route";
 import { GET as listHomesApi, POST as createHomeApi } from "../src/app/api/homes/route";
 import { POST as postRfqReply } from "../src/app/api/rfq/[token]/route";
@@ -21,9 +28,24 @@ import { GET as getLegacyReviewImage } from "../src/app/api/reviews/[id]/image/r
 
 const mkPlacement = (uid: string, itemId: string, roomId = "living") => ({ uid, itemId, roomId, x: 0, z: 0, rot: 0 });
 
-test("security: factory desk, RFQ reply, share feedback & estate group APIs never leak designId, homeId, ownerSid or cross-factory tokens", async () => {
+function cookieFor(username: string): string {
+  ensureDemoFactoryAccounts();
+  const u = authenticateUser(username, DEMO_FACTORY_PASS);
+  assert.ok(u, `demo account ${username} must authenticate`);
+  const { token } = createAuthSession(u.id, false);
+  return `kanshan_auth=${token}`;
+}
+
+test("security: legacy unauthenticated /f/[token], /api/factory/[token] & /dev/factories routes are completely removed", () => {
+  const root = process.cwd();
+  assert.equal(fs.existsSync(path.join(root, "src/app/f")), false, "/f/[token] route must be deleted");
+  assert.equal(fs.existsSync(path.join(root, "src/app/api/factory/[token]")), false, "/api/factory/[token] must be deleted");
+  assert.equal(fs.existsSync(path.join(root, "src/app/dev/factories")), false, "/dev/factories must be deleted");
+});
+
+test("security: authenticated factory portal, RFQ reply, share feedback & estate group APIs never leak designId, homeId, ownerSid or homeowner PII", async () => {
   const secretOwnerSid = "a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4";
-  const secretHomeName = "秘密业主张先生私宅_9981";
+  const secretHomeName = "秘密业主张先生私宅_9981_13800138000";
   const { home: h1, design: d1 } = await store.createHome({
     name: secretHomeName,
     market: "SG",
@@ -50,10 +72,8 @@ test("security: factory desk, RFQ reply, share feedback & estate group APIs neve
 
   const rfq = buildRfqs(u1)[0];
   const rfqTok = store.rfqToken(u1.id, rfq.no, snapshotRfq(rfq, "SG"));
-  const deskTok = store.factoryToken(rfq.factory);
   const shareTok = store.shareToken(u1.id);
 
-  // 1. 工厂工作台数据结构、车间核价单、CSV 导出不得泄露任何敏感标识
   const g = store.createGroup("sg-tengah-a", h1.id, u1.id, "2026-12-20", "2026-11-22");
   store.joinGroup(g.id, h2.id, d2.id);
   const members = await store.groupMembers(g.id);
@@ -67,13 +87,35 @@ test("security: factory desk, RFQ reply, share feedback & estate group APIs neve
     ),
   );
 
+  // 1. 认证工厂工作台 API + 车间核价单 + CSV 导出不得泄露任何敏感标识或业主隐私
+  const bossCookie = cookieFor("foshan_boss");
+  const deskApiRes = await getFactoryDesk(new Request("http://localhost/api/factory/desk", { headers: { cookie: bossCookie } }));
+  assert.equal(deskApiRes.status, 200);
+  const deskApiBody = await deskApiRes.text();
+
   const desk = await loadFactoryDesk(rfq.factory, "2026-11-22");
-  const deskDump = JSON.stringify(desk) + "\n" + workshopCopyText(desk.rfqs[0]) + "\n" + inboxToCsv(desk.rfqs);
-  for (const secret of [u1.id, d2.id, h1.id, h2.id, secretOwnerSid, secretHomeName, shareTok, deskTok]) {
+  const cutlistRes = await getCutlist(
+    new Request("http://localhost/api/factory/orders/ord_muyu_sg_01/cutlist", { headers: { cookie: bossCookie } }),
+    { params: Promise.resolve({ orderId: "ord_muyu_sg_01" }) },
+  );
+  assert.equal(cutlistRes.status, 200);
+  const cutlistBody = await cutlistRes.text();
+
+  const deskDump =
+    deskApiBody +
+    "\n" +
+    JSON.stringify(desk) +
+    "\n" +
+    workshopCopyText(desk.rfqs[0]) +
+    "\n" +
+    inboxToCsv(desk.rfqs) +
+    "\n" +
+    cutlistBody;
+  for (const secret of [u1.id, d2.id, h1.id, h2.id, secretOwnerSid, secretHomeName, shareTok, "13800138000"]) {
     assert.ok(!deskDump.includes(secret), `Factory desk payload leaked secret: ${secret}`);
   }
 
-  // 2. 工厂在线回价 API 返回不泄露方案 ID / 房屋 ID / 工作台 Token
+  // 2. 工厂在线回价 API 返回不泄露方案 ID / 房屋 ID / 业主隐私
   const replyRes = await postRfqReply(
     new Request(`http://localhost/api/rfq/${rfqTok}`, {
       method: "POST",
@@ -84,11 +126,11 @@ test("security: factory desk, RFQ reply, share feedback & estate group APIs neve
   );
   assert.equal(replyRes.status, 200);
   const replyBody = await replyRes.text();
-  for (const secret of [u1.id, h1.id, secretOwnerSid, secretHomeName, deskTok, shareTok]) {
+  for (const secret of [u1.id, h1.id, secretOwnerSid, secretHomeName, shareTok]) {
     assert.ok(!replyBody.includes(secret), `RFQ reply API leaked secret: ${secret}`);
   }
 
-  // 3. 只读分享页反馈 API 不泄露方案 ID / 工厂回价 Token / 工作台 Token
+  // 3. 只读分享页反馈 API 不泄露方案 ID / 工厂回价 Token
   const fbRes = await postShareFeedback(
     new Request(`http://localhost/api/share/${shareTok}/feedback`, {
       method: "POST",
@@ -99,27 +141,29 @@ test("security: factory desk, RFQ reply, share feedback & estate group APIs neve
   );
   assert.equal(fbRes.status, 200);
   const fbBody = await fbRes.text();
-  for (const secret of [u1.id, h1.id, secretOwnerSid, rfqTok, deskTok]) {
+  for (const secret of [u1.id, h1.id, secretOwnerSid, rfqTok]) {
     assert.ok(!fbBody.includes(secret), `Share feedback API leaked secret: ${secret}`);
   }
 
-  // 4. 拼单非成员查询不泄露成员方案 ID、工作台 Token 或私人户名
+  // 4. 拼单非成员查询不泄露成员方案 ID 或私人户名
   const pubGroupRes = await getGroup(new Request(`http://localhost/api/groups/${g.id}`), { params: Promise.resolve({ gid: g.id }) });
   assert.equal(pubGroupRes.status, 200);
   const pubGroupBody = await pubGroupRes.text();
-  for (const secret of [u1.id, d2.id, h1.id, h2.id, secretHomeName, deskTok, rfqTok]) {
+  for (const secret of [u1.id, d2.id, h1.id, h2.id, secretHomeName, rfqTok]) {
     assert.ok(!pubGroupBody.includes(secret), `Public group API leaked secret: ${secret}`);
   }
 });
 
-test("security: invalid or forged tokens are consistently rejected with 404 across all token endpoints", async () => {
+test("security: unauthenticated factory API calls are rejected with 401 and forged tokens are rejected with 404", async () => {
   const bad = "not_a_real_token_1234567890";
   const r1 = await postRfqReply(new Request(`http://localhost/api/rfq/${bad}`, { method: "POST", body: "{}" }), { params: Promise.resolve({ token: bad }) });
   assert.equal(r1.status, 404);
-  const r2 = await postGroupQuote(new Request(`http://localhost/api/factory/${bad}/group-quotes`, { method: "POST", body: "{}" }), { params: Promise.resolve({ token: bad }) });
-  assert.equal(r2.status, 404);
+  const r2 = await postGroupQuote(new Request("http://localhost/api/factory/group-quotes", { method: "POST", body: "{}" }));
+  assert.equal(r2.status, 401);
   const r3 = await postShareFeedback(new Request(`http://localhost/api/share/${bad}/feedback`, { method: "POST", body: "{}" }), { params: Promise.resolve({ token: bad }) });
   assert.equal(r3.status, 404);
+  const r4 = await getFactoryDesk(new Request("http://localhost/api/factory/desk"));
+  assert.equal(r4.status, 401);
 });
 
 test("security: SANDBOX_MODE=1 strictly isolates visitor homes across cookies", async () => {

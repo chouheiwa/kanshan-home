@@ -1,9 +1,26 @@
-// 工厂工作台的数据加载：从签发过的询价单 token、方案、拼单、口碑里取数，交给 factoryInbox 的纯函数整理。
+// 工厂工作台的数据加载：按已认证工厂（factory_id / catalog_key）加载本厂询价单、拼单、排产履约订单、口碑与需求洞察。
+// 严格执行跨境最小信息隔离：任何返回字段绝不含业主姓名、电话、邮箱、地址、designId、homeId 或 ownerSid。
 import { CATALOG } from "./catalog";
 import { findEstate } from "./estateStore";
 import { factoryStats } from "./factoryReviews";
-import { catalogFactories, deskBrief, factoryGroups, factoryInbox, inboxInsights, inboxStats, type InboxSource } from "./factoryInbox";
-import { allGroups, groupMembersBatch, issuedRfqs, loadDesignsByIds, loadFactoryGroupQuotes } from "./store";
+import {
+  catalogFactories,
+  deskBrief,
+  factoryGroups,
+  factoryInbox,
+  inboxInsights,
+  inboxStats,
+  type InboxSource,
+} from "./factoryInbox";
+import {
+  allGroups,
+  groupMembersBatch,
+  issuedRfqs,
+  loadDesignsByIds,
+  loadFactoryGroupQuotes,
+  loadFactoryTemplate,
+} from "./store";
+import { listFactoryOrders, type FactoryOrderPublic, type FactoryRecord } from "../factoryAuth";
 
 export async function loadFactoryDesk(factory: string, today = new Date().toISOString().slice(0, 10)) {
   const info = catalogFactories(CATALOG).find((f) => f.factory === factory);
@@ -39,5 +56,54 @@ export async function loadFactoryDesk(factory: string, today = new Date().toISOS
   }
   const rfqs = factoryInbox(factory, sources, today);
   const fg = factoryGroups(factory, groups, today, loadFactoryGroupQuotes(factory));
-  return { factory, city: info?.city, catalogItems: info?.items ?? 0, rfqs, stats: inboxStats(rfqs), insights: inboxInsights(rfqs), groups: fg, brief: deskBrief(rfqs, fg), reviews: factoryStats(factory) };
+  return {
+    factory,
+    city: info?.city,
+    catalogItems: info?.items ?? 0,
+    rfqs,
+    stats: inboxStats(rfqs),
+    insights: inboxInsights(rfqs),
+    groups: fg,
+    brief: deskBrief(rfqs, fg),
+    reviews: factoryStats(factory),
+  };
+}
+
+export type AuthenticatedFactoryDeskPayload = Awaited<ReturnType<typeof loadFactoryDesk>> & {
+  factoryProfile: FactoryRecord;
+  catalogKey: string;
+  orders: FactoryOrderPublic[];
+  template: ReturnType<typeof loadFactoryTemplate>;
+  privacyShield: {
+    mode: "strict_minimal_b2b";
+    label: string;
+    hiddenFields: string[];
+    visibleScope: string[];
+  };
+};
+
+/** 认证版工厂工作台加载：严格按登录工厂的 factory_id 与 catalog_key 隔离，汇总询价、拼单、排产订单与脱敏保护声明 */
+export async function loadAuthenticatedFactoryDesk(
+  factoryProfile: FactoryRecord,
+  today = new Date().toISOString().slice(0, 10),
+): Promise<AuthenticatedFactoryDeskPayload> {
+  const catalogKey = factoryProfile.catalogKey || factoryProfile.name;
+  const base = await loadFactoryDesk(catalogKey, today);
+  const orders = listFactoryOrders(factoryProfile.id);
+  const template = loadFactoryTemplate(catalogKey);
+  return {
+    ...base,
+    factory: factoryProfile.name,
+    city: factoryProfile.city || base.city,
+    factoryProfile,
+    catalogKey,
+    orders,
+    template,
+    privacyShield: {
+      mode: "strict_minimal_b2b",
+      label: "跨境最小信息隔离 · 业主隐私已脱敏",
+      hiddenFields: ["业主姓名与联系方式", "手机号 / 邮箱", "门牌号与街道地址", "方案 ID / 房屋 ID", "访客会话 SID"],
+      visibleScope: ["出口目的国与电压插头规范", "楼盘名（用于同盘拼单）", "家具/柜体尺寸、板材色号与工艺", "开料板数、五金与交期"],
+    },
+  };
 }

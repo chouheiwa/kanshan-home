@@ -80,6 +80,7 @@ export default function HomesPage() {
   const { confirm: askConfirm, prompt: askPrompt, dialog: actionDialog } = useActionDialog(t);
   const [homes, setHomes] = useState<HomeSummary[] | null>(null);
   const [authUser, setAuthUser] = useState<{ username: string; displayName: string } | null | undefined>(undefined);
+  const [authFactory, setAuthFactory] = useState<{ id: string; name: string; role: string } | null>(null);
   const [cloning, setCloning] = useState<string | null>(null);
   const [launching, setLaunching] = useState<string | null>(null);
   const [error, setError] = useState("");
@@ -87,12 +88,18 @@ export default function HomesPage() {
   useEffect(() => {
     let live = true;
     fetch("/api/auth/me")
-      .then((r) => (r.ok ? r.json() : { user: null }))
-      .then((j: { user: { username: string; displayName: string } | null }) => {
-        if (live) setAuthUser(j.user ?? null);
+      .then((r) => (r.ok ? r.json() : { user: null, factory: null }))
+      .then((j: { user: { username: string; displayName: string } | null; factory?: { id: string; name: string; role: string } | null }) => {
+        if (live) {
+          setAuthUser(j.user ?? null);
+          setAuthFactory(j.factory ?? null);
+        }
       })
       .catch(() => {
-        if (live) setAuthUser(null);
+        if (live) {
+          setAuthUser(null);
+          setAuthFactory(null);
+        }
       });
     return () => {
       live = false;
@@ -102,6 +109,7 @@ export default function HomesPage() {
   async function logout() {
     await fetch("/api/auth/logout", { method: "POST" }).catch(() => {});
     setAuthUser(null);
+    setAuthFactory(null);
   }
 
   useEffect(() => {
@@ -259,12 +267,18 @@ export default function HomesPage() {
               <a href="/e/sg-tengah-a" target="_blank" rel="noreferrer">
                 {t("navGroupBuy")}
               </a>
+              <a href="/factory">{t("navFactory")}</a>
               <a href="/help">{t("navHelp")}</a>
             </nav>
           </div>
 
           <div className="kh-nav-right">
             <LangSwitch lang={lang} onChange={setLang} />
+            {authFactory && (
+              <a className="btn-pill ghost small kh-factory-pill" href="/factory">
+                {t("navFactory")}
+              </a>
+            )}
             {authUser ? (
               <div className="auth-pill">
                 <span className="auth-avatar" aria-hidden="true">
