@@ -98,20 +98,20 @@ async function populateModern(designId: string, designObj: Awaited<ReturnType<ty
   await runTool("place_items", {
     items: [
       { item_id: "RUG-WOOL-2x3", room_id: "living", near_uid: sofaUid },
-      { item_id: "TBL-COF-MARB", room_id: "living", near_uid: sofaUid },
+      { item_id: "TBL-COF-STN", room_id: "living", near_uid: sofaUid },
       { item_id: "CAB-TV-WAL", room_id: "living", facing_uid: sofaUid },
-      { item_id: "TBL-DIN-6", room_id: "living", ref: "din" },
-      { item_id: "CHR-DIN-WD", room_id: "living", qty: 4, near_uid: "$din" },
+      { item_id: "TBL-DIN-WAL", room_id: "living", ref: "din" },
+      { item_id: "CHR-DIN-MD", room_id: "living", qty: 4, near_uid: "$din" },
     ],
   }, ctx);
-  const bed = (await runTool("place_item", { item_id: "BED-K-FAB", room_id: "master" }, ctx)).data as { uid: string } | undefined;
+  const bed = (await runTool("place_item", { item_id: "BED-K-UPH", room_id: "master" }, ctx)).data as { uid: string } | undefined;
   const bedUid = bed?.uid ?? ((await runTool("place_item", { item_id: "BED-Q-OAK", room_id: "master" }, ctx)).data as { uid: string }).uid;
   await runTool("place_items", {
     items: [
-      { item_id: "NS-OAK", room_id: "master", qty: 2, near_uid: bedUid },
-      { item_id: "WDR-3D-SLD", room_id: "master" },
-      { item_id: "BED-S-OAK", room_id: "bed2" },
-      { item_id: "DSK-SIT-14", room_id: "bed2", ref: "desk" },
+      { item_id: "NS-WHT", room_id: "master", qty: 2, near_uid: bedUid },
+      { item_id: "WDR-SL-WHT", room_id: "master" },
+      { item_id: "BED-S-90", room_id: "bed2" },
+      { item_id: "DSK-LIFT", room_id: "bed2", ref: "desk" },
       { item_id: "CHR-OFF", room_id: "bed2", near_uid: "$desk" },
     ],
   }, ctx);

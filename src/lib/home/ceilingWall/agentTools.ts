@@ -133,7 +133,7 @@ export function runCeilingWallTool(
   const slabH = num("ceiling_height_m") ?? d.ceilingWall?.ceilingHeightM ?? d.electric?.ceilingH ?? 2.6;
 
   if (name === "auto_ceiling_wall") {
-    const generated = defaultCeilingWallSettings(fp, slabH);
+    const generated = defaultCeilingWallSettings(fp, slabH, { placements: d.placements, cabinets: d.cabinets });
     const scope = ctx.scope?.length ? new Set(ctx.scope) : null;
     const livingStyle = str("living_style") as CeilingStyle | undefined;
     const featureStyle = str("feature_style") as FeatureWallStyle | undefined;
@@ -239,10 +239,10 @@ export function runCeilingWallTool(
     };
   }
 
-  const current = d.ceilingWall ?? defaultCeilingWallSettings(fp, slabH);
+  const current = d.ceilingWall ?? defaultCeilingWallSettings(fp, slabH, { placements: d.placements, cabinets: d.cabinets });
 
   if (name === "set_room_ceiling") {
-    const prev = current.rooms[room.id] ?? defaultCeilingWallSettings(fp, slabH).rooms[room.id];
+    const prev = current.rooms[room.id] ?? defaultCeilingWallSettings(fp, slabH, { placements: d.placements, cabinets: d.cabinets }).rooms[room.id];
     const nextRoom = {
       ...prev,
       ...(str("style") && CEILING_STYLES.includes(str("style") as CeilingStyle) ? { style: str("style") as CeilingStyle } : {}),
@@ -288,7 +288,7 @@ export function runCeilingWallTool(
   }
 
   // set_feature_wall
-  const targetWallIdx = num("wall_index") ?? bestFeatureWallIndex(room, fp);
+  const targetWallIdx = num("wall_index") ?? bestFeatureWallIndex(room, fp, { placements: d.placements, cabinets: d.cabinets });
   const existingFws = [...current.featureWalls];
   const matchIdx = existingFws.findIndex(
     (fw) => fw.roomId === room.id && (num("wall_index") === undefined || fw.wallIndex === targetWallIdx),

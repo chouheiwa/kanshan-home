@@ -1,7 +1,9 @@
 // Stage 5: C-end ceiling & feature-wall presets, 4-language labels, unit formatters, and input sanitization.
+import type { CabinetSettings } from "../cabinet/types";
+import { findItem } from "../catalog";
 import { tr } from "../electric/labels";
 import { windowFor } from "../geometry";
-import type { Floorplan, I18n, Room, Units } from "../types";
+import type { Floorplan, I18n, Placement, Room, Units } from "../types";
 import { IN_PER_M } from "../units";
 import { doorsOf, toSegment, wallIndex } from "../walls";
 import {
@@ -205,20 +207,55 @@ export function defaultRoomCeilingConfig(room: Room, hasWindow = true): RoomCeil
   };
 }
 
-/** Pick the best clean (door-free, non-window) wall index in a room for an accent feature wall. */
-export function bestFeatureWallIndex(room: Room, fp: Floorplan): number {
+export type FeatureWallPickOptions = {
+  placements?: Placement[];
+  cabinets?: CabinetSettings;
+  role?: "tv" | "headboard" | "sofa_backdrop";
+};
+
+/** Pick the best clean (door-free, non-window) wall index in a room for an accent feature wall, avoiding furniture/cabinet clashes. */
+export function bestFeatureWallIndex(room: Room, fp: Floorplan, opts?: FeatureWallPickOptions): number {
   const wIdx = wallIndex(fp);
   const walls = wIdx.byRoom.get(room.id) ?? [];
   if (!walls.length) return 0;
   const win = windowFor(room, fp);
   const roomDoors = doorsOf(fp, wIdx, room.id);
+  const roomPlacements = (opts?.placements ?? []).filter((p) => p.roomId === room.id);
+  const roomCabinets = (opts?.cabinets?.items ?? []).filter((c) => c.roomId === room.id && c.worldPos);
+
+  const sofa = roomPlacements.find((p) => findItem(p.itemId)?.shape === "sofa");
+  const sofaFront = sofa ? { x: Math.sin((sofa.rot * Math.PI) / 180), z: Math.cos((sofa.rot * Math.PI) / 180) } : null;
+  const bed = roomPlacements.find((p) => findItem(p.itemId)?.shape === "bed");
+  const bedFront = bed ? { x: Math.sin((bed.rot * Math.PI) / 180), z: Math.cos((bed.rot * Math.PI) / 180) } : null;
 
   let best = walls[0];
   let bestScore = -Infinity;
   for (const w of walls) {
     const hasWin = !!win && toSegment(w, win.a) < 0.12 && toSegment(w, win.b) < 0.12;
     const doorCount = roomDoors.filter((d) => d.wall === w).length;
-    const score = w.len - (hasWin ? 3.5 : 0) - doorCount * 2.2;
+    let score = w.len - (hasWin ? 3.5 : 0) - doorCount * 2.2;
+
+    if (opts?.role === "tv" && sofaFront) {
+      const dot = w.n.x * sofaFront.x + w.n.z * sofaFront.z;
+      // Floating TV wall should face the sofa, NEVER sit behind the sofa
+      if (dot < -0.5) score += 6.0;
+      else if (dot > 0.5) score -= 8.0;
+    } else if (opts?.role === "sofa_backdrop" && sofaFront) {
+      const dot = w.n.x * sofaFront.x + w.n.z * sofaFront.z;
+      if (dot > 0.5) score += 6.0;
+    } else if (opts?.role === "headboard" && bedFront) {
+      const dot = w.n.x * bedFront.x + w.n.z * bedFront.z;
+      if (dot > 0.5) score += 6.0;
+    }
+
+    // Avoid walls already covered by a full-height custom cabinet
+    const hasCustomCab = roomCabinets.some((c) => {
+      if (!c.worldPos) return false;
+      const dist = toSegment(w, { x: c.worldPos.x, z: c.worldPos.z });
+      return dist < c.depthMm / 2000 + 0.25;
+    });
+    if (hasCustomCab) score -= 5.0;
+
     if (score > bestScore) {
       bestScore = score;
       best = w;
@@ -227,10 +264,11 @@ export function bestFeatureWallIndex(room: Room, fp: Floorplan): number {
   return best.index;
 }
 
-/** Generate sensible C-end whole-home ceiling & feature-wall defaults for a floorplan. */
+/** Generate sensible C-end whole-home ceiling & feature-wall defaults for a floorplan (furniture & cabinet aware). */
 export function defaultCeilingWallSettings(
   fp: Floorplan,
   ceilingHeightM = 2.6,
+  opts?: { placements?: Placement[]; cabinets?: CabinetSettings },
 ): CeilingWallSettings {
   const rooms: Record<string, RoomCeilingConfig> = {};
   const featureWalls: FeatureWallConfig[] = [];
@@ -245,23 +283,41 @@ export function defaultCeilingWallSettings(
     rooms[room.id] = defaultRoomCeilingConfig(room, hasWindow);
 
     if (room.kind === "living" && !featureWalls.some((fw) => fw.roomId === room.id)) {
+      const hasCustomTv = (opts?.cabinets?.items ?? []).some((c) => c.roomId === room.id && c.kind === "tv_wall");
+      const hasCatalogTv = (opts?.placements ?? []).some(
+        (p) => p.roomId === room.id && findItem(p.itemId)?.category === "tv_cabinet",
+      );
+      const hasSofa = (opts?.placements ?? []).some(
+        (p) => p.roomId === room.id && findItem(p.itemId)?.shape === "sofa",
+      );
+      // When a custom TV wall or freestanding TV cabinet is already present, do NOT spawn a protruding
+      // floating console on top of it (or behind the sofa); instead add a flush wood-slat sofa backdrop wall.
+      const useFlushBackdrop = hasCustomTv || hasCatalogTv;
       featureWalls.push({
         id: `fw-${fwSeq++}`,
         roomId: room.id,
-        wallIndex: bestFeatureWallIndex(room, fp),
-        style: "floating_tv",
+        wallIndex: bestFeatureWallIndex(room, fp, {
+          placements: opts?.placements,
+          cabinets: opts?.cabinets,
+          role: useFlushBackdrop ? (hasSofa ? "sofa_backdrop" : undefined) : hasSofa ? "tv" : undefined,
+        }),
+        style: useFlushBackdrop ? "wood_slats" : "floating_tv",
         slatWidthMm: 30,
         slatGapMm: 15,
         accentColor: "#b88b5a",
         secondaryColor: "#e6e1d8",
-        includeFloatingConsole: true,
+        includeFloatingConsole: !useFlushBackdrop,
         ledBacklight: true,
       });
     } else if (room.id === masterBedId) {
       featureWalls.push({
         id: `fw-${fwSeq++}`,
         roomId: room.id,
-        wallIndex: bestFeatureWallIndex(room, fp),
+        wallIndex: bestFeatureWallIndex(room, fp, {
+          placements: opts?.placements,
+          cabinets: opts?.cabinets,
+          role: "headboard",
+        }),
         style: "wood_slats",
         slatWidthMm: 30,
         slatGapMm: 15,

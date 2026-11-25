@@ -173,7 +173,7 @@ export async function PATCH(req: Request, ctx: { params: Promise<{ id: string }>
         if (d.awaitingFloorplan) throw new Error("Add a floor plan first.");
         const { uid, toItemId } = object(body.applyFix);
         if (typeof uid !== "string" || typeof toItemId !== "string") throw new Error("Invalid fix target.");
-        const res = applyFixToPlacements(designFloorplan(d), d.placements, uid, toItemId);
+        const res = applyFixToPlacements(designFloorplan(d), d.placements, uid, toItemId, d.cabinets);
         if (!res.ok) throw new Error(res.error);
         d.placements = res.placements;
       }
@@ -183,6 +183,7 @@ export async function PATCH(req: Request, ctx: { params: Promise<{ id: string }>
         const act = object(body.placementAction);
         const op = String(act.op ?? "");
         const fp = designFloorplan(d);
+        const cabOpts = d.cabinets?.items?.length ? { cabinets: d.cabinets } : undefined;
         if (op === "delete") {
           const uid = String(act.uid ?? "");
           if (!d.placements.some((q) => q.uid === uid)) throw new Error("Unknown placement.");
@@ -198,7 +199,7 @@ export async function PATCH(req: Request, ctx: { params: Promise<{ id: string }>
             d.placements = d.placements.map((q) => (q.uid === uid ? { ...q, rot: nextRot } : q));
           } else {
             const exact: Placement = { ...p, rot: nextRot };
-            if (validate(fp, others, exact).ok) {
+            if (validate(fp, others, exact, cabOpts).ok) {
               d.placements = d.placements.map((q) => (q.uid === uid ? exact : q));
             } else {
               // Nudge inward inside room so rotating a wall-hugging sofa/bed (2.1m wide vs 0.88m deep) succeeds cleanly
@@ -206,7 +207,7 @@ export async function PATCH(req: Request, ctx: { params: Promise<{ id: string }>
               for (const r of [0.1, 0.25, 0.45, 0.65, 0.85, 1.1, 1.4]) {
                 for (const [dx, dz] of [[r, 0], [-r, 0], [0, r], [0, -r], [r, r], [-r, -r], [r, -r], [-r, r]]) {
                   const cand: Placement = { ...exact, x: Math.round((p.x + dx) * 100) / 100, z: Math.round((p.z + dz) * 100) / 100 };
-                  if (validate(fp, others, cand).ok) { placed = cand; break; }
+                  if (validate(fp, others, cand, cabOpts).ok) { placed = cand; break; }
                 }
                 if (placed) break;
               }
@@ -215,7 +216,7 @@ export async function PATCH(req: Request, ctx: { params: Promise<{ id: string }>
                 if (room) {
                   const ctr = roomInterior(room.polygon);
                   const cand: Placement = { ...exact, x: Math.round(ctr.x * 100) / 100, z: Math.round(ctr.z * 100) / 100 };
-                  if (validate(fp, others, cand).ok) placed = cand;
+                  if (validate(fp, others, cand, cabOpts).ok) placed = cand;
                 }
               }
               if (!placed) throw new Error("Not enough clearance to rotate here.");
@@ -235,7 +236,7 @@ export async function PATCH(req: Request, ctx: { params: Promise<{ id: string }>
               : roomInterior(room.polygon);
             d.placements = [...d.placements, { uid: newUid, itemId: p.itemId, roomId: p.roomId, x: candPt.x, z: candPt.z, rot: p.rot }];
           } else {
-            const placed = autoPlace(fp, d.placements, newUid, p.itemId, p.roomId);
+            const placed = autoPlace(fp, d.placements, newUid, p.itemId, p.roomId, undefined, undefined, cabOpts);
             if (!placed) throw new Error("No space left in this room to duplicate this piece.");
             d.placements = [...d.placements, placed];
           }
@@ -247,10 +248,10 @@ export async function PATCH(req: Request, ctx: { params: Promise<{ id: string }>
           if (!findItem(toItemId)) throw new Error("Unknown replacement item.");
           const others = d.placements.filter((q) => q.uid !== uid);
           const direct: Placement = { ...p, itemId: toItemId };
-          if (validate(fp, others, direct).ok) {
+          if (validate(fp, others, direct, cabOpts).ok) {
             d.placements = d.placements.map((q) => (q.uid === uid ? direct : q));
           } else {
-            const placed = autoPlace(fp, others, uid, toItemId, p.roomId);
+            const placed = autoPlace(fp, others, uid, toItemId, p.roomId, undefined, undefined, cabOpts);
             if (!placed) throw new Error("Replacement piece does not fit in this room.");
             d.placements = d.placements.map((q) => (q.uid === uid ? placed : q));
           }
@@ -275,11 +276,12 @@ export async function PATCH(req: Request, ctx: { params: Promise<{ id: string }>
         if (!p) throw new Error("Unknown placement.");
         if (typeof x !== "number" || typeof z !== "number" || !Number.isFinite(x) || !Number.isFinite(z)) throw new Error("Invalid position.");
         const fp = designFloorplan(d);
+        const cabOpts = d.cabinets?.items?.length ? { cabinets: d.cabinets } : undefined;
         const np = { ...p, x: Math.round(x * 100) / 100, z: Math.round(z * 100) / 100 };
         if (isCustomModelItemId(p.itemId)) { // Stage 9: allow moving uploaded custom GLB inside its room
           const room = fp.rooms.find((r) => r.id === p.roomId);
           if (!room || !pointInPolygon({ x: np.x, z: np.z }, room.polygon)) throw new Error("Keep the custom model inside the room.");
-        } else if (!validate(fp, d.placements.filter((q) => q.uid !== uid), np).ok) {
+        } else if (!validate(fp, d.placements.filter((q) => q.uid !== uid), np, cabOpts).ok) {
           throw new Error("That spot is blocked by a wall, a door or another piece.");
         }
         d.placements = d.placements.map((q) => (q.uid === uid ? np : q));

@@ -1013,8 +1013,9 @@ export async function runTool(name: string, args: Record<string, unknown>, ctx: 
       if (!old || !it) return { ok: false, summary: "bad uid or item", data: { error: "unknown uid or item_id" } };
       if (outOfScope(old.roomId)) return scopeError(old.roomId);
       const others = d.placements.filter((p) => p.uid !== old.uid);
+      const placeOpts = d.cabinets?.items?.length ? { cabinets: d.cabinets } : undefined;
       let p: Placement | null = { ...old, itemId: it.id };
-      if (!validate(fp, others, p).ok) p = autoPlace(fp, others, old.uid, it.id, old.roomId);
+      if (!validate(fp, others, p, placeOpts).ok) p = autoPlace(fp, others, old.uid, it.id, old.roomId, undefined, undefined, placeOpts);
       if (!p) return { ok: false, summary: "doesn't fit", data: { error: "The new item does not fit in that room." } };
       d.placements = [...others, p];
       return { ok: true, summary: it.name.en, data: brief(p, d) };

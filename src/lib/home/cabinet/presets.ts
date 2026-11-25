@@ -1,8 +1,9 @@
 // Stage 3: C-end custom cabinet presets, board formats, 4-language labels, room auto-suggestion & input sanitization.
+import { findItem } from "../catalog";
 import { tr } from "../electric/labels";
-import { cutDoors } from "../geometry";
+import { cutDoors, windowFor } from "../geometry";
 import { pointInPolygon } from "../layout";
-import type { Floorplan, I18n, Pt, Room } from "../types";
+import type { Floorplan, I18n, Placement, Pt, Room } from "../types";
 import {
   BOARD_MATERIALS,
   CABINET_KINDS,
@@ -444,28 +445,130 @@ function pointNearDoorSwing(p: Pt, arc: InwardSwingArc, marginM = 0.05): boolean
   return alongInward >= -marginM && alongLatch >= -marginM;
 }
 
-/** Find the longest contiguous sub-interval [t0, t1] along wall segment (a->b) clear of all inward door-swing arcs. */
-function longestDoorClearInterval(
+const CAB_WALL_OFFSET_M = 0.065; // clears WALL_T/2 (0.06m) inner wall plaster + 5mm scribe gap
+const ELEVATED_CAB_THRESHOLD_M = 1.2;
+
+type SimpleObb = {
+  cx: number;
+  cz: number;
+  halfW: number;
+  halfD: number;
+  ux: number;
+  uz: number;
+  fx: number;
+  fz: number;
+};
+
+function makeSimpleObb(cx: number, cz: number, w: number, d: number, rotDeg: number): SimpleObb {
+  const rad = (rotDeg * Math.PI) / 180;
+  const c = Math.cos(rad);
+  const s = Math.sin(rad);
+  return { cx, cz, halfW: w / 2, halfD: d / 2, ux: c, uz: -s, fx: s, fz: c };
+}
+
+function simpleObbOverlaps(a: SimpleObb, b: SimpleObb, eps = 0.005): boolean {
+  const dx = b.cx - a.cx;
+  const dz = b.cz - a.cz;
+  const axes: [number, number][] = [
+    [a.ux, a.uz],
+    [a.fx, a.fz],
+    [b.ux, b.uz],
+    [b.fx, b.fz],
+  ];
+  for (const [ax, az] of axes) {
+    const dist = Math.abs(dx * ax + dz * az);
+    const ra = Math.abs(a.ux * ax + a.uz * az) * a.halfW + Math.abs(a.fx * ax + a.fz * az) * a.halfD;
+    const rb = Math.abs(b.ux * ax + b.uz * az) * b.halfW + Math.abs(b.fx * ax + b.fz * az) * b.halfD;
+    if (dist >= ra + rb - eps) return false;
+  }
+  return true;
+}
+
+function simpleObbInsidePoly(obb: SimpleObb, poly: Pt[], inset = 0.01): boolean {
+  const hw = Math.max(0, obb.halfW - inset);
+  const hd = Math.max(0, obb.halfD - inset);
+  for (const sx of [-1, 0, 1]) {
+    for (const sz of [-1, 0, 1]) {
+      const p: Pt = {
+        x: obb.cx + obb.ux * hw * sx + obb.fx * hd * sz,
+        z: obb.cz + obb.uz * hw * sx + obb.fz * hd * sz,
+      };
+      if (!pointInPolygon(p, poly)) return false;
+    }
+  }
+  return true;
+}
+
+function obbHitsDoorArc(obb: SimpleObb, arc: InwardSwingArc, marginM = 0.03): boolean {
+  for (const sx of [-1, -0.5, 0, 0.5, 1]) {
+    for (const sz of [-1, 0, 1]) {
+      const p: Pt = {
+        x: obb.cx + obb.ux * obb.halfW * sx + obb.fx * obb.halfD * sz,
+        z: obb.cz + obb.uz * obb.halfW * sx + obb.fz * obb.halfD * sz,
+      };
+      if (pointNearDoorSwing(p, arc, marginM)) return true;
+    }
+  }
+  return false;
+}
+
+function roomObstaclesForCabinet(
+  room: Room,
+  elevationM: number,
+  placements?: Placement[],
+  existingCabinets?: CabinetSpec[],
+): SimpleObb[] {
+  const obs: SimpleObb[] = [];
+  const isElevated = elevationM >= ELEVATED_CAB_THRESHOLD_M;
+
+  if (!isElevated && placements?.length) {
+    for (const p of placements) {
+      if (p.roomId !== room.id) continue;
+      const it = findItem(p.itemId);
+      if (!it || it.shape === "rug" || it.shape === "cushion") continue;
+      // Pad by 0.06m total (3cm per side) so cabinets never touch or clip into furniture
+      obs.push(makeSimpleObb(p.x, p.z, it.w + 0.06, it.d + 0.06, p.rot));
+    }
+  }
+
+  if (existingCabinets?.length) {
+    for (const c of existingCabinets) {
+      if (!c.worldPos) continue;
+      if (c.roomId && c.roomId !== room.id) continue;
+      const cElev = c.worldPos.elevationM ?? (c.kind === "kitchen_wall" ? 1.48 : 0);
+      const cIsElevated = cElev >= ELEVATED_CAB_THRESHOLD_M;
+      if (cIsElevated !== isElevated) continue;
+      obs.push(makeSimpleObb(c.worldPos.x, c.worldPos.z, c.widthMm / 1000 + 0.04, c.depthMm / 1000 + 0.04, c.worldPos.rot));
+    }
+  }
+  return obs;
+}
+
+/** Find all maximal contiguous clear intervals [start, end] along wall segment (a->b) clear of door swings & obstacles. */
+function clearIntervalsAlongWall(
   a: Pt,
   u: Pt,
   inward: Pt,
   len: number,
   depthM: number,
+  rot: number,
   arcs: InwardSwingArc[],
-): { start: number; end: number } | null {
-  const pad = 0.1; // 100mm scribing / corner clearance on each end
-  if (len <= pad * 2 + 0.6) return null;
-  if (!arcs.length) return { start: pad, end: len - pad };
+  obstacles: SimpleObb[],
+  minSpanM: number,
+): { start: number; end: number }[] {
+  const pad = 0.09; // wall-corner scribing clearance
+  if (len <= pad * 2 + minSpanM - 1e-4) return [];
 
   const step = 0.04;
-  const depthSamples = [0.01, depthM * 0.5 + 0.01, depthM + 0.01];
-  let bestStart = 0;
-  let bestEnd = 0;
+  const depthSamples = [CAB_WALL_OFFSET_M, CAB_WALL_OFFSET_M + depthM * 0.5, CAB_WALL_OFFSET_M + depthM];
+  const out: { start: number; end: number }[] = [];
   let curStart: number | null = null;
+  let lastGood = pad;
 
   for (let t = pad; t <= len - pad + 1e-6; t += step) {
     const tc = Math.min(t, len - pad);
     let blocked = false;
+
     for (const d of depthSamples) {
       const p = { x: a.x + u.x * tc + inward.x * d, z: a.z + u.z * tc + inward.z * d };
       if (arcs.some((arc) => pointNearDoorSwing(p, arc))) {
@@ -473,34 +576,93 @@ function longestDoorClearInterval(
         break;
       }
     }
+
+    if (!blocked && obstacles.length) {
+      const probeCx = a.x + u.x * tc + inward.x * (CAB_WALL_OFFSET_M + depthM / 2);
+      const probeCz = a.z + u.z * tc + inward.z * (CAB_WALL_OFFSET_M + depthM / 2);
+      const probe = makeSimpleObb(probeCx, probeCz, 0.08, depthM, rot);
+      if (obstacles.some((ob) => simpleObbOverlaps(probe, ob, 0))) {
+        blocked = true;
+      }
+    }
+
     if (!blocked) {
       if (curStart === null) curStart = tc;
-      if (tc - curStart > bestEnd - bestStart) {
-        bestStart = curStart;
-        bestEnd = tc;
-      }
-    } else {
+      lastGood = tc;
+    } else if (curStart !== null) {
+      if (lastGood - curStart >= minSpanM) out.push({ start: curStart, end: lastGood });
       curStart = null;
     }
   }
-  return bestEnd - bestStart >= 0.8 ? { start: bestStart, end: bestEnd } : null;
+  if (curStart !== null && lastGood - curStart >= minSpanM) {
+    out.push({ start: curStart, end: lastGood });
+  }
+  return out;
 }
 
-/** Pick the longest door-swing-clear wall segment of a room and compute flush cabinet world placement. */
-function bestWallPlacement(
+function segmentOverlapsWindow(a: Pt, b: Pt, win: ReturnType<typeof windowFor>): boolean {
+  if (!win) return false;
+  const len = Math.hypot(b.x - a.x, b.z - a.z);
+  if (len < 0.1) return false;
+  const ux = (b.x - a.x) / len;
+  const uz = (b.z - a.z) / len;
+  const perpA = Math.abs((win.a.x - a.x) * -uz + (win.a.z - a.z) * ux);
+  const perpB = Math.abs((win.b.x - a.x) * -uz + (win.b.z - a.z) * ux);
+  if (perpA > 0.15 || perpB > 0.15) return false;
+  const tA = (win.a.x - a.x) * ux + (win.a.z - a.z) * uz;
+  const tB = (win.b.x - a.x) * ux + (win.b.z - a.z) * uz;
+  const lo = Math.min(tA, tB);
+  const hi = Math.max(tA, tB);
+  return hi > 0.05 && lo < len - 0.05;
+}
+
+export type PlaceCabinetOptions = {
+  kind: CabinetKind;
+  depthMm: number;
+  maxWidthMm: number;
+  minWidthMm?: number;
+  elevationM?: number;
+  placements?: Placement[];
+  existingCabinets?: CabinetSpec[];
+};
+
+/**
+ * Pick the best collision-free, door-swing-clear wall placement for a custom cabinet inside a room.
+ * Respects existing furniture placements, existing cabinets, door swings, windows, and room architecture
+ * (e.g. TV wall faces the sofa; wardrobe avoids blocking beds/desks).
+ */
+export function placeCabinetOnBestWall(
   room: Room,
   fp: Floorplan,
-  depthMm: number,
-  maxWidthMm: number,
-  elevationM = 0,
+  opts: PlaceCabinetOptions,
 ): { widthMm: number; worldPos: { x: number; z: number; rot: number; elevationM?: number } } | null {
   const poly = room.polygon;
-  const depthM = depthMm / 1000;
+  const depthM = opts.depthMm / 1000;
+  const elevationM = opts.elevationM ?? (opts.kind === "kitchen_wall" ? 1.48 : 0);
+  const minWidthMm = Math.max(600, opts.minWidthMm ?? 800);
+  const minSpanM = minWidthMm / 1000;
   const arcs = roomInwardDoorArcs(room, fp);
+  const obstacles = roomObstaclesForCabinet(room, elevationM, opts.placements, opts.existingCabinets);
+  const win = windowFor(room, fp);
 
-  type Candidate = { a: Pt; u: Pt; inward: Pt; start: number; end: number; clearLen: number };
-  let bestClear: Candidate | null = null;
-  let bestRaw: { a: Pt; b: Pt; len: number; inward: Pt } | null = null;
+  // Room semantic anchors (sofa for TV wall facing; beds for bedroom wardrobe clearance)
+  const roomPlacements = (opts.placements ?? []).filter((p) => p.roomId === room.id);
+  const sofa = roomPlacements.find((p) => findItem(p.itemId)?.shape === "sofa");
+  const sofaFront = sofa ? { x: Math.sin((sofa.rot * Math.PI) / 180), z: Math.cos((sofa.rot * Math.PI) / 180) } : null;
+  const beds = roomPlacements.filter((p) => findItem(p.itemId)?.shape === "bed");
+  const rawFurnObbs = roomPlacements
+    .map((p) => {
+      const it = findItem(p.itemId);
+      return it && it.shape !== "rug" && it.shape !== "cushion" ? makeSimpleObb(p.x, p.z, it.w, it.d, p.rot) : null;
+    })
+    .filter((x): x is SimpleObb => x !== null);
+
+  type ScoredCand = {
+    widthMm: number;
+    worldPos: { x: number; z: number; rot: number; elevationM?: number };
+    score: number;
+  };
+  let best: ScoredCand | null = null;
 
   for (let i = 0; i < poly.length; i++) {
     const a = poly[i];
@@ -508,7 +670,7 @@ function bestWallPlacement(
     const segs = cutDoors(a, b, fp);
     for (const s of segs) {
       const len = Math.hypot(s.b.x - s.a.x, s.b.z - s.a.z);
-      if (len < 1.1) continue;
+      if (len < minSpanM + 0.12) continue;
       const mid = { x: (s.a.x + s.b.x) / 2, z: (s.a.z + s.b.z) / 2 };
       const ux = (s.b.x - s.a.x) / len;
       const uz = (s.b.z - s.a.z) / len;
@@ -516,107 +678,206 @@ function bestWallPlacement(
       if (!pointInPolygon({ x: mid.x + inward.x * 0.12, z: mid.z + inward.z * 0.12 }, poly)) {
         inward = { x: -inward.x, z: -inward.z };
       }
-      if (!bestRaw || len > bestRaw.len) bestRaw = { a: s.a, b: s.b, len, inward };
+      const rotRad = Math.atan2(inward.x, inward.z);
+      const rot = Math.round((((rotRad * 180) / Math.PI) % 360 + 360) % 360);
+      const hasWindow = segmentOverlapsWindow(s.a, s.b, win);
 
-      const interval = longestDoorClearInterval(s.a, { x: ux, z: uz }, inward, len, depthM, arcs);
-      if (interval) {
-        const clearLen = interval.end - interval.start;
-        if (!bestClear || clearLen > bestClear.clearLen) {
-          bestClear = { a: s.a, u: { x: ux, z: uz }, inward, start: interval.start, end: interval.end, clearLen };
+      const intervals = clearIntervalsAlongWall(
+        s.a,
+        { x: ux, z: uz },
+        inward,
+        len,
+        depthM,
+        rot,
+        arcs,
+        obstacles,
+        minSpanM,
+      );
+
+      for (const iv of intervals) {
+        const spanLen = iv.end - iv.start;
+        const maxFitMm = Math.min(opts.maxWidthMm, Math.floor((spanLen * 1000) / 100) * 100);
+        if (maxFitMm < minWidthMm) continue;
+
+        // Try fitting full width (shrinking in 100mm steps if needed) and verify exact OBB + polygon + door swing
+        let fit: { widthMm: number; cx: number; cz: number; obb: SimpleObb } | null = null;
+        for (let wMm = maxFitMm; wMm >= minWidthMm; wMm -= 100) {
+          const wM = wMm / 1000;
+          const halfW = wM / 2;
+          // Prefer aligning opposite the sofa when placing a TV wall, else centered in the clear interval
+          let targetT = (iv.start + iv.end) / 2;
+          if (opts.kind === "tv_wall" && sofa && sofaFront) {
+            const dot = inward.x * sofaFront.x + inward.z * sofaFront.z;
+            if (dot < -0.5) {
+              const projT = (sofa.x - s.a.x) * ux + (sofa.z - s.a.z) * uz;
+              targetT = Math.max(iv.start + halfW, Math.min(iv.end - halfW, projT));
+            }
+          }
+          const tryTs = [targetT, (iv.start + iv.end) / 2, iv.start + halfW, iv.end - halfW];
+          for (const t of tryTs) {
+            const tc = Math.max(iv.start + halfW, Math.min(iv.end - halfW, t));
+            const off = CAB_WALL_OFFSET_M + depthM / 2;
+            const cx = Math.round((s.a.x + ux * tc + inward.x * off) * 1000) / 1000;
+            const cz = Math.round((s.a.z + uz * tc + inward.z * off) * 1000) / 1000;
+            const obb = makeSimpleObb(cx, cz, wM, depthM, rot);
+            if (!simpleObbInsidePoly(obb, poly, 0.005)) continue;
+            if (arcs.some((arc) => obbHitsDoorArc(obb, arc, 0.02))) continue;
+            if (obstacles.some((ob) => simpleObbOverlaps(obb, ob, 0.002))) continue;
+            fit = { widthMm: wMm, cx, cz, obb };
+            break;
+          }
+          if (fit) break;
+        }
+        if (!fit) continue;
+
+        let score = fit.widthMm / 1000;
+        // Tall cabinets (wardrobe, tv_wall, kitchen_tall, entryway) strongly avoid blocking the window wall
+        if (hasWindow && opts.kind !== "kitchen_base") score -= 3.2;
+
+        if (opts.kind === "tv_wall" && sofa && sofaFront) {
+          const dot = inward.x * sofaFront.x + inward.z * sofaFront.z;
+          if (dot < -0.5) {
+            // Directly opposite wall facing the sofa — ideal architectural TV wall!
+            const lateral = Math.abs((fit.cx - sofa.x) * sofaFront.z - (fit.cz - sofa.z) * sofaFront.x);
+            score += 6.0 - Math.min(2.5, lateral * 0.5);
+          } else if (dot > 0.5) {
+            // Same wall orientation as the sofa back — strongly avoid
+            score -= 5.0;
+          }
+        }
+
+        if (opts.kind === "wardrobe" && rawFurnObbs.length) {
+          // Prefer walls with ≥ 0.65m clear door-opening walkway in front of the wardrobe
+          const frontCx = fit.cx + inward.x * (depthM / 2 + 0.35);
+          const frontCz = fit.cz + inward.z * (depthM / 2 + 0.35);
+          const frontZone = makeSimpleObb(frontCx, frontCz, fit.widthMm / 1000, 0.65, rot);
+          if (rawFurnObbs.some((ob) => simpleObbOverlaps(frontZone, ob, 0.01))) {
+            score -= 2.8;
+          }
+          // Slightly prefer a different wall from a bed's headboard wall
+          if (beds.some((b) => Math.abs(((b.rot - rot + 540) % 360) - 180) > 150)) {
+            score -= 1.0;
+          }
+        }
+
+        if (!best || score > best.score) {
+          best = {
+            widthMm: fit.widthMm,
+            worldPos: {
+              x: fit.cx,
+              z: fit.cz,
+              rot,
+              ...(elevationM > 0 ? { elevationM } : {}),
+            },
+            score,
+          };
         }
       }
     }
   }
 
-  if (bestClear) {
-    const usableMm = Math.floor((bestClear.clearLen * 1000) / 100) * 100;
-    const widthMm = Math.max(800, Math.min(maxWidthMm, usableMm));
-    const midT = (bestClear.start + bestClear.end) / 2;
-    const halfD = depthMm / 2000 + 0.01;
-    const cx = Math.round((bestClear.a.x + bestClear.u.x * midT + bestClear.inward.x * halfD) * 1000) / 1000;
-    const cz = Math.round((bestClear.a.z + bestClear.u.z * midT + bestClear.inward.z * halfD) * 1000) / 1000;
-    const rotRad = Math.atan2(bestClear.inward.x, bestClear.inward.z);
-    const rot = Math.round((((rotRad * 180) / Math.PI) % 360 + 360) % 360);
-    return {
-      widthMm,
-      worldPos: { x: cx, z: cz, rot, ...(elevationM > 0 ? { elevationM } : {}) },
-    };
-  }
-
-  if (!bestRaw) return null;
-  // Fallback if every wall segment is tighter than 80cm after door-swing trimming
-  const usableMm = Math.floor((bestRaw.len * 1000 - 200) / 100) * 100;
-  const widthMm = Math.max(800, Math.min(maxWidthMm, usableMm));
-  const mid = { x: (bestRaw.a.x + bestRaw.b.x) / 2, z: (bestRaw.a.z + bestRaw.b.z) / 2 };
-  const halfD = depthMm / 2000 + 0.01;
-  const cx = Math.round((mid.x + bestRaw.inward.x * halfD) * 1000) / 1000;
-  const cz = Math.round((mid.z + bestRaw.inward.z * halfD) * 1000) / 1000;
-  const rotRad = Math.atan2(bestRaw.inward.x, bestRaw.inward.z);
-  const rot = Math.round((((rotRad * 180) / Math.PI) % 360 + 360) % 360);
-  return {
-    widthMm,
-    worldPos: { x: cx, z: cz, rot, ...(elevationM > 0 ? { elevationM } : {}) },
-  };
+  return best ? { widthMm: best.widthMm, worldPos: best.worldPos } : null;
 }
 
-/** Auto-suggest realistic C-end custom cabinets for a floorplan's rooms. */
-export function suggestCabinetsForFloorplan(fp: Floorplan, ceilingH = 2.6): CabinetSettings {
+/** Auto-suggest realistic C-end custom cabinets for a floorplan's rooms (furniture-aware & zero-clipping). */
+export function suggestCabinetsForFloorplan(
+  fp: Floorplan,
+  ceilingH = 2.6,
+  opts?: { placements?: Placement[] },
+): CabinetSettings {
   const fullHeightMm = Math.max(2000, Math.min(2650, Math.round((ceilingH * 1000 - 150) / 50) * 50));
   const items: CabinetSpec[] = [];
+  const placements = opts?.placements;
   let seq = 1;
 
   for (const room of fp.rooms) {
     if (room.kind === "bedroom") {
       const presetId = room.area >= 11 ? "wardrobe_master_2400" : "wardrobe_compact_1600";
       const preset = findCabinetPreset(presetId)!;
-      const wall = bestWallPlacement(room, fp, preset.defaults.depthMm, room.area >= 11 ? 2600 : 1800);
+      const wall = placeCabinetOnBestWall(room, fp, {
+        kind: "wardrobe",
+        depthMm: preset.defaults.depthMm,
+        maxWidthMm: room.area >= 11 ? 2600 : 1800,
+        placements,
+        existingCabinets: items,
+      });
+      if (!wall) continue;
       items.push(
         createCabinetFromPreset(presetId, {
           id: `cab-${seq++}`,
           roomId: room.id,
-          widthMm: wall?.widthMm ?? preset.defaults.widthMm,
+          widthMm: wall.widthMm,
           heightMm: fullHeightMm,
-          ...(wall ? { worldPos: wall.worldPos } : {}),
+          worldPos: wall.worldPos,
         }),
       );
     } else if (room.kind === "kitchen") {
       const basePreset = findCabinetPreset("kitchen_base_2400")!;
-      const wall = bestWallPlacement(room, fp, basePreset.defaults.depthMm, 2800);
-      const runW = wall?.widthMm ?? 2400;
+      const wall = placeCabinetOnBestWall(room, fp, {
+        kind: "kitchen_base",
+        depthMm: basePreset.defaults.depthMm,
+        maxWidthMm: 2800,
+        placements,
+        existingCabinets: items,
+      });
+      if (!wall) continue;
+      const runW = wall.widthMm;
       items.push(
         createCabinetFromPreset("kitchen_base_2400", {
           id: `cab-${seq++}`,
           roomId: room.id,
           widthMm: runW,
-          ...(wall ? { worldPos: wall.worldPos } : {}),
+          worldPos: wall.worldPos,
         }),
       );
-      const upperWall = bestWallPlacement(room, fp, 350, runW, 1.48);
+      // Align upper wall cabinet directly above the base run (flush against the same wall)
+      const rad = (wall.worldPos.rot * Math.PI) / 180;
+      const inwardX = Math.sin(rad);
+      const inwardZ = Math.cos(rad);
+      const depthShift = (basePreset.defaults.depthMm - 350) / 2000;
+      const upperPos = {
+        x: Math.round((wall.worldPos.x - inwardX * depthShift) * 1000) / 1000,
+        z: Math.round((wall.worldPos.z - inwardZ * depthShift) * 1000) / 1000,
+        rot: wall.worldPos.rot,
+        elevationM: 1.48,
+      };
       items.push(
         createCabinetFromPreset("kitchen_wall_2400", {
           id: `cab-${seq++}`,
           roomId: room.id,
           widthMm: runW,
-          ...(upperWall ? { worldPos: upperWall.worldPos } : {}),
+          worldPos: upperPos,
         }),
       );
     } else if (room.kind === "living" && !items.some((c) => c.kind === "tv_wall")) {
+      // Skip auto-adding a full custom TV wall if the living room already has a freestanding catalog TV cabinet
+      const hasCatalogTv = (placements ?? []).some(
+        (p) => p.roomId === room.id && findItem(p.itemId)?.category === "tv_cabinet",
+      );
+      if (hasCatalogTv) continue;
       const tvPreset = findCabinetPreset("tv_wall_3000")!;
-      const wall = bestWallPlacement(room, fp, tvPreset.defaults.depthMm, 3200);
+      const wall = placeCabinetOnBestWall(room, fp, {
+        kind: "tv_wall",
+        depthMm: tvPreset.defaults.depthMm,
+        maxWidthMm: 3200,
+        placements,
+        existingCabinets: items,
+      });
+      if (!wall) continue;
       items.push(
         createCabinetFromPreset("tv_wall_3000", {
           id: `cab-${seq++}`,
           roomId: room.id,
-          widthMm: wall?.widthMm ?? 2800,
+          widthMm: wall.widthMm,
           heightMm: fullHeightMm,
-          ...(wall ? { worldPos: wall.worldPos } : {}),
+          worldPos: wall.worldPos,
         }),
       );
     }
   }
 
-  // Fallback if floorplan has no standard bedroom/kitchen/living rooms
-  if (!items.length) {
+  // Fallback only if floorplan has no standard rooms and no placements at all
+  if (!items.length && !placements?.length) {
     items.push(createCabinetFromPreset("wardrobe_master_2400", { id: "cab-1", heightMm: fullHeightMm }));
   }
 

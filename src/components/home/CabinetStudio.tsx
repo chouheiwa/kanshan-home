@@ -28,6 +28,7 @@ import {
   exportCutlistToDxf,
   isFlutedGlassDoor,
   isHandlelessDoor,
+  placeCabinetOnBestWall,
   reorderCabinetZones,
   suggestCabinetsForFloorplan,
   TALL_DOOR_STRAIGHTENER_THRESHOLD_MM,
@@ -799,7 +800,25 @@ export function CabinetStudio({ fp, design, lang, locked, onSave, onPreview, doo
   const addFromPreset = (presetId: string) => {
     if (!presetId) return;
     const id = `cab-${Date.now().toString(36).slice(-5)}`;
-    const nextItem = createCabinetFromPreset(presetId, { id });
+    const preset = CABINET_PRESETS.find((p) => p.id === presetId);
+    const matchingRoom = preset
+      ? fp.rooms.find((r) => preset.roomKinds.includes(r.kind)) ?? fp.rooms[0]
+      : fp.rooms[0];
+    const placed =
+      preset && matchingRoom
+        ? placeCabinetOnBestWall(matchingRoom, fp, {
+            kind: preset.kind,
+            depthMm: preset.defaults.depthMm,
+            maxWidthMm: preset.defaults.widthMm,
+            placements: design.placements,
+            existingCabinets: draft.items,
+          })
+        : null;
+    const nextItem = createCabinetFromPreset(presetId, {
+      id,
+      ...(matchingRoom ? { roomId: matchingRoom.id } : {}),
+      ...(placed ? { widthMm: placed.widthMm, worldPos: placed.worldPos } : {}),
+    });
     setDraft((prev) => ({ ...prev, items: [...prev.items, nextItem] }));
     setSelectedId(id);
     setSaveState("idle");
@@ -808,7 +827,22 @@ export function CabinetStudio({ fp, design, lang, locked, onSave, onPreview, doo
   const duplicateSelected = () => {
     if (!selected || draft.items.length >= 24) return;
     const id = `cab-${Date.now().toString(36).slice(-5)}`;
-    const copy: CabinetSpec = { ...structuredClone(selected), id, name: selected.name ? `${selected.name} 2` : undefined };
+    const room = selected.roomId ? fp.rooms.find((r) => r.id === selected.roomId) : undefined;
+    const placed = room
+      ? placeCabinetOnBestWall(room, fp, {
+          kind: selected.kind,
+          depthMm: selected.depthMm,
+          maxWidthMm: selected.widthMm,
+          placements: design.placements,
+          existingCabinets: draft.items,
+        })
+      : null;
+    const copy: CabinetSpec = {
+      ...structuredClone(selected),
+      id,
+      name: selected.name ? `${selected.name} 2` : undefined,
+      ...(placed ? { widthMm: placed.widthMm, worldPos: placed.worldPos } : {}),
+    };
     setDraft((prev) => ({ ...prev, items: [...prev.items, copy] }));
     setSelectedId(id);
     setSaveState("idle");
@@ -823,7 +857,9 @@ export function CabinetStudio({ fp, design, lang, locked, onSave, onPreview, doo
   };
 
   const autoGenerate = () => {
-    const suggested = suggestCabinetsForFloorplan(fp, design.electric?.ceilingH ?? 2.6);
+    const suggested = suggestCabinetsForFloorplan(fp, design.electric?.ceilingH ?? 2.6, {
+      placements: design.placements,
+    });
     setDraft(suggested);
     setSelectedId(suggested.items[0]?.id ?? "");
     setActiveSheetIdx(0);
@@ -990,7 +1026,23 @@ export function CabinetStudio({ fp, design, lang, locked, onSave, onPreview, doo
                     <select
                       value={selected.roomId ?? ""}
                       disabled={locked}
-                      onChange={(e) => updateSelected({ roomId: e.target.value || undefined })}
+                      onChange={(e) => {
+                        const nextRoomId = e.target.value || undefined;
+                        const targetRoom = nextRoomId ? fp.rooms.find((r) => r.id === nextRoomId) : undefined;
+                        const placed = targetRoom
+                          ? placeCabinetOnBestWall(targetRoom, fp, {
+                              kind: selected.kind,
+                              depthMm: selected.depthMm,
+                              maxWidthMm: selected.widthMm,
+                              placements: design.placements,
+                              existingCabinets: draft.items.filter((c) => c.id !== selected.id),
+                            })
+                          : null;
+                        updateSelected({
+                          roomId: nextRoomId,
+                          ...(placed ? { worldPos: placed.worldPos } : nextRoomId ? {} : { worldPos: undefined }),
+                        });
+                      }}
                     >
                       <option value="">{C.unassigned[lang]}</option>
                       {fp.rooms.map((r) => (

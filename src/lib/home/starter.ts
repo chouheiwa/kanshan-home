@@ -3,7 +3,7 @@
 import type { Finishes, I18n } from "./types";
 
 export type Occupants = "couple" | "family" | "solo";
-export type StarterOp = { item: string; room: "living" | "master" | "bed2"; near?: "sofa" | "bed" | "table" | "desk" };
+export type StarterOp = { item: string; room: "living" | "master" | "bed2"; near?: "sofa" | "bed" | "table" | "desk"; facing?: "sofa" };
 export type StarterStyle = {
   id: string;
   name: I18n;
@@ -30,7 +30,7 @@ export const STARTER_STYLES: StarterStyle[] = [
       { item: "SOF-JP-3", room: "living" },
       { item: "RUG-WOOL-2x3", room: "living", near: "sofa" },
       { item: "TBL-COF-OAK", room: "living", near: "sofa" },
-      { item: "CAB-TV-OAK", room: "living" },
+      { item: "CAB-TV-OAK", room: "living", facing: "sofa" },
       { item: "LMP-FLR-PAPER", room: "living", near: "sofa" },
       ...dine("TBL-DIN-4", "CHR-DIN-WD"),
     ],
@@ -51,7 +51,7 @@ export const STARTER_STYLES: StarterStyle[] = [
       { item: "SOF-ND-3", room: "living" },
       { item: "RUG-WOOL-2x3", room: "living", near: "sofa" },
       { item: "TBL-COF-OAK", room: "living", near: "sofa" },
-      { item: "CAB-TV-OAK", room: "living" },
+      { item: "CAB-TV-OAK", room: "living", facing: "sofa" },
       { item: "LMP-FLR-LINEN", room: "living", near: "sofa" },
       ...dine("TBL-DIN-4", "CHR-DIN-WD"),
     ],
@@ -72,7 +72,7 @@ export const STARTER_STYLES: StarterStyle[] = [
       { item: "SOF-MD-L", room: "living" },
       { item: "RUG-GRY-16", room: "living", near: "sofa" },
       { item: "TBL-COF-STN", room: "living", near: "sofa" },
-      { item: "CAB-TV-WHT", room: "living" },
+      { item: "CAB-TV-WHT", room: "living", facing: "sofa" },
       { item: "LMP-FLR-ARC", room: "living", near: "sofa" },
       ...dine("TBL-DIN-RD", "CHR-DIN-MD"),
     ],
@@ -93,7 +93,7 @@ export const STARTER_STYLES: StarterStyle[] = [
       { item: "SOF-CL-2", room: "living" },
       { item: "RUG-GRY-16", room: "living", near: "sofa" },
       { item: "TBL-COF-WAL", room: "living", near: "sofa" },
-      { item: "CAB-TV-WAL", room: "living" },
+      { item: "CAB-TV-WAL", room: "living", facing: "sofa" },
       { item: "LMP-FLR-ARC", room: "living", near: "sofa" },
       ...dine("TBL-DIN-WAL", "CHR-DIN-WAL"),
     ],
@@ -114,7 +114,7 @@ export const STARTER_STYLES: StarterStyle[] = [
       { item: "SOF-WAL-3", room: "living" },
       { item: "RUG-WOOL-2x3", room: "living", near: "sofa" },
       { item: "TBL-COF-WAL", room: "living", near: "sofa" },
-      { item: "CAB-TV-WAL", room: "living" },
+      { item: "CAB-TV-WAL", room: "living", facing: "sofa" },
       { item: "LMP-FLR-LINEN", room: "living", near: "sofa" },
       ...dine("TBL-DIN-WAL", "CHR-DIN-MD"),
     ],

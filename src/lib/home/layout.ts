@@ -28,7 +28,7 @@ export type ValidateOptions = {
 };
 
 const DOOR_CLEAR = 0.5; // 门口留出的通道
-const WALL_GAP = 0.02;
+const WALL_GAP = 0.065; // 贴墙家具距房间中心线留出半墙厚 (0.06m) + 5mm 缝，避免背板穿入墙体
 
 export function footprint(item: CatalogItem, x: number, z: number, rot: number): Rect {
   const norm = ((rot % 90) + 90) % 90;
@@ -102,27 +102,88 @@ function centroid(poly: Pt[]): Pt {
   return { x: poly.reduce((s, p) => s + p.x, 0) / poly.length, z: poly.reduce((s, p) => s + p.z, 0) / poly.length };
 }
 
+function cutWallByDoors(a: Pt, b: Pt, doors: Floorplan["doors"]): { a: Pt; b: Pt }[] {
+  const len = Math.hypot(b.x - a.x, b.z - a.z);
+  if (len < 1e-4) return [];
+  const ux = (b.x - a.x) / len;
+  const uz = (b.z - a.z) / len;
+  const cuts: number[] = [];
+  for (const d of doors) {
+    const t = (d.x - a.x) * ux + (d.z - a.z) * uz;
+    const dist = Math.abs((d.x - a.x) * -uz + (d.z - a.z) * ux);
+    if (dist < 0.2 && t > 0 && t < len) cuts.push(t);
+  }
+  if (!cuts.length) return [{ a, b }];
+  cuts.sort((p, q) => p - q);
+  const at = (t: number): Pt => ({ x: a.x + ux * t, z: a.z + uz * t });
+  const out: { a: Pt; b: Pt }[] = [];
+  let start = 0;
+  for (const t of cuts) {
+    const s = Math.max(start, t - 0.45);
+    if (s > start) out.push({ a: at(start), b: at(s) });
+    start = Math.min(len, t + 0.45);
+  }
+  if (start < len) out.push({ a: at(start), b });
+  return out;
+}
+
+/** Detect an adjacent kitchen center (if any) so open-plan living/dining rooms can zone lounge vs dining naturally. */
+function adjacentKitchenCenter(room: Room, fp: Floorplan): Pt | null {
+  const kitchens = fp.rooms.filter((r) => r.kind === "kitchen" && r.id !== room.id);
+  if (!kitchens.length) return null;
+  const rc = centroid(room.polygon);
+  let best: Pt | null = null;
+  let bestDist = Infinity;
+  for (const k of kitchens) {
+    const kc = centroid(k.polygon);
+    const d = Math.hypot(kc.x - rc.x, kc.z - rc.z);
+    if (d < bestDist) {
+      bestDist = d;
+      best = kc;
+    }
+  }
+  return best;
+}
+
+/** Detect whether a wall segment is an exterior window-candidate wall (outside any room & no doors). */
+function isExteriorWindowWall(a: Pt, b: Pt, nx: number, nz: number, fp: Floorplan): boolean {
+  const len = Math.hypot(b.x - a.x, b.z - a.z);
+  if (len < 1.2) return false;
+  const mid = { x: (a.x + b.x) / 2, z: (a.z + b.z) / 2 };
+  const outside = { x: mid.x - nx * 0.4, z: mid.z - nz * 0.4 };
+  if (fp.rooms.some((r) => pointInPolygon(outside, r.polygon))) return false;
+  if (fp.doors.some((d) => Math.hypot(d.x - mid.x, d.z - mid.z) < len / 2)) return false;
+  return true;
+}
+
 /** 墙面候选：支持正交墙与斜墙（背靠墙、正面沿墙内法线朝房内） */
-function wallCandidates(item: CatalogItem, room: Room): { x: number; z: number; rot: number; score: number }[] {
+function wallCandidates(item: CatalogItem, room: Room, fp?: Floorplan): { x: number; z: number; rot: number; score: number }[] {
   const out: { x: number; z: number; rot: number; score: number }[] = [];
   const poly = room.polygon;
+  const xs = poly.map((p) => p.x);
+  const zs = poly.map((p) => p.z);
+  const roomW = Math.max(...xs) - Math.min(...xs);
+  const roomD = Math.max(...zs) - Math.min(...zs);
+  const wideLiving = room.kind === "living" && Math.max(roomW, roomD) >= 5.2;
+  const kitchenC = wideLiving && fp && item.shape === "sofa" ? adjacentKitchenCenter(room, fp) : null;
+  const roomC = centroid(poly);
+
   for (let i = 0; i < poly.length; i++) {
-    const a = poly[i];
-    const b = poly[(i + 1) % poly.length];
-    const len = Math.hypot(b.x - a.x, b.z - a.z);
-    if (len < item.w + 0.05) continue;
-    const horizontal = Math.abs(a.z - b.z) < 0.02;
-    const vertical = Math.abs(a.x - b.x) < 0.02;
-    const ux = (b.x - a.x) / len;
-    const uz = (b.z - a.z) / len;
-    // 法线朝房内：两个方向里取中点偏移后仍在房内的那个
-    const mid = { x: (a.x + b.x) / 2, z: (a.z + b.z) / 2 };
+    const rawA = poly[i];
+    const rawB = poly[(i + 1) % poly.length];
+    const rawLen = Math.hypot(rawB.x - rawA.x, rawB.z - rawA.z);
+    if (rawLen < item.w + 0.05) continue;
+    const ux = (rawB.x - rawA.x) / rawLen;
+    const uz = (rawB.z - rawA.z) / rawLen;
+    const rawMid = { x: (rawA.x + rawB.x) / 2, z: (rawA.z + rawB.z) / 2 };
     let nx = -uz;
     let nz = ux;
-    if (!pointInPolygon({ x: mid.x + nx * 0.1, z: mid.z + nz * 0.1 }, poly)) {
+    if (!pointInPolygon({ x: rawMid.x + nx * 0.1, z: rawMid.z + nz * 0.1 }, poly)) {
       nx = -nx;
       nz = -nz;
     }
+    const horizontal = Math.abs(rawA.z - rawB.z) < 0.02;
+    const vertical = Math.abs(rawA.x - rawB.x) < 0.02;
     const rot =
       horizontal || vertical
         ? nz > 0.5
@@ -133,15 +194,48 @@ function wallCandidates(item: CatalogItem, room: Room): { x: number; z: number; 
               ? 180
               : 270
         : ((Math.round((Math.atan2(nx, nz) * 180) / Math.PI) % 360) + 360) % 360;
+
+    // Avoid placing tall wardrobes/shelves or sofas directly across the main exterior window wall when solid walls exist
+    const windowPenalty =
+      fp &&
+      (item.shape === "wardrobe" || item.shape === "shelf" || item.shape === "sofa" || item.category === "tv_cabinet") &&
+      isExteriorWindowWall(rawA, rawB, nx, nz, fp)
+        ? 1.4
+        : 0;
+
+    const segs = fp ? cutWallByDoors(rawA, rawB, fp.doors) : [{ a: rawA, b: rawB }];
     const half = item.w / 2;
     const off = item.d / 2 + WALL_GAP;
-    // 稍微优先正交墙（保持现有正交户型行为一致），斜墙同样按中点优先、长墙优先
     const anglePenalty = horizontal || vertical ? 0 : 0.15;
-    for (let s = 0; s <= len / 2; s += 0.1) {
-      for (const sign of s === 0 ? [1] : [1, -1]) {
-        const t = len / 2 + sign * s;
-        if (t < half || t > len - half) continue;
-        out.push({ x: a.x + ux * t + nx * off, z: a.z + uz * t + nz * off, rot, score: s - len * 0.5 + anglePenalty });
+
+    for (const seg of segs) {
+      const a = seg.a;
+      const b = seg.b;
+      const len = Math.hypot(b.x - a.x, b.z - a.z);
+      if (len < item.w + 0.05) continue;
+
+      // In wide open-plan living/dining rooms, bias the sofa toward the quiet lounge end (away from the kitchen)
+      // so the kitchen-adjacent half stays cleanly open for the dining zone and faces an opposite TV wall segment.
+      let idealT = len / 2;
+      if (kitchenC && len >= 4.2) {
+        const kx = kitchenC.x - roomC.x;
+        const kz = kitchenC.z - roomC.z;
+        const proj = kx * ux + kz * uz;
+        if (Math.abs(proj) > 0.5) {
+          const awayFromKitchen = proj > 0 ? -1 : 1;
+          idealT = Math.max(half + 0.35, Math.min(len - half - 0.35, len * (0.5 + awayFromKitchen * 0.2)));
+        }
+      }
+
+      for (let t = half; t <= len - half + 1e-6; t += 0.1) {
+        const tc = Math.min(t, len - half);
+        const s = Math.abs(tc - idealT);
+        out.push({
+          x: a.x + ux * tc + nx * off,
+          z: a.z + uz * tc + nz * off,
+          rot,
+          score: s - len * 0.5 + anglePenalty + windowPenalty,
+        });
       }
     }
   }
@@ -194,11 +288,11 @@ function pairedCandidates(item: CatalogItem, anchor: { p: Placement; item: Catal
     out.push({ ...p, rot: rot ?? facing(p), score: out.length });
   };
   if ((item.shape === "chair" || item.shape === "cushion") && (ai.shape === "table" || ai.shape === "desk")) {
-    if (ai.shape === "desk") push(0, ai.d / 2 + item.d / 2 + 0.02);
+    if (ai.shape === "desk") push(0, ai.d / 2 + item.d / 2 + 0.04);
     else {
       // 长桌：两条长边按每 0.65 米一个座位排（至少两个），再放两端；圆桌：四面
-      const gapZ = ai.d / 2 + item.d / 2 + 0.02; // 紧贴桌边（重叠检查不允许塞进桌下）
-      const gapX = ai.w / 2 + item.d / 2 + 0.02;
+      const gapZ = ai.d / 2 + item.d / 2 + 0.04; // 留 4cm 舒适间距，避免视觉穿模
+      const gapX = ai.w / 2 + item.d / 2 + 0.04;
       const long = ai.w > ai.d + 0.2;
       if (long) {
         const n = Math.max(2, Math.floor(ai.w / 0.65));
@@ -218,8 +312,8 @@ function pairedCandidates(item: CatalogItem, anchor: { p: Placement; item: Catal
     for (const s of [-1, 1]) push(s * (ai.w / 2 + item.w / 2 + 0.05), lz, a.rot);
   } else if (item.shape === "lamp" && ai.shape === "sofa") {
     for (const s of [1, -1]) push(s * (ai.w / 2 + item.w / 2 + 0.08), -ai.d / 2 + item.d / 2 + 0.05, a.rot);
-  } else if (item.shape === "chair" && ai.shape === "sofa") {
-    for (const s of [1, -1]) push(s * (ai.w / 2 + 0.2), ai.d / 2 + item.d / 2 + 0.2);
+  } else if (item.category === "armchair" && ai.shape === "sofa") {
+    for (const s of [1, -1]) push(s * (ai.w / 2 + item.w / 2 + 0.25), ai.d / 2 + item.d / 2 + 0.22);
   }
   return out;
 }
@@ -238,14 +332,189 @@ export function autoPlace(
   const item = findItem(itemId);
   const room = fp.rooms.find((r) => r.id === roomId);
   if (!item || !room) return null;
-  const anchorP = nearUid ? placements.find((p) => p.uid === nearUid) : undefined;
+
+  const roomPlacements = placements.filter((p) => p.roomId === roomId && p.uid !== uid);
+
+  // Auto-pair dining chairs with the room's dining table when nearUid is omitted
+  let effectiveNearUid = nearUid;
+  if (!effectiveNearUid && item.category === "dining_chair") {
+    const din = roomPlacements.find((p) => findItem(p.itemId)?.category === "dining_table");
+    if (din) effectiveNearUid = din.uid;
+  }
+
+  // Auto-face TV cabinet <-> sofa (or sofa <-> custom TV wall cabinet) when neither nearUid nor facingUid is given
+  let effectiveFacingUid = facingUid;
+  let virtualFace: { x: number; z: number; rot: number } | undefined;
+  if (!effectiveNearUid && !effectiveFacingUid) {
+    if (item.category === "tv_cabinet") {
+      const sofa = roomPlacements.find((p) => findItem(p.itemId)?.shape === "sofa");
+      if (sofa) effectiveFacingUid = sofa.uid;
+    } else if (item.shape === "sofa") {
+      const tv = roomPlacements.find((p) => findItem(p.itemId)?.category === "tv_cabinet");
+      if (tv) {
+        effectiveFacingUid = tv.uid;
+      } else {
+        const tvWall = opts?.cabinets?.items?.find((c) => c.kind === "tv_wall" && c.roomId === roomId && c.worldPos);
+        if (tvWall?.worldPos) virtualFace = { x: tvWall.worldPos.x, z: tvWall.worldPos.z, rot: tvWall.worldPos.rot };
+      }
+    }
+  }
+
+  const anchorP = effectiveNearUid ? placements.find((p) => p.uid === effectiveNearUid) : undefined;
   const anchor = anchorP ? { p: anchorP, item: findItem(anchorP.itemId)! } : undefined;
   const paired = anchor ? pairedCandidates(item, anchor) : [];
   // 床头柜只能在床头两侧：两侧都放不下就直接失败，不要退到床尾
   const strict = item.shape === "nightstand" && anchor?.item.shape === "bed";
-  let cands = [...paired, ...(strict ? [] : item.wallAligned && !anchor ? wallCandidates(item, room) : freeCandidates(item, room, anchor))];
+  // 靠墙类家具（衣柜、书桌、书架、电视柜、床、沙发）即使误传了 nearUid，也优先贴墙而不是飘在房间中央
+  const keepWallAligned = item.wallAligned && item.shape !== "nightstand" && item.shape !== "lamp";
+  let cands: { x: number; z: number; rot: number; score: number }[];
+  if (strict) {
+    cands = [...paired];
+  } else if (keepWallAligned) {
+    const wallCands = wallCandidates(item, room, fp);
+    if (anchor) {
+      cands = [
+        ...paired,
+        ...wallCands
+          .map((c) => ({ ...c, score: c.score + Math.hypot(c.x - anchor.p.x, c.z - anchor.p.z) * 0.4 }))
+          .sort((p, q) => p.score - q.score),
+      ];
+    } else {
+      cands = [...paired, ...wallCands];
+    }
+  } else {
+    cands = [...paired, ...freeCandidates(item, room, anchor)];
+  }
+
+  // Dining table zoning: in a room that already has lounge furniture (sofa / coffee table), place the dining table
+  // in the separate dining zone (toward the opposite / kitchen side) with clearance for dining chairs around it.
+  if (item.category === "dining_table" && !anchor) {
+    const loungeObs = roomPlacements
+      .map((p) => ({ p, it: findItem(p.itemId) }))
+      .filter((x): x is { p: Placement; it: CatalogItem } => !!x.it && (x.it.shape === "sofa" || x.it.category === "coffee_table" || x.it.category === "armchair"));
+    if (loungeObs.length) {
+      const loungeCx = loungeObs.reduce((s, o) => s + o.p.x, 0) / loungeObs.length;
+      const loungeCz = loungeObs.reduce((s, o) => s + o.p.z, 0) / loungeObs.length;
+      const rc = centroid(room.polygon);
+      const kitchenC = adjacentKitchenCenter(room, fp);
+      const xs = room.polygon.map((p) => p.x);
+      const zs = room.polygon.map((p) => p.z);
+      const minX = Math.min(...xs);
+      const maxX = Math.max(...xs);
+      const minZ = Math.min(...zs);
+      const maxZ = Math.max(...zs);
+      // Aim toward the opposite half from the lounge, biased toward the kitchen if adjacent
+      let targetX = rc.x + (rc.x - loungeCx) * 0.85;
+      let targetZ = rc.z;
+      if (kitchenC) {
+        const dx = kitchenC.x - rc.x;
+        const dz = kitchenC.z - rc.z;
+        const d = Math.hypot(dx, dz) || 1;
+        targetX = rc.x + (dx / d) * Math.min(2.0, (maxX - minX) * 0.28);
+        targetZ = rc.z + (dz / d) * Math.min(1.4, (maxZ - minZ) * 0.18);
+      }
+      targetX = Math.max(minX + 1.0, Math.min(maxX - 1.0, targetX));
+      targetZ = Math.max(minZ + 1.0, Math.min(maxZ - 1.0, targetZ));
+
+      const loungeObbs = loungeObs.map((o) => makeOrientedBox(o.p.x, o.p.z, o.it.w, o.it.d, o.p.rot));
+      const allNonRugObbs = roomPlacements
+        .map((p) => {
+          const it = findItem(p.itemId);
+          return it && it.shape !== "rug" ? makeOrientedBox(p.x, p.z, it.w, it.d, p.rot) : null;
+        })
+        .filter((x): x is ReturnType<typeof makeOrientedBox> => x !== null);
+      const cabObbs = (opts?.cabinets?.items ?? [])
+        .filter((c) => !c.roomId || c.roomId === roomId)
+        .map((c) => cabinetFloorObb(c))
+        .filter((x): x is ReturnType<typeof makeOrientedBox> => x !== null);
+      const chairW = 0.56;
+      const chairD = 0.56;
+      const chairGapZ = item.d / 2 + chairD / 2 + 0.04;
+      const longTable = item.w > item.d + 0.2;
+      const seatCount = Math.max(2, Math.floor(item.w / 0.65));
+      const seatXs = longTable
+        ? Array.from({ length: seatCount }, (_, i) => -item.w / 2 + (item.w * (i + 0.5)) / seatCount)
+        : [0];
+
+      cands = cands
+        .map((c) => {
+          const tblObb = makeOrientedBox(c.x, c.z, item.w, item.d, c.rot);
+          const rad = (c.rot * Math.PI) / 180;
+          const cr = Math.cos(rad);
+          const sr = Math.sin(rad);
+          // Count how many paired chair positions on the two long sides fit cleanly (inside room, clear of doors & obstacles)
+          let chairsOk = 0;
+          let chairsTotal = 0;
+          for (const lx of seatXs) {
+            for (const sz of [chairGapZ, -chairGapZ]) {
+              chairsTotal++;
+              const cx = c.x + lx * cr + sz * sr;
+              const cz = c.z - lx * sr + sz * cr;
+              const chObb = makeOrientedBox(cx, cz, chairW, chairD, c.rot);
+              const ok =
+                obbInsidePolygon(chObb, room.polygon, 0.01) &&
+                fp.doors.every((d) => pointToObbDist(d, chObb) >= DOOR_CLEAR) &&
+                !allNonRugObbs.some((o) => obbOverlaps(chObb, o, 0.005)) &&
+                !cabObbs.some((o) => obbOverlaps(chObb, o, 0.005));
+              if (ok) chairsOk++;
+            }
+          }
+          const loungeClear = !loungeObbs.some((lo) =>
+            obbOverlaps(
+              makeOrientedBox(c.x, c.z, item.w + 0.9, item.d + 0.9, c.rot),
+              lo,
+              0,
+            ),
+          );
+          const minLoungeDist = Math.min(...loungeObbs.map((lo) => pointToObbDist({ x: tblObb.cx, z: tblObb.cz }, lo)));
+          const distPenalty = Math.hypot(c.x - targetX, c.z - targetZ);
+          const missingChairs = chairsTotal - chairsOk;
+          const penalty =
+            distPenalty +
+            missingChairs * 3.5 +
+            (loungeClear ? 0 : 4.0) +
+            Math.max(0, 1.8 - minLoungeDist) * 2.0 +
+            (c.rot === 0 ? 0 : 0.15);
+          return { ...c, score: penalty };
+        })
+        .sort((p, q) => p.score - q.score);
+    }
+  }
+
+  // Wardrobe clearance: prefer walls with clear door-opening space in front and not sharing the bed's headboard wall
+  if (item.shape === "wardrobe" && !anchor) {
+    const roomBeds = roomPlacements
+      .map((p) => ({ p, it: findItem(p.itemId) }))
+      .filter((x): x is { p: Placement; it: CatalogItem } => !!x.it && x.it.shape === "bed");
+    const otherObbs = roomPlacements
+      .map((p) => {
+        const it = findItem(p.itemId);
+        return it && it.shape !== "rug" ? makeOrientedBox(p.x, p.z, it.w, it.d, p.rot) : null;
+      })
+      .filter((x): x is ReturnType<typeof makeOrientedBox> => x !== null);
+    if (otherObbs.length) {
+      cands = cands
+        .map((c) => {
+          const rad = (c.rot * Math.PI) / 180;
+          const fx = Math.sin(rad);
+          const fz = Math.cos(rad);
+          const frontBox = makeOrientedBox(
+            c.x + fx * (item.d / 2 + 0.35),
+            c.z + fz * (item.d / 2 + 0.35),
+            item.w,
+            0.65,
+            c.rot,
+          );
+          const frontBlocked = otherObbs.some((o) => obbOverlaps(frontBox, o, 0.01));
+          const sameWallAsBed = roomBeds.some((b) => Math.abs(((b.p.rot - c.rot + 540) % 360) - 180) > 150);
+          return { ...c, score: c.score + (frontBlocked ? 3.0 : 0) + (sameWallAsBed ? 1.0 : 0) };
+        })
+        .sort((p, q) => p.score - q.score);
+    }
+  }
+
   // 面对面：电视柜对着沙发、沙发对着电视柜。候选的正面要朝向目标、目标的正面也要朝向候选，且尽量在目标的正前方
-  const faceP = facingUid ? placements.find((p) => p.uid === facingUid) : undefined;
+  const faceP = (effectiveFacingUid ? placements.find((p) => p.uid === effectiveFacingUid) : undefined) ?? virtualFace;
   if (faceP && !anchor) {
     const tr = (faceP.rot * Math.PI) / 180;
     const tf = { x: Math.sin(tr), z: Math.cos(tr) };
@@ -262,26 +531,34 @@ export function autoPlace(
       })
       .sort((p, q) => p.score - q.score);
   }
-  // 床：优先选床头两侧都能放下床头柜的位置
+  // Prefer candidates that also clear inward door-swing arcs; fall back to standard validate() only in tight rooms
+  const swingOpts: ValidateOptions = { ...opts, checkDoorSwing: true };
+  const passes = (cand: Placement, strictSwing: boolean) => validate(fp, placements, cand, strictSwing ? swingOpts : opts).ok;
+
+  // 床：优先选床头两侧都能放下床头柜且不挡门扇的位置
   if (item.shape === "bed") {
     const ns = { w: 0.45, d: 0.4, h: 0.5 } as CatalogItem;
-    for (const c of cands.slice(0, 4000)) {
-      const cand: Placement = { uid, itemId, roomId, x: round(c.x), z: round(c.z), rot: c.rot };
-      if (!validate(fp, placements, cand, opts).ok) continue;
-      const rad = (c.rot * Math.PI) / 180;
-      const ok = [-1, 1].every((s) => {
-        const lx = s * (item.w / 2 + ns.w / 2 + 0.05);
-        const lz = -item.d / 2 + ns.d / 2 + 0.02;
-        const p = { x: c.x + lx * Math.cos(rad) + lz * Math.sin(rad), z: c.z - lx * Math.sin(rad) + lz * Math.cos(rad) };
-        const corners = obbCorners(makeOrientedBox(p.x, p.z, ns.w, ns.d, c.rot));
-        return corners.every((q) => pointInPolygon(q, room.polygon)) && fp.doors.every((dr) => Math.hypot(dr.x - p.x, dr.z - p.z) > 0.7);
-      });
-      if (ok) return cand;
+    for (const strictSwing of opts?.checkDoorSwing ? [true] : [true, false]) {
+      for (const c of cands.slice(0, 4000)) {
+        const cand: Placement = { uid, itemId, roomId, x: round(c.x), z: round(c.z), rot: c.rot };
+        if (!passes(cand, strictSwing)) continue;
+        const rad = (c.rot * Math.PI) / 180;
+        const ok = [-1, 1].every((s) => {
+          const lx = s * (item.w / 2 + ns.w / 2 + 0.05);
+          const lz = -item.d / 2 + ns.d / 2 + 0.02;
+          const p = { x: c.x + lx * Math.cos(rad) + lz * Math.sin(rad), z: c.z - lx * Math.sin(rad) + lz * Math.cos(rad) };
+          const corners = obbCorners(makeOrientedBox(p.x, p.z, ns.w, ns.d, c.rot));
+          return corners.every((q) => pointInPolygon(q, room.polygon)) && fp.doors.every((dr) => Math.hypot(dr.x - p.x, dr.z - p.z) > 0.7);
+        });
+        if (ok) return cand;
+      }
     }
   }
-  for (const c of cands.slice(0, 4000)) {
-    const cand: Placement = { uid, itemId, roomId, x: round(c.x), z: round(c.z), rot: c.rot };
-    if (validate(fp, placements, cand, opts).ok) return cand;
+  for (const strictSwing of opts?.checkDoorSwing ? [true] : [true, false]) {
+    for (const c of cands.slice(0, 4000)) {
+      const cand: Placement = { uid, itemId, roomId, x: round(c.x), z: round(c.z), rot: c.rot };
+      if (passes(cand, strictSwing)) return cand;
+    }
   }
   return null;
 }

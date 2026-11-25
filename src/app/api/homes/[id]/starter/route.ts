@@ -49,6 +49,7 @@ export async function POST(req: Request, ctx: { params: Promise<{ id: string }> 
     if (!roomId) continue;
     const args: Record<string, unknown> = { item_id: op.item, room_id: roomId };
     if (op.near && nearUid[op.near]) args.near_uid = nearUid[op.near];
+    if (op.facing && nearUid[op.facing]) args.facing_uid = nearUid[op.facing];
     const r = await runTool("place_item", args, toolCtx);
     if (!r.ok) continue;
     placed++;

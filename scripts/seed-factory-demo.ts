@@ -22,31 +22,71 @@ const tightMoveIn = (market: string, leadDays: number) => {
   return addDays(120);
 };
 
-type Spec = { name: string; market: string; lang: Lang; floorplanId: string; estateId?: string; moveIn: string; household?: Home["household"]; rooms: Record<string, string[]> };
+type PlaceOp = { item: string; near?: "sofa" | "bed" | "table" | "desk"; facing?: "sofa" };
+type Spec = { name: string; market: string; lang: Lang; floorplanId: string; estateId?: string; moveIn: string; household?: Home["household"]; rooms: Record<string, PlaceOp[]> };
 
 const SPECS: Spec[] = [
   {
     name: `${PREFIX} 三代同堂 · 登加四房`, market: "SG", lang: "zh-Hans", floorplanId: "sg-hdb-4rm", estateId: "sg-tengah-a", moveIn: "2027-06-30",
     household: { members: [{ id: "m1", age: "senior" }, { id: "m2", age: "senior", mobility: "walker" }, { id: "m3", age: "adult" }, { id: "m4", age: "adult" }, { id: "m5", age: "child" }], cats: 1 },
-    rooms: { living: ["SOF-HI-3", "CHR-ARM-HI", "TBL-COF-OAK", "TBL-DIN-4", "CHR-DIN-WD", "CHR-DIN-WD", "CHR-DIN-WD", "CHR-DIN-WD"], bedroom: ["BED-Q-HI", "NS-OAK", "WDR-2D-OAK"], bedroom2: ["BED-S-90", "DSK-KID"] },
+    rooms: {
+      living: [
+        { item: "SOF-HI-3" },
+        { item: "TBL-COF-OAK", near: "sofa" },
+        { item: "CHR-ARM-HI", near: "sofa" },
+        { item: "TBL-DIN-4" },
+        { item: "CHR-DIN-WD", near: "table" },
+        { item: "CHR-DIN-WD", near: "table" },
+        { item: "CHR-DIN-WD", near: "table" },
+        { item: "CHR-DIN-WD", near: "table" },
+      ],
+      bedroom: [{ item: "BED-Q-HI" }, { item: "NS-OAK", near: "bed" }, { item: "WDR-2D-OAK" }],
+      bedroom2: [{ item: "BED-S-90" }, { item: "DSK-KID" }],
+    },
   },
   {
     name: `${PREFIX} 年轻夫妇 · 登加四房`, market: "SG", lang: "en", floorplanId: "sg-hdb-4rm", estateId: "sg-tengah-a", moveIn: "2027-06-30",
     household: { members: [{ id: "m1", age: "adult" }, { id: "m2", age: "adult" }] },
-    rooms: { living: ["SOF-JP-3", "TBL-COF-OAK", "CAB-TV-OAK", "LMP-FLR-PAPER"], bedroom: ["BED-Q-OAK", "NS-OAK", "NS-OAK", "WDR-2D-OAK"] },
+    rooms: {
+      living: [
+        { item: "SOF-JP-3" },
+        { item: "TBL-COF-OAK", near: "sofa" },
+        { item: "CAB-TV-OAK", facing: "sofa" },
+        { item: "LMP-FLR-PAPER", near: "sofa" },
+      ],
+      bedroom: [{ item: "BED-Q-OAK" }, { item: "NS-OAK", near: "bed" }, { item: "NS-OAK", near: "bed" }, { item: "WDR-2D-OAK" }],
+    },
   },
   {
     name: `${PREFIX} 现代风 · 登加五房`, market: "SG", lang: "en", floorplanId: "sg-hdb-5rm", estateId: "sg-tengah-a", moveIn: "2027-06-30",
-    rooms: { living: ["SOF-MD-L", "TBL-COF-STN", "CAB-TV-WHT"], bedroom: ["BED-K-UPH", "NS-WHT", "NS-WHT", "WDR-SL-WHT"] },
+    rooms: {
+      living: [
+        { item: "SOF-MD-L" },
+        { item: "TBL-COF-STN", near: "sofa" },
+        { item: "CAB-TV-WHT", facing: "sofa" },
+      ],
+      bedroom: [{ item: "BED-K-UPH" }, { item: "NS-WHT", near: "bed" }, { item: "NS-WHT", near: "bed" }, { item: "WDR-SL-WHT" }],
+    },
   },
   {
     name: `${PREFIX} 有娃家庭 · 美国`, market: "US", lang: "en", floorplanId: "sg-condo-2br", moveIn: addDays(240),
     household: { members: [{ id: "m1", age: "adult" }, { id: "m2", age: "adult" }, { id: "m3", age: "infant" }] },
-    rooms: { living: ["SOF-JP-3", "TBL-DIN-4", "CHR-DIN-WD", "CHR-DIN-WD"], bedroom: ["BED-Q-OAK", "WDR-2D-OAK", "CRIB-WD"] },
+    rooms: {
+      living: [
+        { item: "SOF-JP-3" },
+        { item: "TBL-DIN-4" },
+        { item: "CHR-DIN-WD", near: "table" },
+        { item: "CHR-DIN-WD", near: "table" },
+      ],
+      bedroom: [{ item: "BED-Q-OAK" }, { item: "WDR-2D-OAK" }, { item: "CRIB-WD" }],
+    },
   },
   {
     name: `${PREFIX} 赶入住 · 澳洲`, market: "AU", lang: "en", floorplanId: "sg-condo-2br", moveIn: tightMoveIn("AU", 30),
-    rooms: { living: ["SOF-JP-3", "TBL-COF-OAK"], bedroom: ["BED-Q-OAK", "NS-OAK", "NS-OAK"] },
+    rooms: {
+      living: [{ item: "SOF-JP-3" }, { item: "TBL-COF-OAK", near: "sofa" }],
+      bedroom: [{ item: "BED-Q-OAK" }, { item: "NS-OAK", near: "bed" }, { item: "NS-OAK", near: "bed" }],
+    },
   },
 ];
 
@@ -60,14 +100,26 @@ async function main() {
     const ctx = { design: structuredClone(design), zhihuCalls: 2 };
     const bedrooms = fp.rooms.filter((r) => r.kind === "bedroom");
     const roomFor: Record<string, string | undefined> = { living: fp.rooms.find((r) => r.kind === "living")?.id, bedroom: bedrooms[0]?.id, bedroom2: bedrooms[1]?.id ?? bedrooms[0]?.id };
-    for (const [key, items] of Object.entries(spec.rooms)) {
+    for (const [key, ops] of Object.entries(spec.rooms)) {
       const room = roomFor[key];
       if (!room) continue;
-      let anchor: string | undefined;
-      for (const item of items) {
-        const r = await runTool("place_item", { item_id: item, room_id: room, near_uid: anchor }, ctx);
-        if (!r.ok) console.log("  ✗", item, r.summary);
-        anchor ??= (r.data as { uid?: string }).uid;
+      const anchors: Partial<Record<"sofa" | "bed" | "table" | "desk", string>> = {};
+      for (const op of ops) {
+        const args: Record<string, unknown> = { item_id: op.item, room_id: room };
+        if (op.near && anchors[op.near]) args.near_uid = anchors[op.near];
+        if (op.facing && anchors[op.facing]) args.facing_uid = anchors[op.facing];
+        const r = await runTool("place_item", args, ctx);
+        if (!r.ok) {
+          console.log("  ✗", op.item, r.summary);
+          continue;
+        }
+        const uid = (r.data as { uid?: string }).uid;
+        if (uid) {
+          if (op.item.startsWith("SOF-")) anchors.sofa ??= uid;
+          if (op.item.startsWith("BED-")) anchors.bed ??= uid;
+          if (op.item.startsWith("TBL-DIN-")) anchors.table ??= uid;
+          if (op.item.startsWith("DSK-")) anchors.desk ??= uid;
+        }
       }
     }
     await store.updateDesign(design.id, (x) => ({ ...x, placements: ctx.design.placements }));

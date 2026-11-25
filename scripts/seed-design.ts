@@ -12,8 +12,8 @@ async function main() {
   const ctx = { design: d, zhihuCalls: 2 }; // 不调用知乎，避免消耗额度
   const bedrooms = fp.rooms.filter((r) => r.kind === "bedroom");
   const living = fp.rooms.find((r) => r.kind === "living")!.id;
-  const place = async (item: string, room: string, near?: string) => {
-    const r = await runTool("place_item", { item_id: item, room_id: room, near_uid: near }, ctx);
+  const place = async (item: string, room: string, near?: string, facing?: string) => {
+    const r = await runTool("place_item", { item_id: item, room_id: room, near_uid: near, facing_uid: facing }, ctx);
     console.log(r.ok ? "✓" : "✗", item, r.summary);
     return (r.data as { uid?: string }).uid;
   };
@@ -21,7 +21,7 @@ async function main() {
   await place("RUG-WOOL-2x3", living, sofa);
   await place("TBL-COF-STN", living, sofa);
   await place("CHR-ARM-MC", living, sofa);
-  await place("CAB-TV-OAK", living);
+  await place("CAB-TV-OAK", living, undefined, sofa);
   await place("LMP-FLR-PAPER", living, sofa);
   await place("SHF-WHT-90", living);
   const table = await place("TBL-DIN-4", living);

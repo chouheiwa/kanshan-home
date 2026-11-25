@@ -32,8 +32,9 @@ export async function POST(req: Request, ctx: { params: Promise<{ id: string }> 
     const kinds = ROOM_FOR[it.category] ?? ["living"];
     const rooms = [...fp.rooms].sort((a, b) => (kinds.includes(a.kind) ? 0 : 1) - (kinds.includes(b.kind) ? 0 : 1) || b.area - a.area);
     const uid = `m${Date.now().toString(36)}${Math.random().toString(36).slice(2, 5)}`;
+    const cabOpts = x.cabinets?.items?.length ? { cabinets: x.cabinets } : undefined;
     for (const r of rooms) {
-      const p = autoPlace(fp, x.placements, uid, it.id, r.id);
+      const p = autoPlace(fp, x.placements, uid, it.id, r.id, undefined, undefined, cabOpts);
       if (p) {
         x.placements = [...x.placements, p];
         placed = true;

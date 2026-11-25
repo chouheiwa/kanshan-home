@@ -7,6 +7,7 @@ import { CERT_KEYS, computeBudget } from "./budget";
 import { designFloorplan } from "./floorplan";
 import { autoPlace, validate } from "./layout";
 import { findMarket } from "./markets";
+import type { CabinetSettings } from "./cabinet/types";
 import type { CatalogItem, Design, Floorplan, I18n, Placement } from "./types";
 
 export type VariantMode = "save" | "premium" | "fit";
@@ -24,13 +25,23 @@ const pool = (cur: CatalogItem) =>
 const scoped = (rooms?: string[]) => (p: Placement) => !rooms?.length || rooms.includes(p.roomId);
 
 /** 把所有 itemId === from 的摆放换成 to；放不下的件保留原款。返回新摆放和实际换掉的件 */
-function swapAll(fp: Floorplan, placements: Placement[], from: string, to: string, rooms?: string[]): { placements: Placement[]; swaps: Swap[] } {
+function swapAll(
+  fp: Floorplan,
+  placements: Placement[],
+  from: string,
+  to: string,
+  rooms?: string[],
+  cabinets?: CabinetSettings,
+): { placements: Placement[]; swaps: Swap[] } {
   let out = [...placements];
   const swaps: Swap[] = [];
+  const valOpts = cabinets?.items?.length ? { cabinets } : undefined;
   for (const p of placements.filter((q) => q.itemId === from && scoped(rooms)(q))) {
     const others = out.filter((q) => q.uid !== p.uid);
     let np: Placement | null = { ...p, itemId: to };
-    if (!validate(fp, others, np).ok) np = autoPlace(fp, others, p.uid, to, p.roomId);
+    if (!validate(fp, others, np, valOpts).ok) {
+      np = autoPlace(fp, others, p.uid, to, p.roomId, undefined, undefined, valOpts);
+    }
     if (!np) continue;
     out = [...others, np];
     swaps.push({ uid: p.uid, from, to });
@@ -55,7 +66,7 @@ export function makeVariant(d: Design, mode: "save" | "premium", rooms?: string[
       .filter((x) => (mode === "save" ? x.priceCny < cur.priceCny : x.priceCny > cur.priceCny))
       .sort((a, b) => (mode === "save" ? a.priceCny - b.priceCny : b.priceCny - a.priceCny));
     for (const cand of better) {
-      const r = swapAll(fp, placements, id, cand.id, rooms);
+      const r = swapAll(fp, placements, id, cand.id, rooms, d.cabinets);
       if (!r.swaps.length) continue;
       placements = r.placements;
       swaps.push(...r.swaps);
@@ -79,7 +90,7 @@ export function fitBudget(d: Design, target: number, rooms?: string[]): Variant 
       const cur = findItem(id);
       if (!cur) continue;
       for (const cand of pool(cur).filter((x) => (dir === "down" ? x.priceCny < cur.priceCny : x.priceCny > cur.priceCny))) {
-        const r = swapAll(fp, placements, id, cand.id, rooms);
+        const r = swapAll(fp, placements, id, cand.id, rooms, d.cabinets);
         if (!r.swaps.length) continue;
         const t = total(r.placements);
         // 往下：省得最多的一步（换得最少就能进预算）；往上：不超预算的前提下升级最多的一步

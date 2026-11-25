@@ -356,7 +356,9 @@ export function CeilingWallPanel({ fp, design, lang, catalog, locked, focusRoomI
 
   const [subTab, setSubTab] = useState<SubTab>(() => focusSubTab ?? "ceiling");
   const [draft, setDraft] = useState<CeilingWallSettings>(() =>
-    design.ceilingWall ? structuredClone(design.ceilingWall) : defaultCeilingWallSettings(fp, defaultSlabH),
+    design.ceilingWall
+      ? structuredClone(design.ceilingWall)
+      : defaultCeilingWallSettings(fp, defaultSlabH, { placements: design.placements, cabinets: design.cabinets }),
   );
   const [dirty, setDirty] = useState(false);
   const [saveState, setSaveState] = useState<"saving" | "saved" | "failed" | null>(null);
@@ -380,7 +382,10 @@ export function CeilingWallPanel({ fp, design, lang, catalog, locked, focusRoomI
   useEffect(() => {
     const next = design.ceilingWall
       ? structuredClone(design.ceilingWall)
-      : defaultCeilingWallSettings(fp, design.electric?.ceilingH ?? 2.6);
+      : defaultCeilingWallSettings(fp, design.electric?.ceilingH ?? 2.6, {
+          placements: design.placements,
+          cabinets: design.cabinets,
+        });
     setDraft(next);
     setDirty(false);
     if (savingSelfRef.current) savingSelfRef.current = false;
@@ -461,7 +466,7 @@ export function CeilingWallPanel({ fp, design, lang, catalog, locked, focusRoomI
     const newFw: FeatureWallConfig = {
       id: newId,
       roomId: targetRoom.id,
-      wallIndex: bestFeatureWallIndex(targetRoom, fp),
+      wallIndex: bestFeatureWallIndex(targetRoom, fp, { placements: design.placements, cabinets: design.cabinets }),
       style: targetRoom.kind === "living" ? "floating_tv" : "wood_slats",
       slatWidthMm: 30,
       slatGapMm: 15,
@@ -552,7 +557,10 @@ export function CeilingWallPanel({ fp, design, lang, catalog, locked, focusRoomI
             className="btn-pill ghost small"
             disabled={locked}
             onClick={() => {
-              const auto = defaultCeilingWallSettings(fp, plan.slabHeightM);
+              const auto = defaultCeilingWallSettings(fp, plan.slabHeightM, {
+                placements: design.placements,
+                cabinets: design.cabinets,
+              });
               setDraft(auto);
               setDirty(true);
               setSaveState(null);

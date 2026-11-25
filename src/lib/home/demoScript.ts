@@ -445,14 +445,14 @@ export function buildDemoPreviewOverlays(
     tiling = optimizeAllOrigins(fp, rawTiling).settings;
   }
 
-  // 2. Custom Cabinets: reuse existing if populated, else suggest whole-home cabinets for this floorplan
+  // 2. Custom Cabinets: reuse existing if populated, else suggest furniture-aware whole-home cabinets
   const hasCabinets = Boolean(design.cabinets?.items && design.cabinets.items.length > 0);
   const cabinets: CabinetSettings =
     hasCabinets && design.cabinets
       ? design.cabinets
-      : suggestCabinetsForFloorplan(fp, ceilingH);
+      : suggestCabinetsForFloorplan(fp, ceilingH, { placements: design.placements });
 
-  // 3. Ceiling & Feature Walls: reuse existing if both rooms & featureWalls populated, else build defaults
+  // 3. Ceiling & Feature Walls: reuse existing if both rooms & featureWalls populated, else build furniture/cabinet-aware defaults
   const hasCeilingWall = Boolean(
     design.ceilingWall &&
       Object.keys(design.ceilingWall.rooms ?? {}).length > 0 &&
@@ -461,7 +461,7 @@ export function buildDemoPreviewOverlays(
   const ceilingWall: CeilingWallSettings =
     hasCeilingWall && design.ceilingWall
       ? design.ceilingWall
-      : defaultCeilingWallSettings(fp, ceilingH);
+      : defaultCeilingWallSettings(fp, ceilingH, { placements: design.placements, cabinets });
 
   // 4. Lighting: showcase warm 3000K golden-hour + heatmap on Step 6, else reuse existing or default warm_home
   const baseLighting: LightingSettings = design.lighting ?? {

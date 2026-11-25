@@ -184,12 +184,12 @@ export function applyThemeToCabinets(
   fp: Floorplan,
   existing: CabinetSettings | undefined,
   theme: StyleThemePreset,
-  opts: { ensureCabinets?: boolean; ceilingH?: number } = {},
+  opts: { ensureCabinets?: boolean; ceilingH?: number; placements?: Placement[] } = {},
 ): CabinetSettings | undefined {
   const base = existing?.items?.length
     ? structuredClone(existing)
     : opts.ensureCabinets
-      ? suggestCabinetsForFloorplan(fp, opts.ceilingH ?? 2.6)
+      ? suggestCabinetsForFloorplan(fp, opts.ceilingH ?? 2.6, { placements: opts.placements })
       : undefined;
   if (!base?.items?.length) return base;
 
@@ -259,15 +259,17 @@ function compatibleReplacement(cand: CatalogItem, cur: CatalogItem): boolean {
   return true;
 }
 
-/** Deterministically swap furniture placements to match a style theme while preserving room fit & household constraints. */
+/** Deterministically swap furniture placements to match a style theme while preserving room fit, cabinet clearance & household constraints. */
 export function restylePlacementsForTheme(
   fp: Floorplan,
   placements: Placement[],
   theme: StyleThemePreset,
+  cabinets?: CabinetSettings,
 ): { placements: Placement[]; swaps: ThemeFurnitureSwap[] } {
   if (!placements.length) return { placements: [], swaps: [] };
   let out = structuredClone(placements);
   const swaps: ThemeFurnitureSwap[] = [];
+  const valOpts = cabinets?.items?.length ? { cabinets } : undefined;
 
   for (const itemId of [...new Set(placements.map((p) => p.itemId))]) {
     const cur = findItem(itemId);
@@ -291,8 +293,8 @@ export function restylePlacementsForTheme(
       for (const p of out.filter((q) => q.itemId === itemId)) {
         const others = working.filter((q) => q.uid !== p.uid);
         let nextP: Placement | null = { ...p, itemId: cand.id };
-        if (!validate(fp, others, nextP).ok) {
-          nextP = autoPlace(fp, others, p.uid, cand.id, p.roomId);
+        if (!validate(fp, others, nextP, valOpts).ok) {
+          nextP = autoPlace(fp, others, p.uid, cand.id, p.roomId, undefined, undefined, valOpts);
         }
         if (!nextP) {
           okAll = false;
@@ -337,8 +339,9 @@ export function applyThemeToCeilingWall(
   existing: CeilingWallSettings | undefined,
   theme: StyleThemePreset,
   ceilingH?: number,
+  opts?: { placements?: Placement[]; cabinets?: CabinetSettings },
 ): CeilingWallSettings {
-  const base = existing ? structuredClone(existing) : defaultCeilingWallSettings(fp, ceilingH);
+  const base = existing ? structuredClone(existing) : defaultCeilingWallSettings(fp, ceilingH, opts);
   const mapped = THEME_TO_CEILING_STYLE[theme.ceilingStyle];
   const rooms = { ...base.rooms };
   for (const room of fp.rooms) {
@@ -387,10 +390,14 @@ function buildThemedDesign(
   const cabinets = applyThemeToCabinets(fp, design.cabinets, theme, {
     ensureCabinets: opts.ensureCabinets,
     ceilingH: design.electric?.ceilingH,
+    placements: design.placements,
   });
-  const ceilingWall = applyThemeToCeilingWall(fp, design.ceilingWall, theme, design.electric?.ceilingH);
+  const { placements, swaps } = restylePlacementsForTheme(fp, design.placements, theme, cabinets);
+  const ceilingWall = applyThemeToCeilingWall(fp, design.ceilingWall, theme, design.electric?.ceilingH, {
+    placements,
+    cabinets,
+  });
   const lighting = applyThemeToLighting(fp, design.lighting, theme);
-  const { placements, swaps } = restylePlacementsForTheme(fp, design.placements, theme);
 
   const nextDesign: Design = {
     ...structuredClone(design),

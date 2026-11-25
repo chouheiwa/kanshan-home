@@ -3,6 +3,7 @@ import { CATALOG, findItem } from "./catalog";
 import { CERT_KEYS, KNOCK_DOWN, computeBudget } from "./budget";
 import { findMarket } from "./markets";
 import { autoPlace, validate } from "./layout";
+import type { CabinetSettings } from "./cabinet/types";
 import { DEFAULT_ACCESS, type CatalogItem, type ComplianceIssue, type Design, type Floorplan, type I18n, type Placement } from "./types";
 
 export type FixSuggestion = {
@@ -148,13 +149,22 @@ export function suggestFixes(d: Design, issues: ComplianceIssue[]): Record<strin
 }
 
 /** 服务端执行一键替换：先尝试原位校验，放不下则在同房间重新寻找合法位置。 */
-export function applyFixToPlacements(fp: Floorplan, placements: Placement[], uid: string, toItemId: string): { ok: true; placements: Placement[] } | { ok: false; error: string } {
+export function applyFixToPlacements(
+  fp: Floorplan,
+  placements: Placement[],
+  uid: string,
+  toItemId: string,
+  cabinets?: CabinetSettings,
+): { ok: true; placements: Placement[] } | { ok: false; error: string } {
   const old = placements.find((p) => p.uid === uid);
   const target = findItem(toItemId);
   if (!old || !target) return { ok: false, error: "Unknown placement or replacement item." };
   const others = placements.filter((p) => p.uid !== uid);
+  const valOpts = cabinets?.items?.length ? { cabinets } : undefined;
   let next: Placement | null = { ...old, itemId: target.id };
-  if (!validate(fp, others, next).ok) next = autoPlace(fp, others, old.uid, target.id, old.roomId);
+  if (!validate(fp, others, next, valOpts).ok) {
+    next = autoPlace(fp, others, old.uid, target.id, old.roomId, undefined, undefined, valOpts);
+  }
   if (!next) return { ok: false, error: "The replacement item does not fit in this room." };
   return { ok: true, placements: [...others, next] };
 }

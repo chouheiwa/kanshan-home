@@ -12,6 +12,7 @@ import {
   createCabinetFromPreset,
   defaultPresetForKind,
   mergeCabinetSettings,
+  placeCabinetOnBestWall,
   suggestCabinetsForFloorplan,
 } from "./presets";
 import {
@@ -112,7 +113,7 @@ export function runCabinetTool(
       return { ok: false, summary: "needs a floor plan", data: { error: "Upload a floor plan first before auto-generating cabinets." } };
     }
     const ceilingH = d.electric?.ceilingH ?? 2.6;
-    const suggested = suggestCabinetsForFloorplan(fp, ceilingH);
+    const suggested = suggestCabinetsForFloorplan(fp, ceilingH, { placements: d.placements });
     const scope = ctx.scope?.length ? new Set(ctx.scope) : null;
     let items = scope ? suggested.items.filter((c) => !c.roomId || scope.has(c.roomId)) : suggested.items;
 
@@ -211,6 +212,28 @@ export function runCabinetTool(
       ...(str("hardware_tier") ? { hardwareTier: str("hardware_tier") } : {}),
       ...(str("grain_direction") ? { grainDirection: str("grain_direction") } : {}),
     };
+
+    // Compute a collision-free wall placement when adding a new cabinet (or moving it to another room)
+    const targetRoomId = nextSpec.roomId;
+    const needsPlacement = fp && targetRoomId && (existingIdx < 0 || !nextSpec.worldPos || (roomId !== undefined && roomId !== base.roomId));
+    if (needsPlacement) {
+      const targetRoom = fp.rooms.find((r) => r.id === targetRoomId);
+      if (targetRoom) {
+        const otherCabs = existing.items.filter((c, idx) => idx !== existingIdx);
+        const placed = placeCabinetOnBestWall(targetRoom, fp, {
+          kind: nextSpec.kind,
+          depthMm: nextSpec.depthMm,
+          maxWidthMm: nextSpec.widthMm,
+          minWidthMm: Math.min(800, nextSpec.widthMm),
+          placements: d.placements,
+          existingCabinets: otherCabs,
+        });
+        if (placed) {
+          nextSpec.worldPos = placed.worldPos;
+          if (num("width_mm") === undefined) nextSpec.widthMm = placed.widthMm;
+        }
+      }
+    }
 
     const nextItems =
       existingIdx >= 0

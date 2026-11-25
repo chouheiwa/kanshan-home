@@ -136,13 +136,22 @@ function compatiblePool(cur: CatalogItem): CatalogItem[] {
   );
 }
 
-function swapItemGroup(fp: Floorplan, placements: Placement[], fromId: string, toId: string): Placement[] | null {
+function swapItemGroup(
+  fp: Floorplan,
+  placements: Placement[],
+  fromId: string,
+  toId: string,
+  cabinets?: CabinetSettings,
+): Placement[] | null {
   let out = [...placements];
   let swapped = false;
+  const valOpts = cabinets?.items?.length ? { cabinets } : undefined;
   for (const p of placements.filter((q) => q.itemId === fromId)) {
     const others = out.filter((q) => q.uid !== p.uid);
     let np: Placement | null = { ...p, itemId: toId };
-    if (!validate(fp, others, np).ok) np = autoPlace(fp, others, p.uid, toId, p.roomId);
+    if (!validate(fp, others, np, valOpts).ok) {
+      np = autoPlace(fp, others, p.uid, toId, p.roomId, undefined, undefined, valOpts);
+    }
     if (!np) return null;
     out = [...others, np];
     swapped = true;
@@ -156,6 +165,7 @@ function optimizePlacementsBrowserSafe(
   marketCode: string,
   mode: "save" | "current" | "premium" | "fit",
   targetLocal?: number,
+  cabinets?: CabinetSettings,
 ): Placement[] {
   if (!design.placements.length || mode === "current") return structuredClone(design.placements);
   const origOrder = new Map(design.placements.map((p, i) => [p.uid, i]));
@@ -170,7 +180,7 @@ function optimizePlacementsBrowserSafe(
         .filter((x) => (mode === "save" ? x.priceCny < cur.priceCny : x.priceCny > cur.priceCny))
         .sort((a, b) => (mode === "save" ? a.priceCny - b.priceCny : b.priceCny - a.priceCny));
       for (const cand of cands) {
-        const next = swapItemGroup(fp, placements, id, cand.id);
+        const next = swapItemGroup(fp, placements, id, cand.id, cabinets);
         if (next) {
           placements = next;
           break;
@@ -190,7 +200,7 @@ function optimizePlacementsBrowserSafe(
       const cur = findItem(id);
       if (!cur) continue;
       for (const cand of compatiblePool(cur).filter((x) => (dir === "down" ? x.priceCny < cur.priceCny : x.priceCny > cur.priceCny))) {
-        const next = swapItemGroup(fp, placements, id, cand.id);
+        const next = swapItemGroup(fp, placements, id, cand.id, cabinets);
         if (!next) continue;
         const t = totalOf(next);
         if (dir === "down" ? !best || t < best.total : t <= target && (!best || t > best.total)) {
@@ -228,7 +238,7 @@ function buildTierDesign(
   const market = findMarket(marketCode) ?? MARKETS[0];
   const nextTiling = buildTilingForTier(fp, tilingTier);
   const nextCabinets = buildCabinetsForTier(design.cabinets, cabTier, market.humid);
-  const nextPlacements = optimizePlacementsBrowserSafe(fp, design, market.code, furnMode, furnTargetLocal);
+  const nextPlacements = optimizePlacementsBrowserSafe(fp, design, market.code, furnMode, furnTargetLocal, nextCabinets);
 
   return {
     ...structuredClone(design),
