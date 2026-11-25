@@ -1,8 +1,10 @@
 "use client";
 
 // Modern Kujiale / Coohom Pure-White Tech Login Page (2-Column Architectural Showcase + Minimal White Card)
-import { useState, type FormEvent } from "react";
+// Supports Homeowner Login/Register + Zhihu OAuth probe + Foshan B2B Factory Login/Registration + 1-click Judge Quick-Fill
+import { useEffect, useState, type FormEvent } from "react";
 import type { AuthUser } from "@/lib/auth";
+import type { FactoryRole } from "@/lib/factoryAuth";
 import type { Lang } from "@/lib/home/types";
 import { Brand, LangSwitch, useLang } from "./ui";
 
@@ -79,28 +81,41 @@ const COPY = {
   orTryPrefix: { en: ", or ", "zh-Hans": "，也可以先 ", "zh-Hant": "，也可以先 ", ja: "、または " },
   tryDemoInline: { en: "explore the SG 4-Room demo home", "zh-Hans": "体验新加坡 4-Room 示范屋", "zh-Hant": "體驗新加坡 4-Room 示範屋", ja: "シンガポール 4-Room デモを体験" },
   privacyFooter: {
-    en: "Privacy: Homeowner plans & factory RFQs are isolated via independent tokens",
-    "zh-Hans": "隐私保护：业主方案与工厂询价单采用独立 Token 隔离",
-    "zh-Hant": "隱私保護：業主方案與工廠詢價單採用獨立 Token 隔離",
-    ja: "プライバシー保護：オーナー案と工場見積は独立トークンで隔離",
+    en: "Privacy: Cross-border B2B tenant isolation — homeowner PII is strictly redacted from factory portals",
+    "zh-Hans": "隐私保护：跨境 B2B 实名认证与租户隔离，工厂端严禁接触业主姓名、电话与地址",
+    "zh-Hant": "隱私保護：跨境 B2B 實名認證與租戶隔離，工廠端嚴禁接觸業主姓名、電話與地址",
+    ja: "プライバシー保護：B2B テナント分離により工場側へ個人情報は非公開",
   },
-  demoFill: { en: "Fill default account (admin / 123456)", "zh-Hans": "一键填入默认账号：admin / 123456", "zh-Hant": "一鍵填入預設帳號：admin / 123456", ja: "デモアカウントを入力 (admin / 123456)" },
-  factoryTitle: { en: "Foshan Factory Desk", "zh-Hans": "进入佛山工厂工作台", "zh-Hant": "進入佛山工廠工作台", ja: "仏山工場ワークベンチ" },
+  demoFill: { en: "Quick-fill Owner (admin / 123456)", "zh-Hans": "一键填入业主演示账号：admin / 123456", "zh-Hant": "一鍵填入業主示範帳號：admin / 123456", ja: "デモアカウント入力 (admin / 123456)" },
+  factoryTitle: { en: "Foshan Factory Portal", "zh-Hans": "佛山合作工厂工作台", "zh-Hant": "佛山合作工廠工作台", ja: "仏山提携工場ポータル" },
+  factoryRegTitle: { en: "Register your Foshan Factory", "zh-Hans": "合作工厂入驻注册", "zh-Hant": "合作工廠入駐註冊", ja: "提携工場を新規登録" },
   factorySub: {
-    en: "Paste your platform-issued desk link or token to quote RFQs and group-buy tiers",
-    "zh-Hans": "输入平台签发的专属工作台链接或 Token，直连处理询价单与拼单阶梯价",
-    "zh-Hant": "輸入平台簽發的專屬工作台連結或 Token，直連處理詢價單與拼單階梯價",
-    ja: "専用リンクまたはトークンを入力して見積・共同購入に対応",
+    en: "Role-based B2B portal for RFQ quoting, group-buy tiers, CNC cutlists & 6-stage fulfillment",
+    "zh-Hans": "支持厂长 / 报价员 / 生产拆单员三角色协同，一站处理询价、拼单阶梯价与 6 阶段排产",
+    "zh-Hant": "支援廠長 / 報價員 / 生產拆單員三角色協同，一站處理詢價、拼單階梯價與排產",
+    ja: "3ロール権限管理・見積・共同購入・6段階生産管理に対応",
   },
-  factoryPlaceholder: { en: "Paste /f/<token> link or factory token", "zh-Hans": "粘贴 /f/<token> 链接或工厂 Token", "zh-Hant": "貼上 /f/<token> 連結或工廠 Token", ja: "/f/<token> またはトークンを貼り付け" },
-  factoryEnter: { en: "Open Factory Desk →", "zh-Hans": "进入工厂工作台 →", "zh-Hant": "進入工廠工作台 →", ja: "工場画面を開く →" },
-  factoryInvalid: { en: "Please enter a valid factory desk token or /f/<token> link.", "zh-Hans": "请输入有效的工厂工作台 Token 或 /f/<token> 链接。", "zh-Hant": "請輸入有效的工廠工作台 Token 或 /f/<token> 連結。", ja: "有効なトークンまたは /f/<token> を入力してください。" },
-  factoryDemoLink: { en: "Browse demo factory desk links", "zh-Hans": "查看本地示例工厂入口", "zh-Hant": "查看本地範例工廠入口", ja: "デモ用工場リンク一覧" },
+  factoryTabLogin: { en: "Factory Sign In", "zh-Hans": "工厂账号登录", "zh-Hant": "工廠帳號登入", ja: "工場ログイン" },
+  factoryTabReg: { en: "Factory Registration", "zh-Hans": "新厂入驻注册", "zh-Hant": "新廠入駐註冊", ja: "工場を新規登録" },
+  factoryEnter: { en: "Sign in to Factory Portal →", "zh-Hans": "登录并进入工厂工作台 →", "zh-Hant": "登入並進入工廠工作台 →", ja: "工場ポータルへログイン →" },
+  factoryRegSubmit: { en: "Create Factory & Enter →", "zh-Hans": "完成工厂注册并进入 →", "zh-Hant": "完成工廠註冊並進入 →", ja: "工場を登録して開始 →" },
+  factoryQuickLabel: { en: "Judge 1-Click Quick-Fill (Password: Foshan2026!)", "zh-Hans": "评委一键填入演示角色（密码统一 Foshan2026!）", "zh-Hant": "評委一鍵填入示範角色（密碼統一 Foshan2026!）", ja: "デモ工場ロール入力 (Foshan2026!)" },
+  factoryNamePh: { en: "Factory name (e.g. Foshan Nanhai Woodcraft)", "zh-Hans": "工厂名称（如：佛山南海·臻木定制厂）", "zh-Hant": "工廠名稱（如：佛山南海·臻木定製廠）", ja: "工場名を入力" },
+  factoryCityPh: { en: "City (e.g. Foshan Shunde)", "zh-Hans": "产业带城市（如：佛山顺德）", "zh-Hant": "產業帶城市（如：佛山順德）", ja: "所在地（例：仏山順徳）" },
+  factoryAdminNamePh: { en: "Factory owner display name", "zh-Hans": "厂长 / 负责人姓名（如：陈厂长）", "zh-Hant": "廠長 / 負責人姓名", ja: "責任者氏名" },
+  factoryAdminUserPh: { en: "Admin login username (3–32 chars)", "zh-Hans": "管理员登录账号（3–32 位）", "zh-Hant": "管理員登入帳號（3–32 位）", ja: "管理者ログインID" },
   alreadySignedIn: { en: "Signed in as", "zh-Hans": "当前已登录账号", "zh-Hant": "目前登入帳號", ja: "ログイン中" },
   continueToApp: { en: "Enter my homes →", "zh-Hans": "直接进入我的房屋 →", "zh-Hant": "直接進入我的房屋 →", ja: "マイホームへ進む →" },
+  continueToFactory: { en: "Open Factory Portal →", "zh-Hans": "直接进入工厂工作台 →", "zh-Hant": "直接進入工廠工作台 →", ja: "工場ポータルを開く →" },
   switchAccount: { en: "Sign out & switch", "zh-Hans": "退出并切换账号", "zh-Hant": "登出並切換帳號", ja: "ログアウトして切替" },
   mismatchPass: { en: "Passwords do not match.", "zh-Hans": "两次输入的密码不一致。", "zh-Hant": "兩次輸入的密碼不一致。", ja: "パスワードが一致しません。" },
   errGeneric: { en: "Sign-in failed. Please try again.", "zh-Hans": "登录失败，请检查账号或密码。", "zh-Hant": "登入失敗，請檢查帳號或密碼。", ja: "ログインに失敗しました。" },
+  notFactoryMember: {
+    en: "This account is not linked to an active Foshan factory. Please sign in with a factory account or register your factory.",
+    "zh-Hans": "该账号未绑定合作工厂，请使用工厂账号登录或切换至「新厂入驻注册」。",
+    "zh-Hant": "該帳號未綁定合作工廠，請使用工廠帳號登入或切換至「新廠入駐註冊」。",
+    ja: "このアカウントは工場に紐付いていません。工場アカウントでログインしてください。",
+  },
 } as const;
 
 type CopyKey = keyof typeof COPY;
@@ -117,9 +132,7 @@ function GoogleIcon() {
 }
 
 function ZhihuIcon() {
-  return (
-    <span className="zhihu-icon" aria-hidden="true">知</span>
-  );
+  return <span className="zhihu-icon" aria-hidden="true">知</span>;
 }
 
 function EyeIcon({ open }: { open: boolean }) {
@@ -142,26 +155,70 @@ function EyeIcon({ open }: { open: boolean }) {
   );
 }
 
-export default function LoginPage({ initialUser, nextPath }: { initialUser: AuthUser | null; nextPath: string }) {
+const FACTORY_QUICK_ROLES = [
+  { id: "owner", label: "厂长/管理员", username: "foshan_boss" },
+  { id: "estimator", label: "报价员", username: "foshan_quote" },
+  { id: "production", label: "生产拆单员", username: "foshan_prod" },
+] as const;
+
+export default function LoginPage({
+  initialUser,
+  initialFactory,
+  initialTab = "owner",
+  nextPath,
+}: {
+  initialUser: AuthUser | null;
+  initialFactory?: { id: string; name: string; role: FactoryRole } | null;
+  initialTab?: "owner" | "factory";
+  nextPath: string;
+}) {
   const [lang, setLang] = useLang();
   const c = (k: CopyKey) => COPY[k][lang as Lang];
 
   const [user, setUser] = useState<AuthUser | null>(initialUser);
-  const [role, setRole] = useState<"owner" | "factory">("owner");
+  const [factoryInfo, setFactoryInfo] = useState(initialFactory ?? null);
+  const [role, setRole] = useState<"owner" | "factory">(initialTab);
   const [method, setMethod] = useState<"password" | "phone">("password");
   const [mode, setMode] = useState<"login" | "register">("login");
+  const [factoryMode, setFactoryMode] = useState<"login" | "register">("login");
 
+  // Owner auth form
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
   const [confirmPass, setConfirmPass] = useState("");
   const [showPass, setShowPass] = useState(false);
   const [remember, setRemember] = useState(true);
   const [phone, setPhone] = useState("");
-  const [factoryInput, setFactoryInput] = useState("");
+
+  // Factory auth form
+  const [facUsername, setFacUsername] = useState("");
+  const [facPassword, setFacPassword] = useState("");
+  const [facConfirmPass, setFacConfirmPass] = useState("");
+  const [facName, setFacName] = useState("");
+  const [facCity, setFacCity] = useState("佛山顺德");
+  const [facDisplayName, setFacDisplayName] = useState("");
+
+  // Optional Zhihu OAuth status (gracefully degrades if S3 worker route not installed)
+  const [zhihuOAuthReady, setZhihuOAuthReady] = useState(false);
 
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
+
+  useEffect(() => {
+    let live = true;
+    fetch("/api/auth/zhihu/status")
+      .then((r) => (r.ok ? r.json() : null))
+      .then((j: { configured?: boolean; enabled?: boolean } | null) => {
+        if (live && j && (j.configured === true || j.enabled === true)) {
+          setZhihuOAuthReady(true);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      live = false;
+    };
+  }, []);
 
   async function handleOwnerSubmit(e: FormEvent) {
     e.preventDefault();
@@ -192,29 +249,81 @@ export default function LoginPage({ initialUser, nextPath }: { initialUser: Auth
     }
   }
 
-  async function handleLogout() {
+  async function handleFactoryLogin(e: FormEvent) {
+    e.preventDefault();
+    setError("");
+    setNotice("");
     setBusy(true);
     try {
-      await fetch("/api/auth/logout", { method: "POST" });
-      setUser(null);
+      const res = await fetch("/api/auth/login", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ username: facUsername, password: facPassword, remember }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setError(typeof data.error === "string" ? data.error : c("errGeneric"));
+        return;
+      }
+      if (!data.factory) {
+        setError(c("notFactoryMember"));
+        return;
+      }
+      location.href = "/factory";
+    } catch {
+      setError(c("errGeneric"));
     } finally {
       setBusy(false);
     }
   }
 
-  function handleFactorySubmit(e: FormEvent) {
+  async function handleFactoryRegister(e: FormEvent) {
     e.preventDefault();
     setError("");
-    const raw = factoryInput.trim();
-    const match = raw.match(/(?:\/f\/)?([A-Za-z0-9_-]{16,64})(?:[/?#].*)?$/);
-    if (!match) {
-      setError(c("factoryInvalid"));
+    setNotice("");
+    if (facPassword !== facConfirmPass) {
+      setError(c("mismatchPass"));
       return;
     }
-    location.href = `/f/${match[1]}`;
+    setBusy(true);
+    try {
+      const res = await fetch("/api/factory/auth/register", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          factoryName: facName,
+          city: facCity,
+          displayName: facDisplayName || undefined,
+          username: facUsername,
+          password: facPassword,
+          remember,
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setError(typeof data.error === "string" ? data.error : c("errGeneric"));
+        return;
+      }
+      location.href = "/factory";
+    } catch {
+      setError(c("errGeneric"));
+    } finally {
+      setBusy(false);
+    }
   }
 
-  function fillDemoAccount() {
+  async function handleLogout() {
+    setBusy(true);
+    try {
+      await fetch("/api/auth/logout", { method: "POST" });
+      setUser(null);
+      setFactoryInfo(null);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  function fillOwnerDemo() {
     setRole("owner");
     setMethod("password");
     setMode("login");
@@ -222,6 +331,24 @@ export default function LoginPage({ initialUser, nextPath }: { initialUser: Auth
     setPassword("123456");
     setError("");
     setNotice("");
+  }
+
+  function fillFactoryDemo(u: string) {
+    setRole("factory");
+    setFactoryMode("login");
+    setFacUsername(u);
+    setFacPassword("Foshan2026!");
+    setError("");
+    setNotice("");
+  }
+
+  function handleZhihuClick() {
+    if (zhihuOAuthReady) {
+      location.href = `/api/auth/zhihu/start?next=${encodeURIComponent(nextPath || "/")}`;
+      return;
+    }
+    setError("");
+    setNotice(c("oauthNotice"));
   }
 
   return (
@@ -291,6 +418,7 @@ export default function LoginPage({ initialUser, nextPath }: { initialUser: Auth
                 type="button"
                 role="tab"
                 aria-selected={role === "owner"}
+                data-testid="login-tab-owner"
                 onClick={() => { setRole("owner"); setError(""); setNotice(""); }}
               >
                 {c("roleOwner")}
@@ -299,6 +427,7 @@ export default function LoginPage({ initialUser, nextPath }: { initialUser: Auth
                 type="button"
                 role="tab"
                 aria-selected={role === "factory"}
+                data-testid="login-tab-factory"
                 onClick={() => { setRole("factory"); setError(""); setNotice(""); }}
               >
                 {c("roleFactory")}
@@ -315,6 +444,11 @@ export default function LoginPage({ initialUser, nextPath }: { initialUser: Auth
                   <a className="btn-pill primary large login-submit" href={nextPath || "/"}>
                     {c("continueToApp")}
                   </a>
+                  {factoryInfo && (
+                    <a className="btn-pill ghost" href="/factory">
+                      {c("continueToFactory")}（{factoryInfo.name}）
+                    </a>
+                  )}
                   <button type="button" className="btn-pill ghost" disabled={busy} onClick={() => void handleLogout()}>
                     {c("switchAccount")}
                   </button>
@@ -425,7 +559,7 @@ export default function LoginPage({ initialUser, nextPath }: { initialUser: Auth
                       </button>
 
                       {mode === "login" && (
-                        <button type="button" className="login-demo-fill" onClick={fillDemoAccount}>
+                        <button type="button" className="login-demo-fill" onClick={fillOwnerDemo}>
                           {c("demoFill")}
                         </button>
                       )}
@@ -469,7 +603,7 @@ export default function LoginPage({ initialUser, nextPath }: { initialUser: Auth
                     <button
                       type="button"
                       className="btn-pill ghost login-oauth-btn"
-                      onClick={() => { setError(""); setNotice(c("oauthNotice")); }}
+                      onClick={handleZhihuClick}
                     >
                       <ZhihuIcon />
                       <span>{c("zhihu")}</span>
@@ -506,30 +640,202 @@ export default function LoginPage({ initialUser, nextPath }: { initialUser: Auth
                 </>
               )
             ) : (
+              /* B2B Foshan Factory Login / Registration Tab */
               <div className="login-factory-block">
                 <div className="login-title-block">
-                  <h1>{c("factoryTitle")}</h1>
+                  <h1>{factoryMode === "register" ? c("factoryRegTitle") : c("factoryTitle")}</h1>
                   <p className="muted small">{c("factorySub")}</p>
                 </div>
-                <form className="login-form" onSubmit={handleFactorySubmit}>
-                  <div className="login-input-wrap">
-                    <input
-                      name="factoryToken"
-                      type="text"
-                      value={factoryInput}
-                      onChange={(e) => setFactoryInput(e.target.value)}
-                      placeholder={c("factoryPlaceholder")}
-                      aria-label={c("factoryPlaceholder")}
-                    />
+
+                {factoryInfo ? (
+                  <div className="login-signed-box">
+                    <p className="muted small">
+                      {c("alreadySignedIn")}：<b>{user?.displayName}</b> · {factoryInfo.name}
+                    </p>
+                    <a className="btn-pill primary large login-submit" href="/factory">
+                      {c("continueToFactory")}
+                    </a>
+                    <button type="button" className="btn-pill ghost" disabled={busy} onClick={() => void handleLogout()}>
+                      {c("switchAccount")}
+                    </button>
                   </div>
-                  {error && <p className="login-alert error" role="alert">{error}</p>}
-                  <button type="submit" className="btn-pill primary large login-submit">
-                    {c("factoryEnter")}
-                  </button>
-                </form>
-                <div className="login-helper">
-                  <a className="login-inline-link" href="/dev/factories">{c("factoryDemoLink")}</a>
-                </div>
+                ) : (
+                  <>
+                    <div className="login-method-tabs" role="tablist">
+                      <button
+                        type="button"
+                        role="tab"
+                        aria-selected={factoryMode === "login"}
+                        data-testid="factory-subtab-login"
+                        onClick={() => { setFactoryMode("login"); setError(""); setNotice(""); }}
+                      >
+                        {c("factoryTabLogin")}
+                      </button>
+                      <button
+                        type="button"
+                        role="tab"
+                        aria-selected={factoryMode === "register"}
+                        data-testid="factory-subtab-register"
+                        onClick={() => { setFactoryMode("register"); setError(""); setNotice(""); }}
+                      >
+                        {c("factoryTabReg")}
+                      </button>
+                    </div>
+
+                    {factoryMode === "login" ? (
+                      <form className="login-form" onSubmit={(e) => void handleFactoryLogin(e)}>
+                        <div className="login-input-wrap">
+                          <input
+                            name="factoryUsername"
+                            type="text"
+                            autoComplete="username"
+                            required
+                            maxLength={32}
+                            value={facUsername}
+                            onChange={(e) => setFacUsername(e.target.value)}
+                            placeholder={c("userPlaceholder")}
+                            aria-label={c("userPlaceholder")}
+                          />
+                        </div>
+                        <div className="login-input-wrap has-toggle">
+                          <input
+                            name="factoryPassword"
+                            type={showPass ? "text" : "password"}
+                            autoComplete="current-password"
+                            required
+                            maxLength={128}
+                            value={facPassword}
+                            onChange={(e) => setFacPassword(e.target.value)}
+                            placeholder={c("passPlaceholder")}
+                            aria-label={c("passPlaceholder")}
+                          />
+                          <button
+                            type="button"
+                            className="login-eye-btn"
+                            onClick={() => setShowPass((v) => !v)}
+                            aria-label={showPass ? c("hidePass") : c("showPass")}
+                          >
+                            <EyeIcon open={showPass} />
+                          </button>
+                        </div>
+
+                        {error && <p className="login-alert error" role="alert">{error}</p>}
+
+                        <button type="submit" className="btn-pill primary large login-submit" disabled={busy} data-testid="factory-login-submit">
+                          {busy ? c("submitting") : c("factoryEnter")}
+                        </button>
+
+                        <div className="login-factory-quick">
+                          <span className="muted tiny">{c("factoryQuickLabel")}</span>
+                          <div className="login-quick-pills">
+                            {FACTORY_QUICK_ROLES.map((item) => (
+                              <button
+                                key={item.username}
+                                type="button"
+                                className="login-demo-fill small"
+                                data-testid={`quick-fill-${item.id}`}
+                                onClick={() => fillFactoryDemo(item.username)}
+                              >
+                                {item.label}（{item.username}）
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+                      </form>
+                    ) : (
+                      <form className="login-form" onSubmit={(e) => void handleFactoryRegister(e)}>
+                        <div className="login-input-wrap">
+                          <input
+                            name="factoryName"
+                            type="text"
+                            required
+                            minLength={2}
+                            maxLength={60}
+                            value={facName}
+                            onChange={(e) => setFacName(e.target.value)}
+                            placeholder={c("factoryNamePh")}
+                            aria-label={c("factoryNamePh")}
+                          />
+                        </div>
+                        <div className="login-input-wrap">
+                          <input
+                            name="factoryCity"
+                            type="text"
+                            maxLength={32}
+                            value={facCity}
+                            onChange={(e) => setFacCity(e.target.value)}
+                            placeholder={c("factoryCityPh")}
+                            aria-label={c("factoryCityPh")}
+                          />
+                        </div>
+                        <div className="login-input-wrap">
+                          <input
+                            name="factoryDisplayName"
+                            type="text"
+                            maxLength={40}
+                            value={facDisplayName}
+                            onChange={(e) => setFacDisplayName(e.target.value)}
+                            placeholder={c("factoryAdminNamePh")}
+                            aria-label={c("factoryAdminNamePh")}
+                          />
+                        </div>
+                        <div className="login-input-wrap">
+                          <input
+                            name="factoryRegUsername"
+                            type="text"
+                            required
+                            minLength={3}
+                            maxLength={32}
+                            value={facUsername}
+                            onChange={(e) => setFacUsername(e.target.value)}
+                            placeholder={c("factoryAdminUserPh")}
+                            aria-label={c("factoryAdminUserPh")}
+                          />
+                        </div>
+                        <div className="login-input-wrap has-toggle">
+                          <input
+                            name="factoryRegPassword"
+                            type={showPass ? "text" : "password"}
+                            required
+                            minLength={6}
+                            maxLength={128}
+                            value={facPassword}
+                            onChange={(e) => setFacPassword(e.target.value)}
+                            placeholder={c("passPlaceholder")}
+                            aria-label={c("passPlaceholder")}
+                          />
+                          <button
+                            type="button"
+                            className="login-eye-btn"
+                            onClick={() => setShowPass((v) => !v)}
+                            aria-label={showPass ? c("hidePass") : c("showPass")}
+                          >
+                            <EyeIcon open={showPass} />
+                          </button>
+                        </div>
+                        <div className="login-input-wrap">
+                          <input
+                            name="factoryRegConfirm"
+                            type={showPass ? "text" : "password"}
+                            required
+                            minLength={6}
+                            maxLength={128}
+                            value={facConfirmPass}
+                            onChange={(e) => setFacConfirmPass(e.target.value)}
+                            placeholder={c("confirmPlaceholder")}
+                            aria-label={c("confirmPlaceholder")}
+                          />
+                        </div>
+
+                        {error && <p className="login-alert error" role="alert">{error}</p>}
+
+                        <button type="submit" className="btn-pill primary large login-submit" disabled={busy} data-testid="factory-register-submit">
+                          {busy ? c("submitting") : c("factoryRegSubmit")}
+                        </button>
+                      </form>
+                    )}
+                  </>
+                )}
               </div>
             )}
           </div>

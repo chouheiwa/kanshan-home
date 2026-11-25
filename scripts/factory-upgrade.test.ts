@@ -4,6 +4,8 @@ process.env.KANSHAN_DB = ":memory:";
 
 import assert from "node:assert/strict";
 import test from "node:test";
+import { authenticateUser, createAuthSession } from "../src/lib/auth";
+import { DEMO_FACTORY_PASS, ensureDemoFactoryAccounts } from "../src/lib/factoryAuth";
 import { CATALOG, findItem } from "../src/lib/home/catalog";
 import { computeBudget } from "../src/lib/home/budget";
 import { loadFactoryDesk } from "../src/lib/home/factoryDesk";
@@ -15,7 +17,7 @@ import { reviewQuote, validateQuote } from "../src/lib/home/quotes";
 import { QuoteInputError, submitQuote } from "../src/lib/home/quoteSubmit";
 import { buildRfqs, diffRfqSnapshot, itemSpecsCN, snapshotRfq } from "../src/lib/home/rfq";
 import * as store from "../src/lib/home/store";
-import { POST as postGroupQuote } from "../src/app/api/factory/[token]/group-quotes/route";
+import { POST as postGroupQuote } from "../src/app/api/factory/group-quotes/route";
 import { GET as getGroup } from "../src/app/api/groups/[gid]/route";
 import { POST as postRfqReply } from "../src/app/api/rfq/[token]/route";
 
@@ -207,31 +209,31 @@ test("P1: tiered group quotes — validation, evaluation, factory API auth, bila
     ),
   );
 
-  // 通过工厂工作台 API 提交阶梯报价：无效 token 404，无关工厂 403，本厂 200
-  const mulinToken = store.factoryToken("Shunde Mulin Furniture");
-  const otherFactory = CATALOG.find((c) => factoryName(c.factory) !== "Shunde Mulin Furniture")!.factory;
-  const otherToken = store.factoryToken(factoryName(otherFactory));
+  // 通过认证工厂工作台 API 提交阶梯报价：未登录 401，无关工厂（顺德乐从）403，本厂（佛山南海木语 / Shunde Mulin）200
+  ensureDemoFactoryAccounts();
+  const mulinUser = authenticateUser("foshan_boss", DEMO_FACTORY_PASS)!;
+  const otherUser = authenticateUser("foshan_b_boss", DEMO_FACTORY_PASS)!;
+  const mulinCookie = `kanshan_auth=${createAuthSession(mulinUser.id, false).token}`;
+  const otherCookie = `kanshan_auth=${createAuthSession(otherUser.id, false).token}`;
 
-  const badTokRes = await postGroupQuote(
-    new Request("http://localhost/api/factory/invalidtoken12345678/group-quotes", { method: "POST", body: JSON.stringify({ groupId: g.id }) }),
-    { params: Promise.resolve({ token: "invalidtoken12345678" }) },
+  const unauthRes = await postGroupQuote(
+    new Request("http://localhost/api/factory/group-quotes", { method: "POST", body: JSON.stringify({ groupId: g.id }) }),
   );
-  assert.equal(badTokRes.status, 404);
+  assert.equal(unauthRes.status, 401);
 
   const otherRes = await postGroupQuote(
-    new Request(`http://localhost/api/factory/${otherToken}/group-quotes`, {
+    new Request("http://localhost/api/factory/group-quotes", {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: { "Content-Type": "application/json", cookie: otherCookie },
       body: JSON.stringify({ groupId: g.id, lines: [{ itemId: "TBL-COF-OAK", baseUnitCny: 1000 }], tiers: [{ minHouseholds: 2, discountPct: 5 }] }),
     }),
-    { params: Promise.resolve({ token: otherToken }) },
   );
   assert.equal(otherRes.status, 403);
 
   const okRes = await postGroupQuote(
-    new Request(`http://localhost/api/factory/${mulinToken}/group-quotes`, {
+    new Request("http://localhost/api/factory/group-quotes", {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: { "Content-Type": "application/json", cookie: mulinCookie },
       body: JSON.stringify({
         groupId: g.id,
         lines: [
@@ -249,7 +251,6 @@ test("P1: tiered group quotes — validation, evaluation, factory API auth, bila
         notes: "免费寄橡木色卡",
       }),
     }),
-    { params: Promise.resolve({ token: mulinToken }) },
   );
   assert.equal(okRes.status, 200);
   const body = await okRes.json();
@@ -271,13 +272,13 @@ test("P1: tiered group quotes — validation, evaluation, factory API auth, bila
   const dg = desk.groups.find((x) => x.id === g.id);
   assert.ok(dg?.quote && dg.eval?.activeTier?.discountPct === 5);
 
-  // 业主侧 GET /api/groups/[gid] 同步看到工厂阶梯价与下一档解锁提示，不含任何工厂 token
+  // 业主侧 GET /api/groups/[gid] 同步看到工厂阶梯价与下一档解锁提示，不含任何认证 Cookie
   const grpRes = await getGroup(new Request(`http://localhost/api/groups/${g.id}?designId=${h1.design.id}`), { params: Promise.resolve({ gid: g.id }) });
   assert.equal(grpRes.status, 200);
   const grpJson = await grpRes.json();
   assert.equal(grpJson.groupQuotes.length, 1);
   assert.equal(grpJson.groupQuotes[0].nextTier.householdsNeeded, 1);
-  assert.ok(!JSON.stringify(grpJson).includes(mulinToken), "factory desk token must never leak to owner API");
+  assert.ok(!JSON.stringify(grpJson).includes(mulinCookie), "factory auth token must never leak to owner API");
 
   // 所有户退出拼单后，group_quotes 一起被清理
   store.leaveGroup(g.id, h1.home.id);

@@ -7,10 +7,12 @@ import { buildRfqs, snapshotRfq } from "../src/lib/home/rfq";
 import { buildTimeline } from "../src/lib/home/timeline";
 import { submitQuote } from "../src/lib/home/quoteSubmit";
 import { CATALOG } from "../src/lib/home/catalog";
-import { catalogFactories, factoryName } from "../src/lib/home/factoryInbox";
+import { factoryName } from "../src/lib/home/factoryInbox";
 import { groupRfqs } from "../src/lib/home/groupOrder";
 import { validateGroupQuote } from "../src/lib/home/groupQuote";
 import * as store from "../src/lib/home/store";
+import { DEMO_FACTORIES, DEMO_FACTORY_PASS, ensureDemoFactoryAccounts } from "../src/lib/factoryAuth";
+import { db } from "../src/lib/db";
 import type { Home, Lang } from "../src/lib/home/types";
 
 const PREFIX = "[工厂演示]";
@@ -181,7 +183,20 @@ async function main() {
   }
   console.log(`✓ 拼单：登加 示例 BTO 项目 A，${tengah.length} 户，${addDays(14)} 截单（已附木林家具阶梯报价）`);
 
-  console.log("\n工厂工作台：");
-  for (const f of catalogFactories(CATALOG)) console.log(`  ${f.factory.padEnd(28)} /f/${store.factoryToken(f.factory)}`);
+  // 初始化佛山合作工厂认证账号（木语整屋定制厂 3 角色 + 顺德乐从匠心板式工厂）并把演示排产单与登加已采用方案关联
+  ensureDemoFactoryAccounts();
+  if (made[0]?.designId) {
+    db().prepare("UPDATE factory_orders SET design_id = ? WHERE id = ?").run(made[0].designId, "ord_muyu_sg_01");
+  }
+
+  console.log("\n佛山合作工厂认证工作台（/factory，或 /login?tab=factory）：");
+  console.log(`  工厂 1：${DEMO_FACTORIES.muyu.name}（catalog_key: ${DEMO_FACTORIES.muyu.catalogKey}）`);
+  for (const acc of DEMO_FACTORIES.muyu.accounts) {
+    console.log(`    - ${acc.username.padEnd(14)} / ${DEMO_FACTORY_PASS}  [${acc.role}] ${acc.displayName}`);
+  }
+  console.log(`  工厂 2：${DEMO_FACTORIES.jiangxin.name}（catalog_key: ${DEMO_FACTORIES.jiangxin.catalogKey}）`);
+  for (const acc of DEMO_FACTORIES.jiangxin.accounts) {
+    console.log(`    - ${acc.username.padEnd(14)} / ${DEMO_FACTORY_PASS}  [${acc.role}] ${acc.displayName}`);
+  }
 }
 main();

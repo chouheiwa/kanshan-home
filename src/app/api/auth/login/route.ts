@@ -1,4 +1,5 @@
 import { authenticateUser, createAuthSession, withAuthCookie } from "@/lib/auth";
+import { ensureDemoFactoryAccounts, resolveFactorySessionFromUser } from "@/lib/factoryAuth";
 import { object } from "@/lib/home/importPlan";
 import { LIMITS, clientKey, limited } from "@/lib/rateLimit";
 import { readBody } from "@/lib/requestBody";
@@ -6,6 +7,7 @@ import { readBody } from "@/lib/requestBody";
 export async function POST(req: Request) {
   const blocked = limited([LIMITS.create, clientKey(req)]);
   if (blocked) return blocked;
+  ensureDemoFactoryAccounts();
   let body: Record<string, unknown>;
   try {
     body = object(JSON.parse((await readBody(req, 4096)).toString("utf8")));
@@ -22,6 +24,17 @@ export async function POST(req: Request) {
   if (!user) {
     return Response.json({ error: "Invalid username or password." }, { status: 401 });
   }
+  const factorySession = resolveFactorySessionFromUser(user);
   const { token } = createAuthSession(user.id, remember);
-  return withAuthCookie(Response.json({ user }), token, remember);
+  return withAuthCookie(
+    Response.json({
+      user,
+      factory: factorySession
+        ? { id: factorySession.factory.id, name: factorySession.factory.name, role: factorySession.member.role }
+        : null,
+    }),
+    token,
+    remember,
+    req,
+  );
 }

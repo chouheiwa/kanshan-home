@@ -2,5 +2,5 @@ import { authTokenFromCookieHeader, deleteAuthSession, withoutAuthCookie } from 
 
 export async function POST(req: Request) {
   deleteAuthSession(authTokenFromCookieHeader(req.headers.get("cookie")));
-  return withoutAuthCookie(Response.json({ ok: true }));
+  return withoutAuthCookie(Response.json({ ok: true }), req);
 }

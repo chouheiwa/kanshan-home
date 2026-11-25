@@ -1,13 +1,14 @@
 import { expect, test } from "@playwright/test";
 import { readMeta, trackPageErrors } from "./helpers";
 
-test("factory bilateral E2E: desk filter/specs/swatches -> update tiered group quote -> community page reflects new tier -> reply page lock & totals", async ({ page }) => {
+test("factory bilateral E2E: authenticated /factory filter/specs/swatches -> update tiered group quote -> community page reflects new tier -> reply page lock & totals", async ({ page }) => {
   const errors = trackPageErrors(page);
   const meta = readMeta();
 
-  // 1. 打开佛山顺德木林家具工作台
-  await page.goto(meta.mulinDeskPath);
-  await expect(page.locator("h1")).toContainText("Shunde Mulin Furniture");
+  // 1. 通过认证登录进入佛山南海·木语整屋定制厂工作台（/factory）
+  await page.goto(meta.factoryPortalPath);
+  await page.getByTestId("gate-demo-owner").click();
+  await expect(page.getByTestId("factory-portal-name")).toContainText("佛山南海·木语整屋定制厂", { timeout: 15_000 });
   await expect(page.getByRole("button", { name: /导出 CSV/ })).toBeVisible();
 
   // 状态筛选 Tab 可切换
@@ -32,13 +33,11 @@ test("factory bilateral E2E: desk filter/specs/swatches -> update tiered group q
   await groupCard.getByRole("button", { name: "提交拼单阶梯价" }).click();
   await expect(groupCard).toContainText("8.8 折", { timeout: 10_000 });
 
-  // 3. 验证业主侧同楼盘社群页实时联动显示 8.8 折促团提示，且绝不泄露工厂工作台 token
+  // 3. 验证业主侧同楼盘社群页实时联动显示 8.8 折促团提示，且绝不泄露方案 ID
   await page.goto(`/e/${meta.estateId}?lang=zh-Hans`);
   await expect(page.locator(".estate-gq")).toContainText("Shunde Mulin Furniture");
   await expect(page.locator(".estate-gq")).toContainText("再差 1 户解锁 8.8 折");
   const estateHtml = await page.content();
-  const deskTok = meta.mulinDeskPath.split("/").pop()!;
-  expect(estateHtml).not.toContain(deskTok);
   expect(estateHtml).not.toContain(meta.demoDesignId);
 
   // 4. 打开已采用报价的在线回价页，验证锁定横幅、历史回填与附加费总计实时计算

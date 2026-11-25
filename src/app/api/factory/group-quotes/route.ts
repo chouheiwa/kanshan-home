@@ -1,20 +1,21 @@
-// 工厂工作台：提交 / 修改同楼盘拼单阶梯报价。
-// 严格按工厂工作台 token 鉴权，只能给包含本厂款式的拼单报价，绝不回传任何方案 id 或业主信息。
-import { LIMITS, clientKey, limited } from "@/lib/rateLimit";
+// POST /api/factory/group-quotes：认证工厂（owner / estimator）提交或更新同楼盘拼单满户阶梯报价。
+// 取代旧版无认证的 /api/factory/[token]/group-quotes，严格按登录态工厂身份与 RBAC 鉴权，绝不回传业主隐私或方案 ID。
+import { requireFactorySession } from "@/lib/factoryAuth";
 import { findEstate } from "@/lib/home/estateStore";
 import { factoryName } from "@/lib/home/factoryInbox";
 import { groupRfqs } from "@/lib/home/groupOrder";
 import { evaluateGroupQuote, validateGroupQuote } from "@/lib/home/groupQuote";
 import { object } from "@/lib/home/importPlan";
-import { groupMembers, loadGroup, resolveFactoryToken, saveGroupQuote } from "@/lib/home/store";
+import { groupMembers, loadGroup, saveGroupQuote } from "@/lib/home/store";
+import { LIMITS, clientKey, limited } from "@/lib/rateLimit";
 import { BodyTooLarge, readBody } from "@/lib/requestBody";
 
-export async function POST(req: Request, ctx: { params: Promise<{ token: string }> }) {
-  const token = (await ctx.params).token;
-  const blocked = limited([LIMITS.factory, token], [LIMITS.create, clientKey(req)]);
+export async function POST(req: Request) {
+  const auth = requireFactorySession(req, "canQuote");
+  if (!auth.ok) return auth.response;
+
+  const blocked = limited([LIMITS.factory, auth.session.factory.id], [LIMITS.create, clientKey(req)]);
   if (blocked) return blocked;
-  const factory = resolveFactoryToken(token);
-  if (!factory) return Response.json({ error: "工作台链接无效或已失效。" }, { status: 404 });
 
   let input: Record<string, unknown>;
   try {
@@ -22,6 +23,7 @@ export async function POST(req: Request, ctx: { params: Promise<{ token: string 
   } catch (e) {
     return Response.json({ error: "提交内容无效。" }, { status: e instanceof BodyTooLarge ? 413 : 400 });
   }
+
   const groupId = typeof input.groupId === "string" ? input.groupId : "";
   const g = loadGroup(groupId);
   const estate = g ? findEstate(g.estateId) : undefined;
@@ -30,11 +32,12 @@ export async function POST(req: Request, ctx: { params: Promise<{ token: string 
   const members = await groupMembers(g.id);
   if (members.length < 2) return Response.json({ error: "该拼单目前不足 2 户，暂不支持阶梯报价。" }, { status: 409 });
 
-  const rfq = groupRfqs(g, members, estate.market, estate.name["zh-Hans"]).find((r) => factoryName(r.factory) === factory);
-  if (!rfq) return Response.json({ error: "该拼单中不包含贵厂款式。" }, { status: 403 });
+  const catalogFactory = auth.session.factory.catalogKey || auth.session.factory.name;
+  const rfq = groupRfqs(g, members, estate.market, estate.name["zh-Hans"]).find((r) => factoryName(r.factory) === catalogFactory);
+  if (!rfq) return Response.json({ error: "该拼单中不包含贵厂款式，无权提交跨厂报价。" }, { status: 403 });
 
   try {
-    const quote = validateGroupQuote(input, rfq, g.id, factory);
+    const quote = validateGroupQuote(input, rfq, g.id, catalogFactory);
     saveGroupQuote(quote);
     const evaluation = evaluateGroupQuote(quote, rfq, members.length);
     return Response.json({ ok: true, quote, eval: evaluation });

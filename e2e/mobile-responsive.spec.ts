@@ -15,9 +15,10 @@ test("mobile E2E (390x844): factory reply, desk & Option A Studio fit viewport c
   const firstInput = page.locator(".factory-table tbody tr").first().locator('input[type="number"]').first();
   expect(Number(await firstInput.inputValue())).toBeGreaterThan(0);
 
-  // 2. 手机端打开工厂工作台：无横向溢出、标题与筛选可见
-  await page.goto(meta.mulinDeskPath);
-  await expect(page.locator("h1")).toContainText("Shunde Mulin Furniture");
+  // 2. 手机端打开认证版工厂工作台：无横向溢出、标题与筛选可见
+  await page.goto(meta.factoryPortalPath);
+  await page.getByTestId("gate-demo-owner").click();
+  await expect(page.getByTestId("factory-portal-name")).toContainText("佛山南海·木语整屋定制厂", { timeout: 15_000 });
   const deskOverflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
   expect(deskOverflow).toBeLessThanOrEqual(2);
 
