@@ -30,13 +30,13 @@ test("integrated Stage 1 (2D/PDF/DXF) & Native Tiling E2E: TilingPanel optimize/
   await expect(panel.locator(".tiling-actions .chip.ok")).toContainText(/窄条砖|Slivers/);
 
   // Check Wall & drill holes sub-tab via unified .ks-segmented
-  const wallTab = panel.locator('.ks-segmented [role="tab"]', { hasText: /墙面贴砖|Wall/ });
+  const wallTab = panel.locator('.ks-segmented [role="tab"]', { hasText: /墙砖打孔|墙面贴砖|Wall/ });
   await wallTab.click();
   await expect(wallTab).toHaveAttribute("aria-selected", "true");
   await expect(panel.locator(".tiling-wall-controls")).toBeVisible();
 
   // Check Material BOM sub-tab
-  const bomTab = panel.locator('.ks-segmented [role="tab"]', { hasText: /算料清单|Material BOM/ });
+  const bomTab = panel.locator('.ks-segmented [role="tab"]', { hasText: /算料清单|BOM/ });
   await bomTab.click();
   await expect(bomTab).toHaveAttribute("aria-selected", "true");
   await expect(panel.locator(".tiling-kpis .tiling-kpi")).toHaveCount(6);

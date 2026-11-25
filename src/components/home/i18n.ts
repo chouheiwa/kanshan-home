@@ -175,7 +175,7 @@ export const T = {
   homeName: { en: "Home name", "zh-Hans": "房屋名称", "zh-Hant": "房屋名稱", ja: "住まいの名前" },
   homeNamePh: { en: "e.g. Toa Payoh flat", "zh-Hans": "例如：大巴窑 组屋", "zh-Hant": "例如：大巴窰 組屋", ja: "例：トアパヨの部屋" },
   dropPlan: { en: "Import your floor plan", "zh-Hans": "导入你的户型图", "zh-Hant": "匯入你嘅戶型圖", ja: "間取り図を取り込む" },
-  dropPlanHint: { en: "PNG · DXF · DWG, up to 5 MB", "zh-Hans": "PNG · DXF · DWG，最多 5 MB", "zh-Hant": "PNG · DXF · DWG，最多 5 MB", ja: "PNG・DXF・DWG、最大5 MB" },
+  dropPlanHint: { en: "PDF · PNG · DXF · DWG, up to 5 MB", "zh-Hans": "PDF · PNG · DXF · DWG，最多 5 MB", "zh-Hant": "PDF · PNG · DXF · DWG，最多 5 MB", ja: "PDF・PNG・DXF・DWG、最大5 MB" },
   imported: { en: "Imported", "zh-Hans": "已导入", "zh-Hant": "已匯入", ja: "取り込み済み" },
   estateTitle: { en: "Got a BTO / condo in our list?", "zh-Hans": "你的楼盘在列表里吗？", "zh-Hant": "你個屋苑喺列表入面嗎？", ja: "物件がリストにありますか？" },
   estateHint: {
@@ -199,6 +199,9 @@ export const T = {
   roomsN: { en: "rooms", "zh-Hans": "个房间", "zh-Hant": "個房間", ja: "部屋" },
   doorsN: { en: "doors", "zh-Hans": "道门", "zh-Hant": "道門", ja: "ドア" },
   bedroomsN: { en: "bedrooms", "zh-Hans": "间卧室", "zh-Hant": "間睡房", ja: "寝室" },
+  statRooms: { en: "Rooms", "zh-Hans": "房间", "zh-Hant": "房間", ja: "部屋数" },
+  statBedrooms: { en: "Bedrooms", "zh-Hans": "卧室", "zh-Hant": "睡房", ja: "寝室数" },
+  statDoors: { en: "Doors", "zh-Hans": "门洞", "zh-Hant": "門洞", ja: "ドア数" },
   noPreview: { en: "Choose or import a floor plan to see it here.", "zh-Hans": "选或者导入户型图，就会在这里显示。", "zh-Hant": "揀或者匯入戶型圖，就會喺呢度顯示。", ja: "間取りを選ぶか取り込むと、ここに表示されます。" },
   afterCreate: { en: "What happens next", "zh-Hans": "创建之后", "zh-Hant": "建立之後", ja: "このあと" },
   afterCreate1: { en: "Kanshan places furniture from factory catalogs, checked against your walls and doors.", "zh-Hans": "看山师傅从工厂目录选家具摆好，程序核对墙和门。", "zh-Hant": "看山師傅由工廠目錄揀傢俬擺好，程式核對牆同門。", ja: "工場カタログの家具を、壁とドアを確認しながら配置します。" },

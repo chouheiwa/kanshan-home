@@ -359,7 +359,130 @@ export function createCabinetFromPreset(
   };
 }
 
-/** Pick the longest clear (door-free) wall segment of a room and compute flush cabinet world placement. */
+const SWING_PRIORITY: Record<Room["kind"], number> = {
+  bathroom: 4,
+  bedroom: 3,
+  kitchen: 2,
+  balcony: 2,
+  other: 1,
+  living: 0,
+};
+
+type InwardSwingArc = { hinge: Pt; inward: Pt; latchDir: Pt; leafRadiusM: number };
+
+/** Compute inward-swinging hinged door arcs for a room (matching spatial/usageField.ts without circular import). */
+function roomInwardDoorArcs(room: Room, fp: Floorplan, leafM = 0.82): InwardSwingArc[] {
+  const poly = room.polygon;
+  const matched: { doorId: string; x: number; z: number; edgeIdx: number; t: number; len: number; u: Pt; inward: Pt }[] = [];
+
+  for (const door of fp.doors) {
+    let best: (typeof matched)[number] | null = null;
+    let bestDist = 0.25;
+    for (let i = 0; i < poly.length; i++) {
+      const a = poly[i];
+      const b = poly[(i + 1) % poly.length];
+      const len = Math.hypot(b.x - a.x, b.z - a.z);
+      if (len < 0.2) continue;
+      const ux = (b.x - a.x) / len;
+      const uz = (b.z - a.z) / len;
+      const t = (door.x - a.x) * ux + (door.z - a.z) * uz;
+      const perp = Math.abs((door.x - a.x) * -uz + (door.z - a.z) * ux);
+      if (perp < bestDist && t > 0.05 && t < len - 0.05) {
+        bestDist = perp;
+        const mid = { x: (a.x + b.x) / 2, z: (a.z + b.z) / 2 };
+        let inward = { x: -uz, z: ux };
+        if (!pointInPolygon({ x: mid.x + inward.x * 0.1, z: mid.z + inward.z * 0.1 }, poly)) {
+          inward = { x: -inward.x, z: -inward.z };
+        }
+        best = { doorId: door.id, x: door.x, z: door.z, edgeIdx: i, t, len, u: { x: ux, z: uz }, inward };
+      }
+    }
+    if (best) matched.push(best);
+  }
+
+  const arcs: InwardSwingArc[] = [];
+  for (const m of matched) {
+    const isSliding = matched.some(
+      (o) => o.doorId !== m.doorId && o.edgeIdx === m.edgeIdx && Math.abs(o.t - m.t) <= 1.05,
+    );
+    if (isSliding) continue;
+
+    const outside = { x: m.x - m.inward.x * 0.35, z: m.z - m.inward.z * 0.35 };
+    const adj = fp.rooms.find((r) => r.id !== room.id && pointInPolygon(outside, r.polygon));
+    if (adj) {
+      const myPrio = SWING_PRIORITY[room.kind];
+      const adjPrio = SWING_PRIORITY[adj.kind];
+      const swingsIntoMe =
+        myPrio > adjPrio ||
+        (myPrio === adjPrio && (room.area < adj.area || (room.area === adj.area && room.id < adj.id)));
+      if (!swingsIntoMe) continue;
+    }
+
+    const sign = m.t <= m.len / 2 ? -1 : 1;
+    const halfLeaf = leafM / 2;
+    arcs.push({
+      hinge: { x: m.x + m.u.x * sign * halfLeaf, z: m.z + m.u.z * sign * halfLeaf },
+      inward: m.inward,
+      latchDir: { x: -m.u.x * sign, z: -m.u.z * sign },
+      leafRadiusM: leafM,
+    });
+  }
+  return arcs;
+}
+
+function pointNearDoorSwing(p: Pt, arc: InwardSwingArc, marginM = 0.05): boolean {
+  const rx = p.x - arc.hinge.x;
+  const rz = p.z - arc.hinge.z;
+  const d = Math.hypot(rx, rz);
+  if (d > arc.leafRadiusM + marginM) return false;
+  const alongInward = rx * arc.inward.x + rz * arc.inward.z;
+  const alongLatch = rx * arc.latchDir.x + rz * arc.latchDir.z;
+  return alongInward >= -marginM && alongLatch >= -marginM;
+}
+
+/** Find the longest contiguous sub-interval [t0, t1] along wall segment (a->b) clear of all inward door-swing arcs. */
+function longestDoorClearInterval(
+  a: Pt,
+  u: Pt,
+  inward: Pt,
+  len: number,
+  depthM: number,
+  arcs: InwardSwingArc[],
+): { start: number; end: number } | null {
+  const pad = 0.1; // 100mm scribing / corner clearance on each end
+  if (len <= pad * 2 + 0.6) return null;
+  if (!arcs.length) return { start: pad, end: len - pad };
+
+  const step = 0.04;
+  const depthSamples = [0.01, depthM * 0.5 + 0.01, depthM + 0.01];
+  let bestStart = 0;
+  let bestEnd = 0;
+  let curStart: number | null = null;
+
+  for (let t = pad; t <= len - pad + 1e-6; t += step) {
+    const tc = Math.min(t, len - pad);
+    let blocked = false;
+    for (const d of depthSamples) {
+      const p = { x: a.x + u.x * tc + inward.x * d, z: a.z + u.z * tc + inward.z * d };
+      if (arcs.some((arc) => pointNearDoorSwing(p, arc))) {
+        blocked = true;
+        break;
+      }
+    }
+    if (!blocked) {
+      if (curStart === null) curStart = tc;
+      if (tc - curStart > bestEnd - bestStart) {
+        bestStart = curStart;
+        bestEnd = tc;
+      }
+    } else {
+      curStart = null;
+    }
+  }
+  return bestEnd - bestStart >= 0.8 ? { start: bestStart, end: bestEnd } : null;
+}
+
+/** Pick the longest door-swing-clear wall segment of a room and compute flush cabinet world placement. */
 function bestWallPlacement(
   room: Room,
   fp: Floorplan,
@@ -368,7 +491,13 @@ function bestWallPlacement(
   elevationM = 0,
 ): { widthMm: number; worldPos: { x: number; z: number; rot: number; elevationM?: number } } | null {
   const poly = room.polygon;
-  let best: { a: Pt; b: Pt; len: number; inward: Pt } | null = null;
+  const depthM = depthMm / 1000;
+  const arcs = roomInwardDoorArcs(room, fp);
+
+  type Candidate = { a: Pt; u: Pt; inward: Pt; start: number; end: number; clearLen: number };
+  let bestClear: Candidate | null = null;
+  let bestRaw: { a: Pt; b: Pt; len: number; inward: Pt } | null = null;
+
   for (let i = 0; i < poly.length; i++) {
     const a = poly[i];
     const b = poly[(i + 1) % poly.length];
@@ -383,19 +512,42 @@ function bestWallPlacement(
       if (!pointInPolygon({ x: mid.x + inward.x * 0.12, z: mid.z + inward.z * 0.12 }, poly)) {
         inward = { x: -inward.x, z: -inward.z };
       }
-      if (!best || len > best.len) best = { a: s.a, b: s.b, len, inward };
+      if (!bestRaw || len > bestRaw.len) bestRaw = { a: s.a, b: s.b, len, inward };
+
+      const interval = longestDoorClearInterval(s.a, { x: ux, z: uz }, inward, len, depthM, arcs);
+      if (interval) {
+        const clearLen = interval.end - interval.start;
+        if (!bestClear || clearLen > bestClear.clearLen) {
+          bestClear = { a: s.a, u: { x: ux, z: uz }, inward, start: interval.start, end: interval.end, clearLen };
+        }
+      }
     }
   }
-  if (!best) return null;
-  // Leave 200mm scribing / corner clearance on the wall
-  const usableMm = Math.floor((best.len * 1000 - 200) / 100) * 100;
+
+  if (bestClear) {
+    const usableMm = Math.floor((bestClear.clearLen * 1000) / 100) * 100;
+    const widthMm = Math.max(800, Math.min(maxWidthMm, usableMm));
+    const midT = (bestClear.start + bestClear.end) / 2;
+    const halfD = depthMm / 2000 + 0.01;
+    const cx = Math.round((bestClear.a.x + bestClear.u.x * midT + bestClear.inward.x * halfD) * 1000) / 1000;
+    const cz = Math.round((bestClear.a.z + bestClear.u.z * midT + bestClear.inward.z * halfD) * 1000) / 1000;
+    const rotRad = Math.atan2(bestClear.inward.x, bestClear.inward.z);
+    const rot = Math.round((((rotRad * 180) / Math.PI) % 360 + 360) % 360);
+    return {
+      widthMm,
+      worldPos: { x: cx, z: cz, rot, ...(elevationM > 0 ? { elevationM } : {}) },
+    };
+  }
+
+  if (!bestRaw) return null;
+  // Fallback if every wall segment is tighter than 80cm after door-swing trimming
+  const usableMm = Math.floor((bestRaw.len * 1000 - 200) / 100) * 100;
   const widthMm = Math.max(800, Math.min(maxWidthMm, usableMm));
-  const mid = { x: (best.a.x + best.b.x) / 2, z: (best.a.z + best.b.z) / 2 };
+  const mid = { x: (bestRaw.a.x + bestRaw.b.x) / 2, z: (bestRaw.a.z + bestRaw.b.z) / 2 };
   const halfD = depthMm / 2000 + 0.01;
-  const cx = Math.round((mid.x + best.inward.x * halfD) * 1000) / 1000;
-  const cz = Math.round((mid.z + best.inward.z * halfD) * 1000) / 1000;
-  // Front of cabinet faces +Z at rot = 0 -> rotate so +Z aligns with inward normal
-  const rotRad = Math.atan2(best.inward.x, best.inward.z);
+  const cx = Math.round((mid.x + bestRaw.inward.x * halfD) * 1000) / 1000;
+  const cz = Math.round((mid.z + bestRaw.inward.z * halfD) * 1000) / 1000;
+  const rotRad = Math.atan2(bestRaw.inward.x, bestRaw.inward.z);
   const rot = Math.round((((rotRad * 180) / Math.PI) % 360 + 360) % 360);
   return {
     widthMm,

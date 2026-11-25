@@ -1,14 +1,58 @@
 "use client";
 
-// 对话气泡：工具调用标签 + 轻量 Markdown（段落、列表、粗体）+ 按房间对话的范围标签 + 术语白话。从 Studio.tsx 拆出。
-import { useEffect, useState } from "react";
+// 对话气泡：工具调用标签 + 轻量 Markdown（段落、标题、列表、表格、粗体、行内代码）+ 按房间对话的范围标签 + 术语白话。从 Studio.tsx 拆出。
+import { Fragment, useEffect, useState } from "react";
+import { parseInlineTokens, parseMarkdownBlocks } from "@/lib/home/markdown";
 import { TOOL_LABEL } from "./i18n";
 import { gloss } from "./Gloss";
 import { Kanshan } from "./Kanshan";
 import type { Lang, ToolTrace } from "@/lib/home/types";
 
 /** 这些工具的摘要（件数、金额等）直接显示在标签上 */
-const SHOW_SUMMARY = ["place_item", "place_items", "clear_room", "replace_item", "get_budget", "zhihu_experience", "set_market", "set_move_in", "fit_budget", "pool_estimate", "find_similar", "zhihu_perspectives", "estate_insights", "review_reno_quote", "review_freight_quote", "set_household", "auto_electrical", "auto_plumbing"];
+const SHOW_SUMMARY = [
+  "place_item",
+  "place_items",
+  "clear_room",
+  "replace_item",
+  "get_budget",
+  "zhihu_experience",
+  "set_market",
+  "set_move_in",
+  "fit_budget",
+  "pool_estimate",
+  "find_similar",
+  "zhihu_perspectives",
+  "estate_insights",
+  "review_reno_quote",
+  "review_freight_quote",
+  "set_household",
+  "auto_electrical",
+  "auto_plumbing",
+  // Stage 2–8 tools
+  "set_room_tiling",
+  "set_wall_tiling",
+  "auto_tiling",
+  "estimate_materials",
+  "auto_heating",
+  "audit_contract",
+  "add_cabinet",
+  "auto_cabinets",
+  "get_cabinet_bom",
+  "check_spatial_clearance",
+  "set_room_ceiling",
+  "set_feature_wall",
+  "auto_ceiling_wall",
+  "set_lighting_mood",
+  "simulate_lighting",
+  "sun_study",
+  "apply_style_theme",
+  "compare_style_themes",
+  "optimize_budget_sandbox",
+  "configure_opening",
+  "auto_openings",
+  "audit_balcony_enclosure",
+  "add_level_staircase",
+];
 
 const DOING: Record<Lang, (s: string) => string> = {
   en: (s) => `Kanshan is on it: ${s}…`,
@@ -59,26 +103,87 @@ export function Bubble({ role, content, tools, lang, working, since, rooms, only
   );
 }
 
-/** 轻量渲染：段落、列表、粗体；传了 lang 就给术语加白话解释（每条回复每个术语只标一次） */
+/** 轻量 Markdown 渲染：段落、标题、无序/有序列表、GFM 表格、粗体、行内代码；传了 lang 就给术语加白话解释（每条回复每个术语只标一次） */
 function Markdownish({ text, lang }: { text: string; lang?: Lang }) {
-  const blocks = text.split(/\n{2,}/);
+  const blocks = parseMarkdownBlocks(text);
   const seen = new Set<string>();
   const plain = (s: string) => (lang ? gloss(s, lang, seen) : s);
   const inline = (s: string) =>
-    s.split(/(\*\*[^*]+\*\*)/g).map((p, i) => (p.startsWith("**") && p.endsWith("**") ? <b key={i}>{plain(p.slice(2, -2))}</b> : <span key={i}>{plain(p)}</span>));
+    parseInlineTokens(s).map((tok, i) => {
+      if (tok.type === "bold") return <b key={i}>{plain(tok.text)}</b>;
+      if (tok.type === "code") return <code key={i}>{tok.text}</code>;
+      return <Fragment key={i}>{plain(tok.text)}</Fragment>;
+    });
+
   return (
     <div className="md">
       {blocks.map((b, i) => {
-        const lines = b.split("\n");
-        if (lines.every((l) => /^\s*([-*•]|\d+\.)\s+/.test(l)))
+        if (b.type === "heading") {
+          return (
+            <div key={i} className={`md-h md-h-${Math.min(4, b.level)}`}>
+              {inline(b.text)}
+            </div>
+          );
+        }
+        if (b.type === "hr") {
+          return <hr key={i} className="md-hr" />;
+        }
+        if (b.type === "ul") {
           return (
             <ul key={i}>
-              {lines.map((l, j) => (
-                <li key={j}>{inline(l.replace(/^\s*([-*•]|\d+\.)\s+/, ""))}</li>
+              {b.items.map((item, j) => (
+                <li key={j}>{inline(item)}</li>
               ))}
             </ul>
           );
-        return <p key={i}>{lines.map((l, j) => [j > 0 && <br key={`b${j}`} />, ...inline(l.replace(/^#+\s*/, ""))])}</p>;
+        }
+        if (b.type === "ol") {
+          return (
+            <ol key={i}>
+              {b.items.map((item, j) => (
+                <li key={j}>{inline(item)}</li>
+              ))}
+            </ol>
+          );
+        }
+        if (b.type === "table") {
+          return (
+            <div key={i} className="md-table-wrap">
+              <table className="md-table">
+                <thead>
+                  <tr>
+                    {b.headers.map((h, ci) => (
+                      <th key={ci} style={b.aligns[ci] !== "left" ? { textAlign: b.aligns[ci] } : undefined}>
+                        {inline(h)}
+                      </th>
+                    ))}
+                  </tr>
+                </thead>
+                <tbody>
+                  {b.rows.map((row, ri) => (
+                    <tr key={ri}>
+                      {row.map((cell, ci) => (
+                        <td key={ci} style={b.aligns[ci] !== "left" ? { textAlign: b.aligns[ci] } : undefined}>
+                          {inline(cell)}
+                        </td>
+                      ))}
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          );
+        }
+        return (
+          <p key={i}>
+            {b.lines.map((l, j) => (
+              <Fragment key={j}>
+                {j > 0 && <br />}
+                {inline(l)}
+              </Fragment>
+            ))}
+          </p>
+        );
       })}
     </div>
   );

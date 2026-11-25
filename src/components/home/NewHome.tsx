@@ -319,9 +319,9 @@ export default function NewHome() {
             </div>
             {preview && (
               <div className="stat-tiles">
-                <div><small>{t("roomsN")}</small><b>{preview.rooms.length}</b></div>
-                <div><small>{t("bedroomsN")}</small><b>{bedrooms}</b></div>
-                <div><small>{t("doorsN")}</small><b>{doors}</b></div>
+                <div><small>{t("statRooms")}</small><b>{preview.rooms.length}</b></div>
+                <div><small>{t("statBedrooms")}</small><b>{bedrooms}</b></div>
+                <div><small>{t("statDoors")}</small><b>{doors}</b></div>
               </div>
             )}
           </div>

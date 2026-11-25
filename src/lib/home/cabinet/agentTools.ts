@@ -133,11 +133,15 @@ export function runCabinetTool(
     d.cabinets = merged;
     const bom = buildCabinetBom(merged, d.market);
 
+    const currencyNote = `All *_local fields are in ${bom.cost.currency}; all *_cny fields are in CNY (¥). Never report *_cny figures with the local currency label.`;
+
     return {
       ok: true,
       summary: `${bom.totalCabinets} cabinets · ${bom.totalSheets} sheets (${bom.layout.overallUtilizationPct}%)`,
       artifact: chatArtifact(d, "cabinets"),
       data: {
+        currency: bom.cost.currency,
+        currency_note: currencyNote,
         total_cabinets: bom.totalCabinets,
         total_panels: bom.totalPanels,
         total_sheets: bom.totalSheets,
@@ -148,8 +152,12 @@ export function runCabinetTool(
         expanded_area_m2: bom.cost.expandedAreaM2,
         expanded_ratio: bom.cost.expandedRatio,
         factory_direct_cny: bom.cost.factoryDirectCny,
+        factory_landed_local: bom.cost.factoryLandedLocal,
         showroom_projection_cny: bom.cost.projectionQuoteCny,
+        showroom_projection_local: bom.cost.projectionQuoteLocal,
         showroom_expanded_cny: bom.cost.expandedQuoteCny,
+        showroom_expanded_local: bom.cost.expandedQuoteLocal,
+        local_retail_range_local: [bom.cost.localRetailLowLocal, bom.cost.localRetailHighLocal],
         flat_pack_cbm: bom.flatPackCbm,
         flat_pack_weight_kg: bom.flatPackWeightKg,
         pitfall_alerts: bom.cost.pitfallAlerts.map((a) => a.en),
@@ -222,19 +230,27 @@ export function runCabinetTool(
     const bom = buildCabinetBom(merged, d.market);
     const saved = merged.items[existingIdx >= 0 ? existingIdx : merged.items.length - 1];
 
+    const currencyNote = `All *_local fields are in ${bom.cost.currency}; all *_cny fields are in CNY (¥). Never report *_cny figures with the local currency label.`;
+
     return {
       ok: true,
       summary: `${saved.kind} ${fmtDims([saved.widthMm / 1000, saved.depthMm / 1000, saved.heightMm / 1000], units)} · ${bom.totalSheets} sheets`,
       artifact: chatArtifact(d, "cabinets"),
       data: {
+        currency: bom.cost.currency,
+        currency_note: currencyNote,
         cabinet_id: saved.id,
         dims: fmtDims([saved.widthMm / 1000, saved.depthMm / 1000, saved.heightMm / 1000], units),
         total_cabinets: bom.totalCabinets,
         total_sheets: bom.totalSheets,
         utilization_pct: bom.layout.overallUtilizationPct,
         factory_direct_cny: bom.cost.factoryDirectCny,
+        factory_landed_local: bom.cost.factoryLandedLocal,
         showroom_projection_cny: bom.cost.projectionQuoteCny,
+        showroom_projection_local: bom.cost.projectionQuoteLocal,
         showroom_expanded_cny: bom.cost.expandedQuoteCny,
+        showroom_expanded_local: bom.cost.expandedQuoteLocal,
+        local_retail_range_local: [bom.cost.localRetailLowLocal, bom.cost.localRetailHighLocal],
         flat_pack_cbm: bom.flatPackCbm,
       },
     };
@@ -249,6 +265,7 @@ export function runCabinetTool(
     };
   }
   const bom = buildCabinetBom(d.cabinets, d.market);
+  const currencyNote = `All *_local fields are in ${bom.cost.currency}; all *_cny fields are in CNY (¥). Never report *_cny figures with the local currency label.`;
   return {
     ok: true,
     summary: `${bom.totalCabinets} cabinets · ${bom.totalSheets} sheets · ¥${Math.round(bom.cost.factoryDirectCny)}`,
@@ -262,13 +279,16 @@ export function runCabinetTool(
       edge_banding_m: bom.totalEdgeBandingM,
       cost: {
         currency: bom.cost.currency,
+        currency_note: currencyNote,
         projection_area_m2: bom.cost.projectionAreaM2,
         expanded_area_m2: bom.cost.expandedAreaM2,
         expanded_ratio: bom.cost.expandedRatio,
         factory_direct_cny: bom.cost.factoryDirectCny,
         factory_landed_local: bom.cost.factoryLandedLocal,
         showroom_projection_cny: bom.cost.projectionQuoteCny,
+        showroom_projection_local: bom.cost.projectionQuoteLocal,
         showroom_expanded_cny: bom.cost.expandedQuoteCny,
+        showroom_expanded_local: bom.cost.expandedQuoteLocal,
         local_retail_range_local: [bom.cost.localRetailLowLocal, bom.cost.localRetailHighLocal],
       },
       flat_pack_cbm: bom.flatPackCbm,

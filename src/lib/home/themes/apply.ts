@@ -1,7 +1,6 @@
 // Stage 7: Deterministic whole-home style theme application & multi-theme cost comparison engine.
 // Non-destructively updates finishes, per-room tiling, custom cabinet finishes, furniture style variants, and theme metadata.
 import { computeBudget } from "../budget";
-import { buildCabinetBom } from "../cabinet";
 import { suggestCabinetsForFloorplan } from "../cabinet/presets";
 import type { CabinetSettings } from "../cabinet/types";
 import { defaultCeilingWallSettings } from "../ceilingWall/presets"; // Stage 5 synergy
@@ -109,19 +108,19 @@ export function computeThemeCostBreakdown(
   const tilingRange = localRange(rates, [tilingRawCny * 0.95, tilingRawCny * 1.05], 0.42);
   const tilingLocal = r2((tilingRange[0] + tilingRange[1]) / 2);
 
-  // 3. Custom Cabinets (factory-direct landed cost; 0 if none configured)
-  let cabinetsLocal = 0;
-  if (design.cabinets?.items?.length) {
-    const cabBom = buildCabinetBom(design.cabinets, market.code);
-    cabinetsLocal = r2(cabBom.cost.factoryLandedLocal);
-  }
+  // 3. Custom Cabinets (single canonical landed-cost calculation shared with computeBudget & buildCabinetBom)
+  const cabinetsLocal = design.cabinets?.items?.length
+    ? r2(computeBudget([], market.code, design.quotes, design.cabinets).totalLocal)
+    : 0;
 
   // 4. Loose Furniture landed cost (explicitly excluding cabinets to avoid double counting)
   const furnBudget = computeBudget(design.placements, market.code, design.quotes);
   const furnitureLocal = r2(furnBudget.totalLocal);
 
   const furnishingLandedLocal = r2(
-    computeBudget(design.placements, market.code, design.quotes, design.cabinets).totalLocal,
+    design.placements.length === 0
+      ? cabinetsLocal
+      : computeBudget(design.placements, market.code, design.quotes, design.cabinets).totalLocal,
   );
   const totalLocal = r2(hardDecorLocal + tilingLocal + cabinetsLocal + furnitureLocal);
   const totalCny = market.perCny > 0 ? r2(totalLocal / market.perCny) : 0;

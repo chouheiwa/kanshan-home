@@ -2,6 +2,7 @@
 // Compares showroom projection-area (投影面积) vs expanded-area (展开面积) vs GBA/Foshan factory-direct cutlist cost,
 // plus flat-pack shipping CBM/weight & landed cost for target market (markets.ts).
 import { tr } from "../electric/labels";
+import { computeCabinetLandedCost } from "../landedMath";
 import { findMarket, MARKETS } from "../markets";
 import type { I18n } from "../types";
 import type {
@@ -176,17 +177,21 @@ export function computeCabinetCost(
   }
   projectionQuoteCny = r2(projectionQuoteCny);
   expandedQuoteCny = r2(expandedQuoteCny);
+  const projectionQuoteLocal = r2(projectionQuoteCny * market.perCny);
+  const expandedQuoteLocal = r2(expandedQuoteCny * market.perCny);
 
-  // 3. Flat-pack export shipping CBM, weight, and landed cost
+  // 3. Flat-pack export shipping CBM, weight, and landed cost (unified with budget.ts via landedMath.ts)
   const flatPackCbm = decompositions.length ? r2(Math.max(0.15, solidVolumeM3 * FLAT_PACK_VOLUME_FACTOR)) : 0;
   const flatPackWeightKg = decompositions.length ? Math.round((boardWeightKg + hardwareWeightKg) * 1.08) : 0;
 
-  const freightCny = flatPackCbm * market.shipPerCbmCny;
-  const dutyCny = (factoryDirectCny + freightCny) * market.dutyFurniture;
-  const taxCny = (factoryDirectCny + freightCny + dutyCny) * market.salesTax;
-  const installCny = decompositions.length * market.assemblyCny * 1.5;
-  const factoryLandedCny = decompositions.length ? r2(factoryDirectCny + freightCny + dutyCny + taxCny + installCny) : 0;
-  const factoryLandedLocal = r2(factoryLandedCny * market.perCny);
+  const landed = computeCabinetLandedCost({
+    goodsCny: factoryDirectCny,
+    cbm: flatPackCbm,
+    itemCount: decompositions.length,
+    market,
+  });
+  const factoryLandedCny = landed.totalCny;
+  const factoryLandedLocal = landed.totalLocal;
 
   const localRetailLowLocal = r2(factoryDirectCny * market.retail[0] * market.perCny);
   const localRetailHighLocal = r2(factoryDirectCny * market.retail[1] * market.perCny);
@@ -285,7 +290,9 @@ export function computeCabinetCost(
     expandedAreaM2,
     expandedRatio,
     projectionQuoteCny,
+    projectionQuoteLocal,
     expandedQuoteCny,
+    expandedQuoteLocal,
     factoryDirectCny,
     boardSheetsCostCny,
     edgeBandingCostCny,

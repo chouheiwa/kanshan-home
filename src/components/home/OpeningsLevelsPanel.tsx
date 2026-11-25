@@ -52,8 +52,10 @@ const tr = (en: string, hans: string, hant: string, ja: string): I18n => ({
 });
 
 const COPY = {
-  subOpenings: tr("Windows, Doors & Balcony Enclosure", "自由门窗与封阳台核价", "自由門窗與封露台核價", "窓・ドア・バルコニー囲い見積"),
-  subLevels: tr("Multi-Level Floors & Staircases", "多楼层切换与参数化楼梯", "多樓層切換與參數化樓梯", "多階層間取り・階段設計"),
+  titleOpenings: tr("Windows, Doors & Balcony Enclosure", "自由门窗与封阳台核价", "自由門窗與封露台核價", "窓・ドア・バルコニー囲い見積"),
+  titleLevels: tr("Multi-Level Floors & Staircases", "多楼层切换与参数化楼梯", "多樓層切換與參數化樓梯", "多階層間取り・階段設計"),
+  subOpenings: tr("Windows & Balcony", "门窗封阳台", "門窗封露台", "窓・バルコニー"),
+  subLevels: tr("Floors & Stairs", "多楼层楼梯", "多樓層樓梯", "多階層・階段"),
   autoOpenings: tr("Auto-match whole home", "一键配全屋门窗", "一鍵配全屋門窗", "全室の窓・ドアを自動提案"),
   addPreset: tr("+ Add preset…", "+ 添加门窗预设…", "+ 新增門窗預設…", "＋プリセット追加…"),
   duplicate: tr("Duplicate", "复制一樘", "複製一樘", "複製"),
@@ -402,7 +404,7 @@ export function OpeningsLevelsPanel({
     <div className="st8-panel">
       <div className="soft-card st8-head-card">
         <PanelHeader
-          title={subTab === "openings" ? COPY.subOpenings[lang] : COPY.subLevels[lang]}
+          title={subTab === "openings" ? COPY.titleOpenings[lang] : COPY.titleLevels[lang]}
           lang={lang}
         />
         <SegmentedTabs

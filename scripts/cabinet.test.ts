@@ -239,6 +239,21 @@ test("agent tools, floorplanRevision room-ref reset, and RFQ / budget integratio
   assert.equal(autoRes.ok, true);
   assert.equal(autoRes.artifact?.kind, "cabinets");
   assert.ok((baseDesign.cabinets?.items.length ?? 0) >= 3, "auto_cabinets generated room-linked cabinets");
+  const autoData = autoRes.data as {
+    currency: string;
+    currency_note: string;
+    showroom_projection_cny: number;
+    showroom_projection_local: number;
+    showroom_expanded_cny: number;
+    showroom_expanded_local: number;
+    local_retail_range_local: [number, number];
+  };
+  const sgBomAfterAuto = buildCabinetBom(baseDesign.cabinets!, "SG");
+  assert.equal(autoData.currency, "SGD");
+  assert.match(autoData.currency_note, /All \*_local fields are in SGD/);
+  assert.equal(autoData.showroom_projection_local, Math.round(autoData.showroom_projection_cny * sgBomAfterAuto.cost.perCny * 100) / 100);
+  assert.equal(autoData.showroom_expanded_local, Math.round(autoData.showroom_expanded_cny * sgBomAfterAuto.cost.perCny * 100) / 100);
+  assert.ok(autoData.showroom_projection_local < autoData.local_retail_range_local[1], "showroom projection local must not exceed local retail due to CNY/SGD mix-up");
 
   // Add an extra entryway shoe cabinet via add_cabinet
   const addRes = runCabinetTool(
@@ -247,10 +262,52 @@ test("agent tools, floorplanRevision room-ref reset, and RFQ / budget integratio
     { design: baseDesign },
   );
   assert.equal(addRes.ok, true);
+  const addData = addRes.data as {
+    currency: string;
+    currency_note: string;
+    showroom_projection_cny: number;
+    showroom_projection_local: number;
+    showroom_expanded_cny: number;
+    showroom_expanded_local: number;
+    local_retail_range_local: [number, number];
+  };
+  const sgBomAfterAdd = buildCabinetBom(baseDesign.cabinets!, "SG");
+  assert.equal(addData.currency, "SGD");
+  assert.match(addData.currency_note, /Never report \*_cny figures with the local currency label/);
+  assert.equal(addData.showroom_projection_local, Math.round(addData.showroom_projection_cny * sgBomAfterAdd.cost.perCny * 100) / 100);
+  assert.equal(addData.showroom_expanded_local, Math.round(addData.showroom_expanded_cny * sgBomAfterAdd.cost.perCny * 100) / 100);
+  assert.ok(addData.showroom_expanded_local < addData.local_retail_range_local[1], "showroom expanded local stays below SG local retail upper bound");
 
   // Inspect BOM via get_cabinet_bom
   const bomRes = runCabinetTool("get_cabinet_bom", {}, { design: baseDesign });
   assert.equal(bomRes.ok, true);
+  const bomData = bomRes.data as {
+    cost: {
+      currency: string;
+      currency_note: string;
+      factory_landed_local: number;
+      showroom_projection_cny: number;
+      showroom_projection_local: number;
+      showroom_expanded_cny: number;
+      showroom_expanded_local: number;
+      local_retail_range_local: [number, number];
+    };
+  };
+  assert.equal(bomData.cost.currency, "SGD");
+  assert.match(bomData.cost.currency_note, /All \*_local fields are in SGD; all \*_cny fields are in CNY/);
+  assert.equal(
+    bomData.cost.showroom_projection_local,
+    Math.round(bomData.cost.showroom_projection_cny * sgBomAfterAdd.cost.perCny * 100) / 100,
+  );
+  assert.equal(
+    bomData.cost.showroom_expanded_local,
+    Math.round(bomData.cost.showroom_expanded_cny * sgBomAfterAdd.cost.perCny * 100) / 100,
+  );
+  assert.ok(
+    bomData.cost.showroom_projection_local < bomData.cost.local_retail_range_local[1] &&
+      bomData.cost.showroom_expanded_local < bomData.cost.local_retail_range_local[1],
+    "converted showroom local quotes stay consistent with SG local retail range",
+  );
 
   // RFQ integration: appends GBA/Foshan custom cabinet factory RFQ with board/edge/hardware/CBM details
   const rfqs = buildRfqs(baseDesign);

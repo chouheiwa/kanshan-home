@@ -4,17 +4,12 @@ import { buildCabinetBom } from "./cabinet"; // Stage 3
 import { CABINET_KIND_LABEL } from "./cabinet/presets"; // Stage 3
 import type { CabinetSettings } from "./cabinet/types"; // Stage 3
 import { findMarket } from "./markets";
+import { CBM20, CBM40, INSURANCE, ORIGIN, bestContainers } from "./landedMath";
 import { checkRules } from "./rules";
 import { fmtDims, fmtLen, unitsOf } from "./units";
 import { DEFAULT_ACCESS, type Access, type Budget, type ComplianceIssue, type FactoryQuote, type Household, type ImportedFloorplan, type Placement, type Units } from "./types";
 
-// 国内段：工厂到广州 / 佛山集货仓的拖车费（按体积，有起步价）+ 出口报关和单证
-export const ORIGIN = { perCbmCny: 80, minCny: 400, docsCny: 350 };
-// 货运险：按（货值 + 运费）× 110% 投保，费率 0.4%，有最低保费
-export const INSURANCE = { rate: 0.004, markup: 1.1, minCny: 100 };
-// 整柜可装体积（家具实际装载，留出空隙）
-export const CBM20 = 28;
-export const CBM40 = 60;
+export { CBM20, CBM40, INSURANCE, ORIGIN, bestContainers };
 // 需要上门组装的拆装件
 export const KNOCK_DOWN = new Set(["bed", "wardrobe", "shelf", "desk", "table"]);
 // 区间：工厂报价、运价、汇率的波动
@@ -39,18 +34,6 @@ export function quotedExtras(quotes: FactoryQuote[] = []): { goodsExtraCny: numb
   return { goodsExtraCny: r2(goodsExtraCny), deliveryExtraCny: r2(deliveryExtraCny) };
 }
 
-/** 整柜组合：20 尺 / 40 尺怎么搭最便宜 */
-export function bestContainers(cbm: number, fcl20Cny: number, fcl40Cny: number) {
-  let best = { c20: Math.max(1, Math.ceil(cbm / CBM20)), c40: 0, cny: Math.max(1, Math.ceil(cbm / CBM20)) * fcl20Cny };
-  for (let c40 = 1; c40 <= Math.ceil(cbm / CBM40); c40++) {
-    const rest = Math.max(0, cbm - c40 * CBM40);
-    const c20 = Math.ceil(rest / CBM20);
-    const cny = c40 * fcl40Cny + c20 * fcl20Cny;
-    if (cny < best.cny) best = { c20, c40, cny };
-  }
-  return best;
-}
-
 export function computeBudget(placements: Placement[], marketCode: string, quotes?: FactoryQuote[], cabinets?: CabinetSettings): Budget {
   const m = findMarket(marketCode);
   if (!m) throw new Error(`unknown market ${marketCode}`);
@@ -64,16 +47,24 @@ export function computeBudget(placements: Placement[], marketCode: string, quote
     return [{ uid: p.uid, itemId: it.id, name: it.name.en, cny: q ?? it.priceCny, cbm: it.cbm, electric: !!it.electric, quoted: q !== undefined }];
   });
   // Stage 3: append custom cabinet factory lines when cabinets are configured
+  // Allocate exact factoryDirectCny & flatPackCbm with remainder on the final line so the sum
+  // matches buildCabinetBom().cost.factoryDirectCny / flatPackCbm with zero rounding drift.
   let cabinetLeadDays = 0;
   if (cabinets?.items?.length) {
     const bom = buildCabinetBom(cabinets, marketCode);
     const totalExp = bom.decompositions.reduce((s, dec) => s + dec.expandedPanelAreaM2, 0) || 1;
     cabinetLeadDays = 25;
-    for (const dec of bom.decompositions) {
+    let remainingCny = bom.cost.factoryDirectCny;
+    let remainingCbm = bom.flatPackCbm;
+    for (let idx = 0; idx < bom.decompositions.length; idx++) {
+      const dec = bom.decompositions[idx];
+      const isLast = idx === bom.decompositions.length - 1;
       const share = dec.expandedPanelAreaM2 / totalExp;
       const itemId = `CAB-CUSTOM-${dec.spec.id.toUpperCase()}`;
-      const sampleCny = Math.max(200, Math.round((bom.cost.factoryDirectCny * share) / 10) * 10);
-      const cbm = Math.max(0.05, r2(bom.flatPackCbm * share));
+      const sampleCny = isLast ? Math.max(0, r2(remainingCny)) : r2(bom.cost.factoryDirectCny * share);
+      remainingCny = r2(remainingCny - sampleCny);
+      const cbm = isLast ? Math.max(0, r2(remainingCbm)) : r2(bom.flatPackCbm * share);
+      remainingCbm = r2(remainingCbm - cbm);
       const q = quoted.get(itemId);
       samplePriceById.set(itemId, sampleCny);
       lines.push({

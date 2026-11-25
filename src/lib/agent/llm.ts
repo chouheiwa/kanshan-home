@@ -24,16 +24,17 @@ export function llmConfig() {
   };
 }
 
-export type ChatOptions = { signal?: AbortSignal; timeoutMs?: number; onDelta?: (text: string) => void };
+export type ChatOptions = { signal?: AbortSignal; timeoutMs?: number; maxRetries?: number; onDelta?: (text: string) => void };
 
 export async function chat(messages: Msg[], tools: ToolDef[], opts: ChatOptions = {}): Promise<{ content: string | null; tool_calls?: ToolCall[] }> {
   const c = llmConfig();
   if (!c.apiKey) throw new Error("没有配置 LLM_API_KEY（或 DEEPSEEK_API_KEY），请在 .env.local 里设置后重启");
   const url = /\/v\d+$/.test(c.baseUrl) || c.baseUrl.endsWith("/compatible-mode/v1") ? `${c.baseUrl}/chat/completions` : `${c.baseUrl}/v1/chat/completions`;
   const timeoutMs = opts.timeoutMs ?? (Number(process.env.LLM_TIMEOUT_MS) || 90_000);
+  const maxAttempts = Math.max(1, (opts.maxRetries ?? 2) + 1);
   const wantStream = !!opts.onDelta;
   let lastErr = "";
-  for (let attempt = 0; attempt < 3; attempt++) {
+  for (let attempt = 0; attempt < maxAttempts; attempt++) {
     if (opts.signal?.aborted) throw new Error("Request cancelled.");
     const timer = AbortSignal.timeout(timeoutMs);
     const signal = opts.signal ? AbortSignal.any([opts.signal, timer]) : timer;
@@ -51,7 +52,7 @@ export async function chat(messages: Msg[], tools: ToolDef[], opts: ChatOptions 
     } catch (e) {
       if (opts.signal?.aborted) throw new Error("Request cancelled.");
       lastErr = (e as Error).name === "TimeoutError" ? `timeout after ${Math.round(timeoutMs / 1000)}s` : (e as Error).message;
-      if (attempt < 2) {
+      if (attempt < maxAttempts - 1) {
         await new Promise((r) => setTimeout(r, 1500 * (attempt + 1)));
         continue;
       }
@@ -69,7 +70,9 @@ export async function chat(messages: Msg[], tools: ToolDef[], opts: ChatOptions 
     }
     lastErr = `${res.status} ${(await res.text()).slice(0, 300)}`;
     if (res.status !== 429 && res.status < 500) break;
-    await new Promise((r) => setTimeout(r, 1500 * (attempt + 1)));
+    if (attempt < maxAttempts - 1) {
+      await new Promise((r) => setTimeout(r, 1500 * (attempt + 1)));
+    }
   }
   throw new Error(`模型调用失败：${lastErr}`);
 }

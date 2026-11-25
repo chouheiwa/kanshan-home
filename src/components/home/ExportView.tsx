@@ -35,6 +35,14 @@ import { LangLinkDropdown } from "@/components/home/ui";
 
 const L = {
   title: { en: "Furnishing plan", "zh-Hans": "全屋家具方案", "zh-Hant": "全屋傢俬方案", ja: "家具プラン" },
+  titleDesign: { en: "Whole-home design & takeoff plan", "zh-Hans": "全屋设计与算量方案", "zh-Hant": "全屋設計與算量方案", ja: "住まい全体デザイン・積算プラン" },
+  designOnlySummary: {
+    en: "Custom cabinetry / hard-decor takeoff configured (no loose furniture added yet). You can export the 6-sheet drawings, CAD files, and BOM below.",
+    "zh-Hans": "当前方案已配置全屋硬装 / 定制柜与算量清单（暂未添加散装活动家具），可直接导出 6 联施工图、CAD 与算料表。",
+    "zh-Hant": "目前方案已配置全屋硬裝 / 訂造櫃與算量清單（暫未加入散裝活動傢俬），可直接匯出 6 聯施工圖、CAD 與算料表。",
+    ja: "造作収納・内装積算が設定済みです（置き家具は未追加）。下の6面施工図・CAD・資材積算をそのまま書き出せます。",
+  },
+  cabinetsConfigured: { en: "Custom cabinets", "zh-Hans": "定制柜", "zh-Hant": "訂造櫃", ja: "造作収納" },
   by: { en: "Planned with Kanshan", "zh-Hans": "看山师傅出品", "zh-Hant": "看山師傅出品", ja: "看山と一緒に作成" },
   print: { en: "Save as PDF", "zh-Hans": "保存为 PDF", "zh-Hant": "存成 PDF", ja: "PDFで保存" },
   exportDxf: { en: "Export DXF", "zh-Hans": "导出 DXF", "zh-Hant": "匯出 DXF", ja: "DXF出力" },
@@ -303,6 +311,16 @@ export default async function ExportView({ d, langParam, mode, shareToken: token
     </section>
   ) : null;
 
+  const cabinetCount = d.cabinets?.items?.length ?? 0;
+  const hasHardDecorOrCustom = Boolean(
+    cabinetCount > 0 ||
+      d.tiling ||
+      d.ceilingWall ||
+      (d.openings?.items?.length ?? 0) > 0 ||
+      d.levels?.enabled,
+  );
+  const pageTitle = d.placements.length === 0 && hasHardDecorOrCustom ? t("titleDesign") : t("title");
+
   return (
     <main className="export">
       <header className="ex-head">
@@ -310,7 +328,7 @@ export default async function ExportView({ d, langParam, mode, shareToken: token
           <Kanshan mood="wave" size={72} className="ex-kanshan" alt={t("by")} />
           <div>
             <div className="muted small">Kanshan Home · 看山家裝 · {t("by")}</div>
-            <h1>{t("title")}</h1>
+            <h1>{pageTitle}</h1>
             <div className="muted">
               {fp.name[lang]} · {t("shipTo")} {m.name[lang]} · {new Date(d.createdAt).toISOString().slice(0, 10)}{owner ? ` · #${d.id}` : ""}
             </div>
@@ -371,7 +389,41 @@ export default async function ExportView({ d, langParam, mode, shareToken: token
 
       {d.placements.length === 0 ? (
         <>
-          <p className="muted">{t("empty")}</p>
+          {hasHardDecorOrCustom ? (
+            <p className="muted" data-testid="export-design-summary">
+              {t("designOnlySummary")}
+              {cabinetCount > 0 ? ` (${t("cabinetsConfigured")}: ${cabinetCount})` : ""}
+            </p>
+          ) : (
+            <p className="muted">{t("empty")}</p>
+          )}
+          {cabinetCount > 0 && b.totalLocal > 0 && (
+            <section className="ex-summary">
+              <div className="ex-total">
+                <span className="muted small">{t("total")} · {t("cabinetsConfigured")} ({cabinetCount})</span>
+                <b>
+                  {m.currency} {Math.round(b.totalLocal).toLocaleString("en")}
+                </b>
+                <span className="muted small">{t("range")} {local(b.lowLocal)}–{Math.round(b.highLocal).toLocaleString("en")}</span>
+                <span className="muted small">{t("retail")} {local(b.retailLowLocal)}–{Math.round(b.retailHighLocal).toLocaleString("en")}</span>
+                {b.savingPct > 0 && <span className="ex-save">{t("save")} {b.savingPct}% · {local(b.savingLocal)}</span>}
+              </div>
+              <div className="lines2">
+                {explainBudget(b, m, lang).map((row) => (
+                  <details key={row.key} open>
+                    <summary>
+                      <span>
+                        {t(row.key)}
+                        {row.key === "freight" && ` · ${fmtVolume(b.cbm, units)} · ${b.freightMode === "FCL" ? `${[b.fcl40 ? `${b.fcl40}×40HQ` : "", b.fcl20 ? `${b.fcl20}×20GP` : ""].filter(Boolean).join(" + ")} ${t("fclOwn")}` : t("lcl")}`}
+                      </span>
+                      <b>{row.cny !== undefined ? money(row.cny) : `${b.leadDays} + ${b.shipDays} ${t("days")}`}</b>
+                    </summary>
+                    <p>{row.how}</p>
+                  </details>
+                ))}
+              </div>
+            </section>
+          )}
           {tilingSection}
         </>
       ) : (

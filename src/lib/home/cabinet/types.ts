@@ -284,8 +284,10 @@ export type CabinetCostBreakdown = {
   expandedRatio: number;
   /** Typical showroom quote priced by projection area (投影面积). */
   projectionQuoteCny: number;
+  projectionQuoteLocal: number;
   /** Typical showroom quote priced by expanded panel area (展开面积) + hardware add-ons. */
   expandedQuoteCny: number;
+  expandedQuoteLocal: number;
   /** Transparent GBA/Foshan factory-direct cutlist cost (actual sheets + edge banding + hardware + CNC). */
   factoryDirectCny: number;
   boardSheetsCostCny: number;

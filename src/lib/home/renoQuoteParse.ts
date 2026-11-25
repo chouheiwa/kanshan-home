@@ -32,12 +32,44 @@ function fromParsed(parsed: Record<string, unknown>, fallbackTotal?: number) {
   return { lines, total, company };
 }
 
-export async function parseRenoQuote(text: string): Promise<RenoQuote> {
+const TOTAL_LINE_RE = /\b(grand\s*total|total|sub-?total)\b|合计|总计|总价/i;
+const PRICED_LINE_RE = /(?:S?\$|SGD|¥|RMB|MYR|RM|HKD|USD|AUD|JPY|€|£)\s*[\d,]+|[=@]\s*(?:S?\$|SGD|¥|RMB|RM)?\s*[\d,]+/i;
+
+export const RENO_LLM_TIMEOUT_MS = 8_000;
+
+/**
+ * Determine whether deterministic `parseRenoText` already parsed a structured contractor quote
+ * with high coverage (e.g. built-in samples or cleanly formatted itemized quotations), so we can
+ * return immediately (<10ms) without blocking on an LLM round-trip.
+ */
+export function hasHighRuleCoverage(text: string, rules: ReturnType<typeof parseRenoText>): boolean {
+  if (!rules.lines.length) return false;
+  const candidateLines = text
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter((l) => l.length > 0 && /\d/.test(l) && !TOTAL_LINE_RE.test(l) && PRICED_LINE_RE.test(l));
+  if (!candidateLines.length) return false;
+  const pricedParsed = rules.lines.filter((l) => l.amount !== undefined || (l.qty !== undefined && l.unit !== undefined));
+  const coverage = pricedParsed.length / candidateLines.length;
+  const classifiedCount = pricedParsed.filter((l) => l.cat !== "other").length;
+  return coverage >= 0.8 && classifiedCount >= Math.max(1, Math.ceil(pricedParsed.length * 0.5));
+}
+
+export type ParseRenoQuoteOptions = {
+  chatFn?: typeof chat;
+  timeoutMs?: number;
+  maxRetries?: number;
+};
+
+export async function parseRenoQuote(text: string, opts: ParseRenoQuoteOptions = {}): Promise<RenoQuote> {
   const rules = parseRenoText(text);
   const base = { id: crypto.randomBytes(6).toString("hex"), createdAt: Date.now(), text: text.slice(0, 4000) };
   const company = text.split(/\r?\n/).map((l) => l.trim()).find(Boolean)?.slice(0, 80);
-  // 没配模型，或者文字里一个数字都没有（不可能有报价行），不调用模型
-  if (!llmConfig().apiKey || !/\d/.test(text)) return { ...base, parser: "rules", company, ...rules };
+  // 1. Fast path: deterministic rules already parsed structured priced lines with high coverage (<5ms)
+  if (hasHighRuleCoverage(text, rules)) return { ...base, parser: "rules", company, ...rules };
+  // 2. No LLM configured or no digits in text -> return deterministic rules immediately
+  if (!opts.chatFn && (!llmConfig().apiKey || !/\d/.test(text))) return { ...base, parser: "rules", company, ...rules };
+  if (!/\d/.test(text)) return { ...base, parser: "rules", company, ...rules };
   const prompt = `下面是一份本地装修公司的报价单文字。请逐行抄写其中有数量或金额的项目，整理成 JSON。只抄写原文明确写出的数字，没写的字段省略；不要估算、不要换算、不要自己求和、不要合并行。
 ${CATEGORY_HELP}
 ${JSON_SHAPE}
@@ -45,8 +77,11 @@ ${JSON_SHAPE}
 <quote>
 ${text.slice(0, 6000)}
 </quote>`;
+  const runChat = opts.chatFn ?? chat;
+  const timeoutMs = opts.timeoutMs ?? RENO_LLM_TIMEOUT_MS;
+  const maxRetries = opts.maxRetries ?? 0;
   try {
-    const res = await chat([{ role: "user", content: prompt }], []);
+    const res = await runChat([{ role: "user", content: prompt }], [], { timeoutMs, maxRetries });
     const p = fromParsed(extractJson(res.content ?? "") as Record<string, unknown>, rules.statedTotal);
     if (!p.lines.length) return { ...base, parser: "rules", company, ...rules };
     return { ...base, parser: "llm", company: p.company ?? company, lines: p.lines, statedTotal: p.total };
