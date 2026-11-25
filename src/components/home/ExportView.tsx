@@ -30,6 +30,7 @@ import { ADVISORIES } from "@/lib/home/advisory";
 import { T } from "@/components/home/i18n";
 import { QuoteGloss } from "@/components/home/QuoteGloss";
 import { Kanshan } from "@/components/home/Kanshan";
+import { LangLinkDropdown } from "@/components/home/ui";
 
 
 const L = {
@@ -347,18 +348,7 @@ export default async function ExportView({ d, langParam, mode, shareToken: token
               {t("studio")}
             </a>
           )}
-          <details className="ex-menu ex-lang-menu">
-            <summary className="btn-pill ghost small">
-              {lang === "en" ? "EN" : lang === "zh-Hans" ? "简" : lang === "zh-Hant" ? "繁" : "日"} ▾
-            </summary>
-            <div className="ex-menu-pop">
-              {LANGS.map((l) => (
-                <a key={l} className={l === lang ? "on" : undefined} href={`?lang=${l}`}>
-                  {l === "en" ? "English (EN)" : l === "zh-Hans" ? "简体中文" : l === "zh-Hant" ? "繁體中文" : "日本語"}
-                </a>
-              ))}
-            </div>
-          </details>
+          <LangLinkDropdown lang={lang} />
         </div>
       </header>
 

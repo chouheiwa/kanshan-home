@@ -8,6 +8,7 @@ import { loadFloorplan } from "@/lib/home/floorplan";
 import { findItem } from "@/lib/home/catalog";
 import { findMarket } from "@/lib/home/markets";
 import { LANGS, type Lang } from "@/lib/home/types";
+import { LangLinkDropdown } from "@/components/home/ui";
 import { groupMembersBatch, listGroups, loadGroupQuotes } from "@/lib/home/store";
 import { groupRfqs, summarise } from "@/lib/home/groupOrder";
 import { factoryName } from "@/lib/home/factoryInbox";
@@ -145,11 +146,7 @@ export default async function EstatePage({ params, searchParams }: { params: Pro
           </div>
         </div>
         <div className="ex-actions">
-          {LANGS.map((l) => (
-            <a key={l} className={`btn small-btn ${l === lang ? "primary" : ""}`} href={`?lang=${l}`}>
-              {l === "en" ? "EN" : l === "zh-Hans" ? "简" : l === "zh-Hant" ? "繁" : "日"}
-            </a>
-          ))}
+          <LangLinkDropdown lang={lang} />
           <a className="btn small-btn" href="/">{t("back")}</a>
           <a className="btn small-btn primary" href={`/homes/new?estate=${estate.id}`}>{t("join")}</a>
         </div>

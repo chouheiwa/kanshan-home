@@ -233,6 +233,7 @@ export default function HomesPage() {
               <a href="/e/sg-tengah-a" target="_blank" rel="noreferrer">
                 {t("navGroupBuy")}
               </a>
+              <a href="/help">{t("navHelp")}</a>
             </nav>
           </div>
 
@@ -520,7 +521,10 @@ export default function HomesPage() {
           <span>
             <b>{t("title")}</b> · {t("tagline")}
           </span>
-          <span className="muted">{t("demoData")}</span>
+          <div className="kh-footer-links">
+            <a href="/help">{t("navHelp")}</a>
+            <span className="muted">{t("demoData")}</span>
+          </div>
         </div>
       </footer>
     </div>

@@ -5,8 +5,11 @@ test("login E2E: double-column UI renders, rejects wrong password, signs in with
   const errors = trackPageErrors(page);
 
   await page.goto("/login");
-  // 切到简体中文（默认 localStorage 可能为 en）
-  await page.locator('.lang-switch button', { hasText: "简中" }).click();
+  // 切到简体中文（默认 localStorage 可能为 en），使用紧凑单按钮语言下拉菜单
+  const langTrigger = page.getByTestId("lang-switch-trigger");
+  await expect(langTrigger).toBeVisible();
+  await langTrigger.click();
+  await page.locator('[data-lang-option="zh-Hans"]').click();
 
   await expect(page.locator(".login-showcase")).toBeVisible();
   await expect(page.locator(".login-budget-float")).toContainText("SGD");

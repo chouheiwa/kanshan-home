@@ -1,12 +1,18 @@
 "use client";
 
 // 房屋页、新增房屋页、工作台共用的小组件。
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { T } from "./i18n";
 import { LANGS, type Floorplan, type Lang, type Room } from "@/lib/home/types";
 import type { PlanOutline } from "@/lib/home/summary";
 
 export const LANG_LABEL: Record<Lang, string> = { en: "EN", "zh-Hans": "简中", "zh-Hant": "繁中", ja: "日本語" };
+export const LANG_FULL_LABEL: Record<Lang, string> = {
+  en: "English",
+  "zh-Hans": "简体中文",
+  "zh-Hant": "繁體中文",
+  ja: "日本語",
+};
 const LANG_KEY = "kanshan-lang";
 /** 新增房屋时填的第一句需求，进工作台后自动发给看山师傅 */
 export const BRIEF_KEY = (designId: string) => `kanshan-brief:${designId}`;
@@ -43,14 +49,179 @@ export function Brand({ href = "/", label }: { href?: string; label?: string }) 
   );
 }
 
-export function LangSwitch({ lang, onChange, disabled }: { lang: Lang; onChange: (l: Lang) => void; disabled?: boolean }) {
+export function LangSwitch({
+  lang,
+  onChange,
+  disabled,
+  variant = "dropdown",
+}: {
+  lang: Lang;
+  onChange: (l: Lang) => void;
+  disabled?: boolean;
+  variant?: "dropdown" | "segmented";
+}) {
+  const [open, setOpen] = useState(false);
+  const rootRef = useRef<HTMLDivElement>(null);
+  const triggerRef = useRef<HTMLButtonElement>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    const onPointerDown = (e: PointerEvent) => {
+      if (rootRef.current && !rootRef.current.contains(e.target as Node)) {
+        setOpen(false);
+      }
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        setOpen(false);
+        triggerRef.current?.focus();
+      }
+    };
+    document.addEventListener("pointerdown", onPointerDown);
+    document.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.removeEventListener("pointerdown", onPointerDown);
+      document.removeEventListener("keydown", onKeyDown);
+    };
+  }, [open]);
+
+  if (variant === "segmented") {
+    return (
+      <div className="lang-switch" role="group" aria-label="Language">
+        {LANGS.map((l) => (
+          <button key={l} type="button" aria-pressed={l === lang} disabled={disabled} onClick={() => onChange(l)}>
+            {LANG_LABEL[l]}
+          </button>
+        ))}
+      </div>
+    );
+  }
+
   return (
-    <div className="lang-switch" role="group" aria-label="Language">
-      {LANGS.map((l) => (
-        <button key={l} type="button" aria-pressed={l === lang} disabled={disabled} onClick={() => onChange(l)}>
-          {LANG_LABEL[l]}
-        </button>
-      ))}
+    <div className={`lang-dropdown${open ? " open" : ""}`} ref={rootRef}>
+      <button
+        ref={triggerRef}
+        type="button"
+        className="lang-dropdown-trigger"
+        aria-label="Language"
+        aria-haspopup="menu"
+        aria-expanded={open}
+        disabled={disabled}
+        data-testid="lang-switch-trigger"
+        onClick={() => setOpen((v) => !v)}
+      >
+        <Icon name="tour" size={14} />
+        <span className="lang-dropdown-code">{LANG_LABEL[lang]}</span>
+        <span className="lang-dropdown-caret" aria-hidden="true">
+          <Icon name="chevron" size={12} />
+        </span>
+      </button>
+      {open && (
+        <div className="lang-dropdown-menu" role="menu" aria-label="Language" data-testid="lang-switch-menu">
+          {LANGS.map((l) => {
+            const active = l === lang;
+            return (
+              <button
+                key={l}
+                type="button"
+                role="menuitemradio"
+                aria-checked={active}
+                className={`lang-dropdown-item${active ? " active" : ""}`}
+                data-lang-option={l}
+                onClick={() => {
+                  setOpen(false);
+                  if (l !== lang) onChange(l);
+                }}
+              >
+                <span>{LANG_FULL_LABEL[l]}</span>
+                {active ? (
+                  <span className="lang-dropdown-check" aria-hidden="true">
+                    <Icon name="check" size={13} />
+                  </span>
+                ) : (
+                  <span className="lang-dropdown-short">{LANG_LABEL[l]}</span>
+                )}
+              </button>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** Server-rendered pages (ExportView, Estate Pooling) compact language dropdown using ?lang= navigation */
+export function LangLinkDropdown({ lang }: { lang: Lang }) {
+  const [open, setOpen] = useState(false);
+  const rootRef = useRef<HTMLDivElement>(null);
+  const triggerRef = useRef<HTMLButtonElement>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    const onPointerDown = (e: PointerEvent) => {
+      if (rootRef.current && !rootRef.current.contains(e.target as Node)) {
+        setOpen(false);
+      }
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        setOpen(false);
+        triggerRef.current?.focus();
+      }
+    };
+    document.addEventListener("pointerdown", onPointerDown);
+    document.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.removeEventListener("pointerdown", onPointerDown);
+      document.removeEventListener("keydown", onKeyDown);
+    };
+  }, [open]);
+
+  return (
+    <div className={`lang-dropdown no-print${open ? " open" : ""}`} ref={rootRef}>
+      <button
+        ref={triggerRef}
+        type="button"
+        className="lang-dropdown-trigger"
+        aria-label="Language"
+        aria-haspopup="menu"
+        aria-expanded={open}
+        data-testid="lang-switch-trigger"
+        onClick={() => setOpen((v) => !v)}
+      >
+        <Icon name="tour" size={14} />
+        <span className="lang-dropdown-code">{LANG_LABEL[lang]}</span>
+        <span className="lang-dropdown-caret" aria-hidden="true">
+          <Icon name="chevron" size={12} />
+        </span>
+      </button>
+      {open && (
+        <div className="lang-dropdown-menu" role="menu" aria-label="Language" data-testid="lang-switch-menu">
+          {LANGS.map((l) => {
+            const active = l === lang;
+            return (
+              <a
+                key={l}
+                role="menuitemradio"
+                aria-checked={active}
+                className={`lang-dropdown-item${active ? " active" : ""}`}
+                data-lang-option={l}
+                href={`?lang=${l}`}
+                onClick={() => setOpen(false)}
+              >
+                <span>{LANG_FULL_LABEL[l]}</span>
+                {active ? (
+                  <span className="lang-dropdown-check" aria-hidden="true">
+                    <Icon name="check" size={13} />
+                  </span>
+                ) : (
+                  <span className="lang-dropdown-short">{LANG_LABEL[l]}</span>
+                )}
+              </a>
+            );
+          })}
+        </div>
+      )}
     </div>
   );
 }
@@ -130,7 +301,15 @@ export type IconName =
   | "camera"
   | "fullscreen"
   | "undo"
-  | "cutaway";
+  | "cutaway"
+  | "help"
+  | "search"
+  | "copy"
+  | "check"
+  | "shield"
+  | "spark"
+  | "door"
+  | "terminal";
 
 export function Icon({ name, size = 16 }: { name: IconName; size?: number }) {
   const paths: Record<IconName, React.ReactNode> = {
@@ -161,6 +340,14 @@ export function Icon({ name, size = 16 }: { name: IconName; size?: number }) {
     fullscreen: <><path d="M8 3H5a2 2 0 0 0-2 2v3" /><path d="M21 8V5a2 2 0 0 0-2-2h-3" /><path d="M3 16v3a2 2 0 0 0 2 2h3" /><path d="M16 21h3a2 2 0 0 0 2-2v-3" /></>,
     undo: <><path d="M9 14L4 9l5-5" /><path d="M20 20v-7a4 4 0 0 0-4-4H4" /></>,
     cutaway: <><rect x="3" y="4" width="18" height="16" rx="2" /><path d="M3 12h18" /><path d="M12 12v8" /></>,
+    help: <><circle cx="12" cy="12" r="9" /><path d="M9.5 9.5a2.6 2.6 0 0 1 5 .9c0 1.7-2.5 2.1-2.5 3.6" /><circle cx="12" cy="17.2" r="0.6" fill="currentColor" /></>,
+    search: <><circle cx="11" cy="11" r="7" /><path d="M20 20l-3.6-3.6" /></>,
+    copy: <><rect x="9" y="9" width="11" height="11" rx="2" /><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" /></>,
+    check: <path d="M20 6L9 17l-5-5" />,
+    shield: <><path d="M12 3l7 3v5c0 4.5-3 8.4-7 10-4-1.6-7-5.5-7-10V6l7-3z" /><path d="M9 12l2 2 4-4" /></>,
+    spark: <path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9L12 3z" />,
+    door: <><rect x="4" y="3" width="16" height="18" rx="1.5" /><path d="M10 3v18" /><circle cx="13.5" cy="12" r="0.8" fill="currentColor" /></>,
+    terminal: <><rect x="3" y="4" width="18" height="16" rx="2" /><path d="M7 9l3 3-3 3" /><path d="M13 15h4" /></>,
   };
   return (
     <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.9} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">

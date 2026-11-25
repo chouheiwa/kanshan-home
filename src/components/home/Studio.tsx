@@ -1673,6 +1673,18 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
             )}
           </button>
 
+          <a
+            className="wb-icon-pill wb-help-link"
+            href="/help"
+            target="_blank"
+            rel="noopener noreferrer"
+            aria-label={t("studioHelpLabel")}
+            title={t("studioHelpLabel")}
+            data-testid="topbar-help"
+          >
+            <Icon name="help" size={16} />
+          </a>
+
           <details className="card-menu wb-prefs-menu" ref={prefsMenuRef}>
             <summary className="wb-icon-pill" aria-label={t("prefsLabel")} title={t("prefsLabel")} data-testid="topbar-prefs">
               <Icon name="settings" size={16} />
@@ -1680,7 +1692,7 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
             <div className="wb-prefs-pop">
               <div className="wb-prefs-group">
                 <span className="muted tiny">{t("langLabel")}</span>
-                <LangSwitch lang={lang} disabled={locked} onChange={(l) => void patch({ lang: l })} />
+                <LangSwitch lang={lang} variant="segmented" disabled={locked} onChange={(l) => void patch({ lang: l })} />
               </div>
               <div className="wb-prefs-group">
                 <span className="muted tiny">{t("unitsLabel")}</span>
