@@ -159,7 +159,7 @@ export function DemoDirector({
       </div>
 
       {/* Bottom bar: spotlight callout + Prev / Play-Pause / Next */}
-      <div className="demo-foot">
+      <div className={`demo-foot${isLast ? " is-final" : ""}`}>
         <span className="demo-spotlight-hint">{step.spotlightHint[lang]}</span>
         <div className="demo-controls">
           <button

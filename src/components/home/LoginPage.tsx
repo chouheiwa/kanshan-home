@@ -167,11 +167,23 @@ function EyeIcon({ open }: { open: boolean }) {
   );
 }
 
-const FACTORY_QUICK_ROLES = [
-  { id: "owner", label: "厂长/管理员", username: "foshan_boss" },
-  { id: "estimator", label: "报价员", username: "foshan_quote" },
-  { id: "production", label: "生产拆单员", username: "foshan_prod" },
-] as const;
+const FACTORY_QUICK_ROLES: ReadonlyArray<{ id: string; username: string; label: Record<Lang, string> }> = [
+  {
+    id: "owner",
+    username: "foshan_boss",
+    label: { en: "Factory Owner", "zh-Hans": "厂长/管理员", "zh-Hant": "廠長/管理員", ja: "工場長/管理者" },
+  },
+  {
+    id: "estimator",
+    username: "foshan_quote",
+    label: { en: "Estimator", "zh-Hans": "报价员", "zh-Hant": "報價員", ja: "見積担当" },
+  },
+  {
+    id: "production",
+    username: "foshan_prod",
+    label: { en: "Production / CNC", "zh-Hans": "生产拆单员", "zh-Hant": "生產拆單員", ja: "生産・CNC担当" },
+  },
+];
 
 export default function LoginPage({
   initialUser,
@@ -782,7 +794,7 @@ export default function LoginPage({
                                 data-testid={`quick-fill-${item.id}`}
                                 onClick={() => fillFactoryDemo(item.username)}
                               >
-                                {item.label}（{item.username}）
+                                {item.label[lang as Lang]}（{item.username}）
                               </button>
                             ))}
                           </div>

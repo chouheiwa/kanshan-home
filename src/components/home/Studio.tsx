@@ -443,7 +443,10 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
     setXray(act.xray);
     setChatOpen(act.copilotOpen);
     setMobileSheet(null);
-    if (act.lightingMood) setPreviewLighting(null);
+    setPreviewTiling(null);
+    setPreviewCabinets(null);
+    setPreviewCeilingWall(null);
+    setPreviewLighting(null);
     if (act.copilotSamplePrompt) {
       resetDraft(act.copilotSamplePrompt[lang]);
       demoPromptSetRef.current = true;
@@ -1322,7 +1325,7 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
         {pending && (
           <>
             <Bubble role="user" content={pending.user} lang={lang} rooms={pending.rooms?.map(roomName)} onlyLabel={t("scopeOnly")} />
-            <Bubble role="assistant" content={pending.streamed ?? ""} tools={pending.tools} lang={lang} working={pending.streamed ? undefined : t("thinking")} since={pending.since} />
+            <Bubble role="assistant" content={pending.streamed ?? ""} tools={pending.tools} lang={lang} working={pending.streamed ? undefined : t("thinking")} streaming since={pending.since} />
             {resultButtons(pending.artifacts)}
           </>
         )}

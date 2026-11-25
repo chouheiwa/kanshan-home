@@ -82,8 +82,8 @@ function Working({ text, tools, since, lang }: { text: string; tools?: ToolTrace
   );
 }
 
-export function Bubble({ role, content, tools, lang, working, since, rooms, onlyLabel }: { role: "user" | "assistant"; content: string; tools?: ToolTrace[]; lang: Lang; working?: string; since?: number; rooms?: string[]; onlyLabel?: string }) {
-  const verifiedTools = role === "assistant" && !working && tools && tools.length > 0 ? tools : null;
+export function Bubble({ role, content, tools, lang, working, streaming, since, rooms, onlyLabel }: { role: "user" | "assistant"; content: string; tools?: ToolTrace[]; lang: Lang; working?: string; streaming?: boolean; since?: number; rooms?: string[]; onlyLabel?: string }) {
+  const verifiedTools = role === "assistant" && !working && !streaming && tools && tools.length > 0 ? tools : null;
   const distinctToolLabels = verifiedTools
     ? [...new Set(verifiedTools.map((x) => TOOL_LABEL[x.name]?.[lang] ?? x.name))]
     : [];

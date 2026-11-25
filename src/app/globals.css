@@ -6914,6 +6914,20 @@ picture.kanshan { display: contents; }
 }
 
 /* Bilateral Demo Step 8 Foshan Factory CTA + zero-overflow mobile wrap */
+.demo-foot.is-final {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 8px;
+}
+.demo-foot.is-final .demo-spotlight-hint {
+  white-space: normal;
+  overflow: visible;
+  text-overflow: clip;
+}
+.demo-foot.is-final .demo-controls {
+  justify-content: flex-end;
+  flex-wrap: wrap;
+}
 .demo-btn.factory-portal {
   background: #ECFDF5;
   border-color: #10B981;
