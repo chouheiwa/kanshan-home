@@ -614,6 +614,26 @@ export const T = {
   cap5Desc: { en: "3D MEP X-ray routing, electrical/plumbing checks and hidden-fee quote audit.", "zh-Hans": "3D 水电透视走线、强弱电合规检查与装修/货代报价单逐项避坑审核。", "zh-Hant": "3D 水電透視走線、強弱電合規檢查與裝修/貨代報價單逐項避坑審核。", ja: "3D設備透視と電圧・搬入チェック、見積書の隠れコストを自動検知。" },
   cap6Title: { en: "6-Sheet Pack & Factory Direct", "zh-Hans": "6 联施工图与直采交付", "zh-Hant": "6 聯施工圖與直採交付", ja: "6面施工図・工場直結納品" },
   cap6Desc: { en: "Export 6-sheet PDF/DXF drawing packs and send bilingual RFQs to GBA factories.", "zh-Hans": "一键导出 6 联施工图 (PDF/DXF)、中文工厂询价单与只读家人分享页。", "zh-Hant": "一鍵匯出 6 聯施工圖 (PDF/DXF)、中文工廠詢價單與唯讀家人分享頁。", ja: "6面施工図(PDF/DXF)出力と大湾区工場向け見積依頼書を自動生成。" },
+  // Demo Mode
+  heroCtaGuidedDemo: { en: "Watch Full-Flow Demo", "zh-Hans": "观看全流程演示", "zh-Hant": "觀看全流程演示", ja: "全フローデモを見る" },
+  heroOpeningGuidedDemo: { en: "Launching Demo…", "zh-Hans": "正在启动演示…", "zh-Hant": "正在啟動演示…", ja: "デモを起動中…" },
+  topbarDemoTrigger: { en: "Demo", "zh-Hans": "演示", "zh-Hant": "演示", ja: "デモ" },
+  topbarDemoActive: { en: "Demo (Read-Only)", "zh-Hans": "演示中（只读）", "zh-Hant": "演示中（唯讀）", ja: "デモ中（閲覧専用）" },
+  demoModeLabel: { en: "Demo Mode (Read-Only)", "zh-Hans": "演示模式（只读）", "zh-Hant": "演示模式（唯讀）", ja: "デモモード（閲覧専用）" },
+  demoPrev: { en: "Previous", "zh-Hans": "上一步", "zh-Hant": "上一步", ja: "前へ" },
+  demoNext: { en: "Next", "zh-Hans": "下一步", "zh-Hant": "下一步", ja: "次へ" },
+  demoPlay: { en: "Auto-Play", "zh-Hans": "自动播放", "zh-Hant": "自動播放", ja: "自動再生" },
+  demoPause: { en: "Pause", "zh-Hans": "暂停", "zh-Hant": "暫停", ja: "一時停止" },
+  demoReplay: { en: "Replay", "zh-Hans": "重播演示", "zh-Hant": "重播演示", ja: "最初から再生" },
+  demoExit: { en: "Exit Demo", "zh-Hans": "退出演示", "zh-Hant": "退出演示", ja: "デモを終了" },
+  demoCreateMyHome: { en: "Create My New Home", "zh-Hans": "创建我的新房屋", "zh-Hant": "建立我的新房屋", ja: "自分の住まいを作成" },
+  demoStepJump: { en: "Jump to demo step", "zh-Hans": "跳转至演示步骤", "zh-Hant": "跳轉至演示步驟", ja: "デモステップへ移動" },
+  demoCopilotPreviewBadge: {
+    en: "Read-Only Demo · Sample prompt previewed below (never auto-billed)",
+    "zh-Hans": "只读演示预览 · 已预填业主示例提问（不会自动调用付费 AI 接口）",
+    "zh-Hant": "唯讀演示預覽 · 已預填業主示例提問（不會自動呼叫付費 AI 介面）",
+    ja: "閲覧専用デモ · 質問プロンプト例をプレビュー中（自動課金なし）",
+  },
 } satisfies Record<string, Record<Lang, string>>;
 
 /** 开场示例：按当前市场的货币和地名生成，预算约合人民币 3.3 万 */
