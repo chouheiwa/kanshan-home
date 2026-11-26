@@ -80,6 +80,13 @@ const EL = {
   cnClimateSouth: tr("South Humid (南方梅雨回南天)", "南方梅雨回南天", "南方梅雨回南天", "南部多湿（梅雨）"),
   cnClimateNorth: tr("North Heated Dry (北方供暖干燥)", "北方供暖干燥", "北方供暖乾燥", "北部暖房乾燥"),
   cnClimateTemperate: tr("Temperate (温和气候)", "温和气候", "溫和氣候", "温暖気候"),
+  cnHomeNamePh: tr("e.g. Shenzhen Nanshan 3-Bed", "例如：深圳南山三房 / 杭州西湖叠墅", "例如：深圳南山三房 / 杭州叠墅", "例：深圳南山 3LDK"),
+  cnAfterCreate2: tr(
+    "Whole-home RMB budget: Foshan ex-factory price, domestic dedicated-line delivery & installation, 0% export duty.",
+    "全屋总预算：佛山工厂出厂价、国内专线物流与上门安装，人民币直结 0 关税。",
+    "全屋總預算：佛山工廠出廠價、國內專線物流與上門安裝，人民幣直結 0 關稅。",
+    "家全体の人民元総額：仏山工場出荷価格・中国国内専用便搬入・設置費込み（輸出関税ゼロ）。",
+  ),
 };
 
 type PlanTab = "library" | "quick";
@@ -820,7 +827,7 @@ export default function NewHome() {
             <div className="field-grid">
               <label className="field">
                 <span>{t("homeName")}</span>
-                <input value={name} maxLength={60} placeholder={t("homeNamePh")} onChange={(e) => setName(e.target.value)} />
+                <input value={name} maxLength={60} placeholder={isDomesticMarket(market) ? EL.cnHomeNamePh[lang] : t("homeNamePh")} onChange={(e) => setName(e.target.value)} />
               </label>
               <label className="field">
                 <span>{t("shipTo")}</span>
@@ -840,8 +847,8 @@ export default function NewHome() {
                 <input type="date" value={moveIn} onChange={(e) => setMoveIn(e.target.value)} />
               </label>
               <label className="field">
-                <span>{t("project")} <small className="muted">· {t("optional")}</small></span>
-                <input value={project} maxLength={80} placeholder={t("projectPh")} onChange={(e) => setProject(e.target.value)} />
+                <span>{t(isDomesticMarket(market) ? "projectCn" : "project")} <small className="muted">· {t("optional")}</small></span>
+                <input value={project} maxLength={80} placeholder={t(isDomesticMarket(market) ? "projectPhCn" : "projectPh")} onChange={(e) => setProject(e.target.value)} />
               </label>
             </div>
             {isDomesticMarket(market) && (
@@ -1010,7 +1017,7 @@ export default function NewHome() {
             <b className="serif">{t("afterCreate")}</b>
             <ol>
               <li>{t("afterCreate1")}</li>
-              <li>{t("afterCreate2")}</li>
+              <li>{isDomesticMarket(market) ? EL.cnAfterCreate2[lang] : t("afterCreate2")}</li>
               <li>{t("afterCreate3")}</li>
             </ol>
           </div>

@@ -4,6 +4,7 @@
 import { Fragment, useEffect, useState } from "react";
 import { AI_DIVISION_POLICY } from "@/lib/home/anchors";
 import { parseInlineTokens, parseMarkdownBlocks } from "@/lib/home/markdown";
+import { isDomesticMarket } from "@/lib/home/markets";
 import { TOOL_LABEL } from "./i18n";
 import { gloss } from "./Gloss";
 import { Kanshan } from "./Kanshan";
@@ -63,8 +64,18 @@ const DOING: Record<Lang, (s: string) => string> = {
 };
 const SECONDS: Record<Lang, (n: number) => string> = { en: (n) => `${n}s`, "zh-Hans": (n) => `${n} 秒`, "zh-Hant": (n) => `${n} 秒`, ja: (n) => `${n} 秒` };
 
+const TOOL_LABEL_CN: Record<string, Record<Lang, string>> = {
+  get_budget: { en: "Domestic factory-direct cost", "zh-Hans": "核算国内直采总价", "zh-Hant": "核算國內直採總價", ja: "国内直買総額の算出" },
+  pool_estimate: { en: "Compound group-buy", "zh-Hans": "小区团购拼单", "zh-Hant": "小區團購拼單", ja: "同マンション共同購入" },
+};
+
+function toolLabelFor(name: string, lang: Lang, domestic: boolean): string {
+  if (domestic && TOOL_LABEL_CN[name]) return TOOL_LABEL_CN[name][lang];
+  return TOOL_LABEL[name]?.[lang] ?? name;
+}
+
 /** 等回复时：看山师傅正在做的那一步 + 已用时间（单轮可能要一两分钟，让人知道没卡住） */
-function Working({ text, tools, since, lang }: { text: string; tools?: ToolTrace[]; since?: number; lang: Lang }) {
+function Working({ text, tools, since, lang, domestic = false }: { text: string; tools?: ToolTrace[]; since?: number; lang: Lang; domestic?: boolean }) {
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
     if (!since) return;
@@ -72,7 +83,7 @@ function Working({ text, tools, since, lang }: { text: string; tools?: ToolTrace
     return () => clearInterval(id);
   }, [since]);
   const last = tools?.[tools.length - 1];
-  const step = last ? TOOL_LABEL[last.name]?.[lang] : undefined;
+  const step = last ? toolLabelFor(last.name, lang, domestic) : undefined;
   const secs = since ? Math.max(0, Math.floor((now - since) / 1000)) : 0;
   return (
     <span className="muted working-note">
@@ -82,10 +93,11 @@ function Working({ text, tools, since, lang }: { text: string; tools?: ToolTrace
   );
 }
 
-export function Bubble({ role, content, tools, lang, working, streaming, since, rooms, onlyLabel }: { role: "user" | "assistant"; content: string; tools?: ToolTrace[]; lang: Lang; working?: string; streaming?: boolean; since?: number; rooms?: string[]; onlyLabel?: string }) {
+export function Bubble({ role, content, tools, lang, market, working, streaming, since, rooms, onlyLabel }: { role: "user" | "assistant"; content: string; tools?: ToolTrace[]; lang: Lang; market?: string; working?: string; streaming?: boolean; since?: number; rooms?: string[]; onlyLabel?: string }) {
+  const domestic = isDomesticMarket(market);
   const verifiedTools = role === "assistant" && !working && !streaming && tools && tools.length > 0 ? tools : null;
   const distinctToolLabels = verifiedTools
-    ? [...new Set(verifiedTools.map((x) => TOOL_LABEL[x.name]?.[lang] ?? x.name))]
+    ? [...new Set(verifiedTools.map((x) => toolLabelFor(x.name, lang, domestic)))]
     : [];
 
   return (
@@ -97,13 +109,13 @@ export function Bubble({ role, content, tools, lang, working, streaming, since, 
           <div className="tools">
             {tools.map((x, i) => (
               <span key={i} className={`tool ${x.ok ? "" : "fail"}`} title={x.summary}>
-                {TOOL_LABEL[x.name]?.[lang] ?? x.name}
+                {toolLabelFor(x.name, lang, domestic)}
                 {x.summary && SHOW_SUMMARY.includes(x.name) ? ` · ${x.summary}` : ""}
               </span>
             ))}
           </div>
         )}
-        {content ? <Markdownish text={content} lang={role === "assistant" ? lang : undefined} /> : working ? <Working text={working} tools={tools} since={since} lang={lang} /> : null}
+        {content ? <Markdownish text={content} lang={role === "assistant" && !domestic ? lang : undefined} /> : working ? <Working text={working} tools={tools} since={since} lang={lang} domestic={domestic} /> : null}
         {verifiedTools && (
           <details className="ai-trust-audit" data-testid="ai-trust-audit">
             <summary className="ai-trust-summary">

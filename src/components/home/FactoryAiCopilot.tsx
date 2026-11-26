@@ -60,6 +60,38 @@ const SCENARIO_CAPSULES: {
   },
 ];
 
+const SCENARIO_CAPSULES_CN: {
+  tool: FactoryAiToolName;
+  icon: string;
+  label: string;
+  prompt: string;
+}[] = [
+  {
+    tool: "audit_overseas_order",
+    icon: "🔍",
+    label: "审当前国内单的工艺与直发避坑",
+    prompt: "帮我审一下当前选中中国大陆国内直发订单/询价单的 ENF 环保等级、南北气候含水率/PUR 防潮封边、电梯入户尺寸与返工风险，翻成佛山车间能直接照做的工艺清单。",
+  },
+  {
+    tool: "calculate_tiered_quote",
+    icon: "💰",
+    label: "按 25% 毛利试算三档团购阶梯价",
+    prompt: "按 25% 目标毛利率帮我核算当前国内询价/小区团购的 ENF 板材、五金、PUR 封边与国内防撞打包成本，给出 1 户 / 3 户 / 5 户三档建议出厂价。",
+  },
+  {
+    tool: "optimize_batch_nesting",
+    icon: "📐",
+    label: "多单同色合单套料省板材 & 专车配载",
+    prompt: "扫描本厂全部在产与待报价订单，算一下同色板材合单套料能省几张 1220×2440 大板，以及国内专线零担与 4.2m / 6.8m 专车配载建议。",
+  },
+  {
+    tool: "draft_bilingual_reply",
+    icon: "💬",
+    label: "生成中文国内业主交期与复尺回复",
+    prompt: "告诉国内深圳业主：为了适配南方梅雨回南天，本批次升级 1.0mm PUR 防潮封边需要多 3 天工期，原确认人民币报价不变，请帮我写成专业礼貌的中文微信沟通回复。",
+  },
+];
+
 const yuan = (n: number) => `¥${Math.round(n).toLocaleString("en")}`;
 
 /** 将 AI 回复中的 **加粗** 片段渲染为原生 <strong>，避免出现裸星号 */
@@ -378,7 +410,7 @@ export function FactoryAiCopilot({
 
       {/* 4 个一键佛山工厂场景胶囊 */}
       <div className="fp2-ai-capsules" aria-label="工厂 AI 快捷场景">
-        {SCENARIO_CAPSULES.map((c) => (
+        {(String(contextTarget.dest ?? "").trim().toUpperCase() === "CN" ? SCENARIO_CAPSULES_CN : SCENARIO_CAPSULES).map((c) => (
           <button
             key={c.tool}
             type="button"

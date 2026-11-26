@@ -932,6 +932,15 @@ export const T = {
     ja: "店舗カートや見積を貼り付けると、各商品を仏山工場直買品と照合し節約額を計算します。",
   },
   setLandedTotalCn: { en: "Whole set (factory-direct)", "zh-Hans": "整套工厂直采总价", "zh-Hant": "整套工廠直採總價", ja: "セット工場直買総額" },
+  dutyCn: { en: "Export customs & tax (¥0)", "zh-Hans": "国内直发 · 0 出口税费", "zh-Hant": "國內直發 · 0 出口稅費", ja: "輸出関税（国内直送 ¥0）" },
+  advisoryCn: { en: "Foshan factory-direct vs. local purchase guide", "zh-Hans": "佛山工厂直采 vs 本地购买建议", "zh-Hant": "佛山工廠直採 vs 本地購買建議", ja: "仏山工場直買 vs 現地購入ガイド" },
+  advisoryHintCn: {
+    en: "Not every item needs factory-direct shipping. Heavy tiles, appliances and base hard-decor are better sourced locally; custom cabinets and sofas shine from Foshan.",
+    "zh-Hans": "不是每类主材都适合异地直采：全屋定制、实木与软体家具选佛山直采最省，瓷砖与大家电优先本地仓或国补官旗。",
+    "zh-Hant": "唔係每類主材都適合異地直採：全屋訂造、實木與軟體傢俬選佛山直採最慳，磁磚與大家電優先本地倉。",
+    ja: "造作収納やソファは仏山工場直買がお得ですが、タイルや大型家電は地元購入・公式チャネルが安心です。",
+  },
+  verdictImportCn: { en: "Factory-direct", "zh-Hans": "推荐佛山直采", "zh-Hant": "推薦佛山直採", ja: "仏山直買推奨" },
 } satisfies Record<string, Record<Lang, string>>;
 
 /** 开场示例：按当前市场的货币和地名生成，预算约合人民币 3.3 万 */

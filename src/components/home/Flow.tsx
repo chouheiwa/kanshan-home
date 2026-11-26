@@ -5,6 +5,7 @@
 import { useEffect, useState } from "react";
 import { T } from "./i18n";
 import { explainRange } from "@/lib/home/budgetExplain";
+import { isDomesticMarket } from "@/lib/home/markets";
 import { buildTimeline, delayScenario, DURATIONS, orderReminder, STEP_LABEL, STAGE_STEP, timelineSummary, type TimelineStep } from "@/lib/home/timeline";
 import { photoRequest, swatchRequest } from "@/lib/home/checklists";
 import { SAMPLE_FREIGHT_QUOTE, reviewFreightQuote, type FreightQuote, type FreightReview } from "@/lib/home/freightQuote";
@@ -21,7 +22,7 @@ type Translate = (k: keyof typeof T) => string;
 export type FlowState = { design: Design; budget: Budget; compliance: ComplianceIssue[] };
 type Props = { st: FlowState; market: Market; lang: Lang; t: Translate; locked: boolean; onState: (s: FlowState) => void; patch: (body: Record<string, unknown>) => Promise<boolean> };
 
-const isCn = (code?: string | null) => String(code ?? "").trim().toUpperCase() === "CN";
+const isCn = (code?: string | null) => isDomesticMarket(code);
 const fmt = (currency: string, v: number) => (currency === "CNY" ? `¥${Math.round(v).toLocaleString("en")}` : `${currency} ${Math.round(v).toLocaleString("en")}`);
 
 export function freightLabel(b: Budget, t: Translate, marketCode?: string) {

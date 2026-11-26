@@ -10,7 +10,7 @@ import { electricalPlan } from "@/lib/home/electric/plan";
 import { heatingPlan } from "@/lib/home/heating"; // Stage 7
 import { resolveMepOrigins } from "@/lib/home/mep/origins";
 import { plumbingPlan } from "@/lib/home/plumbing/plan";
-import { findMarket } from "@/lib/home/markets";
+import { findMarket, isDomesticMarket } from "@/lib/home/markets";
 import { report } from "@/lib/home/budget";
 import { explainBudget, explainRange } from "@/lib/home/budgetExplain";
 import { resolveLevelFloorplan } from "@/lib/home/levels";
@@ -29,7 +29,7 @@ import { CopyButton, ExportPlanButtons, PrintButton, ShareButton } from "@/compo
 import { PanoramaTour } from "@/components/home/PanoramaTour"; // Stage 7
 import { PublishToZhihu, ZhihuQuestions } from "@/components/home/ZhihuBits";
 import { FeedbackWidget } from "@/components/home/Feedback";
-import { ADVISORIES } from "@/lib/home/advisory";
+import { advisoriesForMarket } from "@/lib/home/advisory";
 import { anchorsForMarket } from "@/lib/home/anchors";
 import { T } from "@/components/home/i18n";
 import { QuoteGloss } from "@/components/home/QuoteGloss";
@@ -203,7 +203,7 @@ const STEPS: Record<Lang, string[]> = {
   ],
 };
 
-const isCn = (code?: string | null) => String(code ?? "").trim().toUpperCase() === "CN";
+const isCn = (code?: string | null) => isDomesticMarket(code);
 
 const L_CN: Partial<Record<keyof typeof L, Record<Lang, string>>> = {
   villaTitle: {
@@ -218,6 +218,9 @@ const L_CN: Partial<Record<keyof typeof L, Record<Lang, string>>> = {
     "zh-Hant": "佛山車間分層分箱標籤示例（按 B1 → 1F → 2F → 3F 排序，入戶直達樓層）",
     ja: "仏山工場 階別梱包ラベル例（B1→1F→2F→3F順・搬入先階を明記）",
   },
+  villaLclLabel: { en: "Domestic LTL Dedicated Line", "zh-Hans": "国内专线零担物流", "zh-Hant": "國內專線零擔物流", ja: "中国国内混載便" },
+  villa20Label: { en: "4.2m Box Truck (18 CBM)", "zh-Hans": "4.2m 厢式货车 (18 CBM)", "zh-Hant": "4.2m 廂式貨車 (18 CBM)", ja: "4.2m バン車 (18 CBM)" },
+  villa40Label: { en: "6.8m Dedicated Truck (38 CBM)", "zh-Hans": "6.8m 专车货车 (38 CBM)", "zh-Hant": "6.8m 專車貨車 (38 CBM)", ja: "6.8m チャーター車 (38 CBM)" },
   total: {
     en: "Estimated whole-home budget (factory-direct + in-home installation)",
     "zh-Hans": "预计整屋总预算（工厂直采+入户安装）",
@@ -235,6 +238,12 @@ const L_CN: Partial<Record<keyof typeof L, Record<Lang, string>>> = {
     "zh-Hans": "国内专线物流 + 入户",
     "zh-Hant": "國內專線物流 + 入戶",
     ja: "国内専用便＋搬入",
+  },
+  duty: {
+    en: "Export customs & tax (¥0)",
+    "zh-Hans": "国内直发 · 0 出口税费",
+    "zh-Hant": "國內直發 · 0 出口稅費",
+    ja: "輸出関税（国内直送 ¥0）",
   },
   lead: {
     en: "Production + domestic logistics",
@@ -345,16 +354,7 @@ export default async function ExportView({ d, langParam, mode, shareToken: token
   const { budget: b, compliance } = report(d);
   const money = (cny: number) => (cn ? `¥${Math.round(cny * m.perCny).toLocaleString("en")}` : `${m.currency} ${Math.round(cny * m.perCny).toLocaleString("en")}`);
   const local = (v: number) => (cn ? `¥${Math.round(v).toLocaleString("en")}` : `${m.currency} ${Math.round(v).toLocaleString("en")}`);
-  const domesticHow = (row: ReturnType<typeof explainBudget>[number]) => {
-    if (!cn) return row.how;
-    if (row.key === "goods") return `${b.lines.length} 件，佛山/大湾区源头工厂直采参考价合计 ¥${Math.round(b.goodsCny).toLocaleString("en")}。`;
-    if (row.key === "inland") return `工厂出库装车、国内干线中转与楼栋入户搬运估算：¥${Math.round(b.originCny).toLocaleString("en")}。`;
-    if (row.key === "freight") return `国内家具专线物流（约 ${b.cbm} m³，${b.freightMode === "LCL" ? t("lcl") : t("fclOwn")}）：¥${Math.round(b.shippingCny).toLocaleString("en")}。`;
-    if (row.key === "insurance") return `国内运输保价险：¥${Math.round(b.insuranceCny).toLocaleString("en")}。`;
-    if (row.key === "assembly") return `${b.assemblyItems} 件拆装家具上门安装：¥${Math.round(b.assemblyCny).toLocaleString("en")}。`;
-    if (row.key === "lead") return `排产周期（${b.leadDays} 天）+ 国内专线物流与预约入户（${b.shipDays} 天）。`;
-    return row.how;
-  };
+  const domesticHow = (row: ReturnType<typeof explainBudget>[number]) => row.how;
   const h = await headers();
   const origin = `${h.get("x-forwarded-proto") ?? "http"}://${h.get("x-forwarded-host") ?? h.get("host") ?? "localhost:3000"}`;
   const baseRfqs = owner ? buildRfqs(d) : [];
@@ -601,7 +601,7 @@ export default async function ExportView({ d, langParam, mode, shareToken: token
           )}
         </div>
 
-        {!cn && b.containerRecommendation && (
+        {b.containerRecommendation && (
           <div className="villa-export-container" data-testid="villa-export-container">
             <div className="villa-export-container-headline">
               <span className="villa-export-mode-pill">
@@ -629,7 +629,7 @@ export default async function ExportView({ d, langParam, mode, shareToken: token
                 </div>
                 <b>{local(b.containerRecommendation.options.gp20.shippingLocal)}</b>
                 <span className="muted tiny">
-                  {b.containerRecommendation.options.gp20.count}×20GP · {b.containerRecommendation.options.gp20.fillPct}%
+                  {b.containerRecommendation.options.gp20.count}×{cn ? "4.2m 货车" : "20GP"} · {b.containerRecommendation.options.gp20.fillPct}%
                 </span>
               </div>
               <div
@@ -647,7 +647,7 @@ export default async function ExportView({ d, langParam, mode, shareToken: token
                 </div>
                 <b>{local(b.containerRecommendation.options.hq40.shippingLocal)}</b>
                 <span className="muted tiny">
-                  {b.containerRecommendation.options.hq40.count}×40HQ · {b.containerRecommendation.options.hq40.fillPct}%
+                  {b.containerRecommendation.options.hq40.count}×{cn ? "6.8m 货车" : "40HQ"} · {b.containerRecommendation.options.hq40.fillPct}%
                 </span>
               </div>
             </div>
@@ -827,7 +827,7 @@ export default async function ExportView({ d, langParam, mode, shareToken: token
       </section>
 
       {/* S3 Bilateral Sync: Live Foshan Factory Fulfillment (owner /d/[id] only — never expose designId on /s/[token]) */}
-      {owner && <FactoryFulfillmentCard designId={d.id} lang={lang} variant="export" />}
+      {owner && <FactoryFulfillmentCard designId={d.id} lang={lang} variant="export" market={d.market} />}
 
       {d.placements.length === 0 ? (
         <>
@@ -844,7 +844,7 @@ export default async function ExportView({ d, langParam, mode, shareToken: token
               <div className="ex-total">
                 <span className="muted small">{t("total")} · {t("cabinetsConfigured")} ({cabinetCount})</span>
                 <b>
-                  {m.currency} {Math.round(b.totalLocal).toLocaleString("en")}
+                  {local(b.totalLocal)}
                 </b>
                 <span className="muted small">{t("range")} {local(b.lowLocal)}–{Math.round(b.highLocal).toLocaleString("en")}</span>
                 <span className="muted small">{t("retail")} {local(b.retailLowLocal)}–{Math.round(b.retailHighLocal).toLocaleString("en")}</span>
@@ -882,7 +882,7 @@ export default async function ExportView({ d, langParam, mode, shareToken: token
             <div className="ex-total">
               <span className="muted small">{t("total")}</span>
               <b>
-                {m.currency} {Math.round(b.totalLocal).toLocaleString("en")}
+                {local(b.totalLocal)}
               </b>
               <span className="muted small">{t("range")} {local(b.lowLocal)}–{Math.round(b.highLocal).toLocaleString("en")}</span>
               <span className="muted small">{t("retail")} {local(b.retailLowLocal)}–{Math.round(b.retailHighLocal).toLocaleString("en")}</span>
@@ -1109,24 +1109,22 @@ export default async function ExportView({ d, langParam, mode, shareToken: token
             </ol>
           </section>
 
-          {!cn && (
-            <section>
-              <h2>{T.advisory[lang]}</h2>
-              <p className="muted small">{T.advisoryHint[lang]}</p>
-              <ul className="advisory-list">
-                {ADVISORIES.map((a) => (
-                  <li key={a.id}>
-                    <span className={`chip ${a.verdict === "local" ? "warn" : a.verdict === "import" ? "ok" : ""}`}>
-                      {T[a.verdict === "local" ? "verdictLocal" : a.verdict === "import" ? "verdictImport" : "verdictEither"][lang]}
-                    </span>
-                    <b>{a.name[lang]}</b>
-                    <p className="muted">{a.why[lang]}</p>
-                    <p>{a.tip[lang]}</p>
-                  </li>
-                ))}
-              </ul>
-            </section>
-          )}
+          <section>
+            <h2>{T[cn ? "advisoryCn" : "advisory"][lang]}</h2>
+            <p className="muted small">{T[cn ? "advisoryHintCn" : "advisoryHint"][lang]}</p>
+            <ul className="advisory-list">
+              {advisoriesForMarket(d.market).map((a) => (
+                <li key={a.id}>
+                  <span className={`chip ${a.verdict === "local" ? "warn" : a.verdict === "import" ? "ok" : ""}`}>
+                    {T[a.verdict === "local" ? "verdictLocal" : a.verdict === "import" ? (cn ? "verdictImportCn" : "verdictImport") : "verdictEither"][lang]}
+                  </span>
+                  <b>{a.name[lang]}</b>
+                  <p className="muted">{a.why[lang]}</p>
+                  <p>{a.tip[lang]}</p>
+                </li>
+              ))}
+            </ul>
+          </section>
 
           {owner && <section className="no-print">
             <h2>{t("shareStory")}</h2>

@@ -4,7 +4,8 @@
 import { useEffect, useRef, useState } from "react";
 import { T } from "./i18n";
 import { DEFAULT_ACCESS, type Access, type Design, type Lang, type Units } from "@/lib/home/types";
-import { ADVISORIES } from "@/lib/home/advisory";
+import { advisoriesForMarket } from "@/lib/home/advisory";
+import { isDomesticMarket } from "@/lib/home/markets";
 import { inputOf, inputRange, inputUnit, metresFrom } from "@/lib/home/units";
 import type { LocalAdvice } from "@/lib/home/variants";
 import type { FlowState as State } from "./Flow";
@@ -226,16 +227,18 @@ export function AccessCard({ design, t, units, onChange }: { design: Design; t: 
   );
 }
 
-/** 品类级「本地做 vs 国内运」建议：不是所有东西都值得跨境 */
-export function AdvisoryCard({ lang, t }: { lang: Lang; t: (k: keyof typeof T) => string }) {
-  const verdictLabel = { local: t("verdictLocal"), import: t("verdictImport"), either: t("verdictEither") } as const;
+/** 品类级「本地做 vs 佛山直采/跨境运」建议 */
+export function AdvisoryCard({ lang, t, market }: { lang: Lang; t: (k: keyof typeof T) => string; market?: string }) {
+  const cn = isDomesticMarket(market);
+  const items = advisoriesForMarket(market);
+  const verdictLabel = { local: t("verdictLocal"), import: t(cn ? "verdictImportCn" : "verdictImport"), either: t("verdictEither") } as const;
   const verdictTone = { local: "warn", import: "ok", either: "" } as const;
   return (
     <details className="soft-card">
-      <summary><h3 className="serif">{t("advisory")}</h3></summary>
-      <p className="muted tiny">{t("advisoryHint")}</p>
+      <summary><h3 className="serif">{t(cn ? "advisoryCn" : "advisory")}</h3></summary>
+      <p className="muted tiny">{t(cn ? "advisoryHintCn" : "advisoryHint")}</p>
       <ul className="advisory-list">
-        {ADVISORIES.map((a) => (
+        {items.map((a) => (
           <li key={a.id}>
             <span className={`chip ${verdictTone[a.verdict]}`}>{verdictLabel[a.verdict]}</span>
             <b>{a.name[lang]}</b>

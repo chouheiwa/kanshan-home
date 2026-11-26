@@ -6,7 +6,7 @@ import { useEffect, useMemo, useState } from "react";
 import { auditRenovationContract, SAMPLE_CONTRACT_TEXT } from "@/lib/home/contractAudit";
 import { tr } from "@/lib/home/electric/labels";
 import type { ElectricalPlan } from "@/lib/home/electric/plan";
-import { findMarket } from "@/lib/home/markets";
+import { findMarket, isDomesticMarket } from "@/lib/home/markets";
 import type { MepBom } from "@/lib/home/mepBom";
 import { CAT_LABEL, SAMPLE_CARPENTRY_QUOTE, SAMPLE_CN_RENO_QUOTE, SAMPLE_FULL_TRADE_QUOTE, SAMPLE_RENO_QUOTE, reviewRenoQuote, type RenoQuote } from "@/lib/home/renoQuote";
 import { ceilingWallPlan } from "@/lib/home/ceilingWall"; // Stage 5
@@ -14,7 +14,7 @@ import { tilingPlan } from "@/lib/home/tiling";
 import type { Design, Floorplan, I18n, Lang } from "@/lib/home/types";
 import { PanelHeader, SegmentedTabs } from "./PanelPrimitives";
 
-const isCn = (code?: string | null) => String(code ?? "").trim().toUpperCase() === "CN";
+const isCn = (code?: string | null) => isDomesticMarket(code);
 
 const C = {
   title: tr("Check a renovation quote & contract", "核对全工种装修报价与合同", "核對全工種裝修報價與合約", "リフォーム見積・契約チェック"),
@@ -189,7 +189,7 @@ export function RenoQuoteCard({ design, plan, fp, lang, locked, mepBom }: { desi
             <div className="elec-table-wrap"><table className="elec-table">
               <thead><tr><th>{t(C.cat)}</th><th className="num">{t(C.quoted)}</th><th className="num">{t(C.needs)}</th><th className="num">{t(C.unit)}{cn ? " (¥)" : ""}</th><th className="num">{t(C.amount)}{cn ? " (¥)" : ""}</th></tr></thead>
               <tbody>
-                {r.rows.map((row) => {
+                {(cn ? [...r.rows].sort((a, b) => Number((b.quoted > 0 || b.amount > 0)) - Number((a.quoted > 0 || a.amount > 0))) : r.rows).map((row) => {
                   const unitSuffix =
                     row.unit === "m2"
                       ? " ㎡"

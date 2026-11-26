@@ -29,6 +29,7 @@ import { FeedbackWidget } from "./Feedback";
 import { QuoteGloss } from "./QuoteGloss";
 import { PanelHeader, SegmentedTabs } from "./PanelPrimitives";
 import { explainBudget } from "@/lib/home/budgetExplain";
+import { isDomesticMarket } from "@/lib/home/markets";
 import { dedupeChatArtifacts } from "@/lib/home/conversation";
 import type { AgentEvent, Budget, CatalogItem, ChatArtifact, ComplianceIssue, Design, Finishes, Floorplan, ImportedFloorplan, Lang, Market, MepRegionCode, Placement, ToolTrace, UtilityPoint } from "@/lib/home/types";
 import type { TilingSettings } from "@/lib/home/tiling/types";
@@ -223,7 +224,7 @@ class SceneBoundary extends Component<{ fallback: ReactNode; children: ReactNode
   render() { return this.state.failed ? this.props.fallback : this.props.children; }
 }
 
-const isCn = (code?: string | null) => String(code ?? "").trim().toUpperCase() === "CN";
+const isCn = (code?: string | null) => isDomesticMarket(code);
 
 const COPILOT_CAPSULES_CN: { id: string; label: Record<Lang, string>; prompt: Record<Lang, string> }[] = [
   {
@@ -2234,7 +2235,7 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
             )}
             {design.messages.map((m, i) => (
               <div key={i}>
-                <Bubble role={m.role} content={m.content} tools={m.tools} lang={lang} rooms={m.rooms?.map(roomName)} onlyLabel={t("scopeOnly")} />
+                <Bubble role={m.role} content={m.content} tools={m.tools} lang={lang} market={design.market} rooms={m.rooms?.map(roomName)} onlyLabel={t("scopeOnly")} />
                 {m.artifacts && resultButtons(m.artifacts)}
               </div>
             ))}
@@ -2242,8 +2243,8 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
         )}
         {pending && (
           <>
-            <Bubble role="user" content={pending.user} lang={lang} rooms={pending.rooms?.map(roomName)} onlyLabel={t("scopeOnly")} />
-            <Bubble role="assistant" content={pending.streamed ?? ""} tools={pending.tools} lang={lang} working={pending.streamed ? undefined : t("thinking")} streaming since={pending.since} />
+            <Bubble role="user" content={pending.user} lang={lang} market={design.market} rooms={pending.rooms?.map(roomName)} onlyLabel={t("scopeOnly")} />
+            <Bubble role="assistant" content={pending.streamed ?? ""} tools={pending.tools} lang={lang} market={design.market} working={pending.streamed ? undefined : t("thinking")} streaming since={pending.since} />
             {resultButtons(pending.artifacts)}
           </>
         )}
@@ -2620,17 +2621,6 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
         }
       : null;
 
-    const domesticRowHow = (row: (typeof budgetRows)[number]): string => {
-      if (!cn) return row.how;
-      if (row.key === "goods") return `${b.lines.length} 件，工厂直采参考价合计 ¥${Math.round(b.goodsCny).toLocaleString("en")}（含佛山/顺德/东莞/中山等大湾区源头工厂）。`;
-      if (row.key === "inland") return `工厂装车发运、国内干线中转与楼栋入户搬运估算：¥${Math.round(b.originCny).toLocaleString("en")}。`;
-      if (row.key === "freight") return `国内家具专线物流（约 ${b.cbm} m³，${b.freightMode === "LCL" ? "国内专线拼车" : "国内专车直达"}）：¥${Math.round(b.shippingCny).toLocaleString("en")}。`;
-      if (row.key === "insurance") return `国内运输保价险：¥${Math.round(b.insuranceCny).toLocaleString("en")}。`;
-      if (row.key === "assembly") return `${b.assemblyItems} 件拆装家具上门安装：¥${Math.round(b.assemblyCny).toLocaleString("en")}。`;
-      if (row.key === "lead") return `排产周期（${b.leadDays} 天）+ 国内专线物流与预约入户（${b.shipDays} 天）。`;
-      return row.how;
-    };
-
     return (
       <div className="wb-drawer-stack inspector" aria-label={t("workspaceDetails")}>
         {/* Unified Whole-Home Budget Dark Card */}
@@ -2692,6 +2682,8 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
                       ? t("freightCn")
                       : cn && row.key === "inland"
                       ? t("inlandCn")
+                      : cn && row.key === "duty"
+                      ? t("dutyCn")
                       : cn && row.key === "lead"
                       ? t("leadCn")
                       : t(row.key);
@@ -2706,7 +2698,7 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
                         </span>
                         <b>{row.cny !== undefined ? fmt(row.cny) : `${b.leadDays} + ${b.shipDays} ${t("days")}`}</b>
                       </summary>
-                      <p>{cn ? domesticRowHow(row) : gloss(row.how, lang, glossSeen)}</p>
+                      <p>{cn ? row.how : gloss(row.how, lang, glossSeen)}</p>
                     </details>
                   );
                 })}
@@ -2830,14 +2822,14 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
               onSave={(household) => patch({ household })}
               rooms={readyPlan?.rooms.filter((r) => r.kind === "bedroom" || r.kind === "other" || r.kind === "living").map((r) => ({ id: r.id, name: r.name[lang] }))}
             />
-            <AdvisoryCard lang={lang} t={t} />
+            <AdvisoryCard lang={lang} t={t} market={design.market} />
           </div>
         )}
 
         {visitedTabs.has("order") && (
           <div className="inspector-panel" data-tab="order" hidden={tab !== "order"}>
             <div data-demo-target="factory-sync-panel">
-              <FactoryFulfillmentCard designId={design.id} lang={lang} variant="drawer" />
+              <FactoryFulfillmentCard designId={design.id} lang={lang} variant="drawer" market={design.market} />
             </div>
             {design.placements.length > 0 && flow && market ? (
               <>

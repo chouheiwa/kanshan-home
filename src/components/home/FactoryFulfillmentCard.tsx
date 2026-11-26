@@ -3,6 +3,7 @@
 // 佛山工厂实时履约进度卡片：挂载于 Studio 右侧「落单」抽屉与 /d/[id] 导出页。
 // 通过 GET /api/designs/[id]/factory-progress 无刷新拉取佛山车间 6 阶段排产进度与审计流水。
 import { useCallback, useEffect, useState } from "react";
+import { isDomesticMarket } from "@/lib/home/markets";
 import type { Lang } from "@/lib/home/types";
 
 type StageKey = "confirmed" | "cutting" | "edge_banding" | "qc_passed" | "packed" | "shipped";
@@ -48,8 +49,20 @@ const STAGES: { key: StageKey; label: Record<Lang, string> }[] = [
   { key: "shipped", label: { en: "Shipped", "zh-Hans": "已装船出海", "zh-Hant": "已裝船出海", ja: "出航済み" } },
 ];
 
+const STAGES_CN: { key: StageKey; label: Record<Lang, string> }[] = [
+  { key: "confirmed", label: { en: "Confirmed", "zh-Hans": "已确认", "zh-Hant": "已確認", ja: "受注確定" } },
+  { key: "cutting", label: { en: "Cutting", "zh-Hans": "开料下料", "zh-Hant": "開料下料", ja: "板材カット" } },
+  { key: "edge_banding", label: { en: "Edge Band", "zh-Hans": "封边打孔", "zh-Hant": "封邊打孔", ja: "エッジ・加工" } },
+  { key: "qc_passed", label: { en: "QC Passed", "zh-Hans": "质检通过", "zh-Hant": "質檢通過", ja: "検品合格" } },
+  { key: "packed", label: { en: "Protective Pack", "zh-Hans": "防撞打包", "zh-Hant": "防撞打包", ja: "保護梱包" } },
+  { key: "shipped", label: { en: "Line Dispatched", "zh-Hans": "专线发运", "zh-Hant": "專線發運", ja: "国内発送済み" } },
+];
+
 const STAGE_LABEL_MAP: Record<string, Record<Lang, string>> = Object.fromEntries(
   STAGES.map((s) => [s.key, s.label]),
+);
+const STAGE_LABEL_MAP_CN: Record<string, Record<Lang, string>> = Object.fromEntries(
+  STAGES_CN.map((s) => [s.key, s.label]),
 );
 
 const L = {
@@ -119,6 +132,18 @@ const L = {
     "zh-Hant": "匯出脫敏中文詢價單發俾佛山合作廠（或加入同屋苑拼單），工廠喺 /factory 確認接單並推進開料、封邊、質檢、裝船後，6 道工序進度會即時同步返嚟。",
     ja: "匿名化された中国語見積依頼書を仏山工場へ送信（または近隣まとめ注文へ参加）し、/factory で受注確定すると6工程の進捗がリアルタイム同期されます。",
   },
+  emptyDescCn: {
+    en: "Export your anonymized Chinese RFQ and send it to a Foshan partner factory (or join a compound group buy). Once confirmed in /factory, all 6 production milestones and CNC nesting yields sync back here live.",
+    "zh-Hans": "导出脱敏中文询价单发给佛山合作厂（或加入同小区团购拼单），工厂在 /factory 确认接单并推进开料、封边、质检、国内专线发运后，6 道工序进度与板材利用率会实时同步回这里。",
+    "zh-Hant": "匯出脫敏中文詢價單發俾佛山合作廠（或加入同小區團購拼單），工廠喺 /factory 確認接單並推進開料、封邊、質檢、國內專線發運後，6 道工序進度會即時同步返嚟。",
+    ja: "匿名化された中国語見積依頼書を仏山工場へ送信し、/factory で受注確定すると国内直納までの6工程がリアルタイム同期されます。",
+  },
+  etaCn: {
+    en: "Est. {days}d dispatch",
+    "zh-Hans": "预计 {days} 天发车",
+    "zh-Hant": "預計 {days} 日發車",
+    ja: "発送まで約 {days} 日",
+  },
   exportRfqLink: {
     en: "View RFQ & Export Sheet ↗",
     "zh-Hans": "查看中文询价单 ↗",
@@ -155,20 +180,24 @@ function formatTime(iso: string): string {
   return `${mm}-${dd} ${hh}:${mi}`;
 }
 
-function stageText(stage: string | null, lang: Lang): string {
+function stageText(stage: string | null, lang: Lang, domestic = false): string {
   if (!stage) return "";
-  return STAGE_LABEL_MAP[stage]?.[lang] ?? stage;
+  return (domestic ? STAGE_LABEL_MAP_CN : STAGE_LABEL_MAP)[stage]?.[lang] ?? stage;
 }
 
 export function FactoryFulfillmentCard({
   designId,
   lang,
   variant = "drawer",
+  market,
 }: {
   designId: string;
   lang: Lang;
   variant?: "drawer" | "export";
+  market?: string;
 }) {
+  const cn = isDomesticMarket(market);
+  const stages = cn ? STAGES_CN : STAGES;
   const [orders, setOrders] = useState<FactoryOrderProgress[]>([]);
   const [loaded, setLoaded] = useState(false);
   const [syncing, setSyncing] = useState(false);
@@ -253,7 +282,7 @@ export function FactoryFulfillmentCard({
       {loaded && !error && orders.length === 0 && (
         <div className="s3-sync-empty" data-testid="factory-progress-empty">
           <div className="s3-sync-empty-title">{t("emptyTitle")}</div>
-          <p className="s3-sync-empty-desc">{t("emptyDesc")}</p>
+          <p className="s3-sync-empty-desc">{t(cn ? "emptyDescCn" : "emptyDesc")}</p>
           <div className="s3-sync-empty-actions no-print">
             {variant === "drawer" && (
               <a className="s3-sync-btn" href={`/d/${designId}`} target="_blank" rel="noreferrer">
@@ -280,7 +309,7 @@ export function FactoryFulfillmentCard({
                 </div>
                 <div className="s3-sync-order-meta">
                   <span className="s3-sync-stage-pill" data-stage={ord.stage}>
-                    {stageText(ord.stage, lang)} · {t("stepOf").replace("{cur}", String(ord.stageIndex + 1)).replace("{total}", String(ord.totalStages))}
+                    {stageText(ord.stage, lang, cn)} · {t("stepOf").replace("{cur}", String(ord.stageIndex + 1)).replace("{total}", String(ord.totalStages))}
                   </span>
                 </div>
               </div>
@@ -289,13 +318,13 @@ export function FactoryFulfillmentCard({
                 <strong>{ord.title}</strong>
                 <span className="s3-sync-order-sub">
                   {t("items").replace("{n}", String(ord.itemCount))}
-                  {ord.etaDays !== null ? ` · ${t("eta").replace("{days}", String(ord.etaDays))}` : ""}
+                  {ord.etaDays !== null ? ` · ${t(cn ? "etaCn" : "eta").replace("{days}", String(ord.etaDays))}` : ""}
                 </span>
               </div>
 
               {/* 6-Stage Responsive Horizontal Stepper */}
               <ol className="s3-sync-stepper" aria-label={t("title")}>
-                {STAGES.map((st, idx) => {
+                {stages.map((st, idx) => {
                   const state = idx < ord.stageIndex ? "done" : idx === ord.stageIndex ? "current" : "upcoming";
                   return (
                     <li key={st.key} className={`s3-sync-step ${state}`} data-stage-step={st.key} data-state={state}>
@@ -328,8 +357,8 @@ export function FactoryFulfillmentCard({
                         <div className="s3-sync-event-line">
                           <strong>{ev.actorName}</strong>
                           <span className="s3-sync-event-arrow">
-                            {ev.fromStage ? `${stageText(ev.fromStage, lang)} → ` : ""}
-                            <b>{stageText(ev.toStage, lang)}</b>
+                            {ev.fromStage ? `${stageText(ev.fromStage, lang, cn)} → ` : ""}
+                            <b>{stageText(ev.toStage, lang, cn)}</b>
                           </span>
                           <time className="s3-sync-event-time">{formatTime(ev.createdAt)}</time>
                         </div>

@@ -45,7 +45,7 @@ export function shareArticle(d: Design, lang: "zh-Hans" | "en"): { title: string
         `- 国内线下展厅同类参考约 ${money(b.retailLowLocal)}–${money(b.retailHighLocal)}${b.savingPct > 0 ? `，估计省 ${b.savingPct}%` : ""}`,
         "",
         "## 排产与入住时间线",
-        `从询价复尺到环保通风入住约 ${tl.totalDays} 天：工厂排产最长 ${b.leadDays} 天，国内专线发运 ${b.shipDays} 天，0 海关清关等待。${tl.fromMoveIn ? `计划 ${tl.moveIn} 入住，最晚 ${tl.latestRfq} 启动询价复尺。` : ""}`,
+        `从询价复尺到环保通风入住约 ${tl.totalDays} 天：工厂排产最长 ${b.leadDays} 天，国内专线发运 ${b.shipDays} 天，境内直发无需跨境等待。${tl.fromMoveIn ? `计划 ${tl.moveIn} 入住，最晚 ${tl.latestRfq} 启动询价复尺。` : ""}`,
         "",
         ...(tips.length ? ["## 下单前避坑与国标红线提醒", ...tips.map((x) => `- ${x}`), ""] : []),
         ...(notes.length ? ["## 知乎上的过来人经验", ...notes.flatMap((n) => [`> ${n.quote}`, `> —— @${n.author}（${n.url}）`, ""])] : []),

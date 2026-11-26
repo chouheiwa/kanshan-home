@@ -31,6 +31,7 @@ const r2 = (n: number) => Math.round(n * 100) / 100;
 const r3 = (n: number) => Math.round(n * 1000) / 1000;
 
 export const MARKET_SOLAR_PROFILES: Record<string, MarketSolarProfile> = {
+  CN: { code: "CN", latitude: 31.2, climate: "subtropical", peakDirectLux: 82000, peakDiffuseLux: 15000, westSunHeatSeverity: 1.15 },
   SG: { code: "SG", latitude: 1.35, climate: "equatorial", peakDirectLux: 88000, peakDiffuseLux: 16500, westSunHeatSeverity: 1.25 },
   MY: { code: "MY", latitude: 3.14, climate: "equatorial", peakDirectLux: 86000, peakDiffuseLux: 16000, westSunHeatSeverity: 1.25 },
   AU: { code: "AU", latitude: -33.87, climate: "temperate", peakDirectLux: 92000, peakDiffuseLux: 15000, westSunHeatSeverity: 1.15 },
