@@ -12,7 +12,7 @@ import {
 import { resolveMepOrigins, type ResolvedOrigin } from "../mep/origins";
 import type { CatalogItem, ElectricSettings, Floorplan, I18n, Placement, UtilityPoint } from "../types";
 import { groupCircuits, sizeCircuit, type Sizing } from "./circuits";
-import { electricPoints, type ElecPoint } from "./fixtures";
+import { CEILING_FIXTURE_DROP_M, electricPoints, type ElecPoint } from "./fixtures";
 import { CLASS_LABEL, DEVICE_LABEL, tr, type CircuitClass, type DeviceKind } from "./labels";
 import { buildNetwork, INSET, LANE_PITCH, routeTree, sweepHorizontalBends, type P3 } from "./routing";
 import { DROP_LIMIT, SIMULTANEITY, marketVoltage, resolveElectric, type ResolvedElectric } from "./settings";
@@ -220,7 +220,13 @@ export function electricalPlan(input: PlanInput): ElectricalPlan {
       placeAps: s.smartLevel === "wireless",
       protocol: s.protocol,
     });
-    for (const ap of wireless.aps) points.push(ap);
+    for (const ap of wireless.aps) {
+      points.push({
+        ...ap,
+        roomName: fp.rooms.find((r) => r.id === ap.roomId)?.name,
+        h: Math.round((s.ceilingH - CEILING_FIXTURE_DROP_M) * 1000) / 1000,
+      });
+    }
   }
   if (s.smartLevel === "wired") {
     issues.push({ level: "info", code: "wired_bus", message: tr(
@@ -241,7 +247,8 @@ export function electricalPlan(input: PlanInput): ElectricalPlan {
   const drafts = groupCircuits(points.filter((p) => p.cls !== "data"), roomOrder, { acType: s.acType });
 
   let floorLaneSeq = 0;
-  let ceilLaneSeq = 0;
+  let lightLaneSeq = 0;
+  let ceilPowerLaneSeq = 0;
   const circuits: Circuit[] = drafts.map((draft, i) => {
     const id = `C${i + 1}`;
     for (const p of draft.points) p.circuitId = id;
@@ -249,7 +256,7 @@ export function electricalPlan(input: PlanInput): ElectricalPlan {
     const base = { id, cls: draft.cls, points: draft.points.map((p) => p.id), rooms: [...new Set(draft.points.map((p) => p.roomId))] };
     const isLighting = draft.cls === "lighting";
     const useFloorBand = (s.routingMode === "water_top_elec_floor" || s.routingMode === "point_to_point") && !isLighting;
-    const laneIdx = useFloorBand ? floorLaneSeq++ : ceilLaneSeq++;
+    const laneIdx = useFloorBand ? floorLaneSeq++ : isLighting ? lightLaneSeq++ : ceilPowerLaneSeq++;
 
     if (!panel || panel.roomId === s.shelterRoomId) {
       return {
@@ -271,9 +278,15 @@ export function electricalPlan(input: PlanInput): ElectricalPlan {
     const col = laneIdx % 5;
     const row = Math.floor(laneIdx / 5);
     const insetM = INSET + col * LANE_PITCH;
+    // Vertical ceiling strata per GB/T 50786-2012 & GB/T 50106-2010 (电上水下 + 热上冷下):
+    // - Lighting conduits (WL / PVC20-CE): H - 0.045m .. H - 0.08m (top ceiling cavity, strictly ABOVE lamps at H - 0.16m)
+    // - Overhead power (WX / all_top): H - 0.10m - row * 28mm (below lighting, strictly ABOVE hot water at H - 0.22m)
+    // - Hot water RH: H - 0.22m | HVAC refrigerant: H - 0.28m | Cold water J: H - 0.34m | Weak-power data: H - 0.45m
     const bandY = useFloorBand
       ? 0.03 + row * LANE_PITCH
-      : Math.max(1.95, s.ceilingH - 0.1 - row * LANE_PITCH);
+      : isLighting
+        ? Math.round(Math.min(s.ceilingH - 0.03, Math.max(s.ceilingH - 0.08, s.ceilingH - 0.045 - row * LANE_PITCH)) * 1000) / 1000
+        : Math.round(Math.max(1.95, s.ceilingH - 0.1 - row * LANE_PITCH) * 1000) / 1000;
 
     const net = buildNetwork(fp, idx, draft.points, {
       H: s.ceilingH,
@@ -343,7 +356,7 @@ export function electricalPlan(input: PlanInput): ElectricalPlan {
     };
   }
 
-  // 5. 多联机（System 3/4）或风管机：冷媒管路由（从空调外机到各室内机，走顶 H - 0.14m）
+  // 5. 多联机（System 3/4）或风管机：冷媒管路由（从空调外机到各室内机，走顶 H - 0.28m，位于热水 RH H-0.22m 与冷水 J H-0.34m 之间，避开顶灯 H-0.16m）
   let refrigerant: RefrigerantRun | undefined;
   const acIndoor = points.filter((p) => p.device === "ac");
   if ((s.acType === "multi" || s.acType === "ducted") && acIndoor.length) {
@@ -353,8 +366,8 @@ export function electricalPlan(input: PlanInput): ElectricalPlan {
       install: s.install,
       shelter: s.shelterRoomId,
       panel: acOutdoors[0] ? refOrigin : undefined,
-      bandY: Math.max(2.05, s.ceilingH - 0.14),
-      insetM: INSET + LANE_PITCH * 2,
+      bandY: Math.max(1.98, Math.round((s.ceilingH - 0.28) * 1000) / 1000),
+      insetM: INSET + LANE_PITCH * 3,
     });
     const root = refNet.deviceNode.get(refOrigin.id);
     if (root !== undefined) {
