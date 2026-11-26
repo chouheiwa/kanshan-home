@@ -223,6 +223,56 @@ class SceneBoundary extends Component<{ fallback: ReactNode; children: ReactNode
   render() { return this.state.failed ? this.props.fallback : this.props.children; }
 }
 
+const isCn = (code?: string | null) => String(code ?? "").trim().toUpperCase() === "CN";
+
+const COPILOT_CAPSULES_CN: { id: string; label: Record<Lang, string>; prompt: Record<Lang, string> }[] = [
+  {
+    id: "cn-family-budget",
+    label: {
+      "zh-Hans": "国内三房零穿模配家 + 算全屋人民币总预算",
+      "zh-Hant": "國內三房零穿模配家 + 算全屋人民幣總預算",
+      en: "CN 3-bed zero-clipping layout + RMB whole-home budget",
+      ja: "中国3LDKゼロ干渉配置＋人民元総額を算出",
+    },
+    prompt: {
+      "zh-Hans": "家里是国内三房户型，帮我按零穿模标准配齐客厅和主卧家具，并用确定性引擎核算全屋人民币总预算（含佛山工厂直采、国内专线物流入户与上门安装）。",
+      "zh-Hant": "屋企係國內三房戶型，幫我按零穿模標準配齊客廳同主臥傢俬，並用確定性引擎核算全屋人民幣總預算（含佛山工廠直採與國內專線入戶安裝）。",
+      en: "Furnish our Mainland China 3-bedroom living room and master bedroom with zero-clipping placement, then calculate the deterministic RMB whole-home budget (Foshan factory-direct + domestic dedicated-line delivery & installation).",
+      ja: "中国本土3LDKのリビングと主寝室をゼロ干渉で配置し、仏山工場直買＋国内専用便搬入・設置込みの人民元総額を確定計算してください。",
+    },
+  },
+  {
+    id: "cn-master-wardrobe-enf",
+    label: {
+      "zh-Hans": "主卧加 L 型 ENF 定制衣柜并出佛山开料单",
+      "zh-Hant": "主臥加 L 型 ENF 訂造衣櫃並出佛山開料單",
+      en: "Add L-shaped ENF master wardrobe + Foshan cutlist",
+      ja: "主寝室にL字ENF造作衣類収納＋仏山板取り表を作成",
+    },
+    prompt: {
+      "zh-Hans": "在主卧设计一套 L 型通顶 ENF 环保等级定制衣柜，并按佛山 1220×2440 mm 标准大板与 4 mm 锯路损耗生成二维开料单、板材利用率与人民币直采价。",
+      "zh-Hant": "喺主臥設計一套 L 型到頂 ENF 環保等級訂造衣櫃，按佛山 1220×2440 mm 標準大板同 4 mm 鋸路損耗生成開料單、板材利用率與人民幣直採價。",
+      en: "Design a full-height L-shaped ENF custom wardrobe in the master bedroom and generate a Foshan 1220×2440 mm 2D board nesting cutlist with 4 mm kerf and RMB factory-direct pricing.",
+      ja: "主寝室に天井までのL字ENF造作ワードローブを追加し、仏山1220×2440mm規格・鋸刃4mmの板取り表と人民元直買価格を算出してください。",
+    },
+  },
+  {
+    id: "cn-pitfalls-groupbuy",
+    label: {
+      "zh-Hans": "核查国内水电/燃气/环保避坑与小区团购省钱",
+      "zh-Hant": "核查國內水電/燃氣/環保避坑與小區團購慳錢",
+      en: "Audit CN MEP/gas/ENF pitfalls & compound group-buy savings",
+      ja: "中国国内の水電・ガス・環境基準チェックと共同購入節約額",
+    },
+    prompt: {
+      "zh-Hans": "请核查当前方案的国内水电（国标 220V / GB/T 50786）、燃气厨房安全与 ENF 环保避坑项，调取知乎过来人原话核对，并估算同小区 3 户团购工厂拼单能省多少钱。",
+      "zh-Hant": "請核查目前方案嘅國內水電（國標 220V）、燃氣廚房安全與 ENF 環保避坑項，調取知乎過來人原話核對，並估算同小區 3 戶團購拼單可以慳幾多錢。",
+      en: "Audit Mainland China electrical/plumbing (GB/T 50786), gas kitchen safety, and ENF eco-grade pitfalls with verbatim Zhihu experience checks, and estimate savings for a 3-household compound group buy.",
+      ja: "中国国内の電気配管・ガス・ENF環境基準のリスクを知乎の実体験照合で点検し、同マンション3世帯共同購入での節約額を試算してください。",
+    },
+  },
+];
+
 const COPILOT_CAPSULES: { id: string; label: Record<Lang, string>; prompt: Record<Lang, string> }[] = [
   {
     id: "sg-family-gst",
@@ -310,13 +360,21 @@ const CAPSULE_META: Record<string, Record<Lang, string>> = {
   },
 };
 
-function engineStepLabel(toolName: string, lang: Lang): string {
+function engineStepLabel(toolName: string, lang: Lang, marketCode?: string): string {
+  const cn = isCn(marketCode);
   if (lang === "zh-Hans") {
     if (toolName === "place_item" || toolName === "place_items") return "3D 零穿模摆放";
-    if (toolName === "get_budget" || toolName === "fit_budget") return "确定性引擎核算 9% GST 到岸价";
+    if (toolName === "get_budget" || toolName === "fit_budget") {
+      return cn ? "确定性引擎核算国内直采总预算" : "确定性引擎核算 9% GST 到岸价";
+    }
     if (toolName === "add_cabinet" || toolName === "auto_cabinets" || toolName === "get_cabinet_bom") return "佛山 1220×2440 开料排料";
     if (toolName === "zhihu_experience" || toolName === "zhihu_perspectives") return "知乎原话逐字核对";
-    if (toolName === "pool_estimate") return "同楼盘拼柜省钱核算";
+    if (toolName === "pool_estimate") return cn ? "同小区团购阶梯价核算" : "同楼盘拼柜省钱核算";
+  }
+  if (cn && (toolName === "get_budget" || toolName === "fit_budget")) {
+    if (lang === "zh-Hant") return "確定性引擎核算國內直採總預算";
+    if (lang === "ja") return "確定エンジンで国内直買総額を算出";
+    return "Deterministic domestic direct-sourcing total";
   }
   return TOOL_LABEL[toolName]?.[lang] ?? toolName;
 }
@@ -327,11 +385,13 @@ function LiveToolProgressBar({
   since,
   streamed,
   lang,
+  marketCode,
 }: {
   tools: ToolTrace[];
   since: number;
   streamed: boolean;
   lang: Lang;
+  marketCode?: string;
 }) {
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
@@ -354,7 +414,7 @@ function LiveToolProgressBar({
           <span key={`${tr.name}-${i}`} className="s3-copilot-step-pair">
             <span className="s3-copilot-arrow" aria-hidden="true">→</span>
             <span className={`s3-copilot-step ${tr.ok ? "done" : "fail"}`} title={tr.summary}>
-              {tr.ok ? "✓" : "✕"} {engineStepLabel(tr.name, lang)}
+              {tr.ok ? "✓" : "✕"} {engineStepLabel(tr.name, lang, marketCode)}
             </span>
           </span>
         ))}
@@ -377,6 +437,7 @@ const ChatComposer = memo(function ChatComposer(props: {
   scoped: string[];
   setScope: React.Dispatch<React.SetStateAction<string[]>>;
   lang: Lang;
+  marketCode?: string;
   locked: boolean;
   demoReadOnly?: boolean;
   hideCapsules?: boolean;
@@ -416,7 +477,7 @@ const ChatComposer = memo(function ChatComposer(props: {
             )}
           </div>
           <div className="s3-copilot-capsules-list">
-            {COPILOT_CAPSULES.map((c) => (
+            {(isCn(props.marketCode) ? COPILOT_CAPSULES_CN : COPILOT_CAPSULES).map((c) => (
               <button
                 key={c.id}
                 type="button"
@@ -2160,7 +2221,7 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
                   <Kanshan mood="wave" size={84} className="greeting-kanshan" alt={t("kanshan")} />
                   <div>
                     <h2>{t("chatWelcome")}</h2>
-                    <p className="kanshan-intro">{t("kanshanIntro")}</p>
+                    <p className="kanshan-intro">{t(isCn(design.market) ? "kanshanIntroCn" : "kanshanIntro")}</p>
                     <p>{t("chatWelcomeDetail")}</p>
                   </div>
                 </div>
@@ -2237,6 +2298,7 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
           since={pending.since}
           streamed={Boolean(pending.streamed)}
           lang={lang}
+          marketCode={design.market}
         />
       )}
       <ChatComposer
@@ -2245,6 +2307,7 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
         scoped={scoped}
         setScope={setScope}
         lang={lang}
+        marketCode={design.market}
         locked={locked}
         demoReadOnly={isDemoReadOnly || demo.active}
         hideCapsules={demo.active}
@@ -2542,6 +2605,7 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
     }
 
     // tool === "budget": Unified Whole-Home Budget Ledger + Checks/Audit + Order + Tools
+    const cn = isCn(design.market);
     const fbCount = Object.values(design.feedback ?? {}).reduce((s, f) => s + f.up + f.down + f.comments.length, 0);
     const orderBadge = design.quotes?.length ?? 0;
     const flow = market
@@ -2556,12 +2620,23 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
         }
       : null;
 
+    const domesticRowHow = (row: (typeof budgetRows)[number]): string => {
+      if (!cn) return row.how;
+      if (row.key === "goods") return `${b.lines.length} 件，工厂直采参考价合计 ¥${Math.round(b.goodsCny).toLocaleString("en")}（含佛山/顺德/东莞/中山等大湾区源头工厂）。`;
+      if (row.key === "inland") return `工厂装车发运、国内干线中转与楼栋入户搬运估算：¥${Math.round(b.originCny).toLocaleString("en")}。`;
+      if (row.key === "freight") return `国内家具专线物流（约 ${b.cbm} m³，${b.freightMode === "LCL" ? "国内专线拼车" : "国内专车直达"}）：¥${Math.round(b.shippingCny).toLocaleString("en")}。`;
+      if (row.key === "insurance") return `国内运输保价险：¥${Math.round(b.insuranceCny).toLocaleString("en")}。`;
+      if (row.key === "assembly") return `${b.assemblyItems} 件拆装家具上门安装：¥${Math.round(b.assemblyCny).toLocaleString("en")}。`;
+      if (row.key === "lead") return `排产周期（${b.leadDays} 天）+ 国内专线物流与预约入户（${b.shipDays} 天）。`;
+      return row.how;
+    };
+
     return (
       <div className="wb-drawer-stack inspector" aria-label={t("workspaceDetails")}>
         {/* Unified Whole-Home Budget Dark Card */}
         <div className="dark-card budget-card">
           <div className="row-between">
-            <span className="on-dark-muted small">{wholeHomeCost ? t("wholeHomeTotal") : t("landedTotal")}</span>
+            <span className="on-dark-muted small">{wholeHomeCost ? t("wholeHomeTotal") : t(cn ? "landedTotalCn" : "landedTotal")}</span>
             {(b.lines.length > 0 || issueCount > 0) && (
               <button type="button" className={`chip ${check.tone} chip-clickable`} onClick={() => selectTab("check")}>
                 {check.text}
@@ -2580,7 +2655,7 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
               </div>
               <div className="wb-ledger-buckets">
                 <div className="wb-ledger-row">
-                  <span><i style={{ background: WHOLE_HOME_COLORS[3] }} />{t("bucketFurniture")} · {count(looseItemCount, t("itemsN"), lang)}</span>
+                  <span><i style={{ background: WHOLE_HOME_COLORS[3] }} />{t(cn ? "bucketFurnitureCn" : "bucketFurniture")} · {count(looseItemCount, t("itemsN"), lang)}</span>
                   <b>{fmtLocalVal(wholeHomeCost.furnitureLocal)}</b>
                 </div>
                 <div className="wb-ledger-row">
@@ -2602,7 +2677,7 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
           {b.totalLocal > 0 && (
             <details className="wb-crossborder-details">
               <summary>
-                <span>{t("crossBorderDetail")}</span>
+                <span>{t(cn ? "crossBorderDetailCn" : "crossBorderDetail")}</span>
                 <b>{fmtLocalVal(b.totalLocal)}</b>
               </summary>
               {market && <BudgetExtras b={b} market={market} lang={lang} t={t} />}
@@ -2613,17 +2688,25 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
                       ? t("cabinetGoodsOnly")
                       : row.key === "goods" && looseItemCount > 0 && cabinetCount > 0
                       ? t("furnAndCabGoods")
+                      : cn && row.key === "freight"
+                      ? t("freightCn")
+                      : cn && row.key === "inland"
+                      ? t("inlandCn")
+                      : cn && row.key === "lead"
+                      ? t("leadCn")
                       : t(row.key);
                   return (
                     <details key={row.key}>
                       <summary>
                         <span>
-                          {gloss(rowTitle, lang, glossSeen)}
-                          {row.key === "freight" && <> · {fmtVolume(b.cbm, units)} · {gloss(freightLabel(b, t), lang, glossSeen)}</>}
+                          {cn ? rowTitle : gloss(rowTitle, lang, glossSeen)}
+                          {row.key === "freight" && (
+                            <> · {fmtVolume(b.cbm, units)} · {cn ? freightLabel(b, t, design.market) : gloss(freightLabel(b, t), lang, glossSeen)}</>
+                          )}
                         </span>
                         <b>{row.cny !== undefined ? fmt(row.cny) : `${b.leadDays} + ${b.shipDays} ${t("days")}`}</b>
                       </summary>
-                      <p>{gloss(row.how, lang, glossSeen)}</p>
+                      <p>{cn ? domesticRowHow(row) : gloss(row.how, lang, glossSeen)}</p>
                     </details>
                   );
                 })}
@@ -2759,13 +2842,13 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
             {design.placements.length > 0 && flow && market ? (
               <>
                 <TimelineCard {...flow} />
-                <FreightQuoteCard {...flow} />
+                {!cn && <FreightQuoteCard {...flow} />}
                 <PoolCard {...flow} />
                 {design.estateId && <GroupOrderCard designId={design.id} estateId={design.estateId} market={market} lang={lang} locked={locked} />}
                 <QuotesCard {...flow} />
               </>
             ) : (
-              <div className="soft-card"><p className="muted small">{t("orderTabEmpty")}</p></div>
+              <div className="soft-card"><p className="muted small">{t(cn ? "orderTabEmptyCn" : "orderTabEmpty")}</p></div>
             )}
           </div>
         )}
@@ -2793,7 +2876,7 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
             )}
           </div>
         )}
-        <p className="muted tiny" style={{ margin: "2px 4px" }}>{t("sample")}</p>
+        <p className="muted tiny" style={{ margin: "2px 4px" }}>{t(cn ? "sampleCn" : "sample")}</p>
       </div>
     );
   }

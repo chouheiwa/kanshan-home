@@ -203,15 +203,158 @@ const STEPS: Record<Lang, string[]> = {
   ],
 };
 
+const isCn = (code?: string | null) => String(code ?? "").trim().toUpperCase() === "CN";
+
+const L_CN: Partial<Record<keyof typeof L, Record<Lang, string>>> = {
+  villaTitle: {
+    en: "Whole-Building Per-Floor Budget & Domestic Dedicated-Truck Dispatch Manifest",
+    "zh-Hans": "整栋分层预算与国内专车发运单",
+    "zh-Hant": "整棟分層預算與國內專車發運單",
+    ja: "建物全体 階別予算＆中国国内チャーター便発送明細",
+  },
+  villaMarksTitle: {
+    en: "Foshan Floor-Tagged Carton Labels (sorted B1 → 1F → 2F → 3F for direct floor delivery)",
+    "zh-Hans": "佛山车间分层分箱标签示例（按 B1 → 1F → 2F → 3F 排序，入户直达楼层）",
+    "zh-Hant": "佛山車間分層分箱標籤示例（按 B1 → 1F → 2F → 3F 排序，入戶直達樓層）",
+    ja: "仏山工場 階別梱包ラベル例（B1→1F→2F→3F順・搬入先階を明記）",
+  },
+  total: {
+    en: "Estimated whole-home budget (factory-direct + in-home installation)",
+    "zh-Hans": "预计整屋总预算（工厂直采+入户安装）",
+    "zh-Hant": "預計整屋總預算（工廠直採+入戶安裝）",
+    ja: "家全体の概算総額（工場直買＋搬入設置込み）",
+  },
+  inland: {
+    en: "Domestic dedicated-line logistics & carry-in",
+    "zh-Hans": "国内专线物流与入户搬运",
+    "zh-Hant": "國內專線物流與入戶搬運",
+    ja: "国内専用便・搬入費",
+  },
+  freight: {
+    en: "Domestic dedicated-line + delivery",
+    "zh-Hans": "国内专线物流 + 入户",
+    "zh-Hant": "國內專線物流 + 入戶",
+    ja: "国内専用便＋搬入",
+  },
+  lead: {
+    en: "Production + domestic logistics",
+    "zh-Hans": "排产+国内物流周期",
+    "zh-Hant": "排產+國內物流週期",
+    ja: "生産＋国内物流期間",
+  },
+  lcl: { en: "domestic LTL line", "zh-Hans": "国内专线拼车", "zh-Hant": "國內專線拼車", ja: "国内混載便" },
+  fclOwn: { en: "domestic dedicated truck", "zh-Hans": "国内专车直达", "zh-Hant": "國內專車直達", ja: "国内チャーター便" },
+  disclaimer: {
+    en: "Catalog, factories, reference prices, domestic logistics and installation fees are sample data for demonstration. Confirm final quotes and lead times with the factory before ordering.",
+    "zh-Hans": "目录、工厂、参考价、国内专线物流与上门安装费均为示意数据，仅作演示。下单前请与佛山工厂及物流核实最终报价与工期。",
+    "zh-Hant": "目錄、工廠、參考價、國內專線物流與上門安裝費均為示意數據，僅作演示。落單前請與工廠及物流確認最終報價。",
+    ja: "カタログ・工場・参考価格・国内物流・設置費はデモ用サンプルです。発注前に工場および運送会社へ最終見積をご確認ください。",
+  },
+};
+
+const STEPS_CN: Record<Lang, string[]> = {
+  en: [
+    "Send each Foshan / GBA factory its RFQ below (WeChat or email). Ask for real photos, swatches, and ENF/E0 board reports.",
+    "Compare factory quotes; confirm production lead time, packaging protection, and CCC (3C) certification for lighting.",
+    "Pay a deposit (typically 30%) and confirm on-site final measurements for custom cabinets.",
+    "Inspect factory photos/videos before dispatch; arrange domestic dedicated-line logistics with edge protection.",
+    "Pay the balance, schedule carry-in delivery, and complete on-site installation & snagging inspection.",
+  ],
+  "zh-Hans": [
+    "把下面的询价单逐张发给对应佛山 / 大湾区工厂（微信或邮件），索要实拍图、面料/木皮小样与 ENF/E0 环保检测报告。",
+    "比较工厂回价，确认排产周期、防撞包装方案；灯具与带电件确认国家 CCC（3C）认证。",
+    "支付定金（一般 30%），涉及全屋定制柜提前约好上门复尺并签字确认图纸。",
+    "工厂完工后按验货清单发实拍视频核对，确认无误后安排国内家具专线物流发车。",
+    "支付尾款、预约专车送货入户与师傅上门安装，验收合格后签收。",
+  ],
+  "zh-Hant": [
+    "將下面嘅詢價單逐張發俾佛山／大灣區工廠，索取實拍圖、材料小樣同 ENF/E0 環保報告。",
+    "比較工廠回價，確認排產周期同包裝；燈具確認國家 CCC（3C）認證。",
+    "付訂金（一般 30%），全屋訂造櫃約好上門覆尺並確認圖紙。",
+    "完工後按驗貨清單睇實拍確認，再安排國內專線物流發車。",
+    "付尾款、預約送貨入戶同上門安裝，驗收無誤後簽收。",
+  ],
+  ja: [
+    "下の見積依頼書を仏山・大湾区の各工場へ送り、実物写真・素材サンプル・ENF/E0環境証明を依頼します。",
+    "見積を比較し、生産期間・梱包保護・照明器具のCCC（3C）認証を確認します。",
+    "手付金（通常30%）を支払い、造作収納は現地最終採寸を確定します。",
+    "出荷前に検品リスト沿った写真・動画を確認し、中国国内家具専用便を手配します。",
+    "残金精算後、搬入と現地組立設置を行い検収を完了します。",
+  ],
+};
+
+const STEP_LABEL_CN: Partial<Record<keyof typeof STEP_LABEL, Record<Lang, string>>> = {
+  warehouse: { en: "Factory QA & dispatch prep", "zh-Hans": "厂区质检备货", "zh-Hant": "廠區質檢備貨", ja: "工場検品・出荷準備" },
+  depart: { en: "Domestic line departs", "zh-Hans": "国内专线发车", "zh-Hant": "國內專線發車", ja: "国内専用便出発" },
+  arrive: { en: "Arrives at city hub", "zh-Hans": "抵达同城配送站", "zh-Hant": "抵達同城配送站", ja: "市内配送拠点到着" },
+  deliver: { en: "Carry-in delivery & installation", "zh-Hans": "送货入户与上门安装", "zh-Hant": "送貨入戶與上門安裝", ja: "搬入・組立設置" },
+};
+
+const QC_GENERAL_CN = [
+  "按询价单逐项核对型号、数量与环保等级（ENF/E0 检测报告），每款至少实拍 1 件复核。",
+  "尺寸：长宽高与询价单规格相差不超过 ±5mm，拍卷尺对着实物的照片。",
+  "颜色和材质：与确认过的面料 / 木皮小样同光源对比拍照。",
+  "表面：无划痕、裂纹、鼓包、色差、漆面流挂；柜体封边与拼缝平整。",
+  "包装：加厚五层瓦楞纸箱、防撞护角与珍珠棉；外箱标签写明订单号、房间与楼层；发运清单与实物一致。",
+  "易碎件（岩板 / 玻璃 / 大理石）加打木架保护，拍打包过程照片留档。",
+  "发车前把以上照片发给业主远程确认，业主书面确认后再付尾款安排国内专线发运。",
+];
+
+const ARRIVAL_CN: Record<Lang, (n: number, boxes: number) => string[]> = {
+  en: (n, boxes) => [
+    `Before signing, count all cartons against the dispatch list (about ${boxes} cartons for ${n} items) and photograph any damaged carton on the spot.`,
+    "Record an uncut unboxing video for every carton as evidence for carrier or factory after-sales.",
+    "Check dimensions, colour, hardware, and fittings against the shopping list.",
+    "Power-test all 220V lamps and electrical items before the installer leaves.",
+    "Report any transit damage to the domestic carrier and factory within 48 hours with photos and unboxing video.",
+    "Keep spare hardware & touch-up pen, arrange packaging/crate disposal at the compound's designated spot, and ventilate new cabinets/furniture for 7–14 days.",
+  ],
+  "zh-Hans": (n, boxes) => [
+    `签收前按发运清单逐箱点数（${n} 件家具约 ${boxes} 箱），外箱压损、受潮的当场拍照并在物流签收单注明。`,
+    "每一箱拆箱拍连续视频，不剪辑——作为国内专线物流保价理赔或工厂补件依据。",
+    "对着采购清单量尺寸，核对颜色、五金、板材环保标识及安装配件是否齐全。",
+    "灯具和带电产品（220V 国标）在安装师傅离开前逐件通电测试。",
+    "发现磕碰或破损，48 小时内带照片、开箱视频和发运单联系国内专线物流与工厂客服处理补发。",
+    "留好备用螺丝、脚垫与补漆笔，确认拆箱木架及纸箱清运至小区物业指定堆放点；新品安装后建议开窗通风散味 7–14 天再入住。",
+  ],
+  "zh-Hant": (n, boxes) => [
+    `簽收前按發運清單逐箱點數（${n} 件傢俬約 ${boxes} 箱），外箱壓損當場影相註明。`,
+    "拆箱拍連續影片，作為物流保價理賠或工廠補件憑證。",
+    "對照清單核對尺寸、顏色、五金及配件是否齊全。",
+    "燈具及帶電產品喺安裝師傅離開前通電測試。",
+    "發現破損於 48 小時內聯絡國內專線物流與工廠客服處理。",
+    "留好備用配件，包裝木架清運至小區指定垃圾點，通風散味 7–14 日後入住。",
+  ],
+  ja: (n, boxes) => [
+    `受領前に発送明細と箱数を照合し（家具 ${n} 点・約 ${boxes} 箱）、破損がある箱は写真を残して受領書に記載します。`,
+    "開梱は途切れない動画で撮影し、運送補償や工場サポートの証拠として保管してください。",
+    "購入リストと寸法・色・金物・付属品を照合します。",
+    "220V照明・電気製品は施工者が帰る前に通電テストを行ってください。",
+    "破損があれば48時間以内に写真・動画とともに国内運送会社および工場へ連絡します。",
+    "予備部品を保管し、梱包材はマンション指定場所へ処分。設置後は7〜14日換気すると安心です。",
+  ],
+};
+
 export default async function ExportView({ d, langParam, mode, shareToken: token }: { d: Design; langParam?: string; mode: "owner" | "share"; shareToken?: string }) {
   const owner = mode === "owner";
   const lang: Lang = LANGS.includes(langParam as Lang) ? (langParam as Lang) : d.lang;
-  const t = (k: keyof typeof L) => L[k][lang];
+  const cn = isCn(d.market);
+  const t = (k: keyof typeof L) => (cn && L_CN[k] ? L_CN[k]![lang] : L[k][lang]);
   const fp = designFloorplan(d);
   const m = findMarket(d.market)!;
   const { budget: b, compliance } = report(d);
-  const money = (cny: number) => `${m.currency} ${Math.round(cny * m.perCny).toLocaleString("en")}`;
-  const local = (v: number) => `${m.currency} ${Math.round(v).toLocaleString("en")}`;
+  const money = (cny: number) => (cn ? `¥${Math.round(cny * m.perCny).toLocaleString("en")}` : `${m.currency} ${Math.round(cny * m.perCny).toLocaleString("en")}`);
+  const local = (v: number) => (cn ? `¥${Math.round(v).toLocaleString("en")}` : `${m.currency} ${Math.round(v).toLocaleString("en")}`);
+  const domesticHow = (row: ReturnType<typeof explainBudget>[number]) => {
+    if (!cn) return row.how;
+    if (row.key === "goods") return `${b.lines.length} 件，佛山/大湾区源头工厂直采参考价合计 ¥${Math.round(b.goodsCny).toLocaleString("en")}。`;
+    if (row.key === "inland") return `工厂出库装车、国内干线中转与楼栋入户搬运估算：¥${Math.round(b.originCny).toLocaleString("en")}。`;
+    if (row.key === "freight") return `国内家具专线物流（约 ${b.cbm} m³，${b.freightMode === "LCL" ? t("lcl") : t("fclOwn")}）：¥${Math.round(b.shippingCny).toLocaleString("en")}。`;
+    if (row.key === "insurance") return `国内运输保价险：¥${Math.round(b.insuranceCny).toLocaleString("en")}。`;
+    if (row.key === "assembly") return `${b.assemblyItems} 件拆装家具上门安装：¥${Math.round(b.assemblyCny).toLocaleString("en")}。`;
+    if (row.key === "lead") return `排产周期（${b.leadDays} 天）+ 国内专线物流与预约入户（${b.shipDays} 天）。`;
+    return row.how;
+  };
   const h = await headers();
   const origin = `${h.get("x-forwarded-proto") ?? "http"}://${h.get("x-forwarded-host") ?? h.get("host") ?? "localhost:3000"}`;
   const baseRfqs = owner ? buildRfqs(d) : [];
@@ -220,7 +363,16 @@ export default async function ExportView({ d, langParam, mode, shareToken: token
   const shareUrl = owner ? `${origin}/s/${shareToken(d.id)}` : undefined;
   const rfqs = owner ? buildRfqs(d, { replyUrl: (no) => `${origin}${replyPath(no)}` }) : [];
   const tl = buildTimeline(b, d.moveIn);
-  const why = explainRange(b, m, lang);
+  const rawWhy = explainRange(b, m, lang);
+  const why = cn
+    ? {
+        range:
+          lang === "zh-Hans"
+            ? `${local(b.lowLocal)}–${Math.round(b.highLocal).toLocaleString("en")}：出厂价 −5%/+10%，国内专线物流与入户搬运 −15%/+20%。`
+            : rawWhy.range,
+        retail: rawWhy.retail,
+      }
+    : rawWhy;
   const qc = qcChecklist(d);
   const reviews = rfqs.flatMap((r) => {
     const q = d.quotes?.find((x) => x.rfqNo === r.no);
@@ -277,8 +429,10 @@ export default async function ExportView({ d, langParam, mode, shareToken: token
         ceilingH: d.electric?.ceilingH,
       })
     : undefined;
-  // 这份导出里出现过的术语，文末统一用白话解释
-  const terms = termsIn(...explainBudget(b, m, lang).map((r) => r.how), why.range, ...compliance.map((c) => c.message[lang]), ...rfqs.map((r) => r.text), t("lcl"), t("fclOwn"));
+  // 这份导出里出现过的术语，文末统一用白话解释（大陆模式不展示海运/拼箱/GST等跨境术语）
+  const terms = cn
+    ? termsIn(...compliance.map((c) => c.message[lang]))
+    : termsIn(...explainBudget(b, m, lang).map((r) => r.how), why.range, ...compliance.map((c) => c.message[lang]), ...rfqs.map((r) => r.text), t("lcl"), t("fclOwn"));
 
   const isMultiLevel = Boolean(d.levels?.enabled && d.levels.levels.length > 1 && b.levelBreakdown?.length);
   const multiSheetSummary = isMultiLevel
@@ -447,7 +601,7 @@ export default async function ExportView({ d, langParam, mode, shareToken: token
           )}
         </div>
 
-        {b.containerRecommendation && (
+        {!cn && b.containerRecommendation && (
           <div className="villa-export-container" data-testid="villa-export-container">
             <div className="villa-export-container-headline">
               <span className="villa-export-mode-pill">
@@ -702,11 +856,18 @@ export default async function ExportView({ d, langParam, mode, shareToken: token
                     <summary>
                       <span>
                         {t(row.key)}
-                        {row.key === "freight" && ` · ${fmtVolume(b.cbm, units)} · ${b.freightMode === "FCL" ? `${[b.fcl40 ? `${b.fcl40}×40HQ` : "", b.fcl20 ? `${b.fcl20}×20GP` : ""].filter(Boolean).join(" + ")} ${t("fclOwn")}` : t("lcl")}`}
+                        {row.key === "freight" &&
+                          ` · ${fmtVolume(b.cbm, units)} · ${
+                            cn
+                              ? b.freightMode === "FCL" ? t("fclOwn") : t("lcl")
+                              : b.freightMode === "FCL"
+                                ? `${[b.fcl40 ? `${b.fcl40}×40HQ` : "", b.fcl20 ? `${b.fcl20}×20GP` : ""].filter(Boolean).join(" + ")} ${t("fclOwn")}`
+                                : t("lcl")
+                          }`}
                       </span>
                       <b>{row.cny !== undefined ? money(row.cny) : `${b.leadDays} + ${b.shipDays} ${t("days")}`}</b>
                     </summary>
-                    <p>{row.how}</p>
+                    <p>{domesticHow(row)}</p>
                   </details>
                 ))}
               </div>
@@ -734,11 +895,18 @@ export default async function ExportView({ d, langParam, mode, shareToken: token
                   <summary>
                     <span>
                       {t(row.key)}
-                      {row.key === "freight" && ` · ${fmtVolume(b.cbm, units)} · ${b.freightMode === "FCL" ? `${[b.fcl40 ? `${b.fcl40}×40HQ` : "", b.fcl20 ? `${b.fcl20}×20GP` : ""].filter(Boolean).join(" + ")} ${t("fclOwn")}` : t("lcl")}`}
+                      {row.key === "freight" &&
+                        ` · ${fmtVolume(b.cbm, units)} · ${
+                          cn
+                            ? b.freightMode === "FCL" ? t("fclOwn") : t("lcl")
+                            : b.freightMode === "FCL"
+                              ? `${[b.fcl40 ? `${b.fcl40}×40HQ` : "", b.fcl20 ? `${b.fcl20}×20GP` : ""].filter(Boolean).join(" + ")} ${t("fclOwn")}`
+                              : t("lcl")
+                        }`}
                     </span>
                     <b>{row.cny !== undefined ? money(row.cny) : `${b.leadDays} + ${b.shipDays} ${t("days")}`}</b>
                   </summary>
-                  <p>{row.how}</p>
+                  <p>{domesticHow(row)}</p>
                 </details>
               ))}
             </div>
@@ -835,11 +1003,18 @@ export default async function ExportView({ d, langParam, mode, shareToken: token
 
           <section>
             <h2>{t("timeline")}</h2>
-            <p>{timelineSummary(tl, lang)}</p>
+            <p>
+              {cn
+                ? timelineSummary(tl, lang)
+                    .replace(/马上拼箱发货/g, "安排国内专线直发")
+                    .replace(/即刻拼箱出貨/g, "安排國內專線直發")
+                    .replace(/ship LCL right away/gi, "dispatch via domestic express line")
+                : timelineSummary(tl, lang)}
+            </p>
             <ol className="ex-timeline">
               {tl.milestones.map((ms) => (
                 <li key={ms.step}>
-                  <b>{ms.date}</b> {STEP_LABEL[ms.step][lang]}
+                  <b>{ms.date}</b> {(cn && STEP_LABEL_CN[ms.step] ? STEP_LABEL_CN[ms.step]![lang] : STEP_LABEL[ms.step][lang])}
                 </li>
               ))}
             </ol>
@@ -848,7 +1023,7 @@ export default async function ExportView({ d, langParam, mode, shareToken: token
           <section>
             <h2>{t("steps")}</h2>
             <ol className="ex-steps">
-              {STEPS[lang].map((s, i) => (
+              {(cn ? STEPS_CN[lang] : STEPS[lang]).map((s, i) => (
                 <li key={i}>{s}</li>
               ))}
             </ol>
@@ -903,7 +1078,7 @@ export default async function ExportView({ d, langParam, mode, shareToken: token
 
           <section className="ex-qc">
             <h2>{t("qc")}</h2>
-            <ul className="ex-steps">{QC_GENERAL.map((x, i) => <li key={i}>{x}</li>)}</ul>
+            <ul className="ex-steps">{(cn ? QC_GENERAL_CN : QC_GENERAL).map((x, i) => <li key={i}>{x}</li>)}</ul>
             {qc.map((sec) => (
               <div key={sec.rfqNo} className="ex-rfq">
                 <div className="ex-rfq-head"><b>{sec.rfqNo} · {sec.factory}</b></div>
@@ -921,25 +1096,37 @@ export default async function ExportView({ d, langParam, mode, shareToken: token
 
           <section>
             <h2>{t("arrival")}</h2>
-            <ol className="ex-steps">{arrivalChecklist(d, lang).map((x, i) => <li key={i}>{x}</li>)}</ol>
+            <ol className="ex-steps">
+              {(cn
+                ? ARRIVAL_CN[lang](
+                    d.placements.length,
+                    d.placements.reduce((s, p) => s + (["bed", "wardrobe", "desk", "table", "shelf"].includes(findItem(p.itemId)?.shape ?? "") ? 2 : 1), 0),
+                  )
+                : arrivalChecklist(d, lang)
+              ).map((x, i) => (
+                <li key={i}>{x}</li>
+              ))}
+            </ol>
           </section>
 
-          <section>
-            <h2>{T.advisory[lang]}</h2>
-            <p className="muted small">{T.advisoryHint[lang]}</p>
-            <ul className="advisory-list">
-              {ADVISORIES.map((a) => (
-                <li key={a.id}>
-                  <span className={`chip ${a.verdict === "local" ? "warn" : a.verdict === "import" ? "ok" : ""}`}>
-                    {T[a.verdict === "local" ? "verdictLocal" : a.verdict === "import" ? "verdictImport" : "verdictEither"][lang]}
-                  </span>
-                  <b>{a.name[lang]}</b>
-                  <p className="muted">{a.why[lang]}</p>
-                  <p>{a.tip[lang]}</p>
-                </li>
-              ))}
-            </ul>
-          </section>
+          {!cn && (
+            <section>
+              <h2>{T.advisory[lang]}</h2>
+              <p className="muted small">{T.advisoryHint[lang]}</p>
+              <ul className="advisory-list">
+                {ADVISORIES.map((a) => (
+                  <li key={a.id}>
+                    <span className={`chip ${a.verdict === "local" ? "warn" : a.verdict === "import" ? "ok" : ""}`}>
+                      {T[a.verdict === "local" ? "verdictLocal" : a.verdict === "import" ? "verdictImport" : "verdictEither"][lang]}
+                    </span>
+                    <b>{a.name[lang]}</b>
+                    <p className="muted">{a.why[lang]}</p>
+                    <p>{a.tip[lang]}</p>
+                  </li>
+                ))}
+              </ul>
+            </section>
+          )}
 
           {owner && <section className="no-print">
             <h2>{t("shareStory")}</h2>
