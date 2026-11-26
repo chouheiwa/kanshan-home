@@ -94,6 +94,10 @@ export function ThemeSandboxPanel({ fp, design, lang, locked, onApply }: ThemeSa
   const [activeThemeId, setActiveThemeId] = useState<StyleThemeId | undefined>(design.themeMeta?.themeId);
   const [busy, setBusy] = useState(false);
 
+  useEffect(() => {
+    setActiveThemeId(design.themeMeta?.themeId);
+  }, [design.themeMeta?.themeId]);
+
   const comparison = useMemo(
     () => compareStyleThemes(design, { ensureCabinets, fp }),
     [design, ensureCabinets, fp],

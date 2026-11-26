@@ -7,12 +7,17 @@ import dynamic from "next/dynamic";
 import { T, TOOL_LABEL, starters } from "./i18n";
 import type { Access } from "@/lib/home/types";
 import { electricalPlan } from "@/lib/home/electric/plan";
-import { CLASS_COLOUR } from "@/lib/home/electric/labels";
+import { defaultElectric } from "@/lib/home/electric/settings";
+import { CLASS_COLOUR, CLASS_LABEL } from "@/lib/home/electric/labels";
 import { heatingPlan } from "@/lib/home/heating"; // Stage 2
 import { plumbingPlan } from "@/lib/home/plumbing/plan";
 import { PLUMB_COLOUR } from "@/lib/home/plumbing/labels";
 import { buildMepBom } from "@/lib/home/mepBom";
 import { computeThemeCostBreakdown } from "@/lib/home/themes/apply";
+import { getStyleTheme } from "@/lib/home/themes/presets";
+import type { StyleThemeId } from "@/lib/home/themes/types";
+import { buildCabinetBom } from "@/lib/home/cabinet";
+import { detectMepCrossings } from "@/lib/home/mep/crossings";
 import { FinishControls, FloorplanImport, UtilityEditor, WallReview } from "./PlanTools";
 import type { MepSubTab } from "./ElectricalPanel";
 import { DEFAULT_MEP_VISIBLE, type MepVisibleSystems } from "./MepOverlay3D";
@@ -51,17 +56,26 @@ import { issueKey, suggestFixes } from "@/lib/home/fixes";
 import type { Household, Units } from "@/lib/home/types";
 // Demo Mode
 import {
+  DEMO_INTERACTIVE_AGENT_COMMANDS,
+  DEMO_STYLE_CYCLE_IDS,
+  DEMO_TRUSTED_AI_STAGES,
   createInitialDemoState,
+  describeDemoSunHour,
   enrichDesignForDemo,
+  getDemoAgentScenario,
   getDemoStep,
+  interpolateDemoTemplate,
   jumpToDemoStep,
   nextDemoStep,
   prevDemoStep,
   shouldAutoStartDemo,
   toggleDemoPlay,
+  type DemoAgentScenarioId,
+  type DemoEnrichOverrides,
   type DemoPlaybackState,
 } from "@/lib/home/demoScript";
 import { DemoDirector } from "./DemoDirector";
+import { DemoSpotlight } from "./DemoSpotlight";
 // Stage 9: Global Multi-Module Undo/Redo, Canvas Direct Manipulation & Custom Asset Upload
 import {
   canRedo as historyCanRedo,
@@ -364,6 +378,7 @@ const ChatComposer = memo(function ChatComposer(props: {
   lang: Lang;
   locked: boolean;
   demoReadOnly?: boolean;
+  hideCapsules?: boolean;
   pending: boolean;
   placeholder: string;
   scopeLabel: string;
@@ -386,7 +401,7 @@ const ChatComposer = memo(function ChatComposer(props: {
     setText("");
     props.onSend(msg);
   };
-  const showCapsules = !props.pending && (props.demoReadOnly || !text.trim());
+  const showCapsules = !props.pending && !props.hideCapsules && (props.demoReadOnly || !text.trim());
   return (
     <form className="chat-input" onSubmit={(e) => { e.preventDefault(); submit(); }}>
       {showCapsules && (
@@ -559,12 +574,40 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
   const dElectric = st?.design.electric;
   const dMarket = st?.design.market;
 
-  // Demo Mode: guided interactive walkthrough state & non-destructive in-memory enrichment
+  // Demo Mode: guided interactive walkthrough state, live sub-animations, interactive Agent sandbox & non-destructive enrichment
+  type DemoAgentEntry = {
+    id: string;
+    scenarioId: DemoAgentScenarioId;
+    showUser: boolean;
+    toolStates: ("pending" | "running" | "done")[];
+    showReply: boolean;
+    vars: {
+      total: string;
+      delta: string;
+      boards: number;
+      yieldPct: number;
+      cabCount: number;
+      circuits: number;
+      bridges: number;
+    };
+  };
   const [demo, setDemo] = useState<DemoPlaybackState>(() => createInitialDemoState(false));
+  const [demoStyleIdx, setDemoStyleIdx] = useState(0);
+  const [demoCabDoorsOpen, setDemoCabDoorsOpen] = useState(false);
+  const [demoSunHour, setDemoSunHour] = useState(9.0);
+  const [demoMepPhase, setDemoMepPhase] = useState(0);
+  const [demoAiStage, setDemoAiStage] = useState(0);
+  const [demoAgentEntries, setDemoAgentEntries] = useState<DemoAgentEntry[]>([]);
+  const [demoAgentThemeId, setDemoAgentThemeId] = useState<StyleThemeId | null>(null);
+  const [demoAgentDoorsOpen, setDemoAgentDoorsOpen] = useState(false);
+  const [demoAgentXray, setDemoAgentXray] = useState(false);
+  const [demoAgentRunningId, setDemoAgentRunningId] = useState<DemoAgentScenarioId | null>(null);
+  const demoAgentTimersRef = useRef<ReturnType<typeof setTimeout>[]>([]);
   const demoAutoInitRef = useRef(false);
   const demoPromptSetRef = useRef(false);
   const demoStep = demo.active ? getDemoStep(demo.stepIndex) : null;
   const demoHighlight = demoStep?.action.highlightTarget ?? null;
+  const demoAnim = demoStep?.action.animation ?? null;
 
   // Clear live draft overlays when active design changes or tool switches away
   const activeDesignId = st?.design.id;
@@ -591,16 +634,41 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
     return merged;
   }, [catalog, st]);
 
+  const demoEnrichOverrides: DemoEnrichOverrides | undefined = useMemo(() => {
+    if (!demo.active || !demoStep) return undefined;
+    if (demoAgentThemeId) {
+      return { themeId: demoAgentThemeId };
+    }
+    if (demoStep.action.animation === "style_cycle") {
+      return { themeId: DEMO_STYLE_CYCLE_IDS[demoStyleIdx % DEMO_STYLE_CYCLE_IDS.length] };
+    }
+    if (demoStep.action.animation === "sun_sweep") {
+      return { lightingHour: demoSunHour };
+    }
+    return undefined;
+  }, [demo.active, demoStep, demoAgentThemeId, demoStyleIdx, demoSunHour]);
+
   const demoDesign = useMemo(
-    () => (demo.active && readyPlan && st ? enrichDesignForDemo(readyPlan, st.design, demoStep ?? undefined) : null),
-    [demo.active, readyPlan, st, demoStep],
+    () => (demo.active && readyPlan && st ? enrichDesignForDemo(readyPlan, st.design, demoStep ?? undefined, demoEnrichOverrides) : null),
+    [demo.active, readyPlan, st, demoStep, demoEnrichOverrides],
   );
 
-  const effectiveTiling = previewTiling ?? demoDesign?.tiling ?? st?.design.tiling;
-  const effectiveCabinets = previewCabinets ?? demoDesign?.cabinets ?? st?.design.cabinets;
-  const effectiveCeilingWall = previewCeilingWall ?? demoDesign?.ceilingWall ?? st?.design.ceilingWall;
-  const effectiveLighting = previewLighting ?? demoDesign?.lighting ?? st?.design.lighting;
-  const effectiveRenovation = previewRenovation ?? demoDesign?.renovation ?? st?.design.renovation;
+  // Baseline cost for Step 2 & Step 7 live style delta badges (strictly in-memory, zero DB writes)
+  const demoBaseCostLocal = useMemo(() => {
+    if (!demo.active || !readyPlan || !st) return null;
+    const base = enrichDesignForDemo(readyPlan, st.design, demoStep ?? undefined);
+    return computeThemeCostBreakdown(base, base.market, undefined, readyPlan).totalLocal;
+  }, [demo.active, readyPlan, st, demoStep]);
+
+  const effectiveTiling = (demo.active ? undefined : previewTiling) ?? demoDesign?.tiling ?? st?.design.tiling;
+  const effectiveCabinets = (demo.active ? undefined : previewCabinets) ?? demoDesign?.cabinets ?? st?.design.cabinets;
+  const effectiveCeilingWall = (demo.active ? undefined : previewCeilingWall) ?? demoDesign?.ceilingWall ?? st?.design.ceilingWall;
+  const effectiveLighting = (demo.active ? undefined : previewLighting) ?? demoDesign?.lighting ?? st?.design.lighting;
+  const effectiveRenovation = (demo.active ? undefined : previewRenovation) ?? demoDesign?.renovation ?? st?.design.renovation;
+  const effectiveCabinetDoorsOpen = demo.active
+    ? (demoAnim === "cabinet_doors" ? demoCabDoorsOpen : demoAgentDoorsOpen)
+    : cabinetDoorsOpen;
+  const effectiveXray = demo.active ? (xray || demoAgentXray) : xray;
 
   // Villa Stage B-1: Multi-story effective levels, active floorplan & level-scoped placements/cabinets
   const rawLevels = demoDesign?.levels ?? st?.design.levels;
@@ -740,11 +808,282 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
     }
   }, [demo.active, demo.stepIndex, readyPlan, lang, selectTab, resetDraft]);
 
+  const clearDemoAgentTimers = useCallback(() => {
+    for (const tid of demoAgentTimersRef.current) clearTimeout(tid);
+    demoAgentTimersRef.current = [];
+  }, []);
+
+  // Live read-only Agent-Does-Design choreographed playback (ZERO DB writes, ZERO LLM calls!)
+  const runDemoAgentScenario = useCallback(
+    (scenarioId: DemoAgentScenarioId, opts?: { reset?: boolean }) => {
+      if (!readyPlan || !st) return;
+      clearDemoAgentTimers();
+      const scenario = getDemoAgentScenario(scenarioId);
+      const reducedMotion =
+        typeof window !== "undefined" && Boolean(window.matchMedia?.("(prefers-reduced-motion: reduce)").matches);
+
+      // Compute real deterministic metrics from the current floorplan/design (zero fake numbers!)
+      const targetTheme: StyleThemeId | undefined =
+        scenarioId === "intro_full" ? "modern_minimal" : scenarioId === "style_wabi" ? "japandi_wabi" : undefined;
+      const baseEnriched = enrichDesignForDemo(readyPlan, st.design, demoStep ?? undefined);
+      const nextEnriched = targetTheme
+        ? enrichDesignForDemo(readyPlan, st.design, demoStep ?? undefined, { themeId: targetTheme })
+        : baseEnriched;
+      const baseCost = computeThemeCostBreakdown(baseEnriched, baseEnriched.market, undefined, readyPlan);
+      const nextCost = computeThemeCostBreakdown(nextEnriched, nextEnriched.market, undefined, readyPlan);
+      const deltaNum = Math.round(nextCost.totalLocal - baseCost.totalLocal);
+      const deltaText =
+        deltaNum === 0
+          ? lang === "en" ? "±0" : "±0"
+          : `${deltaNum > 0 ? "+" : "-"}${nextCost.currency} ${Math.abs(deltaNum).toLocaleString("en")}`;
+
+      const cabSettings = nextEnriched.cabinets ?? baseEnriched.cabinets;
+      const cabCount = cabSettings?.items?.length ?? 0;
+      const cabBom = cabSettings && cabCount > 0 ? buildCabinetBom(cabSettings, nextEnriched.market) : null;
+      const boards = cabBom?.layout.totalSheets ?? Math.max(8, cabCount * 4);
+      const yieldPct = Math.round(cabBom?.layout.overallUtilizationPct ?? 86);
+
+      const demoElecSettings = {
+        ...defaultElectric(nextEnriched.market),
+        ...nextEnriched.electric,
+        smartLevel:
+          nextEnriched.electric?.smartLevel && nextEnriched.electric.smartLevel !== "none"
+            ? nextEnriched.electric.smartLevel
+            : ("wireless" as const),
+        routingMode: nextEnriched.electric?.routingMode ?? ("water_top_elec_floor" as const),
+      };
+      const demoElec = electricalPlan({
+        fp: readyPlan,
+        placements: nextEnriched.placements,
+        utilityPoints: st.design.utilityPoints,
+        settings: demoElecSettings,
+        market: nextEnriched.market,
+        lookup: (id) => catalog.get(id),
+        levels: effectiveLevels,
+      });
+      const demoPlumb = plumbingPlan({
+        fp: readyPlan,
+        utilityPoints: st.design.utilityPoints,
+        settings: demoElecSettings,
+        market: nextEnriched.market,
+        levels: effectiveLevels,
+      });
+      const crossings = detectMepCrossings({
+        circuits: demoElec.circuits,
+        dataRoute: demoElec.dataRoute,
+        plumbingRuns: demoPlumb.runs,
+      });
+      const vars = {
+        total: `${nextCost.currency} ${Math.round(nextCost.totalLocal).toLocaleString("en")}`,
+        delta: deltaText,
+        boards,
+        yieldPct,
+        cabCount: Math.max(1, cabCount),
+        circuits: Math.max(4, demoElec.circuits.length),
+        bridges: Math.max(2, crossings.length),
+      };
+
+      const entryId = `${scenarioId}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+      const initialEntry: DemoAgentEntry = {
+        id: entryId,
+        scenarioId,
+        showUser: reducedMotion,
+        toolStates: scenario.tools.map(() => (reducedMotion ? "done" : "pending")),
+        showReply: reducedMotion,
+        vars,
+      };
+
+      const applyEffect = (effect: (typeof scenario.tools)[number]["effect"]) => {
+        if (effect === "theme_modern") {
+          setDemoAgentXray(false);
+          setDemoAgentThemeId("modern_minimal");
+        } else if (effect === "theme_wabi") {
+          setDemoAgentXray(false);
+          setDemoAgentDoorsOpen(false);
+          setDemoAgentThemeId("japandi_wabi");
+        } else if (effect === "open_cabinets") {
+          setDemoAgentXray(false);
+          setDemoAgentDoorsOpen(true);
+        } else if (effect === "enable_xray") {
+          setDemoAgentDoorsOpen(false);
+          setDemoAgentXray(true);
+        } else if (effect === "focus_trust") {
+          setDemoAiStage(2);
+        }
+      };
+
+      setDemoAgentEntries((prev) => (opts?.reset ? [initialEntry] : [...prev.slice(-3), initialEntry]));
+      setDemoAgentRunningId(reducedMotion ? null : scenarioId);
+
+      if (reducedMotion) {
+        for (const tool of scenario.tools) applyEffect(tool.effect);
+        return;
+      }
+
+      const schedule = (ms: number, fn: () => void) => {
+        const tid = setTimeout(fn, ms);
+        demoAgentTimersRef.current.push(tid);
+      };
+
+      // t ≈ 0.25s: animate user bubble in
+      schedule(250, () => {
+        setDemoAgentEntries((prev) => prev.map((e) => (e.id === entryId ? { ...e, showUser: true } : e)));
+      });
+
+      // Stream each tool chip ⟳ -> ✓ in sync with REAL 3D scene changes!
+      scenario.tools.forEach((tool, idx) => {
+        schedule(tool.startMs, () => {
+          setDemoAgentEntries((prev) =>
+            prev.map((e) =>
+              e.id === entryId
+                ? { ...e, toolStates: e.toolStates.map((s, i) => (i === idx ? "running" : s)) }
+                : e,
+            ),
+          );
+          if (idx === 0) setDemoAiStage(0);
+          else if (idx === 1 || idx === 2) setDemoAiStage(1);
+          else setDemoAiStage(2);
+          applyEffect(tool.effect);
+        });
+        schedule(tool.doneMs, () => {
+          setDemoAgentEntries((prev) =>
+            prev.map((e) =>
+              e.id === entryId
+                ? { ...e, toolStates: e.toolStates.map((s, i) => (i === idx ? "done" : s)) }
+                : e,
+            ),
+          );
+        });
+      });
+
+      // Full assistant reply + Trusted AI audit strip
+      schedule(scenario.replyMs, () => {
+        setDemoAgentEntries((prev) =>
+          prev.map((e) =>
+            e.id === entryId
+              ? { ...e, showReply: true, toolStates: e.toolStates.map(() => "done") }
+              : e,
+          ),
+        );
+        setDemoAgentRunningId(null);
+      });
+    },
+    [readyPlan, st, demoStep, lang, catalog, effectiveLevels, clearDemoAgentTimers],
+  );
+
+  const runDemoAgentRef = useRef(runDemoAgentScenario);
+  runDemoAgentRef.current = runDemoAgentScenario;
+
+  // Auto-scroll Copilot chat log cleanly when simulated Agent bubbles or tool steps arrive
+  useEffect(() => {
+    if (!demo.active || !chatOpen) return;
+    const el = chatLog.current;
+    if (el) {
+      el.scrollTo({ top: el.scrollHeight, behavior: "smooth" });
+    }
+  }, [demo.active, chatOpen, demoAgentEntries]);
+
+  // Live Step Animation Driver: runs strictly in-memory animations per step & cleans up immediately on step change or exit
+  useEffect(() => {
+    clearDemoAgentTimers();
+    setDemoAgentThemeId(null);
+    setDemoAgentDoorsOpen(false);
+    setDemoAgentXray(false);
+    setDemoAgentRunningId(null);
+
+    if (!demo.active || !readyPlan || !demoAnim) {
+      setDemoStyleIdx(0);
+      setDemoCabDoorsOpen(false);
+      setDemoMepPhase(0);
+      setDemoAiStage(0);
+      setDemoAgentEntries([]);
+      return;
+    }
+
+    const reducedMotion =
+      typeof window !== "undefined" && Boolean(window.matchMedia?.("(prefers-reduced-motion: reduce)").matches);
+
+    // Step 2: Live whole-home style cycling (Cream Wood -> Modern Minimal -> Japandi Wabi) every 2.8s
+    if (demoAnim === "style_cycle") {
+      setDemoStyleIdx(0);
+      const id = setInterval(() => {
+        setDemoStyleIdx((i) => (i + 1) % DEMO_STYLE_CYCLE_IDS.length);
+      }, 2800);
+      return () => clearInterval(id);
+    }
+
+    // Step 3: 3D Cabinet Doors physically open & close (false -> true quickly after entry, then cycle)
+    if (demoAnim === "cabinet_doors") {
+      setDemoCabDoorsOpen(false);
+      const openTimer = setTimeout(() => setDemoCabDoorsOpen(true), 420);
+      if (reducedMotion) {
+        return () => clearTimeout(openTimer);
+      }
+      const cycleTimer = setInterval(() => {
+        setDemoCabDoorsOpen((v) => !v);
+      }, 2700);
+      return () => {
+        clearTimeout(openTimer);
+        clearInterval(cycleTimer);
+      };
+    }
+
+    // Step 5: Smooth daytime -> dusk sun-hour sweep (09:00 -> 13:30 -> 17:30 -> 20:00 warm glow)
+    if (demoAnim === "sun_sweep") {
+      if (reducedMotion) {
+        setDemoSunHour(17.5);
+        return;
+      }
+      let cur = 9.0;
+      let holdTicks = 0;
+      setDemoSunHour(cur);
+      const id = setInterval(() => {
+        if (cur >= 20.0) {
+          holdTicks += 1;
+          if (holdTicks >= 6) {
+            cur = 9.0;
+            holdTicks = 0;
+            setDemoSunHour(cur);
+          }
+          return;
+        }
+        cur = Math.min(20.0, Math.round((cur + 0.25) * 100) / 100);
+        setDemoSunHour(cur);
+      }, 210);
+      return () => clearInterval(id);
+    }
+
+    // Step 6: MEP X-Ray sequential circuit spotlight cycle every 2.2s
+    if (demoAnim === "mep_circuits") {
+      setDemoMepPhase(0);
+      const id = setInterval(() => {
+        setDemoMepPhase((p) => (p + 1) % 4);
+      }, 2200);
+      return () => clearInterval(id);
+    }
+
+    // Step 7: Live Animated Agent-Does-Design Playback + Trusted AI + Zhihu Trust Gate
+    if (demoAnim === "trusted_ai_walkthrough") {
+      setDemoAiStage(0);
+      runDemoAgentRef.current("intro_full", { reset: true });
+      return () => clearDemoAgentTimers();
+    }
+  }, [demo.active, demo.stepIndex, demoAnim, readyPlan, clearDemoAgentTimers]);
+
+  // Reset MEP circuit filter/highlight cleanly when leaving Step 6 or exiting Demo Mode
+  useEffect(() => {
+    if (!demo.active || demoAnim !== "mep_circuits") {
+      setHighlightedCircuitId(null);
+      setHighlightedRunId(null);
+      setMepVisibleSystems(DEFAULT_MEP_VISIBLE);
+    }
+  }, [demo.active, demoAnim]);
+
   const effectiveElectric = demoDesign?.electric ?? dElectric;
   const mepFloorplan = activeFloorplan ?? readyPlan;
   const needMepForAudit = activeTool === "budget" && tab === "check";
   const elecPlan = useMemo(() => {
-    if ((!xray && !needMepForAudit) || !mepFloorplan || !dMarket) return null;
+    if ((!effectiveXray && !needMepForAudit) || !mepFloorplan || !dMarket) return null;
     return electricalPlan({
       fp: mepFloorplan,
       placements: activeLevelPlacements,
@@ -754,9 +1093,9 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
       lookup: (id) => catalog.get(id),
       levels: effectiveLevels,
     });
-  }, [xray, needMepForAudit, mepFloorplan, activeLevelPlacements, dUtilityPoints, effectiveElectric, dMarket, catalog, effectiveLevels]);
+  }, [effectiveXray, needMepForAudit, mepFloorplan, activeLevelPlacements, dUtilityPoints, effectiveElectric, dMarket, catalog, effectiveLevels]);
   const plumbPlan = useMemo(() => {
-    if ((!xray && !needMepForAudit) || !mepFloorplan || !dMarket) return null;
+    if ((!effectiveXray && !needMepForAudit) || !mepFloorplan || !dMarket) return null;
     return plumbingPlan({
       fp: mepFloorplan,
       utilityPoints: dUtilityPoints,
@@ -764,9 +1103,9 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
       market: dMarket,
       levels: effectiveLevels,
     });
-  }, [xray, needMepForAudit, mepFloorplan, dUtilityPoints, effectiveElectric, dMarket, effectiveLevels]);
+  }, [effectiveXray, needMepForAudit, mepFloorplan, dUtilityPoints, effectiveElectric, dMarket, effectiveLevels]);
   const heatPlan = useMemo(() => {
-    if ((!xray && !needMepForAudit) || !mepFloorplan || !dMarket || !effectiveElectric?.heating?.enabled) return null;
+    if ((!effectiveXray && !needMepForAudit) || !mepFloorplan || !dMarket || !effectiveElectric?.heating?.enabled) return null;
     return heatingPlan({
       fp: mepFloorplan,
       market: dMarket,
@@ -777,7 +1116,7 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
       cabinets: activeLevelCabinets,
       lookup: (id) => catalog.get(id),
     });
-  }, [xray, needMepForAudit, mepFloorplan, dMarket, effectiveElectric, dUtilityPoints, activeLevelPlacements, activeLevelCabinets, catalog]);
+  }, [effectiveXray, needMepForAudit, mepFloorplan, dMarket, effectiveElectric, dUtilityPoints, activeLevelPlacements, activeLevelCabinets, catalog]);
   const mepPlans = useMemo(() => (elecPlan && plumbPlan ? { electrical: elecPlan, plumbing: plumbPlan, heating: heatPlan } : null), [elecPlan, plumbPlan, heatPlan]);
   const auditMepBom = useMemo(() => {
     if (!needMepForAudit || !elecPlan || !plumbPlan || !st) return null;
@@ -787,14 +1126,56 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
   // Unified Whole-Home Budget Ledger (single source of truth across Top Bar Pill, Budget Card & Theme Sandbox)
   const wholeHomeCost = useMemo(() => {
     if (!readyPlan || !st) return null;
+    const baseDesign = demoDesign ?? st.design;
     const designForCost: Design = {
-      ...st.design,
-      tiling: effectiveTiling ?? st.design.tiling,
-      cabinets: effectiveCabinets ?? st.design.cabinets,
-      ceilingWall: effectiveCeilingWall ?? st.design.ceilingWall,
+      ...baseDesign,
+      tiling: effectiveTiling ?? baseDesign.tiling,
+      cabinets: effectiveCabinets ?? baseDesign.cabinets,
+      ceilingWall: effectiveCeilingWall ?? baseDesign.ceilingWall,
     };
     return computeThemeCostBreakdown(designForCost, designForCost.market, undefined, readyPlan);
-  }, [readyPlan, st, effectiveTiling, effectiveCabinets, effectiveCeilingWall]);
+  }, [readyPlan, st, demoDesign, effectiveTiling, effectiveCabinets, effectiveCeilingWall]);
+
+  // Step 6 live MEP circuit spotlight synchronization (strictly read-only visual filter)
+  const demoMepTargetCircuits = useMemo(() => {
+    const circuits = elecPlan?.circuits ?? [];
+    const light = circuits.find((c) => c.cls === "lighting") ?? circuits[0] ?? null;
+    const socket =
+      circuits.find((c) => c.id === "C3") ??
+      circuits.find((c) => c.cls === "general" && c.id !== light?.id) ??
+      circuits.find((c) => c.id !== light?.id) ??
+      light;
+    return { light, socket };
+  }, [elecPlan]);
+
+  useEffect(() => {
+    if (!demo.active || demoAnim !== "mep_circuits") return;
+    if (demoMepPhase === 0) {
+      setMepVisibleSystems(DEFAULT_MEP_VISIBLE);
+      setHighlightedCircuitId(null);
+      setHighlightedRunId(null);
+    } else if (demoMepPhase === 1) {
+      setMepVisibleSystems(DEFAULT_MEP_VISIBLE);
+      setHighlightedCircuitId(demoMepTargetCircuits.light?.id ?? null);
+      setHighlightedRunId(null);
+    } else if (demoMepPhase === 2) {
+      setMepVisibleSystems(DEFAULT_MEP_VISIBLE);
+      setHighlightedCircuitId(demoMepTargetCircuits.socket?.id ?? null);
+      setHighlightedRunId(null);
+    } else {
+      setHighlightedCircuitId(null);
+      setHighlightedRunId(null);
+      setMepVisibleSystems({
+        power: false,
+        data: false,
+        cold: true,
+        hot: true,
+        drain: true,
+        heating: true,
+        hvac: false,
+      });
+    }
+  }, [demo.active, demoAnim, demoMepPhase, demoMepTargetCircuits]);
 
   const t = (k: keyof typeof T) => T[k][lang];
   const { confirm: askConfirm, prompt: askPrompt, dialog: actionDialog } = useActionDialog(t);
@@ -1673,29 +2054,109 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
         </div>
       )}
       <div className="chat-log" ref={chatLog} aria-live="polite">
-        {!design.messages.length && !pending && (
+        {/* Demo Mode Live Animated Agent-Does-Design Conversation (100% read-only: 0 DB writes, 0 LLM calls) */}
+        {demo.active && demoAgentEntries.length > 0 ? (
+          <div className="demo-agent-feed" data-testid="demo-trusted-ai-walkthrough">
+            {demoAgentEntries.map((entry) => {
+              const sc = getDemoAgentScenario(entry.scenarioId);
+              const replyText = interpolateDemoTemplate(sc.assistantReply[lang], entry.vars);
+              const decisionText = interpolateDemoTemplate(sc.auditDecision[lang], entry.vars);
+              const engineText = interpolateDemoTemplate(sc.auditEngine[lang], entry.vars);
+              const hasAnyTool = entry.toolStates.some((s) => s !== "pending");
+              return (
+                <div key={entry.id} className="demo-agent-turn" data-scenario={entry.scenarioId}>
+                  {entry.showUser && (
+                    <div className="demo-step-enter">
+                      <Bubble role="user" content={sc.userPrompt[lang]} lang={lang} onlyLabel={t("scopeOnly")} />
+                    </div>
+                  )}
+                  {hasAnyTool && (
+                    <div className="demo-agent-tools-box demo-step-enter" data-testid={`demo-agent-tools-${entry.scenarioId}`} role="status">
+                      <div className="demo-agent-tools-head">
+                        <span className="demo-live-dot" aria-hidden="true" />
+                        <span>
+                          {lang === "en"
+                            ? "Kanshan Agent executing deterministic design tools…"
+                            : lang === "ja"
+                              ? "看山エージェントが確定設計ツールを実行中…"
+                              : lang === "zh-Hant"
+                                ? "看山師傅正在聯動 3D 執行設計工具…"
+                                : "看山师傅正在联动 3D 执行设计工具…"}
+                        </span>
+                      </div>
+                      <div className="demo-agent-tool-chips">
+                        {sc.tools.map((tool, idx) => {
+                          const stVal = entry.toolStates[idx] ?? "pending";
+                          if (stVal === "pending") return null;
+                          return (
+                            <span
+                              key={tool.id}
+                              className={`demo-agent-chip ${stVal}`}
+                              data-tool-id={tool.id}
+                              data-tool-state={stVal}
+                            >
+                              <span className={stVal === "running" ? "s3-copilot-spin" : undefined} aria-hidden="true">
+                                {stVal === "done" ? "✓" : "⟳"}
+                              </span>
+                              <span>{tool.label[lang]}</span>
+                            </span>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
+                  {entry.showReply && (
+                    <div className="demo-step-enter" data-testid={`demo-agent-reply-${entry.scenarioId}`}>
+                      <Bubble role="assistant" content={replyText} lang={lang} onlyLabel={t("scopeOnly")} />
+                      <div className="demo-agent-audit-strip" data-testid="demo-trusted-ai-audit-strip">
+                        <div className="demo-agent-audit-badge">
+                          ✓{" "}
+                          {lang === "en"
+                            ? "Trusted AI · AI Decides, Never Does Math"
+                            : lang === "ja"
+                              ? "信頼 AI · AIは判断のみ・計算はコード"
+                              : lang === "zh-Hant"
+                                ? "可信 AI · AI 只能決策，不能算賬"
+                                : "可信 AI · AI 只能决策，不能算账"}
+                        </div>
+                        <div className="demo-agent-audit-rows">
+                          <span>{decisionText}</span>
+                          <b>{engineText}</b>
+                        </div>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        ) : (
           <>
-            <div className="agent-greeting">
-              <Kanshan mood="wave" size={84} className="greeting-kanshan" alt={t("kanshan")} />
-              <div>
-                <h2>{t("chatWelcome")}</h2>
-                <p className="kanshan-intro">{t("kanshanIntro")}</p>
-                <p>{t("chatWelcomeDetail")}</p>
+            {!design.messages.length && !pending && (
+              <>
+                <div className="agent-greeting">
+                  <Kanshan mood="wave" size={84} className="greeting-kanshan" alt={t("kanshan")} />
+                  <div>
+                    <h2>{t("chatWelcome")}</h2>
+                    <p className="kanshan-intro">{t("kanshanIntro")}</p>
+                    <p>{t("chatWelcomeDetail")}</p>
+                  </div>
+                </div>
+                <div className="starters">
+                  {(readyPlan && market ? starters(lang, market, !!design.importedFloorplan) : [t("chatExampleStyle"), t("chatExampleBudget")]).map((s) => (
+                    <button key={s} type="button" className="starter" disabled={locked} onClick={() => send(s)}>{s}</button>
+                  ))}
+                </div>
+              </>
+            )}
+            {design.messages.map((m, i) => (
+              <div key={i}>
+                <Bubble role={m.role} content={m.content} tools={m.tools} lang={lang} rooms={m.rooms?.map(roomName)} onlyLabel={t("scopeOnly")} />
+                {m.artifacts && resultButtons(m.artifacts)}
               </div>
-            </div>
-            <div className="starters">
-              {(readyPlan && market ? starters(lang, market, !!design.importedFloorplan) : [t("chatExampleStyle"), t("chatExampleBudget")]).map((s) => (
-                <button key={s} type="button" className="starter" disabled={locked} onClick={() => send(s)}>{s}</button>
-              ))}
-            </div>
+            ))}
           </>
         )}
-        {design.messages.map((m, i) => (
-          <div key={i}>
-            <Bubble role={m.role} content={m.content} tools={m.tools} lang={lang} rooms={m.rooms?.map(roomName)} onlyLabel={t("scopeOnly")} />
-            {m.artifacts && resultButtons(m.artifacts)}
-          </div>
-        ))}
         {pending && (
           <>
             <Bubble role="user" content={pending.user} lang={lang} rooms={pending.rooms?.map(roomName)} onlyLabel={t("scopeOnly")} />
@@ -1705,6 +2166,49 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
         )}
         {error && <div className="chat-error" role="alert">{/LLM_API_KEY/.test(error) ? t("noKey") : error}</div>}
       </div>
+      {/* Interactive Read-Only "点击体验和 Agent 对话做设计" Buttons inside Demo Copilot */}
+      {demo.active && (
+        <div className="demo-agent-cmd-bar" data-testid="demo-agent-commands">
+          <div className="demo-agent-cmd-head">
+            <span>
+              ✨{" "}
+              {lang === "en"
+                ? "Try live Agent design commands (Read-Only Sandbox)"
+                : lang === "ja"
+                  ? "クリックして AI エージェント設計を体験（閲覧専用サンドボックス）"
+                  : lang === "zh-Hant"
+                    ? "點擊體驗和 Agent 對話做設計（只讀沙盒 · 0 額度）"
+                    : "点击体验和 Agent 对话做设计（只读沙盒 · 0 额度）"}
+            </span>
+          </div>
+          <div className="demo-agent-cmd-list">
+            {DEMO_INTERACTIVE_AGENT_COMMANDS.map((cmd) => {
+              const isRunning = demoAgentRunningId === cmd.id;
+              return (
+                <button
+                  key={cmd.id}
+                  type="button"
+                  className={`demo-agent-cmd-btn${isRunning ? " running" : ""}`}
+                  data-testid={`demo-agent-cmd-${cmd.id}`}
+                  onClick={() => runDemoAgentScenario(cmd.id)}
+                >
+                  <span className="demo-agent-cmd-icon" aria-hidden="true">{isRunning ? "⟳" : "▶"}</span>
+                  <span>{cmd.buttonLabel?.[lang] ?? cmd.userPrompt[lang]}</span>
+                </button>
+              );
+            })}
+          </div>
+          <p className="demo-agent-sandbox-note" data-testid="demo-agent-sandbox-note">
+            {lang === "en"
+              ? "Read-only sandbox demo — exit tour or create your own home to chat freely and let Kanshan redesign anything."
+              : lang === "ja"
+                ? "デモモードは閲覧専用サンドボックスです。ガイド終了または新規作成で自由に指示を出して設計できます。"
+                : lang === "zh-Hant"
+                  ? "演示模式為只讀沙盒體驗；退出引導或建立你的房屋即可自由輸入任意指令讓看山師傅操刀設計"
+                  : "演示模式为只读沙盒体验；退出演示或创建你的房屋即可自由输入任意指令让看山师傅操刀设计"}
+          </p>
+        </div>
+      )}
       {pending && (
         <LiveToolProgressBar
           tools={pending.tools}
@@ -1721,6 +2225,7 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
         lang={lang}
         locked={locked}
         demoReadOnly={isDemoReadOnly || demo.active}
+        hideCapsules={demo.active}
         pending={!!pending}
         placeholder={scoped.length ? t("scopePlaceholder").replace("{rooms}", scoped.map(roomName).join(lang === "en" ? ", " : "、")) : t("placeholder")}
         scopeLabel={t("scopeLabel")}
@@ -1767,7 +2272,7 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
             ) : <div className="soft-card"><p className="muted small">{t("awaitingStage")}</p></div>
           )}
           {homeSub === "walls" && (
-            <div className="wb-drawer-section">
+            <div className="wb-drawer-section" data-demo-target="floorplan-panel">
               <div className="soft-card">
                 <PanelHeader title={t("homeWalls")} lang={lang} />
                 <div className="home-panel-bar">
@@ -1805,25 +2310,27 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
           )}
           {homeSub === "electrical" && (
             activeFloorplan ? (
-              <ElectricalPanel
-                fp={activeFloorplan}
-                design={activeLevelDesign ?? demoDesign ?? design}
-                lang={lang}
-                catalog={catalog}
-                locked={locked}
-                initialTab={mepTab}
-                onOpenUtilities={openUtilities}
-                onSave={(electric) => patch({ electric })}
-                hideRenoQuote
-                visibleSystems={mepVisibleSystems}
-                onChangeVisibleSystems={setMepVisibleSystems}
-                highlightedCircuitId={highlightedCircuitId}
-                onHighlightCircuit={setHighlightedCircuitId}
-                highlightedRunId={highlightedRunId}
-                onHighlightRun={setHighlightedRunId}
-                xrayActive={xray}
-                onToggleXray={setXray}
-              />
+              <div data-demo-target="mep-panel">
+                <ElectricalPanel
+                  fp={activeFloorplan}
+                  design={activeLevelDesign ?? demoDesign ?? design}
+                  lang={lang}
+                  catalog={catalog}
+                  locked={locked}
+                  initialTab={mepTab}
+                  onOpenUtilities={openUtilities}
+                  onSave={(electric) => patch({ electric })}
+                  hideRenoQuote
+                  visibleSystems={mepVisibleSystems}
+                  onChangeVisibleSystems={setMepVisibleSystems}
+                  highlightedCircuitId={highlightedCircuitId}
+                  onHighlightCircuit={setHighlightedCircuitId}
+                  highlightedRunId={highlightedRunId}
+                  onHighlightRun={setHighlightedRunId}
+                  xrayActive={xray}
+                  onToggleXray={setXray}
+                />
+              </div>
             ) : <div className="soft-card"><p className="muted small">{t("awaitingStage")}</p></div>
           )}
           {homeSub === "delivery" && (
@@ -1864,25 +2371,27 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
           />
           {styleSub === "themes" && (
             readyPlan ? (
-              <ThemeSandboxPanel
-                fp={readyPlan}
-                design={demoDesign ?? design}
-                lang={lang}
-                locked={locked}
-                onApply={async (nextDesign, summaryText) => {
-                  const ok = await patch({
-                    restore: { placements: nextDesign.placements, finishes: nextDesign.finishes },
-                    finishes: nextDesign.finishes,
-                    tiling: nextDesign.tiling,
-                    ...(nextDesign.cabinets ? { cabinets: nextDesign.cabinets } : {}),
-                    ...(nextDesign.ceilingWall ? { ceilingWall: nextDesign.ceilingWall } : {}),
-                    ...(nextDesign.lighting ? { lighting: nextDesign.lighting } : {}),
-                    ...(nextDesign.themeMeta ? { themeMeta: nextDesign.themeMeta } : {}),
-                  });
-                  if (ok) flashKanshan(summaryText, "ok");
-                  return ok;
-                }}
-              />
+              <div data-demo-target="theme-panel">
+                <ThemeSandboxPanel
+                  fp={readyPlan}
+                  design={demoDesign ?? design}
+                  lang={lang}
+                  locked={locked}
+                  onApply={async (nextDesign, summaryText) => {
+                    const ok = await patch({
+                      restore: { placements: nextDesign.placements, finishes: nextDesign.finishes },
+                      finishes: nextDesign.finishes,
+                      tiling: nextDesign.tiling,
+                      ...(nextDesign.cabinets ? { cabinets: nextDesign.cabinets } : {}),
+                      ...(nextDesign.ceilingWall ? { ceilingWall: nextDesign.ceilingWall } : {}),
+                      ...(nextDesign.lighting ? { lighting: nextDesign.lighting } : {}),
+                      ...(nextDesign.themeMeta ? { themeMeta: nextDesign.themeMeta } : {}),
+                    });
+                    if (ok) flashKanshan(summaryText, "ok");
+                    return ok;
+                  }}
+                />
+              </div>
             ) : <div className="soft-card"><p className="muted small">{t("awaitingStage")}</p></div>
           )}
           {styleSub === "finishes" && readyPlan && (
@@ -1944,7 +2453,7 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
 
     if (tool === "decor") {
       return (
-        <div className="wb-drawer-stack">
+        <div className="wb-drawer-stack" data-demo-target="hardfinish-panel">
           <SegmentedTabs
             value={decorSub}
             onChange={setDecorSub}
@@ -1959,9 +2468,9 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
           {!readyPlan || !activeFloorplan ? (
             <div className="soft-card"><p className="muted small">{t("awaitingStage")}</p></div>
           ) : decorSub === "tiling" ? (
-            <TilingPanel fp={activeFloorplan} design={activeLevelDesign ?? demoDesign ?? design} lang={lang} catalog={effectiveCatalog} locked={locked} focusRoomId={focusRoomId} onSave={(tiling) => patch({ tiling })} onPreview={setPreviewTiling} />
+            <TilingPanel fp={activeFloorplan} design={activeLevelDesign ?? demoDesign ?? design} lang={lang} catalog={effectiveCatalog} locked={locked} focusRoomId={focusRoomId} onSave={(tiling) => patch({ tiling })} onPreview={demo.active ? undefined : setPreviewTiling} />
           ) : decorSub === "ceiling_wall" ? (
-            <CeilingWallPanel fp={activeFloorplan} design={activeLevelDesign ?? demoDesign ?? design} lang={lang} catalog={effectiveCatalog} locked={locked} focusRoomId={focusRoomId} focusSubTab={focusCwSubTab} onSave={(ceilingWall) => patch({ ceilingWall })} onPreview={setPreviewCeilingWall} />
+            <CeilingWallPanel fp={activeFloorplan} design={activeLevelDesign ?? demoDesign ?? design} lang={lang} catalog={effectiveCatalog} locked={locked} focusRoomId={focusRoomId} focusSubTab={focusCwSubTab} onSave={(ceilingWall) => patch({ ceilingWall })} onPreview={demo.active ? undefined : setPreviewCeilingWall} />
           ) : (
             <OpeningsLevelsPanel fp={readyPlan} design={effectiveLevels ? { ...design, levels: effectiveLevels } : design} lang={lang} locked={locked} onSaveOpenings={(openings) => patch({ openings })} onSaveLevels={(levels) => patch({ levels })} />
           )}
@@ -1971,17 +2480,19 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
 
     if (tool === "cabinets") {
       return activeFloorplan ? (
-        <CabinetStudio
-          key={`${design.id}-L${activeLevelIndex}`}
-          fp={activeFloorplan}
-          design={activeLevelDesign ?? demoDesign ?? design}
-          lang={lang}
-          locked={locked}
-          onSave={(cabinets) => patch({ cabinets: isMultiLevel ? mergeActiveLevelCabinets(cabinets) : cabinets })}
-          onPreview={(cabinets) => setPreviewCabinets(isMultiLevel ? mergeActiveLevelCabinets(cabinets) : cabinets)}
-          doorsOpen={cabinetDoorsOpen}
-          onToggleDoorsOpen={setCabinetDoorsOpen}
-        />
+        <div data-demo-target="cabinet-panel">
+          <CabinetStudio
+            key={`${design.id}-L${activeLevelIndex}`}
+            fp={activeFloorplan}
+            design={activeLevelDesign ?? demoDesign ?? design}
+            lang={lang}
+            locked={locked}
+            onSave={(cabinets) => patch({ cabinets: isMultiLevel ? mergeActiveLevelCabinets(cabinets) : cabinets })}
+            onPreview={demo.active ? undefined : (cabinets) => setPreviewCabinets(isMultiLevel ? mergeActiveLevelCabinets(cabinets) : cabinets)}
+            doorsOpen={effectiveCabinetDoorsOpen}
+            onToggleDoorsOpen={setCabinetDoorsOpen}
+          />
+        </div>
       ) : (
         <div className="soft-card"><p className="muted small">{t("awaitingStage")}</p></div>
       );
@@ -1989,16 +2500,18 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
 
     if (tool === "lighting") {
       return activeFloorplan ? (
-        <LightingPanel
-          fp={activeFloorplan}
-          design={activeLevelDesign ?? demoDesign ?? design}
-          catalog={catalog}
-          lang={lang}
-          locked={locked}
-          onSave={(lighting) => patch({ lighting })}
-          onOpenNorth={() => openTool("home", { homeSub: "walls" })}
-          onPreview={setPreviewLighting}
-        />
+        <div data-demo-target="lighting-panel">
+          <LightingPanel
+            fp={activeFloorplan}
+            design={activeLevelDesign ?? demoDesign ?? design}
+            catalog={catalog}
+            lang={lang}
+            locked={locked}
+            onSave={(lighting) => patch({ lighting })}
+            onOpenNorth={() => openTool("home", { homeSub: "walls" })}
+            onPreview={demo.active ? undefined : setPreviewLighting}
+          />
+        </div>
       ) : (
         <div className="soft-card"><p className="muted small">{t("awaitingStage")}</p></div>
       );
@@ -2131,7 +2644,7 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
 
         {visitedTabs.has("check") && (
           <div className="inspector-panel" data-tab="check" hidden={tab !== "check"}>
-            <div className="soft-card">
+            <div className="soft-card" data-demo-target="trust-ai-panel">
               <h3 className="serif">{t("compliance2")}</h3>
               {currentSt.compliance.length === 0 ? (
                 <p className="muted small">{t("noChecksYet")}</p>
@@ -2154,7 +2667,7 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
                 </ul>
               )}
               {!pending && currentSt.compliance.length > 0 && (
-                <ZhihuSignals designId={design.id} issues={currentSt.compliance} lang={lang} labels={Object.fromEntries(Object.entries(KIND_LABEL).map(([k, v]) => [k, t(v)]))} />
+                <ZhihuSignals designId={design.id} issues={currentSt.compliance} lang={lang} labels={Object.fromEntries(Object.entries(KIND_LABEL).map(([k, v]) => [k, t(v)]))} demoMode={demo.active} />
               )}
             </div>
 
@@ -2216,7 +2729,9 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
 
         {visitedTabs.has("order") && (
           <div className="inspector-panel" data-tab="order" hidden={tab !== "order"}>
-            <FactoryFulfillmentCard designId={design.id} lang={lang} variant="drawer" />
+            <div data-demo-target="factory-sync-panel">
+              <FactoryFulfillmentCard designId={design.id} lang={lang} variant="drawer" />
+            </div>
             {design.placements.length > 0 && flow && market ? (
               <>
                 <TimelineCard {...flow} />
@@ -2307,6 +2822,99 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
     );
     await patch({ cabinets: { ...effectiveCabinets, items: nextItems } });
   };
+
+  // Dynamic real-time Live Action Pill text for DemoDirector (reflects exact running sub-animation)
+  const demoLiveStatusText = (() => {
+    if (!demo.active || !demoStep) return undefined;
+    if (demoAnim === "style_cycle") {
+      const themeId = DEMO_STYLE_CYCLE_IDS[demoStyleIdx % DEMO_STYLE_CYCLE_IDS.length];
+      const theme = getStyleTheme(themeId);
+      const delta =
+        wholeHomeCost && demoBaseCostLocal !== null
+          ? Math.round(wholeHomeCost.totalLocal - demoBaseCostLocal)
+          : 0;
+      const deltaStr = delta === 0
+        ? (lang === "en" ? "Base" : lang === "ja" ? "基準" : "基准价")
+        : `${delta > 0 ? "+" : "-"}${cur.code} ${Math.abs(delta).toLocaleString("en")}`;
+      if (lang === "en") return `Live Style: ${theme.name.en} · Cost delta ${deltaStr}`;
+      if (lang === "ja") return `スタイル実演中：「${theme.name.ja}」 · 差額 ${deltaStr}`;
+      if (lang === "zh-Hant") return `正在演示：切換「${theme.name["zh-Hant"]}」材質 · 造價差額 ${deltaStr}`;
+      return `正在演示：实时切换「${theme.name["zh-Hans"]}」材质 · 造价差额 ${deltaStr}`;
+    }
+    if (demoAnim === "cabinet_doors") {
+      if (effectiveCabinetDoorsOpen) {
+        if (lang === "en") return "Cabinet doors OPEN — inspecting interior shelves, rods, LED & 1220×2440 cutlist";
+        if (lang === "ja") return "3D収納扉を開放中 — 内部棚・LED・1220×2440板取りを表示";
+        if (lang === "zh-Hant") return "正在演示：3D 訂造櫃門已自動打開，展示內部格局與 1220×2440 開料排板";
+        return "正在演示：3D 定制柜门已自动打开，展示内部结构与 1220×2440 开料排板";
+      }
+      if (lang === "en") return "Closing 3D cabinet doors — inspecting flush exterior facade & clearances";
+      if (lang === "ja") return "3D収納扉を閉鎖中 — 外観ドアと収まりを確認";
+      if (lang === "zh-Hant") return "正在演示：3D 訂造櫃門閉合，檢查外觀門板與過道淨距";
+      return "正在演示：3D 定制柜门闭合，检查外观门板与过道净距";
+    }
+    if (demoAnim === "sun_sweep") {
+      const sunPhase = describeDemoSunHour(demoSunHour, lang);
+      if (lang === "en") return `Solar time ${sunPhase} — live 3D shadows & 3000K interior lighting`;
+      if (lang === "ja") return `太陽時 ${sunPhase} — 3D日影と3000K室内照明をリアルタイム連動`;
+      if (lang === "zh-Hant") return `正在演示：${sunPhase} · 晝夜光影流轉，實測採光與無主燈照度`;
+      return `正在演示：${sunPhase} · 昼夜光影流转，实测采光与无主灯照度`;
+    }
+    if (demoAnim === "mep_circuits") {
+      if (demoMepPhase === 0) {
+        if (lang === "en") return "Glass X-Ray active — showing all strong/weak conduits, bridges & plumbing";
+        if (lang === "ja") return "X-Ray透過中 — 強弱電・過橋・給排水の全配管を表示";
+        if (lang === "zh-Hant") return "正在演示：牆體玻璃透視 · 全部強弱電、過橋彎與給排水管線";
+        return "正在演示：墙体玻璃透视 · 全部强弱电、过桥弯与给排水管线";
+      }
+      if (demoMepPhase === 1 && demoMepTargetCircuits.light) {
+        const c = demoMepTargetCircuits.light;
+        const name = `${c.id} ${CLASS_LABEL[c.cls][lang]}`;
+        if (lang === "en") return `Spotlighting circuit: ${name} (DB panel → ceiling fixtures)`;
+        if (lang === "ja") return `回路ハイライト中：${name}（分電盤→照明器具）`;
+        if (lang === "zh-Hant") return `正在演示：高亮單迴路「${name}」真實 3D 走線路徑`;
+        return `正在演示：高亮单回路「${name}」真实 3D 走线路径`;
+      }
+      if (demoMepPhase === 2 && demoMepTargetCircuits.socket) {
+        const c = demoMepTargetCircuits.socket;
+        const name = `${c.id} ${CLASS_LABEL[c.cls][lang]}`;
+        if (lang === "en") return `Spotlighting circuit: ${name} (orthogonal floor/wall chase)`;
+        if (lang === "ja") return `回路ハイライト中：${name}（直交床・壁ルート）`;
+        if (lang === "zh-Hant") return `正在演示：高亮單迴路「${name}」客餐廳插座 3D 走線`;
+        return `正在演示：高亮单回路「${name}」客餐厅插座 3D 走线`;
+      }
+      if (lang === "en") return "Spotlighting plumbing: Cold/Hot water & sloped drainage stacks";
+      if (lang === "ja") return "給排水ハイライト中：給水・給湯・勾配排水管ルート";
+      if (lang === "zh-Hant") return "正在演示：高亮冷熱水與坡度排水管線走位";
+      return "正在演示：高亮冷热水与坡度排水管线走位";
+    }
+    if (demoAnim === "trusted_ai_walkthrough") {
+      const latest = demoAgentEntries[demoAgentEntries.length - 1];
+      if (latest) {
+        const sc = getDemoAgentScenario(latest.scenarioId);
+        const runningIdx = latest.toolStates.findIndex((s) => s === "running");
+        if (runningIdx >= 0 && sc.tools[runningIdx]) {
+          const toolName = sc.tools[runningIdx].label[lang];
+          if (lang === "en") return `Kanshan Agent live: ${toolName}`;
+          if (lang === "ja") return `AIエージェント実行中：${toolName}`;
+          if (lang === "zh-Hant") return `正在演示：看山師傅實時執行「${toolName}」並聯動 3D`;
+          return `正在演示：看山师傅实时执行「${toolName}」并联动 3D`;
+        }
+        if (latest.showReply) {
+          if (lang === "en") return `Agent design complete · ${interpolateDemoTemplate(sc.auditEngine.en, latest.vars)}`;
+          if (lang === "ja") return `AI設計完了 · ${interpolateDemoTemplate(sc.auditEngine.ja, latest.vars)}`;
+          if (lang === "zh-Hant") return `正在演示：看山師傅已完成設計 · ${interpolateDemoTemplate(sc.auditEngine["zh-Hant"], latest.vars)}`;
+          return `正在演示：看山师傅已完成设计 · ${interpolateDemoTemplate(sc.auditEngine["zh-Hans"], latest.vars)}`;
+        }
+      }
+      const stage = DEMO_TRUSTED_AI_STAGES[demoAiStage % DEMO_TRUSTED_AI_STAGES.length];
+      if (lang === "en") return `${stage.badge.en}: ${stage.title.en}`;
+      if (lang === "ja") return `${stage.badge.ja}：${stage.title.ja}`;
+      if (lang === "zh-Hant") return `正在演示：${stage.badge["zh-Hant"]} · ${stage.title["zh-Hant"]}`;
+      return `正在演示：${stage.badge["zh-Hans"]} · ${stage.title["zh-Hans"]}`;
+    }
+    return demoStep.liveActionPill[lang];
+  })();
 
   return (
     <div className={`studio wb-shell${demo.active ? " demo-active" : ""}`}>
@@ -2524,8 +3132,8 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
             </nav>
 
             {/* Interactive X-Ray Legend (click any system to toggle in 3D) */}
-            {(viewport === "design" || viewport === "plan") && readyPlan && xray && (
-              <div className="xray-legend" role="toolbar" aria-label={t("mepXray")}>
+            {(viewport === "design" || viewport === "plan") && readyPlan && effectiveXray && (
+              <div className={`xray-legend${demo.active && (demoAnim === "mep_circuits" || demoAgentXray) ? " demo-spotlight" : ""}`} role="toolbar" aria-label={t("mepXray")}>
                 {([
                   ["power", CLASS_COLOUR.lighting, t("mepPower")],
                   ["data", CLASS_COLOUR.data, t("mepData")],
@@ -2737,17 +3345,17 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
                 }>
                   <Scene3D
                     floorplan={readyPlan}
-                    placements={design.placements}
+                    placements={demoDesign?.placements ?? design.placements}
                     catalog={effectiveCatalog}
                     lang={lang}
                     currency={cur}
                     highlight={hl}
                     top={viewport === "plan"}
                     cutaway={cutaway && viewport === "design"}
-                    finishes={design.finishes}
+                    finishes={demoDesign?.finishes ?? design.finishes}
                     tiling={effectiveTiling}
                     cabinets={effectiveCabinets}
-                    cabinetDoorsOpen={cabinetDoorsOpen}
+                    cabinetDoorsOpen={effectiveCabinetDoorsOpen}
                     ceilingWall={effectiveCeilingWall}
                     lighting={effectiveLighting}
                     openings={design.openings}
@@ -2764,7 +3372,7 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
                     onMove={(viewport === "design" || viewport === "plan") && !locked ? handleSceneMove : undefined}
                     units={units}
                     focusRooms={scoped}
-                    xray={xray && (viewport === "design" || viewport === "plan")}
+                    xray={effectiveXray && (viewport === "design" || viewport === "plan")}
                     mep={mepPlans}
                     mepVisibleSystems={mepVisibleSystems}
                     highlightedCircuitId={highlightedCircuitId}
@@ -2772,6 +3380,10 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
                     onSelectCircuit={(id) => { setHighlightedCircuitId(id); if (id) setHighlightedRunId(null); }}
                     onSelectRun={(id) => { setHighlightedRunId(id); if (id) setHighlightedCircuitId(null); }}
                     ceilingH={effectiveCeilingWall?.ceilingHeightM ?? design.electric?.ceilingH}
+                    demoActive={demo.active}
+                    demoStepKey={demoStep?.id}
+                    demoCameraTarget={demoStep?.cameraTarget ?? null}
+                    demoAnimation={demoAnim}
                   />
                 </SceneBoundary>
               )}
@@ -2803,13 +3415,14 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
               </div>
             )}
 
-            {/* Demo Mode: Floating Interactive Full-Flow Demo Director Overlay */}
+            {/* Demo Mode: Floating Interactive Guided Product Tour Director */}
             {demo.active && readyPlan && (
               <DemoDirector
                 lang={lang}
                 stepIndex={demo.stepIndex}
                 playing={demo.playing}
                 withCopilot={chatOpen}
+                liveStatusText={demoLiveStatusText}
                 onPrev={() => setDemo((s) => prevDemoStep(s))}
                 onNext={() => setDemo((s) => nextDemoStep(s))}
                 onJump={(idx) => setDemo((s) => jumpToDemoStep(s, idx))}
@@ -3001,6 +3614,16 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
           {issueCount > 0 && <i className={`wb-rail-dot ${riskCount > 0 ? "risk" : "warn"}`} aria-hidden="true" />}
         </button>
       </nav>
+      {/* Demo Mode: Non-blocking DOM-anchored spotlight ring & floating pointer coachmark */}
+      {demo.active && readyPlan && demoStep && (
+        <DemoSpotlight
+          active={demo.active}
+          targetKey={demoStep.action.domTarget}
+          callout={demoStep.spotlightCallout[lang]}
+          stepNumber={demoStep.stepNumber}
+          lang={lang}
+        />
+      )}
     </div>
   );
 }

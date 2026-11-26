@@ -63,6 +63,11 @@ import type { CatalogItem, Finishes, Floorplan, Household, Lang, Placement, Pt, 
 // Stage 9: PBR assets, Sky Dome palette, Custom Showroom Textures & Direct Manipulation selection
 import { resolveSkyDomePalette, type SkyDomePalette } from "@/lib/home/pbrAssets";
 import { customAssetUrl, type CustomAssetsState, type CustomSurfaceBinding } from "@/lib/home/customAssets";
+import {
+  resolveDemoCameraWorld,
+  type DemoAnimationKind,
+  type DemoCameraTarget,
+} from "@/lib/home/demoScript";
 import type { CanvasSelection } from "./CanvasContextBar";
 
 const WALL_T = 0.12;
@@ -105,11 +110,17 @@ type Props = {
   onSelectCircuit?: (circuitId: string | null) => void;
   onSelectRun?: (runId: string | null) => void;
   ceilingH?: number; // 实际层高（米），缺省 WALL_H (2.6m)
+  // Demo Mode: smooth 3D camera choreography & live step animations
+  demoActive?: boolean;
+  demoStepKey?: string;
+  demoCameraTarget?: DemoCameraTarget | null;
+  demoAnimation?: DemoAnimationKind | null;
 };
 
 function Scene3DInner(props: Props) {
   const { floorplan: fp, top, panoramaRoom, finishes, placements, catalog } = props;
   const wallH = props.ceilingH ?? props.mep?.electrical.settings.ceilingH ?? WALL_H;
+  const surfaceRef = useRef<HTMLDivElement>(null);
   const [labels, setLabels] = useState<HTMLDivElement | null>(null);
   const [dragging, setDragging] = useState(false);
   const [orbiting, setOrbiting] = useState(false);
@@ -233,6 +244,26 @@ function Scene3DInner(props: Props) {
   const selectable = !!props.onSelect && !panoramaRoom;
   const selectedCabinetId = props.selection?.kind === "cabinet" ? props.selection.cabinetId : null;
 
+  // Smart focus target for Step 3 (3D Custom Cabinet door-opening animation): pick primary wardrobe or TV/living cabinet
+  const primaryCabinetFocus = useMemo(() => {
+    const items = activeRendered.cabinets?.items;
+    if (!items?.length) return null;
+    const preferred =
+      items.find((c) => c.worldPos && (c.kind === "wardrobe" || c.kind === "tv_wall")) ??
+      items.find((c) => c.worldPos) ??
+      items[0];
+    if (!preferred) return null;
+    if (preferred.worldPos) {
+      return {
+        x: preferred.worldPos.x,
+        y: (preferred.worldPos.elevationM ?? 0) + activeRendered.offsetY,
+        z: preferred.worldPos.z,
+        rotY: (preferred.worldPos.rot * Math.PI) / 180,
+      };
+    }
+    return null;
+  }, [activeRendered.cabinets, activeRendered.offsetY]);
+
   const eye = useMemo(() => {
     if (!panoramaRoom) return null;
     const activeFp = activeRendered.fp;
@@ -252,7 +283,7 @@ function Scene3DInner(props: Props) {
   const cameraPosition = lookTarget && lookVector ? lookTarget.clone().add(lookVector.setLength(0.002)) : null;
 
   return (
-    <div className="scene-surface">
+    <div className="scene-surface" ref={surfaceRef} data-demo-active={props.demoActive ? "true" : undefined}>
     <div className="scene-labels" ref={setLabels} />
     {labels && <Canvas
       key={`${fp.id}-${panoramaRoom ? `pano-${panoramaRoom.id}` : "scene"}`}
@@ -270,7 +301,7 @@ function Scene3DInner(props: Props) {
         if (selectable) props.onSelect?.(null);
       }}
     >
-      <DemandSync trigger={[fp, placements, finishes, props.tiling, props.cabinets, props.cabinetDoorsOpen, props.ceilingWall, props.lighting, props.openings, props.levels, props.renovation, props.customAssets, props.selection, props.north, top, props.cutaway, props.highlight, props.xray, props.mep, props.mepVisibleSystems, props.highlightedCircuitId, props.highlightedRunId, wallH, props.focusRooms, panoramaRoom, orbiting, dragging, viewMode, activeLevelIndex]} />
+      <DemandSync trigger={[fp, placements, finishes, props.tiling, props.cabinets, props.cabinetDoorsOpen, props.ceilingWall, props.lighting, props.openings, props.levels, props.renovation, props.customAssets, props.selection, props.north, top, props.cutaway, props.highlight, props.xray, props.mep, props.mepVisibleSystems, props.highlightedCircuitId, props.highlightedRunId, wallH, props.focusRooms, panoramaRoom, orbiting, dragging, viewMode, activeLevelIndex, props.demoActive, props.demoStepKey, props.demoAnimation]} />
       <color attach="background" args={[skyPalette.backgroundHex]} />
       {/* Stage 9: Outdoor Horizon & Sky Environment Dome driven by LightingSettings hour/mood */}
       <OutdoorSkyDome center={[cx, 0, cz]} radius={Math.max(54, effectiveSpan * 4.8)} palette={skyPalette} />
@@ -355,23 +386,28 @@ function Scene3DInner(props: Props) {
                   slabThicknessM={rl.slabThicknessM}
                 />
               ))}
-              <Walls
-                fp={rl.fp}
-                lang={props.lang}
-                top={!!top}
-                cutaway={!!props.cutaway && !eye && !top}
-                panorama={!!eye}
-                xray={!!props.xray && !eye}
-                wallH={rl.wallH}
-                center={{ x: cx, z: cz }}
-                finishes={finishes}
-                designId={props.designId}
-                customWalls={props.customAssets?.roomWalls}
-                glassReflectivity={skyPalette.glassReflectivity}
-                selectedWallIdx={rl.isActive && props.selection?.kind === "wall" ? props.selection.wallIdx : null}
-                onSelectWall={selectable && rl.isActive ? (sel) => props.onSelect?.(sel) : undefined}
-                cutouts={rl.cutouts}
-              />
+              <DemoWallRiseGroup
+                active={Boolean(props.demoActive && props.demoAnimation === "wall_rise" && !eye)}
+                stepKey={props.demoStepKey}
+              >
+                <Walls
+                  fp={rl.fp}
+                  lang={props.lang}
+                  top={!!top}
+                  cutaway={!!props.cutaway && !eye && !top}
+                  panorama={!!eye}
+                  xray={!!props.xray && !eye}
+                  wallH={rl.wallH}
+                  center={{ x: cx, z: cz }}
+                  finishes={finishes}
+                  designId={props.designId}
+                  customWalls={props.customAssets?.roomWalls}
+                  glassReflectivity={skyPalette.glassReflectivity}
+                  selectedWallIdx={rl.isActive && props.selection?.kind === "wall" ? props.selection.wallIdx : null}
+                  onSelectWall={selectable && rl.isActive ? (sel) => props.onSelect?.(sel) : undefined}
+                  cutouts={rl.cutouts}
+                />
+              </DemoWallRiseGroup>
               <XrayGhostWrapper active={Boolean(props.xray && !eye)} opacity={0.18}>
                 {rl.placements.map((p) => {
                   const it = props.catalog.get(p.itemId);
@@ -423,6 +459,7 @@ function Scene3DInner(props: Props) {
                     floorplan={rl.fp}
                     wallH={rl.wallH}
                     showCeiling={!!eye || (!top && !props.cutaway && (!isMultiLevel || viewMode === "single"))}
+                    covePulse={Boolean(props.demoActive && props.demoAnimation === "hardfinish_pulse")}
                   />
                 )}
               </XrayGhostWrapper>
@@ -457,7 +494,23 @@ function Scene3DInner(props: Props) {
       </EffectComposer>
       {lookTarget
         ? <OrbitControls makeDefault target={lookTarget} enablePan={false} enableZoom={false} minDistance={0.002} maxDistance={0.002} enableDamping rotateSpeed={-0.48} minPolarAngle={0.1} maxPolarAngle={Math.PI - 0.1} onStart={() => handleOrbit(true)} onEnd={() => handleOrbit(false)} />
-        : <SceneOrbitControls top={!!top} cx={cx} cy={cy} cz={cz} span={effectiveSpan} viewMode={viewMode} dragging={dragging} onInteract={handleOrbit} />}
+        : (
+          <SceneOrbitControls
+            top={!!top}
+            cx={cx}
+            cy={cy}
+            cz={cz}
+            span={effectiveSpan}
+            viewMode={viewMode}
+            dragging={dragging}
+            onInteract={handleOrbit}
+            demoActive={Boolean(props.demoActive)}
+            demoStepKey={props.demoStepKey}
+            demoCameraTarget={props.demoCameraTarget ?? null}
+            cabinetFocus={primaryCabinetFocus}
+            surfaceRef={surfaceRef}
+          />
+        )}
 
     </Canvas>}
     </div>
@@ -603,12 +656,115 @@ function DemandSync({ trigger }: { trigger: unknown[] }) {
   return null;
 }
 
-/** 3D / 俯视共用同一个 WebGL 上下文：切视图 / 切换单层·全栋·爆炸模式时平滑调整相机，不重建 Canvas */
-function SceneOrbitControls({ top, cx, cy, cz, span, viewMode, dragging, onInteract }: { top: boolean; cx: number; cy: number; cz: number; span: number; viewMode: LevelViewMode; dragging: boolean; onInteract: (active: boolean) => void }) {
+function cubicEaseInOut(t: number): number {
+  return t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
+}
+
+function cubicEaseOut(t: number): number {
+  return 1 - Math.pow(1 - t, 3);
+}
+
+function prefersReducedMotion(): boolean {
+  return typeof window !== "undefined" && Boolean(window.matchMedia?.("(prefers-reduced-motion: reduce)").matches);
+}
+
+/** Step 1 architectural reveal: walls gracefully rise from 2D blueprint (scaleY 0.14) to full 3D height. */
+function DemoWallRiseGroup({
+  active,
+  stepKey,
+  children,
+}: {
+  active: boolean;
+  stepKey?: string;
+  children: React.ReactNode;
+}) {
+  const grpRef = useRef<THREE.Group>(null);
+  const progressRef = useRef(1);
+  const invalidate = useThree((s) => s.invalidate);
+
+  useEffect(() => {
+    const grp = grpRef.current;
+    if (!active || prefersReducedMotion()) {
+      progressRef.current = 1;
+      if (grp) grp.scale.y = 1;
+      invalidate();
+      return;
+    }
+    progressRef.current = 0;
+    if (grp) grp.scale.y = 0.14;
+    invalidate();
+  }, [active, stepKey, invalidate]);
+
+  useFrame((state, delta) => {
+    const grp = grpRef.current;
+    if (!grp) return;
+    if (!active || progressRef.current >= 1) {
+      if (grp.scale.y !== 1) {
+        grp.scale.y = 1;
+        state.invalidate();
+      }
+      return;
+    }
+    progressRef.current = Math.min(1, progressRef.current + Math.min(delta, 0.05) / 1.35);
+    const e = cubicEaseOut(progressRef.current);
+    grp.scale.y = 0.14 + 0.86 * e;
+    state.invalidate();
+  });
+
+  return <group ref={grpRef}>{children}</group>;
+}
+
+/** 3D / 俯视共用同一个 WebGL 上下文：支持普通切视图 + Demo Mode 平滑相机运镜（DemoCameraRig）与柔和巡航 */
+function SceneOrbitControls({
+  top,
+  cx,
+  cy,
+  cz,
+  span,
+  viewMode,
+  dragging,
+  onInteract,
+  demoActive,
+  demoStepKey,
+  demoCameraTarget,
+  cabinetFocus,
+  surfaceRef,
+}: {
+  top: boolean;
+  cx: number;
+  cy: number;
+  cz: number;
+  span: number;
+  viewMode: LevelViewMode;
+  dragging: boolean;
+  onInteract: (active: boolean) => void;
+  demoActive?: boolean;
+  demoStepKey?: string;
+  demoCameraTarget?: DemoCameraTarget | null;
+  cabinetFocus?: { x: number; y: number; z: number; rotY?: number } | null;
+  surfaceRef?: React.RefObject<HTMLDivElement | null>;
+}) {
   const { camera, invalidate } = useThree();
   const controls = useRef<ComponentRef<typeof OrbitControls>>(null);
   const first = useRef(true);
+  const userDraggedRef = useRef(false);
+  const lastTelemetryRef = useRef(0);
+  const cabinetFocusRef = useRef(cabinetFocus);
+  cabinetFocusRef.current = cabinetFocus;
+  const flyRef = useRef<{
+    active: boolean;
+    elapsed: number;
+    duration: number;
+    fromPos: THREE.Vector3;
+    toPos: THREE.Vector3;
+    fromLook: THREE.Vector3;
+    toLook: THREE.Vector3;
+  } | null>(null);
+
+  // Standard (non-demo) camera snap on top / floorplan / viewMode changes
   useEffect(() => {
+    if (demoActive) return;
+    flyRef.current = null;
     if (first.current) {
       first.current = false;
       return;
@@ -622,8 +778,140 @@ function SceneOrbitControls({ top, cx, cy, cz, span, viewMode, dragging, onInter
       camera.lookAt(cx, cy, cz);
     }
     invalidate();
-  }, [top, cx, cy, cz, span, viewMode, camera, invalidate]);
-  return <OrbitControls ref={controls} makeDefault enabled={!dragging} target={[cx, cy, cz]} maxPolarAngle={Math.PI / 2.15} minDistance={3} maxDistance={Math.max(24, span * 3.2)} enableDamping onStart={() => onInteract(true)} onEnd={() => onInteract(false)} />;
+  }, [demoActive, top, cx, cy, cz, span, viewMode, camera, invalidate]);
+
+  // Demo Mode: launch smooth cubicEaseInOut fly-to choreography on every step change
+  useEffect(() => {
+    if (!demoActive || !demoCameraTarget) {
+      flyRef.current = null;
+      if (surfaceRef?.current) delete surfaceRef.current.dataset.demoCam;
+      return;
+    }
+    userDraggedRef.current = false;
+    const reduced = prefersReducedMotion();
+    const bounds = { cx, cy, cz, span };
+    const dest = resolveDemoCameraWorld(demoCameraTarget, bounds, { cabinetFocus: cabinetFocusRef.current });
+    const toPos = new THREE.Vector3(...dest.pos);
+    const toLook = new THREE.Vector3(...dest.lookAt);
+
+    if (reduced) {
+      camera.position.copy(toPos);
+      if (controls.current) {
+        controls.current.target.copy(toLook);
+        controls.current.update();
+      } else {
+        camera.lookAt(toLook);
+      }
+      flyRef.current = null;
+      if (surfaceRef?.current) {
+        surfaceRef.current.dataset.demoCam = `${toPos.x.toFixed(2)},${toPos.y.toFixed(2)},${toPos.z.toFixed(2)}`;
+      }
+      invalidate();
+      return;
+    }
+
+    let fromPos: THREE.Vector3;
+    let fromLook: THREE.Vector3;
+    if (demoCameraTarget.introPos) {
+      const intro = resolveDemoCameraWorld(demoCameraTarget, bounds, { useIntro: true });
+      fromPos = new THREE.Vector3(...intro.pos);
+      fromLook = new THREE.Vector3(...intro.lookAt);
+      camera.position.copy(fromPos);
+      if (controls.current) {
+        controls.current.target.copy(fromLook);
+        controls.current.update();
+      } else {
+        camera.lookAt(fromLook);
+      }
+    } else {
+      fromPos = camera.position.clone();
+      fromLook = controls.current ? controls.current.target.clone() : new THREE.Vector3(cx, cy, cz);
+    }
+
+    flyRef.current = {
+      active: true,
+      elapsed: 0,
+      duration: Math.max(0.4, (demoCameraTarget.transitionMs ?? 1100) / 1000),
+      fromPos,
+      toPos,
+      fromLook,
+      toLook,
+    };
+    invalidate();
+  }, [demoActive, demoStepKey, demoCameraTarget, cx, cy, cz, span, camera, invalidate, surfaceRef]);
+
+  // 60fps DemoAnimationDriver under frameloop="demand" — stops immediately when demoActive exits
+  useFrame((state, delta) => {
+    if (!demoActive || !demoCameraTarget) return;
+    const ctrl = controls.current;
+    const dt = Math.min(delta, 0.05);
+    let moved = false;
+
+    const fly = flyRef.current;
+    if (fly && fly.active && !userDraggedRef.current) {
+      fly.elapsed += dt;
+      const t = Math.min(1, fly.elapsed / fly.duration);
+      const e = cubicEaseInOut(t);
+      camera.position.lerpVectors(fly.fromPos, fly.toPos, e);
+      if (ctrl) {
+        ctrl.target.lerpVectors(fly.fromLook, fly.toLook, e);
+        ctrl.update();
+      } else {
+        const curLook = new THREE.Vector3().lerpVectors(fly.fromLook, fly.toLook, e);
+        camera.lookAt(curLook);
+      }
+      if (t >= 1) fly.active = false;
+      moved = true;
+    } else if (
+      demoCameraTarget.slowOrbitDegPerSec &&
+      !userDraggedRef.current &&
+      !prefersReducedMotion()
+    ) {
+      const pivot = ctrl ? ctrl.target : new THREE.Vector3(cx, cy, cz);
+      const offset = camera.position.clone().sub(pivot);
+      const rad = THREE.MathUtils.degToRad(demoCameraTarget.slowOrbitDegPerSec) * dt;
+      const cos = Math.cos(rad);
+      const sin = Math.sin(rad);
+      const nx = offset.x * cos - offset.z * sin;
+      const nz = offset.x * sin + offset.z * cos;
+      offset.x = nx;
+      offset.z = nz;
+      camera.position.copy(pivot).add(offset);
+      if (ctrl) ctrl.update();
+      else camera.lookAt(pivot);
+      moved = true;
+    }
+
+    if (moved) {
+      state.invalidate();
+      const now = performance.now();
+      if (surfaceRef?.current && now - lastTelemetryRef.current > 120) {
+        lastTelemetryRef.current = now;
+        surfaceRef.current.dataset.demoCam = `${camera.position.x.toFixed(2)},${camera.position.y.toFixed(2)},${camera.position.z.toFixed(2)}`;
+      }
+    }
+  });
+
+  return (
+    <OrbitControls
+      ref={controls}
+      makeDefault
+      enabled={!dragging}
+      target={[cx, cy, cz]}
+      maxPolarAngle={Math.PI / 2.15}
+      minDistance={2.2}
+      maxDistance={Math.max(24, span * 3.2)}
+      enableDamping
+      onStart={() => {
+        if (demoActive) {
+          userDraggedRef.current = true;
+          if (flyRef.current) flyRef.current.active = false;
+        }
+        onInteract(true);
+      }}
+      onEnd={() => onInteract(false)}
+    />
+  );
 }
 
 /** Project labels into a dedicated overlay so they can be removed safely during view changes. */

@@ -19,7 +19,8 @@ export async function GET(req: Request, ctx: { params: Promise<{ id: string }> }
   const u = new URL(req.url).searchParams;
   const wantSignals = Boolean(u.get("signals"));
   const wantQuestions = Boolean(u.get("questions"));
-  if (!zhihuAvailable()) {
+  const demoReadOnly = u.get("demo") === "1";
+  if (demoReadOnly || !zhihuAvailable()) {
     const audit = wantSignals ? runCitationGateSelfCheck(report(d).compliance, d.market) : undefined;
     return Response.json({
       available: false,

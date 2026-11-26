@@ -4,7 +4,8 @@
 // Ready to mount inside Scene3D.tsx during Wave 1 integration with 2 lines (zero edits to Scene3D.tsx in this branch):
 //   import { CeilingWallMeshes } from "./CeilingWallMeshes";
 //   <CeilingWallMeshes ceilingWall={props.ceilingWall} floorplan={fp} wallH={wallH} showCeiling={!!eye || (!top && !props.cutaway)} />
-import { memo, useEffect, useMemo } from "react";
+import { memo, useEffect, useMemo, useRef } from "react";
+import { useFrame } from "@react-three/fiber";
 import * as THREE from "three";
 import { ceilingWallPlan } from "@/lib/home/ceilingWall";
 import type {
@@ -28,11 +29,42 @@ function shapeFromPolygon(poly: Pt[], hole?: Pt[]): THREE.Shape {
 const RoomCeilingMesh = memo(function RoomCeilingMesh({
   room,
   slabH,
+  covePulse = false,
 }: {
   room: RoomCeilingGeometry;
   slabH: number;
+  covePulse?: boolean;
 }) {
   const { config, polygon, innerPolygon, curtainBox, coveSegments, downlights, eyelidStepsMm } = room;
+  const coveGroupRef = useRef<THREE.Group>(null);
+  const pulsePhaseRef = useRef(0);
+
+  useFrame((state, delta) => {
+    const grp = coveGroupRef.current;
+    if (!grp) return;
+    let targetIntensity = 1.6;
+    if (covePulse) {
+      const reduced = typeof window !== "undefined" && window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+      if (reduced) {
+        targetIntensity = 2.25;
+      } else {
+        pulsePhaseRef.current += Math.min(delta, 0.08) * 2.6;
+        targetIntensity = 1.35 + 1.35 * (0.5 + 0.5 * Math.sin(pulsePhaseRef.current));
+        state.invalidate();
+      }
+    }
+    let changed = false;
+    grp.traverse((obj) => {
+      const mesh = obj as THREE.Mesh;
+      if (!mesh.isMesh) return;
+      const mat = mesh.material as THREE.MeshStandardMaterial;
+      if (mat && Math.abs(mat.emissiveIntensity - targetIntensity) > 0.01) {
+        mat.emissiveIntensity = targetIntensity;
+        changed = true;
+      }
+    });
+    if (changed && !covePulse) state.invalidate();
+  });
   const dropM = Math.max(0, config.dropMm / 1000);
   const color = config.accentColor ?? "#f8f6f1";
 
@@ -151,25 +183,27 @@ const RoomCeilingMesh = memo(function RoomCeilingMesh({
       })()}
 
       {/* Glowing recessed linear LED cove strips */}
-      {coveSegments.map((seg, idx) => {
-        const len = Math.hypot(seg.b.x - seg.a.x, seg.b.z - seg.a.z);
-        if (len < 0.05) return null;
-        const ang = Math.atan2(seg.b.z - seg.a.z, seg.b.x - seg.a.x);
-        const mx = (seg.a.x + seg.b.x) / 2;
-        const mz = (seg.a.z + seg.b.z) / 2;
-        return (
-          <mesh key={`cove-${idx}`} position={[mx, seg.elevationM, mz]} rotation={[0, -ang, 0]}>
-            <boxGeometry args={[len, 0.016, 0.018]} />
-            <meshStandardMaterial
-              color="#fff3d6"
-              emissive="#ffd58a"
-              emissiveIntensity={1.6}
-              roughness={0.25}
-              toneMapped={false}
-            />
-          </mesh>
-        );
-      })}
+      <group ref={coveGroupRef}>
+        {coveSegments.map((seg, idx) => {
+          const len = Math.hypot(seg.b.x - seg.a.x, seg.b.z - seg.a.z);
+          if (len < 0.05) return null;
+          const ang = Math.atan2(seg.b.z - seg.a.z, seg.b.x - seg.a.x);
+          const mx = (seg.a.x + seg.b.x) / 2;
+          const mz = (seg.a.z + seg.b.z) / 2;
+          return (
+            <mesh key={`cove-${idx}`} position={[mx, seg.elevationM, mz]} rotation={[0, -ang, 0]}>
+              <boxGeometry args={[len, 0.016, 0.018]} />
+              <meshStandardMaterial
+                color="#fff3d6"
+                emissive="#ffd58a"
+                emissiveIntensity={covePulse ? 2.15 : 1.6}
+                roughness={0.25}
+                toneMapped={false}
+              />
+            </mesh>
+          );
+        })}
+      </group>
 
       {/* Recessed anti-glare downlight bezels + warm glowing lenses */}
       {downlights.map((dl) => (
@@ -330,6 +364,8 @@ export type CeilingWallMeshesProps = {
   showCeiling?: boolean;
   /** Toggle feature wall geometry. */
   showFeatureWalls?: boolean;
+  /** Demo Mode Step 4: gently pulse recessed LED cove strips to highlight indirect ceiling lighting. */
+  covePulse?: boolean;
 };
 
 /**
@@ -342,6 +378,7 @@ export const CeilingWallMeshes = memo(function CeilingWallMeshes({
   wallH = WALL_H,
   showCeiling = true,
   showFeatureWalls = true,
+  covePulse = false,
 }: CeilingWallMeshesProps) {
   const plan = useMemo(() => {
     if (!ceilingWall) return null;
@@ -353,7 +390,7 @@ export const CeilingWallMeshes = memo(function CeilingWallMeshes({
   return (
     <group name="ceiling-wall-root">
       {showCeiling &&
-        plan.rooms.map((r) => <RoomCeilingMesh key={r.roomId} room={r} slabH={plan.slabHeightM} />)}
+        plan.rooms.map((r) => <RoomCeilingMesh key={r.roomId} room={r} slabH={plan.slabHeightM} covePulse={covePulse} />)}
       {showFeatureWalls &&
         plan.featureWalls.map((fw) => <FeatureWallMeshUnit key={fw.config.id} fw={fw} />)}
     </group>

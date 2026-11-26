@@ -1,16 +1,30 @@
 "use client";
 
-// Demo Mode: Floating Demo Director Overlay — compact Coohom/Linear-grade step controller driving live Studio.
+// Demo Mode: Kujiale/Coohom-Grade Animated Interactive Guided Tour Director Overlay.
 import { useEffect } from "react";
 import { DEMO_BILATERAL_LINKS, DEMO_STEPS, getDemoStep } from "@/lib/home/demoScript";
 import type { Lang } from "@/lib/home/types";
 import { T } from "./i18n";
 
 const FACTORY_CTA_LABEL: Record<Lang, string> = {
-  en: "Foshan Factory Portal",
-  "zh-Hans": "切换佛山工厂工作台视角",
-  "zh-Hant": "切換佛山工廠工作台視角",
-  ja: "仏山工場ポータルへ切替",
+  en: "Foshan Factory Portal /factory",
+  "zh-Hans": "切换佛山工厂工作台 /factory",
+  "zh-Hant": "切換佛山工廠工作台 /factory",
+  ja: "仏山工場ポータル /factory",
+};
+
+const STEP_COUNTER_LABEL: Record<Lang, (cur: number, total: number) => string> = {
+  en: (c, t) => `Step ${c} / ${t} · Read-Only`,
+  "zh-Hans": (c, t) => `第 ${c} / ${t} 步 · 只读演示`,
+  "zh-Hant": (c, t) => `第 ${c} / ${t} 步 · 唯讀演示`,
+  ja: (c, t) => `ステップ ${c} / ${t} · 閲覧専用`,
+};
+
+const AUTO_TOUR_LABEL: Record<Lang, { play: string; pause: string; replay: string; exit: string }> = {
+  en: { play: "Auto-Tour", pause: "Pause", replay: "Replay Tour", exit: "Exit Tour" },
+  "zh-Hans": { play: "自动导览", pause: "暂停", replay: "重播导览", exit: "退出引导" },
+  "zh-Hant": { play: "自動導覽", pause: "暫停", replay: "重播導覽", exit: "退出引導" },
+  ja: { play: "自動ツアー", pause: "一時停止", replay: "最初から再生", exit: "ガイド終了" },
 };
 
 type Props = {
@@ -18,6 +32,8 @@ type Props = {
   stepIndex: number;
   playing: boolean;
   withCopilot?: boolean;
+  /** Optional dynamic live-animation status line (e.g. current style delta, sun clock, active circuit). */
+  liveStatusText?: string;
   onPrev: () => void;
   onNext: () => void;
   onJump: (index: number) => void;
@@ -37,6 +53,7 @@ export function DemoDirector({
   stepIndex,
   playing,
   withCopilot = false,
+  liveStatusText,
   onPrev,
   onNext,
   onJump,
@@ -48,8 +65,10 @@ export function DemoDirector({
   const isFirst = stepIndex <= 0;
   const isLast = stepIndex >= total - 1;
   const t = (k: keyof typeof T) => T[k][lang];
+  const labels = AUTO_TOUR_LABEL[lang];
+  const liveText = liveStatusText && liveStatusText.trim().length > 0 ? liveStatusText : step.liveActionPill[lang];
 
-  // Auto-play timer: cleanly advances through steps and stops on the final step
+  // Auto-play timer: cleanly advances through steps and pauses on the final step
   useEffect(() => {
     if (!playing) return;
     const timer = setTimeout(() => {
@@ -96,7 +115,7 @@ export function DemoDirector({
       data-step-id={step.id}
       aria-label={t("demoModeLabel")}
     >
-      {/* Clickable 8-segment progress bar with subtle live countdown fill when playing */}
+      {/* Clickable 8-segment animated progress bar */}
       <div className="demo-progress" role="tablist" aria-label={t("demoStepJump")}>
         {DEMO_STEPS.map((s, idx) => {
           const done = idx < stepIndex;
@@ -129,12 +148,12 @@ export function DemoDirector({
         })}
       </div>
 
-      {/* Top metadata row: step counter pill + stage badge + close */}
+      {/* Top metadata row: step counter pill + feature badge + exit */}
       <div className="demo-head">
         <div className="demo-head-left">
           <span className="demo-pill" data-testid="demo-step-indicator">
             <span className="demo-pill-dot" aria-hidden="true" />
-            {t("demoModeLabel")} · {step.stepNumber} / {total}
+            {STEP_COUNTER_LABEL[lang](step.stepNumber, total)}
           </span>
           <span className="demo-stage-chip">{step.badge[lang]}</span>
         </div>
@@ -144,7 +163,7 @@ export function DemoDirector({
           data-testid="demo-exit"
           onClick={onExit}
         >
-          <span>{t("demoExit")}</span>
+          <span>{labels.exit}</span>
           <svg width={13} height={13} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2.2} strokeLinecap="round" aria-hidden="true">
             <path d="M18 6L6 18" />
             <path d="M6 6l12 12" />
@@ -152,13 +171,17 @@ export function DemoDirector({
         </button>
       </div>
 
-      {/* Title & plain-language narration */}
-      <div className="demo-copy">
+      {/* Animated step content block: crisp feature title + 1-sentence value + Live Action Pill */}
+      <div key={step.id} className="demo-copy demo-step-enter">
         <h3 className="demo-title" data-testid="demo-step-title">{step.title[lang]}</h3>
         <p className="demo-narration">{step.narration[lang]}</p>
+        <div className="demo-live-pill" data-testid="demo-live-status" role="status" aria-live="polite">
+          <span className="demo-live-dot" aria-hidden="true" />
+          <span className="demo-live-text">🎬 {liveText}</span>
+        </div>
       </div>
 
-      {/* Bottom bar: spotlight callout + Prev / Play-Pause / Next */}
+      {/* Bottom controls bar: Prev / Auto-Tour / Next (or Step 8 bilateral CTAs) */}
       <div className={`demo-foot${isLast ? " is-final" : ""}`}>
         <span className="demo-spotlight-hint">{step.spotlightHint[lang]}</span>
         <div className="demo-controls">
@@ -192,7 +215,7 @@ export function DemoDirector({
                 <path d="M7 4.8v14.4c0 .7.8 1.1 1.4.7l11.2-7.2a.85.85 0 0 0 0-1.4L8.4 4.1A.85.85 0 0 0 7 4.8z" />
               </svg>
             )}
-            <span>{playing ? t("demoPause") : isLast ? t("demoReplay") : t("demoPlay")}</span>
+            <span>{playing ? labels.pause : isLast ? labels.replay : labels.play}</span>
           </button>
 
           {isLast ? (
@@ -217,7 +240,7 @@ export function DemoDirector({
                 data-testid="demo-finish"
                 onClick={onExit}
               >
-                <span>{t("demoExit")}</span>
+                <span>{labels.exit}</span>
               </button>
             </>
           ) : (

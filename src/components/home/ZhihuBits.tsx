@@ -99,11 +99,13 @@ export function ZhihuSignals({
   issues,
   lang,
   labels,
+  demoMode = false,
 }: {
   designId: string;
   issues: ComplianceIssue[];
   lang: Lang;
   labels: Record<string, string>;
+  demoMode?: boolean;
 }) {
   const [signals, setSignals] = useState<Signal[] | null>(null);
   const [audit, setAudit] = useState<CitationAuditSummary | null>(null);
@@ -116,7 +118,7 @@ export function ZhihuSignals({
     const ctrl = new AbortController();
     setSignals(null);
     setAudit(null);
-    fetch(`/api/designs/${designId}/zhihu?signals=1`, { signal: ctrl.signal })
+    fetch(`/api/designs/${designId}/zhihu?signals=1${demoMode ? "&demo=1" : ""}`, { signal: ctrl.signal })
       .then((r) => r.json())
       .then((j) => {
         if (ctrl.signal.aborted) return;
@@ -130,7 +132,7 @@ export function ZhihuSignals({
         setAudit(null);
       });
     return () => ctrl.abort();
-  }, [designId, kinds]);
+  }, [designId, kinds, demoMode]);
 
   if (signals === null) return <p className="muted tiny">{L.loading[lang]}</p>;
   if (!signals.length && !audit) return null;
