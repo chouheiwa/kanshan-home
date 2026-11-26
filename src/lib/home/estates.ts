@@ -23,6 +23,12 @@ const FT = {
   r4: { en: "4-room", "zh-Hans": "四房式", "zh-Hant": "四房式", ja: "4ルーム" },
   r5: { en: "5-room", "zh-Hans": "五房式", "zh-Hant": "五房式", ja: "5ルーム" },
   c2: { en: "2-bedroom", "zh-Hans": "两房", "zh-Hant": "兩房", ja: "2寝室" },
+  cn78: { en: "78 m² 2BR", "zh-Hans": "78㎡ 两房", "zh-Hant": "78㎡ 兩房", ja: "78㎡ 2LDK" },
+  cn89: { en: "89 m² 3BR", "zh-Hans": "89㎡ 刚需三房", "zh-Hant": "89㎡ 剛需三房", ja: "89㎡ 3LDK" },
+  cn105: { en: "105 m² 3BR+2B", "zh-Hans": "105㎡ 三房两卫", "zh-Hant": "105㎡ 三房兩廁", ja: "105㎡ 3LDK+2B" },
+  cn118: { en: "118 m² 3BR+2B", "zh-Hans": "118㎡ 改善三房", "zh-Hant": "118㎡ 改善三房", ja: "118㎡ 3LDK+2B" },
+  cn143: { en: "143 m² 4BR Wide-Hall", "zh-Hans": "143㎡ 四房大横厅", "zh-Hant": "143㎡ 四房大橫廳", ja: "143㎡ ワイドLDK 4LDK" },
+  cn168: { en: "168 m² 4BR+3B Grand", "zh-Hans": "168㎡ 双套房大平层", "zh-Hant": "168㎡ 雙套房大平層", ja: "168㎡ グランド4LDK" },
 } satisfies Record<string, I18n>;
 
 export const SAMPLE_ESTATES: Estate[] = [
@@ -59,6 +65,45 @@ export const SAMPLE_ESTATES: Estate[] = [
     town: { en: "Bayshore", "zh-Hans": "碧湾", "zh-Hant": "碧灣", ja: "ベイショア" },
     keys: "2027-09-30",
     layouts: [{ floorplanId: "sg-condo-2br", flatType: FT.c2, units: 350 }],
+  },
+  {
+    id: "cn-sz-qianhai",
+    market: "CN",
+    kind: "condo",
+    name: { en: "Shenzhen Nanshan / Qianhai Sample Community", "zh-Hans": "深圳南山 / 前海 改善示例社区", "zh-Hant": "深圳南山 / 前海 改善示例社區", ja: "深セン南山・前海 サンプル物件" },
+    town: { en: "Nanshan / Qianhai, Shenzhen", "zh-Hans": "深圳·南山/前海", "zh-Hant": "深圳·南山/前海", ja: "深セン・南山/前海" },
+    keys: "2027-05-30",
+    layouts: [
+      { floorplanId: "est-cn-89-3br", flatType: FT.cn89, units: 320 },
+      { floorplanId: "est-cn-118-3br2b", flatType: FT.cn118, units: 260 },
+      { floorplanId: "est-cn-143-4br-wide", flatType: FT.cn143, units: 180 },
+    ],
+  },
+  {
+    id: "cn-hz-wl",
+    market: "CN",
+    kind: "condo",
+    name: { en: "Hangzhou Future Sci-Tech City Sample Community", "zh-Hans": "杭州未来科技城 示例社区", "zh-Hant": "杭州未來科技城 示例社區", ja: "杭州未来科技城 サンプル物件" },
+    town: { en: "Yuhang / Future Sci-Tech City, Hangzhou", "zh-Hans": "杭州·未来科技城", "zh-Hant": "杭州·未來科技城", ja: "杭州・未来科技城" },
+    keys: "2027-07-31",
+    layouts: [
+      { floorplanId: "est-cn-105-3br2b", flatType: FT.cn105, units: 410 },
+      { floorplanId: "est-cn-143-4br-wide", flatType: FT.cn143, units: 290 },
+      { floorplanId: "est-cn-168-4br3b", flatType: FT.cn168, units: 140 },
+    ],
+  },
+  {
+    id: "cn-bj-wangjing",
+    market: "CN",
+    kind: "condo",
+    name: { en: "Beijing Wangjing Sample Community", "zh-Hans": "北京望京 示例社区", "zh-Hant": "北京望京 示例社區", ja: "北京望京 サンプル物件" },
+    town: { en: "Chaoyang / Wangjing, Beijing", "zh-Hans": "北京·朝阳望京", "zh-Hant": "北京·朝陽望京", ja: "北京・望京" },
+    keys: "2027-04-30",
+    layouts: [
+      { floorplanId: "est-cn-78-2br", flatType: FT.cn78, units: 280 },
+      { floorplanId: "est-cn-105-3br2b", flatType: FT.cn105, units: 360 },
+      { floorplanId: "cn-143-4br", flatType: FT.cn143, units: 190 },
+    ],
   },
 ];
 

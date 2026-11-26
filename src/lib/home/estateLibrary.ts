@@ -254,7 +254,7 @@ const RAW_ESTATE_SPECS: RawEstateSpec[] = [
   {
     id: "est-cn-89-3br",
     region: "CN",
-    market: "HK",
+    market: "CN",
     estateName: tr("Vanke / Poly Classic 89m²", "万科 / 保利经典 89平三房", "萬科 / 保利經典 89平三房", "万科・保利 定番89㎡ 3LDK"),
     city: tr("Shanghai / Shenzhen / Hangzhou", "上海 / 深圳 / 杭州", "上海 / 深圳 / 杭州", "上海・深セン・杭州"),
     layoutTag: tr("89 m² 3BR+1B North-South", "89㎡ 刚需三房一卫南北通透", "89㎡ 剛需三房一衛南北通透", "89㎡ 3寝室・南北通風"),
@@ -275,7 +275,7 @@ const RAW_ESTATE_SPECS: RawEstateSpec[] = [
   {
     id: "est-cn-105-3br2b",
     region: "CN",
-    market: "HK",
+    market: "CN",
     estateName: tr("Greentown / CR Land 105m²", "绿城 / 华润经典 105平三房两卫", "綠城 / 華潤經典 105平三房兩廁", "緑城・華潤 105㎡ 3LDK"),
     city: tr("Beijing / Chengdu / Suzhou", "北京 / 成都 / 苏州", "北京 / 成都 / 蘇州", "北京・成都・蘇州"),
     layoutTag: tr("105 m² 3BR+2B Classic", "105㎡ 竖厅三房两卫", "105㎡ 豎廳三房兩廁", "105㎡ 3寝室・2浴室"),
@@ -298,7 +298,7 @@ const RAW_ESTATE_SPECS: RawEstateSpec[] = [
   {
     id: "est-cn-118-3br2b",
     region: "CN",
-    market: "HK",
+    market: "CN",
     estateName: tr("COLI / Merchants 118m²", "中海 / 招商 118平改善三房", "中海 / 招商 118平改善三房", "中海・招商 118㎡ 3LDK+2B"),
     city: tr("Shanghai / Guangzhou / Wuhan", "上海 / 广州 / 武汉", "上海 / 廣州 / 武漢", "上海・広州・武漢"),
     layoutTag: tr("118 m² 3BR+2B Dual-Balcony", "118㎡ 三房两卫南北双阳台", "118㎡ 三房兩廁南北雙露台", "118㎡ 3寝室・両面バルコニー"),
@@ -321,7 +321,7 @@ const RAW_ESTATE_SPECS: RawEstateSpec[] = [
   {
     id: "est-cn-143-4br-wide",
     region: "CN",
-    market: "HK",
+    market: "CN",
     estateName: tr("Sunac / Poly 143m² Wide-Hall", "融创 / 保利 143平四房大横厅", "融創 / 保利 143平四房大橫廳", "融創・保利 143㎡ ワイドLDK 4LDK"),
     city: tr("Chengdu / Hangzhou / Nanjing", "成都 / 杭州 / 南京", "成都 / 杭州 / 南京", "成都・杭州・南京"),
     layoutTag: tr("143 m² 4BR Wide-Span Hall", "143㎡ 四房两卫 7.2米大横厅", "143㎡ 四房兩廁 7.2米大橫廳", "143㎡ 4寝室・7.2m横長リビング"),
@@ -345,7 +345,7 @@ const RAW_ESTATE_SPECS: RawEstateSpec[] = [
   {
     id: "est-cn-168-4br3b",
     region: "CN",
-    market: "HK",
+    market: "CN",
     estateName: tr("Longfor / Yanlord 168m² Grand", "龙湖 / 仁恒 168平大平层", "龍湖 / 仁恆 168平大平層", "龍湖・仁恒 168㎡ グランドフラット"),
     city: tr("Shanghai / Shenzhen / Suzhou", "上海 / 深圳 / 苏州", "上海 / 深圳 / 蘇州", "上海・深セン・蘇州"),
     layoutTag: tr("168 m² 4BR+3B Dual-Suite", "168㎡ 四房三卫双套房大平层", "168㎡ 四房三廁雙套房大平層", "168㎡ 4寝室・3浴室デュアルスイート"),
@@ -370,7 +370,7 @@ const RAW_ESTATE_SPECS: RawEstateSpec[] = [
   {
     id: "est-cn-62-loft",
     region: "CN",
-    market: "HK",
+    market: "CN",
     estateName: tr("CBD 4.5m Loft Duplex", "城市 CBD 4.5米挑高 Loft 复式", "城市 CBD 4.5米挑高 Loft 複式", "都心4.5mロフト複層住戸"),
     city: tr("Beijing / Shanghai / Hangzhou", "北京 / 上海 / 杭州", "北京 / 上海 / 杭州", "北京・上海・杭州"),
     layoutTag: tr("62 m² Loft 2BR Duplex", "62㎡ 挑高两房复式 Loft", "62㎡ 挑高兩房複式 Loft", "62㎡ ロフト2寝室メゾネット"),
@@ -389,7 +389,7 @@ const RAW_ESTATE_SPECS: RawEstateSpec[] = [
   {
     id: "est-cn-78-2br",
     region: "CN",
-    market: "HK",
+    market: "CN",
     estateName: tr("Metro Classic 78m² 2BR", "一线学区经典 78平两房", "一線學區經典 78平兩房", "都市型定番 78㎡ 2LDK"),
     city: tr("Beijing / Shanghai / Shenzhen", "北京 / 上海 / 深圳", "北京 / 上海 / 深圳", "北京・上海・深セン"),
     layoutTag: tr("78 m² 2BR+1B Old-Renovation", "78㎡ 经典老破小改造两房", "78㎡ 經典舊屋改造兩房", "78㎡ 2寝室リノベ定番"),

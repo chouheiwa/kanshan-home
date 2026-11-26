@@ -1,5 +1,6 @@
 // 真实法规/产业锚点 vs 示意参考边界，以及「可信 AI（AI 只能决策，不能算账）」分工定义。
 import { tr } from "./electric/labels";
+import { isDomesticMarket } from "./markets";
 import type { I18n } from "./types";
 
 export type AnchorCategory = "regulatory" | "industry" | "illustrative_boundary";
@@ -89,7 +90,7 @@ export const TRUST_ANCHORS: readonly TrustAnchor[] = [
   {
     id: "lcl_freight_rule",
     category: "industry",
-    markets: ["ALL"],
+    markets: ["OVERSEAS"],
     code: "LCL-CBM-RULE",
     title: tr(
       "Cross-Border LCL Sea Freight Billing Rule",
@@ -110,6 +111,106 @@ export const TRUST_ANCHORS: readonly TrustAnchor[] = [
       "実容積（CBM）または容積重量の大きい方で課金し、輸出入通関・現地配送を加算。貸切コンテナ（FCL）が安い場合は自動切替します。",
     ),
     sourceNote: tr("Standard international LCL consolidation practice", "跨境海运拼箱行业通用计费规则", "跨境海運拼箱行業通用計費規則", "国際海上混載の標準実務"),
+  },
+  {
+    id: "cn_gbt_39600_enf",
+    category: "regulatory",
+    markets: ["CN"],
+    code: "GB/T 39600-2021 ENF",
+    title: tr(
+      "China National ENF-Grade Panel Emission Standard",
+      "国标 GB/T 39600-2021 ENF 级板材甲醛标准",
+      "國標 GB/T 39600-2021 ENF 級板材甲醛標準",
+      "中国国標 GB/T 39600-2021 ENF 板材基準",
+    ),
+    metric: tr(
+      "Formaldehyde emission ≤ 0.025 mg/m³ (ENF top tier)",
+      "甲醛释放量 ≤ 0.025 mg/m³（国标最高环保等级 ENF）",
+      "甲醛釋放量 ≤ 0.025 mg/m³（國標最高環保等級 ENF）",
+      "ホルムアルデヒド放散量 ≤ 0.025 mg/m³（最高等級 ENF）",
+    ),
+    detail: tr(
+      "GB/T 39600-2021 classifies indoor wood-based panels into E1 (≤0.124), E0 (≤0.050), and ENF (≤0.025 mg/m³). Custom cabinetry contracts in Mainland China should explicitly specify ENF grade and mill test certificates.",
+      "依据国标 GB/T 39600-2021《人造板及其制品甲醛释放量分级》，室内定制板材分为 E1（≤0.124）、E0（≤0.050）与 ENF（≤0.025 mg/m³），建议全屋定制合同明确锁死 ENF 级并核验板材喷码与检测报告。",
+      "依國標 GB/T 39600-2021，ENF 級甲醛釋放量限值 ≤ 0.025 mg/m³，全屋訂造合約應明確註明 ENF 級與檢測報告。",
+      "GB/T 39600-2021 は室内用木質ボードの最高等級 ENF を ≤0.025 mg/m³ と規定。中国国内の造作家具契約では ENF 明記と試験報告書確認が重要です。",
+    ),
+    sourceNote: tr("SAMR / SAC GB/T 39600-2021", "国家市场监管总局 / 国标委 GB/T 39600-2021", "國家標準 GB/T 39600-2021", "中国国家標準 GB/T 39600-2021"),
+  },
+  {
+    id: "cn_gb_50325_air",
+    category: "regulatory",
+    markets: ["CN"],
+    code: "GB 50325-2020",
+    title: tr(
+      "China Indoor Environmental Pollution Control Standard",
+      "国标 GB 50325-2020 民用建筑室内空气质量验收标准",
+      "國標 GB 50325-2020 室內空氣品質驗收標準",
+      "中国国標 GB 50325-2020 室内空気環境基準",
+    ),
+    metric: tr(
+      "Class I residential: Formaldehyde ≤ 0.07 mg/m³ · TVOC ≤ 0.45 mg/m³ (1h sealed)",
+      "Ⅰ 类民用住宅：甲醛 ≤ 0.07 mg/m³ · TVOC ≤ 0.45 mg/m³（闭窗 1 小时）",
+      "Ⅰ 類住宅：甲醛 ≤ 0.07 mg/m³ · TVOC ≤ 0.45 mg/m³（關窗 1 小時）",
+      "Ⅰ類住宅：ホルムアルデヒド ≤0.07 mg/m³・TVOC ≤0.45 mg/m³（密閉1時間）",
+    ),
+    detail: tr(
+      "GB 50325-2020 sets mandatory Class I residential indoor air acceptance limits (formaldehyde ≤0.07 mg/m³, benzene ≤0.06 mg/m³, TVOC ≤0.45 mg/m³) tested after 1 hour with doors and windows closed.",
+      "国标 GB 50325-2020《民用建筑工程室内环境污染控制标准》规定 Ⅰ 类住宅完工验收限值为甲醛 ≤0.07 mg/m³、苯 ≤0.06 mg/m³、TVOC ≤0.45 mg/m³，软硬装齐备后须闭窗 1 小时由 CMA 机构抽检达标再入住。",
+      "國標 GB 50325-2020 規定 Ⅰ 類住宅驗收甲醛 ≤0.07 mg/m³、TVOC ≤0.45 mg/m³，建議由 CMA 機構抽檢達標再入伙。",
+      "GB 50325-2020 は住宅竣工時の室内空気基準（ホルムアルデヒド ≤0.07 mg/m³、TVOC ≤0.45 mg/m³）を規定しています。",
+    ),
+    sourceNote: tr("MOHURD GB 50325-2020", "住建部强制国标 GB 50325-2020", "住建部國標 GB 50325-2020", "中国住建部 GB 50325-2020"),
+  },
+  {
+    id: "cn_gb_55009_gas",
+    category: "regulatory",
+    markets: ["CN"],
+    code: "GB 55009-2021",
+    title: tr(
+      "China Gas Engineering Code (Open Kitchen Ventilation & Turn-On)",
+      "国家强制规范 GB 55009 燃气工程项目规范（开放式厨房通气）",
+      "國家強制規範 GB 55009 燃氣工程項目規範（開放式廚房通氣）",
+      "中国強制規定 GB 55009 ガス工事規範（オープンキッチン開栓）",
+    ),
+    metric: tr(
+      "Closable partition door / interlocked gas alarm + auto shutoff required",
+      "开放式厨房通气须设可闭合移门或联动燃气报警切断装置",
+      "開放式廚房通氣須設可閉合趟門或聯動燃氣報警切斷裝置",
+      "閉鎖可能引戸またはガス漏れ連動遮断装置が必須",
+    ),
+    detail: tr(
+      "Under mandatory national code GB 55009-2021, residential gas appliances must not be connected directly to sleeping/living spaces without separation; open kitchens must provide a closable sliding partition door and/or utility-approved interlocked gas detector and shutoff valve to pass gas turn-on.",
+      "依据国家强制规范 GB 55009-2021《燃气工程项目规范》，户内燃具严禁与卧室及起居室无隔断直通；改造开放式厨房须安装可闭合隔断移门（通气验收时闭合）并按当地燃气公司要求配置燃气泄漏联动报警切断阀，方可合规点火通气。",
+      "依國家強制規範 GB 55009-2021，開放式廚房須設可閉合隔斷趟門及按燃氣公司要求配置聯動報警切斷閥，方可點火通氣。",
+      "国家強制規範 GB 55009-2021 により、オープンキッチンで都市ガスを開栓するには閉鎖可能な間仕切り引戸や連動警報遮断弁の設置が必要です。",
+    ),
+    sourceNote: tr("MOHURD Mandatory Code GB 55009-2021", "住建部国家强制规范 GB 55009-2021", "住建部強制規範 GB 55009-2021", "中国住建部 GB 55009-2021"),
+  },
+  {
+    id: "cn_mohurd_reno_reg",
+    category: "regulatory",
+    markets: ["CN"],
+    code: "建设部令第110号",
+    title: tr(
+      "China Residential Interior Decoration Management Measures",
+      "《住宅室内装饰装修管理办法》（承重墙/配重墙与物业备案）",
+      "《住宅室內裝飾裝修管理辦法》（承重牆/配重牆與物業備案）",
+      "《住宅室内装飾装修管理弁法》（耐力壁・配重壁・管理届出）",
+    ),
+    metric: tr(
+      "Property filing required · Zero load-bearing / balcony counterweight wall removal",
+      "开工前物业登记备案 · 严禁拆改承重墙、剪力墙与阳台配重墙",
+      "開工前物業登記備案 · 嚴禁拆改承重牆與露台配重牆",
+      "管理会社への事前届出必須・耐力壁／バルコニー配重壁解体厳禁",
+    ),
+    detail: tr(
+      "MOHURD Decree No. 110 mandates prior registration with property management and strictly prohibits altering load-bearing structures, cantilevered-balcony counterweight walls (配重墙), or unapproved wet-room waterproofing removals.",
+      "《住宅室内装饰装修管理办法》（建设部令第 110 号）明确规定业主开工前须向物业管理单位登记备案，严禁变动建筑主体和承重结构、拆除连接阳台的砖混配重墙（压梁墙）或破坏防水层。",
+      "《住宅室內裝飾裝修管理辦法》規定開工前須向物業備案，嚴禁拆改承重結構、露台配重牆及破壞防水層。",
+      "建設部令第110号により、着工前の管理会社届出が義務付けられ、耐力壁やバルコニー配重壁（カウンターウェイト壁）の無断解体は厳禁です。",
+    ),
+    sourceNote: tr("MOHURD Decree No. 110", "住建部《住宅室内装饰装修管理办法》", "住建部《住宅室內裝飾裝修管理辦法》", "中国住建部令第110号"),
   },
   {
     id: "illustrative_price_boundary",
@@ -140,7 +241,13 @@ export const TRUST_ANCHORS: readonly TrustAnchor[] = [
 
 export function anchorsForMarket(market: string): { verified: TrustAnchor[]; boundaries: TrustAnchor[] } {
   const code = market.toUpperCase();
-  const applicable = TRUST_ANCHORS.filter((a) => a.markets.includes("ALL") || a.markets.includes(code));
+  const domestic = isDomesticMarket(code);
+  const applicable = TRUST_ANCHORS.filter(
+    (a) =>
+      a.markets.includes("ALL") ||
+      a.markets.includes(code) ||
+      (a.markets.includes("OVERSEAS") && !domestic),
+  );
   return {
     verified: applicable.filter((a) => a.category !== "illustrative_boundary"),
     boundaries: applicable.filter((a) => a.category === "illustrative_boundary"),

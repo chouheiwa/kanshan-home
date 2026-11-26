@@ -1,5 +1,6 @@
-// 到岸预算每一项的算法说明（四语）。数字全部来自 computeBudget 的结果和市场参数，界面上可展开查看。
-import { CBM20, CBM40, INSURANCE, ORIGIN } from "./budget";
+// 到岸/国内直采预算每一项的算法说明（四语）。数字全部来自 computeBudget 的结果和市场参数，界面上可展开查看。
+import { CBM20, CBM40, CBM_TRUCK_42M, CBM_TRUCK_68M, DOMESTIC_LTL, INSURANCE, ORIGIN } from "./budget";
+import { isDomesticMarket } from "./markets";
 import type { Budget, Lang, Market } from "./types";
 
 export type BudgetKey = "goods" | "inland" | "freight" | "insurance" | "duty" | "tax" | "assembly" | "lead";
@@ -13,14 +14,83 @@ export function explainBudget(b: Budget, m: Market, lang: Lang): BudgetRow[] {
   const elec = b.lines.filter((l) => l.electric).length;
   const local = (x: number) => `${m.currency} ${Math.round(x * m.perCny).toLocaleString("en")}`;
   const rate = `1 CNY = ${m.perCny} ${m.currency}`;
+  const fill = Math.round(b.fill * 100);
+  const isLcl = b.freightMode === "LCL";
+  const quoted = b.quotedItems;
+
+  if (isDomesticMarket(m.code)) {
+    const ltlFormula = `max(${cny(DOMESTIC_LTL.minCny)}, ${b.cbm} m³ × ${cny(m.shipPerCbmCny)}/m³) + 上楼入户搬运 = ${cny(b.lclCny)}`;
+    const trucks = [
+      b.fcl40 ? `${b.fcl40} × 6.8m 专车（${cny(m.fcl40Cny)}，约 ${CBM_TRUCK_68M} m³）` : "",
+      b.fcl20 ? `${b.fcl20} × 4.2m 厢式专车（${cny(m.fcl20Cny)}，约 ${CBM_TRUCK_42M} m³）` : "",
+    ]
+      .filter(Boolean)
+      .join(" + ");
+    const trucksEn = [
+      b.fcl40 ? `${b.fcl40} × 6.8m truck (${cny(m.fcl40Cny)}, ~${CBM_TRUCK_68M} m³)` : "",
+      b.fcl20 ? `${b.fcl20} × 4.2m box truck (${cny(m.fcl20Cny)}, ~${CBM_TRUCK_42M} m³)` : "",
+    ]
+      .filter(Boolean)
+      .join(" + ");
+
+    const TD: Record<Lang, Record<BudgetKey, string>> = {
+      en: {
+        goods: `Factory ex-works price: ${n} items = ${cny(b.goodsCny)}${quoted ? ` (${quoted} at factory quotes, the rest at sample factory prices)` : " (illustrative Foshan/GBA factory-direct prices)"}; settled directly in CNY with 0% FX spread.`,
+        inland: `0 export customs & consolidation fees: domestic Mainland China factory-direct delivery requires no export customs or port handling (¥0).`,
+        freight: `Domestic dedicated-line logistics & in-home delivery: LTL ${cny(b.lclCny)} (min ${cny(DOMESTIC_LTL.minCny)} + in-home carry) vs dedicated truck (${trucksEn}) = ${cny(b.fclCny)}. Using the cheaper: ${isLcl ? "domestic LTL" : "dedicated truck"}. ${isLcl ? `Fills ~${fill}% of a 4.2m box truck; above ~${b.breakEvenCbm} m³ a dedicated truck is cheaper.` : `Truck fill: ${fill}%.`}`,
+        insurance: `Domestic transit coverage included in dedicated-line freight; 0 cross-border marine insurance (¥0).`,
+        duty: `0 export customs, import duty & foreign GST/VAT: domestic CNY settlement directly from factory (¥0).`,
+        tax: `0 foreign GST/VAT (domestic China order, ¥0).`,
+        assembly: `On-site measure & installation: ${b.assemblyItems} custom/flat-pack items × ${cny(m.assemblyCny)}/item.`,
+        lead: `Factory production (up to ${b.leadDays} days) + domestic logistics & delivery (${b.shipDays} days), 0 customs clearance delay.`,
+      },
+      "zh-Hans": {
+        goods: `工厂出厂价：${n} 件合计 ${cny(b.goodsCny)}${quoted ? `（其中 ${quoted} 件按工厂正式报价，其余按示意出厂价）` : "（佛山等源头工厂示意出厂价）"}，人民币直接结算，0% 汇损。`,
+        inland: `0 出口报关与集货费：中国大陆境内直发，免出口报关、港口杂费与集货仓操作费（¥0）。`,
+        freight: `国内专线物流与入户：专线零担（${ltlFormula}）；专车直发（${trucks}）= ${cny(b.fclCny)}。自动取较便宜方案：${isLcl ? "国内专线零担" : "工厂专车直发"}。${isLcl ? `约占 4.2m 厢式专车容积的 ${fill}%，超过约 ${b.breakEvenCbm} m³ 切专车更划算。` : `专车装载率 ${fill}%。`}`,
+        insurance: `0 跨境货运险：国内专线已含常规物流保价，无海外货运险（¥0）。`,
+        duty: `0 出口报关与关税：中国大陆境内工厂直发，免出口报关、跨境货运险、进口关税与海外消费税（¥0）。`,
+        tax: `0 海外消费税/GST：国内直采无海外进口税（¥0）。`,
+        assembly: `上门安装调试：${b.assemblyItems} 件定制/拆装件 × 每件 ${cny(m.assemblyCny)}，含师傅上门复尺安装调平。`,
+        lead: `工厂排产（最长 ${b.leadDays} 天）+ 国内专线物流发运入户（${b.shipDays} 天），境内直发无需跨境等待。`,
+      },
+      "zh-Hant": {
+        goods: `工廠出廠價：${n} 件合計 ${cny(b.goodsCny)}${quoted ? `（其中 ${quoted} 件按工廠報價，其餘按示意出廠價）` : "（源頭工廠示意出廠價）"}，人民幣直接結算，0% 匯損。`,
+        inland: `0 出口報關與集貨費：中國內地直發免出口報關及港口費（¥0）。`,
+        freight: `國內專線物流與入戶：專線零擔 ${cny(b.lclCny)}，專車直發（${trucks}）= ${cny(b.fclCny)}，採用較平方案：${isLcl ? "國內專線零擔" : "專車直發"}。`,
+        insurance: `0 跨境海運險（¥0）。`,
+        duty: `0 出口報關與關稅：中國內地直發免出口報關、海運險、進口關稅與海外消費稅（¥0）。`,
+        tax: `0 海外消費稅/GST（¥0）。`,
+        assembly: `上門安裝調試：${b.assemblyItems} 件拆裝/訂造件 × 每件 ${cny(m.assemblyCny)}。`,
+        lead: `工廠排產（最長 ${b.leadDays} 日）+ 國內專線發運入戶（${b.shipDays} 日），0 清關等待。`,
+      },
+      ja: {
+        goods: `工場出荷価格：${n} 点 合計 ${cny(b.goodsCny)}（人民元直接決済・為替スプレッド 0%）。`,
+        inland: `輸出通関・混載倉庫費ゼロ（¥0）。`,
+        freight: `中国国内専用便・搬入：混載便 ${cny(b.lclCny)} 対 チャーター便 ${cny(b.fclCny)} → ${isLcl ? "国内混載便" : "チャーター便"}を採用。`,
+        insurance: `国際海上保険不要（¥0）。`,
+        duty: `輸出通関・輸入関税・海外消費税ゼロ（¥0）。`,
+        tax: `海外GST/VAT不要（¥0）。`,
+        assembly: `現地採寸・組立設置：${b.assemblyItems} 点 × ${cny(m.assemblyCny)}。`,
+        lead: `工場生産（最大 ${b.leadDays} 日）＋国内配送（${b.shipDays} 日）、通関待ちなし。`,
+      },
+    };
+    const td = TD[lang];
+    const rows: BudgetRow[] = [
+      { key: "goods", cny: b.goodsCny, how: td.goods },
+      { key: "freight", cny: b.shippingCny, how: td.freight },
+      { key: "assembly", cny: b.assemblyCny, how: td.assembly },
+      { key: "duty", cny: 0, how: td.duty },
+      { key: "lead", how: td.lead },
+    ];
+    return rows.filter((r) => r.key === "lead" || r.key === "goods" || r.key === "duty" || (r.cny ?? 0) > 0);
+  }
+
   const lcl = `max(1, ${b.cbm}) m³ × ${cny(m.shipPerCbmCny)}/m³ = ${cny(b.lclCny)}`;
   const boxes = [b.fcl40 ? `${b.fcl40} × 40HQ (${cny(m.fcl40Cny)}, ~${CBM40} m³)` : "", b.fcl20 ? `${b.fcl20} × 20GP (${cny(m.fcl20Cny)}, ~${CBM20} m³)` : ""].filter(Boolean).join(" + ");
   const fcl = `${boxes} = ${cny(b.fclCny)}`;
-  const fill = Math.round(b.fill * 100);
-  const isLcl = b.freightMode === "LCL";
   const origin = `max(${cny(ORIGIN.minCny)}, ${b.cbm} m³ × ${cny(ORIGIN.perCbmCny)}) + ${cny(ORIGIN.docsCny)}`;
   const ins = `max(${cny(INSURANCE.minCny)}, (goods + freight) × ${INSURANCE.markup} × ${pct(INSURANCE.rate)})`;
-  const quoted = b.quotedItems;
   const T: Record<Lang, Record<BudgetKey, string>> = {
     en: {
       goods: `${n} items = ${cny(b.goodsCny)}${quoted ? ` (${quoted} at the factory's quoted price, the rest at sample prices)` : " at sample ex-factory prices"}; converted at ${rate}.`,
@@ -81,6 +151,27 @@ export function explainBudget(b: Budget, m: Market, lang: Lang): BudgetRow[] {
 export function explainRange(b: Budget, m: Market, lang: Lang): { range: string; retail: string } {
   const f = (x: number) => `${m.currency} ${Math.round(x).toLocaleString("en")}`;
   const conf = { sample: 0, partial: 1, quoted: 2 }[b.confidence];
+  if (isDomesticMarket(m.code)) {
+    const RD: Record<Lang, { range: string; retail: string }> = {
+      en: {
+        range: `${f(b.lowLocal)}–${f(b.highLocal)}: ex-factory price −5%/+10% (${["sample prices", "partly quoted", "all quoted, no price spread"][conf]}), domestic freight −20%/+30%, 0% FX spread (direct CNY).`,
+        retail: `Similar pieces from domestic showrooms / brick-and-mortar malls: about ${f(b.retailLowLocal)}–${f(b.retailHighLocal)} (illustrative ×${m.retail[0]}–${m.retail[1]} on ex-factory price).`,
+      },
+      "zh-Hans": {
+        range: `${f(b.lowLocal)}–${f(b.highLocal)}：工厂出厂价 −5%/+10%（${["示意价", "部分已报价", "全部已报价，不再浮动"][conf]}），国内专线运价 −20%/+30%，人民币直结 0% 汇损。`,
+        retail: `国内线下品牌展厅同类参考约 ${f(b.retailLowLocal)}–${f(b.retailHighLocal)}（示意：出厂价 × ${m.retail[0]}–${m.retail[1]} 倍）。`,
+      },
+      "zh-Hant": {
+        range: `${f(b.lowLocal)}–${f(b.highLocal)}：工廠出廠價 −5%/+10%（${["示意價", "部分已報價", "全部已報價，唔再浮動"][conf]}），國內專線運費 −20%/+30%，人民幣直結 0% 匯損。`,
+        retail: `國內線下展廳同類參考約 ${f(b.retailLowLocal)}–${f(b.retailHighLocal)}（示意：出廠價 × ${m.retail[0]}–${m.retail[1]} 倍）。`,
+      },
+      ja: {
+        range: `${f(b.lowLocal)}〜${f(b.highLocal)}：工場価格 −5%/+10%（${["サンプル価格", "一部見積済み", "すべて見積済み"][conf]}）、国内送料 −20%/+30%、為替変動 0%。`,
+        retail: `中国国内ショールーム同等品の参考価格：約 ${f(b.retailLowLocal)}〜${f(b.retailHighLocal)}（工場価格 × ${m.retail[0]}〜${m.retail[1]} 倍）。`,
+      },
+    };
+    return RD[lang];
+  }
   const R: Record<Lang, { range: string; retail: string }> = {
     en: {
       range: `${f(b.lowLocal)}–${f(b.highLocal)}: factory prices −5%/+10% (${["sample prices", "partly quoted", "all quoted, no price spread"][conf]}), freight −20%/+30%, exchange rate ±3%.`,

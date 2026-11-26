@@ -19,7 +19,7 @@ import { buildCabinetPackingMarks, exportCabinetBomToCsv, exportCabinetsToGltf, 
 import { findItem } from "../src/lib/home/catalog";
 import { validate } from "../src/lib/home/layout";
 import { buildInitialVillaDesign, resolveLevelFloorplan, VILLA_TEMPLATES } from "../src/lib/home/levels";
-import { findMarket } from "../src/lib/home/markets";
+import { findMarket, isDomesticMarket } from "../src/lib/home/markets";
 import { exportPlanToDxf } from "../src/lib/home/plan2d/dxfExport";
 import {
   buildSheetPackSummary,
@@ -77,12 +77,14 @@ test("Stage B-2.1: Per-level budget rollup, staircase BOM costing & 20GP/40HQ co
       }
     }
 
-    // Automatic container recommendation must exist with 3-way comparison
+    // Automatic container/truck recommendation must exist with 3-way comparison
     const rec = budget.containerRecommendation;
     assert.ok(rec, `${tpl.id} must emit containerRecommendation`);
     assert.ok(rec.totalCbm > 5, `${tpl.id} total villa CBM > 5, got ${rec.totalCbm}`);
-    assert.equal(rec.options.gp20.capacityCbm % 28, 0);
-    assert.equal(rec.options.hq40.capacityCbm % 68, 0);
+    const capSmall = isDomesticMarket(tpl.market) ? 18 : 28;
+    const capLarge = isDomesticMarket(tpl.market) ? 38 : 68;
+    assert.equal(rec.options.gp20.capacityCbm % capSmall, 0);
+    assert.equal(rec.options.hq40.capacityCbm % capLarge, 0);
     assert.ok(rec.summary["zh-Hans"].includes("CBM"));
   }
 

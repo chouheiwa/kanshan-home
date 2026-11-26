@@ -10,7 +10,7 @@ import {
   type EstateFloorplanEntry,
   type EstateRegion,
 } from "@/lib/home/estateLibrary"; // Stage 11
-import { MARKETS } from "@/lib/home/markets";
+import { isDomesticMarket, MARKETS } from "@/lib/home/markets";
 import {
   VILLA_TEMPLATES,
   defaultStairForFloorplan,
@@ -22,7 +22,7 @@ import {
   type LevelsSettings,
   type VillaTemplate,
 } from "@/lib/home/levels"; // Villa Stage A
-import { DEFAULT_ACCESS, type Floorplan, type Household, type ImportedFloorplan, type Units } from "@/lib/home/types";
+import { DEFAULT_ACCESS, type ClimateZone, type Floorplan, type Household, type ImportedFloorplan, type RenovationStatus, type Units } from "@/lib/home/types";
 import { STARTER_STYLES, type Occupants } from "@/lib/home/starter";
 import { defaultUnits, fmtArea, inputOf, inputRange, inputUnit, metresFrom } from "@/lib/home/units";
 import { FloorplanImport } from "./PlanTools";
@@ -71,6 +71,15 @@ const EL = {
   floorsCount: tr("floors", "层", "層", "階建て"),
   modeTemplate: tr("Villa Templates", "样板一键开局", "樣板一鍵開局", "テンプレートから選ぶ"),
   modeCustomFloors: tr("Per-Floor Upload", "逐层上传图纸", "逐層上傳圖紙", "階別に図面アップロード"),
+  // Mainland China (CN) domestic domain selectors in Step 2
+  cnRenoStatusLabel: tr("Property Status", "房屋现状", "房屋現狀", "物件状態"),
+  cnRenoRough: tr("Bare Shell (毛坯房)", "毛坯房", "毛坯房", "スケルトン（毛坯）"),
+  cnRenoSemiFitted: tr("Fitted Upgrade (精装微改)", "精装微改", "精裝微改", "内装済微改修"),
+  cnRenoResale: tr("Resale Remodel (二手老房)", "二手老房翻新", "二手舊樓翻新", "中古リノベ"),
+  cnClimateLabel: tr("Climate Zone", "所在气候区", "所在氣候區", "気候区分"),
+  cnClimateSouth: tr("South Humid (南方梅雨回南天)", "南方梅雨回南天", "南方梅雨回南天", "南部多湿（梅雨）"),
+  cnClimateNorth: tr("North Heated Dry (北方供暖干燥)", "北方供暖干燥", "北方供暖乾燥", "北部暖房乾燥"),
+  cnClimateTemperate: tr("Temperate (温和气候)", "温和气候", "溫和氣候", "温暖気候"),
 };
 
 type PlanTab = "library" | "quick";
@@ -188,6 +197,8 @@ export default function NewHome() {
   const [importOpen, setImportOpen] = useState(false);
   const [name, setName] = useState("");
   const [market, setMarket] = useState("SG");
+  const [renovationStatus, setRenovationStatus] = useState<RenovationStatus>("rough");
+  const [climateZone, setClimateZone] = useState<ClimateZone>("south_humid");
   // 送货尺寸存米，输入框按单位显示
   const [access, setAccess] = useState({ doorW: DEFAULT_ACCESS.doorW, liftDoorW: DEFAULT_ACCESS.liftDoorW, liftDepth: DEFAULT_ACCESS.liftDepth });
   const [unitChoice, setUnitChoice] = useState<Units | null>(null);
@@ -392,6 +403,7 @@ export default function NewHome() {
           ...(effectiveVillaId ? { villaTemplateId: effectiveVillaId } : {}),
           ...(customLevels ? { initialLevels: customLevels } : {}),
           access, units, household, north,
+          ...(isDomesticMarket(market) ? { renovationStatus, climateZone } : {}),
           moveIn: moveIn || undefined, project: project.trim() || undefined,
           estateId: estateId && choice.kind === "sample" && !effectiveVillaId && !useCustomMultiFloor ? estateId : undefined,
         }),
@@ -832,6 +844,60 @@ export default function NewHome() {
                 <input value={project} maxLength={80} placeholder={t("projectPh")} onChange={(e) => setProject(e.target.value)} />
               </label>
             </div>
+            {isDomesticMarket(market) && (
+              <div
+                className="cn-domain-selectors"
+                data-testid="cn-domain-selectors"
+                style={{ display: "grid", gap: 10, marginTop: 12, paddingTop: 12, borderTop: "1px solid var(--line, rgba(0,0,0,0.08))" }}
+              >
+                <div style={{ display: "grid", gap: 6 }} role="group" aria-label={EL.cnRenoStatusLabel[lang]} data-testid="cn-renovation-status-row">
+                  <span className="muted tiny">{EL.cnRenoStatusLabel[lang]}</span>
+                  <div className="chip-row" style={{ flexWrap: "wrap" }}>
+                    {(
+                      [
+                        ["rough", EL.cnRenoRough],
+                        ["semi_fitted", EL.cnRenoSemiFitted],
+                        ["resale", EL.cnRenoResale],
+                      ] as const
+                    ).map(([val, lbl]) => (
+                      <button
+                        key={val}
+                        type="button"
+                        className={`chip-btn${renovationStatus === val ? " active" : ""}`}
+                        aria-pressed={renovationStatus === val}
+                        data-testid={`cn-reno-${val}`}
+                        onClick={() => setRenovationStatus(val)}
+                      >
+                        {lbl[lang]}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+                <div style={{ display: "grid", gap: 6 }} role="group" aria-label={EL.cnClimateLabel[lang]} data-testid="cn-climate-zone-row">
+                  <span className="muted tiny">{EL.cnClimateLabel[lang]}</span>
+                  <div className="chip-row" style={{ flexWrap: "wrap" }}>
+                    {(
+                      [
+                        ["south_humid", EL.cnClimateSouth],
+                        ["north_dry", EL.cnClimateNorth],
+                        ["temperate", EL.cnClimateTemperate],
+                      ] as const
+                    ).map(([val, lbl]) => (
+                      <button
+                        key={val}
+                        type="button"
+                        className={`chip-btn${climateZone === val ? " active" : ""}`}
+                        aria-pressed={climateZone === val}
+                        data-testid={`cn-climate-${val}`}
+                        onClick={() => setClimateZone(val)}
+                      >
+                        {lbl[lang]}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              </div>
+            )}
             <div className="measure-grid">
               {(["doorW", "liftDoorW", "liftDepth"] as const).map((k) => (
                 <label key={k} className="measure">

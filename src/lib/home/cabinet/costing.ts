@@ -3,7 +3,7 @@
 // plus flat-pack shipping CBM/weight & landed cost for target market (markets.ts).
 import { tr } from "../electric/labels";
 import { computeCabinetLandedCost } from "../landedMath";
-import { findMarket, MARKETS } from "../markets";
+import { findMarket, isDomesticMarket, MARKETS } from "../markets";
 import type { I18n } from "../types";
 import type {
   BoardMaterial,
@@ -284,12 +284,19 @@ export function computeCabinetCost(
       `PUR 封邊（${r2(edge1m + edge2m)} 米）+ CNC 精密開料打孔 = ¥${Math.round(edgeBandingCostCny + cncProcessingCny).toLocaleString("en")}；五金配件 = ¥${Math.round(hardwareCostCny).toLocaleString("en")}。`,
       `PURエッジバンディング（${r2(edge1m + edge2m)} m）＋CNC加工 = ¥${Math.round(edgeBandingCostCny + cncProcessingCny).toLocaleString("en")}、金物一式 = ¥${Math.round(hardwareCostCny).toLocaleString("en")}。`,
     ),
-    tr(
-      `Flat-pack export estimate to ${market.name.en}: ${flatPackCbm} m³ / ${flatPackWeightKg} kg → landed ~${market.currency} ${Math.round(factoryLandedLocal).toLocaleString("en")} vs local retail ${market.currency} ${Math.round(localRetailLowLocal).toLocaleString("en")}–${Math.round(localRetailHighLocal).toLocaleString("en")}.`,
-      `平板拆装发往${market.name["zh-Hans"]}：约 ${flatPackCbm} m³ / ${flatPackWeightKg} kg，含运税及安装预估到岸 ${market.currency} ${Math.round(factoryLandedLocal).toLocaleString("en")}（当地定制零售参考 ${market.currency} ${Math.round(localRetailLowLocal).toLocaleString("en")}–${Math.round(localRetailHighLocal).toLocaleString("en")}）。`,
-      `平板拆裝發往${market.name["zh-Hant"]}：約 ${flatPackCbm} m³ / ${flatPackWeightKg} kg，連運稅及安裝預估到岸 ${market.currency} ${Math.round(factoryLandedLocal).toLocaleString("en")}（當地訂造零售參考 ${market.currency} ${Math.round(localRetailLowLocal).toLocaleString("en")}–${Math.round(localRetailHighLocal).toLocaleString("en")}）。`,
-      `${market.name.ja}向けフラットパック輸送：約 ${flatPackCbm} m³ / ${flatPackWeightKg} kg、輸送・関税・組立込で約 ${market.currency} ${Math.round(factoryLandedLocal).toLocaleString("en")}（現地参考価格 ${market.currency} ${Math.round(localRetailLowLocal).toLocaleString("en")}〜${Math.round(localRetailHighLocal).toLocaleString("en")}）。`,
-    ),
+    isDomesticMarket(market.code)
+      ? tr(
+          `Domestic factory-direct flat-pack delivery (${market.name.en}): ${flatPackCbm} m³ / ${flatPackWeightKg} kg → ~¥${Math.round(factoryLandedLocal).toLocaleString("en")} incl. domestic logistics & on-site install (0 export customs/duty; showroom retail ref ¥${Math.round(localRetailLowLocal).toLocaleString("en")}–${Math.round(localRetailHighLocal).toLocaleString("en")}).`,
+          `国内工厂平板直发（${market.name["zh-Hans"]}）：约 ${flatPackCbm} m³ / ${flatPackWeightKg} kg，含国内专线物流与上门安装预估 ¥${Math.round(factoryLandedLocal).toLocaleString("en")}（0 出口报关与关税；国内线下展厅参考 ¥${Math.round(localRetailLowLocal).toLocaleString("en")}–${Math.round(localRetailHighLocal).toLocaleString("en")}）。`,
+          `國內工廠平板直發（${market.name["zh-Hant"]}）：約 ${flatPackCbm} m³ / ${flatPackWeightKg} kg，含國內專線物流與上門安裝預估 ¥${Math.round(factoryLandedLocal).toLocaleString("en")}（0 出口報關與關稅；本地展廳訂造參考 ¥${Math.round(localRetailLowLocal).toLocaleString("en")}–${Math.round(localRetailHighLocal).toLocaleString("en")}）。`,
+          `中国国内工場直送（${market.name.ja}）：約 ${flatPackCbm} m³ / ${flatPackWeightKg} kg、国内配送・施工込 約¥${Math.round(factoryLandedLocal).toLocaleString("en")}（輸出通関・関税ゼロ）。`,
+        )
+      : tr(
+          `Flat-pack export estimate to ${market.name.en}: ${flatPackCbm} m³ / ${flatPackWeightKg} kg → landed ~${market.currency} ${Math.round(factoryLandedLocal).toLocaleString("en")} vs local retail ${market.currency} ${Math.round(localRetailLowLocal).toLocaleString("en")}–${Math.round(localRetailHighLocal).toLocaleString("en")}.`,
+          `平板拆装发往${market.name["zh-Hans"]}：约 ${flatPackCbm} m³ / ${flatPackWeightKg} kg，含运税及安装预估到岸 ${market.currency} ${Math.round(factoryLandedLocal).toLocaleString("en")}（当地定制零售参考 ${market.currency} ${Math.round(localRetailLowLocal).toLocaleString("en")}–${Math.round(localRetailHighLocal).toLocaleString("en")}）。`,
+          `平板拆裝發往${market.name["zh-Hant"]}：約 ${flatPackCbm} m³ / ${flatPackWeightKg} kg，連運稅及安裝預估到岸 ${market.currency} ${Math.round(factoryLandedLocal).toLocaleString("en")}（當地訂造零售參考 ${market.currency} ${Math.round(localRetailLowLocal).toLocaleString("en")}–${Math.round(localRetailHighLocal).toLocaleString("en")}）。`,
+          `${market.name.ja}向けフラットパック輸送：約 ${flatPackCbm} m³ / ${flatPackWeightKg} kg、輸送・関税・組立込で約 ${market.currency} ${Math.round(factoryLandedLocal).toLocaleString("en")}（現地参考価格 ${market.currency} ${Math.round(localRetailLowLocal).toLocaleString("en")}〜${Math.round(localRetailHighLocal).toLocaleString("en")}）。`,
+        ),
   ];
 
   return {

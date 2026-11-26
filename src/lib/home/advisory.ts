@@ -1,5 +1,6 @@
 // 品类级「本地做 vs 国内运」建议：业主真正的大决策不是单件家具，而是哪些品类值得跨境。
 // 内容按新加坡组屋 / 公寓的常见情况写（示意建议，不构成施工意见）；其他市场参考同一套逻辑。
+import { isDomesticMarket } from "./markets";
 import type { I18n } from "./types";
 
 export type AdvisoryVerdict = "local" | "import" | "either";
@@ -126,3 +127,130 @@ export const ADVISORIES: Advisory[] = [
     },
   },
 ];
+
+/** 中国大陆国内自装品类建议：源头工厂直采（import = 工厂直采）vs 本地门店/工长采购（local） */
+export const CN_ADVISORIES: Advisory[] = [
+  {
+    id: "carpentry",
+    name: { en: "Custom cabinetry (wardrobes, kitchen cabinets)", "zh-Hans": "全屋定制柜（衣柜、橱柜）", "zh-Hant": "全屋訂造櫃（衣櫃、廚櫃）", ja: "オーダー収納（クローゼット・キッチン）" },
+    verdict: "import",
+    why: {
+      en: "Foshan / regional factory-direct CNC cabinetry saves 35–50% over mall showrooms with transparent ENF board & PUR edge-banding specs, paired with local laser measuring and installation.",
+      "zh-Hans": "佛山或周边源头板式厂直采 + 本地师傅复尺安装，透明核算投影/展开面积与 ENF 板材、PUR 封边和五金，常比大品牌展厅省 35%–50%，避开抽屉与见光板增项坑。",
+      "zh-Hant": "源頭板式廠直採連本地複尺安裝，透明計清 ENF 板材、PUR 封邊與五金，比大型展廳省 35%–50%。",
+      ja: "仏山等の工場直販CNC収納＋現地採寸施工なら、ENF等級・PURエッジ仕様を明示しつつショールーム比35〜50%節約できます。",
+    },
+    tip: {
+      en: "Lock GB/T 39600 ENF grade, 9mm back panels, 1.0mm PUR edge banding, and hardware brand (DTC/Hettich/Blum) in writing before deposit.",
+      "zh-Hans": "合同写明国标 GB/T 39600 ENF 级板材、9mm 插槽背板、1.0mm PUR 防潮封边与五金品牌，并索取 CNC 排料清单核对。",
+      "zh-Hant": "合約寫明國標 ENF 級板材、9mm 背板、1.0mm PUR 封邊同五金品牌。",
+      ja: "ENF等級・9mm背板・1.0mm PURエッジ・金物ブランドを契約書に明記しましょう。",
+    },
+  },
+  {
+    id: "loose",
+    name: { en: "Loose furniture (sofas, beds, dining tables)", "zh-Hans": "成品活动家具（沙发、床、餐桌椅）", "zh-Hant": "成品活動傢俬（梳化、床、餐枱櫈）", ja: "置き家具（ソファ・ベッド・ダイニング）" },
+    verdict: "import",
+    why: {
+      en: "Foshan Shunde / Dongguan / Ganzhou factory-direct loose furniture eliminates multi-layer showroom markups while offering direct domestic dedicated-line delivery & upstairs assembly.",
+      "zh-Hans": "佛山顺德、东莞厚街、江西赣州等产业带工厂直发，省去卖场租金与多层代理加价，走国内家具专线包送货上楼安装且零关税。",
+      "zh-Hant": "佛山順德、東莞厚街等產業帶工廠直發，走國內專線包送裝上樓，性價比最高。",
+      ja: "仏山順徳・東莞等の産地工場から国内専用便で直送・搬入組立でき、店舗マージンを大幅に削減できます。",
+    },
+    tip: {
+      en: "Order fabric/veneer swatches via SF Express first, confirm elevator depth for large sofas, and inspect corners before signing.",
+      "zh-Hans": "下单前先顺丰寄面料/木皮小样核对色差，大件沙发量好电梯进深与入户门宽，出厂前要实拍验货照。",
+      "zh-Hant": "落單前先寄色卡小樣，大件梳化度清𨋢深，出貨前要實拍驗貨相。",
+      ja: "先に生地・突板サンプルを取り寄せ、エレベーター奥行と玄関幅を確認のうえ出荷前写真をチェックしましょう。",
+    },
+  },
+  {
+    id: "lighting",
+    name: { en: "Lighting & magnetic tracks", "zh-Hans": "全屋灯具与无主灯轨道", "zh-Hant": "全屋燈具與無主燈軌道", ja: "照明器具・マグネットトラック" },
+    verdict: "import",
+    why: {
+      en: "Zhongshan Guzhen factories offer huge price advantages on Ra≥95 anti-glare downlights, magnetic tracks, and decorative pendants; all natively 220V GB-compliant.",
+      "zh-Hans": "中山古镇源头厂直采高显指（Ra≥95）防眩射灯、磁吸轨道与装饰主灯，国内 220V 直用无需改压换插头，比线下灯城便宜一半以上。",
+      "zh-Hant": "中山古鎮源頭廠直採高顯指射燈與磁吸軌道，國內 220V 直用，價差顯著。",
+      ja: "中山古鎮の工場直販で高演色（Ra≥95）照明やトラックを安価に調達でき、中国220V仕様でそのまま使えます。",
+    },
+    tip: {
+      en: "Verify mandatory CCC (3C) certification, flicker-free drivers, and consistent 3000K/3500K/4000K colour temperature across rooms.",
+      "zh-Hans": "认准国家强制 CCC（3C）认证、无可视频闪驱动与全屋统一色温（如客餐 3500K / 卧室 3000K），收货逐盏通电验色。",
+      "zh-Hant": "認準 3C 認證、無頻閃驅動與全屋統一色溫，收貨逐盞試燈。",
+      ja: "3C認証・フリッカーレス電源と部屋ごとの色温度統一を確認してください。",
+    },
+  },
+  {
+    id: "mattress",
+    name: { en: "Mattresses", "zh-Hans": "床垫", "zh-Hant": "床褥", ja: "マットレス" },
+    verdict: "either",
+    why: {
+      en: "Standard Chinese sizes (1.5×2.0m / 1.8×2.0m) match all domestic bed frames; try firmness in person first, then compare factory-direct vs flagship e-commerce promos.",
+      "zh-Hans": "国内标准 1.5×2.0m / 1.8×2.0m 尺码通用，无跨国尺寸错配；建议先去门店试躺软硬度，再比源头代工厂与电商大促官旗价。",
+      "zh-Hant": "國內標準尺碼通用，先試瞓軟硬度再對比源頭廠與電商大促價。",
+      ja: "中国標準サイズ（150/180×200cm）で統一されているため、店舗で硬さを試してから工場直販やECセールを比較するのが最適です。",
+    },
+    tip: {
+      en: "Check 100-day trial return policy, breathable edge support, and zero-glue / low-VOC certification.",
+      "zh-Hans": "优先选支持试睡退换、可拆洗外套且明确无胶水/低 VOC 环保报告的款式。",
+      "zh-Hant": "優先揀支持試睡退換與低 VOC 環保報告嘅款式。",
+      ja: "お試し期間や低VOC環境証明の有無を確認してください。",
+    },
+  },
+  {
+    id: "appliances",
+    name: { en: "Major appliances (HVAC, fridge, washer, kitchen)", "zh-Hans": "大家电（空调、冰箱、洗烘、烟灶）", "zh-Hant": "大家電（冷氣、雪櫃、洗烘、煙灶）", ja: "大型家電（空調・冷蔵庫・洗濯機）" },
+    verdict: "local",
+    why: {
+      en: "Official brand channels & national trade-in subsidies (国补) provide nationwide warranty, free brand installation, and exact embedded cutout drawings before carpentry.",
+      "zh-Hans": "品牌官旗 / 京东自营叠加「国补」以旧换新价格透明，全国联保与官方免费上门安装更省心，且可提前拿精确嵌入式开孔尺寸给木工和定制厂。",
+      "zh-Hant": "品牌官旗疊加以舊換新補貼，全國聯保兼官方免費安裝，並可提前攞精準嵌入尺寸。",
+      ja: "公式チャネルや買い替え補助金（国補）利用で全国保証と公式設置が受けられ、造作前の正確な開口寸法も入手できます。",
+    },
+    tip: {
+      en: "Lock fridge/dishwasher/oven models BEFORE water-electric rough-in and cabinet measuring so sockets and vents align.",
+      "zh-Hans": "水电定位和定制复尺前先定好冰箱、洗碗机、蒸烤箱型号，留足散热缝与水电点位。",
+      "zh-Hant": "水電定位同訂造複尺前先定好家電型號，留足散熱位同插座。",
+      ja: "電気配管と収納採寸の前に家電型番を確定し、放熱隙間とコンセント位置を合わせましょう。",
+    },
+  },
+  {
+    id: "curtains",
+    name: { en: "Curtains & motorized tracks", "zh-Hans": "窗帘与电动轨道", "zh-Hant": "窗簾與電動路軌", ja: "カーテン・電動レール" },
+    verdict: "either",
+    why: {
+      en: "Shaoxing Keqiao factory-direct curtains are very affordable when ordered with accurate post-ceiling measurements; local shops are convenient if you want full measure-and-hang service.",
+      "zh-Hans": "吊顶与窗帘盒完工后按精确高度找绍兴柯桥源头网购性价比极高；若有多层挑空或异形窗，本地窗帘店包上门量尺挂装更省心。",
+      "zh-Hant": "柯橋源頭直購性價比高；挑空或異形窗選本地包量尺安裝更省心。",
+      ja: "紹興柯橋からの直販は割安ですが、吹き抜け窓や特殊形状は現地採寸・施工付きが安心です。",
+    },
+    tip: {
+      en: "Pre-wire 220V sockets inside curtain pelmets during electrical rough-in and confirm track width (double track ≥ 20cm).",
+      "zh-Hans": "水电阶段在窗帘盒内预留 220V 电动窗帘插座，双轨窗帘盒净宽留足 ≥ 20cm。",
+      "zh-Hant": "水電階段於窗簾盒預留電源，雙軌盒淨闊留足 ≥ 20cm。",
+      ja: "電気工事段階でカーテンボックス内に電源を確保し、ダブルレール幅20cm以上を取ってください。",
+    },
+  },
+  {
+    id: "flooring",
+    name: { en: "Tiles & flooring", "zh-Hans": "瓷砖与木地板", "zh-Hant": "磁磚與木地板", ja: "タイル・フローリング" },
+    verdict: "local",
+    why: {
+      en: "While Foshan tiles are famous, heavy pallets incur upstairs carry fees and single-box replenishment delays; local brand dealers or vetted Foshan local-warehouse reps simplify returns & breakage replacement.",
+      "zh-Hans": "瓷砖与地板自重大、搬楼费高且瓦工铺贴常需临时补砖或退整箱余砖，优先选本地瓷砖仓/品牌落地服务商（广东佛山优等品产地批号同样可查）。",
+      "zh-Hant": "磁磚地板重且常需補貨退貨，優先選本地倉或包送貨上樓補片嘅服務商。",
+      ja: "重量物で搬入費や端数補充が発生しやすいため、現場近くで即日補充・返品対応できる地元業者や産地倉庫便が安心です。",
+    },
+    tip: {
+      en: "Order 8–10% extra tile wastage, check same batch/shade numbers on arrival, and pick UFH-rated engineered/SPC flooring in heated northern homes.",
+      "zh-Hans": "瓷砖按实测面积加 8%–10% 损耗下单，收货核对同批号同色号；北方地暖家庭优先地暖专用实木复合或 SPC 锁扣地板。",
+      "zh-Hant": "磁磚加 8%–10% 損耗並核對同批號；北方地暖優先地暖專用地板。",
+      ja: "タイルは8〜10%の予備を見て同一ロットを確認。北部床暖房住宅では床暖対応材を選びましょう。",
+    },
+  },
+];
+
+export function advisoriesForMarket(market?: string): Advisory[] {
+  return isDomesticMarket(market) ? CN_ADVISORIES : ADVISORIES;
+}

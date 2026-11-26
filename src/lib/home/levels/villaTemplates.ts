@@ -13,14 +13,15 @@ import type { BuildingType, ExteriorFeature, FloorLevel, LevelsSettings, RoofSpe
 export type VillaTemplateId =
   | "villa-jp-ikkodate-3f"
   | "villa-sg-gba-townhouse-3f"
-  | "villa-us-single-family-3f";
+  | "villa-us-single-family-3f"
+  | "villa-cn-courtyard-3f";
 
 export type VillaTemplate = {
   id: VillaTemplateId;
   buildingType: BuildingType;
-  country: "JP" | "SG" | "US";
+  country: "JP" | "SG" | "US" | "CN";
   market: string;
-  region: "JP" | "SG" | "US";
+  region: "JP" | "SG" | "US" | "CN";
   name: I18n;
   city: I18n;
   floorBadge: I18n;
@@ -74,9 +75,9 @@ function rectTuples([x0, z0, x1, z1]: RectTuple, ox: number, oz: number): Array<
 function buildVillaTemplate(spec: {
   id: VillaTemplateId;
   buildingType: BuildingType;
-  country: "JP" | "SG" | "US";
+  country: "JP" | "SG" | "US" | "CN";
   market: string;
-  region: "JP" | "SG" | "US";
+  region: "JP" | "SG" | "US" | "CN";
   name: I18n;
   city: I18n;
   floorBadge: I18n;
@@ -665,10 +666,177 @@ const US_SINGLE_FAMILY = buildVillaTemplate({
   ],
 });
 
+// ---------- 4. 中国大陆三层联排/新中式现代别墅（B1+1F+2F · 255㎡ · 人民币直采 · GB/T 50786 水电） ----------
+const CN_COURTYARD_VILLA = buildVillaTemplate({
+  id: "villa-cn-courtyard-3f",
+  buildingType: "townhouse",
+  country: "CN",
+  market: "CN",
+  region: "CN",
+  name: tr(
+    "Mainland China 3-Storey Neo-Chinese Courtyard Villa",
+    "中国大陆三层联排/新中式现代别墅",
+    "中國內地三層聯排/新中式現代別墅",
+    "中国本土 3層新中式モダン中庭ヴィラ",
+  ),
+  city: tr("Hangzhou / Shenzhen / Suzhou / Chengdu", "杭州 / 深圳 / 苏州 / 成都", "杭州 / 深圳 / 蘇州 / 成都", "杭州・深セン・蘇州・成都"),
+  floorBadge: tr("B1·1F·2F · 255㎡ · CNY Direct", "B1·1F·2F · 255㎡ · 人民币直采", "B1·1F·2F · 255㎡ · 人民幣直採", "B1・1F・2F・255㎡・人民元直販"),
+  layoutTag: tr(
+    "B1+1F+2F Neo-Chinese Courtyard Villa · 255 m² · CNY Factory Direct",
+    "三层联排院墅 B1+1F+2F · 255㎡ · 新中式庭院 + GB/T 50786 水电",
+    "三層聯排院墅 B1+1F+2F · 255㎡ · 新中式庭院 + GB/T 50786 水電",
+    "B1+1F+2F 新中式タウンハウス・255㎡・GB/T 50786 設備",
+  ),
+  highlights: tr(
+    "B1 Tea Lounge & Cinema + 2-Car Garage + Utility · 1F Double-Height Living + Wet/Dry Kitchen + Neo-Chinese Courtyard · 2F Master Suite + 2BR + Gallery",
+    "B1 地下茶艺影音厅/双车库/防潮设备间 · 1F 挑空新中式客厅 + 中西双厨 + 私家花园庭院 · 2F 主卧套房 + 双次卧 + 挑空观景廊（人民币工厂直采）",
+    "B1 地庫茶藝影音廳/雙車庫/設備間 · 1F 挑空客廳 + 中西雙廚 + 新中式庭院 · 2F 主人套房 + 雙次臥 + 觀景廊（人民幣工廠直採）",
+    "B1 茶室シアター＋2台車庫・1F 吹き抜けリビング＋中西キッチン＋中庭・2F 主寝室＋2寝室",
+  ),
+  tags: ["CN", "中国大陆", "中国内地", "联排", "聯排", "别墅", "別墅", "新中式", "院墅", "庭院", "人民币直采", "townhouse", "villa", "255", "B1", "挑空"],
+  originX: 4.0,
+  originZ: 5.6,
+  roof: { style: "gable", ridgeHeightM: 1.8, overhangM: 0.45, material: "tile_slate" },
+  rawLevels: [
+    {
+      id: "lvl--1",
+      levelIndex: -1,
+      label: tr("B1 · Tea Cinema, Garage & Utility", "B1 · 地下车库、茶艺影音与防潮设备间", "B1 · 地庫車庫、茶藝影音與設備間", "B1・地下ガレージ・茶室シアター"),
+      elevationM: -3.0,
+      ceilingHeightM: 2.75,
+      slabThicknessM: 0.25,
+      rooms: [
+        { id: "b1-garage", kind: "garage", name: tr("B1 Two-Car Garage", "地下双车库", "地庫雙車庫", "地下2台ガレージ"), rect: [0, 0, 4.4, 5.2] },
+        { id: "b1-stair", kind: "stairwell", name: tr("B1 Stairwell", "地下楼梯间", "地庫樓梯間", "B1 階段室"), rect: [4.4, 0, 8.0, 3.4] },
+        { id: "b1-laundry", kind: "laundry", name: tr("B1 Dehumidifier & Utility Room", "防潮设备与家政间", "防潮設備與家政間", "B1 除湿設備・ランドリー"), rect: [4.4, 3.4, 8.0, 5.2] },
+        { id: "b1-media", kind: "basement", name: tr("B1 Tea Lounge & Home Cinema", "下沉影音茶艺会客厅", "下沉影音茶藝會客廳", "B1 茶室・ホームシアター"), rect: [0, 5.2, 4.8, 11.2] },
+        { id: "b1-bath", kind: "bathroom", name: tr("B1 Guest Bath & Pump Shaft", "地下客卫 / 污水提升井", "地庫客廁 / 污水提升井", "B1 トイレ・排水ポンプ室"), rect: [4.8, 5.2, 8.0, 8.2] },
+        { id: "b1-storage", kind: "other", name: tr("B1 Tea Cellar & Storage", "地下藏茶酒柜与储藏间", "地庫藏茶酒櫃與儲藏間", "B1 茶酒セラー・収納"), rect: [4.8, 8.2, 8.0, 11.2] },
+      ],
+      doors: [
+        [4.4, 2.0], // garage -> stairwell
+        [4.4, 4.3], // garage -> utility
+        [6.2, 3.4], // stair -> utility
+        [3.6, 5.2], // garage -> tea cinema
+        [4.8, 6.7], // tea cinema -> b1 bath
+        [4.8, 9.6], // tea cinema -> storage
+      ],
+      stairSpec: {
+        id: "stair-cn-b1",
+        kind: "l_shaped",
+        origin: { x: 5.05, z: 0.25 },
+        rotationDeg: 0,
+        widthM: 0.95,
+        floorToFloorM: 3.0,
+        targetRiserMm: 176,
+        treadDepthMm: 265,
+        slabThicknessM: 0.25,
+        landingDepthM: 0.95,
+        turnDirection: "right",
+        splitRatio: 0.5,
+        hasHandrail: true,
+        material: "concrete_wood",
+      },
+    },
+    {
+      id: "lvl-0",
+      levelIndex: 0,
+      label: tr("1F · Atrium Living, Kitchen & Courtyard", "1F · 挑空新中式客厅、中西双厨与庭院", "1F · 挑空新中式客廳、中西雙廚與庭院", "1F・吹き抜けリビング・中庭"),
+      elevationM: 0,
+      ceilingHeightM: 3.2,
+      slabThicknessM: 0.25,
+      rooms: [
+        { id: "f1-living", kind: "living", name: tr("1F Double-Height Neo-Chinese Living", "挑空新中式大客厅", "挑空新中式大客廳", "1F 吹き抜け新中式リビング"), rect: [0, 0, 4.4, 5.2] },
+        { id: "f1-stair", kind: "stairwell", name: tr("1F L-Stairwell", "一层 L 形楼梯间", "一層 L 形樓梯間", "1F L字階段室"), rect: [4.4, 0, 8.0, 3.4] },
+        { id: "f1-bath", kind: "bathroom", name: tr("1F Powder Room", "一层公卫", "一層公廁", "1F ゲストトイレ"), rect: [4.4, 3.4, 8.0, 5.2] },
+        { id: "f1-dining", kind: "dining", name: tr("1F Family Dining Hall", "家庭宴客餐厅", "家庭宴客餐廳", "1F ダイニングホール"), rect: [0, 5.2, 4.8, 8.2] },
+        { id: "f1-kitchen", kind: "kitchen", name: tr("1F Chinese & Western Kitchen", "中西双厨（配可闭合移门）", "中西雙廚（配可閉合趟門）", "1F 中西ダブルキッチン"), rect: [4.8, 5.2, 8.0, 8.2] },
+        { id: "f1-courtyard", kind: "courtyard", name: tr("1F Neo-Chinese Garden Courtyard", "新中式私家花园庭院", "新中式私家花園庭院", "1F 新中式プライベート中庭"), rect: [0, 8.2, 8.0, 11.2] },
+      ],
+      doors: [
+        [2.2, 0], // main front entrance
+        [4.4, 1.8], // living -> stair
+        [4.4, 4.3], // living -> powder room
+        [2.4, 5.2], // living <-> dining
+        [4.8, 6.7], // dining <-> kitchen (closable partition per GB 55009)
+        [2.2, 8.2], // dining -> courtyard sliding door 1
+        [3.2, 8.2], // dining -> courtyard sliding door 2
+      ],
+      stairSpec: {
+        id: "stair-cn-1f",
+        kind: "l_shaped",
+        origin: { x: 5.0, z: 0.2 },
+        rotationDeg: 0,
+        widthM: 0.95,
+        floorToFloorM: 3.45,
+        targetRiserMm: 180,
+        treadDepthMm: 260,
+        slabThicknessM: 0.25,
+        landingDepthM: 0.95,
+        turnDirection: "right",
+        splitRatio: 0.47,
+        hasHandrail: true,
+        material: "oak_steel",
+      },
+    },
+    {
+      id: "lvl-1",
+      levelIndex: 1,
+      label: tr("2F · Master Suite, 2BR & Atrium Gallery", "2F · 主卧大套房、双次卧与挑空廊", "2F · 主人套房、雙次臥與挑空廊", "2F・主寝室スイート・2寝室"),
+      elevationM: 3.45,
+      ceilingHeightM: 3.0,
+      slabThicknessM: 0.25,
+      rooms: [
+        { id: "f2-void", kind: "void", name: tr("2F Double-Height Atrium Void", "挑空中庭洞口", "挑空中庭洞口", "2F 吹き抜け開口"), rect: [0, 0, 3.4, 4.0] },
+        { id: "f2-gallery", kind: "other", name: tr("2F Atrium Gallery", "二层挑空观景廊", "二層挑空觀景廊", "2F 吹抜ギャラリー廊下"), rect: [3.4, 0, 4.4, 7.4] },
+        { id: "f2-stair", kind: "stairwell", name: tr("2F Stair Arrival", "二层楼梯到达口", "二層樓梯到達口", "2F 階段ホール"), rect: [4.4, 0, 8.0, 3.4] },
+        { id: "f2-bath2", kind: "bathroom", name: tr("2F Common Bath", "二层客卫", "二層客廁", "2F 共用浴室"), rect: [4.4, 3.4, 8.0, 5.2] },
+        { id: "f2-master-bath", kind: "bathroom", name: tr("2F Master Ensuite", "主卧套卫", "主人套廁", "2F 主寝室専用浴室"), rect: [4.4, 5.2, 8.0, 7.4] },
+        { id: "f2-bed2", kind: "bedroom", name: tr("2F Elder / Guest Bedroom", "二层老人房 / 次卧", "二層長輩房 / 次臥", "2F ゲスト・シニア寝室"), rect: [0, 4.0, 3.4, 7.4] },
+        { id: "f2-master", kind: "bedroom", name: tr("2F Master Suite", "二层南向主卧大套房", "二層南向主人套房", "2F 南向き主寝室スイート"), rect: [0, 7.4, 4.4, 11.2] },
+        { id: "f2-bed3", kind: "bedroom", name: tr("2F Kids / Study Bedroom", "二层儿童房 / 书卧", "二層兒童房 / 書臥", "2F 子供部屋・書斎"), rect: [4.4, 7.4, 8.0, 11.2] },
+      ],
+      doors: [
+        [4.4, 1.8], // stair -> gallery
+        [4.4, 4.3], // gallery -> common bath
+        [4.4, 6.3], // gallery -> master ensuite
+        [3.4, 5.7], // gallery -> bed2
+        [3.9, 7.4], // gallery -> master
+        [5.4, 7.4], // master-bath/corridor -> bed3
+      ],
+    },
+  ],
+  rawVoids: [
+    {
+      id: "void-cn-atrium",
+      label: "Double-Height Neo-Chinese Living Atrium (1F-2F)",
+      kind: "atrium",
+      fromLevelIndex: 0,
+      toLevelIndex: 1,
+      rect: [0, 0, 3.4, 4.0],
+    },
+    {
+      id: "void-cn-stair",
+      label: "Courtyard Villa Stairwell (B1-2F)",
+      kind: "stairwell",
+      fromLevelIndex: -1,
+      toLevelIndex: 1,
+      rect: [4.4, 0, 8.0, 3.4],
+    },
+  ],
+  rawExterior: [
+    { id: "ext-cn-lawn", kind: "courtyard_lawn", label: "Neo-Chinese Courtyard Garden", rect: [0, 8.4, 4.4, 11.2], elevationM: 0 },
+    { id: "ext-cn-deck", kind: "wood_deck", label: "Teak Tea Veranda Deck", rect: [4.4, 8.4, 6.2, 11.2], elevationM: 0.06 },
+    { id: "ext-cn-pool", kind: "plunge_pool", label: "Courtyard Koi & Water Feature", rect: [6.2, 8.6, 7.8, 11.0], elevationM: -0.05 },
+    { id: "ext-cn-fence", kind: "perimeter_fence", label: "Neo-Chinese Courtyard Perimeter Wall", rect: [-0.4, -0.4, 8.4, 11.6], elevationM: 0 },
+  ],
+});
+
 export const VILLA_TEMPLATES: VillaTemplate[] = [
   JP_IKKODATE,
   SG_GBA_TOWNHOUSE,
   US_SINGLE_FAMILY,
+  CN_COURTYARD_VILLA,
 ];
 
 export function findVillaTemplate(id?: string): VillaTemplate | undefined {

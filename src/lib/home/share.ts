@@ -2,7 +2,7 @@
 // 模板生成，数字全部来自预算和检查结果；示意数据会在文末注明。
 import { findItem } from "./catalog";
 import { designFloorplan } from "./floorplan";
-import { findMarket } from "./markets";
+import { findMarket, isDomesticMarket } from "./markets";
 import { report } from "./budget";
 import { buildTimeline } from "./timeline";
 import { fmtDims, fmtVolume, unitsOf } from "./units";
@@ -24,7 +24,36 @@ export function shareArticle(d: Design, lang: "zh-Hans" | "en"): { title: string
   const name = fp.name[zh ? "zh-Hans" : "en"];
   const tips = compliance.filter((c) => c.level !== "info").slice(0, 5).map((c) => c.message[zh ? "zh-Hans" : "en"]);
   const notes = d.notes.slice(0, 4);
+  const domestic = isDomesticMarket(m.code);
   if (zh) {
+    if (domestic) {
+      const title = `${name}：从佛山等源头工厂直采 ${d.placements.length} 件家具，合计约 ${money(b.totalLocal)}${b.savingPct > 0 ? `，比线下展厅省约 ${b.savingPct}%` : ""}`;
+      const body = [
+        `# ${title}`,
+        "",
+        `新家在${m.name["zh-Hans"]}，户型是${name}。家具从${cities.join("、")}等源头工厂直接下单，用「看山家装」排布局、核出厂价与国内专线物流、出工厂询价单。`,
+        "",
+        "## 清单",
+        ...items.map(({ it, n }) => `- ${it.name["zh-Hans"]} × ${n}（${it.city}，${fmtDims([it.w, it.d], units)}）`),
+        "",
+        "## 工厂直采费用明细",
+        `- 工厂出厂价：${fromCny(b.goodsCny)}`,
+        `- 国内专线物流与入户（${b.freightMode === "LCL" ? "专线零担" : "工厂专车直发"}，约 ${fmtVolume(b.cbm, units)}）：${fromCny(b.shippingCny)}`,
+        `- 出口报关 / 关税 / 海外消费税：¥0（中国大陆境内直发）`,
+        ...(b.assemblyCny ? [`- 上门复尺与安装调试：${fromCny(b.assemblyCny)}`] : []),
+        `- 合计约 ${money(b.totalLocal)}（区间 ${money(b.lowLocal)}–${money(b.highLocal)}，人民币直结 0 汇损）`,
+        `- 国内线下展厅同类参考约 ${money(b.retailLowLocal)}–${money(b.retailHighLocal)}${b.savingPct > 0 ? `，估计省 ${b.savingPct}%` : ""}`,
+        "",
+        "## 排产与入住时间线",
+        `从询价复尺到环保通风入住约 ${tl.totalDays} 天：工厂排产最长 ${b.leadDays} 天，国内专线发运 ${b.shipDays} 天，0 海关清关等待。${tl.fromMoveIn ? `计划 ${tl.moveIn} 入住，最晚 ${tl.latestRfq} 启动询价复尺。` : ""}`,
+        "",
+        ...(tips.length ? ["## 下单前避坑与国标红线提醒", ...tips.map((x) => `- ${x}`), ""] : []),
+        ...(notes.length ? ["## 知乎上的过来人经验", ...notes.flatMap((n) => [`> ${n.quote}`, `> —— @${n.author}（${n.url}）`, ""])] : []),
+        "---",
+        "目录、工厂、价格与国内运费为示意数据，实际以工厂正式报价及物流核价为准。",
+      ].join("\n");
+      return { title, body };
+    }
     // 户型名本身带地名（「新加坡组屋四房式」）时不再重复
     const title = `${name.startsWith(m.name["zh-Hans"]) ? "" : m.name["zh-Hans"]}${name}：从大湾区工厂配齐 ${d.placements.length} 件家具，到岸约 ${money(b.totalLocal)}${b.savingPct > 0 ? `，比本地零售省约 ${b.savingPct}%` : ""}`;
     const body = [
@@ -51,6 +80,34 @@ export function shareArticle(d: Design, lang: "zh-Hans" | "en"): { title: string
       ...(notes.length ? ["## 知乎上的过来人经验", ...notes.flatMap((n) => [`> ${n.quote}`, `> —— @${n.author}（${n.url}）`, ""])] : []),
       "---",
       "目录、工厂、价格、运费、关税为示意数据，实际以工厂报价和货代报价为准。",
+    ].join("\n");
+    return { title, body };
+  }
+  if (domestic) {
+    const title = `Furnishing a ${name} in Mainland China factory-direct: ${d.placements.length} pieces, about ${money(b.totalLocal)}${b.savingPct > 0 ? ` (~${b.savingPct}% under showroom retail)` : ""}`;
+    const body = [
+      `# ${title}`,
+      "",
+      `Our home is a ${name} in ${m.name.en}. Everything is ordered factory-direct from ${cities.join(", ")}, planned with Kanshan Home: layout, CNY direct costing, and RFQs.`,
+      "",
+      "## The list",
+      ...items.map(({ it, n }) => `- ${it.name.en} × ${n} (${it.city}, ${fmtDims([it.w, it.d], units)})`),
+      "",
+      "## Factory-direct domestic cost",
+      `- Furniture ex-factory: ${fromCny(b.goodsCny)}`,
+      `- Domestic logistics & in-home delivery (${b.freightMode === "LCL" ? "dedicated LTL line" : "dedicated truck"}, ~${fmtVolume(b.cbm, units)}): ${fromCny(b.shippingCny)}`,
+      `- Export customs / import duty / foreign tax: CNY 0 (domestic China delivery)`,
+      ...(b.assemblyCny ? [`- On-site measure & assembly: ${fromCny(b.assemblyCny)}`] : []),
+      `- Total about ${money(b.totalLocal)} (range ${money(b.lowLocal)}–${money(b.highLocal)}, 0% FX spread)`,
+      `- Similar pieces at domestic showrooms: ${money(b.retailLowLocal)}–${money(b.retailHighLocal)}`,
+      "",
+      "## Timeline",
+      `About ${tl.totalDays} days from RFQ & measuring to ventilated move-in: production up to ${b.leadDays} days, domestic line ${b.shipDays} days, 0 customs delay.`,
+      "",
+      ...(tips.length ? ["## Domestic compliance & anti-pitfall checks", ...tips.map((x) => `- ${x}`), ""] : []),
+      ...(notes.length ? ["## First-hand experience from Zhihu", ...notes.flatMap((n) => [`> ${n.quote}`, `> — @${n.author} (${n.url})`, ""])] : []),
+      "---",
+      "Catalog, factories, prices and domestic freight are sample data; final numbers come from factory quotes.",
     ].join("\n");
     return { title, body };
   }

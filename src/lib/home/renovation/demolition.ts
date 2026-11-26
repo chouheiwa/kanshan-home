@@ -25,6 +25,7 @@ export const WALL_MATERIAL_LABEL: Record<WallMaterial, I18n> = {
 
 /** Labor & disposal cost multiplier by destination market relative to Mainland/CNY baseline. */
 export const MARKET_RENO_LABOR_MULT: Record<string, number> = {
+  CN: 1.0,
   SG: 2.35,
   MY: 1.15,
   AU: 3.1,

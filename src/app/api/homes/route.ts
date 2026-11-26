@@ -7,7 +7,7 @@ import { listFloorplans } from "@/lib/home/floorplan";
 import { object, validateImportedPlan } from "@/lib/home/importPlan";
 import { mergeAccess } from "@/lib/home/access";
 import { validDate } from "@/lib/home/timeline";
-import { LANGS, type ImportedFloorplan, type Lang } from "@/lib/home/types";
+import { CLIMATE_ZONES, LANGS, RENOVATION_STATUSES, type ClimateZone, type ImportedFloorplan, type Lang, type RenovationStatus } from "@/lib/home/types";
 import { estateProject, suggestedMoveIn } from "@/lib/home/estates";
 import { estateLayout, findEstate } from "@/lib/home/estateStore";
 import { isUnits } from "@/lib/home/units";
@@ -53,6 +53,14 @@ export async function POST(req: Request) {
   }
   const access = input.access && typeof input.access === "object" ? mergeAccess(undefined, object(input.access)) : undefined;
   const household = input.household && typeof input.household === "object" ? mergeHousehold(undefined, object(input.household)) : undefined;
+  const renovationStatus =
+    typeof input.renovationStatus === "string" && (RENOVATION_STATUSES as readonly string[]).includes(input.renovationStatus)
+      ? (input.renovationStatus as RenovationStatus)
+      : undefined;
+  const climateZone =
+    typeof input.climateZone === "string" && (CLIMATE_ZONES as readonly string[]).includes(input.climateZone)
+      ? (input.climateZone as ClimateZone)
+      : undefined;
   let project = typeof input.project === "string" ? input.project.replace(/[\x00-\x1f\x7f]/g, " ").trim().slice(0, 80) || undefined : undefined;
   // 选了楼盘：目的地、户型必须和楼盘一致；项目名用楼盘名（拼柜分组），没填入住日就按拿钥匙日推一个
   const estate = typeof input.estateId === "string" ? findEstate(input.estateId) : undefined;
@@ -99,6 +107,8 @@ export async function POST(req: Request) {
     units: isUnits(input.units) ? input.units : undefined,
     north: normNorth(input.north),
     household: household && hasHousehold(household) ? household : undefined,
+    renovationStatus,
+    climateZone,
     ownerSid,
     userId: authUser?.id,
     ...(matchedVilla && !initialLevels ? { villaTemplateId: matchedVilla.id } : {}),

@@ -53,7 +53,7 @@ const BEDS_EU = [
 
 export const MARKETS: Market[] = [
   { code: "SG", name: { en: "Singapore", "zh-Hans": "新加坡", "zh-Hant": "新加坡", ja: "シンガポール" }, currency: "SGD", perCny: 0.18, voltage: "230V", plug: "Type G (UK)", electricCert: "Safety Mark (CPS)", dutyFurniture: 0, dutyLighting: 0, salesTax: 0.09, shipPerCbmCny: 900, fcl20Cny: 9000, fcl40Cny: 16000, shipDays: "10-15", clearDays: 4, assemblyCny: 300, retail: [2.4, 3.6], humid: true, beds: BEDS_SG },
-  { code: "CN", name: { en: "Mainland China", "zh-Hans": "中国大陆", "zh-Hant": "中國內地", ja: "中国本土" }, currency: "CNY", perCny: 1, voltage: "220V", plug: "GB 2099 (10A/16A)", electricCert: "CCC (3C)", dutyFurniture: 0, dutyLighting: 0, salesTax: 0, shipPerCbmCny: 180, fcl20Cny: 2800, fcl40Cny: 4800, shipDays: "2-5", clearDays: 0, assemblyCny: 120, retail: [1.5, 2.2], humid: false, beds: BEDS_CN },
+  { code: "CN", name: { en: "Mainland China", "zh-Hans": "中国大陆", "zh-Hant": "中國內地", ja: "中国本土" }, currency: "CNY", perCny: 1, voltage: "220V", plug: "GB 2099 (10A/16A)", electricCert: "CCC (3C)", dutyFurniture: 0, dutyLighting: 0, salesTax: 0, shipPerCbmCny: 180, fcl20Cny: 2600, fcl40Cny: 4200, shipDays: "3-6", clearDays: 0, assemblyCny: 120, retail: [1.5, 2.2], humid: false, beds: BEDS_CN },
   { code: "HK", name: { en: "Hong Kong", "zh-Hans": "香港", "zh-Hant": "香港", ja: "香港" }, currency: "HKD", perCny: 1.08, voltage: "220V", plug: "Type G (UK)", electricCert: "Certificate of Safety Compliance (EMSD)", dutyFurniture: 0, dutyLighting: 0, salesTax: 0, shipPerCbmCny: 450, fcl20Cny: 4500, fcl40Cny: 8000, shipDays: "3-5", clearDays: 2, assemblyCny: 300, retail: [2.2, 3.2], humid: true, beds: BEDS_HK },
   { code: "MO", name: { en: "Macau", "zh-Hans": "澳门", "zh-Hant": "澳門", ja: "マカオ" }, currency: "MOP", perCny: 1.11, voltage: "220V", plug: "Type G (BS 1363)", electricCert: "CEM / BS 1363 Safety", dutyFurniture: 0, dutyLighting: 0, salesTax: 0, shipPerCbmCny: 420, fcl20Cny: 4200, fcl40Cny: 7600, shipDays: "2-4", clearDays: 2, assemblyCny: 280, retail: [2.1, 3.1], humid: true, beds: BEDS_HK },
   { code: "JP", name: { en: "Japan", "zh-Hans": "日本", "zh-Hant": "日本", ja: "日本" }, currency: "JPY", perCny: 21, voltage: "100V", plug: "Type A", electricCert: "PSE", dutyFurniture: 0, dutyLighting: 0, salesTax: 0.1, shipPerCbmCny: 1100, fcl20Cny: 11000, fcl40Cny: 19000, shipDays: "7-12", clearDays: 5, assemblyCny: 400, retail: [2.2, 3.4], humid: false, beds: BEDS_JP },
@@ -64,6 +64,11 @@ export const MARKETS: Market[] = [
 ];
 
 export const findMarket = (code: string) => MARKETS.find((m) => m.code === code.toUpperCase());
+
+/** 判断是否为中国大陆国内市场（免出口报关/关税/海外消费税/海运险/换汇损与换插头） */
+export function isDomesticMarket(code?: string | null): boolean {
+  return String(code ?? "").trim().toUpperCase() === "CN";
+}
 
 /** 船期字符串 "10-15" 的上限天数 */
 export const shipDaysMax = (m: { shipDays: string }) => Math.max(...m.shipDays.split("-").map(Number).filter(Number.isFinite));

@@ -88,12 +88,13 @@ test("Villa Stage A: spiral staircase geometry, 2/3-R Blondel check, headroom & 
   assert.ok(badGeo.validation.issues.some((i) => i.id.includes("handrail") && i.level === "risk"));
 });
 
-test("Villa Stage A: all 3 villa templates have valid structure, stairs, vertical risers & ZERO collisions on every floor", () => {
-  assert.equal(VILLA_TEMPLATES.length, 3);
+test("Villa Stage A: all villa templates have valid structure, stairs, vertical risers & ZERO collisions on every floor", () => {
+  assert.ok(VILLA_TEMPLATES.length >= 4);
   const expectedIds = [
     "villa-jp-ikkodate-3f",
     "villa-sg-gba-townhouse-3f",
     "villa-us-single-family-3f",
+    "villa-cn-courtyard-3f",
   ];
   for (const id of expectedIds) {
     const tpl = findVillaTemplate(id);

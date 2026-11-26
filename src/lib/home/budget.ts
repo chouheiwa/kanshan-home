@@ -4,16 +4,21 @@ import { buildCabinetBom } from "./cabinet"; // Stage 3
 import { CABINET_KIND_LABEL } from "./cabinet/presets"; // Stage 3
 import type { CabinetSettings } from "./cabinet/types"; // Stage 3
 import { findEstateFloorplan } from "./estateLibrary";
-import { findMarket } from "./markets";
+import { findMarket, isDomesticMarket } from "./markets";
 import { PRESETS } from "./presets";
 import {
   CBM20,
   CBM20_GP,
   CBM40,
   CBM40_HQ,
+  CBM_TRUCK_42M,
+  CBM_TRUCK_68M,
+  DOMESTIC_LTL,
   INSURANCE,
   ORIGIN,
   bestContainers,
+  bestDomesticTrucks,
+  domesticLtlCny,
   recommendVillaContainer,
   type VillaContainerRecommendation,
 } from "./landedMath";
@@ -25,6 +30,7 @@ import {
   DEFAULT_ACCESS,
   type Access,
   type Budget,
+  type ClimateZone,
   type ComplianceIssue,
   type FactoryQuote,
   type Floorplan,
@@ -33,10 +39,11 @@ import {
   type ImportedFloorplan,
   type Market,
   type Placement,
+  type RenovationStatus,
   type Units,
 } from "./types";
 
-export { CBM20, CBM20_GP, CBM40, CBM40_HQ, INSURANCE, ORIGIN, bestContainers, recommendVillaContainer };
+export { CBM20, CBM20_GP, CBM40, CBM40_HQ, CBM_TRUCK_42M, CBM_TRUCK_68M, DOMESTIC_LTL, INSURANCE, ORIGIN, bestContainers, bestDomesticTrucks, domesticLtlCny, recommendVillaContainer };
 export type { VillaContainerRecommendation };
 // 需要上门组装的拆装件
 export const KNOCK_DOWN = new Set(["bed", "wardrobe", "shelf", "desk", "table"]);
@@ -210,29 +217,55 @@ export function computeBudget(
       });
     }
   }
+  const domestic = isDomesticMarket(m.code);
   const any = lines.length > 0;
   const qx = any ? quotedExtras(quotes) : { goodsExtraCny: 0, deliveryExtraCny: 0 };
   const goodsCny = sum(lines.map((l) => l.cny)) + qx.goodsExtraCny;
   const cbm = r2(sum(lines.map((l) => l.cbm)));
-  const originCny = any ? Math.max(ORIGIN.minCny, cbm * ORIGIN.perCbmCny) + ORIGIN.docsCny + qx.deliveryExtraCny : 0;
-  // 拼箱（LCL）最少按 1 立方米计费；整柜在 20 尺 / 40 尺之间取最便宜的组合。两种都算，取便宜的
-  const lclCny = any ? Math.max(1, cbm) * m.shipPerCbmCny : 0;
-  const box = bestContainers(cbm, m.fcl20Cny, m.fcl40Cny);
+  const originCny = domestic
+    ? 0
+    : any
+      ? Math.max(ORIGIN.minCny, cbm * ORIGIN.perCbmCny) + ORIGIN.docsCny + qx.deliveryExtraCny
+      : 0;
+  // 国内市场（CN）：零担专线（按方含入户搬运）vs 4.2m/6.8m 专车直发；海外市场：拼箱 LCL vs 20GP/40HQ 整柜
+  const lclCny = !any
+    ? 0
+    : domestic
+      ? domesticLtlCny(cbm, m.shipPerCbmCny)
+      : Math.max(1, cbm) * m.shipPerCbmCny;
+  const box = domestic
+    ? bestDomesticTrucks(cbm, m.fcl20Cny, m.fcl40Cny)
+    : bestContainers(cbm, m.fcl20Cny, m.fcl40Cny);
   const fclCny = any ? box.cny : 0;
   const freightMode: Budget["freightMode"] = any && fclCny < lclCny ? "FCL" : "LCL";
-  const shippingCny = freightMode === "FCL" ? fclCny : lclCny;
-  const capacity = freightMode === "FCL" ? box.c20 * CBM20 + box.c40 * CBM40 : CBM20;
-  const insuranceCny = any ? Math.max(INSURANCE.minCny, (goodsCny + shippingCny) * INSURANCE.markup * INSURANCE.rate) : 0;
-  // 关税按到岸价（货值 + 国内段 + 运费 + 保险，按货值比例分摊）计
+  const shippingCny = (freightMode === "FCL" ? fclCny : lclCny) + (domestic ? qx.deliveryExtraCny : 0);
+  const capacity = domestic
+    ? freightMode === "FCL"
+      ? box.c20 * CBM_TRUCK_42M + box.c40 * CBM_TRUCK_68M
+      : CBM_TRUCK_42M
+    : freightMode === "FCL"
+      ? box.c20 * CBM20 + box.c40 * CBM40
+      : CBM20;
+  const insuranceCny = domestic
+    ? 0
+    : any
+      ? Math.max(INSURANCE.minCny, (goodsCny + shippingCny) * INSURANCE.markup * INSURANCE.rate)
+      : 0;
+  // 关税按到岸价（货值 + 国内段 + 运费 + 保险，按货值比例分摊）计；国内直发为 0
   const extras = originCny + shippingCny + insuranceCny;
   const lineGoods = sum(lines.map((l) => l.cny));
-  const dutyCny =
-    sum(lines.map((l) => (l.cny + (lineGoods ? (l.cny / lineGoods) * extras : 0)) * (l.electric ? m.dutyLighting : m.dutyFurniture))) +
-    qx.goodsExtraCny * m.dutyFurniture;
-  const taxCny = (goodsCny + extras + dutyCny) * m.salesTax;
+  const dutyCny = domestic
+    ? 0
+    : sum(lines.map((l) => (l.cny + (lineGoods ? (l.cny / lineGoods) * extras : 0)) * (l.electric ? m.dutyLighting : m.dutyFurniture))) +
+      qx.goodsExtraCny * m.dutyFurniture;
+  const taxCny = domestic ? 0 : (goodsCny + extras + dutyCny) * m.salesTax;
   const assemblyItems = lines.filter((l) => l.itemId.startsWith("CAB-CUSTOM-") || KNOCK_DOWN.has(findItem(l.itemId)?.shape ?? "")).length;
   const assemblyCny = assemblyItems * m.assemblyCny;
   const totalCny = goodsCny + extras + dutyCny + taxCny + assemblyCny;
+  const fxSpread = domestic ? 0 : SPREAD.fx;
+  const breakEvenCbm = domestic
+    ? r2(m.fcl20Cny / (m.shipPerCbmCny + DOMESTIC_LTL.carryPerCbmCny))
+    : r2(m.fcl20Cny / m.shipPerCbmCny);
 
   // 区间：已报价的商品不再按示意价浮动
   const sampleGoods = sum(lines.filter((l) => !l.quoted).map((l) => l.cny));
@@ -318,7 +351,7 @@ export function computeBudget(
     fcl20: box.c20,
     fcl40: box.c40,
     fill: any ? r2(Math.min(1, cbm / capacity)) : 0,
-    breakEvenCbm: r2(m.fcl20Cny / m.shipPerCbmCny),
+    breakEvenCbm,
     insuranceCny: r2(insuranceCny),
     dutyCny: r2(dutyCny),
     taxCny: r2(taxCny),
@@ -326,8 +359,8 @@ export function computeBudget(
     assemblyItems,
     totalCny: r2(totalCny),
     totalLocal: r2(totalLocal),
-    lowLocal: r2(lowCny * m.perCny * (1 - SPREAD.fx)),
-    highLocal: r2(highCny * m.perCny * (1 + SPREAD.fx)),
+    lowLocal: r2(lowCny * m.perCny * (1 - fxSpread)),
+    highLocal: r2(highCny * m.perCny * (1 + fxSpread)),
     confidence: !quotedItems ? "sample" : quotedItems === lines.length ? "quoted" : "partial",
     quotedItems,
     retailLowLocal: r2(retailLowLocal),
@@ -345,6 +378,7 @@ export function computeBudget(
 
 /** 各目的地带电产品认证的关键字 */
 export const CERT_KEYS: Record<string, string[]> = {
+  CN: ["CCC", "3C"],
   JP: ["PSE"],
   US: ["UL", "ETL"],
   AU: ["SAA", "RCM"],
@@ -395,7 +429,7 @@ export function checkCompliance(placements: Placement[], marketCode: string): Co
         },
       });
     }
-    if (it.electric.plugSwap) {
+    if (it.electric.plugSwap && !isDomesticMarket(m.code)) {
       out.push({
         uid: p.uid,
         itemId: it.id,
@@ -471,7 +505,7 @@ function resolveIsomorphicFloorplan(d: { importedFloorplan?: ImportedFloorplan; 
 }
 
 /** 接口统一返回：预算 + 合规 / 送货 / 尺寸 / 气候 / 检疫等检查 */
-export function report(d: { placements: Placement[]; market: string; access?: Access; floorplanId?: string; quotes?: FactoryQuote[]; importedFloorplan?: ImportedFloorplan; awaitingFloorplan?: true; units?: Units; household?: Household; electric?: { shelterRoomId?: string }; north?: number; cabinets?: CabinetSettings; levels?: LevelsSettings }) {
+export function report(d: { placements: Placement[]; market: string; access?: Access; floorplanId?: string; quotes?: FactoryQuote[]; importedFloorplan?: ImportedFloorplan; awaitingFloorplan?: true; units?: Units; household?: Household; electric?: { shelterRoomId?: string }; north?: number; cabinets?: CabinetSettings; levels?: LevelsSettings; renovationStatus?: RenovationStatus; climateZone?: ClimateZone }) {
   const baseFp = resolveIsomorphicFloorplan(d);
   return {
     budget: computeBudget(d.placements, d.market, d.quotes, d.cabinets, d.levels, baseFp),

@@ -133,10 +133,20 @@ export type Home = {
   units?: Units; // 尺寸单位；缺省按市场（美国用英制）
   household?: Household; // 家庭画像：几口人、宴客、地坐、祈祷、鞋子、做饭习惯
   north?: number; // 指北针：户型图上北方相对「图的正上方」顺时针转了多少度（0–359）；缺省 = 没设置，按上北显示
+  renovationStatus?: RenovationStatus; // 中国大陆房屋现状：毛坯房 / 精装微改 / 二手老房翻新
+  climateZone?: ClimateZone; // 中国大陆所在气候区：南方梅雨回南天 / 北方供暖干燥 / 温和气候
   ownerSid?: string; // 匿名沙盒访客会话 ID（SANDBOX_MODE=1 时用于隔离）
   userId?: string; // 登录账号归属 ID（users.id，支持登录用户与匿名访客双通道隔离）
   isDemo?: boolean; // 官方示范屋（所有访客可见，可一键复制为自己的方案）
 };
+
+/** 中国大陆房屋现状：毛坯房 / 精装微改 / 二手老房翻新 */
+export const RENOVATION_STATUSES = ["rough", "semi_fitted", "resale"] as const;
+export type RenovationStatus = (typeof RENOVATION_STATUSES)[number];
+
+/** 中国大陆气候区：南方梅雨回南天 / 北方集中供暖干燥 / 温和气候 */
+export const CLIMATE_ZONES = ["south_humid", "north_dry", "temperate"] as const;
+export type ClimateZone = (typeof CLIMATE_ZONES)[number];
 
 /** 尺寸单位：公制（厘米 / 米）或英制（英寸 / 英尺） */
 export const UNIT_SYSTEMS = ["metric", "imperial"] as const;
@@ -170,7 +180,7 @@ export type Household = {
 };
 
 /** 属于房屋的字段：只存在房屋里，读方案时由 store.ts 合并进来，写方案时改到的写回房屋。 */
-export const HOME_FIELDS = ["market", "awaitingFloorplan", "floorplanRevision", "floorplanId", "importedFloorplan", "access", "utilityPoints", "moveIn", "project", "estateId", "electric", "units", "household", "north"] as const;
+export const HOME_FIELDS = ["market", "awaitingFloorplan", "floorplanRevision", "floorplanId", "importedFloorplan", "access", "utilityPoints", "moveIn", "project", "estateId", "electric", "units", "household", "north", "renovationStatus", "climateZone"] as const;
 export type HomeField = (typeof HOME_FIELDS)[number];
 
 export type Design = {
@@ -204,6 +214,8 @@ export type Design = {
   units?: Units;
   household?: Household;
   north?: number;
+  renovationStatus?: RenovationStatus;
+  climateZone?: ClimateZone;
   placements: Placement[];
   messages: ChatTurn[];
   notes: Evidence[]; // 智能体引用过的知乎经验

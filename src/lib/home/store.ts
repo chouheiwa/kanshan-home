@@ -388,6 +388,8 @@ export async function createHome(input: {
   units?: Home["units"];
   household?: Home["household"];
   north?: number;
+  renovationStatus?: Home["renovationStatus"];
+  climateZone?: Home["climateZone"];
   ownerSid?: string;
   userId?: string;
   isDemo?: boolean;
@@ -420,6 +422,8 @@ export async function createHome(input: {
     input.units ||
     input.household ||
     input.north !== undefined ||
+    input.renovationStatus ||
+    input.climateZone ||
     resolvedLevels ||
     resolvedPlacements?.length ||
     resolvedCabinets
@@ -429,6 +433,8 @@ export async function createHome(input: {
       ...(input.north !== undefined ? { north: input.north } : {}),
       ...(input.units ? { units: input.units } : {}),
       ...(input.household ? { household: input.household } : {}),
+      ...(input.renovationStatus ? { renovationStatus: input.renovationStatus } : {}),
+      ...(input.climateZone ? { climateZone: input.climateZone } : {}),
       ...(input.access ? { access: input.access } : {}),
       ...(input.moveIn ? { moveIn: input.moveIn } : {}),
       ...(input.project ? { project: input.project } : {}),

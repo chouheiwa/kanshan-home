@@ -1,7 +1,7 @@
 // 验货清单（简体中文，发给工厂 / 第三方验货员）、到货验收清单（业主的语言）与硬装分阶段现场验收清单（4语，与 timeline.ts 联动）。纯规则。
 import { findItem } from "./catalog";
 import { tr } from "./electric/labels";
-import { findMarket } from "./markets";
+import { findMarket, isDomesticMarket } from "./markets";
 import { bedFits, nearestBed } from "./rules";
 import { buildRfqs } from "./rfq";
 import { validDate, type Timeline } from "./timeline";
@@ -19,16 +19,30 @@ export const QC_GENERAL = [
   "出货前把以上照片发给业主远程确认，业主书面确认后再收尾款。",
 ];
 
+export const QC_GENERAL_CN = [
+  "按询价单逐项核对型号、数量与材质颜色，每款出厂前至少抽检 1 件实物拍照。",
+  "尺寸：长宽高与复尺/询价规格相差不超过 ±5mm，拍卷尺对着实物的照片。",
+  "环保与材质：板材核对国标 GB/T 39600 ENF 级喷码与检测报告，面料/木色与确认小样同光源对比。",
+  "表面与工艺：无划痕、裂纹、鼓包、色差、漆面流挂；PUR 封边平整无溢胶。",
+  "国内防撞包装：加厚五层瓦楞纸箱 + 护角 + 珍珠棉，石材/玻璃易碎件加打防撞木框，外箱标明房间与件数（无需出口熏蒸）。",
+  "出货前把以上照片发给业主远程确认，业主书面确认后再收尾款并发国内专线。",
+];
+
 /** 发给工厂的「大货前索要面料 / 木皮色卡小样」模板（简体中文，微信直接粘贴）：几十块空运小样，避免整屋色差翻车。 */
 export function swatchRequest(d: Design): { rfqNo: string; factory: string; text: string }[] {
   const m = findMarket(d.market)!;
+  const domestic = isDomesticMarket(m.code);
   return buildRfqs(d).map((r) => {
     const items = r.lines.map((l) => `- ${l.nameCN}（${l.item.id}，材质：${l.item.material}）`).join("\n");
     const text = [
-      `你好，关于询价单 ${r.no}，大货正式下单前想先确认颜色和质感，请帮寄一份小样（面料色卡 / 木皮样板 / 皮革小片）到${m.name["zh-Hans"]}，快递费我来付：`,
+      domestic
+        ? `你好，关于询价单 ${r.no}，大货正式下单前想先确认颜色和质感，请帮寄一份小样（面料色卡 / 木皮样板 / 板材小块）给我（顺丰到付即可）：`
+        : `你好，关于询价单 ${r.no}，大货正式下单前想先确认颜色和质感，请帮寄一份小样（面料色卡 / 木皮样板 / 皮革小片）到${m.name["zh-Hans"]}，快递费我来付：`,
       items,
       `1. 每块小样背面请标明对应款号与颜色编号；`,
-      `2. 如含板材或烤漆件，请一并说明环保等级（E0 / ENF）和检测报告；`,
+      domestic
+        ? `2. 如含板材或烤漆件，请一并说明环保等级（需国标 GB/T 39600 ENF 级）和检测报告；`
+        : `2. 如含板材或烤漆件，请一并说明环保等级（E0 / ENF）和检测报告；`,
       `收到小样确认颜色无误后我们立即签单付定金。谢谢！`,
     ].join("\n");
     return { rfqNo: r.no, factory: r.factory, text };
@@ -38,16 +52,30 @@ export function swatchRequest(d: Design): { rfqNo: string; factory: string; text
 /** 发给工厂的「发货前照片确认」模板（简体中文，微信直接粘贴）：业主不用飞佛山，照片核对后再付尾款。 */
 export function photoRequest(d: Design): { rfqNo: string; factory: string; text: string }[] {
   const m = findMarket(d.market)!;
+  const domestic = isDomesticMarket(m.code);
   return buildRfqs(d).map((r) => {
     const lines = r.lines.map((l) => `- ${l.nameCN} ×${l.qty}（${l.item.id}）`).join("\n");
     const electric = r.lines.some((l) => l.item.electric);
     const wood = r.lines.some((l) => /oak|walnut|pine|beech|ash|wood/i.test(l.item.material));
     let n = 3;
     const extra: string[] = [];
-    if (electric) extra.push(`${n++}. 带电产品：铭牌照片（电压 ${m.voltage}、插头 ${m.plug}）+ 通电测试视频，随货附 ${m.electricCert} 认证文件；`);
-    if (wood) extra.push(`${n++}. 实木件：含水率仪测 3 个点的读数照片（要求 10%–12%）；`);
-    extra.push(`${n++}. 包装照：五层瓦楞纸箱 + 护角，外箱唛头（订单号 + 箱号）；木架 / 托盘的 ISPM-15 标识；`);
-    extra.push(`${n}. 装箱单照片。`);
+    if (electric) {
+      extra.push(
+        domestic
+          ? `${n++}. 带电产品：国标 220V 铭牌与 CCC（3C）认证标识照片 + 通电测试视频；`
+          : `${n++}. 带电产品：铭牌照片（电压 ${m.voltage}、插头 ${m.plug}）+ 通电测试视频，随货附 ${m.electricCert} 认证文件；`,
+      );
+    }
+    if (wood) {
+      const targetRange = domestic && d.climateZone === "north_dry" ? "8%–10%（北方供暖防开裂）" : "10%–12%";
+      extra.push(`${n++}. 实木件：含水率仪测 3 个点的读数照片（要求 ${targetRange}）；`);
+    }
+    extra.push(
+      domestic
+        ? `${n++}. 国内防撞包装照：加厚五层纸箱 + 护角 + 珍珠棉，易碎件防撞木框照片；`
+        : `${n++}. 包装照：五层瓦楞纸箱 + 护角，外箱唛头（订单号 + 箱号）；木架 / 托盘的 ISPM-15 标识；`,
+    );
+    extra.push(`${n}. 发货件数清单照片。`);
     const text = [
       `你好，订单 ${r.no} 出货前请拍以下照片发我确认，我确认后再付尾款：`,
       `本单商品：`,
@@ -63,13 +91,17 @@ export function photoRequest(d: Design): { rfqNo: string; factory: string; text:
 
 export function qcChecklist(d: Design): QcSection[] {
   const m = findMarket(d.market)!;
+  const domestic = isDomesticMarket(m.code);
   return buildRfqs(d).map((r) => ({
     rfqNo: r.no,
     factory: r.factory,
     items: r.lines.map((l) => {
       const it = l.item;
       const checks: string[] = [];
-      if (/oak|walnut|pine|beech|ash|wood/i.test(it.material)) checks.push(`实木含水率用含水率仪测 3 个点，要求 10%–12%${m.humid ? "（目的地湿热，偏高容易发霉、偏低到货后会吸湿变形）" : ""}。`);
+      if (/oak|walnut|pine|beech|ash|wood/i.test(it.material)) {
+        const range = domestic && d.climateZone === "north_dry" ? "8%–10%（北方供暖干燥防开裂）" : `10%–12%${m.humid || d.climateZone === "south_humid" ? "（湿热地区防潮防发霉）" : ""}`;
+        checks.push(`实木含水率用含水率仪测 3 个点，要求 ${range}。`);
+      }
       if (["sofa", "chair"].includes(it.shape) && !it.electric) checks.push("坐垫回弹、缝线均匀无跳线，坐上去无异响；脚垫齐全、四脚不晃。");
       if (["wardrobe", "cabinet", "nightstand", "desk"].includes(it.shape)) checks.push("门板、抽屉开合顺滑，对缝均匀；铰链、滑轨品牌与报价一致；配齐安装五金和说明书。");
       if (it.shape === "bed") {
@@ -81,9 +113,19 @@ export function qcChecklist(d: Design): QcSection[] {
       }
       if (it.shape === "table") checks.push("台面平整、无翘曲；桌脚着地平稳；石材 / 玻璃台面检查崩边。");
       if (it.shape === "rug") checks.push("尺寸、毛高、背胶无异味；边缘锁边牢固。");
-      if (it.electric) checks.push(`通电测试；铭牌电压写 ${m.voltage}、插头为 ${m.plug}；随货附 ${m.electricCert} 认证文件。`);
-      if (/marble|sintered stone|glass/i.test(it.material)) checks.push("易碎件：单独木架包装，四角加固，拍打包过程照片。");
-      if (/rattan|bamboo|jute|paper cord/i.test(it.material)) checks.push("天然纤维：无霉点、虫眼；附熏蒸或热处理证明。");
+      if (it.electric) {
+        checks.push(
+          domestic
+            ? `通电测试；核对国标 220V 铭牌与 CCC（3C）强制认证标识。`
+            : `通电测试；铭牌电压写 ${m.voltage}、插头为 ${m.plug}；随货附 ${m.electricCert} 认证文件。`,
+        );
+      }
+      if (/marble|sintered stone|glass/i.test(it.material)) {
+        checks.push(domestic ? "易碎件：国内专线单独加打防撞木框与四角护边，拍打包过程照片。" : "易碎件：单独木架包装，四角加固，拍打包过程照片。");
+      }
+      if (/rattan|bamboo|jute|paper cord/i.test(it.material)) {
+        checks.push(domestic ? "天然纤维：无霉点、虫眼与异味，编织牢固无毛刺。" : "天然纤维：无霉点、虫眼；附熏蒸或热处理证明。");
+      }
       return { id: it.id, name: l.nameCN, qty: l.qty, checks };
     }),
   }));
@@ -124,10 +166,45 @@ const ARRIVAL: Record<Lang, (n: number, boxes: number) => string[]> = {
   ],
 };
 
+const ARRIVAL_CN: Record<Lang, (n: number, boxes: number) => string[]> = {
+  en: (n, boxes) => [
+    `Before signing, count cartons against the delivery note (~${boxes} cartons for ${n} items) and photograph any dented or crushed packaging with the driver present.`,
+    "Record a continuous unboxing video for fragile stone/glass pieces so the factory can expedite free replacement if damaged in domestic transit.",
+    "Verify dimensions, colour, ENF board markings, and soft-close hardware against the RFQ before the installer leaves.",
+    "Plug in and test every 220V/3C electrical item on site before signing installation completion.",
+    "Report any transit scratch or missing part to the factory within 48 hours for free touch-up/replacement under domestic warranty.",
+    "Confirm installers clear cartons and wooden frames to the community's designated bulky-waste area, and ventilate + pass GB 50325 indoor air testing before move-in.",
+  ],
+  "zh-Hans": (n, boxes) => [
+    `签收前按发货清单逐件点数（${n} 件家具约 ${boxes} 箱），外箱破损、磕碰或受潮的当场拍照并在物流签收单上注明。`,
+    "石材/玻璃等易碎件拆箱请拍连续视频，便于国内专线破损包赔或工厂免费补发。",
+    "对着询价单量尺寸，核对颜色、五金品牌与 ENF 板材标码，安装调平门缝无歪斜再让师傅离开。",
+    "灯具和国标 220V/3C 带电产品在安装师傅离开前当场通电测试。",
+    "发现运输磕碰或少件，48 小时内带照片、视频联系工厂售后安排补件或美容师傅上门修复。",
+    "确认送装师傅把纸箱与拆下的木框清理至小区指定建筑/大件垃圾点；全屋软硬装就位后充分通风，建议按 GB 50325 测甲醛/TVOC 达标后入住。",
+  ],
+  "zh-Hant": (n, boxes) => [
+    `簽收前按發貨清單點數（${n} 件傢俬約 ${boxes} 箱），外箱破損當場拍照註明。`,
+    "易碎件拆箱拍連續影片，方便國內物流破損包賠或工廠免費補發。",
+    "對照詢價單核對尺寸、顏色、五金及 ENF 板材標碼，門縫調平後再確認完工。",
+    "國標 220V/3C 帶電產品在安裝師傅離開前當場通電測試。",
+    "發現磕碰或漏件，48 小時內聯絡工廠安排補件或上門修復。",
+    "確認師傅清理紙箱與木框至小區指定垃圾點，並按 GB 50325 通風檢測達標後入伙。",
+  ],
+  ja: (n, boxes) => [
+    `受取前に荷数を確認し（家具 ${n} 点・約 ${boxes} 箱）、外箱の破損はその場で写真撮影・記載してください。`,
+    "石材・ガラス等の壊れ物は開梱動画を撮影し、国内輸送破損時の無償再送に備えます。",
+    "寸法・色・金物・ENF等級を確認し、扉の建付け調整完了まで施工業者と立会います。",
+    "220V・3C認証の電気製品は設置完了前に通電テストを行ってください。",
+    "傷・不足部材は48時間以内に工場へ連絡し補修または再送を手配します。",
+    "梱包材・木枠をマンション指定場所へ搬出し、GB 50325基準の換気・空気検査後に入居してください。",
+  ],
+};
+
 /** 到货验收清单：按件数估算箱数（拆装件约 2 箱，其他 1 箱） */
 export function arrivalChecklist(d: Design, lang: Lang): string[] {
   const boxes = d.placements.reduce((s, p) => s + (["bed", "wardrobe", "desk", "table", "shelf"].includes(findItem(p.itemId)?.shape ?? "") ? 2 : 1), 0);
-  return ARRIVAL[lang](d.placements.length, boxes);
+  return (isDomesticMarket(d.market) ? ARRIVAL_CN : ARRIVAL)[lang](d.placements.length, boxes);
 }
 
 // ---------- Stage 2: Phased On-Site Renovation Inspection Checklists (7 phases tied to timeline.ts) ----------
@@ -175,11 +252,12 @@ function shiftIsoDate(isoDate: string, deltaDays: number): string {
  * destination market (e.g. SG HDB shelter/LEW), underfloor heating option, and move-in timeline.
  */
 export function phasedRenovationChecklists(
-  d: Pick<Design, "market" | "moveIn" | "electric">,
+  d: Pick<Design, "market" | "moveIn" | "electric" | "renovationStatus" | "climateZone">,
   fp?: Pick<Floorplan, "rooms"> | null,
   opts: { timeline?: Timeline; moveIn?: string } = {},
 ): PhasedChecklist[] {
   const market = d.market.toUpperCase();
+  const domestic = isDomesticMarket(market);
   const moveIn = opts.moveIn ?? opts.timeline?.moveIn ?? (validDate(d.moveIn) ? d.moveIn : undefined);
   const wetRooms = fp ? fp.rooms.filter((r) => r.kind === "bathroom" || r.kind === "kitchen" || r.kind === "balcony") : [];
   const wetRoomIds = wetRooms.map((r) => r.id);
@@ -205,18 +283,40 @@ export function phasedRenovationChecklists(
           text: tr(
             market === "SG"
               ? "Confirm zero hacking/drilling on structural columns, beams, and the HDB household shelter; verify HDB hacking permit is posted on site."
-              : "Verify zero cutting of structural load-bearing walls, columns, or beams, and confirm building management permit is displayed.",
+              : domestic
+                ? "Confirm property management renovation filing is complete and zero cutting of load-bearing walls, shear walls, or cantilevered-balcony counterweight walls (阳台配重墙)."
+                : "Verify zero cutting of structural load-bearing walls, columns, or beams, and confirm building management permit is displayed.",
             market === "SG"
               ? "确认承重梁柱与组屋防空房（Household Shelter）零敲砸、零钻孔，且现场张贴 HDB 拆改许可。"
-              : "核对承重墙、剪力墙、梁柱零拆改，物业开工许可与图纸审批齐全。",
+              : domestic
+                ? "确认已完成小区物业装修登记备案并核对施工时段，严禁拆改承重墙、剪力墙及半挑阳台配重墙（压梁墙）。"
+                : "核对承重墙、剪力墙、梁柱零拆改，物业开工许可与图纸审批齐全。",
             market === "SG"
               ? "確認承重樑柱同防空房零拆改零鑽窿，現場已貼 HDB 許可。"
-              : "確認承重牆同樑柱零拆改，物業開工紙齊全。",
+              : domestic
+                ? "確認已完成小區物業裝修備案，嚴禁拆改承重牆與陽台配重牆。"
+                : "確認承重牆同樑柱零拆改，物業開工紙齊全。",
             market === "SG"
               ? "構造壁・柱およびHDBシェルターの無加工を確認し、許可書が掲示されていること。"
-              : "構造耐力壁・柱・梁への無断加工がなく、管理組合の工事届が掲示されていること。",
+              : domestic
+                ? "管理会社への改装届出完了を確認し、耐力壁・バルコニー配重壁への無断解体がないこと。"
+                : "構造耐力壁・柱・梁への無断加工がなく、管理組合の工事届が掲示されていること。",
           ),
         },
+        ...(domestic && d.renovationStatus === "resale"
+          ? [
+              {
+                id: "demo_cn_resale",
+                critical: true,
+                text: tr(
+                  "Resale remodel check: strip aged aluminium / undersized 2.5mm² feeder wiring and inspect cast-iron drain stacks before rough-in.",
+                  "二手老房专项：全屋老旧铝线/偏细 2.5mm² 强电干线须彻底更换，老旧铸铁排水立管与存水弯同步检修。",
+                  "二手舊樓專項：全換老化鋁線與過細 2.5mm² 強電幹線，並檢修鑄鐵排水立管。",
+                  "中古改修点検：老朽アルミ線・2.5mm²以下幹線を全面交換し、鋳鉄排水管を点検すること。",
+                ),
+              },
+            ]
+          : []),
         {
           id: "demo_protect",
           critical: false,
@@ -290,6 +390,21 @@ export function phasedRenovationChecklists(
                   "地暖全回路 0.6 MPa 打压保压 24 小时（压降 ≤ 0.05 MPa），分集水器标注对应房间且带压回填。",
                   "地暖迴路 0.6 MPa 保壓 24 小時（壓降 ≤ 0.05 MPa）並帶壓回填。",
                   "床暖房全ループを 0.6 MPa で24時間耐圧試験（低下 ≤ 0.05 MPa）し、ヘッダーへ部屋名表示すること。",
+                ),
+              },
+            ]
+          : []),
+        ...(domestic
+          ? [
+              {
+                id: "mep_cn_gb55009_gas",
+                critical: true,
+                threshold: "GB 55009 gas turn-on compliance",
+                text: tr(
+                  "Per GB 55009 Gas Code, confirm open-plan kitchen closable sliding-door track and/or interlocked gas leak alarm + shutoff valve power point before closing walls.",
+                  "按国家强制规范 GB 55009 核对燃气通气条件：开放式厨房须预留可闭合隔断移门轨道及燃气泄漏联动报警切断阀电源点位。",
+                  "按 GB 55009 核對開放式廚房通燃氣條件，預留可閉合趟門軌道與燃氣聯動報警電源。",
+                  "GB 55009 に従い、オープンキッチンの閉鎖引戸レールまたはガス漏れ連動遮断弁用電源を事前確保すること。",
                 ),
               },
             ]
@@ -461,10 +576,18 @@ export function phasedRenovationChecklists(
           id: "final_docs",
           critical: true,
           text: tr(
-            "Collect as-built MEP photo/drawing archive, LEW/plumbing certificates (where required), signed warranty card (2 yr general / 5 yr waterproof), and release final retention only after snagging is cleared.",
-            "收齐水电竣工图/管线实拍留档、持牌电工证书（如适用）及书面保修卡（基础 2 年 / 防水 5 年），确认整改清单清零后再结尾款。",
-            "收齊水電竣工留檔、證書同保修卡，確認執漏清零後先付尾款。",
-            "竣工配管写真・図面、電気工事証明、書面保証書を受領し、是正完了確認後に最終残金を支払うこと。",
+            domestic
+              ? "Pass GB 50325-2020 indoor air quality test (1h closed window), collect as-built MEP photo archive and signed warranty card (2 yr general / 5 yr waterproof), and release final retention only after snagging is cleared."
+              : "Collect as-built MEP photo/drawing archive, LEW/plumbing certificates (where required), signed warranty card (2 yr general / 5 yr waterproof), and release final retention only after snagging is cleared.",
+            domestic
+              ? "按 GB 50325-2020 完成闭窗 1 小时室内甲醛/TVOC 检测达标，收齐水电管线实拍留档与书面保修卡（基础 2 年 / 防水 5 年），确认整改清零后再付尾款。"
+              : "收齐水电竣工图/管线实拍留档、持牌电工证书（如适用）及书面保修卡（基础 2 年 / 防水 5 年），确认整改清单清零后再结尾款。",
+            domestic
+              ? "按 GB 50325 完成室內空氣檢測達標，收齊水電留檔與保修卡（基礎 2 年 / 防水 5 年），執漏清零後再付尾數。"
+              : "收齊水電竣工留檔、證書同保修卡，確認執漏清零後先付尾款。",
+            domestic
+              ? "GB 50325 室内空気検査合格を確認し、竣工配管写真と書面保証書（一般2年・防水5年）を受領後に最終残金を支払うこと。"
+              : "竣工配管写真・図面、電気工事証明、書面保証書を受領し、是正完了確認後に最終残金を支払うこと。",
           ),
         },
       ],

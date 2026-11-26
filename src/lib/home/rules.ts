@@ -2,7 +2,7 @@
 // 电器合规和送货入屋在 budget.ts。每条规则独立，返回 ComplianceIssue；规则内容是示意，正式使用前须按当地规定核实。
 import { findItem } from "./catalog";
 import { findEstateFloorplan } from "./estateLibrary";
-import { findMarket } from "./markets";
+import { findMarket, isDomesticMarket } from "./markets";
 import { checkHousehold } from "./household";
 import {
   computeStairGeometry,
@@ -17,9 +17,9 @@ import { PRESETS } from "./presets";
 import { analyzeFloorplanUsage } from "./spatial";
 import { fmtCm, unitsOf } from "./units";
 import type { CabinetSettings } from "./cabinet/types";
-import type { CatalogItem, ComplianceIssue, ElectricSettings, Floorplan, Household, ImportedFloorplan, Market, Placement, Room, Units } from "./types";
+import type { CatalogItem, ClimateZone, ComplianceIssue, ElectricSettings, Floorplan, Household, ImportedFloorplan, Market, Placement, RenovationStatus, Room, Units } from "./types";
 
-type Ctx = { placements: Placement[]; market: string; floorplanId?: string; importedFloorplan?: ImportedFloorplan; awaitingFloorplan?: true; units?: Units; household?: Household; electric?: Partial<ElectricSettings>; north?: number; cabinets?: CabinetSettings; levels?: LevelsSettings };
+type Ctx = { placements: Placement[]; market: string; floorplanId?: string; importedFloorplan?: ImportedFloorplan; awaitingFloorplan?: true; units?: Units; household?: Household; electric?: Partial<ElectricSettings>; north?: number; cabinets?: CabinetSettings; levels?: LevelsSettings; renovationStatus?: RenovationStatus; climateZone?: ClimateZone };
 
 const WOOD = /oak|walnut|pine|beech|ash|wood|bamboo|teak|acacia/i;
 const FIBER = /rattan|bamboo|jute|paper cord|wicker|cane|seagrass/i;
@@ -83,6 +83,7 @@ function climate(ctx: Ctx, m: Market): ComplianceIssue[] {
 }
 
 function fiber(ctx: Ctx, m: Market): ComplianceIssue[] {
+  if (isDomesticMarket(m.code)) return [];
   return unique(ctx).flatMap(({ p, it }) => {
     if (!FIBER.test(it.material)) return [];
     const strict = m.code === "AU";
@@ -105,7 +106,21 @@ function fiber(ctx: Ctx, m: Market): ComplianceIssue[] {
   });
 }
 
-function fragile(ctx: Ctx): ComplianceIssue[] {
+function fragile(ctx: Ctx, m: Market): ComplianceIssue[] {
+  if (isDomesticMarket(m.code)) {
+    return unique(ctx).flatMap(({ p, it }) => {
+      if (!FRAGILE.test(it.material)) return [];
+      return [{
+        uid: p.uid, itemId: it.id, level: "info" as const, kind: "fragile" as const,
+        message: {
+          en: `${it.name.en}: stone / glass parts need protective wooden framing and corner guards for domestic transit; inspect corners upon in-home delivery before signing.`,
+          "zh-Hans": `${it.name["zh-Hans"]}：石材 / 玻璃件国内专线运输建议加打防撞木框与加厚护角，发货前留存打包照，送货入户签收前当场开箱查验边角。`,
+          "zh-Hant": `${it.name["zh-Hant"]}：石材 / 玻璃件國內專線運輸建議加打防撞木框與加厚護角，送貨入戶簽收前當場開箱驗貨。`,
+          ja: `${it.name.ja}：石材・ガラス部材は中国国内輸送時の木枠・コーナー保護を指定し、搬入受取時に開梱検品してください。`,
+        },
+      }];
+    });
+  }
   return unique(ctx).flatMap(({ p, it }) => {
     if (!FRAGILE.test(it.material)) return [];
     return [{
@@ -535,6 +550,154 @@ function regionalMepCompliance(ctx: Ctx, m: Market): ComplianceIssue[] {
   return out;
 }
 
+// Mainland China (CN) Domestic Self-Renovation Anti-Pitfall Domain Rules:
+// 1. 房屋现状专项（毛坯房 / 精装微改 / 二手老房翻新）
+// 2. 南北气候专项（南方梅雨回南天 / 北方集中供暖干燥 / 温和气候）
+// 3. 国内装修硬红线（物业备案与施工时段 / GB 55009 开放式厨房通燃气 / 阳台配重墙禁拆 / GB/T 39600 ENF 与 GB 50325 空气验收）
+function cnDomainRules(ctx: Ctx, m: Market): ComplianceIssue[] {
+  if (!isDomesticMarket(m.code)) return [];
+  const anchorUid = ctx.placements[0]?.uid ?? "cn-domain";
+  const out: ComplianceIssue[] = [];
+
+  // 1. 房屋现状专项
+  if (ctx.renovationStatus === "rough") {
+    out.push({
+      uid: anchorUid,
+      itemId: "CN-RENO-ROUGH",
+      level: "warn",
+      kind: "local",
+      message: {
+        en: "Bare-shell (毛坯房) handover inspection: complete a 48-hour wet-zone flood test and full wall/floor hollowness mallet check before demolition, and verify main electrical feeder gauge & water shutoff valve.",
+        "zh-Hans": "毛坯房验房与闭水专项：开工前须先完成厨卫 48 小时闭水试验与全屋墙地面空鼓锤查验（空鼓及时向开发商报修整改），确认入户强电线径与水表总阀位置后再做拆改放线。",
+        "zh-Hant": "毛坯房驗樓與試水專項：開工前須先完成廚衛 48 小時閉水試驗與全屋牆地面空鼓檢查，確認入戶強電線徑與水掣位置後再拆改。",
+        ja: "スケルトン物件（毛坯房）検査：着工前に水回り48時間湛水試験と壁・床の打診検査（浮き確認）を実施し、幹線容量と元栓位置を確認してください。",
+      },
+    });
+  } else if (ctx.renovationStatus === "semi_fitted") {
+    out.push({
+      uid: anchorUid,
+      itemId: "CN-RENO-SEMIFITTED",
+      level: "warn",
+      kind: "local",
+      message: {
+        en: "Developer-fitted upgrade (精装微改): lay full protective sheeting over existing floors, skirting, entrance door & window tracks, and file demolition/MEP changes with property management against as-built developer drawings.",
+        "zh-Hans": "精装微改成品保护专项：进场前务必对既有木地板、踢脚线、入户门及窗框轨道做全覆盖成品保护；局部墙体拆改或水电增位须提前向物业报备并核对精装原管线竣工图，防止误钻暗管。",
+        "zh-Hant": "精裝微改成品保護專項：進場前務必保護原有地板、門窗與入戶門；局部拆改或水電改位須向物業報備並核對原管線圖紙。",
+        ja: "内装済微改修（精装微改）：既存床・巾木・玄関ドア・サッシを全面養生し、間仕切り変更や電気増設は管理組合へ届出のうえ竣工図で埋設配管を確認してください。",
+      },
+    });
+  } else if (ctx.renovationStatus === "resale") {
+    out.push({
+      uid: anchorUid,
+      itemId: "CN-RENO-RESALE",
+      level: "risk",
+      kind: "local",
+      message: {
+        en: "Older resale remodel (二手老房翻新): replace aged aluminium wiring or undersized 2.5mm² main feeds entirely, inspect cast-iron drain stacks/traps for corrosion, and strip & re-waterproof kitchens/baths with a 48h flood test.",
+        "zh-Hans": "二手老房翻新安全专项：老旧房源须彻底排查并全换老化铝线或偏细 2.5mm² 强电干线、检修老旧铸铁排水立管与存水弯，并铲除原厨卫基层重做两遍防水及 48 小时闭水试验。",
+        "zh-Hant": "二手舊樓翻新安全專項：老舊單位須全換老化鋁線或過細 2.5mm² 強電幹線、檢修生鏽鑄鐵排水管，並重做廚衛兩遍防水及 48 小時試水。",
+        ja: "中古マンション全面改修（老房翻新）：老朽アルミ線や2.5mm²以下の幹線を全面交換し、鋳鉄排水管の腐食点検と水回り防水の再施工・48時間湛水試験を実施してください。",
+      },
+    });
+  }
+
+  // 2. 南北气候专项
+  if (ctx.climateZone === "south_humid") {
+    out.push({
+      uid: anchorUid,
+      itemId: "CN-CLIMATE-SOUTH-HUMID",
+      level: "warn",
+      kind: "climate",
+      message: {
+        en: "South China humid / Meiyu / Huinantian climate (南方梅雨回南天): specify 1.0mm PUR moisture-sealed edge banding + ENF multi-layer plywood for custom cabinets, mould-resistant epoxy tile grout in wet zones, and plan dehumidifier drainage.",
+        "zh-Hans": "南方梅雨回南天防潮专项：全屋定制柜强烈建议采用 1.0mm PUR 防潮封边 + ENF 多层实木板（尤其厨卫与阳台柜），厨卫瓷砖选用防霉环氧彩砂美缝，梅雨季配合除湿机防止板材吸潮变形发霉。",
+        "zh-Hant": "南方梅雨回南天防潮專項：全屋訂造櫃建議採用 1.0mm PUR 防潮封邊 + ENF 多層實木板，廚衛磁磚選用防霉環氧彩砂美縫並配合抽濕機。",
+        ja: "中国南部多湿・梅雨対策：造作収納は1.0mm PUR耐湿エッジ＋ENF多層合板、水回り目地は防カビエポキシ目地材を指定し、除湿対策を計画してください。",
+      },
+    });
+  } else if (ctx.climateZone === "north_dry") {
+    out.push({
+      uid: anchorUid,
+      itemId: "CN-CLIMATE-NORTH-DRY",
+      level: "warn",
+      kind: "climate",
+      message: {
+        en: "North China central heating / dry winter (北方供暖干燥): control solid-wood furniture moisture content to 8–10% to prevent winter cracking, and use underfloor-heating-rated engineered wood or SPC flooring (avoid thick solid timber over UFH).",
+        "zh-Hans": "北方集中供暖干燥防裂专项：实木家具出厂含水率须严格控制在 8%–10% 并预留伸缩缝防冬季暖气季开裂；地暖区域务必选用地暖专用实木复合地板、强化复合或 SPC 锁扣地板（慎用普通厚实木地板）。",
+        "zh-Hant": "北方集中供暖乾燥防裂專項：實木傢俬含水率須控於 8%–10% 防開裂；地暖區域須選用地暖專用實木複合或 SPC 地板。",
+        ja: "中国北部集中暖房・乾燥対策：無垢家具の含水率を8〜10%に抑えて冬場の割れを防ぎ、床暖房エリアは床暖対応の複合フローリングまたはSPC床材を選定してください。",
+      },
+    });
+  } else if (ctx.climateZone === "temperate") {
+    out.push({
+      uid: anchorUid,
+      itemId: "CN-CLIMATE-TEMPERATE",
+      level: "info",
+      kind: "climate",
+      message: {
+        en: "Temperate Mainland China climate: keep solid-wood moisture content at 10–12% and ensure PUR edge sealing on kitchen/bath cabinetry.",
+        "zh-Hans": "温和气候通配建议：实木家具含水率控制在 10%–12%，厨卫与阳台定制柜做好防潮 PUR 封边，完工保持正常通风换气即可。",
+        "zh-Hant": "溫和氣候建議：實木傢俬含水率控制於 10%–12%，廚衛與露台訂造櫃做好 PUR 防潮封邊。",
+        ja: "温暖気候の推奨仕様：無垢材含水率は10〜12%、水回り収納はPUR耐湿エッジ処理を指定してください。",
+      },
+    });
+  }
+
+  // 3. 国内装修硬红线（始终为 CN 触发）
+  out.push(
+    {
+      uid: anchorUid,
+      itemId: "CN-REDLINE-PROPERTY-FILING",
+      level: "warn",
+      kind: "local",
+      message: {
+        en: "[CN Mandatory · Property Filing] Register renovation plans and contractor credentials with community property management before starting work, and strictly observe statutory quiet hours (typically weekdays 08:00–12:00 & 14:00–18:00, no noisy work on weekends/holidays).",
+        "zh-Hans": "【国内装修硬红线 · 物业备案】开工前须向小区物业办理装修登记备案并提交拆改图与施工方资质，严格遵守小区及地方施工时段规定（通常工作日 08:00–12:00、14:00–18:00，周末及法定节假日禁止敲打电钻）。",
+        "zh-Hant": "【內地裝修紅線 · 物業備案】開工前須向小區物業辦理裝修登記備案並嚴格遵守法定施工時段（工作日白天施工，週末節假日禁噪）。",
+        ja: "【中国国内規定・管理組合届出】着工前に管理会社へ改装届と図面を提出し、法定作業時間（平日日中のみ・土日祝の騒音作業禁止）を厳守してください。",
+      },
+    },
+    {
+      uid: anchorUid,
+      itemId: "CN-REDLINE-GB55009-GAS",
+      level: "risk",
+      kind: "local",
+      message: {
+        en: "[CN Mandatory · GB 55009 Gas Code] Open-plan kitchens require a closable sliding partition door and/or an interlocked gas leak detector with automatic shutoff valve per GB 55009; otherwise the local gas utility will refuse gas turn-on.",
+        "zh-Hans": "【国内装修硬红线 · GB 55009 燃气规范】开放式厨房通燃气须严格符合国家强制规范 GB 55009《燃气工程项目规范》：须设置可闭合移门（点火验收时闭合）或按当地燃气公司要求安装燃气泄漏联动报警器与自动切断阀，否则燃气公司有权拒绝通气。",
+        "zh-Hant": "【內地裝修紅線 · GB 55009 燃氣規範】開放式廚房通燃氣須依 GB 55009《燃氣工程項目規範》設可閉合趟門或燃氣聯動報警切斷裝置，否則燃氣公司可拒絕通氣。",
+        ja: "【中国強制規定・GB 55009 ガス規範】オープンキッチンでのガス開栓には GB 55009 に基づき、閉鎖可能な引戸またはガス漏れ連動警報遮断装置の設置が必要です。",
+      },
+    },
+    {
+      uid: anchorUid,
+      itemId: "CN-REDLINE-BALCONY-COUNTERWEIGHT",
+      level: "risk",
+      kind: "local",
+      message: {
+        en: "[CN Mandatory · Structural Safety] Never demolish cantilevered-balcony counterweight walls (阳台配重墙) or structural shear/load-bearing walls under the Residential Interior Decoration Management Measures.",
+        "zh-Hans": "【国内装修硬红线 · 阳台配重墙禁拆】依据《住宅室内装饰装修管理办法》，严禁拆除承重墙、剪力墙及半挑阳台窗下方的配重墙（压梁墙）；擅拆配重墙将破坏悬挑结构平衡并面临责令复原与行政处罚。",
+        "zh-Hant": "【內地裝修紅線 · 露台配重牆禁拆】依《住宅室內裝飾裝修管理辦法》，嚴禁拆除承重牆及半挑露台窗下配重牆，免危及結構安全。",
+        ja: "【中国強制規定・構造安全】《住宅室内装飾装修管理弁法》により、耐力壁およびキャンチレバー式バルコニーのカウンターウェイト壁（配重牆）の解体は厳禁です。",
+      },
+    },
+    {
+      uid: anchorUid,
+      itemId: "CN-REDLINE-ENF-GB50325",
+      level: "warn",
+      kind: "local",
+      message: {
+        en: "[CN Eco Redline · GB/T 39600 ENF & GB 50325] Lock GB/T 39600-2021 ENF grade (formaldehyde ≤0.025 mg/m³) into every cabinetry contract, and pass a GB 50325-2020 indoor air quality test (formaldehyde/TVOC after 1h window closure) before move-in.",
+        "zh-Hans": "【国内环保红线 · GB/T 39600 ENF / GB 50325】全屋定制板材务必在合同中锁死国标 GB/T 39600-2021 ENF 级（甲醛释放量 ≤0.025 mg/m³）并核验板件喷码；完工入住前按 GB 50325-2020 闭窗 1 小时做室内甲醛与 TVOC 检测达标再入住。",
+        "zh-Hant": "【內地環保紅線 · GB/T 39600 ENF / GB 50325】訂造板材須於合約鎖死國標 ENF 級（≤0.025 mg/m³），完工後依 GB 50325 做室內空氣檢測達標先入伙。",
+        ja: "【中国環境基準・GB/T 39600 ENF / GB 50325】造作家具は中国国標 ENF 等級（ホルムアルデヒド ≤0.025 mg/m³）を契約明記し、竣工後は GB 50325 準拠の室内空気検査合格後に入居してください。",
+      },
+    },
+  );
+
+  return out;
+}
+
 export function checkRules(ctx: Ctx): ComplianceIssue[] {
   const m = findMarket(ctx.market);
   if (!m) return [];
@@ -542,7 +705,7 @@ export function checkRules(ctx: Ctx): ComplianceIssue[] {
     ...bedSize(ctx, m),
     ...climate(ctx, m),
     ...fiber(ctx, m),
-    ...fragile(ctx),
+    ...fragile(ctx, m),
     ...local(ctx, m),
     ...usChildSafety(ctx, m),
     ...checkHousehold({ ...ctx, units: unitsOf(ctx), market: m.code }),
@@ -551,6 +714,7 @@ export function checkRules(ctx: Ctx): ComplianceIssue[] {
     ...spatialClearance(ctx),
     ...villaAntiPitfalls(ctx, m),
     ...regionalMepCompliance(ctx, m),
+    ...cnDomainRules(ctx, m),
   ];
   // Deduplicate by itemId + message.en so no duplicate regional rule cards appear
   const seen = new Set<string>();
@@ -571,14 +735,21 @@ export function factoryRequirements(items: CatalogItem[], m: Market, household?:
       out.push(`「${it.id}」：目的地美国，${it.category === "crib" ? "婴儿床须符合 16 CFR 1220" : "上下铺须符合 16 CFR 1513 / ASTM F1427"}，请提供 CPSC 认可实验室测试报告和儿童产品证书（CPC），没有的话请说明。`);
   }
   out.push(...memberRequirements(items, household));
+  const domestic = isDomesticMarket(m.code);
   for (const it of items) {
     if (it.mattress && !bedFits(m, it.mattress)) {
       const b = nearestBed(m, it.mattress[0]);
       const inch = m.code === "US" ? `（${fmtCm([b.w, b.l], "imperial")}）` : "";
       out.push(`床「${it.id}」：目的地常用床垫为 ${b.name} ${b.w}×${b.l}cm${inch}，请按此尺寸定做床架内框（默认 ${it.mattress[0]}×${it.mattress[1]}cm 不适用），并注明加价。`);
     }
-    if (FIBER.test(it.material)) out.push(`「${it.id}」为天然纤维材质：请做防霉防虫处理，并提供熏蒸或热处理证明${m.code === "AU" ? "（澳洲检疫必需）" : ""}。`);
-    if (FRAGILE.test(it.material)) out.push(`「${it.id}」含石材 / 玻璃：请打木架（ISPM-15 标识），装柜前拍打包照片。`);
+    if (!domestic && FIBER.test(it.material)) out.push(`「${it.id}」为天然纤维材质：请做防霉防虫处理，并提供熏蒸或热处理证明${m.code === "AU" ? "（澳洲检疫必需）" : ""}。`);
+    if (FRAGILE.test(it.material)) {
+      out.push(
+        domestic
+          ? `「${it.id}」含石材 / 玻璃：国内专线发运请加打防撞木框与加厚护角，发货前拍打包照片（无需出口熏蒸）。`
+          : `「${it.id}」含石材 / 玻璃：请打木架（ISPM-15 标识），装柜前拍打包照片。`,
+      );
+    }
   }
   return out;
 }

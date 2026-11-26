@@ -5,7 +5,7 @@ import { buildCabinetBom } from "./cabinet"; // Stage 3
 import { BOARD_MATERIAL_LABEL, CABINET_KIND_LABEL, DOOR_STYLE_LABEL, HARDWARE_TIER_LABEL } from "./cabinet/presets"; // Stage 3
 import { findEstateFloorplan } from "./estateLibrary";
 import { findVillaTemplate } from "./levels";
-import { CN_NAME, findMarket } from "./markets";
+import { CN_NAME, findMarket, isDomesticMarket } from "./markets";
 import { PRESETS } from "./presets";
 import { factoryRequirements } from "./rules";
 import type { CatalogItem, Design, Floorplan, Household, Market, RfqSnapshot, RfqSnapshotLine, Room } from "./types";
@@ -279,6 +279,7 @@ export function buildRfqs(d: Design, opts: { replyUrl?: (no: string) => string }
   }
 
   let i = 0;
+  const domestic = isDomesticMarket(m.code);
   const out: Rfq[] = [...byFactory].map(([factory, lines]) => {
     i++;
     const no = rfqNo(d.id, i);
@@ -288,26 +289,53 @@ export function buildRfqs(d: Design, opts: { replyUrl?: (no: string) => string }
     const electric = lines.filter((l) => l.item.electric);
     const humid = m.humid;
     const sampleMarks = lines.map((l) => l.packingMark).filter(Boolean).slice(0, 3).join(" / ");
-    const req = [
-      `交期：请确认 ${lead} 天内可出货（以收到定金起算），并注明大货生产周期。`,
-      "包装：出口五层瓦楞纸箱 + 护角 + 珍珠棉；单件毛重超过 30kg 或易碎件加打木架。请提供每箱尺寸、毛重和体积（装箱单）。",
-      ...(isMultiLevel
-        ? [
-            `分层分箱唛头：本单为多层住宅，请严格按楼层（B1→1F→2F→3F）分箱并在外箱四面张贴「楼层-房间-箱号」大字唛头（如 ${sampleMarks || "1F-客厅-F01 / 2F-主卧-F02"}），方便海外现场直接搬运入层。`,
-          ]
-        : []),
-      "木质包装（托盘、木架）须符合 ISPM-15，经热处理或熏蒸并带 IPPC 标识，否则目的港可能拒收。",
-      ...(wood ? [`实木件：目的地${humid ? "湿热" : "气候与国内不同"}，请控制含水率在 10%–12%，并说明防开裂处理和油漆类型（是否为 E0/E1 环保级）。`] : []),
-      ...electric.map(
-        (l) =>
-          `带电产品「${l.nameCN}」：目的地${CN_NAME[m.code] ?? m.code}电压 ${m.voltage}，插头请改为 ${m.plug}；请提供 ${m.electricCert} 认证证书，没有的话请说明可否办理及费用。`,
-      ),
-      ...factoryRequirements(lines.map((l) => l.item), m, d.household),
-      "验货：出货前请提供大货实拍和开箱视频（尺寸、颜色、五金、包装），买方可能安排第三方或视频验货，合格后付尾款。",
-      "送货：送至广州/佛山的拼箱集货仓（地址另行提供），外箱唛头写明订单号和箱号。",
-      "报价请包含：含税出厂单价、起订量（MOQ）、包装尺寸与体积、付款方式（建议 30% 定金，70% 验货合格后付清）、报价有效期，以及面料/木色小样。",
-      ...(opts.replyUrl ? [`在线回价：请打开 ${opts.replyUrl(no)} 逐项填写单价和条件（也可以直接回复微信）。`] : []),
-    ];
+    const cnMoistureHint =
+      d.climateZone === "north_dry"
+        ? "目的地为北方集中供暖区，请将实木含水率严格控制在 8%–10% 防冬季开裂"
+        : d.climateZone === "south_humid"
+          ? "目的地为南方梅雨回南天湿热区，请控制含水率在 10%–12% 并做封闭防潮漆"
+          : "请控制实木含水率在 10%–12%，并做好防开裂处理";
+
+    const req = domestic
+      ? [
+          `交期：请确认 ${lead} 天内可完成生产并发运（以收到定金起算），并注明大货排产周期。`,
+          "国内防撞打包：加厚五层瓦楞纸箱 + 护角 + 珍珠棉；单件毛重超过 30kg 或石材/玻璃易碎件加打防撞木框，请提供件数与包装体积（无需出口熏蒸）。",
+          ...(isMultiLevel
+            ? [
+                `分层分箱唛头：本单为多层住宅，请严格按楼层（B1→1F→2F→3F）分箱并在外箱标明「楼层-房间-箱号」大字唛头（如 ${sampleMarks || "1F-客厅-F01 / 2F-主卧-F02"}），方便送货安装师傅直接搬运入层。`,
+              ]
+            : []),
+          ...(wood ? [`实木与环保：${cnMoistureHint}；板材/辅材锁死国标 GB/T 39600 ENF 级环保标准并提供检测报告。`] : []),
+          ...electric.map(
+            (l) =>
+              `带电产品「${l.nameCN}」：国内 220V 国标 GB 2099 插头直用，请提供国家强制性 CCC（3C）认证编号与合格证。`,
+          ),
+          ...factoryRequirements(lines.map((l) => l.item), m, d.household),
+          "验货：出货前请提供大货实拍和细节视频（尺寸、颜色、五金、防撞包装），业主线上确认合格后付尾款。",
+          "专线物流入户与上门安装：采用国内专线物流送货上楼入户（或整车专车直发），请注明是否包含上门复尺、安装调试及售后质保条款（建议主体质保 ≥ 2 年、五金 ≥ 5 年，运输破损包赔补发）。",
+          "报价请包含：含税/未税人民币出厂单价、起订量（MOQ）、国内专线物流入户费、上门安装费、付款方式（建议 30% 定金，70% 验货合格后付清）、质保条款及面料/木色小样。",
+          ...(opts.replyUrl ? [`在线回价：请打开 ${opts.replyUrl(no)} 逐项填写单价和条件（也可以直接回复微信）。`] : []),
+        ]
+      : [
+          `交期：请确认 ${lead} 天内可出货（以收到定金起算），并注明大货生产周期。`,
+          "包装：出口五层瓦楞纸箱 + 护角 + 珍珠棉；单件毛重超过 30kg 或易碎件加打木架。请提供每箱尺寸、毛重和体积（装箱单）。",
+          ...(isMultiLevel
+            ? [
+                `分层分箱唛头：本单为多层住宅，请严格按楼层（B1→1F→2F→3F）分箱并在外箱四面张贴「楼层-房间-箱号」大字唛头（如 ${sampleMarks || "1F-客厅-F01 / 2F-主卧-F02"}），方便海外现场直接搬运入层。`,
+              ]
+            : []),
+          "木质包装（托盘、木架）须符合 ISPM-15，经热处理或熏蒸并带 IPPC 标识，否则目的港可能拒收。",
+          ...(wood ? [`实木件：目的地${humid ? "湿热" : "气候与国内不同"}，请控制含水率在 10%–12%，并说明防开裂处理和油漆类型（是否为 E0/E1 环保级）。`] : []),
+          ...electric.map(
+            (l) =>
+              `带电产品「${l.nameCN}」：目的地${CN_NAME[m.code] ?? m.code}电压 ${m.voltage}，插头请改为 ${m.plug}；请提供 ${m.electricCert} 认证证书，没有的话请说明可否办理及费用。`,
+          ),
+          ...factoryRequirements(lines.map((l) => l.item), m, d.household),
+          "验货：出货前请提供大货实拍和开箱视频（尺寸、颜色、五金、包装），买方可能安排第三方或视频验货，合格后付尾款。",
+          "送货：送至广州/佛山的拼箱集货仓（地址另行提供），外箱唛头写明订单号和箱号。",
+          "报价请包含：含税出厂单价、起订量（MOQ）、包装尺寸与体积、付款方式（建议 30% 定金，70% 验货合格后付清）、报价有效期，以及面料/木色小样。",
+          ...(opts.replyUrl ? [`在线回价：请打开 ${opts.replyUrl(no)} 逐项填写单价和条件（也可以直接回复微信）。`] : []),
+        ];
     const tableHeader = isMultiLevel
       ? "序号 | 楼层分箱唛头 | 型号 | 品名 | 规格（宽×深×高 cm） | 材质 | 数量 | 目标出厂价（元/件）"
       : "序号 | 型号 | 品名 | 规格（宽×深×高 cm） | 材质 | 数量 | 目标出厂价（元/件）";
@@ -316,10 +344,13 @@ export function buildRfqs(d: Design, opts: { replyUrl?: (no: string) => string }
         ? `${k + 1} | ${l.packingMark ?? rfqFloorCode(l.levelIndex)} | ${l.item.id} | ${l.nameCN} | ${Math.round(l.item.w * 100)}×${Math.round(l.item.d * 100)}×${Math.round(l.item.h * 100)} | ${materialCN(l.item.material)} | ${l.qty} | ${l.target}`
         : `${k + 1} | ${l.item.id} | ${l.nameCN} | ${Math.round(l.item.w * 100)}×${Math.round(l.item.d * 100)}×${Math.round(l.item.h * 100)} | ${materialCN(l.item.material)} | ${l.qty} | ${l.target}`,
     );
+    const projectLine = domestic
+      ? `项目：中国大陆业主${isMultiLevel ? "多层整栋" : "整屋"}工厂直采家具配套，目的地 ${CN_NAME[m.code] ?? m.code}，总数量 ${lines.reduce((s, l) => s + l.qty, 0)} 件`
+      : `项目：海外业主${isMultiLevel ? "多层整栋" : "整屋"}家具配套，目的地 ${CN_NAME[m.code] ?? m.code}，总数量 ${lines.reduce((s, l) => s + l.qty, 0)} 件`;
     const text = [
       `【询价单】${no}`,
       `致：${factory.replace(" (sample)", "")}（${city}）`,
-      `项目：海外业主${isMultiLevel ? "多层整栋" : "整屋"}家具配套，目的地 ${CN_NAME[m.code] ?? m.code}，总数量 ${lines.reduce((s, l) => s + l.qty, 0)} 件`,
+      projectLine,
       "",
       tableHeader,
       ...tableRows,
@@ -430,20 +461,36 @@ export function buildCabinetRfq(d: Design, index: number, opts: { replyUrl?: (no
     .join("；");
   const sampleCabMarks = lines.map((l) => l.packingMark).filter(Boolean).slice(0, 3).join(" / ");
 
-  const req = [
-    `板材开料：按 ${boardFmt.widthMm}×${boardFmt.lengthMm}mm 原板排料共需 ${bom.totalSheets} 张（柜体 ${bom.layout.byGroup.carcass.sheets} 张 / 门板 ${bom.layout.byGroup.door.sheets} 张 / 背板 ${bom.layout.byGroup.back.sheets} 张，利用率 ${bom.layout.overallUtilizationPct}%），随单附 DXF 排料图与 CSV 板件清单。`,
-    `封边工艺：PUR 封边共 ${bom.totalEdgeBandingM} 米（柜体 1mm / 门板四边 2mm 同色激光/PUR 封边），背板采用插槽工艺。`,
-    `五金明细：${hwText || "按标准缓冲五金配套"}。`,
-    `工艺配置：${specSummary}。`,
-    `平板出口包装：预估平放打包装箱体积约 ${bom.flatPackCbm} m³、毛重约 ${bom.flatPackWeightKg} kg；每块板件贴编号标签，出口五层纸箱 + 珍珠棉 + 护角，外加免熏蒸木架（ISPM-15 / IPPC 标识）。`,
-    ...(isMultiLevel
-      ? [
-          `分层分箱唛头：本单为多层别墅/一户建定制，请严格按楼层（B1→1F→2F→3F）分开打托打包，每件板件标签与外箱四面标明楼层分箱唛头（如 ${sampleCabMarks || "1F-客餐厅-CAB01 / 2F-主卧-CAB02"}），方便海外团队到场直达楼层安装。`,
-        ]
-      : []),
-    `交期与验货：请确认 ${lead} 天内完成开料封边并试装拍照验货，送至广州/佛山拼箱集货仓。`,
-    ...(opts.replyUrl ? [`在线回价：请打开 ${opts.replyUrl(no)} 逐项填写单价和条件（也可以直接回复微信）。`] : []),
-  ];
+  const domestic = isDomesticMarket(m.code);
+  const req = domestic
+    ? [
+        `板材开料与环保：按 ${boardFmt.widthMm}×${boardFmt.lengthMm}mm 原板排料共需 ${bom.totalSheets} 张（柜体 ${bom.layout.byGroup.carcass.sheets} 张 / 门板 ${bom.layout.byGroup.door.sheets} 张 / 背板 ${bom.layout.byGroup.back.sheets} 张，利用率 ${bom.layout.overallUtilizationPct}%），板材锁死国标 GB/T 39600 ENF 级，随单附 DXF 排料图与 CSV 板件清单。`,
+        `封边工艺：PUR 封边共 ${bom.totalEdgeBandingM} 米（柜体 1.0mm / 门板四边 2mm 同色激光/PUR 防潮封边），背板采用 9mm 插槽工艺。`,
+        `五金明细：${hwText || "按标准缓冲五金配套"}。`,
+        `工艺配置：${specSummary}。`,
+        `国内防撞打包：预估平板包装体积约 ${bom.flatPackCbm} m³、毛重约 ${bom.flatPackWeightKg} kg；每块板件贴编号标签，加厚五层纸箱 + 珍珠棉 + 护角，玻璃/岩板门板加打防撞木框（无需出口熏蒸）。`,
+        ...(isMultiLevel
+          ? [
+              `分层分箱唛头：本单为多层别墅定制，请严格按楼层（B1→1F→2F→3F）分开打托打包，每件板件标签与外箱标明楼层分箱唛头（如 ${sampleCabMarks || "1F-客餐厅-CAB01 / 2F-主卧-CAB02"}），方便上门安装团队直达对应楼层。`,
+            ]
+          : []),
+        `上门复尺、专线入户与质保：排产前安排当地合作师傅上门激光复尺，${lead} 天内完成开料封边并试装拍照验货，国内专线直发入户并包上门安装调平；书面注明售后质保条款（柜体 ≥ 2 年、五金 ≥ 5 年）。`,
+        ...(opts.replyUrl ? [`在线回价：请打开 ${opts.replyUrl(no)} 逐项填写单价和条件（也可以直接回复微信）。`] : []),
+      ]
+    : [
+        `板材开料：按 ${boardFmt.widthMm}×${boardFmt.lengthMm}mm 原板排料共需 ${bom.totalSheets} 张（柜体 ${bom.layout.byGroup.carcass.sheets} 张 / 门板 ${bom.layout.byGroup.door.sheets} 张 / 背板 ${bom.layout.byGroup.back.sheets} 张，利用率 ${bom.layout.overallUtilizationPct}%），随单附 DXF 排料图与 CSV 板件清单。`,
+        `封边工艺：PUR 封边共 ${bom.totalEdgeBandingM} 米（柜体 1mm / 门板四边 2mm 同色激光/PUR 封边），背板采用插槽工艺。`,
+        `五金明细：${hwText || "按标准缓冲五金配套"}。`,
+        `工艺配置：${specSummary}。`,
+        `平板出口包装：预估平放打包装箱体积约 ${bom.flatPackCbm} m³、毛重约 ${bom.flatPackWeightKg} kg；每块板件贴编号标签，出口五层纸箱 + 珍珠棉 + 护角，外加免熏蒸木架（ISPM-15 / IPPC 标识）。`,
+        ...(isMultiLevel
+          ? [
+              `分层分箱唛头：本单为多层别墅/一户建定制，请严格按楼层（B1→1F→2F→3F）分开打托打包，每件板件标签与外箱四面标明楼层分箱唛头（如 ${sampleCabMarks || "1F-客餐厅-CAB01 / 2F-主卧-CAB02"}），方便海外团队到场直达楼层安装。`,
+            ]
+          : []),
+        `交期与验货：请确认 ${lead} 天内完成开料封边并试装拍照验货，送至广州/佛山拼箱集货仓。`,
+        ...(opts.replyUrl ? [`在线回价：请打开 ${opts.replyUrl(no)} 逐项填写单价和条件（也可以直接回复微信）。`] : []),
+      ];
 
   const cabTableHeader = isMultiLevel
     ? "序号 | 楼层分箱唛头 | 型号 | 品名 | 规格（宽×深×高 cm） | 材质 | 数量 | 目标出厂价（元/组）"
@@ -457,12 +504,14 @@ export function buildCabinetRfq(d: Design, index: number, opts: { replyUrl?: (no
   const text = [
     `【定制柜体询价单】${no}`,
     `致：${CABINET_FACTORY_NAME}（${city}）`,
-    `项目：海外业主${isMultiLevel ? "多层整栋" : "全屋"}定制柜体（平板拆装），目的地 ${CN_NAME[m.code] ?? m.code}，共 ${lines.length} 组柜体 / ${bom.totalPanels} 块板件 / ${bom.totalSheets} 张原板`,
+    domestic
+      ? `项目：中国大陆业主${isMultiLevel ? "多层整栋" : "全屋"}工厂直采定制柜体，目的地 ${CN_NAME[m.code] ?? m.code}，共 ${lines.length} 组柜体 / ${bom.totalPanels} 块板件 / ${bom.totalSheets} 张原板`
+      : `项目：海外业主${isMultiLevel ? "多层整栋" : "全屋"}定制柜体（平板拆装），目的地 ${CN_NAME[m.code] ?? m.code}，共 ${lines.length} 组柜体 / ${bom.totalPanels} 块板件 / ${bom.totalSheets} 张原板`,
     "",
     cabTableHeader,
     ...cabTableRows,
     "",
-    "定制生产与出口包装要求：",
+    domestic ? "定制生产、国内发运与上门安装要求：" : "定制生产与出口包装要求：",
     ...req.map((r, k) => `${k + 1}. ${r}`),
     "",
     "（本询价单由看山家装定制柜工坊生成；原板张数与价格为拆单估算，请以工厂复尺及正式报价为准。）",
@@ -478,8 +527,9 @@ const FRAGILE_RE = /marble|sintered stone|glass/i;
 /** 单件商品的车间工艺与合规标签（简体中文），让工厂逐行一眼看清该件具体要注意什么 */
 export function itemSpecsCN(item: CatalogItem, market: Market, household?: Household): string[] {
   const out: string[] = [];
+  const domestic = isDomesticMarket(market.code);
   if (item.electric) {
-    out.push(`带电 ${market.voltage} · ${market.plug} · ${market.electricCert}`);
+    out.push(domestic ? `国标 220V · ${market.electricCert} 认证` : `带电 ${market.voltage} · ${market.plug} · ${market.electricCert}`);
   }
   if (item.mattress) {
     const [mw, ml] = item.mattress;
@@ -501,7 +551,7 @@ export function itemSpecsCN(item: CatalogItem, market: Market, household?: House
     out.push(`含水率 10–12%${market.humid ? "（湿热地区防潮）" : ""}`);
   }
   if (FRAGILE_RE.test(item.material)) {
-    out.push("易碎：需打免熏蒸木架");
+    out.push(domestic ? "易碎：需加防撞木框与护角" : "易碎：需打免熏蒸木架");
   }
   const members = household?.members ?? [];
   if (members.some((x) => x.age === "senior") && ["sofa", "armchair", "bed", "dining_chair"].includes(item.category)) {
