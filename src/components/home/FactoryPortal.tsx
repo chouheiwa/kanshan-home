@@ -27,9 +27,11 @@ import {
   type GroupTier,
 } from "@/lib/home/groupQuote";
 import type { TaxMode } from "@/lib/home/types";
+import { buildFactoryZhihuDraft } from "@/lib/home/zhihuDraft";
 import { Kanshan } from "./Kanshan";
 import { T } from "./i18n";
 import { Brand } from "./ui";
+import { ZhihuDraftModal } from "./ZhihuBits";
 
 const FACTORY_ROLE_LABELS: Record<FactoryRole, string> = {
   owner: "厂长 / 管理员",
@@ -530,6 +532,7 @@ export default function FactoryPortal({
   const [orderNotes, setOrderNotes] = useState<Record<string, string>>({});
   const [orderBusyId, setOrderBusyId] = useState<string | null>(null);
   const [orderMessage, setOrderMessage] = useState<{ type: "ok" | "error"; text: string } | null>(null);
+  const [factoryDraftOpen, setFactoryDraftOpen] = useState(false);
 
   // Team member management state
   const [newUsername, setNewUsername] = useState("");
@@ -1315,7 +1318,45 @@ export default function FactoryPortal({
                   全流程 6 阶段可视化追踪，所有节点推进均记录操作人审计日志；支持一键下载脱敏 CNC 佛山开料清单 CSV。
                 </p>
               </div>
+              <button
+                type="button"
+                className="btn-pill ghost small"
+                data-testid="factory-zhihu-draft-btn"
+                onClick={() => setFactoryDraftOpen(true)}
+              >
+                生成知乎出海复盘草稿
+              </button>
             </div>
+            {(() => {
+              const factoryDraft = buildFactoryZhihuDraft({
+                factoryName: factory.name,
+                city: factory.city,
+                leadDays: factory.leadDays,
+                specialties: factory.specialties,
+                orders: orders.map((ord) => ({
+                  id: ord.id,
+                  title: ord.title,
+                  destinationCountry: ord.destinationCountry,
+                  itemCount: ord.itemCount,
+                  stageLabel: FACTORY_ORDER_STAGE_LABELS[ord.stage],
+                  boardCount: ord.cutlistSummary.boardCount,
+                  utilizationPct: ord.cutlistSummary.utilizationPct,
+                  etaDays: ord.etaDays,
+                })),
+              });
+              return (
+                <ZhihuDraftModal
+                  open={factoryDraftOpen}
+                  onClose={() => setFactoryDraftOpen(false)}
+                  initialMarkdown={factoryDraft.markdown}
+                  title={factoryDraft.title}
+                  mode="factory"
+                  tags={factoryDraft.tags}
+                  auditNote={factoryDraft.auditNote}
+                  lang="zh-Hans"
+                />
+              );
+            })()}
 
             {!permissions.canManageProduction && (
               <div className="fp-rbac-notice" role="status" data-testid="rbac-prod-readonly">

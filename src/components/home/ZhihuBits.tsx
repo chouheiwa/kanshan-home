@@ -1,9 +1,14 @@
 "use client";
 
 // 知乎相关的小组件：知乎原话逐字核对信任层审计条、风险提示配知乎讨论、发配家实录到知乎、可以回答的知乎问题。
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import type { CitationAuditSummary, CitationDropReason } from "@/lib/evidence";
 import type { ComplianceIssue, Lang } from "@/lib/home/types";
+import {
+  buildHomeownerZhihuDraft,
+  enhanceArticleToHomeownerDraft,
+  type HomeownerZhihuDraftInput,
+} from "@/lib/home/zhihuDraft";
 import { QuoteGloss } from "./QuoteGloss";
 
 type Thread = { title: string; url: string; author: string; badge?: string; votes: number };
@@ -224,22 +229,254 @@ export function ZhihuSignals({
   );
 }
 
-/** 导出页：复制配家实录并打开知乎写文章页（开放平台没有发布接口，由业主自己确认后发布） */
-export function PublishToZhihu({ body, lang }: { body: string; lang: Lang }) {
-  const [ok, setOk] = useState(false);
+const MODAL_L = {
+  previewHomeowner: {
+    en: "Zhihu Case Study Draft Preview",
+    "zh-Hans": "知乎实录草稿预览（业主配家实录）",
+    "zh-Hant": "知乎實錄草稿預覽（業主配家實錄）",
+    ja: "知乎記事ドラフトプレビュー（オーナー実録）",
+  },
+  previewFactory: {
+    en: "Zhihu GBA Export Story Preview",
+    "zh-Hans": "知乎实录草稿预览（佛山工厂出海复盘）",
+    "zh-Hant": "知乎實錄草稿預覽（佛山工廠出海復盤）",
+    ja: "知乎記事ドラフトプレビュー（工場輸出レポート）",
+  },
+  noAutoPost: {
+    en: "Manual review & copy only · Zero automated spam publishing",
+    "zh-Hans": "人工审阅复制 · 严格遵循 S3 规范，零自动代发",
+    "zh-Hant": "人工審閱複製 · 嚴格遵循 S3 規範，零自動代發",
+    ja: "手動確認・コピー専用（自動投稿なし）",
+  },
+  copyOnly: {
+    en: "Copy Markdown",
+    "zh-Hans": "一键复制 Markdown",
+    "zh-Hant": "一鍵複製 Markdown",
+    ja: "Markdown をコピー",
+  },
+  copiedOnly: {
+    en: "Copied ✓",
+    "zh-Hans": "已复制草稿 ✓",
+    "zh-Hant": "已複製草稿 ✓",
+    ja: "コピー済み ✓",
+  },
+  copyAndOpen: {
+    en: "Copy & Open Zhihu Editor ↗",
+    "zh-Hans": "复制并打开知乎写文章 ↗",
+    "zh-Hant": "複製並打開知乎寫文章 ↗",
+    ja: "コピーして知乎エディタを開く ↗",
+  },
+  reset: {
+    en: "Reset Draft",
+    "zh-Hans": "重置模板",
+    "zh-Hant": "重設模板",
+    ja: "リセット",
+  },
+  close: {
+    en: "Close",
+    "zh-Hans": "关闭",
+    "zh-Hant": "關閉",
+    ja: "閉じる",
+  },
+  previewBtn: {
+    en: "Preview & Publish to Zhihu",
+    "zh-Hans": "预览知乎实录草稿",
+    "zh-Hant": "預覽知乎實錄草稿",
+    ja: "知乎ドラフトをプレビュー",
+  },
+  tagsLabel: {
+    en: "Suggested Zhihu tags",
+    "zh-Hans": "推荐话题标签",
+    "zh-Hant": "推薦話題標籤",
+    ja: "おすすめタグ",
+  },
+} satisfies Record<string, Record<Lang, string>>;
+
+/** 可复用的「知乎实录草稿预览」纯白弹窗（业主端配家实录 & 佛山工厂端出海复盘共用，零自动发帖） */
+export function ZhihuDraftModal({
+  open,
+  onClose,
+  initialMarkdown,
+  title,
+  mode,
+  tags,
+  auditNote,
+  lang = "zh-Hans",
+}: {
+  open: boolean;
+  onClose: () => void;
+  initialMarkdown: string;
+  title: string;
+  mode: "homeowner" | "factory";
+  tags: string[];
+  auditNote?: string;
+  lang?: Lang;
+}) {
+  const [draft, setDraft] = useState(initialMarkdown);
+  const [copied, setCopied] = useState(false);
+
+  useEffect(() => {
+    if (open) {
+      setDraft(initialMarkdown);
+      setCopied(false);
+    }
+  }, [open, initialMarkdown]);
+
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") onClose();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [open, onClose]);
+
+  if (!open) return null;
+
+  async function copyDraft(openEditor: boolean) {
+    try {
+      await navigator.clipboard.writeText(draft);
+      setCopied(true);
+    } catch {}
+    if (openEditor) {
+      window.open("https://zhuanlan.zhihu.com/write", "_blank", "noopener,noreferrer");
+    }
+  }
+
   return (
-    <button
-      className="btn small-btn primary no-print"
-      onClick={async () => {
-        try {
-          await navigator.clipboard.writeText(body); // 正文第一行就是标题
-          setOk(true);
-        } catch {}
-        window.open("https://zhuanlan.zhihu.com/write", "_blank", "noopener");
+    <div
+      className="s3-zhihu-modal-backdrop no-print"
+      role="dialog"
+      aria-modal="true"
+      aria-label={mode === "factory" ? MODAL_L.previewFactory[lang] : MODAL_L.previewHomeowner[lang]}
+      data-testid="zhihu-draft-modal"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose();
       }}
     >
-      {ok ? L.published[lang] : L.publish[lang]}
-    </button>
+      <div className="s3-zhihu-modal">
+        <div className="s3-zhihu-modal-head">
+          <div>
+            <div className="s3-zhihu-modal-badges">
+              <span className={`s3-zhihu-modal-mode ${mode}`}>
+                {mode === "factory" ? MODAL_L.previewFactory[lang] : MODAL_L.previewHomeowner[lang]}
+              </span>
+              {auditNote && <span className="s3-zhihu-modal-audit">✓ {auditNote}</span>}
+            </div>
+            <h3 className="s3-zhihu-modal-title">{title}</h3>
+            <p className="s3-zhihu-modal-sub">{MODAL_L.noAutoPost[lang]}</p>
+          </div>
+          <button
+            type="button"
+            className="s3-zhihu-modal-close"
+            aria-label={MODAL_L.close[lang]}
+            onClick={onClose}
+          >
+            ✕
+          </button>
+        </div>
+
+        <div className="s3-zhihu-modal-body">
+          <textarea
+            className="s3-zhihu-modal-textarea"
+            value={draft}
+            onChange={(e) => {
+              setDraft(e.target.value);
+              setCopied(false);
+            }}
+            rows={16}
+            aria-label="知乎实录 Markdown 草稿"
+            data-testid="zhihu-draft-textarea"
+          />
+          {tags.length > 0 && (
+            <div className="s3-zhihu-modal-tags">
+              <span className="muted tiny">{MODAL_L.tagsLabel[lang]}：</span>
+              {tags.map((tag) => (
+                <span key={tag} className="s3-zhihu-tag-chip">
+                  {tag}
+                </span>
+              ))}
+            </div>
+          )}
+        </div>
+
+        <div className="s3-zhihu-modal-foot">
+          <div className="s3-zhihu-modal-foot-left">
+            <button
+              type="button"
+              className="btn-pill ghost small"
+              onClick={() => {
+                setDraft(initialMarkdown);
+                setCopied(false);
+              }}
+            >
+              {MODAL_L.reset[lang]}
+            </button>
+            <button type="button" className="btn-pill ghost small" onClick={onClose}>
+              {MODAL_L.close[lang]}
+            </button>
+          </div>
+          <div className="s3-zhihu-modal-foot-right">
+            <button
+              type="button"
+              className="btn-pill ghost small"
+              data-testid="zhihu-draft-copy-btn"
+              onClick={() => void copyDraft(false)}
+            >
+              {copied ? MODAL_L.copiedOnly[lang] : MODAL_L.copyOnly[lang]}
+            </button>
+            <button
+              type="button"
+              className="btn-pill primary small"
+              data-testid="zhihu-draft-open-editor-btn"
+              onClick={() => void copyDraft(true)}
+            >
+              {MODAL_L.copyAndOpen[lang]}
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/** 导出页：打开「知乎实录草稿预览」Modal，支持检视/编辑 Markdown、一键复制并跳转知乎写文章页（零自动代发） */
+export function PublishToZhihu({
+  body,
+  lang,
+  draftInput,
+}: {
+  body: string;
+  lang: Lang;
+  draftInput?: HomeownerZhihuDraftInput;
+}) {
+  const [open, setOpen] = useState(false);
+  const generated = useMemo(
+    () => (draftInput ? buildHomeownerZhihuDraft(draftInput) : enhanceArticleToHomeownerDraft(body, lang)),
+    [body, draftInput, lang],
+  );
+
+  return (
+    <>
+      <button
+        type="button"
+        className="btn small-btn primary no-print"
+        data-testid="publish-to-zhihu-btn"
+        onClick={() => setOpen(true)}
+      >
+        {MODAL_L.previewBtn[lang]}
+      </button>
+      <ZhihuDraftModal
+        open={open}
+        onClose={() => setOpen(false)}
+        initialMarkdown={generated.markdown}
+        title={generated.title}
+        mode="homeowner"
+        tags={generated.tags}
+        auditNote={generated.auditNote}
+        lang={lang}
+      />
+    </>
   );
 }
 
