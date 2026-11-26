@@ -19,10 +19,21 @@ const ROOM_KINDS: readonly Room["kind"][] = ["living", "bedroom", "kitchen", "ba
 
 const ROOM_KIND_LABEL: Record<Room["kind"], Record<Lang, string>> = {
   living: { en: "Living Room", "zh-Hans": "客厅", "zh-Hant": "客廳", ja: "リビング" },
+  dining: { en: "Dining Room", "zh-Hans": "餐厅", "zh-Hant": "餐廳", ja: "ダイニング" },
   bedroom: { en: "Bedroom", "zh-Hans": "卧室", "zh-Hant": "睡房", ja: "寝室" },
+  washitsu: { en: "Washitsu", "zh-Hans": "和室", "zh-Hant": "和室", ja: "和室" },
+  study: { en: "Study", "zh-Hans": "书房", "zh-Hant": "書房", ja: "書斎" },
   kitchen: { en: "Kitchen", "zh-Hans": "厨房", "zh-Hant": "廚房", ja: "キッチン" },
   bathroom: { en: "Bathroom", "zh-Hans": "卫生间", "zh-Hant": "浴室", ja: "浴室" },
+  laundry: { en: "Laundry", "zh-Hans": "洗衣房", "zh-Hant": "洗衣房", ja: "ランドリー" },
+  genkan: { en: "Genkan Entry", "zh-Hans": "玄关", "zh-Hant": "玄關", ja: "玄関" },
+  basement: { en: "Basement", "zh-Hans": "地下室", "zh-Hant": "地庫", ja: "地下室" },
+  garage: { en: "Garage", "zh-Hans": "车库", "zh-Hant": "車庫", ja: "ガレージ" },
+  stairwell: { en: "Stairwell", "zh-Hans": "楼梯间", "zh-Hant": "樓梯間", ja: "階段室" },
+  void: { en: "Atrium Void", "zh-Hans": "挑空中庭", "zh-Hant": "挑空中庭", ja: "吹き抜け" },
   balcony: { en: "Balcony", "zh-Hans": "阳台", "zh-Hant": "露台", ja: "バルコニー" },
+  terrace: { en: "Terrace", "zh-Hans": "露台", "zh-Hant": "屋頂露台", ja: "テラス" },
+  courtyard: { en: "Courtyard", "zh-Hans": "庭院", "zh-Hant": "庭院", ja: "庭・中庭" },
   other: { en: "Study / Flex", "zh-Hans": "书房/多功能", "zh-Hant": "書房/多功能", ja: "書斎・多目的室" },
 };
 

@@ -21,6 +21,7 @@ export const STAIR_KIND_LABEL: Record<StairKind, I18n> = {
   straight: tr("Straight flight", "直跑楼梯", "直跑樓梯", "直階段"),
   l_shaped: tr("L-shaped (90° landing)", "L 形转角楼梯（90° 平台）", "L 形轉角樓梯（90° 平台）", "L字（かね折れ）階段"),
   u_shaped: tr("U-shaped (180° switchback)", "U 形双跑楼梯（180° 折返）", "U 形雙跑樓梯（180° 折返）", "U字（折り返し）階段"),
+  spiral: tr("Spiral (helical column)", "旋转楼梯（中柱螺旋）", "旋轉樓梯（中柱螺旋）", "らせん階段（中柱式）"),
 };
 
 export const STAIR_MATERIAL_LABEL: Record<StairMaterial, I18n> = {
@@ -318,6 +319,8 @@ export function computeStairGeometry(
   let footprintAreaM2 = 0;
   let localFootprint: Pt[] = [];
   let landingInfo: StairGeometry["landing"];
+  let effectiveTreadDepthMm = treadDepthMm;
+  let spiralHeadroomM: number | null = null;
 
   if (spec.kind === "straight") {
     const treads = Math.max(1, riserCount - 1);
@@ -376,6 +379,76 @@ export function computeStairGeometry(
         { x: -hw, z: run1 },
       ];
     }
+  } else if (spec.kind === "spiral") {
+    // Spiral staircase: radial steps winding around a central steel/oak core column
+    const treads = Math.max(6, riserCount - 1);
+    const innerR = clamp(spec.innerRadiusM ?? 0.12, 0.08, 0.35);
+    const outerR = clamp(spec.outerRadiusM ?? innerR + widthM, innerR + 0.65, 2.2);
+    const treadLen = outerR - innerR;
+    const midR = (innerR + outerR) / 2;
+    const totalSweepDeg = clamp(spec.totalSweepDeg ?? 360, 180, 540);
+    const totalSweepRad = (totalSweepDeg * Math.PI) / 180;
+    const dTheta = totalSweepRad / treads;
+
+    // Walk-line at 2/3 outer radius per residential spiral-stair Blondel convention
+    const walkLineR = (outerR * 2) / 3;
+    effectiveTreadDepthMm = round1(walkLineR * dTheta * 1000);
+
+    // Central structural column (steel/oak core)
+    const colDia = round3(innerR * 2);
+    const colH = round3(riseM + (spec.hasHandrail ? railH : 0));
+    addBox(`${spec.id}-core`, "post", 0, colH / 2, 0, colDia, colH, colDia, 0, pal.stringer);
+
+    let prevPost: { x: number; y: number; z: number } | null = null;
+    for (let i = 0; i < treads; i++) {
+      const theta = turnSign * ((i + 0.5) * dTheta);
+      const topY = (i + 1) * hM;
+      const cx = Math.cos(theta) * midR;
+      const cz = Math.sin(theta) * midR;
+      const chordW = Math.max(0.18, midR * dTheta * 1.18);
+      // Local +X is radial length, local +Z is tangential chord; rotate by -theta around Y
+      addBox(`${spec.id}-sp-t-${i}`, "tread", cx, topY - treadThick / 2, cz, treadLen, treadThick, chordW, -theta, pal.tread);
+
+      if (spec.hasHandrail) {
+        const postR = outerR - 0.03;
+        const px = Math.cos(theta) * postR;
+        const pz = Math.sin(theta) * postR;
+        const postTopY = topY + railH;
+        addBox(`${spec.id}-sp-p-${i}`, "post", px, topY + railH / 2, pz, 0.034, railH, 0.034, -theta, pal.rail);
+        if (prevPost) {
+          const segLen = Math.hypot(px - prevPost.x, pz - prevPost.z);
+          const segHeading = Math.atan2(px - prevPost.x, pz - prevPost.z);
+          addBox(
+            `${spec.id}-sp-rail-${i}`,
+            "handrail",
+            (px + prevPost.x) / 2,
+            (postTopY + prevPost.y) / 2,
+            (pz + prevPost.z) / 2,
+            0.04,
+            0.045,
+            Math.max(0.12, segLen + 0.03),
+            segHeading,
+            pal.rail,
+          );
+        }
+        prevPost = { x: px, y: postTopY, z: pz };
+      }
+    }
+
+    // 2D circular/16-gon footprint polygon around local (0, 0)
+    const segs = 16;
+    localFootprint = Array.from({ length: segs }, (_, idx) => {
+      const a = (idx / segs) * Math.PI * 2;
+      return { x: round3(Math.cos(a) * outerR), z: round3(Math.sin(a) * outerR) };
+    });
+
+    totalRunM = round2(walkLineR * totalSweepRad);
+    footprintAreaM2 = round2(Math.PI * outerR * outerR);
+
+    // Spiral headroom: vertical clearance between overlapping turns (360° revolution) and ceiling opening
+    const stepsPerRev = Math.max(1, (360 / totalSweepDeg) * treads);
+    const turnHeadroom = stepsPerRev * hM - treadThick;
+    spiralHeadroomM = round2(Math.max(1.4, Math.min(clearCeilingM - 2 * hM, turnHeadroom)));
   } else {
     // u_shaped (180° switchback with 120mm stairwell gap)
     const gapM = 0.12;
@@ -428,22 +501,22 @@ export function computeStairGeometry(
   // Headroom under upper floor slab opening:
   // Standard residential stairwell opens above step #3 (or #2 for tight low ceilings), so worst-case clearance
   // before entering the opening is clearCeilingM - 2 * hM (when ceiling is very low or riser very tall, drops below 2.0m).
-  const headroomM = round2(Math.max(1.4, clearCeilingM - 2 * hM));
+  const headroomM = spiralHeadroomM ?? round2(Math.max(1.4, clearCeilingM - 2 * hM));
 
   const validation = validateStairSpec({
     spec: { ...spec, widthM, floorToFloorM: riseM },
     riserCount,
     riserHeightMm,
-    treadDepthMm,
+    treadDepthMm: effectiveTreadDepthMm,
     headroomM,
     household: opts.household,
   });
 
   return {
-    spec: { ...spec, widthM, floorToFloorM: riseM, targetRiserMm, treadDepthMm, slabThicknessM: slabM, landingDepthM, turnDirection: spec.turnDirection ?? "right", splitRatio },
+    spec: { ...spec, widthM, floorToFloorM: riseM, targetRiserMm, treadDepthMm: effectiveTreadDepthMm, slabThicknessM: slabM, landingDepthM, turnDirection: spec.turnDirection ?? "right", splitRatio },
     riserCount,
     riserHeightMm: round1(riserHeightMm),
-    treadDepthMm: round1(treadDepthMm),
+    treadDepthMm: round1(effectiveTreadDepthMm),
     totalRunM,
     footprintAreaM2,
     footprintPolygon,

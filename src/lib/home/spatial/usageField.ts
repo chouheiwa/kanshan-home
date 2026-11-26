@@ -227,10 +227,21 @@ export type DoorSwingConflict = {
 
 const ROOM_SWING_PRIORITY: Record<Room["kind"], number> = {
   bathroom: 4,
+  laundry: 4,
   bedroom: 3,
+  washitsu: 3,
+  study: 3,
   kitchen: 2,
   balcony: 2,
+  terrace: 2,
+  garage: 2,
+  basement: 2,
+  genkan: 2,
+  courtyard: 1,
+  dining: 1,
   other: 1,
+  stairwell: 0,
+  void: 0,
   living: 0,
 };
 

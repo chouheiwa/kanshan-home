@@ -18,6 +18,7 @@ import {
 } from "./textures";
 import { WALL_H, buildWallOpenings, photoCamera, type WallWithOpenings } from "@/lib/home/geometry";
 import { footprint, pointInPolygon } from "@/lib/home/layout";
+import { boundsOf } from "@/lib/home/presets";
 import { fmtArea, fmtDims } from "@/lib/home/units";
 import type { ElectricalPlan } from "@/lib/home/electric/plan";
 import { CLASS_COLOUR } from "@/lib/home/electric/labels";
@@ -28,13 +29,30 @@ import { PLUMB_COLOUR } from "@/lib/home/plumbing/labels";
 import { CabinetMeshes } from "./CabinetMeshes";
 import { CeilingWallMeshes } from "./CeilingWallMeshes"; // Stage 5
 import { LightingRig } from "./LightingRig"; // Stage 6
-import { OpeningsLevelsMeshes } from "./OpeningsLevelsMeshes"; // Stage 8
+import {
+  GuardrailMeshes,
+  OpeningsLevelsMeshes,
+  StaircaseMeshUnit,
+  buildRoomFloorShape,
+  computeGuardrailSegments,
+  computeLevelRenderOffsetY,
+  computeRoofBounds,
+  getSlabCutoutPolygonsForLevel,
+  isOpenAtriumGalleryEdge,
+  resolveLevelViewMode,
+  type CutoutOpening,
+} from "./OpeningsLevelsMeshes"; // Stage 8 + Villa Stage B-1
 import { RenovationMeshes } from "./RenovationMeshes"; // Stage 11
 import type { CabinetSettings } from "@/lib/home/cabinet/types";
 import type { CeilingWallSettings } from "@/lib/home/ceilingWall/types"; // Stage 5
 import type { LightingSettings } from "@/lib/home/lighting/types"; // Stage 6
 import type { OpeningsSettings } from "@/lib/home/openings/types"; // Stage 8
-import type { LevelsSettings } from "@/lib/home/levels/types"; // Stage 8
+import type { FloorLevel, LevelsSettings, LevelViewMode } from "@/lib/home/levels/types"; // Stage 8
+import {
+  filterCabinetsForLevel,
+  filterPlacementsForLevel,
+  resolveLevelFloorplan,
+} from "@/lib/home/levels/multiLevel"; // Villa Stage B-1
 import type { RenovationSettings } from "@/lib/home/renovation/types"; // Stage 11
 import type { RoomFloorTiling, TilingSettings } from "@/lib/home/tiling/types";
 import type { CatalogItem, Finishes, Floorplan, Household, Lang, Placement, Pt, Room, Units } from "@/lib/home/types";
@@ -98,24 +116,127 @@ function Scene3DInner(props: Props) {
   useEffect(() => () => {
     if (settleTimer.current) clearTimeout(settleTimer.current);
   }, []);
-  const cx = (fp.bounds.minX + fp.bounds.maxX) / 2;
-  const cz = (fp.bounds.minZ + fp.bounds.maxZ) / 2;
-  const span = Math.max(fp.bounds.maxX - fp.bounds.minX, fp.bounds.maxZ - fp.bounds.minZ);
+  const isMultiLevel = Boolean(props.levels?.enabled && props.levels.levels.length > 1);
+  const viewMode: LevelViewMode = resolveLevelViewMode(props.levels);
+  const activeLevelIndex = props.levels?.activeLevelIndex ?? 0;
+
+  type RenderedLevel = {
+    key: string;
+    level?: FloorLevel;
+    levelIndex: number;
+    offsetY: number;
+    slabThicknessM: number;
+    wallH: number;
+    fp: Floorplan;
+    placements: Placement[];
+    cabinets?: CabinetSettings;
+    cutouts: CutoutOpening[];
+    guardrails: ReturnType<typeof computeGuardrailSegments>;
+    isActive: boolean;
+    isUpperFloor: boolean;
+  };
+
+  const renderedLevels: RenderedLevel[] = useMemo(() => {
+    if (!isMultiLevel || !props.levels) {
+      const singleLvl = props.levels?.levels?.[0];
+      return [
+        {
+          key: singleLvl?.id ?? "lvl-0",
+          level: singleLvl,
+          levelIndex: singleLvl?.levelIndex ?? 0,
+          offsetY: 0,
+          slabThicknessM: singleLvl?.slabThicknessM ?? 0.18,
+          wallH,
+          fp,
+          placements,
+          cabinets: props.cabinets,
+          cutouts: [],
+          guardrails: [],
+          isActive: true,
+          isUpperFloor: false,
+        },
+      ];
+    }
+
+    const sorted = [...props.levels.levels].sort((a, b) => a.levelIndex - b.levelIndex);
+    const minLevelIndex = sorted[0].levelIndex;
+    const targets =
+      panoramaRoom || viewMode === "single"
+        ? [sorted.find((l) => l.levelIndex === activeLevelIndex) ?? sorted[0]]
+        : sorted;
+
+    return targets.map((lvl) => {
+      const lvlFp = resolveLevelFloorplan(fp, props.levels, lvl.levelIndex);
+      const offsetY = panoramaRoom ? 0 : computeLevelRenderOffsetY(props.levels!, lvl.levelIndex, viewMode);
+      const lvlPlacements = filterPlacementsForLevel(placements, lvl.levelIndex);
+      const lvlCabItems = filterCabinetsForLevel(props.cabinets, lvl.levelIndex);
+      const lvlCabinets =
+        props.cabinets && lvlCabItems.length ? { ...props.cabinets, items: lvlCabItems } : undefined;
+      const cutouts = getSlabCutoutPolygonsForLevel(props.levels, lvl.levelIndex);
+      const guardrails = computeGuardrailSegments(lvlFp, cutouts);
+      return {
+        key: lvl.id,
+        level: lvl,
+        levelIndex: lvl.levelIndex,
+        offsetY,
+        slabThicknessM: lvl.slabThicknessM ?? 0.18,
+        wallH: lvl.ceilingHeightM || wallH,
+        fp: lvlFp,
+        placements: lvlPlacements,
+        cabinets: lvlCabinets,
+        cutouts,
+        guardrails,
+        isActive: lvl.levelIndex === activeLevelIndex,
+        isUpperFloor: lvl.levelIndex > minLevelIndex,
+      };
+    });
+  }, [isMultiLevel, props.levels, props.cabinets, fp, placements, wallH, viewMode, activeLevelIndex, panoramaRoom]);
+
+  const activeRendered = renderedLevels.find((l) => l.isActive) ?? renderedLevels[0];
+
+  const { cx, cz, cy, span, effectiveSpan, groundY } = useMemo(() => {
+    const allRooms = renderedLevels.flatMap((l) => l.fp.rooms);
+    const bb = allRooms.length ? boundsOf(allRooms) : fp.bounds;
+    const centerX = (bb.minX + bb.maxX) / 2;
+    const centerZ = (bb.minZ + bb.maxZ) / 2;
+    const hSpan = Math.max(4, bb.maxX - bb.minX, bb.maxZ - bb.minZ);
+    const minY = Math.min(...renderedLevels.map((l) => l.offsetY));
+    let maxY = Math.max(...renderedLevels.map((l) => l.offsetY + l.wallH));
+    if (isMultiLevel && props.levels && (viewMode === "stacked" || viewMode === "exploded") && props.levels.showExteriorShell !== false) {
+      const rb = computeRoofBounds(fp, props.levels, viewMode);
+      if (rb) maxY = Math.max(maxY, rb.ridgeY);
+    }
+    const vSpan = Math.max(2.6, maxY - minY);
+    const multiVisible = isMultiLevel && viewMode !== "single" && !panoramaRoom;
+    const effSpan = multiVisible ? Math.max(hSpan * 1.15, vSpan * 1.28) : hSpan;
+    const targetY = multiVisible ? (minY + maxY) * 0.44 : 0.4;
+    return {
+      cx: centerX,
+      cz: centerZ,
+      cy: targetY,
+      span: hSpan,
+      effectiveSpan: effSpan,
+      groundY: Math.min(0, minY) - 0.04,
+    };
+  }, [renderedLevels, fp, isMultiLevel, props.levels, viewMode, panoramaRoom]);
+
   const skyPalette = useMemo(() => resolveSkyDomePalette(props.lighting), [props.lighting]);
   const selectable = !!props.onSelect && !panoramaRoom;
   const selectedCabinetId = props.selection?.kind === "cabinet" ? props.selection.cabinetId : null;
 
   const eye = useMemo(() => {
     if (!panoramaRoom) return null;
-    const furniture = placements.flatMap((p) => {
+    const activeFp = activeRendered.fp;
+    const activePl = activeRendered.placements;
+    const furniture = activePl.flatMap((p) => {
       const item = catalog.get(p.itemId);
       if (!item || item.shape === "rug" || p.roomId !== panoramaRoom.id) return [];
       const { minX, minZ, maxX, maxZ } = footprint(item, p.x, p.z, p.rot);
       return [[{ x: minX, z: minZ }, { x: maxX, z: minZ }, { x: maxX, z: maxZ }, { x: minX, z: maxZ }]];
     });
-    const cam = photoCamera(panoramaRoom, placements, fp.rooms.map((room) => room.polygon), furniture, furniture, fp.doors);
+    const cam = photoCamera(panoramaRoom, activePl, activeFp.rooms.map((room) => room.polygon), furniture, furniture, activeFp.doors);
     return { ...cam, pos: [cam.pos[0], 1.55, cam.pos[2]] as const };
-  }, [catalog, fp, panoramaRoom, placements]);
+  }, [catalog, activeRendered, panoramaRoom]);
   const lookTarget = eye ? new THREE.Vector3(...eye.pos) : null;
   const lookVector = eye ? new THREE.Vector3(eye.pos[0] - eye.target[0], 0, eye.pos[2] - eye.target[2]) : null;
   if (lookVector?.lengthSq() === 0) lookVector.z = 1;
@@ -131,37 +252,37 @@ function Scene3DInner(props: Props) {
       dpr={orbiting || dragging ? 1 : [1, 1.75]}
       gl={{ antialias: false, toneMapping: THREE.NoToneMapping, powerPreference: "high-performance" }}
       camera={{
-        position: cameraPosition ?? (top ? [cx, span * 1.7, cz + 0.001] : [cx + span * 0.58, span * 0.95, cz + span * 0.84]),
+        position: cameraPosition ?? (top ? [cx, effectiveSpan * 1.7 + cy, cz + 0.001] : [cx + effectiveSpan * 0.62, effectiveSpan * 0.92 + cy * 0.65, cz + effectiveSpan * 0.88]),
         fov: eye ? 68 : 38,
         near: eye ? 0.015 : 0.05,
-        far: 160,
+        far: 220,
       }}
       onPointerMissed={() => {
         if (selectable) props.onSelect?.(null);
       }}
     >
-      <DemandSync trigger={[fp, placements, finishes, props.tiling, props.cabinets, props.cabinetDoorsOpen, props.ceilingWall, props.lighting, props.openings, props.levels, props.renovation, props.customAssets, props.selection, props.north, top, props.cutaway, props.highlight, props.xray, props.mep, wallH, props.focusRooms, panoramaRoom, orbiting, dragging]} />
+      <DemandSync trigger={[fp, placements, finishes, props.tiling, props.cabinets, props.cabinetDoorsOpen, props.ceilingWall, props.lighting, props.openings, props.levels, props.renovation, props.customAssets, props.selection, props.north, top, props.cutaway, props.highlight, props.xray, props.mep, wallH, props.focusRooms, panoramaRoom, orbiting, dragging, viewMode, activeLevelIndex]} />
       <color attach="background" args={[skyPalette.backgroundHex]} />
       {/* Stage 9: Outdoor Horizon & Sky Environment Dome driven by LightingSettings hour/mood */}
-      <OutdoorSkyDome center={[cx, 0, cz]} radius={Math.max(46, span * 4.2)} palette={skyPalette} />
+      <OutdoorSkyDome center={[cx, 0, cz]} radius={Math.max(54, effectiveSpan * 4.8)} palette={skyPalette} />
       <Environment files="/hdri/lebombo_1k.hdr" environmentIntensity={skyPalette.envIntensity} />
       <LightingRig
-        floorplan={fp}
+        floorplan={activeRendered.fp}
         lighting={props.lighting}
         market={props.market ?? "SG"}
         northDeg={props.north}
         household={props.household}
         finishes={finishes}
-        placements={placements}
+        placements={activeRendered.placements}
         catalog={catalog}
         electrical={props.mep?.electrical}
-        wallH={wallH}
+        wallH={activeRendered.wallH}
         panorama={!!eye}
       />
       {/* 地基：接住阴影（点击空白处清除选中） */}
       <mesh
         rotation={[-Math.PI / 2, 0, 0]}
-        position={[cx, -0.02, cz]}
+        position={[cx, groundY, cz]}
         receiveShadow
         onClick={(e) => {
           if (!selectable) return;
@@ -169,86 +290,140 @@ function Scene3DInner(props: Props) {
           props.onSelect?.(null);
         }}
       >
-        <planeGeometry args={[span * 4, span * 4]} />
+        <planeGeometry args={[effectiveSpan * 5, effectiveSpan * 5]} />
         <meshStandardMaterial color={skyPalette.groundHex} roughness={0.95} />
       </mesh>
-      {fp.rooms.map((r) => (
-        <RoomFloor
-          key={r.id}
-          room={r}
-          lang={props.lang}
-          label={!eye}
-          ceiling={!!eye}
-          wallH={wallH}
-          finishes={finishes}
-          roomTiling={props.tiling?.rooms?.[r.id]}
-          designId={props.designId}
-          customFloor={props.customAssets?.roomFloors?.[r.id]}
-          labels={labels}
-          units={props.units ?? "metric"}
-          focus={!eye && !!props.focusRooms?.includes(r.id)}
-          selected={props.selection?.kind === "room" && props.selection.roomId === r.id}
-          onSelect={selectable ? () => props.onSelect?.({ kind: "room", roomId: r.id }) : undefined}
-        />
-      ))}
-      <Walls
-        fp={fp}
-        lang={props.lang}
-        top={!!top}
-        cutaway={!!props.cutaway && !eye && !top}
-        panorama={!!eye}
-        xray={!!props.xray && !eye}
-        wallH={wallH}
-        center={{ x: cx, z: cz }}
-        finishes={finishes}
-        designId={props.designId}
-        customWalls={props.customAssets?.roomWalls}
-        glassReflectivity={skyPalette.glassReflectivity}
-        selectedWallIdx={props.selection?.kind === "wall" ? props.selection.wallIdx : null}
-        onSelectWall={selectable ? (sel) => props.onSelect?.(sel) : undefined}
-      />
-      {props.xray && !eye && props.mep && <MepOverlay electrical={props.mep.electrical} plumbing={props.mep.plumbing} heating={props.mep.heating} wallH={wallH} />}
-      {props.placements.map((p) => {
-        const it = props.catalog.get(p.itemId);
-        const isSel = props.selection?.kind === "furniture" && props.selection.uid === p.uid;
-        return it ? (
-          <Furniture
-            key={p.uid}
-            p={p}
-            item={it}
-            lang={props.lang}
-            currency={props.currency}
-            highlight={!eye && (props.highlight === p.uid || isSel)}
-            selected={isSel}
-            still={!!eye}
-            labels={labels}
-            onMove={eye ? undefined : props.onMove}
-            onSelect={selectable ? () => props.onSelect?.({ kind: "furniture", uid: p.uid }) : undefined}
-            setDragging={setDragging}
-            units={props.units ?? "metric"}
-          />
-        ) : null;
+
+      {/* Multi-Level 3D Orchestrator: Single / Stacked / Exploded Floors */}
+      {renderedLevels.map((rl) => {
+        const showFloorLabels = !eye && (!isMultiLevel || rl.isActive || viewMode === "single");
+        const isPrimaryDecorFloor = isMultiLevel ? rl.isActive : true;
+        return (
+          <group
+            key={rl.key}
+            name={`villa-level-${rl.levelIndex}`}
+            position={[0, rl.offsetY, 0]}
+          >
+            {rl.fp.rooms.map((r) => (
+              <RoomFloor
+                key={r.id}
+                room={r}
+                lang={props.lang}
+                label={showFloorLabels}
+                ceiling={!!eye}
+                wallH={rl.wallH}
+                finishes={finishes}
+                roomTiling={props.tiling?.rooms?.[r.id]}
+                designId={props.designId}
+                customFloor={props.customAssets?.roomFloors?.[r.id]}
+                labels={labels}
+                units={props.units ?? "metric"}
+                focus={!eye && !!props.focusRooms?.includes(r.id)}
+                selected={props.selection?.kind === "room" && props.selection.roomId === r.id}
+                onSelect={selectable ? () => props.onSelect?.({ kind: "room", roomId: r.id }) : undefined}
+                cutouts={rl.cutouts}
+                isUpperFloor={rl.isUpperFloor}
+                slabThicknessM={rl.slabThicknessM}
+              />
+            ))}
+            <Walls
+              fp={rl.fp}
+              lang={props.lang}
+              top={!!top}
+              cutaway={!!props.cutaway && !eye && !top}
+              panorama={!!eye}
+              xray={!!props.xray && !eye}
+              wallH={rl.wallH}
+              center={{ x: cx, z: cz }}
+              finishes={finishes}
+              designId={props.designId}
+              customWalls={props.customAssets?.roomWalls}
+              glassReflectivity={skyPalette.glassReflectivity}
+              selectedWallIdx={rl.isActive && props.selection?.kind === "wall" ? props.selection.wallIdx : null}
+              onSelectWall={selectable && rl.isActive ? (sel) => props.onSelect?.(sel) : undefined}
+              cutouts={rl.cutouts}
+            />
+            {rl.isActive && props.xray && !eye && props.mep && (
+              <MepOverlay
+                electrical={props.mep.electrical}
+                plumbing={props.mep.plumbing}
+                heating={props.mep.heating}
+                wallH={rl.wallH}
+              />
+            )}
+            {rl.placements.map((p) => {
+              const it = props.catalog.get(p.itemId);
+              const isSel = props.selection?.kind === "furniture" && props.selection.uid === p.uid;
+              return it ? (
+                <Furniture
+                  key={p.uid}
+                  p={p}
+                  item={it}
+                  lang={props.lang}
+                  currency={props.currency}
+                  highlight={!eye && (props.highlight === p.uid || isSel)}
+                  selected={isSel}
+                  still={!!eye}
+                  labels={labels}
+                  onMove={eye ? undefined : props.onMove}
+                  onSelect={selectable ? () => props.onSelect?.({ kind: "furniture", uid: p.uid }) : undefined}
+                  setDragging={setDragging}
+                  units={props.units ?? "metric"}
+                  levelOffsetY={rl.offsetY}
+                />
+              ) : null;
+            })}
+            {/* Stage 9: Raycast selection wrapper around CabinetMeshes (zero modification to CabinetMeshes.tsx!) */}
+            <group
+              onClick={(e) => {
+                if (!selectable) return;
+                let obj: THREE.Object3D | null = e.object;
+                while (obj) {
+                  if (obj.name.startsWith("custom-cabinet-")) {
+                    e.stopPropagation();
+                    props.onSelect?.({ kind: "cabinet", cabinetId: obj.name.slice("custom-cabinet-".length) });
+                    return;
+                  }
+                  obj = obj.parent;
+                }
+              }}
+            >
+              <CabinetMeshes
+                cabinets={rl.cabinets}
+                floorplan={rl.fp}
+                highlightId={selectedCabinetId}
+                doorsOpen={props.cabinetDoorsOpen}
+              />
+            </group>
+            {isPrimaryDecorFloor && (
+              <>
+                <CeilingWallMeshes
+                  ceilingWall={props.ceilingWall}
+                  floorplan={rl.fp}
+                  wallH={rl.wallH}
+                  showCeiling={!!eye || (!top && !props.cutaway && (!isMultiLevel || viewMode === "single"))}
+                />
+                <RenovationMeshes renovation={props.renovation} floorplan={rl.fp} ceilingH={rl.wallH} />
+              </>
+            )}
+            {/* Parametric 3D Staircase & Upper-Floor Glass/Timber Safety Guardrails */}
+            {rl.level?.stairSpec && (
+              <StaircaseMeshUnit level={rl.level} household={props.household} elevationOffsetY={0} />
+            )}
+            {rl.guardrails.length > 0 && <GuardrailMeshes segments={rl.guardrails} />}
+          </group>
+        );
       })}
-      {/* Stage 9: Raycast selection wrapper around CabinetMeshes (zero modification to CabinetMeshes.tsx!) */}
-      <group
-        onClick={(e) => {
-          if (!selectable) return;
-          let obj: THREE.Object3D | null = e.object;
-          while (obj) {
-            if (obj.name.startsWith("custom-cabinet-")) {
-              e.stopPropagation();
-              props.onSelect?.({ kind: "cabinet", cabinetId: obj.name.slice("custom-cabinet-".length) });
-              return;
-            }
-            obj = obj.parent;
-          }
-        }}
-      >
-        <CabinetMeshes cabinets={props.cabinets} floorplan={fp} highlightId={selectedCabinetId} doorsOpen={props.cabinetDoorsOpen} />
-      </group>
-      <CeilingWallMeshes ceilingWall={props.ceilingWall} floorplan={fp} wallH={wallH} showCeiling={!!eye || (!top && !props.cutaway)} />
-      <OpeningsLevelsMeshes openings={props.openings} levels={props.levels} floorplan={fp} household={props.household} />
-      <RenovationMeshes renovation={props.renovation} floorplan={fp} ceilingH={wallH} />
+
+      {/* Parametric Openings + Architectural Exterior Shell (Roof/Courtyard/Pool/Fence/Carport) + Exploded Guides */}
+      <OpeningsLevelsMeshes
+        openings={props.openings}
+        levels={props.levels}
+        floorplan={fp}
+        household={props.household}
+        sceneManagesLevels
+      />
+
       <EffectComposer multisampling={0} enableNormalPass={false}>
         <N8AO halfRes aoRadius={0.7} distanceFalloff={0.8} intensity={4.5} quality="medium" />
         <SMAA />
@@ -257,7 +432,7 @@ function Scene3DInner(props: Props) {
       </EffectComposer>
       {lookTarget
         ? <OrbitControls makeDefault target={lookTarget} enablePan={false} enableZoom={false} minDistance={0.002} maxDistance={0.002} enableDamping rotateSpeed={-0.48} minPolarAngle={0.1} maxPolarAngle={Math.PI - 0.1} onStart={() => handleOrbit(true)} onEnd={() => handleOrbit(false)} />
-        : <SceneOrbitControls top={!!top} cx={cx} cz={cz} span={span} dragging={dragging} onInteract={handleOrbit} />}
+        : <SceneOrbitControls top={!!top} cx={cx} cy={cy} cz={cz} span={effectiveSpan} viewMode={viewMode} dragging={dragging} onInteract={handleOrbit} />}
 
     </Canvas>}
     </div>
@@ -403,8 +578,8 @@ function DemandSync({ trigger }: { trigger: unknown[] }) {
   return null;
 }
 
-/** 3D / 俯视共用同一个 WebGL 上下文：切视图时直接调整相机与控制器，不重建 Canvas */
-function SceneOrbitControls({ top, cx, cz, span, dragging, onInteract }: { top: boolean; cx: number; cz: number; span: number; dragging: boolean; onInteract: (active: boolean) => void }) {
+/** 3D / 俯视共用同一个 WebGL 上下文：切视图 / 切换单层·全栋·爆炸模式时平滑调整相机，不重建 Canvas */
+function SceneOrbitControls({ top, cx, cy, cz, span, viewMode, dragging, onInteract }: { top: boolean; cx: number; cy: number; cz: number; span: number; viewMode: LevelViewMode; dragging: boolean; onInteract: (active: boolean) => void }) {
   const { camera, invalidate } = useThree();
   const controls = useRef<ComponentRef<typeof OrbitControls>>(null);
   const first = useRef(true);
@@ -413,17 +588,17 @@ function SceneOrbitControls({ top, cx, cz, span, dragging, onInteract }: { top: 
       first.current = false;
       return;
     }
-    if (top) camera.position.set(cx, span * 1.7, cz + 0.001);
-    else camera.position.set(cx + span * 0.58, span * 0.95, cz + span * 0.84);
+    if (top) camera.position.set(cx, span * 1.7 + cy, cz + 0.001);
+    else camera.position.set(cx + span * 0.62, span * 0.92 + cy * 0.65, cz + span * 0.88);
     if (controls.current) {
-      controls.current.target.set(cx, 0.4, cz);
+      controls.current.target.set(cx, cy, cz);
       controls.current.update();
     } else {
-      camera.lookAt(cx, 0.4, cz);
+      camera.lookAt(cx, cy, cz);
     }
     invalidate();
-  }, [top, cx, cz, span, camera, invalidate]);
-  return <OrbitControls ref={controls} makeDefault enabled={!dragging} target={[cx, 0.4, cz]} maxPolarAngle={Math.PI / 2.2} minDistance={3} maxDistance={span * 2.6} enableDamping onStart={() => onInteract(true)} onEnd={() => onInteract(false)} />;
+  }, [top, cx, cy, cz, span, viewMode, camera, invalidate]);
+  return <OrbitControls ref={controls} makeDefault enabled={!dragging} target={[cx, cy, cz]} maxPolarAngle={Math.PI / 2.15} minDistance={3} maxDistance={Math.max(24, span * 3.2)} enableDamping onStart={() => onInteract(true)} onEnd={() => onInteract(false)} />;
 }
 
 /** Project labels into a dedicated overlay so they can be removed safely during view changes. */
@@ -494,6 +669,9 @@ function RoomFloor({
   focus,
   selected,
   onSelect,
+  cutouts,
+  isUpperFloor,
+  slabThicknessM,
 }: {
   room: Room;
   lang: Lang;
@@ -509,27 +687,52 @@ function RoomFloor({
   focus: boolean;
   selected?: boolean;
   onSelect?: () => void;
+  cutouts?: CutoutOpening[];
+  isUpperFloor?: boolean;
+  slabThicknessM?: number;
 }) {
   const gl = useThree((s) => s.gl);
-  const geo = useMemo(() => new THREE.ShapeGeometry(new THREE.Shape(room.polygon.map((p) => new THREE.Vector2(p.x, -p.z)))), [room]);
-  useEffect(() => () => geo.dispose(), [geo]);
+  const geo = useMemo(() => {
+    const built = buildRoomFloorShape(room.polygon, cutouts ?? []);
+    return built ? new THREE.ShapeGeometry(built.shape) : null;
+  }, [room, cutouts]);
+  useEffect(() => () => { geo?.dispose(); }, [geo]);
 
   // Stage 9: Matched procedural PBR texture triplet (albedo + bumpMap + roughnessMap)
   const pbr = useMemo(() => {
     if (roomTiling) return pbrTilingSet(roomTiling, gl);
-    if (room.kind === "living" || room.kind === "bedroom" || room.kind === "other") {
+    if (room.kind === "courtyard") return pbrTileFloor("#b5c2a4", 0.45, "travertine", gl);
+    if (room.kind === "terrace" || room.kind === "balcony") return pbrTileFloor("#bdb8ae", 0.3, "travertine", gl);
+    if (room.kind === "garage" || room.kind === "basement") return pbrTileFloor("#c9ccd1", 0.6, "porcelain", gl);
+    if (room.kind === "genkan") return pbrTileFloor("#cfc8bd", 0.45, "travertine", gl);
+    if (room.kind === "washitsu") return pbrWoodFloor("oak", "#c9c497", gl);
+    if (
+      room.kind === "living" ||
+      room.kind === "dining" ||
+      room.kind === "bedroom" ||
+      room.kind === "study" ||
+      room.kind === "stairwell" ||
+      room.kind === "void" ||
+      room.kind === "other"
+    ) {
       if (finishes?.floor === "tile") return pbrTileFloor("#dcd6cb", 0.6, "travertine", gl);
       if (finishes?.floor === "walnut") return pbrWoodFloor("walnut", "#84573b", gl);
       return pbrWoodFloor("oak", room.kind === "bedroom" ? "#cfa77c" : "#c9a27a", gl);
     }
-    if (room.kind === "balcony") return pbrTileFloor("#bdb8ae", 0.3, "travertine", gl);
-    return pbrTileFloor(room.kind === "bathroom" ? "#e6e8e8" : "#ece8e1", 0.6, "porcelain", gl);
+    return pbrTileFloor(room.kind === "bathroom" || room.kind === "laundry" ? "#e6e8e8" : "#ece8e1", 0.6, "porcelain", gl);
   }, [room.kind, finishes?.floor, roomTiling, gl]);
 
   // Optional custom uploaded showroom texture override
   const customMap = useCustomSurfaceTexture(designId, customFloor, 1, 1);
 
   const c = room.polygon.reduce((a, p) => ({ x: a.x + p.x / room.polygon.length, z: a.z + p.z / room.polygon.length }), { x: 0, z: 0 });
+  if (!geo) {
+    // Open upper-floor double-height void or stairwell hole: omit solid slab!
+    return label ? (
+      <SceneLabel layer={labels} position={[c.x, 0.05, c.z]} title={room.name[lang]} />
+    ) : null;
+  }
+
   return (
     <group>
       <mesh
@@ -552,6 +755,12 @@ function RoomFloor({
           envMapIntensity={pbr.envMapIntensity}
         />
       </mesh>
+      {/* Upper-floor structural slab underside so atriums & exploded views show realistic slab thickness */}
+      {isUpperFloor && (
+        <mesh geometry={geo} rotation={[-Math.PI / 2, 0, 0]} position={[0, -(slabThicknessM ?? 0.18), 0]} receiveShadow>
+          <meshStandardMaterial color="#d9d4cb" roughness={0.92} side={THREE.DoubleSide} />
+        </mesh>
+      )}
       {ceiling && <mesh geometry={geo} rotation={[-Math.PI / 2, 0, 0]} position={[0, wallH, 0]}>
         <meshStandardMaterial color="#f8f5ec" side={THREE.BackSide} roughness={1} />
       </mesh>}
@@ -587,7 +796,7 @@ function wallOwnerInfo(w: WallWithOpenings, fp: Floorplan, lang: Lang): { roomId
   };
 }
 
-/** Stage 2 + Stage 9: 墙体真实门窗开洞 + PBR 物理材质 + 物理玻璃反射 + 点击选中墙面 */
+/** Stage 2 + Stage 9 + Villa B-1: 墙体真实门窗开洞 + 挑空观景廊自动敞开 + PBR 物理材质 + 点击选中墙面 */
 function Walls({
   fp,
   lang,
@@ -603,6 +812,7 @@ function Walls({
   glassReflectivity,
   selectedWallIdx,
   onSelectWall,
+  cutouts,
 }: {
   fp: Floorplan;
   lang: Lang;
@@ -618,12 +828,14 @@ function Walls({
   glassReflectivity: number;
   selectedWallIdx: number | null;
   onSelectWall?: (sel: Extract<CanvasSelection, { kind: "wall" }>) => void;
+  cutouts?: CutoutOpening[];
 }) {
   const effectiveH = cutaway ? Math.min(wallH, CUTAWAY_H) : wallH;
-  const walls = useMemo(
-    () => buildWallOpenings(fp, wallH, center, cutaway ? CUTAWAY_H : undefined),
-    [fp, wallH, center.x, center.z, cutaway],
-  );
+  const walls = useMemo(() => {
+    const raw = buildWallOpenings(fp, wallH, center, cutaway ? CUTAWAY_H : undefined);
+    if (!cutouts?.length) return raw;
+    return raw.filter((w) => !isOpenAtriumGalleryEdge(w.mid, w.n, fp, cutouts));
+  }, [fp, wallH, center.x, center.z, cutaway, cutouts]);
   return (
     <group>
       {walls.map((w, i) => {
@@ -1001,6 +1213,7 @@ function Furniture({
   onSelect,
   setDragging,
   units,
+  levelOffsetY = 0,
 }: {
   p: Placement;
   item: CatalogItem;
@@ -1014,6 +1227,7 @@ function Furniture({
   onSelect?: () => void;
   setDragging: (v: boolean) => void;
   units: Units;
+  levelOffsetY?: number;
 }) {
   const gl = useThree((s) => s.gl);
   const ref = useRef<THREE.Group>(null);
@@ -1021,7 +1235,7 @@ function Furniture({
   const [hover, setHover] = useState(false);
   const [drag, setDrag] = useState(false);
   const dragPos = useRef<{ dx: number; dz: number; x: number; z: number } | null>(null);
-  const plane = useMemo(() => new THREE.Plane(new THREE.Vector3(0, 1, 0), 0), []);
+  const plane = useMemo(() => new THREE.Plane(new THREE.Vector3(0, 1, 0), -levelOffsetY), [levelOffsetY]);
   const hit = useMemo(() => new THREE.Vector3(), []);
   const shadowTex = useMemo(() => contactShadowTexture(gl), [gl]);
   const invalidate = useThree((s) => s.invalidate);

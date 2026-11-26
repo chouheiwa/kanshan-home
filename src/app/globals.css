@@ -5880,6 +5880,136 @@ picture.kanshan { display: contents; }
   gap: 8px;
 }
 
+/* Villa Stage A: Residence Type Selector, Multi-Story Templates & Per-Floor Upload */
+.btype-bar {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-bottom: 10px;
+}
+.btype-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.btype-chip.active,
+.floor-tab-btn.active,
+.villa-preview-floors .chip-btn.active {
+  background: #2563EB;
+  border-color: #2563EB;
+  color: #FFFFFF;
+}
+.villa-onboard {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+}
+.villa-section-head {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin-bottom: 8px;
+}
+.villa-tpl-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 10px;
+}
+.villa-tpl-card {
+  min-width: 0;
+}
+.villa-floor-badge {
+  background: #EFF6FF;
+  color: #1D4ED8;
+  border: 1px solid #BFDBFE;
+  font-weight: 600;
+}
+.per-floor-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+}
+.per-floor-tabs-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.per-floor-add-btns {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.floor-tab-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.floor-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+  background: #CBD5E1;
+}
+.floor-dot.ok {
+  background: #10B981;
+}
+.floor-tab-btn.active .floor-dot {
+  background: rgba(255, 255, 255, 0.55);
+}
+.floor-tab-btn.active .floor-dot.ok {
+  background: #86EFAC;
+}
+.per-floor-editor {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px;
+  border-radius: 12px;
+  border: 1px solid var(--line, #E2E8F0);
+  background: #F8FAFC;
+  min-width: 0;
+}
+.per-floor-editor-head {
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.per-floor-editor-title {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.per-floor-controls {
+  display: grid;
+  grid-template-columns: 160px minmax(0, 1fr);
+  gap: 10px;
+  align-items: stretch;
+}
+.per-floor-ceil-field {
+  min-width: 0;
+}
+.per-floor-drop {
+  width: 100%;
+  min-width: 0;
+}
+.villa-preview-floors {
+  margin-top: 8px;
+  margin-bottom: 6px;
+  flex-wrap: wrap;
+}
+@media (max-width: 640px) {
+  .per-floor-controls {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .villa-tpl-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
 .reno-panel {
   display: flex;
   flex-direction: column;
@@ -8027,4 +8157,252 @@ picture.kanshan { display: contents; }
   .s3-copilot-step {
     white-space: normal;
   }
+}
+
+/* ==========================================================================
+   Villa Stage B-1: Coohom Pure-White Canvas Floor Switcher HUD & Panel Styles
+   Strictly scoped to .villa-hud-* and .villa-panel-* prefixes.
+   ========================================================================== */
+.villa-hud-dock {
+  position: absolute;
+  top: 14px;
+  left: 14px;
+  z-index: 14;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 8px;
+  width: 112px;
+  background: rgba(255, 255, 255, 0.94);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  border: 1px solid #E2E8F0;
+  border-radius: 12px;
+  box-shadow: 0 8px 24px rgba(15, 23, 42, 0.1), 0 1px 3px rgba(15, 23, 42, 0.06);
+  pointer-events: auto;
+}
+.villa-hud-dock.with-xray {
+  top: 52px;
+}
+.villa-hud-floors {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.villa-hud-floor-btn {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+  width: 100%;
+  border: 1px solid #E2E8F0;
+  background: #F8FAFC;
+  color: #334155;
+  border-radius: 8px;
+  padding: 6px 8px;
+  font: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 0.14s ease, border-color 0.14s ease, color 0.14s ease;
+}
+.villa-hud-floor-btn:hover {
+  background: #EFF6FF;
+  border-color: #BFDBFE;
+  color: #1D4ED8;
+}
+.villa-hud-floor-btn.active {
+  background: #2563EB;
+  border-color: #2563EB;
+  color: #FFFFFF;
+  box-shadow: 0 2px 8px rgba(37, 99, 235, 0.28);
+}
+.villa-hud-floor-code {
+  letter-spacing: 0.02em;
+}
+.villa-hud-floor-area {
+  font-size: 10px;
+  font-weight: 500;
+  opacity: 0.78;
+}
+.villa-hud-divider {
+  height: 1px;
+  background: #E2E8F0;
+  margin: 0 2px;
+}
+.villa-hud-modes {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.villa-hud-mode-btn {
+  width: 100%;
+  border: 1px solid transparent;
+  background: transparent;
+  color: #475569;
+  border-radius: 7px;
+  padding: 5px 6px;
+  font: inherit;
+  font-size: 11.5px;
+  font-weight: 500;
+  text-align: center;
+  cursor: pointer;
+  transition: background 0.14s ease, color 0.14s ease;
+}
+.villa-hud-mode-btn:hover {
+  background: #F1F5F9;
+  color: #0F172A;
+}
+.villa-hud-mode-btn.active {
+  background: #EFF6FF;
+  border-color: #BFDBFE;
+  color: #2563EB;
+  font-weight: 600;
+}
+.villa-hud-ext-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  width: 100%;
+  border: 1px solid #E2E8F0;
+  background: #FFFFFF;
+  color: #475569;
+  border-radius: 8px;
+  padding: 5px 6px;
+  font: inherit;
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 0.14s ease, border-color 0.14s ease, color 0.14s ease;
+}
+.villa-hud-ext-btn:hover {
+  background: #F8FAFC;
+  border-color: #CBD5E1;
+}
+.villa-hud-ext-btn.active {
+  background: #ECFDF5;
+  border-color: #A7F3D0;
+  color: #065F46;
+}
+.villa-hud-ext-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #94A3B8;
+  flex: none;
+}
+.villa-hud-ext-btn.active .villa-hud-ext-dot {
+  background: #10B981;
+}
+
+@media (max-width: 860px) {
+  .villa-hud-dock,
+  .villa-hud-dock.with-xray {
+    top: 52px;
+    left: 10px;
+    right: 10px;
+    width: auto;
+    max-width: calc(100% - 20px);
+    flex-direction: row;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+    padding: 6px 8px;
+  }
+  .villa-hud-floors,
+  .villa-hud-modes {
+    flex-direction: row;
+    flex-wrap: wrap;
+    gap: 4px;
+  }
+  .villa-hud-floor-btn {
+    width: auto;
+    padding: 4px 8px;
+    font-size: 11px;
+  }
+  .villa-hud-floor-area {
+    display: none;
+  }
+  .villa-hud-divider {
+    display: none;
+  }
+  .villa-hud-mode-btn,
+  .villa-hud-ext-btn {
+    width: auto;
+    padding: 4px 8px;
+    font-size: 11px;
+    white-space: nowrap;
+  }
+}
+
+/* Villa Stage B-1: Panel Badges, Mode Bar & Exterior/Void Cards */
+.villa-panel-floor-pill {
+  display: inline-flex;
+  align-items: center;
+  margin-left: 6px;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: #EFF6FF;
+  color: #2563EB;
+  border: 1px solid #BFDBFE;
+  font-family: var(--font-sans, sans-serif);
+  font-size: 11px;
+  font-weight: 600;
+  vertical-align: middle;
+}
+.villa-panel-lvl-badge {
+  display: inline-block;
+  margin-right: 5px;
+  padding: 0 5px;
+  border-radius: 5px;
+  background: #EFF6FF;
+  color: #1D4ED8;
+  font-style: normal;
+  font-size: 10.5px;
+  font-weight: 700;
+}
+.villa-panel-mode-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--line, #E2E8F0);
+}
+.villa-panel-mode-group {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+.villa-panel-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.villa-panel-void-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.villa-panel-void-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 10px;
+  border-radius: 8px;
+  background: #F8FAFC;
+  border: 1px solid #E2E8F0;
+  font-size: 12px;
+}
+.villa-panel-ext-chips {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 4px;
 }

@@ -1,30 +1,109 @@
-// Stage 8: Multi-level floorplan switcher, gross floor area rollup, duplex templates
-// & vertical plumbing/electrical riser alignment verification across adjacent floors.
+// Stage 8 + Villa Stage A: Multi-level floorplan switcher, level scoping helpers,
+// gross floor area rollup, duplex templates & vertical plumbing/electrical riser alignment verification.
 import { tr } from "../electric/labels";
 import { centroid } from "../geometry";
 import { pointInPolygon } from "../layout";
 import { boundsOf } from "../presets";
-import type { Floorplan, Household, I18n, Pt, Room, UtilityPoint } from "../types";
+import type { CabinetSettings, CabinetSpec } from "../cabinet/types";
+import { ROOM_KIND_VALUES, type Door, type Floorplan, type Household, type I18n, type Placement, type Pt, type Room, type UtilityPoint } from "../types";
 import { computeStairGeometry } from "./stairs";
 import {
+  BUILDING_TYPES,
+  EXTERIOR_FEATURE_KINDS,
+  LEVEL_VIEW_MODES,
+  ROOF_MATERIALS,
+  ROOF_STYLES,
   STAIR_KINDS,
   STAIR_MATERIALS,
+  type BuildingType,
+  type ExteriorFeature,
+  type ExteriorFeatureKind,
   type FloorLevel,
   type LevelRollupItem,
+  type LevelViewMode,
   type LevelsSettings,
   type MultiLevelSummary,
   type RiserAlignmentIssue,
   type RiserAlignmentReport,
+  type RoofMaterial,
+  type RoofSpec,
+  type RoofStyle,
   type StairKind,
   type StairMaterial,
   type StairSpec,
+  type VoidPolygon,
+  type WindowOpening,
 } from "./types";
 
 const round1 = (n: number) => Math.round(n * 10) / 10;
 const round2 = (n: number) => Math.round(n * 100) / 100;
 const clamp = (n: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, n));
 
-const WET_ROOM_KINDS = new Set<Room["kind"]>(["bathroom", "kitchen", "balcony"]);
+const WET_ROOM_KINDS = new Set<Room["kind"]>(["bathroom", "kitchen", "balcony", "laundry"]);
+
+/** Return effective levelIndex (defaults to 0 for single-level backward compatibility). */
+export function getEffectiveLevelIndex(item: { levelIndex?: number }): number {
+  return item.levelIndex ?? 0;
+}
+
+/** Return placements belonging to a specific floor level. */
+export function filterPlacementsForLevel(placements: Placement[], levelIndex: number): Placement[] {
+  return placements.filter((p) => getEffectiveLevelIndex(p) === levelIndex);
+}
+
+/** Return custom cabinets belonging to a specific floor level. */
+export function filterCabinetsForLevel(
+  cabinets: CabinetSettings | CabinetSpec[] | undefined,
+  levelIndex: number,
+): CabinetSpec[] {
+  const list = Array.isArray(cabinets) ? cabinets : (cabinets?.items ?? []);
+  return list.filter((c) => getEffectiveLevelIndex(c) === levelIndex);
+}
+
+/**
+ * Compute all blocked 2D floor polygons on `levelIndex` where furniture/cabinets must NEVER be placed:
+ * - Staircase footprints ascending from this level (`lvl.stairSpec`)
+ * - Staircase arrival openings ascending from the level immediately below (`levelIndex - 1`)
+ * - Explicit stairwell voids (`fromLevelIndex <= levelIndex <= toLevelIndex`)
+ * - Explicit double-height atrium openings cutting through upper floor slabs (`fromLevelIndex < levelIndex <= toLevelIndex`)
+ * - Rooms explicitly typed as `void` or `stairwell` on this level
+ */
+export function getBlockedFloorPolygonsForLevel(
+  levels: LevelsSettings | undefined,
+  levelIndex: number,
+): Pt[][] {
+  if (!levels?.enabled || !levels.levels.length) return [];
+  const blocked: Pt[][] = [];
+
+  for (const lvl of levels.levels) {
+    if (lvl.stairSpec && (lvl.levelIndex === levelIndex || lvl.levelIndex === levelIndex - 1)) {
+      const geo = computeStairGeometry(lvl.stairSpec, { ceilingHeightM: lvl.ceilingHeightM });
+      if (geo.footprintPolygon.length >= 3) {
+        blocked.push(geo.footprintPolygon);
+      }
+    }
+    if (lvl.levelIndex === levelIndex && lvl.rooms?.length) {
+      for (const r of lvl.rooms) {
+        if ((r.kind === "void" || r.kind === "stairwell") && r.polygon.length >= 3) {
+          blocked.push(r.polygon);
+        }
+      }
+    }
+  }
+
+  for (const v of levels.voids ?? []) {
+    if (v.polygon.length < 3) continue;
+    const applies =
+      v.kind === "stairwell"
+        ? levelIndex >= v.fromLevelIndex && levelIndex <= v.toLevelIndex
+        : levelIndex > v.fromLevelIndex && levelIndex <= v.toLevelIndex;
+    if (applies) {
+      blocked.push(v.polygon.map(([x, z]) => ({ x, z })));
+    }
+  }
+
+  return blocked;
+}
 
 export function levelLabelForIndex(levelIndex: number): I18n {
   if (levelIndex < 0) {
@@ -446,6 +525,9 @@ function sanitizeStair(raw: unknown, fallbackId: string): StairSpec | undefined 
     landingDepthM: round2(clamp(typeof r.landingDepthM === "number" && Number.isFinite(r.landingDepthM) ? r.landingDepthM : 1.0, 0.85, 2.0)),
     turnDirection: r.turnDirection === "left" ? "left" : "right",
     splitRatio: round2(clamp(typeof r.splitRatio === "number" && Number.isFinite(r.splitRatio) ? r.splitRatio : 0.5, 0.25, 0.75)),
+    ...(typeof r.innerRadiusM === "number" && Number.isFinite(r.innerRadiusM) ? { innerRadiusM: round2(clamp(r.innerRadiusM, 0.08, 0.35)) } : {}),
+    ...(typeof r.outerRadiusM === "number" && Number.isFinite(r.outerRadiusM) ? { outerRadiusM: round2(clamp(r.outerRadiusM, 0.75, 2.2)) } : {}),
+    ...(typeof r.totalSweepDeg === "number" && Number.isFinite(r.totalSweepDeg) ? { totalSweepDeg: Math.round(clamp(r.totalSweepDeg, 180, 540)) } : {}),
     hasHandrail: r.hasHandrail !== false,
     material,
   };
@@ -465,9 +547,9 @@ function sanitizeLabel(raw: unknown, levelIndex: number): I18n {
 
 function sanitizeRooms(raw: unknown): Room[] | undefined {
   if (!Array.isArray(raw)) return undefined;
-  const validKinds = new Set<Room["kind"]>(["bedroom", "living", "kitchen", "bathroom", "balcony", "other"]);
+  const validKinds = new Set<Room["kind"]>(ROOM_KIND_VALUES);
   const out: Room[] = [];
-  for (let i = 0; i < Math.min(raw.length, 32); i++) {
+  for (let i = 0; i < Math.min(raw.length, 36); i++) {
     const r = raw[i];
     if (!r || typeof r !== "object") continue;
     const obj = r as Record<string, unknown>;
@@ -490,9 +572,116 @@ function sanitizeRooms(raw: unknown): Room[] | undefined {
       ja: typeof nameObj.ja === "string" ? nameObj.ja.slice(0, 48) : fallbackName,
     };
     const area = typeof obj.area === "number" && Number.isFinite(obj.area) && obj.area > 0 ? round1(obj.area) : 10;
-    out.push({ id, kind, name, polygon: poly, area });
+    const importLabel = typeof obj.importLabel === "string" && obj.importLabel.trim() ? obj.importLabel.trim().slice(0, 55) : undefined;
+    out.push({ id, kind, name, polygon: poly, area, ...(importLabel ? { importLabel } : {}) });
   }
   return out.length ? out : undefined;
+}
+
+function sanitizeDoors(raw: unknown): Door[] | undefined {
+  if (!Array.isArray(raw)) return undefined;
+  const out: Door[] = [];
+  for (let i = 0; i < Math.min(raw.length, 64); i++) {
+    const d = raw[i];
+    if (!d || typeof d !== "object") continue;
+    const obj = d as Record<string, unknown>;
+    if (typeof obj.x !== "number" || !Number.isFinite(obj.x) || typeof obj.z !== "number" || !Number.isFinite(obj.z)) continue;
+    const id = typeof obj.id === "string" && obj.id.trim() ? obj.id.trim().slice(0, 48) : `lvl-d-${i + 1}`;
+    const rad = typeof obj.rad === "number" && Number.isFinite(obj.rad) ? round2(obj.rad) : 0;
+    out.push({ id, x: round2(clamp(obj.x, -90, 90)), z: round2(clamp(obj.z, -90, 90)), rad });
+  }
+  return out;
+}
+
+function sanitizeWindows(raw: unknown): WindowOpening[] | undefined {
+  if (!Array.isArray(raw)) return undefined;
+  const out: WindowOpening[] = [];
+  for (let i = 0; i < Math.min(raw.length, 64); i++) {
+    const w = raw[i];
+    if (!w || typeof w !== "object") continue;
+    const obj = w as Record<string, unknown>;
+    if (typeof obj.x !== "number" || !Number.isFinite(obj.x) || typeof obj.z !== "number" || !Number.isFinite(obj.z)) continue;
+    const id = typeof obj.id === "string" && obj.id.trim() ? obj.id.trim().slice(0, 48) : `lvl-w-${i + 1}`;
+    out.push({
+      id,
+      x: round2(clamp(obj.x, -90, 90)),
+      z: round2(clamp(obj.z, -90, 90)),
+      ...(typeof obj.widthM === "number" && Number.isFinite(obj.widthM) ? { widthM: round2(clamp(obj.widthM, 0.3, 12)) } : {}),
+      ...(typeof obj.sillHeightM === "number" && Number.isFinite(obj.sillHeightM) ? { sillHeightM: round2(clamp(obj.sillHeightM, 0, 2.4)) } : {}),
+      ...(typeof obj.rad === "number" && Number.isFinite(obj.rad) ? { rad: round2(obj.rad) } : {}),
+    });
+  }
+  return out.length ? out : undefined;
+}
+
+function sanitizeTuplePolygon(raw: unknown): Array<[number, number]> | undefined {
+  if (!Array.isArray(raw) || raw.length < 3) return undefined;
+  const poly: Array<[number, number]> = [];
+  for (const pt of raw.slice(0, 64)) {
+    if (Array.isArray(pt) && pt.length >= 2 && typeof pt[0] === "number" && Number.isFinite(pt[0]) && typeof pt[1] === "number" && Number.isFinite(pt[1])) {
+      poly.push([round2(clamp(pt[0], -90, 90)), round2(clamp(pt[1], -90, 90))]);
+    } else if (pt && typeof pt === "object" && typeof (pt as Pt).x === "number" && typeof (pt as Pt).z === "number") {
+      poly.push([round2(clamp((pt as Pt).x, -90, 90)), round2(clamp((pt as Pt).z, -90, 90))]);
+    }
+  }
+  return poly.length >= 3 ? poly : undefined;
+}
+
+function sanitizeRoof(raw: unknown): RoofSpec | undefined {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return undefined;
+  const r = raw as Record<string, unknown>;
+  const style: RoofStyle = ROOF_STYLES.includes(r.style as RoofStyle) ? (r.style as RoofStyle) : "flat";
+  const material: RoofMaterial = ROOF_MATERIALS.includes(r.material as RoofMaterial) ? (r.material as RoofMaterial) : "concrete_deck";
+  return {
+    style,
+    ridgeHeightM: round2(clamp(typeof r.ridgeHeightM === "number" && Number.isFinite(r.ridgeHeightM) ? r.ridgeHeightM : 1.2, 0, 5.0)),
+    overhangM: round2(clamp(typeof r.overhangM === "number" && Number.isFinite(r.overhangM) ? r.overhangM : 0.35, 0, 1.8)),
+    material,
+  };
+}
+
+function sanitizeExterior(raw: unknown): ExteriorFeature[] | undefined {
+  if (!Array.isArray(raw)) return undefined;
+  const out: ExteriorFeature[] = [];
+  for (let i = 0; i < Math.min(raw.length, 24); i++) {
+    const f = raw[i];
+    if (!f || typeof f !== "object") continue;
+    const obj = f as Record<string, unknown>;
+    const kind: ExteriorFeatureKind = EXTERIOR_FEATURE_KINDS.includes(obj.kind as ExteriorFeatureKind)
+      ? (obj.kind as ExteriorFeatureKind)
+      : "courtyard_lawn";
+    const polygon = sanitizeTuplePolygon(obj.polygon);
+    if (!polygon) continue;
+    const id = typeof obj.id === "string" && obj.id.trim() ? obj.id.trim().slice(0, 48) : `ext-${i + 1}`;
+    const label = typeof obj.label === "string" && obj.label.trim() ? obj.label.trim().slice(0, 64) : kind;
+    out.push({
+      id,
+      kind,
+      label,
+      polygon,
+      ...(typeof obj.elevationM === "number" && Number.isFinite(obj.elevationM) ? { elevationM: round2(clamp(obj.elevationM, -10, 20)) } : {}),
+    });
+  }
+  return out;
+}
+
+function sanitizeVoids(raw: unknown): VoidPolygon[] | undefined {
+  if (!Array.isArray(raw)) return undefined;
+  const out: VoidPolygon[] = [];
+  for (let i = 0; i < Math.min(raw.length, 24); i++) {
+    const v = raw[i];
+    if (!v || typeof v !== "object") continue;
+    const obj = v as Record<string, unknown>;
+    const kind = obj.kind === "stairwell" ? "stairwell" : "atrium";
+    const polygon = sanitizeTuplePolygon(obj.polygon);
+    if (!polygon) continue;
+    const fromLevelIndex = Math.round(clamp(typeof obj.fromLevelIndex === "number" && Number.isFinite(obj.fromLevelIndex) ? obj.fromLevelIndex : 0, -2, 5));
+    const toLevelIndex = Math.round(clamp(typeof obj.toLevelIndex === "number" && Number.isFinite(obj.toLevelIndex) ? obj.toLevelIndex : fromLevelIndex + 1, fromLevelIndex, 5));
+    const id = typeof obj.id === "string" && obj.id.trim() ? obj.id.trim().slice(0, 48) : `void-${i + 1}`;
+    const label = typeof obj.label === "string" && obj.label.trim() ? obj.label.trim().slice(0, 64) : kind;
+    out.push({ id, label, kind, fromLevelIndex, toLevelIndex, polygon });
+  }
+  return out;
 }
 
 export function mergeLevelsSettings(
@@ -510,6 +699,26 @@ export function mergeLevelsSettings(
   const p = patch as Record<string, unknown>;
   const enabled = typeof p.enabled === "boolean" ? p.enabled : base.enabled;
   const showStacked3D = typeof p.showStacked3D === "boolean" ? p.showStacked3D : (base.showStacked3D ?? true);
+  const buildingType: BuildingType | undefined =
+    p.buildingType === null
+      ? undefined
+      : BUILDING_TYPES.includes(p.buildingType as BuildingType)
+        ? (p.buildingType as BuildingType)
+        : base.buildingType;
+  const viewMode: LevelViewMode | undefined =
+    p.viewMode === null
+      ? undefined
+      : LEVEL_VIEW_MODES.includes(p.viewMode as LevelViewMode)
+        ? (p.viewMode as LevelViewMode)
+        : base.viewMode;
+  const showExteriorShell =
+    typeof p.showExteriorShell === "boolean" ? p.showExteriorShell : base.showExteriorShell;
+  const roof =
+    p.roof === null ? undefined : p.roof !== undefined ? sanitizeRoof(p.roof) : base.roof;
+  const exterior =
+    p.exterior === null ? undefined : p.exterior !== undefined ? sanitizeExterior(p.exterior) : base.exterior;
+  const voids =
+    p.voids === null ? undefined : p.voids !== undefined ? sanitizeVoids(p.voids) : base.voids;
 
   const rawLevels = Array.isArray(p.levels) ? p.levels : base.levels;
   const seenIdx = new Set<number>();
@@ -528,7 +737,19 @@ export function mergeLevelsSettings(
       ? round2(r.elevationM)
       : round2(levelIndex * (ceilingHeightM + slabThicknessM));
     const rooms = sanitizeRooms(r.rooms);
+    const doors = sanitizeDoors(r.doors);
+    const windows = sanitizeWindows(r.windows);
     const stairSpec = sanitizeStair(r.stairSpec, `stair-${levelIndex}`);
+    const uploadedPlanName =
+      typeof r.uploadedPlanName === "string" && r.uploadedPlanName.trim()
+        ? r.uploadedPlanName.trim().slice(0, 120)
+        : undefined;
+    const floorAreaM2 =
+      typeof r.floorAreaM2 === "number" && Number.isFinite(r.floorAreaM2) && r.floorAreaM2 > 0
+        ? round1(r.floorAreaM2)
+        : rooms?.length
+          ? round1(rooms.reduce((s, rm) => s + rm.area, 0))
+          : undefined;
     cleanLevels.push({
       id: typeof r.id === "string" && /^[a-zA-Z0-9_-]{1,36}$/.test(r.id) ? r.id : `lvl-${levelIndex}`,
       levelIndex,
@@ -537,7 +758,11 @@ export function mergeLevelsSettings(
       ceilingHeightM,
       slabThicknessM,
       ...(rooms ? { rooms } : {}),
+      ...(doors !== undefined ? { doors } : {}),
+      ...(windows ? { windows } : {}),
       ...(stairSpec ? { stairSpec } : {}),
+      ...(uploadedPlanName ? { uploadedPlanName } : {}),
+      ...(floorAreaM2 !== undefined ? { floorAreaM2 } : {}),
     });
   }
 
@@ -550,6 +775,12 @@ export function mergeLevelsSettings(
     enabled,
     activeLevelIndex,
     showStacked3D,
+    ...(buildingType ? { buildingType } : {}),
+    ...(viewMode ? { viewMode } : {}),
+    ...(showExteriorShell !== undefined ? { showExteriorShell } : {}),
+    ...(roof ? { roof } : {}),
+    ...(exterior !== undefined ? { exterior } : {}),
+    ...(voids !== undefined ? { voids } : {}),
     levels: cleanLevels,
   };
 }

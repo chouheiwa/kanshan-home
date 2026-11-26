@@ -101,6 +101,8 @@ export type CabinetSpec = {
   id: string;
   /** Optional link to Floorplan Room.id; detached cleanly on floorplanRevision bump. */
   roomId?: string;
+  /** Multi-story floor level index (-1 = B1, 0 = 1F, 1 = 2F, 2 = 3F). Defaults to 0 when omitted. */
+  levelIndex?: number;
   /** Optional custom homeowner label. */
   name?: string;
   kind: CabinetKind;

@@ -2,6 +2,8 @@
 // 18 realistic curated floorplans across Singapore, Mainland China, Hong Kong, Tokyo, Sydney, and US,
 // searchable by estate/keyword, region/market, bedroom count, and area range.
 import { tr } from "./electric/labels";
+import { VILLA_TEMPLATES, type VillaTemplateId } from "./levels/villaTemplates";
+import type { BuildingType } from "./levels/types";
 import { boundsOf, splitTJunctions } from "./presets";
 import type { Door, Floorplan, I18n, Pt, Room } from "./types";
 
@@ -20,6 +22,11 @@ export type EstateFloorplanEntry = {
   bedrooms: number;
   bathrooms: number;
   tags: string[];
+  /** Multi-story villa / townhouse / Japanese Ikkodate metadata (omitted for flat apartments). */
+  buildingType?: BuildingType;
+  villaTemplateId?: VillaTemplateId;
+  floorBadge?: I18n;
+  levelCount?: number;
   floorplan: Floorplan;
 };
 
@@ -525,7 +532,29 @@ const RAW_ESTATE_SPECS: RawEstateSpec[] = [
   },
 ];
 
-export const ESTATE_FLOORPLANS: EstateFloorplanEntry[] = RAW_ESTATE_SPECS.map(buildEstateEntry);
+const VILLA_ESTATE_ENTRIES: EstateFloorplanEntry[] = VILLA_TEMPLATES.map((tpl) => ({
+  id: tpl.id,
+  region: tpl.region,
+  market: tpl.market,
+  estateName: tpl.name,
+  city: tpl.city,
+  layoutTag: tpl.layoutTag,
+  highlights: tpl.highlights,
+  areaM2: tpl.totalAreaM2,
+  bedrooms: tpl.bedrooms,
+  bathrooms: tpl.bathrooms,
+  tags: tpl.tags,
+  buildingType: tpl.buildingType,
+  villaTemplateId: tpl.id,
+  floorBadge: tpl.floorBadge,
+  levelCount: tpl.levels.levels.length,
+  floorplan: tpl.baseFloorplan,
+}));
+
+export const ESTATE_FLOORPLANS: EstateFloorplanEntry[] = [
+  ...RAW_ESTATE_SPECS.map(buildEstateEntry),
+  ...VILLA_ESTATE_ENTRIES,
+];
 
 export const ESTATE_REGION_LABEL: Record<EstateRegion | "ALL", I18n> = {
   ALL: tr("All Regions", "全部区域", "全部區域", "すべて"),

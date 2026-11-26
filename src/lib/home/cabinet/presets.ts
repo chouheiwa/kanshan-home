@@ -2,7 +2,9 @@
 import { findItem } from "../catalog";
 import { tr } from "../electric/labels";
 import { cutDoors, windowFor } from "../geometry";
-import { pointInPolygon } from "../layout";
+import { obbOverlapsPolygon, pointInPolygon } from "../layout";
+import { getBlockedFloorPolygonsForLevel } from "../levels/multiLevel";
+import type { LevelsSettings } from "../levels/types";
 import type { Floorplan, I18n, Placement, Pt, Room } from "../types";
 import {
   BOARD_MATERIALS,
@@ -366,10 +368,21 @@ export function createCabinetFromPreset(
 
 const SWING_PRIORITY: Record<Room["kind"], number> = {
   bathroom: 4,
+  laundry: 4,
   bedroom: 3,
+  washitsu: 3,
+  study: 3,
   kitchen: 2,
   balcony: 2,
+  terrace: 2,
+  garage: 2,
+  basement: 2,
+  genkan: 2,
+  courtyard: 1,
+  dining: 1,
   other: 1,
+  stairwell: 0,
+  void: 0,
   living: 0,
 };
 
@@ -517,12 +530,14 @@ function roomObstaclesForCabinet(
   elevationM: number,
   placements?: Placement[],
   existingCabinets?: CabinetSpec[],
+  levelIndex = 0,
 ): SimpleObb[] {
   const obs: SimpleObb[] = [];
   const isElevated = elevationM >= ELEVATED_CAB_THRESHOLD_M;
 
   if (!isElevated && placements?.length) {
     for (const p of placements) {
+      if ((p.levelIndex ?? 0) !== levelIndex) continue;
       if (p.roomId !== room.id) continue;
       const it = findItem(p.itemId);
       if (!it || it.shape === "rug" || it.shape === "cushion") continue;
@@ -534,6 +549,7 @@ function roomObstaclesForCabinet(
   if (existingCabinets?.length) {
     for (const c of existingCabinets) {
       if (!c.worldPos) continue;
+      if ((c.levelIndex ?? 0) !== levelIndex) continue;
       if (c.roomId && c.roomId !== room.id) continue;
       const cElev = c.worldPos.elevationM ?? (c.kind === "kitchen_wall" ? 1.48 : 0);
       const cIsElevated = cElev >= ELEVATED_CAB_THRESHOLD_M;
@@ -544,7 +560,7 @@ function roomObstaclesForCabinet(
   return obs;
 }
 
-/** Find all maximal contiguous clear intervals [start, end] along wall segment (a->b) clear of door swings & obstacles. */
+/** Find all maximal contiguous clear intervals [start, end] along wall segment (a->b) clear of door swings, obstacles & blocked stairwell/void polygons. */
 function clearIntervalsAlongWall(
   a: Pt,
   u: Pt,
@@ -555,6 +571,7 @@ function clearIntervalsAlongWall(
   arcs: InwardSwingArc[],
   obstacles: SimpleObb[],
   minSpanM: number,
+  blockedPolygons: Pt[][] = [],
 ): { start: number; end: number }[] {
   const pad = 0.09; // wall-corner scribing clearance
   if (len <= pad * 2 + minSpanM - 1e-4) return [];
@@ -575,14 +592,24 @@ function clearIntervalsAlongWall(
         blocked = true;
         break;
       }
+      if (blockedPolygons.some((poly) => pointInPolygon(p, poly))) {
+        blocked = true;
+        break;
+      }
     }
 
-    if (!blocked && obstacles.length) {
+    if (!blocked && (obstacles.length || blockedPolygons.length)) {
       const probeCx = a.x + u.x * tc + inward.x * (CAB_WALL_OFFSET_M + depthM / 2);
       const probeCz = a.z + u.z * tc + inward.z * (CAB_WALL_OFFSET_M + depthM / 2);
       const probe = makeSimpleObb(probeCx, probeCz, 0.08, depthM, rot);
       if (obstacles.some((ob) => simpleObbOverlaps(probe, ob, 0))) {
         blocked = true;
+      }
+      if (!blocked && blockedPolygons.length) {
+        const probeOriented = { ...probe, rotDeg: rot };
+        if (blockedPolygons.some((poly) => obbOverlapsPolygon(probeOriented, poly, 0.02))) {
+          blocked = true;
+        }
       }
     }
 
@@ -624,29 +651,35 @@ export type PlaceCabinetOptions = {
   elevationM?: number;
   placements?: Placement[];
   existingCabinets?: CabinetSpec[];
+  levelIndex?: number;
+  levels?: LevelsSettings;
+  blockedPolygons?: Pt[][];
 };
 
 /**
  * Pick the best collision-free, door-swing-clear wall placement for a custom cabinet inside a room.
- * Respects existing furniture placements, existing cabinets, door swings, windows, and room architecture
- * (e.g. TV wall faces the sofa; wardrobe avoids blocking beds/desks).
+ * Respects existing furniture placements, existing cabinets, door swings, windows, stairwell/void cutouts,
+ * and room architecture (e.g. TV wall faces the sofa; wardrobe avoids blocking beds/desks).
  */
 export function placeCabinetOnBestWall(
   room: Room,
   fp: Floorplan,
   opts: PlaceCabinetOptions,
 ): { widthMm: number; worldPos: { x: number; z: number; rot: number; elevationM?: number } } | null {
+  if (room.kind === "void" || room.kind === "stairwell") return null;
   const poly = room.polygon;
   const depthM = opts.depthMm / 1000;
   const elevationM = opts.elevationM ?? (opts.kind === "kitchen_wall" ? 1.48 : 0);
   const minWidthMm = Math.max(600, opts.minWidthMm ?? 800);
   const minSpanM = minWidthMm / 1000;
+  const targetLevel = opts.levelIndex ?? 0;
+  const blockedPolys = opts.blockedPolygons ?? (opts.levels ? getBlockedFloorPolygonsForLevel(opts.levels, targetLevel) : []);
   const arcs = roomInwardDoorArcs(room, fp);
-  const obstacles = roomObstaclesForCabinet(room, elevationM, opts.placements, opts.existingCabinets);
+  const obstacles = roomObstaclesForCabinet(room, elevationM, opts.placements, opts.existingCabinets, targetLevel);
   const win = windowFor(room, fp);
 
   // Room semantic anchors (sofa for TV wall facing; beds for bedroom wardrobe clearance)
-  const roomPlacements = (opts.placements ?? []).filter((p) => p.roomId === room.id);
+  const roomPlacements = (opts.placements ?? []).filter((p) => p.roomId === room.id && (p.levelIndex ?? 0) === targetLevel);
   const sofa = roomPlacements.find((p) => findItem(p.itemId)?.shape === "sofa");
   const sofaFront = sofa ? { x: Math.sin((sofa.rot * Math.PI) / 180), z: Math.cos((sofa.rot * Math.PI) / 180) } : null;
   const beds = roomPlacements.filter((p) => findItem(p.itemId)?.shape === "bed");
@@ -692,6 +725,7 @@ export function placeCabinetOnBestWall(
         arcs,
         obstacles,
         minSpanM,
+        blockedPolys,
       );
 
       for (const iv of intervals) {
@@ -723,6 +757,7 @@ export function placeCabinetOnBestWall(
             if (!simpleObbInsidePoly(obb, poly, 0.005)) continue;
             if (arcs.some((arc) => obbHitsDoorArc(obb, arc, 0.02))) continue;
             if (obstacles.some((ob) => simpleObbOverlaps(obb, ob, 0.002))) continue;
+            if (blockedPolys.length && blockedPolys.some((bp) => obbOverlapsPolygon({ ...obb, rotDeg: rot }, bp, 0.03))) continue;
             fit = { widthMm: wMm, cx, cz, obb };
             break;
           }
@@ -779,15 +814,18 @@ export function placeCabinetOnBestWall(
   return best ? { widthMm: best.widthMm, worldPos: best.worldPos } : null;
 }
 
-/** Auto-suggest realistic C-end custom cabinets for a floorplan's rooms (furniture-aware & zero-clipping). */
+/** Auto-suggest realistic C-end custom cabinets for a floorplan's rooms (furniture-aware, level-aware & zero-clipping). */
 export function suggestCabinetsForFloorplan(
   fp: Floorplan,
   ceilingH = 2.6,
-  opts?: { placements?: Placement[] },
+  opts?: { placements?: Placement[]; levelIndex?: number; levels?: LevelsSettings; blockedPolygons?: Pt[][]; idPrefix?: string },
 ): CabinetSettings {
   const fullHeightMm = Math.max(2000, Math.min(2650, Math.round((ceilingH * 1000 - 150) / 50) * 50));
   const items: CabinetSpec[] = [];
   const placements = opts?.placements;
+  const levelIndex = opts?.levelIndex ?? 0;
+  const levelTag = opts?.levelIndex !== undefined ? { levelIndex: opts.levelIndex } : {};
+  const idPrefix = opts?.idPrefix ?? "cab";
   let seq = 1;
 
   for (const room of fp.rooms) {
@@ -800,12 +838,16 @@ export function suggestCabinetsForFloorplan(
         maxWidthMm: room.area >= 11 ? 2600 : 1800,
         placements,
         existingCabinets: items,
+        levelIndex,
+        levels: opts?.levels,
+        blockedPolygons: opts?.blockedPolygons,
       });
       if (!wall) continue;
       items.push(
         createCabinetFromPreset(presetId, {
-          id: `cab-${seq++}`,
+          id: `${idPrefix}-${seq++}`,
           roomId: room.id,
+          ...levelTag,
           widthMm: wall.widthMm,
           heightMm: fullHeightMm,
           worldPos: wall.worldPos,
@@ -819,13 +861,17 @@ export function suggestCabinetsForFloorplan(
         maxWidthMm: 2800,
         placements,
         existingCabinets: items,
+        levelIndex,
+        levels: opts?.levels,
+        blockedPolygons: opts?.blockedPolygons,
       });
       if (!wall) continue;
       const runW = wall.widthMm;
       items.push(
         createCabinetFromPreset("kitchen_base_2400", {
-          id: `cab-${seq++}`,
+          id: `${idPrefix}-${seq++}`,
           roomId: room.id,
+          ...levelTag,
           widthMm: runW,
           worldPos: wall.worldPos,
         }),
@@ -843,16 +889,41 @@ export function suggestCabinetsForFloorplan(
       };
       items.push(
         createCabinetFromPreset("kitchen_wall_2400", {
-          id: `cab-${seq++}`,
+          id: `${idPrefix}-${seq++}`,
           roomId: room.id,
+          ...levelTag,
           widthMm: runW,
           worldPos: upperPos,
+        }),
+      );
+    } else if (room.kind === "genkan") {
+      const entryPreset = findCabinetPreset("entryway_shoe_1400")!;
+      const wall = placeCabinetOnBestWall(room, fp, {
+        kind: "entryway",
+        depthMm: entryPreset.defaults.depthMm,
+        maxWidthMm: 1600,
+        minWidthMm: 700,
+        placements,
+        existingCabinets: items,
+        levelIndex,
+        levels: opts?.levels,
+        blockedPolygons: opts?.blockedPolygons,
+      });
+      if (!wall) continue;
+      items.push(
+        createCabinetFromPreset("entryway_shoe_1400", {
+          id: `${idPrefix}-${seq++}`,
+          roomId: room.id,
+          ...levelTag,
+          widthMm: wall.widthMm,
+          heightMm: fullHeightMm,
+          worldPos: wall.worldPos,
         }),
       );
     } else if (room.kind === "living" && !items.some((c) => c.kind === "tv_wall")) {
       // Skip auto-adding a full custom TV wall if the living room already has a freestanding catalog TV cabinet
       const hasCatalogTv = (placements ?? []).some(
-        (p) => p.roomId === room.id && findItem(p.itemId)?.category === "tv_cabinet",
+        (p) => p.roomId === room.id && (p.levelIndex ?? 0) === levelIndex && findItem(p.itemId)?.category === "tv_cabinet",
       );
       if (hasCatalogTv) continue;
       const tvPreset = findCabinetPreset("tv_wall_3000")!;
@@ -862,12 +933,16 @@ export function suggestCabinetsForFloorplan(
         maxWidthMm: 3200,
         placements,
         existingCabinets: items,
+        levelIndex,
+        levels: opts?.levels,
+        blockedPolygons: opts?.blockedPolygons,
       });
       if (!wall) continue;
       items.push(
         createCabinetFromPreset("tv_wall_3000", {
-          id: `cab-${seq++}`,
+          id: `${idPrefix}-${seq++}`,
           roomId: room.id,
+          ...levelTag,
           widthMm: wall.widthMm,
           heightMm: fullHeightMm,
           worldPos: wall.worldPos,
@@ -878,7 +953,7 @@ export function suggestCabinetsForFloorplan(
 
   // Fallback only if floorplan has no standard rooms and no placements at all
   if (!items.length && !placements?.length) {
-    items.push(createCabinetFromPreset("wardrobe_master_2400", { id: "cab-1", heightMm: fullHeightMm }));
+    items.push(createCabinetFromPreset("wardrobe_master_2400", { id: `${idPrefix}-1`, heightMm: fullHeightMm, ...levelTag }));
   }
 
   return {
@@ -972,10 +1047,15 @@ function sanitizeCabinetSpec(raw: unknown, idx: number, validRooms?: Set<string>
     }
   }
   const interiorLed = typeof o.interiorLed === "boolean" ? o.interiorLed : undefined;
+  const levelIndex =
+    typeof o.levelIndex === "number" && Number.isFinite(o.levelIndex)
+      ? Math.round(clamp(o.levelIndex, -2, 5))
+      : undefined;
 
   return {
     id,
     ...(roomId ? { roomId } : {}),
+    ...(levelIndex !== undefined ? { levelIndex } : {}),
     ...(typeof o.name === "string" && o.name.trim() ? { name: o.name.trim().slice(0, 48) } : {}),
     kind,
     presetId: preset.id,
@@ -1006,15 +1086,21 @@ export function mergeCabinetSettings(
   existing: CabinetSettings | undefined,
   raw: unknown,
   fp?: Floorplan,
+  levels?: LevelsSettings,
 ): CabinetSettings {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
     throw new Error("Invalid cabinet configuration.");
   }
   const o = raw as Record<string, unknown>;
-  const validRooms = fp ? new Set(fp.rooms.map((r) => r.id)) : undefined;
+  const validRooms = fp
+    ? new Set([
+        ...fp.rooms.map((r) => r.id),
+        ...(levels?.enabled ? levels.levels.flatMap((l) => (l.rooms ?? []).map((r) => r.id)) : []),
+      ])
+    : undefined;
 
   const items = Array.isArray(o.items)
-    ? o.items.slice(0, 24).map((it, idx) => sanitizeCabinetSpec(it, idx, validRooms)).filter((x): x is CabinetSpec => x !== null)
+    ? o.items.slice(0, 36).map((it, idx) => sanitizeCabinetSpec(it, idx, validRooms)).filter((x): x is CabinetSpec => x !== null)
     : (existing?.items ?? []);
 
   const boardFormatId =

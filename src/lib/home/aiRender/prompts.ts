@@ -235,10 +235,21 @@ export function getStylePreset(style: AiRenderStyle): AiRenderStylePreset {
 
 const ROOM_KIND_EN: Record<Room["kind"], string> = {
   living: "living and dining room",
+  dining: "dining room",
   bedroom: "bedroom",
+  washitsu: "Japanese tatami washitsu room",
+  study: "home study and library",
   kitchen: "kitchen",
   bathroom: "bathroom",
+  laundry: "laundry and utility room",
+  genkan: "Japanese genkan entrance foyer",
+  basement: "basement media and recreation room",
+  garage: "private residential garage",
+  stairwell: "architectural stairwell",
+  void: "double-height atrium living hall",
   balcony: "enclosed sun balcony",
+  terrace: "outdoor rooftop terrace",
+  courtyard: "private landscaped courtyard garden",
   other: "multipurpose study room",
 };
 
@@ -404,10 +415,21 @@ export function buildVirtualStagingPrompt(opts: {
 
 const DEFAULT_AREA_BY_KIND: Record<Room["kind"], number> = {
   living: 26,
+  dining: 16,
   bedroom: 14,
+  washitsu: 10,
+  study: 12,
   kitchen: 8,
   bathroom: 6,
+  laundry: 5,
+  genkan: 5,
+  basement: 24,
+  garage: 22,
+  stairwell: 6,
+  void: 18,
   balcony: 7,
+  terrace: 14,
+  courtyard: 22,
   other: 11,
 };
 

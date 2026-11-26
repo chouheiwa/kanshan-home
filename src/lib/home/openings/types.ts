@@ -50,6 +50,8 @@ export type OpeningConfig = {
   hasScreenMesh: boolean; // 304 stainless / HD diamond insect screen per operable sash
   cornerPosts: number; // 0–4 structural corner posts (L-balcony = 1, U-balcony/bay = 2)
   floorLevel: number; // building storey (1–60) for wind-load & crane hoisting checks
+  /** Multi-story villa/house level index (-1 = B1, 0 = 1F, 1 = 2F, 2 = 3F); distinct from high-rise storey `floorLevel`. */
+  villaLevelIndex?: number;
   removeOldWindow?: boolean; // demolition & haul-away of existing balcony railing / old frames
   needsCrane?: boolean; // force high-floor crane hoisting (also auto-flagged when oversized pane on high floor)
   waterproofSealant?: boolean; // structural weatherproof silicone & sill flashing

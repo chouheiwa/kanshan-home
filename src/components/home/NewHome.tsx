@@ -11,6 +11,17 @@ import {
   type EstateRegion,
 } from "@/lib/home/estateLibrary"; // Stage 11
 import { MARKETS } from "@/lib/home/markets";
+import {
+  VILLA_TEMPLATES,
+  defaultStairForFloorplan,
+  findVillaTemplate,
+  levelLabelForIndex,
+  resolveLevelFloorplan,
+  type BuildingType,
+  type FloorLevel,
+  type LevelsSettings,
+  type VillaTemplate,
+} from "@/lib/home/levels"; // Villa Stage A
 import { DEFAULT_ACCESS, type Floorplan, type Household, type ImportedFloorplan, type Units } from "@/lib/home/types";
 import { STARTER_STYLES, type Occupants } from "@/lib/home/starter";
 import { defaultUnits, fmtArea, inputOf, inputRange, inputUnit, metresFrom } from "@/lib/home/units";
@@ -38,10 +49,132 @@ const EL = {
   noMatches: tr("No estate floorplans matched your filters. Try clearing the keyword or switching region.", "没有找到匹配的小区户型，试试清空关键词或切换区域筛选。", "沒有找到匹配的屋苑戶型，試試清空關鍵字或切換區域篩選。", "条件に一致する間取りが見つかりません。キーワードや地域を緩めてお試しください。"),
   reset: tr("Reset filters", "重置筛选", "重設篩選", "条件をリセット"),
   selected: tr("Selected", "已选用", "已選用", "選択中"),
+  // Villa Stage A: Building Type Selector, Villa Template Gallery & Per-Floor Custom Upload
+  btypeLabel: tr("Residence Type", "住宅形态", "住宅形態", "住まいタイプ"),
+  btApartment: tr("Apartment", "平层公寓", "平層公寓", "マンション"),
+  btDuplex: tr("Duplex / Loft", "复式跃层", "複式躍層", "メゾネット"),
+  btTownhouse: tr("Townhouse", "联排别墅", "聯排別墅", "タウンハウス"),
+  btVilla: tr("Detached Villa", "独栋别墅", "獨棟別墅", "一戸建てヴィラ"),
+  btIkkodate: tr("Japan Ikkodate", "日本一户建", "日本一戶建", "日本一戸建て"),
+  villaGalleryTitle: tr("Multi-Story Villa & Japan Ikkodate Templates", "多层别墅与日本一户建样板库", "多層別墅與日本一戶建樣板庫", "多層ヴィラ・日本一戸建てテンプレート"),
+  villaGalleryHint: tr("1-click loads all storeys, staircases, double-height voids, exterior features & zero-clipping furniture.", "一键载入全屋多层户型、楼梯、挑空中庭、庭院外立面与零穿模家具定制柜。", "一鍵載入全屋多層戶型、樓梯、挑空中庭、庭院外立面與零穿模傢俬訂造櫃。", "ワンクリックで全階間取り・階段・吹き抜け・外構・家具配置を一括生成します。"),
+  perFloorTitle: tr("Per-Floor Custom Floorplan Upload", "逐层上传自定义户型图", "逐層上傳自訂戶型圖", "階別カスタム間取り図アップロード"),
+  perFloorHint: tr("Upload separate floorplan images / PDF / DXF drawings for B1, 1F, 2F, 3F and set each floor's ceiling height.", "可为 B1 / 1F / 2F / 3F 分别上传独立平面图（图片 / PDF / DXF）并设置每层层高。", "可為 B1 / 1F / 2F / 3F 分別上傳獨立平面圖（圖片 / PDF / DXF）並設定每層樓高。", "B1・1F・2F・3Fごとに別々の間取り図（画像・PDF・DXF）と天井高を設定できます。"),
+  addFloor: tr("+ Add Floor", "+ 新增楼层", "+ 新增樓層", "+ 階を追加"),
+  addBasement: tr("+ Add B1", "+ 添加地下室 B1", "+ 添加地庫 B1", "+ 地下 B1 追加"),
+  ceilingH: tr("Ceiling height (m)", "本层层高（米）", "本層樓高（米）", "天井高（m）"),
+  uploadThisFloor: tr("Upload floorplan for this floor", "上传本层户型图（图 / PDF / DXF）", "上傳本層戶型圖（圖 / PDF / DXF）", "この階の間取り図をアップロード"),
+  replaceThisFloor: tr("Replace floorplan", "重新上传本层图纸", "重新上傳本層圖紙", "この階の図面を差し替え"),
+  uploadedOk: tr("Uploaded", "已识别", "已識別", "取込済"),
+  notUploadedYet: tr("Not uploaded yet", "待上传", "待上傳", "未登録"),
+  removeFloor: tr("Remove floor", "删除此层", "刪除此層", "この階を削除"),
+  floorsCount: tr("floors", "层", "層", "階建て"),
+  modeTemplate: tr("Villa Templates", "样板一键开局", "樣板一鍵開局", "テンプレートから選ぶ"),
+  modeCustomFloors: tr("Per-Floor Upload", "逐层上传图纸", "逐層上傳圖紙", "階別に図面アップロード"),
 };
 
 type PlanTab = "library" | "quick";
 type AreaBand = "all" | "s" | "m" | "l" | "xl";
+type VillaSourceMode = "template" | "custom_floors";
+
+type CustomFloorDraft = {
+  levelIndex: number;
+  ceilingHeightM: number;
+  plan?: ImportedFloorplan;
+  fileName?: string;
+};
+
+const BUILDING_TYPE_OPTIONS: Array<{ id: BuildingType; label: Record<string, string>; multiStory: boolean }> = [
+  { id: "apartment", label: EL.btApartment, multiStory: false },
+  { id: "duplex", label: EL.btDuplex, multiStory: true },
+  { id: "townhouse", label: EL.btTownhouse, multiStory: true },
+  { id: "villa", label: EL.btVilla, multiStory: true },
+  { id: "ikkodate", label: EL.btIkkodate, multiStory: true },
+];
+
+function shortFloorTag(levelIndex: number): string {
+  return levelIndex < 0 ? `B${Math.abs(levelIndex)}` : `${levelIndex + 1}F`;
+}
+
+function defaultDraftFloorsFor(bt: BuildingType): CustomFloorDraft[] {
+  if (bt === "duplex") {
+    return [
+      { levelIndex: 0, ceilingHeightM: 2.8 },
+      { levelIndex: 1, ceilingHeightM: 2.7 },
+    ];
+  }
+  if (bt === "townhouse") {
+    return [
+      { levelIndex: -1, ceilingHeightM: 2.75 },
+      { levelIndex: 0, ceilingHeightM: 3.2 },
+      { levelIndex: 1, ceilingHeightM: 3.0 },
+    ];
+  }
+  if (bt === "ikkodate") {
+    return [
+      { levelIndex: 0, ceilingHeightM: 2.6 },
+      { levelIndex: 1, ceilingHeightM: 2.6 },
+      { levelIndex: 2, ceilingHeightM: 2.4 },
+    ];
+  }
+  return [
+    { levelIndex: 0, ceilingHeightM: 3.0 },
+    { levelIndex: 1, ceilingHeightM: 2.8 },
+    { levelIndex: 2, ceilingHeightM: 2.5 },
+  ];
+}
+
+function buildCustomLevelsPayload(buildingType: BuildingType, drafts: CustomFloorDraft[]): LevelsSettings {
+  const sorted = [...drafts].sort((a, b) => a.levelIndex - b.levelIndex);
+  const slab = 0.22;
+  // Compute cumulative elevations anchored at 1F (levelIndex === 0 -> elevationM = 0)
+  const elevMap = new Map<number, number>();
+  elevMap.set(0, 0);
+  const above = sorted.filter((f) => f.levelIndex > 0);
+  let curUp = (sorted.find((f) => f.levelIndex === 0)?.ceilingHeightM ?? 2.8) + slab;
+  for (const f of above) {
+    elevMap.set(f.levelIndex, Math.round(curUp * 100) / 100);
+    curUp += f.ceilingHeightM + slab;
+  }
+  const below = sorted.filter((f) => f.levelIndex < 0).sort((a, b) => b.levelIndex - a.levelIndex);
+  let curDown = 0;
+  for (const f of below) {
+    curDown -= f.ceilingHeightM + slab;
+    elevMap.set(f.levelIndex, Math.round(curDown * 100) / 100);
+  }
+
+  const levels: FloorLevel[] = sorted.map((f, idx) => {
+    const hasUpper = idx < sorted.length - 1;
+    const stairSpec =
+      hasUpper && f.plan
+        ? defaultStairForFloorplan(f.plan, {
+            id: `stair-${f.levelIndex}`,
+            floorToFloorM: Math.round((f.ceilingHeightM + slab) * 100) / 100,
+          })
+        : undefined;
+    return {
+      id: `lvl-${f.levelIndex}`,
+      levelIndex: f.levelIndex,
+      label: levelLabelForIndex(f.levelIndex),
+      elevationM: elevMap.get(f.levelIndex) ?? 0,
+      ceilingHeightM: f.ceilingHeightM,
+      slabThicknessM: slab,
+      ...(f.plan ? { rooms: f.plan.rooms, doors: f.plan.doors, floorAreaM2: Math.round(f.plan.rooms.reduce((s, r) => s + r.area, 0) * 10) / 10 } : {}),
+      ...(f.fileName ? { uploadedPlanName: f.fileName } : {}),
+      ...(stairSpec ? { stairSpec } : {}),
+    };
+  });
+
+  return {
+    enabled: true,
+    activeLevelIndex: 0,
+    showStacked3D: true,
+    buildingType,
+    viewMode: "stacked",
+    showExteriorShell: true,
+    levels,
+  };
+}
 
 type FpSummary = { id: string; name: Record<string, string>; market?: string; area: number; bedrooms: number };
 type EstateSummary = { id: string; market: string; kind: string; name: Record<string, string>; town: Record<string, string>; keys: string; moveIn: string; households: number; layouts: { floorplanId: string; flatType: Record<string, string>; units: number }[] };
@@ -78,6 +211,20 @@ export default function NewHome() {
   const [libRegion, setLibRegion] = useState<EstateRegion | "ALL">("ALL");
   const [libBeds, setLibBeds] = useState<number | "all" | "4+">("all");
   const [libArea, setLibArea] = useState<AreaBand>("all");
+  // Villa Stage A: Building type, built-in multi-story templates & per-floor custom floorplan upload
+  const [buildingType, setBuildingType] = useState<BuildingType>("apartment");
+  const [villaSourceMode, setVillaSourceMode] = useState<VillaSourceMode>("template");
+  const [selectedVillaId, setSelectedVillaId] = useState<string | null>(null);
+  const [previewLevelIdx, setPreviewLevelIdx] = useState<number>(0);
+  const [customFloors, setCustomFloors] = useState<CustomFloorDraft[]>(() => defaultDraftFloorsFor("villa"));
+  const [activeFloorTab, setActiveFloorTab] = useState<number>(0);
+  const [importTargetLevel, setImportTargetLevel] = useState<number | null>(null);
+
+  const isMultiStory = buildingType !== "apartment";
+  const activeVillaTemplate = useMemo(
+    () => (selectedVillaId ? findVillaTemplate(selectedVillaId) ?? null : null),
+    [selectedVillaId],
+  );
 
   const filteredEstatePlans = useMemo(() => {
     const areaRange =
@@ -104,6 +251,75 @@ export default function NewHome() {
     setPreview(entry.floorplan);
     setProject(entry.estateName[lang]);
     if (MARKETS.some((m) => m.code === entry.market)) setMarket(entry.market);
+    if (entry.villaTemplateId) {
+      setSelectedVillaId(entry.villaTemplateId);
+      setPreviewLevelIdx(0);
+    } else {
+      setSelectedVillaId(null);
+    }
+  }
+
+  function pickVillaTemplate(tpl: VillaTemplate) {
+    setEstateId(null);
+    setSelectedVillaId(tpl.id);
+    setVillaSourceMode("template");
+    setChoice({ kind: "sample", id: tpl.id });
+    setPreviewLevelIdx(0);
+    setPreview(tpl.baseFloorplan);
+    setProject(tpl.name[lang]);
+    if (MARKETS.some((m) => m.code === tpl.market)) setMarket(tpl.market);
+  }
+
+  function handleSelectBuildingType(next: BuildingType) {
+    setBuildingType(next);
+    if (next === "apartment") {
+      if (selectedVillaId) {
+        setSelectedVillaId(null);
+        setChoice({ kind: "sample", id: "sg-hdb-4rm" });
+      }
+      return;
+    }
+    setCustomFloors((prev) => (prev.some((f) => f.plan) ? prev : defaultDraftFloorsFor(next)));
+    setActiveFloorTab(0);
+    // Auto-preselect the most relevant multi-story villa template for the selected building type
+    const preferred =
+      VILLA_TEMPLATES.find((t) => t.buildingType === next) ??
+      (next === "duplex" ? VILLA_TEMPLATES[1] : VILLA_TEMPLATES[0]);
+    if (villaSourceMode === "template" && preferred) {
+      pickVillaTemplate(preferred);
+    }
+  }
+
+  function addCustomFloor(basement = false) {
+    setCustomFloors((prev) => {
+      if (prev.length >= 6) return prev;
+      if (basement) {
+        const minIdx = Math.min(...prev.map((f) => f.levelIndex));
+        const nextIdx = minIdx <= -1 ? minIdx - 1 : -1;
+        if (nextIdx < -2 || prev.some((f) => f.levelIndex === nextIdx)) return prev;
+        setActiveFloorTab(nextIdx);
+        return [{ levelIndex: nextIdx, ceilingHeightM: 2.75 }, ...prev].sort((a, b) => a.levelIndex - b.levelIndex);
+      }
+      const maxIdx = Math.max(...prev.map((f) => f.levelIndex));
+      const nextIdx = maxIdx + 1;
+      if (nextIdx > 4) return prev;
+      setActiveFloorTab(nextIdx);
+      return [...prev, { levelIndex: nextIdx, ceilingHeightM: 2.7 }].sort((a, b) => a.levelIndex - b.levelIndex);
+    });
+  }
+
+  function removeCustomFloor(levelIndex: number) {
+    if (levelIndex === 0) return;
+    setCustomFloors((prev) => {
+      const next = prev.filter((f) => f.levelIndex !== levelIndex);
+      if (activeFloorTab === levelIndex) setActiveFloorTab(0);
+      return next;
+    });
+  }
+
+  function updateCustomFloorCeiling(levelIndex: number, ceilingHeightM: number) {
+    const safeH = Number.isFinite(ceilingHeightM) ? Math.max(2.2, Math.min(4.5, ceilingHeightM)) : 2.8;
+    setCustomFloors((prev) => prev.map((f) => (f.levelIndex === levelIndex ? { ...f, ceilingHeightM: safeH } : f)));
   }
 
   useEffect(() => {
@@ -149,16 +365,35 @@ export default function NewHome() {
     setBusy(true);
     setError("");
     try {
+      const useCustomMultiFloor = isMultiStory && villaSourceMode === "custom_floors";
+      const groundDraft = customFloors.find((f) => f.levelIndex === 0) ?? customFloors.find((f) => f.plan);
+      const customLevels = useCustomMultiFloor ? buildCustomLevelsPayload(buildingType, customFloors) : undefined;
+      const effectiveImported = useCustomMultiFloor
+        ? groundDraft?.plan
+        : choice.kind === "import"
+          ? choice.plan
+          : undefined;
+      const effectiveVillaId = !useCustomMultiFloor
+        ? (selectedVillaId ?? (choice.kind === "sample" && findVillaTemplate(choice.id) ? choice.id : undefined))
+        : undefined;
+      const effectiveFloorplanId = effectiveImported
+        ? null
+        : useCustomMultiFloor
+          ? null
+          : effectiveVillaId ?? (choice.kind === "sample" ? choice.id : null);
+
       const res = await fetch("/api/homes", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           name: name.trim(), market, lang,
-          floorplanId: choice.kind === "sample" ? choice.id : null,
-          importedFloorplan: choice.kind === "import" ? choice.plan : undefined,
+          floorplanId: effectiveFloorplanId,
+          importedFloorplan: effectiveImported,
+          ...(effectiveVillaId ? { villaTemplateId: effectiveVillaId } : {}),
+          ...(customLevels ? { initialLevels: customLevels } : {}),
           access, units, household, north,
           moveIn: moveIn || undefined, project: project.trim() || undefined,
-          estateId: estateId && choice.kind === "sample" ? estateId : undefined,
+          estateId: estateId && choice.kind === "sample" && !effectiveVillaId && !useCustomMultiFloor ? estateId : undefined,
         }),
       });
       const data = await res.json();
@@ -186,13 +421,32 @@ export default function NewHome() {
   }
 
   const chips = t("styleChips").split("|");
-  const doors = preview?.doors.length ?? 0;
-  const bedrooms = preview?.rooms.filter((r) => r.kind === "bedroom").length ?? 0;
+  const effectivePreview = useMemo(() => {
+    if (isMultiStory && villaSourceMode === "custom_floors") {
+      const activeDraft = customFloors.find((f) => f.levelIndex === activeFloorTab);
+      return activeDraft?.plan ?? null;
+    }
+    if (activeVillaTemplate) {
+      return resolveLevelFloorplan(activeVillaTemplate.baseFloorplan, activeVillaTemplate.levels, previewLevelIdx);
+    }
+    return preview;
+  }, [isMultiStory, villaSourceMode, customFloors, activeFloorTab, activeVillaTemplate, previewLevelIdx, preview]);
+  const doors = effectivePreview?.doors.length ?? 0;
+  const bedrooms = effectivePreview?.rooms.filter((r) => r.kind === "bedroom").length ?? 0;
+  const activeDraftFloor = customFloors.find((f) => f.levelIndex === activeFloorTab) ?? customFloors[0];
 
   return (
     <div className="page">
       {importOpen && (
-        <FloorplanImport lang={lang} units={units} onClose={() => setImportOpen(false)} onSave={async (plan) => {
+        <FloorplanImport lang={lang} units={units} onClose={() => { setImportOpen(false); setImportTargetLevel(null); }} onSave={async (plan) => {
+          if (importTargetLevel !== null) {
+            setCustomFloors((prev) =>
+              prev.map((f) => (f.levelIndex === importTargetLevel ? { ...f, plan, fileName: plan.name[lang] || plan.source } : f)),
+            );
+            setImportTargetLevel(null);
+            setImportOpen(false);
+            return true;
+          }
           setChoice({ kind: "import", plan });
           setImportOpen(false);
           return true;
@@ -221,6 +475,173 @@ export default function NewHome() {
 
           <section className="soft-card step" aria-labelledby="step1">
             <div className="step-head"><span className="step-no">1</span><h2 id="step1">{t("stepPlan")}</h2></div>
+            {/* Villa Stage A: Residence Type Selector (平层公寓 | 复式跃层 | 联排别墅 | 独栋别墅 | 日本一户建) */}
+            <div className="btype-bar" role="group" aria-label={EL.btypeLabel[lang]} data-testid="building-type-selector">
+              <span className="btype-label muted tiny">{EL.btypeLabel[lang]}</span>
+              <div className="chip-row btype-chips">
+                {BUILDING_TYPE_OPTIONS.map((opt) => (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    className={`chip-btn btype-chip${buildingType === opt.id ? " active" : ""}`}
+                    aria-pressed={buildingType === opt.id}
+                    data-testid={`btype-${opt.id}`}
+                    onClick={() => handleSelectBuildingType(opt.id)}
+                  >
+                    {opt.label[lang]}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {isMultiStory ? (
+              <div className="villa-onboard" data-testid="villa-onboarding-panel">
+                <SegmentedTabs
+                  value={villaSourceMode}
+                  onChange={(m) => {
+                    setVillaSourceMode(m);
+                    if (m === "template" && !selectedVillaId) {
+                      const preferred = VILLA_TEMPLATES.find((vt) => vt.buildingType === buildingType) ?? VILLA_TEMPLATES[0];
+                      pickVillaTemplate(preferred);
+                    }
+                  }}
+                  ariaLabel={EL.villaGalleryTitle[lang]}
+                  compact
+                  items={[
+                    { id: "template", label: EL.modeTemplate[lang], badge: VILLA_TEMPLATES.length, testId: "villa-mode-template" },
+                    { id: "custom_floors", label: EL.modeCustomFloors[lang], badge: customFloors.length, testId: "villa-mode-custom" },
+                  ]}
+                />
+
+                {villaSourceMode === "template" ? (
+                  <div className="villa-tpl-section" data-testid="villa-templates-gallery">
+                    <div className="villa-section-head">
+                      <b>{EL.villaGalleryTitle[lang]}</b>
+                      <small className="muted">{EL.villaGalleryHint[lang]}</small>
+                    </div>
+                    <div className="sample-grid villa-tpl-grid">
+                      {VILLA_TEMPLATES.map((tpl) => {
+                        const picked = selectedVillaId === tpl.id;
+                        return (
+                          <button
+                            key={tpl.id}
+                            type="button"
+                            className={`sample estate-lib-card villa-tpl-card${picked ? " picked" : ""}`}
+                            aria-pressed={picked}
+                            data-testid={`villa-template-${tpl.id}`}
+                            onClick={() => pickVillaTemplate(tpl)}
+                          >
+                            <div className="row-between">
+                              <span className="chip plain">{tpl.country}</span>
+                              <span className="chip villa-floor-badge">{tpl.floorBadge[lang]}</span>
+                            </div>
+                            <b>{tpl.name[lang]}</b>
+                            <small className="estate-lib-tag">
+                              {fmtArea(tpl.totalAreaM2, units)} · {tpl.levels.levels.length} {EL.floorsCount[lang]} · {tpl.city[lang]}
+                            </small>
+                            <small className="muted">{tpl.highlights[lang]}</small>
+                            {picked && <span className="chip ok estate-picked-badge">✓ {EL.selected[lang]}</span>}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                ) : (
+                  <div className="per-floor-panel" data-testid="per-floor-upload-panel">
+                    <div className="villa-section-head">
+                      <b>{EL.perFloorTitle[lang]}</b>
+                      <small className="muted">{EL.perFloorHint[lang]}</small>
+                    </div>
+                    <div className="per-floor-tabs-bar">
+                      <div className="chip-row" role="tablist" aria-label={EL.perFloorTitle[lang]}>
+                        {customFloors.map((fl) => (
+                          <button
+                            key={fl.levelIndex}
+                            type="button"
+                            role="tab"
+                            aria-selected={activeFloorTab === fl.levelIndex}
+                            className={`chip-btn floor-tab-btn${activeFloorTab === fl.levelIndex ? " active" : ""}`}
+                            data-testid={`floor-tab-${fl.levelIndex}`}
+                            onClick={() => setActiveFloorTab(fl.levelIndex)}
+                          >
+                            <span>{shortFloorTag(fl.levelIndex)}</span>
+                            <span className={`floor-dot${fl.plan ? " ok" : ""}`} aria-hidden="true" />
+                          </button>
+                        ))}
+                      </div>
+                      <div className="per-floor-add-btns">
+                        {!customFloors.some((f) => f.levelIndex < 0) && (
+                          <button type="button" className="btn-pill ghost small" data-testid="add-basement-btn" onClick={() => addCustomFloor(true)}>
+                            {EL.addBasement[lang]}
+                          </button>
+                        )}
+                        <button type="button" className="btn-pill ghost small" data-testid="add-floor-btn" onClick={() => addCustomFloor(false)} disabled={customFloors.length >= 6}>
+                          {EL.addFloor[lang]}
+                        </button>
+                      </div>
+                    </div>
+
+                    {activeDraftFloor && (
+                      <div className="per-floor-editor" data-testid={`floor-editor-${activeDraftFloor.levelIndex}`}>
+                        <div className="row-between per-floor-editor-head">
+                          <div className="per-floor-editor-title">
+                            <b>{levelLabelForIndex(activeDraftFloor.levelIndex)[lang]}</b>
+                            <span className={`chip ${activeDraftFloor.plan ? "ok" : "plain"}`}>
+                              {activeDraftFloor.plan
+                                ? `${EL.uploadedOk[lang]} · ${activeDraftFloor.plan.rooms.length} ${t("statRooms")}`
+                                : EL.notUploadedYet[lang]}
+                            </span>
+                          </div>
+                          {activeDraftFloor.levelIndex !== 0 && (
+                            <button
+                              type="button"
+                              className="link-btn small"
+                              onClick={() => removeCustomFloor(activeDraftFloor.levelIndex)}
+                            >
+                              {EL.removeFloor[lang]}
+                            </button>
+                          )}
+                        </div>
+                        <div className="per-floor-controls">
+                          <label className="field per-floor-ceil-field">
+                            <span>{EL.ceilingH[lang]}</span>
+                            <input
+                              type="number"
+                              step={0.05}
+                              min={2.2}
+                              max={4.5}
+                              value={activeDraftFloor.ceilingHeightM}
+                              data-testid={`floor-ceiling-${activeDraftFloor.levelIndex}`}
+                              onChange={(e) => updateCustomFloorCeiling(activeDraftFloor.levelIndex, Number(e.target.value))}
+                            />
+                          </label>
+                          <button
+                            type="button"
+                            className={`drop-zone per-floor-drop${activeDraftFloor.plan ? " done" : ""}`}
+                            data-testid={`floor-upload-btn-${activeDraftFloor.levelIndex}`}
+                            onClick={() => {
+                              setImportTargetLevel(activeDraftFloor.levelIndex);
+                              setImportOpen(true);
+                            }}
+                          >
+                            <span className="drop-icon"><Icon name="upload" size={22} /></span>
+                            <span>
+                              <b>
+                                {activeDraftFloor.plan
+                                  ? `${EL.replaceThisFloor[lang]} · ${activeDraftFloor.fileName ?? activeDraftFloor.plan.name[lang]}`
+                                  : EL.uploadThisFloor[lang]}
+                              </b>
+                              <small>{t("dropPlanHint")}</small>
+                            </span>
+                          </button>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
+            ) : (
+            <>
             {/* Stage 11: Searchable Estate Floorplan Library ("小区户型库") vs Upload/Quick Samples */}
             <SegmentedTabs
               value={planTab}
@@ -378,6 +799,8 @@ export default function NewHome() {
                 </div>
               </>
             )}
+            </>
+            )}
           </section>
 
           <section className="soft-card step" aria-labelledby="step2">
@@ -488,15 +911,30 @@ export default function NewHome() {
           <div className="dark-card plan-preview">
             <div className="row-between">
               <b className="serif">{t("preview")}</b>
-              {preview && <span className="chip ok">{count(preview.rooms.length, t("roomsN"), lang)} · {fmtArea(toOutline(preview).area, units)}</span>}
+              {effectivePreview && <span className="chip ok">{count(effectivePreview.rooms.length, t("roomsN"), lang)} · {fmtArea(toOutline(effectivePreview).area, units)}</span>}
             </div>
+            {activeVillaTemplate && (!isMultiStory || villaSourceMode === "template") && (
+              <div className="chip-row villa-preview-floors" role="group" aria-label="preview floor">
+                {activeVillaTemplate.levels.levels.map((lvl) => (
+                  <button
+                    key={lvl.levelIndex}
+                    type="button"
+                    className={`chip-btn${previewLevelIdx === lvl.levelIndex ? " active" : ""}`}
+                    aria-pressed={previewLevelIdx === lvl.levelIndex}
+                    onClick={() => setPreviewLevelIdx(lvl.levelIndex)}
+                  >
+                    {shortFloorTag(lvl.levelIndex)} · {lvl.ceilingHeightM}m
+                  </button>
+                ))}
+              </div>
+            )}
             <div className="plan-preview-canvas">
-              {preview ? <PlanOutlineSvg outline={toOutline(preview)} label={preview.name[lang]} /> : <div className="preview-empty"><Kanshan mood="idle" size={96} /><p>{t("noPreview")}</p></div>}
-              {preview && <NorthArrow deg={north} lang={lang} onChange={(d) => setNorth(d ?? undefined)} />}
+              {effectivePreview ? <PlanOutlineSvg outline={toOutline(effectivePreview)} label={effectivePreview.name[lang]} /> : <div className="preview-empty"><Kanshan mood="idle" size={96} /><p>{t("noPreview")}</p></div>}
+              {effectivePreview && <NorthArrow deg={north} lang={lang} onChange={(d) => setNorth(d ?? undefined)} />}
             </div>
-            {preview && (
+            {effectivePreview && (
               <div className="stat-tiles">
-                <div><small>{t("statRooms")}</small><b>{preview.rooms.length}</b></div>
+                <div><small>{t("statRooms")}</small><b>{effectivePreview.rooms.length}</b></div>
                 <div><small>{t("statBedrooms")}</small><b>{bedrooms}</b></div>
                 <div><small>{t("statDoors")}</small><b>{doors}</b></div>
               </div>

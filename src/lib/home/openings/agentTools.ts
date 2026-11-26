@@ -138,7 +138,7 @@ export const OPENINGS_LEVELS_TOOL_DEFS: ToolDef[] = [
           enable_duplex: { type: "boolean", description: "Enable multi-level duplex mode (default true)" },
           include_basement: { type: "boolean", description: "Also include Basement B1 level (default false)" },
           active_level_index: { type: "number", description: "Floor level to switch to (-1 = B1, 0 = 1F, 1 = 2F)" },
-          stair_kind: { type: "string", enum: STAIR_KINDS, description: "Staircase shape: straight, l_shaped, or u_shaped" },
+          stair_kind: { type: "string", enum: STAIR_KINDS, description: "Staircase shape: straight, l_shaped, u_shaped, or spiral" },
           width_m: { type: "number", description: "Clear stair width in metres (0.75–1.8, default 1.0)" },
           floor_to_floor_m: { type: "number", description: "Floor-to-floor vertical rise in metres (2.4–4.5, default 3.0)" },
           target_riser_mm: { type: "number", description: "Target riser height h in mm (140–210, default 168)" },

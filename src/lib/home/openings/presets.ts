@@ -340,6 +340,9 @@ export function sanitizeOpening(raw: unknown, index: number, fp?: Floorplan, def
     hasScreenMesh: isDoorKind(kind) ? false : typeof r.hasScreenMesh === "boolean" ? r.hasScreenMesh : d.hasScreenMesh,
     cornerPosts,
     floorLevel,
+    ...(typeof r.villaLevelIndex === "number" && Number.isFinite(r.villaLevelIndex)
+      ? { villaLevelIndex: Math.round(clamp(r.villaLevelIndex, -2, 5)) }
+      : {}),
     removeOldWindow: typeof r.removeOldWindow === "boolean" ? r.removeOldWindow : Boolean(d.removeOldWindow),
     ...(typeof r.needsCrane === "boolean" ? { needsCrane: r.needsCrane } : {}),
     waterproofSealant: typeof r.waterproofSealant === "boolean" ? r.waterproofSealant : Boolean(d.waterproofSealant),

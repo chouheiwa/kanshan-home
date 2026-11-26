@@ -11,12 +11,15 @@
 // 不再有进程内的队列，所以长时间的智能体回合不会挡住其他写入，也可以多进程运行。
 import crypto from "node:crypto";
 import { db, planKey, transaction } from "../db";
-import { DEFAULT_FLOORPLAN } from "./floorplan";
+import { DEFAULT_FLOORPLAN, designFloorplan } from "./floorplan";
 import { detachCabinetRoomRefs } from "./cabinet/presets"; // Stage 3
 import { detachCeilingWallRoomRefs } from "./ceilingWall/presets"; // Stage 5
+import { buildInitialVillaDesign, mergeLevelsSettings } from "./levels"; // Villa Stage A
+import type { LevelsSettings } from "./levels/types";
 import { detachOpeningRoomRefs } from "./openings/presets"; // Stage 8
 import { projectKey } from "./pool";
-import { HOME_FIELDS, type Design, type FactoryTemplate, type Home, type ImportedFloorplan, type Lang, type RfqSnapshot } from "./types";
+import { HOME_FIELDS, type Design, type FactoryTemplate, type Home, type ImportedFloorplan, type Lang, type Placement, type RfqSnapshot } from "./types";
+import type { CabinetSettings } from "./cabinet/types";
 import type { GroupMember, GroupOrder } from "./groupOrder";
 import type { GroupFactoryQuote } from "./groupQuote";
 
@@ -371,9 +374,56 @@ function homeFromDesign(d: Design, name?: string): Home {
   return h;
 }
 
-export async function createHome(input: { name: string; market: string; lang: Lang; floorplanId: string | null; importedFloorplan?: ImportedFloorplan; access?: Home["access"]; title?: string; moveIn?: string; project?: string; estateId?: string; units?: Home["units"]; household?: Home["household"]; north?: number; ownerSid?: string; userId?: string; isDemo?: boolean }) {
-  const d = await createDesign(input.market, input.lang, input.floorplanId, input.importedFloorplan, { name: input.name, title: input.title });
-  if (input.access || input.moveIn || input.project || input.estateId || input.units || input.household || input.north !== undefined)
+export async function createHome(input: {
+  name: string;
+  market: string;
+  lang: Lang;
+  floorplanId: string | null;
+  importedFloorplan?: ImportedFloorplan;
+  access?: Home["access"];
+  title?: string;
+  moveIn?: string;
+  project?: string;
+  estateId?: string;
+  units?: Home["units"];
+  household?: Home["household"];
+  north?: number;
+  ownerSid?: string;
+  userId?: string;
+  isDemo?: boolean;
+  /** Villa Stage A: optional multi-story initial LevelsSettings (e.g., per-floor custom floorplan upload). */
+  initialLevels?: LevelsSettings;
+  /** Villa Stage A: optional built-in multi-story villa template ID; populates levels, placements & cabinets atomically. */
+  villaTemplateId?: string;
+  initialPlacements?: Placement[];
+  initialCabinets?: CabinetSettings;
+}) {
+  const villaSeed = input.villaTemplateId ? buildInitialVillaDesign(input.villaTemplateId) : null;
+  const effectiveFloorplanId = input.importedFloorplan
+    ? null
+    : (input.floorplanId ?? (villaSeed ? villaSeed.template.id : null));
+  const d = await createDesign(input.market, input.lang, effectiveFloorplanId, input.importedFloorplan, { name: input.name, title: input.title });
+  const baseFp = d.awaitingFloorplan ? undefined : designFloorplan(d);
+  const resolvedLevels = input.initialLevels
+    ? mergeLevelsSettings(undefined, input.initialLevels, baseFp)
+    : villaSeed
+      ? mergeLevelsSettings(undefined, villaSeed.levels, baseFp)
+      : undefined;
+  const resolvedPlacements = input.initialPlacements ?? villaSeed?.placements;
+  const resolvedCabinets = input.initialCabinets ?? villaSeed?.cabinets;
+
+  if (
+    input.access ||
+    input.moveIn ||
+    input.project ||
+    input.estateId ||
+    input.units ||
+    input.household ||
+    input.north !== undefined ||
+    resolvedLevels ||
+    resolvedPlacements?.length ||
+    resolvedCabinets
+  ) {
     await updateDesign(d.id, (x) => ({
       ...x,
       ...(input.north !== undefined ? { north: input.north } : {}),
@@ -383,7 +433,11 @@ export async function createHome(input: { name: string; market: string; lang: La
       ...(input.moveIn ? { moveIn: input.moveIn } : {}),
       ...(input.project ? { project: input.project } : {}),
       ...(input.estateId ? { estateId: input.estateId } : {}),
+      ...(resolvedLevels ? { levels: resolvedLevels } : {}),
+      ...(resolvedPlacements?.length ? { placements: resolvedPlacements } : {}),
+      ...(resolvedCabinets ? { cabinets: resolvedCabinets } : {}),
     }));
+  }
   if (input.ownerSid || input.userId || input.isDemo) {
     await updateHome(d.homeId!, (h) => ({
       ...h,

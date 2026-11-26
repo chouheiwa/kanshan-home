@@ -31,19 +31,41 @@ export type MarkedPdfOptions = {
 
 const ROOM_FILL: Record<Room["kind"], [number, number, number]> = {
   living: [0.97, 0.95, 0.90],
+  dining: [0.965, 0.945, 0.90],
   bedroom: [0.93, 0.95, 0.98],
+  washitsu: [0.93, 0.955, 0.90],
+  study: [0.935, 0.945, 0.975],
   kitchen: [0.98, 0.93, 0.89],
   bathroom: [0.89, 0.96, 0.96],
+  laundry: [0.90, 0.955, 0.965],
   balcony: [0.92, 0.97, 0.92],
+  terrace: [0.915, 0.965, 0.915],
+  courtyard: [0.90, 0.965, 0.90],
+  basement: [0.925, 0.93, 0.94],
+  garage: [0.915, 0.92, 0.93],
+  genkan: [0.945, 0.935, 0.92],
+  stairwell: [0.93, 0.93, 0.93],
+  void: [0.95, 0.97, 0.99],
   other: [0.95, 0.95, 0.94],
 };
 
 const KIND_ASCII: Record<Room["kind"], string> = {
   living: "Living",
+  dining: "Dining",
   bedroom: "Bedroom",
+  washitsu: "Washitsu",
+  study: "Study",
   kitchen: "Kitchen",
   bathroom: "Bathroom",
+  laundry: "Laundry",
   balcony: "Balcony",
+  terrace: "Terrace",
+  courtyard: "Courtyard",
+  basement: "Basement",
+  garage: "Garage",
+  genkan: "Genkan",
+  stairwell: "Stairwell",
+  void: "Void",
   other: "Room",
 };
 

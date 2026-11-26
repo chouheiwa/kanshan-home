@@ -269,7 +269,7 @@ export function checkAccess(placements: Placement[], access: Access = DEFAULT_AC
 }
 
 /** 接口统一返回：预算 + 合规 / 送货 / 尺寸 / 气候 / 检疫等检查 */
-export function report(d: { placements: Placement[]; market: string; access?: Access; floorplanId?: string; quotes?: FactoryQuote[]; importedFloorplan?: ImportedFloorplan; awaitingFloorplan?: true; units?: Units; household?: Household; electric?: { shelterRoomId?: string }; north?: number; cabinets?: CabinetSettings }) {
+export function report(d: { placements: Placement[]; market: string; access?: Access; floorplanId?: string; quotes?: FactoryQuote[]; importedFloorplan?: ImportedFloorplan; awaitingFloorplan?: true; units?: Units; household?: Household; electric?: { shelterRoomId?: string }; north?: number; cabinets?: CabinetSettings; levels?: import("./levels/types").LevelsSettings }) {
   return {
     budget: computeBudget(d.placements, d.market, d.quotes, d.cabinets),
     compliance: [...checkCompliance(d.placements, d.market), ...checkAccess(d.placements, d.access, unitsOf(d)), ...checkRules(d)],

@@ -32,10 +32,21 @@ const EDGE_INSET_M = 0.15;
 const HEAT_W_M2: Record<Room["kind"], number> = {
   bathroom: 110,
   living: 95,
+  dining: 90,
   bedroom: 80,
+  washitsu: 80,
+  study: 85,
+  basement: 95,
   kitchen: 70,
+  laundry: 70,
+  genkan: 65,
   other: 80,
   balcony: 0,
+  terrace: 0,
+  courtyard: 0,
+  garage: 0,
+  stairwell: 0,
+  void: 0,
 };
 
 export function isHeatingRecommended(market: string): boolean {
