@@ -7,7 +7,29 @@ import type { Lang } from "@/lib/home/types";
 import { fmtArea } from "@/lib/home/units";
 import { appendDemoQuery } from "@/lib/home/demoScript"; // Demo Mode
 import { useActionDialog } from "./ActionDialog";
+import { ZhihuInsightsCard } from "./ZhihuInsightsCard";
 import { Brand, Icon, LangSwitch, PlanOutlineSvg, ago, checkLabel, count, displayHomeName, money, useLang, type IconName, type Translate } from "./ui";
+
+const QUICK_TRY_COPY = {
+  pill: {
+    en: "⚡ 30s Quick Try (No Login · 3D + Foshan Factory Loop)",
+    "zh-Hans": "⚡ 30 秒极速体验（免登录 3D + 工厂闭环）",
+    "zh-Hant": "⚡ 30 秒極速體驗（免登入 3D + 工廠閉環）",
+    ja: "⚡ 30秒クイック体験（ログイン不要・3D＋工場連携）",
+  },
+  opening: {
+    en: "Launching 30s Guided Tour…",
+    "zh-Hans": "正在进入 30 秒免登录体验…",
+    "zh-Hant": "正在進入 30 秒免登入體驗…",
+    ja: "30秒ツアーを起動中…",
+  },
+  hint: {
+    en: "1-click read-only live 3D studio walkthrough — zero sign-up required",
+    "zh-Hans": "一键直达只读 3D 示范方案与佛山工厂闭环，无需注册",
+    "zh-Hant": "一鍵直達唯讀 3D 示範方案與佛山工廠閉環，無需註冊",
+    ja: "登録不要・ワンクリックで3Dスタジオと工場連携を体験",
+  },
+} satisfies Record<string, Record<Lang, string>>;
 
 const latestPlan = (h: HomeSummary) => [...h.plans].sort((a, b) => b.updatedAt - a.updatedAt)[0] as PlanSummary | undefined;
 const planTitle = (h: HomeSummary, p: PlanSummary, t: Translate) => p.title || `${t("plan")} ${h.plans.indexOf(p) + 1}`;
@@ -349,6 +371,22 @@ export default function HomesPage() {
                   <span>{launching === "guided-demo" ? t("heroOpeningGuidedDemo") : t("heroCtaGuidedDemo")}</span>
                 </button>
               </div>
+              {/* S3 Frictionless 30-Second Quick-Try Entry */}
+              <div className="s3-zhihu-quicktry-row">
+                <button
+                  type="button"
+                  className="s3-zhihu-quicktry-pill"
+                  disabled={launching !== null}
+                  data-testid="hero-quick-try-btn"
+                  onClick={() => void openGuidedDemo()}
+                >
+                  <span className="s3-zhihu-quicktry-text">
+                    {launching === "guided-demo" ? QUICK_TRY_COPY.opening[lang] : QUICK_TRY_COPY.pill[lang]}
+                  </span>
+                  <span className="s3-zhihu-quicktry-arrow" aria-hidden="true">→</span>
+                </button>
+                <span className="s3-zhihu-quicktry-hint">{QUICK_TRY_COPY.hint[lang]}</span>
+              </div>
               <div className="kh-hero-badges">
                 <span>
                   <Icon name="plan" size={14} /> {t("heroBadge1")}
@@ -427,6 +465,9 @@ export default function HomesPage() {
             </div>
           </div>
         </section>
+
+        {/* Section 2.5: Zhihu S3 4-API Ecosystem Insights Strip (#FFFFFF band) */}
+        <ZhihuInsightsCard lang={lang} />
 
         {/* Section 3: My Projects (#FFFFFF band) */}
         <section id="projects" className="kh-band kh-band-white" aria-labelledby="homes-h">
