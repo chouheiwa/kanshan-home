@@ -248,6 +248,12 @@ const MIGRATIONS: ((db: DatabaseSync) => void)[] = [
       CREATE INDEX IF NOT EXISTS factory_order_events_order ON factory_order_events (order_id, created_at DESC);
     `);
   },
+  // 15：房屋表增加 user_id 归属列与索引，支持登录用户与匿名访客双通道多评委并发隔离
+  (db) => {
+    const cols = new Set(db.prepare("PRAGMA table_info(homes)").all().map((r) => String(r.name)));
+    if (!cols.has("user_id")) db.exec("ALTER TABLE homes ADD COLUMN user_id TEXT;");
+    db.exec("CREATE INDEX IF NOT EXISTS idx_homes_user_id ON homes (user_id);");
+  },
 ];
 
 /** 当前数据库版本（迁移的个数） */
@@ -321,6 +327,8 @@ export function db(): DatabaseSync {
   if (file !== ":memory:") fs.mkdirSync(path.dirname(file), { recursive: true });
   const conn = new DatabaseSync(file, { timeout: 5000 }); // 别的进程（脚本）在写时最多等 5 秒
   if (file !== ":memory:") conn.exec("PRAGMA journal_mode = WAL");
+  conn.exec("PRAGMA busy_timeout = 5000");
+  conn.exec("PRAGMA foreign_keys = ON");
   conn.exec("PRAGMA synchronous = NORMAL");
   conn.exec("PRAGMA temp_store = MEMORY");
   conn.exec("PRAGMA cache_size = -16000");

@@ -10,7 +10,6 @@ const nextConfig: NextConfig = {
     return [
       { source: "/models/:path*", headers: IMMUTABLE_CACHE },
       { source: "/hdri/:path*", headers: IMMUTABLE_CACHE },
-      { source: "/kanshan/:path*", headers: IMMUTABLE_CACHE },
     ];
   },
 };

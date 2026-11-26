@@ -96,8 +96,8 @@ function readHome(id: string): { home: Home; version: number } | null {
 }
 
 function writeHomeRow(h: Home, version: number) {
-  db().prepare("INSERT OR REPLACE INTO homes (id, market, project_key, estate_id, owner_sid, is_demo, created_at, updated_at, data, version) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
-    .run(h.id, h.market, projectKey(h.project) || null, h.estateId ?? null, h.ownerSid ?? null, h.isDemo ? 1 : 0, h.createdAt, h.updatedAt ?? null, JSON.stringify(h), version);
+  db().prepare("INSERT OR REPLACE INTO homes (id, market, project_key, estate_id, owner_sid, user_id, is_demo, created_at, updated_at, data, version) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
+    .run(h.id, h.market, projectKey(h.project) || null, h.estateId ?? null, h.ownerSid ?? null, h.userId ?? null, h.isDemo ? 1 : 0, h.createdAt, h.updatedAt ?? null, JSON.stringify(h), version);
 }
 
 /** 写方案行。有房屋时去掉房屋字段，记下摆放所在的户型版本；没有房屋的旧方案原样保存。 */
@@ -247,7 +247,7 @@ export async function saveDesign(d: Design) {
   });
 }
 
-type CreateOptions = { homeId?: string; title?: string; name?: string };
+type CreateOptions = { homeId?: string; title?: string; name?: string; ownerSid?: string; userId?: string };
 
 /** 新方案。没给 homeId 时同时建一间房屋（脚本和旧接口走这条路）。 */
 export async function createDesign(market: string, lang: Lang, floorplanId: string | null = DEFAULT_FLOORPLAN, importedFloorplan?: ImportedFloorplan, opts: CreateOptions = {}): Promise<Design> {
@@ -264,6 +264,8 @@ export async function createDesign(market: string, lang: Lang, floorplanId: stri
   if (opts.homeId) home = readHome(opts.homeId)?.home ?? null;
   else {
     home = homeFromDesign(d, opts.name);
+    if (opts.ownerSid) home.ownerSid = opts.ownerSid;
+    if (opts.userId) home.userId = opts.userId;
     home.updatedAt = d.createdAt;
   }
   if (!home) throw new Error("Home not found.");
@@ -369,7 +371,7 @@ function homeFromDesign(d: Design, name?: string): Home {
   return h;
 }
 
-export async function createHome(input: { name: string; market: string; lang: Lang; floorplanId: string | null; importedFloorplan?: ImportedFloorplan; access?: Home["access"]; title?: string; moveIn?: string; project?: string; estateId?: string; units?: Home["units"]; household?: Home["household"]; north?: number; ownerSid?: string; isDemo?: boolean }) {
+export async function createHome(input: { name: string; market: string; lang: Lang; floorplanId: string | null; importedFloorplan?: ImportedFloorplan; access?: Home["access"]; title?: string; moveIn?: string; project?: string; estateId?: string; units?: Home["units"]; household?: Home["household"]; north?: number; ownerSid?: string; userId?: string; isDemo?: boolean }) {
   const d = await createDesign(input.market, input.lang, input.floorplanId, input.importedFloorplan, { name: input.name, title: input.title });
   if (input.access || input.moveIn || input.project || input.estateId || input.units || input.household || input.north !== undefined)
     await updateDesign(d.id, (x) => ({
@@ -382,18 +384,19 @@ export async function createHome(input: { name: string; market: string; lang: La
       ...(input.project ? { project: input.project } : {}),
       ...(input.estateId ? { estateId: input.estateId } : {}),
     }));
-  if (input.ownerSid || input.isDemo) {
+  if (input.ownerSid || input.userId || input.isDemo) {
     await updateHome(d.homeId!, (h) => ({
       ...h,
       ...(input.ownerSid ? { ownerSid: input.ownerSid } : {}),
+      ...(input.userId ? { userId: input.userId } : {}),
       ...(input.isDemo ? { isDemo: true } : {}),
     }));
   }
   return { home: (await loadHome(d.homeId!))!, design: (await loadDesign(d.id))! };
 }
 
-/** 克隆一整套房屋及其全部方案到新访客名下（用于复制官方示范屋，避免多评委互相覆盖）。 */
-export async function cloneHome(sourceHomeId: string, ownerSid?: string): Promise<{ home: Home; design: Design } | null> {
+/** 克隆一整套房屋及其全部方案到新访客/登录账号名下（用于复制官方示范屋，避免多评委互相覆盖）。 */
+export async function cloneHome(sourceHomeId: string, ownerSid?: string, userId?: string): Promise<{ home: Home; design: Design } | null> {
   const srcHome = await loadHome(sourceHomeId);
   if (!srcHome) return null;
   const srcPlans = await homeDesigns(sourceHomeId);
@@ -404,10 +407,12 @@ export async function cloneHome(sourceHomeId: string, ownerSid?: string): Promis
     createdAt: now,
     updatedAt: now,
     ownerSid,
+    userId,
     isDemo: undefined,
   };
   delete nextHome.isDemo;
   if (!ownerSid) delete nextHome.ownerSid;
+  if (!userId) delete nextHome.userId;
   const clonedPlans: Design[] = [];
   transaction(db(), () => {
     writeHomeRow(nextHome, 1);
@@ -513,15 +518,26 @@ export async function migrateDesigns(opts: { includeEmpty?: boolean; only?: stri
   return count;
 }
 
-export async function listHomes(opts?: { ownerSid?: string; includeDemo?: boolean }): Promise<Home[]> {
+export async function listHomes(opts?: { ownerSid?: string; userId?: string; includeDemo?: boolean }): Promise<Home[]> {
   if (db().prepare("SELECT 1 FROM designs d LEFT JOIN homes h ON h.id = d.home_id WHERE h.id IS NULL LIMIT 1").get()) {
     await migrateDesigns();
   }
-  if (opts?.ownerSid) {
-    const sql = opts.includeDemo !== false
-      ? "SELECT data FROM homes WHERE owner_sid = ? OR is_demo = 1 ORDER BY is_demo ASC, COALESCE(updated_at, created_at) DESC"
-      : "SELECT data FROM homes WHERE owner_sid = ? ORDER BY COALESCE(updated_at, created_at) DESC";
-    return db().prepare(sql).all(opts.ownerSid).flatMap((r) => parse<Home>(r.data) ?? []);
+  if (opts?.userId || opts?.ownerSid) {
+    const conds: string[] = [];
+    const params: string[] = [];
+    if (opts.userId) {
+      conds.push("user_id = ?");
+      params.push(opts.userId);
+    }
+    if (opts.ownerSid) {
+      conds.push("(owner_sid = ? AND user_id IS NULL)");
+      params.push(opts.ownerSid);
+    }
+    if (opts.includeDemo !== false) {
+      conds.push("is_demo = 1");
+    }
+    const sql = `SELECT data FROM homes WHERE ${conds.join(" OR ")} ORDER BY is_demo ASC, COALESCE(updated_at, created_at) DESC`;
+    return db().prepare(sql).all(...params).flatMap((r) => parse<Home>(r.data) ?? []);
   }
   return db().prepare("SELECT data FROM homes ORDER BY COALESCE(updated_at, created_at) DESC").all().flatMap((r) => parse<Home>(r.data) ?? []);
 }

@@ -6,6 +6,7 @@ import { validDate } from "@/lib/home/timeline";
 import { object } from "@/lib/home/importPlan";
 import { readBody } from "@/lib/requestBody";
 import { LIMITS, clientKey, limited } from "@/lib/rateLimit";
+import { assertDesignAccess, assertHomeAccess } from "@/lib/session";
 
 const today = () => new Date().toISOString().slice(0, 10);
 
@@ -29,8 +30,15 @@ export async function POST(req: Request, ctx: { params: Promise<{ id: string }> 
   } catch {
     return Response.json({ error: "Invalid request." }, { status: 400 });
   }
-  const d = typeof body.designId === "string" ? await loadDesign(body.designId) : null;
+  const designId = typeof body.designId === "string" ? body.designId : "";
+  if (designId) {
+    const denied = await assertDesignAccess(req, designId, "write");
+    if (denied) return denied;
+  }
+  const d = designId ? await loadDesign(designId) : null;
   if (!d || d.estateId !== estate.id || !d.homeId) return Response.json({ error: "Only homes in this estate can start a group order." }, { status: 403 });
+  const deniedHome = await assertHomeAccess(req, d.homeId, "write");
+  if (deniedHome) return deniedHome;
   if (!validDate(body.cutoff) || body.cutoff < today()) return Response.json({ error: "Pick a cut-off date from today on, like 2027-01-15." }, { status: 400 });
   try {
     const g = createGroup(estate.id, d.homeId, d.id, body.cutoff, today());

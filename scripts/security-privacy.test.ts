@@ -23,8 +23,6 @@ import { GET as getGroup } from "../src/app/api/groups/[gid]/route";
 import { GET as listHomesApi, POST as createHomeApi } from "../src/app/api/homes/route";
 import { POST as postRfqReply } from "../src/app/api/rfq/[token]/route";
 import { POST as postShareFeedback } from "../src/app/api/share/[token]/feedback/route";
-import { GET as listLegacyReviews, POST as createLegacyReview } from "../src/app/api/reviews/route";
-import { GET as getLegacyReviewImage } from "../src/app/api/reviews/[id]/image/route";
 
 const mkPlacement = (uid: string, itemId: string, roomId = "living") => ({ uid, itemId, roomId, x: 0, z: 0, rot: 0 });
 
@@ -189,19 +187,21 @@ test("security: SANDBOX_MODE=1 strictly isolates visitor homes across cookies", 
   }
 });
 
-test("security: legacy /quote & /api/reviews endpoints are disabled (404) by default unless ENABLE_LEGACY_QUOTE=1", async () => {
-  const prev = process.env.ENABLE_LEGACY_QUOTE;
-  delete process.env.ENABLE_LEGACY_QUOTE;
-  try {
-    const rList = await listLegacyReviews();
-    assert.equal(rList.status, 404);
-    const rPost = await createLegacyReview(new Request("http://localhost/api/reviews", { method: "POST" }));
-    assert.equal(rPost.status, 404);
-    const rImg = await getLegacyReviewImage(new Request("http://localhost/api/reviews/demo/image"), {
-      params: Promise.resolve({ id: "demo" }),
-    });
-    assert.equal(rImg.status, 404);
-  } finally {
-    if (prev !== undefined) process.env.ENABLE_LEGACY_QUOTE = prev;
+test("security: legacy /quote, /r/[id], /api/reviews routes and retired mascot assets are completely removed (unconditional 404)", () => {
+  const root = process.cwd();
+  for (const rel of [
+    "src/app/quote",
+    "src/app/r",
+    "src/app/api/reviews",
+    "src/lib/review.ts",
+    "src/lib/store.ts",
+    "src/components/LegacyQuoteClient.tsx",
+    "src/components/ReviewView.tsx",
+    "data/demo/sz-89",
+    "public/samples/quote-sz-89.png",
+    "public/kanshan",
+    "scripts/kanshan-assets.ts",
+  ]) {
+    assert.equal(fs.existsSync(path.join(root, rel)), false, `${rel} must be deleted so legacy routes cleanly return 404`);
   }
 });

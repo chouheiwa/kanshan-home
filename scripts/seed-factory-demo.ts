@@ -156,8 +156,9 @@ async function main() {
 
   // 登加三户拼单，两周后截单，并由木林家具提交一份拼单阶梯报价示例
   const tengah = made.slice(0, 3);
-  const g = store.createGroup("sg-tengah-a", tengah[0].homeId, tengah[0].designId, addDays(14), today);
-  for (const m of tengah.slice(1)) store.joinGroup(g.id, m.homeId, m.designId);
+  const existingGroup = store.listGroups("sg-tengah-a").find((x) => x.cutoff >= today);
+  const g = existingGroup ?? store.createGroup("sg-tengah-a", tengah[0].homeId, tengah[0].designId, addDays(14), today);
+  for (const m of existingGroup ? tengah : tengah.slice(1)) store.joinGroup(g.id, m.homeId, m.designId);
   const gMembers = await store.groupMembers(g.id);
   const mulinGroupRfq = groupRfqs(g, gMembers, "SG", "登加 示例 BTO 项目 A").find((r) => factoryName(r.factory) === "Shunde Mulin Furniture");
   if (mulinGroupRfq) {
