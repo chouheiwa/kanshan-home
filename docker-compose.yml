@@ -1,0 +1,58 @@
+services:
+  kanshan-home:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: kanshan-home
+    restart: unless-stopped
+    ports:
+      - "${PORT:-3000}:3000"
+    environment:
+      NODE_ENV: production
+      PORT: 3000
+      KANSHAN_DB: /app/data/kanshan.db
+      # Multi-judge / public concurrency isolation enabled by default for public deployment
+      SANDBOX_MODE: ${SANDBOX_MODE:-1}
+      PUBLIC_ISOLATION: ${PUBLIC_ISOLATION:-1}
+      TRUST_PROXY: ${TRUST_PROXY:-1}
+      AUTH_COOKIE_SECURE: ${AUTH_COOKIE_SECURE:-}
+      # Optional LLM & Vision providers (leave empty to run offline/demo tools)
+      LLM_BASE_URL: ${LLM_BASE_URL:-https://api.deepseek.com}
+      LLM_API_KEY: ${LLM_API_KEY:-}
+      LLM_MODEL: ${LLM_MODEL:-deepseek-chat}
+      LLM_TIMEOUT_MS: ${LLM_TIMEOUT_MS:-90000}
+      FLOORPLAN_VISION_BASE_URL: ${FLOORPLAN_VISION_BASE_URL:-}
+      FLOORPLAN_VISION_API_KEY: ${FLOORPLAN_VISION_API_KEY:-}
+      FLOORPLAN_VISION_MODEL: ${FLOORPLAN_VISION_MODEL:-}
+      PRODUCT_VISION_BASE_URL: ${PRODUCT_VISION_BASE_URL:-}
+      PRODUCT_VISION_API_KEY: ${PRODUCT_VISION_API_KEY:-}
+      PRODUCT_VISION_MODEL: ${PRODUCT_VISION_MODEL:-}
+      AI_RENDER_BASE_URL: ${AI_RENDER_BASE_URL:-}
+      AI_RENDER_API_KEY: ${AI_RENDER_API_KEY:-}
+      AI_RENDER_MODEL: ${AI_RENDER_MODEL:-}
+      # Optional Zhihu Open Platform & OAuth 2.0
+      ZHIHU_ACCESS_SECRET: ${ZHIHU_ACCESS_SECRET:-}
+      ZHIHU_OAUTH_APP_ID: ${ZHIHU_OAUTH_APP_ID:-}
+      ZHIHU_OAUTH_APP_SECRET: ${ZHIHU_OAUTH_APP_SECRET:-}
+      ZHIHU_OAUTH_REDIRECT_URI: ${ZHIHU_OAUTH_REDIRECT_URI:-}
+      ZHIHU_OAUTH_AUTHORIZE_URL: ${ZHIHU_OAUTH_AUTHORIZE_URL:-https://www.zhihu.com/oauth/authorize}
+      ZHIHU_OAUTH_TOKEN_URL: ${ZHIHU_OAUTH_TOKEN_URL:-https://www.zhihu.com/oauth/token}
+      ZHIHU_OAUTH_USERINFO_URL: ${ZHIHU_OAUTH_USERINFO_URL:-https://www.zhihu.com/api/v4/me}
+      ZHIHU_OAUTH_SCOPE: ${ZHIHU_OAUTH_SCOPE:-read}
+    volumes:
+      - kanshan_data:/app/data
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "node",
+          "-e",
+          "fetch('http://127.0.0.1:3000/api/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))",
+        ]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 25s
+
+volumes:
+  kanshan_data:

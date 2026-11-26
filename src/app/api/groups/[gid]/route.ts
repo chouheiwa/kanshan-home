@@ -9,6 +9,7 @@ import { groupRfqs, groupStatus, householdCode, summarise } from "@/lib/home/gro
 import { evaluateGroupQuote, type GroupQuoteEval } from "@/lib/home/groupQuote";
 import { object } from "@/lib/home/importPlan";
 import { readBody } from "@/lib/requestBody";
+import { assertDesignAccess, assertHomeAccess } from "@/lib/session";
 
 const today = () => new Date().toISOString().slice(0, 10);
 
@@ -31,7 +32,12 @@ async function view(gid: string, designId: string | null) {
 }
 
 export async function GET(req: Request, ctx: { params: Promise<{ gid: string }> }) {
-  const out = await view((await ctx.params).gid, new URL(req.url).searchParams.get("designId"));
+  const designId = new URL(req.url).searchParams.get("designId");
+  if (designId) {
+    const denied = await assertDesignAccess(req, designId, "read");
+    if (denied) return denied;
+  }
+  const out = await view((await ctx.params).gid, designId);
   return out ? Response.json(out) : Response.json({ error: "not found" }, { status: 404 });
 }
 
@@ -45,8 +51,15 @@ export async function POST(req: Request, ctx: { params: Promise<{ gid: string }>
   } catch {
     return Response.json({ error: "Invalid request." }, { status: 400 });
   }
-  const d = typeof body.designId === "string" ? await loadDesign(body.designId) : null;
+  const designId = typeof body.designId === "string" ? body.designId : "";
+  if (designId) {
+    const denied = await assertDesignAccess(req, designId, "write");
+    if (denied) return denied;
+  }
+  const d = designId ? await loadDesign(designId) : null;
   if (!d || d.estateId !== g.estateId || !d.homeId) return Response.json({ error: "Only homes in this estate can join." }, { status: 403 });
+  const deniedHome = await assertHomeAccess(req, d.homeId, "write");
+  if (deniedHome) return deniedHome;
   if (groupStatus(g, today()) === "closed") return Response.json({ error: "This group order has closed." }, { status: 409 });
   joinGroup(g.id, d.homeId, d.id);
   return Response.json(await view(g.id, d.id));
@@ -54,8 +67,15 @@ export async function POST(req: Request, ctx: { params: Promise<{ gid: string }>
 
 export async function DELETE(req: Request, ctx: { params: Promise<{ gid: string }> }) {
   const gid = (await ctx.params).gid;
-  const d = await loadDesign(new URL(req.url).searchParams.get("designId") ?? "");
+  const designId = new URL(req.url).searchParams.get("designId") ?? "";
+  if (designId) {
+    const denied = await assertDesignAccess(req, designId, "write");
+    if (denied) return denied;
+  }
+  const d = await loadDesign(designId);
   if (!d?.homeId || !memberOf(gid, d.homeId)) return Response.json({ error: "not a member" }, { status: 404 });
+  const deniedHome = await assertHomeAccess(req, d.homeId, "write");
+  if (deniedHome) return deniedHome;
   leaveGroup(gid, d.homeId);
   return Response.json((await view(gid, d.id)) ?? { deleted: true });
 }

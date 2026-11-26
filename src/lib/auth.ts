@@ -147,6 +147,9 @@ function isHttpsRequest(req?: Request): boolean {
 }
 
 function secureCookieFlag(req?: Request): string {
+  const override = process.env.AUTH_COOKIE_SECURE?.trim().toLowerCase();
+  if (override === "1" || override === "true") return "; Secure";
+  if (override === "0" || override === "false") return "";
   return process.env.NODE_ENV === "production" && isHttpsRequest(req) ? "; Secure" : "";
 }
 

@@ -111,6 +111,7 @@ export type Home = {
   household?: Household; // 家庭画像：几口人、宴客、地坐、祈祷、鞋子、做饭习惯
   north?: number; // 指北针：户型图上北方相对「图的正上方」顺时针转了多少度（0–359）；缺省 = 没设置，按上北显示
   ownerSid?: string; // 匿名沙盒访客会话 ID（SANDBOX_MODE=1 时用于隔离）
+  userId?: string; // 登录账号归属 ID（users.id，支持登录用户与匿名访客双通道隔离）
   isDemo?: boolean; // 官方示范屋（所有访客可见，可一键复制为自己的方案）
 };
 

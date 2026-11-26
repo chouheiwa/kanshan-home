@@ -1,3 +1,4 @@
+import { resolveAuthSession } from "@/lib/auth";
 import { LIMITS, clientKey, limited } from "@/lib/rateLimit";
 import { BodyTooLarge, readBody } from "@/lib/requestBody";
 import { createDesign } from "@/lib/home/store";
@@ -5,6 +6,7 @@ import { findMarket } from "@/lib/home/markets";
 import { listFloorplans } from "@/lib/home/floorplan";
 import { validateImportedPlan } from "@/lib/home/importPlan";
 import { LANGS, type ImportedFloorplan, type Lang } from "@/lib/home/types";
+import { readSessionId, sandboxEnabled, sessionFrom, withSessionCookie } from "@/lib/session";
 
 export async function POST(req: Request) {
   const blocked = limited([LIMITS.create, clientKey(req)]);
@@ -30,5 +32,16 @@ export async function POST(req: Request) {
   }
   if (!importedFloorplan && floorplanId !== undefined && floorplanId !== null && !listFloorplans().some((f) => f.id === floorplanId))
     return Response.json({ error: "unknown floor plan" }, { status: 400 });
-  return Response.json(await createDesign(market.toUpperCase(), lang as Lang, typeof floorplanId === "string" || floorplanId === null ? floorplanId : undefined, importedFloorplan));
+  const authUser = resolveAuthSession(req);
+  const sess = sandboxEnabled() ? sessionFrom(req) : null;
+  const ownerSid = sess?.sid ?? readSessionId(req) ?? undefined;
+  const created = await createDesign(
+    market.toUpperCase(),
+    lang as Lang,
+    typeof floorplanId === "string" || floorplanId === null ? floorplanId : undefined,
+    importedFloorplan,
+    { ownerSid, userId: authUser?.id },
+  );
+  const res = Response.json(created);
+  return sess ? withSessionCookie(res, sess, req) : res;
 }
