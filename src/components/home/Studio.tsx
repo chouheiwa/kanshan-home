@@ -13,6 +13,7 @@ import { heatingPlan } from "@/lib/home/heating"; // Stage 2
 import { plumbingPlan } from "@/lib/home/plumbing/plan";
 import { PLUMB_COLOUR } from "@/lib/home/plumbing/labels";
 import { buildMepBom } from "@/lib/home/mepBom";
+import { MEP_REGIONAL_STANDARDS } from "@/lib/home/mep/standards";
 import { computeThemeCostBreakdown } from "@/lib/home/themes/apply";
 import { getStyleTheme } from "@/lib/home/themes/presets";
 import type { StyleThemeId } from "@/lib/home/themes/types";
@@ -29,7 +30,7 @@ import { QuoteGloss } from "./QuoteGloss";
 import { PanelHeader, SegmentedTabs } from "./PanelPrimitives";
 import { explainBudget } from "@/lib/home/budgetExplain";
 import { dedupeChatArtifacts } from "@/lib/home/conversation";
-import type { AgentEvent, Budget, CatalogItem, ChatArtifact, ComplianceIssue, Design, Finishes, Floorplan, ImportedFloorplan, Lang, Market, Placement, ToolTrace, UtilityPoint } from "@/lib/home/types";
+import type { AgentEvent, Budget, CatalogItem, ChatArtifact, ComplianceIssue, Design, Finishes, Floorplan, ImportedFloorplan, Lang, Market, MepRegionCode, Placement, ToolTrace, UtilityPoint } from "@/lib/home/types";
 import type { TilingSettings } from "@/lib/home/tiling/types";
 import type { CabinetSettings } from "@/lib/home/cabinet/types"; // Stage 3
 import type { CeilingWallSettings } from "@/lib/home/ceilingWall/types"; // Stage 5
@@ -544,6 +545,7 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
   const [mepVisibleSystems, setMepVisibleSystems] = useState<MepVisibleSystems>(DEFAULT_MEP_VISIBLE);
   const [highlightedCircuitId, setHighlightedCircuitId] = useState<string | null>(null);
   const [highlightedRunId, setHighlightedRunId] = useState<string | null>(null);
+  const [mepRegionOverride, setMepRegionOverride] = useState<MepRegionCode | null>(null);
   const [cutaway, setCutaway] = useState(false);
   const [tour3d, setTour3d] = useState(false);
   const [mepTab, setMepTab] = useState<MepSubTab>("electric");
@@ -617,6 +619,7 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
     setPreviewCeilingWall(null);
     setPreviewLighting(null);
     setLevelUiOverride(null);
+    setMepRegionOverride(null);
     setSelection(null); // Stage 9
   }, [activeDesignId]);
 
@@ -1079,7 +1082,22 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
     }
   }, [demo.active, demoAnim]);
 
-  const effectiveElectric = demoDesign?.electric ?? dElectric;
+  const effectiveElectricBase = demoDesign?.electric ?? dElectric;
+  const effectiveMepRegion = mepRegionOverride ?? effectiveElectricBase?.mepStandard;
+  const effectiveElectric = useMemo(() => {
+    if (!mepRegionOverride) return effectiveElectricBase;
+    const regStd = MEP_REGIONAL_STANDARDS[mepRegionOverride];
+    return {
+      smartLevel: effectiveElectricBase?.smartLevel ?? "ready",
+      waterHeater: effectiveElectricBase?.waterHeater ?? "storage",
+      kitchen: effectiveElectricBase?.kitchen ?? ["hob"],
+      laundry: effectiveElectricBase?.laundry ?? ["washer"],
+      ...(effectiveElectricBase ?? {}),
+      mepStandard: mepRegionOverride,
+      install: regStd.defaultInstall,
+      routingMode: regStd.defaultRoutingMode,
+    };
+  }, [effectiveElectricBase, mepRegionOverride]);
   const mepFloorplan = activeFloorplan ?? readyPlan;
   const needMepForAudit = activeTool === "budget" && tab === "check";
   const elecPlan = useMemo(() => {
@@ -1090,10 +1108,12 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
       utilityPoints: dUtilityPoints,
       settings: effectiveElectric,
       market: dMarket,
+      mepRegion: effectiveMepRegion,
+      homeName: home?.name,
       lookup: (id) => catalog.get(id),
       levels: effectiveLevels,
     });
-  }, [effectiveXray, needMepForAudit, mepFloorplan, activeLevelPlacements, dUtilityPoints, effectiveElectric, dMarket, catalog, effectiveLevels]);
+  }, [effectiveXray, needMepForAudit, mepFloorplan, activeLevelPlacements, dUtilityPoints, effectiveElectric, dMarket, effectiveMepRegion, home?.name, catalog, effectiveLevels]);
   const plumbPlan = useMemo(() => {
     if ((!effectiveXray && !needMepForAudit) || !mepFloorplan || !dMarket) return null;
     return plumbingPlan({
@@ -1101,9 +1121,11 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
       utilityPoints: dUtilityPoints,
       settings: effectiveElectric,
       market: dMarket,
+      mepRegion: effectiveMepRegion,
+      homeName: home?.name,
       levels: effectiveLevels,
     });
-  }, [effectiveXray, needMepForAudit, mepFloorplan, dUtilityPoints, effectiveElectric, dMarket, effectiveLevels]);
+  }, [effectiveXray, needMepForAudit, mepFloorplan, dUtilityPoints, effectiveElectric, dMarket, effectiveMepRegion, home?.name, effectiveLevels]);
   const heatPlan = useMemo(() => {
     if ((!effectiveXray && !needMepForAudit) || !mepFloorplan || !dMarket || !effectiveElectric?.heating?.enabled) return null;
     return heatingPlan({
@@ -2329,6 +2351,8 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
                   onHighlightRun={setHighlightedRunId}
                   xrayActive={xray}
                   onToggleXray={setXray}
+                  mepRegionOverride={mepRegionOverride}
+                  onChangeMepRegion={setMepRegionOverride}
                 />
               </div>
             ) : <div className="soft-card"><p className="muted small">{t("awaitingStage")}</p></div>

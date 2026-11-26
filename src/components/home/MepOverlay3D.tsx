@@ -34,7 +34,7 @@ import { computeLevelRenderOffsetY } from "./OpeningsLevelsMeshes";
 import type { PlumbFixture } from "@/lib/home/plumbing/fixtures";
 import { PLUMB_COLOUR, PLUMB_KIND_LABEL, PLUMB_SYSTEM_LABEL } from "@/lib/home/plumbing/labels";
 import type { PlumbingPlan } from "@/lib/home/plumbing/plan";
-import type { I18n, Lang } from "@/lib/home/types";
+import type { I18n, Lang, MepRegionCode } from "@/lib/home/types";
 
 export type MepVisibleSystems = {
   power: boolean;
@@ -539,6 +539,9 @@ const CeilingFixtureAssembly = memo(function CeilingFixtureAssembly({
   dimmed,
   active,
   tooltip,
+  region,
+  isPrimaryLight,
+  zh,
   onHover,
   onClick,
 }: {
@@ -548,6 +551,9 @@ const CeilingFixtureAssembly = memo(function CeilingFixtureAssembly({
   dimmed: boolean;
   active: boolean;
   tooltip: MepTooltipInfo;
+  region?: MepRegionCode;
+  isPrimaryLight?: boolean;
+  zh?: boolean;
   onHover: (info: MepTooltipInfo | null) => void;
   onClick: (info: MepTooltipInfo) => void;
 }) {
@@ -617,7 +623,42 @@ const CeilingFixtureAssembly = memo(function CeilingFixtureAssembly({
       </group>
 
       {/* Bottom: Fixture housing strictly BELOW the ceiling conduit */}
-      {pt.device === "light" ? (
+      {pt.device === "light" && region === "JP" ? (
+        <group>
+          {/* Iconic Japanese 引掛シーリング (Hikkake Ceiling Rosette) circular base right above flat lamp */}
+          <mesh position={[0, 0.014, 0]}>
+            <cylinderGeometry args={[0.072, 0.078, 0.026, 20]} />
+            <meshStandardMaterial color="#F8FAFC" emissive="#E2E8F0" emissiveIntensity={dimmed ? 0.05 : active ? 0.55 : 0.25} roughness={0.3} transparent={transparent} opacity={op} depthWrite={!transparent} />
+          </mesh>
+          {/* Twist-lock terminal slot collar */}
+          <mesh position={[0, -0.002, 0]}>
+            <cylinderGeometry args={[0.044, 0.044, 0.014, 16]} />
+            <meshStandardMaterial color="#334155" roughness={0.5} transparent={transparent} opacity={op} depthWrite={!transparent} />
+          </mesh>
+          {/* Compact flat Japanese LED ceiling lamp disc below rosette */}
+          <mesh position={[0, -0.022, 0]}>
+            <cylinderGeometry args={[0.16, 0.14, 0.024, 24]} />
+            <meshStandardMaterial color="#FFFBEB" emissive="#FEF3C7" emissiveIntensity={dimmed ? 0.12 : active ? 1.2 : 0.45} roughness={0.35} transparent={transparent} opacity={op} depthWrite={!transparent} />
+          </mesh>
+          {active && (
+            <mesh position={[0, -0.022, 0]} rotation={[Math.PI / 2, 0, 0]}>
+              <torusGeometry args={[0.176, 0.007, 8, 32]} />
+              <meshStandardMaterial color="#F59E0B" emissive="#FBBF24" emissiveIntensity={1.1} />
+            </mesh>
+          )}
+          {isPrimaryLight && (
+            <EquipmentPlaque
+              text={zh ? "引掛シーリング · 100V" : "Hikkake Rosette 100V"}
+              bg="#0F172A"
+              fg="#FDE68A"
+              position={[0, -0.14, 0]}
+              width={0.46}
+              height={0.11}
+              opacity={op}
+            />
+          )}
+        </group>
+      ) : pt.device === "light" ? (
         <group>
           {/* Top cable-gland collar receiving the vertical downward drop conduit */}
           <mesh position={[0, 0.024, 0]}>
@@ -1017,6 +1058,7 @@ type RenderRoute = {
   isDimmed: boolean;
   tooltipTitle: string;
   tooltipSubtitle: string;
+  baseOpacity?: number;
 };
 
 export const MepOverlay3D = memo(function MepOverlay3D({
@@ -1107,6 +1149,13 @@ export const MepOverlay3D = memo(function MepOverlay3D({
   );
   const anyHighlight = Boolean(highlightedCircuitId || highlightedRunId);
   const zh = lang === "zh-Hans" || lang === "zh-Hant";
+  const region = electrical.standardRegion;
+  const isJp = region === "JP";
+  const isSg = region === "SG";
+  const isHk = region === "HK";
+  const isMo = region === "MO";
+  const hasRingFinal = electrical.circuits.some((c) => c.topology === "ring_final" && c.ringClosed);
+  const isJpHeader = plumbing.standard?.plumbingTopology === "jp_header_star";
 
   const circuitById = useMemo(
     () => new Map(electrical.circuits.map((c) => [c.id, c])),
@@ -1146,6 +1195,7 @@ export const MepOverlay3D = memo(function MepOverlay3D({
       isHighlighted: boolean,
       tooltipTitle: string,
       tooltipSubtitle: string,
+      opts?: { skipTees?: boolean; baseOpacity?: number },
     ) => {
       if (!rawSegs.length) return;
       const radMult = isHighlighted ? 1.62 : 1;
@@ -1170,16 +1220,17 @@ export const MepOverlay3D = memo(function MepOverlay3D({
         pipeMatrices,
         pipeSegments,
         elbowMatrices: elbows,
-        teeMatrices: tees,
+        teeMatrices: opts?.skipTees ? [] : tees,
         chevronMatrices,
         isHighlighted,
         isDimmed: anyHighlight && !isHighlighted,
         tooltipTitle,
         tooltipSubtitle,
+        baseOpacity: opts?.baseOpacity,
       });
     };
 
-    // 1. Strong Power Circuits
+    // 1. Strong Power Circuits (with HK/SG Ring Final return-leg highlight & SG surface trunking jacket)
     if (visibleSystems.power) {
       for (const c of electrical.circuits) {
         const isHl = highlightedCircuitId === c.id;
@@ -1199,6 +1250,44 @@ export const MepOverlay3D = memo(function MepOverlay3D({
           title,
           sub,
         );
+        // HK / SG Ring Final Circuit return leg: bright cyan-emerald return sleeve so closed loop is unmistakable in 3D
+        if (c.topology === "ring_final" && c.returnLegSegments?.length) {
+          buildRoute(
+            `elec-ring-return-${c.id}`,
+            c.id,
+            "circuit",
+            "#10B981",
+            c.returnLegSegments.map((s) => ({ a: s.a, b: s.b, radius: 0.0155 })),
+            isHl,
+            zh ? `${c.id} 13A 环形回归线 (${region} 32A MCB)` : `${c.id} 13A Ring Return (${region} 32A MCB)`,
+            zh ? `闭环回归段 ${c.returnLegM ?? 0}m · 2.5mm² 环形最终电路` : `Return leg ${c.returnLegM ?? 0}m · 2.5mm² Ring Final`,
+          );
+        }
+      }
+      // SG HDB Surface PVC Trunking casing (visual indicator for no RC wall chasing)
+      if (isSg) {
+        const trunkSegs: { a: P3; b: P3; radius: number }[] = [];
+        for (const c of electrical.circuits) {
+          for (const s of c.segments) {
+            // Highlight vertical wall surface trunking drops + perimeter runs in crisp off-white PVC jacket
+            if (Math.hypot(s.a.x - s.b.x, s.a.z - s.b.z) < 0.04 || s.a.y >= wallH - 0.25) {
+              trunkSegs.push({ a: s.a, b: s.b, radius: 0.0175 });
+            }
+          }
+        }
+        if (trunkSegs.length) {
+          buildRoute(
+            "sg-surface-trunking",
+            "SG-TRUNK",
+            "aux",
+            "#64748B",
+            trunkSegs,
+            false,
+            zh ? "SG HDB 明装 PVC 线槽" : "SG HDB Surface PVC Trunking",
+            zh ? "严禁 RC 结构墙开槽 · SS 638 明装线槽护套" : "No RC wall chasing · SS 638 surface PVC trunking",
+            { skipTees: true, baseOpacity: 0.28 },
+          );
+        }
       }
     }
 
@@ -1232,34 +1321,41 @@ export const MepOverlay3D = memo(function MepOverlay3D({
       );
     }
 
-    // 4. Plumbing (Hot RH above Cold J per GB/T 50106 + Sloped Gravity Drain W)
+    // 4. Plumbing (Hot RH above Cold J per GB/T 50106 + Sloped Gravity Drain W; JP Header Star uses blue/pink sleeved PEX with ZERO mid-wall tees)
     for (const r of plumbing.runs) {
       if (r.system === "cold" && !visibleSystems.cold) continue;
       if (r.system === "hot" && !visibleSystems.hot) continue;
       if (r.system === "drain" && !visibleSystems.drain) continue;
       const isHl = highlightedRunId === r.id;
-      const col = r.system === "hot" ? "#EF4444" : r.system === "cold" ? "#2563EB" : "#64748B";
+      const isStar = r.topology === "jp_header_star";
+      const col =
+        r.system === "hot"
+          ? isStar ? "#F43F5E" : "#EF4444"
+          : r.system === "cold"
+            ? isStar ? "#0EA5E9" : "#2563EB"
+            : "#64748B";
+      const specLabel = r.pipeSpec ?? `PPR DN${r.pipeMm}`;
       const title =
         r.system === "hot"
           ? zh
-            ? `热水管 RH · PPR DN${r.pipeMm}`
-            : `Hot Water RH · PPR DN${r.pipeMm}`
+            ? `热水管 RH · ${specLabel}`
+            : `Hot Water RH · ${specLabel}`
           : r.system === "cold"
             ? zh
-              ? `冷水管 J · PPR DN${r.pipeMm}`
-              : `Cold Water J · PPR DN${r.pipeMm}`
+              ? `冷水管 J · ${specLabel}`
+              : `Cold Water J · ${specLabel}`
             : zh
               ? `排水管 W · PVC DN110 / DN50`
               : `Gravity Drain W · PVC DN110 / DN50`;
       const sub =
         r.system === "hot"
           ? zh
-            ? `电上水下 · 热上冷下 H=${(H - 0.22).toFixed(2)}m / 左热右冷 150mm · ${r.lengthM}m`
-            : `Hot-above-Cold H=${(H - 0.22).toFixed(2)}m · 150mm L-Hot/R-Cold · ${r.lengthM}m`
+            ? `${isStar ? "さや管ヘッダー星型零三通 · " : "电上水下 · "}热上冷下 H=${(H - 0.22).toFixed(2)}m / 左热右冷 150mm · ${r.lengthM}m`
+            : `${isStar ? "JP Header Star (0 tees) · " : ""}Hot-above-Cold H=${(H - 0.22).toFixed(2)}m · 150mm L-Hot/R-Cold · ${r.lengthM}m`
           : r.system === "cold"
             ? zh
-              ? `热上冷下 · 冷管居下 H=${(H - 0.34).toFixed(2)}m / 距热管 120mm · ${r.lengthM}m`
-              : `Cold below Hot H=${(H - 0.34).toFixed(2)}m · 120mm gap · ${r.lengthM}m`
+              ? `${isStar ? "さや管ヘッダー星型零三通 · " : ""}热上冷下 · 冷管居下 H=${(H - 0.34).toFixed(2)}m / 距热管 120mm · ${r.lengthM}m`
+              : `${isStar ? "JP Header Star (0 tees) · " : ""}Cold below Hot H=${(H - 0.34).toFixed(2)}m · 120mm gap · ${r.lengthM}m`
             : zh
               ? `连续重力坡度 · DN110 i=1.5% / DN50 i=2.0% · ${r.lengthM}m`
               : `Sloped gravity · DN110 i=1.5% / DN50 i=2.0% · ${r.lengthM}m`;
@@ -1271,11 +1367,12 @@ export const MepOverlay3D = memo(function MepOverlay3D({
         r.segments.map((s) => ({
           a: s.a,
           b: s.b,
-          radius: r.system === "drain" ? ((s.dn ?? r.pipeMm) >= 110 ? 0.036 : 0.021) : 0.015,
+          radius: r.system === "drain" ? ((s.dn ?? r.pipeMm) >= 110 ? 0.036 : 0.021) : isStar ? 0.014 : 0.015,
         })),
         isHl,
         title,
         sub,
+        { skipTees: isStar },
       );
     }
 
@@ -1319,7 +1416,7 @@ export const MepOverlay3D = memo(function MepOverlay3D({
     }
 
     return list;
-  }, [electrical, plumbing, heating, visibleSystems, highlightedCircuitId, highlightedRunId, anyHighlight, lang, zh]);
+  }, [electrical, plumbing, heating, visibleSystems, highlightedCircuitId, highlightedRunId, anyHighlight, lang, zh, isSg, wallH, region]);
 
   // Combined strong/weak & water/power crossings
   const crossings = useMemo<MepCrossing[]>(() => {
@@ -1440,8 +1537,8 @@ export const MepOverlay3D = memo(function MepOverlay3D({
       <group name="mep-active-level" position={[0, activeOffsetY, 0]}>
       {/* Multi-lane conduits, pipes, 90° elbows, tees, and highlighted direction chevrons */}
       {routes.map((rt) => {
-        const op = rt.isDimmed ? 0.14 : 1;
-        const em = rt.isHighlighted ? 0.85 : 0.34;
+        const op = rt.isDimmed ? Math.min(0.14, rt.baseOpacity ?? 0.14) : (rt.baseOpacity ?? 1);
+        const em = rt.isHighlighted ? 0.85 : rt.baseOpacity ? 0.08 : 0.34;
         const handleClick =
           rt.kind === "circuit" && onSelectCircuit
             ? () => onSelectCircuit(highlightedCircuitId === rt.highlightKey ? null : rt.highlightKey)
@@ -1513,19 +1610,28 @@ export const MepOverlay3D = memo(function MepOverlay3D({
           />
         );
       })}
-      {ceilingFixtures.map((cf) => (
-        <CeilingFixtureAssembly
-          key={`ceil-${cf.pt.id}`}
-          pt={cf.pt}
-          conduitY={cf.conduitY}
-          color={cf.color}
-          dimmed={cf.dimmed}
-          active={activeTooltip?.id === cf.tooltip.id}
-          tooltip={cf.tooltip}
-          onHover={handleHoverNode}
-          onClick={handleClickNode}
-        />
-      ))}
+      {(() => {
+        let lightIdx = 0;
+        return ceilingFixtures.map((cf) => {
+          const isPrimaryLight = cf.pt.device === "light" && lightIdx++ === 0;
+          return (
+            <CeilingFixtureAssembly
+              key={`ceil-${cf.pt.id}`}
+              pt={cf.pt}
+              conduitY={cf.conduitY}
+              color={cf.color}
+              dimmed={cf.dimmed}
+              active={activeTooltip?.id === cf.tooltip.id}
+              tooltip={cf.tooltip}
+              region={region}
+              isPrimaryLight={isPrimaryLight}
+              zh={zh}
+              onHover={handleHoverNode}
+              onClick={handleClickNode}
+            />
+          );
+        });
+      })()}
       {plumbNodeGroups.map(([k, grp]) => {
         const color = k.split("|")[0];
         return (
@@ -1545,15 +1651,25 @@ export const MepOverlay3D = memo(function MepOverlay3D({
         );
       })}
 
-      {/* Labeled 3D Equipment Boxes (interactive hover/click detail tooltips) */}
+      {/* Labeled 3D Equipment Boxes (interactive hover/click detail tooltips + regional plaques) */}
       {visibleSystems.power && electrical.panel && (() => {
+        const dbPlaqueText =
+          isHk
+            ? zh ? "DB · HK 32A 环形" : "DB · HK 32A Ring"
+            : isSg
+              ? zh ? "DB · SG 明装线槽" : "DB · SG Trunking"
+              : isMo
+                ? zh ? "DB · CEM 220V" : "DB · MO CEM"
+                : isJp
+                  ? zh ? "分電盤 · 100V/200V" : "DB · JP 100/200V"
+                  : zh ? "DB 强电箱" : "DB Panel";
         const panelTip: MepTooltipInfo = {
           id: "equip-db-panel",
-          title: zh ? "DB 强电箱" : "DB Panel",
+          title: dbPlaqueText,
           subtitle: zh
-            ? `${electrical.totals.circuits} 回路 · 估算 ${electrical.totals.demandA}A · ${electrical.voltage}V`
+            ? `${electrical.totals.circuits} 回路 · 估算 ${electrical.totals.demandA}A · ${electrical.voltage}V · ${electrical.standard.code}`
             : `${electrical.totals.circuits} circuits · ~${electrical.totals.demandA}A · ${electrical.voltage}V`,
-          color: "#F59E0B",
+          color: hasRingFinal ? "#10B981" : "#F59E0B",
           pos: [electrical.panel.at.x, electrical.panel.h + 0.36, electrical.panel.at.z],
         };
         return (
@@ -1569,9 +1685,16 @@ export const MepOverlay3D = memo(function MepOverlay3D({
             </mesh>
             <mesh position={[0, 0.14, 0.052]}>
               <boxGeometry args={[0.24, 0.025, 0.008]} />
-              <meshStandardMaterial color="#F59E0B" emissive="#F59E0B" emissiveIntensity={0.85} />
+              <meshStandardMaterial color={hasRingFinal ? "#10B981" : "#F59E0B"} emissive={hasRingFinal ? "#10B981" : "#F59E0B"} emissiveIntensity={0.85} />
             </mesh>
-            <EquipmentPlaque text={zh ? "DB 强电箱" : "DB Panel"} bg="#0F172A" fg="#FDE68A" position={[0, 0.3, 0]} opacity={boxOpacity} />
+            <EquipmentPlaque
+              text={dbPlaqueText}
+              bg={isSg ? "#991B1B" : hasRingFinal ? "#065F46" : "#0F172A"}
+              fg={isSg ? "#FEE2E2" : "#FDE68A"}
+              position={[0, 0.3, 0]}
+              width={0.42}
+              opacity={boxOpacity}
+            />
           </group>
         );
       })()}
@@ -1603,13 +1726,22 @@ export const MepOverlay3D = memo(function MepOverlay3D({
       })()}
 
       {visibleSystems.cold && plumbing.supply && (() => {
+        const valveLabel = isJpHeader
+          ? zh ? "さや管ヘッダー分水器" : "JP Header Box (PEX)"
+          : isSg
+            ? zh ? "PUB 检修口 600×600" : "PUB Hatch 600x600"
+            : isHk
+              ? zh ? "WSD 无铅铜喉总阀" : "WSD Lead-Free Valve"
+              : isMo
+                ? zh ? "DSSCU 给水总阀" : "DSSCU Water Valve"
+                : zh ? "总水阀" : "Main Valve";
         const valveTip: MepTooltipInfo = {
           id: "equip-main-valve",
-          title: zh ? "总水阀 · 主进水口" : "Main Water Valve",
+          title: valveLabel,
           subtitle: zh
-            ? `PPR DN25 · 冷水管 ${plumbing.totals.coldPipeM}m · 热水管 ${plumbing.totals.hotPipeM}m`
-            : `PPR DN25 · Cold ${plumbing.totals.coldPipeM}m · Hot ${plumbing.totals.hotPipeM}m`,
-          color: "#2563EB",
+            ? `${plumbing.standard.plumbingPipeSpec.cold} · 冷水管 ${plumbing.totals.coldPipeM}m · 热水管 ${plumbing.totals.hotPipeM}m`
+            : `${plumbing.standard.plumbingPipeSpec.cold} · Cold ${plumbing.totals.coldPipeM}m · Hot ${plumbing.totals.hotPipeM}m`,
+          color: isJpHeader ? "#0EA5E9" : "#2563EB",
           pos: [plumbing.supply.at.x, plumbing.supply.h + 0.34, plumbing.supply.at.z],
         };
         return (
@@ -1619,15 +1751,52 @@ export const MepOverlay3D = memo(function MepOverlay3D({
             onPointerOut={(e) => { e.stopPropagation(); handleHoverNode(null); }}
             onClick={(e) => { e.stopPropagation(); handleClickNode(valveTip); }}
           >
-            <mesh>
-              <cylinderGeometry args={[0.042, 0.042, 0.36, 12]} />
-              <meshStandardMaterial color="#2563EB" emissive="#2563EB" emissiveIntensity={0.42} roughness={0.3} transparent={boxOpacity < 1} opacity={boxOpacity} />
-            </mesh>
-            <mesh position={[0, 0.04, 0.05]} rotation={[0, 0, Math.PI / 2]}>
-              <boxGeometry args={[0.024, 0.12, 0.024]} />
-              <meshStandardMaterial color="#EF4444" emissive="#EF4444" emissiveIntensity={0.35} />
-            </mesh>
-            <EquipmentPlaque text={zh ? "总水阀" : "Main Valve"} bg="#1D4ED8" fg="#EFF6FF" position={[0, 0.28, 0]} width={0.3} opacity={boxOpacity} />
+            {isJpHeader ? (
+              <>
+                {/* Japan さや管ヘッダー工法 Central Cold/Hot Header Box (集中分水器) */}
+                <mesh>
+                  <boxGeometry args={[0.38, 0.28, 0.12]} />
+                  <meshStandardMaterial color="#1E293B" emissive="#0284C7" emissiveIntensity={0.28} roughness={0.32} metalness={0.4} transparent={boxOpacity < 1} opacity={boxOpacity} />
+                </mesh>
+                {/* Pink Hot Header bar (top: 热上冷下) */}
+                <mesh position={[0, 0.058, 0.065]} rotation={[0, 0, Math.PI / 2]}>
+                  <cylinderGeometry args={[0.018, 0.018, 0.32, 12]} />
+                  <meshStandardMaterial color="#F43F5E" emissive="#FB7185" emissiveIntensity={0.65} metalness={0.45} />
+                </mesh>
+                {/* Blue Cold Header bar (bottom: 热上冷下) */}
+                <mesh position={[0, -0.058, 0.065]} rotation={[0, 0, Math.PI / 2]}>
+                  <cylinderGeometry args={[0.018, 0.018, 0.32, 12]} />
+                  <meshStandardMaterial color="#0EA5E9" emissive="#38BDF8" emissiveIntensity={0.65} metalness={0.45} />
+                </mesh>
+                <EquipmentPlaque
+                  text={valveLabel}
+                  bg="#0369A1"
+                  fg="#F0F9FF"
+                  position={[0, 0.27, 0]}
+                  width={0.48}
+                  opacity={boxOpacity}
+                />
+              </>
+            ) : (
+              <>
+                <mesh>
+                  <cylinderGeometry args={[0.042, 0.042, 0.36, 12]} />
+                  <meshStandardMaterial color="#2563EB" emissive="#2563EB" emissiveIntensity={0.42} roughness={0.3} transparent={boxOpacity < 1} opacity={boxOpacity} />
+                </mesh>
+                <mesh position={[0, 0.04, 0.05]} rotation={[0, 0, Math.PI / 2]}>
+                  <boxGeometry args={[0.024, 0.12, 0.024]} />
+                  <meshStandardMaterial color="#EF4444" emissive="#EF4444" emissiveIntensity={0.35} />
+                </mesh>
+                <EquipmentPlaque
+                  text={valveLabel}
+                  bg="#1D4ED8"
+                  fg="#EFF6FF"
+                  position={[0, 0.28, 0]}
+                  width={isSg || isHk ? 0.44 : 0.3}
+                  opacity={boxOpacity}
+                />
+              </>
+            )}
           </group>
         );
       })()}

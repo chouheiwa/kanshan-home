@@ -70,7 +70,11 @@ test("1. Zero-config auto-inferred origins produce complete orthogonal strong/we
     assert.equal(elec.originsInferred, true);
     assert.ok(elec.circuits.length >= 4, `${item.label}: circuits >= 4`);
     assert.ok(elec.totals.conduitM > 0, `${item.label}: conduitM > 0`);
-    assert.ok(elec.totals.chaseM > 0, `${item.label}: chaseM > 0`);
+    if (elec.standard.wallChasingAllowed) {
+      assert.ok(elec.totals.chaseM > 0, `${item.label}: chaseM > 0`);
+    } else {
+      assert.equal(elec.totals.chaseM, 0, `${item.label}: SG HDB prohibits RC wall chasing (chaseM === 0)`);
+    }
     for (const c of elec.circuits) {
       assert.ok(c.segments.length > 0, `${item.label} ${c.id}: has routed segments`);
       assert.equal(c.unreached.length, 0, `${item.label} ${c.id}: reaches every point`);
@@ -235,7 +239,7 @@ test("5. GB/T 50106 hot-above-cold overhead separation (热上冷下 >=100mm), 1
 
   assert.ok(cold && hot && drains.length >= 1);
 
-  // GB/T 50106 热上冷下: Hot runs at H - 0.22m, cold runs at H - 0.34m (>= 100mm vertical separation)
+  // GB/T 50106 universal invariant 热上冷下: Hot runs at H - 0.22m, cold runs at H - 0.34m (>= 100mm vertical separation)
   const coldBandY = Math.max(...cold.segments.map((s) => Math.max(s.a.y, s.b.y)));
   const hotBandY = Math.max(...hot.segments.map((s) => Math.max(s.a.y, s.b.y)));
   assert.ok(hotBandY - coldBandY >= 0.1, `GB/T 50106 热上冷下: Hot (${hotBandY}m) must sit >= 100mm above Cold (${coldBandY}m)`);

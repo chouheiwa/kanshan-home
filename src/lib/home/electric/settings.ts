@@ -3,24 +3,26 @@
 import { object } from "../importPlan";
 import { findMarket } from "../markets";
 import { mergeHeatingSettings } from "../heating/layout";
+import { resolveMepStandard } from "../mep/standards";
 import {
-  AC_TYPES, INSTALL_METHODS, KITCHEN_APPLIANCES, LAUNDRY_APPLIANCES, ROUTING_MODES, SMART_LEVELS, SMART_PROTOCOLS, WATER_HEATERS,
-  type ElectricSettings, type Floorplan, type KitchenAppliance, type LaundryAppliance, type RoutingMode,
+  AC_TYPES, INSTALL_METHODS, KITCHEN_APPLIANCES, LAUNDRY_APPLIANCES, MEP_REGION_CODES, ROUTING_MODES, SMART_LEVELS, SMART_PROTOCOLS, WATER_HEATERS,
+  type ElectricSettings, type Floorplan, type KitchenAppliance, type LaundryAppliance, type MepRegionCode, type RoutingMode,
 } from "../types";
 
 export const DEFAULT_CEILING_H = 2.6;
 export const DEFAULT_FLOOR_RAISE_MM = 80;
 export const DEFAULT_ROUTING_MODE: RoutingMode = "water_top_elec_floor";
 
-/** 新加坡组屋墙体改动限制多，明线槽很常见；其他市场默认暗埋 */
-export function defaultElectric(market: string): ElectricSettings {
+/** 按房屋所在司法辖区自动匹配合规水电默认工艺（新加坡默认明线槽/全走顶，日本默认吊顶空腔，中国大陆默认水走顶电走地） */
+export function defaultElectric(market: string, mepStandard?: MepRegionCode): ElectricSettings {
+  const std = resolveMepStandard(mepStandard ?? market);
   return {
     smartLevel: "ready",
     waterHeater: "storage",
     kitchen: ["hob"],
     laundry: ["washer"],
-    install: market.toUpperCase() === "SG" ? "trunking" : "concealed",
-    routingMode: DEFAULT_ROUTING_MODE,
+    install: std.defaultInstall,
+    routingMode: std.defaultRoutingMode,
     acType: "split",
     protocol: "wifi",
   };
@@ -42,7 +44,8 @@ export type ResolvedElectric = ElectricSettings & {
 
 /** 计算时用的完整设置：补默认值、丢掉户型里已经不存在的房间 */
 export function resolveElectric(settings: ElectricSettings | undefined, fp: Floorplan, market: string): ResolvedElectric {
-  const s = { ...defaultElectric(market), ...settings };
+  const defaults = defaultElectric(market, settings?.mepStandard);
+  const s = { ...defaults, ...settings };
   const ids = new Set(fp.rooms.map((r) => r.id));
   const shelterRoomId = s.shelterRoomId && ids.has(s.shelterRoomId) ? s.shelterRoomId : undefined;
   return {
@@ -51,7 +54,7 @@ export function resolveElectric(settings: ElectricSettings | undefined, fp: Floo
     ceilingH: s.ceilingH ?? DEFAULT_CEILING_H,
     acType: s.acType ?? "split",
     protocol: s.protocol ?? "wifi",
-    routingMode: s.routingMode ?? DEFAULT_ROUTING_MODE,
+    routingMode: s.routingMode ?? defaults.routingMode ?? DEFAULT_ROUTING_MODE,
     floorRaiseMm: s.floorRaiseMm ?? DEFAULT_FLOOR_RAISE_MM,
     shelterRoomId,
   };
@@ -86,6 +89,10 @@ export function mergeElectric(base: ElectricSettings | undefined, input: unknown
   if (raw.laundry !== undefined) out.laundry = pickAll<LaundryAppliance>(LAUNDRY_APPLIANCES, raw.laundry, "laundry");
   if (raw.install !== undefined) out.install = pick(INSTALL_METHODS, raw.install, "install");
   if (raw.routingMode !== undefined) out.routingMode = pick(ROUTING_MODES, raw.routingMode, "routingMode");
+  if (raw.mepStandard !== undefined) {
+    if (cleared("mepStandard")) delete out.mepStandard;
+    else out.mepStandard = pick(MEP_REGION_CODES, raw.mepStandard, "mepStandard");
+  }
   if (raw.acType !== undefined) out.acType = pick(AC_TYPES, raw.acType, "acType");
   if (raw.protocol !== undefined) out.protocol = pick(SMART_PROTOCOLS, raw.protocol, "protocol");
   if (raw.acRooms !== undefined) {

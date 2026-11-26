@@ -22,6 +22,7 @@ const LABOR_FACTOR: Record<string, number> = {
   MY: 1.15,
   SG: 2.35,
   HK: 2.55,
+  MO: 2.35,
   JP: 2.6,
   AE: 1.9,
   AU: 3.1,

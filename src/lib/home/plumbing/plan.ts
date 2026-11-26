@@ -1,16 +1,17 @@
-// 水路自动设计入口（GB/T 50106-2010 / GB/T 50786-2012）：零配置智能起点推断 → 热水树 RH(H-0.22m) + 冷水树 J(H-0.34m)「电上水下 + 热上冷下」+ 连续重力坡度多立管排水树 W → 工程校验与材料汇总。
+// 水路自动设计入口（GB/T 50106-2010 / GB/T 50786-2012 与 5 区域水电规范）：零配置智能起点推断 → 热水树 RH(H-0.22m) + 冷水树 J(H-0.34m)「电上水下 + 热上冷下」+ 日本 さや管ヘッダー工法星型直达 + 连续重力坡度多立管排水树 W → 工程校验与材料汇总。
 import { pointInPolygon } from "../layout";
 import type { LevelsSettings } from "../levels/types";
 import { buildMultiLevelRisers, type MepVerticalRiser } from "../mep/crossings";
 import { resolveMepOrigins, type ResolvedOrigin } from "../mep/origins";
-import type { ElectricSettings, Floorplan, I18n, Room, UtilityPoint } from "../types";
+import { resolveMepStandard, type MepPlumbingTopology, type MepRegionalStandard } from "../mep/standards";
+import type { ElectricSettings, Floorplan, I18n, MepRegionCode, Room, UtilityPoint } from "../types";
 import { tr } from "../electric/labels";
 import type { P3 } from "../electric/routing";
 import { resolveElectric, type ResolvedElectric } from "../electric/settings";
 import { project, toSegment, wallIndex } from "../electric/walls";
 import { plumbingFixtures, type PlumbFixture } from "./fixtures";
 import { PLUMB_KIND_LABEL, PLUMB_SYSTEM_LABEL, type PlumbSystem } from "./labels";
-import { buildPlumbNetwork, routePlumbTree, shortestCost } from "./routing";
+import { buildPlumbNetwork, routeHeaderStar, routePlumbTree, shortestCost, type HeaderStarBranch } from "./routing";
 
 export type PlumbRun = {
   id: string;
@@ -18,7 +19,10 @@ export type PlumbRun = {
   originId: string;
   fixtures: string[];
   rooms: string[];
-  pipeMm: number; // PPR 20/25 或 PVC 主管径 50/110
+  pipeMm: number; // PPR 20/25、PEX-13A 或 PVC 主管径 50/110
+  pipeSpec?: string; // 区域管材规格（如 WSD GA 2.0 无铅铜喉 / 青鞘 PEX-13A / PUB SS 636）
+  topology?: MepPlumbingTopology; // branched_overhead | jp_header_star | sg_surface_boxup
+  headerBranches?: HeaderStarBranch[]; // 仅日本 さや管ヘッダー工法：分水器直达每个点位的无接头星型支路
   lengthM: number;
   chaseM: number; // 墙面竖向开槽米数
   drain50M?: number; // 仅排水：按边精确统计的 DN50 支管长度
@@ -41,7 +45,11 @@ export type PlumbIssue = {
 
 export type PlumbingPlan = {
   settings: ResolvedElectric;
+  standardRegion: MepRegionCode;
+  standard: MepRegionalStandard;
   supply?: PlumbFixture;
+  /** Central cold/hot header manifold box when running Japan `さや管ヘッダー工法`. */
+  headerBox?: PlumbFixture;
   stacks: PlumbFixture[];
   originsInferred: boolean;
   inferredOrigins: ResolvedOrigin[];
@@ -67,6 +75,10 @@ export type PlumbingInput = {
   utilityPoints?: UtilityPoint[];
   settings?: ElectricSettings;
   market: string;
+  /** Optional explicit regional MEP standard override (CN/HK/MO/SG/JP/US/AU). */
+  mepRegion?: MepRegionCode;
+  /** Optional home name hint used only when country/market code is unrecognized. */
+  homeName?: string;
   levels?: LevelsSettings | null;
   /** Defaults to true (zero-config auto-inferred origins). Pass false to require manual utilityPoints only. */
   autoInferOrigins?: boolean;
@@ -121,12 +133,18 @@ function computeChaseM(segments: { a: P3; b: P3 }[]): number {
 export function plumbingPlan(input: PlumbingInput): PlumbingPlan {
   const { fp, market, levels } = input;
   const autoInfer = input.autoInferOrigins !== false;
-  const s = resolveElectric(input.settings, fp, market);
+  const effectiveRegionCode = input.mepRegion ?? input.settings?.mepStandard;
+  const standard = resolveMepStandard(effectiveRegionCode ?? market, input.homeName);
+  const effectiveSettingsInput = effectiveRegionCode
+    ? { ...input.settings, mepStandard: effectiveRegionCode } as ElectricSettings
+    : input.settings;
+  const s = resolveElectric(effectiveSettingsInput, fp, effectiveRegionCode ?? market);
   const idx = wallIndex(fp);
   const fixtures = plumbingFixtures(fp, s, idx);
   const issues: PlumbIssue[] = [];
   const roomById = new Map(fp.rooms.map((r) => [r.id, r]));
   const roomName = (id: string) => roomById.get(id)?.name ?? tr(id, id, id, id);
+  const isJpHeader = standard.plumbingTopology === "jp_header_star";
 
   const resolved = resolveMepOrigins(fp, input.utilityPoints, levels, { shelterRoomId: s.shelterRoomId });
   const markedSupply = input.utilityPoints?.find((p) => p.kind === "supply");
@@ -201,40 +219,73 @@ export function plumbingPlan(input: PlumbingInput): PlumbingPlan {
 
   const runs: PlumbRun[] = [];
   const H = s.ceilingH;
+  // Universal physics invariants across ALL 5 regions (GB/T 50106-2010 / GB/T 50786-2012):
+  // - 电上水下: Overhead power (H - 0.045..0.18m) > Hot water RH (H - 0.22m) > Cold water J (H - 0.34m)
+  // - 热上冷下: HOT_BAND_Y (H - 0.22m) is ALWAYS strictly above COLD_BAND_Y (H - 0.34m) by 120mm!
+  const HOT_BAND_Y = r3(H - HOT_WATER_DROP_M);
+  const COLD_BAND_Y = r3(H - COLD_WATER_DROP_M);
+  const headerBox = isJpHeader ? supply : undefined;
 
-  // 1. 冷水系统 J（水走顶：H - 0.34m，严格位于热水管 RH H-0.22m 下方 120mm「热上冷下」，混水阀竖管右移 +75mm「右冷」）
+  // 1. 冷水系统 J（电上水下 + 热上冷下：冷水位于 H - 0.34m，距墙 0.12m，混水阀竖管右移 +75mm「右冷」；日本采用 さや管ヘッダー工法 星型无接头直达）
   const coldTargets = fixtures.filter((f) => f.systems.includes("cold"));
   if (supply && coldTargets.length && supply.roomId !== s.shelterRoomId) {
     const net = buildPlumbNetwork(fp, idx, [supply, ...coldTargets], {
-      bandY: r3(H - COLD_WATER_DROP_M),
+      bandY: COLD_BAND_Y,
       insetM: 0.12,
       shelter: s.shelterRoomId,
       mixerSide: "cold",
     });
     const root = net.deviceNode.get(supply.id)!;
     const terms = coldTargets.map((f) => net.deviceNode.get(f.id)).filter((n): n is number => n !== undefined);
-    const tree = routePlumbTree(net, root, terms);
-    const reachedIds = new Set([...tree.reached].map((n) => net.nodes[n].device));
-    const unreached = coldTargets.filter((f) => !reachedIds.has(f.id)).map((f) => f.id);
-    runs.push({
-      id: "P-COLD",
-      system: "cold",
-      originId: supply.id,
-      fixtures: coldTargets.map((f) => f.id),
-      rooms: tree.rooms,
-      pipeMm: 25,
-      lengthM: r1(tree.lengthM),
-      chaseM: computeChaseM(tree.segments),
-      farthestM: r1(tree.farthestM),
-      bends: tree.bends,
-      tees: tree.junctions,
-      crossesDryRoom: false,
-      unreached,
-      segments: tree.segments,
-    });
+    if (isJpHeader) {
+      const star = routeHeaderStar(net, root, terms, { bandY: COLD_BAND_Y });
+      const reachedIds = new Set([...star.reached].map((n) => net.nodes[n].device));
+      const unreached = coldTargets.filter((f) => !reachedIds.has(f.id)).map((f) => f.id);
+      runs.push({
+        id: "P-COLD-HDR",
+        system: "cold",
+        originId: supply.id,
+        fixtures: coldTargets.map((f) => f.id),
+        rooms: star.rooms,
+        pipeMm: 13,
+        pipeSpec: standard.plumbingPipeSpec.cold,
+        topology: "jp_header_star",
+        headerBranches: star.branches,
+        lengthM: r1(star.lengthM),
+        chaseM: 0, // Timber wall cavity / ceiling plenum — no masonry wall chasing
+        farthestM: r1(star.farthestM),
+        bends: star.bends,
+        tees: 0, // Zero mid-wall tees in さや管ヘッダー工法
+        crossesDryRoom: false,
+        unreached,
+        segments: star.segments,
+      });
+    } else {
+      const tree = routePlumbTree(net, root, terms);
+      const reachedIds = new Set([...tree.reached].map((n) => net.nodes[n].device));
+      const unreached = coldTargets.filter((f) => !reachedIds.has(f.id)).map((f) => f.id);
+      runs.push({
+        id: "P-COLD",
+        system: "cold",
+        originId: supply.id,
+        fixtures: coldTargets.map((f) => f.id),
+        rooms: tree.rooms,
+        pipeMm: standard.region === "HK" || standard.region === "SG" ? 22 : 25,
+        pipeSpec: standard.plumbingPipeSpec.cold,
+        topology: standard.plumbingTopology,
+        lengthM: r1(tree.lengthM),
+        chaseM: standard.wallChasingAllowed ? computeChaseM(tree.segments) : 0,
+        farthestM: r1(tree.farthestM),
+        bends: tree.bends,
+        tees: tree.junctions,
+        crossesDryRoom: false,
+        unreached,
+        segments: tree.segments,
+      });
+    }
   }
 
-  // 2. 热水系统 RH（以热水器为起点，水走顶 H - 0.22m，严格位于强电下方「电上水下」且冷水管上方 120mm「热上冷下」，混水阀左移 -75mm「左热」）
+  // 2. 热水系统 RH（以热水器/分水器为起点，严格遵循「电上水下 + 热上冷下」位于 H - 0.22m，距冷水管 120mm 垂直分离 + 平行偏移，混水阀左移 -75mm「左热」）
   const heaters = fixtures.filter((f) => f.kind === "water_heater");
   const hotTargets = fixtures.filter((f) => f.kind !== "water_heater" && f.systems.includes("hot"));
   if (hotTargets.length && !heaters.length && s.waterHeater !== "none") {
@@ -246,13 +297,16 @@ export function plumbingPlan(input: PlumbingInput): PlumbingPlan {
     ) });
   }
   if (supply && supply.roomId !== s.shelterRoomId && heaters.length && hotTargets.length) {
-    const net = buildPlumbNetwork(fp, idx, [...heaters, ...hotTargets], {
-      bandY: r3(H - HOT_WATER_DROP_M),
+    // In JP Header Plumbing, central Hot Header sits right beside the Cold Header Box (`supply`) so all
+    // dedicated pink-sleeved hot PEX lines radiate cleanly from the central Header Box with zero mid-wall tees.
+    const hotOrigins = isJpHeader ? [supply] : heaters;
+    const net = buildPlumbNetwork(fp, idx, [...hotOrigins, ...hotTargets], {
+      bandY: HOT_BAND_Y,
       insetM: 0.08,
       shelter: s.shelterRoomId,
       mixerSide: "hot",
     });
-    const heaterCosts = heaters.map((h) => ({ h, dists: shortestCost(net, net.deviceNode.get(h.id)!) }));
+    const heaterCosts = hotOrigins.map((h) => ({ h, dists: shortestCost(net, net.deviceNode.get(h.id)!) }));
     const byHeater = new Map<string, PlumbFixture[]>();
     for (const f of hotTargets) {
       const node = net.deviceNode.get(f.id);
@@ -261,39 +315,67 @@ export function plumbingPlan(input: PlumbingInput): PlumbingPlan {
       byHeater.set(best.h.id, [...(byHeater.get(best.h.id) ?? []), f]);
     }
     let hi = 0;
-    for (const h of heaters) {
+    for (const h of hotOrigins) {
       const group = byHeater.get(h.id) ?? [];
       if (!group.length) continue;
       hi++;
       const root = net.deviceNode.get(h.id)!;
       const terms = group.map((f) => net.deviceNode.get(f.id)!);
-      const tree = routePlumbTree(net, root, terms);
-      const reachedIds = new Set([...tree.reached].map((n) => net.nodes[n].device));
-      const unreached = group.filter((f) => !reachedIds.has(f.id)).map((f) => f.id);
-      const runId = heaters.length > 1 ? `P-HOT-${hi}` : "P-HOT";
-      runs.push({
-        id: runId,
-        system: "hot",
-        originId: h.id,
-        fixtures: group.map((f) => f.id),
-        rooms: tree.rooms,
-        pipeMm: 20,
-        lengthM: r1(tree.lengthM),
-        chaseM: computeChaseM(tree.segments),
-        farthestM: r1(tree.farthestM),
-        bends: tree.bends,
-        tees: tree.junctions,
-        crossesDryRoom: false,
-        unreached,
-        segments: tree.segments,
-      });
-      if (tree.farthestM > 12) {
-        issues.push({ level: "info", code: "hot_long", runId, message: tr(
-          `${runId}: farthest hot-water run is ${r1(tree.farthestM)} m (> 12 m). Expect a wait for hot water; consider a recirculation loop or point-of-use heater.`,
-          `${runId}：最远热水支管 ${r1(tree.farthestM)} m（超过 12m），放热水等待时间较长，可考虑加回水循环或厨房小厨宝。`,
-          `${runId}：最遠熱水支喉 ${r1(tree.farthestM)} m（超過 12m），等熱水時間會較長，可考慮加回水循環或者小廚寶。`,
-          `${runId}：最遠給湯配管が ${r1(tree.farthestM)} m（12m超）です。お湯が出るまで時間がかかるため循環回路や小型給湯器の併用を検討してください。`,
-        ) });
+      if (isJpHeader) {
+        const star = routeHeaderStar(net, root, terms, { bandY: HOT_BAND_Y });
+        const reachedIds = new Set([...star.reached].map((n) => net.nodes[n].device));
+        const unreached = group.filter((f) => !reachedIds.has(f.id)).map((f) => f.id);
+        const runId = "P-HOT-HDR";
+        runs.push({
+          id: runId,
+          system: "hot",
+          originId: h.id,
+          fixtures: group.map((f) => f.id),
+          rooms: star.rooms,
+          pipeMm: 13,
+          pipeSpec: standard.plumbingPipeSpec.hot,
+          topology: "jp_header_star",
+          headerBranches: star.branches,
+          lengthM: r1(star.lengthM),
+          chaseM: 0,
+          farthestM: r1(star.farthestM),
+          bends: star.bends,
+          tees: 0, // Zero mid-wall tees in さや管ヘッダー工法
+          crossesDryRoom: false,
+          unreached,
+          segments: star.segments,
+        });
+      } else {
+        const tree = routePlumbTree(net, root, terms);
+        const reachedIds = new Set([...tree.reached].map((n) => net.nodes[n].device));
+        const unreached = group.filter((f) => !reachedIds.has(f.id)).map((f) => f.id);
+        const runId = hotOrigins.length > 1 ? `P-HOT-${hi}` : "P-HOT";
+        runs.push({
+          id: runId,
+          system: "hot",
+          originId: h.id,
+          fixtures: group.map((f) => f.id),
+          rooms: tree.rooms,
+          pipeMm: standard.region === "HK" || standard.region === "SG" ? 15 : 20,
+          pipeSpec: standard.plumbingPipeSpec.hot,
+          topology: standard.plumbingTopology,
+          lengthM: r1(tree.lengthM),
+          chaseM: standard.wallChasingAllowed ? computeChaseM(tree.segments) : 0,
+          farthestM: r1(tree.farthestM),
+          bends: tree.bends,
+          tees: tree.junctions,
+          crossesDryRoom: false,
+          unreached,
+          segments: tree.segments,
+        });
+        if (tree.farthestM > 12) {
+          issues.push({ level: "info", code: "hot_long", runId, message: tr(
+            `${runId}: farthest hot-water run is ${r1(tree.farthestM)} m (> 12 m). Expect a wait for hot water; consider a recirculation loop or point-of-use heater.`,
+            `${runId}：最远热水支管 ${r1(tree.farthestM)} m（超过 12m），放热水等待时间较长，可考虑加回水循环或厨房小厨宝。`,
+            `${runId}：最遠熱水支喉 ${r1(tree.farthestM)} m（超過 12m），等熱水時間會較長，可考慮加回水循環或者小廚寶。`,
+            `${runId}：最遠給湯配管が ${r1(tree.farthestM)} m（12m超）です。お湯が出るまで時間がかかるため循環回路や小型給湯器の併用を検討してください。`,
+          ) });
+        }
       }
     }
   }
@@ -411,11 +493,44 @@ export function plumbingPlan(input: PlumbingInput): PlumbingPlan {
   }
 
   if (supply && validStacks.length) {
-    issues.push({ level: "info", code: "plumb_top_cold_hot", message: tr(
-      `Hot water RH (PPR DN20 at ${r1(H - HOT_WATER_DROP_M)} m) runs above cold water J (PPR DN25 at ${r1(H - COLD_WATER_DROP_M)} m, 120 mm vertical separation per GB/T 50106; 150 mm left-hot/right-cold mixer drops); gravity drains W slope continuously (1.5% DN110 / 2.0% DN50) toward stacks.`,
-      `热水管 RH（PPR DN20，离地 ${r1(H - HOT_WATER_DROP_M)}m）位于冷水管 J（PPR DN25，离地 ${r1(H - COLD_WATER_DROP_M)}m）上方 120mm，严格满足「电上水下、热上冷下、左热右冷 150mm」国标；排水管 W 按 1.5%–2.0% 连续重力降坡接入立管。`,
-      `熱水管 RH（PPR DN20，離地 ${r1(H - HOT_WATER_DROP_M)}m）位於冷水管 J（PPR DN25，離地 ${r1(H - COLD_WATER_DROP_M)}m）上方 120mm，嚴格符合「電上水下、熱上冷下、左熱右冷 150mm」規範；排水 W 按 1.5%–2.0% 重力降坡接入立管。`,
-      `給湯管 RH（DN20・${r1(H - HOT_WATER_DROP_M)}m）を給水管 J（DN25・${r1(H - COLD_WATER_DROP_M)}m）の上方 120mm に配置（電上水下・湯上水下・左湯右水 150mm）、排水 W は 1.5〜2.0% 連続勾配で立管へ接続しています。`,
+    if (isJpHeader) {
+      issues.push({ level: "info", code: "jp_header_star", message: tr(
+        `Japan Header Plumbing (さや管ヘッダー工法): dedicated sleeved PEX runs radiate directly from central Header Box (Hot at ${r1(HOT_BAND_Y)} m > Cold at ${r1(COLD_BAND_Y)} m) to every fixture with 0 mid-wall tee joints.`,
+        `已启用日本「さや管ヘッダー工法」：冷热集中分水器（热上 ${r1(HOT_BAND_Y)}m / 冷下 ${r1(COLD_BAND_Y)}m）向每个点位发出独立蓝/粉鞘管 PEX 星型直连，墙内零三通接头，日后免拆墙抽换。`,
+        `已啟用日本「さや管ヘッダー工法」：冷熱集中分水器（熱上 ${r1(HOT_BAND_Y)}m / 冷下 ${r1(COLD_BAND_Y)}m）星型直達各點位，牆內零三通接頭。`,
+        `さや管ヘッダー工法適用：集中ヘッダー（給湯 ${r1(HOT_BAND_Y)}m ＞ 給水 ${r1(COLD_BAND_Y)}m）から各器具へ青・桃さや管PEXを星型直結（壁内チーズ継手ゼロ）。`,
+      ) });
+    } else {
+      issues.push({ level: "info", code: "plumb_top_cold_hot", message: tr(
+        `Hot water RH (${standard.plumbingPipeSpec.hot} at ${r1(HOT_BAND_Y)} m) runs strictly above Cold water J (${standard.plumbingPipeSpec.cold} at ${r1(COLD_BAND_Y)} m, 120 mm vertical separation per GB/T 50106; 150 mm left-hot/right-cold mixer drops); gravity drains W slope continuously (1.5% DN110 / 2.0% DN50) toward stacks.`,
+        `严格遵循「电上水下、热上冷下、左热右冷 150mm」：热水管 RH（${standard.plumbingPipeSpec.hot}，离地 ${r1(HOT_BAND_Y)}m）位于冷水管 J（${standard.plumbingPipeSpec.cold}，离地 ${r1(COLD_BAND_Y)}m）上方 120mm；排水管 W 按 1.5%–2.0% 连续重力降坡接入立管。`,
+        `嚴格遵循「電上水下、熱上冷下、左熱右冷 150mm」：熱水管 RH（${standard.plumbingPipeSpec.hot}，離地 ${r1(HOT_BAND_Y)}m）位於冷水管 J（${standard.plumbingPipeSpec.cold}，離地 ${r1(COLD_BAND_Y)}m）上方 120mm；排水 W 按 1.5%–2.0% 重力降坡接入立管。`,
+        `電上水下・湯上水下を厳守：給湯管 RH（${r1(HOT_BAND_Y)}m）を給水管 J（${r1(COLD_BAND_Y)}m）の上方 120mm に配置（左湯右水 150mm）、排水 W は 1.5〜2.0% 連続勾配で立管へ接続しています。`,
+      ) });
+    }
+  }
+
+  // Regional plumbing compliance badges
+  if (standard.region === "HK") {
+    issues.push({ level: "info", code: "hk_wsd_ga2", message: tr(
+      "Hong Kong WSD GA 2.0: potable lines require WSD-approved lead-free copper / press-fit with anti-corrosion sleeving when concealed, pressure testing & water quality sampling by a WSD Licensed Plumber.",
+      "香港 WSD GA 2.0：食水喉须采用水务署认可无铅铜喉 / Press-fit 压接件，暗喉加防腐套管并由持牌水喉匠完成试压与水质化验。",
+      "香港 WSD GA 2.0：食水喉須用認可無鉛銅喉 / Press-fit，暗喉加防銹膠套並由持牌水喉匠完成試壓及水質化驗。",
+      "香港WSD GA 2.0：飲料水配管はWSD免許配管工が無鉛銅管/プレスフィット＋防食スリーブで施工し、耐圧・水質検査を行います。",
+    ) });
+  } else if (standard.region === "MO") {
+    issues.push({ level: "info", code: "mo_dsscu_reg", message: tr(
+      "Macau DSSCU Plumbing Reg (Admin Reg 8/2025): use LECM/DSSCU-approved corrosion-resistant pipes, pass pressure & flood testing before closing walls, and maintain balcony greywater anti-backflow slope.",
+      "澳门 DSSCU《供排水技术规章》（含第 8/2025 号行政法规）：须采用 LECM/DSSCU 认可抗腐管，封槽前试压闭水并保证阳台废水防倒灌坡度与水封。",
+      "澳門 DSSCU《供排水技術規章》（含第 8/2025 號行政法規）：採用 LECM/DSSCU 認可抗腐喉，封坑前試壓試水並保證露台廢水防倒灌斜水。",
+      "マカオDSSCU給排水技術規章（第8/2025号行政法規）：LECM認可耐食管・埋設前耐圧湛水試験・バルコニー逆流防止勾配を遵守してください。",
+    ) });
+  } else if (standard.region === "SG") {
+    issues.push({ level: "warn", code: "sg_pub_hatch", message: tr(
+      "Singapore PUB SS 636: NO permanent pipe burial in structural RC walls — install surface-mounted or inside box-up false walls with a ≥600×600 mm inspection access hatch + WELS fittings (PUB Licensed Plumber).",
+      "新加坡 PUB SS 636 红线：严禁将水管永久封埋入结构墙！须明装或做 Box-up 假墙包管并预留 ≥600×600mm 检修口，由 PUB 持牌水管工施工并选用 WELS 洁具。",
+      "新加坡 PUB SS 636 紅線：嚴禁永久封埋入結構牆！須明裝或做 Box-up 假牆並預留 ≥600×600mm 檢修口，由 PUB 持牌水喉匠施工。",
+      "シンガポールPUB SS 636：RC壁への配管埋設厳禁。露出配管または600×600mm以上の点検口付ボックスアップ仮壁＋WELS適合器具（PUB免許配管工）。",
     ) });
   }
 
@@ -437,7 +552,10 @@ export function plumbingPlan(input: PlumbingInput): PlumbingPlan {
 
   return {
     settings: s,
+    standardRegion: standard.region,
+    standard,
     supply,
+    headerBox,
     stacks,
     originsInferred,
     inferredOrigins,

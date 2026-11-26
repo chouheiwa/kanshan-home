@@ -169,6 +169,7 @@ export function buildNetwork(fp: Floorplan, idx: WallIndex, points: ElecPoint[],
     if (!best) continue;
     const top = stop(best.w, best.s);
     if (top < 0) continue;
+    // Universal physics invariant across all 5 regions:
     // 天花点位（顶灯/排气扇/吸顶AP/电动晾衣架）必须从上方顶面线管通过八角接线盒「严格向下」引出到灯具顶部：
     // conduitY >= pt.h + 0.06m 且最终竖向支段 fromY > toY。
     const minDropM = 0.06;
@@ -438,5 +439,180 @@ export function routeTree(net: Network, root: number, terminals: number[]): Tree
     chaseM,
     farthestM: Math.max(0, ...[...reached].map((t) => far.get(t)!)),
     bends, junctions,
+  };
+}
+
+export type RingTree = Tree & {
+  ringClosed: boolean;
+  returnEdges: [number, number, number][];
+  returnLegM: number;
+};
+
+/**
+ * HK EMSD CoP / SG SS 638 13A Ring Final Circuit (`13A 环形最终电路`):
+ * Leaves DB (`root`) on the outgoing leg, chains every socket terminal in nearest-neighbor orthogonal order,
+ * and explicitly closes the loop with a dedicated return leg (`last -> root`) penalizing already-used edges
+ * so the return leg physically completes a loop around the floorplan back to DB.
+ */
+export function routeRingFinal(net: Network, root: number, terminals: number[]): RingTree {
+  const uniqueTerms = [...new Set(terminals.filter((t) => t !== root))];
+  if (!uniqueTerms.length) {
+    return {
+      edges: [],
+      reached: new Set(),
+      lengthM: 0,
+      chaseM: 0,
+      farthestM: 0,
+      bends: 0,
+      junctions: 0,
+      ringClosed: false,
+      returnEdges: [],
+      returnLegM: 0,
+    };
+  }
+
+  const own = new Set([root, ...uniqueTerms]);
+  const n = net.nodes.length;
+  const edgeKey = (a: number, b: number) => (a < b ? `${a}:${b}` : `${b}:${a}`);
+
+  const shortestPath = (
+    src: number,
+    targets: Set<number>,
+    penalizedEdges?: Set<string>,
+    penaltyMult = 4.0,
+  ): { hit: number; path: [number, number, number][] } | null => {
+    const cost = new Float64Array(n).fill(Infinity);
+    const prev = new Int32Array(n).fill(-1);
+    const prevLen = new Float64Array(n);
+    const heap = new Heap();
+    cost[src] = 0;
+    heap.push(0, src);
+
+    let hit = -1;
+    while (heap.size) {
+      const [c, u] = heap.pop();
+      if (c > cost[u]) continue;
+      if (u !== src && targets.has(u)) {
+        hit = u;
+        break;
+      }
+      if (u !== src && net.nodes[u].device && !own.has(u)) continue;
+      for (const e of net.adj[u]) {
+        if (net.nodes[e.to].device && !own.has(e.to)) continue;
+        const mult = penalizedEdges?.has(edgeKey(u, e.to)) ? penaltyMult : 1;
+        const next = c + e.cost * mult;
+        if (next < cost[e.to]) {
+          cost[e.to] = next;
+          prev[e.to] = u;
+          prevLen[e.to] = e.len;
+          heap.push(next, e.to);
+        }
+      }
+    }
+    if (hit < 0) return null;
+    const path: [number, number, number][] = [];
+    for (let v = hit; v !== src; v = prev[v]) {
+      path.push([prev[v], v, prevLen[v]]);
+    }
+    path.reverse();
+    return { hit, path };
+  };
+
+  // 1. Outgoing chain: DB -> t1 -> t2 -> ... -> tk
+  const remaining = new Set(uniqueTerms);
+  const reached = new Set<number>();
+  const outgoingEdges: [number, number, number][] = [];
+  const usedEdgeKeys = new Set<string>();
+  let cur = root;
+  let cumulativeLen = 0;
+  let maxLegFromDb = 0;
+  let lastReached = root;
+
+  while (remaining.size) {
+    const res = shortestPath(cur, remaining);
+    if (!res) break;
+    for (const edge of res.path) {
+      outgoingEdges.push(edge);
+      usedEdgeKeys.add(edgeKey(edge[0], edge[1]));
+      cumulativeLen += edge[2];
+    }
+    reached.add(res.hit);
+    remaining.delete(res.hit);
+    maxLegFromDb = Math.max(maxLegFromDb, cumulativeLen);
+    cur = res.hit;
+    lastReached = res.hit;
+  }
+
+  // Fallback for any disconnected clusters that could be reached directly from root
+  if (remaining.size) {
+    const fallback = routeTree(net, root, [...remaining]);
+    for (const edge of fallback.edges) {
+      outgoingEdges.push(edge);
+      usedEdgeKeys.add(edgeKey(edge[0], edge[1]));
+    }
+    for (const r of fallback.reached) {
+      reached.add(r);
+      lastReached = r;
+    }
+  }
+
+  // 2. Explicit return leg back to DB (`lastReached -> root`), preferring distinct return walls to close the ring
+  let returnEdges: [number, number, number][] = [];
+  let ringClosed = false;
+  if (lastReached !== root) {
+    const back = shortestPath(lastReached, new Set([root]), usedEdgeKeys, 4.0);
+    if (back && back.path.length > 0) {
+      returnEdges = back.path;
+      ringClosed = true;
+    }
+  }
+
+  const edges: [number, number, number][] = [...outgoingEdges, ...returnEdges];
+  const returnLegM = returnEdges.reduce((sum, e) => sum + e[2], 0);
+  const totalLengthM = edges.reduce((sum, e) => sum + e[2], 0);
+
+  let chaseM = 0;
+  const tadj = new Map<number, { to: number; len: number }[]>();
+  const seenAdj = new Set<string>();
+  for (const [a, b, len] of edges) {
+    const pa = net.nodes[a].p, pb = net.nodes[b].p;
+    const hDist = Math.hypot(pa.x - pb.x, pa.z - pb.z);
+    const vDist = Math.abs(pa.y - pb.y);
+    if (hDist < 0.03 && vDist > 0.02) chaseM += vDist;
+    const ek = edgeKey(a, b);
+    if (!seenAdj.has(ek)) {
+      seenAdj.add(ek);
+      tadj.set(a, [...(tadj.get(a) ?? []), { to: b, len }]);
+      tadj.set(b, [...(tadj.get(b) ?? []), { to: a, len }]);
+    }
+  }
+
+  let bends = 0;
+  let junctions = 0;
+  for (const [u, list] of tadj) {
+    if (list.length >= 3 && !net.nodes[u].device) junctions++;
+    if (list.length !== 2) continue;
+    const [p, q] = list.map((e) => net.nodes[e.to].p);
+    const o = net.nodes[u].p;
+    const v1 = { x: o.x - p.x, y: o.y - p.y, z: o.z - p.z };
+    const v2 = { x: q.x - o.x, y: q.y - o.y, z: q.z - o.z };
+    const l1 = Math.hypot(v1.x, v1.y, v1.z), l2 = Math.hypot(v2.x, v2.y, v2.z);
+    if (l1 > 1e-6 && l2 > 1e-6 && (v1.x * v2.x + v1.y * v2.y + v1.z * v2.z) / (l1 * l2) < 0.9) bends++;
+  }
+
+  // On a closed ring final circuit, worst-case electrical distance to midpoint is half the total loop length
+  const farthestM = ringClosed ? totalLengthM / 2 : maxLegFromDb;
+
+  return {
+    edges,
+    reached,
+    lengthM: totalLengthM,
+    chaseM,
+    farthestM,
+    bends,
+    junctions,
+    ringClosed,
+    returnEdges,
+    returnLegM,
   };
 }
