@@ -1,20 +1,22 @@
 import { expect, test } from "@playwright/test";
 import { trackPageErrors } from "./helpers";
 
-test("factory portal E2E: /login?tab=factory -> /factory 4 tabs -> 3-role RBAC UI enforcement -> responsive check", async ({ page, request }) => {
+test("factory portal v2 E2E: /login?tab=factory -> 5-section SaaS workbench -> CNC nesting & crate label -> AI Copilot -> 3-role RBAC -> responsive check", async ({ page, request }) => {
   const errors = trackPageErrors(page);
 
-  // 1. 旧版无认证 /f/<anything> 与 /dev/factories 必须彻底返回 404
+  // 1. 旧版无认证 /f/<anything> 与 /dev/factories 必须彻底返回 404；未登录 AI 与 me 接口返回 401
   expect((await request.get("/f/anything-12345678")).status()).toBe(404);
   expect((await request.get("/dev/factories")).status()).toBe(404);
   expect((await request.get("/api/factory/me")).status()).toBe(401);
+  expect((await request.post("/api/factory/ai", { data: { tool: "audit_overseas_order" } })).status()).toBe(401);
 
-  // 2. 未登录访问 /factory 显示认证门槛与 3 个评委演示角色入口
+  // 2. 未登录访问 /factory 显示认证门槛与演示角色入口
   await page.goto("/factory");
   await expect(page.locator("h1")).toContainText("请登录佛山合作工厂账号");
   await expect(page.getByTestId("gate-demo-owner")).toBeVisible();
   await expect(page.getByTestId("gate-demo-estimator")).toBeVisible();
   await expect(page.getByTestId("gate-demo-production")).toBeVisible();
+  await expect(page.getByTestId("gate-demo-factory-b")).toBeVisible();
 
   // 3. 通过 /login?tab=factory 一键填入厂长账号并登录
   await page.goto("/login?tab=factory");
@@ -23,28 +25,68 @@ test("factory portal E2E: /login?tab=factory -> /factory 4 tabs -> 3-role RBAC U
   await page.getByTestId("factory-login-submit").click();
   await page.waitForURL((url) => url.pathname === "/factory");
 
-  // 4. 验证顶栏信息、角色徽章与跨境隐私隔离盾
+  // 4. 验证 v2 左侧工业边栏身份卡、角色徽章与跨境隐私隔离盾
   await expect(page.getByTestId("factory-portal-name")).toContainText("佛山南海·木语整屋定制厂");
   await expect(page.getByTestId("factory-role-pill")).toContainText("厂长 / 管理员");
   await expect(page.getByTestId("privacy-shield-badge")).toContainText("跨境最小信息隔离");
 
-  // 5. Tab 2: 排产与交付 — 推进订单工序并验证审计日志与开料清单 CSV 下载
+  // 5. Tab 1: 总览驾驶舱 — 4-KPI + AI 快捷启动 + 紧急交期
+  await page.getByTestId("fp-tab-overview").click();
+  await expect(page.getByTestId("fp-panel-overview")).toBeVisible();
+  await expect(page.getByTestId("fp-panel-overview")).toContainText("本月板材平均利用率");
+
+  // 6. Tab 2: 海外询价与拼单 Master-Detail — 成本毛利实时试算器可见
+  await page.getByTestId("fp-tab-rfqs").click();
+  await expect(page.getByTestId("fp-panel-rfqs")).toBeVisible();
+  await expect(page.getByTestId("factory-margin-calculator")).toBeVisible();
+
+  // 7. Tab 3: 智能拆单与排产 MES — Master-Detail 队列切换 + 1220×2440 CNC 套料交互 + 可打印车间工单与外箱唛头 + 工序推进 & CSV
   await page.getByTestId("fp-tab-orders").click();
   await expect(page.getByTestId("fp-panel-orders")).toBeVisible();
+
+  // 先检视默认订单的 1220×2440 CNC 套料可视化与装柜进度条
+  await expect(page.getByTestId("cnc-nesting-viewer")).toBeVisible();
+  await expect(page.getByTestId("cnc-panel-inspector")).toBeVisible();
+  await expect(page.getByTestId("container-loading-meter")).toBeVisible();
+  if ((await page.getByTestId("cnc-sheet-tab-2").count()) > 0) {
+    await page.getByTestId("cnc-sheet-tab-2").click();
+    await expect(page.getByTestId("cnc-sheet-tab-2")).toHaveAttribute("aria-selected", "true");
+  }
+
+  // 打开可打印佛山车间工单 & 分楼层外箱唛头弹窗
+  await page.getByTestId("open-crate-label-modal").click();
+  await expect(page.getByTestId("crate-label-modal")).toBeVisible();
+  await expect(page.getByTestId("crate-label-modal")).toContainText("零业主 PII 脱敏工单");
+  await page.getByTestId("close-crate-label-modal").click();
+  await expect(page.getByTestId("crate-label-modal")).toHaveCount(0);
+
+  // 切换至 ord_muyu_grp_02，推进工序并验证审计日志与开料清单 CSV
+  await page.getByTestId("order-queue-ord_muyu_grp_02").click();
   const grpOrderCard = page.getByTestId("order-card-ord_muyu_grp_02");
   await expect(grpOrderCard).toBeVisible();
   await grpOrderCard.locator('input[type="text"]').fill("E2E 车间测试：已排机开料");
   await page.getByTestId("advance-order-ord_muyu_grp_02").click();
   await expect(grpOrderCard).toContainText("E2E 车间测试：已排机开料");
 
-  // 验证脱敏开料单 CSV 接口 200 且带 BOM、无业主隐私
   const csvRes = await page.request.get("/api/factory/orders/ord_muyu_grp_02/cutlist");
   expect(csvRes.status()).toBe(200);
   const csvText = await csvRes.text();
   expect(csvText).toContain("ord_muyu_grp_02");
   expect(csvText).toContain("GRP-COF-TOP");
 
-  // 6. Tab 3: 成员与权限 — 厂长创建新成员、验证凭证横幅、再移除该测试成员
+  // 8. 看山工厂 AI 副驾交互（打开抽屉 -> 点击海外审单胶囊 -> 点击 25% 毛利试算 -> 验证可信 AI 审计条）
+  await page.getByTestId("factory-ai-trigger").click();
+  await expect(page.getByTestId("factory-ai-copilot")).toBeVisible();
+  await page.getByTestId("ai-capsule-audit_overseas_order").click();
+  await expect(page.getByTestId("ai-result-audit")).toBeVisible({ timeout: 25_000 });
+  await expect(page.getByTestId("factory-ai-trusted-audit").first()).toContainText("可信 AI");
+
+  await page.getByTestId("ai-capsule-calculate_tiered_quote").click();
+  await expect(page.getByTestId("ai-result-quote")).toBeVisible({ timeout: 25_000 });
+  await expect(page.getByTestId("ai-apply-tiered-quote")).toBeVisible();
+  await page.getByTestId("factory-ai-close").click();
+
+  // 9. Tab 4: 成员与权限 — 厂长创建新成员、验证凭证横幅、再移除该测试成员
   await page.getByTestId("fp-tab-team").click();
   await expect(page.getByTestId("fp-panel-team")).toBeVisible();
   const tempUser = `e2e_mem_${Date.now().toString().slice(-5)}`;
@@ -58,13 +100,13 @@ test("factory portal E2E: /login?tab=factory -> /factory 4 tabs -> 3-role RBAC U
   await newRow.getByRole("button", { name: "移除" }).click();
   await expect(newRow).toHaveCount(0);
 
-  // 7. Tab 4: 工厂档案 — 厂长保存交期配置
+  // 10. Tab 5: 工厂档案 — 厂长保存交期配置
   await page.getByTestId("fp-tab-profile").click();
   await expect(page.getByTestId("fp-panel-profile")).toBeVisible();
   await page.getByRole("button", { name: "保存工厂档案" }).click();
   await expect(page.getByTestId("fp-panel-profile")).toContainText("工厂档案与产能配置已保存");
 
-  // 8. 退出登录，切换至「报价员 (foshan_quote)」验证排产与成员 Tab 均为只读
+  // 11. 切换至「报价员 (foshan_quote)」验证排产/成员/档案只读
   await page.getByRole("button", { name: "退出登录" }).click();
   await page.waitForURL((url) => url.pathname === "/login");
   await page.getByTestId("quick-fill-estimator").click();
@@ -79,7 +121,7 @@ test("factory portal E2E: /login?tab=factory -> /factory 4 tabs -> 3-role RBAC U
   await page.getByTestId("fp-tab-profile").click();
   await expect(page.getByTestId("rbac-profile-readonly")).toBeVisible();
 
-  // 9. 切换至「生产拆单员 (foshan_prod)」验证询价 Tab 为只读、排产 Tab 可操作
+  // 12. 切换至「生产拆单员 (foshan_prod)」验证询价只读、排产可操作、AI 报价按钮受 RBAC 锁保护
   await page.getByRole("button", { name: "退出登录" }).click();
   await page.waitForURL((url) => url.pathname === "/login");
   await page.getByTestId("quick-fill-production").click();
@@ -91,7 +133,7 @@ test("factory portal E2E: /login?tab=factory -> /factory 4 tabs -> 3-role RBAC U
   await page.getByTestId("fp-tab-orders").click();
   await expect(page.getByTestId("rbac-prod-readonly")).toHaveCount(0);
 
-  // 10. 响应式检验（1440 / 1280 / 390 无横向溢出）
+  // 13. 响应式检验（1440 / 1280 / 390 零横向溢出）
   for (const vp of [
     { width: 1440, height: 900 },
     { width: 1280, height: 900 },
