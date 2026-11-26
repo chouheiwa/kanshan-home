@@ -1,11 +1,11 @@
 "use client";
 
-// Modern Kujiale / Coohom Pure-White Tech B2B Foshan Factory Portal (/factory)
-// Full RBAC (owner / estimator / production), inline RFQ & tiered group quoting,
-// 6-stage production fulfillment with audit trail, anonymized CNC cutlist CSV,
-// team member CRUD, factory capability profile, and cross-border PII isolation shield.
+// 看山家装 · 佛山智能制造 B2B 合作工厂工作台 v2（Industrial Smart-Manufacturing SaaS Workbench）
+// 左侧固定深岩灰导航栏（5 大模块）+ Master-Detail 分屏工作区 + 交互式 1220×2440 CNC 套料可视化 +
+// 实时成本毛利试算器 + 一键转排产订单 + 可打印车间工单与外箱唛头 + 看山工厂 AI 副驾 + 严格三角色 RBAC 与零 PII 隔离。
 import { useMemo, useState, type FormEvent } from "react";
 import type { AuthUser } from "@/lib/auth";
+import type { CalculateTieredQuoteResult, FactoryAiToolName } from "@/lib/factoryAi";
 import type {
   FactoryMemberRecord,
   FactoryOrderPublic,
@@ -28,6 +28,8 @@ import {
 } from "@/lib/home/groupQuote";
 import type { TaxMode } from "@/lib/home/types";
 import { buildFactoryZhihuDraft } from "@/lib/home/zhihuDraft";
+import { FactoryAiCopilot, type FactoryAiContextTarget } from "./FactoryAiCopilot";
+import { FactoryNestingViewer } from "./FactoryNestingViewer";
 import { Kanshan } from "./Kanshan";
 import { T } from "./i18n";
 import { Brand } from "./ui";
@@ -57,7 +59,7 @@ const FACTORY_ORDER_STAGE_LABELS: Record<FactoryOrderStage, string> = {
   shipped: "已装船出海",
 };
 
-type PortalTab = "rfqs" | "orders" | "team" | "profile";
+type PortalTab = "overview" | "rfqs" | "orders" | "team" | "profile";
 type StatusFilter = "all" | "new" | "quoted" | "accepted" | "urgent";
 
 const STATUS_META: Record<InboxRfq["status"], [string, string]> = {
@@ -94,23 +96,38 @@ const DEMO_ROLES = [
   {
     username: "foshan_boss",
     roleLabel: "厂长 / 管理员",
+    factoryLabel: "佛山南海·木语整屋定制厂",
     name: "陈志明",
-    desc: "全权限：询价/拼单报价、排产推进、成员管理、工厂档案",
-    badge: "owner",
+    desc: "全权限：询价/拼单报价、一键转排产、CNC 套料推进、AI 副驾、成员管理",
+    badge: "owner" as FactoryRole,
+    testId: "gate-demo-owner",
   },
   {
     username: "foshan_quote",
     roleLabel: "报价 / 接单员",
+    factoryLabel: "佛山南海·木语整屋定制厂",
     name: "林晓燕",
-    desc: "专注核价：可报单/报阶梯价/下载清单，不可改排产与成员",
-    badge: "estimator",
+    desc: "专注核价：可报单/阶梯价/一键转排产/AI 报价试算，不可改车间工序与成员",
+    badge: "estimator" as FactoryRole,
+    testId: "gate-demo-estimator",
   },
   {
     username: "foshan_prod",
     roleLabel: "生产 / 拆单员",
+    factoryLabel: "佛山南海·木语整屋定制厂",
     name: "黄师傅",
-    desc: "专注车间：可下载开料单、推进 6 阶段排产，不可报价与管成员",
-    badge: "production",
+    desc: "专注车间：CNC 套料检视、6 阶段排产推进、打印外箱唛头，不可改报价与成员",
+    badge: "production" as FactoryRole,
+    testId: "gate-demo-production",
+  },
+  {
+    username: "foshan_b_boss",
+    roleLabel: "B 厂厂长（跨厂隔离演示）",
+    factoryLabel: "顺德乐从·匠心板式工厂",
+    name: "梁国强",
+    desc: "验证多工厂租户隔离：仅可见顺德匠心订单与 AI 上下文，零越权",
+    badge: "owner" as FactoryRole,
+    testId: "gate-demo-factory-b",
   },
 ] as const;
 
@@ -136,20 +153,59 @@ function nextStageOf(stage: FactoryOrderStage): FactoryOrderStage | null {
   return idx >= 0 && idx < FACTORY_ORDER_STAGES.length - 1 ? FACTORY_ORDER_STAGES[idx + 1] : null;
 }
 
-/* ---------- Inline RFQ Quick Quote Drawer ---------- */
+/** 确定性客户端佛山出厂成本拆分模型（用于报价页实时毛利滑块试算） */
+function computeClientCostModel(targetCny: number, qty: number, marginPct: number) {
+  const safeTarget = Math.max(2000, targetCny || qty * 1800);
+  const estSheets = Math.max(4, Math.ceil(qty * 2.15));
+  const rawBoard = estSheets * 245;
+  const rawHardware = qty * 165;
+  const rawEdge = estSheets * 42;
+  const rawLabor = estSheets * 95 + qty * 60;
+  const rawCrate = 420 + qty * 48;
+  const rawSum = rawBoard + rawHardware + rawEdge + rawLabor + rawCrate;
+  const blended = Math.round(rawSum * 0.45 + safeTarget * 0.68 * 0.55);
+  const k = blended / Math.max(1, rawSum);
+  const board = Math.round(rawBoard * k);
+  const hardware = Math.round(rawHardware * k);
+  const edge = Math.round(rawEdge * k);
+  const labor = Math.round(rawLabor * k);
+  const crate = Math.max(380, blended - board - hardware - edge - labor);
+  const directCost = board + hardware + edge + labor + crate;
+  const recExFactory = Math.round(directCost / (1 - marginPct / 100));
+  const grossProfit = recExFactory - directCost;
+  const deltaVsTargetPct = Math.round(((recExFactory - safeTarget) / safeTarget) * 100);
+  return {
+    estSheets,
+    board,
+    hardware,
+    edge,
+    labor,
+    crate,
+    directCost,
+    recExFactory,
+    grossProfit,
+    deltaVsTargetPct,
+  };
+}
+
+/* ---------- Inline RFQ Quick Quote Form ---------- */
 function InlineRfqQuoteForm({
   rfq,
   template,
+  prefillPrices,
   onSubmitted,
   onCancel,
 }: {
   rfq: InboxRfq;
   template: AuthenticatedFactoryDeskPayload["template"];
+  prefillPrices?: Record<string, number>;
   onSubmitted: () => Promise<void>;
   onCancel: () => void;
 }) {
   const [prices, setPrices] = useState<Record<string, string>>(() =>
-    Object.fromEntries(rfq.lines.map((l) => [l.id, String(l.target)])),
+    Object.fromEntries(
+      rfq.lines.map((l) => [l.id, String(prefillPrices?.[l.id] ?? l.target)]),
+    ),
   );
   const [taxMode, setTaxMode] = useState<TaxMode>(rfq.quote?.taxMode ?? template?.taxMode ?? "ex_tax");
   const [cratingCny, setCratingCny] = useState("480");
@@ -310,10 +366,12 @@ function InlineRfqQuoteForm({
 /* ---------- Inline Tiered Group Quote Editor ---------- */
 function GroupQuoteEditor({
   group,
+  prefill,
   onSaved,
   onCancel,
 }: {
   group: FactoryGroup;
+  prefill?: { lineUnitPrices: Record<string, number>; groupTiers: GroupTier[] };
   onSaved: (quote: GroupFactoryQuote, evaluation: GroupQuoteEval) => void;
   onCancel: () => void;
 }) {
@@ -322,12 +380,16 @@ function GroupQuoteEditor({
     Object.fromEntries(
       group.lines.map((l) => {
         const hit = existing?.lines.find((x) => x.itemId === l.id);
-        return [l.id, hit ? String(hit.baseUnitCny) : String(l.target)];
+        return [l.id, String(prefill?.lineUnitPrices[l.id] ?? hit?.baseUnitCny ?? l.target)];
       }),
     ),
   );
   const [tiers, setTiers] = useState<GroupTier[]>(() =>
-    existing?.tiers.length ? existing.tiers.map((t) => ({ ...t })) : DEFAULT_TIERS(group.households),
+    prefill?.groupTiers?.length
+      ? prefill.groupTiers.map((t) => ({ ...t }))
+      : existing?.tiers.length
+      ? existing.tiers.map((t) => ({ ...t }))
+      : DEFAULT_TIERS(group.households),
   );
   const [leadDays, setLeadDays] = useState(existing?.leadDays ? String(existing.leadDays) : String(group.leadDays));
   const [deposit, setDeposit] = useState(existing?.deposit !== undefined ? String(Math.round(existing.deposit * 100)) : "30");
@@ -499,7 +561,7 @@ function GroupQuoteEditor({
   );
 }
 
-/* ---------- Main Authenticated Factory Portal ---------- */
+/* ---------- Main Authenticated Factory Portal v2 ---------- */
 export default function FactoryPortal({
   initialSession,
   initialDesk,
@@ -515,24 +577,36 @@ export default function FactoryPortal({
   const [desk, setDesk] = useState<AuthenticatedFactoryDeskPayload | null>(initialDesk);
   const [members, setMembers] = useState<FactoryMemberRecord[]>(initialMembers);
   const [tab, setTab] = useState<PortalTab>("rfqs");
+  const [mobileNavOpen, setMobileNavOpen] = useState(false);
 
   // Gate quick-login state
   const [gateBusy, setGateBusy] = useState<string | null>(null);
   const [gateError, setGateError] = useState("");
 
-  // RFQ & Group filter state
+  // RFQ & Group Master-Detail state
   const [statusFilter, setStatusFilter] = useState<StatusFilter>("all");
   const [destFilter, setDestFilter] = useState("all");
   const [query, setQuery] = useState("");
+  const [selectedRfqNo, setSelectedRfqNo] = useState<string | null>(initialDesk?.rfqs[0]?.no ?? null);
+  const [marginPct, setMarginPct] = useState(25);
   const [copiedNo, setCopiedNo] = useState("");
   const [quotingRfq, setQuotingRfq] = useState<string | null>(null);
   const [editingGroup, setEditingGroup] = useState<string | null>(null);
+  const [aiPrefillRfqPrices, setAiPrefillRfqPrices] = useState<Record<string, number> | undefined>(undefined);
+  const [aiPrefillGroup, setAiPrefillGroup] = useState<{ lineUnitPrices: Record<string, number>; groupTiers: GroupTier[] } | undefined>(undefined);
+  const [convertBusyKey, setConvertBusyKey] = useState<string | null>(null);
+  const [rfqFeedback, setRfqFeedback] = useState<{ type: "ok" | "error"; text: string } | null>(null);
 
-  // Orders stage update state
+  // MES Orders Master-Detail state
+  const [selectedOrderId, setSelectedOrderId] = useState<string | null>(initialDesk?.orders[0]?.id ?? null);
   const [orderNotes, setOrderNotes] = useState<Record<string, string>>({});
   const [orderBusyId, setOrderBusyId] = useState<string | null>(null);
   const [orderMessage, setOrderMessage] = useState<{ type: "ok" | "error"; text: string } | null>(null);
   const [factoryDraftOpen, setFactoryDraftOpen] = useState(false);
+
+  // Factory AI Copilot state
+  const [aiOpen, setAiOpen] = useState(false);
+  const [aiPending, setAiPending] = useState<{ tool: FactoryAiToolName; prompt?: string } | null>(null);
 
   // Team member management state
   const [newUsername, setNewUsername] = useState("");
@@ -585,7 +659,6 @@ export default function FactoryPortal({
     location.href = "/login?tab=factory";
   }
 
-  // Filter RFQs
   const rfqs = useMemo(() => desk?.rfqs ?? [], [desk]);
   const groups = useMemo(() => desk?.groups ?? [], [desk]);
   const orders = useMemo(() => desk?.orders ?? [], [desk]);
@@ -615,6 +688,103 @@ export default function FactoryPortal({
     });
   }, [rfqs, statusFilter, destFilter, query]);
 
+  const activeRfq = useMemo(
+    () => filteredRfqs.find((r) => r.no === selectedRfqNo) ?? filteredRfqs[0] ?? null,
+    [filteredRfqs, selectedRfqNo],
+  );
+  const activeOrder = useMemo(
+    () => orders.find((o) => o.id === selectedOrderId) ?? orders[0] ?? null,
+    [orders, selectedOrderId],
+  );
+
+  // 概览页聚合指标
+  const avgUtilizationPct = useMemo(() => {
+    if (!orders.length) return 86.5;
+    const sum = orders.reduce((s, o) => s + o.cutlistSummary.utilizationPct, 0);
+    return Math.round((sum / orders.length) * 10) / 10;
+  }, [orders]);
+  const totalBoardsInPlan = useMemo(
+    () => orders.reduce((s, o) => s + o.cutlistSummary.boardCount, 0),
+    [orders],
+  );
+  const groupPoolTotalCny = useMemo(
+    () => groups.reduce((s, g) => s + (g.eval?.currentTotalCny ?? g.targetCny), 0),
+    [groups],
+  );
+  const exportCountryDist = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const o of orders) map.set(o.destinationCountry, (map.get(o.destinationCountry) ?? 0) + 1);
+    for (const r of rfqs) map.set(r.market, (map.get(r.market) ?? 0) + 1);
+    const total = [...map.values()].reduce((s, n) => s + n, 0) || 1;
+    return [...map.entries()]
+      .map(([code, count]) => ({ code, count, pct: Math.round((count / total) * 100) }))
+      .sort((a, b) => b.count - a.count);
+  }, [orders, rfqs]);
+
+  // 供 AI 副驾感知的当前操作上下文
+  const aiContextTarget: FactoryAiContextTarget = useMemo(() => {
+    if (tab === "orders" && activeOrder) {
+      return {
+        kind: "order",
+        id: activeOrder.id,
+        label: activeOrder.title,
+        dest: activeOrder.destinationCountry,
+      };
+    }
+    if (tab === "rfqs" && activeRfq) {
+      return {
+        kind: "rfq",
+        id: activeRfq.no,
+        label: `${activeRfq.no} · ${activeRfq.estate ?? activeRfq.dest}`,
+        dest: activeRfq.market,
+      };
+    }
+    if (groups[0]) {
+      return {
+        kind: "group",
+        id: groups[0].id,
+        label: `${groups[0].estate} (${groups[0].households}户拼单)`,
+        dest: groups[0].dest,
+      };
+    }
+    return {
+      kind: "overview",
+      label: session?.factory.name ?? "佛山合作工厂全厂批次",
+    };
+  }, [tab, activeOrder, activeRfq, groups, session]);
+
+  function openAiWithTool(tool: FactoryAiToolName, prompt?: string) {
+    setAiPending({ tool, prompt });
+    setAiOpen(true);
+  }
+
+  function handleApplyAiTieredQuote(result: CalculateTieredQuoteResult) {
+    setTab("rfqs");
+    setAiOpen(false);
+    if (result.applyPayload.targetType === "group" && groups.some((g) => g.id === result.applyPayload.targetId)) {
+      setAiPrefillGroup({
+        lineUnitPrices: result.applyPayload.lineUnitPrices,
+        groupTiers: result.applyPayload.groupTiers,
+      });
+      setEditingGroup(result.applyPayload.targetId);
+      setRfqFeedback({
+        type: "ok",
+        text: `已由工厂 AI 副驾按 ${result.targetMarginPct}% 毛利自动填入三档拼单阶梯价，请核对后提交。`,
+      });
+      return;
+    }
+    const targetRfq = rfqs.find((r) => r.no === result.applyPayload.targetId) ?? activeRfq ?? rfqs[0];
+    if (targetRfq) {
+      setSelectedRfqNo(targetRfq.no);
+      setAiPrefillRfqPrices(result.applyPayload.lineUnitPrices);
+      setQuotingRfq(targetRfq.no);
+      setRfqFeedback({
+        type: "ok",
+        text: `已由工厂 AI 副驾按 ${result.targetMarginPct}% 毛利将核定单价填入 ${targetRfq.no} 在线报价单。`,
+      });
+    }
+  }
+
   function exportRfqCsv() {
     if (!desk) return;
     const csv = inboxToCsv(filteredRfqs);
@@ -631,6 +801,39 @@ export default function FactoryPortal({
     await navigator.clipboard.writeText(workshopCopyText(r)).catch(() => {});
     setCopiedNo(r.no);
     setTimeout(() => setCopiedNo((cur) => (cur === r.no ? "" : cur)), 1800);
+  }
+
+  async function convertToProductionOrder(params: { sourceType: "rfq" | "group"; rfqNo?: string; groupId?: string }) {
+    const key = params.sourceType === "group" ? `grp:${params.groupId}` : `rfq:${params.rfqNo}`;
+    setConvertBusyKey(key);
+    setRfqFeedback(null);
+    try {
+      const res = await fetch("/api/factory/orders", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(params),
+      });
+      const j = await res.json().catch(() => ({}));
+      if (res.status === 409 && j.existingOrderId) {
+        setSelectedOrderId(String(j.existingOrderId));
+        setTab("orders");
+        setOrderMessage({ type: "ok", text: "该单已在排产队列中，已为您定位至对应 MES 工单。" });
+        return;
+      }
+      if (!res.ok) throw new Error(typeof j.error === "string" ? j.error : `HTTP ${res.status}`);
+      const newOrder = j.order as FactoryOrderPublic;
+      setDesk((prev) => (prev ? { ...prev, orders: [newOrder, ...prev.orders] } : prev));
+      setSelectedOrderId(newOrder.id);
+      setTab("orders");
+      setOrderMessage({
+        type: "ok",
+        text: `已成功转入车间排产订单「${newOrder.title}」，CNC 1220×2440 套料板件已自动生成。`,
+      });
+    } catch (err) {
+      setRfqFeedback({ type: "error", text: (err as Error).message });
+    } finally {
+      setConvertBusyKey(null);
+    }
   }
 
   async function advanceOrder(order: FactoryOrderPublic, toStage: FactoryOrderStage) {
@@ -772,14 +975,14 @@ export default function FactoryPortal({
   /* ---------- Unauthenticated / Non-factory Gate ---------- */
   if (!session || !desk) {
     return (
-      <div className="fp-page">
+      <div className="fp2-gate-page">
         <header className="fp-topbar">
           <div className="fp-topbar-inner">
             <div className="fp-brand-group">
               <Brand label="看山家装" />
               <div>
-                <b>看山家装 · 佛山合作工厂工作台</b>
-                <span className="muted tiny">B2B 实名认证 · 三角色权限隔离 · 跨境隐私脱敏</span>
+                <b>看山家装 · 佛山智能制造 B2B 工厂工作台</b>
+                <span className="muted tiny">实名认证 · CNC 套料 MES · 看山工厂 AI 副驾 · 跨境零 PII 隔离</span>
               </div>
             </div>
             <div className="fp-top-actions">
@@ -796,18 +999,18 @@ export default function FactoryPortal({
               <div>
                 <span className="fp-shield-badge">
                   <span className="fp-shield-dot" aria-hidden="true" />
-                  跨境最小信息隔离 · 仅授权工厂可访问
+                  跨境最小信息隔离 · 仅授权佛山合作工厂可访问
                 </span>
                 <h1>请登录佛山合作工厂账号</h1>
                 <p className="muted small">
-                  旧版无鉴权链接已全面停用。合作工厂需通过实名账号登录工作台，按「厂长 / 报价员 / 生产拆单员」分权协同处理海外询价、同楼盘拼单与排产开料。
+                  新版佛山智能制造工作台集成海外询价毛利试算、1220×2440 交互式 CNC 套料 MES、分楼层外箱唛头打印与专属「看山工厂 AI 副驾」。
                 </p>
               </div>
             </div>
 
             {signedInUser && (
               <div className="login-alert info" role="status">
-                当前已登录业主账号 <b>{signedInUser.displayName}</b>（<code>{signedInUser.username}</code>），该账号未绑定合作工厂。可点击下方切换或体验佛山工厂演示角色。
+                当前已登录业主账号 <b>{signedInUser.displayName}</b>（<code>{signedInUser.username}</code>），该账号未绑定合作工厂。可点击下方切换体验佛山工厂演示角色。
               </div>
             )}
 
@@ -822,27 +1025,27 @@ export default function FactoryPortal({
 
             <div className="fp-judge-box">
               <div className="row-between">
-                <b>评委 / 体验一键登录（佛山南海·木语整屋定制厂）</b>
-                <span className="muted tiny">默认演示密码：<code>Foshan2026!</code></span>
+                <b>评委 / 体验一键登录（含三角色 RBAC + B 厂跨厂隔离演示）</b>
+                <span className="muted tiny">演示密码：<code>Foshan2026!</code></span>
               </div>
-              <div className="fp-judge-grid">
+              <div className="fp2-judge-grid-4">
                 {DEMO_ROLES.map((r) => (
                   <button
                     key={r.username}
                     type="button"
                     className="fp-judge-card"
                     disabled={gateBusy !== null}
-                    data-testid={`gate-demo-${r.badge}`}
+                    data-testid={r.testId}
                     onClick={() => void quickJudgeLogin(r.username)}
                   >
                     <div className="row-between">
                       <span className={`fp-role-pill ${ROLE_BADGE_CLASS[r.badge]}`}>{r.roleLabel}</span>
                       <code className="tiny muted">{r.username}</code>
                     </div>
-                    <b>{r.name}</b>
+                    <b>{r.name} · <small className="muted">{r.factoryLabel}</small></b>
                     <p className="muted tiny">{r.desc}</p>
                     <span className="fp-judge-action">
-                      {gateBusy === r.username ? "正在登录工作台…" : "一键以该角色进入 →"}
+                      {gateBusy === r.username ? "正在进入工作台…" : "一键以该角色进入 →"}
                     </span>
                   </button>
                 ))}
@@ -855,153 +1058,358 @@ export default function FactoryPortal({
     );
   }
 
-  /* ---------- Authenticated Factory Portal ---------- */
+  /* ---------- Authenticated Factory Portal v2 ---------- */
   const { factory, member, permissions, user } = session;
   const activeOrdersCount = orders.filter((o) => o.stage !== "shipped").length;
 
-  return (
-    <div className="fp-page">
-      {/* Top Bar */}
-      <header className="fp-topbar">
-        <div className="fp-topbar-inner">
-          <div className="fp-brand-group">
-            <Brand label="看山家装" />
-            <div className="fp-factory-title-block">
-              <div className="fp-title-row">
-                <h1 data-testid="factory-portal-name">{factory.name}</h1>
-                <span className="fp-city-pill">{factory.city}</span>
-              </div>
-              <div className="fp-meta-row">
-                <span className={`fp-role-pill ${ROLE_BADGE_CLASS[member.role]}`} data-testid="factory-role-pill">
-                  {FACTORY_ROLE_LABELS[member.role]}
-                </span>
-                <span className="small muted">{user.displayName}（<code>{user.username}</code>）</span>
-                <span className="fp-shield-badge" data-testid="privacy-shield-badge">
-                  <span className="fp-shield-dot" aria-hidden="true" />
-                  {desk.privacyShield.label}
-                </span>
-              </div>
-            </div>
-          </div>
+  const navItems: { id: PortalTab; icon: string; label: string; badge: string | number; testId: string }[] = [
+    { id: "overview", icon: "◈", label: "总览驾驶舱", badge: "LIVE", testId: "fp-tab-overview" },
+    { id: "rfqs", icon: "▤", label: "海外询价与拼单", badge: rfqs.length + groups.length, testId: "fp-tab-rfqs" },
+    { id: "orders", icon: "⬡", label: "智能拆单与排产 MES", badge: orders.length, testId: "fp-tab-orders" },
+    { id: "team", icon: "◎", label: "成员与权限 RBAC", badge: permissions.canManageMembers ? members.length : "RBAC", testId: "fp-tab-team" },
+    { id: "profile", icon: "❖", label: "工厂档案与口碑", badge: `${factory.leadDays}d`, testId: "fp-tab-profile" },
+  ];
 
-          <div className="fp-top-actions">
-            <a className="btn-pill ghost small" href="/">看山首页</a>
-            <button type="button" className="btn-pill ghost small" onClick={() => void handleLogout()}>
+  const sectionTitles: Record<PortalTab, { title: string; subtitle: string }> = {
+    overview: { title: "总览驾驶舱", subtitle: "实时产能利用率、海外紧急交期倒计时与多国出口分布" },
+    rfqs: { title: "海外询价与同楼盘拼单", subtitle: "Master-Detail 核价台 · 成本毛利试算 · 一键转入排产订单" },
+    orders: { title: "智能拆单与排产 MES", subtitle: "1220×2440 CNC 套料交互检视 · 装柜测算 · 6 阶段审计与唛头打印" },
+    team: { title: "成员与三角色权限（RBAC）", subtitle: "最小权限分权协作与最后一位在职厂长保护" },
+    profile: { title: "工厂档案与海外口碑", subtitle: "板材工艺、出口口岸产能配置与匿名业主验收评价" },
+  };
+
+  const factoryDraft = buildFactoryZhihuDraft({
+    factoryName: factory.name,
+    city: factory.city,
+    leadDays: factory.leadDays,
+    specialties: factory.specialties,
+    orders: orders.map((ord) => ({
+      id: ord.id,
+      title: ord.title,
+      destinationCountry: ord.destinationCountry,
+      itemCount: ord.itemCount,
+      stageLabel: FACTORY_ORDER_STAGE_LABELS[ord.stage],
+      boardCount: ord.cutlistSummary.boardCount,
+      utilizationPct: ord.cutlistSummary.utilizationPct,
+      etaDays: ord.etaDays,
+    })),
+  });
+
+  const activeCostModel = activeRfq ? computeClientCostModel(activeRfq.targetCny, activeRfq.qty, marginPct) : null;
+
+  return (
+    <div className="fp2-shell">
+      {/* Left Fixed Dark-Slate Industrial Sidebar */}
+      <aside className={`fp2-sidebar ${mobileNavOpen ? "open" : ""}`} aria-label="佛山工厂工作台主导航">
+        <div className="fp2-side-brand">
+          <Brand label="看山家装" />
+          <span className="fp2-side-kicker">SMART FACTORY MES</span>
+        </div>
+
+        {/* Factory Identity Card */}
+        <div className="fp2-id-card">
+          <div className="fp2-id-top">
+            <h1 data-testid="factory-portal-name">{factory.name}</h1>
+            <span className="fp2-city-tag">{factory.city}</span>
+          </div>
+          <div className="fp2-id-user">
+            <span className={`fp-role-pill ${ROLE_BADGE_CLASS[member.role]}`} data-testid="factory-role-pill">
+              {FACTORY_ROLE_LABELS[member.role]}
+            </span>
+            <span className="fp2-user-name">{user.displayName}</span>
+          </div>
+          <div className="fp2-pii-shield" data-testid="privacy-shield-badge">
+            <span className="fp2-pii-dot" aria-hidden="true" />
+            <span>跨境最小信息隔离 · 零业主 PII</span>
+          </div>
+        </div>
+
+        {/* 5-Section Sidebar Navigation */}
+        <nav className="fp2-nav" aria-label="工厂工作台模块">
+          {navItems.map((item) => (
+            <button
+              key={item.id}
+              type="button"
+              data-testid={item.testId}
+              aria-current={tab === item.id ? "page" : undefined}
+              className={`fp2-nav-item ${tab === item.id ? "on" : ""}`}
+              onClick={() => {
+                setTab(item.id);
+                setMobileNavOpen(false);
+              }}
+            >
+              <span className="fp2-nav-icon" aria-hidden="true">{item.icon}</span>
+              <span className="fp2-nav-label">{item.label}</span>
+              <em className="fp2-nav-badge">{item.badge}</em>
+            </button>
+          ))}
+        </nav>
+
+        {/* Sidebar Quick AI Launch & Links */}
+        <div className="fp2-side-foot">
+          <button
+            type="button"
+            className="fp2-side-ai-card"
+            onClick={() => {
+              setAiOpen(true);
+              setMobileNavOpen(false);
+            }}
+          >
+            <div className="fp2-side-ai-head">
+              <span>✨ 看山工厂 AI 副驾</span>
+              <em>4 工具</em>
+            </div>
+            <p>海外审单防返工 · 25% 毛利试算 · 合单套料 · 中译英回复</p>
+          </button>
+
+          <div className="fp2-side-links">
+            <a href="/">← 返回看山首页</a>
+            <button type="button" onClick={() => void handleLogout()}>
               退出登录
             </button>
           </div>
         </div>
-      </header>
+      </aside>
 
-      <main className="fp-main">
-        {/* KPI Strip */}
-        <section className="fp-kpis" aria-label="核心经营指标">
-          <div className="fp-kpi-card">
-            <small>待回价询价单</small>
-            <b>{desk.stats.new}</b>
-            <span>目标货值 {yuan(desk.stats.openTargetCny)}</span>
-          </div>
-          <div className="fp-kpi-card">
-            <small>进行中排产订单</small>
-            <b>{activeOrdersCount}</b>
-            <span>共 {orders.length} 笔履约单</span>
-          </div>
-          <div className="fp-kpi-card">
-            <small>同楼盘拼单池</small>
-            <b>{groups.length}</b>
-            <span>{groups.reduce((s, g) => s + g.households, 0)} 户海外邻居拼团</span>
-          </div>
-          <div className="fp-kpi-card">
-            <small>询价总货值（目标价）</small>
-            <b>{yuan(desk.stats.targetCny)}</b>
-            <span>已采用 {desk.stats.accepted} 单 · 共 {desk.stats.items} 件</span>
-          </div>
-          <div className="fp-kpi-card">
-            <small>覆盖出口目的地</small>
-            <b className="fp-kpi-dests">
-              {desk.stats.dests.length
-                ? desk.stats.dests.map((d) => `${d.dest} ${d.n}`).join(" · ")
-                : factory.supportedPorts.join(" · ")}
-            </b>
-            <span>标准交期 {factory.leadDays} 天 · MOQ {yuan(factory.moqCny)}</span>
-          </div>
-        </section>
-
-        {/* Primary 4-Tab Navigation */}
-        <nav className="fp-tabs" role="tablist" aria-label="工厂工作台模块">
-          <button
-            type="button"
-            role="tab"
-            aria-selected={tab === "rfqs"}
-            data-testid="fp-tab-rfqs"
-            className={tab === "rfqs" ? "on" : ""}
-            onClick={() => setTab("rfqs")}
-          >
-            询价与拼单 <em>{rfqs.length + groups.length}</em>
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={tab === "orders"}
-            data-testid="fp-tab-orders"
-            className={tab === "orders" ? "on" : ""}
-            onClick={() => setTab("orders")}
-          >
-            排产与交付 <em>{orders.length}</em>
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={tab === "team"}
-            data-testid="fp-tab-team"
-            className={tab === "team" ? "on" : ""}
-            onClick={() => setTab("team")}
-          >
-            成员与权限 <em>{permissions.canManageMembers ? members.length : "RBAC"}</em>
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={tab === "profile"}
-            data-testid="fp-tab-profile"
-            className={tab === "profile" ? "on" : ""}
-            onClick={() => setTab("profile")}
-          >
-            工厂档案
-          </button>
-        </nav>
-
-        {/* TAB 1: RFQs & Estate Group Orders */}
-        {tab === "rfqs" && (
-          <div className="fp-section-stack" data-testid="fp-panel-rfqs">
-            {/* Brief */}
-            <section className="fd-brief" aria-label="看山师傅提醒">
-              <Kanshan mood="idle" size={40} className="fd-brief-avatar" />
-              <div>
-                <b>看山师傅今日待办</b>
-                {desk.brief.map((s, i) => <p key={i}>{s}</p>)}
-              </div>
-            </section>
-
-            {!permissions.canQuote && (
-              <div className="fp-rbac-notice" role="status" data-testid="rbac-quote-readonly">
-                <b>只读模式（{FACTORY_ROLE_LABELS[member.role]}）：</b>
-                你可以查看海外询价单的尺寸、材质、工艺与安全认证要求以便提前拆单评估；提交/修改报价与拼单阶梯价仅限「报价 / 接单员」与「厂长 / 管理员」操作。
-              </div>
-            )}
-
-            <div className="row-between fp-sec-head">
-              <h2>海外询价单（RFQs）</h2>
-              {rfqs.length > 0 && (
-                <button type="button" className="btn-pill ghost small" onClick={exportRfqCsv}>
-                  导出 CSV（{filteredRfqs.length} 单）
-                </button>
-              )}
+      {/* Right Main Content Column */}
+      <div className="fp2-content-col">
+        {/* Compact Sticky Top Action Bar */}
+        <header className="fp2-topbar">
+          <div className="fp2-topbar-left">
+            <button
+              type="button"
+              className="fp2-mobile-menu-btn"
+              aria-label="展开导航菜单"
+              onClick={() => setMobileNavOpen((v) => !v)}
+            >
+              ☰
+            </button>
+            <div className="fp2-topbar-title">
+              <h2>{sectionTitles[tab].title}</h2>
+              <span>{sectionTitles[tab].subtitle}</span>
             </div>
+          </div>
 
-            {rfqs.length > 0 && (
-              <div className="fd-filters" role="region" aria-label="筛选询价单">
-                <div className="fd-tabs" role="tablist">
+          <div className="fp2-topbar-actions">
+            <button
+              type="button"
+              className="fp2-btn secondary"
+              data-testid="factory-zhihu-draft-btn"
+              onClick={() => setFactoryDraftOpen(true)}
+            >
+              ✍ 生成知乎出海复盘草稿
+            </button>
+            <button
+              type="button"
+              className="fp2-btn ai-cta"
+              data-testid="factory-ai-trigger"
+              onClick={() => setAiOpen((v) => !v)}
+            >
+              ✨ 工厂 AI 副驾
+            </button>
+          </div>
+        </header>
+
+        {/* Mobile Quick Horizontal Tab Strip (visible on <1024px) */}
+        <div className="fp2-mobile-tabs" aria-label="移动端快捷切换">
+          {navItems.map((item) => (
+            <button
+              key={item.id}
+              type="button"
+              className={tab === item.id ? "on" : ""}
+              onClick={() => setTab(item.id)}
+            >
+              {item.label}
+              <em>{item.badge}</em>
+            </button>
+          ))}
+        </div>
+
+        {/* Main Workspace Canvas */}
+        <main className="fp2-canvas">
+          {/* ==============================================================
+           * TAB 1: OVERVIEW COCKPIT (总览驾驶舱)
+           * ============================================================ */}
+          {tab === "overview" && (
+            <div className="fp2-stack" data-testid="fp-panel-overview">
+              {/* 4-KPI High-Contrast Strip */}
+              <section className="fp2-kpi-grid" aria-label="核心经营指标">
+                <div className="fp2-kpi-card">
+                  <div className="fp2-kpi-top">
+                    <span>待回价海外询价</span>
+                    <i className="fp2-kpi-dot amber" />
+                  </div>
+                  <strong className="fp2-mono">{desk.stats.new}</strong>
+                  <small>开放目标货值 {yuan(desk.stats.openTargetCny)} · 共 {rfqs.length} 单</small>
+                </div>
+
+                <div className="fp2-kpi-card">
+                  <div className="fp2-kpi-top">
+                    <span>进行中排产订单</span>
+                    <i className="fp2-kpi-dot blue" />
+                  </div>
+                  <strong className="fp2-mono">{activeOrdersCount}</strong>
+                  <small>总计 {orders.length} 笔 MES 批次 · 合同 {yuan(orders.reduce((s, o) => s + (o.amountCny ?? 0), 0))}</small>
+                </div>
+
+                <div className="fp2-kpi-card">
+                  <div className="fp2-kpi-top">
+                    <span>本月板材平均利用率</span>
+                    <i className="fp2-kpi-dot green" />
+                  </div>
+                  <strong className="fp2-mono">{avgUtilizationPct}%</strong>
+                  <small>1220×2440 ENF 大板累计 {totalBoardsInPlan} 张</small>
+                </div>
+
+                <div className="fp2-kpi-card">
+                  <div className="fp2-kpi-top">
+                    <span>海外拼单池总货值</span>
+                    <i className="fp2-kpi-dot indigo" />
+                  </div>
+                  <strong className="fp2-mono">{yuan(groupPoolTotalCny)}</strong>
+                  <small>{groups.length} 个楼盘团 · {groups.reduce((s, g) => s + g.households, 0)} 户邻居拼柜</small>
+                </div>
+              </section>
+
+              {/* AI Copilot 1-Click Scenario Banner */}
+              <section className="fp2-ai-banner">
+                <div className="fp2-ai-banner-head">
+                  <div>
+                    <span className="fp2-ai-badge">✨ 看山工厂 AI 副驾 · 确定性算料核价</span>
+                    <h3>把海外复杂单变成佛山车间一眼看懂的防返工工艺与高毛利报价</h3>
+                  </div>
+                  <button
+                    type="button"
+                    className="fp2-btn primary"
+                    onClick={() => setAiOpen(true)}
+                  >
+                    打开完整副驾对话 →
+                  </button>
+                </div>
+                <div className="fp2-ai-quick-grid">
+                  <button type="button" onClick={() => openAiWithTool("audit_overseas_order")}>
+                    <b>🔍 审海外单防返工</b>
+                    <span>查 SG/JP/US 防潮 PUR、电梯 KD 与 STURDY 防倾倒</span>
+                  </button>
+                  <button type="button" onClick={() => openAiWithTool("calculate_tiered_quote")}>
+                    <b>💰 25% 毛利三档阶梯价</b>
+                    <span>拆解板材/五金/木架成本，一键生成 1/3/5 户报价</span>
+                  </button>
+                  <button type="button" onClick={() => openAiWithTool("optimize_batch_nesting")}>
+                    <b>📐 多单同色合单套料</b>
+                    <span>测算合单省板张数与 20GP / 40HQ 最优装柜方案</span>
+                  </button>
+                  <button type="button" onClick={() => openAiWithTool("draft_bilingual_reply")}>
+                    <b>🌐 中译英专业客商回复</b>
+                    <span>大白话工期/工艺调整秒转礼貌英文，零泄内部成本</span>
+                  </button>
+                </div>
+              </section>
+
+              {/* Two-Column Operational Split: Urgent Delivery Countdown + Export Country Distribution */}
+              <div className="fp2-overview-split">
+                <section className="fp2-panel">
+                  <div className="fp2-panel-head">
+                    <h3>紧急交期倒计时 &amp; 排产动态</h3>
+                    <button type="button" className="fp2-link-btn" onClick={() => setTab("orders")}>
+                      进入 MES 排产中心 →
+                    </button>
+                  </div>
+                  <div className="fp2-urgent-list">
+                    {[...orders]
+                      .sort((a, b) => (a.etaDays ?? 99) - (b.etaDays ?? 99))
+                      .map((ord) => {
+                        const urgent = (ord.etaDays ?? 20) <= 7;
+                        return (
+                          <div
+                            key={ord.id}
+                            className="fp2-urgent-row"
+                            onClick={() => {
+                              setSelectedOrderId(ord.id);
+                              setTab("orders");
+                            }}
+                          >
+                            <div className="fp2-urgent-left">
+                              <span className="fp2-dest-code">{ord.destinationCountry}</span>
+                              <div>
+                                <b>{ord.title}</b>
+                                <small>
+                                  <code>{ord.id}</code> · {ord.cutlistSummary.boardCount} 张板 · 利用率 {ord.cutlistSummary.utilizationPct}%
+                                </small>
+                              </div>
+                            </div>
+                            <div className="fp2-urgent-right">
+                              <span className="fp2-stage-pill">{FACTORY_ORDER_STAGE_LABELS[ord.stage]}</span>
+                              <span className={`fp2-eta-pill ${urgent ? "urgent" : ""}`}>
+                                {ord.etaDays !== null ? `距交货 ${ord.etaDays} 天` : "排期中"}
+                              </span>
+                            </div>
+                          </div>
+                        );
+                      })}
+                  </div>
+                </section>
+
+                <section className="fp2-panel">
+                  <div className="fp2-panel-head">
+                    <h3>出口目的国分布 &amp; 看山师傅待办</h3>
+                    <span className="fp2-muted-xs">覆盖 {exportCountryDist.length || factory.supportedPorts.length} 个市场</span>
+                  </div>
+                  <div className="fp2-country-bars">
+                    {exportCountryDist.map((c) => (
+                      <div key={c.code} className="fp2-country-row">
+                        <span className="fp2-dest-code">{c.code}</span>
+                        <div className="fp2-country-track">
+                          <div className="fp2-country-fill" style={{ width: `${Math.max(12, c.pct)}%` }} />
+                        </div>
+                        <b className="fp2-mono">{c.count} 笔 ({c.pct}%)</b>
+                      </div>
+                    ))}
+                  </div>
+
+                  <div className="fp2-brief-mini">
+                    <Kanshan mood="idle" size={36} className="fd-brief-avatar" />
+                    <div>
+                      <b>看山师傅今日待办</b>
+                      {desk.brief.slice(0, 3).map((s, i) => (
+                        <p key={i}>{s}</p>
+                      ))}
+                    </div>
+                  </div>
+                </section>
+              </div>
+            </div>
+          )}
+
+          {/* ==============================================================
+           * TAB 2: RFQs & ESTATE GROUP POOLS (Master-Detail Split Workbench)
+           * ============================================================ */}
+          {tab === "rfqs" && (
+            <div className="fp2-stack" data-testid="fp-panel-rfqs">
+              {/* Compact Executive KPI Strip right above Master-Detail */}
+              <div className="fp2-mini-kpis">
+                <div><small>待回价询价</small><b className="fp2-mono">{desk.stats.new} 单</b></div>
+                <div><small>进行中排产</small><b className="fp2-mono">{activeOrdersCount} 笔</b></div>
+                <div><small>板材平均利用率</small><b className="fp2-mono">{avgUtilizationPct}%</b></div>
+                <div><small>拼单池总货值</small><b className="fp2-mono">{yuan(groupPoolTotalCny)}</b></div>
+              </div>
+
+              {!permissions.canQuote && (
+                <div className="fp-rbac-notice" role="status" data-testid="rbac-quote-readonly">
+                  <b>只读模式（{FACTORY_ROLE_LABELS[member.role]}）：</b>
+                  你可以查看海外询价单的尺寸、材质、工艺与安全认证要求以便提前拆单评估；提交/修改报价、拼单阶梯价与一键转排产仅限「报价 / 接单员」与「厂长 / 管理员」操作。
+                </div>
+              )}
+
+              {rfqFeedback && (
+                <p className={`login-alert ${rfqFeedback.type === "error" ? "error" : "info"}`} role="status">
+                  {rfqFeedback.text}
+                </p>
+              )}
+
+              {/* Filter & Action Toolbar */}
+              <div className="fp2-toolbar">
+                <div className="fd-tabs" role="tablist" aria-label="按询价状态筛选">
                   {(
                     [
                       ["all", "全部", rfqCounts.all],
@@ -1023,7 +1431,8 @@ export default function FactoryPortal({
                     </button>
                   ))}
                 </div>
-                <div className="fd-filter-inputs">
+
+                <div className="fp2-toolbar-right">
                   {dests.length > 1 && (
                     <select value={destFilter} onChange={(e) => setDestFilter(e.target.value)} aria-label="按目的地筛选">
                       <option value="all">全部目的地</option>
@@ -1034,58 +1443,150 @@ export default function FactoryPortal({
                     type="search"
                     value={query}
                     onChange={(e) => setQuery(e.target.value)}
-                    placeholder="搜单号 / 楼盘 / 型号 / 品名"
+                    placeholder="搜单号 / 楼盘 / 型号"
                     aria-label="搜索询价单"
                   />
+                  {rfqs.length > 0 && (
+                    <button type="button" className="fp2-btn secondary" onClick={exportRfqCsv}>
+                      导出 CSV（{filteredRfqs.length} 单）
+                    </button>
+                  )}
                 </div>
               </div>
-            )}
 
-            {rfqs.length === 0 ? (
-              <div className="fp-empty-card">
-                <p className="muted">本厂暂未收到海外询价单。海外业主在看山家装生成含贵厂款式的询价单后将自动送达此处。</p>
-              </div>
-            ) : filteredRfqs.length === 0 ? (
-              <div className="fp-empty-card">
-                <p className="muted">当前筛选条件下没有匹配的询价单。</p>
-              </div>
-            ) : (
-              <div className="fd-list">
-                {filteredRfqs.map((r) => {
-                  const isQuoting = quotingRfq === r.no;
-                  return (
-                    <article key={r.token} className={`fd-rfq ${r.status}`}>
+              {/* Master-Detail Split Layout */}
+              <div className="fp2-master-detail">
+                {/* LEFT MASTER QUEUE */}
+                <section className="fp2-master-col" aria-label="海外询价与拼单队列">
+                  <div className="fp2-col-label">
+                    <span>海外询价列表（{filteredRfqs.length}）</span>
+                    <small>点击切换右侧核价台</small>
+                  </div>
+                  {filteredRfqs.length === 0 ? (
+                    <div className="fp2-empty">当前筛选条件下暂无匹配询价单。</div>
+                  ) : (
+                    <div className="fp2-queue-list">
+                      {filteredRfqs.map((r) => {
+                        const selected = activeRfq?.no === r.no;
+                        return (
+                          <button
+                            key={r.token}
+                            type="button"
+                            data-testid={`rfq-queue-${r.no}`}
+                            className={`fp2-queue-item ${selected ? "on" : ""}`}
+                            onClick={() => {
+                              setSelectedRfqNo(r.no);
+                              setQuotingRfq(null);
+                            }}
+                          >
+                            <div className="fp2-queue-top">
+                              <span className="fp2-dest-code">{r.market}</span>
+                              <b className="fp2-mono">{r.no}</b>
+                              <span className={`chip ${STATUS_META[r.status][1]}`}>{STATUS_META[r.status][0]}</span>
+                            </div>
+                            <div className="fp2-queue-sub">
+                              {r.dest}{r.estate ? ` · ${r.estate}` : ""}
+                            </div>
+                            <div className="fp2-queue-foot">
+                              <span>{r.qty} 件 · {r.leadDays}天交期</span>
+                              <strong className="fp2-mono">{yuan(r.quote?.totalCny ?? r.targetCny)}</strong>
+                            </div>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
+
+                  {groups.length > 0 && (
+                    <>
+                      <div className="fp2-col-label" style={{ marginTop: 14 }}>
+                        <span>同楼盘拼单池（{groups.length}）</span>
+                        <small>≥2 户享阶梯拼柜</small>
+                      </div>
+                      <div className="fp2-queue-list">
+                        {groups.map((g) => (
+                          <div key={g.id} className="fp2-queue-item static">
+                            <div className="fp2-queue-top">
+                              <span className="fp2-dest-code">拼单</span>
+                              <b>{g.estate}</b>
+                              <span className={`chip ${g.eval ? "ok" : "warn"}`}>{g.eval ? "已报阶梯价" : "待报价"}</span>
+                            </div>
+                            <div className="fp2-queue-foot">
+                              <span>{g.households} 户 · {g.qty} 件</span>
+                              <strong className="fp2-mono">{yuan(g.eval?.currentTotalCny ?? g.targetCny)}</strong>
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    </>
+                  )}
+                </section>
+
+                {/* RIGHT DETAIL WORKBENCH */}
+                <section className="fp2-detail-col" aria-label="询价详情与成本毛利核价台">
+                  {activeRfq ? (
+                    <article
+                      key={activeRfq.token}
+                      className={`fd-rfq fp2-detail-card ${activeRfq.status}`}
+                      data-testid="rfq-detail-card"
+                    >
                       <div className="fd-rfq-head">
                         <div>
-                          <b>{r.no}</b>{" "}
-                          <span className={`chip ${STATUS_META[r.status][1]}`}>{STATUS_META[r.status][0]}</span>
-                          {r.quote?.revision && r.quote.revision > 1 && <span className="chip plain">修订 v{r.quote.revision}</span>}
-                          {r.quote?.needsReconfirm && <span className="chip warn">待业主重新确认</span>}
-                          {r.diff && <span className="chip risk">{r.diff.removedOrder ? "方案已移除" : "需求有变动"}</span>}
-                          <div className="muted small">送往{r.dest}{r.estate ? ` · ${r.estate}` : ""} · {fmtDate(r.issuedAt)} 发出</div>
+                          <div className="fp2-detail-title-row">
+                            <span className="fp2-dest-code lg">{activeRfq.market}</span>
+                            <b>{activeRfq.no}</b>
+                            <span className={`chip ${STATUS_META[activeRfq.status][1]}`}>{STATUS_META[activeRfq.status][0]}</span>
+                            {activeRfq.quote?.revision && activeRfq.quote.revision > 1 && <span className="chip plain">修订 v{activeRfq.quote.revision}</span>}
+                            {activeRfq.diff && <span className="chip risk">{activeRfq.diff.removedOrder ? "方案已移除" : "需求有变动"}</span>}
+                          </div>
+                          <div className="muted small">
+                            送往{activeRfq.dest}{activeRfq.estate ? ` · ${activeRfq.estate}` : ""} · {fmtDate(activeRfq.issuedAt)} 发出 · 最晚交集货仓 {activeRfq.latestWarehouse ?? "待定"}
+                          </div>
                         </div>
+
                         <div className="row-gap">
-                          <button type="button" className="btn-pill ghost small" onClick={() => void copyWorkshop(r)}>
-                            {copiedNo === r.no ? "已复制车间单 ✓" : "复制车间核价单"}
+                          <button
+                            type="button"
+                            className="fp2-btn secondary sm"
+                            onClick={() => openAiWithTool("audit_overseas_order")}
+                          >
+                            ✨ AI 审单
+                          </button>
+                          <button type="button" className="btn-pill ghost small" onClick={() => void copyWorkshop(activeRfq)}>
+                            {copiedNo === activeRfq.no ? "已复制车间单 ✓" : "复制车间单"}
                           </button>
                           {permissions.canQuote ? (
-                            <button
-                              type="button"
-                              className={`btn-pill ${r.status === "new" ? "primary" : "ghost"} small`}
-                              onClick={() => setQuotingRfq(isQuoting ? null : r.no)}
-                            >
-                              {isQuoting ? "收起报价单" : r.status === "new" ? "在线报价" : "修改 / 修订报价"}
-                            </button>
+                            <>
+                              <button
+                                type="button"
+                                className={`btn-pill ${activeRfq.status === "new" ? "primary" : "ghost"} small`}
+                                onClick={() => {
+                                  setAiPrefillRfqPrices(undefined);
+                                  setQuotingRfq(quotingRfq === activeRfq.no ? null : activeRfq.no);
+                                }}
+                              >
+                                {quotingRfq === activeRfq.no ? "收起报价单" : activeRfq.status === "new" ? "在线报价" : "修改 / 修订报价"}
+                              </button>
+                              <button
+                                type="button"
+                                className="fp2-btn dark sm"
+                                data-testid="convert-rfq-order-btn"
+                                disabled={convertBusyKey !== null}
+                                onClick={() => void convertToProductionOrder({ sourceType: "rfq", rfqNo: activeRfq.no })}
+                              >
+                                {convertBusyKey === `rfq:${activeRfq.no}` ? "转单中…" : "⚡ 一键转入排产订单"}
+                              </button>
+                            </>
                           ) : (
-                            <span className="chip plain">仅报价员 / 厂长可回价</span>
+                            <span className="chip plain">仅报价员 / 厂长可回价与转排产</span>
                           )}
                         </div>
                       </div>
 
-                      {r.diff && (
+                      {activeRfq.diff && (
                         <div className="fd-diff-note">
-                          <b>{r.diff.removedOrder ? "业主已将贵厂款式从方案移除：" : "业主发单后调整了需求："}</b>
-                          {r.diff.changes
+                          <b>{activeRfq.diff.removedOrder ? "业主已将贵厂款式从方案移除：" : "业主发单后调整了需求："}</b>
+                          {activeRfq.diff.changes
                             .map((c) =>
                               c.kind === "added"
                                 ? `新增 ${c.nameCN}×${c.newQty}`
@@ -1097,16 +1598,9 @@ export default function FactoryPortal({
                         </div>
                       )}
 
-                      <dl className="fd-meta">
-                        <div><dt>件数</dt><dd>{r.qty} 件 · {r.lines.length} 款</dd></div>
-                        <div><dt>目标货值</dt><dd>{yuan(r.targetCny)}</dd></div>
-                        <div><dt>要求交期</dt><dd>{r.leadDays} 天内出货</dd></div>
-                        <div><dt>最晚交到集货仓</dt><dd className={r.urgency === "late" ? "risk" : r.urgency === "tight" ? "warn" : ""}>{r.latestWarehouse ?? "业主未定入住日"}</dd></div>
-                      </dl>
-
-                      {r.tags.length > 0 && (
+                      {activeRfq.tags.length > 0 && (
                         <div className="chip-row">
-                          {r.tags.map((t) => (
+                          {activeRfq.tags.map((t) => (
                             <span key={t} className={`chip ${/加急|两周内/.test(t) ? "risk" : /认证|STURDY|CPC/.test(t) ? "warn" : "plain"}`}>
                               {t}
                             </span>
@@ -1114,19 +1608,56 @@ export default function FactoryPortal({
                         </div>
                       )}
 
-                      {r.quote && (
+                      {/* Built-in Factory Cost & Gross-Margin Estimator */}
+                      {activeCostModel && (
+                        <div className="fp2-margin-calc" data-testid="factory-margin-calculator">
+                          <div className="fp2-margin-head">
+                            <div>
+                              <h4>佛山工厂出厂成本 &amp; 毛利率实时试算器</h4>
+                              <small>按 {activeCostModel.estSheets} 张 1220×2440 ENF 大板 + PUR 防潮封边 + ISPM-15 出口木架核算</small>
+                            </div>
+                            <label className="fp2-margin-slider">
+                              <span>目标毛利率 <b className="fp2-mono">{marginPct}%</b></span>
+                              <input
+                                type="range"
+                                min={15}
+                                max={45}
+                                step={1}
+                                value={marginPct}
+                                onChange={(e) => setMarginPct(Number(e.target.value))}
+                                aria-label="目标毛利率百分比"
+                              />
+                            </label>
+                          </div>
+
+                          <div className="fp2-cost-grid">
+                            <div><small>板材成本</small><b className="fp2-mono">{yuan(activeCostModel.board)}</b></div>
+                            <div><small>品牌五金</small><b className="fp2-mono">{yuan(activeCostModel.hardware)}</b></div>
+                            <div><small>PUR 封边</small><b className="fp2-mono">{yuan(activeCostModel.edge)}</b></div>
+                            <div><small>CNC 人工</small><b className="fp2-mono">{yuan(activeCostModel.labor)}</b></div>
+                            <div><small>出口木架</small><b className="fp2-mono">{yuan(activeCostModel.crate)}</b></div>
+                            <div className="accent">
+                              <small>建议出厂价（毛利 {yuan(activeCostModel.grossProfit)}）</small>
+                              <b className="fp2-mono">{yuan(activeCostModel.recExFactory)}</b>
+                            </div>
+                          </div>
+                        </div>
+                      )}
+
+                      {activeRfq.quote && (
                         <p className="muted small fd-quoted">
-                          已报 <b>{yuan(r.quote.totalCny)}</b>
-                          {r.quote.extrasTotal ? `（含附加费 ${yuan(r.quote.extrasTotal)}）` : ""}
-                          {r.quote.taxMode ? ` · ${r.quote.taxMode === "vat13" ? "含13%专票" : "出厂未税"}` : ""}
-                          {r.quote.leadDays ? ` · 交期 ${r.quote.leadDays} 天` : ""} · {fmtDate(r.quote.at)}
+                          已报 <b>{yuan(activeRfq.quote.totalCny)}</b>
+                          {activeRfq.quote.extrasTotal ? `（含附加费 ${yuan(activeRfq.quote.extrasTotal)}）` : ""}
+                          {activeRfq.quote.taxMode ? ` · ${activeRfq.quote.taxMode === "vat13" ? "含13%专票" : "出厂未税"}` : ""}
+                          {activeRfq.quote.leadDays ? ` · 交期 ${activeRfq.quote.leadDays} 天` : ""} · {fmtDate(activeRfq.quote.at)}
                         </p>
                       )}
 
-                      {isQuoting && permissions.canQuote && (
+                      {quotingRfq === activeRfq.no && permissions.canQuote && (
                         <InlineRfqQuoteForm
-                          rfq={r}
+                          rfq={activeRfq}
                           template={desk.template}
+                          prefillPrices={aiPrefillRfqPrices}
                           onCancel={() => setQuotingRfq(null)}
                           onSubmitted={async () => {
                             await refreshDesk();
@@ -1136,13 +1667,13 @@ export default function FactoryPortal({
                       )}
 
                       <details>
-                        <summary>明细与单品工艺要求（{r.lines.length} 款）</summary>
+                        <summary>明细与单品工艺要求（{activeRfq.lines.length} 款 · 共 {activeRfq.qty} 件）</summary>
                         <table className="ex-table">
                           <thead>
                             <tr><th>款式与工艺要求</th><th>规格 cm</th><th>材质</th><th className="num">数量</th><th className="num">目标价</th></tr>
                           </thead>
                           <tbody>
-                            {r.lines.map((l) => (
+                            {activeRfq.lines.map((l) => (
                               <tr key={l.id}>
                                 <td>
                                   <div className="fr-item">
@@ -1171,706 +1702,696 @@ export default function FactoryPortal({
                         </table>
                       </details>
                     </article>
-                  );
-                })}
-              </div>
-            )}
+                  ) : (
+                    <div className="fp2-empty">本厂暂无匹配的海外询价单。</div>
+                  )}
 
-            {/* Estate Group Orders */}
-            {groups.length > 0 && (
-              <section className="fp-sub-section">
-                <h2>同楼盘拼单 · 阶梯回价池</h2>
-                <p className="muted small">
-                  同楼盘 ≥2 户合并下订、统一走柜。提交满户阶梯价后，优惠门槛将实时同步至业主侧楼盘社群页，不含任何工厂内部凭证或业主隐私。
-                </p>
-                <div className="fd-list">
-                  {groups.map((g) => {
-                    const ev = g.eval;
-                    const openEditor = editingGroup === g.id;
-                    return (
-                      <article key={g.id} className={`fd-rfq ${ev ? "accepted" : ""}`}>
-                        <div className="fd-rfq-head">
-                          <div>
-                            <b>{g.estate}</b>{" "}
-                            <span className={`chip ${g.status === "open" ? "ok" : "plain"}`}>{g.status === "open" ? "拼单中" : "已截单"}</span>
-                            {ev ? <span className="chip ok">已报阶梯价</span> : <span className="chip warn">待报阶梯价</span>}
-                            <div className="muted small">送往{g.dest} · {g.households} 户 · {g.cutoff} 截单 · 合并 {g.qty} 件 · 目标货值 {yuan(g.targetCny)}</div>
-                          </div>
-                          {permissions.canQuote ? (
-                            <button
-                              type="button"
-                              className={`btn-pill ${ev ? "ghost" : "primary"} small`}
-                              onClick={() => setEditingGroup(openEditor ? null : g.id)}
-                            >
-                              {openEditor ? "收起表单" : ev ? "修改阶梯价" : "报拼单阶梯价"}
-                            </button>
-                          ) : (
-                            <span className="chip plain">仅报价员 / 厂长可编辑阶梯价</span>
-                          )}
-                        </div>
-
-                        <div className="chip-row">
-                          {g.lines.map((l) => (
-                            <span key={l.id} className="chip plain">
-                              <i className="swatch inline-swatch" style={{ background: l.color }} />
-                              {l.nameCN} × {l.total}（{l.households} 户）
-                            </span>
-                          ))}
-                        </div>
-
-                        {ev && !openEditor && (
-                          <div className="gq-summary">
-                            <div className="chip-row">
-                              {ev.tiers.map((t) => {
-                                const hit = ev.activeTier?.minHouseholds === t.minHouseholds;
-                                return (
-                                  <span key={t.minHouseholds} className={`chip ${hit ? "ok" : "plain"}`}>
-                                    满 {t.minHouseholds} 户：{discountLabelCN(t.discountPct)}
-                                    {t.freeDelivery ? " + 免送仓" : ""}
-                                    {t.freeCrating ? " + 免木架" : ""}
-                                    {hit ? "（当前已达成）" : ""}
-                                  </span>
-                                );
-                              })}
-                            </div>
-                            <p className="small muted">
-                              当前 {ev.households} 户合并折后 <b>{yuan(ev.currentTotalCny)}</b>（比单户基准省 {yuan(ev.currentSavingCny)}，户均省 {yuan(ev.savingPerHouseholdCny)}）
-                              {ev.nextTier && ev.nextTotalCny !== undefined ? ` · 再差 ${ev.nextTier.householdsNeeded} 户解锁 ${discountLabelCN(ev.nextTier.discountPct)}（${yuan(ev.nextTotalCny)}）` : ""}
-                              {ev.perHouseholdPack ? " · 承诺按户贴标分包" : ""}
-                            </p>
-                          </div>
-                        )}
-
-                        {openEditor && permissions.canQuote && (
-                          <GroupQuoteEditor
-                            group={g}
-                            onCancel={() => setEditingGroup(null)}
-                            onSaved={(quote, evaluation) => {
-                              setDesk((prev) =>
-                                prev
-                                  ? {
-                                      ...prev,
-                                      groups: prev.groups.map((x) =>
-                                        x.id === g.id ? { ...x, quote, eval: evaluation } : x,
-                                      ),
-                                    }
-                                  : prev,
-                              );
-                              setEditingGroup(null);
-                            }}
-                          />
-                        )}
-                      </article>
-                    );
-                  })}
-                </div>
-              </section>
-            )}
-
-            {/* Overseas Demand Insights */}
-            {rfqs.length > 0 && (
-              <section className="fp-sub-section">
-                <h2>海外需求洞察</h2>
-                <div className="fd-insights">
-                  <div>
-                    <h3>热门款</h3>
-                    <ol>
-                      {desk.insights.topItems.map((x) => (
-                        <li key={x.id}>{x.nameCN}<span className="muted"> · {x.qty} 件 / {x.rfqs} 单</span></li>
-                      ))}
-                    </ol>
-                  </div>
-                  <div>
-                    <h3>风格偏好</h3>
-                    {desk.insights.styles.map((s) => (
-                      <div key={s.style} className="fd-bar">
-                        <span>{s.style}</span>
-                        <i style={{ width: `${Math.max(4, s.share)}%` }} />
-                        <small>{s.share}%</small>
-                      </div>
-                    ))}
-                  </div>
-                  <div>
-                    <h3>海外家庭特征</h3>
-                    {desk.insights.families.length ? (
-                      <ul>
-                        {desk.insights.families.map((f) => (
-                          <li key={f.label}>{f.label}<span className="muted"> · {f.n} 单</span></li>
-                        ))}
-                      </ul>
-                    ) : (
-                      <p className="muted small">暂未填写家庭特征标签。</p>
-                    )}
-                  </div>
-                </div>
-              </section>
-            )}
-          </div>
-        )}
-
-        {/* TAB 2: Production Orders & Fulfillment */}
-        {tab === "orders" && (
-          <div className="fp-section-stack" data-testid="fp-panel-orders">
-            <div className="row-between fp-sec-head">
-              <div>
-                <h2>排产与交付中心（多单履约）</h2>
-                <p className="muted small">
-                  全流程 6 阶段可视化追踪，所有节点推进均记录操作人审计日志；支持一键下载脱敏 CNC 佛山开料清单 CSV。
-                </p>
-              </div>
-              <button
-                type="button"
-                className="btn-pill ghost small"
-                data-testid="factory-zhihu-draft-btn"
-                onClick={() => setFactoryDraftOpen(true)}
-              >
-                生成知乎出海复盘草稿
-              </button>
-            </div>
-            {(() => {
-              const factoryDraft = buildFactoryZhihuDraft({
-                factoryName: factory.name,
-                city: factory.city,
-                leadDays: factory.leadDays,
-                specialties: factory.specialties,
-                orders: orders.map((ord) => ({
-                  id: ord.id,
-                  title: ord.title,
-                  destinationCountry: ord.destinationCountry,
-                  itemCount: ord.itemCount,
-                  stageLabel: FACTORY_ORDER_STAGE_LABELS[ord.stage],
-                  boardCount: ord.cutlistSummary.boardCount,
-                  utilizationPct: ord.cutlistSummary.utilizationPct,
-                  etaDays: ord.etaDays,
-                })),
-              });
-              return (
-                <ZhihuDraftModal
-                  open={factoryDraftOpen}
-                  onClose={() => setFactoryDraftOpen(false)}
-                  initialMarkdown={factoryDraft.markdown}
-                  title={factoryDraft.title}
-                  mode="factory"
-                  tags={factoryDraft.tags}
-                  auditNote={factoryDraft.auditNote}
-                  lang="zh-Hans"
-                />
-              );
-            })()}
-
-            {!permissions.canManageProduction && (
-              <div className="fp-rbac-notice" role="status" data-testid="rbac-prod-readonly">
-                <b>只读模式（{FACTORY_ROLE_LABELS[member.role]}）：</b>
-                报价员可实时查看排产进度并下载开料清单用于核算成本；推进车间生产工序仅限「生产 / 拆单员」与「厂长 / 管理员」执行。
-              </div>
-            )}
-
-            {orderMessage && (
-              <p className={`login-alert ${orderMessage.type === "error" ? "error" : "info"}`} role="status">
-                {orderMessage.text}
-              </p>
-            )}
-
-            {orders.length === 0 ? (
-              <div className="fp-empty-card">
-                <p className="muted">本厂暂无排产履约订单。</p>
-              </div>
-            ) : (
-              <div className="fp-orders-list">
-                {orders.map((ord) => {
-                  const stageIdx = FACTORY_ORDER_STAGES.indexOf(ord.stage);
-                  const nextStage = nextStageOf(ord.stage);
-                  const isBusy = orderBusyId === ord.id;
-                  return (
-                    <article key={ord.id} className="fp-order-card" data-testid={`order-card-${ord.id}`}>
-                      <div className="fp-order-head">
+                  {/* 同楼盘拼单 · 阶梯回价池 */}
+                  {groups.length > 0 && (
+                    <section className="fp2-group-section">
+                      <div className="fp2-panel-head">
                         <div>
-                          <div className="fp-order-title-row">
-                            <span className="fp-dest-badge">{ord.destinationCountry}</span>
-                            <h3>{ord.title}</h3>
-                            <span className="chip ok">{FACTORY_ORDER_STAGE_LABELS[ord.stage]}</span>
-                          </div>
-                          <div className="muted tiny">
-                            批次编号 <code>{ord.id}</code>
-                            {ord.rfqNo ? ` · 关联询价 ${ord.rfqNo}` : ""}
-                            {` · 共 ${ord.itemCount} 件`}
-                            {ord.amountCny ? ` · 合同金额 ${yuan(ord.amountCny)}` : ""}
-                            {ord.etaDays ? ` · 预计交期 ${ord.etaDays} 天` : ""}
-                          </div>
+                          <h3>同楼盘拼单 · 三档阶梯回价池</h3>
+                          <span className="fp2-muted-xs">同楼盘 ≥2 户合并排产走柜，优惠门槛实时同步至海外业主楼盘社群页</span>
                         </div>
-
-                        <a
-                          className="btn-pill ghost small"
-                          href={`/api/factory/orders/${encodeURIComponent(ord.id)}/cutlist`}
-                          download
-                          data-testid={`download-cutlist-${ord.id}`}
+                        <button
+                          type="button"
+                          className="fp2-btn secondary sm"
+                          onClick={() => openAiWithTool("calculate_tiered_quote")}
                         >
-                          下载佛山开料清单 CSV
-                        </a>
+                          ✨ AI 试算三档阶梯价
+                        </button>
                       </div>
 
-                      {/* 6-Stage Stepper */}
-                      <ol className="fp-stepper" aria-label="生产进度阶段">
-                        {FACTORY_ORDER_STAGES.map((st, idx) => {
-                          const stateClass = idx < stageIdx ? "done" : idx === stageIdx ? "active" : "todo";
+                      <div className="fd-list">
+                        {groups.map((g) => {
+                          const ev = g.eval;
+                          const openEditor = editingGroup === g.id;
                           return (
-                            <li key={st} className={`fp-step ${stateClass}`}>
-                              <span className="fp-step-dot">{idx < stageIdx ? "✓" : idx + 1}</span>
-                              <span className="fp-step-label">{FACTORY_ORDER_STAGE_LABELS[st]}</span>
-                            </li>
+                            <article key={g.id} className={`fd-rfq fp2-group-card ${ev ? "accepted" : ""}`}>
+                              <div className="fd-rfq-head">
+                                <div>
+                                  <b>{g.estate}</b>{" "}
+                                  <span className={`chip ${g.status === "open" ? "ok" : "plain"}`}>{g.status === "open" ? "拼单中" : "已截单"}</span>
+                                  {ev ? <span className="chip ok">已报阶梯价</span> : <span className="chip warn">待报阶梯价</span>}
+                                  <div className="muted small">送往{g.dest} · {g.households} 户 · {g.cutoff} 截单 · 合并 {g.qty} 件 · 目标货值 {yuan(g.targetCny)}</div>
+                                </div>
+                                <div className="row-gap">
+                                  {permissions.canQuote ? (
+                                    <>
+                                      <button
+                                        type="button"
+                                        className={`btn-pill ${ev ? "ghost" : "primary"} small`}
+                                        onClick={() => {
+                                          setAiPrefillGroup(undefined);
+                                          setEditingGroup(openEditor ? null : g.id);
+                                        }}
+                                      >
+                                        {openEditor ? "收起表单" : ev ? "修改阶梯价" : "报拼单阶梯价"}
+                                      </button>
+                                      <button
+                                        type="button"
+                                        className="fp2-btn dark sm"
+                                        data-testid={`convert-group-order-${g.id}`}
+                                        disabled={convertBusyKey !== null}
+                                        onClick={() => void convertToProductionOrder({ sourceType: "group", groupId: g.id })}
+                                      >
+                                        {convertBusyKey === `grp:${g.id}` ? "转单中…" : "⚡ 一键转入排产订单"}
+                                      </button>
+                                    </>
+                                  ) : (
+                                    <span className="chip plain">仅报价员 / 厂长可编辑阶梯价</span>
+                                  )}
+                                </div>
+                              </div>
+
+                              <div className="chip-row">
+                                {g.lines.map((l) => (
+                                  <span key={l.id} className="chip plain">
+                                    <i className="swatch inline-swatch" style={{ background: l.color }} />
+                                    {l.nameCN} × {l.total}（{l.households} 户）
+                                  </span>
+                                ))}
+                              </div>
+
+                              {ev && !openEditor && (
+                                <div className="gq-summary">
+                                  <div className="chip-row">
+                                    {ev.tiers.map((t) => {
+                                      const hit = ev.activeTier?.minHouseholds === t.minHouseholds;
+                                      return (
+                                        <span key={t.minHouseholds} className={`chip ${hit ? "ok" : "plain"}`}>
+                                          满 {t.minHouseholds} 户：{discountLabelCN(t.discountPct)}
+                                          {t.freeDelivery ? " + 免送仓" : ""}
+                                          {t.freeCrating ? " + 免木架" : ""}
+                                          {hit ? "（当前已达成）" : ""}
+                                        </span>
+                                      );
+                                    })}
+                                  </div>
+                                  <p className="small muted">
+                                    当前 {ev.households} 户合并折后 <b>{yuan(ev.currentTotalCny)}</b>（比单户基准省 {yuan(ev.currentSavingCny)}，户均省 {yuan(ev.savingPerHouseholdCny)}）
+                                    {ev.nextTier && ev.nextTotalCny !== undefined ? ` · 再差 ${ev.nextTier.householdsNeeded} 户解锁 ${discountLabelCN(ev.nextTier.discountPct)}（${yuan(ev.nextTotalCny)}）` : ""}
+                                    {ev.perHouseholdPack ? " · 承诺按户贴标分包" : ""}
+                                  </p>
+                                </div>
+                              )}
+
+                              {openEditor && permissions.canQuote && (
+                                <GroupQuoteEditor
+                                  group={g}
+                                  prefill={aiPrefillGroup}
+                                  onCancel={() => setEditingGroup(null)}
+                                  onSaved={(quote, evaluation) => {
+                                    setDesk((prev) =>
+                                      prev
+                                        ? {
+                                            ...prev,
+                                            groups: prev.groups.map((x) =>
+                                              x.id === g.id ? { ...x, quote, eval: evaluation } : x,
+                                            ),
+                                          }
+                                        : prev,
+                                    );
+                                    setEditingGroup(null);
+                                  }}
+                                />
+                              )}
+                            </article>
                           );
                         })}
-                      </ol>
-
-                      {/* Anonymized Cutlist Summary */}
-                      <div className="fp-cutlist-strip">
-                        <div>
-                          <small>套料板数 / 利用率</small>
-                          <b>{ord.cutlistSummary.boardCount} 张 · {ord.cutlistSummary.utilizationPct}%</b>
-                        </div>
-                        <div>
-                          <small>主材规格</small>
-                          <span>{ord.cutlistSummary.boardSpec}</span>
-                        </div>
-                        <div>
-                          <small>五金配单</small>
-                          <span>{ord.cutlistSummary.hardwareSummary}</span>
-                        </div>
-                        <div>
-                          <small>出口包装（脱敏）</small>
-                          <span>{ord.cutlistSummary.packagingNote}</span>
-                        </div>
                       </div>
-
-                      {/* Stage Transition Controls */}
-                      {permissions.canManageProduction && (
-                        <div className="fp-stage-action-bar">
-                          <input
-                            type="text"
-                            maxLength={200}
-                            value={orderNotes[ord.id] ?? ""}
-                            onChange={(e) => setOrderNotes((m) => ({ ...m, [ord.id]: e.target.value }))}
-                            placeholder="填写车间工序备注（例如：PUR 激光封边检验通过，准备打木架）"
-                            aria-label={`${ord.title} 工序备注`}
-                          />
-                          {nextStage ? (
-                            <button
-                              type="button"
-                              className="btn-pill primary small"
-                              disabled={isBusy}
-                              data-testid={`advance-order-${ord.id}`}
-                              onClick={() => void advanceOrder(ord, nextStage)}
-                            >
-                              {isBusy ? "更新中…" : `推进至「${FACTORY_ORDER_STAGE_LABELS[nextStage]}」→`}
-                            </button>
-                          ) : (
-                            <span className="chip ok">已装船出海 ✓</span>
-                          )}
-                        </div>
-                      )}
-
-                      {/* Audit Trail */}
-                      <div className="fp-audit-box">
-                        <div className="fp-audit-title">工序流转审计日志（{ord.events.length} 条）</div>
-                        {ord.events.length === 0 ? (
-                          <p className="muted tiny">暂无操作日志。</p>
-                        ) : (
-                          <ul className="fp-audit-list">
-                            {ord.events.map((ev) => (
-                              <li key={ev.id}>
-                                <span className="fp-audit-time">{fmtDateTime(ev.createdAt)}</span>
-                                <b>{ev.actorName}</b>
-                                <span className="chip plain">
-                                  {ev.fromStage && ev.fromStage in FACTORY_ORDER_STAGE_LABELS
-                                    ? `${FACTORY_ORDER_STAGE_LABELS[ev.fromStage as FactoryOrderStage]} → `
-                                    : ""}
-                                  {FACTORY_ORDER_STAGE_LABELS[ev.toStage]}
-                                </span>
-                                <span className="fp-audit-note">{ev.note}</span>
-                              </li>
-                            ))}
-                          </ul>
-                        )}
-                      </div>
-                    </article>
-                  );
-                })}
-              </div>
-            )}
-          </div>
-        )}
-
-        {/* TAB 3: Team & RBAC */}
-        {tab === "team" && (
-          <div className="fp-section-stack" data-testid="fp-panel-team">
-            <section className="fp-card">
-              <h2>三角色权限矩阵（RBAC）</h2>
-              <p className="muted small">
-                工厂账号实施严格的最小权限控制与跨厂租户隔离，防止车间误改报价或跨厂越权访问。
-              </p>
-              <div className="fp-table-scroll">
-                <table className="ex-table fp-matrix-table">
-                  <thead>
-                    <tr>
-                      <th>角色</th>
-                      <th>查看询价与规格</th>
-                      <th>报价 / 拼单阶梯价</th>
-                      <th>推进排产 / 下载开料单</th>
-                      <th>成员管理 / 工厂档案</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    <tr>
-                      <td><span className="fp-role-pill fp-role-owner">厂长 / 管理员 (owner)</span></td>
-                      <td>✓ 允许</td>
-                      <td>✓ 允许</td>
-                      <td>✓ 允许</td>
-                      <td>✓ 允许（含最后一位管理员保护）</td>
-                    </tr>
-                    <tr>
-                      <td><span className="fp-role-pill fp-role-estimator">报价 / 接单员 (estimator)</span></td>
-                      <td>✓ 允许</td>
-                      <td>✓ 允许</td>
-                      <td>仅下载开料单 / ✗ 不可改排产</td>
-                      <td>✗ 403 拒绝</td>
-                    </tr>
-                    <tr>
-                      <td><span className="fp-role-pill fp-role-production">生产 / 拆单员 (production)</span></td>
-                      <td>✓ 允许</td>
-                      <td>✗ 403 拒绝</td>
-                      <td>✓ 完整排产与开料单</td>
-                      <td>✗ 403 拒绝</td>
-                    </tr>
-                  </tbody>
-                </table>
-              </div>
-            </section>
-
-            {!permissions.canManageMembers ? (
-              <section className="fp-card fp-rbac-notice" data-testid="rbac-team-readonly">
-                <h3>当前角色为「{FACTORY_ROLE_LABELS[member.role]}」</h3>
-                <p className="small">
-                  成员账号创建、角色分配、停用与移除仅限「厂长 / 管理员（owner）」操作。如需调整权限，请联系本厂厂长。
-                </p>
-              </section>
-            ) : (
-              <>
-                <section className="fp-card">
-                  <div className="row-between">
-                    <h2>本厂成员列表（{members.length} 人）</h2>
-                    <span className="muted tiny">系统自动防止停用或移除最后一位在职厂长</span>
-                  </div>
-
-                  {teamFeedback && (
-                    <p className={`login-alert ${teamFeedback.type === "error" ? "error" : "info"}`} role="status">
-                      {teamFeedback.text}
-                    </p>
+                    </section>
                   )}
-
-                  {createdCreds && (
-                    <div className="fp-creds-banner" role="status" data-testid="created-member-creds">
-                      <b>新成员初始登录凭证（请安全交付给同事）：</b>
-                      <span>账号：<code>{createdCreds.username}</code></span>
-                      <span>初始密码：<code>{createdCreds.password}</code></span>
-                    </div>
-                  )}
-
-                  <div className="fp-table-scroll">
-                    <table className="ex-table">
-                      <thead>
-                        <tr>
-                          <th>姓名 / 登录账号</th>
-                          <th>岗位</th>
-                          <th>角色权限</th>
-                          <th>状态</th>
-                          <th className="num">操作</th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {members.map((m) => (
-                          <tr key={m.id} data-testid={`member-row-${m.username}`}>
-                            <td>
-                              <b>{m.displayName}</b>
-                              <div className="muted tiny"><code>{m.username}</code></div>
-                            </td>
-                            <td>{m.title}</td>
-                            <td>
-                              <select
-                                value={m.role}
-                                disabled={teamBusy}
-                                aria-label={`${m.displayName} 角色`}
-                                onChange={(e) => void handlePatchMember(m.id, { role: e.target.value as FactoryRole })}
-                              >
-                                <option value="owner">厂长 / 管理员 (owner)</option>
-                                <option value="estimator">报价 / 接单员 (estimator)</option>
-                                <option value="production">生产 / 拆单员 (production)</option>
-                              </select>
-                            </td>
-                            <td>
-                              <span className={`chip ${m.status === "active" ? "ok" : "risk"}`}>
-                                {m.status === "active" ? "在职" : "已停用"}
-                              </span>
-                            </td>
-                            <td className="num">
-                              <div className="row-gap" style={{ justifyContent: "flex-end" }}>
-                                <button
-                                  type="button"
-                                  className="btn-pill ghost small"
-                                  disabled={teamBusy}
-                                  onClick={() =>
-                                    void handlePatchMember(m.id, {
-                                      status: m.status === "active" ? "disabled" : "active",
-                                    })
-                                  }
-                                >
-                                  {m.status === "active" ? "停用" : "启用"}
-                                </button>
-                                <button
-                                  type="button"
-                                  className="btn-pill ghost small"
-                                  disabled={teamBusy}
-                                  onClick={() => void handleDeleteMember(m.id)}
-                                >
-                                  移除
-                                </button>
-                              </div>
-                            </td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  </div>
                 </section>
-
-                <section className="fp-card">
-                  <h3>新增本厂成员账号</h3>
-                  <form className="fp-member-form" onSubmit={(e) => void handleAddMember(e)}>
-                    <div className="fp-grid-3">
-                      <label className="field">
-                        <span>登录账号（必填）</span>
-                        <input
-                          required
-                          minLength={3}
-                          maxLength={32}
-                          value={newUsername}
-                          onChange={(e) => setNewUsername(e.target.value)}
-                          placeholder="如：foshan_qc_01"
-                          name="memberUsername"
-                        />
-                      </label>
-                      <label className="field">
-                        <span>姓名 / 称呼</span>
-                        <input
-                          maxLength={40}
-                          value={newDisplayName}
-                          onChange={(e) => setNewDisplayName(e.target.value)}
-                          placeholder="如：质检员·李工"
-                          name="memberDisplayName"
-                        />
-                      </label>
-                      <label className="field">
-                        <span>角色权限</span>
-                        <select value={newRole} onChange={(e) => setNewRole(e.target.value as FactoryRole)} name="memberRole">
-                          <option value="estimator">报价 / 接单员 (estimator)</option>
-                          <option value="production">生产 / 拆单员 (production)</option>
-                          <option value="owner">厂长 / 管理员 (owner)</option>
-                        </select>
-                      </label>
-                      <label className="field">
-                        <span>初始密码（留空则自动生成）</span>
-                        <input
-                          type="text"
-                          maxLength={128}
-                          value={newPassword}
-                          onChange={(e) => setNewPassword(e.target.value)}
-                          placeholder="至少 6 位，留空自动生成"
-                          name="memberPassword"
-                        />
-                      </label>
-                      <label className="field">
-                        <span>岗位职称（可选）</span>
-                        <input
-                          maxLength={40}
-                          value={newTitle}
-                          onChange={(e) => setNewTitle(e.target.value)}
-                          placeholder="如：海外报价专员"
-                          name="memberTitle"
-                        />
-                      </label>
-                    </div>
-                    <div>
-                      <button type="submit" className="btn-pill primary" disabled={teamBusy}>
-                        {teamBusy ? "创建中…" : "+ 创建成员账号"}
-                      </button>
-                    </div>
-                  </form>
-                </section>
-              </>
-            )}
-          </div>
-        )}
-
-        {/* TAB 4: Factory Profile & Reviews */}
-        {tab === "profile" && (
-          <div className="fp-section-stack" data-testid="fp-panel-profile">
-            <section className="fp-card">
-              <div className="row-between">
-                <h2>工厂档案与产能配置</h2>
-                {!permissions.canEditProfile && (
-                  <span className="chip plain">仅厂长 / 管理员可编辑</span>
-                )}
               </div>
+            </div>
+          )}
 
-              {!permissions.canEditProfile && (
-                <div className="fp-rbac-notice" role="status" data-testid="rbac-profile-readonly">
-                  <b>只读档案：</b>当前角色「{FACTORY_ROLE_LABELS[member.role]}」仅可查阅本厂档案参数；修改工厂产能与出口口岸配置需由「厂长 / 管理员（owner）」操作。
+          {/* ==============================================================
+           * TAB 3: SMART CNC NESTING & MES PRODUCTION (Master-Detail)
+           * ============================================================ */}
+          {tab === "orders" && (
+            <div className="fp2-stack" data-testid="fp-panel-orders">
+              {!permissions.canManageProduction && (
+                <div className="fp-rbac-notice" role="status" data-testid="rbac-prod-readonly">
+                  <b>只读模式（{FACTORY_ROLE_LABELS[member.role]}）：</b>
+                  报价员可实时检视 1220×2440 CNC 套料图、装柜进度并下载开料清单用于核算成本；推进车间生产工序仅限「生产 / 拆单员」与「厂长 / 管理员」执行。
                 </div>
               )}
 
-              <form className="fp-profile-form" onSubmit={(e) => void handleSaveProfile(e)}>
-                <div className="fp-grid-2">
-                  <label className="field">
-                    <span>工厂全称</span>
-                    <input
-                      required
-                      disabled={!permissions.canEditProfile}
-                      value={profName}
-                      onChange={(e) => setProfName(e.target.value)}
-                    />
-                  </label>
-                  <label className="field">
-                    <span>产业带所在城市</span>
-                    <input
-                      disabled={!permissions.canEditProfile}
-                      value={profCity}
-                      onChange={(e) => setProfCity(e.target.value)}
-                    />
-                  </label>
-                  <label className="field">
-                    <span>标准排产交期（天）</span>
-                    <input
-                      type="number"
-                      min={3}
-                      max={120}
-                      disabled={!permissions.canEditProfile}
-                      value={profLeadDays}
-                      onChange={(e) => setProfLeadDays(e.target.value)}
-                    />
-                  </label>
-                  <label className="field">
-                    <span>出口定制起订金额 MOQ（元）</span>
-                    <input
-                      type="number"
-                      min={500}
-                      step="500"
-                      disabled={!permissions.canEditProfile}
-                      value={profMoq}
-                      onChange={(e) => setProfMoq(e.target.value)}
-                    />
-                  </label>
-                </div>
-
-                <label className="field">
-                  <span>核心工艺与板材专长（以中文逗号分隔）</span>
-                  <input
-                    disabled={!permissions.canEditProfile}
-                    value={profSpecialties}
-                    onChange={(e) => setProfSpecialties(e.target.value)}
-                  />
-                </label>
-
-                <div className="field">
-                  <span>支持出口目的国 / 口岸</span>
-                  <div className="fp-port-grid">
-                    {PORT_OPTIONS.map((p) => {
-                      const checked = profPorts.includes(p.code);
-                      return (
-                        <label key={p.code} className={`fp-port-chip ${checked ? "on" : ""}`}>
-                          <input
-                            type="checkbox"
-                            disabled={!permissions.canEditProfile}
-                            checked={checked}
-                            onChange={(e) =>
-                              setProfPorts((cur) =>
-                                e.target.checked ? [...cur, p.code] : cur.filter((x) => x !== p.code),
-                              )
-                            }
-                          />
-                          <span>{p.label}</span>
-                        </label>
-                      );
-                    })}
-                  </div>
-                </div>
-
-                {profFeedback && (
-                  <p className={`login-alert ${profFeedback.type === "error" ? "error" : "info"}`} role="status">
-                    {profFeedback.text}
-                  </p>
-                )}
-
-                {permissions.canEditProfile && (
-                  <div>
-                    <button type="submit" className="btn-pill primary" disabled={profBusy}>
-                      {profBusy ? "保存中…" : "保存工厂档案"}
-                    </button>
-                  </div>
-                )}
-              </form>
-            </section>
-
-            <div className="fp-grid-2">
-              <section className="fp-card">
-                <h3>匿名业主口碑汇总</h3>
-                {desk.reviews && desk.reviews.count > 0 ? (
-                  <>
-                    <p className="small">
-                      综合评分 <b>★ {desk.reviews.avg}</b>（基于 {desk.reviews.count} 条已采用报价业主匿名评价）
-                    </p>
-                    <div className="chip-row">
-                      {desk.reviews.tags.map((t) => (
-                        <span key={t.tag} className="chip ok">
-                          {T[TAG_KEY[t.tag]]["zh-Hans"]} × {t.n}
-                        </span>
-                      ))}
-                    </div>
-                    {desk.reviews.comments.length > 0 && (
-                      <ul className="fd-comments">
-                        {desk.reviews.comments.map((c, i) => (
-                          <li key={i}>★{c.rating} · {c.text}</li>
-                        ))}
-                      </ul>
-                    )}
-                  </>
-                ) : (
-                  <p className="muted small">暂无匿名业主评价。完成海外订单交付后，业主可在验收页提交脱敏评价。</p>
-                )}
-              </section>
-
-              <section className="fp-card fp-privacy-card">
-                <h3>跨境最小信息隔离保障</h3>
-                <p className="muted small">
-                  看山家装严格执行 B2B 跨境合规与业主隐私脱敏协议，工厂工作台与导出文件仅包含生产履约必需参数：
+              {orderMessage && (
+                <p className={`login-alert ${orderMessage.type === "error" ? "error" : "info"}`} role="status">
+                  {orderMessage.text}
                 </p>
-                <div className="fp-privacy-cols">
-                  <div>
-                    <small className="fp-priv-label ok">本工作台可见</small>
-                    <ul>
-                      {desk.privacyShield.visibleScope.map((x) => <li key={x}>{x}</li>)}
-                    </ul>
-                  </div>
-                  <div>
-                    <small className="fp-priv-label risk">平台强制屏蔽</small>
-                    <ul>
-                      {desk.privacyShield.hiddenFields.map((x) => <li key={x}>{x}</li>)}
-                    </ul>
-                  </div>
+              )}
+
+              {orders.length === 0 ? (
+                <div className="fp2-empty">本厂暂无排产履约订单。可在「海外询价与拼单」中点击一键转入排产。</div>
+              ) : (
+                <div className="fp2-master-detail mes">
+                  {/* LEFT: Active Production Queue */}
+                  <section className="fp2-master-col" aria-label="在产订单队列">
+                    <div className="fp2-col-label">
+                      <span>排产批次队列（{orders.length}）</span>
+                      <button
+                        type="button"
+                        className="fp2-link-btn"
+                        onClick={() => openAiWithTool("optimize_batch_nesting")}
+                      >
+                        ✨ AI 合单套料
+                      </button>
+                    </div>
+                    <div className="fp2-queue-list">
+                      {orders.map((ord) => {
+                        const selected = activeOrder?.id === ord.id;
+                        return (
+                          <button
+                            key={ord.id}
+                            type="button"
+                            data-testid={`order-queue-${ord.id}`}
+                            className={`fp2-queue-item ${selected ? "on" : ""}`}
+                            onClick={() => setSelectedOrderId(ord.id)}
+                          >
+                            <div className="fp2-queue-top">
+                              <span className="fp2-dest-code">{ord.destinationCountry}</span>
+                              <span className="fp2-stage-pill">{FACTORY_ORDER_STAGE_LABELS[ord.stage]}</span>
+                              {ord.etaDays !== null && (
+                                <span className={`fp2-eta-mini ${ord.etaDays <= 7 ? "urgent" : ""}`}>
+                                  {ord.etaDays}天
+                                </span>
+                              )}
+                            </div>
+                            <div className="fp2-queue-title">{ord.title}</div>
+                            <div className="fp2-queue-foot">
+                              <span>{ord.cutlistSummary.boardCount} 张板 · {ord.cutlistSummary.utilizationPct}%</span>
+                              <strong className="fp2-mono">{ord.amountCny ? yuan(ord.amountCny) : `${ord.itemCount}件`}</strong>
+                            </div>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </section>
+
+                  {/* RIGHT: Interactive CNC Nesting + MES Inspection Workspace */}
+                  {activeOrder && (() => {
+                    const ord = activeOrder;
+                    const stageIdx = FACTORY_ORDER_STAGES.indexOf(ord.stage);
+                    const nextStage = nextStageOf(ord.stage);
+                    const isBusy = orderBusyId === ord.id;
+                    return (
+                      <article
+                        key={ord.id}
+                        className="fp2-mes-detail"
+                        data-testid={`order-card-${ord.id}`}
+                      >
+                        <div className="fp2-mes-head">
+                          <div>
+                            <div className="fp2-detail-title-row">
+                              <span className="fp2-dest-code lg">{ord.destinationCountry}</span>
+                              <h3>{ord.title}</h3>
+                              <span className="chip ok">{FACTORY_ORDER_STAGE_LABELS[ord.stage]}</span>
+                            </div>
+                            <div className="fp2-muted-xs">
+                              批次 <code>{ord.id}</code>
+                              {ord.rfqNo ? ` · 关联 ${ord.rfqNo}` : ""}
+                              {` · ${ord.itemCount} 件`}
+                              {ord.amountCny ? ` · 合同 ${yuan(ord.amountCny)}` : ""}
+                              {ord.etaDays !== null ? ` · 预计交期 ${ord.etaDays} 天` : ""}
+                            </div>
+                          </div>
+
+                          <div className="row-gap">
+                            <button
+                              type="button"
+                              className="fp2-btn secondary sm"
+                              onClick={() => openAiWithTool("audit_overseas_order")}
+                            >
+                              ✨ AI 审工艺防返工
+                            </button>
+                            <a
+                              className="fp2-btn secondary sm"
+                              href={`/api/factory/orders/${encodeURIComponent(ord.id)}/cutlist`}
+                              download
+                              data-testid={`download-cutlist-${ord.id}`}
+                            >
+                              ↓ 下载开料单 CSV
+                            </a>
+                          </div>
+                        </div>
+
+                        {/* 6-Stage MES Stepper + Transition Bar */}
+                        <div className="fp2-mes-stepper-box">
+                          <ol className="fp-stepper" aria-label="生产进度阶段">
+                            {FACTORY_ORDER_STAGES.map((st, idx) => {
+                              const stateClass = idx < stageIdx ? "done" : idx === stageIdx ? "active" : "todo";
+                              return (
+                                <li key={st} className={`fp-step ${stateClass}`}>
+                                  <span className="fp-step-dot">{idx < stageIdx ? "✓" : idx + 1}</span>
+                                  <span className="fp-step-label">{FACTORY_ORDER_STAGE_LABELS[st]}</span>
+                                </li>
+                              );
+                            })}
+                          </ol>
+
+                          {permissions.canManageProduction && (
+                            <div className="fp-stage-action-bar">
+                              <input
+                                type="text"
+                                maxLength={200}
+                                value={orderNotes[ord.id] ?? ""}
+                                onChange={(e) => setOrderNotes((m) => ({ ...m, [ord.id]: e.target.value }))}
+                                placeholder="填写车间工序备注（例如：PUR 激光封边检验通过，准备打木架）"
+                                aria-label={`${ord.title} 工序备注`}
+                              />
+                              {nextStage ? (
+                                <button
+                                  type="button"
+                                  className="fp2-btn primary"
+                                  disabled={isBusy}
+                                  data-testid={`advance-order-${ord.id}`}
+                                  onClick={() => void advanceOrder(ord, nextStage)}
+                                >
+                                  {isBusy ? "更新中…" : `推进至「${FACTORY_ORDER_STAGE_LABELS[nextStage]}」→`}
+                                </button>
+                              ) : (
+                                <span className="chip ok">已装船出海 ✓</span>
+                              )}
+                            </div>
+                          )}
+                        </div>
+
+                        {/* Interactive 1220×2440 CNC Board Nesting Visualizer + Container Meter + Printable Label Modal */}
+                        <FactoryNestingViewer
+                          order={ord}
+                          factoryName={factory.name}
+                          factoryCity={factory.city}
+                          stageLabel={FACTORY_ORDER_STAGE_LABELS[ord.stage]}
+                        />
+
+                        {/* Workshop Audit Trail */}
+                        <div className="fp-audit-box">
+                          <div className="fp-audit-title">工序流转审计日志（{ord.events.length} 条）</div>
+                          {ord.events.length === 0 ? (
+                            <p className="muted tiny">暂无操作日志。</p>
+                          ) : (
+                            <ul className="fp-audit-list">
+                              {ord.events.map((ev) => (
+                                <li key={ev.id}>
+                                  <span className="fp-audit-time">{fmtDateTime(ev.createdAt)}</span>
+                                  <b>{ev.actorName}</b>
+                                  <span className="chip plain">
+                                    {ev.fromStage && ev.fromStage in FACTORY_ORDER_STAGE_LABELS
+                                      ? `${FACTORY_ORDER_STAGE_LABELS[ev.fromStage as FactoryOrderStage]} → `
+                                      : ""}
+                                    {FACTORY_ORDER_STAGE_LABELS[ev.toStage]}
+                                  </span>
+                                  <span className="fp-audit-note">{ev.note}</span>
+                                </li>
+                              ))}
+                            </ul>
+                          )}
+                        </div>
+                      </article>
+                    );
+                  })()}
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* ==============================================================
+           * TAB 4: TEAM & RBAC
+           * ============================================================ */}
+          {tab === "team" && (
+            <div className="fp2-stack" data-testid="fp-panel-team">
+              <section className="fp2-panel">
+                <h3>三角色权限矩阵（RBAC）</h3>
+                <p className="muted small">
+                  工厂账号实施严格的最小权限控制与跨厂租户隔离，防止车间误改报价或跨厂越权访问。
+                </p>
+                <div className="fp-table-scroll">
+                  <table className="ex-table fp-matrix-table">
+                    <thead>
+                      <tr>
+                        <th>角色</th>
+                        <th>查看询价与规格</th>
+                        <th>报价 / 阶梯价 / 一键转排产</th>
+                        <th>推进排产 / CNC 开料单</th>
+                        <th>AI 副驾与成员管理</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      <tr>
+                        <td><span className="fp-role-pill fp-role-owner">厂长 / 管理员 (owner)</span></td>
+                        <td>✓ 允许</td>
+                        <td>✓ 允许</td>
+                        <td>✓ 允许</td>
+                        <td>✓ 全权限（含最后一位厂长保护）</td>
+                      </tr>
+                      <tr>
+                        <td><span className="fp-role-pill fp-role-estimator">报价 / 接单员 (estimator)</span></td>
+                        <td>✓ 允许</td>
+                        <td>✓ 允许</td>
+                        <td>仅检视与下载 / ✗ 不可改排产</td>
+                        <td>AI 报价可回填 / ✗ 成员 403</td>
+                      </tr>
+                      <tr>
+                        <td><span className="fp-role-pill fp-role-production">生产 / 拆单员 (production)</span></td>
+                        <td>✓ 允许</td>
+                        <td>✗ 403 拒绝</td>
+                        <td>✓ 完整 MES 与唛头打印</td>
+                        <td>AI 审单/套料可用 / ✗ 报价与成员 403</td>
+                      </tr>
+                    </tbody>
+                  </table>
                 </div>
               </section>
+
+              {!permissions.canManageMembers ? (
+                <section className="fp2-panel fp-rbac-notice" data-testid="rbac-team-readonly">
+                  <h3>当前角色为「{FACTORY_ROLE_LABELS[member.role]}」</h3>
+                  <p className="small">
+                    成员账号创建、角色分配、停用与移除仅限「厂长 / 管理员（owner）」操作。如需调整权限，请联系本厂厂长。
+                  </p>
+                </section>
+              ) : (
+                <>
+                  <section className="fp2-panel">
+                    <div className="fp2-panel-head">
+                      <h3>本厂成员列表（{members.length} 人）</h3>
+                      <span className="fp2-muted-xs">系统自动防止停用或移除最后一位在职厂长</span>
+                    </div>
+
+                    {teamFeedback && (
+                      <p className={`login-alert ${teamFeedback.type === "error" ? "error" : "info"}`} role="status">
+                        {teamFeedback.text}
+                      </p>
+                    )}
+
+                    {createdCreds && (
+                      <div className="fp-creds-banner" role="status" data-testid="created-member-creds">
+                        <b>新成员初始登录凭证（请安全交付给同事）：</b>
+                        <span>账号：<code>{createdCreds.username}</code></span>
+                        <span>初始密码：<code>{createdCreds.password}</code></span>
+                      </div>
+                    )}
+
+                    <div className="fp-table-scroll">
+                      <table className="ex-table">
+                        <thead>
+                          <tr>
+                            <th>姓名 / 登录账号</th>
+                            <th>岗位</th>
+                            <th>角色权限</th>
+                            <th>状态</th>
+                            <th className="num">操作</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {members.map((m) => (
+                            <tr key={m.id} data-testid={`member-row-${m.username}`}>
+                              <td>
+                                <b>{m.displayName}</b>
+                                <div className="muted tiny"><code>{m.username}</code></div>
+                              </td>
+                              <td>{m.title}</td>
+                              <td>
+                                <select
+                                  value={m.role}
+                                  disabled={teamBusy}
+                                  aria-label={`${m.displayName} 角色`}
+                                  onChange={(e) => void handlePatchMember(m.id, { role: e.target.value as FactoryRole })}
+                                >
+                                  <option value="owner">厂长 / 管理员 (owner)</option>
+                                  <option value="estimator">报价 / 接单员 (estimator)</option>
+                                  <option value="production">生产 / 拆单员 (production)</option>
+                                </select>
+                              </td>
+                              <td>
+                                <span className={`chip ${m.status === "active" ? "ok" : "risk"}`}>
+                                  {m.status === "active" ? "在职" : "已停用"}
+                                </span>
+                              </td>
+                              <td className="num">
+                                <div className="row-gap" style={{ justifyContent: "flex-end" }}>
+                                  <button
+                                    type="button"
+                                    className="btn-pill ghost small"
+                                    disabled={teamBusy}
+                                    onClick={() =>
+                                      void handlePatchMember(m.id, {
+                                        status: m.status === "active" ? "disabled" : "active",
+                                      })
+                                    }
+                                  >
+                                    {m.status === "active" ? "停用" : "启用"}
+                                  </button>
+                                  <button
+                                    type="button"
+                                    className="btn-pill ghost small"
+                                    disabled={teamBusy}
+                                    onClick={() => void handleDeleteMember(m.id)}
+                                  >
+                                    移除
+                                  </button>
+                                </div>
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  </section>
+
+                  <section className="fp2-panel">
+                    <h3>新增本厂成员账号</h3>
+                    <form className="fp-member-form" onSubmit={(e) => void handleAddMember(e)}>
+                      <div className="fp-grid-3">
+                        <label className="field">
+                          <span>登录账号（必填）</span>
+                          <input
+                            required
+                            minLength={3}
+                            maxLength={32}
+                            value={newUsername}
+                            onChange={(e) => setNewUsername(e.target.value)}
+                            placeholder="如：foshan_qc_01"
+                            name="memberUsername"
+                          />
+                        </label>
+                        <label className="field">
+                          <span>姓名 / 称呼</span>
+                          <input
+                            maxLength={40}
+                            value={newDisplayName}
+                            onChange={(e) => setNewDisplayName(e.target.value)}
+                            placeholder="如：质检员·李工"
+                            name="memberDisplayName"
+                          />
+                        </label>
+                        <label className="field">
+                          <span>角色权限</span>
+                          <select value={newRole} onChange={(e) => setNewRole(e.target.value as FactoryRole)} name="memberRole">
+                            <option value="estimator">报价 / 接单员 (estimator)</option>
+                            <option value="production">生产 / 拆单员 (production)</option>
+                            <option value="owner">厂长 / 管理员 (owner)</option>
+                          </select>
+                        </label>
+                        <label className="field">
+                          <span>初始密码（留空则自动生成）</span>
+                          <input
+                            type="text"
+                            maxLength={128}
+                            value={newPassword}
+                            onChange={(e) => setNewPassword(e.target.value)}
+                            placeholder="至少 6 位，留空自动生成"
+                            name="memberPassword"
+                          />
+                        </label>
+                        <label className="field">
+                          <span>岗位职称（可选）</span>
+                          <input
+                            maxLength={40}
+                            value={newTitle}
+                            onChange={(e) => setNewTitle(e.target.value)}
+                            placeholder="如：海外报价专员"
+                            name="memberTitle"
+                          />
+                        </label>
+                      </div>
+                      <div>
+                        <button type="submit" className="fp2-btn primary" disabled={teamBusy}>
+                          {teamBusy ? "创建中…" : "+ 创建成员账号"}
+                        </button>
+                      </div>
+                    </form>
+                  </section>
+                </>
+              )}
             </div>
-          </div>
-        )}
-      </main>
+          )}
+
+          {/* ==============================================================
+           * TAB 5: FACTORY PROFILE & REVIEWS
+           * ============================================================ */}
+          {tab === "profile" && (
+            <div className="fp2-stack" data-testid="fp-panel-profile">
+              <section className="fp2-panel">
+                <div className="fp2-panel-head">
+                  <h3>工厂档案与产能配置</h3>
+                  {!permissions.canEditProfile && <span className="chip plain">仅厂长 / 管理员可编辑</span>}
+                </div>
+
+                {!permissions.canEditProfile && (
+                  <div className="fp-rbac-notice" role="status" data-testid="rbac-profile-readonly">
+                    <b>只读档案：</b>当前角色「{FACTORY_ROLE_LABELS[member.role]}」仅可查阅本厂档案参数；修改工厂产能与出口口岸配置需由「厂长 / 管理员（owner）」操作。
+                  </div>
+                )}
+
+                <form className="fp-profile-form" onSubmit={(e) => void handleSaveProfile(e)}>
+                  <div className="fp-grid-2">
+                    <label className="field">
+                      <span>工厂全称</span>
+                      <input required disabled={!permissions.canEditProfile} value={profName} onChange={(e) => setProfName(e.target.value)} />
+                    </label>
+                    <label className="field">
+                      <span>产业带所在城市</span>
+                      <input disabled={!permissions.canEditProfile} value={profCity} onChange={(e) => setProfCity(e.target.value)} />
+                    </label>
+                    <label className="field">
+                      <span>标准排产交期（天）</span>
+                      <input type="number" min={3} max={120} disabled={!permissions.canEditProfile} value={profLeadDays} onChange={(e) => setProfLeadDays(e.target.value)} />
+                    </label>
+                    <label className="field">
+                      <span>出口定制起订金额 MOQ（元）</span>
+                      <input type="number" min={500} step="500" disabled={!permissions.canEditProfile} value={profMoq} onChange={(e) => setProfMoq(e.target.value)} />
+                    </label>
+                  </div>
+
+                  <label className="field">
+                    <span>核心工艺与板材专长（以中文逗号分隔）</span>
+                    <input disabled={!permissions.canEditProfile} value={profSpecialties} onChange={(e) => setProfSpecialties(e.target.value)} />
+                  </label>
+
+                  <div className="field">
+                    <span>支持出口目的国 / 口岸</span>
+                    <div className="fp-port-grid">
+                      {PORT_OPTIONS.map((p) => {
+                        const checked = profPorts.includes(p.code);
+                        return (
+                          <label key={p.code} className={`fp-port-chip ${checked ? "on" : ""}`}>
+                            <input
+                              type="checkbox"
+                              disabled={!permissions.canEditProfile}
+                              checked={checked}
+                              onChange={(e) =>
+                                setProfPorts((cur) =>
+                                  e.target.checked ? [...cur, p.code] : cur.filter((x) => x !== p.code),
+                                )
+                              }
+                            />
+                            <span>{p.label}</span>
+                          </label>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  {profFeedback && (
+                    <p className={`login-alert ${profFeedback.type === "error" ? "error" : "info"}`} role="status">
+                      {profFeedback.text}
+                    </p>
+                  )}
+
+                  {permissions.canEditProfile && (
+                    <div>
+                      <button type="submit" className="fp2-btn primary" disabled={profBusy}>
+                        {profBusy ? "保存中…" : "保存工厂档案"}
+                      </button>
+                    </div>
+                  )}
+                </form>
+              </section>
+
+              <div className="fp-grid-2">
+                <section className="fp2-panel">
+                  <h3>匿名业主口碑汇总</h3>
+                  {desk.reviews && desk.reviews.count > 0 ? (
+                    <>
+                      <p className="small">
+                        综合评分 <b>★ {desk.reviews.avg}</b>（基于 {desk.reviews.count} 条已采用报价业主匿名评价）
+                      </p>
+                      <div className="chip-row">
+                        {desk.reviews.tags.map((t) => (
+                          <span key={t.tag} className="chip ok">
+                            {T[TAG_KEY[t.tag]]["zh-Hans"]} × {t.n}
+                          </span>
+                        ))}
+                      </div>
+                      {desk.reviews.comments.length > 0 && (
+                        <ul className="fd-comments">
+                          {desk.reviews.comments.map((c, i) => (
+                            <li key={i}>★{c.rating} · {c.text}</li>
+                          ))}
+                        </ul>
+                      )}
+                    </>
+                  ) : (
+                    <p className="muted small">暂无匿名业主评价。完成海外订单交付后，业主可在验收页提交脱敏评价。</p>
+                  )}
+                </section>
+
+                <section className="fp2-panel fp-privacy-card">
+                  <h3>跨境最小信息隔离保障</h3>
+                  <p className="muted small">
+                    看山家装严格执行 B2B 跨境合规与业主隐私脱敏协议，工厂工作台、AI 副驾与导出文件仅包含生产履约必需参数：
+                  </p>
+                  <div className="fp-privacy-cols">
+                    <div>
+                      <small className="fp-priv-label ok">本工作台可见</small>
+                      <ul>
+                        {desk.privacyShield.visibleScope.map((x) => <li key={x}>{x}</li>)}
+                      </ul>
+                    </div>
+                    <div>
+                      <small className="fp-priv-label risk">平台强制屏蔽</small>
+                      <ul>
+                        {desk.privacyShield.hiddenFields.map((x) => <li key={x}>{x}</li>)}
+                      </ul>
+                    </div>
+                  </div>
+                </section>
+              </div>
+            </div>
+          )}
+        </main>
+      </div>
+
+      {/* Zhihu Factory Export Case Study Draft Modal */}
+      <ZhihuDraftModal
+        open={factoryDraftOpen}
+        onClose={() => setFactoryDraftOpen(false)}
+        initialMarkdown={factoryDraft.markdown}
+        title={factoryDraft.title}
+        mode="factory"
+        tags={factoryDraft.tags}
+        auditNote={factoryDraft.auditNote}
+        lang="zh-Hans"
+      />
+
+      {/* Dockable / Floating Foshan Factory AI Copilot */}
+      <FactoryAiCopilot
+        open={aiOpen}
+        onClose={() => setAiOpen(false)}
+        contextTarget={aiContextTarget}
+        permissions={permissions}
+        role={member.role}
+        roleLabel={FACTORY_ROLE_LABELS[member.role]}
+        pendingTrigger={aiPending}
+        onPendingHandled={() => setAiPending(null)}
+        onApplyTieredQuote={handleApplyAiTieredQuote}
+      />
     </div>
   );
 }
