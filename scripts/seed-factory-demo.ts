@@ -12,6 +12,7 @@ import { groupRfqs } from "../src/lib/home/groupOrder";
 import { validateGroupQuote } from "../src/lib/home/groupQuote";
 import * as store from "../src/lib/home/store";
 import { DEMO_FACTORIES, DEMO_FACTORY_PASS, ensureDemoFactoryAccounts } from "../src/lib/factoryAuth";
+import { ensureDefaultAdmin } from "../src/lib/auth";
 import { db } from "../src/lib/db";
 import type { Home, Lang } from "../src/lib/home/types";
 
@@ -93,11 +94,16 @@ const SPECS: Spec[] = [
 ];
 
 async function main() {
+  ensureDefaultAdmin();
+  const adminUsername = (process.env.AUTH_DEFAULT_USER || "admin").trim().toLowerCase();
+  const adminRow = db().prepare("SELECT id FROM users WHERE username = ?").get(adminUsername) as { id?: string } | undefined;
+  const adminUserId = adminRow?.id ? String(adminRow.id) : undefined;
+
   for (const h of await store.listHomes()) if (h.name?.startsWith(PREFIX)) await store.deleteHome(h.id);
 
   const made: { homeId: string; designId: string }[] = [];
   for (const spec of SPECS) {
-    const { home, design } = await store.createHome({ name: spec.name, market: spec.market, lang: spec.lang, floorplanId: spec.floorplanId, estateId: spec.estateId, moveIn: spec.moveIn, household: spec.household });
+    const { home, design } = await store.createHome({ name: spec.name, market: spec.market, lang: spec.lang, floorplanId: spec.floorplanId, estateId: spec.estateId, moveIn: spec.moveIn, household: spec.household, userId: adminUserId });
     const fp = loadFloorplan(design.floorplanId);
     const ctx = { design: structuredClone(design), zhihuCalls: 2 };
     const bedrooms = fp.rooms.filter((r) => r.kind === "bedroom");

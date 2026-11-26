@@ -14,7 +14,7 @@
 **看山家装**用四项可现场实测的工程能力打通大湾区出海全链路：
 
 1. **可信 AI 分工与实时工具流**：大模型只做「需求理解与工具决策」，所有 3D 零穿模摆放、佛山 `1220×2440 mm` 板材二维开料、海运 LCL/FCL 比价与 9% IRAS GST 全部由确定性 TypeScript 代码算定；对话提供 **3 枚一键场景胶囊**与**流式确定性步骤进度条**，**AI 零编造金额与尺寸**；
-2. **知乎 4/4 开放能力 + 原话逐字核对信任层**：深度集成知乎全网搜索、观点提炼、同楼盘避坑与配家实录 UGC 回流、以及环境变量驱动的知乎 OAuth 2.0 适配层；每一条知乎引文必经 **`verifyQuoteDetailed()` ≥6 字逐字子串比对 + 软广正则拦截**，未核实或广告内容绝不展示，并在界面公示拦截条数；
+2. **知乎 4/4 官方开放能力 + 原话逐字核对信任层 + 双边 UGC 回流**：全面接入知乎黑客松 S3 全部 4 项官方开放能力（**知乎热榜 `hot_list` · 知乎搜索 `zhihu_search` · 全网搜索 `global_search` · 直答 Agent `zhida`**），首页直出「知乎生态洞察」卡片与 **30 秒免登录极速体验**入口，并配套业主/佛山工厂**双边知乎 UGC 实录草稿弹窗**与知乎 OAuth 2.0 适配层；每一条知乎引文必经 **`verifyQuoteDetailed()` ≥6 字逐字子串比对 + 软广正则拦截**，未核实或广告内容绝不展示，并在界面公示拦截条数；
 3. **业主 ↔ 佛山工厂双边实时履约闭环**：业主一键生成脱敏中文 RFQ 与 DXF/CSV 排料单直达 `/factory` 3 角色工作台；佛山拆单员在车间推进 6 道工序（`已确认 → 开料下料 → 封边打孔 → 质检通过 → 打包入柜 → 已装船出海`），业主端工作台「落单」抽屉与 `/d/[id]` 交付页通过 `GET /api/designs/[id]/factory-progress` **秒级实时同步进度与车间审计流水**，且全程零 PII 泄露。
 
 ---
@@ -26,7 +26,7 @@ flowchart TB
   subgraph L1["第一层：AI 决策与知乎信任编排层（只决策，不算账）"]
     direction LR
     U["新加坡 / 海外业主<br/>4 语交互 · 3 枚一键场景胶囊"] --> LLM["看山师傅 AI Agent<br/>SSE 实时步骤流 + 可信分工审计"]
-    LLM --> ZH["知乎 4/4 开放能力接入<br/>搜索 / 观点提炼 / OAuth 2.0 / UGC 实录发布"]
+    LLM --> ZH["知乎 4/4 官方开放能力<br/>热榜 / 知乎搜索 / 全网搜索 / 直答 Agent<br/>+ OAuth 2.0 &amp; 双边 UGC 实录草稿"]
     ZH --> GATE["防幻觉信任闸门<br/>verifyQuoteDetailed ≥6字逐字匹配 + 软广正则拦截"]
   end
 
@@ -65,20 +65,21 @@ flowchart TB
 |---|---|---|
 | **1. AI 场景价值** | **40%** | 精准切入「大湾区万亿家居供应链 × 东南亚/海外华人刚需配家」高客单价刚需：<br>• **需求侧**：新加坡 HDB/BTO 业主不会 CAD、不懂跨境清关与 9% GST，点击 1 枚场景胶囊即可完成零穿模 3D 方案、9% GST 到岸预算核算与本地报价单体检；<br>• **供给侧**：佛山顺德/南海小厂没有跨境运营与英语客服，登录 `/factory` 直接收到带厘米尺寸、板材含水率、安全认证（Safety Mark / STURDY / CPC）与交期倒排的纯中文生产单；<br>• **双边价值**：业主省下 **35%–48%** 本地零售溢价，佛山工厂零英文门槛直连 5–15 万人民币高毛利海外整屋单。 |
 | **2. 创新度** | **25%** | 四重架构创新，彻底跳出「套壳聊天框」：<br>• **「AI 决策 + 确定性引擎算账」双轨架构**：SSE 实时工具进度条 + 气泡底「可信 AI 分工审计」条，杜绝大模型编造金额、尺寸与 3D 穿模；<br>• **知乎原话逐字核对信任闸门**：`verifyQuoteDetailed()` 逐字子串门禁 + `looksLikeAd()` 软广过滤 + 界面公示拦截条数；<br>• **业主 ↔ 佛山工厂双边实时同步**：车间推进 6 道工序，业主端无刷新秒级同步进度条、套料利用率与师傅审计流水；<br>• **同楼盘匿名拼单拼柜 + 佛山 1220×2440 mm 二维套料 + 6 联施工图导出**。 |
-| **3. 完成度** | **25%** | 生产级全栈工程交付（零伪造 Mock 画面）：<br>• Next.js 15 + React 19 + Three.js 3D/720° + SQLite（`node:sqlite` WAL 模式 + 14 版 Schema 迁移）+ 完整认证、`/factory` 3 角色 RBAC（`owner`/`estimator`/`production`）与跨厂租户硬隔离；<br>• **4/4 知乎开放能力**全闭环（检索 + 观点提炼 + UGC 实录发布 + 环境变量驱动 OAuth 2.0 适配层）；<br>• `npm run check`（TypeScript + 全套单测/集成测试，含 `bilateral-sync.test.ts` 与 `security-privacy.test.ts`）+ `npm run build` + Playwright 桌面/移动 E2E 测试全绿。 |
+| **3. 完成度** | **25%** | 生产级全栈工程交付（零伪造 Mock 画面）：<br>• Next.js 15 + React 19 + Three.js 3D/720° + SQLite（`node:sqlite` WAL 模式 + 15 版 Schema 迁移与 `SANDBOX_MODE=1` 多评委并发隔离）+ 完整认证、`/factory` 3 角色 RBAC（`owner`/`estimator`/`production`）与跨厂租户硬隔离；<br>• **4/4 知乎官方开放能力**全闭环（`hot_list` 热榜 + `zhihu_search` 知乎搜索 + `global_search` 全网法规搜索 + `zhida` 直答 Agent），外加双边 UGC 实录草稿弹窗与 OAuth 2.0 适配层；<br>• 配套 **5 分钟 Docker 公网部署包**（`Dockerfile` / `docker-compose.yml` / `deploy/nginx.conf.example` / `GET /api/health` / `docs/DEPLOY_S3.md`）与 [`THIRD_PARTY_NOTICES.md`](../THIRD_PARTY_NOTICES.md) 开源合规披露；<br>• `npm run check`（TypeScript + 全套单测/集成测试，含 `zhihu-4apis.test.ts`、`bilateral-sync.test.ts`、`isolation-deploy-cleanup.test.ts` 与 `security-privacy.test.ts`）+ `npm run build` + Playwright 桌面/移动 E2E 测试全绿。 |
 | **4. 产品体验与设计感** | **10%** | Coohom / 酷家乐级纯白极简 CAD 工作台美学：<br>• ≤52 px 紧致单行顶栏、2D/3D/720°/AI 10 秒快渲无缝切换、3D 低墙剖视 + 水电 X-Ray 透视；<br>• 四语切换（简中 / 英文 / 繁中粤语 / 日语）+ 公制/英制 + 21 个跨境术语白话气泡；<br>• 桌面 1440 / 1280 px 与手机 390×844 px 零水平溢出，内置 `?demo=1` 只读 8 步导播模式。 |
 | **5. 总决赛路演与答辩** | **+7%** | 配套 180 秒实操视频分镜（`docs/HACKATHON_S3_VIDEO_SCRIPT.md`）与 5 分钟总决赛双视角现场脚本：不念空洞概念，现场证明零穿模、AI 审计、知乎拦截、跨厂隔离与双边秒级同步。 |
 
 ---
 
-## 四、知乎 4/4 开放能力深度融合清单
+## 四、知乎 4/4 官方开放能力深度融合清单（+ OAuth 2.0 & 双边 UGC 飞轮）
 
 | 开放能力 | 在看山家装中的真实业务落点 | 工程实现与抗限流/隐私保障 |
 |---|---|---|
-| **1. 知乎全网内容检索** | 按目的地（SG/MY/AU/US）与家居风险点自动检索海运清关、实木开裂、HDB 规范等过来人实测贴 | `src/lib/zhihu.ts` + SQLite `kv_cache` 7 天缓存防额度耗尽；离线无密钥自动触发闸门自检，绝不伪造假链接 |
-| **2. 知乎直答 / 多视角观点提炼** | 将碎片长贴提炼为「避坑清单」「实测原话」「预算警示」，反哺 3D 配家与报价体检 | 必经 `verifyQuoteDetailed()` ≥6 字去标点逐字核对 + `looksLikeAd()` 软广正则拦截，界面公示拦截数 |
-| **3. 知乎 OAuth 2.0 账号体系** | 支持知乎创作者/业主一键绑定登录，打通装修身份与历史方案 | `/api/auth/zhihu/{status,start,callback}`，内置 CSRF `state` 校验 + 开放重定向防护 + `users.zhihu_uid` 唯一索引 |
-| **4. 知乎圈子 / UGC 实录一键回流** | 业主完成方案与佛山履约后，一键生成带真实尺寸、9% GST 账本与引用致谢的「配家实录」并发布至知乎 | `ExportView.tsx` 集成 `PublishToZhihu` + `ZhihuQuestions` 精准匹配同题回答，形成「消费经验 → 沉淀新经验」UGC 飞轮 |
+| **1. 知乎热榜（`hot_list` · 100/day）** | 首页「知乎生态洞察」卡片实时聚合家装避坑与大湾区出海热议话题，支撑 30 秒极速体验入口 | `src/lib/zhihu.ts` + `GET /api/zhihu/insights` + `ZhihuInsightsCard.tsx`；SQLite `kv_cache` 30 分钟缓存节约额度，离线自动回退诚实标注的基准风向 |
+| **2. 知乎搜索（`zhihu_search` · 5000/day）** | 按目的地（SG/MY/AU/US）与家居风险点检索海运清关、实木开裂、HDB 规范等过来人实测贴 | `src/lib/zhihu.ts` + `src/lib/zhihuSignals.ts` + 7 天缓存；必经 `verifyQuoteDetailed()` ≥6 字去标点逐字核对 + `looksLikeAd()` 软广正则拦截，界面公示拦截条数 |
+| **3. 全网搜索（`global_search` · 5000/day）** | 跨境法规官方信源实时核验（IRAS 9% GST、HDB Renovation Permit、美国 STURDY Act / CPC） | `src/lib/zhihu.ts` `globalSearch()` + `ZhihuInsightsCard.tsx` 右列官方信源核验卡片，7 天缓存 + 离线基准锚点兜底 |
+| **4. 知乎直答 Agent（`zhida` · 100/day）** | 多视角避坑观点提炼与装修报价体检，反哺 3D 配家决策与交付核验 | `src/lib/zhihu.ts` `zhidaAsk()` + `verifyQuoteDetailed()` 信任闸门，防模型脑补与营销引流 |
+| **扩展闭环：OAuth 2.0 + 双边 UGC 实录草稿** | 知乎 OAuth 2.0 一键绑定账号；业主端 `/d/[id]` 与佛山工厂 `/factory` 均可一键生成带真实尺寸/开料/9% GST 表格且**零 PII** 的知乎实录草稿 | `/api/auth/zhihu/{status,start,callback}`（CSRF `state` 防开放重定向）+ `src/lib/home/zhihuDraft.ts` + `ZhihuDraftModal`（`ZhihuBits.tsx` / `FactoryPortal.tsx`） |
 
 ---
 

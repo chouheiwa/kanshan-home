@@ -124,7 +124,7 @@ Before enabling live Zhihu OAuth sign-in for judges:
       ```
       Expect `"configured": true` and `"missingEnv": []`.
 - [ ] Verify HTTPS + `AUTH_COOKIE_SECURE=1` + `TRUST_PROXY=1` so the OAuth state cookie (`kanshan_zhihu_state`) and login session cookie (`kanshan_auth`) survive the cross-site redirect cleanly.
-- [ ] If OAuth credentials are not yet provisioned, leave `ZHIHU_OAUTH_*` empty — `/api/auth/zhihu/start` gracefully redirects to `/login?zhihu_oauth=unconfigured` without crashing, and judges can sign in immediately with demo accounts (`admin / 123456` or Foshan factory accounts `foshan_boss / foshan2026`).
+- [ ] If OAuth credentials are not yet provisioned, leave `ZHIHU_OAUTH_*` empty — `/api/auth/zhihu/start` gracefully redirects to `/login?zhihu_oauth=unconfigured` without crashing, and judges can sign in immediately with demo accounts (`admin / 123456` or Foshan factory accounts `foshan_boss / Foshan2026!`).
 
 ---
 

@@ -4,11 +4,12 @@
 >
 > 参赛赛道：**知乎黑客松 S3 · 湾区共创季（AI × 出海）** ｜ 核心架构原则：**「在涉及真金白银的场景，AI 只能决策，不能算账。」**
 
-## 30 秒看懂我们做对了哪 3 件事（全部可验证）
+## 30 秒看懂我们做对了哪 4 件事（全部可验证）
 
-1. **可信 AI 分工（AI 只能决策，不能算账）**：大模型只负责理解多代家庭画像、风格偏好与预算约束并调用工具；**所有 3D 零穿模校核、1220×2440 mm 板材二维排料、海运 LCL/FCL 比价、新加坡 9% IRAS GST 到岸账本**全由 TypeScript 确定性引擎计算，聊天框内自带「可信 AI 分工审计」条，**AI 零编造金额与尺寸**。
-2. **知乎原话逐字核对信任层（含拦截证明）**：每一条避坑提示都接入知乎搜索 / 知乎直答，并强制通过 **`verifyQuote()`（≥6 字逐字子串比对）+ 软广正则过滤**；未逐字匹配或含推广引流的内容直接丢弃绝不展示，界面顶部实时公示 **「已逐字核对通过 N 条 / 已拦截未核实或软广 M 条」**。
-3. **出海双边履约闭环（新加坡业主 3D 设计 → 佛山工厂 `/factory` 接单）**：业主端支持 2D/3D/720° 漫游、4 语界面（简中 / 英文 / 繁中粤语 / 日语）、6 联施工图 PDF/DXF 与中文询价单；佛山工厂侧提供 `/factory` 独立多角色工作台，**不用学英文、不用开跨境店**即可收单、按阶梯回价并排产。
+1. **可信 AI 分工与实时工具流（AI 只能决策，不能算账）**：大模型只负责理解多代家庭画像、风格偏好与预算约束并调用工具；**所有 3D 零穿模校核、1220×2440 mm 板材二维排料、海运 LCL/FCL 比价、新加坡 9% IRAS GST 到岸账本**全由 TypeScript 确定性引擎计算。看山 AI 副驾内置 **3 枚一键场景胶囊**、**SSE 实时确定性步骤进度条**与气泡底「可信 AI 分工审计」条，**AI 零编造金额与尺寸**。
+2. **知乎 4/4 官方开放能力 + 原话逐字核对信任层 + 双边 UGC 草稿回流**：全面接入知乎黑客松 S3 全部 4 项官方开放能力（**知乎热榜 `hot_list` · 知乎搜索 `zhihu_search` · 全网搜索 `global_search` · 直答 Agent `zhida`**），首页直出「知乎生态洞察」卡片（`GET /api/zhihu/insights`）与 **30 秒免登录极速体验**入口，并提供业主/佛山工厂**双边知乎 UGC 实录草稿生成器**与知乎 OAuth 2.0 适配层；每一条避坑引文强制通过 **`verifyQuoteDetailed()`（≥6 字逐字子串比对）+ `looksLikeAd()` 软广正则拦截**，界面顶部实时公示 **「已逐字核对通过 N 条 / 已拦截未核实或软广 M 条」**。
+3. **出海双边实时履约闭环（新加坡业主 3D 设计 ⇄ 佛山工厂 `/factory` 车间）**：业主端支持 2D/3D/720° 漫游、4 语界面（简中 / 英文 / 繁中粤语 / 日语）、6 联施工图 PDF/DXF 与脱敏中文询价单；佛山工厂侧提供 `/factory` 独立 3 角色工作台，**不用学英文、不用开跨境店**即可收单、按阶梯回价并推进 6 道车间工序——工序推进后通过 `GET /api/designs/[id]/factory-progress` **秒级实时同步回业主 Studio「落单」抽屉与 `/d/[id]` 交付页**。
+4. **公网多评委并发沙盒隔离 & 5 分钟 Docker 部署包**：支持 `SANDBOX_MODE=1` / `PUBLIC_ISOLATION=1`（SQLite WAL v15 `homes.user_id` + `owner_sid` 双通道隔离、官方示范屋只读防篡改 + 一键克隆），配套 `Dockerfile`、`docker-compose.yml`、`deploy/nginx.conf.example`、`GET /api/health`、`docs/DEPLOY_S3.md` 与 [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md) 开源合规披露；全部旧版无认证遗留路由与弃用资产已彻底清理（返回 404）。
 
 ---
 
@@ -62,9 +63,10 @@
 3. **佛山工厂端 `/factory` 3 角色 RBAC 与跨厂多租户隔离**：
    - 工厂账号按 `owner`（厂长：全部权限 + 成员/档案管理）、`estimator`（报价员：RFQ 与拼单阶梯报价提交）、`production`（生产拆单员：开料单下载与 6 阶段排产推进，不可修改报价）细分权限。
    - 所有工厂 API 强制校验会话归属厂区（Tenant ID），**跨厂越权访问一律拦截（403/404）**；对外临时回价链接 `/q/<token>` 均做单据级隔离，旧版无认证临时工厂链接与演示路由已彻底移除（返回 404）。
-4. **认证安全与限流**：
-   - SQLite 服务端会话（`users` / `auth_sessions`），密码采用 Node 原生 `crypto.scryptSync` 加盐哈希与 `timingSafeEqual` 比对，签发 `HttpOnly` + `SameSite=Lax` Cookie。
-   - 全站关键写接口与外部调用配备 IP + 方案级限流（`src/lib/rateLimit.ts`），支持 `SANDBOX_MODE=1` 公网访客隔离。
+4. **认证安全、限流与多评委并发沙盒隔离**：
+   - SQLite WAL（Schema v15，`busy_timeout=5000`）服务端会话（`users` / `auth_sessions`），密码采用 Node 原生 `crypto.scryptSync` 加盐哈希与 `timingSafeEqual` 比对，签发 `HttpOnly` + `SameSite=Lax` Cookie。
+   - 全站关键写接口与外部调用配备 IP + 方案级限流（`src/lib/rateLimit.ts`）；公网开启 `SANDBOX_MODE=1` 后按登录 `user_id` + 匿名 `owner_sid` 强制隔离私有房屋与拼单操作，官方示范屋只读可克隆。
+   - 开源依赖与能力如实披露见 **[`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md)**（全量 MIT / Apache-2.0 / ISC 许可，零 GPL/AGPL 污染）。
 
 ---
 
@@ -73,7 +75,7 @@
 > 完整 5 分钟路演脚本、评分对齐矩阵与 3 分钟评委 Q&A 见 **[`docs/HACKATHON_S3_PITCH.md`](docs/HACKATHON_S3_PITCH.md)**。
 
 ### 1. 一键免登录体验（推荐先看）
-- **5 分钟双边出海引导演示（只读零计费）**：打开首页点击「观看全流程演示」或直接访问 `/h/<demoHomeId>?demo=1`，8 步串联 2D HDB 户型 → 3D 零穿模换装 → 精细排砖 → 顶墙 → 佛山 1220×2440mm 定制拆单 → 光影水电剖视 → 720° & 可信 AI 副驾 → 9% GST 账本 / 知乎逐字核对信任层，末步一键直跳 **`/factory`** 佛山工厂视角。
+- **30 秒极速体验 & 5 分钟双边出海引导演示（只读零计费）**：打开首页查看「**知乎生态洞察（4/4 知乎开放能力已接入）**」，点击 **「⚡ 30 秒极速体验（免登录 3D + 工厂闭环）」** 或「观看全流程演示」直达 `/h/<demoHomeId>?demo=1`，8 步串联 2D HDB 户型 → 3D 零穿模换装 → 精细排砖 → 顶墙 → 佛山 1220×2440mm 定制拆单 → 光影水电剖视 → 720° & 可信 AI 副驾 → 9% GST 账本 / 知乎逐字核对信任层，末步一键直跳 **`/factory`** 佛山工厂视角。
 
 ### 2. 评委测试账号表
 
@@ -117,6 +119,16 @@ cp .env.example .env.local      # 配置 LLM_API_KEY；知乎检索填 ZHIHU_ACC
 npm run dev                     # 启动本地开发服务：http://localhost:3000
 ```
 
+### 5 分钟公网 Docker 部署（内置多评委隔离与健康检查）
+
+```bash
+cp .env.example .env            # 配置 LLM_API_KEY、ZHIHU_ACCESS_SECRET 等（SANDBOX_MODE=1 默认开启）
+docker compose up -d --build    # 自动执行 SQLite WAL v15 迁移与幂等演示数据预热
+curl -s http://127.0.0.1:3000/api/health
+```
+
+完整云服务器 / 腾讯云云托管（CloudRun）部署与 Nginx SSE 反代指南见 **[`docs/DEPLOY_S3.md`](docs/DEPLOY_S3.md)**（反代模板见 [`deploy/nginx.conf.example`](deploy/nginx.conf.example)）。
+
 ### 完整自动化验证（零外部 Key 即可跑通）
 
 ```bash
@@ -136,13 +148,20 @@ npm run test:e2e                # Playwright 全流程 E2E 测试（桌面 1440/
 ## 代码结构速览
 
 ```text
+src/lib/zhihu.ts                  知乎 S3 4/4 官方开放能力适配层（hot_list / zhihu_search / global_search / zhida）+ 缓存与离线基准兜底
+src/app/api/zhihu/insights/       GET /api/zhihu/insights 首页知乎生态洞察（热榜 + 全网跨境法规锚点核验）
+src/components/home/ZhihuInsightsCard.tsx 首页「知乎生态洞察 · 4/4 知乎开放能力已接入」纯白卡片
+src/lib/home/zhihuDraft.ts        双边知乎 UGC 实录草稿生成器（业主配家实录 + 佛山源头厂交付复盘，严格零 PII 脱敏）
 src/lib/zhihuOAuth.ts             知乎 OAuth 2.0 适配层（配置检测、防开放重定向、state 校验、token/profile 交换与用户同步）
 src/app/api/auth/zhihu/           /api/auth/zhihu/{status,start,callback} OAuth 路由
+src/app/api/designs/[id]/factory-progress/route.ts 双边实时履约同步接口（脱敏回传佛山车间 6 阶段工序与审计流水）
+src/components/home/FactoryFulfillmentCard.tsx 业主端佛山工厂实时履约进度卡片（Studio 落单抽屉 + /d/[id]）
+src/app/api/health/route.ts       GET /api/health 零密钥健康检查端点（Schema 版本、沙盒状态、库计数）
 src/lib/evidence.ts               知乎原话逐字核对（verifyQuoteDetailed）与 CitationAuditSummary 审计统计
 src/lib/zhihuSignals.ts           知乎讨论检索、软广过滤、在线遥测与离线核对闸门自检（runCitationGateSelfCheck）
 src/lib/home/anchors.ts           真实法规/产业锚点（IRAS 9% GST、HDB、佛山 1220×2440mm、LCL）与可信 AI 分工策略
-src/components/home/ZhihuBits.tsx 知乎信任层审计条（通过/拦截计数 + 规则展开）与知乎发布/问答组件
-src/components/home/ChatBubble.tsx对话气泡与「可信 AI 分工审计」条（AI 决策 vs 确定性引擎核定）
+src/components/home/ZhihuBits.tsx 知乎信任层审计条（通过/拦截计数 + 规则展开）与双边 UGC 草稿预览弹窗（ZhihuDraftModal）
+src/components/home/ChatBubble.tsx 对话气泡与「可信 AI 分工审计」条（AI 决策 vs 确定性引擎核定）
 src/components/home/Kanshan.tsx   现代极简几何 SVG 徽标组件（ks-ai-emblem，支持 idle / working / wave 状态，零外部图片依赖）
 src/lib/home/demoScript.ts        ?demo=1 8 步只读双边出海演示脚本与非破坏性 3D 预览增强
 src/components/home/DemoDirector.tsx 沉浸式演示导播条（末步双 CTA：新建户型 /homes/new + 佛山工厂视角 /factory）
@@ -150,8 +169,11 @@ src/lib/home/cabinet/             参数化定制柜 + 1220×2440mm MaxRects/Gui
 src/lib/home/budget.ts            确定性到岸价引擎（出厂 + 拖车报关 + LCL/FCL 比价 + 保险 + 关税 + 9% GST + 安装）
 src/lib/home/layout.ts            3D 零穿模几何摆放引擎与通道净空校验
 src/lib/home/aiRender/            纯 Web/TS AI 10 秒快渲、局部重绘与毛坯照翻新（零本地渲染器依赖）
-docs/HACKATHON_S3_PITCH.md        知乎黑客松 S3 产品说明计划书、评分对齐表、5 分钟路演脚本与 3 分钟 Q&A 题库
-scripts/zhihu-s3-trust.test.ts    S3 专项单测（OAuth 适配层、逐字核对拦截、法规锚点、双边 Demo 脚本）
+Dockerfile / docker-compose.yml   5 分钟公网 Docker 部署包 + scripts/docker-entrypoint.sh + deploy/nginx.conf.example
+docs/DEPLOY_S3.md                 S3 公网云服务器 / 云托管部署与多评委并发验收清单
+docs/HACKATHON_S3_PITCH.md        知乎黑客松 S3 产品说明计划书、评分对齐表、5 分钟路演脚本与 3 分钟 Q&A 题库（含 .html 打印版）
+THIRD_PARTY_NOTICES.md            第三方开源依赖许可证清单与知乎 S3 开放能力如实披露声明
+scripts/*-test.ts                 全套自动化单测（含 zhihu-4apis / bilateral-sync / isolation-deploy-cleanup / security-privacy）
 ```
 
 ---

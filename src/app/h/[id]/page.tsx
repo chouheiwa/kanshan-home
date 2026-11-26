@@ -1,3 +1,4 @@
+import { headers } from "next/headers";
 import Studio, { type StudioInitialData } from "@/components/home/Studio";
 import { report } from "@/lib/home/budget";
 import { CATALOG } from "@/lib/home/catalog";
@@ -7,6 +8,7 @@ import { MARKETS } from "@/lib/home/markets";
 import { homeDesigns, loadHome } from "@/lib/home/store";
 import { homeSummary } from "@/lib/home/summary";
 import { listJobs } from "@/lib/home/aiRender/store"; // Stage 10
+import { assertHomeAccess, sandboxEnabled } from "@/lib/session";
 
 export const dynamic = "force-dynamic";
 
@@ -27,6 +29,15 @@ export default async function Page({
     area: Math.round(f.rooms.reduce((s, r) => s + r.area, 0)),
     bedrooms: f.rooms.filter((r) => r.kind === "bedroom").length,
   }));
+
+  if (sandboxEnabled()) {
+    const hdrs = await headers();
+    const denied = await assertHomeAccess(new Request("http://localhost", { headers: { cookie: hdrs.get("cookie") ?? "" } }), id, "read");
+    if (denied) {
+      const initial: StudioInitialData = { missing: true, fpList, catalog: CATALOG, markets: MARKETS };
+      return <Studio homeId={id} initial={initial} />;
+    }
+  }
 
   const home = await loadHome(id);
   if (!home) {

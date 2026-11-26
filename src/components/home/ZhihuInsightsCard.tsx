@@ -73,6 +73,30 @@ const COPY = {
     "zh-Hant": "核驗市場",
     ja: "対象市場",
   },
+  countrySg: {
+    en: "Singapore SG",
+    "zh-Hans": "新加坡 SG",
+    "zh-Hant": "新加坡 SG",
+    ja: "シンガポール SG",
+  },
+  countryUs: {
+    en: "United States US",
+    "zh-Hans": "美国 US",
+    "zh-Hant": "美國 US",
+    ja: "アメリカ US",
+  },
+  liveCheckPill: {
+    en: "✓ Live Verified",
+    "zh-Hans": "✓ 全网实时核验",
+    "zh-Hant": "✓ 全網實時核驗",
+    ja: "✓ リアルタイム検証済",
+  },
+  offlineCheckPill: {
+    en: "Offline Benchmark",
+    "zh-Hans": "离线基准锚点",
+    "zh-Hant": "離線基準錨點",
+    ja: "オフライン基準",
+  },
 } satisfies Record<string, Record<Lang, string>>;
 
 function fmtVerifiedTime(iso: string): string {
@@ -136,7 +160,7 @@ export function ZhihuInsightsCard({ lang }: { lang: Lang }) {
                     aria-pressed={country === code}
                     onClick={() => setCountry(code)}
                   >
-                    {code === "SG" ? "新加坡 SG" : "美国 US"}
+                    {code === "SG" ? COPY.countrySg[lang] : COPY.countryUs[lang]}
                   </button>
                 ))}
               </div>
@@ -197,7 +221,7 @@ export function ZhihuInsightsCard({ lang }: { lang: Lang }) {
                             <code className="s3-zhihu-anchor-code">{chk.code}</code>
                           </div>
                           <span className={`s3-zhihu-status-pill ${chk.mode === "live" ? "live" : "offline"}`}>
-                            {chk.mode === "live" ? "✓ 全网实时核验" : "离线基准锚点"}
+                            {chk.mode === "live" ? COPY.liveCheckPill[lang] : COPY.offlineCheckPill[lang]}
                           </span>
                         </div>
                         <b className="s3-zhihu-check-title">{chk.title}</b>
