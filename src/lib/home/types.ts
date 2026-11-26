@@ -6,10 +6,31 @@ export type I18n = Record<Lang, string>;
 
 export type Pt = { x: number; z: number };
 
+export const ROOM_KIND_VALUES = [
+  "bedroom",
+  "living",
+  "kitchen",
+  "bathroom",
+  "balcony",
+  "basement",
+  "courtyard",
+  "garage",
+  "void",
+  "stairwell",
+  "terrace",
+  "laundry",
+  "study",
+  "dining",
+  "genkan",
+  "washitsu",
+  "other",
+] as const;
+export type RoomKind = (typeof ROOM_KIND_VALUES)[number];
+
 export type Room = {
   id: string;
   name: I18n;
-  kind: "bedroom" | "living" | "kitchen" | "bathroom" | "balcony" | "other";
+  kind: RoomKind;
   polygon: Pt[]; // 3D 世界坐标（与如视模型坐标一致）
   area: number; // ㎡
   importLabel?: string;
@@ -88,6 +109,8 @@ export type Placement = {
   x: number;
   z: number;
   rot: number; // 度
+  /** Multi-story floor level index (-1 = B1, 0 = 1F, 1 = 2F, 2 = 3F). Defaults to 0 when omitted. */
+  levelIndex?: number;
 };
 
 /** 一间房屋：户型、送货条件、水电点位属于房屋，同一间屋的所有方案共用。 */
@@ -325,7 +348,7 @@ export type ImportedFloorplan = Floorplan & {
 };
 export type Finishes = { wallColor: string; wallpaper: "plain" | "linen" | "stripe"; floor: "oak" | "walnut" | "tile" };
 export const UTILITY_KINDS = ["panel", "supply", "stack", "network", "ac_outdoor", "power", "water", "drain"] as const;
-export type UtilityPoint = Pt & { kind: (typeof UTILITY_KINDS)[number] };
+export type UtilityPoint = Pt & { kind: (typeof UTILITY_KINDS)[number]; levelIndex?: number };
 
 // ---------- 电路与水路设计（docs/electrical.md） ----------
 export const SMART_LEVELS = ["none", "ready", "wireless", "wired"] as const;

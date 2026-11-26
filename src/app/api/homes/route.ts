@@ -13,6 +13,7 @@ import { estateLayout, findEstate } from "@/lib/home/estateStore";
 import { isUnits } from "@/lib/home/units";
 import { normNorth } from "@/lib/home/north";
 import { hasHousehold, mergeHousehold } from "@/lib/home/household";
+import { findVillaTemplate, mergeLevelsSettings, type LevelsSettings } from "@/lib/home/levels";
 import { sandboxEnabled, sessionFrom, withSessionCookie } from "@/lib/session";
 
 /** 我的房屋：每间屋连同方案摘要。开启 SANDBOX_MODE=1 时按匿名会话隔离并附带官方示范屋。 */
@@ -62,20 +63,41 @@ export async function POST(req: Request) {
     if (layout?.importedFloorplan) importedFloorplan = layout.importedFloorplan;
     project = estateProject(estate);
   }
+  // Villa Stage A: optional multi-story villa template or custom per-floor initialLevels
+  const rawVillaId = typeof input.villaTemplateId === "string" && input.villaTemplateId.trim() ? input.villaTemplateId.trim() : undefined;
+  const matchedVilla = rawVillaId
+    ? findVillaTemplate(rawVillaId)
+    : typeof floorplanId === "string"
+      ? findVillaTemplate(floorplanId)
+      : undefined;
+  if (rawVillaId && !matchedVilla) {
+    return Response.json({ error: "unknown villa template" }, { status: 400 });
+  }
+  const effectiveFloorplanId = importedFloorplan
+    ? null
+    : ((floorplanId as string | null) ?? matchedVilla?.id ?? null);
+
+  let initialLevels: LevelsSettings | undefined;
+  if (input.initialLevels && typeof input.initialLevels === "object" && !Array.isArray(input.initialLevels)) {
+    initialLevels = mergeLevelsSettings(undefined, input.initialLevels, importedFloorplan);
+  }
+
   // 没选楼盘（或选的是内置示意户型）：户型 id 必须是内置的
-  if (!importedFloorplan && floorplanId !== null && (typeof floorplanId !== "string" || !listFloorplans().some((f) => f.id === floorplanId)))
+  if (!importedFloorplan && effectiveFloorplanId !== null && (typeof effectiveFloorplanId !== "string" || !listFloorplans().some((f) => f.id === effectiveFloorplanId)))
     return Response.json({ error: "unknown floor plan" }, { status: 400 });
   const sandbox = sandboxEnabled();
   const sess = sandbox ? sessionFrom(req) : null;
   const created = await createHome({
     name: name.slice(0, 60), market: market.toUpperCase(), lang: lang as Lang,
-    floorplanId: importedFloorplan ? null : (floorplanId as string | null), importedFloorplan, access,
+    floorplanId: effectiveFloorplanId, importedFloorplan, access,
     title: typeof title === "string" ? title.slice(0, 60) : undefined,
     moveIn: validDate(input.moveIn) ? input.moveIn : estate ? suggestedMoveIn(estate) : undefined, project, estateId: estate?.id,
     units: isUnits(input.units) ? input.units : undefined,
     north: normNorth(input.north),
     household: household && hasHousehold(household) ? household : undefined,
     ownerSid: sess?.sid,
+    ...(matchedVilla && !initialLevels ? { villaTemplateId: matchedVilla.id } : {}),
+    ...(initialLevels ? { initialLevels } : {}),
   });
   const res = Response.json(created);
   return sess ? withSessionCookie(res, sess) : res;

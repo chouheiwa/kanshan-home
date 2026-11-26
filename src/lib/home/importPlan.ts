@@ -3,22 +3,63 @@ import { boundsOf, splitTJunctions } from "./presets";
 import { sanitizeScaleProvenance } from "./takeoff/scale";
 import type { ImportedFloorplan, Pt, Room, WallClue } from "./types";
 
-export const ROOM_KINDS = ["living", "bedroom", "kitchen", "bathroom", "balcony", "other"] as const;
+export const ROOM_KINDS = [
+  "living",
+  "bedroom",
+  "kitchen",
+  "bathroom",
+  "balcony",
+  "basement",
+  "courtyard",
+  "garage",
+  "void",
+  "stairwell",
+  "terrace",
+  "laundry",
+  "study",
+  "dining",
+  "genkan",
+  "washitsu",
+  "other",
+] as const;
 const labels: Record<Room["kind"], [string, string, string, string]> = {
   living: ["Living room", "客飯廳", "リビング", "客饭厅"],
   bedroom: ["Bedroom", "睡房", "寝室", "卧室"],
   kitchen: ["Kitchen", "廚房", "キッチン", "厨房"],
   bathroom: ["Bathroom", "浴室", "浴室", "浴室"],
   balcony: ["Balcony", "露台", "バルコニー", "阳台"],
+  basement: ["Basement", "地庫", "地下室", "地下室"],
+  courtyard: ["Courtyard", "庭院", "中庭・庭", "庭院"],
+  garage: ["Garage", "車庫", "ガレージ", "车库"],
+  void: ["Double-Height Void", "挑空中庭", "吹き抜け", "挑空"],
+  stairwell: ["Stairwell", "樓梯間", "階段室", "楼梯间"],
+  terrace: ["Terrace", "屋頂露台", "ルーフテラス", "露台"],
+  laundry: ["Laundry / Utility", "家政洗衣房", "ランドリー・家事室", "洗衣房"],
+  study: ["Study", "書房", "書斎", "书房"],
+  dining: ["Dining room", "餐廳", "ダイニング", "餐厅"],
+  genkan: ["Genkan Entry", "玄關落塵區", "玄関土間", "玄关"],
+  washitsu: ["Washitsu (Tatami)", "和室榻榻米", "和室（畳）", "和室"],
   other: ["Room", "房間", "部屋", "房间"],
 };
 
 export function roomKind(label: string): Room["kind"] {
-  if (/kitchen|厨房|廚房|キッチン/i.test(label)) return "kitchen";
-  if (/bath|toilet|\bwc\b|卫生间|衛生間|浴室|洗手間|厕所/i.test(label.replaceAll("_", " "))) return "bathroom";
-  if (/living|dining|客厅|客廳|饭厅|飯廳|リビング/i.test(label)) return "living";
-  if (/bed|卧室|臥室|睡房|寝室/i.test(label)) return "bedroom";
-  if (/balcony|阳台|陽台|露台|バルコニー/i.test(label)) return "balcony";
+  const norm = label.replaceAll("_", " ");
+  if (/genkan|玄关|玄關|玄関/i.test(norm)) return "genkan";
+  if (/washitsu|tatami|和室|榻榻米|畳/i.test(norm)) return "washitsu";
+  if (/stair|楼梯|樓梯|階段/i.test(norm)) return "stairwell";
+  if (/void|atrium|挑空|中庭|吹抜|吹き抜け/i.test(norm)) return "void";
+  if (/garage|carport|车库|車庫|ガレージ|駐車/i.test(norm)) return "garage";
+  if (/basement|cellar|地下|地庫|地窖/i.test(norm)) return "basement";
+  if (/courtyard|garden|yard|庭院|花园|花園|中庭|庭/i.test(norm)) return "courtyard";
+  if (/terrace|rooftop|屋顶露台|屋頂露台|テラス/i.test(norm)) return "terrace";
+  if (/laundry|utility|洗衣|家政|脱衣|ランドリー/i.test(norm)) return "laundry";
+  if (/study|office|书房|書房|書斎/i.test(norm)) return "study";
+  if (/dining|餐厅|餐廳|ダイニング/i.test(norm)) return "dining";
+  if (/kitchen|厨房|廚房|キッチン/i.test(norm)) return "kitchen";
+  if (/bath|toilet|\bwc\b|卫生间|衛生間|浴室|洗手間|厕所/i.test(norm)) return "bathroom";
+  if (/living|客厅|客廳|饭厅|飯廳|リビング/i.test(norm)) return "living";
+  if (/bed|卧室|臥室|睡房|寝室/i.test(norm)) return "bedroom";
+  if (/balcony|阳台|陽台|露台|バルコニー/i.test(norm)) return "balcony";
   return "other";
 }
 

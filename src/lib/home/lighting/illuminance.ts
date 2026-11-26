@@ -35,10 +35,21 @@ const r2 = (n: number) => Math.round(n * 100) / 100;
 /** Base residential illuminance targets [minLux, maxLux] at 0.75m workplane (GB 50034 / JIS Z 9110 / IES residential). */
 export const ROOM_LUX_TARGETS: Record<Room["kind"], [number, number]> = {
   living: [150, 300],
+  dining: [200, 350],
   kitchen: [300, 500],
   bedroom: [100, 150],
+  washitsu: [120, 220],
+  study: [300, 500],
   bathroom: [200, 350],
+  laundry: [200, 350],
+  genkan: [150, 250],
+  basement: [150, 300],
+  garage: [100, 200],
+  stairwell: [120, 220],
+  void: [150, 300],
   balcony: [75, 200],
+  terrace: [75, 200],
+  courtyard: [50, 150],
   other: [300, 500], // study / dining / multi-purpose work area
 };
 

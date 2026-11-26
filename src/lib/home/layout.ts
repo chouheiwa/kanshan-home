@@ -2,6 +2,8 @@
 // 约定：家具局部坐标 +z 为「正面」，rot 绕 y 轴（度）；支持正交 0/90/180/270 与任意角度斜墙摆放。
 import { findItem } from "./catalog";
 import type { CabinetSettings } from "./cabinet/types";
+import type { LevelsSettings } from "./levels/types";
+import { getBlockedFloorPolygonsForLevel } from "./levels/multiLevel";
 import {
   cabinetFloorObb,
   cabinetLabel,
@@ -13,6 +15,7 @@ import {
   obbOverlaps,
   pointToObbDist,
   resolveRoomDoorSwings,
+  type OrientedBox,
 } from "./spatial/usageField";
 import type { CatalogItem, Floorplan, Placement, Pt, Room } from "./types";
 
@@ -25,10 +28,54 @@ export type ValidateOptions = {
   checkDoorSwing?: boolean;
   /** Door leaf swing radius in metres (default 0.82m when checkDoorSwing is true). */
   doorLeafM?: number;
+  /** Optional multi-story levels config to block stairwell footprints & atrium void cutouts. */
+  levels?: LevelsSettings;
+  /** Target floor level index (defaults to cand.levelIndex ?? 0). */
+  levelIndex?: number;
+  /** Explicit blocked 2D floor polygons (overrides deriving from `levels`). */
+  blockedPolygons?: Pt[][];
 };
 
 const DOOR_CLEAR = 0.5; // 门口留出的通道
 const WALL_GAP = 0.065; // 贴墙家具距房间中心线留出半墙厚 (0.06m) + 5mm 缝，避免背板穿入墙体
+
+function segmentsIntersectStrict(a: Pt, b: Pt, c: Pt, d: Pt): boolean {
+  const cross = (p: Pt, q: Pt, r: Pt) => (q.x - p.x) * (r.z - p.z) - (q.z - p.z) * (r.x - p.x);
+  const d1 = cross(a, b, c);
+  const d2 = cross(a, b, d);
+  const d3 = cross(c, d, a);
+  const d4 = cross(c, d, b);
+  return ((d1 > 1e-6 && d2 < -1e-6) || (d1 < -1e-6 && d2 > 1e-6)) && ((d3 > 1e-6 && d4 < -1e-6) || (d3 < -1e-6 && d4 > 1e-6));
+}
+
+/** True when an oriented box overlaps a blocked 2D polygon (stairwell or double-height void). */
+export function obbOverlapsPolygon(obb: OrientedBox, poly: Pt[], padM = 0.02): boolean {
+  if (poly.length < 3) return false;
+  const expanded: OrientedBox = padM > 0
+    ? { ...obb, halfW: obb.halfW + padM, halfD: obb.halfD + padM }
+    : obb;
+  const corners = obbCorners(expanded);
+  const samplePts: Pt[] = [
+    { x: expanded.cx, z: expanded.cz },
+    ...corners,
+    { x: (corners[0].x + corners[1].x) / 2, z: (corners[0].z + corners[1].z) / 2 },
+    { x: (corners[1].x + corners[2].x) / 2, z: (corners[1].z + corners[2].z) / 2 },
+    { x: (corners[2].x + corners[3].x) / 2, z: (corners[2].z + corners[3].z) / 2 },
+    { x: (corners[3].x + corners[0].x) / 2, z: (corners[3].z + corners[0].z) / 2 },
+  ];
+  if (samplePts.some((pt) => pointInPolygon(pt, poly))) return true;
+  for (let i = 0; i < poly.length; i++) {
+    const p = poly[i];
+    const q = poly[(i + 1) % poly.length];
+    if (pointToObbDist(p, expanded) <= 1e-4) return true;
+    const mid = { x: (p.x + q.x) / 2, z: (p.z + q.z) / 2 };
+    if (pointToObbDist(mid, expanded) <= 1e-4) return true;
+    for (let j = 0; j < 4; j++) {
+      if (segmentsIntersectStrict(corners[j], corners[(j + 1) % 4], p, q)) return true;
+    }
+  }
+  return false;
+}
 
 export function footprint(item: CatalogItem, x: number, z: number, rot: number): Rect {
   const norm = ((rot % 90) + 90) % 90;
@@ -53,14 +100,26 @@ export function pointInPolygon(p: Pt, poly: Pt[]): boolean {
 
 export type Check = { ok: true } | { ok: false; reason: string };
 
-/** 校验一个摆放：在房间内（支持斜墙与任意角度旋转）、不与其他家具或定制柜重叠（地毯可以压在家具下）、不挡门 */
+/** 校验一个摆放：在房间内（支持斜墙与任意角度旋转）、不与同楼层其他家具或定制柜重叠（地毯可以压在家具下）、不挡门、不落入楼梯间或挑空洞口 */
 export function validate(fp: Floorplan, placements: Placement[], cand: Placement, opts?: ValidateOptions): Check {
   const item = findItem(cand.itemId);
   const room = fp.rooms.find((r) => r.id === cand.roomId);
   if (!item) return { ok: false, reason: `unknown item ${cand.itemId}` };
   if (!room) return { ok: false, reason: `unknown room ${cand.roomId}` };
+  if (room.kind === "void" || room.kind === "stairwell") {
+    return { ok: false, reason: `cannot place furniture inside ${room.kind}` };
+  }
+  const candLevel = cand.levelIndex ?? opts?.levelIndex ?? 0;
   const obb = makeOrientedBox(cand.x, cand.z, item.w, item.d, cand.rot);
   if (!obbInsidePolygon(obb, room.polygon, 0.01)) return { ok: false, reason: `does not fit inside ${room.name.en} at this position` };
+  const blockedPolys = opts?.blockedPolygons ?? (opts?.levels ? getBlockedFloorPolygonsForLevel(opts.levels, candLevel) : []);
+  if (blockedPolys.length) {
+    for (const poly of blockedPolys) {
+      if (obbOverlapsPolygon(obb, poly, 0.03)) {
+        return { ok: false, reason: "blocks a stairwell or double-height void opening" };
+      }
+    }
+  }
   if (item.shape !== "rug") {
     for (const d of fp.doors) {
       if (pointToObbDist(d, obb) < DOOR_CLEAR) return { ok: false, reason: `blocks a doorway (needs ${DOOR_CLEAR * 100}cm clearance)` };
@@ -77,6 +136,7 @@ export function validate(fp: Floorplan, placements: Placement[], cand: Placement
   }
   for (const p of placements) {
     if (p.uid === cand.uid) continue;
+    if ((p.levelIndex ?? 0) !== candLevel) continue;
     const other = findItem(p.itemId);
     if (!other) continue;
     const rugInvolved = item.shape === "rug" || other.shape === "rug";
@@ -87,6 +147,7 @@ export function validate(fp: Floorplan, placements: Placement[], cand: Placement
   }
   if (item.shape !== "rug" && opts?.cabinets?.items?.length) {
     for (const cab of opts.cabinets.items) {
+      if ((cab.levelIndex ?? 0) !== candLevel) continue;
       if (cab.roomId && cab.roomId !== room.id) continue;
       const cabObb = cabinetFloorObb(cab);
       if (!cabObb) continue;
@@ -333,7 +394,9 @@ export function autoPlace(
   const room = fp.rooms.find((r) => r.id === roomId);
   if (!item || !room) return null;
 
-  const roomPlacements = placements.filter((p) => p.roomId === roomId && p.uid !== uid);
+  const targetLevel = opts?.levelIndex ?? 0;
+  const levelTag = opts?.levelIndex !== undefined ? { levelIndex: opts.levelIndex } : {};
+  const roomPlacements = placements.filter((p) => p.roomId === roomId && p.uid !== uid && (p.levelIndex ?? 0) === targetLevel);
 
   // Auto-pair dining chairs with the room's dining table when nearUid is omitted
   let effectiveNearUid = nearUid;
@@ -540,7 +603,7 @@ export function autoPlace(
     const ns = { w: 0.45, d: 0.4, h: 0.5 } as CatalogItem;
     for (const strictSwing of opts?.checkDoorSwing ? [true] : [true, false]) {
       for (const c of cands.slice(0, 4000)) {
-        const cand: Placement = { uid, itemId, roomId, x: round(c.x), z: round(c.z), rot: c.rot };
+        const cand: Placement = { uid, itemId, roomId, x: round(c.x), z: round(c.z), rot: c.rot, ...levelTag };
         if (!passes(cand, strictSwing)) continue;
         const rad = (c.rot * Math.PI) / 180;
         const ok = [-1, 1].every((s) => {
@@ -556,7 +619,7 @@ export function autoPlace(
   }
   for (const strictSwing of opts?.checkDoorSwing ? [true] : [true, false]) {
     for (const c of cands.slice(0, 4000)) {
-      const cand: Placement = { uid, itemId, roomId, x: round(c.x), z: round(c.z), rot: c.rot };
+      const cand: Placement = { uid, itemId, roomId, x: round(c.x), z: round(c.z), rot: c.rot, ...levelTag };
       if (passes(cand, strictSwing)) return cand;
     }
   }

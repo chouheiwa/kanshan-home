@@ -1,16 +1,24 @@
 // 落单前检查的规则库（确定性规则，不靠模型）：床垫尺寸标准、气候、天然纤维检疫、易碎件、当地房屋限制。
 // 电器合规和送货入屋在 budget.ts。每条规则独立，返回 ComplianceIssue；规则内容是示意，正式使用前须按当地规定核实。
 import { findItem } from "./catalog";
+import { findEstateFloorplan } from "./estateLibrary";
 import { findMarket } from "./markets";
 import { checkHousehold } from "./household";
+import {
+  computeStairGeometry,
+  filterCabinetsForLevel,
+  filterPlacementsForLevel,
+  resolveLevelFloorplan,
+  type LevelsSettings,
+} from "./levels";
 import { memberRequirements } from "./members";
 import { PRESETS } from "./presets";
 import { analyzeFloorplanUsage } from "./spatial";
 import { fmtCm, unitsOf } from "./units";
 import type { CabinetSettings } from "./cabinet/types";
-import type { CatalogItem, ComplianceIssue, ElectricSettings, Floorplan, Household, ImportedFloorplan, Market, Placement, Units } from "./types";
+import type { CatalogItem, ComplianceIssue, ElectricSettings, Floorplan, Household, ImportedFloorplan, Market, Placement, Room, Units } from "./types";
 
-type Ctx = { placements: Placement[]; market: string; floorplanId?: string; importedFloorplan?: ImportedFloorplan; awaitingFloorplan?: true; units?: Units; household?: Household; electric?: Partial<ElectricSettings>; north?: number; cabinets?: CabinetSettings };
+type Ctx = { placements: Placement[]; market: string; floorplanId?: string; importedFloorplan?: ImportedFloorplan; awaitingFloorplan?: true; units?: Units; household?: Household; electric?: Partial<ElectricSettings>; north?: number; cabinets?: CabinetSettings; levels?: LevelsSettings };
 
 const WOOD = /oak|walnut|pine|beech|ash|wood|bamboo|teak|acacia/i;
 const FIBER = /rattan|bamboo|jute|paper cord|wicker|cane|seagrass/i;
@@ -236,72 +244,251 @@ function applianceClearance(ctx: Ctx): ComplianceIssue[] {
   return out;
 }
 
-// Stage 4: Spatial Usage-Field verification (angled walls, door-swing arcs, custom cabinet overlaps & continuous corridor reachability)
+// Stage 4 + Villa Stage A: Level-aware Spatial Usage-Field verification
+function resolveBaseFloorplan(ctx: Ctx): Floorplan | null {
+  return ctx.importedFloorplan ?? PRESETS.find((p) => p.id === ctx.floorplanId) ?? findEstateFloorplan(ctx.floorplanId) ?? null;
+}
+
+function collectAllRooms(ctx: Ctx, fp: Floorplan | null): Room[] {
+  const out: Room[] = [];
+  const seen = new Set<string>();
+  const add = (rooms?: Room[]) => {
+    for (const r of rooms ?? []) {
+      const k = `${r.id}:${r.kind}`;
+      if (!seen.has(k)) {
+        seen.add(k);
+        out.push(r);
+      }
+    }
+  };
+  if (ctx.levels?.enabled && ctx.levels.levels.length) {
+    for (const lvl of ctx.levels.levels) {
+      if (lvl.rooms?.length) add(lvl.rooms);
+      else if (lvl.levelIndex === 0 && fp) add(fp.rooms);
+    }
+  } else if (fp) {
+    add(fp.rooms);
+  }
+  return out;
+}
+
 function spatialClearance(ctx: Ctx): ComplianceIssue[] {
   const hasCabinets = (ctx.cabinets?.items?.some((c) => !!c.worldPos) ?? false);
   if (ctx.awaitingFloorplan || (!ctx.placements.length && !hasCabinets)) return [];
-  const fp: Floorplan | null = ctx.importedFloorplan ?? PRESETS.find((p) => p.id === ctx.floorplanId) ?? null;
+  const fp = resolveBaseFloorplan(ctx);
   if (!fp) return [];
 
-  // Only inspect rooms that actually contain placed furniture or positioned custom cabinets
-  const activeRoomIds = new Set<string>();
-  for (const p of ctx.placements) activeRoomIds.add(p.roomId);
-  for (const c of ctx.cabinets?.items ?? []) {
-    if (c.roomId && c.worldPos) activeRoomIds.add(c.roomId);
-  }
-  if (!activeRoomIds.size) return [];
-
-  const usage = analyzeFloorplanUsage(fp, ctx.placements, {
-    cabinets: ctx.cabinets,
-    household: ctx.household,
-    units: unitsOf(ctx),
-    roomIds: [...activeRoomIds],
-    includeBathroomFixtures: false,
-  });
+  const levelIndices = ctx.levels?.enabled && ctx.levels.levels.length
+    ? ctx.levels.levels.map((l) => l.levelIndex)
+    : [0];
 
   const out: ComplianceIssue[] = [];
   const fallbackUid = ctx.placements[0]?.uid ?? "spatial";
   const fallbackItem = ctx.placements[0]?.itemId ?? "SPATIAL-CLEARANCE";
 
-  for (const conflict of usage.doorSwingConflicts) {
-    out.push({
-      uid: conflict.obstacleId,
-      itemId: conflict.obstacleItemId,
-      level: "warn",
-      kind: "local",
-      message: conflict.message,
-    });
-  }
+  for (const levelIndex of levelIndices) {
+    const lvlFp = ctx.levels?.enabled ? resolveLevelFloorplan(fp, ctx.levels, levelIndex) : fp;
+    const lvlPlacements = ctx.levels?.enabled ? filterPlacementsForLevel(ctx.placements, levelIndex) : ctx.placements;
+    const lvlCabinetsItems = ctx.levels?.enabled ? filterCabinetsForLevel(ctx.cabinets, levelIndex) : (ctx.cabinets?.items ?? []);
+    const lvlCabinets = lvlCabinetsItems.length ? { ...ctx.cabinets!, items: lvlCabinetsItems } : undefined;
 
-  for (const ov of usage.obstacleOverlaps) {
-    out.push({
-      uid: ov.aId,
-      itemId: "SPATIAL-CABINET-OVERLAP",
-      level: "warn",
-      kind: "local",
-      message: ov.message,
-    });
-  }
+    // Only inspect rooms that actually contain placed furniture or positioned custom cabinets on this floor
+    const activeRoomIds = new Set<string>();
+    const validIds = new Set(lvlFp.rooms.map((r) => r.id));
+    for (const p of lvlPlacements) if (validIds.has(p.roomId)) activeRoomIds.add(p.roomId);
+    for (const c of lvlCabinetsItems) {
+      if (c.roomId && c.worldPos && validIds.has(c.roomId)) activeRoomIds.add(c.roomId);
+    }
+    if (!activeRoomIds.size) continue;
 
-  for (const room of usage.rooms) {
-    const isMobilityRoom = usage.accessibilityMode === "mobility" && room.requiredClearanceM >= 0.85;
-    for (const t of room.unreachableTargets) {
-      const msg = room.explain.find((e) => e.en.includes(t.label.en)) ?? {
-        en: `${room.roomName.en}: blocked corridor to ${t.label.en} (${Math.round(t.bottleneckWidthM * 100)} cm < ${Math.round(t.requiredWidthM * 100)} cm).`,
-        "zh-Hans": `${room.roomName["zh-Hans"]}：通往${t.label["zh-Hans"]}的动线受阻（${Math.round(t.bottleneckWidthM * 100)} cm < ${Math.round(t.requiredWidthM * 100)} cm）。`,
-        "zh-Hant": `${room.roomName["zh-Hant"]}：去${t.label["zh-Hant"]}嘅動線受阻（${Math.round(t.bottleneckWidthM * 100)} cm < ${Math.round(t.requiredWidthM * 100)} cm）。`,
-        ja: `${room.roomName.ja}：${t.label.ja}への動線が狭すぎます（${Math.round(t.bottleneckWidthM * 100)}cm < ${Math.round(t.requiredWidthM * 100)}cm）。`,
-      };
+    const usage = analyzeFloorplanUsage(lvlFp, lvlPlacements, {
+      cabinets: lvlCabinets,
+      household: ctx.household,
+      units: unitsOf(ctx),
+      roomIds: [...activeRoomIds],
+      includeBathroomFixtures: false,
+    });
+
+    for (const conflict of usage.doorSwingConflicts) {
       out.push({
-        uid: t.targetId || fallbackUid,
-        itemId: t.itemId ?? fallbackItem,
+        uid: conflict.obstacleId,
+        itemId: conflict.obstacleItemId,
         level: "warn",
-        kind: isMobilityRoom ? "household" : "local",
-        message: msg,
+        kind: "local",
+        message: conflict.message,
       });
+    }
+
+    for (const ov of usage.obstacleOverlaps) {
+      out.push({
+        uid: ov.aId,
+        itemId: "SPATIAL-CABINET-OVERLAP",
+        level: "warn",
+        kind: "local",
+        message: ov.message,
+      });
+    }
+
+    for (const room of usage.rooms) {
+      const isMobilityRoom = usage.accessibilityMode === "mobility" && room.requiredClearanceM >= 0.85;
+      for (const t of room.unreachableTargets) {
+        const msg = room.explain.find((e) => e.en.includes(t.label.en)) ?? {
+          en: `${room.roomName.en}: blocked corridor to ${t.label.en} (${Math.round(t.bottleneckWidthM * 100)} cm < ${Math.round(t.requiredWidthM * 100)} cm).`,
+          "zh-Hans": `${room.roomName["zh-Hans"]}：通往${t.label["zh-Hans"]}的动线受阻（${Math.round(t.bottleneckWidthM * 100)} cm < ${Math.round(t.requiredWidthM * 100)} cm）。`,
+          "zh-Hant": `${room.roomName["zh-Hant"]}：去${t.label["zh-Hant"]}嘅動線受阻（${Math.round(t.bottleneckWidthM * 100)} cm < ${Math.round(t.requiredWidthM * 100)} cm）。`,
+          ja: `${room.roomName.ja}：${t.label.ja}への動線が狭すぎます（${Math.round(t.bottleneckWidthM * 100)}cm < ${Math.round(t.requiredWidthM * 100)}cm）。`,
+        };
+        out.push({
+          uid: t.targetId || fallbackUid,
+          itemId: t.itemId ?? fallbackItem,
+          level: "warn",
+          kind: isMobilityRoom ? "household" : "local",
+          message: msg,
+        });
+      }
     }
   }
 
+  return out;
+}
+
+// Villa Stage A: Multi-Story Villa, Townhouse & Japanese Ikkodate Anti-Pitfall Rules
+function villaAntiPitfalls(ctx: Ctx, m: Market): ComplianceIssue[] {
+  const levels = ctx.levels;
+  const fp = resolveBaseFloorplan(ctx);
+  const allRooms = collectAllRooms(ctx, fp);
+  const out: ComplianceIssue[] = [];
+  const anchorUid = ctx.placements[0]?.uid ?? "villa-rule";
+  const anchorItem = ctx.placements[0]?.itemId ?? "VILLA-GUIDE";
+
+  // 1. 地下室防潮与新风预警 (Basement dampness, moistureproofing, dehumidifier drain & ERV ducts)
+  const hasBasement =
+    Boolean(levels?.enabled && levels.levels.some((l) => l.levelIndex < 0)) ||
+    allRooms.some((r) => r.kind === "basement");
+  if (hasBasement) {
+    out.push({
+      uid: anchorUid,
+      itemId: "VILLA-BASEMENT-DAMP",
+      level: "warn",
+      kind: "climate",
+      message: {
+        en: "Basement damp-proofing & fresh air: avoid raw MDF/particle-board cabinetry in B1 (use moisture-resistant plywood, aluminium or porcelain). Pre-pipe a dedicated dehumidifier condensate drain and an ERV fresh-air return duct before sealing the ceiling.",
+        "zh-Hans": "地下室防潮与新风预警：B1 地下层切勿使用普通颗粒板/密度板贴墙打柜（建议 ENF 防潮多层板、铝合金柜或瓷砖/石材饰面）；封吊顶前须预埋除湿机专用排水地漏与新风双向换气风管，防梅雨季返潮发霉。",
+        "zh-Hant": "地庫防潮與新風預警：B1 地庫切勿使用普通顆粒板/密度板貼牆造櫃（建議 ENF 防潮多層板、鋁合金櫃或瓷磚）；封假天花前須預埋抽濕機專用排水去水及新風換氣風管，防回南天發霉。",
+        ja: "地下室の防湿・換気警告：B1階では一般MDFやパーティクルボードを避け、耐湿合板・タイル仕上げを採用してください。天井施工前に除湿機専用ドレン配管と熱交換換気（ERV）ダクトを先行配管しましょう。",
+      },
+    });
+  }
+
+  // 2. 挑空客厅高空安装预警 (Double-height atrium curtains, chandelier hoist/scaffolding & guardrail height)
+  const hasAtrium =
+    Boolean(levels?.enabled && levels.voids?.some((v) => v.kind === "atrium")) ||
+    allRooms.some((r) => r.kind === "void");
+  if (hasAtrium) {
+    out.push({
+      uid: anchorUid,
+      itemId: "VILLA-ATRIUM-HEIGHT",
+      level: "warn",
+      kind: "local",
+      message: {
+        en: "Double-height atrium installation & safety: 5.5–6.5 m tall windows need pre-wired high-torque motorized curtain tracks, chandeliers require scaffolding/hoist installation fees and reinforced ceiling anchors, and upper-floor atrium guardrails must be ≥ 1.05–1.10 m tall (bar spacing ≤ 110 mm).",
+        "zh-Hans": "挑空客厅高空安装预警：5.5–6.5 m 通高窗帘须提前在顶棚预留强电与高扭矩电动轨道盒；挑空吊灯安装需计入满堂脚手架/电动升降器费用并做结构顶预埋加固；二层挑空走廊护栏净高须 ≥ 1.05–1.10 m（栏杆净距 ≤ 110 mm 防儿童坠落）。",
+        "zh-Hant": "挑空客廳高空安裝預警：5.5–6.5 m 通高窗簾須提前喺天花預留電源及高扭矩電動路軌；挑空吊燈安裝需計入搭棚/升降架費用及結構加固；二層挑空護欄淨高須 ≥ 1.05–1.10 m（欄杆淨距 ≤ 110 mm）。",
+        ja: "吹き抜け高所施工・安全警告：高さ5.5〜6.5mの窓には電動カーテン用電源と補強下地を事前施工してください。吹き抜け照明は足場・昇降装置費用を見込み、2階手すり高さは1.05〜1.10m以上（格子間隔110mm以下）を確保してください。",
+      },
+    });
+  }
+
+  // 3. 日本一户建专属避坑 (Narrow stair hoisting, 100V 50Hz/60Hz appliances, JIS seismic wall anchoring)
+  const isJapanIkkodate =
+    levels?.buildingType === "ikkodate" ||
+    (m.code === "JP" && Boolean(levels?.enabled));
+  if (isJapanIkkodate) {
+    out.push(
+      {
+        uid: anchorUid,
+        itemId: "VILLA-JP-STAIR-HOIST",
+        level: "warn",
+        kind: "access",
+        message: {
+          en: "Japan Ikkodate narrow timber staircase (width 78–85 cm): large assembled sofas, king beds, and tall wardrobes often cannot turn up 2F/3F stairs. Order KD knock-down modular pieces or budget for 2F balcony window crane hoisting (吊り上げ搬入).",
+          "zh-Hans": "日本一户建窄楼梯搬运避坑：日式木造楼梯有效净宽通常仅 78–85 cm 且带转角，大件成品沙发、大床与高柜极难上 2F/3F。建议选购 KD 可拆装模块家具，或提前核算二层阳台窗吊装入户（吊り上げ搬入）费用。",
+          "zh-Hant": "日本一戶建窄樓梯搬運避坑：日式木造樓梯有效淨闊通常得 78–85 cm 兼有轉角，大件成品梳化同高櫃好難上 2F/3F。建議揀 KD 可拆裝模組傢俬，或預留二層露台吊裝入屋（吊り上げ搬入）預算。",
+          ja: "日本一戸建て狭小階段の搬入注意：木造住宅の階段有効幅（78〜85cm）では大型ソファ・高背収納が2F/3Fへ上がらない場合があります。ノックダウン（組立式）家具の選定か、2F窓からの吊り上げ搬入費を見積もってください。",
+        },
+      },
+      {
+        uid: anchorUid,
+        itemId: "VILLA-JP-VOLTAGE-FREQ",
+        level: "warn",
+        kind: "electric",
+        message: {
+          en: "Japan 100V & 50Hz/60Hz appliance compatibility: Japan mains are 100V (50Hz in East Japan/Tokyo, 60Hz in West Japan/Kansai) and require PSE-certified cords/drivers. Verify dual-frequency (50/60Hz) and 100V compatibility before importing lighting or smart fixtures.",
+          "zh-Hans": "日本一户建 100V 电压与 50Hz/60Hz 频率预警：日本民用电压为 100V（关东/东京 50Hz、关西/大阪 60Hz），带电灯具、智能马桶与升降桌须支持 100V 宽压、50/60Hz 通用并具备 PSE 认证，切勿直接接入国内 220V 单压电器。",
+          "zh-Hant": "日本一戶建 100V 電壓與 50Hz/60Hz 頻率預警：日本民用電壓為 100V（關東/東京 50Hz、關西/大阪 60Hz），帶電燈具與智能電器須支援 100V 寬壓、50/60Hz 通用並具 PSE 認證。",
+          ja: "日本100V・50Hz/60Hz電源の注意：日本の商用電源は100V（東日本50Hz／西日本60Hz）でPSE認証が必要です。照明や電動家具は100V・50/60Hz両対応かつPSE適合品か必ず確認してください。",
+        },
+      },
+      {
+        uid: anchorUid,
+        itemId: "VILLA-JP-SEISMIC-ANCHOR",
+        level: "warn",
+        kind: "local",
+        message: {
+          en: "Japan JIS seismic wall-anchoring: all tall wardrobes, kitchen tall units, and bookcases (≥ 1.2 m) in timber-frame Ikkodate homes must be L-bracket anchored into timber wall studs (間柱) with quake-latch cabinet doors.",
+          "zh-Hans": "日本一户建抗震墙面固定（JIS 规范）：木造住宅所有 ≥ 1.2 m 高衣柜、厨房高柜与书架必须使用 L 型抗震固定件锁入墙内木龙骨/间柱（間柱），高柜门建议加装地震自动锁扣（耐震ラッチ）防强震倾倒砸伤。",
+          "zh-Hant": "日本一戶建抗震牆面固定（JIS 規範）：木造住宅所有 ≥ 1.2 m 高衣櫃、廚房高櫃與書架必須用 L 型抗震固定件鎖入木間柱（間柱），高櫃門建議加裝地震自動鎖扣防傾倒。",
+          ja: "日本一戸建て耐震固定（JIS準拠）：高さ1.2m以上のワードローブ・食器棚・本棚は必ず壁内の間柱（まばしら）へ耐震L字金具で固定し、吊戸棚には耐震ラッチを設置してください。",
+        },
+      },
+    );
+  }
+
+  // 4. 楼梯 Blondel 与安全护栏联动校验 (Surface validateStairSpec() issues across ALL levels)
+  if (levels?.enabled && levels.levels.length) {
+    for (const lvl of levels.levels) {
+      if (!lvl.stairSpec) continue;
+      const geo = computeStairGeometry(lvl.stairSpec, {
+        household: ctx.household,
+        ceilingHeightM: lvl.ceilingHeightM,
+      });
+      for (const issue of geo.validation.issues) {
+        out.push({
+          uid: lvl.stairSpec.id || anchorUid,
+          itemId: `STAIR-L${lvl.levelIndex}-${issue.id}`,
+          level: issue.level,
+          kind: "local",
+          message: {
+            en: `[${lvl.label.en}] ${issue.message.en}`,
+            "zh-Hans": `[${lvl.label["zh-Hans"]}] ${issue.message["zh-Hans"]}`,
+            "zh-Hant": `[${lvl.label["zh-Hant"]}] ${issue.message["zh-Hant"]}`,
+            ja: `[${lvl.label.ja}] ${issue.message.ja}`,
+          },
+        });
+      }
+    }
+  }
+
+  // 5. 户外庭院/露台耐候材质提醒 (Courtyard / terrace rooms or exterior features)
+  const hasOutdoorSpace =
+    allRooms.some((r) => r.kind === "courtyard" || r.kind === "terrace") ||
+    Boolean(levels?.enabled && (levels.exterior?.length ?? 0) > 0);
+  if (hasOutdoorSpace) {
+    out.push({
+      uid: anchorUid,
+      itemId: "VILLA-OUTDOOR-WEATHERING",
+      level: "info",
+      kind: "climate",
+      message: {
+        en: "Outdoor courtyard & terrace weathering: specify marine-grade teak, WPC co-extruded decking, or powder-coated aluminium rather than indoor solid wood/veneers, and reserve IP65 waterproof outdoor sockets with ≥ 1.5% floor drainage slope.",
+        "zh-Hans": "户外庭院与露台耐候材质提醒：庭院及屋顶露台家具与地台请选用户外防腐柚木、共挤塑木（WPC）或静电喷涂铝合金材质，切勿将室内实木/贴皮家具置于露天风吹日晒；户外电源须选 IP65 防溅盒并保证 ≥ 1.5% 排水坡度。",
+        "zh-Hant": "戶外庭院與露台耐候材質提醒：庭院及屋頂露台傢俬與地台請選用戶外防腐柚木、共擠塑木（WPC）或粉體噴塗鋁合金，切勿將室內實木放喺露天日曬雨淋；戶外插座須用 IP65 防濺盒並留 ≥ 1.5% 排水坡度。",
+        ja: "庭・テラスの耐候仕様の注意：屋外家具・デッキには室内用無垢材ではなく耐候チーク・人工木（WPC）・粉体塗装アルミを選定し、IP65防雨コンセントと1.5%以上の排水勾配を確保してください。",
+      },
+    });
+  }
+
+  void anchorItem;
   return out;
 }
 
@@ -319,6 +506,7 @@ export function checkRules(ctx: Ctx): ComplianceIssue[] {
     ...elderlyChildSafety(ctx),
     ...applianceClearance(ctx),
     ...spatialClearance(ctx),
+    ...villaAntiPitfalls(ctx, m),
   ];
 }
 

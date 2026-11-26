@@ -517,13 +517,25 @@ function RoomFloor({
   // Stage 9: Matched procedural PBR texture triplet (albedo + bumpMap + roughnessMap)
   const pbr = useMemo(() => {
     if (roomTiling) return pbrTilingSet(roomTiling, gl);
-    if (room.kind === "living" || room.kind === "bedroom" || room.kind === "other") {
+    if (room.kind === "courtyard") return pbrTileFloor("#b5c2a4", 0.45, "travertine", gl);
+    if (room.kind === "terrace" || room.kind === "balcony") return pbrTileFloor("#bdb8ae", 0.3, "travertine", gl);
+    if (room.kind === "garage" || room.kind === "basement") return pbrTileFloor("#c9ccd1", 0.6, "porcelain", gl);
+    if (room.kind === "genkan") return pbrTileFloor("#cfc8bd", 0.45, "travertine", gl);
+    if (room.kind === "washitsu") return pbrWoodFloor("oak", "#c9c497", gl);
+    if (
+      room.kind === "living" ||
+      room.kind === "dining" ||
+      room.kind === "bedroom" ||
+      room.kind === "study" ||
+      room.kind === "stairwell" ||
+      room.kind === "void" ||
+      room.kind === "other"
+    ) {
       if (finishes?.floor === "tile") return pbrTileFloor("#dcd6cb", 0.6, "travertine", gl);
       if (finishes?.floor === "walnut") return pbrWoodFloor("walnut", "#84573b", gl);
       return pbrWoodFloor("oak", room.kind === "bedroom" ? "#cfa77c" : "#c9a27a", gl);
     }
-    if (room.kind === "balcony") return pbrTileFloor("#bdb8ae", 0.3, "travertine", gl);
-    return pbrTileFloor(room.kind === "bathroom" ? "#e6e8e8" : "#ece8e1", 0.6, "porcelain", gl);
+    return pbrTileFloor(room.kind === "bathroom" || room.kind === "laundry" ? "#e6e8e8" : "#ece8e1", 0.6, "porcelain", gl);
   }, [room.kind, finishes?.floor, roomTiling, gl]);
 
   // Optional custom uploaded showroom texture override

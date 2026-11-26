@@ -5878,6 +5878,136 @@ picture.kanshan { display: contents; }
   gap: 8px;
 }
 
+/* Villa Stage A: Residence Type Selector, Multi-Story Templates & Per-Floor Upload */
+.btype-bar {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-bottom: 10px;
+}
+.btype-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.btype-chip.active,
+.floor-tab-btn.active,
+.villa-preview-floors .chip-btn.active {
+  background: #2563EB;
+  border-color: #2563EB;
+  color: #FFFFFF;
+}
+.villa-onboard {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+}
+.villa-section-head {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin-bottom: 8px;
+}
+.villa-tpl-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 10px;
+}
+.villa-tpl-card {
+  min-width: 0;
+}
+.villa-floor-badge {
+  background: #EFF6FF;
+  color: #1D4ED8;
+  border: 1px solid #BFDBFE;
+  font-weight: 600;
+}
+.per-floor-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+}
+.per-floor-tabs-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.per-floor-add-btns {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.floor-tab-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.floor-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+  background: #CBD5E1;
+}
+.floor-dot.ok {
+  background: #10B981;
+}
+.floor-tab-btn.active .floor-dot {
+  background: rgba(255, 255, 255, 0.55);
+}
+.floor-tab-btn.active .floor-dot.ok {
+  background: #86EFAC;
+}
+.per-floor-editor {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px;
+  border-radius: 12px;
+  border: 1px solid var(--line, #E2E8F0);
+  background: #F8FAFC;
+  min-width: 0;
+}
+.per-floor-editor-head {
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.per-floor-editor-title {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.per-floor-controls {
+  display: grid;
+  grid-template-columns: 160px minmax(0, 1fr);
+  gap: 10px;
+  align-items: stretch;
+}
+.per-floor-ceil-field {
+  min-width: 0;
+}
+.per-floor-drop {
+  width: 100%;
+  min-width: 0;
+}
+.villa-preview-floors {
+  margin-top: 8px;
+  margin-bottom: 6px;
+  flex-wrap: wrap;
+}
+@media (max-width: 640px) {
+  .per-floor-controls {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .villa-tpl-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
 .reno-panel {
   display: flex;
   flex-direction: column;

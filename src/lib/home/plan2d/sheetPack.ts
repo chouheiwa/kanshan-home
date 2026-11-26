@@ -143,19 +143,41 @@ export type SheetPackSummary = {
 
 const ROOM_FILL: Record<Room["kind"], [number, number, number]> = {
   living: [0.975, 0.96, 0.925],
+  dining: [0.97, 0.955, 0.92],
   bedroom: [0.945, 0.96, 0.985],
+  washitsu: [0.94, 0.96, 0.91],
+  study: [0.945, 0.955, 0.98],
   kitchen: [0.985, 0.945, 0.915],
   bathroom: [0.915, 0.965, 0.97],
+  laundry: [0.92, 0.96, 0.975],
   balcony: [0.935, 0.975, 0.935],
+  terrace: [0.93, 0.97, 0.925],
+  courtyard: [0.91, 0.97, 0.91],
+  basement: [0.935, 0.94, 0.95],
+  garage: [0.925, 0.93, 0.94],
+  genkan: [0.955, 0.945, 0.93],
+  stairwell: [0.94, 0.94, 0.94],
+  void: [0.96, 0.975, 0.99],
   other: [0.96, 0.96, 0.95],
 };
 
 const KIND_ASCII: Record<Room["kind"], string> = {
   living: "Living",
+  dining: "Dining",
   bedroom: "Bedroom",
+  washitsu: "Washitsu",
+  study: "Study",
   kitchen: "Kitchen",
   bathroom: "Bathroom",
+  laundry: "Laundry",
   balcony: "Balcony",
+  terrace: "Terrace",
+  courtyard: "Courtyard",
+  basement: "Basement",
+  garage: "Garage",
+  genkan: "Genkan",
+  stairwell: "Stairwell",
+  void: "Void",
   other: "Room",
 };
 

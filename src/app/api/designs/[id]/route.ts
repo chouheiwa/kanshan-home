@@ -4,7 +4,7 @@ import { mergeCabinetSettings } from "@/lib/home/cabinet/presets"; // Stage 3
 import { mergeCeilingWallSettings } from "@/lib/home/ceilingWall/presets"; // Stage 5
 import { mergeLightingSettings } from "@/lib/home/lighting/presets"; // Stage 6
 import { mergeOpeningsSettings } from "@/lib/home/openings/presets"; // Stage 8
-import { mergeLevelsSettings } from "@/lib/home/levels/multiLevel"; // Stage 8
+import { mergeLevelsSettings, resolveLevelFloorplan } from "@/lib/home/levels/multiLevel"; // Stage 8 + Villa Stage A
 import { isCustomModelItemId, customModelItemId, mergeCustomAssets } from "@/lib/home/customAssets"; // Stage 9
 import { mergeRenovationSettings } from "@/lib/home/renovation/decorAdvanced"; // Stage 11
 import { STYLE_THEME_IDS, type StyleThemeId, type ThemeCeilingStyleHint, type ThemeLightingMoodHint, type ThemeMetadata } from "@/lib/home/themes/types"; // Stage 7
@@ -100,7 +100,7 @@ export async function PATCH(req: Request, ctx: { params: Promise<{ id: string }>
       // Stage 3: custom cabinet settings persistence
       if (body.cabinets !== undefined) {
         if (body.cabinets === null) delete d.cabinets;
-        else d.cabinets = mergeCabinetSettings(d.cabinets, body.cabinets, d.awaitingFloorplan ? undefined : designFloorplan(d));
+        else d.cabinets = mergeCabinetSettings(d.cabinets, body.cabinets, d.awaitingFloorplan ? undefined : designFloorplan(d), d.levels);
       }
       // Stage 5: ceiling & feature wall settings persistence
       if (body.ceilingWall !== undefined) {
@@ -182,8 +182,12 @@ export async function PATCH(req: Request, ctx: { params: Promise<{ id: string }>
         if (d.awaitingFloorplan) throw new Error("Add a floor plan first.");
         const act = object(body.placementAction);
         const op = String(act.op ?? "");
-        const fp = designFloorplan(d);
-        const cabOpts = d.cabinets?.items?.length ? { cabinets: d.cabinets } : undefined;
+        const baseFp = designFloorplan(d);
+        const fpForLevel = (lvl?: number) => (d.levels?.enabled ? resolveLevelFloorplan(baseFp, d.levels, lvl ?? d.levels.activeLevelIndex) : baseFp);
+        const optsForLevel = (lvl?: number) => ({
+          ...(d.cabinets?.items?.length ? { cabinets: d.cabinets } : {}),
+          ...(d.levels?.enabled ? { levels: d.levels, levelIndex: lvl ?? d.levels.activeLevelIndex } : {}),
+        });
         if (op === "delete") {
           const uid = String(act.uid ?? "");
           if (!d.placements.some((q) => q.uid === uid)) throw new Error("Unknown placement.");
@@ -192,6 +196,8 @@ export async function PATCH(req: Request, ctx: { params: Promise<{ id: string }>
           const uid = String(act.uid ?? "");
           const p = d.placements.find((q) => q.uid === uid);
           if (!p) throw new Error("Unknown placement.");
+          const fp = fpForLevel(p.levelIndex);
+          const cabOpts = optsForLevel(p.levelIndex);
           const delta = typeof act.deltaDeg === "number" && Number.isFinite(act.deltaDeg) ? act.deltaDeg : 90;
           const nextRot = (((p.rot + delta) % 360) + 360) % 360;
           const others = d.placements.filter((q) => q.uid !== uid);
@@ -227,6 +233,8 @@ export async function PATCH(req: Request, ctx: { params: Promise<{ id: string }>
           const uid = String(act.uid ?? "");
           const p = d.placements.find((q) => q.uid === uid);
           if (!p) throw new Error("Unknown placement.");
+          const fp = fpForLevel(p.levelIndex);
+          const cabOpts = optsForLevel(p.levelIndex);
           const newUid = `d${Date.now().toString(36)}${Math.random().toString(36).slice(2, 5)}`;
           if (isCustomModelItemId(p.itemId)) {
             const room = fp.rooms.find((r) => r.id === p.roomId);
@@ -234,7 +242,7 @@ export async function PATCH(req: Request, ctx: { params: Promise<{ id: string }>
             const candPt = pointInPolygon({ x: p.x + 0.35, z: p.z + 0.35 }, room.polygon)
               ? { x: Math.round((p.x + 0.35) * 100) / 100, z: Math.round((p.z + 0.35) * 100) / 100 }
               : roomInterior(room.polygon);
-            d.placements = [...d.placements, { uid: newUid, itemId: p.itemId, roomId: p.roomId, x: candPt.x, z: candPt.z, rot: p.rot }];
+            d.placements = [...d.placements, { uid: newUid, itemId: p.itemId, roomId: p.roomId, x: candPt.x, z: candPt.z, rot: p.rot, ...(p.levelIndex !== undefined ? { levelIndex: p.levelIndex } : {}) }];
           } else {
             const placed = autoPlace(fp, d.placements, newUid, p.itemId, p.roomId, undefined, undefined, cabOpts);
             if (!placed) throw new Error("No space left in this room to duplicate this piece.");
@@ -246,6 +254,8 @@ export async function PATCH(req: Request, ctx: { params: Promise<{ id: string }>
           const p = d.placements.find((q) => q.uid === uid);
           if (!p) throw new Error("Unknown placement.");
           if (!findItem(toItemId)) throw new Error("Unknown replacement item.");
+          const fp = fpForLevel(p.levelIndex);
+          const cabOpts = optsForLevel(p.levelIndex);
           const others = d.placements.filter((q) => q.uid !== uid);
           const direct: Placement = { ...p, itemId: toItemId };
           if (validate(fp, others, direct, cabOpts).ok) {
@@ -259,12 +269,14 @@ export async function PATCH(req: Request, ctx: { params: Promise<{ id: string }>
           const assetId = String(act.assetId ?? "");
           const glb = d.customAssets?.items?.find((a) => a.kind === "glb" && a.id === assetId);
           if (!glb) throw new Error("Unknown custom 3D model.");
+          const activeLvl = d.levels?.enabled ? d.levels.activeLevelIndex : undefined;
+          const fp = fpForLevel(activeLvl);
           const roomId = typeof act.roomId === "string" ? act.roomId : "";
           const room = fp.rooms.find((r) => r.id === roomId) ?? fp.rooms.find((r) => r.kind === "living") ?? fp.rooms[0];
           if (!room) throw new Error("No room available.");
           const pt = roomInterior(room.polygon);
           const newUid = `cg${Date.now().toString(36)}${Math.random().toString(36).slice(2, 5)}`;
-          d.placements = [...d.placements, { uid: newUid, itemId: customModelItemId(glb.id), roomId: room.id, x: Math.round(pt.x * 100) / 100, z: Math.round(pt.z * 100) / 100, rot: 0 }];
+          d.placements = [...d.placements, { uid: newUid, itemId: customModelItemId(glb.id), roomId: room.id, x: Math.round(pt.x * 100) / 100, z: Math.round(pt.z * 100) / 100, rot: 0, ...(activeLvl !== undefined ? { levelIndex: activeLvl } : {}) }];
         } else {
           throw new Error("Unknown placement action.");
         }
@@ -275,8 +287,12 @@ export async function PATCH(req: Request, ctx: { params: Promise<{ id: string }>
         const p = d.placements.find((q) => q.uid === uid);
         if (!p) throw new Error("Unknown placement.");
         if (typeof x !== "number" || typeof z !== "number" || !Number.isFinite(x) || !Number.isFinite(z)) throw new Error("Invalid position.");
-        const fp = designFloorplan(d);
-        const cabOpts = d.cabinets?.items?.length ? { cabinets: d.cabinets } : undefined;
+        const baseFp = designFloorplan(d);
+        const fp = d.levels?.enabled ? resolveLevelFloorplan(baseFp, d.levels, p.levelIndex ?? 0) : baseFp;
+        const cabOpts = {
+          ...(d.cabinets?.items?.length ? { cabinets: d.cabinets } : {}),
+          ...(d.levels?.enabled ? { levels: d.levels, levelIndex: p.levelIndex ?? 0 } : {}),
+        };
         const np = { ...p, x: Math.round(x * 100) / 100, z: Math.round(z * 100) / 100 };
         if (isCustomModelItemId(p.itemId)) { // Stage 9: allow moving uploaded custom GLB inside its room
           const room = fp.rooms.find((r) => r.id === p.roomId);
@@ -292,8 +308,14 @@ export async function PATCH(req: Request, ctx: { params: Promise<{ id: string }>
         const { placements, finishes } = snap;
         if (!Array.isArray(placements)) throw new Error("Invalid snapshot.");
         const fp = designFloorplan(d);
-        // Stage 9: restore multi-module snapshot fields first so customAssets is available when validating custom GLB placements
+        // Stage 9 + Villa Stage A: restore levels & customAssets FIRST so multi-story placements/cabinets validate against their floor!
         const isFull = snap.fullSnapshot === true;
+        if (snap.levels !== undefined) {
+          if (snap.levels === null) delete d.levels;
+          else d.levels = mergeLevelsSettings(undefined, snap.levels, fp);
+        } else if (isFull) {
+          delete d.levels;
+        }
         if (snap.customAssets !== undefined) {
           if (snap.customAssets === null) delete d.customAssets;
           else d.customAssets = mergeCustomAssets(d.customAssets, snap.customAssets, fp);
@@ -305,12 +327,23 @@ export async function PATCH(req: Request, ctx: { params: Promise<{ id: string }>
         for (const raw of placements.slice(0, 200)) {
           const p = object(raw);
           if (typeof p.uid !== "string" || typeof p.itemId !== "string" || typeof p.roomId !== "string" || typeof p.x !== "number" || typeof p.z !== "number" || typeof p.rot !== "number") continue;
-          const room = fp.rooms.find((r) => r.id === p.roomId);
+          const levelIndex = typeof p.levelIndex === "number" && Number.isFinite(p.levelIndex) ? Math.round(p.levelIndex) : undefined;
+          const lvlFp = d.levels?.enabled ? resolveLevelFloorplan(fp, d.levels, levelIndex ?? 0) : fp;
+          const room = lvlFp.rooms.find((r) => r.id === p.roomId);
           if (!room) continue;
-          const cand: Placement = { uid: p.uid, itemId: p.itemId, roomId: p.roomId, x: p.x, z: p.z, rot: p.rot };
+          const cand: Placement = {
+            uid: p.uid,
+            itemId: p.itemId,
+            roomId: p.roomId,
+            x: p.x,
+            z: p.z,
+            rot: p.rot,
+            ...(levelIndex !== undefined ? { levelIndex } : {}),
+          };
+          const valOpts = d.levels?.enabled ? { levels: d.levels, levelIndex: levelIndex ?? 0 } : undefined;
           if (customGlbIds.has(p.itemId)) {
             if (pointInPolygon({ x: cand.x, z: cand.z }, room.polygon)) clean.push(cand);
-          } else if (findItem(p.itemId) && validate(fp, clean, cand).ok) {
+          } else if (findItem(p.itemId) && validate(lvlFp, clean, cand, valOpts).ok) {
             clean.push(cand);
           }
         }
@@ -330,7 +363,7 @@ export async function PATCH(req: Request, ctx: { params: Promise<{ id: string }>
         }
         if (snap.cabinets !== undefined) {
           if (snap.cabinets === null) delete d.cabinets;
-          else d.cabinets = mergeCabinetSettings(undefined, snap.cabinets, fp);
+          else d.cabinets = mergeCabinetSettings(undefined, snap.cabinets, fp, d.levels);
         } else if (isFull) {
           delete d.cabinets;
         }
@@ -351,12 +384,6 @@ export async function PATCH(req: Request, ctx: { params: Promise<{ id: string }>
           else d.openings = mergeOpeningsSettings(undefined, snap.openings, fp);
         } else if (isFull) {
           delete d.openings;
-        }
-        if (snap.levels !== undefined) {
-          if (snap.levels === null) delete d.levels;
-          else d.levels = mergeLevelsSettings(undefined, snap.levels, fp);
-        } else if (isFull) {
-          delete d.levels;
         }
         // Stage 11: restore wall demolition/reconstruction, structural elements, floor borders & magnetic tracks
         if (snap.renovation !== undefined) {

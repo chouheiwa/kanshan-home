@@ -227,7 +227,23 @@ export function LangLinkDropdown({ lang }: { lang: Lang }) {
 }
 
 const ROOM_FILL: Record<Room["kind"], string> = {
-  living: "#EFF6FF", bedroom: "#F1F5F9", kitchen: "#ECFDF5", bathroom: "#E0F2FE", balcony: "#F0FDF4", other: "#F8FAFC",
+  living: "#EFF6FF",
+  dining: "#EEF2FF",
+  bedroom: "#F1F5F9",
+  washitsu: "#ECFCCB",
+  study: "#F5F3FF",
+  kitchen: "#ECFDF5",
+  bathroom: "#E0F2FE",
+  laundry: "#E0F7FA",
+  balcony: "#F0FDF4",
+  terrace: "#ECFDF5",
+  courtyard: "#DCFCE7",
+  basement: "#E2E8F0",
+  garage: "#E5E7EB",
+  genkan: "#FEF3C7",
+  stairwell: "#E2E8F0",
+  void: "#DBEAFE",
+  other: "#F8FAFC",
 };
 
 export function toOutline(fp: Floorplan): PlanOutline {
