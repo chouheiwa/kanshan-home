@@ -1,6 +1,6 @@
 // Shared cross-border landed-cost math used by both budget.ts and cabinet/costing.ts
 // so whole-home ledger buckets and the cross-border landed breakdown always agree to the cent.
-import type { Market } from "./types";
+import type { I18n, Market } from "./types";
 
 // 国内段：工厂到广州 / 佛山集货仓的拖车费（按体积，有起步价）+ 出口报关和单证
 export const ORIGIN = { perCbmCny: 80, minCny: 400, docsCny: 350 };
@@ -9,7 +9,11 @@ export const INSURANCE = { rate: 0.004, markup: 1.1, minCny: 100 };
 // 整柜可装体积（家具实际装载，留出空隙）
 export const CBM20 = 28;
 export const CBM40 = 60;
+// 标准海运柜型参考容积（Villa 整栋对比：20GP 28 CBM vs 40HQ 68 CBM）
+export const CBM20_GP = 28;
+export const CBM40_HQ = 68;
 
+const r1 = (n: number) => Math.round(n * 10) / 10;
 const r2 = (n: number) => Math.round(n * 100) / 100;
 
 /** 整柜组合：20 尺 / 40 尺怎么搭最便宜 */
@@ -26,6 +30,134 @@ export function bestContainers(cbm: number, fcl20Cny: number, fcl40Cny: number) 
     if (cny < best.cny) best = { c20, c40, cny };
   }
   return best;
+}
+
+export type VillaContainerMode = "LCL" | "20GP" | "40HQ" | "MULTI_FCL";
+
+export type VillaContainerRecommendation = {
+  totalCbm: number;
+  recommendedMode: VillaContainerMode;
+  recommendedLabel: string;
+  fcl20: number;
+  fcl40: number;
+  fillPct: number;
+  lclCny: number;
+  fcl20Cny: number;
+  fcl40Cny: number;
+  recommendedCny: number;
+  savingVsLclCny: number;
+  savingVsLclPct: number;
+  options: {
+    lcl: { shippingCny: number; shippingLocal: number };
+    gp20: { count: number; capacityCbm: number; shippingCny: number; shippingLocal: number; fillPct: number };
+    hq40: { count: number; capacityCbm: number; shippingCny: number; shippingLocal: number; fillPct: number };
+  };
+  summary: I18n;
+};
+
+/**
+ * Automatic multi-story Villa container optimization:
+ * compares LCL vs 20GP (28 CBM) vs 40HQ (68 CBM) (plus mixed FCL when > 68 CBM)
+ * and surfaces the lowest-cost shipping mode and floor-loading summary.
+ */
+export function recommendVillaContainer(
+  totalCbm: number,
+  market: Market,
+  opts: { levelCount?: number } = {},
+): VillaContainerRecommendation {
+  const cbm = Math.max(0, r2(totalCbm));
+  const cbmLabel = r1(cbm).toFixed(1);
+  const toLocal = (cny: number) => r2(cny * market.perCny);
+
+  const lclCny = cbm > 0 ? r2(Math.max(1, cbm) * market.shipPerCbmCny) : 0;
+  const gp20Count = cbm > 0 ? Math.max(1, Math.ceil(cbm / CBM20_GP)) : 1;
+  const gp20Cap = gp20Count * CBM20_GP;
+  const gp20Cny = cbm > 0 ? r2(gp20Count * market.fcl20Cny) : 0;
+  const gp20FillPct = cbm > 0 ? Math.min(100, Math.round((cbm / gp20Cap) * 100)) : 0;
+
+  const hq40Count = cbm > 0 ? Math.max(1, Math.ceil(cbm / CBM40_HQ)) : 1;
+  const hq40Cap = hq40Count * CBM40_HQ;
+  const hq40Cny = cbm > 0 ? r2(hq40Count * market.fcl40Cny) : 0;
+  const hq40FillPct = cbm > 0 ? Math.min(100, Math.round((cbm / hq40Cap) * 100)) : 0;
+
+  // Evaluate best FCL combination using standard 20GP (28 CBM) & 40HQ (68 CBM) capacities
+  let bestFcl = { c20: gp20Count, c40: 0, cny: gp20Cny, cap: gp20Cap };
+  if (cbm > 0) {
+    const max40 = Math.max(1, Math.ceil(cbm / CBM40_HQ));
+    for (let c40 = 1; c40 <= max40; c40++) {
+      const rest = Math.max(0, cbm - c40 * CBM40_HQ);
+      const c20 = Math.ceil(rest / CBM20_GP);
+      const cny = r2(c40 * market.fcl40Cny + c20 * market.fcl20Cny);
+      const cap = c40 * CBM40_HQ + c20 * CBM20_GP;
+      if (cny < bestFcl.cny) {
+        bestFcl = { c20, c40, cny, cap };
+      }
+    }
+  }
+
+  let recommendedMode: VillaContainerMode = "LCL";
+  let recommendedLabel = "LCL";
+  let fcl20 = 0;
+  let fcl40 = 0;
+  let recommendedCny = lclCny;
+  let fillPct = gp20FillPct;
+
+  if (cbm > 0 && bestFcl.cny < lclCny) {
+    fcl20 = bestFcl.c20;
+    fcl40 = bestFcl.c40;
+    recommendedCny = bestFcl.cny;
+    fillPct = Math.min(100, Math.round((cbm / bestFcl.cap) * 100));
+    if (fcl40 > 0 && fcl20 === 0) {
+      recommendedMode = "40HQ";
+      recommendedLabel = `${fcl40}×40HQ`;
+    } else if (fcl40 === 0 && fcl20 > 0) {
+      recommendedMode = "20GP";
+      recommendedLabel = `${fcl20}×20GP`;
+    } else {
+      recommendedMode = "MULTI_FCL";
+      recommendedLabel = `${fcl40}×40HQ + ${fcl20}×20GP`;
+    }
+  }
+
+  const savingVsLclCny = Math.max(0, r2(lclCny - recommendedCny));
+  const savingVsLclPct = lclCny > 0 ? Math.max(0, Math.round(((lclCny - recommendedCny) / lclCny) * 100)) : 0;
+  const floorTagEn = opts.levelCount && opts.levelCount > 1 ? `${opts.levelCount}-floor villa ` : "Whole-home ";
+
+  const summary: I18n =
+    recommendedMode === "LCL"
+      ? {
+          en: `${floorTagEn}${cbmLabel} CBM · LCL consolidated shipping recommended (${fillPct}% of 20GP; add custom cabinets to reach FCL break-even).`,
+          "zh-Hans": `整栋 ${cbmLabel} CBM · 推荐 LCL 佛山拼箱发运（约占 20GP 容积 ${fillPct}%，加配定制柜凑满整柜更划算）`,
+          "zh-Hant": `整棟 ${cbmLabel} CBM · 推薦 LCL 佛山拼箱發運（約佔 20GP 容積 ${fillPct}%，加配訂造櫃湊滿整櫃更抵）`,
+          ja: `建物全体 ${cbmLabel} CBM・LCL混載便を推奨（20GP充填率 ${fillPct}%、造作収納追加でFCL貸切が割安に）`,
+        }
+      : {
+          en: `${floorTagEn}${cbmLabel} CBM · Recommend ${recommendedLabel} direct Foshan FCL (${fillPct}% loaded, saves ~${savingVsLclPct}% vs LCL).`,
+          "zh-Hans": `整栋 ${cbmLabel} CBM · 推荐 ${recommendedLabel} 佛山整柜直发，较散货拼箱省约 ${savingVsLclPct}%`,
+          "zh-Hant": `整棟 ${cbmLabel} CBM · 推薦 ${recommendedLabel} 佛山整櫃直發，較散貨拼箱省約 ${savingVsLclPct}%`,
+          ja: `建物全体 ${cbmLabel} CBM・${recommendedLabel} 仏山フルコンテナ直送を推奨（LCL混載比 約${savingVsLclPct}%節約）`,
+        };
+
+  return {
+    totalCbm: cbm,
+    recommendedMode,
+    recommendedLabel,
+    fcl20,
+    fcl40,
+    fillPct,
+    lclCny,
+    fcl20Cny: gp20Cny,
+    fcl40Cny: hq40Cny,
+    recommendedCny,
+    savingVsLclCny,
+    savingVsLclPct,
+    options: {
+      lcl: { shippingCny: lclCny, shippingLocal: toLocal(lclCny) },
+      gp20: { count: gp20Count, capacityCbm: gp20Cap, shippingCny: gp20Cny, shippingLocal: toLocal(gp20Cny), fillPct: gp20FillPct },
+      hq40: { count: hq40Count, capacityCbm: hq40Cap, shippingCny: hq40Cny, shippingLocal: toLocal(hq40Cny), fillPct: hq40FillPct },
+    },
+    summary,
+  };
 }
 
 export type CabinetLandedCost = {

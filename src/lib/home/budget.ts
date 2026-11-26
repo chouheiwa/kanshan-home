@@ -3,17 +3,137 @@ import { findItem } from "./catalog";
 import { buildCabinetBom } from "./cabinet"; // Stage 3
 import { CABINET_KIND_LABEL } from "./cabinet/presets"; // Stage 3
 import type { CabinetSettings } from "./cabinet/types"; // Stage 3
+import { findEstateFloorplan } from "./estateLibrary";
 import { findMarket } from "./markets";
-import { CBM20, CBM40, INSURANCE, ORIGIN, bestContainers } from "./landedMath";
+import { PRESETS } from "./presets";
+import {
+  CBM20,
+  CBM20_GP,
+  CBM40,
+  CBM40_HQ,
+  INSURANCE,
+  ORIGIN,
+  bestContainers,
+  recommendVillaContainer,
+  type VillaContainerRecommendation,
+} from "./landedMath";
+import { computeStairGeometry, findVillaTemplate, levelLabelForIndex } from "./levels";
+import type { LevelsSettings, StairKind, StairMaterial, StairSpec } from "./levels/types";
 import { checkRules } from "./rules";
 import { fmtDims, fmtLen, unitsOf } from "./units";
-import { DEFAULT_ACCESS, type Access, type Budget, type ComplianceIssue, type FactoryQuote, type Household, type ImportedFloorplan, type Placement, type Units } from "./types";
+import {
+  DEFAULT_ACCESS,
+  type Access,
+  type Budget,
+  type ComplianceIssue,
+  type FactoryQuote,
+  type Floorplan,
+  type Household,
+  type I18n,
+  type ImportedFloorplan,
+  type Market,
+  type Placement,
+  type Units,
+} from "./types";
 
-export { CBM20, CBM40, INSURANCE, ORIGIN, bestContainers };
+export { CBM20, CBM20_GP, CBM40, CBM40_HQ, INSURANCE, ORIGIN, bestContainers, recommendVillaContainer };
+export type { VillaContainerRecommendation };
 // 需要上门组装的拆装件
 export const KNOCK_DOWN = new Set(["bed", "wardrobe", "shelf", "desk", "table"]);
 // 区间：工厂报价、运价、汇率的波动
 const SPREAD = { goods: [-0.05, 0.1], freight: [-0.2, 0.3], fx: 0.03 };
+
+export function floorCodeForIndex(levelIndex?: number): string {
+  const idx = levelIndex ?? 0;
+  return idx < 0 ? `B${Math.abs(idx)}` : `${idx + 1}F`;
+}
+
+export type StairCostEstimate = {
+  stairId: string;
+  levelIndex: number;
+  kind: StairKind;
+  material: StairMaterial;
+  riserCount: number;
+  widthM: number;
+  fabCny: number;
+  installCny: number;
+  totalCny: number;
+  totalLocal: number;
+  cbm: number;
+};
+
+export type LevelBudgetEntry = {
+  levelIndex: number;
+  code: string;
+  label: I18n;
+  areaM2: number;
+  itemCount: number;
+  cabinetCount: number;
+  furnitureCny: number;
+  furnitureLocal: number;
+  cabinetCny: number;
+  cabinetLocal: number;
+  stairCny: number;
+  stairLocal: number;
+  subtotalLocal: number;
+  cbm: number;
+  stair?: StairCostEstimate;
+};
+
+export type BudgetWithLevels = Budget & {
+  stairCny?: number;
+  stairLocal?: number;
+  levelBreakdown?: LevelBudgetEntry[];
+  containerRecommendation?: VillaContainerRecommendation;
+};
+
+const STAIR_MATERIAL_RATE_CNY: Record<StairMaterial, number> = {
+  concrete_wood: 680,
+  oak_steel: 980,
+  glass_steel: 1280,
+  floating_oak: 1450,
+};
+
+const STAIR_KIND_MULT: Record<StairKind, number> = {
+  straight: 1.0,
+  l_shaped: 1.15,
+  u_shaped: 1.25,
+  spiral: 1.38,
+};
+
+/** Deterministic staircase fabrication + local install + export flat-pack crate CBM estimate. */
+export function estimateStairCost(
+  spec: StairSpec,
+  market: Market,
+  opts: { ceilingHeightM?: number; levelIndex?: number } = {},
+): StairCostEstimate {
+  const geo = computeStairGeometry(spec, { ceilingHeightM: opts.ceilingHeightM });
+  const material: StairMaterial = spec.material ?? "oak_steel";
+  const kind: StairKind = spec.kind ?? "l_shaped";
+  const rate = STAIR_MATERIAL_RATE_CNY[material] ?? STAIR_MATERIAL_RATE_CNY.oak_steel;
+  const kindMult = STAIR_KIND_MULT[kind] ?? 1.15;
+  const widthMult = Math.max(0.85, (spec.widthM || 1.0) / 1.0);
+  const handrailCny = spec.hasHandrail ? (material === "glass_steel" ? 3600 : 2800) : 0;
+  const fabCny = Math.round((geo.riserCount * rate * kindMult * widthMult + handrailCny) / 10) * 10;
+  const installCny = Math.round((fabCny * 0.22) / 10) * 10;
+  const totalCny = r2(fabCny + installCny);
+  const totalLocal = r2(totalCny * market.perCny);
+  const cbm = r2(Math.max(0.8, geo.riserCount * 0.095 * (kind === "spiral" ? 1.15 : 1.0)));
+
+  return {
+    stairId: spec.id,
+    levelIndex: opts.levelIndex ?? 0,
+    kind,
+    material,
+    riserCount: geo.riserCount,
+    widthM: r2(geo.spec.widthM),
+    fabCny,
+    installCny,
+    totalCny,
+    totalLocal,
+    cbm,
+  };
+}
 
 /** 已采用的工厂报价：商品 → 报价单价（人民币） */
 export function quotedPrices(quotes: FactoryQuote[] = []): Map<string, number> {
@@ -34,22 +154,32 @@ export function quotedExtras(quotes: FactoryQuote[] = []): { goodsExtraCny: numb
   return { goodsExtraCny: r2(goodsExtraCny), deliveryExtraCny: r2(deliveryExtraCny) };
 }
 
-export function computeBudget(placements: Placement[], marketCode: string, quotes?: FactoryQuote[], cabinets?: CabinetSettings): Budget {
+export function computeBudget(
+  placements: Placement[],
+  marketCode: string,
+  quotes?: FactoryQuote[],
+  cabinets?: CabinetSettings,
+  levels?: LevelsSettings,
+  baseFp?: Floorplan,
+): BudgetWithLevels {
   const m = findMarket(marketCode);
   if (!m) throw new Error(`unknown market ${marketCode}`);
   const quoted = quotedPrices(quotes);
   const samplePriceById = new Map<string, number>();
+  const placementLevelByUid = new Map<string, number>();
   const lines = placements.flatMap((p) => {
     const it = findItem(p.itemId);
     if (!it) return [];
     const q = quoted.get(it.id);
     samplePriceById.set(it.id, it.priceCny);
+    placementLevelByUid.set(p.uid, p.levelIndex ?? 0);
     return [{ uid: p.uid, itemId: it.id, name: it.name.en, cny: q ?? it.priceCny, cbm: it.cbm, electric: !!it.electric, quoted: q !== undefined }];
   });
   // Stage 3: append custom cabinet factory lines when cabinets are configured
   // Allocate exact factoryDirectCny & flatPackCbm with remainder on the final line so the sum
   // matches buildCabinetBom().cost.factoryDirectCny / flatPackCbm with zero rounding drift.
   let cabinetLeadDays = 0;
+  const cabinetLevelByUid = new Map<string, number>();
   if (cabinets?.items?.length) {
     const bom = buildCabinetBom(cabinets, marketCode);
     const totalExp = bom.decompositions.reduce((s, dec) => s + dec.expandedPanelAreaM2, 0) || 1;
@@ -67,8 +197,10 @@ export function computeBudget(placements: Placement[], marketCode: string, quote
       remainingCbm = r2(remainingCbm - cbm);
       const q = quoted.get(itemId);
       samplePriceById.set(itemId, sampleCny);
+      const cabUid = `cab-${dec.spec.id}`;
+      cabinetLevelByUid.set(cabUid, dec.spec.levelIndex ?? 0);
       lines.push({
-        uid: `cab-${dec.spec.id}`,
+        uid: cabUid,
         itemId,
         name: dec.spec.name || `${CABINET_KIND_LABEL[dec.spec.kind].en} (${Math.round(dec.spec.widthMm / 10)}cm)`,
         cny: q ?? sampleCny,
@@ -116,6 +248,62 @@ export function computeBudget(placements: Placement[], marketCode: string, quote
   const totalLocal = totalCny * m.perCny;
   const retailMid = (retailLowLocal + retailHighLocal) / 2;
   const lead = Math.max(cabinetLeadDays, ...placements.map((p) => findItem(p.itemId)?.leadDays ?? 0));
+
+  // Villa Stage B-2: Per-level budget rollup, staircase BOM & 20GP/40HQ container optimization
+  let levelBreakdown: LevelBudgetEntry[] | undefined;
+  let containerRecommendation: VillaContainerRecommendation | undefined;
+  let stairCnyTotal: number | undefined;
+  let stairLocalTotal: number | undefined;
+
+  if (levels?.enabled && levels.levels.length > 1) {
+    const sortedLevels = [...levels.levels].sort((a, b) => a.levelIndex - b.levelIndex);
+    levelBreakdown = sortedLevels.map((lvl) => {
+      const lvlIdx = lvl.levelIndex;
+      const lvlRooms = lvl.rooms?.length ? lvl.rooms : lvlIdx === 0 ? (baseFp?.rooms ?? []) : [];
+      const areaM2 =
+        typeof lvl.floorAreaM2 === "number" && lvl.floorAreaM2 > 0
+          ? Math.round(lvl.floorAreaM2 * 10) / 10
+          : Math.round(lvlRooms.filter((r) => r.kind !== "void").reduce((s, r) => s + r.area, 0) * 10) / 10;
+
+      const furnLines = lines.filter((l) => !l.itemId.startsWith("CAB-CUSTOM-") && (placementLevelByUid.get(l.uid) ?? 0) === lvlIdx);
+      const cabLines = lines.filter((l) => l.itemId.startsWith("CAB-CUSTOM-") && (cabinetLevelByUid.get(l.uid) ?? 0) === lvlIdx);
+
+      const furnitureCny = r2(sum(furnLines.map((l) => l.cny)));
+      const furnitureLocal = r2(furnitureCny * m.perCny);
+      const cabinetCny = r2(sum(cabLines.map((l) => l.cny)));
+      const cabinetLocal = r2(cabinetCny * m.perCny);
+      const stair = lvl.stairSpec
+        ? estimateStairCost(lvl.stairSpec, m, { ceilingHeightM: lvl.ceilingHeightM, levelIndex: lvlIdx })
+        : undefined;
+      const stairCny = stair?.totalCny ?? 0;
+      const stairLocal = stair?.totalLocal ?? 0;
+      const lvlCbm = r2(sum(furnLines.map((l) => l.cbm)) + sum(cabLines.map((l) => l.cbm)) + (stair?.cbm ?? 0));
+
+      return {
+        levelIndex: lvlIdx,
+        code: floorCodeForIndex(lvlIdx),
+        label: lvl.label ?? levelLabelForIndex(lvlIdx),
+        areaM2,
+        itemCount: furnLines.length,
+        cabinetCount: cabLines.length,
+        furnitureCny,
+        furnitureLocal,
+        cabinetCny,
+        cabinetLocal,
+        stairCny,
+        stairLocal,
+        subtotalLocal: r2(furnitureLocal + cabinetLocal + stairLocal),
+        cbm: lvlCbm,
+        ...(stair ? { stair } : {}),
+      };
+    });
+
+    stairCnyTotal = r2(sum(levelBreakdown.map((l) => l.stairCny)));
+    stairLocalTotal = r2(sum(levelBreakdown.map((l) => l.stairLocal)));
+    const totalVillaCbm = r2(sum(levelBreakdown.map((l) => l.cbm)));
+    containerRecommendation = recommendVillaContainer(totalVillaCbm, m, { levelCount: sortedLevels.length });
+  }
+
   return {
     market: m.code,
     currency: m.currency,
@@ -149,6 +337,9 @@ export function computeBudget(placements: Placement[], marketCode: string, quote
     cbm,
     leadDays: lead,
     shipDays: m.shipDays,
+    ...(stairCnyTotal !== undefined ? { stairCny: stairCnyTotal, stairLocal: stairLocalTotal } : {}),
+    ...(levelBreakdown ? { levelBreakdown } : {}),
+    ...(containerRecommendation ? { containerRecommendation } : {}),
   };
 }
 
@@ -268,10 +459,22 @@ export function checkAccess(placements: Placement[], access: Access = DEFAULT_AC
   return out;
 }
 
+function resolveIsomorphicFloorplan(d: { importedFloorplan?: ImportedFloorplan; floorplanId?: string; awaitingFloorplan?: true }): Floorplan | undefined {
+  if (d.awaitingFloorplan) return undefined;
+  if (d.importedFloorplan) return d.importedFloorplan;
+  if (!d.floorplanId) return undefined;
+  return (
+    findVillaTemplate(d.floorplanId)?.baseFloorplan ??
+    PRESETS.find((p) => p.id === d.floorplanId) ??
+    findEstateFloorplan(d.floorplanId)
+  );
+}
+
 /** 接口统一返回：预算 + 合规 / 送货 / 尺寸 / 气候 / 检疫等检查 */
-export function report(d: { placements: Placement[]; market: string; access?: Access; floorplanId?: string; quotes?: FactoryQuote[]; importedFloorplan?: ImportedFloorplan; awaitingFloorplan?: true; units?: Units; household?: Household; electric?: { shelterRoomId?: string }; north?: number; cabinets?: CabinetSettings; levels?: import("./levels/types").LevelsSettings }) {
+export function report(d: { placements: Placement[]; market: string; access?: Access; floorplanId?: string; quotes?: FactoryQuote[]; importedFloorplan?: ImportedFloorplan; awaitingFloorplan?: true; units?: Units; household?: Household; electric?: { shelterRoomId?: string }; north?: number; cabinets?: CabinetSettings; levels?: LevelsSettings }) {
+  const baseFp = resolveIsomorphicFloorplan(d);
   return {
-    budget: computeBudget(d.placements, d.market, d.quotes, d.cabinets),
+    budget: computeBudget(d.placements, d.market, d.quotes, d.cabinets, d.levels, baseFp),
     compliance: [...checkCompliance(d.placements, d.market), ...checkAccess(d.placements, d.access, unitsOf(d)), ...checkRules(d)],
   };
 }

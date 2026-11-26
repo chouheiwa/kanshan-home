@@ -20,6 +20,8 @@ import { electricalPlan, type ElectricalPlan } from "../electric/plan";
 import { roomInterior } from "../geometry";
 import { heatingPlan } from "../heating";
 import type { HeatingPlan } from "../heating/types";
+import { computeStairGeometry, filterCabinetsForLevel, filterPlacementsForLevel, resolveLevelFloorplan } from "../levels";
+import type { FloorLevel, LevelsSettings } from "../levels/types";
 import { plumbingPlan, type PlumbingPlan } from "../plumbing/plan";
 import { toPdfSafeText } from "../takeoff/markedPdf";
 import { CEILING_STYLE_LABEL, LIGHTING_MOOD_LABEL } from "../themes/presets";
@@ -103,7 +105,7 @@ export const CONSTRUCTION_SHEETS: SheetMeta[] = [
 ];
 
 export type SheetPackInput = {
-  fp: Floorplan & { wallClues?: WallClue[] };
+  fp: Floorplan & { wallClues?: WallClue[]; levels?: LevelsSettings };
   /** Privacy-safe project display name (never pass designId in share mode). */
   projectName?: string;
   market?: string;
@@ -117,6 +119,7 @@ export type SheetPackInput = {
   cabinets?: CabinetSettings;
   ceilingWall?: CeilingWallSettings; // Stage 5 synergy
   renovation?: RenovationSettings; // Stage 11: Red/Blue demolition & structural overlay on Sheet 01
+  levels?: LevelsSettings; // Villa Stage B-2: Multi-floor per-level sheets + 2D stair & void overlays
   themeMeta?: ThemeMetadata;
   electrical?: ElectricalPlan;
   plumbing?: PlumbingPlan;
@@ -130,7 +133,9 @@ export type SheetPackInput = {
 
 export type SheetPackSummary = {
   projectName: string;
-  sheetCount: 6;
+  sheetCount: number;
+  isMultiFloor?: boolean;
+  levelCount?: number;
   totalAreaM2: number;
   roomCount: number;
   furnitureCount: number;
@@ -138,7 +143,7 @@ export type SheetPackSummary = {
   lightingFixtureCount: number;
   mepPointCount: number;
   cabinetCount: number;
-  sheets: Array<SheetMeta & { itemCount: number }>;
+  sheets: Array<SheetMeta & { itemCount: number; levelIndex?: number; floorCode?: string }>;
 };
 
 const ROOM_FILL: Record<Room["kind"], [number, number, number]> = {
@@ -202,10 +207,21 @@ type ResolvedPackContext = {
   cabinets?: CabinetSettings;
   ceilingPlan: CeilingWallPlan | null;
   renovation?: RenovationSettings; // Stage 11
+  levels?: LevelsSettings; // Villa Stage B-2
   themeMeta?: ThemeMetadata;
 };
 
+function packFloorCode(levelIndex: number): string {
+  return levelIndex < 0 ? `B${Math.abs(levelIndex)}` : `${levelIndex + 1}F`;
+}
+
+function getSortedMultiLevels(levels?: LevelsSettings): FloorLevel[] {
+  if (!levels?.enabled || levels.levels.length <= 1) return [];
+  return [...levels.levels].sort((a, b) => a.levelIndex - b.levelIndex);
+}
+
 function resolveContext(input: SheetPackInput): ResolvedPackContext {
+  const effectiveLevels = input.levels ?? input.fp.levels;
   const market = (input.market ?? input.fp.market ?? "SG").toUpperCase();
   const lang = input.lang ?? "en";
   const units = input.units ?? unitsOf({ market });
@@ -285,13 +301,15 @@ function resolveContext(input: SheetPackInput): ResolvedPackContext {
     cabinets: input.cabinets,
     ceilingPlan,
     renovation: input.renovation, // Stage 11
+    levels: effectiveLevels,
     themeMeta: input.themeMeta,
   };
 }
 
-/** Build structured metadata summary for all 6 construction sheets (useful for UI badges & verification). */
+/** Build structured metadata summary for all construction sheets (6 sheets for flat apartments, dynamically expanded per floor for multi-story villas). */
 export function buildSheetPackSummary(input: SheetPackInput): SheetPackSummary {
   const ctx = resolveContext(input);
+  const multiLevels = getSortedMultiLevels(ctx.levels);
   const qty = computeQuantities(ctx.model);
   const lightCount = ctx.electrical.points.filter((p) => CEIL_DEVICES.has(p.device)).length;
   const mepCount =
@@ -300,26 +318,121 @@ export function buildSheetPackSummary(input: SheetPackInput): SheetPackSummary {
     (ctx.heating?.enabled ? ctx.heating.loops.length : 0);
   const cabCount = ctx.cabinets?.items?.length ?? 0;
 
-  const counts: Record<SheetId, number> = {
-    dimensions: qty.rooms.length,
+  if (!multiLevels.length) {
+    const counts: Record<SheetId, number> = {
+      dimensions: qty.rooms.length,
+      layout: ctx.placements.length,
+      tiling: ctx.tiling.bom.lines.length,
+      ceiling_lighting: lightCount,
+      mep: mepCount,
+      cabinets_elevations: cabCount || Math.min(2, qty.rooms.length),
+    };
+
+    return {
+      projectName: ctx.projectName,
+      sheetCount: 6,
+      totalAreaM2: qty.totalAreaM2,
+      roomCount: qty.rooms.length,
+      furnitureCount: ctx.placements.length,
+      tileSpecCount: ctx.tiling.bom.lines.length,
+      lightingFixtureCount: lightCount,
+      mepPointCount: mepCount,
+      cabinetCount: cabCount,
+      sheets: CONSTRUCTION_SHEETS.map((s) => ({ ...s, itemCount: counts[s.id] })),
+    };
+  }
+
+  // Multi-story villa: expand Sheet 01 (Dimensions) and Sheet 02 (Layout) into per-floor sheets
+  const totalSheets = multiLevels.length * 2 + 4;
+  const pad2 = (n: number) => String(n).padStart(2, "0");
+  const sheets: Array<SheetMeta & { itemCount: number; levelIndex?: number; floorCode?: string }> = [];
+  let seq = 1;
+  let totalAreaM2 = 0;
+  let totalRoomCount = 0;
+
+  for (const lvl of multiLevels) {
+    const code = packFloorCode(lvl.levelIndex);
+    const lvlFp = resolveLevelFloorplan(ctx.fp, ctx.levels, lvl.levelIndex);
+    const lvlArea = Math.round(lvlFp.rooms.filter((r) => r.kind !== "void").reduce((s, r) => s + r.area, 0) * 10) / 10;
+    totalAreaM2 += lvlArea;
+    totalRoomCount += lvlFp.rooms.length;
+    const sheetNo = `${pad2(seq)}/${pad2(totalSheets)}`;
+    sheets.push({
+      index: seq,
+      sheetNo,
+      code: `A-01-${code}`,
+      id: "dimensions",
+      title: tr(
+        `${code} Original Dimensions & Stairs/Voids`,
+        `${code} 原始尺寸与楼梯挑空图`,
+        `${code} 原始尺寸與樓梯挑空圖`,
+        `${code} 現況寸法・階段・吹抜図`,
+      ),
+      pdfTitle: `SHEET ${sheetNo} - ${code} DIMENSIONS, STAIRS & VOIDS`,
+      itemCount: lvlFp.rooms.length,
+      levelIndex: lvl.levelIndex,
+      floorCode: code,
+    });
+    seq++;
+  }
+
+  for (const lvl of multiLevels) {
+    const code = packFloorCode(lvl.levelIndex);
+    const lvlItems = filterPlacementsForLevel(ctx.placements, lvl.levelIndex).length;
+    const sheetNo = `${pad2(seq)}/${pad2(totalSheets)}`;
+    sheets.push({
+      index: seq,
+      sheetNo,
+      code: `A-02-${code}`,
+      id: "layout",
+      title: tr(
+        `${code} Furniture & Circulation Layout`,
+        `${code} 平面布置图`,
+        `${code} 平面佈置圖`,
+        `${code} 家具レイアウト図`,
+      ),
+      pdfTitle: `SHEET ${sheetNo} - ${code} FURNITURE & CIRCULATION LAYOUT`,
+      itemCount: lvlItems,
+      levelIndex: lvl.levelIndex,
+      floorCode: code,
+    });
+    seq++;
+  }
+
+  const fixedCounts: Record<SheetId, number> = {
+    dimensions: totalRoomCount,
     layout: ctx.placements.length,
     tiling: ctx.tiling.bom.lines.length,
     ceiling_lighting: lightCount,
     mep: mepCount,
-    cabinets_elevations: cabCount || Math.min(2, qty.rooms.length),
+    cabinets_elevations: cabCount || Math.min(2, totalRoomCount),
   };
+
+  for (const baseSheet of CONSTRUCTION_SHEETS.slice(2)) {
+    const sheetNo = `${pad2(seq)}/${pad2(totalSheets)}`;
+    sheets.push({
+      ...baseSheet,
+      index: seq,
+      sheetNo,
+      pdfTitle: baseSheet.pdfTitle.replace(/SHEET \d+\/\d+/, `SHEET ${sheetNo}`),
+      itemCount: fixedCounts[baseSheet.id],
+    });
+    seq++;
+  }
 
   return {
     projectName: ctx.projectName,
-    sheetCount: 6,
-    totalAreaM2: qty.totalAreaM2,
-    roomCount: qty.rooms.length,
+    sheetCount: totalSheets,
+    isMultiFloor: true,
+    levelCount: multiLevels.length,
+    totalAreaM2: Math.round(totalAreaM2 * 10) / 10,
+    roomCount: totalRoomCount,
     furnitureCount: ctx.placements.length,
     tileSpecCount: ctx.tiling.bom.lines.length,
     lightingFixtureCount: lightCount,
     mepPointCount: mepCount,
     cabinetCount: cabCount,
-    sheets: CONSTRUCTION_SHEETS.map((s) => ({ ...s, itemCount: counts[s.id] })),
+    sheets,
   };
 }
 
@@ -724,20 +837,179 @@ function setupSheetFrame(
 
 // ---------- Individual Sheet Renderers ----------
 
+function drawStairsAndVoidsPdf(
+  page: PDFPage,
+  vp: ViewportTransform,
+  levels: LevelsSettings | undefined,
+  levelIndex: number,
+  rooms: Room[],
+  font: PDFFont,
+  bold: PDFFont,
+): { hasStair: boolean; hasVoid: boolean } {
+  let hasStair = false;
+  let hasVoid = false;
+
+  // 1. 2D Architectural Staircase symbol (footprint, tread lines, diagonal cut-line, UP arrow + tread count)
+  const lvl = levels?.enabled ? levels.levels.find((l) => l.levelIndex === levelIndex) : undefined;
+  if (lvl?.stairSpec) {
+    hasStair = true;
+    const spec = lvl.stairSpec;
+    const geo = computeStairGeometry(spec, { ceilingHeightM: lvl.ceilingHeightM });
+    if (geo.footprintPolygon.length >= 3) {
+      drawPolygonPath(page, geo.footprintPolygon.map(vp.toPdf), {
+        fill: rgb(0.95, 0.93, 0.89),
+        stroke: COLORS.warn,
+        strokeWidth: 0.9,
+      });
+    }
+    if (spec.kind === "spiral") {
+      const c = vp.toPdf(spec.origin);
+      const innerR = (spec.innerRadiusM ?? 0.12) * vp.ptPerM;
+      const outerR = (spec.outerRadiusM ?? (spec.innerRadiusM ?? 0.12) + spec.widthM) * vp.ptPerM;
+      page.drawCircle({ x: c.x, y: c.y, size: Math.max(2, innerR), color: COLORS.ink });
+      page.drawCircle({ x: c.x, y: c.y, size: Math.max(4, outerR), borderColor: COLORS.warn, borderWidth: 0.9 });
+      const treadCount = Math.max(6, geo.riserCount - 1);
+      const sweepRad = ((spec.totalSweepDeg ?? 360) * Math.PI) / 180;
+      const sign = spec.turnDirection === "left" ? -1 : 1;
+      const baseRad = ((spec.rotationDeg || 0) * Math.PI) / 180;
+      for (let i = 0; i < treadCount; i++) {
+        const theta = baseRad + sign * (i / treadCount) * sweepRad;
+        const pIn = vp.toPdf({
+          x: spec.origin.x + Math.cos(theta) * (spec.innerRadiusM ?? 0.12),
+          z: spec.origin.z + Math.sin(theta) * (spec.innerRadiusM ?? 0.12),
+        });
+        const pOut = vp.toPdf({
+          x: spec.origin.x + Math.cos(theta) * (spec.outerRadiusM ?? (spec.innerRadiusM ?? 0.12) + spec.widthM),
+          z: spec.origin.z + Math.sin(theta) * (spec.outerRadiusM ?? (spec.innerRadiusM ?? 0.12) + spec.widthM),
+        });
+        page.drawLine({ start: pIn, end: pOut, thickness: 0.55, color: COLORS.ink });
+      }
+      // Diagonal cut-line + UP label
+      page.drawLine({
+        start: { x: c.x - outerR * 0.75, y: c.y - outerR * 0.4 },
+        end: { x: c.x + outerR * 0.75, y: c.y + outerR * 0.4 },
+        thickness: 1.0,
+        color: COLORS.warn,
+      });
+      drawCenteredText(page, bold, `UP ${geo.riserCount}R`, c.x, c.y + outerR + 6, 5.8, COLORS.warn);
+    } else {
+      const treads = geo.boxes.filter((b) => b.kind === "tread");
+      for (const t of treads) {
+        const latX = Math.cos(t.rotY);
+        const latZ = -Math.sin(t.rotY);
+        const hw = t.sx / 2;
+        const a = vp.toPdf({ x: t.cx - latX * hw, z: t.cz - latZ * hw });
+        const b = vp.toPdf({ x: t.cx + latX * hw, z: t.cz + latZ * hw });
+        page.drawLine({ start: a, end: b, thickness: 0.55, color: COLORS.ink });
+      }
+      if (treads.length >= 2) {
+        const first = treads[0];
+        const midIdx = Math.min(treads.length - 1, Math.max(1, Math.floor(treads.length * 0.45)));
+        const mid = treads[midIdx];
+        const latX = Math.cos(mid.rotY);
+        const latZ = -Math.sin(mid.rotY);
+        const fwdX = Math.sin(mid.rotY);
+        const fwdZ = Math.cos(mid.rotY);
+        const hw = mid.sx / 2 + 0.06;
+        // Diagonal cut-line across mid-flight
+        page.drawLine({
+          start: vp.toPdf({ x: mid.cx - latX * hw - fwdX * 0.12, z: mid.cz - latZ * hw - fwdZ * 0.12 }),
+          end: vp.toPdf({ x: mid.cx + latX * hw + fwdX * 0.12, z: mid.cz + latZ * hw + fwdZ * 0.12 }),
+          thickness: 1.05,
+          color: COLORS.warn,
+        });
+        // UP travel arrow
+        const pStart = vp.toPdf({ x: first.cx, z: first.cz });
+        const pEnd = vp.toPdf({ x: mid.cx, z: mid.cz });
+        page.drawLine({ start: pStart, end: pEnd, thickness: 1.0, color: COLORS.warn });
+        const dx = pEnd.x - pStart.x;
+        const dy = pEnd.y - pStart.y;
+        const len = Math.hypot(dx, dy) || 1;
+        const ux = dx / len;
+        const uy = dy / len;
+        page.drawLine({
+          start: pEnd,
+          end: { x: pEnd.x - ux * 5 - uy * 3, y: pEnd.y - uy * 5 + ux * 3 },
+          thickness: 1.0,
+          color: COLORS.warn,
+        });
+        page.drawLine({
+          start: pEnd,
+          end: { x: pEnd.x - ux * 5 + uy * 3, y: pEnd.y - uy * 5 - ux * 3 },
+          thickness: 1.0,
+          color: COLORS.warn,
+        });
+        drawCenteredText(page, bold, `UP (${geo.riserCount}R)`, pEnd.x, pEnd.y + 7, 5.6, COLORS.warn);
+      }
+    }
+  }
+
+  // 2. Double-Height Void cross-hatching ("X VOID / OPEN BELOW")
+  const voidPolys: Array<{ label: string; poly: Pt[] }> = [];
+  for (const v of levels?.voids ?? []) {
+    if (v.polygon.length < 3) continue;
+    const applies = levelIndex > v.fromLevelIndex && levelIndex <= v.toLevelIndex;
+    if (applies) {
+      voidPolys.push({
+        label: v.kind === "atrium" ? "X VOID / ATRIUM" : "X STAIRWELL VOID",
+        poly: v.polygon.map(([x, z]) => ({ x, z })),
+      });
+    }
+  }
+  for (const r of rooms) {
+    if (r.kind === "void" && r.polygon.length >= 3) {
+      const c = roomInterior(r.polygon);
+      const dup = voidPolys.some((vpItem) => {
+        const vc = roomInterior(vpItem.poly);
+        return Math.hypot(vc.x - c.x, vc.z - c.z) < 0.5;
+      });
+      if (!dup) voidPolys.push({ label: "X VOID / ATRIUM", poly: r.polygon });
+    }
+  }
+
+  for (const v of voidPolys) {
+    hasVoid = true;
+    const pdfPts = v.poly.map(vp.toPdf);
+    drawPolygonPath(page, pdfPts, {
+      fill: rgb(0.95, 0.97, 1.0),
+      stroke: COLORS.blue,
+      strokeWidth: 0.9,
+      opacity: 0.72,
+    });
+    const xs = v.poly.map((p) => p.x);
+    const zs = v.poly.map((p) => p.z);
+    const pTL = vp.toPdf({ x: Math.min(...xs), z: Math.min(...zs) });
+    const pTR = vp.toPdf({ x: Math.max(...xs), z: Math.min(...zs) });
+    const pBR = vp.toPdf({ x: Math.max(...xs), z: Math.max(...zs) });
+    const pBL = vp.toPdf({ x: Math.min(...xs), z: Math.max(...zs) });
+    // Architectural diagonal cross-hatching
+    page.drawLine({ start: pTL, end: pBR, thickness: 0.75, color: COLORS.blue, dashArray: [4, 2] });
+    page.drawLine({ start: pTR, end: pBL, thickness: 0.75, color: COLORS.blue, dashArray: [4, 2] });
+    const c = vp.toPdf(roomInterior(v.poly));
+    drawCenteredText(page, bold, v.label, c.x, c.y + 8, 5.8, COLORS.blue);
+    drawCenteredText(page, font, "OPEN TO BELOW", c.x, c.y - 2, 4.9, COLORS.muted);
+  }
+
+  return { hasStair, hasVoid };
+}
+
 function renderSheet01Dimensions(
   doc: PDFDocument,
   ctx: ResolvedPackContext,
   pageSize: "A4" | "A3",
   font: PDFFont,
   bold: PDFFont,
+  metaOverride?: SheetMeta,
+  levelIndex = 0,
 ): void {
-  const frame = setupSheetFrame(doc, CONSTRUCTION_SHEETS[0], ctx, pageSize, font, bold);
+  const frame = setupSheetFrame(doc, metaOverride ?? CONSTRUCTION_SHEETS[0], ctx, pageSize, font, bold);
   const { page, sideX, sidebarW, headerY, margin } = frame;
   const vp = createViewportTransform(ctx.fp, frame.vpX, frame.vpY, frame.vpW, frame.vpH, 1.45);
   const qty = computeQuantities(ctx.model);
   const dims = computeDimensionChains(ctx.model, { units: ctx.units });
 
   drawBasePlan(page, ctx, vp, { fillRooms: true, highlightStructural: true });
+  const { hasStair, hasVoid } = drawStairsAndVoidsPdf(page, vp, ctx.levels, levelIndex, ctx.model.rooms, font, bold);
 
   // Stage 11: Red/Blue Wall Demolition & Reconstruction + Structural Overlay on Sheet 01
   const reno = ctx.renovation;
@@ -845,6 +1117,8 @@ function renderSheet01Dimensions(
     { label: "Structural / Load-Bearing Clue", color: COLORS.warn },
     { label: "Door Swing & Opening", color: COLORS.accent },
     { label: "Exterior Window Glazing", color: COLORS.blue },
+    ...(hasStair ? [{ label: "Staircase Treads & UP Arrow", color: COLORS.warn }] : []),
+    ...(hasVoid ? [{ label: "X Double-Height Void / Atrium", color: COLORS.blue, dashed: true }] : []),
     ...(reno?.walls?.length
       ? [
           { label: "Demolish Wall (Red)", color: rgb(0.86, 0.15, 0.15), dashed: true },
@@ -860,12 +1134,15 @@ function renderSheet02Layout(
   pageSize: "A4" | "A3",
   font: PDFFont,
   bold: PDFFont,
+  metaOverride?: SheetMeta,
+  levelIndex = 0,
 ): void {
-  const frame = setupSheetFrame(doc, CONSTRUCTION_SHEETS[1], ctx, pageSize, font, bold);
+  const frame = setupSheetFrame(doc, metaOverride ?? CONSTRUCTION_SHEETS[1], ctx, pageSize, font, bold);
   const { page, sideX, sidebarW, headerY, margin } = frame;
   const vp = createViewportTransform(ctx.fp, frame.vpX, frame.vpY, frame.vpW, frame.vpH, 1.15);
 
   drawBasePlan(page, ctx, vp, { fillRooms: false });
+  const { hasStair, hasVoid } = drawStairsAndVoidsPdf(page, vp, ctx.levels, levelIndex, ctx.model.rooms, font, bold);
 
   // Furniture footprints & short labels
   const itemCounts = new Map<string, { item: CatalogItem; count: number; roomIds: Set<string> }>();
@@ -923,6 +1200,8 @@ function renderSheet02Layout(
     { label: "Loose Furniture Footprint", color: rgb(0.55, 0.46, 0.35) },
     { label: "Built-In Custom Cabinet", color: COLORS.accent },
     { label: "Door Swing Clearance", color: COLORS.accent, dashed: true },
+    ...(hasStair ? [{ label: "Staircase Footprint (UP)", color: COLORS.warn }] : []),
+    ...(hasVoid ? [{ label: "X Double-Height Void", color: COLORS.blue, dashed: true }] : []),
   ]);
 }
 
@@ -932,8 +1211,9 @@ function renderSheet03Tiling(
   pageSize: "A4" | "A3",
   font: PDFFont,
   bold: PDFFont,
+  metaOverride?: SheetMeta,
 ): void {
-  const frame = setupSheetFrame(doc, CONSTRUCTION_SHEETS[2], ctx, pageSize, font, bold);
+  const frame = setupSheetFrame(doc, metaOverride ?? CONSTRUCTION_SHEETS[2], ctx, pageSize, font, bold);
   const { page, sideX, sidebarW, headerY, margin } = frame;
   const vp = createViewportTransform(ctx.fp, frame.vpX, frame.vpY, frame.vpW, frame.vpH, 1.15);
 
@@ -1022,8 +1302,9 @@ function renderSheet04CeilingLighting(
   pageSize: "A4" | "A3",
   font: PDFFont,
   bold: PDFFont,
+  metaOverride?: SheetMeta,
 ): void {
-  const frame = setupSheetFrame(doc, CONSTRUCTION_SHEETS[3], ctx, pageSize, font, bold);
+  const frame = setupSheetFrame(doc, metaOverride ?? CONSTRUCTION_SHEETS[3], ctx, pageSize, font, bold);
   const { page, sideX, sidebarW, headerY, margin } = frame;
   const vp = createViewportTransform(ctx.fp, frame.vpX, frame.vpY, frame.vpW, frame.vpH, 1.15);
 
@@ -1204,8 +1485,9 @@ function renderSheet05Mep(
   pageSize: "A4" | "A3",
   font: PDFFont,
   bold: PDFFont,
+  metaOverride?: SheetMeta,
 ): void {
-  const frame = setupSheetFrame(doc, CONSTRUCTION_SHEETS[4], ctx, pageSize, font, bold);
+  const frame = setupSheetFrame(doc, metaOverride ?? CONSTRUCTION_SHEETS[4], ctx, pageSize, font, bold);
   const { page, sideX, sidebarW, headerY, margin } = frame;
   const vp = createViewportTransform(ctx.fp, frame.vpX, frame.vpY, frame.vpW, frame.vpH, 1.15);
 
@@ -1436,8 +1718,9 @@ function renderSheet06CabinetsElevations(
   pageSize: "A4" | "A3",
   font: PDFFont,
   bold: PDFFont,
+  metaOverride?: SheetMeta,
 ): void {
-  const frame = setupSheetFrame(doc, CONSTRUCTION_SHEETS[5], ctx, pageSize, font, bold);
+  const frame = setupSheetFrame(doc, metaOverride ?? CONSTRUCTION_SHEETS[5], ctx, pageSize, font, bold);
   const { page, sideX, sidebarW, headerY, margin, vpX, vpY, vpW, vpH } = frame;
 
   // Top 40% of viewport: Key Plan showing cabinet locations / elevation callouts
@@ -1580,30 +1863,78 @@ function renderSheet06CabinetsElevations(
 }
 
 /**
- * Export the complete 6-Sheet Construction Drawing Pack as a 6-page PDF (Uint8Array) using pdf-lib.
+ * Export the complete Construction Drawing Pack as a multi-page PDF (Uint8Array) using pdf-lib.
+ * Single-level apartments emit 6 sheets (A-01..A-06); multi-story villas expand Sheet 01 & Sheet 02
+ * into per-floor sheets (A-01-B1, A-01-1F, A-01-2F..., A-02-B1, A-02-1F...) with 2D stairs & void hatching.
  */
 export async function exportConstructionPackPdf(input: SheetPackInput): Promise<Uint8Array> {
   const ctx = resolveContext(input);
+  const multiLevels = getSortedMultiLevels(ctx.levels);
+  const summary = buildSheetPackSummary(input);
   const pageSize = input.pageSize ?? "A4";
   const doc = await PDFDocument.create();
-  doc.setTitle(`${ctx.projectName} - 6-Sheet Construction Drawing Pack`);
+  doc.setTitle(`${ctx.projectName} - ${summary.sheetCount}-Sheet Construction Drawing Pack`);
   doc.setCreator("Kanshan Home (kanshan-home)");
   doc.setProducer("pdf-lib (MIT)");
 
   const font = await doc.embedFont(StandardFonts.Helvetica);
   const bold = await doc.embedFont(StandardFonts.HelveticaBold);
 
-  renderSheet01Dimensions(doc, ctx, pageSize, font, bold);
-  renderSheet02Layout(doc, ctx, pageSize, font, bold);
-  renderSheet03Tiling(doc, ctx, pageSize, font, bold);
-  renderSheet04CeilingLighting(doc, ctx, pageSize, font, bold);
-  renderSheet05Mep(doc, ctx, pageSize, font, bold);
-  renderSheet06CabinetsElevations(doc, ctx, pageSize, font, bold);
+  if (!multiLevels.length) {
+    renderSheet01Dimensions(doc, ctx, pageSize, font, bold);
+    renderSheet02Layout(doc, ctx, pageSize, font, bold);
+    renderSheet03Tiling(doc, ctx, pageSize, font, bold);
+    renderSheet04CeilingLighting(doc, ctx, pageSize, font, bold);
+    renderSheet05Mep(doc, ctx, pageSize, font, bold);
+    renderSheet06CabinetsElevations(doc, ctx, pageSize, font, bold);
+    return doc.save();
+  }
+
+  // Multi-floor villa pack: per-floor Sheet 01 (Dimensions/Stairs/Voids) + per-floor Sheet 02 (Layout) + Sheets 03..06
+  const dimMetas = summary.sheets.filter((s) => s.id === "dimensions");
+  const layMetas = summary.sheets.filter((s) => s.id === "layout");
+  const fixedMeta = (id: SheetId) => summary.sheets.find((s) => s.id === id);
+
+  for (let i = 0; i < multiLevels.length; i++) {
+    const lvl = multiLevels[i];
+    const lvlFp = resolveLevelFloorplan(ctx.fp, ctx.levels, lvl.levelIndex);
+    const lvlModel = fromFloorplan(lvlFp, { includeInferredWindows: true });
+    const lvlCtx: ResolvedPackContext = {
+      ...ctx,
+      fp: lvlFp,
+      model: lvlModel,
+      ceilingH: lvl.ceilingHeightM,
+      placements: filterPlacementsForLevel(ctx.placements, lvl.levelIndex),
+      cabinets: ctx.cabinets ? { ...ctx.cabinets, items: filterCabinetsForLevel(ctx.cabinets, lvl.levelIndex) } : undefined,
+      renovation: lvl.levelIndex === 0 ? ctx.renovation : undefined,
+    };
+    renderSheet01Dimensions(doc, lvlCtx, pageSize, font, bold, dimMetas[i], lvl.levelIndex);
+  }
+
+  for (let i = 0; i < multiLevels.length; i++) {
+    const lvl = multiLevels[i];
+    const lvlFp = resolveLevelFloorplan(ctx.fp, ctx.levels, lvl.levelIndex);
+    const lvlModel = fromFloorplan(lvlFp, { includeInferredWindows: true });
+    const lvlCtx: ResolvedPackContext = {
+      ...ctx,
+      fp: lvlFp,
+      model: lvlModel,
+      ceilingH: lvl.ceilingHeightM,
+      placements: filterPlacementsForLevel(ctx.placements, lvl.levelIndex),
+      cabinets: ctx.cabinets ? { ...ctx.cabinets, items: filterCabinetsForLevel(ctx.cabinets, lvl.levelIndex) } : undefined,
+    };
+    renderSheet02Layout(doc, lvlCtx, pageSize, font, bold, layMetas[i], lvl.levelIndex);
+  }
+
+  renderSheet03Tiling(doc, ctx, pageSize, font, bold, fixedMeta("tiling"));
+  renderSheet04CeilingLighting(doc, ctx, pageSize, font, bold, fixedMeta("ceiling_lighting"));
+  renderSheet05Mep(doc, ctx, pageSize, font, bold, fixedMeta("mep"));
+  renderSheet06CabinetsElevations(doc, ctx, pageSize, font, bold, fixedMeta("cabinets_elevations"));
 
   return doc.save();
 }
 
-// ---------- Layered 6-Sheet Construction Pack ASCII DXF Exporter ----------
+// ---------- Layered Construction Pack ASCII DXF Exporter ----------
 
 type PackDxfLayer = { name: string; color: number; linetype?: string };
 
@@ -1617,6 +1948,8 @@ export const CONSTRUCTION_PACK_DXF_LAYERS: PackDxfLayer[] = [
   { name: "A-WIND", color: 4 },
   { name: "A-DIM", color: 8 },
   { name: "A-FURN", color: 2 },
+  { name: "A-STAIR", color: 30 },
+  { name: "A-VOID", color: 4, linetype: "DASHED" },
   { name: "A-TILE", color: 9 },
   { name: "A-TILE-TEXT", color: 40 },
   { name: "A-CEIL", color: 51 },
@@ -1849,6 +2182,93 @@ export function exportConstructionPackDxf(input: SheetPackInput): string {
     dxf.text("A-FURN", { x: p.x - 0.25, z: p.z }, 0.09, item.name[ctx.lang] || item.name.en);
   }
 
+  // Villa Stage B-2 Layers: A-STAIR & A-VOID (for single or multi-floor plans; multi-floor upper/lower levels laid out cleanly along +X)
+  const emitPackStairVoid = (lvlIdx: number, rooms: Room[], offsetX: number) => {
+    const sh = (p: Pt): Pt => ({ x: p.x + offsetX, z: p.z });
+    const lvl = ctx.levels?.enabled ? ctx.levels.levels.find((l) => l.levelIndex === lvlIdx) : undefined;
+    if (lvl?.stairSpec) {
+      const spec = lvl.stairSpec;
+      const geo = computeStairGeometry(spec, { ceilingHeightM: lvl.ceilingHeightM });
+      if (geo.footprintPolygon.length >= 3) {
+        dxf.lwpolyline("A-STAIR", geo.footprintPolygon.map(sh), true);
+      }
+      if (spec.kind === "spiral") {
+        const innerR = spec.innerRadiusM ?? 0.12;
+        const outerR = spec.outerRadiusM ?? innerR + spec.widthM;
+        dxf.circle("A-STAIR", sh(spec.origin), innerR);
+        dxf.circle("A-STAIR", sh(spec.origin), outerR);
+        dxf.text("A-STAIR", sh({ x: spec.origin.x - 0.25, z: spec.origin.z + outerR + 0.14 }), 0.12, `UP ${geo.riserCount}R`);
+      } else {
+        const treads = geo.boxes.filter((b) => b.kind === "tread");
+        for (const t of treads) {
+          const latX = Math.cos(t.rotY);
+          const latZ = -Math.sin(t.rotY);
+          const hw = t.sx / 2;
+          dxf.line("A-STAIR", sh({ x: t.cx - latX * hw, z: t.cz - latZ * hw }), sh({ x: t.cx + latX * hw, z: t.cz + latZ * hw }));
+        }
+        if (treads.length >= 2) {
+          const mid = treads[Math.min(treads.length - 1, Math.max(1, Math.floor(treads.length * 0.45)))];
+          dxf.line("A-STAIR", sh({ x: treads[0].cx, z: treads[0].cz }), sh({ x: mid.cx, z: mid.cz }));
+          dxf.text("A-STAIR", sh({ x: mid.cx + 0.08, z: mid.cz }), 0.12, `UP ${geo.riserCount}R`);
+        }
+      }
+    }
+    for (const v of ctx.levels?.voids ?? []) {
+      if (v.polygon.length < 3) continue;
+      if (lvlIdx > v.fromLevelIndex && lvlIdx <= v.toLevelIndex) {
+        const pts = v.polygon.map(([x, z]) => ({ x, z }));
+        dxf.lwpolyline("A-VOID", pts.map(sh), true);
+        const xs = pts.map((p) => p.x);
+        const zs = pts.map((p) => p.z);
+        dxf.line("A-VOID", sh({ x: Math.min(...xs), z: Math.min(...zs) }), sh({ x: Math.max(...xs), z: Math.max(...zs) }));
+        dxf.line("A-VOID", sh({ x: Math.max(...xs), z: Math.min(...zs) }), sh({ x: Math.min(...xs), z: Math.max(...zs) }));
+        const c = roomInterior(pts);
+        dxf.text("A-VOID", sh({ x: c.x - 0.3, z: c.z }), 0.12, "X VOID");
+      }
+    }
+    for (const r of rooms) {
+      if (r.kind === "void" && r.polygon.length >= 3) {
+        dxf.lwpolyline("A-VOID", r.polygon.map(sh), true);
+        const xs = r.polygon.map((p) => p.x);
+        const zs = r.polygon.map((p) => p.z);
+        dxf.line("A-VOID", sh({ x: Math.min(...xs), z: Math.min(...zs) }), sh({ x: Math.max(...xs), z: Math.max(...zs) }));
+        dxf.line("A-VOID", sh({ x: Math.max(...xs), z: Math.min(...zs) }), sh({ x: Math.min(...xs), z: Math.max(...zs) }));
+      }
+    }
+  };
+
+  emitPackStairVoid(0, ctx.model.rooms, 0);
+  const multiLevels = getSortedMultiLevels(ctx.levels);
+  let maxPackX = ctx.fp.bounds.maxX;
+  if (multiLevels.length > 1) {
+    let floorOffsetX = Math.max(4, ctx.fp.bounds.maxX - ctx.fp.bounds.minX) + 4.0;
+    for (const lvl of multiLevels) {
+      if (lvl.levelIndex === 0) continue;
+      const lvlFp = resolveLevelFloorplan(ctx.fp, ctx.levels, lvl.levelIndex);
+      const lvlModel = fromFloorplan(lvlFp, { includeInferredWindows: true });
+      const sh = (p: Pt): Pt => ({ x: p.x + floorOffsetX, z: p.z });
+      for (const room of lvlModel.rooms) {
+        if (room.polygon.length >= 3) {
+          dxf.lwpolyline("A-ROOM", room.polygon.map(sh), true);
+          const c = roomInterior(room.polygon);
+          dxf.text("A-ROOM-TEXT", sh({ x: c.x - 0.35, z: c.z - 0.08 }), 0.16, room.name[ctx.lang] || room.name.en || room.id);
+        }
+      }
+      for (const mtr of computeWallMitres(lvlModel)) {
+        dxf.lwpolyline("A-WALL", mtr.outline.map(sh), true);
+      }
+      for (const p of filterPlacementsForLevel(ctx.placements, lvl.levelIndex)) {
+        const item = ctx.lookup(p.itemId);
+        if (!item) continue;
+        dxf.lwpolyline("A-FURN", furnitureBox(p, item).map(sh), true);
+      }
+      emitPackStairVoid(lvl.levelIndex, lvlModel.rooms, floorOffsetX);
+      dxf.text("A-TITLE", sh({ x: lvlFp.bounds.minX, z: lvlFp.bounds.maxZ + 0.9 }), 0.16, `${packFloorCode(lvl.levelIndex)} | ${lvl.label[ctx.lang] || lvl.label.en}`);
+      maxPackX = Math.max(maxPackX, lvlFp.bounds.maxX + floorOffsetX);
+      floorOffsetX += Math.max(4, lvlFp.bounds.maxX - lvlFp.bounds.minX) + 4.0;
+    }
+  }
+
   // Sheet 03 Layers: A-TILE, A-TILE-TEXT
   for (const rt of ctx.tiling.rooms) {
     const stride = rt.tiles.length > 200 ? Math.ceil(rt.tiles.length / 180) : 1;
@@ -1979,5 +2399,5 @@ export function exportConstructionPackDxf(input: SheetPackInput): string {
     `${ctx.projectName} | 6-SHEET CONSTRUCTION PACK (A-01..A-06) | Area: ${fmtArea(qty.totalAreaM2, ctx.units)} | Ceiling: ${ceilingStyle} | Units: ${dxfUnit}`,
   );
 
-  return dxf.build(dxfUnit, ctx.fp.bounds);
+  return dxf.build(dxfUnit, { ...ctx.fp.bounds, maxX: maxPackX });
 }

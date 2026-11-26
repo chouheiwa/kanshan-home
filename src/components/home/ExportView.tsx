@@ -12,7 +12,9 @@ import { plumbingPlan } from "@/lib/home/plumbing/plan";
 import { findMarket } from "@/lib/home/markets";
 import { report } from "@/lib/home/budget";
 import { explainBudget, explainRange } from "@/lib/home/budgetExplain";
-import { buildRfqs, snapshotRfq } from "@/lib/home/rfq";
+import { resolveLevelFloorplan } from "@/lib/home/levels";
+import { buildSheetPackSummary } from "@/lib/home/plan2d/sheetPack";
+import { buildRfqs, collectFloorPackingMarks, snapshotRfq } from "@/lib/home/rfq";
 import { buildTimeline, STEP_LABEL, timelineSummary } from "@/lib/home/timeline";
 import { arrivalChecklist, QC_GENERAL, qcChecklist } from "@/lib/home/checklists";
 import { reviewQuote } from "@/lib/home/quotes";
@@ -51,6 +53,36 @@ const L = {
   exportMarkedPdf: { en: "Export Annotated PDF", "zh-Hans": "导出标注 PDF", "zh-Hant": "匯出標註 PDF", ja: "寸法入りPDF" },
   exportPackPdf: { en: "6-Sheet Pack (PDF)", "zh-Hans": "导出 6 联施工图 (PDF)", "zh-Hant": "匯出 6 聯施工圖 (PDF)", ja: "6面施工図セット (PDF)" }, // Stage 7
   exportPackDxf: { en: "6-Sheet Pack (DXF)", "zh-Hans": "导出 6 联施工图 (DXF)", "zh-Hant": "匯出 6 聯施工圖 (DXF)", ja: "6面施工図セット (DXF)" }, // Stage 7
+  villaTitle: {
+    en: "Whole-Villa Per-Floor Budget & Foshan 40HQ Floor-Tagged Packing Manifest",
+    "zh-Hans": "整栋分层预算与佛山 40HQ 分箱装箱单",
+    "zh-Hant": "整棟分層預算與佛山 40HQ 分箱裝箱單",
+    ja: "建物全体 階別予算＆仏山 40HQ 階別梱包マニフェスト",
+  },
+  villaPackBadge: {
+    en: "Multi-Floor 2D Pack PDF/DXF Ready (per-floor A-01/A-02 + A-STAIR / A-VOID CAD layers)",
+    "zh-Hans": "2D 施工图已自动扩展为多层全套图纸（按楼层拆分 A-01/A-02，含楼梯 A-STAIR 与挑空 A-VOID 图层）",
+    "zh-Hant": "2D 施工圖已自動擴展為多層全套圖紙（按樓層拆分 A-01/A-02，含樓梯 A-STAIR 與挑空 A-VOID 圖層）",
+    ja: "多層2D施工図PDF/DXF対応（各階A-01/A-02展開＋A-STAIR・A-VOIDレイヤー出力）",
+  },
+  villaColFloor: { en: "Floor", "zh-Hans": "楼层", "zh-Hant": "樓層", ja: "階" },
+  villaColArea: { en: "Area", "zh-Hans": "面积", "zh-Hant": "面積", ja: "面積" },
+  villaColFurn: { en: "Furniture", "zh-Hans": "家具件数", "zh-Hant": "傢俬件數", ja: "家具数" },
+  villaColCab: { en: "Cabinets", "zh-Hans": "定制柜", "zh-Hant": "訂造櫃", ja: "造作収納" },
+  villaColStair: { en: "Staircase", "zh-Hans": "楼梯造价", "zh-Hant": "樓梯造價", ja: "階段費" },
+  villaColCbm: { en: "Volume (CBM)", "zh-Hans": "体积 CBM", "zh-Hant": "體積 CBM", ja: "体積 CBM" },
+  villaColSub: { en: "Floor Subtotal", "zh-Hans": "分层小计", "zh-Hant": "分層小計", ja: "階別小計" },
+  villaTotalRow: { en: "Whole-Building Total", "zh-Hans": "整栋合计", "zh-Hant": "整棟合計", ja: "建物合計" },
+  villaMarksTitle: {
+    en: "Foshan Floor-Tagged Carton Packing Marks (sorted B1 → 1F → 2F → 3F)",
+    "zh-Hans": "佛山车间分层分箱唛头示例（按 B1 → 1F → 2F → 3F 排序，到港直达楼层）",
+    "zh-Hant": "佛山車間分層分箱嘜頭示例（按 B1 → 1F → 2F → 3F 排序，到港直達樓層）",
+    ja: "仏山工場 階別梱包マーク例（B1→1F→2F→3F順・現地搬入ミス防止）",
+  },
+  villaBestBadge: { en: "Optimal", "zh-Hans": "推荐最优", "zh-Hant": "推薦最優", ja: "最適推奨" },
+  villaLclLabel: { en: "LCL Shared Container", "zh-Hans": "LCL 散货拼箱", "zh-Hant": "LCL 散貨拼箱", ja: "LCL 混載便" },
+  villa20Label: { en: "20GP Container (28 CBM)", "zh-Hans": "20GP 普柜 (28 CBM)", "zh-Hant": "20GP 普櫃 (28 CBM)", ja: "20GP コンテナ (28 CBM)" },
+  villa40Label: { en: "40HQ High Cube (68 CBM)", "zh-Hans": "40HQ 高柜 (68 CBM)", "zh-Hant": "40HQ 高櫃 (68 CBM)", ja: "40HQ ハイキューブ (68 CBM)" },
   cadMenu: { en: "Drawings & CAD", "zh-Hans": "施工图 / CAD", "zh-Hant": "施工圖 / CAD", ja: "施工図・CAD" },
   tourHeading: { en: "720° Multi-Room Interactive Tour", "zh-Hans": "720° 多房间热点漫游", "zh-Hant": "720° 多房間熱點漫遊", ja: "720° マルチルーム体験ツアー" }, // Stage 7
   share: { en: "Copy share link", "zh-Hans": "复制分享链接", "zh-Hant": "複製分享連結", ja: "共有リンクをコピー" },
@@ -216,14 +248,59 @@ export default async function ExportView({ d, langParam, mode, shareToken: token
   // 这份导出里出现过的术语，文末统一用白话解释
   const terms = termsIn(...explainBudget(b, m, lang).map((r) => r.how), why.range, ...compliance.map((c) => c.message[lang]), ...rfqs.map((r) => r.text), t("lcl"), t("fclOwn"));
 
-  // 按房间分组、同款合并数量
-  const rooms = fp.rooms
-    .map((r) => {
-      const counts = new Map<string, number>();
-      for (const p of d.placements.filter((p) => p.roomId === r.id)) counts.set(p.itemId, (counts.get(p.itemId) ?? 0) + 1);
-      return { room: r, lines: [...counts].map(([id, n]) => ({ it: findItem(id)!, n })).filter((l) => l.it) };
-    })
-    .filter((g) => g.lines.length);
+  const isMultiLevel = Boolean(d.levels?.enabled && d.levels.levels.length > 1 && b.levelBreakdown?.length);
+  const multiSheetSummary = isMultiLevel
+    ? buildSheetPackSummary({
+        fp,
+        projectName: fp.name.en,
+        market: d.market,
+        lang,
+        units,
+        placements: d.placements,
+        tiling: d.tiling,
+        cabinets: d.cabinets,
+        ceilingWall: d.ceilingWall,
+        renovation: d.renovation,
+        levels: d.levels,
+        themeMeta: d.themeMeta,
+        electrical: mepElec,
+        plumbing: mepPlumb,
+        heating: mepHeat,
+        ceilingH: d.electric?.ceilingH,
+        northDeg: d.north,
+      })
+    : null;
+  const floorPackingMarks = isMultiLevel ? collectFloorPackingMarks(d) : [];
+
+  // 按楼层与房间分组、同款合并数量（多层别墅覆盖全部楼层）
+  const rooms = isMultiLevel && d.levels
+    ? [...d.levels.levels]
+        .sort((a, bLvl) => a.levelIndex - bLvl.levelIndex)
+        .flatMap((lvl) => {
+          const lvlFp = resolveLevelFloorplan(fp, d.levels, lvl.levelIndex);
+          const fCode = lvl.levelIndex < 0 ? `B${Math.abs(lvl.levelIndex)}` : `${lvl.levelIndex + 1}F`;
+          return lvlFp.rooms
+            .map((r) => {
+              const counts = new Map<string, number>();
+              for (const p of d.placements.filter((p) => (p.levelIndex ?? 0) === lvl.levelIndex && p.roomId === r.id)) {
+                counts.set(p.itemId, (counts.get(p.itemId) ?? 0) + 1);
+              }
+              return {
+                key: `${fCode}-${r.id}`,
+                floorCode: fCode,
+                room: r,
+                lines: [...counts].map(([id, n]) => ({ it: findItem(id)!, n })).filter((l) => l.it),
+              };
+            })
+            .filter((g) => g.lines.length);
+        })
+    : fp.rooms
+        .map((r) => {
+          const counts = new Map<string, number>();
+          for (const p of d.placements.filter((p) => p.roomId === r.id)) counts.set(p.itemId, (counts.get(p.itemId) ?? 0) + 1);
+          return { key: r.id, floorCode: undefined as string | undefined, room: r, lines: [...counts].map(([id, n]) => ({ it: findItem(id)!, n })).filter((l) => l.it) };
+        })
+        .filter((g) => g.lines.length);
 
   // 每个房间取最新的一张图（高清优先）
   const shots = new Map<string, { id: string; roomId: string }>();
@@ -321,6 +398,149 @@ export default async function ExportView({ d, langParam, mode, shareToken: token
     </section>
   ) : null;
 
+  const villaSection =
+    isMultiLevel && b.levelBreakdown?.length ? (
+      <section className="villa-export-card" data-testid="villa-export-summary">
+        <div className="villa-export-head">
+          <div>
+            <h2>{t("villaTitle")}</h2>
+            <p className="villa-export-sub">
+              {multiSheetSummary ? `${multiSheetSummary.sheetCount}P · ${t("villaPackBadge")}` : t("villaPackBadge")}
+            </p>
+          </div>
+          {multiSheetSummary && (
+            <span className="villa-export-sheet-badge" data-testid="villa-export-sheet-badge">
+              PDF {multiSheetSummary.sheetCount} Sheets · DXF A-STAIR / A-VOID
+            </span>
+          )}
+        </div>
+
+        {b.containerRecommendation && (
+          <div className="villa-export-container" data-testid="villa-export-container">
+            <div className="villa-export-container-headline">
+              <span className="villa-export-mode-pill">
+                {b.containerRecommendation.recommendedLabel}
+              </span>
+              <strong>{b.containerRecommendation.summary[lang]}</strong>
+            </div>
+            <div className="villa-export-modes">
+              <div className={`villa-export-mode-box${b.containerRecommendation.recommendedMode === "LCL" ? " is-best" : ""}`}>
+                <div className="villa-export-mode-top">
+                  <span>{t("villaLclLabel")}</span>
+                  {b.containerRecommendation.recommendedMode === "LCL" && (
+                    <span className="villa-export-best-tag">{t("villaBestBadge")}</span>
+                  )}
+                </div>
+                <b>{local(b.containerRecommendation.options.lcl.shippingLocal)}</b>
+                <span className="muted tiny">{fmtVolume(b.containerRecommendation.totalCbm, units)}</span>
+              </div>
+              <div className={`villa-export-mode-box${b.containerRecommendation.recommendedMode === "20GP" ? " is-best" : ""}`}>
+                <div className="villa-export-mode-top">
+                  <span>{t("villa20Label")}</span>
+                  {b.containerRecommendation.recommendedMode === "20GP" && (
+                    <span className="villa-export-best-tag">{t("villaBestBadge")}</span>
+                  )}
+                </div>
+                <b>{local(b.containerRecommendation.options.gp20.shippingLocal)}</b>
+                <span className="muted tiny">
+                  {b.containerRecommendation.options.gp20.count}×20GP · {b.containerRecommendation.options.gp20.fillPct}%
+                </span>
+              </div>
+              <div
+                className={`villa-export-mode-box${
+                  b.containerRecommendation.recommendedMode === "40HQ" || b.containerRecommendation.recommendedMode === "MULTI_FCL"
+                    ? " is-best"
+                    : ""
+                }`}
+              >
+                <div className="villa-export-mode-top">
+                  <span>{t("villa40Label")}</span>
+                  {(b.containerRecommendation.recommendedMode === "40HQ" || b.containerRecommendation.recommendedMode === "MULTI_FCL") && (
+                    <span className="villa-export-best-tag">{t("villaBestBadge")}</span>
+                  )}
+                </div>
+                <b>{local(b.containerRecommendation.options.hq40.shippingLocal)}</b>
+                <span className="muted tiny">
+                  {b.containerRecommendation.options.hq40.count}×40HQ · {b.containerRecommendation.options.hq40.fillPct}%
+                </span>
+              </div>
+            </div>
+          </div>
+        )}
+
+        <table className="ex-table villa-export-table">
+          <thead>
+            <tr>
+              <th>{t("villaColFloor")}</th>
+              <th className="num">{t("villaColArea")}</th>
+              <th className="num">{t("villaColFurn")}</th>
+              <th className="num">{t("villaColCab")}</th>
+              <th className="num">{t("villaColStair")}</th>
+              <th className="num">{t("villaColCbm")}</th>
+              <th className="num">{t("villaColSub")}</th>
+            </tr>
+          </thead>
+          <tbody>
+            {b.levelBreakdown.map((lvl) => (
+              <tr key={lvl.code}>
+                <td>
+                  <span className="villa-export-floor-tag">{lvl.code}</span>{" "}
+                  <span>{lvl.label[lang]}</span>
+                </td>
+                <td className="num">{fmtArea(lvl.areaM2, units)}</td>
+                <td className="num">{lvl.itemCount}</td>
+                <td className="num">{lvl.cabinetCount}</td>
+                <td className="num">{lvl.stairLocal > 0 ? local(lvl.stairLocal) : "—"}</td>
+                <td className="num">{lvl.cbm.toFixed(2)} m³</td>
+                <td className="num">
+                  <b>{local(lvl.subtotalLocal)}</b>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+          <tfoot>
+            <tr className="villa-export-total-row">
+              <td>
+                <b>{t("villaTotalRow")}</b> ({b.levelBreakdown.length}F)
+              </td>
+              <td className="num">
+                <b>{fmtArea(b.levelBreakdown.reduce((s, l) => s + l.areaM2, 0), units)}</b>
+              </td>
+              <td className="num">
+                <b>{b.levelBreakdown.reduce((s, l) => s + l.itemCount, 0)}</b>
+              </td>
+              <td className="num">
+                <b>{b.levelBreakdown.reduce((s, l) => s + l.cabinetCount, 0)}</b>
+              </td>
+              <td className="num">
+                <b>{b.stairLocal ? local(b.stairLocal) : "—"}</b>
+              </td>
+              <td className="num">
+                <b>{b.levelBreakdown.reduce((s, l) => s + l.cbm, 0).toFixed(2)} m³</b>
+              </td>
+              <td className="num">
+                <b>{local(b.levelBreakdown.reduce((s, l) => s + l.subtotalLocal, 0))}</b>
+              </td>
+            </tr>
+          </tfoot>
+        </table>
+
+        {floorPackingMarks.length > 0 && (
+          <div className="villa-export-marks" data-testid="villa-export-packing-marks">
+            <div className="villa-export-marks-title">{t("villaMarksTitle")}</div>
+            <div className="villa-export-marks-list">
+              {floorPackingMarks.slice(0, 10).map((mk) => (
+                <span key={mk.packingMark} className={`villa-export-mark-chip ${mk.kind}`}>
+                  <code>{mk.packingMark}</code>
+                  <span>{mk.label}</span>
+                </span>
+              ))}
+            </div>
+          </div>
+        )}
+      </section>
+    ) : null;
+
   const cabinetCount = d.cabinets?.items?.length ?? 0;
   const hasHardDecorOrCustom = Boolean(
     cabinetCount > 0 ||
@@ -349,14 +569,34 @@ export default async function ExportView({ d, langParam, mode, shareToken: token
         <div className="ex-actions no-print">
           <PrintButton label={t("print")} />
           <ExportPlanButtons
-            fp={fp}
+            fp={isMultiLevel && d.levels ? ({ ...fp, levels: d.levels } as typeof fp) : fp}
             lang={lang}
             units={units}
             menuLabel={t("cadMenu")}
             dxfLabel={t("exportDxf")}
             pdfLabel={t("exportMarkedPdf")}
-            packPdfLabel={t("exportPackPdf")}
-            packDxfLabel={t("exportPackDxf")}
+            packPdfLabel={
+              multiSheetSummary
+                ? lang === "zh-Hans"
+                  ? `多层施工图 (${multiSheetSummary.sheetCount} 页 PDF)`
+                  : lang === "zh-Hant"
+                    ? `多層施工圖 (${multiSheetSummary.sheetCount} 頁 PDF)`
+                    : lang === "ja"
+                      ? `多層施工図 (${multiSheetSummary.sheetCount}頁 PDF)`
+                      : `Multi-Floor Pack (${multiSheetSummary.sheetCount}p PDF)`
+                : t("exportPackPdf")
+            }
+            packDxfLabel={
+              multiSheetSummary
+                ? lang === "zh-Hans"
+                  ? "多层施工图 (DXF · 含楼梯/挑空)"
+                  : lang === "zh-Hant"
+                    ? "多層施工圖 (DXF · 含樓梯/挑空)"
+                    : lang === "ja"
+                      ? "多層施工図 (DXF・階段/吹抜)"
+                      : "Multi-Floor Pack (DXF)"
+                : t("exportPackDxf")
+            }
             title={fp.name[lang]}
             filenameBase={owner ? `kanshan-${d.id}` : `kanshan-${fp.id}`}
             placements={d.placements}
@@ -440,6 +680,7 @@ export default async function ExportView({ d, langParam, mode, shareToken: token
               </div>
             </section>
           )}
+          {villaSection}
           {tilingSection}
         </>
       ) : (
@@ -471,6 +712,8 @@ export default async function ExportView({ d, langParam, mode, shareToken: token
             </div>
           </section>
 
+          {villaSection}
+
           {shots.size > 0 && (
             <section>
               <h2>{t("renders")}</h2>
@@ -499,10 +742,11 @@ export default async function ExportView({ d, langParam, mode, shareToken: token
                   <th className="num">{t("sub")}</th>
                 </tr>
               </thead>
-              {rooms.map(({ room, lines }) => (
-                <tbody key={room.id}>
+              {rooms.map(({ key, floorCode, room, lines }) => (
+                <tbody key={key}>
                   <tr className="ex-room">
                     <td colSpan={6}>
+                      {floorCode ? <span className="villa-export-floor-tag">{floorCode}</span> : null}{" "}
                       {room.name[lang]} · {fmtArea(room.area, units)}
                     </td>
                   </tr>

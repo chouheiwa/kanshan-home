@@ -8406,3 +8406,160 @@ picture.kanshan { display: contents; }
   gap: 6px;
   margin-top: 4px;
 }
+
+/* Villa Stage B-2: Delivery Page Multi-Floor Budget & 40HQ Packing Manifest (.villa-export-*) */
+.villa-export-card {
+  margin-top: 22px;
+  padding: 18px 20px;
+  border-radius: 16px;
+  border: 1px solid #CBD5E1;
+  background: linear-gradient(180deg, #FFFFFF 0%, #F8FAFC 100%);
+  box-shadow: 0 8px 24px rgba(15, 23, 42, 0.05);
+}
+.villa-export-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 14px;
+}
+.villa-export-head h2 {
+  margin: 0;
+  font-size: 17px;
+  font-weight: 700;
+  color: #0F172A;
+}
+.villa-export-sub {
+  margin: 4px 0 0;
+  font-size: 12.5px;
+  color: #475569;
+}
+.villa-export-sheet-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: #EFF6FF;
+  border: 1px solid #BFDBFE;
+  color: #1D4ED8;
+  font-size: 11.5px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.villa-export-container {
+  padding: 12px 14px;
+  border-radius: 12px;
+  background: #F1F5F9;
+  border: 1px solid #E2E8F0;
+  margin-bottom: 14px;
+}
+.villa-export-container-headline {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 10px;
+  font-size: 13.5px;
+  color: #0F172A;
+}
+.villa-export-mode-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 9px;
+  border-radius: 999px;
+  background: #0F766E;
+  color: #FFFFFF;
+  font-size: 11.5px;
+  font-weight: 700;
+}
+.villa-export-modes {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: 8px;
+}
+.villa-export-mode-box {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 9px 11px;
+  border-radius: 10px;
+  background: #FFFFFF;
+  border: 1px solid #E2E8F0;
+}
+.villa-export-mode-box.is-best {
+  background: #ECFDF5;
+  border-color: #10B981;
+}
+.villa-export-mode-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: 11.5px;
+  color: #334155;
+  font-weight: 600;
+}
+.villa-export-best-tag {
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: #059669;
+  color: #FFFFFF;
+  font-size: 10px;
+  font-weight: 700;
+}
+.villa-export-table {
+  margin-top: 4px;
+}
+.villa-export-floor-tag {
+  display: inline-block;
+  padding: 1px 6px;
+  border-radius: 5px;
+  background: #E2E8F0;
+  color: #0F172A;
+  font-size: 11px;
+  font-weight: 700;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+.villa-export-total-row td {
+  background: #F8FAFC;
+  border-top: 2px solid #CBD5E1;
+}
+.villa-export-marks {
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px dashed #CBD5E1;
+}
+.villa-export-marks-title {
+  font-size: 12px;
+  font-weight: 600;
+  color: #334155;
+  margin-bottom: 8px;
+}
+.villa-export-marks-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.villa-export-mark-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 9px;
+  border-radius: 8px;
+  border: 1px solid #CBD5E1;
+  background: #FFFFFF;
+  font-size: 11.5px;
+  color: #1E293B;
+}
+.villa-export-mark-chip.cabinet {
+  border-color: #93C5FD;
+  background: #EFF6FF;
+}
+.villa-export-mark-chip code {
+  font-weight: 700;
+  color: #0F766E;
+}
+.villa-export-mark-chip.cabinet code {
+  color: #1D4ED8;
+}

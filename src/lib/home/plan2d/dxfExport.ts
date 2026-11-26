@@ -4,8 +4,10 @@
 
 import { roomInterior } from "../geometry";
 import type { ElectricalPlan } from "../electric/plan";
+import { computeStairGeometry, filterPlacementsForLevel, resolveLevelFloorplan } from "../levels";
+import type { LevelsSettings } from "../levels/types";
 import type { PlumbingPlan } from "../plumbing/plan";
-import type { CatalogItem, Floorplan, Lang, Placement, Pt, Units, WallClue } from "../types";
+import type { CatalogItem, Floorplan, Lang, Placement, Pt, Room, Units, WallClue } from "../types";
 import { fmtArea } from "../units";
 import { computeDimensionChains, computeQuantities } from "./dimensions";
 import { computeWallMitres, fromFloorplan, openingWorldEndpoints, type Plan2DModel } from "./walls";
@@ -32,6 +34,10 @@ export type DxfExportOptions = {
   electrical?: ElectricalPlan;
   /** Optional plumbing plan (emits P-WATER and P-DRAIN layers). */
   plumbing?: PlumbingPlan;
+  /** Optional multi-story levels configuration (emits A-STAIR & A-VOID layers and multi-floor plans). */
+  levels?: LevelsSettings;
+  /** Optional specific level index to export; omit to export all floors side-by-side when levels.enabled. */
+  levelIndex?: number;
   /** Optional drawing title. */
   title?: string;
 };
@@ -48,6 +54,8 @@ const LAYERS: LayerDef[] = [
   { name: "A-WIND", color: 4 },
   { name: "A-DIM", color: 8 },
   { name: "A-FURN", color: 2 },
+  { name: "A-STAIR", color: 30 },
+  { name: "A-VOID", color: 4, linetype: "DASHED" },
   { name: "E-ELEC", color: 30 },
   { name: "E-DATA", color: 6 },
   { name: "P-WATER", color: 5 },
@@ -210,17 +218,249 @@ function furnitureFootprint(p: Placement, item: CatalogItem): Pt[] {
   }));
 }
 
+function dxfFloorCode(levelIndex: number): string {
+  return levelIndex < 0 ? `B${Math.abs(levelIndex)}` : `${levelIndex + 1}F`;
+}
+
+/** Emit 2D architectural staircase symbols (A-STAIR) and double-height void cross-hatching (A-VOID) into a DXF builder. */
+function emitStairsAndVoidsToDxf(
+  dxf: DxfBuilder,
+  levels: LevelsSettings | undefined,
+  levelIndex: number,
+  rooms: Room[],
+  offsetX = 0,
+): void {
+  const sh = (p: Pt): Pt => ({ x: p.x + offsetX, z: p.z });
+
+  if (levels?.enabled) {
+    const lvl = levels.levels.find((l) => l.levelIndex === levelIndex);
+    if (lvl?.stairSpec) {
+      const spec = lvl.stairSpec;
+      const geo = computeStairGeometry(spec, { ceilingHeightM: lvl.ceilingHeightM });
+      if (geo.footprintPolygon.length >= 3) {
+        dxf.lwpolyline("A-STAIR", geo.footprintPolygon.map(sh), true);
+      }
+      if (spec.kind === "spiral") {
+        const innerR = spec.innerRadiusM ?? 0.12;
+        const outerR = spec.outerRadiusM ?? innerR + spec.widthM;
+        dxf.circle("A-STAIR", sh(spec.origin), innerR);
+        dxf.circle("A-STAIR", sh(spec.origin), outerR);
+        const treadCount = Math.max(6, geo.riserCount - 1);
+        const sweepRad = ((spec.totalSweepDeg ?? 360) * Math.PI) / 180;
+        const sign = spec.turnDirection === "left" ? -1 : 1;
+        const baseRad = ((spec.rotationDeg || 0) * Math.PI) / 180;
+        for (let i = 0; i < treadCount; i++) {
+          const theta = baseRad + sign * (i / treadCount) * sweepRad;
+          dxf.line(
+            "A-STAIR",
+            sh({ x: spec.origin.x + Math.cos(theta) * innerR, z: spec.origin.z + Math.sin(theta) * innerR }),
+            sh({ x: spec.origin.x + Math.cos(theta) * outerR, z: spec.origin.z + Math.sin(theta) * outerR }),
+          );
+        }
+        // Diagonal cut-line + UP annotation
+        dxf.line(
+          "A-STAIR",
+          sh({ x: spec.origin.x - outerR * 0.7, z: spec.origin.z - outerR * 0.4 }),
+          sh({ x: spec.origin.x + outerR * 0.7, z: spec.origin.z + outerR * 0.4 }),
+        );
+        dxf.text("A-STAIR", sh({ x: spec.origin.x - 0.3, z: spec.origin.z + outerR + 0.14 }), 0.12, `UP ${geo.riserCount}R`);
+      } else {
+        const treads = geo.boxes.filter((b) => b.kind === "tread");
+        for (const t of treads) {
+          const latX = Math.cos(t.rotY);
+          const latZ = -Math.sin(t.rotY);
+          const hw = t.sx / 2;
+          dxf.line(
+            "A-STAIR",
+            sh({ x: t.cx - latX * hw, z: t.cz - latZ * hw }),
+            sh({ x: t.cx + latX * hw, z: t.cz + latZ * hw }),
+          );
+        }
+        if (treads.length >= 2) {
+          const first = treads[0];
+          const midIdx = Math.min(treads.length - 1, Math.max(1, Math.floor(treads.length * 0.45)));
+          const mid = treads[midIdx];
+          // Diagonal architectural cut-line across mid-flight
+          const latX = Math.cos(mid.rotY);
+          const latZ = -Math.sin(mid.rotY);
+          const fwdX = Math.sin(mid.rotY);
+          const fwdZ = Math.cos(mid.rotY);
+          const hw = mid.sx / 2 + 0.06;
+          dxf.line(
+            "A-STAIR",
+            sh({ x: mid.cx - latX * hw - fwdX * 0.12, z: mid.cz - latZ * hw - fwdZ * 0.12 }),
+            sh({ x: mid.cx + latX * hw + fwdX * 0.12, z: mid.cz + latZ * hw + fwdZ * 0.12 }),
+          );
+          // UP centerline arrow from first tread toward mid tread
+          const fStart = { x: first.cx, z: first.cz };
+          const fEnd = { x: mid.cx, z: mid.cz };
+          dxf.line("A-STAIR", sh(fStart), sh(fEnd));
+          const dx = fEnd.x - fStart.x;
+          const dz = fEnd.z - fStart.z;
+          const len = Math.hypot(dx, dz) || 1;
+          const ux = dx / len;
+          const uz = dz / len;
+          const head = 0.16;
+          dxf.line("A-STAIR", sh(fEnd), sh({ x: fEnd.x - ux * head - uz * head * 0.5, z: fEnd.z - uz * head + ux * head * 0.5 }));
+          dxf.line("A-STAIR", sh(fEnd), sh({ x: fEnd.x - ux * head + uz * head * 0.5, z: fEnd.z - uz * head - ux * head * 0.5 }));
+          dxf.text("A-STAIR", sh({ x: fEnd.x + 0.08, z: fEnd.z }), 0.12, `UP ${geo.riserCount}R`);
+        }
+      }
+    }
+  }
+
+  // Double-height void polygons (explicit levels.voids + room.kind === "void")
+  const voidPolys: Array<{ label: string; poly: Pt[] }> = [];
+  for (const v of levels?.voids ?? []) {
+    if (v.polygon.length < 3) continue;
+    const applies =
+      v.kind === "atrium"
+        ? levelIndex > v.fromLevelIndex && levelIndex <= v.toLevelIndex
+        : levelIndex > v.fromLevelIndex && levelIndex <= v.toLevelIndex;
+    if (applies) {
+      voidPolys.push({ label: v.kind === "atrium" ? "X VOID" : "X STAIRWELL VOID", poly: v.polygon.map(([x, z]) => ({ x, z })) });
+    }
+  }
+  for (const r of rooms) {
+    if (r.kind === "void" && r.polygon.length >= 3) {
+      const c = roomInterior(r.polygon);
+      const dup = voidPolys.some((vp) => {
+        const vc = roomInterior(vp.poly);
+        return Math.hypot(vc.x - c.x, vc.z - c.z) < 0.5;
+      });
+      if (!dup) voidPolys.push({ label: "X VOID", poly: r.polygon });
+    }
+  }
+
+  for (const vp of voidPolys) {
+    dxf.lwpolyline("A-VOID", vp.poly.map(sh), true);
+    const xs = vp.poly.map((p) => p.x);
+    const zs = vp.poly.map((p) => p.z);
+    const minX = Math.min(...xs);
+    const maxX = Math.max(...xs);
+    const minZ = Math.min(...zs);
+    const maxZ = Math.max(...zs);
+    // Architectural X cross-hatch across the void opening
+    dxf.line("A-VOID", sh({ x: minX, z: minZ }), sh({ x: maxX, z: maxZ }));
+    dxf.line("A-VOID", sh({ x: maxX, z: minZ }), sh({ x: minX, z: maxZ }));
+    const c = roomInterior(vp.poly);
+    dxf.text("A-VOID", sh({ x: c.x - 0.3, z: c.z }), 0.13, vp.label);
+  }
+}
+
 /**
- * Export a Floorplan (and optional 2D model, furniture placements, and MEP plans) as ASCII DXF.
+ * Export a Floorplan (and optional 2D model, furniture placements, multi-story stairs/voids, and MEP plans) as ASCII DXF.
  */
-export function exportPlanToDxf(fp: Floorplan & { wallClues?: WallClue[] }, opts: DxfExportOptions = {}): string {
+export function exportPlanToDxf(fp: Floorplan & { wallClues?: WallClue[]; levels?: LevelsSettings }, opts: DxfExportOptions = {}): string {
   const dxfUnit = opts.dxfUnit ?? "mm";
   const lang = opts.lang ?? "en";
   const units = opts.units ?? "metric";
   const includeWindows = opts.includeWindows !== false;
   const includeDimensions = opts.includeDimensions !== false;
+  const effectiveLevels = opts.levels ?? fp.levels;
 
-  const model = opts.model ?? fromFloorplan(fp, { includeInferredWindows: includeWindows });
+  const isMultiFloorAll = Boolean(effectiveLevels?.enabled && effectiveLevels.levels.length > 1 && opts.levelIndex === undefined);
+
+  if (isMultiFloorAll && effectiveLevels) {
+    const dxf = new DxfBuilder(dxfUnit);
+    const sortedLevels = [...effectiveLevels.levels].sort((a, b) => a.levelIndex - b.levelIndex);
+    let offsetX = 0;
+    let totalArea = 0;
+    let totalRooms = 0;
+    let globalMinX = Infinity;
+    let globalMaxX = -Infinity;
+    let globalMinZ = Infinity;
+    let globalMaxZ = -Infinity;
+
+    for (const lvl of sortedLevels) {
+      const lvlFp = resolveLevelFloorplan(fp, effectiveLevels, lvl.levelIndex);
+      const lvlModel = fromFloorplan(lvlFp, { includeInferredWindows: includeWindows });
+      const mitres = computeWallMitres(lvlModel);
+      const wallById = new Map(lvlModel.walls.map((w) => [w.id, w]));
+      const sh = (p: Pt): Pt => ({ x: p.x + offsetX, z: p.z });
+      const fCode = dxfFloorCode(lvl.levelIndex);
+
+      globalMinX = Math.min(globalMinX, lvlFp.bounds.minX + offsetX);
+      globalMaxX = Math.max(globalMaxX, lvlFp.bounds.maxX + offsetX);
+      globalMinZ = Math.min(globalMinZ, lvlFp.bounds.minZ);
+      globalMaxZ = Math.max(globalMaxZ, lvlFp.bounds.maxZ);
+
+      for (const room of lvlModel.rooms) {
+        if (room.polygon.length >= 3) {
+          dxf.lwpolyline("A-ROOM", room.polygon.map(sh), true);
+          const center = roomInterior(room.polygon);
+          const labelName = room.name[lang] || room.name.en || room.id;
+          dxf.text("A-ROOM-TEXT", sh({ x: center.x - 0.35, z: center.z - 0.08 }), 0.18, labelName);
+          dxf.text("A-ROOM-TEXT", sh({ x: center.x - 0.3, z: center.z + 0.18 }), 0.13, fmtArea(room.area, units));
+        }
+      }
+      for (const mitre of mitres) {
+        const wall = wallById.get(mitre.wallId);
+        dxf.lwpolyline(wall?.role === "structural" ? "S-WALL" : "A-WALL", mitre.outline.map(sh), true);
+      }
+      for (const op of lvlModel.openings) {
+        const geom = openingWorldEndpoints(op, lvlModel);
+        if (!geom) continue;
+        if (op.kind === "door") {
+          dxf.point("A-DOOR", sh(geom.center));
+          const swing = op.swingDir ?? 1;
+          const hinge = geom.a;
+          const leafEnd: Pt = { x: hinge.x + geom.nx * swing * op.width, z: hinge.z + geom.nz * swing * op.width };
+          dxf.line("A-DOOR", sh(hinge), sh(leafEnd));
+          const angClosed = (Math.atan2(-(geom.b.z - hinge.z), geom.b.x - hinge.x) * 180) / Math.PI;
+          const angOpen = (Math.atan2(-(leafEnd.z - hinge.z), leafEnd.x - hinge.x) * 180) / Math.PI;
+          const diff = (((angOpen - angClosed) % 360) + 360) % 360;
+          dxf.arc("A-DOOR", sh(hinge), op.width, diff <= 180 ? angClosed : angOpen, diff <= 180 ? angOpen : angClosed);
+        } else {
+          dxf.line("A-WIND", sh(geom.a), sh(geom.b));
+        }
+      }
+      if (includeDimensions) {
+        for (const dim of computeDimensionChains(lvlModel, { units })) {
+          dxf.line("A-DIM", sh(dim.offsetA), sh(dim.offsetB));
+          if (dim.kind !== "interior") {
+            dxf.line("A-DIM", sh(dim.a), sh(dim.offsetA));
+            dxf.line("A-DIM", sh(dim.b), sh(dim.offsetB));
+          }
+          const mid: Pt = { x: (dim.offsetA.x + dim.offsetB.x) / 2, z: (dim.offsetA.z + dim.offsetB.z) / 2 };
+          dxf.text("A-DIM", sh(mid), 0.12, dim.label, dim.orientation === "vertical" ? 90 : 0);
+        }
+      }
+      if (opts.placements?.length && opts.lookup) {
+        for (const p of filterPlacementsForLevel(opts.placements, lvl.levelIndex)) {
+          const item = opts.lookup(p.itemId);
+          if (!item) continue;
+          dxf.lwpolyline("A-FURN", furnitureFootprint(p, item).map(sh), true);
+          dxf.text("A-FURN", sh({ x: p.x - 0.25, z: p.z }), 0.1, item.name[lang] || item.name.en);
+        }
+      }
+      emitStairsAndVoidsToDxf(dxf, effectiveLevels, lvl.levelIndex, lvlModel.rooms, offsetX);
+
+      const lvlQty = computeQuantities(lvlModel);
+      totalArea += lvlQty.totalAreaM2;
+      totalRooms += lvlQty.rooms.length;
+      dxf.text(
+        "A-TITLE",
+        sh({ x: lvlFp.bounds.minX, z: lvlFp.bounds.maxZ + 0.9 }),
+        0.18,
+        `${fCode} | ${lvl.label[lang] || lvl.label.en} | Area: ${fmtArea(lvlQty.totalAreaM2, units)}`,
+      );
+      offsetX += Math.max(4, lvlFp.bounds.maxX - lvlFp.bounds.minX) + 4.0;
+    }
+
+    const titleText = opts.title ?? fp.name[lang] ?? fp.name.en ?? "Kanshan Multi-Floor Plan";
+    dxf.text(
+      "A-TITLE",
+      { x: globalMinX, z: globalMaxZ + 1.55 },
+      0.2,
+      `${titleText} | ${sortedLevels.length} FLOORS | Total Area: ${fmtArea(totalArea, units)} | Rooms: ${totalRooms} | Units: ${dxfUnit}`,
+    );
+    return dxf.build(dxfUnit, { minX: globalMinX, maxX: globalMaxX, minZ: globalMinZ, maxZ: globalMaxZ + 1.5 });
+  }
+
+  const targetLevelIndex = opts.levelIndex ?? effectiveLevels?.activeLevelIndex ?? 0;
+  const resolvedFp = effectiveLevels?.enabled ? resolveLevelFloorplan(fp, effectiveLevels, targetLevelIndex) : fp;
+  const model = opts.model ?? fromFloorplan(resolvedFp, { includeInferredWindows: includeWindows });
   const mitres = computeWallMitres(model);
   const wallById = new Map(model.walls.map((w) => [w.id, w]));
   const dxf = new DxfBuilder(dxfUnit);
@@ -310,7 +550,10 @@ export function exportPlanToDxf(fp: Floorplan & { wallClues?: WallClue[] }, opts
 
   // 5. Furniture placements (when present)
   if (opts.placements?.length && opts.lookup) {
-    for (const p of opts.placements) {
+    const lvlPlacements = effectiveLevels?.enabled
+      ? filterPlacementsForLevel(opts.placements, targetLevelIndex)
+      : opts.placements;
+    for (const p of lvlPlacements) {
       const item = opts.lookup(p.itemId);
       if (!item) continue;
       const box = furnitureFootprint(p, item);
@@ -318,6 +561,9 @@ export function exportPlanToDxf(fp: Floorplan & { wallClues?: WallClue[] }, opts
       dxf.text("A-FURN", { x: p.x - 0.25, z: p.z }, 0.1, item.name[lang] || item.name.en);
     }
   }
+
+  // 5b. Multi-story stairs (A-STAIR) & double-height voids (A-VOID)
+  emitStairsAndVoidsToDxf(dxf, effectiveLevels, targetLevelIndex, model.rooms, 0);
 
   // 6. Electrical MEP layers (when present)
   if (opts.electrical) {
@@ -363,13 +609,13 @@ export function exportPlanToDxf(fp: Floorplan & { wallClues?: WallClue[] }, opts
 
   // 8. Title block footer
   const qty = computeQuantities(model);
-  const titleText = opts.title ?? fp.name[lang] ?? fp.name.en ?? "Kanshan Home Plan";
+  const titleText = opts.title ?? resolvedFp.name[lang] ?? resolvedFp.name.en ?? "Kanshan Home Plan";
   dxf.text(
     "A-TITLE",
-    { x: fp.bounds.minX, z: fp.bounds.maxZ + 1.1 },
+    { x: resolvedFp.bounds.minX, z: resolvedFp.bounds.maxZ + 1.1 },
     0.18,
     `${titleText} | Area: ${fmtArea(qty.totalAreaM2, units)} | Rooms: ${qty.rooms.length} | Units: ${dxfUnit}`,
   );
 
-  return dxf.build(dxfUnit, fp.bounds);
+  return dxf.build(dxfUnit, resolvedFp.bounds);
 }

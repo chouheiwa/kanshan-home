@@ -3,9 +3,23 @@
 import { findItem } from "./catalog";
 import { buildCabinetBom } from "./cabinet"; // Stage 3
 import { BOARD_MATERIAL_LABEL, CABINET_KIND_LABEL, DOOR_STYLE_LABEL, HARDWARE_TIER_LABEL } from "./cabinet/presets"; // Stage 3
+import { findEstateFloorplan } from "./estateLibrary";
+import { findVillaTemplate } from "./levels";
 import { CN_NAME, findMarket } from "./markets";
+import { PRESETS } from "./presets";
 import { factoryRequirements } from "./rules";
-import type { CatalogItem, Design, Household, Market, RfqSnapshot, RfqSnapshotLine } from "./types";
+import type { CatalogItem, Design, Floorplan, Household, Market, RfqSnapshot, RfqSnapshotLine, Room } from "./types";
+
+function resolveRfqFloorplan(d: Design): Floorplan | undefined {
+  if (d.awaitingFloorplan) return undefined;
+  if (d.importedFloorplan) return d.importedFloorplan;
+  if (!d.floorplanId) return undefined;
+  return (
+    findVillaTemplate(d.floorplanId)?.baseFloorplan ??
+    PRESETS.find((p) => p.id === d.floorplanId) ??
+    findEstateFloorplan(d.floorplanId)
+  );
+}
 
 const TERMS: [string, string][] = [
   ["梳化", "沙发"],
@@ -76,8 +90,112 @@ const MATERIAL: [RegExp, string][] = [
 ];
 export const materialCN = (m: string) => MATERIAL.reduce((s, [re, to]) => s.replace(re, to), m);
 
-export type RfqLine = { item: CatalogItem; nameCN: string; qty: number; target: number };
+export type RfqLine = {
+  item: CatalogItem;
+  nameCN: string;
+  qty: number;
+  target: number;
+  levelIndex?: number;
+  floorCode?: string;
+  packingMark?: string;
+  packingMarks?: string[];
+};
 export type Rfq = { no: string; factory: string; city: string; lines: RfqLine[]; requirements: string[]; leadDays: number; text: string };
+
+export function rfqFloorCode(levelIndex?: number): string {
+  const idx = levelIndex ?? 0;
+  return idx < 0 ? `B${Math.abs(idx)}` : `${idx + 1}F`;
+}
+
+function compactRoomLabelCN(room?: Room): string {
+  const raw = (room?.name["zh-Hans"] || room?.name.en || "通用区").trim();
+  // Strip redundant floor prefix like "1F " / "二层" / "B1 " to avoid "2F-2F主卧-F01"
+  const stripped = raw
+    .replace(/^(?:B\d+|\d+F|一层|二层|三层|四层|地下室|地下|阁楼层)\s*[·・\-_/ ]*/i, "")
+    .replace(/[\s/\\|()（）]+/g, "")
+    .slice(0, 8);
+  return stripped || raw.replace(/\s+/g, "").slice(0, 8) || "通用区";
+}
+
+function findRoomForLevel(d: Design, roomId: string | undefined, levelIndex: number, baseFp?: Floorplan): Room | undefined {
+  if (!roomId) return undefined;
+  const lvl = d.levels?.levels?.find((l) => l.levelIndex === levelIndex);
+  const fromLvl = lvl?.rooms?.find((r) => r.id === roomId);
+  if (fromLvl) return fromLvl;
+  for (const l of d.levels?.levels ?? []) {
+    const hit = l.rooms?.find((r) => r.id === roomId);
+    if (hit) return hit;
+  }
+  return baseFp?.rooms.find((r) => r.id === roomId);
+}
+
+export function formatFloorPackingMark(
+  levelIndex: number | undefined,
+  roomLabelCN: string,
+  prefix: "F" | "CAB",
+  seqNo: number,
+): string {
+  const floor = rfqFloorCode(levelIndex);
+  const room = roomLabelCN.replace(/[-\s,]+/g, "").slice(0, 8) || "通用区";
+  return `${floor}-${room}-${prefix}${String(seqNo).padStart(2, "0")}`;
+}
+
+export type FloorPackingMarkEntry = {
+  levelIndex: number;
+  floorCode: string;
+  roomNameCN: string;
+  packingMark: string;
+  label: string;
+  kind: "furniture" | "cabinet";
+};
+
+/** Collect sorted floor-tagged packing marks across all furniture placements & custom cabinets (B1 → 1F → 2F → 3F). */
+export function collectFloorPackingMarks(d: Design): FloorPackingMarkEntry[] {
+  const baseFp = resolveRfqFloorplan(d);
+  const out: FloorPackingMarkEntry[] = [];
+
+  const sortedPlacements = [...d.placements].sort((a, b) => {
+    const la = a.levelIndex ?? 0;
+    const lb = b.levelIndex ?? 0;
+    return la !== lb ? la - lb : a.roomId.localeCompare(b.roomId) || a.itemId.localeCompare(b.itemId);
+  });
+  let furnSeq = 1;
+  for (const p of sortedPlacements) {
+    const it = findItem(p.itemId);
+    if (!it) continue;
+    const lvlIdx = p.levelIndex ?? 0;
+    const roomNameCN = compactRoomLabelCN(findRoomForLevel(d, p.roomId, lvlIdx, baseFp));
+    out.push({
+      levelIndex: lvlIdx,
+      floorCode: rfqFloorCode(lvlIdx),
+      roomNameCN,
+      packingMark: formatFloorPackingMark(lvlIdx, roomNameCN, "F", furnSeq++),
+      label: it.name["zh-Hans"] ?? zhCN(it.name["zh-Hant"]),
+      kind: "furniture",
+    });
+  }
+
+  const sortedCabs = [...(d.cabinets?.items ?? [])].sort((a, b) => {
+    const la = a.levelIndex ?? 0;
+    const lb = b.levelIndex ?? 0;
+    return la !== lb ? la - lb : (a.roomId ?? "").localeCompare(b.roomId ?? "") || a.id.localeCompare(b.id);
+  });
+  let cabSeq = 1;
+  for (const cab of sortedCabs) {
+    const lvlIdx = cab.levelIndex ?? 0;
+    const roomNameCN = compactRoomLabelCN(findRoomForLevel(d, cab.roomId, lvlIdx, baseFp));
+    out.push({
+      levelIndex: lvlIdx,
+      floorCode: rfqFloorCode(lvlIdx),
+      roomNameCN,
+      packingMark: formatFloorPackingMark(lvlIdx, roomNameCN, "CAB", cabSeq++),
+      label: cab.name || CABINET_KIND_LABEL[cab.kind]["zh-Hans"],
+      kind: "cabinet",
+    });
+  }
+
+  return out.sort((a, b) => a.levelIndex - b.levelIndex || (a.kind === b.kind ? 0 : a.kind === "cabinet" ? -1 : 1));
+}
 
 /** 目标价：示意出厂价打九二折，取整到 10 元，给业主留出议价空间 */
 export const targetPrice = (it: CatalogItem) => Math.round((it.priceCny * 0.92) / 10) * 10;
@@ -97,16 +215,69 @@ export const rfqNo = (designId: string, i: number) => `RFQ-${designTag(designId)
 
 export function buildRfqs(d: Design, opts: { replyUrl?: (no: string) => string } = {}): Rfq[] {
   const m = findMarket(d.market)!;
-  const qty = new Map<string, number>();
-  for (const p of d.placements) qty.set(p.itemId, (qty.get(p.itemId) ?? 0) + 1);
+  const isMultiLevel = Boolean(d.levels?.enabled && d.levels.levels.length > 1);
+  const baseFp = resolveRfqFloorplan(d);
   const byFactory = new Map<string, RfqLine[]>();
-  for (const [id, n] of qty) {
-    const it = findItem(id);
-    if (!it) continue;
-    const list = byFactory.get(it.factory) ?? [];
-    list.push({ item: it, nameCN: it.name["zh-Hans"] ?? zhCN(it.name["zh-Hant"]), qty: n, target: targetPrice(it) });
-    byFactory.set(it.factory, list);
+
+  if (!isMultiLevel) {
+    const qty = new Map<string, number>();
+    for (const p of d.placements) qty.set(p.itemId, (qty.get(p.itemId) ?? 0) + 1);
+    for (const [id, n] of qty) {
+      const it = findItem(id);
+      if (!it) continue;
+      const list = byFactory.get(it.factory) ?? [];
+      list.push({ item: it, nameCN: it.name["zh-Hans"] ?? zhCN(it.name["zh-Hant"]), qty: n, target: targetPrice(it) });
+      byFactory.set(it.factory, list);
+    }
+  } else {
+    // Group per (itemId, levelIndex) and sort strictly by floor (B1 → 1F → 2F → 3F) with explicit Floor Packing Marks
+    const sortedPlacements = [...d.placements].sort((a, b) => {
+      const la = a.levelIndex ?? 0;
+      const lb = b.levelIndex ?? 0;
+      return la !== lb ? la - lb : a.roomId.localeCompare(b.roomId) || a.itemId.localeCompare(b.itemId);
+    });
+    const seqByFactory = new Map<string, number>();
+    const grouped = new Map<
+      string,
+      { item: CatalogItem; levelIndex: number; floorCode: string; qty: number; packingMarks: string[] }
+    >();
+    for (const p of sortedPlacements) {
+      const it = findItem(p.itemId);
+      if (!it) continue;
+      const lvlIdx = p.levelIndex ?? 0;
+      const floorCode = rfqFloorCode(lvlIdx);
+      const roomCN = compactRoomLabelCN(findRoomForLevel(d, p.roomId, lvlIdx, baseFp));
+      const seq = (seqByFactory.get(it.factory) ?? 0) + 1;
+      seqByFactory.set(it.factory, seq);
+      const mark = formatFloorPackingMark(lvlIdx, roomCN, "F", seq);
+      const key = `${it.factory}||${lvlIdx}||${it.id}`;
+      const existing = grouped.get(key);
+      if (existing) {
+        existing.qty += 1;
+        existing.packingMarks.push(mark);
+      } else {
+        grouped.set(key, { item: it, levelIndex: lvlIdx, floorCode, qty: 1, packingMarks: [mark] });
+      }
+    }
+    for (const g of grouped.values()) {
+      const list = byFactory.get(g.item.factory) ?? [];
+      list.push({
+        item: g.item,
+        nameCN: g.item.name["zh-Hans"] ?? zhCN(g.item.name["zh-Hant"]),
+        qty: g.qty,
+        target: targetPrice(g.item),
+        levelIndex: g.levelIndex,
+        floorCode: g.floorCode,
+        packingMark: g.packingMarks[0],
+        packingMarks: g.packingMarks,
+      });
+      byFactory.set(g.item.factory, list);
+    }
+    for (const list of byFactory.values()) {
+      list.sort((a, b) => (a.levelIndex ?? 0) - (b.levelIndex ?? 0) || (a.packingMark ?? "").localeCompare(b.packingMark ?? ""));
+    }
   }
+
   let i = 0;
   const out: Rfq[] = [...byFactory].map(([factory, lines]) => {
     i++;
@@ -116,9 +287,15 @@ export function buildRfqs(d: Design, opts: { replyUrl?: (no: string) => string }
     const wood = lines.some((l) => /oak|walnut|pine|beech|ash|wood/i.test(l.item.material));
     const electric = lines.filter((l) => l.item.electric);
     const humid = m.humid;
+    const sampleMarks = lines.map((l) => l.packingMark).filter(Boolean).slice(0, 3).join(" / ");
     const req = [
       `交期：请确认 ${lead} 天内可出货（以收到定金起算），并注明大货生产周期。`,
       "包装：出口五层瓦楞纸箱 + 护角 + 珍珠棉；单件毛重超过 30kg 或易碎件加打木架。请提供每箱尺寸、毛重和体积（装箱单）。",
+      ...(isMultiLevel
+        ? [
+            `分层分箱唛头：本单为多层住宅，请严格按楼层（B1→1F→2F→3F）分箱并在外箱四面张贴「楼层-房间-箱号」大字唛头（如 ${sampleMarks || "1F-客厅-F01 / 2F-主卧-F02"}），方便海外现场直接搬运入层。`,
+          ]
+        : []),
       "木质包装（托盘、木架）须符合 ISPM-15，经热处理或熏蒸并带 IPPC 标识，否则目的港可能拒收。",
       ...(wood ? [`实木件：目的地${humid ? "湿热" : "气候与国内不同"}，请控制含水率在 10%–12%，并说明防开裂处理和油漆类型（是否为 E0/E1 环保级）。`] : []),
       ...electric.map(
@@ -131,16 +308,21 @@ export function buildRfqs(d: Design, opts: { replyUrl?: (no: string) => string }
       "报价请包含：含税出厂单价、起订量（MOQ）、包装尺寸与体积、付款方式（建议 30% 定金，70% 验货合格后付清）、报价有效期，以及面料/木色小样。",
       ...(opts.replyUrl ? [`在线回价：请打开 ${opts.replyUrl(no)} 逐项填写单价和条件（也可以直接回复微信）。`] : []),
     ];
+    const tableHeader = isMultiLevel
+      ? "序号 | 楼层分箱唛头 | 型号 | 品名 | 规格（宽×深×高 cm） | 材质 | 数量 | 目标出厂价（元/件）"
+      : "序号 | 型号 | 品名 | 规格（宽×深×高 cm） | 材质 | 数量 | 目标出厂价（元/件）";
+    const tableRows = lines.map((l, k) =>
+      isMultiLevel
+        ? `${k + 1} | ${l.packingMark ?? rfqFloorCode(l.levelIndex)} | ${l.item.id} | ${l.nameCN} | ${Math.round(l.item.w * 100)}×${Math.round(l.item.d * 100)}×${Math.round(l.item.h * 100)} | ${materialCN(l.item.material)} | ${l.qty} | ${l.target}`
+        : `${k + 1} | ${l.item.id} | ${l.nameCN} | ${Math.round(l.item.w * 100)}×${Math.round(l.item.d * 100)}×${Math.round(l.item.h * 100)} | ${materialCN(l.item.material)} | ${l.qty} | ${l.target}`,
+    );
     const text = [
       `【询价单】${no}`,
       `致：${factory.replace(" (sample)", "")}（${city}）`,
-      `项目：海外业主整屋家具配套，目的地 ${CN_NAME[m.code] ?? m.code}，总数量 ${lines.reduce((s, l) => s + l.qty, 0)} 件`,
+      `项目：海外业主${isMultiLevel ? "多层整栋" : "整屋"}家具配套，目的地 ${CN_NAME[m.code] ?? m.code}，总数量 ${lines.reduce((s, l) => s + l.qty, 0)} 件`,
       "",
-      "序号 | 型号 | 品名 | 规格（宽×深×高 cm） | 材质 | 数量 | 目标出厂价（元/件）",
-      ...lines.map(
-        (l, k) =>
-          `${k + 1} | ${l.item.id} | ${l.nameCN} | ${Math.round(l.item.w * 100)}×${Math.round(l.item.d * 100)}×${Math.round(l.item.h * 100)} | ${materialCN(l.item.material)} | ${l.qty} | ${l.target}`,
-      ),
+      tableHeader,
+      ...tableRows,
       "",
       "要求：",
       ...req.map((r, k) => `${k + 1}. ${r}`),
@@ -176,19 +358,34 @@ function cabinetMaterialTag(m: string): string {
 export function buildCabinetRfq(d: Design, index: number, opts: { replyUrl?: (no: string) => string } = {}): Rfq | null {
   if (!d.cabinets?.items?.length) return null;
   const m = findMarket(d.market)!;
+  const isMultiLevel = Boolean(d.levels?.enabled && d.levels.levels.length > 1);
+  const baseFp = resolveRfqFloorplan(d);
   const bom = buildCabinetBom(d.cabinets, d.market);
   const no = rfqNo(d.id, index);
   const city = "佛山顺德";
   const lead = 25;
   const totalExp = bom.decompositions.reduce((s, dec) => s + dec.expandedPanelAreaM2, 0) || 1;
 
-  const lines: RfqLine[] = bom.decompositions.map((dec) => {
+  // Sort multi-story cabinets by floor ascending (B1 → 1F → 2F → 3F)
+  const orderedDecomps = isMultiLevel
+    ? [...bom.decompositions].sort((a, b) => {
+        const la = a.spec.levelIndex ?? 0;
+        const lb = b.spec.levelIndex ?? 0;
+        return la !== lb ? la - lb : (a.spec.roomId ?? "").localeCompare(b.spec.roomId ?? "") || a.spec.id.localeCompare(b.spec.id);
+      })
+    : bom.decompositions;
+
+  const lines: RfqLine[] = orderedDecomps.map((dec, idx) => {
     const share = dec.expandedPanelAreaM2 / totalExp;
     const priceCny = Math.max(200, Math.round((bom.cost.factoryDirectCny * share) / 10) * 10);
     const cbm = Math.max(0.05, Math.round(bom.flatPackCbm * share * 100) / 100);
     const kindCN = CABINET_KIND_LABEL[dec.spec.kind]["zh-Hans"];
     const nameCN = dec.spec.name ? `${kindCN}（${dec.spec.name}）` : `${kindCN} ${Math.round(dec.spec.widthMm / 10)}cm`;
     const id = `CAB-CUSTOM-${dec.spec.id.toUpperCase()}`;
+    const lvlIdx = dec.spec.levelIndex ?? 0;
+    const floorCode = rfqFloorCode(lvlIdx);
+    const roomCN = compactRoomLabelCN(findRoomForLevel(d, dec.spec.roomId, lvlIdx, baseFp));
+    const packingMark = isMultiLevel ? formatFloorPackingMark(lvlIdx, roomCN, "CAB", idx + 1) : undefined;
     const item: CatalogItem = {
       id,
       category: dec.spec.kind === "wardrobe" ? "wardrobe" : "cabinet",
@@ -212,19 +409,26 @@ export function buildCabinetRfq(d: Design, index: number, opts: { replyUrl?: (no
       cbm,
       wallAligned: true,
     };
-    return { item, nameCN, qty: 1, target: targetPrice(item) };
+    return {
+      item,
+      nameCN,
+      qty: 1,
+      target: targetPrice(item),
+      ...(isMultiLevel ? { levelIndex: lvlIdx, floorCode, packingMark, packingMarks: [packingMark!] } : {}),
+    };
   });
 
   const boardFmt = bom.layout.boardFormat;
   const hwText = bom.hardwareSummary
     .map((h) => `${h.label["zh-Hans"]}×${h.qty}${h.unit["zh-Hans"]}`)
     .join("，");
-  const specSummary = bom.settings.items
+  const specSummary = orderedDecomps
     .map(
-      (c, idx) =>
-        `#${idx + 1} ${CABINET_KIND_LABEL[c.kind]["zh-Hans"]}（${BOARD_MATERIAL_LABEL[c.material]["zh-Hans"]} / ${DOOR_STYLE_LABEL[c.doorStyle]["zh-Hans"]} / ${HARDWARE_TIER_LABEL[c.hardwareTier]["zh-Hans"]} / 背板 ${c.backThicknessMm}mm）`,
+      (dec, idx) =>
+        `#${idx + 1}${isMultiLevel ? `[${lines[idx].packingMark}] ` : " "}${CABINET_KIND_LABEL[dec.spec.kind]["zh-Hans"]}（${BOARD_MATERIAL_LABEL[dec.spec.material]["zh-Hans"]} / ${DOOR_STYLE_LABEL[dec.spec.doorStyle]["zh-Hans"]} / ${HARDWARE_TIER_LABEL[dec.spec.hardwareTier]["zh-Hans"]} / 背板 ${dec.spec.backThicknessMm}mm）`,
     )
     .join("；");
+  const sampleCabMarks = lines.map((l) => l.packingMark).filter(Boolean).slice(0, 3).join(" / ");
 
   const req = [
     `板材开料：按 ${boardFmt.widthMm}×${boardFmt.lengthMm}mm 原板排料共需 ${bom.totalSheets} 张（柜体 ${bom.layout.byGroup.carcass.sheets} 张 / 门板 ${bom.layout.byGroup.door.sheets} 张 / 背板 ${bom.layout.byGroup.back.sheets} 张，利用率 ${bom.layout.overallUtilizationPct}%），随单附 DXF 排料图与 CSV 板件清单。`,
@@ -232,20 +436,31 @@ export function buildCabinetRfq(d: Design, index: number, opts: { replyUrl?: (no
     `五金明细：${hwText || "按标准缓冲五金配套"}。`,
     `工艺配置：${specSummary}。`,
     `平板出口包装：预估平放打包装箱体积约 ${bom.flatPackCbm} m³、毛重约 ${bom.flatPackWeightKg} kg；每块板件贴编号标签，出口五层纸箱 + 珍珠棉 + 护角，外加免熏蒸木架（ISPM-15 / IPPC 标识）。`,
+    ...(isMultiLevel
+      ? [
+          `分层分箱唛头：本单为多层别墅/一户建定制，请严格按楼层（B1→1F→2F→3F）分开打托打包，每件板件标签与外箱四面标明楼层分箱唛头（如 ${sampleCabMarks || "1F-客餐厅-CAB01 / 2F-主卧-CAB02"}），方便海外团队到场直达楼层安装。`,
+        ]
+      : []),
     `交期与验货：请确认 ${lead} 天内完成开料封边并试装拍照验货，送至广州/佛山拼箱集货仓。`,
     ...(opts.replyUrl ? [`在线回价：请打开 ${opts.replyUrl(no)} 逐项填写单价和条件（也可以直接回复微信）。`] : []),
   ];
 
+  const cabTableHeader = isMultiLevel
+    ? "序号 | 楼层分箱唛头 | 型号 | 品名 | 规格（宽×深×高 cm） | 材质 | 数量 | 目标出厂价（元/组）"
+    : "序号 | 型号 | 品名 | 规格（宽×深×高 cm） | 材质 | 数量 | 目标出厂价（元/组）";
+  const cabTableRows = lines.map((l, k) =>
+    isMultiLevel
+      ? `${k + 1} | ${l.packingMark ?? rfqFloorCode(l.levelIndex)} | ${l.item.id} | ${l.nameCN} | ${Math.round(l.item.w * 100)}×${Math.round(l.item.d * 100)}×${Math.round(l.item.h * 100)} | ${materialCN(l.item.material)} | ${l.qty} | ${l.target}`
+      : `${k + 1} | ${l.item.id} | ${l.nameCN} | ${Math.round(l.item.w * 100)}×${Math.round(l.item.d * 100)}×${Math.round(l.item.h * 100)} | ${materialCN(l.item.material)} | ${l.qty} | ${l.target}`,
+  );
+
   const text = [
     `【定制柜体询价单】${no}`,
     `致：${CABINET_FACTORY_NAME}（${city}）`,
-    `项目：海外业主全屋定制柜体（平板拆装），目的地 ${CN_NAME[m.code] ?? m.code}，共 ${lines.length} 组柜体 / ${bom.totalPanels} 块板件 / ${bom.totalSheets} 张原板`,
+    `项目：海外业主${isMultiLevel ? "多层整栋" : "全屋"}定制柜体（平板拆装），目的地 ${CN_NAME[m.code] ?? m.code}，共 ${lines.length} 组柜体 / ${bom.totalPanels} 块板件 / ${bom.totalSheets} 张原板`,
     "",
-    "序号 | 型号 | 品名 | 规格（宽×深×高 cm） | 材质 | 数量 | 目标出厂价（元/组）",
-    ...lines.map(
-      (l, k) =>
-        `${k + 1} | ${l.item.id} | ${l.nameCN} | ${Math.round(l.item.w * 100)}×${Math.round(l.item.d * 100)}×${Math.round(l.item.h * 100)} | ${materialCN(l.item.material)} | ${l.qty} | ${l.target}`,
-    ),
+    cabTableHeader,
+    ...cabTableRows,
     "",
     "定制生产与出口包装要求：",
     ...req.map((r, k) => `${k + 1}. ${r}`),

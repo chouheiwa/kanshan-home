@@ -10,12 +10,20 @@ import {
   computeStairGeometry,
   createDuplexTemplate,
   defaultStairForFloorplan,
+  LEVEL_VIEW_MODES,
   mergeLevelsSettings,
+  resolveLevelFloorplan,
+  ROOF_MATERIALS,
+  ROOF_STYLES,
   STAIR_KINDS,
   STAIR_MATERIALS,
   summarizeMultiLevel,
+  type LevelViewMode,
+  type RoofMaterial,
+  type RoofStyle,
   type StairKind,
   type StairMaterial,
+  type VoidPolygon,
 } from "../levels";
 import type { ChatArtifact, Design } from "../types";
 import { fmtArea, fmtDims, fmtLen, unitsOf } from "../units";
@@ -131,21 +139,40 @@ export const OPENINGS_LEVELS_TOOL_DEFS: ToolDef[] = [
     function: {
       name: "add_level_staircase",
       description:
-        "Configure a multi-level duplex/villa floorplan (1F/2F/optional B1 basement) and a deterministic parametric staircase (straight, l_shaped, or u_shaped), run the Blondel comfort & safety check (2h + b in 600–630 mm, max riser <= 185 mm, min tread >= 250 mm, headroom >= 2.0 m, household handrail rule), and check vertical plumbing riser alignment between floors.",
+        "Configure a multi-level duplex/townhouse/villa/Ikkodate floorplan (B1/1F/2F/3F): add or update a parametric staircase (straight, l_shaped, u_shaped, or spiral) on ANY floor level, toggle double-height atrium voids, switch roof style (flat, gable, terrace), or switch 3D view mode (single, stacked, exploded). Runs Blondel comfort & headroom checks and vertical plumbing riser alignment.",
       parameters: {
         type: "object",
         properties: {
-          enable_duplex: { type: "boolean", description: "Enable multi-level duplex mode (default true)" },
+          enable_duplex: { type: "boolean", description: "Enable multi-level mode (default true)" },
           include_basement: { type: "boolean", description: "Also include Basement B1 level (default false)" },
-          active_level_index: { type: "number", description: "Floor level to switch to (-1 = B1, 0 = 1F, 1 = 2F)" },
+          level_index: { type: "number", description: "Target floor level index to place/update the staircase on (-1 = B1, 0 = 1F, 1 = 2F, 2 = 3F; defaults to 0)" },
+          floor_label: { type: "string", description: "Optional floor label shortcut ('B1', '1F', '2F', '3F') for the target level" },
+          active_level_index: { type: "number", description: "Floor level to switch active editing view to (-1 = B1, 0 = 1F, 1 = 2F, 2 = 3F)" },
           stair_kind: { type: "string", enum: STAIR_KINDS, description: "Staircase shape: straight, l_shaped, u_shaped, or spiral" },
           width_m: { type: "number", description: "Clear stair width in metres (0.75–1.8, default 1.0)" },
           floor_to_floor_m: { type: "number", description: "Floor-to-floor vertical rise in metres (2.4–4.5, default 3.0)" },
           target_riser_mm: { type: "number", description: "Target riser height h in mm (140–210, default 168)" },
           tread_depth_mm: { type: "number", description: "Tread going depth b in mm (220–340, default 280)" },
+          inner_radius_m: { type: "number", description: "Spiral staircase core column radius in metres (0.08–0.35, default 0.12)" },
+          outer_radius_m: { type: "number", description: "Spiral staircase outer radius in metres (0.75–2.2)" },
+          total_sweep_deg: { type: "number", description: "Spiral staircase angular sweep in degrees (180–540, default 360)" },
           turn_direction: { type: "string", enum: ["left", "right"] },
           has_handrail: { type: "boolean", description: "Include 900 mm continuous handrail (default true)" },
           material: { type: "string", enum: STAIR_MATERIALS },
+          double_height_void: { type: "boolean", description: "Toggle a double-height atrium void above the living/atrium zone on/off" },
+          void_action: { type: "string", enum: ["add", "remove", "clear"], description: "Explicitly add, remove, or clear double-height voids" },
+          void_id: { type: "string", description: "Void ID to add or remove" },
+          void_label: { type: "string", description: "Custom label for an added void" },
+          void_kind: { type: "string", enum: ["atrium", "stairwell"], description: "Void type (default 'atrium')" },
+          void_from_level_index: { type: "number", description: "Lower floor level of the void (default 0)" },
+          void_to_level_index: { type: "number", description: "Upper floor level cut by the void (default 1)" },
+          void_rect: { type: "array", items: { type: "number" }, description: "Optional [minX, minZ, maxX, maxZ] world-space rectangle for the void" },
+          roof_style: { type: "string", enum: ROOF_STYLES, description: "Switch villa roof style: flat, gable, or terrace" },
+          roof_material: { type: "string", enum: ROOF_MATERIALS, description: "Roof finish material" },
+          roof_ridge_height_m: { type: "number", description: "Gable roof ridge height in metres (0–5.0)" },
+          roof_overhang_m: { type: "number", description: "Roof eaves overhang in metres (0–1.8)" },
+          view_mode: { type: "string", enum: LEVEL_VIEW_MODES, description: "Switch 3D multi-floor view mode: single, stacked, or exploded" },
+          show_exterior_shell: { type: "boolean", description: "Show/hide exterior courtyard, facade & roof shell in 3D" },
         },
       },
     },
@@ -323,18 +350,42 @@ export function runOpeningsLevelsTool(
     };
   }
 
-  // add_level_staircase
+  // add_level_staircase (supports ANY floor level, spiral stairs, double-height voids, roof style & 3D view mode)
   if (!fp) {
     return { ok: false, summary: "needs a floor plan", data: { error: "Upload a floor plan first before configuring multi-level floors & staircases." } };
   }
-  const stairKind: StairKind = STAIR_KINDS.includes(str("stair_kind") as StairKind) ? (str("stair_kind") as StairKind) : "l_shaped";
+
+  const normalizeStairKind = (raw?: string): StairKind | undefined => {
+    if (!raw) return undefined;
+    if (raw === "l_turn") return "l_shaped";
+    if (raw === "u_turn") return "u_shaped";
+    return STAIR_KINDS.includes(raw as StairKind) ? (raw as StairKind) : undefined;
+  };
+
+  const parseFloorLabel = (raw?: string): number | undefined => {
+    if (!raw) return undefined;
+    const s = raw.trim().toUpperCase();
+    const bMatch = s.match(/^B(\d+)$/);
+    if (bMatch) return -Number(bMatch[1]);
+    const fMatch = s.match(/^(\d+)F$/) ?? s.match(/^F(\d+)$/);
+    if (fMatch) return Number(fMatch[1]) - 1;
+    if (/地下/.test(raw)) return -1;
+    if (/一层|一樓|1階/.test(raw)) return 0;
+    if (/二层|二樓|2階/.test(raw)) return 1;
+    if (/三层|三樓|3階/.test(raw)) return 2;
+    return undefined;
+  };
+
+  const requestedStairKind = normalizeStairKind(str("stair_kind"));
+  const stairKind: StairKind = requestedStairKind ?? "l_shaped";
   const includeBasement = bool("include_basement") ?? false;
+  const hasExistingMulti = Boolean(d.levels?.enabled && d.levels.levels.length >= 2);
   const floorToFloorM = num("floor_to_floor_m") ?? 3.0;
   const ceilingHeightM = Math.max(2.3, Math.round((floorToFloorM - 0.18) * 100) / 100);
 
   let nextLevels =
-    d.levels?.enabled && d.levels.levels.length >= 2 && !includeBasement
-      ? structuredClone(d.levels)
+    hasExistingMulti && (!includeBasement || d.levels!.levels.some((l) => l.levelIndex === -1))
+      ? structuredClone(d.levels!)
       : createDuplexTemplate(fp, { ceilingHeightM, stairKind, includeBasement });
 
   if (bool("enable_duplex") === false) {
@@ -343,45 +394,178 @@ export function runOpeningsLevelsTool(
     nextLevels.enabled = true;
   }
 
-  const targetLevelIdx = num("active_level_index");
-  if (targetLevelIdx !== undefined && nextLevels.levels.some((l) => l.levelIndex === Math.round(targetLevelIdx))) {
-    nextLevels.activeLevelIndex = Math.round(targetLevelIdx);
+  // Switch 3D view mode & exterior shell visibility
+  const reqViewMode = str("view_mode");
+  if (reqViewMode && LEVEL_VIEW_MODES.includes(reqViewMode as LevelViewMode)) {
+    nextLevels.viewMode = reqViewMode as LevelViewMode;
+    nextLevels.showStacked3D = reqViewMode !== "single";
+  }
+  if (bool("show_exterior_shell") !== undefined) {
+    nextLevels.showExteriorShell = bool("show_exterior_shell")!;
   }
 
-  // Update ground-floor (level 0) ascending staircase spec
-  const lvl0 = nextLevels.levels.find((l) => l.levelIndex === 0) ?? nextLevels.levels[0];
-  if (lvl0) {
-    const baseStair = lvl0.stairSpec ?? defaultStairForFloorplan(fp, { kind: stairKind, floorToFloorM });
-    lvl0.stairSpec = {
+  // Configure roof style / material / ridge height / overhang
+  const reqRoofStyle = str("roof_style");
+  const reqRoofMat = str("roof_material");
+  if (
+    (reqRoofStyle && ROOF_STYLES.includes(reqRoofStyle as RoofStyle)) ||
+    (reqRoofMat && ROOF_MATERIALS.includes(reqRoofMat as RoofMaterial)) ||
+    num("roof_ridge_height_m") !== undefined ||
+    num("roof_overhang_m") !== undefined
+  ) {
+    const prevRoof = nextLevels.roof ?? {
+      style: "flat" as RoofStyle,
+      ridgeHeightM: 1.4,
+      overhangM: 0.4,
+      material: "concrete_deck" as RoofMaterial,
+    };
+    const nextStyle: RoofStyle =
+      reqRoofStyle && ROOF_STYLES.includes(reqRoofStyle as RoofStyle) ? (reqRoofStyle as RoofStyle) : prevRoof.style;
+    const defaultMatForStyle: RoofMaterial =
+      nextStyle === "gable" ? "metal_seam" : nextStyle === "terrace" ? "concrete_deck" : prevRoof.material;
+    nextLevels.roof = {
+      style: nextStyle,
+      ridgeHeightM:
+        num("roof_ridge_height_m") ?? (nextStyle === "gable" ? Math.max(1.4, prevRoof.ridgeHeightM || 1.8) : nextStyle === "flat" ? 0.3 : 0.9),
+      overhangM: num("roof_overhang_m") ?? prevRoof.overhangM ?? 0.4,
+      material:
+        reqRoofMat && ROOF_MATERIALS.includes(reqRoofMat as RoofMaterial) ? (reqRoofMat as RoofMaterial) : defaultMatForStyle,
+    };
+  }
+
+  // Resolve target level for stair configuration (any existing level: B1 / 1F / 2F / 3F)
+  const explicitStairLevel = num("level_index") !== undefined ? Math.round(num("level_index")!) : parseFloorLabel(str("floor_label"));
+  const targetStairLevelIdx = explicitStairLevel ?? 0;
+
+  const targetActiveIdx = num("active_level_index");
+  if (targetActiveIdx !== undefined && nextLevels.levels.some((l) => l.levelIndex === Math.round(targetActiveIdx))) {
+    nextLevels.activeLevelIndex = Math.round(targetActiveIdx);
+  }
+
+  // Check if any stair-specific parameter was supplied (or if we just initialized a fresh multi-level template)
+  const hasStairParams =
+    !hasExistingMulti ||
+    requestedStairKind !== undefined ||
+    explicitStairLevel !== undefined ||
+    num("width_m") !== undefined ||
+    num("floor_to_floor_m") !== undefined ||
+    num("target_riser_mm") !== undefined ||
+    num("tread_depth_mm") !== undefined ||
+    num("inner_radius_m") !== undefined ||
+    num("outer_radius_m") !== undefined ||
+    num("total_sweep_deg") !== undefined ||
+    str("turn_direction") !== undefined ||
+    bool("has_handrail") !== undefined ||
+    str("material") !== undefined;
+
+  const targetLvl =
+    nextLevels.levels.find((l) => l.levelIndex === targetStairLevelIdx) ??
+    nextLevels.levels.find((l) => l.levelIndex === 0) ??
+    nextLevels.levels[0];
+
+  if (targetLvl && hasStairParams) {
+    const lvlFp = resolveLevelFloorplan(fp, nextLevels, targetLvl.levelIndex);
+    const defaultRise = Math.round((targetLvl.ceilingHeightM + (targetLvl.slabThicknessM ?? 0.18)) * 100) / 100;
+    const effectiveRise = num("floor_to_floor_m") ?? targetLvl.stairSpec?.floorToFloorM ?? defaultRise;
+    const baseStair =
+      targetLvl.stairSpec ??
+      defaultStairForFloorplan(lvlFp, {
+        id: `stair-${targetLvl.levelIndex < 0 ? `b${Math.abs(targetLvl.levelIndex)}` : `${targetLvl.levelIndex + 1}f`}`,
+        kind: stairKind,
+        floorToFloorM: effectiveRise,
+      });
+    const resolvedKind = requestedStairKind ?? baseStair.kind;
+    targetLvl.stairSpec = {
       ...baseStair,
-      kind: stairKind,
-      floorToFloorM,
+      kind: resolvedKind,
+      floorToFloorM: effectiveRise,
       ...(num("width_m") !== undefined ? { widthM: num("width_m")! } : {}),
       ...(num("target_riser_mm") !== undefined ? { targetRiserMm: num("target_riser_mm")! } : {}),
       ...(num("tread_depth_mm") !== undefined ? { treadDepthMm: num("tread_depth_mm")! } : {}),
+      ...(num("inner_radius_m") !== undefined ? { innerRadiusM: num("inner_radius_m")! } : {}),
+      ...(num("outer_radius_m") !== undefined ? { outerRadiusM: num("outer_radius_m")! } : {}),
+      ...(num("total_sweep_deg") !== undefined ? { totalSweepDeg: num("total_sweep_deg")! } : {}),
+      ...(resolvedKind === "spiral" && baseStair.kind !== "spiral"
+        ? {
+            innerRadiusM: num("inner_radius_m") ?? 0.12,
+            outerRadiusM: num("outer_radius_m") ?? Math.round((0.12 + (num("width_m") ?? baseStair.widthM)) * 100) / 100,
+            totalSweepDeg: num("total_sweep_deg") ?? 360,
+          }
+        : {}),
       ...(str("turn_direction") === "left" || str("turn_direction") === "right" ? { turnDirection: str("turn_direction") as "left" | "right" } : {}),
       ...(bool("has_handrail") !== undefined ? { hasHandrail: bool("has_handrail")! } : {}),
       ...(STAIR_MATERIALS.includes(str("material") as StairMaterial) ? { material: str("material") as StairMaterial } : {}),
     };
   }
 
+  // Toggle or edit double-height voids
+  const voidAction = str("void_action");
+  const toggleDoubleHeight = bool("double_height_void");
+  if (voidAction === "clear") {
+    nextLevels.voids = [];
+  } else if (voidAction === "remove" || toggleDoubleHeight === false) {
+    const vid = str("void_id");
+    nextLevels.voids = (nextLevels.voids ?? []).filter((v) => (vid ? v.id !== vid : v.kind !== "atrium"));
+  } else if (voidAction === "add" || toggleDoubleHeight === true) {
+    const existingVoids = [...(nextLevels.voids ?? [])];
+    const fromIdx = num("void_from_level_index") !== undefined ? Math.round(num("void_from_level_index")!) : 0;
+    const toIdx = num("void_to_level_index") !== undefined ? Math.round(num("void_to_level_index")!) : fromIdx + 1;
+    const vKind: VoidPolygon["kind"] = str("void_kind") === "stairwell" ? "stairwell" : "atrium";
+    const vId = str("void_id") || `void-${vKind}-${fromIdx}-${toIdx}`;
+    const vLabel = str("void_label") || (vKind === "atrium" ? "Double-Height Living Atrium" : "Stairwell Opening");
+    let poly: Array<[number, number]>;
+    if (Array.isArray(args.void_rect) && args.void_rect.length === 4 && args.void_rect.every((n) => typeof n === "number" && Number.isFinite(n))) {
+      const [x0, z0, x1, z1] = args.void_rect as [number, number, number, number];
+      poly = [[x0, z0], [x1, z0], [x1, z1], [x0, z1]];
+    } else {
+      const baseLvlFp = resolveLevelFloorplan(fp, nextLevels, fromIdx);
+      const living = baseLvlFp.rooms.find((r) => r.kind === "living") ?? baseLvlFp.rooms[0];
+      const xs = living.polygon.map((p) => p.x);
+      const zs = living.polygon.map((p) => p.z);
+      const x0 = Math.min(...xs);
+      const x1 = Math.max(...xs);
+      const z0 = Math.min(...zs);
+      const z1 = Math.max(...zs);
+      // Reserve front 60% of the living room footprint for a clean double-height atrium void
+      const vx1 = Math.round((x0 + (x1 - x0) * 0.65) * 100) / 100;
+      const vz1 = Math.round((z0 + (z1 - z0) * 0.65) * 100) / 100;
+      poly = [[x0, z0], [vx1, z0], [vx1, vz1], [x0, vz1]];
+    }
+    const filtered = existingVoids.filter((v) => v.id !== vId);
+    filtered.push({ id: vId, label: vLabel, kind: vKind, fromLevelIndex: fromIdx, toLevelIndex: toIdx, polygon: poly });
+    nextLevels.voids = filtered;
+  }
+
   nextLevels = mergeLevelsSettings(d.levels, nextLevels, fp);
   d.levels = nextLevels;
 
   const summary = summarizeMultiLevel(fp, nextLevels, { household: d.household, utilityPoints: d.utilityPoints });
-  const activeLvl = nextLevels.levels.find((l) => l.levelIndex === 0) ?? nextLevels.levels[0];
-  const stairGeo = activeLvl?.stairSpec
-    ? computeStairGeometry(activeLvl.stairSpec, { household: d.household, ceilingHeightM: activeLvl.ceilingHeightM })
+  const reportedLvl = nextLevels.levels.find((l) => l.levelIndex === (targetLvl?.levelIndex ?? 0)) ?? nextLevels.levels[0];
+  const stairGeo = reportedLvl?.stairSpec
+    ? computeStairGeometry(reportedLvl.stairSpec, { household: d.household, ceilingHeightM: reportedLvl.ceilingHeightM })
     : null;
+  const reportedFloorCode =
+    (reportedLvl?.levelIndex ?? 0) < 0 ? `B${Math.abs(reportedLvl!.levelIndex)}` : `${(reportedLvl?.levelIndex ?? 0) + 1}F`;
 
   return {
     ok: true,
-    summary: `${summary.levelCount} levels (${fmtArea(summary.totalGrossAreaM2, units)}) · stair ${stairGeo ? `${stairGeo.riserCount} risers, Blondel ${stairGeo.validation.blondelMm}mm (${stairGeo.validation.blondelStatus})` : "none"}`,
+    summary: `${summary.levelCount} levels (${fmtArea(summary.totalGrossAreaM2, units)}) · ${reportedFloorCode} stair ${stairGeo ? `${stairGeo.spec.kind} ${stairGeo.riserCount} risers, Blondel ${stairGeo.validation.blondelMm}mm (${stairGeo.validation.blondelStatus})` : "none"}${nextLevels.roof ? ` · roof ${nextLevels.roof.style}` : ""}${nextLevels.viewMode ? ` · ${nextLevels.viewMode}` : ""}`,
     artifact: chatArtifact(d, "openings"),
     data: {
       enabled: summary.enabled,
       level_count: summary.levelCount,
+      level_index: reportedLvl?.levelIndex ?? 0,
+      floor_code: reportedFloorCode,
       active_level_index: summary.activeLevelIndex,
+      view_mode: nextLevels.viewMode ?? (nextLevels.showStacked3D ? "stacked" : "single"),
+      roof: nextLevels.roof ?? null,
+      voids: (nextLevels.voids ?? []).map((v) => ({
+        id: v.id,
+        label: v.label,
+        kind: v.kind,
+        from_level_index: v.fromLevelIndex,
+        to_level_index: v.toLevelIndex,
+      })),
       total_gross_area_m2: summary.totalGrossAreaM2,
       levels: summary.perLevel.map((l) => ({
         level_index: l.levelIndex,
@@ -395,7 +579,9 @@ export function runOpeningsLevelsTool(
       })),
       stair: stairGeo
         ? {
+            level_index: reportedLvl?.levelIndex ?? 0,
             kind: stairGeo.spec.kind,
+            material: stairGeo.spec.material ?? "oak_steel",
             width: fmtLen(stairGeo.spec.widthM, units),
             riser_count: stairGeo.riserCount,
             riser_height_mm: stairGeo.riserHeightMm,

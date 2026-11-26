@@ -30,7 +30,30 @@ import { CALCULATOR_IDS, estimateWholeHomeMaterials, type CalculatorId, type Fas
 import { HEATING_PATTERNS, HEATING_SYSTEMS, heatingPlan, mergeHeatingSettings } from "../home/heating";
 import { buildMepBom } from "../home/mepBom";
 import { auditRenovationContract } from "../home/contractAudit";
+import { buildCabinetBom } from "../home/cabinet";
 import { CABINET_TOOL_DEFS, isCabinetTool, runCabinetTool } from "../home/cabinet/agentTools";
+import {
+  CABINET_PRESETS,
+  createCabinetFromPreset,
+  defaultPresetForKind,
+  mergeCabinetSettings,
+  placeCabinetOnBestWall,
+  suggestCabinetsForFloorplan,
+} from "../home/cabinet/presets";
+import {
+  BOARD_MATERIALS,
+  CABINET_KINDS,
+  HARDWARE_TIERS,
+  type CabinetKind,
+  type CabinetSettings,
+} from "../home/cabinet/types";
+import {
+  computeStairGeometry,
+  filterCabinetsForLevel,
+  filterPlacementsForLevel,
+  getBlockedFloorPolygonsForLevel,
+  resolveLevelFloorplan,
+} from "../home/levels";
 import { CEILING_WALL_TOOL_DEFS, isCeilingWallTool, runCeilingWallTool } from "../home/ceilingWall/agentTools"; // Stage 5
 import { LIGHTING_TOOL_DEFS, isLightingTool, runLightingTool } from "../home/lighting/agentTools"; // Stage 6
 import { THEME_TOOL_DEFS, isThemeTool, runThemeTool } from "../home/themes/agentTools"; // Stage 7
@@ -209,7 +232,7 @@ export const TOOL_DEFS: ToolDef[] = [
     type: "function",
     function: {
       name: "get_floorplan",
-      description: "Read the home's floor plan (rooms with id, type, area and size in metres) and the furniture currently placed.",
+      description: "Read the home's floor plan (rooms with id, type, area and size in metres; for multi-story villas/townhouses/Ikkodate, also returns all levels B1/1F/2F/3F, building type, active floor, voids, stairs, roof, and per-level rooms) and the furniture currently placed.",
       parameters: { type: "object", properties: {} },
     },
   },
@@ -239,12 +262,14 @@ export const TOOL_DEFS: ToolDef[] = [
     function: {
       name: "place_item",
       description:
-        "Place a single catalog item in a room. The layout engine always computes the exact position: it finds a valid spot automatically (wall-aligned items go against a wall facing into the room). Use near_uid to put an item in front of another (coffee table/rug in front of the sofa, chairs at the dining table, lamp next to the sofa). Fails with a reason if it does not fit.",
+        "Place a single catalog item in a room (supports multi-story residences via optional level_index or floor_label such as 'B1', '1F', '2F', '3F'). The layout engine always computes the exact collision-free position respecting walls, doors, other furniture, custom cabinets, stairwells, and double-height voids. Use near_uid to put an item in front of another and facing_uid for items facing across the room.",
       parameters: {
         type: "object",
         properties: {
           item_id: { type: "string" },
           room_id: { type: "string" },
+          level_index: { type: "number", description: "Optional floor level index for multi-story homes (-1 = B1, 0 = 1F, 1 = 2F, 2 = 3F)" },
+          floor_label: { type: "string", description: "Optional floor label ('B1', '1F', '2F', '3F') for multi-story homes" },
           near_uid: { type: "string", description: "uid of an already placed item to place this one in front of / next to" },
           facing_uid: { type: "string", description: "uid of an already placed item this one should face across the room (TV cabinet facing the sofa, sofa facing the TV cabinet). The engine picks the opposite wall." },
         },
@@ -257,10 +282,12 @@ export const TOOL_DEFS: ToolDef[] = [
     function: {
       name: "place_items",
       description:
-        "Place multiple catalog items in one call (up to 20 total pieces, e.g. a whole room or a dining table with 6 chairs). Items are placed in order; give an earlier item a 'ref' name (e.g. 'sofa', 'table') and reference it as '$sofa' or '$table' in later items' near_uid / facing_uid. Set qty (1–8) to repeat identical chairs or cushions.",
+        "Place multiple catalog items in one call (up to 20 total pieces, e.g. a whole room or a dining table with 6 chairs). Supports multi-story homes via optional level_index or floor_label ('B1', '1F', '2F', '3F') at top level or per item. Items are placed in order; give an earlier item a 'ref' name and reference it as '$ref' in later items' near_uid / facing_uid.",
       parameters: {
         type: "object",
         properties: {
+          level_index: { type: "number", description: "Optional default floor level index for all items in this batch (-1 = B1, 0 = 1F, 1 = 2F, 2 = 3F)" },
+          floor_label: { type: "string", description: "Optional default floor label ('B1', '1F', '2F', '3F')" },
           items: {
             type: "array",
             items: {
@@ -268,6 +295,8 @@ export const TOOL_DEFS: ToolDef[] = [
               properties: {
                 item_id: { type: "string" },
                 room_id: { type: "string" },
+                level_index: { type: "number", description: "Optional per-item floor level index (-1 = B1, 0 = 1F, 1 = 2F, 2 = 3F)" },
+                floor_label: { type: "string", description: "Optional per-item floor label ('B1', '1F', '2F', '3F')" },
                 qty: { type: "number", description: "how many copies to place (default 1, max 8)" },
                 ref: { type: "string", description: "optional short alias so later entries in this batch can pass '$<ref>' to near_uid or facing_uid" },
                 near_uid: { type: "string" },
@@ -278,6 +307,24 @@ export const TOOL_DEFS: ToolDef[] = [
           },
         },
         required: ["items"],
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "auto_furnish",
+      description:
+        "Deterministically auto-furnish a room or an entire floor level with zero-clipping catalog furniture matched to each room type (living, dining, bedroom, washitsu tatami, study, basement lounge, genkan), respecting doors, custom cabinets, stairwells, and double-height voids. Pass level_index or floor_label ('B1', '1F', '2F', '3F') to target a specific floor in multi-story villas/Ikkodate.",
+      parameters: {
+        type: "object",
+        properties: {
+          level_index: { type: "number", description: "Target floor level index (-1 = B1, 0 = 1F, 1 = 2F, 2 = 3F)" },
+          floor_label: { type: "string", description: "Target floor label ('B1', '1F', '2F', '3F')" },
+          room_id: { type: "string", description: "Optional single room_id on the target floor to furnish" },
+          style: { type: "string", enum: STYLES, description: "Optional style preference" },
+          clear_existing: { type: "boolean", description: "Clear existing loose furniture on the target room/floor before furnishing (default false)" },
+        },
       },
     },
   },
@@ -504,8 +551,28 @@ export const TOOL_DEFS: ToolDef[] = [
       },
     },
   },
-  // Stage 3: Custom Cabinet Studio tools
-  ...CABINET_TOOL_DEFS,
+  // Stage 3 + Villa Stage B-2: Level-aware Custom Cabinet Studio tools
+  ...CABINET_TOOL_DEFS.map((td) => {
+    if (td.function.name === "add_cabinet" || td.function.name === "auto_cabinets") {
+      const props = (td.function.parameters as { properties?: Record<string, unknown> }).properties ?? {};
+      return {
+        ...td,
+        function: {
+          ...td.function,
+          description: `${td.function.description} Supports multi-story homes via optional level_index (-1=B1, 0=1F, 1=2F, 2=3F) or floor_label ('B1','1F','2F','3F').`,
+          parameters: {
+            ...td.function.parameters,
+            properties: {
+              ...props,
+              level_index: { type: "number", description: "Optional target floor level index for multi-story homes (-1 = B1, 0 = 1F, 1 = 2F, 2 = 3F)" },
+              floor_label: { type: "string", description: "Optional target floor label ('B1', '1F', '2F', '3F')" },
+            },
+          },
+        },
+      };
+    }
+    return td;
+  }),
   // Stage 4: Spatial Usage-Field & Accessibility Clearance check
   {
     type: "function",
@@ -546,9 +613,82 @@ const newUid = (d: Design) => {
   return u;
 };
 
+const toolFloorCode = (levelIndex?: number) => {
+  const idx = levelIndex ?? 0;
+  return idx < 0 ? `B${Math.abs(idx)}` : `${idx + 1}F`;
+};
+
+function parseLevelArg(rawIndex: unknown, rawLabel: unknown): number | undefined {
+  if (typeof rawIndex === "number" && Number.isFinite(rawIndex)) return Math.round(rawIndex);
+  const label = typeof rawLabel === "string" ? rawLabel : typeof rawIndex === "string" ? rawIndex : undefined;
+  if (!label) return undefined;
+  const s = label.trim().toUpperCase();
+  const bMatch = s.match(/^B(\d+)$/);
+  if (bMatch) return -Number(bMatch[1]);
+  const fMatch = s.match(/^(\d+)F$/) ?? s.match(/^F(\d+)$/);
+  if (fMatch) return Number(fMatch[1]) - 1;
+  if (/地下二|B2/i.test(label)) return -2;
+  if (/地下|B1/i.test(label)) return -1;
+  if (/一层|一樓|1階|GROUND/i.test(label)) return 0;
+  if (/二层|二樓|2階/i.test(label)) return 1;
+  if (/三层|三樓|3階|阁楼/i.test(label)) return 2;
+  if (/四层|四樓|4階/i.test(label)) return 3;
+  return undefined;
+}
+
+function resolveTargetLevelForTool(
+  d: Design,
+  baseFp: ReturnType<typeof designFloorplan>,
+  rawIndex: unknown,
+  rawLabel: unknown,
+  roomId?: string,
+): { ok: true; levelIndex: number; floorCode: string; levelFp: ReturnType<typeof designFloorplan> } | { ok: false; error: string } {
+  const isMulti = Boolean(d.levels?.enabled && d.levels.levels.length > 1);
+  const explicit = parseLevelArg(rawIndex, rawLabel);
+
+  if (!isMulti) {
+    const idx = explicit ?? 0;
+    return { ok: true, levelIndex: idx, floorCode: toolFloorCode(idx), levelFp: baseFp };
+  }
+
+  let levelIndex: number;
+  if (explicit !== undefined) {
+    if (!d.levels!.levels.some((l) => l.levelIndex === explicit)) {
+      const valid = d.levels!.levels.map((l) => `${toolFloorCode(l.levelIndex)} (level_index=${l.levelIndex})`).join(", ");
+      return { ok: false, error: `Unknown floor level ${explicit}. Available floors: ${valid}.` };
+    }
+    levelIndex = explicit;
+  } else if (roomId) {
+    // Prefer active level if it has the room, else search all levels
+    const activeFp = resolveLevelFloorplan(baseFp, d.levels, d.levels!.activeLevelIndex);
+    if (activeFp.rooms.some((r) => r.id === roomId)) {
+      levelIndex = d.levels!.activeLevelIndex;
+    } else {
+      const ownerLvl = d.levels!.levels.find((l) => resolveLevelFloorplan(baseFp, d.levels, l.levelIndex).rooms.some((r) => r.id === roomId));
+      levelIndex = ownerLvl ? ownerLvl.levelIndex : d.levels!.activeLevelIndex;
+    }
+  } else {
+    levelIndex = d.levels!.activeLevelIndex;
+  }
+
+  const levelFp = resolveLevelFloorplan(baseFp, d.levels, levelIndex);
+  return { ok: true, levelIndex, floorCode: toolFloorCode(levelIndex), levelFp };
+}
+
 const brief = (p: Placement, d: Design) => {
   const it = findItem(p.itemId)!;
-  return { uid: p.uid, item_id: p.itemId, name: it.name.en, room_id: p.roomId, x: p.x, z: p.z, rot: p.rot, size: fmtDims([it.w, it.d, it.h], unitsOf(d)) };
+  const lvlIdx = p.levelIndex ?? 0;
+  return {
+    uid: p.uid,
+    item_id: p.itemId,
+    name: it.name.en,
+    room_id: p.roomId,
+    ...(d.levels?.enabled || p.levelIndex !== undefined ? { level_index: lvlIdx, floor_code: toolFloorCode(lvlIdx) } : {}),
+    x: p.x,
+    z: p.z,
+    rot: p.rot,
+    size: fmtDims([it.w, it.d, it.h], unitsOf(d)),
+  };
 };
 
 /** rooms：这一轮用户限定的房间（缺省 = 全屋）。范围外的家具只读，不能放、挪、换、删 */
@@ -569,6 +709,169 @@ export async function runTool(name: string, args: Record<string, unknown>, ctx: 
   const units = unitsOf(d);
 
   if (isCabinetTool(name)) {
+    // Villa Stage B-2: Level-aware interception for add_cabinet & auto_cabinets on multi-story homes
+    if (
+      fp &&
+      (name === "add_cabinet" || name === "auto_cabinets") &&
+      (d.levels?.enabled || args.level_index !== undefined || args.floor_label !== undefined)
+    ) {
+      const roomId = str("room_id");
+      const target = resolveTargetLevelForTool(d, fp, args.level_index, args.floor_label, roomId);
+      if (!target.ok) return { ok: false, summary: "unknown floor level", data: { error: target.error } };
+      const { levelIndex, floorCode, levelFp } = target;
+      const blockedPolygons = getBlockedFloorPolygonsForLevel(d.levels, levelIndex);
+
+      if (name === "auto_cabinets") {
+        const lvlObj = d.levels?.levels.find((l) => l.levelIndex === levelIndex);
+        const ceilingH = lvlObj?.ceilingHeightM ?? d.electric?.ceilingH ?? 2.6;
+        const suggested = suggestCabinetsForFloorplan(levelFp, ceilingH, {
+          placements: filterPlacementsForLevel(d.placements, levelIndex),
+          levelIndex,
+          levels: d.levels,
+          blockedPolygons,
+        });
+        const scopedSet = scope?.length ? new Set(scope) : null;
+        let items = scopedSet ? suggested.items.filter((c) => !c.roomId || scopedSet.has(c.roomId)) : suggested.items;
+        const matOverride = str("material");
+        const hwOverride = str("hardware_tier");
+        items = items.map((c) => ({
+          ...c,
+          levelIndex,
+          ...(matOverride && BOARD_MATERIALS.includes(matOverride as (typeof BOARD_MATERIALS)[number])
+            ? { material: matOverride as (typeof BOARD_MATERIALS)[number] }
+            : {}),
+          ...(hwOverride && HARDWARE_TIERS.includes(hwOverride as (typeof HARDWARE_TIERS)[number])
+            ? { hardwareTier: hwOverride as (typeof HARDWARE_TIERS)[number] }
+            : {}),
+        }));
+        const keepOtherFloors = (d.cabinets?.items ?? []).filter((c) => (c.levelIndex ?? 0) !== levelIndex);
+        const baseSameFloor = args.reset === false ? filterCabinetsForLevel(d.cabinets, levelIndex) : [];
+        const merged = mergeCabinetSettings(d.cabinets, { ...suggested, items: [...keepOtherFloors, ...baseSameFloor, ...items] }, fp, d.levels);
+        d.cabinets = merged;
+        const bom = buildCabinetBom(merged, d.market);
+        return {
+          ok: true,
+          summary: `${floorCode}: ${items.length} cabinets (${bom.totalCabinets} total · ${bom.totalSheets} sheets)`,
+          artifact: chatArtifact(d, "cabinets"),
+          data: {
+            level_index: levelIndex,
+            floor_code: floorCode,
+            added_on_level: items.length,
+            total_cabinets: bom.totalCabinets,
+            total_sheets: bom.totalSheets,
+            utilization_pct: bom.layout.overallUtilizationPct,
+            factory_direct_cny: bom.cost.factoryDirectCny,
+            factory_landed_local: bom.cost.factoryLandedLocal,
+            currency: bom.cost.currency,
+            flat_pack_cbm: bom.flatPackCbm,
+          },
+        };
+      }
+
+      // Level-aware add_cabinet
+      if (roomId) {
+        const rm = levelFp.rooms.find((r) => r.id === roomId);
+        if (!rm) {
+          return {
+            ok: false,
+            summary: "unknown room on floor",
+            data: { error: `Unknown room_id ${roomId} on ${floorCode}. Available rooms on ${floorCode}: ${levelFp.rooms.map((r) => r.id).join(", ")}.` },
+          };
+        }
+        if (rm.kind === "void" || rm.kind === "stairwell") {
+          return { ok: false, summary: "blocked void/stairwell", data: { error: `Cannot place a cabinet inside ${rm.kind} (${roomId}) on ${floorCode}.` } };
+        }
+        if (outOfScope(roomId)) return scopeError(roomId);
+      }
+
+      const existing: CabinetSettings = d.cabinets ?? { items: [], boardFormatId: "std_1220x2440", kerfMm: 3, minOffcutMm: 150 };
+      const targetId = str("cabinet_id");
+      const existingIdx = targetId ? existing.items.findIndex((c) => c.id === targetId) : -1;
+      const kind = (CABINET_KINDS.includes(str("kind") as CabinetKind) ? str("kind") : undefined) as CabinetKind | undefined;
+      const presetId = str("preset_id") ?? (kind ? defaultPresetForKind(kind).id : CABINET_PRESETS[0].id);
+      const base =
+        existingIdx >= 0
+          ? structuredClone(existing.items[existingIdx])
+          : createCabinetFromPreset(presetId, { id: targetId || `cab-${floorCode.toLowerCase()}-${existing.items.length + 1}` });
+
+      const nextSpec = {
+        ...base,
+        levelIndex,
+        ...(kind ? { kind } : {}),
+        ...(roomId !== undefined ? { roomId } : {}),
+        ...(str("name") ? { name: str("name") } : {}),
+        ...(num("width_mm") !== undefined ? { widthMm: num("width_mm")! } : {}),
+        ...(num("height_mm") !== undefined ? { heightMm: num("height_mm")! } : {}),
+        ...(num("depth_mm") !== undefined ? { depthMm: num("depth_mm")! } : {}),
+        ...(str("material") ? { material: str("material") } : {}),
+        ...(str("door_style") ? { doorStyle: str("door_style") } : {}),
+        ...(str("hardware_tier") ? { hardwareTier: str("hardware_tier") } : {}),
+        ...(str("grain_direction") ? { grainDirection: str("grain_direction") } : {}),
+      };
+
+      const targetRoomId = nextSpec.roomId;
+      const needsPlacement = targetRoomId && (existingIdx < 0 || !nextSpec.worldPos || (roomId !== undefined && roomId !== base.roomId));
+      if (needsPlacement) {
+        const targetRoom = levelFp.rooms.find((r) => r.id === targetRoomId);
+        if (targetRoom) {
+          const otherCabs = existing.items.filter((_, idx) => idx !== existingIdx);
+          const placed = placeCabinetOnBestWall(targetRoom, levelFp, {
+            kind: nextSpec.kind,
+            depthMm: nextSpec.depthMm,
+            maxWidthMm: nextSpec.widthMm,
+            minWidthMm: Math.min(800, nextSpec.widthMm),
+            placements: d.placements,
+            existingCabinets: otherCabs,
+            levelIndex,
+            levels: d.levels,
+            blockedPolygons,
+          });
+          if (placed) {
+            nextSpec.worldPos = placed.worldPos;
+            if (num("width_mm") === undefined) nextSpec.widthMm = placed.widthMm;
+          }
+        }
+      }
+
+      const nextItems =
+        existingIdx >= 0
+          ? existing.items.map((it, idx) => (idx === existingIdx ? nextSpec : it))
+          : [...existing.items, nextSpec];
+
+      const merged = mergeCabinetSettings(
+        existing,
+        {
+          ...existing,
+          items: nextItems,
+          ...(str("board_format_id") ? { boardFormatId: str("board_format_id") } : {}),
+        },
+        fp,
+        d.levels,
+      );
+      d.cabinets = merged;
+      const bom = buildCabinetBom(merged, d.market);
+      const saved = merged.items[existingIdx >= 0 ? existingIdx : merged.items.length - 1];
+      return {
+        ok: true,
+        summary: `${floorCode} ${saved.kind} ${fmtDims([saved.widthMm / 1000, saved.depthMm / 1000, saved.heightMm / 1000], units)} · ${bom.totalSheets} sheets`,
+        artifact: chatArtifact(d, "cabinets"),
+        data: {
+          currency: bom.cost.currency,
+          cabinet_id: saved.id,
+          level_index: saved.levelIndex ?? levelIndex,
+          floor_code: toolFloorCode(saved.levelIndex ?? levelIndex),
+          room_id: saved.roomId ?? null,
+          world_pos: saved.worldPos ?? null,
+          dims: fmtDims([saved.widthMm / 1000, saved.depthMm / 1000, saved.heightMm / 1000], units),
+          total_cabinets: bom.totalCabinets,
+          total_sheets: bom.totalSheets,
+          utilization_pct: bom.layout.overallUtilizationPct,
+          factory_direct_cny: bom.cost.factoryDirectCny,
+          factory_landed_local: bom.cost.factoryLandedLocal,
+          flat_pack_cbm: bom.flatPackCbm,
+        },
+      };
+    }
     return runCabinetTool(name, args, { design: d, scope: scope ?? undefined });
   }
   if (isCeilingWallTool(name)) {
@@ -882,18 +1185,92 @@ export async function runTool(name: string, args: Record<string, unknown>, ctx: 
         status: "awaiting_floorplan", finishes: d.finishes,
         samples: listFloorplans().map((plan) => ({ floorplan_id: plan.id, name: plan.name.en })),
       } };
-      const rooms = fp.rooms.map((r) => {
-        const xs = r.polygon.map((p) => p.x);
-        const zs = r.polygon.map((p) => p.z);
-        const [w, l] = [Math.max(...xs) - Math.min(...xs), Math.max(...zs) - Math.min(...zs)];
+      const describeRooms = (roomList: typeof fp.rooms) =>
+        roomList.map((r) => {
+          const xs = r.polygon.map((p) => p.x);
+          const zs = r.polygon.map((p) => p.z);
+          const [w, l] = [Math.max(...xs) - Math.min(...xs), Math.max(...zs) - Math.min(...zs)];
+          return {
+            room_id: r.id, type: r.kind, name: r.name.en, area: fmtArea(r.area, units), size: `${fmtRoomLen(w, units)} × ${fmtRoomLen(l, units)}`,
+            ...(scope ? { in_selected_rooms: scope.includes(r.id) } : {}),
+          };
+        });
+
+      const isMulti = Boolean(d.levels?.enabled && d.levels.levels.length > 1);
+      if (!isMulti) {
+        const rooms = describeRooms(fp.rooms);
         return {
-          room_id: r.id, type: r.kind, name: r.name.en, area: fmtArea(r.area, units), size: `${fmtRoomLen(w, units)} × ${fmtRoomLen(l, units)}`,
-          ...(scope ? { in_selected_rooms: scope.includes(r.id) } : {}),
+          ok: true, summary: `${rooms.length} rooms`,
+          data: { rooms, doors: fp.doors.length, finishes: d.finishes, placed: d.placements.map((p) => brief(p, d)), market: d.market, units, household: householdBrief(d.household), ...(scope ? { selected_rooms: scope, note: "Only change furniture in the selected rooms this turn." } : {}) },
+        };
+      }
+
+      const sortedLevels = [...d.levels!.levels].sort((a, b) => a.levelIndex - b.levelIndex);
+      const levelsInfo = sortedLevels.map((lvl) => {
+        const lvlFp = resolveLevelFloorplan(fp, d.levels, lvl.levelIndex);
+        const lvlArea = Math.round(lvlFp.rooms.filter((r) => r.kind !== "void").reduce((s, r) => s + r.area, 0) * 10) / 10;
+        const stairGeo = lvl.stairSpec ? computeStairGeometry(lvl.stairSpec, { household: d.household, ceilingHeightM: lvl.ceilingHeightM }) : null;
+        return {
+          level_index: lvl.levelIndex,
+          floor_code: toolFloorCode(lvl.levelIndex),
+          label: lvl.label.en,
+          elevation_m: lvl.elevationM,
+          ceiling_height_m: lvl.ceilingHeightM,
+          area: fmtArea(lvlArea, units),
+          rooms: describeRooms(lvlFp.rooms),
+          doors: lvlFp.doors.length,
+          placed_count: filterPlacementsForLevel(d.placements, lvl.levelIndex).length,
+          cabinet_count: filterCabinetsForLevel(d.cabinets, lvl.levelIndex).length,
+          stair: stairGeo
+            ? {
+                id: lvl.stairSpec!.id,
+                kind: lvl.stairSpec!.kind,
+                material: lvl.stairSpec!.material ?? "oak_steel",
+                width_m: stairGeo.spec.widthM,
+                riser_count: stairGeo.riserCount,
+                passed: stairGeo.validation.passed,
+              }
+            : null,
         };
       });
+      const activeFp = resolveLevelFloorplan(fp, d.levels, d.levels!.activeLevelIndex);
+      const activeRooms = describeRooms(activeFp.rooms);
+      const stairs = levelsInfo.filter((l) => l.stair).map((l) => ({ level_index: l.level_index, floor_code: l.floor_code, ...l.stair! }));
+      const voids = (d.levels!.voids ?? []).map((v) => ({
+        id: v.id,
+        label: v.label,
+        kind: v.kind,
+        from_level_index: v.fromLevelIndex,
+        to_level_index: v.toLevelIndex,
+      }));
       return {
-        ok: true, summary: `${rooms.length} rooms`,
-        data: { rooms, doors: fp.doors.length, finishes: d.finishes, placed: d.placements.map((p) => brief(p, d)), market: d.market, units, household: householdBrief(d.household), ...(scope ? { selected_rooms: scope, note: "Only change furniture in the selected rooms this turn." } : {}) },
+        ok: true,
+        summary: `${sortedLevels.length} levels (${sortedLevels.map((l) => toolFloorCode(l.levelIndex)).join("/")}) · ${levelsInfo.reduce((s, l) => s + l.rooms.length, 0)} rooms`,
+        data: {
+          building_type: d.levels!.buildingType ?? "duplex",
+          active_level_index: d.levels!.activeLevelIndex,
+          active_floor_code: toolFloorCode(d.levels!.activeLevelIndex),
+          view_mode: d.levels!.viewMode ?? (d.levels!.showStacked3D ? "stacked" : "single"),
+          roof: d.levels!.roof ?? null,
+          voids,
+          stairs,
+          levels: levelsInfo,
+          rooms: activeRooms,
+          doors: activeFp.doors.length,
+          finishes: d.finishes,
+          placed: d.placements.map((p) => brief(p, d)),
+          cabinets: (d.cabinets?.items ?? []).map((c) => ({
+            cabinet_id: c.id,
+            kind: c.kind,
+            room_id: c.roomId ?? null,
+            level_index: c.levelIndex ?? 0,
+            floor_code: toolFloorCode(c.levelIndex ?? 0),
+          })),
+          market: d.market,
+          units,
+          household: householdBrief(d.household),
+          ...(scope ? { selected_rooms: scope, note: "Only change furniture in the selected rooms this turn." } : {}),
+        },
       };
     }
     case "search_catalog": {
@@ -927,23 +1304,36 @@ export async function runTool(name: string, args: Record<string, unknown>, ctx: 
         const similar = CATALOG.filter((x) => x.id.startsWith(pre)).map((x) => x.id).slice(0, 8);
         return { ok: false, summary: `unknown item ${itemId}`, data: { error: "unknown item_id — use an item_id exactly as returned by search_catalog", similar_ids: similar } };
       }
+      const target = resolveTargetLevelForTool(
+        d,
+        fp,
+        args.level_index !== undefined ? args.level_index : existing?.levelIndex,
+        args.floor_label,
+        roomId,
+      );
+      if (!target.ok) return { ok: false, summary: "unknown floor level", data: { error: target.error } };
+      const { levelIndex, levelFp } = target;
       const uid = existing?.uid ?? newUid(d);
       const others = d.placements.filter((p) => p.uid !== uid);
-      const placeOpts = d.cabinets?.items?.length ? { cabinets: d.cabinets } : undefined;
+      const isMulti = Boolean(d.levels?.enabled || args.level_index !== undefined || args.floor_label !== undefined || existing?.levelIndex !== undefined);
+      const placeOpts = {
+        ...(d.cabinets?.items?.length ? { cabinets: d.cabinets } : {}),
+        ...(isMulti ? { levels: d.levels, levelIndex, blockedPolygons: getBlockedFloorPolygonsForLevel(d.levels, levelIndex) } : {}),
+      };
       let p: Placement | null;
       {
-        p = autoPlace(fp, others, uid, itemId, roomId, str("near_uid"), str("facing_uid"), placeOpts);
+        p = autoPlace(levelFp, others, uid, itemId, roomId, str("near_uid"), str("facing_uid"), Object.keys(placeOpts).length ? placeOpts : undefined);
         // 挨着某件家具放不下时，退一步在同一个房间里另找位置（床头柜除外：只能在床头两侧）
         let note: string | undefined;
         if (!p && (str("near_uid") || str("facing_uid")) && findItem(itemId)!.shape !== "nightstand") {
-          p = autoPlace(fp, others, uid, itemId, roomId, undefined, undefined, placeOpts);
+          p = autoPlace(levelFp, others, uid, itemId, roomId, undefined, undefined, Object.keys(placeOpts).length ? placeOpts : undefined);
           if (p) note = "Could not fit next to / facing the requested item, so the engine placed it elsewhere in the same room.";
         }
         if (p && note) {
           d.placements = [...others, p];
           return { ok: true, summary: `${findItem(itemId)!.name.en}`, data: { ...brief(p, d), note } };
         }
-        if (!p) return { ok: false, summary: "no space", data: { error: "No valid position in this room (too big, or blocked by other furniture/doors). Try a smaller item or remove something." } };
+        if (!p) return { ok: false, summary: "no space", data: { error: "No valid position in this room (too big, or blocked by other furniture/doors/stairwell/void). Try a smaller item or remove something." } };
       }
       d.placements = [...others, p];
       return { ok: true, summary: `${findItem(itemId)!.name.en}`, data: brief(p, d) };
@@ -974,13 +1364,26 @@ export async function runTool(name: string, args: Record<string, unknown>, ctx: 
           failed.push({ item_id: itemId, room_id: roomId, error: "unknown item_id" });
           continue;
         }
+        const rawLvlIdx = raw?.level_index !== undefined ? raw.level_index : args.level_index;
+        const rawLvlLabel = raw?.floor_label !== undefined ? raw.floor_label : args.floor_label;
+        const target = resolveTargetLevelForTool(d, fp, rawLvlIdx, rawLvlLabel, roomId);
+        if (!target.ok) {
+          failed.push({ item_id: itemId, room_id: roomId, error: target.error });
+          continue;
+        }
+        const { levelIndex, levelFp } = target;
+        const isMulti = Boolean(d.levels?.enabled || rawLvlIdx !== undefined || rawLvlLabel !== undefined);
         const nearUid = resolveRef(raw?.near_uid);
         const facingUid = resolveRef(raw?.facing_uid);
-        const placeOpts = d.cabinets?.items?.length ? { cabinets: d.cabinets } : undefined;
+        const placeOpts = {
+          ...(d.cabinets?.items?.length ? { cabinets: d.cabinets } : {}),
+          ...(isMulti ? { levels: d.levels, levelIndex, blockedPolygons: getBlockedFloorPolygonsForLevel(d.levels, levelIndex) } : {}),
+        };
+        const optArg = Object.keys(placeOpts).length ? placeOpts : undefined;
         for (let k = 0; k < qty && budget > 0; k++, budget--) {
           const uid = newUid(d);
-          let p = autoPlace(fp, d.placements, uid, itemId, roomId, nearUid, facingUid, placeOpts);
-          if (!p && (nearUid || facingUid) && it.shape !== "nightstand") p = autoPlace(fp, d.placements, uid, itemId, roomId, undefined, undefined, placeOpts);
+          let p = autoPlace(levelFp, d.placements, uid, itemId, roomId, nearUid, facingUid, optArg);
+          if (!p && (nearUid || facingUid) && it.shape !== "nightstand") p = autoPlace(levelFp, d.placements, uid, itemId, roomId, undefined, undefined, optArg);
           if (!p) {
             failed.push({ item_id: itemId, room_id: roomId, error: "no space" });
             break;
@@ -994,6 +1397,92 @@ export async function runTool(name: string, args: Record<string, unknown>, ctx: 
         ok: placed.length > 0,
         summary: `${placed.length} placed${failed.length ? ` · ${failed.length} skipped` : ""}`,
         data: { placed, failed },
+      };
+    }
+    case "auto_furnish": {
+      if (!fp) return { ok: false, summary: "needs a floor plan", data: { error: "Ask for a floor plan before auto-furnishing." } };
+      const reqRoomId = str("room_id");
+      const target = resolveTargetLevelForTool(d, fp, args.level_index, args.floor_label, reqRoomId);
+      if (!target.ok) return { ok: false, summary: "unknown floor level", data: { error: target.error } };
+      const { levelIndex, floorCode, levelFp } = target;
+      const blockedPolygons = getBlockedFloorPolygonsForLevel(d.levels, levelIndex);
+
+      const targetRooms = reqRoomId
+        ? levelFp.rooms.filter((r) => r.id === reqRoomId)
+        : levelFp.rooms.filter((r) => !scope || scope.includes(r.id));
+      if (reqRoomId && !targetRooms.length) {
+        return { ok: false, summary: "unknown room", data: { error: `Unknown room_id ${reqRoomId} on ${floorCode}.` } };
+      }
+      if (reqRoomId && outOfScope(reqRoomId)) return scopeError(reqRoomId);
+
+      if (args.clear_existing === true) {
+        const clearIds = new Set(targetRooms.map((r) => r.id));
+        d.placements = d.placements.filter((p) => !((p.levelIndex ?? 0) === levelIndex && clearIds.has(p.roomId)));
+      }
+
+      const isJp = d.market === "JP" || d.levels?.buildingType === "ikkodate";
+      const isUs = d.market === "US";
+      const placed: ReturnType<typeof brief>[] = [];
+      const optArg = {
+        ...(d.cabinets?.items?.length ? { cabinets: d.cabinets } : {}),
+        levels: d.levels,
+        levelIndex,
+        blockedPolygons,
+        checkDoorSwing: true,
+      };
+      const tryPlace = (itemId: string, roomId: string, nearUid?: string, facingUid?: string): Placement | null => {
+        const p = autoPlace(levelFp, d.placements, newUid(d), itemId, roomId, nearUid, facingUid, optArg);
+        if (p) {
+          d.placements = [...d.placements, p];
+          placed.push(brief(p, d));
+        }
+        return p;
+      };
+
+      for (const room of targetRooms) {
+        if (["void", "stairwell", "garage", "courtyard", "terrace", "balcony", "bathroom", "laundry"].includes(room.kind)) {
+          continue;
+        }
+        if (room.kind === "living") {
+          const sofa = tryPlace(isUs ? "SOF-ND-3" : "SOF-JP-3", room.id);
+          if (sofa) {
+            tryPlace("TBL-COF-OAK", room.id, sofa.uid);
+            tryPlace(isJp ? "LMP-FLR-WASHI" : "LMP-FLR-ARC", room.id, sofa.uid);
+          }
+        } else if (room.kind === "dining") {
+          const tbl = tryPlace(room.area >= 12 ? "TBL-DIN-4" : "TBL-DIN-PINE", room.id);
+          if (tbl) {
+            const cnt = room.area >= 12 ? 4 : 2;
+            for (let i = 0; i < cnt; i++) tryPlace("CHR-DIN-WD", room.id, tbl.uid);
+          }
+        } else if (room.kind === "bedroom") {
+          const bed = tryPlace(room.area >= 14 ? "BED-Q-OAK" : room.area >= 11 ? "BED-Q-PINE" : "BED-S-90", room.id);
+          if (bed) tryPlace("NS-OAK", room.id, bed.uid);
+        } else if (room.kind === "washitsu") {
+          const lowTbl = tryPlace("TBL-LOW-FOLD", room.id);
+          if (lowTbl) {
+            tryPlace("CUS-FLR", room.id, lowTbl.uid);
+            tryPlace("CUS-FLR", room.id, lowTbl.uid);
+          }
+        } else if (room.kind === "study") {
+          const desk = tryPlace(isUs ? "DSK-LIFT" : "DSK-OAK-12", room.id);
+          if (desk) tryPlace("CHR-OFF", room.id, desk.uid);
+        } else if (room.kind === "basement") {
+          const sofa = tryPlace("SOF-ND-3", room.id);
+          if (sofa) {
+            tryPlace("TBL-COF-OAK", room.id, sofa.uid);
+            tryPlace("CAB-TV-OAK", room.id, undefined, sofa.uid);
+          }
+        } else if (room.kind === "genkan") {
+          tryPlace("SHO-BENCH", room.id);
+        }
+      }
+
+      return {
+        ok: true,
+        summary: `${floorCode}: ${placed.length} items placed`,
+        artifact: chatArtifact(d, "design"),
+        data: { level_index: levelIndex, floor_code: floorCode, placed_count: placed.length, placed },
       };
     }
     case "clear_room": {
@@ -1048,6 +1537,8 @@ export async function runTool(name: string, args: Record<string, unknown>, ctx: 
           compliance: c.map((x) => ({ level: x.level, kind: x.kind, message: x.message.en })),
           household: householdBrief(d.household),
           timeline: timelineSummary(buildTimeline(b, d.moveIn), "en"),
+          ...(b.levelBreakdown ? { level_breakdown: b.levelBreakdown, stair_cny: b.stairCny, stair_local: b.stairLocal } : {}),
+          ...(b.containerRecommendation ? { container_recommendation: { mode: b.containerRecommendation.recommendedMode, label: b.containerRecommendation.recommendedLabel, total_cbm: b.containerRecommendation.totalCbm, saving_vs_lcl_pct: b.containerRecommendation.savingVsLclPct, summary: b.containerRecommendation.summary.en } } : {}),
           ...(scope ? { selected_rooms: { rooms: scope, items: b.lines.filter((l) => scope.includes(d.placements.find((p) => p.uid === l.uid)?.roomId ?? "")).length, goods_local: Math.round(b.lines.filter((l) => scope.includes(d.placements.find((p) => p.uid === l.uid)?.roomId ?? "")).reduce((s, l) => s + l.cny, 0) * (findMarket(d.market)?.perCny ?? 1)) } } : {}),
           note: "Rates, freight, duty, tax and retail mark-ups are sample estimates. freightMode LCL = shared container, FCL = own container(s) (fcl20 × 20ft, fcl40 × 40ft HQ).",
         },
