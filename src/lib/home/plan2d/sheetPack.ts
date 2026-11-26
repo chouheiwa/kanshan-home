@@ -23,6 +23,7 @@ import type { HeatingPlan } from "../heating/types";
 import { computeStairGeometry, filterCabinetsForLevel, filterPlacementsForLevel, resolveLevelFloorplan } from "../levels";
 import type { FloorLevel, LevelsSettings } from "../levels/types";
 import { detectMepCrossings } from "../mep/crossings";
+import { resolveMepStandard } from "../mep/standards";
 import { plumbingPlan, type PlumbingPlan } from "../plumbing/plan";
 import { toPdfSafeText } from "../takeoff/markedPdf";
 import { CEILING_STYLE_LABEL, LIGHTING_MOOD_LABEL } from "../themes/presets";
@@ -1509,6 +1510,7 @@ function renderSheet05Mep(
 
   drawBasePlan(page, ctx, vp, { fillRooms: false, fadeWalls: true });
 
+  const std = ctx.electrical.standard ?? resolveMepStandard(ctx.market);
   const crossings = detectMepCrossings({
     circuits: ctx.electrical.circuits,
     dataRoute: ctx.electrical.dataRoute,
@@ -1584,7 +1586,8 @@ function renderSheet05Mep(
     }
     if (bestSeg) {
       const mid = vp.toPdf({ x: (bestSeg.a.x + bestSeg.b.x) / 2, z: (bestSeg.a.z + bestSeg.b.z) / 2 });
-      const tagW = Math.max(11, c.id.length * 4.2 + 4);
+      const tagText = c.topology === "ring_final" ? `${c.id} RING` : c.id;
+      const tagW = Math.max(11, tagText.length * 4.0 + 4);
       page.drawRectangle({
         x: mid.x - tagW / 2,
         y: mid.y - 3.6,
@@ -1594,7 +1597,7 @@ function renderSheet05Mep(
         borderColor: col,
         borderWidth: 0.65,
       });
-      drawCenteredText(page, bold, toPdfSafeText(c.id), mid.x, mid.y, 4.6, col);
+      drawCenteredText(page, bold, toPdfSafeText(tagText), mid.x, mid.y, 4.4, col);
     }
   }
   if (ctx.electrical.dataRoute) {
@@ -1676,7 +1679,11 @@ function renderSheet05Mep(
     const p = vp.toPdf(fx.at);
     page.drawCircle({ x: p.x, y: p.y, size: 2.6, borderColor: COLORS.blue, borderWidth: 0.8, color: rgb(0.92, 0.96, 1) });
   }
-  if (ctx.plumbing.supply) {
+  if (ctx.plumbing.headerBox) {
+    const hp = vp.toPdf(ctx.plumbing.headerBox.at);
+    page.drawRectangle({ x: hp.x - 7, y: hp.y - 4.5, width: 14, height: 9, color: rgb(0.05, 0.45, 0.72), borderColor: rgb(0.95, 0.25, 0.37), borderWidth: 0.9 });
+    drawCenteredText(page, bold, "HDR", hp.x, hp.y, 4.5, rgb(1, 1, 1));
+  } else if (ctx.plumbing.supply) {
     const p = vp.toPdf(ctx.plumbing.supply.at);
     page.drawCircle({ x: p.x, y: p.y, size: 4.2, color: COLORS.blue });
     drawCenteredText(page, bold, "W", p.x, p.y, 4.5, rgb(1, 1, 1));
@@ -1691,39 +1698,52 @@ function renderSheet05Mep(
   drawScaleBar(page, font, vp, ctx.units);
   drawNorthArrow(page, font, bold, vp.vpX + vp.vpW - 26, vp.vpY + 28, 12, ctx.northDeg);
 
-  // Sidebar: MEP BOM Summary
+  // Sidebar: MEP Standard & BOM Summary
   let y = headerY - 16;
-  page.drawText("MEP & HEATING BOM SUMMARY", { x: sideX, y, size: 8, font: bold, color: COLORS.accent });
-  y -= 14;
+  page.drawText("MEP STANDARD & BOM SUMMARY", { x: sideX, y, size: 8, font: bold, color: COLORS.accent });
+  y -= 12;
+  page.drawText(toPdfSafeText(`[${std.region}] ${std.pdfCode}`).slice(0, 44), { x: sideX, y, size: 6.7, font: bold, color: COLORS.warn });
+  y -= 10.5;
   const totalChase = Math.round((ctx.electrical.totals.chaseM + ctx.plumbing.totals.chaseM) * 10) / 10;
+  const ringCount = ctx.electrical.circuits.filter((c) => c.topology === "ring_final" && c.ringClosed).length;
+  const isJpHeader = std.plumbingTopology === "jp_header_star";
   const mepLines = [
     `Voltage: ${ctx.electrical.voltage}V  |  Circuits: ${ctx.electrical.totals.circuits} (C1..C${ctx.electrical.circuits.length})`,
-    `Routing Craft: ${ctx.electrical.settings.routingMode}  |  Peak: ${ctx.electrical.totals.demandA} A`,
-    `Power Conduit: ${ctx.electrical.totals.conduitM} m  |  Wall Chase: ${totalChase} m`,
-    `Cat6 Data Cable: ${ctx.electrical.totals.cat6M} m (${ctx.electrical.totals.dataPoints} pts)`,
-    `Foil Shield Crossings: ${foilCrossings.length} (300mm)  |  W/P: ${waterCrossings.length}`,
-    `AC Refrigerant Pipe: ${ctx.electrical.totals.refrigerantM} m`,
-    `Cold / Hot Pipe: ${ctx.plumbing.totals.coldPipeM} m / ${ctx.plumbing.totals.hotPipeM} m`,
-    `Drainage Pipe: ${Math.round((ctx.plumbing.totals.drain50M + ctx.plumbing.totals.drain110M) * 10) / 10} m  |  Fixtures: ${ctx.plumbing.fixtures.length}`,
+    `Wire Colors: ${std.wireColorsPdf}`,
+    ringCount > 0
+      ? `Socket Topology: 13A Ring Final (${ringCount} closed 32A MCB)`
+      : `Socket Topology: Radial  |  Peak: ${ctx.electrical.totals.demandA} A`,
+    `Wall Chasing: ${std.wallChasingAllowed ? `Allowed (${totalChase} m)` : "PROHIBITED (HDB RC Trunking/Void)"}`,
+    `Power Conduit: ${ctx.electrical.totals.conduitM} m  |  Cat6: ${ctx.electrical.totals.cat6M} m`,
+    `Foil Bridges: ${foilCrossings.length} (300mm)  |  W/P: ${waterCrossings.length} (P>H>C)`,
+    isJpHeader
+      ? `Plumbing: JP Header Star PEX (0 Tees, ${ctx.plumbing.totals.coldPipeM}/${ctx.plumbing.totals.hotPipeM} m)`
+      : `Cold / Hot Pipe: ${ctx.plumbing.totals.coldPipeM} m / ${ctx.plumbing.totals.hotPipeM} m`,
+    `Drainage: ${Math.round((ctx.plumbing.totals.drain50M + ctx.plumbing.totals.drain110M) * 10) / 10} m  |  Fixtures: ${ctx.plumbing.fixtures.length}`,
+    `License: ${std.mandatoryLicensingPdf}`,
   ];
   if (ctx.heating?.enabled) {
     mepLines.push(
-      `UFH Manifold: ${ctx.heating.totals.manifoldPorts}-port (${ctx.heating.totals.loopCount} loops)`,
-      `UFH Pipe: ${ctx.heating.totals.pipeLengthM} m (${ctx.heating.totals.heatedAreaM2} m2, ${ctx.heating.totals.totalHeatLoadW} W)`,
+      `UFH: ${ctx.heating.totals.manifoldPorts}-port (${ctx.heating.totals.loopCount} loops, ${ctx.heating.totals.pipeLengthM} m)`,
     );
-  } else {
-    mepLines.push("Underfloor Heating: Not enabled");
   }
   for (const line of mepLines) {
-    page.drawText(toPdfSafeText(line), { x: sideX, y, size: 6.9, font, color: COLORS.ink });
-    y -= 11;
+    page.drawText(toPdfSafeText(line).slice(0, 46), { x: sideX, y, size: 6.6, font, color: COLORS.ink });
+    y -= 10.2;
   }
 
   drawLegendBox(page, font, bold, sideX, margin + 12, sidebarW - 8, [
-    { label: "DB / Strong Power (C1..Cn)", color: COLORS.warn },
+    { label: ringCount > 0 ? "DB / 13A Ring Final (32A MCB)" : "DB / Strong Power (C1..Cn)", color: COLORS.warn },
     { label: "NET / Weak Current Cat6", color: COLORS.violet, dashed: true },
     { label: "FOIL / Power-Data Shield Bridge", color: rgb(0.35, 0.42, 0.5) },
-    { label: "Cold (P-COLD) / Hot (P-HOT) Pipe", color: COLORS.blue },
+    {
+      label: isJpHeader
+        ? "HDR / JP Header Star PEX (0 Tees)"
+        : std.region === "SG"
+          ? "PUB SS 636 Box-up (600x600 Hatch)"
+          : "Cold (P-COLD) / Hot (P-HOT) Pipe",
+      color: COLORS.blue,
+    },
     { label: "Drain Stack & Waste (P-DRAIN)", color: COLORS.teal, dashed: true },
     { label: "UFH Supply & Return Tails", color: COLORS.heat },
   ]);

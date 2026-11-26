@@ -10,12 +10,13 @@ import {
   type MepVerticalRiser,
 } from "../mep/crossings";
 import { resolveMepOrigins, type ResolvedOrigin } from "../mep/origins";
-import type { CatalogItem, ElectricSettings, Floorplan, I18n, Placement, UtilityPoint } from "../types";
+import { resolveMepStandard, type MepRegionalStandard, type MepSocketTopology } from "../mep/standards";
+import type { CatalogItem, ElectricSettings, Floorplan, I18n, MepRegionCode, Placement, UtilityPoint } from "../types";
 import { groupCircuits, sizeCircuit, type Sizing } from "./circuits";
 import { electricPoints, type ElecPoint } from "./fixtures";
 import { CLASS_LABEL, DEVICE_LABEL, tr, type CircuitClass, type DeviceKind } from "./labels";
-import { buildNetwork, INSET, LANE_PITCH, routeTree, sweepHorizontalBends, type P3 } from "./routing";
-import { DROP_LIMIT, SIMULTANEITY, marketVoltage, resolveElectric, type ResolvedElectric } from "./settings";
+import { buildNetwork, INSET, LANE_PITCH, routeRingFinal, routeTree, sweepHorizontalBends, type P3 } from "./routing";
+import { COPPER_RHO, DROP_LIMIT, SIMULTANEITY, resolveElectric, type ResolvedElectric } from "./settings";
 import { dist, project, toSegment, wallIndex } from "./walls";
 import { checkStrongWeakClearance, evaluateWireless, type LowVoltageRoute, type WirelessCoverage } from "./wireless";
 
@@ -34,6 +35,16 @@ export type Circuit = Sizing & {
   junctions: number;
   unreached: string[];
   segments: { a: P3; b: P3 }[];
+  /** Circuit topology: "radial" (CN/MO/JP/US/AU) vs "ring_final" (HK EMSD CoP / SG SS 638 13A 32A MCB Ring). */
+  topology?: MepSocketTopology;
+  /** True when a Ring Final Circuit explicitly closes its return leg back to the DB box. */
+  ringClosed?: boolean;
+  /** Length (m) of the Ring Final return leg back to DB. */
+  returnLegM?: number;
+  /** Segments belonging to the Ring Final closing return leg back to DB (for 2D/3D visual distinction). */
+  returnLegSegments?: { a: P3; b: P3 }[];
+  /** Floor area (m²) served by this circuit (used for HK/SG ≤100m² Ring Final compliance check). */
+  servedAreaM2?: number;
 };
 export type ElecIssue = { level: "info" | "warn" | "risk"; code: string; message: I18n; circuitId?: string; pointId?: string };
 export type RefrigerantRun = {
@@ -46,6 +57,8 @@ export type RefrigerantRun = {
 };
 export type ElectricalPlan = {
   settings: ResolvedElectric;
+  standardRegion: MepRegionCode;
+  standard: MepRegionalStandard;
   voltage: number;
   panel?: ElecPoint;
   networkBox?: ElecPoint;
@@ -84,6 +97,10 @@ export type PlanInput = {
   utilityPoints?: UtilityPoint[];
   settings?: ElectricSettings;
   market: string;
+  /** Optional explicit regional MEP standard override (CN/HK/MO/SG/JP/US/AU) for live comparison or home setting. */
+  mepRegion?: MepRegionCode;
+  /** Optional home name hint used only if country/market code is unrecognized. */
+  homeName?: string;
   lookup: (id: string) => CatalogItem | undefined;
   levels?: LevelsSettings | null;
   /** Defaults to true (zero-config auto-inferred origins). Pass false to require manual utilityPoints only. */
@@ -142,12 +159,18 @@ function originToElecPoint(
 export function electricalPlan(input: PlanInput): ElectricalPlan {
   const { fp, placements, market, lookup, levels } = input;
   const autoInfer = input.autoInferOrigins !== false;
-  const s = resolveElectric(input.settings, fp, market);
-  const voltage = marketVoltage(market);
+  const effectiveRegionCode = input.mepRegion ?? input.settings?.mepStandard;
+  const standard = resolveMepStandard(effectiveRegionCode ?? market, input.homeName);
+  const effectiveSettingsInput = effectiveRegionCode
+    ? { ...input.settings, mepStandard: effectiveRegionCode } as ElectricSettings
+    : input.settings;
+  const s = resolveElectric(effectiveSettingsInput, fp, effectiveRegionCode ?? market);
+  const voltage = standard.nominalVoltageV;
   const idx = wallIndex(fp);
   const { points, skipped, shower } = electricPoints(fp, placements, lookup, s, idx);
   const issues: ElecIssue[] = [];
-  const roomName = (id: string) => fp.rooms.find((r) => r.id === id)?.name ?? tr(id, id, id, id);
+  const roomById = new Map(fp.rooms.map((r) => [r.id, r]));
+  const roomName = (id: string) => roomById.get(id)?.name ?? tr(id, id, id, id);
 
   // 0. 强弱电墙面竖槽 >= 300mm 自动错位避让
   enforceStrongWeakWallClearance(fp, idx, points, 0.3);
@@ -242,19 +265,27 @@ export function electricalPlan(input: PlanInput): ElectricalPlan {
 
   let floorLaneSeq = 0;
   let ceilLaneSeq = 0;
+  let lightLaneSeq = 0;
   const circuits: Circuit[] = drafts.map((draft, i) => {
     const id = `C${i + 1}`;
     for (const p of draft.points) p.circuitId = id;
     const loadW = draft.points.reduce((sum, p) => sum + p.loadW, 0);
-    const base = { id, cls: draft.cls, points: draft.points.map((p) => p.id), rooms: [...new Set(draft.points.map((p) => p.roomId))] };
+    const rooms = [...new Set(draft.points.map((p) => p.roomId))];
+    const servedAreaM2 = r1(rooms.reduce((sum, rid) => sum + (roomById.get(rid)?.area ?? 0), 0));
+    const base = { id, cls: draft.cls, points: draft.points.map((p) => p.id), rooms, servedAreaM2 };
     const isLighting = draft.cls === "lighting";
+    const isRingFinal = standard.socketTopology === "ring_final" && draft.cls === "general";
     const useFloorBand = (s.routingMode === "water_top_elec_floor" || s.routingMode === "point_to_point") && !isLighting;
-    const laneIdx = useFloorBand ? floorLaneSeq++ : ceilLaneSeq++;
+    const laneIdx = isLighting ? lightLaneSeq++ : useFloorBand ? floorLaneSeq++ : ceilLaneSeq++;
 
     if (!panel || panel.roomId === s.shelterRoomId) {
+      const sizing = sizeCircuit(draft.cls, loadW, voltage, 0);
       return {
         ...base,
-        ...sizeCircuit(draft.cls, loadW, voltage, 0),
+        ...sizing,
+        ...(isRingFinal ? { breakerA: standard.ringCircuitBreakerA ?? 32, baseCableMm2: 2.5, cableMm2: 2.5, rcd: true } : {}),
+        topology: isRingFinal ? "ring_final" : "radial",
+        ringClosed: false,
         lengthM: 0,
         conduitM: 0,
         chaseM: 0,
@@ -271,9 +302,14 @@ export function electricalPlan(input: PlanInput): ElectricalPlan {
     const col = laneIdx % 5;
     const row = Math.floor(laneIdx / 5);
     const insetM = INSET + col * LANE_PITCH;
+    // Universal physics invariants across ALL 5 regions:
+    // 1. Ceiling lighting conduits ALWAYS stay strictly ABOVE lamp fixtures (H - 0.05m > H - 0.14m) and drop downward.
+    // 2. Overhead strong-power conduits ALWAYS stay strictly ABOVE overhead water pipes (powerY >= H - 0.14m > hotY H - 0.18m > coldY H - 0.30m).
     const bandY = useFloorBand
       ? 0.03 + row * LANE_PITCH
-      : Math.max(1.95, s.ceilingH - 0.1 - row * LANE_PITCH);
+      : isLighting
+        ? Math.max(s.ceilingH - 0.08, s.ceilingH - 0.05 - row * 0.012)
+        : Math.max(s.ceilingH - 0.14, s.ceilingH - 0.08 - row * 0.02);
 
     const net = buildNetwork(fp, idx, draft.points, {
       H: s.ceilingH,
@@ -287,6 +323,50 @@ export function electricalPlan(input: PlanInput): ElectricalPlan {
     });
     const root = net.deviceNode.get(panel.id)!;
     const terms = draft.points.map((p) => net.deviceNode.get(p.id)).filter((n): n is number => n !== undefined);
+
+    if (isRingFinal && terms.length >= 1) {
+      const ring = routeRingFinal(net, root, terms);
+      const reachedIds = new Set([...ring.reached].map((n) => net.nodes[n].device));
+      let segments = ring.edges.map(([a, b]) => ({ a: net.nodes[a].p, b: net.nodes[b].p }));
+      const returnLegSegments = ring.returnEdges.map(([a, b]) => ({ a: net.nodes[a].p, b: net.nodes[b].p }));
+      if (s.routingMode === "point_to_point") {
+        segments = sweepHorizontalBends(segments, 0.16);
+      }
+      const lenM = r1(ring.lengthM);
+      const chaseM = standard.wallChasingAllowed ? r1(ring.chaseM) : 0;
+      // BS 7671 / EMSD CoP / SS 638 Ring Final: 32A MCB, 2.5mm² ring (parallel feed halves voltage drop vs radial)
+      const baseSizing = sizeCircuit(draft.cls, loadW, voltage, ring.farthestM);
+      const ringBreakerA = standard.ringCircuitBreakerA ?? 32;
+      const ringCableMm2 = 2.5;
+      const effLen = ring.ringClosed ? ring.lengthM / 4 : ring.farthestM;
+      const ringDropV = Math.round(((2 * effLen * baseSizing.designA * COPPER_RHO) / ringCableMm2) * 100) / 100;
+      const ringDropPct = Math.round(((ringDropV / voltage) * 100) * 100) / 100;
+      return {
+        ...base,
+        ...baseSizing,
+        breakerA: ringBreakerA,
+        baseCableMm2: ringCableMm2,
+        cableMm2: ringDropPct > DROP_LIMIT * 100 ? 4 : ringCableMm2,
+        rcd: true,
+        dropV: ringDropV,
+        dropPct: ringDropPct,
+        topology: "ring_final",
+        ringClosed: ring.ringClosed,
+        returnLegM: r1(ring.returnLegM),
+        returnLegSegments,
+        lengthM: lenM,
+        conduitM: lenM,
+        chaseM,
+        laneIndex: laneIdx,
+        farthestM: r1(ring.farthestM),
+        bends: ring.bends,
+        elbowCount: ring.bends,
+        junctions: ring.junctions,
+        unreached: draft.points.filter((p) => !reachedIds.has(p.id)).map((p) => p.id),
+        segments,
+      };
+    }
+
     const tree = routeTree(net, root, terms);
     const reachedIds = new Set([...tree.reached].map((n) => net.nodes[n].device));
     let segments = tree.edges.map(([a, b]) => ({ a: net.nodes[a].p, b: net.nodes[b].p }));
@@ -294,10 +374,12 @@ export function electricalPlan(input: PlanInput): ElectricalPlan {
       segments = sweepHorizontalBends(segments, 0.16);
     }
     const lenM = r1(tree.lengthM);
-    const chaseM = r1(tree.chaseM);
+    const chaseM = standard.wallChasingAllowed ? r1(tree.chaseM) : 0;
     return {
       ...base,
       ...sizeCircuit(draft.cls, loadW, voltage, tree.farthestM),
+      topology: "radial",
+      ringClosed: false,
       lengthM: lenM,
       conduitM: lenM,
       chaseM,
@@ -540,11 +622,94 @@ export function electricalPlan(input: PlanInput): ElectricalPlan {
     }
   }
 
+  // ---------- 区域水电规范校验 (Item #60: 5-Jurisdiction Adaptive MEP Standards) ----------
+  const ringCircuits = circuits.filter((c) => c.topology === "ring_final");
+  if (ringCircuits.length) {
+    const maxArea = standard.ringCircuitMaxAreaM2 ?? 100;
+    for (const rc of ringCircuits) {
+      const area = rc.servedAreaM2 ?? 0;
+      if (area > maxArea) {
+        issues.push({
+          level: "warn",
+          code: "ring_area_exceeded",
+          circuitId: rc.id,
+          message: tr(
+            `${rc.id} 13A Ring Final (${rc.breakerA}A MCB) serves ${area} m², exceeding the ${maxArea} m² floor-area limit (${standard.code}). Split into two Ring Final circuits.`,
+            `${rc.id} 13A 环形最终电路（${rc.breakerA}A MCB）覆盖面积 ${area} ㎡，超过 ${maxArea} ㎡ 规范上限（${standard.code}），建议拆分为两组环形回路。`,
+            `${rc.id} 13A 環形最終電路（${rc.breakerA}A MCB）覆蓋面積 ${area} ㎡，超過 ${maxArea} ㎡ 上限（${standard.code}），建議拆分為兩組環形迴路。`,
+            `${rc.id} 13Aリング最終回路（${rc.breakerA}A MCB）の供給面積が ${area} m² で上限 ${maxArea} m² を超過（${standard.code}）。2回路に分割してください。`,
+          ),
+        });
+      }
+    }
+    const closedCount = ringCircuits.filter((rc) => rc.ringClosed).length;
+    issues.push({
+      level: "info",
+      code: "ring_final_active",
+      message: tr(
+        `${standard.region} 13A Ring Final active: ${closedCount}/${ringCircuits.length} general socket circuit(s) close the return leg back to DB (32A MCB · 2.5 mm² · ≤${maxArea} m² · ${standard.wireColors.en}).`,
+        `已启用 ${standard.region} 13A 环形最终电路：${closedCount}/${ringCircuits.length} 组普插回路已闭环回配电箱（32A MCB · 2.5mm² · ≤${maxArea}㎡ · ${standard.wireColors["zh-Hans"]}）。`,
+        `已啟用 ${standard.region} 13A 環形最終電路：${closedCount}/${ringCircuits.length} 組普插迴路已閉環回掣箱（32A MCB · 2.5mm² · ≤${maxArea}㎡）。`,
+        `${standard.region} 13Aリング最終回路有効：${closedCount}/${ringCircuits.length} 回路が分電盤へ閉ループ帰還（32A MCB・2.5mm²・${maxArea}m²以下）。`,
+      ),
+    });
+  }
+
+  if (!standard.wallChasingAllowed) {
+    issues.push({
+      level: s.install === "concealed" ? "risk" : "warn",
+      code: "sg_no_rc_wall_chasing",
+      message: tr(
+        `HDB Compliance (${standard.code}): chasing RC walls/slabs/plaster for conduits is STRICTLY PROHIBITED — use surface PVC trunking, false ceiling void, or route behind carpentry (EMA LEW required).`,
+        `HDB 强制红线（${standard.code}）：严禁在 RC 结构墙/楼板/批荡层开槽埋电管！必须采用明装 PVC 线槽、吊顶内或定制柜背隐藏走线，并由 EMA 持牌电工 (LEW) 施工。`,
+        `HDB 強制紅線（${standard.code}）：嚴禁在 RC 結構牆/樓板開坑埋電管！須明裝 PVC 線槽、假天花或櫃背隱藏，由 EMA 持牌電工 (LEW) 施工。`,
+        `HDB厳格規定（${standard.code}）：RC壁・スラブへの溝掘削埋設は厳禁です。露出モール・天井裏・造作家具裏配線としEMA免許LEWが施工してください。`,
+      ),
+    });
+  }
+
+  if (standard.region === "HK") {
+    issues.push({
+      level: "info",
+      code: "hk_emsd_wr1",
+      message: tr(
+        "Hong Kong EMSD CoP: fixed electrical installation requires Form WR1 issued by an EMSD-registered REW/REC (IEC Brown L / Blue N / Green-Yellow PE).",
+        "香港 EMSD 规例：固定电力装置完工须由注册电业工程人员/承办商（REW/REC）签发 WR1 完工证明书，全屋执行 棕L/蓝N/黄绿PE 线色。",
+        "香港 EMSD 規例：固定電力裝置完工須由註冊電業工程人員/承辦商（REW/REC）簽發 WR1 完工證明書。",
+        "香港EMSD規程：固定電気工事はREW/RECによるWR1完工証明書の発行とIEC線色（茶L/青N/黄緑PE）が必須です。",
+      ),
+    });
+  } else if (standard.region === "MO") {
+    issues.push({
+      level: "info",
+      code: "mo_cem_guideline",
+      message: tr(
+        "Macau CEM Electrical Guidelines: 220V 50Hz BS 1363 13A outlets with IEC wire colors (Brown L / Blue N / Green-Yellow PE) & 30 mA RCCB by a Macau registered electrical contractor.",
+        "澳门 CEM 澳电指引：220V 50Hz 英式 BS 1363 13A 插座，棕L/蓝N/黄绿PE 线色 + 30mA 漏电保护，由澳门注册电业承办商施工校验。",
+        "澳門 CEM 澳電指引：220V 50Hz 英式 BS 1363 13A 蘇底，啡L/藍N/黃綠PE 線色 + 30mA 漏保，由澳門註冊電業承辦商施工。",
+        "マカオCEM指針：220V 50Hz BS 1363 13A・IEC線色・30mA漏電遮断器を登録電気工事業者が施工してください。",
+      ),
+    });
+  } else if (standard.region === "JP") {
+    issues.push({
+      level: "info",
+      code: "jp_jeac_rosette",
+      message: tr(
+        "Japan JIS C 0303 / JEAC 8001: VVF 1.6mm/2.0mm (Black L / White N / Green E) in timber/ceiling cavities, ceiling lights terminated at 引掛シーリング (Rosette) at 100V (200V for IH/AC), wired by a licensed 第二種電気工事士.",
+        "日本 JIS C 0303 / JEAC 8001：壁内/吊顶空腔走 VVF 扁线（黑L/白N/绿E），顶灯统一采用「引掛シーリング」引挂灯座（100V 东50Hz/西60Hz，IH/空调 200V），须由持证「第二種電気工事士」施工。",
+        "日本 JIS C 0303 / JEAC 8001：空腔走 VVF（黑L/白N/綠E），頂燈採用「引掛シーリング」燈座（100V/200V），須由「第二種電気工事士」施工。",
+        "JIS C 0303・JEAC 8001：壁内・天井懐VVF（黒L/白N/緑E）、天井照明は引掛シーリング（100V・IH/大型空調200V）、第二種電気工事士による施工が必須です。",
+      ),
+    });
+  }
+
   // ---------- 材料：一管一回路；电线按火、零、地三根算 ----------
   const cableM: Record<string, number> = {};
   for (const c of circuits) cableM[String(c.cableMm2)] = r1((cableM[String(c.cableMm2)] ?? 0) + c.lengthM * 3);
   return {
     settings: s,
+    standardRegion: standard.region,
+    standard,
     voltage,
     panel,
     networkBox,

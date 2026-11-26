@@ -58,5 +58,29 @@ test("studio smoke E2E: Option A viewport modes, left rail tools, preferences po
   await page.locator('.wb-drawer .ks-segmented [role="tab"]', { hasText: /水电电路|MEP Design/ }).click();
   await expect(page.locator(".elec-panel")).toBeVisible();
 
+  // Item #60: 5-Jurisdiction Adaptive MEP Standard switcher & redline card live toggle (CN / HK / MO / SG / JP)
+  await expect(page.getByTestId("mep-region-switcher")).toBeVisible();
+  await expect(page.getByTestId("mep-redline-card")).toBeVisible();
+
+  await page.getByTestId("mep-region-HK").click();
+  await expect(page.getByTestId("mep-redline-card")).toContainText(/EMSD CoP|WR1/);
+  await expect(page.getByTestId("mep-redline-card")).toContainText(/WSD GA 2\.0/);
+
+  await page.getByTestId("mep-region-MO").click();
+  await expect(page.getByTestId("mep-redline-card")).toContainText(/CEM/);
+  await expect(page.getByTestId("mep-redline-card")).toContainText(/DSSCU/);
+
+  await page.getByTestId("mep-region-SG").click();
+  await expect(page.getByTestId("mep-redline-card")).toContainText(/SS 638/);
+  await expect(page.getByTestId("mep-redline-card")).toContainText(/600×600|600x600/);
+
+  await page.getByTestId("mep-region-JP").click();
+  await expect(page.getByTestId("mep-redline-card")).toContainText(/JIS C 0303/);
+  await expect(page.getByTestId("mep-redline-card")).toContainText(/さや管ヘッダー工法/);
+  await expect(page.getByTestId("mep-redline-card")).toContainText(/引掛シーリング/);
+
+  await page.getByTestId("mep-region-CN").click();
+  await expect(page.getByTestId("mep-redline-card")).toContainText(/GB\/T 50786-2012/);
+
   expect(errors).toEqual([]);
 });

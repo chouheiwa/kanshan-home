@@ -12,6 +12,7 @@ import {
   type LevelsSettings,
 } from "./levels";
 import { memberRequirements } from "./members";
+import { resolveMepStandard } from "./mep/standards";
 import { PRESETS } from "./presets";
 import { analyzeFloorplanUsage } from "./spatial";
 import { fmtCm, unitsOf } from "./units";
@@ -492,10 +493,52 @@ function villaAntiPitfalls(ctx: Ctx, m: Market): ComplianceIssue[] {
   return out;
 }
 
+// Item #60: 5-Jurisdiction Adaptive MEP Standards Compliance Rules (CN / HK / MO / SG / JP + US / AU)
+function regionalMepCompliance(ctx: Ctx, m: Market): ComplianceIssue[] {
+  const std = resolveMepStandard(ctx.electric?.mepStandard ?? m.code);
+  const anchorUid = ctx.placements[0]?.uid ?? "mep-standard";
+  const isJapanIkkodate = ctx.levels?.buildingType === "ikkodate" || (m.code === "JP" && Boolean(ctx.levels?.enabled));
+
+  const out: ComplianceIssue[] = [];
+  for (const chk of std.mandatoryComplianceChecks) {
+    // Avoid duplicating JP 100V voltage note when villaAntiPitfalls already emits VILLA-JP-VOLTAGE-FREQ
+    if (isJapanIkkodate && chk.id === "jp-jeac8001-vvf") {
+      out.push({
+        uid: anchorUid,
+        itemId: "MEP-STD-JP-ROSETTE",
+        level: "info",
+        kind: "electric",
+        message: {
+          en: `[${std.region} · ${chk.citation}] Ceiling lights use standard 引掛シーリング (Rosette) connectors with VVF (Black L / White N / Green E) routed in timber/ceiling cavities by a licensed 第二種電気工事士.`,
+          "zh-Hans": `[${std.region} · ${chk.citation}] 顶灯采用日式「引掛シーリング」引挂灯座，壁内/吊顶空腔走 VVF 扁线（黑L/白N/绿E），须由持证「第二種電気工事士」施工。`,
+          "zh-Hant": `[${std.region} · ${chk.citation}] 頂燈採用日式「引掛シーリング」燈座，空腔走 VVF 扁線（黑L/白N/綠E），須由持證「第二種電気工事士」施工。`,
+          ja: `[${std.region} · ${chk.citation}] 天井照明は引掛シーリング・VVF（黒L/白N/緑E）で壁内・天井懐配線とし、第二種電気工事士が施工してください。`,
+        },
+      });
+      continue;
+    }
+
+    const isPlumbingRule = /plumb|wsd|dsscu|pub|header|coastal/i.test(chk.id);
+    out.push({
+      uid: anchorUid,
+      itemId: `MEP-STD-${chk.id.toUpperCase()}`,
+      level: chk.level,
+      kind: isPlumbingRule ? "local" : "electric",
+      message: {
+        en: `[${std.region} · ${chk.citation}] ${chk.title.en}: ${chk.detail.en}`,
+        "zh-Hans": `[${std.region} · ${chk.citation}] ${chk.title["zh-Hans"]}：${chk.detail["zh-Hans"]}`,
+        "zh-Hant": `[${std.region} · ${chk.citation}] ${chk.title["zh-Hant"]}：${chk.detail["zh-Hant"]}`,
+        ja: `[${std.region} · ${chk.citation}] ${chk.title.ja}：${chk.detail.ja}`,
+      },
+    });
+  }
+  return out;
+}
+
 export function checkRules(ctx: Ctx): ComplianceIssue[] {
   const m = findMarket(ctx.market);
   if (!m) return [];
-  return [
+  const raw = [
     ...bedSize(ctx, m),
     ...climate(ctx, m),
     ...fiber(ctx, m),
@@ -507,7 +550,16 @@ export function checkRules(ctx: Ctx): ComplianceIssue[] {
     ...applianceClearance(ctx),
     ...spatialClearance(ctx),
     ...villaAntiPitfalls(ctx, m),
+    ...regionalMepCompliance(ctx, m),
   ];
+  // Deduplicate by itemId + message.en so no duplicate regional rule cards appear
+  const seen = new Set<string>();
+  return raw.filter((issue) => {
+    const key = `${issue.itemId}|${issue.message.en}`;
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
 }
 
 /** 询价单里要写给工厂的定制要求（简体中文） */

@@ -361,6 +361,8 @@ export const LAUNDRY_APPLIANCES = ["washer", "dryer", "rack"] as const;
 export const INSTALL_METHODS = ["concealed", "trunking", "ceilingVoid"] as const;
 export const ROUTING_MODES = ["water_top_elec_floor", "all_top", "point_to_point"] as const;
 export type RoutingMode = (typeof ROUTING_MODES)[number];
+export const MEP_REGION_CODES = ["CN", "HK", "MO", "SG", "JP", "US", "AU"] as const;
+export type MepRegionCode = (typeof MEP_REGION_CODES)[number];
 export type KitchenAppliance = (typeof KITCHEN_APPLIANCES)[number];
 export type LaundryAppliance = (typeof LAUNDRY_APPLIANCES)[number];
 
@@ -372,6 +374,7 @@ export type ElectricSettings = {
   laundry: LaundryAppliance[];
   install: (typeof INSTALL_METHODS)[number]; // 暗埋 / 明线槽 / 吊顶内
   routingMode?: RoutingMode; // 走线工艺：水走顶电走地 / 横平竖直全走顶 / 活线大弯点对点
+  mepStandard?: MepRegionCode; // 可选：手动覆盖执行水电规范（CN/HK/MO/SG/JP/US/AU），缺省自动按房屋地区匹配
   acType?: (typeof AC_TYPES)[number]; // split 分体；multi 一拖多（System 3/4）；ducted 风管机
   protocol?: (typeof SMART_PROTOCOLS)[number]; // 无线智能协议（wifi / zigbee / matter）
   acRooms?: string[]; // 装空调的房间；缺省 = 全部卧室和客厅

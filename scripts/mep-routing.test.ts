@@ -70,7 +70,11 @@ test("1. Zero-config auto-inferred origins produce complete orthogonal strong/we
     assert.equal(elec.originsInferred, true);
     assert.ok(elec.circuits.length >= 4, `${item.label}: circuits >= 4`);
     assert.ok(elec.totals.conduitM > 0, `${item.label}: conduitM > 0`);
-    assert.ok(elec.totals.chaseM > 0, `${item.label}: chaseM > 0`);
+    if (elec.standard.wallChasingAllowed) {
+      assert.ok(elec.totals.chaseM > 0, `${item.label}: chaseM > 0`);
+    } else {
+      assert.equal(elec.totals.chaseM, 0, `${item.label}: SG HDB prohibits RC wall chasing (chaseM === 0)`);
+    }
     for (const c of elec.circuits) {
       assert.ok(c.segments.length > 0, `${item.label} ${c.id}: has routed segments`);
       assert.equal(c.unreached.length, 0, `${item.label} ${c.id}: reaches every point`);
@@ -235,10 +239,10 @@ test("5. Cold/hot overhead separation (>=100mm), 150mm left-hot/right-cold mixer
 
   assert.ok(cold && hot && drains.length >= 1);
 
-  // Cold runs at H - 0.18m, hot runs at H - 0.30m (>= 100mm vertical separation)
+  // Universal invariant 热上冷下: Hot runs at H - 0.18m, cold runs at H - 0.30m (>= 100mm vertical separation)
   const coldBandY = Math.max(...cold.segments.map((s) => Math.max(s.a.y, s.b.y)));
   const hotBandY = Math.max(...hot.segments.map((s) => Math.max(s.a.y, s.b.y)));
-  assert.ok(coldBandY - hotBandY >= 0.1, `Cold (${coldBandY}m) and hot (${hotBandY}m) vertical gap >= 100mm`);
+  assert.ok(hotBandY - coldBandY >= 0.1, `Hot (${hotBandY}m) must sit strictly above Cold (${coldBandY}m) by >= 100mm (热上冷下)`);
 
   // Twin vertical mixer drops for shower/basin/sink maintain ~150mm horizontal spacing
   const mixer = plumb.fixtures.find((f) => f.kind === "shower" || f.kind === "basin" || f.kind === "sink")!;

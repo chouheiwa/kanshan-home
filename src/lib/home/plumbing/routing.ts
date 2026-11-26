@@ -1,5 +1,6 @@
 // 水路正交走线引擎：
-// - 冷水 / 热水：水走顶（冷水 H-0.18m，热水 H-0.30m，保持 ≥ 120mm 平行间距），混水阀双竖管遵循「左热右冷 150mm」标准间距。
+// - 冷水 / 热水：水走顶且严格遵循「热上冷下」（热水 H-0.18m，冷水 H-0.30m，保持 ≥ 120mm 垂直分离），混水阀双竖管遵循「左热右冷 150mm」标准间距。
+// - 日本「さや管ヘッダー工法」：集中分水器（Header Box）向每个用水点发出独立无接头保护鞘管 PEX 星型直连（墙内零三通 tees = 0）。
 // - 排水：沿墙底连续单调重力坡度（DN110 干管 1.5%、DN50 支管 2.0%）流向主排污立管，带显式存水弯竖直落管，穿干区成本 ×4。
 // - 疑似承重墙与防空房（shelterRoomId）一律不穿、不走。
 import { distanceToEdge } from "../importPlan";
@@ -345,4 +346,145 @@ export function routePlumbTree(
   }
 
   return { ...tree, rooms: [...rooms], segments, drain50M, drain110M, maxFallMm };
+}
+
+export type HeaderStarBranch = {
+  fixtureId: string;
+  lengthM: number;
+  segments: { a: P3; b: P3 }[];
+};
+
+export type HeaderStarResult = {
+  reached: Set<number>;
+  rooms: string[];
+  lengthM: number;
+  farthestM: number;
+  bends: number;
+  junctions: number; // Always 0: zero mid-wall tee joints in さや管ヘッダー工法
+  segments: { a: P3; b: P3 }[];
+  branches: HeaderStarBranch[];
+};
+
+/**
+ * Japan `さや管ヘッダー工法` (Header Plumbing Star Topology):
+ * Routes an independent, joint-free sleeved PEX pipe directly from the central Header Box (`root`)
+ * to EVERY individual fixture terminal with ZERO intermediate branch tees (`junctions === 0`).
+ * Each branch is cleanly staggered in parallel within its elevation band so fan-out lines are clearly
+ * visible in 3D & 2D while preserving universal `电上水下` & `热上冷下` elevation invariants.
+ */
+export function routeHeaderStar(
+  net: Network & { nodeRoom: string[]; fixtureNodeIds?: Set<number> },
+  root: number,
+  terminals: number[],
+  opts?: { bandY?: number },
+): HeaderStarResult {
+  const n = net.nodes.length;
+  const reached = new Set<number>();
+  const rooms = new Set<string>([net.nodeRoom[root]]);
+  const allSegments: { a: P3; b: P3 }[] = [];
+  const branches: HeaderStarBranch[] = [];
+  let totalLen = 0;
+  let farthestM = 0;
+  let totalBends = 0;
+
+  // Single-source Dijkstra from Header Box (`root`) to every node (prevents routing through other fixtures)
+  const distArr = new Float64Array(n).fill(Infinity);
+  const prev = new Int32Array(n).fill(-1);
+  const seen = new Uint8Array(n);
+  distArr[root] = 0;
+
+  for (;;) {
+    let u = -1;
+    let best = Infinity;
+    for (let i = 0; i < n; i++) {
+      if (!seen[i] && distArr[i] < best) {
+        best = distArr[i];
+        u = i;
+      }
+    }
+    if (u < 0) break;
+    seen[u] = 1;
+    // Do not route through intermediate fixture nodes (only pass through manifold root & wall/ceiling conduits)
+    if (u !== root && net.fixtureNodeIds?.has(u)) continue;
+    for (const e of net.adj[u]) {
+      const next = distArr[u] + e.cost;
+      if (next < distArr[e.to]) {
+        distArr[e.to] = next;
+        prev[e.to] = u;
+      }
+    }
+  }
+
+  const bandY = opts?.bandY;
+  const segLen3 = (a: P3, b: P3) => Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z);
+
+  terminals.forEach((term, idx) => {
+    if (term === root || !Number.isFinite(distArr[term])) return;
+    const nodeChain: number[] = [];
+    for (let cur = term; cur >= 0; cur = prev[cur]) {
+      nodeChain.push(cur);
+      if (cur === root) break;
+    }
+    if (nodeChain[nodeChain.length - 1] !== root) return;
+    nodeChain.reverse();
+    reached.add(term);
+
+    // Subtle vertical fan-out stagger (±14mm max inside the hot/cold band) so parallel sleeved PEX lines
+    // running from the Header Box never z-fight while preserving strict 热上冷下 (hotY > coldY) & 电上水下!
+    const yStagger = ((idx % 5) - 2) * 0.007;
+    const shiftPoint = (u: number): P3 => {
+      const p = net.nodes[u].p;
+      if (bandY !== undefined && u !== root && u !== term && Math.abs(p.y - bandY) < 0.025) {
+        return { x: p.x, y: r3(p.y + yStagger), z: p.z };
+      }
+      return { ...p };
+    };
+
+    const branchSegs: { a: P3; b: P3 }[] = [];
+    let branchLen = 0;
+    for (let i = 1; i < nodeChain.length; i++) {
+      const u = nodeChain[i - 1];
+      const v = nodeChain[i];
+      rooms.add(net.nodeRoom[u]);
+      rooms.add(net.nodeRoom[v]);
+      const a = shiftPoint(u);
+      const b = shiftPoint(v);
+      branchSegs.push({ a, b });
+      allSegments.push({ a, b });
+      branchLen += segLen3(a, b);
+    }
+
+    // Count bends along this dedicated PEX run (continuous pipe bends — zero tees)
+    for (let i = 1; i < branchSegs.length; i++) {
+      const s1 = branchSegs[i - 1];
+      const s2 = branchSegs[i];
+      const v1 = { x: s1.b.x - s1.a.x, y: s1.b.y - s1.a.y, z: s1.b.z - s1.a.z };
+      const v2 = { x: s2.b.x - s2.a.x, y: s2.b.y - s2.a.y, z: s2.b.z - s2.a.z };
+      const l1 = Math.hypot(v1.x, v1.y, v1.z);
+      const l2 = Math.hypot(v2.x, v2.y, v2.z);
+      if (l1 > 1e-6 && l2 > 1e-6 && (v1.x * v2.x + v1.y * v2.y + v1.z * v2.z) / (l1 * l2) < 0.9) {
+        totalBends++;
+      }
+    }
+
+    const fixtureId = net.nodes[term].device ?? `fx-${term}`;
+    branches.push({
+      fixtureId,
+      lengthM: Math.round(branchLen * 10) / 10,
+      segments: branchSegs,
+    });
+    totalLen += branchLen;
+    farthestM = Math.max(farthestM, branchLen);
+  });
+
+  return {
+    reached,
+    rooms: [...rooms],
+    lengthM: totalLen,
+    farthestM,
+    bends: totalBends,
+    junctions: 0,
+    segments: allSegments,
+    branches,
+  };
 }

@@ -160,7 +160,10 @@ export function electricPoints(fp: Floorplan, placements: Placement[], lookup: (
     return null;
   }
   function ceiling(device: DeviceKind, cls: CircuitClass, roomId: string, at: Pt, loadW: number, reason: I18n) {
-    const pt: ElecPoint = { id: `e${++seq}`, device, cls, roomId, at: { x: r3(at.x), z: r3(at.z) }, h: H, mount: "ceiling", loadW, reason };
+    // Ceiling lamp / rosette / fan fixture plane sits 140mm below structural slab so overhead conduits (H-0.05m)
+    // ALWAYS run strictly above fixtures and drop strictly downward (conduitY > lampY).
+    const lampH = r3(Math.max(1.9, H - 0.14));
+    const pt: ElecPoint = { id: `e${++seq}`, device, cls, roomId, at: { x: r3(at.x), z: r3(at.z) }, h: lampH, mount: "ceiling", loadW, reason };
     points.push(pt);
     return pt;
   }
