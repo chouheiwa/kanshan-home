@@ -14,6 +14,8 @@ import { estateInsights } from "../home/community";
 import { estateMembers } from "../home/communityStore";
 import { CAT_LABEL } from "../home/renoQuote";
 import { parseRenoQuote, reviewForDesign } from "../home/renoQuoteParse";
+
+const isCn = (code?: string | null) => String(code ?? "").trim().toUpperCase() === "CN";
 import { reviewFreightQuote } from "../home/freightQuote";
 import { parseFreightQuote } from "../home/freightQuoteParse";
 import { findSimilar, matchSet } from "../home/match";
@@ -1524,9 +1526,14 @@ export async function runTool(name: string, args: Record<string, unknown>, ctx: 
     }
     case "get_budget": {
       const { budget: b, compliance: c } = report(d);
+      const cn = isCn(d.market);
+      const rawTl = timelineSummary(buildTimeline(b, d.moveIn), cn ? "zh-Hans" : "en");
+      const tlStr = cn ? rawTl.replace(/拼箱发货/g, "国内专线直发").replace(/ship LCL/gi, "dispatch via domestic line") : rawTl;
       return {
         ok: true,
-        summary: `${b.currency} ${b.totalLocal.toLocaleString("en")}`,
+        summary: cn
+          ? `¥${Math.round(b.totalLocal).toLocaleString("en")}（国内工厂直采总价 · 含专线物流入户与上门安装）`
+          : `${b.currency} ${b.totalLocal.toLocaleString("en")}`,
         data: {
           ...b,
           lines: undefined,
@@ -1534,13 +1541,16 @@ export async function runTool(name: string, args: Record<string, unknown>, ctx: 
           range_local: [b.lowLocal, b.highLocal],
           local_retail_range: [b.retailLowLocal, b.retailHighLocal],
           saving_vs_local_retail_pct: b.savingPct,
-          compliance: c.map((x) => ({ level: x.level, kind: x.kind, message: x.message.en })),
+          compliance: c.map((x) => ({ level: x.level, kind: x.kind, message: cn ? x.message["zh-Hans"] : x.message.en })),
           household: householdBrief(d.household),
-          timeline: timelineSummary(buildTimeline(b, d.moveIn), "en"),
+          timeline: tlStr,
           ...(b.levelBreakdown ? { level_breakdown: b.levelBreakdown, stair_cny: b.stairCny, stair_local: b.stairLocal } : {}),
-          ...(b.containerRecommendation ? { container_recommendation: { mode: b.containerRecommendation.recommendedMode, label: b.containerRecommendation.recommendedLabel, total_cbm: b.containerRecommendation.totalCbm, saving_vs_lcl_pct: b.containerRecommendation.savingVsLclPct, summary: b.containerRecommendation.summary.en } } : {}),
+          ...(!cn && b.containerRecommendation ? { container_recommendation: { mode: b.containerRecommendation.recommendedMode, label: b.containerRecommendation.recommendedLabel, total_cbm: b.containerRecommendation.totalCbm, saving_vs_lcl_pct: b.containerRecommendation.savingVsLclPct, summary: b.containerRecommendation.summary.en } } : {}),
+          ...(cn ? { domestic_mode: true, pricing_label: "国内工厂直采总价（含专线物流入户与上门安装）", delivery_mode: "国内专线物流入户 + 上门安装" } : {}),
           ...(scope ? { selected_rooms: { rooms: scope, items: b.lines.filter((l) => scope.includes(d.placements.find((p) => p.uid === l.uid)?.roomId ?? "")).length, goods_local: Math.round(b.lines.filter((l) => scope.includes(d.placements.find((p) => p.uid === l.uid)?.roomId ?? "")).reduce((s, l) => s + l.cny, 0) * (findMarket(d.market)?.perCny ?? 1)) } } : {}),
-          note: "Rates, freight, duty, tax and retail mark-ups are sample estimates. freightMode LCL = shared container, FCL = own container(s) (fcl20 × 20ft, fcl40 × 40ft HQ).",
+          note: cn
+            ? "目录参考价、国内专线物流入户费与上门安装费均为人民币 ¥ 示意估算；中国大陆国内直发无需跨境报关与税费。"
+            : "Rates, freight, duty, tax and retail mark-ups are sample estimates. freightMode LCL = shared container, FCL = own container(s) (fcl20 × 20ft, fcl40 × 40ft HQ).",
         },
       };
     }
@@ -1582,6 +1592,25 @@ export async function runTool(name: string, args: Record<string, unknown>, ctx: 
       const p = poolEstimate(d.project ?? "", d.market, b.cbm, [], n);
       const m = findMarket(d.market)!;
       const loc = (cny: number) => Math.round(cny * m.perCny);
+      const cn = isCn(d.market);
+      if (cn) {
+        return {
+          ok: true,
+          summary: `${p.households} 户同小区团购 · 预计省 ¥${loc(p.savingCny).toLocaleString("en")}`,
+          data: {
+            households: p.households,
+            assumed: true,
+            total_cbm: p.cbm,
+            delivery_mode: p.mode === "LCL" ? "国内专线拼车" : "国内专车直达",
+            my_share_local: loc(p.myShareCny),
+            solo_local: loc(p.mySoloCny),
+            saving_local: loc(p.savingCny),
+            currency: m.currency,
+            pricing_label: "同小区团购 · 工厂拼单享阶梯价与国内专线分摊",
+            note: "右侧面板会自动汇总同一小区的团购邻居，按体积分摊佛山工厂专车物流与阶梯价。",
+          },
+        };
+      }
       return { ok: true, summary: `${p.households} homes · save ${m.currency} ${loc(p.savingCny)}`, data: { households: p.households, assumed: true, total_cbm: p.cbm, mode: p.mode, fcl20: p.fcl20, fcl40: p.fcl40, my_share_local: loc(p.myShareCny), solo_local: loc(p.mySoloCny), saving_local: loc(p.savingCny), currency: m.currency, note: "The side panel shows real neighbours with the same project name; this tool assumes similar volumes." } };
     }
     case "estate_insights": {
@@ -1612,18 +1641,45 @@ export async function runTool(name: string, args: Record<string, unknown>, ctx: 
       if (!quote.lines.length) return { ok: true, summary: "no priced lines", data: { found: false, note: "No lines with quantities or amounts. Ask the user to paste the itemised part." } };
       ctx.design.renoQuotes = [quote, ...(ctx.design.renoQuotes ?? [])].slice(0, 3);
       const r = reviewForDesign(ctx.design, quote);
+      const cn = isCn(ctx.design.market);
+      const fmtQty = (x: (typeof r.rows)[number]) =>
+        x.unit === "m2" ? `${x.quoted} ㎡` : x.unit === "m" ? `${x.quoted} 延米` : x.unit === "sqft" ? `${x.quoted} sq ft` : x.unit === "ft" ? `${x.quoted} ft` : x.quoted;
       return {
         ok: true,
         summary: `${quote.lines.length} lines · ${r.issues.filter((i) => i.level !== "info").length} to check`,
         data: {
           currency: r.currency, lines_sum: r.sum, stated_total: r.statedTotal, compared_with_layout: r.plannedBasis,
-          by_category: r.rows.map((x) => ({ category: CAT_LABEL[x.cat].en, quoted: x.unit === "ft" ? `${x.quoted} ft` : x.quoted, ...(x.capacity ? { max_by_walls_ft: x.planned } : { layout_needs: x.planned }), avg_unit: x.avgUnit, amount: x.amount })),
-          issues: r.issues.map((i) => ({ level: i.level, message: i.message.en })),
-          note: "Unit-price ranges are samples. Present these as questions to ask the contractor, not accusations. The full table is in the Electrical panel.",
+          by_category: r.rows.map((x) => ({
+            category: cn ? CAT_LABEL[x.cat]["zh-Hans"] : CAT_LABEL[x.cat].en,
+            quoted: fmtQty(x),
+            ...(x.capacity
+              ? x.unit === "m2"
+                ? { max_by_walls_m2: x.planned }
+                : x.unit === "m"
+                  ? { max_by_walls_m: x.planned }
+                  : { max_by_walls_ft: x.planned }
+              : { layout_needs: x.planned }),
+            avg_unit: x.avgUnit,
+            amount: x.amount,
+          })),
+          issues: r.issues.map((i) => ({ level: i.level, code: i.code, message: cn ? i.message["zh-Hans"] : i.message.en })),
+          note: cn
+            ? "单价区间为国内半包/全包示意基准；请将提示作为签约前向装修公司核实的问题，完整核对表可在预算避坑面板查看。"
+            : "Unit-price ranges are samples. Present these as questions to ask the contractor, not accusations. The full table is in the Electrical panel.",
         },
       };
     }
     case "review_freight_quote": {
+      if (isCn(ctx.design.market)) {
+        return {
+          ok: true,
+          summary: "国内专线物流入户（无需跨境货代核价）",
+          data: {
+            domestic_mode: true,
+            note: "当前房屋位于中国大陆，家具采用佛山工厂直发 + 国内专线物流入户与上门安装，不涉及跨境海运货代或集运仓账单。",
+          },
+        };
+      }
       const text = (str("text") ?? "").slice(0, 12000);
       if (!text.trim()) return { ok: false, summary: "no text", data: { error: "Ask the user to paste the forwarder quote." } };
       const quote = await parseFreightQuote(text);
@@ -1649,21 +1705,52 @@ export async function runTool(name: string, args: Record<string, unknown>, ctx: 
     }
     case "find_similar": {
       const r = await findSimilar(d, { text: str("description") ?? "", priceLocal: num("local_price") });
+      const cn = isCn(d.market);
       return {
         ok: true,
-        summary: r.matches[0]?.item.name.en ?? "no match",
-        data: { recognised: r.hint, matches: r.matches.map((x) => ({ item_id: x.item.id, name: x.item.name.en, origin: x.item.city, size_m: `${x.item.w}×${x.item.d}×${x.item.h}`, adds_to_landed_local: x.addedLocal })), currency: r.currency, saving_vs_seen_price_local: r.savingLocal },
+        summary: r.matches[0]?.item.name[cn ? "zh-Hans" : "en"] ?? "no match",
+        data: {
+          recognised: r.hint,
+          matches: r.matches.map((x) => ({
+            item_id: x.item.id,
+            name: cn ? x.item.name["zh-Hans"] : x.item.name.en,
+            origin: x.item.city,
+            size_m: `${x.item.w}×${x.item.d}×${x.item.h}`,
+            ...(cn ? { adds_to_domestic_total_cny: x.addedLocal } : { adds_to_landed_local: x.addedLocal }),
+          })),
+          currency: r.currency,
+          saving_vs_seen_price_local: r.savingLocal,
+          ...(cn ? { pricing_label: "国内工厂直采总价增量（含专线物流入户与上门安装）" } : {}),
+        },
       };
     }
     case "match_set": {
       const r = await matchSet(d, str("cart_text") ?? "");
+      const cn = isCn(d.market);
       return {
         ok: r.matched > 0,
         summary: `${r.matched}/${r.lines.length} lines matched`,
         data: {
-          lines: r.lines.map((l) => ({ title: l.title, qty: l.qty, local_price: l.priceLocal, match: l.match ? { item_id: l.match.item.id, name: l.match.item.name.en, adds_to_landed_local: l.match.addedLocal } : null })),
-          currency: r.currency, local_total: r.localTotal, landed_total: r.landedTotal, saving_local: r.savingLocal, saving_pct: r.savingPct,
-          note: "Prices are sample data. To add the matched items, call place_item for each (qty times).",
+          lines: r.lines.map((l) => ({
+            title: l.title,
+            qty: l.qty,
+            local_price: l.priceLocal,
+            match: l.match
+              ? {
+                  item_id: l.match.item.id,
+                  name: cn ? l.match.item.name["zh-Hans"] : l.match.item.name.en,
+                  ...(cn ? { adds_to_domestic_total_cny: l.match.addedLocal } : { adds_to_landed_local: l.match.addedLocal }),
+                }
+              : null,
+          })),
+          currency: r.currency,
+          local_total: r.localTotal,
+          ...(cn ? { domestic_total_cny: r.landedTotal, pricing_label: "国内工厂直采整套总价（含专线物流入户与上门安装）" } : { landed_total: r.landedTotal }),
+          saving_local: r.savingLocal,
+          saving_pct: r.savingPct,
+          note: cn
+            ? "价格为佛山工厂直采与国内专线入户示意估算。要将匹配款加入方案，请逐件调用 place_item。"
+            : "Prices are sample data. To add the matched items, call place_item for each (qty times).",
         },
       };
     }

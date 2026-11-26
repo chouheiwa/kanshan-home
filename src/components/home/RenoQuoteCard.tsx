@@ -8,11 +8,13 @@ import { tr } from "@/lib/home/electric/labels";
 import type { ElectricalPlan } from "@/lib/home/electric/plan";
 import { findMarket } from "@/lib/home/markets";
 import type { MepBom } from "@/lib/home/mepBom";
-import { CAT_LABEL, SAMPLE_CARPENTRY_QUOTE, SAMPLE_FULL_TRADE_QUOTE, SAMPLE_RENO_QUOTE, reviewRenoQuote, type RenoQuote } from "@/lib/home/renoQuote";
+import { CAT_LABEL, SAMPLE_CARPENTRY_QUOTE, SAMPLE_CN_RENO_QUOTE, SAMPLE_FULL_TRADE_QUOTE, SAMPLE_RENO_QUOTE, reviewRenoQuote, type RenoQuote } from "@/lib/home/renoQuote";
 import { ceilingWallPlan } from "@/lib/home/ceilingWall"; // Stage 5
 import { tilingPlan } from "@/lib/home/tiling";
 import type { Design, Floorplan, I18n, Lang } from "@/lib/home/types";
 import { PanelHeader, SegmentedTabs } from "./PanelPrimitives";
+
+const isCn = (code?: string | null) => String(code ?? "").trim().toUpperCase() === "CN";
 
 const C = {
   title: tr("Check a renovation quote & contract", "核对全工种装修报价与合同", "核對全工種裝修報價與合約", "リフォーム見積・契約チェック"),
@@ -37,7 +39,9 @@ const C = {
   ),
   wallLimit: tr("free wall", "墙长上限", "牆長上限", "壁の長さ"),
   placeholder: tr("e.g. 13A twin socket 32 nos @ $85 = $2,720", "例如：13A twin socket 32 nos @ $85 = $2,720", "例如：13A twin socket 32 nos @ $85 = $2,720", "例：13A twin socket 32 nos @ $85 = $2,720"),
+  placeholderCn: tr("e.g. Floor tiling 95㎡ × ¥120/㎡ = ¥11,400", "例如：瓷砖铺贴 95㎡ × ¥120/㎡ = ¥11,400", "例如：瓷磚鋪貼 95㎡ × ¥120/㎡ = ¥11,400", "例：タイル施工 95㎡ × ¥120/㎡ = ¥11,400"),
   sample: tr("Try a sample quote", "用示例报价试试", "用示例報價試吓", "サンプルで試す"),
+  sampleCn: tr("Fill CN half-package sample quote", "填入国内半包示例报价单", "填入國內半包示例報價單", "中国国内半包サンプルを入力"),
   check: tr("Check", "核对", "核對", "確認"),
   checking: tr("Reading the quote…", "正在读报价…", "讀緊報價…", "読み取り中…"),
   cat: tr("Item", "项目", "項目", "項目"),
@@ -111,7 +115,8 @@ export function RenoQuoteCard({ design, plan, fp, lang, locked, mepBom }: { desi
     if (res.ok) setQuotes((await res.json()).quotes.map((x: { quote: RenoQuote }) => x.quote));
   }
 
-  const money = (v: number) => `${m.currency} ${Math.round(v).toLocaleString("en")}`;
+  const cn = isCn(design.market);
+  const money = (v: number) => (cn ? `¥${Math.round(v).toLocaleString("en")} CNY` : `${m.currency} ${Math.round(v).toLocaleString("en")}`);
   return (
     <div className="soft-card elec-card reno-card">
       <PanelHeader title={t(C.title)} subtitle={t(C.lead)} lang={lang} />
@@ -156,10 +161,16 @@ export function RenoQuoteCard({ design, plan, fp, lang, locked, mepBom }: { desi
         </>
       ) : (
         <>
-      <textarea rows={5} value={text} maxLength={12000} placeholder={t(C.placeholder)} disabled={locked || busy} onChange={(e) => setText(e.target.value)} />
+      <textarea rows={5} value={text} maxLength={12000} placeholder={cn ? t(C.placeholderCn) : t(C.placeholder)} disabled={locked || busy} onChange={(e) => setText(e.target.value)} />
       <div className="row-gap">
-        <button type="button" className="btn-pill ghost" disabled={locked || busy} onClick={() => setText(`${SAMPLE_RENO_QUOTE.replace(/\nTotal:.*$/, "")}\n${SAMPLE_CARPENTRY_QUOTE}\nTotal: $27,260`)}>{t(C.sample)}</button>
-        <button type="button" className="btn-pill ghost" disabled={locked || busy} onClick={() => setText(SAMPLE_FULL_TRADE_QUOTE)}>{t(C.sampleFull)}</button>
+        {cn ? (
+          <button type="button" className="btn-pill ghost" data-testid="reno-sample-cn-btn" disabled={locked || busy} onClick={() => setText(SAMPLE_CN_RENO_QUOTE)}>{t(C.sampleCn)}</button>
+        ) : (
+          <>
+            <button type="button" className="btn-pill ghost" disabled={locked || busy} onClick={() => setText(`${SAMPLE_RENO_QUOTE.replace(/\nTotal:.*$/, "")}\n${SAMPLE_CARPENTRY_QUOTE}\nTotal: $27,260`)}>{t(C.sample)}</button>
+            <button type="button" className="btn-pill ghost" disabled={locked || busy} onClick={() => setText(SAMPLE_FULL_TRADE_QUOTE)}>{t(C.sampleFull)}</button>
+          </>
+        )}
         <label className={`btn-pill ghost ${locked || busy ? "disabled" : ""}`}>
           {t(C.upload)}
           <input type="file" accept="image/png,image/jpeg,image/webp" hidden disabled={locked || busy} onChange={(e) => { upload(e.target.files?.[0]); e.target.value = ""; }} />
@@ -176,17 +187,26 @@ export function RenoQuoteCard({ design, plan, fp, lang, locked, mepBom }: { desi
               <span className="muted small">{t(C.parsedBy)}: {q.parser === "llm" ? "AI" : "rules"} · {new Date(q.createdAt).toISOString().slice(0, 10)} <button type="button" className="link-btn" onClick={() => remove(q.id)}>{t(C.remove)}</button></span>
             </div>
             <div className="elec-table-wrap"><table className="elec-table">
-              <thead><tr><th>{t(C.cat)}</th><th className="num">{t(C.quoted)}</th><th className="num">{t(C.needs)}</th><th className="num">{t(C.unit)}</th><th className="num">{t(C.amount)}</th></tr></thead>
+              <thead><tr><th>{t(C.cat)}</th><th className="num">{t(C.quoted)}</th><th className="num">{t(C.needs)}</th><th className="num">{t(C.unit)}{cn ? " (¥)" : ""}</th><th className="num">{t(C.amount)}{cn ? " (¥)" : ""}</th></tr></thead>
               <tbody>
                 {r.rows.map((row) => {
-                  const unitSuffix = row.unit === "sqft" ? " sq ft" : row.unit === "ft" ? " ft" : "";
+                  const unitSuffix =
+                    row.unit === "m2"
+                      ? " ㎡"
+                      : row.unit === "m"
+                        ? lang === "en" ? " m" : " 延米"
+                        : row.unit === "sqft"
+                          ? " sq ft"
+                          : row.unit === "ft"
+                            ? " ft"
+                            : "";
                   return (
-                    <tr key={row.cat} className={r.issues.some((i) => i.cat === row.cat && i.level !== "info" && (i.code === "over" || i.code === "over_wall" || i.code === "over_area" || i.code === "over_skirting" || i.code === "over_finish_area" || i.code === "mgmt_fee_high")) ? "warn-row" : ""}>
+                    <tr key={row.cat} className={r.issues.some((i) => i.cat === row.cat && i.level !== "info" && (i.code === "over" || i.code === "over_wall" || i.code === "over_area" || i.code === "over_skirting" || i.code === "over_finish_area" || i.code === "mgmt_fee_high" || i.code === "cn_mgmt_fee_high" || i.code === "cn_mep_uncapped" || i.code === "cn_paint_area_inflated")) ? "warn-row" : ""}>
                       <td>{t(CAT_LABEL[row.cat])}</td>
                       <td className="num">{row.quoted}{unitSuffix}</td>
-                      <td className="num">{row.planned === undefined ? "—" : row.capacity ? `≤ ${row.planned} ft` : `${row.planned}${unitSuffix}`}</td>
-                      <td className="num">{row.avgUnit !== undefined ? Math.round(row.avgUnit) : "—"}</td>
-                      <td className="num">{Math.round(row.amount).toLocaleString("en")}</td>
+                      <td className="num">{row.planned === undefined ? "—" : row.capacity ? `≤ ${row.planned}${unitSuffix || " ft"}` : `${row.planned}${unitSuffix}`}</td>
+                      <td className="num">{row.avgUnit !== undefined ? `${cn ? "¥" : ""}${Math.round(row.avgUnit).toLocaleString("en")}` : "—"}</td>
+                      <td className="num">{cn ? "¥" : ""}{Math.round(row.amount).toLocaleString("en")}</td>
                     </tr>
                   );
                 })}

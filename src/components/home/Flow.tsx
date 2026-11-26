@@ -21,17 +21,62 @@ type Translate = (k: keyof typeof T) => string;
 export type FlowState = { design: Design; budget: Budget; compliance: ComplianceIssue[] };
 type Props = { st: FlowState; market: Market; lang: Lang; t: Translate; locked: boolean; onState: (s: FlowState) => void; patch: (body: Record<string, unknown>) => Promise<boolean> };
 
-const fmt = (currency: string, v: number) => `${currency} ${Math.round(v).toLocaleString("en")}`;
+const isCn = (code?: string | null) => String(code ?? "").trim().toUpperCase() === "CN";
+const fmt = (currency: string, v: number) => (currency === "CNY" ? `¥${Math.round(v).toLocaleString("en")}` : `${currency} ${Math.round(v).toLocaleString("en")}`);
 
-export function freightLabel(b: Budget, t: Translate) {
+export function freightLabel(b: Budget, t: Translate, marketCode?: string) {
+  if (isCn(marketCode ?? b.market)) {
+    return b.freightMode === "LCL" ? t("lclCn") : t("fclOwnCn");
+  }
   if (b.freightMode === "LCL") return t("lcl");
   return `${[b.fcl40 ? `${b.fcl40}×40HQ` : "", b.fcl20 ? `${b.fcl20}×20GP` : ""].filter(Boolean).join(" + ")} ${t("fclOwn")}`;
 }
 
-/** 到岸价下面：可能区间、本地零售对比、已按报价的件数 */
+const CN_STAGE_LABEL: Partial<Record<OrderStage, Record<Lang, string>>> = {
+  warehouse: { en: "Factory QA & dispatch prep", "zh-Hans": "厂区质检与发运备货", "zh-Hant": "廠區質檢與發運備貨", ja: "工場検品・出荷準備" },
+  shipped: { en: "Domestic line dispatched", "zh-Hans": "国内专线已发车", "zh-Hant": "國內專線已發車", ja: "国内専用便出荷済み" },
+  arrived: { en: "Arrived at city hub", "zh-Hans": "已达同城配送站", "zh-Hant": "已達同城配送站", ja: "市内配送拠点に到着" },
+};
+
+const CN_STAGE_TIP: Partial<Record<OrderStage, Record<Lang, string>>> = {
+  warehouse: {
+    en: "confirm cartons, edge protection and dispatch list at the Foshan factory",
+    "zh-Hans": "在佛山厂区核对箱数、护角木架包装与发运清单",
+    "zh-Hant": "喺佛山廠區核對箱數、包裝與發運清單",
+    ja: "仏山工場で箱数・梱包・出荷明細を確認する",
+  },
+  shipped: {
+    en: "confirm the domestic dedicated-line truck dispatch and waybill number",
+    "zh-Hans": "确认国内专线发车时间，拿到物流运单号并跟进在途节点",
+    "zh-Hant": "確認國內專線發車時間同物流運單號",
+    ja: "国内専用便の出荷と送り状番号を確認する",
+  },
+  arrived: {
+    en: "confirm city hub arrival and schedule door-to-door carry-in & installation",
+    "zh-Hans": "确认货物抵达同城配送站，预约送货入户搬运与上门安装时间",
+    "zh-Hant": "確認貨物抵達同城配送站，預約送貨入戶同上門安裝",
+    ja: "市内拠点到着を確認し、搬入・組立設置の日時を予約する",
+  },
+};
+
+/** 到岸价 / 国内直采总价下面：可能区间、本地零售对比、已按报价的件数 */
 export function BudgetExtras({ b, market, lang, t }: { b: Budget; market: Market; lang: Lang; t: Translate }) {
   if (!b.lines.length) return null;
-  const why = explainRange(b, market, lang);
+  const cn = isCn(market.code);
+  const rawWhy = explainRange(b, market, lang);
+  const why = cn
+    ? {
+        range:
+          lang === "zh-Hans"
+            ? `${fmt(b.currency, b.lowLocal)}–${Math.round(b.highLocal).toLocaleString("en")}：工厂出厂价 −5%/+10%，国内专线物流与入户搬运 −15%/+20%。`
+            : lang === "zh-Hant"
+              ? `${fmt(b.currency, b.lowLocal)}–${Math.round(b.highLocal).toLocaleString("en")}：工廠出廠價 −5%/+10%，國內專線物流與入戶搬運 −15%/+20%。`
+              : lang === "ja"
+                ? `${fmt(b.currency, b.lowLocal)}〜${Math.round(b.highLocal).toLocaleString("en")}：工場価格 −5%/+10%、国内専用便搬入 −15%/+20%。`
+                : `${fmt(b.currency, b.lowLocal)}–${Math.round(b.highLocal).toLocaleString("en")}: factory price −5%/+10%, domestic dedicated-line delivery −15%/+20%.`,
+        retail: rawWhy.retail,
+      }
+    : rawWhy;
   return (
     <div className="budget-extras">
       <details>
@@ -61,6 +106,7 @@ export function BudgetExtras({ b, market, lang, t }: { b: Budget; market: Market
 /** 入住日倒排 + 订单进度打勾 + 钥匙延期推演 + 下一步提醒 + 发货前照片确认 */
 export function TimelineCard({ st, lang, t, locked, patch }: Props) {
   const d = st.design;
+  const cn = isCn(d.market);
   const tl = buildTimeline(st.budget, d.moveIn);
   const [delay, setDelay] = useState(0);
   const [copied, setCopied] = useState("");
@@ -70,8 +116,42 @@ export function TimelineCard({ st, lang, t, locked, patch }: Props) {
     return new Date(rfq + DURATIONS.quoting * 86_400_000).toISOString().slice(0, 10);
   };
   const order = d.order ?? {};
-  const reminder = orderReminder(order, tl, lang, d.title);
+  const rawReminder = orderReminder(order, tl, lang, d.title);
+  const reminder =
+    cn && rawReminder && CN_STAGE_LABEL[rawReminder.stage] && CN_STAGE_TIP[rawReminder.stage]
+      ? {
+          ...rawReminder,
+          text:
+            lang === "zh-Hans"
+              ? `【看山家装】你的方案${d.title ? `「${d.title}」` : ""}下一步：${CN_STAGE_LABEL[rawReminder.stage]!["zh-Hans"]}，计划 ${rawReminder.date}。要做：${CN_STAGE_TIP[rawReminder.stage]!["zh-Hans"]}。`
+              : lang === "zh-Hant"
+                ? `【看山家裝】你嘅方案${d.title ? `「${d.title}」` : ""}下一步：${CN_STAGE_LABEL[rawReminder.stage]!["zh-Hant"]}，計劃 ${rawReminder.date}。要做：${CN_STAGE_TIP[rawReminder.stage]!["zh-Hant"]}。`
+                : lang === "ja"
+                  ? `【看山ホーム】プラン${d.title ? `「${d.title}」` : ""}の次のステップ：${CN_STAGE_LABEL[rawReminder.stage]!.ja}、予定 ${rawReminder.date}。やること：${CN_STAGE_TIP[rawReminder.stage]!.ja}。`
+                  : `[Kanshan Home] Next step for your plan${d.title ? ` "${d.title}"` : ""}: ${CN_STAGE_LABEL[rawReminder.stage]!.en} — planned ${rawReminder.date}. To do: ${CN_STAGE_TIP[rawReminder.stage]!.en}.`,
+        }
+      : rawReminder;
+  const rawSummary = timelineSummary(tl, lang);
+  const summaryText = cn
+    ? rawSummary
+        .replace(/马上拼箱发货/g, "安排国内专线直发")
+        .replace(/即刻拼箱出貨/g, "安排國內專線直發")
+        .replace(/ship LCL right away/gi, "dispatch via domestic express line")
+        .replace(/すぐ混載で出荷する/g, "国内専用便で出荷する")
+    : rawSummary;
   const scenario = delay > 0 && d.moveIn ? delayScenario(st.budget, d.moveIn, delay, { orderStarted: !!order.deposit }) : null;
+  const scenarioAdvice = scenario
+    ? cn
+      ? scenario.advice[lang]
+          .replace(/货代仓/g, "专线中转仓")
+          .replace(/貨代倉/g, "專線中轉倉")
+          .replace(/forwarder warehouse/gi, "domestic transit hub")
+          .replace(/装柜前/g, "发车前")
+          .replace(/裝櫃前/g, "發車前")
+          .replace(/拼箱/g, "国内专线")
+          .replace(/\bLCL\b/g, "domestic line")
+      : scenario.advice[lang]
+    : "";
   const photos = photoRequest(d);
   const swatches = swatchRequest(d);
   const copy = async (key: string, text: string) => {
@@ -80,6 +160,12 @@ export function TimelineCard({ st, lang, t, locked, patch }: Props) {
     setTimeout(() => setCopied(""), 1500);
   };
   const loc = (cny: number) => fmt(st.budget.currency, cny * (st.budget.totalCny > 0 ? st.budget.totalLocal / st.budget.totalCny : 0));
+  const stageLabelKey = (stage: OrderStage): keyof typeof T => {
+    if (cn && (stage === "warehouse" || stage === "shipped" || stage === "arrived")) {
+      return `stage_${stage}_cn` as keyof typeof T;
+    }
+    return `stage_${stage}` as keyof typeof T;
+  };
   return (
     <div className="soft-card">
       <div className="row-between">
@@ -89,7 +175,7 @@ export function TimelineCard({ st, lang, t, locked, patch }: Props) {
           <input type="date" value={d.moveIn ?? ""} disabled={locked} onChange={(e) => void patch({ moveIn: e.target.value || null })} />
         </label>
       </div>
-      <p className={`tl-summary ${tl.fromMoveIn ? tl.status : ""}`}>{gloss(timelineSummary(tl, lang), lang)}</p>
+      <p className={`tl-summary ${tl.fromMoveIn ? tl.status : ""}`}>{cn ? summaryText : gloss(summaryText, lang)}</p>
       {reminder && (
         <div className="row-gap" style={{ display: "flex", gap: 8, flexWrap: "wrap", marginBottom: 6 }}>
           <button type="button" className="btn-pill ghost small" onClick={() => void copy("reminder", reminder.text)} title={t("reminderHint")}>
@@ -102,15 +188,16 @@ export function TimelineCard({ st, lang, t, locked, patch }: Props) {
           )}
         </div>
       )}
-      {st.budget.lines.length > 0 && <p className="muted tiny" style={{ margin: "0 0 6px" }}>{t("airOutHint")}</p>}
+      {st.budget.lines.length > 0 && <p className="muted tiny" style={{ margin: "0 0 6px" }}>{t(cn ? "airOutHintCn" : "airOutHint")}</p>}
       <ol className="tl">
         {ORDER_STAGES.map((stage) => {
           const done = order[stage];
+          const label = t(stageLabelKey(stage));
           return (
             <li key={stage} className={done ? "done" : ""}>
               <label>
                 <input type="checkbox" checked={!!done} disabled={locked} onChange={(e) => void patch({ orderStage: { stage, done: e.target.checked } })} />
-                <span>{gloss(t(`stage_${stage}` as keyof typeof T), lang)}</span>
+                <span>{cn ? label : gloss(label, lang)}</span>
               </label>
               <small className="muted">{done ? `✓ ${done}` : `${t("planned")} ${date(STAGE_STEP[stage])}`}</small>
               {stage === "qc" && !done && photos.length > 0 && (
@@ -140,14 +227,14 @@ export function TimelineCard({ st, lang, t, locked, patch }: Props) {
           </div>
           {scenario && (
             <>
-              <p className="delay-advice">{scenario.advice[lang]}</p>
+              <p className="delay-advice">{scenarioAdvice}</p>
               {!scenario.canShift && scenario.storageDays > 0 && (
                 <div className="delay-grid">
                   <div><small className="muted">{t("factoryStorage")} · {scenario.storageDays} {t("days")}</small><b>{loc(scenario.factoryCny)}</b></div>
-                  <div><small className="muted">{t("forwarderStorage")} · {scenario.storageDays} {t("days")}</small><b>{loc(scenario.forwarderCny)}</b></div>
+                  <div><small className="muted">{t(cn ? "forwarderStorageCn" : "forwarderStorage")} · {scenario.storageDays} {t("days")}</small><b>{loc(scenario.forwarderCny)}</b></div>
                 </div>
               )}
-              <p className="muted tiny" style={{ margin: 0 }}>{t("delayHint")}</p>
+              <p className="muted tiny" style={{ margin: 0 }}>{t(cn ? "delayHintCn" : "delayHint")}</p>
             </>
           )}
         </div>
@@ -156,9 +243,10 @@ export function TimelineCard({ st, lang, t, locked, patch }: Props) {
   );
 }
 
-/** 同项目拼柜 */
+/** 同项目拼柜 / 国内同小区团购拼单 */
 export function PoolCard({ st, market, lang, t, locked, patch }: Props) {
   const d = st.design;
+  const cn = isCn(d.market);
   const [pool, setPool] = useState<PoolEstimate | null>(null);
   const [assume, setAssume] = useState(3);
   const version = JSON.stringify([d.placements.length, st.budget.cbm, d.project, d.market, assume]);
@@ -172,14 +260,14 @@ export function PoolCard({ st, market, lang, t, locked, patch }: Props) {
   }, [d.id, version, assume]);
   const loc = (cny: number) => fmt(market.currency, cny * market.perCny);
   return (
-    <div className="soft-card">
-      <h3 className="serif">{t("pool")}</h3>
+    <div className="soft-card" data-testid={cn ? "cn-groupbuy-pool-card" : "pool-card"}>
+      <h3 className="serif">{t(cn ? "poolCn" : "pool")}</h3>
       {d.estateId && (
         <a className="btn small-btn" href={`/e/${d.estateId}?lang=${d.lang}`} target="_blank" rel="noreferrer">{t("estateCommunity")} ↗</a>
       )}
       <label className="field compact">
-        <span className="muted small">{t("project")}</span>
-        <input key={d.project ?? ""} defaultValue={d.project ?? ""} maxLength={80} placeholder={t("projectPh")} disabled={locked}
+        <span className="muted small">{t(cn ? "projectCn" : "project")}</span>
+        <input key={d.project ?? ""} defaultValue={d.project ?? ""} maxLength={80} placeholder={t(cn ? "projectPhCn" : "projectPh")} disabled={locked}
           onBlur={(e) => e.target.value.trim() !== (d.project ?? "") && void patch({ project: e.target.value })} />
       </label>
       {pool && pool.cbm > 0 && (
@@ -187,26 +275,29 @@ export function PoolCard({ st, market, lang, t, locked, patch }: Props) {
           <p className="small">
             {pool.hypothetical ? (
               <>
-                {t("poolHypo")}{" "}
+                {t(cn ? "poolHypoCn" : "poolHypo")}{" "}
                 <select value={assume} onChange={(e) => setAssume(Number(e.target.value))} aria-label={t("households")}>
                   {[2, 3, 4, 5, 6, 8].map((n) => <option key={n} value={n}>{n}</option>)}
                 </select>{" "}
                 {t("households")}
               </>
             ) : (
-              <><b>{pool.households}</b> {t("poolReal")}</>
+              <><b>{pool.households}</b> {t(cn ? "poolRealCn" : "poolReal")}</>
             )}
-            {" · "}{fmtVolume(pool.cbm, unitsOf(d))} · {gloss(pool.mode === "LCL" ? t("lcl") : [pool.fcl40 ? `${pool.fcl40}×40HQ` : "", pool.fcl20 ? `${pool.fcl20}×20GP` : ""].filter(Boolean).join(" + "), lang)}
-            {pool.mode === "FCL" ? ` · ${Math.round(pool.fill * 100)}%` : ""}
+            {" · "}{fmtVolume(pool.cbm, unitsOf(d))} ·{" "}
+            {cn
+              ? pool.mode === "LCL" ? t("lclCn") : t("fclOwnCn")
+              : gloss(pool.mode === "LCL" ? t("lcl") : [pool.fcl40 ? `${pool.fcl40}×40HQ` : "", pool.fcl20 ? `${pool.fcl20}×20GP` : ""].filter(Boolean).join(" + "), lang)}
+            {!cn && pool.mode === "FCL" ? ` · ${Math.round(pool.fill * 100)}%` : ""}
           </p>
           <div className="pool-grid">
-            <div><small className="muted">{t("poolSolo")}</small><b>{loc(pool.mySoloCny)}</b></div>
-            <div><small className="muted">{t("poolShare")}</small><b>{loc(pool.myShareCny)}</b></div>
+            <div><small className="muted">{t(cn ? "poolSoloCn" : "poolSolo")}</small><b>{loc(pool.mySoloCny)}</b></div>
+            <div><small className="muted">{t(cn ? "poolShareCn" : "poolShare")}</small><b>{loc(pool.myShareCny)}</b></div>
             <div className={pool.savingCny > 0 ? "good" : ""}><small className="muted">{t("poolSave")}</small><b>{loc(Math.max(0, pool.savingCny))}</b></div>
           </div>
         </>
       )}
-      <p className="muted tiny">{t("poolHint")}</p>
+      <p className="muted tiny">{t(cn ? "poolHintCn" : "poolHint")}</p>
     </div>
   );
 }
@@ -387,10 +478,11 @@ export function SimilarCard({ st, market, t, locked, onState }: Props) {
       setBusy(false);
     }
   }
+  const cn = isCn(d.market);
   return (
     <details className="soft-card similar" open>
       <summary><h3 className="serif">{t("similar")}</h3></summary>
-      <p className="muted tiny">{t("similarHint")}</p>
+      <p className="muted tiny">{t(cn ? "similarHintCn" : "similarHint")}</p>
       <form onSubmit={(e) => {
         e.preventDefault();
         void find();
@@ -432,7 +524,7 @@ export function SimilarCard({ st, market, t, locked, onState }: Props) {
                 <span className="swatch" style={{ background: m.item.color }} />
                 <span className="it-name">
                   {m.item.name[st.design.lang]}
-                  <small>{m.item.city} · {fmtDims([m.item.w, m.item.d], unitsOf(st.design))} · {t("addsToTotal")} {fmt(res.currency, m.addedLocal)}</small>
+                  <small>{m.item.city} · {fmtDims([m.item.w, m.item.d], unitsOf(st.design))} · {t(cn ? "addsToTotalCn" : "addsToTotal")} {fmt(res.currency, m.addedLocal)}</small>
                 </span>
                 <button type="button" className="btn-pill ghost small" disabled={busy || locked} onClick={() => void add(m.item.id)}>{t("addToPlan")}</button>
               </li>
@@ -492,10 +584,11 @@ export function SetMatchCard({ st, market, t, locked, onState }: Props) {
       setBusy(false);
     }
   }
+  const cn = isCn(d.market);
   return (
     <details className="soft-card set-match">
       <summary><h3 className="serif">{t("setMatch")}</h3></summary>
-      <p className="muted tiny">{t("setMatchHint")}</p>
+      <p className="muted tiny">{t(cn ? "setMatchHintCn" : "setMatchHint")}</p>
       <form onSubmit={(e) => { e.preventDefault(); void match(); }}>
         <textarea rows={4} maxLength={6000} value={text} onChange={(e) => setText(e.target.value)} placeholder={t("setMatchPh")} aria-label={t("setMatch")} />
         <div className="row-gap" style={{ display: "flex", gap: 8, marginTop: 6 }}>
@@ -522,7 +615,7 @@ export function SetMatchCard({ st, market, t, locked, onState }: Props) {
           {res.matched > 0 && (
             <div className="set-totals">
               <span>{t("setLocalTotal")} <b>{fmt(res.currency, res.localTotal)}</b></span>
-              <span>{t("setLandedTotal")} <b>{fmt(res.currency, res.landedTotal)}</b></span>
+              <span>{t(cn ? "setLandedTotalCn" : "setLandedTotal")} <b>{fmt(res.currency, res.landedTotal)}</b></span>
               {res.savingLocal > 0 && <span className="good">{t("setSaving")} <b>{res.savingPct}% · {fmt(res.currency, res.savingLocal)}</b></span>}
             </div>
           )}
