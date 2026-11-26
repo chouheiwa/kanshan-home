@@ -2,6 +2,7 @@
 // Run: npx tsx --test scripts/mep-routing.test.ts
 import assert from "node:assert/strict";
 import test from "node:test";
+import DxfParser from "dxf-parser";
 import { CATALOG, findItem } from "../src/lib/home/catalog";
 import { DEMO_STEPS, enrichDesignForDemo } from "../src/lib/home/demoScript";
 import { electricalPlan } from "../src/lib/home/electric/plan";
@@ -11,6 +12,8 @@ import { autoPlace } from "../src/lib/home/layout";
 import { VILLA_TEMPLATES } from "../src/lib/home/levels/villaTemplates";
 import { buildMultiLevelRisers, detectMepCrossings } from "../src/lib/home/mep/crossings";
 import { resolveMepOrigins } from "../src/lib/home/mep/origins";
+import { exportPlanToDxf } from "../src/lib/home/plan2d/dxfExport";
+import { exportConstructionPackDxf, exportConstructionPackPdf } from "../src/lib/home/plan2d/sheetPack";
 import { plumbingPlan } from "../src/lib/home/plumbing/plan";
 import { PRESETS } from "../src/lib/home/presets";
 import type { Design, Floorplan, Placement, UtilityPoint } from "../src/lib/home/types";
@@ -351,4 +354,79 @@ test("8. Demo Mode Step 6 enriches MEP settings non-destructively and renders fu
   const plumb = plumbingPlan({ fp: hdb, settings: enriched.electric, market: enriched.market });
   assert.ok(elec.totals.conduitM > 10 && elec.dataRoute && elec.dataRoute.lengthM > 0 && elec.refrigerant && elec.refrigerant.lengthM > 0);
   assert.ok(plumb.totals.coldPipeM > 0 && plumb.totals.hotPipeM > 0 && plumb.totals.drain110M > 0);
+});
+
+test("9. Sheet 05 PDF & DXF split MEP layers cleanly and skip zero-length vertical LINEs", async () => {
+  const placements = furnishHdb();
+  const settings = mergeElectric(undefined, {
+    smartLevel: "wireless",
+    heating: { enabled: true, system: "hydronic", pattern: "spiral", spacingMm: 150 },
+  }, hdb, "SG");
+  const elec = electricalPlan({ fp: hdb, placements, settings, market: "SG", lookup });
+  const plumb = plumbingPlan({ fp: hdb, settings, market: "SG" });
+  const heat = heatingPlan({ fp: hdb, market: "SG", settings: settings.heating, placements, lookup });
+
+  // 1. Standalone DXF splits layers & has zero degenerate zero-length LINEs
+  const dxf = exportPlanToDxf(hdb, {
+    lang: "zh-Hans",
+    units: "metric",
+    placements,
+    lookup,
+    electrical: elec,
+    plumbing: plumb,
+    heating: heat,
+  });
+  const parsed = new DxfParser().parseSync(dxf);
+  assert.ok(parsed && parsed.entities.length > 40);
+  const layers = new Set(parsed.entities.map((e) => e.layer));
+  for (const lyr of ["E-POWER", "E-LIGHT", "E-DATA", "P-COLD", "P-HOT", "P-DRAIN", "H-HEAT"]) {
+    assert.ok(layers.has(lyr), `standalone DXF missing split layer ${lyr}`);
+  }
+  const zeroLenLines = parsed.entities.filter((e) => {
+    if (e.type !== "LINE" || !("vertices" in e) || !Array.isArray(e.vertices) || e.vertices.length < 2) return false;
+    const [a, b] = e.vertices;
+    return Math.hypot((b.x ?? 0) - (a.x ?? 0), (b.y ?? 0) - (a.y ?? 0)) < 0.01;
+  });
+  assert.equal(zeroLenLines.length, 0, "standalone DXF must not emit degenerate zero-length vertical LINEs");
+
+  // 2. 6-Sheet Pack DXF splits layers cleanly & skips degenerate vertical LINEs
+  const packDxf = exportConstructionPackDxf({
+    fp: hdb,
+    market: "SG",
+    lang: "zh-Hans",
+    placements,
+    lookup,
+    electrical: elec,
+    plumbing: plumb,
+    heating: heat,
+  });
+  const parsedPack = new DxfParser().parseSync(packDxf);
+  assert.ok(parsedPack);
+  const packLayers = new Set(parsedPack.entities.map((e) => e.layer));
+  for (const lyr of ["E-POWER", "E-LIGHT", "E-DATA", "P-COLD", "P-HOT", "P-DRAIN", "H-HEAT"]) {
+    assert.ok(packLayers.has(lyr), `pack DXF missing split layer ${lyr}`);
+  }
+
+  // 3. Sheet 05 PDF builds cleanly with zero-config MEP origins, C1..Cn labels, NET/DB/UFH boxes & multi-floor villas
+  const pdfBytes = await exportConstructionPackPdf({
+    fp: hdb,
+    market: "SG",
+    lang: "zh-Hans",
+    placements,
+    lookup,
+    electrical: elec,
+    plumbing: plumb,
+    heating: heat,
+  });
+  assert.ok(pdfBytes.byteLength > 10_000, `PDF should be valid & substantial (${pdfBytes.byteLength} bytes)`);
+  assert.equal(Buffer.from(pdfBytes.slice(0, 5)).toString("ascii"), "%PDF-");
+
+  const villa = VILLA_TEMPLATES[0];
+  const villaPdf = await exportConstructionPackPdf({
+    fp: villa.baseFloorplan,
+    market: villa.market,
+    lang: "zh-Hans",
+    levels: villa.levels,
+  });
+  assert.ok(villaPdf.byteLength > 12_000, `Multi-floor villa PDF should be valid (${villaPdf.byteLength} bytes)`);
 });

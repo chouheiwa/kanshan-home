@@ -7,6 +7,7 @@ import { exportMarkedPdf } from "@/lib/home/takeoff/markedPdf";
 import type { ScaleProvenance } from "@/lib/home/takeoff/scale";
 import type { ElectricalPlan } from "@/lib/home/electric/plan";
 import type { HeatingPlan } from "@/lib/home/heating/types"; // Stage 7
+import type { LevelsSettings } from "@/lib/home/levels/types";
 import type { PlumbingPlan } from "@/lib/home/plumbing/plan";
 import type { CabinetSettings } from "@/lib/home/cabinet/types"; // Stage 7
 import type { CeilingWallSettings } from "@/lib/home/ceilingWall/types"; // Stage 5 + 7 synergy
@@ -72,7 +73,7 @@ function triggerDownload(blob: Blob, filename: string) {
 }
 
 export type PlanExportButtonsProps = {
-  fp: Floorplan & { wallClues?: WallClue[]; scaleProvenance?: ScaleProvenance };
+  fp: Floorplan & { wallClues?: WallClue[]; scaleProvenance?: ScaleProvenance; levels?: LevelsSettings };
   lang: Lang;
   units: Units;
   dxfLabel: string;
@@ -149,6 +150,8 @@ export function ExportPlanButtons({
         wallClues: fp.wallClues,
         electrical,
         plumbing,
+        heating,
+        levels: fp.levels,
       });
       triggerDownload(new Blob([content], { type: "application/dxf;charset=utf-8" }), `${safeBase}.dxf`);
     } finally {
@@ -199,6 +202,7 @@ export function ExportPlanButtons({
         electrical,
         plumbing,
         heating,
+        levels: fp.levels,
         ceilingH,
         northDeg,
       });
@@ -229,6 +233,7 @@ export function ExportPlanButtons({
         electrical,
         plumbing,
         heating,
+        levels: fp.levels,
         ceilingH,
         northDeg,
       });

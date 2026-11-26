@@ -15,13 +15,14 @@ import type { CabinetSettings, CabinetSpec } from "../cabinet/types";
 import { ceilingWallPlan } from "../ceilingWall"; // Stage 5 synergy
 import type { CeilingWallPlan, CeilingWallSettings } from "../ceilingWall/types"; // Stage 5 synergy
 import { findItem } from "../catalog";
-import { tr } from "../electric/labels";
+import { CLASS_COLOUR, tr, type CircuitClass } from "../electric/labels";
 import { electricalPlan, type ElectricalPlan } from "../electric/plan";
 import { roomInterior } from "../geometry";
 import { heatingPlan } from "../heating";
 import type { HeatingPlan } from "../heating/types";
 import { computeStairGeometry, filterCabinetsForLevel, filterPlacementsForLevel, resolveLevelFloorplan } from "../levels";
 import type { FloorLevel, LevelsSettings } from "../levels/types";
+import { detectMepCrossings } from "../mep/crossings";
 import { plumbingPlan, type PlumbingPlan } from "../plumbing/plan";
 import { toPdfSafeText } from "../takeoff/markedPdf";
 import { CEILING_STYLE_LABEL, LIGHTING_MOOD_LABEL } from "../themes/presets";
@@ -239,6 +240,7 @@ function resolveContext(input: SheetPackInput): ResolvedPackContext {
       settings: input.electricSettings,
       market,
       lookup,
+      levels: effectiveLevels,
     });
 
   const plumbing =
@@ -248,6 +250,7 @@ function resolveContext(input: SheetPackInput): ResolvedPackContext {
       utilityPoints: input.utilityPoints,
       settings: input.electricSettings,
       market,
+      levels: effectiveLevels,
     });
 
   const heating =
@@ -260,6 +263,9 @@ function resolveContext(input: SheetPackInput): ResolvedPackContext {
             settings: input.electricSettings.heating,
             utilityPoints: input.utilityPoints,
             shelterRoomId: input.electricSettings.shelterRoomId,
+            placements,
+            cabinets: input.cabinets,
+            lookup,
           })
         : null;
 
@@ -1479,6 +1485,16 @@ function renderSheet04CeilingLighting(
   ]);
 }
 
+function hexToPdfRgb(hex: string) {
+  const m = /^#?([a-f\d]{2})([a-f\d]{2})([a-f\d]{2})$/i.exec(hex.trim());
+  if (!m) return COLORS.warn;
+  return rgb(parseInt(m[1], 16) / 255, parseInt(m[2], 16) / 255, parseInt(m[3], 16) / 255);
+}
+
+function circuitPdfColor(cls: CircuitClass) {
+  return hexToPdfRgb(CLASS_COLOUR[cls] ?? "#D97706");
+}
+
 function renderSheet05Mep(
   doc: PDFDocument,
   ctx: ResolvedPackContext,
@@ -1493,90 +1509,182 @@ function renderSheet05Mep(
 
   drawBasePlan(page, ctx, vp, { fillRooms: false, fadeWalls: true });
 
-  // Underfloor heating loops (if enabled)
+  const crossings = detectMepCrossings({
+    circuits: ctx.electrical.circuits,
+    dataRoute: ctx.electrical.dataRoute,
+    plumbingRuns: ctx.plumbing.runs,
+  });
+  const foilCrossings = crossings.filter((c) => c.kind === "power_data_bridge");
+  const waterCrossings = crossings.filter((c) => c.kind === "water_power_crossing");
+
+  // Underfloor heating loops + manifold supply/return tails + UFH origin box (if enabled)
   if (ctx.heating?.enabled) {
+    const supplyCol = rgb(0.92, 0.35, 0.05);
+    const returnCol = rgb(0.01, 0.52, 0.78);
     for (const loop of ctx.heating.loops) {
-      for (const seg of loop.segments) {
+      for (const seg of loop.supplySegments ?? []) {
+        page.drawLine({
+          start: vp.toPdf(seg.a),
+          end: vp.toPdf(seg.b),
+          thickness: 0.85,
+          color: supplyCol,
+          opacity: 0.85,
+        });
+      }
+      for (const seg of loop.returnSegments ?? []) {
+        page.drawLine({
+          start: vp.toPdf(seg.a),
+          end: vp.toPdf(seg.b),
+          thickness: 0.85,
+          color: returnCol,
+          opacity: 0.85,
+          dashArray: [2, 1.5],
+        });
+      }
+      const half = Math.ceil(loop.segments.length / 2);
+      loop.segments.forEach((seg, idx) => {
         page.drawLine({
           start: vp.toPdf(seg.a),
           end: vp.toPdf(seg.b),
           thickness: 0.7,
-          color: COLORS.heat,
-          opacity: 0.75,
+          color: idx < half ? supplyCol : returnCol,
+          opacity: 0.72,
         });
-      }
+      });
     }
     if (ctx.heating.manifold) {
       const mp = vp.toPdf(ctx.heating.manifold.at);
-      page.drawRectangle({ x: mp.x - 5, y: mp.y - 3, width: 10, height: 6, color: COLORS.heat });
+      page.drawRectangle({ x: mp.x - 7, y: mp.y - 4.5, width: 14, height: 9, color: supplyCol });
+      drawCenteredText(page, bold, "UFH", mp.x, mp.y, 4.6, rgb(1, 1, 1));
     }
   }
 
-  // Electrical circuits & data routes
+  // Color-coded Electrical circuits & per-circuit C1..Cn labels
+  const MIN_HORIZ_M = 0.005;
   for (const c of ctx.electrical.circuits) {
+    const col = circuitPdfColor(c.cls);
+    let bestSeg: { a: Pt; b: Pt; len: number } | null = null;
     for (const seg of c.segments) {
+      const len2d = Math.hypot(seg.b.x - seg.a.x, seg.b.z - seg.a.z);
+      if (len2d < MIN_HORIZ_M) {
+        const pt = vp.toPdf({ x: seg.a.x, z: seg.a.z });
+        page.drawCircle({ x: pt.x, y: pt.y, size: 1.4, color: col });
+        continue;
+      }
       page.drawLine({
         start: vp.toPdf({ x: seg.a.x, z: seg.a.z }),
         end: vp.toPdf({ x: seg.b.x, z: seg.b.z }),
-        thickness: 0.85,
-        color: COLORS.warn,
-        dashArray: [3, 2],
+        thickness: 0.9,
+        color: col,
+        dashArray: c.cls === "lighting" ? [3, 1.8] : undefined,
       });
+      if (!bestSeg || len2d > bestSeg.len) {
+        bestSeg = { a: { x: seg.a.x, z: seg.a.z }, b: { x: seg.b.x, z: seg.b.z }, len: len2d };
+      }
+    }
+    if (bestSeg) {
+      const mid = vp.toPdf({ x: (bestSeg.a.x + bestSeg.b.x) / 2, z: (bestSeg.a.z + bestSeg.b.z) / 2 });
+      const tagW = Math.max(11, c.id.length * 4.2 + 4);
+      page.drawRectangle({
+        x: mid.x - tagW / 2,
+        y: mid.y - 3.6,
+        width: tagW,
+        height: 7.2,
+        color: rgb(1, 1, 1),
+        borderColor: col,
+        borderWidth: 0.65,
+      });
+      drawCenteredText(page, bold, toPdfSafeText(c.id), mid.x, mid.y, 4.6, col);
     }
   }
   if (ctx.electrical.dataRoute) {
     for (const seg of ctx.electrical.dataRoute.segments) {
+      const len2d = Math.hypot(seg.b.x - seg.a.x, seg.b.z - seg.a.z);
+      if (len2d < MIN_HORIZ_M) {
+        const pt = vp.toPdf({ x: seg.a.x, z: seg.a.z });
+        page.drawCircle({ x: pt.x, y: pt.y, size: 1.4, color: COLORS.violet });
+        continue;
+      }
       page.drawLine({
         start: vp.toPdf({ x: seg.a.x, z: seg.a.z }),
         end: vp.toPdf({ x: seg.b.x, z: seg.b.z }),
-        thickness: 0.8,
+        thickness: 0.85,
         color: COLORS.violet,
-        dashArray: [2, 2],
+        dashArray: [2.2, 1.8],
       });
     }
   }
 
-  // Electrical points & panel
+  // Plumbing runs & fixtures (cold blue, hot red, sloped drain dashed)
+  for (const run of ctx.plumbing.runs) {
+    const col = run.system === "drain" ? COLORS.teal : run.system === "hot" ? rgb(0.86, 0.15, 0.15) : COLORS.blue;
+    for (const seg of run.segments) {
+      const len2d = Math.hypot(seg.b.x - seg.a.x, seg.b.z - seg.a.z);
+      if (len2d < MIN_HORIZ_M) {
+        const pt = vp.toPdf({ x: seg.a.x, z: seg.a.z });
+        page.drawCircle({ x: pt.x, y: pt.y, size: 1.6, color: col });
+        continue;
+      }
+      page.drawLine({
+        start: vp.toPdf({ x: seg.a.x, z: seg.a.z }),
+        end: vp.toPdf({ x: seg.b.x, z: seg.b.z }),
+        thickness: run.system === "drain" ? 1.15 : 1.0,
+        color: col,
+        dashArray: run.system === "drain" ? [2.2, 1.8] : undefined,
+      });
+    }
+  }
+
+  // Crossing-foil shield markers (过桥弯/锡箔屏蔽)
+  for (const cr of foilCrossings) {
+    const cp = vp.toPdf({ x: cr.x, z: cr.z });
+    page.drawRectangle({
+      x: cp.x - 4.2,
+      y: cp.y - 3.2,
+      width: 8.4,
+      height: 6.4,
+      color: rgb(0.88, 0.91, 0.94),
+      borderColor: rgb(0.28, 0.33, 0.41),
+      borderWidth: 0.7,
+    });
+    drawCenteredText(page, bold, "FOIL", cp.x, cp.y, 3.6, rgb(0.15, 0.2, 0.28));
+  }
+
+  // Electrical points + DB & NET origin boxes
   for (const pt of ctx.electrical.points) {
     if (CEIL_DEVICES.has(pt.device)) continue;
     const p = vp.toPdf(pt.at);
     page.drawCircle({
       x: p.x,
       y: p.y,
-      size: 2.4,
-      color: pt.cls === "data" ? COLORS.violet : COLORS.warn,
+      size: 2.3,
+      color: circuitPdfColor(pt.cls),
     });
   }
   if (ctx.electrical.panel) {
     const p = vp.toPdf(ctx.electrical.panel.at);
-    page.drawRectangle({ x: p.x - 5, y: p.y - 4, width: 10, height: 8, color: COLORS.warn });
-    drawCenteredText(page, bold, "DB", p.x, p.y, 5.2, rgb(1, 1, 1));
+    page.drawRectangle({ x: p.x - 6, y: p.y - 4.5, width: 12, height: 9, color: rgb(0.06, 0.09, 0.16), borderColor: COLORS.warn, borderWidth: 0.9 });
+    drawCenteredText(page, bold, "DB", p.x, p.y, 5.0, rgb(0.99, 0.9, 0.54));
+  }
+  if (ctx.electrical.networkBox) {
+    const np = vp.toPdf(ctx.electrical.networkBox.at);
+    page.drawRectangle({ x: np.x - 6.5, y: np.y - 4.5, width: 13, height: 9, color: COLORS.violet });
+    drawCenteredText(page, bold, "NET", np.x, np.y, 4.6, rgb(1, 1, 1));
   }
 
-  // Plumbing runs & fixtures
-  for (const run of ctx.plumbing.runs) {
-    const col = run.system === "drain" ? COLORS.teal : run.system === "hot" ? rgb(0.84, 0.34, 0.16) : COLORS.blue;
-    for (const seg of run.segments) {
-      page.drawLine({
-        start: vp.toPdf({ x: seg.a.x, z: seg.a.z }),
-        end: vp.toPdf({ x: seg.b.x, z: seg.b.z }),
-        thickness: 1.0,
-        color: col,
-        dashArray: run.system === "drain" ? [2, 2] : undefined,
-      });
-    }
-  }
   for (const fx of ctx.plumbing.fixtures) {
     const p = vp.toPdf(fx.at);
-    page.drawCircle({ x: p.x, y: p.y, size: 2.8, borderColor: COLORS.blue, borderWidth: 0.8, color: rgb(0.92, 0.96, 1) });
+    page.drawCircle({ x: p.x, y: p.y, size: 2.6, borderColor: COLORS.blue, borderWidth: 0.8, color: rgb(0.92, 0.96, 1) });
   }
   if (ctx.plumbing.supply) {
     const p = vp.toPdf(ctx.plumbing.supply.at);
-    page.drawCircle({ x: p.x, y: p.y, size: 4, color: COLORS.blue });
+    page.drawCircle({ x: p.x, y: p.y, size: 4.2, color: COLORS.blue });
+    drawCenteredText(page, bold, "W", p.x, p.y, 4.5, rgb(1, 1, 1));
   }
   for (const st of ctx.plumbing.stacks) {
     const p = vp.toPdf(st.at);
-    page.drawCircle({ x: p.x, y: p.y, size: 4, color: COLORS.teal });
+    page.drawCircle({ x: p.x, y: p.y, size: 4.2, color: COLORS.teal });
+    drawCenteredText(page, bold, "S", p.x, p.y, 4.5, rgb(1, 1, 1));
   }
 
   drawRoomTags(page, ctx, vp, font, bold, false);
@@ -1587,37 +1695,37 @@ function renderSheet05Mep(
   let y = headerY - 16;
   page.drawText("MEP & HEATING BOM SUMMARY", { x: sideX, y, size: 8, font: bold, color: COLORS.accent });
   y -= 14;
+  const totalChase = Math.round((ctx.electrical.totals.chaseM + ctx.plumbing.totals.chaseM) * 10) / 10;
   const mepLines = [
-    `Voltage: ${ctx.electrical.voltage}V  |  Circuits: ${ctx.electrical.totals.circuits}`,
-    `Peak Demand: ${ctx.electrical.totals.demandA} A  |  Boxes: ${ctx.electrical.totals.boxes}`,
-    `Power Conduit: ${ctx.electrical.totals.conduitM} m`,
+    `Voltage: ${ctx.electrical.voltage}V  |  Circuits: ${ctx.electrical.totals.circuits} (C1..C${ctx.electrical.circuits.length})`,
+    `Routing Craft: ${ctx.electrical.settings.routingMode}  |  Peak: ${ctx.electrical.totals.demandA} A`,
+    `Power Conduit: ${ctx.electrical.totals.conduitM} m  |  Wall Chase: ${totalChase} m`,
     `Cat6 Data Cable: ${ctx.electrical.totals.cat6M} m (${ctx.electrical.totals.dataPoints} pts)`,
+    `Foil Shield Crossings: ${foilCrossings.length} (300mm)  |  W/P: ${waterCrossings.length}`,
     `AC Refrigerant Pipe: ${ctx.electrical.totals.refrigerantM} m`,
-    `Cold Water Pipe: ${ctx.plumbing.totals.coldPipeM} m`,
-    `Hot Water Pipe: ${ctx.plumbing.totals.hotPipeM} m`,
-    `Drainage Pipe: ${Math.round((ctx.plumbing.totals.drain50M + ctx.plumbing.totals.drain110M) * 10) / 10} m`,
-    `Plumbing Fixtures: ${ctx.plumbing.fixtures.length}`,
+    `Cold / Hot Pipe: ${ctx.plumbing.totals.coldPipeM} m / ${ctx.plumbing.totals.hotPipeM} m`,
+    `Drainage Pipe: ${Math.round((ctx.plumbing.totals.drain50M + ctx.plumbing.totals.drain110M) * 10) / 10} m  |  Fixtures: ${ctx.plumbing.fixtures.length}`,
   ];
   if (ctx.heating?.enabled) {
     mepLines.push(
-      `Underfloor Heating: ${ctx.heating.totals.loopCount} loops`,
-      `Heating Pipe: ${ctx.heating.totals.pipeLengthM} m (${ctx.heating.totals.heatedAreaM2} m2)`,
-      `Manifold: ${ctx.heating.totals.manifoldPorts}-port  |  Load: ${ctx.heating.totals.totalHeatLoadW} W`,
+      `UFH Manifold: ${ctx.heating.totals.manifoldPorts}-port (${ctx.heating.totals.loopCount} loops)`,
+      `UFH Pipe: ${ctx.heating.totals.pipeLengthM} m (${ctx.heating.totals.heatedAreaM2} m2, ${ctx.heating.totals.totalHeatLoadW} W)`,
     );
   } else {
     mepLines.push("Underfloor Heating: Not enabled");
   }
   for (const line of mepLines) {
-    page.drawText(toPdfSafeText(line), { x: sideX, y, size: 7.1, font, color: COLORS.ink });
-    y -= 11.5;
+    page.drawText(toPdfSafeText(line), { x: sideX, y, size: 6.9, font, color: COLORS.ink });
+    y -= 11;
   }
 
   drawLegendBox(page, font, bold, sideX, margin + 12, sidebarW - 8, [
-    { label: "DB / Strong Power Circuits", color: COLORS.warn, dashed: true },
-    { label: "Weak Current / Cat6 Data", color: COLORS.violet, dashed: true },
-    { label: "Cold / Hot Water Supply", color: COLORS.blue },
-    { label: "Drainage Stack & Waste Pipe", color: COLORS.teal, dashed: true },
-    { label: "Underfloor Heating Loops", color: COLORS.heat },
+    { label: "DB / Strong Power (C1..Cn)", color: COLORS.warn },
+    { label: "NET / Weak Current Cat6", color: COLORS.violet, dashed: true },
+    { label: "FOIL / Power-Data Shield Bridge", color: rgb(0.35, 0.42, 0.5) },
+    { label: "Cold (P-COLD) / Hot (P-HOT) Pipe", color: COLORS.blue },
+    { label: "Drain Stack & Waste (P-DRAIN)", color: COLORS.teal, dashed: true },
+    { label: "UFH Supply & Return Tails", color: COLORS.heat },
   ]);
 }
 
@@ -1954,8 +2062,12 @@ export const CONSTRUCTION_PACK_DXF_LAYERS: PackDxfLayer[] = [
   { name: "A-TILE-TEXT", color: 40 },
   { name: "A-CEIL", color: 51 },
   { name: "E-LIGHT", color: 50 },
+  { name: "E-POWER", color: 30 },
   { name: "E-ELEC", color: 30 },
   { name: "E-DATA", color: 6 },
+  { name: "E-SHIELD", color: 9 },
+  { name: "P-COLD", color: 5 },
+  { name: "P-HOT", color: 1 },
   { name: "P-WATER", color: 5 },
   { name: "P-DRAIN", color: 3 },
   { name: "H-HEAT", color: 10 },
@@ -2311,19 +2423,42 @@ export function exportConstructionPackDxf(input: SheetPackInput): string {
     dxf.text("E-LIGHT", { x: pt.at.x + 0.12, z: pt.at.z }, 0.08, pt.device.toUpperCase());
   }
 
-  // Sheet 05 Layers: E-ELEC, E-DATA, P-WATER, P-DRAIN, H-HEAT
+  // Sheet 05 Layers: E-POWER, E-LIGHT, E-ELEC, E-DATA, E-SHIELD, P-COLD, P-HOT, P-WATER, P-DRAIN, H-HEAT
+  const emitPackMepSeg = (layer: string, a: Pt, b: Pt) => {
+    if (Math.hypot(b.x - a.x, b.z - a.z) < 0.005) {
+      dxf.circle(layer, a, 0.035);
+    } else {
+      dxf.line(layer, a, b);
+    }
+  };
   if (ctx.electrical.panel) {
     dxf.circle("E-ELEC", ctx.electrical.panel.at, 0.14);
     dxf.text("E-ELEC", { x: ctx.electrical.panel.at.x + 0.16, z: ctx.electrical.panel.at.z }, 0.11, "DB");
   }
+  if (ctx.electrical.networkBox) {
+    dxf.circle("E-DATA", ctx.electrical.networkBox.at, 0.12);
+    dxf.text("E-DATA", { x: ctx.electrical.networkBox.at.x + 0.14, z: ctx.electrical.networkBox.at.z }, 0.1, "NET");
+  }
   for (const pt of ctx.electrical.points.filter((p) => !CEIL_DEVICES.has(p.device))) {
-    dxf.circle(pt.cls === "data" ? "E-DATA" : "E-ELEC", pt.at, 0.07);
+    const layer = pt.cls === "data" ? "E-DATA" : pt.cls === "lighting" ? "E-LIGHT" : "E-POWER";
+    dxf.circle(layer, pt.at, 0.07);
   }
   for (const c of ctx.electrical.circuits) {
-    for (const seg of c.segments) dxf.line("E-ELEC", { x: seg.a.x, z: seg.a.z }, { x: seg.b.x, z: seg.b.z });
+    const layer = c.cls === "lighting" ? "E-LIGHT" : "E-POWER";
+    for (const seg of c.segments) emitPackMepSeg(layer, { x: seg.a.x, z: seg.a.z }, { x: seg.b.x, z: seg.b.z });
   }
   if (ctx.electrical.dataRoute) {
-    for (const seg of ctx.electrical.dataRoute.segments) dxf.line("E-DATA", { x: seg.a.x, z: seg.a.z }, { x: seg.b.x, z: seg.b.z });
+    for (const seg of ctx.electrical.dataRoute.segments) emitPackMepSeg("E-DATA", { x: seg.a.x, z: seg.a.z }, { x: seg.b.x, z: seg.b.z });
+  }
+  const packCrossings = detectMepCrossings({
+    circuits: ctx.electrical.circuits,
+    dataRoute: ctx.electrical.dataRoute,
+    plumbingRuns: ctx.plumbing.runs,
+  });
+  for (const cr of packCrossings) {
+    if (cr.kind !== "power_data_bridge") continue;
+    dxf.circle("E-SHIELD", { x: cr.x, z: cr.z }, 0.08);
+    dxf.text("E-SHIELD", { x: cr.x + 0.1, z: cr.z }, 0.08, "FOIL");
   }
   if (ctx.plumbing.supply) {
     dxf.circle("P-WATER", ctx.plumbing.supply.at, 0.12);
@@ -2334,12 +2469,18 @@ export function exportConstructionPackDxf(input: SheetPackInput): string {
     dxf.text("P-DRAIN", { x: st.at.x + 0.14, z: st.at.z }, 0.1, "STACK");
   }
   for (const run of ctx.plumbing.runs) {
-    const layer = run.system === "drain" ? "P-DRAIN" : "P-WATER";
-    for (const seg of run.segments) dxf.line(layer, { x: seg.a.x, z: seg.a.z }, { x: seg.b.x, z: seg.b.z });
+    const layer = run.system === "drain" ? "P-DRAIN" : run.system === "hot" ? "P-HOT" : "P-COLD";
+    for (const seg of run.segments) emitPackMepSeg(layer, { x: seg.a.x, z: seg.a.z }, { x: seg.b.x, z: seg.b.z });
   }
   if (ctx.heating?.enabled) {
+    if (ctx.heating.manifold) {
+      dxf.circle("H-HEAT", ctx.heating.manifold.at, 0.12);
+      dxf.text("H-HEAT", { x: ctx.heating.manifold.at.x + 0.14, z: ctx.heating.manifold.at.z }, 0.1, "UFH");
+    }
     for (const loop of ctx.heating.loops) {
-      for (const seg of loop.segments) dxf.line("H-HEAT", seg.a, seg.b);
+      for (const seg of loop.supplySegments ?? []) emitPackMepSeg("H-HEAT", seg.a, seg.b);
+      for (const seg of loop.segments) emitPackMepSeg("H-HEAT", seg.a, seg.b);
+      for (const seg of loop.returnSegments ?? []) emitPackMepSeg("H-HEAT", seg.a, seg.b);
     }
   }
 

@@ -4,8 +4,10 @@
 
 import { roomInterior } from "../geometry";
 import type { ElectricalPlan } from "../electric/plan";
+import type { HeatingPlan } from "../heating/types";
 import { computeStairGeometry, filterPlacementsForLevel, resolveLevelFloorplan } from "../levels";
 import type { LevelsSettings } from "../levels/types";
+import { detectMepCrossings } from "../mep/crossings";
 import type { PlumbingPlan } from "../plumbing/plan";
 import type { CatalogItem, Floorplan, Lang, Placement, Pt, Room, Units, WallClue } from "../types";
 import { fmtArea } from "../units";
@@ -30,10 +32,12 @@ export type DxfExportOptions = {
   lookup?: (id: string) => CatalogItem | undefined;
   /** Optional structural wall clues. */
   wallClues?: WallClue[];
-  /** Optional electrical plan (emits E-ELEC and E-DATA layers). */
+  /** Optional electrical plan (emits E-POWER, E-LIGHT, E-DATA, E-SHIELD & E-ELEC layers). */
   electrical?: ElectricalPlan;
-  /** Optional plumbing plan (emits P-WATER and P-DRAIN layers). */
+  /** Optional plumbing plan (emits P-COLD, P-HOT, P-DRAIN & P-WATER layers). */
   plumbing?: PlumbingPlan;
+  /** Optional underfloor heating plan (emits H-HEAT layer). */
+  heating?: HeatingPlan | null;
   /** Optional multi-story levels configuration (emits A-STAIR & A-VOID layers and multi-floor plans). */
   levels?: LevelsSettings;
   /** Optional specific level index to export; omit to export all floors side-by-side when levels.enabled. */
@@ -56,10 +60,16 @@ const LAYERS: LayerDef[] = [
   { name: "A-FURN", color: 2 },
   { name: "A-STAIR", color: 30 },
   { name: "A-VOID", color: 4, linetype: "DASHED" },
+  { name: "E-POWER", color: 30 },
+  { name: "E-LIGHT", color: 50 },
   { name: "E-ELEC", color: 30 },
   { name: "E-DATA", color: 6 },
+  { name: "E-SHIELD", color: 9 },
+  { name: "P-COLD", color: 5 },
+  { name: "P-HOT", color: 1 },
   { name: "P-WATER", color: 5 },
   { name: "P-DRAIN", color: 3 },
+  { name: "H-HEAT", color: 10 },
   { name: "A-TITLE", color: 7 },
 ];
 
@@ -435,6 +445,9 @@ export function exportPlanToDxf(fp: Floorplan & { wallClues?: WallClue[]; levels
         }
       }
       emitStairsAndVoidsToDxf(dxf, effectiveLevels, lvl.levelIndex, lvlModel.rooms, offsetX);
+      if (lvl.levelIndex === (effectiveLevels.activeLevelIndex ?? 0)) {
+        emitMepToDxf(dxf, opts.electrical, opts.plumbing, opts.heating, offsetX);
+      }
 
       const lvlQty = computeQuantities(lvlModel);
       totalArea += lvlQty.totalAreaM2;
@@ -565,47 +578,8 @@ export function exportPlanToDxf(fp: Floorplan & { wallClues?: WallClue[]; levels
   // 5b. Multi-story stairs (A-STAIR) & double-height voids (A-VOID)
   emitStairsAndVoidsToDxf(dxf, effectiveLevels, targetLevelIndex, model.rooms, 0);
 
-  // 6. Electrical MEP layers (when present)
-  if (opts.electrical) {
-    const elec = opts.electrical;
-    if (elec.panel) {
-      dxf.circle("E-ELEC", elec.panel.at, 0.14);
-      dxf.text("E-ELEC", { x: elec.panel.at.x + 0.16, z: elec.panel.at.z }, 0.11, "DB");
-    }
-    for (const pt of elec.points) {
-      const layer = pt.cls === "data" ? "E-DATA" : "E-ELEC";
-      dxf.circle(layer, pt.at, 0.07);
-    }
-    for (const circuit of elec.circuits) {
-      for (const seg of circuit.segments) {
-        dxf.line("E-ELEC", { x: seg.a.x, z: seg.a.z }, { x: seg.b.x, z: seg.b.z });
-      }
-    }
-    if (elec.dataRoute) {
-      for (const seg of elec.dataRoute.segments) {
-        dxf.line("E-DATA", { x: seg.a.x, z: seg.a.z }, { x: seg.b.x, z: seg.b.z });
-      }
-    }
-  }
-
-  // 7. Plumbing MEP layers (when present)
-  if (opts.plumbing) {
-    const plumb = opts.plumbing;
-    if (plumb.supply) {
-      dxf.circle("P-WATER", plumb.supply.at, 0.12);
-      dxf.text("P-WATER", { x: plumb.supply.at.x + 0.14, z: plumb.supply.at.z }, 0.1, "W-IN");
-    }
-    for (const st of plumb.stacks) {
-      dxf.circle("P-DRAIN", st.at, 0.12);
-      dxf.text("P-DRAIN", { x: st.at.x + 0.14, z: st.at.z }, 0.1, "STACK");
-    }
-    for (const run of plumb.runs) {
-      const layer = run.system === "drain" ? "P-DRAIN" : "P-WATER";
-      for (const seg of run.segments) {
-        dxf.line(layer, { x: seg.a.x, z: seg.a.z }, { x: seg.b.x, z: seg.b.z });
-      }
-    }
-  }
+  // 6 & 7. Split Electrical, Plumbing & Heating MEP layers (skips degenerate zero-length vertical LINEs -> emits riser CIRCLEs)
+  emitMepToDxf(dxf, opts.electrical, opts.plumbing, opts.heating, 0);
 
   // 8. Title block footer
   const qty = computeQuantities(model);
@@ -618,4 +592,93 @@ export function exportPlanToDxf(fp: Floorplan & { wallClues?: WallClue[]; levels
   );
 
   return dxf.build(dxfUnit, resolvedFp.bounds);
+}
+
+/**
+ * Emit split MEP CAD layers (`E-POWER`, `E-LIGHT`, `E-DATA`, `E-SHIELD`, `P-COLD`, `P-HOT`, `P-DRAIN`, `H-HEAT`,
+ * plus equipment origin markers on `E-ELEC` & `P-WATER`) while converting zero-length vertical segments into riser `CIRCLE` symbols.
+ */
+function emitMepToDxf(
+  dxf: DxfBuilder,
+  electrical?: ElectricalPlan,
+  plumbing?: PlumbingPlan,
+  heating?: HeatingPlan | null,
+  offsetX = 0,
+): void {
+  const sh = (p: Pt): Pt => ({ x: p.x + offsetX, z: p.z });
+  const emitSeg = (layer: string, a: Pt, b: Pt) => {
+    if (Math.hypot(b.x - a.x, b.z - a.z) < 0.005) {
+      dxf.circle(layer, sh(a), 0.035);
+    } else {
+      dxf.line(layer, sh(a), sh(b));
+    }
+  };
+
+  if (electrical) {
+    if (electrical.panel) {
+      dxf.circle("E-ELEC", sh(electrical.panel.at), 0.14);
+      dxf.text("E-ELEC", sh({ x: electrical.panel.at.x + 0.16, z: electrical.panel.at.z }), 0.11, "DB");
+    }
+    if (electrical.networkBox) {
+      dxf.circle("E-DATA", sh(electrical.networkBox.at), 0.12);
+      dxf.text("E-DATA", sh({ x: electrical.networkBox.at.x + 0.14, z: electrical.networkBox.at.z }), 0.1, "NET");
+    }
+    for (const pt of electrical.points) {
+      const layer = pt.cls === "data" ? "E-DATA" : pt.cls === "lighting" ? "E-LIGHT" : "E-POWER";
+      dxf.circle(layer, sh(pt.at), 0.07);
+    }
+    for (const circuit of electrical.circuits) {
+      const layer = circuit.cls === "lighting" ? "E-LIGHT" : "E-POWER";
+      for (const seg of circuit.segments) {
+        emitSeg(layer, { x: seg.a.x, z: seg.a.z }, { x: seg.b.x, z: seg.b.z });
+      }
+    }
+    if (electrical.dataRoute) {
+      for (const seg of electrical.dataRoute.segments) {
+        emitSeg("E-DATA", { x: seg.a.x, z: seg.a.z }, { x: seg.b.x, z: seg.b.z });
+      }
+    }
+  }
+
+  if (plumbing) {
+    if (plumbing.supply) {
+      dxf.circle("P-WATER", sh(plumbing.supply.at), 0.12);
+      dxf.text("P-WATER", sh({ x: plumbing.supply.at.x + 0.14, z: plumbing.supply.at.z }), 0.1, "W-IN");
+    }
+    for (const st of plumbing.stacks) {
+      dxf.circle("P-DRAIN", sh(st.at), 0.12);
+      dxf.text("P-DRAIN", sh({ x: st.at.x + 0.14, z: st.at.z }), 0.1, "STACK");
+    }
+    for (const run of plumbing.runs) {
+      const layer = run.system === "drain" ? "P-DRAIN" : run.system === "hot" ? "P-HOT" : "P-COLD";
+      for (const seg of run.segments) {
+        emitSeg(layer, { x: seg.a.x, z: seg.a.z }, { x: seg.b.x, z: seg.b.z });
+      }
+    }
+  }
+
+  if (electrical) {
+    const crossings = detectMepCrossings({
+      circuits: electrical.circuits,
+      dataRoute: electrical.dataRoute,
+      plumbingRuns: plumbing?.runs ?? [],
+    });
+    for (const cr of crossings) {
+      if (cr.kind !== "power_data_bridge") continue;
+      dxf.circle("E-SHIELD", sh({ x: cr.x, z: cr.z }), 0.08);
+      dxf.text("E-SHIELD", sh({ x: cr.x + 0.1, z: cr.z }), 0.08, "FOIL");
+    }
+  }
+
+  if (heating?.enabled) {
+    if (heating.manifold) {
+      dxf.circle("H-HEAT", sh(heating.manifold.at), 0.12);
+      dxf.text("H-HEAT", sh({ x: heating.manifold.at.x + 0.14, z: heating.manifold.at.z }), 0.1, "UFH");
+    }
+    for (const loop of heating.loops) {
+      for (const seg of loop.supplySegments ?? []) emitSeg("H-HEAT", seg.a, seg.b);
+      for (const seg of loop.segments) emitSeg("H-HEAT", seg.a, seg.b);
+      for (const seg of loop.returnSegments ?? []) emitSeg("H-HEAT", seg.a, seg.b);
+    }
+  }
 }

@@ -8,6 +8,7 @@ import { designFloorplan } from "@/lib/home/floorplan";
 import { findItem } from "@/lib/home/catalog";
 import { electricalPlan } from "@/lib/home/electric/plan";
 import { heatingPlan } from "@/lib/home/heating"; // Stage 7
+import { resolveMepOrigins } from "@/lib/home/mep/origins";
 import { plumbingPlan } from "@/lib/home/plumbing/plan";
 import { findMarket } from "@/lib/home/markets";
 import { report } from "@/lib/home/budget";
@@ -228,11 +229,42 @@ export default async function ExportView({ d, langParam, mode, shareToken: token
   const article = shareArticle(d, lang === "zh-Hans" || lang === "zh-Hant" ? "zh-Hans" : "en");
   const units = unitsOf(d);
   const usedCatalog = [...new Set(d.placements.map((p) => p.itemId))].map((id) => findItem(id)).filter((it): it is NonNullable<typeof it> => !!it);
-  const hasMep = Boolean(d.electric || d.utilityPoints?.length);
-  const mepElec = hasMep ? electricalPlan({ fp, placements: d.placements, utilityPoints: d.utilityPoints, settings: d.electric, market: d.market, lookup: findItem }) : undefined;
-  const mepPlumb = hasMep ? plumbingPlan({ fp, utilityPoints: d.utilityPoints, settings: d.electric, market: d.market }) : undefined;
+  // Always resolve MEP origins (zero-config auto-inference when utilityPoints is empty) so Sheet 05 PDF & DXF always carry color-coded routing out of the box
+  const resolvedMepOrigins = resolveMepOrigins(fp, d.utilityPoints, d.levels);
+  const hasMepOrigins = Boolean(
+    resolvedMepOrigins.panel || resolvedMepOrigins.supply || resolvedMepOrigins.stacks.length || d.electric || d.utilityPoints?.length,
+  );
+  const mepElec = hasMepOrigins
+    ? electricalPlan({
+        fp,
+        placements: d.placements,
+        utilityPoints: d.utilityPoints,
+        settings: d.electric,
+        market: d.market,
+        lookup: findItem,
+        levels: d.levels,
+      })
+    : undefined;
+  const mepPlumb = hasMepOrigins
+    ? plumbingPlan({
+        fp,
+        utilityPoints: d.utilityPoints,
+        settings: d.electric,
+        market: d.market,
+        levels: d.levels,
+      })
+    : undefined;
   const mepHeat = d.electric?.heating?.enabled
-    ? heatingPlan({ fp, market: d.market, settings: d.electric.heating, utilityPoints: d.utilityPoints, shelterRoomId: d.electric.shelterRoomId })
+    ? heatingPlan({
+        fp,
+        market: d.market,
+        settings: d.electric.heating,
+        utilityPoints: d.utilityPoints,
+        shelterRoomId: d.electric.shelterRoomId,
+        placements: d.placements,
+        cabinets: d.cabinets,
+        lookup: findItem,
+      })
     : null; // Stage 7
   const tiling = d.tiling
     ? tilingPlan({
