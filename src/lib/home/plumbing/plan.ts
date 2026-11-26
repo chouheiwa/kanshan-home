@@ -1,4 +1,4 @@
-// 水路自动设计入口：零配置智能起点推断 → 冷水树(H-0.18m) + 热水树(H-0.30m) + 连续重力坡度多立管排水树 → 工程校验与材料汇总。
+// 水路自动设计入口（GB/T 50106-2010 / GB/T 50786-2012）：零配置智能起点推断 → 热水树 RH(H-0.22m) + 冷水树 J(H-0.34m)「电上水下 + 热上冷下」+ 连续重力坡度多立管排水树 W → 工程校验与材料汇总。
 import { pointInPolygon } from "../layout";
 import type { LevelsSettings } from "../levels/types";
 import { buildMultiLevelRisers, type MepVerticalRiser } from "../mep/crossings";
@@ -73,6 +73,10 @@ export type PlumbingInput = {
 };
 
 const r1 = (n: number) => Math.round(n * 10) / 10;
+const r3 = (n: number) => Math.round(n * 1000) / 1000;
+/** GB/T 50106-2010 / GB/T 50786-2012: 电上水下 + 热上冷下（热水 RH 位于冷水管 J 上方 120mm，防冷管结露滴水） */
+export const HOT_WATER_DROP_M = 0.22;
+export const COLD_WATER_DROP_M = 0.34;
 const WET_KINDS = new Set<Room["kind"]>(["bathroom", "kitchen", "balcony", "laundry"]);
 
 function snapOrigin(fp: Floorplan, idx: ReturnType<typeof wallIndex>, pt: UtilityPoint, id: string, h: number, systems: PlumbSystem[], reason: I18n): PlumbFixture | null {
@@ -198,12 +202,12 @@ export function plumbingPlan(input: PlumbingInput): PlumbingPlan {
   const runs: PlumbRun[] = [];
   const H = s.ceilingH;
 
-  // 1. 冷水系统（水走顶：H - 0.18m，距墙 0.08m，混水阀竖管右移 +75mm「右冷」）
+  // 1. 冷水系统 J（水走顶：H - 0.34m，严格位于热水管 RH H-0.22m 下方 120mm「热上冷下」，混水阀竖管右移 +75mm「右冷」）
   const coldTargets = fixtures.filter((f) => f.systems.includes("cold"));
   if (supply && coldTargets.length && supply.roomId !== s.shelterRoomId) {
     const net = buildPlumbNetwork(fp, idx, [supply, ...coldTargets], {
-      bandY: H - 0.18,
-      insetM: 0.08,
+      bandY: r3(H - COLD_WATER_DROP_M),
+      insetM: 0.12,
       shelter: s.shelterRoomId,
       mixerSide: "cold",
     });
@@ -230,7 +234,7 @@ export function plumbingPlan(input: PlumbingInput): PlumbingPlan {
     });
   }
 
-  // 2. 热水系统（以热水器为起点，水走顶 H - 0.30m，距冷水管 ≥ 120mm 垂直分离 + 平行偏移，混水阀左移 -75mm「左热」）
+  // 2. 热水系统 RH（以热水器为起点，水走顶 H - 0.22m，严格位于强电下方「电上水下」且冷水管上方 120mm「热上冷下」，混水阀左移 -75mm「左热」）
   const heaters = fixtures.filter((f) => f.kind === "water_heater");
   const hotTargets = fixtures.filter((f) => f.kind !== "water_heater" && f.systems.includes("hot"));
   if (hotTargets.length && !heaters.length && s.waterHeater !== "none") {
@@ -243,8 +247,8 @@ export function plumbingPlan(input: PlumbingInput): PlumbingPlan {
   }
   if (supply && supply.roomId !== s.shelterRoomId && heaters.length && hotTargets.length) {
     const net = buildPlumbNetwork(fp, idx, [...heaters, ...hotTargets], {
-      bandY: H - 0.30,
-      insetM: 0.12,
+      bandY: r3(H - HOT_WATER_DROP_M),
+      insetM: 0.08,
       shelter: s.shelterRoomId,
       mixerSide: "hot",
     });
@@ -408,10 +412,10 @@ export function plumbingPlan(input: PlumbingInput): PlumbingPlan {
 
   if (supply && validStacks.length) {
     issues.push({ level: "info", code: "plumb_top_cold_hot", message: tr(
-      `Cold (PPR DN25 at ${r1(H - 0.18)} m) and hot (PPR DN20 at ${r1(H - 0.30)} m, 120 mm separation; 150 mm left-hot/right-cold mixer drops) run overhead; gravity drains slope continuously (1.5% DN110 / 2.0% DN50) toward stacks.`,
-      `冷水管（PPR DN25，离地 ${r1(H - 0.18)}m）与热水管（PPR DN20，离地 ${r1(H - 0.30)}m，错层 ≥ 120mm，混水阀严格左热右冷 150mm）采用「水走顶」；排水管按 1.5%–2.0% 连续重力降坡接入立管。`,
-      `冷水管（PPR DN25，離地 ${r1(H - 0.18)}m）同熱水管（PPR DN20，離地 ${r1(H - 0.30)}m，錯層 ≥ 120mm，混水閥左熱右冷 150mm）採用「水走頂」；排水按 1.5%–2.0% 重力降坡接入立管。`,
-      `給水（DN25、${r1(H - 0.18)}m）と給湯（DN20、${r1(H - 0.30)}m、120mm離隔・左湯右水150mm）は天井配管、排水は 1.5〜2.0% 連続勾配で立管へ接続しています。`,
+      `Hot water RH (PPR DN20 at ${r1(H - HOT_WATER_DROP_M)} m) runs above cold water J (PPR DN25 at ${r1(H - COLD_WATER_DROP_M)} m, 120 mm vertical separation per GB/T 50106; 150 mm left-hot/right-cold mixer drops); gravity drains W slope continuously (1.5% DN110 / 2.0% DN50) toward stacks.`,
+      `热水管 RH（PPR DN20，离地 ${r1(H - HOT_WATER_DROP_M)}m）位于冷水管 J（PPR DN25，离地 ${r1(H - COLD_WATER_DROP_M)}m）上方 120mm，严格满足「电上水下、热上冷下、左热右冷 150mm」国标；排水管 W 按 1.5%–2.0% 连续重力降坡接入立管。`,
+      `熱水管 RH（PPR DN20，離地 ${r1(H - HOT_WATER_DROP_M)}m）位於冷水管 J（PPR DN25，離地 ${r1(H - COLD_WATER_DROP_M)}m）上方 120mm，嚴格符合「電上水下、熱上冷下、左熱右冷 150mm」規範；排水 W 按 1.5%–2.0% 重力降坡接入立管。`,
+      `給湯管 RH（DN20・${r1(H - HOT_WATER_DROP_M)}m）を給水管 J（DN25・${r1(H - COLD_WATER_DROP_M)}m）の上方 120mm に配置（電上水下・湯上水下・左湯右水 150mm）、排水 W は 1.5〜2.0% 連続勾配で立管へ接続しています。`,
     ) });
   }
 

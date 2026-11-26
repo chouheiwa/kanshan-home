@@ -7,11 +7,14 @@ import { tr, type CircuitClass, type DeviceKind } from "./labels";
 import type { ResolvedElectric } from "./settings";
 import { along, dist, doorsOf, project, toSegment, wallAt, wallIndex, type DoorOnWall, type Wall, type WallIndex } from "./walls";
 
+export const CEILING_FIXTURE_DROP_M = 0.16; // 吸顶灯/筒灯/排气扇/吸顶AP 安装高度低于天花顶板 160mm，严格位于顶面线管下方
+
 export type ElecPoint = {
   id: string;
   device: DeviceKind;
   cls: CircuitClass;
   roomId: string;
+  roomName?: I18n;
   at: Pt; // 墙上的点（墙线上）或天花上的点
   h: number; // 离地高度（米）
   mount: "wall" | "ceiling";
@@ -148,7 +151,9 @@ export function electricPoints(fp: Floorplan, placements: Placement[], lookup: (
         const at = o.s + sign * k * 0.05;
         if (!free(o.wall, at, h, o.ignoreShower)) continue;
         const pt: ElecPoint = {
-          id: `e${++seq}`, device: o.device, cls: o.cls, roomId: o.wall.roomId, at: { x: r3(along(o.wall, at).x), z: r3(along(o.wall, at).z) },
+          id: `e${++seq}`, device: o.device, cls: o.cls, roomId: o.wall.roomId,
+          roomName: roomById.get(o.wall.roomId)?.name,
+          at: { x: r3(along(o.wall, at).x), z: r3(along(o.wall, at).z) },
           h, mount: "wall", wall: o.wall.index, s: r3(at), loadW: o.loadW, reason: o.reason,
           ...(o.forUid ? { forUid: o.forUid } : {}),
         };
@@ -160,7 +165,13 @@ export function electricPoints(fp: Floorplan, placements: Placement[], lookup: (
     return null;
   }
   function ceiling(device: DeviceKind, cls: CircuitClass, roomId: string, at: Pt, loadW: number, reason: I18n) {
-    const pt: ElecPoint = { id: `e${++seq}`, device, cls, roomId, at: { x: r3(at.x), z: r3(at.z) }, h: H, mount: "ceiling", loadW, reason };
+    const pt: ElecPoint = {
+      id: `e${++seq}`, device, cls, roomId,
+      roomName: roomById.get(roomId)?.name,
+      at: { x: r3(at.x), z: r3(at.z) },
+      h: r3(H - CEILING_FIXTURE_DROP_M),
+      mount: "ceiling", loadW, reason,
+    };
     points.push(pt);
     return pt;
   }

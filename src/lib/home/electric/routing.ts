@@ -55,7 +55,7 @@ export type BuildNetworkOpts = {
 };
 
 export function buildNetwork(fp: Floorplan, idx: WallIndex, points: ElecPoint[], opts: BuildNetworkOpts): Network {
-  const band = r3(opts.bandY ?? opts.H - 0.1);
+  const band = r3(opts.bandY ?? opts.H - 0.045);
   const laneInset = Math.max(0.04, Math.min(0.24, opts.insetM ?? INSET));
   const passStagger = opts.laneCol !== undefined ? (opts.laneCol - 2) * LANE_PITCH : 0;
   const isPointToPoint = opts.routingMode === "point_to_point";
@@ -168,14 +168,36 @@ export function buildNetwork(fp: Floorplan, idx: WallIndex, points: ElecPoint[],
     }).filter((c) => !blocked(pt.at, along(c.w, c.s))).sort((a, b) => a.d - b.d)[0];
     if (!best) continue;
     const top = stop(best.w, best.s);
-    const dropV = Math.abs(opts.H - band);
+    if (top < 0) continue;
+    // 天花点位（顶灯/排气扇/吸顶AP/电动晾衣架）必须从上方顶面线管通过八角接线盒「严格向下」引出到灯具顶部：
+    // conduitY >= pt.h + 0.06m 且最终竖向支段 fromY > toY。
+    const minDropM = 0.06;
     const runH = dist(pt.at, flat(top));
-    if (dropV > 0.015 && runH > 0.015) {
-      const ceilKnee = add({ x: pt.at.x, y: band, z: pt.at.z });
-      link(node, ceilKnee, dropV, dropV);
-      link(ceilKnee, top, runH, runH * crossCost);
+    if (band >= pt.h + minDropM) {
+      const dropV = r3(band - pt.h);
+      if (runH > 0.015) {
+        const ceilKnee = add({ x: pt.at.x, y: band, z: pt.at.z });
+        link(ceilKnee, node, dropV, dropV);
+        link(top, ceilKnee, runH, runH * crossCost);
+      } else {
+        link(top, node, dropV, dropV);
+      }
     } else {
-      link(node, top, runH + dropV, runH * crossCost + dropV);
+      // 当前回路主干低于天花灯具（如水走顶电走地下的阳台电动晾衣架、或 H-0.45 弱电顶带下的吸顶 AP）：
+      // 先沿墙竖直上升至吊顶空腔（ceilRunY > pt.h + 0.06m），再水平穿顶至点位正上方，最后严格向下下引至器具顶部。
+      const ceilRunY = r3(Math.min(opts.H - 0.03, Math.max(pt.h + 0.095, band + minDropM)));
+      const wallPos = flat(top);
+      const wallRiser = add({ x: wallPos.x, y: ceilRunY, z: wallPos.z });
+      const riseV = Math.abs(ceilRunY - band);
+      const dropV = Math.max(0.02, r3(ceilRunY - pt.h));
+      link(top, wallRiser, riseV, riseV);
+      if (runH > 0.015) {
+        const ceilKnee = add({ x: pt.at.x, y: ceilRunY, z: pt.at.z });
+        link(wallRiser, ceilKnee, runH, runH * crossCost);
+        link(ceilKnee, node, dropV, dropV);
+      } else {
+        link(wallRiser, node, dropV, dropV);
+      }
     }
   }
 

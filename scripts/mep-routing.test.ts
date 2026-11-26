@@ -227,7 +227,7 @@ test("4. Strong-vs-weak crossing detection emits power_data_bridge with shieldLe
   assert.ok(elec.crossings.every((c) => c.kind !== "power_data_bridge" || c.shieldLengthMm === 300));
 });
 
-test("5. Cold/hot overhead separation (>=100mm), 150mm left-hot/right-cold mixer drops, and monotonic sloped gravity drainage toward stack", () => {
+test("5. GB/T 50106 hot-above-cold overhead separation (热上冷下 >=100mm), 150mm left-hot/right-cold mixer drops, and monotonic sloped gravity drainage toward stack", () => {
   const plumb = plumbingPlan({ fp: hdb, utilityPoints: [], market: "CN" });
   const cold = plumb.runs.find((r) => r.system === "cold")!;
   const hot = plumb.runs.find((r) => r.system === "hot")!;
@@ -235,10 +235,10 @@ test("5. Cold/hot overhead separation (>=100mm), 150mm left-hot/right-cold mixer
 
   assert.ok(cold && hot && drains.length >= 1);
 
-  // Cold runs at H - 0.18m, hot runs at H - 0.30m (>= 100mm vertical separation)
+  // GB/T 50106 热上冷下: Hot runs at H - 0.22m, cold runs at H - 0.34m (>= 100mm vertical separation)
   const coldBandY = Math.max(...cold.segments.map((s) => Math.max(s.a.y, s.b.y)));
   const hotBandY = Math.max(...hot.segments.map((s) => Math.max(s.a.y, s.b.y)));
-  assert.ok(coldBandY - hotBandY >= 0.1, `Cold (${coldBandY}m) and hot (${hotBandY}m) vertical gap >= 100mm`);
+  assert.ok(hotBandY - coldBandY >= 0.1, `GB/T 50106 热上冷下: Hot (${hotBandY}m) must sit >= 100mm above Cold (${coldBandY}m)`);
 
   // Twin vertical mixer drops for shower/basin/sink maintain ~150mm horizontal spacing
   const mixer = plumb.fixtures.find((f) => f.kind === "shower" || f.kind === "basin" || f.kind === "sink")!;
@@ -429,4 +429,148 @@ test("9. Sheet 05 PDF & DXF split MEP layers cleanly and skip zero-length vertic
     levels: villa.levels,
   });
   assert.ok(villaPdf.byteLength > 12_000, `Multi-floor villa PDF should be valid (${villaPdf.byteLength} bytes)`);
+});
+
+test("10. Ceiling light routing regression: horizontal lighting conduits sit strictly ABOVE every ceiling fixture and terminal drops go strictly DOWNWARD", () => {
+  const routingModes = ["water_top_elec_floor", "all_top", "point_to_point"] as const;
+  const allPlans: Array<{ label: string; fp: Floorplan; market: string; ceilingH?: number }> = [
+    ...PRESETS.map((fp) => ({ label: `preset:${fp.id}`, fp, market: fp.market ?? "SG" })),
+    ...VILLA_TEMPLATES.map((v) => ({ label: `villa:${v.id}`, fp: v.baseFloorplan, market: v.market, ceilingH: 2.8 })),
+  ];
+
+  let checkedLights = 0;
+  let checkedOtherCeiling = 0;
+
+  for (const item of allPlans) {
+    for (const mode of routingModes) {
+      const elec = electricalPlan({
+        fp: item.fp,
+        placements: item.fp.id === hdb.id ? furnishHdb() : [],
+        utilityPoints: [],
+        settings: {
+          smartLevel: "wireless",
+          waterHeater: "storage",
+          kitchen: ["hob"],
+          laundry: ["washer", "rack"],
+          install: "concealed",
+          routingMode: mode,
+          acType: "multi",
+          ...(item.ceilingH ? { ceilingH: item.ceilingH } : {}),
+        },
+        market: item.market,
+        lookup,
+      });
+      const H = elec.settings.ceilingH;
+      const ceilingPts = elec.points.filter((p) => p.mount === "ceiling");
+      assert.ok(ceilingPts.length > 0, `${item.label} (${mode}): has ceiling fixtures`);
+
+      for (const pt of ceilingPts) {
+        const segs =
+          pt.cls === "data"
+            ? (elec.dataRoute?.segments ?? [])
+            : (elec.circuits.find((c) => c.id === pt.circuitId)?.segments ?? []);
+
+        // Find all segments touching the ceiling fixture node `(pt.at.x, pt.h, pt.at.z)`
+        const touching = segs.filter(
+          (s) =>
+            (Math.hypot(s.b.x - pt.at.x, s.b.z - pt.at.z) < 0.02 && Math.abs(s.b.y - pt.h) < 0.02) ||
+            (Math.hypot(s.a.x - pt.at.x, s.a.z - pt.at.z) < 0.02 && Math.abs(s.a.y - pt.h) < 0.02),
+        );
+        assert.ok(touching.length >= 1, `${item.label} (${mode}) ${pt.device}#${pt.id}: must have a terminal drop segment`);
+
+        // Terminal segment must terminate at `b === fixture` and go strictly DOWNWARD (`a.y > b.y`, delta >= 0.06m)
+        for (const seg of touching) {
+          const isVertical = Math.hypot(seg.a.x - seg.b.x, seg.a.z - seg.b.z) < 0.02;
+          assert.ok(isVertical, `${item.label} (${mode}) ${pt.device}#${pt.id}: terminal drop must be vertical`);
+          assert.ok(
+            seg.a.y > seg.b.y,
+            `${item.label} (${mode}) ${pt.device}#${pt.id}: terminal drop must go strictly DOWNWARD (got ${seg.a.y} -> ${seg.b.y})`,
+          );
+          assert.ok(
+            Math.abs(seg.b.y - pt.h) < 0.02,
+            `${item.label} (${mode}) ${pt.device}#${pt.id}: downward drop must end at fixture y=${pt.h} (got ${seg.b.y})`,
+          );
+          const conduitY = seg.a.y;
+          assert.ok(
+            conduitY > pt.h + 0.04 && conduitY - pt.h >= 0.06 - 1e-4,
+            `${item.label} (${mode}) ${pt.device}#${pt.id}: incoming conduit (${conduitY}m) must sit >= 0.06m above fixture (${pt.h}m)`,
+          );
+          assert.ok(
+            conduitY <= H - 0.02 + 1e-4,
+            `${item.label} (${mode}) ${pt.device}#${pt.id}: ceiling conduit (${conduitY}m) must stay inside slab (<= ${H - 0.02}m)`,
+          );
+
+          // Verify the incoming horizontal ceiling branch connects at `conduitY` above the fixture
+          const incomingHoriz = segs.find(
+            (s) =>
+              Math.abs(s.a.y - conduitY) < 0.015 &&
+              Math.abs(s.b.y - conduitY) < 0.015 &&
+              Math.hypot(s.a.x - s.b.x, s.a.z - s.b.z) > 0.015 &&
+              (Math.hypot(s.b.x - pt.at.x, s.b.z - pt.at.z) < 0.02 || Math.hypot(s.a.x - pt.at.x, s.a.z - pt.at.z) < 0.02),
+          );
+          assert.ok(
+            incomingHoriz,
+            `${item.label} (${mode}) ${pt.device}#${pt.id}: must have a horizontal ceiling branch at y=${conduitY}m above fixture`,
+          );
+        }
+
+        if (pt.device === "light") checkedLights++;
+        else checkedOtherCeiling++;
+      }
+
+      // GB/T 50786 & GB/T 50106 vertical layering compliance: 电上水下 + 热上冷下 + zero Z-fighting
+      const plumb = plumbingPlan({
+        fp: item.fp,
+        utilityPoints: [],
+        settings: elec.settings,
+        market: item.market,
+      });
+      const hotRun = plumb.runs.find((r) => r.system === "hot");
+      const coldRun = plumb.runs.find((r) => r.system === "cold");
+      const lightC = elec.circuits.find((c) => c.cls === "lighting")!;
+      const lightTopY = Math.max(...lightC.segments.map((s) => Math.max(s.a.y, s.b.y)));
+
+      if (hotRun && coldRun) {
+        const hotBandY = Math.max(...hotRun.segments.map((s) => Math.max(s.a.y, s.b.y)));
+        const coldBandY = Math.max(...coldRun.segments.map((s) => Math.max(s.a.y, s.b.y)));
+        // 热上冷下 (delta >= 0.08m)
+        assert.ok(
+          hotBandY > coldBandY && hotBandY - coldBandY >= 0.08,
+          `${item.label} (${mode}): 热上冷下 violated (hot=${hotBandY}m, cold=${coldBandY}m)`,
+        );
+        // 电上水下: lighting ceiling band strictly above hot water band
+        assert.ok(
+          lightTopY > hotBandY,
+          `${item.label} (${mode}): 电上水下 violated (lighting=${lightTopY}m must be > hot=${hotBandY}m)`,
+        );
+        if (mode === "all_top") {
+          const powerC = elec.circuits.find((c) => c.cls === "general")!;
+          const powerTopY = Math.max(...powerC.segments.map((s) => Math.max(s.a.y, s.b.y)));
+          assert.ok(
+            powerTopY > hotBandY,
+            `${item.label} (all_top): 电上水下 violated (power=${powerTopY}m must be > hot=${hotBandY}m)`,
+          );
+        }
+      }
+
+      if (mode === "all_top") {
+        const powerC = elec.circuits.find((c) => c.cls === "general")!;
+        const powerTopY = Math.max(...powerC.segments.map((s) => Math.max(s.a.y, s.b.y)));
+        assert.ok(
+          lightTopY > powerTopY + 0.03,
+          `${item.label}: lighting plenum (${lightTopY}m) sits cleanly above all_top power (${powerTopY}m)`,
+        );
+        if (elec.refrigerant && elec.refrigerant.segments.length > 0) {
+          const refTopY = Math.max(...elec.refrigerant.segments.map((s) => Math.max(s.a.y, s.b.y)));
+          assert.ok(
+            Math.abs(refTopY - (H - 0.16)) >= 0.05,
+            `${item.label}: HVAC refrigerant (${refTopY}m) stays vertically clear of ceiling lamp plane (${(H - 0.16).toFixed(2)}m)`,
+          );
+        }
+      }
+    }
+  }
+
+  assert.ok(checkedLights >= 40, `verified ${checkedLights} ceiling lights across all presets, villas, and routing modes`);
+  assert.ok(checkedOtherCeiling >= 10, `verified ${checkedOtherCeiling} auxiliary ceiling fixtures (fans, APs, racks)`);
 });
