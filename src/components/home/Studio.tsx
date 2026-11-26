@@ -29,7 +29,13 @@ import type { CabinetSettings } from "@/lib/home/cabinet/types"; // Stage 3
 import type { CeilingWallSettings } from "@/lib/home/ceilingWall/types"; // Stage 5
 import type { LightingSettings } from "@/lib/home/lighting/types"; // Stage 6
 import type { OpeningsSettings } from "@/lib/home/openings/types"; // Stage 8
-import type { LevelsSettings } from "@/lib/home/levels/types"; // Stage 8
+import type { LevelsSettings, LevelViewMode } from "@/lib/home/levels/types"; // Stage 8 + Villa B-1
+import {
+  filterCabinetsForLevel,
+  filterPlacementsForLevel,
+  getEffectiveLevelIndex,
+  resolveLevelFloorplan,
+} from "@/lib/home/levels/multiLevel"; // Villa Stage B-1
 import type { RenovationSettings } from "@/lib/home/renovation/types"; // Stage 11
 import type { HomeSummary, PlanSummary } from "@/lib/home/summary";
 import { BRIEF_KEY, Brand, Icon, LangSwitch, PlanOutlineSvg, checkLabel, count, displayHomeName, money, rememberLang, type IconName } from "./ui";
@@ -177,6 +183,23 @@ const planKey = (homeId: string) => `kanshan-plan:${homeId}`;
 const WHOLE_HOME_COLORS = ["#60A5FA", "#34D399", "#FBBF24", "#CBD5E1"];
 const KIND_LABEL = { electric: "compliance", access: "access", size: "kindSize", climate: "kindClimate", quarantine: "kindQuarantine", fragile: "kindFragile", local: "kindLocal", household: "kindHousehold" } as const;
 
+const VILLA_HUD_COPY: Record<
+  "floors" | "single" | "stacked" | "exploded" | "exterior" | "exteriorOn" | "floorScopeTag",
+  Record<Lang, string>
+> = {
+  floors: { en: "Floors", "zh-Hans": "楼层", "zh-Hant": "樓層", ja: "階層" },
+  single: { en: "Single", "zh-Hans": "单层", "zh-Hant": "單層", ja: "単層" },
+  stacked: { en: "Full 3D", "zh-Hans": "全栋 3D", "zh-Hant": "全棟 3D", ja: "全棟 3D" },
+  exploded: { en: "Exploded", "zh-Hans": "爆炸图", "zh-Hant": "爆炸圖", ja: "分解図" },
+  exterior: { en: "Roof & Yard", "zh-Hans": "屋顶庭院", "zh-Hant": "屋頂庭院", ja: "屋根・庭" },
+  exteriorOn: { en: "Roof & Yard On", "zh-Hans": "屋顶庭院 · 开", "zh-Hant": "屋頂庭院 · 開", ja: "屋根・庭 ON" },
+  floorScopeTag: { en: "Editing floor", "zh-Hans": "当前编辑层", "zh-Hant": "現時編輯層", ja: "編集中の階" },
+};
+
+function shortFloorCode(levelIndex: number): string {
+  return levelIndex < 0 ? `B${Math.abs(levelIndex)}` : `${levelIndex + 1}F`;
+}
+
 class SceneBoundary extends Component<{ fallback: ReactNode; children: ReactNode }, { failed: boolean }> {
   state = { failed: false };
   static getDerivedStateFromError() { return { failed: true }; }
@@ -284,6 +307,12 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
   const [previewCeilingWall, setPreviewCeilingWall] = useState<CeilingWallSettings | null>(null);
   const [previewLighting, setPreviewLighting] = useState<LightingSettings | null>(null);
   const [previewRenovation, setPreviewRenovation] = useState<RenovationSettings | null>(null); // Stage 11: live 3D renovation preview
+  const [levelUiOverride, setLevelUiOverride] = useState<{
+    designId: string;
+    activeLevelIndex?: number;
+    viewMode?: LevelViewMode;
+    showExteriorShell?: boolean;
+  } | null>(null); // Villa Stage B-1: instant optimistic floor/viewMode/exterior-shell switching
   const [cabinetDoorsOpen, setCabinetDoorsOpen] = useState(false); // Stage 11: interactive 3D cabinet door/drawer open state
 
   const [panoramaRoom, setPanoramaRoom] = useState("");
@@ -364,6 +393,7 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
     setPreviewCabinets(null);
     setPreviewCeilingWall(null);
     setPreviewLighting(null);
+    setLevelUiOverride(null);
     setSelection(null); // Stage 9
   }, [activeDesignId]);
 
@@ -391,6 +421,80 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
   const effectiveCeilingWall = previewCeilingWall ?? demoDesign?.ceilingWall ?? st?.design.ceilingWall;
   const effectiveLighting = previewLighting ?? demoDesign?.lighting ?? st?.design.lighting;
   const effectiveRenovation = previewRenovation ?? demoDesign?.renovation ?? st?.design.renovation;
+
+  // Villa Stage B-1: Multi-story effective levels, active floorplan & level-scoped placements/cabinets
+  const rawLevels = demoDesign?.levels ?? st?.design.levels;
+  const effectiveLevels: LevelsSettings | undefined = useMemo(() => {
+    if (!rawLevels) return undefined;
+    if (!levelUiOverride || levelUiOverride.designId !== st?.design.id) return rawLevels;
+    const nextViewMode = levelUiOverride.viewMode ?? rawLevels.viewMode;
+    return {
+      ...rawLevels,
+      ...(levelUiOverride.activeLevelIndex !== undefined ? { activeLevelIndex: levelUiOverride.activeLevelIndex } : {}),
+      ...(nextViewMode ? { viewMode: nextViewMode, showStacked3D: nextViewMode !== "single" } : {}),
+      ...(levelUiOverride.showExteriorShell !== undefined ? { showExteriorShell: levelUiOverride.showExteriorShell } : {}),
+    };
+  }, [rawLevels, levelUiOverride, st?.design.id]);
+
+  const isMultiLevel = Boolean(effectiveLevels?.enabled && effectiveLevels.levels.length > 1);
+  const activeLevelIndex = effectiveLevels?.activeLevelIndex ?? 0;
+  const activeLevelViewMode: LevelViewMode =
+    effectiveLevels?.viewMode ?? (effectiveLevels?.showStacked3D === false ? "single" : "stacked");
+  const showExteriorShell = effectiveLevels?.showExteriorShell !== false;
+  const hasExteriorShellData = Boolean(effectiveLevels?.roof || (effectiveLevels?.exterior?.length ?? 0) > 0);
+
+  const activeFloorplan = useMemo(
+    () => (readyPlan ? resolveLevelFloorplan(readyPlan, effectiveLevels, activeLevelIndex) : null),
+    [readyPlan, effectiveLevels, activeLevelIndex],
+  );
+
+  const activeLevelPlacements = useMemo(() => {
+    const all = st?.design.placements ?? [];
+    return isMultiLevel ? filterPlacementsForLevel(all, activeLevelIndex) : all;
+  }, [st?.design.placements, isMultiLevel, activeLevelIndex]);
+
+  const activeLevelCabinets: CabinetSettings | undefined = useMemo(() => {
+    if (!effectiveCabinets) return undefined;
+    if (!isMultiLevel) return effectiveCabinets;
+    return {
+      ...effectiveCabinets,
+      items: filterCabinetsForLevel(effectiveCabinets, activeLevelIndex),
+    };
+  }, [effectiveCabinets, isMultiLevel, activeLevelIndex]);
+
+  const activeLevelDesign: Design | null = useMemo(() => {
+    const base = demoDesign ?? st?.design;
+    if (!base) return null;
+    if (!isMultiLevel) return base;
+    return {
+      ...base,
+      placements: activeLevelPlacements,
+      cabinets: activeLevelCabinets ?? {
+        items: [],
+        boardFormatId: base.cabinets?.boardFormatId ?? "tall_1220x2750",
+        kerfMm: base.cabinets?.kerfMm ?? 3,
+        minOffcutMm: base.cabinets?.minOffcutMm ?? 150,
+      },
+      levels: effectiveLevels,
+    };
+  }, [demoDesign, st?.design, isMultiLevel, activeLevelPlacements, activeLevelCabinets, effectiveLevels]);
+
+  const mergeActiveLevelCabinets = useCallback(
+    (levelCabinets: CabinetSettings): CabinetSettings => {
+      if (!isMultiLevel) return levelCabinets;
+      const existingAll = st?.design.cabinets?.items ?? [];
+      const otherFloorItems = existingAll.filter((c) => getEffectiveLevelIndex(c) !== activeLevelIndex);
+      const taggedActiveItems = levelCabinets.items.map((c) => ({
+        ...c,
+        levelIndex: activeLevelIndex,
+      }));
+      return {
+        ...levelCabinets,
+        items: [...otherFloorItems, ...taggedActiveItems],
+      };
+    },
+    [isMultiLevel, st?.design.cabinets?.items, activeLevelIndex],
+  );
 
   const startDemo = useCallback(() => {
     setPreviewTiling(null);
@@ -684,6 +788,7 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
       if (body.cabinets !== undefined) setPreviewCabinets(null);
       if (body.ceilingWall !== undefined) setPreviewCeilingWall(null);
       if (body.lighting !== undefined) setPreviewLighting(null);
+      if (body.levels !== undefined) setLevelUiOverride(null);
       if (body.floorplanId || body.importedFloorplan) {
         if (body.importedFloorplan) openTool("home", { homeSub: "walls" });
         setViewport("design");
@@ -1115,8 +1220,8 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
     [market, st?.budget.currency],
   );
   const scoped = useMemo(
-    () => (readyPlan ? scope.filter((id) => readyPlan.rooms.some((r) => r.id === id)) : []),
-    [readyPlan, scope],
+    () => (activeFloorplan ? scope.filter((id) => activeFloorplan.rooms.some((r) => r.id === id)) : []),
+    [activeFloorplan, scope],
   );
   const budgetRows = useMemo(
     () => (st && market ? explainBudget(st.budget, market, lang) : []),
@@ -1164,15 +1269,52 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
   const b = currentSt.budget;
   const fmt = (cny: number) => money(cur.code, cny * cur.perCny);
   const fmtLocalVal = (v: number) => money(cur.code, v);
-  const defaultRoom = readyPlan ? readyPlan.rooms.find((room) => room.kind === "living") ?? readyPlan.rooms[0] : null;
-  const activeRoom = readyPlan ? readyPlan.rooms.find((room) => room.id === panoramaRoom) ?? defaultRoom : null;
+  const defaultRoom = activeFloorplan ? activeFloorplan.rooms.find((room) => room.kind === "living") ?? activeFloorplan.rooms[0] : null;
+  const activeRoom = activeFloorplan ? activeFloorplan.rooms.find((room) => room.id === panoramaRoom) ?? defaultRoom : null;
   const riskCount = st.compliance.filter((c) => c.level === "risk").length;
   const warnCount = st.compliance.filter((c) => c.level === "warn").length;
   const issueCount = riskCount + warnCount;
   const check = checkLabel(riskCount, warnCount, lang, t);
   const units = unitsOf(design);
   const homeMeta = [market?.name[lang], home.outline ? fmtArea(home.outline.area, units) : null].filter(Boolean).join(" · ");
-  const roomName = (id: string) => readyPlan?.rooms.find((r) => r.id === id)?.name[lang] ?? id;
+  const allLevelRooms = readyPlan
+    ? isMultiLevel && effectiveLevels
+      ? effectiveLevels.levels.flatMap((l) => resolveLevelFloorplan(readyPlan, effectiveLevels, l.levelIndex).rooms)
+      : readyPlan.rooms
+    : [];
+  const roomName = (id: string) =>
+    activeFloorplan?.rooms.find((r) => r.id === id)?.name[lang] ??
+    allLevelRooms.find((r) => r.id === id)?.name[lang] ??
+    id;
+
+  const updateVillaLevels = (nextPatch: {
+    activeLevelIndex?: number;
+    viewMode?: LevelViewMode;
+    showExteriorShell?: boolean;
+  }) => {
+    if (!effectiveLevels || !st) return;
+    setLevelUiOverride((prev) => ({
+      designId: st.design.id,
+      activeLevelIndex: nextPatch.activeLevelIndex ?? (prev?.designId === st.design.id ? prev.activeLevelIndex : effectiveLevels.activeLevelIndex),
+      viewMode: nextPatch.viewMode ?? (prev?.designId === st.design.id ? prev.viewMode : activeLevelViewMode),
+      showExteriorShell: nextPatch.showExteriorShell ?? (prev?.designId === st.design.id ? prev.showExteriorShell : showExteriorShell),
+    }));
+    if (nextPatch.activeLevelIndex !== undefined && nextPatch.activeLevelIndex !== activeLevelIndex) {
+      setSelection(null);
+      setScope([]);
+    }
+    if (!locked) {
+      const nextMode = nextPatch.viewMode ?? activeLevelViewMode;
+      void patch({
+        levels: {
+          ...effectiveLevels,
+          ...nextPatch,
+          viewMode: nextMode,
+          showStacked3D: nextMode !== "single",
+        },
+      });
+    }
+  };
   const glossSeen = new Set<string>();
 
   const cabinetCount = effectiveCabinets?.items?.length ?? 0;
@@ -1237,21 +1379,32 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
   }
 
   // Reusable Furniture List Card (shared between Style -> Furniture and Budget -> Plan)
+  const visibleFurnitureList = isMultiLevel && activeLevelViewMode === "single" ? activeLevelPlacements : design.placements;
   const furnitureListCard = (
     <div className="soft-card">
       <div className="row-between">
-        <h3 className="serif">{t("items")}</h3>
-        <span className="muted small">{count(looseItemCount, t("itemsN"), lang)}</span>
+        <h3 className="serif">
+          {t("items")}
+          {isMultiLevel && (
+            <span className="villa-panel-floor-pill">{shortFloorCode(activeLevelIndex)}</span>
+          )}
+        </h3>
+        <span className="muted small">
+          {isMultiLevel && activeLevelViewMode === "single"
+            ? `${activeLevelPlacements.length} / ${count(looseItemCount, t("itemsN"), lang)}`
+            : count(looseItemCount, t("itemsN"), lang)}
+        </span>
       </div>
-      {looseItemCount === 0 ? (
+      {visibleFurnitureList.length === 0 ? (
         <p className="muted small">{t("empty")}</p>
       ) : (
         <ul className="items-list">
-          {design.placements.map((p) => {
+          {visibleFurnitureList.map((p) => {
             const it = effectiveCatalog.get(p.itemId);
             if (!it) return null;
             const flagged = st.compliance.some((c) => c.uid === p.uid && c.level === "risk");
             const isSel = selection?.kind === "furniture" && selection.uid === p.uid;
+            const pLvl = getEffectiveLevelIndex(p);
             return (
               <li
                 key={p.uid}
@@ -1261,14 +1414,18 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
                 onMouseLeave={() => setHl(null)}
                 onClick={() => {
                   if (!locked && (viewport === "design" || viewport === "plan")) {
+                    if (isMultiLevel && pLvl !== activeLevelIndex) {
+                      updateVillaLevels({ activeLevelIndex: pLvl });
+                    }
                     setSelection({ kind: "furniture", uid: p.uid });
                   }
                 }}
               >
                 <span className="swatch" style={{ background: it.color }} />
                 <span className="it-name">
+                  {isMultiLevel && <em className="villa-panel-lvl-badge">{shortFloorCode(pLvl)}</em>}
                   {it.name[lang]}
-                  <small>{it.city} · {fmtDims([it.w, it.d], units)}{readyPlan && scoped.length ? ` · ${roomName(p.roomId)}` : ""}</small>
+                  <small>{it.city} · {fmtDims([it.w, it.d], units)}{activeFloorplan && (scoped.length || isMultiLevel) ? ` · ${roomName(p.roomId)}` : ""}</small>
                 </span>
                 <span className="it-price">{it.priceCny > 0 ? fmt(it.priceCny) : "GLB"}</span>
               </li>
@@ -1333,7 +1490,7 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
       </div>
       <ChatComposer
         draftReset={draftReset}
-        readyPlan={readyPlan}
+        readyPlan={activeFloorplan}
         scoped={scoped}
         setScope={setScope}
         lang={lang}
@@ -1372,10 +1529,10 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
             ]}
           />
           {homeSub === "renovation" && ( // Stage 11
-            readyPlan ? (
+            activeFloorplan ? (
               <RenovationPanel
-                fp={readyPlan}
-                design={demoDesign ?? design}
+                fp={activeFloorplan}
+                design={activeLevelDesign ?? demoDesign ?? design}
                 lang={lang}
                 locked={locked}
                 onSave={(renovation) => patch({ renovation })}
@@ -1394,9 +1551,9 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
                   {samplePicker}
                 </div>
               </div>
-              {readyPlan ? (
+              {activeFloorplan ? (
                 <div className="soft-card plan-north-wrap">
-                  <WallReview fp={readyPlan} lang={lang} units={units} placements={design.placements} catalog={catalog} northDeg={design.north} />
+                  <WallReview fp={activeFloorplan} lang={lang} units={units} placements={activeLevelPlacements} catalog={catalog} northDeg={design.north} />
                   <NorthArrow deg={design.north} lang={lang} disabled={locked} onChange={(north) => void patch({ north })} />
                 </div>
               ) : (
@@ -1405,11 +1562,11 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
             </div>
           )}
           {homeSub === "utilities" && (
-            readyPlan ? (
+            activeFloorplan ? (
               <div className="soft-card wb-utility-wrap">
                 <UtilityEditor
-                  key={`${design.id}/${design.floorplanRevision ?? 0}/${JSON.stringify(design.utilityPoints ?? [])}`}
-                  fp={readyPlan}
+                  key={`${design.id}/${design.floorplanRevision ?? 0}/${activeLevelIndex}/${JSON.stringify(design.utilityPoints ?? [])}`}
+                  fp={activeFloorplan}
                   lang={lang}
                   initial={design.utilityPoints ?? []}
                   initialKind={utilityKind}
@@ -1563,28 +1720,29 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
               { id: "openings", label: t("railDecorOpenings"), testId: "decor-tab-openings" },
             ]}
           />
-          {!readyPlan ? (
+          {!readyPlan || !activeFloorplan ? (
             <div className="soft-card"><p className="muted small">{t("awaitingStage")}</p></div>
           ) : decorSub === "tiling" ? (
-            <TilingPanel fp={readyPlan} design={demoDesign ?? design} lang={lang} catalog={effectiveCatalog} locked={locked} focusRoomId={focusRoomId} onSave={(tiling) => patch({ tiling })} onPreview={setPreviewTiling} />
+            <TilingPanel fp={activeFloorplan} design={activeLevelDesign ?? demoDesign ?? design} lang={lang} catalog={effectiveCatalog} locked={locked} focusRoomId={focusRoomId} onSave={(tiling) => patch({ tiling })} onPreview={setPreviewTiling} />
           ) : decorSub === "ceiling_wall" ? (
-            <CeilingWallPanel fp={readyPlan} design={demoDesign ?? design} lang={lang} catalog={effectiveCatalog} locked={locked} focusRoomId={focusRoomId} focusSubTab={focusCwSubTab} onSave={(ceilingWall) => patch({ ceilingWall })} onPreview={setPreviewCeilingWall} />
+            <CeilingWallPanel fp={activeFloorplan} design={activeLevelDesign ?? demoDesign ?? design} lang={lang} catalog={effectiveCatalog} locked={locked} focusRoomId={focusRoomId} focusSubTab={focusCwSubTab} onSave={(ceilingWall) => patch({ ceilingWall })} onPreview={setPreviewCeilingWall} />
           ) : (
-            <OpeningsLevelsPanel fp={readyPlan} design={design} lang={lang} locked={locked} onSaveOpenings={(openings) => patch({ openings })} onSaveLevels={(levels) => patch({ levels })} />
+            <OpeningsLevelsPanel fp={readyPlan} design={effectiveLevels ? { ...design, levels: effectiveLevels } : design} lang={lang} locked={locked} onSaveOpenings={(openings) => patch({ openings })} onSaveLevels={(levels) => patch({ levels })} />
           )}
         </div>
       );
     }
 
     if (tool === "cabinets") {
-      return readyPlan ? (
+      return activeFloorplan ? (
         <CabinetStudio
-          fp={readyPlan}
-          design={demoDesign ?? design}
+          key={`${design.id}-L${activeLevelIndex}`}
+          fp={activeFloorplan}
+          design={activeLevelDesign ?? demoDesign ?? design}
           lang={lang}
           locked={locked}
-          onSave={(cabinets) => patch({ cabinets })}
-          onPreview={setPreviewCabinets}
+          onSave={(cabinets) => patch({ cabinets: isMultiLevel ? mergeActiveLevelCabinets(cabinets) : cabinets })}
+          onPreview={(cabinets) => setPreviewCabinets(isMultiLevel ? mergeActiveLevelCabinets(cabinets) : cabinets)}
           doorsOpen={cabinetDoorsOpen}
           onToggleDoorsOpen={setCabinetDoorsOpen}
         />
@@ -1594,10 +1752,10 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
     }
 
     if (tool === "lighting") {
-      return readyPlan ? (
+      return activeFloorplan ? (
         <LightingPanel
-          fp={readyPlan}
-          design={demoDesign ?? design}
+          fp={activeFloorplan}
+          design={activeLevelDesign ?? demoDesign ?? design}
           catalog={catalog}
           lang={lang}
           locked={locked}
@@ -1879,7 +2037,10 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
   const selectedCategoryVariants = selectedCatalogItem
     ? [...catalog.values()].filter((it) => it.category === selectedCatalogItem.category)
     : [];
-  const selectedRoom = selection?.kind === "room" && readyPlan ? readyPlan.rooms.find((r) => r.id === selection.roomId) : undefined;
+  const selectedRoom =
+    selection?.kind === "room"
+      ? activeFloorplan?.rooms.find((r) => r.id === selection.roomId) ?? allLevelRooms.find((r) => r.id === selection.roomId)
+      : undefined;
   const selectedCabinet = selection?.kind === "cabinet" ? effectiveCabinets?.items?.find((c) => c.id === selection.cabinetId) : undefined;
 
   const handleRotateFurniture = async (uid: string) => {
@@ -1915,10 +2076,10 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
       {actionDialog}
       {importDialog}
       {/* Stage 9: Custom Showroom Texture Cropper & .glb Upload Modal */}
-      {assetModal.open && readyPlan && (
+      {assetModal.open && activeFloorplan && (
         <AssetUploadModal
           designId={design.id}
-          fp={readyPlan}
+          fp={activeFloorplan}
           customAssets={design.customAssets}
           lang={lang}
           locked={locked}
@@ -2191,13 +2352,81 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
               />
             )}
 
+            {/* Villa Stage B-1: Coohom Pure-White Floating Canvas Floor Switcher HUD */}
+            {isMultiLevel && effectiveLevels && readyPlan && (viewport === "design" || viewport === "plan") && (
+              <aside
+                className={`villa-hud-dock${xray ? " with-xray" : ""}`}
+                data-testid="villa-floor-hud"
+                aria-label={VILLA_HUD_COPY.floors[lang]}
+              >
+                <div className="villa-hud-floors" role="group" aria-label={VILLA_HUD_COPY.floors[lang]}>
+                  {[...effectiveLevels.levels]
+                    .sort((a, b) => b.levelIndex - a.levelIndex)
+                    .map((lvl) => {
+                      const isCur = lvl.levelIndex === activeLevelIndex;
+                      const code = shortFloorCode(lvl.levelIndex);
+                      return (
+                        <button
+                          key={lvl.id}
+                          type="button"
+                          className={`villa-hud-floor-btn${isCur ? " active" : ""}`}
+                          aria-pressed={isCur}
+                          title={`${lvl.label[lang]}${lvl.floorAreaM2 ? ` · ${fmtArea(lvl.floorAreaM2, units)}` : ""}`}
+                          data-testid={`villa-hud-floor-${lvl.levelIndex}`}
+                          onClick={() => updateVillaLevels({ activeLevelIndex: lvl.levelIndex })}
+                        >
+                          <span className="villa-hud-floor-code">{code}</span>
+                          {lvl.floorAreaM2 ? <small className="villa-hud-floor-area">{Math.round(lvl.floorAreaM2)}㎡</small> : null}
+                        </button>
+                      );
+                    })}
+                </div>
+                <div className="villa-hud-divider" aria-hidden="true" />
+                <div className="villa-hud-modes" role="group" aria-label="3D View Mode">
+                  {(["single", "stacked", "exploded"] as const).map((m) => (
+                    <button
+                      key={m}
+                      type="button"
+                      className={`villa-hud-mode-btn${activeLevelViewMode === m ? " active" : ""}`}
+                      aria-pressed={activeLevelViewMode === m}
+                      data-testid={`villa-hud-mode-${m}`}
+                      onClick={() => updateVillaLevels({ viewMode: m })}
+                    >
+                      {VILLA_HUD_COPY[m][lang]}
+                    </button>
+                  ))}
+                </div>
+                {hasExteriorShellData && (
+                  <>
+                    <div className="villa-hud-divider" aria-hidden="true" />
+                    <button
+                      type="button"
+                      className={`villa-hud-ext-btn${showExteriorShell && activeLevelViewMode !== "single" ? " active" : ""}`}
+                      aria-pressed={showExteriorShell && activeLevelViewMode !== "single"}
+                      data-testid="villa-hud-exterior-toggle"
+                      onClick={() => {
+                        if (activeLevelViewMode === "single") {
+                          updateVillaLevels({ viewMode: "stacked", showExteriorShell: true });
+                        } else {
+                          updateVillaLevels({ showExteriorShell: !showExteriorShell });
+                        }
+                      }}
+                    >
+                      <span className="villa-hud-ext-dot" aria-hidden="true" />
+                      <span>{VILLA_HUD_COPY.exterior[lang]}</span>
+                    </button>
+                  </>
+                )}
+              </aside>
+            )}
+
             {/* Single unified toolbar ONLY when in 3D Orbit mode inside Panorama (Hotspot mode embeds controls cleanly inside PanoramaTour's single topbar) */}
-            {viewport === "panorama" && tour3d && activeRoom && readyPlan && !photoRoom && (
+            {viewport === "panorama" && tour3d && activeRoom && activeFloorplan && !photoRoom && (
               <div className="stage-tools">
                 <button type="button" aria-pressed={!tour3d} onClick={() => setTour3d(false)}>{t("tourHotspotMode")}</button>
                 <button type="button" aria-pressed={tour3d} onClick={() => setTour3d(true)}>{t("tour3dMode")}</button>
                 <select aria-label={t("room")} value={activeRoom.id} onChange={(e) => setPanoramaRoom(e.target.value)}>
-                  {readyPlan.rooms.map((r) => <option key={r.id} value={r.id}>{r.name[lang]}</option>)}
+                  {activeFloorplan.rooms.map((r) => <option key={r.id} value={r.id}>{r.name[lang]}</option>)}
                 </select>
                 <button type="button" onClick={() => setPhotoRoom(activeRoom.id)}>{t("renderPanorama")}</button>
                 <button type="button" onClick={toggleFullscreen}>{t("fullscreen")}</button>
@@ -2216,11 +2445,11 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
               )}
 
               {/* 720° Multi-Room Interactive Hotspot Panorama Tour (single unified toolbar, zero duplicate Fullscreen!) */}
-              {readyPlan && viewport === "panorama" && !tour3d && !photoRoom && (
+              {activeFloorplan && viewport === "panorama" && !tour3d && !photoRoom && (
                 <div className="stage-pano-wrap">
                   <PanoramaTour
-                    fp={readyPlan}
-                    placements={design.placements}
+                    fp={activeFloorplan}
+                    placements={activeLevelPlacements}
                     catalog={catalog}
                     finishes={design.finishes}
                     tiling={effectiveTiling}
@@ -2272,7 +2501,7 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
                     ceilingWall={effectiveCeilingWall}
                     lighting={effectiveLighting}
                     openings={design.openings}
-                    levels={design.levels}
+                    levels={effectiveLevels}
                     renovation={effectiveRenovation}
                     designId={design.id}
                     customAssets={design.customAssets}
@@ -2293,18 +2522,18 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
               )}
 
               {/* Photorealistic Render Panel */}
-              {readyPlan && photoRoom && (viewport === "photo" || viewport === "panorama") && (
+              {activeFloorplan && photoRoom && (viewport === "photo" || viewport === "panorama") && (
                 <RenderPanel
                   designId={design.id}
-                  version={JSON.stringify([design.placements, design.finishes, effectiveTiling, effectiveCeilingWall, effectiveLighting, effectiveRenovation])}
-                  fp={readyPlan}
-                  roomId={readyPlan.rooms.find((room) => room.id === photoRoom)?.id ?? activeRoom!.id}
+                  version={JSON.stringify([activeLevelPlacements, design.finishes, effectiveTiling, effectiveCeilingWall, effectiveLighting, effectiveRenovation])}
+                  fp={activeFloorplan}
+                  roomId={activeFloorplan.rooms.find((room) => room.id === photoRoom)?.id ?? activeRoom!.id}
                   setRoomId={setPhotoRoom}
                   lang={lang}
                   t={t}
                   panorama={viewport === "panorama"}
                   onClose={() => viewport === "photo" ? switchViewport("design") : setPhotoRoom(null)}
-                  design={demoDesign ?? design}
+                  design={activeLevelDesign ?? demoDesign ?? design}
                   catalog={catalog}
                   locked={locked}
                   initialCaptureDataUrl={stageCaptureUrl}

@@ -27,17 +27,27 @@ import {
   createDuplexTemplate,
   defaultLevelsFromFloorplan,
   defaultStairForFloorplan,
+  EXTERIOR_FEATURE_KINDS,
+  LEVEL_VIEW_MODES,
   levelLabelForIndex,
   resolveLevelFloorplan,
+  ROOF_MATERIALS,
+  ROOF_STYLES,
   STAIR_KIND_LABEL,
   STAIR_KINDS,
   STAIR_MATERIAL_LABEL,
   STAIR_MATERIALS,
   summarizeMultiLevel,
+  type ExteriorFeature,
+  type ExteriorFeatureKind,
   type FloorLevel,
   type LevelsSettings,
+  type LevelViewMode,
+  type RoofMaterial,
+  type RoofStyle,
   type StairGeometry,
   type StairSpec,
+  type VoidPolygon,
 } from "@/lib/home/levels";
 import type { Design, Floorplan, I18n, Lang, Units } from "@/lib/home/types";
 import { fmtArea, fmtLen, fmtRoomLen, inputOf, inputUnit, metresFrom, unitsOf } from "@/lib/home/units";
@@ -106,6 +116,52 @@ const COPY = {
   enableVilla: tr("Create B1 + 1F + 2F Villa", "一键生成 地下室+1F+2F", "一鍵生成 地庫+1F+2F", "地下＋1F＋2Fを作成"),
   backSingle: tr("Back to single-level", "恢复单层模式", "恢復單層模式", "単層に戻す"),
   addUpper: tr("+ Add upper floor", "+ 新增上一层", "+ 新增上一層", "＋上階を追加"),
+  addBasement: tr("+ Add B1 Basement", "+ 新增地下室 B1", "+ 新增地庫 B1", "＋地下室 B1 を追加"),
+  removeLevel: tr("Remove active floor", "删除当前楼层", "刪除現時樓層", "この階を削除"),
+  viewModeLabel: tr("3D Display Mode", "3D 显示模式", "3D 顯示模式", "3D表示モード"),
+  viewSingle: tr("Single Floor", "单层精编", "單層精編", "単層編集"),
+  viewStacked: tr("Full 3D Stack", "全栋 3D 堆叠", "全棟 3D 堆疊", "全棟 3D"),
+  viewExploded: tr("Exploded View", "垂直爆炸拆层", "垂直爆炸拆層", "垂直分解図"),
+  showExterior: tr("Show Roof & Courtyard in 3D", "显示屋顶与庭院外景", "顯示屋頂與庭院外景", "屋根・外構を表示"),
+  stairFloorLabel: tr("Staircase floor", "编辑楼层楼梯", "編輯樓層樓梯", "階段の設置階"),
+  addStairFloor: tr("+ Add staircase on this floor", "+ 为该层添加楼梯", "+ 為該層新增樓梯", "＋この階に階段を追加"),
+  removeStairFloor: tr("Remove staircase", "移除该层楼梯", "移除該層樓梯", "階段を削除"),
+  spiralInnerR: tr("Core radius (m)", "中柱半径 (m)", "中柱半徑 (m)", "中柱半径 (m)"),
+  spiralOuterR: tr("Outer radius (m)", "旋转外径 (m)", "旋轉外徑 (m)", "外径 (m)"),
+  spiralSweep: tr("Sweep angle (°)", "旋转角度 (°)", "旋轉角度 (°)", "回転角 (°)"),
+  voidsTitle: tr("Double-Height Atrium & Slab Cutouts", "挑空中庭与楼板洞口", "挑空中庭與樓板洞口", "吹き抜け・床開口"),
+  toggleAtriumOn: tr("+ Enable 1F→2F Double-Height Atrium", "+ 启用 1F→2F 客厅挑空洞口", "+ 啟用 1F→2F 客廳挑空洞口", "＋1F→2F 吹き抜けを追加"),
+  toggleAtriumOff: tr("Remove Living Atrium Void", "关闭客厅挑空洞口", "關閉客廳挑空洞口", "吹き抜けを削除"),
+  voidsHint: tr(
+    "Upper floor slabs automatically punch real 3D cutouts with 1.05m glass safety guardrails.",
+    "上层楼板自动执行真实几何开洞，并沿临空边生成 1.05m 钢化玻璃安全护栏。",
+    "上層樓板自動執行真實幾何開洞，並沿臨空邊生成 1.05m 強化玻璃安全護欄。",
+    "上階スラブに自動で実開口を設け、1.05mの強化ガラス手すりを配置します。",
+  ),
+  exteriorTitle: tr("Architectural Roof & Courtyard Shell", "别墅屋顶与庭院外景", "別墅屋頂與庭院外景", "屋根・外構エクステリア"),
+  roofStyleLabel: tr("Roof style", "屋顶形态", "屋頂形態", "屋根形状"),
+  roofMatLabel: tr("Roof material", "屋顶材质", "屋頂材質", "屋根材"),
+  roofRidgeLabel: tr("Ridge height (m)", "屋脊高度 (m)", "屋脊高度 (m)", "棟高さ (m)"),
+  roofOverhangLabel: tr("Eave overhang (m)", "挑檐出挑 (m)", "挑簷出挑 (m)", "軒の出 (m)"),
+  exteriorFeaturesLabel: tr("Courtyard & exterior elements", "庭院与户外设施开关", "庭院與戶外設施開關", "庭・外構アイテム"),
+  roofStyleLabels: {
+    flat: tr("Flat parapet roof", "现代平屋顶", "現代平屋頂", "陸屋根（フラット）"),
+    gable: tr("Gable pitched roof", "切妻人字坡屋顶", "切妻人字坡屋頂", "切妻勾配屋根"),
+    terrace: tr("Rooftop terrace & glass rail", "屋顶露台 + 玻璃护栏", "屋頂露台 + 玻璃護欄", "ルーフテラス＋ガラス手すり"),
+  } as Record<RoofStyle, I18n>,
+  roofMatLabels: {
+    tile_slate: tr("Charcoal slate tile", "深灰页岩瓦", "深灰頁岩瓦", "スレート瓦"),
+    metal_seam: tr("Standing-seam metal", "直立锁边金属屋面", "直立鎖邊金屬屋面", "ガルバリウム立平葺き"),
+    terracotta: tr("Terracotta clay tile", "陶土坡屋瓦", "陶土坡屋瓦", "テラコッタ瓦"),
+    concrete_deck: tr("Architectural concrete", "清水混凝土露台", "清水混凝土露台", "コンクリートデッキ"),
+  } as Record<RoofMaterial, I18n>,
+  exteriorLabels: {
+    courtyard_lawn: tr("Courtyard Lawn", "庭院草坪", "庭院草坪", "芝生ガーデン"),
+    wood_deck: tr("Timber Deck", "防腐木露台", "防腐木露台", "ウッドデッキ"),
+    plunge_pool: tr("Plunge Pool", "庭院泳池", "庭院泳池", "中庭プール"),
+    perimeter_fence: tr("Privacy Fence", "围墙护栏", "圍牆護欄", "外周フェンス"),
+    carport: tr("Carport Canopy", "户外车棚", "戶外車棚", "カーポート"),
+  } as Record<ExteriorFeatureKind, I18n>,
   grossArea: tr("Total gross area", "多楼层总面积", "多樓層總面積", "延床面積合計"),
   levelCount: tr("Levels", "楼层数", "樓層數", "階層数"),
   activeLevel: tr("Active floor view", "当前查看楼层", "現時查看樓層", "表示中の階"),
@@ -358,7 +414,18 @@ export function OpeningsLevelsPanel({
   const activeLevelObj: FloorLevel =
     levels.levels.find((l) => l.levelIndex === levels.activeLevelIndex) ?? levels.levels[0];
   const activeLevelFp = useMemo(() => resolveLevelFloorplan(fp, levels), [fp, levels]);
-  const stairLevel = levels.levels.find((l) => l.stairSpec) ?? levels.levels.find((l) => l.levelIndex === 0) ?? levels.levels[0];
+  const activeViewMode: LevelViewMode =
+    levels.viewMode ?? (levels.showStacked3D === false ? "single" : "stacked");
+  const sortedLevels = useMemo(
+    () => [...levels.levels].sort((a, b) => a.levelIndex - b.levelIndex),
+    [levels.levels],
+  );
+  const topLevelIndex = sortedLevels[sortedLevels.length - 1]?.levelIndex ?? 0;
+  // Prefer the active floor's stair (when it has a stair or isn't the topmost floor), else first stair-bearing level
+  const stairLevel: FloorLevel | undefined =
+    (activeLevelObj && (activeLevelObj.stairSpec || activeLevelObj.levelIndex < topLevelIndex)
+      ? activeLevelObj
+      : sortedLevels.find((l) => l.stairSpec) ?? sortedLevels[0]);
   const stairGeo = useMemo(
     () =>
       stairLevel?.stairSpec
@@ -366,6 +433,8 @@ export function OpeningsLevelsPanel({
         : null,
     [stairLevel, design.household],
   );
+  const hasBasement = sortedLevels.some((l) => l.levelIndex < 0);
+  const hasAtriumVoid = (levels.voids ?? []).some((v) => v.kind === "atrium");
 
   const commitOpenings = async (next: OpeningsSettings, focusId?: string) => {
     if (focusId) setSelectedId(focusId);
@@ -390,14 +459,87 @@ export function OpeningsLevelsPanel({
 
   const updateStair = (patch: Partial<StairSpec>) => {
     if (!stairLevel) return;
-    const baseStair = stairLevel.stairSpec ?? defaultStairForFloorplan(fp);
+    const baseStair = stairLevel.stairSpec ?? defaultStairForFloorplan(fp, {
+      id: `stair-l${stairLevel.levelIndex}`,
+      floorToFloorM: Math.round((stairLevel.ceilingHeightM + (stairLevel.slabThicknessM ?? 0.18)) * 100) / 100,
+    });
+    const nextSpec: StairSpec = { ...baseStair, ...patch };
+    if (patch.kind === "spiral") {
+      nextSpec.innerRadiusM = nextSpec.innerRadiusM ?? 0.12;
+      nextSpec.outerRadiusM = nextSpec.outerRadiusM ?? Math.round((nextSpec.innerRadiusM + nextSpec.widthM) * 100) / 100;
+      nextSpec.totalSweepDeg = nextSpec.totalSweepDeg ?? 360;
+    }
     const nextLevels: LevelsSettings = {
       ...levels,
       levels: levels.levels.map((l) =>
-        l.levelIndex === stairLevel.levelIndex ? { ...l, stairSpec: { ...baseStair, ...patch } } : l,
+        l.levelIndex === stairLevel.levelIndex ? { ...l, stairSpec: nextSpec } : l,
       ),
     };
     void onSaveLevels(nextLevels);
+  };
+
+  const toggleAtriumVoid = () => {
+    const existing = levels.voids ?? [];
+    if (hasAtriumVoid) {
+      void onSaveLevels({ ...levels, voids: existing.filter((v) => v.kind !== "atrium") });
+      return;
+    }
+    const f1 = resolveLevelFloorplan(fp, levels, 0);
+    const living = f1.rooms.find((r) => r.kind === "living") ?? f1.rooms[0];
+    const xs = living ? living.polygon.map((p) => p.x) : [fp.bounds.minX, fp.bounds.maxX];
+    const zs = living ? living.polygon.map((p) => p.z) : [fp.bounds.minZ, fp.bounds.maxZ];
+    const minX = Math.min(...xs);
+    const maxX = Math.max(...xs);
+    const minZ = Math.min(...zs);
+    const maxZ = Math.max(...zs);
+    const dx = (maxX - minX) * 0.18;
+    const dz = (maxZ - minZ) * 0.18;
+    const poly: Array<[number, number]> = [
+      [Math.round((minX + dx) * 100) / 100, Math.round((minZ + dz) * 100) / 100],
+      [Math.round((maxX - dx) * 100) / 100, Math.round((minZ + dz) * 100) / 100],
+      [Math.round((maxX - dx) * 100) / 100, Math.round((maxZ - dz) * 100) / 100],
+      [Math.round((minX + dx) * 100) / 100, Math.round((maxZ - dz) * 100) / 100],
+    ];
+    const upperIdx = sortedLevels.find((l) => l.levelIndex > 0)?.levelIndex ?? 1;
+    const atrium: VoidPolygon = {
+      id: `void-atrium-${Date.now().toString(36).slice(-4)}`,
+      label: "Double-Height Living Atrium (1F-2F)",
+      kind: "atrium",
+      fromLevelIndex: 0,
+      toLevelIndex: upperIdx,
+      polygon: poly,
+    };
+    void onSaveLevels({ ...levels, voids: [...existing, atrium] });
+  };
+
+  const toggleExteriorFeature = (kind: ExteriorFeatureKind) => {
+    const existing = levels.exterior ?? [];
+    if (existing.some((f) => f.kind === kind)) {
+      void onSaveLevels({ ...levels, exterior: existing.filter((f) => f.kind !== kind) });
+      return;
+    }
+    const bb = fp.bounds;
+    const w = Math.max(3, bb.maxX - bb.minX);
+    const r2 = (n: number) => Math.round(n * 100) / 100;
+    const rect = (x0: number, z0: number, x1: number, z1: number): Array<[number, number]> => [
+      [r2(x0), r2(z0)],
+      [r2(x1), r2(z0)],
+      [r2(x1), r2(z1)],
+      [r2(x0), r2(z1)],
+    ];
+    let feat: ExteriorFeature;
+    if (kind === "courtyard_lawn") {
+      feat = { id: `ext-lawn-${Date.now().toString(36).slice(-4)}`, kind, label: "Courtyard Lawn", polygon: rect(bb.minX, bb.maxZ + 0.2, bb.minX + w * 0.58, bb.maxZ + 3.2), elevationM: 0 };
+    } else if (kind === "wood_deck") {
+      feat = { id: `ext-deck-${Date.now().toString(36).slice(-4)}`, kind, label: "Timber Patio Deck", polygon: rect(bb.minX + w * 0.58, bb.maxZ + 0.2, bb.maxX, bb.maxZ + 2.4), elevationM: 0.06 };
+    } else if (kind === "plunge_pool") {
+      feat = { id: `ext-pool-${Date.now().toString(36).slice(-4)}`, kind, label: "Courtyard Plunge Pool", polygon: rect(bb.maxX + 0.35, bb.minZ + 0.8, bb.maxX + 2.65, bb.minZ + 4.4), elevationM: -0.04 };
+    } else if (kind === "carport") {
+      feat = { id: `ext-carport-${Date.now().toString(36).slice(-4)}`, kind, label: "Front Carport Canopy", polygon: rect(bb.minX, bb.minZ - 3.2, bb.minX + 3.0, bb.minZ - 0.15), elevationM: 0 };
+    } else {
+      feat = { id: `ext-fence-${Date.now().toString(36).slice(-4)}`, kind, label: "Perimeter Fence", polygon: rect(bb.minX - 0.6, bb.minZ - 3.5, bb.maxX + 3.0, bb.maxZ + 3.6), elevationM: 0 };
+    }
+    void onSaveLevels({ ...levels, showExteriorShell: true, exterior: [...existing, feat] });
   };
 
   return (
@@ -858,12 +1000,52 @@ export function OpeningsLevelsPanel({
               </button>
               {levels.enabled && (
                 <>
+                  {!hasBasement && (
+                    <button
+                      type="button"
+                      className="btn-pill ghost small"
+                      disabled={locked || levels.levels.length >= 5}
+                      onClick={() => {
+                        const ground = sortedLevels.find((l) => l.levelIndex === 0) ?? sortedLevels[0];
+                        const ceil = 2.75;
+                        const slab = ground?.slabThicknessM ?? 0.22;
+                        const f2f = Math.round((ceil + slab) * 100) / 100;
+                        const b1: FloorLevel = {
+                          id: "lvl--1",
+                          levelIndex: -1,
+                          label: levelLabelForIndex(-1),
+                          elevationM: -f2f,
+                          ceilingHeightM: ceil,
+                          slabThicknessM: slab,
+                          rooms: [
+                            {
+                              id: "b1-lounge",
+                              kind: "basement",
+                              name: tr("Basement Media & Storage", "地下影音储物厅", "地庫影音儲物廳", "地下シアター・収納"),
+                              polygon: [
+                                { x: fp.bounds.minX, z: fp.bounds.minZ },
+                                { x: fp.bounds.maxX, z: fp.bounds.minZ },
+                                { x: fp.bounds.maxX, z: fp.bounds.maxZ },
+                                { x: fp.bounds.minX, z: fp.bounds.maxZ },
+                              ],
+                              area: Math.round((fp.bounds.maxX - fp.bounds.minX) * (fp.bounds.maxZ - fp.bounds.minZ) * 10) / 10,
+                            },
+                          ],
+                          doors: [],
+                          stairSpec: defaultStairForFloorplan(fp, { id: "stair-b1", kind: "l_shaped", floorToFloorM: f2f }),
+                        };
+                        void onSaveLevels({ ...levels, activeLevelIndex: -1, levels: [b1, ...levels.levels] });
+                      }}
+                    >
+                      {COPY.addBasement[lang]}
+                    </button>
+                  )}
                   <button
                     type="button"
                     className="btn-pill ghost small"
                     disabled={locked || levels.levels.length >= 5}
                     onClick={() => {
-                      const top = levels.levels[levels.levels.length - 1];
+                      const top = sortedLevels[sortedLevels.length - 1];
                       const nextIdx = (top?.levelIndex ?? 0) + 1;
                       const ceil = top?.ceilingHeightM ?? 2.8;
                       const slab = top?.slabThicknessM ?? 0.18;
@@ -875,12 +1057,26 @@ export function OpeningsLevelsPanel({
                         ceilingHeightM: ceil,
                         slabThicknessM: slab,
                         rooms: structuredClone(top?.rooms ?? fp.rooms).map((r) => ({ ...r, id: `f${nextIdx + 1}-${r.id}` })),
+                        doors: structuredClone(top?.doors ?? fp.doors).map((d) => ({ ...d, id: `f${nextIdx + 1}-${d.id}` })),
                       };
                       void onSaveLevels({ ...levels, activeLevelIndex: nextIdx, levels: [...levels.levels, nextLvl] });
                     }}
                   >
                     {COPY.addUpper[lang]}
                   </button>
+                  {activeLevelObj && activeLevelObj.levelIndex !== 0 && levels.levels.length > 2 && (
+                    <button
+                      type="button"
+                      className="btn-pill ghost small danger"
+                      disabled={locked}
+                      onClick={() => {
+                        const remaining = levels.levels.filter((l) => l.levelIndex !== activeLevelObj.levelIndex);
+                        void onSaveLevels({ ...levels, activeLevelIndex: 0, levels: remaining });
+                      }}
+                    >
+                      {COPY.removeLevel[lang]}
+                    </button>
+                  )}
                   <button
                     type="button"
                     className="btn-pill ghost small"
@@ -891,18 +1087,42 @@ export function OpeningsLevelsPanel({
                   </button>
                 </>
               )}
-              {levels.enabled && (
+            </div>
+
+            {/* 3D View Mode Segmented Controls + Exterior Shell Toggle */}
+            {levels.enabled && (
+              <div className="villa-panel-mode-bar">
+                <span className="muted tiny">{COPY.viewModeLabel[lang]}</span>
+                <div className="villa-panel-mode-group" role="group" aria-label={COPY.viewModeLabel[lang]}>
+                  {LEVEL_VIEW_MODES.map((m) => (
+                    <button
+                      key={m}
+                      type="button"
+                      className={`scope-chip${activeViewMode === m ? " active" : ""}`}
+                      disabled={locked}
+                      onClick={() =>
+                        void onSaveLevels({
+                          ...levels,
+                          viewMode: m,
+                          showStacked3D: m !== "single",
+                        })
+                      }
+                    >
+                      {m === "single" ? COPY.viewSingle[lang] : m === "stacked" ? COPY.viewStacked[lang] : COPY.viewExploded[lang]}
+                    </button>
+                  ))}
+                </div>
                 <label className="tiling-check">
                   <input
                     type="checkbox"
-                    checked={levels.showStacked3D !== false}
+                    checked={levels.showExteriorShell !== false}
                     disabled={locked}
-                    onChange={(e) => void onSaveLevels({ ...levels, showStacked3D: e.target.checked })}
+                    onChange={(e) => void onSaveLevels({ ...levels, showExteriorShell: e.target.checked })}
                   />
-                  <span>{COPY.stack3d[lang]}</span>
+                  <span>{COPY.showExterior[lang]}</span>
                 </label>
-              )}
-            </div>
+              </div>
+            )}
 
             {/* Floor Switcher Pills + Area Rollup KPIs */}
             <div className="st8-kpis">
@@ -982,100 +1202,175 @@ export function OpeningsLevelsPanel({
               </div>
 
               <div className="soft-card st8-card">
-                <div className="cab-form-grid">
-                  <label className="field">
-                    <span>{COPY.stairKind[lang]}</span>
-                    <select
-                      value={stairLevel.stairSpec?.kind ?? "l_shaped"}
+                <div className="row-between" style={{ marginBottom: 8 }}>
+                  <small className="muted">
+                    {COPY.stairFloorLabel[lang]}: <b>{stairLevel.label[lang]}</b>
+                  </small>
+                  {!stairLevel.stairSpec ? (
+                    <button
+                      type="button"
+                      className="btn-pill primary small"
                       disabled={locked}
-                      onChange={(e) => updateStair({ kind: e.target.value as StairSpec["kind"] })}
+                      onClick={() => updateStair({ kind: "l_shaped" })}
                     >
-                      {STAIR_KINDS.map((k) => (
-                        <option key={k} value={k}>{STAIR_KIND_LABEL[k][lang]}</option>
-                      ))}
-                    </select>
-                  </label>
-                  <label className="field">
-                    <span>{COPY.stairMat[lang]}</span>
-                    <select
-                      value={stairLevel.stairSpec?.material ?? "oak_steel"}
+                      {COPY.addStairFloor[lang]}
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      className="btn-pill ghost small danger"
                       disabled={locked}
-                      onChange={(e) => updateStair({ material: e.target.value as StairSpec["material"] })}
+                      onClick={() =>
+                        void onSaveLevels({
+                          ...levels,
+                          levels: levels.levels.map((l) =>
+                            l.levelIndex === stairLevel.levelIndex ? { ...l, stairSpec: undefined } : l,
+                          ),
+                        })
+                      }
                     >
-                      {STAIR_MATERIALS.map((m) => (
-                        <option key={m} value={m}>{STAIR_MATERIAL_LABEL[m][lang]}</option>
-                      ))}
-                    </select>
-                  </label>
-                  <label className="field">
-                    <span>{COPY.stairWidth[lang]} ({inputUnit(units)})</span>
-                    <input
-                      type="number"
-                      disabled={locked}
-                      value={inputOf(stairLevel.stairSpec?.widthM ?? 1.0, units)}
-                      onChange={(e) => {
-                        const v = Number(e.target.value);
-                        if (Number.isFinite(v) && v > 0) updateStair({ widthM: Math.round(metresFrom(v, units) * 100) / 100 });
-                      }}
-                    />
-                  </label>
-                  <label className="field">
-                    <span>{COPY.floorToFloor[lang]} ({inputUnit(units)})</span>
-                    <input
-                      type="number"
-                      disabled={locked}
-                      value={inputOf(stairLevel.stairSpec?.floorToFloorM ?? 3.0, units)}
-                      onChange={(e) => {
-                        const v = Number(e.target.value);
-                        if (Number.isFinite(v) && v > 0) updateStair({ floorToFloorM: Math.round(metresFrom(v, units) * 100) / 100 });
-                      }}
-                    />
-                  </label>
-                  <label className="field">
-                    <span>{COPY.targetRiser[lang]}</span>
-                    <input
-                      type="number"
-                      min={130}
-                      max={220}
-                      disabled={locked}
-                      value={stairLevel.stairSpec?.targetRiserMm ?? 168}
-                      onChange={(e) => updateStair({ targetRiserMm: Number(e.target.value) || 168 })}
-                    />
-                  </label>
-                  <label className="field">
-                    <span>{COPY.treadDepth[lang]}</span>
-                    <input
-                      type="number"
-                      min={200}
-                      max={360}
-                      disabled={locked}
-                      value={stairLevel.stairSpec?.treadDepthMm ?? 280}
-                      onChange={(e) => updateStair({ treadDepthMm: Number(e.target.value) || 280 })}
-                    />
-                  </label>
-                  {(stairLevel.stairSpec?.kind ?? "l_shaped") !== "straight" && (
-                    <label className="field">
-                      <span>{COPY.turnDir[lang]}</span>
-                      <select
-                        value={stairLevel.stairSpec?.turnDirection ?? "right"}
-                        disabled={locked}
-                        onChange={(e) => updateStair({ turnDirection: e.target.value as "left" | "right" })}
-                      >
-                        <option value="right">{COPY.turnRight[lang]}</option>
-                        <option value="left">{COPY.turnLeft[lang]}</option>
-                      </select>
-                    </label>
+                      {COPY.removeStairFloor[lang]}
+                    </button>
                   )}
                 </div>
-                <label className="tiling-check">
-                  <input
-                    type="checkbox"
-                    checked={stairLevel.stairSpec?.hasHandrail !== false}
-                    disabled={locked}
-                    onChange={(e) => updateStair({ hasHandrail: e.target.checked })}
-                  />
-                  <span>{COPY.handrail[lang]}</span>
-                </label>
+                {stairLevel.stairSpec && (
+                  <>
+                    <div className="cab-form-grid">
+                      <label className="field">
+                        <span>{COPY.stairKind[lang]}</span>
+                        <select
+                          value={stairLevel.stairSpec.kind}
+                          disabled={locked}
+                          onChange={(e) => updateStair({ kind: e.target.value as StairSpec["kind"] })}
+                        >
+                          {STAIR_KINDS.map((k) => (
+                            <option key={k} value={k}>{STAIR_KIND_LABEL[k][lang]}</option>
+                          ))}
+                        </select>
+                      </label>
+                      <label className="field">
+                        <span>{COPY.stairMat[lang]}</span>
+                        <select
+                          value={stairLevel.stairSpec.material ?? "oak_steel"}
+                          disabled={locked}
+                          onChange={(e) => updateStair({ material: e.target.value as StairSpec["material"] })}
+                        >
+                          {STAIR_MATERIALS.map((m) => (
+                            <option key={m} value={m}>{STAIR_MATERIAL_LABEL[m][lang]}</option>
+                          ))}
+                        </select>
+                      </label>
+                      <label className="field">
+                        <span>{COPY.stairWidth[lang]} ({inputUnit(units)})</span>
+                        <input
+                          type="number"
+                          disabled={locked}
+                          value={inputOf(stairLevel.stairSpec.widthM ?? 1.0, units)}
+                          onChange={(e) => {
+                            const v = Number(e.target.value);
+                            if (Number.isFinite(v) && v > 0) updateStair({ widthM: Math.round(metresFrom(v, units) * 100) / 100 });
+                          }}
+                        />
+                      </label>
+                      <label className="field">
+                        <span>{COPY.floorToFloor[lang]} ({inputUnit(units)})</span>
+                        <input
+                          type="number"
+                          disabled={locked}
+                          value={inputOf(stairLevel.stairSpec.floorToFloorM ?? 3.0, units)}
+                          onChange={(e) => {
+                            const v = Number(e.target.value);
+                            if (Number.isFinite(v) && v > 0) updateStair({ floorToFloorM: Math.round(metresFrom(v, units) * 100) / 100 });
+                          }}
+                        />
+                      </label>
+                      <label className="field">
+                        <span>{COPY.targetRiser[lang]}</span>
+                        <input
+                          type="number"
+                          min={130}
+                          max={220}
+                          disabled={locked}
+                          value={stairLevel.stairSpec.targetRiserMm ?? 168}
+                          onChange={(e) => updateStair({ targetRiserMm: Number(e.target.value) || 168 })}
+                        />
+                      </label>
+                      <label className="field">
+                        <span>{COPY.treadDepth[lang]}</span>
+                        <input
+                          type="number"
+                          min={200}
+                          max={360}
+                          disabled={locked}
+                          value={stairLevel.stairSpec.treadDepthMm ?? 280}
+                          onChange={(e) => updateStair({ treadDepthMm: Number(e.target.value) || 280 })}
+                        />
+                      </label>
+                      {stairLevel.stairSpec.kind !== "straight" && (
+                        <label className="field">
+                          <span>{COPY.turnDir[lang]}</span>
+                          <select
+                            value={stairLevel.stairSpec.turnDirection ?? "right"}
+                            disabled={locked}
+                            onChange={(e) => updateStair({ turnDirection: e.target.value as "left" | "right" })}
+                          >
+                            <option value="right">{COPY.turnRight[lang]}</option>
+                            <option value="left">{COPY.turnLeft[lang]}</option>
+                          </select>
+                        </label>
+                      )}
+                      {stairLevel.stairSpec.kind === "spiral" && (
+                        <>
+                          <label className="field">
+                            <span>{COPY.spiralInnerR[lang]}</span>
+                            <input
+                              type="number"
+                              step={0.02}
+                              min={0.08}
+                              max={0.35}
+                              disabled={locked}
+                              value={stairLevel.stairSpec.innerRadiusM ?? 0.12}
+                              onChange={(e) => updateStair({ innerRadiusM: Number(e.target.value) || 0.12 })}
+                            />
+                          </label>
+                          <label className="field">
+                            <span>{COPY.spiralOuterR[lang]}</span>
+                            <input
+                              type="number"
+                              step={0.05}
+                              min={0.8}
+                              max={2.2}
+                              disabled={locked}
+                              value={stairLevel.stairSpec.outerRadiusM ?? 1.07}
+                              onChange={(e) => updateStair({ outerRadiusM: Number(e.target.value) || 1.07 })}
+                            />
+                          </label>
+                          <label className="field">
+                            <span>{COPY.spiralSweep[lang]}</span>
+                            <input
+                              type="number"
+                              step={15}
+                              min={180}
+                              max={540}
+                              disabled={locked}
+                              value={stairLevel.stairSpec.totalSweepDeg ?? 360}
+                              onChange={(e) => updateStair({ totalSweepDeg: Number(e.target.value) || 360 })}
+                            />
+                          </label>
+                        </>
+                      )}
+                    </div>
+                    <label className="tiling-check">
+                      <input
+                        type="checkbox"
+                        checked={stairLevel.stairSpec.hasHandrail !== false}
+                        disabled={locked}
+                        onChange={(e) => updateStair({ hasHandrail: e.target.checked })}
+                      />
+                      <span>{COPY.handrail[lang]}</span>
+                    </label>
+                  </>
+                )}
 
                 {/* Vertical Riser Alignment Report */}
                 <div className="st8-compliance">
@@ -1090,6 +1385,177 @@ export function OpeningsLevelsPanel({
                       ))}
                     </ul>
                   )}
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* Villa Stage B-1: Double-Height Atrium Void & Architectural Exterior Shell (Roof / Courtyard) */}
+          {levels.enabled && (
+            <div className="st8-grid-2">
+              <div className="soft-card st8-card villa-panel-card">
+                <div className="row-between">
+                  <h4>{COPY.voidsTitle[lang]}</h4>
+                  <button
+                    type="button"
+                    className={`btn-pill ${hasAtriumVoid ? "ghost" : "primary"} small`}
+                    disabled={locked || sortedLevels.length < 2}
+                    onClick={toggleAtriumVoid}
+                  >
+                    {hasAtriumVoid ? COPY.toggleAtriumOff[lang] : COPY.toggleAtriumOn[lang]}
+                  </button>
+                </div>
+                <p className="muted small">{COPY.voidsHint[lang]}</p>
+                {(levels.voids ?? []).length > 0 && (
+                  <ul className="villa-panel-void-list">
+                    {(levels.voids ?? []).map((v) => (
+                      <li key={v.id} className="villa-panel-void-item">
+                        <span>
+                          <b>{v.label}</b> · {v.fromLevelIndex < 0 ? `B${Math.abs(v.fromLevelIndex)}` : `${v.fromLevelIndex + 1}F`} → {v.toLevelIndex < 0 ? `B${Math.abs(v.toLevelIndex)}` : `${v.toLevelIndex + 1}F`}
+                        </span>
+                        <button
+                          type="button"
+                          className="btn-pill ghost small danger"
+                          disabled={locked}
+                          onClick={() =>
+                            void onSaveLevels({
+                              ...levels,
+                              voids: (levels.voids ?? []).filter((x) => x.id !== v.id),
+                            })
+                          }
+                        >
+                          {COPY.remove[lang]}
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+
+              <div className="soft-card st8-card villa-panel-card">
+                <h4>{COPY.exteriorTitle[lang]}</h4>
+                <div className="cab-form-grid">
+                  <label className="field">
+                    <span>{COPY.roofStyleLabel[lang]}</span>
+                    <select
+                      value={levels.roof?.style ?? "flat"}
+                      disabled={locked}
+                      onChange={(e) => {
+                        const style = e.target.value as RoofStyle;
+                        void onSaveLevels({
+                          ...levels,
+                          showExteriorShell: true,
+                          roof: {
+                            style,
+                            ridgeHeightM: levels.roof?.ridgeHeightM ?? (style === "gable" ? 1.8 : 0.8),
+                            overhangM: levels.roof?.overhangM ?? (style === "gable" ? 0.45 : 0.3),
+                            material: levels.roof?.material ?? (style === "gable" ? "tile_slate" : "concrete_deck"),
+                          },
+                        });
+                      }}
+                    >
+                      {ROOF_STYLES.map((rs) => (
+                        <option key={rs} value={rs}>{COPY.roofStyleLabels[rs][lang]}</option>
+                      ))}
+                    </select>
+                  </label>
+                  <label className="field">
+                    <span>{COPY.roofMatLabel[lang]}</span>
+                    <select
+                      value={levels.roof?.material ?? "concrete_deck"}
+                      disabled={locked}
+                      onChange={(e) =>
+                        void onSaveLevels({
+                          ...levels,
+                          showExteriorShell: true,
+                          roof: {
+                            style: levels.roof?.style ?? "gable",
+                            ridgeHeightM: levels.roof?.ridgeHeightM ?? 1.8,
+                            overhangM: levels.roof?.overhangM ?? 0.45,
+                            material: e.target.value as RoofMaterial,
+                          },
+                        })
+                      }
+                    >
+                      {ROOF_MATERIALS.map((rm) => (
+                        <option key={rm} value={rm}>{COPY.roofMatLabels[rm][lang]}</option>
+                      ))}
+                    </select>
+                  </label>
+                  {(levels.roof?.style ?? "flat") === "gable" && (
+                    <>
+                      <label className="field">
+                        <span>{COPY.roofRidgeLabel[lang]}</span>
+                        <input
+                          type="number"
+                          step={0.1}
+                          min={0.5}
+                          max={4.5}
+                          disabled={locked}
+                          value={levels.roof?.ridgeHeightM ?? 1.8}
+                          onChange={(e) => {
+                            const v = Number(e.target.value);
+                            if (Number.isFinite(v) && v >= 0.4) {
+                              void onSaveLevels({
+                                ...levels,
+                                roof: {
+                                  style: "gable",
+                                  ridgeHeightM: v,
+                                  overhangM: levels.roof?.overhangM ?? 0.45,
+                                  material: levels.roof?.material ?? "tile_slate",
+                                },
+                              });
+                            }
+                          }}
+                        />
+                      </label>
+                      <label className="field">
+                        <span>{COPY.roofOverhangLabel[lang]}</span>
+                        <input
+                          type="number"
+                          step={0.05}
+                          min={0}
+                          max={1.5}
+                          disabled={locked}
+                          value={levels.roof?.overhangM ?? 0.45}
+                          onChange={(e) => {
+                            const v = Number(e.target.value);
+                            if (Number.isFinite(v) && v >= 0) {
+                              void onSaveLevels({
+                                ...levels,
+                                roof: {
+                                  style: "gable",
+                                  ridgeHeightM: levels.roof?.ridgeHeightM ?? 1.8,
+                                  overhangM: v,
+                                  material: levels.roof?.material ?? "tile_slate",
+                                },
+                              });
+                            }
+                          }}
+                        />
+                      </label>
+                    </>
+                  )}
+                </div>
+
+                <div className="villa-panel-ext-chips">
+                  <span className="muted tiny">{COPY.exteriorFeaturesLabel[lang]}</span>
+                  <div className="st8-pills">
+                    {EXTERIOR_FEATURE_KINDS.map((kind) => {
+                      const active = (levels.exterior ?? []).some((f) => f.kind === kind);
+                      return (
+                        <button
+                          key={kind}
+                          type="button"
+                          className={`scope-chip${active ? " active" : ""}`}
+                          disabled={locked}
+                          onClick={() => toggleExteriorFeature(kind)}
+                        >
+                          {active ? "✓ " : "+ "}{COPY.exteriorLabels[kind][lang]}
+                        </button>
+                      );
+                    })}
+                  </div>
                 </div>
               </div>
             </div>
