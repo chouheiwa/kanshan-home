@@ -6953,7 +6953,6 @@ picture.kanshan { display: contents; }
   }
 }
 
-
 /* ==========================================================================
    S3 Zhihu 4-API Ecosystem Insights + 30s Quick-Try + UGC Draft Modal
    Modular .s3-zhihu-* classes (Kujiale/Coohom pure-white aesthetic)
@@ -7516,5 +7515,514 @@ picture.kanshan { display: contents; }
   .s3-zhihu-modal-foot {
     padding-left: 14px;
     padding-right: 14px;
+  }
+}
+
+/* ==========================================================================
+   S3 Bilateral Fulfillment Sync Card (.s3-sync-*) & AI Copilot Stream (.s3-copilot-*)
+   ========================================================================== */
+.s3-sync-card {
+  background: #FFFFFF;
+  border: 1px solid var(--line, #E2E8F0);
+  border-radius: 14px;
+  padding: 13px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
+  max-width: 100%;
+  box-sizing: border-box;
+}
+.s3-sync-card--export {
+  margin: 18px 0 22px;
+  padding: 16px 18px;
+}
+.s3-sync-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.s3-sync-title-wrap {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+}
+.s3-sync-live-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 999px;
+  background: #10B981;
+  box-shadow: 0 0 0 3px rgba(16, 185, 129, 0.18);
+  flex: none;
+}
+.s3-sync-title {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--ink, #0F172A);
+  letter-spacing: -0.01em;
+}
+.s3-sync-synced {
+  font-size: 11px;
+  color: var(--muted, #64748B);
+}
+.s3-sync-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.s3-sync-btn,
+.s3-sync-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 11.5px;
+  font-weight: 600;
+  padding: 4px 10px;
+  border-radius: 999px;
+  border: 1px solid #CBD5E1;
+  background: #FFFFFF;
+  color: #1E293B;
+  cursor: pointer;
+  text-decoration: none;
+  transition: background 0.15s ease, border-color 0.15s ease;
+  white-space: nowrap;
+}
+.s3-sync-btn:hover:not(:disabled),
+.s3-sync-link:hover {
+  background: #F8FAFC;
+  border-color: #94A3B8;
+}
+.s3-sync-btn:disabled {
+  opacity: 0.65;
+  cursor: wait;
+}
+.s3-sync-link {
+  border-color: #BFDBFE;
+  background: #EFF6FF;
+  color: #1D4ED8;
+}
+.s3-sync-link:hover {
+  background: #DBEAFE;
+  border-color: #93C5FD;
+}
+@keyframes s3Spin {
+  to { transform: rotate(360deg); }
+}
+.s3-sync-spin,
+.s3-copilot-spin {
+  display: inline-block;
+  animation: s3Spin 1s linear infinite;
+}
+.s3-sync-error {
+  padding: 8px 10px;
+  border-radius: 9px;
+  background: #FEF2F2;
+  border: 1px solid #FECACA;
+  color: #991B1B;
+  font-size: 12px;
+}
+.s3-sync-loading {
+  font-size: 12px;
+  color: var(--muted, #64748B);
+  padding: 8px 0;
+}
+.s3-sync-empty {
+  border: 1px dashed #CBD5E1;
+  background: #F8FAFC;
+  border-radius: 11px;
+  padding: 12px 13px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.s3-sync-empty-title {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: #1E293B;
+}
+.s3-sync-empty-desc {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.5;
+  color: #475569;
+}
+.s3-sync-empty-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 2px;
+}
+.s3-sync-orders {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.s3-sync-order {
+  border: 1px solid #E2E8F0;
+  background: #FCFDFE;
+  border-radius: 12px;
+  padding: 11px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
+.s3-sync-order-top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+.s3-sync-order-badges {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.s3-sync-factory-badge {
+  font-size: 11.5px;
+  font-weight: 700;
+  color: #0F172A;
+  background: #F1F5F9;
+  border: 1px solid #E2E8F0;
+  border-radius: 999px;
+  padding: 2px 9px;
+}
+.s3-sync-rfq {
+  font-size: 11px;
+  color: #475569;
+  background: #FFFFFF;
+  border: 1px solid #E2E8F0;
+  padding: 1px 6px;
+  border-radius: 6px;
+}
+.s3-sync-stage-pill {
+  font-size: 11px;
+  font-weight: 700;
+  color: #065F46;
+  background: #ECFDF5;
+  border: 1px solid #A7F3D0;
+  border-radius: 999px;
+  padding: 2px 9px;
+}
+.s3-sync-order-title {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 4px 10px;
+  font-size: 12.5px;
+  color: #0F172A;
+}
+.s3-sync-order-sub {
+  font-size: 11.5px;
+  color: #64748B;
+}
+.s3-sync-stepper {
+  list-style: none;
+  margin: 0;
+  padding: 4px 0 2px;
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 4px;
+}
+.s3-sync-step {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: 4px;
+  position: relative;
+  min-width: 0;
+}
+.s3-sync-step::before {
+  content: "";
+  position: absolute;
+  top: 10px;
+  left: -50%;
+  right: 50%;
+  height: 2px;
+  background: #E2E8F0;
+  z-index: 0;
+}
+.s3-sync-step:first-child::before {
+  display: none;
+}
+.s3-sync-step.done::before,
+.s3-sync-step.current::before {
+  background: #10B981;
+}
+.s3-sync-step-node {
+  position: relative;
+  z-index: 1;
+  width: 21px;
+  height: 21px;
+  border-radius: 999px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 10.5px;
+  font-weight: 700;
+  background: #F1F5F9;
+  color: #64748B;
+  border: 1.5px solid #CBD5E1;
+}
+.s3-sync-step.done .s3-sync-step-node {
+  background: #10B981;
+  border-color: #059669;
+  color: #FFFFFF;
+}
+.s3-sync-step.current .s3-sync-step-node {
+  background: #2563EB;
+  border-color: #1D4ED8;
+  color: #FFFFFF;
+  box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.18);
+}
+.s3-sync-step-label {
+  font-size: 10.5px;
+  line-height: 1.25;
+  color: #64748B;
+  word-break: break-word;
+}
+.s3-sync-step.done .s3-sync-step-label {
+  color: #065F46;
+  font-weight: 600;
+}
+.s3-sync-step.current .s3-sync-step-label {
+  color: #1D4ED8;
+  font-weight: 700;
+}
+.s3-sync-cutlist {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+  padding: 7px 9px;
+  border-radius: 9px;
+  background: #F8FAFC;
+  border: 1px solid #E2E8F0;
+}
+.s3-sync-cutlist-badge {
+  font-size: 11px;
+  font-weight: 700;
+  color: #1D4ED8;
+  background: #EFF6FF;
+  border: 1px solid #BFDBFE;
+  border-radius: 999px;
+  padding: 1px 8px;
+}
+.s3-sync-cutlist-spec {
+  font-size: 11px;
+  color: #475569;
+}
+.s3-sync-audit {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+.s3-sync-audit-head {
+  font-size: 11px;
+  font-weight: 700;
+  color: #475569;
+  text-transform: uppercase;
+  letter-spacing: 0.02em;
+}
+.s3-sync-events {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+.s3-sync-event {
+  border-left: 2px solid #BFDBFE;
+  padding: 3px 0 3px 9px;
+  font-size: 11.5px;
+  line-height: 1.4;
+}
+.s3-sync-event:first-child {
+  border-left-color: #2563EB;
+}
+.s3-sync-event-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 7px;
+  color: #0F172A;
+}
+.s3-sync-event-arrow {
+  color: #334155;
+  font-size: 11px;
+}
+.s3-sync-event-time {
+  margin-left: auto;
+  font-size: 10.5px;
+  color: #94A3B8;
+}
+.s3-sync-event-note {
+  color: #475569;
+  font-size: 11px;
+  margin-top: 1px;
+}
+.s3-sync-foot {
+  margin: 0;
+  font-size: 11px;
+  color: #64748B;
+}
+
+@media (max-width: 520px) {
+  .s3-sync-stepper {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    row-gap: 8px;
+  }
+  .s3-sync-step::before {
+    display: none;
+  }
+}
+
+/* AI Copilot: 3 Curated 1-Click Scenario Capsules & Live Streaming Tool Progress */
+.s3-copilot-capsules {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 7px 9px;
+  margin-bottom: 6px;
+  border-radius: 11px;
+  background: #F8FAFC;
+  border: 1px solid #E2E8F0;
+  max-width: 100%;
+  box-sizing: border-box;
+}
+.s3-copilot-capsules-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px 8px;
+}
+.s3-copilot-capsules-label {
+  font-size: 11px;
+  font-weight: 700;
+  color: #334155;
+}
+.s3-copilot-capsules-ro {
+  font-size: 10.5px;
+  color: #92400E;
+  background: #FFFBEB;
+  border: 1px solid #FDE68A;
+  border-radius: 999px;
+  padding: 1px 7px;
+}
+.s3-copilot-capsules-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  max-width: 100%;
+}
+.s3-copilot-capsule {
+  font-size: 11.5px;
+  line-height: 1.35;
+  font-weight: 500;
+  color: #1E3A8A;
+  background: #FFFFFF;
+  border: 1px solid #BFDBFE;
+  border-radius: 999px;
+  padding: 4px 10px;
+  cursor: pointer;
+  text-align: left;
+  max-width: 100%;
+  white-space: normal;
+  word-break: break-word;
+  transition: background 0.14s ease, border-color 0.14s ease, transform 0.14s ease;
+}
+.s3-copilot-capsule:hover:not(:disabled) {
+  background: #EFF6FF;
+  border-color: #60A5FA;
+}
+.s3-copilot-capsule:disabled {
+  opacity: 0.58;
+  cursor: not-allowed;
+  color: #64748B;
+  border-color: #CBD5E1;
+  background: #F1F5F9;
+}
+.s3-copilot-progress {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin: 0 12px 6px;
+  padding: 7px 10px;
+  border-radius: 10px;
+  background: #F0FDF4;
+  border: 1px solid #BBF7D0;
+  max-width: calc(100% - 24px);
+  box-sizing: border-box;
+}
+.s3-copilot-progress-steps {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 5px;
+  min-width: 0;
+}
+.s3-copilot-step-pair {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 100%;
+}
+.s3-copilot-arrow {
+  font-size: 10.5px;
+  color: #94A3B8;
+}
+.s3-copilot-step {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  font-size: 11px;
+  font-weight: 600;
+  padding: 1px 7px;
+  border-radius: 999px;
+  white-space: nowrap;
+}
+.s3-copilot-step.done {
+  background: #DCFCE7;
+  color: #166534;
+}
+.s3-copilot-step.fail {
+  background: #FEE2E2;
+  color: #991B1B;
+}
+.s3-copilot-step.active {
+  background: #DBEAFE;
+  color: #1D4ED8;
+}
+.s3-copilot-timer {
+  flex: none;
+  font-size: 11px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  color: #065F46;
+  background: #FFFFFF;
+  border: 1px solid #A7F3D0;
+  border-radius: 999px;
+  padding: 1px 7px;
+}
+@media (max-width: 520px) {
+  .s3-copilot-capsule {
+    border-radius: 10px;
+    font-size: 11px;
+  }
+  .s3-copilot-step {
+    white-space: normal;
   }
 }

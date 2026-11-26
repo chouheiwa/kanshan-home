@@ -4,7 +4,7 @@
 // 顶部单行极简栏 + 左侧 5+1 业主心智工具轨 + 全幅 3D/2D/720°/效果图主画布 + 右侧可收起上下文属性抽屉 + 底部浮动看山师傅 AI 副驾。
 import { Component, memo, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import dynamic from "next/dynamic";
-import { T, starters } from "./i18n";
+import { T, TOOL_LABEL, starters } from "./i18n";
 import type { Access } from "@/lib/home/types";
 import { electricalPlan } from "@/lib/home/electric/plan";
 import { CLASS_COLOUR } from "@/lib/home/electric/labels";
@@ -87,6 +87,7 @@ const RenovationPanel = dynamic(() => import("./RenovationPanel").then((m) => m.
 const RenderPanel = dynamic(() => import("./RenderPanel").then((m) => m.RenderPanel), { ssr: false, loading: () => <div className="scene-loading">…</div> });
 const GroupOrderCard = dynamic(() => import("./GroupOrderCard").then((m) => m.GroupOrderCard), { ssr: false });
 const RenoQuoteCard = dynamic(() => import("./RenoQuoteCard").then((m) => m.RenoQuoteCard), { ssr: false });
+const FactoryFulfillmentCard = dynamic(() => import("./FactoryFulfillmentCard").then((m) => m.FactoryFulfillmentCard), { ssr: false });
 
 type State = { design: Design; budget: Budget; compliance: ComplianceIssue[] };
 type FpSummary = { id: string; name: Record<Lang, string>; blurb: Record<Lang, string>; market?: string; area: number; bedrooms: number };
@@ -183,6 +184,153 @@ class SceneBoundary extends Component<{ fallback: ReactNode; children: ReactNode
   render() { return this.state.failed ? this.props.fallback : this.props.children; }
 }
 
+const COPILOT_CAPSULES: { id: string; label: Record<Lang, string>; prompt: Record<Lang, string> }[] = [
+  {
+    id: "sg-family-gst",
+    label: {
+      "zh-Hans": "新加坡三代同堂零穿模配家 + 算 9% GST 到岸价",
+      "zh-Hant": "新加坡三代同堂零穿模配家 + 計 9% GST 到岸價",
+      en: "SG 3-gen zero-clipping layout + 9% GST landed cost",
+      ja: "SG 3世代ゼロ干渉配置＋9% GST到着総額を算出",
+    },
+    prompt: {
+      "zh-Hans": "家里是新加坡三代同堂，帮我按零穿模标准配齐客厅和主卧适老家具，并用确定性引擎核算含 9% GST 的到岸总价。",
+      "zh-Hant": "屋企係新加坡三代同堂，幫我按零穿模標準配齊客廳同主臥適老傢俬，再用確定性引擎計清連 9% GST 到岸總價。",
+      en: "Furnish our Singapore 3-generation HDB living room and senior-friendly master bedroom with zero-clipping placement, then calculate the deterministic landed cost including 9% GST.",
+      ja: "シンガポール3世代向けにリビングとシニア対応主寝室をゼロ干渉で配置し、9% GST込みの到着総額を確定計算してください。",
+    },
+  },
+  {
+    id: "master-wardrobe-cutlist",
+    label: {
+      "zh-Hans": "主卧加 L 型定制衣柜并出佛山 1220×2440 开料单",
+      "zh-Hant": "主臥加 L 型訂造衣櫃並出佛山 1220×2440 開料單",
+      en: "Add L-shaped master wardrobe + Foshan 1220×2440 cutlist",
+      ja: "主寝室にL字造作収納＋仏山1220×2440板取り表を作成",
+    },
+    prompt: {
+      "zh-Hans": "在主卧设计一套 L 型通顶定制衣柜，并按佛山 1220×2440 mm 标准大板与 4 mm 锯路损耗生成二维开料单与板材利用率。",
+      "zh-Hant": "喺主臥設計一套 L 型到頂訂造衣櫃，按佛山 1220×2440 mm 標準大板同 4 mm 鋸路損耗生成開料單同利用率。",
+      en: "Design a full-height L-shaped custom wardrobe in the master bedroom and generate a Foshan 1220×2440 mm 2D board nesting cutlist with 4 mm kerf.",
+      ja: "主寝室に天井までのL字造作ワードローブを追加し、仏山1220×2440mm規格・鋸刃4mmの板取り表と歩留まりを算出してください。",
+    },
+  },
+  {
+    id: "zhihu-pitfalls-group",
+    label: {
+      "zh-Hans": "核查当前方案的知乎避坑项与同楼盘拼单省钱额",
+      "zh-Hant": "核查目前方案嘅知乎避坑項同同屋苑拼單慳錢額",
+      en: "Audit Zhihu pitfalls & estate group-order savings",
+      ja: "知乎の注意点と近隣まとめ注文の節約額を確認",
+    },
+    prompt: {
+      "zh-Hans": "请核查当前方案的海外海运/合规风险并调取知乎过来人原话核对，同时估算同楼盘 3 户拼单拼柜能省多少钱。",
+      "zh-Hant": "請核查目前方案嘅海外海運同合規風險並調取知乎過來人原話核對，同時估算同屋苑 3 戶拼單拼櫃可以慳幾多錢。",
+      en: "Audit cross-border shipping and compliance risks with verbatim Zhihu experience checks, and estimate freight savings for a 3-household estate group order.",
+      ja: "現在のプランの海外輸送・法規リスクを知乎の実体験原文照合で点検し、3世帯まとめ注文での節約額を試算してください。",
+    },
+  },
+];
+
+const CAPSULE_META: Record<string, Record<Lang, string>> = {
+  heading: {
+    "zh-Hans": "一键场景指令",
+    "zh-Hant": "一鍵場景指令",
+    en: "1-Click Scenarios",
+    ja: "ワンクリック実行",
+  },
+  readOnlyHint: {
+    "zh-Hans": "只读演示模式（克隆或新建房屋后可一键运行）",
+    "zh-Hant": "唯讀演示模式（複製或新建房屋後可一鍵執行）",
+    en: "Read-only demo (clone or create a home to run)",
+    ja: "閲覧専用デモ（複製または新規作成で実行可）",
+  },
+  stepRead: {
+    "zh-Hans": "读取户型与法规",
+    "zh-Hant": "讀取戶型與法規",
+    en: "Read plan & rules",
+    ja: "間取り・法規読込",
+  },
+  stepRouting: {
+    "zh-Hans": "AI 决策调度确定性工具…",
+    "zh-Hant": "AI 決策調度確定性工具…",
+    en: "AI routing deterministic engine…",
+    ja: "AIが確定計算ツールを選定中…",
+  },
+  stepComputing: {
+    "zh-Hans": "确定性引擎核算与校验中…",
+    "zh-Hant": "確定性引擎核算與校驗中…",
+    en: "Deterministic engine computing…",
+    ja: "確定エンジンで検算中…",
+  },
+  stepWriting: {
+    "zh-Hans": "生成可信结论与审计明细…",
+    "zh-Hant": "生成可信結論與審計明細…",
+    en: "Composing audited summary…",
+    ja: "監査付き回答を生成中…",
+  },
+};
+
+function engineStepLabel(toolName: string, lang: Lang): string {
+  if (lang === "zh-Hans") {
+    if (toolName === "place_item" || toolName === "place_items") return "3D 零穿模摆放";
+    if (toolName === "get_budget" || toolName === "fit_budget") return "确定性引擎核算 9% GST 到岸价";
+    if (toolName === "add_cabinet" || toolName === "auto_cabinets" || toolName === "get_cabinet_bom") return "佛山 1220×2440 开料排料";
+    if (toolName === "zhihu_experience" || toolName === "zhihu_perspectives") return "知乎原话逐字核对";
+    if (toolName === "pool_estimate") return "同楼盘拼柜省钱核算";
+  }
+  return TOOL_LABEL[toolName]?.[lang] ?? toolName;
+}
+
+/** 流式工具执行实时进度条：展示每个确定性引擎步骤的 ✓ / ⟳ 状态与耗时秒数 */
+function LiveToolProgressBar({
+  tools,
+  since,
+  streamed,
+  lang,
+}: {
+  tools: ToolTrace[];
+  since: number;
+  streamed: boolean;
+  lang: Lang;
+}) {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const id = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(id);
+  }, [since]);
+  const secs = Math.max(0, Math.floor((now - since) / 1000));
+  const activeStep = streamed
+    ? CAPSULE_META.stepWriting[lang]
+    : tools.length === 0
+      ? CAPSULE_META.stepRouting[lang]
+      : CAPSULE_META.stepComputing[lang];
+  const recentTools = tools.slice(-4);
+
+  return (
+    <div className="s3-copilot-progress" data-testid="copilot-live-progress" role="status" aria-live="polite">
+      <div className="s3-copilot-progress-steps">
+        <span className="s3-copilot-step done">✓ {CAPSULE_META.stepRead[lang]}</span>
+        {recentTools.map((tr, i) => (
+          <span key={`${tr.name}-${i}`} className="s3-copilot-step-pair">
+            <span className="s3-copilot-arrow" aria-hidden="true">→</span>
+            <span className={`s3-copilot-step ${tr.ok ? "done" : "fail"}`} title={tr.summary}>
+              {tr.ok ? "✓" : "✕"} {engineStepLabel(tr.name, lang)}
+            </span>
+          </span>
+        ))}
+        <span className="s3-copilot-step-pair">
+          <span className="s3-copilot-arrow" aria-hidden="true">→</span>
+          <span className="s3-copilot-step active">
+            <span className="s3-copilot-spin" aria-hidden="true">⟳</span> {activeStep}
+          </span>
+        </span>
+      </div>
+      <span className="s3-copilot-timer" data-testid="copilot-elapsed-timer">{secs}s</span>
+    </div>
+  );
+}
+
 /** 独立聊天输入组件：打字只重渲染输入栏本身，不再触发整页 Studio、Scene3D 与预算重算 */
 const ChatComposer = memo(function ChatComposer(props: {
   draftReset: { text: string; seq: number };
@@ -191,6 +339,7 @@ const ChatComposer = memo(function ChatComposer(props: {
   setScope: React.Dispatch<React.SetStateAction<string[]>>;
   lang: Lang;
   locked: boolean;
+  demoReadOnly?: boolean;
   pending: boolean;
   placeholder: string;
   scopeLabel: string;
@@ -213,8 +362,35 @@ const ChatComposer = memo(function ChatComposer(props: {
     setText("");
     props.onSend(msg);
   };
+  const showCapsules = !props.pending && (props.demoReadOnly || !text.trim());
   return (
     <form className="chat-input" onSubmit={(e) => { e.preventDefault(); submit(); }}>
+      {showCapsules && (
+        <div className="s3-copilot-capsules" data-testid="copilot-scenario-capsules">
+          <div className="s3-copilot-capsules-head">
+            <span className="s3-copilot-capsules-label">⚡ {CAPSULE_META.heading[props.lang]}</span>
+            {props.demoReadOnly && (
+              <span className="s3-copilot-capsules-ro" data-testid="copilot-capsules-readonly-note">
+                {CAPSULE_META.readOnlyHint[props.lang]}
+              </span>
+            )}
+          </div>
+          <div className="s3-copilot-capsules-list">
+            {COPILOT_CAPSULES.map((c) => (
+              <button
+                key={c.id}
+                type="button"
+                className="s3-copilot-capsule"
+                data-testid={`copilot-capsule-${c.id}`}
+                disabled={props.locked}
+                onClick={() => props.onSend(c.prompt[props.lang])}
+              >
+                {c.label[props.lang]}
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
       {props.readyPlan && (
         <div className="scope-bar" role="group" aria-label={props.scopeLabel} title={props.scopeHint}>
           <span className="muted tiny">{props.scopeLabel}</span>
@@ -1331,6 +1507,14 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
         )}
         {error && <div className="chat-error" role="alert">{/LLM_API_KEY/.test(error) ? t("noKey") : error}</div>}
       </div>
+      {pending && (
+        <LiveToolProgressBar
+          tools={pending.tools}
+          since={pending.since}
+          streamed={Boolean(pending.streamed)}
+          lang={lang}
+        />
+      )}
       <ChatComposer
         draftReset={draftReset}
         readyPlan={readyPlan}
@@ -1338,6 +1522,7 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
         setScope={setScope}
         lang={lang}
         locked={locked}
+        demoReadOnly={isDemoReadOnly || demo.active}
         pending={!!pending}
         placeholder={scoped.length ? t("scopePlaceholder").replace("{rooms}", scoped.map(roomName).join(lang === "en" ? ", " : "、")) : t("placeholder")}
         scopeLabel={t("scopeLabel")}
@@ -1822,6 +2007,7 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
 
         {visitedTabs.has("order") && (
           <div className="inspector-panel" data-tab="order" hidden={tab !== "order"}>
+            <FactoryFulfillmentCard designId={design.id} lang={lang} variant="drawer" />
             {design.placements.length > 0 && flow && market ? (
               <>
                 <TimelineCard {...flow} />
