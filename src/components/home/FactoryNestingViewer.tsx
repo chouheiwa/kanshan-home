@@ -394,7 +394,9 @@ export function FactoryNestingViewer({
     return [...map.values()];
   }, [sheets]);
 
-  // 集装箱体积估算（与后端公式一致）
+  const isDomesticCn = (order.destinationCountry || "").trim().toUpperCase() === "CN";
+
+  // 集装箱 / 国内货车容积估算（与后端公式一致）
   const estCbm = useMemo(() => {
     const byBoards = order.cutlistSummary.boardCount * 0.24;
     const byItems = order.itemCount * 0.48;
@@ -402,8 +404,19 @@ export function FactoryNestingViewer({
   }, [order.cutlistSummary.boardCount, order.itemCount]);
   const fill20Gp = Math.min(100, Math.round((estCbm / 28) * 100));
   const fill40Hq = Math.min(100, Math.round((estCbm / 68) * 100));
-  const containerRec =
-    estCbm < 14 ? "建议 LCL 拼箱走货" : estCbm <= 28 ? "推荐 20GP 小柜整发" : "推荐 40HQ 高柜整发";
+  const fill42mTruck = Math.min(100, Math.round((estCbm / 18) * 100));
+  const fill68mTruck = Math.min(100, Math.round((estCbm / 38) * 100));
+  const containerRec = isDomesticCn
+    ? estCbm < 4.5
+      ? "建议国内专线零担发运"
+      : estCbm <= 18
+      ? "推荐 4.2m 厢货整车直发"
+      : "推荐 6.8m 专车直发"
+    : estCbm < 14
+    ? "建议 LCL 拼箱走货"
+    : estCbm <= 28
+    ? "推荐 20GP 小柜整发"
+    : "推荐 40HQ 高柜整发";
 
   // 生成分楼层外箱唛头列表（零业主 PII）
   const crateLabels = useMemo(() => {
@@ -462,7 +475,7 @@ export function FactoryNestingViewer({
             data-testid="open-crate-label-modal"
             onClick={() => setLabelModalOpen(true)}
           >
-            🖨 打印车间工单 &amp; 外箱唛头
+            {isDomesticCn ? "🖨 打印车间工单 & 安装贴纸" : "🖨 打印车间工单 & 外箱唛头"}
           </button>
         </div>
       </div>
@@ -713,41 +726,72 @@ export function FactoryNestingViewer({
 
         <section className="fp2-subcard" data-testid="container-loading-meter">
           <div className="fp2-subcard-head">
-            <h4>海运装柜容积测算（CBM）</h4>
-            <span className="fp2-chip-blue">{containerRec}</span>
+            <h4>{isDomesticCn ? "国内货车配载测算（4.2m 厢货 / 6.8m 专车）" : "海运装柜容积测算（CBM）"}</h4>
+            <span
+              className="fp2-chip-blue"
+              style={isDomesticCn ? { background: "#ccfbf1", color: "#0f766e" } : undefined}
+            >
+              {containerRec}
+            </span>
           </div>
           <div className="fp2-cbm-big">
-            <b>{estCbm}</b> <span>CBM（本批次出口打架后体积）</span>
+            <b>{estCbm}</b>{" "}
+            <span>{isDomesticCn ? "CBM（本批次防撞护角打包后体积）" : "CBM（本批次出口打架后体积）"}</span>
           </div>
-          <div className="fp2-meter-row">
-            <div className="fp2-meter-label">
-              <span>20GP 小柜（28 CBM）</span>
-              <b className="fp2-mono">{fill20Gp}%</b>
-            </div>
-            <div className="fp2-meter-track">
-              <div className="fp2-meter-fill blue" style={{ width: `${fill20Gp}%` }} />
-            </div>
-          </div>
-          <div className="fp2-meter-row">
-            <div className="fp2-meter-label">
-              <span>40HQ 高柜（68 CBM）</span>
-              <b className="fp2-mono">{fill40Hq}%</b>
-            </div>
-            <div className="fp2-meter-track">
-              <div className="fp2-meter-fill teal" style={{ width: `${fill40Hq}%` }} />
-            </div>
-          </div>
+          {isDomesticCn ? (
+            <>
+              <div className="fp2-meter-row">
+                <div className="fp2-meter-label">
+                  <span>4.2m 厢货（18 CBM）</span>
+                  <b className="fp2-mono">{fill42mTruck}%</b>
+                </div>
+                <div className="fp2-meter-track">
+                  <div className="fp2-meter-fill teal" style={{ width: `${fill42mTruck}%` }} />
+                </div>
+              </div>
+              <div className="fp2-meter-row">
+                <div className="fp2-meter-label">
+                  <span>6.8m 专车（38 CBM）</span>
+                  <b className="fp2-mono">{fill68mTruck}%</b>
+                </div>
+                <div className="fp2-meter-track">
+                  <div className="fp2-meter-fill blue" style={{ width: `${fill68mTruck}%` }} />
+                </div>
+              </div>
+            </>
+          ) : (
+            <>
+              <div className="fp2-meter-row">
+                <div className="fp2-meter-label">
+                  <span>20GP 小柜（28 CBM）</span>
+                  <b className="fp2-mono">{fill20Gp}%</b>
+                </div>
+                <div className="fp2-meter-track">
+                  <div className="fp2-meter-fill blue" style={{ width: `${fill20Gp}%` }} />
+                </div>
+              </div>
+              <div className="fp2-meter-row">
+                <div className="fp2-meter-label">
+                  <span>40HQ 高柜（68 CBM）</span>
+                  <b className="fp2-mono">{fill40Hq}%</b>
+                </div>
+                <div className="fp2-meter-track">
+                  <div className="fp2-meter-fill teal" style={{ width: `${fill40Hq}%` }} />
+                </div>
+              </div>
+            </>
+          )}
           <p className="fp2-muted-xs">五金配单：{order.cutlistSummary.hardwareSummary}</p>
         </section>
       </div>
 
-      {/* 可打印佛山车间工单 & 分楼层外箱唛头弹窗 */}
+      {/* 可打印佛山车间工单 & 分楼层外箱唛头 / 国内直发安装贴纸弹窗 */}
       {labelModalOpen && (
         <div
           className="fp2-modal-backdrop"
           role="dialog"
           aria-modal="true"
-          aria-label="打印车间工单与外箱唛头"
+          aria-label={isDomesticCn ? "打印车间工单与国内直发安装贴纸" : "打印车间工单与外箱唛头"}
           data-testid="crate-label-modal"
           onClick={(e) => {
             if (e.target === e.currentTarget) setLabelModalOpen(false);
@@ -756,14 +800,16 @@ export function FactoryNestingViewer({
           <div className="fp2-modal-sheet">
             <div className="fp2-modal-head">
               <div>
-                <h3>佛山车间生产工单 &amp; 出口分楼层外箱唛头</h3>
+                <h3>{isDomesticCn ? "佛山车间生产工单 & 国内直发分房安装贴纸" : "佛山车间生产工单 & 出口分楼层外箱唛头"}</h3>
                 <p className="fp2-muted-xs">
-                  严格执行跨境零 PII 隔离 · 仅含批次编号、目的地、板件工艺与分房装箱唛头
+                  {isDomesticCn
+                    ? "严格执行零 PII 隔离 · 仅含批次编号、CN 国内直发配送模式、板件工艺与分房安装编码贴"
+                    : "严格执行跨境零 PII 隔离 · 仅含批次编号、目的地、板件工艺与分房装箱唛头"}
                 </p>
               </div>
               <div className="fp2-modal-actions">
                 <button type="button" className="fp2-btn primary" onClick={() => window.print()}>
-                  🖨 立即打印工单 / 唛头
+                  {isDomesticCn ? "🖨 立即打印工单 / 安装贴纸" : "🖨 立即打印工单 / 唛头"}
                 </button>
                 <button
                   type="button"
@@ -781,14 +827,19 @@ export function FactoryNestingViewer({
               <div className="fp2-job-ticket">
                 <div className="fp2-job-ticket-top">
                   <div>
-                    <span className="fp2-job-kicker">FOSHAN CNC WORKSHOP JOB SHEET</span>
+                    <span className="fp2-job-kicker">
+                      {isDomesticCn ? "FOSHAN CNC DOMESTIC DIRECT JOB SHEET" : "FOSHAN CNC WORKSHOP JOB SHEET"}
+                    </span>
                     <h4>{factoryName}（{factoryCity}）</h4>
                   </div>
                   <div className="fp2-job-stamp">✓ 零业主 PII 脱敏工单</div>
                 </div>
                 <div className="fp2-job-meta">
                   <div><small>批次编号</small><b className="fp2-mono">{order.id}</b></div>
-                  <div><small>出口目的国</small><b>{order.destinationCountry}</b></div>
+                  <div>
+                    <small>{isDomesticCn ? "配送与交付" : "出口目的国"}</small>
+                    <b>{isDomesticCn ? "CN 国内直发 · 预约上门安装" : order.destinationCountry}</b>
+                  </div>
                   <div><small>当前工序</small><b>{stageLabel}</b></div>
                   <div><small>套料板数 / 利用率</small><b className="fp2-mono">{order.cutlistSummary.boardCount} 张 · {order.cutlistSummary.utilizationPct}%</b></div>
                 </div>
@@ -798,13 +849,26 @@ export function FactoryNestingViewer({
               </div>
 
               {/* 分楼层外箱贴纸预览 */}
-              <h4 className="fp2-crate-heading">可扫码分楼层外箱唛头贴纸（共 {crateLabels.length} 组）</h4>
+              <h4 className="fp2-crate-heading">
+                {isDomesticCn
+                  ? `可扫码国内直发分房安装贴纸（共 ${crateLabels.length} 组）`
+                  : `可扫码分楼层外箱唛头贴纸（共 ${crateLabels.length} 组）`}
+              </h4>
               <div className="fp2-crate-grid">
                 {crateLabels.map((lbl, idx) => (
                   <div key={lbl.mark} className="fp2-crate-sticker" data-testid={`crate-sticker-${idx}`}>
                     <div className="fp2-crate-top">
                       <span className="fp2-crate-mark">{lbl.mark}</span>
-                      <span className="fp2-crate-dest">{order.destinationCountry} EXPORT</span>
+                      <span
+                        className="fp2-crate-dest"
+                        style={
+                          isDomesticCn
+                            ? { background: "linear-gradient(135deg, #0d9488 0%, #0284c7 100%)", color: "#ffffff" }
+                            : undefined
+                        }
+                      >
+                        {isDomesticCn ? "CN 国内直发 · 预约上门安装" : `${order.destinationCountry} EXPORT`}
+                      </span>
                     </div>
                     <div className="fp2-crate-mid">
                       <div className="fp2-crate-info">
@@ -813,9 +877,19 @@ export function FactoryNestingViewer({
                         <span>件数：箱 {idx + 1}/{crateLabels.length}（含 {lbl.panels} 块主件）</span>
                         <span>工艺：{lbl.spec}</span>
                         <div className="fp2-crate-icons">
-                          <span>☂ 防潮干燥剂</span>
-                          <span>↑ 严禁倒置</span>
-                          <span>ISPM-15 免熏蒸</span>
+                          {isDomesticCn ? (
+                            <>
+                              <span>🛡 防撞护角</span>
+                              <span>↑ 轻拿轻放</span>
+                              <span>CN 国内直发 · 预约上门安装</span>
+                            </>
+                          ) : (
+                            <>
+                              <span>☂ 防潮干燥剂</span>
+                              <span>↑ 严禁倒置</span>
+                              <span>ISPM-15 免熏蒸</span>
+                            </>
+                          )}
                         </div>
                       </div>
                       <DeterministicMatrix seed={`${order.id}-${lbl.mark}`} />

@@ -34,6 +34,28 @@ export const FACTORY_ORDER_STAGE_LABELS: Record<FactoryOrderStage, string> = {
   shipped: "已装船出海",
 };
 
+export const FACTORY_ORDER_STAGE_LABELS_CN: Record<FactoryOrderStage, string> = {
+  confirmed: "已确认",
+  cutting: "开料下料",
+  edge_banding: "封边打孔",
+  qc_passed: "质检通过",
+  packed: "专线发运",
+  shipped: "安装验收",
+};
+
+export function isDomesticDestination(dest?: string | null): boolean {
+  const s = (dest ?? "").trim().toUpperCase();
+  if (s === "CN") return true;
+  if (/香港|澳门|HK|MO/i.test(dest ?? "")) return false;
+  return /中国大陆|大陆|国内|深圳|广州|北京|上海|杭州|成都/.test(dest ?? "");
+}
+
+export function stageLabelForOrder(stage: FactoryOrderStage, destinationCountry?: string | null): string {
+  return isDomesticDestination(destinationCountry)
+    ? FACTORY_ORDER_STAGE_LABELS_CN[stage]
+    : FACTORY_ORDER_STAGE_LABELS[stage];
+}
+
 export type FactoryPermissions = {
   canManageMembers: boolean;
   canEditProfile: boolean;
@@ -132,7 +154,7 @@ export type FactoryOrderPublic = {
 };
 
 const USERNAME_RE = /^[a-zA-Z0-9_\u4e00-\u9fff.-]{3,32}$/;
-const ALLOWED_PORTS = new Set(["SG", "MY", "AU", "US", "HK", "JP", "AE", "GB", "CA"]);
+const ALLOWED_PORTS = new Set(["CN", "SG", "MY", "AU", "US", "HK", "MO", "JP", "AE", "GB", "CA"]);
 
 export function permissionsForRole(role: FactoryRole): FactoryPermissions {
   if (role === "owner") {
@@ -236,8 +258,8 @@ export const DEMO_FACTORIES = {
     name: "佛山南海·木语整屋定制厂",
     catalogKey: "Shunde Mulin Furniture",
     city: "佛山南海",
-    specialties: ["全屋原木/实木多层定制", "新加坡 HDB/BTO 出口包装", "北美 STURDY 防倾倒", "母婴防抓耐磨面料"],
-    supportedPorts: ["SG", "MY", "AU", "US", "HK", "JP"],
+    specialties: ["全屋原木/实木多层定制", "国内直发 ENF 全屋定制", "新加坡 HDB/BTO 出口包装", "北美 STURDY 防倾倒", "母婴防抓耐磨面料"],
+    supportedPorts: ["CN", "SG", "MY", "AU", "US", "HK", "JP"],
     leadDays: 18,
     moqCny: 15000,
     accounts: [
@@ -422,6 +444,81 @@ export function ensureDemoFactoryAccounts(): void {
       t0,
     );
     insertEvent.run("ev_muyu_03a", "ord_muyu_us_03", "u_foshan_prod", "拆单排产·黄师傅", "production", "edge_banding", "qc_passed", "已完成 STURDY 防倾倒拉码承重试装与圆角毛刺全检，待打免熏蒸木架。", t2);
+  }
+
+  // 幂等补齐佛山木语厂「国内直发 CN」演示订单（兼容新建库与已有演示库平滑升级，实现海外出口与国内直发并列展示）
+  const hasCnOrder = conn
+    .prepare("SELECT 1 FROM factory_orders WHERE id = ?")
+    .get("ord_muyu_cn_04");
+  if (!hasCnOrder) {
+    const tCn0 = new Date(Date.now() - 3 * 86_400_000).toISOString();
+    const tCn1 = new Date(Date.now() - 36 * 3_600_000).toISOString();
+    const tCn2 = new Date(Date.now() - 18 * 3_600_000).toISOString();
+
+    const ord4Cutlist: CutlistSummary = {
+      boardCount: 18,
+      utilizationPct: 89.4,
+      boardSpec: "国标 GB/T 39600 ENF 级 18mm 实木多层板（暖白橡直纹同批次）+ 9mm 背板",
+      hardwareSummary: "百隆快装阻尼铰链 × 36 · 悍高三节静音轨 × 12 · 通顶柜门拉直器 × 4",
+      packagingNote: "CN 国内直发 · 按「空间-柜号」贴分房安装编码贴，五层防撞纸箱 + 珍珠棉护角，4.2m 专线入户并预约师傅上门安装",
+      panels: [
+        { partCode: "CN-WDR-SIDE", partName: "主卧通顶衣柜主立板", material: "ENF 实木多层板 18mm", thicknessMm: 18, widthMm: 580, lengthMm: 2360, qty: 2, edgeBanding: "四边 1.0mm PUR", grainLock: true },
+        { partCode: "CN-WDR-DOOR", partName: "主卧通顶衣柜门板", material: "ENF 实木多层板 18mm", thicknessMm: 18, widthMm: 460, lengthMm: 2320, qty: 4, edgeBanding: "四边 1.0mm PUR", grainLock: true },
+        { partCode: "CN-DIN-CAB", partName: "客厅餐边柜箱体侧板", material: "ENF 实木多层板 18mm", thicknessMm: 18, widthMm: 380, lengthMm: 2150, qty: 2, edgeBanding: "四边 1.0mm PUR", grainLock: true },
+        { partCode: "CN-TV-TOP", partName: "悬浮电视柜台面板", material: "ENF 实木多层板 18mm", thicknessMm: 18, widthMm: 400, lengthMm: 2000, qty: 2, edgeBanding: "四边 1.0mm PUR", grainLock: true },
+        { partCode: "CN-SHELF-01", partName: "玄关及衣柜活动层板", material: "ENF 实木多层板 18mm", thicknessMm: 18, widthMm: 520, lengthMm: 860, qty: 6, edgeBanding: "前边 1.0mm PUR", grainLock: false },
+      ],
+    };
+
+    insertOrder.run(
+      "ord_muyu_cn_04",
+      DEMO_FACTORIES.muyu.id,
+      null,
+      "RFQ-CN-SZ-04",
+      null,
+      "CN · 深圳南山 118㎡ 精装微改 ENF 全屋定制批次",
+      "CN",
+      12,
+      31800,
+      "edge_banding",
+      10,
+      JSON.stringify(ord4Cutlist),
+      tCn2,
+      tCn0,
+    );
+    insertEvent.run(
+      "ev_muyu_04a",
+      "ord_muyu_cn_04",
+      "u_foshan_boss",
+      "厂长·陈志明",
+      "owner",
+      null,
+      "confirmed",
+      "已确认深圳南山现场终版复尺与小区货梯净高 2200mm，锁定 GB/T 39600 ENF 级暖白橡同批次板材排产。",
+      tCn0,
+    );
+    insertEvent.run(
+      "ev_muyu_04b",
+      "ord_muyu_cn_04",
+      "u_foshan_prod",
+      "拆单排产·黄师傅",
+      "production",
+      "confirmed",
+      "cutting",
+      "CNC 电子开料锯下料完成，18 张 ENF 大板套料利用率 89.4%，通顶门板已预留拉直器槽位。",
+      tCn1,
+    );
+    insertEvent.run(
+      "ev_muyu_04c",
+      "ord_muyu_cn_04",
+      "u_foshan_prod",
+      "拆单排产·黄师傅",
+      "production",
+      "cutting",
+      "edge_banding",
+      "全线切换 1.0mm PUR 防潮封边应对华南梅雨季，封边完成后安排质检并预约 4.2m 专线入户与师傅上门安装。",
+      tCn2,
+    );
   }
 
   const jiangxinCount = Number((orderCount.get(DEMO_FACTORIES.jiangxin.id) as { n?: number } | undefined)?.n ?? 0);
@@ -900,14 +997,14 @@ export async function advanceFactoryOrderStage(
   }
   const conn = db();
   const row = conn
-    .prepare("SELECT id, factory_id, design_id, stage FROM factory_orders WHERE id = ? AND factory_id = ?")
-    .get(orderId, factoryId) as { id?: string; factory_id?: string; design_id?: string | null; stage?: string } | undefined;
+    .prepare("SELECT id, factory_id, design_id, stage, destination_country FROM factory_orders WHERE id = ? AND factory_id = ?")
+    .get(orderId, factoryId) as { id?: string; factory_id?: string; design_id?: string | null; stage?: string; destination_country?: string } | undefined;
   if (!row?.id) {
     return { ok: false, status: 404, error: "生产订单不存在或不属于本工厂。" };
   }
 
   const fromStage = row.stage ? String(row.stage) : "confirmed";
-  const note = (input.note ?? "").trim().slice(0, 300) || `推进至「${FACTORY_ORDER_STAGE_LABELS[input.toStage]}」`;
+  const note = (input.note ?? "").trim().slice(0, 300) || `推进至「${stageLabelForOrder(input.toStage, row.destination_country)}」`;
   const nowIso = new Date().toISOString();
   const eventId = `ev_${crypto.randomBytes(6).toString("hex")}`;
 
@@ -945,10 +1042,11 @@ const csvCell = (v: string | number | boolean | undefined | null) => {
 
 /** 生成脱敏的佛山车间 CNC 开料清单 CSV（带 UTF-8 BOM，零业主 PII、零 design_id） */
 export function buildOrderCutlistCsv(factory: FactoryRecord, order: FactoryOrderPublic): string {
+  const isCn = isDomesticDestination(order.destinationCountry);
   const header = [
     "订单编号",
     "生产工厂",
-    "出口目的地",
+    isCn ? "配送区域" : "出口目的地",
     "当前工序",
     "部件编码",
     "部件名称",
@@ -962,7 +1060,7 @@ export function buildOrderCutlistCsv(factory: FactoryRecord, order: FactoryOrder
     "套料板数",
     "板材利用率(%)",
     "五金配单",
-    "出口包装要求",
+    isCn ? "国内直发包装与安装说明" : "出口包装要求",
   ];
   const panels: CutlistPanelSpec[] = order.cutlistSummary.panels?.length
     ? order.cutlistSummary.panels
@@ -982,8 +1080,8 @@ export function buildOrderCutlistCsv(factory: FactoryRecord, order: FactoryOrder
   const rows = panels.map((p) => [
     order.id,
     factory.name,
-    order.destinationCountry,
-    FACTORY_ORDER_STAGE_LABELS[order.stage],
+    isCn ? "CN 国内直发" : order.destinationCountry,
+    stageLabelForOrder(order.stage, order.destinationCountry),
     p.partCode,
     p.partName,
     p.material,
