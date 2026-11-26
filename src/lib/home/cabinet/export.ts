@@ -3,8 +3,59 @@
 // 2. CSV panel cutlist + hardware BOM exporter (RFC-4180)
 // 3. Minimal valid glTF 2.0 JSON generator (embedded base64 binary buffer, zero external deps)
 // Clean-room native TypeScript inspired by RajwanYair/WoodworkingShop (MIT).
-import type { Lang } from "../types";
+import type { LevelsSettings } from "../levels/types";
+import type { Floorplan, Lang, Room } from "../types";
 import type { CabinetBom, CabinetDecomposition, CutSheetLayout } from "./types";
+
+function cabinetFloorCode(levelIndex?: number): string {
+  const idx = levelIndex ?? 0;
+  return idx < 0 ? `B${Math.abs(idx)}` : `${idx + 1}F`;
+}
+
+function resolveCabinetRoomCN(
+  roomId: string | undefined,
+  levelIndex: number,
+  levels?: LevelsSettings,
+  floorplan?: Floorplan,
+): string {
+  let room: Room | undefined;
+  if (roomId) {
+    room = levels?.levels?.find((l) => l.levelIndex === levelIndex)?.rooms?.find((r) => r.id === roomId);
+    if (!room) {
+      for (const l of levels?.levels ?? []) {
+        room = l.rooms?.find((r) => r.id === roomId);
+        if (room) break;
+      }
+    }
+    if (!room) room = floorplan?.rooms?.find((r) => r.id === roomId);
+  }
+  const raw = (room?.name["zh-Hans"] || room?.name.en || "定制区").trim();
+  const clean = raw
+    .replace(/^(?:B\d+|\d+F|一层|二层|三层|四层|地下室|地下|阁楼层)\s*[·・\-_/ ]*/i, "")
+    .replace(/[\s/\\|()（）,-]+/g, "")
+    .slice(0, 8);
+  return clean || "定制区";
+}
+
+/** Build deterministic floor-tagged Foshan packing marks (sorted B1 → 1F → 2F → 3F) keyed by cabinet ID. */
+export function buildCabinetPackingMarks(
+  decompositions: CabinetDecomposition[],
+  opts: { levels?: LevelsSettings; floorplan?: Floorplan } = {},
+): Record<string, string> {
+  const sorted = [...decompositions].sort((a, b) => {
+    const la = a.spec.levelIndex ?? 0;
+    const lb = b.spec.levelIndex ?? 0;
+    return la !== lb ? la - lb : (a.spec.roomId ?? "").localeCompare(b.spec.roomId ?? "") || a.spec.id.localeCompare(b.spec.id);
+  });
+  const map: Record<string, string> = {};
+  sorted.forEach((dec, idx) => {
+    const lvlIdx = dec.spec.levelIndex ?? 0;
+    const floor = cabinetFloorCode(lvlIdx);
+    const room = resolveCabinetRoomCN(dec.spec.roomId, lvlIdx, opts.levels, opts.floorplan);
+    map[dec.spec.id] = `${floor}-${room}-CAB${String(idx + 1).padStart(2, "0")}`;
+  });
+  return map;
+}
 
 function fmtNum(n: number): string {
   const v = Math.abs(n) < 1e-9 ? 0 : n;
@@ -30,7 +81,7 @@ const DXF_LAYERS = [
  */
 export function exportCutlistToDxf(
   layout: CutSheetLayout,
-  opts: { title?: string } = {},
+  opts: { title?: string; packingMarkByCabinetId?: Record<string, string> } = {},
 ): string {
   const entities: string[] = [];
   const pair = (code: number, value: string | number) => {
@@ -93,7 +144,8 @@ export function exportCutlistToDxf(
     for (const p of sheet.placements) {
       rect("C-PART", sx + p.xMm, p.yMm, p.widthMm, p.lengthMm);
       const labelH = Math.max(18, Math.min(34, Math.min(p.widthMm, p.lengthMm) * 0.16));
-      const tag = `${p.partId}${p.rotated ? " [R]" : ""}${p.grainLock ? " [G]" : ""} ${p.widthMm}x${p.lengthMm}`;
+      const mark = opts.packingMarkByCabinetId?.[p.cabinetId];
+      const tag = `${mark ? `[${mark}] ` : ""}${p.partId}${p.rotated ? " [R]" : ""}${p.grainLock ? " [G]" : ""} ${p.widthMm}x${p.lengthMm}`;
       text("C-LABEL", sx + p.xMm + 12, p.yMm + Math.min(p.lengthMm / 2, p.lengthMm - labelH - 8), labelH, tag);
     }
 
@@ -159,13 +211,31 @@ function csvCell(v: string | number | boolean): string {
 
 /**
  * Export complete panel cutlist, hardware BOM, and factory cost summary to RFC-4180 CSV.
+ * For multi-story residences, sorts rows by floor (B1 → 1F → 2F → 3F) and attaches explicit Floor Packing Marks.
  */
-export function exportCabinetBomToCsv(bom: CabinetBom, lang: Lang = "en"): string {
+export function exportCabinetBomToCsv(
+  bom: CabinetBom,
+  lang: Lang = "en",
+  opts: { levels?: LevelsSettings; floorplan?: Floorplan } = {},
+): string {
   const rows: string[] = [];
   const pushRow = (cells: (string | number | boolean)[]) => rows.push(cells.map(csvCell).join(","));
+  const isMultiLevel = Boolean(
+    (opts.levels?.enabled && opts.levels.levels.length > 1) ||
+      bom.decompositions.some((dec) => dec.spec.levelIndex !== undefined && dec.spec.levelIndex !== 0),
+  );
+  const packingMarks = isMultiLevel ? buildCabinetPackingMarks(bom.decompositions, opts) : {};
+  const orderedDecomps = isMultiLevel
+    ? [...bom.decompositions].sort((a, b) => {
+        const la = a.spec.levelIndex ?? 0;
+        const lb = b.spec.levelIndex ?? 0;
+        return la !== lb ? la - lb : (a.spec.roomId ?? "").localeCompare(b.spec.roomId ?? "") || a.spec.id.localeCompare(b.spec.id);
+      })
+    : bom.decompositions;
 
   pushRow(["# SECTION: PANEL CUTLIST"]);
   pushRow([
+    ...(isMultiLevel ? ["Floor", "Floor Packing Mark"] : []),
     "Cabinet ID",
     "Part ID",
     "Role",
@@ -182,9 +252,12 @@ export function exportCabinetBomToCsv(bom: CabinetBom, lang: Lang = "en"): strin
     "Area (m2/pc)",
   ]);
 
-  for (const dec of bom.decompositions) {
+  for (const dec of orderedDecomps) {
+    const floorCode = cabinetFloorCode(dec.spec.levelIndex);
+    const packingMark = packingMarks[dec.spec.id] ?? `${floorCode}-定制区-CAB01`;
     for (const p of dec.panels) {
       pushRow([
+        ...(isMultiLevel ? [floorCode, packingMark] : []),
         p.cabinetId,
         p.id,
         p.role,
@@ -335,8 +408,12 @@ export type Gltf2Document = {
 /**
  * Generate a minimal spec-compliant glTF 2.0 JSON document representing all configured custom cabinets.
  * Uses instanced unit-cube geometry with per-panel node transforms and PBR materials (compact & valid).
+ * When `opts.levels` is provided for multi-story residences, offsets each cabinet's Y position by its level's `elevationM`.
  */
-export function exportCabinetsToGltf(decompositions: CabinetDecomposition[]): Gltf2Document {
+export function exportCabinetsToGltf(
+  decompositions: CabinetDecomposition[],
+  opts: { levels?: LevelsSettings } = {},
+): Gltf2Document {
   // Pack shared unit-cube POSITION (288 bytes) + NORMAL (288 bytes) + INDICES (72 bytes) = 648 bytes (all 4-byte aligned)
   const posBytes = new Uint8Array(CUBE_POSITIONS.buffer, CUBE_POSITIONS.byteOffset, CUBE_POSITIONS.byteLength);
   const normBytes = new Uint8Array(CUBE_NORMALS.buffer, CUBE_NORMALS.byteOffset, CUBE_NORMALS.byteLength);
@@ -386,13 +463,22 @@ export function exportCabinetsToGltf(decompositions: CabinetDecomposition[]): Gl
   const rootChildren: number[] = [];
   let cursorX = 0;
 
+  const levelElevationMap = new Map<number, number>();
+  if (opts.levels?.enabled && opts.levels.levels?.length) {
+    for (const lvl of opts.levels.levels) {
+      levelElevationMap.set(lvl.levelIndex, lvl.elevationM);
+    }
+  }
+
   for (const dec of decompositions) {
     const cabNodeIdx = nodes.length;
     const childIndices: number[] = [];
 
     const wp = dec.spec.worldPos;
+    const lvlIdx = dec.spec.levelIndex ?? 0;
+    const lvlElevation = levelElevationMap.get(lvlIdx) ?? 0;
     const tx = wp ? wp.x : cursorX + dec.spec.widthMm / 2000;
-    const ty = wp?.elevationM ?? 0;
+    const ty = lvlElevation + (wp?.elevationM ?? 0);
     const tz = wp ? wp.z : 0;
     const rad = wp ? (wp.rot * Math.PI) / 180 : 0;
     const qy = Math.round(Math.sin(rad / 2) * 1e6) / 1e6;

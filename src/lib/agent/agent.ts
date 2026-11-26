@@ -36,11 +36,19 @@ function systemPrompt(d: Design, scoped?: string[]): string {
   const fp = d.awaitingFloorplan ? null : designFloorplan(d);
   const units = unitsOf(d);
   const rooms = !fp ? [] : fp.rooms.map((r) => `${r.id} (${d.importedFloorplan ? r.kind : r.name.en}, ${fmtArea(r.area, units)})`);
+  const multiLevelBrief =
+    d.levels?.enabled && d.levels.levels.length > 1
+      ? `Multi-story residence (${d.levels.buildingType ?? "duplex"}): ${d.levels.levels
+          .slice()
+          .sort((a, b) => a.levelIndex - b.levelIndex)
+          .map((l) => `${l.levelIndex < 0 ? `B${Math.abs(l.levelIndex)}` : `${l.levelIndex + 1}F`} (level_index=${l.levelIndex}, ${l.rooms?.length ?? 0} rooms${l.stairSpec ? `, stair:${l.stairSpec.kind}` : ""})`)
+          .join("; ")}. Active floor: level_index=${d.levels.activeLevelIndex}. Voids: ${(d.levels.voids ?? []).length}. Roof: ${d.levels.roof?.style ?? "flat"}. Always pass level_index or floor_label ('B1','1F','2F','3F') to place_item, place_items, auto_furnish, add_cabinet, and add_level_staircase when working on a specific floor; never place furniture inside stairwells or double-height voids.`
+      : "";
   return `You are "Kanshan" (看山師傅), an AI interior-design agent for overseas homeowners who furnish their homes with furniture made in China's Greater Bay Area (Foshan Shunde/Lecong, Dongguan Houjie, Zhongshan Guzhen, Shenzhen).
 ${LANG_RULE[d.lang]}
 
 ${fp ? `Current floor plan: ${fp.name.en}. Rooms: ${rooms.join(", ")}.` : "No floor plan has been supplied. The user can talk through preferences and budget before providing one."}
-The chat is the main workspace. Keep the user's brief and prior edits across turns. For a new layout request with no plan, use show_result(kind=upload) and ask for their floor plan. Use a sample only if the user asks for one. Style discussion and applying finishes can start without a plan. Respond in the language the user writes, for example in Simplified Chinese when the user writes in Simplified Chinese. For an upload continuation, keep the language used in the earlier discussion. Current saved finishes: ${JSON.stringify(d.finishes ?? null)}.
+${multiLevelBrief ? `${multiLevelBrief}\n` : ""}The chat is the main workspace. Keep the user's brief and prior edits across turns. For a new layout request with no plan, use show_result(kind=upload) and ask for their floor plan. Use a sample only if the user asks for one. Style discussion and applying finishes can start without a plan. Respond in the language the user writes, for example in Simplified Chinese when the user writes in Simplified Chinese. For an upload continuation, keep the language used in the earlier discussion. Current saved finishes: ${JSON.stringify(d.finishes ?? null)}.
 ${scopeRule(fp, scoped)}
 Household: ${householdBrief(d.household)}.
 Plan orientation: ${northBrief(d.north)}.
@@ -104,10 +112,13 @@ function conversationHistory(messages: Design["messages"]): Msg[] {
   return [{ role: "user", content: `Earlier requests from this same conversation, subject to later changes: ${JSON.stringify(brief)}` }, ...recent];
 }
 
-/** 只保留户型里真有的房间 */
+/** 只保留户型里真有的房间（支持多层住宅跨楼层房间） */
 export function validRooms(d: Design, rooms?: unknown): string[] | undefined {
   if (!Array.isArray(rooms) || d.awaitingFloorplan) return undefined;
-  const ids = new Set(designFloorplan(d).rooms.map((r) => r.id));
+  const ids = new Set([
+    ...designFloorplan(d).rooms.map((r) => r.id),
+    ...(d.levels?.enabled ? d.levels.levels.flatMap((l) => (l.rooms ?? []).map((r) => r.id)) : []),
+  ]);
   const out = [...new Set(rooms.filter((r): r is string => typeof r === "string" && ids.has(r)))];
   return out.length && out.length < ids.size ? out : undefined;
 }
@@ -147,7 +158,7 @@ export async function runAgent(design: Design, userText: string, emit: (e: Agent
       }
       traces.push({ name: call.function.name, summary: out.summary, ok: out.ok });
       emit({ type: "tool", name: call.function.name, summary: out.summary, ok: out.ok });
-      const geometryEdit = ["place_item", "place_items", "move_item", "replace_item", "remove_item", "clear_room", "set_finishes", "apply_style_theme", "optimize_budget_sandbox"].includes(call.function.name);
+      const geometryEdit = ["place_item", "place_items", "auto_furnish", "move_item", "replace_item", "remove_item", "clear_room", "set_finishes", "apply_style_theme", "optimize_budget_sandbox"].includes(call.function.name);
       if (out.ok && (geometryEdit || ["set_market", "use_sample_floorplan", "draft_utilities", "set_electric_brief", "auto_heating", "set_room_tiling", "set_wall_tiling", "auto_tiling", "add_cabinet", "auto_cabinets", "set_room_ceiling", "set_feature_wall", "auto_ceiling_wall", "set_lighting_mood", "configure_opening", "auto_openings", "add_level_staircase", "plan_wall_demolition", "add_structural_element", "configure_floor_border_track", "review_reno_quote", "review_freight_quote", "set_household"].includes(call.function.name))) {
         emit({ type: "design", design: ctx.design });
         layoutChanged ||= geometryEdit;
