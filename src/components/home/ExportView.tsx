@@ -32,6 +32,7 @@ import { T } from "@/components/home/i18n";
 import { QuoteGloss } from "@/components/home/QuoteGloss";
 import { Kanshan } from "@/components/home/Kanshan";
 import { LangLinkDropdown } from "@/components/home/ui";
+import { FactoryFulfillmentCard } from "@/components/home/FactoryFulfillmentCard";
 
 
 const L = {
@@ -398,6 +399,9 @@ export default async function ExportView({ d, langParam, mode, shareToken: token
           compact
         />
       </section>
+
+      {/* S3 Bilateral Sync: Live Foshan Factory Fulfillment (owner /d/[id] only — never expose designId on /s/[token]) */}
+      {owner && <FactoryFulfillmentCard designId={d.id} lang={lang} variant="export" />}
 
       {d.placements.length === 0 ? (
         <>
