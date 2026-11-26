@@ -6001,6 +6001,21 @@ picture.kanshan { display: contents; }
   margin-bottom: 6px;
   flex-wrap: wrap;
 }
+.dark-card .villa-preview-floors .chip-btn {
+  background: rgba(255, 255, 255, 0.12);
+  border-color: rgba(255, 255, 255, 0.24);
+  color: #F8FAFC;
+}
+.dark-card .villa-preview-floors .chip-btn:hover {
+  background: rgba(255, 255, 255, 0.22);
+  border-color: rgba(255, 255, 255, 0.42);
+  color: #FFFFFF;
+}
+.dark-card .villa-preview-floors .chip-btn.active {
+  background: #2563EB;
+  border-color: #2563EB;
+  color: #FFFFFF;
+}
 @media (max-width: 640px) {
   .per-floor-controls {
     grid-template-columns: minmax(0, 1fr);
@@ -8297,8 +8312,16 @@ picture.kanshan { display: contents; }
 }
 
 @media (max-width: 860px) {
-  .villa-hud-dock,
-  .villa-hud-dock.with-xray {
+  .wb-canvas-card .xray-legend {
+    top: 52px;
+    left: 10px;
+    right: 10px;
+    max-width: calc(100% - 20px);
+    gap: 4px;
+    padding: 4px 8px;
+    justify-content: center;
+  }
+  .villa-hud-dock {
     top: 52px;
     left: 10px;
     right: 10px;
@@ -8309,6 +8332,9 @@ picture.kanshan { display: contents; }
     align-items: center;
     gap: 6px;
     padding: 6px 8px;
+  }
+  .villa-hud-dock.with-xray {
+    top: 92px;
   }
   .villa-hud-floors,
   .villa-hud-modes {

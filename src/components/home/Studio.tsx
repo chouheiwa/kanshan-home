@@ -1481,7 +1481,19 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
   const issueCount = riskCount + warnCount;
   const check = checkLabel(riskCount, warnCount, lang, t);
   const units = unitsOf(design);
-  const homeMeta = [market?.name[lang], home.outline ? fmtArea(home.outline.area, units) : null].filter(Boolean).join(" · ");
+  const totalHomeAreaM2 =
+    isMultiLevel && effectiveLevels
+      ? effectiveLevels.levels.reduce((s, l) => s + (l.floorAreaM2 ?? 0), 0) || home.outline?.area || 0
+      : home.outline?.area ?? 0;
+  const floorCountTag =
+    isMultiLevel && effectiveLevels
+      ? lang === "en"
+        ? `${effectiveLevels.levels.length}F`
+        : lang === "ja"
+          ? `${effectiveLevels.levels.length}階`
+          : `${effectiveLevels.levels.length}层`
+      : null;
+  const homeMeta = [market?.name[lang], totalHomeAreaM2 > 0 ? fmtArea(totalHomeAreaM2, units) : null, floorCountTag].filter(Boolean).join(" · ");
   const allLevelRooms = readyPlan
     ? isMultiLevel && effectiveLevels
       ? effectiveLevels.levels.flatMap((l) => resolveLevelFloorplan(readyPlan, effectiveLevels, l.levelIndex).rooms)
