@@ -91,6 +91,18 @@ const SPECS: Spec[] = [
       bedroom: [{ item: "BED-Q-OAK" }, { item: "NS-OAK", near: "bed" }, { item: "NS-OAK", near: "bed" }],
     },
   },
+  {
+    name: `${PREFIX} 精装微改 · 深圳南山`, market: "CN", lang: "zh-Hans", floorplanId: "sg-condo-2br", moveIn: addDays(90),
+    household: { members: [{ id: "m1", age: "adult" }, { id: "m2", age: "adult" }, { id: "m3", age: "child" }] },
+    rooms: {
+      living: [
+        { item: "SOF-JP-3" },
+        { item: "TBL-COF-OAK", near: "sofa" },
+        { item: "CAB-TV-OAK", facing: "sofa" },
+      ],
+      bedroom: [{ item: "BED-Q-OAK" }, { item: "NS-OAK", near: "bed" }, { item: "WDR-2D-OAK" }],
+    },
+  },
 ];
 
 async function main() {

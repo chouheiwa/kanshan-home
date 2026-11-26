@@ -103,7 +103,7 @@ export async function loadAuthenticatedFactoryDesk(
       mode: "strict_minimal_b2b",
       label: "跨境最小信息隔离 · 业主隐私已脱敏",
       hiddenFields: ["业主姓名与联系方式", "手机号 / 邮箱", "门牌号与街道地址", "方案 ID / 房屋 ID", "访客会话 SID"],
-      visibleScope: ["出口目的国与电压插头规范", "楼盘名（用于同盘拼单）", "家具/柜体尺寸、板材色号与工艺", "开料板数、五金与交期"],
+      visibleScope: ["目的地与合规规范（海外电压插头或国内直发入户）", "楼盘/小区名（用于同盘拼单）", "家具/柜体尺寸、板材色号与工艺", "开料板数、五金与交期"],
     },
   };
 }

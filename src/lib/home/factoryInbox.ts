@@ -71,7 +71,9 @@ function tagsFor(d: Design, lines: RfqLine[], requirements: string[], group?: In
   const tags: string[] = [];
   if (group) tags.push(`同楼盘拼单 ${group.households} 户`);
   if (lines.some((l) => l.item.electric)) tags.push(`带电：${m.electricCert} 认证 · ${m.voltage} · ${m.plug} 插头`);
-  if (lines.some((l) => /oak|walnut|pine|beech|ash|wood/i.test(l.item.material))) tags.push("实木：含水率 10–12%");
+  if (lines.some((l) => /oak|walnut|pine|beech|ash|wood/i.test(l.item.material))) {
+    tags.push(m.code === "CN" ? "实木/ENF：GB/T 39600 环保 · 南北气候含水率控制" : "实木：含水率 10–12%");
+  }
   const members = d.household?.members ?? [];
   const cats = ["sofa", "armchair", "bed", "dining_chair"];
   if (members.some((x) => x.age === "senior") && lines.some((l) => cats.includes(l.item.category))) tags.push("家有长者：坐高 ≥45cm、带扶手");
@@ -311,10 +313,11 @@ export function deskBrief(rfqs: InboxRfq[], groups: FactoryGroup[]): string[] {
 
 /** 一键复制给车间师傅 / 财务的简体中文核价与排产单（不含任何业主隐私和方案 id） */
 export function workshopCopyText(r: InboxRfq): string {
+  const isDomestic = r.market === "CN";
   const head = [
     `【车间核价 / 排产单】${r.no}`,
-    `出口目的地：${r.dest}${r.estate ? `（${r.estate}）` : ""} | 总计：${r.qty} 件 / ${r.lines.length} 款`,
-    `要求交期：${r.leadDays} 天内出货${r.latestWarehouse ? ` | 最晚交集货仓：${r.latestWarehouse}` : ""}`,
+    `${isDomestic ? "国内直发目的地" : "出口目的地"}：${r.dest}${r.estate ? `（${r.estate}）` : ""} | 总计：${r.qty} 件 / ${r.lines.length} 款`,
+    `要求交期：${r.leadDays} 天内${isDomestic ? "发货" : "出货"}${r.latestWarehouse ? ` | ${isDomestic ? "预计最晚专线发出" : "最晚交集货仓"}：${r.latestWarehouse}` : ""}`,
     ...(r.tags.length ? [`整单注意点：${r.tags.join("；")}`] : []),
     "",
     "明细：",

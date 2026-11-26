@@ -28,6 +28,8 @@ export type AuditRiskItem = {
 
 export type AuditOverseasOrderResult = {
   tool: "audit_overseas_order";
+  auditTitle?: string;
+  fulfillmentMode?: "domestic_cn" | "export_overseas";
   targetRef: string;
   targetTitle: string;
   destinationCode: string;
@@ -52,6 +54,8 @@ export type TieredQuoteRow = {
 
 export type CalculateTieredQuoteResult = {
   tool: "calculate_tiered_quote";
+  destinationCode?: string;
+  fulfillmentMode?: "domestic_cn" | "export_overseas";
   targetRef: string;
   targetTitle: string;
   targetType: "rfq" | "group" | "order";
@@ -64,6 +68,8 @@ export type CalculateTieredQuoteResult = {
     edgeBandingCny: number;
     cncLaborCny: number;
     exportCrateCny: number;
+    domesticPackAndLogisticsCny?: number;
+    domesticInstallCny?: number;
     totalDirectCostCny: number;
   };
   tiers: TieredQuoteRow[];
@@ -88,6 +94,7 @@ export type BatchNestingGroup = {
 
 export type OptimizeBatchNestingResult = {
   tool: "optimize_batch_nesting";
+  fulfillmentMode?: "domestic_cn" | "export_overseas";
   analyzedOrderCount: number;
   analyzedRfqCount: number;
   totalSeparateBoards: number;
@@ -98,16 +105,26 @@ export type OptimizeBatchNestingResult = {
   estimatedMaterialSavingCny: number;
   groups: BatchNestingGroup[];
   containerPlan: {
+    mode?: "domestic_cn" | "export_overseas";
     totalVolumeCbm: number;
-    recommendedContainer: "LCL 拼箱" | "20GP 小柜 (28 CBM)" | "40HQ 高柜 (68 CBM)";
+    recommendedContainer:
+      | "LCL 拼箱"
+      | "20GP 小柜 (28 CBM)"
+      | "40HQ 高柜 (68 CBM)"
+      | "国内专线零担"
+      | "4.2m 厢式货车 (18 CBM)"
+      | "6.8m 专车 (38 CBM)";
     fill20GpPct: number;
     fill40HqPct: number;
+    fill42mTruckPct?: number;
+    fill68mTruckPct?: number;
     loadingSequence: string[];
   };
 };
 
 export type DraftBilingualReplyResult = {
   tool: "draft_bilingual_reply";
+  isDomesticMode?: boolean;
   targetRef: string;
   destinationCode: string;
   bossNoteSanitized: string;
@@ -152,7 +169,8 @@ export type FactoryAiCopilotResponse = {
   };
 };
 
-const DEST_LABELS: Record<string, string> = {
+export const DEST_LABELS: Record<string, string> = {
+  CN: "中国大陆 · 国内直发",
   SG: "新加坡 SG",
   JP: "日本 JP",
   US: "美国 US",
@@ -167,16 +185,23 @@ const DEST_LABELS: Record<string, string> = {
 
 const BOARD_UNIT_COST_CNY = 245; // 佛山 ENF 18mm 1220×2440 实木多层大板出厂均价
 
-function normalizeDestCode(raw: string): string {
+export function normalizeDestCode(raw: string): string {
   const s = (raw || "").trim().toUpperCase();
   if (DEST_LABELS[s]) return s;
+  // 先识别中国香港/中国澳门，避免被通用「中国」匹配抢占
+  if (/香港|HONG\s*KONG|\bHK\b/i.test(raw)) return "HK";
+  if (/澳门|MACAU|\bMO\b/i.test(raw)) return "MO";
+  if (/中国|大陆|内地|国内|深圳|广州|北京|上海|杭州|成都|佛山|苏州|南京|武汉|重庆|天津|西安|宁波|厦门|东莞|珠海|MAINLAND|CHINA|\bCN\b/i.test(raw)) {
+    return "CN";
+  }
   if (/新加坡|SINGAPORE|\bSG\b/i.test(raw)) return "SG";
   if (/日本|JAPAN|\bJP\b/i.test(raw)) return "JP";
   if (/美国|北美|USA|\bUS\b/i.test(raw)) return "US";
   if (/澳|AUSTRALIA|\bAU\b/i.test(raw)) return "AU";
-  if (/香港|HONG\s*KONG|\bHK\b/i.test(raw)) return "HK";
-  if (/澳门|MACAU|\bMO\b/i.test(raw)) return "MO";
   if (/马来|MALAYSIA|\bMY\b/i.test(raw)) return "MY";
+  if (/阿联酋|迪拜|UAE|\bAE\b/i.test(raw)) return "AE";
+  if (/英国|UK|\bGB\b/i.test(raw)) return "GB";
+  if (/加拿大|CANADA|\bCA\b/i.test(raw)) return "CA";
   return "SG";
 }
 
@@ -215,13 +240,13 @@ function estimateCbmFromItems(itemCount: number, boardCount: number): number {
 /** 根据用户自然语言自动路由至 4 个确定性工厂工具 */
 export function inferFactoryAiTool(message: string): FactoryAiToolName {
   const q = (message || "").toLowerCase();
-  if (/译|英文|english|翻译|回复客户|发给客户|通知客户|沟通|工期说明|告诉.*客户/.test(q)) {
+  if (/译|英文|english|翻译|回复客户|回复业主|回复工长|发给客户|通知客户|通知业主|沟通|工期说明|告诉.*客户|告诉.*业主/.test(q)) {
     return "draft_bilingual_reply";
   }
-  if (/套料|合单|省板|板材利用率|装柜|20gp|40hq|拼柜|cbm|柜型/.test(q)) {
+  if (/套料|合单|省板|板材利用率|装柜|20gp|40hq|拼柜|cbm|柜型|货车|配载|4\.2|6\.8|零担|专车/.test(q)) {
     return "optimize_batch_nesting";
   }
-  if (/毛利|报价|阶梯价|试算|成本|底价|利润|折扣|3\s*户|5\s*户|quote|margin/.test(q)) {
+  if (/毛利|报价|阶梯价|试算|成本|底价|利润|折扣|团购|单户直采|上门安装费|3\s*户|5\s*户|quote|margin/.test(q)) {
     return "calculate_tiered_quote";
   }
   return "audit_overseas_order";
@@ -240,7 +265,7 @@ function parseMarginFromMessage(message?: string, explicit?: number): number {
 }
 
 /* ============================================================================
- * Tool 1: audit_overseas_order (海外审单防返工)
+ * Tool 1: audit_overseas_order (海外审单防返工 / 国内直发审单防返工)
  * ========================================================================== */
 export function runAuditOverseasOrder(params: {
   order?: FactoryOrderPublic | null;
@@ -251,18 +276,63 @@ export function runAuditOverseasOrder(params: {
   const destCode = normalizeDestCode(
     order?.destinationCountry ?? rfq?.market ?? rfq?.dest ?? group?.dest ?? "SG",
   );
+  const isDomesticCn = destCode === "CN";
   const destName = DEST_LABELS[destCode] ?? destCode;
+  const auditTitle = isDomesticCn ? "国内直发审单风险清单 · 中国大陆 CN" : `海外审单风险清单 · ${destName}`;
   const targetRef = order?.id ?? rfq?.no ?? group?.id ?? "FACTORY-BATCH";
   const targetTitle = safeClean(
     order?.title ??
-      (rfq ? `${rfq.dest} ${rfq.estate ?? rfq.no} (${rfq.qty} 件)` : group ? `${group.estate} ${group.households} 户拼单` : "当前海外定制批次"),
+      (rfq
+        ? `${rfq.dest} ${rfq.estate ?? rfq.no} (${rfq.qty} 件)`
+        : group
+        ? `${group.estate} ${group.households} 户拼单`
+        : isDomesticCn
+        ? "当前国内直发定制批次"
+        : "当前海外定制批次"),
   );
 
   const risks: AuditRiskItem[] = [];
   const checklist: string[] = [];
 
-  // 1) 目的国专属硬性制造与出口合规陷阱
-  if (destCode === "SG") {
+  // 1) 目的地专属硬性制造与履约防返工排查
+  if (isDomesticCn) {
+    risks.push(
+      {
+        severity: "critical",
+        category: "电梯轿厢与超长板件进梯拆装",
+        title: "小区货梯/客梯轿厢限高核对：≥2100mm 超长板件须确认进梯拆装方案",
+        workshopAction:
+          "开料前核实收货小区货梯净高与轿厢对角线尺寸；长度 ≥2100mm 通顶衣柜侧板/门板优先评估是否分体拼接或加双面蜂窝板加固防弯折，避免货到现场进不了电梯导致返工。",
+      },
+      {
+        severity: "critical",
+        category: "环保国标与同批次色号核对",
+        title: "环保国标 GB/T 39600 ENF 级板材与同批次色号一致性核验",
+        workshopAction:
+          "全批次板材严控符合国标 GB/T 39600 ENF 级（甲醛释放量 ≤0.025mg/m³）；柜门板、见光侧板统一使用同一批次大板并锁定纹理方向，随货附 ENF 环保检测批次报告备业主验收。",
+      },
+      {
+        severity: "warning",
+        category: "南北气候适配工艺",
+        title: "南北气候工艺区分：南方梅雨 1.0mm PUR 防潮封边 / 北方地暖实木含水率 8–10%",
+        workshopAction:
+          "发往华南/江南梅雨潮湿区域全柜体执行 1.0mm PUR 防潮封边（水槽柜与踢脚边四边全封）；发往北方冬季地暖城市实木/实木多层件含水率严控 8%–10% 并预留热胀冷缩缝隙。",
+      },
+      {
+        severity: "warning",
+        category: "上门复尺与安装排期",
+        title: "开料前终版复尺签字与国内专线送货、安装师傅档期确认",
+        workshopAction:
+          "核对墙体垂直度、踢脚线及开关插座避让尺寸签字确认后再排 CNC 下料；出货前 3 天锁定国内专线物流入户时间与当地安装师傅上门排期，确保货到即装、一次验收。",
+      },
+    );
+    checklist.push(
+      "核验全批次主材符合国标 GB/T 39600 ENF 级标准，见光面与门板同批次色号锁纹",
+      "排查 ≥2100mm 超长板件，确认收货小区货梯高度并做好防撞护角与蜂窝加强包装",
+      "落实南北气候工艺：南方梅雨 1.0mm PUR 防潮封边 / 北方地暖实木含水率 8–10%",
+      "外箱贴国内「空间-柜号」分房安装编码贴，提前确认上门复尺记录与安装排期",
+    );
+  } else if (destCode === "SG") {
     risks.push(
       {
         severity: "critical",
@@ -368,7 +438,7 @@ export function runAuditOverseasOrder(params: {
       severity: "warning",
       category: "超长板件拆单预警",
       title: `检测到 ${tallPanels.length} 种超长板件（最大 ${Math.max(...tallPanels.map((p) => Math.max(p.lengthMm, p.widthMm)))}mm）`,
-      workshopAction: `部件 ${tallPanels.map((p) => p.partCode).slice(0, 3).join(" / ")} 长度 ≥2100mm，建议包装箱加双面蜂窝板防弯折，并在入户前确认货梯高度。`,
+      workshopAction: `部件 ${tallPanels.map((p) => p.partCode).slice(0, 3).join(" / ")} 长度 ≥2100mm，建议包装箱加双面蜂窝板防弯折，并在入户前确认小区货梯高度。`,
     });
   }
 
@@ -384,9 +454,23 @@ export function runAuditOverseasOrder(params: {
       severity: "critical",
       category: "带电家具合规",
       title: `订单含带电部件，须匹配 ${destName} 电压与插头标准`,
-      workshopAction: `核对灯带变压器/电动功能架电压与当地插头认证（${destCode === "SG" || destCode === "HK" ? "230V Type-G Safety Mark" : destCode === "US" ? "120V UL/ETL" : destCode === "JP" ? "100V PSE" : "230V RCM"}），出厂前通电老化 30 分钟。`,
+      workshopAction: `核对灯带变压器/电动功能架电压与当地插头认证（${
+        isDomesticCn
+          ? "220V 国标 GB 2099 / CCC (3C)"
+          : destCode === "SG" || destCode === "HK"
+          ? "230V Type-G Safety Mark"
+          : destCode === "US"
+          ? "120V UL/ETL"
+          : destCode === "JP"
+          ? "100V PSE"
+          : "230V RCM"
+      }），出厂前通电老化 30 分钟。`,
     });
-    checklist.push("带电件通电老化测试 30 分钟并核验目的国插头转接与铭牌");
+    checklist.push(
+      isDomesticCn
+        ? "带电件通电老化测试 30 分钟并核验 220V 国标插头与 3C 认证铭牌"
+        : "带电件通电老化测试 30 分钟并核验目的国插头转接与铭牌",
+    );
   }
 
   if (/长者|适老|轮椅|助行器/.test(allTags)) {
@@ -411,11 +495,15 @@ export function runAuditOverseasOrder(params: {
   const criticalCount = risks.filter((r) => r.severity === "critical").length;
   const warningCount = risks.filter((r) => r.severity === "warning").length;
   const riskScore = Math.min(96, 35 + criticalCount * 22 + warningCount * 10);
-  const baseLead = order?.etaDays ?? rfq?.leadDays ?? group?.leadDays ?? 18;
-  const recommendedLeadDays = Math.max(baseLead, criticalCount >= 2 ? 18 : 15);
+  const baseLead = order?.etaDays ?? rfq?.leadDays ?? group?.leadDays ?? (isDomesticCn ? 12 : 18);
+  const recommendedLeadDays = isDomesticCn
+    ? Math.max(baseLead, 10)
+    : Math.max(baseLead, criticalCount >= 2 ? 18 : 15);
 
   return {
     tool: "audit_overseas_order",
+    auditTitle,
+    fulfillmentMode: isDomesticCn ? "domestic_cn" : "export_overseas",
     targetRef,
     targetTitle,
     destinationCode: destCode,
@@ -428,7 +516,7 @@ export function runAuditOverseasOrder(params: {
 }
 
 /* ============================================================================
- * Tool 2: calculate_tiered_quote (目标毛利阶梯报价试算)
+ * Tool 2: calculate_tiered_quote (目标毛利阶梯报价试算 · 区分国内直发 vs 海外出口)
  * ========================================================================== */
 export function runCalculateTieredQuote(params: {
   rfq?: InboxRfq | null;
@@ -438,10 +526,14 @@ export function runCalculateTieredQuote(params: {
 }): CalculateTieredQuoteResult {
   const marginPct = Math.max(12, Math.min(55, Math.round(params.targetMarginPct ?? 25)));
   const { rfq, group, order } = params;
+  const destCode = normalizeDestCode(
+    order?.destinationCountry ?? rfq?.market ?? rfq?.dest ?? group?.dest ?? "SG",
+  );
+  const isDomesticCn = destCode === "CN";
 
   let targetType: "rfq" | "group" | "order" = "rfq";
   let targetRef = "DEMO-QUOTE";
-  let targetTitle = "当前海外定制询价";
+  let targetTitle = isDomesticCn ? "当前国内直发定制询价" : "当前海外定制询价";
   let itemCount = 8;
   let estimatedSheets = 16;
   let referenceTargetCny = 18000;
@@ -450,7 +542,7 @@ export function runCalculateTieredQuote(params: {
   if (group) {
     targetType = "group";
     targetRef = group.id;
-    targetTitle = safeClean(`${group.estate}（同楼盘 ${group.households} 户拼单）`);
+    targetTitle = safeClean(`${group.estate}（同小区 ${group.households} 户拼单）`);
     const perHomeItems = Math.max(2, Math.round(group.qty / Math.max(1, group.households)));
     itemCount = perHomeItems;
     estimatedSheets = estimateSheetsFromLines(
@@ -481,28 +573,86 @@ export function runCalculateTieredQuote(params: {
   const hardwareCostCny = Math.round(itemCount * 165);
   const edgeBandingCny = Math.round(estimatedSheets * 42);
   const cncLaborCny = Math.round(estimatedSheets * 95 + itemCount * 60);
-  const exportCrateCny = Math.round(420 + itemCount * 48);
-  const rawDirectCost = boardCostCny + hardwareCostCny + edgeBandingCny + cncLaborCny + exportCrateCny;
 
-  // 若存在业主参考目标价，保证成本模型与目标货值处于同一合理工业量级（不偏离实际款式规格）
-  const blendedDirectCost =
-    referenceTargetCny > 0
-      ? Math.round(rawDirectCost * 0.45 + referenceTargetCny * 0.68 * 0.55)
-      : rawDirectCost;
-  const scale = blendedDirectCost / Math.max(1, rawDirectCost);
-  const adjBoard = Math.round(boardCostCny * scale);
-  const adjHardware = Math.round(hardwareCostCny * scale);
-  const adjEdge = Math.round(edgeBandingCny * scale);
-  const adjLabor = Math.round(cncLaborCny * scale);
-  const adjCrate = Math.max(380, blendedDirectCost - adjBoard - adjHardware - adjEdge - adjLabor);
-  const totalDirectCostCny = adjBoard + adjHardware + adjEdge + adjLabor + adjCrate;
+  let adjBoard: number;
+  let adjHardware: number;
+  let adjEdge: number;
+  let adjLabor: number;
+  let adjCrate: number;
+  let adjDomesticPackLogistics: number | undefined;
+  let adjDomesticInstall: number | undefined;
+  let totalDirectCostCny: number;
+
+  if (isDomesticCn) {
+    // 国内直发模式：免 ISPM-15 出口木架（exportCrateCny = 0），透明核算防撞护角打包+专线物流入户费+上门复尺安装费
+    const rawDomesticPackLogistics = Math.round(320 + itemCount * 58);
+    const rawDomesticInstall = Math.round(450 + estimatedSheets * 45);
+    const rawDirectCost =
+      boardCostCny + hardwareCostCny + edgeBandingCny + cncLaborCny + rawDomesticPackLogistics + rawDomesticInstall;
+    const blendedDirectCost =
+      referenceTargetCny > 0
+        ? Math.round(rawDirectCost * 0.45 + referenceTargetCny * 0.68 * 0.55)
+        : rawDirectCost;
+    const scale = blendedDirectCost / Math.max(1, rawDirectCost);
+    adjBoard = Math.round(boardCostCny * scale);
+    adjHardware = Math.round(hardwareCostCny * scale);
+    adjEdge = Math.round(edgeBandingCny * scale);
+    adjLabor = Math.round(cncLaborCny * scale);
+    adjDomesticPackLogistics = Math.max(380, Math.round(rawDomesticPackLogistics * scale));
+    adjDomesticInstall = Math.max(
+      480,
+      blendedDirectCost - adjBoard - adjHardware - adjEdge - adjLabor - adjDomesticPackLogistics,
+    );
+    adjCrate = 0;
+    totalDirectCostCny =
+      adjBoard + adjHardware + adjEdge + adjLabor + adjDomesticPackLogistics + adjDomesticInstall;
+  } else {
+    const exportCrateCny = Math.round(420 + itemCount * 48);
+    const rawDirectCost = boardCostCny + hardwareCostCny + edgeBandingCny + cncLaborCny + exportCrateCny;
+    // 若存在业主参考目标价，保证成本模型与目标货值处于同一合理工业量级（不偏离实际款式规格）
+    const blendedDirectCost =
+      referenceTargetCny > 0
+        ? Math.round(rawDirectCost * 0.45 + referenceTargetCny * 0.68 * 0.55)
+        : rawDirectCost;
+    const scale = blendedDirectCost / Math.max(1, rawDirectCost);
+    adjBoard = Math.round(boardCostCny * scale);
+    adjHardware = Math.round(hardwareCostCny * scale);
+    adjEdge = Math.round(edgeBandingCny * scale);
+    adjLabor = Math.round(cncLaborCny * scale);
+    adjCrate = Math.max(380, blendedDirectCost - adjBoard - adjHardware - adjEdge - adjLabor);
+    totalDirectCostCny = adjBoard + adjHardware + adjEdge + adjLabor + adjCrate;
+  }
 
   const base1HomePrice = Math.round(totalDirectCostCny / (1 - marginPct / 100));
-  const tierDefs = [
-    { label: "1 户标准直采价", minHouseholds: 1, discountPct: 0, costFactor: 1.0, perks: ["标准 ISPM-15 出口打架", "免费寄色卡小样"] },
-    { label: "3 户拼单优惠价（9.4 折）", minHouseholds: 3, discountPct: 6, costFactor: 0.945, perks: ["免佛山至集货仓短驳费", "同色合单套料降本 ~5.5%", "按 A/B/C 户独立贴唛头"] },
-    { label: "5 户成团底价（8.8 折）", minHouseholds: 5, discountPct: 12, costFactor: 0.895, perks: ["免送仓费 + 免出口打木架费", "批量排机省板 ~9.5%", "优先安排快线排产"] },
-  ];
+  const tierDefs = isDomesticCn
+    ? [
+        {
+          label: "单户直采（佛山直发入户+安装）",
+          minHouseholds: 1,
+          discountPct: 0,
+          costFactor: 1.0,
+          perks: ["国内防撞护角+珍珠棉打包", "佛山专线物流送货入户", "预约师傅上门复尺安装与质保"],
+        },
+        {
+          label: "3 户同小区团购（9.4 折）",
+          minHouseholds: 3,
+          discountPct: 6,
+          costFactor: 0.945,
+          perks: ["同小区合车免国内专线入户费", "同批次 ENF 大板合单套料降本 ~5.5%", "师傅同天集中上门复尺安装"],
+        },
+        {
+          label: "5 户团购底价（8.8 折）",
+          minHouseholds: 5,
+          discountPct: 12,
+          costFactor: 0.895,
+          perks: ["免专线物流费 + 减免上门复尺费", "批量 CNC 排机省板 ~9.5%", "优先安排佛山快线排产直发"],
+        },
+      ]
+    : [
+        { label: "1 户标准直采价", minHouseholds: 1, discountPct: 0, costFactor: 1.0, perks: ["标准 ISPM-15 出口打架", "免费寄色卡小样"] },
+        { label: "3 户拼单优惠价（9.4 折）", minHouseholds: 3, discountPct: 6, costFactor: 0.945, perks: ["免佛山至集货仓短驳费", "同色合单套料降本 ~5.5%", "按 A/B/C 户独立贴唛头"] },
+        { label: "5 户成团底价（8.8 折）", minHouseholds: 5, discountPct: 12, costFactor: 0.895, perks: ["免送仓费 + 免出口打木架费", "批量排机省板 ~9.5%", "优先安排快线排产"] },
+      ];
 
   const tiers: TieredQuoteRow[] = tierDefs.map((td) => {
     const unitBatchCny = Math.round(base1HomePrice * (1 - td.discountPct / 100));
@@ -532,6 +682,8 @@ export function runCalculateTieredQuote(params: {
 
   return {
     tool: "calculate_tiered_quote",
+    destinationCode: destCode,
+    fulfillmentMode: isDomesticCn ? "domestic_cn" : "export_overseas",
     targetRef,
     targetTitle,
     targetType,
@@ -544,6 +696,12 @@ export function runCalculateTieredQuote(params: {
       edgeBandingCny: adjEdge,
       cncLaborCny: adjLabor,
       exportCrateCny: adjCrate,
+      ...(isDomesticCn
+        ? {
+            domesticPackAndLogisticsCny: adjDomesticPackLogistics,
+            domesticInstallCny: adjDomesticInstall,
+          }
+        : {}),
       totalDirectCostCny,
     },
     tiers,
@@ -551,21 +709,72 @@ export function runCalculateTieredQuote(params: {
       targetType,
       targetId: targetRef,
       lineUnitPrices,
-      groupTiers: [
-        { minHouseholds: 2, discountPct: 5 },
-        { minHouseholds: 3, discountPct: 6, freeDelivery: true },
-        { minHouseholds: 5, discountPct: 12, freeDelivery: true, freeCrating: true },
-      ],
+      groupTiers: isDomesticCn
+        ? [
+            { minHouseholds: 2, discountPct: 5 },
+            { minHouseholds: 3, discountPct: 6, freeDelivery: true },
+            { minHouseholds: 5, discountPct: 12, freeDelivery: true },
+          ]
+        : [
+            { minHouseholds: 2, discountPct: 5 },
+            { minHouseholds: 3, discountPct: 6, freeDelivery: true },
+            { minHouseholds: 5, discountPct: 12, freeDelivery: true, freeCrating: true },
+          ],
     },
   };
 }
 
 /* ============================================================================
- * Tool 3: optimize_batch_nesting (多单同色合单套料与装柜优化)
+ * Tool 3: optimize_batch_nesting (多单同色合单套料 & 装柜 / 国内货车配载优化)
  * ========================================================================== */
-export function runOptimizeBatchNesting(desk: AuthenticatedFactoryDeskPayload): OptimizeBatchNestingResult {
-  const activeOrders = desk.orders.filter((o) => o.stage !== "shipped");
-  const openRfqs = desk.rfqs.filter((r) => r.status !== "accepted");
+export function runOptimizeBatchNesting(
+  desk: AuthenticatedFactoryDeskPayload,
+  options?: {
+    focusOrder?: FactoryOrderPublic | null;
+    focusRfq?: InboxRfq | null;
+    focusGroup?: FactoryGroup | null;
+    message?: string;
+  },
+): OptimizeBatchNestingResult {
+  const allActiveOrders = desk.orders.filter((o) => o.stage !== "shipped");
+  const allOpenRfqs = desk.rfqs.filter((r) => r.status !== "accepted");
+
+  const focusDest = options?.focusOrder
+    ? normalizeDestCode(options.focusOrder.destinationCountry)
+    : options?.focusRfq
+    ? normalizeDestCode(options.focusRfq.market || options.focusRfq.dest)
+    : options?.focusGroup
+    ? normalizeDestCode(options.focusGroup.dest)
+    : null;
+
+  const msgIndicatesDomestic =
+    !focusDest &&
+    Boolean(options?.message && /国内|中国|大陆|深圳|广州|北京|上海|杭州|成都|货车|4\.2|6\.8|零担|专车/.test(options.message));
+  const allDeskIsDomestic =
+    !focusDest &&
+    allActiveOrders.length + allOpenRfqs.length > 0 &&
+    allActiveOrders.every((o) => normalizeDestCode(o.destinationCountry) === "CN") &&
+    allOpenRfqs.every((r) => normalizeDestCode(r.market || r.dest) === "CN");
+
+  const isDomesticCn = focusDest === "CN" || msgIndicatesDomestic || allDeskIsDomestic;
+
+  let activeOrders: FactoryOrderPublic[];
+  let openRfqs: InboxRfq[];
+  if (isDomesticCn) {
+    activeOrders = allActiveOrders.filter((o) => normalizeDestCode(o.destinationCountry) === "CN");
+    if (options?.focusOrder && !activeOrders.some((o) => o.id === options.focusOrder!.id)) {
+      activeOrders = [options.focusOrder, ...activeOrders];
+    }
+    openRfqs = allOpenRfqs.filter((r) => normalizeDestCode(r.market || r.dest) === "CN");
+    if (options?.focusRfq && !openRfqs.some((r) => r.no === options.focusRfq!.no)) {
+      openRfqs = [options.focusRfq, ...openRfqs];
+    }
+  } else {
+    const overseasOrders = allActiveOrders.filter((o) => normalizeDestCode(o.destinationCountry) !== "CN");
+    const overseasRfqs = allOpenRfqs.filter((r) => normalizeDestCode(r.market || r.dest) !== "CN");
+    activeOrders = overseasOrders.length > 0 ? overseasOrders : allActiveOrders;
+    openRfqs = overseasRfqs.length > 0 ? overseasRfqs : allOpenRfqs;
+  }
 
   // 按板材大类（ENF 白橡多层板 / CARB-P2 北美板 / PET 肤感板等）归类合单
   const buckets = new Map<
@@ -575,7 +784,11 @@ export function runOptimizeBatchNesting(desk: AuthenticatedFactoryDeskPayload): 
 
   for (const ord of activeOrders) {
     const spec = ord.cutlistSummary.boardSpec || "ENF 18mm 实木多层板";
-    const key = /CARB-P2/i.test(spec)
+    const key = isDomesticCn
+      ? /PET|肤感/i.test(spec)
+        ? "国标 GB/T 39600 ENF 18mm PET 肤感板"
+        : "国标 GB/T 39600 ENF 18mm 实木多层板（同批次色号）"
+      : /CARB-P2/i.test(spec)
       ? "CARB-P2 18mm 北美环保多层板"
       : /PET|肤感/i.test(spec)
       ? "ENF 18mm PET 肤感板"
@@ -590,7 +803,11 @@ export function runOptimizeBatchNesting(desk: AuthenticatedFactoryDeskPayload): 
 
   for (const rfq of openRfqs.slice(0, 4)) {
     const sheets = estimateSheetsFromLines(rfq.lines, rfq.qty);
-    const key = rfq.market === "US" ? "CARB-P2 18mm 北美环保多层板" : "ENF 18mm 实木多层板（白橡/胡桃通用基材）";
+    const key = isDomesticCn
+      ? "国标 GB/T 39600 ENF 18mm 实木多层板（同批次色号）"
+      : rfq.market === "US"
+      ? "CARB-P2 18mm 北美环保多层板"
+      : "ENF 18mm 实木多层板（白橡/胡桃通用基材）";
     const b = buckets.get(key) ?? { refs: [], boards: 0, weightedUtil: 0, items: 0 };
     b.refs.push(rfq.no);
     b.boards += sheets;
@@ -600,12 +817,15 @@ export function runOptimizeBatchNesting(desk: AuthenticatedFactoryDeskPayload): 
   }
 
   if (buckets.size === 0) {
-    buckets.set("ENF 18mm 实木多层板（白橡直纹）", {
-      refs: ["BATCH-PREVIEW"],
-      boards: 24,
-      weightedUtil: 24 * 86.0,
-      items: 12,
-    });
+    buckets.set(
+      isDomesticCn ? "国标 GB/T 39600 ENF 18mm 实木多层板（暖白橡直纹）" : "ENF 18mm 实木多层板（白橡直纹）",
+      {
+        refs: [isDomesticCn ? "CN-BATCH-PREVIEW" : "BATCH-PREVIEW"],
+        boards: 18,
+        weightedUtil: 18 * 88.0,
+        items: 12,
+      },
+    );
   }
 
   const groups: BatchNestingGroup[] = [];
@@ -617,8 +837,8 @@ export function runOptimizeBatchNesting(desk: AuthenticatedFactoryDeskPayload): 
 
   for (const [materialKey, b] of buckets.entries()) {
     const beforeUtil = Math.round((b.weightedUtil / Math.max(1, b.boards)) * 10) / 10;
-    // 多单同色合单套料可填补尾板窄条余料：2 单以上平均提升 3.2–5.4% 利用率
-    const multiOrderBonus = b.refs.length >= 3 ? 4.8 : b.refs.length === 2 ? 3.6 : 1.4;
+    // 多单同色合单套料可填补尾板窄条余料：2 单以上平均提升 3.2–5.4% 利用率；单单跨柜体混排亦可提升 ~2.6%
+    const multiOrderBonus = b.refs.length >= 3 ? 4.8 : b.refs.length === 2 ? 3.6 : isDomesticCn ? 2.8 : 1.4;
     const afterUtil = Math.min(94.8, Math.round((beforeUtil + multiOrderBonus) * 10) / 10);
     const netUsedBoards = (b.boards * beforeUtil) / 100;
     const combinedBoards = Math.max(1, Math.min(b.boards, Math.ceil((netUsedBoards / afterUtil) * 100)));
@@ -649,6 +869,48 @@ export function runOptimizeBatchNesting(desk: AuthenticatedFactoryDeskPayload): 
   const estimatedMaterialSavingCny = totalSavedBoards * BOARD_UNIT_COST_CNY;
 
   const totalVolumeCbm = estimateCbmFromItems(totalItems, totalCombinedBoards);
+
+  if (isDomesticCn) {
+    const fill42mTruckPct = Math.min(100, Math.round((totalVolumeCbm / 18) * 100));
+    const fill68mTruckPct = Math.min(100, Math.round((totalVolumeCbm / 38) * 100));
+    const recommendedContainer: OptimizeBatchNestingResult["containerPlan"]["recommendedContainer"] =
+      totalVolumeCbm < 4.5
+        ? "国内专线零担"
+        : totalVolumeCbm <= 18
+        ? "4.2m 厢式货车 (18 CBM)"
+        : "6.8m 专车 (38 CBM)";
+
+    const loadingSequence = [
+      "① 车厢前部底层：摆放超长通顶柜立板（≥2100mm）与重型台面板，底部加垫珍珠棉防震条并以拉紧器固定防行车偏移",
+      "② 中段按空间安装动线分区：先装主卧/次卧柜体箱，后装餐边柜/玄关柜箱，每箱贴国内「空间-柜号」安装编码贴便于按序入户",
+      "③ 上层与车尾轻泡件防护：放柜门板、拉直器与五金包，四周加防撞护角与防雨缠绕膜，车尾预留师傅上门安装工具位",
+    ];
+
+    return {
+      tool: "optimize_batch_nesting",
+      fulfillmentMode: "domestic_cn",
+      analyzedOrderCount: activeOrders.length,
+      analyzedRfqCount: openRfqs.length,
+      totalSeparateBoards,
+      totalCombinedBoards,
+      totalSavedBoards,
+      avgBeforeUtilPct,
+      avgAfterUtilPct,
+      estimatedMaterialSavingCny,
+      groups,
+      containerPlan: {
+        mode: "domestic_cn",
+        totalVolumeCbm,
+        recommendedContainer,
+        fill20GpPct: 0,
+        fill40HqPct: 0,
+        fill42mTruckPct,
+        fill68mTruckPct,
+        loadingSequence,
+      },
+    };
+  }
+
   const fill20GpPct = Math.min(100, Math.round((totalVolumeCbm / 28) * 100));
   const fill40HqPct = Math.min(100, Math.round((totalVolumeCbm / 68) * 100));
   const recommendedContainer: OptimizeBatchNestingResult["containerPlan"]["recommendedContainer"] =
@@ -662,6 +924,7 @@ export function runOptimizeBatchNesting(desk: AuthenticatedFactoryDeskPayload): 
 
   return {
     tool: "optimize_batch_nesting",
+    fulfillmentMode: "export_overseas",
     analyzedOrderCount: activeOrders.length,
     analyzedRfqCount: openRfqs.length,
     totalSeparateBoards,
@@ -672,6 +935,7 @@ export function runOptimizeBatchNesting(desk: AuthenticatedFactoryDeskPayload): 
     estimatedMaterialSavingCny,
     groups,
     containerPlan: {
+      mode: "export_overseas",
       totalVolumeCbm,
       recommendedContainer,
       fill20GpPct,
@@ -682,7 +946,7 @@ export function runOptimizeBatchNesting(desk: AuthenticatedFactoryDeskPayload): 
 }
 
 /* ============================================================================
- * Tool 4: draft_bilingual_reply (中译英专业客商回复)
+ * Tool 4: draft_bilingual_reply (海外中译英专业回复 / 国内纯中文业主与工长沟通回复)
  * ========================================================================== */
 export function runDraftBilingualReply(params: {
   bossNote: string;
@@ -694,16 +958,61 @@ export function runDraftBilingualReply(params: {
   const destCode = normalizeDestCode(
     params.order?.destinationCountry ?? params.rfq?.market ?? params.rfq?.dest ?? params.group?.dest ?? "SG",
   );
+  const isDomesticCn = destCode === "CN";
   const targetRef = params.order?.id ?? params.rfq?.no ?? params.group?.id ?? "ORDER";
-  const rawNote = safeClean(params.bossNote || "确认升级 1.5mm PUR 防潮封边工艺，预计增加 3 天工期，价格维持原报价不变。");
+  const rawNote = safeClean(
+    params.bossNote ||
+      (isDomesticCn
+        ? "确认按国标 ENF 级同批次板材排产，预计 10 天内佛山专线直发入户，提前预约师傅上门复尺安装，原报价不变。"
+        : "确认升级 1.5mm PUR 防潮封边工艺，预计增加 3 天工期，价格维持原报价不变。"),
+  );
 
-  // 提取天数与关键工艺点，避免翻译篡改数字
+  // 提取天数与关键工艺点，避免篡改数字
   const dayMatch = rawNote.match(/(\d+)\s*天/);
   const extraDays = dayMatch ? Number(dayMatch[1]) : null;
   const mentionsPur = /pur|防潮|封边/i.test(rawNote);
   const mentionsKd = /拆装|kd|电梯|楼梯/i.test(rawNote);
   const mentionsSample = /色卡|小样|样品/i.test(rawNote);
   const mentionsSturdy = /防倾倒|sturdy|抗震|jis/i.test(rawNote);
+
+  if (isDomesticCn) {
+    const leadDays = params.order?.etaDays ?? params.rfq?.leadDays ?? params.group?.leadDays ?? 10;
+    const cnDetails: string[] = [];
+    if (mentionsPur) {
+      cnDetails.push("针对南方潮湿/日常防潮需求，本批次柜体已按 1.0mm PUR 防潮封边工艺排产，接缝严密不易受潮起皮");
+    }
+    if (mentionsKd) {
+      cnDetails.push("针对小区货梯轿厢高度限制，≥2100mm 超长板件将按拆装及双面护角加固方案发货，确保顺利进梯入户");
+    }
+    if (mentionsSample) {
+      cnDetails.push("正式开料前可免费顺丰寄送 ENF 级板材色卡与封边小样，供业主及工长现场比色确认");
+    }
+    if (extraDays !== null) {
+      cnDetails.push(`本次工艺/排期调整涉及约 ${extraDays} 天车间周期，原确认合同总价维持不变，不额外加收费用`);
+    } else {
+      cnDetails.push(`本批次采用国标 GB/T 39600 ENF 级同批次色号大板，预计 ${leadDays} 天内完成佛山车间质检出货`);
+    }
+    cnDetails.push("发货采用五层防撞纸箱+珍珠棉护角打包，走国内专线物流直接送货上门（贴分房安装编码贴，方便核对）");
+    cnDetails.push("排产前将与现场工长核对终版复尺尺寸，货到后安排合作安装师傅预约上门安装调试，并提供工厂质保与售后响应");
+
+    const chineseReply = `您好（业主 / 现场工长）！关于您的国内直发全屋定制批次（编号 ${targetRef}），向您同步最新排产与交付安排：\n${cnDetails.map((s) => `• ${s}。`).join("\n")}\n如现场工期或进梯时间有调整请随时告知，确认后我们按节点推进生产与预约安装。—— ${safeClean(params.factoryName)}`;
+
+    return {
+      tool: "draft_bilingual_reply",
+      isDomesticMode: true,
+      targetRef,
+      destinationCode: "CN",
+      bossNoteSanitized: rawNote,
+      chineseReply,
+      englishReply: "",
+      safetyChecks: [
+        "✓ 纯中文国内业主 / 工长直发沟通话术（无外贸英文模板）",
+        "✓ 零泄露工厂内部板材成本与毛利率",
+        "✓ 零篡改已确认合同金额与数字工期",
+        "✓ 零包含业主手机号/邮箱/门牌等敏感 PII",
+      ],
+    };
+  }
 
   const enDetails: string[] = [];
   const cnDetails: string[] = [];
@@ -740,6 +1049,7 @@ export function runDraftBilingualReply(params: {
 
   return {
     tool: "draft_bilingual_reply",
+    isDomesticMode: false,
     targetRef,
     destinationCode: destCode,
     bossNoteSanitized: rawNote,
@@ -759,6 +1069,9 @@ function formatDeterministicReply(result: FactoryAiToolResult): string {
     const topRisks = result.risks
       .map((r, i) => `${i + 1}. [${r.severity === "critical" ? "必改防返工" : r.severity === "warning" ? "重点提醒" : "建议复核"}] ${r.title}\n   → 车间动作：${r.workshopAction}`)
       .join("\n");
+    if (result.destinationCode === "CN") {
+      return `已完成 **${result.targetTitle}**（${result.auditTitle ?? "国内直发审单风险清单 · 中国大陆 CN"}，风险指数 ${result.riskScore}/100）的确定性国内直发审单：\n\n${topRisks}\n\n**建议车间排产交期**：${result.recommendedLeadDays} 天内完成 ENF 质检并安排国内专线入户安装。`;
+    }
     return `已完成 **${result.targetTitle}**（出口 ${result.destinationName}，风险指数 ${result.riskScore}/100）的确定性海外审单：\n\n${topRisks}\n\n**建议车间交期**：${result.recommendedLeadDays} 天内完成排产质检。`;
   }
   if (result.tool === "calculate_tiered_quote") {
@@ -766,9 +1079,12 @@ function formatDeterministicReply(result: FactoryAiToolResult): string {
     const tierLines = result.tiers
       .map(
         (t) =>
-          `• **${t.tierLabel}**：单户建议出厂价 **¥${t.unitBatchCny.toLocaleString("en")}**（${t.minHouseholds} 户合计 ¥${t.totalBatchCny.toLocaleString("en")}，预估毛利 ¥${t.estimatedGrossProfitPerHomeCny.toLocaleString("en")}/户，毛利率 ${t.estimatedMarginPct}%）`,
+          `• **${t.tierLabel}**：单户建议价 **¥${t.unitBatchCny.toLocaleString("en")}**（${t.minHouseholds} 户合计 ¥${t.totalBatchCny.toLocaleString("en")}，预估毛利 ¥${t.estimatedGrossProfitPerHomeCny.toLocaleString("en")}/户，毛利率 ${t.estimatedMarginPct}%）`,
       )
       .join("\n");
+    if (result.destinationCode === "CN") {
+      return `已基于 **${result.targetTitle}**（预估 ${result.estimatedSheets} 张 1220×2440 ENF 大板，${result.itemCount} 件）按目标毛利率 **${result.targetMarginPct}%** 完成佛山国内直发成本与三档团购报价核算：\n\n**单户直接成本明细**：板材 ¥${c.boardCostCny.toLocaleString("en")} + 五金 ¥${c.hardwareCostCny.toLocaleString("en")} + PUR 封边 ¥${c.edgeBandingCny.toLocaleString("en")} + CNC 人工 ¥${c.cncLaborCny.toLocaleString("en")} + 国内防撞护角打包与专线物流入户 ¥${(c.domesticPackAndLogisticsCny ?? 0).toLocaleString("en")} + 上门复尺安装 ¥${(c.domesticInstallCny ?? 0).toLocaleString("en")}（出口木架 ¥0，免出口熏蒸打包）= **¥${c.totalDirectCostCny.toLocaleString("en")}**\n\n${tierLines}`;
+    }
     return `已基于 **${result.targetTitle}**（预估 ${result.estimatedSheets} 张 1220×2440 大板，${result.itemCount} 件）按目标毛利率 **${result.targetMarginPct}%** 完成佛山出厂成本与三档阶梯报价核算：\n\n**单户直接成本明细**：板材 ¥${c.boardCostCny.toLocaleString("en")} + 五金 ¥${c.hardwareCostCny.toLocaleString("en")} + PUR 封边 ¥${c.edgeBandingCny.toLocaleString("en")} + CNC 人工 ¥${c.cncLaborCny.toLocaleString("en")} + 出口木架 ¥${c.exportCrateCny.toLocaleString("en")} = **¥${c.totalDirectCostCny.toLocaleString("en")}**\n\n${tierLines}`;
   }
   if (result.tool === "optimize_batch_nesting") {
@@ -779,7 +1095,13 @@ function formatDeterministicReply(result: FactoryAiToolResult): string {
           `• **${g.materialKey}**（合并 ${g.orderRefs.join(" + ")}）：由 ${g.separateBoards} 张降至 ${g.combinedBoards} 张，**省 ${g.savedBoards} 张大板**（利用率 ${g.beforeUtilPct}% → ${g.afterUtilPct}%，省料 ¥${g.materialSavingCny.toLocaleString("en")}）`,
       )
       .join("\n");
+    if (cp.mode === "domestic_cn") {
+      return `已扫描本厂国内直发 **${result.analyzedOrderCount} 笔在产订单 + ${result.analyzedRfqCount} 笔待回价询价**，完成同色 ENF 大板合单套料与国内货车配载优化：\n\n${groupLines}\n\n**国内货车配载测算**：本批合并预估体积 **${cp.totalVolumeCbm} CBM**，建议采用 **${cp.recommendedContainer}**（4.2m 厢货装载率 ${cp.fill42mTruckPct ?? 0}% / 6.8m 专车装载率 ${cp.fill68mTruckPct ?? 0}%）。`;
+    }
     return `已扫描本厂 **${result.analyzedOrderCount} 笔在产订单 + ${result.analyzedRfqCount} 笔待回价询价**，完成多单同色合单套料与装柜优化：\n\n${groupLines}\n\n**装柜测算**：本批合并预估体积 **${cp.totalVolumeCbm} CBM**，建议采用 **${cp.recommendedContainer}**（20GP 装载率 ${cp.fill20GpPct}% / 40HQ 装载率 ${cp.fill40HqPct}%）。`;
+  }
+  if (result.destinationCode === "CN") {
+    return `已生成专业、清晰的国内业主 / 工长纯中文沟通回复（已核验零泄露内部成本、零篡改合同金额）：\n\n${result.chineseReply}`;
   }
   return `已将车间说明转化为专业、礼貌的中英双语海外客商回复（已核验零泄露内部成本、零篡改合同金额）：\n\n**中文版**：\n${result.chineseReply}\n\n**English Version**：\n${result.englishReply}`;
 }
@@ -821,20 +1143,36 @@ export async function runFactoryAiCopilot(
   } else if (toolName === "calculate_tiered_quote") {
     const margin = parseMarginFromMessage(req.message, req.targetMarginPct);
     toolResult = runCalculateTieredQuote({
-      rfq: req.rfqNo ? selectedRfq : !req.groupId && selectedRfq ? selectedRfq : null,
-      group: req.groupId ? selectedGroup : !selectedRfq ? selectedGroup : null,
-      order: !selectedRfq && !selectedGroup ? selectedOrder : null,
+      rfq: req.rfqNo ? selectedRfq : !req.groupId && !req.orderId && selectedRfq ? selectedRfq : null,
+      group: req.groupId ? selectedGroup : !req.rfqNo && !req.orderId && !selectedRfq ? selectedGroup : null,
+      order: req.orderId ? selectedOrder : !selectedRfq && !selectedGroup ? selectedOrder : null,
       targetMarginPct: margin,
     });
   } else if (toolName === "optimize_batch_nesting") {
-    toolResult = runOptimizeBatchNesting(desk);
+    toolResult = runOptimizeBatchNesting(desk, {
+      focusOrder: req.orderId ? selectedOrder : null,
+      focusRfq: req.rfqNo ? selectedRfq : null,
+      focusGroup: req.groupId ? selectedGroup : null,
+      message: req.message,
+    });
   } else {
-    const bossNote = req.bossNote?.trim() || req.message?.trim() || "告诉新加坡客户换 PUR 封边防潮需要多 3 天，价格不变";
+    const replyOrder = req.orderId ? selectedOrder : null;
+    const replyRfq = req.rfqNo ? selectedRfq : !req.orderId ? selectedRfq : null;
+    const replyGroup = req.groupId ? selectedGroup : null;
+    const replyDest = normalizeDestCode(
+      replyOrder?.destinationCountry ?? replyRfq?.market ?? replyRfq?.dest ?? replyGroup?.dest ?? "SG",
+    );
+    const bossNote =
+      req.bossNote?.trim() ||
+      req.message?.trim() ||
+      (replyDest === "CN"
+        ? "确认按国标 ENF 级同批次大板排产，10 天内佛山专线直发入户，提前预约师傅上门复尺安装，原报价不变"
+        : "告诉新加坡客户换 PUR 封边防潮需要多 3 天，价格不变");
     toolResult = runDraftBilingualReply({
       bossNote,
-      order: req.orderId ? selectedOrder : null,
-      rfq: req.rfqNo ? selectedRfq : !req.orderId ? selectedRfq : null,
-      group: req.groupId ? selectedGroup : null,
+      order: replyOrder,
+      rfq: replyRfq,
+      group: replyGroup,
       factoryName: session.factory.name,
     });
   }
@@ -848,12 +1186,12 @@ export async function runFactoryAiCopilot(
   if (!req.skipLlm && cfg.apiKey) {
     try {
       const systemPrompt = [
-        "你是「看山工厂 AI 副驾」，专为广东佛山定制家具出口工厂（厂长/报价员/拆单师傅）服务。",
+        "你是「看山工厂 AI 副驾」，专为广东佛山定制家具合作工厂（厂长/报价员/拆单师傅）服务，同时支持海外出口单与「国内直发 CN」批次。",
         "严格纪律：",
-        "1. 你只能基于下方提供的【确定性引擎核定结果 JSON】做中文车间语言解读、行动排序或专业中英双语润色。",
+        "1. 你只能基于下方提供的【确定性引擎核定结果 JSON】做中文车间语言解读、行动排序或客商回复润色；国内直发单严禁编造 ISPM-15 出口熏蒸、海运柜型或外贸英文模板。",
         "2. 严禁修改、猜测或编造任何金额（CNY）、毛利率（%）、板材张数、利用率（%）、体积（CBM）或尺寸（mm），所有数字必须与 JSON 100% 一致。",
-        "3. 严格遵守跨境零 PII 隔离，绝不编造或索要业主姓名、电话、邮箱或门牌地址。",
-        "4. 输出简洁、结构清晰、可直接给佛山车间师傅或外贸跟单照做，控制在 220–360 字以内。",
+        "3. 严格遵守零 PII 隔离，绝不编造或索要业主姓名、电话、邮箱或门牌地址。",
+        "4. 输出简洁、结构清晰、可直接给佛山车间师傅或跟单照做，控制在 220–360 字以内。",
         `当前登录角色：${FACTORY_ROLE_LABELS[session.member.role]}（${session.permissions.canQuote ? "有报价权" : "仅排产只读，不可提交报价"}）。`,
         `当前工厂：${safeClean(session.factory.name)}（${safeClean(session.factory.city)}）。`,
       ].join("\n");
@@ -990,9 +1328,17 @@ export function buildCutlistFromLines(
     boardSpec:
       code === "US"
         ? "CARB-P2 18mm 北美环保实木多层板"
+        : code === "CN"
+        ? "国标 GB/T 39600 ENF 级 18mm 实木多层板（同批次色号）+ 9mm 背板"
         : "ENF 级 18mm 实木多层板（白橡直纹）+ 9mm 背板",
-    hardwareSummary: `百隆缓冲铰链 × ${totalItems * 4} · 静音三节导轨 × ${totalItems * 2} · ${code === "US" ? "STURDY 防倾倒锚固 × 4" : "防倾倒壁挂拉码 × 4"}`,
-    packagingNote: `按「${safeClean(batchTag)}」脱敏分箱贴标，配 ISPM-15 免熏蒸夹板木架与防潮干燥剂（当前工序：${FACTORY_ORDER_STAGE_LABELS.confirmed}）`,
+    hardwareSummary:
+      code === "CN"
+        ? `百隆缓冲铰链 × ${totalItems * 4} · 静音三节导轨 × ${totalItems * 2} · 柜门拉直器与阻尼消音垫 × 4`
+        : `百隆缓冲铰链 × ${totalItems * 4} · 静音三节导轨 × ${totalItems * 2} · ${code === "US" ? "STURDY 防倾倒锚固 × 4" : "防倾倒壁挂拉码 × 4"}`,
+    packagingNote:
+      code === "CN"
+        ? `按「${safeClean(batchTag)}」国内分房安装编码贴标，五层防撞纸箱 + 珍珠棉护角，专线物流入户并预约上门安装（当前工序：${FACTORY_ORDER_STAGE_LABELS.confirmed}）`
+        : `按「${safeClean(batchTag)}」脱敏分箱贴标，配 ISPM-15 免熏蒸夹板木架与防潮干燥剂（当前工序：${FACTORY_ORDER_STAGE_LABELS.confirmed}）`,
     panels,
   };
 }

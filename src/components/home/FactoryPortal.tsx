@@ -59,6 +59,46 @@ const FACTORY_ORDER_STAGE_LABELS: Record<FactoryOrderStage, string> = {
   shipped: "已装船出海",
 };
 
+const FACTORY_ORDER_STAGE_LABELS_CN: Record<FactoryOrderStage, string> = {
+  confirmed: "已确认",
+  cutting: "开料下料",
+  edge_banding: "封边打孔",
+  qc_passed: "质检通过",
+  packed: "专线发运",
+  shipped: "安装验收",
+};
+
+function isDomesticDest(code?: string | null): boolean {
+  const s = (code ?? "").trim().toUpperCase();
+  if (s === "CN") return true;
+  if (/香港|澳门|HK|MO/i.test(code ?? "")) return false;
+  return /中国大陆|大陆|国内|深圳|广州|北京|上海|杭州|成都/.test(code ?? "");
+}
+
+function stageLabelFor(stage: FactoryOrderStage, dest?: string | null): string {
+  return isDomesticDest(dest) ? FACTORY_ORDER_STAGE_LABELS_CN[stage] : FACTORY_ORDER_STAGE_LABELS[stage];
+}
+
+function DestBadge({ code, lg = false }: { code: string; lg?: boolean }) {
+  if (isDomesticDest(code)) {
+    return (
+      <span
+        className={`fp2-dest-code${lg ? " lg" : ""}`}
+        data-testid="cn-domestic-badge"
+        style={{
+          background: "linear-gradient(135deg, #0d9488 0%, #0284c7 100%)",
+          color: "#ffffff",
+          letterSpacing: "0.02em",
+          whiteSpace: "nowrap",
+        }}
+      >
+        国内直发 CN
+      </span>
+    );
+  }
+  return <span className={`fp2-dest-code${lg ? " lg" : ""}`}>{code}</span>;
+}
+
 type PortalTab = "overview" | "rfqs" | "orders" | "team" | "profile";
 type StatusFilter = "all" | "new" | "quoted" | "accepted" | "urgent";
 
@@ -83,6 +123,7 @@ const TAG_KEY = {
 } as const;
 
 const PORT_OPTIONS = [
+  { code: "CN", label: "CN 国内直发（全国专线入户）" },
   { code: "SG", label: "新加坡 SG" },
   { code: "MY", label: "马来西亚 MY" },
   { code: "AU", label: "澳大利亚 AU" },
@@ -153,14 +194,48 @@ function nextStageOf(stage: FactoryOrderStage): FactoryOrderStage | null {
   return idx >= 0 && idx < FACTORY_ORDER_STAGES.length - 1 ? FACTORY_ORDER_STAGES[idx + 1] : null;
 }
 
-/** 确定性客户端佛山出厂成本拆分模型（用于报价页实时毛利滑块试算） */
-function computeClientCostModel(targetCny: number, qty: number, marginPct: number) {
+/** 确定性客户端佛山出厂成本拆分模型（用于报价页实时毛利滑块试算，区分国内直发 vs 海外出口） */
+function computeClientCostModel(targetCny: number, qty: number, marginPct: number, isDomestic = false) {
   const safeTarget = Math.max(2000, targetCny || qty * 1800);
   const estSheets = Math.max(4, Math.ceil(qty * 2.15));
   const rawBoard = estSheets * 245;
   const rawHardware = qty * 165;
   const rawEdge = estSheets * 42;
   const rawLabor = estSheets * 95 + qty * 60;
+
+  if (isDomestic) {
+    const rawPackLogistics = 320 + qty * 58;
+    const rawInstall = 450 + estSheets * 45;
+    const rawSum = rawBoard + rawHardware + rawEdge + rawLabor + rawPackLogistics + rawInstall;
+    const blended = Math.round(rawSum * 0.45 + safeTarget * 0.68 * 0.55);
+    const k = blended / Math.max(1, rawSum);
+    const board = Math.round(rawBoard * k);
+    const hardware = Math.round(rawHardware * k);
+    const edge = Math.round(rawEdge * k);
+    const labor = Math.round(rawLabor * k);
+    const domesticPackLogistics = Math.max(360, Math.round(rawPackLogistics * k));
+    const domesticInstall = Math.max(460, blended - board - hardware - edge - labor - domesticPackLogistics);
+    const directCost = board + hardware + edge + labor + domesticPackLogistics + domesticInstall;
+    const recExFactory = Math.round(directCost / (1 - marginPct / 100));
+    const grossProfit = recExFactory - directCost;
+    const deltaVsTargetPct = Math.round(((recExFactory - safeTarget) / safeTarget) * 100);
+    return {
+      isDomestic: true,
+      estSheets,
+      board,
+      hardware,
+      edge,
+      labor,
+      crate: 0,
+      domesticPackLogistics,
+      domesticInstall,
+      directCost,
+      recExFactory,
+      grossProfit,
+      deltaVsTargetPct,
+    };
+  }
+
   const rawCrate = 420 + qty * 48;
   const rawSum = rawBoard + rawHardware + rawEdge + rawLabor + rawCrate;
   const blended = Math.round(rawSum * 0.45 + safeTarget * 0.68 * 0.55);
@@ -175,12 +250,15 @@ function computeClientCostModel(targetCny: number, qty: number, marginPct: numbe
   const grossProfit = recExFactory - directCost;
   const deltaVsTargetPct = Math.round(((recExFactory - safeTarget) / safeTarget) * 100);
   return {
+    isDomestic: false,
     estSheets,
     board,
     hardware,
     edge,
     labor,
     crate,
+    domesticPackLogistics: 0,
+    domesticInstall: 0,
     directCost,
     recExFactory,
     grossProfit,
@@ -202,20 +280,23 @@ function InlineRfqQuoteForm({
   onSubmitted: () => Promise<void>;
   onCancel: () => void;
 }) {
+  const isDomestic = isDomesticDest(rfq.market) || isDomesticDest(rfq.dest);
   const [prices, setPrices] = useState<Record<string, string>>(() =>
     Object.fromEntries(
       rfq.lines.map((l) => [l.id, String(prefillPrices?.[l.id] ?? l.target)]),
     ),
   );
   const [taxMode, setTaxMode] = useState<TaxMode>(rfq.quote?.taxMode ?? template?.taxMode ?? "ex_tax");
-  const [cratingCny, setCratingCny] = useState("480");
-  const [deliveryCny, setDeliveryCny] = useState("260");
-  const [customCny, setCustomCny] = useState("0");
+  const [cratingCny, setCratingCny] = useState(isDomestic ? "0" : "480");
+  const [deliveryCny, setDeliveryCny] = useState(isDomestic ? "480" : "260");
+  const [customCny, setCustomCny] = useState(isDomestic ? "680" : "0");
   const [leadDays, setLeadDays] = useState(String(rfq.quote?.leadDays ?? rfq.leadDays));
   const [deposit, setDeposit] = useState(String(template?.deposit ?? 30));
   const [validDays, setValidDays] = useState(String(template?.validDays ?? 20));
   const [packaging, setPackaging] = useState(
-    template?.packaging ?? "五层瓦楞纸箱 + 珍珠棉护角 + ISPM-15 免熏蒸夹板木架",
+    isDomestic
+      ? "五层防撞纸箱 + 珍珠棉护角 + 分房安装编码贴（国内专线入户，预约师傅上门安装）"
+      : template?.packaging ?? "五层瓦楞纸箱 + 珍珠棉护角 + ISPM-15 免熏蒸夹板木架",
   );
   const [notes, setNotes] = useState(template?.notes ?? "");
   const [saveTemplate, setSaveTemplate] = useState(false);
@@ -320,15 +401,15 @@ function InlineRfqQuoteForm({
       </div>
 
       <div className="fp-grid-3">
-        <label className="field"><span>打木架 / 加固费（元）</span><input type="number" min={0} value={cratingCny} onChange={(e) => setCratingCny(e.target.value)} /></label>
-        <label className="field"><span>送集货仓短驳费（元）</span><input type="number" min={0} value={deliveryCny} onChange={(e) => setDeliveryCny(e.target.value)} /></label>
-        <label className="field"><span>改尺 / 认证附加费（元）</span><input type="number" min={0} value={customCny} onChange={(e) => setCustomCny(e.target.value)} /></label>
+        <label className="field"><span>{isDomestic ? "防撞护角打包费（元）" : "打木架 / 加固费（元）"}</span><input type="number" min={0} value={cratingCny} onChange={(e) => setCratingCny(e.target.value)} /></label>
+        <label className="field"><span>{isDomestic ? "国内专线物流入户费（元）" : "送集货仓短驳费（元）"}</span><input type="number" min={0} value={deliveryCny} onChange={(e) => setDeliveryCny(e.target.value)} /></label>
+        <label className="field"><span>{isDomestic ? "上门复尺安装预估（元）" : "改尺 / 认证附加费（元）"}</span><input type="number" min={0} value={customCny} onChange={(e) => setCustomCny(e.target.value)} /></label>
         <label className="field"><span>生产交期（天）</span><input type="number" min={1} value={leadDays} onChange={(e) => setLeadDays(e.target.value)} /></label>
         <label className="field"><span>定金比例（%）</span><input type="number" min={0} max={100} value={deposit} onChange={(e) => setDeposit(e.target.value)} /></label>
         <label className="field"><span>报价有效期（天）</span><input type="number" min={1} value={validDays} onChange={(e) => setValidDays(e.target.value)} /></label>
       </div>
 
-      <label className="field"><span>出口包装方案</span><input value={packaging} onChange={(e) => setPackaging(e.target.value)} maxLength={240} /></label>
+      <label className="field"><span>{isDomestic ? "国内直发包装与安装方案" : "出口包装方案"}</span><input value={packaging} onChange={(e) => setPackaging(e.target.value)} maxLength={240} /></label>
       <label className="field"><span>报价备注（可选）</span><input value={notes} onChange={(e) => setNotes(e.target.value)} maxLength={300} placeholder="如：可免费寄色卡小样，确认图纸后排产" /></label>
 
       <div className="fr-total-bar">
@@ -586,6 +667,7 @@ export default function FactoryPortal({
   // RFQ & Group Master-Detail state
   const [statusFilter, setStatusFilter] = useState<StatusFilter>("all");
   const [destFilter, setDestFilter] = useState("all");
+  const [overviewDestFilter, setOverviewDestFilter] = useState("all");
   const [query, setQuery] = useState("");
   const [selectedRfqNo, setSelectedRfqNo] = useState<string | null>(initialDesk?.rfqs[0]?.no ?? null);
   const [marginPct, setMarginPct] = useState(25);
@@ -663,7 +745,20 @@ export default function FactoryPortal({
   const groups = useMemo(() => desk?.groups ?? [], [desk]);
   const orders = useMemo(() => desk?.orders ?? [], [desk]);
 
-  const dests = useMemo(() => [...new Set(rfqs.map((r) => r.dest))], [rfqs]);
+  const dests = useMemo(
+    () => [...new Set(rfqs.map((r) => r.dest))].filter((d) => !isDomesticDest(d)),
+    [rfqs],
+  );
+  const overviewOrderDests = useMemo(
+    () => [...new Set(orders.map((o) => o.destinationCountry))].filter((c) => !isDomesticDest(c)),
+    [orders],
+  );
+  const filteredOverviewOrders = useMemo(() => {
+    const sorted = [...orders].sort((a, b) => (a.etaDays ?? 99) - (b.etaDays ?? 99));
+    if (overviewDestFilter === "all") return sorted;
+    if (overviewDestFilter === "CN") return sorted.filter((o) => isDomesticDest(o.destinationCountry));
+    return sorted.filter((o) => o.destinationCountry === overviewDestFilter);
+  }, [orders, overviewDestFilter]);
   const rfqCounts = useMemo(
     () => ({
       all: rfqs.length,
@@ -679,7 +774,11 @@ export default function FactoryPortal({
     return rfqs.filter((r) => {
       if (statusFilter === "urgent" && r.urgency !== "late" && r.urgency !== "tight") return false;
       if (statusFilter !== "all" && statusFilter !== "urgent" && r.status !== statusFilter) return false;
-      if (destFilter !== "all" && r.dest !== destFilter) return false;
+      if (destFilter === "CN") {
+        if (!isDomesticDest(r.market) && !isDomesticDest(r.dest)) return false;
+      } else if (destFilter !== "all" && r.dest !== destFilter) {
+        return false;
+      }
       if (q) {
         const hay = `${r.no} ${r.dest} ${r.estate ?? ""} ${r.lines.map((l) => `${l.id} ${l.nameCN}`).join(" ")}`.toLowerCase();
         if (!hay.includes(q)) return false;
@@ -859,7 +958,7 @@ export default function FactoryPortal({
       setOrderNotes((m) => ({ ...m, [order.id]: "" }));
       setOrderMessage({
         type: "ok",
-        text: `订单「${order.title}」已更新至「${FACTORY_ORDER_STAGE_LABELS[toStage]}」并记入车间审计日志。`,
+        text: `订单「${order.title}」已更新至「${stageLabelFor(toStage, order.destinationCountry)}」并记入车间审计日志。`,
       });
     } catch (err) {
       setOrderMessage({ type: "error", text: (err as Error).message });
@@ -1088,14 +1187,17 @@ export default function FactoryPortal({
       title: ord.title,
       destinationCountry: ord.destinationCountry,
       itemCount: ord.itemCount,
-      stageLabel: FACTORY_ORDER_STAGE_LABELS[ord.stage],
+      stageLabel: stageLabelFor(ord.stage, ord.destinationCountry),
       boardCount: ord.cutlistSummary.boardCount,
       utilizationPct: ord.cutlistSummary.utilizationPct,
       etaDays: ord.etaDays,
     })),
   });
 
-  const activeCostModel = activeRfq ? computeClientCostModel(activeRfq.targetCny, activeRfq.qty, marginPct) : null;
+  const activeRfqIsDomestic = activeRfq ? isDomesticDest(activeRfq.market) || isDomesticDest(activeRfq.dest) : false;
+  const activeCostModel = activeRfq
+    ? computeClientCostModel(activeRfq.targetCny, activeRfq.qty, marginPct, activeRfqIsDomestic)
+    : null;
 
   return (
     <div className="fp2-shell">
@@ -1311,56 +1413,81 @@ export default function FactoryPortal({
                 <section className="fp2-panel">
                   <div className="fp2-panel-head">
                     <h3>紧急交期倒计时 &amp; 排产动态</h3>
-                    <button type="button" className="fp2-link-btn" onClick={() => setTab("orders")}>
-                      进入 MES 排产中心 →
-                    </button>
+                    <div className="row-gap">
+                      <select
+                        value={overviewDestFilter}
+                        onChange={(e) => setOverviewDestFilter(e.target.value)}
+                        aria-label="总览按目的地筛选"
+                        data-testid="overview-dest-filter"
+                      >
+                        <option value="all">全部目的地</option>
+                        <option value="CN">CN 国内直发（全国专线入户）</option>
+                        {overviewOrderDests.map((code) => (
+                          <option key={code} value={code}>
+                            {code} 海外出口
+                          </option>
+                        ))}
+                      </select>
+                      <button type="button" className="fp2-link-btn" onClick={() => setTab("orders")}>
+                        进入 MES 排产中心 →
+                      </button>
+                    </div>
                   </div>
                   <div className="fp2-urgent-list">
-                    {[...orders]
-                      .sort((a, b) => (a.etaDays ?? 99) - (b.etaDays ?? 99))
-                      .map((ord) => {
-                        const urgent = (ord.etaDays ?? 20) <= 7;
-                        return (
-                          <div
-                            key={ord.id}
-                            className="fp2-urgent-row"
-                            onClick={() => {
-                              setSelectedOrderId(ord.id);
-                              setTab("orders");
-                            }}
-                          >
-                            <div className="fp2-urgent-left">
-                              <span className="fp2-dest-code">{ord.destinationCountry}</span>
-                              <div>
-                                <b>{ord.title}</b>
-                                <small>
-                                  <code>{ord.id}</code> · {ord.cutlistSummary.boardCount} 张板 · 利用率 {ord.cutlistSummary.utilizationPct}%
-                                </small>
-                              </div>
-                            </div>
-                            <div className="fp2-urgent-right">
-                              <span className="fp2-stage-pill">{FACTORY_ORDER_STAGE_LABELS[ord.stage]}</span>
-                              <span className={`fp2-eta-pill ${urgent ? "urgent" : ""}`}>
-                                {ord.etaDays !== null ? `距交货 ${ord.etaDays} 天` : "排期中"}
-                              </span>
+                    {filteredOverviewOrders.map((ord) => {
+                      const urgent = (ord.etaDays ?? 20) <= 7;
+                      return (
+                        <div
+                          key={ord.id}
+                          className="fp2-urgent-row"
+                          onClick={() => {
+                            setSelectedOrderId(ord.id);
+                            setTab("orders");
+                          }}
+                        >
+                          <div className="fp2-urgent-left">
+                            <DestBadge code={ord.destinationCountry} />
+                            <div>
+                              <b>{ord.title}</b>
+                              <small>
+                                <code>{ord.id}</code> · {ord.cutlistSummary.boardCount} 张板 · 利用率 {ord.cutlistSummary.utilizationPct}%
+                              </small>
                             </div>
                           </div>
-                        );
-                      })}
+                          <div className="fp2-urgent-right">
+                            <span className="fp2-stage-pill">{stageLabelFor(ord.stage, ord.destinationCountry)}</span>
+                            <span className={`fp2-eta-pill ${urgent ? "urgent" : ""}`}>
+                              {ord.etaDays !== null ? `距交货 ${ord.etaDays} 天` : "排期中"}
+                            </span>
+                          </div>
+                        </div>
+                      );
+                    })}
+                    {filteredOverviewOrders.length === 0 && (
+                      <div className="fp2-empty">当前筛选条件下暂无排产批次。</div>
+                    )}
                   </div>
                 </section>
 
                 <section className="fp2-panel">
                   <div className="fp2-panel-head">
-                    <h3>出口目的国分布 &amp; 看山师傅待办</h3>
+                    <h3>国内外市场分布 &amp; 看山师傅待办</h3>
                     <span className="fp2-muted-xs">覆盖 {exportCountryDist.length || factory.supportedPorts.length} 个市场</span>
                   </div>
                   <div className="fp2-country-bars">
                     {exportCountryDist.map((c) => (
                       <div key={c.code} className="fp2-country-row">
-                        <span className="fp2-dest-code">{c.code}</span>
+                        <DestBadge code={c.code} />
                         <div className="fp2-country-track">
-                          <div className="fp2-country-fill" style={{ width: `${Math.max(12, c.pct)}%` }} />
+                          <div
+                            className="fp2-country-fill"
+                            style={{
+                              width: `${Math.max(12, c.pct)}%`,
+                              ...(isDomesticDest(c.code)
+                                ? { background: "linear-gradient(90deg, #0d9488 0%, #0284c7 100%)" }
+                                : {}),
+                            }}
+                          />
                         </div>
                         <b className="fp2-mono">{c.count} 笔 ({c.pct}%)</b>
                       </div>
@@ -1433,12 +1560,16 @@ export default function FactoryPortal({
                 </div>
 
                 <div className="fp2-toolbar-right">
-                  {dests.length > 1 && (
-                    <select value={destFilter} onChange={(e) => setDestFilter(e.target.value)} aria-label="按目的地筛选">
-                      <option value="all">全部目的地</option>
-                      {dests.map((d) => <option key={d} value={d}>{d}</option>)}
-                    </select>
-                  )}
+                  <select
+                    value={destFilter}
+                    onChange={(e) => setDestFilter(e.target.value)}
+                    aria-label="按目的地筛选"
+                    data-testid="rfq-dest-filter"
+                  >
+                    <option value="all">全部目的地</option>
+                    <option value="CN">CN 国内直发（全国专线入户）</option>
+                    {dests.map((d) => <option key={d} value={d}>{d}</option>)}
+                  </select>
                   <input
                     type="search"
                     value={query}
@@ -1480,7 +1611,7 @@ export default function FactoryPortal({
                             }}
                           >
                             <div className="fp2-queue-top">
-                              <span className="fp2-dest-code">{r.market}</span>
+                              <DestBadge code={r.market} />
                               <b className="fp2-mono">{r.no}</b>
                               <span className={`chip ${STATUS_META[r.status][1]}`}>{STATUS_META[r.status][0]}</span>
                             </div>
@@ -1533,14 +1664,19 @@ export default function FactoryPortal({
                       <div className="fd-rfq-head">
                         <div>
                           <div className="fp2-detail-title-row">
-                            <span className="fp2-dest-code lg">{activeRfq.market}</span>
+                            <DestBadge code={activeRfq.market} lg />
                             <b>{activeRfq.no}</b>
                             <span className={`chip ${STATUS_META[activeRfq.status][1]}`}>{STATUS_META[activeRfq.status][0]}</span>
                             {activeRfq.quote?.revision && activeRfq.quote.revision > 1 && <span className="chip plain">修订 v{activeRfq.quote.revision}</span>}
                             {activeRfq.diff && <span className="chip risk">{activeRfq.diff.removedOrder ? "方案已移除" : "需求有变动"}</span>}
                           </div>
                           <div className="muted small">
-                            送往{activeRfq.dest}{activeRfq.estate ? ` · ${activeRfq.estate}` : ""} · {fmtDate(activeRfq.issuedAt)} 发出 · 最晚交集货仓 {activeRfq.latestWarehouse ?? "待定"}
+                            {activeRfqIsDomestic ? "国内直发 · " : "送往"}
+                            {activeRfq.dest}
+                            {activeRfq.estate ? ` · ${activeRfq.estate}` : ""} · {fmtDate(activeRfq.issuedAt)} 发出 ·{" "}
+                            {activeRfqIsDomestic
+                              ? `预计专线发出 ${activeRfq.latestWarehouse ?? "排期中"}`
+                              : `最晚交集货仓 ${activeRfq.latestWarehouse ?? "待定"}`}
                           </div>
                         </div>
 
@@ -1613,8 +1749,16 @@ export default function FactoryPortal({
                         <div className="fp2-margin-calc" data-testid="factory-margin-calculator">
                           <div className="fp2-margin-head">
                             <div>
-                              <h4>佛山工厂出厂成本 &amp; 毛利率实时试算器</h4>
-                              <small>按 {activeCostModel.estSheets} 张 1220×2440 ENF 大板 + PUR 防潮封边 + ISPM-15 出口木架核算</small>
+                              <h4>
+                                {activeCostModel.isDomestic
+                                  ? "佛山工厂国内直发成本 & 毛利率实时试算器"
+                                  : "佛山工厂出厂成本 & 毛利率实时试算器"}
+                              </h4>
+                              <small>
+                                {activeCostModel.isDomestic
+                                  ? `按 ${activeCostModel.estSheets} 张 1220×2440 ENF 大板 + PUR 防潮封边 + 防撞打包专线入户与上门安装核算（免出口木架）`
+                                  : `按 ${activeCostModel.estSheets} 张 1220×2440 ENF 大板 + PUR 防潮封边 + ISPM-15 出口木架核算`}
+                              </small>
                             </div>
                             <label className="fp2-margin-slider">
                               <span>目标毛利率 <b className="fp2-mono">{marginPct}%</b></span>
@@ -1635,9 +1779,18 @@ export default function FactoryPortal({
                             <div><small>品牌五金</small><b className="fp2-mono">{yuan(activeCostModel.hardware)}</b></div>
                             <div><small>PUR 封边</small><b className="fp2-mono">{yuan(activeCostModel.edge)}</b></div>
                             <div><small>CNC 人工</small><b className="fp2-mono">{yuan(activeCostModel.labor)}</b></div>
-                            <div><small>出口木架</small><b className="fp2-mono">{yuan(activeCostModel.crate)}</b></div>
+                            {activeCostModel.isDomestic ? (
+                              <>
+                                <div><small>防撞打包+专线入户</small><b className="fp2-mono">{yuan(activeCostModel.domesticPackLogistics)}</b></div>
+                                <div><small>上门安装预估</small><b className="fp2-mono">{yuan(activeCostModel.domesticInstall)}</b></div>
+                              </>
+                            ) : (
+                              <div><small>出口木架</small><b className="fp2-mono">{yuan(activeCostModel.crate)}</b></div>
+                            )}
                             <div className="accent">
-                              <small>建议出厂价（毛利 {yuan(activeCostModel.grossProfit)}）</small>
+                              <small>
+                                {activeCostModel.isDomestic ? "建议直发价" : "建议出厂价"}（毛利 {yuan(activeCostModel.grossProfit)}）
+                              </small>
                               <b className="fp2-mono">{yuan(activeCostModel.recExFactory)}</b>
                             </div>
                           </div>
@@ -1874,8 +2027,8 @@ export default function FactoryPortal({
                             onClick={() => setSelectedOrderId(ord.id)}
                           >
                             <div className="fp2-queue-top">
-                              <span className="fp2-dest-code">{ord.destinationCountry}</span>
-                              <span className="fp2-stage-pill">{FACTORY_ORDER_STAGE_LABELS[ord.stage]}</span>
+                              <DestBadge code={ord.destinationCountry} />
+                              <span className="fp2-stage-pill">{stageLabelFor(ord.stage, ord.destinationCountry)}</span>
                               {ord.etaDays !== null && (
                                 <span className={`fp2-eta-mini ${ord.etaDays <= 7 ? "urgent" : ""}`}>
                                   {ord.etaDays}天
@@ -1896,6 +2049,7 @@ export default function FactoryPortal({
                   {/* RIGHT: Interactive CNC Nesting + MES Inspection Workspace */}
                   {activeOrder && (() => {
                     const ord = activeOrder;
+                    const ordIsDomestic = isDomesticDest(ord.destinationCountry);
                     const stageIdx = FACTORY_ORDER_STAGES.indexOf(ord.stage);
                     const nextStage = nextStageOf(ord.stage);
                     const isBusy = orderBusyId === ord.id;
@@ -1908,9 +2062,9 @@ export default function FactoryPortal({
                         <div className="fp2-mes-head">
                           <div>
                             <div className="fp2-detail-title-row">
-                              <span className="fp2-dest-code lg">{ord.destinationCountry}</span>
+                              <DestBadge code={ord.destinationCountry} lg />
                               <h3>{ord.title}</h3>
-                              <span className="chip ok">{FACTORY_ORDER_STAGE_LABELS[ord.stage]}</span>
+                              <span className="chip ok">{stageLabelFor(ord.stage, ord.destinationCountry)}</span>
                             </div>
                             <div className="fp2-muted-xs">
                               批次 <code>{ord.id}</code>
@@ -1927,7 +2081,7 @@ export default function FactoryPortal({
                               className="fp2-btn secondary sm"
                               onClick={() => openAiWithTool("audit_overseas_order")}
                             >
-                              ✨ AI 审工艺防返工
+                              {ordIsDomestic ? "✨ AI 国内审单防返工" : "✨ AI 审工艺防返工"}
                             </button>
                             <a
                               className="fp2-btn secondary sm"
@@ -1948,7 +2102,7 @@ export default function FactoryPortal({
                               return (
                                 <li key={st} className={`fp-step ${stateClass}`}>
                                   <span className="fp-step-dot">{idx < stageIdx ? "✓" : idx + 1}</span>
-                                  <span className="fp-step-label">{FACTORY_ORDER_STAGE_LABELS[st]}</span>
+                                  <span className="fp-step-label">{stageLabelFor(st, ord.destinationCountry)}</span>
                                 </li>
                               );
                             })}
@@ -1961,7 +2115,11 @@ export default function FactoryPortal({
                                 maxLength={200}
                                 value={orderNotes[ord.id] ?? ""}
                                 onChange={(e) => setOrderNotes((m) => ({ ...m, [ord.id]: e.target.value }))}
-                                placeholder="填写车间工序备注（例如：PUR 激光封边检验通过，准备打木架）"
+                                placeholder={
+                                  ordIsDomestic
+                                    ? "填写国内车间工序备注（例如：1.0mm PUR 防潮封边通过，准备预约 4.2m 专线入户与安装师傅）"
+                                    : "填写车间工序备注（例如：PUR 激光封边检验通过，准备打木架）"
+                                }
                                 aria-label={`${ord.title} 工序备注`}
                               />
                               {nextStage ? (
@@ -1972,21 +2130,21 @@ export default function FactoryPortal({
                                   data-testid={`advance-order-${ord.id}`}
                                   onClick={() => void advanceOrder(ord, nextStage)}
                                 >
-                                  {isBusy ? "更新中…" : `推进至「${FACTORY_ORDER_STAGE_LABELS[nextStage]}」→`}
+                                  {isBusy ? "更新中…" : `推进至「${stageLabelFor(nextStage, ord.destinationCountry)}」→`}
                                 </button>
                               ) : (
-                                <span className="chip ok">已装船出海 ✓</span>
+                                <span className="chip ok">{ordIsDomestic ? "安装验收完成 ✓" : "已装船出海 ✓"}</span>
                               )}
                             </div>
                           )}
                         </div>
 
-                        {/* Interactive 1220×2440 CNC Board Nesting Visualizer + Container Meter + Printable Label Modal */}
+                        {/* Interactive 1220×2440 CNC Board Nesting Visualizer + Container/Truck Meter + Printable Label Modal */}
                         <FactoryNestingViewer
                           order={ord}
                           factoryName={factory.name}
                           factoryCity={factory.city}
-                          stageLabel={FACTORY_ORDER_STAGE_LABELS[ord.stage]}
+                          stageLabel={stageLabelFor(ord.stage, ord.destinationCountry)}
                         />
 
                         {/* Workshop Audit Trail */}
@@ -2002,9 +2160,9 @@ export default function FactoryPortal({
                                   <b>{ev.actorName}</b>
                                   <span className="chip plain">
                                     {ev.fromStage && ev.fromStage in FACTORY_ORDER_STAGE_LABELS
-                                      ? `${FACTORY_ORDER_STAGE_LABELS[ev.fromStage as FactoryOrderStage]} → `
+                                      ? `${stageLabelFor(ev.fromStage as FactoryOrderStage, ord.destinationCountry)} → `
                                       : ""}
-                                    {FACTORY_ORDER_STAGE_LABELS[ev.toStage]}
+                                    {stageLabelFor(ev.toStage, ord.destinationCountry)}
                                   </span>
                                   <span className="fp-audit-note">{ev.note}</span>
                                 </li>
