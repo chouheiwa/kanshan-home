@@ -20,14 +20,18 @@ import { WALL_H, buildWallOpenings, photoCamera, type WallWithOpenings } from "@
 import { footprint, pointInPolygon } from "@/lib/home/layout";
 import { fmtArea, fmtDims } from "@/lib/home/units";
 import type { ElectricalPlan } from "@/lib/home/electric/plan";
-import { CLASS_COLOUR } from "@/lib/home/electric/labels";
-import type { P3 } from "@/lib/home/electric/routing";
 import type { HeatingPlan } from "@/lib/home/heating/types";
 import type { PlumbingPlan } from "@/lib/home/plumbing/plan";
-import { PLUMB_COLOUR } from "@/lib/home/plumbing/labels";
 import { CabinetMeshes } from "./CabinetMeshes";
 import { CeilingWallMeshes } from "./CeilingWallMeshes"; // Stage 5
 import { LightingRig } from "./LightingRig"; // Stage 6
+import {
+  DEFAULT_MEP_VISIBLE,
+  MepGhostContext,
+  MepOverlay3D,
+  XrayGhostWrapper,
+  type MepVisibleSystems,
+} from "./MepOverlay3D";
 import { OpeningsLevelsMeshes } from "./OpeningsLevelsMeshes"; // Stage 8
 import { RenovationMeshes } from "./RenovationMeshes"; // Stage 11
 import type { CabinetSettings } from "@/lib/home/cabinet/types";
@@ -77,6 +81,11 @@ type Props = {
   focusRooms?: string[]; // 对话限定的房间：地面加一层高亮
   xray?: boolean; // 3D 水电透视模式
   mep?: { electrical: ElectricalPlan; plumbing: PlumbingPlan; heating?: HeatingPlan | null } | null;
+  mepVisibleSystems?: MepVisibleSystems;
+  highlightedCircuitId?: string | null;
+  highlightedRunId?: string | null;
+  onSelectCircuit?: (circuitId: string | null) => void;
+  onSelectRun?: (runId: string | null) => void;
   ceilingH?: number; // 实际层高（米），缺省 WALL_H (2.6m)
 };
 
@@ -140,7 +149,7 @@ function Scene3DInner(props: Props) {
         if (selectable) props.onSelect?.(null);
       }}
     >
-      <DemandSync trigger={[fp, placements, finishes, props.tiling, props.cabinets, props.cabinetDoorsOpen, props.ceilingWall, props.lighting, props.openings, props.levels, props.renovation, props.customAssets, props.selection, props.north, top, props.cutaway, props.highlight, props.xray, props.mep, wallH, props.focusRooms, panoramaRoom, orbiting, dragging]} />
+      <DemandSync trigger={[fp, placements, finishes, props.tiling, props.cabinets, props.cabinetDoorsOpen, props.ceilingWall, props.lighting, props.openings, props.levels, props.renovation, props.customAssets, props.selection, props.north, top, props.cutaway, props.highlight, props.xray, props.mep, props.mepVisibleSystems, props.highlightedCircuitId, props.highlightedRunId, wallH, props.focusRooms, panoramaRoom, orbiting, dragging]} />
       <color attach="background" args={[skyPalette.backgroundHex]} />
       {/* Stage 9: Outdoor Horizon & Sky Environment Dome driven by LightingSettings hour/mood */}
       <OutdoorSkyDome center={[cx, 0, cz]} radius={Math.max(46, span * 4.2)} palette={skyPalette} />
@@ -207,46 +216,65 @@ function Scene3DInner(props: Props) {
         selectedWallIdx={props.selection?.kind === "wall" ? props.selection.wallIdx : null}
         onSelectWall={selectable ? (sel) => props.onSelect?.(sel) : undefined}
       />
-      {props.xray && !eye && props.mep && <MepOverlay electrical={props.mep.electrical} plumbing={props.mep.plumbing} heating={props.mep.heating} wallH={wallH} />}
-      {props.placements.map((p) => {
-        const it = props.catalog.get(p.itemId);
-        const isSel = props.selection?.kind === "furniture" && props.selection.uid === p.uid;
-        return it ? (
-          <Furniture
-            key={p.uid}
-            p={p}
-            item={it}
-            lang={props.lang}
-            currency={props.currency}
-            highlight={!eye && (props.highlight === p.uid || isSel)}
-            selected={isSel}
-            still={!!eye}
-            labels={labels}
-            onMove={eye ? undefined : props.onMove}
-            onSelect={selectable ? () => props.onSelect?.({ kind: "furniture", uid: p.uid }) : undefined}
-            setDragging={setDragging}
-            units={props.units ?? "metric"}
-          />
-        ) : null;
-      })}
-      {/* Stage 9: Raycast selection wrapper around CabinetMeshes (zero modification to CabinetMeshes.tsx!) */}
-      <group
-        onClick={(e) => {
-          if (!selectable) return;
-          let obj: THREE.Object3D | null = e.object;
-          while (obj) {
-            if (obj.name.startsWith("custom-cabinet-")) {
-              e.stopPropagation();
-              props.onSelect?.({ kind: "cabinet", cabinetId: obj.name.slice("custom-cabinet-".length) });
-              return;
-            }
-            obj = obj.parent;
-          }
-        }}
-      >
-        <CabinetMeshes cabinets={props.cabinets} floorplan={fp} highlightId={selectedCabinetId} doorsOpen={props.cabinetDoorsOpen} />
-      </group>
-      <CeilingWallMeshes ceilingWall={props.ceilingWall} floorplan={fp} wallH={wallH} showCeiling={!!eye || (!top && !props.cutaway)} />
+      {props.xray && !eye && props.mep && (
+        <MepOverlay3D
+          electrical={props.mep.electrical}
+          plumbing={props.mep.plumbing}
+          heating={props.mep.heating}
+          levels={props.levels}
+          activeLevelIndex={props.levels?.activeLevelIndex}
+          wallH={wallH}
+          lang={props.lang}
+          visibleSystems={props.mepVisibleSystems ?? DEFAULT_MEP_VISIBLE}
+          highlightedCircuitId={props.highlightedCircuitId}
+          highlightedRunId={props.highlightedRunId}
+          onSelectCircuit={props.onSelectCircuit}
+          onSelectRun={props.onSelectRun}
+        />
+      )}
+      <MepGhostContext.Provider value={{ xrayGhost: Boolean(props.xray && !eye), ghostOpacity: 0.18 }}>
+        <XrayGhostWrapper active={Boolean(props.xray && !eye)} opacity={0.18}>
+          {props.placements.map((p) => {
+            const it = props.catalog.get(p.itemId);
+            const isSel = props.selection?.kind === "furniture" && props.selection.uid === p.uid;
+            return it ? (
+              <Furniture
+                key={p.uid}
+                p={p}
+                item={it}
+                lang={props.lang}
+                currency={props.currency}
+                highlight={!eye && (props.highlight === p.uid || isSel)}
+                selected={isSel}
+                still={!!eye}
+                labels={labels}
+                onMove={eye ? undefined : props.onMove}
+                onSelect={selectable ? () => props.onSelect?.({ kind: "furniture", uid: p.uid }) : undefined}
+                setDragging={setDragging}
+                units={props.units ?? "metric"}
+              />
+            ) : null;
+          })}
+          {/* Stage 9: Raycast selection wrapper around CabinetMeshes (zero modification to CabinetMeshes.tsx!) */}
+          <group
+            onClick={(e) => {
+              if (!selectable) return;
+              let obj: THREE.Object3D | null = e.object;
+              while (obj) {
+                if (obj.name.startsWith("custom-cabinet-")) {
+                  e.stopPropagation();
+                  props.onSelect?.({ kind: "cabinet", cabinetId: obj.name.slice("custom-cabinet-".length) });
+                  return;
+                }
+                obj = obj.parent;
+              }
+            }}
+          >
+            <CabinetMeshes cabinets={props.cabinets} floorplan={fp} highlightId={selectedCabinetId} doorsOpen={props.cabinetDoorsOpen} />
+          </group>
+          <CeilingWallMeshes ceilingWall={props.ceilingWall} floorplan={fp} wallH={wallH} showCeiling={!!eye || (!top && !props.cutaway)} />
+        </XrayGhostWrapper>
+      </MepGhostContext.Provider>
       <OpeningsLevelsMeshes openings={props.openings} levels={props.levels} floorplan={fp} household={props.household} />
       <RenovationMeshes renovation={props.renovation} floorplan={fp} ceilingH={wallH} />
       <EffectComposer multisampling={0} enableNormalPass={false}>
@@ -854,146 +882,6 @@ function Wall({
           </group>
         );
       })}
-    </group>
-  );
-}
-
-// ---------------- 3D 水电透视叠加层（按颜色分组的 InstancedMesh，大幅降低 draw call） ----------------
-
-type PipeSeg = { a: P3; b: P3; color: string; radius: number };
-
-function InstancedPipes({ geometry, color, matrices }: { geometry: THREE.BufferGeometry; color: string; matrices: THREE.Matrix4[] }) {
-  const ref = useRef<THREE.InstancedMesh>(null);
-  useLayoutEffect(() => {
-    const mesh = ref.current;
-    if (!mesh) return;
-    matrices.forEach((m, i) => mesh.setMatrixAt(i, m));
-    mesh.instanceMatrix.needsUpdate = true;
-    mesh.computeBoundingSphere();
-  }, [matrices]);
-  if (!matrices.length) return null;
-  return (
-    <instancedMesh ref={ref} args={[geometry, undefined, matrices.length]} frustumCulled={false}>
-      <meshStandardMaterial color={color} emissive={color} emissiveIntensity={0.32} roughness={0.35} />
-    </instancedMesh>
-  );
-}
-
-function MepOverlay({ electrical, plumbing, heating, wallH }: { electrical: ElectricalPlan; plumbing: PlumbingPlan; heating?: HeatingPlan | null; wallH: number }) {
-  const unitCyl = useMemo(() => new THREE.CylinderGeometry(1, 1, 1, 8), []);
-  const unitBox = useMemo(() => new THREE.BoxGeometry(0.08, 0.08, 0.04), []);
-  const unitSph = useMemo(() => new THREE.SphereGeometry(0.055, 12, 12), []);
-  useEffect(() => () => { unitCyl.dispose(); unitBox.dispose(); unitSph.dispose(); }, [unitCyl, unitBox, unitSph]);
-
-  const pipeGroups = useMemo(() => {
-    const out: PipeSeg[] = [];
-    for (const c of electrical.circuits) {
-      const col = CLASS_COLOUR[c.cls];
-      for (const s of c.segments) out.push({ a: s.a, b: s.b, color: col, radius: 0.011 });
-    }
-    if (electrical.dataRoute) {
-      for (const s of electrical.dataRoute.segments) out.push({ a: s.a, b: s.b, color: CLASS_COLOUR.data, radius: 0.010 });
-    }
-    if (electrical.refrigerant) {
-      for (const s of electrical.refrigerant.segments) out.push({ a: s.a, b: s.b, color: "#0f766e", radius: 0.016 });
-    }
-    for (const r of plumbing.runs) {
-      const col = PLUMB_COLOUR[r.system];
-      for (const s of r.segments) {
-        const rad = r.system === "drain" ? ((s.dn ?? r.pipeMm) >= 110 ? 0.032 : 0.019) : 0.014;
-        out.push({ a: s.a, b: s.b, color: col, radius: rad });
-      }
-    }
-    if (heating?.enabled && heating.loops.length) {
-      for (const loop of heating.loops) {
-        for (const s of loop.segments) {
-          out.push({
-            a: { x: s.a.x, y: 0.024, z: s.a.z },
-            b: { x: s.b.x, y: 0.024, z: s.b.z },
-            color: "#ea580c",
-            radius: 0.012,
-          });
-        }
-      }
-    }
-    const up = new THREE.Vector3(0, 1, 0);
-    const byColor = new Map<string, THREE.Matrix4[]>();
-    for (const seg of out) {
-      const va = new THREE.Vector3(seg.a.x, seg.a.y, seg.a.z);
-      const vb = new THREE.Vector3(seg.b.x, seg.b.y, seg.b.z);
-      const dir = vb.clone().sub(va);
-      const len = dir.length();
-      if (len < 0.01) continue;
-      const mid = va.clone().add(vb).multiplyScalar(0.5);
-      const quat = new THREE.Quaternion().setFromUnitVectors(up, dir.normalize());
-      const mat = new THREE.Matrix4().compose(mid, quat, new THREE.Vector3(seg.radius, len, seg.radius));
-      const list = byColor.get(seg.color);
-      if (list) list.push(mat);
-      else byColor.set(seg.color, [mat]);
-    }
-    return [...byColor.entries()];
-  }, [electrical, plumbing, heating]);
-
-  const { boxGroups, sphGroups } = useMemo(() => {
-    const boxes = new Map<string, THREE.Matrix4[]>();
-    const sphs = new Map<string, THREE.Matrix4[]>();
-    const push = (map: Map<string, THREE.Matrix4[]>, col: string, x: number, y: number, z: number) => {
-      const m = new THREE.Matrix4().makeTranslation(x, y, z);
-      const arr = map.get(col);
-      if (arr) arr.push(m);
-      else map.set(col, [m]);
-    };
-    for (const pt of electrical.points) {
-      push(pt.mount === "ceiling" ? sphs : boxes, CLASS_COLOUR[pt.cls], pt.at.x, pt.h, pt.at.z);
-    }
-    for (const f of plumbing.fixtures) {
-      const col = f.systems.includes("hot") ? PLUMB_COLOUR.hot : f.systems.includes("cold") ? PLUMB_COLOUR.cold : PLUMB_COLOUR.drain;
-      push(sphs, col, f.at.x, f.h, f.at.z);
-    }
-    return { boxGroups: [...boxes.entries()], sphGroups: [...sphs.entries()] };
-  }, [electrical.points, plumbing.fixtures]);
-
-  return (
-    <group>
-      {pipeGroups.map(([color, matrices]) => (
-        <InstancedPipes key={`p-${color}`} geometry={unitCyl} color={color} matrices={matrices} />
-      ))}
-      {boxGroups.map(([color, matrices]) => (
-        <InstancedPipes key={`b-${color}`} geometry={unitBox} color={color} matrices={matrices} />
-      ))}
-      {sphGroups.map(([color, matrices]) => (
-        <InstancedPipes key={`s-${color}`} geometry={unitSph} color={color} matrices={matrices} />
-      ))}
-      {electrical.panel && (
-        <mesh position={[electrical.panel.at.x, electrical.panel.h, electrical.panel.at.z]}>
-          <boxGeometry args={[0.26, 0.34, 0.09]} />
-          <meshStandardMaterial color="#1f2937" emissive="#f59e0b" emissiveIntensity={0.25} roughness={0.4} />
-        </mesh>
-      )}
-      {electrical.networkBox && (
-        <mesh position={[electrical.networkBox.at.x, electrical.networkBox.h, electrical.networkBox.at.z]}>
-          <boxGeometry args={[0.24, 0.24, 0.08]} />
-          <meshStandardMaterial color={CLASS_COLOUR.data} emissive={CLASS_COLOUR.data} emissiveIntensity={0.35} roughness={0.4} />
-        </mesh>
-      )}
-      {plumbing.supply && (
-        <mesh position={[plumbing.supply.at.x, plumbing.supply.h, plumbing.supply.at.z]}>
-          <cylinderGeometry args={[0.04, 0.04, 0.4, 12]} />
-          <meshStandardMaterial color={PLUMB_COLOUR.cold} emissive={PLUMB_COLOUR.cold} emissiveIntensity={0.45} />
-        </mesh>
-      )}
-      {plumbing.stacks.map((st) => (
-        <mesh key={st.id} position={[st.at.x, wallH / 2, st.at.z]}>
-          <cylinderGeometry args={[0.055, 0.055, wallH, 12]} />
-          <meshStandardMaterial color={PLUMB_COLOUR.drain} emissive="#64748b" emissiveIntensity={0.35} />
-        </mesh>
-      ))}
-      {heating?.enabled && heating.manifold && (
-        <mesh position={[heating.manifold.at.x, 0.45, heating.manifold.at.z]}>
-          <boxGeometry args={[0.32, 0.24, 0.09]} />
-          <meshStandardMaterial color="#ea580c" emissive="#f97316" emissiveIntensity={0.45} roughness={0.35} />
-        </mesh>
-      )}
     </group>
   );
 }

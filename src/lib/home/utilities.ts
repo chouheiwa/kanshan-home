@@ -22,7 +22,7 @@ export function validateUtilityPoints(input: unknown, fp: Floorplan): UtilityPoi
     const inside = fp.rooms.some((r) => pointInPolygon(point, r.polygon));
     const allowedOutside = kind === "ac_outdoor" && nearRoomEdge(point, fp, 0.85);
     if (!kind || (!inside && !allowedOutside)) throw new Error("Place each service point inside a room.");
-    if (kind === "panel" || kind === "supply" || kind === "network") {
+    if (kind === "panel" || kind === "supply" || kind === "network" || kind === "ufh_manifold") {
       if (origins.has(kind)) throw new Error("Mark one existing origin per service.");
       origins.add(kind);
     } else if (kind === "stack" || kind === "ac_outdoor") {

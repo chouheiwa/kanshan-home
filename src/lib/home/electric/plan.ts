@@ -1,11 +1,20 @@
-// 电路设计入口：点位 → 分回路 → 走线（强电 + 弱电独立通道 + 多联机冷媒管）→ 覆盖与间距检查 → 材料汇总。前后端共用，纯计算。
+// 电路设计入口：零配置智能起点推断 → 点位与≥300mm强弱电避让 → 分回路 → 多通道正交走线 → 交叉过桥弯与层间立管 → 材料汇总。
 import { roomInterior } from "../geometry";
 import { pointInPolygon } from "../layout";
+import type { LevelsSettings } from "../levels/types";
+import {
+  buildMultiLevelRisers,
+  detectMepCrossings,
+  enforceStrongWeakWallClearance,
+  type MepCrossing,
+  type MepVerticalRiser,
+} from "../mep/crossings";
+import { resolveMepOrigins, type ResolvedOrigin } from "../mep/origins";
 import type { CatalogItem, ElectricSettings, Floorplan, I18n, Placement, UtilityPoint } from "../types";
 import { groupCircuits, sizeCircuit, type Sizing } from "./circuits";
 import { electricPoints, type ElecPoint } from "./fixtures";
 import { CLASS_LABEL, DEVICE_LABEL, tr, type CircuitClass, type DeviceKind } from "./labels";
-import { buildNetwork, routeTree, type P3 } from "./routing";
+import { buildNetwork, INSET, LANE_PITCH, routeTree, sweepHorizontalBends, type P3 } from "./routing";
 import { DROP_LIMIT, SIMULTANEITY, marketVoltage, resolveElectric, type ResolvedElectric } from "./settings";
 import { dist, project, toSegment, wallIndex } from "./walls";
 import { checkStrongWeakClearance, evaluateWireless, type LowVoltageRoute, type WirelessCoverage } from "./wireless";
@@ -16,8 +25,12 @@ export type Circuit = Sizing & {
   points: string[];
   rooms: string[];
   lengthM: number; // 线管长度（一管一回路）
+  conduitM: number; // 线管米数别名
+  chaseM: number; // 墙面竖向开槽米数
+  laneIndex: number; // 独立平行通道序号（28mm 间距）
   farthestM: number; // 配电箱到最远点位的走线长度
   bends: number;
+  elbowCount: number;
   junctions: number;
   unreached: string[];
   segments: { a: P3; b: P3 }[];
@@ -37,16 +50,21 @@ export type ElectricalPlan = {
   panel?: ElecPoint;
   networkBox?: ElecPoint;
   acOutdoors: ElecPoint[];
+  originsInferred: boolean;
+  inferredOrigins: ResolvedOrigin[];
   points: ElecPoint[];
   circuits: Circuit[];
   dataRoute?: LowVoltageRoute;
   wireless?: WirelessCoverage;
   refrigerant?: RefrigerantRun;
+  crossings: MepCrossing[];
+  risers: MepVerticalRiser[];
   issues: ElecIssue[];
   totals: {
     circuits: number;
     demandA: number;
     conduitM: number;
+    chaseM: number;
     cableM: Record<string, number>;
     cat6M: number;
     refrigerantM: number;
@@ -55,6 +73,8 @@ export type ElectricalPlan = {
     neutralSwitches: number;
     dataPoints: number;
     apCount: number;
+    crossingCount: number;
+    powerDataBridgeCount: number;
   };
 };
 
@@ -65,6 +85,9 @@ export type PlanInput = {
   settings?: ElectricSettings;
   market: string;
   lookup: (id: string) => CatalogItem | undefined;
+  levels?: LevelsSettings | null;
+  /** Defaults to true (zero-config auto-inferred origins). Pass false to require manual utilityPoints only. */
+  autoInferOrigins?: boolean;
 };
 
 const r1 = (n: number) => Math.round(n * 10) / 10;
@@ -82,7 +105,6 @@ function snapMarkedPoint(
   let room = fp.rooms.find((r) => pointInPolygon(marked, r.polygon));
   let wall = room && [...(idx.byRoom.get(room.id) ?? [])].sort((a, b) => toSegment(a, marked) - toSegment(b, marked))[0];
   if ((!room || !wall) && marked.kind === "ac_outdoor") {
-    // 空调外机允许标在外墙外侧设备平台（≤ 0.85m），自动吸附到全屋最近的外墙
     const allWalls = [...idx.byRoom.values()].flat().sort((a, b) => toSegment(a, marked) - toSegment(b, marked));
     wall = allWalls[0];
     room = wall ? fp.rooms.find((r) => r.id === wall!.roomId) : undefined;
@@ -96,8 +118,30 @@ function snapMarkedPoint(
   };
 }
 
+function originToElecPoint(
+  origin: ResolvedOrigin,
+  id: string,
+  device: DeviceKind,
+  cls: CircuitClass,
+): ElecPoint {
+  return {
+    id,
+    device,
+    cls,
+    roomId: origin.roomId,
+    mount: origin.wallIndex !== undefined ? "wall" : "ceiling",
+    wall: origin.wallIndex,
+    s: origin.s,
+    h: origin.h,
+    loadW: 0,
+    at: { x: origin.x, z: origin.z },
+    reason: origin.reason,
+  };
+}
+
 export function electricalPlan(input: PlanInput): ElectricalPlan {
-  const { fp, placements, market, lookup } = input;
+  const { fp, placements, market, lookup, levels } = input;
+  const autoInfer = input.autoInferOrigins !== false;
   const s = resolveElectric(input.settings, fp, market);
   const voltage = marketVoltage(market);
   const idx = wallIndex(fp);
@@ -105,21 +149,52 @@ export function electricalPlan(input: PlanInput): ElectricalPlan {
   const issues: ElecIssue[] = [];
   const roomName = (id: string) => fp.rooms.find((r) => r.id === id)?.name ?? tr(id, id, id, id);
 
-  // 1. 起点吸附：配电箱、光纤/弱电箱、空调外机
+  // 0. 强弱电墙面竖槽 >= 300mm 自动错位避让
+  enforceStrongWeakWallClearance(fp, idx, points, 0.3);
+
+  // 1. 起点解析：优先保留用户标注，缺省自动从户型几何智能推断
+  const resolved = resolveMepOrigins(fp, input.utilityPoints, levels, { shelterRoomId: s.shelterRoomId });
   const markedPanel = input.utilityPoints?.find((p) => p.kind === "panel");
-  const panel = markedPanel
-    ? snapMarkedPoint(fp, idx, markedPanel, "panel", "panel", "lighting", 1.6, tr("Existing electrical panel (marked by you)", "现有配电箱（你标的位置）", "現有配電箱（你標嘅位置）", "既存の分電盤（指定位置）"))
-    : undefined;
-
   const markedNetwork = input.utilityPoints?.find((p) => p.kind === "network");
-  const networkBox = markedNetwork
-    ? snapMarkedPoint(fp, idx, markedNetwork, "network", "network_box", "data", 0.5, tr("Existing fibre / weak-current box (marked by you)", "现有光纤 / 弱电箱（你标的位置）", "現有光纖 / 弱電箱（你標嘅位置）", "既存の光回線・弱電ボックス（指定位置）"))
-    : undefined;
+  const markedAcOutdoors = (input.utilityPoints ?? []).filter((p) => p.kind === "ac_outdoor");
 
-  const acOutdoors = (input.utilityPoints ?? [])
-    .filter((p) => p.kind === "ac_outdoor")
-    .map((pt, i) => snapMarkedPoint(fp, idx, pt, `ac-out-${i + 1}`, "ac_outdoor", "ac", 2.2, tr(`Outdoor AC unit #${i + 1} (marked by you)`, `空调外机 #${i + 1}（你标的位置）`, `冷氣室外機 #${i + 1}（你標嘅位置）`, `エアコン室外機 #${i + 1}（指定位置）`)))
-    .filter((x): x is ElecPoint => !!x);
+  let panel: ElecPoint | undefined;
+  let networkBox: ElecPoint | undefined;
+  let acOutdoors: ElecPoint[];
+  const inferredOrigins: ResolvedOrigin[] = [];
+
+  if (autoInfer) {
+    panel = resolved.panel ? originToElecPoint(resolved.panel, "panel", "panel", "lighting") : undefined;
+    networkBox = resolved.network ? originToElecPoint(resolved.network, "network", "network_box", "data") : undefined;
+    acOutdoors = resolved.acOutdoors.map((o, i) => originToElecPoint(o, `ac-out-${i + 1}`, "ac_outdoor", "ac"));
+    if (resolved.panel?.inferred) inferredOrigins.push(resolved.panel);
+    if (resolved.network?.inferred) inferredOrigins.push(resolved.network);
+    for (const ac of resolved.acOutdoors) if (ac.inferred) inferredOrigins.push(ac);
+  } else {
+    panel = markedPanel
+      ? snapMarkedPoint(fp, idx, markedPanel, "panel", "panel", "lighting", 1.6, tr("Existing electrical panel (marked by you)", "现有配电箱（你标的位置）", "現有配電箱（你標嘅位置）", "既存の分電盤（指定位置）"))
+      : undefined;
+    networkBox = markedNetwork
+      ? snapMarkedPoint(fp, idx, markedNetwork, "network", "network_box", "data", 0.5, tr("Existing fibre / weak-current box (marked by you)", "现有光纤 / 弱电箱（你标的位置）", "現有光纖 / 弱電箱（你標嘅位置）", "既存の光回線・弱電ボックス（指定位置）"))
+      : undefined;
+    acOutdoors = markedAcOutdoors
+      .map((pt, i) => snapMarkedPoint(fp, idx, pt, `ac-out-${i + 1}`, "ac_outdoor", "ac", 2.2, tr(`Outdoor AC unit #${i + 1} (marked by you)`, `空调外机 #${i + 1}（你标的位置）`, `冷氣室外機 #${i + 1}（你標嘅位置）`, `エアコン室外機 #${i + 1}（指定位置）`)))
+      .filter((x): x is ElecPoint => !!x);
+  }
+
+  const originsInferred = inferredOrigins.length > 0;
+  if (originsInferred) {
+    issues.push({
+      level: "info",
+      code: "inferred_origins",
+      message: tr(
+        "MEP origins (DB / NET / AC) were auto-inferred from floorplan geometry — click in Water & electrical to calibrate.",
+        "已智能推断强弱电起点（强电箱/弱电箱/外机位），可随时在「水电走线」中点击拖拽校准。",
+        "已智能推斷強弱電起點（強電箱／弱電箱），可隨時喺「水電走線」點擊校準。",
+        "分電盤・弱電ボックス位置を間取りから自動推定しました。「給排水・電気」で位置調整できます。",
+      ),
+    });
+  }
 
   if (!panel) issues.push({ level: "warn", code: "no_panel", message: tr(
     "Mark the existing electrical panel in Water & electrical to route the circuits. Points and circuits below are a draft without routes.",
@@ -134,7 +209,7 @@ export function electricalPlan(input: PlanInput): ElectricalPlan {
     "分電盤がシェルター内に指定されています。シェルター内は配線できないため、位置を確認してください。",
   ) });
 
-  // 2. 无线智能覆盖与吸顶 AP 推荐（wireless 档位下贪心放 AP；ready/wireless 都可算覆盖）
+  // 2. 无线智能覆盖与吸顶 AP 推荐
   let wireless: WirelessCoverage | undefined;
   if (s.smartLevel === "wireless" || networkBox) {
     const living = fp.rooms.find((r) => r.kind === "living") ?? fp.rooms[0];
@@ -156,7 +231,7 @@ export function electricalPlan(input: PlanInput): ElectricalPlan {
     ) });
   }
 
-  // 3. 强电回路：房间按离配电箱从近到远
+  // 3. 强电回路：每个回路按工艺（水走顶电走地 / 全走顶 / 点对点大弯）分配独立 28mm 平行通道
   const origin = panel?.at ?? fp.rooms[0]?.polygon[0];
   const roomOrder = [...fp.rooms].sort((a, b) => {
     const da = Math.min(...a.polygon.map((p) => dist(p, origin ?? p)));
@@ -164,28 +239,79 @@ export function electricalPlan(input: PlanInput): ElectricalPlan {
     return da - db;
   }).map((r) => r.id);
   const drafts = groupCircuits(points.filter((p) => p.cls !== "data"), roomOrder, { acType: s.acType });
-  const net = panel ? buildNetwork(fp, idx, points, { H: s.ceilingH, install: s.install, shelter: s.shelterRoomId, panel }) : null;
 
+  let floorLaneSeq = 0;
+  let ceilLaneSeq = 0;
   const circuits: Circuit[] = drafts.map((draft, i) => {
     const id = `C${i + 1}`;
     for (const p of draft.points) p.circuitId = id;
     const loadW = draft.points.reduce((sum, p) => sum + p.loadW, 0);
     const base = { id, cls: draft.cls, points: draft.points.map((p) => p.id), rooms: [...new Set(draft.points.map((p) => p.roomId))] };
-    if (!net || !panel) return { ...base, ...sizeCircuit(draft.cls, loadW, voltage, 0), lengthM: 0, farthestM: 0, bends: 0, junctions: 0, unreached: base.points, segments: [] };
+    const isLighting = draft.cls === "lighting";
+    const useFloorBand = (s.routingMode === "water_top_elec_floor" || s.routingMode === "point_to_point") && !isLighting;
+    const laneIdx = useFloorBand ? floorLaneSeq++ : ceilLaneSeq++;
+
+    if (!panel || panel.roomId === s.shelterRoomId) {
+      return {
+        ...base,
+        ...sizeCircuit(draft.cls, loadW, voltage, 0),
+        lengthM: 0,
+        conduitM: 0,
+        chaseM: 0,
+        laneIndex: laneIdx,
+        farthestM: 0,
+        bends: 0,
+        elbowCount: 0,
+        junctions: 0,
+        unreached: base.points,
+        segments: [],
+      };
+    }
+
+    const col = laneIdx % 5;
+    const row = Math.floor(laneIdx / 5);
+    const insetM = INSET + col * LANE_PITCH;
+    const bandY = useFloorBand
+      ? 0.03 + row * LANE_PITCH
+      : Math.max(1.95, s.ceilingH - 0.1 - row * LANE_PITCH);
+
+    const net = buildNetwork(fp, idx, draft.points, {
+      H: s.ceilingH,
+      install: s.install,
+      shelter: s.shelterRoomId,
+      panel,
+      bandY,
+      insetM,
+      laneCol: col,
+      routingMode: s.routingMode,
+    });
     const root = net.deviceNode.get(panel.id)!;
     const terms = draft.points.map((p) => net.deviceNode.get(p.id)).filter((n): n is number => n !== undefined);
     const tree = routeTree(net, root, terms);
     const reachedIds = new Set([...tree.reached].map((n) => net.nodes[n].device));
+    let segments = tree.edges.map(([a, b]) => ({ a: net.nodes[a].p, b: net.nodes[b].p }));
+    if (s.routingMode === "point_to_point") {
+      segments = sweepHorizontalBends(segments, 0.16);
+    }
+    const lenM = r1(tree.lengthM);
+    const chaseM = r1(tree.chaseM);
     return {
       ...base,
       ...sizeCircuit(draft.cls, loadW, voltage, tree.farthestM),
-      lengthM: r1(tree.lengthM), farthestM: r1(tree.farthestM), bends: tree.bends, junctions: tree.junctions,
+      lengthM: lenM,
+      conduitM: lenM,
+      chaseM,
+      laneIndex: laneIdx,
+      farthestM: r1(tree.farthestM),
+      bends: tree.bends,
+      elbowCount: tree.bends,
+      junctions: tree.junctions,
       unreached: draft.points.filter((p) => !reachedIds.has(p.id)).map((p) => p.id),
-      segments: tree.edges.map(([a, b]) => ({ a: net.nodes[a].p, b: net.nodes[b].p })),
+      segments,
     };
   });
 
-  // 4. 弱电独立走线（从光纤/弱电箱到全部网口与吸顶 AP，顶带降到 H - 0.45m，与强电顶带 H - 0.10m 保持 ≥ 350mm 间距，满足 300mm 规范）
+  // 4. 弱电独立走线（从弱电箱到全部网口与吸顶 AP，顶带 H - 0.45m 与强电顶带 H - 0.10m 保持 >= 350mm 间距）
   const dataPts = points.filter((p) => p.cls === "data");
   let dataRoute: LowVoltageRoute | undefined;
   if (networkBox && dataPts.length && networkBox.roomId !== s.shelterRoomId) {
@@ -195,19 +321,25 @@ export function electricalPlan(input: PlanInput): ElectricalPlan {
       shelter: s.shelterRoomId,
       panel: networkBox,
       bandY: Math.max(1.9, s.ceilingH - 0.45),
+      insetM: INSET + LANE_PITCH * 0.5,
       includeData: true,
+      routingMode: s.routingMode,
     });
     const root = dataNet.deviceNode.get(networkBox.id)!;
     const terms = dataPts.map((p) => dataNet.deviceNode.get(p.id)).filter((n): n is number => n !== undefined);
     const tree = routeTree(dataNet, root, terms);
     const reachedIds = new Set([...tree.reached].map((n) => dataNet.nodes[n].device));
+    let segments = tree.edges.map(([a, b]) => ({ a: dataNet.nodes[a].p, b: dataNet.nodes[b].p }));
+    if (s.routingMode === "point_to_point") {
+      segments = sweepHorizontalBends(segments, 0.16);
+    }
     dataRoute = {
       originId: networkBox.id,
       points: dataPts.map((p) => p.id),
       lengthM: r1(tree.lengthM),
       bends: tree.bends,
       unreached: dataPts.filter((p) => !reachedIds.has(p.id)).map((p) => p.id),
-      segments: tree.edges.map(([a, b]) => ({ a: dataNet.nodes[a].p, b: dataNet.nodes[b].p })),
+      segments,
     };
   }
 
@@ -221,7 +353,8 @@ export function electricalPlan(input: PlanInput): ElectricalPlan {
       install: s.install,
       shelter: s.shelterRoomId,
       panel: acOutdoors[0] ? refOrigin : undefined,
-      bandY: Math.max(2.1, s.ceilingH - 0.14),
+      bandY: Math.max(2.05, s.ceilingH - 0.14),
+      insetM: INSET + LANE_PITCH * 2,
     });
     const root = refNet.deviceNode.get(refOrigin.id);
     if (root !== undefined) {
@@ -230,7 +363,7 @@ export function electricalPlan(input: PlanInput): ElectricalPlan {
       const reachedIds = new Set([...tree.reached].map((n) => refNet.nodes[n].device));
       refrigerant = {
         originId: refOrigin.id,
-        marked: !!acOutdoors[0],
+        marked: markedAcOutdoors.length > 0,
         indoorPoints: acIndoor.map((p) => p.id),
         lengthM: r1(tree.lengthM),
         unreached: acIndoor.filter((p) => p.id !== refOrigin.id && !reachedIds.has(p.id)).map((p) => p.id),
@@ -245,7 +378,7 @@ export function electricalPlan(input: PlanInput): ElectricalPlan {
         `ダクト式エアコンは天井懐 280〜320mm が必要です。天井高 ${s.ceilingH} m では仕上がり高が 2.4m を下回る恐れがあります。`,
       ) });
     }
-    if (!acOutdoors.length) {
+    if (!markedAcOutdoors.length && !autoInfer) {
       issues.push({ level: "info", code: "no_ac_outdoor", message: tr(
         "Mark the outdoor AC ledge in Water & electrical to measure exact refrigerant pipe runs from the condenser to each room.",
         "在「水电走线」里标出空调外机位后，可精确测算外机到各房间内机的冷媒管长度。",
@@ -253,6 +386,23 @@ export function electricalPlan(input: PlanInput): ElectricalPlan {
         "「給排水・電気」でエアコン室外機の位置を指定すると、各室内機までの冷媒管長を正確に算出できます。",
       ) });
     }
+  }
+
+  // 6. 强弱电交叉检测（过桥弯 + 300mm 锡箔纸屏蔽）与多楼层垂直主干立管
+  const crossings = detectMepCrossings({ circuits, dataRoute });
+  const risers = buildMultiLevelRisers(fp, resolved, levels);
+  const powerDataBridgeCount = crossings.filter((c) => c.kind === "power_data_bridge").length;
+  if (powerDataBridgeCount > 0) {
+    issues.push({
+      level: "info",
+      code: "power_data_bridges",
+      message: tr(
+        `Detected ${powerDataBridgeCount} strong/weak-current crossing(s): added bridge bends + 300 mm aluminum-foil EMI shielding sleeves.`,
+        `检测到 ${powerDataBridgeCount} 处强弱电交叉：已自动标记过桥弯 + 300mm 锡箔纸屏蔽段防电磁干扰。`,
+        `偵測到 ${powerDataBridgeCount} 處強弱電交叉：已自動標記過橋彎 + 300mm 錫箔紙屏蔽段。`,
+        `強弱電の交差 ${powerDataBridgeCount} 箇所を検出：ブリッジ曲げ＋300mmアルミ箔シールドを自動計上しました。`,
+      ),
+    });
   }
 
   // ---------- 检查 ----------
@@ -394,11 +544,26 @@ export function electricalPlan(input: PlanInput): ElectricalPlan {
   const cableM: Record<string, number> = {};
   for (const c of circuits) cableM[String(c.cableMm2)] = r1((cableM[String(c.cableMm2)] ?? 0) + c.lengthM * 3);
   return {
-    settings: s, voltage, panel, networkBox, acOutdoors, points, circuits, dataRoute, wireless, refrigerant, issues,
+    settings: s,
+    voltage,
+    panel,
+    networkBox,
+    acOutdoors,
+    originsInferred,
+    inferredOrigins,
+    points,
+    circuits,
+    dataRoute,
+    wireless,
+    refrigerant,
+    crossings,
+    risers,
+    issues,
     totals: {
       circuits: circuits.length,
       demandA,
       conduitM: r1(circuits.reduce((sum, c) => sum + c.lengthM, 0)),
+      chaseM: r1(circuits.reduce((sum, c) => sum + c.chaseM, 0)),
       cableM,
       cat6M: dataRoute?.lengthM ?? 0,
       refrigerantM: refrigerant?.lengthM ?? 0,
@@ -407,6 +572,8 @@ export function electricalPlan(input: PlanInput): ElectricalPlan {
       neutralSwitches,
       dataPoints,
       apCount,
+      crossingCount: crossings.length,
+      powerDataBridgeCount,
     },
   };
 }

@@ -1,5 +1,4 @@
-// Stage 2: Underfloor heating layout & hydraulic calculation types.
-// Clean-room native TypeScript inspired by MIT egmalt/house-planner heating network module.
+// Stage 2 + Item #54: Underfloor heating layout, doorway-routed twin supply/return trunks & hydraulic balance types.
 import type { I18n, Pt } from "../types";
 
 export const HEATING_SYSTEMS = ["hydronic", "electric_mat"] as const;
@@ -41,6 +40,12 @@ export type HeatingLoop = {
   /** 2D path coordinates on floor plane (for 2D SVG & 3D X-ray visualization) */
   path: Pt[];
   segments: { a: Pt; b: Pt }[];
+  /** Routed supply trunk (red-orange) from UFH manifold through doorways to coil entry */
+  supplyTrunk: Pt[];
+  /** Routed return trunk (amber-blue) from coil exit through doorways back to UFH manifold (50mm spacing) */
+  returnTrunk: Pt[];
+  supplySegments: { a: Pt; b: Pt }[];
+  returnSegments: { a: Pt; b: Pt }[];
 };
 
 export type HeatingIssue = {
@@ -58,7 +63,8 @@ export type HeatingPlan = {
   pattern: HeatingPattern;
   spacingMm: number;
   supplyTempC: number;
-  manifold?: { roomId: string; at: Pt; ports: number; reason: I18n };
+  originsInferred?: boolean;
+  manifold?: { roomId: string; at: Pt; ports: number; inferred?: boolean; reason: I18n };
   loops: HeatingLoop[];
   issues: HeatingIssue[];
   totals: {
