@@ -33,10 +33,19 @@ import {
   type ScaleCalibration,
   type ScaleProvenance,
 } from "@/lib/home/takeoff/scale";
+import { CLASS_COLOUR } from "@/lib/home/electric/labels";
+import { electricalPlan } from "@/lib/home/electric/plan";
+import { heatingPlan } from "@/lib/home/heating";
+import type { LevelsSettings } from "@/lib/home/levels/types";
+import { detectMepCrossings } from "@/lib/home/mep/crossings";
+import { PLUMB_COLOUR } from "@/lib/home/plumbing/labels";
+import { plumbingPlan } from "@/lib/home/plumbing/plan";
 import { utilityRoutes } from "@/lib/home/utilities";
 import {
   UTILITY_KINDS,
   type CatalogItem,
+  type Design,
+  type ElectricSettings,
   type Finishes,
   type Floorplan,
   type ImportedFloorplan,
@@ -125,6 +134,17 @@ const copy = {
   stack: ["Drain stack (multi)", "排水立管（可多標）", "排水立管（複数可）", "排水立管（可标多根）"],
   network: ["Fibre / weak-current box", "光纖 / 弱電箱", "光回線・弱電ボックス", "光纤 / 弱电箱"],
   ac_outdoor: ["Outdoor AC ledge (multi)", "冷氣外機位（可多標）", "室外機位置（複数可）", "空调外机位（可标多个）"],
+  ufh_manifold: ["UFH manifold", "地暖分集水器", "床暖房ヘッダー", "地暖分集水器"],
+  mepLayerToggle: ["Show 2D orthogonal MEP routes", "顯示 2D 正交水電走線", "2D直交設備配管を表示", "显示 2D 正交水电走线"],
+  inferredOriginNote: ["Auto-inferred origins active — click on plan to calibrate", "已智能推斷起點，點擊平面可校準", "起点を自動推定済み・クリックで位置調整", "已智能推断起点，可点击平面校准"],
+  mepPower: ["Power", "強電", "強電", "强电"],
+  mepData: ["Weak/LAN", "弱電", "弱電", "弱电"],
+  mepCold: ["Cold", "冷水", "給水", "冷水"],
+  mepHot: ["Hot", "熱水", "給湯", "热水"],
+  mepDrain: ["Drain", "排水", "排水", "排水"],
+  mepHeating: ["UFH", "地暖", "床暖", "地暖"],
+  crossingBadge: ["Bridge + 300mm foil", "過橋彎+300mm錫紙", "ブリッジ+300mm箔", "过桥弯+300mm锡箔"],
+  riserBadge: ["Vertical riser", "層間立管", "縦立管", "层间立管"],
   power: ["Outlet", "插座", "コンセント", "插座"],
   water: ["Water fixture", "用水設備", "給水器具", "用水设备"],
   drain: ["Drain point", "排水點", "排水口", "排水点"],
@@ -183,6 +203,7 @@ const colours: Record<UtilityPoint["kind"], string> = {
   stack: "#137564", drain: "#137564",
   network: "#7c3aed",
   ac_outdoor: "#0f766e",
+  ufh_manifold: "#ea580c",
 };
 
 /** children：叠加在户型上的 SVG（坐标 = 户型米制坐标，y 轴即 z） */
@@ -1102,20 +1123,280 @@ export function FloorplanImport({ lang, onClose, onSave, units = "metric" }: { l
   );
 }
 
-export function UtilityEditor({ fp, initial, initialKind, lang, onSave }: { fp: Drawing; initial: UtilityPoint[]; initialKind?: UtilityPoint["kind"]; lang: Lang; onSave: (points: UtilityPoint[]) => Promise<boolean> }) {
+type PlanMepLayers = { power: boolean; data: boolean; cold: boolean; hot: boolean; drain: boolean; heating: boolean };
+
+function MepPlanOverlaySvg({
+  fp,
+  elec,
+  plumb,
+  heat,
+  layers,
+  lang,
+}: {
+  fp: Drawing;
+  elec: ReturnType<typeof electricalPlan>;
+  plumb: ReturnType<typeof plumbingPlan>;
+  heat?: ReturnType<typeof heatingPlan> | null;
+  layers: PlanMepLayers;
+  lang: Lang;
+}) {
+  const t = translate(lang);
+  const { minX, minZ, maxX, maxZ } = fp.bounds;
+  const span = Math.max(maxX - minX, maxZ - minZ, 1);
+  const crossings = useMemo(
+    () =>
+      detectMepCrossings({
+        circuits: layers.power ? elec.circuits : [],
+        dataRoute: layers.data ? elec.dataRoute : undefined,
+        plumbingRuns: plumb.runs.filter(
+          (r) => (r.system === "cold" && layers.cold) || (r.system === "hot" && layers.hot),
+        ),
+      }),
+    [elec.circuits, elec.dataRoute, plumb.runs, layers],
+  );
+  const risers = useMemo(() => {
+    const map = new Map<string, { id: string; x: number; z: number; color: string; label: string }>();
+    for (const r of [...(elec.risers ?? []), ...(plumb.risers ?? [])]) {
+      map.set(r.id, { id: r.id, x: r.x, z: r.z, color: r.color, label: r.label[lang] });
+    }
+    return [...map.values()];
+  }, [elec.risers, plumb.risers, lang]);
+
+  return (
+    <g className="plan-mep-overlay">
+      {/* Strong power orthogonal multi-lane conduits */}
+      {layers.power &&
+        elec.circuits.flatMap((c) =>
+          c.segments
+            .filter((s) => Math.hypot(s.a.x - s.b.x, s.a.z - s.b.z) > 0.008)
+            .map((s, i) => (
+              <line
+                key={`mp-${c.id}-${i}`}
+                x1={s.a.x}
+                y1={s.a.z}
+                x2={s.b.x}
+                y2={s.b.z}
+                stroke={CLASS_COLOUR[c.cls]}
+                strokeWidth={1.6}
+                strokeLinecap="round"
+                strokeOpacity={0.85}
+                vectorEffect="non-scaling-stroke"
+              />
+            )),
+        )}
+      {/* Weak power Cat6 */}
+      {layers.data &&
+        elec.dataRoute?.segments
+          .filter((s) => Math.hypot(s.a.x - s.b.x, s.a.z - s.b.z) > 0.008)
+          .map((s, i) => (
+            <line
+              key={`md-${i}`}
+              x1={s.a.x}
+              y1={s.a.z}
+              x2={s.b.x}
+              y2={s.b.z}
+              stroke={CLASS_COLOUR.data}
+              strokeWidth={1.6}
+              strokeDasharray="5 3"
+              strokeLinecap="round"
+              strokeOpacity={0.88}
+              vectorEffect="non-scaling-stroke"
+            />
+          ))}
+      {/* Cold, hot & sloped gravity drainage */}
+      {plumb.runs.flatMap((r) => {
+        if (r.system === "cold" && !layers.cold) return [];
+        if (r.system === "hot" && !layers.hot) return [];
+        if (r.system === "drain" && !layers.drain) return [];
+        const col = r.system === "hot" ? "#EF4444" : r.system === "cold" ? "#2563EB" : "#64748B";
+        return r.segments
+          .filter((s) => Math.hypot(s.a.x - s.b.x, s.a.z - s.b.z) > 0.008)
+          .map((s, i) => (
+            <line
+              key={`mw-${r.id}-${i}`}
+              x1={s.a.x}
+              y1={s.a.z}
+              x2={s.b.x}
+              y2={s.b.z}
+              stroke={col}
+              strokeWidth={r.system === "drain" ? 2.4 : 1.8}
+              strokeDasharray={r.system === "drain" ? "6 3" : undefined}
+              strokeLinecap="round"
+              strokeOpacity={0.88}
+              vectorEffect="non-scaling-stroke"
+            />
+          ));
+      })}
+      {/* UFH connected supply/return trunks & coils */}
+      {layers.heating &&
+        heat?.enabled &&
+        heat.loops.map((loop) => (
+          <g key={`mh-${loop.id}`}>
+            {loop.supplySegments.map((s, i) => (
+              <line key={`hs-${i}`} x1={s.a.x} y1={s.a.z} x2={s.b.x} y2={s.b.z} stroke="#EA580C" strokeWidth={1.4} vectorEffect="non-scaling-stroke" opacity={0.85} />
+            ))}
+            {loop.segments.map((s, i) => (
+              <line key={`hc-${i}`} x1={s.a.x} y1={s.a.z} x2={s.b.x} y2={s.b.z} stroke="#F97316" strokeWidth={1.1} vectorEffect="non-scaling-stroke" opacity={0.7} />
+            ))}
+            {loop.returnSegments.map((s, i) => (
+              <line key={`hr-${i}`} x1={s.a.x} y1={s.a.z} x2={s.b.x} y2={s.b.z} stroke="#0284C7" strokeWidth={1.4} strokeDasharray="4 2" vectorEffect="non-scaling-stroke" opacity={0.82} />
+            ))}
+          </g>
+        ))}
+      {/* Crossing bridge symbols (⌒ + silver ring) */}
+      {crossings.map((cr) => (
+        <g key={cr.id}>
+          <circle
+            cx={cr.x}
+            cy={cr.z}
+            r={span * 0.014}
+            fill={cr.kind === "power_data_bridge" ? "#E2E8F0" : cr.codeCompliant ? "#DCFCE7" : "#FEE2E2"}
+            stroke={cr.kind === "power_data_bridge" ? "#D97706" : cr.codeCompliant ? "#16A34A" : "#DC2626"}
+            strokeWidth={1.6}
+            vectorEffect="non-scaling-stroke"
+          >
+            <title>{`${t("crossingBadge")}: ${cr.note[lang]}`}</title>
+          </circle>
+          {cr.kind === "power_data_bridge" && (
+            <path
+              d={`M ${cr.x - span * 0.008} ${cr.z + span * 0.003} Q ${cr.x} ${cr.z - span * 0.01} ${cr.x + span * 0.008} ${cr.z + span * 0.003}`}
+              fill="none"
+              stroke="#B45309"
+              strokeWidth={1.5}
+              vectorEffect="non-scaling-stroke"
+            />
+          )}
+        </g>
+      ))}
+      {/* Riser / stack drop symbols (◎) */}
+      {plumb.stacks.map((st, idx) => (
+        <g key={`rs-${st.id}`}>
+          <circle cx={st.at.x} cy={st.at.z} r={span * 0.018} fill="none" stroke="#475569" strokeWidth={1.6} vectorEffect="non-scaling-stroke" />
+          <circle cx={st.at.x} cy={st.at.z} r={span * 0.008} fill="#475569" vectorEffect="non-scaling-stroke">
+            <title>{`${t("stack")} S${idx + 1}`}</title>
+          </circle>
+        </g>
+      ))}
+      {risers.map((r) => (
+        <g key={`mr-${r.id}`}>
+          <circle cx={r.x} cy={r.z} r={span * 0.022} fill="none" stroke={r.color} strokeDasharray="3 2" strokeWidth={1.6} vectorEffect="non-scaling-stroke">
+            <title>{`${t("riserBadge")}: ${r.label}`}</title>
+          </circle>
+        </g>
+      ))}
+      {/* Auto-inferred origin badges (dashed outline to distinguish from manual marks) */}
+      {elec.panel && (
+        <g>
+          <rect
+            x={elec.panel.at.x - span * 0.021}
+            y={elec.panel.at.z - span * 0.014}
+            width={span * 0.042}
+            height={span * 0.028}
+            rx={span * 0.004}
+            fill="#0F172A"
+            stroke={elec.originsInferred ? "#F59E0B" : "#fff"}
+            strokeDasharray={elec.originsInferred ? "3 2" : undefined}
+            strokeWidth={1.4}
+            vectorEffect="non-scaling-stroke"
+          />
+          <text x={elec.panel.at.x} y={elec.panel.at.z + span * 0.007} textAnchor="middle" fontSize={span * 0.017} fill="#fff">DB</text>
+        </g>
+      )}
+      {elec.networkBox && (
+        <g>
+          <rect
+            x={elec.networkBox.at.x - span * 0.023}
+            y={elec.networkBox.at.z - span * 0.014}
+            width={span * 0.046}
+            height={span * 0.028}
+            rx={span * 0.004}
+            fill="#7C3AED"
+            stroke="#fff"
+            strokeWidth={1.2}
+            vectorEffect="non-scaling-stroke"
+          />
+          <text x={elec.networkBox.at.x} y={elec.networkBox.at.z + span * 0.007} textAnchor="middle" fontSize={span * 0.016} fill="#fff">NET</text>
+        </g>
+      )}
+      {plumb.supply && (
+        <g>
+          <rect
+            x={plumb.supply.at.x - span * 0.02}
+            y={plumb.supply.at.z - span * 0.014}
+            width={span * 0.04}
+            height={span * 0.028}
+            rx={span * 0.004}
+            fill={PLUMB_COLOUR.cold}
+            stroke="#fff"
+            strokeWidth={1.2}
+            vectorEffect="non-scaling-stroke"
+          />
+          <text x={plumb.supply.at.x} y={plumb.supply.at.z + span * 0.007} textAnchor="middle" fontSize={span * 0.016} fill="#fff">IN</text>
+        </g>
+      )}
+    </g>
+  );
+}
+
+export function UtilityEditor({
+  fp,
+  initial,
+  initialKind,
+  lang,
+  onSave,
+  design,
+  catalog,
+}: {
+  fp: Drawing;
+  initial: UtilityPoint[];
+  initialKind?: UtilityPoint["kind"];
+  lang: Lang;
+  onSave: (points: UtilityPoint[]) => Promise<boolean>;
+  design?: Design;
+  catalog?: Map<string, CatalogItem>;
+}) {
   const t = translate(lang);
   const [points, setPoints] = useState(initial);
   const [kind, setKind] = useState<UtilityPoint["kind"]>(initialKind ?? "panel");
   useEffect(() => { if (initialKind) setKind(initialKind); }, [initialKind]);
   const [status, setStatus] = useState<"saving" | "saved" | "failed" | null>(null);
-  const routes = useMemo(() => utilityRoutes(fp, points), [fp, points]);
-  const missing = routes.filter((r) => !r.path).length;
+  const [showMepRoutes, setShowMepRoutes] = useState(true);
+  const [layers, setLayers] = useState<PlanMepLayers>({ power: true, data: true, cold: true, hot: true, drain: true, heating: true });
+
+  const market = design?.market ?? fp.market ?? "SG";
+  const settings: ElectricSettings | undefined = design?.electric;
+  const elec = useMemo(
+    () =>
+      electricalPlan({
+        fp,
+        placements: design?.placements ?? [],
+        utilityPoints: points,
+        settings,
+        market,
+        lookup: (id) => catalog?.get(id),
+        levels: design?.levels,
+      }),
+    [fp, design?.placements, design?.levels, points, settings, market, catalog],
+  );
+  const plumb = useMemo(
+    () => plumbingPlan({ fp, utilityPoints: points, settings, market, levels: design?.levels }),
+    [fp, points, settings, market, design?.levels],
+  );
+  const heat = useMemo(
+    () =>
+      settings?.heating?.enabled
+        ? heatingPlan({ fp, market, settings: settings.heating, utilityPoints: points, shelterRoomId: settings.shelterRoomId, placements: design?.placements, cabinets: design?.cabinets, lookup: (id) => catalog?.get(id) })
+        : null,
+    [fp, market, settings, points, design?.placements, design?.cabinets, catalog],
+  );
 
   function nearExterior(p: Pt) {
     return fp.rooms.some((r) => r.polygon.some((a, i) => distanceToEdge(p, a, r.polygon[(i + 1) % r.polygon.length]) <= 0.85));
   }
 
   function change(next: UtilityPoint[]) { setPoints(next); setStatus(null); }
+  const toggleLayer = (k: keyof PlanMepLayers) => setLayers((prev) => ({ ...prev, [k]: !prev[k] }));
+
   return (
     <section className="utility-editor">
       <div className="plan-toolbar">
@@ -1124,17 +1405,51 @@ export function UtilityEditor({ fp, initial, initialKind, lang, onSave }: { fp: 
           {UTILITY_KINDS.map((k) => <option key={k} value={k}>{t(k)}</option>)}
         </select>
       </div>
-      <PlanDiagram fp={fp} lang={lang} points={points} routes={routes} onPick={(p) => {
+      {(elec.originsInferred || plumb.originsInferred) && (
+        <div className="mep-inferred-banner small">
+          <span>✦ {t("inferredOriginNote")}</span>
+        </div>
+      )}
+      <div className="plan-toolbar mep-layer-bar">
+        <label className="small"><input type="checkbox" checked={showMepRoutes} onChange={(e) => setShowMepRoutes(e.target.checked)} /> {t("mepLayerToggle")}</label>
+        {showMepRoutes && (
+          <div className="mep-layer-pills">
+            {([
+              ["power", t("mepPower"), CLASS_COLOUR.lighting],
+              ["data", t("mepData"), CLASS_COLOUR.data],
+              ["cold", t("mepCold"), "#2563EB"],
+              ["hot", t("mepHot"), "#EF4444"],
+              ["drain", t("mepDrain"), "#64748B"],
+              ...(heat?.enabled ? [["heating", t("mepHeating"), "#EA580C"] as const] : []),
+            ] as const).map(([id, lbl, col]) => (
+              <button
+                key={id}
+                type="button"
+                className={`mep-pill${layers[id] ? " on" : ""}`}
+                aria-pressed={layers[id]}
+                onClick={() => toggleLayer(id)}
+              >
+                <i style={{ background: col }} />{lbl}
+              </button>
+            ))}
+          </div>
+        )}
+      </div>
+      <PlanDiagram fp={fp} lang={lang} points={points} onPick={(p) => {
         if (status === "saving") return;
         const inside = fp.rooms.some((r) => pointInPolygon(p, r.polygon));
         if (!inside && !(kind === "ac_outdoor" && nearExterior(p))) return;
-        const singleOrigin = kind === "panel" || kind === "supply" || kind === "network";
+        const singleOrigin = kind === "panel" || kind === "supply" || kind === "network" || kind === "ufh_manifold";
         const base = singleOrigin ? points.filter((point) => point.kind !== kind) : points;
         if ((kind === "stack" || kind === "ac_outdoor") && base.filter((pt) => pt.kind === kind).length >= 4) return;
         if (base.length < 48) change([...base, { ...p, kind }]);
-      }} />
+      }}>
+        {showMepRoutes && <MepPlanOverlaySvg fp={fp} elec={elec} plumb={plumb} heat={heat} layers={layers} lang={lang} />}
+      </PlanDiagram>
       <div className="plan-services small">
-        {(["panel", "supply", "stack", "network", "ac_outdoor"] as const).map((id) => <span key={id} style={{ color: colours[id] }}>● {t(id)}</span>)}
+        {(["panel", "supply", "stack", "network", "ac_outdoor", "ufh_manifold"] as const).map((id) => <span key={id} style={{ color: colours[id] }}>● {t(id)}</span>)}
+        <span>⌒ {t("crossingBadge")} ({elec.totals.powerDataBridgeCount})</span>
+        <span>◎ {t("riserBadge")}</span>
       </div>
       <div className="plan-toolbar">
         <button className="btn small-btn" disabled={!points.length || status === "saving"} onClick={() => change(points.slice(0, -1))}>{t("undo")}</button>
@@ -1145,7 +1460,6 @@ export function UtilityEditor({ fp, initial, initialKind, lang, onSave }: { fp: 
         }}>{t("save")}</button>
         {status && <span role="status">{t(status)}</span>}
       </div>
-      {missing > 0 && <p>{t("pending").replace("%s", String(missing))}</p>}
       <p>{t("caution")}</p>
     </section>
   );
@@ -1158,6 +1472,7 @@ export function WallReview({
   placements,
   catalog,
   northDeg,
+  design,
 }: {
   fp: Drawing;
   lang: Lang;
@@ -1165,19 +1480,36 @@ export function WallReview({
   placements?: Placement[];
   catalog?: CatalogItem[] | Map<string, CatalogItem>;
   northDeg?: number;
+  design?: Design;
 }) {
   const t = translate(lang);
   const [showDims, setShowDims] = useState(true);
   const [show2d, setShow2d] = useState(false);
+  const [showMep, setShowMep] = useState(false);
   const labels = fp.wallClues?.filter((clue) => clue.reason === "label").length ?? 0;
   const thick = fp.wallClues?.filter((clue) => clue.reason === "thick").length ?? 0;
   const catalogItems = useMemo(() => (catalog instanceof Map ? [...catalog.values()] : catalog), [catalog]);
+  const catalogMap = useMemo(() => (catalog instanceof Map ? catalog : new Map((catalog ?? []).map((c) => [c.id, c]))), [catalog]);
+  const market = design?.market ?? fp.market ?? "SG";
+  const elec = useMemo(
+    () => (showMep ? electricalPlan({ fp, placements: placements ?? [], utilityPoints: design?.utilityPoints, settings: design?.electric, market, lookup: (id) => catalogMap.get(id), levels: design?.levels }) : null),
+    [showMep, fp, placements, design?.utilityPoints, design?.electric, design?.levels, market, catalogMap],
+  );
+  const plumb = useMemo(
+    () => (showMep ? plumbingPlan({ fp, utilityPoints: design?.utilityPoints, settings: design?.electric, market, levels: design?.levels }) : null),
+    [showMep, fp, design?.utilityPoints, design?.electric, design?.levels, market],
+  );
+  const heat = useMemo(
+    () => (showMep && design?.electric?.heating?.enabled ? heatingPlan({ fp, market, settings: design.electric.heating, utilityPoints: design.utilityPoints, shelterRoomId: design.electric.shelterRoomId, placements, cabinets: design.cabinets, lookup: (id) => catalogMap.get(id) }) : null),
+    [showMep, fp, market, design, placements, catalogMap],
+  );
 
   return (
     <section className="utility-editor">
       <div className="plan-toolbar">
         <label><input type="checkbox" checked={showDims} onChange={(e) => setShowDims(e.target.checked)} /> {t("showDims")}</label>
         <label><input type="checkbox" checked={show2d} onChange={(e) => setShow2d(e.target.checked)} /> {t("edit2d")}</label>
+        {!show2d && <label><input type="checkbox" checked={showMep} onChange={(e) => setShowMep(e.target.checked)} /> {t("mepLayerToggle")}</label>}
         <ExportPlanButtons
           fp={fp}
           lang={lang}
@@ -1194,7 +1526,18 @@ export function WallReview({
       {show2d ? (
         <Plan2DEditor fp={fp} lang={lang} units={units} readOnly />
       ) : (
-        <PlanDiagram fp={fp} lang={lang} showDimensions={showDims} units={units} />
+        <PlanDiagram fp={fp} lang={lang} showDimensions={showDims} units={units}>
+          {showMep && elec && plumb && (
+            <MepPlanOverlaySvg
+              fp={fp}
+              elec={elec}
+              plumb={plumb}
+              heat={heat}
+              layers={{ power: true, data: true, cold: true, hot: true, drain: true, heating: true }}
+              lang={lang}
+            />
+          )}
+        </PlanDiagram>
       )}
       <p>{t("clues").replace("%s", String(labels)).replace("%s", String(thick))}</p>
       <p>{t("structural")}</p>

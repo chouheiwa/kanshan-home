@@ -1,11 +1,13 @@
-// Stage 2: Deterministic underfloor heating loop layout, manifold placement, hydraulic balance & heat load.
-// Clean-room native TS inspired by MIT egmalt/house-planner.
-// Cold-climate markets (US/JP/AU/CN) recommend underfloor heating optionally; tropical markets (SG/MY/HK/AE) stay off by default.
+// Stage 2 + Item #54: Deterministic underfloor heating loop layout, zero-config manifold placement,
+// keep-out polygon avoidance (cabinets/showers/toilets), and doorway-bundled supply/return twin trunks (50mm spacing).
+import type { CabinetSettings } from "../cabinet/types";
 import { roomInterior } from "../geometry";
-import { pointInPolygon } from "../layout";
+import { footprint, pointInPolygon } from "../layout";
 import { tr } from "../electric/labels";
+import { along, dist, doorsOf, wallIndex, type WallIndex } from "../electric/walls";
 import { findMarket } from "../markets";
-import type { Floorplan, I18n, Pt, Room, UtilityPoint } from "../types";
+import { resolveMepOrigins } from "../mep/origins";
+import type { CatalogItem, Floorplan, I18n, Placement, Pt, Room, UtilityPoint } from "../types";
 import {
   HEATING_PATTERNS,
   HEATING_SYSTEMS,
@@ -19,6 +21,7 @@ import {
 
 const r1 = (n: number) => Math.round(n * 10) / 10;
 const r2 = (n: number) => Math.round(n * 100) / 100;
+const r3 = (n: number) => Math.round(n * 1000) / 1000;
 
 /** Markets where winter radiant floor heating is practically relevant */
 export const COLD_CLIMATE_MARKETS = new Set(["US", "JP", "AU", "CN"]);
@@ -27,6 +30,10 @@ export const COLD_CLIMATE_MARKETS = new Set(["US", "JP", "AU", "CN"]);
 const MAX_LOOP_M = 100;
 /** Wall edge inset (m) where pipes are not laid (0.15m from wall face) */
 const EDGE_INSET_M = 0.15;
+/** Twin trunk spacing (50mm = 0.05m) */
+export const UFH_TRUNK_SPACING_M = 0.05;
+
+type KeepOutBox = { minX: number; maxX: number; minZ: number; maxZ: number };
 
 /** Specific design heat load (W/m²) by room kind */
 const HEAT_W_M2: Record<Room["kind"], number> = {
@@ -82,8 +89,26 @@ export function mergeHeatingSettings(
   return out;
 }
 
-/** Clip a horizontal scanline at z against polygon to get sorted interior x-intervals [x0, x1]. */
-function scanlineIntervals(poly: Pt[], z: number): [number, number][] {
+function subtractKeepOuts(intervals: [number, number][], z: number, keepOuts: KeepOutBox[]): [number, number][] {
+  let cur = intervals;
+  for (const b of keepOuts) {
+    if (z < b.minZ || z > b.maxZ) continue;
+    const next: [number, number][] = [];
+    for (const [a, c] of cur) {
+      if (c <= b.minX || a >= b.maxX) {
+        next.push([a, c]);
+      } else {
+        if (b.minX - a >= 0.2) next.push([a, b.minX]);
+        if (c - b.maxX >= 0.2) next.push([b.maxX, c]);
+      }
+    }
+    cur = next;
+  }
+  return cur;
+}
+
+/** Clip a horizontal scanline at z against polygon (and keep-out boxes) to get sorted interior x-intervals [x0, x1]. */
+function scanlineIntervals(poly: Pt[], z: number, keepOuts: KeepOutBox[] = []): [number, number][] {
   const xs: number[] = [];
   for (let i = 0; i < poly.length; i++) {
     const a = poly[i];
@@ -99,25 +124,24 @@ function scanlineIntervals(poly: Pt[], z: number): [number, number][] {
     const x1 = xs[i + 1] - EDGE_INSET_M;
     if (x1 - x0 >= 0.2) out.push([x0, x1]);
   }
-  return out;
+  return keepOuts.length ? subtractKeepOuts(out, z, keepOuts) : out;
 }
 
-/** Generate serpentine meander path clipped to a room polygon and optional x-slice [clipX0, clipX1]. */
-function buildSerpentinePath(poly: Pt[], spacingM: number, clipX?: [number, number]): Pt[] {
+/** Generate serpentine meander path clipped to a room polygon, keep-out zones, and optional x-slice [clipX0, clipX1]. */
+function buildSerpentinePath(poly: Pt[], spacingM: number, clipX?: [number, number], keepOuts: KeepOutBox[] = []): Pt[] {
   const zs = poly.map((p) => p.z);
   const minZ = Math.min(...zs) + EDGE_INSET_M;
   const maxZ = Math.max(...zs) - EDGE_INSET_M;
   const pts: Pt[] = [];
   let dir = 1;
   for (let z = minZ; z <= maxZ + 1e-6; z += spacingM) {
-    const segs = scanlineIntervals(poly, z)
+    const segs = scanlineIntervals(poly, z, keepOuts)
       .map(([a, b]): [number, number] => [
         clipX ? Math.max(a, clipX[0]) : a,
         clipX ? Math.min(b, clipX[1]) : b,
       ])
       .filter(([a, b]) => b - a >= 0.18);
     if (!segs.length) continue;
-    // Use the widest continuous span on this scanline for clean uncrossed loop continuity
     const [x0, x1] = segs.sort((p, q) => (q[1] - q[0]) - (p[1] - p[0]))[0];
     if (dir > 0) {
       pts.push({ x: r2(x0), z: r2(z) }, { x: r2(x1), z: r2(z) });
@@ -131,9 +155,9 @@ function buildSerpentinePath(poly: Pt[], spacingM: number, clipX?: [number, numb
 
 /**
  * Generate counter-flow bifilar spiral (double spiral) path inside the largest inscribed bounding zone of a room slice.
- * Every point is verified inside `room.polygon` so concave/L-shaped rooms never leak outside walls.
+ * Falls back cleanly to keep-out-clipped serpentine when obstacles or concave shapes intrude.
  */
-function buildSpiralPath(poly: Pt[], spacingM: number, clipX?: [number, number]): Pt[] {
+function buildSpiralPath(poly: Pt[], spacingM: number, clipX?: [number, number], keepOuts: KeepOutBox[] = []): Pt[] {
   const xs = poly.map((p) => p.x);
   const zs = poly.map((p) => p.z);
   let x0 = Math.max(Math.min(...xs) + EDGE_INSET_M, clipX ? clipX[0] : -Infinity);
@@ -141,7 +165,15 @@ function buildSpiralPath(poly: Pt[], spacingM: number, clipX?: [number, number])
   let z0 = Math.min(...zs) + EDGE_INSET_M;
   let z1 = Math.max(...zs) - EDGE_INSET_M;
 
-  // Verify corners lie inside polygon; for concave rooms fall back to serpentine scanlines which clip exactly
+  // Shrink spiral box away from keep-out obstacles along edges if they encroach cleanly
+  if (keepOuts.length) {
+    const hitsAny = keepOuts.some((b) => b.maxX > x0 + 0.05 && b.minX < x1 - 0.05 && b.maxZ > z0 + 0.05 && b.minZ < z1 - 0.05);
+    if (hitsAny) {
+      const serp = buildSerpentinePath(poly, spacingM, clipX, keepOuts);
+      if (serp.length >= 4) return serp;
+    }
+  }
+
   const corners = [
     { x: x0, z: z0 },
     { x: x1, z: z0 },
@@ -149,10 +181,9 @@ function buildSpiralPath(poly: Pt[], spacingM: number, clipX?: [number, number])
     { x: x0, z: z1 },
   ];
   if (x1 - x0 < spacingM * 2 || z1 - z0 < spacingM * 2 || !corners.every((c) => pointInPolygon(c, poly))) {
-    return buildSerpentinePath(poly, spacingM, clipX);
+    return buildSerpentinePath(poly, spacingM, clipX, keepOuts);
   }
 
-  // Bifilar inward spiral (supply coils inward at 2×spacing pitch, then return coils outward interleaved at 1×spacing)
   const supply: Pt[] = [];
   const step = spacingM * 2;
   let lx = x0, rx = x1, tz = z0, bz = z1;
@@ -167,7 +198,6 @@ function buildSpiralPath(poly: Pt[], spacingM: number, clipX?: [number, number])
     rx -= step;
     bz -= step;
   }
-  // Return leg offsets inward by 1×spacing and unwinds outward
   const ret: Pt[] = [];
   lx = x0 + spacingM;
   tz = z0 + spacingM;
@@ -199,52 +229,189 @@ function pathLengthM(pts: Pt[]): number {
 function pathToSegments(pts: Pt[]): { a: Pt; b: Pt }[] {
   const segs: { a: Pt; b: Pt }[] = [];
   for (let i = 1; i < pts.length; i++) {
-    if (Math.hypot(pts[i].x - pts[i - 1].x, pts[i].z - pts[i - 1].z) > 0.01) {
+    if (Math.hypot(pts[i].x - pts[i - 1].x, pts[i].z - pts[i - 1].z) > 0.008) {
       segs.push({ a: pts[i - 1], b: pts[i] });
     }
   }
   return segs;
 }
 
-/** Deterministic manifold placement: prefer marked water supply, else kitchen/bathroom/central room interior edge. */
-function placeManifold(
+/** Build room keep-out rectangles for fixed wardrobes/cabinets, bathroom showers, and toilets */
+function roomKeepOuts(
+  room: Room,
   fp: Floorplan,
-  utilityPoints: UtilityPoint[] | undefined,
-  shelterRoomId?: string,
-): { roomId: string; at: Pt; reason: I18n } | undefined {
-  const supply = utilityPoints?.find((p) => p.kind === "supply");
-  if (supply) {
-    const room = fp.rooms.find((r) => r.id !== shelterRoomId && pointInPolygon(supply, r.polygon));
-    if (room) {
-      return {
-        roomId: room.id,
-        at: { x: r2(supply.x), z: r2(supply.z) },
-        reason: tr(
-          "Placed beside the marked main water supply for short boiler/heat-pump headers.",
-          "靠近已标注的主进水口，缩短锅炉/热泵主干管距离。",
-          "靠近已標註嘅主入水口，縮短鍋爐／熱泵主幹管距離。",
-          "指定された給水元栓の近くに配置し、熱源ヘッダーを最短化しています。",
-        ),
-      };
+  idx: WallIndex,
+  placements?: Placement[],
+  lookup?: (id: string) => CatalogItem | undefined,
+  cabinets?: CabinetSettings,
+): KeepOutBox[] {
+  const boxes: KeepOutBox[] = [];
+  // 1. Bathroom shower & toilet keep-out zone (far 30% end from door)
+  if (room.kind === "bathroom") {
+    const door = doorsOf(fp, idx, room.id)[0];
+    const walls = idx.byRoom.get(room.id) ?? [];
+    if (door && walls.length) {
+      const farWall = [...walls].sort((a, b) => dist(along(b, b.len / 2), door.at) - dist(along(a, a.len / 2), door.at))[0];
+      if (farWall) {
+        const p1 = farWall.a;
+        const p2 = farWall.b;
+        const p3 = { x: farWall.b.x + farWall.n.x * 0.72, z: farWall.b.z + farWall.n.z * 0.72 };
+        const p4 = { x: farWall.a.x + farWall.n.x * 0.72, z: farWall.a.z + farWall.n.z * 0.72 };
+        boxes.push({
+          minX: Math.min(p1.x, p2.x, p3.x, p4.x),
+          maxX: Math.max(p1.x, p2.x, p3.x, p4.x),
+          minZ: Math.min(p1.z, p2.z, p3.z, p4.z),
+          maxZ: Math.max(p1.z, p2.z, p3.z, p4.z),
+        });
+      }
     }
   }
-  const host =
-    fp.rooms.find((r) => r.id !== shelterRoomId && r.kind === "kitchen") ??
-    fp.rooms.find((r) => r.id !== shelterRoomId && r.kind === "other") ??
-    fp.rooms.find((r) => r.id !== shelterRoomId && r.kind === "living") ??
-    fp.rooms.find((r) => r.id !== shelterRoomId);
-  if (!host) return undefined;
-  const pt = roomInterior(host.polygon);
-  return {
-    roomId: host.id,
-    at: { x: r2(pt.x), z: r2(pt.z) },
-    reason: tr(
-      `Centralised in ${host.name.en} (kitchen/utility zone) to keep all heating loop tails balanced.`,
-      `置于${host.name["zh-Hans"]}（靠近厨卫/中央区域），便于各回路支管长度均衡。`,
-      `置於${host.name["zh-Hant"]}（靠近廚衛／中央區域），方便各迴路支管長度均衡。`,
-      `各ループ長を均等にするため${host.name.ja}付近にヘッダーを配置しています。`,
-    ),
-  };
+  // 2. Floor-standing wardrobes / cabinets from furniture placements
+  if (placements && lookup) {
+    for (const p of placements) {
+      if (p.roomId !== room.id) continue;
+      const it = lookup(p.itemId);
+      if (!it || (it.shape !== "wardrobe" && it.shape !== "cabinet")) continue;
+      const fpBox = footprint(it, p.x, p.z, p.rot);
+      boxes.push({ minX: fpBox.minX, maxX: fpBox.maxX, minZ: fpBox.minZ, maxZ: fpBox.maxZ });
+    }
+  }
+  // 3. Built-in floor-standing custom cabinets (using exact worldPos footprint)
+  if (cabinets?.items?.length) {
+    for (const cab of cabinets.items) {
+      if (cab.roomId !== room.id || !cab.worldPos) continue;
+      if (cab.kind === "kitchen_wall" || (cab.worldPos.elevationM ?? 0) > 0.3) continue;
+      const wM = cab.widthMm / 1000;
+      const dM = cab.depthMm / 1000;
+      const rad = (cab.worldPos.rot * Math.PI) / 180;
+      const hw = (Math.abs(Math.cos(rad)) * wM + Math.abs(Math.sin(rad)) * dM) / 2;
+      const hd = (Math.abs(Math.sin(rad)) * wM + Math.abs(Math.cos(rad)) * dM) / 2;
+      boxes.push({
+        minX: cab.worldPos.x - hw,
+        maxX: cab.worldPos.x + hw,
+        minZ: cab.worldPos.z - hd,
+        maxZ: cab.worldPos.z + hd,
+      });
+    }
+  }
+  return boxes;
+}
+
+/** Orthogonalize a polyline (a -> b) into crisp L-bend segments when turning between room center / doorway / coil */
+function orthogonalStep(a: Pt, b: Pt): Pt[] {
+  if (Math.abs(a.x - b.x) < 0.03 || Math.abs(a.z - b.z) < 0.03) return [b];
+  return [{ x: r3(b.x), z: r3(a.z) }, b];
+}
+
+/** Offset a polyline perpendicularly by `offsetM` (keeping endpoints anchored smoothly) */
+function offsetPolyline(pts: Pt[], offsetM: number, startPt: Pt, endPt: Pt): Pt[] {
+  if (pts.length < 2) return [startPt, endPt];
+  const shifted: Pt[] = [startPt];
+  for (let i = 1; i < pts.length - 1; i++) {
+    const prev = pts[i - 1], cur = pts[i], next = pts[i + 1];
+    const d1x = cur.x - prev.x, d1z = cur.z - prev.z;
+    const l1 = Math.hypot(d1x, d1z) || 1;
+    const n1x = -d1z / l1, n1z = d1x / l1;
+    const d2x = next.x - cur.x, d2z = next.z - cur.z;
+    const l2 = Math.hypot(d2x, d2z) || 1;
+    const n2x = -d2z / l2, n2z = d2x / l2;
+    let nx = n1x + n2x, nz = n1z + n2z;
+    const nl = Math.hypot(nx, nz);
+    if (nl < 0.1) { nx = n1x; nz = n1z; } else { nx /= nl; nz /= nl; }
+    shifted.push({ x: r3(cur.x + nx * offsetM), z: r3(cur.z + nz * offsetM) });
+  }
+  shifted.push(endPt);
+  return shifted;
+}
+
+/**
+ * Route real supply & return twin trunks from the UFH manifold through doorways (bundled with 50mm spacing)
+ * directly to a heated room's coil entry and exit.
+ */
+function routeDoorwayTrunks(
+  fp: Floorplan,
+  idx: WallIndex,
+  manifoldRoomId: string,
+  manifoldAt: Pt,
+  targetRoomId: string,
+  coilEntry: Pt,
+  coilExit: Pt,
+  loopIndex: number,
+  totalLoops: number,
+  shelterRoomId?: string,
+): { supplyTrunk: Pt[]; returnTrunk: Pt[] } {
+  // Build room-to-room doorway adjacency graph
+  type Step = { nextRoom: string; doorPt: Pt };
+  const roomAdj = new Map<string, Step[]>();
+  for (const room of fp.rooms) {
+    if (room.id === shelterRoomId) continue;
+    for (const d of doorsOf(fp, idx, room.id)) {
+      if (!d.other || d.other.roomId === shelterRoomId) continue;
+      roomAdj.set(room.id, [...(roomAdj.get(room.id) ?? []), { nextRoom: d.other.roomId, doorPt: d.at }]);
+    }
+  }
+  // Also allow shared-wall adjacency fallback if a floorplan lacks an explicit interior door
+  const doorConnected = new Set<string>();
+  for (const [rid, list] of roomAdj) {
+    for (const st of list) doorConnected.add(`${rid}|${st.nextRoom}`);
+  }
+  for (const sp of idx.shared) {
+    if (sp.a.roomId === shelterRoomId || sp.b.roomId === shelterRoomId) continue;
+    if (!doorConnected.has(`${sp.a.roomId}|${sp.b.roomId}`)) {
+      const mid = along(sp.a, (sp.s0 + sp.s1) / 2);
+      roomAdj.set(sp.a.roomId, [...(roomAdj.get(sp.a.roomId) ?? []), { nextRoom: sp.b.roomId, doorPt: mid }]);
+      roomAdj.set(sp.b.roomId, [...(roomAdj.get(sp.b.roomId) ?? []), { nextRoom: sp.a.roomId, doorPt: mid }]);
+    }
+  }
+
+  // BFS shortest room chain from manifoldRoomId -> targetRoomId
+  const prevRoom = new Map<string, { from: string; doorPt: Pt }>();
+  const visited = new Set<string>([manifoldRoomId]);
+  const q: string[] = [manifoldRoomId];
+  while (q.length) {
+    const u = q.shift()!;
+    if (u === targetRoomId) break;
+    for (const edge of roomAdj.get(u) ?? []) {
+      if (visited.has(edge.nextRoom)) continue;
+      visited.add(edge.nextRoom);
+      prevRoom.set(edge.nextRoom, { from: u, doorPt: edge.doorPt });
+      q.push(edge.nextRoom);
+    }
+  }
+
+  const waypoints: Pt[] = [manifoldAt];
+  if (manifoldRoomId !== targetRoomId && visited.has(targetRoomId)) {
+    const doors: Pt[] = [];
+    let cur = targetRoomId;
+    while (cur !== manifoldRoomId) {
+      const step = prevRoom.get(cur);
+      if (!step) break;
+      doors.push(step.doorPt);
+      cur = step.from;
+    }
+    doors.reverse();
+    for (const dp of doors) {
+      const last = waypoints[waypoints.length - 1];
+      waypoints.push(...orthogonalStep(last, dp));
+    }
+  }
+
+  // Bundle loops neatly with 50mm (0.05m) spacing between supply & return and across parallel loops
+  const bundleCenter = (loopIndex - (totalLoops - 1) / 2) * (UFH_TRUNK_SPACING_M * 2);
+  const clampedBase = Math.max(-0.28, Math.min(0.28, bundleCenter));
+  const supplyOffset = clampedBase - UFH_TRUNK_SPACING_M * 0.5;
+  const returnOffset = clampedBase + UFH_TRUNK_SPACING_M * 0.5;
+
+  const supplyRaw = [...waypoints, ...orthogonalStep(waypoints[waypoints.length - 1], coilEntry)];
+  const supplyStart: Pt = { x: r3(manifoldAt.x + supplyOffset * 0.6), z: r3(manifoldAt.z) };
+  const returnEnd: Pt = { x: r3(manifoldAt.x + returnOffset * 0.6), z: r3(manifoldAt.z) };
+
+  const supplyTrunk = offsetPolyline(supplyRaw, supplyOffset, supplyStart, coilEntry);
+  const returnForwardRaw = [...waypoints, ...orthogonalStep(waypoints[waypoints.length - 1], coilExit)];
+  const returnForward = offsetPolyline(returnForwardRaw, returnOffset, returnEnd, coilExit);
+  const returnTrunk = [...returnForward].reverse(); // flows coilExit -> through doorways -> manifold
+
+  return { supplyTrunk, returnTrunk };
 }
 
 export function heatingPlan(input: {
@@ -253,10 +420,12 @@ export function heatingPlan(input: {
   settings?: HeatingSettings;
   utilityPoints?: UtilityPoint[];
   shelterRoomId?: string;
+  placements?: Placement[];
+  cabinets?: CabinetSettings;
+  lookup?: (id: string) => CatalogItem | undefined;
 }): HeatingPlan {
-  const { fp, market, utilityPoints, shelterRoomId } = input;
+  const { fp, market, utilityPoints, shelterRoomId, placements, cabinets, lookup } = input;
   const recommended = isHeatingRecommended(market);
-  // Tropical markets stay OFF unless explicitly enabled by the homeowner
   const enabled = input.settings?.enabled ?? false;
   const system: HeatingSystem = input.settings?.system ?? "hydronic";
   const pattern: HeatingPattern = input.settings?.pattern ?? "spiral";
@@ -305,36 +474,64 @@ export function heatingPlan(input: {
     };
   }
 
-  const manifoldLoc = placeManifold(fp, utilityPoints, shelterRoomId);
-  const selectedIds = input.settings?.rooms?.length ? new Set(input.settings.rooms) : null;
-  const targetRooms = fp.rooms.filter((r) => {
-    if (r.id === shelterRoomId || r.kind === "balcony") return false;
-    if (selectedIds) return selectedIds.has(r.id);
-    return r.kind === "living" || r.kind === "bedroom" || r.kind === "bathroom" || r.kind === "other";
-  });
+  const idx = wallIndex(fp);
+  const origins = resolveMepOrigins(fp, utilityPoints, undefined, { shelterRoomId });
+  const manualSupply = utilityPoints?.find((p) => p.kind === "supply");
+  const manualUfh = utilityPoints?.find((p) => p.kind === "ufh_manifold");
 
-  const loops: HeatingLoop[] = [];
-  const issues: HeatingIssue[] = [];
-  let loopSeq = 0;
-
-  if (!recommended) {
-    issues.push({
-      level: "info",
-      code: "tropical_climate",
-      message: tr(
-        `Underfloor heating was enabled manually in a warm/tropical market (${market.toUpperCase()}). Confirm whether bathroom-only electric warming mats are more cost-effective.`,
-        `当前在温暖/热带市场（${market.toUpperCase()}）手动开启了地暖，建议确认是否仅在卫生间局部使用电热地垫更划算。`,
-        `目前喺溫暖／熱帶市場（${market.toUpperCase()}）手動開啟地暖，建議確認係咪只喺浴室局部用電熱更划算。`,
-        `温暖地域（${market.toUpperCase()}）で床暖房が手動有効化されています。浴室のみの電気式もご検討ください。`,
+  let manifoldLoc: { roomId: string; at: Pt; inferred: boolean; reason: I18n } | undefined;
+  if (manualUfh && origins.ufhManifold) {
+    manifoldLoc = {
+      roomId: origins.ufhManifold.roomId,
+      at: { x: r2(origins.ufhManifold.x), z: r2(origins.ufhManifold.z) },
+      inferred: false,
+      reason: origins.ufhManifold.reason,
+    };
+  } else if (manualSupply && origins.supply) {
+    manifoldLoc = {
+      roomId: origins.supply.roomId,
+      at: { x: r2(origins.supply.x), z: r2(origins.supply.z) },
+      inferred: false,
+      reason: tr(
+        "Placed beside the marked main water supply for short boiler/heat-pump headers.",
+        "靠近已标注的主进水口，缩短锅炉/热泵主干管距离。",
+        "靠近已標註嘅主入水口，縮短鍋爐／熱泵主幹管距離。",
+        "指定された給水元栓の近くに配置し、熱源ヘッダーを最短化しています。",
       ),
-    });
+    };
+  } else if (origins.ufhManifold) {
+    manifoldLoc = {
+      roomId: origins.ufhManifold.roomId,
+      at: { x: r2(origins.ufhManifold.x), z: r2(origins.ufhManifold.z) },
+      inferred: origins.ufhManifold.inferred,
+      reason: origins.ufhManifold.reason,
+    };
   }
 
+  const selectedIds = input.settings?.rooms?.length ? new Set(input.settings.rooms) : null;
+  const targetRooms = fp.rooms.filter((r) => {
+    if (r.id === shelterRoomId || r.kind === "balcony" || r.kind === "terrace" || r.kind === "courtyard" || r.kind === "void" || r.kind === "garage") return false;
+    if (selectedIds) return selectedIds.has(r.id);
+    return r.kind === "living" || r.kind === "dining" || r.kind === "bedroom" || r.kind === "bathroom" || r.kind === "study" || r.kind === "washitsu" || r.kind === "other";
+  });
+
+  type DraftLoop = {
+    id: string;
+    room: Room;
+    zoneIndex: number;
+    zoneCount: number;
+    zoneArea: number;
+    roomSpacingMm: number;
+    path: Pt[];
+    coilLengthM: number;
+  };
+  const draftLoops: DraftLoop[] = [];
+  let loopSeq = 0;
+
   for (const room of targetRooms) {
-    // Bathrooms use tighter spacing (150mm) for faster warm-up; other rooms use configured spacing
     const roomSpacingMm = room.kind === "bathroom" ? Math.min(baseSpacingMm, 150) : baseSpacingMm;
     const spacingM = roomSpacingMm / 1000;
-    // Effective heated floor area excludes fixed cabinets/perimeter inset (~82% of gross floor area)
+    const keepOuts = roomKeepOuts(room, fp, idx, placements, lookup, cabinets);
     const heatedAreaM2 = r2(Math.max(0.5, room.area * 0.82));
     const estCoilM = heatedAreaM2 / spacingM;
     const center = roomInterior(room.polygon);
@@ -351,39 +548,88 @@ export function heatingPlan(input: {
       loopSeq++;
       const clipX: [number, number] | undefined =
         zoneCount > 1 ? [minX + sliceW * z + EDGE_INSET_M * 0.5, minX + sliceW * (z + 1) - EDGE_INSET_M * 0.5] : undefined;
-      const path =
+      let path =
         pattern === "spiral"
-          ? buildSpiralPath(room.polygon, spacingM, clipX)
-          : buildSerpentinePath(room.polygon, spacingM, clipX);
-
+          ? buildSpiralPath(room.polygon, spacingM, clipX, keepOuts)
+          : buildSerpentinePath(room.polygon, spacingM, clipX, keepOuts);
+      // Fallback without keep-outs if a tiny bathroom became empty
+      if (path.length < 2) {
+        path =
+          pattern === "spiral"
+            ? buildSpiralPath(room.polygon, spacingM, clipX)
+            : buildSerpentinePath(room.polygon, spacingM, clipX);
+      }
+      if (path.length < 2) {
+        const c = roomInterior(room.polygon);
+        path = [{ x: r2(c.x - 0.15), z: r2(c.z) }, { x: r2(c.x + 0.15), z: r2(c.z) }];
+      }
       const zoneArea = r2(heatedAreaM2 / zoneCount);
       const geomCoil = pathLengthM(path);
-      // Fallback to analytical length if a very narrow slice produced minimal segments
       const coilLengthM = r1(geomCoil > 2 ? geomCoil : zoneArea / spacingM);
-      const tailLengthM = system === "hydronic" ? r1(tailDist * 2) : 0;
-      const pipeLengthM = r1(coilLengthM + tailLengthM);
-      const heatLoadW = Math.round(zoneArea * (HEAT_W_M2[room.kind] ?? 85));
-      // Approximate Darcy-Weisbach pressure drop in DN16 PEX-a (~0.18–0.24 kPa/m at residential flow)
-      const pressureDropKpa = system === "hydronic" ? r1(pipeLengthM * 0.21) : 0;
-
-      loops.push({
-        id: `H${loopSeq}`,
-        roomId: room.id,
-        roomName: room.name,
-        zoneIndex: z + 1,
-        roomAreaM2: r2(room.area / zoneCount),
-        heatedAreaM2: zoneArea,
-        spacingMm: roomSpacingMm,
-        coilLengthM,
-        tailLengthM,
-        pipeLengthM,
-        heatLoadW,
-        pressureDropKpa,
-        balanced: true,
-        path,
-        segments: pathToSegments(path),
-      });
+      draftLoops.push({ id: `H${loopSeq}`, room, zoneIndex: z + 1, zoneCount, zoneArea, roomSpacingMm, path, coilLengthM });
     }
+  }
+
+  const loops: HeatingLoop[] = draftLoops.map((d, li) => {
+    const coilEntry = d.path[0];
+    const coilExit = d.path[d.path.length - 1];
+    const trunks =
+      manifoldLoc && system === "hydronic"
+        ? routeDoorwayTrunks(
+            fp,
+            idx,
+            manifoldLoc.roomId,
+            manifoldLoc.at,
+            d.room.id,
+            coilEntry,
+            coilExit,
+            li,
+            draftLoops.length,
+            shelterRoomId,
+          )
+        : { supplyTrunk: [] as Pt[], returnTrunk: [] as Pt[] };
+
+    const routedTailM = pathLengthM(trunks.supplyTrunk) + pathLengthM(trunks.returnTrunk);
+    const tailLengthM = system === "hydronic" ? r1(routedTailM) : 0;
+    const pipeLengthM = r1(d.coilLengthM + tailLengthM);
+    const heatLoadW = Math.round(d.zoneArea * (HEAT_W_M2[d.room.kind] ?? 85));
+    const pressureDropKpa = system === "hydronic" ? r1(pipeLengthM * 0.21) : 0;
+
+    return {
+      id: d.id,
+      roomId: d.room.id,
+      roomName: d.room.name,
+      zoneIndex: d.zoneIndex,
+      roomAreaM2: r2(d.room.area / d.zoneCount),
+      heatedAreaM2: d.zoneArea,
+      spacingMm: d.roomSpacingMm,
+      coilLengthM: d.coilLengthM,
+      tailLengthM,
+      pipeLengthM,
+      heatLoadW,
+      pressureDropKpa,
+      balanced: true,
+      path: d.path,
+      segments: pathToSegments(d.path),
+      supplyTrunk: trunks.supplyTrunk,
+      returnTrunk: trunks.returnTrunk,
+      supplySegments: pathToSegments(trunks.supplyTrunk),
+      returnSegments: pathToSegments(trunks.returnTrunk),
+    };
+  });
+
+  const issues: HeatingIssue[] = [];
+  if (!recommended) {
+    issues.push({
+      level: "info",
+      code: "tropical_climate",
+      message: tr(
+        `Underfloor heating was enabled manually in a warm/tropical market (${market.toUpperCase()}). Confirm whether bathroom-only electric warming mats are more cost-effective.`,
+        `当前在温暖/热带市场（${market.toUpperCase()}）手动开启了地暖，建议确认是否仅在卫生间局部使用电热地垫更划算。`,
+        `目前喺溫暖／熱帶市場（${market.toUpperCase()}）手動開啟地暖，建議確認係咪只喺浴室局部用電熱更划算。`,
+        `温暖地域（${market.toUpperCase()}）で床暖房が手動有効化されています。浴室のみの電気式もご検討ください。`,
+      ),
+    });
   }
 
   const lengths = loops.map((l) => l.pipeLengthM);
@@ -447,11 +693,11 @@ export function heatingPlan(input: {
   const pipeLengthM = r1(loops.reduce((s, l) => s + l.pipeLengthM, 0));
   const totalHeatLoadW = loops.reduce((s, l) => s + l.heatLoadW, 0);
   const insulationM2 = r2(heatedAreaM2 * 1.08);
-  const screedM3 = system === "hydronic" ? r2(heatedAreaM2 * 0.05) : 0; // 50 mm screed over hydronic pipes
+  const screedM3 = system === "hydronic" ? r2(heatedAreaM2 * 0.05) : 0;
   const thermostats = new Set(loops.map((l) => l.roomId)).size;
 
   const manifold = manifoldLoc
-    ? { roomId: manifoldLoc.roomId, at: manifoldLoc.at, ports: loops.length, reason: manifoldLoc.reason }
+    ? { roomId: manifoldLoc.roomId, at: manifoldLoc.at, ports: loops.length, inferred: manifoldLoc.inferred, reason: manifoldLoc.reason }
     : undefined;
 
   const explain: I18n[] = [
@@ -477,6 +723,7 @@ export function heatingPlan(input: {
     pattern,
     spacingMm: baseSpacingMm,
     supplyTempC,
+    originsInferred: manifoldLoc?.inferred,
     manifold,
     loops,
     issues,

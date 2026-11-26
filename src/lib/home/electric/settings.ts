@@ -4,12 +4,13 @@ import { object } from "../importPlan";
 import { findMarket } from "../markets";
 import { mergeHeatingSettings } from "../heating/layout";
 import {
-  AC_TYPES, INSTALL_METHODS, KITCHEN_APPLIANCES, LAUNDRY_APPLIANCES, SMART_LEVELS, SMART_PROTOCOLS, WATER_HEATERS,
-  type ElectricSettings, type Floorplan, type KitchenAppliance, type LaundryAppliance,
+  AC_TYPES, INSTALL_METHODS, KITCHEN_APPLIANCES, LAUNDRY_APPLIANCES, ROUTING_MODES, SMART_LEVELS, SMART_PROTOCOLS, WATER_HEATERS,
+  type ElectricSettings, type Floorplan, type KitchenAppliance, type LaundryAppliance, type RoutingMode,
 } from "../types";
 
 export const DEFAULT_CEILING_H = 2.6;
 export const DEFAULT_FLOOR_RAISE_MM = 80;
+export const DEFAULT_ROUTING_MODE: RoutingMode = "water_top_elec_floor";
 
 /** 新加坡组屋墙体改动限制多，明线槽很常见；其他市场默认暗埋 */
 export function defaultElectric(market: string): ElectricSettings {
@@ -19,6 +20,7 @@ export function defaultElectric(market: string): ElectricSettings {
     kitchen: ["hob"],
     laundry: ["washer"],
     install: market.toUpperCase() === "SG" ? "trunking" : "concealed",
+    routingMode: DEFAULT_ROUTING_MODE,
     acType: "split",
     protocol: "wifi",
   };
@@ -34,6 +36,7 @@ export type ResolvedElectric = ElectricSettings & {
   ceilingH: number;
   acType: (typeof AC_TYPES)[number];
   protocol: (typeof SMART_PROTOCOLS)[number];
+  routingMode: RoutingMode;
   floorRaiseMm: number;
 };
 
@@ -48,6 +51,7 @@ export function resolveElectric(settings: ElectricSettings | undefined, fp: Floo
     ceilingH: s.ceilingH ?? DEFAULT_CEILING_H,
     acType: s.acType ?? "split",
     protocol: s.protocol ?? "wifi",
+    routingMode: s.routingMode ?? DEFAULT_ROUTING_MODE,
     floorRaiseMm: s.floorRaiseMm ?? DEFAULT_FLOOR_RAISE_MM,
     shelterRoomId,
   };
@@ -81,6 +85,7 @@ export function mergeElectric(base: ElectricSettings | undefined, input: unknown
   if (raw.kitchen !== undefined) out.kitchen = pickAll<KitchenAppliance>(KITCHEN_APPLIANCES, raw.kitchen, "kitchen");
   if (raw.laundry !== undefined) out.laundry = pickAll<LaundryAppliance>(LAUNDRY_APPLIANCES, raw.laundry, "laundry");
   if (raw.install !== undefined) out.install = pick(INSTALL_METHODS, raw.install, "install");
+  if (raw.routingMode !== undefined) out.routingMode = pick(ROUTING_MODES, raw.routingMode, "routingMode");
   if (raw.acType !== undefined) out.acType = pick(AC_TYPES, raw.acType, "acType");
   if (raw.protocol !== undefined) out.protocol = pick(SMART_PROTOCOLS, raw.protocol, "protocol");
   if (raw.acRooms !== undefined) {

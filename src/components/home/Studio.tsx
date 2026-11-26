@@ -15,6 +15,7 @@ import { buildMepBom } from "@/lib/home/mepBom";
 import { computeThemeCostBreakdown } from "@/lib/home/themes/apply";
 import { FinishControls, FloorplanImport, UtilityEditor, WallReview } from "./PlanTools";
 import type { MepSubTab } from "./ElectricalPanel";
+import { DEFAULT_MEP_VISIBLE, type MepVisibleSystems } from "./MepOverlay3D";
 import { ZhihuSignals } from "./ZhihuBits";
 import { AccessCard, AdvisoryCard, ComparePlans, HomeVr } from "./StudioCards";
 import { Bubble } from "./ChatBubble";
@@ -525,6 +526,9 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
     setVisitedTabs((prev) => (prev.has(next) ? prev : new Set(prev).add(next)));
   }, []);
   const [xray, setXray] = useState(false);
+  const [mepVisibleSystems, setMepVisibleSystems] = useState<MepVisibleSystems>(DEFAULT_MEP_VISIBLE);
+  const [highlightedCircuitId, setHighlightedCircuitId] = useState<string | null>(null);
+  const [highlightedRunId, setHighlightedRunId] = useState<string | null>(null);
   const [cutaway, setCutaway] = useState(false);
   const [tour3d, setTour3d] = useState(false);
   const [mepTab, setMepTab] = useState<MepSubTab>("electric");
@@ -736,19 +740,44 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
     }
   }, [demo.active, demo.stepIndex, readyPlan, lang, selectTab, resetDraft]);
 
+  const effectiveElectric = demoDesign?.electric ?? dElectric;
+  const mepFloorplan = activeFloorplan ?? readyPlan;
   const needMepForAudit = activeTool === "budget" && tab === "check";
   const elecPlan = useMemo(() => {
-    if ((!xray && !needMepForAudit) || !readyPlan || !dPlacements || !dMarket) return null;
-    return electricalPlan({ fp: readyPlan, placements: dPlacements, utilityPoints: dUtilityPoints, settings: dElectric, market: dMarket, lookup: (id) => catalog.get(id) });
-  }, [xray, needMepForAudit, readyPlan, dPlacements, dUtilityPoints, dElectric, dMarket, catalog]);
+    if ((!xray && !needMepForAudit) || !mepFloorplan || !dMarket) return null;
+    return electricalPlan({
+      fp: mepFloorplan,
+      placements: activeLevelPlacements,
+      utilityPoints: dUtilityPoints,
+      settings: effectiveElectric,
+      market: dMarket,
+      lookup: (id) => catalog.get(id),
+      levels: effectiveLevels,
+    });
+  }, [xray, needMepForAudit, mepFloorplan, activeLevelPlacements, dUtilityPoints, effectiveElectric, dMarket, catalog, effectiveLevels]);
   const plumbPlan = useMemo(() => {
-    if ((!xray && !needMepForAudit) || !readyPlan || !dMarket) return null;
-    return plumbingPlan({ fp: readyPlan, utilityPoints: dUtilityPoints, settings: dElectric, market: dMarket });
-  }, [xray, needMepForAudit, readyPlan, dUtilityPoints, dElectric, dMarket]);
+    if ((!xray && !needMepForAudit) || !mepFloorplan || !dMarket) return null;
+    return plumbingPlan({
+      fp: mepFloorplan,
+      utilityPoints: dUtilityPoints,
+      settings: effectiveElectric,
+      market: dMarket,
+      levels: effectiveLevels,
+    });
+  }, [xray, needMepForAudit, mepFloorplan, dUtilityPoints, effectiveElectric, dMarket, effectiveLevels]);
   const heatPlan = useMemo(() => {
-    if ((!xray && !needMepForAudit) || !readyPlan || !dMarket || !dElectric?.heating?.enabled) return null;
-    return heatingPlan({ fp: readyPlan, market: dMarket, settings: dElectric.heating, utilityPoints: dUtilityPoints, shelterRoomId: dElectric.shelterRoomId });
-  }, [xray, needMepForAudit, readyPlan, dMarket, dElectric, dUtilityPoints]);
+    if ((!xray && !needMepForAudit) || !mepFloorplan || !dMarket || !effectiveElectric?.heating?.enabled) return null;
+    return heatingPlan({
+      fp: mepFloorplan,
+      market: dMarket,
+      settings: effectiveElectric.heating,
+      utilityPoints: dUtilityPoints,
+      shelterRoomId: effectiveElectric.shelterRoomId,
+      placements: activeLevelPlacements,
+      cabinets: activeLevelCabinets,
+      lookup: (id) => catalog.get(id),
+    });
+  }, [xray, needMepForAudit, mepFloorplan, dMarket, effectiveElectric, dUtilityPoints, activeLevelPlacements, activeLevelCabinets, catalog]);
   const mepPlans = useMemo(() => (elecPlan && plumbPlan ? { electrical: elecPlan, plumbing: plumbPlan, heating: heatPlan } : null), [elecPlan, plumbPlan, heatPlan]);
   const auditMepBom = useMemo(() => {
     if (!needMepForAudit || !elecPlan || !plumbPlan || !st) return null;
@@ -1738,7 +1767,7 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
               </div>
               {activeFloorplan ? (
                 <div className="soft-card plan-north-wrap">
-                  <WallReview fp={activeFloorplan} lang={lang} units={units} placements={activeLevelPlacements} catalog={catalog} northDeg={design.north} />
+                  <WallReview fp={activeFloorplan} lang={lang} units={units} placements={activeLevelPlacements} catalog={catalog} northDeg={design.north} design={activeLevelDesign ?? demoDesign ?? design} />
                   <NorthArrow deg={design.north} lang={lang} disabled={locked} onChange={(north) => void patch({ north })} />
                 </div>
               ) : (
@@ -1755,16 +1784,18 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
                   lang={lang}
                   initial={design.utilityPoints ?? []}
                   initialKind={utilityKind}
+                  design={design}
+                  catalog={catalog}
                   onSave={(utilityPoints) => patch({ utilityPoints })}
                 />
               </div>
             ) : <div className="soft-card"><p className="muted small">{t("awaitingStage")}</p></div>
           )}
           {homeSub === "electrical" && (
-            readyPlan ? (
+            activeFloorplan ? (
               <ElectricalPanel
-                fp={readyPlan}
-                design={design}
+                fp={activeFloorplan}
+                design={activeLevelDesign ?? demoDesign ?? design}
                 lang={lang}
                 catalog={catalog}
                 locked={locked}
@@ -1772,6 +1803,14 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
                 onOpenUtilities={openUtilities}
                 onSave={(electric) => patch({ electric })}
                 hideRenoQuote
+                visibleSystems={mepVisibleSystems}
+                onChangeVisibleSystems={setMepVisibleSystems}
+                highlightedCircuitId={highlightedCircuitId}
+                onHighlightCircuit={setHighlightedCircuitId}
+                highlightedRunId={highlightedRunId}
+                onHighlightRun={setHighlightedRunId}
+                xrayActive={xray}
+                onToggleXray={setXray}
               />
             ) : <div className="soft-card"><p className="muted small">{t("awaitingStage")}</p></div>
           )}
@@ -2472,24 +2511,37 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
               ))}
             </nav>
 
-            {/* X-Ray Legend & Empty Notice */}
+            {/* Interactive X-Ray Legend (click any system to toggle in 3D) */}
             {(viewport === "design" || viewport === "plan") && readyPlan && xray && (
-              <>
-                {mepPlans && !mepPlans.electrical.panel && !mepPlans.plumbing.supply && !mepPlans.plumbing.stacks.length && (
-                  <div className="xray-empty" role="status">
-                    <span>{t("mepXrayEmpty")}</span>
-                    <button type="button" onClick={() => openUtilities("panel")}>{t("goMarkOrigins")}</button>
-                  </div>
+              <div className="xray-legend" role="toolbar" aria-label={t("mepXray")}>
+                {([
+                  ["power", CLASS_COLOUR.lighting, t("mepPower")],
+                  ["data", CLASS_COLOUR.data, t("mepData")],
+                  ["cold", "#2563EB", t("mepCold")],
+                  ["hot", "#EF4444", t("mepHot")],
+                  ["drain", "#64748B", t("mepDrain")],
+                  ...(heatPlan?.enabled ? [["heating", "#EA580C", t("mepHeating")] as const] : []),
+                ] as const).map(([key, col, label]) => (
+                  <button
+                    key={key}
+                    type="button"
+                    className={`xray-legend-pill${mepVisibleSystems[key] ? " on" : ""}`}
+                    aria-pressed={mepVisibleSystems[key]}
+                    onClick={() => setMepVisibleSystems((prev) => ({ ...prev, [key]: !prev[key] }))}
+                  >
+                    <i style={{ background: col }} />{label}
+                  </button>
+                ))}
+                {(highlightedCircuitId || highlightedRunId) && (
+                  <button
+                    type="button"
+                    className="xray-legend-pill on"
+                    onClick={() => { setHighlightedCircuitId(null); setHighlightedRunId(null); }}
+                  >
+                    ✕ {highlightedCircuitId ?? highlightedRunId}
+                  </button>
                 )}
-                <div className="xray-legend" aria-hidden="true">
-                  <span><i style={{ background: CLASS_COLOUR.lighting }} />{t("mepPower")}</span>
-                  <span><i style={{ background: CLASS_COLOUR.data }} />{t("mepData")}</span>
-                  <span><i style={{ background: PLUMB_COLOUR.cold }} />{t("mepCold")}</span>
-                  <span><i style={{ background: PLUMB_COLOUR.hot }} />{t("mepHot")}</span>
-                  <span><i style={{ background: PLUMB_COLOUR.drain }} />{t("mepDrain")}</span>
-                  {heatPlan?.enabled && <span><i style={{ background: "#c26d2d" }} />{t("mepHeating")}</span>}
-                </div>
-              </>
+              </div>
             )}
 
             {toast && (
@@ -2702,6 +2754,11 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
                     focusRooms={scoped}
                     xray={xray && (viewport === "design" || viewport === "plan")}
                     mep={mepPlans}
+                    mepVisibleSystems={mepVisibleSystems}
+                    highlightedCircuitId={highlightedCircuitId}
+                    highlightedRunId={highlightedRunId}
+                    onSelectCircuit={(id) => { setHighlightedCircuitId(id); if (id) setHighlightedRunId(null); }}
+                    onSelectRun={(id) => { setHighlightedRunId(id); if (id) setHighlightedCircuitId(null); }}
                     ceilingH={effectiveCeilingWall?.ceilingHeightM ?? design.electric?.ceilingH}
                   />
                 </SceneBoundary>

@@ -15,8 +15,12 @@ const centre = (poly: Pt[]): Pt => ({
 const kitchen = hdb.rooms.find((r) => r.kind === "kitchen")!;
 const baths = hdb.rooms.filter((r) => r.kind === "bathroom");
 
-test("plumbing drafts fixtures and warns when inlet or stacks are missing", () => {
-  const plan = plumbingPlan({ fp: hdb, utilityPoints: [], market: "SG" });
+test("plumbing auto-infers origins by default and drafts without routes when autoInferOrigins is false", () => {
+  const auto = plumbingPlan({ fp: hdb, utilityPoints: [], market: "SG" });
+  assert.ok(auto.supply && auto.stacks.length >= 1 && auto.originsInferred);
+  assert.ok(auto.runs.length >= 2);
+
+  const plan = plumbingPlan({ fp: hdb, utilityPoints: [], market: "SG", autoInferOrigins: false });
   assert.ok(plan.fixtures.some((f) => f.kind === "sink"), "kitchen sink derived");
   assert.ok(plan.fixtures.some((f) => f.kind === "toilet"), "bathroom toilet derived");
   assert.ok(plan.fixtures.some((f) => f.kind === "shower"), "bathroom shower derived");

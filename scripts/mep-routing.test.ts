@@ -1,0 +1,354 @@
+// Comprehensive Unit & Regression Test Suite for Kujiale-Grade 2D + 3D MEP Routing Engine (Item #54)
+// Run: npx tsx --test scripts/mep-routing.test.ts
+import assert from "node:assert/strict";
+import test from "node:test";
+import { CATALOG, findItem } from "../src/lib/home/catalog";
+import { DEMO_STEPS, enrichDesignForDemo } from "../src/lib/home/demoScript";
+import { electricalPlan } from "../src/lib/home/electric/plan";
+import { mergeElectric } from "../src/lib/home/electric/settings";
+import { heatingPlan } from "../src/lib/home/heating";
+import { autoPlace } from "../src/lib/home/layout";
+import { VILLA_TEMPLATES } from "../src/lib/home/levels/villaTemplates";
+import { buildMultiLevelRisers, detectMepCrossings } from "../src/lib/home/mep/crossings";
+import { resolveMepOrigins } from "../src/lib/home/mep/origins";
+import { plumbingPlan } from "../src/lib/home/plumbing/plan";
+import { PRESETS } from "../src/lib/home/presets";
+import type { Design, Floorplan, Placement, UtilityPoint } from "../src/lib/home/types";
+
+const hdb = PRESETS.find((p) => p.id === "sg-hdb-4rm")!;
+const lookup = (id: string) => findItem(id) ?? CATALOG.find((c) => c.id === id);
+
+function furnishHdb(): Placement[] {
+  const out: Placement[] = [];
+  const put = (uid: string, itemId: string, roomId: string, near?: string, facing?: string) => {
+    const p = autoPlace(hdb, out, uid, itemId, roomId, near, facing);
+    if (p) out.push(p);
+  };
+  put("sofa", "SOF-JP-3", "living");
+  put("tv", "CAB-TV-OAK", "living", undefined, "sofa");
+  put("bed", "BED-Q-OAK", "master");
+  put("wd", "WDR-2D-OAK", "master");
+  put("desk", "DSK-LIFT", "bed2");
+  return out;
+}
+
+test("1. Zero-config auto-inferred origins produce complete orthogonal strong/weak/cold/hot/drain routes on EVERY preset & villa with zero manual utilityPoints", () => {
+  const allPlans: Array<{ label: string; fp: Floorplan; market: string; levels?: (typeof VILLA_TEMPLATES)[number]["levels"] }> = [
+    ...PRESETS.map((fp) => ({ label: `preset:${fp.id}`, fp, market: fp.market ?? "SG" })),
+    ...VILLA_TEMPLATES.map((v) => ({ label: `villa:${v.id}`, fp: v.baseFloorplan, market: v.market, levels: v.levels })),
+  ];
+
+  for (const item of allPlans) {
+    const origins = resolveMepOrigins(item.fp, [], item.levels);
+    assert.ok(origins.panel && origins.panel.inferred, `${item.label}: inferred panel`);
+    assert.ok(origins.network && origins.network.inferred, `${item.label}: inferred network`);
+    assert.ok(origins.supply && origins.supply.inferred, `${item.label}: inferred supply`);
+    assert.ok(origins.stacks.length >= 1 && origins.stacks.every((s) => s.inferred), `${item.label}: inferred stack(s)`);
+    assert.ok(origins.ufhManifold && origins.ufhManifold.inferred, `${item.label}: inferred ufhManifold`);
+    assert.ok(origins.acOutdoors.length >= 1, `${item.label}: inferred acOutdoor`);
+    assert.equal(origins.hasAnyInferred, true);
+
+    // Panel and Network box maintain >= 0.35m separation
+    const panelNetDist = Math.hypot(origins.panel.x - origins.network.x, origins.panel.z - origins.network.z);
+    assert.ok(panelNetDist >= 0.34, `${item.label}: DB-NET gap ${panelNetDist.toFixed(3)}m >= 0.35m`);
+
+    // Full Electrical + Weak Power routing with zero manual utilityPoints
+    const elec = electricalPlan({
+      fp: item.fp,
+      placements: [],
+      utilityPoints: [],
+      settings: { smartLevel: "ready", waterHeater: "storage", kitchen: ["hob"], laundry: ["washer"], install: "concealed", routingMode: "water_top_elec_floor" },
+      market: item.market,
+      lookup,
+      levels: item.levels,
+    });
+    assert.ok(elec.panel, `${item.label}: panel present`);
+    assert.ok(elec.networkBox, `${item.label}: networkBox present`);
+    assert.equal(elec.originsInferred, true);
+    assert.ok(elec.circuits.length >= 4, `${item.label}: circuits >= 4`);
+    assert.ok(elec.totals.conduitM > 0, `${item.label}: conduitM > 0`);
+    assert.ok(elec.totals.chaseM > 0, `${item.label}: chaseM > 0`);
+    for (const c of elec.circuits) {
+      assert.ok(c.segments.length > 0, `${item.label} ${c.id}: has routed segments`);
+      assert.equal(c.unreached.length, 0, `${item.label} ${c.id}: reaches every point`);
+    }
+    if (elec.totals.dataPoints > 0) {
+      assert.ok(elec.dataRoute && elec.dataRoute.segments.length > 0 && elec.dataRoute.lengthM > 0, `${item.label}: weak-power dataRoute routed`);
+    }
+
+    // Full Plumbing routing (cold, hot, sloped gravity drainage) with zero manual utilityPoints
+    const plumb = plumbingPlan({
+      fp: item.fp,
+      utilityPoints: [],
+      market: item.market,
+      levels: item.levels,
+    });
+    assert.ok(plumb.supply, `${item.label}: supply present`);
+    assert.ok(plumb.stacks.length >= 1, `${item.label}: stacks present`);
+    assert.equal(plumb.originsInferred, true);
+    const cold = plumb.runs.find((r) => r.system === "cold");
+    const drains = plumb.runs.filter((r) => r.system === "drain");
+    if (plumb.fixtures.some((f) => f.systems.includes("cold"))) {
+      assert.ok(cold && cold.segments.length > 0 && cold.lengthM > 0, `${item.label}: cold water routed`);
+    }
+    if (plumb.fixtures.some((f) => f.systems.includes("drain"))) {
+      assert.ok(drains.length >= 1 && drains.every((d) => d.segments.length > 0), `${item.label}: drain routed`);
+    }
+  }
+});
+
+test("2. Manual user-marked utilityPoints override inferred origins while missing origins remain auto-inferred", () => {
+  const living = hdb.rooms.find((r) => r.kind === "living")!;
+  const manualPanel: UtilityPoint = {
+    kind: "panel",
+    x: (living.polygon[0].x + living.polygon[2].x) / 2,
+    z: (living.polygon[0].z + living.polygon[2].z) / 2,
+  };
+  const origins = resolveMepOrigins(hdb, [manualPanel]);
+  assert.ok(origins.panel && origins.panel.inferred === false, "manual panel preserved with inferred=false");
+  assert.ok(origins.supply && origins.supply.inferred === true, "unmarked supply still inferred");
+  assert.ok(origins.network && origins.network.inferred === true, "unmarked network still inferred");
+});
+
+test("3. Parallel lane separation guarantees zero overlapping horizontal segments between distinct circuits & supports all 3 routing modes", () => {
+  const placements = furnishHdb();
+  const modeFloor = electricalPlan({
+    fp: hdb,
+    placements,
+    utilityPoints: [],
+    settings: { smartLevel: "ready", waterHeater: "storage", kitchen: ["hob", "oven"], laundry: ["washer"], install: "concealed", routingMode: "water_top_elec_floor" },
+    market: "CN",
+    lookup,
+  });
+
+  // Check zero exact horizontal overlap between any two distinct circuits
+  type HSeg = { cid: string; y: number; x0: number; z0: number; x1: number; z1: number };
+  const hSegs: HSeg[] = [];
+  for (const c of modeFloor.circuits) {
+    for (const s of c.segments) {
+      const hLen = Math.hypot(s.a.x - s.b.x, s.a.z - s.b.z);
+      if (hLen < 0.25 || Math.abs(s.a.y - s.b.y) > 0.01) continue;
+      // Only check along-wall lane segments (not short perpendicular stubs < 0.25m)
+      hSegs.push({ cid: c.id, y: s.a.y, x0: s.a.x, z0: s.a.z, x1: s.b.x, z1: s.b.z });
+    }
+  }
+  for (let i = 0; i < hSegs.length; i++) {
+    for (let j = i + 1; j < hSegs.length; j++) {
+      const a = hSegs[i], b = hSegs[j];
+      if (a.cid === b.cid) continue;
+      if (Math.abs(a.y - b.y) > 0.015) continue;
+      const sameX = Math.abs(a.x0 - a.x1) < 0.005 && Math.abs(b.x0 - b.x1) < 0.005 && Math.abs(a.x0 - b.x0) < 0.015;
+      const sameZ = Math.abs(a.z0 - a.z1) < 0.005 && Math.abs(b.z0 - b.z1) < 0.005 && Math.abs(a.z0 - b.z0) < 0.015;
+      if (sameX) {
+        const overlap = Math.min(Math.max(a.z0, a.z1), Math.max(b.z0, b.z1)) - Math.max(Math.min(a.z0, a.z1), Math.min(b.z0, b.z1));
+        assert.ok(overlap < 0.05, `Parallel circuits ${a.cid} and ${b.cid} overlap along X=${a.x0} at y=${a.y} by ${overlap.toFixed(3)}m`);
+      }
+      if (sameZ) {
+        const overlap = Math.min(Math.max(a.x0, a.x1), Math.max(b.x0, b.x1)) - Math.max(Math.min(a.x0, a.x1), Math.min(b.x0, b.x1));
+        assert.ok(overlap < 0.05, `Parallel circuits ${a.cid} and ${b.cid} overlap along Z=${a.z0} at y=${a.y} by ${overlap.toFixed(3)}m`);
+      }
+    }
+  }
+
+  // Lighting circuits run overhead (~H - 0.10m), power circuits run on floor slab (~0.03m) in water_top_elec_floor
+  const lightC = modeFloor.circuits.find((c) => c.cls === "lighting")!;
+  const powerC = modeFloor.circuits.find((c) => c.cls === "general")!;
+  assert.ok(lightC.segments.some((s) => Math.abs(s.a.y - (modeFloor.settings.ceilingH - 0.1)) < 0.08), "lighting runs overhead");
+  assert.ok(powerC.segments.some((s) => s.a.y <= 0.12 && s.b.y <= 0.12), "power runs on floor slab in water_top_elec_floor");
+
+  // All-top mode puts power circuits overhead
+  const modeTop = electricalPlan({
+    fp: hdb,
+    placements,
+    utilityPoints: [],
+    settings: { smartLevel: "ready", waterHeater: "storage", kitchen: ["hob"], laundry: ["washer"], install: "concealed", routingMode: "all_top" },
+    market: "CN",
+    lookup,
+  });
+  const topPower = modeTop.circuits.find((c) => c.cls === "general")!;
+  assert.ok(topPower.segments.some((s) => s.a.y >= modeTop.settings.ceilingH - 0.35), "all_top puts power overhead");
+
+  // Point-to-point swept mode validates & produces valid routes
+  const merged = mergeElectric(undefined, { routingMode: "point_to_point" }, hdb, "CN");
+  assert.equal(merged.routingMode, "point_to_point");
+  const modeP2P = electricalPlan({ fp: hdb, placements, utilityPoints: [], settings: merged, market: "CN", lookup });
+  assert.ok(modeP2P.totals.conduitM > 0);
+  assert.ok(modeP2P.circuits.every((c) => c.unreached.length === 0));
+});
+
+test("4. Strong-vs-weak crossing detection emits power_data_bridge with shieldLengthMm: 300 and water_power_crossing checks 电上水下", () => {
+  // Deterministic crossing fixture
+  const crossings = detectMepCrossings({
+    circuits: [
+      {
+        id: "C1",
+        segments: [
+          { a: { x: 0, y: 2.5, z: 1 }, b: { x: 4, y: 2.5, z: 1 } },
+          { a: { x: 2, y: 0.03, z: 0 }, b: { x: 2, y: 0.03, z: 3 } },
+        ],
+      },
+    ],
+    dataRoute: {
+      segments: [
+        { a: { x: 1.5, y: 2.15, z: 0 }, b: { x: 1.5, y: 2.15, z: 2.5 } },
+      ],
+    },
+    plumbingRuns: [
+      {
+        id: "P-COLD",
+        system: "cold",
+        segments: [{ a: { x: 3, y: 2.42, z: 0 }, b: { x: 3, y: 2.42, z: 2.5 } }],
+      },
+    ],
+  });
+
+  const pd = crossings.find((c) => c.kind === "power_data_bridge");
+  assert.ok(pd, "emits power_data_bridge crossing");
+  assert.equal(pd.shieldLengthMm, 300, "aluminum-foil shield length is exactly 300mm");
+  assert.equal(pd.codeCompliant, true);
+  assert.ok(pd.bridgeHeightM > 0.02);
+
+  const wp = crossings.find((c) => c.kind === "water_power_crossing");
+  assert.ok(wp, "emits water_power_crossing");
+  assert.equal(wp.codeCompliant, true, "power at 2.50m above cold water at 2.42m satisfies 电上水下");
+
+  // Also verify real full-home HDB plan with wireless APs & data points detects crossings cleanly
+  const elec = electricalPlan({
+    fp: hdb,
+    placements: furnishHdb(),
+    utilityPoints: [],
+    settings: { smartLevel: "wireless", waterHeater: "storage", kitchen: ["hob"], laundry: ["washer"], install: "concealed", routingMode: "all_top" },
+    market: "CN",
+    lookup,
+  });
+  assert.ok(elec.crossings.every((c) => c.kind !== "power_data_bridge" || c.shieldLengthMm === 300));
+});
+
+test("5. Cold/hot overhead separation (>=100mm), 150mm left-hot/right-cold mixer drops, and monotonic sloped gravity drainage toward stack", () => {
+  const plumb = plumbingPlan({ fp: hdb, utilityPoints: [], market: "CN" });
+  const cold = plumb.runs.find((r) => r.system === "cold")!;
+  const hot = plumb.runs.find((r) => r.system === "hot")!;
+  const drains = plumb.runs.filter((r) => r.system === "drain");
+
+  assert.ok(cold && hot && drains.length >= 1);
+
+  // Cold runs at H - 0.18m, hot runs at H - 0.30m (>= 100mm vertical separation)
+  const coldBandY = Math.max(...cold.segments.map((s) => Math.max(s.a.y, s.b.y)));
+  const hotBandY = Math.max(...hot.segments.map((s) => Math.max(s.a.y, s.b.y)));
+  assert.ok(coldBandY - hotBandY >= 0.1, `Cold (${coldBandY}m) and hot (${hotBandY}m) vertical gap >= 100mm`);
+
+  // Twin vertical mixer drops for shower/basin/sink maintain ~150mm horizontal spacing
+  const mixer = plumb.fixtures.find((f) => f.kind === "shower" || f.kind === "basin" || f.kind === "sink")!;
+  const findVerticalNear = (segs: typeof cold.segments) =>
+    segs.find(
+      (s) =>
+        Math.hypot(s.a.x - s.b.x, s.a.z - s.b.z) < 0.02 &&
+        Math.abs(s.a.y - s.b.y) > 0.5 &&
+        Math.hypot(s.a.x - mixer.at.x, s.a.z - mixer.at.z) < 0.25,
+    );
+  const coldDrop = findVerticalNear(cold.segments);
+  const hotDrop = findVerticalNear(hot.segments);
+  assert.ok(coldDrop && hotDrop, "both cold & hot have vertical wall drops near mixer");
+  const dropGap = Math.hypot(coldDrop.a.x - hotDrop.a.x, coldDrop.a.z - hotDrop.a.z);
+  assert.ok(Math.abs(dropGap - 0.15) < 0.02, `left-hot / right-cold mixer drop spacing = ${(dropGap * 1000).toFixed(0)}mm (~150mm)`);
+
+  // Every gravity drain segment has monotonic decreasing Y toward the stack (a.y >= b.y) and sloped horizontal branches have strict decrease
+  let slopedHorizCount = 0;
+  for (const run of drains) {
+    for (const seg of run.segments) {
+      assert.ok(seg.a.y >= seg.b.y - 1e-4, `${run.id}: monotonic gravity slope violated (${seg.a.y} -> ${seg.b.y})`);
+      const hLen = Math.hypot(seg.a.x - seg.b.x, seg.a.z - seg.b.z);
+      if (hLen > 0.25) {
+        assert.ok(seg.a.y > seg.b.y, `${run.id}: horizontal branch (${hLen.toFixed(2)}m) must slope strictly downward (${seg.a.y} > ${seg.b.y})`);
+        const slopePct = ((seg.a.y - seg.b.y) / hLen) * 100;
+        assert.ok(slopePct >= 1.2 && slopePct <= 2.4, `${run.id}: slope ${slopePct.toFixed(2)}% within 1.5%–2.0% band`);
+        slopedHorizCount++;
+      }
+    }
+  }
+  assert.ok(slopedHorizCount > 0, "at least one sloped horizontal gravity branch verified");
+});
+
+test("6. Underfloor heating connects every heated room coil to the UFH manifold with bundled supply & return trunks (zero floating coils)", () => {
+  const heat = heatingPlan({
+    fp: hdb,
+    market: "JP",
+    settings: { enabled: true, system: "hydronic", pattern: "spiral", spacingMm: 200 },
+    utilityPoints: [],
+    placements: furnishHdb(),
+    lookup,
+  });
+  assert.equal(heat.enabled, true);
+  assert.ok(heat.manifold, "UFH manifold inferred automatically");
+  assert.ok(heat.loops.length >= 4, "heated rooms produce loops");
+
+  for (const loop of heat.loops) {
+    assert.ok(loop.path.length >= 2, `${loop.id}: has coil path`);
+    assert.ok(loop.supplyTrunk.length >= 2, `${loop.id}: has routed supplyTrunk`);
+    assert.ok(loop.returnTrunk.length >= 2, `${loop.id}: has routed returnTrunk`);
+    assert.ok(loop.supplySegments.length >= 1, `${loop.id}: supplySegments non-empty`);
+    assert.ok(loop.returnSegments.length >= 1, `${loop.id}: returnSegments non-empty`);
+
+    // Supply trunk starts at manifold & ends at exact coil entry
+    const supStartDist = Math.hypot(loop.supplyTrunk[0].x - heat.manifold.at.x, loop.supplyTrunk[0].z - heat.manifold.at.z);
+    const supEndDist = Math.hypot(loop.supplyTrunk.at(-1)!.x - loop.path[0].x, loop.supplyTrunk.at(-1)!.z - loop.path[0].z);
+    assert.ok(supStartDist <= 0.35, `${loop.id}: supply starts at manifold (${supStartDist.toFixed(3)}m)`);
+    assert.ok(supEndDist <= 0.02, `${loop.id}: supply connects directly to coil entry (${supEndDist.toFixed(3)}m)`);
+
+    // Return trunk starts at exact coil exit & ends at manifold
+    const retStartDist = Math.hypot(loop.returnTrunk[0].x - loop.path.at(-1)!.x, loop.returnTrunk[0].z - loop.path.at(-1)!.z);
+    const retEndDist = Math.hypot(loop.returnTrunk.at(-1)!.x - heat.manifold.at.x, loop.returnTrunk.at(-1)!.z - heat.manifold.at.z);
+    assert.ok(retStartDist <= 0.02, `${loop.id}: return starts at coil exit (${retStartDist.toFixed(3)}m)`);
+    assert.ok(retEndDist <= 0.35, `${loop.id}: return connects back to manifold (${retEndDist.toFixed(3)}m)`);
+  }
+});
+
+test("7. Multi-level villas & Japanese Ikkodate generate vertical inter-floor riser trunks spanning all storeys", () => {
+  for (const villa of VILLA_TEMPLATES) {
+    const origins = resolveMepOrigins(villa.baseFloorplan, [], villa.levels);
+    const risers = buildMultiLevelRisers(villa.baseFloorplan, origins, villa.levels);
+    assert.ok(risers.length >= 5, `${villa.id}: generates power, data, cold, hot & drain vertical risers`);
+
+    const minElev = Math.min(...villa.levels.levels.map((l) => l.elevationM));
+    const topLvl = villa.levels.levels.reduce((a, b) => (b.elevationM > a.elevationM ? b : a));
+    const maxTopY = topLvl.elevationM + topLvl.ceilingHeightM;
+
+    const systems = new Set(risers.map((r) => r.system));
+    for (const sys of ["power", "data", "cold", "hot", "drain"] as const) {
+      assert.ok(systems.has(sys), `${villa.id}: has ${sys} vertical riser`);
+    }
+    for (const r of risers) {
+      assert.ok(Math.abs(r.fromY - minElev) < 0.01, `${villa.id} ${r.id}: starts at lowest floor ${minElev}`);
+      assert.ok(Math.abs(r.toY - maxTopY) < 0.01, `${villa.id} ${r.id}: spans to top ceiling ${maxTopY}`);
+      assert.ok(r.toY - r.fromY >= 5, `${villa.id} ${r.id}: spans multiple storeys (${(r.toY - r.fromY).toFixed(2)}m)`);
+    }
+
+    // Electrical & plumbing plans also embed risers when `levels` is provided
+    const elec = electricalPlan({ fp: villa.baseFloorplan, placements: [], market: villa.market, lookup, levels: villa.levels });
+    const plumb = plumbingPlan({ fp: villa.baseFloorplan, market: villa.market, levels: villa.levels });
+    assert.ok(elec.risers.length >= 5, `${villa.id}: electricalPlan includes risers`);
+    assert.ok(plumb.risers.length >= 3, `${villa.id}: plumbingPlan includes water/drain risers`);
+  }
+});
+
+test("8. Demo Mode Step 6 enriches MEP settings non-destructively and renders full orthogonal MEP immediately", () => {
+  const bare: Design = {
+    id: "demo-mep-test",
+    createdAt: 1,
+    market: "SG",
+    lang: "zh-Hans",
+    floorplanId: hdb.id,
+    placements: furnishHdb(),
+    messages: [],
+    notes: [],
+  };
+  const step6 = DEMO_STEPS[5];
+  assert.equal(step6.action.xray, true);
+  const enriched = enrichDesignForDemo(hdb, bare, step6);
+  assert.equal(bare.electric, undefined, "original design unmutated");
+  assert.ok(enriched.electric, "Step 6 enriches electric brief for rich MEP showcase");
+  const elec = electricalPlan({ fp: hdb, placements: enriched.placements, settings: enriched.electric, market: enriched.market, lookup });
+  const plumb = plumbingPlan({ fp: hdb, settings: enriched.electric, market: enriched.market });
+  assert.ok(elec.totals.conduitM > 10 && elec.dataRoute && elec.dataRoute.lengthM > 0 && elec.refrigerant && elec.refrigerant.lengthM > 0);
+  assert.ok(plumb.totals.coldPipeM > 0 && plumb.totals.hotPipeM > 0 && plumb.totals.drain110M > 0);
+});

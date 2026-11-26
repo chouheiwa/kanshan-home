@@ -1,5 +1,8 @@
-// 水路自动设计入口：冷水树 + 热水树 + 多立管重力排水树 + 工程校验 + 材料汇总。前后端共用，纯计算。
+// 水路自动设计入口：零配置智能起点推断 → 冷水树(H-0.18m) + 热水树(H-0.30m) + 连续重力坡度多立管排水树 → 工程校验与材料汇总。
 import { pointInPolygon } from "../layout";
+import type { LevelsSettings } from "../levels/types";
+import { buildMultiLevelRisers, type MepVerticalRiser } from "../mep/crossings";
+import { resolveMepOrigins, type ResolvedOrigin } from "../mep/origins";
 import type { ElectricSettings, Floorplan, I18n, Room, UtilityPoint } from "../types";
 import { tr } from "../electric/labels";
 import type { P3 } from "../electric/routing";
@@ -17,6 +20,7 @@ export type PlumbRun = {
   rooms: string[];
   pipeMm: number; // PPR 20/25 或 PVC 主管径 50/110
   lengthM: number;
+  chaseM: number; // 墙面竖向开槽米数
   drain50M?: number; // 仅排水：按边精确统计的 DN50 支管长度
   drain110M?: number; // 仅排水：按边精确统计的 DN110 排污干管长度
   farthestM: number;
@@ -39,14 +43,18 @@ export type PlumbingPlan = {
   settings: ResolvedElectric;
   supply?: PlumbFixture;
   stacks: PlumbFixture[];
+  originsInferred: boolean;
+  inferredOrigins: ResolvedOrigin[];
   fixtures: PlumbFixture[];
   runs: PlumbRun[];
+  risers: MepVerticalRiser[];
   issues: PlumbIssue[];
   totals: {
     coldPipeM: number;
     hotPipeM: number;
     drain50M: number;
     drain110M: number;
+    chaseM: number;
     angleValves: number;
     floorDrains: number;
     tees: number;
@@ -59,10 +67,13 @@ export type PlumbingInput = {
   utilityPoints?: UtilityPoint[];
   settings?: ElectricSettings;
   market: string;
+  levels?: LevelsSettings | null;
+  /** Defaults to true (zero-config auto-inferred origins). Pass false to require manual utilityPoints only. */
+  autoInferOrigins?: boolean;
 };
 
 const r1 = (n: number) => Math.round(n * 10) / 10;
-const WET_KINDS = new Set<Room["kind"]>(["bathroom", "kitchen", "balcony"]);
+const WET_KINDS = new Set<Room["kind"]>(["bathroom", "kitchen", "balcony", "laundry"]);
 
 function snapOrigin(fp: Floorplan, idx: ReturnType<typeof wallIndex>, pt: UtilityPoint, id: string, h: number, systems: PlumbSystem[], reason: I18n): PlumbFixture | null {
   const room = fp.rooms.find((r) => pointInPolygon(pt, r.polygon));
@@ -78,8 +89,34 @@ function snapOrigin(fp: Floorplan, idx: ReturnType<typeof wallIndex>, pt: Utilit
   };
 }
 
+function originToPlumbFixture(o: ResolvedOrigin, id: string, systems: PlumbSystem[]): PlumbFixture {
+  return {
+    id,
+    kind: o.kind === "stack" ? "stack" : "supply",
+    roomId: o.roomId,
+    at: { x: o.x, z: o.z },
+    h: o.h,
+    mount: o.wallIndex !== undefined ? "wall" : "floor",
+    wall: o.wallIndex,
+    s: o.s,
+    systems,
+    reason: o.reason,
+  };
+}
+
+function computeChaseM(segments: { a: P3; b: P3 }[]): number {
+  let sum = 0;
+  for (const seg of segments) {
+    const hDist = Math.hypot(seg.a.x - seg.b.x, seg.a.z - seg.b.z);
+    const vDist = Math.abs(seg.a.y - seg.b.y);
+    if (hDist < 0.03 && vDist > 0.02) sum += vDist;
+  }
+  return r1(sum);
+}
+
 export function plumbingPlan(input: PlumbingInput): PlumbingPlan {
-  const { fp, market } = input;
+  const { fp, market, levels } = input;
+  const autoInfer = input.autoInferOrigins !== false;
   const s = resolveElectric(input.settings, fp, market);
   const idx = wallIndex(fp);
   const fixtures = plumbingFixtures(fp, s, idx);
@@ -87,15 +124,41 @@ export function plumbingPlan(input: PlumbingInput): PlumbingPlan {
   const roomById = new Map(fp.rooms.map((r) => [r.id, r]));
   const roomName = (id: string) => roomById.get(id)?.name ?? tr(id, id, id, id);
 
+  const resolved = resolveMepOrigins(fp, input.utilityPoints, levels, { shelterRoomId: s.shelterRoomId });
   const markedSupply = input.utilityPoints?.find((p) => p.kind === "supply");
-  const supply = markedSupply
-    ? snapOrigin(fp, idx, markedSupply, "supply", 0.5, ["cold"], tr("Existing water inlet (marked by you)", "现有主进水口（你标的位置）", "現有主入水口（你標嘅位置）", "既存の給水元栓（指定位置）")) ?? undefined
-    : undefined;
-
   const markedStacks = (input.utilityPoints ?? []).filter((p) => p.kind === "stack");
-  const stacks = markedStacks
-    .map((pt, i) => snapOrigin(fp, idx, pt, `stack-${i + 1}`, 0.05, ["drain"], tr(`Drain stack #${i + 1} (marked by you)`, `排水立管 #${i + 1}（你标的位置）`, `排水立管 #${i + 1}（你標嘅位置）`, `排水立管 #${i + 1}（指定位置）`)))
-    .filter((x): x is PlumbFixture => !!x);
+
+  let supply: PlumbFixture | undefined;
+  let stacks: PlumbFixture[];
+  const inferredOrigins: ResolvedOrigin[] = [];
+
+  if (autoInfer) {
+    supply = resolved.supply ? originToPlumbFixture(resolved.supply, "supply", ["cold"]) : undefined;
+    stacks = resolved.stacks.map((st, i) => originToPlumbFixture(st, `stack-${i + 1}`, ["drain"]));
+    if (resolved.supply?.inferred) inferredOrigins.push(resolved.supply);
+    for (const st of resolved.stacks) if (st.inferred) inferredOrigins.push(st);
+  } else {
+    supply = markedSupply
+      ? snapOrigin(fp, idx, markedSupply, "supply", 0.5, ["cold"], tr("Existing water inlet (marked by you)", "现有主进水口（你标的位置）", "現有主入水口（你標嘅位置）", "既存の給水元栓（指定位置）")) ?? undefined
+      : undefined;
+    stacks = markedStacks
+      .map((pt, i) => snapOrigin(fp, idx, pt, `stack-${i + 1}`, 0.05, ["drain"], tr(`Drain stack #${i + 1} (marked by you)`, `排水立管 #${i + 1}（你标的位置）`, `排水立管 #${i + 1}（你標嘅位置）`, `排水立管 #${i + 1}（指定位置）`)))
+      .filter((x): x is PlumbFixture => !!x);
+  }
+
+  const originsInferred = inferredOrigins.length > 0;
+  if (originsInferred) {
+    issues.push({
+      level: "info",
+      code: "inferred_origins",
+      message: tr(
+        "Water inlet & drain stack origins were auto-inferred from wet-zone geometry — click in Water & electrical to calibrate.",
+        "已智能推断总给水阀与主排污立管位置，可在「水电走线」中点击校准。",
+        "已智能推斷總給水閥同主排污立管位置，可喺「水電走線」點擊校準。",
+        "給水元栓・排水立管を水回り形状から自動推定しました。「給排水・電気」で調整可能です。",
+      ),
+    });
+  }
 
   if (!supply) {
     issues.push({ level: "warn", code: "no_supply", message: tr(
@@ -135,23 +198,39 @@ export function plumbingPlan(input: PlumbingInput): PlumbingPlan {
   const runs: PlumbRun[] = [];
   const H = s.ceilingH;
 
-  // 1. 冷水系统（水走顶：H - 0.20m，与强电顶带 H - 0.10m 错层）
+  // 1. 冷水系统（水走顶：H - 0.18m，距墙 0.08m，混水阀竖管右移 +75mm「右冷」）
   const coldTargets = fixtures.filter((f) => f.systems.includes("cold"));
   if (supply && coldTargets.length && supply.roomId !== s.shelterRoomId) {
-    const net = buildPlumbNetwork(fp, idx, [supply, ...coldTargets], { bandY: H - 0.20, shelter: s.shelterRoomId });
+    const net = buildPlumbNetwork(fp, idx, [supply, ...coldTargets], {
+      bandY: H - 0.18,
+      insetM: 0.08,
+      shelter: s.shelterRoomId,
+      mixerSide: "cold",
+    });
     const root = net.deviceNode.get(supply.id)!;
     const terms = coldTargets.map((f) => net.deviceNode.get(f.id)).filter((n): n is number => n !== undefined);
     const tree = routePlumbTree(net, root, terms);
     const reachedIds = new Set([...tree.reached].map((n) => net.nodes[n].device));
     const unreached = coldTargets.filter((f) => !reachedIds.has(f.id)).map((f) => f.id);
     runs.push({
-      id: "P-COLD", system: "cold", originId: supply.id, fixtures: coldTargets.map((f) => f.id),
-      rooms: tree.rooms, pipeMm: 25, lengthM: r1(tree.lengthM), farthestM: r1(tree.farthestM),
-      bends: tree.bends, tees: tree.junctions, crossesDryRoom: false, unreached, segments: tree.segments,
+      id: "P-COLD",
+      system: "cold",
+      originId: supply.id,
+      fixtures: coldTargets.map((f) => f.id),
+      rooms: tree.rooms,
+      pipeMm: 25,
+      lengthM: r1(tree.lengthM),
+      chaseM: computeChaseM(tree.segments),
+      farthestM: r1(tree.farthestM),
+      bends: tree.bends,
+      tees: tree.junctions,
+      crossesDryRoom: false,
+      unreached,
+      segments: tree.segments,
     });
   }
 
-  // 2. 热水系统（以热水器为起点，H - 0.42m，与强电顶带 H - 0.10m 保持 ≥ 320mm 间距；需先标出进水口才出冷热水走管）
+  // 2. 热水系统（以热水器为起点，水走顶 H - 0.30m，距冷水管 ≥ 120mm 垂直分离 + 平行偏移，混水阀左移 -75mm「左热」）
   const heaters = fixtures.filter((f) => f.kind === "water_heater");
   const hotTargets = fixtures.filter((f) => f.kind !== "water_heater" && f.systems.includes("hot"));
   if (hotTargets.length && !heaters.length && s.waterHeater !== "none") {
@@ -163,14 +242,18 @@ export function plumbingPlan(input: PlumbingInput): PlumbingPlan {
     ) });
   }
   if (supply && supply.roomId !== s.shelterRoomId && heaters.length && hotTargets.length) {
-    const net = buildPlumbNetwork(fp, idx, [...heaters, ...hotTargets], { bandY: H - 0.42, shelter: s.shelterRoomId });
-    // 每个热水点分到最近的热水器
+    const net = buildPlumbNetwork(fp, idx, [...heaters, ...hotTargets], {
+      bandY: H - 0.30,
+      insetM: 0.12,
+      shelter: s.shelterRoomId,
+      mixerSide: "hot",
+    });
     const heaterCosts = heaters.map((h) => ({ h, dists: shortestCost(net, net.deviceNode.get(h.id)!) }));
     const byHeater = new Map<string, PlumbFixture[]>();
     for (const f of hotTargets) {
       const node = net.deviceNode.get(f.id);
       if (node === undefined) continue;
-      const best = heaterCosts.sort((a, b) => a.dists[node] - b.dists[node])[0];
+      const best = [...heaterCosts].sort((a, b) => a.dists[node] - b.dists[node])[0];
       byHeater.set(best.h.id, [...(byHeater.get(best.h.id) ?? []), f]);
     }
     let hi = 0;
@@ -185,9 +268,20 @@ export function plumbingPlan(input: PlumbingInput): PlumbingPlan {
       const unreached = group.filter((f) => !reachedIds.has(f.id)).map((f) => f.id);
       const runId = heaters.length > 1 ? `P-HOT-${hi}` : "P-HOT";
       runs.push({
-        id: runId, system: "hot", originId: h.id, fixtures: group.map((f) => f.id),
-        rooms: tree.rooms, pipeMm: 20, lengthM: r1(tree.lengthM), farthestM: r1(tree.farthestM),
-        bends: tree.bends, tees: tree.junctions, crossesDryRoom: false, unreached, segments: tree.segments,
+        id: runId,
+        system: "hot",
+        originId: h.id,
+        fixtures: group.map((f) => f.id),
+        rooms: tree.rooms,
+        pipeMm: 20,
+        lengthM: r1(tree.lengthM),
+        chaseM: computeChaseM(tree.segments),
+        farthestM: r1(tree.farthestM),
+        bends: tree.bends,
+        tees: tree.junctions,
+        crossesDryRoom: false,
+        unreached,
+        segments: tree.segments,
       });
       if (tree.farthestM > 12) {
         issues.push({ level: "info", code: "hot_long", runId, message: tr(
@@ -200,11 +294,16 @@ export function plumbingPlan(input: PlumbingInput): PlumbingPlan {
     }
   }
 
-  // 3. 排水系统（多立管支持：每个排水点自动选择最近可达立管，沿墙底 y=0.05m 走管）
+  // 3. 排水系统（多立管支持：每个排水点自动选择最近可达立管，连续 1.5%–2.0% 重力降坡流向立管）
   const drainTargets = fixtures.filter((f) => f.systems.includes("drain"));
   const validStacks = stacks.filter((st) => st.roomId !== s.shelterRoomId);
   if (validStacks.length && drainTargets.length) {
-    const net = buildPlumbNetwork(fp, idx, [...validStacks, ...drainTargets], { bandY: 0.05, shelter: s.shelterRoomId, penalizeDryRooms: true });
+    const net = buildPlumbNetwork(fp, idx, [...validStacks, ...drainTargets], {
+      bandY: 0.04,
+      insetM: 0.1,
+      shelter: s.shelterRoomId,
+      penalizeDryRooms: true,
+    });
     const stackCosts = validStacks.map((st) => ({ st, dists: shortestCost(net, net.deviceNode.get(st.id)!) }));
     const byStack = new Map<string, PlumbFixture[]>();
     const unroutable: PlumbFixture[] = [];
@@ -231,14 +330,25 @@ export function plumbingPlan(input: PlumbingInput): PlumbingPlan {
       const dryRoomsCrossed = tree.rooms.filter((rid) => !WET_KINDS.has(roomById.get(rid)?.kind ?? "other"));
       const runId = validStacks.length > 1 ? `P-DRAIN-${si}` : "P-DRAIN";
       runs.push({
-        id: runId, system: "drain", originId: st.id, fixtures: group.map((f) => f.id),
-        rooms: tree.rooms, pipeMm: hasToilet ? 110 : 50, lengthM: r1(tree.lengthM),
-        drain50M: r1(tree.drain50M), drain110M: r1(tree.drain110M),
+        id: runId,
+        system: "drain",
+        originId: st.id,
+        fixtures: group.map((f) => f.id),
+        rooms: tree.rooms,
+        pipeMm: hasToilet ? 110 : 50,
+        lengthM: r1(tree.lengthM),
+        chaseM: computeChaseM(tree.segments),
+        drain50M: r1(tree.drain50M),
+        drain110M: r1(tree.drain110M),
         farthestM: r1(tree.farthestM),
-        fallMm, bends: tree.bends, tees: tree.junctions, crossesDryRoom: dryRoomsCrossed.length > 0, unreached, segments: tree.segments,
+        fallMm,
+        bends: tree.bends,
+        tees: tree.junctions,
+        crossesDryRoom: dryRoomsCrossed.length > 0,
+        unreached,
+        segments: tree.segments,
       });
 
-      // 马桶移位距离检查
       const toilets = group.filter((f) => f.kind === "toilet");
       for (const toilet of toilets) {
         const tNode = net.deviceNode.get(toilet.id)!;
@@ -253,7 +363,6 @@ export function plumbingPlan(input: PlumbingInput): PlumbingPlan {
         }
       }
 
-      // 重力排水坡度落差 vs 可接受地面抬高
       if (fallMm > s.floorRaiseMm) {
         issues.push({ level: "warn", code: "drain_slope", runId, message: tr(
           `${runId}: farthest drain branch is ${r1(tree.farthestM)} m, needing ~${fallMm} mm gravity fall (exceeds ${s.floorRaiseMm} mm floor raise budget). Mark a closer drain stack or plan a raised wet floor / wall drain.`,
@@ -263,7 +372,6 @@ export function plumbingPlan(input: PlumbingInput): PlumbingPlan {
         ) });
       }
 
-      // 排水管穿越干区警告
       if (dryRoomsCrossed.length) {
         const namesEn = dryRoomsCrossed.map((id) => roomName(id).en).join(", ");
         const namesZh = dryRoomsCrossed.map((id) => roomName(id)["zh-Hans"]).join("、");
@@ -300,18 +408,22 @@ export function plumbingPlan(input: PlumbingInput): PlumbingPlan {
 
   if (supply && validStacks.length) {
     issues.push({ level: "info", code: "plumb_top_cold_hot", message: tr(
-      `Cold (PPR DN25 at ${r1(H - 0.20)} m) and hot (PPR DN20 at ${r1(H - 0.42)} m, ≥ 320 mm below power conduits) run along the ceiling band for easy inspection; gravity drains run at floor level (DN110 for toilet trunks, DN50 for branches).`,
-      `冷水管（PPR DN25，离地 ${r1(H - 0.20)}m）与热水管（PPR DN20，离地 ${r1(H - 0.42)}m，与强电顶带错开 ≥ 320mm）采用「水走顶」方便检修；排水按边区分 DN110 排污干管与 DN50 支管。`,
-      `冷水管（PPR DN25，離地 ${r1(H - 0.20)}m）同熱水管（PPR DN20，離地 ${r1(H - 0.42)}m，同強電頂帶錯開 ≥ 320mm）採用「水走頂」方便檢修；排水按管段區分 DN110 排污幹管同 DN50 支喉。`,
-      `給水（DN25、高さ ${r1(H - 0.20)}m）と給湯（DN20、高さ ${r1(H - 0.42)}m、強電から 320mm 以上離隔）は天井際配管、排水はトイレ幹線 DN110・枝管 DN50 で分けて算出しています。`,
+      `Cold (PPR DN25 at ${r1(H - 0.18)} m) and hot (PPR DN20 at ${r1(H - 0.30)} m, 120 mm separation; 150 mm left-hot/right-cold mixer drops) run overhead; gravity drains slope continuously (1.5% DN110 / 2.0% DN50) toward stacks.`,
+      `冷水管（PPR DN25，离地 ${r1(H - 0.18)}m）与热水管（PPR DN20，离地 ${r1(H - 0.30)}m，错层 ≥ 120mm，混水阀严格左热右冷 150mm）采用「水走顶」；排水管按 1.5%–2.0% 连续重力降坡接入立管。`,
+      `冷水管（PPR DN25，離地 ${r1(H - 0.18)}m）同熱水管（PPR DN20，離地 ${r1(H - 0.30)}m，錯層 ≥ 120mm，混水閥左熱右冷 150mm）採用「水走頂」；排水按 1.5%–2.0% 重力降坡接入立管。`,
+      `給水（DN25、${r1(H - 0.18)}m）と給湯（DN20、${r1(H - 0.30)}m、120mm離隔・左湯右水150mm）は天井配管、排水は 1.5〜2.0% 連続勾配で立管へ接続しています。`,
     ) });
   }
 
-  // 材料汇总：排水管按边累加（不再把整棵树全算成 DN110）；角阀排除淋浴混水阀和热水器接口
+  const risers = buildMultiLevelRisers(fp, resolved, levels).filter(
+    (r) => r.system === "cold" || r.system === "hot" || r.system === "drain",
+  );
+
   const coldPipeM = r1(runs.filter((r) => r.system === "cold").reduce((sum, r) => sum + r.lengthM, 0));
   const hotPipeM = r1(runs.filter((r) => r.system === "hot").reduce((sum, r) => sum + r.lengthM, 0));
   const drain50M = r1(runs.filter((r) => r.system === "drain").reduce((sum, r) => sum + (r.drain50M ?? 0), 0));
   const drain110M = r1(runs.filter((r) => r.system === "drain").reduce((sum, r) => sum + (r.drain110M ?? 0), 0));
+  const chaseM = r1(runs.reduce((sum, r) => sum + r.chaseM, 0));
   const angleValves = fixtures
     .filter((f) => f.kind !== "shower" && f.kind !== "water_heater")
     .reduce((sum, f) => sum + (f.systems.includes("cold") ? 1 : 0) + (f.systems.includes("hot") ? 1 : 0), 0);
@@ -323,10 +435,13 @@ export function plumbingPlan(input: PlumbingInput): PlumbingPlan {
     settings: s,
     supply,
     stacks,
+    originsInferred,
+    inferredOrigins,
     fixtures,
     runs,
+    risers,
     issues,
-    totals: { coldPipeM, hotPipeM, drain50M, drain110M, angleValves, floorDrains, tees, elbows },
+    totals: { coldPipeM, hotPipeM, drain50M, drain110M, chaseM, angleValves, floorDrains, tees, elbows },
   };
 }
 

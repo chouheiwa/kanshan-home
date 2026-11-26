@@ -10,7 +10,8 @@ import { buildThemeTilingSettings } from "./themes/apply";
 import { getStyleTheme } from "./themes/presets";
 import { optimizeAllOrigins } from "./tiling/optimize";
 import type { TilingSettings } from "./tiling/types";
-import type { Design, Floorplan, I18n } from "./types";
+import { defaultElectric } from "./electric/settings";
+import type { Design, ElectricSettings, Floorplan, I18n } from "./types";
 
 export type DemoViewport = "design" | "plan" | "panorama" | "photo";
 export type DemoRailTool = "home" | "style" | "decor" | "cabinets" | "lighting" | "budget";
@@ -70,6 +71,7 @@ export type DemoPreviewOverlays = {
   cabinets: CabinetSettings;
   ceilingWall: CeilingWallSettings;
   lighting: LightingSettings;
+  electric?: ElectricSettings;
 };
 
 export const DEMO_BILATERAL_LINKS = {
@@ -485,7 +487,18 @@ export function buildDemoPreviewOverlays(
       }
     : baseLighting;
 
-  return { tiling, cabinets, ceilingWall, lighting };
+  // 5. MEP X-Ray Step 6 enrichment: guarantee rich strong/weak/AC/water orthogonal routing immediately in Demo Mode
+  const electric: ElectricSettings | undefined = step?.action.xray
+    ? {
+        ...defaultElectric(design.market),
+        ...design.electric,
+        smartLevel: design.electric?.smartLevel && design.electric.smartLevel !== "none" ? design.electric.smartLevel : "wireless",
+        routingMode: design.electric?.routingMode ?? "water_top_elec_floor",
+        acType: design.electric?.acType ?? "multi",
+      }
+    : design.electric;
+
+  return { tiling, cabinets, ceilingWall, lighting, electric };
 }
 
 /** Non-destructively returns a shallow enriched Design copy for live Demo Mode rendering (never mutates input). */
@@ -501,5 +514,6 @@ export function enrichDesignForDemo(
     cabinets: overlays.cabinets,
     ceilingWall: overlays.ceilingWall,
     lighting: overlays.lighting,
+    ...(overlays.electric ? { electric: overlays.electric } : {}),
   };
 }

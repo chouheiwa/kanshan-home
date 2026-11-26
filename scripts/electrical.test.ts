@@ -123,11 +123,15 @@ test("the household shelter gets no points and no routes", () => {
   assert.ok(plan.issues.some((i) => i.code === "shelter"));
 });
 
-test("without a marked panel the plan is a draft with no routes", () => {
-  const plan = run(full, furnish(), []);
-  assert.equal(plan.panel, undefined);
-  assert.ok(plan.issues.some((i) => i.code === "no_panel"));
-  assert.ok(plan.circuits.length > 0 && plan.circuits.every((c) => c.segments.length === 0));
+test("without a marked panel auto-inferred origins route by default, while autoInferOrigins:false stays a draft", () => {
+  const inferred = run(full, furnish(), []);
+  assert.ok(inferred.panel && inferred.originsInferred);
+  assert.ok(inferred.circuits.length > 0 && inferred.circuits.every((c) => c.segments.length > 0));
+
+  const draft = electricalPlan({ fp: hdb, placements: furnish(), utilityPoints: [], settings: full, market: "SG", lookup: findItem, autoInferOrigins: false });
+  assert.equal(draft.panel, undefined);
+  assert.ok(draft.issues.some((i) => i.code === "no_panel"));
+  assert.ok(draft.circuits.length > 0 && draft.circuits.every((c) => c.segments.length === 0));
 });
 
 test("panel ways and the main switch are checked when given", () => {
@@ -184,7 +188,7 @@ test("the agent saves the brief and drafts the design through tools", async () =
   assert.deepEqual(d.electric?.kitchen, ["oven"]);
   assert.equal(d.electric?.mainA, 40);
   const draft = await runTool("auto_electrical", {}, ctx);
-  assert.equal((draft.data as { status: string }).status, "needs_panel");
+  assert.equal((draft.data as { status: string }).status, "drafted");
   assert.equal(draft.artifact?.kind, "electrical");
   d.utilityPoints = panelNearEntrance;
   const routed = await runTool("auto_electrical", {}, ctx);
