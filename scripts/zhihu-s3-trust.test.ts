@@ -154,12 +154,12 @@ test("Zhihu OAuth adapter: start -> state validation -> mocked token & profile e
   assert.match(stateCookie, /Max-Age=600/);
 
   const stateCookiePair = stateCookie.split(";")[0];
-  const decoded = decodeZhihuStateCookie(stateCookiePair.split("=")[1]);
+  const decoded = decodeZhihuStateCookie(stateCookiePair.split("=")[1], Date.now(), CONFIGURED_ENV);
   assert.equal(decoded?.next, "/h/home-sg");
   assert.equal(verifyZhihuState(stateParam, decoded?.state), true);
   assert.equal(verifyZhihuState("wrong-state-value-12345", decoded?.state), false);
 
-  // 2. Callback rejects missing or mismatched state with 400
+  // 2. Callback rejects missing or mismatched state with 302 redirect to /login?zhihu_oauth=error&reason=invalid_state
   const badStateRes = await handleZhihuCallback(
     new Request(`https://kanshan.example.com/api/auth/zhihu/callback?code=abc&state=tampered_state_000000000000000000`, {
       headers: { cookie: stateCookiePair },
@@ -169,7 +169,8 @@ test("Zhihu OAuth adapter: start -> state validation -> mocked token & profile e
     },
     CONFIGURED_ENV,
   );
-  assert.equal(badStateRes.status, 400);
+  assert.equal(badStateRes.status, 302);
+  assert.equal(badStateRes.headers.get("location"), "/login?zhihu_oauth=error&reason=invalid_state");
 
   // 3. Direct token + profile helper calls with injectable fetchImpl
   const mockFetch: typeof fetch = async (input, init) => {
@@ -226,7 +227,7 @@ test("Zhihu OAuth adapter: start -> state validation -> mocked token & profile e
 
   // Re-login with same Zhihu uid updates display_name idempotently without duplicating users
   const state2 = "f6e5d4c3b2a1f6e5d4c3b2a1f6e5d4c3";
-  const cookie2 = `${ZHIHU_STATE_COOKIE}=${encodeZhihuStateCookie(state2, "/")}`;
+  const cookie2 = `${ZHIHU_STATE_COOKIE}=${encodeZhihuStateCookie(state2, "/", Date.now(), CONFIGURED_ENV)}`;
   const cbRes2 = await handleZhihuCallback(
     new Request(`https://kanshan.example.com/api/auth/zhihu/callback?code=auth_code_777&state=${state2}`, {
       headers: { cookie: cookie2 },

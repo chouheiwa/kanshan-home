@@ -83,6 +83,29 @@ export function registerUser(rawUsername: string, password: string, displayName?
   return { ok: true, user: { id, username, displayName: name, role: "owner" } };
 }
 
+/** 为评委一键生成数据完全隔离的临时体验账号（judge_<8-hex>，随机强密码）。 */
+export function createIsolatedJudgeUser(): { user: AuthUser; suffix: string } {
+  ensureDefaultAdmin();
+  const conn = db();
+  for (let attempt = 0; attempt < 8; attempt++) {
+    const suffix = crypto.randomBytes(4).toString("hex");
+    const username = `judge_${suffix}`;
+    const exists = conn.prepare("SELECT 1 FROM users WHERE username = ?").get(username);
+    if (exists) continue;
+    const id = crypto.randomBytes(10).toString("hex");
+    const randomPassword = crypto.randomBytes(18).toString("hex");
+    const displayName = `评委体验 · ${suffix.toUpperCase()}`;
+    conn
+      .prepare("INSERT INTO users (id, username, password_hash, display_name, role, created_at) VALUES (?, ?, ?, ?, ?, ?)")
+      .run(id, username, hashPassword(randomPassword), displayName, "owner", Date.now());
+    return {
+      suffix,
+      user: { id, username, displayName, role: "owner" },
+    };
+  }
+  throw new Error("Failed to allocate unique judge username.");
+}
+
 let sessionWrites = 0;
 
 export function createAuthSession(userId: string, remember = false): { token: string; expiresAt: number } {

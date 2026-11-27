@@ -2,7 +2,7 @@
 
 // 佛山工厂实时履约进度卡片：挂载于 Studio 右侧「落单」抽屉与 /d/[id] 导出页。
 // 通过 GET /api/designs/[id]/factory-progress 无刷新拉取佛山车间 6 阶段排产进度与审计流水。
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { isDomesticMarket } from "@/lib/home/markets";
 import type { Lang } from "@/lib/home/types";
 
@@ -35,7 +35,7 @@ type FactoryOrderProgress = {
     boardSpec: string;
     hardwareSummary: string;
     packagingNote: string;
-  };
+  } | null;
   updatedAt: string;
   events: FactoryEvent[];
 };
@@ -114,6 +114,18 @@ const L = {
     "zh-Hant": "1220×2440 開料 · {boards} 張板 · 利用率 {pct}%",
     ja: "1220×2440 裁断 · {boards} 枚 · 歩留 {pct}%",
   },
+  cutlistPending: {
+    en: "Awaiting factory CNC cutlist",
+    "zh-Hans": "等待工厂拆单回传",
+    "zh-Hant": "等待工廠拆單回傳",
+    ja: "工場のCNC裁断データ待ち",
+  },
+  autoSync: {
+    en: "Auto-sync every 5s · Updated {time}",
+    "zh-Hans": "每 5 秒自动同步 · 上次更新 {time}",
+    "zh-Hant": "每 5 秒自動同步 · 上次更新 {time}",
+    ja: "5秒ごと自動同期 · 最終更新 {time}",
+  },
   auditHeading: {
     en: "Latest Workshop Audit Trail",
     "zh-Hans": "最新佛山车间工序流水",
@@ -180,10 +192,21 @@ function formatTime(iso: string): string {
   return `${mm}-${dd} ${hh}:${mi}`;
 }
 
+function formatClock(iso: string): string {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return "--:--:--";
+  const hh = String(d.getHours()).padStart(2, "0");
+  const mi = String(d.getMinutes()).padStart(2, "0");
+  const ss = String(d.getSeconds()).padStart(2, "0");
+  return `${hh}:${mi}:${ss}`;
+}
+
 function stageText(stage: string | null, lang: Lang, domestic = false): string {
   if (!stage) return "";
   return (domestic ? STAGE_LABEL_MAP_CN : STAGE_LABEL_MAP)[stage]?.[lang] ?? stage;
 }
+
+const POLL_INTERVAL_MS = 5000;
 
 export function FactoryFulfillmentCard({
   designId,
@@ -203,29 +226,61 @@ export function FactoryFulfillmentCard({
   const [syncing, setSyncing] = useState(false);
   const [syncedAt, setSyncedAt] = useState<string>("");
   const [error, setError] = useState("");
+  const inFlightRef = useRef(false);
+  const mountedRef = useRef(true);
   const t = (k: keyof typeof L) => L[k][lang];
 
-  const fetchProgress = useCallback(async () => {
-    setSyncing(true);
-    setError("");
-    try {
-      const res = await fetch(`/api/designs/${encodeURIComponent(designId)}/factory-progress`, {
-        cache: "no-store",
-      });
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      const data = (await res.json()) as { orders?: FactoryOrderProgress[]; syncedAt?: string };
-      setOrders(Array.isArray(data.orders) ? data.orders : []);
-      setSyncedAt(data.syncedAt ?? new Date().toISOString());
-    } catch {
-      setError(L.loadError[lang]);
-    } finally {
-      setLoaded(true);
-      setSyncing(false);
-    }
-  }, [designId, lang]);
+  const fetchProgress = useCallback(
+    async (opts?: { silent?: boolean }) => {
+      if (inFlightRef.current) return;
+      inFlightRef.current = true;
+      if (!opts?.silent) setSyncing(true);
+      setError("");
+      try {
+        const res = await fetch(`/api/designs/${encodeURIComponent(designId)}/factory-progress`, {
+          cache: "no-store",
+        });
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const data = (await res.json()) as { orders?: FactoryOrderProgress[]; syncedAt?: string };
+        if (!mountedRef.current) return;
+        setOrders(Array.isArray(data.orders) ? data.orders : []);
+        setSyncedAt(data.syncedAt ?? new Date().toISOString());
+      } catch {
+        if (!mountedRef.current) return;
+        if (!opts?.silent) setError(L.loadError[lang]);
+      } finally {
+        inFlightRef.current = false;
+        if (mountedRef.current) {
+          setLoaded(true);
+          if (!opts?.silent) setSyncing(false);
+        }
+      }
+    },
+    [designId, lang],
+  );
 
   useEffect(() => {
+    mountedRef.current = true;
     void fetchProgress();
+
+    const timer = window.setInterval(() => {
+      if (document.visibilityState === "visible") {
+        void fetchProgress({ silent: true });
+      }
+    }, POLL_INTERVAL_MS);
+
+    const onVisibilityChange = () => {
+      if (document.visibilityState === "visible") {
+        void fetchProgress({ silent: true });
+      }
+    };
+    document.addEventListener("visibilitychange", onVisibilityChange);
+
+    return () => {
+      mountedRef.current = false;
+      window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", onVisibilityChange);
+    };
   }, [fetchProgress]);
 
   return (
@@ -239,8 +294,8 @@ export function FactoryFulfillmentCard({
           <span className="s3-sync-live-dot" aria-hidden="true" />
           <h3 className="s3-sync-title">{t("title")}</h3>
           {syncedAt && (
-            <span className="s3-sync-synced" title={syncedAt}>
-              {t("syncedAt")} {formatTime(syncedAt)}
+            <span className="s3-sync-synced" title={syncedAt} data-testid="factory-progress-autosync">
+              {t("autoSync").replace("{time}", formatClock(syncedAt))}
             </span>
           )}
         </div>
@@ -339,12 +394,22 @@ export function FactoryFulfillmentCard({
 
               {/* Cutlist Board Utilization Badge */}
               <div className="s3-sync-cutlist">
-                <span className="s3-sync-cutlist-badge">
-                  {t("cutlistBadge")
-                    .replace("{boards}", String(ord.cutlistSummary.boardCount))
-                    .replace("{pct}", String(ord.cutlistSummary.utilizationPct))}
-                </span>
-                <span className="s3-sync-cutlist-spec">{ord.cutlistSummary.boardSpec}</span>
+                {ord.cutlistSummary ? (
+                  <>
+                    <span className="s3-sync-cutlist-badge">
+                      {t("cutlistBadge")
+                        .replace("{boards}", String(ord.cutlistSummary.boardCount))
+                        .replace("{pct}", String(ord.cutlistSummary.utilizationPct))}
+                    </span>
+                    {ord.cutlistSummary.boardSpec && (
+                      <span className="s3-sync-cutlist-spec">{ord.cutlistSummary.boardSpec}</span>
+                    )}
+                  </>
+                ) : (
+                  <span className="s3-sync-cutlist-spec" data-testid="cutlist-pending">
+                    {t("cutlistPending")}
+                  </span>
+                )}
               </div>
 
               {/* Latest Workshop Audit Trail */}

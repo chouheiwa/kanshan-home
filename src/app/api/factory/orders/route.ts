@@ -56,7 +56,9 @@ export async function POST(req: Request) {
       );
     }
 
-    const destCode = /新加坡|SG/i.test(group.dest)
+    const destCode = /中国|大陆|国内|深圳|广州|北京|上海|杭州|成都|\bCN\b/i.test(group.dest)
+      ? "CN"
+      : /新加坡|SG/i.test(group.dest)
       ? "SG"
       : /日本|JP/i.test(group.dest)
       ? "JP"
@@ -67,6 +69,19 @@ export async function POST(req: Request) {
       : /香港|HK/i.test(group.dest)
       ? "HK"
       : "SG";
+
+    // 解析同楼盘拼单发起户的 design_id（仅用于数据库内部双边履约关联，绝不暴露给工厂端响应）
+    const grpDesignRow = conn
+      .prepare(
+        `SELECT gm.design_id
+         FROM group_members gm
+         JOIN group_orders go ON go.id = gm.group_id
+         WHERE gm.group_id = ?
+         ORDER BY CASE WHEN gm.home_id = go.creator_home THEN 0 ELSE 1 END, gm.joined_at ASC
+         LIMIT 1`,
+      )
+      .get(group.id) as { design_id?: string | null } | undefined;
+    const resolvedGroupDesignId = grpDesignRow?.design_id ? String(grpDesignRow.design_id) : null;
 
     const orderId = `ord_grp_${crypto.randomBytes(4).toString("hex")}`;
     const eventId = `ev_${crypto.randomBytes(6).toString("hex")}`;
@@ -92,11 +107,12 @@ export async function POST(req: Request) {
       conn
         .prepare(
           `INSERT INTO factory_orders (id, factory_id, design_id, rfq_no, group_id, title, destination_country, item_count, amount_cny, stage, eta_days, cutlist_summary, updated_at, created_at)
-           VALUES (?, ?, NULL, NULL, ?, ?, ?, ?, ?, 'confirmed', ?, ?, ?, ?)`,
+           VALUES (?, ?, ?, NULL, ?, ?, ?, ?, ?, 'confirmed', ?, ?, ?, ?)`,
         )
         .run(
           orderId,
           auth.session.factory.id,
+          resolvedGroupDesignId,
           group.id,
           title,
           destCode,
@@ -139,6 +155,12 @@ export async function POST(req: Request) {
     );
   }
 
+  // 从 rfq_tokens 解析真实的 design_id 并写入 factory_orders（仅用于后端双边同步，工厂端 API 响应严禁泄露 design_id）
+  const rfqTokenRow = conn
+    .prepare("SELECT design_id FROM rfq_tokens WHERE token = ? OR rfq_no = ? ORDER BY created_at DESC LIMIT 1")
+    .get(rfq.token, rfq.no) as { design_id?: string | null } | undefined;
+  const resolvedDesignId = rfqTokenRow?.design_id ? String(rfqTokenRow.design_id) : null;
+
   const orderId = `ord_rfq_${crypto.randomBytes(4).toString("hex")}`;
   const eventId = `ev_${crypto.randomBytes(6).toString("hex")}`;
   const destCode = rfq.market || "SG";
@@ -158,17 +180,18 @@ export async function POST(req: Request) {
   );
   const note =
     customNote ||
-    `由 ${auth.session.user.displayName} 从海外询价单 ${rfq.no}（${rfq.status === "accepted" ? "业主已采用" : rfq.status === "quoted" ? "已回价" : "待回价预排产"}，共 ${rfq.qty} 件）一键转入车间排产。`;
+    `由 ${auth.session.user.displayName} 从询价单 ${rfq.no}（${rfq.status === "accepted" ? "业主已采用" : rfq.status === "quoted" ? "已回价" : "待回价预排产"}，共 ${rfq.qty} 件）一键转入车间排产。`;
 
   transaction(conn, () => {
     conn
       .prepare(
         `INSERT INTO factory_orders (id, factory_id, design_id, rfq_no, group_id, title, destination_country, item_count, amount_cny, stage, eta_days, cutlist_summary, updated_at, created_at)
-         VALUES (?, ?, NULL, ?, NULL, ?, ?, ?, ?, 'confirmed', ?, ?, ?, ?)`,
+         VALUES (?, ?, ?, ?, NULL, ?, ?, ?, ?, 'confirmed', ?, ?, ?, ?)`,
       )
       .run(
         orderId,
         auth.session.factory.id,
+        resolvedDesignId,
         rfq.no,
         title,
         destCode,

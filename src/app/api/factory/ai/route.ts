@@ -9,7 +9,7 @@ import {
 import { requireFactorySession } from "@/lib/factoryAuth";
 import { loadAuthenticatedFactoryDesk } from "@/lib/home/factoryDesk";
 import { object } from "@/lib/home/importPlan";
-import { LIMITS, clientKey, limited } from "@/lib/rateLimit";
+import { LIMITS, clientIp, limited } from "@/lib/rateLimit";
 import { BodyTooLarge, readBody } from "@/lib/requestBody";
 
 const ALLOWED_TOOLS = new Set<FactoryAiToolName>([
@@ -23,7 +23,8 @@ export async function POST(req: Request) {
   const auth = requireFactorySession(req);
   if (!auth.ok) return auth.response;
 
-  const blocked = limited([LIMITS.factory, auth.session.factory.id], [LIMITS.create, clientKey(req)]);
+  // 按当前登录用户 ID + 客户端 IP 独立限流（30次/10分钟），避免多评委共用演示工厂时互相锁死
+  const blocked = limited([LIMITS.factoryAi, `${auth.session.user.id}:${clientIp(req)}`]);
   if (blocked) return blocked;
 
   let body: Record<string, unknown>;

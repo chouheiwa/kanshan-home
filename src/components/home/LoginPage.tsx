@@ -73,10 +73,46 @@ const COPY = {
     ja: "知乎 OAuth 2.0 アダプタは導入済みです（環境変数 ZHIHU_OAUTH_* 未設定）。下の admin / 123456 ワンクリック入力ですぐにログインできます。",
   },
   zhihuErrorNotice: {
-    en: "Zhihu OAuth sign-in did not complete. Please try again or sign in with the demo account admin / 123456.",
-    "zh-Hans": "知乎授权登录未完成，请重试或直接使用下方演示账号 admin / 123456 登录。",
-    "zh-Hant": "知乎授權登入未完成，請重試或直接使用下方示範帳號 admin / 123456 登入。",
-    ja: "知乎 OAuth ログインが完了しませんでした。再試行するか admin / 123456 をご利用ください。",
+    en: "Zhihu OAuth sign-in did not complete (your Zhihu account may not have phone/real-name verification completed, or the upstream authorization expired). Use the 1-click Isolated Judge Session below to start immediately.",
+    "zh-Hans": "知乎授权登录未能完成（可能是当前知乎账号尚未实名/未绑定手机号，或授权状态已过期）。建议直接点击下方「评委一键生成独立体验账号（数据完全隔离）」秒进体验。",
+    "zh-Hant": "知乎授權登入未能完成（可能是目前知乎帳號尚未實名/未綁定手機號，或授權狀態已過期）。建議直接點擊下方「評委一鍵生成獨立體驗帳號（資料完全隔離）」立即體驗。",
+    ja: "知乎 OAuth ログインが完了しませんでした（実名・携帯番号未連携または認証期限切れの可能性があります）。下の「審査員ワンクリック独立体験アカウント」をご利用ください。",
+  },
+  zhihuUnverifiedNotice: {
+    en: "Zhihu authorization could not verify real-name / phone binding on this account. Click the 1-click Isolated Judge Session button below to get a private cloned SG Tengah HDB studio immediately.",
+    "zh-Hans": "知乎授权未通过：当前知乎账号可能尚未完成实名或手机号绑定。请直接点击下方「评委一键生成独立体验账号（数据完全隔离）」，无需绑定即可立即体验全流程。",
+    "zh-Hant": "知乎授權未通過：目前知乎帳號可能尚未完成實名或手機號綁定。請直接點擊下方「評委一鍵生成獨立體驗帳號（資料完全隔離）」立即體驗。",
+    ja: "この知乎アカウントは実名・電話番号未認証のためログインできませんでした。下の「審査員ワンクリック独立体験アカウント」からすぐにお試しいただけます。",
+  },
+  zhihuStateNotice: {
+    en: "Zhihu sign-in session expired or state check failed. Please retry Zhihu sign-in or use the 1-click Isolated Judge Session below.",
+    "zh-Hans": "知乎登录状态校验已过期或失效，请重试知乎登录，或直接点击下方「评委一键生成独立体验账号（数据完全隔离）」进入工作台。",
+    "zh-Hant": "知乎登入狀態校驗已過期或失效，請重試知乎登入，或直接點擊下方「評委一鍵生成獨立體驗帳號（資料完全隔離）」進入工作台。",
+    ja: "知乎ログインの検証期限が切れました。再度お試しいただくか、下のワンクリック独立体験アカウントをご利用ください。",
+  },
+  zhihuDeniedNotice: {
+    en: "Zhihu authorization was cancelled. You can retry anytime or use the 1-click Isolated Judge Session below.",
+    "zh-Hans": "你已取消知乎授权登录。可随时重试，或直接点击下方「评委一键生成独立体验账号（数据完全隔离）」进入工作台。",
+    "zh-Hant": "你已取消知乎授權登入。可隨時重試，或直接點擊下方「評委一鍵生成獨立體驗帳號（資料完全隔離）」進入工作台。",
+    ja: "知乎ログインがキャンセルされました。再試行するか、下のワンクリック独立体験アカウントをご利用ください。",
+  },
+  judgeSessionBtn: {
+    en: "1-Click Isolated Judge Session (Private Workspace)",
+    "zh-Hans": "评委一键生成独立体验账号（数据完全隔离）",
+    "zh-Hant": "評委一鍵生成獨立體驗帳號（資料完全隔離）",
+    ja: "審査員ワンクリック独立体験アカウント（完全分離）",
+  },
+  judgeSessionBusy: {
+    en: "Creating isolated judge workspace…",
+    "zh-Hans": "正在生成评委独立体验空间…",
+    "zh-Hant": "正在生成評委獨立體驗空間…",
+    ja: "独立体験ワークスペースを作成中…",
+  },
+  judgeSessionHint: {
+    en: "Each click creates a private judge_* account + cloned SG Tengah HDB 4-Room home + dedicated Foshan factory order — zero collision between concurrent judges.",
+    "zh-Hans": "每次点击自动创建独立账号 + 专属登加四房示范屋副本 + 独立佛山工厂排产单，多位评委并发零冲突",
+    "zh-Hant": "每次點擊自動建立獨立帳號 + 專屬登加四房示範屋副本 + 獨立佛山工廠排產單，多位評委並發零衝突",
+    ja: "クリックごとに専用アカウント・登加 HDB デモ複製・専用仏山工場オーダーを自動発行し、複数審査員の同時利用でも競合しません。",
   },
   phonePlaceholder: { en: "Mobile number (e.g. +86 138… / +65 9…)", "zh-Hans": "请输入手机号（支持中国大陆 / 新加坡 / 香港）", "zh-Hant": "請輸入手機號（支援中國大陸 / 新加坡 / 香港）", ja: "携帯電話番号を入力" },
   phoneNotice: {
@@ -234,10 +270,25 @@ export default function LoginPage({
     if (initialZhihuOAuth || initialErrorParam) return "error";
     return null;
   });
+  const [zhihuReason, setZhihuReason] = useState<string>("");
 
   const [busy, setBusy] = useState(false);
+  const [judgeBusy, setJudgeBusy] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
+
+  useEffect(() => {
+    try {
+      const sp = new URLSearchParams(window.location.search);
+      const r = sp.get("reason") ?? "";
+      if (r) setZhihuReason(r);
+      const zo = sp.get("zhihu_oauth");
+      if (zo === "unconfigured") setZhihuParamNotice("unconfigured");
+      else if (zo === "error") setZhihuParamNotice("error");
+    } catch {
+      // ignore URL parsing errors
+    }
+  }, []);
 
   useEffect(() => {
     let live = true;
@@ -382,6 +433,32 @@ export default function LoginPage({
     setNotice("");
   }
 
+  async function handleJudgeSession() {
+    setError("");
+    setNotice("");
+    setZhihuParamNotice(null);
+    setJudgeBusy(true);
+    try {
+      const res = await fetch("/api/auth/judge-session", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.homeId) {
+        setError(typeof data.error === "string" ? data.error : c("errGeneric"));
+        return;
+      }
+      const target = data.designId
+        ? `/h/${encodeURIComponent(String(data.homeId))}?plan=${encodeURIComponent(String(data.designId))}`
+        : `/h/${encodeURIComponent(String(data.homeId))}`;
+      location.href = target;
+    } catch {
+      setError(c("errGeneric"));
+    } finally {
+      setJudgeBusy(false);
+    }
+  }
+
   function handleZhihuClick() {
     setError("");
     setNotice("");
@@ -391,12 +468,21 @@ export default function LoginPage({
     location.href = `/api/auth/zhihu/start?next=${encodeURIComponent(nextPath || "/")}`;
   }
 
+  const zhihuErrorText =
+    zhihuReason === "account_unverified"
+      ? c("zhihuUnverifiedNotice")
+      : zhihuReason === "invalid_state"
+        ? c("zhihuStateNotice")
+        : zhihuReason === "access_denied"
+          ? c("zhihuDeniedNotice")
+          : c("zhihuErrorNotice");
+
   const activeNotice =
     notice ||
     (zhihuParamNotice === "unconfigured"
       ? c("zhihuUnconfiguredNotice")
       : zhihuParamNotice === "error"
-        ? c("zhihuErrorNotice")
+        ? zhihuErrorText
         : "");
 
   return (
@@ -492,6 +578,15 @@ export default function LoginPage({
                   <a className="btn-pill primary large login-submit" href={nextPath || "/"}>
                     {c("continueToApp")}
                   </a>
+                  <button
+                    type="button"
+                    className="btn-pill ghost"
+                    data-testid="judge-session-btn"
+                    disabled={busy || judgeBusy}
+                    onClick={() => void handleJudgeSession()}
+                  >
+                    {judgeBusy ? c("judgeSessionBusy") : c("judgeSessionBtn")}
+                  </button>
                   {factoryInfo && (
                     <a className="btn-pill ghost" href="/factory">
                       {c("continueToFactory")}（{factoryInfo.name}）
@@ -506,6 +601,43 @@ export default function LoginPage({
                   <div className="login-title-block">
                     <h1>{mode === "register" ? c("registerTitle") : c("ownerTitle")}</h1>
                     <p className="muted small">{c("ownerSub")}</p>
+                  </div>
+
+                  {activeNotice && (
+                    <p
+                      className={`login-alert ${zhihuParamNotice === "error" ? "error" : "info"}`}
+                      role={zhihuParamNotice === "error" ? "alert" : "status"}
+                      data-testid={zhihuParamNotice ? "zhihu-oauth-notice" : undefined}
+                    >
+                      {activeNotice}
+                    </p>
+                  )}
+
+                  <div
+                    className="login-judge-banner"
+                    style={{
+                      background: "linear-gradient(135deg, rgba(14,165,233,0.08) 0%, rgba(16,185,129,0.08) 100%)",
+                      border: "1px solid rgba(14,165,233,0.28)",
+                      borderRadius: 12,
+                      padding: "12px 14px",
+                      marginBottom: 14,
+                      display: "flex",
+                      flexDirection: "column",
+                      gap: 8,
+                    }}
+                  >
+                    <button
+                      type="button"
+                      className="btn-pill primary large login-submit"
+                      data-testid="judge-session-btn"
+                      disabled={busy || judgeBusy}
+                      onClick={() => void handleJudgeSession()}
+                    >
+                      {judgeBusy ? c("judgeSessionBusy") : c("judgeSessionBtn")}
+                    </button>
+                    <span className="muted tiny" style={{ lineHeight: 1.45 }}>
+                      {c("judgeSessionHint")}
+                    </span>
                   </div>
 
                   {mode === "login" && (
@@ -600,17 +732,8 @@ export default function LoginPage({
                       </div>
 
                       {error && <p className="login-alert error" role="alert">{error}</p>}
-                      {activeNotice && (
-                        <p
-                          className="login-alert info"
-                          role="status"
-                          data-testid={zhihuParamNotice ? "zhihu-oauth-notice" : undefined}
-                        >
-                          {activeNotice}
-                        </p>
-                      )}
 
-                      <button type="submit" className="btn-pill primary large login-submit" disabled={busy}>
+                      <button type="submit" className="btn-pill primary large login-submit" disabled={busy || judgeBusy}>
                         {busy ? c("submitting") : mode === "register" ? c("submitRegister") : c("submitLogin")}
                       </button>
 

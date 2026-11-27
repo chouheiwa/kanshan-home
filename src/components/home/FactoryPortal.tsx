@@ -194,6 +194,23 @@ function nextStageOf(stage: FactoryOrderStage): FactoryOrderStage | null {
   return idx >= 0 && idx < FACTORY_ORDER_STAGES.length - 1 ? FACTORY_ORDER_STAGES[idx + 1] : null;
 }
 
+const PROTECTED_DEMO_FACTORY_IDS = new Set(["fac_foshan_muyu", "fac_shunde_jiangxin", "fac_foshan_yajie"]);
+const DEMO_RESETTABLE_ORDER_IDS = new Set([
+  "ord_muyu_sg_01",
+  "ord_muyu_grp_02",
+  "ord_muyu_us_03",
+  "ord_muyu_cn_04",
+  "ord_jiangxin_au_01",
+]);
+
+function isProtectedDemoFactoryId(factoryId?: string | null): boolean {
+  return Boolean(factoryId && (PROTECTED_DEMO_FACTORY_IDS.has(factoryId) || factoryId.startsWith("fac_demo_")));
+}
+
+function isResettableDemoOrderId(orderId?: string | null): boolean {
+  return Boolean(orderId && (DEMO_RESETTABLE_ORDER_IDS.has(orderId) || orderId.startsWith("ord_judge_")));
+}
+
 /** 确定性客户端佛山出厂成本拆分模型（用于报价页实时毛利滑块试算，区分国内直发 vs 海外出口） */
 function computeClientCostModel(targetCny: number, qty: number, marginPct: number, isDomestic = false) {
   const safeTarget = Math.max(2000, targetCny || qty * 1800);
@@ -967,6 +984,34 @@ export default function FactoryPortal({
     }
   }
 
+  async function resetDemoOrder(order: FactoryOrderPublic) {
+    setOrderBusyId(order.id);
+    setOrderMessage(null);
+    try {
+      const res = await fetch(`/api/factory/orders/${encodeURIComponent(order.id)}/reset-demo`, {
+        method: "POST",
+      });
+      const j = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(typeof j.error === "string" ? j.error : `HTTP ${res.status}`);
+      setDesk((prev) =>
+        prev
+          ? {
+              ...prev,
+              orders: prev.orders.map((o) => (o.id === order.id ? (j.order as FactoryOrderPublic) : o)),
+            }
+          : prev,
+      );
+      setOrderMessage({
+        type: "ok",
+        text: `演示订单「${order.title}」已重置回「${stageLabelFor("cutting", order.destinationCountry)}」，可重新体验工序推进与业主端同步。`,
+      });
+    } catch (err) {
+      setOrderMessage({ type: "error", text: (err as Error).message });
+    } finally {
+      setOrderBusyId(null);
+    }
+  }
+
   async function handleAddMember(e: FormEvent) {
     e.preventDefault();
     setTeamBusy(true);
@@ -1159,6 +1204,8 @@ export default function FactoryPortal({
 
   /* ---------- Authenticated Factory Portal v2 ---------- */
   const { factory, member, permissions, user } = session;
+  const isDemoProtected = isProtectedDemoFactoryId(factory.id);
+  const canEditProfileEffective = permissions.canEditProfile && !isDemoProtected;
   const activeOrdersCount = orders.filter((o) => o.stage !== "shipped").length;
 
   const navItems: { id: PortalTab; icon: string; label: string; badge: string | number; testId: string }[] = [
@@ -1224,6 +1271,13 @@ export default function FactoryPortal({
             <span className="fp2-pii-dot" aria-hidden="true" />
             <span>跨境最小信息隔离 · 零业主 PII</span>
           </div>
+          {isDemoProtected && (
+            <div style={{ marginTop: 8 }}>
+              <span className="chip warn" data-testid="demo-factory-protected-badge">
+                演示工厂只读保护
+              </span>
+            </div>
+          )}
         </div>
 
         {/* 5-Section Sidebar Navigation */}
@@ -2108,32 +2162,47 @@ export default function FactoryPortal({
                             })}
                           </ol>
 
-                          {permissions.canManageProduction && (
+                          {(permissions.canManageProduction || (isResettableDemoOrderId(ord.id) && ord.stage !== "cutting")) && (
                             <div className="fp-stage-action-bar">
-                              <input
-                                type="text"
-                                maxLength={200}
-                                value={orderNotes[ord.id] ?? ""}
-                                onChange={(e) => setOrderNotes((m) => ({ ...m, [ord.id]: e.target.value }))}
-                                placeholder={
-                                  ordIsDomestic
-                                    ? "填写国内车间工序备注（例如：1.0mm PUR 防潮封边通过，准备预约 4.2m 专线入户与安装师傅）"
-                                    : "填写车间工序备注（例如：PUR 激光封边检验通过，准备打木架）"
-                                }
-                                aria-label={`${ord.title} 工序备注`}
-                              />
-                              {nextStage ? (
+                              {permissions.canManageProduction && (
+                                <>
+                                  <input
+                                    type="text"
+                                    maxLength={200}
+                                    value={orderNotes[ord.id] ?? ""}
+                                    onChange={(e) => setOrderNotes((m) => ({ ...m, [ord.id]: e.target.value }))}
+                                    placeholder={
+                                      ordIsDomestic
+                                        ? "填写国内车间工序备注（例如：1.0mm PUR 防潮封边通过，准备预约 4.2m 专线入户与安装师傅）"
+                                        : "填写车间工序备注（例如：PUR 激光封边检验通过，准备打木架）"
+                                    }
+                                    aria-label={`${ord.title} 工序备注`}
+                                  />
+                                  {nextStage ? (
+                                    <button
+                                      type="button"
+                                      className="fp2-btn primary"
+                                      disabled={isBusy}
+                                      data-testid={`advance-order-${ord.id}`}
+                                      onClick={() => void advanceOrder(ord, nextStage)}
+                                    >
+                                      {isBusy ? "更新中…" : `推进至「${stageLabelFor(nextStage, ord.destinationCountry)}」→`}
+                                    </button>
+                                  ) : (
+                                    <span className="chip ok">{ordIsDomestic ? "安装验收完成 ✓" : "已装船出海 ✓"}</span>
+                                  )}
+                                </>
+                              )}
+                              {isResettableDemoOrderId(ord.id) && ord.stage !== "cutting" && (
                                 <button
                                   type="button"
-                                  className="fp2-btn primary"
+                                  className="fp2-btn secondary sm"
                                   disabled={isBusy}
-                                  data-testid={`advance-order-${ord.id}`}
-                                  onClick={() => void advanceOrder(ord, nextStage)}
+                                  data-testid={`reset-demo-order-${ord.id}`}
+                                  onClick={() => void resetDemoOrder(ord)}
                                 >
-                                  {isBusy ? "更新中…" : `推进至「${stageLabelFor(nextStage, ord.destinationCountry)}」→`}
+                                  {isBusy ? "重置中…" : "↺ 重置演示阶段"}
                                 </button>
-                              ) : (
-                                <span className="chip ok">{ordIsDomestic ? "安装验收完成 ✓" : "已装船出海 ✓"}</span>
                               )}
                             </div>
                           )}
@@ -2238,8 +2307,17 @@ export default function FactoryPortal({
                   <section className="fp2-panel">
                     <div className="fp2-panel-head">
                       <h3>本厂成员列表（{members.length} 人）</h3>
-                      <span className="fp2-muted-xs">系统自动防止停用或移除最后一位在职厂长</span>
+                      <div className="row-gap">
+                        {isDemoProtected && <span className="chip warn">演示工厂只读保护</span>}
+                        <span className="fp2-muted-xs">系统自动防止停用或移除最后一位在职厂长</span>
+                      </div>
                     </div>
+
+                    {isDemoProtected && (
+                      <div className="fp-rbac-notice" role="status" data-testid="demo-team-readonly">
+                        <b>演示工厂只读保护：</b>演示工厂的成员列表、角色与启停状态已锁定只读，防止公共演示环境被误删或停用（如需体验完整成员管理权限，请退出后注册独立新厂账号）。
+                      </div>
+                    )}
 
                     {teamFeedback && (
                       <p className={`login-alert ${teamFeedback.type === "error" ? "error" : "info"}`} role="status">
@@ -2277,7 +2355,7 @@ export default function FactoryPortal({
                               <td>
                                 <select
                                   value={m.role}
-                                  disabled={teamBusy}
+                                  disabled={teamBusy || isDemoProtected}
                                   aria-label={`${m.displayName} 角色`}
                                   onChange={(e) => void handlePatchMember(m.id, { role: e.target.value as FactoryRole })}
                                 >
@@ -2296,7 +2374,7 @@ export default function FactoryPortal({
                                   <button
                                     type="button"
                                     className="btn-pill ghost small"
-                                    disabled={teamBusy}
+                                    disabled={teamBusy || isDemoProtected}
                                     onClick={() =>
                                       void handlePatchMember(m.id, {
                                         status: m.status === "active" ? "disabled" : "active",
@@ -2308,7 +2386,7 @@ export default function FactoryPortal({
                                   <button
                                     type="button"
                                     className="btn-pill ghost small"
-                                    disabled={teamBusy}
+                                    disabled={teamBusy || isDemoProtected}
                                     onClick={() => void handleDeleteMember(m.id)}
                                   >
                                     移除
@@ -2323,13 +2401,17 @@ export default function FactoryPortal({
                   </section>
 
                   <section className="fp2-panel">
-                    <h3>新增本厂成员账号</h3>
+                    <div className="fp2-panel-head">
+                      <h3>新增本厂成员账号</h3>
+                      {isDemoProtected && <span className="chip warn">演示工厂只读保护</span>}
+                    </div>
                     <form className="fp-member-form" onSubmit={(e) => void handleAddMember(e)}>
                       <div className="fp-grid-3">
                         <label className="field">
                           <span>登录账号（必填）</span>
                           <input
                             required
+                            disabled={isDemoProtected}
                             minLength={3}
                             maxLength={32}
                             value={newUsername}
@@ -2341,6 +2423,7 @@ export default function FactoryPortal({
                         <label className="field">
                           <span>姓名 / 称呼</span>
                           <input
+                            disabled={isDemoProtected}
                             maxLength={40}
                             value={newDisplayName}
                             onChange={(e) => setNewDisplayName(e.target.value)}
@@ -2350,7 +2433,7 @@ export default function FactoryPortal({
                         </label>
                         <label className="field">
                           <span>角色权限</span>
-                          <select value={newRole} onChange={(e) => setNewRole(e.target.value as FactoryRole)} name="memberRole">
+                          <select disabled={isDemoProtected} value={newRole} onChange={(e) => setNewRole(e.target.value as FactoryRole)} name="memberRole">
                             <option value="estimator">报价 / 接单员 (estimator)</option>
                             <option value="production">生产 / 拆单员 (production)</option>
                             <option value="owner">厂长 / 管理员 (owner)</option>
@@ -2359,6 +2442,7 @@ export default function FactoryPortal({
                         <label className="field">
                           <span>初始密码（留空则自动生成）</span>
                           <input
+                            disabled={isDemoProtected}
                             type="text"
                             maxLength={128}
                             value={newPassword}
@@ -2370,6 +2454,7 @@ export default function FactoryPortal({
                         <label className="field">
                           <span>岗位职称（可选）</span>
                           <input
+                            disabled={isDemoProtected}
                             maxLength={40}
                             value={newTitle}
                             onChange={(e) => setNewTitle(e.target.value)}
@@ -2379,7 +2464,7 @@ export default function FactoryPortal({
                         </label>
                       </div>
                       <div>
-                        <button type="submit" className="fp2-btn primary" disabled={teamBusy}>
+                        <button type="submit" className="fp2-btn primary" disabled={teamBusy || isDemoProtected}>
                           {teamBusy ? "创建中…" : "+ 创建成员账号"}
                         </button>
                       </div>
@@ -2398,38 +2483,48 @@ export default function FactoryPortal({
               <section className="fp2-panel">
                 <div className="fp2-panel-head">
                   <h3>工厂档案与产能配置</h3>
-                  {!permissions.canEditProfile && <span className="chip plain">仅厂长 / 管理员可编辑</span>}
+                  {isDemoProtected ? (
+                    <span className="chip warn">演示工厂只读保护</span>
+                  ) : (
+                    !permissions.canEditProfile && <span className="chip plain">仅厂长 / 管理员可编辑</span>
+                  )}
                 </div>
 
-                {!permissions.canEditProfile && (
-                  <div className="fp-rbac-notice" role="status" data-testid="rbac-profile-readonly">
-                    <b>只读档案：</b>当前角色「{FACTORY_ROLE_LABELS[member.role]}」仅可查阅本厂档案参数；修改工厂产能与出口口岸配置需由「厂长 / 管理员（owner）」操作。
+                {isDemoProtected ? (
+                  <div className="fp-rbac-notice" role="status" data-testid="demo-profile-readonly">
+                    <b>演示工厂只读保护：</b>演示工厂基础资料与口岸配置不可修改（如需体验完整管理权限请退出后新建独立工厂账号）。
                   </div>
+                ) : (
+                  !permissions.canEditProfile && (
+                    <div className="fp-rbac-notice" role="status" data-testid="rbac-profile-readonly">
+                      <b>只读档案：</b>当前角色「{FACTORY_ROLE_LABELS[member.role]}」仅可查阅本厂档案参数；修改工厂产能与出口口岸配置需由「厂长 / 管理员（owner）」操作。
+                    </div>
+                  )
                 )}
 
                 <form className="fp-profile-form" onSubmit={(e) => void handleSaveProfile(e)}>
                   <div className="fp-grid-2">
                     <label className="field">
                       <span>工厂全称</span>
-                      <input required disabled={!permissions.canEditProfile} value={profName} onChange={(e) => setProfName(e.target.value)} />
+                      <input required disabled={!canEditProfileEffective} value={profName} onChange={(e) => setProfName(e.target.value)} />
                     </label>
                     <label className="field">
                       <span>产业带所在城市</span>
-                      <input disabled={!permissions.canEditProfile} value={profCity} onChange={(e) => setProfCity(e.target.value)} />
+                      <input disabled={!canEditProfileEffective} value={profCity} onChange={(e) => setProfCity(e.target.value)} />
                     </label>
                     <label className="field">
                       <span>标准排产交期（天）</span>
-                      <input type="number" min={3} max={120} disabled={!permissions.canEditProfile} value={profLeadDays} onChange={(e) => setProfLeadDays(e.target.value)} />
+                      <input type="number" min={3} max={120} disabled={!canEditProfileEffective} value={profLeadDays} onChange={(e) => setProfLeadDays(e.target.value)} />
                     </label>
                     <label className="field">
                       <span>出口定制起订金额 MOQ（元）</span>
-                      <input type="number" min={500} step="500" disabled={!permissions.canEditProfile} value={profMoq} onChange={(e) => setProfMoq(e.target.value)} />
+                      <input type="number" min={500} step="500" disabled={!canEditProfileEffective} value={profMoq} onChange={(e) => setProfMoq(e.target.value)} />
                     </label>
                   </div>
 
                   <label className="field">
                     <span>核心工艺与板材专长（以中文逗号分隔）</span>
-                    <input disabled={!permissions.canEditProfile} value={profSpecialties} onChange={(e) => setProfSpecialties(e.target.value)} />
+                    <input disabled={!canEditProfileEffective} value={profSpecialties} onChange={(e) => setProfSpecialties(e.target.value)} />
                   </label>
 
                   <div className="field">
@@ -2441,7 +2536,7 @@ export default function FactoryPortal({
                           <label key={p.code} className={`fp-port-chip ${checked ? "on" : ""}`}>
                             <input
                               type="checkbox"
-                              disabled={!permissions.canEditProfile}
+                              disabled={!canEditProfileEffective}
                               checked={checked}
                               onChange={(e) =>
                                 setProfPorts((cur) =>
@@ -2462,7 +2557,7 @@ export default function FactoryPortal({
                     </p>
                   )}
 
-                  {permissions.canEditProfile && (
+                  {canEditProfileEffective && (
                     <div>
                       <button type="submit" className="fp2-btn primary" disabled={profBusy}>
                         {profBusy ? "保存中…" : "保存工厂档案"}

@@ -114,11 +114,37 @@ test("Seeded ord_muyu_cn_04 coexists with SG/US export orders + domestic 6-stage
   assert.equal(stageLabelForOrder("packed", "SG"), FACTORY_ORDER_STAGE_LABELS.packed);
   assert.equal(stageLabelForOrder("shipped", "SG"), "已装船出海");
 
-  // 工厂档案支持保存 CN 国内直发口岸
-  const profRes = await profilePATCH(
+  // 演示工厂只读防篡改保护：fac_foshan_muyu 直接修改档案返回 403
+  const demoProfRes = await profilePATCH(
     new Request("http://localhost/api/factory/profile", {
       method: "PATCH",
       headers: { "Content-Type": "application/json", cookie: bossCookie },
+      body: JSON.stringify({ supportedPorts: ["CN", "SG", "US"] }),
+    }),
+  );
+  assert.equal(demoProfRes.status, 403, "protected demo factory must reject profile mutation with 403");
+
+  // 非演示独立工厂档案支持保存 CN 国内直发口岸
+  const { POST: factoryRegisterPOST } = await import("../src/app/api/factory/auth/register/route");
+  const cnReg = await factoryRegisterPOST(
+    new Request("http://localhost/api/factory/auth/register", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        factoryName: "佛山三水·华南直发全屋定制厂",
+        city: "佛山三水",
+        username: "sanshui_cn_owner",
+        password: "Password2026!",
+        displayName: "郑厂长",
+      }),
+    }),
+  );
+  assert.equal(cnReg.status, 201);
+  const cnOwnerCookie = (cnReg.headers.get("set-cookie") ?? "").split(";")[0];
+  const profRes = await profilePATCH(
+    new Request("http://localhost/api/factory/profile", {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json", cookie: cnOwnerCookie },
       body: JSON.stringify({ supportedPorts: ["CN", "SG", "US"] }),
     }),
   );
