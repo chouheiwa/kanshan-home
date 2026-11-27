@@ -507,17 +507,17 @@ export async function handleZhihuCallback(
   const clearHeaders = new Headers({ "Cache-Control": "no-store" });
   clearHeaders.append("Set-Cookie", clearZhihuStateSetCookie());
 
-  if (!isZhihuOAuthConfigured(env)) {
-    const headers = new Headers(clearHeaders);
-    headers.set("Location", "/login?zhihu_oauth=unconfigured");
-    return new Response(null, { status: 302, headers });
-  }
-
   const reqUrl = new URL(req.url);
   const providerError = reqUrl.searchParams.get("error");
   if (providerError) {
     const reason = classifyProviderErrorReason(providerError, reqUrl.searchParams.get("error_description"));
     return zhihuErrorRedirect(reason, clearHeaders);
+  }
+
+  if (!isZhihuOAuthConfigured(env)) {
+    const headers = new Headers(clearHeaders);
+    headers.set("Location", "/login?zhihu_oauth=unconfigured");
+    return new Response(null, { status: 302, headers });
   }
 
   const stateParam = reqUrl.searchParams.get("state");

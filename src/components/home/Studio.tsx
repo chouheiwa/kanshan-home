@@ -30,6 +30,7 @@ import { QuoteGloss } from "./QuoteGloss";
 import { PanelHeader, SegmentedTabs } from "./PanelPrimitives";
 import { explainBudget } from "@/lib/home/budgetExplain";
 import { getMarketNotes, isDomesticMarket } from "@/lib/home/markets";
+import { NUMERIC_GUARD_TRACE_NAME } from "@/lib/numericGuard";
 import type { CitationAuditSummary } from "@/lib/evidence";
 import { dedupeChatArtifacts } from "@/lib/home/conversation";
 import type { AgentEvent, Budget, CatalogItem, ChatArtifact, ComplianceIssue, Design, Finishes, Floorplan, ImportedFloorplan, Lang, Market, MepRegionCode, Placement, ToolTrace, UtilityPoint } from "@/lib/home/types";
@@ -605,13 +606,14 @@ function LiveToolProgressBar({
     const id = setInterval(() => setNow(Date.now()), 1000);
     return () => clearInterval(id);
   }, [since]);
+  const visibleTools = tools.filter((x) => x.name !== NUMERIC_GUARD_TRACE_NAME);
   const secs = Math.max(0, Math.floor((now - since) / 1000));
   const activeStep = streamed
     ? CAPSULE_META.stepWriting[lang]
-    : tools.length === 0
+    : visibleTools.length === 0
       ? CAPSULE_META.stepRouting[lang]
       : CAPSULE_META.stepComputing[lang];
-  const recentTools = tools.slice(-4);
+  const recentTools = visibleTools.slice(-4);
 
   return (
     <div className="s3-copilot-progress" data-testid="copilot-live-progress" role="status" aria-live="polite">
@@ -1592,6 +1594,9 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
         aiPromptFiredRef.current = true;
         urlObj.searchParams.delete("aiPrompt");
         history.replaceState(history.state, "", urlObj);
+        try {
+          sessionStorage.removeItem(BRIEF_KEY(id));
+        } catch {}
         setChatOpen(true);
         void send(aiPromptParam, s);
       } else {
@@ -1639,6 +1644,9 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
           aiPromptFiredRef.current = true;
           urlObj.searchParams.delete("aiPrompt");
           history.replaceState(history.state, "", urlObj);
+          try {
+            sessionStorage.removeItem(BRIEF_KEY(activeId));
+          } catch {}
           setChatOpen(true);
           void send(aiPromptParam, initial.state);
           return;

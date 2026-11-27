@@ -463,6 +463,17 @@ export function FactoryAiCopilot({
                     />
                     <div className="fp2-trusted-strip" data-testid="factory-ai-trusted-audit">
                       <span>{m.response.trustedAudit.badge}</span>
+                      {m.response.numericGuard && m.response.numericGuard.checkedCount > 0 && (
+                        <span
+                          className="fp2-chip-green"
+                          data-testid="factory-numeric-guard-badge"
+                          data-corrected={m.response.numericGuard.correctedCount}
+                        >
+                          {m.response.numericGuard.correctedCount > 0
+                            ? `引擎数值已纠偏 (${m.response.numericGuard.correctedCount} 处)`
+                            : `金额一致性校验 ✓ (${m.response.numericGuard.matchedCount}/${m.response.numericGuard.checkedCount})`}
+                        </span>
+                      )}
                       <em className="fp2-ai-engine-tag">
                         {m.response.mode === "llm_with_deterministic_tools"
                           ? `LLM (${m.response.model}) + 确定性引擎`

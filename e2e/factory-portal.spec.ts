@@ -25,10 +25,11 @@ test("factory portal v2 E2E: /login?tab=factory -> 5-section SaaS workbench -> C
   await page.getByTestId("factory-login-submit").click();
   await page.waitForURL((url) => url.pathname === "/factory");
 
-  // 4. 验证 v2 左侧工业边栏身份卡、角色徽章与跨境隐私隔离盾
+  // 4. 验证 v2 左侧工业边栏身份卡、角色徽章、跨境隐私隔离盾与演示工厂只读保护徽章
   await expect(page.getByTestId("factory-portal-name")).toContainText("佛山南海·木语整屋定制厂");
   await expect(page.getByTestId("factory-role-pill")).toContainText("厂长 / 管理员");
   await expect(page.getByTestId("privacy-shield-badge")).toContainText("跨境最小信息隔离");
+  await expect(page.getByTestId("demo-factory-protected-badge")).toBeVisible();
 
   // 5. Tab 1: 总览驾驶舱 — 4-KPI + AI 快捷启动 + 紧急交期
   await page.getByTestId("fp-tab-overview").click();
@@ -84,27 +85,28 @@ test("factory portal v2 E2E: /login?tab=factory -> 5-section SaaS workbench -> C
   await page.getByTestId("ai-capsule-calculate_tiered_quote").click();
   await expect(page.getByTestId("ai-result-quote")).toBeVisible({ timeout: 25_000 });
   await expect(page.getByTestId("ai-apply-tiered-quote")).toBeVisible();
+  await expect(page.getByTestId("factory-numeric-guard-badge").first()).toBeVisible();
   await page.getByTestId("factory-ai-close").click();
 
-  // 9. Tab 4: 成员与权限 — 厂长创建新成员、验证凭证横幅、再移除该测试成员
+  // 9. Tab 4: 成员与权限 — 演示工厂只读防篡改保护（表单禁用 + 403 守卫）
   await page.getByTestId("fp-tab-team").click();
   await expect(page.getByTestId("fp-panel-team")).toBeVisible();
-  const tempUser = `e2e_mem_${Date.now().toString().slice(-5)}`;
-  await page.locator('input[name="memberUsername"]').fill(tempUser);
-  await page.locator('input[name="memberDisplayName"]').fill("测试跟单员");
-  await page.locator('select[name="memberRole"]').selectOption("estimator");
-  await page.getByRole("button", { name: "+ 创建成员账号" }).click();
-  await expect(page.getByTestId("created-member-creds")).toContainText(tempUser);
-  const newRow = page.getByTestId(`member-row-${tempUser}`);
-  await expect(newRow).toBeVisible();
-  await newRow.getByRole("button", { name: "移除" }).click();
-  await expect(newRow).toHaveCount(0);
+  await expect(page.getByTestId("demo-team-readonly")).toBeVisible();
+  await expect(page.locator('input[name="memberUsername"]')).toBeDisabled();
+  const blockedMemberRes = await page.request.post("/api/factory/members", {
+    data: { username: "e2e_blocked_mem", displayName: "测试跟单员", role: "estimator" },
+  });
+  expect(blockedMemberRes.status()).toBe(403);
 
-  // 10. Tab 5: 工厂档案 — 厂长保存交期配置
+  // 10. Tab 5: 工厂档案 — 演示工厂只读保护（隐藏保存按钮 + 403 守卫）
   await page.getByTestId("fp-tab-profile").click();
   await expect(page.getByTestId("fp-panel-profile")).toBeVisible();
-  await page.getByRole("button", { name: "保存工厂档案" }).click();
-  await expect(page.getByTestId("fp-panel-profile")).toContainText("工厂档案与产能配置已保存");
+  await expect(page.getByTestId("demo-profile-readonly")).toBeVisible();
+  await expect(page.getByRole("button", { name: "保存工厂档案" })).toHaveCount(0);
+  const blockedProfileRes = await page.request.patch("/api/factory/profile", {
+    data: { name: "Blocked Demo Mutation" },
+  });
+  expect(blockedProfileRes.status()).toBe(403);
 
   // 11. 切换至「报价员 (foshan_quote)」验证排产/成员/档案只读
   await page.getByRole("button", { name: "退出登录" }).click();
@@ -119,7 +121,7 @@ test("factory portal v2 E2E: /login?tab=factory -> 5-section SaaS workbench -> C
   await page.getByTestId("fp-tab-team").click();
   await expect(page.getByTestId("rbac-team-readonly")).toBeVisible();
   await page.getByTestId("fp-tab-profile").click();
-  await expect(page.getByTestId("rbac-profile-readonly")).toBeVisible();
+  await expect(page.getByTestId("demo-profile-readonly")).toBeVisible();
 
   // 12. 切换至「生产拆单员 (foshan_prod)」验证询价只读、排产可操作、AI 报价按钮受 RBAC 锁保护
   await page.getByRole("button", { name: "退出登录" }).click();
