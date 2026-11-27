@@ -29,7 +29,8 @@ import { FeedbackWidget } from "./Feedback";
 import { QuoteGloss } from "./QuoteGloss";
 import { PanelHeader, SegmentedTabs } from "./PanelPrimitives";
 import { explainBudget } from "@/lib/home/budgetExplain";
-import { isDomesticMarket } from "@/lib/home/markets";
+import { getMarketNotes, isDomesticMarket } from "@/lib/home/markets";
+import type { CitationAuditSummary } from "@/lib/evidence";
 import { dedupeChatArtifacts } from "@/lib/home/conversation";
 import type { AgentEvent, Budget, CatalogItem, ChatArtifact, ComplianceIssue, Design, Finishes, Floorplan, ImportedFloorplan, Lang, Market, MepRegionCode, Placement, ToolTrace, UtilityPoint } from "@/lib/home/types";
 import type { TilingSettings } from "@/lib/home/tiling/types";
@@ -225,6 +226,211 @@ class SceneBoundary extends Component<{ fallback: ReactNode; children: ReactNode
 }
 
 const isCn = (code?: string | null) => isDomesticMarket(code);
+const HACKATHON_S3_PLAZA_URL = "https://hackathon-s3.event.zhihu.com/";
+
+const HONEST_DEMO_COPY = {
+  replayHead: {
+    en: "Demo Replay · Numbers from real deterministic engine (no live LLM)",
+    "zh-Hans": "演示回放 · 数值来自真实确定性引擎（非实时大模型）",
+    "zh-Hant": "演示回放 · 數值來自真實確定性引擎（非即時大模型）",
+    ja: "デモ再生 · 数値は実決定論エンジン算出（ライブLLM未使用）",
+  },
+  replayDone: {
+    en: "Computed by real deterministic engine & replayed",
+    "zh-Hans": "已按真实引擎计算并演示完成",
+    "zh-Hant": "已按真實引擎計算並演示完成",
+    ja: "実エンジンで計算・デモ再生完了",
+  },
+  runRealAiCta: {
+    en: "▶ Run Once with Real AI (Clone Independent Demo Home)",
+    "zh-Hans": "▶ 用真实 AI 跑一次（克隆独立示范屋）",
+    "zh-Hant": "▶ 用真實 AI 跑一次（複製獨立示範屋）",
+    ja: "▶ 実AIで1回実行（独立デモ住宅を複製）",
+  },
+  runRealAiBusy: {
+    en: "Cloning independent editable workspace…",
+    "zh-Hans": "正在克隆独立示范屋并启动真实 AI…",
+    "zh-Hant": "正在複製獨立示範屋並啟動真實 AI…",
+    ja: "独立デモ住宅を複製して実AIを起動中…",
+  },
+  plazaPill: {
+    en: "Zhihu Hackathon S3 Entry · Try, Feedback & Upvote ↗",
+    "zh-Hans": "知乎黑客松 S3 参赛作品 · 去活动广场体验反馈 / 点赞评论 ↗",
+    "zh-Hant": "知乎黑客松 S3 參賽作品 · 去活動廣場體驗反饋 / 點讚評論 ↗",
+    ja: "知乎ハッカソン S3 応募作品 · イベント広場で体験・応援 ↗",
+  },
+  reverseUgcTitle: {
+    en: "Reverse-UGC to Zhihu · Answer real Zhihu questions with your verified budget & measurements",
+    "zh-Hans": "反向回流知乎社区 · 用你的真实预算与实测数据回答知乎问题",
+    "zh-Hant": "反向回流知乎社區 · 用你的真實預算與實測數據回答知乎問題",
+    ja: "知乎コミュニティへの還元 · 実測予算とデータで知乎の質問に回答",
+  },
+  reverseUgcSub: {
+    en: "Matched via questionsFor() from your destination market, estate & selected furniture — zero auto-posting.",
+    "zh-Hans": "基于当前方案的地域、户型与已选家具通过 questionsFor() 匹配知乎热问；人工确认后可带实测明细回复社区（零自动发帖）。",
+    "zh-Hant": "基於當前方案的地域、戶型與已選傢俬匹配知乎熱問；人工確認後可帶實測明細回覆社區（零自動發帖）。",
+    ja: "市場・間取り・選定家具から questionsFor() で関連質問を抽出（自動投稿なし）。",
+  },
+  reverseUgcExportBtn: {
+    en: "Open Delivery Pack & Preview Zhihu Draft ↗",
+    "zh-Hans": "打开交付页 · 预览知乎实录草稿 ↗",
+    "zh-Hant": "打開交付頁 · 預覽知乎實錄草稿 ↗",
+    ja: "納品ページで知乎ドラフトを確認 ↗",
+  },
+  reverseUgcOfflineNote: {
+    en: "Live Zhihu Q&A feed requires ZHIHU_ACCESS_SECRET — below are real-data topic links matched to this design:",
+    "zh-Hans": "未配置实时知乎凭证时展示基于当前方案生成的知乎话题入口（配置 ZHIHU_ACCESS_SECRET 后实时拉取 questionsFor() 原问题）：",
+    "zh-Hant": "未配置即時知乎憑證時展示基於當前方案生成的知乎話題入口：",
+    ja: "ZHIHU_ACCESS_SECRET 未設定時はプラン連動の知乎トピック検索リンクを表示します：",
+  },
+  offlineGateShort: {
+    en: "Offline citation gate self-check",
+    "zh-Hans": "离线核验闸门自检",
+    "zh-Hant": "離線核驗閘門自檢",
+    ja: "オフライン照合ゲート自己診断",
+  },
+  offlineGateSummary: {
+    en: "Offline citation gate self-check (live Zhihu credentials not configured; local verbatim & ad-filter gate active)",
+    "zh-Hans": "离线核验闸门自检（当前未配置实时知乎凭证；本地逐字核对与软广过滤闸门已启用）",
+    "zh-Hant": "離線核驗閘門自檢（未配置即時知乎憑證；本地逐字核對與軟廣過濾閘門已啟用）",
+    ja: "オフライン照合ゲート自己診断（知乎ライブ認証未設定・ローカル照合ゲート稼働中）",
+  },
+} satisfies Record<string, Record<Lang, string>>;
+
+type ReverseUgcQuestion = { title: string; url: string; why: string };
+
+/** 反向回流知乎社区卡片：在工作台与演示 Step 7–8 直接呈现 questionsFor() 匹配问题与实录草稿入口 */
+function ZhihuReverseUgcCard({
+  designId,
+  marketCode,
+  lang,
+  demoMode,
+  totalLabel,
+  compact = false,
+}: {
+  designId: string;
+  marketCode: string;
+  lang: Lang;
+  demoMode: boolean;
+  totalLabel?: string;
+  compact?: boolean;
+}) {
+  const [liveQuestions, setLiveQuestions] = useState<ReverseUgcQuestion[] | null>(null);
+  const [liveAvailable, setLiveAvailable] = useState(false);
+
+  useEffect(() => {
+    let cancelled = false;
+    const ctrl = new AbortController();
+    fetch(`/api/designs/${designId}/zhihu?questions=1`, { signal: ctrl.signal })
+      .then((r) => (r.ok ? r.json() : { available: false, questions: [] }))
+      .then((j: { available?: boolean; questions?: ReverseUgcQuestion[] }) => {
+        if (cancelled) return;
+        setLiveAvailable(Boolean(j.available));
+        setLiveQuestions(Array.isArray(j.questions) ? j.questions : []);
+      })
+      .catch(() => {
+        if (cancelled) return;
+        setLiveAvailable(false);
+        setLiveQuestions([]);
+      });
+    return () => {
+      cancelled = true;
+      ctrl.abort();
+    };
+  }, [designId]);
+
+  const cn = isCn(marketCode);
+  const fallbackTopics: ReverseUgcQuestion[] = cn
+    ? [
+        {
+          title: "佛山源头工厂直采全屋定制与软体家具，真实落地能省多少？有哪些避坑点？",
+          url: "https://www.zhihu.com/search?type=content&q=%E4%BD%9B%E5%B1%B1%E5%AE%B6%E5%85%B7%E5%B7%A5%E5%8E%82%E7%9B%B4%E9%87%87%20%E9%81%BF%E5%9D%91",
+          why: "佛山直采",
+        },
+        {
+          title: "国内三房半包装修 + 全屋定制真实预算清单怎么核价防增项？",
+          url: "https://www.zhihu.com/search?type=content&q=%E5%85%A8%E5%B1%8B%E5%AE%9A%E5%88%B6%20%E6%8A%A5%E4%BB%B7%20%E9%81%BF%E5%9D%91",
+          why: "预算核价",
+        },
+      ]
+    : [
+        {
+          title: "国内佛山买家具海运到新加坡值得吗？含 9% GST 到岸价和清关实测怎么算？",
+          url: "https://www.zhihu.com/search?type=content&q=%E5%9B%BD%E5%86%85%E4%B9%B0%E5%AE%B6%E5%85%B7%20%E6%B5%B7%E8%BF%90%E5%88%B0%E6%96%B0%E5%8A%A0%E5%9D%A1",
+          why: "海运实测",
+        },
+        {
+          title: "新加坡 BTO / HDB 组屋装修与全屋定制预算怎么规划不踩坑？",
+          url: "https://www.zhihu.com/search?type=content&q=%E6%96%B0%E5%8A%A0%E5%9D%A1%20BTO%20%E8%A3%85%E4%BF%AE%20%E5%AE%B6%E5%85%B7%20%E9%A2%84%E7%AE%97",
+          why: "BTO 预算",
+        },
+      ];
+
+  const items = liveAvailable && liveQuestions && liveQuestions.length > 0 ? liveQuestions.slice(0, compact ? 2 : 4) : fallbackTopics;
+
+  return (
+    <div
+      className="soft-card"
+      data-testid="zhihu-reverse-ugc-card"
+      style={{
+        border: "1px solid rgba(37, 99, 235, 0.24)",
+        background: "linear-gradient(180deg, #FFFFFF 0%, #F8FAFC 100%)",
+        padding: compact ? "10px 12px" : "12px 14px",
+        display: "flex",
+        flexDirection: "column",
+        gap: "8px",
+      }}
+    >
+      <div style={{ display: "flex", alignItems: "flex-start", justifyContent: "space-between", gap: "8px" }}>
+        <div>
+          <div style={{ fontSize: "12.5px", fontWeight: 700, color: "#111827", lineHeight: 1.35 }}>
+            💬 {HONEST_DEMO_COPY.reverseUgcTitle[lang]}
+          </div>
+          {!compact && (
+            <p className="muted tiny" style={{ margin: "3px 0 0", lineHeight: 1.4 }}>
+              {HONEST_DEMO_COPY.reverseUgcSub[lang]}
+              {totalLabel ? `（当前方案实算：${totalLabel}）` : ""}
+            </p>
+          )}
+        </div>
+        <a
+          href={`/d/${designId}`}
+          target="_blank"
+          rel="noreferrer"
+          className="btn-pill ghost small"
+          style={{ flex: "none", fontSize: "11px", padding: "4px 9px", whiteSpace: "nowrap" }}
+        >
+          {HONEST_DEMO_COPY.reverseUgcExportBtn[lang]}
+        </a>
+      </div>
+
+      {!liveAvailable && (
+        <span className="muted tiny" style={{ fontSize: "10.5px", lineHeight: 1.35 }}>
+          {demoMode ? "演示预览 · " : ""}
+          {HONEST_DEMO_COPY.reverseUgcOfflineNote[lang]}
+        </span>
+      )}
+
+      <ul style={{ listStyle: "none", margin: 0, padding: 0, display: "flex", flexDirection: "column", gap: "5px" }}>
+        {items.map((q) => (
+          <li key={q.url} style={{ fontSize: "11.5px", lineHeight: 1.4 }}>
+            <a
+              href={q.url}
+              target="_blank"
+              rel="noopener noreferrer"
+              style={{ color: "#1D4ED8", fontWeight: 600, textDecoration: "none" }}
+            >
+              {q.title} ↗
+            </a>
+            <span className="muted tiny" style={{ marginLeft: "6px" }}>
+              · {q.why}
+            </span>
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
 
 const COPILOT_CAPSULES_CN: { id: string; label: Record<Lang, string>; prompt: Record<Lang, string> }[] = [
   {
@@ -613,6 +819,13 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
   const [mepTab, setMepTab] = useState<MepSubTab>("electric");
   const [utilityKind, setUtilityKind] = useState<UtilityPoint["kind"] | undefined>(undefined);
   const [cloningDemo, setCloningDemo] = useState(false);
+  const [launchingRealAi, setLaunchingRealAi] = useState(false);
+  const aiPromptFiredRef = useRef(false);
+  const [demoZhihuAudit, setDemoZhihuAudit] = useState<{
+    loaded: boolean;
+    audit: CitationAuditSummary | null;
+    auditSource: "live" | "gate_self_check" | null;
+  }>({ loaded: false, audit: null, auditSource: null });
   const [kanshanWave, setKanshanWave] = useState(false);
   const [toast, setToast] = useState<{ text: string; tone: "ok" | "warn" } | null>(null);
   const toastTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -648,11 +861,11 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
     vars: {
       total: string;
       delta: string;
-      boards: number;
-      yieldPct: number;
-      cabCount: number;
-      circuits: number;
-      bridges: number;
+      boards: string | number;
+      yieldPct: string | number;
+      cabCount: string | number;
+      circuits: string | number;
+      bridges: string | number;
     };
   };
   const [demo, setDemo] = useState<DemoPlaybackState>(() => createInitialDemoState(false));
@@ -903,10 +1116,10 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
           : `${deltaNum > 0 ? "+" : "-"}${nextCost.currency} ${Math.abs(deltaNum).toLocaleString("en")}`;
 
       const cabSettings = nextEnriched.cabinets ?? baseEnriched.cabinets;
-      const cabCount = cabSettings?.items?.length ?? 0;
-      const cabBom = cabSettings && cabCount > 0 ? buildCabinetBom(cabSettings, nextEnriched.market) : null;
-      const boards = cabBom?.layout.totalSheets ?? Math.max(8, cabCount * 4);
-      const yieldPct = Math.round(cabBom?.layout.overallUtilizationPct ?? 86);
+      const cabCountRaw = cabSettings?.items?.length;
+      const cabBom = cabSettings && cabCountRaw && cabCountRaw > 0 ? buildCabinetBom(cabSettings, nextEnriched.market) : null;
+      const boards: string | number = cabBom ? cabBom.layout.totalSheets : "—";
+      const yieldPct: string | number = cabBom ? Math.round(cabBom.layout.overallUtilizationPct) : "—";
 
       const demoElecSettings = {
         ...defaultElectric(nextEnriched.market),
@@ -943,9 +1156,9 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
         delta: deltaText,
         boards,
         yieldPct,
-        cabCount: Math.max(1, cabCount),
-        circuits: Math.max(4, demoElec.circuits.length),
-        bridges: Math.max(2, crossings.length),
+        cabCount: typeof cabCountRaw === "number" ? cabCountRaw : "—",
+        circuits: typeof demoElec?.circuits?.length === "number" ? demoElec.circuits.length : "—",
+        bridges: typeof crossings?.length === "number" ? crossings.length : "—",
       };
 
       const entryId = `${scenarioId}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
@@ -1135,6 +1348,64 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
     }
   }, [demo.active, demo.stepIndex, demoAnim, readyPlan, clearDemoAgentTimers]);
 
+  // Fetch real Zhihu citation audit telemetry during Demo Mode (never hard-code fake Zhihu counts!)
+  useEffect(() => {
+    if (!demo.active || !activeDesignId) return;
+    let cancelled = false;
+    const ctrl = new AbortController();
+    fetch(`/api/designs/${activeDesignId}/zhihu?signals=1&demo=1`, { signal: ctrl.signal })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((j: { audit?: CitationAuditSummary | null; auditSource?: "live" | "gate_self_check" | null } | null) => {
+        if (cancelled) return;
+        setDemoZhihuAudit({
+          loaded: true,
+          audit: j?.audit ?? null,
+          auditSource: j?.auditSource ?? "gate_self_check",
+        });
+      })
+      .catch(() => {
+        if (cancelled) return;
+        setDemoZhihuAudit({ loaded: true, audit: null, auditSource: "gate_self_check" });
+      });
+    return () => {
+      cancelled = true;
+      ctrl.abort();
+    };
+  }, [demo.active, activeDesignId]);
+
+  const demoZhihuVars = useMemo(() => {
+    if (demoZhihuAudit.auditSource === "live" && demoZhihuAudit.audit) {
+      const verified = demoZhihuAudit.audit.verifiedCount;
+      const blocked = demoZhihuAudit.audit.droppedUnverifiedCount + demoZhihuAudit.audit.filteredAdCount;
+      if (lang === "en") {
+        return {
+          zhihuGateSummary: `Live Zhihu audit: **${verified} verified** · **${blocked} unverified/ad claims blocked**`,
+          zhihuGateShort: `Zhihu Live ${verified}✓/${blocked}🛡`,
+        };
+      }
+      if (lang === "ja") {
+        return {
+          zhihuGateSummary: `ライブ知乎照合：検証済 **${verified}件** · 未検証/広告遮断 **${blocked}件**`,
+          zhihuGateShort: `知乎ライブ ${verified}✓/${blocked}🛡`,
+        };
+      }
+      if (lang === "zh-Hant") {
+        return {
+          zhihuGateSummary: `即時知乎檢索核驗：通過 **${verified} 條** · 攔截未核實/軟廣 **${blocked} 條**`,
+          zhihuGateShort: `知乎即時核驗 ${verified}✓/${blocked}🛡`,
+        };
+      }
+      return {
+        zhihuGateSummary: `实时知乎检索核验：通过 **${verified} 条** · 拦截未核实/软广 **${blocked} 条**`,
+        zhihuGateShort: `知乎实时核验 ${verified}✓/${blocked}🛡`,
+      };
+    }
+    return {
+      zhihuGateSummary: HONEST_DEMO_COPY.offlineGateSummary[lang],
+      zhihuGateShort: HONEST_DEMO_COPY.offlineGateShort[lang],
+    };
+  }, [demoZhihuAudit, lang]);
+
   // Reset MEP circuit filter/highlight cleanly when leaving Step 6 or exiting Demo Mode
   useEffect(() => {
     if (!demo.active || demoAnim !== "mep_circuits") {
@@ -1315,13 +1586,23 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
     if (planMenuRef.current) planMenuRef.current.open = false;
     if (opts.brief) {
       let brief: string | null = null;
-      try {
-        brief = sessionStorage.getItem(BRIEF_KEY(id));
-        sessionStorage.removeItem(BRIEF_KEY(id));
-      } catch {}
-      if (brief && !s.design.messages.length) {
+      const urlObj = new URL(location.href);
+      const aiPromptParam = urlObj.searchParams.get("aiPrompt");
+      if (aiPromptParam && !aiPromptFiredRef.current && !shouldAutoStartDemo(location.search)) {
+        aiPromptFiredRef.current = true;
+        urlObj.searchParams.delete("aiPrompt");
+        history.replaceState(history.state, "", urlObj);
         setChatOpen(true);
-        void send(brief, s);
+        void send(aiPromptParam, s);
+      } else {
+        try {
+          brief = sessionStorage.getItem(BRIEF_KEY(id));
+          sessionStorage.removeItem(BRIEF_KEY(id));
+        } catch {}
+        if (brief && !s.design.messages.length) {
+          setChatOpen(true);
+          void send(brief, s);
+        }
       }
     }
     return s;
@@ -1351,6 +1632,16 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
           const url = new URL(location.href);
           url.searchParams.set("plan", activeId);
           history.replaceState(history.state, "", url);
+        }
+        const urlObj = new URL(location.href);
+        const aiPromptParam = urlObj.searchParams.get("aiPrompt");
+        if (aiPromptParam && !aiPromptFiredRef.current && !initial.home.isDemo && !shouldAutoStartDemo(location.search)) {
+          aiPromptFiredRef.current = true;
+          urlObj.searchParams.delete("aiPrompt");
+          history.replaceState(history.state, "", urlObj);
+          setChatOpen(true);
+          void send(aiPromptParam, initial.state);
+          return;
         }
         let brief: string | null = null;
         try {
@@ -1717,6 +2008,60 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
     }
   }
 
+  /** One-click "▶ 用真实 AI 跑一次（克隆独立示范屋）": tries Workstream B judge-session, gracefully falls back to clone or /homes/new */
+  async function runWithRealAi() {
+    if (launchingRealAi) return;
+    setLaunchingRealAi(true);
+    setError("");
+    const activeMarket = st?.design.market ?? home?.market ?? "SG";
+    const defaultPrompt = (isCn(activeMarket) ? COPILOT_CAPSULES_CN[0] : COPILOT_CAPSULES[0]).prompt[lang];
+    const encodedPrompt = encodeURIComponent(defaultPrompt);
+    try {
+      // 1. Prefer POST /api/auth/judge-session (Workstream B one-click isolated judge workspace)
+      try {
+        const judgeRes = await fetch("/api/auth/judge-session", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ homeId: home?.id, designId: st?.design.id, lang }),
+        });
+        if (judgeRes.ok) {
+          const j = (await judgeRes.json()) as { ok?: boolean; homeId?: string; designId?: string };
+          if (j?.ok && j.homeId && j.designId) {
+            try {
+              sessionStorage.setItem(BRIEF_KEY(j.designId), defaultPrompt);
+            } catch {}
+            location.href = `/h/${j.homeId}?plan=${j.designId}&aiPrompt=${encodedPrompt}`;
+            return;
+          }
+        }
+      } catch {
+        // Gracefully fall through to existing demo-home clone flow
+      }
+
+      // 2. Fallback to existing POST /api/homes/[id]/clone endpoint
+      if (home?.id) {
+        const cloneRes = await fetch(`/api/homes/${home.id}/clone`, { method: "POST" });
+        if (cloneRes.ok) {
+          const created = (await cloneRes.json()) as { home?: { id: string }; design?: { id: string } };
+          if (created?.home?.id && created?.design?.id) {
+            try {
+              sessionStorage.setItem(BRIEF_KEY(created.design.id), defaultPrompt);
+            } catch {}
+            location.href = `/h/${created.home.id}?plan=${created.design.id}&aiPrompt=${encodedPrompt}`;
+            return;
+          }
+        }
+      }
+
+      // 3. Final fallback to /homes/new with current template
+      const tpl = st?.design.floorplanId ?? "sg-hdb-4rm";
+      location.href = `/homes/new?template=${encodeURIComponent(tpl)}`;
+    } catch (e) {
+      setError((e as Error).message);
+      setLaunchingRealAi(false);
+    }
+  }
+
   const refresh = useCallback(async (id: string) => {
     const res = await fetch(`/api/designs/${id}`);
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
@@ -1725,7 +2070,7 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
     void refreshHome();
   }, [refreshHome]);
 
-  // Fix Bug d: NEVER auto-scroll .chat-log past the welcome greeting & Liu Kanshan avatar when there are no messages yet!
+  // Fix Bug d: NEVER auto-scroll .chat-log past the welcome greeting & AI advisor emblem when there are no messages yet!
   useEffect(() => {
     const log = chatLog.current;
     if (!log) return;
@@ -2143,9 +2488,10 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
           <div className="demo-agent-feed" data-testid="demo-trusted-ai-walkthrough">
             {demoAgentEntries.map((entry) => {
               const sc = getDemoAgentScenario(entry.scenarioId);
-              const replyText = interpolateDemoTemplate(sc.assistantReply[lang], entry.vars);
-              const decisionText = interpolateDemoTemplate(sc.auditDecision[lang], entry.vars);
-              const engineText = interpolateDemoTemplate(sc.auditEngine[lang], entry.vars);
+              const mergedVars = { ...entry.vars, ...demoZhihuVars };
+              const replyText = interpolateDemoTemplate(sc.assistantReply[lang], mergedVars);
+              const decisionText = interpolateDemoTemplate(sc.auditDecision[lang], mergedVars);
+              const engineText = interpolateDemoTemplate(sc.auditEngine[lang], mergedVars);
               const hasAnyTool = entry.toolStates.some((s) => s !== "pending");
               return (
                 <div key={entry.id} className="demo-agent-turn" data-scenario={entry.scenarioId}>
@@ -2157,16 +2503,8 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
                   {hasAnyTool && (
                     <div className="demo-agent-tools-box demo-step-enter" data-testid={`demo-agent-tools-${entry.scenarioId}`} role="status">
                       <div className="demo-agent-tools-head">
-                        <span className="demo-live-dot" aria-hidden="true" />
-                        <span>
-                          {lang === "en"
-                            ? "Kanshan Agent executing deterministic design tools…"
-                            : lang === "ja"
-                              ? "看山エージェントが確定設計ツールを実行中…"
-                              : lang === "zh-Hant"
-                                ? "看山師傅正在聯動 3D 執行設計工具…"
-                                : "看山师傅正在联动 3D 执行设计工具…"}
-                        </span>
+                        <span aria-hidden="true" style={{ fontSize: "11px", color: "#2563EB" }}>⚙</span>
+                        <span>{HONEST_DEMO_COPY.replayHead[lang]}</span>
                       </div>
                       <div className="demo-agent-tool-chips">
                         {sc.tools.map((tool, idx) => {
@@ -2219,7 +2557,7 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
             {!design.messages.length && !pending && (
               <>
                 <div className="agent-greeting">
-                  <Kanshan mood="wave" size={84} className="greeting-kanshan" alt={t("kanshan")} />
+                  <Kanshan mood="wave" size={84} className="greeting-kanshan" alt={t("title")} />
                   <div>
                     <h2>{t("chatWelcome")}</h2>
                     <p className="kanshan-intro">{t(isCn(design.market) ? "kanshanIntroCn" : "kanshanIntro")}</p>
@@ -2250,20 +2588,11 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
         )}
         {error && <div className="chat-error" role="alert">{/LLM_API_KEY/.test(error) ? t("noKey") : error}</div>}
       </div>
-      {/* Interactive Read-Only "点击体验和 Agent 对话做设计" Buttons inside Demo Copilot */}
+      {/* Interactive Read-Only Demo Replay Commands + High-Contrast "Run with Real AI" CTA */}
       {demo.active && (
         <div className="demo-agent-cmd-bar" data-testid="demo-agent-commands">
           <div className="demo-agent-cmd-head">
-            <span>
-              ✨{" "}
-              {lang === "en"
-                ? "Try live Agent design commands (Read-Only Sandbox)"
-                : lang === "ja"
-                  ? "クリックして AI エージェント設計を体験（閲覧専用サンドボックス）"
-                  : lang === "zh-Hant"
-                    ? "點擊體驗和 Agent 對話做設計（只讀沙盒 · 0 額度）"
-                    : "点击体验和 Agent 对话做设计（只读沙盒 · 0 额度）"}
-            </span>
+            <span>⚙ {HONEST_DEMO_COPY.replayHead[lang]}</span>
           </div>
           <div className="demo-agent-cmd-list">
             {DEMO_INTERACTIVE_AGENT_COMMANDS.map((cmd) => {
@@ -2282,14 +2611,36 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
               );
             })}
           </div>
+          <button
+            type="button"
+            disabled={launchingRealAi}
+            data-testid="demo-run-real-ai-btn"
+            onClick={() => void runWithRealAi()}
+            style={{
+              marginTop: "4px",
+              width: "100%",
+              padding: "8px 12px",
+              borderRadius: "9px",
+              border: "none",
+              background: "#2563EB",
+              color: "#FFFFFF",
+              fontSize: "12px",
+              fontWeight: 700,
+              cursor: launchingRealAi ? "wait" : "pointer",
+              boxShadow: "0 2px 8px rgba(37, 99, 235, 0.28)",
+              textAlign: "center",
+            }}
+          >
+            {launchingRealAi ? HONEST_DEMO_COPY.runRealAiBusy[lang] : HONEST_DEMO_COPY.runRealAiCta[lang]}
+          </button>
           <p className="demo-agent-sandbox-note" data-testid="demo-agent-sandbox-note">
             {lang === "en"
-              ? "Read-only sandbox demo — exit tour or create your own home to chat freely and let Kanshan redesign anything."
+              ? "Above replays use deterministic engine outputs (0 LLM tokens). Click the blue button to clone an independent home & run live AI."
               : lang === "ja"
-                ? "デモモードは閲覧専用サンドボックスです。ガイド終了または新規作成で自由に指示を出して設計できます。"
+                ? "上記のデモは決定論エンジンで算出（LLM未使用）。青いボタンから独立デモ住宅を複製して実AIを実行できます。"
                 : lang === "zh-Hant"
-                  ? "演示模式為只讀沙盒體驗；退出引導或建立你的房屋即可自由輸入任意指令讓看山師傅操刀設計"
-                  : "演示模式为只读沙盒体验；退出演示或创建你的房屋即可自由输入任意指令让看山师傅操刀设计"}
+                  ? "上方回放數值由真實確定性引擎算得（0 大模型額度）；點擊藍色按鈕立即複製獨立示範屋並用真實 AI 跑一次。"
+                  : "上方回放数值来自真实确定性引擎（0 大模型额度）；点击蓝色按钮立即克隆独立示范屋并用真实 AI 跑一次。"}
           </p>
         </div>
       )}
@@ -2607,6 +2958,7 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
 
     // tool === "budget": Unified Whole-Home Budget Ledger + Checks/Audit + Order + Tools
     const cn = isCn(design.market);
+    const marketNotes = getMarketNotes(design.market);
     const fbCount = Object.values(design.feedback ?? {}).reduce((s, f) => s + f.up + f.down + f.comments.length, 0);
     const orderBadge = design.quotes?.length ?? 0;
     const flow = market
@@ -2706,6 +3058,26 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
             </details>
           )}
           <p className="on-dark-muted tiny" style={{ margin: 0 }}>{t("howCalc")}</p>
+          {marketNotes && (
+            <div
+              data-testid="market-benchmark-note"
+              style={{
+                marginTop: "6px",
+                paddingTop: "6px",
+                borderTop: "1px solid rgba(255, 255, 255, 0.12)",
+                display: "flex",
+                flexDirection: "column",
+                gap: "3px",
+              }}
+            >
+              <span className="on-dark-muted tiny" style={{ lineHeight: 1.35 }}>
+                • {marketNotes.tariffNote[lang]}
+              </span>
+              <span className="on-dark-muted tiny" style={{ lineHeight: 1.35 }}>
+                • {marketNotes.benchmarkNote[lang]}
+              </span>
+            </div>
+          )}
         </div>
 
         <SegmentedTabs
@@ -2770,6 +3142,15 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
               )}
             </div>
 
+            {/* P1-2: Reverse-UGC Loop — surface questionsFor() so judges immediately see what Zhihu gets back */}
+            <ZhihuReverseUgcCard
+              designId={design.id}
+              marketCode={design.market}
+              lang={lang}
+              demoMode={demo.active}
+              totalLabel={displayTotalLocal > 0 ? fmtLocalVal(displayTotalLocal) : undefined}
+            />
+
             {/* Unified Renovation Quote & Contract Risk Audit Card (promoted from buried Electrical panel!) */}
             {readyPlan && elecPlan && (
               <RenoQuoteCard design={design} plan={elecPlan} fp={readyPlan} lang={lang} locked={locked} mepBom={auditMepBom} />
@@ -2831,6 +3212,14 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
             <div data-demo-target="factory-sync-panel">
               <FactoryFulfillmentCard designId={design.id} lang={lang} variant="drawer" market={design.market} />
             </div>
+            <ZhihuReverseUgcCard
+              designId={design.id}
+              marketCode={design.market}
+              lang={lang}
+              demoMode={demo.active}
+              totalLabel={displayTotalLocal > 0 ? fmtLocalVal(displayTotalLocal) : undefined}
+              compact
+            />
             {design.placements.length > 0 && flow && market ? (
               <>
                 <TimelineCard {...flow} />
@@ -2991,26 +3380,21 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
       const latest = demoAgentEntries[demoAgentEntries.length - 1];
       if (latest) {
         const sc = getDemoAgentScenario(latest.scenarioId);
+        const mergedVars = { ...latest.vars, ...demoZhihuVars };
         const runningIdx = latest.toolStates.findIndex((s) => s === "running");
         if (runningIdx >= 0 && sc.tools[runningIdx]) {
           const toolName = sc.tools[runningIdx].label[lang];
-          if (lang === "en") return `Kanshan Agent live: ${toolName}`;
-          if (lang === "ja") return `AIエージェント実行中：${toolName}`;
-          if (lang === "zh-Hant") return `正在演示：看山師傅實時執行「${toolName}」並聯動 3D`;
-          return `正在演示：看山师傅实时执行「${toolName}」并联动 3D`;
+          return `${HONEST_DEMO_COPY.replayHead[lang]}：${toolName}`;
         }
         if (latest.showReply) {
-          if (lang === "en") return `Agent design complete · ${interpolateDemoTemplate(sc.auditEngine.en, latest.vars)}`;
-          if (lang === "ja") return `AI設計完了 · ${interpolateDemoTemplate(sc.auditEngine.ja, latest.vars)}`;
-          if (lang === "zh-Hant") return `正在演示：看山師傅已完成設計 · ${interpolateDemoTemplate(sc.auditEngine["zh-Hant"], latest.vars)}`;
-          return `正在演示：看山师傅已完成设计 · ${interpolateDemoTemplate(sc.auditEngine["zh-Hans"], latest.vars)}`;
+          return `${HONEST_DEMO_COPY.replayDone[lang]} · ${interpolateDemoTemplate(sc.auditEngine[lang], mergedVars)}`;
         }
       }
       const stage = DEMO_TRUSTED_AI_STAGES[demoAiStage % DEMO_TRUSTED_AI_STAGES.length];
       if (lang === "en") return `${stage.badge.en}: ${stage.title.en}`;
       if (lang === "ja") return `${stage.badge.ja}：${stage.title.ja}`;
-      if (lang === "zh-Hant") return `正在演示：${stage.badge["zh-Hant"]} · ${stage.title["zh-Hant"]}`;
-      return `正在演示：${stage.badge["zh-Hans"]} · ${stage.title["zh-Hans"]}`;
+      if (lang === "zh-Hant") return `演示回放：${stage.badge["zh-Hant"]} · ${stage.title["zh-Hant"]}`;
+      return `演示回放：${stage.badge["zh-Hans"]} · ${stage.title["zh-Hans"]}`;
     }
     return demoStep.liveActionPill[lang];
   })();
@@ -3511,6 +3895,95 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
             {chatOpen && (
               <div className="wb-copilot-overlay" data-testid="copilot-drawer">
                 {chatContent(() => setChatOpen(false))}
+              </div>
+            )}
+
+            {/* Demo Mode Step 8 Completion Action Strip: Real AI CTA + Reverse-UGC + S3 Popularity Award Funnel */}
+            {demo.active && readyPlan && demoStep?.stepNumber === 8 && (
+              <div
+                data-testid="demo-completion-bar"
+                style={{
+                  position: "absolute",
+                  top: "14px",
+                  left: "50%",
+                  transform: "translateX(-50%)",
+                  zIndex: 28,
+                  maxWidth: "min(760px, calc(100% - 28px))",
+                  background: "rgba(255, 255, 255, 0.96)",
+                  backdropFilter: "blur(10px)",
+                  border: "1px solid #DBEAFE",
+                  borderRadius: "14px",
+                  padding: "10px 14px",
+                  boxShadow: "0 10px 28px rgba(15, 23, 42, 0.12)",
+                  display: "flex",
+                  flexWrap: "wrap",
+                  alignItems: "center",
+                  justifyContent: "center",
+                  gap: "8px 10px",
+                }}
+              >
+                <button
+                  type="button"
+                  disabled={launchingRealAi}
+                  data-testid="demo-completion-real-ai-btn"
+                  onClick={() => void runWithRealAi()}
+                  style={{
+                    padding: "7px 14px",
+                    borderRadius: "999px",
+                    border: "none",
+                    background: "#2563EB",
+                    color: "#FFFFFF",
+                    fontSize: "12.5px",
+                    fontWeight: 700,
+                    cursor: launchingRealAi ? "wait" : "pointer",
+                    boxShadow: "0 2px 8px rgba(37, 99, 235, 0.28)",
+                  }}
+                >
+                  {launchingRealAi ? HONEST_DEMO_COPY.runRealAiBusy[lang] : HONEST_DEMO_COPY.runRealAiCta[lang]}
+                </button>
+                <a
+                  href={`/d/${design.id}`}
+                  target="_blank"
+                  rel="noreferrer"
+                  data-testid="demo-reverse-ugc-link"
+                  style={{
+                    display: "inline-flex",
+                    alignItems: "center",
+                    gap: "5px",
+                    padding: "6px 12px",
+                    borderRadius: "999px",
+                    border: "1px solid #BFDBFE",
+                    background: "#EFF6FF",
+                    color: "#1D4ED8",
+                    fontSize: "12px",
+                    fontWeight: 600,
+                    textDecoration: "none",
+                  }}
+                >
+                  <span>💬 {HONEST_DEMO_COPY.reverseUgcTitle[lang]}</span>
+                </a>
+                <a
+                  href={HACKATHON_S3_PLAZA_URL}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  data-testid="demo-hackathon-s3-plaza-pill"
+                  style={{
+                    display: "inline-flex",
+                    alignItems: "center",
+                    gap: "5px",
+                    padding: "6px 12px",
+                    borderRadius: "999px",
+                    border: "1px solid #E2E8F0",
+                    background: "#FFFFFF",
+                    color: "#111827",
+                    fontSize: "12px",
+                    fontWeight: 600,
+                    textDecoration: "none",
+                  }}
+                >
+                  <span aria-hidden="true" style={{ color: "#2563EB" }}>★</span>
+                  <span>{HONEST_DEMO_COPY.plazaPill[lang]}</span>
+                </a>
               </div>
             )}
 

@@ -10,6 +10,15 @@ import { useActionDialog } from "./ActionDialog";
 import { ZhihuInsightsCard } from "./ZhihuInsightsCard";
 import { Brand, Icon, LangSwitch, PlanOutlineSvg, ago, checkLabel, count, displayHomeName, money, useLang, type IconName, type Translate } from "./ui";
 
+const HACKATHON_S3_PLAZA_URL = "https://hackathon-s3.event.zhihu.com/";
+
+const HACKATHON_PLAZA_COPY: Record<Lang, string> = {
+  en: "Zhihu Hackathon S3 Entry · Try, Feedback & Upvote on Event Plaza ↗",
+  "zh-Hans": "知乎黑客松 S3 参赛作品 · 去活动广场体验反馈 / 点赞评论 ↗",
+  "zh-Hant": "知乎黑客松 S3 參賽作品 · 去活動廣場體驗反饋 / 點讚評論 ↗",
+  ja: "知乎ハッカソン S3 応募作品 · イベント広場で体験・応援 ↗",
+};
+
 const QUICK_TRY_COPY = {
   pill: {
     en: "⚡ 30s Quick Try (No Login · 3D + Foshan Factory Loop)",
@@ -371,7 +380,7 @@ export default function HomesPage() {
                   <span>{launching === "guided-demo" ? t("heroOpeningGuidedDemo") : t("heroCtaGuidedDemo")}</span>
                 </button>
               </div>
-              {/* S3 Frictionless 30-Second Quick-Try Entry */}
+              {/* S3 Frictionless 30-Second Quick-Try Entry & Popularity Award Funnel */}
               <div className="s3-zhihu-quicktry-row">
                 <button
                   type="button"
@@ -385,6 +394,29 @@ export default function HomesPage() {
                   </span>
                   <span className="s3-zhihu-quicktry-arrow" aria-hidden="true">→</span>
                 </button>
+                <a
+                  href={HACKATHON_S3_PLAZA_URL}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  data-testid="hackathon-s3-plaza-pill"
+                  style={{
+                    display: "inline-flex",
+                    alignItems: "center",
+                    gap: "6px",
+                    padding: "7px 13px",
+                    borderRadius: "999px",
+                    border: "1px solid #E2E8F0",
+                    background: "#FFFFFF",
+                    color: "#111827",
+                    fontSize: "12.5px",
+                    fontWeight: 600,
+                    textDecoration: "none",
+                    boxShadow: "0 1px 2px rgba(15, 23, 42, 0.04)",
+                  }}
+                >
+                  <span aria-hidden="true" style={{ color: "#2563EB" }}>★</span>
+                  <span>{HACKATHON_PLAZA_COPY[lang]}</span>
+                </a>
                 <span className="s3-zhihu-quicktry-hint">{QUICK_TRY_COPY.hint[lang]}</span>
               </div>
               <div className="kh-hero-badges">

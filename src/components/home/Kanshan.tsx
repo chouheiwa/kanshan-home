@@ -1,6 +1,9 @@
-// Modern geometric AI Sparkle / Architectural Studio emblem (replaces legacy mascot).
+// Modern geometric AI Sparkle / Architectural Studio emblem for 看山家装 AI 顾问.
 // Preserves the KanshanMood prop interface for seamless compatibility across server & client components.
 export type KanshanMood = "idle" | "working" | "wave";
+
+export const KANSHAN_BRAND_ALT = "看山家装";
+export const KANSHAN_ADVISOR_LABEL = "看山家装 AI 顾问";
 
 export function Kanshan({
   mood = "idle",

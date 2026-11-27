@@ -201,22 +201,22 @@ export const DEMO_AGENT_SCENARIOS: readonly DemoAgentScenario[] = [
     ],
     replyMs: 3900,
     assistantReply: tr(
-      "Done! I updated the 3D scene to **Modern Minimalist** and opened all **{cabCount} custom cabinets** so you can inspect internal bays:\n- **Landed total (incl. 9% GST)**: **{total}** ({delta} vs baseline), **0 clipping** across every walkway\n- **Foshan CNC 1220×2440 mm**: **{boards} sheets** · **{yieldPct}% utilization**\n- **Zhihu Verbatim Gate**: **2 verified** homeowner pitfalls passed · **3 unverified/ad claims blocked**",
-      "已为你实时操刀完成 **「现代极简」整屋换装**，并自动打开了 **{cabCount} 组 3D 定制柜门** 方便检查内部格局：\n- **含 9% GST 到岸总价**：**{total}**（较原方案 {delta}），全屋通道 **0 穿模碰撞**\n- **佛山 1220×2440 开料**：确定性算法核定 **{boards} 张大板** · 利用率 **{yieldPct}%**\n- **知乎信任层逐字核对**：通过 **2 条** 真实避坑原话 · 自动拦截未核实/软广 **3 条**",
-      "已為你即時完成 **「現代極簡」整屋換裝**，並自動打開 **{cabCount} 組 3D 訂造櫃門** 檢查內部格局：\n- **含 9% GST 到岸總價**：**{total}**（較原方案 {delta}），全屋通道 **0 穿模碰撞**\n- **佛山 1220×2440 開料**：確定性算法核定 **{boards} 張大板** · 利用率 **{yieldPct}%**\n- **知乎信任層逐字核對**：通過 **2 條** 真實避坑原話 · 自動攔截未核實/軟廣 **3 條**",
-      "3D空間を**モダンミニマル**へ切替え、**{cabCount}基の造作収納扉を開放**しました：\n- **9% GST込到着総額**：**{total}**（基準比 {delta}）・全通路**干渉0件**\n- **仏山1220×2440板取り**：**{boards}枚**・歩留まり**{yieldPct}%**\n- **知乎原文照合ゲート**：検証済**2件**通過・未検証/広告**3件**自動遮断",
+      "Demo replay computed by the real deterministic engine (no live LLM) — switched 3D to **Modern Minimalist** and opened **{cabCount} custom cabinets**:\n- **Landed total (incl. 9% GST)**: **{total}** ({delta} vs baseline), **0 clipping** across every walkway\n- **Foshan CNC 1220×2440 mm**: **{boards} sheets** · **{yieldPct}% utilization**\n- **Zhihu Verbatim Gate**: {zhihuGateSummary}",
+      "已按真实引擎计算并演示完成 **「现代极简」整屋换装**，并打开 **{cabCount} 组 3D 定制柜门** 方便检查内部格局（演示回放 · 数值来自真实确定性引擎，非实时大模型）：\n- **含 9% GST 到岸总价**：**{total}**（较原方案 {delta}），全屋通道 **0 穿模碰撞**\n- **佛山 1220×2440 开料**：确定性算法核定 **{boards} 张大板** · 利用率 **{yieldPct}%**\n- **知乎信任层逐字核对**：{zhihuGateSummary}",
+      "已按真實引擎計算並演示完成 **「現代極簡」整屋換裝**，並打開 **{cabCount} 組 3D 訂造櫃門** 檢查內部格局（演示回放 · 數值來自真實確定性引擎，非即時大模型）：\n- **含 9% GST 到岸總價**：**{total}**（較原方案 {delta}），全屋通道 **0 穿模碰撞**\n- **佛山 1220×2440 開料**：確定性算法核定 **{boards} 張大板** · 利用率 **{yieldPct}%**\n- **知乎信任層逐字核對**：{zhihuGateSummary}",
+      "実決定論エンジンによる計算・デモ再生を完了しました（ライブLLM未使用）— **モダンミニマル**へ切替え、**{cabCount}基の造作収納扉を開放**：\n- **9% GST込到着総額**：**{total}**（基準比 {delta}）・全通路**干渉0件**\n- **仏山1220×2440板取り**：**{boards}枚**・歩留まり**{yieldPct}%**\n- **知乎原文照合ゲート**：{zhihuGateSummary}",
     ),
     auditDecision: tr(
-      "AI Decision: Modern Minimalist + 3-gen layout",
-      "AI 决策：现代极简风格 + 三代同堂动线",
-      "AI 決策：現代極簡風格 + 三代同堂動線",
-      "AI判断：モダンミニマル＋三世代動線",
+      "Demo Replay Script: Modern Minimalist + 3-gen layout (clone to run live AI)",
+      "演示回放脚本：现代极简风格 + 三代同堂动线（克隆独立屋可用真实 AI 运行）",
+      "演示回放腳本：現代極簡風格 + 三代同堂動線（複製獨立屋可用真實 AI 執行）",
+      "デモ再生スクリプト：モダンミニマル＋三世代動線（複製して実AI実行可）",
     ),
     auditEngine: tr(
-      "Code Verified: {total} · {boards} sheets ({yieldPct}%) · 0 clipping · Zhihu 2✓/3🛡",
-      "程序核定：{total} · {boards} 张板 ({yieldPct}%) · 0 穿模 · 知乎 2✓/3🛡",
-      "程式核定：{total} · {boards} 張板 ({yieldPct}%) · 0 穿模 · 知乎 2✓/3🛡",
-      "コード検算：{total} · {boards}枚({yieldPct}%) · 干渉0 · 知乎2✓/3🛡",
+      "Deterministic Engine: {total} · {boards} sheets ({yieldPct}%) · 0 clipping · {zhihuGateShort}",
+      "真实引擎核定：{total} · {boards} 张板 ({yieldPct}%) · 0 穿模 · {zhihuGateShort}",
+      "真實引擎核定：{total} · {boards} 張板 ({yieldPct}%) · 0 穿模 · {zhihuGateShort}",
+      "決定論エンジン検算：{total} · {boards}枚({yieldPct}%) · 干渉0 · {zhihuGateShort}",
     ),
   },
   {
@@ -251,16 +251,16 @@ export const DEMO_AGENT_SCENARIOS: readonly DemoAgentScenario[] = [
     ],
     replyMs: 1850,
     assistantReply: tr(
-      "Switched live 3D to **Japandi Wabi-Sabi** (linen micro-cement walls, warm sand terrazzo, walnut bedroom planks & 2700K amber warmth):\n- **New landed total**: **{total}** (**{delta}** vs baseline)\n- **Clearances**: All furniture & cabinet doors verified **0 clipping**",
-      "已将 3D 画布实时切换为 **「日式侘寂风」**（亚麻肌理墙面 + 暖沙水磨石通铺 + 胡桃木纹定制柜 + 2700K 暖氛围）：\n- **换装后到岸总价**：**{total}**（较基准方案 **{delta}**）\n- **几何校验**：全屋软装与柜门动线 **0 穿模碰撞**",
-      "已將 3D 畫布即時切換為 **「日式侘寂風」**（亞麻肌理牆面 + 暖沙水磨石通鋪 + 胡桃木紋訂造櫃 + 2700K 暖氛圍）：\n- **換裝後到岸總價**：**{total}**（較基準方案 **{delta}**）\n- **幾何校驗**：全屋軟裝與櫃門動線 **0 穿模碰撞**",
-      "ライブ3Dを**ジャパンディ侘び寂び**（リネン調壁・サンドテラゾー・ウォールナット収納・2700K暖色）へ切替えました：\n- **変更後到着総額**：**{total}**（基準比 **{delta}**）\n- **干渉検証**：家具・収納扉のクリアランス **干渉0件**",
+      "Demo replay computed by the real deterministic engine — switched 3D to **Japandi Wabi-Sabi** (linen micro-cement walls, warm sand terrazzo, walnut bedroom planks & 2700K amber warmth):\n- **New landed total**: **{total}** (**{delta}** vs baseline)\n- **Clearances**: All furniture & cabinet doors verified **0 clipping**",
+      "已按真实引擎计算并演示完成 **「日式侘寂风」** 切换（亚麻肌理墙面 + 暖沙水磨石通铺 + 胡桃木纹定制柜 + 2700K 暖氛围）：\n- **换装后到岸总价**：**{total}**（较基准方案 **{delta}**）\n- **几何校验**：全屋软装与柜门动线 **0 穿模碰撞**",
+      "已按真實引擎計算並演示完成 **「日式侘寂風」** 切換（亞麻肌理牆面 + 暖沙水磨石通鋪 + 胡桃木紋訂造櫃 + 2700K 暖氛圍）：\n- **換裝後到岸總價**：**{total}**（較基準方案 **{delta}**）\n- **幾何校驗**：全屋軟裝與櫃門動線 **0 穿模碰撞**",
+      "実決定論エンジンによる計算・デモ再生を完了しました — **ジャパンディ侘び寂び**へ切替：\n- **変更後到着総額**：**{total}**（基準比 **{delta}**）\n- **干渉検証**：家具・収納扉のクリアランス **干渉0件**",
     ),
     auditDecision: tr(
-      "AI Decision: Japandi Wabi-Sabi PBR palette",
-      "AI 决策：日式侘寂亚麻肌理 + 2700K 搭配",
-      "AI 決策：日式侘寂亞麻肌理 + 2700K 配搭",
-      "AI判断：侘び寂びリネン調＋2700K配色",
+      "Demo Replay Script: Japandi Wabi-Sabi PBR palette",
+      "演示回放脚本：日式侘寂亚麻肌理 + 2700K 搭配",
+      "演示回放腳本：日式侘寂亞麻肌理 + 2700K 配搭",
+      "デモ再生スクリプト：侘び寂びリネン調＋2700K配色",
     ),
     auditEngine: tr(
       "Code Verified: {total} ({delta}) · 0 clipping",
@@ -301,16 +301,16 @@ export const DEMO_AGENT_SCENARIOS: readonly DemoAgentScenario[] = [
     ],
     replyMs: 1850,
     assistantReply: tr(
-      "All **{cabCount} custom cabinets** are now open in 3D so you can see hanging rods, drawers, shelves & interior LEDs:\n- **Foshan 1220×2440 mm boards (4 mm kerf)**: **{boards} sheets** · **{yieldPct}% utilization**\n- **Anti-pitfall check**: Auto straightener bars added for tall doors >2.2 m, 9 mm dado back panel locked",
-      "全屋 **{cabCount} 组 3D 定制柜门与抽屉** 已实时打开，可直观查看挂衣区、叠放层板与感应灯带：\n- **佛山 1220×2440mm 大板（4mm 锯路）**：确定性排料 **{boards} 张板** · 板材利用率 **{yieldPct}%**\n- **防坑核验**：>2.2m 高门自动配拉直器，锁定 9mm 插槽背板杜绝偷工减料",
-      "全屋 **{cabCount} 組 3D 訂造櫃門與抽屜** 已即時打開，可直觀查看掛衣區、層板與感應燈帶：\n- **佛山 1220×2440mm 大板（4mm 鋸路）**：確定性排料 **{boards} 張板** · 利用率 **{yieldPct}%**\n- **防坑核驗**：>2.2m 高門自動配拉直器，鎖定 9mm 插槽背板",
-      "全**{cabCount}基の3D造作収納**の扉・引出しを開放しました（ハンガーパイプ・棚板・庫内LEDを確認可能）：\n- **仏山1220×2440mm原板（刃幅4mm）**：**{boards}枚**・歩留まり**{yieldPct}%**\n- **防坑チェック**：高さ2.2m超扉に反り止め金具自動追加・9mm溝入れ背板仕様",
+      "Demo replay computed by the real deterministic engine — opened **{cabCount} custom cabinets** in 3D to inspect hanging rods, drawers, shelves & interior LEDs:\n- **Foshan 1220×2440 mm boards (4 mm kerf)**: **{boards} sheets** · **{yieldPct}% utilization**\n- **Anti-pitfall check**: Auto straightener bars added for tall doors >2.2 m, 9 mm dado back panel locked",
+      "已按真实引擎计算并演示完成：打开全屋 **{cabCount} 组 3D 定制柜门与抽屉**，可直观查看挂衣区、叠放层板与感应灯带：\n- **佛山 1220×2440mm 大板（4mm 锯路）**：确定性排料 **{boards} 张板** · 板材利用率 **{yieldPct}%**\n- **防坑核验**：>2.2m 高门自动配拉直器，锁定 9mm 插槽背板杜绝偷工减料",
+      "已按真實引擎計算並演示完成：打開全屋 **{cabCount} 組 3D 訂造櫃門與抽屜**，可直觀查看掛衣區、層板與感應燈帶：\n- **佛山 1220×2440mm 大板（4mm 鋸路）**：確定性排料 **{boards} 張板** · 利用率 **{yieldPct}%**\n- **防坑核驗**：>2.2m 高門自動配拉直器，鎖定 9mm 插槽背板",
+      "実決定論エンジンによる計算・デモ再生を完了しました — **{cabCount}基の3D造作収納扉を開放**：\n- **仏山1220×2440mm原板（刃幅4mm）**：**{boards}枚**・歩留まり**{yieldPct}%**\n- **防坑チェック**：高さ2.2m超扉に反り止め金具自動追加・9mm溝入れ背板仕様",
     ),
     auditDecision: tr(
-      "AI Decision: Open doors & run CNC cutlist",
-      "AI 决策：调度柜门开合 + 佛山开料拆单",
-      "AI 決策：調度櫃門開合 + 佛山開料拆單",
-      "AI判断：扉開放＋仏山CNC板取り実行",
+      "Demo Replay Script: Open doors & run CNC cutlist",
+      "演示回放脚本：展开柜门 + 佛山开料拆单",
+      "演示回放腳本：展開櫃門 + 佛山開料拆單",
+      "デモ再生スクリプト：扉開放＋仏山CNC板取り実行",
     ),
     auditEngine: tr(
       "Code Verified: {cabCount} units · {boards} sheets · {yieldPct}% yield",
@@ -351,16 +351,16 @@ export const DEMO_AGENT_SCENARIOS: readonly DemoAgentScenario[] = [
     ],
     replyMs: 1850,
     assistantReply: tr(
-      "3D **MEP X-Ray** is now live with translucent glass walls & furniture:\n- **Electrical circuits**: **{circuits} independent circuits** routed orthogonally from the DB panel\n- **Anti-interference audit**: **{bridges} strong/weak crossing bridges** wrapped with **300 mm silver aluminum foil shielding**, plus sloped gravity drainage",
-      "已实时开启 **3D 水电玻璃透视**，墙体与家具自动半透明化，管线路径一目了然：\n- **强弱电分路**：从 DB 配电箱出发横平竖直生成 **{circuits} 条独立回路**\n- **施工避坑核查**：自动识别 **{bridges} 处强弱电交叉** 并加装过桥弯 + **300mm 锡箔屏蔽**，冷热水与坡度排水同步校验",
-      "已即時開啟 **3D 水電玻璃透視**，牆體與傢俬自動半透明化，管線一目了然：\n- **強弱電分路**：從 DB 配電箱出發橫平豎直生成 **{circuits} 條獨立迴路**\n- **施工避坑核查**：自動識別 **{bridges} 處強弱電交叉** 並加裝過橋彎 + **300mm 錫箔屏蔽**，冷熱水與坡度排水同步校驗",
-      "**3D設備X-Ray透過**を有効化しました（壁・家具を半透明化し全配管を可視化）：\n- **独立回路**：分電盤から直交配線で**{circuits}回路**を自動生成\n- **干渉対策監査**：強弱電交差**{bridges}箇所**に過橋＋**300mmアルミ箔シールド**を自動適用、勾配排水も検証済",
+      "Demo replay computed by the real deterministic engine — 3D **MEP X-Ray** active with translucent glass walls:\n- **Electrical circuits**: **{circuits} independent circuits** routed orthogonally from the DB panel\n- **Anti-interference audit**: **{bridges} strong/weak crossing bridges** wrapped with **300 mm silver aluminum foil shielding**, plus sloped gravity drainage",
+      "已按真实引擎计算并演示完成：**3D 水电玻璃透视**，墙体与家具自动半透明化，管线路径一目了然：\n- **强弱电分路**：从 DB 配电箱出发横平竖直生成 **{circuits} 条独立回路**\n- **施工避坑核查**：自动识别 **{bridges} 处强弱电交叉** 并加装过桥弯 + **300mm 锡箔屏蔽**，冷热水与坡度排水同步校验",
+      "已按真實引擎計算並演示完成：**3D 水電玻璃透視**，牆體與傢俬自動半透明化，管線一目了然：\n- **強弱電分路**：從 DB 配電箱出發橫平豎直生成 **{circuits} 條獨立迴路**\n- **施工避坑核查**：自動識別 **{bridges} 處強弱電交叉** 並加裝過橋彎 + **300mm 錫箔屏蔽**，冷熱水與坡度排水同步校驗",
+      "実決定論エンジンによる計算・デモ再生を完了しました — **3D設備X-Ray透過**：\n- **独立回路**：分電盤から直交配線で**{circuits}回路**を自動生成\n- **干渉対策監査**：強弱電交差**{bridges}箇所**に過橋＋**300mmアルミ箔シールド**を自動適用、勾配排水も検証済",
     ),
     auditDecision: tr(
-      "AI Decision: Activate 3D MEP X-Ray inspection",
-      "AI 决策：开启 3D 水电透视并执行工艺核查",
-      "AI 決策：開啟 3D 水電透視並執行工藝核查",
-      "AI判断：3D設備X-Ray透視・施工監査を起動",
+      "Demo Replay Script: Activate 3D MEP X-Ray inspection",
+      "演示回放脚本：开启 3D 水电透视并执行工艺核查",
+      "演示回放腳本：開啟 3D 水電透視並執行工藝核查",
+      "デモ再生スクリプト：3D設備X-Ray透視・施工監査を起動",
     ),
     auditEngine: tr(
       "Code Verified: {circuits} circuits · {bridges} shielded bridges · 300mm foil",
@@ -379,8 +379,17 @@ export function getDemoAgentScenario(id: DemoAgentScenarioId): DemoAgentScenario
   return DEMO_AGENT_SCENARIOS.find((s) => s.id === id) ?? DEMO_AGENT_SCENARIOS[0];
 }
 
+const DEMO_TEMPLATE_FALLBACKS: Record<string, string> = {
+  zhihuGateSummary: "离线核验闸门自检",
+  zhihuGateShort: "离线核验闸门自检",
+};
+
 export function interpolateDemoTemplate(template: string, vars: Record<string, string | number>): string {
-  return template.replace(/\{(\w+)\}/g, (_, k: string) => (vars[k] !== undefined ? String(vars[k]) : `{${k}}`));
+  return template.replace(/\{(\w+)\}/g, (_, k: string) => {
+    if (vars[k] !== undefined) return String(vars[k]);
+    if (DEMO_TEMPLATE_FALLBACKS[k] !== undefined) return DEMO_TEMPLATE_FALLBACKS[k];
+    return `{${k}}`;
+  });
 }
 
 export const DEMO_BILATERAL_LINKS = {
@@ -440,10 +449,10 @@ export const DEMO_TRUSTED_AI_STAGES: readonly DemoTrustedAiStage[] = [
     stepNum: 3,
     badge: tr("Step 3 · Zhihu Trust Layer", "③ 知乎信任层核对", "③ 知乎信任層核對", "③ 知乎トラスト照合"),
     title: tr(
-      "2 Verbatim Quotes Verified · 3 Unverified/Ads Blocked",
-      "逐字核对通过 2 条 · 自动拦截未核实/软广 3 条",
-      "逐字核對通過 2 條 · 自動攔截未核實/軟廣 3 條",
-      "原文照合合格 2件 · 未検証/広告ブロック 3件",
+      "Verbatim Quote Gate · Unverified & Ad Claims Blocked",
+      "离线核验闸门自检 / 实时知乎逐字原话核对",
+      "離線核驗閘門自檢 / 即時知乎逐字原話核對",
+      "原文完全一致照合ゲート · 未検証・広告を自動遮断",
     ),
     detail: tr(
       "Every homeowner pitfall warning is verified verbatim against original Zhihu answers; unverified claims & promo ads are dropped automatically.",
@@ -820,10 +829,10 @@ export const DEMO_STEPS: readonly DemoStep[] = [
       "お金と寸法に関わる場面では「AIは判断のみ、計算はコード」。金額・寸法・知乎引用を全て厳密検証します。",
     ),
     liveActionPill: tr(
-      "Live Demo: AI Decision → Deterministic Math → Zhihu Verbatim Anti-Hallucination Gate",
-      "正在演示：AI 决策 → 程序算账 → 知乎原话逐字核对防幻觉全链路",
-      "正在演示：AI 決策 → 程式算賬 → 知乎原話逐字核對防幻覺全鏈路",
-      "デモ中：AI意図判断 → 決定論計算 → 知乎原文照合ゲートを実演中",
+      "Demo Replay: Numbers computed by real deterministic engine (no live LLM) + Zhihu verbatim gate",
+      "演示回放 · 数值来自真实确定性引擎（非实时大模型）+ 知乎逐字核对闸门",
+      "演示回放 · 數值來自真實確定性引擎（非即時大模型）+ 知乎逐字核對閘門",
+      "デモ再生 · 数値は実決定論エンジンで算出（ライブLLM未使用）＋知乎原文照合ゲート",
     ),
     spotlightCallout: tr(
       "Look here: 9% GST Audit & Zhihu Verbatim Citation Gate",
