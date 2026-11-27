@@ -28,7 +28,12 @@ export type SignalsAuditResult = {
   signals: Signal[];
   audit: CitationAuditSummary;
   auditSource: "live" | "gate_self_check";
+  auditNotice: string;
 };
+
+export const OFFLINE_GATE_SELF_CHECK_NOTICE =
+  "离线闸门自检样本（验证拦截规则用，非实时知乎检索）";
+export const LIVE_AUDIT_NOTICE = "实时知乎检索原话逐字核对遥测";
 
 type Search = (q: string, n: number) => Promise<SearchItem[]>;
 /** 问答函数（默认知乎直答 zhida-fast），可注入方便测试 */
@@ -117,6 +122,9 @@ ${pool.map((x) => `[${x.id}] 作者 ${x.author}：${x.text.slice(0, 700)}`).join
     raw = await ask(prompt);
   } catch {
     return { quote: undefined, audit: emptyCitationAudit() }; // 直答调用失败（额度、网络）不缓存，下次再试
+  }
+  if (!raw || !raw.trim()) {
+    return { quote: undefined, audit: emptyCitationAudit() }; // 额度耗尽/跳过时不写负缓存
   }
   let quote: Quote | undefined;
   const audit = emptyCitationAudit();
@@ -293,12 +301,13 @@ export async function signalsWithAuditFor(
   const signals = await signalsFor(issues, market, search, ask);
   const liveAudit = mergeCitationAudits(signals.map((s) => s.audit));
   if (signals.length > 0 || liveAudit.totalCandidates > 0) {
-    return { signals, audit: liveAudit, auditSource: "live" };
+    return { signals, audit: liveAudit, auditSource: "live", auditNotice: LIVE_AUDIT_NOTICE };
   }
   return {
     signals: [],
     audit: runCitationGateSelfCheck(issues, market),
     auditSource: "gate_self_check",
+    auditNotice: OFFLINE_GATE_SELF_CHECK_NOTICE,
   };
 }
 

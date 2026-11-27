@@ -2,6 +2,12 @@
 // 4 个 100% 确定性佛山工厂算料/审单/报价/装柜/双语沟通工具 + 可选真实 LLM 综合润色 + 毫秒级离线回退。
 // 严格遵循：租户强隔离（仅读取当前登录工厂的数据）、零业主 PII（绝不含姓名/电话/邮箱/门牌/designId）、RBAC 权限感知。
 import { chat, llmConfig } from "./agent/llm";
+import { consumeDailyLlmBudget } from "./zhihu";
+import {
+  extractMetricsFromFactoryResult,
+  verifyAndGuardProseNumbers,
+  type NumericGuardSummary,
+} from "./numericGuard";
 import {
   FACTORY_ORDER_STAGE_LABELS,
   FACTORY_ROLE_LABELS,
@@ -157,6 +163,7 @@ export type FactoryAiCopilotResponse = {
   model: string;
   reply: string;
   toolResult: FactoryAiToolResult;
+  numericGuard?: NumericGuardSummary;
   trustedAudit: {
     badge: string;
     piiIsolated: true;
@@ -1178,12 +1185,14 @@ export async function runFactoryAiCopilot(
   }
 
   const deterministicText = formatDeterministicReply(toolResult);
+  const authoritativeMetrics = extractMetricsFromFactoryResult(toolResult);
   const cfg = llmConfig();
   let finalReply = deterministicText;
   let mode: FactoryAiCopilotResponse["mode"] = "deterministic_offline";
   let usedModel = "deterministic-engine-v2";
+  let numericGuard: NumericGuardSummary | undefined;
 
-  if (!req.skipLlm && cfg.apiKey) {
+  if (!req.skipLlm && cfg.apiKey && consumeDailyLlmBudget(1).allowed) {
     try {
       const systemPrompt = [
         "你是「看山工厂 AI 副驾」，专为广东佛山定制家具合作工厂（厂长/报价员/拆单师傅）服务，同时支持海外出口单与「国内直发 CN」批次。",
@@ -1217,9 +1226,27 @@ export async function runFactoryAiCopilot(
           .replace(/<think>[\s\S]*?<\/think>/gi, "")
           .trim();
         if (cleaned.length >= 20) {
-          finalReply = stripPiiForFactoryDraft(cleaned);
-          mode = "llm_with_deterministic_tools";
-          usedModel = cfg.model;
+          const sanitized = stripPiiForFactoryDraft(cleaned);
+          // P0-6: 确定性数值一致性校验；若 LLM 润色出现任意金额/毛利/板数/利用率冲突，立即回退到确定性模板
+          const guard = verifyAndGuardProseNumbers(sanitized, authoritativeMetrics, {
+            fallbackText: deterministicText,
+          });
+          numericGuard = {
+            checkedCount: guard.checkedCount,
+            matchedCount: guard.matchedCount,
+            correctedCount: guard.correctedCount,
+            passed: guard.passed,
+            ...(guard.mismatches.length ? { mismatches: guard.mismatches } : {}),
+          };
+          if (guard.passed) {
+            finalReply = guard.text;
+            mode = "llm_with_deterministic_tools";
+            usedModel = cfg.model;
+          } else {
+            finalReply = deterministicText;
+            mode = "deterministic_offline";
+            usedModel = "deterministic-engine-v2";
+          }
         }
       }
     } catch {
@@ -1230,6 +1257,17 @@ export async function runFactoryAiCopilot(
     }
   }
 
+  if (!numericGuard && authoritativeMetrics.length > 0) {
+    const detGuard = verifyAndGuardProseNumbers(finalReply, authoritativeMetrics);
+    numericGuard = {
+      checkedCount: detGuard.checkedCount,
+      matchedCount: detGuard.matchedCount,
+      correctedCount: detGuard.correctedCount,
+      passed: detGuard.passed,
+      ...(detGuard.mismatches.length ? { mismatches: detGuard.mismatches } : {}),
+    };
+  }
+
   return {
     ok: true,
     toolUsed: toolName,
@@ -1237,6 +1275,7 @@ export async function runFactoryAiCopilot(
     model: usedModel,
     reply: finalReply,
     toolResult,
+    ...(numericGuard ? { numericGuard } : {}),
     trustedAudit: {
       badge: "✓ 可信 AI · AI 辅助审单沟通，成本/板材/尺寸 100% 确定性引擎核定",
       piiIsolated: true,

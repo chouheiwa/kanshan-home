@@ -48,10 +48,10 @@ const L = {
     ja: "6文字以上の完全一致照合＋広告正規表現フィルタ。未照合の引用は一切表示しません。",
   },
   gateSelfCheckTag: {
-    en: "Offline gate self-check (configure ZHIHU_ACCESS_SECRET for live search)",
-    "zh-Hans": "离线核对闸门自检（配置 ZHIHU_ACCESS_SECRET 后接入实时知乎检索）",
-    "zh-Hant": "離線核對閘門自檢（配置 ZHIHU_ACCESS_SECRET 後接入實時知乎檢索）",
-    ja: "オフライン照合ゲート自己診断（ZHIHU_ACCESS_SECRET 設定でライブ検索有効）",
+    en: "Offline gate self-check sample (verifies interception rules — not live Zhihu search)",
+    "zh-Hans": "离线闸门自检样本（验证拦截规则用，非实时知乎检索）",
+    "zh-Hant": "離線閘門自檢樣本（驗證攔截規則用，非實時知乎檢索）",
+    ja: "オフライン照合ゲート自己診断サンプル（ブロック規則検証用・リアルタイム知乎検索ではありません）",
   },
   liveTag: {
     en: "Live Zhihu retrieval audit",

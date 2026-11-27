@@ -606,6 +606,130 @@ export const TOOL_DEFS: ToolDef[] = [
   ...RENOVATION_TOOL_DEFS,
 ];
 
+const CORE_TOOL_NAMES = new Set([
+  "get_floorplan",
+  "search_catalog",
+  "place_item",
+  "place_items",
+  "auto_furnish",
+  "move_item",
+  "replace_item",
+  "remove_item",
+  "clear_room",
+  "set_finishes",
+  "get_budget",
+  "compare_plans",
+  "fit_budget",
+  "set_household",
+  "set_move_in",
+  "show_result",
+  "zhihu_experience",
+  "zhihu_perspectives",
+]);
+
+const CONTEXTUAL_TOOL_GROUPS: Array<{
+  pattern: RegExp;
+  tools: string[];
+  whenDesign?: (d?: Partial<Design>) => boolean;
+}> = [
+  {
+    pattern: /样例|示例|户型库|模板|sample|upload/i,
+    tools: ["use_sample_floorplan", "search_estate_floorplans"],
+    whenDesign: (d) => Boolean(d?.awaitingFloorplan),
+  },
+  {
+    pattern: /柜|衣柜|橱柜|鞋柜|电视柜|餐边柜|定制|板材|开料|套料|封边|ENF|cabinet|wardrobe|closet|kitchen|cutlist|bom|sheet|board/i,
+    tools: ["add_cabinet", "auto_cabinets", "get_cabinet_bom"],
+    whenDesign: (d) => Boolean(d?.cabinets?.items?.length),
+  },
+  {
+    pattern: /动线|通道|净宽|轮椅|助行器|适老|无障碍|开门|碰撞|穿模|clearance|wheelchair|walker|elderly|senior|accessible|collision|spacing/i,
+    tools: ["check_spatial_clearance"],
+    whenDesign: (d) => Boolean(d?.household?.members?.some((m) => m.age === "senior" || m.mobility)),
+  },
+  {
+    pattern: /拼柜|拼单|团购|邻居|同小区|社群|同款|比价|购物车|切换市场|切换国家|pool|share container|neighbor|neighbour|estate|similar|cart|match|ikea|castlery|set_market/i,
+    tools: ["pool_estimate", "estate_insights", "find_similar", "match_set", "set_market"],
+  },
+  {
+    pattern: /水电|电路|插座|开关|空调|空开|配电|强弱电|智能家居|网线|水路|排水|给水|地暖|暖气|管线|点位|mep|electric|socket|circuit|breaker|plumb|water|drain|pipe|heat|ufh|aircon|air-con|utility|utilities/i,
+    tools: ["draft_utilities", "set_electric_brief", "auto_electrical", "auto_plumbing", "auto_heating"],
+  },
+  {
+    pattern: /瓷砖|地砖|墙砖|木地板|铺贴|通铺|美缝|踢脚线|主材|乳胶漆|防水|腻子|算量|硬装|tile|tiling|flooring|plank|grout|paint|material|takeoff|waterproof/i,
+    tools: ["set_room_tiling", "set_wall_tiling", "auto_tiling", "estimate_materials"],
+  },
+  {
+    pattern: /吊顶|双眼皮|灯槽|无主灯|窗帘盒|背景墙|护墙板|格栅|岩板|ceiling|soffit|cove|feature wall|slat|molding/i,
+    tools: ["set_room_ceiling", "set_feature_wall", "auto_ceiling_wall"],
+  },
+  {
+    pattern: /灯光|照明|照度|色温|氛围|采光|日照|西晒|朝向|light|lux|mood|sun|solar|daylight|glare/i,
+    tools: ["set_lighting_mood", "simulate_lighting", "sun_study"],
+  },
+  {
+    pattern: /主题|一键换风格|全屋风格|奶油|侘寂|极简|轻法|预算沙盒|压预算|theme|sandbox|style swap|japandi|minimal|french/i,
+    tools: ["apply_style_theme", "compare_style_themes", "optimize_budget_sandbox"],
+  },
+  {
+    pattern: /门窗|窗户|断桥铝|封阳台|长虹玻璃|楼梯|复式|别墅|多层|一户建|阁楼|地下室|二楼|三楼|\b1f\b|\b2f\b|\b3f\b|\bb1\b|window|balcony|glazing|stair|villa|duplex|townhouse|ikkodate|multi-level|storey|story/i,
+    tools: ["configure_opening", "auto_openings", "audit_balcony_enclosure", "add_level_staircase"],
+    whenDesign: (d) => Boolean(d?.levels?.enabled && d.levels.levels.length > 1),
+  },
+  {
+    pattern: /报价单|报价|核价|合同|条款|增项|半包|全包|货代|集运|体积重|海运账单|quote|quotation|contract|clause|forwarder|invoice|bill|audit|contractor/i,
+    tools: ["review_reno_quote", "review_freight_quote", "audit_contract"],
+  },
+  {
+    pattern: /渲染|效果图|实景图|毛坯|虚拟软装|生图|出图|render|photoreal|staging|stage|visualize/i,
+    tools: ["generate_ai_render", "virtual_stage_room"],
+  },
+  {
+    pattern: /拆墙|敲墙|拆改|红蓝图|承重墙|配重墙|烟道|柱子|拱门|壁龛|波导线|磁吸轨道|户型库|搜户型|demoli|hack|knock|structural|column|flue|arch|niche|magnetic track|floorplan library/i,
+    tools: ["plan_wall_demolition", "add_structural_element", "configure_floor_border_track", "search_estate_floorplans"],
+  },
+];
+
+/**
+ * P1-6 按回合语境裁剪 Agent 工具集：
+ * - 单层常见家装 / SG HDB / 佛山直采问询仅注入约 16–22 个核心工具（降低 prompt 膨胀与选错工具概率）；
+ * - 当用户提问或当前设计上下文涉及多层别墅、水电地暖、拆改、报价审计、铺砖、灯光、AI 渲染等专题时，自动按需挂载对应工具组。
+ */
+export function selectToolsForTurn(
+  userMessage: string,
+  design?: Partial<Design>,
+  opts?: { zhihu?: boolean; includeAll?: boolean },
+): ToolDef[] {
+  const allowZhihu = opts?.zhihu !== false;
+  if (opts?.includeAll) {
+    return allowZhihu
+      ? TOOL_DEFS
+      : TOOL_DEFS.filter((t) => t.function.name !== "zhihu_experience" && t.function.name !== "zhihu_perspectives");
+  }
+
+  const text = (userMessage ?? "").trim();
+  const selected = new Set<string>(CORE_TOOL_NAMES);
+  if (!allowZhihu) {
+    selected.delete("zhihu_experience");
+    selected.delete("zhihu_perspectives");
+  }
+
+  for (const group of CONTEXTUAL_TOOL_GROUPS) {
+    if (group.pattern.test(text) || group.whenDesign?.(design)) {
+      for (const name of group.tools) selected.add(name);
+    }
+  }
+
+  // If the user explicitly names any tool in their prompt, always include it
+  for (const def of TOOL_DEFS) {
+    const toolName = def.function.name;
+    if (!allowZhihu && (toolName === "zhihu_experience" || toolName === "zhihu_perspectives")) continue;
+    if (text.includes(toolName)) selected.add(toolName);
+  }
+
+  return TOOL_DEFS.filter((t) => selected.has(t.function.name));
+}
+
 let seq = 0;
 const newUid = (d: Design) => {
   const used = new Set(d.placements.map((p) => p.uid));

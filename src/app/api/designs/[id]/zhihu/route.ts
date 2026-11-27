@@ -3,7 +3,13 @@
 import { LIMITS, clientKey, limited } from "@/lib/rateLimit";
 import { loadDesign } from "@/lib/home/store";
 import { report } from "@/lib/home/budget";
-import { questionsFor, runCitationGateSelfCheck, signalsWithAuditFor, zhihuAvailable } from "@/lib/zhihuSignals";
+import {
+  OFFLINE_GATE_SELF_CHECK_NOTICE,
+  questionsFor,
+  runCitationGateSelfCheck,
+  signalsWithAuditFor,
+  zhihuAvailable,
+} from "@/lib/zhihuSignals";
 import { assertDesignAccess } from "@/lib/session";
 
 export const maxDuration = 120;
@@ -26,7 +32,13 @@ export async function GET(req: Request, ctx: { params: Promise<{ id: string }> }
       available: false,
       signals: [],
       questions: [],
-      ...(audit ? { audit, auditSource: "gate_self_check" as const } : {}),
+      ...(audit
+        ? {
+            audit,
+            auditSource: "gate_self_check" as const,
+            auditNotice: OFFLINE_GATE_SELF_CHECK_NOTICE,
+          }
+        : {}),
     });
   }
   const [sigRes, questions] = await Promise.all([
@@ -36,7 +48,7 @@ export async function GET(req: Request, ctx: { params: Promise<{ id: string }> }
   return Response.json({
     available: true,
     signals: sigRes?.signals ?? [],
-    ...(sigRes ? { audit: sigRes.audit, auditSource: sigRes.auditSource } : {}),
+    ...(sigRes ? { audit: sigRes.audit, auditSource: sigRes.auditSource, auditNotice: sigRes.auditNotice } : {}),
     questions,
   });
 }
