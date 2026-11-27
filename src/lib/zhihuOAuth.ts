@@ -150,19 +150,36 @@ export function buildZhihuAuthorizeUrl(
   return { url: url.toString(), nextPath: safeNext };
 }
 
-export function encodeZhihuStateCookie(state: string, nextPath: string, now = Date.now()): string {
+export function encodeZhihuStateCookie(
+  state: string,
+  nextPath: string,
+  now = Date.now(),
+  env: EnvMap = process.env,
+): string {
   const payload: ZhihuStatePayload = {
     state,
     next: sanitizeNextPath(nextPath),
     exp: now + ZHIHU_STATE_TTL_SEC * 1000,
   };
-  return Buffer.from(JSON.stringify(payload), "utf8").toString("base64url");
+  const payloadB64 = Buffer.from(JSON.stringify(payload), "utf8").toString("base64url");
+  const sigB64 = signZhihuStatePayload(payloadB64, env);
+  return `${payloadB64}.${sigB64}`;
 }
 
-export function decodeZhihuStateCookie(raw: string | null | undefined, now = Date.now()): ZhihuStatePayload | null {
+export function decodeZhihuStateCookie(
+  raw: string | null | undefined,
+  now = Date.now(),
+  env: EnvMap = process.env,
+): ZhihuStatePayload | null {
   if (!raw) return null;
+  const dot = raw.indexOf(".");
+  if (dot <= 0 || dot !== raw.lastIndexOf(".")) return null;
+  const payloadB64 = raw.slice(0, dot);
+  const sigB64 = raw.slice(dot + 1);
+  if (!payloadB64 || !sigB64) return null;
+  if (!verifyZhihuStateSignature(payloadB64, sigB64, env)) return null;
   try {
-    const parsed = JSON.parse(Buffer.from(raw, "base64url").toString("utf8")) as Partial<ZhihuStatePayload>;
+    const parsed = JSON.parse(Buffer.from(payloadB64, "base64url").toString("utf8")) as Partial<ZhihuStatePayload>;
     if (
       typeof parsed.state !== "string" ||
       parsed.state.length < 16 ||
@@ -178,6 +195,43 @@ export function decodeZhihuStateCookie(raw: string | null | undefined, now = Dat
     };
   } catch {
     return null;
+  }
+}
+
+const PROCESS_FALLBACK_STATE_SECRET = crypto
+  .createHash("sha256")
+  .update(
+    `kanshan-zhihu-oauth-state:${process.env.AUTH_SESSION_SECRET || process.env.ZHIHU_OAUTH_APP_SECRET || process.cwd()}`,
+  )
+  .digest("hex");
+
+function stateSigningSecret(env: EnvMap = process.env): string {
+  const explicit = (
+    env.ZHIHU_OAUTH_STATE_SECRET ??
+    env.AUTH_SESSION_SECRET ??
+    env.ZHIHU_OAUTH_APP_SECRET ??
+    ""
+  ).trim();
+  return explicit || PROCESS_FALLBACK_STATE_SECRET;
+}
+
+function signZhihuStatePayload(payloadB64: string, env: EnvMap = process.env): string {
+  return crypto
+    .createHmac("sha256", stateSigningSecret(env))
+    .update(payloadB64, "utf8")
+    .digest("base64url");
+}
+
+function verifyZhihuStateSignature(payloadB64: string, sigB64: string, env: EnvMap = process.env): boolean {
+  try {
+    const expected = crypto
+      .createHmac("sha256", stateSigningSecret(env))
+      .update(payloadB64, "utf8")
+      .digest();
+    const provided = Buffer.from(sigB64, "base64url");
+    return provided.length === expected.length && crypto.timingSafeEqual(provided, expected);
+  } catch {
+    return false;
   }
 }
 
@@ -200,8 +254,8 @@ export function readCookieFromHeader(cookieHeader: string | null | undefined, na
   return null;
 }
 
-export function zhihuStateSetCookie(state: string, nextPath: string): string {
-  const val = encodeZhihuStateCookie(state, nextPath);
+export function zhihuStateSetCookie(state: string, nextPath: string, env: EnvMap = process.env): string {
+  const val = encodeZhihuStateCookie(state, nextPath, Date.now(), env);
   return `${ZHIHU_STATE_COOKIE}=${val}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${ZHIHU_STATE_TTL_SEC}`;
 }
 
@@ -279,6 +333,14 @@ export async function fetchZhihuUserProfile(
   const data = (raw.data && typeof raw.data === "object" ? raw.data : raw) as Record<string, unknown>;
   const uidRaw = data.id ?? data.uid ?? data.open_id ?? data.url_token;
   const uid = uidRaw !== undefined && uidRaw !== null ? String(uidRaw).trim() : "";
+  if (
+    data.is_realname === false ||
+    data.realname_verified === false ||
+    data.phone_verified === false ||
+    data.is_verified_phone === false
+  ) {
+    throw new Error("Zhihu account_unverified: real-name or phone verification required.");
+  }
   if (!uid) {
     throw new Error("Zhihu profile response missing user identifier.");
   }
@@ -404,11 +466,39 @@ export function handleZhihuStart(req: Request, env: EnvMap = process.env): Respo
     Location: authorizeUrl,
     "Cache-Control": "no-store",
   });
-  headers.append("Set-Cookie", zhihuStateSetCookie(state, nextPath));
+  headers.append("Set-Cookie", zhihuStateSetCookie(state, nextPath, env));
   return new Response(null, { status: 302, headers });
 }
 
-/** 处理 /api/auth/zhihu/callback 请求（支持测试注入 fetchImpl 与 env）。 */
+function safeOAuthErrorReason(raw: string | null | undefined, fallback = "oauth_failed"): string {
+  if (!raw) return fallback;
+  const cleaned = raw.trim().toLowerCase().replace(/[^a-z0-9_-]+/g, "_").replace(/^_+|_+$/g, "").slice(0, 40);
+  return cleaned || fallback;
+}
+
+function zhihuErrorRedirect(reason: string, clearHeaders: Headers): Response {
+  const headers = new Headers(clearHeaders);
+  headers.set("Location", `/login?zhihu_oauth=error&reason=${encodeURIComponent(safeOAuthErrorReason(reason))}`);
+  return new Response(null, { status: 302, headers });
+}
+
+function classifyProviderErrorReason(providerError: string, errorDesc?: string | null): string {
+  const combined = `${providerError} ${errorDesc ?? ""}`;
+  if (/unverif|real.?name|phone|mobile|bind|实名|手机/i.test(combined)) return "account_unverified";
+  if (/denied|cancel/i.test(providerError)) return "access_denied";
+  return safeOAuthErrorReason(providerError, "provider_error");
+}
+
+function classifyUpstreamErrorReason(err: unknown): string {
+  const message = err instanceof Error ? err.message : String(err ?? "");
+  if (/account_unverified|unverif|real.?name|phone|mobile|实名|手机|HTTP 403/i.test(message)) {
+    return "account_unverified";
+  }
+  if (/token/i.test(message)) return "token_exchange_failed";
+  return "upstream_error";
+}
+
+/** 处理 /api/auth/zhihu/callback 请求（支持测试注入 fetchImpl 与 env；所有失败路径均 302 友好跳转 /login）。 */
 export async function handleZhihuCallback(
   req: Request,
   fetchImpl: typeof fetch = fetch,
@@ -418,38 +508,28 @@ export async function handleZhihuCallback(
   clearHeaders.append("Set-Cookie", clearZhihuStateSetCookie());
 
   if (!isZhihuOAuthConfigured(env)) {
-    const status = getZhihuOAuthStatus(env);
-    return Response.json(
-      { configured: false, error: "Zhihu OAuth is not configured.", missingEnv: status.missingEnv },
-      { status: 503, headers: clearHeaders },
-    );
+    const headers = new Headers(clearHeaders);
+    headers.set("Location", "/login?zhihu_oauth=unconfigured");
+    return new Response(null, { status: 302, headers });
   }
 
   const reqUrl = new URL(req.url);
   const providerError = reqUrl.searchParams.get("error");
   if (providerError) {
-    return Response.json(
-      { error: `Zhihu authorization declined: ${providerError}` },
-      { status: 400, headers: clearHeaders },
-    );
+    const reason = classifyProviderErrorReason(providerError, reqUrl.searchParams.get("error_description"));
+    return zhihuErrorRedirect(reason, clearHeaders);
   }
 
   const stateParam = reqUrl.searchParams.get("state");
   const codeParam = reqUrl.searchParams.get("code");
   const rawCookie = readCookieFromHeader(req.headers.get("cookie"), ZHIHU_STATE_COOKIE);
-  const cookieState = decodeZhihuStateCookie(rawCookie);
+  const cookieState = decodeZhihuStateCookie(rawCookie, Date.now(), env);
 
   if (!cookieState || !verifyZhihuState(stateParam, cookieState.state)) {
-    return Response.json(
-      { error: "Invalid or expired OAuth state parameter." },
-      { status: 400, headers: clearHeaders },
-    );
+    return zhihuErrorRedirect("invalid_state", clearHeaders);
   }
   if (!codeParam || !codeParam.trim()) {
-    return Response.json(
-      { error: "Missing OAuth authorization code." },
-      { status: 400, headers: clearHeaders },
-    );
+    return zhihuErrorRedirect("missing_code", clearHeaders);
   }
 
   let profile: ZhihuUserProfile;
@@ -457,8 +537,7 @@ export async function handleZhihuCallback(
     const tokenRes = await exchangeZhihuCodeForToken(codeParam, fetchImpl, env);
     profile = await fetchZhihuUserProfile(tokenRes.accessToken, fetchImpl, env);
   } catch (err) {
-    const message = err instanceof Error ? err.message : "Zhihu OAuth upstream exchange failed.";
-    return Response.json({ error: message }, { status: 502, headers: clearHeaders });
+    return zhihuErrorRedirect(classifyUpstreamErrorReason(err), clearHeaders);
   }
 
   const user = upsertZhihuUser(profile);
@@ -471,7 +550,7 @@ export async function handleZhihuCallback(
       "Cache-Control": "no-store",
     },
   });
-  const authed = withAuthCookie(redirect, token, true);
+  const authed = withAuthCookie(redirect, token, true, req);
   const finalHeaders = new Headers(authed.headers);
   finalHeaders.append("Set-Cookie", clearZhihuStateSetCookie());
   return new Response(null, { status: 302, headers: finalHeaders });

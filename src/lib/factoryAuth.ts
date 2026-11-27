@@ -286,6 +286,99 @@ export const DEMO_FACTORIES = {
 
 export const DEMO_FACTORY_PASS = "Foshan2026!";
 
+export const DEMO_FACTORY_PROTECTED_ERROR =
+  "演示工厂为只读保护模式，成员与基础资料不可修改（如需体验完整管理权限请新建独立工厂账号）";
+
+export const PROTECTED_DEMO_FACTORY_IDS = new Set<string>([
+  DEMO_FACTORIES.muyu.id,
+  DEMO_FACTORIES.jiangxin.id,
+  "fac_foshan_yajie",
+]);
+
+export const DEMO_RESETTABLE_ORDER_IDS = new Set<string>([
+  "ord_muyu_sg_01",
+  "ord_muyu_grp_02",
+  "ord_muyu_us_03",
+  "ord_muyu_cn_04",
+  "ord_jiangxin_au_01",
+]);
+
+/** 判断是否为受只读保护的预置演示工厂（防止评委误改成员或篡改工厂档案）。 */
+export function isProtectedDemoFactory(factoryId: string | null | undefined): boolean {
+  if (!factoryId) return false;
+  return PROTECTED_DEMO_FACTORY_IDS.has(factoryId) || factoryId.startsWith("fac_demo_");
+}
+
+/** 判断订单是否允许评委一键重置演示阶段（覆盖预置演示单与评委隔离演示单）。 */
+export function isResettableDemoOrder(orderId: string | null | undefined): boolean {
+  if (!orderId) return false;
+  return DEMO_RESETTABLE_ORDER_IDS.has(orderId) || orderId.startsWith("ord_judge_");
+}
+
+const DEMO_SG_ORDER_CUTLIST: CutlistSummary = {
+  boardCount: 24,
+  utilizationPct: 88.6,
+  boardSpec: "ENF 级 18mm 实木多层板（北欧白橡直纹）+ 9mm 背板",
+  hardwareSummary: "百隆快装缓冲铰链 × 32 · 悍高三节静音轨 × 10 · 实木拉手 × 14",
+  packagingNote: "按户贴 SG-TENGAH-A 唛头，床架/衣柜侧板加 ISPM-15 免熏蒸木架",
+  panels: [
+    { partCode: "WDR-SIDE-L", partName: "主卧衣柜左侧板", material: "ENF 实木多层板 18mm", thicknessMm: 18, widthMm: 580, lengthMm: 2280, qty: 2, edgeBanding: "四边 1.0mm PUR", grainLock: true },
+    { partCode: "WDR-DOOR-01", partName: "主卧衣柜平板门", material: "ENF 实木多层板 18mm", thicknessMm: 18, widthMm: 448, lengthMm: 2240, qty: 4, edgeBanding: "四边 1.5mm PUR", grainLock: true },
+    { partCode: "WDR-SHELF", partName: "衣柜活动层板", material: "ENF 实木多层板 18mm", thicknessMm: 18, widthMm: 540, lengthMm: 864, qty: 6, edgeBanding: "前边 1.0mm PUR", grainLock: false },
+    { partCode: "BED-HEAD", partName: "适老高箱床靠背板", material: "北美白橡直拼板 25mm", thicknessMm: 25, widthMm: 1580, lengthMm: 1020, qty: 1, edgeBanding: "圆角 R8 实木封边", grainLock: true },
+    { partCode: "NS-BODY", partName: "床头柜箱体侧板", material: "ENF 实木多层板 18mm", thicknessMm: 18, widthMm: 400, lengthMm: 480, qty: 4, edgeBanding: "四边 1.0mm PUR", grainLock: true },
+  ],
+};
+
+/** 为独立评委会话生成专属的佛山木语厂演示排产单（ord_judge_<8-hex>），确保多评委推进阶段互不干扰。 */
+export function createJudgeDemoFactoryOrder(
+  designId: string,
+  judgeSuffix: string,
+): { orderId: string; rfqNo: string } {
+  ensureDemoFactoryAccounts();
+  const cleanSuffix = judgeSuffix.toLowerCase().replace(/[^a-f0-9]/g, "").slice(0, 8) || crypto.randomBytes(4).toString("hex");
+  const orderId = `ord_judge_${cleanSuffix}`;
+  const rfqNo = `RFQ-JUDGE-${cleanSuffix.toUpperCase()}`;
+  const conn = db();
+  const t0 = new Date(Date.now() - 2 * 86_400_000).toISOString();
+  const t1 = new Date().toISOString();
+
+  transaction(conn, () => {
+    conn
+      .prepare(
+        `INSERT OR REPLACE INTO factory_orders
+         (id, factory_id, design_id, rfq_no, group_id, title, destination_country, item_count, amount_cny, stage, eta_days, cutlist_summary, updated_at, created_at)
+         VALUES (?, ?, ?, ?, NULL, ?, 'SG', 11, 26800, 'cutting', 14, ?, ?, ?)`,
+      )
+      .run(
+        orderId,
+        DEMO_FACTORIES.muyu.id,
+        designId,
+        rfqNo,
+        `SG · 登加 BTO 4-Room 评委专属演示批次 (${cleanSuffix.toUpperCase()})`,
+        JSON.stringify(DEMO_SG_ORDER_CUTLIST),
+        t1,
+        t0,
+      );
+    conn
+      .prepare(
+        `INSERT OR IGNORE INTO factory_order_events
+         (id, order_id, actor_user_id, actor_name, actor_role, from_stage, to_stage, note, created_at)
+         VALUES (?, ?, 'u_foshan_boss', '厂长·陈志明', 'owner', NULL, 'confirmed', ?, ?)`,
+      )
+      .run(`ev_${orderId}_a`, orderId, "评委专属演示单已确认接单，已核对新加坡含水率 10–12% 与适老坐高 ≥45cm 工艺单。", t0);
+    conn
+      .prepare(
+        `INSERT OR IGNORE INTO factory_order_events
+         (id, order_id, actor_user_id, actor_name, actor_role, from_stage, to_stage, note, created_at)
+         VALUES (?, ?, 'u_foshan_prod', '拆单排产·黄师傅', 'production', 'confirmed', 'cutting', ?, ?)`,
+      )
+      .run(`ev_${orderId}_b`, orderId, "CNC 电子开料锯已排机，24 张 ENF 实木多层板套料利用率 88.6%，等待推进封边打孔。", t1);
+  });
+
+  return { orderId, rfqNo };
+}
+
 /** 幂等初始化 2 家佛山演示工厂、4 个演示账号与逼真的初始排产履约订单（新库/评委体验零配置开箱即用） */
 export function ensureDemoFactoryAccounts(): void {
   const conn = db();
@@ -296,6 +389,9 @@ export function ensureDemoFactoryAccounts(): void {
     `INSERT OR IGNORE INTO factories (id, slug, name, catalog_key, city, specialties, supported_ports, lead_days, moq_cny, status, created_at)
      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'active', ?)`,
   );
+  const reactivateFactory = conn.prepare(
+    "UPDATE factories SET status = 'active' WHERE id = ? AND status != 'active'",
+  );
   const findUser = conn.prepare("SELECT id FROM users WHERE username = ?");
   const insertUser = conn.prepare(
     `INSERT OR IGNORE INTO users (id, username, password_hash, display_name, role, auth_provider, created_at)
@@ -304,6 +400,9 @@ export function ensureDemoFactoryAccounts(): void {
   const insertMember = conn.prepare(
     `INSERT OR IGNORE INTO factory_members (id, factory_id, user_id, role, title, status, created_at)
      VALUES (?, ?, ?, ?, ?, 'active', ?)`,
+  );
+  const reactivateMember = conn.prepare(
+    "UPDATE factory_members SET status = 'active' WHERE factory_id = ? AND user_id = ? AND status != 'active'",
   );
 
   for (const fac of [DEMO_FACTORIES.muyu, DEMO_FACTORIES.jiangxin]) {
@@ -319,6 +418,7 @@ export function ensureDemoFactoryAccounts(): void {
       fac.moqCny,
       nowIso,
     );
+    reactivateFactory.run(fac.id);
 
     for (const acc of fac.accounts) {
       let row = findUser.get(acc.username) as { id?: string } | undefined;
@@ -329,9 +429,22 @@ export function ensureDemoFactoryAccounts(): void {
       }
       if (row?.id) {
         insertMember.run(`fm_${fac.id}_${acc.username}`, fac.id, String(row.id), acc.role, acc.title, nowIso);
+        reactivateMember.run(fac.id, String(row.id));
       }
     }
   }
+
+  // 防御性自愈：确保所有预置演示账号（含 foshan_boss / foshan_quote / foshan_prod / foshan_b_boss / yajie_boss）均处于 active 状态
+  conn
+    .prepare(
+      `UPDATE factory_members
+       SET status = 'active'
+       WHERE status != 'active'
+         AND user_id IN (
+           SELECT id FROM users WHERE username IN ('foshan_boss', 'foshan_quote', 'foshan_prod', 'foshan_b_boss', 'yajie_boss')
+         )`,
+    )
+    .run();
 
   // 幂等补齐演示排产订单（仅当该工厂还没有任何 factory_orders 记录时写入）
   const orderCount = conn.prepare("SELECT COUNT(*) AS n FROM factory_orders WHERE factory_id = ?");
@@ -727,7 +840,10 @@ export function listFactoryMembers(factoryId: string): FactoryMemberRecord[] {
 export function createFactoryMember(
   factoryId: string,
   input: { username: string; password?: string; displayName?: string; role: FactoryRole; title?: string },
-): { ok: true; member: FactoryMemberRecord; initialCredentials: { username: string; password: string } } | { ok: false; status: 400 | 409; error: string } {
+): { ok: true; member: FactoryMemberRecord; initialCredentials: { username: string; password: string } } | { ok: false; status: 400 | 403 | 409; error: string } {
+  if (isProtectedDemoFactory(factoryId)) {
+    return { ok: false, status: 403, error: DEMO_FACTORY_PROTECTED_ERROR };
+  }
   const rawUser = input.username.trim();
   const username = rawUser.toLowerCase();
   if (!USERNAME_RE.test(rawUser)) {
@@ -788,7 +904,7 @@ export function updateFactoryMember(
   factoryId: string,
   memberId: string,
   patch: { role?: FactoryRole; status?: "active" | "disabled"; title?: string },
-): { ok: true; member: FactoryMemberRecord } | { ok: false; status: 400 | 404 | 409; error: string } {
+): { ok: true; member: FactoryMemberRecord } | { ok: false; status: 400 | 403 | 404 | 409; error: string } {
   const conn = db();
   const row = conn
     .prepare(
@@ -800,6 +916,9 @@ export function updateFactoryMember(
     .get(memberId, factoryId) as Record<string, unknown> | undefined;
   if (!row) {
     return { ok: false, status: 404, error: "成员不存在或不属于本工厂。" };
+  }
+  if (isProtectedDemoFactory(factoryId)) {
+    return { ok: false, status: 403, error: DEMO_FACTORY_PROTECTED_ERROR };
   }
 
   const curRole: FactoryRole = isFactoryRole(row.role) ? row.role : "production";
@@ -843,13 +962,16 @@ export function updateFactoryMember(
 export function deleteFactoryMember(
   factoryId: string,
   memberId: string,
-): { ok: true } | { ok: false; status: 404 | 409; error: string } {
+): { ok: true } | { ok: false; status: 403 | 404 | 409; error: string } {
   const conn = db();
   const row = conn
     .prepare("SELECT id, role, status FROM factory_members WHERE id = ? AND factory_id = ?")
     .get(memberId, factoryId) as { id?: string; role?: string; status?: string } | undefined;
   if (!row?.id) {
     return { ok: false, status: 404, error: "成员不存在或不属于本工厂。" };
+  }
+  if (isProtectedDemoFactory(factoryId)) {
+    return { ok: false, status: 403, error: DEMO_FACTORY_PROTECTED_ERROR };
   }
   if (row.role === "owner" && row.status === "active" && countActiveOwners(factoryId) <= 1) {
     return { ok: false, status: 409, error: "无法移除最后一位在职厂长 / 管理员（owner）。" };
@@ -868,7 +990,10 @@ export function updateFactoryProfile(
     specialties?: string[];
     supportedPorts?: string[];
   },
-): { ok: true; factory: FactoryRecord } | { ok: false; status: 400 | 404; error: string } {
+): { ok: true; factory: FactoryRecord } | { ok: false; status: 400 | 403 | 404; error: string } {
+  if (isProtectedDemoFactory(factoryId)) {
+    return { ok: false, status: 403, error: DEMO_FACTORY_PROTECTED_ERROR };
+  }
   const current = getFactoryById(factoryId);
   if (!current) return { ok: false, status: 404, error: "工厂不存在。" };
 
@@ -1027,6 +1152,57 @@ export async function advanceFactoryOrderStage(
     await updateDesign(String(row.design_id), (d) => ({
       ...d,
       order: { ...(d.order ?? {}), [milestone]: today },
+    })).catch(() => {});
+  }
+
+  const updated = getFactoryOrderForTenant(factoryId, orderId)!;
+  const event = updated.events.find((e) => e.id === eventId) ?? updated.events[0];
+  return { ok: true, order: updated, event };
+}
+
+/** 重置演示/评委隔离订单回到「开料下料（cutting）」阶段，确保多评委可反复演示「开料下料 → 封边打孔」流程。 */
+export async function resetDemoFactoryOrder(
+  factoryId: string,
+  orderId: string,
+  actor: { userId: string; displayName: string; role: FactoryRole },
+): Promise<{ ok: true; order: FactoryOrderPublic; event: FactoryOrderEventRecord } | { ok: false; status: 403 | 404; error: string }> {
+  const conn = db();
+  const row = conn
+    .prepare("SELECT id, factory_id, design_id, stage, destination_country FROM factory_orders WHERE id = ? AND factory_id = ?")
+    .get(orderId, factoryId) as { id?: string; factory_id?: string; design_id?: string | null; stage?: string; destination_country?: string } | undefined;
+  if (!row?.id) {
+    return { ok: false, status: 404, error: "生产订单不存在或不属于本工厂。" };
+  }
+  if (!isResettableDemoOrder(orderId)) {
+    return { ok: false, status: 403, error: "仅预置演示单或评委隔离演示单支持一键重置演示阶段。" };
+  }
+
+  const fromStage = row.stage ? String(row.stage) : "cutting";
+  const targetStage: FactoryOrderStage = "cutting";
+  const nowIso = new Date().toISOString();
+  const eventId = `ev_${crypto.randomBytes(6).toString("hex")}`;
+  const note = `演示阶段已由 ${actor.displayName} 重置回「${stageLabelForOrder(targetStage, row.destination_country)}」，可供继续演示工序推进。`;
+
+  transaction(conn, () => {
+    conn
+      .prepare("UPDATE factory_orders SET stage = ?, updated_at = ? WHERE id = ? AND factory_id = ?")
+      .run(targetStage, nowIso, orderId, factoryId);
+    conn
+      .prepare(
+        `INSERT INTO factory_order_events (id, order_id, actor_user_id, actor_name, actor_role, from_stage, to_stage, note, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      )
+      .run(eventId, orderId, actor.userId, actor.displayName, actor.role, fromStage, targetStage, note, nowIso);
+  });
+
+  if (row.design_id) {
+    const today = nowIso.slice(0, 10);
+    await updateDesign(String(row.design_id), (d) => ({
+      ...d,
+      order: {
+        ...(d.order?.deposit ? { deposit: d.order.deposit } : { deposit: today }),
+        production: today,
+      },
     })).catch(() => {});
   }
 

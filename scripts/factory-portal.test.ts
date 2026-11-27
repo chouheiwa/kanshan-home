@@ -260,11 +260,72 @@ test("3-Role RBAC exact allow/403 matrix + member CRUD + last-owner guard + disa
     assert.ok(!csvText.includes(pii), `cutlist CSV leaked PII: ${pii}`);
   }
 
-  // 4. owner：成员增/改角色/停用/移除 + 最后一位 owner 保护 + 工厂档案更新
-  const listRes = await membersGET(new Request("http://localhost/api/factory/members", { headers: { cookie: bossCookie } }));
+  // 4. 演示工厂只读防篡改保护（fac_foshan_muyu 成员增删改与档案修改均返回 403）
+  const demoListRes = await membersGET(new Request("http://localhost/api/factory/members", { headers: { cookie: bossCookie } }));
+  assert.equal(demoListRes.status, 200);
+  const { members: demoMembers } = await demoListRes.json();
+  const demoBossMember = demoMembers.find((m: { username: string }) => m.username === "foshan_boss");
+  assert.ok(demoBossMember);
+  assert.equal(
+    (await membersPOST(
+      new Request("http://localhost/api/factory/members", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", cookie: bossCookie },
+        body: JSON.stringify({ username: "demo_blocked_user", role: "estimator", password: "NewMember2026!" }),
+      }),
+    )).status,
+    403,
+  );
+  assert.equal(
+    (await memberPATCH(
+      new Request(`http://localhost/api/factory/members/${demoBossMember.id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json", cookie: bossCookie },
+        body: JSON.stringify({ status: "disabled" }),
+      }),
+      { params: Promise.resolve({ memberId: demoBossMember.id }) },
+    )).status,
+    403,
+  );
+  assert.equal(
+    (await memberDELETE(
+      new Request(`http://localhost/api/factory/members/${demoBossMember.id}`, { method: "DELETE", headers: { cookie: bossCookie } }),
+      { params: Promise.resolve({ memberId: demoBossMember.id }) },
+    )).status,
+    403,
+  );
+  assert.equal(
+    (await profilePATCH(
+      new Request("http://localhost/api/factory/profile", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json", cookie: bossCookie },
+        body: JSON.stringify({ name: "被篡改厂名" }),
+      }),
+    )).status,
+    403,
+  );
+
+  // 5. 新建独立非演示工厂 owner：完整成员增/改角色/停用/移除 + 最后一位 owner 保护（409）+ 工厂档案更新
+  const customRegRes = await factoryRegisterPOST(
+    new Request("http://localhost/api/factory/auth/register", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        factoryName: "佛山高明·臻品实木工坊",
+        city: "佛山高明",
+        username: "gaoming_owner",
+        password: "Password2026!",
+        displayName: "吴厂长",
+      }),
+    }),
+  );
+  assert.equal(customRegRes.status, 201);
+  const customBossCookie = (customRegRes.headers.get("set-cookie") ?? "").split(";")[0];
+
+  const listRes = await membersGET(new Request("http://localhost/api/factory/members", { headers: { cookie: customBossCookie } }));
   assert.equal(listRes.status, 200);
   const { members: initialMembers } = await listRes.json();
-  const bossMember = initialMembers.find((m: { username: string }) => m.username === "foshan_boss");
+  const bossMember = initialMembers.find((m: { username: string }) => m.username === "gaoming_owner");
   assert.ok(bossMember);
 
   // 禁止停用、降权或删除最后一位在职 owner（409）
@@ -272,7 +333,7 @@ test("3-Role RBAC exact allow/403 matrix + member CRUD + last-owner guard + disa
     (await memberPATCH(
       new Request(`http://localhost/api/factory/members/${bossMember.id}`, {
         method: "PATCH",
-        headers: { "Content-Type": "application/json", cookie: bossCookie },
+        headers: { "Content-Type": "application/json", cookie: customBossCookie },
         body: JSON.stringify({ status: "disabled" }),
       }),
       { params: Promise.resolve({ memberId: bossMember.id }) },
@@ -283,7 +344,7 @@ test("3-Role RBAC exact allow/403 matrix + member CRUD + last-owner guard + disa
     (await memberPATCH(
       new Request(`http://localhost/api/factory/members/${bossMember.id}`, {
         method: "PATCH",
-        headers: { "Content-Type": "application/json", cookie: bossCookie },
+        headers: { "Content-Type": "application/json", cookie: customBossCookie },
         body: JSON.stringify({ role: "estimator" }),
       }),
       { params: Promise.resolve({ memberId: bossMember.id }) },
@@ -292,7 +353,7 @@ test("3-Role RBAC exact allow/403 matrix + member CRUD + last-owner guard + disa
   );
   assert.equal(
     (await memberDELETE(
-      new Request(`http://localhost/api/factory/members/${bossMember.id}`, { method: "DELETE", headers: { cookie: bossCookie } }),
+      new Request(`http://localhost/api/factory/members/${bossMember.id}`, { method: "DELETE", headers: { cookie: customBossCookie } }),
       { params: Promise.resolve({ memberId: bossMember.id }) },
     )).status,
     409,
@@ -302,7 +363,7 @@ test("3-Role RBAC exact allow/403 matrix + member CRUD + last-owner guard + disa
   const addRes = await membersPOST(
     new Request("http://localhost/api/factory/members", {
       method: "POST",
-      headers: { "Content-Type": "application/json", cookie: bossCookie },
+      headers: { "Content-Type": "application/json", cookie: customBossCookie },
       body: JSON.stringify({ username: "muyu_qc_new", displayName: "质检员·李工", role: "estimator", password: "NewMember2026!" }),
     }),
   );
@@ -315,7 +376,7 @@ test("3-Role RBAC exact allow/403 matrix + member CRUD + last-owner guard + disa
   const patchRole = await memberPATCH(
     new Request(`http://localhost/api/factory/members/${added.member.id}`, {
       method: "PATCH",
-      headers: { "Content-Type": "application/json", cookie: bossCookie },
+      headers: { "Content-Type": "application/json", cookie: customBossCookie },
       body: JSON.stringify({ role: "production", status: "disabled" }),
     }),
     { params: Promise.resolve({ memberId: added.member.id }) },
@@ -326,7 +387,7 @@ test("3-Role RBAC exact allow/403 matrix + member CRUD + last-owner guard + disa
 
   assert.equal(
     (await memberDELETE(
-      new Request(`http://localhost/api/factory/members/${added.member.id}`, { method: "DELETE", headers: { cookie: bossCookie } }),
+      new Request(`http://localhost/api/factory/members/${added.member.id}`, { method: "DELETE", headers: { cookie: customBossCookie } }),
       { params: Promise.resolve({ memberId: added.member.id }) },
     )).status,
     200,
@@ -336,7 +397,7 @@ test("3-Role RBAC exact allow/403 matrix + member CRUD + last-owner guard + disa
   const profRes = await profilePATCH(
     new Request("http://localhost/api/factory/profile", {
       method: "PATCH",
-      headers: { "Content-Type": "application/json", cookie: bossCookie },
+      headers: { "Content-Type": "application/json", cookie: customBossCookie },
       body: JSON.stringify({ leadDays: 16, moqCny: 12000, supportedPorts: ["SG", "AU", "US"] }),
     }),
   );

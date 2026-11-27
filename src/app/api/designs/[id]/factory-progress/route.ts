@@ -3,9 +3,9 @@
 import { db } from "@/lib/db";
 import {
   ensureDemoFactoryAccounts,
-  FACTORY_ORDER_STAGE_LABELS,
   FACTORY_ORDER_STAGES,
   isFactoryOrderStage,
+  stageLabelForOrder,
   type CutlistSummary,
   type FactoryOrderStage,
 } from "@/lib/factoryAuth";
@@ -21,6 +21,14 @@ export type HomeownerFactoryEvent = {
   createdAt: string;
 };
 
+export type HomeownerFactoryCutlistSummary = {
+  boardCount: number;
+  utilizationPct: number;
+  boardSpec: string;
+  hardwareSummary: string;
+  packagingNote: string;
+};
+
 export type HomeownerFactoryOrder = {
   orderId: string;
   rfqNo: string | null;
@@ -33,39 +41,37 @@ export type HomeownerFactoryOrder = {
   totalStages: number;
   etaDays: number | null;
   itemCount: number;
-  cutlistSummary: {
-    boardCount: number;
-    utilizationPct: number;
-    boardSpec: string;
-    hardwareSummary: string;
-    packagingNote: string;
-  };
+  cutlistSummary: HomeownerFactoryCutlistSummary | null;
   updatedAt: string;
   events: HomeownerFactoryEvent[];
 };
 
 const ALLOWED_ROLES = new Set(["owner", "estimator", "production"]);
 
-function sanitizeCutlist(raw: unknown): HomeownerFactoryOrder["cutlistSummary"] {
-  const fallback: HomeownerFactoryOrder["cutlistSummary"] = {
-    boardCount: 16,
-    utilizationPct: 86.5,
-    boardSpec: "ENF 级 18mm 实木多层板（白橡木饰面）",
-    hardwareSummary: "百隆缓冲铰链 · 三节静音导轨 · 防倾倒五金",
-    packagingNote: "出口五层瓦楞纸箱 + 珍珠棉护角 + ISPM-15 免熏蒸木架",
-  };
-  if (typeof raw !== "string" || !raw) return fallback;
+/** 仅透传真实的车间拆单套料指标；若工厂尚未回传或字段缺失，返回 null（绝不编造虚假板数或利用率）。 */
+function sanitizeCutlist(raw: unknown): HomeownerFactoryCutlistSummary | null {
+  if (typeof raw !== "string" || !raw.trim()) return null;
   try {
     const parsed = JSON.parse(raw) as Partial<CutlistSummary>;
+    if (
+      typeof parsed.boardCount !== "number" ||
+      !Number.isFinite(parsed.boardCount) ||
+      parsed.boardCount <= 0 ||
+      typeof parsed.utilizationPct !== "number" ||
+      !Number.isFinite(parsed.utilizationPct) ||
+      parsed.utilizationPct <= 0
+    ) {
+      return null;
+    }
     return {
-      boardCount: typeof parsed.boardCount === "number" && parsed.boardCount > 0 ? parsed.boardCount : fallback.boardCount,
-      utilizationPct: typeof parsed.utilizationPct === "number" && parsed.utilizationPct > 0 ? parsed.utilizationPct : fallback.utilizationPct,
-      boardSpec: typeof parsed.boardSpec === "string" && parsed.boardSpec ? parsed.boardSpec : fallback.boardSpec,
-      hardwareSummary: typeof parsed.hardwareSummary === "string" && parsed.hardwareSummary ? parsed.hardwareSummary : fallback.hardwareSummary,
-      packagingNote: typeof parsed.packagingNote === "string" && parsed.packagingNote ? parsed.packagingNote : fallback.packagingNote,
+      boardCount: parsed.boardCount,
+      utilizationPct: parsed.utilizationPct,
+      boardSpec: typeof parsed.boardSpec === "string" ? parsed.boardSpec.trim() : "",
+      hardwareSummary: typeof parsed.hardwareSummary === "string" ? parsed.hardwareSummary.trim() : "",
+      packagingNote: typeof parsed.packagingNote === "string" ? parsed.packagingNote.trim() : "",
     };
   } catch {
-    return fallback;
+    return null;
   }
 }
 
@@ -73,6 +79,7 @@ type OrderRow = {
   id: string;
   rfq_no: string | null;
   title: string;
+  destination_country: string | null;
   factory_name: string;
   factory_city: string | null;
   stage: string;
@@ -99,7 +106,7 @@ export async function GET(req: Request, ctx: { params: Promise<{ id: string }> }
   // 1. 直接按 design_id 关联的佛山工厂排产单
   let rows = conn
     .prepare(
-      `SELECT fo.id, fo.rfq_no, fo.title, f.name AS factory_name, f.city AS factory_city,
+      `SELECT fo.id, fo.rfq_no, fo.title, fo.destination_country, f.name AS factory_name, f.city AS factory_city,
               fo.stage, fo.eta_days, fo.item_count, fo.cutlist_summary, fo.updated_at
        FROM factory_orders fo
        JOIN factories f ON f.id = fo.factory_id
@@ -108,7 +115,7 @@ export async function GET(req: Request, ctx: { params: Promise<{ id: string }> }
     )
     .all(id) as unknown as OrderRow[];
 
-  // 2. 若未直接关联，则检查该方案所属同楼盘拼单组（group_members / group_orders）的工厂排产单
+  // 2. 若未直接关联，仅查询当前方案/房屋已显式加入（group_members）的拼单组排产单，严禁向非成员泄露同楼盘其他拼单
   if (rows.length === 0) {
     const groupIds = new Set<string>();
     const memberRows = (
@@ -120,22 +127,12 @@ export async function GET(req: Request, ctx: { params: Promise<{ id: string }> }
       if (r.group_id) groupIds.add(String(r.group_id));
     }
 
-    const estateId = design.estateId ?? home?.estateId;
-    if (estateId) {
-      const estateGroups = conn
-        .prepare("SELECT id FROM group_orders WHERE estate_id = ?")
-        .all(estateId) as { id?: string }[];
-      for (const g of estateGroups) {
-        if (g.id) groupIds.add(String(g.id));
-      }
-    }
-
     if (groupIds.size > 0) {
       const ids = [...groupIds];
       const placeholders = ids.map(() => "?").join(",");
       rows = conn
         .prepare(
-          `SELECT fo.id, fo.rfq_no, fo.title, f.name AS factory_name, f.city AS factory_city,
+          `SELECT fo.id, fo.rfq_no, fo.title, fo.destination_country, f.name AS factory_name, f.city AS factory_city,
                   fo.stage, fo.eta_days, fo.item_count, fo.cutlist_summary, fo.updated_at
            FROM factory_orders fo
            JOIN factories f ON f.id = fo.factory_id
@@ -150,7 +147,7 @@ export async function GET(req: Request, ctx: { params: Promise<{ id: string }> }
   if (rows.length === 0 && home?.isDemo) {
     rows = conn
       .prepare(
-        `SELECT fo.id, fo.rfq_no, fo.title, f.name AS factory_name, f.city AS factory_city,
+        `SELECT fo.id, fo.rfq_no, fo.title, fo.destination_country, f.name AS factory_name, f.city AS factory_city,
                 fo.stage, fo.eta_days, fo.item_count, fo.cutlist_summary, fo.updated_at
          FROM factory_orders fo
          JOIN factories f ON f.id = fo.factory_id
@@ -203,7 +200,7 @@ export async function GET(req: Request, ctx: { params: Promise<{ id: string }> }
       factoryName: String(r.factory_name),
       factoryCity: r.factory_city ? String(r.factory_city) : "佛山",
       stage,
-      stageLabel: FACTORY_ORDER_STAGE_LABELS[stage],
+      stageLabel: stageLabelForOrder(stage, r.destination_country),
       stageIndex,
       totalStages: FACTORY_ORDER_STAGES.length,
       etaDays: r.eta_days !== null && r.eta_days !== undefined ? Number(r.eta_days) : null,
