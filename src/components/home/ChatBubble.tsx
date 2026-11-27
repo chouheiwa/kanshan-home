@@ -5,6 +5,11 @@ import { Fragment, useEffect, useState } from "react";
 import { AI_DIVISION_POLICY } from "@/lib/home/anchors";
 import { parseInlineTokens, parseMarkdownBlocks } from "@/lib/home/markdown";
 import { isDomesticMarket } from "@/lib/home/markets";
+import {
+  decodeNumericGuardTrace,
+  NUMERIC_GUARD_TRACE_NAME,
+  type NumericGuardSummary,
+} from "@/lib/numericGuard";
 import { TOOL_LABEL } from "./i18n";
 import { gloss } from "./Gloss";
 import { Kanshan } from "./Kanshan";
@@ -93,21 +98,63 @@ function Working({ text, tools, since, lang, domestic = false }: { text: string;
   );
 }
 
-export function Bubble({ role, content, tools, lang, market, working, streaming, since, rooms, onlyLabel }: { role: "user" | "assistant"; content: string; tools?: ToolTrace[]; lang: Lang; market?: string; working?: string; streaming?: boolean; since?: number; rooms?: string[]; onlyLabel?: string }) {
+function formatNumericGuardBadge(guard: NumericGuardSummary, lang: Lang): string {
+  if (guard.correctedCount > 0) {
+    if (lang === "en") return `Engine Values Corrected (${guard.correctedCount})`;
+    if (lang === "ja") return `エンジン数値補正済 (${guard.correctedCount} 件)`;
+    if (lang === "zh-Hant") return `引擎數值已糾偏 (${guard.correctedCount} 處)`;
+    return `引擎数值已纠偏 (${guard.correctedCount} 处)`;
+  }
+  if (lang === "en") return `Numeric Consistency ✓ (${guard.matchedCount}/${guard.checkedCount})`;
+  if (lang === "ja") return `数値整合性検証 ✓ (${guard.matchedCount}/${guard.checkedCount})`;
+  if (lang === "zh-Hant") return `金額一致性校驗 ✓ (${guard.matchedCount}/${guard.checkedCount})`;
+  return `金额一致性校验 ✓ (${guard.matchedCount}/${guard.checkedCount})`;
+}
+
+export function Bubble({
+  role,
+  content,
+  tools,
+  numericGuard,
+  lang,
+  market,
+  working,
+  streaming,
+  since,
+  rooms,
+  onlyLabel,
+}: {
+  role: "user" | "assistant";
+  content: string;
+  tools?: ToolTrace[];
+  numericGuard?: NumericGuardSummary;
+  lang: Lang;
+  market?: string;
+  working?: string;
+  streaming?: boolean;
+  since?: number;
+  rooms?: string[];
+  onlyLabel?: string;
+}) {
   const domestic = isDomesticMarket(market);
-  const verifiedTools = role === "assistant" && !working && !streaming && tools && tools.length > 0 ? tools : null;
+  const guardTrace = tools?.find((x) => x.name === NUMERIC_GUARD_TRACE_NAME);
+  const resolvedGuard: NumericGuardSummary | null =
+    numericGuard ?? (guardTrace ? decodeNumericGuardTrace(guardTrace.summary) : null);
+  const visibleTools = tools?.filter((x) => x.name !== NUMERIC_GUARD_TRACE_NAME);
+  const verifiedTools = role === "assistant" && !working && !streaming && visibleTools && visibleTools.length > 0 ? visibleTools : null;
   const distinctToolLabels = verifiedTools
     ? [...new Set(verifiedTools.map((x) => toolLabelFor(x.name, lang, domestic)))]
     : [];
+  const activeGuard = resolvedGuard && resolvedGuard.checkedCount > 0 ? resolvedGuard : null;
 
   return (
     <div className={`bubble-row ${role}`}>
       {role === "assistant" && <Kanshan mood={working ? "working" : "idle"} size={34} className="avatar" />}
       <div className={`bubble ${role}`}>
         {rooms && rooms.length > 0 && <span className="bubble-scope">{onlyLabel} · {rooms.join(lang === "en" ? ", " : "、")}</span>}
-        {tools && tools.length > 0 && (
+        {visibleTools && visibleTools.length > 0 && (
           <div className="tools">
-            {tools.map((x, i) => (
+            {visibleTools.map((x, i) => (
               <span key={i} className={`tool ${x.ok ? "" : "fail"}`} title={x.summary}>
                 {toolLabelFor(x.name, lang, domestic)}
                 {x.summary && SHOW_SUMMARY.includes(x.name) ? ` · ${x.summary}` : ""}
@@ -115,25 +162,50 @@ export function Bubble({ role, content, tools, lang, market, working, streaming,
             ))}
           </div>
         )}
-        {content ? <Markdownish text={content} lang={role === "assistant" && !domestic ? lang : undefined} /> : working ? <Working text={working} tools={tools} since={since} lang={lang} domestic={domestic} /> : null}
-        {verifiedTools && (
+        {content ? <Markdownish text={content} lang={role === "assistant" && !domestic ? lang : undefined} /> : working ? <Working text={working} tools={visibleTools} since={since} lang={lang} domestic={domestic} /> : null}
+        {(verifiedTools || activeGuard) && (
           <details className="ai-trust-audit" data-testid="ai-trust-audit">
             <summary className="ai-trust-summary">
               <span className="ai-trust-badge">✓ {AI_DIVISION_POLICY.badge[lang]}</span>
-              <span className="ai-trust-zero">{AI_DIVISION_POLICY.zeroHallucination[lang]}</span>
+              {activeGuard ? (
+                <span
+                  className="ai-trust-zero"
+                  data-testid="numeric-guard-badge"
+                  data-corrected={activeGuard.correctedCount}
+                >
+                  {formatNumericGuardBadge(activeGuard, lang)}
+                </span>
+              ) : (
+                <span className="ai-trust-zero">{AI_DIVISION_POLICY.zeroHallucination[lang]}</span>
+              )}
             </summary>
             <div className="ai-trust-body">
-              <div className="ai-trust-row">
-                <span className="ai-trust-tag ai">{AI_DIVISION_POLICY.aiRoleLabel[lang]}</span>
-                <span>
-                  {AI_DIVISION_POLICY.aiRoleDesc[lang]}{" "}
-                  <b>{distinctToolLabels.join(lang === "en" ? ", " : "、")}</b>
-                </span>
-              </div>
+              {verifiedTools && (
+                <div className="ai-trust-row">
+                  <span className="ai-trust-tag ai">{AI_DIVISION_POLICY.aiRoleLabel[lang]}</span>
+                  <span>
+                    {AI_DIVISION_POLICY.aiRoleDesc[lang]}{" "}
+                    <b>{distinctToolLabels.join(lang === "en" ? ", " : "、")}</b>
+                  </span>
+                </div>
+              )}
               <div className="ai-trust-row">
                 <span className="ai-trust-tag engine">{AI_DIVISION_POLICY.engineRoleLabel[lang]}</span>
                 <span>{AI_DIVISION_POLICY.engineRoleDesc[lang]}</span>
               </div>
+              {activeGuard && (
+                <div className="ai-trust-row" data-testid="numeric-guard-detail">
+                  <span className="ai-trust-tag engine">
+                    {lang === "en" ? "Guard" : lang === "ja" ? "数値検証" : "数值护栏"}
+                  </span>
+                  <span>
+                    {formatNumericGuardBadge(activeGuard, lang)}
+                    {activeGuard.mismatches?.length
+                      ? ` · ${activeGuard.mismatches.map((m) => `${m.label}: ${m.found} → ${m.expected}`).join("；")}`
+                      : ""}
+                  </span>
+                </div>
+              )}
             </div>
           </details>
         )}

@@ -1,6 +1,6 @@
-// 看山師傅：家装智能体主循环。模型只负责理解需求和做决定，所有落地动作都经过工具。
+// 看山師傅：家装智能体主循环。模型只负责理解需求和做决定，所有落地动作与数字核验都经过确定性工具与护栏。
 import { chat, type Msg } from "./llm";
-import { TOOL_DEFS, runTool } from "./tools";
+import { runTool, selectToolsForTurn } from "./tools";
 import { findItem } from "../home/catalog";
 import { CN_NAME, findMarket } from "../home/markets";
 import { designFloorplan } from "../home/floorplan";
@@ -10,6 +10,14 @@ import { fmtArea, unitsOf } from "../home/units";
 import { glossaryPrompt } from "../home/glossary";
 import { northBrief } from "../home/north";
 import { needsPriceCheck, priceFooter } from "./priceCheck";
+import { consumeDailyLlmBudget } from "../zhihu";
+import {
+  encodeNumericGuardTrace,
+  extractMetricsFromAgentTool,
+  NUMERIC_GUARD_TRACE_NAME,
+  verifyAndGuardProseNumbers,
+  type AuthoritativeMetric,
+} from "../numericGuard";
 import type { AgentEvent, ChatArtifact, Design, Floorplan, Lang, ToolTrace } from "../home/types";
 
 const isCn = (code?: string | null) => String(code ?? "").trim().toUpperCase() === "CN";
@@ -208,6 +216,23 @@ export function validRooms(d: Design, rooms?: unknown): string[] | undefined {
   return out.length && out.length < ids.size ? out : undefined;
 }
 
+function formatVerifiedZhihuCitationsBlock(
+  quotes: Array<{ quote_zh: string; author: string; url: string }>,
+  lang: Lang,
+): string {
+  if (!quotes.length) return "";
+  const heading =
+    lang === "en"
+      ? "**From Zhihu (Verbatim Verified Experience)**"
+      : lang === "ja"
+      ? "**知乎コミュニティ実体験（原文照合済み）**"
+      : lang === "zh-Hant"
+      ? "**知乎過來人經驗參考（已逐字核對）**"
+      : "**知乎过来人经验参考（已逐字核对）**";
+  const lines = quotes.map((q) => `- “${q.quote_zh}” — @${q.author}（${q.url}）`);
+  return `${heading}\n${lines.join("\n")}`;
+}
+
 export async function runAgent(design: Design, userText: string, emit: (e: AgentEvent) => void, opts: { zhihu?: boolean; rooms?: string[]; signal?: AbortSignal } = {}): Promise<Design> {
   const d: Design = structuredClone(design);
   const rooms = validRooms(d, opts.rooms);
@@ -216,13 +241,19 @@ export async function runAgent(design: Design, userText: string, emit: (e: Agent
   const msgs: Msg[] = [{ role: "system", content: systemPrompt(d, rooms) }, ...history, { role: "user", content: turn }];
   const traces: ToolTrace[] = [];
   const artifacts: ChatArtifact[] = [];
+  const authoritativeMetrics: AuthoritativeMetric[] = [];
   let layoutChanged = false;
+  let llmBudgetExhausted = false;
   const ctx = { design: d, zhihuCalls: opts.zhihu === false ? 2 : 0, rooms };
   let finalText = "";
 
-  const tools = opts.zhihu === false ? TOOL_DEFS.filter((t) => t.function.name !== "zhihu_experience" && t.function.name !== "zhihu_perspectives") : TOOL_DEFS;
+  const tools = selectToolsForTurn(userText, d, { zhihu: opts.zhihu });
   for (let step = 0; step < MAX_STEPS; step++) {
     if (opts.signal?.aborted) throw new Error("Request cancelled.");
+    if (!consumeDailyLlmBudget(1).allowed) {
+      llmBudgetExhausted = true;
+      break;
+    }
     const res = await chat(msgs, tools, { signal: opts.signal, onDelta: (chunk) => emit({ type: "delta", content: chunk }) });
     if (!res.tool_calls?.length) {
       finalText = res.content?.trim() ?? "";
@@ -243,6 +274,9 @@ export async function runAgent(design: Design, userText: string, emit: (e: Agent
       }
       traces.push({ name: call.function.name, summary: out.summary, ok: out.ok });
       emit({ type: "tool", name: call.function.name, summary: out.summary, ok: out.ok });
+      if (out.ok) {
+        authoritativeMetrics.push(...extractMetricsFromAgentTool(call.function.name, out.data));
+      }
       const geometryEdit = ["place_item", "place_items", "auto_furnish", "move_item", "replace_item", "remove_item", "clear_room", "set_finishes", "apply_style_theme", "optimize_budget_sandbox"].includes(call.function.name);
       if (out.ok && (geometryEdit || ["set_market", "use_sample_floorplan", "draft_utilities", "set_electric_brief", "auto_heating", "set_room_tiling", "set_wall_tiling", "auto_tiling", "add_cabinet", "auto_cabinets", "set_room_ceiling", "set_feature_wall", "auto_ceiling_wall", "set_lighting_mood", "configure_opening", "auto_openings", "add_level_staircase", "plan_wall_demolition", "add_structural_element", "configure_floor_border_track", "review_reno_quote", "review_freight_quote", "set_household"].includes(call.function.name))) {
         emit({ type: "design", design: ctx.design });
@@ -262,43 +296,51 @@ export async function runAgent(design: Design, userText: string, emit: (e: Agent
     if (out?.ok) {
       traces.push({ name: "get_budget", summary: out.summary, ok: true });
       emit({ type: "tool", name: "get_budget", summary: out.summary, ok: true });
+      authoritativeMetrics.push(...extractMetricsFromAgentTool("get_budget", out.data));
       footer = priceFooter(d, d.lang);
     }
   }
 
-  // 步数用完还没收尾：不给工具，让模型根据已经做完的事写总结
+  // 步数用完或当日 LLM 预算耗尽还没收尾
   if (!finalText) {
     if (opts.signal?.aborted) throw new Error("Request cancelled.");
-    const priceNote = footer ? " The system has already checked the price and will append it to your reply, so do not say the price is missing or unknown, and do not repeat the total." : "";
-    msgs.push({ role: "user", content: `(System: step limit reached. Do not call tools. Summarise what you have done so far and what is left, following the reply rules.${priceNote})` });
-    finalText = (await chat(msgs, [], { signal: opts.signal, onDelta: (chunk) => emit({ type: "delta", content: chunk }) }).catch(() => ({ content: "" }))).content?.trim() || "…";
+    if (llmBudgetExhausted || !consumeDailyLlmBudget(1).allowed) {
+      finalText =
+        d.lang === "en"
+          ? "Today's public AI conversation budget has been reached. All deterministic layout, budget and compliance tools remain available in the side panels."
+          : "今日公网 AI 对话额度已达安全上限；所有确定性 3D 摆放、预算算账与合规清单面板仍可继续查看与导出。";
+    } else {
+      const priceNote = footer ? " The system has already checked the price and will append it to your reply, so do not say the price is missing or unknown, and do not repeat the total." : "";
+      msgs.push({ role: "user", content: `(System: step limit reached. Do not call tools. Summarise what you have done so far and what is left, following the reply rules.${priceNote})` });
+      finalText = (await chat(msgs, [], { signal: opts.signal, onDelta: (chunk) => emit({ type: "delta", content: chunk }) }).catch(() => ({ content: "" }))).content?.trim() || "…";
+    }
   }
 
-  // 知乎佐证兜底：设计有家具后，至少要有 2 条知乎经验（大陆查佛山直采与国内装修避坑，海外查海运/货代与工厂采购）。
-  // 不靠模型自觉：缺哪条就由系统去查，再让模型把引用写进回复。每份设计只补一次。
+  // 知乎佐证兜底：设计有家具后，补查知乎经验并以结构化引用块直接附加（严禁让 LLM 重写整段数字回复，防止篡改金额）
+  let zhihuBlock = "";
   if (opts.zhihu !== false && !opts.signal?.aborted && traces.some((trace) => trace.ok && (trace.name === "place_item" || trace.name === "place_items")) && d.placements.length > 0) {
     const needs = zhihuBackfillNeeds(d);
-    const added: string[] = [];
+    const addedQuotes: Array<{ quote_zh: string; author: string; url: string }> = [];
+    let backfillAttempts = 0;
+    const MAX_BACKFILL_ATTEMPTS = 2;
     for (const need of needs) {
-      for (const q of need.queries) {
-        ctx.zhihuCalls = Math.min(ctx.zhihuCalls, 1); // 系统补查，不占模型自己的额度
-        const out = await runTool("zhihu_experience", { query_zh: q, topic: need.topic }, ctx).catch(() => null);
-        if (!out?.ok || (out.data as { found?: boolean }).found === false) continue; // 没查到换一种说法，不计入工具记录
-        traces.push({ name: "zhihu_experience", summary: out.summary, ok: true });
-        emit({ type: "tool", name: "zhihu_experience", summary: out.summary, ok: true });
-        added.push(JSON.stringify(out.data));
-        break;
+      if (backfillAttempts >= MAX_BACKFILL_ATTEMPTS) break;
+      const firstQuery = need.queries[0];
+      if (!firstQuery) continue;
+      backfillAttempts += 1;
+      ctx.zhihuCalls = Math.min(ctx.zhihuCalls, 1);
+      const out = await runTool("zhihu_experience", { query_zh: firstQuery, topic: need.topic }, ctx).catch(() => null);
+      if (!out?.ok || (out.data as { found?: boolean }).found === false) continue;
+      traces.push({ name: "zhihu_experience", summary: out.summary, ok: true });
+      emit({ type: "tool", name: "zhihu_experience", summary: out.summary, ok: true });
+      const qData = out.data as { quote_zh?: string; author?: string; url?: string };
+      if (qData.quote_zh && qData.author && qData.url) {
+        addedQuotes.push({ quote_zh: qData.quote_zh, author: qData.author, url: qData.url });
       }
     }
-    if (added.length) {
+    if (addedQuotes.length) {
       emit({ type: "design", design: ctx.design });
-      msgs.push({ role: "assistant", content: finalText });
-      msgs.push({
-        role: "user",
-        content: `(System: here are verified first-hand quotes from Zhihu: ${added.join(" ")}. Rewrite your previous reply, keeping it the same, but add a short "From Zhihu" part that quotes each one briefly (translated) with the author's name. Do not call tools.)`,
-      });
-      const rewritten = (await chat(msgs, [], { signal: opts.signal }).catch(() => ({ content: "" }))).content?.trim();
-      if (rewritten) finalText = rewritten;
+      zhihuBlock = formatVerifiedZhihuCitationsBlock(addedQuotes, d.lang);
     }
   }
 
@@ -307,7 +349,24 @@ export async function runAgent(design: Design, userText: string, emit: (e: Agent
     artifacts.push(artifact);
     emit({ type: "artifact", artifact });
   }
+
+  // P0-6: 在所有 LLM 生成完成后，对自然语言文本执行确定性数值一致性核验与纠偏
+  if (authoritativeMetrics.length > 0 && finalText && finalText !== "…") {
+    const guard = verifyAndGuardProseNumbers(finalText, authoritativeMetrics);
+    finalText = guard.text;
+    if (guard.checkedCount > 0) {
+      const guardTrace: ToolTrace = {
+        name: NUMERIC_GUARD_TRACE_NAME,
+        summary: encodeNumericGuardTrace(guard),
+        ok: guard.passed,
+      };
+      traces.push(guardTrace);
+      emit({ type: "tool", name: guardTrace.name, summary: guardTrace.summary, ok: guardTrace.ok });
+    }
+  }
+
   if (footer) finalText = finalText && finalText !== "…" ? `${finalText}\n\n${footer}` : footer;
+  if (zhihuBlock) finalText = finalText && finalText !== "…" ? `${finalText}\n\n${zhihuBlock}` : zhihuBlock;
   d.messages = [...d.messages, { role: "user", content: userText, ...(rooms ? { rooms } : {}) }, { role: "assistant", content: finalText, tools: traces, artifacts }];
   emit({ type: "text", content: finalText });
   return d;
