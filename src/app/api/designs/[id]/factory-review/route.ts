@@ -1,4 +1,5 @@
-// 工厂评价提交：只有采用过该厂报价的方案能评，每方案每厂一条。
+// 工厂评价提交：只有采用过该厂报价的方案能评，每方案每厂一条；要求 C 端已登录防刷评。
+import { authRequiredResponse, resolveAuthSession } from "@/lib/auth";
 import { LIMITS, clientKey, limited } from "@/lib/rateLimit";
 import { ReviewError, submitReview } from "@/lib/home/factoryReviews";
 import { object } from "@/lib/home/importPlan";
@@ -7,6 +8,11 @@ import { assertDesignAccess } from "@/lib/session";
 
 export async function POST(req: Request, ctx: { params: Promise<{ id: string }> }) {
   const id = (await ctx.params).id;
+  if (!resolveAuthSession(req)) {
+    return authRequiredResponse("请先登录后再提交工厂验收评价。", {
+      action: "factory_review",
+    });
+  }
   const denied = await assertDesignAccess(req, id, "write");
   if (denied) return denied;
   const blocked = limited([LIMITS.create, clientKey(req)]);

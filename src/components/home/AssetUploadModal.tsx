@@ -16,6 +16,7 @@ import {
 } from "@/lib/home/customAssets";
 import { tr } from "@/lib/home/electric/labels";
 import type { Design, Floorplan, I18n, Lang } from "@/lib/home/types";
+import { useAuth } from "@/components/auth/AuthProvider";
 import { Icon } from "./ui";
 
 const L = {
@@ -80,6 +81,7 @@ type Props = {
 
 export function AssetUploadModal(props: Props) {
   const { designId, fp, customAssets, lang, locked } = props;
+  const { handleAuthRequired } = useAuth();
   const t = (x: I18n) => x[lang];
 
   const [tab, setTab] = useState<"texture" | "glb">(props.initialTab ?? "texture");
@@ -332,7 +334,17 @@ export function AssetUploadModal(props: Props) {
       fd.set("file", new File([blob], "texture.jpg", { type: "image/jpeg" }));
 
       const res = await fetch(`/api/designs/${designId}/assets`, { method: "POST", body: fd });
-      const data = await res.json();
+      const data = await res.json().catch(() => ({}));
+      if (
+        handleAuthRequired(res, data, {
+          actionLabel: "上传自定义展厅贴图",
+          onAuthed: () => {
+            void handleUploadTexture();
+          },
+        })
+      ) {
+        return;
+      }
       if (!res.ok) throw new Error(data.error ?? `HTTP ${res.status}`);
       props.onStateUpdated({ design: data.design, budget: data.budget, compliance: data.compliance });
       props.onClose();
@@ -397,7 +409,17 @@ export function AssetUploadModal(props: Props) {
       fd.set("file", glbFile);
 
       const res = await fetch(`/api/designs/${designId}/assets`, { method: "POST", body: fd });
-      const data = await res.json();
+      const data = await res.json().catch(() => ({}));
+      if (
+        handleAuthRequired(res, data, {
+          actionLabel: "上传自定义 .glb 3D 模型",
+          onAuthed: () => {
+            void handleUploadGlb();
+          },
+        })
+      ) {
+        return;
+      }
       if (!res.ok) throw new Error(data.error ?? `HTTP ${res.status}`);
       props.onStateUpdated({ design: data.design, budget: data.budget, compliance: data.compliance });
       props.onClose();

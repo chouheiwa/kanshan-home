@@ -6,6 +6,7 @@ import { T } from "./i18n";
 import { REVIEW_TAGS, type ReviewTag } from "@/lib/home/reviewTags";
 import type { FactoryStats } from "@/lib/home/factoryReviews";
 import type { Lang } from "@/lib/home/types";
+import { useAuth } from "@/components/auth/AuthProvider";
 
 const TAG_KEY: Record<ReviewTag, keyof typeof T> = {
   onTime: "tagOnTime", goodPack: "tagGoodPack", asDescribed: "tagAsDescribed", responsive: "tagResponsive", fairPrice: "tagFairPrice",
@@ -13,6 +14,7 @@ const TAG_KEY: Record<ReviewTag, keyof typeof T> = {
 
 export function FactoryReview({ designId, factory, lang, canReview }: { designId: string; factory: string; lang: Lang; canReview: boolean }) {
   const t = (k: keyof typeof T) => T[k][lang];
+  const { handleAuthRequired } = useAuth();
   const [stats, setStats] = useState<FactoryStats | null>(null);
   const [open, setOpen] = useState(false);
   const [rating, setRating] = useState(0);
@@ -34,7 +36,17 @@ export function FactoryReview({ designId, factory, lang, canReview }: { designId
     setError("");
     try {
       const r = await fetch(`/api/designs/${designId}/factory-review`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ factory, rating, tags, comment }) });
-      const j = await r.json();
+      const j = await r.json().catch(() => ({}));
+      if (
+        handleAuthRequired(r, j, {
+          actionLabel: t("submitReview"),
+          onAuthed: () => {
+            void submit();
+          },
+        })
+      ) {
+        return;
+      }
       if (!r.ok) throw new Error(j.error ?? `HTTP ${r.status}`);
       setDone(true);
       setOpen(false);

@@ -1,10 +1,11 @@
 // 本地装修公司报价核对：粘贴报价文字 → 解析 → 和按家具算出的电路方案逐类比对。最多保留 3 份（最新在前）。
+import { enforceAnonQuota } from "@/lib/anonQuota";
 import { LIMITS, clientKey, limited } from "@/lib/rateLimit";
 import { loadDesign, updateDesign } from "@/lib/home/store";
 import { NoVisionModel, parseRenoImage, parseRenoQuote, reviewForDesign } from "@/lib/home/renoQuoteParse";
 import { object } from "@/lib/home/importPlan";
 import { BodyTooLarge, readBody } from "@/lib/requestBody";
-import { assertDesignAccess } from "@/lib/session";
+import { assertDesignAccess, withSessionCookie } from "@/lib/session";
 import type { Design } from "@/lib/home/types";
 
 const listing = (d: Design) => (d.renoQuotes ?? []).map((q) => ({ quote: q, review: reviewForDesign(d, q) }));
@@ -39,6 +40,8 @@ export async function POST(req: Request, ctx: { params: Promise<{ id: string }> 
     return Response.json({ error: "Paste the quotation text (up to 12,000 characters) or attach a PNG / JPEG screenshot (up to 5 MB)." }, { status: e instanceof BodyTooLarge ? 413 : 400 });
   }
   if (!(await loadDesign(id))) return Response.json({ error: "not found" }, { status: 404 });
+  const quota = enforceAnonQuota(req, "quote_audit");
+  if (!quota.ok) return quota.response;
   let quote;
   try {
     quote = image ? await parseRenoImage(image) : await parseRenoQuote(text);
@@ -49,7 +52,8 @@ export async function POST(req: Request, ctx: { params: Promise<{ id: string }> 
   if (!quote.lines.length) return Response.json({ error: "No priced lines found in the quotation.", parser: quote.parser }, { status: 422 });
   const d = await updateDesign(id, (x) => ({ ...x, renoQuotes: [quote, ...(x.renoQuotes ?? [])].slice(0, 3) }));
   if (!d) return Response.json({ error: "not found" }, { status: 404 });
-  return Response.json({ quote, review: reviewForDesign(d, quote), quotes: listing(d) });
+  const res = Response.json({ quote, review: reviewForDesign(d, quote), quotes: listing(d) });
+  return quota.sess ? withSessionCookie(res, quota.sess, req) : res;
 }
 
 export async function DELETE(req: Request, ctx: { params: Promise<{ id: string }> }) {

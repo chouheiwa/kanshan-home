@@ -2,6 +2,7 @@
 
 import { useMemo, useState } from "react";
 import { Brand, Icon, LangSwitch, useLang } from "./ui";
+import { AccountMenu } from "@/components/auth/AccountMenu";
 import {
   filterHelpFeatures,
   HELP_CATEGORIES,
@@ -78,6 +79,7 @@ export default function HelpPage() {
 
           <div className="kh-nav-right">
             <LangSwitch lang={lang} onChange={setLang} />
+            <AccountMenu loginMode="link" />
             <a className="btn-pill ghost small kh-nav-login" href="/#projects">
               {t("navOpenStudio")}
             </a>

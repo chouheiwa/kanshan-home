@@ -6,6 +6,7 @@
 //   调用 POST /api/designs/[id]/rfq/issue 才签发 rfq_tokens 并推送至工厂工作台。
 import { useState } from "react";
 import type { Lang } from "@/lib/home/types";
+import { useAuth } from "@/components/auth/AuthProvider";
 import { CopyButton } from "./ExportActions";
 
 export type ExportRfqItem = {
@@ -86,6 +87,7 @@ export function ExportRfqSection({
   items: ExportRfqItem[];
   onRequireAuth?: (retry: () => Promise<void>) => void;
 }) {
+  const { handleAuthRequired } = useAuth();
   const [items, setItems] = useState<ExportRfqItem[]>(initialItems);
   const [busyNo, setBusyNo] = useState<string | null>(null);
   const [error, setError] = useState("");
@@ -108,8 +110,13 @@ export function ExportRfqSection({
           });
           return;
         }
-        const next = encodeURIComponent(location.pathname + location.search);
-        location.href = `/login?next=${next}&reason=private`;
+        handleAuthRequired(res, data, {
+          actionLabel: t("issueBtn"),
+          reason: t("loginHint"),
+          onAuthed: async () => {
+            await issueRfq(rfqNo);
+          },
+        });
         return;
       }
       if (!res.ok) {

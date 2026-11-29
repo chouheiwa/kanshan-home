@@ -5,9 +5,10 @@ import { listJobs, saveRenderArtifact } from "@/lib/home/aiRender/store";
 import { designFloorplan } from "@/lib/home/floorplan";
 import { object } from "@/lib/home/importPlan";
 import { loadDesign } from "@/lib/home/store";
+import { enforceAnonQuota } from "@/lib/anonQuota";
 import { LIMITS, clientKey, limited } from "@/lib/rateLimit";
 import { BodyTooLarge, readBody } from "@/lib/requestBody";
-import { assertDesignAccess } from "@/lib/session";
+import { assertDesignAccess, withSessionCookie } from "@/lib/session";
 
 export const runtime = "nodejs";
 
@@ -32,6 +33,10 @@ export async function POST(req: Request, ctx: { params: Promise<{ id: string }> 
   const fp = designFloorplan(d);
   const roomId = typeof body.roomId === "string" ? body.roomId : "";
   if (!fp.rooms.some((r) => r.id === roomId)) return Response.json({ error: "Unknown room" }, { status: 400 });
+
+  // L2 匿名渲染体验额度（与 /ai-render 合并赠送 1 次；第 2 次起返回 401 AUTH_REQUIRED）
+  const quota = enforceAnonQuota(req, "render");
+  if (!quota.ok) return quota.response;
 
   const rawQuality = typeof body.quality === "string" ? body.quality : "preview";
   const quality = rawQuality === "panorama" || rawQuality === "final" ? rawQuality : "preview";
@@ -72,7 +77,8 @@ export async function POST(req: Request, ctx: { params: Promise<{ id: string }> 
     providerLabel: out.providerLabel,
   });
 
-  return Response.json(record);
+  const res = Response.json(record);
+  return quota.sess ? withSessionCookie(res, quota.sess, req) : res;
 }
 
 export async function GET(req: Request, ctx: { params: Promise<{ id: string }> }) {

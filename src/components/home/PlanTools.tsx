@@ -57,6 +57,7 @@ import {
   type UtilityPoint,
 } from "@/lib/home/types";
 import { bigInputOf, bigUnit, fmtArea, fmtLen, fmtRoomLen, metresFromBig } from "@/lib/home/units";
+import { useAuth } from "@/components/auth/AuthProvider";
 import { ExportPlanButtons } from "./ExportActions";
 
 const copy = {
@@ -566,6 +567,7 @@ export function FloorplanImport({ lang, onClose, onSave, units = "metric" }: { l
   useEffect(() => () => { if (sourceImage && sourceImage.startsWith("blob:")) URL.revokeObjectURL(sourceImage); }, [sourceImage]);
 
   const [busy, setBusy] = useState(false);
+  const { handleAuthRequired } = useAuth();
   const [confirmed, setConfirmed] = useState(false);
   const [editDoors, setEditDoors] = useState(false);
   const [showDims, setShowDims] = useState(true);
@@ -707,7 +709,17 @@ export function FloorplanImport({ lang, onClose, onSave, units = "metric" }: { l
       // 英制用户填英尺，接口按米收
       if (width) query.set("width", units === "imperial" ? String(Math.round(metresFromBig(Number(width), "imperial") * 1000) / 1000) : width);
       const res = await fetch(`/api/floorplan/import?${query}`, { method: "POST", headers: { "Content-Type": "application/octet-stream" }, body: file });
-      const body = await res.json();
+      const body = await res.json().catch(() => ({}));
+      if (
+        handleAuthRequired(res, body, {
+          actionLabel: t("recognize"),
+          onAuthed: () => {
+            void recognize(form);
+          },
+        })
+      ) {
+        return;
+      }
       if (!res.ok) throw new Error(body.error);
       setPlan(body);
       setSourceImage(format === "png" ? URL.createObjectURL(file) : "");
@@ -798,7 +810,17 @@ export function FloorplanImport({ lang, onClose, onSave, units = "metric" }: { l
         headers: { "Content-Type": "application/octet-stream" },
         body: activeSheet.pngBlob,
       });
-      const body = await res.json();
+      const body = await res.json().catch(() => ({}));
+      if (
+        handleAuthRequired(res, body, {
+          actionLabel: t("autoRecognizePage"),
+          onAuthed: () => {
+            void autoRecognizeActiveSheet();
+          },
+        })
+      ) {
+        return;
+      }
       if (!res.ok) throw new Error(body.error);
       const normalized = validateImportedPlan({
         ...body,

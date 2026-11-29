@@ -27,6 +27,7 @@ import { listJobs } from "@/lib/home/aiRender/store"; // Stage 10
 import { LANGS, type Design, type Lang } from "@/lib/home/types";
 import { CopyButton, ExportPlanButtons, PrintButton, ShareButton } from "@/components/home/ExportActions";
 import { ExportRfqSection } from "@/components/home/ExportRfqSection";
+import { AccountMenu } from "@/components/auth/AccountMenu";
 import { PanoramaTour } from "@/components/home/PanoramaTour"; // Stage 7
 import { PublishToZhihu, ZhihuQuestions } from "@/components/home/ZhihuBits";
 import { FeedbackWidget } from "@/components/home/Feedback";
@@ -88,6 +89,8 @@ const L = {
   cadMenu: { en: "Drawings & CAD", "zh-Hans": "施工图 / CAD", "zh-Hant": "施工圖 / CAD", ja: "施工図・CAD" },
   tourHeading: { en: "720° Multi-Room Interactive Tour", "zh-Hans": "720° 多房间热点漫游", "zh-Hant": "720° 多房間熱點漫遊", ja: "720° マルチルーム体験ツアー" }, // Stage 7
   share: { en: "Copy share link", "zh-Hans": "复制分享链接", "zh-Hant": "複製分享連結", ja: "共有リンクをコピー" },
+  revokeShare: { en: "Revoke link", "zh-Hans": "撤销分享链接", "zh-Hant": "撤銷分享連結", ja: "共有リンクを無効化" },
+  revokedShare: { en: "Link reset ✓", "zh-Hans": "旧链接已失效 ✓", "zh-Hant": "舊連結已失效 ✓", ja: "リンクを更新しました ✓" },
   copied: { en: "Copied ✓", "zh-Hans": "已复制 ✓", "zh-Hant": "已複製 ✓", ja: "コピーしました ✓" },
   studio: { en: "Edit in studio", "zh-Hans": "返回设计", "zh-Hant": "返回設計", ja: "デザインを編集" },
   shipTo: { en: "Ship to", "zh-Hans": "送到", "zh-Hant": "送到", ja: "配送先" },
@@ -761,11 +764,12 @@ export default async function ExportView({ d, langParam, mode, shareToken: token
           </div>
         </div>
         <div className="ex-actions no-print">
-          <PrintButton label={t("print")} />
+          <PrintButton label={t("print")} requireLogin={owner} />
           <ExportPlanButtons
             fp={isMultiLevel && d.levels ? ({ ...fp, levels: d.levels } as typeof fp) : fp}
             lang={lang}
             units={units}
+            requireLogin={owner}
             menuLabel={t("cadMenu")}
             dxfLabel={t("exportDxf")}
             pdfLabel={t("exportMarkedPdf")}
@@ -807,12 +811,23 @@ export default async function ExportView({ d, langParam, mode, shareToken: token
             ceilingH={d.electric?.ceilingH}
             northDeg={d.north}
           />
-          {owner && <ShareButton url={shareUrl} label={t("share")} done={t("copied")} />}
+          {owner && (
+            <ShareButton
+              url={shareUrl}
+              designId={d.id}
+              initialSharePath={existingShareTok ? `/s/${existingShareTok}` : null}
+              label={t("share")}
+              done={t("copied")}
+              revokeLabel={t("revokeShare")}
+              revokedLabel={t("revokedShare")}
+            />
+          )}
           {owner && (
             <a className="btn-pill ghost small" href={d.homeId ? `/h/${d.homeId}?plan=${d.id}` : `/?d=${d.id}`}>
               {t("studio")}
             </a>
           )}
+          {owner && <AccountMenu compact loginMode="modal" showSyncHint />}
           <LangLinkDropdown lang={lang} />
         </div>
       </header>

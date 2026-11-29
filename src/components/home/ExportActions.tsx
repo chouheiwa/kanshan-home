@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import { useAuth } from "@/components/auth/AuthProvider";
 import { exportPlanToDxf } from "@/lib/home/plan2d/dxfExport";
 import { exportConstructionPackDxf, exportConstructionPackPdf } from "@/lib/home/plan2d/sheetPack"; // Stage 7
 import { exportMarkedPdf } from "@/lib/home/takeoff/markedPdf";
@@ -34,30 +35,156 @@ export function CopyButton({ text, label, done }: { text: string; label: string;
   );
 }
 
-export function PrintButton({ label }: { label: string }) {
+export function PrintButton({ label, requireLogin = false }: { label: string; requireLogin?: boolean }) {
+  const { requireAuth } = useAuth();
   return (
-    <button className="btn small-btn primary no-print" onClick={() => window.print()}>
+    <button
+      className="btn small-btn primary no-print"
+      data-testid="export-print-btn"
+      onClick={() => {
+        if (requireLogin) {
+          void requireAuth({
+            actionLabel: label,
+            reason: "免费登录即可保存无水印 PDF 方案并云端同步当前房屋。",
+            onAuthed: () => window.print(),
+          });
+          return;
+        }
+        window.print();
+      }}
+    >
       {label}
     </button>
   );
 }
 
-/** 复制分享链接：业主页传入只读链接（/s/<token>），不要直接复制地址栏（里面是方案 id） */
-export function ShareButton({ url, label, done }: { url?: string; label: string; done: string }) {
+/** 复制/生成/撤销只读分享链接：owner 模式下点击才按需登录并签发 /s/<token>，已签发时提供撤销重置按钮 */
+export function ShareButton({
+  url,
+  designId,
+  initialSharePath,
+  label,
+  done,
+  revokeLabel = "撤销分享链接",
+  revokedLabel = "旧链接已失效 ✓",
+}: {
+  url?: string;
+  designId?: string;
+  initialSharePath?: string | null;
+  label: string;
+  done: string;
+  revokeLabel?: string;
+  revokedLabel?: string;
+}) {
+  const { requireAuth, handleAuthRequired, showToast } = useAuth();
   const [ok, setOk] = useState(false);
+  const [revoked, setRevoked] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [sharePath, setSharePath] = useState<string | null>(initialSharePath ?? null);
+
+  async function doCopyShare() {
+    if (!designId) {
+      await navigator.clipboard.writeText(url ?? location.href).catch(() => {});
+      setOk(true);
+      setTimeout(() => setOk(false), 1500);
+      return;
+    }
+    setBusy(true);
+    try {
+      let path = sharePath;
+      if (!path) {
+        const res = await fetch(`/api/designs/${encodeURIComponent(designId)}/share`);
+        const data = await res.json().catch(() => ({}));
+        if (
+          handleAuthRequired(res, data, {
+            actionLabel: label,
+            onAuthed: () => {
+              void doCopyShare();
+            },
+          })
+        ) {
+          return;
+        }
+        if (!res.ok || typeof data.path !== "string") return;
+        path = data.path;
+        setSharePath(path);
+      }
+      await navigator.clipboard.writeText(`${location.origin}${path}`).catch(() => {});
+      setOk(true);
+      setTimeout(() => setOk(false), 1500);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function doRevokeShare() {
+    if (!designId) return;
+    setBusy(true);
+    try {
+      const res = await fetch(`/api/designs/${encodeURIComponent(designId)}/share`, { method: "DELETE" });
+      const data = await res.json().catch(() => ({}));
+      if (
+        handleAuthRequired(res, data, {
+          actionLabel: revokeLabel,
+          onAuthed: () => {
+            void doRevokeShare();
+          },
+        })
+      ) {
+        return;
+      }
+      if (!res.ok) return;
+      if (typeof data.path === "string") {
+        setSharePath(data.path);
+      }
+      setRevoked(true);
+      showToast("旧分享链接已失效，已为你重置新的只读分享链接。");
+      setTimeout(() => setRevoked(false), 2000);
+    } finally {
+      setBusy(false);
+    }
+  }
+
   return (
-    <button
-      className="btn small-btn no-print"
-      onClick={async () => {
-        try {
-          await navigator.clipboard.writeText(url ?? location.href);
-          setOk(true);
-          setTimeout(() => setOk(false), 1500);
-        } catch {}
-      }}
-    >
-      {ok ? done : label}
-    </button>
+    <span className="ex-share-group no-print">
+      <button
+        type="button"
+        className="btn small-btn no-print"
+        disabled={busy}
+        data-testid="copy-share-btn"
+        onClick={() => {
+          if (designId) {
+            void requireAuth({
+              actionLabel: label,
+              reason: "免费登录即可生成可随时撤销的专属只读分享链接发给家人。",
+              onAuthed: () => doCopyShare(),
+            });
+          } else {
+            void doCopyShare();
+          }
+        }}
+      >
+        {ok ? done : label}
+      </button>
+      {designId && sharePath && (
+        <button
+          type="button"
+          className="btn small-btn ghost no-print"
+          disabled={busy}
+          data-testid="revoke-share-btn"
+          title="使当前分享链接立即失效并生成新链接"
+          onClick={() =>
+            void requireAuth({
+              actionLabel: revokeLabel,
+              reason: "请登录后重置/撤销分享链接。",
+              onAuthed: () => doRevokeShare(),
+            })
+          }
+        >
+          {revoked ? revokedLabel : revokeLabel}
+        </button>
+      )}
+    </span>
   );
 }
 
@@ -97,6 +224,7 @@ export type PlanExportButtonsProps = {
   packDxfLabel?: string; // Stage 7
   northDeg?: number;
   menuLabel?: string;
+  requireLogin?: boolean;
 };
 
 /**
@@ -127,8 +255,21 @@ export function ExportPlanButtons({
   packDxfLabel,
   northDeg,
   menuLabel,
+  requireLogin = false,
 }: PlanExportButtonsProps) {
+  const { requireAuth } = useAuth();
   const [busy, setBusy] = useState<"dxf" | "pdf" | "pack-pdf" | "pack-dxf" | null>(null);
+  const guardExport = (actionLabel: string, run: () => void | Promise<void>) => {
+    if (!requireLogin) {
+      void run();
+      return;
+    }
+    void requireAuth({
+      actionLabel,
+      reason: "免费登录即可导出无水印 6 联施工图 / CAD DXF 文件并云端保存方案。",
+      onAuthed: () => run(),
+    });
+  };
   const lookup = catalogItems?.length
     ? (() => {
         const map = new Map(catalogItems.map((c) => [c.id, c]));
@@ -254,7 +395,7 @@ export function ExportPlanButtons({
             <button
               type="button"
               disabled={busy !== null}
-              onClick={() => void downloadPackPdf()}
+              onClick={() => guardExport(packPdfLabel, downloadPackPdf)}
               data-testid="export-pack-pdf"
             >
               {busy === "pack-pdf" ? busyLabel : packPdfLabel}
@@ -264,16 +405,16 @@ export function ExportPlanButtons({
             <button
               type="button"
               disabled={busy !== null}
-              onClick={downloadPackDxf}
+              onClick={() => guardExport(packDxfLabel, downloadPackDxf)}
               data-testid="export-pack-dxf"
             >
               {busy === "pack-dxf" ? busyLabel : packDxfLabel}
             </button>
           )}
-          <button type="button" disabled={busy !== null} onClick={() => void downloadPdf()}>
+          <button type="button" disabled={busy !== null} onClick={() => guardExport(pdfLabel, downloadPdf)}>
             {busy === "pdf" ? busyLabel : pdfLabel}
           </button>
-          <button type="button" disabled={busy !== null} onClick={downloadDxf}>
+          <button type="button" disabled={busy !== null} onClick={() => guardExport(dxfLabel, downloadDxf)}>
             {busy === "dxf" ? busyLabel : dxfLabel}
           </button>
         </div>
@@ -283,10 +424,10 @@ export function ExportPlanButtons({
 
   return (
     <>
-      <button type="button" className="btn small-btn no-print" disabled={busy !== null} onClick={downloadDxf}>
+      <button type="button" className="btn small-btn no-print" disabled={busy !== null} onClick={() => guardExport(dxfLabel, downloadDxf)}>
         {busy === "dxf" ? busyLabel : dxfLabel}
       </button>
-      <button type="button" className="btn small-btn no-print" disabled={busy !== null} onClick={() => void downloadPdf()}>
+      <button type="button" className="btn small-btn no-print" disabled={busy !== null} onClick={() => guardExport(pdfLabel, downloadPdf)}>
         {busy === "pdf" ? busyLabel : pdfLabel}
       </button>
       {packPdfLabel && (
@@ -294,7 +435,7 @@ export function ExportPlanButtons({
           type="button"
           className="btn small-btn no-print"
           disabled={busy !== null}
-          onClick={() => void downloadPackPdf()}
+          onClick={() => guardExport(packPdfLabel, downloadPackPdf)}
           data-testid="export-pack-pdf"
         >
           {busy === "pack-pdf" ? busyLabel : packPdfLabel}
@@ -305,7 +446,7 @@ export function ExportPlanButtons({
           type="button"
           className="btn small-btn no-print"
           disabled={busy !== null}
-          onClick={downloadPackDxf}
+          onClick={() => guardExport(packDxfLabel, downloadPackDxf)}
           data-testid="export-pack-dxf"
         >
           {busy === "pack-dxf" ? busyLabel : packDxfLabel}

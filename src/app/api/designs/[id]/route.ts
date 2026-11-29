@@ -28,6 +28,7 @@ import { isUnits } from "@/lib/home/units";
 import { mergeHousehold } from "@/lib/home/household";
 import { normNorth } from "@/lib/home/north";
 import { applyFixToPlacements } from "@/lib/home/fixes";
+import { authRequiredResponse, resolveAuthSession } from "@/lib/auth";
 import { assertDesignAccess } from "@/lib/session";
 
 export async function GET(req: Request, ctx: { params: Promise<{ id: string }> }) {
@@ -58,6 +59,11 @@ export async function PATCH(req: Request, ctx: { params: Promise<{ id: string }>
       : Response.json({ error: "Invalid design data." }, { status: 400 });
   }
   const { market, lang, floorplanId, access } = body;
+  if (body.gallery === true && !resolveAuthSession(req)) {
+    return authRequiredResponse("请先登录后再将效果图公开晒图至同楼盘邻居画廊（支持随时下架）。", {
+      action: "gallery_publish",
+    });
+  }
   try {
     const d = await updateDesign(id, (d) => {
       if (typeof market === "string" && findMarket(market)) d.market = market.toUpperCase();

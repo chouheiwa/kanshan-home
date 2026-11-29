@@ -31,6 +31,8 @@ import { NorthArrow } from "./NorthArrow";
 import { Kanshan } from "./Kanshan";
 import { SegmentedTabs } from "./PanelPrimitives"; // Stage 11
 import { BRIEF_KEY, Brand, Icon, LangSwitch, PlanOutlineSvg, count, toOutline, useLang } from "./ui";
+import { AccountMenu } from "@/components/auth/AccountMenu";
+import { useAuth } from "@/components/auth/AuthProvider";
 
 // Stage 11: Searchable Estate Floorplan Library UI labels (4 languages)
 const EL = {
@@ -198,6 +200,7 @@ type Choice = { kind: "sample"; id: string } | { kind: "import"; plan: ImportedF
 
 export default function NewHome() {
   const [lang, setLang, t] = useLang();
+  const { handleAuthRequired } = useAuth();
   const [samples, setSamples] = useState<FpSummary[]>([]);
   const [choice, setChoice] = useState<Choice>({ kind: "sample", id: "sg-hdb-4rm" });
   const [preview, setPreview] = useState<Floorplan | null>(null);
@@ -377,9 +380,7 @@ export default function NewHome() {
     if (s.market && MARKETS.some((m) => m.code === s.market)) setMarket(s.market);
   }
 
-  async function submit(e: React.FormEvent) {
-    e.preventDefault();
-    if (busy) return;
+  async function doSubmit() {
     setBusy(true);
     setError("");
     try {
@@ -415,7 +416,18 @@ export default function NewHome() {
           estateId: estateId && choice.kind === "sample" && !effectiveVillaId && !useCustomMultiFloor ? estateId : undefined,
         }),
       });
-      const data = await res.json();
+      const data = await res.json().catch(() => ({}));
+      if (
+        handleAuthRequired(res, data, {
+          actionLabel: "创建更多房屋方案",
+          onAuthed: () => {
+            void doSubmit();
+          },
+        })
+      ) {
+        setBusy(false);
+        return;
+      }
       if (!res.ok) throw new Error(data.error ?? `HTTP ${res.status}`);
       if (qsOn) {
         const sr = await fetch(`/api/homes/${data.home.id}/starter`, {
@@ -437,6 +449,12 @@ export default function NewHome() {
       setError((err as Error).message);
       setBusy(false);
     }
+  }
+
+  async function submit(e: React.FormEvent) {
+    e.preventDefault();
+    if (busy) return;
+    await doSubmit();
   }
 
   const chips = t("styleChips").split("|");
@@ -482,6 +500,7 @@ export default function NewHome() {
         </div>
         <div className="site-head-end">
           <LangSwitch lang={lang} onChange={setLang} />
+          <AccountMenu loginMode="modal" showSyncHint />
         </div>
       </header>
 

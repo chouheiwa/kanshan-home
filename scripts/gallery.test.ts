@@ -8,6 +8,7 @@ import path from "node:path";
 import * as store from "../src/lib/home/store";
 import { runTool } from "../src/lib/agent/tools";
 import { PATCH } from "../src/app/api/designs/[id]/route";
+import { AUTH_COOKIE, createAuthSession, registerUser } from "../src/lib/auth";
 import { galleryEntries } from "../src/lib/home/communityStore";
 import { SAMPLE_ESTATES } from "../src/lib/home/estates";
 
@@ -16,11 +17,31 @@ process.env.RATE_LIMIT = "0";
 const RENDERS = fs.mkdtempSync(path.join(os.tmpdir(), "kanshan-renders-"));
 process.env.KANSHAN_RENDERS = RENDERS;
 
-const call = (id: string, body: unknown) =>
-  PATCH(new Request("http://localhost/x", { method: "PATCH", body: JSON.stringify(body) }), { params: Promise.resolve({ id }) });
+let ownerCookie = "";
+let ownerUserId = "";
+function ensureOwner() {
+  if (!ownerCookie) {
+    const reg = registerUser("gallery_owner", "pass1234", "Gallery Owner");
+    assert.ok(reg.ok);
+    ownerUserId = reg.user.id;
+    ownerCookie = `${AUTH_COOKIE}=${createAuthSession(reg.user.id).token}`;
+  }
+  return { cookie: ownerCookie, userId: ownerUserId };
+}
+
+const call = (id: string, body: unknown, authed = true) =>
+  PATCH(
+    new Request("http://localhost/x", {
+      method: "PATCH",
+      headers: authed ? { cookie: ensureOwner().cookie } : undefined,
+      body: JSON.stringify(body),
+    }),
+    { params: Promise.resolve({ id }) },
+  );
 
 async function setup() {
-  const { home, design } = await store.createHome({ name: "画廊屋", market: "SG", lang: "zh-Hans", floorplanId: "sg-hdb-4rm" });
+  const { userId } = ensureOwner();
+  const { home, design } = await store.createHome({ name: "画廊屋", market: "SG", lang: "zh-Hans", floorplanId: "sg-hdb-4rm", userId });
   const c = { design, zhihuCalls: 2 };
   await runTool("place_item", { item_id: "SOF-JP-3", room_id: "living" }, c);
   await store.saveDesign(design);

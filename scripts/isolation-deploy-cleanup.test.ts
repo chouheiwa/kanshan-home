@@ -228,30 +228,30 @@ test("isolation: multi-user + guest + read-only demo + clone works cleanly under
   }
 });
 
-test("security: group order APIs enforce design/home ownership across visitors & protect demo homes", async () => {
+test("security: group order APIs enforce design/home ownership across authenticated users, require login, & protect demo homes", async () => {
   const prev = process.env.SANDBOX_MODE;
   process.env.SANDBOX_MODE = "1";
   try {
-    const sidA = "dddddddddddddddddddddddddddd4444";
-    const sidB = "eeeeeeeeeeeeeeeeeeeeeeeeeeee5555";
+    const { userId: userAId, cookie: cookieA } = createLoggedInCookie("group_owner_a");
+    const { userId: userBId, cookie: cookieB } = createLoggedInCookie("group_owner_b");
     const estateId = "sg-tengah-a";
     const cutoff = "2028-06-15";
 
     const homeA = await store.createHome({
-      name: "Visitor A Estate Home",
+      name: "User A Estate Home",
       market: "SG",
       lang: "zh-Hans",
       floorplanId: "sg-hdb-4rm",
       estateId,
-      ownerSid: sidA,
+      userId: userAId,
     });
     const homeB = await store.createHome({
-      name: "Visitor B Estate Home",
+      name: "User B Estate Home",
       market: "SG",
       lang: "zh-Hans",
       floorplanId: "sg-hdb-4rm",
       estateId,
-      ownerSid: sidB,
+      userId: userBId,
     });
     const demoHome = await store.createHome({
       name: "Demo Estate Home",
@@ -262,33 +262,44 @@ test("security: group order APIs enforce design/home ownership across visitors &
       isDemo: true,
     });
 
-    // Visitor B tries to start a group order using Visitor A's private design -> 404
-    const startByBWithA = await postEstateGroup(
+    // Unauthenticated user cannot start a group order -> 401 AUTH_REQUIRED
+    const unauthStart = await postEstateGroup(
       new Request(`http://localhost/api/estates/${estateId}/groups`, {
         method: "POST",
-        headers: { "Content-Type": "application/json", cookie: `kanshan_sid=${sidB}` },
+        headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ designId: homeA.design.id, cutoff }),
       }),
       { params: Promise.resolve({ id: estateId }) },
     );
-    assert.equal(startByBWithA.status, 404, "Visitor B cannot start a group order using Visitor A's private design");
+    assert.equal(unauthStart.status, 401, "Unauthenticated user must login to start group order");
 
-    // Visitor B tries to start a group order using read-only Demo design -> 403
+    // User B tries to start a group order using User A's private design -> 404
+    const startByBWithA = await postEstateGroup(
+      new Request(`http://localhost/api/estates/${estateId}/groups`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", cookie: cookieB },
+        body: JSON.stringify({ designId: homeA.design.id, cutoff }),
+      }),
+      { params: Promise.resolve({ id: estateId }) },
+    );
+    assert.equal(startByBWithA.status, 404, "User B cannot start a group order using User A's private design");
+
+    // User B tries to start a group order using read-only Demo design -> 403
     const startWithDemo = await postEstateGroup(
       new Request(`http://localhost/api/estates/${estateId}/groups`, {
         method: "POST",
-        headers: { "Content-Type": "application/json", cookie: `kanshan_sid=${sidB}` },
+        headers: { "Content-Type": "application/json", cookie: cookieB },
         body: JSON.stringify({ designId: demoHome.design.id, cutoff }),
       }),
       { params: Promise.resolve({ id: estateId }) },
     );
     assert.equal(startWithDemo.status, 403, "Demo home cannot be enrolled in a group order");
 
-    // Visitor A legitimately starts a group order with their own design -> 200
+    // User A legitimately starts a group order with their own design -> 200
     const startByA = await postEstateGroup(
       new Request(`http://localhost/api/estates/${estateId}/groups`, {
         method: "POST",
-        headers: { "Content-Type": "application/json", cookie: `kanshan_sid=${sidA}` },
+        headers: { "Content-Type": "application/json", cookie: cookieA },
         body: JSON.stringify({ designId: homeA.design.id, cutoff }),
       }),
       { params: Promise.resolve({ id: estateId }) },
@@ -296,41 +307,41 @@ test("security: group order APIs enforce design/home ownership across visitors &
     assert.equal(startByA.status, 200);
     const gid = ((await startByA.json()) as { group: { id: string } }).group.id;
 
-    // Visitor A tries to enroll Visitor B's private design into the group -> 404
+    // User A tries to enroll User B's private design into the group -> 404
     const enrollBByA = await postGroup(
       new Request(`http://localhost/api/groups/${gid}`, {
         method: "POST",
-        headers: { "Content-Type": "application/json", cookie: `kanshan_sid=${sidA}` },
+        headers: { "Content-Type": "application/json", cookie: cookieA },
         body: JSON.stringify({ designId: homeB.design.id }),
       }),
       { params: Promise.resolve({ gid }) },
     );
-    assert.equal(enrollBByA.status, 404, "Visitor A cannot enroll Visitor B's private design");
+    assert.equal(enrollBByA.status, 404, "User A cannot enroll User B's private design");
 
-    // Visitor B tries to snoop Visitor A's membership via GET ?designId= -> 404
+    // User B tries to snoop User A's membership via GET ?designId= -> 404
     const snoopAByB = await getGroup(
       new Request(`http://localhost/api/groups/${gid}?designId=${homeA.design.id}`, {
-        headers: { cookie: `kanshan_sid=${sidB}` },
+        headers: { cookie: cookieB },
       }),
       { params: Promise.resolve({ gid }) },
     );
-    assert.equal(snoopAByB.status, 404, "Visitor B cannot snoop Visitor A's group membership");
+    assert.equal(snoopAByB.status, 404, "User B cannot snoop User A's group membership");
 
-    // Visitor B tries to remove Visitor A from the group -> 404
+    // User B tries to remove User A from the group -> 404
     const removeAByB = await deleteGroup(
       new Request(`http://localhost/api/groups/${gid}?designId=${homeA.design.id}`, {
         method: "DELETE",
-        headers: { cookie: `kanshan_sid=${sidB}` },
+        headers: { cookie: cookieB },
       }),
       { params: Promise.resolve({ gid }) },
     );
-    assert.equal(removeAByB.status, 404, "Visitor B cannot remove Visitor A from the group");
+    assert.equal(removeAByB.status, 404, "User B cannot remove User A from the group");
 
-    // Visitor B legitimately joins with their own design, then leaves with their own design -> 200
+    // User B legitimately joins with their own design, then leaves with their own design -> 200
     const joinB = await postGroup(
       new Request(`http://localhost/api/groups/${gid}`, {
         method: "POST",
-        headers: { "Content-Type": "application/json", cookie: `kanshan_sid=${sidB}` },
+        headers: { "Content-Type": "application/json", cookie: cookieB },
         body: JSON.stringify({ designId: homeB.design.id }),
       }),
       { params: Promise.resolve({ gid }) },
@@ -340,7 +351,7 @@ test("security: group order APIs enforce design/home ownership across visitors &
     const leaveB = await deleteGroup(
       new Request(`http://localhost/api/groups/${gid}?designId=${homeB.design.id}`, {
         method: "DELETE",
-        headers: { cookie: `kanshan_sid=${sidB}` },
+        headers: { cookie: cookieB },
       }),
       { params: Promise.resolve({ gid }) },
     );

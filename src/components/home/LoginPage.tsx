@@ -39,8 +39,6 @@ const COPY = {
   ownerTitle: { en: "Sign in to your home studio", "zh-Hans": "登录你的房屋工作台", "zh-Hant": "登入你的房屋工作台", ja: "住まいスタジオにログイン" },
   registerTitle: { en: "Create your home studio account", "zh-Hans": "注册你的房屋工作台", "zh-Hant": "註冊你的房屋工作台", ja: "アカウントを作成" },
   ownerSub: { en: "Sync your floor plans, 3D layouts & factory quotes", "zh-Hans": "同步你的户型方案、3D 摆放与工厂回价单", "zh-Hant": "同步你的戶型方案、3D 擺放與工廠回價單", ja: "間取り・3D 配置・工場見積をまとめて同期" },
-  tabPassword: { en: "Account & Password", "zh-Hans": "账号密码登录", "zh-Hant": "帳號密碼登入", ja: "ID・パスワード" },
-  tabPhone: { en: "Phone Login", "zh-Hans": "手机号登录", "zh-Hant": "手機號登入", ja: "電話番号ログイン" },
   userPlaceholder: { en: "Username or account", "zh-Hans": "请输入账号 / 用户名", "zh-Hant": "請輸入帳號 / 使用者名稱", ja: "アカウント / ユーザー名" },
   passPlaceholder: { en: "Password", "zh-Hans": "请输入密码", "zh-Hant": "請輸入密碼", ja: "パスワード" },
   confirmPlaceholder: { en: "Confirm password", "zh-Hans": "请再次输入密码", "zh-Hant": "請再次輸入密碼", ja: "パスワード（確認）" },
@@ -57,15 +55,8 @@ const COPY = {
   submitLogin: { en: "Sign in & open my homes →", "zh-Hans": "登录并进入我的房屋 →", "zh-Hant": "登入並進入我的房屋 →", ja: "ログインしてマイホームへ →" },
   submitRegister: { en: "Create account & enter →", "zh-Hans": "注册并进入我的房屋 →", "zh-Hant": "註冊並進入我的房屋 →", ja: "登録してはじめる →" },
   submitting: { en: "Signing in…", "zh-Hans": "正在登录…", "zh-Hant": "正在登入…", ja: "ログイン中…" },
-  orQuick: { en: "Or continue with", "zh-Hans": "或使用以下方式快捷登录", "zh-Hant": "或使用以下方式快捷登入", ja: "または外部アカウントでログイン" },
-  google: { en: "Continue with Google", "zh-Hans": "Google 继续", "zh-Hant": "Google 繼續", ja: "Google で続行" },
-  zhihu: { en: "Sign in with Zhihu", "zh-Hans": "知乎登录", "zh-Hant": "知乎登入", ja: "知乎でログイン" },
-  oauthNotice: {
-    en: "Third-party OAuth requires configuring client keys in .env.local. Use account admin / 123456 to sign in right away.",
-    "zh-Hans": "当前演示环境未配置第三方 OAuth 密钥，可直接点击下方默认账号 admin / 123456 登录体验。",
-    "zh-Hant": "當前演示環境未設定第三方 OAuth 金鑰，可直接點選下方預設帳號 admin / 123456 登入體驗。",
-    ja: "デモ環境では外部 OAuth 未設定のため、admin / 123456 でログインできます。",
-  },
+  orQuick: { en: "Or continue with", "zh-Hans": "或使用第三方账号登录", "zh-Hant": "或使用第三方帳號登入", ja: "または外部アカウントでログイン" },
+  zhihu: { en: "Sign in with Zhihu", "zh-Hans": "知乎账号登录", "zh-Hant": "知乎帳號登入", ja: "知乎でログイン" },
   zhihuUnconfiguredNotice: {
     en: "Zhihu OAuth adapter is installed and ready (set ZHIHU_OAUTH_APP_ID / SECRET / REDIRECT_URI in .env.local to enable). Meanwhile, use the 1-click judge demo account admin / 123456 below.",
     "zh-Hans": "知乎 OAuth 2.0 适配层已就绪（当前未配置 ZHIHU_OAUTH_* 环境变量）。评委可直接点击下方一键填入 admin / 123456，或切至「佛山合作工厂」体验三角色演示账号。",
@@ -114,14 +105,6 @@ const COPY = {
     "zh-Hant": "每次點擊自動建立獨立帳號 + 專屬登加四房示範屋副本 + 獨立佛山工廠排產單，多位評委並發零衝突",
     ja: "クリックごとに専用アカウント・登加 HDB デモ複製・専用仏山工場オーダーを自動発行し、複数審査員の同時利用でも競合しません。",
   },
-  phonePlaceholder: { en: "Mobile number (e.g. +86 138… / +65 9…)", "zh-Hans": "请输入手机号（支持中国大陆 / 新加坡 / 香港）", "zh-Hant": "請輸入手機號（支援中國大陸 / 新加坡 / 香港）", ja: "携帯電話番号を入力" },
-  phoneNotice: {
-    en: "SMS gateway is not enabled in this deployment. Switch to Account & Password (admin / 123456) to sign in immediately.",
-    "zh-Hans": "当前部署未接入短信网关，请切换至「账号密码登录」（默认账号 admin / 123456）。",
-    "zh-Hant": "當前部署未接入簡訊閘道，請切換至「帳號密碼登入」（預設帳號 admin / 123456）。",
-    ja: "SMS 認証は未設定です。「ID・パスワード」（admin / 123456）をご利用ください。",
-  },
-  switchToPassword: { en: "Use Account & Password →", "zh-Hans": "切回账号密码登录 →", "zh-Hant": "切回帳號密碼登入 →", ja: "ID・パスワードへ戻る →" },
   noAccount: { en: "New here? ", "zh-Hans": "还没有账号？", "zh-Hant": "還沒有帳號？", ja: "アカウントをお持ちでないですか？" },
   registerNow: { en: "Create an account", "zh-Hans": "立即注册", "zh-Hant": "立即註冊", ja: "新規登録" },
   haveAccount: { en: "Already have an account? ", "zh-Hans": "已有账号？", "zh-Hant": "已有帳號？", ja: "すでにアカウントをお持ちですか？" },
@@ -173,17 +156,6 @@ const COPY = {
 } as const;
 
 type CopyKey = keyof typeof COPY;
-
-function GoogleIcon() {
-  return (
-    <svg width="17" height="17" viewBox="0 0 24 24" aria-hidden="true">
-      <path fill="#4285F4" d="M23.5 12.27c0-.85-.08-1.68-.22-2.47H12v4.68h6.46a5.52 5.52 0 0 1-2.4 3.62v3h3.88c2.27-2.09 3.56-5.17 3.56-8.83z" />
-      <path fill="#34A853" d="M12 24c3.24 0 5.95-1.07 7.94-2.9l-3.88-3c-1.08.72-2.45 1.15-4.06 1.15-3.12 0-5.77-2.11-6.72-4.95H1.28v3.1A12 12 0 0 0 12 24z" />
-      <path fill="#FBBC05" d="M5.28 14.3a7.2 7.2 0 0 1 0-4.6V6.6H1.28a12 12 0 0 0 0 10.8l4-3.1z" />
-      <path fill="#EA4335" d="M12 4.75c1.76 0 3.34.6 4.58 1.8l3.44-3.44C17.95 1.19 15.24 0 12 0A12 12 0 0 0 1.28 6.6l4 3.1C6.23 6.86 8.88 4.75 12 4.75z" />
-    </svg>
-  );
-}
 
 function ZhihuIcon() {
   return <span className="zhihu-icon" aria-hidden="true">知</span>;
@@ -250,7 +222,6 @@ export default function LoginPage({
   const [user, setUser] = useState<AuthUser | null>(initialUser);
   const [factoryInfo, setFactoryInfo] = useState(initialFactory ?? null);
   const [role, setRole] = useState<"owner" | "factory">(initialTab);
-  const [method, setMethod] = useState<"password" | "phone">("password");
   const [mode, setMode] = useState<"login" | "register">("login");
   const [factoryMode, setFactoryMode] = useState<"login" | "register">("login");
 
@@ -260,7 +231,6 @@ export default function LoginPage({
   const [confirmPass, setConfirmPass] = useState("");
   const [showPass, setShowPass] = useState(false);
   const [remember, setRemember] = useState(true);
-  const [phone, setPhone] = useState("");
 
   // Factory auth form
   const [facUsername, setFacUsername] = useState("");
@@ -430,7 +400,6 @@ export default function LoginPage({
 
   function fillOwnerDemo() {
     setRole("owner");
-    setMethod("password");
     setMode("login");
     setUsername("admin");
     setPassword("123456");
@@ -658,29 +627,7 @@ export default function LoginPage({
                     </span>
                   </div>
 
-                  {mode === "login" && (
-                    <div className="login-method-tabs" role="tablist">
-                      <button
-                        type="button"
-                        role="tab"
-                        aria-selected={method === "password"}
-                        onClick={() => { setMethod("password"); setError(""); setNotice(""); }}
-                      >
-                        {c("tabPassword")}
-                      </button>
-                      <button
-                        type="button"
-                        role="tab"
-                        aria-selected={method === "phone"}
-                        onClick={() => { setMethod("phone"); setError(""); setNotice(""); }}
-                      >
-                        {c("tabPhone")}
-                      </button>
-                    </div>
-                  )}
-
-                  {method === "password" || mode === "register" ? (
-                    <form className="login-form" onSubmit={(e) => void handleOwnerSubmit(e)}>
+                  <form className="login-form" onSubmit={(e) => void handleOwnerSubmit(e)}>
                       <div className="login-input-wrap">
                         <input
                           name="username"
@@ -760,43 +707,13 @@ export default function LoginPage({
                           {c("demoFill")}
                         </button>
                       )}
-                    </form>
-                  ) : (
-                    <div className="login-form">
-                      <div className="login-input-wrap">
-                        <input
-                          name="phone"
-                          type="tel"
-                          value={phone}
-                          onChange={(e) => setPhone(e.target.value)}
-                          placeholder={c("phonePlaceholder")}
-                          aria-label={c("phonePlaceholder")}
-                        />
-                      </div>
-                      <p className="login-alert info" role="status">{c("phoneNotice")}</p>
-                      <button
-                        type="button"
-                        className="btn-pill primary large login-submit"
-                        onClick={() => { setMethod("password"); setNotice(""); }}
-                      >
-                        {c("switchToPassword")}
-                      </button>
-                    </div>
-                  )}
+                  </form>
 
                   <div className="login-divider">
                     <span>{c("orQuick")}</span>
                   </div>
 
-                  <div className="login-oauth-row">
-                    <button
-                      type="button"
-                      className="btn-pill ghost login-oauth-btn"
-                      onClick={() => { setError(""); setNotice(c("oauthNotice")); }}
-                    >
-                      <GoogleIcon />
-                      <span>{c("google")}</span>
-                    </button>
+                  <div className="login-oauth-row single">
                     <button
                       type="button"
                       className="btn-pill ghost login-oauth-btn"
@@ -816,7 +733,7 @@ export default function LoginPage({
                         <button
                           type="button"
                           className="login-inline-link"
-                          onClick={() => { setMode("register"); setMethod("password"); setError(""); setNotice(""); }}
+                          onClick={() => { setMode("register"); setError(""); setNotice(""); }}
                         >
                           {c("registerNow")}
                         </button>

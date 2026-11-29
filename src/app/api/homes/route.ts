@@ -13,6 +13,7 @@ import { estateLayout, findEstate } from "@/lib/home/estateStore";
 import { isUnits } from "@/lib/home/units";
 import { normNorth } from "@/lib/home/north";
 import { hasHousehold, mergeHousehold } from "@/lib/home/household";
+import { enforceAnonQuota } from "@/lib/anonQuota";
 import { resolveAuthSession } from "@/lib/auth";
 import { findVillaTemplate, mergeLevelsSettings, type LevelsSettings } from "@/lib/home/levels";
 import { readSessionId, sandboxEnabled, sessionFrom, withSessionCookie } from "@/lib/session";
@@ -99,8 +100,10 @@ export async function POST(req: Request) {
   // 没选楼盘（或选的是内置示意户型）：户型 id 必须是内置的
   if (!importedFloorplan && effectiveFloorplanId !== null && (typeof effectiveFloorplanId !== "string" || !listFloorplans().some((f) => f.id === effectiveFloorplanId)))
     return Response.json({ error: "unknown floor plan" }, { status: 400 });
-  const authUser = resolveAuthSession(req);
-  const sess = authUser ? null : sessionFrom(req);
+  const quota = enforceAnonQuota(req, "homes");
+  if (!quota.ok) return quota.response;
+  const authUser = quota.user;
+  const sess = quota.sess;
   const ownerSid = authUser ? (readSessionId(req) ?? undefined) : sess!.sid;
   const created = await createHome({
     name: name.slice(0, 60), market: market.toUpperCase(), lang: lang as Lang,

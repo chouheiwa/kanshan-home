@@ -2,6 +2,7 @@
 //   GET ?designId=  成员可见：汇总 + 合并询价单 + 自己的户号；非成员只看到汇总
 //   POST { designId }  加入（同楼盘的房屋，截单前）；同一户再次加入 = 换成这个方案
 //   DELETE ?designId=  退出
+import { authRequiredResponse, resolveAuthSession } from "@/lib/auth";
 import { findEstate } from "@/lib/home/estateStore";
 import { factoryName } from "@/lib/home/factoryInbox";
 import { groupMembers, joinGroup, leaveGroup, loadDesign, loadGroup, loadGroupQuotes, memberOf } from "@/lib/home/store";
@@ -52,6 +53,11 @@ export async function POST(req: Request, ctx: { params: Promise<{ gid: string }>
     return Response.json({ error: "Invalid request." }, { status: 400 });
   }
   const designId = typeof body.designId === "string" ? body.designId : "";
+  if (!resolveAuthSession(req)) {
+    return authRequiredResponse("请先登录后再加入或切换同楼盘拼单。", {
+      action: "group_order",
+    });
+  }
   if (designId) {
     const denied = await assertDesignAccess(req, designId, "write");
     if (denied) return denied;
@@ -68,6 +74,11 @@ export async function POST(req: Request, ctx: { params: Promise<{ gid: string }>
 export async function DELETE(req: Request, ctx: { params: Promise<{ gid: string }> }) {
   const gid = (await ctx.params).gid;
   const designId = new URL(req.url).searchParams.get("designId") ?? "";
+  if (!resolveAuthSession(req)) {
+    return authRequiredResponse("请先登录后再管理同楼盘拼单成员状态。", {
+      action: "group_order",
+    });
+  }
   if (designId) {
     const denied = await assertDesignAccess(req, designId, "write");
     if (denied) return denied;

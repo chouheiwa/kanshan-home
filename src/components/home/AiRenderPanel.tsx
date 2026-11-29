@@ -13,6 +13,7 @@ import {
   type AiRenderStyle,
 } from "@/lib/home/aiRender";
 import type { CatalogItem, Design, Floorplan, Lang, Room } from "@/lib/home/types";
+import { useAuth } from "@/components/auth/AuthProvider";
 import { T } from "./i18n";
 
 const ROOM_KINDS: readonly Room["kind"][] = ["living", "bedroom", "kitchen", "bathroom", "balcony", "other"];
@@ -169,6 +170,7 @@ export function AiRenderPanel(props: {
   initialCaptureDataUrl?: string | null;
 }) {
   const { mode, design, fp, roomId, setRoomId, catalog, lang, t, locked, initialCaptureDataUrl } = props;
+  const { handleAuthRequired } = useAuth();
 
   // Shared controls
   const [style, setStyle] = useState<AiRenderStyle>("cream_wood");
@@ -408,7 +410,17 @@ export function AiRenderPanel(props: {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(payload),
       });
-      const data = (await res.json()) as AiRenderResult & { error?: string };
+      const data = (await res.json().catch(() => ({}))) as AiRenderResult & { error?: string; code?: string };
+      if (
+        handleAuthRequired(res, data as Record<string, unknown>, {
+          actionLabel: "继续 AI 效果图渲染",
+          onAuthed: () => {
+            void runRender();
+          },
+        })
+      ) {
+        return;
+      }
       if (!res.ok) throw new Error(data.error ?? `HTTP ${res.status}`);
       setResult(data);
       setWipePct(55);

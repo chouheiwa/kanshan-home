@@ -14,6 +14,7 @@ import {
   type VideoExportResult,
 } from "@/lib/home/videoExport";
 import type { CatalogItem, Design, Floorplan, Lang } from "@/lib/home/types";
+import { useAuth } from "@/components/auth/AuthProvider";
 import { T } from "./i18n";
 
 type VideoMode = "mep_growth" | "walkthrough";
@@ -26,6 +27,7 @@ export function VideoExportPanel(props: {
   t: (k: keyof typeof T) => string;
 }) {
   const { design, fp, catalog, lang, t } = props;
+  const { requireAuth } = useAuth();
 
   const [videoMode, setVideoMode] = useState<VideoMode>("mep_growth");
   const [durationSec, setDurationSec] = useState<number>(8);
@@ -119,7 +121,7 @@ export function VideoExportPanel(props: {
     setPlaying((v) => !v);
   };
 
-  const handleRecordExport = async () => {
+  const doRecordExport = async () => {
     const canvas = canvasRef.current;
     if (!canvas || recording) return;
     setPlaying(false);
@@ -164,6 +166,15 @@ export function VideoExportPanel(props: {
       setRecording(false);
       abortRef.current = null;
     }
+  };
+
+  const handleRecordExport = async () => {
+    if (recording) return;
+    await requireAuth({
+      actionLabel: "导出高清漫游 / 水电生长视频",
+      reason: "免费登录即可下载漫游或水电生长视频文件并云端保存方案（本地预览播放始终开放）。",
+      onAuthed: () => doRecordExport(),
+    });
   };
 
   const mepEval = evaluateMepGrowth(mepTimeline, progress);

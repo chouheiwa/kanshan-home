@@ -16,6 +16,7 @@ import type { MatchReport, SetReport } from "@/lib/home/match";
 import type { FactoryQuote } from "@/lib/home/types";
 import { FactoryReview } from "./FactoryReview";
 import { fmtDims, fmtVolume, unitsOf } from "@/lib/home/units";
+import { useAuth } from "@/components/auth/AuthProvider";
 import { gloss } from "./Gloss";
 
 type Translate = (k: keyof typeof T) => string;
@@ -308,6 +309,7 @@ type RfqRow = { no: string; factory: string; city: string; items: number; issued
 /** 工厂回价：回价链接、粘贴微信回复、逐项审阅、采用报价 */
 export function QuotesCard({ st, lang, t, locked, onState }: Props) {
   const d = st.design;
+  const { handleAuthRequired } = useAuth();
   const [rows, setRows] = useState<RfqRow[]>([]);
   const [open, setOpen] = useState<string | null>(null);
   const [text, setText] = useState("");
@@ -345,12 +347,25 @@ export function QuotesCard({ st, lang, t, locked, onState }: Props) {
 
   async function update(no: string, body: Record<string, unknown>) {
     setBusy(true);
+    setError("");
     try {
       const r = await fetch(`/api/designs/${d.id}/quotes`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ rfqNo: no, ...body }) });
-      const j = await r.json();
+      const j = await r.json().catch(() => ({}));
+      if (
+        handleAuthRequired(r, j, {
+          actionLabel: t("usePrices"),
+          onAuthed: () => {
+            void update(no, body);
+          },
+        })
+      ) {
+        return;
+      }
       if (r.ok) {
         setRows(j.rfqs);
         onState({ design: j.design, budget: j.budget, compliance: j.compliance });
+      } else {
+        setError(typeof j.error === "string" ? j.error : `HTTP ${r.status}`);
       }
     } finally {
       setBusy(false);
@@ -397,36 +412,49 @@ export function QuotesCard({ st, lang, t, locked, onState }: Props) {
                 </>
               )}
               <div className="quote-actions">
-                <button type="button" className="btn-pill ghost small" disabled={busy} onClick={async () => {
-                  let path = r.replyPath;
-                  if (!path) {
-                    setBusy(true);
-                    setError("");
-                    try {
-                      const res = await fetch(`/api/designs/${d.id}/rfq/issue`, {
-                        method: "POST",
-                        headers: { "Content-Type": "application/json" },
-                        body: JSON.stringify({ rfqNo: r.no }),
-                      });
-                      const j = await res.json().catch(() => ({}));
-                      if (!res.ok) {
-                        setError(typeof j.error === "string" ? j.error : `HTTP ${res.status}`);
-                        return;
+                <button type="button" className="btn-pill ghost small" disabled={busy} onClick={() => {
+                  const issueAndCopy = async () => {
+                    let path = r.replyPath;
+                    if (!path) {
+                      setBusy(true);
+                      setError("");
+                      try {
+                        const res = await fetch(`/api/designs/${d.id}/rfq/issue`, {
+                          method: "POST",
+                          headers: { "Content-Type": "application/json" },
+                          body: JSON.stringify({ rfqNo: r.no }),
+                        });
+                        const j = await res.json().catch(() => ({}));
+                        if (
+                          handleAuthRequired(res, j, {
+                            actionLabel: t("replyLink"),
+                            onAuthed: () => {
+                              void issueAndCopy();
+                            },
+                          })
+                        ) {
+                          return;
+                        }
+                        if (!res.ok) {
+                          setError(typeof j.error === "string" ? j.error : `HTTP ${res.status}`);
+                          return;
+                        }
+                        const hit = Array.isArray(j.issued) ? (j.issued as { no: string; replyPath: string }[]).find((x) => x.no === r.no) : null;
+                        if (hit?.replyPath) {
+                          path = hit.replyPath;
+                          setRows((prev) => prev.map((row) => (row.no === r.no ? { ...row, issued: true, replyPath: hit.replyPath } : row)));
+                        }
+                      } finally {
+                        setBusy(false);
                       }
-                      const hit = Array.isArray(j.issued) ? (j.issued as { no: string; replyPath: string }[]).find((x) => x.no === r.no) : null;
-                      if (hit?.replyPath) {
-                        path = hit.replyPath;
-                        setRows((prev) => prev.map((row) => (row.no === r.no ? { ...row, issued: true, replyPath: hit.replyPath } : row)));
-                      }
-                    } finally {
-                      setBusy(false);
                     }
-                  }
-                  if (path) {
-                    await navigator.clipboard.writeText(`${location.origin}${path}`).catch(() => {});
-                    setCopied(r.no);
-                    setTimeout(() => setCopied(""), 1500);
-                  }
+                    if (path) {
+                      await navigator.clipboard.writeText(`${location.origin}${path}`).catch(() => {});
+                      setCopied(r.no);
+                      setTimeout(() => setCopied(""), 1500);
+                    }
+                  };
+                  void issueAndCopy();
                 }}>{copied === r.no ? t("copied") : t("replyLink")}</button>
                 <button type="button" className="btn-pill ghost small" disabled={locked || busy} onClick={() => setOpen(open === r.no ? null : r.no)}>{t("pasteReply")}</button>
                 {r.quote && (
@@ -460,6 +488,7 @@ export function QuotesCard({ st, lang, t, locked, onState }: Props) {
 /** 找工厂同款：描述 / 拖拽截图（直连多模态）→ 目录里接近的款 → 一键摆进 3D */
 export function SimilarCard({ st, market, t, locked, onState }: Props) {
   const d = st.design;
+  const { handleAuthRequired } = useAuth();
   const [text, setText] = useState("");
   const [price, setPrice] = useState("");
   const [image, setImage] = useState<string | undefined>();
@@ -481,7 +510,17 @@ export function SimilarCard({ st, market, t, locked, onState }: Props) {
     setError("");
     try {
       const r = await fetch(`/api/designs/${d.id}/match`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text, image, priceLocal: Number(price) || undefined }) });
-      const j = await r.json();
+      const j = await r.json().catch(() => ({}));
+      if (
+        handleAuthRequired(r, j, {
+          actionLabel: t("similar"),
+          onAuthed: () => {
+            void find();
+          },
+        })
+      ) {
+        return;
+      }
       if (!r.ok) throw new Error(j.error ?? `HTTP ${r.status}`);
       setRes(j);
     } catch (e) {
@@ -567,6 +606,7 @@ export function SimilarCard({ st, market, t, locked, onState }: Props) {
 /** 整套对标：贴本地购物车 / 报价单 → 逐件匹配 + 整套到岸价 vs 本地总价，一键全加进方案 */
 export function SetMatchCard({ st, market, t, locked, onState }: Props) {
   const d = st.design;
+  const { handleAuthRequired } = useAuth();
   const [text, setText] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -578,7 +618,17 @@ export function SetMatchCard({ st, market, t, locked, onState }: Props) {
     setAdded(0);
     try {
       const r = await fetch(`/api/designs/${d.id}/match-set`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text }) });
-      const j = await r.json();
+      const j = await r.json().catch(() => ({}));
+      if (
+        handleAuthRequired(r, j, {
+          actionLabel: t("setMatch"),
+          onAuthed: () => {
+            void match();
+          },
+        })
+      ) {
+        return;
+      }
       if (!r.ok) throw new Error(j.error ?? `HTTP ${r.status}`);
       setRes(j);
     } catch (e) {
@@ -658,6 +708,7 @@ export function SetMatchCard({ st, market, t, locked, onState }: Props) {
 /** 货代 / 集运仓报价与体积（CBM）核对卡片：揪出虚报体积、算术差错和隐形收费 */
 export function FreightQuoteCard({ st, lang, t, locked }: Props) {
   const d = st.design;
+  const { handleAuthRequired } = useAuth();
   const [text, setText] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -680,7 +731,17 @@ export function FreightQuoteCard({ st, lang, t, locked }: Props) {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ text: bodyText }),
       });
-      const j = await r.json();
+      const j = await r.json().catch(() => ({}));
+      if (
+        handleAuthRequired(r, j, {
+          actionLabel: t("freightCheck"),
+          onAuthed: () => {
+            void submit(bodyText);
+          },
+        })
+      ) {
+        return;
+      }
       if (!r.ok) throw new Error(j.error ?? `HTTP ${r.status}`);
       setList(j.quotes ?? []);
       setText("");

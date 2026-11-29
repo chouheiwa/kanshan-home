@@ -306,11 +306,18 @@ test("Stage 10: /api/designs/[id]/ai-render validates inputs, executes Studio Pr
   process.env.RATE_LIMIT = "0";
   delete process.env.AI_RENDER_API_KEY;
 
+  const { AUTH_COOKIE, authenticateUser, createAuthSession, ensureDefaultAdmin } = await import("../src/lib/auth");
+  ensureDefaultAdmin();
+  const owner = authenticateUser("admin", "123456");
+  assert.ok(owner);
+  const ownerCookie = `${AUTH_COOKIE}=${createAuthSession(owner.id).token}`;
+
   const { home, design } = await createHome({
     name: "Stage 10 API Test Home",
     market: "SG",
     lang: "zh-Hans",
     floorplanId: "sg-hdb-4rm",
+    userId: owner.id,
   });
 
   try {
@@ -322,7 +329,7 @@ test("Stage 10: /api/designs/[id]/ai-render validates inputs, executes Studio Pr
     const badStyleRes = await aiRenderPost(
       new Request(`http://localhost/api/designs/${design.id}/ai-render`, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: { "Content-Type": "application/json", cookie: ownerCookie },
         body: JSON.stringify({ kind: "fast_render", roomId: "living", style: "invalid_style", sourceImageDataUrl: srcUrl }),
       }),
       { params: Promise.resolve({ id: design.id }) },
@@ -335,7 +342,7 @@ test("Stage 10: /api/designs/[id]/ai-render validates inputs, executes Studio Pr
     const fastRes = await aiRenderPost(
       new Request(`http://localhost/api/designs/${design.id}/ai-render`, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: { "Content-Type": "application/json", cookie: ownerCookie },
         body: JSON.stringify({
           kind: "fast_render",
           roomId: firstRoomId,
@@ -355,7 +362,7 @@ test("Stage 10: /api/designs/[id]/ai-render validates inputs, executes Studio Pr
     const stageRes = await aiRenderPost(
       new Request(`http://localhost/api/designs/${design.id}/ai-render`, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: { "Content-Type": "application/json", cookie: ownerCookie },
         body: JSON.stringify({
           kind: "virtual_staging",
           roomKind: "living",
@@ -373,7 +380,9 @@ test("Stage 10: /api/designs/[id]/ai-render validates inputs, executes Studio Pr
 
     // GET history lists both recent renders
     const histRes = await aiRenderGet(
-      new Request(`http://localhost/api/designs/${design.id}/ai-render`),
+      new Request(`http://localhost/api/designs/${design.id}/ai-render`, {
+        headers: { cookie: ownerCookie },
+      }),
       { params: Promise.resolve({ id: design.id }) },
     );
     assert.equal(histRes.status, 200);
@@ -385,7 +394,7 @@ test("Stage 10: /api/designs/[id]/ai-render validates inputs, executes Studio Pr
     const instantRes = await legacyRenderPost(
       new Request(`http://localhost/api/designs/${design.id}/renders`, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: { "Content-Type": "application/json", cookie: ownerCookie },
         body: JSON.stringify({ roomId: firstRoomId, quality: "preview" }),
       }),
       { params: Promise.resolve({ id: design.id }) },

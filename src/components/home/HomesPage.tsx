@@ -7,6 +7,8 @@ import type { Lang } from "@/lib/home/types";
 import { fmtArea } from "@/lib/home/units";
 import { appendDemoQuery } from "@/lib/home/demoScript"; // Demo Mode
 import { useActionDialog } from "./ActionDialog";
+import { AccountMenu } from "@/components/auth/AccountMenu";
+import { useAuth } from "@/components/auth/AuthProvider";
 import { ZhihuInsightsCard } from "./ZhihuInsightsCard";
 import { Brand, Icon, LangSwitch, PlanOutlineSvg, ago, checkLabel, count, displayHomeName, money, useLang, type IconName, type Translate } from "./ui";
 
@@ -108,47 +110,17 @@ const CAPABILITIES: readonly {
 
 export default function HomesPage() {
   const [lang, setLang, t] = useLang();
+  const { handleAuthRequired } = useAuth();
   const { confirm: askConfirm, prompt: askPrompt, dialog: actionDialog } = useActionDialog(t);
   const [homes, setHomes] = useState<HomeSummary[] | null>(null);
-  const [authUser, setAuthUser] = useState<{ username: string; displayName: string } | null | undefined>(undefined);
-  const [authFactory, setAuthFactory] = useState<{ id: string; name: string; role: string } | null>(null);
   const [cloning, setCloning] = useState<string | null>(null);
   const [launching, setLaunching] = useState<string | null>(null);
   const [error, setError] = useState("");
-
-  useEffect(() => {
-    let live = true;
-    fetch("/api/auth/me")
-      .then((r) => (r.ok ? r.json() : { user: null, factory: null }))
-      .then((j: { user: { username: string; displayName: string } | null; factory?: { id: string; name: string; role: string } | null }) => {
-        if (live) {
-          setAuthUser(j.user ?? null);
-          setAuthFactory(j.factory ?? null);
-        }
-      })
-      .catch(() => {
-        if (live) {
-          setAuthUser(null);
-          setAuthFactory(null);
-        }
-      });
-    return () => {
-      live = false;
-    };
-  }, []);
 
   async function reloadHomes() {
     const r = await fetch("/api/homes", { cache: "no-store" });
     if (!r.ok) throw new Error(`HTTP ${r.status}`);
     setHomes((await r.json()).homes);
-  }
-
-  async function logout() {
-    await fetch("/api/auth/logout", { method: "POST" }).catch(() => {});
-    setAuthUser(null);
-    setAuthFactory(null);
-    setHomes(null);
-    await reloadHomes().catch((e) => setError(String(e)));
   }
 
   useEffect(() => {
@@ -191,7 +163,18 @@ export default function HomesPage() {
     setCloning(h.id);
     try {
       const r = await fetch(`/api/homes/${h.id}/clone`, { method: "POST" });
-      const j = await r.json();
+      const j = await r.json().catch(() => ({}));
+      if (
+        handleAuthRequired(r, j, {
+          actionLabel: "复制示范屋为我的房屋",
+          onAuthed: () => {
+            void cloneDemo(h);
+          },
+        })
+      ) {
+        setCloning(null);
+        return;
+      }
       if (!r.ok) throw new Error(j.error ?? `HTTP ${r.status}`);
       location.href = `/h/${j.home.id}?plan=${j.design.id}`;
     } catch (e) {
@@ -215,7 +198,18 @@ export default function HomesPage() {
           floorplanId: spec.floorplanId,
         }),
       });
-      const created = await createRes.json();
+      const created = await createRes.json().catch(() => ({}));
+      if (
+        handleAuthRequired(createRes, created, {
+          actionLabel: "创建新样板间方案",
+          onAuthed: () => {
+            void launchShowroom(spec, opts);
+          },
+        })
+      ) {
+        setLaunching(null);
+        return;
+      }
       if (!createRes.ok) throw new Error(created.error ?? `HTTP ${createRes.status}`);
 
       const starterRes = await fetch(`/api/homes/${created.home.id}/starter`, {
@@ -311,26 +305,13 @@ export default function HomesPage() {
 
           <div className="kh-nav-right">
             <LangSwitch lang={lang} onChange={setLang} />
-            {authFactory && (
-              <a className="btn-pill ghost small kh-factory-pill" href="/factory">
-                {t("navFactory")}
-              </a>
-            )}
-            {authUser ? (
-              <div className="auth-pill">
-                <span className="auth-avatar" aria-hidden="true">
-                  {authUser.displayName.slice(0, 1).toUpperCase()}
-                </span>
-                <span className="small">{authUser.username}</span>
-                <button type="button" className="auth-logout" onClick={() => void logout()}>
-                  {t("signOut")}
-                </button>
-              </div>
-            ) : authUser === null ? (
-              <a className="btn-pill ghost small kh-nav-login" href="/login?next=/">
-                {t("signIn")}
-              </a>
-            ) : null}
+            <AccountMenu
+              loginMode="link"
+              onAfterLogout={async () => {
+                setHomes(null);
+                await reloadHomes().catch((e) => setError(String(e)));
+              }}
+            />
             <a className="btn-pill primary small kh-nav-cta" href="/homes/new">
               <Icon name="plus" size={14} />
               <span>{t("navNewProject")}</span>

@@ -9,6 +9,7 @@ import { findItem } from "@/lib/home/catalog";
 import { findMarket } from "@/lib/home/markets";
 import { LANGS, type Lang } from "@/lib/home/types";
 import { LangLinkDropdown } from "@/components/home/ui";
+import { AccountMenu } from "@/components/auth/AccountMenu";
 import { groupMembersBatch, listGroups, loadGroupQuotes } from "@/lib/home/store";
 import { groupRfqs, summarise } from "@/lib/home/groupOrder";
 import { factoryName } from "@/lib/home/factoryInbox";
@@ -147,6 +148,7 @@ export default async function EstatePage({ params, searchParams }: { params: Pro
         </div>
         <div className="ex-actions">
           <LangLinkDropdown lang={lang} />
+          <AccountMenu loginMode="link" />
           <a className="btn small-btn" href="/">{t("back")}</a>
           <a className="btn small-btn primary" href={`/homes/new?estate=${estate.id}`}>{t("join")}</a>
         </div>

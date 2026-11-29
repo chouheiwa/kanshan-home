@@ -254,6 +254,19 @@ const MIGRATIONS: ((db: DatabaseSync) => void)[] = [
     if (!cols.has("user_id")) db.exec("ALTER TABLE homes ADD COLUMN user_id TEXT;");
     db.exec("CREATE INDEX IF NOT EXISTS idx_homes_user_id ON homes (user_id);");
   },
+  // 16：匿名访客免费体验额度持久化计数表（按 kanshan_sid 追踪，服务重启不丢失）
+  (db) => {
+    db.exec(`
+      CREATE TABLE IF NOT EXISTS anon_quotas (
+        sid TEXT NOT NULL,
+        quota_key TEXT NOT NULL,
+        used INTEGER NOT NULL DEFAULT 0,
+        updated_at INTEGER NOT NULL,
+        PRIMARY KEY (sid, quota_key)
+      );
+      CREATE INDEX IF NOT EXISTS anon_quotas_updated ON anon_quotas (updated_at);
+    `);
+  },
 ];
 
 /** 当前数据库版本（迁移的个数） */

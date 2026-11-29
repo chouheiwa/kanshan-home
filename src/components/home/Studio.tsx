@@ -54,6 +54,8 @@ import { GlossaryCard, gloss } from "./Gloss";
 import { HouseholdCard } from "./Household";
 import { NorthArrow } from "./NorthArrow";
 import { Kanshan } from "./Kanshan";
+import { AccountMenu } from "@/components/auth/AccountMenu";
+import { useAuth } from "@/components/auth/AuthProvider";
 import { useActionDialog } from "./ActionDialog";
 import { fmtArea, fmtDims, fmtVolume, unitsOf } from "@/lib/home/units";
 import { issueKey, suggestFixes } from "@/lib/home/fixes";
@@ -753,6 +755,7 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
   const [missing, setMissing] = useState(() => Boolean(initial?.missing));
   const [st, setSt] = useState<State | null>(() => initial?.state ?? null);
   const [fpList, setFpList] = useState<FpSummary[]>(() => initial?.fpList ?? []);
+  const { handleAuthRequired } = useAuth();
 
   // Option A Shell State: pure 4-mode viewport + left rail contextual right drawer + floating AI copilot
   const [viewport, setViewport] = useState<ViewportMode>("design");
@@ -1750,7 +1753,17 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
     setError("");
     try {
       const res = await fetch(`/api/designs/${state.design.id}`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
-      const data: State & { error?: string } = await res.json();
+      const data: State & { error?: string; code?: string } = await res.json().catch(() => ({} as State & { error?: string; code?: string }));
+      if (
+        handleAuthRequired(res, data as unknown as Record<string, unknown>, {
+          actionLabel: body.gallery ? "分享到同楼盘匿名画廊" : "保存方案改动",
+          onAuthed: () => {
+            void update(state, body);
+          },
+        })
+      ) {
+        return null;
+      }
       if (!res.ok) throw new Error(data.error ?? `HTTP ${res.status}`);
       setSt(data);
       if (body.tiling !== undefined) setPreviewTiling(null);
@@ -1882,8 +1895,19 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
   async function newPlan(from?: string) {
     if (locked) return;
     const r = await fetch(`/api/homes/${homeId}/designs`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ lang, from }) });
-    if (!r.ok) return setError((await r.json()).error ?? `HTTP ${r.status}`);
-    const d: Design = await r.json();
+    const payload = await r.json().catch(() => ({}));
+    if (
+      handleAuthRequired(r, payload, {
+        actionLabel: "新建对比方案",
+        onAuthed: () => {
+          void newPlan(from);
+        },
+      })
+    ) {
+      return;
+    }
+    if (!r.ok) return setError(payload.error ?? `HTTP ${r.status}`);
+    const d: Design = payload;
     await refreshHome();
     await openPlan(d.id);
   }
@@ -2005,11 +2029,22 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
     setCloningDemo(true);
     try {
       const r = await fetch(`/api/homes/${home.id}/clone`, { method: "POST" });
-      if (!r.ok) {
-        setError(await readError(r));
+      const payload = await r.json().catch(() => ({}));
+      if (
+        handleAuthRequired(r, payload, {
+          actionLabel: "复制示范屋为我的房屋",
+          onAuthed: () => {
+            void cloneThisDemo();
+          },
+        })
+      ) {
         return;
       }
-      const created = (await r.json()) as { home: { id: string }; design: { id: string } };
+      if (!r.ok) {
+        setError(typeof payload.error === "string" ? payload.error : `HTTP ${r.status}`);
+        return;
+      }
+      const created = payload as { home: { id: string }; design: { id: string } };
       location.href = `/h/${created.home.id}?plan=${created.design.id}`;
     } finally {
       setCloningDemo(false);
@@ -2119,6 +2154,22 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
         body: JSON.stringify({ message: text, ...(rooms.length ? { rooms } : {}) }),
         signal: controller.signal,
       });
+      if (res.status === 401) {
+        const errData = await res.json().catch(() => ({}));
+        if (
+          handleAuthRequired(res, errData, {
+            actionLabel: "继续看山师傅 AI 对话",
+            onAuthed: () => {
+              void send(text, base);
+            },
+          })
+        ) {
+          setPending(null);
+          if (!base) resetDraft(text);
+          return;
+        }
+        throw new Error(typeof errData.error === "string" ? errData.error : `HTTP ${res.status}`);
+      }
       if (!res.ok || !res.body) throw new Error(await readError(res));
       const reader = res.body.getReader();
       const dec = new TextDecoder();
@@ -3553,6 +3604,8 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
               </div>
             </div>
           </details>
+
+          <AccountMenu compact loginMode="modal" showSyncHint />
 
           <a className={`btn-pill primary small wb-export-cta${demoHighlight === "topbar-export" ? " demo-spotlight" : ""}`} href={`/d/${design.id}`} target="_blank" rel="noreferrer">
             <Icon name="download" size={14} />

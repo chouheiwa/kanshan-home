@@ -13,9 +13,10 @@ import {
 } from "@/lib/home/aiRender";
 import { decodeImageDataUrl, newAiRenderId, renderWithProvider } from "@/lib/home/aiRender/provider";
 import { saveRenderArtifact } from "@/lib/home/aiRender/store";
+import { enforceAnonQuota } from "@/lib/anonQuota";
 import { LIMITS, clientKey, limited } from "@/lib/rateLimit";
 import { BodyTooLarge, readBody } from "@/lib/requestBody";
-import { assertDesignAccess } from "@/lib/session";
+import { assertDesignAccess, withSessionCookie } from "@/lib/session";
 
 export const runtime = "nodejs";
 
@@ -76,6 +77,11 @@ export async function POST(req: Request, ctx: { params: Promise<{ id: string }> 
     typeof body.strength === "number" && Number.isFinite(body.strength)
       ? Math.max(0.2, Math.min(0.95, body.strength))
       : 0.72;
+
+  // L2 匿名渲染体验额度（与 /renders 合并赠送 1 次；第 2 次起返回 401 AUTH_REQUIRED）
+  const quota = enforceAnonQuota(req, "render");
+  if (!quota.ok) return quota.response;
+  const finish = (res: Response) => (quota.sess ? withSessionCookie(res, quota.sess, req) : res);
 
   // Branch A: Raw-Room Virtual Staging (works even before floorplan upload if desired)
   if (rawKind === "virtual_staging") {
@@ -138,7 +144,7 @@ export async function POST(req: Request, ctx: { params: Promise<{ id: string }> 
       hasMask: false,
     });
 
-    return Response.json(result);
+    return finish(Response.json(result));
   }
 
   // Branch B: 3D Geometry-Constrained Fast Render / Local Brush Mask Inpainting
@@ -238,5 +244,5 @@ export async function POST(req: Request, ctx: { params: Promise<{ id: string }> 
     });
   }
 
-  return Response.json(result);
+  return finish(Response.json(result));
 }

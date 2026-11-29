@@ -12,6 +12,7 @@ import { CAT_LABEL, SAMPLE_CARPENTRY_QUOTE, SAMPLE_CN_RENO_QUOTE, SAMPLE_FULL_TR
 import { ceilingWallPlan } from "@/lib/home/ceilingWall"; // Stage 5
 import { tilingPlan } from "@/lib/home/tiling";
 import type { Design, Floorplan, I18n, Lang } from "@/lib/home/types";
+import { useAuth } from "@/components/auth/AuthProvider";
 import { PanelHeader, SegmentedTabs } from "./PanelPrimitives";
 
 const isCn = (code?: string | null) => isDomesticMarket(code);
@@ -63,6 +64,7 @@ const C = {
 
 export function RenoQuoteCard({ design, plan, fp, lang, locked, mepBom }: { design: Design; plan: ElectricalPlan; fp: Pick<Floorplan, "rooms" | "doors">; lang: Lang; locked: boolean; mepBom?: MepBom | null }) {
   const t = (x: I18n) => x[lang];
+  const { handleAuthRequired } = useAuth();
   const [mode, setMode] = useState<"quote" | "contract">("quote");
   const [quotes, setQuotes] = useState<RenoQuote[]>(design.renoQuotes ?? []);
   const [text, setText] = useState("");
@@ -91,7 +93,17 @@ export function RenoQuoteCard({ design, plan, fp, lang, locked, mepBom }: { desi
     setError("");
     try {
       const res = await fetch(`/api/designs/${design.id}/reno-quote`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
-      const j = await res.json();
+      const j = await res.json().catch(() => ({}));
+      if (
+        handleAuthRequired(res, j, {
+          actionLabel: "继续报价单 AI 核对",
+          onAuthed: () => {
+            void send(body);
+          },
+        })
+      ) {
+        return;
+      }
       if (!res.ok) throw new Error(j.code === "no_vision" ? t(C.noVision) : j.error ?? `HTTP ${res.status}`);
       setQuotes(j.quotes.map((x: { quote: RenoQuote }) => x.quote));
       if ("text" in body) setText("");

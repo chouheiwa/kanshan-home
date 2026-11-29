@@ -6,6 +6,7 @@ import * as store from "../src/lib/home/store";
 import { runTool } from "../src/lib/agent/tools";
 import { factoryStats, memberFactories, ReviewError, submitReview } from "../src/lib/home/factoryReviews";
 import { POST } from "../src/app/api/designs/[id]/factory-review/route";
+import { AUTH_COOKIE, createAuthSession, registerUser } from "../src/lib/auth";
 import type { FactoryQuote } from "../src/lib/home/types";
 
 process.env.KANSHAN_DB = ":memory:";
@@ -62,10 +63,32 @@ test("memberFactories：采用报价的厂 + 方案里家具的产地厂", async
   assert.ok(factories.includes(FACTORY));
 });
 
-test("接口：坏方案 404，正常提交 200", async () => {
-  const d = await setup();
+test("接口：未登录 401 AUTH_REQUIRED，登录后坏方案 404，正常提交 200", async () => {
+  const reg = registerUser("review_owner", "pass1234", "Review Owner");
+  assert.ok(reg.ok);
+  const user = reg.user;
+  const session = createAuthSession(user.id);
+  const { design } = await store.createHome({ name: "评价屋", market: "SG", lang: "zh-Hans", floorplanId: "sg-hdb-4rm", userId: user.id });
+  const c = { design, zhihuCalls: 2 };
+  await runTool("place_item", { item_id: "SOF-JP-3", room_id: "living" }, c);
+  design.quotes = [{ rfqNo: "01", factory: FACTORY, createdAt: Date.now(), source: "form", lines: [{ itemId: "SOF-JP-3", unitCny: 3200 }], accepted: true }];
+  await store.saveDesign(design);
+
+  const unauthRes = await POST(
+    new Request("http://localhost/x", { method: "POST", body: JSON.stringify({ factory: FACTORY, rating: 5 }) }),
+    { params: Promise.resolve({ id: design.id }) },
+  );
+  assert.equal(unauthRes.status, 401);
+
   const call = (id: string, body: unknown) =>
-    POST(new Request("http://localhost/x", { method: "POST", body: JSON.stringify(body) }), { params: Promise.resolve({ id }) });
+    POST(
+      new Request("http://localhost/x", {
+        method: "POST",
+        headers: { cookie: `${AUTH_COOKIE}=${session.token}` },
+        body: JSON.stringify(body),
+      }),
+      { params: Promise.resolve({ id }) },
+    );
   assert.equal((await call("nonexistent0", { factory: FACTORY, rating: 5 })).status, 404);
-  assert.equal((await call(d.id, { factory: FACTORY, rating: 5, tags: ["onTime"], comment: "准时" })).status, 200);
+  assert.equal((await call(design.id, { factory: FACTORY, rating: 5, tags: ["onTime"], comment: "准时" })).status, 200);
 });

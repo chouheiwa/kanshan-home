@@ -5,6 +5,7 @@ import { useCallback, useEffect, useState } from "react";
 import type { GroupRfq, GroupSummary } from "@/lib/home/groupOrder";
 import { discountLabelCN, type GroupQuoteEval } from "@/lib/home/groupQuote";
 import type { Lang, Market } from "@/lib/home/types";
+import { useAuth } from "@/components/auth/AuthProvider";
 
 type View = { summary: GroupSummary; member: boolean; myCode?: string; myDesignId?: string; rfqs?: GroupRfq[]; groupQuotes?: GroupQuoteEval[] };
 
@@ -66,6 +67,7 @@ const fill = (s: string, v: Record<string, string | number>) => s.replace(/\{(\w
 const inDays = (n: number) => new Date(Date.now() + n * 86_400_000).toISOString().slice(0, 10);
 
 export function GroupOrderCard({ designId, estateId, market, lang, locked }: { designId: string; estateId: string; market: Market; lang: Lang; locked: boolean }) {
+  const { handleAuthRequired } = useAuth();
   const [view, setView] = useState<View | null>(null);
   const [gid, setGid] = useState<string | null>(null);
   const [loaded, setLoaded] = useState(false);
@@ -94,7 +96,17 @@ export function GroupOrderCard({ designId, estateId, market, lang, locked }: { d
     setError("");
     try {
       const res = await fetch(url, init);
-      const j = await res.json();
+      const j = await res.json().catch(() => ({}));
+      if (
+        handleAuthRequired(res, j, {
+          actionLabel: t("title"),
+          onAuthed: () => {
+            void act(url, init);
+          },
+        })
+      ) {
+        return;
+      }
       if (!res.ok) throw new Error(j.error ?? `HTTP ${res.status}`);
       await load();
     } catch (e) {
