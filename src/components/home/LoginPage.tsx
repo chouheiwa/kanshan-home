@@ -164,6 +164,12 @@ const COPY = {
     "zh-Hant": "該帳號未綁定合作工廠，請使用工廠帳號登入或切換至「新廠入駐註冊」。",
     ja: "このアカウントは工場に紐付いていません。工場アカウントでログインしてください。",
   },
+  privatePlanNotice: {
+    en: "Please sign in to view your private home plan. You will be redirected right back after signing in.",
+    "zh-Hans": "请登录以查看你的私有方案，登录后将自动返回原页面。",
+    "zh-Hant": "請登入以查看你的私有方案，登入後將自動返回原頁面。",
+    ja: "非公開プランを表示するにはログインしてください。ログイン後、元のページへ自動的に戻ります。",
+  },
 } as const;
 
 type CopyKey = keyof typeof COPY;
@@ -228,6 +234,7 @@ export default function LoginPage({
   nextPath,
   initialZhihuOAuth,
   initialErrorParam,
+  initialReason,
 }: {
   initialUser: AuthUser | null;
   initialFactory?: { id: string; name: string; role: FactoryRole } | null;
@@ -235,6 +242,7 @@ export default function LoginPage({
   nextPath: string;
   initialZhihuOAuth?: string;
   initialErrorParam?: string;
+  initialReason?: string;
 }) {
   const [lang, setLang] = useLang();
   const c = (k: CopyKey) => COPY[k][lang as Lang];
@@ -348,7 +356,12 @@ export default function LoginPage({
       const res = await fetch("/api/auth/login", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ username: facUsername, password: facPassword, remember }),
+        body: JSON.stringify({
+          username: facUsername,
+          password: facPassword,
+          remember,
+          requireFactory: true,
+        }),
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
@@ -356,10 +369,12 @@ export default function LoginPage({
         return;
       }
       if (!data.factory) {
+        // 防御性清理：若意外签发了非工厂会话则立即登出清理 Cookie
+        await fetch("/api/auth/logout", { method: "POST" }).catch(() => {});
         setError(c("notFactoryMember"));
         return;
       }
-      location.href = "/factory";
+      location.href = nextPath && nextPath !== "/" ? nextPath : "/factory";
     } catch {
       setError(c("errGeneric"));
     } finally {
@@ -442,6 +457,7 @@ export default function LoginPage({
       const res = await fetch("/api/auth/judge-session", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ forceNewJudge: Boolean(user) }),
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok || !data.homeId) {
@@ -483,7 +499,9 @@ export default function LoginPage({
       ? c("zhihuUnconfiguredNotice")
       : zhihuParamNotice === "error"
         ? zhihuErrorText
-        : "");
+        : initialReason === "private"
+          ? c("privatePlanNotice")
+          : "");
 
   return (
     <div className="login-page">

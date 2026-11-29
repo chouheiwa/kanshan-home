@@ -9,6 +9,8 @@ import {
   type AuthUser,
 } from "./auth";
 import { db } from "./db";
+import { claimAnonymousHomesForUser } from "./home/store";
+import { readSessionId } from "./session";
 
 export const ZHIHU_STATE_COOKIE = "kanshan_zhihu_state";
 export const ZHIHU_STATE_TTL_SEC = 600; // 10 minutes
@@ -541,8 +543,19 @@ export async function handleZhihuCallback(
   }
 
   const user = upsertZhihuUser(profile);
+  const sid = readSessionId(req);
+  const claimedHomesCount = sid ? claimAnonymousHomesForUser(sid, user.id) : 0;
   const { token } = createAuthSession(user.id, true);
-  const safeNext = sanitizeNextPath(cookieState.next);
+  let safeNext = sanitizeNextPath(cookieState.next);
+  if (claimedHomesCount > 0) {
+    try {
+      const nextUrl = new URL(safeNext, "https://kanshan.local");
+      nextUrl.searchParams.set("claimed", String(claimedHomesCount));
+      safeNext = `${nextUrl.pathname}${nextUrl.search}${nextUrl.hash}`;
+    } catch {
+      // keep safeNext unchanged
+    }
+  }
   const redirect = new Response(null, {
     status: 302,
     headers: {

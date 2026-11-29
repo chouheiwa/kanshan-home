@@ -13,6 +13,7 @@ export const LIMITS = {
   zhihu: { name: "zhihu", limit: 30, windowMs: 10 * 60_000 },
   render: { name: "render", limit: 20, windowMs: 10 * 60_000 },
   create: { name: "create", limit: 30, windowMs: 60 * 60_000 },
+  upload: { name: "upload", limit: 20, windowMs: 60 * 60_000 }, // 自定义贴图 / GLB 3D 模型磁盘上传
   factory: { name: "factory", limit: 10, windowMs: 60 * 60_000 }, // 每个回价 token
   factoryAi: { name: "factory-ai", limit: 30, windowMs: 10 * 60_000 }, // 工厂 AI 副驾（按用户+IP独立限流）
   feedback: { name: "feedback", limit: 30, windowMs: 10 * 60_000 }, // 每个分享 token

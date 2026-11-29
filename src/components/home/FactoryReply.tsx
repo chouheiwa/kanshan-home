@@ -31,6 +31,14 @@ type ExistingQuote = {
   needsReconfirm?: boolean;
 };
 
+type FactoryAuthState = {
+  signedIn: boolean;
+  isFactoryMember: boolean;
+  matchedFactory: boolean;
+  canQuote: boolean;
+  factoryName?: string;
+};
+
 export default function FactoryReply(props: {
   token: string;
   leadDays: number;
@@ -38,6 +46,7 @@ export default function FactoryReply(props: {
   lines: Line[];
   existing?: ExistingQuote;
   template?: FactoryTemplate;
+  factoryAuth?: FactoryAuthState;
 }) {
   const ex = props.existing;
   const [prices, setPrices] = useState<Record<string, string>>(() =>
@@ -67,6 +76,9 @@ export default function FactoryReply(props: {
   const [error, setError] = useState("");
 
   const locked = Boolean(ex?.accepted && !unlocked);
+  const fa = props.factoryAuth;
+  const canPerformPrivileged = Boolean(fa?.matchedFactory && fa?.canQuote);
+  const loginHref = `/login?tab=factory&next=${encodeURIComponent(`/q/${props.token}`)}`;
   const linesTotal = props.lines.reduce((s, l) => s + (Number(prices[l.id]) || 0) * l.qty, 0);
   const extrasTotal = (Number(extras.cratingCny) || 0) + (Number(extras.customCny) || 0) + (Number(extras.deliveryCny) || 0);
   const total = Math.round((linesTotal + extrasTotal) * 100) / 100;
@@ -153,12 +165,26 @@ export default function FactoryReply(props: {
           <div className="row-between">
             <div>
               <b>业主已采用此报价{ex.revision ? `（v${ex.revision}）` : ""}</b>
-              <p className="small">提交于 {ex.submittedAt}。为防止误覆盖已确认订单，表单默认锁定；如因改尺、材料变动需调价，请解锁后提交修订版（业主需重新确认）。</p>
+              <p className="small">提交于 {ex.submittedAt}。为防止误覆盖已确认订单，表单默认锁定；如因改尺、材料变动需调价，请登录本厂报价账号后解锁并提交修订版（业主需重新确认）。</p>
+              {!canPerformPrivileged && (
+                <p className="small" style={{ marginTop: 6 }}>
+                  当前未以本厂报价权限账号登录。
+                  <a className="link-btn" href={loginHref} style={{ marginLeft: 6 }}>
+                    前往工厂登录（登录后返回本页）→
+                  </a>
+                </p>
+              )}
             </div>
             {!unlocked && (
-              <button type="button" className="btn-pill ghost" onClick={() => setUnlocked(true)}>
-                解锁修改（提交修订版）
-              </button>
+              canPerformPrivileged ? (
+                <button type="button" className="btn-pill ghost" onClick={() => setUnlocked(true)}>
+                  解锁修改（提交修订版）
+                </button>
+              ) : (
+                <a className="btn-pill primary small" href={loginHref}>
+                  登录本厂账号解锁修订 →
+                </a>
+              )
             )}
           </div>
         </div>
@@ -288,12 +314,37 @@ export default function FactoryReply(props: {
       <label className="field"><span>备注</span><textarea rows={3} maxLength={600} disabled={locked} value={form.notes} onChange={set("notes")} placeholder="可补充色卡寄送说明、非标工艺细节或货期说明" /></label>
 
       {!locked && (
-        <label className="fr-check">
-          <input type="checkbox" checked={saveTemplate} onChange={(e) => setSaveTemplate(e.target.checked)} />
-          <span>将本次税票、定金、包装、认证与有效期保存为「本厂常用条款模板」，后续询价单可一键套用</span>
-        </label>
+        <div className="fr-template-guard">
+          <label className="fr-check">
+            <input
+              type="checkbox"
+              checked={saveTemplate}
+              disabled={!canPerformPrivileged}
+              onChange={(e) => setSaveTemplate(e.target.checked)}
+            />
+            <span>
+              将本次税票、定金、包装、认证与有效期保存为「本厂常用条款模板」，后续询价单可一键套用
+              {!canPerformPrivileged && (
+                <>
+                  {" "}
+                  <span className="muted tiny">（需登录本厂报价账号后启用）</span>
+                  <a className="link-btn tiny" href={loginHref} style={{ marginLeft: 6 }}>
+                    登录工厂账号 →
+                  </a>
+                </>
+              )}
+            </span>
+          </label>
+        </div>
       )}
-      {error && <p className="error" role="alert">{error}</p>}
+      {error && (
+        <p className="error" role="alert">
+          {error}{" "}
+          {!canPerformPrivileged && /登录|工厂|权限/.test(error) && (
+            <a className="link-btn" href={loginHref}>去登录工厂账号 →</a>
+          )}
+        </p>
+      )}
       {!locked && (
         <button className="btn-pill primary large" disabled={state === "busy"}>
           {state === "busy" ? "提交中…" : ex?.accepted ? "提交修订版报价" : ex ? "更新报价" : "提交报价"}

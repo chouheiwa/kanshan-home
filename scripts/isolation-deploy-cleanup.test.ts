@@ -147,22 +147,23 @@ test("isolation: multi-user + guest + read-only demo + clone works cleanly under
     assert.equal(userARes.status, 200);
     const homeA = (await userARes.json()) as { home: { id: string }; design: { id: string } };
 
-    // User A sees own authenticated home + pre-login browser home + official demo home
+    // User A sees own authenticated home + official demo home, and does NOT see unclaimed anonymous home (prevents shared-browser cross-account leak; claim happens on login!)
     const listARes = await getHomes(
       new Request("http://localhost/api/homes", { headers: { cookie: `${userA.cookie}; kanshan_sid=${sharedBrowserSid}` } }),
     );
     const listA = (await listARes.json()) as { homes: { id: string }[]; sandbox: boolean };
     assert.equal(listA.sandbox, true);
     assert.ok(listA.homes.some((h) => h.id === homeA.home.id), "User A sees own authenticated home");
-    assert.ok(listA.homes.some((h) => h.id === preLogin.home.id), "User A sees pre-login home from same browser sid");
+    assert.ok(!listA.homes.some((h) => h.id === preLogin.home.id), "Logged-in user must NOT read unclaimed anonymous homes from shared browser sid");
     assert.ok(listA.homes.some((h) => h.id === demo.home.id), "User A sees official demo home");
 
-    // Logged-in User B (even with the SAME browser sid!) must NEVER see or access User A's authenticated home
+    // Logged-in User B (even with the SAME browser sid!) must NEVER see or access User A's authenticated home OR unclaimed anonymous home
     const listBRes = await getHomes(
       new Request("http://localhost/api/homes", { headers: { cookie: `${userB.cookie}; kanshan_sid=${sharedBrowserSid}` } }),
     );
     const listB = (await listBRes.json()) as { homes: { id: string }[] };
     assert.ok(!listB.homes.some((h) => h.id === homeA.home.id), "User B must NOT see User A's authenticated home");
+    assert.ok(!listB.homes.some((h) => h.id === preLogin.home.id), "User B must NOT see unclaimed anonymous home from shared browser sid");
     assert.ok(listB.homes.some((h) => h.id === demo.home.id), "User B sees official demo home");
 
     const bReadA = await getHome(

@@ -1,6 +1,10 @@
 // 工厂在线回价（简体中文）：工厂打开询价单里的链接，逐项填单价、附加费和条件，提交后业主那边自动审阅。
 // 链接里是这张询价单专用的 token，不是方案 id：工厂只能看到、只能回复这一张单。
+import { cookies } from "next/headers";
 import { notFound } from "next/navigation";
+import { AUTH_COOKIE, resolveAuthToken } from "@/lib/auth";
+import { resolveFactorySessionFromUser } from "@/lib/factoryAuth";
+import { factoryName } from "@/lib/home/factoryInbox";
 import { loadDesign, loadFactoryTemplate, resolveRfqToken } from "@/lib/home/store";
 import { buildRfqs, diffRfqSnapshot, itemSpecsCN, materialCN, rfqFromSnapshot } from "@/lib/home/rfq";
 import { findMarket, CN_NAME } from "@/lib/home/markets";
@@ -24,6 +28,26 @@ export default async function QuotePage({ params }: { params: Promise<{ token: s
   const existing = d.quotes?.find((q) => q.rfqNo === rfq.no);
   const diff = ref.snapshot ? diffRfqSnapshot(ref.snapshot, currentRfq) : null;
   const template = loadFactoryTemplate(rfq.factory);
+  const cookieStore = await cookies();
+  const authUser = resolveAuthToken(cookieStore.get(AUTH_COOKIE)?.value);
+  const facSession = resolveFactorySessionFromUser(authUser);
+  const targetFac = factoryName(rfq.factory);
+  const matchedFactory = Boolean(
+    facSession &&
+      [
+        facSession.factory.catalogKey ? factoryName(facSession.factory.catalogKey) : "",
+        factoryName(facSession.factory.name),
+        facSession.factory.catalogKey ?? "",
+        facSession.factory.name,
+      ].some((c) => c && (c === targetFac || c === rfq.factory)),
+  );
+  const factoryAuth = {
+    signedIn: Boolean(authUser),
+    isFactoryMember: Boolean(facSession),
+    matchedFactory,
+    canQuote: Boolean(facSession?.permissions.canQuote),
+    factoryName: facSession?.factory.name,
+  };
   return (
     <main className="export factory">
       <header className="ex-head">
@@ -86,6 +110,7 @@ export default async function QuotePage({ params }: { params: Promise<{ token: s
             : undefined
         }
         template={template ?? undefined}
+        factoryAuth={factoryAuth}
       />
       <p className="muted tiny ex-foot">本页由看山家装生成；目录与目标价为示意数据，以工厂正式报价为准。提交后业主会收到逐项核对结果。</p>
     </main>

@@ -15,6 +15,36 @@ export type AuthUser = {
   role: "admin" | "owner";
 };
 
+/** 判断是否为评委一键生成的临时隔离体验账号（judge_<8-hex>）。 */
+export function isJudgeUser(user: Pick<AuthUser, "username"> | null | undefined): boolean {
+  return Boolean(user && /^judge_[a-f0-9]{8}$/i.test(user.username));
+}
+
+/** 统一返回 401 AUTH_REQUIRED 响应，供前端 AuthModal 自动唤起并原位续跑。 */
+export function authRequiredResponse(
+  error: string,
+  meta?: {
+    quotaKey?: string;
+    limit?: number;
+    used?: number;
+    action?: string;
+    tab?: "owner" | "factory";
+  },
+): Response {
+  return Response.json(
+    {
+      error,
+      code: "AUTH_REQUIRED",
+      ...(meta?.quotaKey ? { quotaKey: meta.quotaKey } : {}),
+      ...(meta?.limit !== undefined ? { limit: meta.limit } : {}),
+      ...(meta?.used !== undefined ? { used: meta.used } : {}),
+      ...(meta?.action ? { action: meta.action } : {}),
+      ...(meta?.tab ? { tab: meta.tab } : {}),
+    },
+    { status: 401, headers: { "Cache-Control": "no-store" } },
+  );
+}
+
 export function hashPassword(password: string): string {
   const salt = crypto.randomBytes(16).toString("hex");
   const derived = crypto.scryptSync(password, salt, 64).toString("hex");

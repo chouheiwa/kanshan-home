@@ -137,10 +137,18 @@ export default function HomesPage() {
     };
   }, []);
 
+  async function reloadHomes() {
+    const r = await fetch("/api/homes", { cache: "no-store" });
+    if (!r.ok) throw new Error(`HTTP ${r.status}`);
+    setHomes((await r.json()).homes);
+  }
+
   async function logout() {
     await fetch("/api/auth/logout", { method: "POST" }).catch(() => {});
     setAuthUser(null);
     setAuthFactory(null);
+    setHomes(null);
+    await reloadHomes().catch((e) => setError(String(e)));
   }
 
   useEffect(() => {
@@ -154,9 +162,7 @@ export default function HomesPage() {
           if (design.homeId) return location.replace(`/h/${design.homeId}?plan=${design.id}`);
         }
       }
-      const r = await fetch("/api/homes");
-      if (!r.ok) throw new Error(`HTTP ${r.status}`);
-      setHomes((await r.json()).homes);
+      await reloadHomes();
     })().catch((e) => setError(String(e)));
   }, []);
 
@@ -321,7 +327,7 @@ export default function HomesPage() {
                 </button>
               </div>
             ) : authUser === null ? (
-              <a className="btn-pill ghost small kh-nav-login" href="/login">
+              <a className="btn-pill ghost small kh-nav-login" href="/login?next=/">
                 {t("signIn")}
               </a>
             ) : null}

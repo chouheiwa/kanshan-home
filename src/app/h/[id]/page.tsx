@@ -1,4 +1,5 @@
 import { headers } from "next/headers";
+import { redirect } from "next/navigation";
 import Studio, { type StudioInitialData } from "@/components/home/Studio";
 import { report } from "@/lib/home/budget";
 import { CATALOG } from "@/lib/home/catalog";
@@ -8,7 +9,7 @@ import { MARKETS } from "@/lib/home/markets";
 import { homeDesigns, loadHome } from "@/lib/home/store";
 import { homeSummary } from "@/lib/home/summary";
 import { listJobs } from "@/lib/home/aiRender/store"; // Stage 10
-import { assertHomeAccess, sandboxEnabled } from "@/lib/session";
+import { classifyHomePageAccess } from "@/lib/session";
 
 export const dynamic = "force-dynamic";
 
@@ -17,10 +18,11 @@ export default async function Page({
   searchParams,
 }: {
   params: Promise<{ id: string }>;
-  searchParams: Promise<{ plan?: string }>;
+  searchParams: Promise<{ plan?: string; demo?: string }>;
 }) {
   const { id } = await params;
-  const { plan: requestedPlan } = await searchParams;
+  const sp = await searchParams;
+  const requestedPlan = sp.plan;
   const fpList = listFloorplans().map((f) => ({
     id: f.id,
     name: f.name,
@@ -30,13 +32,21 @@ export default async function Page({
     bedrooms: f.rooms.filter((r) => r.kind === "bedroom").length,
   }));
 
-  if (sandboxEnabled()) {
-    const hdrs = await headers();
-    const denied = await assertHomeAccess(new Request("http://localhost", { headers: { cookie: hdrs.get("cookie") ?? "" } }), id, "read");
-    if (denied) {
-      const initial: StudioInitialData = { missing: true, fpList, catalog: CATALOG, markets: MARKETS };
-      return <Studio homeId={id} initial={initial} />;
-    }
+  const hdrs = await headers();
+  const access = await classifyHomePageAccess(
+    new Request("http://localhost", { headers: { cookie: hdrs.get("cookie") ?? "" } }),
+    id,
+  );
+  if (access === "login_required") {
+    const qs = new URLSearchParams();
+    if (requestedPlan) qs.set("plan", requestedPlan);
+    if (sp.demo) qs.set("demo", sp.demo);
+    const currentPath = `/h/${id}${qs.toString() ? `?${qs.toString()}` : ""}`;
+    redirect(`/login?next=${encodeURIComponent(currentPath)}&reason=private`);
+  }
+  if (access === "missing") {
+    const initial: StudioInitialData = { missing: true, fpList, catalog: CATALOG, markets: MARKETS };
+    return <Studio homeId={id} initial={initial} />;
   }
 
   const home = await loadHome(id);

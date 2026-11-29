@@ -303,7 +303,7 @@ export function PoolCard({ st, market, lang, t, locked, patch }: Props) {
   );
 }
 
-type RfqRow = { no: string; factory: string; city: string; items: number; replyPath: string; quote?: FactoryQuote; review?: QuoteReview };
+type RfqRow = { no: string; factory: string; city: string; items: number; issued?: boolean; replyPath: string | null; quote?: FactoryQuote; review?: QuoteReview };
 
 /** 工厂回价：回价链接、粘贴微信回复、逐项审阅、采用报价 */
 export function QuotesCard({ st, lang, t, locked, onState }: Props) {
@@ -397,10 +397,36 @@ export function QuotesCard({ st, lang, t, locked, onState }: Props) {
                 </>
               )}
               <div className="quote-actions">
-                <button type="button" className="btn-pill ghost small" onClick={async () => {
-                  await navigator.clipboard.writeText(`${location.origin}${r.replyPath}`).catch(() => {});
-                  setCopied(r.no);
-                  setTimeout(() => setCopied(""), 1500);
+                <button type="button" className="btn-pill ghost small" disabled={busy} onClick={async () => {
+                  let path = r.replyPath;
+                  if (!path) {
+                    setBusy(true);
+                    setError("");
+                    try {
+                      const res = await fetch(`/api/designs/${d.id}/rfq/issue`, {
+                        method: "POST",
+                        headers: { "Content-Type": "application/json" },
+                        body: JSON.stringify({ rfqNo: r.no }),
+                      });
+                      const j = await res.json().catch(() => ({}));
+                      if (!res.ok) {
+                        setError(typeof j.error === "string" ? j.error : `HTTP ${res.status}`);
+                        return;
+                      }
+                      const hit = Array.isArray(j.issued) ? (j.issued as { no: string; replyPath: string }[]).find((x) => x.no === r.no) : null;
+                      if (hit?.replyPath) {
+                        path = hit.replyPath;
+                        setRows((prev) => prev.map((row) => (row.no === r.no ? { ...row, issued: true, replyPath: hit.replyPath } : row)));
+                      }
+                    } finally {
+                      setBusy(false);
+                    }
+                  }
+                  if (path) {
+                    await navigator.clipboard.writeText(`${location.origin}${path}`).catch(() => {});
+                    setCopied(r.no);
+                    setTimeout(() => setCopied(""), 1500);
+                  }
                 }}>{copied === r.no ? t("copied") : t("replyLink")}</button>
                 <button type="button" className="btn-pill ghost small" disabled={locked || busy} onClick={() => setOpen(open === r.no ? null : r.no)}>{t("pasteReply")}</button>
                 {r.quote && (

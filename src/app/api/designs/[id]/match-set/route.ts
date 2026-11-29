@@ -8,7 +8,7 @@ import { assertDesignAccess } from "@/lib/session";
 
 export async function POST(req: Request, ctx: { params: Promise<{ id: string }> }) {
   const id = (await ctx.params).id;
-  const denied = await assertDesignAccess(req, id, "read");
+  const denied = await assertDesignAccess(req, id, "write");
   if (denied) return denied;
   const blocked = limited([LIMITS.llm, clientKey(req)]);
   if (blocked) return blocked;

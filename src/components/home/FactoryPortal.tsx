@@ -353,6 +353,10 @@ function InlineRfqQuoteForm({
         }),
       });
       const j = await res.json().catch(() => ({}));
+      if (res.status === 401) {
+        location.href = "/login?tab=factory&next=/factory";
+        return;
+      }
       if (!res.ok) throw new Error(typeof j.error === "string" ? j.error : `HTTP ${res.status}`);
       await onSubmitted();
     } catch (err) {
@@ -532,6 +536,10 @@ function GroupQuoteEditor({
         }),
       });
       const j = await res.json().catch(() => ({}));
+      if (res.status === 401) {
+        location.href = "/login?tab=factory&next=/factory";
+        return;
+      }
       if (!res.ok) throw new Error(typeof j.error === "string" ? j.error : `HTTP ${res.status}`);
       onSaved(j.quote, j.eval);
     } catch (err) {
@@ -727,8 +735,19 @@ export default function FactoryPortal({
   const [profBusy, setProfBusy] = useState(false);
   const [profFeedback, setProfFeedback] = useState<{ type: "ok" | "error"; text: string } | null>(null);
 
+  function handleFactoryUnauthorized() {
+    setSession(null);
+    setDesk(null);
+    setMembers([]);
+    setGateError("登录已过期或会话已失效，请重新登录佛山合作工厂账号。");
+  }
+
   async function refreshDesk() {
     const res = await fetch("/api/factory/desk", { cache: "no-store" });
+    if (res.status === 401) {
+      handleFactoryUnauthorized();
+      return;
+    }
     if (!res.ok) return;
     const j = (await res.json()) as { session: FactorySession; desk: AuthenticatedFactoryDeskPayload };
     setSession(j.session);
@@ -929,6 +948,10 @@ export default function FactoryPortal({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(params),
       });
+      if (res.status === 401) {
+        handleFactoryUnauthorized();
+        return;
+      }
       const j = await res.json().catch(() => ({}));
       if (res.status === 409 && j.existingOrderId) {
         setSelectedOrderId(String(j.existingOrderId));
@@ -962,6 +985,10 @@ export default function FactoryPortal({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ stage: toStage, note }),
       });
+      if (res.status === 401) {
+        handleFactoryUnauthorized();
+        return;
+      }
       const j = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(typeof j.error === "string" ? j.error : `HTTP ${res.status}`);
       setDesk((prev) =>
@@ -991,6 +1018,10 @@ export default function FactoryPortal({
       const res = await fetch(`/api/factory/orders/${encodeURIComponent(order.id)}/reset-demo`, {
         method: "POST",
       });
+      if (res.status === 401) {
+        handleFactoryUnauthorized();
+        return;
+      }
       const j = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(typeof j.error === "string" ? j.error : `HTTP ${res.status}`);
       setDesk((prev) =>
@@ -1029,6 +1060,10 @@ export default function FactoryPortal({
           title: newTitle || undefined,
         }),
       });
+      if (res.status === 401) {
+        handleFactoryUnauthorized();
+        return;
+      }
       const j = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(typeof j.error === "string" ? j.error : `HTTP ${res.status}`);
       setMembers((prev) => [...prev, j.member as FactoryMemberRecord]);
@@ -1054,6 +1089,10 @@ export default function FactoryPortal({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(patch),
       });
+      if (res.status === 401) {
+        handleFactoryUnauthorized();
+        return;
+      }
       const j = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(typeof j.error === "string" ? j.error : `HTTP ${res.status}`);
       setMembers((prev) => prev.map((m) => (m.id === memberId ? (j.member as FactoryMemberRecord) : m)));
@@ -1070,6 +1109,10 @@ export default function FactoryPortal({
     setTeamFeedback(null);
     try {
       const res = await fetch(`/api/factory/members/${encodeURIComponent(memberId)}`, { method: "DELETE" });
+      if (res.status === 401) {
+        handleFactoryUnauthorized();
+        return;
+      }
       const j = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(typeof j.error === "string" ? j.error : `HTTP ${res.status}`);
       setMembers((prev) => prev.filter((m) => m.id !== memberId));
@@ -1102,6 +1145,10 @@ export default function FactoryPortal({
           supportedPorts: profPorts,
         }),
       });
+      if (res.status === 401) {
+        handleFactoryUnauthorized();
+        return;
+      }
       const j = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(typeof j.error === "string" ? j.error : `HTTP ${res.status}`);
       setSession((prev) => (prev ? { ...prev, factory: j.factory } : prev));
@@ -1131,7 +1178,7 @@ export default function FactoryPortal({
             </div>
             <div className="fp-top-actions">
               <a className="btn-pill ghost small" href="/">返回业主首页</a>
-              <a className="btn-pill primary small" href="/login?tab=factory">工厂登录 / 注册</a>
+              <a className="btn-pill primary small" href="/login?tab=factory&next=/factory">工厂登录 / 注册</a>
             </div>
           </div>
         </header>
@@ -1159,7 +1206,7 @@ export default function FactoryPortal({
             )}
 
             <div className="fp-gate-cta-row">
-              <a className="btn-pill primary large" href="/login?tab=factory">
+              <a className="btn-pill primary large" href="/login?tab=factory&next=/factory">
                 前往工厂登录 / 新厂入驻注册 →
               </a>
               <a className="btn-pill ghost large" href="/">

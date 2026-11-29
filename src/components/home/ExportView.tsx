@@ -3,7 +3,7 @@
 //   owner  /d/<方案id>：业主自己看，有询价单、回价链接、返回设计、发到知乎；「分享」按钮复制的是只读链接。
 //   share  /s/<只读 token>：发给家人朋友看，只读。不显示方案 id、返回设计、询价单（里面有工厂回价 token）和知乎发布入口。
 import { headers } from "next/headers";
-import { rfqToken, shareToken } from "@/lib/home/store";
+import { findShareToken, issuedRfqsForDesign } from "@/lib/home/store";
 import { designFloorplan } from "@/lib/home/floorplan";
 import { findItem } from "@/lib/home/catalog";
 import { electricalPlan } from "@/lib/home/electric/plan";
@@ -15,7 +15,7 @@ import { report } from "@/lib/home/budget";
 import { explainBudget, explainRange } from "@/lib/home/budgetExplain";
 import { resolveLevelFloorplan } from "@/lib/home/levels";
 import { buildSheetPackSummary } from "@/lib/home/plan2d/sheetPack";
-import { buildRfqs, collectFloorPackingMarks, snapshotRfq } from "@/lib/home/rfq";
+import { buildRfqs, collectFloorPackingMarks } from "@/lib/home/rfq";
 import { buildTimeline, STEP_LABEL, timelineSummary } from "@/lib/home/timeline";
 import { arrivalChecklist, QC_GENERAL, qcChecklist } from "@/lib/home/checklists";
 import { reviewQuote } from "@/lib/home/quotes";
@@ -26,6 +26,7 @@ import { termsIn } from "@/lib/home/glossary";
 import { listJobs } from "@/lib/home/aiRender/store"; // Stage 10
 import { LANGS, type Design, type Lang } from "@/lib/home/types";
 import { CopyButton, ExportPlanButtons, PrintButton, ShareButton } from "@/components/home/ExportActions";
+import { ExportRfqSection } from "@/components/home/ExportRfqSection";
 import { PanoramaTour } from "@/components/home/PanoramaTour"; // Stage 7
 import { PublishToZhihu, ZhihuQuestions } from "@/components/home/ZhihuBits";
 import { FeedbackWidget } from "@/components/home/Feedback";
@@ -357,11 +358,18 @@ export default async function ExportView({ d, langParam, mode, shareToken: token
   const domesticHow = (row: ReturnType<typeof explainBudget>[number]) => row.how;
   const h = await headers();
   const origin = `${h.get("x-forwarded-proto") ?? "http"}://${h.get("x-forwarded-host") ?? h.get("host") ?? "localhost:3000"}`;
-  const baseRfqs = owner ? buildRfqs(d) : [];
-  const snapByNo = new Map(baseRfqs.map((r) => [r.no, snapshotRfq(r, d.market, d.household)]));
-  const replyPath = (no: string) => `/q/${rfqToken(d.id, no, snapByNo.get(no))}`;
-  const shareUrl = owner ? `${origin}/s/${shareToken(d.id)}` : undefined;
-  const rfqs = owner ? buildRfqs(d, { replyUrl: (no) => `${origin}${replyPath(no)}` }) : [];
+  // 纯只读查询已签发的回价链接与分享链接，绝不在渲染 /d/[id] 时隐式写入 rfq_tokens 或 share_tokens
+  const issuedMap = owner ? issuedRfqsForDesign(d.id) : new Map<string, { token: string }>();
+  const existingShareTok = owner ? findShareToken(d.id) : null;
+  const shareUrl = owner && existingShareTok ? `${origin}/s/${existingShareTok}` : undefined;
+  const rfqs = owner
+    ? buildRfqs(d, {
+        replyUrl: (no) => {
+          const hit = issuedMap.get(no);
+          return hit ? `${origin}/q/${hit.token}` : "";
+        },
+      })
+    : [];
   const tl = buildTimeline(b, d.moveIn);
   const rawWhy = explainRange(b, m, lang);
   const why = cn
@@ -921,7 +929,10 @@ export default async function ExportView({ d, langParam, mode, shareToken: token
                 {[...shots.values()].map((j) => (
                   <figure key={j.id}>
                     {/* eslint-disable-next-line @next/next/no-img-element */}
-                    <img src={`/api/renders/${j.id}/image`} alt={roomName(j.roomId)} />
+                    <img
+                      src={token ? `/api/renders/${j.id}/image?share=${encodeURIComponent(token)}` : `/api/renders/${j.id}/image`}
+                      alt={roomName(j.roomId)}
+                    />
                     <figcaption className="muted small">{roomName(j.roomId)}</figcaption>
                   </figure>
                 ))}
@@ -1060,20 +1071,21 @@ export default async function ExportView({ d, langParam, mode, shareToken: token
           {owner && <section className="ex-rfqs">
             <h2>{t("rfq")}</h2>
             <p className="muted small">{t("rfqHint")}</p>
-            {rfqs.map((r) => (
-              <div key={r.no} className="ex-rfq">
-                <div className="ex-rfq-head">
-                  <b>
-                    {r.no} · {r.factory}（{r.city}）
-                  </b>
-                  <span className="ex-actions">
-                    <a className="btn small-btn no-print" href={replyPath(r.no)} target="_blank" rel="noreferrer">{t("reply")} ↗</a>
-                    <CopyButton text={r.text} label={t("copy")} done={t("copied")} />
-                  </span>
-                </div>
-                <pre>{r.text}</pre>
-              </div>
-            ))}
+            <ExportRfqSection
+              designId={d.id}
+              origin={origin}
+              lang={lang}
+              items={rfqs.map((r) => {
+                const hit = issuedMap.get(r.no);
+                return {
+                  no: r.no,
+                  factory: r.factory,
+                  city: r.city,
+                  text: r.text,
+                  replyPath: hit ? `/q/${hit.token}` : null,
+                };
+              })}
+            />
           </section>}
 
           <section className="ex-qc">

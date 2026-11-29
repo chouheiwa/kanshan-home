@@ -1,7 +1,9 @@
 import { createAuthSession, registerUser, withAuthCookie } from "@/lib/auth";
 import { object } from "@/lib/home/importPlan";
+import { claimAnonymousHomesForUser } from "@/lib/home/store";
 import { LIMITS, clientKey, limited } from "@/lib/rateLimit";
 import { readBody } from "@/lib/requestBody";
+import { readSessionId } from "@/lib/session";
 
 export async function POST(req: Request) {
   const blocked = limited([LIMITS.create, clientKey(req)]);
@@ -21,6 +23,13 @@ export async function POST(req: Request) {
   if (!res.ok) {
     return Response.json({ error: res.error }, { status: res.status });
   }
+  const sid = readSessionId(req);
+  const claimedHomesCount = sid ? claimAnonymousHomesForUser(sid, res.user.id) : 0;
   const { token } = createAuthSession(res.user.id, remember);
-  return withAuthCookie(Response.json({ user: res.user }, { status: 201 }), token, remember, req);
+  return withAuthCookie(
+    Response.json({ user: res.user, factory: null, claimedHomesCount }, { status: 201 }),
+    token,
+    remember,
+    req,
+  );
 }

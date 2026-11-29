@@ -1,13 +1,22 @@
 // POST /api/auth/judge-session
 // 评委一键生成完全隔离的独立体验账号（judge_<8-hex>）：
-// 1. 创建随机强密码账号并种入 HttpOnly kanshan_auth 会话 Cookie；
-// 2. 自动克隆官方新加坡登加 HDB 示范屋到该评委名下（独立 user_id、独立对话与限额）；
-// 3. 在佛山木语厂为该方案生成专属演示排产单（ord_judge_<8-hex>，初始阶段 cutting），多评委并发零冲突。
-import { createAuthSession, createIsolatedJudgeUser, withAuthCookie } from "@/lib/auth";
+// - 若请求者已登录正式非 judge 账号且未显式传 forceNewJudge: true，则绝不覆写其 kanshan_auth 会话 Cookie，
+//   而是直接将示范屋克隆到当前已登录账号名下并附带独立示范排产单；
+// - 若请求者未登录（或当前已是 judge_* 账号 / 显式要求 forceNewJudge: true），则创建独立 judge_<8-hex> 账号、
+//   克隆示范屋、生成专属佛山排产单并种入 HttpOnly kanshan_auth Cookie。
+import crypto from "node:crypto";
+import {
+  createAuthSession,
+  createIsolatedJudgeUser,
+  isJudgeUser,
+  resolveAuthSession,
+  withAuthCookie,
+} from "@/lib/auth";
 import { createJudgeDemoFactoryOrder, ensureDemoFactoryAccounts } from "@/lib/factoryAuth";
 import { cloneHome, createHome, listHomes, updateDesign, updateHome } from "@/lib/home/store";
 import type { Placement } from "@/lib/home/types";
 import { LIMITS, clientKey, limited } from "@/lib/rateLimit";
+import { readBody } from "@/lib/requestBody";
 
 const FALLBACK_SG_PLACEMENTS: Placement[] = [
   { uid: "j_sof_1", itemId: "SOF-JP-3", roomId: "living", x: 1.8, z: 1.1, rot: 0 },
@@ -23,14 +32,37 @@ export async function POST(req: Request) {
   const blocked = limited([LIMITS.create, clientKey(req)]);
   if (blocked) return blocked;
 
+  let body: Record<string, unknown> = {};
+  try {
+    const raw = await readBody(req, 4096);
+    if (raw.length > 0) {
+      const parsed = JSON.parse(raw.toString("utf8"));
+      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+        body = parsed as Record<string, unknown>;
+      }
+    }
+  } catch {
+    // Allow empty/non-JSON body for 1-click button compatibility
+  }
+
   ensureDemoFactoryAccounts();
-  const { user, suffix } = createIsolatedJudgeUser();
+
+  const existingUser = resolveAuthSession(req);
+  const forceNewJudge = body.forceNewJudge === true;
+  const preserveOfficialSession = Boolean(existingUser && !isJudgeUser(existingUser) && !forceNewJudge);
+
+  const allocated = preserveOfficialSession
+    ? { user: existingUser!, suffix: crypto.randomBytes(4).toString("hex") }
+    : createIsolatedJudgeUser();
+  const { user, suffix } = allocated;
   const tag = suffix.toUpperCase();
   const today = new Date().toISOString().slice(0, 10);
 
   // 优先克隆已预热的 SG 登加四房示范屋；若新库尚未运行 seed-showcase，则即时创建一套完整的登加四房样本屋
   const allHomes = await listHomes();
+  const requestedHomeId = typeof body.homeId === "string" ? body.homeId : "";
   const demoSource =
+    (requestedHomeId ? allHomes.find((h) => h.id === requestedHomeId && h.isDemo) : undefined) ??
     allHomes.find((h) => h.isDemo && h.market === "SG" && h.estateId === "sg-tengah-a") ??
     allHomes.find((h) => h.isDemo && h.market === "SG") ??
     allHomes.find((h) => h.isDemo);
@@ -46,7 +78,7 @@ export async function POST(req: Request) {
     const baseName = (demoSource.name || "登加 BTO 四房式").replace(/^示范\s*·\s*/, "").slice(0, 42);
     await updateHome(cloned.home.id, (h) => ({
       ...h,
-      name: `${baseName}（评委 ${tag}）`,
+      name: preserveOfficialSession ? `${baseName}（AI 实测）` : `${baseName}（评委 ${tag}）`,
       userId: user.id,
     }));
     await updateDesign(cloned.design.id, (d) => ({
@@ -58,13 +90,13 @@ export async function POST(req: Request) {
     designId = cloned.design.id;
   } else {
     const created = await createHome({
-      name: `登加 BTO 四房式（评委 ${tag}）`,
+      name: preserveOfficialSession ? "登加 BTO 四房式（AI 实测）" : `登加 BTO 四房式（评委 ${tag}）`,
       market: "SG",
       lang: "zh-Hans",
       floorplanId: "sg-hdb-4rm",
       estateId: "sg-tengah-a",
       project: "Tengah BTO",
-      title: "日系原木 · 评委独立体验方案",
+      title: preserveOfficialSession ? "日系原木 · 真实 AI 体验方案" : "日系原木 · 评委独立体验方案",
       userId: user.id,
       initialPlacements: structuredClone(FALLBACK_SG_PLACEMENTS),
     });
@@ -78,28 +110,30 @@ export async function POST(req: Request) {
   }
 
   const { orderId } = createJudgeDemoFactoryOrder(designId, suffix);
-  const { token } = createAuthSession(user.id, true);
 
-  return withAuthCookie(
-    Response.json(
-      {
-        ok: true,
-        user: {
-          id: user.id,
-          username: user.username,
-          displayName: user.displayName,
-        },
-        homeId,
-        designId,
-        orderId,
+  const payload = Response.json(
+    {
+      ok: true,
+      preservedSession: preserveOfficialSession,
+      user: {
+        id: user.id,
+        username: user.username,
+        displayName: user.displayName,
       },
-      {
-        status: 201,
-        headers: { "Cache-Control": "no-store" },
-      },
-    ),
-    token,
-    true,
-    req,
+      homeId,
+      designId,
+      orderId,
+    },
+    {
+      status: 201,
+      headers: { "Cache-Control": "no-store" },
+    },
   );
+
+  if (preserveOfficialSession) {
+    return payload;
+  }
+
+  const { token } = createAuthSession(user.id, true);
+  return withAuthCookie(payload, token, true, req);
 }

@@ -213,7 +213,7 @@ export function designTag(designId: string): string {
 /** 询价单号：方案摘要 + 工厂序号（按工厂第一次出现的顺序） */
 export const rfqNo = (designId: string, i: number) => `RFQ-${designTag(designId)}-${String(i).padStart(2, "0")}`;
 
-export function buildRfqs(d: Design, opts: { replyUrl?: (no: string) => string } = {}): Rfq[] {
+export function buildRfqs(d: Design, opts: { replyUrl?: (no: string) => string | null | undefined } = {}): Rfq[] {
   const m = findMarket(d.market)!;
   const isMultiLevel = Boolean(d.levels?.enabled && d.levels.levels.length > 1);
   const baseFp = resolveRfqFloorplan(d);
@@ -314,7 +314,7 @@ export function buildRfqs(d: Design, opts: { replyUrl?: (no: string) => string }
           "验货：出货前请提供大货实拍和细节视频（尺寸、颜色、五金、防撞包装），业主线上确认合格后付尾款。",
           "专线物流入户与上门安装：采用国内专线物流送货上楼入户（或整车专车直发），请注明是否包含上门复尺、安装调试及售后质保条款（建议主体质保 ≥ 2 年、五金 ≥ 5 年，运输破损包赔补发）。",
           "报价请包含：含税/未税人民币出厂单价、起订量（MOQ）、国内专线物流入户费、上门安装费、付款方式（建议 30% 定金，70% 验货合格后付清）、质保条款及面料/木色小样。",
-          ...(opts.replyUrl ? [`在线回价：请打开 ${opts.replyUrl(no)} 逐项填写单价和条件（也可以直接回复微信）。`] : []),
+          ...(opts.replyUrl?.(no) ? [`在线回价：请打开 ${opts.replyUrl(no)} 逐项填写单价和条件（也可以直接回复微信）。`] : []),
         ]
       : [
           `交期：请确认 ${lead} 天内可出货（以收到定金起算），并注明大货生产周期。`,
@@ -334,7 +334,7 @@ export function buildRfqs(d: Design, opts: { replyUrl?: (no: string) => string }
           "验货：出货前请提供大货实拍和开箱视频（尺寸、颜色、五金、包装），买方可能安排第三方或视频验货，合格后付尾款。",
           "送货：送至广州/佛山的拼箱集货仓（地址另行提供），外箱唛头写明订单号和箱号。",
           "报价请包含：含税出厂单价、起订量（MOQ）、包装尺寸与体积、付款方式（建议 30% 定金，70% 验货合格后付清）、报价有效期，以及面料/木色小样。",
-          ...(opts.replyUrl ? [`在线回价：请打开 ${opts.replyUrl(no)} 逐项填写单价和条件（也可以直接回复微信）。`] : []),
+          ...(opts.replyUrl?.(no) ? [`在线回价：请打开 ${opts.replyUrl(no)} 逐项填写单价和条件（也可以直接回复微信）。`] : []),
         ];
     const tableHeader = isMultiLevel
       ? "序号 | 楼层分箱唛头 | 型号 | 品名 | 规格（宽×深×高 cm） | 材质 | 数量 | 目标出厂价（元/件）"
@@ -386,7 +386,7 @@ function cabinetMaterialTag(m: string): string {
   }
 }
 
-export function buildCabinetRfq(d: Design, index: number, opts: { replyUrl?: (no: string) => string } = {}): Rfq | null {
+export function buildCabinetRfq(d: Design, index: number, opts: { replyUrl?: (no: string) => string | null | undefined } = {}): Rfq | null {
   if (!d.cabinets?.items?.length) return null;
   const m = findMarket(d.market)!;
   const isMultiLevel = Boolean(d.levels?.enabled && d.levels.levels.length > 1);
@@ -475,7 +475,7 @@ export function buildCabinetRfq(d: Design, index: number, opts: { replyUrl?: (no
             ]
           : []),
         `上门复尺、专线入户与质保：排产前安排当地合作师傅上门激光复尺，${lead} 天内完成开料封边并试装拍照验货，国内专线直发入户并包上门安装调平；书面注明售后质保条款（柜体 ≥ 2 年、五金 ≥ 5 年）。`,
-        ...(opts.replyUrl ? [`在线回价：请打开 ${opts.replyUrl(no)} 逐项填写单价和条件（也可以直接回复微信）。`] : []),
+        ...(opts.replyUrl?.(no) ? [`在线回价：请打开 ${opts.replyUrl(no)} 逐项填写单价和条件（也可以直接回复微信）。`] : []),
       ]
     : [
         `板材开料：按 ${boardFmt.widthMm}×${boardFmt.lengthMm}mm 原板排料共需 ${bom.totalSheets} 张（柜体 ${bom.layout.byGroup.carcass.sheets} 张 / 门板 ${bom.layout.byGroup.door.sheets} 张 / 背板 ${bom.layout.byGroup.back.sheets} 张，利用率 ${bom.layout.overallUtilizationPct}%），随单附 DXF 排料图与 CSV 板件清单。`,
@@ -489,7 +489,7 @@ export function buildCabinetRfq(d: Design, index: number, opts: { replyUrl?: (no
             ]
           : []),
         `交期与验货：请确认 ${lead} 天内完成开料封边并试装拍照验货，送至广州/佛山拼箱集货仓。`,
-        ...(opts.replyUrl ? [`在线回价：请打开 ${opts.replyUrl(no)} 逐项填写单价和条件（也可以直接回复微信）。`] : []),
+        ...(opts.replyUrl?.(no) ? [`在线回价：请打开 ${opts.replyUrl(no)} 逐项填写单价和条件（也可以直接回复微信）。`] : []),
       ];
 
   const cabTableHeader = isMultiLevel

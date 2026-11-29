@@ -77,11 +77,28 @@ test("P0-1: accepted quote locks against accidental overwrite, supports revision
   const rfq = buildRfqs(d1)[0];
   const token = store.rfqToken(d1.id, rfq.no, snapshotRfq(rfq, "SG"));
 
-  // 首次通过 API 提交并保存为本厂常用模板
-  const res1 = await postRfqReply(
+  // 未登录勾选 saveTemplate 被 401 AUTH_REQUIRED 拦截，防止匿名篡改全厂模板
+  const unauthTplRes = await postRfqReply(
     new Request(`http://localhost/api/rfq/${token}`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        lines: [{ itemId: "TBL-COF-OAK", unitCny: 900 }],
+        saveTemplate: true,
+      }),
+    }),
+    { params: Promise.resolve({ token }) },
+  );
+  assert.equal(unauthTplRes.status, 401);
+
+  // 使用本厂认证账号（foshan_boss -> Shunde Mulin Furniture）提交并保存为本厂常用模板
+  ensureDemoFactoryAccounts();
+  const bossUser = authenticateUser("foshan_boss", DEMO_FACTORY_PASS)!;
+  const bossCookie = `kanshan_auth=${createAuthSession(bossUser.id, false).token}`;
+  const res1 = await postRfqReply(
+    new Request(`http://localhost/api/rfq/${token}`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", cookie: bossCookie },
       body: JSON.stringify({
         lines: [{ itemId: "TBL-COF-OAK", unitCny: 900 }],
         taxMode: "ex_tax",

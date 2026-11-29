@@ -1,7 +1,7 @@
 // 工厂回价：列出每张询价单的回价和审阅结果；提交（在线表单 / 粘贴微信回复）；采用或删除
 import { LIMITS, clientKey, limited } from "@/lib/rateLimit";
-import { loadDesign, rfqToken, updateDesign } from "@/lib/home/store";
-import { buildRfqs, snapshotRfq } from "@/lib/home/rfq";
+import { findIssuedRfqToken, loadDesign, updateDesign } from "@/lib/home/store";
+import { buildRfqs } from "@/lib/home/rfq";
 import { reviewQuote } from "@/lib/home/quotes";
 import { QuoteInputError, submitQuote } from "@/lib/home/quoteSubmit";
 import { report } from "@/lib/home/budget";
@@ -10,12 +10,15 @@ import { BodyTooLarge, readBody } from "@/lib/requestBody";
 import { assertDesignAccess } from "@/lib/session";
 import type { Design } from "@/lib/home/types";
 
+/** 纯只读列举：仅回显已显式签发的回价链接，绝不在 GET 阶段隐式向工厂收件箱写入 rfq_tokens。 */
 function listing(d: Design) {
   return buildRfqs(d).map((r) => {
     const quote = d.quotes?.find((q) => q.rfqNo === r.no);
+    const issued = findIssuedRfqToken(d.id, r.no);
     return {
       no: r.no, factory: r.factory, city: r.city, items: r.lines.length,
-      replyPath: `/q/${rfqToken(d.id, r.no, snapshotRfq(r, d.market, d.household))}`,
+      issued: Boolean(issued),
+      replyPath: issued ? `/q/${issued.token}` : null,
       quote, review: quote ? reviewQuote(quote, r, d.market) : undefined,
     };
   });

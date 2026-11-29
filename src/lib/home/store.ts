@@ -578,7 +578,60 @@ export async function migrateDesigns(opts: { includeEmpty?: boolean; only?: stri
   return count;
 }
 
-export async function listHomes(opts?: { ownerSid?: string; userId?: string; includeDemo?: boolean }): Promise<Home[]> {
+/** 将当前浏览器 kanshan_sid 下的匿名私有房屋（user_id IS NULL AND is_demo = 0）认领给已登录用户，同时清空 owner_sid 防止换号串户。 */
+export function claimAnonymousHomesForUser(sid: string | null | undefined, userId: string): number {
+  if (!sid || !userId) return 0;
+  return transaction(db(), () => {
+    const rows = db()
+      .prepare("SELECT id, data, version FROM homes WHERE owner_sid = ? AND user_id IS NULL AND is_demo = 0")
+      .all(sid);
+    let claimed = 0;
+    const now = Date.now();
+    for (const r of rows) {
+      const home = parse<Home>(r.data);
+      if (!home) continue;
+      home.userId = userId;
+      delete home.ownerSid;
+      home.updatedAt = now;
+      writeHomeRow(home, Number(r.version ?? 0) + 1);
+      claimed++;
+    }
+    return claimed;
+  });
+}
+
+/** 统计某个匿名浏览器会话下未认领、未删除的体验房屋数（用于匿名 1 套体验屋配额校验）。 */
+export function countAnonymousHomes(sid: string | null | undefined): number {
+  if (!sid) return 0;
+  const row = db()
+    .prepare("SELECT COUNT(*) AS n FROM homes WHERE owner_sid = ? AND user_id IS NULL AND is_demo = 0")
+    .get(sid);
+  return Number(row?.n ?? 0);
+}
+
+/** 统计指定登录账号名下已上传的自定义素材总数与总字节数（防止单账号打爆磁盘）。 */
+export function countUserCustomAssets(userId: string): { count: number; totalBytes: number } {
+  const rows = db()
+    .prepare(
+      `SELECT d.data
+       FROM designs d
+       JOIN homes h ON h.id = d.home_id
+       WHERE h.user_id = ?`,
+    )
+    .all(userId);
+  let count = 0;
+  let totalBytes = 0;
+  for (const r of rows) {
+    const d = parse<Design>(r.data);
+    for (const item of d?.customAssets?.items ?? []) {
+      count++;
+      totalBytes += typeof item.bytes === "number" && Number.isFinite(item.bytes) ? item.bytes : 0;
+    }
+  }
+  return { count, totalBytes };
+}
+
+export async function listHomes(opts?: { ownerSid?: string; userId?: string; includeDemo?: boolean; includeUnowned?: boolean }): Promise<Home[]> {
   if (db().prepare("SELECT 1 FROM designs d LEFT JOIN homes h ON h.id = d.home_id WHERE h.id IS NULL LIMIT 1").get()) {
     await migrateDesigns();
   }
@@ -586,15 +639,18 @@ export async function listHomes(opts?: { ownerSid?: string; userId?: string; inc
     const conds: string[] = [];
     const params: string[] = [];
     if (opts.userId) {
+      // 已登录用户只看自己名下（user_id = ?）与官方示范屋，绝不再放行同浏览器残留的匿名 owner_sid 房屋
       conds.push("user_id = ?");
       params.push(opts.userId);
-    }
-    if (opts.ownerSid) {
+    } else if (opts.ownerSid) {
       conds.push("(owner_sid = ? AND user_id IS NULL)");
       params.push(opts.ownerSid);
     }
     if (opts.includeDemo !== false) {
       conds.push("is_demo = 1");
+    }
+    if (opts.includeUnowned) {
+      conds.push("(user_id IS NULL AND owner_sid IS NULL)");
     }
     const sql = `SELECT data FROM homes WHERE ${conds.join(" OR ")} ORDER BY is_demo ASC, COALESCE(updated_at, created_at) DESC`;
     return db().prepare(sql).all(...params).flatMap((r) => parse<Home>(r.data) ?? []);
@@ -603,6 +659,25 @@ export async function listHomes(opts?: { ownerSid?: string; userId?: string; inc
 }
 
 // ---------- 工厂回价 token ----------
+/** 仅查询某张询价单是否已显式签发过回价 token（纯只读，不产生写库副作用）。 */
+export function findIssuedRfqToken(designId: string, rfqNo: string): { token: string; snapshot?: RfqSnapshot } | null {
+  const row = db().prepare("SELECT token, snapshot FROM rfq_tokens WHERE design_id = ? AND rfq_no = ?").get(designId, rfqNo);
+  if (!row) return null;
+  const snapshot = parse<RfqSnapshot>(row.snapshot) ?? undefined;
+  return { token: String(row.token), ...(snapshot ? { snapshot } : {}) };
+}
+
+/** 批量只读查询某个方案已签发的所有回价 token（按 rfq_no 索引）。 */
+export function issuedRfqsForDesign(designId: string): Map<string, { token: string; snapshot?: RfqSnapshot }> {
+  const rows = db().prepare("SELECT rfq_no, token, snapshot FROM rfq_tokens WHERE design_id = ?").all(designId);
+  const out = new Map<string, { token: string; snapshot?: RfqSnapshot }>();
+  for (const r of rows) {
+    const snapshot = parse<RfqSnapshot>(r.snapshot) ?? undefined;
+    out.set(String(r.rfq_no), { token: String(r.token), ...(snapshot ? { snapshot } : {}) });
+  }
+  return out;
+}
+
 /** 每张询价单一个 token：工厂凭它只能查看并回复这一张单，看不到方案的其他内容。签发时可同步保存规格快照与工厂名索引。 */
 export function rfqToken(designId: string, rfqNo: string, snapshot?: RfqSnapshot, factory?: string): string {
   const fac = snapshot?.factory ?? factory ?? null;
@@ -673,6 +748,12 @@ export function resolveFactoryToken(token: string): string | null {
 }
 
 // ---------- 只读分享 token ----------
+/** 仅查询方案是否已生成过只读分享 token（纯只读，不在渲染时隐式写库）。 */
+export function findShareToken(designId: string): string | null {
+  const row = db().prepare("SELECT token FROM share_tokens WHERE design_id = ?").get(designId);
+  return row ? String(row.token) : null;
+}
+
 /** 方案的只读分享 token：拿到它只能看导出页（不含询价单和方案 id），不能改方案、不能调用智能体。 */
 export function shareToken(designId: string): string {
   const row = db().prepare("SELECT token FROM share_tokens WHERE design_id = ?").get(designId);

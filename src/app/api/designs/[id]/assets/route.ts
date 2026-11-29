@@ -20,10 +20,15 @@ import {
   type CustomGlbAsset,
   type CustomTextureAsset,
 } from "@/lib/home/customAssets";
+import { authRequiredResponse, resolveAuthSession } from "@/lib/auth";
 import { designFloorplan } from "@/lib/home/floorplan";
 import { roomInterior } from "@/lib/home/geometry";
-import { loadDesign, updateDesign } from "@/lib/home/store";
+import { countUserCustomAssets, loadDesign, updateDesign } from "@/lib/home/store";
+import { LIMITS, clientIp, limited } from "@/lib/rateLimit";
 import { assertDesignAccess } from "@/lib/session";
+
+const MAX_ASSETS_PER_ACCOUNT = 50;
+const MAX_TOTAL_BYTES_PER_ACCOUNT = 100 * 1024 * 1024; // 100 MB per account
 
 export function uploadsRootDir(): string {
   return path.resolve(process.env.KANSHAN_UPLOADS_DIR || path.join(process.cwd(), "data/uploads"));
@@ -59,10 +64,23 @@ export async function POST(req: Request, ctx: { params: Promise<{ id: string }> 
   const denied = await assertDesignAccess(req, id, "write");
   if (denied) return denied;
 
+  const authUser = resolveAuthSession(req);
+  if (!authUser) {
+    return authRequiredResponse("请先登录后再上传自定义贴图或 .glb 3D 模型。", {
+      action: "asset_upload",
+    });
+  }
+  const blocked = limited([LIMITS.upload, `user:${authUser.id}`], [LIMITS.upload, `ip:${clientIp(req)}`]);
+  if (blocked) return blocked;
+
   const existing = await loadDesign(id);
   if (!existing) return Response.json({ error: "not found" }, { status: 404 });
   if ((existing.customAssets?.items?.length ?? 0) >= MAX_ASSETS_PER_DESIGN) {
     return Response.json({ error: `Maximum ${MAX_ASSETS_PER_DESIGN} custom assets per design.` }, { status: 422 });
+  }
+  const accountUsage = countUserCustomAssets(authUser.id);
+  if (accountUsage.count >= MAX_ASSETS_PER_ACCOUNT) {
+    return Response.json({ error: `Maximum ${MAX_ASSETS_PER_ACCOUNT} custom assets per account.` }, { status: 422 });
   }
 
   let form: FormData;
@@ -85,6 +103,12 @@ export async function POST(req: Request, ctx: { params: Promise<{ id: string }> 
   if (file.size > maxBytes) {
     return Response.json(
       { error: `File exceeds limit (${Math.round(maxBytes / (1024 * 1024))} MB).` },
+      { status: 413 },
+    );
+  }
+  if (accountUsage.totalBytes + file.size > MAX_TOTAL_BYTES_PER_ACCOUNT) {
+    return Response.json(
+      { error: "Account custom asset storage quota exceeded (max 100 MB)." },
       { status: 413 },
     );
   }

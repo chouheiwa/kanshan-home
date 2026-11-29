@@ -17,16 +17,20 @@ import { resolveAuthSession } from "@/lib/auth";
 import { findVillaTemplate, mergeLevelsSettings, type LevelsSettings } from "@/lib/home/levels";
 import { readSessionId, sandboxEnabled, sessionFrom, withSessionCookie } from "@/lib/session";
 
-/** 我的房屋：每间屋连同方案摘要。开启 SANDBOX_MODE=1 / PUBLIC_ISOLATION=1 时按登录账号与匿名会话双通道隔离并附带官方示范屋。 */
+/** 我的房屋：每间屋连同方案摘要。已登录用户只返回自己名下与官方示范屋（不再放行残留匿名 owner_sid），未登录访客按 kanshan_sid 隔离并附带官方示范屋。 */
 export async function GET(req: Request) {
   const sandbox = sandboxEnabled();
   const authUser = resolveAuthSession(req);
-  const sess = sandbox ? sessionFrom(req) : null;
-  const homes = await listHomes(sandbox ? { userId: authUser?.id, ownerSid: sess?.sid, includeDemo: true } : undefined);
+  const sess = authUser ? null : sessionFrom(req);
+  const homes = await listHomes(
+    authUser
+      ? { userId: authUser.id, includeDemo: true, includeUnowned: !sandbox }
+      : { ownerSid: sess!.sid, includeDemo: true, includeUnowned: !sandbox },
+  );
   const byHome = await homeDesignsBatch(homes.map((h) => h.id));
   const out = homes.map((h) => homeSummary(h, byHome.get(h.id) ?? []));
   out.sort((a, b) => (a.isDemo ? 1 : 0) - (b.isDemo ? 1 : 0) || b.updatedAt - a.updatedAt);
-  const res = Response.json({ homes: out, sandbox });
+  const res = Response.json({ homes: out, sandbox }, { headers: { "Cache-Control": "no-store" } });
   return sess ? withSessionCookie(res, sess, req) : res;
 }
 
@@ -95,10 +99,9 @@ export async function POST(req: Request) {
   // 没选楼盘（或选的是内置示意户型）：户型 id 必须是内置的
   if (!importedFloorplan && effectiveFloorplanId !== null && (typeof effectiveFloorplanId !== "string" || !listFloorplans().some((f) => f.id === effectiveFloorplanId)))
     return Response.json({ error: "unknown floor plan" }, { status: 400 });
-  const sandbox = sandboxEnabled();
   const authUser = resolveAuthSession(req);
-  const sess = sandbox ? sessionFrom(req) : null;
-  const ownerSid = sess?.sid ?? readSessionId(req) ?? undefined;
+  const sess = authUser ? null : sessionFrom(req);
+  const ownerSid = authUser ? (readSessionId(req) ?? undefined) : sess!.sid;
   const created = await createHome({
     name: name.slice(0, 60), market: market.toUpperCase(), lang: lang as Lang,
     floorplanId: effectiveFloorplanId, importedFloorplan, access,

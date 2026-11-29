@@ -44,6 +44,7 @@ import {
   resolveSkyDomePalette,
   resolveWallPbrPreset,
 } from "../src/lib/home/pbrAssets";
+import { createAuthSession, registerUser } from "../src/lib/auth";
 import * as store from "../src/lib/home/store";
 import { PATCH as patchDesignApi } from "../src/app/api/designs/[id]/route";
 import { POST as placeItemApi } from "../src/app/api/designs/[id]/place/route";
@@ -296,7 +297,11 @@ test("Stage 9 API: custom texture + GLB upload/stream/delete, sandbox isolation 
     const swapBody = (await swapRes.json()) as { design: { placements: { uid: string; itemId: string }[] } };
     assert.equal(swapBody.design.placements[0].itemId, "SOF-ND-3");
 
-    // 2. Upload custom showroom texture via multipart/form-data
+    // 2. Upload custom showroom texture via multipart/form-data (requires authenticated user)
+    const regUploader = registerUser("stage9_uploader", "Stage9Pass123!");
+    assert.equal(regUploader.ok, true);
+    const uploaderCookie = regUploader.ok ? `kanshan_auth=${createAuthSession(regUploader.user.id, false).token}` : "";
+
     const texForm = new FormData();
     texForm.set("kind", "texture");
     texForm.set("name", "Showroom Travertine 800");
@@ -306,8 +311,18 @@ test("Stage 9 API: custom texture + GLB upload/stream/delete, sandbox isolation 
     texForm.set("applyRoomId", "living");
     texForm.set("file", new File([new Uint8Array(makeTinyPng())], "sample.png", { type: "image/png" }));
 
-    const upTexRes = await uploadAssetApi(
+    const unauthUpRes = await uploadAssetApi(
       new Request(`http://localhost/api/designs/${design.id}/assets`, { method: "POST", body: texForm }),
+      { params: Promise.resolve({ id: design.id }) },
+    );
+    assert.equal(unauthUpRes.status, 401);
+
+    const upTexRes = await uploadAssetApi(
+      new Request(`http://localhost/api/designs/${design.id}/assets`, {
+        method: "POST",
+        headers: { cookie: uploaderCookie },
+        body: texForm,
+      }),
       { params: Promise.resolve({ id: design.id }) },
     );
     assert.equal(upTexRes.status, 201);
@@ -335,7 +350,11 @@ test("Stage 9 API: custom texture + GLB upload/stream/delete, sandbox isolation 
     glbForm.set("file", new File([new Uint8Array(makeValidGlb(32))], "chair.glb", { type: "model/gltf-binary" }));
 
     const upGlbRes = await uploadAssetApi(
-      new Request(`http://localhost/api/designs/${design.id}/assets`, { method: "POST", body: glbForm }),
+      new Request(`http://localhost/api/designs/${design.id}/assets`, {
+        method: "POST",
+        headers: { cookie: uploaderCookie },
+        body: glbForm,
+      }),
       { params: Promise.resolve({ id: design.id }) },
     );
     assert.equal(upGlbRes.status, 201);
@@ -405,7 +424,11 @@ test("Stage 9 API: custom texture + GLB upload/stream/delete, sandbox isolation 
     delTexForm.set("surface", "floor");
     delTexForm.set("file", new File([new Uint8Array(makeTinyPng())], "temp.png", { type: "image/png" }));
     const tmpUp = await uploadAssetApi(
-      new Request(`http://localhost/api/designs/${design.id}/assets`, { method: "POST", body: delTexForm }),
+      new Request(`http://localhost/api/designs/${design.id}/assets`, {
+        method: "POST",
+        headers: { cookie: uploaderCookie },
+        body: delTexForm,
+      }),
       { params: Promise.resolve({ id: design.id }) },
     );
     const tmpId = ((await tmpUp.json()) as { asset: { id: string } }).asset.id;
