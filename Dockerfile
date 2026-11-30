@@ -1,5 +1,5 @@
 # syntax=docker/dockerfile:1
-# Multi-stage production Dockerfile for Kanshan Home (Next.js 15 + Node 22 built-in node:sqlite WAL)
+# Multi-stage production Dockerfile for Kanshan Home (Next.js 16 + Node 22 built-in node:sqlite WAL)
 
 FROM node:22-slim AS deps
 WORKDIR /app
@@ -31,7 +31,11 @@ COPY --from=builder /app/public ./public
 COPY --from=builder /app/src ./src
 COPY --from=builder /app/scripts ./scripts
 
-RUN mkdir -p /app/data && chmod +x /app/scripts/docker-entrypoint.sh
+RUN mkdir -p /app/data /app/.next/cache \
+    && chown -R node:node /app/data /app/.next/cache \
+    && chmod +x /app/scripts/docker-entrypoint.sh
+
+USER node
 
 VOLUME ["/app/data"]
 EXPOSE 3000

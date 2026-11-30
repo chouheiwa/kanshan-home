@@ -7,6 +7,7 @@ const S3_DESC =
   "AI 只做设计决策、确定性引擎算账、中文生产单直发佛山（同步支持国内家装）。支持新加坡 HDB/海外跨境 9% GST 到岸价核算、1220×2440 CNC 开料与知乎过来人原话逐字核验。";
 
 export const metadata: Metadata = {
+  metadataBase: new URL(process.env.NEXT_PUBLIC_SITE_URL || "http://localhost:3000"),
   title: S3_TITLE,
   description: S3_DESC,
   openGraph: {

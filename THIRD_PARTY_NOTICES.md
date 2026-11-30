@@ -8,13 +8,13 @@ This repository (`kanshan-home`) maintains strict commercial and hackathon licen
 
 | Package | Version | License | Purpose in Kanshan Home |
 | --- | --- | --- | --- |
-| `next` (Next.js) | `15.5.4` | MIT | Full-stack React App Router web framework, SSR, and API routes |
-| `react` / `react-dom` | `19.1.0` | MIT | Declarative UI rendering |
+| `next` (Next.js) | `16.4.6` | MIT | Full-stack React App Router web framework, SSR, and API routes |
+| `react` / `react-dom` | `19.3.1` | MIT | Declarative UI rendering |
 | `three` (Three.js) | `0.187.0` | MIT | Real-time WebGL 3D interior & architecture rendering engine |
 | `@react-three/fiber` | `9.8.2` | MIT | React renderer for Three.js 3D scene graph |
 | `@react-three/drei` | `10.7.6` | MIT | Permissive 3D helpers (camera controls, environment lighting, GLTF loading) |
 | `@react-three/postprocessing` / `postprocessing` | `3.2.2` / `6.39.6` | MIT / Zlib | Optional viewport post-processing effects |
-| `sharp` | `0.34.5` | Apache-2.0 | High-performance server-side image processing and floorplan raster pre-processing |
+| `sharp` | `0.35.6` | Apache-2.0 | High-performance server-side image processing and floorplan raster pre-processing |
 | `pdfjs-dist` (Mozilla PDF.js) | `^6.5.438` | Apache-2.0 | Client-side multi-page PDF floorplan inspection, text scale detection, and canvas rendering (`src/lib/home/takeoff/pdfIngest.ts`, `public/pdf.worker.min.mjs`) |
 | `pdf-lib` | `^1.17.1` | MIT | Pure JS/TS PDF inspection and annotated construction/takeoff sheet generation (`src/lib/home/takeoff/markedPdf.ts`) |
 | `dxf-parser` | `1.1.2` | MIT | ASCII DXF CAD floorplan parsing (`src/lib/home/cad.ts`) |
