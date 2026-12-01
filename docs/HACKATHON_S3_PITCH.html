@@ -346,8 +346,8 @@
     }
 
     @media print {
-      @page { size: A4 portrait; margin: 10mm 10mm; }
-      html, body { background: #FFFFFF; font-size: 12px; }
+      @page { size: A4 portrait; margin: 7.5mm 9mm; }
+      html, body { background: #FFFFFF; font-size: 11.2px; line-height: 1.44; }
       .no-print { display: none !important; }
       .page {
         max-width: none;
@@ -357,12 +357,29 @@
         border-radius: 0;
         box-shadow: none;
       }
-      .hero { padding-bottom: 14px; margin-bottom: 14px; }
-      section { margin-bottom: 14px; break-inside: auto; }
-      h1 { font-size: 23px; }
-      h2 { font-size: 15.5px; margin-bottom: 8px; }
-      .subtitle { font-size: 13px; margin-bottom: 10px; }
-      .kpi-val { font-size: 17px; }
+      .hero { padding-bottom: 10px; margin-bottom: 10px; }
+      .hero-top { margin-bottom: 6px; }
+      section { margin-bottom: 10px; break-inside: auto; }
+      h1 { font-size: 21px; margin-bottom: 4px; }
+      h2 { font-size: 14.5px; margin-bottom: 6px; break-after: avoid; page-break-after: avoid; }
+      h3 { font-size: 13px; margin: 8px 0 4px; break-after: avoid; page-break-after: avoid; }
+      p { font-size: 11.5px; margin-bottom: 5px; }
+      .subtitle { font-size: 12.2px; margin-bottom: 7px; }
+      .quote-box { padding: 7px 11px; }
+      .quote-box strong { font-size: 12.2px; }
+      .kpi-grid { gap: 7px; margin: 8px 0 0; }
+      .kpi { padding: 7px 9px; }
+      .kpi-val { font-size: 15.5px; }
+      .kpi-label { font-size: 11px; margin-top: 2px; }
+      .kpi-sub { font-size: 9.8px; }
+      .arch-card { padding: 7px 8px; }
+      .arch-card svg { max-height: 315px; width: 100%; }
+      table { font-size: 11px; margin: 4px 0 2px; }
+      th, td { padding: 5px 7px; }
+      .step-list { gap: 6px; margin-top: 5px; }
+      .step-card { padding: 6px 7px; font-size: 10.6px; }
+      .notice-box { padding: 7px 10px; font-size: 10.8px; margin-top: 6px; }
+      .footer { padding-top: 7px; margin-top: 8px; font-size: 10.2px; }
       .page-break { break-before: page; page-break-before: always; }
       .arch-card, .kpi, .quote-box, table tr, figure.shot, .step-card, .info-card, .notice-box {
         break-inside: avoid;
@@ -396,6 +413,12 @@
       <p class="subtitle">
         把新加坡/海外新房业主的 3D 整屋设计，直接翻译成佛山工厂可开料报价、并自动回传 6 道车间工序的中文生产单（同步支持中国大陆国内家装）。
       </p>
+      <div style="display:flex;flex-wrap:wrap;align-items:center;gap:8px 14px;margin:-4px 0 12px;padding:7px 12px;border-radius:10px;border:1px solid var(--brand-border);background:#F8FAFC;font-size:12px;">
+        <span><strong>线上公网入口：</strong><a href="https://kanshanhome.chouheiwa.top" style="color:var(--brand);font-weight:700;text-decoration:none;">https://kanshanhome.chouheiwa.top</a></span>
+        <span><strong>8 步演示：</strong><a href="https://kanshanhome.chouheiwa.top/?demo=1" style="color:var(--brand);text-decoration:none;">https://kanshanhome.chouheiwa.top/?demo=1</a></span>
+        <span><strong>佛山工厂：</strong><a href="https://kanshanhome.chouheiwa.top/factory" style="color:var(--brand);text-decoration:none;">https://kanshanhome.chouheiwa.top/factory</a></span>
+        <span style="color:var(--ok);font-weight:600;">Next.js 16.4.6 + React 19.3.1 · 440 单元 + 21/21 E2E 全绿 · 0 漏洞 · schema v16</span>
+      </div>
       <div class="quote-banner">
         <div class="quote-box">
           <small>核心工程铁律</small>
@@ -443,7 +466,7 @@
         <strong>④ 下单后生产进度黑盒</strong>。
       </p>
       <p>
-        <strong>看山家装</strong>以「<strong>诚实演示回放 + 一键真实 AI 隔离体验 + 代码级金额一致性强校验 + 知乎双向生态闭环 + 佛山 Factory Portal v2 工业 MES</strong>」打通全链路：免登录演示透明标注确定性回放，点击蓝色按钮即刻克隆独立示范屋跑真实大模型；车间推进 6 道工序后，业主端每 5 秒自动轮询同步。
+        <strong>看山家装</strong>以「<strong>诚实演示回放 + 一键真实 AI 隔离体验 + 行内绿标金额一致性护栏 + 知乎双向生态闭环 + 佛山 Factory Portal v2 工业 MES</strong>」打通全链路：免登录演示透明标注确定性回放，<strong>评委一键隔离体验（<code>judge-session</code>）不受匿名额度限制、自带独立示范屋与排产单</strong>，演示工厂成员/档案/内置报价均为只读 403 保护且互不干扰；金额一致性护栏具备<strong>行内绿标下划线与纠偏对比可视化</strong>；离线模式下反向回流知乎问答提供诚实示例并支持<strong>一键复制实测回答与 3 行知乎想法体</strong>；车间推进 6 道工序后，业主端每 5 秒自动轮询同步。
       </p>
     </section>
 
@@ -568,8 +591,8 @@
       </p>
       <div class="card-grid-2">
         <div class="info-card highlight">
-          <h4>1. 反向回流知乎问答（待回答问题智能匹配）</h4>
-          <p>业主算完 9% GST 到岸账本与避坑项后，系统自动匹配知乎上「新加坡 BTO 海运家具预算/踩坑」等高意向提问，一键把真实件数、体积 CBM、运费和实测经验生成零 PII 回答草稿，沉淀高赞稀缺专业 UGC。</p>
+          <h4>1. 反向回流知乎问答（待回答问题智能匹配 + 离线诚实示例）</h4>
+          <p>业主算完 9% GST 到岸账本与避坑项后，系统自动匹配知乎上「新加坡 BTO 海运家具预算/踩坑」等高意向提问；离线模式亦提供诚实标注的代表性示例问题，支持<strong>一键复制实测回答草稿与 3 行知乎想法体</strong>（零自动发帖、严格零 PII），沉淀高赞稀缺专业 UGC。</p>
         </div>
         <div class="info-card">
           <h4>2. 业主 + 佛山源头厂「双边创作者」飞轮</h4>
@@ -626,12 +649,12 @@
           <tr>
             <td><strong>2. 创新度</strong></td>
             <td><span class="badge blue">25%</span></td>
-            <td>诚实演示回放 + 一键克隆跑真实 AI + 代码级数值护栏自动纠偏；知乎原话核对 + 反向回流知乎问答；Factory Portal v2 工业 MES + 工厂 AI 副驾；每 5 秒自动轮询同步。</td>
+            <td>诚实演示回放 + 一键克隆跑真实 AI + <strong>行内绿标下划线与纠偏对比可视化</strong>数值护栏；知乎原话核对 + 反向回流知乎问答（离线诚实示例 + 一键复制实测回答与 3 行知乎想法体）；Factory Portal v2 工业 MES + 工厂 AI 副驾；业主 5 秒 / 工厂 15 秒自动轮询同步。</td>
           </tr>
           <tr>
             <td><strong>3. 完成度</strong></td>
             <td><span class="badge green">25%</span></td>
-            <td>全栈可运行：Next.js 15 + Three.js WebGL + SQLite WAL + 3 角色 RBAC &amp; 跨厂隔离 + 评委一键独立账号 + 演示工厂只读 403 守卫 + 5 分钟 Docker 部署；410 项测试 + E2E 全绿。</td>
+            <td>全栈可运行：<strong>Next.js 16.4.6 + React 19.3.1</strong> + Three.js WebGL + SQLite WAL（<code>schemaVersion: 16</code>）+ 3 角色 RBAC &amp; 跨厂隔离 + <strong>评委一键隔离体验（<code>judge-session</code> 不受匿名额度限制、自带独立示范屋与排产单）</strong> + 演示工厂成员/档案/内置报价只读 403 守卫 + 5 分钟 Docker 部署；<code>npm audit --omit=dev</code> <strong>0 vulnerabilities</strong>，<strong>440/440 单元测试 + 21/21 桌面/移动 E2E 全绿</strong>。</td>
           </tr>
           <tr>
             <td><strong>4. 体验与设计</strong></td>
@@ -714,12 +737,12 @@
 
     <!-- 8. JUDGE ACCOUNTS, 8-STEP DEMO & VIDEO STORYBOARD -->
     <section class="page-break">
-      <h2>八、评委开箱体验账号表、真实边界声明与 180 秒路演节奏</h2>
+      <h2>八、评委开箱体验账号表（公网直达）、真实边界声明与 180 秒路演节奏</h2>
       <table>
         <thead>
           <tr>
             <th>体验角色</th>
-            <th>入口 URL</th>
+            <th>完整公网入口 URL</th>
             <th>账号 / 密码</th>
             <th>核心验证动作</th>
           </tr>
@@ -727,31 +750,31 @@
         <tbody>
           <tr>
             <td><span class="badge blue">评委首推</span> 一键隔离体验</td>
-            <td><code>/login</code> 或演示第 7 步</td>
+            <td><code>https://kanshanhome.chouheiwa.top/login</code><br/>（或弹窗 / 演示第 7 步）</td>
             <td>一键生成 <code>judge_*</code></td>
-            <td>独立示范屋 + 专属排产单 + 自动触发真实大模型与金额一致性强校验，多评委并发零冲突</td>
+            <td><strong>不受匿名额度限制</strong>、自带独立示范屋 + 专属排产单 + 自动触发真实大模型与行内绿标数值校验，多评委并发零冲突</td>
           </tr>
           <tr>
             <td><span class="badge blue">免登录</span> 8 步引导演示</td>
-            <td><code>/</code> →「30 秒极速体验」</td>
+            <td><code>https://kanshanhome.chouheiwa.top/?demo=1</code></td>
             <td>无需登录</td>
-            <td>体验第 3 步定制柜开料、第 5 步日照、第 6 步水电 X-Ray、第 7 步回放+真实 AI、第 8 步双边闭环</td>
+            <td>体验第 3 步定制柜开料、第 5 步日照、第 6 步水电 X-Ray、第 7 步回放+真实 AI、第 8 步反向回流知乎与双边闭环</td>
           </tr>
           <tr>
             <td><span class="badge green">佛山 A 厂</span> 厂长 (owner)</td>
-            <td><code>/factory</code></td>
+            <td><code>https://kanshanhome.chouheiwa.top/factory</code></td>
             <td><code>foshan_boss</code> / <code>Foshan2026!</code></td>
-            <td>交互式 CNC 套料、国内直发单共存、工厂 AI 25% 毛利试算、推进并一键「重置演示阶段」</td>
+            <td>交互式 CNC 套料、国内直发单（<code>ord_muyu_cn_04</code>）共存、工厂 AI 25% 毛利试算、推进并一键「重置演示阶段」（成员/档案/内置报价只读 403 保护）</td>
           </tr>
           <tr>
             <td><span class="badge amber">佛山 A 厂</span> 报价/拆单员</td>
-            <td><code>/factory</code></td>
-            <td><code>foshan_quote</code> / <code>foshan_prod</code></td>
-            <td>验证精确 RBAC 403 拦截；拆单员推进工序后，业主端免刷新每 5 秒自动同步亮灯</td>
+            <td><code>https://kanshanhome.chouheiwa.top/factory</code></td>
+            <td><code>foshan_quote</code> / <code>foshan_prod</code><br/>（<code>Foshan2026!</code>）</td>
+            <td>验证精确 RBAC 403 拦截；拆单员推进工序后，业主端免刷新每 5 秒自动同步亮灯（工厂侧同步 15 秒自动轮询+手动刷新）</td>
           </tr>
           <tr>
             <td><span class="badge amber">佛山 B 厂</span> 跨厂隔离验证</td>
-            <td><code>/factory</code></td>
+            <td><code>https://kanshanhome.chouheiwa.top/factory</code></td>
             <td><code>foshan_b_boss</code> / <code>Foshan2026!</code></td>
             <td>3 秒验证多租户硬隔离：顺德 B 厂完全不可见南海 A 厂任何询价单、报价或排产批次</td>
           </tr>

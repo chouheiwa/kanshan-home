@@ -127,14 +127,33 @@ export default function HomesPage() {
 
   useEffect(() => {
     (async () => {
+      const params = new URLSearchParams(location.search);
       // Legacy link /?d=<design> redirects straight to its home Studio
-      const legacy = new URLSearchParams(location.search).get("d");
+      const legacy = params.get("d");
       if (legacy) {
         const r = await fetch(`/api/designs/${legacy}`);
         if (r.ok) {
           const { design } = await r.json();
           if (design.homeId) return location.replace(`/h/${design.homeId}?plan=${design.id}`);
         }
+      }
+      // Direct guided demo link /?demo=1 launches the 8-step read-only live 3D Studio walkthrough
+      if (params.get("demo") === "1") {
+        setLaunching("guided-demo");
+        const r = await fetch("/api/homes", { cache: "no-store" });
+        if (r.ok) {
+          const list = ((await r.json()).homes ?? []) as HomeSummary[];
+          setHomes(list);
+          const existingDemo =
+            list.find((h) => h.isDemo && h.market === "SG") ??
+            list.find((h) => h.isDemo) ??
+            list[0];
+          if (existingDemo) {
+            location.replace(appendDemoQuery(homeLink(existingDemo, latestPlan(existingDemo))));
+            return;
+          }
+        }
+        setLaunching(null);
       }
       await reloadHomes();
     })().catch((e) => setError(String(e)));

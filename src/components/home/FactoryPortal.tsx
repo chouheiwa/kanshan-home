@@ -737,11 +737,18 @@ export default function FactoryPortal({
 
   // Bidirectional auto-polling & manual sync state (15s visibility-aware)
   const [refreshing, setRefreshing] = useState(false);
-  const [lastSyncedAt, setLastSyncedAt] = useState<string>(() => (initialDesk ? new Date().toISOString() : ""));
+  const [lastSyncedAt, setLastSyncedAt] = useState<string>("");
   const [syncError, setSyncError] = useState<string>("");
   const refreshInFlightRef = useRef(false);
   const mutationInFlightRef = useRef(false);
   mutationInFlightRef.current = Boolean(convertBusyKey || orderBusyId || teamBusy || profBusy);
+
+  useEffect(() => {
+    if (initialDesk && !lastSyncedAt) {
+      setLastSyncedAt(new Date().toISOString());
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   const handleFactoryUnauthorized = useCallback(() => {
     setSession(null);
@@ -1457,6 +1464,7 @@ export default function FactoryPortal({
                 className="fp2-muted-xs"
                 data-testid="factory-desk-last-sync"
                 title={lastSyncedAt}
+                suppressHydrationWarning
                 style={{ whiteSpace: "nowrap" }}
               >
                 上次同步 {(() => {

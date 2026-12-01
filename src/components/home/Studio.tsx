@@ -353,7 +353,7 @@ const HONEST_DEMO_COPY = {
   },
 } satisfies Record<string, Record<Lang, string>>;
 
-type ReverseUgcQuestion = { title: string; url: string; why: string; source?: string };
+type ReverseUgcQuestion = { title: string; url: string; why: string; source?: string; honestNotice?: string };
 
 const REVERSE_UGC_UI_COPY: Record<
   Lang,
@@ -519,9 +519,11 @@ function ZhihuReverseUgcCard({
         },
       ];
 
-  const usedFallback = !liveAvailable || !liveQuestions || liveQuestions.length === 0;
-  const items = !usedFallback ? liveQuestions.slice(0, compact ? 2 : 4) : fallbackTopics;
-  const showOfflineBadge = usedFallback || items.some((q) => q.source === "offline_sample");
+  const hasApiQuestions = Array.isArray(liveQuestions) && liveQuestions.length > 0;
+  const usedFallback = !hasApiQuestions;
+  const items = hasApiQuestions ? liveQuestions.slice(0, compact ? 2 : 4) : fallbackTopics;
+  const showOfflineBadge = !liveAvailable || usedFallback || items.some((q) => q.source === "offline_sample");
+  const apiHonestNotice = items.find((q) => q.honestNotice)?.honestNotice;
 
   async function handleCopyDraft() {
     const origin =
@@ -619,7 +621,7 @@ function ZhihuReverseUgcCard({
             }}
           >
             {demoMode ? "演示预览 · " : ""}
-            {uiCopy.offlineBadge}
+            {lang === "zh-Hans" && apiHonestNotice ? apiHonestNotice : uiCopy.offlineBadge}
           </span>
         </div>
       )}

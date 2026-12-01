@@ -25,18 +25,23 @@ test("factory bilateral E2E: authenticated /factory filter/specs/swatches -> upd
   expect(swatchBox!.height).toBeGreaterThanOrEqual(18);
   await expect(firstRfq.locator(".fr-specs .chip").first()).toBeVisible();
 
-  // 2. 在工作台修改同楼盘拼单阶梯价（把 4 户档折扣从 10% 改为 12%，即 8.8 折）
+  // 2. 在演示工厂工作台尝试改写内置同楼盘拼单阶梯价：应被 403 只读保护拦截，防止多评委互相篡改
   const groupCard = page.locator(".fd-rfq", { hasText: "登加 示例 BTO 项目 A" }).last();
   await groupCard.getByRole("button", { name: /修改阶梯价|报拼单阶梯价/ }).click();
   const tierRows = groupCard.locator(".gq-tier-row");
   await tierRows.nth(1).locator('input[type="number"]').nth(1).fill("12");
+  const quoteResPromise = page.waitForResponse(
+    (r) => r.url().includes("/api/factory/group-quotes") && r.request().method() === "POST",
+  );
   await groupCard.getByRole("button", { name: "提交拼单阶梯价" }).click();
-  await expect(groupCard).toContainText("8.8 折", { timeout: 10_000 });
+  const quoteRes = await quoteResPromise;
+  expect(quoteRes.status()).toBe(403);
+  await expect(groupCard).toContainText("演示工厂内置报价为只读保护模式", { timeout: 10_000 });
 
-  // 3. 验证业主侧同楼盘社群页实时联动显示 8.8 折促团提示，且绝不泄露方案 ID
+  // 3. 验证业主侧同楼盘社群页仍完整展示未被篡改的 9 折促团提示，且绝不泄露方案 ID
   await page.goto(`/e/${meta.estateId}?lang=zh-Hans`);
   await expect(page.locator(".estate-gq")).toContainText("Shunde Mulin Furniture");
-  await expect(page.locator(".estate-gq")).toContainText("再差 1 户解锁 8.8 折");
+  await expect(page.locator(".estate-gq")).toContainText("再差 1 户解锁 9 折");
   const estateHtml = await page.content();
   expect(estateHtml).not.toContain(meta.demoDesignId);
 

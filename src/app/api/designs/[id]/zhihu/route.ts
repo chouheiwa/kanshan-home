@@ -5,6 +5,7 @@ import { loadDesign } from "@/lib/home/store";
 import { report } from "@/lib/home/budget";
 import {
   OFFLINE_GATE_SELF_CHECK_NOTICE,
+  offlineSampleQuestionsFor,
   questionsFor,
   runCitationGateSelfCheck,
   signalsWithAuditFor,
@@ -28,10 +29,11 @@ export async function GET(req: Request, ctx: { params: Promise<{ id: string }> }
   const demoReadOnly = u.get("demo") === "1";
   if (demoReadOnly || !zhihuAvailable()) {
     const audit = wantSignals ? runCitationGateSelfCheck(report(d).compliance, d.market) : undefined;
+    const questions = wantQuestions ? offlineSampleQuestionsFor(d) : [];
     return Response.json({
       available: false,
       signals: [],
-      questions: [],
+      questions,
       ...(audit
         ? {
             audit,
