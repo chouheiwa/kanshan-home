@@ -28,6 +28,7 @@ import { isUnits } from "@/lib/home/units";
 import { mergeHousehold } from "@/lib/home/household";
 import { normNorth } from "@/lib/home/north";
 import { applyFixToPlacements } from "@/lib/home/fixes";
+import { applyFengshuiRemedy } from "@/lib/home/fengshui";
 import { authRequiredResponse, resolveAuthSession } from "@/lib/auth";
 import { assertDesignAccess } from "@/lib/session";
 
@@ -182,6 +183,15 @@ export async function PATCH(req: Request, ctx: { params: Promise<{ id: string }>
         const res = applyFixToPlacements(designFloorplan(d), d.placements, uid, toItemId, d.cabinets);
         if (!res.ok) throw new Error(res.error);
         d.placements = res.placements;
+      }
+      // 格局风水一键空间化解：确定性引擎校验零穿模后落位，评分不降才应用
+      if (body.fengshuiRemedy !== undefined) {
+        if (d.awaitingFloorplan) throw new Error("Add a floor plan first.");
+        const { findingId } = object(body.fengshuiRemedy);
+        if (typeof findingId !== "string" || !findingId) throw new Error("Invalid remedy target.");
+        const res = applyFengshuiRemedy(null, d, findingId, designFloorplan(d));
+        if (!res.ok) throw new Error(res.message[d.lang]);
+        d.placements = res.design.placements;
       }
       // Stage 9: direct canvas manipulation actions (rotate / duplicate / swap / delete / place custom GLB)
       if (body.placementAction !== undefined) {

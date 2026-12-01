@@ -96,6 +96,7 @@ import {
   type DesignSnapshot,
   type HistoryState,
 } from "@/lib/home/history";
+import { analyzeFengshui } from "@/lib/home/fengshui"; // 格局风水确定性引擎
 import { customAssetToCatalogItem, type CustomAssetsState } from "@/lib/home/customAssets";
 import { CanvasContextBar, type CanvasSelection } from "./CanvasContextBar";
 import { captureStageCanvasDataUrl } from "@/lib/home/aiRender"; // Stage 10
@@ -111,6 +112,7 @@ const ThemeSandboxPanel = dynamic(() => import("./ThemeSandboxPanel").then((m) =
 const PanoramaTour = dynamic(() => import("./PanoramaTour").then((m) => m.PanoramaTour), { ssr: false, loading: () => <div className="scene-loading">…</div> }); // Stage 7
 const OpeningsLevelsPanel = dynamic(() => import("./OpeningsLevelsPanel").then((m) => m.OpeningsLevelsPanel), { ssr: false, loading: () => <div className="scene-loading">…</div> }); // Stage 8
 const RenovationPanel = dynamic(() => import("./RenovationPanel").then((m) => m.RenovationPanel), { ssr: false, loading: () => <div className="scene-loading">…</div> }); // Stage 11
+const FengshuiPanel = dynamic(() => import("./FengshuiPanel").then((m) => m.FengshuiPanel), { ssr: false, loading: () => <div className="scene-loading">…</div> }); // 格局风水
 const RenderPanel = dynamic(() => import("./RenderPanel").then((m) => m.RenderPanel), { ssr: false, loading: () => <div className="scene-loading">…</div> });
 const GroupOrderCard = dynamic(() => import("./GroupOrderCard").then((m) => m.GroupOrderCard), { ssr: false });
 const RenoQuoteCard = dynamic(() => import("./RenoQuoteCard").then((m) => m.RenoQuoteCard), { ssr: false });
@@ -129,7 +131,7 @@ type Pending = {
 } | null;
 type InspectorTab = "plan" | "check" | "order" | "tools";
 type ViewportMode = "design" | "plan" | "panorama" | "photo";
-type RailTool = "home" | "style" | "decor" | "cabinets" | "lighting" | "budget";
+type RailTool = "home" | "style" | "decor" | "cabinets" | "lighting" | "fengshui" | "budget";
 type HomeSubTab = "walls" | "renovation" | "utilities" | "electrical" | "delivery"; // Stage 11: added renovation sub-tab
 type StyleSubTab = "themes" | "finishes" | "furniture";
 type DecorSubTab = "tiling" | "ceiling_wall" | "openings";
@@ -161,6 +163,7 @@ type DesignPatch = {
   placementAction?: { op: "rotate" | "duplicate" | "swap" | "delete" | "add_custom"; uid?: string; deltaDeg?: number; toItemId?: string; assetId?: string; roomId?: string }; // Stage 9
   customAssets?: CustomAssetsState | null; // Stage 9
   applyFix?: { uid: string; toItemId: string };
+  fengshuiRemedy?: { findingId: string };
   restore?: DesignSnapshot & { fullSnapshot?: boolean }; // Stage 9
   gallery?: boolean;
   units?: Units;
@@ -194,6 +197,7 @@ const RAIL_TOOLS: readonly { id: Exclude<RailTool, "budget">; label: keyof typeo
   { id: "decor", label: "railDecor", icon: "layers" },
   { id: "cabinets", label: "railCabinets", icon: "cabinet" },
   { id: "lighting", label: "railLighting", icon: "sun" },
+  { id: "fengshui", label: "railFengshui", icon: "compass" },
 ];
 
 const ARTIFACT_LABEL = {
@@ -1275,6 +1279,20 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
     };
   }, [demoDesign, st?.design, isMultiLevel, activeLevelPlacements, activeLevelCabinets, effectiveLevels]);
 
+  // 格局风水：确定性报告随设计/楼层实时重算；叠层随抽屉开合自动启停
+  const [showFengshuiOverlay, setShowFengshuiOverlay] = useState(false);
+  const [activeFengshuiFindingId, setActiveFengshuiFindingId] = useState<string | null>(null);
+  const [fsApplyingId, setFsApplyingId] = useState<string | null>(null);
+  const fengshuiReport = useMemo(
+    () => (readyPlan && st ? analyzeFengshui(null, demoDesign ?? st.design, activeLevelIndex, readyPlan) : null),
+    [readyPlan, st, demoDesign, activeLevelIndex],
+  );
+  useEffect(() => {
+    const fsOpen = activeTool === "fengshui" || mobileSheet === "fengshui";
+    setShowFengshuiOverlay(fsOpen);
+    if (!fsOpen) setActiveFengshuiFindingId(null);
+  }, [activeTool, mobileSheet]);
+
   const mergeActiveLevelCabinets = useCallback(
     (levelCabinets: CabinetSettings): CabinetSettings => {
       if (!isMultiLevel) return levelCabinets;
@@ -2155,6 +2173,44 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
     if (!st || locked) return;
     const ok = await patch({ applyFix: { uid, toItemId } });
     if (ok) flashKanshan(t("kanshanFixed"), "ok");
+  }
+
+  // 格局风水一键空间化解：服务端确定性引擎校验零穿模 + 评分不降才落位，走既有保存/历史栈
+  async function handleApplyFengshuiRemedy(findingId: string) {
+    if (!st || !fengshuiReport) return;
+    if (locked) {
+      flashKanshan(t("fsReadOnlyHint"), "warn");
+      return;
+    }
+    const before = fengshuiReport.score;
+    setFsApplyingId(findingId);
+    try {
+      const data = await update(st, { fengshuiRemedy: { findingId } });
+      if (data) {
+        const after = analyzeFengshui(null, data.design, activeLevelIndex, readyPlan ?? undefined).score;
+        flashKanshan(t("fsRemedyToast").replace("{before}", String(before)).replace("{after}", String(after)), "ok");
+        setActiveFengshuiFindingId(null);
+      }
+    } finally {
+      setFsApplyingId(null);
+    }
+  }
+
+  function askAiFengshui() {
+    if (locked) {
+      flashKanshan(t("fsReadOnlyHint"), "warn");
+      return;
+    }
+    setChatOpen(true);
+    const prompt =
+      lang === "en"
+        ? "Please check the spatial harmony (fengshui) of this home: call check_fengshui, then explain the findings in paired traditional + scientific perspective and tell me which one-click remedies to apply."
+        : lang === "ja"
+          ? "この家の格局風水をチェックしてください：check_fengshui を呼び、伝統のならわし＋住環境科学の両視点で解読し、ワンクリック化解の推奨を教えてください。"
+          : lang === "zh-Hant"
+            ? "請幫我看這套房的格局風水：調用 check_fengshui 核驗穿堂、床頭靠山、梳化靠山、明財位與羅盤坐向，用傳統講究＋人居科學雙視角解讀，並告訴我哪些可以一鍵化解。"
+            : "请帮我看这套房的格局风水：调用 check_fengshui 核验穿堂、床头靠山、沙发靠山、明财位与罗盘坐向，用传统讲究＋人居科学双视角解读，并告诉我哪些可以一键化解。";
+    void send(prompt);
   }
 
   async function newPlan(from?: string) {
@@ -3205,6 +3261,25 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
       );
     }
 
+    if (tool === "fengshui") {
+      return fengshuiReport ? (
+        <FengshuiPanel
+          report={fengshuiReport}
+          lang={lang}
+          activeFindingId={activeFengshuiFindingId}
+          onSelectFinding={setActiveFengshuiFindingId}
+          showOverlay={showFengshuiOverlay}
+          onToggleOverlay={setShowFengshuiOverlay}
+          onApplyRemedy={(id) => void handleApplyFengshuiRemedy(id)}
+          applyingId={fsApplyingId}
+          locked={locked}
+          onAskAi={askAiFengshui}
+        />
+      ) : (
+        <div className="soft-card"><p className="muted small">{t("awaitingStage")}</p></div>
+      );
+    }
+
     if (tool === "style") {
       return (
         <div className="wb-drawer-stack">
@@ -3689,6 +3764,7 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
     decor: "railDecor",
     cabinets: "railCabinets",
     lighting: "railLighting",
+    fengshui: "railFengshui",
     budget: "railBudget",
   };
 
@@ -4286,6 +4362,9 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
                     onSelectCircuit={(id) => { setHighlightedCircuitId(id); if (id) setHighlightedRunId(null); }}
                     onSelectRun={(id) => { setHighlightedRunId(id); if (id) setHighlightedCircuitId(null); }}
                     ceilingH={effectiveCeilingWall?.ceilingHeightM ?? design.electric?.ceilingH}
+                    fengshui={fengshuiReport}
+                    showFengshuiOverlay={showFengshuiOverlay && (viewport === "design" || viewport === "plan")}
+                    activeFengshuiFindingId={activeFengshuiFindingId}
                     demoActive={demo.active}
                     demoStepKey={demoStep?.id}
                     demoCameraTarget={demoStep?.cameraTarget ?? null}

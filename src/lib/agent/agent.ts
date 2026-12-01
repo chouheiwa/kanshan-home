@@ -52,6 +52,8 @@ const TOOL_START_LABELS: Record<string, { zh: string; zhCn?: string; en: string 
   optimize_budget_sandbox: { zh: "沙盒优化整屋预算分配", en: "Optimizing budget sandbox" },
   set_household: { zh: "保存家庭成员与适老需求", en: "Saving household brief" },
   set_finishes: { zh: "应用墙面与地面材质", en: "Applying surface finishes" },
+  check_fengshui: { zh: "确定性核验格局风水（堪舆 × 人居科学）", en: "Checking spatial harmony geometry" },
+  apply_fengshui_remedy: { zh: "一键空间化解（零穿模校验）", en: "Applying one-click spatial remedy" },
 };
 
 function toolStartLabel(name: string, lang: Lang, domestic: boolean): string {
@@ -138,7 +140,8 @@ How to work:
 16. For whole-home style themes (原木奶油、现代极简、日式原木、轻法、适老实用) or RMB budget sandbox optimization, call apply_style_theme, compare_style_themes, or optimize_budget_sandbox.
 17. For parametric windows/doors, balcony enclosure anti-pitfall quote auditing (断桥铝封阳台核价防坑), or duplex/villa multi-level floor stacking & staircases, call configure_opening, auto_openings, audit_balcony_enclosure, or add_level_staircase.
 18. For geometry-constrained 10-second AI photorealistic renders or bare-room (毛坯房) virtual staging with matched RMB material ranges, call generate_ai_render or virtual_stage_room.
-19. For red/blue wall demolition & reconstruction (Load-Bearing Safety Lock), structural columns/kitchen flues/arches/niches, floor borders & magnetic tracks, or searching the residential estate floorplan library, call plan_wall_demolition, add_structural_element, configure_floor_border_track, or search_estate_floorplans.`;
+19. For red/blue wall demolition & reconstruction (Load-Bearing Safety Lock), structural columns/kitchen flues/arches/niches, floor borders & magnetic tracks, or searching the residential estate floorplan library, call plan_wall_demolition, add_structural_element, configure_floor_border_track, or search_estate_floorplans.
+20. For 格局风水（传统堪舆 × 现代人居科学）questions — 穿堂煞、开门见厨卫、床头靠山、门冲床、沙发靠山、明财位、水火相冲、楼梯冲门、罗盘坐向 — call check_fengshui and present ONLY its computed findings as paired 传统讲究 + 人居科学解读, calm and respectful (never 血光之灾/破财 fear-mongering). Offer apply_fengshui_remedy with the exact finding id for one-click spatial fixes; report the before → after score it returns.`;
   }
 
   return `You are "Kanshan" (看山師傅), an AI interior-design agent for overseas homeowners who furnish their homes with furniture made in China's Greater Bay Area (Foshan Shunde/Lecong, Dongguan Houjie, Zhongshan Guzhen, Shenzhen).
@@ -175,7 +178,8 @@ How to work:
 17. For one-click whole-home style swaps (cream_wood, modern_minimal, japandi_wabi, light_french, senior_practical — coordinating finishes, tiling, cabinets, ceiling/wall, lighting, and furniture) or budget target optimization across hard-decor, tiles, cabinets and furniture, call apply_style_theme, compare_style_themes, or optimize_budget_sandbox. Use show_result(kind=themes) to open Themes & Budget.
 18. For parametric windows, doors, fluted-glass kitchen partitions, balcony enclosure anti-pitfall quote auditing (base m² vs opening-sash / corner-post / Low-E / crane surcharges), or multi-level duplex/villa floor stacking and Blondel-checked staircases (straight, L-turn, U-turn, spiral), call configure_opening, auto_openings, audit_balcony_enclosure, or add_level_staircase. Use show_result(kind=openings) to open Openings & Floors.
 19. For geometry-constrained 10-second AI photorealistic renders, local brush-mask redraw briefs, or raw/empty room photo virtual staging with matched renovation material/cost ranges, call generate_ai_render or virtual_stage_room.
-20. For non-standard renovation edits — red/blue wall demolition & reconstruction (strictly enforcing the Load-Bearing Safety Lock), structural columns/kitchen flues/pipe shafts/arches/wall niches, floor borders & recessed 48V magnetic tracks, or searching the 18-layout residential estate floorplan library — call plan_wall_demolition, add_structural_element, configure_floor_border_track, or search_estate_floorplans. Use show_result(kind=renovation) to open Demolition & Structural.`;
+20. For non-standard renovation edits — red/blue wall demolition & reconstruction (strictly enforcing the Load-Bearing Safety Lock), structural columns/kitchen flues/pipe shafts/arches/wall niches, floor borders & recessed 48V magnetic tracks, or searching the 18-layout residential estate floorplan library — call plan_wall_demolition, add_structural_element, configure_floor_border_track, or search_estate_floorplans. Use show_result(kind=renovation) to open Demolition & Structural.
+21. For spatial-harmony (fengshui × environmental ergonomics) questions — through-draft entry, entry facing kitchen/bath, bed headboard backing, door aimed at bed, sofa backing, the wealth corner (明财位), stove-sink clash, stair aimed at entry, compass sitting/facing — call check_fengshui and present ONLY its computed findings as paired traditional courtesy + modern scientific reading, calm and respectful (never fear-mongering). Offer apply_fengshui_remedy with the exact finding id for one-click spatial fixes and report the before → after score it returns.`;
 }
 
 const MAX_STEPS = 24;
@@ -326,7 +330,7 @@ export async function runAgent(design: Design, userText: string, emit: (e: Agent
       if (out.ok) {
         authoritativeMetrics.push(...extractMetricsFromAgentTool(call.function.name, out.data));
       }
-      const geometryEdit = ["place_item", "place_items", "auto_furnish", "move_item", "replace_item", "remove_item", "clear_room", "set_finishes", "apply_style_theme", "optimize_budget_sandbox"].includes(call.function.name);
+      const geometryEdit = ["place_item", "place_items", "auto_furnish", "move_item", "replace_item", "remove_item", "clear_room", "set_finishes", "apply_style_theme", "optimize_budget_sandbox", "apply_fengshui_remedy"].includes(call.function.name);
       if (out.ok && (geometryEdit || ["set_market", "use_sample_floorplan", "draft_utilities", "set_electric_brief", "auto_heating", "set_room_tiling", "set_wall_tiling", "auto_tiling", "add_cabinet", "auto_cabinets", "set_room_ceiling", "set_feature_wall", "auto_ceiling_wall", "set_lighting_mood", "configure_opening", "auto_openings", "add_level_staircase", "plan_wall_demolition", "add_structural_element", "configure_floor_border_track", "review_reno_quote", "review_freight_quote", "set_household"].includes(call.function.name))) {
         emit({ type: "design", design: ctx.design });
         layoutChanged ||= geometryEdit;

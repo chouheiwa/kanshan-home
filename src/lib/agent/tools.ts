@@ -63,6 +63,7 @@ import { OPENINGS_LEVELS_TOOL_DEFS, isOpeningsLevelsTool, runOpeningsLevelsTool 
 import { AI_RENDER_TOOL_DEFS, isAiRenderTool, runAiRenderTool } from "../home/aiRender/agentTools"; // Stage 10
 import { RENOVATION_TOOL_DEFS, isRenovationTool, runRenovationTool } from "../home/renovation/agentTools"; // Stage 11
 import { analyzeFloorplanUsage } from "../home/spatial";
+import { analyzeFengshui, applyFengshuiRemedy, FENGSHUI_DISCLAIMER } from "../home/fengshui";
 import {
   DOOR_JOINTS,
   FLOOR_PRESETS,
@@ -604,6 +605,37 @@ export const TOOL_DEFS: ToolDef[] = [
   ...AI_RENDER_TOOL_DEFS,
   // Stage 11: Red/Blue Wall Demolition, Structural Elements, Floor Borders/Tracks & Estate Floorplan Library tools
   ...RENOVATION_TOOL_DEFS,
+  // 格局风水（传统堪舆 × 现代人居科学）：确定性几何引擎工具
+  {
+    type: "function",
+    function: {
+      name: "check_fengshui",
+      description:
+        "Run the deterministic spatial-harmony (fengshui × environmental-ergonomics) geometry engine on the real floor plan: entry through-draft sightline, entry facing kitchen/bath, kitchen-bath door clash, stove-sink spacing, bed headboard backing/window, door-aimed-at-bed, mirror/TV facing bed, sofa backing, the entry wealth corner (明财位), stair-aimed-at-entry, and compass sitting/facing with daylight & cross-ventilation. Returns a 0-100 score, paired traditional + scientific explanations, and one-click remedy IDs. Never invent findings — quote only what this tool returns, calmly, without fear-mongering.",
+      parameters: {
+        type: "object",
+        properties: {
+          level_index: { type: "number", description: "Optional floor level index for multi-story homes (-1 = B1, 0 = 1F, 1 = 2F)" },
+          floor_label: { type: "string", description: "Optional floor label ('B1', '1F', '2F', '3F')" },
+        },
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "apply_fengshui_remedy",
+      description:
+        "Apply a one-click spatial remedy from check_fengshui by finding_id (or rule_id): place an entry screen, re-back a bed onto a solid wall, re-back the sofa onto a solid wall, or adorn the wealth corner with greenery & warm light. The deterministic engine collision-checks the change (zero clipping), re-scores, and refuses any change that would lower the score. Pass the exact finding id returned by check_fengshui.",
+      parameters: {
+        type: "object",
+        properties: {
+          finding_id: { type: "string", description: "Finding id from check_fengshui, e.g. 'through_draft:d0' or 'sofa_no_backing:p1'" },
+          rule_id: { type: "string", description: "Alternatively a rule id (first actionable finding of that rule is used)" },
+        },
+      },
+    },
+  },
 ];
 
 const CORE_TOOL_NAMES = new Set([
@@ -687,6 +719,10 @@ const CONTEXTUAL_TOOL_GROUPS: Array<{
   {
     pattern: /拆墙|敲墙|拆改|红蓝图|承重墙|配重墙|烟道|柱子|拱门|壁龛|波导线|磁吸轨道|户型库|搜户型|demoli|hack|knock|structural|column|flue|arch|niche|magnetic track|floorplan library/i,
     tools: ["plan_wall_demolition", "add_structural_element", "configure_floor_border_track", "search_estate_floorplans"],
+  },
+  {
+    pattern: /风水|堪輿|堪舆|穿堂|财位|財位|床头|床頭|靠山|冲门|沖門|水火|屏风|屏風|罗盘|羅盤|煞|格局|朝向|坐向|fengshui|feng shui|harmony|wealth corner/i,
+    tools: ["check_fengshui", "apply_fengshui_remedy"],
   },
 ];
 
@@ -833,6 +869,70 @@ export async function runTool(name: string, args: Record<string, unknown>, ctx: 
     data: { error: `This turn is limited to rooms ${scope!.join(", ")}; ${roomId || "that room"} is outside. Leave it unchanged, or tell the user to add it to the selected rooms.`, selected_rooms: scope },
   });
   const units = unitsOf(d);
+
+  // 格局风水：确定性几何引擎（传统堪舆 × 现代人居科学双视角，零随机结论）
+  if (name === "check_fengshui" || name === "apply_fengshui_remedy") {
+    if (!fp) return { ok: false, summary: "no floor plan", data: { error: "Add a floor plan before the spatial harmony analysis." } };
+    const lang = d.lang;
+    if (name === "check_fengshui") {
+      const target = resolveTargetLevelForTool(d, fp, args.level_index, args.floor_label);
+      if (!target.ok) return { ok: false, summary: "unknown floor level", data: { error: target.error } };
+      const r = analyzeFengshui(null, d, target.levelIndex, fp);
+      return {
+        ok: true,
+        summary: `格局评分 ${r.score}/100 · ${r.counts.warning} 项建议化解 / ${r.counts.good} 项加分`,
+        data: {
+          score: r.score,
+          grade: r.grade,
+          grade_label: r.gradeLabel[lang],
+          level_index: r.levelIndex,
+          floor_code: target.floorCode,
+          compass: {
+            north_deg: r.compass.northDeg,
+            bearing_set: r.compass.hasBearing,
+            sitting: r.compass.sittingLabel[lang],
+            facing: r.compass.facingLabel[lang],
+            facing_deg: Math.round(r.compass.facingDeg),
+          },
+          wealth_corner: r.wealthCorner
+            ? { x: r.wealthCorner.x, z: r.wealthCorner.z, room_id: r.wealthCorner.roomId, status: r.wealthCorner.status }
+            : null,
+          entry_inferred: r.entry?.inferred ?? false,
+          findings: r.findings.map((f) => ({
+            id: f.id,
+            rule: f.ruleId,
+            severity: f.severity,
+            room_id: f.roomId,
+            title: f.title[lang],
+            traditional: f.traditional[lang],
+            scientific: f.scientific[lang],
+            ...(f.advice ? { advice: f.advice[lang] } : {}),
+            ...(f.action ? { remedy: { action: f.action.type, label: f.action.label[lang] } } : {}),
+          })),
+          counts: r.counts,
+          disclaimer: FENGSHUI_DISCLAIMER[lang],
+          reply_rule: "Present each finding as paired 传统讲究 + 人居科学解读, calm and respectful. Never use fear-mongering words (血光之灾/破财 etc.). Quote only these computed findings; offer apply_fengshui_remedy with the exact finding id for actionable items.",
+        },
+      };
+    }
+    const findingId = str("finding_id") ?? str("rule_id");
+    if (!findingId) return { ok: false, summary: "missing finding_id", data: { error: "Pass finding_id (or rule_id) from check_fengshui." } };
+    const res = applyFengshuiRemedy(null, d, findingId, fp);
+    if (!res.ok) return { ok: false, summary: res.message[lang], data: { error: res.message[lang], before_score: res.beforeScore } };
+    d.placements = res.design.placements;
+    return {
+      ok: true,
+      summary: `格局 ${res.beforeScore} → ${res.afterScore} 分 · ${res.message[lang]}`,
+      data: {
+        before_score: res.beforeScore,
+        after_score: res.afterScore,
+        resolved_finding_id: res.resolvedFindingId ?? null,
+        added_items: res.addedItemIds,
+        message: res.message[lang],
+      },
+      artifact: chatArtifact(d, "design"),
+    };
+  }
 
   if (isCabinetTool(name)) {
     // Villa Stage B-2: Level-aware interception for add_cabinet & auto_cabinets on multi-story homes

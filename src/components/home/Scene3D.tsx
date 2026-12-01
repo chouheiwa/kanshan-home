@@ -47,6 +47,8 @@ import {
   type CutoutOpening,
 } from "./OpeningsLevelsMeshes"; // Stage 8 + Villa Stage B-1
 import { RenovationMeshes } from "./RenovationMeshes"; // Stage 11
+import { FengshuiOverlay3D } from "./FengshuiOverlay3D"; // 格局风水 2D/3D 冲线与明财位叠层
+import type { FengshuiReport } from "@/lib/home/fengshui";
 import type { CabinetSettings } from "@/lib/home/cabinet/types";
 import type { CeilingWallSettings } from "@/lib/home/ceilingWall/types"; // Stage 5
 import type { LightingSettings } from "@/lib/home/lighting/types"; // Stage 6
@@ -110,6 +112,9 @@ type Props = {
   onSelectCircuit?: (circuitId: string | null) => void;
   onSelectRun?: (runId: string | null) => void;
   ceilingH?: number; // 实际层高（米），缺省 WALL_H (2.6m)
+  fengshui?: FengshuiReport | null; // 格局风水确定性报告
+  showFengshuiOverlay?: boolean; // 2D/3D 冲线与明财位叠层开关
+  activeFengshuiFindingId?: string | null; // 面板选中的发现条目高亮
   // Demo Mode: smooth 3D camera choreography & live step animations
   demoActive?: boolean;
   demoStepKey?: string;
@@ -301,7 +306,7 @@ function Scene3DInner(props: Props) {
         if (selectable) props.onSelect?.(null);
       }}
     >
-      <DemandSync trigger={[fp, placements, finishes, props.tiling, props.cabinets, props.cabinetDoorsOpen, props.ceilingWall, props.lighting, props.openings, props.levels, props.renovation, props.customAssets, props.selection, props.north, top, props.cutaway, props.highlight, props.xray, props.mep, props.mepVisibleSystems, props.highlightedCircuitId, props.highlightedRunId, wallH, props.focusRooms, panoramaRoom, orbiting, dragging, viewMode, activeLevelIndex, props.demoActive, props.demoStepKey, props.demoAnimation]} />
+      <DemandSync trigger={[fp, placements, finishes, props.tiling, props.cabinets, props.cabinetDoorsOpen, props.ceilingWall, props.lighting, props.openings, props.levels, props.renovation, props.customAssets, props.selection, props.north, top, props.cutaway, props.highlight, props.xray, props.mep, props.mepVisibleSystems, props.highlightedCircuitId, props.highlightedRunId, wallH, props.focusRooms, panoramaRoom, orbiting, dragging, viewMode, activeLevelIndex, props.demoActive, props.demoStepKey, props.demoAnimation, props.fengshui, props.showFengshuiOverlay, props.activeFengshuiFindingId]} />
       <color attach="background" args={[skyPalette.backgroundHex]} />
       {/* Stage 9: Outdoor Horizon & Sky Environment Dome driven by LightingSettings hour/mood */}
       <OutdoorSkyDome center={[cx, 0, cz]} radius={Math.max(54, effectiveSpan * 4.8)} palette={skyPalette} />
@@ -350,6 +355,18 @@ function Scene3DInner(props: Props) {
           highlightedRunId={props.highlightedRunId}
           onSelectCircuit={props.onSelectCircuit}
           onSelectRun={props.onSelectRun}
+        />
+      )}
+
+      {/* 格局风水叠层：冲线虚线带 + 明财位翠金信标 + 指北标（2D 顶视贴地 / 3D 抬升视线高度） */}
+      {props.showFengshuiOverlay && props.fengshui && !eye && (
+        <FengshuiOverlay3D
+          report={props.fengshui}
+          activeFindingId={props.activeFengshuiFindingId}
+          lang={props.lang}
+          top={!!top}
+          offsetY={activeRendered.offsetY}
+          bounds={activeRendered.fp.bounds}
         />
       )}
 
@@ -1607,6 +1624,71 @@ const isWoody = (m: string) => /oak|walnut|wood|bamboo|pine|veneer/i.test(m);
 function Procedural({ item }: { item: CatalogItem }) {
   const { w, d, h, color } = item;
   const legC = isWoody(item.material) ? "#9b7650" : "#2e2e30";
+  // 格局化解件：玄关格栅屏风 / 绿植 / 穿衣镜（专属程序化外形）
+  if (item.category === "screen") {
+    const slats = Math.max(5, Math.round(w / 0.09));
+    return (
+      <group>
+        <RB size={[w, 0.06, d]} pos={[0, 0.03, 0]} r={0.01}>
+          <Wood color={darker(color, 0.85)} />
+        </RB>
+        <RB size={[w, 0.05, d]} pos={[0, h - 0.025, 0]} r={0.01}>
+          <Wood color={darker(color, 0.85)} />
+        </RB>
+        {Array.from({ length: slats }).map((_, i) => (
+          <RB key={i} size={[0.045, h - 0.12, d * 0.6]} pos={[-w / 2 + 0.05 + (i * (w - 0.1)) / (slats - 1), h / 2, 0]} r={0.008}>
+            <Wood color={color} />
+          </RB>
+        ))}
+      </group>
+    );
+  }
+  if (item.category === "plant") {
+    return (
+      <group>
+        <mesh position={[0, 0.14, 0]} castShadow>
+          <cylinderGeometry args={[0.13, 0.1, 0.28, 24]} />
+          <meshStandardMaterial color="#e8e2d6" roughness={0.55} />
+        </mesh>
+        <mesh position={[0, 0.285, 0]}>
+          <cylinderGeometry args={[0.115, 0.115, 0.015, 24]} />
+          <meshStandardMaterial color="#4a3a2c" roughness={1} />
+        </mesh>
+        {[
+          [0, 0.72, 0, 0.2],
+          [0.13, 0.58, 0.06, 0.15],
+          [-0.12, 0.62, -0.05, 0.16],
+          [0.05, 0.9, -0.08, 0.14],
+          [-0.06, 0.86, 0.1, 0.13],
+        ].map(([x, y, z, r], i) => (
+          <mesh key={i} position={[x, y, z]} castShadow>
+            <sphereGeometry args={[r, 18, 14]} />
+            <meshStandardMaterial color={i % 2 ? darker(color, 1.15) : color} roughness={0.85} />
+          </mesh>
+        ))}
+        <mesh position={[0, 0.5, 0]}>
+          <cylinderGeometry args={[0.012, 0.018, 0.5, 8]} />
+          <meshStandardMaterial color="#3d5a3a" roughness={0.9} />
+        </mesh>
+      </group>
+    );
+  }
+  if (item.category === "mirror") {
+    return (
+      <group>
+        <RB size={[w, h, 0.05]} pos={[0, h / 2, -d / 2 + 0.06]} r={0.015}>
+          <Wood color={color} />
+        </RB>
+        <mesh position={[0, h / 2 + 0.02, -d / 2 + 0.09]}>
+          <planeGeometry args={[w - 0.09, h - 0.14]} />
+          <meshStandardMaterial color="#cfd8e3" metalness={1} roughness={0.06} envMapIntensity={2.2} />
+        </mesh>
+        {[-1, 1].map((sx) => (
+          <Leg key={sx} pos={[sx * (w / 2 - 0.06), -d / 2 + 0.12]} h={0.1} color={legC} r={0.018} />
+        ))}
+      </group>
+    );
+  }
   switch (item.shape) {
     case "sofa": {
       const legH = 0.1;
