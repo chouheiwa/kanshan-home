@@ -1,6 +1,10 @@
 // POST /api/factory/group-quotes：认证工厂（owner / estimator）提交或更新同楼盘拼单满户阶梯报价。
 // 取代旧版无认证的 /api/factory/[token]/group-quotes，严格按登录态工厂身份与 RBAC 鉴权，绝不回传业主隐私或方案 ID。
-import { requireFactorySession } from "@/lib/factoryAuth";
+import {
+  DEMO_FACTORY_QUOTE_PROTECTED_ERROR,
+  isProtectedDemoGroupTarget,
+  requireFactorySession,
+} from "@/lib/factoryAuth";
 import { findEstate } from "@/lib/home/estateStore";
 import { factoryName } from "@/lib/home/factoryInbox";
 import { groupRfqs } from "@/lib/home/groupOrder";
@@ -25,6 +29,9 @@ export async function POST(req: Request) {
   }
 
   const groupId = typeof input.groupId === "string" ? input.groupId : "";
+  if (isProtectedDemoGroupTarget(auth.session.factory.id, groupId)) {
+    return Response.json({ error: DEMO_FACTORY_QUOTE_PROTECTED_ERROR }, { status: 403 });
+  }
   const g = loadGroup(groupId);
   const estate = g ? findEstate(g.estateId) : undefined;
   if (!g || !estate) return Response.json({ error: "拼单不存在。" }, { status: 404 });

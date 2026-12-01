@@ -600,6 +600,142 @@ export function claimAnonymousHomesForUser(sid: string | null | undefined, userI
   });
 }
 
+/** 将评委临时隔离体验账号（judge_*）名下的全部非示范屋迁移至新注册/登录的正式账号，避免升级正式账号后丢失已编辑方案。 */
+export function migrateJudgeHomesToUser(judgeUserId: string | null | undefined, newUserId: string | null | undefined): number {
+  if (!judgeUserId || !newUserId || judgeUserId === newUserId) return 0;
+  return transaction(db(), () => {
+    const rows = db()
+      .prepare("SELECT id, data, version FROM homes WHERE user_id = ? AND is_demo = 0")
+      .all(judgeUserId);
+    let migrated = 0;
+    const now = Date.now();
+    for (const r of rows) {
+      const home = parse<Home>(r.data);
+      if (!home) continue;
+      home.userId = newUserId;
+      delete home.ownerSid;
+      home.updatedAt = now;
+      writeHomeRow(home, Number(r.version ?? 0) + 1);
+      migrated++;
+    }
+    return migrated;
+  });
+}
+
+export type JudgeCleanupResult = {
+  deletedUsers: number;
+  deletedHomes: number;
+  deletedDesigns: number;
+  deletedOrders: number;
+};
+
+/** 清理超过 maxAgeHours 小时（默认 24h）的过期 judge_* 临时评委账号及其克隆房屋、方案、排产单与会话（事务内原子执行）。 */
+export function cleanupStaleJudgeAccounts(maxAgeHours = 24): JudgeCleanupResult {
+  const safeHours = Number.isFinite(maxAgeHours) && maxAgeHours >= 0 ? maxAgeHours : 24;
+  const cutoffMs = Date.now() - safeHours * 3600_000;
+  const conn = db();
+  return transaction(conn, () => {
+    const candidates = conn
+      .prepare("SELECT id, username FROM users WHERE username LIKE 'judge_%' AND created_at < ?")
+      .all(cutoffMs) as { id?: string; username?: string }[];
+    const staleUsers = candidates.filter(
+      (u): u is { id: string; username: string } =>
+        typeof u.id === "string" && typeof u.username === "string" && /^judge_[0-9a-f]{8}$/i.test(u.username),
+    );
+    if (!staleUsers.length) {
+      return { deletedUsers: 0, deletedHomes: 0, deletedDesigns: 0, deletedOrders: 0 };
+    }
+
+    const userIds = staleUsers.map((u) => u.id);
+    const judgeOrderIds = staleUsers.map((u) => `ord_judge_${u.username.slice(6).toLowerCase()}`);
+    const uPh = userIds.map(() => "?").join(",");
+
+    const homeIds = (
+      conn
+        .prepare(`SELECT id FROM homes WHERE user_id IN (${uPh}) AND is_demo = 0`)
+        .all(...userIds) as { id?: string }[]
+    )
+      .map((r) => String(r.id ?? ""))
+      .filter(Boolean);
+
+    const designIds = homeIds.length
+      ? (
+          conn
+            .prepare(`SELECT id FROM designs WHERE home_id IN (${homeIds.map(() => "?").join(",")})`)
+            .all(...homeIds) as { id?: string }[]
+        )
+          .map((r) => String(r.id ?? ""))
+          .filter(Boolean)
+      : [];
+
+    const orderIdSet = new Set<string>(judgeOrderIds);
+    if (designIds.length) {
+      const dPh = designIds.map(() => "?").join(",");
+      const linkedOrders = conn
+        .prepare(`SELECT id FROM factory_orders WHERE design_id IN (${dPh})`)
+        .all(...designIds) as { id?: string }[];
+      for (const r of linkedOrders) {
+        if (r.id) orderIdSet.add(String(r.id));
+      }
+    }
+    const allOrderIds = [...orderIdSet];
+
+    let deletedOrders = 0;
+    if (allOrderIds.length) {
+      const oPh = allOrderIds.map(() => "?").join(",");
+      conn.prepare(`DELETE FROM factory_order_events WHERE order_id IN (${oPh})`).run(...allOrderIds);
+      deletedOrders = Number(
+        conn.prepare(`DELETE FROM factory_orders WHERE id IN (${oPh})`).run(...allOrderIds).changes,
+      );
+    }
+
+    let deletedDesigns = 0;
+    if (designIds.length) {
+      const dPh = designIds.map(() => "?").join(",");
+      conn.prepare(`DELETE FROM rfq_tokens WHERE design_id IN (${dPh})`).run(...designIds);
+      conn.prepare(`DELETE FROM share_tokens WHERE design_id IN (${dPh})`).run(...designIds);
+      conn.prepare(`DELETE FROM factory_reviews WHERE design_id IN (${dPh})`).run(...designIds);
+      conn.prepare(`DELETE FROM group_members WHERE design_id IN (${dPh})`).run(...designIds);
+      deletedDesigns = Number(conn.prepare(`DELETE FROM designs WHERE id IN (${dPh})`).run(...designIds).changes);
+    }
+
+    let deletedHomes = 0;
+    if (homeIds.length) {
+      const hPh = homeIds.map(() => "?").join(",");
+      conn.prepare(`DELETE FROM group_members WHERE home_id IN (${hPh})`).run(...homeIds);
+      deletedHomes = Number(conn.prepare(`DELETE FROM homes WHERE id IN (${hPh})`).run(...homeIds).changes);
+    }
+
+    if (homeIds.length || designIds.length) {
+      conn.prepare("DELETE FROM group_orders WHERE id NOT IN (SELECT group_id FROM group_members)").run();
+      conn.prepare("DELETE FROM group_quotes WHERE group_id NOT IN (SELECT id FROM group_orders)").run();
+    }
+
+    conn.prepare(`DELETE FROM auth_sessions WHERE user_id IN (${uPh})`).run(...userIds);
+    const deletedUsers = Number(conn.prepare(`DELETE FROM users WHERE id IN (${uPh})`).run(...userIds).changes);
+
+    return { deletedUsers, deletedHomes, deletedDesigns, deletedOrders };
+  });
+}
+
+let lastJudgeCleanupAt = 0;
+let lastJudgeCleanupDb: unknown = null;
+
+/** 节流触发 judge_* 过期清理（默认每小时最多执行一次），供 /api/auth/judge-session 安全顺带调用。 */
+export function maybeCleanupStaleJudgeAccounts(
+  maxAgeHours = 24,
+  intervalMs = 60 * 60_000,
+): JudgeCleanupResult | null {
+  const conn = db();
+  const now = Date.now();
+  if (lastJudgeCleanupDb === conn && now - lastJudgeCleanupAt < intervalMs) {
+    return null;
+  }
+  lastJudgeCleanupDb = conn;
+  lastJudgeCleanupAt = now;
+  return cleanupStaleJudgeAccounts(maxAgeHours);
+}
+
 /** 统计某个匿名浏览器会话下未认领、未删除的体验房屋数（用于匿名 1 套体验屋配额校验）。 */
 export function countAnonymousHomes(sid: string | null | undefined): number {
   if (!sid) return 0;

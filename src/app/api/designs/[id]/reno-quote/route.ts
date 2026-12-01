@@ -1,5 +1,5 @@
 // 本地装修公司报价核对：粘贴报价文字 → 解析 → 和按家具算出的电路方案逐类比对。最多保留 3 份（最新在前）。
-import { enforceAnonQuota } from "@/lib/anonQuota";
+import { enforceAnonQuota, refundAnonQuota } from "@/lib/anonQuota";
 import { LIMITS, clientKey, limited } from "@/lib/rateLimit";
 import { loadDesign, updateDesign } from "@/lib/home/store";
 import { NoVisionModel, parseRenoImage, parseRenoQuote, reviewForDesign } from "@/lib/home/renoQuoteParse";
@@ -42,16 +42,26 @@ export async function POST(req: Request, ctx: { params: Promise<{ id: string }> 
   if (!(await loadDesign(id))) return Response.json({ error: "not found" }, { status: 404 });
   const quota = enforceAnonQuota(req, "quote_audit");
   if (!quota.ok) return quota.response;
+  const refundIfAnon = () => {
+    if (quota.sess) refundAnonQuota(quota.sess.sid, "quote_audit", quota.ip);
+  };
   let quote;
   try {
     quote = image ? await parseRenoImage(image) : await parseRenoQuote(text);
   } catch (e) {
+    refundIfAnon();
     if (e instanceof NoVisionModel) return Response.json({ error: "Reading screenshots needs a vision model (PRODUCT_VISION_* in .env.local). Paste the text instead.", code: "no_vision" }, { status: 422 });
     return Response.json({ error: (e as Error).message }, { status: 502 });
   }
-  if (!quote.lines.length) return Response.json({ error: "No priced lines found in the quotation.", parser: quote.parser }, { status: 422 });
+  if (!quote.lines.length) {
+    refundIfAnon();
+    return Response.json({ error: "No priced lines found in the quotation.", parser: quote.parser }, { status: 422 });
+  }
   const d = await updateDesign(id, (x) => ({ ...x, renoQuotes: [quote, ...(x.renoQuotes ?? [])].slice(0, 3) }));
-  if (!d) return Response.json({ error: "not found" }, { status: 404 });
+  if (!d) {
+    refundIfAnon();
+    return Response.json({ error: "not found" }, { status: 404 });
+  }
   const res = Response.json({ quote, review: reviewForDesign(d, quote), quotes: listing(d) });
   return quota.sess ? withSessionCookie(res, quota.sess, req) : res;
 }

@@ -98,6 +98,13 @@ export function registerUser(rawUsername: string, password: string, displayName?
   if (!USERNAME_RE.test(trimmed)) {
     return { ok: false, status: 400, error: "Username must be 3–32 characters (letters, numbers, _, -, or Chinese)." };
   }
+  if (/^judge_[0-9a-f]{8}$/i.test(username)) {
+    return {
+      ok: false,
+      status: 400,
+      error: "该用户名格式（judge_xxxxxxxx）为评委临时体验沙盒保留前缀，请更换其他用户名。",
+    };
+  }
   if (typeof password !== "string" || password.length < 6 || password.length > 128) {
     return { ok: false, status: 400, error: "Password must be 6–128 characters." };
   }

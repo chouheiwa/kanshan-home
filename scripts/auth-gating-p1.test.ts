@@ -149,33 +149,45 @@ test("P1-2.2 & 2.3: Anonymous chat (3), render (1), floorplan (1), quote_audit (
     ownerSid: sid,
   });
 
-  // 1) AI Chat: 3 free turns -> 4th returns 401 AUTH_REQUIRED
-  for (let i = 1; i <= 3; i++) {
-    const r = await postChat(
+  // 1) AI Chat: 3 free successful turns -> 4th returns 401 AUTH_REQUIRED (failed LLM turns refund quota)
+  const origFetch = globalThis.fetch;
+  const origKey = process.env.LLM_API_KEY;
+  process.env.LLM_API_KEY = "sk-test-p1-chat-quota";
+  globalThis.fetch = (async () =>
+    Response.json({
+      choices: [{ message: { role: "assistant", content: "好的，已为您记录客厅设计偏好。" } }],
+    })) as typeof fetch;
+  try {
+    for (let i = 1; i <= 3; i++) {
+      const r = await postChat(
+        new Request(`http://localhost/api/designs/${design.id}/chat`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json", cookie: `kanshan_sid=${sid}` },
+          body: JSON.stringify({ message: `Turn ${i}` }),
+        }),
+        { params: Promise.resolve({ id: design.id }) },
+      );
+      assert.equal(r.status, 200, `Chat turn ${i} should pass`);
+      await r.text(); // drain stream
+    }
+    const chat4 = await postChat(
       new Request(`http://localhost/api/designs/${design.id}/chat`, {
         method: "POST",
         headers: { "Content-Type": "application/json", cookie: `kanshan_sid=${sid}` },
-        body: JSON.stringify({ message: `Turn ${i}` }),
+        body: JSON.stringify({ message: "Turn 4" }),
       }),
       { params: Promise.resolve({ id: design.id }) },
     );
-    assert.equal(r.status, 200, `Chat turn ${i} should pass`);
-    await r.text(); // drain stream
+    assert.equal(chat4.status, 401);
+    const chat4Body = (await chat4.json()) as { code: string; quotaKey: string; limit: number; used: number };
+    assert.equal(chat4Body.code, "AUTH_REQUIRED");
+    assert.equal(chat4Body.quotaKey, "chat");
+    assert.equal(chat4Body.limit, 3);
+    assert.equal(chat4Body.used, 3);
+  } finally {
+    globalThis.fetch = origFetch;
+    process.env.LLM_API_KEY = origKey ?? "";
   }
-  const chat4 = await postChat(
-    new Request(`http://localhost/api/designs/${design.id}/chat`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json", cookie: `kanshan_sid=${sid}` },
-      body: JSON.stringify({ message: "Turn 4" }),
-    }),
-    { params: Promise.resolve({ id: design.id }) },
-  );
-  assert.equal(chat4.status, 401);
-  const chat4Body = (await chat4.json()) as { code: string; quotaKey: string; limit: number; used: number };
-  assert.equal(chat4Body.code, "AUTH_REQUIRED");
-  assert.equal(chat4Body.quotaKey, "chat");
-  assert.equal(chat4Body.limit, 3);
-  assert.equal(chat4Body.used, 3);
 
   // 2) Render: 1 free render -> 2nd (ai-render) returns 401 AUTH_REQUIRED
   const r1 = await postRender(

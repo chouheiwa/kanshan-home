@@ -180,6 +180,12 @@ const L = {
     "zh-Hant": "暫時無法同步佛山工廠進度，請稍後重試。",
     ja: "現在工場の進捗を同期できません。",
   },
+  syncOffline: {
+    en: "Offline / sync interrupted, retrying automatically",
+    "zh-Hans": "离线/同步中断，将自动重试",
+    "zh-Hant": "離線/同步中斷，將自動重試",
+    ja: "オフライン / 同期待ち（自動再試行中）",
+  },
 } satisfies Record<string, Record<Lang, string>>;
 
 function formatTime(iso: string): string {
@@ -225,6 +231,7 @@ export function FactoryFulfillmentCard({
   const [loaded, setLoaded] = useState(false);
   const [syncing, setSyncing] = useState(false);
   const [syncedAt, setSyncedAt] = useState<string>("");
+  const [syncFailed, setSyncFailed] = useState(false);
   const [error, setError] = useState("");
   const inFlightRef = useRef(false);
   const mountedRef = useRef(true);
@@ -235,18 +242,22 @@ export function FactoryFulfillmentCard({
       if (inFlightRef.current) return;
       inFlightRef.current = true;
       if (!opts?.silent) setSyncing(true);
-      setError("");
+      if (!opts?.silent) setError("");
       try {
         const res = await fetch(`/api/designs/${encodeURIComponent(designId)}/factory-progress`, {
           cache: "no-store",
+          signal: AbortSignal.timeout(12_000),
         });
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
         const data = (await res.json()) as { orders?: FactoryOrderProgress[]; syncedAt?: string };
         if (!mountedRef.current) return;
         setOrders(Array.isArray(data.orders) ? data.orders : []);
         setSyncedAt(data.syncedAt ?? new Date().toISOString());
+        setSyncFailed(false);
+        setError("");
       } catch {
         if (!mountedRef.current) return;
+        setSyncFailed(true);
         if (!opts?.silent) setError(L.loadError[lang]);
       } finally {
         inFlightRef.current = false;
@@ -291,12 +302,28 @@ export function FactoryFulfillmentCard({
     >
       <div className="s3-sync-head">
         <div className="s3-sync-title-wrap">
-          <span className="s3-sync-live-dot" aria-hidden="true" />
+          <span
+            className={`s3-sync-live-dot${syncFailed ? " offline" : ""}`}
+            data-sync-status={syncFailed ? "offline" : "live"}
+            style={syncFailed ? { background: "#dc2626", boxShadow: "none", animation: "none" } : undefined}
+            aria-hidden="true"
+          />
           <h3 className="s3-sync-title">{t("title")}</h3>
-          {syncedAt && (
-            <span className="s3-sync-synced" title={syncedAt} data-testid="factory-progress-autosync">
-              {t("autoSync").replace("{time}", formatClock(syncedAt))}
+          {syncFailed ? (
+            <span
+              className="chip warn"
+              role="status"
+              data-testid="factory-progress-offline-badge"
+              style={{ fontSize: 12 }}
+            >
+              {t("syncOffline")}
             </span>
+          ) : (
+            syncedAt && (
+              <span className="s3-sync-synced" title={syncedAt} data-testid="factory-progress-autosync">
+                {t("autoSync").replace("{time}", formatClock(syncedAt))}
+              </span>
+            )
           )}
         </div>
         <div className="s3-sync-actions no-print">

@@ -1,6 +1,11 @@
 // POST /api/factory/rfq/[rfqNo]/quote：认证工厂（owner / estimator）直接对属于本厂的询价单提交或修订报价，支持保存为本厂常用条款模板。
 // 严格租户隔离：只能回复归属本厂 catalog_key 的询价单，绝不向工厂泄露 design_id、home_id 或任何业主 PII。
-import { requireFactorySession } from "@/lib/factoryAuth";
+import {
+  DEMO_FACTORY_QUOTE_PROTECTED_ERROR,
+  isProtectedDemoFactory,
+  isProtectedDemoRfqTarget,
+  requireFactorySession,
+} from "@/lib/factoryAuth";
 import { object } from "@/lib/home/importPlan";
 import { QuoteInputError, submitQuote } from "@/lib/home/quoteSubmit";
 import { buildRfqs, rfqFromSnapshot, snapshotRfq } from "@/lib/home/rfq";
@@ -44,6 +49,10 @@ export async function POST(req: Request, ctx: { params: Promise<{ rfqNo: string 
     return Response.json({ error: "询价单已失效。" }, { status: 404 });
   }
 
+  if (isProtectedDemoRfqTarget(auth.session.factory.id, candidate.designId)) {
+    return Response.json({ error: DEMO_FACTORY_QUOTE_PROTECTED_ERROR }, { status: 403 });
+  }
+
   const currentRfq = buildRfqs(d).find((r) => r.no === rfqNo && r.factory === catalogFactory);
   const snap = candidate.snapshot && candidate.snapshot.factory === catalogFactory ? candidate.snapshot : undefined;
   const rfq = currentRfq ?? (snap ? rfqFromSnapshot(snap) : undefined);
@@ -60,7 +69,7 @@ export async function POST(req: Request, ctx: { params: Promise<{ rfqNo: string 
     if (currentRfq) {
       saveRfqSnapshot(candidate.token, snapshotRfq(currentRfq, d.market, d.household));
     }
-    if (input.saveTemplate === true) {
+    if (input.saveTemplate === true && !isProtectedDemoFactory(auth.session.factory.id)) {
       const q = out.quote;
       const tpl: FactoryTemplate = {
         ...(q.taxMode ? { taxMode: q.taxMode } : {}),

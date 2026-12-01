@@ -12,7 +12,9 @@ export const LIMITS = {
   llm: { name: "llm", limit: 30, windowMs: 10 * 60_000 }, // 报价解析、找同款、户型识别等单次模型调用
   zhihu: { name: "zhihu", limit: 30, windowMs: 10 * 60_000 },
   render: { name: "render", limit: 20, windowMs: 10 * 60_000 },
-  create: { name: "create", limit: 30, windowMs: 60 * 60_000 },
+  auth: { name: "auth", limit: 60, windowMs: 60 * 60_000 }, // 登录与注册（兼容路演场馆共用 NAT）
+  judge: { name: "judge", limit: 80, windowMs: 60 * 60_000 }, // 评委一键隔离沙盒（兼容多评委 NAT 并发）
+  create: { name: "create", limit: 40, windowMs: 60 * 60_000 }, // 新建房屋等数据创建
   upload: { name: "upload", limit: 20, windowMs: 60 * 60_000 }, // 自定义贴图 / GLB 3D 模型磁盘上传
   factory: { name: "factory", limit: 10, windowMs: 60 * 60_000 }, // 每个回价 token
   factoryAi: { name: "factory-ai", limit: 30, windowMs: 10 * 60_000 }, // 工厂 AI 副驾（按用户+IP独立限流）
@@ -108,7 +110,10 @@ export function limited(...checks: [Limit, string][]): Response | null {
   for (const [l, subject] of checks) {
     const wait = hit(l, subject);
     if (wait > 0)
-      return Response.json({ error: `Too many requests. Try again in ${wait} s.` }, { status: 429, headers: { "Retry-After": String(wait) } });
+      return Response.json(
+        { error: `请求过于频繁，请稍候 ${wait} 秒后再试`, retryAfter: wait },
+        { status: 429, headers: { "Retry-After": String(wait) } },
+      );
   }
   return null;
 }

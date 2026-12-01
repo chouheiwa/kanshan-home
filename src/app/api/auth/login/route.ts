@@ -1,13 +1,13 @@
-import { authenticateUser, createAuthSession, withAuthCookie } from "@/lib/auth";
+import { authenticateUser, createAuthSession, isJudgeUser, resolveAuthSession, withAuthCookie } from "@/lib/auth";
 import { ensureDemoFactoryAccounts, resolveFactorySessionFromUser } from "@/lib/factoryAuth";
 import { object } from "@/lib/home/importPlan";
-import { claimAnonymousHomesForUser } from "@/lib/home/store";
+import { claimAnonymousHomesForUser, migrateJudgeHomesToUser } from "@/lib/home/store";
 import { LIMITS, clientKey, limited } from "@/lib/rateLimit";
 import { readBody } from "@/lib/requestBody";
 import { readSessionId } from "@/lib/session";
 
 export async function POST(req: Request) {
-  const blocked = limited([LIMITS.create, clientKey(req)]);
+  const blocked = limited([LIMITS.auth, clientKey(req)]);
   if (blocked) return blocked;
   ensureDemoFactoryAccounts();
   let body: Record<string, unknown>;
@@ -38,8 +38,14 @@ export async function POST(req: Request) {
       { status: 403, headers: { "Cache-Control": "no-store" } },
     );
   }
+  const prevUser = resolveAuthSession(req);
   const sid = readSessionId(req);
-  const claimedHomesCount = sid ? claimAnonymousHomesForUser(sid, user.id) : 0;
+  const anonClaimed = sid ? claimAnonymousHomesForUser(sid, user.id) : 0;
+  const migratedHomesCount =
+    prevUser && isJudgeUser(prevUser) && prevUser.id !== user.id
+      ? migrateJudgeHomesToUser(prevUser.id, user.id)
+      : 0;
+  const claimedHomesCount = anonClaimed + migratedHomesCount;
   const { token } = createAuthSession(user.id, remember);
   return withAuthCookie(
     Response.json({
@@ -48,6 +54,7 @@ export async function POST(req: Request) {
         ? { id: factorySession.factory.id, name: factorySession.factory.name, role: factorySession.member.role }
         : null,
       claimedHomesCount,
+      migratedHomesCount,
     }),
     token,
     remember,

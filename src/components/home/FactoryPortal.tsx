@@ -3,7 +3,7 @@
 // 看山家装 · 佛山智能制造 B2B 合作工厂工作台 v2（Industrial Smart-Manufacturing SaaS Workbench）
 // 左侧固定深岩灰导航栏（5 大模块）+ Master-Detail 分屏工作区 + 交互式 1220×2440 CNC 套料可视化 +
 // 实时成本毛利试算器 + 一键转排产订单 + 可打印车间工单与外箱唛头 + 看山工厂 AI 副驾 + 严格三角色 RBAC 与零 PII 隔离。
-import { useMemo, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import type { AuthUser } from "@/lib/auth";
 import type { CalculateTieredQuoteResult, FactoryAiToolName } from "@/lib/factoryAi";
 import type {
@@ -735,24 +735,82 @@ export default function FactoryPortal({
   const [profBusy, setProfBusy] = useState(false);
   const [profFeedback, setProfFeedback] = useState<{ type: "ok" | "error"; text: string } | null>(null);
 
-  function handleFactoryUnauthorized() {
+  // Bidirectional auto-polling & manual sync state (15s visibility-aware)
+  const [refreshing, setRefreshing] = useState(false);
+  const [lastSyncedAt, setLastSyncedAt] = useState<string>(() => (initialDesk ? new Date().toISOString() : ""));
+  const [syncError, setSyncError] = useState<string>("");
+  const refreshInFlightRef = useRef(false);
+  const mutationInFlightRef = useRef(false);
+  mutationInFlightRef.current = Boolean(convertBusyKey || orderBusyId || teamBusy || profBusy);
+
+  const handleFactoryUnauthorized = useCallback(() => {
     setSession(null);
     setDesk(null);
     setMembers([]);
+    setSyncError("");
     setGateError("登录已过期或会话已失效，请重新登录佛山合作工厂账号。");
-  }
+  }, []);
 
-  async function refreshDesk() {
-    const res = await fetch("/api/factory/desk", { cache: "no-store" });
-    if (res.status === 401) {
-      handleFactoryUnauthorized();
-      return;
-    }
-    if (!res.ok) return;
-    const j = (await res.json()) as { session: FactorySession; desk: AuthenticatedFactoryDeskPayload };
-    setSession(j.session);
-    setDesk(j.desk);
-  }
+  const refreshDesk = useCallback(
+    async (opts?: { silent?: boolean }) => {
+      if (refreshInFlightRef.current) return;
+      if (opts?.silent && mutationInFlightRef.current) return;
+      refreshInFlightRef.current = true;
+      if (!opts?.silent) setRefreshing(true);
+      try {
+        const res = await fetch("/api/factory/desk", {
+          cache: "no-store",
+          signal: AbortSignal.timeout(15_000),
+        });
+        if (res.status === 401) {
+          handleFactoryUnauthorized();
+          return;
+        }
+        if (!res.ok) {
+          const errJson = (await res.json().catch(() => ({}))) as { error?: string };
+          const msg = typeof errJson.error === "string" && errJson.error ? errJson.error : `HTTP ${res.status}`;
+          setSyncError(`工作台数据同步失败（${msg}），将自动重试或点击右上角刷新。`);
+          return;
+        }
+        const j = (await res.json()) as { session: FactorySession; desk: AuthenticatedFactoryDeskPayload };
+        setSession(j.session);
+        setDesk(j.desk);
+        setSyncError("");
+        setLastSyncedAt(new Date().toISOString());
+      } catch (err) {
+        const isTimeout = (err as Error)?.name === "TimeoutError" || (err as Error)?.name === "AbortError";
+        setSyncError(
+          isTimeout
+            ? "工作台同步超时，网络波动期间将自动重试或点击右上角手动刷新。"
+            : "网络异常，暂时无法刷新工厂工作台数据，将自动重试。",
+        );
+      } finally {
+        refreshInFlightRef.current = false;
+        if (!opts?.silent) setRefreshing(false);
+      }
+    },
+    [handleFactoryUnauthorized],
+  );
+
+  // 15 秒可见性感知自动轮询：双屏演示时业主新发询价单自动出现在工厂端，且变更请求进行中自动跳过
+  useEffect(() => {
+    if (!session) return;
+    const timer = window.setInterval(() => {
+      if (document.visibilityState === "visible" && !mutationInFlightRef.current) {
+        void refreshDesk({ silent: true });
+      }
+    }, 15_000);
+    const onVisibilityChange = () => {
+      if (document.visibilityState === "visible" && !mutationInFlightRef.current) {
+        void refreshDesk({ silent: true });
+      }
+    };
+    document.addEventListener("visibilitychange", onVisibilityChange);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", onVisibilityChange);
+    };
+  }, [session, refreshDesk]);
 
   async function quickJudgeLogin(username: string) {
     setGateBusy(username);
@@ -1394,6 +1452,29 @@ export default function FactoryPortal({
           </div>
 
           <div className="fp2-topbar-actions">
+            {lastSyncedAt && (
+              <span
+                className="fp2-muted-xs"
+                data-testid="factory-desk-last-sync"
+                title={lastSyncedAt}
+                style={{ whiteSpace: "nowrap" }}
+              >
+                上次同步 {(() => {
+                  const d = new Date(lastSyncedAt);
+                  if (Number.isNaN(d.getTime())) return "--:--:--";
+                  return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}:${String(d.getSeconds()).padStart(2, "0")}`;
+                })()}
+              </span>
+            )}
+            <button
+              type="button"
+              className="fp2-btn secondary"
+              data-testid="factory-desk-refresh"
+              disabled={refreshing}
+              onClick={() => void refreshDesk()}
+            >
+              {refreshing ? "同步中…" : "↻ 刷新"}
+            </button>
             <button
               type="button"
               className="fp2-btn secondary"
@@ -1430,6 +1511,11 @@ export default function FactoryPortal({
 
         {/* Main Workspace Canvas */}
         <main className="fp2-canvas">
+          {syncError && (
+            <div className="login-alert error" role="alert" data-testid="factory-desk-sync-error" style={{ marginBottom: 12 }}>
+              {syncError}
+            </div>
+          )}
           {/* ==============================================================
            * TAB 1: OVERVIEW COCKPIT (总览驾驶舱)
            * ============================================================ */}

@@ -289,6 +289,9 @@ export const DEMO_FACTORY_PASS = "Foshan2026!";
 export const DEMO_FACTORY_PROTECTED_ERROR =
   "演示工厂为只读保护模式，成员与基础资料不可修改（如需体验完整管理权限请新建独立工厂账号）";
 
+export const DEMO_FACTORY_QUOTE_PROTECTED_ERROR =
+  "演示工厂内置报价为只读保护模式（请新建独立工厂账号或对自己评委沙盒发起的新询价单体验完整报价）";
+
 export const PROTECTED_DEMO_FACTORY_IDS = new Set<string>([
   DEMO_FACTORIES.muyu.id,
   DEMO_FACTORIES.jiangxin.id,
@@ -307,6 +310,71 @@ export const DEMO_RESETTABLE_ORDER_IDS = new Set<string>([
 export function isProtectedDemoFactory(factoryId: string | null | undefined): boolean {
   if (!factoryId) return false;
   return PROTECTED_DEMO_FACTORY_IDS.has(factoryId) || factoryId.startsWith("fac_demo_");
+}
+
+/** 判断房屋是否属于预置公共演示数据（官方示范屋或 seed-factory-demo 预置演示屋）。 */
+export function isSeededDemoHome(home: { name?: string | null; isDemo?: boolean } | null | undefined): boolean {
+  if (!home) return false;
+  if (home.isDemo === true) return true;
+  const name = (home.name ?? "").trim();
+  return name.startsWith("[工厂演示]") || name.startsWith("示范 ·");
+}
+
+/**
+ * 判断某次 RFQ 报价写入是否命中受保护的演示工厂预置询价单：
+ * - 仅拦受保护演示工厂对预置演示屋（is_demo=1 / [工厂演示] / 示范 ·）的报价篡改；
+ * - 放行评委自己沙盒克隆屋或普通业主新建房屋发起的询价单，确保双边完整闭环可实测！
+ */
+export function isProtectedDemoRfqTarget(factoryId: string | null | undefined, designId: string): boolean {
+  if (!isProtectedDemoFactory(factoryId) || !designId) return false;
+  const row = db()
+    .prepare(
+      `SELECT h.is_demo, h.data
+       FROM designs d
+       LEFT JOIN homes h ON h.id = d.home_id
+       WHERE d.id = ?`,
+    )
+    .get(designId) as { is_demo?: number; data?: string } | undefined;
+  if (!row) return false;
+  if (Number(row.is_demo) === 1) return true;
+  if (typeof row.data === "string") {
+    try {
+      const parsed = JSON.parse(row.data) as { name?: string; isDemo?: boolean };
+      if (isSeededDemoHome(parsed)) return true;
+    } catch {
+      // ignore malformed JSON
+    }
+  }
+  return false;
+}
+
+/**
+ * 判断某次拼单阶梯报价写入是否命中受保护演示工厂的预置拼单（如 grp_tengah_a 或预置演示屋发起的拼单）：
+ * - 保护预置演示拼单不被跨评委永久篡改；
+ * - 放行新建独立工厂或非演示房屋新建的拼单。
+ */
+export function isProtectedDemoGroupTarget(factoryId: string | null | undefined, groupId: string): boolean {
+  if (!isProtectedDemoFactory(factoryId) || !groupId) return false;
+  if (groupId === "grp_tengah_a" || groupId.startsWith("grp_demo_")) return true;
+  const row = db()
+    .prepare(
+      `SELECT h.is_demo, h.data
+       FROM group_orders g
+       LEFT JOIN homes h ON h.id = g.creator_home
+       WHERE g.id = ?`,
+    )
+    .get(groupId) as { is_demo?: number; data?: string } | undefined;
+  if (!row) return false;
+  if (Number(row.is_demo) === 1) return true;
+  if (typeof row.data === "string") {
+    try {
+      const parsed = JSON.parse(row.data) as { name?: string; isDemo?: boolean };
+      if (isSeededDemoHome(parsed)) return true;
+    } catch {
+      // ignore malformed JSON
+    }
+  }
+  return false;
 }
 
 /** 判断订单是否允许评委一键重置演示阶段（覆盖预置演示单与评委隔离演示单）。 */

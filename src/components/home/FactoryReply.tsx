@@ -113,6 +113,7 @@ export default function FactoryReply(props: {
       const res = await fetch(`/api/rfq/${props.token}`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
+        signal: AbortSignal.timeout(15_000),
         body: JSON.stringify({
           lines: props.lines
             .filter((l) => Number(prices[l.id]) > 0)
@@ -140,7 +141,8 @@ export default function FactoryReply(props: {
       setDoneInfo({ revision: j.revision ?? 1, needsReconfirm: !!j.needsReconfirm });
       setState("done");
     } catch (err) {
-      setError((err as Error).message);
+      const isTimeout = (err as Error)?.name === "TimeoutError" || (err as Error)?.name === "AbortError";
+      setError(isTimeout ? "请求超时，请检查网络后重新提交报价。" : (err as Error).message);
       setState("idle");
     }
   }

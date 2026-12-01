@@ -13,10 +13,19 @@ import {
   withAuthCookie,
 } from "@/lib/auth";
 import { createJudgeDemoFactoryOrder, ensureDemoFactoryAccounts } from "@/lib/factoryAuth";
-import { cloneHome, createHome, listHomes, updateDesign, updateHome } from "@/lib/home/store";
+import {
+  claimAnonymousHomesForUser,
+  cloneHome,
+  createHome,
+  listHomes,
+  maybeCleanupStaleJudgeAccounts,
+  updateDesign,
+  updateHome,
+} from "@/lib/home/store";
 import type { Placement } from "@/lib/home/types";
 import { LIMITS, clientKey, limited } from "@/lib/rateLimit";
 import { readBody } from "@/lib/requestBody";
+import { readSessionId } from "@/lib/session";
 
 const FALLBACK_SG_PLACEMENTS: Placement[] = [
   { uid: "j_sof_1", itemId: "SOF-JP-3", roomId: "living", x: 1.8, z: 1.1, rot: 0 },
@@ -29,8 +38,14 @@ const FALLBACK_SG_PLACEMENTS: Placement[] = [
 ];
 
 export async function POST(req: Request) {
-  const blocked = limited([LIMITS.create, clientKey(req)]);
+  const blocked = limited([LIMITS.judge, clientKey(req)]);
   if (blocked) return blocked;
+
+  try {
+    maybeCleanupStaleJudgeAccounts(24);
+  } catch {
+    // Best-effort background cleanup must never block judge session creation
+  }
 
   let body: Record<string, unknown> = {};
   try {
@@ -111,14 +126,20 @@ export async function POST(req: Request) {
 
   const { orderId } = createJudgeDemoFactoryOrder(designId, suffix);
 
+  // 认领当前浏览器已编辑的匿名体验屋，避免在 AuthModal 内一键评委登录后原位续跑 404
+  const sid = readSessionId(req);
+  const claimedHomesCount = sid ? claimAnonymousHomesForUser(sid, user.id) : 0;
+
   const payload = Response.json(
     {
       ok: true,
       preservedSession: preserveOfficialSession,
+      claimedHomesCount,
       user: {
         id: user.id,
         username: user.username,
         displayName: user.displayName,
+        role: user.role,
       },
       homeId,
       designId,

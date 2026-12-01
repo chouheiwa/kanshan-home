@@ -42,5 +42,16 @@ if [ "${DEMO_HOMES:-0}" -eq 0 ]; then
   ./node_modules/.bin/tsx scripts/seed-showcase.ts
 fi
 
+# Clean up stale temporary judge_* sandbox accounts (>24h old) on startup
+if [ -f "$DB_PATH" ]; then
+  ./node_modules/.bin/tsx -e '
+    import { cleanupStaleJudgeAccounts } from "./src/lib/home/store";
+    const res = cleanupStaleJudgeAccounts(24);
+    if (res.deletedUsers > 0) {
+      console.log("[entrypoint] Cleaned stale judge_* sandbox accounts:", JSON.stringify(res));
+    }
+  ' || true
+fi
+
 echo "[entrypoint] Starting Kanshan Home server on 0.0.0.0:${PORT:-3000} (SANDBOX_MODE=${SANDBOX_MODE:-0})"
 exec "$@"

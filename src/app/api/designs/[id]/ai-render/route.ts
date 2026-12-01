@@ -13,7 +13,7 @@ import {
 } from "@/lib/home/aiRender";
 import { decodeImageDataUrl, newAiRenderId, renderWithProvider } from "@/lib/home/aiRender/provider";
 import { saveRenderArtifact } from "@/lib/home/aiRender/store";
-import { enforceAnonQuota } from "@/lib/anonQuota";
+import { enforceAnonQuota, refundAnonQuota } from "@/lib/anonQuota";
 import { LIMITS, clientKey, limited } from "@/lib/rateLimit";
 import { BodyTooLarge, readBody } from "@/lib/requestBody";
 import { assertDesignAccess, withSessionCookie } from "@/lib/session";
@@ -81,12 +81,16 @@ export async function POST(req: Request, ctx: { params: Promise<{ id: string }> 
   // L2 匿名渲染体验额度（与 /renders 合并赠送 1 次；第 2 次起返回 401 AUTH_REQUIRED）
   const quota = enforceAnonQuota(req, "render");
   if (!quota.ok) return quota.response;
+  const refundIfAnon = () => {
+    if (quota.sess) refundAnonQuota(quota.sess.sid, "render", quota.ip);
+  };
   const finish = (res: Response) => (quota.sess ? withSessionCookie(res, quota.sess, req) : res);
 
   // Branch A: Raw-Room Virtual Staging (works even before floorplan upload if desired)
   if (rawKind === "virtual_staging") {
     const rawPhotoDataUrl = typeof body.rawPhotoDataUrl === "string" ? body.rawPhotoDataUrl : "";
     if (!decodeImageDataUrl(rawPhotoDataUrl, 4_000_000)) {
+      refundIfAnon();
       return Response.json({ error: "Provide a valid PNG/JPEG/WebP room photo (under 4MB)." }, { status: 400 });
     }
     const rawRoomKind = typeof body.roomKind === "string" ? body.roomKind : "living";
@@ -103,15 +107,26 @@ export async function POST(req: Request, ctx: { params: Promise<{ id: string }> 
     const built = buildVirtualStagingPrompt({ roomKind, style, roomAreaM2, customPrompt });
     const stagingSummary = buildVirtualStagingSummary({ roomKind, style, roomAreaM2, marketCode });
 
-    const out = await renderWithProvider({
-      kind: "virtual_staging",
-      style,
-      sourceDataUrl: rawPhotoDataUrl,
-      prompt: built.prompt,
-      negativePrompt: built.negativePrompt,
-      promptOverride: customPrompt,
-      strength,
-    });
+    let out;
+    try {
+      out = await renderWithProvider({
+        kind: "virtual_staging",
+        style,
+        sourceDataUrl: rawPhotoDataUrl,
+        prompt: built.prompt,
+        negativePrompt: built.negativePrompt,
+        promptOverride: customPrompt,
+        strength,
+      });
+    } catch (err) {
+      refundIfAnon();
+      return finish(
+        Response.json(
+          { error: err instanceof Error ? err.message : "AI 渲染服务暂时不可用，未消耗您的免费体验次数。" },
+          { status: 502 },
+        ),
+      );
+    }
 
     const result: AiRenderResult = {
       id: newAiRenderId(),
@@ -149,16 +164,19 @@ export async function POST(req: Request, ctx: { params: Promise<{ id: string }> 
 
   // Branch B: 3D Geometry-Constrained Fast Render / Local Brush Mask Inpainting
   if (d.awaitingFloorplan) {
+    refundIfAnon();
     return Response.json({ error: "Add a floor plan before rendering." }, { status: 422 });
   }
   const fp = designFloorplan(d);
   const roomId = typeof body.roomId === "string" && body.roomId ? body.roomId : fp.rooms[0]?.id ?? "";
   if (!fp.rooms.some((r) => r.id === roomId)) {
+    refundIfAnon();
     return Response.json({ error: "Unknown room." }, { status: 400 });
   }
 
   const sourceImageDataUrl = typeof body.sourceImageDataUrl === "string" ? body.sourceImageDataUrl : "";
   if (!decodeImageDataUrl(sourceImageDataUrl, 4_000_000)) {
+    refundIfAnon();
     return Response.json({ error: "Provide a valid source viewport image (PNG/JPEG/WebP under 4MB)." }, { status: 400 });
   }
 
@@ -172,6 +190,7 @@ export async function POST(req: Request, ctx: { params: Promise<{ id: string }> 
       ? body.maskImageDataUrl
       : undefined;
   if (maskImageDataUrl && !decodeImageDataUrl(maskImageDataUrl, 2_000_000)) {
+    refundIfAnon();
     return Response.json({ error: "Invalid brush mask image." }, { status: 400 });
   }
 
@@ -186,17 +205,28 @@ export async function POST(req: Request, ctx: { params: Promise<{ id: string }> 
     hasMask,
   });
 
-  const out = await renderWithProvider({
-    kind,
-    style,
-    sourceDataUrl: sourceImageDataUrl,
-    guideDataUrl: guideImageDataUrl,
-    maskDataUrl: maskImageDataUrl,
-    prompt: promptBundle.prompt,
-    negativePrompt: promptBundle.negativePrompt,
-    promptOverride,
-    strength,
-  });
+  let out;
+  try {
+    out = await renderWithProvider({
+      kind,
+      style,
+      sourceDataUrl: sourceImageDataUrl,
+      guideDataUrl: guideImageDataUrl,
+      maskDataUrl: maskImageDataUrl,
+      prompt: promptBundle.prompt,
+      negativePrompt: promptBundle.negativePrompt,
+      promptOverride,
+      strength,
+    });
+  } catch (err) {
+    refundIfAnon();
+    return finish(
+      Response.json(
+        { error: err instanceof Error ? err.message : "AI 渲染服务暂时不可用，未消耗您的免费体验次数。" },
+        { status: 502 },
+      ),
+    );
+  }
 
   const result: AiRenderResult = {
     id: newAiRenderId(),

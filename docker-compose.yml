@@ -3,6 +3,8 @@ services:
     build:
       context: .
       dockerfile: Dockerfile
+      args:
+        NEXT_PUBLIC_SITE_URL: ${NEXT_PUBLIC_SITE_URL:-https://kanshanhome.chouheiwa.top}
     container_name: kanshan-home
     restart: unless-stopped
     ports:
@@ -11,11 +13,16 @@ services:
       NODE_ENV: production
       PORT: 3000
       KANSHAN_DB: /app/data/kanshan.db
+      NEXT_PUBLIC_SITE_URL: ${NEXT_PUBLIC_SITE_URL:-https://kanshanhome.chouheiwa.top}
       # Multi-judge / public concurrency isolation enabled by default for public deployment
       SANDBOX_MODE: ${SANDBOX_MODE:-1}
       PUBLIC_ISOLATION: ${PUBLIC_ISOLATION:-1}
       TRUST_PROXY: ${TRUST_PROXY:-1}
-      AUTH_COOKIE_SECURE: ${AUTH_COOKIE_SECURE:-}
+      AUTH_COOKIE_SECURE: ${AUTH_COOKIE_SECURE:-1}
+      AUTH_DEFAULT_PASS: ${AUTH_DEFAULT_PASS:-}
+      RATE_LIMIT_SCALE: ${RATE_LIMIT_SCALE:-3}
+      DAILY_LLM_BUDGET: ${DAILY_LLM_BUDGET:-500}
+      ZHIHU_DAILY_ZHIDA_BUDGET: ${ZHIHU_DAILY_ZHIDA_BUDGET:-80}
       # Optional LLM & Vision providers (leave empty to run offline/demo tools)
       LLM_BASE_URL: ${LLM_BASE_URL:-https://api.deepseek.com}
       LLM_API_KEY: ${LLM_API_KEY:-}

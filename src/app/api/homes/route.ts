@@ -13,7 +13,7 @@ import { estateLayout, findEstate } from "@/lib/home/estateStore";
 import { isUnits } from "@/lib/home/units";
 import { normNorth } from "@/lib/home/north";
 import { hasHousehold, mergeHousehold } from "@/lib/home/household";
-import { enforceAnonQuota } from "@/lib/anonQuota";
+import { enforceAnonQuota, refundAnonQuota } from "@/lib/anonQuota";
 import { resolveAuthSession } from "@/lib/auth";
 import { findVillaTemplate, mergeLevelsSettings, type LevelsSettings } from "@/lib/home/levels";
 import { readSessionId, sandboxEnabled, sessionFrom, withSessionCookie } from "@/lib/session";
@@ -105,21 +105,27 @@ export async function POST(req: Request) {
   const authUser = quota.user;
   const sess = quota.sess;
   const ownerSid = authUser ? (readSessionId(req) ?? undefined) : sess!.sid;
-  const created = await createHome({
-    name: name.slice(0, 60), market: market.toUpperCase(), lang: lang as Lang,
-    floorplanId: effectiveFloorplanId, importedFloorplan, access,
-    title: typeof title === "string" ? title.slice(0, 60) : undefined,
-    moveIn: validDate(input.moveIn) ? input.moveIn : estate ? suggestedMoveIn(estate) : undefined, project, estateId: estate?.id,
-    units: isUnits(input.units) ? input.units : undefined,
-    north: normNorth(input.north),
-    household: household && hasHousehold(household) ? household : undefined,
-    renovationStatus,
-    climateZone,
-    ownerSid,
-    userId: authUser?.id,
-    ...(matchedVilla && !initialLevels ? { villaTemplateId: matchedVilla.id } : {}),
-    ...(initialLevels ? { initialLevels } : {}),
-  });
+  let created;
+  try {
+    created = await createHome({
+      name: name.slice(0, 60), market: market.toUpperCase(), lang: lang as Lang,
+      floorplanId: effectiveFloorplanId, importedFloorplan, access,
+      title: typeof title === "string" ? title.slice(0, 60) : undefined,
+      moveIn: validDate(input.moveIn) ? input.moveIn : estate ? suggestedMoveIn(estate) : undefined, project, estateId: estate?.id,
+      units: isUnits(input.units) ? input.units : undefined,
+      north: normNorth(input.north),
+      household: household && hasHousehold(household) ? household : undefined,
+      renovationStatus,
+      climateZone,
+      ownerSid,
+      userId: authUser?.id,
+      ...(matchedVilla && !initialLevels ? { villaTemplateId: matchedVilla.id } : {}),
+      ...(initialLevels ? { initialLevels } : {}),
+    });
+  } catch (err) {
+    if (quota.sess) refundAnonQuota(quota.sess.sid, "homes", quota.ip);
+    throw err;
+  }
   const res = Response.json(created);
   return sess ? withSessionCookie(res, sess, req) : res;
 }

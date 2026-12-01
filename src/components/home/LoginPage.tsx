@@ -8,6 +8,9 @@ import type { FactoryRole } from "@/lib/factoryAuth";
 import type { Lang } from "@/lib/home/types";
 import { Brand, LangSwitch, useLang } from "./ui";
 
+const isJudgeAccount = (u: Pick<AuthUser, "username"> | null | undefined): boolean =>
+  Boolean(u && /^judge_[a-f0-9]{8}$/i.test(u.username));
+
 const COPY = {
   brandName: { en: "Kanshan Home", "zh-Hans": "看山家装", "zh-Hant": "看山家裝", ja: "看山ホーム" },
   brandSub: {
@@ -417,7 +420,7 @@ export default function LoginPage({
     setNotice("");
   }
 
-  async function handleJudgeSession() {
+  async function handleJudgeSession(opts?: { forceNewJudge?: boolean }) {
     setError("");
     setNotice("");
     setZhihuParamNotice(null);
@@ -426,7 +429,7 @@ export default function LoginPage({
       const res = await fetch("/api/auth/judge-session", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ forceNewJudge: Boolean(user) }),
+        body: JSON.stringify(opts?.forceNewJudge === true ? { forceNewJudge: true } : {}),
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok || !data.homeId) {
@@ -572,8 +575,27 @@ export default function LoginPage({
                     disabled={busy || judgeBusy}
                     onClick={() => void handleJudgeSession()}
                   >
-                    {judgeBusy ? c("judgeSessionBusy") : c("judgeSessionBtn")}
+                    {judgeBusy
+                      ? c("judgeSessionBusy")
+                      : isJudgeAccount(user)
+                        ? c("judgeSessionBtn")
+                        : "在当前账号下克隆一套示范屋实测（保留登录态）"}
                   </button>
+                  {!isJudgeAccount(user) && (
+                    <button
+                      type="button"
+                      className="btn-pill ghost"
+                      data-testid="judge-session-force-new-btn"
+                      disabled={busy || judgeBusy}
+                      onClick={() => {
+                        if (window.confirm("当前已登录正式账号，确定要切换为全新的临时评委独立沙盒吗？")) {
+                          void handleJudgeSession({ forceNewJudge: true });
+                        }
+                      }}
+                    >
+                      创建新的独立评委沙盒（切换为临时账号）
+                    </button>
+                  )}
                   {factoryInfo && (
                     <a className="btn-pill ghost" href="/factory">
                       {c("continueToFactory")}（{factoryInfo.name}）

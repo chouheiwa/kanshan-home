@@ -1,5 +1,5 @@
 // 和智能体对话：SSE 推送工具调用、设计更新和最终回复
-import { enforceAnonQuota } from "@/lib/anonQuota";
+import { enforceAnonQuota, refundAnonQuota } from "@/lib/anonQuota";
 import { LIMITS, clientKey, limited } from "@/lib/rateLimit";
 import { loadDesign, updateDesign } from "@/lib/home/store";
 import { runAgent } from "@/lib/agent/agent";
@@ -48,8 +48,12 @@ export async function POST(req: Request, ctx: { params: Promise<{ id: string }> 
           open = false;
         }
       };
+      let streamedText = false;
       // 每次设计变化都带上最新预算和检查结果，侧栏实时跟着变
-      const send = (e: AgentEvent) => write(`data: ${JSON.stringify(e.type === "design" ? { ...e, ...report(e.design) } : e)}\n\n`);
+      const send = (e: AgentEvent) => {
+        if (e.type === "delta" || e.type === "text") streamedText = true;
+        write(`data: ${JSON.stringify(e.type === "design" ? { ...e, ...report(e.design) } : e)}\n\n`);
+      };
       const ping = setInterval(() => write(": keep-alive\n\n"), 10_000);
       try {
         // 智能体回合可能几分钟：用合并模式，期间别的修改（拖家具、工厂回价）照常写入，结束时只合并这一轮改过的字段
@@ -58,6 +62,9 @@ export async function POST(req: Request, ctx: { params: Promise<{ id: string }> 
         send({ type: "design", design: next });
         send({ type: "done" });
       } catch (e) {
+        if (quota.sess && !streamedText) {
+          refundAnonQuota(quota.sess.sid, "chat", quota.ip);
+        }
         if (!abort.signal.aborted) send({ type: "error", message: (e as Error).message });
       } finally {
         clearInterval(ping);

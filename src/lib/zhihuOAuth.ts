@@ -4,12 +4,14 @@ import crypto from "node:crypto";
 import {
   createAuthSession,
   hashPassword,
+  isJudgeUser,
+  resolveAuthSession,
   safeNextPath,
   withAuthCookie,
   type AuthUser,
 } from "./auth";
 import { db } from "./db";
-import { claimAnonymousHomesForUser } from "./home/store";
+import { claimAnonymousHomesForUser, migrateJudgeHomesToUser } from "./home/store";
 import { readSessionId } from "./session";
 
 export const ZHIHU_STATE_COOKIE = "kanshan_zhihu_state";
@@ -200,12 +202,49 @@ export function decodeZhihuStateCookie(
   }
 }
 
-const PROCESS_FALLBACK_STATE_SECRET = crypto
-  .createHash("sha256")
-  .update(
-    `kanshan-zhihu-oauth-state:${process.env.AUTH_SESSION_SECRET || process.env.ZHIHU_OAUTH_APP_SECRET || process.cwd()}`,
-  )
-  .digest("hex");
+const FALLBACK_SECRET_KEY = "zhihu_oauth_fallback_secret";
+let cachedFallbackSecret: string | null = null;
+let cachedFallbackDbRef: unknown = null;
+
+/**
+ * 未配置显式 OAuth HMAC 密钥时，生成密码学随机 32 字节密钥并持久化写入 SQLite kv_store 表，
+ * 避免依赖可预测的 process.cwd() 哈希，且重启或多进程间保持一致。
+ */
+export function getPersistedOAuthFallbackSecret(): string {
+  try {
+    const conn = db();
+    if (cachedFallbackSecret && cachedFallbackDbRef === conn) {
+      return cachedFallbackSecret;
+    }
+    conn.exec(
+      "CREATE TABLE IF NOT EXISTS kv_store (key TEXT PRIMARY KEY, value TEXT NOT NULL, created_at INTEGER NOT NULL)",
+    );
+    const existing = conn
+      .prepare("SELECT value FROM kv_store WHERE key = ?")
+      .get(FALLBACK_SECRET_KEY) as { value?: string } | undefined;
+    if (existing?.value && existing.value.length >= 64) {
+      cachedFallbackSecret = String(existing.value);
+      cachedFallbackDbRef = conn;
+      return cachedFallbackSecret;
+    }
+    const generated = crypto.randomBytes(32).toString("hex");
+    conn
+      .prepare("INSERT OR IGNORE INTO kv_store (key, value, created_at) VALUES (?, ?, ?)")
+      .run(FALLBACK_SECRET_KEY, generated, Date.now());
+    const saved = conn
+      .prepare("SELECT value FROM kv_store WHERE key = ?")
+      .get(FALLBACK_SECRET_KEY) as { value?: string } | undefined;
+    const secret = saved?.value ? String(saved.value) : generated;
+    cachedFallbackSecret = secret;
+    cachedFallbackDbRef = conn;
+    return secret;
+  } catch {
+    if (!cachedFallbackSecret) {
+      cachedFallbackSecret = crypto.randomBytes(32).toString("hex");
+    }
+    return cachedFallbackSecret;
+  }
+}
 
 function stateSigningSecret(env: EnvMap = process.env): string {
   const explicit = (
@@ -214,7 +253,7 @@ function stateSigningSecret(env: EnvMap = process.env): string {
     env.ZHIHU_OAUTH_APP_SECRET ??
     ""
   ).trim();
-  return explicit || PROCESS_FALLBACK_STATE_SECRET;
+  return explicit || getPersistedOAuthFallbackSecret();
 }
 
 function signZhihuStatePayload(payloadB64: string, env: EnvMap = process.env): string {
@@ -542,9 +581,15 @@ export async function handleZhihuCallback(
     return zhihuErrorRedirect(classifyUpstreamErrorReason(err), clearHeaders);
   }
 
+  const prevUser = resolveAuthSession(req);
   const user = upsertZhihuUser(profile);
   const sid = readSessionId(req);
-  const claimedHomesCount = sid ? claimAnonymousHomesForUser(sid, user.id) : 0;
+  const anonClaimed = sid ? claimAnonymousHomesForUser(sid, user.id) : 0;
+  const judgeMigrated =
+    prevUser && isJudgeUser(prevUser) && prevUser.id !== user.id
+      ? migrateJudgeHomesToUser(prevUser.id, user.id)
+      : 0;
+  const claimedHomesCount = anonClaimed + judgeMigrated;
   const { token } = createAuthSession(user.id, true);
   let safeNext = sanitizeNextPath(cookieState.next);
   if (claimedHomesCount > 0) {
