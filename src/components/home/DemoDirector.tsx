@@ -1,7 +1,7 @@
 "use client";
 
 // Demo Mode: Kujiale/Coohom-Grade Animated Interactive Guided Tour Director Overlay.
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import { DEMO_BILATERAL_LINKS, DEMO_STEPS, getDemoStep } from "@/lib/home/demoScript";
 import type { Lang } from "@/lib/home/types";
 import { T } from "./i18n";
@@ -11,6 +11,13 @@ const FACTORY_CTA_LABEL: Record<Lang, string> = {
   "zh-Hans": "切换佛山工厂工作台 /factory",
   "zh-Hant": "切換佛山工廠工作台 /factory",
   ja: "仏山工場ポータル /factory",
+};
+
+const SKIP_TO_REAL_AI_LABEL: Record<Lang, { idle: string; busy: string }> = {
+  en: { idle: "Skip Tour · Try Real AI", busy: "Cloning workspace…" },
+  "zh-Hans": { idle: "跳过导览 · 直接用真实 AI 体验", busy: "正在启动真实 AI…" },
+  "zh-Hant": { idle: "跳過導覽 · 直接用真實 AI 體驗", busy: "正在啟動真實 AI…" },
+  ja: { idle: "ツアーをスキップ · 実AIを体験", busy: "実AIを起動中…" },
 };
 
 const STEP_COUNTER_LABEL: Record<Lang, (cur: number, total: number) => string> = {
@@ -32,8 +39,13 @@ type Props = {
   stepIndex: number;
   playing: boolean;
   withCopilot?: boolean;
+  /** Ready-gating flag: wait until canvas/panel for the current step is mounted before advancing auto-tour */
+  isStepReady?: boolean;
   /** Optional dynamic live-animation status line (e.g. current style delta, sun clock, active circuit). */
   liveStatusText?: string;
+  /** Shortcut to skip guided tour and clone an editable workspace with real AI immediately */
+  onSkipToRealAi?: () => void;
+  launchingRealAi?: boolean;
   onPrev: () => void;
   onNext: () => void;
   onJump: (index: number) => void;
@@ -53,7 +65,10 @@ export function DemoDirector({
   stepIndex,
   playing,
   withCopilot = false,
+  isStepReady = true,
   liveStatusText,
+  onSkipToRealAi,
+  launchingRealAi = false,
   onPrev,
   onNext,
   onJump,
@@ -66,11 +81,56 @@ export function DemoDirector({
   const isLast = stepIndex >= total - 1;
   const t = (k: keyof typeof T) => T[k][lang];
   const labels = AUTO_TOUR_LABEL[lang];
+  const skipLabels = SKIP_TO_REAL_AI_LABEL[lang];
   const liveText = liveStatusText && liveStatusText.trim().length > 0 ? liveStatusText : step.liveActionPill[lang];
+  const [targetReady, setTargetReady] = useState(false);
 
-  // Auto-play timer: cleanly advances through steps and pauses on the final step
+  // Ready-gating: verify the canvas/panel target for this step has mounted before starting auto-advance countdown
   useEffect(() => {
-    if (!playing) return;
+    if (!isStepReady) {
+      setTargetReady(false);
+      return;
+    }
+    const domTarget = step.action.domTarget;
+    if (!domTarget || typeof document === "undefined") {
+      setTargetReady(true);
+      return;
+    }
+    const isTargetMounted = () => {
+      const el = document.querySelector(`[data-demo-target="${domTarget}"]`);
+      if (!el) return false;
+      const rect = el.getBoundingClientRect();
+      return rect.width > 0 && rect.height > 0;
+    };
+    if (isTargetMounted()) {
+      setTargetReady(true);
+      return;
+    }
+    setTargetReady(false);
+    let cancelled = false;
+    const interval = window.setInterval(() => {
+      if (cancelled) return;
+      if (isTargetMounted()) {
+        setTargetReady(true);
+        window.clearInterval(interval);
+      }
+    }, 80);
+    // Safety fallback so mobile/collapsed viewports never stall indefinitely
+    const fallback = window.setTimeout(() => {
+      if (cancelled) return;
+      setTargetReady(true);
+      window.clearInterval(interval);
+    }, 2200);
+    return () => {
+      cancelled = true;
+      window.clearInterval(interval);
+      window.clearTimeout(fallback);
+    };
+  }, [isStepReady, step.id, step.action.domTarget]);
+
+  // Auto-play timer: waits for ready-gating (targetReady) before counting down step duration
+  useEffect(() => {
+    if (!playing || !targetReady) return;
     const timer = setTimeout(() => {
       if (isLast) {
         onTogglePlay();
@@ -79,7 +139,7 @@ export function DemoDirector({
       }
     }, step.durationMs);
     return () => clearTimeout(timer);
-  }, [playing, stepIndex, isLast, step.durationMs, onNext, onTogglePlay]);
+  }, [playing, targetReady, stepIndex, isLast, step.durationMs, onNext, onTogglePlay]);
 
   // Keyboard shortcuts: ArrowRight / ArrowLeft, Space (ignored while typing), Escape to exit
   useEffect(() => {
@@ -113,6 +173,7 @@ export function DemoDirector({
       data-testid="demo-director"
       data-step={step.stepNumber}
       data-step-id={step.id}
+      data-step-ready={targetReady ? "true" : "false"}
       aria-label={t("demoModeLabel")}
     >
       {/* Clickable 8-segment animated progress bar */}
@@ -148,8 +209,8 @@ export function DemoDirector({
         })}
       </div>
 
-      {/* Top metadata row: step counter pill + feature badge + exit */}
-      <div className="demo-head">
+      {/* Top metadata row: step counter pill + feature badge + skip-to-AI + exit */}
+      <div className="demo-head" style={{ flexWrap: "wrap", gap: "6px" }}>
         <div className="demo-head-left">
           <span className="demo-pill" data-testid="demo-step-indicator">
             <span className="demo-pill-dot" aria-hidden="true" />
@@ -157,18 +218,46 @@ export function DemoDirector({
           </span>
           <span className="demo-stage-chip">{step.badge[lang]}</span>
         </div>
-        <button
-          type="button"
-          className="demo-exit-link"
-          data-testid="demo-exit"
-          onClick={onExit}
-        >
-          <span>{labels.exit}</span>
-          <svg width={13} height={13} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2.2} strokeLinecap="round" aria-hidden="true">
-            <path d="M18 6L6 18" />
-            <path d="M6 6l12 12" />
-          </svg>
-        </button>
+        <div style={{ display: "inline-flex", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
+          {onSkipToRealAi && (
+            <button
+              type="button"
+              disabled={launchingRealAi}
+              data-testid="demo-skip-real-ai"
+              onClick={onSkipToRealAi}
+              style={{
+                display: "inline-flex",
+                alignItems: "center",
+                gap: "4px",
+                padding: "3px 9px",
+                borderRadius: "999px",
+                border: "1px solid #BFDBFE",
+                background: "#EFF6FF",
+                color: "#1D4ED8",
+                fontSize: "11px",
+                fontWeight: 700,
+                cursor: launchingRealAi ? "wait" : "pointer",
+                whiteSpace: "nowrap",
+                maxWidth: "100%",
+              }}
+            >
+              <span aria-hidden="true">⚡</span>
+              <span>{launchingRealAi ? skipLabels.busy : skipLabels.idle}</span>
+            </button>
+          )}
+          <button
+            type="button"
+            className="demo-exit-link"
+            data-testid="demo-exit"
+            onClick={onExit}
+          >
+            <span>{labels.exit}</span>
+            <svg width={13} height={13} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2.2} strokeLinecap="round" aria-hidden="true">
+              <path d="M18 6L6 18" />
+              <path d="M6 6l12 12" />
+            </svg>
+          </button>
+        </div>
       </div>
 
       {/* Animated step content block: crisp feature title + 1-sentence value + Live Action Pill */}

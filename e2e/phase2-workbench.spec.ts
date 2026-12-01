@@ -1,28 +1,22 @@
 import fs from "node:fs";
 import { expect, test } from "@playwright/test";
 import { trackPageErrors } from "./helpers";
+import { createHomeInContext, loginAsAdmin } from "./helpers/auth";
 
 test.describe("Option A Workbench & Phase II E2E (Stages 5, 6, 7, 8)", () => {
   test("desktop (1280px & 1440px): Option A shell (top bar <= 52px, left rail, collapsible drawer, floating copilot) + Stages 5–8 + ExportView CAD menu & Share Privacy", async ({
     page,
-    request,
   }) => {
     const errors = trackPageErrors(page);
 
-    // Create isolated test home on sg-hdb-4rm
-    const created = await request.post("/api/homes", {
-      data: {
-        name: "[E2E] Phase II 全屋工作台验证",
-        market: "SG",
-        lang: "zh-Hans",
-        floorplanId: "sg-hdb-4rm",
-      },
+    await loginAsAdmin(page);
+    // Create isolated test home on sg-hdb-4rm inside authenticated browser context
+    const { home, design } = await createHomeInContext(page, {
+      name: "[E2E] Phase II 全屋工作台验证",
+      market: "SG",
+      lang: "zh-Hans",
+      floorplanId: "sg-hdb-4rm",
     });
-    expect(created.ok()).toBeTruthy();
-    const { home, design } = (await created.json()) as {
-      home: { id: string };
-      design: { id: string };
-    };
 
     await page.setViewportSize({ width: 1280, height: 800 });
     await page.goto(`/h/${home.id}`);
@@ -79,7 +73,7 @@ test.describe("Option A Workbench & Phase II E2E (Stages 5, 6, 7, 8)", () => {
       timeout: 10_000,
     });
 
-    const afterCw = (await (await request.get(`/api/designs/${design.id}`)).json()) as {
+    const afterCw = (await (await page.request.get(`/api/designs/${design.id}`)).json()) as {
       design: { ceilingWall?: { rooms: Record<string, { style: string }> } };
     };
     expect(afterCw.design.ceilingWall).toBeTruthy();
@@ -101,7 +95,7 @@ test.describe("Option A Workbench & Phase II E2E (Stages 5, 6, 7, 8)", () => {
       timeout: 10_000,
     });
 
-    const afterLight = (await (await request.get(`/api/designs/${design.id}`)).json()) as {
+    const afterLight = (await (await page.request.get(`/api/designs/${design.id}`)).json()) as {
       design: { lighting?: { mood: string; season: string; hour: number } };
     };
     expect(afterLight.design.lighting?.mood).toBe("warm_home");
@@ -120,7 +114,7 @@ test.describe("Option A Workbench & Phase II E2E (Stages 5, 6, 7, 8)", () => {
       timeout: 10_000,
     });
 
-    const afterTheme = (await (await request.get(`/api/designs/${design.id}`)).json()) as {
+    const afterTheme = (await (await page.request.get(`/api/designs/${design.id}`)).json()) as {
       design: {
         themeMeta?: { themeId: string };
         finishes?: { wallColor: string };
@@ -170,7 +164,7 @@ test.describe("Option A Workbench & Phase II E2E (Stages 5, 6, 7, 8)", () => {
     await st8Panel.getByRole("button", { name: /一键生成两层复式|Create 2F Duplex/ }).click();
     await expect(st8Panel.locator(".st8-elev-svg")).toBeVisible({ timeout: 10_000 });
 
-    const afterSt8 = (await (await request.get(`/api/designs/${design.id}`)).json()) as {
+    const afterSt8 = (await (await page.request.get(`/api/designs/${design.id}`)).json()) as {
       design: {
         openings?: { items: unknown[] };
         levels?: { enabled: boolean; levels: { stairSpec?: unknown }[] };
@@ -212,7 +206,7 @@ test.describe("Option A Workbench & Phase II E2E (Stages 5, 6, 7, 8)", () => {
     expect(dxfStr).toContain("EOF");
 
     // Verify share-mode /s/[token] includes 720° tour & 6-Sheet Pack WITHOUT leaking designId or /q/ RFQ links
-    const shareRes = await request.get(`/api/designs/${design.id}/share`);
+    const shareRes = await page.request.get(`/api/designs/${design.id}/share`);
     expect(shareRes.ok()).toBeTruthy();
     const { path: sharePath } = (await shareRes.json()) as { path: string };
     await page.goto(`${sharePath}?lang=zh-Hans`);
@@ -228,19 +222,15 @@ test.describe("Option A Workbench & Phase II E2E (Stages 5, 6, 7, 8)", () => {
 
   test("mobile (390x844): compact <= 56px top bar, fixed bottom bar, slide-up sheets & zero horizontal overflow", async ({
     page,
-    request,
   }) => {
     const errors = trackPageErrors(page);
-    const created = await request.post("/api/homes", {
-      data: {
-        name: "[E2E] Phase II Mobile",
-        market: "SG",
-        lang: "zh-Hans",
-        floorplanId: "sg-hdb-4rm",
-      },
+    await loginAsAdmin(page);
+    const { home } = await createHomeInContext(page, {
+      name: "[E2E] Phase II Mobile",
+      market: "SG",
+      lang: "zh-Hans",
+      floorplanId: "sg-hdb-4rm",
     });
-    expect(created.ok()).toBeTruthy();
-    const { home } = (await created.json()) as { home: { id: string } };
 
     await page.setViewportSize({ width: 390, height: 844 });
     await page.goto(`/h/${home.id}`);

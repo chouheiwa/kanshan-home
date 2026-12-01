@@ -1,5 +1,6 @@
 import { expect, test } from "@playwright/test";
 import { trackPageErrors } from "./helpers";
+import { createHomeInContext, loginAsAdmin } from "./helpers/auth";
 
 // Minimal valid 1×1 PNG for showroom texture cropper E2E verification
 const TINY_PNG_BUFFER = Buffer.from(
@@ -7,17 +8,19 @@ const TINY_PNG_BUFFER = Buffer.from(
   "base64",
 );
 
-test("Stage 9 E2E: Global Undo/Redo (button + keyboard), Canvas Direct Manipulation Context Bar, Custom Texture Cropper & Responsive Layout", async ({ page, request }) => {
+test("Stage 9 E2E: Global Undo/Redo (button + keyboard), Canvas Direct Manipulation Context Bar, Custom Texture Cropper & Responsive Layout", async ({ page }) => {
   const errors = trackPageErrors(page);
 
-  // Create a clean editable test home & place a sofa so direct manipulation & undo/redo have concrete state
-  const created = await request.post("/api/homes", {
-    data: { name: "[E2E] Stage 9 Direct UX Studio", market: "SG", lang: "zh-Hans", floorplanId: "sg-hdb-4rm" },
+  // Create a clean editable test home & place a sofa inside authenticated browser context
+  await loginAsAdmin(page);
+  const { home, design } = await createHomeInContext(page, {
+    name: "[E2E] Stage 9 Direct UX Studio",
+    market: "SG",
+    lang: "zh-Hans",
+    floorplanId: "sg-hdb-4rm",
   });
-  expect(created.ok()).toBeTruthy();
-  const { home, design } = (await created.json()) as { home: { id: string }; design: { id: string } };
 
-  const placed = await request.post(`/api/designs/${design.id}/place`, {
+  const placed = await page.request.post(`/api/designs/${design.id}/place`, {
     data: { itemId: "SOF-JP-3" },
   });
   expect(placed.ok()).toBeTruthy();

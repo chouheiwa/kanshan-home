@@ -6,8 +6,21 @@ const S3_TITLE = "看山家装 · 海外华人/新加坡 HDB 3D 设计 ⇄ 佛�
 const S3_DESC =
   "AI 只做设计决策、确定性引擎算账、中文生产单直发佛山（同步支持国内家装）。支持新加坡 HDB/海外跨境 9% GST 到岸价核算、1220×2440 CNC 开料与知乎过来人原话逐字核验。";
 
+function resolveMetadataBase(): URL {
+  const raw = (
+    process.env.NEXT_PUBLIC_SITE_URL ||
+    process.env.NEXT_PUBLIC_APP_URL ||
+    (process.env.NODE_ENV === "production" ? "https://kanshanhome.chouheiwa.top" : "http://localhost:3000")
+  ).trim();
+  try {
+    return new URL(raw);
+  } catch {
+    return new URL("https://kanshanhome.chouheiwa.top");
+  }
+}
+
 export const metadata: Metadata = {
-  metadataBase: new URL(process.env.NEXT_PUBLIC_SITE_URL || "http://localhost:3000"),
+  metadataBase: resolveMetadataBase(),
   title: S3_TITLE,
   description: S3_DESC,
   openGraph: {
