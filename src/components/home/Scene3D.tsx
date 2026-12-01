@@ -51,6 +51,7 @@ import { FengshuiOverlay3D } from "./FengshuiOverlay3D"; // 格局风水 2D/3D �
 import type { FengshuiReport } from "@/lib/home/fengshui";
 import type { CabinetSettings } from "@/lib/home/cabinet/types";
 import type { CeilingWallSettings } from "@/lib/home/ceilingWall/types"; // Stage 5
+import { resolveCeilingVisibility } from "@/lib/home/ceilingWall/renderGeometry"; // Stage 5 Z-fighting / bird's-eye lid guards
 import type { LightingSettings } from "@/lib/home/lighting/types"; // Stage 6
 import type { OpeningsSettings } from "@/lib/home/openings/types"; // Stage 8
 import type { FloorLevel, LevelsSettings, LevelViewMode } from "@/lib/home/levels/types"; // Stage 8
@@ -65,6 +66,7 @@ import type { CatalogItem, Finishes, Floorplan, Household, Lang, Placement, Pt, 
 // Stage 9: PBR assets, Sky Dome palette, Custom Showroom Textures & Direct Manipulation selection
 import { resolveSkyDomePalette, type SkyDomePalette } from "@/lib/home/pbrAssets";
 import { customAssetUrl, type CustomAssetsState, type CustomSurfaceBinding } from "@/lib/home/customAssets";
+import { resolveWallMaterialFlags } from "@/lib/home/wallOpacity";
 import {
   resolveDemoCameraWorld,
   type DemoAnimationKind,
@@ -470,15 +472,26 @@ function Scene3DInner(props: Props) {
                     doorsOpen={props.cabinetDoorsOpen}
                   />
                 </group>
-                {isPrimaryDecorFloor && (
-                  <CeilingWallMeshes
-                    ceilingWall={props.ceilingWall}
-                    floorplan={rl.fp}
-                    wallH={rl.wallH}
-                    showCeiling={!!eye || (!top && !props.cutaway && (!isMultiLevel || viewMode === "single"))}
-                    covePulse={Boolean(props.demoActive && props.demoAnimation === "hardfinish_pulse")}
-                  />
-                )}
+                {isPrimaryDecorFloor && (() => {
+                  // Kujiale / Coohom standard: opaque ceiling slabs ONLY in 720° panorama; Demo Step 4
+                  // (hardfinish_pulse) gets an underside-only preview so bird's-eye never sees an opaque lid.
+                  const ceilingVis = resolveCeilingVisibility({
+                    eye: !!eye,
+                    top: !!top,
+                    cutaway: !!props.cutaway,
+                    demoHardfinishPulse: Boolean(props.demoActive && props.demoAnimation === "hardfinish_pulse"),
+                  });
+                  return (
+                    <CeilingWallMeshes
+                      ceilingWall={props.ceilingWall}
+                      floorplan={rl.fp}
+                      wallH={rl.wallH}
+                      showCeiling={ceilingVis.show}
+                      undersideOnly={ceilingVis.undersideOnly}
+                      covePulse={Boolean(props.demoActive && props.demoAnimation === "hardfinish_pulse")}
+                    />
+                  );
+                })()}
               </XrayGhostWrapper>
               {isPrimaryDecorFloor && (
                 <RenovationMeshes renovation={props.renovation} floorplan={rl.fp} ceilingH={rl.wallH} />
@@ -1254,7 +1267,12 @@ function Wall({
         mat.opacity = next * 0.28;
       } else {
         mat.opacity = next;
-        mat.depthWrite = next > 0.9;
+        const flags = resolveWallMaterialFlags(next);
+        if (mat.transparent !== flags.transparent) {
+          mat.transparent = flags.transparent;
+          mat.needsUpdate = true;
+        }
+        mat.depthWrite = flags.depthWrite;
       }
       if (obj.userData.wallPanel) m.castShadow = next > 0.6;
     });
@@ -1287,14 +1305,13 @@ function Wall({
               envMapIntensity={pbr.envMapIntensity}
               emissive={selected ? "#2563EB" : "#000000"}
               emissiveIntensity={selected ? 0.14 : 0}
-              transparent
             />
           </mesh>
           {/* Low-wall cutaway architectural top section cap */}
           {cutaway && p.y0 + p.h >= effectiveH - 0.02 && (
             <mesh position={[p.cx, effectiveH + 0.008, 0]}>
               <boxGeometry args={[p.w + (w.openings.length ? 0.012 : WALL_T), 0.016, WALL_T + 0.008]} />
-              <meshStandardMaterial color={CUT_CAP_COLOR} roughness={0.85} transparent />
+              <meshStandardMaterial color={CUT_CAP_COLOR} roughness={0.85} />
             </mesh>
           )}
         </group>
@@ -1302,7 +1319,7 @@ function Wall({
       {w.skirting.map((sk, idx) => (
         <mesh key={`sk-${idx}`} position={[sk.cx, 0.045, 0]}>
           <boxGeometry args={[sk.w + (w.openings.length ? 0.01 : WALL_T), 0.09, WALL_T + 0.018]} />
-          <meshStandardMaterial color="#e3ddd3" roughness={0.55} transparent />
+          <meshStandardMaterial color="#e3ddd3" roughness={0.55} />
         </mesh>
       ))}
       {/* Parametric door casings & window frames / sills / mullions / physical reflective glass */}
@@ -1319,16 +1336,16 @@ function Wall({
             <group key={`op-${idx}`}>
               <mesh position={[cx - ow / 2 + FRAME_T / 2, visH / 2, 0]} castShadow>
                 <boxGeometry args={[FRAME_T, visH, WALL_T + 0.022]} />
-                <meshStandardMaterial color={DOOR_FRAME_COLOR} roughness={0.52} transparent />
+                <meshStandardMaterial color={DOOR_FRAME_COLOR} roughness={0.52} />
               </mesh>
               <mesh position={[cx + ow / 2 - FRAME_T / 2, visH / 2, 0]} castShadow>
                 <boxGeometry args={[FRAME_T, visH, WALL_T + 0.022]} />
-                <meshStandardMaterial color={DOOR_FRAME_COLOR} roughness={0.52} transparent />
+                <meshStandardMaterial color={DOOR_FRAME_COLOR} roughness={0.52} />
               </mesh>
               {hasHeader && (
                 <mesh position={[cx, op.top - FRAME_T / 2, 0]} castShadow>
                   <boxGeometry args={[ow, FRAME_T, WALL_T + 0.022]} />
-                  <meshStandardMaterial color={DOOR_FRAME_COLOR} roughness={0.52} transparent />
+                  <meshStandardMaterial color={DOOR_FRAME_COLOR} roughness={0.52} />
                 </mesh>
               )}
             </group>
@@ -1342,26 +1359,26 @@ function Wall({
           <group key={`op-${idx}`}>
             <mesh position={[cx, op.bottom + 0.015, 0]} castShadow receiveShadow>
               <boxGeometry args={[ow + 0.06, 0.032, WALL_T + 0.055]} />
-              <meshStandardMaterial color={WIN_SILL_COLOR} roughness={0.42} envMapIntensity={0.8} transparent />
+              <meshStandardMaterial color={WIN_SILL_COLOR} roughness={0.42} envMapIntensity={0.8} />
             </mesh>
             <mesh position={[cx - ow / 2 + FRAME_T / 2, cy, 0]}>
               <boxGeometry args={[FRAME_T, visH, WALL_T * 0.72]} />
-              <meshStandardMaterial color={WIN_FRAME_COLOR} metalness={0.45} roughness={0.34} transparent />
+              <meshStandardMaterial color={WIN_FRAME_COLOR} metalness={0.45} roughness={0.34} />
             </mesh>
             <mesh position={[cx + ow / 2 - FRAME_T / 2, cy, 0]}>
               <boxGeometry args={[FRAME_T, visH, WALL_T * 0.72]} />
-              <meshStandardMaterial color={WIN_FRAME_COLOR} metalness={0.45} roughness={0.34} transparent />
+              <meshStandardMaterial color={WIN_FRAME_COLOR} metalness={0.45} roughness={0.34} />
             </mesh>
             {ow >= 1.1 && (
               <mesh position={[cx, cy, 0]}>
                 <boxGeometry args={[FRAME_T * 0.7, visH, WALL_T * 0.55]} />
-                <meshStandardMaterial color={WIN_FRAME_COLOR} metalness={0.45} roughness={0.34} transparent />
+                <meshStandardMaterial color={WIN_FRAME_COLOR} metalness={0.45} roughness={0.34} />
               </mesh>
             )}
             {hasTopBar && (
               <mesh position={[cx, op.top - FRAME_T / 2, 0]}>
                 <boxGeometry args={[ow, FRAME_T, WALL_T * 0.72]} />
-                <meshStandardMaterial color={WIN_FRAME_COLOR} metalness={0.45} roughness={0.34} transparent />
+                <meshStandardMaterial color={WIN_FRAME_COLOR} metalness={0.45} roughness={0.34} />
               </mesh>
             )}
             {/* Stage 9: Physical window glass pane with realistic clearcoat sheen & HDRI reflection */}

@@ -14,6 +14,7 @@ import type { Floorplan, Pt, Room } from "../types";
 import { project, toSegment, wallIndex, type WallIndex } from "../walls";
 import { defaultRoomCeilingConfig } from "./presets";
 import type {
+  CeilingStyle,
   CeilingWallSettings,
   ClearHeightCheck,
   CurtainBoxGeometry,
@@ -22,6 +23,14 @@ import type {
   RoomCeilingConfig,
   RoomCeilingGeometry,
 } from "./types";
+
+/** LED cove strips are offset this far horizontally from the slab/ring vertical edge so they never straddle it. */
+export const COVE_EDGE_OFFSET_M = 0.015;
+/** Each cove segment end is trimmed back this far so 90° corners never overlap / Z-fight
+ *  (trim > offset keeps inward-offset segments clear past the 45° corner crossing). */
+export const COVE_END_TRIM_M = 0.02;
+/** Minimum cove segment length kept after offset & trim. */
+export const COVE_MIN_SEGMENT_M = 0.05;
 
 const r2 = (n: number) => Math.round(n * 100) / 100;
 const r3 = (n: number) => Math.round(n * 1000) / 1000;
@@ -263,6 +272,48 @@ function computeDownlightGrid(
   }));
 }
 
+/**
+ * Build recessed LED cove segments along the inner polygon edges with zero Z-fighting:
+ * - each segment is offset COVE_EDGE_OFFSET_M AWAY from the neighbouring solid (suspended slab edge →
+ *   outward into the shadow-gap pocket; ring styles → inward into the open centre),
+ * - both ends are trimmed by COVE_END_TRIM_M so adjacent segments at 90° corners never overlap.
+ */
+export function buildCoveSegments(
+  innerPolygon: Pt[],
+  style: CeilingStyle,
+  elevationM: number,
+): LedCoveSegment[] {
+  const segs: LedCoveSegment[] = [];
+  if (innerPolygon.length < 3) return segs;
+  const dir = style === "suspended" ? -1 : 1; // suspended: pocket sits between slab edge & wall
+  for (let i = 0; i < innerPolygon.length; i++) {
+    const a = innerPolygon[i];
+    const b = innerPolygon[(i + 1) % innerPolygon.length];
+    const dx = b.x - a.x;
+    const dz = b.z - a.z;
+    const len = Math.hypot(dx, dz);
+    if (len < COVE_MIN_SEGMENT_M + COVE_END_TRIM_M * 2) continue;
+    const ux = dx / len;
+    const uz = dz / len;
+    // Inward normal for a CCW polygon
+    const nx = -uz;
+    const nz = ux;
+    const ax = a.x + nx * COVE_EDGE_OFFSET_M * dir + ux * COVE_END_TRIM_M;
+    const az = a.z + nz * COVE_EDGE_OFFSET_M * dir + uz * COVE_END_TRIM_M;
+    const bx = b.x + nx * COVE_EDGE_OFFSET_M * dir - ux * COVE_END_TRIM_M;
+    const bz = b.z + nz * COVE_EDGE_OFFSET_M * dir - uz * COVE_END_TRIM_M;
+    const segLen = Math.hypot(bx - ax, bz - az);
+    if (segLen < COVE_MIN_SEGMENT_M) continue;
+    segs.push({
+      a: { x: r3(ax), z: r3(az) },
+      b: { x: r3(bx), z: r3(bz) },
+      lengthM: r2(segLen),
+      elevationM,
+    });
+  }
+  return segs;
+}
+
 /** Compute deterministic ceiling geometry for a single room. */
 export function computeRoomCeiling(opts: {
   room: Room;
@@ -328,18 +379,14 @@ export function computeRoomCeiling(opts: {
   const clearHeight = checkClearHeight(slabHeightM, config.dropMm, config.acSoffitMm);
   const curtainBox = computeCurtainBox(room, fp, config, wIdx);
 
-  // Recessed LED cove segments along inner polygon edges
+  // Recessed LED cove segments along inner polygon edges (offset off the slab edge & corner-trimmed)
   const coveSegments: LedCoveSegment[] = [];
   let covePerimeterM = 0;
   if (config.coveLed && config.style !== "flat" && innerPolygon.length >= 3) {
-    const coveElev = r3(slabHeightM - dropM + 0.03);
-    for (let i = 0; i < innerPolygon.length; i++) {
-      const a = innerPolygon[i];
-      const b = innerPolygon[(i + 1) % innerPolygon.length];
-      const len = Math.hypot(b.x - a.x, b.z - a.z);
-      if (len < 0.05) continue;
-      coveSegments.push({ a, b, lengthM: r2(len), elevationM: coveElev });
-      covePerimeterM += len;
+    const coveElev = Math.min(r3(slabHeightM - dropM + 0.03), slabHeightM - 0.05);
+    for (const seg of buildCoveSegments(innerPolygon, config.style, coveElev)) {
+      coveSegments.push(seg);
+      covePerimeterM += seg.lengthM;
     }
   }
 

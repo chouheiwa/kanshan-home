@@ -1,19 +1,18 @@
 "use client";
 
 // Demo Mode: Real DOM-Anchored Animated Spotlight Ring & Floating Pointer Coachmark.
-// Non-blocking (`pointer-events: none`), viewport-clamped (zero horizontal overflow),
-// smoothly tracks `[data-demo-target="..."]` via ResizeObserver + rAF across step changes.
-import { useEffect, useState } from "react";
+// Non-blocking (`pointer-events: none`), viewport-clamped (zero clipping on all 4 edges at any
+// viewport size), smoothly tracks `[data-demo-target="..."]` via ResizeObserver + rAF across steps.
+// The callout pill is measured off-screen, then placed with computeCalloutPlacement() so its rect
+// always stays inside [12, vw-12] × [12, vh-12].
+import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
+import {
+  computeCalloutPlacement,
+  type CalloutSide,
+  type SpotlightBox,
+} from "@/lib/home/demoSpotlightPlacement";
 import type { DemoDomTarget } from "@/lib/home/demoScript";
 import type { Lang } from "@/lib/home/types";
-
-type SpotlightRect = {
-  top: number;
-  left: number;
-  width: number;
-  height: number;
-  calloutSide: "left" | "bottom" | "top";
-};
 
 type Props = {
   active: boolean;
@@ -25,7 +24,7 @@ type Props = {
 
 const PAD = 5;
 
-function measureTarget(targetKey: DemoDomTarget): SpotlightRect | null {
+function measureTarget(targetKey: DemoDomTarget): SpotlightBox | null {
   if (typeof window === "undefined" || typeof document === "undefined") return null;
   const vw = window.innerWidth;
   const vh = window.innerHeight;
@@ -48,21 +47,13 @@ function measureTarget(targetKey: DemoDomTarget): SpotlightRect | null {
   const width = Math.max(24, right - left);
   const height = Math.max(24, bottom - top);
 
-  // Pick optimal callout edge so it never overlaps DemoDirector or clips past viewport edges
-  let calloutSide: "left" | "bottom" | "top" = "bottom";
-  if (left > vw * 0.45 && left > 240) {
-    calloutSide = "left";
-  } else if (top > 120 && bottom > vh - 180) {
-    calloutSide = "top";
-  } else {
-    calloutSide = "bottom";
-  }
-
-  return { top, left, width, height, calloutSide };
+  return { top, left, width, height };
 }
 
 export function DemoSpotlight({ active, targetKey, callout, stepNumber }: Props) {
-  const [box, setBox] = useState<SpotlightRect | null>(null);
+  const [box, setBox] = useState<SpotlightBox | null>(null);
+  const [size, setSize] = useState<{ w: number; h: number } | null>(null);
+  const measureRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     if (!active || !targetKey) {
@@ -93,8 +84,7 @@ export function DemoSpotlight({ active, targetKey, callout, stepNumber }: Props)
           Math.abs(next.top - prev.top) < 1 &&
           Math.abs(next.left - prev.left) < 1 &&
           Math.abs(next.width - prev.width) < 1 &&
-          Math.abs(next.height - prev.height) < 1 &&
-          next.calloutSide === prev.calloutSide
+          Math.abs(next.height - prev.height) < 1
         ) {
           return prev;
         }
@@ -127,9 +117,35 @@ export function DemoSpotlight({ active, targetKey, callout, stepNumber }: Props)
     };
   }, [active, targetKey, stepNumber]);
 
+  // Measure the real callout pill (hidden off-screen) before positioning it.
+  useLayoutEffect(() => {
+    const el = measureRef.current;
+    if (!box || !el) {
+      setSize(null);
+      return;
+    }
+    const rect = el.getBoundingClientRect();
+    const w = Math.max(1, rect.width);
+    const h = Math.max(1, rect.height);
+    setSize((prev) =>
+      prev && Math.abs(prev.w - w) < 0.5 && Math.abs(prev.h - h) < 0.5 ? prev : { w, h },
+    );
+  }, [box, callout, targetKey]);
+
   if (!active || !targetKey || !box) return null;
 
-  const arrow = box.calloutSide === "left" ? "👉" : box.calloutSide === "top" ? "👇" : "👆";
+  const placement = size
+    ? computeCalloutPlacement(box, size.w, size.h, window.innerWidth, window.innerHeight)
+    : null;
+  const side: CalloutSide = placement?.side ?? "bottom";
+  const arrow = side === "left" ? "👉" : side === "top" ? "👇" : "👆";
+  const calloutBody = (
+    <>
+      <span className="demo-spotlight-callout-dot" />
+      <span className="demo-spotlight-callout-arrow">{arrow}</span>
+      <span className="demo-spotlight-callout-text">{callout}</span>
+    </>
+  );
 
   return (
     <div
@@ -139,23 +155,37 @@ export function DemoSpotlight({ active, targetKey, callout, stepNumber }: Props)
       aria-hidden="true"
     >
       <div
-        className={`demo-spotlight-ring side-${box.calloutSide}`}
+        className={`demo-spotlight-ring side-${side}`}
         style={{
           top: `${box.top}px`,
           left: `${box.left}px`,
           width: `${box.width}px`,
           height: `${box.height}px`,
+          ...(placement
+            ? ({
+                "--callout-left": `${placement.relLeft}px`,
+                "--callout-top": `${placement.relTop}px`,
+              } as CSSProperties)
+            : {}),
         }}
       >
+        {/* Hidden measurer: identical content/styles, measured in useLayoutEffect before positioning */}
         <div
-          key={`${targetKey}-${stepNumber}`}
-          className={`demo-spotlight-callout side-${box.calloutSide}`}
-          data-testid="demo-spotlight-callout"
+          ref={measureRef}
+          className="demo-spotlight-callout demo-spotlight-callout-measure"
+          aria-hidden="true"
         >
-          <span className="demo-spotlight-callout-dot" />
-          <span className="demo-spotlight-callout-arrow">{arrow}</span>
-          <span className="demo-spotlight-callout-text">{callout}</span>
+          {calloutBody}
         </div>
+        {size && (
+          <div
+            key={`${targetKey}-${stepNumber}`}
+            className={`demo-spotlight-callout side-${side}`}
+            data-testid="demo-spotlight-callout"
+          >
+            {calloutBody}
+          </div>
+        )}
       </div>
     </div>
   );

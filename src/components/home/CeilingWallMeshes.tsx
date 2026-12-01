@@ -1,13 +1,13 @@
 "use client";
 
 // Stage 5: Standalone React Three Fiber 3D meshes for Ceilings & Feature Walls.
-// Ready to mount inside Scene3D.tsx during Wave 1 integration with 2 lines (zero edits to Scene3D.tsx in this branch):
-//   import { CeilingWallMeshes } from "./CeilingWallMeshes";
-//   <CeilingWallMeshes ceilingWall={props.ceilingWall} floorplan={fp} wallH={wallH} showCeiling={!!eye || (!top && !props.cutaway)} />
+// Mounted by Scene3D.tsx via resolveCeilingVisibility(): opaque slabs render only in 720° panorama;
+// Demo Step 4 passes undersideOnly=true so overhead bird's-eye cameras never see an opaque lid.
 import { memo, useEffect, useMemo, useRef } from "react";
 import { useFrame } from "@react-three/fiber";
 import * as THREE from "three";
 import { ceilingWallPlan } from "@/lib/home/ceilingWall";
+import { computeCeilingSlabs } from "@/lib/home/ceilingWall/renderGeometry";
 import type {
   CeilingWallSettings,
   FeatureWallGeometry,
@@ -30,12 +30,15 @@ const RoomCeilingMesh = memo(function RoomCeilingMesh({
   room,
   slabH,
   covePulse = false,
+  undersideOnly = false,
 }: {
   room: RoomCeilingGeometry;
   slabH: number;
   covePulse?: boolean;
+  /** Render slab/ring extrusions underside-only (BackSide) so overhead cameras never see an opaque lid. */
+  undersideOnly?: boolean;
 }) {
-  const { config, polygon, innerPolygon, curtainBox, coveSegments, downlights, eyelidStepsMm } = room;
+  const { config, polygon, curtainBox, coveSegments, downlights } = room;
   const coveGroupRef = useRef<THREE.Group>(null);
   const pulsePhaseRef = useRef(0);
 
@@ -65,80 +68,24 @@ const RoomCeilingMesh = memo(function RoomCeilingMesh({
     });
     if (changed && !covePulse) state.invalidate();
   });
-  const dropM = Math.max(0, config.dropMm / 1000);
   const color = config.accentColor ?? "#f8f6f1";
 
   const geometries = useMemo(() => {
     const out: { key: string; geo: THREE.BufferGeometry; y: number; color: string }[] = [];
     if (polygon.length < 3) return out;
-
-    if (config.style === "flat") {
-      if (dropM > 0.01) {
-        const shape = shapeFromPolygon(polygon);
-        out.push({
-          key: "flat-drop",
-          geo: new THREE.ExtrudeGeometry(shape, { depth: dropM, bevelEnabled: false }),
-          y: slabH - dropM,
-          color,
-        });
-      }
-      return out;
-    }
-
-    if (config.style === "suspended") {
-      const target = innerPolygon.length >= 3 ? innerPolygon : polygon;
-      const depth = Math.max(0.06, dropM);
-      const shape = shapeFromPolygon(target);
+    for (const slab of computeCeilingSlabs(room, slabH)) {
       out.push({
-        key: "suspended-slab",
-        geo: new THREE.ExtrudeGeometry(shape, { depth, bevelEnabled: false }),
-        y: slabH - depth,
-        color,
-      });
-      return out;
-    }
-
-    if (config.style === "double_eyelid" && innerPolygon.length >= 3) {
-      const outerDrop = (eyelidStepsMm?.[1] ?? config.dropMm) / 1000;
-      const innerDrop = (eyelidStepsMm?.[0] ?? Math.max(40, config.dropMm - 35)) / 1000;
-      // Lower outer perimeter ring
-      out.push({
-        key: "eyelid-outer",
-        geo: new THREE.ExtrudeGeometry(shapeFromPolygon(polygon, innerPolygon), {
-          depth: Math.max(0.05, outerDrop),
-          bevelEnabled: false,
-        }),
-        y: slabH - outerDrop,
-        color,
-      });
-      // Subtle stepped upper lip (visual double-eyelid reveal)
-      out.push({
-        key: "eyelid-step",
-        geo: new THREE.ExtrudeGeometry(shapeFromPolygon(polygon, innerPolygon), {
-          depth: Math.max(0.03, innerDrop),
-          bevelEnabled: false,
-        }),
-        y: slabH - innerDrop - 0.012,
-        color: "#f1ede4",
-      });
-      return out;
-    }
-
-    // Recessed cove perimeter ring
-    if (innerPolygon.length >= 3) {
-      const depth = Math.max(0.08, dropM);
-      out.push({
-        key: "cove-ring",
-        geo: new THREE.ExtrudeGeometry(shapeFromPolygon(polygon, innerPolygon), {
-          depth,
-          bevelEnabled: false,
-        }),
-        y: slabH - depth,
-        color,
+        key: slab.key,
+        geo: new THREE.ExtrudeGeometry(
+          shapeFromPolygon(slab.outer, slab.hole ?? undefined),
+          { depth: slab.depthM, bevelEnabled: false },
+        ),
+        y: slab.y,
+        color: slab.key === "eyelid-step" ? "#f1ede4" : color,
       });
     }
     return out;
-  }, [polygon, innerPolygon, config.style, dropM, slabH, color, eyelidStepsMm]);
+  }, [room, polygon, slabH, color]);
 
   useEffect(() => {
     return () => {
@@ -156,7 +103,11 @@ const RoomCeilingMesh = memo(function RoomCeilingMesh({
           position={[0, g.y, 0]}
           receiveShadow
         >
-          <meshStandardMaterial color={g.color} roughness={0.9} />
+          <meshStandardMaterial
+            color={g.color}
+            roughness={0.9}
+            side={undersideOnly ? THREE.BackSide : THREE.FrontSide}
+          />
         </mesh>
       ))}
 
@@ -177,7 +128,11 @@ const RoomCeilingMesh = memo(function RoomCeilingMesh({
             receiveShadow
           >
             <boxGeometry args={[len, boxDropM, 0.036]} />
-            <meshStandardMaterial color={color} roughness={0.88} />
+            <meshStandardMaterial
+              color={color}
+              roughness={0.88}
+              side={undersideOnly ? THREE.BackSide : THREE.FrontSide}
+            />
           </mesh>
         );
       })()}
@@ -362,6 +317,11 @@ export type CeilingWallMeshesProps = {
   wallH?: number;
   /** Toggle ceiling geometry (e.g. hide in top-down or low-wall cutaway mode). */
   showCeiling?: boolean;
+  /**
+   * Render ceilings underside-only (BackSide) for explicit ceiling inspection outside 720° panorama:
+   * the overhead camera never sees an opaque lid, while interiors keep cove glow & downlight layout.
+   */
+  undersideOnly?: boolean;
   /** Toggle feature wall geometry. */
   showFeatureWalls?: boolean;
   /** Demo Mode Step 4: gently pulse recessed LED cove strips to highlight indirect ceiling lighting. */
@@ -377,6 +337,7 @@ export const CeilingWallMeshes = memo(function CeilingWallMeshes({
   floorplan,
   wallH = WALL_H,
   showCeiling = true,
+  undersideOnly = false,
   showFeatureWalls = true,
   covePulse = false,
 }: CeilingWallMeshesProps) {
@@ -390,8 +351,9 @@ export const CeilingWallMeshes = memo(function CeilingWallMeshes({
   return (
     <group name="ceiling-wall-root">
       {showCeiling &&
-        plan.rooms.map((r) => <RoomCeilingMesh key={r.roomId} room={r} slabH={plan.slabHeightM} covePulse={covePulse} />)}
-      {showFeatureWalls &&
+        plan.rooms.map((r) => (
+          <RoomCeilingMesh key={r.roomId} room={r} slabH={plan.slabHeightM} covePulse={covePulse} undersideOnly={undersideOnly} />
+        ))}      {showFeatureWalls &&
         plan.featureWalls.map((fw) => <FeatureWallMeshUnit key={fw.config.id} fw={fw} />)}
     </group>
   );
