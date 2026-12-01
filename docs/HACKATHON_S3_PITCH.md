@@ -152,15 +152,18 @@ flowchart TB
 
 ## 八、评委开箱即用体验账号与 5 分钟总决赛现场路演脚本
 
-### 评委体验账号表（公网直达：`https://kanshanhome.chouheiwa.top`）
+### 评委体验入口与账号表（公网直达：`https://kanshanhome.chouheiwa.top`）
+
+> **账号体系收敛说明**：**2C 业主端**彻底移除账号密码与共享 `admin`（后端强返 `403`），仅保留 **知乎 OAuth 2.0 一键登录** + **一键独立评委沙盒**（配齐知乎官方 OAuth 凭证后知乎登录自动为主按钮，且从沙盒升级绑定知乎自动迁移全部方案）；**账号密码登录与 3 角色 RBAC 严格仅限 2B 佛山合作工厂工作台**。
 
 | 视角 / 角色 | 完整入口 URL | 账号 / 密码 | 推荐现场验证动作 |
 |---|---|---|---|
-| **评委一键隔离体验（首推）** | `https://kanshanhome.chouheiwa.top/login`（或演示第 7 步 / 登录弹窗） | 一键自动生成 `judge_*` | **不受匿名额度限制**、自动克隆独立示范屋 + 专属佛山排产单 + 触发真实大模型与行内绿标数值校验，多评委并发零冲突 |
+| **2C 业主 · 知乎 OAuth 登录** | `https://kanshanhome.chouheiwa.top/login` | 知乎账号一键授权 | 接入知乎官方 OAuth 凭证后自动为主入口；从 `judge_*` 沙盒升级时自动迁移全部房屋方案 |
+| **2C 业主 · 评委一键独立沙盒（首推）** | `https://kanshanhome.chouheiwa.top/login`（或演示第 7 步 / 登录弹窗） | 一键自动生成 `judge_*`（免密） | **不受匿名额度限制**、自动克隆独立示范屋 + 专属佛山排产单 + 触发真实大模型与行内绿标数值校验，多评委并发零冲突 |
 | **免登录 8 步引导演示** | `https://kanshanhome.chouheiwa.top/?demo=1` | 无需登录 | 走完 8 步（第 3 步定制柜、第 5 步日照、第 6 步水电 X-Ray、第 7 步回放+真实 AI、第 8 步反向回流知乎问答+双边闭环） |
-| **佛山 A 厂 · 厂长** | `https://kanshanhome.chouheiwa.top/factory` | `foshan_boss` / `Foshan2026!` | 审海外/国内（含 `ord_muyu_cn_04`）RFQ、交互式 CNC 套料、工厂 AI 25% 毛利试算、推进并「重置演示阶段」（成员/档案/内置报价只读 403 保护） |
-| **佛山 A 厂 · 报价/拆单员** | `https://kanshanhome.chouheiwa.top/factory` | `foshan_quote` / `foshan_prod`（密码 `Foshan2026!`） | 验证 3 角色 RBAC 403 守卫；拆单员推进排产工序 → 切回业主端观察 5 秒自动轮询更新（工厂侧同步支持 15 秒自动轮询与手动刷新） |
-| **佛山 B 厂 · 厂长** | `https://kanshanhome.chouheiwa.top/factory` | `foshan_b_boss` / `Foshan2026!` | 3 秒验证跨厂租户硬隔离：完全不可见 A 厂任何询价单、报价或排产批次 |
+| **2B 佛山 A 厂 · 厂长** | `https://kanshanhome.chouheiwa.top/login?tab=factory` | `foshan_boss` / `Foshan2026!` | 审海外/国内（含 `ord_muyu_cn_04`）RFQ、交互式 CNC 套料、工厂 AI 25% 毛利试算、推进并「重置演示阶段」（成员/档案/内置报价只读 403 保护） |
+| **2B 佛山 A 厂 · 报价/拆单员** | `https://kanshanhome.chouheiwa.top/login?tab=factory` | `foshan_quote` / `foshan_prod`（密码 `Foshan2026!`） | 验证 3 角色 RBAC 403 守卫；拆单员推进排产工序 → 切回业主端观察 5 秒自动轮询更新（工厂侧同步支持 15 秒自动轮询与手动刷新） |
+| **2B 佛山 B 厂 · 厂长** | `https://kanshanhome.chouheiwa.top/login?tab=factory` | `foshan_b_boss` / `Foshan2026!` | 3 秒验证跨厂租户硬隔离：完全不可见 A 厂任何询价单、报价或排产批次 |
 
 ### 深圳总决赛 5 分钟现场路演节奏
 

@@ -1,15 +1,13 @@
 "use client";
 
-// 轻量原位登录/注册弹窗：
-// - 在工作台/导出页/新建页触发 L1/L2 拦截时弹出，绝不刷新丢失当前草稿与 DOM 状态；
-// - 首推「评委一键隔离体验（独立沙盒，不串数据）」调用 POST /api/auth/judge-session 并自动认领匿名体验屋；
-// - 支持账号密码登录/注册，知乎 OAuth 动态探测状态（未配置时置灰提示不跳离当前工作台）；
-// - 生产环境隐藏共享 admin/123456 快捷填入，防止多评委误入同一共享账号串数据。
-import { useEffect, useState, type FormEvent } from "react";
+// 轻量原位登录弹窗（2C 业主端收敛为知乎 OAuth + 一键独立体验沙盒，彻底移除 2C 账号密码与注册表单）：
+// - 在工作台/导出页/新建页触发 L1/L2 拦截时原位弹出，绝不刷新丢失当前草稿与 DOM 状态；
+// - 首选「知乎账号一键登录」（动态探测 /api/auth/zhihu/status，未配置时原位温和禁用提示，绝不跳离工作台）；
+// - 备用「⚡ 一键开启独立体验沙盒（免费解锁全部功能）」调用 POST /api/auth/judge-session 并自动认领匿名体验屋，原位续跑；
+// - 底部提供轻量 2B 佛山合作工厂工作台登录直达链接（/login?tab=factory）。
+import { useEffect, useState } from "react";
 import type { AuthUser } from "@/lib/auth";
 import type { AuthModalOptions } from "./AuthProvider";
-
-const SHOW_DEV_DEMO_FILL = process.env.NODE_ENV !== "production";
 
 export function AuthModal({
   options,
@@ -20,23 +18,17 @@ export function AuthModal({
   onClose: () => void;
   onSuccess: (payload: { user: AuthUser; claimedHomesCount?: number }) => void | Promise<void>;
 }) {
-  const [mode, setMode] = useState<"login" | "register">(options.initialMode ?? "login");
-  const [username, setUsername] = useState("");
-  const [password, setPassword] = useState("");
-  const [confirmPass, setConfirmPass] = useState("");
-  const [remember, setRemember] = useState(true);
-  const [busy, setBusy] = useState(false);
   const [judgeBusy, setJudgeBusy] = useState(false);
   const [error, setError] = useState("");
   const [zhihuConfigured, setZhihuConfigured] = useState<boolean | null>(null);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape" && !busy && !judgeBusy) onClose();
+      if (e.key === "Escape" && !judgeBusy) onClose();
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [busy, judgeBusy, onClose]);
+  }, [judgeBusy, onClose]);
 
   useEffect(() => {
     let live = true;
@@ -68,7 +60,7 @@ export function AuthModal({
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok || !data.user) {
-        setError(typeof data.error === "string" ? data.error : "无法创建评委独立沙盒，请稍后重试。");
+        setError(typeof data.error === "string" ? data.error : "无法开启独立体验沙盒，请稍后重试。");
         return;
       }
       const judgeUser: AuthUser = {
@@ -88,52 +80,14 @@ export function AuthModal({
     }
   }
 
-  async function handleSubmit(e: FormEvent) {
-    e.preventDefault();
-    setError("");
-    if (mode === "register" && password !== confirmPass) {
-      setError("两次输入的密码不一致。");
-      return;
-    }
-    setBusy(true);
-    try {
-      const endpoint = mode === "register" ? "/api/auth/register" : "/api/auth/login";
-      const res = await fetch(endpoint, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ username, password, remember }),
-      });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok) {
-        setError(typeof data.error === "string" ? data.error : "登录失败，请检查账号或密码。");
-        return;
-      }
-      await onSuccess({
-        user: data.user as AuthUser,
-        claimedHomesCount: typeof data.claimedHomesCount === "number" ? data.claimedHomesCount : 0,
-      });
-    } catch {
-      setError("网络请求失败，请重试。");
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  function fillDemoOwner() {
-    setMode("login");
-    setUsername("admin");
-    setPassword("123456");
-    setError("");
-  }
-
-  const anyBusy = busy || judgeBusy;
+  const isZhihuReady = zhihuConfigured === true;
 
   return (
     <div
       className="auth-modal-backdrop"
       role="presentation"
       onClick={() => {
-        if (!anyBusy) onClose();
+        if (!judgeBusy) onClose();
       }}
     >
       <div
@@ -149,15 +103,13 @@ export function AuthModal({
             <span className="auth-modal-eyebrow">
               {options.actionLabel ? `继续：${options.actionLabel}` : "看山家装 · 云端同步"}
             </span>
-            <h2 id="auth-modal-title">
-              {mode === "register" ? "免费注册并继续" : "登录保存方案并继续"}
-            </h2>
+            <h2 id="auth-modal-title">登录保存方案并继续</h2>
           </div>
           <button
             type="button"
             className="auth-modal-close"
             aria-label="关闭登录弹窗"
-            disabled={anyBusy}
+            disabled={judgeBusy}
             data-testid="auth-modal-close"
             onClick={onClose}
           >
@@ -170,169 +122,69 @@ export function AuthModal({
             "登录后将自动认领当前浏览器的体验房屋并云端同步，你的设计进度不会丢失。"}
         </p>
 
-        {/* 评委一键独立沙盒体验：零注册、零冲突、自动认领当前正在编辑的匿名房屋并原位续跑 */}
-        <div
-          className="auth-modal-judge-box"
-          style={{
-            background: "linear-gradient(135deg, rgba(14,165,233,0.08) 0%, rgba(16,185,129,0.08) 100%)",
-            border: "1px solid rgba(14,165,233,0.28)",
-            borderRadius: 12,
-            padding: "10px 12px",
-            marginBottom: 12,
-            display: "flex",
-            flexDirection: "column",
-            gap: 6,
-          }}
-        >
-          <button
-            type="button"
-            className="btn-pill primary large auth-modal-submit"
-            disabled={anyBusy}
-            data-testid="auth-modal-judge-btn"
-            onClick={() => void handleJudgeSandbox()}
-          >
-            {judgeBusy ? "正在生成独立沙盒…" : "评委一键隔离体验（独立沙盒，不串数据）"}
-          </button>
-          <span className="muted tiny" style={{ lineHeight: 1.4 }}>
-            自动分配专属 judge_* 临时沙盒并保留你正在编辑的方案，多位评委同时评测互不干扰。
+        {/* 1. 知乎账号一键登录（已配置时亮蓝主按钮；未配置时温和禁用 + 原位提示，不跳离当前工作台） */}
+        <div className={`login-zhihu-block auth-modal-zhihu-box${isZhihuReady ? " is-ready" : " is-pending"}`}>
+          {isZhihuReady ? (
+            <a
+              className="btn-pill large auth-modal-submit login-zhihu-primary"
+              href={`/api/auth/zhihu/start?next=${encodeURIComponent(currentPath)}`}
+              data-testid="auth-modal-zhihu"
+              data-zhihu-configured="true"
+            >
+              <span className="zhihu-icon inverted" aria-hidden="true">知</span>
+              <span>知乎账号一键登录</span>
+            </a>
+          ) : (
+            <button
+              type="button"
+              className="btn-pill large auth-modal-submit login-zhihu-pending"
+              disabled
+              aria-disabled="true"
+              data-testid="auth-modal-zhihu"
+              data-zhihu-configured={zhihuConfigured === false ? "false" : "pending"}
+            >
+              <span className="zhihu-icon" aria-hidden="true">知</span>
+              <span>知乎账号一键登录</span>
+              <span className="login-zhihu-badge">待配置</span>
+            </button>
+          )}
+          <span className="muted tiny login-zhihu-sub" data-testid="auth-modal-zhihu-hint">
+            {isZhihuReady
+              ? "知乎官方 OAuth 实名登录，自动认领当前方案并跨设备同步。"
+              : "知乎 OAuth 待配置官方凭证，请点击下方一键独立沙盒继续体验"}
           </span>
         </div>
 
-        <div className="auth-modal-tabs" role="tablist">
+        {/* 2. ⚡ 一键开启独立体验沙盒（免费解锁全部功能）— 原位调用 judge-session 并续跑 onAuthed() */}
+        <div className="login-judge-banner auth-modal-judge-box">
           <button
             type="button"
-            role="tab"
-            aria-selected={mode === "login"}
-            data-testid="auth-modal-tab-login"
-            onClick={() => {
-              setMode("login");
-              setError("");
-            }}
+            className={`btn-pill ${isZhihuReady ? "ghost" : "primary"} large auth-modal-submit`}
+            disabled={judgeBusy}
+            data-testid="auth-modal-judge-btn"
+            onClick={() => void handleJudgeSandbox()}
           >
-            账号密码登录
+            {judgeBusy ? "正在开启独立体验沙盒…" : "⚡ 一键开启独立体验沙盒（免费解锁全部功能）"}
           </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={mode === "register"}
-            data-testid="auth-modal-tab-register"
-            onClick={() => {
-              setMode("register");
-              setError("");
-            }}
-          >
-            快速注册新账号
-          </button>
+          <span className="muted tiny login-judge-hint">
+            免密秒进 · 自动分配专属 judge_* 沙盒并保留你正在编辑的方案，多位评委并发互不干扰。
+          </span>
         </div>
 
-        <form className="auth-modal-form" onSubmit={(e) => void handleSubmit(e)}>
-          <input
-            type="text"
-            name="username"
-            autoComplete="username"
-            required
-            maxLength={32}
-            value={username}
-            onChange={(e) => setUsername(e.target.value)}
-            placeholder="请输入账号 / 用户名（3–32 位）"
-            aria-label="用户名"
-            data-testid="auth-modal-username"
-          />
-          <input
-            type="password"
-            name="password"
-            autoComplete={mode === "register" ? "new-password" : "current-password"}
-            required
-            maxLength={128}
-            value={password}
-            onChange={(e) => setPassword(e.target.value)}
-            placeholder="请输入密码（6 位以上）"
-            aria-label="密码"
-            data-testid="auth-modal-password"
-          />
-          {mode === "register" && (
-            <input
-              type="password"
-              name="confirmPassword"
-              autoComplete="new-password"
-              required
-              maxLength={128}
-              value={confirmPass}
-              onChange={(e) => setConfirmPass(e.target.value)}
-              placeholder="请再次确认密码"
-              aria-label="确认密码"
-              data-testid="auth-modal-confirm"
-            />
-          )}
+        {error && (
+          <p className="login-alert error" role="alert" data-testid="auth-modal-error">
+            {error}
+          </p>
+        )}
 
-          <label className="auth-modal-remember">
-            <input type="checkbox" checked={remember} onChange={(e) => setRemember(e.target.checked)} />
-            <span>记住登录状态（30 天免重登）</span>
-          </label>
-
-          {error && (
-            <p className="login-alert error" role="alert" data-testid="auth-modal-error">
-              {error}
-            </p>
-          )}
-
-          <button
-            type="submit"
-            className="btn-pill primary large auth-modal-submit"
-            disabled={anyBusy}
-            data-testid="auth-modal-submit"
+        <div className="auth-modal-footer-actions auth-modal-factory-footer">
+          <a
+            className="auth-modal-factory-link"
+            href="/login?tab=factory"
+            data-testid="auth-modal-factory-link"
           >
-            {busy ? "正在处理…" : mode === "register" ? "注册并立即继续 →" : "登录并立即继续 →"}
-          </button>
-        </form>
-
-        <div className="auth-modal-footer-actions">
-          {SHOW_DEV_DEMO_FILL && mode === "login" && (
-            <button
-              type="button"
-              className="login-demo-fill small"
-              data-testid="auth-modal-demo-fill"
-              onClick={fillDemoOwner}
-            >
-              本地开发快捷填入（admin / 123456）
-            </button>
-          )}
-          <div className="auth-modal-secondary-row">
-            {zhihuConfigured === true ? (
-              <a
-                className="btn-pill ghost small"
-                href={`/api/auth/zhihu/start?next=${encodeURIComponent(currentPath)}`}
-                data-testid="auth-modal-zhihu"
-              >
-                <span className="zhihu-icon" aria-hidden="true">知</span>
-                <span>知乎登录</span>
-              </a>
-            ) : (
-              <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
-                <button
-                  type="button"
-                  className="btn-pill ghost small"
-                  disabled
-                  aria-disabled="true"
-                  data-testid="auth-modal-zhihu"
-                  data-zhihu-configured="false"
-                  style={{ opacity: 0.55, cursor: "not-allowed" }}
-                >
-                  <span className="zhihu-icon" aria-hidden="true">知</span>
-                  <span>知乎登录（暂未开放）</span>
-                </button>
-                <span className="muted tiny" data-testid="auth-modal-zhihu-hint">
-                  知乎 OAuth 暂未开放，请用一键评委体验或账号登录
-                </span>
-              </div>
-            )}
-            <a
-              className="link-btn tiny"
-              href={`/login?next=${encodeURIComponent(currentPath)}`}
-            >
-              完整登录页（含评委/工厂入口）→
-            </a>
-          </div>
+            佛山合作工厂员工（2B）？前往工厂工作台登录 →
+          </a>
         </div>
       </div>
     </div>

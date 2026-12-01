@@ -8,6 +8,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import test from "node:test";
+import { createAuthSession, registerUser } from "../src/lib/auth";
 import { db, SCHEMA_VERSION } from "../src/lib/db";
 import { DEMO_FACTORY_PASS, ensureDemoFactoryAccounts } from "../src/lib/factoryAuth";
 import { buildRfqs, snapshotRfq } from "../src/lib/home/rfq";
@@ -125,11 +126,21 @@ test("Factory registration creates org + owner + signs in and returns exact /api
   const authMe = await authMeRes.json();
   assert.equal(authMe.factory?.id, body.factory.id);
 
-  // 普通业主（admin / 123456）访问 /api/factory/me 返回 403；未登录返回 401
+  // 普通业主无法通过密码登录 /api/auth/login（返回 403），且已登录的普通 2C 业主访问 /api/factory/me 返回 403；未登录返回 401
   const unauthMe = await factoryMeGET(new Request("http://localhost/api/factory/me"));
   assert.equal(unauthMe.status, 401);
-  const adminCookie = await signInCookie("admin", "123456");
-  const ownerMe = await factoryMeGET(new Request("http://localhost/api/factory/me", { headers: { cookie: adminCookie } }));
+  const blockedAdminLogin = await loginPOST(
+    new Request("http://localhost/api/auth/login", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ username: "admin", password: "123456" }),
+    }),
+  );
+  assert.equal(blockedAdminLogin.status, 403);
+  const plainOwner = registerUser("plain_c_owner_fp", "Password2026!");
+  assert.equal(plainOwner.ok, true);
+  const ownerCookie = `kanshan_auth=${createAuthSession(plainOwner.ok ? plainOwner.user.id : "", false).token}`;
+  const ownerMe = await factoryMeGET(new Request("http://localhost/api/factory/me", { headers: { cookie: ownerCookie } }));
   assert.equal(ownerMe.status, 403);
 });
 

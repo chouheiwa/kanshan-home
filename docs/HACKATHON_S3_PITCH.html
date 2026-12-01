@@ -654,7 +654,7 @@
           <tr>
             <td><strong>3. 完成度</strong></td>
             <td><span class="badge green">25%</span></td>
-            <td>全栈可运行：<strong>Next.js 16.4.6 + React 19.3.1</strong> + Three.js WebGL + SQLite WAL（<code>schemaVersion: 16</code>）+ 3 角色 RBAC &amp; 跨厂隔离 + <strong>评委一键隔离体验（<code>judge-session</code> 不受匿名额度限制、自带独立示范屋与排产单）</strong> + 演示工厂成员/档案/内置报价只读 403 守卫 + 5 分钟 Docker 部署；<code>npm audit --omit=dev</code> <strong>0 vulnerabilities</strong>，<strong>440/440 单元测试 + 21/21 桌面/移动 E2E 全绿</strong>。</td>
+            <td>全栈可运行：<strong>Next.js 16.4.6 + React 19.3.1</strong> + Three.js WebGL + SQLite WAL（<code>schemaVersion: 16</code>）+ <strong>2C 业主仅知乎 OAuth + 一键独立评委沙盒（彻底移除 2C 账号密码与共享 admin，后端强返 403）</strong> + <strong>2B 佛山合作工厂独立账号密码 3 角色 RBAC &amp; 跨厂隔离</strong> + 演示工厂成员/档案/内置报价只读 403 守卫 + 5 分钟 Docker 部署；<code>npm audit --omit=dev</code> <strong>0 vulnerabilities</strong>，<strong>440/440 单元测试 + 21/21 桌面/移动 E2E 全绿</strong>。</td>
           </tr>
           <tr>
             <td><strong>4. 体验与设计</strong></td>
@@ -737,7 +737,10 @@
 
     <!-- 8. JUDGE ACCOUNTS, 8-STEP DEMO & VIDEO STORYBOARD -->
     <section class="page-break">
-      <h2>八、评委开箱体验账号表（公网直达）、真实边界声明与 180 秒路演节奏</h2>
+      <h2>八、评委开箱体验入口（2C 知乎/沙盒 · 2B 工厂 RBAC）、真实边界声明与 180 秒路演节奏</h2>
+      <p style="font-size: 12px; color: #475569; margin: 0 0 10px;">
+        <strong>账号体系收敛</strong>：2C 业主端彻底移除账号密码与共享 <code>admin</code>（后端 API 强返 <code>403</code>），仅保留 <strong>知乎账号一键登录（OAuth 2.0）</strong> + <strong>一键独立评委沙盒</strong>（接入官方凭证后知乎登录自动为主入口，升级绑定自动迁移沙盒方案）；账号密码与 3 角色 RBAC 严格仅限 <strong>2B 佛山合作工厂</strong>。
+      </p>
       <table>
         <thead>
           <tr>
@@ -749,9 +752,15 @@
         </thead>
         <tbody>
           <tr>
-            <td><span class="badge blue">评委首推</span> 一键隔离体验</td>
+            <td><span class="badge blue">2C 主入口</span> 知乎 OAuth 登录</td>
+            <td><code>https://kanshanhome.chouheiwa.top/login</code></td>
+            <td>知乎账号一键授权</td>
+            <td>接入官方 OAuth 凭证后自动为主按钮；从 <code>judge_*</code> 沙盒升级绑定知乎时自动迁移全部房屋方案</td>
+          </tr>
+          <tr>
+            <td><span class="badge blue">2C 评委首推</span> 一键独立沙盒</td>
             <td><code>https://kanshanhome.chouheiwa.top/login</code><br/>（或弹窗 / 演示第 7 步）</td>
-            <td>一键生成 <code>judge_*</code></td>
+            <td>一键生成 <code>judge_*</code>（免密）</td>
             <td><strong>不受匿名额度限制</strong>、自带独立示范屋 + 专属排产单 + 自动触发真实大模型与行内绿标数值校验，多评委并发零冲突</td>
           </tr>
           <tr>
@@ -761,20 +770,20 @@
             <td>体验第 3 步定制柜开料、第 5 步日照、第 6 步水电 X-Ray、第 7 步回放+真实 AI、第 8 步反向回流知乎与双边闭环</td>
           </tr>
           <tr>
-            <td><span class="badge green">佛山 A 厂</span> 厂长 (owner)</td>
-            <td><code>https://kanshanhome.chouheiwa.top/factory</code></td>
+            <td><span class="badge green">2B 佛山 A 厂</span> 厂长 (owner)</td>
+            <td><code>https://kanshanhome.chouheiwa.top/login?tab=factory</code></td>
             <td><code>foshan_boss</code> / <code>Foshan2026!</code></td>
             <td>交互式 CNC 套料、国内直发单（<code>ord_muyu_cn_04</code>）共存、工厂 AI 25% 毛利试算、推进并一键「重置演示阶段」（成员/档案/内置报价只读 403 保护）</td>
           </tr>
           <tr>
-            <td><span class="badge amber">佛山 A 厂</span> 报价/拆单员</td>
-            <td><code>https://kanshanhome.chouheiwa.top/factory</code></td>
+            <td><span class="badge amber">2B 佛山 A 厂</span> 报价/拆单员</td>
+            <td><code>https://kanshanhome.chouheiwa.top/login?tab=factory</code></td>
             <td><code>foshan_quote</code> / <code>foshan_prod</code><br/>（<code>Foshan2026!</code>）</td>
             <td>验证精确 RBAC 403 拦截；拆单员推进工序后，业主端免刷新每 5 秒自动同步亮灯（工厂侧同步 15 秒自动轮询+手动刷新）</td>
           </tr>
           <tr>
-            <td><span class="badge amber">佛山 B 厂</span> 跨厂隔离验证</td>
-            <td><code>https://kanshanhome.chouheiwa.top/factory</code></td>
+            <td><span class="badge amber">2B 佛山 B 厂</span> 跨厂隔离验证</td>
+            <td><code>https://kanshanhome.chouheiwa.top/login?tab=factory</code></td>
             <td><code>foshan_b_boss</code> / <code>Foshan2026!</code></td>
             <td>3 秒验证多租户硬隔离：顺德 B 厂完全不可见南海 A 厂任何询价单、报价或排产批次</td>
           </tr>

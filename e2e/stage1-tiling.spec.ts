@@ -1,12 +1,12 @@
 import fs from "node:fs";
 import { expect, test } from "@playwright/test";
 import { trackPageErrors } from "./helpers";
-import { createHomeInContext, loginAsAdmin } from "./helpers/auth";
+import { createHomeInContext, loginAsOwnerSandbox } from "./helpers/auth";
 
 test("integrated Stage 1 (2D/PDF/DXF) & Native Tiling E2E: TilingPanel optimize/save -> PlanTools 2D/PDF -> ExportView DXF/PDF/Tiling BOM", async ({ page }) => {
   const errors = trackPageErrors(page);
 
-  await loginAsAdmin(page);
+  await loginAsOwnerSandbox(page);
   const { home, design } = await createHomeInContext(page, {
     name: "[E2E] Stage1 + Tiling 集成验证屋",
     market: "SG",

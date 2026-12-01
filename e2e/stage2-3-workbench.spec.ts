@@ -1,12 +1,12 @@
 import fs from "node:fs";
 import { expect, test } from "@playwright/test";
 import { trackPageErrors } from "./helpers";
-import { createHomeInContext, loginAsAdmin } from "./helpers/auth";
+import { createHomeInContext, loginAsOwnerSandbox } from "./helpers/auth";
 
 test("integrated Stage 2 (3D cutaway, Heating/MEP BOM, Quote/Contract Audit) & Stage 3 (Custom Cabinet Studio + persistence) E2E", async ({ page }) => {
   const errors = trackPageErrors(page);
 
-  await loginAsAdmin(page);
+  await loginAsOwnerSandbox(page);
   const { home, design } = await createHomeInContext(page, {
     name: "[E2E] Stage2+3 全屋集成验证屋",
     market: "SG",

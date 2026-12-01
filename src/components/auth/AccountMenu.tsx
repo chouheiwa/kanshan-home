@@ -2,7 +2,7 @@
 
 // 全站统一顶栏账号胶囊：挂载于 /、/h/[id]、/homes/new、/d/[id]、/e/[id]、/help。
 // - 未登录：显示清晰的「登录保存」按钮（工作台内带“未登录 · 云端同步”轻提示）；
-// - 临时评委账号（judge_*）：清晰标识「临时体验」徽章并提供切换/绑定正式账号入口；
+// - 临时评委账号（judge_*）：清晰标识「临时体验」徽章并提供前往知乎账号登录绑定并迁移当前方案的入口；
 // - 已登录：显示用户名胶囊、工厂工作台入口（若是工厂成员）与退出按钮（退出后自动刷新页面数据）。
 import { useEffect, useState } from "react";
 import { useAuth } from "./AuthProvider";
@@ -45,7 +45,7 @@ export function AccountMenu({
           onClick={() =>
             openAuthModal({
               actionLabel: "登录云端保存",
-              reason: "免费登录后，当前浏览器的体验房屋将自动认领至你的账号，支持跨设备同步与完整 AI/导出功能。",
+              reason: "通过知乎登录或一键独立体验沙盒后，当前浏览器的体验房屋将自动认领至你的专属空间，支持云端同步与完整 AI/导出功能。",
             })
           }
         >
@@ -83,7 +83,7 @@ export function AccountMenu({
           <a
             href={loginHref}
             className="account-judge-badge"
-            title="当前为评委临时体验账号，点击可切换或注册正式账号"
+            title="当前为评委独立体验沙盒，点击可前往知乎账号登录绑定并自动迁移当前方案"
             data-testid="account-judge-badge"
           >
             临时体验

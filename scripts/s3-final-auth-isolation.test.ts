@@ -24,6 +24,8 @@ import {
   decodeZhihuStateCookie,
   encodeZhihuStateCookie,
   getPersistedOAuthFallbackSecret,
+  handleZhihuCallback,
+  ZHIHU_STATE_COOKIE,
 } from "../src/lib/zhihuOAuth";
 
 import { POST as judgeSessionPOST } from "../src/app/api/auth/judge-session/route";
@@ -57,7 +59,7 @@ async function signInCookie(username: string, password: string, ip = "198.51.100
   return (res.headers.get("set-cookie") ?? "").split(";")[0];
 }
 
-test("P0-4 & P1-4: registerUser blocks reserved judge_<8-hex> prefix while permitting normal usernames", async () => {
+test("P0-4 & P1-4: registerUser blocks reserved judge_<8-hex> prefix & 2C /api/auth/register returns 403", async () => {
   const blocked1 = registerUser("judge_1234abcd", "Password123!");
   assert.equal(blocked1.ok, false);
   if (!blocked1.ok) {
@@ -65,6 +67,7 @@ test("P0-4 & P1-4: registerUser blocks reserved judge_<8-hex> prefix while permi
     assert.match(blocked1.error, /保留前缀/);
   }
 
+  // Public 2C /api/auth/register is strictly disabled (403)
   const blockedApi = await registerPOST(
     new Request("http://localhost/api/auth/register", {
       method: "POST",
@@ -72,16 +75,16 @@ test("P0-4 & P1-4: registerUser blocks reserved judge_<8-hex> prefix while permi
       body: JSON.stringify({ username: "JUDGE_deadbeef", password: "Password123!" }),
     }),
   );
-  assert.equal(blockedApi.status, 400);
-  const blockedBody = (await blockedApi.json()) as { error: string };
-  assert.match(blockedBody.error, /保留前缀/);
+  assert.equal(blockedApi.status, 403);
+  const blockedBody = (await blockedApi.json()) as { error: string; code?: string };
+  assert.equal(blockedBody.code, "OWNER_PASSWORD_REGISTER_DISABLED");
 
-  // Non-reserved judge-like username still allowed
+  // Non-reserved judge-like username still allowed in internal helper (for 2B factory registration)
   const okReg = registerUser("judge_reviewer_ok", "Password123!");
   assert.equal(okReg.ok, true);
 });
 
-test("P0-4: judge-session claims anonymous homes from kanshan_sid & register/login migrate judge_* homes to formal user", async () => {
+test("P0-4: judge-session claims anonymous homes, 2C password login/register blocked (403), & Zhihu OAuth migrates judge_* homes seamlessly", async () => {
   const prevSandbox = process.env.SANDBOX_MODE;
   process.env.SANDBOX_MODE = "1";
   try {
@@ -95,7 +98,7 @@ test("P0-4: judge-session claims anonymous homes from kanshan_sid & register/log
       ownerSid: anonSid,
     });
 
-    // 2. Clicking "评委一键隔离体验" calls POST /api/auth/judge-session carrying kanshan_sid
+    // 2. Clicking "一键开启独立体验沙盒" calls POST /api/auth/judge-session carrying kanshan_sid
     const judgeRes = await judgeSessionPOST(
       new Request("http://localhost/api/auth/judge-session", {
         method: "POST",
@@ -130,8 +133,8 @@ test("P0-4: judge-session claims anonymous homes from kanshan_sid & register/log
     assert.equal(reloadedAnon?.userId, judgeJson.user.id);
     assert.equal(reloadedAnon?.ownerSid, undefined);
 
-    // 3. Judge upgrades to a formal account via /api/auth/register -> ALL judge homes migrate!
-    const regRes = await registerPOST(
+    // 3. 2C password registration & non-factory 2C password login both return 403 without touching judge homes
+    const regBlocked = await registerPOST(
       new Request("http://localhost/api/auth/register", {
         method: "POST",
         headers: {
@@ -142,74 +145,70 @@ test("P0-4: judge-session claims anonymous homes from kanshan_sid & register/log
         body: JSON.stringify({ username: "formal_upgraded_01", password: "Password123!" }),
       }),
     );
-    assert.equal(regRes.status, 201);
-    const formalCookie = (regRes.headers.get("set-cookie") ?? "").split(";")[0];
-    const regJson = (await regRes.json()) as {
-      user: { id: string };
-      claimedHomesCount: number;
-      migratedHomesCount: number;
-    };
-    assert.equal(regJson.migratedHomesCount, 2, "Both claimed anon home and cloned judge demo home must migrate");
-    assert.equal(regJson.claimedHomesCount, 2);
+    assert.equal(regBlocked.status, 403);
+    assert.equal(((await regBlocked.json()) as { code?: string }).code, "OWNER_PASSWORD_REGISTER_DISABLED");
+    assert.equal((await store.loadHome(judgeJson.homeId))?.userId, judgeJson.user.id);
 
-    // Formal user owns both homes and can read them
-    assert.equal((await store.loadHome(anonHome.home.id))?.userId, regJson.user.id);
-    assert.equal((await store.loadHome(judgeJson.homeId))?.userId, regJson.user.id);
-    const readAsFormal = await homeGET(
+    const ownerLoginBlocked = await loginPOST(
+      new Request("http://localhost/api/auth/login", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          cookie: judgeCookie,
+          "x-forwarded-for": "198.51.100.24",
+        },
+        body: JSON.stringify({ username: "admin", password: "123456" }),
+      }),
+    );
+    assert.equal(ownerLoginBlocked.status, 403);
+    assert.equal(((await ownerLoginBlocked.json()) as { code?: string }).code, "OWNER_PASSWORD_LOGIN_DISABLED");
+    assert.equal(ownerLoginBlocked.headers.get("set-cookie"), null);
+    assert.equal((await store.loadHome(judgeJson.homeId))?.userId, judgeJson.user.id);
+
+    // 4. Judge upgrades to formal Zhihu OAuth account -> ALL judge homes (claimed anon + cloned demo) migrate!
+    const env = {
+      ZHIHU_OAUTH_APP_ID: "test_zhihu_app",
+      ZHIHU_OAUTH_APP_SECRET: "test_zhihu_secret",
+      ZHIHU_OAUTH_REDIRECT_URI: "https://kanshan.local/api/auth/zhihu/callback",
+      ZHIHU_OAUTH_STATE_SECRET: "unit-test-zhihu-migrate-secret",
+    };
+    const state = crypto.randomBytes(16).toString("hex");
+    const stateCookie = encodeZhihuStateCookie(state, "/", Date.now(), env);
+    const mockFetch: typeof fetch = async (input) => {
+      const url = String(input);
+      if (url.includes("token")) {
+        return Response.json({ access_token: "tok_zhihu_migrate" });
+      }
+      return Response.json({ id: "zh_judge_upgrade_01", name: "知乎正式业主" });
+    };
+    const zhihuCbRes = await handleZhihuCallback(
+      new Request(`https://kanshan.local/api/auth/zhihu/callback?code=ok_code&state=${state}`, {
+        headers: { cookie: `${ZHIHU_STATE_COOKIE}=${stateCookie}; ${judgeCookie}` },
+      }),
+      mockFetch,
+      env,
+    );
+    assert.equal(zhihuCbRes.status, 302);
+    assert.equal(zhihuCbRes.headers.get("location"), "/?claimed=2", "Both claimed anon home and cloned judge demo home must migrate");
+    const zhihuCookie = (zhihuCbRes.headers.get("set-cookie") ?? "")
+      .split(",")
+      .map((s) => s.trim())
+      .find((s) => s.startsWith("kanshan_auth="))
+      ?.split(";")[0];
+    assert.ok(zhihuCookie, "Zhihu OAuth callback must issue kanshan_auth cookie");
+
+    const upgradedAnon = await store.loadHome(anonHome.home.id);
+    const upgradedJudgeHome = await store.loadHome(judgeJson.homeId);
+    assert.ok(upgradedAnon?.userId && upgradedAnon.userId !== judgeJson.user.id);
+    assert.equal(upgradedJudgeHome?.userId, upgradedAnon?.userId);
+
+    const readAsZhihu = await homeGET(
       new Request(`http://localhost/api/homes/${judgeJson.homeId}`, {
-        headers: { cookie: formalCookie },
+        headers: { cookie: zhihuCookie! },
       }),
       { params: Promise.resolve({ id: judgeJson.homeId }) },
     );
-    assert.equal(readAsFormal.status, 200);
-
-    // 4. Another judge logs into an existing formal account -> homes migrate on login too!
-    const judge2Res = await judgeSessionPOST(
-      new Request("http://localhost/api/auth/judge-session", {
-        method: "POST",
-        headers: { "Content-Type": "application/json", "x-forwarded-for": "198.51.100.23" },
-        body: JSON.stringify({}),
-      }),
-    );
-    assert.equal(judge2Res.status, 201);
-    const judge2Cookie = (judge2Res.headers.get("set-cookie") ?? "").split(";")[0];
-    const judge2Json = (await judge2Res.json()) as { homeId: string; user: { id: string } };
-
-    // Rejected factory login must NOT migrate judge2's homes
-    const rejectedFacLogin = await loginPOST(
-      new Request("http://localhost/api/auth/login", {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          cookie: judge2Cookie,
-          "x-forwarded-for": "198.51.100.24",
-        },
-        body: JSON.stringify({
-          username: "formal_upgraded_01",
-          password: "Password123!",
-          requireFactory: true,
-        }),
-      }),
-    );
-    assert.equal(rejectedFacLogin.status, 403);
-    assert.equal((await store.loadHome(judge2Json.homeId))?.userId, judge2Json.user.id);
-
-    // Valid owner login migrates judge2's home to formal_upgraded_01
-    const loginMigrate = await loginPOST(
-      new Request("http://localhost/api/auth/login", {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          cookie: judge2Cookie,
-          "x-forwarded-for": "198.51.100.25",
-        },
-        body: JSON.stringify({ username: "formal_upgraded_01", password: "Password123!" }),
-      }),
-    );
-    assert.equal(loginMigrate.status, 200);
-    const loginJson = (await loginMigrate.json()) as { migratedHomesCount: number };
-    assert.equal(loginJson.migratedHomesCount, 1);
-    assert.equal((await store.loadHome(judge2Json.homeId))?.userId, regJson.user.id);
+    assert.equal(readAsZhihu.status, 200);
   } finally {
     if (prevSandbox === undefined) delete process.env.SANDBOX_MODE;
     else process.env.SANDBOX_MODE = prevSandbox;
@@ -577,17 +576,21 @@ test("P1-4: Zhihu OAuth fallback HMAC secret is cryptographically random, persis
 test("P0-4, P0-6, P1-3 & P1-4: Static contracts for AuthModal, LoginPage, Factory UI, Nginx, Docker/Env & entrypoint", () => {
   const root = process.cwd();
 
-  // AuthModal
+  // AuthModal (2C converged: Zhihu OAuth + 1-Click Sandbox ONLY, zero password inputs or admin/123456)
   const authModalSrc = fs.readFileSync(path.join(root, "src/components/auth/AuthModal.tsx"), "utf8");
-  assert.ok(authModalSrc.includes("评委一键隔离体验（独立沙盒，不串数据）"));
+  assert.ok(authModalSrc.includes("知乎账号一键登录"));
+  assert.ok(authModalSrc.includes("⚡ 一键开启独立体验沙盒（免费解锁全部功能）"));
   assert.ok(authModalSrc.includes("/api/auth/judge-session"));
   assert.ok(authModalSrc.includes("/api/auth/zhihu/status"));
-  assert.ok(authModalSrc.includes("知乎 OAuth 暂未开放，请用一键评委体验或账号登录"));
-  assert.ok(authModalSrc.includes('process.env.NODE_ENV !== "production"'));
+  assert.ok(authModalSrc.includes("知乎 OAuth 待配置官方凭证，请点击下方一键独立沙盒继续体验"));
+  assert.ok(authModalSrc.includes("佛山合作工厂员工（2B）？前往工厂工作台登录 →"));
+  assert.ok(!authModalSrc.includes('type="password"'));
+  assert.ok(!authModalSrc.includes("123456"));
 
   // LoginPage
   const loginSrc = fs.readFileSync(path.join(root, "src/components/home/LoginPage.tsx"), "utf8");
   assert.ok(!loginSrc.includes("forceNewJudge: Boolean(user)"), "LoginPage must not overwrite formal user session automatically");
+  assert.ok(!loginSrc.includes("123456"), "LoginPage must not contain 2C admin/123456");
 
   // FactoryPortal (15s visibility-aware polling, manual refresh, error state)
   const portalSrc = fs.readFileSync(path.join(root, "src/components/home/FactoryPortal.tsx"), "utf8");

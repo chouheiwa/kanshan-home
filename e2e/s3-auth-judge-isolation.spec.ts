@@ -79,8 +79,12 @@ test.describe("S3 Auth, Multi-Judge Isolation & Copilot/Reverse-UGC UX", () => {
       const authModal = page.getByTestId("auth-modal");
       await expect(authModal).toBeVisible();
       await expect(page.getByTestId("auth-modal-reason")).toBeVisible();
-      await expect(page.getByTestId("auth-modal-username")).toBeVisible();
-      await expect(page.getByTestId("auth-modal-submit")).toBeVisible();
+      await expect(page.getByTestId("auth-modal-zhihu")).toBeVisible();
+      await expect(page.getByTestId("auth-modal-zhihu-hint")).toBeVisible();
+      await expect(page.getByTestId("auth-modal-judge-btn")).toBeVisible();
+      await expect(page.getByTestId("auth-modal-factory-link")).toHaveAttribute("href", "/login?tab=factory");
+      await expect(authModal.locator('input[type="password"]')).toHaveCount(0);
+      await expect(authModal.locator("input")).toHaveCount(0);
       await page.getByTestId("auth-modal-close").click();
       await expect(authModal).toBeHidden();
 

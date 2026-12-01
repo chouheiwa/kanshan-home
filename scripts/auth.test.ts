@@ -6,12 +6,14 @@ process.env.RATE_LIMIT = "0";
 
 import { db, SCHEMA_VERSION } from "../src/lib/db";
 import * as auth from "../src/lib/auth";
+import { DEMO_FACTORY_PASS, ensureDemoFactoryAccounts } from "../src/lib/factoryAuth";
 import { POST as loginPOST } from "../src/app/api/auth/login/route";
 import { POST as registerPOST } from "../src/app/api/auth/register/route";
+import { POST as factoryRegisterPOST } from "../src/app/api/factory/auth/register/route";
 import { POST as logoutPOST } from "../src/app/api/auth/logout/route";
 import { GET as meGET } from "../src/app/api/auth/me/route";
 
-test("Migration v13 & default admin/123456 authentication use salted scrypt hashes", () => {
+test("Migration v13 & password hashing helper use salted scrypt hashes", () => {
   const conn = db();
   assert.equal(Number(conn.prepare("PRAGMA user_version").get()?.user_version), SCHEMA_VERSION);
   assert.ok(SCHEMA_VERSION >= 13);
@@ -57,28 +59,57 @@ test("registerUser validates input, rejects duplicates, and authenticates new us
   assert.equal(authed?.username, "owner01");
 });
 
-test("auth API routes: login -> me -> logout lifecycle and safeNextPath protection", async () => {
+test("auth API routes: 2C password login/register blocked (403), 2B factory login/register/me/logout 100% working, and safeNextPath protection", async () => {
+  ensureDemoFactoryAccounts();
+
   // 错误密码返回 401
   const badRes = await loginPOST(
     new Request("http://localhost/api/auth/login", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ username: "admin", password: "bad" }),
+      body: JSON.stringify({ username: "foshan_boss", password: "bad" }),
     }),
   );
   assert.equal(badRes.status, 401);
 
-  // admin / 123456 登录成功并种 HttpOnly Cookie
-  const okRes = await loginPOST(
+  // 非工厂 2C 账号（如 admin）禁止通过账号密码登录 -> 403 且绝不签发 Cookie
+  const ownerBlockedRes = await loginPOST(
     new Request("http://localhost/api/auth/login", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ username: "admin", password: "123456", remember: true }),
     }),
   );
+  assert.equal(ownerBlockedRes.status, 403);
+  assert.equal(ownerBlockedRes.headers.get("set-cookie"), null);
+  const ownerBlockedBody = (await ownerBlockedRes.json()) as { code?: string; error?: string };
+  assert.equal(ownerBlockedBody.code, "OWNER_PASSWORD_LOGIN_DISABLED");
+
+  // 2C 账号密码注册接口禁止 -> 403 且绝不签发 Cookie
+  const regBlockedRes = await registerPOST(
+    new Request("http://localhost/api/auth/register", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ username: "tester_home", password: "password123" }),
+    }),
+  );
+  assert.equal(regBlockedRes.status, 403);
+  assert.equal(regBlockedRes.headers.get("set-cookie"), null);
+  const regBlockedBody = (await regBlockedRes.json()) as { code?: string; error?: string };
+  assert.equal(regBlockedBody.code, "OWNER_PASSWORD_REGISTER_DISABLED");
+
+  // 2B 佛山合作工厂账号登录成功并种 HttpOnly Cookie
+  const okRes = await loginPOST(
+    new Request("http://localhost/api/auth/login", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ username: "foshan_boss", password: DEMO_FACTORY_PASS, remember: true }),
+    }),
+  );
   assert.equal(okRes.status, 200);
-  const body = (await okRes.json()) as { user: auth.AuthUser };
-  assert.equal(body.user.username, "admin");
+  const body = (await okRes.json()) as { user: auth.AuthUser; factory: { id: string } | null };
+  assert.equal(body.user.username, "foshan_boss");
+  assert.ok(body.factory?.id, "2B factory login must return factory summary");
   const setCookie = okRes.headers.get("set-cookie") ?? "";
   assert.match(setCookie, /kanshan_auth=/);
   assert.match(setCookie, /HttpOnly/i);
@@ -88,7 +119,7 @@ test("auth API routes: login -> me -> logout lifecycle and safeNextPath protecti
   const meRes = await meGET(new Request("http://localhost/api/auth/me", { headers: { cookie: cookiePair } }));
   assert.equal(meRes.status, 200);
   const me = (await meRes.json()) as { user: auth.AuthUser | null };
-  assert.equal(me.user?.username, "admin");
+  assert.equal(me.user?.username, "foshan_boss");
 
   // POST /api/auth/logout 销毁会话并清空 Cookie
   const outRes = await logoutPOST(new Request("http://localhost/api/auth/logout", { method: "POST", headers: { cookie: cookiePair } }));
@@ -99,16 +130,21 @@ test("auth API routes: login -> me -> logout lifecycle and safeNextPath protecti
   const meAfter = await meGET(new Request("http://localhost/api/auth/me", { headers: { cookie: cookiePair } }));
   assert.equal(((await meAfter.json()) as { user: auth.AuthUser | null }).user, null);
 
-  // 注册接口返回 201 并自动登录
-  const regRes = await registerPOST(
-    new Request("http://localhost/api/auth/register", {
+  // 2B 工厂入驻注册接口（/api/factory/auth/register）保持 201 完整可用
+  const facRegRes = await factoryRegisterPOST(
+    new Request("http://localhost/api/factory/auth/register", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ username: "tester_home", password: "password123" }),
+      body: JSON.stringify({
+        factoryName: "佛山顺德·测试定制厂",
+        city: "佛山顺德",
+        username: "tester_factory_boss",
+        password: "Password2026!",
+      }),
     }),
   );
-  assert.equal(regRes.status, 201);
-  assert.match(regRes.headers.get("set-cookie") ?? "", /kanshan_auth=/);
+  assert.equal(facRegRes.status, 201);
+  assert.match(facRegRes.headers.get("set-cookie") ?? "", /kanshan_auth=/);
 
   // 防开放重定向校验
   assert.equal(auth.safeNextPath("/h/abc123"), "/h/abc123");

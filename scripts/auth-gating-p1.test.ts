@@ -483,19 +483,34 @@ test("P1-2.4 & P1-3.1: L1 strong gating (share, gallery, accept quote, review, g
   assert.ok(home.id);
 });
 
-test("P1-3.2 & Scope Guardrails: Fake Phone/Google removed, all demo quick-logins preserved, AccountMenu mounted across 6 pages", () => {
+test("P1-3.2 & Scope Guardrails: 2C converged to Zhihu + Judge Sandbox (zero 2C password/admin/fake OAuth), 2B Factory 4 roles intact, AccountMenu mounted across 6 pages", () => {
   const root = process.cwd();
   const loginSrc = fs.readFileSync(path.join(root, "src/components/home/LoginPage.tsx"), "utf8");
-  // Fake Phone tab & Google button removed
+  // Fake Phone tab, Google button, and 2C admin/123456 quick-fill removed
   assert.ok(!loginSrc.includes("tabPhone"), "Fake phone tab should be removed from LoginPage.tsx");
   assert.ok(!loginSrc.includes("GoogleIcon"), "Fake GoogleIcon should be removed from LoginPage.tsx");
   assert.ok(!loginSrc.includes("Google 继续"), "Fake Google button copy should be removed from LoginPage.tsx");
   assert.ok(!loginSrc.includes("手机号登录"), "Fake phone login copy should be removed from LoginPage.tsx");
+  assert.ok(!loginSrc.includes("123456"), "Shared 2C admin/123456 quick-fill must be removed from LoginPage.tsx");
+  assert.ok(!loginSrc.includes("/api/auth/register"), "2C owner registration endpoint must be removed from LoginPage.tsx");
 
-  // Demo quick-login entries MUST remain intact
-  assert.ok(loginSrc.includes("admin") && loginSrc.includes("123456"), "admin/123456 quick-fill must be preserved");
+  // 2C Zhihu OAuth + 1-click isolated judge sandbox + 4 Foshan 2B factory role quick-fills MUST remain intact
+  assert.ok(loginSrc.includes("login-zhihu-btn"), "Zhihu OAuth button must be present");
   assert.ok(loginSrc.includes("judge-session-btn"), "1-click isolated judge session button must be preserved");
-  assert.ok(loginSrc.includes("foshan_boss") && loginSrc.includes("foshan_quote") && loginSrc.includes("foshan_prod"), "3 Foshan factory role quick-fills must be preserved");
+  assert.ok(
+    loginSrc.includes("foshan_boss") &&
+      loginSrc.includes("foshan_quote") &&
+      loginSrc.includes("foshan_prod") &&
+      loginSrc.includes("foshan_b_boss"),
+    "4 Foshan factory role quick-fills must be preserved",
+  );
+
+  const authModalSrc = fs.readFileSync(path.join(root, "src/components/auth/AuthModal.tsx"), "utf8");
+  assert.ok(!authModalSrc.includes('type="password"'), "AuthModal must have zero password inputs");
+  assert.ok(!authModalSrc.includes("123456"), "AuthModal must not contain admin/123456");
+  assert.ok(authModalSrc.includes("auth-modal-zhihu"), "AuthModal must contain Zhihu OAuth button");
+  assert.ok(authModalSrc.includes("auth-modal-judge-btn"), "AuthModal must contain 1-click judge sandbox button");
+  assert.ok(authModalSrc.includes("/login?tab=factory"), "AuthModal must link to 2B factory portal");
 
   const factoryPortalSrc = fs.readFileSync(path.join(root, "src/components/home/FactoryPortal.tsx"), "utf8");
   for (const role of ["foshan_boss", "foshan_quote", "foshan_prod", "foshan_b_boss"]) {

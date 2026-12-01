@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
 import { trackPageErrors } from "./helpers";
-import { createHomeInContext, loginAsAdmin } from "./helpers/auth";
+import { createHomeInContext, loginAsOwnerSandbox } from "./helpers/auth";
 
 // Minimal valid 1×1 PNG for showroom texture cropper E2E verification
 const TINY_PNG_BUFFER = Buffer.from(
@@ -12,7 +12,7 @@ test("Stage 9 E2E: Global Undo/Redo (button + keyboard), Canvas Direct Manipulat
   const errors = trackPageErrors(page);
 
   // Create a clean editable test home & place a sofa inside authenticated browser context
-  await loginAsAdmin(page);
+  await loginAsOwnerSandbox(page);
   const { home, design } = await createHomeInContext(page, {
     name: "[E2E] Stage 9 Direct UX Studio",
     market: "SG",

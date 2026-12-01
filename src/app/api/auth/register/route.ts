@@ -1,41 +1,14 @@
-import { createAuthSession, isJudgeUser, registerUser, resolveAuthSession, withAuthCookie } from "@/lib/auth";
-import { object } from "@/lib/home/importPlan";
-import { claimAnonymousHomesForUser, migrateJudgeHomesToUser } from "@/lib/home/store";
+// POST /api/auth/register — 2C 业主端已禁用账号密码注册（仅保留知乎 OAuth 与一键评委沙盒；2B 工厂请走 POST /api/factory/auth/register）
 import { LIMITS, clientKey, limited } from "@/lib/rateLimit";
-import { readBody } from "@/lib/requestBody";
-import { readSessionId } from "@/lib/session";
 
 export async function POST(req: Request) {
   const blocked = limited([LIMITS.auth, clientKey(req)]);
   if (blocked) return blocked;
-  let body: Record<string, unknown>;
-  try {
-    body = object(JSON.parse((await readBody(req, 4096)).toString("utf8")));
-  } catch {
-    return Response.json({ error: "Invalid request." }, { status: 400 });
-  }
-  const username = typeof body.username === "string" ? body.username : "";
-  const password = typeof body.password === "string" ? body.password : "";
-  const displayName = typeof body.displayName === "string" ? body.displayName : undefined;
-  const remember = body.remember === true;
-
-  const prevUser = resolveAuthSession(req);
-  const res = registerUser(username, password, displayName);
-  if (!res.ok) {
-    return Response.json({ error: res.error }, { status: res.status });
-  }
-  const sid = readSessionId(req);
-  const anonClaimed = sid ? claimAnonymousHomesForUser(sid, res.user.id) : 0;
-  const migratedHomesCount =
-    prevUser && isJudgeUser(prevUser) && prevUser.id !== res.user.id
-      ? migrateJudgeHomesToUser(prevUser.id, res.user.id)
-      : 0;
-  const claimedHomesCount = anonClaimed + migratedHomesCount;
-  const { token } = createAuthSession(res.user.id, remember);
-  return withAuthCookie(
-    Response.json({ user: res.user, factory: null, claimedHomesCount, migratedHomesCount }, { status: 201 }),
-    token,
-    remember,
-    req,
+  return Response.json(
+    {
+      error: "业主端仅支持知乎登录或一键独立体验沙盒，不支持独立账号密码注册；佛山工厂入驻请使用 2B 工厂注册入口",
+      code: "OWNER_PASSWORD_REGISTER_DISABLED",
+    },
+    { status: 403, headers: { "Cache-Control": "no-store" } },
   );
 }

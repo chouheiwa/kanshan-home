@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import { expect, test } from "@playwright/test";
 import { trackPageErrors } from "./helpers";
-import { createHomeInContext, loginAsAdmin } from "./helpers/auth";
+import { createHomeInContext, loginAsOwnerSandbox } from "./helpers/auth";
 
 test.describe("Option A Workbench & Phase II E2E (Stages 5, 6, 7, 8)", () => {
   test("desktop (1280px & 1440px): Option A shell (top bar <= 52px, left rail, collapsible drawer, floating copilot) + Stages 5–8 + ExportView CAD menu & Share Privacy", async ({
@@ -9,7 +9,7 @@ test.describe("Option A Workbench & Phase II E2E (Stages 5, 6, 7, 8)", () => {
   }) => {
     const errors = trackPageErrors(page);
 
-    await loginAsAdmin(page);
+    await loginAsOwnerSandbox(page);
     // Create isolated test home on sg-hdb-4rm inside authenticated browser context
     const { home, design } = await createHomeInContext(page, {
       name: "[E2E] Phase II 全屋工作台验证",
@@ -224,7 +224,7 @@ test.describe("Option A Workbench & Phase II E2E (Stages 5, 6, 7, 8)", () => {
     page,
   }) => {
     const errors = trackPageErrors(page);
-    await loginAsAdmin(page);
+    await loginAsOwnerSandbox(page);
     const { home } = await createHomeInContext(page, {
       name: "[E2E] Phase II Mobile",
       market: "SG",

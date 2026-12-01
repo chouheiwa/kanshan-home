@@ -27,7 +27,9 @@ SANDBOX_MODE=1
 TRUST_PROXY=1
 AUTH_COOKIE_SECURE=1
 
-# Override default admin password in production (never leave default 123456 in non-sandbox deploys)
+# Internal seed hash override (2C password login & registration are strictly disabled with HTTP 403;
+# 2C owners authenticate exclusively via Zhihu OAuth 2.0 + 1-Click Judge Sandbox, while username/password
+# is strictly enforced for active 2B Foshan factory members only)
 AUTH_DEFAULT_PASS=change-me-strong-password
 
 # Scale per-IP rate limits for shared office/venue Wi-Fi (e.g. 3x during live hackathon judging)
@@ -95,7 +97,7 @@ Expected HTTP `200` response (zero secrets, zero PII):
 4. Environment Variables:
    - `NEXT_PUBLIC_SITE_URL=https://kanshanhome.chouheiwa.top`
    - `SANDBOX_MODE=1`, `TRUST_PROXY=1`, `AUTH_COOKIE_SECURE=1`, `RATE_LIMIT_SCALE=3`, `KANSHAN_DB=/app/data/kanshan.db`
-   - `AUTH_DEFAULT_PASS` (custom production password for `admin`)
+   - `AUTH_DEFAULT_PASS` (optional internal seed override; note 2C password login/register is hard-disabled with HTTP 403 — 2C uses Zhihu OAuth + Judge Sandbox only, 2B factories use factory RBAC credentials)
    - `LLM_BASE_URL`, `LLM_API_KEY`, `LLM_MODEL`
    - `ZHIHU_DAILY_ZHIDA_BUDGET=80`, `DAILY_LLM_BUDGET=500`
    - `ZHIHU_ACCESS_SECRET` (and optional `ZHIHU_OAUTH_*`)
@@ -181,6 +183,10 @@ AI agent chat (`/api/designs/[id]/chat`) uses Server-Sent Events (SSE). Bufferin
 
 Run this 2-minute smoke test before sharing `https://kanshanhome.chouheiwa.top` with S3 judges:
 
+- [ ] **2C Auth Convergence & 2B-Only Password Enforcement**:
+  - Open `https://kanshanhome.chouheiwa.top/login` (2C Owner tab) and confirm **ZERO username/password inputs** — only **Zhihu OAuth** + **1-Click Isolated Judge Sandbox**.
+  - Confirm `POST /api/auth/register` returns HTTP `403` (`OWNER_PASSWORD_REGISTER_DISABLED`) and non-factory `POST /api/auth/login` returns HTTP `403` (`OWNER_PASSWORD_LOGIN_DISABLED`) without issuing any session cookie.
+  - Confirm `/login?tab=factory` (2B Foshan Factory portal) retains full factory password login (`foshan_boss`, `foshan_quote`, `foshan_prod`, `foshan_b_boss`) and 2B factory registration (`POST /api/factory/auth/register`).
 - [ ] **One-Click Isolated Judge Sessions (`POST /api/auth/judge-session`)**:
   - Open `https://kanshanhome.chouheiwa.top/login` (or click the Judge Sandbox CTA in `AuthModal` / Demo Step 7) in two separate incognito windows (Judge A & Judge B).
   - Confirm `GET /api/auth/me` returns two distinct `judge_<hex>` usernames, two distinct cloned `homeId`s, two dedicated Foshan orders (`ord_judge_<hex>`), and full immunity from anonymous visitor quotas.

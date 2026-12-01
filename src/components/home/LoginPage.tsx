@@ -1,7 +1,8 @@
 "use client";
 
 // Modern Kujiale / Coohom Pure-White Tech Login Page (2-Column Architectural Showcase + Minimal White Card)
-// Supports Homeowner Login/Register + Zhihu OAuth probe + Foshan B2B Factory Login/Registration + 1-click Judge Quick-Fill
+// 2C Homeowner: Zhihu OAuth + 1-Click Isolated Judge Sandbox ONLY (zero 2C username/password or registration)
+// 2B Foshan Factory: Full username/password login, 2B factory registration & 4-role demo quick-fill
 import { useEffect, useState, type FormEvent } from "react";
 import type { AuthUser } from "@/lib/auth";
 import type { FactoryRole } from "@/lib/factoryAuth";
@@ -40,87 +41,111 @@ const COPY = {
   roleOwner: { en: "Homeowner", "zh-Hans": "业主登录", "zh-Hant": "業主登入", ja: "オーナー" },
   roleFactory: { en: "Foshan Factory", "zh-Hans": "佛山合作工厂", "zh-Hant": "佛山合作工廠", ja: "仏山提携工場" },
   ownerTitle: { en: "Sign in to your home studio", "zh-Hans": "登录你的房屋工作台", "zh-Hant": "登入你的房屋工作台", ja: "住まいスタジオにログイン" },
-  registerTitle: { en: "Create your home studio account", "zh-Hans": "注册你的房屋工作台", "zh-Hant": "註冊你的房屋工作台", ja: "アカウントを作成" },
-  ownerSub: { en: "Sync your floor plans, 3D layouts & factory quotes", "zh-Hans": "同步你的户型方案、3D 摆放与工厂回价单", "zh-Hant": "同步你的戶型方案、3D 擺放與工廠回價單", ja: "間取り・3D 配置・工場見積をまとめて同期" },
-  userPlaceholder: { en: "Username or account", "zh-Hans": "请输入账号 / 用户名", "zh-Hant": "請輸入帳號 / 使用者名稱", ja: "アカウント / ユーザー名" },
-  passPlaceholder: { en: "Password", "zh-Hans": "请输入密码", "zh-Hant": "請輸入密碼", ja: "パスワード" },
-  confirmPlaceholder: { en: "Confirm password", "zh-Hans": "请再次输入密码", "zh-Hant": "請再次輸入密碼", ja: "パスワード（確認）" },
-  showPass: { en: "Show password", "zh-Hans": "显示密码", "zh-Hant": "顯示密碼", ja: "パスワードを表示" },
-  hidePass: { en: "Hide password", "zh-Hans": "隐藏密码", "zh-Hant": "隱藏密碼", ja: "パスワードを隠す" },
-  remember: { en: "Keep me signed in", "zh-Hans": "记住登录状态", "zh-Hant": "記住登入狀態", ja: "ログイン状態を保持" },
-  forgot: { en: "Forgot password?", "zh-Hans": "忘记密码？", "zh-Hant": "忘記密碼？", ja: "パスワードを忘れた方" },
-  forgotNotice: {
-    en: "Demo environment default account: admin / 123456. Contact workspace admin to reset custom passwords.",
-    "zh-Hans": "当前环境默认体验账号为 admin / 123456；自建账号重置请联系管理员。",
-    "zh-Hant": "當前環境預設體驗帳號為 admin / 123456；自建帳號重設請聯絡管理員。",
-    ja: "デモ環境の初期アカウントは admin / 123456 です。",
+  ownerSub: {
+    en: "Zhihu OAuth real-name sign-in · Cloud sync for 3D plans, landed costs & factory quotes",
+    "zh-Hans": "业主端采用知乎账号一键登录，云端同步户型方案、3D 摆放与佛山工厂回价单",
+    "zh-Hant": "業主端採用知乎帳號一鍵登入，雲端同步戶型方案、3D 擺放與佛山工廠回價單",
+    ja: "知乎 OAuth ログインで間取り・3D 配置・工場見積をクラウド同期",
   },
-  submitLogin: { en: "Sign in & open my homes →", "zh-Hans": "登录并进入我的房屋 →", "zh-Hant": "登入並進入我的房屋 →", ja: "ログインしてマイホームへ →" },
-  submitRegister: { en: "Create account & enter →", "zh-Hans": "注册并进入我的房屋 →", "zh-Hant": "註冊並進入我的房屋 →", ja: "登録してはじめる →" },
-  submitting: { en: "Signing in…", "zh-Hans": "正在登录…", "zh-Hant": "正在登入…", ja: "ログイン中…" },
-  orQuick: { en: "Or continue with", "zh-Hans": "或使用第三方账号登录", "zh-Hant": "或使用第三方帳號登入", ja: "または外部アカウントでログイン" },
-  zhihu: { en: "Sign in with Zhihu", "zh-Hans": "知乎账号登录", "zh-Hant": "知乎帳號登入", ja: "知乎でログイン" },
+  zhihuPrimaryBtn: {
+    en: "Sign in with Zhihu",
+    "zh-Hans": "知乎账号一键登录",
+    "zh-Hant": "知乎帳號一鍵登入",
+    ja: "知乎アカウントでログイン",
+  },
+  zhihuPendingBadge: {
+    en: "Pending OAuth Keys",
+    "zh-Hans": "待接入凭证",
+    "zh-Hant": "待接入憑證",
+    ja: "認証キー待ち",
+  },
+  zhihuReadySub: {
+    en: "Official Zhihu OAuth 2.0 real-name sign-in · Automatically migrates your sandbox homes",
+    "zh-Hans": "知乎官方 OAuth 2.0 实名登录，绑定后自动同步并保留沙盒中的全部房屋方案",
+    "zh-Hant": "知乎官方 OAuth 2.0 實名登入，綁定後自動同步並保留沙盒中的全部房屋方案",
+    ja: "知乎公式 OAuth 2.0 実名ログイン（サンドボックス内のプランを自動移行）",
+  },
+  zhihuPendingSub: {
+    en: "Automatically enabled once official Zhihu OAuth credentials are configured — use the 1-Click Isolated Sandbox below.",
+    "zh-Hans": "接入知乎官方 OAuth 凭证后自动启用，当前请使用下方一键独立体验沙盒",
+    "zh-Hant": "接入知乎官方 OAuth 憑證後自動啟用，目前請使用下方一鍵獨立體驗沙盒",
+    ja: "知乎公式 OAuth 認証情報の設定後に自動有効化されます。現在は下のワンクリック独立体験サンドボックスをご利用ください。",
+  },
   zhihuUnconfiguredNotice: {
-    en: "Zhihu OAuth adapter is installed and ready (set ZHIHU_OAUTH_APP_ID / SECRET / REDIRECT_URI in .env.local to enable). Meanwhile, use the 1-click judge demo account admin / 123456 below.",
-    "zh-Hans": "知乎 OAuth 2.0 适配层已就绪（当前未配置 ZHIHU_OAUTH_* 环境变量）。评委可直接点击下方一键填入 admin / 123456，或切至「佛山合作工厂」体验三角色演示账号。",
-    "zh-Hant": "知乎 OAuth 2.0 適配層已就緒（目前未設定 ZHIHU_OAUTH_* 環境變數）。評委可直接點擊下方一鍵填入 admin / 123456 登入體驗。",
-    ja: "知乎 OAuth 2.0 アダプタは導入済みです（環境変数 ZHIHU_OAUTH_* 未設定）。下の admin / 123456 ワンクリック入力ですぐにログインできます。",
+    en: "Zhihu OAuth credentials are not configured on this server yet. Please use the 1-Click Isolated Sandbox below to start immediately.",
+    "zh-Hans": "当前环境尚未配置知乎官方 OAuth 凭证。请直接点击下方「评委 / 体验官一键独立沙盒（免密隔离）」立即体验全流程。",
+    "zh-Hant": "目前環境尚未設定知乎官方 OAuth 憑證。請直接點擊下方「評委 / 體驗官一鍵獨立沙盒（免密隔離）」立即體驗全流程。",
+    ja: "この環境では知乎 OAuth 認証情報が未設定です。下のワンクリック独立体験サンドボックスからすぐにお試しいただけます。",
   },
   zhihuErrorNotice: {
-    en: "Zhihu OAuth sign-in did not complete (your Zhihu account may not have phone/real-name verification completed, or the upstream authorization expired). Use the 1-click Isolated Judge Session below to start immediately.",
-    "zh-Hans": "知乎授权登录未能完成（可能是当前知乎账号尚未实名/未绑定手机号，或授权状态已过期）。建议直接点击下方「评委一键生成独立体验账号（数据完全隔离）」秒进体验。",
-    "zh-Hant": "知乎授權登入未能完成（可能是目前知乎帳號尚未實名/未綁定手機號，或授權狀態已過期）。建議直接點擊下方「評委一鍵生成獨立體驗帳號（資料完全隔離）」立即體驗。",
-    ja: "知乎 OAuth ログインが完了しませんでした（実名・携帯番号未連携または認証期限切れの可能性があります）。下の「審査員ワンクリック独立体験アカウント」をご利用ください。",
+    en: "Zhihu OAuth sign-in did not complete (account verification or authorization expired). Use the 1-Click Isolated Sandbox below to start immediately.",
+    "zh-Hans": "知乎授权登录未能完成（可能是当前知乎账号尚未实名/未绑定手机号，或授权状态已过期）。建议直接点击下方「评委 / 体验官一键独立沙盒（免密隔离）」秒进体验。",
+    "zh-Hant": "知乎授權登入未能完成（可能是目前知乎帳號尚未實名/未綁定手機號，或授權狀態已過期）。建議直接點擊下方「評委 / 體驗官一鍵獨立沙盒（免密隔離）」立即體驗。",
+    ja: "知乎 OAuth ログインが完了しませんでした。下のワンクリック独立体験サンドボックスをご利用ください。",
   },
   zhihuUnverifiedNotice: {
-    en: "Zhihu authorization could not verify real-name / phone binding on this account. Click the 1-click Isolated Judge Session button below to get a private cloned SG Tengah HDB studio immediately.",
-    "zh-Hans": "知乎授权未通过：当前知乎账号可能尚未完成实名或手机号绑定。请直接点击下方「评委一键生成独立体验账号（数据完全隔离）」，无需绑定即可立即体验全流程。",
-    "zh-Hant": "知乎授權未通過：目前知乎帳號可能尚未完成實名或手機號綁定。請直接點擊下方「評委一鍵生成獨立體驗帳號（資料完全隔離）」立即體驗。",
-    ja: "この知乎アカウントは実名・電話番号未認証のためログインできませんでした。下の「審査員ワンクリック独立体験アカウント」からすぐにお試しいただけます。",
+    en: "Zhihu authorization could not verify real-name / phone binding on this account. Use the 1-Click Isolated Sandbox below immediately.",
+    "zh-Hans": "知乎授权未通过：当前知乎账号可能尚未完成实名或手机号绑定。请直接点击下方「评委 / 体验官一键独立沙盒（免密隔离）」，无需绑定即可立即体验全流程。",
+    "zh-Hant": "知乎授權未通過：目前知乎帳號可能尚未完成實名或手機號綁定。請直接點擊下方「評委 / 體驗官一鍵獨立沙盒（免密隔離）」立即體驗。",
+    ja: "この知乎アカウントは実名・電話番号未認証のためログインできませんでした。下のワンクリック独立体験サンドボックスをご利用ください。",
   },
   zhihuStateNotice: {
-    en: "Zhihu sign-in session expired or state check failed. Please retry Zhihu sign-in or use the 1-click Isolated Judge Session below.",
-    "zh-Hans": "知乎登录状态校验已过期或失效，请重试知乎登录，或直接点击下方「评委一键生成独立体验账号（数据完全隔离）」进入工作台。",
-    "zh-Hant": "知乎登入狀態校驗已過期或失效，請重試知乎登入，或直接點擊下方「評委一鍵生成獨立體驗帳號（資料完全隔離）」進入工作台。",
-    ja: "知乎ログインの検証期限が切れました。再度お試しいただくか、下のワンクリック独立体験アカウントをご利用ください。",
+    en: "Zhihu sign-in session expired or state check failed. Please retry Zhihu sign-in or use the 1-Click Isolated Sandbox below.",
+    "zh-Hans": "知乎登录状态校验已过期或失效，请重试知乎登录，或直接点击下方「评委 / 体验官一键独立沙盒（免密隔离）」进入工作台。",
+    "zh-Hant": "知乎登入狀態校驗已過期或失效，請重試知乎登入，或直接點擊下方「評委 / 體驗官一鍵獨立沙盒（免密隔離）」進入工作台。",
+    ja: "知乎ログインの検証期限が切れました。再試行するか、下のワンクリック独立体験サンドボックスをご利用ください。",
   },
   zhihuDeniedNotice: {
-    en: "Zhihu authorization was cancelled. You can retry anytime or use the 1-click Isolated Judge Session below.",
-    "zh-Hans": "你已取消知乎授权登录。可随时重试，或直接点击下方「评委一键生成独立体验账号（数据完全隔离）」进入工作台。",
-    "zh-Hant": "你已取消知乎授權登入。可隨時重試，或直接點擊下方「評委一鍵生成獨立體驗帳號（資料完全隔離）」進入工作台。",
-    ja: "知乎ログインがキャンセルされました。再試行するか、下のワンクリック独立体験アカウントをご利用ください。",
+    en: "Zhihu authorization was cancelled. You can retry anytime or use the 1-Click Isolated Sandbox below.",
+    "zh-Hans": "你已取消知乎授权登录。可随时重试，或直接点击下方「评委 / 体验官一键独立沙盒（免密隔离）」进入工作台。",
+    "zh-Hant": "你已取消知乎授權登入。可隨時重試，或直接點擊下方「評委 / 體驗官一鍵獨立沙盒（免密隔離）」進入工作台。",
+    ja: "知乎ログインがキャンセルされました。再試行するか、下のワンクリック独立体験サンドボックスをご利用ください。",
+  },
+  sandboxDivider: {
+    en: "Or start instantly without credentials",
+    "zh-Hans": "评委 / 体验官免密极速通道",
+    "zh-Hant": "評委 / 體驗官免密極速通道",
+    ja: "審査員・体験者向け即時サンドボックス",
   },
   judgeSessionBtn: {
-    en: "1-Click Isolated Judge Session (Private Workspace)",
-    "zh-Hans": "评委一键生成独立体验账号（数据完全隔离）",
-    "zh-Hant": "評委一鍵生成獨立體驗帳號（資料完全隔離）",
-    ja: "審査員ワンクリック独立体験アカウント（完全分離）",
+    en: "⚡ 1-Click Isolated Judge / Reviewer Sandbox (Passwordless)",
+    "zh-Hans": "⚡ 评委 / 体验官一键独立沙盒（免密隔离）",
+    "zh-Hant": "⚡ 評委 / 體驗官一鍵獨立沙盒（免密隔離）",
+    ja: "⚡ 審査員・体験者ワンクリック独立サンドボックス（パスワード不要）",
   },
   judgeSessionBusy: {
-    en: "Creating isolated judge workspace…",
-    "zh-Hans": "正在生成评委独立体验空间…",
-    "zh-Hant": "正在生成評委獨立體驗空間…",
+    en: "Creating isolated sandbox workspace…",
+    "zh-Hans": "正在生成独立体验沙盒空间…",
+    "zh-Hant": "正在生成獨立體驗沙盒空間…",
     ja: "独立体験ワークスペースを作成中…",
   },
   judgeSessionHint: {
-    en: "Each click creates a private judge_* account + cloned SG Tengah HDB 4-Room home + dedicated Foshan factory order — zero collision between concurrent judges.",
-    "zh-Hans": "每次点击自动创建独立账号 + 专属登加四房示范屋副本 + 独立佛山工厂排产单，多位评委并发零冲突",
-    "zh-Hant": "每次點擊自動建立獨立帳號 + 專屬登加四房示範屋副本 + 獨立佛山工廠排產單，多位評委並發零衝突",
-    ja: "クリックごとに専用アカウント・登加 HDB デモ複製・専用仏山工場オーダーを自動発行し、複数審査員の同時利用でも競合しません。",
+    en: "Creates a private judge_* workspace + cloned SG Tengah HDB 4-Room demo home + dedicated Foshan factory order — zero collision between concurrent judges.",
+    "zh-Hans": "每次点击自动创建独立 judge_* 空间 + 专属登加四房示范屋副本 + 独立佛山工厂排产单，多位评委并发零冲突",
+    "zh-Hant": "每次點擊自動建立獨立 judge_* 空間 + 專屬登加四房示範屋副本 + 獨立佛山工廠排產單，多位評委並發零衝突",
+    ja: "クリックごとに専用 judge_* 空間・登加 HDB デモ複製・専用仏山工場オーダーを発行し、複数審査員の同時利用でも競合しません。",
   },
-  noAccount: { en: "New here? ", "zh-Hans": "还没有账号？", "zh-Hant": "還沒有帳號？", ja: "アカウントをお持ちでないですか？" },
-  registerNow: { en: "Create an account", "zh-Hans": "立即注册", "zh-Hant": "立即註冊", ja: "新規登録" },
-  haveAccount: { en: "Already have an account? ", "zh-Hans": "已有账号？", "zh-Hant": "已有帳號？", ja: "すでにアカウントをお持ちですか？" },
-  backToLogin: { en: "Sign in", "zh-Hans": "返回登录", "zh-Hant": "返回登入", ja: "ログインへ戻る" },
-  orTryPrefix: { en: ", or ", "zh-Hans": "，也可以先 ", "zh-Hant": "，也可以先 ", ja: "、または " },
+  tryDemoPrefix: { en: "Or ", "zh-Hans": "免登录先 ", "zh-Hant": "免登入先 ", ja: "ログインなしで " },
   tryDemoInline: { en: "explore the SG 4-Room demo home", "zh-Hans": "体验新加坡 4-Room 示范屋", "zh-Hant": "體驗新加坡 4-Room 示範屋", ja: "シンガポール 4-Room デモを体験" },
+  factorySwitchLink: {
+    en: "Foshan Factory Portal (2B) →",
+    "zh-Hans": "佛山合作工厂员工（2B）登录 →",
+    "zh-Hant": "佛山合作工廠員工（2B）登入 →",
+    ja: "仏山提携工場（2B）ログイン →",
+  },
   privacyFooter: {
     en: "Privacy: Cross-border B2B tenant isolation — homeowner PII is strictly redacted from factory portals",
     "zh-Hans": "隐私保护：跨境 B2B 实名认证与租户隔离，工厂端严禁接触业主姓名、电话与地址",
     "zh-Hant": "隱私保護：跨境 B2B 實名認證與租戶隔離，工廠端嚴禁接觸業主姓名、電話與地址",
     ja: "プライバシー保護：B2B テナント分離により工場側へ個人情報は非公開",
   },
-  demoFill: { en: "Quick-fill Owner (admin / 123456)", "zh-Hans": "一键填入业主演示账号：admin / 123456", "zh-Hant": "一鍵填入業主示範帳號：admin / 123456", ja: "デモアカウント入力 (admin / 123456)" },
+  // 2B Foshan Factory tab copy (kept 100% intact)
+  userPlaceholder: { en: "Factory account username", "zh-Hans": "请输入工厂账号 / 用户名", "zh-Hant": "請輸入工廠帳號 / 使用者名稱", ja: "工場アカウント / ユーザー名" },
+  passPlaceholder: { en: "Password", "zh-Hans": "请输入密码", "zh-Hant": "請輸入密碼", ja: "パスワード" },
+  confirmPlaceholder: { en: "Confirm password", "zh-Hans": "请再次输入密码", "zh-Hant": "請再次輸入密碼", ja: "パスワード（確認）" },
+  showPass: { en: "Show password", "zh-Hans": "显示密码", "zh-Hant": "顯示密碼", ja: "パスワードを表示" },
+  hidePass: { en: "Hide password", "zh-Hans": "隐藏密码", "zh-Hant": "隱藏密碼", ja: "パスワードを隠す" },
+  submitting: { en: "Signing in…", "zh-Hans": "正在登录…", "zh-Hant": "正在登入…", ja: "ログイン中…" },
   factoryTitle: { en: "Foshan Factory Portal", "zh-Hans": "佛山合作工厂工作台", "zh-Hant": "佛山合作工廠工作台", ja: "仏山提携工場ポータル" },
   factoryRegTitle: { en: "Register your Foshan Factory", "zh-Hans": "合作工厂入驻注册", "zh-Hant": "合作工廠入駐註冊", ja: "提携工場を新規登録" },
   factorySub: {
@@ -156,12 +181,28 @@ const COPY = {
     "zh-Hant": "請登入以查看你的私有方案，登入後將自動返回原頁面。",
     ja: "非公開プランを表示するにはログインしてください。ログイン後、元のページへ自動的に戻ります。",
   },
+  judgeUpgradeZhihu: {
+    en: "Bind Zhihu account to keep sandbox designs permanently",
+    "zh-Hans": "绑定知乎账号，永久保存当前沙盒方案",
+    "zh-Hant": "綁定知乎帳號，永久儲存目前沙盒方案",
+    ja: "知乎アカウント連携でサンドボックス設計を永久保存",
+  },
+  judgeUpgradePending: {
+    en: "Zhihu OAuth binding activates automatically once official credentials are configured (all sandbox designs migrate seamlessly).",
+    "zh-Hans": "接入知乎官方 OAuth 凭证后，可在此一键绑定知乎账号并自动迁移当前沙盒中的全部房屋方案。",
+    "zh-Hant": "接入知乎官方 OAuth 憑證後，可在此一鍵綁定知乎帳號並自動遷移目前沙盒中的全部房屋方案。",
+    ja: "知乎公式 OAuth 認証情報の設定後、ここで連携するとサンドボックス内の設計が自動移行されます。",
+  },
 } as const;
 
 type CopyKey = keyof typeof COPY;
 
-function ZhihuIcon() {
-  return <span className="zhihu-icon" aria-hidden="true">知</span>;
+function ZhihuIcon({ inverted = false }: { inverted?: boolean }) {
+  return (
+    <span className={`zhihu-icon${inverted ? " inverted" : ""}`} aria-hidden="true">
+      知
+    </span>
+  );
 }
 
 function EyeIcon({ open }: { open: boolean }) {
@@ -200,6 +241,11 @@ const FACTORY_QUICK_ROLES: ReadonlyArray<{ id: string; username: string; label: 
     username: "foshan_prod",
     label: { en: "Production / CNC", "zh-Hans": "生产拆单员", "zh-Hant": "生產拆單員", ja: "生産・CNC担当" },
   },
+  {
+    id: "factory-b",
+    username: "foshan_b_boss",
+    label: { en: "Factory B Owner", "zh-Hans": "B 厂厂长（隔离）", "zh-Hant": "B 廠廠長（隔離）", ja: "B工場長（分離）" },
+  },
 ];
 
 export default function LoginPage({
@@ -225,25 +271,18 @@ export default function LoginPage({
   const [user, setUser] = useState<AuthUser | null>(initialUser);
   const [factoryInfo, setFactoryInfo] = useState(initialFactory ?? null);
   const [role, setRole] = useState<"owner" | "factory">(initialTab);
-  const [mode, setMode] = useState<"login" | "register">("login");
   const [factoryMode, setFactoryMode] = useState<"login" | "register">("login");
 
-  // Owner auth form
-  const [username, setUsername] = useState("");
-  const [password, setPassword] = useState("");
-  const [confirmPass, setConfirmPass] = useState("");
-  const [showPass, setShowPass] = useState(false);
-  const [remember, setRemember] = useState(true);
-
-  // Factory auth form
+  // 2B Factory auth form
   const [facUsername, setFacUsername] = useState("");
   const [facPassword, setFacPassword] = useState("");
   const [facConfirmPass, setFacConfirmPass] = useState("");
   const [facName, setFacName] = useState("");
   const [facCity, setFacCity] = useState("佛山顺德");
   const [facDisplayName, setFacDisplayName] = useState("");
+  const [showPass, setShowPass] = useState(false);
 
-  // Optional Zhihu OAuth status (probed live from /api/auth/zhihu/status)
+  // Zhihu OAuth live configuration status (probed from /api/auth/zhihu/status)
   const [zhihuOAuthReady, setZhihuOAuthReady] = useState(false);
   const [zhihuStatusChecked, setZhihuStatusChecked] = useState(false);
   const [zhihuParamNotice, setZhihuParamNotice] = useState<"unconfigured" | "error" | null>(() => {
@@ -273,7 +312,7 @@ export default function LoginPage({
 
   useEffect(() => {
     let live = true;
-    fetch("/api/auth/zhihu/status")
+    fetch("/api/auth/zhihu/status", { cache: "no-store" })
       .then((r) => (r.ok ? r.json() : null))
       .then((j: { configured?: boolean; enabled?: boolean } | null) => {
         if (!live) return;
@@ -290,36 +329,6 @@ export default function LoginPage({
     };
   }, []);
 
-  async function handleOwnerSubmit(e: FormEvent) {
-    e.preventDefault();
-    setError("");
-    setNotice("");
-    setZhihuParamNotice(null);
-    if (mode === "register" && password !== confirmPass) {
-      setError(c("mismatchPass"));
-      return;
-    }
-    setBusy(true);
-    try {
-      const endpoint = mode === "register" ? "/api/auth/register" : "/api/auth/login";
-      const res = await fetch(endpoint, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ username, password, remember }),
-      });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok) {
-        setError(typeof data.error === "string" ? data.error : c("errGeneric"));
-        return;
-      }
-      location.href = nextPath || "/";
-    } catch {
-      setError(c("errGeneric"));
-    } finally {
-      setBusy(false);
-    }
-  }
-
   async function handleFactoryLogin(e: FormEvent) {
     e.preventDefault();
     setError("");
@@ -332,7 +341,7 @@ export default function LoginPage({
         body: JSON.stringify({
           username: facUsername,
           password: facPassword,
-          remember,
+          remember: true,
           requireFactory: true,
         }),
       });
@@ -342,7 +351,6 @@ export default function LoginPage({
         return;
       }
       if (!data.factory) {
-        // 防御性清理：若意外签发了非工厂会话则立即登出清理 Cookie
         await fetch("/api/auth/logout", { method: "POST" }).catch(() => {});
         setError(c("notFactoryMember"));
         return;
@@ -374,7 +382,7 @@ export default function LoginPage({
           displayName: facDisplayName || undefined,
           username: facUsername,
           password: facPassword,
-          remember,
+          remember: true,
         }),
       });
       const data = await res.json().catch(() => ({}));
@@ -399,16 +407,6 @@ export default function LoginPage({
     } finally {
       setBusy(false);
     }
-  }
-
-  function fillOwnerDemo() {
-    setRole("owner");
-    setMode("login");
-    setUsername("admin");
-    setPassword("123456");
-    setError("");
-    setNotice("");
-    setZhihuParamNotice(null);
   }
 
   function fillFactoryDemo(u: string) {
@@ -447,14 +445,7 @@ export default function LoginPage({
     }
   }
 
-  function handleZhihuClick() {
-    setError("");
-    setNotice("");
-    // Always hit the server-side /api/auth/zhihu/start route:
-    // - If configured, it issues the HttpOnly CSRF state cookie and 302s to Zhihu OAuth.
-    // - If unconfigured, it cleanly 302s back to /login?zhihu_oauth=unconfigured where we show the notice.
-    location.href = `/api/auth/zhihu/start?next=${encodeURIComponent(nextPath || "/")}`;
-  }
+  const zhihuStartHref = `/api/auth/zhihu/start?next=${encodeURIComponent(nextPath || "/")}`;
 
   const zhihuErrorText =
     zhihuReason === "account_unverified"
@@ -568,6 +559,23 @@ export default function LoginPage({
                   <a className="btn-pill primary large login-submit" href={nextPath || "/"}>
                     {c("continueToApp")}
                   </a>
+                  {isJudgeAccount(user) && (
+                    zhihuOAuthReady ? (
+                      <a
+                        href={zhihuStartHref}
+                        className="btn-pill large login-submit login-zhihu-primary"
+                        data-testid="login-zhihu-btn"
+                        data-zhihu-configured="true"
+                      >
+                        <ZhihuIcon inverted />
+                        <span>{c("judgeUpgradeZhihu")}</span>
+                      </a>
+                    ) : (
+                      <p className="muted tiny login-zhihu-upgrade-hint" data-testid="login-zhihu-upgrade-hint">
+                        {c("judgeUpgradePending")}
+                      </p>
+                    )
+                  )}
                   <button
                     type="button"
                     className="btn-pill ghost"
@@ -606,9 +614,9 @@ export default function LoginPage({
                   </button>
                 </div>
               ) : (
-                <>
+                <div className="login-owner-converged" data-testid="owner-zhihu-only-card">
                   <div className="login-title-block">
-                    <h1>{mode === "register" ? c("registerTitle") : c("ownerTitle")}</h1>
+                    <h1>{c("ownerTitle")}</h1>
                     <p className="muted small">{c("ownerSub")}</p>
                   </div>
 
@@ -622,163 +630,83 @@ export default function LoginPage({
                     </p>
                   )}
 
-                  <div
-                    className="login-judge-banner"
-                    style={{
-                      background: "linear-gradient(135deg, rgba(14,165,233,0.08) 0%, rgba(16,185,129,0.08) 100%)",
-                      border: "1px solid rgba(14,165,233,0.28)",
-                      borderRadius: 12,
-                      padding: "12px 14px",
-                      marginBottom: 14,
-                      display: "flex",
-                      flexDirection: "column",
-                      gap: 8,
-                    }}
-                  >
+                  {error && <p className="login-alert error" role="alert">{error}</p>}
+
+                  {/* Primary CTA: Zhihu OAuth */}
+                  <div className={`login-zhihu-block${zhihuOAuthReady ? " is-ready" : " is-pending"}`}>
+                    {zhihuOAuthReady ? (
+                      <a
+                        href={zhihuStartHref}
+                        className="btn-pill large login-submit login-zhihu-primary"
+                        data-testid="login-zhihu-btn"
+                        data-zhihu-configured="true"
+                      >
+                        <ZhihuIcon inverted />
+                        <span>{c("zhihuPrimaryBtn")}</span>
+                      </a>
+                    ) : (
+                      <button
+                        type="button"
+                        className="btn-pill large login-submit login-zhihu-pending"
+                        data-testid="login-zhihu-btn"
+                        data-zhihu-configured={zhihuStatusChecked ? "false" : "pending"}
+                        disabled
+                        aria-disabled="true"
+                      >
+                        <ZhihuIcon />
+                        <span>{c("zhihuPrimaryBtn")}</span>
+                        <span className="login-zhihu-badge">{c("zhihuPendingBadge")}</span>
+                      </button>
+                    )}
+                    <span className="muted tiny login-zhihu-sub" data-testid="login-zhihu-subtitle">
+                      {zhihuOAuthReady ? c("zhihuReadySub") : c("zhihuPendingSub")}
+                    </span>
+                  </div>
+
+                  <div className="login-divider">
+                    <span>{c("sandboxDivider")}</span>
+                  </div>
+
+                  {/* Fallback CTA: 1-Click Isolated Judge / Reviewer Sandbox */}
+                  <div className="login-judge-banner">
                     <button
                       type="button"
-                      className="btn-pill primary large login-submit"
+                      className={`btn-pill ${zhihuOAuthReady ? "ghost" : "primary"} large login-submit`}
                       data-testid="judge-session-btn"
                       disabled={busy || judgeBusy}
                       onClick={() => void handleJudgeSession()}
                     >
                       {judgeBusy ? c("judgeSessionBusy") : c("judgeSessionBtn")}
                     </button>
-                    <span className="muted tiny" style={{ lineHeight: 1.45 }}>
+                    <span className="muted tiny login-judge-hint">
                       {c("judgeSessionHint")}
                     </span>
                   </div>
 
-                  <form className="login-form" onSubmit={(e) => void handleOwnerSubmit(e)}>
-                      <div className="login-input-wrap">
-                        <input
-                          name="username"
-                          type="text"
-                          autoComplete="username"
-                          required
-                          maxLength={32}
-                          value={username}
-                          onChange={(e) => setUsername(e.target.value)}
-                          placeholder={c("userPlaceholder")}
-                          aria-label={c("userPlaceholder")}
-                        />
-                      </div>
-
-                      <div className="login-input-wrap has-toggle">
-                        <input
-                          name="password"
-                          type={showPass ? "text" : "password"}
-                          autoComplete={mode === "register" ? "new-password" : "current-password"}
-                          required
-                          maxLength={128}
-                          value={password}
-                          onChange={(e) => setPassword(e.target.value)}
-                          placeholder={c("passPlaceholder")}
-                          aria-label={c("passPlaceholder")}
-                        />
-                        <button
-                          type="button"
-                          className="login-eye-btn"
-                          onClick={() => setShowPass((v) => !v)}
-                          aria-label={showPass ? c("hidePass") : c("showPass")}
-                        >
-                          <EyeIcon open={showPass} />
-                        </button>
-                      </div>
-
-                      {mode === "register" && (
-                        <div className="login-input-wrap">
-                          <input
-                            name="confirmPassword"
-                            type={showPass ? "text" : "password"}
-                            autoComplete="new-password"
-                            required
-                            maxLength={128}
-                            value={confirmPass}
-                            onChange={(e) => setConfirmPass(e.target.value)}
-                            placeholder={c("confirmPlaceholder")}
-                            aria-label={c("confirmPlaceholder")}
-                          />
-                        </div>
-                      )}
-
-                      <div className="login-util-row">
-                        <label className="login-remember">
-                          <input type="checkbox" checked={remember} onChange={(e) => setRemember(e.target.checked)} />
-                          <span>{c("remember")}</span>
-                        </label>
-                        {mode === "login" && (
-                          <button
-                            type="button"
-                            className="login-text-btn"
-                            onClick={() => { setError(""); setNotice(c("forgotNotice")); }}
-                          >
-                            {c("forgot")}
-                          </button>
-                        )}
-                      </div>
-
-                      {error && <p className="login-alert error" role="alert">{error}</p>}
-
-                      <button type="submit" className="btn-pill primary large login-submit" disabled={busy || judgeBusy}>
-                        {busy ? c("submitting") : mode === "register" ? c("submitRegister") : c("submitLogin")}
-                      </button>
-
-                      {mode === "login" && (
-                        <button type="button" className="login-demo-fill" onClick={fillOwnerDemo}>
-                          {c("demoFill")}
-                        </button>
-                      )}
-                  </form>
-
-                  <div className="login-divider">
-                    <span>{c("orQuick")}</span>
-                  </div>
-
-                  <div className="login-oauth-row single">
+                  <div className="login-helper">
+                    <span>
+                      {c("tryDemoPrefix")}
+                      <a className="login-inline-link" href="/">{c("tryDemoInline")}</a>
+                    </span>
+                    <span className="login-helper-sep" aria-hidden="true">·</span>
                     <button
                       type="button"
-                      className="btn-pill ghost login-oauth-btn"
-                      data-testid="login-zhihu-btn"
-                      data-zhihu-configured={zhihuStatusChecked ? String(zhihuOAuthReady) : "pending"}
-                      onClick={handleZhihuClick}
+                      className="login-inline-link"
+                      data-testid="switch-to-factory-link"
+                      onClick={() => {
+                        setRole("factory");
+                        setError("");
+                        setNotice("");
+                        setZhihuParamNotice(null);
+                      }}
                     >
-                      <ZhihuIcon />
-                      <span>{c("zhihu")}</span>
+                      {c("factorySwitchLink")}
                     </button>
                   </div>
-
-                  <div className="login-helper">
-                    {mode === "login" ? (
-                      <>
-                        {c("noAccount")}
-                        <button
-                          type="button"
-                          className="login-inline-link"
-                          onClick={() => { setMode("register"); setError(""); setNotice(""); }}
-                        >
-                          {c("registerNow")}
-                        </button>
-                      </>
-                    ) : (
-                      <>
-                        {c("haveAccount")}
-                        <button
-                          type="button"
-                          className="login-inline-link"
-                          onClick={() => { setMode("login"); setError(""); setNotice(""); }}
-                        >
-                          {c("backToLogin")}
-                        </button>
-                      </>
-                    )}
-                    {c("orTryPrefix")}
-                    <a className="login-inline-link" href="/">{c("tryDemoInline")}</a>
-                  </div>
-                </>
+                </div>
               )
             ) : (
-              /* B2B Foshan Factory Login / Registration Tab */
+              /* B2B Foshan Factory Login / Registration Tab (100% Intact) */
               <div className="login-factory-block">
                 <div className="login-title-block">
                   <h1>{factoryMode === "register" ? c("factoryRegTitle") : c("factoryTitle")}</h1>

@@ -1,6 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 import { trackPageErrors } from "./helpers";
-import { createHomeInContext, loginAsAdmin } from "./helpers/auth";
+import { createHomeInContext, loginAsOwnerSandbox } from "./helpers/auth";
 
 async function assertNoHorizontalOverflow(page: Page, label: string) {
   const metrics = await page.evaluate(() => ({
@@ -25,7 +25,7 @@ test("Stage 10 E2E: AI 10s Render + Before/After wipe, Virtual Staging, 5-Stage 
     }
   });
 
-  await loginAsAdmin(page);
+  await loginAsOwnerSandbox(page);
   const { home } = await createHomeInContext(page, {
     name: "[E2E] Stage10 AI快渲与视频验证屋",
     market: "SG",

@@ -70,11 +70,11 @@ async function loginAs(username: string, password: string, extraCookie = ""): Pr
   return (res.headers.get("set-cookie") ?? "").split(";")[0];
 }
 
-test("P0-1: login, register & Zhihu OAuth claim anonymous homes and block shared-browser cross-account leaks", async () => {
+test("P0-1: 2C password register/login blocked (403); judge-session & Zhihu OAuth claim anonymous homes and block shared-browser cross-account leaks", async () => {
   const prevSandbox = process.env.SANDBOX_MODE;
   process.env.SANDBOX_MODE = "1";
   try {
-    // 1. Register claims anonymous home
+    // 1. 2C /api/auth/register is strictly disabled (403, no cookie, no anonymous home claim)
     const sidReg = "a1000000000000000000000000000001";
     const anon1 = await homesPOST(
       new Request("http://localhost/api/homes", {
@@ -93,37 +93,27 @@ test("P0-1: login, register & Zhihu OAuth claim anonymous homes and block shared
         body: JSON.stringify({ username: "p0_claimer_reg", password: "Password123!" }),
       }),
     );
-    assert.equal(regRes.status, 201);
-    const regJson = (await regRes.json()) as { user: { id: string }; claimedHomesCount: number };
-    assert.equal(regJson.claimedHomesCount, 1);
-    const claimedRow = db().prepare("SELECT user_id, owner_sid FROM homes WHERE id = ?").get(anon1Id);
-    assert.equal(String(claimedRow?.user_id), regJson.user.id);
-    assert.equal(claimedRow?.owner_sid, null);
+    assert.equal(regRes.status, 403);
+    assert.equal(regRes.headers.get("set-cookie"), null);
+    assert.equal(((await regRes.json()) as { code?: string }).code, "OWNER_PASSWORD_REGISTER_DISABLED");
+    assert.equal((await store.loadHome(anon1Id))?.userId, undefined, "Disabled 2C register must NOT claim anonymous home");
 
-    // 2. Login claims anonymous home
-    const sidLogin = "a1000000000000000000000000000002";
-    const anon2 = await store.createHome({
-      name: "Anon Login Home",
-      market: "SG",
-      lang: "zh-Hans",
-      floorplanId: "sg-hdb-4rm",
-      ownerSid: sidLogin,
-    });
-    const loginRes = await loginPOST(
-      new Request("http://localhost/api/auth/login", {
+    // 2. Judge 1-click sandbox claims anonymous home cleanly
+    const judgeRes = await judgeSessionPOST(
+      new Request("http://localhost/api/auth/judge-session", {
         method: "POST",
-        headers: { "Content-Type": "application/json", cookie: `kanshan_sid=${sidLogin}` },
-        body: JSON.stringify({ username: "p0_claimer_reg", password: "Password123!" }),
+        headers: { "Content-Type": "application/json", cookie: `kanshan_sid=${sidReg}` },
+        body: JSON.stringify({}),
       }),
     );
-    assert.equal(loginRes.status, 200);
-    const loginJson = (await loginRes.json()) as { claimedHomesCount: number };
-    assert.equal(loginJson.claimedHomesCount, 1);
-    const reloaded2 = await store.loadHome(anon2.home.id);
-    assert.equal(reloaded2?.userId, regJson.user.id);
-    assert.equal(reloaded2?.ownerSid, undefined);
+    assert.equal(judgeRes.status, 201);
+    const judgeJson = (await judgeRes.json()) as { user: { id: string }; claimedHomesCount: number };
+    assert.equal(judgeJson.claimedHomesCount, 1);
+    const claimedRow = db().prepare("SELECT user_id, owner_sid FROM homes WHERE id = ?").get(anon1Id);
+    assert.equal(String(claimedRow?.user_id), judgeJson.user.id);
+    assert.equal(claimedRow?.owner_sid, null);
 
-    // 3. Zhihu OAuth callback claims anonymous home and appends ?claimed=1
+    // 3. Zhihu OAuth callback claims anonymous home AND migrates judge_* homes, appending ?claimed=N
     const sidZhihu = "a1000000000000000000000000000003";
     const anon3 = await store.createHome({
       name: "Anon Zhihu Home",
@@ -200,10 +190,10 @@ test("P0-1: login, register & Zhihu OAuth claim anonymous homes and block shared
   }
 });
 
-test("P0-2: factory tab login rejects non-factory user with 403 (no cookie, no claim) & judge-session preserves official account", async () => {
+test("P0-2: /api/auth/login rejects ALL non-factory 2C users with 403 (no cookie, no claim) & judge-session preserves official account", async () => {
   const sid = "b2000000000000000000000000000001";
   const anonHome = await store.createHome({
-    name: "Unclaimed On Failed Factory Login",
+    name: "Unclaimed On Failed 2C Password Login",
     market: "SG",
     lang: "zh-Hans",
     floorplanId: "sg-hdb-4rm",
@@ -212,20 +202,23 @@ test("P0-2: factory tab login rejects non-factory user with 403 (no cookie, no c
   const regOwner = registerUser("p0_plain_owner", "Password123!");
   assert.equal(regOwner.ok, true);
 
-  // Factory tab with plain owner -> 403, no Set-Cookie, anonymous home NOT claimed
-  const facReject = await loginPOST(
-    new Request("http://localhost/api/auth/login", {
-      method: "POST",
-      headers: { "Content-Type": "application/json", cookie: `kanshan_sid=${sid}` },
-      body: JSON.stringify({ username: "p0_plain_owner", password: "Password123!", requireFactory: true }),
-    }),
-  );
-  assert.equal(facReject.status, 403);
-  assert.equal(facReject.headers.get("set-cookie"), null, "Rejected factory login must NOT issue auth cookie");
-  assert.equal((await store.loadHome(anonHome.home.id))?.userId, undefined, "Rejected factory login must NOT claim anonymous home");
+  // Plain 2C owner via /api/auth/login (with OR without requireFactory) -> 403, no Set-Cookie, anonymous home NOT claimed
+  for (const requireFactory of [false, true]) {
+    const facReject = await loginPOST(
+      new Request("http://localhost/api/auth/login", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", cookie: `kanshan_sid=${sid}` },
+        body: JSON.stringify({ username: "p0_plain_owner", password: "Password123!", requireFactory }),
+      }),
+    );
+    assert.equal(facReject.status, 403);
+    assert.equal(((await facReject.json()) as { code?: string }).code, "OWNER_PASSWORD_LOGIN_DISABLED");
+    assert.equal(facReject.headers.get("set-cookie"), null, "Rejected 2C password login must NOT issue auth cookie");
+    assert.equal((await store.loadHome(anonHome.home.id))?.userId, undefined, "Rejected login must NOT claim anonymous home");
+  }
 
-  // Official user invoking judge-session -> preserves official session, clones under own userId, NO Set-Cookie
-  const ownerCookie = await loginAs("p0_plain_owner", "Password123!");
+  // Official 2C user (e.g. Zhihu OAuth session) invoking judge-session -> preserves official session, clones under own userId, NO Set-Cookie
+  const ownerCookie = `kanshan_auth=${createAuthSession(regOwner.ok ? regOwner.user.id : "", false).token}`;
   const judgeKeep = await judgeSessionPOST(
     new Request("http://localhost/api/auth/judge-session", {
       method: "POST",

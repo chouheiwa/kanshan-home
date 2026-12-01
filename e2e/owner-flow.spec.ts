@@ -1,11 +1,11 @@
 import { expect, test } from "@playwright/test";
 import { trackPageErrors } from "./helpers";
-import { createHomeInContext, loginAsAdmin } from "./helpers/auth";
+import { createHomeInContext, loginAsOwnerSandbox } from "./helpers/auth";
 
 test("owner E2E: create home -> open floating AI copilot -> chat with mock LLM -> whole-home budget & items update -> freight quote CBM audit", async ({ page }) => {
   const errors = trackPageErrors(page);
 
-  await loginAsAdmin(page);
+  await loginAsOwnerSandbox(page);
   const { home } = await createHomeInContext(page, {
     name: "[E2E] 新加坡四房式测试屋",
     market: "SG",
