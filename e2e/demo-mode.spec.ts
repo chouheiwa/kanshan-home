@@ -29,8 +29,9 @@ test.describe("Animated Interactive Guided Product Tour (?demo=1)", () => {
     const director = page.getByTestId("demo-director");
     await expect(director).toBeVisible({ timeout: 15_000 });
 
-    // Strict read-only badge visible; clone/takeover banner hidden during guided demo
+    // Strict read-only badge & skip-to-real-AI shortcut visible; clone/takeover banner hidden during guided demo
     await expect(page.getByTestId("demo-step-indicator")).toContainText(/Read-Only|只读|唯讀|閲覧専用/);
+    await expect(page.getByTestId("demo-skip-real-ai")).toBeVisible();
     await expect(page.getByTestId("demo-live-status")).toBeVisible();
     await expect(page.locator(".demo-banner")).toBeHidden();
 

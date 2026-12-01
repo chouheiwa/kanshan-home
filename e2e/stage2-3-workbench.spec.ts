@@ -1,15 +1,18 @@
 import fs from "node:fs";
 import { expect, test } from "@playwright/test";
 import { trackPageErrors } from "./helpers";
+import { createHomeInContext, loginAsAdmin } from "./helpers/auth";
 
-test("integrated Stage 2 (3D cutaway, Heating/MEP BOM, Quote/Contract Audit) & Stage 3 (Custom Cabinet Studio + persistence) E2E", async ({ page, request }) => {
+test("integrated Stage 2 (3D cutaway, Heating/MEP BOM, Quote/Contract Audit) & Stage 3 (Custom Cabinet Studio + persistence) E2E", async ({ page }) => {
   const errors = trackPageErrors(page);
 
-  const created = await request.post("/api/homes", {
-    data: { name: "[E2E] Stage2+3 全屋集成验证屋", market: "SG", lang: "zh-Hans", floorplanId: "sg-hdb-4rm" },
+  await loginAsAdmin(page);
+  const { home, design } = await createHomeInContext(page, {
+    name: "[E2E] Stage2+3 全屋集成验证屋",
+    market: "SG",
+    lang: "zh-Hans",
+    floorplanId: "sg-hdb-4rm",
   });
-  expect(created.ok()).toBeTruthy();
-  const { home, design } = (await created.json()) as { home: { id: string }; design: { id: string } };
   expect(home.id).toBeTruthy();
   expect(design.id).toBeTruthy();
 
@@ -142,7 +145,7 @@ test("integrated Stage 2 (3D cutaway, Heating/MEP BOM, Quote/Contract Audit) & S
   await cabStudio.getByRole("button", { name: /保存定制柜方案|Save cabinets/ }).click();
   await expect(cabStudio.locator('.ks-status-chip[role="status"]', { hasText: /已保存|Saved/ })).toBeVisible({ timeout: 10_000 });
 
-  const designRes = await request.get(`/api/designs/${design.id}`);
+  const designRes = await page.request.get(`/api/designs/${design.id}`);
   expect(designRes.ok()).toBeTruthy();
   const designJson = (await designRes.json()) as {
     design: { cabinets?: { items: unknown[] }; electric?: { heating?: { enabled?: boolean } } };

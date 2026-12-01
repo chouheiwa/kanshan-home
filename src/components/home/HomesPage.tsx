@@ -12,7 +12,9 @@ import { useAuth } from "@/components/auth/AuthProvider";
 import { ZhihuInsightsCard } from "./ZhihuInsightsCard";
 import { Brand, Icon, LangSwitch, PlanOutlineSvg, ago, checkLabel, count, displayHomeName, money, useLang, type IconName, type Translate } from "./ui";
 
-const HACKATHON_S3_PLAZA_URL = "https://hackathon-s3.event.zhihu.com/";
+const HACKATHON_S3_PLAZA_URL =
+  process.env.NEXT_PUBLIC_S3_PLAZA_URL ||
+  "https://hackathon-s3.event.zhihu.com/?utm_source=kanshan_home&utm_medium=homepage";
 
 const HACKATHON_PLAZA_COPY: Record<Lang, string> = {
   en: "Zhihu Hackathon S3 Entry · Try, Feedback & Upvote on Event Plaza ↗",
@@ -233,12 +235,28 @@ export default function HomesPage() {
 
   async function openHeroDemo() {
     if (launching) return;
-    const existingDemo = homes?.find((h) => h.isDemo) ?? homes?.[0];
-    if (existingDemo) {
-      location.href = homeLink(existingDemo, latestPlan(existingDemo));
-      return;
+    setLaunching("hero-demo");
+    setError("");
+    try {
+      let list = homes;
+      if (list === null) {
+        const r = await fetch("/api/homes", { cache: "no-store" });
+        if (r.ok) {
+          list = (await r.json()).homes as HomeSummary[];
+          setHomes(list);
+        }
+      }
+      const existingDemo = list?.find((h) => h.isDemo) ?? list?.[0];
+      if (existingDemo) {
+        location.href = homeLink(existingDemo, latestPlan(existingDemo));
+        return;
+      }
+      setLaunching(null);
+      await launchShowroom(SHOWROOMS[0]);
+    } catch (e) {
+      setError((e as Error).message);
+      setLaunching(null);
     }
-    await launchShowroom(SHOWROOMS[0]);
   }
 
   // Demo Mode: one-click entry into the live 8-step read-only guided interactive Studio walkthrough
@@ -249,7 +267,7 @@ export default function HomesPage() {
     try {
       let list = homes;
       if (list === null) {
-        const r = await fetch("/api/homes");
+        const r = await fetch("/api/homes", { cache: "no-store" });
         if (r.ok) {
           list = (await r.json()).homes as HomeSummary[];
           setHomes(list);
@@ -351,7 +369,7 @@ export default function HomesPage() {
                   onClick={() => void openHeroDemo()}
                 >
                   <Icon name="cube" size={16} />
-                  <span>{launching === SHOWROOMS[0].id ? t("heroOpeningDemo") : t("heroCtaDemo")}</span>
+                  <span>{launching === "hero-demo" || launching === SHOWROOMS[0].id ? t("heroOpeningDemo") : t("heroCtaDemo")}</span>
                 </button>
                 {/* Demo Mode */}
                 <button

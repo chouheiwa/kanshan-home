@@ -118,7 +118,15 @@ const FactoryFulfillmentCard = dynamic(() => import("./FactoryFulfillmentCard").
 
 type State = { design: Design; budget: Budget; compliance: ComplianceIssue[] };
 type FpSummary = { id: string; name: Record<Lang, string>; blurb: Record<Lang, string>; market?: string; area: number; bedrooms: number };
-type Pending = { user: string; tools: ToolTrace[]; artifacts: ChatArtifact[]; rooms?: string[]; since: number; streamed?: string } | null;
+type Pending = {
+  user: string;
+  tools: ToolTrace[];
+  activeTool?: { name: string; label?: string } | null;
+  artifacts: ChatArtifact[];
+  rooms?: string[];
+  since: number;
+  streamed?: string;
+} | null;
 type InspectorTab = "plan" | "check" | "order" | "tools";
 type ViewportMode = "design" | "plan" | "panorama" | "photo";
 type RailTool = "home" | "style" | "decor" | "cabinets" | "lighting" | "budget";
@@ -192,13 +200,56 @@ const ARTIFACT_LABEL = {
   design: "tab3d", walls: "tabWalls", panorama: "tabPanorama", "panorama-image": "renderPanorama", utilities: "tabUtilities", electrical: "tabElectrical", plumbing: "tabPlumbing", tiling: "tabTiling", heating: "tabHeating", cabinets: "tabCabinets", ceiling_wall: "tabCeilingWall", lighting: "tabLighting", themes: "tabThemes", openings: "tabOpenings", renovation: "tabRenovation", upload: "uploadPlan", // Stage 11
 } as const;
 
-async function readError(res: Response): Promise<string> {
+export function localizeStudioApiError(raw: string, lang: Lang = "zh-Hans"): string {
+  const msg = (raw || "").trim();
+  if (!msg || /LLM_API_KEY/i.test(msg)) return msg;
+  const lower = msg.toLowerCase();
+  if (lower === "not found" || lower.includes("http 404") || lower.includes("design not found") || lower.includes("home not found")) {
+    if (lang === "en") return "This plan could not be found or belongs to another account. Please sign in or return to the homepage.";
+    if (lang === "zh-Hant") return "未找到該方案或僅限原帳號存取，請先登入或返回首頁切換方案。";
+    if (lang === "ja") return "プランが見つからないか別アカウント専用です。ログインまたはホームへ戻ってください。";
+    return "未找到该方案或仅限原账号访问，请先登录或返回首页切换方案。";
+  }
+  if (lower.includes("too many requests") || lower.includes("rate limit") || lower.includes("http 429")) {
+    if (lang === "en") return "Too many requests right now — please wait a few seconds and retry (signing in unlocks higher limits).";
+    if (lang === "zh-Hant") return "請求過於頻繁，請稍等幾秒後重試（登入帳號可獲得更高額度）。";
+    if (lang === "ja") return "リクエストが集中しています。数秒待ってから再試行してください。";
+    return "请求过于频繁，请稍等几秒后重试（登录账号可获得更高额度）。";
+  }
+  if (lower.includes("demo home is read-only") || lower.includes("http 403")) {
+    if (lang === "en") return "Demo home is read-only. Clone it to your workspace or open a judge session to edit.";
+    if (lang === "zh-Hant") return "示範屋為唯讀保護模式，請先複製為我的房屋或啟用評委獨立空間後再編輯。";
+    if (lang === "ja") return "デモ住宅は閲覧専用です。複製して自分のワークスペースで編集してください。";
+    return "示范屋为只读保护模式，请先「克隆为我的房屋」或使用评委独立账号后再编辑。";
+  }
+  if (lower.includes("unauthorized") || lower.includes("http 401")) {
+    if (lang === "en") return "Please sign in to continue — your current design progress will be preserved.";
+    if (lang === "zh-Hant") return "請先登入以繼續此操作，目前的設計進度將自動保留。";
+    if (lang === "ja") return "続行するにはログインしてください。現在の設計内容は保持されます。";
+    return "请先登录后继续此操作，你当前的设计进度将自动保留。";
+  }
+  if (lower.includes("failed to fetch") || lower.includes("networkerror") || lower.includes("load failed")) {
+    if (lang === "en") return "Network connection interrupted. Please check your connection and try again.";
+    if (lang === "zh-Hant") return "網路連線暫時中斷，請檢查網路後重試。";
+    if (lang === "ja") return "ネットワーク接続が中断されました。接続を確認して再試行してください。";
+    return "网络连接暂时中断，请检查网络后重试。";
+  }
+  if (lower.includes("internal server error") || lower.includes("http 500") || lower.includes("http 502") || lower.includes("http 503")) {
+    if (lang === "en") return "Service is momentarily busy. Please retry in a few seconds.";
+    if (lang === "zh-Hant") return "服務暫時繁忙，請稍後幾秒再重試。";
+    if (lang === "ja") return "サーバーが一時的に混雑しています。少し待ってから再試行してください。";
+    return "服务暂时繁忙，请稍等几秒后重试。";
+  }
+  return msg;
+}
+
+async function readError(res: Response, lang: Lang = "zh-Hans"): Promise<string> {
   const txt = await res.text().catch(() => "");
   try {
     const parsed = JSON.parse(txt) as { error?: string };
-    if (parsed?.error) return parsed.error;
+    if (parsed?.error) return localizeStudioApiError(parsed.error, lang);
   } catch {}
-  return `HTTP ${res.status}`;
+  return localizeStudioApiError(`HTTP ${res.status}`, lang);
 }
 
 const planKey = (homeId: string) => `kanshan-plan:${homeId}`;
@@ -229,7 +280,9 @@ class SceneBoundary extends Component<{ fallback: ReactNode; children: ReactNode
 }
 
 const isCn = (code?: string | null) => isDomesticMarket(code);
-const HACKATHON_S3_PLAZA_URL = "https://hackathon-s3.event.zhihu.com/";
+const HACKATHON_S3_PLAZA_URL =
+  process.env.NEXT_PUBLIC_S3_PLAZA_URL ||
+  "https://hackathon-s3.event.zhihu.com/?utm_source=kanshan_home&utm_medium=studio";
 
 const HONEST_DEMO_COPY = {
   replayHead: {
@@ -300,7 +353,88 @@ const HONEST_DEMO_COPY = {
   },
 } satisfies Record<string, Record<Lang, string>>;
 
-type ReverseUgcQuestion = { title: string; url: string; why: string };
+type ReverseUgcQuestion = { title: string; url: string; why: string; source?: string };
+
+const REVERSE_UGC_UI_COPY: Record<
+  Lang,
+  {
+    offlineBadge: string;
+    copyDraft: string;
+    copiedDraft: string;
+    copiedToast: string;
+    plazaCta: string;
+  }
+> = {
+  "zh-Hans": {
+    offlineBadge: "离线示例 · 接入实时知乎授权后自动匹配",
+    copyDraft: "📋 一键复制带实测数据的知乎回答草稿",
+    copiedDraft: "✓ 已复制知乎回答草稿",
+    copiedToast: "已复制带实测数据的知乎回答草稿，可直接粘贴到知乎回答并人工补充细节。",
+    plazaCta: "去知乎活动广场点赞评论 ↗",
+  },
+  "zh-Hant": {
+    offlineBadge: "離線示例 · 接入即時知乎授權後自動匹配",
+    copyDraft: "📋 一鍵複製帶實測數據的知乎回答草稿",
+    copiedDraft: "✓ 已複製知乎回答草稿",
+    copiedToast: "已複製帶實測數據的知乎回答草稿，可直接貼到知乎回覆並補充細節。",
+    plazaCta: "去知乎活動廣場點讚評論 ↗",
+  },
+  en: {
+    offlineBadge: "Offline Sample · Auto-matches live Zhihu Q&A once authorized",
+    copyDraft: "📋 Copy Verified-Data Zhihu Answer Draft",
+    copiedDraft: "✓ Answer Draft Copied",
+    copiedToast: "Copied Zhihu answer draft with verified budget & compliance data.",
+    plazaCta: "Upvote & Comment on Zhihu S3 Plaza ↗",
+  },
+  ja: {
+    offlineBadge: "オフライン見本 · 知乎ライブ連携後に自動マッチ",
+    copyDraft: "📋 実測データ付き知乎回答ドラフトをコピー",
+    copiedDraft: "✓ ドラフトをコピーしました",
+    copiedToast: "実測予算・チェック項目入りの知乎回答ドラフトをコピーしました。",
+    plazaCta: "知乎ハッカソン広場で応援 ↗",
+  },
+};
+
+export function buildReverseUgcZhihuDraft(params: {
+  marketCode: string;
+  totalLabel?: string;
+  itemCount?: number;
+  cabinetCount?: number;
+  savingPct?: number;
+  complianceTakeaways?: string[];
+  shareUrl: string;
+}): string {
+  const cn = isCn(params.marketCode);
+  const lines: string[] = [
+    cn
+      ? "【佛山源头工厂直采 · 实测预算与避坑记录】"
+      : `【佛山工厂直采 → ${params.marketCode.toUpperCase()} 跨境落地实测预算与避坑记录】`,
+    "",
+    `1. 确定性引擎实算总预算：${params.totalLabel || "按当前清单实时核算"}${
+      typeof params.savingPct === "number" && params.savingPct > 0
+        ? `（对比当地零售均价约省 ${params.savingPct}%）`
+        : ""
+    }`,
+    `2. 已配家具 / 全屋定制：活动家具 ${params.itemCount ?? 0} 件，定制柜 ${params.cabinetCount ?? 0} 组（含 1220×2440 CNC 开料清单）`,
+  ];
+  const takeaways = (params.complianceTakeaways ?? []).filter((x) => x.trim().length > 0).slice(0, 3);
+  if (takeaways.length > 0) {
+    lines.push("3. 落地合规与避坑核对要点：");
+    for (const tip of takeaways) {
+      lines.push(`   - ${tip}`);
+    }
+  } else {
+    lines.push(
+      cn
+        ? "3. 落地避坑要点：已核对入户搬运尺寸、环保板材等级（ENF）与专线物流安装拆分。"
+        : "3. 落地合规要点：已核对当地电压/插头规范、入户电梯门框尺寸与海运含税到岸价拆分。",
+    );
+  }
+  lines.push("");
+  lines.push(`完整 3D 方案与透明明细参考：${params.shareUrl}`);
+  lines.push("（以上数据由「看山家装」确定性引擎生成，仅作个人装修实测参考，欢迎交流指正）");
+  return lines.join("\n");
+}
 
 /** 反向回流知乎社区卡片：在工作台与演示 Step 7–8 直接呈现 questionsFor() 匹配问题与实录草稿入口 */
 function ZhihuReverseUgcCard({
@@ -309,6 +443,11 @@ function ZhihuReverseUgcCard({
   lang,
   demoMode,
   totalLabel,
+  itemCount = 0,
+  cabinetCount = 0,
+  savingPct = 0,
+  complianceTakeaways = [],
+  onNotify,
   compact = false,
 }: {
   designId: string;
@@ -316,10 +455,16 @@ function ZhihuReverseUgcCard({
   lang: Lang;
   demoMode: boolean;
   totalLabel?: string;
+  itemCount?: number;
+  cabinetCount?: number;
+  savingPct?: number;
+  complianceTakeaways?: string[];
+  onNotify?: (msg: string) => void;
   compact?: boolean;
 }) {
   const [liveQuestions, setLiveQuestions] = useState<ReverseUgcQuestion[] | null>(null);
   const [liveAvailable, setLiveAvailable] = useState(false);
+  const [copiedDraft, setCopiedDraft] = useState(false);
 
   useEffect(() => {
     let cancelled = false;
@@ -343,17 +488,20 @@ function ZhihuReverseUgcCard({
   }, [designId]);
 
   const cn = isCn(marketCode);
+  const uiCopy = REVERSE_UGC_UI_COPY[lang];
   const fallbackTopics: ReverseUgcQuestion[] = cn
     ? [
         {
           title: "佛山源头工厂直采全屋定制与软体家具，真实落地能省多少？有哪些避坑点？",
           url: "https://www.zhihu.com/search?type=content&q=%E4%BD%9B%E5%B1%B1%E5%AE%B6%E5%85%B7%E5%B7%A5%E5%8E%82%E7%9B%B4%E9%87%87%20%E9%81%BF%E5%9D%91",
           why: "佛山直采",
+          source: "offline_sample",
         },
         {
           title: "国内三房半包装修 + 全屋定制真实预算清单怎么核价防增项？",
           url: "https://www.zhihu.com/search?type=content&q=%E5%85%A8%E5%B1%8B%E5%AE%9A%E5%88%B6%20%E6%8A%A5%E4%BB%B7%20%E9%81%BF%E5%9D%91",
           why: "预算核价",
+          source: "offline_sample",
         },
       ]
     : [
@@ -361,15 +509,61 @@ function ZhihuReverseUgcCard({
           title: "国内佛山买家具海运到新加坡值得吗？含 9% GST 到岸价和清关实测怎么算？",
           url: "https://www.zhihu.com/search?type=content&q=%E5%9B%BD%E5%86%85%E4%B9%B0%E5%AE%B6%E5%85%B7%20%E6%B5%B7%E8%BF%90%E5%88%B0%E6%96%B0%E5%8A%A0%E5%9D%A1",
           why: "海运实测",
+          source: "offline_sample",
         },
         {
           title: "新加坡 BTO / HDB 组屋装修与全屋定制预算怎么规划不踩坑？",
           url: "https://www.zhihu.com/search?type=content&q=%E6%96%B0%E5%8A%A0%E5%9D%A1%20BTO%20%E8%A3%85%E4%BF%AE%20%E5%AE%B6%E5%85%B7%20%E9%A2%84%E7%AE%97",
           why: "BTO 预算",
+          source: "offline_sample",
         },
       ];
 
-  const items = liveAvailable && liveQuestions && liveQuestions.length > 0 ? liveQuestions.slice(0, compact ? 2 : 4) : fallbackTopics;
+  const usedFallback = !liveAvailable || !liveQuestions || liveQuestions.length === 0;
+  const items = !usedFallback ? liveQuestions.slice(0, compact ? 2 : 4) : fallbackTopics;
+  const showOfflineBadge = usedFallback || items.some((q) => q.source === "offline_sample");
+
+  async function handleCopyDraft() {
+    const origin =
+      typeof window !== "undefined" && window.location?.origin
+        ? window.location.origin
+        : "https://kanshanhome.chouheiwa.top";
+    const draft = buildReverseUgcZhihuDraft({
+      marketCode,
+      totalLabel,
+      itemCount,
+      cabinetCount,
+      savingPct,
+      complianceTakeaways,
+      shareUrl: `${origin}/d/${designId}`,
+    });
+    let ok = false;
+    try {
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(draft);
+        ok = true;
+      }
+    } catch {
+      ok = false;
+    }
+    if (!ok && typeof document !== "undefined") {
+      try {
+        const ta = document.createElement("textarea");
+        ta.value = draft;
+        ta.style.position = "fixed";
+        ta.style.opacity = "0";
+        document.body.appendChild(ta);
+        ta.select();
+        ok = document.execCommand("copy");
+        document.body.removeChild(ta);
+      } catch {
+        ok = false;
+      }
+    }
+    setCopiedDraft(true);
+    onNotify?.(uiCopy.copiedToast);
+    window.setTimeout(() => setCopiedDraft(false), 3000);
+  }
 
   return (
     <div
@@ -407,11 +601,27 @@ function ZhihuReverseUgcCard({
         </a>
       </div>
 
-      {!liveAvailable && (
-        <span className="muted tiny" style={{ fontSize: "10.5px", lineHeight: 1.35 }}>
-          {demoMode ? "演示预览 · " : ""}
-          {HONEST_DEMO_COPY.reverseUgcOfflineNote[lang]}
-        </span>
+      {showOfflineBadge && (
+        <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: "6px" }}>
+          <span
+            data-testid="reverse-ugc-offline-badge"
+            style={{
+              display: "inline-flex",
+              alignItems: "center",
+              padding: "2px 8px",
+              borderRadius: "999px",
+              background: "#FEF3C7",
+              color: "#92400E",
+              border: "1px solid #FDE68A",
+              fontSize: "10.5px",
+              fontWeight: 600,
+              lineHeight: 1.35,
+            }}
+          >
+            {demoMode ? "演示预览 · " : ""}
+            {uiCopy.offlineBadge}
+          </span>
+        </div>
       )}
 
       <ul style={{ listStyle: "none", margin: 0, padding: 0, display: "flex", flexDirection: "column", gap: "5px" }}>
@@ -431,6 +641,51 @@ function ZhihuReverseUgcCard({
           </li>
         ))}
       </ul>
+
+      <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: "6px", paddingTop: "2px" }}>
+        <button
+          type="button"
+          data-testid="reverse-ugc-copy-draft"
+          onClick={() => void handleCopyDraft()}
+          style={{
+            display: "inline-flex",
+            alignItems: "center",
+            gap: "4px",
+            padding: "5px 10px",
+            borderRadius: "999px",
+            border: "1px solid #2563EB",
+            background: copiedDraft ? "#ECFDF5" : "#EFF6FF",
+            color: copiedDraft ? "#047857" : "#1D4ED8",
+            fontSize: "11px",
+            fontWeight: 700,
+            cursor: "pointer",
+          }}
+        >
+          {copiedDraft ? uiCopy.copiedDraft : uiCopy.copyDraft}
+        </button>
+        <a
+          href={HACKATHON_S3_PLAZA_URL}
+          target="_blank"
+          rel="noopener noreferrer"
+          data-testid="reverse-ugc-plaza-cta"
+          style={{
+            display: "inline-flex",
+            alignItems: "center",
+            gap: "4px",
+            padding: "5px 10px",
+            borderRadius: "999px",
+            border: "1px solid #E2E8F0",
+            background: "#FFFFFF",
+            color: "#111827",
+            fontSize: "11px",
+            fontWeight: 600,
+            textDecoration: "none",
+          }}
+        >
+          <span aria-hidden="true" style={{ color: "#2563EB" }}>★</span>
+          <span>{uiCopy.plazaCta}</span>
+        </a>
+      </div>
     </div>
   );
 }
@@ -592,12 +847,14 @@ function engineStepLabel(toolName: string, lang: Lang, marketCode?: string): str
 /** 流式工具执行实时进度条：展示每个确定性引擎步骤的 ✓ / ⟳ 状态与耗时秒数 */
 function LiveToolProgressBar({
   tools,
+  activeTool,
   since,
   streamed,
   lang,
   marketCode,
 }: {
   tools: ToolTrace[];
+  activeTool?: { name: string; label?: string } | null;
   since: number;
   streamed: boolean;
   lang: Lang;
@@ -612,9 +869,11 @@ function LiveToolProgressBar({
   const secs = Math.max(0, Math.floor((now - since) / 1000));
   const activeStep = streamed
     ? CAPSULE_META.stepWriting[lang]
-    : visibleTools.length === 0
-      ? CAPSULE_META.stepRouting[lang]
-      : CAPSULE_META.stepComputing[lang];
+    : activeTool
+      ? (activeTool.label || engineStepLabel(activeTool.name, lang, marketCode))
+      : visibleTools.length === 0
+        ? CAPSULE_META.stepRouting[lang]
+        : CAPSULE_META.stepComputing[lang];
   const recentTools = visibleTools.slice(-4);
 
   return (
@@ -631,7 +890,11 @@ function LiveToolProgressBar({
         ))}
         <span className="s3-copilot-step-pair">
           <span className="s3-copilot-arrow" aria-hidden="true">→</span>
-          <span className="s3-copilot-step active">
+          <span
+            className="s3-copilot-step active"
+            data-testid={activeTool && !streamed ? "copilot-active-tool" : undefined}
+            data-tool-name={activeTool && !streamed ? activeTool.name : undefined}
+          >
             <span className="s3-copilot-spin" aria-hidden="true">⟳</span> {activeStep}
           </span>
         </span>
@@ -755,7 +1018,7 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
   const [missing, setMissing] = useState(() => Boolean(initial?.missing));
   const [st, setSt] = useState<State | null>(() => initial?.state ?? null);
   const [fpList, setFpList] = useState<FpSummary[]>(() => initial?.fpList ?? []);
-  const { handleAuthRequired } = useAuth();
+  const { user, quotas, refreshAuth, openAuthModal, handleAuthRequired, showToast } = useAuth();
 
   // Option A Shell State: pure 4-mode viewport + left rail contextual right drawer + floating AI copilot
   const [viewport, setViewport] = useState<ViewportMode>("design");
@@ -1764,7 +2027,7 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
       ) {
         return null;
       }
-      if (!res.ok) throw new Error(data.error ?? `HTTP ${res.status}`);
+      if (!res.ok) throw new Error(localizeStudioApiError(data.error ?? `HTTP ${res.status}`, lang));
       setSt(data);
       if (body.tiling !== undefined) setPreviewTiling(null);
       if (body.cabinets !== undefined) setPreviewCabinets(null);
@@ -1839,7 +2102,7 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
         body: JSON.stringify({ restore: { ...nextState.present, fullSnapshot: true } }),
       });
       const data = await res.json();
-      if (!res.ok) throw new Error(data.error ?? `HTTP ${res.status}`);
+      if (!res.ok) throw new Error(localizeStudioApiError(data.error ?? `HTTP ${res.status}`, lang));
       setPreviewTiling(null);
       setPreviewCabinets(null);
       setPreviewCeilingWall(null);
@@ -1871,7 +2134,7 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
     try {
       const res = await fetch(`/api/designs/${st.design.id}`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ movePlacement: { uid, x, z } }) });
       const data = await res.json();
-      if (!res.ok) throw new Error(data.error ?? `HTTP ${res.status}`);
+      if (!res.ok) throw new Error(localizeStudioApiError(data.error ?? `HTTP ${res.status}`, lang));
       // Let useEffect push the committed move onto the multi-module history stack cleanly
       if (historyRef.current && historyRef.current.designId === prev.design.id) {
         historyRef.current.state = { ...historyRef.current.state, present: snapshotFromDesign(prev.design) };
@@ -2134,7 +2397,7 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
     const controller = new AbortController();
     chatAbort.current = controller;
     setError("");
-    setPending({ user: text, tools: [], artifacts: [], rooms, since: Date.now() });
+    setPending({ user: text, tools: [], activeTool: null, artifacts: [], rooms, since: Date.now() });
     let deltaBuf = "";
     let deltaTimer: ReturnType<typeof setTimeout> | null = null;
     const flushDelta = () => {
@@ -2145,7 +2408,7 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
       if (!deltaBuf) return;
       const chunk = deltaBuf;
       deltaBuf = "";
-      setPending((p) => (p ? { ...p, streamed: (p.streamed ?? "") + chunk } : p));
+      setPending((p) => (p ? { ...p, activeTool: null, streamed: (p.streamed ?? "") + chunk } : p));
     };
     try {
       const res = await fetch(`/api/designs/${current.design.id}/chat`, {
@@ -2156,6 +2419,7 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
       });
       if (res.status === 401) {
         const errData = await res.json().catch(() => ({}));
+        if (!user) void refreshAuth();
         if (
           handleAuthRequired(res, errData, {
             actionLabel: "继续看山师傅 AI 对话",
@@ -2168,9 +2432,9 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
           if (!base) resetDraft(text);
           return;
         }
-        throw new Error(typeof errData.error === "string" ? errData.error : `HTTP ${res.status}`);
+        throw new Error(localizeStudioApiError(typeof errData.error === "string" ? errData.error : `HTTP ${res.status}`, lang));
       }
-      if (!res.ok || !res.body) throw new Error(await readError(res));
+      if (!res.ok || !res.body) throw new Error(await readError(res, lang));
       const reader = res.body.getReader();
       const dec = new TextDecoder();
       let buf = "";
@@ -2184,14 +2448,27 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
         for (const part of parts) {
           const line = part.split("\n").find((l) => l.startsWith("data: "));
           if (!line) continue;
-          const e = JSON.parse(line.slice(6)) as AgentEvent;
+          const e = JSON.parse(line.slice(6)) as AgentEvent | { type: "tool_start"; name: string; label?: string };
           if (e.type === "delta") {
             deltaBuf += e.content;
             if (!deltaTimer) deltaTimer = setTimeout(flushDelta, 60);
             continue;
           }
           flushDelta();
-          if (e.type === "tool") setPending((p) => (p ? { ...p, tools: [...p.tools, { name: e.name, summary: e.summary, ok: e.ok }] } : p));
+          if (e.type === "tool_start") {
+            setPending((p) => (p ? { ...p, activeTool: { name: e.name, label: e.label } } : p));
+          }
+          if (e.type === "tool") {
+            setPending((p) =>
+              p
+                ? {
+                    ...p,
+                    activeTool: p.activeTool?.name === e.name ? null : p.activeTool,
+                    tools: [...p.tools, { name: e.name, summary: e.summary, ok: e.ok }],
+                  }
+                : p,
+            );
+          }
           if (e.type === "design") setSt((s) => (s && s.design.id === e.design.id ? { design: e.design, budget: e.budget ?? s.budget, compliance: e.compliance ?? s.compliance } : s));
           if (e.type === "artifact") {
             setPending((p) => (p ? { ...p, artifacts: [...p.artifacts, e.artifact] } : p));
@@ -2199,11 +2476,12 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
             else if (e.artifact.kind !== "upload") showArtifact(e.artifact);
           }
           if (e.type === "done") finished = true;
-          if (e.type === "error") throw new Error(e.message);
+          if (e.type === "error") throw new Error(localizeStudioApiError(e.message, lang));
         }
       }
       flushDelta();
       if (!finished) throw new Error(t("chatInterrupted"));
+      if (!user) void refreshAuth();
       const refreshed = await fetch(`/api/designs/${current.design.id}`).then((r) => (r.ok ? r.json() : null)) as State | null;
       if (refreshed) {
         setSt(refreshed);
@@ -2221,7 +2499,7 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
       if (controller.signal.aborted) {
         setError(t("chatStopped"));
       } else {
-        setError((e as Error).message);
+        setError(localizeStudioApiError((e as Error).message, lang));
       }
       if (!base) resetDraft(text);
       await refresh(current.design.id).catch(() => {});
@@ -2706,11 +2984,83 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
       {pending && (
         <LiveToolProgressBar
           tools={pending.tools}
+          activeTool={pending.activeTool}
           since={pending.since}
           streamed={Boolean(pending.streamed)}
           lang={lang}
           marketCode={design.market}
         />
+      )}
+      {!user && !demo.active && !isDemoReadOnly && quotas?.chat && (
+        <div
+          data-testid="copilot-anon-quota-bar"
+          style={{
+            display: "flex",
+            flexWrap: "wrap",
+            alignItems: "center",
+            justifyContent: "space-between",
+            gap: "6px 10px",
+            padding: "6px 11px",
+            margin: "0 10px 6px",
+            borderRadius: "10px",
+            border: quotas.chat.remaining <= 1 ? "1px solid #FDE68A" : "1px solid #E2E8F0",
+            background: quotas.chat.remaining <= 1 ? "#FFFBEB" : "#F8FAFC",
+            fontSize: "11.5px",
+            color: quotas.chat.remaining <= 1 ? "#92400E" : "#475569",
+          }}
+        >
+          <span data-testid="copilot-anon-quota-text">
+            {lang === "en"
+              ? `Guest Preview · ${quotas.chat.remaining}/${quotas.chat.limit} free AI turns left`
+              : lang === "ja"
+                ? `ログイン不要体験 · 残り ${quotas.chat.remaining}/${quotas.chat.limit} 回 AI 相談`
+                : lang === "zh-Hant"
+                  ? `免登入體驗 · 剩餘 ${quotas.chat.remaining}/${quotas.chat.limit} 輪 AI 對話`
+                  : `免登录体验 · 剩余 ${quotas.chat.remaining}/${quotas.chat.limit} 轮 AI 对话`}
+          </span>
+          <span style={{ display: "inline-flex", alignItems: "center", gap: "8px" }}>
+            <button
+              type="button"
+              data-testid="copilot-quota-login-btn"
+              onClick={() =>
+                openAuthModal({
+                  actionLabel: "解锁不限次 AI 设计师对话",
+                  reason: "免费登录即可解锁不限次 AI 对话并自动认领当前浏览器的体验房屋。",
+                })
+              }
+              style={{
+                border: "none",
+                background: "transparent",
+                padding: 0,
+                color: "#2563EB",
+                fontSize: "11.5px",
+                fontWeight: 700,
+                cursor: "pointer",
+              }}
+            >
+              {lang === "en"
+                ? "Sign in for unlimited →"
+                : lang === "ja"
+                  ? "ログインで無制限 →"
+                  : lang === "zh-Hant"
+                    ? "登入解鎖不限次 →"
+                    : "登录解锁不限次 →"}
+            </button>
+            {quotas.chat.remaining <= 1 && (
+              <a
+                href="/login"
+                style={{
+                  color: "#0F172A",
+                  fontSize: "11px",
+                  fontWeight: 600,
+                  textDecoration: "underline",
+                }}
+              >
+                {lang === "en" ? "Judge 1-Click" : "评委一键入口"}
+              </a>
+            )}
+          </span>
+        </div>
       )}
       <ChatComposer
         draftReset={draftReset}
@@ -3208,6 +3558,11 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
               lang={lang}
               demoMode={demo.active}
               totalLabel={displayTotalLocal > 0 ? fmtLocalVal(displayTotalLocal) : undefined}
+              itemCount={design.placements.length}
+              cabinetCount={design.cabinets?.items?.length ?? 0}
+              savingPct={currentSt.budget.savingPct}
+              complianceTakeaways={currentSt.compliance.slice(0, 3).map((c) => c.message[lang])}
+              onNotify={showToast}
             />
 
             {/* Unified Renovation Quote & Contract Risk Audit Card (promoted from buried Electrical panel!) */}
@@ -3277,6 +3632,11 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
               lang={lang}
               demoMode={demo.active}
               totalLabel={displayTotalLocal > 0 ? fmtLocalVal(displayTotalLocal) : undefined}
+              itemCount={design.placements.length}
+              cabinetCount={design.cabinets?.items?.length ?? 0}
+              savingPct={currentSt.budget.savingPct}
+              complianceTakeaways={currentSt.compliance.slice(0, 3).map((c) => c.message[lang])}
+              onNotify={showToast}
               compact
             />
             {design.placements.length > 0 && flow && market ? (
@@ -4055,7 +4415,10 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
                 stepIndex={demo.stepIndex}
                 playing={demo.playing}
                 withCopilot={chatOpen}
+                isStepReady={Boolean(readyPlan)}
                 liveStatusText={demoLiveStatusText}
+                onSkipToRealAi={() => void runWithRealAi()}
+                launchingRealAi={launchingRealAi}
                 onPrev={() => setDemo((s) => prevDemoStep(s))}
                 onNext={() => setDemo((s) => nextDemoStep(s))}
                 onJump={(idx) => setDemo((s) => jumpToDemoStep(s, idx))}

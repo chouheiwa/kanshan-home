@@ -1,14 +1,151 @@
 // 只读分享页：/s/<token>。和导出页同一套内容，但不显示方案 id、询价单和编辑入口。
+// S3 社区传播裂变入口：顶部呈现免登录 3D 同款体验 CTA，帮助知乎/微信读者一键转化为主动体验用户。
 import { notFound } from "next/navigation";
 import { loadDesign, resolveShareToken } from "@/lib/home/store";
 import ExportView from "@/components/home/ExportView";
+import { LANGS, type Lang } from "@/lib/home/types";
 
 export const dynamic = "force-dynamic";
 
-export default async function SharePage({ params, searchParams }: { params: Promise<{ token: string }>; searchParams: Promise<{ lang?: string }> }) {
+const VIRAL_CTA_COPY: Record<
+  Lang,
+  { badge: string; headline: string; primaryCta: string; secondaryCta: string }
+> = {
+  "zh-Hans": {
+    badge: "看山家装 · 知乎黑客松 S3",
+    headline: "喜欢这套 3D 全屋方案与佛山直采预算？10 秒免费生成你家的专属版本",
+    primaryCta: "✨ 我也要设计同款（免登录 3D 体验）",
+    secondaryCta: "上传我家户型图 →",
+  },
+  "zh-Hant": {
+    badge: "看山家裝 · 知乎黑客松 S3",
+    headline: "喜歡這套 3D 全屋方案與佛山直採預算？10 秒免費生成你家的專屬版本",
+    primaryCta: "✨ 我也要設計同款（免登入 3D 體驗）",
+    secondaryCta: "上傳我家戶型圖 →",
+  },
+  en: {
+    badge: "Kanshan Home · Zhihu Hackathon S3",
+    headline: "Like this 3D whole-home plan & Foshan factory-direct quote? Build yours in 10s",
+    primaryCta: "✨ Design Mine Like This (Free 3D Try)",
+    secondaryCta: "Upload My Floorplan →",
+  },
+  ja: {
+    badge: "看山ホーム · 知乎ハッカソン S3",
+    headline: "この3D住まいプランと仏山工場直結見積が気に入りましたか？登録不要ですぐ体験",
+    primaryCta: "✨ 同じスタイルで3D体験（ログイン不要）",
+    secondaryCta: "自宅の間取りをアップロード →",
+  },
+};
+
+function resolveLang(langParam: string | undefined, fallback: Lang): Lang {
+  if (langParam && (LANGS as readonly string[]).includes(langParam)) return langParam as Lang;
+  return fallback;
+}
+
+export default async function SharePage({
+  params,
+  searchParams,
+}: {
+  params: Promise<{ token: string }>;
+  searchParams: Promise<{ lang?: string }>;
+}) {
   const token = (await params).token;
+  const sp = await searchParams;
   const id = resolveShareToken(token);
   const d = id ? await loadDesign(id) : null;
   if (!d || d.awaitingFloorplan) notFound();
-  return <ExportView d={d} langParam={(await searchParams).lang} mode="share" shareToken={token} />;
+  const lang = resolveLang(sp.lang, d.lang ?? "zh-Hans");
+  const copy = VIRAL_CTA_COPY[lang];
+
+  return (
+    <>
+      <div
+        className="no-print"
+        data-testid="share-viral-banner"
+        style={{
+          position: "sticky",
+          top: 0,
+          zIndex: 40,
+          background: "linear-gradient(90deg, #EFF6FF 0%, #FFFFFF 55%, #F0FDF4 100%)",
+          borderBottom: "1px solid #DBEAFE",
+          padding: "10px 16px",
+        }}
+      >
+        <div
+          style={{
+            maxWidth: "1120px",
+            margin: "0 auto",
+            display: "flex",
+            flexWrap: "wrap",
+            alignItems: "center",
+            justifyContent: "space-between",
+            gap: "10px 14px",
+          }}
+        >
+          <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: "8px", minWidth: 0 }}>
+            <span
+              style={{
+                display: "inline-flex",
+                alignItems: "center",
+                padding: "2px 8px",
+                borderRadius: "999px",
+                background: "#DBEAFE",
+                color: "#1D4ED8",
+                fontSize: "11px",
+                fontWeight: 700,
+                whiteSpace: "nowrap",
+              }}
+            >
+              {copy.badge}
+            </span>
+            <span style={{ fontSize: "13px", fontWeight: 600, color: "#0F172A", lineHeight: 1.4 }}>
+              {copy.headline}
+            </span>
+          </div>
+          <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: "8px" }}>
+            <a
+              href="/"
+              data-testid="share-viral-cta"
+              style={{
+                display: "inline-flex",
+                alignItems: "center",
+                gap: "6px",
+                padding: "7px 14px",
+                borderRadius: "999px",
+                background: "#2563EB",
+                color: "#FFFFFF",
+                fontSize: "12.5px",
+                fontWeight: 700,
+                textDecoration: "none",
+                boxShadow: "0 2px 8px rgba(37, 99, 235, 0.28)",
+                whiteSpace: "nowrap",
+              }}
+            >
+              {copy.primaryCta}
+            </a>
+            <a
+              href="/homes/new"
+              data-testid="share-viral-new-home"
+              style={{
+                display: "inline-flex",
+                alignItems: "center",
+                padding: "6px 12px",
+                borderRadius: "999px",
+                border: "1px solid #CBD5E1",
+                background: "#FFFFFF",
+                color: "#1E293B",
+                fontSize: "12px",
+                fontWeight: 600,
+                textDecoration: "none",
+                whiteSpace: "nowrap",
+              }}
+            >
+              {copy.secondaryCta}
+            </a>
+          </div>
+        </div>
+      </div>
+      <ExportView d={d} langParam={sp.lang} mode="share" shareToken={token} />
+    </>
+  );
 }

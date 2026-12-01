@@ -1,0 +1,134 @@
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
+import test from "node:test";
+import { buildReverseUgcZhihuDraft, localizeStudioApiError } from "../src/components/home/Studio";
+
+const ROOT = process.cwd();
+const readSrc = (rel: string) => fs.readFileSync(path.join(ROOT, rel), "utf8");
+
+test("P0-3: layout.tsx resolves production metadataBase to https://kanshanhome.chouheiwa.top (never localhost)", () => {
+  const src = readSrc("src/app/layout.tsx");
+  assert.match(src, /NEXT_PUBLIC_SITE_URL/);
+  assert.match(src, /NEXT_PUBLIC_APP_URL/);
+  assert.match(src, /NODE_ENV === "production" \? "https:\/\/kanshanhome\.chouheiwa\.top"/);
+  assert.match(src, /url:\s*"\/og-s3\.png"/);
+
+  // Simulate production fallback resolution logic directly
+  const resolveProd = (env: Record<string, string | undefined>) => {
+    const raw = (
+      env.NEXT_PUBLIC_SITE_URL ||
+      env.NEXT_PUBLIC_APP_URL ||
+      (env.NODE_ENV === "production" ? "https://kanshanhome.chouheiwa.top" : "http://localhost:3000")
+    ).trim();
+    return new URL(raw);
+  };
+
+  const prodBase = resolveProd({ NODE_ENV: "production" });
+  assert.equal(prodBase.origin, "https://kanshanhome.chouheiwa.top");
+  assert.equal(new URL("/og-s3.png", prodBase).href, "https://kanshanhome.chouheiwa.top/og-s3.png");
+
+  const customBase = resolveProd({ NODE_ENV: "production", NEXT_PUBLIC_APP_URL: "https://demo.kanshan.cn" });
+  assert.equal(new URL("/og-s3.png", customBase).href, "https://demo.kanshan.cn/og-s3.png");
+
+  const siteOverride = resolveProd({
+    NODE_ENV: "production",
+    NEXT_PUBLIC_SITE_URL: "https://s3.kanshanhome.top",
+    NEXT_PUBLIC_APP_URL: "https://ignored.example.com",
+  });
+  assert.equal(siteOverride.origin, "https://s3.kanshanhome.top");
+});
+
+test("P1-2: HomesPage openHeroDemo awaits /api/homes when homes === null and plaza URL reads NEXT_PUBLIC_S3_PLAZA_URL", () => {
+  const src = readSrc("src/components/home/HomesPage.tsx");
+  assert.match(src, /process\.env\.NEXT_PUBLIC_S3_PLAZA_URL\s*\|\|\s*"https:\/\/hackathon-s3\.event\.zhihu\.com\/\?utm_source=kanshan_home&utm_medium=homepage"/);
+
+  // Ensure openHeroDemo checks list === null and fetches /api/homes before falling back to launchShowroom
+  const fnMatch = src.match(/async function openHeroDemo\(\)\s*\{[\s\S]*?\n  \}/);
+  assert.ok(fnMatch, "openHeroDemo function should exist");
+  const fnBody = fnMatch[0];
+  assert.match(fnBody, /if\s*\(list === null\)/);
+  assert.match(fnBody, /fetch\("\/api\/homes",\s*\{\s*cache:\s*"no-store"\s*\}\)/);
+  assert.match(fnBody, /const existingDemo = list\?\.find\(\(h\) => h\.isDemo\) \?\? list\?\.\[0\]/);
+});
+
+test("P1-5: /s/[token] share page includes viral '我也要设计同款' CTA banner without leaking designId or /q/", () => {
+  const src = readSrc("src/app/s/[token]/page.tsx");
+  assert.match(src, /data-testid="share-viral-banner"/);
+  assert.match(src, /data-testid="share-viral-cta"/);
+  assert.match(src, /✨ 我也要设计同款（免登录 3D 体验）/);
+  assert.match(src, /className="no-print"/);
+  assert.match(src, /href="\/"/);
+  assert.doesNotMatch(src, /\/q\//);
+  assert.doesNotMatch(src, /\/d\/\$\{/);
+});
+
+test("P0-8 & P1-2: Studio localizeStudioApiError translates raw English API errors into friendly Chinese with next steps", () => {
+  const nf = localizeStudioApiError("not found", "zh-Hans");
+  assert.match(nf, /未找到该方案/);
+  assert.doesNotMatch(nf, /^not found$/i);
+
+  const rl = localizeStudioApiError("Too many requests", "zh-Hans");
+  assert.match(rl, /请求过于频繁/);
+
+  const ro = localizeStudioApiError("Demo home is read-only. Clone it to your workspace first.", "zh-Hans");
+  assert.match(ro, /示范屋为只读保护模式/);
+
+  const net = localizeStudioApiError("Failed to fetch", "zh-Hans");
+  assert.match(net, /网络连接暂时中断/);
+
+  // LLM_API_KEY sentinel must remain untouched so Studio renders t("noKey")
+  assert.equal(localizeStudioApiError("Missing LLM_API_KEY", "zh-Hans"), "Missing LLM_API_KEY");
+
+  // English mode returns clean English guidance
+  const nfEn = localizeStudioApiError("not found", "en");
+  assert.match(nfEn, /could not be found/i);
+});
+
+test("P0-8: buildReverseUgcZhihuDraft produces structured data-backed Zhihu drafts for both SG overseas and CN domestic modes", () => {
+  const sgDraft = buildReverseUgcZhihuDraft({
+    marketCode: "SG",
+    totalLabel: "SGD 12,880",
+    itemCount: 13,
+    cabinetCount: 3,
+    savingPct: 42,
+    complianceTakeaways: ["230V/50Hz BS-1363 插头校验通过", "电梯门宽 900mm 搬运无阻"],
+    shareUrl: "https://kanshanhome.chouheiwa.top/d/des_demo_01",
+  });
+  assert.match(sgDraft, /SGD 12,880/);
+  assert.match(sgDraft, /约省 42%/);
+  assert.match(sgDraft, /活动家具 13 件，定制柜 3 组/);
+  assert.match(sgDraft, /230V\/50Hz BS-1363/);
+  assert.match(sgDraft, /https:\/\/kanshanhome\.chouheiwa\.top\/d\/des_demo_01/);
+
+  const cnDraft = buildReverseUgcZhihuDraft({
+    marketCode: "CN",
+    totalLabel: "¥ 38,600",
+    itemCount: 8,
+    cabinetCount: 2,
+    savingPct: 31,
+    shareUrl: "https://kanshanhome.chouheiwa.top/d/des_cn_01",
+  });
+  assert.match(cnDraft, /佛山源头工厂直采/);
+  assert.match(cnDraft, /¥ 38,600/);
+  assert.match(cnDraft, /ENF/);
+});
+
+test("P0-8 & P1-2: Studio.tsx wires Copilot anon quota bar, tool_start SSE spinner, honest offline Reverse-UGC badge, and DemoDirector skip/ready-gating", () => {
+  const studioSrc = readSrc("src/components/home/Studio.tsx");
+  assert.match(studioSrc, /data-testid="copilot-anon-quota-bar"/);
+  assert.match(studioSrc, /免登录体验 · 剩余 \$\{quotas\.chat\.remaining\}\/\$\{quotas\.chat\.limit\} 轮 AI 对话/);
+  assert.match(studioSrc, /e\.type === "tool_start"/);
+  assert.match(studioSrc, /data-testid="reverse-ugc-copy-draft"/);
+  assert.match(studioSrc, /data-testid="reverse-ugc-plaza-cta"/);
+  assert.match(studioSrc, /data-testid="reverse-ugc-offline-badge"/);
+  assert.match(studioSrc, /离线示例 · 接入实时知乎授权后自动匹配/);
+  assert.match(studioSrc, /source === "offline_sample"/);
+  assert.match(studioSrc, /onSkipToRealAi=/);
+
+  const directorSrc = readSrc("src/components/home/DemoDirector.tsx");
+  assert.match(directorSrc, /data-testid="demo-skip-real-ai"/);
+  assert.match(directorSrc, /跳过导览 · 直接用真实 AI 体验/);
+  assert.match(directorSrc, /data-step-ready=\{targetReady \? "true" : "false"\}/);
+  assert.match(directorSrc, /if \(!playing \|\| !targetReady\) return;/);
+});

@@ -1,15 +1,18 @@
 import fs from "node:fs";
 import { expect, test } from "@playwright/test";
 import { trackPageErrors } from "./helpers";
+import { createHomeInContext, loginAsAdmin } from "./helpers/auth";
 
-test("integrated Stage 1 (2D/PDF/DXF) & Native Tiling E2E: TilingPanel optimize/save -> PlanTools 2D/PDF -> ExportView DXF/PDF/Tiling BOM", async ({ page, request }) => {
+test("integrated Stage 1 (2D/PDF/DXF) & Native Tiling E2E: TilingPanel optimize/save -> PlanTools 2D/PDF -> ExportView DXF/PDF/Tiling BOM", async ({ page }) => {
   const errors = trackPageErrors(page);
 
-  const created = await request.post("/api/homes", {
-    data: { name: "[E2E] Stage1 + Tiling 集成验证屋", market: "SG", lang: "zh-Hans", floorplanId: "sg-hdb-4rm" },
+  await loginAsAdmin(page);
+  const { home, design } = await createHomeInContext(page, {
+    name: "[E2E] Stage1 + Tiling 集成验证屋",
+    market: "SG",
+    lang: "zh-Hans",
+    floorplanId: "sg-hdb-4rm",
   });
-  expect(created.ok()).toBeTruthy();
-  const { home, design } = (await created.json()) as { home: { id: string }; design: { id: string } };
   expect(home.id).toBeTruthy();
   expect(design.id).toBeTruthy();
 

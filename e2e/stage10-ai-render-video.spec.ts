@@ -1,5 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 import { trackPageErrors } from "./helpers";
+import { createHomeInContext, loginAsAdmin } from "./helpers/auth";
 
 async function assertNoHorizontalOverflow(page: Page, label: string) {
   const metrics = await page.evaluate(() => ({
@@ -13,7 +14,6 @@ async function assertNoHorizontalOverflow(page: Page, label: string) {
 
 test("Stage 10 E2E: AI 10s Render + Before/After wipe, Virtual Staging, 5-Stage MEP Growth & Walkthrough Video, responsive 1440/1280/390", async ({
   page,
-  request,
 }) => {
   const errors = trackPageErrors(page);
   const consoleErrors: string[] = [];
@@ -25,11 +25,13 @@ test("Stage 10 E2E: AI 10s Render + Before/After wipe, Virtual Staging, 5-Stage 
     }
   });
 
-  const created = await request.post("/api/homes", {
-    data: { name: "[E2E] Stage10 AI快渲与视频验证屋", market: "SG", lang: "zh-Hans", floorplanId: "sg-hdb-4rm" },
+  await loginAsAdmin(page);
+  const { home } = await createHomeInContext(page, {
+    name: "[E2E] Stage10 AI快渲与视频验证屋",
+    market: "SG",
+    lang: "zh-Hans",
+    floorplanId: "sg-hdb-4rm",
   });
-  expect(created.ok()).toBeTruthy();
-  const { home } = (await created.json()) as { home: { id: string } };
 
   // 1. Desktop 1440x900: Open Studio -> 效果图 (photo viewport)
   await page.setViewportSize({ width: 1440, height: 900 });

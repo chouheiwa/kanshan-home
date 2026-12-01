@@ -1,14 +1,17 @@
 import { expect, test } from "@playwright/test";
 import { trackPageErrors } from "./helpers";
+import { createHomeInContext, loginAsAdmin } from "./helpers/auth";
 
-test("owner E2E: create home -> open floating AI copilot -> chat with mock LLM -> whole-home budget & items update -> freight quote CBM audit", async ({ page, request }) => {
+test("owner E2E: create home -> open floating AI copilot -> chat with mock LLM -> whole-home budget & items update -> freight quote CBM audit", async ({ page }) => {
   const errors = trackPageErrors(page);
 
-  const created = await request.post("/api/homes", {
-    data: { name: "[E2E] 新加坡四房式测试屋", market: "SG", lang: "zh-Hans", floorplanId: "sg-hdb-4rm" },
+  await loginAsAdmin(page);
+  const { home } = await createHomeInContext(page, {
+    name: "[E2E] 新加坡四房式测试屋",
+    market: "SG",
+    lang: "zh-Hans",
+    floorplanId: "sg-hdb-4rm",
   });
-  expect(created.ok()).toBeTruthy();
-  const { home } = (await created.json()) as { home: { id: string } };
 
   await page.goto(`/h/${home.id}`);
   await expect(page.getByTestId("copilot-trigger")).toBeVisible();
