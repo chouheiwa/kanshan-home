@@ -2,6 +2,7 @@
 import { chat, type Msg } from "./llm";
 import { runTool, selectToolsForTurn } from "./tools";
 import { findItem } from "../home/catalog";
+import { report } from "../home/budget";
 import { CN_NAME, findMarket } from "../home/markets";
 import { designFloorplan } from "../home/floorplan";
 import { chatArtifact } from "../home/conversation";
@@ -14,11 +15,54 @@ import { consumeDailyLlmBudget } from "../zhihu";
 import {
   encodeNumericGuardTrace,
   extractMetricsFromAgentTool,
+  hasProseMonetaryOrTaxMention,
   NUMERIC_GUARD_TRACE_NAME,
   verifyAndGuardProseNumbers,
   type AuthoritativeMetric,
 } from "../numericGuard";
 import type { AgentEvent, ChatArtifact, Design, Floorplan, Lang, ToolTrace } from "../home/types";
+
+export type AgentToolStartEvent = { type: "tool_start"; name: string; label: string };
+
+const TOOL_START_LABELS: Record<string, { zh: string; zhCn?: string; en: string }> = {
+  get_floorplan: { zh: "读取户型结构", en: "Reading floor plan" },
+  search_catalog: { zh: "检索佛山源头工厂目录", en: "Searching factory catalog" },
+  place_item: { zh: "3D 零穿模摆放家具", en: "Placing furniture in 3D" },
+  place_items: { zh: "3D 批量零穿模排布", en: "Placing furniture batch in 3D" },
+  auto_furnish: { zh: "全屋智能空间配家", en: "Auto-furnishing rooms" },
+  get_budget: { zh: "核算含税到岸总价", zhCn: "核算国内工厂直采总价", en: "Calculating landed budget" },
+  compare_plans: { zh: "对比省钱/升级方案", en: "Comparing plan options" },
+  fit_budget: { zh: "按目标预算优化选品", en: "Fitting plan to budget" },
+  pool_estimate: { zh: "测算拼柜分摊运费", zhCn: "测算同小区团购拼单", en: "Estimating group-buy pool" },
+  estate_insights: { zh: "查询同楼盘邻里参考", en: "Checking estate insights" },
+  auto_cabinets: { zh: "生成全屋定制柜与套料 BOM", en: "Generating custom cabinets & BOM" },
+  add_cabinet: { zh: "配置定制柜与 CNC 排板", en: "Configuring custom cabinet" },
+  get_cabinet_bom: { zh: "核算 1220×2440 大板套料", en: "Computing cabinet cutlist BOM" },
+  zhihu_experience: { zh: "检索知乎过来人避坑原话", en: "Retrieving verified Zhihu experience" },
+  zhihu_perspectives: { zh: "对比知乎社区正反观点", en: "Comparing Zhihu perspectives" },
+  auto_electrical: { zh: "排布规范电路与插座回路", en: "Generating electrical layout" },
+  auto_plumbing: { zh: "排布给排水与坡度校核", en: "Generating plumbing layout" },
+  auto_heating: { zh: "排布地暖回路与暖通 BOM", en: "Generating heating layout" },
+  auto_tiling: { zh: "优化全屋瓷砖通铺与损耗", en: "Optimizing floor & wall tiling" },
+  estimate_materials: { zh: "核算全屋主材工程量", en: "Estimating indoor materials" },
+  review_reno_quote: { zh: "确定性审阅装修报价单", en: "Auditing renovation quote" },
+  review_freight_quote: { zh: "确定性审阅海运货代账单", en: "Auditing freight quote" },
+  audit_contract: { zh: "审阅装修合同避坑条款", en: "Auditing contract clauses" },
+  apply_style_theme: { zh: "一键切换全屋风格主题", en: "Applying whole-home style theme" },
+  optimize_budget_sandbox: { zh: "沙盒优化整屋预算分配", en: "Optimizing budget sandbox" },
+  set_household: { zh: "保存家庭成员与适老需求", en: "Saving household brief" },
+  set_finishes: { zh: "应用墙面与地面材质", en: "Applying surface finishes" },
+};
+
+function toolStartLabel(name: string, lang: Lang, domestic: boolean): string {
+  const entry = TOOL_START_LABELS[name];
+  if (entry) {
+    if (lang === "en") return entry.en;
+    if (domestic && entry.zhCn) return entry.zhCn;
+    return entry.zh;
+  }
+  return name.replace(/_/g, " ");
+}
 
 const isCn = (code?: string | null) => String(code ?? "").trim().toUpperCase() === "CN";
 
@@ -266,6 +310,11 @@ export async function runAgent(design: Design, userText: string, emit: (e: Agent
       try {
         args = JSON.parse(call.function.arguments || "{}");
       } catch {}
+      emit({
+        type: "tool_start",
+        name: call.function.name,
+        label: toolStartLabel(call.function.name, d.lang, isCn(d.market)),
+      } as unknown as AgentEvent);
       let out;
       try {
         out = await runTool(call.function.name, args, ctx);
@@ -292,6 +341,11 @@ export async function runAgent(design: Design, userText: string, emit: (e: Agent
   // 改了家具却没在最后一次改动后算价格（模型忘了或步数用完）：系统补算，回复末尾附程序生成的价格小结
   let footer: string | null = null;
   if (!opts.signal?.aborted && needsPriceCheck(traces)) {
+    emit({
+      type: "tool_start",
+      name: "get_budget",
+      label: toolStartLabel("get_budget", d.lang, isCn(d.market)),
+    } as unknown as AgentEvent);
     const out = await runTool("get_budget", {}, ctx).catch(() => null);
     if (out?.ok) {
       traces.push({ name: "get_budget", summary: out.summary, ok: true });
@@ -350,7 +404,33 @@ export async function runAgent(design: Design, userText: string, emit: (e: Agent
     emit({ type: "artifact", artifact });
   }
 
-  // P0-6: 在所有 LLM 生成完成后，对自然语言文本执行确定性数值一致性核验与纠偏
+  // P0-7: 零工具回合回退护栏 — 若本轮未调用任何算价工具，但 LLM 回复仍提及预算/总价/税率，
+  // 自动注入当前方案的确定性 report() 主总价与法定税率（如新加坡 9% GST），绝不放行绕过护栏的口头报价
+  if (authoritativeMetrics.length === 0 && finalText && finalText !== "…" && hasProseMonetaryOrTaxMention(finalText)) {
+    const { budget } = report(d);
+    if (budget.totalLocal > 0) {
+      authoritativeMetrics.push(
+        ...extractMetricsFromAgentTool("get_budget", {
+          ...budget,
+          items: budget.lines.length,
+        }),
+      );
+    } else {
+      const m = findMarket(d.market);
+      if (m && m.salesTax > 0) {
+        authoritativeMetrics.push({
+          label: m.currency === "SGD" ? "GST 税率" : "消费税率",
+          value: Math.round(m.salesTax * 1000) / 10,
+          kind: "percent",
+          isStatutoryTaxRate: true,
+          toleranceAbs: 0.1,
+          aliases: ["gst", "消费税", "税率", "法定税率", "tax", "vat", "sales tax"],
+        });
+      }
+    }
+  }
+
+  // P0-6 / P0-7: 在所有 LLM 生成完成后，对自然语言文本执行确定性数值一致性核验与纠偏
   if (authoritativeMetrics.length > 0 && finalText && finalText !== "…") {
     const guard = verifyAndGuardProseNumbers(finalText, authoritativeMetrics);
     finalText = guard.text;

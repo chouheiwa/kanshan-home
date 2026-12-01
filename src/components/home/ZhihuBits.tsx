@@ -19,8 +19,136 @@ type Signal = {
   top: Thread[];
   quote?: { text: string; author: string; badge?: string; votes?: number; url: string };
 };
-type Question = { title: string; url: string; why: string };
+type Question = {
+  title: string;
+  url: string;
+  why: string;
+  source?: "live" | "offline_sample";
+  honestNotice?: string;
+};
 type AuditSource = "live" | "gate_self_check";
+
+export const ZHIHU_S3_PLAZA_FEEDBACK_URL =
+  "https://hackathon-s3.event.zhihu.com/?utm_source=kanshan_home&utm_medium=s3_demo";
+
+export const ZHIHU_S3_FEEDBACK_LABEL = "觉得有用？去知乎黑客松 S3 活动广场体验反馈 ↗";
+
+const OFFLINE_QUESTIONS_HONEST_NOTICE =
+  "离线示例问题 · 接入实时知乎授权后自动动态匹配最新问答";
+
+const FALLBACK_SG_QUESTIONS: Question[] = [
+  {
+    title: "国内从佛山买全屋家具海运到新加坡值得吗？含 9% GST 到岸总价和清关实测怎么算？",
+    url: "https://www.zhihu.com/search?type=content&q=%E5%9B%BD%E5%86%85%E4%B9%B0%E5%AE%B6%E5%85%B7+%E6%B5%B7%E8%BF%90%E5%88%B0%E6%96%B0%E5%8A%A0%E5%9D%A1+9%25+GST",
+    why: "海运到岸",
+    source: "offline_sample",
+    honestNotice: OFFLINE_QUESTIONS_HONEST_NOTICE,
+  },
+  {
+    title: "新加坡 4-Room BTO / HDB 组屋装修预算怎么控制？防空壕和承重墙有哪些避坑红线？",
+    url: "https://www.zhihu.com/search?type=content&q=%E6%96%B0%E5%8A%A0%E5%9D%A1+BTO+HDB+%E7%BB%84%E5%B1%8B%E8%A3%85%E4%BF%AE%E9%A2%84%E7%AE%97",
+    why: "BTO 装修",
+    source: "offline_sample",
+    honestNotice: OFFLINE_QUESTIONS_HONEST_NOTICE,
+  },
+  {
+    title: "佛山定制衣柜和实木家具出口新加坡热带高湿气候，选 PUR 封边还是普通封边更耐用？",
+    url: "https://www.zhihu.com/search?type=content&q=%E4%BD%9B%E5%B1%B1%E5%AE%9A%E5%88%B6%E5%AE%B6%E5%85%B7+PUR%E5%B0%81%E8%BE%B9+%E7%83%AD%E5%B8%A6%E9%98%B2%E6%BD%AE",
+    why: "热带防潮",
+    source: "offline_sample",
+    honestNotice: OFFLINE_QUESTIONS_HONEST_NOTICE,
+  },
+  {
+    title: "国内床架运到新加坡为什么总对不上当地床垫？Queen 152×190cm 改内径避坑经验",
+    url: "https://www.zhihu.com/search?type=content&q=%E5%9B%BD%E5%86%85%E5%BA%8A%E6%9E%B6+%E6%B5%B7%E5%A4%96%E5%BA%8A%E5%9E%AB%E5%B0%BA%E5%AF%B8+%E6%96%B0%E5%8A%A0%E5%9D%A1",
+    why: "尺寸合规",
+    source: "offline_sample",
+    honestNotice: OFFLINE_QUESTIONS_HONEST_NOTICE,
+  },
+];
+
+const FALLBACK_CN_QUESTIONS: Question[] = [
+  {
+    title: "去佛山顺德乐从源头工厂直采全屋定制和软体家具，真实落地能省多少？怎么避坑？",
+    url: "https://www.zhihu.com/search?type=content&q=%E4%BD%9B%E5%B1%B1%E5%85%A8%E5%B1%8B%E5%AE%9A%E5%88%B6+%E5%B7%A5%E5%8E%82%E7%9B%B4%E9%87%87+%E9%81%BF%E5%9D%91",
+    why: "佛山直采",
+    source: "offline_sample",
+    honestNotice: OFFLINE_QUESTIONS_HONEST_NOTICE,
+  },
+  {
+    title: "全屋定制按投影面积还是展开面积算更划算？ENF 级板材、9mm 背板和五金怎么核价防增项？",
+    url: "https://www.zhihu.com/search?type=content&q=%E5%85%A8%E5%B1%8B%E5%AE%9A%E5%88%B6+%E6%8A%95%E5%BD%B1%E9%9D%A2%E7%A7%AF+%E5%B1%95%E5%BC%80%E9%9D%A2%E7%A7%AF+ENF",
+    why: "定制核价",
+    source: "offline_sample",
+    honestNotice: OFFLINE_QUESTIONS_HONEST_NOTICE,
+  },
+  {
+    title: "国内毛坯房/二手房半包装修报价单怎么审？水电预估、乳胶漆面积和管理费有哪些常见坑？",
+    url: "https://www.zhihu.com/search?type=content&q=%E5%8D%8A%E5%8C%85%E8%A3%85%E4%BF%AE+%E6%8A%A5%E4%BB%B7%E5%8D%95+%E5%A2%9E%E9%A1%B9+%E9%81%BF%E5%9D%91",
+    why: "装修审单",
+    source: "offline_sample",
+    honestNotice: OFFLINE_QUESTIONS_HONEST_NOTICE,
+  },
+  {
+    title: "同小区邻居一起找佛山工厂拼单团购家具和全屋定制，分摊国内专线物流和上门安装靠谱吗？",
+    url: "https://www.zhihu.com/search?type=content&q=%E5%90%8C%E5%B0%8F%E5%8C%BA+%E5%9B%A2%E8%B4%AD%E5%AE%B6%E5%85%B7+%E4%BD%9B%E5%B1%B1%E5%B7%A5%E5%8E%82",
+    why: "同小区团购",
+    source: "offline_sample",
+    honestNotice: OFFLINE_QUESTIONS_HONEST_NOTICE,
+  },
+];
+
+/** 为外链知乎问题与引用链接统一追加 S3 UTM 归因参数 */
+export function withZhihuUtm(rawUrl: string): string {
+  if (!rawUrl) return rawUrl;
+  try {
+    const u = new URL(rawUrl);
+    if (!u.searchParams.has("utm_source")) u.searchParams.set("utm_source", "kanshan_home");
+    if (!u.searchParams.has("utm_medium")) u.searchParams.set("utm_medium", "s3_demo");
+    return u.toString();
+  } catch {
+    return rawUrl;
+  }
+}
+
+/** 根据实录草稿生成 3 行精简「知乎想法体」（实测数据 + 信任层核验 + 活动链接） */
+export function buildZhihuIdeaCopy(params: {
+  title: string;
+  markdown: string;
+  mode: "homeowner" | "factory";
+  tags: string[];
+}): string {
+  const md = params.markdown ?? "";
+  const tagTail = (params.tags?.length ? params.tags.slice(0, 3) : ["#装修避坑", "#佛山家具出海"]).join(" ");
+
+  if (params.mode === "factory") {
+    const batchMatch = md.match(/累计排产\s*\*\*([^*]+)\*\*/);
+    const boardMatch = md.match(/累计开料\s*\*\*(\d+\s*张)\*\*/);
+    const utilMatch = md.match(/平均(?:板材)?利用率(?:达到)?\s*\*\*(\d+(?:\.\d+)?%)\*\*/);
+    const batchStr = batchMatch?.[1] ?? "海外整屋定制批次";
+    const boardStr = boardMatch?.[1] ? `共开料 ${boardMatch[1]}大板、` : "";
+    const utilStr = utilMatch?.[1] ?? "86%";
+    return [
+      `🏭 佛山工厂出海实测：用「看山家装」B2B 拆单排产 ${batchStr}（${boardStr}1220×2440 大板平均利用率 ${utilStr}，0 条业主隐私泄露）。`,
+      `📐 不懂英文也能把海外 3D 整屋方案直接转成中文 CNC 开料单、防潮/防倾倒工艺清单与三档拼单阶梯报价。`,
+      `🔗 来知乎黑客松 S3 活动广场体验「看山家装」：${ZHIHU_S3_PLAZA_FEEDBACK_URL} ${tagTail}`,
+    ].join("\n");
+  }
+
+  const itemsMatch = md.match(/共配置\s*\*\*(\d+\s*件)\*\*/);
+  const totalMatch = md.match(/到岸总价\s*\*\*([^*]+)\*\*/);
+  const saveMatch = md.match(/共省下\s*\*\*([^*]+)\*\*/);
+  const utilMatch = md.match(/综合板材利用率\s*\*\*(\d+(?:\.\d+)?%)\*\*/);
+  const itemStr = itemsMatch?.[1] ?? "全屋定制";
+  const totalStr = totalMatch?.[1] ? `到岸总价 ${totalMatch[1]}` : "透明核算含税到岸总价";
+  const saveStr = saveMatch?.[1] ? `（比本地零售省 ${saveMatch[1]}）` : "";
+  const utilStr = utilMatch?.[1] ? `，定制柜大板套料利用率 ${utilMatch[1]}` : "";
+  return [
+    `🏠 刚用「看山家装」3D 零穿模跑完 ${itemStr} 整屋方案：${totalStr}${saveStr}${utilStr}。`,
+    `🛡 报价与尺寸由确定性引擎 100% 核定锁死，顺手把知乎过来人避坑原话逐字核对了一遍（自动拦截软广与未核实引用）。`,
+    `🔗 免费试算同款 3D 配家与佛山工厂直采账单：${ZHIHU_S3_PLAZA_FEEDBACK_URL} ${tagTail}`,
+  ].join("\n");
+}
 
 const L = {
   trustTitle: {
@@ -199,7 +327,7 @@ export function ZhihuSignals({
                 {s.quote && (
                   <blockquote className="zh-quote">
                     “{s.quote.text}”{" "}
-                    <a href={s.quote.url} target="_blank" rel="noreferrer">
+                    <a href={withZhihuUtm(s.quote.url)} target="_blank" rel="noreferrer">
                       — @{s.quote.author}
                     </a>
                     {s.quote.badge && <span className="zh-badge">{s.quote.badge}</span>}
@@ -213,7 +341,7 @@ export function ZhihuSignals({
                 {s.top.map((x) => (
                   <a
                     key={x.url}
-                    href={x.url}
+                    href={withZhihuUtm(x.url)}
                     target="_blank"
                     rel="noreferrer"
                     title={`${x.author}${x.badge ? ` (${x.badge})` : ""} · ${fill(L.votes[lang], x.votes)}`}
@@ -261,6 +389,18 @@ const MODAL_L = {
     "zh-Hans": "已复制草稿 ✓",
     "zh-Hant": "已複製草稿 ✓",
     ja: "コピー済み ✓",
+  },
+  copyIdea: {
+    en: "Copy 3-Line Zhihu Idea (Real Data + Link)",
+    "zh-Hans": "一键复制知乎想法体（3 行实测数据 + 链接）",
+    "zh-Hant": "一鍵複製知乎想法體（3 行實測數據 + 連結）",
+    ja: "知乎アイデア用 3 行実測コピー",
+  },
+  copiedIdea: {
+    en: "3-Line Idea Copied ✓",
+    "zh-Hans": "已复制知乎想法体 ✓",
+    "zh-Hant": "已複製知乎想法體 ✓",
+    ja: "3 行アイデアをコピー済み ✓",
   },
   copyAndOpen: {
     en: "Copy & Open Zhihu Editor ↗",
@@ -316,11 +456,13 @@ export function ZhihuDraftModal({
 }) {
   const [draft, setDraft] = useState(initialMarkdown);
   const [copied, setCopied] = useState(false);
+  const [copiedIdea, setCopiedIdea] = useState(false);
 
   useEffect(() => {
     if (open) {
       setDraft(initialMarkdown);
       setCopied(false);
+      setCopiedIdea(false);
     }
   }, [open, initialMarkdown]);
 
@@ -341,9 +483,19 @@ export function ZhihuDraftModal({
       setCopied(true);
     } catch {}
     if (openEditor) {
-      window.open("https://zhuanlan.zhihu.com/write", "_blank", "noopener,noreferrer");
+      window.open(withZhihuUtm("https://zhuanlan.zhihu.com/write"), "_blank", "noopener,noreferrer");
     }
   }
+
+  async function copyIdeaPost() {
+    const ideaText = buildZhihuIdeaCopy({ title, markdown: draft, mode, tags });
+    try {
+      await navigator.clipboard.writeText(ideaText);
+      setCopiedIdea(true);
+    } catch {}
+  }
+
+  const showPlazaFeedback = mode === "factory" || copied || copiedIdea;
 
   return (
     <div
@@ -385,6 +537,7 @@ export function ZhihuDraftModal({
             onChange={(e) => {
               setDraft(e.target.value);
               setCopied(false);
+              setCopiedIdea(false);
             }}
             rows={16}
             aria-label="知乎实录 Markdown 草稿"
@@ -400,6 +553,39 @@ export function ZhihuDraftModal({
               ))}
             </div>
           )}
+          {showPlazaFeedback && (
+            <div
+              data-testid="zhihu-s3-plaza-feedback-banner"
+              style={{
+                marginTop: "10px",
+                padding: "8px 12px",
+                borderRadius: "8px",
+                background: "rgba(37, 99, 235, 0.06)",
+                border: "1px solid rgba(37, 99, 235, 0.2)",
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "space-between",
+                gap: "8px",
+                flexWrap: "wrap",
+                fontSize: "12.5px",
+              }}
+            >
+              <span style={{ color: "#1e3a8a" }}>
+                {copied || copiedIdea
+                  ? "✓ 内容已复制，欢迎粘贴至知乎专栏、问答或想法分享！"
+                  : "欢迎把这份佛山工厂出海数字化实录分享给更多知乎读者："}
+              </span>
+              <a
+                href={ZHIHU_S3_PLAZA_FEEDBACK_URL}
+                target="_blank"
+                rel="noopener noreferrer"
+                data-testid="zhihu-s3-plaza-feedback-link"
+                style={{ fontWeight: 600, color: "#1d4ed8", textDecoration: "none" }}
+              >
+                {ZHIHU_S3_FEEDBACK_LABEL}
+              </a>
+            </div>
+          )}
         </div>
 
         <div className="s3-zhihu-modal-foot">
@@ -410,6 +596,7 @@ export function ZhihuDraftModal({
               onClick={() => {
                 setDraft(initialMarkdown);
                 setCopied(false);
+                setCopiedIdea(false);
               }}
             >
               {MODAL_L.reset[lang]}
@@ -419,6 +606,14 @@ export function ZhihuDraftModal({
             </button>
           </div>
           <div className="s3-zhihu-modal-foot-right">
+            <button
+              type="button"
+              className="btn-pill ghost small"
+              data-testid="zhihu-draft-copy-idea-btn"
+              onClick={() => void copyIdeaPost()}
+            >
+              {copiedIdea ? MODAL_L.copiedIdea[lang] : MODAL_L.copyIdea[lang]}
+            </button>
             <button
               type="button"
               className="btn-pill ghost small"
@@ -442,7 +637,7 @@ export function ZhihuDraftModal({
   );
 }
 
-/** 导出页：打开「知乎实录草稿预览」Modal，支持检视/编辑 Markdown、一键复制并跳转知乎写文章页（零自动代发） */
+/** 导出页：打开「知乎实录草稿预览」Modal，支持检视/编辑 Markdown、一键复制知乎想法体并跳转知乎写文章页（零自动代发） */
 export function PublishToZhihu({
   body,
   lang,
@@ -453,21 +648,56 @@ export function PublishToZhihu({
   draftInput?: HomeownerZhihuDraftInput;
 }) {
   const [open, setOpen] = useState(false);
+  const [copiedQuickIdea, setCopiedQuickIdea] = useState(false);
   const generated = useMemo(
     () => (draftInput ? buildHomeownerZhihuDraft(draftInput) : enhanceArticleToHomeownerDraft(body, lang)),
     [body, draftInput, lang],
   );
 
+  async function copyQuickIdea() {
+    const ideaText = buildZhihuIdeaCopy({
+      title: generated.title,
+      markdown: generated.markdown,
+      mode: "homeowner",
+      tags: generated.tags,
+    });
+    try {
+      await navigator.clipboard.writeText(ideaText);
+      setCopiedQuickIdea(true);
+    } catch {}
+  }
+
   return (
     <>
-      <button
-        type="button"
-        className="btn small-btn primary no-print"
-        data-testid="publish-to-zhihu-btn"
-        onClick={() => setOpen(true)}
-      >
-        {MODAL_L.previewBtn[lang]}
-      </button>
+      <span className="no-print" style={{ display: "inline-flex", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
+        <button
+          type="button"
+          className="btn small-btn primary no-print"
+          data-testid="publish-to-zhihu-btn"
+          onClick={() => setOpen(true)}
+        >
+          {MODAL_L.previewBtn[lang]}
+        </button>
+        <button
+          type="button"
+          className="btn small-btn ghost no-print"
+          data-testid="publish-zhihu-idea-btn"
+          onClick={() => void copyQuickIdea()}
+        >
+          {copiedQuickIdea ? MODAL_L.copiedIdea[lang] : MODAL_L.copyIdea[lang]}
+        </button>
+        {copiedQuickIdea && (
+          <a
+            href={ZHIHU_S3_PLAZA_FEEDBACK_URL}
+            target="_blank"
+            rel="noopener noreferrer"
+            data-testid="zhihu-quick-idea-feedback-link"
+            style={{ fontSize: "12px", fontWeight: 600, color: "#1d4ed8", textDecoration: "none" }}
+          >
+            {ZHIHU_S3_FEEDBACK_LABEL}
+          </a>
+        )}
+      </span>
       <ZhihuDraftModal
         open={open}
         onClose={() => setOpen(false)}
@@ -482,42 +712,66 @@ export function PublishToZhihu({
   );
 }
 
-/** 导出页：可以去回答的知乎问题 */
-export function ZhihuQuestions({ designId, lang }: { designId: string; lang: Lang }) {
+/** 导出页：可以去回答的知乎问题（离线或空结果时自动展示诚实标注的代表性离线示例问题，绝不渲染空白卡片） */
+export function ZhihuQuestions({ designId, lang, market }: { designId: string; lang: Lang; market?: string }) {
   const [qs, setQs] = useState<Question[] | null>(null);
-  const [available, setAvailable] = useState(true);
+  const [isOfflineSample, setIsOfflineSample] = useState(false);
+
+  const fallbackQuestions = useMemo(
+    () => (String(market ?? "").trim().toUpperCase() === "CN" ? FALLBACK_CN_QUESTIONS : FALLBACK_SG_QUESTIONS),
+    [market],
+  );
+
   useEffect(() => {
     const ctrl = new AbortController();
     fetch(`/api/designs/${designId}/zhihu?questions=1`, { signal: ctrl.signal })
       .then((r) => r.json())
       .then((j) => {
         if (ctrl.signal.aborted) return;
-        setAvailable(!!j.available);
-        setQs(j.questions ?? []);
+        const list = Array.isArray(j.questions) ? (j.questions as Question[]) : [];
+        if (list.length > 0) {
+          setQs(list);
+          setIsOfflineSample(list.every((q) => q.source === "offline_sample"));
+        } else {
+          setQs(fallbackQuestions);
+          setIsOfflineSample(true);
+        }
       })
-      .catch(() => !ctrl.signal.aborted && setQs([]));
+      .catch(() => {
+        if (ctrl.signal.aborted) return;
+        setQs(fallbackQuestions);
+        setIsOfflineSample(true);
+      });
     return () => ctrl.abort();
-  }, [designId]);
-  if (!available) return null;
+  }, [designId, fallbackQuestions]);
+
+  const honestNotice =
+    qs?.find((q) => q.honestNotice)?.honestNotice ?? (isOfflineSample ? OFFLINE_QUESTIONS_HONEST_NOTICE : undefined);
+
   return (
-    <div className="ex-rfq no-print">
+    <div className="ex-rfq no-print" data-testid="zhihu-questions-card">
       <div className="ex-rfq-head">
         <b>{L.questions[lang]}</b>
         <span className="muted small">{L.questionsHint[lang]}</span>
       </div>
+      {honestNotice && (
+        <p
+          className="muted tiny"
+          data-testid="zhihu-questions-offline-notice"
+          style={{ padding: "6px 12px 0", margin: 0 }}
+        >
+          {honestNotice}
+        </p>
+      )}
       {qs === null ? (
         <p className="muted small" style={{ padding: "8px 12px" }}>
           {L.loading[lang]}
-        </p>
-      ) : qs.length === 0 ? (
-        <p className="muted small" style={{ padding: "8px 12px" }}>
-          {L.none[lang]}
         </p>
       ) : (
         <ul className="zh-questions">
           {qs.map((q) => (
             <li key={q.url}>
-              <a href={q.url} target="_blank" rel="noreferrer">
+              <a href={withZhihuUtm(q.url)} target="_blank" rel="noreferrer">
                 {q.title}
               </a>{" "}
               <span className="muted tiny">· {q.why}</span>

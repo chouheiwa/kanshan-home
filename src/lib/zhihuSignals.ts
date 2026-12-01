@@ -23,7 +23,13 @@ import type { Source } from "./types";
 export type Thread = { title: string; url: string; author: string; badge?: string; votes: number; type: string };
 export type Quote = { text: string; author: string; badge?: string; votes?: number; url: string };
 export type Signal = { kind: ComplianceKind; query: string; count: number; top: Thread[]; quote?: Quote; audit?: CitationAuditSummary };
-export type QuestionPick = { title: string; url: string; why: string };
+export type QuestionPick = {
+  title: string;
+  url: string;
+  why: string;
+  source?: "live" | "offline_sample";
+  honestNotice?: string;
+};
 export type SignalsAuditResult = {
   signals: Signal[];
   audit: CitationAuditSummary;
@@ -34,6 +40,8 @@ export type SignalsAuditResult = {
 export const OFFLINE_GATE_SELF_CHECK_NOTICE =
   "离线闸门自检样本（验证拦截规则用，非实时知乎检索）";
 export const LIVE_AUDIT_NOTICE = "实时知乎检索原话逐字核对遥测";
+export const OFFLINE_QUESTIONS_HONEST_NOTICE =
+  "离线示例问题 · 接入实时知乎授权后自动动态匹配最新问答";
 
 type Search = (q: string, n: number) => Promise<SearchItem[]>;
 /** 问答函数（默认知乎直答 zhida-fast），可注入方便测试 */
@@ -317,42 +325,158 @@ export function questionUrl(url: string): string | null {
   return m ? `https://www.zhihu.com/question/${m[1]}` : null;
 }
 
-/** 按方案找值得回答的知乎问题：搜索结果里的回答反推问题 + 问题推荐里标题相关的 */
-export async function questionsFor(d: Design, search: Search = zhihuSearch, recommend: Recommend = questionRecommend): Promise<QuestionPick[]> {
+/** 离线 / 无实时知乎凭证或检索空结果时的诚实代表性知乎问题（按中国大陆 vs 新加坡/海外分流，3–5 条） */
+export function offlineSampleQuestionsFor(
+  d: Pick<Design, "market" | "placements" | "estateId">,
+): QuestionPick[] {
+  const code = String(d.market ?? "").trim().toUpperCase();
+  const isCnMarket = code === "CN";
+  const dest = CN_NAME[code] ?? findMarket(code)?.name["zh-Hans"] ?? "新加坡";
+  const cats = new Set(d.placements.map((p) => findItem(p.itemId)?.category).filter(Boolean));
+
+  const base: Array<{ title: string; url: string; why: string }> = isCnMarket
+    ? [
+        {
+          title: "去佛山顺德乐从源头工厂直采全屋定制和软体家具，真实落地能省多少？怎么避坑？",
+          url: "https://www.zhihu.com/search?type=content&q=%E4%BD%9B%E5%B1%B1%E5%85%A8%E5%B1%8B%E5%AE%9A%E5%88%B6+%E5%B7%A5%E5%8E%82%E7%9B%B4%E9%87%87+%E9%81%BF%E5%9D%91",
+          why: "佛山直采",
+        },
+        {
+          title: "全屋定制按投影面积还是展开面积算更划算？ENF 级板材、9mm 背板和五金怎么核价防增项？",
+          url: "https://www.zhihu.com/search?type=content&q=%E5%85%A8%E5%B1%8B%E5%AE%9A%E5%88%B6+%E6%8A%95%E5%BD%B1%E9%9D%A2%E7%A7%AF+%E5%B1%95%E5%BC%80%E9%9D%A2%E7%A7%AF+ENF",
+          why: "定制核价",
+        },
+        {
+          title: "国内毛坯房/二手房半包装修报价单怎么审？水电预估、乳胶漆面积和管理费有哪些常见坑？",
+          url: "https://www.zhihu.com/search?type=content&q=%E5%8D%8A%E5%8C%85%E8%A3%85%E4%BF%AE+%E6%8A%A5%E4%BB%B7%E5%8D%95+%E5%A2%9E%E9%A1%B9+%E9%81%BF%E5%9D%91",
+          why: "装修审单",
+        },
+        {
+          title: "同小区邻居一起找佛山工厂拼单团购家具和全屋定制，分摊国内专线物流和上门安装靠谱吗？",
+          url: "https://www.zhihu.com/search?type=content&q=%E5%90%8C%E5%B0%8F%E5%8C%BA+%E5%9B%A2%E8%B4%AD%E5%AE%B6%E5%85%B7+%E4%BD%9B%E5%B1%B1%E5%B7%A5%E5%8E%82",
+          why: "同小区团购",
+        },
+      ]
+    : code === "SG" || !code
+    ? [
+        {
+          title: "国内从佛山买全屋家具海运到新加坡值得吗？含 9% GST 到岸总价和清关实测怎么算？",
+          url: "https://www.zhihu.com/search?type=content&q=%E5%9B%BD%E5%86%85%E4%B9%B0%E5%AE%B6%E5%85%B7+%E6%B5%B7%E8%BF%90%E5%88%B0%E6%96%B0%E5%8A%A0%E5%9D%A1+9%25+GST",
+          why: "海运到岸",
+        },
+        {
+          title: "新加坡 4-Room BTO / HDB 组屋装修预算怎么控制？防空壕和承重墙有哪些避坑红线？",
+          url: "https://www.zhihu.com/search?type=content&q=%E6%96%B0%E5%8A%A0%E5%9D%A1+BTO+HDB+%E7%BB%84%E5%B1%8B%E8%A3%85%E4%BF%AE%E9%A2%84%E7%AE%97",
+          why: "BTO 装修",
+        },
+        {
+          title: "佛山定制衣柜和实木家具出口新加坡热带高湿气候，选 PUR 封边还是普通封边更耐用？",
+          url: "https://www.zhihu.com/search?type=content&q=%E4%BD%9B%E5%B1%B1%E5%AE%9A%E5%88%B6%E5%AE%B6%E5%85%B7+PUR%E5%B0%81%E8%BE%B9+%E7%83%AD%E5%B8%A6%E9%98%B2%E6%BD%AE",
+          why: "热带防潮",
+        },
+        {
+          title: "国内床架运到新加坡为什么总对不上当地床垫？Queen 152×190cm 改内径避坑经验",
+          url: "https://www.zhihu.com/search?type=content&q=%E5%9B%BD%E5%86%85%E5%BA%8A%E6%9E%B6+%E6%B5%B7%E5%A4%96%E5%BA%8A%E5%9E%AB%E5%B0%BA%E5%AF%B8+%E6%96%B0%E5%8A%A0%E5%9D%A1",
+          why: "尺寸合规",
+        },
+      ]
+    : [
+        {
+          title: `国内从佛山直采全屋家具海运到${dest}值得吗？拼箱 vs 整柜到岸总价和清关怎么算？`,
+          url: `https://www.zhihu.com/search?type=content&q=${encodeURIComponent(`国内买家具 海运到${dest} 值得吗`)}`,
+          why: "海运到岸",
+        },
+        {
+          title: `${dest}新房装修与全屋定制预算怎么控？海外买国内家具电压、认证与防倾倒怎么避坑？`,
+          url: `https://www.zhihu.com/search?type=content&q=${encodeURIComponent(`${dest} 装修 国内家具 避坑`)}`,
+          why: "海外合规",
+        },
+        {
+          title: "佛山源头工厂直采实木家具与定制柜出口，1220×2440 大板套料和免熏蒸木架怎么验货？",
+          url: "https://www.zhihu.com/search?type=content&q=%E4%BD%9B%E5%B1%B1%E5%AE%B6%E5%85%B7%E5%B7%A5%E5%8E%82+%E5%87%BA%E5%8F%A3+%E9%AA%8C%E8%B4%A7",
+          why: "佛山验货",
+        },
+        {
+          title: `国内床架运到${dest}为什么总对不上当地床垫尺寸？下单前改内径实操经验`,
+          url: `https://www.zhihu.com/search?type=content&q=${encodeURIComponent(`国内床架 ${dest} 床垫尺寸`)}`,
+          why: "尺寸合规",
+        },
+      ];
+
+  if (cats.has("sofa") && base.length < 5) {
+    base.push({
+      title: isCnMarket
+        ? "去佛山顺德买真皮/科技布沙发怎么辨别框架和海绵？源头工厂直采避坑清单"
+        : `从佛山买沙发海运到${dest}怎么选防潮耐磨面料？进电梯尺寸和拼箱包装经验`,
+      url: "https://www.zhihu.com/search?type=content&q=%E4%BD%9B%E5%B1%B1%E4%B9%B0%E6%B2%99%E5%8F%91+%E7%BB%8F%E9%AA%8C+%E9%81%BF%E5%9D%91",
+      why: "佛山买沙发",
+    });
+  }
+
+  return base.slice(0, 5).map((item) => ({
+    ...item,
+    source: "offline_sample" as const,
+    honestNotice: OFFLINE_QUESTIONS_HONEST_NOTICE,
+  }));
+}
+
+/** 按方案找值得回答的知乎问题：搜索结果里的回答反推问题 + 问题推荐里标题相关的；离线或空结果时返回诚实标注的代表性示例问题 */
+export async function questionsFor(
+  d: Design,
+  search: Search = zhihuSearch,
+  recommend: Recommend = questionRecommend,
+): Promise<QuestionPick[]> {
+  const usingDefaultBackend = search === zhihuSearch && recommend === questionRecommend;
+  if (usingDefaultBackend && !zhihuAvailable()) {
+    return offlineSampleQuestionsFor(d);
+  }
+
+  const isCnMarket = String(d.market ?? "").trim().toUpperCase() === "CN";
   const dest = CN_NAME[d.market] ?? "海外";
   const estate = findEstate(d.estateId);
   const cats = [...new Set(d.placements.map((p) => findItem(p.itemId)?.category).filter(Boolean))];
-  const queries = [
-    { q: `国内买家具 海运到${dest} 值得吗`, why: "海运家具" },
-    ...(estate?.kind === "BTO" || d.market === "SG" ? [{ q: "新加坡 BTO 装修 家具 预算", why: "BTO 装修" }] : []),
-    ...(cats.includes("sofa") ? [{ q: "佛山买沙发 经验", why: "佛山买沙发" }] : []),
-    ...(cats.includes("bed") ? [{ q: "实木床 怎么选 工厂", why: "选床" }] : []),
-  ].slice(0, 4);
+  const queries = isCnMarket
+    ? [
+        { q: "佛山 全屋定制 家具 直采 避坑 经验", why: "佛山直采" },
+        { q: "全屋定制 报价 投影面积 ENF 避坑", why: "定制核价" },
+        ...(cats.includes("sofa") ? [{ q: "佛山买沙发 经验", why: "佛山买沙发" }] : []),
+        ...(cats.includes("bed") ? [{ q: "实木床 怎么选 工厂", why: "选床" }] : []),
+      ].slice(0, 4)
+    : [
+        { q: `国内买家具 海运到${dest} 值得吗`, why: "海运家具" },
+        ...(estate?.kind === "BTO" || d.market === "SG" ? [{ q: "新加坡 BTO 装修 家具 预算", why: "BTO 装修" }] : []),
+        ...(cats.includes("sofa") ? [{ q: "佛山买沙发 经验", why: "佛山买沙发" }] : []),
+        ...(cats.includes("bed") ? [{ q: "实木床 怎么选 工厂", why: "选床" }] : []),
+      ].slice(0, 4);
   const key = `zhihu:questions:${d.market}:${queries.map((x) => x.q).join("|")}`;
   const hit = cacheGet<QuestionPick[]>(key);
-  if (hit) return hit;
+  if (hit && hit.length > 0) return hit;
   const seen = new Set<string>();
   const out: QuestionPick[] = [];
-  const relevant = /家具|装修|海运|搬家|沙发|床|BTO|组屋|装潢/;
+  const relevant = /家具|装修|海运|搬家|沙发|床|BTO|组屋|装潢|全屋定制|佛山|直采/;
   for (const { q, why } of queries) {
     try {
       for (const it of await search(q, 10)) {
         const url = it.ContentType === "Answer" ? questionUrl(it.Url) : null;
         if (!url || seen.has(url) || looksLikeAd(it)) continue;
         seen.add(url);
-        out.push({ title: (it.Title ?? "").replace(/\s*-\s*知乎$/, ""), url, why });
+        out.push({ title: (it.Title ?? "").replace(/\s*-\s*知乎$/, ""), url, why, source: "live" });
       }
     } catch {}
   }
   try {
-    for (const it of await recommend(`${dest} 家具`, 10)) {
+    const recQuery = isCnMarket ? "佛山 全屋定制 家具" : `${dest} 家具`;
+    for (const it of await recommend(recQuery, 10)) {
       const url = questionUrl(it.Url);
       if (!url || seen.has(url) || !relevant.test(it.Title)) continue;
       seen.add(url);
-      out.push({ title: it.Title, url, why: "知乎推荐" });
+      out.push({ title: it.Title, url, why: "知乎推荐", source: "live" });
     }
   } catch {}
   const picks = out.slice(0, 8);
+  if (picks.length === 0) {
+    return offlineSampleQuestionsFor(d);
+  }
   cacheSet(key, picks, DAY);
   return picks;
 }
