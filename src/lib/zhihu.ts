@@ -13,6 +13,7 @@ const HOT_CACHE_TTL_MS = 30 * 60_000; // 30 分钟缓存，节约 100/day 热榜
 const GLOBAL_SEARCH_CACHE_TTL_MS = 7 * DAY_MS; // 7 天缓存，节约全网搜索额度
 const NEGATIVE_CACHE_TTL_MS = 5 * 60_000; // 5 分钟负向缓存，避免上游异常时每次刷新反复重试
 const ZHIHU_HTTP_TIMEOUT_MS = 10_000; // 10 秒显式上游超时，绝不阻塞首页或 Agent 回合
+export const ZHIHU_CLI_TIMEOUT_MS = 15_000; // 15 秒显式 CLI 超时，防止本机 zhihu-cli 阻塞 Agent 回合
 const QUOTA_KEY_TTL_MS = 26 * 3_600_000; // 覆盖完整 UTC+8 自然日并留冗余
 
 export const DEFAULT_DAILY_ZHIDA_BUDGET = 80; // 低于官方 100/day 上限，留出 20 次安全余量
@@ -288,7 +289,11 @@ function headers(env: Record<string, string | undefined> = process.env): Record<
   };
 }
 
-function runCli(args: string[], timeoutMs = 240_000, env: Record<string, string | undefined> = process.env): Promise<string> {
+function runCli(
+  args: string[],
+  timeoutMs = ZHIHU_CLI_TIMEOUT_MS,
+  env: Record<string, string | undefined> = process.env,
+): Promise<string> {
   const bin = cliPath(env);
   if (!bin) throw new Error("未检测到知乎实时授权或本机命令行凭证");
   return new Promise((resolve, reject) => {
@@ -521,7 +526,7 @@ export async function hotList(limit = 20, opts?: ZhihuApiCallOptions): Promise<H
       const env =
         mode === "http"
           ? await getJson<{ Items?: HotItem[] }>("/api/v1/content/hot_list", { Limit: clamped }, opts)
-          : (JSON.parse(await runCli(["hot", "--limit", String(clamped)], 240_000, opts?.env)) as Envelope<{
+          : (JSON.parse(await runCli(["hot", "--limit", String(clamped)], ZHIHU_CLI_TIMEOUT_MS, opts?.env)) as Envelope<{
               Items?: HotItem[];
             }>);
       return unwrap(env, "热榜").Items ?? [];
@@ -563,7 +568,7 @@ async function zhihuSearchOnce(query: string, count: number, opts?: ZhihuApiCall
     mode === "http"
       ? await getJson<{ Items: SearchItem[] }>("/api/v1/content/zhihu_search", { Query: query, Count: count }, opts)
       : (JSON.parse(
-          await runCli(["search", "zhihu", "--query", query, "--count", String(count)], 240_000, opts?.env),
+          await runCli(["search", "zhihu", "--query", query, "--count", String(count)], ZHIHU_CLI_TIMEOUT_MS, opts?.env),
         ) as Envelope<{ Items: SearchItem[] }>);
   return unwrap(env, "知乎搜索").Items ?? [];
 }
@@ -610,7 +615,7 @@ export async function globalSearch(
               opts,
             )
           : (JSON.parse(
-              await runCli(["search", "global", "--query", normalizedQuery, "--count", String(clamped)], 240_000, opts?.env),
+              await runCli(["search", "global", "--query", normalizedQuery, "--count", String(clamped)], ZHIHU_CLI_TIMEOUT_MS, opts?.env),
             ) as Envelope<{ Items?: Record<string, unknown>[] }>);
       return unwrap(env, "全网搜索").Items ?? [];
     });
@@ -690,7 +695,11 @@ async function zhidaOnce(
     messages.length === 1
       ? messages[0].content
       : messages.map((m) => `【${m.role === "assistant" ? "助手" : m.role === "system" ? "设定" : "用户"}】${m.content}`).join("\n\n");
-  return runCli(["answer", "--model", model, "--query", query, "--stream", "--output", "text", "--timeout", "240s"], 240_000, opts?.env);
+  return runCli(
+    ["answer", "--model", model, "--query", query, "--stream", "--output", "text", "--timeout", "15s"],
+    ZHIHU_CLI_TIMEOUT_MS,
+    opts?.env,
+  );
 }
 
 export type QuestionItem = { Title: string; Url: string };
@@ -702,7 +711,7 @@ export async function questionRecommend(query: string, count = 10, opts?: ZhihuA
     const env =
       mode === "http"
         ? await getJson<{ Items: QuestionItem[] }>("/api/v1/user/question_recommendations", { Query: query, Count: count }, opts)
-        : (JSON.parse(await runCli(["question", "recommend", "--query", query, "--count", String(count)], 240_000, opts?.env)) as Envelope<{ Items: QuestionItem[] }>);
+        : (JSON.parse(await runCli(["question", "recommend", "--query", query, "--count", String(count)], ZHIHU_CLI_TIMEOUT_MS, opts?.env)) as Envelope<{ Items: QuestionItem[] }>);
     return unwrap(env, "问题推荐").Items ?? [];
   });
 }

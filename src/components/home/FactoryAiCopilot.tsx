@@ -2,7 +2,7 @@
 
 // 看山工厂 AI 副驾（FactoryAiCopilot）：
 // 4 大佛山出海工厂 1 键场景胶囊 + 上下文感知（当前选中的订单/询价/拼单）+ 可信 AI 审计条 + RBAC 门控一键回填报价与中英双语复制。
-import { useEffect, useRef, useState, type FormEvent } from "react";
+import { Fragment, useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import type {
   AuditOverseasOrderResult,
   CalculateTieredQuoteResult,
@@ -12,6 +12,7 @@ import type {
   OptimizeBatchNestingResult,
 } from "@/lib/factoryAi";
 import type { FactoryPermissions, FactoryRole } from "@/lib/factoryAuth";
+import type { NumericGuardSummary, VerifiedNumericItem } from "@/lib/numericGuard";
 
 export type FactoryAiContextTarget = {
   kind: "order" | "rfq" | "group" | "overview";
@@ -94,17 +95,175 @@ const SCENARIO_CAPSULES_CN: {
 
 const yuan = (n: number) => `¥${Math.round(n).toLocaleString("en")}`;
 
-/** 将 AI 回复中的 **加粗** 片段渲染为原生 <strong>，避免出现裸星号 */
-function RichAiText({ text }: { text: string }) {
+const FACTORY_MONEY_PCT_RE =
+  /((?:¥|￥|CNY|RMB|SGD|S\$)\s*\d[\d,]*(?:\.\d+)?(?:\s*万)?|\d[\d,]*(?:\.\d+)?\s*(?:万元|元|%)(?![A-Za-z]))/g;
+
+function escapeRe(s: string): string {
+  return s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+function highlightFactoryVerifiedText(text: string, guard?: NumericGuardSummary, keyPrefix = "fg"): ReactNode {
+  if (!guard || guard.checkedCount <= 0 || !text) return text;
+  const items: VerifiedNumericItem[] = guard.verifiedItems ?? [];
+  const labelMap = new Map<string, string>();
+  let re: RegExp;
+  if (items.length > 0) {
+    const tokens = [...new Set(items.map((x) => x.text).filter((t) => t.length >= 2))].sort(
+      (a, b) => b.length - a.length,
+    );
+    if (!tokens.length) return text;
+    for (const it of items) {
+      if (!labelMap.has(it.text)) labelMap.set(it.text, it.label);
+    }
+    re = new RegExp(`(${tokens.map(escapeRe).join("|")})`, "g");
+  } else {
+    re = FACTORY_MONEY_PCT_RE;
+  }
+
+  const segs = text.split(re);
+  if (segs.length <= 1) return text;
+  return segs.map((seg, idx) =>
+    idx % 2 === 1 && seg ? (
+      <span
+        key={`${keyPrefix}-${idx}`}
+        data-testid="factory-numeric-guard-inline-verified"
+        title={labelMap.get(seg) ? `${labelMap.get(seg)} · 确定性引擎核定` : "确定性引擎核定"}
+        style={{
+          textDecorationLine: "underline",
+          textDecorationStyle: "dotted",
+          textDecorationColor: "#059669",
+          textDecorationThickness: "2px",
+          textUnderlineOffset: "3px",
+          background: "rgba(16, 185, 129, 0.08)",
+          borderRadius: "3px",
+          padding: "0 2px",
+          cursor: "help",
+        }}
+      >
+        {seg}
+      </span>
+    ) : (
+      <Fragment key={`${keyPrefix}-${idx}`}>{seg}</Fragment>
+    ),
+  );
+}
+
+/** 将 AI 回复中的 **加粗** 片段渲染为原生 <strong>，并为通过确定性引擎核验的金额/百分比加绿线提示 */
+function RichAiText({ text, guard }: { text: string; guard?: NumericGuardSummary }) {
   const parts = text.split(/(\*\*[^*]+\*\*)/g);
   return (
     <div className="fp2-ai-reply-text">
       {parts.map((part, i) =>
         part.startsWith("**") && part.endsWith("**") && part.length > 4 ? (
-          <strong key={i}>{part.slice(2, -2)}</strong>
+          <strong key={i}>{highlightFactoryVerifiedText(part.slice(2, -2), guard, `b${i}`)}</strong>
         ) : (
-          <span key={i}>{part}</span>
+          <span key={i}>{highlightFactoryVerifiedText(part, guard, `s${i}`)}</span>
         ),
+      )}
+    </div>
+  );
+}
+
+function FactoryNumericGuardStrip({ response }: { response: FactoryAiCopilotResponse }) {
+  const [showDiff, setShowDiff] = useState(false);
+  const ng = response.numericGuard;
+  const detMsText =
+    typeof response.deterministicMs === "number" ? ` · ${Math.max(1, response.deterministicMs)}ms` : "";
+  const engineLabel =
+    response.mode === "llm_with_deterministic_tools"
+      ? `确定性引擎核算 · AI 已润色${detMsText}`
+      : `确定性引擎直出${detMsText}`;
+
+  return (
+    <div style={{ display: "flex", flexDirection: "column", gap: "6px" }}>
+      <div className="fp2-trusted-strip" data-testid="factory-ai-trusted-audit">
+        <span>{response.trustedAudit.badge}</span>
+        {ng && ng.checkedCount > 0 && (
+          ng.correctedCount > 0 ? (
+            <button
+              type="button"
+              className="fp2-chip-green"
+              data-testid="factory-numeric-guard-badge"
+              data-corrected={ng.correctedCount}
+              aria-expanded={showDiff}
+              onClick={() => setShowDiff((v) => !v)}
+              style={{
+                cursor: "pointer",
+                border: "1px solid rgba(5, 150, 105, 0.35)",
+                display: "inline-flex",
+                alignItems: "center",
+                gap: "4px",
+              }}
+            >
+              <span>🛡 已由确定性引擎自动纠偏 {ng.correctedCount} 处</span>
+              <span>{showDiff ? "▴" : "▾"}</span>
+            </button>
+          ) : (
+            <span
+              className="fp2-chip-green"
+              data-testid="factory-numeric-guard-badge"
+              data-corrected={0}
+              title="所有金额、毛利率与板材数量均已通过确定性引擎核定"
+            >
+              确定性引擎核验 ✓ ({ng.matchedCount}/{ng.checkedCount})
+            </span>
+          )
+        )}
+        <em
+          className="fp2-ai-engine-tag"
+          data-testid="factory-ai-mode-badge"
+          title={response.mode === "llm_with_deterministic_tools" ? `润色模型：${response.model}` : "纯确定性模板直出"}
+        >
+          {engineLabel}
+        </em>
+      </div>
+      {showDiff && ng?.mismatches && ng.mismatches.length > 0 && (
+        <div
+          data-testid="factory-numeric-guard-diff-panel"
+          style={{
+            border: "1px solid rgba(5, 150, 105, 0.28)",
+            background: "#f0fdf4",
+            borderRadius: "8px",
+            padding: "8px 10px",
+            fontSize: "12px",
+            display: "flex",
+            flexDirection: "column",
+            gap: "4px",
+          }}
+        >
+          {ng.mismatches.map((mm, idx) => (
+            <div key={idx} style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: "6px" }}>
+              <strong style={{ color: "#111827" }}>{mm.label}</strong>
+              <span style={{ color: "#6b7280" }}>原输出</span>
+              <span
+                style={{
+                  color: "#b91c1c",
+                  background: "rgba(239, 68, 68, 0.1)",
+                  padding: "1px 5px",
+                  borderRadius: "4px",
+                  textDecoration: "line-through",
+                  fontFamily: "ui-monospace, SFMono-Regular, Menlo, monospace",
+                }}
+              >
+                {mm.found}
+              </span>
+              <span style={{ color: "#059669", fontWeight: 700 }}>→</span>
+              <span style={{ color: "#6b7280" }}>引擎核定值</span>
+              <span
+                style={{
+                  color: "#047857",
+                  background: "rgba(16, 185, 129, 0.16)",
+                  padding: "1px 6px",
+                  borderRadius: "4px",
+                  fontWeight: 700,
+                  fontFamily: "ui-monospace, SFMono-Regular, Menlo, monospace",
+                }}
+              >
+                {mm.expected}
+              </span>
+            </div>
+          ))}
+        </div>
       )}
     </div>
   );
@@ -453,7 +612,7 @@ export function FactoryAiCopilot({
               </div>
             ) : (
               <div className="fp2-ai-bubble assistant" data-testid="factory-ai-reply">
-                <RichAiText text={m.text} />
+                <RichAiText text={m.text} guard={m.response?.numericGuard} />
                 {m.response && (
                   <>
                     <StructuredToolCard
@@ -461,25 +620,7 @@ export function FactoryAiCopilot({
                       permissions={permissions}
                       onApplyQuote={onApplyTieredQuote}
                     />
-                    <div className="fp2-trusted-strip" data-testid="factory-ai-trusted-audit">
-                      <span>{m.response.trustedAudit.badge}</span>
-                      {m.response.numericGuard && m.response.numericGuard.checkedCount > 0 && (
-                        <span
-                          className="fp2-chip-green"
-                          data-testid="factory-numeric-guard-badge"
-                          data-corrected={m.response.numericGuard.correctedCount}
-                        >
-                          {m.response.numericGuard.correctedCount > 0
-                            ? `引擎数值已纠偏 (${m.response.numericGuard.correctedCount} 处)`
-                            : `金额一致性校验 ✓ (${m.response.numericGuard.matchedCount}/${m.response.numericGuard.checkedCount})`}
-                        </span>
-                      )}
-                      <em className="fp2-ai-engine-tag">
-                        {m.response.mode === "llm_with_deterministic_tools"
-                          ? `LLM (${m.response.model}) + 确定性引擎`
-                          : "确定性离线引擎"}
-                      </em>
-                    </div>
+                    <FactoryNumericGuardStrip response={m.response} />
                   </>
                 )}
               </div>

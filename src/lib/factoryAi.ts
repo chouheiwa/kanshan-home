@@ -4,6 +4,7 @@
 import { chat, llmConfig } from "./agent/llm";
 import { consumeDailyLlmBudget } from "./zhihu";
 import {
+  extractLeadTimeDays,
   extractMetricsFromFactoryResult,
   verifyAndGuardProseNumbers,
   type NumericGuardSummary,
@@ -156,6 +157,8 @@ export type FactoryAiCopilotRequest = {
   skipLlm?: boolean;
 };
 
+export const FACTORY_AI_LLM_TIMEOUT_MS = 12_000;
+
 export type FactoryAiCopilotResponse = {
   ok: true;
   toolUsed: FactoryAiToolName;
@@ -163,6 +166,7 @@ export type FactoryAiCopilotResponse = {
   model: string;
   reply: string;
   toolResult: FactoryAiToolResult;
+  deterministicMs?: number;
   numericGuard?: NumericGuardSummary;
   trustedAudit: {
     badge: string;
@@ -253,20 +257,21 @@ export function inferFactoryAiTool(message: string): FactoryAiToolName {
   if (/套料|合单|省板|板材利用率|装柜|20gp|40hq|拼柜|cbm|柜型|货车|配载|4\.2|6\.8|零担|专车/.test(q)) {
     return "optimize_batch_nesting";
   }
-  if (/毛利|报价|阶梯价|试算|成本|底价|利润|折扣|团购|单户直采|上门安装费|3\s*户|5\s*户|quote|margin/.test(q)) {
+  if (/毛利|个点|报价|阶梯价|试算|成本|底价|利润|折扣|团购|单户直采|上门安装费|3\s*户|5\s*户|quote|margin/.test(q)) {
     return "calculate_tiered_quote";
   }
   return "audit_overseas_order";
 }
 
-function parseMarginFromMessage(message?: string, explicit?: number): number {
+export function parseMarginFromMessage(message?: string, explicit?: number): number {
   if (typeof explicit === "number" && Number.isFinite(explicit)) {
-    return Math.max(12, Math.min(55, Math.round(explicit)));
+    return Math.max(5, Math.min(55, Math.round(explicit)));
   }
-  const m = (message ?? "").match(/(\d{2})\s*%/);
+  const normalized = (message ?? "").normalize("NFKC");
+  const m = normalized.match(/(\d{1,2})\s*(?:%|个点|个百分点)/);
   if (m) {
     const n = Number(m[1]);
-    if (Number.isFinite(n) && n >= 12 && n <= 55) return n;
+    if (Number.isFinite(n) && n >= 5 && n <= 55) return n;
   }
   return 25;
 }
@@ -531,7 +536,7 @@ export function runCalculateTieredQuote(params: {
   order?: FactoryOrderPublic | null;
   targetMarginPct?: number;
 }): CalculateTieredQuoteResult {
-  const marginPct = Math.max(12, Math.min(55, Math.round(params.targetMarginPct ?? 25)));
+  const marginPct = Math.max(5, Math.min(55, Math.round(params.targetMarginPct ?? 25)));
   const { rfq, group, order } = params;
   const destCode = normalizeDestCode(
     order?.destinationCountry ?? rfq?.market ?? rfq?.dest ?? group?.dest ?? "SG",
@@ -974,9 +979,13 @@ export function runDraftBilingualReply(params: {
         : "确认升级 1.5mm PUR 防潮封边工艺，预计增加 3 天工期，价格维持原报价不变。"),
   );
 
-  // 提取天数与关键工艺点，避免篡改数字
-  const dayMatch = rawNote.match(/(\d+)\s*天/);
-  const extraDays = dayMatch ? Number(dayMatch[1]) : null;
+  // 提取紧邻工期/交期/生产周期/预计语境的天数，避免误抓备忘录中无关的「N天」
+  const strictLeadDays = extractLeadTimeDays(rawNote);
+  const deltaDayMatch =
+    strictLeadDays === null
+      ? rawNote.normalize("NFKC").match(/(?:需要多|增加|多需|延长|推迟|多)\s*(\d{1,3})\s*(?:个?工作日|天)/)
+      : null;
+  const extraDays = strictLeadDays !== null ? strictLeadDays : deltaDayMatch ? Number(deltaDayMatch[1]) : null;
   const mentionsPur = /pur|防潮|封边/i.test(rawNote);
   const mentionsKd = /拆装|kd|电梯|楼梯/i.test(rawNote);
   const mentionsSample = /色卡|小样|样品/i.test(rawNote);
@@ -1124,6 +1133,7 @@ export async function runFactoryAiCopilot(
   desk: AuthenticatedFactoryDeskPayload,
   req: FactoryAiCopilotRequest,
 ): Promise<FactoryAiCopilotResponse> {
+  const detStart = Date.now();
   const toolName: FactoryAiToolName = req.tool ?? inferFactoryAiTool(req.message ?? "");
 
   // 从本厂租户作用域内解析上下文目标（调用方已在 API 层校验跨厂 403）
@@ -1173,8 +1183,8 @@ export async function runFactoryAiCopilot(
       req.bossNote?.trim() ||
       req.message?.trim() ||
       (replyDest === "CN"
-        ? "确认按国标 ENF 级同批次大板排产，10 天内佛山专线直发入户，提前预约师傅上门复尺安装，原报价不变"
-        : "告诉新加坡客户换 PUR 封边防潮需要多 3 天，价格不变");
+        ? "确认按国标 ENF 级同批次大板排产，预计 10 天内佛山专线直发入户，提前预约师傅上门复尺安装，原报价不变"
+        : "告诉新加坡客户换 PUR 封边防潮需要多 3 天工期，价格不变");
     toolResult = runDraftBilingualReply({
       bossNote,
       order: replyOrder,
@@ -1186,6 +1196,7 @@ export async function runFactoryAiCopilot(
 
   const deterministicText = formatDeterministicReply(toolResult);
   const authoritativeMetrics = extractMetricsFromFactoryResult(toolResult);
+  const deterministicMs = Math.max(0, Date.now() - detStart);
   const cfg = llmConfig();
   let finalReply = deterministicText;
   let mode: FactoryAiCopilotResponse["mode"] = "deterministic_offline";
@@ -1217,7 +1228,7 @@ export async function runFactoryAiCopilot(
           { role: "user", content: userPrompt },
         ],
         [],
-        { timeoutMs: 22_000, maxRetries: 0 },
+        { timeoutMs: FACTORY_AI_LLM_TIMEOUT_MS, maxRetries: 0 },
       );
 
       if (llmRes.content && llmRes.content.trim().length >= 20) {
@@ -1227,7 +1238,7 @@ export async function runFactoryAiCopilot(
           .trim();
         if (cleaned.length >= 20) {
           const sanitized = stripPiiForFactoryDraft(cleaned);
-          // P0-6: 确定性数值一致性校验；若 LLM 润色出现任意金额/毛利/板数/利用率冲突，立即回退到确定性模板
+          // P0-6 / P0-7: 确定性数值一致性校验；若 LLM 润色出现任意金额/毛利/板数/利用率冲突，立即回退到确定性模板
           const guard = verifyAndGuardProseNumbers(sanitized, authoritativeMetrics, {
             fallbackText: deterministicText,
           });
@@ -1237,6 +1248,7 @@ export async function runFactoryAiCopilot(
             correctedCount: guard.correctedCount,
             passed: guard.passed,
             ...(guard.mismatches.length ? { mismatches: guard.mismatches } : {}),
+            ...(guard.verifiedItems.length ? { verifiedItems: guard.verifiedItems } : {}),
           };
           if (guard.passed) {
             finalReply = guard.text;
@@ -1265,6 +1277,7 @@ export async function runFactoryAiCopilot(
       correctedCount: detGuard.correctedCount,
       passed: detGuard.passed,
       ...(detGuard.mismatches.length ? { mismatches: detGuard.mismatches } : {}),
+      ...(detGuard.verifiedItems.length ? { verifiedItems: detGuard.verifiedItems } : {}),
     };
   }
 
@@ -1275,6 +1288,7 @@ export async function runFactoryAiCopilot(
     model: usedModel,
     reply: finalReply,
     toolResult,
+    deterministicMs,
     ...(numericGuard ? { numericGuard } : {}),
     trustedAudit: {
       badge: "✓ 可信 AI · AI 辅助审单沟通，成本/板材/尺寸 100% 确定性引擎核定",
