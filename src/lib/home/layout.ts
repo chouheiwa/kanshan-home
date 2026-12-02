@@ -256,10 +256,17 @@ function wallCandidates(item: CatalogItem, room: Room, fp?: Floorplan): { x: num
               : 270
         : ((Math.round((Math.atan2(nx, nz) * 180) / Math.PI) % 360) + 360) % 360;
 
-    // Avoid placing tall wardrobes/shelves or sofas directly across the main exterior window wall when solid walls exist
+    // Avoid placing tall wardrobes/shelves, sofas, TV consoles, vanities, toilets, or fridges across exterior windows when solid walls exist
     const windowPenalty =
       fp &&
-      (item.shape === "wardrobe" || item.shape === "shelf" || item.shape === "sofa" || item.category === "tv_cabinet") &&
+      (item.shape === "wardrobe" ||
+        item.shape === "shelf" ||
+        item.shape === "sofa" ||
+        item.category === "tv_cabinet" ||
+        item.category === "bath_vanity" ||
+        item.category === "toilet" ||
+        item.category === "fridge" ||
+        item.category === "kitchen_counter") &&
       isExteriorWindowWall(rawA, rawB, nx, nz, fp)
         ? 1.4
         : 0;
@@ -268,12 +275,33 @@ function wallCandidates(item: CatalogItem, room: Room, fp?: Floorplan): { x: num
     const half = item.w / 2;
     const off = item.d / 2 + WALL_GAP;
     const anglePenalty = horizontal || vertical ? 0 : 0.15;
+    const isCornerFixture = item.category === "shower_enclosure" || item.category === "fridge";
+    const needsSideWallPad =
+      isCornerFixture ||
+      item.category === "bath_vanity" ||
+      item.category === "toilet" ||
+      item.category === "kitchen_counter" ||
+      item.category === "planter_box";
+    const roomDoors = fp
+      ? fp.doors.filter((dr) =>
+          poly.some((p, idx) => {
+            const q = poly[(idx + 1) % poly.length];
+            const sl = Math.hypot(q.x - p.x, q.z - p.z) || 1;
+            const tProj = Math.max(0, Math.min(1, ((dr.x - p.x) * (q.x - p.x) + (dr.z - p.z) * (q.z - p.z)) / (sl * sl)));
+            return Math.hypot(dr.x - (p.x + (q.x - p.x) * tProj), dr.z - (p.z + (q.z - p.z) * tProj)) < 0.25;
+          }),
+        )
+      : [];
 
     for (const seg of segs) {
       const a = seg.a;
       const b = seg.b;
       const len = Math.hypot(b.x - a.x, b.z - a.z);
       if (len < item.w + 0.05) continue;
+
+      const endPad = needsSideWallPad && len >= item.w + 0.14 ? 0.065 : 0;
+      const minT = half + endPad;
+      const maxT = len - half - endPad;
 
       // In wide open-plan living/dining rooms, bias the sofa toward the quiet lounge end (away from the kitchen)
       // so the kitchen-adjacent half stays cleanly open for the dining zone and faces an opposite TV wall segment.
@@ -288,15 +316,26 @@ function wallCandidates(item: CatalogItem, room: Room, fp?: Floorplan): { x: num
         }
       }
 
-      for (let t = half; t <= len - half + 1e-6; t += 0.1) {
-        const tc = Math.min(t, len - half);
-        const s = Math.abs(tc - idealT);
-        out.push({
-          x: a.x + ux * tc + nx * off,
-          z: a.z + uz * tc + nz * off,
-          rot,
-          score: s - len * 0.5 + anglePenalty + windowPenalty,
-        });
+      const step = isCornerFixture || item.category === "bath_vanity" || item.category === "toilet" ? 0.06 : 0.1;
+      for (let t = minT; t <= maxT + 1e-6; t += step) {
+        const tc = Math.min(t, maxT);
+        const cx = a.x + ux * tc + nx * off;
+        const cz = a.z + uz * tc + nz * off;
+        let score: number;
+        if (item.category === "shower_enclosure") {
+          // Tuck shower enclosure cleanly into the farthest corner from the bathroom door (wet zone at back)
+          const edgeDist = Math.min(tc - minT, maxT - tc);
+          const minDoorDist = roomDoors.length ? Math.min(...roomDoors.map((dr) => Math.hypot(cx - dr.x, cz - dr.z))) : 1.5;
+          score = edgeDist * 2.2 - minDoorDist * 1.8 + anglePenalty + windowPenalty * 0.3;
+        } else if (item.category === "fridge") {
+          // Tuck refrigerator cleanly near a wall corner so the main run stays open for kitchen cabinets
+          const edgeDist = Math.min(tc - minT, maxT - tc);
+          score = edgeDist * 1.4 - len * 0.25 + anglePenalty + windowPenalty;
+        } else {
+          const s = Math.abs(tc - idealT);
+          score = s - len * 0.5 + anglePenalty + windowPenalty;
+        }
+        out.push({ x: cx, z: cz, rot, score });
       }
     }
   }
@@ -371,6 +410,13 @@ function pairedCandidates(item: CatalogItem, anchor: { p: Placement; item: Catal
   } else if (item.shape === "nightstand" && ai.shape === "bed") {
     const lz = -ai.d / 2 + item.d / 2 + 0.02; // 床头一侧
     for (const s of [-1, 1]) push(s * (ai.w / 2 + item.w / 2 + 0.05), lz, a.rot);
+  } else if (item.shape === "rug" && ai.shape === "bed") {
+    // Soft bedside rug centered cleanly beneath the lower two-thirds of the bed
+    push(0, ai.d * 0.22, a.rot);
+    push(0, ai.d * 0.12, (a.rot + 90) % 360);
+  } else if (item.category === "plant" && (ai.shape === "sofa" || ai.category === "tv_cabinet" || ai.shape === "bed")) {
+    const lz = ai.shape === "bed" ? ai.d * 0.35 : -ai.d / 2 + item.d / 2 + 0.04;
+    for (const s of [1, -1]) push(s * (ai.w / 2 + item.w / 2 + 0.14), lz, a.rot);
   } else if (item.shape === "lamp" && ai.shape === "sofa") {
     for (const s of [1, -1]) push(s * (ai.w / 2 + item.w / 2 + 0.08), -ai.d / 2 + item.d / 2 + 0.05, a.rot);
   } else if (item.category === "armchair" && ai.shape === "sofa") {
@@ -428,8 +474,8 @@ export function autoPlace(
   const paired = anchor ? pairedCandidates(item, anchor) : [];
   // 床头柜只能在床头两侧：两侧都放不下就直接失败，不要退到床尾
   const strict = item.shape === "nightstand" && anchor?.item.shape === "bed";
-  // 靠墙类家具（衣柜、书桌、书架、电视柜、床、沙发）即使误传了 nearUid，也优先贴墙而不是飘在房间中央
-  const keepWallAligned = item.wallAligned && item.shape !== "nightstand" && item.shape !== "lamp";
+  // 靠墙类家具（衣柜、书桌、书架、电视柜、床、沙发、厨卫洁具、阳台花箱）即使误传了 nearUid，也优先贴墙而不是飘在房间中央
+  const keepWallAligned = item.wallAligned && item.shape !== "nightstand" && (item.shape !== "lamp" || item.category === "planter_box");
   let cands: { x: number; z: number; rot: number; score: number }[];
   if (strict) {
     cands = [...paired];
@@ -571,6 +617,36 @@ export function autoPlace(
           const frontBlocked = otherObbs.some((o) => obbOverlaps(frontBox, o, 0.01));
           const sameWallAsBed = roomBeds.some((b) => Math.abs(((b.p.rot - c.rot + 540) % 360) - 180) > 150);
           return { ...c, score: c.score + (frontBlocked ? 3.0 : 0) + (sameWallAsBed ? 1.0 : 0) };
+        })
+        .sort((p, q) => p.score - q.score);
+    }
+  }
+
+  // Bathroom fixture ergonomics: vanity and toilet prefer clear standing/legroom in front (not jammed face-first into the shower)
+  if ((item.category === "bath_vanity" || item.category === "toilet") && !anchor) {
+    const otherObbs = roomPlacements
+      .map((p) => {
+        const it = findItem(p.itemId);
+        return it && it.shape !== "rug" ? makeOrientedBox(p.x, p.z, it.w, it.d, p.rot) : null;
+      })
+      .filter((x): x is ReturnType<typeof makeOrientedBox> => x !== null);
+    if (otherObbs.length) {
+      const clearDepth = item.category === "toilet" ? 0.52 : 0.48;
+      cands = cands
+        .map((c) => {
+          const rad = (c.rot * Math.PI) / 180;
+          const fx = Math.sin(rad);
+          const fz = Math.cos(rad);
+          const frontBox = makeOrientedBox(
+            c.x + fx * (item.d / 2 + clearDepth / 2),
+            c.z + fz * (item.d / 2 + clearDepth / 2),
+            Math.max(0.32, item.w * 0.85),
+            clearDepth,
+            c.rot,
+          );
+          const frontBlocked = otherObbs.some((o) => obbOverlaps(frontBox, o, 0.01));
+          const frontInsideRoom = obbInsidePolygon(frontBox, room.polygon, 0.01);
+          return { ...c, score: c.score + (frontBlocked ? 3.5 : 0) + (frontInsideRoom ? 0 : 2.5) };
         })
         .sort((p, q) => p.score - q.score);
     }

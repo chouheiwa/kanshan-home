@@ -3,7 +3,14 @@
 import type { Finishes, I18n } from "./types";
 
 export type Occupants = "couple" | "family" | "solo";
-export type StarterOp = { item: string; room: "living" | "master" | "bed2"; near?: "sofa" | "bed" | "table" | "desk"; facing?: "sofa" };
+export type StarterRoomSlot = "living" | "master" | "bed2" | "bed3" | "kitchen" | "bath" | "bath2" | "balcony" | "entry";
+export type StarterOp = {
+  item: string;
+  fallbackItem?: string;
+  room: StarterRoomSlot;
+  near?: "sofa" | "bed" | "table" | "desk" | "tv" | "out_table";
+  facing?: "sofa";
+};
 export type StarterStyle = {
   id: string;
   name: I18n;
@@ -19,6 +26,31 @@ const dine = (table: string, chair: string): StarterOp[] => [
   ...Array.from({ length: 4 }, (): StarterOp => ({ item: chair, room: "living", near: "table" })),
 ];
 
+const WET_AND_UTILITY_OPS = (darkBath: boolean): StarterOp[] => {
+  const van = darkBath ? "BTH-VAN-65" : "BTH-VAN-80";
+  const shw = "BTH-SHW-90";
+  const wc = "BTH-WC-01";
+  return [
+    // Kitchen: double-door matte fridge + prep/coffee bar counter (custom kitchen_base + kitchen_wall adds sink/hob/hood cleanly on opposing wall)
+    { item: "APP-FRIDGE-2D", fallbackItem: "APP-FRIDGE-SLIM", room: "kitchen" },
+    { item: "KIT-PREP-120", room: "kitchen" },
+    // Primary bathroom: frameless glass shower + floating vanity & backlit LED mirror + one-piece ceramic toilet
+    { item: shw, fallbackItem: "BTH-SHW-80", room: "bath" },
+    { item: van, fallbackItem: "BTH-VAN-65", room: "bath" },
+    { item: wc, fallbackItem: "BTH-WC-SLIM", room: "bath" },
+    // Secondary bathroom (when present, e.g. SG HDB 4rm/5rm & CN 143m²)
+    { item: shw, fallbackItem: "BTH-SHW-80", room: "bath2" },
+    { item: van, fallbackItem: "BTH-VAN-65", room: "bath2" },
+    { item: wc, fallbackItem: "BTH-WC-SLIM", room: "bath2" },
+    // Balcony / service yard: outdoor leisure chair + compact side table + ceramic planter box
+    { item: "OUT-TBL-RD", room: "balcony" },
+    { item: "OUT-CHR-RAT", fallbackItem: "OUT-CHR-FOLD", room: "balcony", near: "out_table" },
+    { item: "OUT-PLT-BOX", room: "balcony" },
+    // Entryway / hallway: slim shoe bench / storage where doorway clearance allows
+    { item: "SHO-SLIM", fallbackItem: "SHO-BENCH", room: "entry" },
+  ];
+};
+
 export const STARTER_STYLES: StarterStyle[] = [
   {
     id: "japandi",
@@ -32,10 +64,12 @@ export const STARTER_STYLES: StarterStyle[] = [
       { item: "TBL-COF-OAK", room: "living", near: "sofa" },
       { item: "CAB-TV-OAK", room: "living", facing: "sofa" },
       { item: "LMP-FLR-PAPER", room: "living", near: "sofa" },
+      { item: "PLT-OLIVE-150", room: "living", near: "tv" },
       ...dine("TBL-DIN-4", "CHR-DIN-WD"),
     ],
     master: [
       { item: "BED-Q-OAK", room: "master" },
+      { item: "RUG-BED-12x18", room: "master", near: "bed" },
       { item: "NS-OAK", room: "master", near: "bed" },
       { item: "NS-OAK", room: "master", near: "bed" },
       { item: "WDR-2D-OAK", room: "master" },
@@ -53,10 +87,12 @@ export const STARTER_STYLES: StarterStyle[] = [
       { item: "TBL-COF-OAK", room: "living", near: "sofa" },
       { item: "CAB-TV-OAK", room: "living", facing: "sofa" },
       { item: "LMP-FLR-LINEN", room: "living", near: "sofa" },
+      { item: "PLT-OLIVE-150", room: "living", near: "tv" },
       ...dine("TBL-DIN-4", "CHR-DIN-WD"),
     ],
     master: [
       { item: "BED-Q-PINE", room: "master" },
+      { item: "RUG-BED-12x18", room: "master", near: "bed" },
       { item: "NS-PINE", room: "master", near: "bed" },
       { item: "NS-PINE", room: "master", near: "bed" },
       { item: "WDR-2D-PINE", room: "master" },
@@ -74,10 +110,12 @@ export const STARTER_STYLES: StarterStyle[] = [
       { item: "TBL-COF-STN", room: "living", near: "sofa" },
       { item: "CAB-TV-WHT", room: "living", facing: "sofa" },
       { item: "LMP-FLR-ARC", room: "living", near: "sofa" },
+      { item: "PLT-OLIVE-150", room: "living", near: "tv" },
       ...dine("TBL-DIN-RD", "CHR-DIN-MD"),
     ],
     master: [
       { item: "BED-K-UPH", room: "master" },
+      { item: "RUG-BED-12x18", room: "master", near: "bed" },
       { item: "NS-WHT", room: "master", near: "bed" },
       { item: "NS-WHT", room: "master", near: "bed" },
       { item: "WDR-SL-WHT", room: "master" },
@@ -95,10 +133,12 @@ export const STARTER_STYLES: StarterStyle[] = [
       { item: "TBL-COF-WAL", room: "living", near: "sofa" },
       { item: "CAB-TV-WAL", room: "living", facing: "sofa" },
       { item: "LMP-FLR-ARC", room: "living", near: "sofa" },
+      { item: "PLT-OLIVE-150", room: "living", near: "tv" },
       ...dine("TBL-DIN-WAL", "CHR-DIN-WAL"),
     ],
     master: [
       { item: "BED-D-MT", room: "master" },
+      { item: "RUG-BED-12x18", room: "master", near: "bed" },
       { item: "NS-WAL", room: "master", near: "bed" },
       { item: "NS-WAL", room: "master", near: "bed" },
       { item: "WDR-3D-WAL", room: "master" },
@@ -116,10 +156,12 @@ export const STARTER_STYLES: StarterStyle[] = [
       { item: "TBL-COF-WAL", room: "living", near: "sofa" },
       { item: "CAB-TV-WAL", room: "living", facing: "sofa" },
       { item: "LMP-FLR-LINEN", room: "living", near: "sofa" },
+      { item: "PLT-OLIVE-150", room: "living", near: "tv" },
       ...dine("TBL-DIN-WAL", "CHR-DIN-MD"),
     ],
     master: [
       { item: "BED-Q-WAL", room: "master" },
+      { item: "RUG-BED-12x18", room: "master", near: "bed" },
       { item: "NS-WAL", room: "master", near: "bed" },
       { item: "NS-WAL", room: "master", near: "bed" },
       { item: "WDR-3D-WAL", room: "master" },
@@ -127,16 +169,22 @@ export const STARTER_STYLES: StarterStyle[] = [
   },
 ];
 
-/** 按居住结构决定摆哪些房间：两口子 = 客厅 + 主卧；有孩子 = 加儿童房；独居 = 精简客厅（不摆餐桌） */
+/** 按居住结构决定摆哪些房间：两口子 = 客厅 + 主卧 + 全套厨卫阳台；有孩子 = 加儿童房与次卧；独居 = 精简客厅（不摆餐桌）+ 全套厨卫阳台 */
 export function starterOps(style: StarterStyle, occupants: Occupants): StarterOp[] {
   const living = occupants === "solo" ? style.living.filter((op) => op.near !== "table" && !["TBL-DIN-4", "TBL-DIN-RD", "TBL-DIN-WAL"].includes(op.item)) : style.living;
-  const ops = [...living, ...style.master];
+  const darkBath = style.id === "industrial";
+  const ops: StarterOp[] = [...living, ...style.master, ...WET_AND_UTILITY_OPS(darkBath)];
   if (occupants === "family") {
     ops.push(
       { item: "BED-D-MT", room: "bed2" },
+      { item: "RUG-BED-12x18", room: "bed2", near: "bed" },
       { item: "DSK-OAK-12", room: "bed2" },
       { item: "CHR-OFF", room: "bed2", near: "desk" },
       { item: "NS-PINE", room: "bed2", near: "bed" },
+      { item: "BED-S-90", room: "bed3" },
+      { item: "NS-PINE", room: "bed3", near: "bed" },
+      { item: "DSK-PINE", room: "bed3" },
+      { item: "CHR-OFF", room: "bed3", near: "desk" },
     );
   }
   return ops;

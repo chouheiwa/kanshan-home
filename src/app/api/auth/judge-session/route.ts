@@ -23,6 +23,7 @@ import {
   updateHome,
 } from "@/lib/home/store";
 import type { Placement } from "@/lib/home/types";
+import { runTool } from "@/lib/agent/tools";
 import { LIMITS, clientKey, limited } from "@/lib/rateLimit";
 import { readBody } from "@/lib/requestBody";
 import { readSessionId } from "@/lib/session";
@@ -113,10 +114,13 @@ export async function POST(req: Request) {
       project: "Tengah BTO",
       title: preserveOfficialSession ? "日系原木 · 真实 AI 体验方案" : "日系原木 · 评委独立体验方案",
       userId: user.id,
-      initialPlacements: structuredClone(FALLBACK_SG_PLACEMENTS),
     });
+    const autoCtx = { design: structuredClone(created.design), zhihuCalls: 2 };
+    await runTool("auto_furnish", {}, autoCtx);
+    const placements = autoCtx.design.placements.length ? autoCtx.design.placements : structuredClone(FALLBACK_SG_PLACEMENTS);
     await updateDesign(created.design.id, (d) => ({
       ...d,
+      placements,
       messages: [],
       order: { deposit: today, production: today },
     }));

@@ -112,6 +112,150 @@ type CabinetUnitProps = {
   targetOpenRatio: number;
 };
 
+/** Showroom-grade countertop slab, undermount sink + gooseneck faucet, induction cooktop & slim range hood for kitchen_base units. */
+const KitchenBaseFixtures = memo(function KitchenBaseFixtures({ spec }: { spec: CabinetSpec }) {
+  const w = spec.widthMm / 1000;
+  const h = spec.heightMm / 1000;
+  const d = spec.depthMm / 1000;
+  if (w < 0.7 || d < 0.35) return null;
+
+  const counterH = 0.032;
+  const topY = h + counterH;
+
+  // Compute zone X centers from zone widthRatios so sink & hob align with the cabinet bays
+  const zones = spec.zones?.length ? spec.zones : [];
+  const totalRatio = zones.reduce((s, z) => s + (z.widthRatio || 1), 0) || 1;
+  let cursorX = -w / 2;
+  let sinkX = -w * 0.3;
+  let hobX = w * 0.3;
+  let prepX = 0;
+  let hasSinkZone = false;
+  let hasHobZone = false;
+  for (const z of zones) {
+    const zw = (w * (z.widthRatio || 1)) / totalRatio;
+    const zcx = cursorX + zw / 2;
+    if (z.applianceLabel === "sink") {
+      sinkX = zcx;
+      hasSinkZone = true;
+    } else if (z.applianceLabel === "hob") {
+      hobX = zcx;
+      hasHobZone = true;
+    } else {
+      prepX = zcx;
+    }
+    cursorX += zw;
+  }
+  const showBoth = w >= 1.5;
+  if (!hasSinkZone && showBoth) sinkX = -w * 0.32;
+  if (!hasHobZone && showBoth) hobX = w * 0.32;
+  const sinkW = Math.min(0.58, w * 0.28);
+  const sinkD = Math.min(0.4, d * 0.66);
+  const hobW = Math.min(0.66, w * 0.3);
+  const hobD = Math.min(0.44, d * 0.72);
+
+  return (
+    <group name={`kitchen-fixtures-${spec.id}`}>
+      {/* Veined quartz countertop slab */}
+      <mesh position={[0, h + counterH / 2, 0.008]} castShadow receiveShadow>
+        <boxGeometry args={[w + 0.012, counterH, d + 0.022]} />
+        <meshStandardMaterial color="#f3f0ea" roughness={0.22} metalness={0.04} envMapIntensity={1.1} />
+      </mesh>
+      {/* Rear quartz backsplash upstand */}
+      <mesh position={[0, topY + 0.035, -d / 2 + 0.012]} receiveShadow>
+        <boxGeometry args={[w + 0.012, 0.07, 0.018]} />
+        <meshStandardMaterial color="#ede9e1" roughness={0.25} />
+      </mesh>
+
+      {/* Undermount stainless steel sink + brushed matte-black gooseneck faucet */}
+      {(showBoth || hasSinkZone) && (
+        <group position={[sinkX, topY, 0.02]}>
+          {/* Stainless rim */}
+          <mesh position={[0, 0.004, 0]}>
+            <boxGeometry args={[sinkW + 0.03, 0.008, sinkD + 0.03]} />
+            <meshStandardMaterial color="#c4c8cc" metalness={0.85} roughness={0.26} />
+          </mesh>
+          {/* Recessed dark brushed stainless bowl interior */}
+          <mesh position={[0, 0.009, 0]}>
+            <boxGeometry args={[sinkW - 0.01, 0.004, sinkD - 0.01]} />
+            <meshStandardMaterial color="#585e64" metalness={0.82} roughness={0.34} />
+          </mesh>
+          {/* Drain strainer disc */}
+          <mesh position={[0, 0.012, -0.02]}>
+            <cylinderGeometry args={[0.036, 0.036, 0.004, 16]} />
+            <meshStandardMaterial color="#d2d6da" metalness={0.9} roughness={0.22} />
+          </mesh>
+          {/* Gooseneck faucet stem + horizontal spout + lever */}
+          <mesh position={[0, 0.14, -sinkD / 2 - 0.045]} castShadow>
+            <cylinderGeometry args={[0.013, 0.016, 0.28, 12]} />
+            <meshStandardMaterial color="#2a2d32" metalness={0.82} roughness={0.28} />
+          </mesh>
+          <mesh position={[0, 0.28, -sinkD / 2 + 0.025]} rotation={[Math.PI / 2, 0, 0]} castShadow>
+            <cylinderGeometry args={[0.011, 0.011, 0.15, 10]} />
+            <meshStandardMaterial color="#2a2d32" metalness={0.82} roughness={0.28} />
+          </mesh>
+          <mesh position={[0, 0.255, -sinkD / 2 + 0.092]} castShadow>
+            <cylinderGeometry args={[0.01, 0.012, 0.055, 10]} />
+            <meshStandardMaterial color="#2a2d32" metalness={0.82} roughness={0.28} />
+          </mesh>
+          <mesh position={[0.032, 0.075, -sinkD / 2 - 0.045]} rotation={[0, 0, Math.PI / 2]}>
+            <cylinderGeometry args={[0.006, 0.006, 0.055, 8]} />
+            <meshStandardMaterial color="#2a2d32" metalness={0.82} roughness={0.28} />
+          </mesh>
+        </group>
+      )}
+
+      {/* Glass-ceramic dual-zone induction cooktop + slim under-cabinet range hood */}
+      {(showBoth || hasHobZone) && (
+        <group position={[hobX, topY, 0.02]}>
+          <mesh position={[0, 0.006, 0]} castShadow>
+            <boxGeometry args={[hobW, 0.012, hobD]} />
+            <meshStandardMaterial color="#181a1e" roughness={0.1} metalness={0.25} envMapIntensity={1.4} />
+          </mesh>
+          {/* Dual burner rings */}
+          {[-hobW * 0.24, hobW * 0.24].map((bx, idx) => (
+            <group key={idx} position={[bx, 0.0135, -0.01]}>
+              <mesh rotation={[-Math.PI / 2, 0, 0]}>
+                <ringGeometry args={[idx === 0 ? 0.08 : 0.065, idx === 0 ? 0.095 : 0.08, 24]} />
+                <meshStandardMaterial color="#7d8490" emissive="#c45c3c" emissiveIntensity={0.22} roughness={0.3} />
+              </mesh>
+              <mesh rotation={[-Math.PI / 2, 0, 0]}>
+                <ringGeometry args={[0.025, 0.035, 18]} />
+                <meshStandardMaterial color="#606670" roughness={0.4} />
+              </mesh>
+            </group>
+          ))}
+          {/* Slim under-cabinet range hood nestled cleanly below kitchen_wall (y = 1.48m) */}
+          <group position={[0, 1.43 - topY, -d / 2 + 0.2]}>
+            <mesh castShadow>
+              <boxGeometry args={[hobW + 0.08, 0.055, 0.4]} />
+              <meshStandardMaterial color="#2a2d32" metalness={0.55} roughness={0.32} />
+            </mesh>
+            {/* Warm under-hood task LED strip */}
+            <mesh position={[0, -0.029, -0.08]}>
+              <boxGeometry args={[hobW * 0.72, 0.006, 0.04]} />
+              <meshStandardMaterial color="#fff4dc" emissive="#ffe2b0" emissiveIntensity={1.35} />
+            </mesh>
+          </group>
+        </group>
+      )}
+
+      {/* Middle prep zone styling: solid oak cutting board + ceramic utensil crock */}
+      {showBoth && (
+        <group position={[prepX, topY, 0.02]}>
+          <mesh position={[-0.04, 0.01, 0.02]} castShadow receiveShadow>
+            <boxGeometry args={[0.3, 0.02, 0.22]} />
+            <meshStandardMaterial color="#b98e5e" roughness={0.62} />
+          </mesh>
+          <mesh position={[0.16, 0.07, -0.08]} castShadow>
+            <cylinderGeometry args={[0.048, 0.044, 0.14, 16]} />
+            <meshStandardMaterial color="#e8e2d7" roughness={0.45} />
+          </mesh>
+        </group>
+      )}
+    </group>
+  );
+});
+
 const CabinetMeshUnit = memo(function CabinetMeshUnit({
   spec,
   floorplan,
@@ -156,6 +300,7 @@ const CabinetMeshUnit = memo(function CabinetMeshUnit({
           isFlutedGlass={isFlutedGlass}
         />
       ))}
+      {spec.kind === "kitchen_base" && <KitchenBaseFixtures spec={spec} />}
     </group>
   );
 });

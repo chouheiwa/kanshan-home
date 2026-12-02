@@ -1665,15 +1665,39 @@ export async function runTool(name: string, args: Record<string, unknown>, ctx: 
         return p;
       };
 
+      const tryPlaceWithFallback = (
+        primaryId: string,
+        fallbackId: string | undefined,
+        roomId: string,
+        nearUid?: string,
+        facingUid?: string,
+      ): Placement | null => {
+        return (
+          tryPlace(primaryId, roomId, nearUid, facingUid) ??
+          (fallbackId ? tryPlace(fallbackId, roomId, nearUid, facingUid) : null)
+        );
+      };
+
+      const hasSeparateDining = levelFp.rooms.some((r) => r.kind === "dining");
+
       for (const room of targetRooms) {
-        if (["void", "stairwell", "garage", "courtyard", "terrace", "balcony", "bathroom", "laundry"].includes(room.kind)) {
+        if (["void", "stairwell", "garage", "courtyard", "laundry"].includes(room.kind)) {
           continue;
         }
         if (room.kind === "living") {
           const sofa = tryPlace(isUs ? "SOF-ND-3" : "SOF-JP-3", room.id);
           if (sofa) {
+            tryPlace("RUG-WOOL-2x3", room.id, sofa.uid);
             tryPlace("TBL-COF-OAK", room.id, sofa.uid);
-            tryPlace(isJp ? "LMP-FLR-WASHI" : "LMP-FLR-ARC", room.id, sofa.uid);
+            const tv = tryPlace("CAB-TV-OAK", room.id, undefined, sofa.uid);
+            tryPlace(isJp ? "LMP-FLR-WASHI" : "LMP-FLR-PAPER", room.id, sofa.uid);
+            tryPlace("PLT-OLIVE-150", room.id, tv?.uid ?? sofa.uid);
+          }
+          if (!hasSeparateDining && room.area >= 18) {
+            const tbl = tryPlace("TBL-DIN-4", room.id);
+            if (tbl) {
+              for (let i = 0; i < 4; i++) tryPlace("CHR-DIN-WD", room.id, tbl.uid);
+            }
           }
         } else if (room.kind === "dining") {
           const tbl = tryPlace(room.area >= 12 ? "TBL-DIN-4" : "TBL-DIN-PINE", room.id);
@@ -1683,7 +1707,41 @@ export async function runTool(name: string, args: Record<string, unknown>, ctx: 
           }
         } else if (room.kind === "bedroom") {
           const bed = tryPlace(room.area >= 14 ? "BED-Q-OAK" : room.area >= 11 ? "BED-Q-PINE" : "BED-S-90", room.id);
-          if (bed) tryPlace("NS-OAK", room.id, bed.uid);
+          if (bed) {
+            tryPlace("RUG-BED-12x18", room.id, bed.uid);
+            tryPlace("NS-OAK", room.id, bed.uid);
+            tryPlace("NS-OAK", room.id, bed.uid);
+          }
+          const hasCustomWardrobe = (d.cabinets?.items ?? []).some(
+            (c) => c.kind === "wardrobe" && c.roomId === room.id && (c.levelIndex ?? 0) === levelIndex,
+          );
+          if (!hasCustomWardrobe) {
+            tryPlaceWithFallback("WDR-2D-OAK", "WDR-NARROW", room.id);
+          }
+          if (room.area >= 10) {
+            const desk = tryPlace("DSK-PINE", room.id);
+            if (desk) tryPlace("CHR-OFF", room.id, desk.uid);
+          }
+        } else if (room.kind === "bathroom") {
+          // Strict bounds-clamped bathroom wet-zone trio: frameless glass shower + floating LED vanity + one-piece ceramic toilet
+          tryPlaceWithFallback("BTH-SHW-90", "BTH-SHW-80", room.id);
+          tryPlaceWithFallback("BTH-VAN-80", "BTH-VAN-65", room.id);
+          tryPlaceWithFallback("BTH-WC-01", "BTH-WC-SLIM", room.id);
+        } else if (room.kind === "kitchen") {
+          // Double-door matte fridge + kitchen workstation (or prep coffee bar when custom kitchen_base already exists)
+          tryPlaceWithFallback("APP-FRIDGE-2D", "APP-FRIDGE-SLIM", room.id);
+          const hasCustomKitchenBase = (d.cabinets?.items ?? []).some(
+            (c) => c.kind === "kitchen_base" && c.roomId === room.id && (c.levelIndex ?? 0) === levelIndex,
+          );
+          if (hasCustomKitchenBase) {
+            tryPlace("KIT-PREP-120", room.id);
+          } else {
+            tryPlaceWithFallback("KIT-COOK-160", "KIT-PREP-120", room.id);
+          }
+        } else if (room.kind === "balcony" || room.kind === "terrace") {
+          const outTbl = tryPlace("OUT-TBL-RD", room.id);
+          tryPlaceWithFallback("OUT-CHR-RAT", "OUT-CHR-FOLD", room.id, outTbl?.uid);
+          tryPlace("OUT-PLT-BOX", room.id);
         } else if (room.kind === "washitsu") {
           const lowTbl = tryPlace("TBL-LOW-FOLD", room.id);
           if (lowTbl) {
@@ -1693,14 +1751,19 @@ export async function runTool(name: string, args: Record<string, unknown>, ctx: 
         } else if (room.kind === "study") {
           const desk = tryPlace(isUs ? "DSK-LIFT" : "DSK-OAK-12", room.id);
           if (desk) tryPlace("CHR-OFF", room.id, desk.uid);
+          tryPlace("SHF-OAK-5", room.id);
+          tryPlace("PLT-MONSTERA", room.id);
         } else if (room.kind === "basement") {
           const sofa = tryPlace("SOF-ND-3", room.id);
           if (sofa) {
+            tryPlace("RUG-GRY-16", room.id, sofa.uid);
             tryPlace("TBL-COF-OAK", room.id, sofa.uid);
             tryPlace("CAB-TV-OAK", room.id, undefined, sofa.uid);
           }
         } else if (room.kind === "genkan") {
-          tryPlace("SHO-BENCH", room.id);
+          tryPlaceWithFallback("SHO-BENCH", "SHO-SLIM", room.id);
+        } else if (room.kind === "other" && /hall|entry|走廊|玄关/i.test(room.id + room.name.en + room.name["zh-Hans"])) {
+          tryPlaceWithFallback("SHO-SLIM", "SHO-BENCH", room.id);
         }
       }
 

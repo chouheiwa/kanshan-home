@@ -25,8 +25,25 @@ const tightMoveIn = (market: string, leadDays: number) => {
   return addDays(120);
 };
 
-type PlaceOp = { item: string; near?: "sofa" | "bed" | "table" | "desk"; facing?: "sofa" };
+type PlaceOp = { item: string; fallback?: string; near?: "sofa" | "bed" | "table" | "desk" | "tv" | "out_table"; facing?: "sofa" };
 type Spec = { name: string; market: string; lang: Lang; floorplanId: string; estateId?: string; moveIn: string; household?: Home["household"]; rooms: Record<string, PlaceOp[]> };
+
+const BATH_SHOWROOM_OPS = (dark = false): PlaceOp[] => [
+  { item: "BTH-SHW-90", fallback: "BTH-SHW-80" },
+  { item: dark ? "BTH-VAN-65" : "BTH-VAN-80", fallback: "BTH-VAN-65" },
+  { item: "BTH-WC-01", fallback: "BTH-WC-SLIM" },
+];
+
+const KITCHEN_SHOWROOM_OPS: PlaceOp[] = [
+  { item: "APP-FRIDGE-2D", fallback: "APP-FRIDGE-SLIM" },
+  { item: "KIT-PREP-120" },
+];
+
+const BALCONY_SHOWROOM_OPS: PlaceOp[] = [
+  { item: "OUT-TBL-RD" },
+  { item: "OUT-CHR-RAT", fallback: "OUT-CHR-FOLD", near: "out_table" },
+  { item: "OUT-PLT-BOX" },
+];
 
 const SPECS: Spec[] = [
   {
@@ -35,16 +52,42 @@ const SPECS: Spec[] = [
     rooms: {
       living: [
         { item: "SOF-HI-3" },
+        { item: "RUG-WOOL-2x3", near: "sofa" },
         { item: "TBL-COF-OAK", near: "sofa" },
+        { item: "CAB-TV-OAK", facing: "sofa" },
+        { item: "LMP-FLR-PAPER", near: "sofa" },
         { item: "CHR-ARM-HI", near: "sofa" },
+        { item: "PLT-OLIVE-150", near: "tv" },
         { item: "TBL-DIN-4" },
         { item: "CHR-DIN-WD", near: "table" },
         { item: "CHR-DIN-WD", near: "table" },
         { item: "CHR-DIN-WD", near: "table" },
         { item: "CHR-DIN-WD", near: "table" },
       ],
-      bedroom: [{ item: "BED-Q-HI" }, { item: "NS-OAK", near: "bed" }, { item: "WDR-2D-OAK" }],
-      bedroom2: [{ item: "BED-S-90" }, { item: "DSK-KID" }],
+      bedroom: [
+        { item: "BED-Q-HI" },
+        { item: "RUG-BED-12x18", near: "bed" },
+        { item: "NS-OAK", near: "bed" },
+        { item: "NS-OAK", near: "bed" },
+        { item: "WDR-2D-OAK" },
+      ],
+      bedroom2: [
+        { item: "BED-Q-OAK" },
+        { item: "RUG-BED-12x18", near: "bed" },
+        { item: "NS-OAK", near: "bed" },
+        { item: "WDR-NARROW" },
+      ],
+      bedroom3: [
+        { item: "BED-S-90" },
+        { item: "NS-PINE", near: "bed" },
+        { item: "DSK-KID" },
+        { item: "CHR-OFF", near: "desk" },
+      ],
+      kitchen: KITCHEN_SHOWROOM_OPS,
+      bath: BATH_SHOWROOM_OPS(false),
+      bath2: BATH_SHOWROOM_OPS(true),
+      balcony: BALCONY_SHOWROOM_OPS,
+      hall: [{ item: "SHO-SLIM", fallback: "SHO-BENCH" }],
     },
   },
   {
@@ -53,11 +96,24 @@ const SPECS: Spec[] = [
     rooms: {
       living: [
         { item: "SOF-JP-3" },
+        { item: "RUG-WOOL-2x3", near: "sofa" },
         { item: "TBL-COF-OAK", near: "sofa" },
         { item: "CAB-TV-OAK", facing: "sofa" },
         { item: "LMP-FLR-PAPER", near: "sofa" },
+        { item: "PLT-OLIVE-150", near: "tv" },
+        { item: "TBL-DIN-4" },
+        { item: "CHR-DIN-WD", near: "table" },
+        { item: "CHR-DIN-WD", near: "table" },
+        { item: "CHR-DIN-WD", near: "table" },
+        { item: "CHR-DIN-WD", near: "table" },
       ],
-      bedroom: [{ item: "BED-Q-OAK" }, { item: "NS-OAK", near: "bed" }, { item: "NS-OAK", near: "bed" }, { item: "WDR-2D-OAK" }],
+      bedroom: [{ item: "BED-Q-OAK" }, { item: "RUG-BED-12x18", near: "bed" }, { item: "NS-OAK", near: "bed" }, { item: "NS-OAK", near: "bed" }, { item: "WDR-2D-OAK" }],
+      bedroom2: [{ item: "DSK-OAK-12" }, { item: "CHR-OFF", near: "desk" }, { item: "SHF-OAK-5" }],
+      bedroom3: [{ item: "BED-S-90" }, { item: "NS-PINE", near: "bed" }],
+      kitchen: KITCHEN_SHOWROOM_OPS,
+      bath: BATH_SHOWROOM_OPS(false),
+      bath2: BATH_SHOWROOM_OPS(false),
+      balcony: BALCONY_SHOWROOM_OPS,
     },
   },
   {
@@ -65,10 +121,24 @@ const SPECS: Spec[] = [
     rooms: {
       living: [
         { item: "SOF-MD-L" },
+        { item: "RUG-GRY-16", near: "sofa" },
         { item: "TBL-COF-STN", near: "sofa" },
         { item: "CAB-TV-WHT", facing: "sofa" },
+        { item: "LMP-FLR-ARC", near: "sofa" },
+        { item: "PLT-OLIVE-150", near: "tv" },
+        { item: "TBL-DIN-RD" },
+        { item: "CHR-DIN-MD", near: "table" },
+        { item: "CHR-DIN-MD", near: "table" },
+        { item: "CHR-DIN-MD", near: "table" },
+        { item: "CHR-DIN-MD", near: "table" },
       ],
-      bedroom: [{ item: "BED-K-UPH" }, { item: "NS-WHT", near: "bed" }, { item: "NS-WHT", near: "bed" }, { item: "WDR-SL-WHT" }],
+      bedroom: [{ item: "BED-K-UPH" }, { item: "RUG-BED-12x18", near: "bed" }, { item: "NS-WHT", near: "bed" }, { item: "NS-WHT", near: "bed" }, { item: "WDR-SL-WHT" }],
+      bedroom2: [{ item: "BED-Q-OAK" }, { item: "NS-WHT", near: "bed" }],
+      bedroom3: [{ item: "BED-S-90" }, { item: "DSK-LIFT" }, { item: "CHR-OFF", near: "desk" }],
+      kitchen: KITCHEN_SHOWROOM_OPS,
+      bath: BATH_SHOWROOM_OPS(true),
+      bath2: BATH_SHOWROOM_OPS(true),
+      balcony: BALCONY_SHOWROOM_OPS,
     },
   },
   {
@@ -77,18 +147,38 @@ const SPECS: Spec[] = [
     rooms: {
       living: [
         { item: "SOF-JP-3" },
+        { item: "RUG-WOOL-2x3", near: "sofa" },
+        { item: "TBL-COF-OAK", near: "sofa" },
+        { item: "CAB-TV-OAK", facing: "sofa" },
+        { item: "PLT-OLIVE-150", near: "tv" },
         { item: "TBL-DIN-4" },
         { item: "CHR-DIN-WD", near: "table" },
         { item: "CHR-DIN-WD", near: "table" },
       ],
-      bedroom: [{ item: "BED-Q-OAK" }, { item: "WDR-2D-OAK" }, { item: "CRIB-WD" }],
+      bedroom: [{ item: "BED-Q-OAK" }, { item: "RUG-BED-12x18", near: "bed" }, { item: "WDR-2D-OAK" }, { item: "CRIB-WD" }],
+      bedroom2: [{ item: "DSK-OAK-12" }, { item: "CHR-OFF", near: "desk" }],
+      kitchen: KITCHEN_SHOWROOM_OPS,
+      bath: BATH_SHOWROOM_OPS(false),
+      bath2: BATH_SHOWROOM_OPS(false),
+      balcony: BALCONY_SHOWROOM_OPS,
     },
   },
   {
     name: `${PREFIX} 赶入住 · 澳洲`, market: "AU", lang: "en", floorplanId: "sg-condo-2br", moveIn: tightMoveIn("AU", 30),
     rooms: {
-      living: [{ item: "SOF-JP-3" }, { item: "TBL-COF-OAK", near: "sofa" }],
-      bedroom: [{ item: "BED-Q-OAK" }, { item: "NS-OAK", near: "bed" }, { item: "NS-OAK", near: "bed" }],
+      living: [
+        { item: "SOF-JP-3" },
+        { item: "RUG-WOOL-2x3", near: "sofa" },
+        { item: "TBL-COF-OAK", near: "sofa" },
+        { item: "CAB-TV-OAK", facing: "sofa" },
+        { item: "PLT-OLIVE-150", near: "tv" },
+      ],
+      bedroom: [{ item: "BED-Q-OAK" }, { item: "RUG-BED-12x18", near: "bed" }, { item: "NS-OAK", near: "bed" }, { item: "NS-OAK", near: "bed" }],
+      bedroom2: [{ item: "BED-S-90" }, { item: "NS-PINE", near: "bed" }],
+      kitchen: KITCHEN_SHOWROOM_OPS,
+      bath: BATH_SHOWROOM_OPS(false),
+      bath2: BATH_SHOWROOM_OPS(false),
+      balcony: BALCONY_SHOWROOM_OPS,
     },
   },
   {
@@ -97,10 +187,18 @@ const SPECS: Spec[] = [
     rooms: {
       living: [
         { item: "SOF-JP-3" },
+        { item: "RUG-WOOL-2x3", near: "sofa" },
         { item: "TBL-COF-OAK", near: "sofa" },
         { item: "CAB-TV-OAK", facing: "sofa" },
+        { item: "LMP-FLR-PAPER", near: "sofa" },
+        { item: "PLT-OLIVE-150", near: "tv" },
       ],
-      bedroom: [{ item: "BED-Q-OAK" }, { item: "NS-OAK", near: "bed" }, { item: "WDR-2D-OAK" }],
+      bedroom: [{ item: "BED-Q-OAK" }, { item: "RUG-BED-12x18", near: "bed" }, { item: "NS-OAK", near: "bed" }, { item: "WDR-2D-OAK" }],
+      bedroom2: [{ item: "BED-S-90" }, { item: "DSK-KID" }, { item: "CHR-OFF", near: "desk" }],
+      kitchen: KITCHEN_SHOWROOM_OPS,
+      bath: BATH_SHOWROOM_OPS(false),
+      bath2: BATH_SHOWROOM_OPS(true),
+      balcony: BALCONY_SHOWROOM_OPS,
     },
   },
 ];
@@ -119,16 +217,31 @@ async function main() {
     const fp = loadFloorplan(design.floorplanId);
     const ctx = { design: structuredClone(design), zhihuCalls: 2 };
     const bedrooms = fp.rooms.filter((r) => r.kind === "bedroom");
-    const roomFor: Record<string, string | undefined> = { living: fp.rooms.find((r) => r.kind === "living")?.id, bedroom: bedrooms[0]?.id, bedroom2: bedrooms[1]?.id ?? bedrooms[0]?.id };
+    const baths = fp.rooms.filter((r) => r.kind === "bathroom");
+    const roomFor: Record<string, string | undefined> = {
+      living: fp.rooms.find((r) => r.kind === "living")?.id,
+      bedroom: bedrooms[0]?.id,
+      bedroom2: bedrooms[1]?.id ?? bedrooms[0]?.id,
+      bedroom3: bedrooms[2]?.id,
+      kitchen: fp.rooms.find((r) => r.kind === "kitchen")?.id,
+      bath: baths[0]?.id,
+      bath2: baths[1]?.id,
+      balcony: fp.rooms.find((r) => r.kind === "balcony" || r.kind === "terrace")?.id,
+      hall: fp.rooms.find((r) => r.kind === "genkan" || (r.kind === "other" && /hall|entry|走廊|玄关/i.test(r.id + r.name.en + r.name["zh-Hans"])))?.id,
+    };
     for (const [key, ops] of Object.entries(spec.rooms)) {
       const room = roomFor[key];
       if (!room) continue;
-      const anchors: Partial<Record<"sofa" | "bed" | "table" | "desk", string>> = {};
+      const anchors: Partial<Record<"sofa" | "bed" | "table" | "desk" | "tv" | "out_table", string>> = {};
       for (const op of ops) {
-        const args: Record<string, unknown> = { item_id: op.item, room_id: room };
-        if (op.near && anchors[op.near]) args.near_uid = anchors[op.near];
-        if (op.facing && anchors[op.facing]) args.facing_uid = anchors[op.facing];
-        const r = await runTool("place_item", args, ctx);
+        const tryPlace = async (itemId: string) => {
+          const args: Record<string, unknown> = { item_id: itemId, room_id: room };
+          if (op.near && anchors[op.near]) args.near_uid = anchors[op.near];
+          if (op.facing && anchors[op.facing]) args.facing_uid = anchors[op.facing];
+          return runTool("place_item", args, ctx);
+        };
+        let r = await tryPlace(op.item);
+        if (!r.ok && op.fallback) r = await tryPlace(op.fallback);
         if (!r.ok) {
           console.log("  ✗", op.item, r.summary);
           continue;
@@ -137,8 +250,10 @@ async function main() {
         if (uid) {
           if (op.item.startsWith("SOF-")) anchors.sofa ??= uid;
           if (op.item.startsWith("BED-")) anchors.bed ??= uid;
+          if (op.item.startsWith("CAB-TV-")) anchors.tv ??= uid;
           if (op.item.startsWith("TBL-DIN-")) anchors.table ??= uid;
           if (op.item.startsWith("DSK-")) anchors.desk ??= uid;
+          if (op.item.startsWith("OUT-TBL-")) anchors.out_table ??= uid;
         }
       }
     }

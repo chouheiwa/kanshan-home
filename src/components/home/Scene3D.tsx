@@ -450,6 +450,23 @@ function Scene3DInner(props: Props) {
                     />
                   ) : null;
                 })}
+                {/* Magazine Showroom Details: Framed minimalist wall art behind smooth wall-backed sofas/beds & dining pendants in 720° */}
+                {!top && !props.cutaway && (
+                  <ShowroomWallArt
+                    fp={rl.fp}
+                    placements={rl.placements}
+                    catalog={props.catalog}
+                    ceilingWall={props.ceilingWall}
+                    wallH={rl.wallH}
+                  />
+                )}
+                {!!eye && (
+                  <DiningPendantFixtures
+                    placements={rl.placements}
+                    catalog={props.catalog}
+                    wallH={rl.wallH}
+                  />
+                )}
                 {/* Stage 9: Raycast selection wrapper around CabinetMeshes (zero modification to CabinetMeshes.tsx!) */}
                 <group
                   onClick={(e) => {
@@ -1126,15 +1143,26 @@ const DIR_LABELS: Record<"N" | "S" | "E" | "W", Record<Lang, string>> = {
   W: { en: "West wall", "zh-Hans": "西墙", "zh-Hant": "西牆", ja: "西壁" },
 };
 
-function wallOwnerInfo(w: WallWithOpenings, fp: Floorplan, lang: Lang): { roomId?: string; label: string } {
+function wallOwnerInfo(
+  w: WallWithOpenings,
+  fp: Floorplan,
+  lang: Lang,
+): { roomId?: string; roomKind?: Room["kind"]; inwardLocalZ: 1 | -1; label: string } {
   const probeA = { x: w.mid.x - w.n.x * 0.22, z: w.mid.z - w.n.z * 0.22 };
   const probeB = { x: w.mid.x + w.n.x * 0.22, z: w.mid.z + w.n.z * 0.22 };
   const room = fp.rooms.find((r) => pointInPolygon(probeA, r.polygon)) ?? fp.rooms.find((r) => pointInPolygon(probeB, r.polygon));
+  // Local +Z of <group rotation={[0, -w.ang, 0]}> points in world (-sin(ang), 0, cos(ang))
+  const lzX = -Math.sin(w.ang);
+  const lzZ = Math.cos(w.ang);
+  const probePlusZ = { x: w.mid.x + lzX * 0.22, z: w.mid.z + lzZ * 0.22 };
+  const inwardLocalZ: 1 | -1 = room && pointInPolygon(probePlusZ, room.polygon) ? 1 : -1;
   const dir: "N" | "S" | "E" | "W" =
     Math.abs(w.n.z) >= Math.abs(w.n.x) ? (w.n.z < 0 ? "N" : "S") : w.n.x >= 0 ? "E" : "W";
   const dirText = DIR_LABELS[dir][lang];
   return {
     roomId: room?.id,
+    roomKind: room?.kind,
+    inwardLocalZ,
     label: room ? `${room.name[lang]} · ${dirText}` : dirText,
   };
 }
@@ -1184,6 +1212,12 @@ function Walls({
       {walls.map((w, i) => {
         const owner = wallOwnerInfo(w, fp, lang);
         const wallBinding = (owner.roomId ? customWalls?.[owner.roomId] : undefined) ?? customWalls?.["*"];
+        const showCurtains =
+          !top &&
+          (owner.roomKind === "living" ||
+            owner.roomKind === "bedroom" ||
+            owner.roomKind === "dining" ||
+            owner.roomKind === "study");
         return (
           <Wall
             key={i}
@@ -1197,6 +1231,8 @@ function Walls({
             customWall={wallBinding}
             glassReflectivity={glassReflectivity}
             selected={selectedWallIdx === i}
+            showCurtains={showCurtains}
+            inwardLocalZ={owner.inwardLocalZ}
             onSelect={
               onSelectWall
                 ? () => onSelectWall({ kind: "wall", wallIdx: i, roomId: owner.roomId, label: owner.label, lenM: w.len })
@@ -1226,6 +1262,8 @@ function Wall({
   customWall,
   glassReflectivity,
   selected,
+  showCurtains,
+  inwardLocalZ = 1,
   onSelect,
 }: {
   w: WallWithOpenings;
@@ -1238,6 +1276,8 @@ function Wall({
   customWall?: CustomSurfaceBinding;
   glassReflectivity: number;
   selected?: boolean;
+  showCurtains?: boolean;
+  inwardLocalZ?: 1 | -1;
   onSelect?: () => void;
 }) {
   const gl = useThree((s) => s.gl);
@@ -1398,6 +1438,52 @@ function Wall({
                 depthWrite={false}
               />
             </mesh>
+            {/* Soft architectural linen + sheer side drapes flanking exterior living/bedroom windows */}
+            {showCurtains && ow >= 0.85 && !xray && (() => {
+              const rodTopY = Math.min(effectiveH - 0.04, op.top + 0.14);
+              const drapeBotY = 0.05;
+              const drapeH = rodTopY - drapeBotY;
+              if (drapeH < 0.6) return null;
+              const drapeW = Math.min(0.42, ow * 0.23);
+              const zIn = inwardLocalZ * (WALL_T / 2 + 0.075);
+              const rodW = Math.min(w.len - 0.12, ow + drapeW * 1.45);
+              const leftX = cx - ow / 2 + drapeW * 0.18;
+              const rightX = cx + ow / 2 - drapeW * 0.18;
+              return (
+                <group>
+                  {hasTopBar && (
+                    <group>
+                      <mesh position={[cx, rodTopY, zIn]} rotation={[0, 0, Math.PI / 2]}>
+                        <cylinderGeometry args={[0.012, 0.012, rodW, 10]} />
+                        <meshStandardMaterial color="#33302d" metalness={0.68} roughness={0.32} />
+                      </mesh>
+                      {[-rodW / 2, rodW / 2].map((fx, i) => (
+                        <mesh key={i} position={[cx + fx, rodTopY, zIn]}>
+                          <sphereGeometry args={[0.022, 12, 10]} />
+                          <meshStandardMaterial color="#33302d" metalness={0.72} roughness={0.3} />
+                        </mesh>
+                      ))}
+                    </group>
+                  )}
+                  {[leftX, rightX].map((dx, sideIdx) => (
+                    <group key={sideIdx} position={[dx, drapeBotY + drapeH / 2, zIn]}>
+                      {/* Pleated warm-linen main side drape (4 sculpted vertical folds) */}
+                      {[-0.105, -0.035, 0.035, 0.105].map((fx, fi) => (
+                        <mesh key={fi} position={[fx, 0, (fi % 2) * inwardLocalZ * 0.015]} castShadow receiveShadow>
+                          <cylinderGeometry args={[0.044, 0.05, drapeH, 8]} />
+                          <meshStandardMaterial color={fi % 2 === 0 ? "#d2c7b4" : "#c4b7a2"} roughness={0.9} />
+                        </mesh>
+                      ))}
+                      {/* Delicate sheer inner veil edge */}
+                      <mesh position={[(sideIdx === 0 ? 1 : -1) * (drapeW * 0.48), 0, -inwardLocalZ * 0.02]} userData={{ glass: true }}>
+                        <boxGeometry args={[drapeW * 0.52, drapeH - 0.02, 0.008]} />
+                        <meshStandardMaterial color="#faf8f3" roughness={0.95} transparent opacity={0.36} depthWrite={false} />
+                      </mesh>
+                    </group>
+                  ))}
+                </group>
+              );
+            })()}
           </group>
         );
       })}
@@ -1541,6 +1627,7 @@ function Furniture({
       ) : (
         <Procedural item={item} />
       )}
+      <FurnitureStylingAccents item={item} />
       {(hover || highlight || drag || selected) && (
         <>
           <mesh position={[0, 0.007, 0]} rotation={[-Math.PI / 2, 0, 0]}>
@@ -1638,10 +1725,787 @@ function Leg({ pos, h, color, r = 0.022 }: { pos: [number, number]; h: number; c
 const darker = (hex: string, k = 0.75) => `#${new THREE.Color(hex).multiplyScalar(k).getHexString()}`;
 const isWoody = (m: string) => /oak|walnut|wood|bamboo|pine|veneer/i.test(m);
 
+// ---- Magazine Showroom Styling Accents (works seamlessly on BOTH GLTF & Procedural furniture) ----
+
+const FurnitureStylingAccents = memo(function FurnitureStylingAccents({ item }: { item: CatalogItem }) {
+  const { w, d, h } = item;
+
+  if (item.category === "tv_cabinet") {
+    const tvW = Math.min(1.42, Math.max(1.05, w * 0.72));
+    const tvH = tvW * 0.56;
+    const tvZ = -d * 0.12;
+    const standBaseY = h + 0.006;
+    const screenCenterY = h + 0.075 + tvH / 2;
+    return (
+      <group name="showroom-tv-accent">
+        {/* Tabletop OLED TV slim aluminum base & neck */}
+        <mesh position={[0, standBaseY, tvZ]} castShadow>
+          <boxGeometry args={[tvW * 0.34, 0.012, 0.16]} />
+          <meshStandardMaterial color="#25282d" metalness={0.75} roughness={0.28} />
+        </mesh>
+        <mesh position={[0, h + 0.045, tvZ - 0.02]} castShadow>
+          <boxGeometry args={[0.09, 0.08, 0.03]} />
+          <meshStandardMaterial color="#25282d" metalness={0.75} roughness={0.28} />
+        </mesh>
+        {/* Ultra-thin matte-black anodized TV chassis */}
+        <mesh position={[0, screenCenterY, tvZ - 0.025]} castShadow>
+          <boxGeometry args={[tvW + 0.024, tvH + 0.024, 0.024]} />
+          <meshStandardMaterial color="#181a1f" metalness={0.55} roughness={0.32} />
+        </mesh>
+        {/* Glossy OLED panel with calm architectural gallery screensaver sheen */}
+        <mesh position={[0, screenCenterY, tvZ - 0.011]}>
+          <planeGeometry args={[tvW - 0.01, tvH - 0.01]} />
+          <meshPhysicalMaterial
+            color="#151922"
+            roughness={0.07}
+            metalness={0.18}
+            clearcoat={0.9}
+            clearcoatRoughness={0.06}
+            envMapIntensity={1.4}
+            emissive="#263142"
+            emissiveIntensity={0.22}
+          />
+        </mesh>
+        {/* Minimalist ceramic bud vase & art books flanking console deck */}
+        <mesh position={[w * 0.39, h + 0.085, 0.02]} castShadow>
+          <cylinderGeometry args={[0.028, 0.044, 0.17, 16]} />
+          <meshStandardMaterial color="#e5dfd3" roughness={0.55} />
+        </mesh>
+        <mesh position={[-w * 0.37, h + 0.016, 0.03]} castShadow>
+          <boxGeometry args={[0.2, 0.024, 0.15]} />
+          <meshStandardMaterial color="#3c464f" roughness={0.82} />
+        </mesh>
+        <mesh position={[-w * 0.36, h + 0.038, 0.02]} rotation={[0, 0.14, 0]} castShadow>
+          <boxGeometry args={[0.17, 0.02, 0.13]} />
+          <meshStandardMaterial color="#d8cbb8" roughness={0.85} />
+        </mesh>
+      </group>
+    );
+  }
+
+  if (item.category === "coffee_table") {
+    return (
+      <group name="showroom-coffee-accent" position={[0, h, 0]}>
+        {/* Round travertine decorative tray */}
+        <mesh position={[0.14, 0.008, -0.05]} castShadow receiveShadow>
+          <cylinderGeometry args={[0.14, 0.13, 0.016, 24]} />
+          <meshStandardMaterial color="#e6dfd2" roughness={0.62} />
+        </mesh>
+        {/* Sculptural matte ceramic vase + tiny candle */}
+        <mesh position={[0.12, 0.085, -0.06]} castShadow>
+          <cylinderGeometry args={[0.026, 0.045, 0.14, 16]} />
+          <meshStandardMaterial color="#c9b498" roughness={0.58} />
+        </mesh>
+        <mesh position={[0.2, 0.04, -0.01]} castShadow>
+          <cylinderGeometry args={[0.028, 0.028, 0.055, 14]} />
+          <meshStandardMaterial color="#f5efe3" emissive="#ffdba3" emissiveIntensity={0.28} roughness={0.5} />
+        </mesh>
+        {/* Stacked minimalist hardcover art books */}
+        <mesh position={[-0.14, 0.014, 0.06]} rotation={[0, 0.16, 0]} castShadow>
+          <boxGeometry args={[0.24, 0.026, 0.18]} />
+          <meshStandardMaterial color="#e8e2d6" roughness={0.85} />
+        </mesh>
+        <mesh position={[-0.13, 0.036, 0.055]} rotation={[0, 0.05, 0]} castShadow>
+          <boxGeometry args={[0.2, 0.02, 0.15]} />
+          <meshStandardMaterial color="#7b5c47" roughness={0.82} />
+        </mesh>
+      </group>
+    );
+  }
+
+  if (item.category === "dining_table") {
+    const isRound = Math.abs(w - d) < 0.05;
+    return (
+      <group name="showroom-dining-accent" position={[0, h, 0]}>
+        {/* Soft woven linen table runner (no Z-fighting via clean offset + polygonOffset) */}
+        {!isRound && (
+          <mesh position={[0, 0.004, 0]} receiveShadow>
+            <boxGeometry args={[w * 0.78, 0.005, Math.min(0.32, d * 0.36)]} />
+            <meshStandardMaterial color="#e9e2d5" roughness={0.94} polygonOffset polygonOffsetFactor={-1} />
+          </mesh>
+        )}
+        {/* Sculptural ceramic centerpiece bowl + botanical sprigs */}
+        <mesh position={[0, 0.068, 0]} castShadow>
+          <cylinderGeometry args={[0.055, 0.075, 0.13, 18]} />
+          <meshStandardMaterial color="#e6e0d5" roughness={0.48} />
+        </mesh>
+        {[
+          [-0.04, 0.19, 0.02, 0.055],
+          [0.045, 0.18, -0.02, 0.05],
+          [0.0, 0.22, 0.01, 0.048],
+        ].map(([x, y, z, r], idx) => (
+          <mesh key={idx} position={[x, y, z]} castShadow>
+            <dodecahedronGeometry args={[r, 0]} />
+            <meshStandardMaterial color={idx === 1 ? "#6e8762" : "#56704e"} roughness={0.86} />
+          </mesh>
+        ))}
+      </group>
+    );
+  }
+
+  if (item.category === "nightstand") {
+    return (
+      <group name="showroom-bedside-lamp" position={[0, h, -d * 0.08]}>
+        {/* Minimalist ceramic base + warm glowing linen shade */}
+        <mesh position={[0, 0.09, 0]} castShadow>
+          <cylinderGeometry args={[0.048, 0.068, 0.18, 18]} />
+          <meshStandardMaterial color="#dfd7c9" roughness={0.55} />
+        </mesh>
+        <mesh position={[0, 0.24, 0]} castShadow>
+          <cylinderGeometry args={[0.085, 0.115, 0.15, 22]} />
+          <meshStandardMaterial
+            color="#f7efe0"
+            emissive="#ffd699"
+            emissiveIntensity={0.82}
+            roughness={0.9}
+          />
+        </mesh>
+      </group>
+    );
+  }
+
+  return null;
+});
+
+/** Framed minimalist wall art cleanly mounted behind smooth wall-backed sofas & bed headboards (skips slatted feature walls to prevent Z-fighting). */
+const ShowroomWallArt = memo(function ShowroomWallArt({
+  fp,
+  placements,
+  catalog,
+  ceilingWall,
+  wallH,
+}: {
+  fp: Floorplan;
+  placements: Placement[];
+  catalog: Map<string, CatalogItem>;
+  ceilingWall?: CeilingWallSettings;
+  wallH: number;
+}) {
+  const frames = useMemo(() => {
+    if (wallH < 1.9) return [];
+    const wallOpenings = buildWallOpenings(fp, wallH);
+    const out: {
+      key: string;
+      x: number;
+      y: number;
+      z: number;
+      rotY: number;
+      diptych: boolean;
+      palette: [string, string, string];
+    }[] = [];
+
+    for (const p of placements) {
+      const it = catalog.get(p.itemId);
+      if (!it || (it.shape !== "sofa" && it.shape !== "bed") || it.infant) continue;
+      const room = fp.rooms.find((r) => r.id === p.roomId);
+      if (!room) continue;
+      const rad = (p.rot * Math.PI) / 180;
+      const fx = Math.sin(rad);
+      const fz = Math.cos(rad);
+      // Back center of the sofa/bed sits at (-fx, -fz) * (d/2 + 0.065)
+      const backX = p.x - fx * (it.d / 2 + 0.065);
+      const backZ = p.z - fz * (it.d / 2 + 0.065);
+
+      // Verify a solid (non-window, non-door) wall sits directly behind this sofa/bed
+      let hasSolidBacking = false;
+      for (const w of wallOpenings) {
+        const ux = Math.cos(w.ang);
+        const uz = Math.sin(w.ang);
+        const dx = backX - w.mid.x;
+        const dz = backZ - w.mid.z;
+        const along = dx * ux + dz * uz;
+        const perp = Math.abs(-dx * uz + dz * ux);
+        if (perp > 0.16 || Math.abs(along) > w.len / 2 - 0.35) continue;
+        const s = along + w.len / 2;
+        const hitsOpening = w.openings.some((op) => s >= op.s0 - 0.3 && s <= op.s1 + 0.3);
+        if (!hitsOpening) {
+          hasSolidBacking = true;
+          break;
+        }
+      }
+      if (!hasSolidBacking) continue;
+
+      // Skip if any custom 3D feature wall (wood slats, stone panels, etc.) sits on this exact backing wall (ZERO Z-fighting!)
+      const hasAnyFeatureOnSameWall = (ceilingWall?.featureWalls ?? []).some((fw) => {
+        if (fw.roomId !== room.id) return false;
+        const poly = room.polygon;
+        const eA = poly[fw.wallIndex % poly.length];
+        const eB = poly[(fw.wallIndex + 1) % poly.length];
+        if (!eA || !eB) return false;
+        const el = Math.hypot(eB.x - eA.x, eB.z - eA.z) || 1;
+        const perpDist = Math.abs((backX - eA.x) * -(eB.z - eA.z) + (backZ - eA.z) * (eB.x - eA.x)) / el;
+        return perpDist < 0.28;
+      });
+      if (hasAnyFeatureOnSameWall) continue;
+
+      const artX = p.x - fx * (it.d / 2 - 0.01);
+      const artZ = p.z - fz * (it.d / 2 - 0.01);
+      const isLiving = room.kind === "living";
+      out.push({
+        key: `art-${p.uid}`,
+        x: artX,
+        y: Math.min(wallH - 0.55, Math.max(it.h + 0.52, 1.62)),
+        z: artZ,
+        rotY: rad,
+        diptych: it.w >= 1.55,
+        palette: isLiving ? ["#e8dfd2", "#c4845a", "#3d464a"] : ["#ebe6dc", "#97a58e", "#5b554e"],
+      });
+    }
+    return out;
+  }, [fp, placements, catalog, ceilingWall, wallH]);
+
+  if (!frames.length) return null;
+
+  return (
+    <group name="showroom-wall-art">
+      {frames.map((f) => {
+        const panels = f.diptych ? [-0.34, 0.34] : [0];
+        const pw = f.diptych ? 0.54 : 0.62;
+        const ph = f.diptych ? 0.68 : 0.72;
+        return (
+          <group key={f.key} position={[f.x, f.y, f.z]} rotation={[0, f.rotY, 0]}>
+            {panels.map((px, idx) => (
+              <group key={idx} position={[px, 0, 0]}>
+                {/* Slim oak gallery frame */}
+                <mesh castShadow>
+                  <boxGeometry args={[pw, ph, 0.026]} />
+                  <meshStandardMaterial color="#8c6a48" roughness={0.58} />
+                </mesh>
+                {/* Warm gallery mat */}
+                <mesh position={[0, 0, 0.014]}>
+                  <planeGeometry args={[pw - 0.045, ph - 0.045]} />
+                  <meshStandardMaterial color="#f6f2ea" roughness={0.92} />
+                </mesh>
+                {/* Minimalist abstract geometric canvas */}
+                <mesh position={[0, 0, 0.016]}>
+                  <planeGeometry args={[pw - 0.11, ph - 0.12]} />
+                  <meshStandardMaterial color={f.palette[0]} roughness={0.88} />
+                </mesh>
+                <mesh position={[idx === 0 ? -0.05 : 0.05, -0.06, 0.018]}>
+                  <circleGeometry args={[pw * 0.24, 24]} />
+                  <meshStandardMaterial color={idx === 0 ? f.palette[1] : f.palette[2]} roughness={0.86} />
+                </mesh>
+                <mesh position={[idx === 0 ? 0.07 : -0.06, 0.09, 0.019]}>
+                  <planeGeometry args={[pw * 0.28, ph * 0.18]} />
+                  <meshStandardMaterial color={idx === 0 ? f.palette[2] : f.palette[1]} roughness={0.86} />
+                </mesh>
+              </group>
+            ))}
+          </group>
+        );
+      })}
+    </group>
+  );
+});
+
+/** Sleek designer overhead dining pendant rendered only in 720° eye-level panorama (never obstructs bird's-eye). */
+const DiningPendantFixtures = memo(function DiningPendantFixtures({
+  placements,
+  catalog,
+  wallH,
+}: {
+  placements: Placement[];
+  catalog: Map<string, CatalogItem>;
+  wallH: number;
+}) {
+  const tables = useMemo(
+    () =>
+      placements
+        .map((p) => ({ p, it: catalog.get(p.itemId) }))
+        .filter((x): x is { p: Placement; it: CatalogItem } => x.it?.category === "dining_table"),
+    [placements, catalog],
+  );
+  if (!tables.length) return null;
+  const fixtureY = Math.min(wallH - 0.55, 1.98);
+  const cordH = Math.max(0.25, wallH - fixtureY);
+
+  return (
+    <group name="showroom-dining-pendants">
+      {tables.map(({ p, it }) => (
+        <group key={`pend-${p.uid}`} position={[p.x, 0, p.z]} rotation={[0, (p.rot * Math.PI) / 180, 0]}>
+          {/* Ceiling canopy */}
+          <mesh position={[0, wallH - 0.015, 0]}>
+            <cylinderGeometry args={[0.09, 0.09, 0.03, 18]} />
+            <meshStandardMaterial color="#2b2d30" metalness={0.65} roughness={0.35} />
+          </mesh>
+          {/* Slim suspension cable */}
+          <mesh position={[0, fixtureY + cordH / 2, 0]}>
+            <cylinderGeometry args={[0.005, 0.005, cordH, 8]} />
+            <meshStandardMaterial color="#2b2d30" metalness={0.7} roughness={0.35} />
+          </mesh>
+          {/* Warm designer dome / linear shade */}
+          {it.w > it.d + 0.15 ? (
+            <group position={[0, fixtureY, 0]}>
+              <mesh castShadow>
+                <boxGeometry args={[Math.min(1.05, it.w * 0.72), 0.045, 0.065]} />
+                <meshStandardMaterial color="#2f3136" metalness={0.7} roughness={0.3} />
+              </mesh>
+              <mesh position={[0, -0.026, 0]}>
+                <boxGeometry args={[Math.min(0.98, it.w * 0.66), 0.01, 0.048]} />
+                <meshStandardMaterial color="#fff7e6" emissive="#ffd99e" emissiveIntensity={1.65} />
+              </mesh>
+            </group>
+          ) : (
+            <mesh position={[0, fixtureY, 0]} castShadow>
+              <sphereGeometry args={[0.21, 24, 14, 0, Math.PI * 2, 0, Math.PI * 0.55]} />
+              <meshStandardMaterial color="#d8c39e" emissive="#ffd99e" emissiveIntensity={0.65} roughness={0.4} side={THREE.DoubleSide} />
+            </mesh>
+          )}
+        </group>
+      ))}
+    </group>
+  );
+});
+
 function Procedural({ item }: { item: CatalogItem }) {
   const { w, d, h, color } = item;
   const legC = isWoody(item.material) ? "#9b7650" : "#2e2e30";
-  // 格局化解件：玄关格栅屏风 / 绿植 / 穿衣镜（专属程序化外形）
+
+  // ---------- 卫浴洁具（悬空浴室柜+LED背光镜 / 一体陶瓷马桶 / 极简玻璃淋浴房+顶喷花洒） ----------
+  if (item.category === "bath_vanity") {
+    const cabBot = 0.34;
+    const cabH = 0.46;
+    const topY = cabBot + cabH;
+    const counterH = 0.032;
+    const mirrorH = Math.min(0.74, h - topY - 0.34);
+    const mirrorW = Math.min(w * 0.88, 0.68);
+    const mirrorY = topY + 0.24 + mirrorH / 2;
+    const darkSlate = !isWoody(item.material);
+    return (
+      <group>
+        {/* Floating vanity cabinet carcass */}
+        <RB size={[w, cabH, d - 0.02]} pos={[0, cabBot + cabH / 2, 0.01]} r={0.012}>
+          {darkSlate ? <meshStandardMaterial color={color} roughness={0.55} /> : <Wood color={color} />}
+        </RB>
+        {/* Recessed drawer split groove & slim handle bar */}
+        <mesh position={[0, cabBot + cabH * 0.5, d / 2 + 0.002]}>
+          <planeGeometry args={[w - 0.03, 0.008]} />
+          <meshStandardMaterial color={darker(color, 0.55)} />
+        </mesh>
+        <mesh position={[0, cabBot + cabH * 0.78, d / 2 + 0.008]}>
+          <boxGeometry args={[w * 0.36, 0.01, 0.014]} />
+          <meshStandardMaterial color="#27292e" metalness={0.82} roughness={0.28} />
+        </mesh>
+        {/* White quartz vanity countertop */}
+        <RB size={[w + 0.01, counterH, d]} pos={[0, topY + counterH / 2, 0]} r={0.006}>
+          <meshStandardMaterial color="#f6f5f2" roughness={0.18} metalness={0.04} envMapIntensity={1.15} />
+        </RB>
+        {/* Sculpted white ceramic countertop vessel basin */}
+        <RB size={[Math.min(0.46, w * 0.62), 0.11, Math.min(0.32, d * 0.72)]} pos={[0, topY + counterH + 0.05, 0.025]} r={0.04}>
+          <meshStandardMaterial color="#fcfcfa" roughness={0.12} metalness={0.04} envMapIntensity={1.3} />
+        </RB>
+        <mesh position={[0, topY + counterH + 0.106, 0.025]} rotation={[-Math.PI / 2, 0, 0]}>
+          <circleGeometry args={[Math.min(0.16, w * 0.2), 20]} />
+          <meshStandardMaterial color="#e8eaec" roughness={0.25} />
+        </mesh>
+        <mesh position={[0, topY + counterH + 0.108, 0.015]} rotation={[-Math.PI / 2, 0, 0]}>
+          <circleGeometry args={[0.022, 14]} />
+          <meshStandardMaterial color="#383c42" metalness={0.85} roughness={0.25} />
+        </mesh>
+        {/* Brushed matte-black gooseneck basin faucet */}
+        <mesh position={[0, topY + counterH + 0.11, -d / 2 + 0.075]} castShadow>
+          <cylinderGeometry args={[0.012, 0.015, 0.22, 12]} />
+          <meshStandardMaterial color="#23262b" metalness={0.85} roughness={0.25} />
+        </mesh>
+        <mesh position={[0, topY + counterH + 0.21, -d / 2 + 0.13]} rotation={[Math.PI / 2, 0, 0]}>
+          <cylinderGeometry args={[0.01, 0.01, 0.12, 10]} />
+          <meshStandardMaterial color="#23262b" metalness={0.85} roughness={0.25} />
+        </mesh>
+        {/* Soap dispenser & ceramic tumbler */}
+        <mesh position={[w * 0.33, topY + counterH + 0.06, -0.02]} castShadow>
+          <cylinderGeometry args={[0.028, 0.03, 0.12, 14]} />
+          <meshStandardMaterial color="#d8cec0" roughness={0.45} />
+        </mesh>
+        {/* Wall-mounted Backlit LED Mirror (emissive warm-white halo + silvered mirror face + soft warm vanity glow) */}
+        <mesh position={[0, mirrorY, -d / 2 + 0.016]}>
+          <boxGeometry args={[mirrorW + 0.048, mirrorH + 0.048, 0.014]} />
+          <meshStandardMaterial color="#fff3d6" emissive="#ffe5b4" emissiveIntensity={1.7} roughness={0.3} />
+        </mesh>
+        <pointLight position={[0, mirrorY, -d / 2 + 0.22]} intensity={0.55} distance={2.2} decay={2} color="#ffebc7" />
+        <RB size={[mirrorW, mirrorH, 0.022]} pos={[0, mirrorY, -d / 2 + 0.034]} r={0.02}>
+          <meshStandardMaterial color="#2a2d32" metalness={0.6} roughness={0.35} />
+        </RB>
+        <mesh position={[0, mirrorY, -d / 2 + 0.047]}>
+          <planeGeometry args={[mirrorW - 0.032, mirrorH - 0.032]} />
+          <meshStandardMaterial color="#dce6f0" metalness={0.96} roughness={0.05} envMapIntensity={2.1} />
+        </mesh>
+        {/* Soft woven cotton bath mat tucked cleanly beneath vanity footprint */}
+        <RB size={[w * 0.86, 0.012, d * 0.88]} pos={[0, 0.008, 0.01]} r={0.005}>
+          <Fabric color="#dfd8cc" coarse />
+        </RB>
+      </group>
+    );
+  }
+
+  if (item.category === "toilet") {
+    const tankD = Math.min(0.2, d * 0.32);
+    const tankZ = -d / 2 + tankD / 2 + 0.01;
+    const bowlD = d - tankD - 0.03;
+    const bowlZ = -d / 2 + tankD + bowlD / 2;
+    return (
+      <group>
+        {/* Sculpted ceramic cistern */}
+        <RB size={[w, h * 0.96, tankD]} pos={[0, (h * 0.96) / 2, tankZ]} r={0.035}>
+          <meshStandardMaterial color="#fafaf7" roughness={0.14} metalness={0.04} envMapIntensity={1.25} />
+        </RB>
+        {/* Dual chrome flush button on cistern top */}
+        <mesh position={[0, h * 0.965, tankZ]} castShadow>
+          <cylinderGeometry args={[0.028, 0.028, 0.012, 16]} />
+          <meshStandardMaterial color="#d6dade" metalness={0.92} roughness={0.16} />
+        </mesh>
+        {/* Pedestal skirt + sculpted one-piece ceramic bowl */}
+        <mesh position={[0, 0.19, bowlZ - 0.02]} castShadow receiveShadow>
+          <cylinderGeometry args={[w * 0.44, w * 0.36, 0.38, 22]} />
+          <meshStandardMaterial color="#fafaf7" roughness={0.14} metalness={0.04} envMapIntensity={1.25} />
+        </mesh>
+        <RB size={[w * 0.96, 0.14, bowlD]} pos={[0, 0.34, bowlZ]} r={0.065}>
+          <meshStandardMaterial color="#fafaf7" roughness={0.13} metalness={0.04} envMapIntensity={1.25} />
+        </RB>
+        {/* Recessed seat shadow seam + contoured soft-close ceramic lid */}
+        <RB size={[w * 0.88, 0.022, bowlD * 0.92]} pos={[0, 0.418, bowlZ + 0.005]} r={0.01}>
+          <meshStandardMaterial color="#e4e6e8" roughness={0.35} />
+        </RB>
+        <RB size={[w * 0.92, 0.03, bowlD * 0.94]} pos={[0, 0.442, bowlZ + 0.005]} r={0.014}>
+          <meshStandardMaterial color="#ffffff" roughness={0.12} metalness={0.04} envMapIntensity={1.3} />
+        </RB>
+      </group>
+    );
+  }
+
+  if (item.category === "shower_enclosure") {
+    const frameC = color;
+    const glassH = h - 0.04;
+    const frameT = 0.024;
+    return (
+      <group>
+        {/* Waterproof stone shower base curb tray + brushed steel linear drain */}
+        <RB size={[w, 0.036, d]} pos={[0, 0.018, 0]} r={0.008}>
+          <meshStandardMaterial color="#d8d6d0" roughness={0.68} />
+        </RB>
+        <mesh position={[0, 0.038, -d / 2 + 0.14]} receiveShadow>
+          <boxGeometry args={[w * 0.62, 0.004, 0.055]} />
+          <meshStandardMaterial color="#a6acb2" metalness={0.85} roughness={0.28} />
+        </mesh>
+
+        {/* Front tempered glass screen + slim matte-black perimeter profile + door pull bar */}
+        <mesh position={[0, 0.036 + glassH / 2, d / 2 - 0.014]}>
+          <boxGeometry args={[w - frameT * 2, glassH - frameT, 0.01]} />
+          <meshPhysicalMaterial
+            color="#d8eef5"
+            roughness={0.05}
+            metalness={0.06}
+            clearcoat={1}
+            clearcoatRoughness={0.05}
+            envMapIntensity={1.5}
+            transparent
+            opacity={0.28}
+            depthWrite={false}
+          />
+        </mesh>
+        {/* Right-side return tempered glass screen */}
+        <mesh position={[w / 2 - 0.014, 0.036 + glassH / 2, 0]}>
+          <boxGeometry args={[0.01, glassH - frameT, d - frameT * 2]} />
+          <meshPhysicalMaterial
+            color="#d8eef5"
+            roughness={0.05}
+            metalness={0.06}
+            clearcoat={1}
+            clearcoatRoughness={0.05}
+            envMapIntensity={1.5}
+            transparent
+            opacity={0.28}
+            depthWrite={false}
+          />
+        </mesh>
+        {/* Slim architectural frame posts & top rail */}
+        {[
+          [-w / 2 + frameT / 2, d / 2 - frameT / 2],
+          [w / 2 - frameT / 2, d / 2 - frameT / 2],
+          [w / 2 - frameT / 2, -d / 2 + frameT / 2],
+        ].map(([px, pz], i) => (
+          <mesh key={i} position={[px, 0.036 + glassH / 2, pz]} castShadow>
+            <boxGeometry args={[frameT, glassH, frameT]} />
+            <meshStandardMaterial color={frameC} metalness={0.75} roughness={0.32} />
+          </mesh>
+        ))}
+        <mesh position={[0, h - frameT / 2, d / 2 - frameT / 2]}>
+          <boxGeometry args={[w, frameT, frameT]} />
+          <meshStandardMaterial color={frameC} metalness={0.75} roughness={0.32} />
+        </mesh>
+        <mesh position={[w / 2 - frameT / 2, h - frameT / 2, 0]}>
+          <boxGeometry args={[frameT, frameT, d]} />
+          <meshStandardMaterial color={frameC} metalness={0.75} roughness={0.32} />
+        </mesh>
+        {/* Vertical glass door handle / towel bar */}
+        <mesh position={[-w * 0.18, 1.05, d / 2 + 0.018]} castShadow>
+          <cylinderGeometry args={[0.008, 0.008, 0.34, 10]} />
+          <meshStandardMaterial color={frameC} metalness={0.85} roughness={0.25} />
+        </mesh>
+
+        {/* Architectural rain shower column mounted on back wall */}
+        <group position={[0, 0, -d / 2 + 0.055]}>
+          {/* Thermostatic mixer bar valve */}
+          <mesh position={[0, 1.02, 0.025]} rotation={[0, 0, Math.PI / 2]} castShadow>
+            <cylinderGeometry args={[0.022, 0.022, 0.24, 14]} />
+            <meshStandardMaterial color={frameC} metalness={0.85} roughness={0.26} />
+          </mesh>
+          {/* Vertical riser pipe */}
+          <mesh position={[0, 1.5, 0.015]} castShadow>
+            <cylinderGeometry args={[0.012, 0.012, 0.98, 12]} />
+            <meshStandardMaterial color={frameC} metalness={0.85} roughness={0.26} />
+          </mesh>
+          {/* Overhead arm + wide rain showerhead */}
+          <mesh position={[0, 1.98, 0.16]} rotation={[Math.PI / 2, 0, 0]} castShadow>
+            <cylinderGeometry args={[0.011, 0.011, 0.3, 10]} />
+            <meshStandardMaterial color={frameC} metalness={0.85} roughness={0.26} />
+          </mesh>
+          <mesh position={[0, 1.95, 0.29]} castShadow>
+            <cylinderGeometry args={[0.125, 0.125, 0.018, 24]} />
+            <meshStandardMaterial color={frameC} metalness={0.85} roughness={0.24} />
+          </mesh>
+          {/* Handheld shower wand on slide bracket */}
+          <mesh position={[0.14, 1.32, 0.05]} rotation={[0.25, 0, 0]} castShadow>
+            <cylinderGeometry args={[0.016, 0.011, 0.2, 12]} />
+            <meshStandardMaterial color={frameC} metalness={0.82} roughness={0.28} />
+          </mesh>
+          {/* Compact shower caddy shelf with amber & cream shampoo bottles */}
+          <mesh position={[-0.22, 1.15, 0.055]}>
+            <boxGeometry args={[0.22, 0.014, 0.095]} />
+            <meshStandardMaterial color={frameC} metalness={0.7} roughness={0.35} />
+          </mesh>
+          <mesh position={[-0.26, 1.22, 0.055]} castShadow>
+            <cylinderGeometry args={[0.022, 0.024, 0.13, 12]} />
+            <meshStandardMaterial color="#8f5b38" roughness={0.35} />
+          </mesh>
+          <mesh position={[-0.19, 1.21, 0.055]} castShadow>
+            <cylinderGeometry args={[0.022, 0.022, 0.11, 12]} />
+            <meshStandardMaterial color="#ebe5da" roughness={0.45} />
+          </mesh>
+        </group>
+      </group>
+    );
+  }
+
+  // ---------- 厨房电器与独立厨台（双开门冰箱 / 一体厨房操作台 / 咖啡备餐台） ----------
+  if (item.category === "fridge") {
+    return (
+      <group>
+        {/* Main matte-steel insulated refrigerator body */}
+        <RB size={[w, h - 0.03, d]} pos={[0, 0.03 + (h - 0.03) / 2, 0]} r={0.018}>
+          <meshStandardMaterial color={color} metalness={0.38} roughness={0.32} envMapIntensity={1.15} />
+        </RB>
+        {/* Dark base plinth */}
+        <mesh position={[0, 0.016, 0]}>
+          <boxGeometry args={[w - 0.04, 0.032, d - 0.04]} />
+          <meshStandardMaterial color="#2c2f34" roughness={0.75} />
+        </mesh>
+        {/* Vertical French-door split seam + horizontal bottom freezer seam */}
+        <mesh position={[0, h * 0.65, d / 2 + 0.002]}>
+          <planeGeometry args={[0.012, h * 0.64]} />
+          <meshStandardMaterial color="#3c3f45" />
+        </mesh>
+        <mesh position={[0, h * 0.34, d / 2 + 0.002]}>
+          <planeGeometry args={[w - 0.02, 0.014]} />
+          <meshStandardMaterial color="#3c3f45" />
+        </mesh>
+        {/* Slim recessed vertical handle accents */}
+        {[-0.032, 0.032].map((hx, idx) => (
+          <mesh key={idx} position={[hx, h * 0.52, d / 2 + 0.008]} castShadow>
+            <boxGeometry args={[0.012, 0.42, 0.014]} />
+            <meshStandardMaterial color="#4a4e56" metalness={0.75} roughness={0.28} />
+          </mesh>
+        ))}
+        {/* Minimalist water dispenser recess & subtle status LED */}
+        <mesh position={[-w * 0.24, h * 0.64, d / 2 + 0.003]}>
+          <boxGeometry args={[0.14, 0.24, 0.01]} />
+          <meshStandardMaterial color="#282b30" roughness={0.35} />
+        </mesh>
+        <mesh position={[-w * 0.24, h * 0.78, d / 2 + 0.004]}>
+          <boxGeometry args={[0.05, 0.014, 0.004]} />
+          <meshStandardMaterial color="#9ad5ff" emissive="#7bc5ff" emissiveIntensity={1.1} />
+        </mesh>
+      </group>
+    );
+  }
+
+  if (item.category === "kitchen_counter") {
+    const baseH = 0.82;
+    const counterH = 0.034;
+    const topY = baseH + counterH;
+    const isFullStation = h >= 1.7;
+    return (
+      <group>
+        {/* Toe-kick + base cabinet carcass */}
+        <mesh position={[0, 0.045, -0.02]}>
+          <boxGeometry args={[w - 0.02, 0.09, d - 0.05]} />
+          <meshStandardMaterial color="#3a3d42" roughness={0.78} />
+        </mesh>
+        <RB size={[w, baseH - 0.09, d - 0.02]} pos={[0, 0.09 + (baseH - 0.09) / 2, 0]} r={0.01}>
+          {isWoody(item.material) ? <Wood color={color} /> : <meshStandardMaterial color={color} roughness={0.45} />}
+        </RB>
+        {/* Cabinet bay door seams */}
+        {[-w * 0.2, w * 0.2].map((sx, idx) => (
+          <mesh key={idx} position={[sx, 0.45, d / 2 - 0.006]}>
+            <planeGeometry args={[0.007, baseH - 0.14]} />
+            <meshStandardMaterial color={darker(color, 0.6)} />
+          </mesh>
+        ))}
+        {/* Quartz countertop + rear backsplash lip */}
+        <RB size={[w + 0.014, counterH, d + 0.018]} pos={[0, baseH + counterH / 2, 0.006]} r={0.005}>
+          <meshStandardMaterial color="#f4f1eb" roughness={0.2} metalness={0.04} envMapIntensity={1.1} />
+        </RB>
+        <mesh position={[0, topY + 0.035, -d / 2 + 0.012]}>
+          <boxGeometry args={[w + 0.014, 0.07, 0.018]} />
+          <meshStandardMaterial color="#ede9e1" roughness={0.25} />
+        </mesh>
+
+        {isFullStation ? (
+          <>
+            {/* Undermount stainless sink + gooseneck faucet (left bay) */}
+            <group position={[-w * 0.25, topY, 0.02]}>
+              <mesh position={[0, 0.004, 0]}>
+                <boxGeometry args={[0.52, 0.008, 0.38]} />
+                <meshStandardMaterial color="#c4c8cc" metalness={0.85} roughness={0.26} />
+              </mesh>
+              <mesh position={[0, 0.009, 0]}>
+                <boxGeometry args={[0.48, 0.004, 0.34]} />
+                <meshStandardMaterial color="#585e64" metalness={0.82} roughness={0.34} />
+              </mesh>
+              <mesh position={[0, 0.13, -0.22]} castShadow>
+                <cylinderGeometry args={[0.012, 0.015, 0.26, 12]} />
+                <meshStandardMaterial color="#272a2f" metalness={0.84} roughness={0.26} />
+              </mesh>
+              <mesh position={[0, 0.255, -0.15]} rotation={[Math.PI / 2, 0, 0]}>
+                <cylinderGeometry args={[0.01, 0.01, 0.14, 10]} />
+                <meshStandardMaterial color="#272a2f" metalness={0.84} roughness={0.26} />
+              </mesh>
+            </group>
+            {/* Dual induction cooktop + overhead slim chimney range hood (right bay) */}
+            <group position={[w * 0.24, topY, 0.02]}>
+              <mesh position={[0, 0.006, 0]} castShadow>
+                <boxGeometry args={[0.62, 0.012, 0.42]} />
+                <meshStandardMaterial color="#181a1e" roughness={0.1} metalness={0.25} envMapIntensity={1.4} />
+              </mesh>
+              {[-0.15, 0.15].map((bx, i) => (
+                <mesh key={i} position={[bx, 0.0135, 0]} rotation={[-Math.PI / 2, 0, 0]}>
+                  <ringGeometry args={[0.068, 0.082, 22]} />
+                  <meshStandardMaterial color="#7e8592" emissive="#c45c3c" emissiveIntensity={0.22} />
+                </mesh>
+              ))}
+              {/* Slim matte-black chimney range hood */}
+              <mesh position={[0, 0.72, -d / 2 + 0.22]} castShadow>
+                <boxGeometry args={[0.68, 0.075, 0.42]} />
+                <meshStandardMaterial color="#282b30" metalness={0.58} roughness={0.32} />
+              </mesh>
+              <mesh position={[0, 0.96, -d / 2 + 0.12]} castShadow>
+                <boxGeometry args={[0.26, 0.42, 0.22]} />
+                <meshStandardMaterial color="#2e3137" metalness={0.55} roughness={0.34} />
+              </mesh>
+              <mesh position={[0, 0.68, -d / 2 + 0.16]}>
+                <boxGeometry args={[0.48, 0.006, 0.036]} />
+                <meshStandardMaterial color="#fff5dd" emissive="#ffe2ad" emissiveIntensity={1.35} />
+              </mesh>
+            </group>
+          </>
+        ) : (
+          <>
+            {/* Coffee bar / prep console: matte-black espresso machine + oak cutting board + canisters */}
+            <group position={[-w * 0.24, topY, -0.02]}>
+              <RB size={[0.26, 0.3, 0.26]} pos={[0, 0.15, 0]} r={0.015}>
+                <meshStandardMaterial color="#26292e" metalness={0.55} roughness={0.32} />
+              </RB>
+              <mesh position={[0, 0.08, 0.14]} castShadow>
+                <cylinderGeometry args={[0.034, 0.03, 0.07, 14]} />
+                <meshStandardMaterial color="#f2ece2" roughness={0.4} />
+              </mesh>
+            </group>
+            <mesh position={[w * 0.08, topY + 0.01, 0.04]} castShadow receiveShadow>
+              <boxGeometry args={[0.3, 0.02, 0.22]} />
+              <meshStandardMaterial color="#bc9261" roughness={0.62} />
+            </mesh>
+            {[0.32, 0.41].map((rx, idx) => (
+              <mesh key={idx} position={[w * rx, topY + (idx === 0 ? 0.075 : 0.058), -0.05]} castShadow>
+                <cylinderGeometry args={[0.042, 0.042, idx === 0 ? 0.15 : 0.115, 16]} />
+                <meshStandardMaterial color={idx === 0 ? "#e6dfd3" : "#c7b299"} roughness={0.48} />
+              </mesh>
+            ))}
+          </>
+        )}
+      </group>
+    );
+  }
+
+  // ---------- 阳台休闲家具与花箱 ----------
+  if (item.category === "planter_box") {
+    return (
+      <group>
+        <RB size={[w, h * 0.44, d]} pos={[0, (h * 0.44) / 2, 0]} r={0.016}>
+          <meshStandardMaterial color="#dfd8cc" roughness={0.62} />
+        </RB>
+        <mesh position={[0, h * 0.44, 0]}>
+          <boxGeometry args={[w - 0.05, 0.014, d - 0.05]} />
+          <meshStandardMaterial color="#4a3a2c" roughness={1} />
+        </mesh>
+        {[-0.28, -0.1, 0.08, 0.26].map((rx, idx) => (
+          <mesh key={idx} position={[w * rx, h * (0.64 + (idx % 2) * 0.1), (idx % 2 ? 0.03 : -0.02)]} castShadow>
+            <dodecahedronGeometry args={[0.11 + (idx % 2) * 0.025, 1]} />
+            <meshStandardMaterial color={idx % 2 ? "#5e7d55" : color} roughness={0.84} />
+          </mesh>
+        ))}
+      </group>
+    );
+  }
+
+  if (item.category === "outdoor_chair") {
+    return (
+      <group>
+        {[[-1, -1], [1, -1], [-1, 1], [1, 1]].map(([sx, sz], i) => (
+          <Leg key={i} pos={[(sx * (w - 0.1)) / 2, (sz * (d - 0.1)) / 2]} h={0.38} color="#2e3136" r={0.015} />
+        ))}
+        {/* Woven rattan shell seat & curved armrests */}
+        <RB size={[w, 0.06, d * 0.88]} pos={[0, 0.39, 0.01]} r={0.022}>
+          <Wood color={color} />
+        </RB>
+        <RB size={[w * 0.86, 0.065, d * 0.78]} pos={[0, 0.45, 0.03]} r={0.028}>
+          <Fabric color="#f0eadf" />
+        </RB>
+        <RB size={[w * 0.92, h - 0.42, 0.05]} pos={[0, 0.42 + (h - 0.42) / 2, -d / 2 + 0.05]} r={0.022}>
+          <Wood color={color} />
+        </RB>
+        {[-1, 1].map((sx) => (
+          <RB key={sx} size={[0.045, 0.22, d * 0.74]} pos={[(sx * (w - 0.05)) / 2, 0.51, -0.02]} r={0.016}>
+            <Wood color={darker(color, 0.92)} />
+          </RB>
+        ))}
+      </group>
+    );
+  }
+
+  if (item.category === "outdoor_table") {
+    return (
+      <group>
+        <mesh position={[0, h - 0.018, 0]} castShadow receiveShadow>
+          <cylinderGeometry args={[w / 2, w / 2, 0.032, 32]} />
+          <Wood color="#b88e5e" />
+        </mesh>
+        <mesh position={[0, (h - 0.032) / 2, 0]} castShadow>
+          <cylinderGeometry args={[0.024, 0.032, h - 0.032, 14]} />
+          <meshStandardMaterial color={color} metalness={0.55} roughness={0.4} />
+        </mesh>
+        <mesh position={[0, 0.015, 0]} castShadow>
+          <cylinderGeometry args={[w * 0.32, w * 0.36, 0.026, 24]} />
+          <meshStandardMaterial color={color} metalness={0.55} roughness={0.4} />
+        </mesh>
+        {/* Tiny cafe espresso cup on balcony side table */}
+        <mesh position={[0.06, h + 0.032, 0.03]} castShadow>
+          <cylinderGeometry args={[0.032, 0.026, 0.06, 14]} />
+          <meshStandardMaterial color="#f5f0e6" roughness={0.35} />
+        </mesh>
+      </group>
+    );
+  }
+
+  // 格局化解件：玄关格栅屏风 / 造型绿植 / 穿衣镜（专属程序化外形）
   if (item.category === "screen") {
     const slats = Math.max(5, Math.round(w / 0.09));
     return (
@@ -1661,32 +2525,47 @@ function Procedural({ item }: { item: CatalogItem }) {
     );
   }
   if (item.category === "plant") {
+    const scaleY = h / 1.45;
+    const potH = 0.32 * Math.min(1.15, scaleY);
     return (
       <group>
-        <mesh position={[0, 0.14, 0]} castShadow>
-          <cylinderGeometry args={[0.13, 0.1, 0.28, 24]} />
-          <meshStandardMaterial color="#e8e2d6" roughness={0.55} />
+        {/* Fluted matte warm-stone ceramic planter */}
+        <mesh position={[0, potH / 2, 0]} castShadow receiveShadow>
+          <cylinderGeometry args={[0.15, 0.115, potH, 24]} />
+          <meshStandardMaterial color="#e6dfd4" roughness={0.56} />
         </mesh>
-        <mesh position={[0, 0.285, 0]}>
-          <cylinderGeometry args={[0.115, 0.115, 0.015, 24]} />
+        <mesh position={[0, potH + 0.006, 0]}>
+          <cylinderGeometry args={[0.135, 0.135, 0.014, 24]} />
           <meshStandardMaterial color="#4a3a2c" roughness={1} />
         </mesh>
+        {/* Sculptural natural forked olive/ficus trunk + side branches */}
+        <mesh position={[0, potH + 0.34 * scaleY, 0]} rotation={[0.04, 0, -0.05]} castShadow>
+          <cylinderGeometry args={[0.016, 0.024, 0.72 * scaleY, 10]} />
+          <meshStandardMaterial color="#6e563f" roughness={0.92} />
+        </mesh>
+        <mesh position={[0.08, potH + 0.56 * scaleY, 0.04]} rotation={[0.25, 0, -0.45]} castShadow>
+          <cylinderGeometry args={[0.009, 0.013, 0.34 * scaleY, 8]} />
+          <meshStandardMaterial color="#6e563f" roughness={0.92} />
+        </mesh>
+        <mesh position={[-0.08, potH + 0.52 * scaleY, -0.04]} rotation={[-0.22, 0, 0.42]} castShadow>
+          <cylinderGeometry args={[0.009, 0.013, 0.32 * scaleY, 8]} />
+          <meshStandardMaterial color="#6e563f" roughness={0.92} />
+        </mesh>
+        {/* Organic multi-tier botanical foliage canopy (3 nuanced greens) */}
         {[
-          [0, 0.72, 0, 0.2],
-          [0.13, 0.58, 0.06, 0.15],
-          [-0.12, 0.62, -0.05, 0.16],
-          [0.05, 0.9, -0.08, 0.14],
-          [-0.06, 0.86, 0.1, 0.13],
-        ].map(([x, y, z, r], i) => (
-          <mesh key={i} position={[x, y, z]} castShadow>
-            <sphereGeometry args={[r, 18, 14]} />
-            <meshStandardMaterial color={i % 2 ? darker(color, 1.15) : color} roughness={0.85} />
+          [0, potH + 0.94 * scaleY, 0, 0.19, color],
+          [0.15, potH + 0.76 * scaleY, 0.08, 0.15, "#68825d"],
+          [-0.14, potH + 0.74 * scaleY, -0.06, 0.16, "#4d6946"],
+          [0.06, potH + 1.06 * scaleY, -0.09, 0.13, "#7a946e"],
+          [-0.08, potH + 0.96 * scaleY, 0.11, 0.135, "#5c7554"],
+          [0.12, potH + 0.56 * scaleY, -0.1, 0.12, "#4a6443"],
+          [-0.12, potH + 0.58 * scaleY, 0.09, 0.125, "#68825d"],
+        ].map(([x, y, z, r, leafCol], i) => (
+          <mesh key={i} position={[x as number, y as number, z as number]} castShadow>
+            <dodecahedronGeometry args={[r as number, 1]} />
+            <meshStandardMaterial color={leafCol as string} roughness={0.84} />
           </mesh>
         ))}
-        <mesh position={[0, 0.5, 0]}>
-          <cylinderGeometry args={[0.012, 0.018, 0.5, 8]} />
-          <meshStandardMaterial color="#3d5a3a" roughness={0.9} />
-        </mesh>
       </group>
     );
   }
@@ -1713,6 +2592,9 @@ function Procedural({ item }: { item: CatalogItem }) {
       const seatW = w - arm * 2;
       const n = seatW > 1.6 ? 3 : 2;
       const cw = seatW / n;
+      const pillowAccentA = "#c4805c"; // warm terracotta accent pillow
+      const pillowAccentB = "#ece5d8"; // warm bouclé cream pillow
+      const pillowAccentC = "#8da087"; // muted sage accent pillow
       return (
         <group>
           {[[-1, -1], [1, -1], [-1, 1], [1, 1]].map(([sx, sz], i) => (
@@ -1722,12 +2604,12 @@ function Procedural({ item }: { item: CatalogItem }) {
             <Fabric color={darker(color, 0.9)} />
           </RB>
           {Array.from({ length: n }).map((_, i) => (
-            <RB key={i} size={[cw - 0.02, 0.16, d - 0.24]} pos={[-seatW / 2 + cw * (i + 0.5), legH + 0.28, 0.1]} r={0.06}>
+            <RB key={i} size={[cw - 0.02, 0.17, d - 0.22]} pos={[-seatW / 2 + cw * (i + 0.5), legH + 0.285, 0.1]} r={0.065}>
               <Fabric color={color} />
             </RB>
           ))}
           {Array.from({ length: n }).map((_, i) => (
-            <RB key={`b${i}`} size={[cw - 0.03, h - legH - 0.3, 0.2]} pos={[-seatW / 2 + cw * (i + 0.5), legH + 0.2 + (h - legH - 0.3) / 2 + 0.08, -d / 2 + 0.16]} r={0.08}>
+            <RB key={`b${i}`} size={[cw - 0.03, h - legH - 0.28, 0.21]} pos={[-seatW / 2 + cw * (i + 0.5), legH + 0.2 + (h - legH - 0.28) / 2 + 0.08, -d / 2 + 0.17]} r={0.085}>
               <Fabric color={color} />
             </RB>
           ))}
@@ -1739,29 +2621,77 @@ function Procedural({ item }: { item: CatalogItem }) {
               <Fabric color={darker(color, 0.95)} />
             </RB>
           ))}
+          {/* Contrasting designer accent throw pillows angled naturally in sofa corners */}
+          <group position={[-seatW / 2 + 0.2, legH + 0.5, -d / 2 + 0.34]} rotation={[-0.18, 0.36, 0.08]}>
+            <RB size={[0.36, 0.34, 0.12]} pos={[0, 0, 0]} r={0.055}>
+              <Fabric color={pillowAccentA} />
+            </RB>
+          </group>
+          <group position={[seatW / 2 - 0.2, legH + 0.5, -d / 2 + 0.34]} rotation={[-0.18, -0.34, -0.07]}>
+            <RB size={[0.36, 0.34, 0.12]} pos={[0, 0, 0]} r={0.055}>
+              <Fabric color={pillowAccentB} />
+            </RB>
+          </group>
+          {n >= 3 && (
+            <group position={[seatW / 2 - 0.42, legH + 0.47, -d / 2 + 0.39]} rotation={[-0.22, -0.15, 0.05]}>
+              <RB size={[0.3, 0.28, 0.1]} pos={[0, 0, 0]} r={0.048}>
+                <Fabric color={pillowAccentC} />
+              </RB>
+            </group>
+          )}
+          {/* Cozy woven throw blanket draped casually across left armrest */}
+          <RB size={[arm + 0.03, 0.035, d * 0.44]} pos={[-(w - arm) / 2, legH + 0.49, 0.06]} r={0.015}>
+            <Fabric color="#dfd3c0" coarse />
+          </RB>
         </group>
       );
     }
     case "bed": {
       const frameH = 0.28;
+      const duvetColor = isWoody(item.material) ? "#e2dad0" : "#d8dce0";
+      const throwColor = isWoody(item.material) ? "#b88a68" : "#7e8a88";
+      const accentPillowColor = isWoody(item.material) ? "#c8a989" : "#a9b4ad";
+      const isSingle = w < 1.2;
       return (
         <group>
-          <RB size={[w, frameH, d]} pos={[0, frameH / 2, 0]} r={0.02}>
+          {/* Bed base frame */}
+          <RB size={[w, frameH, d]} pos={[0, frameH / 2, 0]} r={0.024}>
             {isWoody(item.material) ? <Wood color={color} /> : <Fabric color={color} />}
           </RB>
-          <RB size={[w - 0.08, 0.22, d - 0.12]} pos={[0, frameH + 0.1, 0.03]} r={0.07}>
-            <meshStandardMaterial color="#f7f5f0" roughness={1} />
+          {/* Thick plush hotel-grade white mattress */}
+          <RB size={[w - 0.08, 0.23, d - 0.12]} pos={[0, frameH + 0.105, 0.03]} r={0.075}>
+            <meshStandardMaterial color="#f8f6f1" roughness={0.96} />
           </RB>
-          <RB size={[w - 0.02, 0.07, d * 0.62]} pos={[0, frameH + 0.24, d * 0.17]} r={0.035}>
-            <Fabric color={isWoody(item.material) ? "#d9d2c3" : "#cfd3d8"} />
+          {/* Main layered duvet + crisp turned-back white top sheet cuff */}
+          <RB size={[w - 0.01, 0.085, d * 0.64]} pos={[0, frameH + 0.245, d * 0.16]} r={0.04}>
+            <Fabric color={duvetColor} />
           </RB>
-          <RB size={[w + 0.04, h, 0.1]} pos={[0, h / 2, -d / 2 + 0.05]} r={0.04}>
+          <RB size={[w + 0.005, 0.035, 0.18]} pos={[0, frameH + 0.282, -d * 0.12]} r={0.016}>
+            <meshStandardMaterial color="#faf8f4" roughness={0.94} />
+          </RB>
+          {/* Folded textured throw blanket draped across foot of bed */}
+          <RB size={[w + 0.025, 0.045, d * 0.22]} pos={[0, frameH + 0.285, d * 0.34]} r={0.02}>
+            <Fabric color={throwColor} coarse />
+          </RB>
+          {/* Padded upholstered / solid-wood headboard + soft bolster panel */}
+          <RB size={[w + 0.05, h, 0.11]} pos={[0, h / 2, -d / 2 + 0.055]} r={0.045}>
             {isWoody(item.material) ? <Wood color={darker(color, 0.92)} /> : <Fabric color={color} />}
           </RB>
-          {[-1, 1].map((sx) => (
-            <RB key={sx} size={[w * 0.38, 0.13, 0.36]} pos={[sx * w * 0.23, frameH + 0.27, -d / 2 + 0.34]} r={0.06}>
-              <meshStandardMaterial color="#ffffff" roughness={1} />
-            </RB>
+          <RB size={[w - 0.06, Math.max(0.32, h - frameH - 0.24), 0.06]} pos={[0, frameH + 0.22 + Math.max(0.32, h - frameH - 0.24) / 2, -d / 2 + 0.12]} r={0.028}>
+            <Fabric color="#ebe5da" />
+          </RB>
+          {/* Sleeping pillows + angled contrasting accent throw pillows */}
+          {(isSingle ? [0] : [-1, 1]).map((sx) => (
+            <group key={sx}>
+              <RB size={[isSingle ? w * 0.62 : w * 0.39, 0.14, 0.36]} pos={[sx * w * 0.225, frameH + 0.275, -d / 2 + 0.34]} r={0.065}>
+                <meshStandardMaterial color="#ffffff" roughness={0.95} />
+              </RB>
+              <group position={[sx * w * 0.21, frameH + 0.32, -d / 2 + 0.5]} rotation={[-0.36, sx * -0.1, 0]}>
+                <RB size={[isSingle ? w * 0.42 : w * 0.26, 0.24, 0.1]} pos={[0, 0, 0]} r={0.045}>
+                  <Fabric color={accentPillowColor} />
+                </RB>
+              </group>
+            </group>
           ))}
         </group>
       );
@@ -1891,12 +2821,12 @@ function Procedural({ item }: { item: CatalogItem }) {
     case "rug":
       return (
         <group>
-          <RB size={[w, 0.014, d]} pos={[0, 0.008, 0]} r={0.006}>
-            <Fabric color={color} coarse />
+          <RB size={[w, 0.012, d]} pos={[0, 0.008, 0]} r={0.005}>
+            <Fabric color={darker(color, 0.92)} coarse />
           </RB>
-          <mesh position={[0, 0.016, 0]} rotation={[-Math.PI / 2, 0, 0]}>
-            <ringGeometry args={[0, 0.001, 4]} />
-            <meshBasicMaterial transparent opacity={0} />
+          <mesh position={[0, 0.0145, 0]} receiveShadow>
+            <boxGeometry args={[Math.max(0.2, w - 0.14), 0.003, Math.max(0.2, d - 0.14)]} />
+            <Fabric color={color} coarse />
           </mesh>
         </group>
       );

@@ -55,6 +55,31 @@ const DEMO_ELECTRIC_2: ElectricSettings = {
   floorRaiseMm: 80,
 };
 
+async function populateWetAndBalcony(ctx: { design: Awaited<ReturnType<typeof createHome>>["design"]; zhihuCalls: number }, darkBath = false) {
+  const tryOne = async (primary: string, fallback: string | undefined, room_id: string, near_uid?: string) => {
+    const r = await runTool("place_item", { item_id: primary, room_id, ...(near_uid ? { near_uid } : {}) }, ctx);
+    if (r.ok) return (r.data as { uid?: string }).uid;
+    if (!fallback) return undefined;
+    const f = await runTool("place_item", { item_id: fallback, room_id, ...(near_uid ? { near_uid } : {}) }, ctx);
+    return f.ok ? (f.data as { uid?: string }).uid : undefined;
+  };
+  // Kitchen: double-door matte fridge + coffee/prep console (pairs cleanly with custom kitchen_base + kitchen_wall)
+  await tryOne("APP-FRIDGE-2D", "APP-FRIDGE-SLIM", "kitchen");
+  await tryOne("KIT-PREP-120", undefined, "kitchen");
+  // Both bathrooms: frameless glass shower + floating vanity with LED mirror + one-piece ceramic toilet
+  for (const [bId, dark] of [["bath", darkBath], ["bath2", true]] as const) {
+    await tryOne("BTH-SHW-90", "BTH-SHW-80", bId);
+    await tryOne(dark ? "BTH-VAN-65" : "BTH-VAN-80", "BTH-VAN-65", bId);
+    await tryOne("BTH-WC-01", "BTH-WC-SLIM", bId);
+  }
+  // Service yard / balcony: leisure cafe table + rattan chair + ceramic planter box
+  const outTbl = await tryOne("OUT-TBL-RD", undefined, "yard");
+  await tryOne("OUT-CHR-RAT", "OUT-CHR-FOLD", "yard", outTbl);
+  await tryOne("OUT-PLT-BOX", undefined, "yard");
+  // Hallway / entry storage where clearance permits
+  await tryOne("SHO-SLIM", "SHO-BENCH", "hall");
+}
+
 async function populateJapandi(designId: string, designObj: Awaited<ReturnType<typeof createHome>>["design"], fp: Floorplan) {
   const ctx = { design: designObj, zhihuCalls: 2 };
   await runTool("set_finishes", { wallColor: "#efe9de", wallpaper: "plain", floor: "oak" }, ctx);
@@ -64,8 +89,9 @@ async function populateJapandi(designId: string, designObj: Awaited<ReturnType<t
     items: [
       { item_id: "RUG-WOOL-2x3", room_id: "living", near_uid: sofa.uid },
       { item_id: "TBL-COF-WAL", room_id: "living", near_uid: sofa.uid },
-      { item_id: "CAB-TV-OAK", room_id: "living", facing_uid: sofa.uid },
+      { item_id: "CAB-TV-OAK", room_id: "living", facing_uid: sofa.uid, ref: "tv" },
       { item_id: "LMP-FLR-PAPER", room_id: "living", near_uid: sofa.uid },
+      { item_id: "PLT-OLIVE-150", room_id: "living", near_uid: "$tv" },
       { item_id: "CHR-ARM-MC", room_id: "living", near_uid: sofa.uid },
       { item_id: "TBL-DIN-4", room_id: "living", ref: "din" },
       { item_id: "CHR-DIN-WD", room_id: "living", qty: 4, near_uid: "$din" },
@@ -75,12 +101,21 @@ async function populateJapandi(designId: string, designObj: Awaited<ReturnType<t
   const bed = (await runTool("place_item", { item_id: "BED-Q-OAK", room_id: "master" }, ctx)).data as { uid: string };
   await runTool("place_items", {
     items: [
+      { item_id: "RUG-BED-12x18", room_id: "master", near_uid: bed.uid },
       { item_id: "NS-OAK", room_id: "master", qty: 2, near_uid: bed.uid },
       { item_id: "WDR-2D-OAK", room_id: "master" },
+      { item_id: "BED-Q-PINE", room_id: "bed2", ref: "b2" },
+      { item_id: "RUG-BED-12x18", room_id: "bed2", near_uid: "$b2" },
+      { item_id: "NS-PINE", room_id: "bed2", near_uid: "$b2" },
       { item_id: "DSK-OAK-12", room_id: "bed2", ref: "desk" },
       { item_id: "CHR-OFF", room_id: "bed2", near_uid: "$desk" },
+      { item_id: "BED-S-90", room_id: "bed3", ref: "b3" },
+      { item_id: "NS-PINE", room_id: "bed3", near_uid: "$b3" },
+      { item_id: "DSK-PINE", room_id: "bed3", ref: "desk3" },
+      { item_id: "CHR-OFF", room_id: "bed3", near_uid: "$desk3" },
     ],
   }, ctx);
+  await populateWetAndBalcony(ctx, false);
   ctx.design.utilityPoints = demoMepOrigins(fp);
   ctx.design.electric = DEMO_ELECTRIC_1;
   ctx.design.freightQuotes = [{ id: "demo_fq_01", createdAt: Date.now(), parser: "rules", text: SAMPLE_FREIGHT_QUOTE, ...parseFreightText(SAMPLE_FREIGHT_QUOTE) }];
@@ -99,7 +134,9 @@ async function populateModern(designId: string, designObj: Awaited<ReturnType<ty
     items: [
       { item_id: "RUG-WOOL-2x3", room_id: "living", near_uid: sofaUid },
       { item_id: "TBL-COF-STN", room_id: "living", near_uid: sofaUid },
-      { item_id: "CAB-TV-WAL", room_id: "living", facing_uid: sofaUid },
+      { item_id: "CAB-TV-WAL", room_id: "living", facing_uid: sofaUid, ref: "tv" },
+      { item_id: "LMP-FLR-ARC", room_id: "living", near_uid: sofaUid },
+      { item_id: "PLT-OLIVE-150", room_id: "living", near_uid: "$tv" },
       { item_id: "TBL-DIN-WAL", room_id: "living", ref: "din" },
       { item_id: "CHR-DIN-MD", room_id: "living", qty: 4, near_uid: "$din" },
     ],
@@ -108,13 +145,20 @@ async function populateModern(designId: string, designObj: Awaited<ReturnType<ty
   const bedUid = bed?.uid ?? ((await runTool("place_item", { item_id: "BED-Q-OAK", room_id: "master" }, ctx)).data as { uid: string }).uid;
   await runTool("place_items", {
     items: [
+      { item_id: "RUG-BED-12x18", room_id: "master", near_uid: bedUid },
       { item_id: "NS-WHT", room_id: "master", qty: 2, near_uid: bedUid },
       { item_id: "WDR-SL-WHT", room_id: "master" },
-      { item_id: "BED-S-90", room_id: "bed2" },
+      { item_id: "BED-S-90", room_id: "bed2", ref: "b2" },
+      { item_id: "RUG-BED-12x18", room_id: "bed2", near_uid: "$b2" },
       { item_id: "DSK-LIFT", room_id: "bed2", ref: "desk" },
       { item_id: "CHR-OFF", room_id: "bed2", near_uid: "$desk" },
+      { item_id: "BED-S-90", room_id: "bed3", ref: "b3" },
+      { item_id: "NS-WHT", room_id: "bed3", near_uid: "$b3" },
+      { item_id: "DSK-PINE", room_id: "bed3", ref: "desk3" },
+      { item_id: "CHR-OFF", room_id: "bed3", near_uid: "$desk3" },
     ],
   }, ctx);
+  await populateWetAndBalcony(ctx, true);
   ctx.design.utilityPoints = demoMepOrigins(fp);
   ctx.design.electric = DEMO_ELECTRIC_2;
   await saveDesign(ctx.design);

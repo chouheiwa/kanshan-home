@@ -36,28 +36,42 @@ export async function POST(req: Request, ctx: { params: Promise<{ id: string }> 
   if (!d) return Response.json({ error: "not found" }, { status: 404 });
   const fp = designFloorplan(d);
   const bedrooms = fp.rooms.filter((r) => r.kind === "bedroom");
+  const baths = fp.rooms.filter((r) => r.kind === "bathroom");
   const roomFor: Record<string, string | undefined> = {
     living: fp.rooms.find((r) => r.kind === "living")?.id ?? fp.rooms[0]?.id,
     master: bedrooms[0]?.id,
     bed2: bedrooms[1]?.id,
+    bed3: bedrooms[2]?.id,
+    kitchen: fp.rooms.find((r) => r.kind === "kitchen")?.id,
+    bath: baths[0]?.id,
+    bath2: baths[1]?.id,
+    balcony: fp.rooms.find((r) => r.kind === "balcony" || r.kind === "terrace")?.id,
+    entry: fp.rooms.find((r) => r.kind === "genkan" || (r.kind === "other" && /hall|entry|走廊|玄关/i.test(r.id + r.name.en + r.name["zh-Hans"])))?.id,
   };
   const toolCtx = { design: d, zhihuCalls: 2 };
-  const nearUid: Record<string, string> = {};
+  const roomAnchors: Record<string, Record<string, string>> = {};
   let placed = 0;
   for (const op of starterOps(style, occupants)) {
     const roomId = roomFor[op.room];
     if (!roomId) continue;
-    const args: Record<string, unknown> = { item_id: op.item, room_id: roomId };
-    if (op.near && nearUid[op.near]) args.near_uid = nearUid[op.near];
-    if (op.facing && nearUid[op.facing]) args.facing_uid = nearUid[op.facing];
-    const r = await runTool("place_item", args, toolCtx);
+    const anchors = (roomAnchors[roomId] ??= {});
+    const tryItem = async (itemId: string) => {
+      const args: Record<string, unknown> = { item_id: itemId, room_id: roomId };
+      if (op.near && anchors[op.near]) args.near_uid = anchors[op.near];
+      if (op.facing && anchors[op.facing]) args.facing_uid = anchors[op.facing];
+      return runTool("place_item", args, toolCtx);
+    };
+    let r = await tryItem(op.item);
+    if (!r.ok && op.fallbackItem) r = await tryItem(op.fallbackItem);
     if (!r.ok) continue;
     placed++;
     const uid = (r.data as { uid: string }).uid;
-    if (op.item.startsWith("SOF-")) nearUid.sofa = uid;
-    if (op.item.startsWith("BED-")) nearUid.bed = uid;
-    if (op.item.startsWith("TBL-DIN-")) nearUid.table = uid;
-    if (op.item.startsWith("DSK-")) nearUid.desk = uid;
+    if (op.item.startsWith("SOF-")) anchors.sofa = uid;
+    if (op.item.startsWith("BED-")) anchors.bed = uid;
+    if (op.item.startsWith("CAB-TV-")) anchors.tv = uid;
+    if (op.item.startsWith("TBL-DIN-")) anchors.table = uid;
+    if (op.item.startsWith("DSK-")) anchors.desk = uid;
+    if (op.item.startsWith("OUT-TBL-")) anchors.out_table = uid;
   }
   d.finishes = style.finishes;
   const budget = Number(input.budget);
