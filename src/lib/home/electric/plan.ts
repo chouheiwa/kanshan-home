@@ -311,7 +311,7 @@ export function electricalPlan(input: PlanInput): ElectricalPlan {
     // Universal vertical ceiling strata across ALL 5 regions (GB/T 50786-2012 & GB/T 50106-2010: 电上水下 + 热上冷下):
     // - Lighting conduits (WL / PVC20-CE): H - 0.045m .. H - 0.08m (top ceiling cavity, strictly ABOVE lamps at H - 0.16m)
     // - Overhead power (WX / all_top): H - 0.10m - row * 28mm (below lighting, strictly ABOVE hot water at H - 0.22m)
-    // - Hot water RH: H - 0.22m | HVAC refrigerant: H - 0.28m | Cold water J: H - 0.34m | Weak-power data: H - 0.45m
+    // - Hot water RH: H - 0.22m | HVAC refrigerant: H - 0.28m | Cold water J: H - 0.34m | Weak-power data: floor 0.03m (water_top_elec_floor / point_to_point) or H - 0.45m (all_top)
     const bandY = useFloorBand
       ? 0.03 + row * LANE_PITCH
       : isLighting
@@ -400,17 +400,19 @@ export function electricalPlan(input: PlanInput): ElectricalPlan {
     };
   });
 
-  // 4. 弱电独立走线（从弱电箱到全部网口与吸顶 AP，顶带 H - 0.45m 与强电顶带 H - 0.10m 保持 >= 350mm 间距）
+  // 4. 弱电独立走线（从弱电箱到全部网口与吸顶 AP：水走顶电走地/点对点走地面 0.03m 独立强弱分离通道，全走顶走 H - 0.45m 顶带）
   const dataPts = points.filter((p) => p.cls === "data");
   let dataRoute: LowVoltageRoute | undefined;
   if (networkBox && dataPts.length && networkBox.roomId !== s.shelterRoomId) {
+    const useDataFloorBand = s.routingMode === "water_top_elec_floor" || s.routingMode === "point_to_point";
     const dataNet = buildNetwork(fp, idx, dataPts, {
       H: s.ceilingH,
       install: s.install,
       shelter: s.shelterRoomId,
       panel: networkBox,
-      bandY: Math.max(1.9, s.ceilingH - 0.45),
-      insetM: INSET + LANE_PITCH * 0.5,
+      bandY: useDataFloorBand ? 0.03 : Math.max(1.9, s.ceilingH - 0.45),
+      insetM: useDataFloorBand ? INSET + LANE_PITCH * 6 : INSET + LANE_PITCH * 0.5,
+      laneCol: useDataFloorBand ? 5 : undefined,
       includeData: true,
       routingMode: s.routingMode,
     });

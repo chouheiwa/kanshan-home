@@ -13,7 +13,7 @@ import { heatingPlan } from "@/lib/home/heating"; // Stage 2
 import { plumbingPlan } from "@/lib/home/plumbing/plan";
 import { PLUMB_COLOUR } from "@/lib/home/plumbing/labels";
 import { buildMepBom } from "@/lib/home/mepBom";
-import { MEP_REGIONAL_STANDARDS } from "@/lib/home/mep/standards";
+import { MEP_REGIONAL_STANDARDS, resolveMepStandard } from "@/lib/home/mep/standards";
 import { computeThemeCostBreakdown } from "@/lib/home/themes/apply";
 import { getStyleTheme } from "@/lib/home/themes/presets";
 import type { StyleThemeId } from "@/lib/home/themes/types";
@@ -33,7 +33,7 @@ import { getMarketNotes, isDomesticMarket } from "@/lib/home/markets";
 import { NUMERIC_GUARD_TRACE_NAME } from "@/lib/numericGuard";
 import type { CitationAuditSummary } from "@/lib/evidence";
 import { dedupeChatArtifacts } from "@/lib/home/conversation";
-import type { AgentEvent, Budget, CatalogItem, ChatArtifact, ComplianceIssue, Design, Finishes, Floorplan, ImportedFloorplan, Lang, Market, MepRegionCode, Placement, ToolTrace, UtilityPoint } from "@/lib/home/types";
+import { ROUTING_MODES, type AgentEvent, type Budget, type CatalogItem, type ChatArtifact, type ComplianceIssue, type Design, type Finishes, type Floorplan, type ImportedFloorplan, type Lang, type Market, type MepRegionCode, type Placement, type RoutingMode, type ToolTrace, type UtilityPoint } from "@/lib/home/types";
 import type { TilingSettings } from "@/lib/home/tiling/types";
 import type { CabinetSettings } from "@/lib/home/cabinet/types"; // Stage 3
 import type { CeilingWallSettings } from "@/lib/home/ceilingWall/types"; // Stage 5
@@ -275,6 +275,38 @@ const VILLA_HUD_COPY: Record<
 
 function shortFloorCode(levelIndex: number): string {
   return levelIndex < 0 ? `B${Math.abs(levelIndex)}` : `${levelIndex + 1}F`;
+}
+
+const XRAY_CRAFT_SHORT: Record<RoutingMode, Record<Lang, string>> = {
+  water_top_elec_floor: { en: "Water Top / Elec Floor", "zh-Hans": "水走顶电走地", "zh-Hant": "水走頂電走地", ja: "水天井・電床" },
+  all_top: { en: "All Top", "zh-Hans": "全走顶", "zh-Hant": "全走頂", ja: "全天井" },
+  point_to_point: { en: "Point-to-Point", "zh-Hans": "点对点", "zh-Hant": "點對點", ja: "点対点" },
+};
+
+function describeXrayCraft(region: MepRegionCode, mode: RoutingMode, lang: Lang): string {
+  if (mode === "water_top_elec_floor") {
+    if (lang === "zh-Hans") return "水走顶 · 电走地（照明/冷热水走顶，插座/弱电走地）";
+    if (lang === "zh-Hant") return "水走頂 · 電走地（照明/冷熱水走頂，插座/弱電走地）";
+    if (lang === "ja") return "給水天井・電気床配線（照明/給湯水天井、コンセント/弱電床）";
+    return "Water Top · Power Floor (Lights/Water overhead, Sockets/Data on floor)";
+  }
+  if (mode === "point_to_point") {
+    if (lang === "zh-Hans") return "点对点大弯 · 水走顶电走地";
+    if (lang === "zh-Hant") return "點對點大彎 · 水走頂電走地";
+    if (lang === "ja") return "点対点大曲げ · 給水天井・電気/弱電床配線";
+    return "Point-to-Point Swept · Water Top, Power & Data Floor";
+  }
+  if (region === "SG") {
+    if (lang === "zh-Hans") return "新加坡 HDB · 全走顶明线槽（混凝土墙禁开槽）";
+    if (lang === "zh-Hant") return "新加坡 HDB · 全走頂明線槽（混凝土牆禁開坑）";
+    if (lang === "ja") return "SG HDB · 全天井露出モール（RC壁溝切り禁止）";
+    return "SG HDB · All-Top PVC Trunking (No RC wall chasing)";
+  }
+  const short = MEP_REGIONAL_STANDARDS[region]?.shortName[lang] ?? region;
+  if (lang === "zh-Hans") return `${short} · 全走顶横平竖直（照明/插座/弱电/水路全走顶）`;
+  if (lang === "zh-Hant") return `${short} · 全走頂橫平豎直（全水電走頂）`;
+  if (lang === "ja") return `${short} · 全天井直交配線（全電気・給水天井）`;
+  return `${short} · All-Top Orthogonal (All electrical & water overhead)`;
 }
 
 class SceneBoundary extends Component<{ fallback: ReactNode; children: ReactNode }, { failed: boolean }> {
@@ -1088,6 +1120,11 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
   const [highlightedCircuitId, setHighlightedCircuitId] = useState<string | null>(null);
   const [highlightedRunId, setHighlightedRunId] = useState<string | null>(null);
   const [mepRegionOverride, setMepRegionOverride] = useState<MepRegionCode | null>(null);
+  const [routingModeOverride, setRoutingModeOverride] = useState<RoutingMode | null>(null);
+  const handleChangeMepRegion = useCallback((next: MepRegionCode | null) => {
+    setMepRegionOverride(next);
+    setRoutingModeOverride(null);
+  }, []);
   const [cutaway, setCutaway] = useState(false);
   const [tour3d, setTour3d] = useState(false);
   const [mepTab, setMepTab] = useState<MepSubTab>("electric");
@@ -1169,8 +1206,13 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
     setPreviewLighting(null);
     setLevelUiOverride(null);
     setMepRegionOverride(null);
+    setRoutingModeOverride(null);
     setSelection(null); // Stage 9
   }, [activeDesignId]);
+
+  useEffect(() => {
+    if (!mepRegionOverride) setRoutingModeOverride(null);
+  }, [dElectric?.routingMode, mepRegionOverride]);
 
   // Stage 9: Merge user-uploaded custom .glb models into the live catalog map
   const effectiveCatalog = useMemo(() => {
@@ -1706,19 +1748,20 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
   const effectiveElectricBase = demoDesign?.electric ?? dElectric;
   const effectiveMepRegion = mepRegionOverride ?? effectiveElectricBase?.mepStandard;
   const effectiveElectric = useMemo(() => {
-    if (!mepRegionOverride) return effectiveElectricBase;
-    const regStd = MEP_REGIONAL_STANDARDS[mepRegionOverride];
+    if (!mepRegionOverride && !routingModeOverride) return effectiveElectricBase;
+    const regionCode = mepRegionOverride ?? effectiveElectricBase?.mepStandard ?? resolveMepStandard(dMarket, home?.name).region;
+    const regStd = MEP_REGIONAL_STANDARDS[regionCode];
     return {
       smartLevel: effectiveElectricBase?.smartLevel ?? "ready",
       waterHeater: effectiveElectricBase?.waterHeater ?? "storage",
       kitchen: effectiveElectricBase?.kitchen ?? ["hob"],
       laundry: effectiveElectricBase?.laundry ?? ["washer"],
+      install: effectiveElectricBase?.install ?? regStd.defaultInstall,
       ...(effectiveElectricBase ?? {}),
-      mepStandard: mepRegionOverride,
-      install: regStd.defaultInstall,
-      routingMode: regStd.defaultRoutingMode,
+      ...(mepRegionOverride ? { mepStandard: mepRegionOverride, install: regStd.defaultInstall } : {}),
+      routingMode: routingModeOverride ?? (mepRegionOverride ? regStd.defaultRoutingMode : (effectiveElectricBase?.routingMode ?? regStd.defaultRoutingMode)),
     };
-  }, [effectiveElectricBase, mepRegionOverride]);
+  }, [effectiveElectricBase, mepRegionOverride, routingModeOverride, dMarket, home?.name]);
   const mepFloorplan = activeFloorplan ?? readyPlan;
   const needMepForAudit = activeTool === "budget" && tab === "check";
   const elecPlan = useMemo(() => {
@@ -2737,6 +2780,12 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
       });
     }
   };
+  const handleHudRoutingMode = (mode: RoutingMode) => {
+    setRoutingModeOverride(mode);
+    if (!locked && !mepRegionOverride) {
+      void patch({ electric: { routingMode: mode } });
+    }
+  };
   const glossSeen = new Set<string>();
 
   const cabinetCount = effectiveCabinets?.items?.length ?? 0;
@@ -3234,7 +3283,9 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
                   xrayActive={xray}
                   onToggleXray={setXray}
                   mepRegionOverride={mepRegionOverride}
-                  onChangeMepRegion={setMepRegionOverride}
+                  onChangeMepRegion={handleChangeMepRegion}
+                  routingModeOverride={routingModeOverride}
+                  onChangeRoutingMode={setRoutingModeOverride}
                 />
               </div>
             ) : <div className="soft-card"><p className="muted small">{t("awaitingStage")}</p></div>
@@ -4113,35 +4164,69 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
               ))}
             </nav>
 
-            {/* Interactive X-Ray Legend (click any system to toggle in 3D) */}
+            {/* Interactive X-Ray Legend + Transparent Craft Reason & 1-Click Switcher */}
             {(viewport === "design" || viewport === "plan") && readyPlan && effectiveXray && (
-              <div className={`xray-legend${demo.active && (demoAnim === "mep_circuits" || demoAgentXray) ? " demo-spotlight" : ""}`} role="toolbar" aria-label={t("mepXray")}>
-                {([
-                  ["power", CLASS_COLOUR.lighting, t("mepPower")],
-                  ["data", CLASS_COLOUR.data, t("mepData")],
-                  ["cold", "#2563EB", t("mepCold")],
-                  ["hot", "#EF4444", t("mepHot")],
-                  ["drain", "#64748B", t("mepDrain")],
-                  ...(heatPlan?.enabled ? [["heating", "#EA580C", t("mepHeating")] as const] : []),
-                ] as const).map(([key, col, label]) => (
-                  <button
-                    key={key}
-                    type="button"
-                    className={`xray-legend-pill${mepVisibleSystems[key] ? " on" : ""}`}
-                    aria-pressed={mepVisibleSystems[key]}
-                    onClick={() => setMepVisibleSystems((prev) => ({ ...prev, [key]: !prev[key] }))}
+              <div className="xray-hud-stack">
+                <div className={`xray-legend${demo.active && (demoAnim === "mep_circuits" || demoAgentXray) ? " demo-spotlight" : ""}`} role="toolbar" aria-label={t("mepXray")}>
+                  {([
+                    ["power", CLASS_COLOUR.lighting, t("mepPower")],
+                    ["data", CLASS_COLOUR.data, t("mepData")],
+                    ["cold", "#2563EB", t("mepCold")],
+                    ["hot", "#EF4444", t("mepHot")],
+                    ["drain", "#64748B", t("mepDrain")],
+                    ...(heatPlan?.enabled ? [["heating", "#EA580C", t("mepHeating")] as const] : []),
+                  ] as const).map(([key, col, label]) => (
+                    <button
+                      key={key}
+                      type="button"
+                      className={`xray-legend-pill${mepVisibleSystems[key] ? " on" : ""}`}
+                      aria-pressed={mepVisibleSystems[key]}
+                      onClick={() => setMepVisibleSystems((prev) => ({ ...prev, [key]: !prev[key] }))}
+                    >
+                      <i style={{ background: col }} />{label}
+                    </button>
+                  ))}
+                  {(highlightedCircuitId || highlightedRunId) && (
+                    <button
+                      type="button"
+                      className="xray-legend-pill on"
+                      onClick={() => { setHighlightedCircuitId(null); setHighlightedRunId(null); }}
+                    >
+                      ✕ {highlightedCircuitId ?? highlightedRunId}
+                    </button>
+                  )}
+                </div>
+                {elecPlan && (
+                  <div
+                    className="xray-craft-bar"
+                    data-testid="xray-craft-bar"
+                    role="region"
+                    aria-label={lang === "en" ? "MEP routing craft" : "水电走线工艺"}
                   >
-                    <i style={{ background: col }} />{label}
-                  </button>
-                ))}
-                {(highlightedCircuitId || highlightedRunId) && (
-                  <button
-                    type="button"
-                    className="xray-legend-pill on"
-                    onClick={() => { setHighlightedCircuitId(null); setHighlightedRunId(null); }}
-                  >
-                    ✕ {highlightedCircuitId ?? highlightedRunId}
-                  </button>
+                    <span className="xray-craft-status">
+                      <span className="xray-craft-dot" aria-hidden="true" />
+                      <span className="xray-craft-text">
+                        {describeXrayCraft(elecPlan.standardRegion, elecPlan.settings.routingMode, lang)}
+                      </span>
+                    </span>
+                    <div className="xray-craft-seg" role="group" aria-label={lang === "en" ? "Switch routing craft" : "切换走线工艺"}>
+                      {ROUTING_MODES.map((mode) => {
+                        const active = elecPlan.settings.routingMode === mode;
+                        return (
+                          <button
+                            key={mode}
+                            type="button"
+                            className={`xray-craft-btn${active ? " on" : ""}`}
+                            aria-pressed={active}
+                            data-testid={`xray-craft-btn-${mode}`}
+                            onClick={() => handleHudRoutingMode(mode)}
+                          >
+                            {XRAY_CRAFT_SHORT[mode][lang]}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
                 )}
               </div>
             )}
@@ -4195,7 +4280,7 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
             {/* Villa Stage B-1: Coohom Pure-White Floating Canvas Floor Switcher HUD */}
             {isMultiLevel && effectiveLevels && readyPlan && (viewport === "design" || viewport === "plan") && (
               <aside
-                className={`villa-hud-dock${xray ? " with-xray" : ""}`}
+                className={`villa-hud-dock${effectiveXray ? " with-xray" : ""}`}
                 data-testid="villa-floor-hud"
                 aria-label={VILLA_HUD_COPY.floors[lang]}
               >

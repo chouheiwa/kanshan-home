@@ -578,3 +578,124 @@ test("10. Ceiling light routing regression: horizontal lighting conduits sit str
   assert.ok(checkedLights >= 40, `verified ${checkedLights} ceiling lights across all presets, villas, and routing modes`);
   assert.ok(checkedOtherCeiling >= 10, `verified ${checkedOtherCeiling} auxiliary ceiling fixtures (fans, APs, racks)`);
 });
+
+test("11. Item #119: dataRoute follows floor band (<=0.15m) in water_top_elec_floor & point_to_point and ceiling (H-0.45m) in all_top, while lighting stays overhead & power classes stay floor", () => {
+  const placements = furnishHdb();
+  const baseSettings = {
+    smartLevel: "wireless" as const,
+    protocol: "zigbee" as const,
+    waterHeater: "storage" as const,
+    kitchen: ["hob", "oven"] as ("hob" | "oven")[],
+    laundry: ["washer"] as ("washer")[],
+    install: "concealed" as const,
+  };
+
+  const horizSegs = (segs: Array<{ a: { x: number; y: number; z: number }; b: { x: number; y: number; z: number } }>) =>
+    segs.filter((s) => Math.hypot(s.a.x - s.b.x, s.a.z - s.b.z) > 0.15 && Math.abs(s.a.y - s.b.y) < 0.01);
+
+  for (const mode of ["water_top_elec_floor", "point_to_point"] as const) {
+    const elec = electricalPlan({
+      fp: hdb,
+      placements,
+      utilityPoints: [],
+      settings: { ...baseSettings, routingMode: mode },
+      market: "CN",
+      lookup,
+    });
+    const plumb = plumbingPlan({
+      fp: hdb,
+      utilityPoints: [],
+      settings: elec.settings,
+      market: "CN",
+    });
+    const H = elec.settings.ceilingH;
+
+    // 1. Weak-current Cat6 dataRoute uses floor band (<= 0.15m, exact 0.03m)
+    assert.ok(elec.dataRoute && elec.dataRoute.segments.length > 0, `${mode}: dataRoute present`);
+    assert.equal(elec.dataRoute.unreached.length, 0, `${mode}: all data points & APs reached`);
+    const dataHoriz = horizSegs(elec.dataRoute.segments);
+    assert.ok(dataHoriz.length > 0, `${mode}: dataRoute has horizontal trunk segments`);
+    assert.ok(
+      dataHoriz.some((s) => s.a.y <= 0.15 && s.b.y <= 0.15),
+      `${mode}: dataRoute trunk runs on floor slab (<= 0.15m)`,
+    );
+    // Floor-band data segments should not run at the old hardcoded ceiling band (H - 0.45m)
+    assert.ok(
+      !dataHoriz.some((s) => Math.abs(s.a.y - (H - 0.45)) < 0.05),
+      `${mode}: dataRoute no longer hardcoded to H - 0.45m ceiling band`,
+    );
+
+    // Verify weak-current floor runs do not overlap strong-power floor runs
+    const floorPowerSegs = elec.circuits
+      .filter((c) => c.cls !== "lighting")
+      .flatMap((c) => horizSegs(c.segments).filter((s) => s.a.y <= 0.15 && Math.hypot(s.a.x - s.b.x, s.a.z - s.b.z) >= 0.25));
+    const floorDataSegs = dataHoriz.filter((s) => s.a.y <= 0.15 && Math.hypot(s.a.x - s.b.x, s.a.z - s.b.z) >= 0.25);
+    for (const d of floorDataSegs) {
+      for (const p of floorPowerSegs) {
+        if (Math.abs(d.a.y - p.a.y) > 0.015) continue;
+        const sameX = Math.abs(d.a.x - d.b.x) < 0.005 && Math.abs(p.a.x - p.b.x) < 0.005 && Math.abs(d.a.x - p.a.x) < 0.015;
+        const sameZ = Math.abs(d.a.z - d.b.z) < 0.005 && Math.abs(p.a.z - p.b.z) < 0.005 && Math.abs(d.a.z - p.a.z) < 0.015;
+        if (sameX) {
+          const overlap = Math.min(Math.max(d.a.z, d.b.z), Math.max(p.a.z, p.b.z)) - Math.max(Math.min(d.a.z, d.b.z), Math.min(p.a.z, p.b.z));
+          assert.ok(overlap < 0.05, `${mode}: data floor lane overlaps power lane along X=${d.a.x} by ${overlap.toFixed(3)}m`);
+        }
+        if (sameZ) {
+          const overlap = Math.min(Math.max(d.a.x, d.b.x), Math.max(p.a.x, p.b.x)) - Math.max(Math.min(d.a.x, d.b.x), Math.min(p.a.x, p.b.x));
+          assert.ok(overlap < 0.05, `${mode}: data floor lane overlaps power lane along Z=${d.a.z} by ${overlap.toFixed(3)}m`);
+        }
+      }
+    }
+
+    // 2. Lighting stays strictly overhead (>= H - 0.12m) while sockets / kitchen / bath / AC stay floor (<= 0.15m)
+    const lightingCircuits = elec.circuits.filter((c) => c.cls === "lighting");
+    assert.ok(lightingCircuits.length >= 1, `${mode}: lighting circuit present`);
+    for (const lc of lightingCircuits) {
+      const lHoriz = horizSegs(lc.segments);
+      assert.ok(lHoriz.length > 0 && lHoriz.every((s) => s.a.y >= H - 0.12), `${mode} ${lc.id}: lighting stays overhead (>= H - 0.12m)`);
+    }
+
+    for (const cls of ["general", "kitchen", "bathroom", "ac"] as const) {
+      const clsCircuits = elec.circuits.filter((c) => c.cls === cls);
+      assert.ok(clsCircuits.length >= 1, `${mode}: ${cls} circuit present`);
+      for (const c of clsCircuits) {
+        const cHoriz = horizSegs(c.segments);
+        assert.ok(cHoriz.some((s) => s.a.y <= 0.15 && s.b.y <= 0.15), `${mode} ${c.id} (${cls}): routes on floor (<= 0.15m)`);
+      }
+    }
+
+    // 3. Crossings compliance stays green (water top / elec floor + lighting overhead above water)
+    const crossings = detectMepCrossings({
+      circuits: elec.circuits,
+      dataRoute: elec.dataRoute,
+      plumbingRuns: plumb.runs,
+    });
+    const waterPower = crossings.filter((c) => c.kind === "water_power_crossing");
+    assert.ok(waterPower.every((c) => c.codeCompliant), `${mode}: all water-vs-power crossings codeCompliant`);
+  }
+
+  // 4. all_top mode keeps dataRoute on ceiling band (H - 0.45m) and lighting overhead (>= H - 0.12m)
+  const elecTop = electricalPlan({
+    fp: hdb,
+    placements,
+    utilityPoints: [],
+    settings: { ...baseSettings, routingMode: "all_top" },
+    market: "SG",
+    lookup,
+  });
+  const Htop = elecTop.settings.ceilingH;
+  assert.ok(elecTop.dataRoute && elecTop.dataRoute.segments.length > 0, "all_top: dataRoute present");
+  assert.equal(elecTop.dataRoute.unreached.length, 0, "all_top: all data points & APs reached");
+  const topDataHoriz = horizSegs(elecTop.dataRoute.segments);
+  assert.ok(
+    topDataHoriz.some((s) => Math.abs(s.a.y - (Htop - 0.45)) < 0.05),
+    `all_top: dataRoute runs at ceiling band H - 0.45m (${(Htop - 0.45).toFixed(2)}m)`,
+  );
+  assert.ok(
+    !topDataHoriz.some((s) => s.a.y <= 0.15),
+    "all_top: dataRoute does not run on floor",
+  );
+  for (const lc of elecTop.circuits.filter((c) => c.cls === "lighting")) {
+    const lHoriz = horizSegs(lc.segments);
+    assert.ok(lHoriz.length > 0 && lHoriz.every((s) => s.a.y >= Htop - 0.12), `all_top ${lc.id}: lighting stays overhead (>= H - 0.12m)`);
+  }
+});

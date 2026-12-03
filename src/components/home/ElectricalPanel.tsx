@@ -134,14 +134,14 @@ const C = {
   refrigerantLabel: tr("Refrigerant trunk", "冷媒管（铜管）", "雪種喉（銅管）", "冷媒管"),
   dataRouteLabel: tr("Cat6 low-voltage", "六类弱电网线", "六類弱電網線", "Cat6弱電配線"),
   plumbBasis: tr(
-    "Hot (H−0.18 m) runs strictly above Cold (H−0.30 m, 120 mm vertical gap; 150 mm left-hot / right-cold drops) and below overhead power; gravity drains slope continuously (1.5%–2.0%) toward stacks.",
-    "严格遵循「电上水下、热上冷下」：热水（H−0.18m）位于冷水（H−0.30m）上方 120mm，混水阀左热右冷 150mm；重力排水管按 1.5%–2.0% 连续降坡流向立管。",
-    "嚴格遵循「電上水下、熱上冷下」：熱水（H−0.18m）喺冷水（H−0.30m）上方 120mm，左熱右冷 150mm；重力排水按 1.5%–2.0% 連續降坡接入立管。",
-    "電上水下・湯上水下を厳守：給湯（H−0.18m）を給水（H−0.30m）の上方120mmに配置（左湯右水150mm）、排水は 1.5〜2.0% 連続勾配で立管へ接続します。",
+    "Hot (H−0.22 m) runs strictly above Cold (H−0.34 m, 120 mm vertical gap; 150 mm left-hot / right-cold drops) and below overhead power; gravity drains slope continuously (1.5%–2.0%) toward stacks.",
+    "严格遵循「电上水下、热上冷下」：热水（H−0.22m）位于冷水（H−0.34m）上方 120mm，混水阀左热右冷 150mm；重力排水管按 1.5%–2.0% 连续降坡流向立管。",
+    "嚴格遵循「電上水下、熱上冷下」：熱水（H−0.22m）喺冷水（H−0.34m）上方 120mm，左熱右冷 150mm；重力排水按 1.5%–2.0% 連續降坡接入立管。",
+    "電上水下・湯上水下を厳守：給湯（H−0.22m）を給水（H−0.34m）の上方120mmに配置（左湯右水150mm）、排水は 1.5〜2.0% 連続勾配で立管へ接続します。",
   ),
   plumbBasisJp: tr(
-    "Japan Header Plumbing (さや管ヘッダー工法): central Header Box sends dedicated blue/pink sleeved PEX lines directly to every fixture with 0 mid-wall tees (Hot H−0.18 m > Cold H−0.30 m).",
-    "日本「さや管ヘッダー工法」：冷热集中分水器（HDR）向每个用水点发出独立蓝/粉鞘管 PEX 星型直连，墙内零三通接头，保持热上冷下（H−0.18m / H−0.30m）与电上水下。",
+    "Japan Header Plumbing (さや管ヘッダー工法): central Header Box sends dedicated blue/pink sleeved PEX lines directly to every fixture with 0 mid-wall tees (Hot H−0.22 m > Cold H−0.34 m).",
+    "日本「さや管ヘッダー工法」：冷热集中分水器（HDR）向每个用水点发出独立蓝/粉鞘管 PEX 星型直连，墙内零三通接头，保持热上冷下（H−0.22m / H−0.34m）与电上水下。",
     "日本「さや管ヘッダー工法」：冷熱分水器（HDR）向各點位發出獨立藍/粉鞘管 PEX 星型直連，牆內零三通接頭。",
     "さや管ヘッダー工法：集中ヘッダー（HDR）から各器具へ青/桃さや管PEXを星型直結（壁内三通継手ゼロ・湯上水下維持）。",
   ),
@@ -220,6 +220,8 @@ type Props = {
   onToggleXray?: (next: boolean) => void;
   mepRegionOverride?: MepRegionCode | null;
   onChangeMepRegion?: (region: MepRegionCode | null) => void;
+  routingModeOverride?: RoutingMode | null;
+  onChangeRoutingMode?: (mode: RoutingMode | null) => void;
 };
 
 export function ElectricalPanel({
@@ -242,6 +244,8 @@ export function ElectricalPanel({
   onToggleXray,
   mepRegionOverride: propMepRegion,
   onChangeMepRegion,
+  routingModeOverride: propRoutingMode,
+  onChangeRoutingMode,
 }: Props) {
   const t = (x: I18n) => x[lang];
   const [subTab, setSubTab] = useState<MepSubTab>(initialTab ?? "electric");
@@ -263,15 +267,17 @@ export function ElectricalPanel({
   const activeStandard = MEP_REGIONAL_STANDARDS[activeMepRegion];
   const isPreviewRegion = activeMepRegion !== homeDefaultRegion;
 
-  const [routingOverride, setRoutingOverride] = useState<RoutingMode | null>(null);
-  useEffect(() => { setRoutingOverride(null); }, [design.id, design.electric?.routingMode]);
+  const [localRoutingOverride, setLocalRoutingOverride] = useState<RoutingMode | null>(null);
+  const routingOverride = propRoutingMode !== undefined ? propRoutingMode : localRoutingOverride;
+  useEffect(() => { setLocalRoutingOverride(null); }, [design.id, design.electric?.routingMode]);
 
   const handleSelectMepRegion = (next: MepRegionCode) => {
     const nextOverride = next === homeDefaultRegion && !design.electric?.mepStandard ? null : next;
     if (onChangeMepRegion) onChangeMepRegion(nextOverride);
     else setLocalRegionOverride(nextOverride);
-    // Reset local routing override so switching CN <-> SG <-> HK <-> MO <-> JP immediately adopts the region's compliant craft
-    setRoutingOverride(null);
+    // Reset routing override so switching CN <-> SG <-> HK <-> MO <-> JP immediately adopts the region's compliant craft
+    if (onChangeRoutingMode) onChangeRoutingMode(null);
+    else setLocalRoutingOverride(null);
   };
 
   const effectiveSettings: ElectricSettings | undefined = useMemo(() => {
@@ -345,10 +351,14 @@ export function ElectricalPanel({
   };
 
   const handleChangeRoutingMode = async (mode: RoutingMode) => {
-    setRoutingOverride(mode);
+    if (onChangeRoutingMode) onChangeRoutingMode(mode);
+    else setLocalRoutingOverride(mode);
     if (!locked) {
       const ok = await onSave({ routingMode: mode });
-      if (!ok) setRoutingOverride(null);
+      if (!ok) {
+        if (onChangeRoutingMode) onChangeRoutingMode(null);
+        else setLocalRoutingOverride(null);
+      }
     }
   };
 
@@ -1224,13 +1234,30 @@ function WallElevationCard({ fp, placements, catalog, elecPlan, plumbPlan, lang,
       <svg className="elevation-svg" viewBox={`0 0 ${vbW} ${vbH}`} role="img" aria-label={t(C.tabElevation)}>
         {/* 墙面底板 */}
         <rect x={padX} y={padY} width={elev.len} height={elev.ceilingH} fill="#fbf7ef" stroke="#3f463b" strokeWidth={0.025} />
-        {/* 水平走线/走管带（强电顶带 H-0.08 / 热水 H-0.18 热上 / 冷水 H-0.30 冷下 / 弱电 H-0.45 / 电走地 0.03） */}
-        <line x1={padX} y1={yOf(elev.ceilingH - 0.08)} x2={padX + elev.len} y2={yOf(elev.ceilingH - 0.08)} stroke="#b7861f" strokeWidth={0.012} strokeDasharray="0.06 0.04" opacity={0.75} />
-        <line x1={padX} y1={yOf(elev.ceilingH - 0.18)} x2={padX + elev.len} y2={yOf(elev.ceilingH - 0.18)} stroke="#EF4444" strokeWidth={0.012} strokeDasharray="0.05 0.04" opacity={0.75} />
-        <line x1={padX} y1={yOf(elev.ceilingH - 0.30)} x2={padX + elev.len} y2={yOf(elev.ceilingH - 0.30)} stroke="#2563EB" strokeWidth={0.012} strokeDasharray="0.05 0.04" opacity={0.75} />
-        <line x1={padX} y1={yOf(elev.ceilingH - 0.45)} x2={padX + elev.len} y2={yOf(elev.ceilingH - 0.45)} stroke={CLASS_COLOUR.data} strokeWidth={0.011} strokeDasharray="0.04 0.04" opacity={0.7} />
+        {/* 水平走线/走管带（强电顶带 H-0.08 / 热水 H-0.22 热上 / 冷水 H-0.34 冷下 / 弱电：水走顶电走地走地面 0.03 强弱分离，全走顶走顶面 H-0.45） */}
+        <line x1={padX} y1={yOf(elev.ceilingH - 0.08)} x2={padX + elev.len} y2={yOf(elev.ceilingH - 0.08)} stroke="#b7861f" strokeWidth={0.012} strokeDasharray="0.06 0.04" opacity={0.75}>
+          <title>{t(tr("Lighting / overhead power band: H−0.08m", "照明/顶面强电带：H-0.08m", "照明/頂面強電帶：H-0.08m", "照明/天井強電帯：H-0.08m"))}</title>
+        </line>
+        <line x1={padX} y1={yOf(elev.ceilingH - 0.22)} x2={padX + elev.len} y2={yOf(elev.ceilingH - 0.22)} stroke="#EF4444" strokeWidth={0.012} strokeDasharray="0.05 0.04" opacity={0.75}>
+          <title>{t(tr("Hot water band (RH): H−0.22m", "热水顶带（RH）：H-0.22m", "熱水頂帶（RH）：H-0.22m", "給湯天井帯（RH）：H-0.22m"))}</title>
+        </line>
+        <line x1={padX} y1={yOf(elev.ceilingH - 0.34)} x2={padX + elev.len} y2={yOf(elev.ceilingH - 0.34)} stroke="#2563EB" strokeWidth={0.012} strokeDasharray="0.05 0.04" opacity={0.75}>
+          <title>{t(tr("Cold water band (J): H−0.34m", "冷水顶带（J）：H-0.34m", "冷水頂帶（J）：H-0.34m", "給水天井帯（J）：H-0.34m"))}</title>
+        </line>
+        {!isElecFloor && (
+          <line x1={padX} y1={yOf(elev.ceilingH - 0.45)} x2={padX + elev.len} y2={yOf(elev.ceilingH - 0.45)} stroke={CLASS_COLOUR.data} strokeWidth={0.011} strokeDasharray="0.04 0.04" opacity={0.75}>
+            <title>{t(tr("Weak-current data band: Ceiling H−0.45m", "弱电网线带：顶面 H-0.45m", "弱電網線帶：頂面 H-0.45m", "弱電LAN帯：天井 H-0.45m"))}</title>
+          </line>
+        )}
         {isElecFloor && (
-          <line x1={padX} y1={yOf(0.03)} x2={padX + elev.len} y2={yOf(0.03)} stroke="#3d5a40" strokeWidth={0.014} strokeDasharray="0.07 0.03" opacity={0.8} />
+          <>
+            <line x1={padX} y1={yOf(0.03)} x2={padX + elev.len} y2={yOf(0.03)} stroke="#3d5a40" strokeWidth={0.014} strokeDasharray="0.07 0.03" opacity={0.8}>
+              <title>{t(tr("Power floor band: Floor 0.03m", "强电地面带：地面 0.03m", "強電地面帶：地面 0.03m", "強電床配線帯：床 0.03m"))}</title>
+            </line>
+            <line x1={padX} y1={yOf(0.055)} x2={padX + elev.len} y2={yOf(0.055)} stroke={CLASS_COLOUR.data} strokeWidth={0.012} strokeDasharray="0.04 0.03" opacity={0.85}>
+              <title>{t(tr("Weak-current data band: Floor 0.03m (power/data separated)", "弱电网线带：地面 0.03m（强弱分离）", "弱電網線帶：地面 0.03m（強弱分離）", "弱電LAN帯：床 0.03m（強弱分離）"))}</title>
+            </line>
+          </>
         )}
 
         {/* 门窗洞 */}
@@ -1259,14 +1286,21 @@ function WallElevationCard({ fp, placements, catalog, elecPlan, plumbPlan, lang,
         {elev.electric.map((p) => {
           const sx = xOf(p.s ?? 0), py = yOf(p.h);
           const col = CLASS_COLOUR[p.cls];
-          const isPowerFloorDrop = isElecFloor && p.cls !== "lighting" && p.cls !== "data";
-          const targetBandH = p.cls === "data" ? elev.ceilingH - 0.45 : isPowerFloorDrop ? 0.03 : elev.ceilingH - 0.1;
+          const isFloorDrop = isElecFloor && p.cls !== "lighting";
+          const targetBandH = p.cls === "data"
+            ? (isElecFloor ? 0.03 : elev.ceilingH - 0.45)
+            : isFloorDrop
+              ? 0.03
+              : elev.ceilingH - 0.1;
           const endY = yOf(targetBandH);
+          const dataBandLabel = isElecFloor
+            ? t(tr("Floor 0.03m (power/data separated)", "地面 0.03m（强弱分离）", "地面 0.03m（強弱分離）", "床 0.03m（強弱分離）"))
+            : t(tr("Ceiling H-0.45m", "顶面 H-0.45m", "頂面 H-0.45m", "天井 H-0.45m"));
           return (
             <g key={p.id}>
               <line x1={sx} y1={endY} x2={sx} y2={py} stroke={col} strokeWidth={0.022} strokeDasharray={p.cls === "data" ? "0.05 0.03" : undefined} opacity={0.9} />
               <rect x={sx - 0.055} y={py - 0.055} width={0.11} height={0.11} rx={0.015} fill={col} stroke="#fff" strokeWidth={0.012}>
-                <title>{`${t(DEVICE_LABEL[p.device])} · ${t(C.height)} ${len(p.h)} · s=${len(p.s ?? 0)}`}</title>
+                <title>{`${t(DEVICE_LABEL[p.device])} · ${t(C.height)} ${len(p.h)} · s=${len(p.s ?? 0)}${p.cls === "data" ? ` · ${dataBandLabel}` : ""}`}</title>
               </rect>
               <text x={sx} y={py + 0.15} textAnchor="middle" fontSize={0.08} fill="#0F172A">{len(p.h)}</text>
               <text x={sx} y={padY + elev.ceilingH + 0.12} textAnchor="middle" fontSize={0.07} fill="#64748B">{len(p.s ?? 0)}</text>
@@ -1302,8 +1336,8 @@ function WallElevationCard({ fp, placements, catalog, elecPlan, plumbPlan, lang,
           const coldX = isDualMixer ? sx + 0.075 : sx;
           return (
             <g key={f.id}>
-              {hasHot && <line x1={hotX} y1={yOf(elev.ceilingH - 0.18)} x2={hotX} y2={py} stroke="#EF4444" strokeWidth={0.022} opacity={0.92} />}
-              {hasCold && <line x1={coldX} y1={yOf(elev.ceilingH - 0.30)} x2={coldX} y2={py} stroke="#2563EB" strokeWidth={0.022} opacity={0.92} />}
+              {hasHot && <line x1={hotX} y1={yOf(elev.ceilingH - 0.22)} x2={hotX} y2={py} stroke="#EF4444" strokeWidth={0.022} opacity={0.92} />}
+              {hasCold && <line x1={coldX} y1={yOf(elev.ceilingH - 0.34)} x2={coldX} y2={py} stroke="#2563EB" strokeWidth={0.022} opacity={0.92} />}
               {hasDrain && <line x1={sx} y1={py} x2={sx} y2={yOf(0.04)} stroke="#64748B" strokeWidth={0.028} opacity={0.88} />}
               {isDualMixer ? (
                 <>
@@ -1331,6 +1365,22 @@ function WallElevationCard({ fp, placements, catalog, elecPlan, plumbPlan, lang,
           {len(elev.ceilingH)}
         </text>
       </svg>
+
+      <p className="muted tiny" style={{ marginTop: 4 }}>
+        {isElecFloor
+          ? t(tr(
+              "Bands: Hot H−0.22m · Cold H−0.34m · Power floor 0.03m · Weak-current Floor 0.03m (power/data separated)",
+              "参考标高带：热水 H-0.22m · 冷水 H-0.34m · 强电插座 地面 0.03m · 弱电 地面 0.03m（强弱分离）",
+              "參考標高帶：熱水 H-0.22m · 冷水 H-0.34m · 強電插座 地面 0.03m · 弱電 地面 0.03m（強弱分離）",
+              "基準帯：給湯 H-0.22m・給水 H-0.34m・強電 床 0.03m・弱電 床 0.03m（強弱分離）",
+            ))
+          : t(tr(
+              "Bands: Hot H−0.22m · Cold H−0.34m · Overhead power H−0.10m · Weak-current Ceiling H−0.45m",
+              "参考标高带：热水 H-0.22m · 冷水 H-0.34m · 强电顶带 H-0.10m · 弱电 顶面 H-0.45m",
+              "參考標高帶：熱水 H-0.22m · 冷水 H-0.34m · 強電頂帶 H-0.10m · 弱電 頂面 H-0.45m",
+              "基準帯：給湯 H-0.22m・給水 H-0.34m・強電天井 H-0.10m・弱電 天井 H-0.45m",
+            ))}
+      </p>
 
       {elev.electric.length === 0 && elev.plumbing.length === 0 ? (
         <p className="muted small">{t(C.noWallPoints)}</p>

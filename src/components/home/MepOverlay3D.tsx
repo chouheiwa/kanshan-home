@@ -1294,6 +1294,9 @@ export const MepOverlay3D = memo(function MepOverlay3D({
     // 2. Weak Power (Cat6 Data)
     if (visibleSystems.data && electrical.dataRoute) {
       const isHl = highlightedCircuitId === "DATA";
+      const isDataFloor =
+        electrical.settings.routingMode === "water_top_elec_floor" ||
+        electrical.settings.routingMode === "point_to_point";
       buildRoute(
         "elec-data",
         "DATA",
@@ -1301,8 +1304,16 @@ export const MepOverlay3D = memo(function MepOverlay3D({
         CLASS_COLOUR.data,
         electrical.dataRoute.segments.map((s) => ({ a: s.a, b: s.b, radius: 0.011 })),
         isHl,
-        zh ? `弱电网线 TD · Cat6 PVC20-CE` : `Weak-Current TD · Cat6 PVC20-CE`,
-        zh ? `顶带 H=${(H - 0.45).toFixed(2)}m · 强弱电分层 ≥350mm · ${electrical.dataRoute.lengthM}m` : `Band H=${(H - 0.45).toFixed(2)}m · ${electrical.dataRoute.lengthM}m`,
+        zh
+          ? `弱电网线 TD · Cat6 ${isDataFloor ? "PVC20-FC" : "PVC20-CE"}`
+          : `Weak-Current TD · Cat6 ${isDataFloor ? "PVC20-FC" : "PVC20-CE"}`,
+        isDataFloor
+          ? zh
+            ? `地面 0.03m（强弱分离）· ${electrical.dataRoute.lengthM}m`
+            : `Floor 0.03m (power/data separated) · ${electrical.dataRoute.lengthM}m`
+          : zh
+            ? `顶面 H-0.45m (${(H - 0.45).toFixed(2)}m) · 强弱电分层 ≥350mm · ${electrical.dataRoute.lengthM}m`
+            : `Ceiling H-0.45m (${(H - 0.45).toFixed(2)}m) · ${electrical.dataRoute.lengthM}m`,
       );
     }
 
