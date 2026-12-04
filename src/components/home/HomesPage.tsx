@@ -1095,6 +1095,18 @@ export default function HomesPage() {
     });
   }
 
+  async function fetchOrBootstrapDemoHome(): Promise<HomeSummary | null> {
+    const demoRes = await fetch("/api/homes/demo", { cache: "no-store" });
+    if (demoRes.ok) {
+      const payload = (await demoRes.json()) as { home?: HomeSummary };
+      if (payload.home) {
+        setHomes((prev) => (prev && prev.some((h) => h.id === payload.home!.id) ? prev : [...(prev ?? []), payload.home!]));
+        return payload.home;
+      }
+    }
+    return null;
+  }
+
   async function openHeroDemo() {
     if (launching) return;
     setLaunching("hero-demo");
@@ -1113,8 +1125,19 @@ export default function HomesPage() {
         location.href = homeLink(existingDemo, latestPlan(existingDemo));
         return;
       }
+      const bootstrapped = await fetchOrBootstrapDemoHome();
+      if (bootstrapped) {
+        location.href = homeLink(bootstrapped, latestPlan(bootstrapped));
+        return;
+      }
+      setError(
+        lang === "en"
+          ? "Official 3D demo home is temporarily unavailable. Please try again."
+          : lang === "ja"
+            ? "公式3Dモデルルームを一時的に読み込めませんでした。再度お試しください。"
+            : "官方 3D 示范屋暂不可用，请稍后重试。",
+      );
       setLaunching(null);
-      await launchShowroom(SHOWROOMS[0]);
     } catch (e) {
       setError((e as Error).message);
       setLaunching(null);
@@ -1140,8 +1163,19 @@ export default function HomesPage() {
         location.href = appendDemoQuery(homeLink(existingDemo, latestPlan(existingDemo)));
         return;
       }
+      const bootstrapped = await fetchOrBootstrapDemoHome();
+      if (bootstrapped) {
+        location.href = appendDemoQuery(homeLink(bootstrapped, latestPlan(bootstrapped)));
+        return;
+      }
+      setError(
+        lang === "en"
+          ? "Official 3D demo walkthrough is temporarily unavailable. Please try again."
+          : lang === "ja"
+            ? "公式3Dガイドツアーを一時的に読み込めませんでした。再度お試しください。"
+            : "官方 3D 演示导览暂不可用，请稍后重试。",
+      );
       setLaunching(null);
-      await launchShowroom(SHOWROOMS[0], { demo: true, launchKey: "guided-demo" });
     } catch (e) {
       setError((e as Error).message);
       setLaunching(null);

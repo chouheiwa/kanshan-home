@@ -459,7 +459,24 @@ export const T = {
   dropImageHint: { en: "Drag & drop or pick a product screenshot (supported directly by multimodal LLM)", "zh-Hans": "拖入或选择商品截图（直连多模态模型识图找同款）", "zh-Hant": "拖入或選擇商品截圖（直連多模態模型識圖找同款）", ja: "商品スクリーンショットをドロップまたは選択（マルチモーダル認識）" },
   // ---------- Phase 4：示范屋克隆 ----------
   demoBadge: { en: "Official demo", "zh-Hans": "官方示范", "zh-Hant": "官方示範", ja: "公式デモ" },
-  demoReadOnlyBanner: { en: "Read-only official demo — clone to your workspace to edit & chat.", "zh-Hans": "当前为只读官方示范屋 — 点右侧按钮复制为你的专属方案即可自由对话与编辑。", "zh-Hant": "目前為只讀官方示範屋 — 撳右邊按鈕複製成你嘅專屬方案即可自由對話同編輯。", ja: "閲覧専用の公式デモです。右のボタンで自分のワークスペースにコピーすると編集・チャットできます。" },
+  demoReadOnlyBanner: {
+    en: "Official read-only demo — free 3D walkthrough, MEP X-Ray, Wi-Fi & Fengshui viewing. Clone to your workspace to edit, chat with AI & export 6-sheet CAD drawings.",
+    "zh-Hans": "当前为官方只读示范屋 — 免费开放 3D 漫游与水电 / Wi-Fi / 格局风水查看，点击右侧克隆为我的房屋后即可自由编辑、AI 对话与导出 6 联施工图。",
+    "zh-Hant": "目前為官方唯讀示範屋 — 免費開放 3D 漫遊與水電 / Wi-Fi / 格局風水檢視，點擊右側複製為我的房屋後即可自由編輯、AI 對話與匯出 6 聯施工圖。",
+    ja: "閲覧専用の公式デモ — 3D漫遊・配管配線・Wi-Fi・風水チェックを無料で体験できます。右のボタンで複製すると編集・AI相談・6面施工図出力が可能です。",
+  },
+  guestDemoBanner: {
+    en: "Official read-only demo — free 3D walkthrough, MEP X-Ray, Wi-Fi & Fengshui viewing. Sign in with Zhihu to clone, edit, chat with AI & export 6-sheet CAD drawings.",
+    "zh-Hans": "当前为官方只读示范屋 — 免费开放 3D 漫游与水电 / Wi-Fi / 格局风水查看，知乎登录后解锁克隆编辑、AI 对话与 6 联施工图导出。",
+    "zh-Hant": "目前為官方唯讀示範屋 — 免費開放 3D 漫遊與水電 / Wi-Fi / 格局風水檢視，知乎登入後解鎖複製編輯、AI 對話與 6 聯施工圖匯出。",
+    ja: "閲覧専用の公式デモ — 3D漫遊・配管配線・Wi-Fi・風水チェックを無料で体験できます。知乎ログインで複製編集・AI相談・6面施工図出力が解放されます。",
+  },
+  demoCloneToEditHint: {
+    en: "This is an official read-only demo. Click \"Clone to edit\" at the top to copy it to your workspace before editing.",
+    "zh-Hans": "当前为只读官方示范屋，请先点击顶部「复制为我的方案」克隆为你的房屋后再编辑。",
+    "zh-Hant": "目前為唯讀官方示範屋，請先點擊頂部「複製為我的方案」複製為你的房屋後再編輯。",
+    ja: "閲覧専用の公式デモです。上部の「コピーして編集」で自分のワークスペースに複製してから編集してください。",
+  },
   cloneDemo: { en: "Clone to edit", "zh-Hans": "复制为我的方案", "zh-Hant": "複製為我的方案", ja: "コピーして編集" },
   cloningDemo: { en: "Cloning…", "zh-Hans": "复制中…", "zh-Hant": "複製中…", ja: "コピー中…" },
   // ---------- 3D 水电透视 ----------

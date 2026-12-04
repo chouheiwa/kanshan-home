@@ -1485,6 +1485,33 @@ picture.kanshan { display: contents; }
   .login-pillars { grid-template-columns: minmax(0, 1fr); }
   .login-card { padding: 22px 20px; }
 }
+@media (max-width: 480px) {
+  .login-page { padding: 12px 12px 24px; gap: 16px; }
+  .login-card { padding: 18px 16px; }
+  .login-zhihu-primary,
+  .login-zhihu-pending {
+    height: auto;
+    min-height: 44px;
+    padding: 10px 14px;
+    white-space: normal;
+    text-align: center;
+    line-height: 1.35;
+  }
+  .login-zhihu-pending > span {
+    white-space: normal;
+  }
+  .login-zhihu-badge {
+    white-space: nowrap;
+  }
+  .login-mascot-welcome {
+    align-items: flex-start;
+    padding: 10px 12px;
+  }
+}
+.ex-share-locked-btn {
+  opacity: 0.9;
+  border-style: dashed;
+}
 
 /* ---------- Native Tiling & Takeoff Studio ---------- */
 .tiling-panel { gap: 12px; }
@@ -14062,10 +14089,9 @@ picture.kanshan { display: contents; }
 .login-mascot-copy span {
   font-size: 11.5px;
   color: var(--muted);
-  line-height: 1.35;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  line-height: 1.4;
+  white-space: normal;
+  word-break: break-word;
 }
 
 /* --- 3. Homepage Dynamic Hero Backdrop & Staggered Entrance --- */

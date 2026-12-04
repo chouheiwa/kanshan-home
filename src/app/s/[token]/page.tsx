@@ -3,7 +3,8 @@
 import { notFound } from "next/navigation";
 import { loadDesign, resolveShareToken } from "@/lib/home/store";
 import ExportView from "@/components/home/ExportView";
-import { LANGS, type Lang } from "@/lib/home/types";
+import { type Lang } from "@/lib/home/types";
+import { resolveServerLang } from "@/lib/i18nServer";
 
 export const dynamic = "force-dynamic";
 
@@ -13,13 +14,13 @@ const VIRAL_CTA_COPY: Record<
 > = {
   "zh-Hans": {
     badge: "看山家装 · 知乎黑客松 S3",
-    headline: "喜欢这套 3D 全屋方案与佛山直采预算？免登录 30 秒免费体验同款 3D 样板间",
+    headline: "喜欢这套 3D 全屋方案与佛山直采预算？30 秒逛同款 3D 样板间，知乎登录后上传自家户型图",
     primaryCta: "✨ 30 秒体验同款 3D 样板间",
     secondaryCta: "知乎登录上传我家户型图 →",
   },
   "zh-Hant": {
     badge: "看山家裝 · 知乎黑客松 S3",
-    headline: "喜歡這套 3D 全屋方案與佛山直採預算？免登入 30 秒免費體驗同款 3D 樣板間",
+    headline: "喜歡這套 3D 全屋方案與佛山直採預算？30 秒逛同款 3D 樣板間，知乎登入後上傳自家戶型圖",
     primaryCta: "✨ 30 秒體驗同款 3D 樣板間",
     secondaryCta: "知乎登入上傳我家戶型圖 →",
   },
@@ -37,11 +38,6 @@ const VIRAL_CTA_COPY: Record<
   },
 };
 
-function resolveLang(langParam: string | undefined, fallback: Lang): Lang {
-  if (langParam && (LANGS as readonly string[]).includes(langParam)) return langParam as Lang;
-  return fallback;
-}
-
 export default async function SharePage({
   params,
   searchParams,
@@ -54,7 +50,7 @@ export default async function SharePage({
   const id = resolveShareToken(token);
   const d = id ? await loadDesign(id) : null;
   if (!d || d.awaitingFloorplan) notFound();
-  const lang = resolveLang(sp.lang, d.lang ?? "zh-Hans");
+  const lang = await resolveServerLang(sp.lang, d.lang ?? "zh-Hans");
   const copy = VIRAL_CTA_COPY[lang];
 
   return (
@@ -145,7 +141,7 @@ export default async function SharePage({
           </div>
         </div>
       </div>
-      <ExportView d={d} langParam={sp.lang} mode="share" shareToken={token} />
+      <ExportView d={d} langParam={lang} mode="share" shareToken={token} />
     </>
   );
 }

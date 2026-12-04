@@ -29,6 +29,7 @@ import { fmtTileSize, tilingPlan } from "@/lib/home/tiling";
 import { termsIn } from "@/lib/home/glossary";
 import { listJobs } from "@/lib/home/aiRender/store"; // Stage 10
 import { LANGS, type Design, type Lang } from "@/lib/home/types";
+import { resolveServerLang } from "@/lib/i18nServer";
 import { CopyButton, ExportPlanButtons, PrintButton, ShareButton } from "@/components/home/ExportActions";
 import { ExportRfqSection } from "@/components/home/ExportRfqSection";
 import { AccountMenu } from "@/components/auth/AccountMenu";
@@ -395,7 +396,9 @@ const ARRIVAL_CN: Record<Lang, (n: number, boxes: number) => string[]> = {
 
 export default async function ExportView({ d, langParam, mode, shareToken: token }: { d: Design; langParam?: string; mode: "owner" | "share"; shareToken?: string }) {
   const owner = mode === "owner";
-  const lang: Lang = LANGS.includes(langParam as Lang) ? (langParam as Lang) : d.lang;
+  const lang: Lang = LANGS.includes(langParam as Lang)
+    ? (langParam as Lang)
+    : await resolveServerLang(langParam, d.lang ?? "zh-Hans");
   const cn = isCn(d.market);
   const t = (k: keyof typeof L) => (cn && L_CN[k] ? L_CN[k]![lang] : L[k][lang]);
   const fp = designFloorplan(d);
@@ -1070,12 +1073,13 @@ export default async function ExportView({ d, langParam, mode, shareToken: token
           </div>
         </div>
         <div className="ex-actions no-print">
-          <PrintButton label={t("print")} requireLogin={true} />
+          <PrintButton label={t("print")} requireLogin={true} shareMode={!owner} lang={lang} />
           <ExportPlanButtons
             fp={isMultiLevel && d.levels ? ({ ...fp, levels: d.levels } as typeof fp) : fp}
             lang={lang}
             units={units}
             requireLogin={true}
+            shareMode={!owner}
             menuLabel={t("cadMenu")}
             dxfLabel={t("exportDxf")}
             pdfLabel={t("exportMarkedPdf")}
@@ -1133,7 +1137,7 @@ export default async function ExportView({ d, langParam, mode, shareToken: token
               {t("studio")}
             </a>
           )}
-          {owner && <AccountMenu compact loginMode="modal" showSyncHint />}
+          <AccountMenu compact loginMode="modal" showSyncHint={owner} lang={lang} />
           <LangLinkDropdown lang={lang} />
         </div>
       </header>

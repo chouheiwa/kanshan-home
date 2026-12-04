@@ -18,6 +18,12 @@ const isJudgeAccount = (u: Pick<AuthUser, "username"> | null | undefined): boole
 
 const COPY = {
   brandName: { en: "Kanshan Home", "zh-Hans": "看山家装", "zh-Hant": "看山家裝", ja: "看山ホーム" },
+  mascotAdvisor: {
+    en: "Kanshan AI Home Advisor",
+    "zh-Hans": "刘看山 AI 家装顾问",
+    "zh-Hant": "劉看山 AI 家裝顧問",
+    ja: "劉看山 AI 住まいアドバイザー",
+  },
   brandSub: {
     en: "Cloud 3D Whole-Home Studio · Greater Bay Area Factory Direct",
     "zh-Hans": "云端 3D 全屋家装工作台 · 大湾区工厂直采",
@@ -276,7 +282,7 @@ export default function LoginPage({
   const [facPassword, setFacPassword] = useState("");
   const [facConfirmPass, setFacConfirmPass] = useState("");
   const [facName, setFacName] = useState("");
-  const [facCity, setFacCity] = useState("佛山顺德");
+  const [facCity, setFacCity] = useState("");
   const [facDisplayName, setFacDisplayName] = useState("");
   const [showPass, setShowPass] = useState(false);
 
@@ -512,7 +518,7 @@ export default function LoginPage({
             <div className="login-mascot-welcome" data-testid="login-mascot-lockup">
               <KanshanMascot variant="guide" action="greet" size={60} alt={c("brandName")} className="login-mascot-figure" />
               <div className="login-mascot-copy">
-                <b>{c("brandName")} · 刘看山 AI 家装顾问</b>
+                <b>{c("brandName")} · {c("mascotAdvisor")}</b>
                 <span>{c("brandSub")}</span>
               </div>
             </div>
@@ -543,7 +549,12 @@ export default function LoginPage({
                 <div className="login-signed-box">
                   <h1>{c("ownerTitle")}</h1>
                   <p className="muted small">
-                    {c("alreadySignedIn")}：<b>{user.displayName}</b>（<code>{user.username}</code>）
+                    {c("alreadySignedIn")}
+                    {lang === "en" ? ": " : "："}
+                    <b>{user.displayName}</b>
+                    {lang === "en" ? " (" : "（"}
+                    <code>{user.username}</code>
+                    {lang === "en" ? ")" : "）"}
                   </p>
                   <a className="btn-pill primary large login-submit" href={nextPath || "/"}>
                     {c("continueToApp")}
@@ -567,7 +578,8 @@ export default function LoginPage({
                   )}
                   {factoryInfo && (
                     <a className="btn-pill ghost" href="/factory">
-                      {c("continueToFactory")}（{factoryInfo.name}）
+                      {c("continueToFactory")}
+                      {lang === "en" ? ` (${factoryInfo.name})` : `（${factoryInfo.name}）`}
                     </a>
                   )}
                   <button type="button" className="btn-pill ghost" disabled={busy} onClick={() => void handleLogout()}>
@@ -666,7 +678,9 @@ export default function LoginPage({
                 {factoryInfo ? (
                   <div className="login-signed-box">
                     <p className="muted small">
-                      {c("alreadySignedIn")}：<b>{user?.displayName}</b> · {factoryInfo.name}
+                      {c("alreadySignedIn")}
+                      {lang === "en" ? ": " : "："}
+                      <b>{user?.displayName}</b> · {factoryInfo.name}
                     </p>
                     <a className="btn-pill primary large login-submit" href="/factory">
                       {c("continueToFactory")}
@@ -752,7 +766,8 @@ export default function LoginPage({
                                 data-testid={`quick-fill-${item.id}`}
                                 onClick={() => fillFactoryDemo(item.username)}
                               >
-                                {item.label[lang as Lang]}（{item.username}）
+                                {item.label[lang as Lang]}
+                                {lang === "en" ? ` (${item.username})` : `（${item.username}）`}
                               </button>
                             ))}
                           </div>

@@ -42,17 +42,51 @@ export function CopyButton({ text, label, done }: { text: string; label: string;
   );
 }
 
-export function PrintButton({ label, requireLogin = false }: { label: string; requireLogin?: boolean }) {
-  const { requireAuth } = useAuth();
+export function PrintButton({
+  label,
+  requireLogin = false,
+  shareMode = false,
+  lang = "zh-Hans",
+}: {
+  label: string;
+  requireLogin?: boolean;
+  shareMode?: boolean;
+  lang?: Lang;
+}) {
+  const { user, requireAuth } = useAuth();
+  const lockedGuestShare = shareMode && requireLogin && !user;
+  const lockedTip =
+    lang === "en"
+      ? "Sign in with Zhihu to save watermark-free PDF"
+      : lang === "ja"
+        ? "知乎ログイン後に PDF を保存できます"
+        : lang === "zh-Hant"
+          ? "登入後下載無浮水印 PDF"
+          : "登录后下载无水印 PDF";
+  const reason =
+    lang === "en"
+      ? "Sign in with Zhihu to save watermark-free PDF plans and cloud-sync your home."
+      : lang === "ja"
+        ? "知乎アカウントでログインすると透かしなし PDF の保存とクラウド同期が利用できます。"
+        : lang === "zh-Hant"
+          ? "免費登入即可儲存無浮水印 PDF 方案並雲端同步目前房屋。"
+          : "免费登录即可保存无水印 PDF 方案并云端同步当前房屋。";
   return (
     <button
-      className="btn small-btn primary no-print"
+      type="button"
+      className={
+        lockedGuestShare
+          ? "btn-pill ghost small ex-share-locked-btn no-print"
+          : "btn small-btn primary no-print"
+      }
       data-testid="export-print-btn"
+      data-share-locked={lockedGuestShare ? "true" : undefined}
+      title={lockedGuestShare ? lockedTip : undefined}
       onClick={() => {
         if (requireLogin) {
           void requireAuth({
             actionLabel: label,
-            reason: "免费登录即可保存无水印 PDF 方案并云端同步当前房屋。",
+            reason,
             onAuthed: () => window.print(),
           });
           return;
@@ -60,7 +94,7 @@ export function PrintButton({ label, requireLogin = false }: { label: string; re
         window.print();
       }}
     >
-      {label}
+      {lockedGuestShare ? `🔒 ${label}` : label}
     </button>
   );
 }
@@ -232,6 +266,7 @@ export type PlanExportButtonsProps = {
   northDeg?: number;
   menuLabel?: string;
   requireLogin?: boolean;
+  shareMode?: boolean;
 };
 
 /**
@@ -263,9 +298,27 @@ export function ExportPlanButtons({
   northDeg,
   menuLabel,
   requireLogin = false,
+  shareMode = false,
 }: PlanExportButtonsProps) {
-  const { requireAuth } = useAuth();
+  const { user, requireAuth } = useAuth();
   const [busy, setBusy] = useState<"dxf" | "pdf" | "pack-pdf" | "pack-dxf" | null>(null);
+  const lockedGuestShare = shareMode && requireLogin && !user;
+  const lockedTip =
+    lang === "en"
+      ? "Sign in with Zhihu to download 6-sheet CAD drawings"
+      : lang === "ja"
+        ? "知乎ログイン後に施工図・CADをダウンロードできます"
+        : lang === "zh-Hant"
+          ? "登入後下載施工圖與 CAD 檔案"
+          : "登录后下载施工图与 CAD 文件";
+  const exportReason =
+    lang === "en"
+      ? "Sign in with Zhihu to export watermark-free 6-sheet construction drawings and CAD DXF files."
+      : lang === "ja"
+        ? "知乎アカウントでログインすると6面施工図やCAD DXFファイルを書き出せます。"
+        : lang === "zh-Hant"
+          ? "免費登入即可匯出無浮水印 6 聯施工圖 / CAD DXF 檔案並雲端儲存方案。"
+          : "免费登录即可导出无水印 6 联施工图 / CAD DXF 文件并云端保存方案。";
   const guardExport = (actionLabel: string, run: () => void | Promise<void>) => {
     if (!requireLogin) {
       void run();
@@ -273,7 +326,7 @@ export function ExportPlanButtons({
     }
     void requireAuth({
       actionLabel,
-      reason: "免费登录即可导出无水印 6 联施工图 / CAD DXF 文件并云端保存方案。",
+      reason: exportReason,
       onAuthed: () => run(),
     });
   };
@@ -394,8 +447,13 @@ export function ExportPlanButtons({
   if (menuLabel) {
     return (
       <details className="ex-menu no-print">
-        <summary className="btn-pill ghost small" data-testid="export-cad-menu">
-          {busy ? busyLabel : `${menuLabel} ▾`}
+        <summary
+          className={`btn-pill ghost small${lockedGuestShare ? " ex-share-locked-btn" : ""}`}
+          data-testid="export-cad-menu"
+          data-share-locked={lockedGuestShare ? "true" : undefined}
+          title={lockedGuestShare ? lockedTip : undefined}
+        >
+          {busy ? busyLabel : `${lockedGuestShare ? "🔒 " : ""}${menuLabel} ▾`}
         </summary>
         <div className="ex-menu-pop">
           {packPdfLabel && (

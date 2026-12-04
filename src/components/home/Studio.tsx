@@ -50,7 +50,7 @@ import {
 } from "@/lib/home/levels/multiLevel"; // Villa Stage B-1
 import type { RenovationSettings } from "@/lib/home/renovation/types"; // Stage 11
 import type { HomeSummary, PlanSummary } from "@/lib/home/summary";
-import { BRIEF_KEY, Brand, Icon, LangSwitch, PlanOutlineSvg, checkLabel, count, displayHomeName, money, rememberLang, type IconName } from "./ui";
+import { BRIEF_KEY, Brand, Icon, LangSwitch, PlanOutlineSvg, checkLabel, count, displayHomeName, money, readSavedLang, rememberLang, type IconName } from "./ui";
 import { BudgetExtras, FreightQuoteCard, PoolCard, QuotesCard, SetMatchCard, SimilarCard, TimelineCard, freightLabel } from "./Flow";
 import { GlossaryCard, gloss } from "./Gloss";
 import { HouseholdCard } from "./Household";
@@ -1239,7 +1239,14 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
     }, 4500);
   }, []);
 
-  const lang: Lang = st?.design.lang ?? "en";
+  const [localLangOverride, setLocalLangOverride] = useState<Lang | null>(null);
+  useEffect(() => {
+    const saved = readSavedLang();
+    if (saved && (home?.isDemo || isGuest)) {
+      setLocalLangOverride(saved);
+    }
+  }, [home?.isDemo, isGuest]);
+  const lang: Lang = localLangOverride ?? st?.design.lang ?? "en";
   const fp = st?.design.awaitingFloorplan ? null : st?.design.importedFloorplan ?? presetFloorplan;
   const readyPlan = fp && (!st?.design.floorplanId || fp.id === st.design.floorplanId) ? fp : null;
   const dPlacements = st?.design.placements;
@@ -2233,7 +2240,9 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
     if (ctrl.signal.aborted) return;
     try {
       localStorage.setItem(planKey(homeId), id);
-      rememberLang(s.design.lang);
+      if (!home?.isDemo && !readSavedLang()) {
+        rememberLang(s.design.lang);
+      }
     } catch {}
     const url = new URL(location.href);
     url.searchParams.set("plan", id);
@@ -2303,7 +2312,9 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
         }
         try {
           localStorage.setItem(planKey(homeId), activeId);
-          rememberLang(initial.state.design.lang);
+          if (!initial.home.isDemo && !readSavedLang()) {
+            rememberLang(initial.state.design.lang);
+          }
         } catch {}
         if (urlPlan !== activeId) {
           const url = new URL(location.href);
@@ -3095,8 +3106,18 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
 
   const isDemoReadOnly = !!home?.isDemo;
   const readOnly = isGuest || isDemoReadOnly || demo.active;
+  const busyLocked = !!pending || saving || demo.active;
   // Option A Enforcement: guests (!user), read-only official demos, and active guided demo are strictly locked
-  const locked = !!pending || saving || readOnly;
+  const locked = busyLocked || readOnly;
+  const promptWriteBlocked = (actionLabel: string) => {
+    if (isGuest) {
+      gateGuest(actionLabel);
+      return;
+    }
+    if (isDemoReadOnly) {
+      showToast(t("demoCloneToEditHint"));
+    }
+  };
   const sendRef = useRef(send);
   sendRef.current = send;
   const moveItemRef = useRef(moveItem);
@@ -3697,14 +3718,12 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
           }}
         >
           <span>
-            {lang === "en"
-              ? "Read-only guest preview · Sign in with Zhihu to unlock AI Design & full 3D editing"
-              : "当前为未登录只读预览 · 点击「知乎登录」解锁全套 3D 编辑、家具试尺、水电切换与 AI 设计"}
+            {t("guestDemoBanner")}
           </span>
           <button
             type="button"
             data-testid="copilot-guest-login-btn"
-            onClick={() => gateGuest("解锁全套 3D 编辑与 AI 设计")}
+            onClick={() => gateGuest(lang === "en" ? "AI Design & 3D Editing" : "解锁全套 3D 编辑与 AI 设计")}
             style={{
               border: "none",
               background: "#0066FF",
@@ -3716,7 +3735,13 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
               cursor: "pointer",
             }}
           >
-            {lang === "en" ? "Sign in with Zhihu" : "知乎登录"}
+            {lang === "en"
+              ? "Sign in with Zhihu"
+              : lang === "ja"
+                ? "知乎ログイン"
+                : lang === "zh-Hant"
+                  ? "知乎登入"
+                  : "知乎登录"}
           </button>
         </div>
       )}
@@ -3995,7 +4020,10 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
                   t={t}
                   lang={lang}
                   currency={b.currency}
-                  locked={locked}
+                  locked={busyLocked}
+                  guestLocked={isGuest && !demo.active}
+                  demoLocked={!isGuest && isDemoReadOnly && !demo.active}
+                  onBlockedAction={promptWriteBlocked}
                   onApply={(s) => { setSt(s); void refreshHome(); }}
                 />
               )}
@@ -4234,7 +4262,10 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
                 t={t}
                 lang={lang}
                 currency={b.currency}
-                locked={locked}
+                locked={busyLocked}
+                guestLocked={isGuest && !demo.active}
+                demoLocked={!isGuest && isDemoReadOnly && !demo.active}
+                onBlockedAction={promptWriteBlocked}
                 onApply={(s) => { setSt(s); void refreshHome(); }}
               />
             )}
@@ -4686,9 +4717,49 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
                 </button>
               ))}
               <hr className="wb-menu-sep" />
-              <button type="button" disabled={locked} onClick={() => void newPlan()}>+ {t("newPlan")}</button>
-              <button type="button" disabled={locked} onClick={() => void renamePlan(activePlan)}>{t("renamePlan")}</button>
-              <button type="button" disabled={locked} onClick={() => void newPlan(design.id)}>{t("duplicatePlan")}</button>
+              <button
+                type="button"
+                data-testid="plan-menu-new-btn"
+                disabled={busyLocked}
+                onClick={() => {
+                  if (isGuest || isDemoReadOnly) {
+                    if (planMenuRef.current) planMenuRef.current.open = false;
+                    promptWriteBlocked(t("newPlan"));
+                    return;
+                  }
+                  void newPlan();
+                }}
+              >
+                {isGuest ? `🔒 + ${t("newPlan")}` : `+ ${t("newPlan")}`}
+              </button>
+              <button
+                type="button"
+                disabled={busyLocked}
+                onClick={() => {
+                  if (isGuest || isDemoReadOnly) {
+                    if (planMenuRef.current) planMenuRef.current.open = false;
+                    promptWriteBlocked(t("renamePlan"));
+                    return;
+                  }
+                  void renamePlan(activePlan);
+                }}
+              >
+                {isGuest ? `🔒 ${t("renamePlan")}` : t("renamePlan")}
+              </button>
+              <button
+                type="button"
+                disabled={busyLocked}
+                onClick={() => {
+                  if (isGuest || isDemoReadOnly) {
+                    if (planMenuRef.current) planMenuRef.current.open = false;
+                    promptWriteBlocked(t("duplicatePlan"));
+                    return;
+                  }
+                  void newPlan(design.id);
+                }}
+              >
+                {isGuest ? `🔒 ${t("duplicatePlan")}` : t("duplicatePlan")}
+              </button>
               <button type="button" className="danger" disabled={locked || home.plans.length < 2} onClick={() => void deletePlan()}>{t("deletePlan")}</button>
             </div>
           </details>
@@ -4765,7 +4836,16 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
             <div className="wb-prefs-pop">
               <div className="wb-prefs-group">
                 <span className="muted tiny">{t("langLabel")}</span>
-                <LangSwitch lang={lang} variant="segmented" disabled={locked} onChange={(l) => void patch({ lang: l })} />
+                <LangSwitch
+                  lang={lang}
+                  variant="segmented"
+                  disabled={busyLocked}
+                  onChange={(l) => {
+                    setLocalLangOverride(l);
+                    rememberLang(l);
+                    if (!readOnly) void patch({ lang: l });
+                  }}
+                />
               </div>
               <div className="wb-prefs-group">
                 <span className="muted tiny">{t("unitsLabel")}</span>
@@ -4780,7 +4860,7 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
             </div>
           </details>
 
-          <AccountMenu compact loginMode="modal" showSyncHint />
+          <AccountMenu compact loginMode="modal" showSyncHint lang={lang} />
 
           <a
             className={`btn-pill primary small wb-export-cta${demoHighlight === "topbar-export" ? " demo-spotlight" : ""}`}
@@ -4804,19 +4884,22 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
       {isGuest && !demo.active ? (
         <div className="demo-banner guest-readonly-banner" role="status" data-testid="guest-readonly-banner">
           <span>
-            🔒{" "}
-            {lang === "en"
-              ? "Read-only guest preview · Click \"Sign In with Zhihu\" to unlock 3D editing, Furniture Sizer, MEP switching & AI Design"
-              : "当前为未登录只读预览 · 点击「知乎登录」解锁全套 3D 编辑、家具试尺、水电切换与 AI 设计"}
+            🔒 {t("guestDemoBanner")}
           </span>
           <span style={{ display: "inline-flex", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
             <button
               type="button"
               className="btn-pill primary small"
               data-testid="guest-banner-login-btn"
-              onClick={() => gateGuest("解锁全套 3D 编辑与 AI 设计")}
+              onClick={() => gateGuest(lang === "en" ? "Clone, Edit & AI Design" : "解锁克隆编辑、AI 对话与施工图导出")}
             >
-              {lang === "en" ? "Sign In with Zhihu" : "知乎登录"}
+              {lang === "en"
+                ? "Sign In with Zhihu"
+                : lang === "ja"
+                  ? "知乎ログイン"
+                  : lang === "zh-Hant"
+                    ? "知乎登入"
+                    : "知乎登录"}
             </button>
             {isDemoReadOnly && (
               <button
@@ -4832,7 +4915,7 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
           </span>
         </div>
       ) : isDemoReadOnly && !demo.active ? (
-        <div className="demo-banner" role="status">
+        <div className="demo-banner" role="status" data-testid="demo-readonly-banner">
           <span>✨ {t("demoReadOnlyBanner")}</span>
           <button
             type="button"
@@ -5469,11 +5552,18 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
                     <button
                       type="button"
                       className="xray-btn"
-                      disabled={locked}
+                      disabled={busyLocked}
                       title={t("uploadAssets")}
                       data-testid="open-asset-upload-btn"
-                      onClick={() => setAssetModal({ open: true, tab: "texture" })}
+                      onClick={() => {
+                        if (isGuest || isDemoReadOnly) {
+                          promptWriteBlocked(t("uploadAssetsShort"));
+                          return;
+                        }
+                        setAssetModal({ open: true, tab: "texture" });
+                      }}
                     >
+                      {isGuest ? "🔒 " : ""}
                       <Icon name="upload" size={12} /> {t("uploadAssetsShort")}
                     </button>
                     {/* Stage 9: Global Multi-Module Undo / Redo with step-count tooltips */}

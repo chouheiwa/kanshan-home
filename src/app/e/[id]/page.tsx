@@ -7,7 +7,8 @@ import { estateInsights, MIN_SHOWN } from "@/lib/home/community";
 import { loadFloorplan } from "@/lib/home/floorplan";
 import { findItem } from "@/lib/home/catalog";
 import { findMarket } from "@/lib/home/markets";
-import { LANGS, type Lang } from "@/lib/home/types";
+import { type Lang } from "@/lib/home/types";
+import { resolveServerLang } from "@/lib/i18nServer";
 import { LangLinkDropdown } from "@/components/home/ui";
 import { AccountMenu } from "@/components/auth/AccountMenu";
 import { groupMembersBatch, listGroups, loadGroupQuotes } from "@/lib/home/store";
@@ -112,7 +113,7 @@ export default async function EstatePage({ params, searchParams }: { params: Pro
   const estate = findEstate((await params).id);
   if (!estate) notFound();
   const q = await searchParams;
-  const lang: Lang = LANGS.includes(q.lang as Lang) ? (q.lang as Lang) : "zh-Hans";
+  const lang: Lang = await resolveServerLang(q.lang, "zh-Hans");
   const t = (k: keyof typeof L) => L[k][lang];
   const m = findMarket(estate.market)!;
   const members = await estateMembers(estate.id);
@@ -148,7 +149,7 @@ export default async function EstatePage({ params, searchParams }: { params: Pro
         </div>
         <div className="ex-actions">
           <LangLinkDropdown lang={lang} />
-          <AccountMenu loginMode="link" />
+          <AccountMenu loginMode="link" lang={lang} />
           <a className="btn small-btn" href="/">{t("back")}</a>
           <a className="btn small-btn primary" href={`/homes/new?estate=${estate.id}`}>{t("join")}</a>
         </div>

@@ -15,19 +15,60 @@ export const LANG_FULL_LABEL: Record<Lang, string> = {
   ja: "日本語",
 };
 const LANG_KEY = "kanshan-lang";
+const LANG_COOKIE = "kanshan_lang";
 const LANG_EVENT = "kanshan:lang";
 /** 新增房屋时填的第一句需求，进工作台后自动发给看山师傅 */
 export const BRIEF_KEY = (designId: string) => `kanshan-brief:${designId}`;
 
 export type Translate = (k: keyof typeof T) => string;
 
-/** 界面语言：记在本机，方案里的语言另外存（决定看山师傅用什么语言回复）。 */
+function readLangCookie(): Lang | null {
+  if (typeof document === "undefined") return null;
+  try {
+    for (const part of document.cookie.split(";")) {
+      const eq = part.indexOf("=");
+      if (eq < 0) continue;
+      if (part.slice(0, eq).trim() === LANG_COOKIE) {
+        const val = decodeURIComponent(part.slice(eq + 1).trim()) as Lang;
+        if (LANGS.includes(val)) return val;
+      }
+    }
+  } catch {}
+  return null;
+}
+
+export function readSavedLang(): Lang | null {
+  if (typeof window === "undefined") return null;
+  try {
+    const saved = localStorage.getItem(LANG_KEY) as Lang | null;
+    if (saved && LANGS.includes(saved)) return saved;
+  } catch {}
+  return readLangCookie();
+}
+
+function writeLangCookie(l: Lang) {
+  if (typeof document === "undefined") return;
+  try {
+    document.cookie = `${LANG_COOKIE}=${encodeURIComponent(l)}; Path=/; SameSite=Lax; Max-Age=31536000`;
+  } catch {}
+}
+
+/** 界面语言：记在本机并同步写入 kanshan_lang Cookie（供 SSR 页面统一解析），方案里的语言另外存。 */
 export function useLang(): [Lang, (l: Lang) => void, Translate] {
   const [lang, setLang] = useState<Lang>("en");
   useEffect(() => {
     try {
       const saved = localStorage.getItem(LANG_KEY) as Lang | null;
-      if (saved && LANGS.includes(saved)) setLang(saved);
+      if (saved && LANGS.includes(saved)) {
+        setLang(saved);
+        writeLangCookie(saved);
+      } else {
+        const fromCookie = readLangCookie();
+        if (fromCookie) {
+          setLang(fromCookie);
+          localStorage.setItem(LANG_KEY, fromCookie);
+        }
+      }
     } catch {}
     const onLang = (ev: Event) => {
       const next = (ev as CustomEvent<Lang>).detail;
@@ -47,6 +88,7 @@ export function rememberLang(l: Lang) {
   try {
     localStorage.setItem(LANG_KEY, l);
   } catch {}
+  writeLangCookie(l);
   try {
     if (typeof window !== "undefined") {
       window.dispatchEvent(new CustomEvent<Lang>(LANG_EVENT, { detail: l }));
@@ -230,7 +272,10 @@ export function LangLinkDropdown({ lang }: { lang: Lang }) {
                 className={`lang-dropdown-item${active ? " active" : ""}`}
                 data-lang-option={l}
                 href={`?lang=${l}`}
-                onClick={() => setOpen(false)}
+                onClick={() => {
+                  rememberLang(l);
+                  setOpen(false);
+                }}
               >
                 <span>{LANG_FULL_LABEL[l]}</span>
                 {active ? (

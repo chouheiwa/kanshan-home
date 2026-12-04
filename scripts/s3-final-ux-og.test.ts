@@ -52,14 +52,14 @@ test("P1-2: HomesPage openHeroDemo awaits /api/homes when homes === null and pla
   assert.match(fnBody, /const existingDemo = list\?\.find\(\(h\) => h\.isDemo\) \?\? list\?\.\[0\]/);
 });
 
-test("P1-5: /s/[token] share page includes viral '我也要设计同款' CTA banner without leaking designId or /q/ or 免登录 copy", () => {
+test("P1-5: /s/[token] share page includes viral 3D demo CTA banner aligned with /?demo=1 without leaking designId or /q/ or 免登录 copy", () => {
   const src = readSrc("src/app/s/[token]/page.tsx");
   assert.match(src, /data-testid="share-viral-banner"/);
   assert.match(src, /data-testid="share-viral-cta"/);
-  assert.match(src, /✨ 我也要设计同款（知乎登录后体验）/);
+  assert.match(src, /✨ 30 秒体验同款 3D 样板间/);
   assert.doesNotMatch(src, /免登录/);
   assert.match(src, /className="no-print"/);
-  assert.match(src, /href="\/"/);
+  assert.match(src, /href="\/\?demo=1"/);
   assert.doesNotMatch(src, /\/q\//);
   assert.doesNotMatch(src, /\/d\/\$\{/);
 });

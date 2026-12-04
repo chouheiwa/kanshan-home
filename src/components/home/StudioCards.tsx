@@ -79,8 +79,23 @@ export function HomeVr({ designId, t, locked = false }: { designId: string; t: (
 type VariantInfo = { mode: "save" | "premium"; totalLocal: number; currency: string; swaps: { uid: string }[] };
 
 /** 省钱版 / 当前 / 品质版 三栏对比，一键采用（支持按房间范围过滤） */
-export function ComparePlans(props: { designId: string; version: string; rooms?: string[]; roomNames?: string[]; t: (k: keyof typeof T) => string; lang: Lang; currency: string; locked?: boolean; onApply: (s: State) => void }) {
-  const { t, rooms, roomNames, locked = false } = props;
+export function ComparePlans(props: {
+  designId: string;
+  version: string;
+  rooms?: string[];
+  roomNames?: string[];
+  t: (k: keyof typeof T) => string;
+  lang: Lang;
+  currency: string;
+  locked?: boolean;
+  guestLocked?: boolean;
+  demoLocked?: boolean;
+  onBlockedAction?: (actionLabel: string) => void;
+  onApply: (s: State) => void;
+}) {
+  const { t, rooms, roomNames, locked = false, guestLocked = false, demoLocked = false, onBlockedAction } = props;
+  const softBlocked = (guestLocked || demoLocked) && Boolean(onBlockedAction);
+  const hardLocked = locked && !softBlocked;
   const roomsKey = rooms?.length ? rooms.join(",") : "";
   const [data, setData] = useState<{ current: number; variants: VariantInfo[]; localAdvice?: LocalAdvice[] } | null>(null);
   const [busy, setBusy] = useState(false);
@@ -100,8 +115,12 @@ export function ComparePlans(props: { designId: string; version: string; rooms?:
   const save = data.variants.find((v) => v.mode === "save");
   const prem = data.variants.find((v) => v.mode === "premium");
   const cur = save?.currency ?? "";
-  const applyVariant = async (payload: { mode: "save" | "premium" | "fit"; target?: number }) => {
-    if (locked) return;
+  const applyVariant = async (payload: { mode: "save" | "premium" | "fit"; target?: number }, label?: string) => {
+    if (softBlocked) {
+      onBlockedAction?.(label ?? t("apply"));
+      return;
+    }
+    if (hardLocked) return;
     setBusy(true);
     try {
       const r = await fetch(`/api/designs/${props.designId}/variants`, {
@@ -127,11 +146,13 @@ export function ComparePlans(props: { designId: string; version: string; rooms?:
               {v.swaps.length} {t("swapsN")}
             </span>
             <button
+              type="button"
               className="btn-pill ghost small"
-              disabled={locked || busy}
-              onClick={() => void applyVariant({ mode: v.mode })}
+              data-testid={`compare-apply-${v.mode}`}
+              disabled={hardLocked || busy}
+              onClick={() => void applyVariant({ mode: v.mode }, `${label} · ${t("apply")}`)}
             >
-              {t("apply")}
+              {guestLocked ? `🔒 ${t("apply")}` : t("apply")}
             </button>
           </>
         ) : (
@@ -155,7 +176,11 @@ export function ComparePlans(props: { designId: string; version: string; rooms?:
       </div>
       <form className="fit-row" onSubmit={async (e) => {
         e.preventDefault();
-        if (locked) return;
+        if (softBlocked) {
+          onBlockedAction?.(t("fitBudget"));
+          return;
+        }
+        if (hardLocked) return;
         const n = Number(target);
         if (!(n > 0)) return;
         setBusy(true);
@@ -166,15 +191,17 @@ export function ComparePlans(props: { designId: string; version: string; rooms?:
         setBusy(false);
       }}>
         <span className="muted small">{t("fitBudget")}</span>
-        <input type="number" min={1} inputMode="decimal" value={target} disabled={locked} onChange={(e) => setTarget(e.target.value)} placeholder={props.currency} aria-label={t("fitBudget")} />
-        <button className="btn-pill ghost small" disabled={locked || busy || !(Number(target) > 0)}>{t("fitGo")}</button>
+        <input type="number" min={1} inputMode="decimal" value={target} disabled={hardLocked} onChange={(e) => setTarget(e.target.value)} placeholder={props.currency} aria-label={t("fitBudget")} />
+        <button className="btn-pill ghost small" disabled={hardLocked || busy || (!softBlocked && !(Number(target) > 0))}>
+          {guestLocked ? `🔒 ${t("fitGo")}` : t("fitGo")}
+        </button>
       </form>
       {fit && (
         <div className="fit-result small">
           <b>{props.currency} {Math.round(fit.totalLocal).toLocaleString("en")}</b> · {fit.swaps.length} {t("swapsN")}
           {!fit.reached && <p className="muted tiny">{t("notReached")}</p>}
           {fit.swaps.length > 0 && (
-            <button type="button" className="btn-pill primary small" disabled={locked || busy} onClick={() => void applyVariant({ mode: "fit", target: fit.target })}>{t("apply")}</button>
+            <button type="button" className="btn-pill primary small" disabled={hardLocked || busy} onClick={() => void applyVariant({ mode: "fit", target: fit.target }, t("fitBudget"))}>{t("apply")}</button>
           )}
         </div>
       )}
