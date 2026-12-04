@@ -47,28 +47,182 @@ const QUICK_TRY_COPY = {
   },
 } satisfies Record<string, Record<Lang, string>>;
 
-const MASCOT_SPEECHES: Record<Lang, readonly string[]> = {
-  "zh-Hans": [
-    "嗨！我是看山，5 轮对话带你把毛坯装成精装样板间～",
-    "支持第一人称进屋逛双卫厨房、抬头看真实吊顶！",
-    "逛家具店拿不准尺码？点一下餐桌就能测四向过道净距！",
-  ],
-  "zh-Hant": [
-    "嗨！我係看山，5 輪對話帶你將毛坯裝成精裝示範單位～",
-    "支援第一人稱入屋逛雙衛廚房、抬頭睇真實吊頂！",
-    "行傢俬店唔確定尺寸？點一下餐枱即可測四向過道淨距！",
-  ],
-  en: [
-    "Hi! I'm Kanshan — 5 chat turns transform a bare shell into a full 3D showroom!",
-    "Walk inside at 1.62m eye height to inspect dual baths, kitchen & layered ceilings!",
-    "Unsure about furniture size? Click any table for instant 4-way clearance checks!",
-  ],
-  ja: [
-    "こんにちは、看山です！5回の対話でスケルトンを3Dモデルルームへ仕上げます！",
-    "1.62mの一人称視点でキッチン・浴室・リアルな天井まで自由に散策できます！",
-    "家具のサイズに迷ったら、テーブルをクリックして4方向の通路幅を即チェック！",
-  ],
+const HERO_CYCLE_MS = 10_500;
+const HERO_STAGE1_END_MS = 2_000;
+const HERO_STAGE2_END_MS = 5_600;
+const HERO_STAGE3_HOLD_END_MS = 9_800;
+
+type HeroRevealStage = 1 | 2 | 3;
+
+const HERO_STAGE_MASCOT_ACTION: Record<HeroRevealStage, KanshanAction> = {
+  1: "idle",
+  2: "laptop",
+  3: "greet",
 };
+
+const HERO_STAGE_MASCOT_HOVER: Record<HeroRevealStage, KanshanAction> = {
+  1: "sway",
+  2: "ball",
+  3: "sway",
+};
+
+const HERO_STAGE_SPEECHES: Record<Lang, Record<HeroRevealStage, string>> = {
+  "zh-Hans": {
+    1: "这套 95㎡ 毛坯空房，交给看山帮你 5 轮对话装成精装样板间～",
+    2: "正在同步生成硬装吊顶、水电点位与全屋软装摆位…",
+    3: "精装样板间落地！支持第一人称进屋逛双卫厨房、点餐桌测尺码！",
+  },
+  "zh-Hant": {
+    1: "呢間 95㎡ 毛坯空房，交畀看山幫你 5 輪對話裝成精裝示範單位～",
+    2: "正在同步生成硬裝吊頂、水電點位與全屋軟裝擺位…",
+    3: "精裝示範單位落地！支援第一人稱入屋逛雙衛廚房、點餐枱測尺碼！",
+  },
+  en: {
+    1: "Hand this 95m² bare shell to Kanshan — 5 chat turns turn concrete into a full 3D showroom!",
+    2: "Generating layered ceilings, 5-region MEP routing & full furniture staging in real time…",
+    3: "Showroom complete! Walk inside in 1st-person or click any table to check clearances!",
+  },
+  ja: {
+    1: "この95㎡のスケルトン空室も、看山と5回の対話で精装3Dモデルルームへ仕上げます！",
+    2: "間接照明天井・水電配線・全室家具レイアウトをリアルタイム生成中…",
+    3: "モデルルーム完成！一人称でキッチン・浴室を散策し、家具の通路幅も即計測できます！",
+  },
+};
+
+const HERO_STAGE_COPY: Record<
+  Lang,
+  {
+    bareAlt: string;
+    dragHint: string;
+    status1: string;
+    status2: string;
+    status3: string;
+    manualStatus: string;
+    pill1: string;
+    pill2: string;
+    pill3: string;
+    pill1Short: string;
+    pill2Short: string;
+    pill3Short: string;
+    pause: string;
+    replay: string;
+  }
+> = {
+  "zh-Hans": {
+    bareAlt: "毛坯房水泥空房实景",
+    dragHint: "左右拖拽对比毛坯与精装实景",
+    status1: "当前：毛坯交付 · 水泥地坪 · 裸墙无家具",
+    status2: "AI 蓝图水电激光扫描演进",
+    status3: "精装样板间实景 · 全屋零穿模落地",
+    manualStatus: "手动对比模式 · 拖拽分割线查看毛坯 / 精装",
+    pill1: "01 毛坯空房",
+    pill2: "02 AI 扫描演进",
+    pill3: "03 精装实景",
+    pill1Short: "01 毛坯",
+    pill2Short: "02 扫描",
+    pill3Short: "03 精装",
+    pause: "暂停",
+    replay: "重播",
+  },
+  "zh-Hant": {
+    bareAlt: "毛坯房水泥空房實景",
+    dragHint: "左右拖曳對比毛坯與精裝實景",
+    status1: "當前：毛坯交付 · 水泥地坪 · 裸牆無傢俬",
+    status2: "AI 藍圖水電激光掃描演進",
+    status3: "精裝示範單位實景 · 全屋零穿模落地",
+    manualStatus: "手動對比模式 · 拖曳分割線查看毛坯 / 精裝",
+    pill1: "01 毛坯空房",
+    pill2: "02 AI 掃描演進",
+    pill3: "03 精裝實景",
+    pill1Short: "01 毛坯",
+    pill2Short: "02 掃描",
+    pill3Short: "03 精裝",
+    pause: "暫停",
+    replay: "重播",
+  },
+  en: {
+    bareAlt: "Raw concrete bare-shell apartment",
+    dragHint: "Drag horizontally to compare bare shell vs finished showroom",
+    status1: "Bare Shell · Raw Concrete Floor · Unfurnished",
+    status2: "AI Blueprint & MEP Laser Scan",
+    status3: "Finished 3D Showroom · Zero-Clip Staging",
+    manualStatus: "Split Compare · Drag divider to inspect before & after",
+    pill1: "01 Bare Shell",
+    pill2: "02 AI Laser Scan",
+    pill3: "03 Showroom",
+    pill1Short: "01 Bare",
+    pill2Short: "02 Scan",
+    pill3Short: "03 Final",
+    pause: "Pause",
+    replay: "Replay",
+  },
+  ja: {
+    bareAlt: "スケルトン空室コンクリート実景",
+    dragHint: "左右ドラッグで空室と完成イメージを比較",
+    status1: "空室引渡し · コンクリート床 · 家具なし",
+    status2: "AI 設計・水電レーザースキャン",
+    status3: "精装モデルルーム完成 · 全室ゼロ干渉配置",
+    manualStatus: "手動比較モード · ラインをドラッグして前後比較",
+    pill1: "01 毛坯空室",
+    pill2: "02 AI スキャン",
+    pill3: "03 完成実景",
+    pill1Short: "01 空室",
+    pill2Short: "02 走査",
+    pill3Short: "03 完成",
+    pause: "一時停止",
+    replay: "再生",
+  },
+};
+
+const GUEST_PROJECTS_COPY: Record<
+  Lang,
+  {
+    badge: string;
+    title: string;
+    desc: string;
+    cta: string;
+    actionLabel: string;
+    reason: string;
+  }
+> = {
+  "zh-Hans": {
+    badge: "访客只读模式",
+    title: "登录后管理你的专属房屋与 3D 方案",
+    desc: "当前可自由浏览官方 3D 示范屋；登录知乎账号或一键开启评委独立沙盒后，即可创建并管理专属房屋与多套设计方案。",
+    cta: "登录 / 评委一键体验",
+    actionLabel: "管理我的专属房屋",
+    reason: "登录后即可创建并管理你的专属房屋与 3D 方案（支持知乎账号登录或评委一键独立沙盒）。",
+  },
+  "zh-Hant": {
+    badge: "訪客唯讀模式",
+    title: "登入後管理你的專屬房屋與 3D 方案",
+    desc: "當前可自由瀏覽官方 3D 示範屋；登入知乎帳號或一鍵開啟評委獨立沙盒後，即可建立並管理專屬房屋與多套設計方案。",
+    cta: "登入 / 評委一鍵體驗",
+    actionLabel: "管理我的專屬房屋",
+    reason: "登入後即可建立並管理你的專屬房屋與 3D 方案（支援知乎帳號登入或評委一鍵獨立沙盒）。",
+  },
+  en: {
+    badge: "Guest Read-Only",
+    title: "Sign in to manage your homes & 3D plans",
+    desc: "Browse official 3D demo showrooms freely. Sign in via Zhihu or launch a 1-click Judge Sandbox to create private homes and save plans.",
+    cta: "Sign In / 1-Click Judge Sandbox",
+    actionLabel: "Manage My Homes",
+    reason: "Sign in via Zhihu or 1-click Judge Sandbox to create and manage your own homes & 3D plans.",
+  },
+  ja: {
+    badge: "ゲスト閲覧モード",
+    title: "ログインしてマイホームと 3D プランを管理",
+    desc: "公式 3D モデルルームは自由に閲覧できます。ログインまたは審査員ワンクリック体験で、自分専用の住まい作成・保存が可能になります。",
+    cta: "ログイン / 審査員ワンクリック体験",
+    actionLabel: "マイホームを管理",
+    reason: "ログインまたは審査員ワンクリック体験で、自分専用の住まいと 3D プランを作成・管理できます。",
+  },
+};
+
+function easeInOutCubic(t: number): number {
+  const x = Math.max(0, Math.min(1, t));
+  return x < 0.5 ? 4 * x * x * x : 1 - Math.pow(-2 * x + 2, 3) / 2;
+}
 
 const MASCOT_ROLE_TAG: Record<Lang, string> = {
   "zh-Hans": "刘看山 · AI 家装设计师",
@@ -402,7 +556,7 @@ function splitHeroHeadline(raw: string): { lead: string; accent: string } {
 
 export default function HomesPage() {
   const [lang, setLang, t] = useLang();
-  const { user, requireAuth, handleAuthRequired } = useAuth();
+  const { user, openAuthModal, requireAuth, handleAuthRequired } = useAuth();
   const { confirm: askConfirm, prompt: askPrompt, dialog: actionDialog } = useActionDialog(t);
   const [homes, setHomes] = useState<HomeSummary[] | null>(null);
   const [cloning, setCloning] = useState<string | null>(null);
@@ -410,10 +564,19 @@ export default function HomesPage() {
   const [error, setError] = useState("");
   const reducedMotion = useReducedMotion();
 
-  // Hero interactive mascot speech bubble + 3D perspective hover tilt + metric count-up
-  const [speechIdx, setSpeechIdx] = useState(0);
+  // Hero 3-Stage Bare Shell -> Laser Scan -> Final Showroom state + 3D tilt + metric count-up
+  const [heroStage, setHeroStage] = useState<HeroRevealStage>(1);
+  const [heroPaused, setHeroPaused] = useState(false);
+  const [heroManual, setHeroManual] = useState(false);
+  const [scanPct, setScanPct] = useState(0);
   const [tilt, setTilt] = useState<{ rx: number; ry: number }>({ rx: 0, ry: 0 });
   const [metricVals, setMetricVals] = useState<number[]>(() => HERO_METRICS.map((m) => m.target));
+
+  const heroFrameRef = useRef<HTMLDivElement | null>(null);
+  const heroElapsedRef = useRef(0);
+  const heroStageRef = useRef<HeroRevealStage>(1);
+  const heroLastScanPctRef = useRef(0);
+  const heroDraggingRef = useRef(false);
 
   // Interactive 5-step conversational workflow highlight
   const [activeStep, setActiveStep] = useState(0);
@@ -424,6 +587,134 @@ export default function HomesPage() {
   const showroomReveal = useScrollReveal<HTMLElement>();
   const capsReveal = useScrollReveal<HTMLElement>();
   const metricAnimatedRef = useRef(false);
+
+  function applyHeroRevealVars(pct: number, revealOpacity: number, laserOpacity: number) {
+    const el = heroFrameRef.current;
+    if (!el) return;
+    el.style.setProperty("--reveal-pct", `${pct.toFixed(2)}%`);
+    el.style.setProperty("--reveal-opacity", revealOpacity.toFixed(3));
+    el.style.setProperty("--laser-opacity", laserOpacity.toFixed(3));
+  }
+
+  function jumpToHeroStage(stage: HeroRevealStage) {
+    setHeroManual(false);
+    setHeroPaused(true);
+    heroStageRef.current = stage;
+    setHeroStage(stage);
+    if (stage === 1) {
+      heroElapsedRef.current = 0;
+      heroLastScanPctRef.current = 0;
+      setScanPct(0);
+      applyHeroRevealVars(0, 1, 0);
+    } else if (stage === 2) {
+      heroElapsedRef.current = (HERO_STAGE1_END_MS + HERO_STAGE2_END_MS) / 2;
+      heroLastScanPctRef.current = 50;
+      setScanPct(50);
+      applyHeroRevealVars(50, 1, 1);
+    } else {
+      heroElapsedRef.current = HERO_STAGE2_END_MS + 600;
+      heroLastScanPctRef.current = 100;
+      setScanPct(100);
+      applyHeroRevealVars(100, 1, 0);
+    }
+  }
+
+  function toggleHeroPlayback() {
+    if (!heroPaused && !heroManual) {
+      setHeroPaused(true);
+      return;
+    }
+    setHeroManual(false);
+    heroElapsedRef.current = 0;
+    heroStageRef.current = 1;
+    heroLastScanPctRef.current = 0;
+    setHeroStage(1);
+    setScanPct(0);
+    applyHeroRevealVars(0, 1, 0);
+    setHeroPaused(false);
+  }
+
+  function cycleHeroStageFromMascot() {
+    const next: HeroRevealStage = heroStage === 1 ? 2 : heroStage === 2 ? 3 : 1;
+    jumpToHeroStage(next);
+  }
+
+  // Respect prefers-reduced-motion: default cleanly to 100% finished showroom while keeping controls interactive
+  useEffect(() => {
+    if (!reducedMotion) return;
+    setHeroManual(false);
+    setHeroPaused(true);
+    heroStageRef.current = 3;
+    heroElapsedRef.current = HERO_STAGE2_END_MS + 600;
+    heroLastScanPctRef.current = 100;
+    setHeroStage(3);
+    setScanPct(100);
+    applyHeroRevealVars(100, 1, 0);
+  }, [reducedMotion]);
+
+  // Silky 60fps requestAnimationFrame choreography (10.5s cycle: Bare Shell -> Laser Scan -> Final Showroom -> Soft Crossfade)
+  useEffect(() => {
+    if (reducedMotion || heroPaused || heroManual) return;
+    let raf = 0;
+    let lastTs = performance.now();
+
+    const step = (now: number) => {
+      const dt = Math.min(80, Math.max(0, now - lastTs));
+      lastTs = now;
+      const elapsed = (heroElapsedRef.current + dt) % HERO_CYCLE_MS;
+      heroElapsedRef.current = elapsed;
+
+      let pct = 0;
+      let revealOpacity = 1;
+      let laserOpacity = 0;
+      let nextStage: HeroRevealStage = 1;
+
+      if (elapsed < HERO_STAGE1_END_MS) {
+        nextStage = 1;
+        pct = 0;
+        revealOpacity = 1;
+        laserOpacity = 0;
+      } else if (elapsed < HERO_STAGE2_END_MS) {
+        nextStage = 2;
+        const p = (elapsed - HERO_STAGE1_END_MS) / (HERO_STAGE2_END_MS - HERO_STAGE1_END_MS);
+        pct = easeInOutCubic(p) * 100;
+        revealOpacity = 1;
+        laserOpacity = p < 0.06 ? p / 0.06 : p > 0.92 ? Math.max(0, (1 - p) / 0.08) : 1;
+      } else if (elapsed < HERO_STAGE3_HOLD_END_MS) {
+        nextStage = 3;
+        pct = 100;
+        revealOpacity = 1;
+        laserOpacity = 0;
+      } else {
+        nextStage = 3;
+        const fadeP = (elapsed - HERO_STAGE3_HOLD_END_MS) / (HERO_CYCLE_MS - HERO_STAGE3_HOLD_END_MS);
+        pct = 100;
+        revealOpacity = 1 - easeInOutCubic(fadeP);
+        laserOpacity = 0;
+      }
+
+      applyHeroRevealVars(pct, revealOpacity, laserOpacity);
+
+      if (nextStage !== heroStageRef.current) {
+        heroStageRef.current = nextStage;
+        setHeroStage(nextStage);
+      }
+
+      const rounded = Math.round(pct);
+      if (nextStage === 2 && Math.abs(rounded - heroLastScanPctRef.current) >= 2) {
+        heroLastScanPctRef.current = rounded;
+        setScanPct(rounded);
+      } else if (nextStage !== 2 && heroLastScanPctRef.current !== (nextStage === 1 ? 0 : 100)) {
+        heroLastScanPctRef.current = nextStage === 1 ? 0 : 100;
+        setScanPct(heroLastScanPctRef.current);
+      }
+
+      raf = requestAnimationFrame(step);
+    };
+
+    raf = requestAnimationFrame(step);
+    return () => cancelAnimationFrame(raf);
+  }, [reducedMotion, heroPaused, heroManual]);
 
   // Smooth count-up for hero metric ticker on mount (respects reduced motion)
   useEffect(() => {
@@ -446,15 +737,6 @@ export default function HomesPage() {
     return () => cancelAnimationFrame(raf);
   }, [reducedMotion]);
 
-  // Live cycling speech bubble for Hero Arctic Fox companion
-  useEffect(() => {
-    if (reducedMotion) return;
-    const id = window.setInterval(() => {
-      setSpeechIdx((prev) => (prev + 1) % 3);
-    }, 4400);
-    return () => window.clearInterval(id);
-  }, [reducedMotion]);
-
   // Auto-cycling active step in the 5-step workflow strip
   useEffect(() => {
     if (reducedMotion || workflowPaused) return;
@@ -464,20 +746,60 @@ export default function HomesPage() {
     return () => window.clearInterval(id);
   }, [reducedMotion, workflowPaused]);
 
+  function updateManualSplitFromClientX(clientX: number, target: HTMLDivElement) {
+    const rect = target.getBoundingClientRect();
+    if (!rect.width) return;
+    const pct = Math.max(0, Math.min(100, ((clientX - rect.left) / rect.width) * 100));
+    const rounded = Math.round(pct);
+    const nextStage: HeroRevealStage = pct <= 4 ? 1 : pct >= 96 ? 3 : 2;
+    applyHeroRevealVars(pct, 1, pct > 1 && pct < 99 ? 1 : 0);
+    if (nextStage !== heroStageRef.current) {
+      heroStageRef.current = nextStage;
+      setHeroStage(nextStage);
+    }
+    if (rounded !== heroLastScanPctRef.current) {
+      heroLastScanPctRef.current = rounded;
+      setScanPct(rounded);
+    }
+  }
+
+  function handleStagePointerDown(e: ReactPointerEvent<HTMLDivElement>) {
+    if (e.button !== 0 && e.pointerType === "mouse") return;
+    if ((e.target as HTMLElement | null)?.closest(".kh-stage-controls")) return;
+    heroDraggingRef.current = true;
+    e.currentTarget.setPointerCapture?.(e.pointerId);
+    setTilt({ rx: 0, ry: 0 });
+    setHeroManual(true);
+    setHeroPaused(true);
+    updateManualSplitFromClientX(e.clientX, e.currentTarget);
+  }
+
   function handleStagePointerMove(e: ReactPointerEvent<HTMLDivElement>) {
+    if (heroDraggingRef.current) {
+      updateManualSplitFromClientX(e.clientX, e.currentTarget);
+      return;
+    }
     if (reducedMotion || e.pointerType === "touch") return;
     const rect = e.currentTarget.getBoundingClientRect();
     if (!rect.width || !rect.height) return;
     const nx = (e.clientX - rect.left) / rect.width - 0.5;
     const ny = (e.clientY - rect.top) / rect.height - 0.5;
     setTilt({
-      rx: Number((-ny * 7).toFixed(2)),
-      ry: Number((nx * 7).toFixed(2)),
+      rx: Number((-ny * 5.5).toFixed(2)),
+      ry: Number((nx * 5.5).toFixed(2)),
     });
   }
 
+  function handleStagePointerUp(e: ReactPointerEvent<HTMLDivElement>) {
+    if (!heroDraggingRef.current) return;
+    heroDraggingRef.current = false;
+    e.currentTarget.releasePointerCapture?.(e.pointerId);
+  }
+
   function handleStagePointerLeave() {
-    setTilt({ rx: 0, ry: 0 });
+    if (!heroDraggingRef.current) {
+      setTilt({ rx: 0, ry: 0 });
+    }
   }
 
   async function reloadHomes() {
@@ -746,10 +1068,22 @@ export default function HomesPage() {
   );
 
   const headlineParts = splitHeroHeadline(t("heroHeadline"));
-  const speeches = MASCOT_SPEECHES[lang];
+  const stageCopy = HERO_STAGE_COPY[lang];
+  const stageSpeeches = HERO_STAGE_SPEECHES[lang];
+  const guestProjectsCopy = GUEST_PROJECTS_COPY[lang];
   const telemetry = TELEMETRY_PILLS[lang];
   const marqueeList = MARQUEE_ITEMS[lang];
   const currentWfStep = WORKFLOW_STEPS[activeStep] ?? WORKFLOW_STEPS[0];
+  const heroMascotAction = HERO_STAGE_MASCOT_ACTION[heroStage];
+  const heroMascotHover = HERO_STAGE_MASCOT_HOVER[heroStage];
+  const heroStatusText = heroManual
+    ? `${stageCopy.manualStatus} · ${scanPct}%`
+    : heroStage === 1
+      ? stageCopy.status1
+      : heroStage === 2
+        ? `${stageCopy.status2} · ${scanPct}%`
+        : stageCopy.status3;
+  const heroStatusTone = heroStage === 1 ? "warn" : heroStage === 2 ? "blue" : "ok";
 
   return (
     <div className="kh-page">
@@ -912,12 +1246,21 @@ export default function HomesPage() {
               </div>
             </div>
 
-            {/* Right Column: Interactive Animated 3D Spatial Preview Stage + Mascot Companion + Metric Ticker */}
+            {/* Right Column: Cinematic 3-Stage Bare Shell -> Laser Scan -> Final Showroom Stage + Mascot + Metric Ticker */}
             <div className="kh-hero-media kh-stagger kh-stagger-3">
               <div className="kh-hero-stage">
                 <div
-                  className="kh-hero-frame kh-hero-frame-3d"
+                  ref={heroFrameRef}
+                  className={`kh-hero-frame kh-hero-frame-3d kh-renovation-stage is-stage-${heroStage}${heroManual ? " is-manual" : ""}`}
+                  data-testid="hero-renovation-stage"
+                  data-hero-stage={String(heroStage)}
+                  data-hero-paused={heroPaused ? "true" : "false"}
+                  data-hero-manual={heroManual ? "true" : "false"}
+                  title={stageCopy.dragHint}
+                  onPointerDown={handleStagePointerDown}
                   onPointerMove={handleStagePointerMove}
+                  onPointerUp={handleStagePointerUp}
+                  onPointerCancel={handleStagePointerUp}
                   onPointerLeave={handleStagePointerLeave}
                   style={
                     reducedMotion
@@ -927,33 +1270,72 @@ export default function HomesPage() {
                         }
                   }
                 >
+                  {/* Base layer (z-0): 100% raw concrete bare-shell apartment */}
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img
+                    src="/showcase/hero-living-bare.jpg"
+                    alt={stageCopy.bareAlt}
+                    className="kh-hero-img kh-hero-layer-bare"
+                    data-testid="hero-bare-img"
+                    draggable={false}
+                  />
+
+                  {/* Animated reveal layer (z-10): final sunny furnished showroom dynamically clipped */}
                   {/* eslint-disable-next-line @next/next/no-img-element */}
                   <img
                     src="/showcase/hero-living.jpg"
                     alt={t("heroHeadline")}
-                    className="kh-hero-img kh-ken-burns"
+                    className="kh-hero-img kh-hero-layer-final"
+                    data-testid="hero-finished-img"
+                    draggable={false}
                   />
+
+                  {/* Glowing Architectural Blueprint / Zhihu-Blue Laser Scan Beam (z-20) */}
+                  <div
+                    className={`kh-laser-scan${heroManual ? " is-manual" : ""}`}
+                    data-testid="hero-laser-beam"
+                    aria-hidden="true"
+                  >
+                    <span className="kh-laser-trail" />
+                    <span className="kh-laser-ticks" />
+                    <span className="kh-laser-ahead" />
+                    <span className="kh-laser-beam-line" />
+                    <span className="kh-laser-flare kh-laser-flare-top" />
+                    <span className="kh-laser-flare kh-laser-flare-mid" />
+                    <span className="kh-laser-flare kh-laser-flare-bot" />
+                    {heroManual && (
+                      <span className="kh-laser-handle">
+                        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round">
+                          <path d="M8 7l-5 5 5 5" />
+                          <path d="M16 7l5 5-5 5" />
+                        </svg>
+                      </span>
+                    )}
+                  </div>
+
                   <div className="kh-hero-frame-vignette" aria-hidden="true" />
                   <span className="kh-reticle kh-reticle-tl" aria-hidden="true" />
                   <span className="kh-reticle kh-reticle-tr" aria-hidden="true" />
                   <span className="kh-reticle kh-reticle-bl" aria-hidden="true" />
                   <span className="kh-reticle kh-reticle-br" aria-hidden="true" />
 
-                  {/* Top Floating Animated Telemetry Callout Pills */}
+                  {/* Top Live Renovation Stage Badge + Stage-3 Floating Telemetry Callout */}
                   <div className="kh-hero-telemetry kh-telemetry-top">
-                    {telemetry.slice(0, 2).map((pill, i) => (
-                      <span
-                        key={pill.text}
-                        className={`kh-telemetry-pill kh-float-p${i + 1}`}
-                      >
-                        <i className={`kh-radar-dot ${pill.tone}`} aria-hidden="true" />
-                        <span>{pill.text}</span>
-                      </span>
-                    ))}
+                    <span
+                      className={`kh-telemetry-pill kh-stage-status-pill is-stage-${heroStage}`}
+                      data-testid="hero-stage-status"
+                    >
+                      <i className={`kh-radar-dot ${heroStatusTone}`} aria-hidden="true" />
+                      <span>{heroStatusText}</span>
+                    </span>
+                    <span className={`kh-telemetry-pill kh-float-p2 kh-stage3-only${heroStage === 3 ? " is-shown" : ""}`}>
+                      <i className={`kh-radar-dot ${telemetry[1].tone}`} aria-hidden="true" />
+                      <span>{telemetry[1].text}</span>
+                    </span>
                   </div>
 
-                  {/* Bottom Floating Animated Telemetry Callout Pills */}
-                  <div className="kh-hero-telemetry kh-telemetry-bottom">
+                  {/* Floating Telemetry Callout Pills (displayed proudly at Stage 3 finished showroom) */}
+                  <div className={`kh-hero-telemetry kh-telemetry-bottom kh-stage3-only${heroStage === 3 ? " is-shown" : ""}`}>
                     {telemetry.slice(2).map((pill, i) => (
                       <span
                         key={pill.text}
@@ -964,26 +1346,92 @@ export default function HomesPage() {
                       </span>
                     ))}
                   </div>
+
+                  {/* Compact Sleek Bottom Stage Control Bar */}
+                  <div
+                    className="kh-stage-controls"
+                    role="group"
+                    aria-label={stageCopy.dragHint}
+                    data-testid="hero-stage-controls"
+                    onPointerDown={(e) => e.stopPropagation()}
+                  >
+                    <div className="kh-stage-pills">
+                      <button
+                        type="button"
+                        className={`kh-stage-pill${heroStage === 1 ? " is-active" : ""}`}
+                        aria-pressed={heroStage === 1}
+                        data-testid="hero-stage-btn-1"
+                        onClick={() => jumpToHeroStage(1)}
+                      >
+                        <span className="kh-pill-full">{stageCopy.pill1}</span>
+                        <span className="kh-pill-short">{stageCopy.pill1Short}</span>
+                      </button>
+                      <button
+                        type="button"
+                        className={`kh-stage-pill${heroStage === 2 ? " is-active" : ""}`}
+                        aria-pressed={heroStage === 2}
+                        data-testid="hero-stage-btn-2"
+                        onClick={() => jumpToHeroStage(2)}
+                      >
+                        <span className="kh-pill-full">{stageCopy.pill2}</span>
+                        <span className="kh-pill-short">{stageCopy.pill2Short}</span>
+                      </button>
+                      <button
+                        type="button"
+                        className={`kh-stage-pill${heroStage === 3 ? " is-active" : ""}`}
+                        aria-pressed={heroStage === 3}
+                        data-testid="hero-stage-btn-3"
+                        onClick={() => jumpToHeroStage(3)}
+                      >
+                        <span className="kh-pill-full">{stageCopy.pill3}</span>
+                        <span className="kh-pill-short">{stageCopy.pill3Short}</span>
+                      </button>
+                    </div>
+                    <button
+                      type="button"
+                      className="kh-stage-toggle"
+                      data-testid="hero-stage-toggle"
+                      onClick={toggleHeroPlayback}
+                    >
+                      {!heroPaused && !heroManual ? (
+                        <>
+                          <svg width="11" height="11" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                            <rect x="6" y="5" width="4.5" height="14" rx="1.2" />
+                            <rect x="13.5" y="5" width="4.5" height="14" rx="1.2" />
+                          </svg>
+                          <span>{stageCopy.pause}</span>
+                        </>
+                      ) : (
+                        <>
+                          <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                            <path d="M3 12a9 9 0 1 0 3-6.7L3 8" />
+                            <path d="M3 3v5h5" />
+                          </svg>
+                          <span>{stageCopy.replay}</span>
+                        </>
+                      )}
+                    </button>
+                  </div>
                 </div>
 
-                {/* Hero Official Animated 3D Liu Kanshan「刘看山」Companion + Live Cycling Speech Bubble */}
+                {/* Hero Official Animated 3D Liu Kanshan「刘看山」Companion synced with 3-Stage Renovation Reveal */}
                 <div className="kh-mascot-dock" data-testid="hero-mascot-dock">
                   <div className="kh-mascot-figure">
                     <KanshanMascot
                       variant="hero"
-                      action={(["greet", "laptop", "sway"] as const)[speechIdx % 3] as KanshanAction}
-                      hoverAction={speechIdx % 3 === 2 ? "ball" : "sway"}
+                      action={heroMascotAction}
+                      hoverAction={heroMascotHover}
                       size={96}
                       interactive
                       alt="知乎官方北极狐刘看山吉祥物"
-                      onInteract={() => setSpeechIdx((prev) => (prev + 1) % speeches.length)}
+                      onInteract={cycleHeroStageFromMascot}
                     />
                   </div>
                   <button
                     type="button"
                     className="kh-mascot-bubble"
                     data-testid="hero-mascot-speech"
-                    onClick={() => setSpeechIdx((prev) => (prev + 1) % speeches.length)}
+                    onClick={cycleHeroStageFromMascot}
                   >
                     <div className="kh-mascot-bubble-head">
                       <span className="kh-mascot-name-pill">
@@ -991,13 +1439,13 @@ export default function HomesPage() {
                         <span>{MASCOT_ROLE_TAG[lang]}</span>
                       </span>
                       <span className="kh-mascot-dots" aria-hidden="true">
-                        {speeches.map((_, i) => (
-                          <i key={i} className={i === speechIdx ? "on" : undefined} />
+                        {([1, 2, 3] as const).map((s) => (
+                          <i key={s} className={s === heroStage ? "on" : undefined} />
                         ))}
                       </span>
                     </div>
-                    <p key={`${lang}-${speechIdx}`} className="kh-mascot-speech-text">
-                      {speeches[speechIdx]}
+                    <p key={`${lang}-${heroStage}`} className="kh-mascot-speech-text">
+                      {stageSpeeches[heroStage]}
                     </p>
                   </button>
                 </div>
@@ -1192,16 +1640,23 @@ export default function HomesPage() {
         <ZhihuInsightsCard lang={lang} />
 
         {/* Section 3: My Projects (#FFFFFF band) */}
-        <section id="projects" className="kh-band kh-band-white" aria-labelledby="homes-h">
+        <section id="projects" className="kh-band kh-band-white" aria-labelledby="homes-h" data-testid="my-homes-section">
           <div className="kh-container">
             <div className="kh-section-head">
               <div>
-                <h2 id="homes-h">{homes && homes.length > 0 ? t("myHomes") : t("quickStartTitle")}</h2>
+                <h2 id="homes-h">{!user || (homes && homes.length > 0) ? t("myHomes") : t("quickStartTitle")}</h2>
                 <p>{t("homesLead")}</p>
               </div>
-              <a className="btn-pill primary small" href="/homes/new" onClick={(e) => openNewHome(e, t("addHome"))}>
-                <Icon name="plus" size={14} /> {t("addHome")}
-              </a>
+              {user && (
+                <a
+                  className="btn-pill primary small"
+                  href="/homes/new"
+                  data-testid="projects-add-home-btn"
+                  onClick={(e) => openNewHome(e, t("addHome"))}
+                >
+                  <Icon name="plus" size={14} /> {t("addHome")}
+                </a>
+              )}
             </div>
 
             {!homes && !error && (
@@ -1212,38 +1667,59 @@ export default function HomesPage() {
             )}
 
             {homes && homes.length === 0 && (
-              <div className="kh-quickstart-strip">
-                <a className="kh-qs-item" href="/homes/new" onClick={(e) => openNewHome(e, t("quickStartUpload"))}>
-                  <span className="kh-qs-icon">
-                    <Icon name="upload" size={20} />
-                  </span>
-                  <span className="kh-qs-copy">
-                    <b>{t("quickStartUpload")}</b>
-                    <small>{t("quickStartUploadSub")}</small>
-                  </span>
-                  <Icon name="arrow" size={16} />
-                </a>
-                <a className="kh-qs-item" href="/homes/new" onClick={(e) => openNewHome(e, t("quickStartTemplate"))}>
-                  <span className="kh-qs-icon">
-                    <Icon name="plan" size={20} />
-                  </span>
-                  <span className="kh-qs-copy">
-                    <b>{t("quickStartTemplate")}</b>
-                    <small>{t("quickStartTemplateSub")}</small>
-                  </span>
-                  <Icon name="arrow" size={16} />
-                </a>
-                <a className="kh-qs-item" href="/e/sg-tengah-a" target="_blank" rel="noreferrer">
-                  <span className="kh-qs-icon">
-                    <Icon name="home" size={20} />
-                  </span>
-                  <span className="kh-qs-copy">
-                    <b>{t("quickStartGroup")}</b>
-                    <small>{t("quickStartGroupSub")}</small>
-                  </span>
-                  <Icon name="arrow" size={16} />
-                </a>
-              </div>
+              user ? (
+                <div className="kh-quickstart-strip">
+                  <a className="kh-qs-item" href="/homes/new" onClick={(e) => openNewHome(e, t("quickStartUpload"))}>
+                    <span className="kh-qs-icon">
+                      <Icon name="upload" size={20} />
+                    </span>
+                    <span className="kh-qs-copy">
+                      <b>{t("quickStartUpload")}</b>
+                      <small>{t("quickStartUploadSub")}</small>
+                    </span>
+                    <Icon name="arrow" size={16} />
+                  </a>
+                  <a className="kh-qs-item" href="/homes/new" onClick={(e) => openNewHome(e, t("quickStartTemplate"))}>
+                    <span className="kh-qs-icon">
+                      <Icon name="plan" size={20} />
+                    </span>
+                    <span className="kh-qs-copy">
+                      <b>{t("quickStartTemplate")}</b>
+                      <small>{t("quickStartTemplateSub")}</small>
+                    </span>
+                    <Icon name="arrow" size={16} />
+                  </a>
+                  <a className="kh-qs-item" href="/e/sg-tengah-a" target="_blank" rel="noreferrer">
+                    <span className="kh-qs-icon">
+                      <Icon name="home" size={20} />
+                    </span>
+                    <span className="kh-qs-copy">
+                      <b>{t("quickStartGroup")}</b>
+                      <small>{t("quickStartGroupSub")}</small>
+                    </span>
+                    <Icon name="arrow" size={16} />
+                  </a>
+                </div>
+              ) : (
+                <div className="kh-guest-notice-card kh-guest-notice-full" data-testid="projects-guest-notice">
+                  <span className="kh-guest-notice-badge">{guestProjectsCopy.badge}</span>
+                  <h3>{guestProjectsCopy.title}</h3>
+                  <p>{guestProjectsCopy.desc}</p>
+                  <button
+                    type="button"
+                    className="btn-pill primary small"
+                    data-testid="projects-guest-login-btn"
+                    onClick={() =>
+                      openAuthModal({
+                        actionLabel: guestProjectsCopy.actionLabel,
+                        reason: guestProjectsCopy.reason,
+                      })
+                    }
+                  >
+                    <span>{guestProjectsCopy.cta}</span>
+                  </button>
+                </div>
+              )
             )}
 
             {homes && homes.length > 0 && (
@@ -1261,13 +1737,39 @@ export default function HomesPage() {
                       onDelete={() => remove(h)}
                     />
                   ))}
-                  <a className="home-card add" href="/homes/new" onClick={(e) => openNewHome(e, t("addHome"))}>
-                    <span className="add-icon">
-                      <Icon name="plus" size={26} />
-                    </span>
-                    <b>{t("addHome")}</b>
-                    <span>{t("dropPlanHint")}</span>
-                  </a>
+                  {user ? (
+                    <a
+                      className="home-card add"
+                      href="/homes/new"
+                      data-testid="projects-add-home-card"
+                      onClick={(e) => openNewHome(e, t("addHome"))}
+                    >
+                      <span className="add-icon">
+                        <Icon name="plus" size={26} />
+                      </span>
+                      <b>{t("addHome")}</b>
+                      <span>{t("dropPlanHint")}</span>
+                    </a>
+                  ) : (
+                    <div className="home-card kh-guest-notice-card" data-testid="projects-guest-notice">
+                      <span className="kh-guest-notice-badge">{guestProjectsCopy.badge}</span>
+                      <h3>{guestProjectsCopy.title}</h3>
+                      <p>{guestProjectsCopy.desc}</p>
+                      <button
+                        type="button"
+                        className="btn-pill primary small"
+                        data-testid="projects-guest-login-btn"
+                        onClick={() =>
+                          openAuthModal({
+                            actionLabel: guestProjectsCopy.actionLabel,
+                            reason: guestProjectsCopy.reason,
+                          })
+                        }
+                      >
+                        <span>{guestProjectsCopy.cta}</span>
+                      </button>
+                    </div>
+                  )}
                 </div>
 
                 {recent.length > 0 && (
