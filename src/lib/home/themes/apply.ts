@@ -13,6 +13,7 @@ import { tr } from "../electric/labels";
 import { autoPlace, validate } from "../layout";
 import { withoutCustomSize } from "../furnitureSizing"; // 换款后尺码跟着新款走
 import { findMarket, MARKETS } from "../markets";
+import { computeMepBudgetLocal } from "../mepBom";
 import { bedSleeps } from "../members";
 import { PRESETS } from "../presets";
 import { tilingPlan } from "../tiling";
@@ -68,14 +69,15 @@ function inferHardDecorBaseCny(design: Design, explicitBase?: number): number {
 }
 
 /**
- * Deterministic whole-home cost breakdown across 4 non-overlapping buckets:
- * Hard-Decor + Tiling + Custom Cabinets + Loose Furniture.
+ * Deterministic whole-home cost breakdown across 5 non-overlapping buckets:
+ * Hard-Decor (excl. MEP) + Tiling + Custom Cabinets + Loose Furniture + MEP (Elec/Plumb/HVAC/UFH).
  */
 export function computeThemeCostBreakdown(
   design: Design,
   marketCode?: string,
   hardDecorBaseCnyPerM2?: number,
   explicitFp?: Floorplan,
+  homeName?: string,
 ): ThemeCostBreakdown {
   const code = (marketCode ?? design.market ?? "SG").toUpperCase();
   const market = findMarket(code) ?? MARKETS[0];
@@ -83,7 +85,7 @@ export function computeThemeCostBreakdown(
   const fp = resolveThemeFloorplan(design, explicitFp);
   const totalAreaM2 = Math.max(1, fp.rooms.reduce((s, r) => s + r.area, 0));
 
-  // 1. Hard decor (wall skim/paint/wallpaper + ceiling framing/soffit allowance)
+  // 1. Hard decor (wall skim/paint/wallpaper + ceiling framing/soffit allowance, excluding MEP)
   const hardBase = inferHardDecorBaseCny(design, hardDecorBaseCnyPerM2);
   const hardRange = localRange(rates, [hardBase * 0.92, hardBase * 1.08], 0.55);
   const hardDecorLocal = r2(totalAreaM2 * ((hardRange[0] + hardRange[1]) / 2));
@@ -118,12 +120,20 @@ export function computeThemeCostBreakdown(
   const furnBudget = computeBudget(design.placements, market.code, design.quotes);
   const furnitureLocal = r2(furnBudget.totalLocal);
 
+  // 5. MEP (Electrical, Plumbing, HVAC, Smart & optional Underfloor Heating)
+  const mepBudget = computeMepBudgetLocal(design, fp, market.code, homeName);
+  const mepLocal = mepBudget.mepLocal;
+  const acTag = design.electric?.acType ?? "split";
+  const smartTag = design.electric?.smartLevel ?? "ready";
+  const ufhTag = design.electric?.heating?.enabled ? " + UFH" : "";
+  const mepSummary = `[${mepBudget.bom.standardRegion}] ${acTag} · ${smartTag}${ufhTag}`;
+
   const furnishingLandedLocal = r2(
     design.placements.length === 0
       ? cabinetsLocal
       : computeBudget(design.placements, market.code, design.quotes, design.cabinets).totalLocal,
   );
-  const totalLocal = r2(hardDecorLocal + tilingLocal + cabinetsLocal + furnitureLocal);
+  const totalLocal = r2(hardDecorLocal + tilingLocal + cabinetsLocal + furnitureLocal + mepLocal);
   const totalCny = market.perCny > 0 ? r2(totalLocal / market.perCny) : 0;
   const perM2Local = r2(totalLocal / totalAreaM2);
 
@@ -134,6 +144,8 @@ export function computeThemeCostBreakdown(
     tilingLocal,
     cabinetsLocal,
     furnitureLocal,
+    mepLocal,
+    mepSummary,
     totalLocal,
     totalCny,
     perM2Local,
@@ -481,10 +493,10 @@ export function applyStyleTheme(
       `「${theme.name.ja}」を適用しました：壁色 ${theme.finishes.wallColor}、${theme.colorTempK}K照明ムード、家具 ${swaps.length} 点をスタイル連動更新。`,
     ),
     tr(
-      `Whole-home estimate: ${c} ${Math.round(cost.totalLocal).toLocaleString("en")} (Hard-decor ${c} ${Math.round(cost.hardDecorLocal).toLocaleString("en")} · Tiling ${c} ${Math.round(cost.tilingLocal).toLocaleString("en")} · Cabinets ${c} ${Math.round(cost.cabinetsLocal).toLocaleString("en")} · Furniture ${c} ${Math.round(cost.furnitureLocal).toLocaleString("en")}).`,
-      `整屋预估总价：${c} ${Math.round(cost.totalLocal).toLocaleString("en")}（硬装基装 ${c} ${Math.round(cost.hardDecorLocal).toLocaleString("en")} · 瓷砖地板 ${c} ${Math.round(cost.tilingLocal).toLocaleString("en")} · 定制柜 ${c} ${Math.round(cost.cabinetsLocal).toLocaleString("en")} · 家具到岸 ${c} ${Math.round(cost.furnitureLocal).toLocaleString("en")}）。`,
-      `整屋預估總價：${c} ${Math.round(cost.totalLocal).toLocaleString("en")}（硬裝基裝 ${c} ${Math.round(cost.hardDecorLocal).toLocaleString("en")} · 瓷磚地板 ${c} ${Math.round(cost.tilingLocal).toLocaleString("en")} · 訂造櫃 ${c} ${Math.round(cost.cabinetsLocal).toLocaleString("en")} · 傢俬到岸 ${c} ${Math.round(cost.furnitureLocal).toLocaleString("en")}）。`,
-      `家全体概算：${c} ${Math.round(cost.totalLocal).toLocaleString("en")}（下地・内装 ${c} ${Math.round(cost.hardDecorLocal).toLocaleString("en")}・タイル床 ${c} ${Math.round(cost.tilingLocal).toLocaleString("en")}・造作収納 ${c} ${Math.round(cost.cabinetsLocal).toLocaleString("en")}・家具 ${c} ${Math.round(cost.furnitureLocal).toLocaleString("en")}）。`,
+      `Whole-home estimate: ${c} ${Math.round(cost.totalLocal).toLocaleString("en")} (Hard-decor ${c} ${Math.round(cost.hardDecorLocal).toLocaleString("en")} · MEP ${c} ${Math.round(cost.mepLocal).toLocaleString("en")} · Tiling ${c} ${Math.round(cost.tilingLocal).toLocaleString("en")} · Cabinets ${c} ${Math.round(cost.cabinetsLocal).toLocaleString("en")} · Furniture ${c} ${Math.round(cost.furnitureLocal).toLocaleString("en")}).`,
+      `整屋预估总价：${c} ${Math.round(cost.totalLocal).toLocaleString("en")}（基装顶墙 ${c} ${Math.round(cost.hardDecorLocal).toLocaleString("en")} · 水电暖通 ${c} ${Math.round(cost.mepLocal).toLocaleString("en")} · 瓷砖地板 ${c} ${Math.round(cost.tilingLocal).toLocaleString("en")} · 定制柜 ${c} ${Math.round(cost.cabinetsLocal).toLocaleString("en")} · 家具到岸 ${c} ${Math.round(cost.furnitureLocal).toLocaleString("en")}）。`,
+      `整屋預估總價：${c} ${Math.round(cost.totalLocal).toLocaleString("en")}（基裝頂牆 ${c} ${Math.round(cost.hardDecorLocal).toLocaleString("en")} · 水電暖通 ${c} ${Math.round(cost.mepLocal).toLocaleString("en")} · 瓷磚地板 ${c} ${Math.round(cost.tilingLocal).toLocaleString("en")} · 訂造櫃 ${c} ${Math.round(cost.cabinetsLocal).toLocaleString("en")} · 傢俬到岸 ${c} ${Math.round(cost.furnitureLocal).toLocaleString("en")}）。`,
+      `家全体概算：${c} ${Math.round(cost.totalLocal).toLocaleString("en")}（下地・内装 ${c} ${Math.round(cost.hardDecorLocal).toLocaleString("en")}・水電空調 ${c} ${Math.round(cost.mepLocal).toLocaleString("en")}・タイル床 ${c} ${Math.round(cost.tilingLocal).toLocaleString("en")}・造作収納 ${c} ${Math.round(cost.cabinetsLocal).toLocaleString("en")}・家具 ${c} ${Math.round(cost.furnitureLocal).toLocaleString("en")}）。`,
     ),
   ];
 

@@ -64,6 +64,7 @@ const LAYERS: LayerDef[] = [
   { name: "E-LIGHT", color: 50 },
   { name: "E-ELEC", color: 30 },
   { name: "E-DATA", color: 6 },
+  { name: "E-HVAC", color: 4, linetype: "DASHED" },
   { name: "E-SHIELD", color: 9 },
   { name: "P-COLD", color: 5 },
   { name: "P-HOT", color: 1 },
@@ -594,9 +595,53 @@ export function exportPlanToDxf(fp: Floorplan & { wallClues?: WallClue[]; levels
   return dxf.build(dxfUnit, resolvedFp.bounds);
 }
 
+function dxfElecTag(device: string, h: number): string {
+  const map: Record<string, string> = {
+    ac: "AC",
+    switch: "SW",
+    counter: "CT",
+    tv: "TV",
+    water_heater: "WH",
+    hob: "HOB",
+    oven: "OV",
+    fridge: "FR",
+    washer: "WM",
+    dryer: "DR",
+    data: "LAN",
+    thermostat: "TH",
+    under_sink: "US",
+    socket: "SK",
+    doorbell: "BELL",
+    light: "LT",
+    fan: "EF",
+    ap: "AP",
+    mirror: "ML",
+    curtain: "CUR",
+  };
+  const tag = map[device] ?? device.toUpperCase().slice(0, 4);
+  return `${tag} +${h.toFixed(1)}m`;
+}
+
+function dxfPlumbTag(kind: string, h: number): string {
+  const map: Record<string, string> = {
+    water_heater: "WH",
+    sink: "SNK",
+    basin: "BSN",
+    shower: "SHW",
+    toilet: "WC",
+    washer: "WM",
+    dishwasher: "DW",
+    purifier: "PUR",
+    disposer: "DSP",
+    floor_drain: "FD",
+  };
+  const tag = map[kind] ?? kind.toUpperCase().slice(0, 4);
+  return `${tag} +${h.toFixed(1)}m`;
+}
+
 /**
- * Emit split MEP CAD layers (`E-POWER`, `E-LIGHT`, `E-DATA`, `E-SHIELD`, `P-COLD`, `P-HOT`, `P-DRAIN`, `H-HEAT`,
- * plus equipment origin markers on `E-ELEC` & `P-WATER`) while converting zero-length vertical segments into riser `CIRCLE` symbols.
+ * Emit split MEP CAD layers (`E-POWER`, `E-LIGHT`, `E-DATA`, `E-HVAC`, `E-SHIELD`, `P-COLD`, `P-HOT`, `P-DRAIN`, `H-HEAT`,
+ * plus equipment origin markers, ring-final return legs, device elevation TEXT, plumbing fixtures/headerBox & multi-floor risers).
  */
 function emitMepToDxf(
   dxf: DxfBuilder,
@@ -617,19 +662,25 @@ function emitMepToDxf(
   if (electrical) {
     if (electrical.panel) {
       dxf.circle("E-ELEC", sh(electrical.panel.at), 0.14);
-      dxf.text("E-ELEC", sh({ x: electrical.panel.at.x + 0.16, z: electrical.panel.at.z }), 0.11, "DB");
+      dxf.text("E-ELEC", sh({ x: electrical.panel.at.x + 0.16, z: electrical.panel.at.z }), 0.11, `DB +${(electrical.panel.h || 1.5).toFixed(1)}m`);
     }
     if (electrical.networkBox) {
       dxf.circle("E-DATA", sh(electrical.networkBox.at), 0.12);
-      dxf.text("E-DATA", sh({ x: electrical.networkBox.at.x + 0.14, z: electrical.networkBox.at.z }), 0.1, "NET");
+      dxf.text("E-DATA", sh({ x: electrical.networkBox.at.x + 0.14, z: electrical.networkBox.at.z }), 0.1, `NET +${(electrical.networkBox.h || 0.4).toFixed(1)}m`);
     }
     for (const pt of electrical.points) {
       const layer = pt.cls === "data" ? "E-DATA" : pt.cls === "lighting" ? "E-LIGHT" : "E-POWER";
       dxf.circle(layer, sh(pt.at), 0.07);
+      if (pt.mount === "wall") {
+        dxf.text(layer, sh({ x: pt.at.x + 0.09, z: pt.at.z }), 0.07, dxfElecTag(pt.device, pt.h));
+      }
     }
     for (const circuit of electrical.circuits) {
       const layer = circuit.cls === "lighting" ? "E-LIGHT" : "E-POWER";
       for (const seg of circuit.segments) {
+        emitSeg(layer, { x: seg.a.x, z: seg.a.z }, { x: seg.b.x, z: seg.b.z });
+      }
+      for (const seg of circuit.returnLegSegments ?? []) {
         emitSeg(layer, { x: seg.a.x, z: seg.a.z }, { x: seg.b.x, z: seg.b.z });
       }
     }
@@ -638,9 +689,29 @@ function emitMepToDxf(
         emitSeg("E-DATA", { x: seg.a.x, z: seg.a.z }, { x: seg.b.x, z: seg.b.z });
       }
     }
+    // HVAC refrigerant piping & outdoor AC condenser markers on E-HVAC
+    if (electrical.refrigerant) {
+      for (const seg of electrical.refrigerant.segments) {
+        emitSeg("E-HVAC", { x: seg.a.x, z: seg.a.z }, { x: seg.b.x, z: seg.b.z });
+      }
+    }
+    for (const od of electrical.acOutdoors ?? []) {
+      dxf.circle("E-HVAC", sh(od.at), 0.16);
+      dxf.text("E-HVAC", sh({ x: od.at.x + 0.18, z: od.at.z }), 0.1, "AC-OD");
+    }
+    // Multi-floor vertical electrical risers
+    for (const riser of electrical.risers ?? []) {
+      dxf.circle("E-ELEC", sh({ x: riser.x, z: riser.z }), 0.13);
+      dxf.circle("E-ELEC", sh({ x: riser.x, z: riser.z }), 0.06);
+      dxf.text("E-ELEC", sh({ x: riser.x + 0.15, z: riser.z }), 0.08, "E-RISER");
+    }
   }
 
   if (plumbing) {
+    if (plumbing.headerBox) {
+      dxf.circle("P-WATER", sh(plumbing.headerBox.at), 0.14);
+      dxf.text("P-WATER", sh({ x: plumbing.headerBox.at.x + 0.16, z: plumbing.headerBox.at.z }), 0.1, "HDR");
+    }
     if (plumbing.supply) {
       dxf.circle("P-WATER", sh(plumbing.supply.at), 0.12);
       dxf.text("P-WATER", sh({ x: plumbing.supply.at.x + 0.14, z: plumbing.supply.at.z }), 0.1, "W-IN");
@@ -649,11 +720,23 @@ function emitMepToDxf(
       dxf.circle("P-DRAIN", sh(st.at), 0.12);
       dxf.text("P-DRAIN", sh({ x: st.at.x + 0.14, z: st.at.z }), 0.1, "STACK");
     }
+    for (const fx of plumbing.fixtures) {
+      const layer = fx.systems.includes("drain") && !fx.systems.includes("cold") && !fx.systems.includes("hot") ? "P-DRAIN" : "P-WATER";
+      dxf.circle(layer, sh(fx.at), 0.075);
+      dxf.text(layer, sh({ x: fx.at.x + 0.09, z: fx.at.z }), 0.07, dxfPlumbTag(fx.kind, fx.h));
+    }
     for (const run of plumbing.runs) {
       const layer = run.system === "drain" ? "P-DRAIN" : run.system === "hot" ? "P-HOT" : "P-COLD";
       for (const seg of run.segments) {
         emitSeg(layer, { x: seg.a.x, z: seg.a.z }, { x: seg.b.x, z: seg.b.z });
       }
+    }
+    // Multi-floor vertical plumbing risers
+    for (const riser of plumbing.risers ?? []) {
+      const layer = riser.system === "drain" ? "P-DRAIN" : "P-WATER";
+      dxf.circle(layer, sh({ x: riser.x, z: riser.z }), 0.13);
+      dxf.circle(layer, sh({ x: riser.x, z: riser.z }), 0.06);
+      dxf.text(layer, sh({ x: riser.x + 0.15, z: riser.z }), 0.08, "P-RISER");
     }
   }
 

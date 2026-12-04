@@ -41,7 +41,8 @@ const L = {
   ),
   applyTheme: tr("Apply theme", "一键套用", "一鍵套用", "このスタイルを適用"),
   applied: tr("Applied ✓", "已应用 ✓", "已套用 ✓", "適用済み ✓"),
-  hardDecor: tr("Hard-decor", "硬装基装", "硬裝基裝", "内装下地"),
+  hardDecor: tr("Hard-decor (excl. MEP)", "基装顶墙（不含水电）", "基裝頂牆（不含水電）", "内装下地（設備除く）"),
+  mep: tr("MEP (Elec/Plumb/AC)", "水电暖通 MEP", "水電暖通 MEP", "水電・空調 MEP"),
   tiling: tr("Tiling", "瓷砖地板", "瓷磚地板", "タイル床"),
   cabinets: tr("Cabinets", "定制柜", "訂造櫃", "造作収納"),
   furniture: tr("Furniture", "家具到岸", "傢俬到岸", "家具"),
@@ -144,6 +145,7 @@ export function ThemeSandboxPanel({ fp, design, lang, locked, onApply }: ThemeSa
 
   const totalBar = Math.max(1, sandbox.breakdown.totalLocal);
   const segHard = (sandbox.breakdown.hardDecorLocal / totalBar) * 100;
+  const segMep = (sandbox.breakdown.mepLocal / totalBar) * 100;
   const segTile = (sandbox.breakdown.tilingLocal / totalBar) * 100;
   const segCab = (sandbox.breakdown.cabinetsLocal / totalBar) * 100;
   const segFurn = (sandbox.breakdown.furnitureLocal / totalBar) * 100;
@@ -207,6 +209,7 @@ export function ThemeSandboxPanel({ fp, design, lang, locked, onApply }: ThemeSa
                 </div>
                 <div className="theme-mini-breakdown tiny muted">
                   <span>{L.hardDecor[lang]} {Math.round(cmp.cost.hardDecorLocal).toLocaleString("en")}</span>
+                  <span>{L.mep[lang]} {Math.round(cmp.cost.mepLocal).toLocaleString("en")}</span>
                   <span>{L.tiling[lang]} {Math.round(cmp.cost.tilingLocal).toLocaleString("en")}</span>
                   {cmp.cost.cabinetsLocal > 0 && (
                     <span>{L.cabinets[lang]} {Math.round(cmp.cost.cabinetsLocal).toLocaleString("en")}</span>
@@ -292,15 +295,19 @@ export function ThemeSandboxPanel({ fp, design, lang, locked, onApply }: ThemeSa
             <span>{L.premium[lang]} · {fmtMoney(bounds.maxLocal)}</span>
           </div>
 
-          {/* 4-bucket stacked bar */}
+          {/* 5-bucket stacked bar (Hard-decor + MEP + Tiling + Cabinets + Furniture) */}
           <div className="sandbox-stack-bar" aria-hidden="true">
             <i style={{ width: `${segHard}%`, background: "#98a88d" }} title={L.hardDecor[lang]} />
+            {segMep > 0 && <i style={{ width: `${segMep}%`, background: "#06B6D4" }} title={L.mep[lang]} />}
             <i style={{ width: `${segTile}%`, background: "#d4a96a" }} title={L.tiling[lang]} />
             {segCab > 0 && <i style={{ width: `${segCab}%`, background: "#6f8c7a" }} title={L.cabinets[lang]} />}
             <i style={{ width: `${segFurn}%`, background: "#5b5048" }} title={L.furniture[lang]} />
           </div>
           <div className="sandbox-legend tiny">
             <span><i style={{ background: "#98a88d" }} />{L.hardDecor[lang]}: {fmtMoney(sandbox.breakdown.hardDecorLocal)}</span>
+            {sandbox.breakdown.mepLocal > 0 && (
+              <span><i style={{ background: "#06B6D4" }} />{L.mep[lang]}: {fmtMoney(sandbox.breakdown.mepLocal)}</span>
+            )}
             <span><i style={{ background: "#d4a96a" }} />{L.tiling[lang]}: {fmtMoney(sandbox.breakdown.tilingLocal)}</span>
             {sandbox.breakdown.cabinetsLocal > 0 && (
               <span><i style={{ background: "#6f8c7a" }} />{L.cabinets[lang]}: {fmtMoney(sandbox.breakdown.cabinetsLocal)}</span>

@@ -208,11 +208,11 @@ test("Stage B-2.3: Multi-floor 2D SheetPack PDF (sheetCount > 6, A-01-*/A-02-*, 
     levels: built.levels,
   };
 
-  // 1. Summary expands dynamically: 3 floors -> 3*2 + 4 = 10 sheets with A-01-B1/1F/2F & A-02-B1/1F/2F
+  // 1. Summary expands dynamically: 3 floors -> 3*3 + 3 = 12 sheets with A-01-B1/1F/2F, A-02-B1/1F/2F & A-05-B1/1F/2F
   const summary = buildSheetPackSummary(packInput);
   assert.equal(summary.isMultiFloor, true);
   assert.equal(summary.levelCount, 3);
-  assert.equal(summary.sheetCount, 10, `Expected 10 sheets for 3-floor villa, got ${summary.sheetCount}`);
+  assert.equal(summary.sheetCount, 12, `Expected 12 sheets for 3-floor villa, got ${summary.sheetCount}`);
   const codes = summary.sheets.map((s) => s.code);
   assert.deepEqual(codes, [
     "A-01-B1",
@@ -223,15 +223,17 @@ test("Stage B-2.3: Multi-floor 2D SheetPack PDF (sheetCount > 6, A-01-*/A-02-*, 
     "A-02-2F",
     "A-03",
     "A-04",
-    "A-05",
+    "A-05-B1",
+    "A-05-1F",
+    "A-05-2F",
     "A-06",
   ]);
 
-  // 2. Multi-floor PDF emits exact 10 valid pages
+  // 2. Multi-floor PDF emits exact 12 valid pages
   const pdfBytes = await exportConstructionPackPdf(packInput);
   assert.equal(Buffer.from(pdfBytes.slice(0, 5)).toString("ascii"), "%PDF-");
   const loadedPdf = await PDFDocument.load(pdfBytes);
-  assert.equal(loadedPdf.getPageCount(), 10, "3-floor villa SheetPack PDF must have 10 pages");
+  assert.equal(loadedPdf.getPageCount(), 12, "3-floor villa SheetPack PDF must have 12 pages");
 
   // 3. Construction Pack DXF declares and populates A-STAIR & A-VOID CAD layers
   assert.ok(CONSTRUCTION_PACK_DXF_LAYERS.some((l) => l.name === "A-STAIR"));

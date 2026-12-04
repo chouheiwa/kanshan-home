@@ -135,15 +135,17 @@ test("Stage 7 Themes: all 5 curated themes apply non-destructively with valid ge
       assert.equal(validate(fp, others, p).ok, true, `Placement ${p.uid} (${p.itemId}) invalid under theme ${themeId}`);
     }
 
-    // Cost breakdown arithmetic invariant (no cabinet double-counting)
+    // Cost breakdown arithmetic invariant (5 non-overlapping buckets: hardDecor + tiling + cabinets + furniture + mep)
     const sumParts =
-      Math.round((res.cost.hardDecorLocal + res.cost.tilingLocal + res.cost.cabinetsLocal + res.cost.furnitureLocal) * 100) /
-      100;
+      Math.round(
+        (res.cost.hardDecorLocal + res.cost.tilingLocal + res.cost.cabinetsLocal + res.cost.furnitureLocal + res.cost.mepLocal) * 100,
+      ) / 100;
     assert.ok(Math.abs(sumParts - res.cost.totalLocal) < 0.05);
     assert.ok(res.cost.hardDecorLocal > 0);
     assert.ok(res.cost.tilingLocal > 0);
     assert.ok(res.cost.cabinetsLocal > 0);
     assert.ok(res.cost.furnitureLocal > 0);
+    assert.ok(res.cost.mepLocal > 0);
 
     // Side-by-side comparison includes all 5 themes
     assert.equal(res.comparison.length, 5);

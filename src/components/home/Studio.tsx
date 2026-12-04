@@ -271,7 +271,7 @@ async function readError(res: Response, lang: Lang = "zh-Hans"): Promise<string>
 }
 
 const planKey = (homeId: string) => `kanshan-plan:${homeId}`;
-const WHOLE_HOME_COLORS = ["#60A5FA", "#34D399", "#FBBF24", "#CBD5E1"];
+const WHOLE_HOME_COLORS = ["#60A5FA", "#34D399", "#FBBF24", "#CBD5E1", "#06B6D4"];
 const KIND_LABEL = { electric: "compliance", access: "access", size: "kindSize", climate: "kindClimate", quarantine: "kindQuarantine", fragile: "kindFragile", local: "kindLocal", household: "kindHousehold" } as const;
 
 const VILLA_HUD_COPY: Record<
@@ -1953,9 +1953,10 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
       tiling: effectiveTiling ?? baseDesign.tiling,
       cabinets: effectiveCabinets ?? baseDesign.cabinets,
       ceilingWall: effectiveCeilingWall ?? baseDesign.ceilingWall,
+      electric: effectiveElectric ?? baseDesign.electric,
     };
-    return computeThemeCostBreakdown(designForCost, designForCost.market, undefined, readyPlan);
-  }, [readyPlan, st, demoDesign, effectiveTiling, effectiveCabinets, effectiveCeilingWall]);
+    return computeThemeCostBreakdown(designForCost, designForCost.market, undefined, readyPlan, home?.name);
+  }, [readyPlan, st, demoDesign, effectiveTiling, effectiveCabinets, effectiveCeilingWall, effectiveElectric, home?.name]);
 
   // Step 6 live MEP circuit spotlight synchronization (strictly read-only visual filter)
   const demoMepTargetCircuits = useMemo(() => {
@@ -3136,6 +3137,7 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
         wholeHomeCost.tilingLocal,
         wholeHomeCost.cabinetsLocal,
         wholeHomeCost.furnitureLocal,
+        wholeHomeCost.mepLocal,
       ].map((v) => (v / wholeHomeCost.totalLocal) * 100)
     : [];
 
@@ -3928,6 +3930,10 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
                 <div className="wb-ledger-row">
                   <span><i style={{ background: WHOLE_HOME_COLORS[0] }} />{t("bucketHardDecor")}</span>
                   <b>{fmtLocalVal(wholeHomeCost.hardDecorLocal)}</b>
+                </div>
+                <div className="wb-ledger-row" data-testid="budget-bucket-mep">
+                  <span><i style={{ background: WHOLE_HOME_COLORS[4] }} />{t("bucketMep")}</span>
+                  <b>{fmtLocalVal(wholeHomeCost.mepLocal)}</b>
                 </div>
               </div>
             </>
