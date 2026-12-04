@@ -86,7 +86,7 @@ export function issueQueries(kind: ComplianceKind, market: string): string[] {
 }
 
 async function cachedSearch(q: string, search: Search): Promise<SearchItem[]> {
-  const key = `zhihu:search:${q}`;
+  const key = `zhihu:search:${q.trim().replace(/\s+/g, " ").toLowerCase()}`;
   const hit = cacheGet<SearchItem[]>(key);
   if (hit) return hit;
   const items = await search(q, 10);

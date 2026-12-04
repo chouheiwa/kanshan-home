@@ -48,10 +48,17 @@ export async function GET(req: Request, ctx: { params: Promise<{ id: string }> }
     wantSignals ? signalsWithAuditFor(report(d).compliance, d.market) : Promise.resolve(null),
     wantQuestions ? questionsFor(d) : Promise.resolve([]),
   ]);
-  return Response.json({
-    available: true,
-    signals: sigRes?.signals ?? [],
-    ...(sigRes ? { audit: sigRes.audit, auditSource: sigRes.auditSource, auditNotice: sigRes.auditNotice } : {}),
-    questions,
-  });
+  return Response.json(
+    {
+      available: true,
+      signals: sigRes?.signals ?? [],
+      ...(sigRes ? { audit: sigRes.audit, auditSource: sigRes.auditSource, auditNotice: sigRes.auditNotice } : {}),
+      questions,
+    },
+    {
+      headers: {
+        "Cache-Control": "private, max-age=60",
+      },
+    },
+  );
 }

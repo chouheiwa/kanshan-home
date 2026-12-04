@@ -12,7 +12,7 @@ export async function GET(req: Request) {
   const insights = await getZhihuEcosystemInsights(country);
   return Response.json(insights, {
     headers: {
-      "Cache-Control": "public, max-age=300",
+      "Cache-Control": "public, max-age=120, stale-while-revalidate=1800",
     },
   });
 }

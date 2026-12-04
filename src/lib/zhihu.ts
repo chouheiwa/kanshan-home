@@ -1,20 +1,20 @@
-// 知乎开放平台访问层（覆盖 S3 官方全部 4 项开放能力：hot_list / zhihu_search / global_search / zhida）。
-// 已配置知乎开放平台凭证时直接走 HTTP API；否则回退到本机已登录的命令行凭证；
-// 若均未配置，则对热榜与全网法规核验提供诚实标注的离线核验基准兜底，避免页面白屏或报错。
+// 知乎开放平台访问层（覆盖 S3 官方开放能力：hot_list / zhihu_search / global_search / zhida / question_discovery）。
+// 内置双层持久化缓存（L1 进程内存 + L2 SQLite `zhihu_api_cache` 表）、并发 Singleflight 去重、
+// 按配额分级的 fresh/stale TTL、Stale-If-Error 容灾兜底与 10 分钟熔断冷却，彻底防止评委高频刷新或服务重启打爆配额。
+import crypto from "node:crypto";
 import { spawn } from "node:child_process";
 import os from "node:os";
 import path from "node:path";
 import fs from "node:fs";
-import { cacheGet, cacheSet } from "./db";
+import { cacheGet, cacheSet, db } from "./db";
 
 const BASE = "https://developer.zhihu.com";
+const HOUR_MS = 3_600_000;
 const DAY_MS = 86_400_000;
-const HOT_CACHE_TTL_MS = 30 * 60_000; // 30 分钟缓存，节约 100/day 热榜额度
-const GLOBAL_SEARCH_CACHE_TTL_MS = 7 * DAY_MS; // 7 天缓存，节约全网搜索额度
-const NEGATIVE_CACHE_TTL_MS = 5 * 60_000; // 5 分钟负向缓存，避免上游异常时每次刷新反复重试
 const ZHIHU_HTTP_TIMEOUT_MS = 10_000; // 10 秒显式上游超时，绝不阻塞首页或 Agent 回合
 export const ZHIHU_CLI_TIMEOUT_MS = 15_000; // 15 秒显式 CLI 超时，防止本机 zhihu-cli 阻塞 Agent 回合
-const QUOTA_KEY_TTL_MS = 26 * 3_600_000; // 覆盖完整 UTC+8 自然日并留冗余
+const QUOTA_KEY_TTL_MS = 26 * HOUR_MS; // 覆盖完整 UTC+8 自然日并留冗余
+export const ZHIHU_COOLDOWN_MS = 10 * 60_000; // 上游 429 / 5xx / 超时 / 配额耗尽后 10 分钟能力级熔断冷却
 
 export const DEFAULT_DAILY_ZHIDA_BUDGET = 80; // 低于官方 100/day 上限，留出 20 次安全余量
 export const DEFAULT_DAILY_LLM_BUDGET = 500; // 公网防刷默认每日 500 次（设 0 关闭限制）
@@ -22,6 +22,37 @@ export const DEFAULT_DAILY_LLM_BUDGET = 500; // 公网防刷默认每日 500 次
 export const OFFLINE_GLOBAL_STATUS_LABEL =
   "当前运行于离线核验基准模式，接入知乎官方实时授权后自动切换在线检索";
 export const LIVE_GLOBAL_STATUS_LABEL = "全网搜索实时核验 · 已联网验证";
+
+export type ZhihuCacheCapability =
+  | "hot_list"
+  | "zhihu_search"
+  | "global_search"
+  | "zhida"
+  | "question_discovery";
+
+export type ZhihuCacheHitSource =
+  | "l1_memory"
+  | "l2_sqlite"
+  | "live_fresh"
+  | "stale_if_error"
+  | "offline_fallback";
+
+/** 按知乎开放平台每日配额分级的 fresh TTL 与 stale-if-error 容灾窗口 */
+export const ZHIHU_CACHE_TTL_MS: Record<ZhihuCacheCapability, { freshMs: number; staleMs: number }> = {
+  hot_list: { freshMs: 2 * HOUR_MS, staleMs: 24 * HOUR_MS }, // 100/day：2h fresh（全天最多 ~12 次），24h stale 兜底
+  question_discovery: { freshMs: 6 * HOUR_MS, staleMs: 24 * HOUR_MS }, // 100/day：6h fresh，24h stale 兜底
+  zhida: { freshMs: 6 * HOUR_MS, staleMs: 24 * HOUR_MS }, // 100/day：6h fresh，24h stale 兜底
+  zhihu_search: { freshMs: 6 * HOUR_MS, staleMs: 48 * HOUR_MS }, // 5000/day：6h fresh，48h stale 兜底
+  global_search: { freshMs: 7 * DAY_MS, staleMs: 30 * DAY_MS }, // 5000/day：7d fresh，30d stale 兜底
+};
+
+const ZHIHU_TTL_POLICY_LABELS = {
+  hot_list: "fresh 2h / stale 24h",
+  question_discovery: "fresh 6h / stale 24h",
+  zhida: "fresh 6h / stale 24h",
+  zhihu_search: "fresh 6h / stale 48h",
+  global_search: "fresh 7d / stale 30d",
+} as const;
 
 export type DailyBudgetStatus = {
   day: string;
@@ -32,9 +63,14 @@ export type DailyBudgetStatus = {
   unlimited?: boolean;
 };
 
+/** 归一化查询词：去除首尾空白、合并连续空白并转小写，最大化缓存命中率 */
+export function normalizeZhihuQuery(q: string): string {
+  return q.trim().replace(/\s+/g, " ").toLowerCase();
+}
+
 /** UTC+8 日期键（YYYY-MM-DD），与知乎开放平台国内自然日重置周期对齐 */
 export function utc8DayKey(now = Date.now()): string {
-  return new Date(now + 8 * 3_600_000).toISOString().slice(0, 10);
+  return new Date(now + 8 * HOUR_MS).toISOString().slice(0, 10);
 }
 
 function parseZhidaLimit(env: Record<string, string | undefined> = process.env): number {
@@ -145,20 +181,272 @@ export function consumeDailyLlmBudget(
   };
 }
 
-function getNegativeCache(key: string): boolean {
-  try {
-    return Boolean(cacheGet<{ failedAt: number }>(key));
-  } catch {
-    return false;
-  }
-}
+// ---------- 双层持久化缓存（L1 内存 + L2 SQLite zhihu_api_cache）+ Singleflight + 熔断冷却 ----------
 
-function setNegativeCache(key: string, reason: string) {
+type L1CacheEntry = {
+  capability: ZhihuCacheCapability;
+  payload: unknown;
+  fetchedAt: number;
+  expiresAt: number;
+  staleUntil: number;
+};
+
+type CooldownEntry = {
+  until: number;
+  reason: string;
+};
+
+type CacheLookupResult<T> =
+  | { status: "fresh"; source: "l1_memory" | "l2_sqlite"; payload: T; fetchedAt: number }
+  | { status: "stale"; source: "l1_memory" | "l2_sqlite"; payload: T; fetchedAt: number }
+  | { status: "miss" };
+
+type CachedCallResult<T> = {
+  data: T;
+  source: ZhihuCacheHitSource;
+  isLive: boolean;
+};
+
+const L1_MAX_ENTRIES = 512;
+const l1Cache = new Map<string, L1CacheEntry>();
+const cooldownL1 = new Map<ZhihuCacheCapability, CooldownEntry>();
+const inFlightRequests = new Map<string, Promise<CachedCallResult<unknown>>>();
+const inFlightInsights = new Map<string, Promise<ZhihuEcosystemInsights>>();
+let l2WriteCount = 0;
+
+function ensureZhihuCacheTable() {
   try {
-    cacheSet(key, { failedAt: Date.now(), reason: reason.slice(0, 120) }, NEGATIVE_CACHE_TTL_MS);
+    db().exec(`
+      CREATE TABLE IF NOT EXISTS zhihu_api_cache (
+        cache_key TEXT PRIMARY KEY,
+        capability TEXT NOT NULL,
+        payload_json TEXT NOT NULL,
+        fetched_at INTEGER NOT NULL,
+        expires_at INTEGER NOT NULL,
+        stale_until INTEGER NOT NULL
+      );
+    `);
   } catch {
     // ignore isolated DB errors
   }
+}
+
+/** 仅清空进程内 L1 内存缓存（保留 L2 SQLite 持久化记录，用于模拟服务重启或单元测试） */
+export function clearZhihuL1Cache(): void {
+  l1Cache.clear();
+}
+
+/** 清空熔断冷却状态（供单元测试隔离场景使用） */
+export function clearZhihuCooldowns(capability?: ZhihuCacheCapability): void {
+  if (capability) {
+    cooldownL1.delete(capability);
+    try {
+      db().prepare("DELETE FROM kv_cache WHERE key = ?").run(`zhihu:cooldown:${capability}`);
+    } catch {
+      // ignore
+    }
+    return;
+  }
+  cooldownL1.clear();
+  try {
+    db().prepare("DELETE FROM kv_cache WHERE key LIKE 'zhihu:cooldown:%'").run();
+  } catch {
+    // ignore
+  }
+}
+
+export function getZhihuCooldownStatus(
+  capability: ZhihuCacheCapability,
+  now = Date.now(),
+): { active: boolean; until?: number; reason?: string } {
+  const mem = cooldownL1.get(capability);
+  if (mem) {
+    if (mem.until > now) return { active: true, until: mem.until, reason: mem.reason };
+    cooldownL1.delete(capability);
+  }
+  try {
+    const row = db()
+      .prepare("SELECT value FROM kv_cache WHERE key = ?")
+      .get(`zhihu:cooldown:${capability}`) as { value?: string } | undefined;
+    if (row?.value) {
+      const parsed = JSON.parse(String(row.value)) as Partial<CooldownEntry>;
+      if (typeof parsed.until === "number" && parsed.until > now) {
+        const entry: CooldownEntry = { until: parsed.until, reason: String(parsed.reason ?? "cooldown") };
+        cooldownL1.set(capability, entry);
+        return { active: true, until: entry.until, reason: entry.reason };
+      }
+    }
+  } catch {
+    // ignore isolated DB errors
+  }
+  return { active: false };
+}
+
+function triggerCapabilityCooldown(capability: ZhihuCacheCapability, reason: string, now = Date.now()): void {
+  const cleanReason = reason.slice(0, 120);
+  const until = now + ZHIHU_COOLDOWN_MS;
+  cooldownL1.set(capability, { until, reason: cleanReason });
+  try {
+    db()
+      .prepare("INSERT OR REPLACE INTO kv_cache (key, value, expires_at) VALUES (?, ?, ?)")
+      .run(`zhihu:cooldown:${capability}`, JSON.stringify({ until, reason: cleanReason }), until);
+  } catch {
+    // ignore isolated DB errors
+  }
+}
+
+function setL1Entry(cacheKey: string, entry: L1CacheEntry): void {
+  if (l1Cache.has(cacheKey)) {
+    l1Cache.delete(cacheKey);
+  } else if (l1Cache.size >= L1_MAX_ENTRIES) {
+    const oldest = l1Cache.keys().next().value;
+    if (oldest !== undefined) l1Cache.delete(oldest);
+  }
+  l1Cache.set(cacheKey, entry);
+}
+
+function readDualLayerCache<T>(cacheKey: string, now: number): CacheLookupResult<T> {
+  const mem = l1Cache.get(cacheKey);
+  if (mem) {
+    if (mem.expiresAt > now) {
+      return { status: "fresh", source: "l1_memory", payload: mem.payload as T, fetchedAt: mem.fetchedAt };
+    }
+    if (mem.staleUntil <= now) {
+      l1Cache.delete(cacheKey);
+    }
+  }
+
+  try {
+    ensureZhihuCacheTable();
+    const row = db()
+      .prepare(
+        "SELECT capability, payload_json, fetched_at, expires_at, stale_until FROM zhihu_api_cache WHERE cache_key = ?",
+      )
+      .get(cacheKey) as
+      | {
+          capability?: string;
+          payload_json?: string;
+          fetched_at?: number;
+          expires_at?: number;
+          stale_until?: number;
+        }
+      | undefined;
+
+    if (row && typeof row.payload_json === "string") {
+      const fetchedAt = Number(row.fetched_at ?? 0);
+      const expiresAt = Number(row.expires_at ?? 0);
+      const staleUntil = Number(row.stale_until ?? 0);
+      if (staleUntil > now) {
+        const payload = JSON.parse(row.payload_json) as T;
+        const cap = (row.capability as ZhihuCacheCapability) || "zhihu_search";
+        setL1Entry(cacheKey, { capability: cap, payload, fetchedAt, expiresAt, staleUntil });
+        if (expiresAt > now) {
+          return { status: "fresh", source: "l2_sqlite", payload, fetchedAt };
+        }
+        return { status: "stale", source: "l2_sqlite", payload, fetchedAt };
+      }
+    }
+  } catch {
+    // ignore isolated DB errors
+  }
+
+  if (mem && mem.staleUntil > now) {
+    return { status: "stale", source: "l1_memory", payload: mem.payload as T, fetchedAt: mem.fetchedAt };
+  }
+
+  return { status: "miss" };
+}
+
+function writeDualLayerCache<T>(cacheKey: string, capability: ZhihuCacheCapability, payload: T, now: number): void {
+  const { freshMs, staleMs } = ZHIHU_CACHE_TTL_MS[capability];
+  const expiresAt = now + freshMs;
+  const staleUntil = now + staleMs;
+  setL1Entry(cacheKey, { capability, payload, fetchedAt: now, expiresAt, staleUntil });
+  try {
+    ensureZhihuCacheTable();
+    const conn = db();
+    conn
+      .prepare(
+        "INSERT OR REPLACE INTO zhihu_api_cache (cache_key, capability, payload_json, fetched_at, expires_at, stale_until) VALUES (?, ?, ?, ?, ?, ?)",
+      )
+      .run(cacheKey, capability, JSON.stringify(payload), now, expiresAt, staleUntil);
+    if (++l2WriteCount % 50 === 0) {
+      conn.prepare("DELETE FROM zhihu_api_cache WHERE stale_until < ?").run(now);
+    }
+  } catch {
+    // ignore isolated DB errors
+  }
+}
+
+async function runCachedCapability<T>(params: {
+  capability: ZhihuCacheCapability;
+  cacheKey: string;
+  opts?: ZhihuApiCallOptions;
+  fetcher: (mode: "http" | "cli", now: number) => Promise<T>;
+  isValidLive: (val: T) => boolean;
+  fallback: () => T;
+}): Promise<CachedCallResult<T>> {
+  const { capability, cacheKey, opts, fetcher, isValidLive, fallback } = params;
+  const mode = opts?.fetchImpl ? "http" : backend(opts?.env);
+  if (mode === "none" || (mode === "cli" && opts?.skipCli)) {
+    return { data: fallback(), source: "offline_fallback", isLive: false };
+  }
+
+  const now = opts?.now ?? Date.now();
+  const bypassCache = Boolean(opts?.bypassCache);
+
+  if (!bypassCache) {
+    const cached = readDualLayerCache<T>(cacheKey, now);
+    if (cached.status === "fresh") {
+      return { data: cached.payload, source: cached.source, isLive: true };
+    }
+    if (getZhihuCooldownStatus(capability, now).active) {
+      if (cached.status === "stale") {
+        return { data: cached.payload, source: "stale_if_error", isLive: true };
+      }
+      return { data: fallback(), source: "offline_fallback", isLive: false };
+    }
+    const existingFlight = inFlightRequests.get(cacheKey);
+    if (existingFlight) {
+      return existingFlight as Promise<CachedCallResult<T>>;
+    }
+  }
+
+  const execute = (async (): Promise<CachedCallResult<T>> => {
+    try {
+      const value = await fetcher(mode, now);
+      if (isValidLive(value)) {
+        writeDualLayerCache(cacheKey, capability, value, now);
+        clearZhihuCooldowns(capability);
+        return { data: value, source: "live_fresh", isLive: true };
+      }
+      // 空结果不写入持久化缓存；若 L2 仍有未过 stale_until 的历史真实缓存则优先复用
+      const staleOnEmpty = readDualLayerCache<T>(cacheKey, now);
+      if (staleOnEmpty.status !== "miss") {
+        return { data: staleOnEmpty.payload, source: "stale_if_error", isLive: true };
+      }
+      return { data: fallback(), source: "offline_fallback", isLive: false };
+    } catch (err) {
+      const reason = err instanceof Error ? err.message : String(err ?? `${capability}_failed`);
+      triggerCapabilityCooldown(capability, reason, now);
+      const staleOnErr = readDualLayerCache<T>(cacheKey, now);
+      if (staleOnErr.status !== "miss") {
+        return { data: staleOnErr.payload, source: "stale_if_error", isLive: true };
+      }
+      return { data: fallback(), source: "offline_fallback", isLive: false };
+    }
+  })();
+
+  if (!bypassCache) {
+    inFlightRequests.set(cacheKey, execute as Promise<CachedCallResult<unknown>>);
+    execute.finally(() => {
+      if (inFlightRequests.get(cacheKey) === execute) {
+        inFlightRequests.delete(cacheKey);
+      }
+    });
+  }
+
+  return execute;
 }
 
 export type SearchItem = {
@@ -199,6 +487,8 @@ export type ZhihuApiCallOptions = {
   bypassCache?: boolean;
   skipCli?: boolean;
   env?: Record<string, string | undefined>;
+  /** 可选时钟注入（毫秒时间戳），用于单测精确验证 TTL / stale_until / 熔断冷却窗口 */
+  now?: number;
 };
 
 export type ZhihuCapabilityId = "hot_list" | "zhihu_search" | "global_search" | "zhida";
@@ -249,6 +539,14 @@ export type GlobalRegulatoryCheck = {
   statusLabel: string;
 };
 
+export type ZhihuInsightsCacheStatus = {
+  source: ZhihuCacheHitSource;
+  hotListSource: ZhihuCacheHitSource;
+  globalSearchSource: ZhihuCacheHitSource;
+  cooldownCapabilities: ZhihuCacheCapability[];
+  ttlPolicy: typeof ZHIHU_TTL_POLICY_LABELS;
+};
+
 export type ZhihuEcosystemInsights = {
   country: string;
   capabilities: ZhihuCapabilitiesSummary;
@@ -256,6 +554,7 @@ export type ZhihuEcosystemInsights = {
   globalChecks: GlobalRegulatoryCheck[];
   mode: "live" | "offline_fallback";
   modeNotice: string;
+  cacheStatus: ZhihuInsightsCacheStatus;
   fetchedAt: string;
 };
 
@@ -333,19 +632,6 @@ async function getJson<T>(
   });
   if (!res.ok) throw new Error(`HTTP ${res.status} ${p}`);
   return res.json();
-}
-
-/** 开放平台有频率与并发限制（30001）：遇到就退避重试 */
-async function withRetry<T>(fn: () => Promise<T>, tries = 4): Promise<T> {
-  for (let i = 0; ; i++) {
-    try {
-      return await fn();
-    } catch (e) {
-      const msg = (e as Error).message;
-      if (i >= tries - 1 || !/30001|rate limit|频率/.test(msg)) throw e;
-      await new Promise((r) => setTimeout(r, 1200 * (i + 1) + Math.random() * 400));
-    }
-  }
 }
 
 const OFFLINE_HOT_BENCHMARKS: readonly HotItem[] = [
@@ -496,33 +782,13 @@ function offlineGlobalFallbackFor(query: string, count: number): GlobalSearchIte
   }));
 }
 
-/**
- * 1) 知乎热榜：`/api/v1/content/hot_list`（官方 S3 额度 100/day）
- * 联网成功结果缓存 30 分钟；上游失败写入 5 分钟负向缓存；未配置凭证或网络异常时优雅降级到诚实标注的离线基准话题。
- */
-export async function hotList(limit = 20, opts?: ZhihuApiCallOptions): Promise<HotItem[]> {
+async function hotListWithMeta(limit = 20, opts?: ZhihuApiCallOptions): Promise<CachedCallResult<HotItem[]>> {
   const clamped = Math.max(1, Math.min(30, Math.round(limit)));
-  const mode = opts?.fetchImpl ? "http" : backend(opts?.env);
-  if (mode === "none" || (mode === "cli" && opts?.skipCli)) {
-    return OFFLINE_HOT_BENCHMARKS.slice(0, clamped).map((x) => ({ ...x }));
-  }
-
-  const cacheKey = `zhihu:hot_list:${clamped}`;
-  const negKey = `zhihu:neg:hot_list:${clamped}`;
-  if (!opts?.bypassCache) {
-    try {
-      const hit = cacheGet<HotItem[]>(cacheKey);
-      if (hit && hit.length > 0) return hit;
-    } catch {
-      // ignore cache read error in isolated contexts
-    }
-    if (getNegativeCache(negKey)) {
-      return OFFLINE_HOT_BENCHMARKS.slice(0, clamped).map((x) => ({ ...x }));
-    }
-  }
-
-  try {
-    const items = await withRetry(async () => {
+  return runCachedCapability<HotItem[]>({
+    capability: "hot_list",
+    cacheKey: `hot_list:limit=${clamped}`,
+    opts,
+    fetcher: async (mode) => {
       const env =
         mode === "http"
           ? await getJson<{ Items?: HotItem[] }>("/api/v1/content/hot_list", { Limit: clamped }, opts)
@@ -530,158 +796,146 @@ export async function hotList(limit = 20, opts?: ZhihuApiCallOptions): Promise<H
               Items?: HotItem[];
             }>);
       return unwrap(env, "热榜").Items ?? [];
-    });
-    if (items.length > 0) {
-      try {
-        cacheSet(cacheKey, items, HOT_CACHE_TTL_MS);
-      } catch {}
-      return items;
-    }
-  } catch (e) {
-    setNegativeCache(negKey, (e as Error)?.message ?? "hot_list_failed");
-  }
+    },
+    isValidLive: (items) => Array.isArray(items) && items.length > 0 && items.every((x) => !x.IsOfflineFallback),
+    fallback: () => OFFLINE_HOT_BENCHMARKS.slice(0, clamped).map((x) => ({ ...x })),
+  });
+}
 
-  return OFFLINE_HOT_BENCHMARKS.slice(0, clamped).map((x) => ({ ...x }));
+/**
+ * 1) 知乎热榜：`/api/v1/content/hot_list`（官方 S3 额度 100/day）
+ * 双层缓存（L1 内存 + L2 SQLite）：fresh 2h / stale 24h + Singleflight 并发合并 + 10 分钟熔断冷却。
+ */
+export async function hotList(limit = 20, opts?: ZhihuApiCallOptions): Promise<HotItem[]> {
+  return (await hotListWithMeta(limit, opts)).data;
+}
+
+async function zhihuSearchWithMeta(
+  query: string,
+  count = 10,
+  opts?: ZhihuApiCallOptions,
+): Promise<CachedCallResult<SearchItem[]>> {
+  const trimmed = query.trim();
+  if (!trimmed) return { data: [], source: "offline_fallback", isLive: false };
+  const clamped = Math.max(1, Math.min(10, Math.round(count)));
+  const normalizedKey = normalizeZhihuQuery(trimmed);
+
+  return runCachedCapability<SearchItem[]>({
+    capability: "zhihu_search",
+    cacheKey: `zhihu_search:count=${clamped}:q=${normalizedKey}`,
+    opts,
+    fetcher: async (mode) => {
+      const env =
+        mode === "http"
+          ? await getJson<{ Items: SearchItem[] }>("/api/v1/content/zhihu_search", { Query: trimmed, Count: clamped }, opts)
+          : (JSON.parse(
+              await runCli(["search", "zhihu", "--query", trimmed, "--count", String(clamped)], ZHIHU_CLI_TIMEOUT_MS, opts?.env),
+            ) as Envelope<{ Items: SearchItem[] }>);
+      return unwrap(env, "知乎搜索").Items ?? [];
+    },
+    isValidLive: (items) => Array.isArray(items) && items.length > 0,
+    fallback: () => [],
+  });
 }
 
 /**
  * 2) 知乎搜索：`/api/v1/content/zhihu_search`（官方 S3 额度 5000/day）
+ * 归一化查询 key + 双层缓存（fresh 6h / stale 48h）+ Singleflight + 10 分钟熔断冷却。
  */
 export async function zhihuSearch(query: string, count = 10, opts?: ZhihuApiCallOptions): Promise<SearchItem[]> {
-  const normalizedQuery = query.trim();
-  if (!normalizedQuery) return [];
-  const clamped = Math.max(1, Math.min(10, Math.round(count)));
-  const mode = opts?.fetchImpl ? "http" : backend(opts?.env);
-  if (mode === "none" || (mode === "cli" && opts?.skipCli)) {
-    return [];
-  }
-  const negKey = `zhihu:neg:zhihu_search:${clamped}:${normalizedQuery}`;
-  if (!opts?.bypassCache && getNegativeCache(negKey)) {
-    return [];
-  }
-  try {
-    return await withRetry(() => zhihuSearchOnce(normalizedQuery, clamped, opts));
-  } catch (e) {
-    setNegativeCache(negKey, (e as Error)?.message ?? "zhihu_search_failed");
-    throw e;
-  }
+  return (await zhihuSearchWithMeta(query, count, opts)).data;
 }
 
-async function zhihuSearchOnce(query: string, count: number, opts?: ZhihuApiCallOptions): Promise<SearchItem[]> {
-  const mode = opts?.fetchImpl ? "http" : backend(opts?.env);
-  const env =
-    mode === "http"
-      ? await getJson<{ Items: SearchItem[] }>("/api/v1/content/zhihu_search", { Query: query, Count: count }, opts)
-      : (JSON.parse(
-          await runCli(["search", "zhihu", "--query", query, "--count", String(count)], ZHIHU_CLI_TIMEOUT_MS, opts?.env),
-        ) as Envelope<{ Items: SearchItem[] }>);
-  return unwrap(env, "知乎搜索").Items ?? [];
+async function globalSearchWithMeta(
+  query: string,
+  count = 5,
+  opts?: ZhihuApiCallOptions,
+): Promise<CachedCallResult<GlobalSearchItem[]>> {
+  const trimmed = query.trim();
+  const clamped = Math.max(1, Math.min(20, Math.round(count)));
+  if (!trimmed) return { data: [], source: "offline_fallback", isLive: false };
+  const normalizedKey = normalizeZhihuQuery(trimmed);
+
+  return runCachedCapability<GlobalSearchItem[]>({
+    capability: "global_search",
+    cacheKey: `global_search:count=${clamped}:q=${normalizedKey}`,
+    opts,
+    fetcher: async (mode) => {
+      const env =
+        mode === "http"
+          ? await getJson<{ Items?: Record<string, unknown>[] }>(
+              "/api/v1/content/global_search",
+              { Query: trimmed, Count: clamped },
+              opts,
+            )
+          : (JSON.parse(
+              await runCli(["search", "global", "--query", trimmed, "--count", String(clamped)], ZHIHU_CLI_TIMEOUT_MS, opts?.env),
+            ) as Envelope<{ Items?: Record<string, unknown>[] }>);
+      const rawItems = unwrap(env, "全网搜索").Items ?? [];
+      return rawItems
+        .map((item) => normalizeGlobalItem(item))
+        .filter((x): x is GlobalSearchItem => x !== null)
+        .slice(0, clamped);
+    },
+    isValidLive: (items) => Array.isArray(items) && items.length > 0 && items.every((x) => !x.IsOfflineFallback),
+    fallback: () => offlineGlobalFallbackFor(trimmed, clamped),
+  });
 }
 
 /**
  * 3) 全网搜索：`/api/v1/content/global_search`（官方 S3 额度 5000/day）
- * 联网结果在 `kv_cache` 缓存 7 天；上游失败写 5 分钟负向缓存；支持 `fetchImpl` 注入测试与优雅离线兜底。
+ * 双层缓存（L1 + L2 SQLite）：fresh 7d / stale 30d + Singleflight + Stale-If-Error + 10 分钟熔断冷却。
  */
 export async function globalSearch(
   query: string,
   count = 5,
   opts?: ZhihuApiCallOptions,
 ): Promise<GlobalSearchItem[]> {
-  const normalizedQuery = query.trim();
-  const clamped = Math.max(1, Math.min(20, Math.round(count)));
-  if (!normalizedQuery) return [];
-
-  const mode = opts?.fetchImpl ? "http" : backend(opts?.env);
-  if (mode === "none" || (mode === "cli" && opts?.skipCli)) {
-    return offlineGlobalFallbackFor(normalizedQuery, clamped);
-  }
-
-  const cacheKey = `zhihu:global_search:${clamped}:${normalizedQuery}`;
-  const negKey = `zhihu:neg:global_search:${clamped}:${normalizedQuery}`;
-  if (!opts?.bypassCache) {
-    try {
-      const hit = cacheGet<GlobalSearchItem[]>(cacheKey);
-      if (hit && hit.length > 0) return hit;
-    } catch {
-      // ignore cache errors
-    }
-    if (getNegativeCache(negKey)) {
-      return offlineGlobalFallbackFor(normalizedQuery, clamped);
-    }
-  }
-
-  try {
-    const rawItems = await withRetry(async () => {
-      const env =
-        mode === "http"
-          ? await getJson<{ Items?: Record<string, unknown>[] }>(
-              "/api/v1/content/global_search",
-              { Query: normalizedQuery, Count: clamped },
-              opts,
-            )
-          : (JSON.parse(
-              await runCli(["search", "global", "--query", normalizedQuery, "--count", String(clamped)], ZHIHU_CLI_TIMEOUT_MS, opts?.env),
-            ) as Envelope<{ Items?: Record<string, unknown>[] }>);
-      return unwrap(env, "全网搜索").Items ?? [];
-    });
-
-    const normalized = rawItems
-      .map((item) => normalizeGlobalItem(item))
-      .filter((x): x is GlobalSearchItem => x !== null)
-      .slice(0, clamped);
-
-    if (normalized.length > 0) {
-      try {
-        cacheSet(cacheKey, normalized, GLOBAL_SEARCH_CACHE_TTL_MS);
-      } catch {}
-      return normalized;
-    }
-  } catch (e) {
-    setNegativeCache(negKey, (e as Error)?.message ?? "global_search_failed");
-  }
-
-  return offlineGlobalFallbackFor(normalizedQuery, clamped);
+  return (await globalSearchWithMeta(query, count, opts)).data;
 }
 
 export type ZhidaModel = "zhida-fast-1p5" | "zhida-thinking-1p5" | "zhida-agent";
 export type ChatMessage = { role: "system" | "user" | "assistant"; content: string };
 
+function zhidaCacheKey(model: ZhidaModel, messages: ChatMessage[]): string {
+  const canonical = messages.map((m) => `${m.role}:${normalizeZhihuQuery(m.content)}`).join("\n");
+  const digest = crypto.createHash("sha256").update(canonical).digest("hex").slice(0, 24);
+  return `zhida:model=${model}:h=${digest}`;
+}
+
 /**
  * 4) 知乎直答 Agent：`/v1/chat/completions`（官方 S3 额度 100/day），返回最终回答文本（不含 reasoning）。
- * 内置每日额度护栏（默认 80/天留足安全余量）与 10 秒超时；额度耗尽或负向缓存命中时优雅返回空串不抛错。
+ * 归一化查询 key + 双层缓存（fresh 6h / stale 24h）+ Singleflight + 每日额度护栏（80/天）+ Stale-If-Error 熔断保护。
  */
 export async function zhida(
   model: ZhidaModel,
   messages: ChatMessage[],
   opts?: ZhihuApiCallOptions,
 ): Promise<string> {
-  const mode = opts?.fetchImpl ? "http" : backend(opts?.env);
-  if (mode === "none" || (mode === "cli" && opts?.skipCli)) return "";
-
-  const negKey = `zhihu:neg:zhida:${model}`;
-  if (!opts?.bypassCache && getNegativeCache(negKey)) return "";
-
-  const budget = consumeZhidaBudget(1, opts?.env);
-  if (!budget.allowed) return "";
-
-  // 偶尔会返回空内容：在额度允许内最多重试一次
-  try {
-    for (let i = 0; ; i++) {
-      const out = await withRetry(() => zhidaOnce(model, messages, opts));
-      if (out.trim() || i >= 1) return out;
-    }
-  } catch (e) {
-    setNegativeCache(negKey, (e as Error)?.message ?? "zhida_failed");
-    throw e;
-  }
+  const cacheKey = zhidaCacheKey(model, messages);
+  const res = await runCachedCapability<string>({
+    capability: "zhida",
+    cacheKey,
+    opts,
+    fetcher: async (mode, now) => {
+      const budget = consumeZhidaBudget(1, opts?.env, now);
+      if (!budget.allowed) {
+        throw new Error("zhida daily budget exhausted");
+      }
+      return zhidaOnce(model, messages, mode, opts);
+    },
+    isValidLive: (text) => typeof text === "string" && text.trim().length > 0,
+    fallback: () => "",
+  });
+  return res.data;
 }
 
 async function zhidaOnce(
   model: ZhidaModel,
   messages: ChatMessage[],
+  mode: "http" | "cli",
   opts?: ZhihuApiCallOptions,
 ): Promise<string> {
-  const mode = opts?.fetchImpl ? "http" : backend(opts?.env);
   if (mode === "http") {
     const fetcher = opts?.fetchImpl ?? fetch;
     const res = await fetcher(`${BASE}/v1/chat/completions`, {
@@ -691,11 +945,16 @@ async function zhidaOnce(
       cache: "no-store",
       signal: AbortSignal.timeout(ZHIHU_HTTP_TIMEOUT_MS),
     });
-    const body = await res.json();
-    if (!res.ok || body.error) throw new Error(`直答失败：${body.error?.message ?? res.status}`);
+    if (!res.ok) {
+      throw new Error(`直答失败：HTTP ${res.status}`);
+    }
+    const body = (await res.json()) as {
+      error?: { message?: string };
+      choices?: Array<{ message?: { content?: string } }>;
+    };
+    if (body.error) throw new Error(`直答失败：${body.error?.message ?? "error"}`);
     return body.choices?.[0]?.message?.content ?? "";
   }
-  // CLI 只接受单条 query，把多轮消息拼成一段
   const query =
     messages.length === 1
       ? messages[0].content
@@ -709,31 +968,40 @@ async function zhidaOnce(
 
 export type QuestionItem = { Title: string; Url: string };
 
-/** 开放平台「适合回答的问题」（按话题推荐，需要知乎实时授权或本机命令行凭证；未配置时优雅返回空数组） */
+/**
+ * 5) 问题发现/推荐：`/api/v1/user/question_recommendations`（官方 S3 额度 100/day）
+ * 归一化查询 key + 双层缓存（fresh 6h / stale 24h）+ Singleflight + Stale-If-Error 熔断保护。
+ */
 export async function questionRecommend(query: string, count = 10, opts?: ZhihuApiCallOptions): Promise<QuestionItem[]> {
-  const mode = opts?.fetchImpl ? "http" : backend(opts?.env);
-  if (mode === "none" || (mode === "cli" && opts?.skipCli)) {
-    return [];
-  }
   const clamped = Math.max(1, Math.min(20, Math.round(count)));
-  const normalizedQuery = query.trim();
-  return withRetry(async () => {
-    const queryParams: Record<string, string | number> = { Count: clamped };
-    if (normalizedQuery) queryParams.Query = normalizedQuery;
-    const env =
-      mode === "http"
-        ? await getJson<{ Items: QuestionItem[] }>("/api/v1/user/question_recommendations", queryParams, opts)
-        : (JSON.parse(
-            await runCli(
-              normalizedQuery
-                ? ["question", "recommend", "--query", normalizedQuery, "--count", String(clamped)]
-                : ["question", "recommend", "--count", String(clamped)],
-              ZHIHU_CLI_TIMEOUT_MS,
-              opts?.env,
-            ),
-          ) as Envelope<{ Items: QuestionItem[] }>);
-    return unwrap(env, "问题推荐").Items ?? [];
+  const trimmed = query.trim();
+  const normalizedKey = normalizeZhihuQuery(trimmed);
+
+  const res = await runCachedCapability<QuestionItem[]>({
+    capability: "question_discovery",
+    cacheKey: `question_discovery:count=${clamped}:q=${normalizedKey}`,
+    opts,
+    fetcher: async (mode) => {
+      const queryParams: Record<string, string | number> = { Count: clamped };
+      if (trimmed) queryParams.Query = trimmed;
+      const env =
+        mode === "http"
+          ? await getJson<{ Items: QuestionItem[] }>("/api/v1/user/question_recommendations", queryParams, opts)
+          : (JSON.parse(
+              await runCli(
+                trimmed
+                  ? ["question", "recommend", "--query", trimmed, "--count", String(clamped)]
+                  : ["question", "recommend", "--count", String(clamped)],
+                ZHIHU_CLI_TIMEOUT_MS,
+                opts?.env,
+              ),
+            ) as Envelope<{ Items: QuestionItem[] }>);
+      return unwrap(env, "问题推荐").Items ?? [];
+    },
+    isValidLive: (items) => Array.isArray(items) && items.length > 0,
+    fallback: () => [],
   });
+  return res.data;
 }
 
 function buildCapabilitySummaryBadge(liveCount: number, totalCount: number): string {
@@ -850,8 +1118,16 @@ const SUPPLEMENTAL_SEARCH_QUERIES: Record<string, string[]> = {
   CN: ["佛山 全屋定制 直采 避坑 经验", "国内 装修 水电 环保 避坑"],
 };
 
+function summarizeSources(sources: ZhihuCacheHitSource[]): ZhihuCacheHitSource {
+  if (sources.includes("stale_if_error")) return "stale_if_error";
+  if (sources.includes("live_fresh")) return "live_fresh";
+  if (sources.includes("l2_sqlite")) return "l2_sqlite";
+  if (sources.includes("l1_memory")) return "l1_memory";
+  return "offline_fallback";
+}
+
 /**
- * 首页知乎生态洞察聚合器：
+ * 首页知乎生态洞察聚合器（内置 Singleflight 防并发刷爆 + 双层持久化缓存状态透传）：
  * - 调用 `hotList()` 拉取知乎热榜并严格过滤出 score > 0 的家装/出海相关话题（绝不混入娱乐八卦热榜）；
  * - 若实时热榜相关话题不足 2 条，自动使用 `zhihu_search` 检索真实家装出海讨论补充并诚实标注来源；
  * - 调用 `globalSearch()` 核验跨境官方合规锚点（新加坡 IRAS 9% GST / HDB 装修许可 / 美国 CPSC STURDY Act）。
@@ -861,43 +1137,50 @@ export async function getZhihuEcosystemInsights(
   opts?: ZhihuApiCallOptions,
 ): Promise<ZhihuEcosystemInsights> {
   const normalizedCountry = /^[A-Za-z]{2}$/.test(country.trim()) ? country.trim().toUpperCase() : "SG";
-  const fetchedAt = new Date().toISOString();
+  const singleflightKey = `insights:${normalizedCountry}`;
+  if (!opts?.bypassCache && inFlightInsights.has(singleflightKey)) {
+    return inFlightInsights.get(singleflightKey)!;
+  }
 
-  // 1) Hot List topic extraction & strict relevance filtering (score > 0 only in live mode!)
-  const rawHot = await hotList(20, opts);
-  const hotIsLive = rawHot.length > 0 && rawHot.every((x) => !x.IsOfflineFallback);
-  let searchSupplementLive = false;
+  const run = (async (): Promise<ZhihuEcosystemInsights> => {
+    const now = opts?.now ?? Date.now();
+    const fetchedAt = new Date(now).toISOString();
 
-  let hotTopics: ZhihuHotTopicCard[] = [];
-  if (hotIsLive) {
-    const relevantLiveHot = rawHot
-      .map((item, idx) => {
-        const { score, tag } = scoreHotItem(item);
-        return { item, idx, score, tag };
-      })
-      .filter((entry) => entry.score > 0)
-      .sort((a, b) => b.score - a.score || a.idx - b.idx);
+    // 1) Hot List topic extraction & strict relevance filtering (score > 0 only in live mode!)
+    const hotRes = await hotListWithMeta(20, opts);
+    const rawHot = hotRes.data;
+    const hotIsLive = hotRes.isLive && rawHot.length > 0 && rawHot.every((x) => !x.IsOfflineFallback);
+    let searchSupplementLive = false;
 
-    hotTopics = relevantLiveHot.slice(0, 4).map((entry, idx) => ({
-      rank: idx + 1,
-      title: stripHtml(entry.item.Title),
-      summary: stripHtml(entry.item.Summary || "知乎热榜家装相关实时讨论，点击查看社区原文与高赞观点。").slice(0, 110),
-      url: entry.item.Url || "https://www.zhihu.com/hot",
-      tag: entry.tag,
-      sourceLabel: "知乎热榜 · 家装相关",
-      relevanceScore: entry.score,
-      mode: "live" as const,
-    }));
+    let hotTopics: ZhihuHotTopicCard[] = [];
+    if (hotIsLive) {
+      const relevantLiveHot = rawHot
+        .map((item, idx) => {
+          const { score, tag } = scoreHotItem(item);
+          return { item, idx, score, tag };
+        })
+        .filter((entry) => entry.score > 0)
+        .sort((a, b) => b.score - a.score || a.idx - b.idx);
 
-    // If < 2 live hot-list items are relevant to renovation/export, supplement via live zhihu_search
-    if (hotTopics.length < 2) {
-      const seenUrls = new Set(hotTopics.map((t) => t.url));
-      const queries = SUPPLEMENTAL_SEARCH_QUERIES[normalizedCountry] ?? SUPPLEMENTAL_SEARCH_QUERIES.SG;
-      for (const q of queries) {
-        if (hotTopics.length >= 4) break;
-        try {
-          const results = await zhihuSearch(q, 6, opts);
-          for (const item of results) {
+      hotTopics = relevantLiveHot.slice(0, 4).map((entry, idx) => ({
+        rank: idx + 1,
+        title: stripHtml(entry.item.Title),
+        summary: stripHtml(entry.item.Summary || "知乎热榜家装相关实时讨论，点击查看社区原文与高赞观点。").slice(0, 110),
+        url: entry.item.Url || "https://www.zhihu.com/hot",
+        tag: entry.tag,
+        sourceLabel: "知乎热榜 · 家装相关",
+        relevanceScore: entry.score,
+        mode: "live" as const,
+      }));
+
+      // If < 2 live hot-list items are relevant to renovation/export, supplement via live zhihu_search
+      if (hotTopics.length < 2) {
+        const seenUrls = new Set(hotTopics.map((t) => t.url));
+        const queries = SUPPLEMENTAL_SEARCH_QUERIES[normalizedCountry] ?? SUPPLEMENTAL_SEARCH_QUERIES.SG;
+        for (const q of queries) {
+          if (hotTopics.length >= 4) break;
+          const searchRes = await zhihuSearchWithMeta(q, 6, opts);
+          for (const item of searchRes.data) {
             if (hotTopics.length >= 4) break;
             const title = stripHtml(item.Title || "").replace(/\s*-\s*知乎$/, "");
             const summary = stripHtml(item.ContentText || "").slice(0, 110);
@@ -917,21 +1200,33 @@ export async function getZhihuEcosystemInsights(
               mode: "live",
             });
           }
-        } catch {
-          // Graceful skip if search supplement fails
         }
       }
-    }
 
-    // If still empty after live hot_list + search supplement, fall back to clearly labeled offline benchmarks (NEVER 0-score celebrity topics)
-    if (hotTopics.length === 0) {
-      hotTopics = OFFLINE_HOT_BENCHMARKS.slice(0, 4).map((item, idx) => {
+      // If still empty after live hot_list + search supplement, fall back to clearly labeled offline benchmarks
+      if (hotTopics.length === 0) {
+        hotTopics = OFFLINE_HOT_BENCHMARKS.slice(0, 4).map((item, idx) => {
+          const { score, tag } = scoreHotItem(item);
+          return {
+            rank: idx + 1,
+            title: stripHtml(item.Title),
+            summary: stripHtml(item.Summary).slice(0, 110),
+            url: item.Url,
+            tag,
+            sourceLabel: "离线基准样本 · 家装出海",
+            relevanceScore: score,
+            mode: "offline_fallback" as const,
+          };
+        });
+      }
+    } else {
+      hotTopics = rawHot.slice(0, 4).map((item, idx) => {
         const { score, tag } = scoreHotItem(item);
         return {
           rank: idx + 1,
           title: stripHtml(item.Title),
           summary: stripHtml(item.Summary).slice(0, 110),
-          url: item.Url,
+          url: item.Url || "https://www.zhihu.com/hot",
           tag,
           sourceLabel: "离线基准样本 · 家装出海",
           relevanceScore: score,
@@ -939,71 +1234,92 @@ export async function getZhihuEcosystemInsights(
         };
       });
     }
-  } else {
-    hotTopics = rawHot.slice(0, 4).map((item, idx) => {
-      const { score, tag } = scoreHotItem(item);
-      return {
-        rank: idx + 1,
-        title: stripHtml(item.Title),
-        summary: stripHtml(item.Summary).slice(0, 110),
-        url: item.Url || "https://www.zhihu.com/hot",
-        tag,
-        sourceLabel: "离线基准样本 · 家装出海",
-        relevanceScore: score,
-        mode: "offline_fallback" as const,
-      };
+
+    // 2) Global Search regulatory verification (prioritize selected country first, always covering SG + US anchors)
+    const orderedSpecs = [...REGULATORY_ANCHOR_SPECS].sort((a, b) => {
+      const aMatch = a.country === normalizedCountry ? 1 : 0;
+      const bMatch = b.country === normalizedCountry ? 1 : 0;
+      return bMatch - aMatch;
+    });
+
+    const globalSources: ZhihuCacheHitSource[] = [];
+    const globalChecks: GlobalRegulatoryCheck[] = await Promise.all(
+      orderedSpecs.map(async (spec) => {
+        const res = await globalSearchWithMeta(spec.query, 2, opts);
+        globalSources.push(res.source);
+        const top = res.data[0];
+        const isLive = Boolean(res.isLive && top && !top.IsOfflineFallback);
+        return {
+          id: spec.id,
+          code: spec.code,
+          country: spec.country,
+          title: isLive && top.Title ? `${spec.title} · ${top.Title}`.slice(0, 96) : spec.title,
+          snippet: (isLive && top.Snippet ? top.Snippet : spec.fallbackSnippet).slice(0, 220),
+          sourceName: isLive && top.Source ? top.Source : spec.fallbackSourceName,
+          sourceUrl: isLive && top.Url ? top.Url : spec.fallbackSourceUrl,
+          verifiedAt: fetchedAt,
+          mode: isLive ? "live" : "offline_fallback",
+          statusLabel: isLive ? LIVE_GLOBAL_STATUS_LABEL : OFFLINE_GLOBAL_STATUS_LABEL,
+        };
+      }),
+    );
+
+    const globalIsLive = globalChecks.some((c) => c.mode === "live");
+    const anyLive = hotIsLive || searchSupplementLive || globalIsLive;
+    const mode: "live" | "offline_fallback" = anyLive ? "live" : "offline_fallback";
+
+    const configuredLive = backend(opts?.env) !== "none";
+    const effectiveCapabilities = getZhihuCapabilitiesSummary(opts?.env, {
+      hot_list: hotIsLive,
+      global_search: globalIsLive,
+      zhihu_search: searchSupplementLive || (configuredLive && anyLive),
+      zhida: configuredLive && anyLive && !getZhidaBudgetStatus(opts?.env, now).exhausted,
+    });
+
+    const globalSearchSource = summarizeSources(globalSources);
+    const overallSource = summarizeSources([hotRes.source, globalSearchSource]);
+    const allCaps: ZhihuCacheCapability[] = [
+      "hot_list",
+      "zhihu_search",
+      "global_search",
+      "zhida",
+      "question_discovery",
+    ];
+    const cooldownCapabilities = allCaps.filter((c) => getZhihuCooldownStatus(c, now).active);
+
+    const modeNotice =
+      overallSource === "stale_if_error"
+        ? "上游限流或异常冷却中，已命中 L2 SQLite 最近一次真实知乎缓存（Stale-If-Error 保护，未消耗新配额）"
+        : mode === "live"
+          ? "已连接知乎开放平台实时接口（L1 内存 + L2 SQLite 持久化双层缓存：热榜 2h/24h · 检索 6h/48h · 全网 7d/30d）"
+          : OFFLINE_GLOBAL_STATUS_LABEL;
+
+    return {
+      country: normalizedCountry,
+      capabilities: effectiveCapabilities,
+      hotTopics,
+      globalChecks,
+      mode,
+      modeNotice,
+      cacheStatus: {
+        source: overallSource,
+        hotListSource: hotRes.source,
+        globalSearchSource,
+        cooldownCapabilities,
+        ttlPolicy: ZHIHU_TTL_POLICY_LABELS,
+      },
+      fetchedAt,
+    };
+  })();
+
+  if (!opts?.bypassCache) {
+    inFlightInsights.set(singleflightKey, run);
+    run.finally(() => {
+      if (inFlightInsights.get(singleflightKey) === run) {
+        inFlightInsights.delete(singleflightKey);
+      }
     });
   }
 
-  // 2) Global Search regulatory verification (prioritize selected country first, always covering SG + US anchors)
-  const orderedSpecs = [...REGULATORY_ANCHOR_SPECS].sort((a, b) => {
-    const aMatch = a.country === normalizedCountry ? 1 : 0;
-    const bMatch = b.country === normalizedCountry ? 1 : 0;
-    return bMatch - aMatch;
-  });
-
-  const globalChecks: GlobalRegulatoryCheck[] = await Promise.all(
-    orderedSpecs.map(async (spec) => {
-      const results = await globalSearch(spec.query, 2, opts);
-      const top = results[0];
-      const isLive = Boolean(top && !top.IsOfflineFallback);
-      return {
-        id: spec.id,
-        code: spec.code,
-        country: spec.country,
-        title: isLive && top.Title ? `${spec.title} · ${top.Title}`.slice(0, 96) : spec.title,
-        snippet: (isLive && top.Snippet ? top.Snippet : spec.fallbackSnippet).slice(0, 220),
-        sourceName: isLive && top.Source ? top.Source : spec.fallbackSourceName,
-        sourceUrl: isLive && top.Url ? top.Url : spec.fallbackSourceUrl,
-        verifiedAt: fetchedAt,
-        mode: isLive ? "live" : "offline_fallback",
-        statusLabel: isLive ? LIVE_GLOBAL_STATUS_LABEL : OFFLINE_GLOBAL_STATUS_LABEL,
-      };
-    }),
-  );
-
-  const globalIsLive = globalChecks.some((c) => c.mode === "live");
-  const anyLive = hotIsLive || searchSupplementLive || globalIsLive;
-  const mode: "live" | "offline_fallback" = anyLive ? "live" : "offline_fallback";
-
-  const configuredLive = backend(opts?.env) !== "none";
-  const effectiveCapabilities = getZhihuCapabilitiesSummary(opts?.env, {
-    hot_list: hotIsLive,
-    global_search: globalIsLive,
-    zhihu_search: searchSupplementLive || (configuredLive && anyLive),
-    zhida: configuredLive && anyLive && !getZhidaBudgetStatus(opts?.env).exhausted,
-  });
-
-  return {
-    country: normalizedCountry,
-    capabilities: effectiveCapabilities,
-    hotTopics,
-    globalChecks,
-    mode,
-    modeNotice:
-      mode === "live"
-        ? "已连接知乎开放平台实时接口（热榜 30 分钟缓存 · 全网搜索 7 天缓存）"
-        : OFFLINE_GLOBAL_STATUS_LABEL,
-    fetchedAt,
-  };
+  return run;
 }

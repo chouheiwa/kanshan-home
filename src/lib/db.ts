@@ -275,6 +275,21 @@ const MIGRATIONS: ((db: DatabaseSync) => void)[] = [
     if (!userCols.has("headline")) db.exec("ALTER TABLE users ADD COLUMN headline TEXT;");
     db.exec("CREATE INDEX IF NOT EXISTS users_zhihu_hash_id ON users (zhihu_hash_id) WHERE zhihu_hash_id IS NOT NULL;");
   },
+  // 18：知乎开放平台双层持久化缓存表（L2 SQLite，按配额分级 fresh TTL + stale_until 容灾，服务重启不丢失）
+  (db) => {
+    db.exec(`
+      CREATE TABLE IF NOT EXISTS zhihu_api_cache (
+        cache_key TEXT PRIMARY KEY,
+        capability TEXT NOT NULL,
+        payload_json TEXT NOT NULL,
+        fetched_at INTEGER NOT NULL,
+        expires_at INTEGER NOT NULL,
+        stale_until INTEGER NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS zhihu_api_cache_capability ON zhihu_api_cache (capability, expires_at);
+      CREATE INDEX IF NOT EXISTS zhihu_api_cache_stale ON zhihu_api_cache (stale_until);
+    `);
+  },
 ];
 
 /** 当前数据库版本（迁移的个数） */
