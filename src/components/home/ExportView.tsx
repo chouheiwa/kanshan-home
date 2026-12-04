@@ -10,6 +10,7 @@ import { CLASS_LABEL } from "@/lib/home/electric/labels";
 import { electricalPlan } from "@/lib/home/electric/plan";
 import { heatingPlan } from "@/lib/home/heating"; // Stage 7
 import { resolveMepOrigins } from "@/lib/home/mep/origins";
+import { WIFI_TOPOLOGY_META } from "@/lib/home/mep/wifiHeatmap";
 import { buildMepBom } from "@/lib/home/mepBom";
 import { plumbingPlan } from "@/lib/home/plumbing/plan";
 import { computeThemeCostBreakdown } from "@/lib/home/themes/apply";
@@ -710,6 +711,14 @@ export default async function ExportView({ d, langParam, mode, shareToken: token
           <span>
             {t("mepSmart")}: <b>{smartLabel(mepElec.settings.smartLevel)}</b>
           </span>
+          {mepElec.wifi && (
+            <span data-testid="export-mep-wifi-meta">
+              {lang === "en" ? "Wi-Fi Networking" : lang === "ja" ? "全館Wi-Fi" : "全屋组网"}:{" "}
+              <b>
+                {WIFI_TOPOLOGY_META[mepElec.wifi.topology].title[lang]} · 5GHz {mepElec.wifi.overallCoveragePct}% ({mepElec.wifi.nodes.length}{lang === "en" ? " nodes" : "台"})
+              </b>
+            </span>
+          )}
           <span>
             {t("mepEstTotal")}:{" "}
             <b>
@@ -718,6 +727,30 @@ export default async function ExportView({ d, langParam, mode, shareToken: token
             <span className="muted tiny">({local(wholeHome.mepLocal)})</span>
           </span>
         </div>
+
+        {/* Whole-Home 5GHz Networking & Weak-Current Box Handover Summary */}
+        {mepElec.wifi && (
+          <div className="ex-wifi-handover" data-testid="export-mep-wifi-handover">
+            <div className="ex-wifi-head">
+              <strong>
+                📶 {lang === "en" ? "Whole-Home 5GHz Networking & Weak-Current Box Handover" : lang === "ja" ? "全館 5GHz Wi-Fi 配線・弱電ボックス仕様" : "全屋 5GHz 组网与弱电箱预留交底"}
+              </strong>
+              <span className="chip">
+                {WIFI_TOPOLOGY_META[mepElec.wifi.topology].title[lang]} · {mepElec.wifi.overallCoveragePct}%
+              </span>
+            </div>
+            <p className="muted small" style={{ margin: "4px 0 8px" }}>
+              {mepElec.wifi.weakBoxSpec.summary[lang]} · {mepElec.wifi.weakBoxSpec.tvWallTip[lang]}
+            </p>
+            <div className="ex-wifi-nodes">
+              {mepElec.wifi.nodes.map((n) => (
+                <span key={n.id} className="ex-wifi-node-chip">
+                  <b>{n.shortLabel[lang]}</b> · {n.roomName[lang]} ({n.backhaul === "fiber" ? "FTTR" : n.backhaul === "cat6a" ? "Cat6A" : "Main"})
+                </span>
+              ))}
+            </div>
+          </div>
+        )}
 
         {/* DB Circuit Schedule */}
         <h3 style={{ margin: "14px 0 8px", fontSize: 15 }}>{t("mepCircuitTitle")}</h3>

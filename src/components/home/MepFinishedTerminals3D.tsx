@@ -681,6 +681,37 @@ export const MepFinishedTerminals3D = memo(function MepFinishedTerminals3D({
       });
   }, [showCeiling, electrical.points, ceilingInfo, wallH]);
 
+  // 5b. Finished Wi-Fi Planner terminals (sleek 86 wall-plate APs / FTTR panels + ceiling PoE AP discs)
+  const wifiWallAps = useMemo(() => {
+    const nodes = electrical.wifi?.nodes ?? [];
+    const out: { id: string; pos: WallPlacement; isFiber: boolean }[] = [];
+    for (const n of nodes) {
+      if (n.kind !== "wall_ap" && !(n.kind === "fttr_sub" && n.y < 1.2)) continue;
+      const pos = resolveWallPlacement(wIdx, n.roomId, n.wallIndex, { x: n.x, z: n.z }, Math.max(0.28, n.y), 0.006);
+      if (pos) out.push({ id: n.id, pos, isFiber: n.backhaul === "fiber" });
+    }
+    return out;
+  }, [electrical.wifi, wIdx]);
+
+  const wifiCeilingAps = useMemo(() => {
+    if (!showCeiling) return [];
+    const nodes = electrical.wifi?.nodes ?? [];
+    const existingApRooms = new Set(
+      electrical.points.filter((pt) => pt.mount === "ceiling" && pt.device === "ap").map((pt) => pt.roomId),
+    );
+    return nodes
+      .filter((n) => (n.kind === "ceiling_ap" || (n.kind === "fttr_sub" && n.y >= 1.2)) && !existingApRooms.has(n.roomId))
+      .map((n) => {
+        const roomCeil = ceilingInfo.byRoom.get(n.roomId);
+        const mountY = roomCeil
+          ? roomCeil.config.style === "double_eyelid" || roomCeil.config.style === "cove"
+            ? ceilingInfo.slabH - 0.006
+            : roomCeil.clearHeight.mainClearHeightM - 0.006
+          : wallH - 0.006;
+        return { node: n, mountY };
+      });
+  }, [showCeiling, electrical.wifi, electrical.points, ceilingInfo, wallH]);
+
   // 6. Conflict warning markers
   const conflictMarkers = useMemo(() => {
     if (!conflicts.length) return [];
@@ -928,6 +959,26 @@ export const MepFinishedTerminals3D = memo(function MepFinishedTerminals3D({
               </group>
             );
           })}
+          {/* Slim 86-Type Wall-Plate PoE APs & FTTR Optical Sub-APs (from Whole-Home Networking Planner) */}
+          {wifiWallAps.map((ap) => {
+            if (ap.pos.y + 0.05 > effectiveH) return null;
+            return (
+              <group
+                key={`wifi-wall-ap-${ap.id}`}
+                name={`mep-finished-wifi-ap-${ap.id}`}
+                position={[ap.pos.x, ap.pos.y, ap.pos.z]}
+                rotation={[0, ap.pos.rotY, 0]}
+                userData={{ mepWallFade: getWallFadeMeta(ap.pos.wall) }}
+              >
+                <mesh geometry={geo.plate86} material={mat.acWhite} castShadow receiveShadow />
+                <mesh geometry={geo.bezel86} material={mat.plateBezel} position={[0, 0, 0.0045]} />
+                {/* Status LED strip (cyan for FTTR / PoE AP) + bottom RJ45 pass-through */}
+                <mesh geometry={geo.ledBar} material={ap.isFiber ? mat.cyanLed : mat.smartLed} position={[0, 0.024, 0.007]} />
+                <mesh geometry={geo.rj45Port} material={mat.slotDark} position={[0, -0.022, 0.0065]} />
+              </group>
+            );
+          })}
+
           {/* Subtle Amber Warning Rings at Blocked Outlet Positions */}
           {conflictMarkers.length > 0 && (
             <group name="mep-conflict-badges">
@@ -1013,6 +1064,14 @@ export const MepFinishedTerminals3D = memo(function MepFinishedTerminals3D({
               </group>
             );
           })}
+
+          {/* Sleek White Circular Ceiling PoE AP / FTTR Discs (Whole-Home Networking Planner) */}
+          {wifiCeilingAps.map(({ node, mountY }) => (
+            <group key={`wifi-ceil-ap-${node.id}`} name={`mep-finished-wifi-ceil-${node.id}`} position={[node.x, mountY - 0.012, node.z]}>
+              <mesh geometry={geo.apDisc} material={mat.acWhite} />
+              <mesh geometry={geo.apRing} material={mat.cyanLed} position={[0, -0.013, 0]} rotation={[Math.PI / 2, 0, 0]} />
+            </group>
+          ))}
         </group>
       )}
     </group>

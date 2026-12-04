@@ -5,13 +5,23 @@ import { findMarket } from "../markets";
 import { mergeHeatingSettings } from "../heating/layout";
 import { resolveMepStandard } from "../mep/standards";
 import {
-  AC_TYPES, INSTALL_METHODS, KITCHEN_APPLIANCES, LAUNDRY_APPLIANCES, MEP_REGION_CODES, ROUTING_MODES, SMART_LEVELS, SMART_PROTOCOLS, WATER_HEATERS,
-  type ElectricSettings, type Floorplan, type KitchenAppliance, type LaundryAppliance, type MepRegionCode, type RoutingMode,
+  AC_TYPES, INSTALL_METHODS, KITCHEN_APPLIANCES, LAUNDRY_APPLIANCES, MEP_REGION_CODES, ROUTING_MODES, SMART_LEVELS, SMART_PROTOCOLS, WATER_HEATERS, WIFI_TOPOLOGIES,
+  type ElectricSettings, type Floorplan, type KitchenAppliance, type LaundryAppliance, type MepRegionCode, type RoutingMode, type WifiTopology,
 } from "../types";
 
 export const DEFAULT_CEILING_H = 2.6;
 export const DEFAULT_FLOOR_RAISE_MM = 80;
 export const DEFAULT_ROUTING_MODE: RoutingMode = "water_top_elec_floor";
+
+/** 按户型面积与楼层数自动推荐默认全屋组网拓扑（小户型 <65㎡ 单主路由 / 常规三房 65–134㎡ 有线 Mesh / 大平层≥135㎡或多层别墅 AC+PoE AP） */
+export function defaultWifiTopology(fp?: Floorplan, totalLevels = 1): WifiTopology {
+  if (totalLevels > 1) return "ac_poe_ap";
+  if (!fp) return "wired_mesh";
+  const area = fp.rooms.reduce((sum, r) => sum + (Number.isFinite(r.area) ? r.area : 0), 0);
+  if (area >= 135) return "ac_poe_ap";
+  if (area > 0 && area < 65) return "single_router";
+  return "wired_mesh";
+}
 
 /** 按房屋所在司法辖区自动匹配合规水电默认工艺（新加坡默认明线槽/全走顶，日本默认吊顶空腔，中国大陆默认水走顶电走地） */
 export function defaultElectric(market: string, mepStandard?: MepRegionCode): ElectricSettings {
@@ -39,11 +49,12 @@ export type ResolvedElectric = ElectricSettings & {
   acType: (typeof AC_TYPES)[number];
   protocol: (typeof SMART_PROTOCOLS)[number];
   routingMode: RoutingMode;
+  wifiTopology: WifiTopology;
   floorRaiseMm: number;
 };
 
 /** 计算时用的完整设置：补默认值、丢掉户型里已经不存在的房间 */
-export function resolveElectric(settings: ElectricSettings | undefined, fp: Floorplan, market: string): ResolvedElectric {
+export function resolveElectric(settings: ElectricSettings | undefined, fp: Floorplan, market: string, totalLevels = 1): ResolvedElectric {
   const defaults = defaultElectric(market, settings?.mepStandard);
   const s = { ...defaults, ...settings };
   const ids = new Set(fp.rooms.map((r) => r.id));
@@ -55,6 +66,7 @@ export function resolveElectric(settings: ElectricSettings | undefined, fp: Floo
     acType: s.acType ?? "split",
     protocol: s.protocol ?? "wifi",
     routingMode: s.routingMode ?? defaults.routingMode ?? DEFAULT_ROUTING_MODE,
+    wifiTopology: s.wifiTopology ?? defaultWifiTopology(fp, totalLevels),
     floorRaiseMm: s.floorRaiseMm ?? DEFAULT_FLOOR_RAISE_MM,
     shelterRoomId,
   };
@@ -89,6 +101,10 @@ export function mergeElectric(base: ElectricSettings | undefined, input: unknown
   if (raw.laundry !== undefined) out.laundry = pickAll<LaundryAppliance>(LAUNDRY_APPLIANCES, raw.laundry, "laundry");
   if (raw.install !== undefined) out.install = pick(INSTALL_METHODS, raw.install, "install");
   if (raw.routingMode !== undefined) out.routingMode = pick(ROUTING_MODES, raw.routingMode, "routingMode");
+  if (raw.wifiTopology !== undefined) {
+    if (cleared("wifiTopology")) delete out.wifiTopology;
+    else out.wifiTopology = pick(WIFI_TOPOLOGIES, raw.wifiTopology, "wifiTopology");
+  }
   if (raw.mepStandard !== undefined) {
     if (cleared("mepStandard")) delete out.mepStandard;
     else out.mepStandard = pick(MEP_REGION_CODES, raw.mepStandard, "mepStandard");

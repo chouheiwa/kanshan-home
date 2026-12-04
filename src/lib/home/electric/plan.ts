@@ -11,6 +11,7 @@ import {
 } from "../mep/crossings";
 import { resolveMepOrigins, type ResolvedOrigin } from "../mep/origins";
 import { resolveMepStandard, type MepRegionalStandard, type MepSocketTopology } from "../mep/standards";
+import { computeWifiCoverage, type WifiCoverageResult } from "../mep/wifiHeatmap";
 import type { CatalogItem, ElectricSettings, Floorplan, I18n, MepRegionCode, Placement, UtilityPoint } from "../types";
 import { groupCircuits, sizeCircuit, type Sizing } from "./circuits";
 import { CEILING_FIXTURE_DROP_M, electricPoints, type ElecPoint } from "./fixtures";
@@ -69,6 +70,7 @@ export type ElectricalPlan = {
   circuits: Circuit[];
   dataRoute?: LowVoltageRoute;
   wireless?: WirelessCoverage;
+  wifi: WifiCoverageResult;
   refrigerant?: RefrigerantRun;
   crossings: MepCrossing[];
   risers: MepVerticalRiser[];
@@ -164,7 +166,9 @@ export function electricalPlan(input: PlanInput): ElectricalPlan {
   const effectiveSettingsInput = effectiveRegionCode
     ? { ...input.settings, mepStandard: effectiveRegionCode } as ElectricSettings
     : input.settings;
-  const s = resolveElectric(effectiveSettingsInput, fp, effectiveRegionCode ?? market);
+  const totalLevels = Math.max(1, levels?.levels?.length ?? 1);
+  const activeLevelIndex = levels?.activeLevelIndex ?? 0;
+  const s = resolveElectric(effectiveSettingsInput, fp, effectiveRegionCode ?? market, totalLevels);
   const voltage = standard.nominalVoltageV;
   const idx = wallIndex(fp);
   const { points, skipped, shower } = electricPoints(fp, placements, lookup, s, idx);
@@ -713,6 +717,7 @@ export function electricalPlan(input: PlanInput): ElectricalPlan {
   }
 
   // ---------- 材料：一管一回路；电线按火、零、地三根算 ----------
+  const wifi = computeWifiCoverage(fp, s, activeLevelIndex, totalLevels, input.utilityPoints);
   const cableM: Record<string, number> = {};
   for (const c of circuits) cableM[String(c.cableMm2)] = r1((cableM[String(c.cableMm2)] ?? 0) + c.lengthM * 3);
   return {
@@ -729,6 +734,7 @@ export function electricalPlan(input: PlanInput): ElectricalPlan {
     circuits,
     dataRoute,
     wireless,
+    wifi,
     refrigerant,
     crossings,
     risers,

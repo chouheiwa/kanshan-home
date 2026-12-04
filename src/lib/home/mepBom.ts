@@ -330,6 +330,59 @@ export function buildMepBom(opts: {
       );
     }
 
+    // Whole-home 5GHz networking hardware & backhaul cabling allowance (EL-WIFI)
+    const wifiTopo = el.wifi?.topology ?? el.settings.wifiTopology ?? "wired_mesh";
+    const wifiNodes = el.wifi?.nodes.length ?? (wifiTopo === "single_router" ? 1 : wifiTopo === "wired_mesh" ? 3 : 4);
+    const wifiBackhaulM = el.wifi?.totalBackhaulM ?? 0;
+    const wifiLevels = Math.max(1, el.wifi?.totalLevels ?? 1);
+    const scaledNodes = wifiTopo === "single_router" ? 1 : Math.max(wifiNodes, wifiNodes * wifiLevels);
+    if (wifiTopo === "single_router") {
+      add(
+        "electrical",
+        "EL-WIFI",
+        tr("Whole-home networking: Single Wi-Fi 6/7 router baseline (1 node)", "全屋组网：单主路由基础方案（1 台 Wi-Fi 6/7 主路由）", "全屋組網：單主路由基礎方案（1 台主路由）", "全館ネットワーク：単体Wi-Fi 6/7ルーター（1台）"),
+        1,
+        "lot",
+        [450, 850],
+        0.15,
+        tr("1 main router at weak-current / TV hub (baseline comparison; far bedrooms may experience 5GHz attenuation).", "弱电箱/客厅单主路由基准方案，穿承重墙后远端房间可能出现 5GHz 信号衰减。", "客廳單主路由基準方案。", "単体ルーター基準構成。"),
+      );
+    } else if (wifiTopo === "wired_mesh") {
+      const sats = Math.max(1, scaledNodes - 1);
+      add(
+        "electrical",
+        "EL-WIFI",
+        tr(`Whole-home networking: Wired Cat6A Mesh kit (${scaledNodes} nodes, ${wifiBackhaulM} m backhaul)`, `全屋组网：有线回程 Mesh 套装（${scaledNodes} 节点 · 含 ${wifiBackhaulM} m Cat6A 回程）`, `全屋組網：有線回程 Mesh 套裝（${scaledNodes} 節點）`, `全館ネットワーク：有線バックホールMesh（${scaledNodes}台・Cat6A ${wifiBackhaulM}m）`),
+        1,
+        "lot",
+        [1350 + sats * 680 + Math.round(wifiBackhaulM * 14), 2200 + sats * 1050 + Math.round(wifiBackhaulM * 22)],
+        0.3,
+        tr(`Main router + ${sats} wired Cat6A backhaul Mesh satellite(s) + 400×300mm weak-current box reserve.`, `含主路由 + ${sats} 台 Cat6A 有线回程子节点、超六类回程布线及弱电箱散热供电预留。`, `含主路由 + ${sats} 台有線回程子節點及超六類布線。`, `親機＋有線バックホール子機${sats}台・Cat6A配線一式。`),
+      );
+    } else if (wifiTopo === "ac_poe_ap") {
+      add(
+        "electrical",
+        "EL-WIFI",
+        tr(`Whole-home networking: AC + PoE Ceiling/86 Wall APs (${scaledNodes} APs, 802.11k/v/r)`, `全屋组网：AC 路由 + PoE 吸顶/86 面板 AP 隐形旗舰（${scaledNodes} 台 AP · ${wifiBackhaulM} m Cat6A）`, `全屋組網：AC + PoE 吸頂/86 面板 AP（${scaledNodes} 台 AP）`, `全館ネットワーク：AC＋PoE天井/86壁面AP（${scaledNodes}台・802.11k/v/r）`),
+        1,
+        "lot",
+        [2400 + scaledNodes * 720 + Math.round(wifiBackhaulM * 18), 3800 + scaledNodes * 1150 + Math.round(wifiBackhaulM * 28)],
+        0.35,
+        tr(`Concealed PoE AC router in weak-current box + ${scaledNodes} ceiling/wall-plate PoE APs + Cat6A star cabling for seamless roaming.`, `含弱电箱内藏 PoE AC 主机、${scaledNodes} 台吸顶/86 面板 PoE AP、Cat6A 屏蔽星型布线与无缝漫游调试。`, `含 PoE AC 主機、${scaledNodes} 台吸頂/面板 AP 與 Cat6A 星型布線。`, `弱電盤PoE AC＋${scaledNodes}台AP＋Cat6Aスター配線一式。`),
+      );
+    } else {
+      add(
+        "electrical",
+        "EL-WIFI",
+        tr(`Whole-home networking: FTTR All-Optical Fiber-to-the-Room (${scaledNodes} optical APs)`, `全屋组网：FTTR 全光千兆光纤到房（1 主光猫 + ${scaledNodes} 台从光猫 · ${wifiBackhaulM} m 隐形光纤）`, `全屋組網：FTTR 全光光纖到房（${scaledNodes} 台從光貓）`, `全館ネットワーク：FTTR全光ファイバー各室配線（子機${scaledNodes}台）`),
+        1,
+        "lot",
+        [3600 + scaledNodes * 950 + Math.round(wifiBackhaulM * 24), 5600 + scaledNodes * 1450 + Math.round(wifiBackhaulM * 36)],
+        0.4,
+        tr(`Main optical gateway + 1:4/1:8 splitter + ${scaledNodes} optical sub-APs via invisible G.657B3 fiber (zero concrete/slab bottleneck).`, `含 FTTR 主光猫、分光器、${scaledNodes} 台面板/吸顶从光猫及隐形光纤熔接调试，跨承重墙/多层零损耗。`, `含 FTTR 主光貓、分光器及 ${scaledNodes} 台從光貓隱形光纖施工。`, `FTTR主光ゲートウェイ・分岐器・子機${scaledNodes}台・透明光ファイバー施工一式。`),
+      );
+    }
+
     // Smart-home hardware & control bus tier delta
     if (smartLevel === "ready") {
       const qty = Math.max(t.neutralSwitches, 4);

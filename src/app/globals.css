@@ -15277,3 +15277,436 @@ picture.kanshan { display: contents; }
     display: none;
   }
 }
+
+
+/* ============================================================================
+ * Item #139: Whole-Home Networking Planner & 3D 5GHz Wi-Fi Signal Heatmap
+ * Modern Kujiale/Coohom pure-white (#FFFFFF / #F5F6F8), charcoal #111827,
+ * Zhihu Blue (#0066FF / #2563EB), semantic emerald/amber/red signal palette.
+ * ========================================================================== */
+.mep-header-actions {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.wifi-planner-card {
+  display: grid;
+  gap: 10px;
+  background: #ffffff;
+  border: 1px solid #e5e7eb;
+}
+
+.wifi-topo-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.wifi-topo-btn {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  min-width: 0;
+  padding: 8px 10px;
+  border-radius: 10px;
+  border: 1px solid #e5e7eb;
+  background: #f5f6f8;
+  color: #111827;
+  text-align: left;
+  cursor: pointer;
+  transition: background 0.15s ease, border-color 0.15s ease, box-shadow 0.15s ease, color 0.15s ease;
+}
+
+.wifi-topo-btn:hover:not(:disabled):not(.on) {
+  border-color: #2563eb;
+  background: #eff6ff;
+}
+
+.wifi-topo-btn.on {
+  background: #0066ff;
+  border-color: #0066ff;
+  color: #ffffff;
+  box-shadow: 0 4px 12px rgba(0, 102, 255, 0.22);
+}
+
+.wifi-topo-btn.on:hover:not(:disabled) {
+  background: #0055dd;
+  border-color: #0055dd;
+  color: #ffffff;
+}
+
+.wifi-topo-btn:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.wifi-topo-name {
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.25;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.wifi-topo-badge {
+  font-size: 10px;
+  color: #6b7280;
+  line-height: 1.2;
+}
+
+.wifi-topo-btn.on .wifi-topo-badge {
+  color: #dbeafe;
+}
+
+.wifi-topo-desc {
+  margin: 0;
+  line-height: 1.45;
+  color: #4b5563;
+}
+
+.wifi-kpi-strip {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.wifi-kpi-strip > div {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+  padding: 7px 8px;
+  border-radius: 10px;
+  background: #f5f6f8;
+  border: 1px solid #e5e7eb;
+}
+
+.wifi-kpi-strip span {
+  font-size: 10px;
+  color: #6b7280;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.wifi-kpi-strip strong {
+  font-size: 13px;
+  font-weight: 700;
+  color: #111827;
+  font-family: var(--num);
+}
+
+.wifi-upgrade-cta {
+  width: 100%;
+  padding: 9px 12px;
+  border-radius: 10px;
+  border: 0;
+  background: linear-gradient(135deg, #0066ff 0%, #2563eb 100%);
+  color: #ffffff;
+  font-size: 12.5px;
+  font-weight: 600;
+  line-height: 1.35;
+  cursor: pointer;
+  box-shadow: 0 4px 14px rgba(0, 102, 255, 0.25);
+  transition: transform 0.12s ease, filter 0.15s ease;
+}
+
+.wifi-upgrade-cta:hover:not(:disabled) {
+  filter: brightness(1.06);
+  transform: translateY(-1px);
+}
+
+.wifi-upgrade-cta:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.wifi-room-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.wifi-ramp-dots {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.wifi-ramp-dots i {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+}
+
+.wifi-room-list {
+  display: grid;
+  gap: 5px;
+  max-height: 240px;
+  overflow-y: auto;
+  padding-right: 2px;
+}
+
+.wifi-room-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  min-width: 0;
+  padding: 7px 9px;
+  border-radius: 9px;
+  border: 1px solid #e5e7eb;
+  background: #ffffff;
+  color: #111827;
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 0.14s ease, background 0.14s ease;
+}
+
+.wifi-room-row:hover {
+  border-color: #2563eb;
+  background: #f8fafc;
+}
+
+.wifi-room-row.is-active {
+  border-color: #0066ff;
+  background: #eff6ff;
+  box-shadow: 0 0 0 1px rgba(0, 102, 255, 0.15);
+}
+
+.wifi-room-row.dead {
+  border-left: 3px solid #ef4444;
+}
+
+.wifi-room-row.fair {
+  border-left: 3px solid #f59e0b;
+}
+
+.wifi-room-row.excellent {
+  border-left: 3px solid #10b981;
+}
+
+.wifi-room-main {
+  display: grid;
+  gap: 1px;
+  min-width: 0;
+  flex: 1;
+}
+
+.wifi-room-main strong {
+  font-size: 12px;
+  font-weight: 600;
+  color: #111827;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.wifi-room-main span {
+  font-size: 10.5px;
+  color: #6b7280;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.wifi-dbm-badge {
+  flex-shrink: 0;
+  font-size: 11px;
+  font-weight: 600;
+  font-family: var(--num);
+  padding: 3px 8px;
+  border-radius: 999px;
+  white-space: nowrap;
+}
+
+.wifi-dbm-badge.excellent {
+  background: #ecfdf5;
+  color: #047857;
+  border: 1px solid #a7f3d0;
+}
+
+.wifi-dbm-badge.fair {
+  background: #fffbeb;
+  color: #b45309;
+  border: 1px solid #fde68a;
+}
+
+.wifi-dbm-badge.dead {
+  background: #fef2f2;
+  color: #b91c1c;
+  border: 1px solid #fecaca;
+}
+
+.wifi-weakbox-spec {
+  padding: 9px 10px;
+  border-radius: 10px;
+  background: #f5f6f8;
+  border: 1px solid #e5e7eb;
+  font-size: 11px;
+  color: #374151;
+}
+
+.wifi-weakbox-title {
+  font-weight: 600;
+  color: #111827;
+  margin-bottom: 4px;
+}
+
+.wifi-weakbox-spec ul {
+  margin: 0;
+  padding-left: 15px;
+  display: grid;
+  gap: 3px;
+  line-height: 1.4;
+}
+
+/* 3D Scene safe DOM label pills for Wi-Fi nodes & Weak-Current Box */
+.wifi-scene-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 8px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.94);
+  color: #111827;
+  border: 1px solid rgba(17, 24, 39, 0.14);
+  box-shadow: 0 3px 10px rgba(15, 23, 42, 0.14);
+  font-size: 11px;
+  font-weight: 600;
+  white-space: nowrap;
+  pointer-events: none;
+  backdrop-filter: blur(6px);
+}
+
+.wifi-scene-pill i {
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--wifi-accent, #0066ff);
+  box-shadow: 0 0 0 2px rgba(0, 102, 255, 0.18);
+}
+
+/* Floating compact 5GHz legend pill on 3D canvas when Wi-Fi Heatmap is active */
+.wifi-canvas-hud {
+  position: absolute;
+  top: 14px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 9;
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px 12px;
+  max-width: calc(100% - 24px);
+  padding: 6px 12px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.94);
+  color: #111827;
+  border: 1px solid rgba(17, 24, 39, 0.1);
+  box-shadow: 0 6px 20px rgba(15, 23, 42, 0.12);
+  backdrop-filter: blur(10px);
+  font-size: 11.5px;
+  pointer-events: none;
+}
+
+.wifi-canvas-hud.under-xray {
+  top: 86px;
+}
+
+.wifi-hud-topo {
+  font-weight: 600;
+  color: #111827;
+  white-space: nowrap;
+}
+
+.wifi-hud-topo b {
+  color: #0066ff;
+  font-family: var(--num);
+}
+
+.wifi-hud-scale {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 10.5px;
+  font-family: var(--num);
+  color: #4b5563;
+  white-space: nowrap;
+}
+
+.wifi-hud-scale > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.wifi-hud-scale i {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+}
+
+/* ExportView /d/[id] Whole-Home Networking Handover block */
+.ex-wifi-handover {
+  margin: 12px 0 14px;
+  padding: 12px 14px;
+  border-radius: 10px;
+  background: #f5f6f8;
+  border: 1px solid #e5e7eb;
+}
+
+.ex-wifi-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  font-size: 13.5px;
+  color: #111827;
+}
+
+.ex-wifi-nodes {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.ex-wifi-node-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 9px;
+  border-radius: 999px;
+  background: #ffffff;
+  border: 1px solid #e5e7eb;
+  font-size: 11.5px;
+  color: #374151;
+}
+
+@media (max-width: 640px) {
+  .wifi-kpi-strip {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .wifi-canvas-hud {
+    top: 10px;
+    padding: 5px 10px;
+    border-radius: 12px;
+    font-size: 10.5px;
+  }
+  .wifi-hud-scale {
+    gap: 6px;
+    font-size: 10px;
+  }
+}

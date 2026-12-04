@@ -12,13 +12,14 @@ import { ceilingWallPlan } from "@/lib/home/ceilingWall";
 import { detectMepFurnitureConflicts } from "@/lib/home/mep/conflicts";
 import { detectMepCrossings } from "@/lib/home/mep/crossings";
 import { MEP_REGIONAL_STANDARDS, PRIMARY_MEP_REGIONS, resolveMepStandard } from "@/lib/home/mep/standards";
+import { WIFI_TOPOLOGY_META } from "@/lib/home/mep/wifiHeatmap";
 import { plumbingPlan, PLUMB_KIND_LABEL, PLUMB_SYSTEM_LABEL } from "@/lib/home/plumbing/plan";
 import { PLUMB_COLOUR, type PlumbSystem } from "@/lib/home/plumbing/labels";
 import { HEATING_PATTERNS, HEATING_SYSTEMS, heatingPlan, type HeatingPattern, type HeatingSettings, type HeatingSystem } from "@/lib/home/heating";
 import { buildMepBom, mepBomToCsv } from "@/lib/home/mepBom";
 import {
-  AC_TYPES, INSTALL_METHODS, KITCHEN_APPLIANCES, LAUNDRY_APPLIANCES, ROUTING_MODES, SMART_LEVELS, SMART_PROTOCOLS, WATER_HEATERS,
-  type CatalogItem, type Design, type ElectricSettings, type I18n, type Lang, type MepRegionCode, type RoutingMode, type Units, type UtilityPoint,
+  AC_TYPES, INSTALL_METHODS, KITCHEN_APPLIANCES, LAUNDRY_APPLIANCES, ROUTING_MODES, SMART_LEVELS, SMART_PROTOCOLS, WATER_HEATERS, WIFI_TOPOLOGIES,
+  type CatalogItem, type Design, type ElectricSettings, type I18n, type Lang, type MepRegionCode, type RoutingMode, type Units, type UtilityPoint, type WifiTopology,
 } from "@/lib/home/types";
 import { DEFAULT_MEP_VISIBLE, type MepVisibleSystems } from "./MepOverlay3D";
 import { PlanDiagram, type Drawing } from "./PlanTools";
@@ -47,6 +48,24 @@ const C = {
   modeAllTop: tr("All Overhead 90°", "全走顶横平竖直", "全走頂橫平豎直", "全天井直交"),
   modePointToPoint: tr("Point-to-Point Swept", "点对点大弯", "點對點大彎", "活線大曲り"),
   sync3dXray: tr("Sync 3D X-Ray", "在 3D 中同步透视", "喺 3D 中同步透視", "3D 透視と同期"),
+  wifiCardTitle: tr("Whole-Home Networking & 5GHz Wi-Fi", "全屋组网 & Wi-Fi 覆盖", "全屋組網 & Wi-Fi 覆蓋", "全館ネットワーク・5GHz Wi-Fi"),
+  wifiHeatmapBtn: tr("3D Wi-Fi Heatmap", "3D Wi-Fi 热力图", "3D Wi-Fi 熱力圖", "3D Wi-Fi ヒートマップ"),
+  wifiHeatmapOn: tr("Heatmap ON", "热力图已开启", "熱力圖已開啟", "ヒートマップ ON"),
+  wifiKpiCov: tr("5GHz Cov.", "5GHz 覆盖", "5GHz 覆蓋", "5GHz カバー"),
+  wifiKpiNodes: tr("Nodes", "组网节点", "組網節點", "機器台数"),
+  wifiKpiDead: tr("Dead Rooms", "死角房间", "死角房間", "死角ルーム"),
+  wifiKpiBackhaul: tr("Backhaul", "弱电回程", "弱電回程", "配線延長"),
+  wifiGradeExcellent: tr("Full", "满格", "滿格", "良好"),
+  wifiGradeFair: tr("Weak", "衰减", "衰減", "減衰"),
+  wifiGradeDead: tr("Dead Zone", "死角", "死角", "死角"),
+  wifiUpgradeCta: tr(
+    "✨ Upgrade to AC + PoE AP for Dead-Zone-Free 5GHz Coverage",
+    "✨ 一键升级 AC+PoE AP 全屋无死角覆盖",
+    "✨ 一鍵升級 AC+PoE AP 全屋無死角覆蓋",
+    "✨ AC+PoE AP へ一括アップグレード（全室死角ゼロ）",
+  ),
+  wifiRoomHint: tr("Click any room to fly 3D camera & inspect 5GHz signal", "点击任意房间，3D 相机平滑飞镜定位信号实况", "點擊任意房間，3D 相機平滑飛鏡定位訊號", "各部屋をクリックして3Dカメラ移動・電波確認"),
+  wifiWeakBoxTitle: tr("Weak-Current Box & Cabling Reserve", "弱电箱与网线预留规格", "弱電箱與網線預留規格", "弱電ボックス・先行配線仕様"),
   inferredBanner: tr(
     "MEP origins auto-inferred — drag/click to calibrate",
     "已智能推断起点，可拖拽校准",
@@ -250,6 +269,10 @@ type Props = {
   onChangeMepRegion?: (region: MepRegionCode | null) => void;
   routingModeOverride?: RoutingMode | null;
   onChangeRoutingMode?: (mode: RoutingMode | null) => void;
+  showWifiHeatmap?: boolean;
+  onToggleWifiHeatmap?: (next: boolean) => void;
+  wifiTopologyOverride?: WifiTopology | null;
+  onChangeWifiTopology?: (topology: WifiTopology | null) => void;
   /** 点击遮挡冲突点位或回路时联动 3D 平滑飞镜高亮 */
   onFocusPoint?: (target: { x: number; y?: number; z: number; distance?: number; label?: string; color?: string; radius?: number } | null) => void;
 };
@@ -276,6 +299,10 @@ export function ElectricalPanel({
   onChangeMepRegion,
   routingModeOverride: propRoutingMode,
   onChangeRoutingMode,
+  showWifiHeatmap,
+  onToggleWifiHeatmap,
+  wifiTopologyOverride: propWifiTopology,
+  onChangeWifiTopology,
   onFocusPoint,
 }: Props) {
   const { user, openAuthModal } = useAuth();
@@ -304,6 +331,11 @@ export function ElectricalPanel({
   const routingOverride = propRoutingMode !== undefined ? propRoutingMode : localRoutingOverride;
   useEffect(() => { setLocalRoutingOverride(null); }, [design.id, design.electric?.routingMode]);
 
+  const [localWifiOverride, setLocalWifiOverride] = useState<WifiTopology | null>(null);
+  const wifiOverride = propWifiTopology !== undefined ? propWifiTopology : localWifiOverride;
+  useEffect(() => { setLocalWifiOverride(null); }, [design.id, design.electric?.wifiTopology]);
+  const [activeWifiRoomId, setActiveWifiRoomId] = useState<string | null>(null);
+
   const handleSelectMepRegion = (next: MepRegionCode) => {
     if (isGuest) {
       openAuthModal({
@@ -323,7 +355,7 @@ export function ElectricalPanel({
 
   const effectiveSettings: ElectricSettings | undefined = useMemo(() => {
     const base = design.electric;
-    if (!base && !routingOverride && !activeRegionOverride) return undefined;
+    if (!base && !routingOverride && !activeRegionOverride && !wifiOverride) return undefined;
     const regionDefaults = MEP_REGIONAL_STANDARDS[activeMepRegion];
     const next: ElectricSettings = {
       smartLevel: base?.smartLevel ?? "ready",
@@ -334,12 +366,13 @@ export function ElectricalPanel({
       ...(base ?? {}),
       mepStandard: activeMepRegion,
       routingMode: routingOverride ?? (activeRegionOverride ? regionDefaults.defaultRoutingMode : (base?.routingMode ?? regionDefaults.defaultRoutingMode)),
+      ...(wifiOverride ? { wifiTopology: wifiOverride } : {}),
     };
     if (activeRegionOverride) {
       next.install = regionDefaults.defaultInstall;
     }
     return next;
-  }, [design.electric, routingOverride, activeRegionOverride, activeMepRegion]);
+  }, [design.electric, routingOverride, activeRegionOverride, activeMepRegion, wifiOverride]);
 
   const plan = useMemo(
     () => electricalPlan({ fp, placements: design.placements, utilityPoints: design.utilityPoints, settings: effectiveSettings, market: design.market, mepRegion: activeMepRegion, lookup: (id) => catalog.get(id), levels: design.levels }),
@@ -493,6 +526,25 @@ export function ElectricalPanel({
     }
   };
 
+  const handleChangeWifiTopology = async (topology: WifiTopology, autoEnableHeatmap = false) => {
+    if (isGuest) {
+      openAuthModal({
+        actionLabel: "切换全屋组网方案",
+        reason: "当前为未登录只读预览，请先登录后再切换全屋组网与 Wi-Fi 方案。",
+      });
+      return;
+    }
+    if (locked) return;
+    if (onChangeWifiTopology) onChangeWifiTopology(topology);
+    else setLocalWifiOverride(topology);
+    if (autoEnableHeatmap && onToggleWifiHeatmap) onToggleWifiHeatmap(true);
+    const ok = await onSave({ wifiTopology: topology });
+    if (!ok) {
+      if (onChangeWifiTopology) onChangeWifiTopology(null);
+      else setLocalWifiOverride(null);
+    }
+  };
+
   const circuit = plan.circuits.find((c) => c.id === selected) ?? null;
   const pointById = new Map(plan.points.map((p) => [p.id, p]));
   const roomName = (id: string) => fp.rooms.find((r) => r.id === id)?.name[lang] ?? id;
@@ -512,19 +564,32 @@ export function ElectricalPanel({
   return (
     <section className="elec-panel">
       <div className="soft-card elec-card">
-        <div className="row-between">
+        <div className="row-between" style={{ gap: 6, flexWrap: "wrap" }}>
           <PanelHeader title={t(C.brief)} lang={lang} />
-          {onToggleXray && (
-            <button
-              type="button"
-              className={`btn-pill small ${xrayActive ? "primary" : "ghost"}`}
-              aria-pressed={Boolean(xrayActive)}
-              onClick={() => onToggleXray(!xrayActive)}
-              data-testid="mep-sync-3d-xray"
-            >
-              ⚡ {t(C.sync3dXray)}
-            </button>
-          )}
+          <div className="mep-header-actions">
+            {onToggleWifiHeatmap && (
+              <button
+                type="button"
+                className={`btn-pill small ${showWifiHeatmap ? "primary" : "ghost"}`}
+                aria-pressed={Boolean(showWifiHeatmap)}
+                onClick={() => onToggleWifiHeatmap(!showWifiHeatmap)}
+                data-testid="mep-sync-wifi-heatmap"
+              >
+                📶 {showWifiHeatmap ? t(C.wifiHeatmapOn) : t(C.wifiHeatmapBtn)}
+              </button>
+            )}
+            {onToggleXray && (
+              <button
+                type="button"
+                className={`btn-pill small ${xrayActive ? "primary" : "ghost"}`}
+                aria-pressed={Boolean(xrayActive)}
+                onClick={() => onToggleXray(!xrayActive)}
+                data-testid="mep-sync-3d-xray"
+              >
+                ⚡ {t(C.sync3dXray)}
+              </button>
+            )}
+          </div>
         </div>
 
         {/* Item #60: 5-Jurisdiction Adaptive MEP Standard Switcher (中国大陆 / 香港 / 澳门 / 新加坡 / 日本) + 合规红线卡 */}
@@ -704,6 +769,162 @@ export function ElectricalPanel({
 
       {subTab === "electric" && (
         <>
+          {/* Item #139: Whole-Home Networking Planner & 3D 5GHz Wi-Fi Signal Heatmap Card */}
+          <div className="soft-card elec-card wifi-planner-card" data-testid="wifi-planner-card">
+            <div className="row-between" style={{ gap: 8, flexWrap: "wrap" }}>
+              <h3 className="serif" style={{ margin: 0 }}>📶 {t(C.wifiCardTitle)}</h3>
+              {onToggleWifiHeatmap && (
+                <button
+                  type="button"
+                  className={`btn-pill small ${showWifiHeatmap ? "primary" : "ghost"}`}
+                  aria-pressed={Boolean(showWifiHeatmap)}
+                  onClick={() => onToggleWifiHeatmap(!showWifiHeatmap)}
+                  data-testid="wifi-heatmap-toggle"
+                >
+                  {showWifiHeatmap ? `● ${t(C.wifiHeatmapOn)}` : `📶 ${t(C.wifiHeatmapBtn)}`}
+                </button>
+              )}
+            </div>
+
+            {/* 4-Way Topology Switcher (Option A auth-gated) */}
+            <div className="wifi-topo-grid" role="group" aria-label={t(C.wifiCardTitle)} data-testid="wifi-topology-switcher">
+              {WIFI_TOPOLOGIES.map((topo) => {
+                const meta = WIFI_TOPOLOGY_META[topo];
+                const active = plan.wifi.topology === topo;
+                return (
+                  <button
+                    key={topo}
+                    type="button"
+                    className={`wifi-topo-btn${active ? " on" : ""}`}
+                    aria-pressed={active}
+                    disabled={!isGuest && locked}
+                    data-testid={`wifi-topo-${topo}`}
+                    onClick={() => void handleChangeWifiTopology(topo)}
+                  >
+                    <span className="wifi-topo-name">{t(meta.title)}</span>
+                    <small className="wifi-topo-badge">{t(meta.badge)}</small>
+                  </button>
+                );
+              })}
+            </div>
+            <p className="muted tiny wifi-topo-desc">{t(WIFI_TOPOLOGY_META[plan.wifi.topology].summary)}</p>
+
+            {/* Instant 5GHz Coverage KPI Strip */}
+            <div className="wifi-kpi-strip" data-testid="wifi-kpi-strip">
+              <div>
+                <span>{t(C.wifiKpiCov)}</span>
+                <strong
+                  style={{
+                    color:
+                      plan.wifi.overallCoveragePct >= 90
+                        ? "#059669"
+                        : plan.wifi.overallCoveragePct >= 75
+                          ? "#D97706"
+                          : "#DC2626",
+                  }}
+                  data-testid="wifi-kpi-coverage"
+                >
+                  {plan.wifi.overallCoveragePct}%
+                </strong>
+              </div>
+              <div>
+                <span>{t(C.wifiKpiNodes)}</span>
+                <strong data-testid="wifi-kpi-nodes">
+                  {plan.wifi.nodes.length} {lang === "en" ? "AP" : "台"}
+                </strong>
+              </div>
+              <div>
+                <span>{t(C.wifiKpiDead)}</span>
+                <strong
+                  style={{ color: plan.wifi.deadRoomCount > 0 ? "#DC2626" : "#059669" }}
+                  data-testid="wifi-kpi-dead"
+                >
+                  {plan.wifi.deadRoomCount} {lang === "en" ? "" : "间"}
+                </strong>
+              </div>
+              <div>
+                <span>{t(C.wifiKpiBackhaul)}</span>
+                <strong>{plan.wifi.totalBackhaulM > 0 ? `${plan.wifi.totalBackhaulM} m` : "—"}</strong>
+              </div>
+            </div>
+
+            {/* One-Click Upgrade CTA whenever dead zones exist */}
+            {(plan.wifi.deadRoomCount > 0 || plan.wifi.overallCoveragePct < 88) && plan.wifi.topology !== "ac_poe_ap" && plan.wifi.topology !== "fttr" && (
+              <button
+                type="button"
+                className="wifi-upgrade-cta"
+                disabled={!isGuest && locked}
+                data-testid="wifi-upgrade-cta"
+                onClick={() => void handleChangeWifiTopology("ac_poe_ap", true)}
+              >
+                {t(C.wifiUpgradeCta)}
+              </button>
+            )}
+
+            {/* Per-Room 5GHz Signal List (Clickable → Turn ON Heatmap + Fly 3D Camera Straight to Room) */}
+            <div className="wifi-room-head">
+              <span className="muted tiny">{t(C.wifiRoomHint)}</span>
+              <span className="wifi-ramp-dots" aria-hidden="true">
+                <i style={{ background: "#10B981" }} />
+                <i style={{ background: "#F59E0B" }} />
+                <i style={{ background: "#EF4444" }} />
+              </span>
+            </div>
+            <div className="wifi-room-list" data-testid="wifi-room-list">
+              {plan.wifi.roomStats.map((rs) => {
+                const active = activeWifiRoomId === rs.roomId;
+                const gradeLabel =
+                  rs.grade === "excellent"
+                    ? t(C.wifiGradeExcellent)
+                    : rs.grade === "fair"
+                      ? t(C.wifiGradeFair)
+                      : t(C.wifiGradeDead);
+                const focusColor =
+                  rs.grade === "excellent" ? "#10B981" : rs.grade === "fair" ? "#F59E0B" : "#EF4444";
+                return (
+                  <button
+                    key={rs.roomId}
+                    type="button"
+                    className={`wifi-room-row ${rs.grade}${active ? " is-active" : ""}`}
+                    data-testid={`wifi-room-${rs.roomId}`}
+                    onClick={() => {
+                      setActiveWifiRoomId(rs.roomId);
+                      if (onToggleWifiHeatmap && !showWifiHeatmap) onToggleWifiHeatmap(true);
+                      onFocusPoint?.({
+                        x: rs.center.x,
+                        y: 0.6,
+                        z: rs.center.z,
+                        distance: 4.8,
+                        label: `${rs.roomName[lang]} · ${rs.avgDbm} dBm (${gradeLabel})`,
+                        color: focusColor,
+                        radius: 0.45,
+                      });
+                    }}
+                    title={rs.tip[lang]}
+                  >
+                    <div className="wifi-room-main">
+                      <strong>{rs.roomName[lang]}</strong>
+                      <span className="muted tiny">{rs.tip[lang]}</span>
+                    </div>
+                    <span className={`wifi-dbm-badge ${rs.grade}`}>
+                      {rs.avgDbm} dBm · {gradeLabel}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+
+            {/* Weak-Current Box & Dual Cat6A Reserve Spec Callout */}
+            <div className="wifi-weakbox-spec" data-testid="wifi-weakbox-spec">
+              <div className="wifi-weakbox-title">✦ {t(C.wifiWeakBoxTitle)}</div>
+              <ul>
+                <li>{t(plan.wifi.weakBoxSpec.summary)}</li>
+                <li>{t(plan.wifi.weakBoxSpec.tvWallTip)}</li>
+                <li>{t(plan.wifi.weakBoxSpec.backhaulSpec)}</li>
+              </ul>
+            </div>
+          </div>
+
           <div className="soft-card elec-card">
             <p className="muted small">{t(C.basis)}</p>
             <PlanDiagram fp={fp} lang={lang}>
@@ -866,20 +1087,6 @@ export function ElectricalPanel({
               {plan.refrigerant && <span><i style={{ background: "#0f766e" }} />{t(C.refrigerantLabel)} ({plan.refrigerant.lengthM} m)</span>}
             </div>
           </div>
-
-          {plan.wireless && (
-            <div className="soft-card elec-card">
-              <h3 className="serif">{t(C.wifiTitle)} · {plan.settings.protocol.toUpperCase()}</h3>
-              <div className="wifi-grid">
-                {plan.wireless.rooms.map((rs) => (
-                  <div key={rs.roomId} className={`wifi-pill ${rs.quality}`}>
-                    <b>{roomName(rs.roomId)}</b>
-                    <span>{rs.dbm} dBm</span>
-                  </div>
-                ))}
-              </div>
-            </div>
-          )}
 
           <div className="soft-card elec-card">
             <div className="row-between">

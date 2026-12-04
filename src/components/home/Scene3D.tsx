@@ -50,6 +50,7 @@ import {
 } from "./OpeningsLevelsMeshes"; // Stage 8 + Villa Stage B-1
 import { RenovationMeshes } from "./RenovationMeshes"; // Stage 11
 import { FengshuiOverlay3D } from "./FengshuiOverlay3D"; // 格局风水 2D/3D 冲线与明财位叠层
+import { WifiHeatmapOverlay3D } from "./WifiHeatmapOverlay3D"; // 全屋 5GHz Wi-Fi 信号热力图与有线回程 3D 叠层
 import { FurnitureFitOverlay3D } from "./FurnitureFitOverlay3D"; // 家具卖场尺码模拟器：Sims 式净距与匹配度叠层
 import type { FengshuiReport } from "@/lib/home/fengshui";
 import { getEffectivePlacementSize, type FurnitureFitReport } from "@/lib/home/furnitureSizing";
@@ -138,6 +139,7 @@ type Props = {
   fengshui?: FengshuiReport | null; // 格局风水确定性报告
   showFengshuiOverlay?: boolean; // 2D/3D 冲线与明财位叠层开关
   activeFengshuiFindingId?: string | null; // 面板选中的发现条目高亮
+  showWifiHeatmap?: boolean; // 3D/2D 5GHz Wi-Fi 信号热力图叠层开关
   /** 面板联动 3D 平滑飞镜 + 脉冲聚光高亮目标（点哪一栏、点哪一条，3D 立刻飞镜指给你看） */
   cameraFocus?: CameraFocusTarget | null;
   // 家具卖场尺码模拟器：点选家具（只读示范屋 / 演示模式也能用），并把匹配度报告交给 3D 叠层渲染
@@ -356,7 +358,7 @@ function Scene3DInner(props: Props) {
         props.onSelectPlacement?.(null);
       }}
     >
-      <DemandSync trigger={[fp, placements, finishes, props.tiling, props.cabinets, props.cabinetDoorsOpen, props.ceilingWall, props.lighting, props.openings, props.levels, props.renovation, props.customAssets, props.selection, props.north, top, props.cutaway, props.highlight, props.xray, props.mep, props.mepVisibleSystems, props.highlightedCircuitId, props.highlightedRunId, wallH, props.focusRooms, panoramaRoom, isWalk, props.walkSpawnRequest, orbiting, dragging, viewMode, activeLevelIndex, props.demoActive, props.demoStepKey, props.demoAnimation, props.fengshui, props.showFengshuiOverlay, props.activeFengshuiFindingId, props.cameraFocus, props.selectedPlacementId, props.furnitureFit]} />
+      <DemandSync trigger={[fp, placements, finishes, props.tiling, props.cabinets, props.cabinetDoorsOpen, props.ceilingWall, props.lighting, props.openings, props.levels, props.renovation, props.customAssets, props.selection, props.north, top, props.cutaway, props.highlight, props.xray, props.mep, props.mepVisibleSystems, props.highlightedCircuitId, props.highlightedRunId, wallH, props.focusRooms, panoramaRoom, isWalk, props.walkSpawnRequest, orbiting, dragging, viewMode, activeLevelIndex, props.demoActive, props.demoStepKey, props.demoAnimation, props.fengshui, props.showFengshuiOverlay, props.activeFengshuiFindingId, props.showWifiHeatmap, props.cameraFocus, props.selectedPlacementId, props.furnitureFit]} />
       <color attach="background" args={[skyPalette.backgroundHex]} />
       {/* Stage 9: Outdoor Horizon & Sky Environment Dome driven by LightingSettings hour/mood */}
       <OutdoorSkyDome center={[cx, 0, cz]} radius={Math.max(54, effectiveSpan * 4.8)} palette={skyPalette} />
@@ -420,6 +422,18 @@ function Scene3DInner(props: Props) {
           top={!!top}
           offsetY={activeRendered.offsetY}
           bounds={activeRendered.fp.bounds}
+        />
+      )}
+
+      {/* 全屋 5GHz Wi-Fi 信号热力图 + 节点波纹环 + 弱电箱回程走线 3D/2D 叠层 */}
+      {props.showWifiHeatmap && props.mep?.electrical.wifi && !eye && (
+        <WifiHeatmapOverlay3D
+          floorplan={activeRendered.fp}
+          wifi={props.mep.electrical.wifi}
+          lang={props.lang}
+          labels={labels}
+          top={!!top}
+          offsetY={activeRendered.offsetY}
         />
       )}
 

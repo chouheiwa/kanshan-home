@@ -14,6 +14,7 @@ import { plumbingPlan } from "@/lib/home/plumbing/plan";
 import { PLUMB_COLOUR } from "@/lib/home/plumbing/labels";
 import { buildMepBom } from "@/lib/home/mepBom";
 import { MEP_REGIONAL_STANDARDS, resolveMepStandard } from "@/lib/home/mep/standards";
+import { WIFI_TOPOLOGY_META } from "@/lib/home/mep/wifiHeatmap";
 import { computeThemeCostBreakdown } from "@/lib/home/themes/apply";
 import { getStyleTheme } from "@/lib/home/themes/presets";
 import type { StyleThemeId } from "@/lib/home/themes/types";
@@ -34,7 +35,7 @@ import { getMarketNotes, isDomesticMarket } from "@/lib/home/markets";
 import { NUMERIC_GUARD_TRACE_NAME } from "@/lib/numericGuard";
 import type { CitationAuditSummary } from "@/lib/evidence";
 import { dedupeChatArtifacts } from "@/lib/home/conversation";
-import { ROUTING_MODES, type AgentEvent, type Budget, type CatalogItem, type ChatArtifact, type ComplianceIssue, type Design, type Finishes, type Floorplan, type ImportedFloorplan, type Lang, type Market, type MepRegionCode, type Placement, type RoutingMode, type ToolTrace, type UtilityPoint } from "@/lib/home/types";
+import { ROUTING_MODES, type AgentEvent, type Budget, type CatalogItem, type ChatArtifact, type ComplianceIssue, type Design, type Finishes, type Floorplan, type ImportedFloorplan, type Lang, type Market, type MepRegionCode, type Placement, type RoutingMode, type ToolTrace, type UtilityPoint, type WifiTopology } from "@/lib/home/types";
 import type { TilingSettings } from "@/lib/home/tiling/types";
 import type { CabinetSettings, CabinetSpec } from "@/lib/home/cabinet/types"; // Stage 3
 import type { CeilingWallSettings } from "@/lib/home/ceilingWall/types"; // Stage 5
@@ -1183,6 +1184,8 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
   const [highlightedRunId, setHighlightedRunId] = useState<string | null>(null);
   const [mepRegionOverride, setMepRegionOverride] = useState<MepRegionCode | null>(null);
   const [routingModeOverride, setRoutingModeOverride] = useState<RoutingMode | null>(null);
+  const [showWifiHeatmap, setShowWifiHeatmap] = useState(false);
+  const [wifiTopologyOverride, setWifiTopologyOverride] = useState<WifiTopology | null>(null);
   const handleChangeMepRegion = useCallback((next: MepRegionCode | null) => {
     if (isGuest) {
       gateGuest("切换水电地区规范");
@@ -1279,6 +1282,7 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
     setLevelUiOverride(null);
     setMepRegionOverride(null);
     setRoutingModeOverride(null);
+    setWifiTopologyOverride(null);
     setSelection(null); // Stage 9
     setSizerUid(null); // 家具卖场尺码模拟器
     setSizerOverride(null);
@@ -1287,6 +1291,10 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
   useEffect(() => {
     if (!mepRegionOverride) setRoutingModeOverride(null);
   }, [dElectric?.routingMode, mepRegionOverride]);
+
+  useEffect(() => {
+    setWifiTopologyOverride(null);
+  }, [dElectric?.wifiTopology]);
 
   // Stage 9: Merge user-uploaded custom .glb models into the live catalog map
   const effectiveCatalog = useMemo(() => {
@@ -2034,7 +2042,7 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
   const effectiveElectricBase = demoDesign?.electric ?? dElectric;
   const effectiveMepRegion = mepRegionOverride ?? effectiveElectricBase?.mepStandard;
   const effectiveElectric = useMemo(() => {
-    if (!mepRegionOverride && !routingModeOverride) return effectiveElectricBase;
+    if (!mepRegionOverride && !routingModeOverride && !wifiTopologyOverride) return effectiveElectricBase;
     const regionCode = mepRegionOverride ?? effectiveElectricBase?.mepStandard ?? resolveMepStandard(dMarket, home?.name).region;
     const regStd = MEP_REGIONAL_STANDARDS[regionCode];
     return {
@@ -2046,8 +2054,9 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
       ...(effectiveElectricBase ?? {}),
       ...(mepRegionOverride ? { mepStandard: mepRegionOverride, install: regStd.defaultInstall } : {}),
       routingMode: routingModeOverride ?? (mepRegionOverride ? regStd.defaultRoutingMode : (effectiveElectricBase?.routingMode ?? regStd.defaultRoutingMode)),
+      ...(wifiTopologyOverride ? { wifiTopology: wifiTopologyOverride } : {}),
     };
-  }, [effectiveElectricBase, mepRegionOverride, routingModeOverride, dMarket, home?.name]);
+  }, [effectiveElectricBase, mepRegionOverride, routingModeOverride, wifiTopologyOverride, dMarket, home?.name]);
   const mepFloorplan = activeFloorplan ?? readyPlan;
   const needMepForAudit = activeTool === "budget" && tab === "check";
   const syncedCeilingH = effectiveCeilingWall?.ceilingHeightM ?? effectiveElectric?.ceilingH;
@@ -3846,6 +3855,16 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
                     }
                     setRoutingModeOverride(mode);
                   }}
+                  showWifiHeatmap={showWifiHeatmap}
+                  onToggleWifiHeatmap={setShowWifiHeatmap}
+                  wifiTopologyOverride={wifiTopologyOverride}
+                  onChangeWifiTopology={(topo) => {
+                    if (isGuest) {
+                      gateGuest("切换全屋组网方案");
+                      return;
+                    }
+                    setWifiTopologyOverride(topo);
+                  }}
                   onFocusPoint={(pt) => focusCamera(pt)}
                 />
               </div>
@@ -4952,6 +4971,20 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
               </div>
             )}
 
+            {/* Compact 5GHz Wi-Fi Heatmap Canvas Legend HUD */}
+            {(viewport === "design" || viewport === "plan") && readyPlan && showWifiHeatmap && elecPlan?.wifi && (
+              <div className={`wifi-canvas-hud${effectiveXray ? " under-xray" : ""}`} data-testid="wifi-canvas-hud" role="status">
+                <span className="wifi-hud-topo">
+                  📶 {WIFI_TOPOLOGY_META[elecPlan.wifi.topology].title[lang]} · <b>{elecPlan.wifi.overallCoveragePct}%</b>
+                </span>
+                <span className="wifi-hud-scale">
+                  <span><i style={{ background: "#10B981" }} />-35..-62</span>
+                  <span><i style={{ background: "#F59E0B" }} />-63..-72</span>
+                  <span><i style={{ background: "#EF4444" }} />&lt;-73 dBm</span>
+                </span>
+              </div>
+            )}
+
             {toast && (
               <div className={`kanshan-toast ${toast.tone}`} role="status">
                 <Kanshan mood={toast.tone === "ok" ? "wave" : "working"} size={24} className="toast-ai-icon" />
@@ -5214,6 +5247,7 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
                     fengshui={fengshuiReport}
                     showFengshuiOverlay={showFengshuiOverlay && (viewport === "design" || viewport === "plan")}
                     activeFengshuiFindingId={activeFengshuiFindingId}
+                    showWifiHeatmap={showWifiHeatmap && (viewport === "design" || viewport === "plan")}
                     cameraFocus={cameraFocus}
                     demoActive={demo.active}
                     demoStepKey={demo.active ? (demoStep ? demoStep.id : DEMO_BARE_SHELL_META.id) : undefined}
@@ -5413,6 +5447,15 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
                       onClick={() => setXray((v) => !v)}
                     >
                       ⚡ {xray ? t("mepXrayOn") : t("mepXray")}
+                    </button>
+                    <button
+                      type="button"
+                      className={`xray-btn${showWifiHeatmap ? " on" : ""}`}
+                      aria-pressed={showWifiHeatmap}
+                      data-testid="canvas-wifi-heatmap-btn"
+                      onClick={() => setShowWifiHeatmap((v) => !v)}
+                    >
+                      📶 {showWifiHeatmap ? (lang === "en" ? "Wi-Fi ON" : "Wi-Fi 热力图✓") : (lang === "en" ? "Wi-Fi 5GHz" : "3D Wi-Fi 热力图")}
                     </button>
                     {viewport === "design" && (
                       <button
