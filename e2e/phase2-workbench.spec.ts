@@ -29,12 +29,12 @@ test.describe("Option A Workbench & Phase II E2E (Stages 5, 6, 7, 8)", () => {
     );
     expect(desktopOverflow).toBeLessThanOrEqual(2);
 
-    // Slim single-row top bar <= 52px with 4 pure viewport modes and zero clipping
+    // Slim single-row top bar <= 52px with 5 pure viewport modes (including First-Person Walk) and zero clipping
     const topbarBox = await page.locator(".wb-topbar").boundingBox();
     expect(topbarBox).toBeTruthy();
     expect(topbarBox!.height).toBeLessThanOrEqual(52);
     const vpButtons = page.locator(".wb-viewport-nav button");
-    await expect(vpButtons).toHaveCount(4);
+    await expect(vpButtons).toHaveCount(5);
 
     // Collapsible right drawer expands canvas to > 85% of viewport
     const canvasBeforeCollapse = await page.locator(".wb-canvas-card").boundingBox();
@@ -61,8 +61,8 @@ test.describe("Option A Workbench & Phase II E2E (Stages 5, 6, 7, 8)", () => {
     await expect(cwPanel).toBeVisible();
     await expect(cwPanel.locator(".cw-svg")).toBeVisible();
 
-    // Pick recessed LED cove style
-    await cwPanel.locator(".cw-style-card").nth(2).click();
+    // Pick recessed LED cove style from visual CeilingStyleGallery
+    await cwPanel.getByTestId("ceiling-card-cove").click();
     // Switch to Feature Wall sub-tab via unified .ks-segmented and verify preview renders
     await cwPanel.locator('.ks-segmented [role="tab"]', { hasText: /背景墙|Feature walls/ }).click();
     await expect(cwPanel.locator(".cw-svg")).toBeVisible();

@@ -2425,6 +2425,8 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
       setStageCaptureUrl(captureStageCanvasDataUrl(stageRef.current));
     }
     if (next === "walk" && viewport !== "walk") {
+      setSizerUid(null);
+      setSizerOverride(null);
       walkSpawnSeqRef.current += 1;
       setWalkSpawnReq({ id: walkSpawnSeqRef.current, roomId: panoramaRoom || undefined });
     }
@@ -2443,6 +2445,8 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
         walkPadRef.current.strafe = 0;
         return "design";
       }
+      setSizerUid(null);
+      setSizerOverride(null);
       walkSpawnSeqRef.current += 1;
       setWalkSpawnReq({ id: walkSpawnSeqRef.current, roomId, ceilingLookUp: true });
       setPhotoRoom(null);
@@ -4501,8 +4505,8 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
         {/* Dominant Full-Bleed Live Canvas */}
         <section className="wb-canvas-wrap stage-col" ref={stageRef} aria-label={activeTitle}>
           <div className="stage-card wb-canvas-card">
-            {/* Mobile-only compact viewport switcher pill at top of canvas (hidden during First-Person HUD) */}
-            {viewport !== "walk" && (
+            {/* Mobile-only compact viewport switcher pill at top of canvas (hidden during First-Person HUD & full-bleed RenderPanel) */}
+            {viewport !== "walk" && viewport !== "photo" && (
               <nav className="wb-mobile-vp" aria-label={t("plan")}>
                 {VIEWPORT_MODES.map(([mode, label]) => (
                   <button
@@ -4510,7 +4514,7 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
                     type="button"
                     aria-pressed={viewport === mode}
                     disabled={!readyPlan}
-                    data-viewport={mode}
+                    data-mobile-viewport={mode}
                     onClick={() => switchViewport(mode)}
                   >
                     {t(label)}
@@ -4967,6 +4971,10 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
                 onOpenBudgetDrawer={() => {
                   setActiveTool("budget");
                   selectTab("plan");
+                }}
+                onEnterFirstPersonWalk={() => {
+                  exitDemo();
+                  switchViewport("walk");
                 }}
                 onPrev={() => setDemo((s) => prevDemoStep(s))}
                 onNext={() => setDemo((s) => nextDemoStep(s))}

@@ -74,6 +74,7 @@ const CONTROLS_LABEL: Record<
     replay: string;
     exit: string;
     exitFree3d: string;
+    enterWalk: string;
     resetBare: string;
     bareTab: string;
     factoryPortal: string;
@@ -95,6 +96,7 @@ const CONTROLS_LABEL: Record<
     replay: "Replay",
     exit: "Exit",
     exitFree3d: "Exit Guide · Edit 3D Freely",
+    enterWalk: "Enter First-Person Walk",
     resetBare: "Reset Bare",
     bareTab: "0 Bare",
     factoryPortal: "Foshan Factory /factory",
@@ -115,6 +117,7 @@ const CONTROLS_LABEL: Record<
     replay: "重播",
     exit: "退出引导",
     exitFree3d: "退出引导 · 自由编辑 3D",
+    enterWalk: "进入第一人称漫游",
     resetBare: "重置毛坯",
     bareTab: "0 毛坯",
     factoryPortal: "佛山工厂工作台 /factory",
@@ -135,6 +138,7 @@ const CONTROLS_LABEL: Record<
     replay: "重播",
     exit: "退出引導",
     exitFree3d: "退出引導 · 自由編輯 3D",
+    enterWalk: "進入第一人稱漫遊",
     resetBare: "重置毛坯",
     bareTab: "0 毛坯",
     factoryPortal: "佛山工廠工作台 /factory",
@@ -155,6 +159,7 @@ const CONTROLS_LABEL: Record<
     replay: "最初から",
     exit: "終了",
     exitFree3d: "ガイド終了 · 3D自由編集",
+    enterWalk: "一人称ウォークへ",
     resetBare: "空室へ戻す",
     bareTab: "0 空室",
     factoryPortal: "仏山工場 /factory",
@@ -197,6 +202,7 @@ type Props = {
   onSkipToRealAi?: () => void;
   launchingRealAi?: boolean;
   onOpenBudgetDrawer?: () => void;
+  onEnterFirstPersonWalk?: () => void;
   onPrev: () => void;
   onNext: () => void;
   onJump: (index: number) => void;
@@ -262,6 +268,7 @@ export function DemoDirector({
   onSkipToRealAi,
   launchingRealAi = false,
   onOpenBudgetDrawer,
+  onEnterFirstPersonWalk,
   onPrev,
   onNext,
   onJump,
@@ -710,6 +717,16 @@ export function DemoDirector({
                         >
                           ✨ {launchingRealAi ? takeoverFull.busy : takeoverFull.idle}
                         </button>
+                        {onEnterFirstPersonWalk && (
+                          <button
+                            type="button"
+                            className="demo-exit-free-btn"
+                            data-testid="demo-enter-walk"
+                            onClick={onEnterFirstPersonWalk}
+                          >
+                            🚶 {labels.enterWalk}
+                          </button>
+                        )}
                         <button
                           type="button"
                           className="demo-exit-free-btn"

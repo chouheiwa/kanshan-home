@@ -13197,12 +13197,12 @@ picture.kanshan { display: contents; }
 /* ---------- 家具卖场尺码模拟器（Furniture Sizer） ---------- */
 .fsizer {
   position: absolute;
-  top: 64px;
+  top: 56px;
   right: 16px;
   z-index: 18;
   width: 316px;
   max-width: calc(100% - 32px);
-  max-height: calc(100% - 84px);
+  max-height: calc(100% - 134px);
   overflow-y: auto;
   overflow-x: hidden;
   display: flex;
@@ -13306,9 +13306,29 @@ picture.kanshan { display: contents; }
 
 @media (max-width: 640px) {
   .fsizer {
-    top: auto; right: 8px; left: 8px; bottom: 8px; width: auto; max-width: none;
+    top: auto; right: 8px; left: 8px; bottom: 8px; width: auto; max-width: calc(100% - 16px);
     max-height: min(46%, 320px); padding: 10px; gap: 8px; border-radius: 12px;
+    z-index: 32;
   }
   .fsizer-presets { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .fsizer-field { grid-template-columns: 26px minmax(0, 1fr) 58px; gap: 6px; }
+}
+
+/* Wave 4 Cross-Feature Synergy: zero UI overlap across MEP X-Ray, First-Person HUD, Demo Dock, and Furniture Sizer */
+@media (min-width: 861px) {
+  .wb-shell.demo-active .wb-canvas-card .xray-hud-stack {
+    right: 420px;
+  }
+  .wb-shell.demo-active .fsizer {
+    left: 16px;
+    right: auto;
+    z-index: 25;
+  }
+  .wb-canvas-card:has(.xray-hud-stack) .fsizer {
+    top: 112px;
+    max-height: calc(100% - 190px);
+  }
+  .wb-shell.demo-active .fp-minimap-dock {
+    right: 420px;
+  }
 }

@@ -42,11 +42,12 @@ test("studio smoke E2E: Option A viewport modes, left rail tools, preferences po
   await expect(page.locator('[data-tab="check"] .checks')).toBeHidden();
   expect(apiHits.filter((p) => p.endsWith("/quotes")).length).toBe(quotesBefore);
 
-  // 切换顶部 4 项纯视口模式（3D 实景 / 2D 平面 / 720° 漫游 / 效果图）
+  // 切换顶部 5 项纯视口模式（鸟瞰 3D / 第一人称 / 2D 平面 / 720° 漫游 / 效果图）
   const vpButtons = page.locator(".wb-viewport-nav button");
-  await expect(vpButtons).toHaveCount(4);
-  await vpButtons.nth(1).click(); // 2D 平面
-  await expect(vpButtons.nth(1)).toHaveAttribute("aria-pressed", "true");
+  await expect(vpButtons).toHaveCount(5);
+  const planBtn = page.locator('.wb-viewport-nav [data-viewport="plan"]');
+  await planBtn.click(); // 2D 平面
+  await expect(planBtn).toHaveAttribute("aria-pressed", "true");
 
   // 验证右上角 ⚙ 偏好弹窗包含 4 语言与 cm/in 单位切换，且点击工具轨自动收起弹窗
   await page.getByTestId("topbar-prefs").click();
