@@ -16,6 +16,7 @@ import {
 } from "@/lib/home/demoScript";
 import type { Lang } from "@/lib/home/types";
 import { T } from "./i18n";
+import { KanshanMascot } from "./KanshanMascot";
 
 export type DemoRevealPhase = "user" | "tools" | "applied" | "replied";
 
@@ -431,7 +432,7 @@ export function DemoDirector({
       {/* Top Honest Demo Badge + Quick Actions */}
       <div className="demo-dock-top">
         <div className="demo-honest-badge" data-testid="demo-honest-badge" role="status">
-          <span aria-hidden="true">🤖</span>
+          <KanshanMascot variant="avatar" mood={playing ? "working" : "wave"} size={24} className="demo-mascot-badge-icon" />
           <span>{HONEST_BADGE_COPY[lang]}</span>
         </div>
 
@@ -606,7 +607,8 @@ export function DemoDirector({
               {showReply && (
                 <div className="demo-bubble-ai demo-step-enter" data-testid={`demo-turn-${step.stepNumber}-reply`}>
                   <div className="demo-bubble-meta ai">
-                    <span>✨ {labels.aiRole}</span>
+                    <KanshanMascot variant="avatar" mood="idle" size={18} className="demo-mascot-inline-icon" />
+                    <span>{labels.aiRole}</span>
                   </div>
                   {renderReplyLines(replyText)}
 

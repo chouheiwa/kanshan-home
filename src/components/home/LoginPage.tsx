@@ -7,6 +7,8 @@ import { useEffect, useState, type FormEvent } from "react";
 import type { AuthUser } from "@/lib/auth";
 import type { FactoryRole } from "@/lib/factoryAuth";
 import type { Lang } from "@/lib/home/types";
+import { KanshanLogo } from "./KanshanLogo";
+import { KanshanMascot } from "./KanshanMascot";
 import { Brand, LangSwitch, useLang } from "./ui";
 
 const isJudgeAccount = (u: Pick<AuthUser, "username"> | null | undefined): boolean =>
@@ -536,6 +538,17 @@ export default function LoginPage({
         {/* Right: Clean Pure-White Auth Card */}
         <section className="login-panel-col">
           <div className="soft-card login-card">
+            <div className="login-mascot-welcome" data-testid="login-mascot-lockup">
+              <div className="login-mascot-icons">
+                <KanshanLogo size={36} variant="badge" animated label={c("brandName")} />
+                <KanshanMascot variant="avatar" mood="wave" size={44} alt="看山北极狐吉祥物" />
+              </div>
+              <div className="login-mascot-copy">
+                <b>{c("brandName")} · 刘看山 AI 家装顾问</b>
+                <span>{c("brandSub")}</span>
+              </div>
+            </div>
+
             <div className="login-role-switch" role="tablist" aria-label="Account role">
               <button
                 type="button"

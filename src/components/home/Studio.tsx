@@ -4439,7 +4439,7 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
       {/* 1. Slim Single-Row Top Bar (<= 52px desktop, <= 56px mobile) */}
       <header className="studio-head wb-topbar">
         <div className="wb-top-left">
-          <Brand label={t("backHomes")} />
+          <Brand label={t("backHomes")} size={30} />
           <a className="wb-home-link" href="/" title={`${homeTitle}${homeMeta ? ` · ${homeMeta}` : ""}`}>
             <b className="serif">{homeTitle}</b>
             {homeMeta && <small className="wb-home-meta">{homeMeta}</small>}

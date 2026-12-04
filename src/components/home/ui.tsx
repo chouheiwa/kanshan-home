@@ -3,6 +3,7 @@
 // 房屋页、新增房屋页、工作台共用的小组件。
 import { useEffect, useRef, useState } from "react";
 import { T } from "./i18n";
+import { KanshanLogo } from "./KanshanLogo";
 import { LANGS, type Floorplan, type Lang, type Room } from "@/lib/home/types";
 import type { PlanOutline } from "@/lib/home/summary";
 
@@ -41,10 +42,20 @@ export function rememberLang(l: Lang) {
   } catch {}
 }
 
-export function Brand({ href = "/", label }: { href?: string; label?: string }) {
+export function Brand({
+  href = "/",
+  label,
+  size = 34,
+  animated = true,
+}: {
+  href?: string;
+  label?: string;
+  size?: number;
+  animated?: boolean;
+}) {
   return (
-    <a className="brand-mark" href={href} aria-label={label}>
-      <span aria-hidden="true">山</span>
+    <a className="brand-mark brand-mark-shan" href={href} aria-label={label}>
+      <KanshanLogo size={size} variant="badge" animated={animated} />
     </a>
   );
 }

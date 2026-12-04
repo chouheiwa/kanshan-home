@@ -7,6 +7,8 @@
 // - 底部提供轻量 2B 佛山合作工厂工作台登录直达链接（/login?tab=factory）。
 import { useEffect, useState } from "react";
 import type { AuthUser } from "@/lib/auth";
+import { KanshanLogo } from "@/components/home/KanshanLogo";
+import { KanshanMascot } from "@/components/home/KanshanMascot";
 import type { AuthModalOptions } from "./AuthProvider";
 
 export function AuthModal({
@@ -106,11 +108,17 @@ export function AuthModal({
         onClick={(e) => e.stopPropagation()}
       >
         <div className="auth-modal-head">
-          <div>
-            <span className="auth-modal-eyebrow">
-              {options.actionLabel ? `继续：${options.actionLabel}` : "看山家装 · 云端同步"}
-            </span>
-            <h2 id="auth-modal-title">登录保存方案并继续</h2>
+          <div className="auth-modal-brand-row">
+            <div className="auth-modal-mascot-lockup" aria-hidden="true">
+              <KanshanLogo size={32} variant="badge" animated />
+              <KanshanMascot variant="avatar" mood="wave" size={36} className="auth-modal-fox" />
+            </div>
+            <div>
+              <span className="auth-modal-eyebrow">
+                {options.actionLabel ? `继续：${options.actionLabel}` : "看山家装 · 云端同步"}
+              </span>
+              <h2 id="auth-modal-title">登录保存方案并继续</h2>
+            </div>
           </div>
           <button
             type="button"
