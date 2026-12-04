@@ -98,7 +98,7 @@ export type StyleThemePreset = {
 export type ThemeCostBreakdown = {
   market: string;
   currency: string;
-  /** Wall/ceiling prep, paint/wallpaper, moulding/soffit estimate (local currency). */
+  /** Wall/ceiling prep, paint/wallpaper, moulding/soffit estimate excluding MEP (local currency). */
   hardDecorLocal: number;
   /** Floor + wet-zone wall tiling materials, grout, adhesive, skirting, thresholds & labour (local currency). */
   tilingLocal: number;
@@ -106,7 +106,11 @@ export type ThemeCostBreakdown = {
   cabinetsLocal: number;
   /** Loose furniture landed cost (local currency, excluding cabinets to avoid double counting). */
   furnitureLocal: number;
-  /** Combined whole-home estimate = hardDecor + tiling + cabinets + furniture (local currency). */
+  /** Electrical, Plumbing, HVAC & optional Underfloor Heating MEP estimate (local currency). */
+  mepLocal: number;
+  /** Concise MEP configuration summary (e.g., "[SG] split · ready"). */
+  mepSummary?: string;
+  /** Combined whole-home estimate = hardDecor + tiling + cabinets + furniture + mep (local currency). */
   totalLocal: number;
   totalCny: number;
   perM2Local: number;

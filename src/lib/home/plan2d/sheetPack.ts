@@ -24,6 +24,7 @@ import { computeStairGeometry, filterCabinetsForLevel, filterPlacementsForLevel,
 import type { FloorLevel, LevelsSettings } from "../levels/types";
 import { detectMepCrossings } from "../mep/crossings";
 import { resolveMepStandard } from "../mep/standards";
+import { buildMepBom } from "../mepBom";
 import { plumbingPlan, type PlumbingPlan } from "../plumbing/plan";
 import { toPdfSafeText } from "../takeoff/markedPdf";
 import { CEILING_STYLE_LABEL, LIGHTING_MOOD_LABEL } from "../themes/presets";
@@ -206,6 +207,8 @@ type ResolvedPackContext = {
   electrical: ElectricalPlan;
   plumbing: PlumbingPlan;
   heating: HeatingPlan | null;
+  electricSettings?: Design["electric"];
+  utilityPoints?: Design["utilityPoints"];
   cabinets?: CabinetSettings;
   ceilingPlan: CeilingWallPlan | null;
   renovation?: RenovationSettings; // Stage 11
@@ -305,6 +308,8 @@ function resolveContext(input: SheetPackInput): ResolvedPackContext {
     electrical,
     plumbing,
     heating,
+    electricSettings: input.electricSettings,
+    utilityPoints: input.utilityPoints,
     cabinets: input.cabinets,
     ceilingPlan,
     renovation: input.renovation, // Stage 11
@@ -349,8 +354,8 @@ export function buildSheetPackSummary(input: SheetPackInput): SheetPackSummary {
     };
   }
 
-  // Multi-story villa: expand Sheet 01 (Dimensions) and Sheet 02 (Layout) into per-floor sheets
-  const totalSheets = multiLevels.length * 2 + 4;
+  // Multi-story villa: expand Sheet 01 (Dimensions), Sheet 02 (Layout), and Sheet 05 (MEP) into per-floor sheets
+  const totalSheets = multiLevels.length * 3 + 3;
   const pad2 = (n: number) => String(n).padStart(2, "0");
   const sheets: Array<SheetMeta & { itemCount: number; levelIndex?: number; floorCode?: string }> = [];
   let seq = 1;
@@ -416,6 +421,30 @@ export function buildSheetPackSummary(input: SheetPackInput): SheetPackSummary {
   };
 
   for (const baseSheet of CONSTRUCTION_SHEETS.slice(2)) {
+    if (baseSheet.id === "mep") {
+      for (const lvl of multiLevels) {
+        const code = packFloorCode(lvl.levelIndex);
+        const sheetNo = `${pad2(seq)}/${pad2(totalSheets)}`;
+        sheets.push({
+          index: seq,
+          sheetNo,
+          code: `A-05-${code}`,
+          id: "mep",
+          title: tr(
+            `${code} Electrical, Plumbing & Heating MEP Plan`,
+            `${code} 水电暖通点位图`,
+            `${code} 水電暖通點位圖`,
+            `${code} 電気・給排水・床暖房設備図`,
+          ),
+          pdfTitle: `SHEET ${sheetNo} - ${code} ELECTRICAL, PLUMBING & HEATING MEP PLAN`,
+          itemCount: mepCount,
+          levelIndex: lvl.levelIndex,
+          floorCode: code,
+        });
+        seq++;
+      }
+      continue;
+    }
     const sheetNo = `${pad2(seq)}/${pad2(totalSheets)}`;
     sheets.push({
       ...baseSheet,
@@ -1327,6 +1356,7 @@ function renderSheet04CeilingLighting(
   // Reflected ceiling soffit/cove lines, curtain boxes & downlights per room (live Stage 5 ceilingWall when present)
   let liveDownlightTotal = 0;
   let liveCurtainBoxM = 0;
+  const drawnDownlights: { x: number; z: number; roomId: string }[] = [];
   for (const room of ctx.model.rooms) {
     if (room.polygon.length < 3) continue;
     const rc = ceilByRoom.get(room.id);
@@ -1366,6 +1396,7 @@ function renderSheet04CeilingLighting(
       }
       for (const dl of rc.downlights) {
         liveDownlightTotal += 1;
+        drawnDownlights.push({ x: dl.x, z: dl.z, roomId: room.id });
         const dp = vp.toPdf({ x: dl.x, z: dl.z });
         page.drawCircle({ x: dp.x, y: dp.y, size: 2.8, borderColor: COLORS.gold, borderWidth: 0.85, color: rgb(1, 0.97, 0.86) });
       }
@@ -1406,8 +1437,18 @@ function renderSheet04CeilingLighting(
     }
   }
 
-  // Lighting fixtures & switch control arcs
-  const lights = ctx.electrical.points.filter((p) => CEIL_DEVICES.has(p.device));
+  // Lighting fixtures & switch control arcs (deduplicating CeilingWall downlights vs overlapping electrical lights)
+  const roomsWithLiveDownlights = new Set(drawnDownlights.map((d) => d.roomId));
+  const lights = ctx.electrical.points.filter((p) => {
+    if (!CEIL_DEVICES.has(p.device)) return false;
+    if (p.device === "light" && roomsWithLiveDownlights.has(p.roomId)) {
+      const overlaps = drawnDownlights.some(
+        (dl) => dl.roomId === p.roomId && Math.hypot(dl.x - p.at.x, dl.z - p.at.z) < 0.6,
+      );
+      if (overlaps) return false;
+    }
+    return true;
+  });
   const switches = ctx.electrical.points.filter((p) => p.device === "switch");
 
   for (const sw of switches) {
@@ -1496,6 +1537,64 @@ function circuitPdfColor(cls: CircuitClass) {
   return hexToPdfRgb(CLASS_COLOUR[cls] ?? "#D97706");
 }
 
+function elecPointShortTag(device: string): string {
+  const map: Record<string, string> = {
+    ac: "AC",
+    switch: "SW",
+    counter: "CT",
+    tv: "TV",
+    water_heater: "WH",
+    hob: "HOB",
+    oven: "OV",
+    fridge: "FR",
+    washer: "WM",
+    dryer: "DR",
+    data: "LAN",
+    thermostat: "TH",
+    under_sink: "US",
+    socket: "SK",
+    doorbell: "BELL",
+  };
+  return map[device] ?? device.toUpperCase().slice(0, 4);
+}
+
+function plumbPointShortTag(kind: string): string {
+  const map: Record<string, string> = {
+    water_heater: "WH",
+    sink: "SNK",
+    basin: "BSN",
+    shower: "SHW",
+    toilet: "WC",
+    washer: "WM",
+    dishwasher: "DW",
+    purifier: "PUR",
+    disposer: "DSP",
+    floor_drain: "FD",
+  };
+  return map[kind] ?? kind.toUpperCase().slice(0, 4);
+}
+
+function formatMepElevTag(tag: string, h: number): string {
+  return `${tag} +${h.toFixed(1)}m`;
+}
+
+function circuitPurposeShortPdf(cls: CircuitClass, topology?: string): string {
+  if (cls === "general" && topology === "ring_final") return "Gen-Ring";
+  const map: Record<CircuitClass, string> = {
+    lighting: "Light",
+    general: "Socket",
+    kitchen: "Kitchen",
+    bathroom: "Bath",
+    laundry: "Laundry",
+    ac: "AC",
+    water_heater: "Heater",
+    hob: "Hob",
+    oven: "Oven",
+    data: "Data",
+  };
+  return map[cls] ?? cls;
+}
+
 function renderSheet05Mep(
   doc: PDFDocument,
   ctx: ResolvedPackContext,
@@ -1561,8 +1660,9 @@ function renderSheet05Mep(
     }
   }
 
-  // Color-coded Electrical circuits & per-circuit C1..Cn labels
+  // Color-coded Electrical circuits, HK/SG ring-final return legs & per-circuit C1..Cn labels
   const MIN_HORIZ_M = 0.005;
+  const ringReturnCol = rgb(0.06, 0.58, 0.38);
   for (const c of ctx.electrical.circuits) {
     const col = circuitPdfColor(c.cls);
     let bestSeg: { a: Pt; b: Pt; len: number } | null = null;
@@ -1583,6 +1683,22 @@ function renderSheet05Mep(
       if (!bestSeg || len2d > bestSeg.len) {
         bestSeg = { a: { x: seg.a.x, z: seg.a.z }, b: { x: seg.b.x, z: seg.b.z }, len: len2d };
       }
+    }
+    // HK/SG 32A Ring Final closing return legs back to DB
+    for (const seg of c.returnLegSegments ?? []) {
+      const len2d = Math.hypot(seg.b.x - seg.a.x, seg.b.z - seg.a.z);
+      if (len2d < MIN_HORIZ_M) {
+        const pt = vp.toPdf({ x: seg.a.x, z: seg.a.z });
+        page.drawCircle({ x: pt.x, y: pt.y, size: 1.4, color: ringReturnCol });
+        continue;
+      }
+      page.drawLine({
+        start: vp.toPdf({ x: seg.a.x, z: seg.a.z }),
+        end: vp.toPdf({ x: seg.b.x, z: seg.b.z }),
+        thickness: 0.85,
+        color: ringReturnCol,
+        dashArray: [2.5, 1.5],
+      });
     }
     if (bestSeg) {
       const mid = vp.toPdf({ x: (bestSeg.a.x + bestSeg.b.x) / 2, z: (bestSeg.a.z + bestSeg.b.z) / 2 });
@@ -1618,6 +1734,27 @@ function renderSheet05Mep(
     }
   }
 
+  // HVAC refrigerant trunk & AC outdoor condenser units (teal dashed)
+  const hvacCol = rgb(0.03, 0.57, 0.7);
+  if (ctx.electrical.refrigerant) {
+    for (const seg of ctx.electrical.refrigerant.segments) {
+      const len2d = Math.hypot(seg.b.x - seg.a.x, seg.b.z - seg.a.z);
+      if (len2d < MIN_HORIZ_M) continue;
+      page.drawLine({
+        start: vp.toPdf({ x: seg.a.x, z: seg.a.z }),
+        end: vp.toPdf({ x: seg.b.x, z: seg.b.z }),
+        thickness: 1.0,
+        color: hvacCol,
+        dashArray: [4, 2],
+      });
+    }
+  }
+  for (const od of ctx.electrical.acOutdoors ?? []) {
+    const p = vp.toPdf(od.at);
+    page.drawRectangle({ x: p.x - 8, y: p.y - 4.5, width: 16, height: 9, color: hvacCol, borderColor: rgb(0.02, 0.35, 0.45), borderWidth: 0.7 });
+    drawCenteredText(page, bold, "AC-OD", p.x, p.y, 4.2, rgb(1, 1, 1));
+  }
+
   // Plumbing runs & fixtures (cold blue, hot red, sloped drain dashed)
   for (const run of ctx.plumbing.runs) {
     const col = run.system === "drain" ? COLORS.teal : run.system === "hot" ? rgb(0.86, 0.15, 0.15) : COLORS.blue;
@@ -1638,6 +1775,18 @@ function renderSheet05Mep(
     }
   }
 
+  // Multi-floor vertical risers (concentric ◎ shaft symbols)
+  const allRisers = [
+    ...(ctx.electrical.risers ?? []).map((r) => ({ ...r, col: COLORS.warn, tag: "ER" })),
+    ...(ctx.plumbing.risers ?? []).map((r) => ({ ...r, col: COLORS.blue, tag: "PR" })),
+  ];
+  for (const riser of allRisers) {
+    const rp = vp.toPdf({ x: riser.x, z: riser.z });
+    page.drawCircle({ x: rp.x, y: rp.y, size: 4.2, borderColor: riser.col, borderWidth: 0.9, color: rgb(1, 1, 1) });
+    page.drawCircle({ x: rp.x, y: rp.y, size: 1.8, color: riser.col });
+    page.drawText(riser.tag, { x: rp.x + 5, y: rp.y - 2, size: 4.3, font: bold, color: riser.col });
+  }
+
   // Crossing-foil shield markers (过桥弯/锡箔屏蔽)
   for (const cr of foilCrossings) {
     const cp = vp.toPdf({ x: cr.x, z: cr.z });
@@ -1653,9 +1802,22 @@ function renderSheet05Mep(
     drawCenteredText(page, bold, "FOIL", cp.x, cp.y, 3.6, rgb(0.15, 0.2, 0.28));
   }
 
-  // Electrical points + DB & NET origin boxes
-  for (const pt of ctx.electrical.points) {
-    if (CEIL_DEVICES.has(pt.device)) continue;
+  // De-conflicted device + elevation label helper (e.g. AC +2.2m, SW +1.3m, CT +1.1m, TV +0.7m, WH +1.9m, DB +1.5m)
+  const placedLabels: { x: number; y: number }[] = [];
+  const tryDrawTag = (px: number, py: number, text: string, color: ReturnType<typeof rgb>, force = false) => {
+    const lx = px + 4.5;
+    const ly = py + 2.5;
+    if (!force && placedLabels.some((o) => Math.abs(o.x - lx) < 25 && Math.abs(o.y - ly) < 7.2)) return;
+    placedLabels.push({ x: lx, y: ly });
+    const safe = toPdfSafeText(text);
+    const w = safe.length * 2.55 + 3;
+    page.drawRectangle({ x: lx - 1, y: ly - 1.5, width: w, height: 6.2, color: rgb(1, 1, 1), opacity: 0.85 });
+    page.drawText(safe, { x: lx + 0.5, y: ly, size: 4.3, font: bold, color });
+  };
+
+  // Electrical points + DB & NET origin boxes with device/elevation annotations
+  const wallElecPoints = ctx.electrical.points.filter((pt) => !CEIL_DEVICES.has(pt.device));
+  for (const pt of wallElecPoints) {
     const p = vp.toPdf(pt.at);
     page.drawCircle({
       x: p.x,
@@ -1668,16 +1830,32 @@ function renderSheet05Mep(
     const p = vp.toPdf(ctx.electrical.panel.at);
     page.drawRectangle({ x: p.x - 6, y: p.y - 4.5, width: 12, height: 9, color: rgb(0.06, 0.09, 0.16), borderColor: COLORS.warn, borderWidth: 0.9 });
     drawCenteredText(page, bold, "DB", p.x, p.y, 5.0, rgb(0.99, 0.9, 0.54));
+    tryDrawTag(p.x + 3, p.y + 1, formatMepElevTag("DB", ctx.electrical.panel.h || 1.5), COLORS.warn, true);
   }
   if (ctx.electrical.networkBox) {
     const np = vp.toPdf(ctx.electrical.networkBox.at);
     page.drawRectangle({ x: np.x - 6.5, y: np.y - 4.5, width: 13, height: 9, color: COLORS.violet });
     drawCenteredText(page, bold, "NET", np.x, np.y, 4.6, rgb(1, 1, 1));
+    tryDrawTag(np.x + 3, np.y + 1, formatMepElevTag("NET", ctx.electrical.networkBox.h || 0.4), COLORS.violet, true);
+  }
+
+  // Prioritize labeling key wall electrical points first (AC, WH, HOB, TV, CT, SW, TH, etc.)
+  const priorityOrder = new Set(["ac", "water_heater", "hob", "oven", "tv", "counter", "switch", "thermostat", "fridge", "washer"]);
+  const orderedElecForLabels = [
+    ...wallElecPoints.filter((p) => priorityOrder.has(p.device)),
+    ...wallElecPoints.filter((p) => !priorityOrder.has(p.device)),
+  ];
+  for (const pt of orderedElecForLabels) {
+    const p = vp.toPdf(pt.at);
+    tryDrawTag(p.x, p.y, formatMepElevTag(elecPointShortTag(pt.device), pt.h), circuitPdfColor(pt.cls));
   }
 
   for (const fx of ctx.plumbing.fixtures) {
     const p = vp.toPdf(fx.at);
     page.drawCircle({ x: p.x, y: p.y, size: 2.6, borderColor: COLORS.blue, borderWidth: 0.8, color: rgb(0.92, 0.96, 1) });
+    if (fx.kind !== "floor_drain") {
+      tryDrawTag(p.x, p.y, formatMepElevTag(plumbPointShortTag(fx.kind), fx.h), COLORS.blue);
+    }
   }
   if (ctx.plumbing.headerBox) {
     const hp = vp.toPdf(ctx.plumbing.headerBox.at);
@@ -1698,55 +1876,107 @@ function renderSheet05Mep(
   drawScaleBar(page, font, vp, ctx.units);
   drawNorthArrow(page, font, bold, vp.vpX + vp.vpW - 26, vp.vpY + 28, 12, ctx.northDeg);
 
-  // Sidebar: MEP Standard & BOM Summary
-  let y = headerY - 16;
-  page.drawText("MEP STANDARD & BOM SUMMARY", { x: sideX, y, size: 8, font: bold, color: COLORS.accent });
-  y -= 12;
-  page.drawText(toPdfSafeText(`[${std.region}] ${std.pdfCode}`).slice(0, 44), { x: sideX, y, size: 6.7, font: bold, color: COLORS.warn });
-  y -= 10.5;
+  // Sidebar: MEP Standard, BOM Summary & Compact DB Circuit Schedule (guaranteed zero overlap with Legend)
+  let y = headerY - 14;
+  page.drawText("MEP STANDARD & DB SCHEDULE", { x: sideX, y, size: 7.8, font: bold, color: COLORS.accent });
+  y -= 11;
+  page.drawText(toPdfSafeText(`[${std.region}] ${std.pdfCode}`).slice(0, 44), { x: sideX, y, size: 6.4, font: bold, color: COLORS.warn });
+  y -= 9.5;
   const totalChase = Math.round((ctx.electrical.totals.chaseM + ctx.plumbing.totals.chaseM) * 10) / 10;
   const ringCount = ctx.electrical.circuits.filter((c) => c.topology === "ring_final" && c.ringClosed).length;
   const isJpHeader = std.plumbingTopology === "jp_header_star";
+  const mepBom = buildMepBom({
+    electrical: ctx.electrical,
+    plumbing: ctx.plumbing,
+    heating: ctx.heating ?? undefined,
+    market: ctx.market,
+    units: ctx.units,
+  });
   const mepLines = [
-    `Voltage: ${ctx.electrical.voltage}V  |  Circuits: ${ctx.electrical.totals.circuits} (C1..C${ctx.electrical.circuits.length})`,
-    `Wire Colors: ${std.wireColorsPdf}`,
+    `Volt: ${ctx.electrical.voltage}V | Peak: ${ctx.electrical.totals.demandA}A | AC: ${ctx.electrical.settings.acType}`,
+    `Wire: ${std.wireColorsPdf}`,
     ringCount > 0
-      ? `Socket Topology: 13A Ring Final (${ringCount} closed 32A MCB)`
-      : `Socket Topology: Radial  |  Peak: ${ctx.electrical.totals.demandA} A`,
-    `Wall Chasing: ${std.wallChasingAllowed ? `Allowed (${totalChase} m)` : "PROHIBITED (HDB RC Trunking/Void)"}`,
-    `Power Conduit: ${ctx.electrical.totals.conduitM} m  |  Cat6: ${ctx.electrical.totals.cat6M} m`,
-    `Foil Bridges: ${foilCrossings.length} (300mm)  |  W/P: ${waterCrossings.length} (P>H>C)`,
+      ? `Topology: 13A Ring (${ringCount}x32A) | Chasing: ${std.wallChasingAllowed ? `${totalChase}m` : "PROHIBITED"}`
+      : `Topology: Radial | Chasing: ${std.wallChasingAllowed ? `${totalChase}m` : "PROHIBITED"}`,
+    `Conduit: ${ctx.electrical.totals.conduitM}m | Cat6: ${ctx.electrical.totals.cat6M}m | Foil: ${foilCrossings.length} | W/P: ${waterCrossings.length}`,
     isJpHeader
-      ? `Plumbing: JP Header Star PEX (0 Tees, ${ctx.plumbing.totals.coldPipeM}/${ctx.plumbing.totals.hotPipeM} m)`
-      : `Cold / Hot Pipe: ${ctx.plumbing.totals.coldPipeM} m / ${ctx.plumbing.totals.hotPipeM} m`,
-    `Drainage: ${Math.round((ctx.plumbing.totals.drain50M + ctx.plumbing.totals.drain110M) * 10) / 10} m  |  Fixtures: ${ctx.plumbing.fixtures.length}`,
-    `License: ${std.mandatoryLicensingPdf}`,
+      ? `Water: JP Header PEX (${ctx.plumbing.totals.coldPipeM}/${ctx.plumbing.totals.hotPipeM}m) | Drain: ${Math.round((ctx.plumbing.totals.drain50M + ctx.plumbing.totals.drain110M) * 10) / 10}m`
+      : `Cold/Hot: ${ctx.plumbing.totals.coldPipeM}/${ctx.plumbing.totals.hotPipeM}m | Drain: ${Math.round((ctx.plumbing.totals.drain50M + ctx.plumbing.totals.drain110M) * 10) / 10}m`,
+    `MEP Est: ${mepBom.currency} ${Math.round(mepBom.totalLow).toLocaleString("en")}-${Math.round(mepBom.totalHigh).toLocaleString("en")}`,
   ];
   if (ctx.heating?.enabled) {
     mepLines.push(
-      `UFH: ${ctx.heating.totals.manifoldPorts}-port (${ctx.heating.totals.loopCount} loops, ${ctx.heating.totals.pipeLengthM} m)`,
+      `UFH: ${ctx.heating.totals.manifoldPorts}-port (${ctx.heating.totals.loopCount} loops, ${ctx.heating.totals.pipeLengthM}m)`,
     );
   }
   for (const line of mepLines) {
-    page.drawText(toPdfSafeText(line).slice(0, 46), { x: sideX, y, size: 6.6, font, color: COLORS.ink });
-    y -= 10.2;
+    page.drawText(toPdfSafeText(line).slice(0, 48), { x: sideX, y, size: 6.2, font, color: COLORS.ink });
+    y -= 9.0;
   }
 
-  drawLegendBox(page, font, bold, sideX, margin + 12, sidebarW - 8, [
+  // Build legend items first so we know exact legend height to prevent any overlap
+  const legendItems: Array<{ label: string; color: ReturnType<typeof rgb>; dashed?: boolean; circle?: boolean }> = [
     { label: ringCount > 0 ? "DB / 13A Ring Final (32A MCB)" : "DB / Strong Power (C1..Cn)", color: COLORS.warn },
+    ...(ringCount > 0 ? [{ label: "Ring Final Return Leg", color: ringReturnCol, dashed: true }] : []),
     { label: "NET / Weak Current Cat6", color: COLORS.violet, dashed: true },
-    { label: "FOIL / Power-Data Shield Bridge", color: rgb(0.35, 0.42, 0.5) },
+    { label: "HVAC Refrigerant / AC-OD", color: hvacCol, dashed: true },
     {
       label: isJpHeader
-        ? "HDR / JP Header Star PEX (0 Tees)"
+        ? "HDR / JP Header Star PEX"
         : std.region === "SG"
-          ? "PUB SS 636 Box-up (600x600 Hatch)"
-          : "Cold (P-COLD) / Hot (P-HOT) Pipe",
+          ? "PUB SS 636 Box-up Water"
+          : "Cold (P-COLD) / Hot (P-HOT)",
       color: COLORS.blue,
     },
     { label: "Drain Stack & Waste (P-DRAIN)", color: COLORS.teal, dashed: true },
-    { label: "UFH Supply & Return Tails", color: COLORS.heat },
-  ]);
+    { label: allRisers.length > 0 ? "ER/PR Vertical Riser Shaft" : "UFH Supply & Return Tails", color: allRisers.length > 0 ? COLORS.warn : COLORS.heat, circle: allRisers.length > 0 },
+  ];
+  const legendH = 18 + legendItems.length * 11.5;
+  const minTableY = margin + 12 + legendH + 12;
+
+  // Compact DB Circuit Schedule Table (ID | Purpose | MCB | mm2 | RCD | Load)
+  y -= 4;
+  if (y > minTableY + 24 && ctx.electrical.circuits.length > 0) {
+    page.drawText(`DB CIRCUIT SCHEDULE (${ctx.electrical.circuits.length})`, { x: sideX, y, size: 6.8, font: bold, color: COLORS.accent });
+    y -= 9.5;
+    const colPurpose = sideX + 20;
+    const colMcb = sideX + Math.min(82, sidebarW * 0.42);
+    const colWire = colMcb + 26;
+    const colRcd = colWire + 26;
+    const colLoad = colRcd + 25;
+
+    page.drawText("ID", { x: sideX, y, size: 5.8, font: bold, color: COLORS.muted });
+    page.drawText("Purpose", { x: colPurpose, y, size: 5.8, font: bold, color: COLORS.muted });
+    page.drawText("MCB", { x: colMcb, y, size: 5.8, font: bold, color: COLORS.muted });
+    page.drawText("mm2", { x: colWire, y, size: 5.8, font: bold, color: COLORS.muted });
+    page.drawText("RCD", { x: colRcd, y, size: 5.8, font: bold, color: COLORS.muted });
+    page.drawText("Load", { x: colLoad, y, size: 5.8, font: bold, color: COLORS.muted });
+    y -= 2.5;
+    page.drawLine({ start: { x: sideX, y }, end: { x: sideX + sidebarW - 8, y }, thickness: 0.5, color: COLORS.line });
+    y -= 7.5;
+
+    const rowStep = 8.4;
+    const maxRows = Math.max(1, Math.floor((y - minTableY) / rowStep));
+    const totalCircuits = ctx.electrical.circuits.length;
+    const showCount = totalCircuits > maxRows ? Math.max(1, maxRows - 1) : totalCircuits;
+
+    for (let i = 0; i < showCount; i++) {
+      const c = ctx.electrical.circuits[i];
+      const purpose = circuitPurposeShortPdf(c.cls, c.topology).slice(0, 10);
+      page.drawText(toPdfSafeText(c.id), { x: sideX, y, size: 5.8, font: bold, color: circuitPdfColor(c.cls) });
+      page.drawText(toPdfSafeText(purpose), { x: colPurpose, y, size: 5.8, font, color: COLORS.ink });
+      page.drawText(`${c.breakerA}A`, { x: colMcb, y, size: 5.8, font, color: COLORS.ink });
+      page.drawText(`${c.cableMm2}`, { x: colWire, y, size: 5.8, font, color: COLORS.ink });
+      page.drawText(c.rcd ? "30mA" : "-", { x: colRcd, y, size: 5.8, font, color: c.rcd ? COLORS.teal : COLORS.muted });
+      page.drawText(`${c.loadW}W`, { x: colLoad, y, size: 5.8, font, color: COLORS.ink });
+      y -= rowStep;
+    }
+    if (totalCircuits > showCount) {
+      page.drawText(`+${totalCircuits - showCount} more circuits (see full BOM)`, { x: sideX, y, size: 5.6, font, color: COLORS.muted });
+    }
+  }
+
+  drawLegendBox(page, font, bold, sideX, margin + 12, sidebarW - 8, legendItems);
 }
 
 function drawCabinetFrontElevation(
@@ -2018,9 +2248,10 @@ export async function exportConstructionPackPdf(input: SheetPackInput): Promise<
     return doc.save();
   }
 
-  // Multi-floor villa pack: per-floor Sheet 01 (Dimensions/Stairs/Voids) + per-floor Sheet 02 (Layout) + Sheets 03..06
+  // Multi-floor villa pack: per-floor Sheet 01 (Dimensions/Stairs/Voids) + per-floor Sheet 02 (Layout) + Sheets 03/04 + per-floor Sheet 05 (MEP) + Sheet 06
   const dimMetas = summary.sheets.filter((s) => s.id === "dimensions");
   const layMetas = summary.sheets.filter((s) => s.id === "layout");
+  const mepMetas = summary.sheets.filter((s) => s.id === "mep");
   const fixedMeta = (id: SheetId) => summary.sheets.find((s) => s.id === id);
 
   for (let i = 0; i < multiLevels.length; i++) {
@@ -2056,7 +2287,64 @@ export async function exportConstructionPackPdf(input: SheetPackInput): Promise<
 
   renderSheet03Tiling(doc, ctx, pageSize, font, bold, fixedMeta("tiling"));
   renderSheet04CeilingLighting(doc, ctx, pageSize, font, bold, fixedMeta("ceiling_lighting"));
-  renderSheet05Mep(doc, ctx, pageSize, font, bold, fixedMeta("mep"));
+
+  for (let i = 0; i < multiLevels.length; i++) {
+    const lvl = multiLevels[i];
+    const lvlFp = resolveLevelFloorplan(ctx.fp, ctx.levels, lvl.levelIndex);
+    const lvlModel = fromFloorplan(lvlFp, { includeInferredWindows: true });
+    const lvlPlacements = filterPlacementsForLevel(ctx.placements, lvl.levelIndex);
+    const lvlCabinets = ctx.cabinets ? { ...ctx.cabinets, items: filterCabinetsForLevel(ctx.cabinets, lvl.levelIndex) } : undefined;
+    const lvlElec =
+      lvl.levelIndex === 0
+        ? ctx.electrical
+        : electricalPlan({
+            fp: lvlFp,
+            placements: lvlPlacements,
+            utilityPoints: ctx.utilityPoints,
+            settings: ctx.electricSettings,
+            market: ctx.market,
+            lookup: ctx.lookup,
+            levels: ctx.levels,
+          });
+    const lvlPlumb =
+      lvl.levelIndex === 0
+        ? ctx.plumbing
+        : plumbingPlan({
+            fp: lvlFp,
+            utilityPoints: ctx.utilityPoints,
+            settings: ctx.electricSettings,
+            market: ctx.market,
+            levels: ctx.levels,
+          });
+    const lvlHeat =
+      lvl.levelIndex === 0
+        ? ctx.heating
+        : ctx.electricSettings?.heating?.enabled
+          ? heatingPlan({
+              fp: lvlFp,
+              market: ctx.market,
+              settings: ctx.electricSettings.heating,
+              utilityPoints: ctx.utilityPoints,
+              shelterRoomId: ctx.electricSettings.shelterRoomId,
+              placements: lvlPlacements,
+              cabinets: lvlCabinets,
+              lookup: ctx.lookup,
+            })
+          : null;
+    const lvlCtx: ResolvedPackContext = {
+      ...ctx,
+      fp: lvlFp,
+      model: lvlModel,
+      ceilingH: lvl.ceilingHeightM,
+      placements: lvlPlacements,
+      cabinets: lvlCabinets,
+      electrical: lvlElec,
+      plumbing: lvlPlumb,
+      heating: lvlHeat,
+    };
+    renderSheet05Mep(doc, lvlCtx, pageSize, font, bold, mepMetas[i]);
+  }
+
   renderSheet06CabinetsElevations(doc, ctx, pageSize, font, bold, fixedMeta("cabinets_elevations"));
 
   return doc.save();
@@ -2085,6 +2373,7 @@ export const CONSTRUCTION_PACK_DXF_LAYERS: PackDxfLayer[] = [
   { name: "E-POWER", color: 30 },
   { name: "E-ELEC", color: 30 },
   { name: "E-DATA", color: 6 },
+  { name: "E-HVAC", color: 4, linetype: "DASHED" },
   { name: "E-SHIELD", color: 9 },
   { name: "P-COLD", color: 5 },
   { name: "P-HOT", color: 1 },
@@ -2413,9 +2702,10 @@ export function exportConstructionPackDxf(input: SheetPackInput): string {
     dxf.text("A-TILE-TEXT", { x: rt.origin.x + 0.1, z: rt.origin.z }, 0.1, `${rt.specCode} ${rt.spec.tileW}x${rt.spec.tileH}`);
   }
 
-  // Sheet 04 Layers: A-CEIL, E-LIGHT (uses live Stage 5 ceilingWall when present)
+  // Sheet 04 Layers: A-CEIL, E-LIGHT (uses live Stage 5 ceilingWall when present, deduplicating overlapping downlights)
   const ceilingStyle = ctx.themeMeta?.ceilingStyle ?? "eyelid_border";
   const dxfCeilByRoom = new Map((ctx.ceilingPlan?.rooms ?? []).map((r) => [r.roomId, r]));
+  const dxfCeilingDownlights: { x: number; z: number; roomId: string }[] = [];
   for (const room of ctx.model.rooms) {
     const rc = dxfCeilByRoom.get(room.id);
     if (rc) {
@@ -2431,19 +2721,30 @@ export function exportConstructionPackDxf(input: SheetPackInput): string {
           { x: cb.b.x + cb.inward.x * dm, z: cb.b.z + cb.inward.z * dm },
         );
       }
+      const dxfDrawnDownlights: { x: number; z: number; roomId: string }[] = [];
       for (const dl of rc.downlights) {
+        dxfDrawnDownlights.push({ x: dl.x, z: dl.z, roomId: room.id });
         dxf.circle("E-LIGHT", { x: dl.x, z: dl.z }, 0.06);
+      }
+      if (dxfDrawnDownlights.length) {
+        dxfCeilingDownlights.push(...dxfDrawnDownlights);
       }
     } else if (room.polygon.length >= 3 && (room.kind === "living" || room.kind === "bedroom" || room.kind === "other")) {
       dxf.lwpolyline("A-CEIL", insetPolygon(room.polygon, 0.35), true);
     }
   }
   for (const pt of ctx.electrical.points.filter((p) => CEIL_DEVICES.has(p.device) || p.device === "switch")) {
+    if (
+      pt.device === "light" &&
+      dxfCeilingDownlights.some((dl) => dl.roomId === pt.roomId && Math.hypot(dl.x - pt.at.x, dl.z - pt.at.z) < 0.6)
+    ) {
+      continue;
+    }
     dxf.circle("E-LIGHT", pt.at, pt.device === "switch" ? 0.06 : 0.11);
-    dxf.text("E-LIGHT", { x: pt.at.x + 0.12, z: pt.at.z }, 0.08, pt.device.toUpperCase());
+    dxf.text("E-LIGHT", { x: pt.at.x + 0.12, z: pt.at.z }, 0.08, pt.device === "switch" ? formatMepElevTag("SW", pt.h) : pt.device.toUpperCase());
   }
 
-  // Sheet 05 Layers: E-POWER, E-LIGHT, E-ELEC, E-DATA, E-SHIELD, P-COLD, P-HOT, P-WATER, P-DRAIN, H-HEAT
+  // Sheet 05 Layers: E-POWER, E-LIGHT, E-ELEC, E-DATA, E-HVAC, E-SHIELD, P-COLD, P-HOT, P-WATER, P-DRAIN, H-HEAT
   const emitPackMepSeg = (layer: string, a: Pt, b: Pt) => {
     if (Math.hypot(b.x - a.x, b.z - a.z) < 0.005) {
       dxf.circle(layer, a, 0.035);
@@ -2453,22 +2754,36 @@ export function exportConstructionPackDxf(input: SheetPackInput): string {
   };
   if (ctx.electrical.panel) {
     dxf.circle("E-ELEC", ctx.electrical.panel.at, 0.14);
-    dxf.text("E-ELEC", { x: ctx.electrical.panel.at.x + 0.16, z: ctx.electrical.panel.at.z }, 0.11, "DB");
+    dxf.text("E-ELEC", { x: ctx.electrical.panel.at.x + 0.16, z: ctx.electrical.panel.at.z }, 0.11, formatMepElevTag("DB", ctx.electrical.panel.h || 1.5));
   }
   if (ctx.electrical.networkBox) {
     dxf.circle("E-DATA", ctx.electrical.networkBox.at, 0.12);
-    dxf.text("E-DATA", { x: ctx.electrical.networkBox.at.x + 0.14, z: ctx.electrical.networkBox.at.z }, 0.1, "NET");
+    dxf.text("E-DATA", { x: ctx.electrical.networkBox.at.x + 0.14, z: ctx.electrical.networkBox.at.z }, 0.1, formatMepElevTag("NET", ctx.electrical.networkBox.h || 0.4));
   }
   for (const pt of ctx.electrical.points.filter((p) => !CEIL_DEVICES.has(p.device))) {
     const layer = pt.cls === "data" ? "E-DATA" : pt.cls === "lighting" ? "E-LIGHT" : "E-POWER";
     dxf.circle(layer, pt.at, 0.07);
+    dxf.text(layer, { x: pt.at.x + 0.09, z: pt.at.z }, 0.07, formatMepElevTag(elecPointShortTag(pt.device), pt.h));
   }
   for (const c of ctx.electrical.circuits) {
     const layer = c.cls === "lighting" ? "E-LIGHT" : "E-POWER";
     for (const seg of c.segments) emitPackMepSeg(layer, { x: seg.a.x, z: seg.a.z }, { x: seg.b.x, z: seg.b.z });
+    for (const seg of c.returnLegSegments ?? []) emitPackMepSeg(layer, { x: seg.a.x, z: seg.a.z }, { x: seg.b.x, z: seg.b.z });
   }
   if (ctx.electrical.dataRoute) {
     for (const seg of ctx.electrical.dataRoute.segments) emitPackMepSeg("E-DATA", { x: seg.a.x, z: seg.a.z }, { x: seg.b.x, z: seg.b.z });
+  }
+  if (ctx.electrical.refrigerant) {
+    for (const seg of ctx.electrical.refrigerant.segments) emitPackMepSeg("E-HVAC", { x: seg.a.x, z: seg.a.z }, { x: seg.b.x, z: seg.b.z });
+  }
+  for (const od of ctx.electrical.acOutdoors ?? []) {
+    dxf.circle("E-HVAC", od.at, 0.16);
+    dxf.text("E-HVAC", { x: od.at.x + 0.18, z: od.at.z }, 0.1, "AC-OD");
+  }
+  for (const riser of ctx.electrical.risers ?? []) {
+    dxf.circle("E-ELEC", { x: riser.x, z: riser.z }, 0.13);
+    dxf.circle("E-ELEC", { x: riser.x, z: riser.z }, 0.06);
+    dxf.text("E-ELEC", { x: riser.x + 0.15, z: riser.z }, 0.08, "E-RISER");
   }
   const packCrossings = detectMepCrossings({
     circuits: ctx.electrical.circuits,
@@ -2480,6 +2795,10 @@ export function exportConstructionPackDxf(input: SheetPackInput): string {
     dxf.circle("E-SHIELD", { x: cr.x, z: cr.z }, 0.08);
     dxf.text("E-SHIELD", { x: cr.x + 0.1, z: cr.z }, 0.08, "FOIL");
   }
+  if (ctx.plumbing.headerBox) {
+    dxf.circle("P-WATER", ctx.plumbing.headerBox.at, 0.14);
+    dxf.text("P-WATER", { x: ctx.plumbing.headerBox.at.x + 0.16, z: ctx.plumbing.headerBox.at.z }, 0.1, "HDR");
+  }
   if (ctx.plumbing.supply) {
     dxf.circle("P-WATER", ctx.plumbing.supply.at, 0.12);
     dxf.text("P-WATER", { x: ctx.plumbing.supply.at.x + 0.14, z: ctx.plumbing.supply.at.z }, 0.1, "W-IN");
@@ -2488,9 +2807,20 @@ export function exportConstructionPackDxf(input: SheetPackInput): string {
     dxf.circle("P-DRAIN", st.at, 0.12);
     dxf.text("P-DRAIN", { x: st.at.x + 0.14, z: st.at.z }, 0.1, "STACK");
   }
+  for (const fx of ctx.plumbing.fixtures) {
+    const layer = fx.systems.includes("drain") && !fx.systems.includes("cold") && !fx.systems.includes("hot") ? "P-DRAIN" : "P-WATER";
+    dxf.circle(layer, fx.at, 0.075);
+    dxf.text(layer, { x: fx.at.x + 0.09, z: fx.at.z }, 0.07, formatMepElevTag(plumbPointShortTag(fx.kind), fx.h));
+  }
   for (const run of ctx.plumbing.runs) {
     const layer = run.system === "drain" ? "P-DRAIN" : run.system === "hot" ? "P-HOT" : "P-COLD";
     for (const seg of run.segments) emitPackMepSeg(layer, { x: seg.a.x, z: seg.a.z }, { x: seg.b.x, z: seg.b.z });
+  }
+  for (const riser of ctx.plumbing.risers ?? []) {
+    const layer = riser.system === "drain" ? "P-DRAIN" : "P-WATER";
+    dxf.circle(layer, { x: riser.x, z: riser.z }, 0.13);
+    dxf.circle(layer, { x: riser.x, z: riser.z }, 0.06);
+    dxf.text(layer, { x: riser.x + 0.15, z: riser.z }, 0.08, "P-RISER");
   }
   if (ctx.heating?.enabled) {
     if (ctx.heating.manifold) {

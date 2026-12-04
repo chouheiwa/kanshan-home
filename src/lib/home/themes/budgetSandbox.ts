@@ -371,7 +371,7 @@ export function optimizeForBudget(
       const c: TierLevel = cabLevels.includes(cRaw) ? cRaw : 0;
       const baseD = buildTierDesign(design, fp, market.code, h, t, c, "current");
       const baseCost = computeThemeCostBreakdown(baseD, market.code, HARD_DECOR_SPEC[h].baseCny, fp);
-      const nonFurn = baseCost.hardDecorLocal + baseCost.tilingLocal + baseCost.cabinetsLocal;
+      const nonFurn = baseCost.hardDecorLocal + baseCost.tilingLocal + baseCost.cabinetsLocal + baseCost.mepLocal;
       const remForFurn = Math.max(0, targetLocal - nonFurn);
 
       const finalD = design.placements.length

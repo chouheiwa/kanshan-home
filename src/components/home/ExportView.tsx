@@ -3,13 +3,16 @@
 //   owner  /d/<方案id>：业主自己看，有询价单、回价链接、返回设计、发到知乎；「分享」按钮复制的是只读链接。
 //   share  /s/<只读 token>：发给家人朋友看，只读。不显示方案 id、返回设计、询价单（里面有工厂回价 token）和知乎发布入口。
 import { headers } from "next/headers";
-import { findShareToken, issuedRfqsForDesign } from "@/lib/home/store";
+import { findShareToken, issuedRfqsForDesign, loadHome } from "@/lib/home/store";
 import { designFloorplan } from "@/lib/home/floorplan";
 import { findItem } from "@/lib/home/catalog";
+import { CLASS_LABEL } from "@/lib/home/electric/labels";
 import { electricalPlan } from "@/lib/home/electric/plan";
 import { heatingPlan } from "@/lib/home/heating"; // Stage 7
 import { resolveMepOrigins } from "@/lib/home/mep/origins";
+import { buildMepBom } from "@/lib/home/mepBom";
 import { plumbingPlan } from "@/lib/home/plumbing/plan";
+import { computeThemeCostBreakdown } from "@/lib/home/themes/apply";
 import { findMarket, isDomesticMarket } from "@/lib/home/markets";
 import { report } from "@/lib/home/budget";
 import { explainBudget, explainRange } from "@/lib/home/budgetExplain";
@@ -160,6 +163,47 @@ const L = {
   tilingReused: { en: "Offcuts reused", "zh-Hans": "余料复用省砖", "zh-Hant": "餘料復用慳磚", ja: "端材再利用" },
   tilingDrills: { en: "MEP drill holes", "zh-Hans": "水钻打孔", "zh-Hant": "水鑽開孔", ja: "設備穴あけ" },
   tilingTotalBuy: { en: "Total buy", "zh-Hans": "建议采购总计", "zh-Hant": "建議採購總計", ja: "購入目安合計" },
+  mepTitle: {
+    en: "MEP Engineering Circuit Schedule & Priced BOM",
+    "zh-Hans": "水电暖通工程回路表与报价清单",
+    "zh-Hant": "水電暖通工程迴路表與報價清單",
+    ja: "電気・給排水・空調 回路表および見積明細",
+  },
+  mepStandard: { en: "Regional standard", "zh-Hans": "执行规范", "zh-Hant": "執行規範", ja: "適用規格" },
+  mepRouting: { en: "Routing craft", "zh-Hans": "走线工艺", "zh-Hant": "走線工藝", ja: "配線方式" },
+  mepInstall: { en: "Install method", "zh-Hans": "敷设方式", "zh-Hant": "敷設方式", ja: "施工方式" },
+  mepAc: { en: "Air-con", "zh-Hans": "空调方案", "zh-Hant": "冷氣方案", ja: "空調方式" },
+  mepSmart: { en: "Smart home", "zh-Hans": "智能配置", "zh-Hant": "智能配置", ja: "スマート化" },
+  mepEstTotal: { en: "Estimated MEP total", "zh-Hans": "水电暖通预估总价", "zh-Hant": "水電暖通預估總價", ja: "設備概算合計" },
+  mepCircuitTitle: { en: "DB Circuit Schedule", "zh-Hans": "配电箱回路表（DB Circuit Schedule）", "zh-Hant": "配電箱迴路表（DB Circuit Schedule）", ja: "分電盤回路表（DB Circuit Schedule）" },
+  mepColCircuit: { en: "Circuit", "zh-Hans": "回路编号", "zh-Hant": "迴路編號", ja: "回路" },
+  mepColPurpose: { en: "Purpose & Rooms", "zh-Hans": "用途", "zh-Hant": "用途", ja: "用途" },
+  mepColBreaker: { en: "Breaker", "zh-Hans": "空开规格", "zh-Hant": "空開規格", ja: "ブレーカー" },
+  mepColCable: { en: "Cable", "zh-Hans": "线径", "zh-Hant": "線徑", ja: "電線" },
+  mepColRcd: { en: "30mA RCD", "zh-Hans": "30mA 漏保", "zh-Hant": "30mA 漏保", ja: "30mA 漏電" },
+  mepColConduit: { en: "Conduit", "zh-Hans": "线管长度", "zh-Hant": "線管長度", ja: "配管長" },
+  mepColLoad: { en: "Load (W)", "zh-Hans": "计算负荷 W", "zh-Hant": "計算負荷 W", ja: "負荷 W" },
+  mepColDrop: { en: "Drop %", "zh-Hans": "压降 %", "zh-Hant": "壓降 %", ja: "電圧降下 %" },
+  mepBomTitle: { en: "MEP Priced BOM Breakdown", "zh-Hans": "水电暖通分项报价表（MEP BOM）", "zh-Hant": "水電暖通分項報價表（MEP BOM）", ja: "設備項目別見積表（MEP BOM）" },
+  mepColTrade: { en: "Trade", "zh-Hans": "工种", "zh-Hant": "工種", ja: "工種" },
+  mepColCode: { en: "Code", "zh-Hans": "编码", "zh-Hant": "編碼", ja: "コード" },
+  mepColItem: { en: "Item & Spec", "zh-Hans": "项目与规格", "zh-Hant": "項目與規格", ja: "項目・仕様" },
+  mepColQty: { en: "Qty", "zh-Hans": "工程量", "zh-Hant": "工程量", ja: "数量" },
+  mepColUnitRange: { en: "Unit range", "zh-Hans": "单价区间", "zh-Hant": "單價區間", ja: "単価目安" },
+  mepColSubRange: { en: "Subtotal range", "zh-Hans": "小计区间", "zh-Hant": "小計區間", ja: "小計目安" },
+  mepPlumbHeatTitle: { en: "Plumbing & Underfloor Heating Summary", "zh-Hans": "给排水与地暖配置摘要", "zh-Hant": "給排水與地暖配置摘要", ja: "給排水・床暖房構成サマリー" },
+  mepColdPipe: { en: "Cold supply", "zh-Hans": "冷水管总长", "zh-Hant": "冷水管總長", ja: "給水管延長" },
+  mepHotPipe: { en: "Hot supply", "zh-Hans": "热水管总长", "zh-Hant": "熱水管總長", ja: "給湯管延長" },
+  mepDrainPipe: { en: "Drainage (DN50 / DN110)", "zh-Hans": "排水管（DN50 / DN110）", "zh-Hant": "排水管（DN50 / DN110）", ja: "排水管（DN50 / DN110）" },
+  mepRisers: { en: "Vertical risers", "zh-Hans": "层间立管", "zh-Hant": "層間立管", ja: "縦管（ライザー）" },
+  mepWaterHeater: { en: "Water heater", "zh-Hans": "热水器方案", "zh-Hant": "熱水爐方案", ja: "給湯器" },
+  mepUfhZones: { en: "Underfloor heating", "zh-Hans": "地暖分区", "zh-Hant": "地暖分區", ja: "床暖房ゾーン" },
+  mepUfhOff: { en: "Disabled", "zh-Hans": "未启用", "zh-Hant": "未啟用", ja: "未採用" },
+  mepWholeHomeStrip: { en: "Whole-home estimate (incl. Hard-Decor, MEP & Tiling)", "zh-Hans": "整屋参考总预算（含基装顶墙、水电暖通、铺砖、定制柜与家具）", "zh-Hant": "整屋參考總預算（含基裝頂牆、水電暖通、鋪磚、訂造櫃與傢俬）", ja: "家全体の概算総額（内装・水電空調・タイル・収納・家具込み）" },
+  mepBucketLabel: { en: "MEP (Elec/Plumb/HVAC)", "zh-Hans": "水电暖通 MEP", "zh-Hant": "水電暖通 MEP", ja: "水電・空調 MEP" },
+  mepTradeElec: { en: "Electrical/HVAC", "zh-Hans": "强弱电/空调", "zh-Hant": "強弱電/冷氣", ja: "電気・空調" },
+  mepTradePlumb: { en: "Plumbing", "zh-Hans": "给排水", "zh-Hant": "給排水", ja: "給排水" },
+  mepTradeHeat: { en: "Heating", "zh-Hans": "地暖", "zh-Hant": "地暖", ja: "床暖房" },
   anchorsTitle: {
     en: "Verified Regulatory & Industry Anchors vs. Illustrative Boundaries",
     "zh-Hans": "真实法规/产业锚点 vs 示意参考边界",
@@ -392,6 +436,8 @@ export default async function ExportView({ d, langParam, mode, shareToken: token
   const article = shareArticle(d, lang === "zh-Hans" || lang === "zh-Hant" ? "zh-Hans" : "en");
   const units = unitsOf(d);
   const usedCatalog = [...new Set(d.placements.map((p) => p.itemId))].map((id) => findItem(id)).filter((it): it is NonNullable<typeof it> => !!it);
+  const home = d.homeId ? await loadHome(d.homeId) : null;
+  const homeName = home?.name ?? d.project ?? fp.name.en;
   // Always resolve MEP origins (zero-config auto-inference when utilityPoints is empty) so Sheet 05 PDF & DXF always carry color-coded routing out of the box
   const resolvedMepOrigins = resolveMepOrigins(fp, d.utilityPoints, d.levels);
   const hasMepOrigins = Boolean(
@@ -404,6 +450,7 @@ export default async function ExportView({ d, langParam, mode, shareToken: token
         utilityPoints: d.utilityPoints,
         settings: d.electric,
         market: d.market,
+        homeName,
         lookup: findItem,
         levels: d.levels,
       })
@@ -414,6 +461,7 @@ export default async function ExportView({ d, langParam, mode, shareToken: token
         utilityPoints: d.utilityPoints,
         settings: d.electric,
         market: d.market,
+        homeName,
         levels: d.levels,
       })
     : undefined;
@@ -429,6 +477,17 @@ export default async function ExportView({ d, langParam, mode, shareToken: token
         lookup: findItem,
       })
     : null; // Stage 7
+  const mepBom =
+    mepElec || mepPlumb
+      ? buildMepBom({
+          electrical: mepElec,
+          plumbing: mepPlumb,
+          heating: mepHeat ?? undefined,
+          market: d.market,
+          units,
+        })
+      : null;
+  const wholeHome = computeThemeCostBreakdown(d, d.market, undefined, fp, homeName);
   const tiling = d.tiling
     ? tilingPlan({
         fp,
@@ -593,6 +652,220 @@ export default async function ExportView({ d, langParam, mode, shareToken: token
         </tbody>
       </table>
     </section>
+  ) : null;
+
+  const routingLabel = (mode?: string) =>
+    mode === "all_top"
+      ? ({ en: "All-Overhead", "zh-Hans": "水电全走顶", "zh-Hant": "水電全走頂", ja: "天井一括配線" }[lang])
+      : mode === "point_to_point"
+        ? ({ en: "Point-to-Point", "zh-Hans": "大弯点对点", "zh-Hant": "大彎點對點", ja: "最短直線配線" }[lang])
+        : ({ en: "Water-Top / Elec-Floor", "zh-Hans": "水走顶电走地", "zh-Hant": "水走頂電走地", ja: "水天井・電床" }[lang]);
+  const installLabel = (method?: string) =>
+    method === "trunking"
+      ? ({ en: "Surface PVC Trunking", "zh-Hans": "明装 PVC 线槽", "zh-Hant": "明裝 PVC 線槽", ja: "露出 PVC モール" }[lang])
+      : method === "ceilingVoid"
+        ? ({ en: "Ceiling Void Cavity", "zh-Hans": "吊顶空腔敷设", "zh-Hant": "假天花空腔敷設", ja: "天井懐配線" }[lang])
+        : ({ en: "Concealed Chasing", "zh-Hans": "墙面暗埋开槽", "zh-Hant": "牆面暗埋開坑", ja: "壁内埋設" }[lang]);
+  const acLabel = (ac?: string) =>
+    ac === "ducted"
+      ? ({ en: "Ducted Central AC", "zh-Hans": "中央风管机", "zh-Hant": "中央風管機", ja: "ダクト式中央空調" }[lang])
+      : ac === "multi"
+        ? ({ en: "Multi-Split VRF", "zh-Hans": "一拖多多联机", "zh-Hant": "一拖多多聯機", ja: "マルチエアコン" }[lang])
+        : ({ en: "Wall Split AC", "zh-Hans": "分体挂机空调", "zh-Hant": "分體冷氣機", ja: "壁掛けセパレート" }[lang]);
+  const smartLabel = (lv?: string) =>
+    lv === "wired"
+      ? ({ en: "Wired KNX/DALI", "zh-Hans": "有线智能 KNX", "zh-Hant": "有線智能 KNX", ja: "有線 KNX/DALI" }[lang])
+      : lv === "wireless"
+        ? ({ en: "Wireless Smart + PoE AP", "zh-Hans": "无线智能 + 吸顶 AP", "zh-Hant": "無線智能 + 吸頂 AP", ja: "無線スマート＋AP" }[lang])
+        : lv === "none"
+          ? ({ en: "Standard Basic", "zh-Hans": "基础常规", "zh-Hant": "基礎常規", ja: "標準基本" }[lang])
+          : ({ en: "Smart-Ready (Neutral Wire)", "zh-Hans": "零线智能预留", "zh-Hant": "零線智能預留", ja: "中性線スマート準備" }[lang]);
+  const heaterLabel = (wh?: string) =>
+    wh === "instant"
+      ? ({ en: "Instant Electric Heater", "zh-Hans": "即热式热水器", "zh-Hant": "即熱式熱水爐", ja: "瞬間式給湯器" }[lang])
+      : wh === "none"
+        ? ({ en: "None / Central Hot Water", "zh-Hans": "无独立热水器", "zh-Hant": "無獨立熱水爐", ja: "給湯器なし" }[lang])
+        : ({ en: "Storage Tank Heater", "zh-Hans": "储水式热水器", "zh-Hant": "儲水式熱水爐", ja: "貯湯式給湯器" }[lang]);
+  const tradeLabel = (trKind: "electrical" | "plumbing" | "heating") =>
+    trKind === "electrical" ? t("mepTradeElec") : trKind === "plumbing" ? t("mepTradePlumb") : t("mepTradeHeat");
+
+  const totalRiserCount = (mepElec?.risers?.length ?? 0) + (mepPlumb?.risers?.length ?? 0);
+  const mepSection =
+    mepElec && mepBom ? (
+      <section id="ex-mep" className="ex-tiling ex-mep" data-testid="export-mep-section">
+        <h2>{t("mepTitle")}</h2>
+        <div className="ex-tiling-meta" data-testid="export-mep-meta">
+          <span>
+            {t("mepStandard")}: <b>[{mepElec.standard.region}] {mepElec.standard.code}</b>
+          </span>
+          <span>
+            {t("mepRouting")}: <b>{routingLabel(mepElec.settings.routingMode)}</b>
+          </span>
+          <span>
+            {t("mepInstall")}: <b>{installLabel(mepElec.settings.install)}</b>
+          </span>
+          <span>
+            {t("mepAc")}: <b>{acLabel(mepElec.settings.acType)}</b>
+          </span>
+          <span>
+            {t("mepSmart")}: <b>{smartLabel(mepElec.settings.smartLevel)}</b>
+          </span>
+          <span>
+            {t("mepEstTotal")}:{" "}
+            <b>
+              {local(mepBom.totalLow)}–{Math.round(mepBom.totalHigh).toLocaleString("en")}
+            </b>{" "}
+            <span className="muted tiny">({local(wholeHome.mepLocal)})</span>
+          </span>
+        </div>
+
+        {/* DB Circuit Schedule */}
+        <h3 style={{ margin: "14px 0 8px", fontSize: 15 }}>{t("mepCircuitTitle")}</h3>
+        <table className="ex-table" data-testid="export-mep-circuits">
+          <thead>
+            <tr>
+              <th>{t("mepColCircuit")}</th>
+              <th>{t("mepColPurpose")}</th>
+              <th>{t("mepColBreaker")}</th>
+              <th>{t("mepColCable")}</th>
+              <th>{t("mepColRcd")}</th>
+              <th className="num">{t("mepColConduit")}</th>
+              <th className="num">{t("mepColLoad")}</th>
+              <th className="num">{t("mepColDrop")}</th>
+            </tr>
+          </thead>
+          <tbody>
+            {mepElec.circuits.map((c) => (
+              <tr key={c.id}>
+                <td>
+                  <b>{c.id}</b>
+                </td>
+                <td>
+                  <div>
+                    {CLASS_LABEL[c.cls][lang]}
+                    {c.topology === "ring_final" ? (
+                      <>
+                        {" "}
+                        <span className="chip">RING</span>
+                      </>
+                    ) : null}
+                  </div>
+                  {c.rooms.length > 0 && (
+                    <div className="muted tiny">{c.rooms.map(roomName).join(" · ")}</div>
+                  )}
+                </td>
+                <td>{c.breakerA}A MCB</td>
+                <td>{c.cableMm2} mm²</td>
+                <td>{c.rcd ? "30mA ✓" : "—"}</td>
+                <td className="num">{fmtRoomLen(c.conduitM, units)}</td>
+                <td className="num">{c.loadW} W</td>
+                <td className="num">{c.dropPct.toFixed(2)}%</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+
+        {/* Priced MEP BOM Table */}
+        <h3 style={{ margin: "16px 0 8px", fontSize: 15 }}>{t("mepBomTitle")}</h3>
+        <table className="ex-table" data-testid="export-mep-bom">
+          <thead>
+            <tr>
+              <th>{t("mepColTrade")}</th>
+              <th>{t("mepColCode")}</th>
+              <th>{t("mepColItem")}</th>
+              <th className="num">{t("mepColQty")}</th>
+              <th className="num">{t("mepColUnitRange")}</th>
+              <th className="num">{t("mepColSubRange")}</th>
+            </tr>
+          </thead>
+          <tbody>
+            {mepBom.lines.map((line) => (
+              <tr key={line.id}>
+                <td>
+                  <span className="chip">{tradeLabel(line.trade)}</span>
+                </td>
+                <td>
+                  <b>{line.code}</b>
+                </td>
+                <td>
+                  <div>{line.label[lang]}</div>
+                  <div className="muted tiny">{line.explain[lang]}</div>
+                </td>
+                <td className="num">{line.displayQty}</td>
+                <td className="num">
+                  {local(line.unitLow)}–{Math.round(line.unitHigh).toLocaleString("en")}
+                </td>
+                <td className="num">
+                  <b>
+                    {local(line.totalLow)}–{Math.round(line.totalHigh).toLocaleString("en")}
+                  </b>
+                </td>
+              </tr>
+            ))}
+            <tr className="ex-room">
+              <td colSpan={5}>
+                <b>{t("mepEstTotal")}</b> ({mepElec.standard.region} · {mepElec.voltage}V · {mepElec.totals.circuits} {t("mepColCircuit")})
+              </td>
+              <td className="num">
+                <b>
+                  {local(mepBom.totalLow)}–{Math.round(mepBom.totalHigh).toLocaleString("en")}
+                </b>
+              </td>
+            </tr>
+          </tbody>
+        </table>
+
+        {/* Plumbing & Underfloor Heating Summary */}
+        <h3 style={{ margin: "16px 0 8px", fontSize: 15 }}>{t("mepPlumbHeatTitle")}</h3>
+        <div className="ex-tiling-meta" data-testid="export-mep-plumbing-heating">
+          {mepPlumb && (
+            <>
+              <span>
+                {t("mepColdPipe")}: <b>{fmtRoomLen(mepPlumb.totals.coldPipeM, units)}</b>{" "}
+                <span className="muted tiny">({mepPlumb.standard.plumbingPipeSpec.cold})</span>
+              </span>
+              <span>
+                {t("mepHotPipe")}: <b>{fmtRoomLen(mepPlumb.totals.hotPipeM, units)}</b>{" "}
+                <span className="muted tiny">({mepPlumb.standard.plumbingPipeSpec.hot})</span>
+              </span>
+              <span>
+                {t("mepDrainPipe")}:{" "}
+                <b>
+                  {fmtRoomLen(mepPlumb.totals.drain50M, units)} / {fmtRoomLen(mepPlumb.totals.drain110M, units)}
+                </b>
+              </span>
+              <span>
+                {t("mepRisers")}: <b>{totalRiserCount}</b>
+              </span>
+            </>
+          )}
+          <span>
+            {t("mepWaterHeater")}: <b>{heaterLabel(mepElec.settings.waterHeater)}</b>
+          </span>
+          <span>
+            {t("mepUfhZones")}:{" "}
+            <b>
+              {mepHeat?.enabled
+                ? `${mepHeat.totals.loopCount} zones · ${mepHeat.totals.manifoldPorts}-port · ${fmtRoomLen(mepHeat.totals.pipeLengthM, units)} (${fmtArea(mepHeat.totals.heatedAreaM2, units)}, ${(mepHeat.totals.totalHeatLoadW / 1000).toFixed(2)} kW)`
+                : t("mepUfhOff")}
+            </b>
+          </span>
+        </div>
+      </section>
+    ) : null;
+
+  const wholeHomeMepStrip = mepBom ? (
+    <div className="ex-tiling-meta" style={{ marginTop: 10, paddingTop: 8, borderTop: "1px dashed var(--line)" }} data-testid="export-budget-mep-summary">
+      <span>
+        {t("mepWholeHomeStrip")}: <b>{local(wholeHome.totalLocal)}</b>
+      </span>
+      <span>
+        {t("mepBucketLabel")}: <b>{local(wholeHome.mepLocal)}</b>{" "}
+        <span className="muted tiny">
+          ({local(mepBom.totalLow)}–{Math.round(mepBom.totalHigh).toLocaleString("en")})
+        </span>
+      </span>
+    </div>
   ) : null;
 
   const villaSection =
@@ -872,6 +1145,7 @@ export default async function ExportView({ d, langParam, mode, shareToken: token
                 <span className="muted small">{t("range")} {local(b.lowLocal)}–{Math.round(b.highLocal).toLocaleString("en")}</span>
                 <span className="muted small">{t("retail")} {local(b.retailLowLocal)}–{Math.round(b.retailHighLocal).toLocaleString("en")}</span>
                 {b.savingPct > 0 && <span className="ex-save">{t("save")} {b.savingPct}% · {local(b.savingLocal)}</span>}
+                {wholeHomeMepStrip}
               </div>
               <div className="lines2">
                 {explainBudget(b, m, lang).map((row) => (
@@ -898,6 +1172,7 @@ export default async function ExportView({ d, langParam, mode, shareToken: token
           )}
           {villaSection}
           {tilingSection}
+          {mepSection}
         </>
       ) : (
         <>
@@ -911,6 +1186,7 @@ export default async function ExportView({ d, langParam, mode, shareToken: token
               <span className="muted small">{t("retail")} {local(b.retailLowLocal)}–{Math.round(b.retailHighLocal).toLocaleString("en")}</span>
               {b.savingPct > 0 && <span className="ex-save">{t("save")} {b.savingPct}% · {local(b.savingLocal)}</span>}
               <p className="muted tiny">{why.range} {why.retail}</p>
+              {wholeHomeMepStrip}
             </div>
             <div className="lines2">
               {explainBudget(b, m, lang).map((row) => (
@@ -1000,6 +1276,8 @@ export default async function ExportView({ d, langParam, mode, shareToken: token
           </section>
 
           {tilingSection}
+
+          {mepSection}
 
           {compliance.length > 0 && (
             <section>

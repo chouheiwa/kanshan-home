@@ -3,9 +3,153 @@
 // 2. CSV panel cutlist + hardware BOM exporter (RFC-4180)
 // 3. Minimal valid glTF 2.0 JSON generator (embedded base64 binary buffer, zero external deps)
 // Clean-room native TypeScript inspired by RajwanYair/WoodworkingShop (MIT).
+import type { ElectricalPlan } from "../electric/plan";
 import type { LevelsSettings } from "../levels/types";
+import type { PlumbingPlan } from "../plumbing/plan";
 import type { Floorplan, Lang, Room } from "../types";
-import type { CabinetBom, CabinetDecomposition, CutSheetLayout } from "./types";
+import type { CabinetBom, CabinetDecomposition, CabinetSpec, CutSheetLayout } from "./types";
+
+export type CabinetMepPoint = {
+  id?: string;
+  kind: string;
+  trade?: "electrical" | "plumbing";
+  roomId?: string;
+  at: { x: number; z: number };
+  h: number;
+  mount?: "wall" | "ceiling" | "floor";
+  drainDiameterMm?: number;
+  label?: string;
+};
+
+export type CabinetMepCutoutHit = {
+  point: CabinetMepPoint;
+  offsetFromLeftMm: number;
+  elevationFromFloorMm: number;
+  elevationFromCabinetBottomMm: number;
+  noteEn: string;
+  noteZh: string;
+};
+
+const MEP_CUTOUT_CABINET_KINDS = new Set<CabinetSpec["kind"]>([
+  "kitchen_base",
+  "kitchen_tall",
+  "tv_wall",
+  "wardrobe",
+]);
+
+const MEP_KIND_ZH: Record<string, string> = {
+  socket: "插座",
+  counter: "台面插座",
+  under_sink: "水槽下插座",
+  tv: "电视插座组",
+  hob: "电磁炉专线",
+  oven: "烤箱专线",
+  fridge: "冰箱插座",
+  water_heater: "热水器口",
+  switch: "开关",
+  data: "弱电网口",
+  washer: "洗衣机点位",
+  dryer: "烘干机插座",
+  sink: "水槽冷热/排水",
+  dishwasher: "洗碗机水口",
+  purifier: "净水器水口",
+  disposer: "垃圾处理器排水",
+  basin: "台盆水口",
+  toilet: "马桶水口",
+  shower: "花洒混水口",
+};
+
+/** Collect wall-mounted electrical & plumbing MEP points into a normalized list for cabinet back-panel cutout checks. */
+export function collectCabinetMepPoints(
+  electrical?: ElectricalPlan | null,
+  plumbing?: PlumbingPlan | null,
+): CabinetMepPoint[] {
+  const out: CabinetMepPoint[] = [];
+  if (electrical) {
+    for (const pt of electrical.points) {
+      if (pt.mount !== "wall") continue;
+      out.push({
+        id: pt.id,
+        kind: pt.device,
+        trade: "electrical",
+        roomId: pt.roomId,
+        at: pt.at,
+        h: pt.h,
+        mount: pt.mount,
+      });
+    }
+  }
+  if (plumbing) {
+    for (const fx of plumbing.fixtures) {
+      if (fx.mount !== "wall") continue;
+      out.push({
+        id: fx.id,
+        kind: fx.kind,
+        trade: "plumbing",
+        roomId: fx.roomId,
+        at: fx.at,
+        h: fx.h,
+        mount: fx.mount,
+        drainDiameterMm: fx.drainDiameterMm,
+      });
+    }
+  }
+  return out;
+}
+
+/** Detect wall-mounted electrical sockets & plumbing valves/drains falling behind a cabinet span. */
+export function findCabinetMepCutouts(
+  spec: CabinetSpec,
+  mepPoints: CabinetMepPoint[],
+): CabinetMepCutoutHit[] {
+  if (!MEP_CUTOUT_CABINET_KINDS.has(spec.kind) || !spec.worldPos || !mepPoints.length) return [];
+  const rad = (spec.worldPos.rot * Math.PI) / 180;
+  const cos = Math.cos(rad);
+  const sin = Math.sin(rad);
+  const wM = spec.widthMm / 1000;
+  const dM = spec.depthMm / 1000;
+  const hM = spec.heightMm / 1000;
+  const elevM = spec.worldPos.elevationM ?? 0;
+
+  const hits: CabinetMepCutoutHit[] = [];
+  for (const pt of mepPoints) {
+    if (pt.mount === "ceiling" || pt.mount === "floor") continue;
+    if (spec.roomId && pt.roomId && spec.roomId !== pt.roomId) continue;
+
+    const dx = pt.at.x - spec.worldPos.x;
+    const dz = pt.at.z - spec.worldPos.z;
+    // Right axis along cabinet width: (cos, -sin); Front axis into room: (sin, cos)
+    const alongW = dx * cos - dz * sin;
+    const alongD = dx * sin + dz * cos;
+
+    if (Math.abs(alongW) > wM / 2 + 0.06) continue;
+    if (alongD < -dM / 2 - 0.22 || alongD > dM / 2 + 0.05) continue;
+    if (pt.h < elevM - 0.05 || pt.h > elevM + hM + 0.05) continue;
+
+    const offsetFromLeftMm = Math.max(0, Math.min(spec.widthMm, Math.round((alongW + wM / 2) * 1000)));
+    const elevationFromFloorMm = Math.round(pt.h * 1000);
+    const elevationFromCabinetBottomMm = Math.max(0, Math.round((pt.h - elevM) * 1000));
+    const isPlumb =
+      pt.trade === "plumbing" ||
+      ["sink", "dishwasher", "purifier", "disposer", "basin", "toilet", "shower"].includes(pt.kind);
+    const tradeEn = isPlumb ? "PLUMB" : "ELEC";
+    const tradeZh = isPlumb ? "水路" : "电路";
+    const kindEn = (pt.label || pt.kind).toUpperCase();
+    const kindZh = pt.label || MEP_KIND_ZH[pt.kind] || pt.kind.toUpperCase();
+    const dn = pt.drainDiameterMm ? ` DN${pt.drainDiameterMm}` : "";
+
+    hits.push({
+      point: pt,
+      offsetFromLeftMm,
+      elevationFromFloorMm,
+      elevationFromCabinetBottomMm,
+      noteEn: `MEP_Cutout [${tradeEn}] ${kindEn}${dn} H=+${elevationFromFloorMm}mm (L=${offsetFromLeftMm}mm)`,
+      noteZh: `背板水电开孔 [${tradeZh}] ${kindZh}${dn} 离地+${elevationFromFloorMm}mm (距左${offsetFromLeftMm}mm)`,
+    });
+  }
+
+  return hits.sort((a, b) => a.offsetFromLeftMm - b.offsetFromLeftMm || a.elevationFromFloorMm - b.elevationFromFloorMm);
+}
 
 function cabinetFloorCode(levelIndex?: number): string {
   const idx = levelIndex ?? 0;
@@ -212,11 +356,19 @@ function csvCell(v: string | number | boolean): string {
 /**
  * Export complete panel cutlist, hardware BOM, and factory cost summary to RFC-4180 CSV.
  * For multi-story residences, sorts rows by floor (B1 → 1F → 2F → 3F) and attaches explicit Floor Packing Marks.
+ * When `opts.mepPoints` (or `opts.electrical`/`opts.plumbing`) is supplied, appends an actionable `MEP_Cutout` column
+ * on cabinet back-panel rows whenever sockets/water valves/drains fall behind `kitchen_base`, `kitchen_tall`, `tv_wall`, or `wardrobe` spans.
  */
 export function exportCabinetBomToCsv(
   bom: CabinetBom,
   lang: Lang = "en",
-  opts: { levels?: LevelsSettings; floorplan?: Floorplan } = {},
+  opts: {
+    levels?: LevelsSettings;
+    floorplan?: Floorplan;
+    mepPoints?: CabinetMepPoint[];
+    electrical?: ElectricalPlan | null;
+    plumbing?: PlumbingPlan | null;
+  } = {},
 ): string {
   const rows: string[] = [];
   const pushRow = (cells: (string | number | boolean)[]) => rows.push(cells.map(csvCell).join(","));
@@ -224,6 +376,11 @@ export function exportCabinetBomToCsv(
     (opts.levels?.enabled && opts.levels.levels.length > 1) ||
       bom.decompositions.some((dec) => dec.spec.levelIndex !== undefined && dec.spec.levelIndex !== 0),
   );
+  const resolvedMepPoints =
+    opts.mepPoints ??
+    (opts.electrical || opts.plumbing ? collectCabinetMepPoints(opts.electrical, opts.plumbing) : undefined);
+  const includeMepCol = resolvedMepPoints !== undefined;
+  const isZh = lang === "zh-Hans" || lang === "zh-Hant";
   const packingMarks = isMultiLevel ? buildCabinetPackingMarks(bom.decompositions, opts) : {};
   const orderedDecomps = isMultiLevel
     ? [...bom.decompositions].sort((a, b) => {
@@ -250,12 +407,20 @@ export function exportCabinetBomToCsv(
     "Edge Band (mm/pc)",
     "Edge Thickness (mm)",
     "Area (m2/pc)",
+    ...(includeMepCol ? ["MEP_Cutout"] : []),
   ]);
 
+  let cutoutCabinetCount = 0;
   for (const dec of orderedDecomps) {
     const floorCode = cabinetFloorCode(dec.spec.levelIndex);
     const packingMark = packingMarks[dec.spec.id] ?? `${floorCode}-定制区-CAB01`;
-    for (const p of dec.panels) {
+    const mepHits = includeMepCol ? findCabinetMepCutouts(dec.spec, resolvedMepPoints!) : [];
+    if (mepHits.length > 0) cutoutCabinetCount += 1;
+    const mepNote = mepHits.length > 0 ? mepHits.map((h) => (isZh ? h.noteZh : h.noteEn)).join(" ; ") : "";
+    const hasBackPanel = dec.panels.some((p) => p.role === "back");
+
+    dec.panels.forEach((p, idx) => {
+      const attachNote = mepNote && (p.role === "back" || (!hasBackPanel && idx === 0)) ? mepNote : "";
       pushRow([
         ...(isMultiLevel ? [floorCode, packingMark] : []),
         p.cabinetId,
@@ -272,8 +437,9 @@ export function exportCabinetBomToCsv(
         p.edgeBandMm,
         p.edgeBandThicknessMm,
         Math.round(p.areaM2 * 1000) / 1000,
+        ...(includeMepCol ? [attachNote] : []),
       ]);
-    }
+    });
   }
 
   pushRow([]);
@@ -299,6 +465,9 @@ export function exportCabinetBomToCsv(
   pushRow(["Showroom Expanded Benchmark (CNY)", bom.cost.expandedQuoteCny]);
   pushRow(["Flat-Pack Volume (CBM)", bom.flatPackCbm]);
   pushRow(["Flat-Pack Weight (kg)", bom.flatPackWeightKg]);
+  if (cutoutCabinetCount > 0) {
+    pushRow(["MEP Back-Panel Cutout Cabinets", cutoutCabinetCount]);
+  }
 
   return rows.join("\r\n") + "\r\n";
 }
