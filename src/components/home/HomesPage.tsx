@@ -614,6 +614,7 @@ export default function HomesPage() {
   const [metricVals, setMetricVals] = useState<number[]>(() => HERO_METRICS.map((m) => m.target));
   const [navOverDark, setNavOverDark] = useState(true);
   const darkBandRef = useRef<HTMLDivElement | null>(null);
+  const scrollBarRef = useRef<HTMLSpanElement | null>(null);
 
   const heroFrameRef = useRef<HTMLDivElement | null>(null);
   const heroElapsedRef = useRef(0);
@@ -780,22 +781,52 @@ export default function HomesPage() {
     return () => cancelAnimationFrame(raf);
   }, [reducedMotion]);
 
-  // Smooth dark-glass -> light-glass navbar transition as visitor scrolls past the dark Hero + Bento band
+  // Smooth dark-glass -> light-glass navbar transition + 60fps GPU-only 2px top scroll progress bar
   useEffect(() => {
-    const syncNavTheme = () => {
+    let raf = 0;
+    const updateScroll = () => {
+      raf = 0;
       const el = darkBandRef.current;
-      if (!el) return;
-      const rect = el.getBoundingClientRect();
-      setNavOverDark(rect.bottom > 64);
+      if (el) {
+        const rect = el.getBoundingClientRect();
+        setNavOverDark(rect.bottom > 64);
+      }
+      const bar = scrollBarRef.current;
+      if (bar) {
+        const maxScroll = Math.max(1, document.documentElement.scrollHeight - window.innerHeight);
+        const pct = Math.max(0, Math.min(1, window.scrollY / maxScroll));
+        bar.style.transform = `scaleX(${pct.toFixed(4)})`;
+      }
     };
-    syncNavTheme();
-    window.addEventListener("scroll", syncNavTheme, { passive: true });
-    window.addEventListener("resize", syncNavTheme, { passive: true });
+    const onScroll = () => {
+      if (!raf) raf = requestAnimationFrame(updateScroll);
+    };
+    updateScroll();
+    window.addEventListener("scroll", onScroll, { passive: true });
+    window.addEventListener("resize", onScroll, { passive: true });
     return () => {
-      window.removeEventListener("scroll", syncNavTheme);
-      window.removeEventListener("resize", syncNavTheme);
+      if (raf) cancelAnimationFrame(raf);
+      window.removeEventListener("scroll", onScroll);
+      window.removeEventListener("resize", onScroll);
     };
   }, []);
+
+  function handleMagneticMove(e: ReactPointerEvent<HTMLButtonElement>) {
+    if (reducedMotion || e.pointerType === "touch") return;
+    const el = e.currentTarget;
+    const rect = el.getBoundingClientRect();
+    if (!rect.width || !rect.height) return;
+    const dx = ((e.clientX - rect.left) / rect.width - 0.5) * 9;
+    const dy = ((e.clientY - rect.top) / rect.height - 0.5) * 6;
+    el.style.setProperty("--mag-x", `${dx.toFixed(2)}px`);
+    el.style.setProperty("--mag-y", `${dy.toFixed(2)}px`);
+  }
+
+  function handleMagneticLeave(e: ReactPointerEvent<HTMLButtonElement>) {
+    const el = e.currentTarget;
+    el.style.setProperty("--mag-x", "0px");
+    el.style.setProperty("--mag-y", "0px");
+  }
 
   // Auto-cycling active step in the 5-step workflow strip
   useEffect(() => {
@@ -1148,6 +1179,11 @@ export default function HomesPage() {
     <div className="kh-page">
       {actionDialog}
 
+      {/* Sleek 2px GPU-accelerated glowing Zhihu-Blue reading/scroll progress bar */}
+      <div className="kh-scroll-progress-track" aria-hidden="true">
+        <span ref={scrollBarRef} className="kh-scroll-progress-bar" data-testid="home-scroll-progress" />
+      </div>
+
       {/* Floating Translucent Glass Navbar (Midnight Glass over Cinema Hero -> Frosted White over Gallery) */}
       <header className={`kh-nav kh-nav-cinema${navOverDark ? " is-dark-glass" : " is-light-glass"}`}>
         <div className="kh-nav-inner">
@@ -1246,8 +1282,11 @@ export default function HomesPage() {
                     className="kh-btn-magnetic-primary"
                     disabled={launching !== null}
                     data-testid="hero-guided-demo-btn"
+                    onPointerMove={handleMagneticMove}
+                    onPointerLeave={handleMagneticLeave}
                     onClick={() => void openGuidedDemo()}
                   >
+                    <span className="kh-btn-sheen" aria-hidden="true" />
                     <span className="kh-btn-play-dot" aria-hidden="true">
                       <svg width={12} height={12} viewBox="0 0 24 24" fill="currentColor">
                         <path d="M7 4.8v14.4c0 .7.8 1.1 1.4.7l11.2-7.2a.85.85 0 0 0 0-1.4L8.4 4.1A.85.85 0 0 0 7 4.8z" />
@@ -1387,16 +1426,16 @@ export default function HomesPage() {
                       <span className="kh-reticle kh-reticle-bl" aria-hidden="true" />
                       <span className="kh-reticle kh-reticle-br" aria-hidden="true" />
 
-                      {/* Orbiting Frosted-Dark Glass Floating Callouts (Top corners — never blocking center room) */}
+                      {/* Orbiting Frosted-Dark Glass Floating Callouts (Top corners — staggered float phases, never blocking center room) */}
                       <div className="kh-hero-telemetry kh-telemetry-top">
                         <span
-                          className={`kh-telemetry-pill kh-stage-status-pill is-stage-${heroStage}`}
+                          className={`kh-telemetry-pill kh-float-phase-1 kh-stage-status-pill is-stage-${heroStage}`}
                           data-testid="hero-stage-status"
                         >
                           <i className={`kh-radar-dot ${heroStatusTone}`} aria-hidden="true" />
                           <span>{heroStatusText}</span>
                         </span>
-                        <span className="kh-telemetry-pill kh-float-p2 kh-callout-roam">
+                        <span className="kh-telemetry-pill kh-float-phase-2 kh-callout-roam">
                           <span>{cinemaCopy.floatingTopRight}</span>
                         </span>
                       </div>

@@ -356,6 +356,7 @@ export function HeroBentoShowcase({
           {/* ── Tile A (span 7): 5 轮对话式 AI 造家 ── */}
           <article
             className="kh-bento-card kh-bento-a kh-reveal-card"
+            style={{ transitionDelay: "0ms" }}
             onPointerMove={handleSpotlightMove}
             onMouseEnter={() => setAiPaused(true)}
             onMouseLeave={() => setAiPaused(false)}
@@ -424,6 +425,11 @@ export function HeroBentoShowcase({
                   <div className="kh-bento-tool-pill">
                     <span className="kh-bento-tool-dot" aria-hidden="true" />
                     <code>{currentAi.toolCall}</code>
+                    <span className="kh-thinking-dots" aria-hidden="true">
+                      <i />
+                      <i />
+                      <i />
+                    </span>
                   </div>
                   <p>{currentAi.aiReply[lang]}</p>
                 </div>
@@ -434,6 +440,7 @@ export function HeroBentoShowcase({
           {/* ── Tile B (span 5, Interactive!): 3D 5GHz Wi-Fi 信号热力图 ── */}
           <article
             className="kh-bento-card kh-bento-b kh-reveal-card"
+            style={{ transitionDelay: "70ms" }}
             onPointerMove={handleSpotlightMove}
             data-testid="bento-tile-wifi"
           >
@@ -498,21 +505,20 @@ export function HeroBentoShowcase({
                 {/* Base apartment plate */}
                 <rect x="8" y="8" width="264" height="112" rx="10" fill="rgba(15, 23, 42, 0.72)" stroke="rgba(148, 163, 184, 0.25)" strokeWidth="1.2" />
 
-                {/* Heatmap layer */}
-                {wifiMode === "single" ? (
-                  <>
-                    <ellipse cx="78" cy="64" rx="76" ry="56" fill="url(#wf-hot-green)" />
-                    <ellipse cx="152" cy="64" rx="54" ry="48" fill="url(#wf-mid-amber)" />
-                    <ellipse cx="226" cy="36" rx="46" ry="30" fill="url(#wf-dead-red)" />
-                    <ellipse cx="226" cy="92" rx="46" ry="30" fill="url(#wf-dead-red)" />
-                  </>
-                ) : (
-                  <>
-                    <ellipse cx="72" cy="64" rx="82" ry="62" fill="url(#wf-hot-green)" />
-                    <ellipse cx="164" cy="40" rx="76" ry="52" fill="url(#wf-hot-green)" />
-                    <ellipse cx="218" cy="86" rx="74" ry="52" fill="url(#wf-hot-green)" />
-                  </>
-                )}
+                {/* Silky Crossfading Dual-Layer Heatmap (single router <-> AC+PoE AP) */}
+                <g className={`kh-wifi-layer${wifiMode === "single" ? " is-shown" : ""}`}>
+                  <ellipse cx="78" cy="64" rx="76" ry="56" fill="url(#wf-hot-green)" />
+                  <ellipse cx="152" cy="64" rx="54" ry="48" fill="url(#wf-mid-amber)" />
+                  <ellipse cx="226" cy="36" rx="46" ry="30" fill="url(#wf-dead-red)" />
+                  <ellipse cx="226" cy="92" rx="46" ry="30" fill="url(#wf-dead-red)" />
+                  <circle cx="226" cy="36" r="10" fill="none" stroke="#F87171" strokeWidth="1" className="kh-wifi-ripple delay-1" />
+                  <circle cx="226" cy="92" r="10" fill="none" stroke="#F87171" strokeWidth="1" className="kh-wifi-ripple delay-2" />
+                </g>
+                <g className={`kh-wifi-layer${wifiMode === "poe" ? " is-shown" : ""}`}>
+                  <ellipse cx="72" cy="64" rx="82" ry="62" fill="url(#wf-hot-green)" />
+                  <ellipse cx="164" cy="40" rx="76" ry="52" fill="url(#wf-hot-green)" />
+                  <ellipse cx="218" cy="86" rx="74" ry="52" fill="url(#wf-hot-green)" />
+                </g>
 
                 {/* Interior partition walls (240mm concrete attenuating 5GHz) */}
                 <g stroke="rgba(226, 232, 240, 0.45)" strokeWidth="1.6" fill="none">
@@ -544,23 +550,20 @@ export function HeroBentoShowcase({
                   </text>
                 </g>
 
-                {/* AP / Router nodes with pulsing ripples */}
+                {/* AP / Router nodes with concentric dual-ring pulsing radar ripples */}
                 <g>
                   <circle cx="72" cy="64" r="11" fill="none" stroke="#38BDF8" strokeWidth="1.2" className="kh-wifi-ripple" />
+                  <circle cx="72" cy="64" r="11" fill="none" stroke="#38BDF8" strokeWidth="0.9" className="kh-wifi-ripple delay-1" />
                   <circle cx="72" cy="64" r="4.5" fill="#38BDF8" stroke="#FFFFFF" strokeWidth="1.4" />
                 </g>
-                {wifiMode === "poe" && (
-                  <>
-                    <g>
-                      <circle cx="174" cy="36" r="11" fill="none" stroke="#34D399" strokeWidth="1.2" className="kh-wifi-ripple delay-1" />
-                      <circle cx="174" cy="36" r="4.5" fill="#10B981" stroke="#FFFFFF" strokeWidth="1.4" />
-                    </g>
-                    <g>
-                      <circle cx="218" cy="92" r="11" fill="none" stroke="#34D399" strokeWidth="1.2" className="kh-wifi-ripple delay-2" />
-                      <circle cx="218" cy="92" r="4.5" fill="#10B981" stroke="#FFFFFF" strokeWidth="1.4" />
-                    </g>
-                  </>
-                )}
+                <g className={`kh-wifi-layer${wifiMode === "poe" ? " is-shown" : ""}`}>
+                  <circle cx="174" cy="36" r="11" fill="none" stroke="#34D399" strokeWidth="1.2" className="kh-wifi-ripple delay-1" />
+                  <circle cx="174" cy="36" r="11" fill="none" stroke="#34D399" strokeWidth="0.9" className="kh-wifi-ripple delay-2" />
+                  <circle cx="174" cy="36" r="4.5" fill="#10B981" stroke="#FFFFFF" strokeWidth="1.4" />
+                  <circle cx="218" cy="92" r="11" fill="none" stroke="#34D399" strokeWidth="1.2" className="kh-wifi-ripple delay-2" />
+                  <circle cx="218" cy="92" r="11" fill="none" stroke="#34D399" strokeWidth="0.9" className="kh-wifi-ripple" />
+                  <circle cx="218" cy="92" r="4.5" fill="#10B981" stroke="#FFFFFF" strokeWidth="1.4" />
+                </g>
               </svg>
             </div>
           </article>
@@ -568,6 +571,7 @@ export function HeroBentoShowcase({
           {/* ── Tile C (span 6, Interactive!): 模拟人生家具卖场尺码模拟器 ── */}
           <article
             className="kh-bento-card kh-bento-c kh-reveal-card"
+            style={{ transitionDelay: "140ms" }}
             onPointerMove={handleSpotlightMove}
             data-testid="bento-tile-sizer"
           >
@@ -606,45 +610,52 @@ export function HeroBentoShowcase({
                   strokeDasharray="4 3"
                 />
 
-                {/* Clearance arrows left & right */}
+                {/* Clearance ruler lines & end-cap ticks left & right */}
                 <g
+                  className="kh-sizer-spring"
                   stroke={fit.tone === "risk" ? "#F87171" : fit.tone === "warn" ? "#FBBF24" : "#34D399"}
-                  strokeWidth="1.3"
+                  strokeWidth="1.35"
                 >
                   <line x1="22" y1="66" x2={Math.max(24, tableX - 4)} y2="66" />
+                  <line x1="22" y1="61" x2="22" y2="71" />
+                  <line x1={Math.max(24, tableX - 4)} y1="61" x2={Math.max(24, tableX - 4)} y2="71" />
                   <line x1={Math.min(236, tableX + tablePxW + 4)} y1="66" x2="238" y2="66" />
+                  <line x1={Math.min(236, tableX + tablePxW + 4)} y1="61" x2={Math.min(236, tableX + tablePxW + 4)} y2="71" />
+                  <line x1="238" y1="61" x2="238" y2="71" />
                 </g>
                 <g
+                  className="kh-sizer-spring"
                   fontSize="8.5"
                   fontWeight="700"
                   fontFamily="monospace"
                   textAnchor="middle"
                   fill={fit.tone === "risk" ? "#FCA5A5" : fit.tone === "warn" ? "#FDE68A" : "#6EE7B7"}
                 >
-                  <text x={Math.max(32, (18 + tableX) / 2)} y="60">
+                  <text x={Math.max(32, (18 + tableX) / 2)} y="58">
                     {fit.clearanceCm}cm
                   </text>
-                  <text x={Math.min(228, (tableX + tablePxW + 242) / 2)} y="60">
+                  <text x={Math.min(228, (tableX + tablePxW + 242) / 2)} y="58">
                     {fit.clearanceCm}cm
                   </text>
                 </g>
 
-                {/* 4 dining chairs (top 2 + bottom 2) */}
-                <g fill="rgba(148, 163, 184, 0.32)" stroke="rgba(226, 232, 240, 0.45)" strokeWidth="1">
+                {/* 4 dining chairs (top 2 + bottom 2) with spring resizing */}
+                <g className="kh-sizer-spring" fill="rgba(148, 163, 184, 0.32)" stroke="rgba(226, 232, 240, 0.48)" strokeWidth="1">
                   <rect x={tableX + tablePxW * 0.22 - 11} y={tableY - 12} width="22" height="9" rx="3" />
                   <rect x={tableX + tablePxW * 0.78 - 11} y={tableY - 12} width="22" height="9" rx="3" />
                   <rect x={tableX + tablePxW * 0.22 - 11} y={tableY + tableH + 3} width="22" height="9" rx="3" />
                   <rect x={tableX + tablePxW * 0.78 - 11} y={tableY + tableH + 3} width="22" height="9" rx="3" />
                 </g>
 
-                {/* Sintered-stone dining table dynamically scaling */}
+                {/* Sintered-stone dining table dynamically scaling with spring transition */}
                 <rect
+                  className="kh-sizer-spring"
                   x={tableX}
                   y={tableY}
                   width={tablePxW}
                   height={tableH}
                   rx="7"
-                  fill={fit.tone === "risk" ? "rgba(239, 68, 68, 0.25)" : fit.tone === "warn" ? "rgba(245, 158, 11, 0.22)" : "rgba(0, 102, 255, 0.28)"}
+                  fill={fit.tone === "risk" ? "rgba(239, 68, 68, 0.26)" : fit.tone === "warn" ? "rgba(245, 158, 11, 0.22)" : "rgba(0, 102, 255, 0.28)"}
                   stroke={fit.tone === "risk" ? "#F87171" : fit.tone === "warn" ? "#FBBF24" : "#38BDF8"}
                   strokeWidth="1.8"
                 />
@@ -680,6 +691,7 @@ export function HeroBentoShowcase({
           {/* ── Tile D (span 6, Interactive!): 1.62m 第一人称进屋漫游 + 吊顶剖面图解 ── */}
           <article
             className="kh-bento-card kh-bento-d kh-reveal-card"
+            style={{ transitionDelay: "210ms" }}
             onPointerMove={handleSpotlightMove}
             data-testid="bento-tile-ceiling"
           >
@@ -741,30 +753,32 @@ export function HeroBentoShowcase({
                 <rect x="56" y="34" width="168" height="48" fill="rgba(15, 23, 42, 0.45)" stroke="rgba(148, 163, 184, 0.22)" />
 
                 {/* Morphing ceiling profile geometry */}
-                {ceilingStyle === "double" && (
-                  <>
-                    <path d="M18 14 L58 34 L222 34 L262 14" fill="none" stroke="#93C5FD" strokeWidth="2.2" />
-                    <path d="M26 20 L62 38 L218 38 L254 20" fill="none" stroke="#38BDF8" strokeWidth="1.4" strokeDasharray="3 2" />
-                    <rect x="58" y="34" width="164" height="14" fill="url(#ceil-warm-glow)" opacity="0.45" />
-                  </>
-                )}
-                {ceilingStyle === "floating" && (
-                  <>
-                    <polygon points="44,18 236,18 214,31 66,31" fill="rgba(56, 189, 248, 0.14)" stroke="#38BDF8" strokeWidth="1.6" />
-                    <line x1="38" y1="16" x2="242" y2="16" stroke="url(#ceil-sweep)" strokeWidth="3" className="kh-cove-pulse" />
-                    <rect x="44" y="18" width="192" height="24" fill="url(#ceil-warm-glow)" />
-                  </>
-                )}
-                {ceilingStyle === "cove" && (
-                  <>
-                    <polygon points="28,12 252,12 220,33 60,33" fill="none" stroke="#60A5FA" strokeWidth="1.8" />
-                    <polygon points="56,17 224,17 204,29 76,29" fill="rgba(253, 230, 138, 0.14)" stroke="#FBBF24" strokeWidth="1.6" />
-                    <rect x="56" y="17" width="168" height="22" fill="url(#ceil-warm-glow)" />
-                  </>
-                )}
+                <g key={ceilingStyle} className="kh-ceil-morph">
+                  {ceilingStyle === "double" && (
+                    <>
+                      <path d="M18 14 L58 34 L222 34 L262 14" fill="none" stroke="#93C5FD" strokeWidth="2.2" />
+                      <path d="M26 20 L62 38 L218 38 L254 20" fill="none" stroke="#38BDF8" strokeWidth="1.4" strokeDasharray="3 2" />
+                      <rect x="58" y="34" width="164" height="14" fill="url(#ceil-warm-glow)" opacity="0.52" className="kh-cove-pulse" />
+                    </>
+                  )}
+                  {ceilingStyle === "floating" && (
+                    <>
+                      <polygon points="44,18 236,18 214,31 66,31" fill="rgba(56, 189, 248, 0.14)" stroke="#38BDF8" strokeWidth="1.6" />
+                      <line x1="38" y1="16" x2="242" y2="16" stroke="url(#ceil-sweep)" strokeWidth="3" className="kh-cove-pulse" />
+                      <rect x="44" y="18" width="192" height="24" fill="url(#ceil-warm-glow)" className="kh-cove-pulse" />
+                    </>
+                  )}
+                  {ceilingStyle === "cove" && (
+                    <>
+                      <polygon points="28,12 252,12 220,33 60,33" fill="none" stroke="#60A5FA" strokeWidth="1.8" />
+                      <polygon points="56,17 224,17 204,29 76,29" fill="rgba(253, 230, 138, 0.14)" stroke="#FBBF24" strokeWidth="1.6" />
+                      <rect x="56" y="17" width="168" height="22" fill="url(#ceil-warm-glow)" className="kh-cove-pulse" />
+                    </>
+                  )}
+                </g>
 
-                {/* 1.62m Eye-Level HUD Reticle */}
-                <g stroke="rgba(56, 189, 248, 0.72)" strokeWidth="1" fill="none">
+                {/* 1.62m Eye-Level HUD Reticle with subtle breathing pulse */}
+                <g className="kh-reticle-breathe" stroke="rgba(56, 189, 248, 0.78)" strokeWidth="1" fill="none">
                   <circle cx="140" cy="60" r="9" strokeDasharray="3 3" />
                   <line x1="126" y1="60" x2="133" y2="60" />
                   <line x1="147" y1="60" x2="154" y2="60" />
@@ -779,6 +793,7 @@ export function HeroBentoShowcase({
           {/* ── Tile E (span 5): 5 地水电真实落地 + 格局风水飞镜联动 ── */}
           <article
             className="kh-bento-card kh-bento-e kh-reveal-card"
+            style={{ transitionDelay: "280ms" }}
             onPointerMove={handleSpotlightMove}
             data-testid="bento-tile-mep"
           >
@@ -804,15 +819,15 @@ export function HeroBentoShowcase({
                   <rect x="4" y="4" width="146" height="88" rx="7" fill="rgba(7, 13, 28, 0.72)" stroke="rgba(148, 163, 184, 0.2)" />
                   {/* Ceiling water & lighting */}
                   <path d="M14 20 H136 V34" fill="none" stroke="#38BDF8" strokeWidth="2.4" strokeLinecap="round" className="kh-neon-flow" />
-                  <path d="M14 27 H110" fill="none" stroke="#F87171" strokeWidth="1.8" strokeDasharray="5 3" strokeLinecap="round" />
-                  <circle cx="136" cy="34" r="3" fill="#38BDF8" />
+                  <path d="M14 27 H110" fill="none" stroke="#F87171" strokeWidth="1.8" strokeLinecap="round" className="kh-neon-flow delay-2" />
+                  <circle cx="136" cy="34" r="3" fill="#38BDF8" className="kh-cove-pulse" />
                   <text x="14" y="15" fontSize="7.8" fontWeight="700" fill="#7DD3FC">
                     {lang === "en" ? "Ceiling: Water + Light" : "走顶：冷热水 · 照明"}
                   </text>
                   {/* Floor sockets & low voltage */}
                   <path d="M14 76 H136 V62" fill="none" stroke="#FBBF24" strokeWidth="2.4" strokeLinecap="round" className="kh-neon-flow delay-1" />
-                  <path d="M24 82 H122" fill="none" stroke="#34D399" strokeWidth="1.6" strokeDasharray="4 3" />
-                  <circle cx="136" cy="62" r="3" fill="#FBBF24" />
+                  <path d="M24 82 H122" fill="none" stroke="#34D399" strokeWidth="1.6" strokeLinecap="round" className="kh-neon-flow" />
+                  <circle cx="136" cy="62" r="3" fill="#FBBF24" className="kh-cove-pulse" />
                   <text x="14" y="69" fontSize="7.8" fontWeight="700" fill="#FDE68A">
                     {lang === "en" ? "Floor: Power + Cat6A" : "走地：插座 · 弱电"}
                   </text>
@@ -853,6 +868,7 @@ export function HeroBentoShowcase({
           {/* ── Tile F (span 7): 佛山 40HQ 源头工厂直采 · 透明省钱核价 ── */}
           <article
             className="kh-bento-card kh-bento-f kh-reveal-card"
+            style={{ transitionDelay: "350ms" }}
             onPointerMove={handleSpotlightMove}
             data-testid="bento-tile-foshan"
           >

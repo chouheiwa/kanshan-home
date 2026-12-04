@@ -15736,7 +15736,29 @@ picture.kanshan { display: contents; }
   }
 }
 
-/* 1. Floating Translucent Glass Navbar */
+/* 1. Floating Translucent Glass Navbar & 2px GPU Top Scroll Progress Bar */
+.kh-scroll-progress-track {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 2px;
+  z-index: 70;
+  pointer-events: none;
+  background: transparent;
+}
+
+.kh-scroll-progress-bar {
+  display: block;
+  width: 100%;
+  height: 100%;
+  transform-origin: 0 50%;
+  transform: scaleX(0);
+  will-change: transform;
+  background: linear-gradient(90deg, #0066FF 0%, #38BDF8 55%, #818CF8 100%);
+  box-shadow: 0 0 10px rgba(56, 189, 248, 0.8), 0 0 20px rgba(0, 102, 255, 0.55);
+}
+
 .kh-nav.kh-nav-cinema {
   position: sticky;
   top: 0;
@@ -15990,8 +16012,33 @@ picture.kanshan { display: contents; }
   padding-top: 4px;
 }
 
+/* Dramatic Apple-grade Spring Entrance & Flowing Headline Gradient */
+.kh-hero-cinema .kh-stagger {
+  animation: ks-cinema-spring-in 0.78s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.kh-hero-cinema .kh-stagger-1 { animation-delay: 0ms; }
+.kh-hero-cinema .kh-stagger-2 { animation-delay: 85ms; }
+.kh-hero-cinema .kh-stagger-3 { animation-delay: 165ms; }
+.kh-hero-cinema .kh-stagger-4 { animation-delay: 245ms; }
+.kh-hero-cinema .kh-stagger-5 { animation-delay: 325ms; }
+
+@keyframes ks-cinema-spring-in {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 22px, 0) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
 .kh-btn-magnetic-primary {
+  --mag-x: 0px;
+  --mag-y: 0px;
   position: relative;
+  overflow: hidden;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -16005,24 +16052,35 @@ picture.kanshan { display: contents; }
   font-weight: 700;
   letter-spacing: -0.01em;
   cursor: pointer;
+  transform: translate3d(var(--mag-x), var(--mag-y), 0);
   box-shadow:
     0 10px 30px rgba(0, 102, 255, 0.48),
     0 0 0 1px rgba(56, 189, 248, 0.25),
     inset 0 1px 0 rgba(255, 255, 255, 0.32);
   transition:
-    transform 0.22s cubic-bezier(0.22, 1, 0.36, 1),
-    box-shadow 0.22s ease,
+    transform 0.24s cubic-bezier(0.16, 1, 0.3, 1),
+    box-shadow 0.24s ease,
     filter 0.22s ease;
   animation: ks-cinema-cta-halo 3.4s ease-in-out infinite;
+  will-change: transform;
 }
 
 .kh-btn-magnetic-primary:hover:not(:disabled) {
-  transform: translateY(-2px) scale(1.015);
+  transform: translate3d(var(--mag-x), calc(var(--mag-y) - 2px), 0) scale(1.02);
   filter: brightness(1.07);
   box-shadow:
     0 14px 36px rgba(0, 102, 255, 0.62),
     0 0 28px rgba(56, 189, 248, 0.38),
     inset 0 1px 0 rgba(255, 255, 255, 0.4);
+}
+
+.kh-btn-sheen {
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(112deg, transparent 22%, rgba(255, 255, 255, 0.36) 50%, transparent 78%);
+  transform: translate3d(-135%, 0, 0);
+  pointer-events: none;
+  animation: ks-shimmer-sweep 5.2s ease-in-out infinite;
 }
 
 .kh-btn-magnetic-primary:hover .kh-cta-arrow {
@@ -16168,47 +16226,74 @@ picture.kanshan { display: contents; }
   font-size: 11px;
 }
 
-/* 3. Right Column: Rotating Neon Border-Beam Stage + Enhanced Sci-Fi Laser Scan */
+/* 3. Right Column: Cross-Browser GPU-Composited Rotating Neon Border-Beam Stage */
 .kh-cinema-beam-shell {
   position: relative;
   padding: 2.5px;
   border-radius: 18px;
-  background: conic-gradient(
-    from var(--ks-beam-angle),
-    rgba(56, 189, 248, 0.16) 0deg,
-    rgba(0, 102, 255, 0.25) 140deg,
-    #38BDF8 215deg,
-    #FFFFFF 235deg,
-    #0066FF 265deg,
-    #818CF8 300deg,
-    rgba(56, 189, 248, 0.16) 360deg
-  );
-  animation: ks-beam-spin 6s linear infinite;
+  overflow: hidden;
+  isolation: isolate;
+  background: rgba(15, 23, 42, 0.9);
   box-shadow:
-    0 30px 90px rgba(0, 102, 255, 0.32),
-    0 12px 36px rgba(56, 189, 248, 0.18),
-    0 0 0 1px rgba(56, 189, 248, 0.18);
-  transition: transform 0.28s cubic-bezier(0.22, 1, 0.36, 1);
+    0 30px 90px rgba(0, 102, 255, 0.34),
+    0 12px 36px rgba(56, 189, 248, 0.2),
+    0 0 0 1px rgba(56, 189, 248, 0.22);
+  transition: transform 0.34s cubic-bezier(0.16, 1, 0.3, 1);
   transform-style: preserve-3d;
   will-change: transform;
 }
 
+/* Spinning GPU-composited conic light ring — silky 60fps in Chrome, Safari, Firefox & WebKit */
 .kh-cinema-beam-shell::before {
   content: "";
   position: absolute;
-  inset: -12px;
-  border-radius: 26px;
-  background: radial-gradient(ellipse at 50% 60%, rgba(0, 102, 255, 0.32) 0%, rgba(56, 189, 248, 0.12) 45%, transparent 72%);
-  filter: blur(22px);
-  z-index: -1;
+  top: 50%;
+  left: 50%;
+  width: 175%;
+  aspect-ratio: 1 / 1;
+  background: conic-gradient(
+    from 0deg,
+    rgba(56, 189, 248, 0.14) 0deg,
+    rgba(0, 102, 255, 0.28) 140deg,
+    #38BDF8 215deg,
+    #FFFFFF 235deg,
+    #0066FF 265deg,
+    #818CF8 300deg,
+    rgba(56, 189, 248, 0.14) 360deg
+  );
+  transform: translate(-50%, -50%) rotate(0deg);
+  animation: ks-gpu-conic-spin 6s linear infinite;
+  z-index: 0;
   pointer-events: none;
+  will-change: transform;
+}
+
+@keyframes ks-gpu-conic-spin {
+  0% { transform: translate(-50%, -50%) rotate(0deg); }
+  100% { transform: translate(-50%, -50%) rotate(360deg); }
 }
 
 .kh-hero-cinema .kh-hero-frame.kh-hero-frame-3d {
+  position: relative;
+  z-index: 1;
   aspect-ratio: 16 / 9.4;
   border-radius: 16px;
   border: 1px solid rgba(255, 255, 255, 0.12);
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.2);
+}
+
+/* Gently staggered floating translucent telemetry callouts (0s / -1.4s / -2.8s phases) */
+.kh-hero-cinema .kh-float-phase-1 {
+  animation: ks-float-cinema 4.8s ease-in-out 0s infinite !important;
+}
+
+.kh-hero-cinema .kh-float-phase-2 {
+  animation: ks-float-cinema 4.8s ease-in-out -1.4s infinite !important;
+}
+
+@keyframes ks-float-cinema {
+  0%, 100% { transform: translate3d(0, 0, 0); }
+  50% { transform: translate3d(0, -4.5px, 0); }
 }
 
 /* Enhanced Sci-Fi Holographic Laser Scan Beam + Live Scan % Chip */
@@ -16495,12 +16580,28 @@ picture.kanshan { display: contents; }
   transition: opacity 0.24s ease;
 }
 
-.kh-bento-card:hover {
-  border-color: rgba(56, 189, 248, 0.34);
+.kh-bento-band.kh-reveal .kh-bento-card {
+  opacity: 0;
+  transform: translate3d(0, 22px, 0) scale(0.975);
+  transition:
+    opacity 0.62s cubic-bezier(0.16, 1, 0.3, 1),
+    transform 0.62s cubic-bezier(0.16, 1, 0.3, 1),
+    border-color 0.22s ease,
+    box-shadow 0.26s ease;
+}
+
+.kh-bento-band.kh-reveal.is-visible .kh-bento-card {
+  opacity: 1;
+  transform: translate3d(0, 0, 0) scale(1);
+}
+
+.kh-bento-band.kh-reveal.is-visible .kh-bento-card:hover {
+  transform: translate3d(0, -4px, 0) scale(1.005);
+  border-color: rgba(56, 189, 248, 0.38);
   box-shadow:
-    0 22px 50px rgba(0, 102, 255, 0.18),
+    0 24px 54px rgba(0, 102, 255, 0.2),
     0 10px 28px rgba(2, 6, 23, 0.5),
-    inset 0 1px 0 rgba(255, 255, 255, 0.12);
+    inset 0 1px 0 rgba(255, 255, 255, 0.14);
 }
 
 .kh-bento-card:hover::before {
@@ -16720,6 +16821,29 @@ picture.kanshan { display: contents; }
   white-space: nowrap;
 }
 
+.kh-thinking-dots {
+  display: inline-flex;
+  align-items: center;
+  gap: 2.5px;
+  margin-left: 2px;
+}
+
+.kh-thinking-dots i {
+  width: 3.5px;
+  height: 3.5px;
+  border-radius: 50%;
+  background: #38BDF8;
+  animation: ks-think-bounce 1.2s ease-in-out infinite;
+}
+
+.kh-thinking-dots i:nth-child(2) { animation-delay: 0.18s; }
+.kh-thinking-dots i:nth-child(3) { animation-delay: 0.36s; }
+
+@keyframes ks-think-bounce {
+  0%, 80%, 100% { transform: translateY(0); opacity: 0.4; }
+  40% { transform: translateY(-2.5px); opacity: 1; }
+}
+
 .kh-bento-chat-ai-body p {
   margin: 0;
   font-size: 12.5px;
@@ -16784,7 +16908,7 @@ picture.kanshan { display: contents; }
   display: block;
 }
 
-/* Tile B: Wi-Fi Heatmap Ripples */
+/* Tile B: Wi-Fi Heatmap Ripples + Silky Crossfade */
 .kh-bento-wifi-map {
   border-radius: 12px;
   overflow: hidden;
@@ -16793,6 +16917,15 @@ picture.kanshan { display: contents; }
 .kh-bento-wifi-map .kh-bento-svg {
   max-height: 132px;
   margin: 0 auto;
+}
+
+.kh-wifi-layer {
+  opacity: 0;
+  transition: opacity 0.48s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.kh-wifi-layer.is-shown {
+  opacity: 1;
 }
 
 .kh-wifi-ripple {
@@ -16860,6 +16993,17 @@ picture.kanshan { display: contents; }
   margin: 0 auto;
 }
 
+.kh-sizer-spring,
+.kh-sizer-spring rect,
+.kh-sizer-spring line,
+.kh-sizer-spring text {
+  transition:
+    x 0.32s cubic-bezier(0.16, 1, 0.3, 1),
+    width 0.32s cubic-bezier(0.16, 1, 0.3, 1),
+    stroke 0.24s ease,
+    fill 0.24s ease;
+}
+
 .kh-bento-slider-row {
   display: flex;
   flex-direction: column;
@@ -16896,7 +17040,7 @@ picture.kanshan { display: contents; }
   cursor: pointer;
 }
 
-/* Tile D: Ceiling Profile Cove Pulse */
+/* Tile D: Ceiling Profile Cove Pulse & Morph */
 .kh-bento-ceil-stage {
   border-radius: 12px;
   overflow: hidden;
@@ -16904,6 +17048,26 @@ picture.kanshan { display: contents; }
 .kh-bento-ceil-stage .kh-bento-svg {
   max-height: 122px;
   margin: 0 auto;
+}
+
+.kh-ceil-morph {
+  animation: ks-ceil-in 0.38s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+@keyframes ks-ceil-in {
+  from { opacity: 0; transform: translateY(-3px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+.kh-reticle-breathe {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: ks-reticle-pulse 3.4s ease-in-out infinite;
+}
+
+@keyframes ks-reticle-pulse {
+  0%, 100% { transform: scale(0.95); opacity: 0.65; }
+  50% { transform: scale(1.08); opacity: 1; }
 }
 
 .kh-cove-pulse {
@@ -16937,6 +17101,10 @@ picture.kanshan { display: contents; }
 
 .kh-neon-flow.delay-1 {
   animation-direction: reverse;
+}
+
+.kh-neon-flow.delay-2 {
+  animation-duration: 3.8s;
 }
 
 @keyframes ks-dash-march {
@@ -17066,8 +17234,19 @@ picture.kanshan { display: contents; }
 }
 
 .kh-cost-fill.is-foshan {
+  position: relative;
+  overflow: hidden;
   background: linear-gradient(90deg, #0066FF 0%, #38BDF8 58%, #10B981 100%);
   box-shadow: 0 0 16px rgba(56, 189, 248, 0.55);
+}
+
+.kh-cost-fill.is-foshan::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(110deg, transparent 20%, rgba(255, 255, 255, 0.45) 50%, transparent 80%);
+  transform: translate3d(-120%, 0, 0);
+  animation: ks-shimmer-sweep 4.2s ease-in-out infinite;
 }
 
 .kh-bento-foshan-tags {
@@ -17265,11 +17444,19 @@ picture.kanshan { display: contents; }
 /* 8. Full Reduced-Motion Guard for Item #141 Flagship Animations */
 @media (prefers-reduced-motion: reduce) {
   .kh-cinema-beam-shell,
+  .kh-cinema-beam-shell::before,
   .kh-btn-magnetic-primary,
+  .kh-btn-sheen,
+  .kh-hero-cinema .kh-float-phase-1,
+  .kh-hero-cinema .kh-float-phase-2,
   .kh-wifi-ripple,
   .kh-cove-pulse,
+  .kh-ceil-morph,
+  .kh-reticle-breathe,
+  .kh-thinking-dots i,
   .kh-neon-flow,
   .kh-compass-needle,
+  .kh-cost-fill.is-foshan::after,
   .kh-bento-chat-stage {
     animation: none !important;
   }
@@ -17277,7 +17464,13 @@ picture.kanshan { display: contents; }
     background: linear-gradient(135deg, rgba(56, 189, 248, 0.55) 0%, rgba(0, 102, 255, 0.5) 100%);
     transform: none !important;
   }
+  .kh-cinema-beam-shell::before {
+    display: none;
+  }
+  .kh-btn-magnetic-primary,
+  .kh-bento-band.kh-reveal .kh-bento-card,
   .kh-sr-card.kh-sr-card-flagship {
+    opacity: 1 !important;
     transform: none !important;
   }
 }
