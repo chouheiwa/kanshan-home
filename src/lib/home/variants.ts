@@ -6,6 +6,7 @@ import { CATALOG, findItem } from "./catalog";
 import { CERT_KEYS, computeBudget } from "./budget";
 import { designFloorplan } from "./floorplan";
 import { autoPlace, validate } from "./layout";
+import { withoutCustomSize } from "./furnitureSizing"; // 换款后尺码跟着新款走
 import { findMarket } from "./markets";
 import type { CabinetSettings } from "./cabinet/types";
 import type { CatalogItem, Design, Floorplan, I18n, Placement } from "./types";
@@ -38,7 +39,7 @@ function swapAll(
   const valOpts = cabinets?.items?.length ? { cabinets } : undefined;
   for (const p of placements.filter((q) => q.itemId === from && scoped(rooms)(q))) {
     const others = out.filter((q) => q.uid !== p.uid);
-    let np: Placement | null = { ...p, itemId: to };
+    let np: Placement | null = withoutCustomSize({ ...p, itemId: to });
     if (!validate(fp, others, np, valOpts).ok) {
       np = autoPlace(fp, others, p.uid, to, p.roomId, undefined, undefined, valOpts);
     }

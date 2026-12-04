@@ -1,6 +1,7 @@
 // 摆放引擎（确定性，不靠模型）：校验与自动布置。
 // 约定：家具局部坐标 +z 为「正面」，rot 绕 y 轴（度）；支持正交 0/90/180/270 与任意角度斜墙摆放。
 import { findItem } from "./catalog";
+import { getEffectivePlacementSize } from "./furnitureSizing"; // 家具卖场尺码模拟器：改过尺码的摆放按自定义尺码校验
 import type { CabinetSettings } from "./cabinet/types";
 import type { LevelsSettings } from "./levels/types";
 import { getBlockedFloorPolygonsForLevel } from "./levels/multiLevel";
@@ -77,15 +78,16 @@ export function obbOverlapsPolygon(obb: OrientedBox, poly: Pt[], padM = 0.02): b
   return false;
 }
 
-export function footprint(item: CatalogItem, x: number, z: number, rot: number): Rect {
+export function footprint(item: CatalogItem, x: number, z: number, rot: number, customSize?: Placement["customSize"]): Rect {
+  const size = getEffectivePlacementSize({ customSize }, item);
   const norm = ((rot % 90) + 90) % 90;
   if (norm < 1e-4 || Math.abs(norm - 90) < 1e-4) {
     const turned = ((Math.round(rot / 90) % 2) + 2) % 2 === 1;
-    const hw = (turned ? item.d : item.w) / 2;
-    const hd = (turned ? item.w : item.d) / 2;
+    const hw = (turned ? size.d : size.w) / 2;
+    const hd = (turned ? size.w : size.d) / 2;
     return { minX: x - hw, maxX: x + hw, minZ: z - hd, maxZ: z + hd };
   }
-  return obbAabb(makeOrientedBox(x, z, item.w, item.d, rot));
+  return obbAabb(makeOrientedBox(x, z, size.w, size.d, rot));
 }
 
 export function pointInPolygon(p: Pt, poly: Pt[]): boolean {
@@ -110,7 +112,8 @@ export function validate(fp: Floorplan, placements: Placement[], cand: Placement
     return { ok: false, reason: `cannot place furniture inside ${room.kind}` };
   }
   const candLevel = cand.levelIndex ?? opts?.levelIndex ?? 0;
-  const obb = makeOrientedBox(cand.x, cand.z, item.w, item.d, cand.rot);
+  const candSize = getEffectivePlacementSize(cand, item); // 用户改过尺码的家具按自定义尺码校验
+  const obb = makeOrientedBox(cand.x, cand.z, candSize.w, candSize.d, cand.rot);
   if (!obbInsidePolygon(obb, room.polygon, 0.01)) return { ok: false, reason: `does not fit inside ${room.name.en} at this position` };
   const blockedPolys = opts?.blockedPolygons ?? (opts?.levels ? getBlockedFloorPolygonsForLevel(opts.levels, candLevel) : []);
   if (blockedPolys.length) {
@@ -142,7 +145,8 @@ export function validate(fp: Floorplan, placements: Placement[], cand: Placement
     const rugInvolved = item.shape === "rug" || other.shape === "rug";
     const bothRugs = item.shape === "rug" && other.shape === "rug";
     if (rugInvolved && !bothRugs) continue;
-    const otherObb = makeOrientedBox(p.x, p.z, other.w, other.d, p.rot);
+    const otherSize = getEffectivePlacementSize(p, other);
+    const otherObb = makeOrientedBox(p.x, p.z, otherSize.w, otherSize.d, p.rot);
     if (obbOverlaps(obb, otherObb, 0.005)) return { ok: false, reason: `overlaps ${other.name.en}` };
   }
   if (item.shape !== "rug" && opts?.cabinets?.items?.length) {

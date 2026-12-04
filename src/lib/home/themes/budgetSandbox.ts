@@ -7,6 +7,7 @@ import { BOARD_MATERIAL_LABEL, HARDWARE_TIER_LABEL } from "../cabinet/presets";
 import { CATALOG, findItem } from "../catalog";
 import { tr } from "../electric/labels";
 import { autoPlace, validate } from "../layout";
+import { withoutCustomSize } from "../furnitureSizing"; // 换款后尺码跟着新款走
 import { findMarket, MARKETS } from "../markets";
 import { bedSleeps } from "../members";
 import { findTilingPreset, floorFromPreset, wallFromPreset } from "../tiling/presets";
@@ -148,7 +149,7 @@ function swapItemGroup(
   const valOpts = cabinets?.items?.length ? { cabinets } : undefined;
   for (const p of placements.filter((q) => q.itemId === fromId)) {
     const others = out.filter((q) => q.uid !== p.uid);
-    let np: Placement | null = { ...p, itemId: toId };
+    let np: Placement | null = withoutCustomSize({ ...p, itemId: toId });
     if (!validate(fp, others, np, valOpts).ok) {
       np = autoPlace(fp, others, p.uid, toId, p.roomId, undefined, undefined, valOpts);
     }

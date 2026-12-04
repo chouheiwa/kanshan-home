@@ -29,6 +29,7 @@ import { mergeHousehold } from "@/lib/home/household";
 import { normNorth } from "@/lib/home/north";
 import { applyFixToPlacements } from "@/lib/home/fixes";
 import { applyFengshuiRemedy } from "@/lib/home/fengshui";
+import { sanitizeCustomSize, withoutCustomSize } from "@/lib/home/furnitureSizing"; // 家具卖场尺码模拟器
 import { authRequiredResponse, resolveAuthSession } from "@/lib/auth";
 import { assertDesignAccess } from "@/lib/session";
 
@@ -258,11 +259,11 @@ export async function PATCH(req: Request, ctx: { params: Promise<{ id: string }>
             const candPt = pointInPolygon({ x: p.x + 0.35, z: p.z + 0.35 }, room.polygon)
               ? { x: Math.round((p.x + 0.35) * 100) / 100, z: Math.round((p.z + 0.35) * 100) / 100 }
               : roomInterior(room.polygon);
-            d.placements = [...d.placements, { uid: newUid, itemId: p.itemId, roomId: p.roomId, x: candPt.x, z: candPt.z, rot: p.rot, ...(p.levelIndex !== undefined ? { levelIndex: p.levelIndex } : {}) }];
+            d.placements = [...d.placements, { uid: newUid, itemId: p.itemId, roomId: p.roomId, x: candPt.x, z: candPt.z, rot: p.rot, ...(p.levelIndex !== undefined ? { levelIndex: p.levelIndex } : {}), ...(p.customSize ? { customSize: p.customSize } : {}) }];
           } else {
             const placed = autoPlace(fp, d.placements, newUid, p.itemId, p.roomId, undefined, undefined, cabOpts);
             if (!placed) throw new Error("No space left in this room to duplicate this piece.");
-            d.placements = [...d.placements, placed];
+            d.placements = [...d.placements, { ...placed, ...(p.customSize ? { customSize: p.customSize } : {}) }];
           }
         } else if (op === "swap") {
           const uid = String(act.uid ?? "");
@@ -273,7 +274,7 @@ export async function PATCH(req: Request, ctx: { params: Promise<{ id: string }>
           const fp = fpForLevel(p.levelIndex);
           const cabOpts = optsForLevel(p.levelIndex);
           const others = d.placements.filter((q) => q.uid !== uid);
-          const direct: Placement = { ...p, itemId: toItemId };
+          const direct: Placement = withoutCustomSize({ ...p, itemId: toItemId });
           if (validate(fp, others, direct, cabOpts).ok) {
             d.placements = d.placements.map((q) => (q.uid === uid ? direct : q));
           } else {
@@ -281,6 +282,14 @@ export async function PATCH(req: Request, ctx: { params: Promise<{ id: string }>
             if (!placed) throw new Error("Replacement piece does not fit in this room.");
             d.placements = d.placements.map((q) => (q.uid === uid ? placed : q));
           }
+        } else if (op === "resize") {
+          // 家具卖场尺码模拟器：写入 / 清除这一件家具的自定义尺码（米）。尺码会被夹紧在物理边界内；
+          // 故意不做摆放校验——超尺、碰撞由匹配度引擎如实报告给屋主，而不是拒绝保存。
+          const uid = String(act.uid ?? "");
+          const p = d.placements.find((q) => q.uid === uid);
+          if (!p) throw new Error("Unknown placement.");
+          const next = act.customSize === null || act.customSize === undefined ? withoutCustomSize(p) : { ...p, customSize: sanitizeCustomSize(object(act.customSize) as { w: number; d: number; h?: number }) };
+          d.placements = d.placements.map((q) => (q.uid === uid ? next : q));
         } else if (op === "add_custom") {
           const assetId = String(act.assetId ?? "");
           const glb = d.customAssets?.items?.find((a) => a.kind === "glb" && a.id === assetId);
@@ -347,6 +356,7 @@ export async function PATCH(req: Request, ctx: { params: Promise<{ id: string }>
           const lvlFp = d.levels?.enabled ? resolveLevelFloorplan(fp, d.levels, levelIndex ?? 0) : fp;
           const room = lvlFp.rooms.find((r) => r.id === p.roomId);
           if (!room) continue;
+          const customSize = sanitizeCustomSize(p.customSize as { w: number; d: number; h?: number } | undefined);
           const cand: Placement = {
             uid: p.uid,
             itemId: p.itemId,
@@ -355,6 +365,7 @@ export async function PATCH(req: Request, ctx: { params: Promise<{ id: string }>
             z: p.z,
             rot: p.rot,
             ...(levelIndex !== undefined ? { levelIndex } : {}),
+            ...(customSize ? { customSize } : {}),
           };
           const valOpts = d.levels?.enabled ? { levels: d.levels, levelIndex: levelIndex ?? 0 } : undefined;
           if (customGlbIds.has(p.itemId)) {

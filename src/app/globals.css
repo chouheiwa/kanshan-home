@@ -13193,3 +13193,122 @@ picture.kanshan { display: contents; }
     grid-template-columns: 1fr;
   }
 }
+
+/* ---------- 家具卖场尺码模拟器（Furniture Sizer） ---------- */
+.fsizer {
+  position: absolute;
+  top: 64px;
+  right: 16px;
+  z-index: 18;
+  width: 316px;
+  max-width: calc(100% - 32px);
+  max-height: calc(100% - 84px);
+  overflow-y: auto;
+  overflow-x: hidden;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px;
+  border-radius: 12px;
+  background: #FFFFFF;
+  border: 1px solid var(--line);
+  box-shadow: 0 12px 32px rgba(15, 23, 42, 0.14);
+  color: var(--ink);
+  font-size: 12.5px;
+  line-height: 1.5;
+}
+.fsizer-head { display: flex; align-items: flex-start; gap: 8px; }
+.fsizer-head-main { min-width: 0; flex: 1; display: flex; flex-direction: column; gap: 2px; }
+.fsizer-eyebrow { font-size: 11px; font-weight: 600; letter-spacing: 0.04em; color: var(--brand); }
+.fsizer-name { font-size: 14px; font-weight: 600; color: #111827; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fsizer-dims { font-size: 12px; color: var(--ink-2); font-variant-numeric: tabular-nums; }
+.fsizer-x {
+  flex: none; width: 26px; height: 26px; border-radius: 8px; border: 1px solid var(--line);
+  background: #FFFFFF; color: var(--ink-2); font-size: 16px; line-height: 1; display: inline-flex; align-items: center; justify-content: center;
+}
+.fsizer-x:hover { background: #F5F6F8; color: #111827; }
+.fsizer-badge-row { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.fsizer-badge {
+  display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px; border-radius: 999px;
+  font-size: 12.5px; font-weight: 600; border: 1px solid transparent; white-space: nowrap;
+}
+.fsizer-badge i { font-style: normal; font-size: 11px; line-height: 1; }
+.fsizer-badge.fit { background: #ECFDF5; color: #047857; border-color: rgba(16, 185, 129, 0.35); }
+.fsizer-badge.tight { background: #FFFBEB; color: #B45309; border-color: rgba(245, 158, 11, 0.4); }
+.fsizer-badge.conflict { background: #FEF2F2; color: #B91C1C; border-color: rgba(239, 68, 68, 0.4); }
+.fsizer-verdict { font-size: 12px; color: var(--muted); }
+.fsizer-actions { display: flex; gap: 6px; flex-wrap: wrap; }
+.fsizer-btn {
+  height: 30px; padding: 0 10px; border-radius: 8px; border: 1px solid var(--line); background: #FFFFFF;
+  color: var(--ink); font-size: 12px; font-weight: 500; white-space: nowrap; cursor: pointer;
+}
+.fsizer-btn:hover:not(:disabled) { background: #F5F6F8; border-color: var(--line-2); }
+.fsizer-sec { display: flex; flex-direction: column; gap: 8px; padding-top: 10px; border-top: 1px solid var(--line-soft); min-width: 0; }
+.fsizer-sec h4 { margin: 0; font-size: 12px; font-weight: 600; color: var(--ink-2); }
+.fsizer-presets { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
+.fsizer-preset {
+  position: relative; display: flex; flex-direction: column; align-items: flex-start; gap: 1px; min-width: 0;
+  padding: 7px 9px; border-radius: 8px; border: 1px solid var(--line); background: #F5F6F8; text-align: left; cursor: pointer;
+}
+.fsizer-preset b { font-size: 12px; font-weight: 600; color: #111827; font-variant-numeric: tabular-nums; }
+.fsizer-preset small { font-size: 11px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%; }
+.fsizer-preset em {
+  position: absolute; top: 5px; right: 6px; font-style: normal; font-size: 10px; font-weight: 600; padding: 1px 5px;
+  border-radius: 999px; background: #EFF6FF; color: #2563EB;
+}
+.fsizer-preset:hover { border-color: var(--line-2); background: #FFFFFF; }
+.fsizer-preset.active { background: #EFF6FF; border-color: #2563EB; box-shadow: 0 0 0 1px #2563EB inset; }
+.fsizer-field { display: grid; grid-template-columns: 28px minmax(0, 1fr) 62px; align-items: center; gap: 8px; }
+.fsizer-field label { font-size: 12px; color: var(--ink-2); }
+.fsizer-range { width: 100%; min-width: 0; accent-color: #2563EB; }
+.fsizer-num {
+  width: 100%; min-width: 0; height: 30px; padding: 0 6px; border-radius: 8px; border: 1px solid var(--line-2);
+  background: #FFFFFF; color: #111827; font-size: 12.5px; text-align: right; font-variant-numeric: tabular-nums;
+}
+.fsizer-clear { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
+.fsizer-chip {
+  display: grid; grid-template-columns: auto 1fr; align-items: baseline; column-gap: 6px; min-width: 0;
+  padding: 6px 8px; border-radius: 8px; border: 1px solid var(--line); background: #FFFFFF;
+}
+.fsizer-chip-side { font-size: 11px; font-weight: 600; color: var(--muted); }
+.fsizer-chip b { font-size: 13px; font-weight: 600; color: #111827; font-variant-numeric: tabular-nums; text-align: right; }
+.fsizer-chip small { grid-column: 1 / -1; font-size: 11px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fsizer-chip::before { content: ""; display: inline-block; width: 7px; height: 7px; border-radius: 50%; margin-right: 5px; background: #10B981; }
+.fsizer-chip.tight::before { background: #F59E0B; }
+.fsizer-chip.conflict::before { background: #EF4444; }
+.fsizer-chip.conflict { border-color: rgba(239, 68, 68, 0.4); background: #FEF2F2; }
+.fsizer-chip.tight { border-color: rgba(245, 158, 11, 0.4); background: #FFFBEB; }
+.fsizer-occ { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; font-size: 12px; color: var(--ink-2); }
+.fsizer-occ b { font-size: 13px; color: #111827; font-variant-numeric: tabular-nums; }
+.fsizer-occ-bar { height: 6px; border-radius: 999px; background: #F5F6F8; overflow: hidden; }
+.fsizer-occ-bar i { display: block; height: 100%; border-radius: 999px; background: #10B981; }
+.fsizer-occ-bar i.tight { background: #F59E0B; }
+.fsizer-occ-bar i.conflict { background: #EF4444; }
+.fsizer-issues { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 4px; }
+.fsizer-issues li { position: relative; padding-left: 12px; font-size: 12px; color: var(--ink-2); }
+.fsizer-issues li::before { content: ""; position: absolute; left: 2px; top: 7px; width: 5px; height: 5px; border-radius: 50%; background: #10B981; }
+.fsizer-issues li.tight::before { background: #F59E0B; }
+.fsizer-issues li.conflict::before { background: #EF4444; }
+.fsizer-recommend {
+  width: 100%; min-height: 36px; padding: 6px 10px; border-radius: 10px; border: 1px solid #2563EB; background: #2563EB;
+  color: #FFFFFF; font-size: 12.5px; font-weight: 600; cursor: pointer; white-space: normal; text-align: center;
+}
+.fsizer-recommend:hover { background: #1D4ED8; border-color: #1D4ED8; }
+.fsizer-note { margin: 0; font-size: 11px; color: var(--muted); }
+
+/* 3D 场景里的净距胶囊（Sims 式激光尺读数） */
+.fit-pill {
+  padding: 2px 8px; border-radius: 999px; font-size: 11.5px; font-weight: 600; line-height: 1.5; white-space: nowrap;
+  color: #FFFFFF; background: #10B981; box-shadow: 0 2px 8px rgba(15, 23, 42, 0.22); font-variant-numeric: tabular-nums;
+}
+.fit-pill.tight { background: #F59E0B; }
+.fit-pill.conflict { background: #EF4444; }
+
+@media (max-width: 640px) {
+  .fsizer {
+    top: auto; right: 8px; left: 8px; bottom: 8px; width: auto; max-width: none;
+    max-height: min(46%, 320px); padding: 10px; gap: 8px; border-radius: 12px;
+  }
+  .fsizer-presets { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .fsizer-field { grid-template-columns: 26px minmax(0, 1fr) 58px; gap: 6px; }
+}
