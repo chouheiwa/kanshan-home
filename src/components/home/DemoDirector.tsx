@@ -1,30 +1,40 @@
 "use client";
 
-// Demo Mode: 5-Turn User × AI Agent Conversational Build-from-Bare-Shell Dock.
-// Pure-white (#FFFFFF) Modern Kujiale/Coohom floating chat dock on desktop right,
-// compact bottom drawer on mobile (390px) — zero clipping, zero overlap with 3D controls.
-import { useEffect, useRef, useState } from "react";
+// Demo Mode: 5-Turn User × Liu Kanshan AI Agent Conversational Build-from-Bare-Shell Dock.
+// Authentic 4-phase choreography per turn:
+//   1. typing   (~1.2–1.6s @1x) — Homeowner types in bottom composer with blinking caret & Send flash
+//   2. thinking (~1.5–2.0s @1x) — Official 3D Liu Kanshan switches to `laptop`, streams spatial/engineering reasoning
+//   3. tools    (~0.8–1.0s/tool) — Tools execute sequentially (⏳ -> ✓ 0.9s) driving progressive 3D scene mutations
+//   4. replying (~1.6–2.2s @1x) -> done — Streamed reply with typing cursor, audit strip, Liu Kanshan switches to `greet`
+// Direct deep-links (?demo=1&step=N), stepper jumps & prefers-reduced-motion settle immediately in "done" state.
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   DEMO_BARE_SHELL_META,
   DEMO_BILATERAL_LINKS,
   DEMO_STEPS,
+  computeTypingDurationMs,
+  demoSpeedMultiplier,
   demoTurnFromStepIndex,
   getDemoStep,
   interpolateDemoTemplate,
+  resolveDemoVisualStage,
+  type DemoPacingSpeed,
   type DemoTurnMetrics,
   type DemoTurnNumber,
+  type DemoTurnPhase,
+  type DemoVisualStage,
 } from "@/lib/home/demoScript";
 import type { Lang } from "@/lib/home/types";
 import { T } from "./i18n";
-import { KanshanMascot } from "./KanshanMascot";
+import { KanshanMascot, type KanshanAction } from "./KanshanMascot";
 
 export type DemoRevealPhase = "user" | "tools" | "applied" | "replied";
 
 const HONEST_BADGE_COPY: Record<Lang, string> = {
-  en: "AI Conversational Walkthrough · Deterministic engine drives 3D live (take over real AI anytime)",
-  "zh-Hans": "AI 对话演练模式 · 确定性引擎实时驱动 3D（随时可点「接管真 AI」自由提问）",
-  "zh-Hant": "AI 對話演練模式 · 確定性引擎即時驅動 3D（隨時可點「接管真 AI」自由提問）",
-  ja: "AI対話デモモード · 決定論エンジンが3Dをリアルタイム駆動（いつでも実AIへ切替可）",
+  en: "AI Conversational Demo · Real-time thinking & sequential tool execution driving 3D · Take over Real AI anytime",
+  "zh-Hans": "AI 对话演练模式 · 按真实思考与工具执行节奏驱动 3D 引擎 · 随时可点「立即接管真 AI」自由提问",
+  "zh-Hant": "AI 對話演練模式 · 按真實思考與工具執行節奏驅動 3D 引擎 · 隨時可點「立即接管真 AI」自由提問",
+  ja: "AI対話デモ · 思考とツール順次実行のリアルなペースで3Dを駆動 · いつでも実AIへ引継可",
 };
 
 const TAKEOVER_CTA_SHORT: Record<Lang, { idle: string; busy: string }> = {
@@ -67,6 +77,121 @@ const STEP_COUNTER_LABEL: Record<Lang, (turn: DemoTurnNumber, total: number) => 
   ja: (turn, total) => (turn === 0 ? "第0幕 · 空室 · 閲覧専用" : `ターン ${turn} / ${total} · 閲覧専用`),
 };
 
+const PACING_COPY: Record<
+  Lang,
+  {
+    speedLabel: string;
+    speed1x: string;
+    speed2x: string;
+    speedInstant: string;
+    skipAnim: string;
+    composerPlaceholder: string;
+    composerWorking: string;
+    composerFinished: string;
+    composerTypingTag: (turn: number) => string;
+    composerSend: string;
+    thinkingActive: (sec: string) => string;
+    thinkingDone: (sec: string, open: boolean) => string;
+    phaseThinkingBadge: string;
+    phaseToolsBadge: (done: number, total: number) => string;
+    phaseReplyingBadge: string;
+    phaseDoneBadge: string;
+    toolRunningPrefix: string;
+    statusTyping: (turn: number) => string;
+    statusThinking: (turn: number) => string;
+    statusReplying: string;
+  }
+> = {
+  en: {
+    speedLabel: "Pacing",
+    speed1x: "1× Realistic",
+    speed2x: "2× Fast",
+    speedInstant: "Instant",
+    skipAnim: "Skip Anim",
+    composerPlaceholder: "Tell Liu Kanshan how you want to design your home…",
+    composerWorking: "Liu Kanshan is thinking & driving the 3D engine…",
+    composerFinished: "Walkthrough done · Click Take Over Real AI below to chat freely",
+    composerTypingTag: (n) => `Homeowner typing Turn ${n} prompt…`,
+    composerSend: "Send",
+    thinkingActive: (s) => `Liu Kanshan is thinking… (${s}s)`,
+    thinkingDone: (s, open) => `Finished thinking (${s}s · click to ${open ? "collapse" : "expand"})`,
+    phaseThinkingBadge: "Thinking…",
+    phaseToolsBadge: (d, t) => `Running 3D tools (${d}/${t})`,
+    phaseReplyingBadge: "Replying…",
+    phaseDoneBadge: "3D Synced",
+    toolRunningPrefix: "Running",
+    statusTyping: (n) => `Simulating homeowner typing Turn ${n} request…`,
+    statusThinking: (n) => `Liu Kanshan is analyzing Turn ${n} spatial & engineering constraints…`,
+    statusReplying: "Streaming deterministic engine verification & summary…",
+  },
+  "zh-Hans": {
+    speedLabel: "节奏",
+    speed1x: "1× 真实节奏",
+    speed2x: "2× 快进",
+    speedInstant: "极速",
+    skipAnim: "跳过动效",
+    composerPlaceholder: "告诉刘看山你想怎么装...",
+    composerWorking: "刘看山正在思考并分步执行 3D 任务…",
+    composerFinished: "5 轮演练已完成 · 点下方「立即接管真 AI 副驾」自由提问",
+    composerTypingTag: (n) => `正在模拟业主输入第 ${n} 轮需求…`,
+    composerSend: "发送",
+    thinkingActive: (s) => `刘看山正在思考… (${s}s)`,
+    thinkingDone: (s, open) => `已完成思考（耗时 ${s}s · 点击${open ? "收起" : "展开"}）`,
+    phaseThinkingBadge: "深度思考中",
+    phaseToolsBadge: (d, t) => `执行 3D 工具 (${d}/${t})`,
+    phaseReplyingBadge: "正在回复",
+    phaseDoneBadge: "3D 已同步",
+    toolRunningPrefix: "正在执行",
+    statusTyping: (n) => `业主正在输入第 ${n} 轮装修需求…`,
+    statusThinking: (n) => `刘看山正在思考第 ${n} 轮空间约束与工程方案…`,
+    statusReplying: "刘看山正在整理确定性引擎核定结果并逐字回复…",
+  },
+  "zh-Hant": {
+    speedLabel: "節奏",
+    speed1x: "1× 真實節奏",
+    speed2x: "2× 快進",
+    speedInstant: "極速",
+    skipAnim: "跳過動效",
+    composerPlaceholder: "告訴劉看山你想點裝修...",
+    composerWorking: "劉看山正在思考並分步執行 3D 任務…",
+    composerFinished: "5 輪演練已完成 · 點下方「立即接管真 AI 副駕」自由提問",
+    composerTypingTag: (n) => `正在模擬業主輸入第 ${n} 輪需求…`,
+    composerSend: "發送",
+    thinkingActive: (s) => `劉看山正在思考… (${s}s)`,
+    thinkingDone: (s, open) => `已完成思考（耗時 ${s}s · 點擊${open ? "收起" : "展開"}）`,
+    phaseThinkingBadge: "深度思考中",
+    phaseToolsBadge: (d, t) => `執行 3D 工具 (${d}/${t})`,
+    phaseReplyingBadge: "正在回覆",
+    phaseDoneBadge: "3D 已同步",
+    toolRunningPrefix: "正在執行",
+    statusTyping: (n) => `業主正在輸入第 ${n} 輪裝修需求…`,
+    statusThinking: (n) => `劉看山正在思考第 ${n} 輪空間約束與工程方案…`,
+    statusReplying: "劉看山正在整理確定性引擎核定結果並逐字回覆…",
+  },
+  ja: {
+    speedLabel: "速度",
+    speed1x: "1× リアル",
+    speed2x: "2× 高速",
+    speedInstant: "即時",
+    skipAnim: "演出スキップ",
+    composerPlaceholder: "劉看山に理想の住まいを伝えてみてください…",
+    composerWorking: "劉看山が思考し、3Dエンジンを順次操作中…",
+    composerFinished: "デモ完了 · 下の「実AIコパイロットへ引継」から自由に質問できます",
+    composerTypingTag: (n) => `オーナーが第${n}ターンの要望を入力中…`,
+    composerSend: "送信",
+    thinkingActive: (s) => `劉看山が思考中… (${s}s)`,
+    thinkingDone: (s, open) => `思考完了（${s}s · クリックで${open ? "閉じる" : "開く"}）`,
+    phaseThinkingBadge: "思考中",
+    phaseToolsBadge: (d, t) => `3Dツール実行 (${d}/${t})`,
+    phaseReplyingBadge: "回答生成中",
+    phaseDoneBadge: "3D同期済",
+    toolRunningPrefix: "実行中",
+    statusTyping: (n) => `オーナーが第${n}ターンの要望を入力しています…`,
+    statusThinking: (n) => `劉看山が第${n}ターンの空間・施工条件を推論中…`,
+    statusReplying: "決定論エンジンの検証結果をストリーミング回答中…",
+  },
+};
+
 const CONTROLS_LABEL: Record<
   Lang,
   {
@@ -103,7 +228,7 @@ const CONTROLS_LABEL: Record<
     factoryPortal: "Foshan Factory /factory",
     openBudget: "Open Budget Drawer ↗",
     homeownerRole: "Homeowner",
-    aiRole: "Kanshan AI Agent",
+    aiRole: "Liu Kanshan · AI Agent",
     sixSheetPack: "6-Sheet Pack ↗",
     plazaPill: "Zhihu S3 Plaza ↗",
     foshanLabel: "Foshan Direct",
@@ -124,7 +249,7 @@ const CONTROLS_LABEL: Record<
     factoryPortal: "佛山工厂工作台 /factory",
     openBudget: "展开右侧预算抽屉 ↗",
     homeownerRole: "业主",
-    aiRole: "看山 AI 智能体",
+    aiRole: "刘看山 · AI 设计师",
     sixSheetPack: "6 联施工图 ↗",
     plazaPill: "知乎黑客松 S3 广场 ↗",
     foshanLabel: "佛山源头直采",
@@ -145,7 +270,7 @@ const CONTROLS_LABEL: Record<
     factoryPortal: "佛山工廠工作台 /factory",
     openBudget: "展開預算抽屜 ↗",
     homeownerRole: "業主",
-    aiRole: "看山 AI 智能體",
+    aiRole: "劉看山 · AI 設計師",
     sixSheetPack: "6 聯施工圖 ↗",
     plazaPill: "知乎黑客松 S3 廣場 ↗",
     foshanLabel: "佛山源頭直採",
@@ -166,7 +291,7 @@ const CONTROLS_LABEL: Record<
     factoryPortal: "仏山工場 /factory",
     openBudget: "見積パネルを開く ↗",
     homeownerRole: "オーナー",
-    aiRole: "Kanshan AI",
+    aiRole: "劉看山 · AIデザイナー",
     sixSheetPack: "6枚施工図 ↗",
     plazaPill: "Zhihu S3 広場 ↗",
     foshanLabel: "仏山工場直採",
@@ -186,7 +311,7 @@ type Props = {
   /** -1 = Stage 0 Bare Shell Empty Apartment; 0..4 = Dialogue Turn 1..5 */
   stepIndex: number;
   playing: boolean;
-  /** Staged reveal phase for the newest active turn ("user" -> "tools" -> "applied" -> "replied") */
+  /** Legacy prop kept optional for compatibility */
   revealPhase?: DemoRevealPhase;
   /** Real deterministic metrics computed from the live floorplan & design */
   metrics: DemoTurnMetrics | null;
@@ -197,6 +322,8 @@ type Props = {
   /** Ready-gating flag: wait until canvas is ready before auto-advancing */
   isStepReady?: boolean;
   liveStatusText?: string;
+  /** Called whenever progressive 3D sub-stage advances (in lockstep with each tool completion) */
+  onVisualStageChange?: (stage: DemoVisualStage) => void;
   /** Take over real AI Copilot preserving the full constructed home state */
   onTakeOverRealAi: () => void;
   /** Legacy / top shortcut to skip tour & launch real AI */
@@ -219,37 +346,95 @@ function isEditableTarget(el: EventTarget | null): boolean {
   return tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT";
 }
 
-/** Lightweight inline markdown renderer for **bold** and bullet lines in AI dialogue bubbles. */
-function renderReplyLines(text: string) {
-  const lines = text.split("\n").filter((l) => l.trim().length > 0);
-  const renderBold = (line: string) => {
-    const parts = line.split(/(\*\*[^*]+\*\*)/g);
-    return parts.map((part, idx) =>
-      part.startsWith("**") && part.endsWith("**") ? (
-        <strong key={idx}>{part.slice(2, -2)}</strong>
-      ) : (
-        <span key={idx}>{part}</span>
-      ),
-    );
-  };
+function prefersReducedMotion(): boolean {
+  return (
+    typeof window !== "undefined" &&
+    Boolean(window.matchMedia?.("(prefers-reduced-motion: reduce)").matches)
+  );
+}
+
+type ParsedReplyLine = {
+  isBullet: boolean;
+  segments: { text: string; bold: boolean }[];
+};
+
+function parseReplyLines(text: string): { lines: ParsedReplyLine[]; totalChars: number } {
+  const rawLines = text.split("\n").filter((l) => l.trim().length > 0);
+  let totalChars = 0;
+  const lines: ParsedReplyLine[] = rawLines.map((raw) => {
+    const trimmed = raw.trim();
+    const isBullet = trimmed.startsWith("- ");
+    const body = isBullet ? trimmed.slice(2) : trimmed;
+    const parts = body.split(/(\*\*[^*]+\*\*)/g).filter(Boolean);
+    const segments = parts.map((part) => {
+      if (part.startsWith("**") && part.endsWith("**")) {
+        const inner = part.slice(2, -2);
+        totalChars += inner.length;
+        return { text: inner, bold: true };
+      }
+      totalChars += part.length;
+      return { text: part, bold: false };
+    });
+    return { isBullet, segments };
+  });
+  return { lines, totalChars };
+}
+
+/** Token-safe inline markdown renderer supporting smooth character-by-character streaming without flashing raw `**`. */
+function renderReplyLines(text: string, visibleChars?: number, showCursor = false) {
+  const { lines } = parseReplyLines(text);
+  const full = visibleChars === undefined || visibleChars >= Number.MAX_SAFE_INTEGER;
+  let remaining = full ? Number.MAX_SAFE_INTEGER : Math.max(0, visibleChars);
+  const rendered: { isBullet: boolean; segments: { text: string; bold: boolean }[] }[] = [];
+
+  for (const line of lines) {
+    if (!full && remaining <= 0) break;
+    const segs: { text: string; bold: boolean }[] = [];
+    for (const seg of line.segments) {
+      if (full) {
+        segs.push(seg);
+      } else if (remaining > 0) {
+        const take = seg.text.slice(0, remaining);
+        if (take.length > 0) segs.push({ text: take, bold: seg.bold });
+        remaining -= take.length;
+      }
+    }
+    if (segs.length > 0 || full) {
+      rendered.push({ isBullet: line.isBullet, segments: segs });
+    }
+  }
+
   return (
     <div className="demo-chat-reply-lines">
-      {lines.map((line, i) => {
-        const trimmed = line.trim();
-        if (trimmed.startsWith("- ")) {
+      {rendered.map((line, i) => {
+        const isLastLine = i === rendered.length - 1;
+        const content = (
+          <>
+            {line.segments.map((seg, idx) =>
+              seg.bold ? <strong key={idx}>{seg.text}</strong> : <span key={idx}>{seg.text}</span>,
+            )}
+            {showCursor && isLastLine && <span className="demo-stream-caret" aria-hidden="true" />}
+          </>
+        );
+        if (line.isBullet) {
           return (
             <div key={i} className="demo-chat-reply-bullet">
               <span className="demo-chat-bullet-dot" aria-hidden="true">•</span>
-              <span>{renderBold(trimmed.slice(2))}</span>
+              <span>{content}</span>
             </div>
           );
         }
         return (
           <p key={i} className="demo-chat-reply-p">
-            {renderBold(trimmed)}
+            {content}
           </p>
         );
       })}
+      {showCursor && rendered.length === 0 && (
+        <p className="demo-chat-reply-p">
+          <span className="demo-stream-caret" aria-hidden="true" />
+        </p>
+      )}
     </div>
   );
 }
@@ -258,13 +443,13 @@ export function DemoDirector({
   lang,
   stepIndex,
   playing,
-  revealPhase = "replied",
   metrics,
   zhihuVars,
   designId,
   withCopilot = false,
   isStepReady = true,
   liveStatusText,
+  onVisualStageChange,
   onTakeOverRealAi,
   onSkipToRealAi,
   launchingRealAi = false,
@@ -284,18 +469,304 @@ export function DemoDirector({
   const isLast = activeTurn >= total;
   const t = (k: keyof typeof T) => T[k][lang];
   const labels = CONTROLS_LABEL[lang];
+  const pacing = PACING_COPY[lang];
   const takeoverShort = TAKEOVER_CTA_SHORT[lang];
   const takeoverFull = TAKEOVER_CTA_FULL[lang];
   const skipLabels = SKIP_TO_REAL_AI_LABEL[lang];
   const timelineRef = useRef<HTMLDivElement>(null);
   const [targetReady, setTargetReady] = useState(false);
 
-  const liveText =
-    liveStatusText && liveStatusText.trim().length > 0
-      ? liveStatusText
-      : activeStep
-        ? activeStep.liveActionPill[lang]
-        : DEMO_BARE_SHELL_META.summary[lang];
+  // 4-Phase Choreography State (mounts settled in "done" for direct ?demo=1&step=N deep-links!)
+  const [speed, setSpeed] = useState<DemoPacingSpeed>("1x");
+  const [phase, setPhase] = useState<DemoTurnPhase>("done");
+  const [typedChars, setTypedChars] = useState(0);
+  const [isSendingFlash, setIsSendingFlash] = useState(false);
+  const [thinkingVisibleCount, setThinkingVisibleCount] = useState<number>(() =>
+    activeStep ? activeStep.thinkingSteps.length : 0,
+  );
+  const [thinkingElapsedMs, setThinkingElapsedMs] = useState<number>(() =>
+    activeStep ? activeStep.thinkingDurationMs : 0,
+  );
+  const [completedTools, setCompletedTools] = useState<number>(() =>
+    activeStep ? activeStep.toolCalls.length : 0,
+  );
+  const [replyVisibleChars, setReplyVisibleChars] = useState<number>(Number.MAX_SAFE_INTEGER);
+  const [thinkingOverrideMap, setThinkingOverrideMap] = useState<Record<number, boolean>>({});
+
+  const prevTurnRef = useRef<DemoTurnNumber>(activeTurn);
+  const transitionKindRef = useRef<"sequential" | "jump">("jump");
+  const speedRef = useRef<DemoPacingSpeed>(speed);
+  speedRef.current = speed;
+  const lastEmittedStageKeyRef = useRef<string>("");
+
+  const isAnimating = activeTurn > 0 && phase !== "done";
+
+  const templateVars = useMemo<Record<string, string | number>>(
+    () => ({
+      tilingAreaM2: metrics?.tilingAreaM2 ?? "—",
+      clearHeightM: metrics?.clearHeightM ?? "—",
+      downlightCount: metrics?.downlightCount ?? "—",
+      hardDecorTotal: metrics?.hardDecorTotal ?? "—",
+      furnitureCount: metrics?.furnitureCount ?? "—",
+      wetZoneCount: metrics?.wetZoneCount ?? "—",
+      furnishedRooms: metrics?.furnishedRooms ?? "—",
+      totalRooms: metrics?.totalRooms ?? "—",
+      furnitureSubtotal: metrics?.furnitureSubtotal ?? "—",
+      cabinetCount: metrics?.cabinetCount ?? "—",
+      boards: metrics?.boards ?? "—",
+      yieldPct: metrics?.yieldPct ?? "—",
+      foshanTotal: metrics?.foshanTotal ?? "—",
+      localRetailRange: metrics?.localRetailRange ?? "—",
+      savingAmount: metrics?.savingAmount ?? "—",
+      savingPct: metrics?.savingPct ?? "—",
+      cbm: metrics?.cbm ?? "—",
+      freightMode: metrics?.freightMode ?? "LCL",
+      circuits: metrics?.circuits ?? "—",
+      plumbingRuns: metrics?.plumbingRuns ?? "—",
+      bridges: metrics?.bridges ?? "—",
+      fengshuiBeforeScore: metrics?.fengshuiBeforeScore ?? "—",
+      fengshuiAfterScore: metrics?.fengshuiAfterScore ?? "—",
+      fengshuiRemedySummary: metrics ? metrics.fengshuiRemedySummary[lang] : "—",
+      complianceCount: metrics?.complianceCount ?? "—",
+      zhihuGateSummary: zhihuVars.zhihuGateSummary,
+      zhihuGateShort: zhihuVars.zhihuGateShort,
+    }),
+    [metrics, lang, zhihuVars.zhihuGateShort, zhihuVars.zhihuGateSummary],
+  );
+
+  const activeReplyPlainLen = useMemo(() => {
+    if (!activeStep) return 0;
+    const text = interpolateDemoTemplate(activeStep.aiReplyTemplate[lang], templateVars);
+    return parseReplyLines(text).totalChars;
+  }, [activeStep, lang, templateVars]);
+
+  // Immediately complete the current turn cleanly to "done" (skip animation)
+  const finishCurrentTurnNow = useCallback(() => {
+    if (!activeStep) {
+      setPhase("done");
+      setTypedChars(0);
+      setIsSendingFlash(false);
+      setCompletedTools(0);
+      return;
+    }
+    setTypedChars(0);
+    setIsSendingFlash(false);
+    setThinkingVisibleCount(activeStep.thinkingSteps.length);
+    setThinkingElapsedMs(activeStep.thinkingDurationMs);
+    setCompletedTools(activeStep.toolCalls.length);
+    setReplyVisibleChars(Number.MAX_SAFE_INTEGER);
+    setPhase("done");
+  }, [activeStep]);
+
+  // Trigger a sequential advance (runs full 4-phase choreography unless instant/reduced-motion)
+  const handleSequentialAdvance = useCallback(() => {
+    if (isAnimating) {
+      finishCurrentTurnNow();
+      return;
+    }
+    if (isLast) return;
+    transitionKindRef.current = "sequential";
+    onNext();
+  }, [isAnimating, finishCurrentTurnNow, isLast, onNext]);
+
+  const handleJump = useCallback(
+    (idx: number) => {
+      transitionKindRef.current = "jump";
+      onJump(idx);
+    },
+    [onJump],
+  );
+
+  const handlePrev = useCallback(() => {
+    transitionKindRef.current = "jump";
+    onPrev();
+  }, [onPrev]);
+
+  const handleResetBare = useCallback(() => {
+    transitionKindRef.current = "jump";
+    onResetBare();
+  }, [onResetBare]);
+
+  const handleSpeedSelect = useCallback(
+    (nextSpeed: DemoPacingSpeed) => {
+      setSpeed(nextSpeed);
+      if (nextSpeed === "instant" && isAnimating) {
+        finishCurrentTurnNow();
+      }
+    },
+    [isAnimating, finishCurrentTurnNow],
+  );
+
+  // Detect turn transitions: sequential +1 runs 4-phase pacing; jumps/deep-links/reduced-motion settle immediately
+  useEffect(() => {
+    const prevTurn = prevTurnRef.current;
+    prevTurnRef.current = activeTurn;
+    const kind = transitionKindRef.current;
+    transitionKindRef.current = "jump";
+
+    if (activeTurn === 0 || !activeStep) {
+      setPhase("done");
+      setTypedChars(0);
+      setIsSendingFlash(false);
+      setThinkingVisibleCount(0);
+      setThinkingElapsedMs(0);
+      setCompletedTools(0);
+      setReplyVisibleChars(Number.MAX_SAFE_INTEGER);
+      return;
+    }
+
+    const isSequential = kind === "sequential" && activeTurn === prevTurn + 1;
+    if (!isSequential || speedRef.current === "instant" || prefersReducedMotion()) {
+      setPhase("done");
+      setTypedChars(0);
+      setIsSendingFlash(false);
+      setThinkingVisibleCount(activeStep.thinkingSteps.length);
+      setThinkingElapsedMs(activeStep.thinkingDurationMs);
+      setCompletedTools(activeStep.toolCalls.length);
+      setReplyVisibleChars(Number.MAX_SAFE_INTEGER);
+      return;
+    }
+
+    // Begin Phase 1: Homeowner typing in the bottom composer
+    setThinkingOverrideMap((prev) => {
+      if (!(activeTurn in prev)) return prev;
+      const copy = { ...prev };
+      delete copy[activeTurn];
+      return copy;
+    });
+    setTypedChars(0);
+    setIsSendingFlash(false);
+    setThinkingVisibleCount(0);
+    setThinkingElapsedMs(0);
+    setCompletedTools(0);
+    setReplyVisibleChars(0);
+    setPhase("typing");
+  }, [activeTurn, activeStep]);
+
+  // Phase 1 Runner: Character-by-character typing in bottom composer -> blue Send flash -> Phase 2 ("thinking")
+  useEffect(() => {
+    if (phase !== "typing" || !activeStep) return;
+    if (speed === "instant" || prefersReducedMotion()) {
+      finishCurrentTurnNow();
+      return;
+    }
+    const fullPrompt = activeStep.userPrompt[lang];
+    const totalTypingMs = computeTypingDurationMs(fullPrompt, speed);
+    const sendFlashMs = speed === "2x" ? 110 : 190;
+    const startTs = performance.now();
+
+    const interval = window.setInterval(() => {
+      const elapsed = performance.now() - startTs;
+      if (elapsed < totalTypingMs) {
+        const nextChars = Math.min(
+          fullPrompt.length,
+          Math.max(1, Math.ceil((elapsed / totalTypingMs) * fullPrompt.length)),
+        );
+        setTypedChars(nextChars);
+        setIsSendingFlash(false);
+      } else if (elapsed < totalTypingMs + sendFlashMs) {
+        setTypedChars(fullPrompt.length);
+        setIsSendingFlash(true);
+      } else {
+        window.clearInterval(interval);
+        setTypedChars(0);
+        setIsSendingFlash(false);
+        setThinkingVisibleCount(1);
+        setThinkingElapsedMs(100);
+        setPhase("thinking");
+      }
+    }, 28);
+
+    return () => window.clearInterval(interval);
+  }, [phase, activeStep, lang, speed, finishCurrentTurnNow]);
+
+  // Phase 2 Runner: Liu Kanshan `laptop` deep thinking — streams reasoning lines one by one -> Phase 3 ("tools")
+  useEffect(() => {
+    if (phase !== "thinking" || !activeStep) return;
+    const mult = demoSpeedMultiplier(speed);
+    if (mult === 0 || prefersReducedMotion()) {
+      finishCurrentTurnNow();
+      return;
+    }
+    const targetMs = Math.max(350, Math.round(activeStep.thinkingDurationMs * mult));
+    const stepCount = activeStep.thinkingSteps.length;
+    const startTs = performance.now();
+
+    const interval = window.setInterval(() => {
+      const elapsed = performance.now() - startTs;
+      const ratio = Math.min(1, elapsed / targetMs);
+      const visible = Math.min(stepCount, Math.max(1, Math.floor(ratio * stepCount) + 1));
+      setThinkingVisibleCount(visible);
+      setThinkingElapsedMs(Math.round(ratio * activeStep.thinkingDurationMs));
+      if (elapsed >= targetMs) {
+        window.clearInterval(interval);
+        setThinkingVisibleCount(stepCount);
+        setThinkingElapsedMs(activeStep.thinkingDurationMs);
+        setCompletedTools(0);
+        setPhase("tools");
+      }
+    }, 75);
+
+    return () => window.clearInterval(interval);
+  }, [phase, activeStep, speed, finishCurrentTurnNow]);
+
+  // Phase 3 Runner: Sequential tool execution (~0.8–1.0s/tool @1x) driving progressive 3D mutations
+  useEffect(() => {
+    if (phase !== "tools" || !activeStep) return;
+    const mult = demoSpeedMultiplier(speed);
+    if (mult === 0 || prefersReducedMotion()) {
+      finishCurrentTurnNow();
+      return;
+    }
+    const currentTool = activeStep.toolCalls[completedTools];
+    if (!currentTool) {
+      setReplyVisibleChars(0);
+      setPhase("replying");
+      return;
+    }
+    const toolMs = Math.max(200, Math.round(currentTool.durationMs * mult));
+    const tid = window.setTimeout(() => {
+      setCompletedTools((c) => c + 1);
+    }, toolMs);
+    return () => window.clearTimeout(tid);
+  }, [phase, activeStep, completedTools, speed, finishCurrentTurnNow]);
+
+  // Phase 4 Runner: Streamed assistant reply (~1.6–2.2s @1x) -> "done"
+  useEffect(() => {
+    if (phase !== "replying" || !activeStep) return;
+    const mult = demoSpeedMultiplier(speed);
+    if (mult === 0 || prefersReducedMotion()) {
+      finishCurrentTurnNow();
+      return;
+    }
+    const totalChars = Math.max(1, activeReplyPlainLen);
+    const replyMs = Math.max(380, Math.round(1850 * mult));
+    const startTs = performance.now();
+
+    const interval = window.setInterval(() => {
+      const elapsed = performance.now() - startTs;
+      const ratio = Math.min(1, elapsed / replyMs);
+      const nextChars = Math.min(totalChars, Math.max(2, Math.ceil(ratio * totalChars)));
+      setReplyVisibleChars(nextChars);
+      if (elapsed >= replyMs) {
+        window.clearInterval(interval);
+        setReplyVisibleChars(Number.MAX_SAFE_INTEGER);
+        setPhase("done");
+      }
+    }, 30);
+
+    return () => window.clearInterval(interval);
+  }, [phase, activeStep, activeReplyPlainLen, speed, finishCurrentTurnNow]);
+
+  // Notify Studio.tsx whenever the progressive 3D visual stage changes
+  useEffect(() => {
+    if (!onVisualStageChange) return;
+    const stage = resolveDemoVisualStage(activeTurn, phase, completedTools);
+    const key = `${stage.turn}:${stage.completedTools}:${stage.xray ? 1 : 0}:${stage.fengshuiOverlay ? 1 : 0}:${stage.cabinetDoorsOpen ? 1 : 0}`;
+    if (lastEmittedStageKeyRef.current === key) return;
+    lastEmittedStageKeyRef.current = key;
+    onVisualStageChange(stage);
+  }, [activeTurn, phase, completedTools, onVisualStageChange]);
 
   // Ready-gating: wait until 3D canvas / stage is mounted before starting auto-play countdown
   useEffect(() => {
@@ -338,21 +809,35 @@ export function DemoDirector({
     };
   }, [isStepReady, stepIndex]);
 
-  // Auto-play timer: waits for ready-gating (targetReady) before advancing to the next turn
-  const stepDurationMs = activeStep ? activeStep.durationMs : 2200;
+  // Auto-play timer: waits for ready-gating AND current turn completion ("done"), then pauses ~2.2s @1x before next turn
+  const autoPlayPauseMs = isBare
+    ? speed === "instant"
+      ? 300
+      : speed === "2x"
+        ? 550
+        : 1000
+    : speed === "instant"
+      ? 950
+      : speed === "2x"
+        ? 1150
+        : 2200;
+
   useEffect(() => {
     if (!playing || !targetReady) return;
+    if (activeTurn > 0 && phase !== "done") return;
     const timer = setTimeout(() => {
       if (isLast) {
         onTogglePlay();
       } else {
+        transitionKindRef.current = "sequential";
         onNext();
       }
-    }, stepDurationMs);
+    }, autoPlayPauseMs);
     return () => clearTimeout(timer);
-  }, [playing, targetReady, stepIndex, isLast, stepDurationMs, onNext, onTogglePlay]);
+  }, [playing, targetReady, activeTurn, phase, isLast, autoPlayPauseMs, onNext, onTogglePlay]);
 
-  // Smoothly scroll chat timeline to the latest dialogue turn whenever turn or reveal phase advances
+  // Smoothly scroll chat timeline to the latest reasoning line / tool pill / streamed reply
+  const replyScrollBucket = phase === "replying" ? Math.floor(replyVisibleChars / 28) : 0;
   useEffect(() => {
     const el = timelineRef.current;
     if (!el) return;
@@ -360,7 +845,7 @@ export function DemoDirector({
       el.scrollTo({ top: el.scrollHeight, behavior: "smooth" });
     });
     return () => cancelAnimationFrame(raf);
-  }, [activeTurn, revealPhase]);
+  }, [activeTurn, phase, thinkingVisibleCount, completedTools, replyScrollBucket]);
 
   // Keyboard shortcuts: ArrowRight / ArrowLeft, Space, Escape to exit
   useEffect(() => {
@@ -375,10 +860,10 @@ export function DemoDirector({
 
       if (e.key === "ArrowRight") {
         e.preventDefault();
-        if (!isLast) onNext();
+        handleSequentialAdvance();
       } else if (e.key === "ArrowLeft") {
         e.preventDefault();
-        if (!isBare) onPrev();
+        if (!isBare) handlePrev();
       } else if (e.key === " " || e.code === "Space") {
         e.preventDefault();
         onTogglePlay();
@@ -386,39 +871,54 @@ export function DemoDirector({
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [isBare, isLast, onPrev, onNext, onTogglePlay, onExit]);
+  }, [isBare, handleSequentialAdvance, handlePrev, onTogglePlay, onExit]);
 
-  const templateVars: Record<string, string | number> = {
-    tilingAreaM2: metrics?.tilingAreaM2 ?? "—",
-    clearHeightM: metrics?.clearHeightM ?? "—",
-    downlightCount: metrics?.downlightCount ?? "—",
-    hardDecorTotal: metrics?.hardDecorTotal ?? "—",
-    furnitureCount: metrics?.furnitureCount ?? "—",
-    wetZoneCount: metrics?.wetZoneCount ?? "—",
-    furnishedRooms: metrics?.furnishedRooms ?? "—",
-    totalRooms: metrics?.totalRooms ?? "—",
-    furnitureSubtotal: metrics?.furnitureSubtotal ?? "—",
-    cabinetCount: metrics?.cabinetCount ?? "—",
-    boards: metrics?.boards ?? "—",
-    yieldPct: metrics?.yieldPct ?? "—",
-    foshanTotal: metrics?.foshanTotal ?? "—",
-    localRetailRange: metrics?.localRetailRange ?? "—",
-    savingAmount: metrics?.savingAmount ?? "—",
-    savingPct: metrics?.savingPct ?? "—",
-    cbm: metrics?.cbm ?? "—",
-    freightMode: metrics?.freightMode ?? "LCL",
-    circuits: metrics?.circuits ?? "—",
-    plumbingRuns: metrics?.plumbingRuns ?? "—",
-    bridges: metrics?.bridges ?? "—",
-    fengshuiBeforeScore: metrics?.fengshuiBeforeScore ?? "—",
-    fengshuiAfterScore: metrics?.fengshuiAfterScore ?? "—",
-    fengshuiRemedySummary: metrics ? metrics.fengshuiRemedySummary[lang] : "—",
-    complianceCount: metrics?.complianceCount ?? "—",
-    zhihuGateSummary: zhihuVars.zhihuGateSummary,
-    zhihuGateShort: zhihuVars.zhihuGateShort,
-  };
+  // Live 3D status bar text reflects the exact running phase & tool
+  const liveText = (() => {
+    if (activeStep && phase === "typing") return pacing.statusTyping(activeTurn);
+    if (activeStep && phase === "thinking") return pacing.statusThinking(activeTurn);
+    if (activeStep && phase === "tools") {
+      const runningTool = activeStep.toolCalls[completedTools];
+      if (runningTool) return runningTool.runningHint[lang];
+    }
+    if (activeStep && phase === "replying") return pacing.statusReplying;
+    if (liveStatusText && liveStatusText.trim().length > 0) return liveStatusText;
+    if (activeStep) return activeStep.liveActionPill[lang];
+    return DEMO_BARE_SHELL_META.summary[lang];
+  })();
 
-  const visibleTurns = activeTurn > 0 ? DEMO_STEPS.slice(0, activeTurn) : [];
+  // Header Liu Kanshan mascot reflects real-time state (`laptop` while thinking/running tools, `greet` when done/idle welcome)
+  const headerMascotAction: KanshanAction =
+    activeTurn === 0
+      ? "greet"
+      : phase === "typing"
+        ? "idle"
+        : phase === "done"
+          ? "greet"
+          : "laptop";
+
+  // During Phase 1 ("typing"), the new turn's prompt is still being typed in the bottom composer —
+  // only show turns 1..(activeTurn - 1) in the timeline until Send clicks!
+  const visibleTurns =
+    activeTurn === 0
+      ? []
+      : phase === "typing"
+        ? DEMO_STEPS.slice(0, activeTurn - 1)
+        : DEMO_STEPS.slice(0, activeTurn);
+
+  const composerText =
+    phase === "typing" && activeStep ? activeStep.userPrompt[lang].slice(0, typedChars) : "";
+
+  const composerState: "typing" | "sending" | "busy" | "ready" | "finished" =
+    phase === "typing"
+      ? isSendingFlash
+        ? "sending"
+        : "typing"
+      : isAnimating
+        ? "busy"
+        : isLast
+          ? "finished"
+          : "ready";
 
   return (
     <aside
@@ -426,13 +926,21 @@ export function DemoDirector({
       data-testid="demo-director"
       data-step={activeTurn}
       data-step-id={activeStep ? activeStep.id : DEMO_BARE_SHELL_META.id}
+      data-turn-phase={phase}
+      data-demo-speed={speed}
       data-step-ready={targetReady ? "true" : "false"}
       aria-label={t("demoModeLabel")}
     >
-      {/* Top Honest Demo Badge + Quick Actions */}
+      {/* Top Honest Demo Badge + Quick Actions + Speed Control Strip */}
       <div className="demo-dock-top">
         <div className="demo-honest-badge" data-testid="demo-honest-badge" role="status">
-          <KanshanMascot variant="avatar" action="laptop" size={36} className="demo-mascot-badge-icon" alt="刘看山 AI 顾问" />
+          <KanshanMascot
+            variant="avatar"
+            action={headerMascotAction}
+            size={36}
+            className="demo-mascot-badge-icon"
+            alt="刘看山 AI 顾问"
+          />
           <span>{HONEST_BADGE_COPY[lang]}</span>
         </div>
 
@@ -448,7 +956,7 @@ export function DemoDirector({
               className="demo-mini-btn"
               data-testid="demo-reset-bare"
               disabled={isBare}
-              onClick={onResetBare}
+              onClick={handleResetBare}
               title={labels.resetBare}
             >
               ↺ {labels.resetBare}
@@ -478,6 +986,43 @@ export function DemoDirector({
           </div>
         </div>
 
+        {/* Speed Toggle (1x / 2x / Instant) + Subtle Skip Animation Button */}
+        <div className="demo-speed-bar">
+          <div className="demo-speed-group" role="radiogroup" aria-label={pacing.speedLabel} data-testid="demo-speed-toggle">
+            <span className="demo-speed-label">{pacing.speedLabel}</span>
+            {(
+              [
+                { id: "1x", label: pacing.speed1x },
+                { id: "2x", label: pacing.speed2x },
+                { id: "instant", label: pacing.speedInstant },
+              ] as const
+            ).map((opt) => (
+              <button
+                key={opt.id}
+                type="button"
+                role="radio"
+                aria-checked={speed === opt.id}
+                className={`demo-speed-pill${speed === opt.id ? " active" : ""}`}
+                data-testid={`demo-speed-${opt.id}`}
+                onClick={() => handleSpeedSelect(opt.id)}
+              >
+                {opt.label}
+              </button>
+            ))}
+          </div>
+
+          {isAnimating && (
+            <button
+              type="button"
+              className="demo-skip-anim-btn"
+              data-testid="demo-skip-turn-anim"
+              onClick={finishCurrentTurnNow}
+            >
+              ⏭ {pacing.skipAnim}
+            </button>
+          )}
+        </div>
+
         {/* Clickable Bare Shell (0) + 5-Turn Stepper Bar */}
         <div className="demo-turn-stepper" role="tablist" aria-label={t("demoStepJump")}>
           <button
@@ -486,7 +1031,7 @@ export function DemoDirector({
             aria-selected={isBare}
             className={`demo-turn-pill${isBare ? " active" : " done"}`}
             data-testid="demo-step-dot-0"
-            onClick={() => onJump(-1)}
+            onClick={() => handleJump(-1)}
           >
             {labels.bareTab}
           </button>
@@ -503,7 +1048,7 @@ export function DemoDirector({
                 title={`${s.stepNumber}/${total} · ${s.title[lang]}`}
                 aria-label={`${s.stepNumber}/${total} ${s.title[lang]}`}
                 data-testid={`demo-step-dot-${s.stepNumber}`}
-                onClick={() => onJump(idx)}
+                onClick={() => handleJump(idx)}
               >
                 {s.turnLabel[lang]}
               </button>
@@ -514,11 +1059,11 @@ export function DemoDirector({
 
       {/* Live 3D State Delta Strip */}
       <div className="demo-live-pill demo-dock-status" data-testid="demo-live-status" role="status" aria-live="polite">
-        <span className="demo-live-dot" aria-hidden="true" />
+        <span className={`demo-live-dot${isAnimating ? " is-busy" : ""}`} aria-hidden="true" />
         <span className="demo-live-text">{liveText}</span>
       </div>
 
-      {/* Scrollable Cumulative Homeowner × AI Agent Chat Timeline */}
+      {/* Scrollable Cumulative Homeowner × Liu Kanshan AI Agent Chat Timeline */}
       <div className="demo-chat-timeline" ref={timelineRef} data-testid="demo-chat-timeline">
         {/* Stage 0: Bare Shell Opening Card */}
         <div
@@ -543,7 +1088,7 @@ export function DemoDirector({
                 type="button"
                 className="demo-start-turn1-btn"
                 data-testid="demo-start-turn-1"
-                onClick={() => onJump(0)}
+                onClick={handleSequentialAdvance}
               >
                 <span>▶ {DEMO_BARE_SHELL_META.startCta[lang]}</span>
               </button>
@@ -551,22 +1096,62 @@ export function DemoDirector({
           )}
         </div>
 
-        {/* Cumulative Dialogue Turns (1..activeTurn) */}
+        {/* Cumulative Dialogue Turns */}
         {visibleTurns.map((step) => {
           const isCurrentTurn = step.stepNumber === activeTurn;
-          const phase: DemoRevealPhase = isCurrentTurn ? revealPhase : "replied";
-          const showTools = phase !== "user";
-          const toolsDone = phase === "applied" || phase === "replied";
-          const showReply = phase === "replied";
+          const turnPhase: DemoTurnPhase = isCurrentTurn ? phase : "done";
+          const isThinkingActive = isCurrentTurn && turnPhase === "thinking";
+          const showTools = turnPhase === "tools" || turnPhase === "replying" || turnPhase === "done";
+          const showReply = turnPhase === "replying" || turnPhase === "done";
+          const isReplyingNow = isCurrentTurn && turnPhase === "replying";
+          const isDone = turnPhase === "done";
+
+          const turnCompletedTools = isCurrentTurn
+            ? turnPhase === "tools"
+              ? completedTools
+              : turnPhase === "replying" || turnPhase === "done"
+                ? step.toolCalls.length
+                : 0
+            : step.toolCalls.length;
+
+          const thinkingLinesShown = isThinkingActive
+            ? Math.max(1, thinkingVisibleCount)
+            : step.thinkingSteps.length;
+
+          const thinkingSecStr = (
+            (isThinkingActive ? thinkingElapsedMs : step.thinkingDurationMs) / 1000
+          ).toFixed(1);
+
+          const defaultThinkingOpen = isCurrentTurn && turnPhase !== "done";
+          const isThinkingOpen =
+            step.stepNumber in thinkingOverrideMap
+              ? thinkingOverrideMap[step.stepNumber]
+              : defaultThinkingOpen;
+
+          const turnMascotAction: KanshanAction = isCurrentTurn
+            ? isDone
+              ? "greet"
+              : "laptop"
+            : "idle";
+
           const replyText = interpolateDemoTemplate(step.aiReplyTemplate[lang], templateVars);
           const auditText = interpolateDemoTemplate(step.auditNote[lang], templateVars);
+
+          const phaseBadgeText =
+            turnPhase === "thinking"
+              ? pacing.phaseThinkingBadge
+              : turnPhase === "tools"
+                ? pacing.phaseToolsBadge(turnCompletedTools, step.toolCalls.length)
+                : turnPhase === "replying"
+                  ? pacing.phaseReplyingBadge
+                  : pacing.phaseDoneBadge;
 
           return (
             <article
               key={step.id}
               className={`demo-chat-turn${isCurrentTurn ? " is-current" : ""}`}
               data-testid={`demo-turn-${step.stepNumber}`}
-              data-turn-phase={phase}
+              data-turn-phase={turnPhase}
             >
               {/* Turn Divider Badge */}
               <div className="demo-turn-divider">
@@ -580,174 +1165,341 @@ export function DemoDirector({
                 <p>{step.userPrompt[lang]}</p>
               </div>
 
-              {/* (b) AI Tool Execution Pills */}
-              {showTools && (
-                <div
-                  className="demo-tool-pills-wrap demo-step-enter"
-                  data-testid={`demo-turn-${step.stepNumber}-tools`}
-                  role="status"
-                >
-                  {step.toolCalls.map((tool) => (
-                    <span
-                      key={tool.id}
-                      className={`demo-tool-pill ${toolsDone ? "done" : "running"}`}
-                      data-tool-code={tool.code}
-                      data-tool-state={toolsDone ? "done" : "running"}
-                    >
-                      <span className={toolsDone ? undefined : "s3-copilot-spin"} aria-hidden="true">
-                        {toolsDone ? "✓" : "⟳"}
-                      </span>
-                      <code>{tool.code}</code>
-                    </span>
-                  ))}
-                </div>
-              )}
-
-              {/* (c) AI Concise Reply Bubble + Live Deterministic Engine Cards */}
-              {showReply && (
-                <div className="demo-bubble-ai demo-step-enter" data-testid={`demo-turn-${step.stepNumber}-reply`}>
-                  <div className="demo-bubble-meta ai">
-                    <KanshanMascot variant="avatar" action="idle" size={24} className="demo-mascot-inline-icon" />
+              {/* (b) Liu Kanshan AI Turn Card: Mascot Header + Collapsible Thinking + Sequential Tools + Streamed Reply */}
+              <div className={`demo-bubble-ai demo-step-enter${isCurrentTurn && !isDone ? " is-working" : ""}`}>
+                <div className="demo-ai-turn-head">
+                  <div className="demo-bubble-meta ai" data-testid={`demo-turn-${step.stepNumber}-mascot`}>
+                    <KanshanMascot
+                      variant="avatar"
+                      action={turnMascotAction}
+                      size={30}
+                      className="demo-mascot-inline-icon"
+                    />
                     <span>{labels.aiRole}</span>
                   </div>
-                  {renderReplyLines(replyText)}
+                  <span className={`demo-phase-badge${isDone ? " is-done" : " is-active"}`}>
+                    {!isDone && <span className="demo-phase-dot" aria-hidden="true" />}
+                    {phaseBadgeText}
+                  </span>
+                </div>
 
-                  {/* Turn 3 Special: Live Deterministic Foshan Direct vs Local Contractor Savings Card */}
-                  {step.stepNumber === 3 && metrics && (
-                    <div className="demo-metric-card savings" data-testid="demo-turn3-savings-card">
-                      <div className="demo-metric-grid">
-                        <div className="demo-metric-cell">
-                          <small>{labels.foshanLabel}</small>
-                          <strong>{metrics.foshanTotal}</strong>
-                        </div>
-                        <div className="demo-metric-cell">
-                          <small>{labels.localLabel}</small>
-                          <span>{metrics.localRetailRange}</span>
-                        </div>
-                        <div className="demo-metric-cell highlight">
-                          <small>{labels.savingsLabel}</small>
-                          <strong>
-                            {metrics.savingAmount} ({metrics.savingPct}%)
-                          </strong>
-                        </div>
-                      </div>
-                      <div className="demo-metric-foot">
-                        <span>
-                          CNC 1220×2440: {metrics.boards} 板 · {metrics.yieldPct}% · {metrics.cbm} CBM ({metrics.freightMode})
-                        </span>
-                        {onOpenBudgetDrawer && (
-                          <button type="button" className="demo-inline-link" onClick={onOpenBudgetDrawer}>
-                            {labels.openBudget}
-                          </button>
-                        )}
-                      </div>
-                    </div>
-                  )}
+                {/* Phase 2: Collapsible Spatial & Engineering Reasoning Accordion */}
+                <div
+                  className={`demo-thinking-box${isThinkingActive ? " is-thinking" : ""}${isThinkingOpen ? " is-open" : ""}`}
+                  data-testid={`demo-turn-${step.stepNumber}-thinking`}
+                  data-thinking-state={isThinkingActive ? "active" : "done"}
+                  data-expanded={isThinkingOpen ? "true" : "false"}
+                >
+                  <button
+                    type="button"
+                    className="demo-thinking-toggle"
+                    data-testid={`demo-turn-${step.stepNumber}-thinking-toggle`}
+                    aria-expanded={isThinkingOpen}
+                    onClick={() =>
+                      setThinkingOverrideMap((prev) => ({
+                        ...prev,
+                        [step.stepNumber]: !isThinkingOpen,
+                      }))
+                    }
+                  >
+                    <span className="demo-thinking-title">
+                      {isThinkingActive ? (
+                        <span className="demo-thinking-pulse" aria-hidden="true" />
+                      ) : (
+                        <span className="demo-thinking-check" aria-hidden="true">💭</span>
+                      )}
+                      <span>
+                        {isThinkingActive
+                          ? `💭 ${pacing.thinkingActive(thinkingSecStr)}`
+                          : pacing.thinkingDone(thinkingSecStr, isThinkingOpen)}
+                      </span>
+                    </span>
+                    <svg
+                      className={`demo-thinking-chevron${isThinkingOpen ? " open" : ""}`}
+                      width={13}
+                      height={13}
+                      viewBox="0 0 24 24"
+                      fill="none"
+                      stroke="currentColor"
+                      strokeWidth={2.2}
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                      aria-hidden="true"
+                    >
+                      <path d="M6 9l6 6 6-6" />
+                    </svg>
+                  </button>
 
-                  {/* Turn 4 Special: Live MEP X-Ray + Fengshui Harmony Card */}
-                  {step.stepNumber === 4 && metrics && (
-                    <div className="demo-metric-card mep-fs" data-testid="demo-turn4-mep-fengshui-card">
-                      <div className="demo-metric-grid two-col">
-                        <div className="demo-metric-cell">
-                          <small>⚡ {labels.mepLabel}</small>
-                          <strong>
-                            {metrics.circuits} 回路 · {metrics.bridges} 过桥弯
-                          </strong>
-                          <span>300mm 锡箔屏蔽 + {metrics.plumbingRuns} 管路</span>
-                        </div>
-                        <div className="demo-metric-cell highlight">
-                          <small>🧭 {labels.fengshuiLabel}</small>
-                          <strong>
-                            {metrics.fengshuiBeforeScore} → {metrics.fengshuiAfterScore} 分
-                          </strong>
-                          <span>明财位已标出 · 3D 实时化解</span>
-                        </div>
-                      </div>
-                    </div>
-                  )}
-
-                  {/* Deterministic Audit Strip */}
-                  <div className="demo-turn-audit">{auditText}</div>
-
-                  {/* Turn 5 Final Handover Card: Zhihu Audit + Foshan RFQ + Take Over Real AI */}
-                  {step.stepNumber === 5 && (
-                    <div className="demo-handover-card" data-testid="demo-turn5-handover-card">
-                      <div className="demo-handover-links">
-                        <a
-                          href={DEMO_BILATERAL_LINKS.factoryPortal}
-                          className="demo-handover-chip primary-chip"
-                          data-testid="demo-factory-portal"
-                        >
-                          🏭 {labels.factoryPortal}
-                        </a>
-                        {designId && (
-                          <a
-                            href={`/d/${designId}`}
-                            target="_blank"
-                            rel="noreferrer"
-                            className="demo-handover-chip"
-                            data-testid="demo-six-sheet-link"
-                          >
-                            📐 {labels.sixSheetPack}
-                          </a>
-                        )}
-                        <a
-                          href={DEMO_BILATERAL_LINKS.createHome}
-                          className="demo-handover-chip"
-                          data-testid="demo-create-home"
-                        >
-                          🏠 {t("demoCreateMyHome")}
-                        </a>
-                        <a
-                          href={HACKATHON_S3_PLAZA_URL}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="demo-handover-chip"
-                          data-testid="demo-hackathon-s3-plaza-pill"
-                        >
-                          ★ {labels.plazaPill}
-                        </a>
-                      </div>
-
-                      <div className="demo-handover-ctas">
-                        <button
-                          type="button"
-                          disabled={launchingRealAi}
-                          className="demo-takeover-hero-btn"
-                          data-testid="demo-takeover-real-ai"
-                          onClick={onTakeOverRealAi}
-                        >
-                          ✨ {launchingRealAi ? takeoverFull.busy : takeoverFull.idle}
-                        </button>
-                        {onEnterFirstPersonWalk && (
-                          <button
-                            type="button"
-                            className="demo-exit-free-btn"
-                            data-testid="demo-enter-walk"
-                            onClick={onEnterFirstPersonWalk}
-                          >
-                            🚶 {labels.enterWalk}
-                          </button>
-                        )}
-                        <button
-                          type="button"
-                          className="demo-exit-free-btn"
-                          data-testid="demo-finish"
-                          onClick={onExit}
-                        >
-                          {labels.exitFree3d}
-                        </button>
-                      </div>
-                    </div>
+                  {isThinkingOpen && (
+                    <ol className="demo-thinking-steps">
+                      {step.thinkingSteps.slice(0, thinkingLinesShown).map((line, idx) => (
+                        <li key={idx} className="demo-thinking-step demo-step-enter">
+                          <span className="demo-thinking-idx" aria-hidden="true">
+                            {String(idx + 1).padStart(2, "0")}
+                          </span>
+                          <span>{line[lang]}</span>
+                        </li>
+                      ))}
+                    </ol>
                   )}
                 </div>
-              )}
+
+                {/* Phase 3: Sequential Tool Execution Pills (⏳ running -> ✓ 0.9s done) */}
+                {showTools && (
+                  <div
+                    className="demo-tool-list demo-step-enter"
+                    data-testid={`demo-turn-${step.stepNumber}-tools`}
+                    role="status"
+                  >
+                    {step.toolCalls.map((tool, idx) => {
+                      const toolState: "done" | "running" | "pending" =
+                        idx < turnCompletedTools
+                          ? "done"
+                          : idx === turnCompletedTools && turnPhase === "tools"
+                            ? "running"
+                            : "pending";
+                      const secLabel = `${(tool.durationMs / 1000).toFixed(1)}s`;
+                      return (
+                        <div
+                          key={tool.id}
+                          className={`demo-tool-row ${toolState}`}
+                          data-tool-code={tool.code}
+                          data-tool-state={toolState}
+                        >
+                          <div className="demo-tool-row-main">
+                            <span
+                              className={toolState === "running" ? "demo-tool-icon s3-copilot-spin" : "demo-tool-icon"}
+                              aria-hidden="true"
+                            >
+                              {toolState === "done" ? "✓" : toolState === "running" ? "⏳" : "○"}
+                            </span>
+                            <code className="demo-tool-code">
+                              {toolState === "running"
+                                ? `${pacing.toolRunningPrefix} ${tool.code}...`
+                                : tool.code}
+                            </code>
+                            {toolState === "done" && (
+                              <span className="demo-tool-dur">· {secLabel}</span>
+                            )}
+                          </div>
+                          {toolState === "running" && (
+                            <div className="demo-tool-subtext">{tool.runningHint[lang]}</div>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+
+                {/* Phase 4: Streamed Reply + Live Deterministic Engine Cards */}
+                {showReply && (
+                  <div
+                    className="demo-reply-body demo-step-enter"
+                    data-testid={`demo-turn-${step.stepNumber}-reply`}
+                    data-reply-streaming={isReplyingNow ? "true" : "false"}
+                  >
+                    {renderReplyLines(
+                      replyText,
+                      isReplyingNow ? replyVisibleChars : undefined,
+                      isReplyingNow,
+                    )}
+
+                    {/* Reveal deterministic metric cards & audit strip cleanly once reply finishes streaming */}
+                    {isDone && (
+                      <>
+                        {/* Turn 3 Special: Live Deterministic Foshan Direct vs Local Contractor Savings Card */}
+                        {step.stepNumber === 3 && metrics && (
+                          <div className="demo-metric-card savings" data-testid="demo-turn3-savings-card">
+                            <div className="demo-metric-grid">
+                              <div className="demo-metric-cell">
+                                <small>{labels.foshanLabel}</small>
+                                <strong>{metrics.foshanTotal}</strong>
+                              </div>
+                              <div className="demo-metric-cell">
+                                <small>{labels.localLabel}</small>
+                                <span>{metrics.localRetailRange}</span>
+                              </div>
+                              <div className="demo-metric-cell highlight">
+                                <small>{labels.savingsLabel}</small>
+                                <strong>
+                                  {metrics.savingAmount} ({metrics.savingPct}%)
+                                </strong>
+                              </div>
+                            </div>
+                            <div className="demo-metric-foot">
+                              <span>
+                                CNC 1220×2440: {metrics.boards} 板 · {metrics.yieldPct}% · {metrics.cbm} CBM ({metrics.freightMode})
+                              </span>
+                              {onOpenBudgetDrawer && (
+                                <button type="button" className="demo-inline-link" onClick={onOpenBudgetDrawer}>
+                                  {labels.openBudget}
+                                </button>
+                              )}
+                            </div>
+                          </div>
+                        )}
+
+                        {/* Turn 4 Special: Live MEP X-Ray + Fengshui Harmony Card */}
+                        {step.stepNumber === 4 && metrics && (
+                          <div className="demo-metric-card mep-fs" data-testid="demo-turn4-mep-fengshui-card">
+                            <div className="demo-metric-grid two-col">
+                              <div className="demo-metric-cell">
+                                <small>⚡ {labels.mepLabel}</small>
+                                <strong>
+                                  {metrics.circuits} 回路 · {metrics.bridges} 过桥弯
+                                </strong>
+                                <span>300mm 锡箔屏蔽 + {metrics.plumbingRuns} 管路</span>
+                              </div>
+                              <div className="demo-metric-cell highlight">
+                                <small>🧭 {labels.fengshuiLabel}</small>
+                                <strong>
+                                  {metrics.fengshuiBeforeScore} → {metrics.fengshuiAfterScore} 分
+                                </strong>
+                                <span>明财位已标出 · 3D 实时化解</span>
+                              </div>
+                            </div>
+                          </div>
+                        )}
+
+                        {/* Deterministic Audit Strip */}
+                        <div className="demo-turn-audit">{auditText}</div>
+
+                        {/* Turn 5 Final Handover Card: Zhihu Audit + Foshan RFQ + Take Over Real AI */}
+                        {step.stepNumber === 5 && (
+                          <div className="demo-handover-card" data-testid="demo-turn5-handover-card">
+                            <div className="demo-handover-links">
+                              <a
+                                href={DEMO_BILATERAL_LINKS.factoryPortal}
+                                className="demo-handover-chip primary-chip"
+                                data-testid="demo-factory-portal"
+                              >
+                                🏭 {labels.factoryPortal}
+                              </a>
+                              {designId && (
+                                <a
+                                  href={`/d/${designId}`}
+                                  target="_blank"
+                                  rel="noreferrer"
+                                  className="demo-handover-chip"
+                                  data-testid="demo-six-sheet-link"
+                                >
+                                  📐 {labels.sixSheetPack}
+                                </a>
+                              )}
+                              <a
+                                href={DEMO_BILATERAL_LINKS.createHome}
+                                className="demo-handover-chip"
+                                data-testid="demo-create-home"
+                              >
+                                🏠 {t("demoCreateMyHome")}
+                              </a>
+                              <a
+                                href={HACKATHON_S3_PLAZA_URL}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="demo-handover-chip"
+                                data-testid="demo-hackathon-s3-plaza-pill"
+                              >
+                                ★ {labels.plazaPill}
+                              </a>
+                            </div>
+
+                            <div className="demo-handover-ctas">
+                              <button
+                                type="button"
+                                disabled={launchingRealAi}
+                                className="demo-takeover-hero-btn"
+                                data-testid="demo-takeover-real-ai"
+                                onClick={onTakeOverRealAi}
+                              >
+                                ✨ {launchingRealAi ? takeoverFull.busy : takeoverFull.idle}
+                              </button>
+                              {onEnterFirstPersonWalk && (
+                                <button
+                                  type="button"
+                                  className="demo-exit-free-btn"
+                                  data-testid="demo-enter-walk"
+                                  onClick={onEnterFirstPersonWalk}
+                                >
+                                  🚶 {labels.enterWalk}
+                                </button>
+                              )}
+                              <button
+                                type="button"
+                                className="demo-exit-free-btn"
+                                data-testid="demo-finish"
+                                onClick={onExit}
+                              >
+                                {labels.exitFree3d}
+                              </button>
+                            </div>
+                          </div>
+                        )}
+                      </>
+                    )}
+                  </div>
+                )}
+              </div>
             </article>
           );
         })}
       </div>
 
-      {/* Sticky Footer: Prev / Auto-Play / Next + Always-Visible Take Over Real AI CTA */}
+      {/* Phase 1 Realistic Demo Composer Input Box */}
+      <div
+        className={`demo-composer is-${composerState}`}
+        data-testid="demo-composer"
+        data-composer-state={composerState}
+      >
+        {phase === "typing" && activeTurn > 0 && (
+          <div className="demo-composer-tag">
+            <span className="demo-composer-tag-dot" aria-hidden="true" />
+            <span>{pacing.composerTypingTag(activeTurn)}</span>
+          </div>
+        )}
+        <div className="demo-composer-row">
+          <div
+            className={`demo-composer-input${phase === "typing" ? " is-typing" : ""}`}
+            data-testid="demo-composer-input"
+            aria-readonly="true"
+          >
+            {phase === "typing" ? (
+              <>
+                <span className="demo-composer-typed">{composerText}</span>
+                <span className="demo-typing-caret" aria-hidden="true" />
+              </>
+            ) : isAnimating ? (
+              <span className="demo-composer-placeholder">{pacing.composerWorking}</span>
+            ) : isLast ? (
+              <span className="demo-composer-placeholder">{pacing.composerFinished}</span>
+            ) : (
+              <span className="demo-composer-placeholder">{pacing.composerPlaceholder}</span>
+            )}
+          </div>
+          <button
+            type="button"
+            className={`demo-composer-send${isSendingFlash ? " is-flashing" : ""}${composerState === "ready" ? " is-ready" : ""}`}
+            data-testid="demo-composer-send"
+            disabled={isAnimating && phase !== "typing"}
+            aria-label={pacing.composerSend}
+            onClick={() => {
+              if (phase === "typing") {
+                finishCurrentTurnNow();
+              } else if (!isAnimating) {
+                if (isLast) onTakeOverRealAi();
+                else handleSequentialAdvance();
+              }
+            }}
+          >
+            <svg width={14} height={14} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2.4} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+              <path d="M12 19V5" />
+              <path d="M5 12l7-7 7 7" />
+            </svg>
+          </button>
+        </div>
+      </div>
+
+      {/* Sticky Footer: Prev / Auto-Play / Next (or Skip) + Always-Visible Take Over Real AI CTA */}
       <div className="demo-dock-foot">
         <div className="demo-dock-nav-row">
           <button
@@ -755,7 +1507,7 @@ export function DemoDirector({
             className="demo-btn ghost"
             disabled={isBare}
             data-testid="demo-prev"
-            onClick={onPrev}
+            onClick={handlePrev}
           >
             <svg width={13} height={13} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2.2} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
               <path d="M15 18l-6-6 6-6" />
@@ -783,14 +1535,14 @@ export function DemoDirector({
             <span>{playing ? labels.pause : isLast ? labels.replay : labels.play}</span>
           </button>
 
-          {!isLast ? (
+          {!isLast || isAnimating ? (
             <button
               type="button"
               className="demo-btn primary"
               data-testid="demo-next"
-              onClick={onNext}
+              onClick={handleSequentialAdvance}
             >
-              <span>{t("demoNext")}</span>
+              <span>{isAnimating ? pacing.skipAnim : t("demoNext")}</span>
               <svg width={13} height={13} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2.2} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
                 <path d="M9 18l6-6-6-6" />
               </svg>
@@ -800,7 +1552,7 @@ export function DemoDirector({
               type="button"
               className="demo-btn ghost"
               data-testid="demo-next-reset"
-              onClick={onResetBare}
+              onClick={handleResetBare}
             >
               <span>↺ {labels.resetBare}</span>
             </button>

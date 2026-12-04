@@ -1,7 +1,90 @@
 import { expect, test } from "@playwright/test";
 import { readMeta, trackPageErrors } from "./helpers";
 
-test.describe("5-Turn Conversational Build-from-Bare-Shell Demo (?demo=1)", () => {
+test.describe("5-Turn Conversational Build-from-Bare-Shell Demo (?demo=1) — Realistic 4-Phase Pacing", () => {
+  test("interactive Turn 1 progresses through typing -> thinking (laptop Liu Kanshan & reasoning) -> sequential tools -> streamed reply -> done, plus speed toggle (1x/2x/instant) & skip settle immediately", async ({
+    page,
+  }) => {
+    const errors = trackPageErrors(page);
+    const meta = readMeta();
+
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto(`/h/${meta.demoHomeId}?demo=1`);
+
+    const director = page.getByTestId("demo-director");
+    await expect(director).toBeVisible({ timeout: 15_000 });
+    await expect(director).toHaveAttribute("data-step", "0");
+    await expect(director).toHaveAttribute("data-demo-speed", "1x");
+
+    // Bottom demo composer & speed controls are visible
+    await expect(page.getByTestId("demo-composer")).toBeVisible();
+    await expect(page.getByTestId("demo-speed-1x")).toHaveAttribute("aria-checked", "true");
+
+    // Switch to 2x so the real 4-phase choreography runs briskly & deterministically in CI (~3.5s)
+    await page.getByTestId("demo-speed-2x").click();
+    await expect(director).toHaveAttribute("data-demo-speed", "2x");
+    await expect(page.getByTestId("demo-speed-2x")).toHaveAttribute("aria-checked", "true");
+
+    // Start Turn 1 interactively -> Phase 1: typing in bottom composer
+    await page.getByTestId("demo-start-turn-1").click();
+    await expect(director).toHaveAttribute("data-step", "1");
+    await expect(director).toHaveAttribute("data-turn-phase", "typing");
+    await expect(page.getByTestId("demo-composer")).toHaveAttribute("data-composer-state", /typing|sending/);
+    await expect(page.getByTestId("demo-skip-turn-anim")).toBeVisible();
+
+    // Phase 2: thinking — Liu Kanshan switches to `laptop`, reasoning accordion visible & expanded!
+    await expect(director).toHaveAttribute("data-turn-phase", "thinking", { timeout: 4_000 });
+    await expect(page.getByTestId("demo-turn-1-user")).toBeVisible();
+    const turn1Thinking = page.getByTestId("demo-turn-1-thinking");
+    await expect(turn1Thinking).toBeVisible();
+    await expect(turn1Thinking).toHaveAttribute("data-thinking-state", "active");
+    await expect(turn1Thinking).toHaveAttribute("data-expanded", "true");
+    await expect(
+      page.getByTestId("demo-turn-1-mascot").locator('[data-kanshan-action="laptop"]'),
+    ).toBeVisible();
+
+    // Phase 3: sequential tools — tool 1 runs before tool 2 completes
+    await expect(director).toHaveAttribute("data-turn-phase", "tools", { timeout: 4_000 });
+    const turn1Tools = page.getByTestId("demo-turn-1-tools");
+    await expect(turn1Tools).toBeVisible();
+    const t1ToolRows = turn1Tools.locator("[data-tool-code]");
+    await expect(t1ToolRows).toHaveCount(3);
+    // At least one tool should be running or pending while phase === "tools" (never all instant green!)
+    await expect(
+      turn1Tools.locator('[data-tool-state="running"], [data-tool-state="pending"]').first(),
+    ).toBeVisible();
+
+    // Phase 4: replying -> done
+    await expect(page.getByTestId("demo-turn-1-reply")).toBeVisible({ timeout: 5_000 });
+    await expect(director).toHaveAttribute("data-turn-phase", "done", { timeout: 6_000 });
+
+    // Once done: all 3 tools are done, thinking accordion auto-collapsed & clickable to expand, Liu Kanshan switches to `greet`
+    await expect(turn1Tools.locator('[data-tool-state="done"]')).toHaveCount(3);
+    await expect(turn1Thinking).toHaveAttribute("data-expanded", "false");
+    await expect(
+      page.getByTestId("demo-turn-1-mascot").locator('[data-kanshan-action="greet"]'),
+    ).toBeVisible();
+
+    // Clicking the collapsed thinking chip expands the engineering reasoning lines cleanly
+    await page.getByTestId("demo-turn-1-thinking-toggle").click();
+    await expect(turn1Thinking).toHaveAttribute("data-expanded", "true");
+    await page.getByTestId("demo-turn-1-thinking-toggle").click();
+    await expect(turn1Thinking).toHaveAttribute("data-expanded", "false");
+
+    // Test 1x speed + immediate Skip button settles Turn 2 cleanly to "done" without waiting!
+    await page.getByTestId("demo-speed-1x").click();
+    await expect(director).toHaveAttribute("data-demo-speed", "1x");
+    await page.getByTestId("demo-next").click();
+    await expect(director).toHaveAttribute("data-step", "2");
+    await expect(director).toHaveAttribute("data-turn-phase", "typing");
+    await page.getByTestId("demo-skip-turn-anim").click();
+    await expect(director).toHaveAttribute("data-turn-phase", "done");
+    await expect(page.getByTestId("demo-turn-2-reply")).toBeVisible();
+    await expect(page.getByTestId("demo-turn-2-tools").locator('[data-tool-state="done"]')).toHaveCount(2);
+
+    expect(errors).toEqual([]);
+  });
+
   test("homepage CTA launches Bare Shell Stage 0 -> drives all 5 User × AI Agent dialogue turns cumulatively with live 3D + MEP/Fengshui + Foshan savings & zero DB mutations or LLM calls, supports Jump/Reset/Exit cleanly at 1440px & 1280px", async ({
     page,
   }) => {
@@ -48,22 +131,26 @@ test.describe("5-Turn Conversational Build-from-Bare-Shell Demo (?demo=1)", () =
     await expect(page.getByTestId("demo-bare-shell-card")).toBeVisible();
     await expect(page.getByTestId("demo-start-turn-1")).toBeVisible();
 
+    // Select Instant speed to walk all 5 turns rapidly in the full-funnel assertion test
+    await page.getByTestId("demo-speed-instant").click();
+    await expect(director).toHaveAttribute("data-demo-speed", "instant");
+
     // ── Turn 1 / 5: Hard Finishes & Floating Ceiling (毛坯 → 精装硬装) ──
     await page.getByTestId("demo-start-turn-1").click();
     await expect(director).toHaveAttribute("data-step", "1");
     await expect(page.getByTestId("demo-step-indicator")).toContainText("1 / 5");
     await expect(page.getByTestId("demo-turn-1-user")).toBeVisible();
-    await expect(page.getByTestId("demo-turn-1-tools")).toBeVisible({ timeout: 3_000 });
+    await expect(page.getByTestId("demo-turn-1-thinking")).toBeVisible();
     await expect(page.getByTestId("demo-turn-1-tools")).toContainText('set_style("cream_wood")');
     await expect(page.getByTestId("demo-turn-1-tools")).toContainText('set_ceiling("floating")');
-    await expect(page.getByTestId("demo-turn-1-reply")).toBeVisible({ timeout: 4_000 });
+    await expect(page.getByTestId("demo-turn-1-reply")).toBeVisible();
 
     // ── Turn 2 / 5: Full Showroom Soft Furnishings + Dual Bathrooms & Kitchen ──
     await page.getByTestId("demo-next").click();
     await expect(director).toHaveAttribute("data-step", "2");
     await expect(page.getByTestId("demo-turn-2-tools")).toContainText("auto_furnish(full_showroom)");
     await expect(page.getByTestId("demo-turn-2-tools")).toContainText("equip_wet_zones(bath×2, kitchen)");
-    await expect(page.getByTestId("demo-turn-2-reply")).toBeVisible({ timeout: 4_000 });
+    await expect(page.getByTestId("demo-turn-2-reply")).toBeVisible();
     // Cumulative chat timeline still preserves Turn 1!
     await expect(page.getByTestId("demo-turn-1")).toBeVisible();
 
@@ -72,7 +159,7 @@ test.describe("5-Turn Conversational Build-from-Bare-Shell Demo (?demo=1)", () =
     await expect(director).toHaveAttribute("data-step", "3");
     await expect(page.getByTestId("demo-turn-3-tools")).toContainText("generate_cabinets(4 zones)");
     await expect(page.getByTestId("demo-turn-3-tools")).toContainText("cost_estimate(local_vs_foshan_40HQ)");
-    await expect(page.getByTestId("demo-turn-3-reply")).toBeVisible({ timeout: 4_000 });
+    await expect(page.getByTestId("demo-turn-3-reply")).toBeVisible();
     await expect(page.getByTestId("demo-turn3-savings-card")).toBeVisible();
 
     // ── Turn 4 / 5: 3D MEP X-Ray + Deterministic Spatial Fengshui Remedy ──
@@ -81,7 +168,7 @@ test.describe("5-Turn Conversational Build-from-Bare-Shell Demo (?demo=1)", () =
     await expect(page.getByTestId("demo-turn-4-tools")).toContainText("generate_mep_plan()");
     await expect(page.getByTestId("demo-turn-4-tools")).toContainText("check_fengshui()");
     await expect(page.getByTestId("demo-turn-4-tools")).toContainText("apply_fengshui_remedy()");
-    await expect(page.getByTestId("demo-turn-4-reply")).toBeVisible({ timeout: 4_000 });
+    await expect(page.getByTestId("demo-turn-4-reply")).toBeVisible();
     await expect(page.getByTestId("demo-turn4-mep-fengshui-card")).toBeVisible();
     await expect(page.locator(".xray-legend")).toBeVisible();
 
@@ -91,7 +178,7 @@ test.describe("5-Turn Conversational Build-from-Bare-Shell Demo (?demo=1)", () =
     await expect(page.getByTestId("demo-step-indicator")).toContainText("5 / 5");
     await expect(page.getByTestId("demo-turn-5-tools")).toContainText("zhihu_pitfall_audit()");
     await expect(page.getByTestId("demo-turn-5-tools")).toContainText("prepare_factory_rfq()");
-    await expect(page.getByTestId("demo-turn-5-reply")).toBeVisible({ timeout: 4_000 });
+    await expect(page.getByTestId("demo-turn-5-reply")).toBeVisible();
     await expect(page.locator(".xray-legend")).toBeHidden();
     await expect(page.getByTestId("demo-turn5-handover-card")).toBeVisible();
     await expect(page.getByTestId("demo-takeover-real-ai")).toBeVisible();
@@ -129,30 +216,36 @@ test.describe("5-Turn Conversational Build-from-Bare-Shell Demo (?demo=1)", () =
     expect(errors).toEqual([]);
   });
 
-  test("URL query ?demo=1&step=3 jumps deterministically to Turn 3 and topbar trigger starts/exits cleanly", async ({
+  test("direct URL deep-links ?demo=1&step=2 and ?demo=1&step=5 settle immediately in done state with expandable thinking accordion across 1440px & 1280px", async ({
     page,
   }) => {
     const errors = trackPageErrors(page);
     const meta = readMeta();
 
-    await page.setViewportSize({ width: 1280, height: 800 });
-    await page.goto(`/h/${meta.demoHomeId}?demo=1&step=3`);
-
+    // Direct ?demo=1&step=2 at 1440x900
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto(`/h/${meta.demoHomeId}?demo=1&step=2`);
     const director = page.getByTestId("demo-director");
     await expect(director).toBeVisible({ timeout: 15_000 });
-    await expect(director).toHaveAttribute("data-step", "3");
-    await expect(page.getByTestId("demo-turn-1")).toBeVisible();
-    await expect(page.getByTestId("demo-turn-2")).toBeVisible();
-    await expect(page.getByTestId("demo-turn-3")).toBeVisible();
-    await expect(page.getByTestId("demo-turn3-savings-card")).toBeVisible();
+    await expect(director).toHaveAttribute("data-step", "2");
+    await expect(director).toHaveAttribute("data-turn-phase", "done");
+    await expect(page.getByTestId("demo-turn-2-reply")).toBeVisible();
+    await expect(page.getByTestId("demo-turn-2-thinking")).toHaveAttribute("data-expanded", "false");
+    await page.getByTestId("demo-turn-2-thinking-toggle").click();
+    await expect(page.getByTestId("demo-turn-2-thinking")).toHaveAttribute("data-expanded", "true");
 
-    // Jump to Turn 5 and click Exit Guide · Edit 3D Freely
-    await page.getByTestId("demo-step-dot-5").click();
+    // Direct ?demo=1&step=5 at 1280x800
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.goto(`/h/${meta.demoHomeId}?demo=1&step=5`);
+    await expect(director).toBeVisible({ timeout: 15_000 });
     await expect(director).toHaveAttribute("data-step", "5");
+    await expect(director).toHaveAttribute("data-turn-phase", "done");
+    await expect(page.getByTestId("demo-turn-5-reply")).toBeVisible();
+    await expect(page.getByTestId("demo-turn5-handover-card")).toBeVisible();
+
+    // Exit & re-open via topbar trigger at Stage 0
     await page.getByTestId("demo-finish").click();
     await expect(director).toBeHidden();
-
-    // Topbar trigger re-opens guided demo at Stage 0 Bare Shell
     await page.getByTestId("topbar-demo-trigger").click();
     await expect(director).toBeVisible();
     await expect(director).toHaveAttribute("data-step", "0");
@@ -160,7 +253,7 @@ test.describe("5-Turn Conversational Build-from-Bare-Shell Demo (?demo=1)", () =
     expect(errors).toEqual([]);
   });
 
-  test("mobile (390x844): ?demo=1 Conversational Demo Dock fits viewport cleanly as compact bottom drawer with zero horizontal overflow", async ({
+  test("mobile (390x844): ?demo=1 Conversational Demo Dock fits viewport cleanly as compact bottom drawer with zero horizontal overflow across Stage 0, step=2 & step=5", async ({
     page,
   }) => {
     const errors = trackPageErrors(page);
@@ -186,9 +279,18 @@ test.describe("5-Turn Conversational Build-from-Bare-Shell Demo (?demo=1)", () =
     const overflowStage0 = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
     expect(overflowStage0).toBeLessThanOrEqual(2);
 
+    // Direct deep-link ?demo=1&step=2 on mobile settles immediately with zero overflow
+    await page.goto(`/h/${meta.demoHomeId}?demo=1&step=2`);
+    await expect(director).toBeVisible({ timeout: 15_000 });
+    await expect(director).toHaveAttribute("data-step", "2");
+    await expect(director).toHaveAttribute("data-turn-phase", "done");
+    const overflowTurn2 = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+    expect(overflowTurn2).toBeLessThanOrEqual(2);
+
     // Jump to Turn 5 on mobile and verify handover card & zero horizontal overflow
     await page.getByTestId("demo-step-dot-5").click();
     await expect(director).toHaveAttribute("data-step", "5");
+    await expect(director).toHaveAttribute("data-turn-phase", "done");
     await expect(page.getByTestId("demo-takeover-real-ai")).toBeVisible();
     await expect(page.getByTestId("demo-factory-portal")).toBeVisible();
     const overflowTurn5 = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
