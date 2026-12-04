@@ -1,11 +1,20 @@
 // 水路点位推导（确定性规则，不靠模型）：由户型湿区房间（厨房、卫生间、阳台）和需求单推出冷热水与排水点位。
+import type { CabinetSettings } from "../cabinet/types";
+import { findItem } from "../catalog";
+import { getEffectivePlacementSize } from "../furnitureSizing";
 import { roomInterior } from "../geometry";
 import { pointInPolygon } from "../layout";
-import type { Floorplan, I18n, Pt } from "../types";
+import type { CatalogItem, Floorplan, I18n, Placement, Pt } from "../types";
 import { tr } from "../electric/labels";
 import type { ResolvedElectric } from "../electric/settings";
-import { along, dist, doorsOf, project, wallIndex, type Wall, type WallIndex } from "../electric/walls";
+import { along, dist, doorsOf, project, toSegment, wallIndex, type Wall, type WallIndex } from "../electric/walls";
 import type { PlumbKind, PlumbSystem } from "./labels";
+
+export type PlumbingFixtureContext = {
+  placements?: Placement[];
+  lookup?: (id: string) => CatalogItem | undefined;
+  cabinets?: CabinetSettings | null;
+};
 
 export type PlumbFixture = {
   id: string;
@@ -37,13 +46,58 @@ const R = {
 
 const r3 = (n: number) => Math.round(n * 1000) / 1000;
 
-export function plumbingFixtures(fp: Floorplan, s: ResolvedElectric, idx: WallIndex = wallIndex(fp)): PlumbFixture[] {
+function anchorWallForBox(
+  cx: number,
+  cz: number,
+  d: number,
+  rotDeg: number,
+  walls: Wall[],
+): { wall: Wall; s: number } | null {
+  if (!walls.length) return null;
+  const rad = (rotDeg * Math.PI) / 180;
+  const back = { x: cx - (Math.sin(rad) * d) / 2, z: cz - (Math.cos(rad) * d) / 2 };
+  let best: Wall | null = null;
+  let bestD = 0.45;
+  for (const w of walls) {
+    const dd = toSegment(w, back);
+    if (dd < bestD) {
+      best = w;
+      bestD = dd;
+    }
+  }
+  if (!best) return null;
+  const s = Math.max(0.25, Math.min(best.len - 0.25, project(best, { x: cx, z: cz }).s));
+  return { wall: best, s };
+}
+
+export function plumbingFixtures(
+  fp: Floorplan,
+  s: ResolvedElectric,
+  idx: WallIndex = wallIndex(fp),
+  ctx?: PlumbingFixtureContext,
+): PlumbFixture[] {
   const rooms = fp.rooms.filter((r) => r.id !== s.shelterRoomId);
   const wallsOf = (id: string) => idx.byRoom.get(id) ?? [];
   const doors = new Map(rooms.map((r) => [r.id, doorsOf(fp, idx, r.id)]));
   const hasHot = s.waterHeater !== "none";
   const out: PlumbFixture[] = [];
   let seq = 0;
+
+  const lookupFn = ctx?.lookup ?? findItem;
+  const placements = ctx?.placements ?? [];
+  const cabinetItems = ctx?.cabinets?.items ?? [];
+
+  const findPlacementAnchor = (roomId: string, wallList: Wall[], categories: string[]) => {
+    for (const p of placements) {
+      if (p.roomId !== roomId) continue;
+      const it = lookupFn(p.itemId);
+      if (!it || !categories.includes(it.category)) continue;
+      const eff = getEffectivePlacementSize(p, it);
+      const anchor = anchorWallForBox(p.x, p.z, eff.d, p.rot, wallList);
+      if (anchor) return { ...anchor, p, eff };
+    }
+    return null;
+  };
 
   const wallPt = (kind: PlumbKind, wall: Wall, atS: number, h: number, systems: PlumbSystem[], reason: I18n, drainDiameterMm?: 50 | 110): PlumbFixture => {
     const clamped = Math.max(0.2, Math.min(wall.len - 0.2, atS));
@@ -68,11 +122,24 @@ export function plumbingFixtures(fp: Floorplan, s: ResolvedElectric, idx: WallIn
 
   // ---------- 厨房 ----------
   for (const r of rooms.filter((x) => x.kind === "kitchen")) {
-    const walls = wallsOf(r.id).filter((w) => w.len >= 1.2);
+    const roomWalls = wallsOf(r.id);
+    const walls = roomWalls.filter((w) => w.len >= 1.2);
     const doorWalls = new Set(doors.get(r.id)!.map((d) => d.wall));
-    const counter = [...walls].sort((a, b) => (doorWalls.has(a) ? 1 : 0) - (doorWalls.has(b) ? 1 : 0) || b.len - a.len)[0] ?? wallsOf(r.id)[0];
+    const placedKitchen = findPlacementAnchor(r.id, roomWalls, ["kitchen_counter"]);
+    const placedBaseCab = !placedKitchen
+      ? (() => {
+          const cab = cabinetItems.find((c) => c.roomId === r.id && c.kind === "kitchen_base" && c.worldPos);
+          if (!cab?.worldPos) return null;
+          return anchorWallForBox(cab.worldPos.x, cab.worldPos.z, cab.depthMm / 1000, cab.worldPos.rot, roomWalls);
+        })()
+      : null;
+    const counter =
+      placedKitchen?.wall ??
+      placedBaseCab?.wall ??
+      [...walls].sort((a, b) => (doorWalls.has(a) ? 1 : 0) - (doorWalls.has(b) ? 1 : 0) || b.len - a.len)[0] ??
+      roomWalls[0];
     if (!counter) continue;
-    const sinkS = counter.len / 3;
+    const sinkS = placedKitchen?.s ?? placedBaseCab?.s ?? counter.len / 3;
     wallPt("sink", counter, sinkS, 0.5, hasHot ? ["cold", "hot", "drain"] : ["cold", "drain"], R.sink, 50);
     if (s.kitchen.includes("dishwasher")) wallPt("dishwasher", counter, sinkS - 0.4, 0.45, ["cold", "drain"], R.dishwasher, 50);
     if (s.kitchen.includes("purifier")) wallPt("purifier", counter, sinkS + 0.2, 0.45, ["cold", "drain"], R.purifier, 50);
@@ -88,25 +155,38 @@ export function plumbingFixtures(fp: Floorplan, s: ResolvedElectric, idx: WallIn
     const nonDoor = walls.filter((w) => w !== door?.wall);
     const candidates = nonDoor.length ? nonDoor : walls;
 
-    // 1. 洗手盆：离门最近的非门墙
-    const basinWall = [...candidates].sort((a, b) => dist(along(a, a.len / 2), doorAt) - dist(along(b, b.len / 2), doorAt))[0];
-    const basinS = Math.max(0.35, Math.min(basinWall.len - 0.35, project(basinWall, doorAt).s));
+    // 1. 洗手盆：优先锚定实际摆放的浴室柜，否则选离门最近的非门墙
+    const placedBasin = findPlacementAnchor(r.id, walls, ["bath_vanity"]);
+    const basinWall =
+      placedBasin?.wall ??
+      [...candidates].sort((a, b) => dist(along(a, a.len / 2), doorAt) - dist(along(b, b.len / 2), doorAt))[0];
+    const basinS =
+      placedBasin?.s ??
+      Math.max(0.35, Math.min(basinWall.len - 0.35, project(basinWall, doorAt).s));
     wallPt("basin", basinWall, basinS, 0.55, hasHot ? ["cold", "hot", "drain"] : ["cold", "drain"], R.basin, 50);
 
-    // 2. 淋浴：离门最远的墙
-    const showerWall = [...candidates].sort((a, b) => dist(along(b, b.len / 2), doorAt) - dist(along(a, a.len / 2), doorAt))[0];
-    const showerS = showerWall.len / 2;
+    // 2. 淋浴：优先锚定实际摆放的淋浴房，否则选离门最远的墙
+    const placedShower = findPlacementAnchor(r.id, walls, ["shower_enclosure"]);
+    const showerWall =
+      placedShower?.wall ??
+      [...candidates].sort((a, b) => dist(along(b, b.len / 2), doorAt) - dist(along(a, a.len / 2), doorAt))[0];
+    const showerS = placedShower?.s ?? showerWall.len / 2;
     wallPt("shower", showerWall, showerS, 1.1, hasHot ? ["cold", "hot"] : ["cold"], R.shower);
     const inside = roomInterior(r.polygon);
     const shPos = along(showerWall, showerS);
-    const drainAt = { x: shPos.x + showerWall.n.x * 0.35, z: shPos.z + showerWall.n.z * 0.35 };
+    const drainAt = placedShower
+      ? { x: placedShower.p.x, z: placedShower.p.z }
+      : { x: shPos.x + showerWall.n.x * 0.35, z: shPos.z + showerWall.n.z * 0.35 };
     floorPt("floor_drain", r.id, pointInPolygon(drainAt, r.polygon) ? drainAt : inside, ["drain"], R.showerDrain, 50);
 
-    // 3. 马桶：优先选既不是淋浴也不是洗手盆的第三面墙，否则放到洗手盆同墙另一侧
-    const thirdWall = candidates.find((w) => w !== basinWall && w !== showerWall) ?? basinWall;
-    const toiletS = thirdWall === basinWall
-      ? (basinS < thirdWall.len / 2 ? Math.min(thirdWall.len - 0.35, basinS + 0.75) : Math.max(0.35, basinS - 0.75))
-      : thirdWall.len / 2;
+    // 3. 马桶：优先锚定实际摆放的马桶，否则选第三面墙或洗手盆同墙另一侧
+    const placedToilet = findPlacementAnchor(r.id, walls, ["toilet"]);
+    const thirdWall = placedToilet?.wall ?? candidates.find((w) => w !== basinWall && w !== showerWall) ?? basinWall;
+    const toiletS =
+      placedToilet?.s ??
+      (thirdWall === basinWall
+        ? (basinS < thirdWall.len / 2 ? Math.min(thirdWall.len - 0.35, basinS + 0.75) : Math.max(0.35, basinS - 0.75))
+        : thirdWall.len / 2);
     wallPt("toilet", thirdWall, toiletS, 0.25, ["cold", "drain"], R.toilet, 110);
 
     // 4. 热水器：离门最远墙的高位

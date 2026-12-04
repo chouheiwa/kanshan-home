@@ -1899,45 +1899,65 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
   }, [effectiveElectricBase, mepRegionOverride, routingModeOverride, dMarket, home?.name]);
   const mepFloorplan = activeFloorplan ?? readyPlan;
   const needMepForAudit = activeTool === "budget" && tab === "check";
+  const syncedCeilingH = effectiveCeilingWall?.ceilingHeightM ?? effectiveElectric?.ceilingH;
+  const syncedElectric = useMemo(() => {
+    if (syncedCeilingH === undefined) return effectiveElectric;
+    if (effectiveElectric?.ceilingH === syncedCeilingH) return effectiveElectric;
+    const regionCode = effectiveElectric?.mepStandard ?? resolveMepStandard(dMarket, home?.name).region;
+    const regStd = MEP_REGIONAL_STANDARDS[regionCode];
+    return {
+      smartLevel: effectiveElectric?.smartLevel ?? "ready",
+      waterHeater: effectiveElectric?.waterHeater ?? "storage",
+      kitchen: effectiveElectric?.kitchen ?? ["hob"],
+      laundry: effectiveElectric?.laundry ?? ["washer"],
+      install: effectiveElectric?.install ?? regStd.defaultInstall,
+      routingMode: effectiveElectric?.routingMode ?? regStd.defaultRoutingMode,
+      ...(effectiveElectric ?? {}),
+      ceilingH: syncedCeilingH,
+    };
+  }, [effectiveElectric, syncedCeilingH, dMarket, home?.name]);
   const elecPlan = useMemo(() => {
-    if ((!effectiveXray && !needMepForAudit) || !mepFloorplan || !dMarket) return null;
+    if (!mepFloorplan || !dMarket) return null;
     return electricalPlan({
       fp: mepFloorplan,
       placements: activeLevelPlacements,
       utilityPoints: dUtilityPoints,
-      settings: effectiveElectric,
+      settings: syncedElectric,
       market: dMarket,
       mepRegion: effectiveMepRegion,
       homeName: home?.name,
       lookup: (id) => catalog.get(id),
       levels: effectiveLevels,
     });
-  }, [effectiveXray, needMepForAudit, mepFloorplan, activeLevelPlacements, dUtilityPoints, effectiveElectric, dMarket, effectiveMepRegion, home?.name, catalog, effectiveLevels]);
+  }, [mepFloorplan, activeLevelPlacements, dUtilityPoints, syncedElectric, dMarket, effectiveMepRegion, home?.name, catalog, effectiveLevels]);
   const plumbPlan = useMemo(() => {
-    if ((!effectiveXray && !needMepForAudit) || !mepFloorplan || !dMarket) return null;
+    if (!mepFloorplan || !dMarket) return null;
     return plumbingPlan({
       fp: mepFloorplan,
       utilityPoints: dUtilityPoints,
-      settings: effectiveElectric,
+      settings: syncedElectric,
       market: dMarket,
       mepRegion: effectiveMepRegion,
       homeName: home?.name,
       levels: effectiveLevels,
+      placements: activeLevelPlacements,
+      lookup: (id) => catalog.get(id),
+      cabinets: activeLevelCabinets,
     });
-  }, [effectiveXray, needMepForAudit, mepFloorplan, dUtilityPoints, effectiveElectric, dMarket, effectiveMepRegion, home?.name, effectiveLevels]);
+  }, [mepFloorplan, dUtilityPoints, syncedElectric, dMarket, effectiveMepRegion, home?.name, effectiveLevels, activeLevelPlacements, catalog, activeLevelCabinets]);
   const heatPlan = useMemo(() => {
-    if ((!effectiveXray && !needMepForAudit) || !mepFloorplan || !dMarket || !effectiveElectric?.heating?.enabled) return null;
+    if (!mepFloorplan || !dMarket || !syncedElectric?.heating?.enabled) return null;
     return heatingPlan({
       fp: mepFloorplan,
       market: dMarket,
-      settings: effectiveElectric.heating,
+      settings: syncedElectric.heating,
       utilityPoints: dUtilityPoints,
-      shelterRoomId: effectiveElectric.shelterRoomId,
+      shelterRoomId: syncedElectric.shelterRoomId,
       placements: activeLevelPlacements,
       cabinets: activeLevelCabinets,
       lookup: (id) => catalog.get(id),
     });
-  }, [effectiveXray, needMepForAudit, mepFloorplan, dMarket, effectiveElectric, dUtilityPoints, activeLevelPlacements, activeLevelCabinets, catalog]);
+  }, [mepFloorplan, dMarket, syncedElectric, dUtilityPoints, activeLevelPlacements, activeLevelCabinets, catalog]);
   const mepPlans = useMemo(() => (elecPlan && plumbPlan ? { electrical: elecPlan, plumbing: plumbPlan, heating: heatPlan } : null), [elecPlan, plumbPlan, heatPlan]);
   const auditMepBom = useMemo(() => {
     if (!needMepForAudit || !elecPlan || !plumbPlan || !st) return null;
@@ -3638,7 +3658,13 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
                   locked={locked}
                   initialTab={mepTab}
                   onOpenUtilities={openUtilities}
-                  onSave={(electric) => patch({ electric })}
+                  onSave={(electric) => {
+                    const nextCeilingH = typeof electric.ceilingH === "number" ? electric.ceilingH : undefined;
+                    if (nextCeilingH !== undefined && design.ceilingWall && design.ceilingWall.ceilingHeightM !== nextCeilingH) {
+                      return patch({ electric, ceilingWall: { ...design.ceilingWall, ceilingHeightM: nextCeilingH } });
+                    }
+                    return patch({ electric });
+                  }}
                   hideRenoQuote
                   visibleSystems={mepVisibleSystems}
                   onChangeVisibleSystems={setMepVisibleSystems}
@@ -3819,7 +3845,7 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
           ) : decorSub === "tiling" ? (
             <TilingPanel fp={activeFloorplan} design={activeLevelDesign ?? demoDesign ?? design} lang={lang} catalog={effectiveCatalog} locked={locked} focusRoomId={focusRoomId} onSave={(tiling) => patch({ tiling })} onPreview={locked ? undefined : setPreviewTiling} />
           ) : decorSub === "ceiling_wall" ? (
-            <CeilingWallPanel fp={activeFloorplan} design={activeLevelDesign ?? demoDesign ?? design} lang={lang} catalog={effectiveCatalog} locked={locked} focusRoomId={focusRoomId} focusSubTab={focusCwSubTab} isCeilingLookUpActive={viewport === "walk"} onToggleCeilingLookUp={handleCeilingLookUp} onSave={(ceilingWall) => patch({ ceilingWall })} onPreview={locked ? undefined : setPreviewCeilingWall} />
+            <CeilingWallPanel fp={activeFloorplan} design={activeLevelDesign ?? demoDesign ?? design} lang={lang} catalog={effectiveCatalog} locked={locked} focusRoomId={focusRoomId} focusSubTab={focusCwSubTab} isCeilingLookUpActive={viewport === "walk"} onToggleCeilingLookUp={handleCeilingLookUp} onSave={(ceilingWall) => patch({ ceilingWall, ...(typeof ceilingWall.ceilingHeightM === "number" ? { electric: { ceilingH: ceilingWall.ceilingHeightM } } : {}) })} onPreview={locked ? undefined : setPreviewCeilingWall} />
           ) : (
             <OpeningsLevelsPanel fp={readyPlan} design={effectiveLevels ? { ...design, levels: effectiveLevels } : design} lang={lang} locked={locked} onSaveOpenings={(openings) => patch({ openings })} onSaveLevels={(levels) => patch({ levels })} />
           )}
@@ -5005,7 +5031,7 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
                     highlightedRunId={highlightedRunId}
                     onSelectCircuit={(id) => { setHighlightedCircuitId(id); if (id) setHighlightedRunId(null); }}
                     onSelectRun={(id) => { setHighlightedRunId(id); if (id) setHighlightedCircuitId(null); }}
-                    ceilingH={effectiveCeilingWall?.ceilingHeightM ?? design.electric?.ceilingH}
+                    ceilingH={syncedCeilingH}
                     fengshui={fengshuiReport}
                     showFengshuiOverlay={showFengshuiOverlay && (viewport === "design" || viewport === "plan")}
                     activeFengshuiFindingId={activeFengshuiFindingId}

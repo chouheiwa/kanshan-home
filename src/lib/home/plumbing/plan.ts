@@ -1,10 +1,11 @@
 // 水路自动设计入口（GB/T 50106-2010 / GB/T 50786-2012 与 5 区域水电规范）：零配置智能起点推断 → 热水树 RH(H-0.22m) + 冷水树 J(H-0.34m)「电上水下 + 热上冷下」+ 日本 さや管ヘッダー工法星型直达 + 连续重力坡度多立管排水树 W → 工程校验与材料汇总。
+import type { CabinetSettings } from "../cabinet/types";
 import { pointInPolygon } from "../layout";
 import type { LevelsSettings } from "../levels/types";
 import { buildMultiLevelRisers, type MepVerticalRiser } from "../mep/crossings";
 import { resolveMepOrigins, type ResolvedOrigin } from "../mep/origins";
 import { resolveMepStandard, type MepPlumbingTopology, type MepRegionalStandard } from "../mep/standards";
-import type { ElectricSettings, Floorplan, I18n, MepRegionCode, Room, UtilityPoint } from "../types";
+import type { CatalogItem, ElectricSettings, Floorplan, I18n, MepRegionCode, Placement, Room, UtilityPoint } from "../types";
 import { tr } from "../electric/labels";
 import type { P3 } from "../electric/routing";
 import { resolveElectric, type ResolvedElectric } from "../electric/settings";
@@ -82,6 +83,10 @@ export type PlumbingInput = {
   levels?: LevelsSettings | null;
   /** Defaults to true (zero-config auto-inferred origins). Pass false to require manual utilityPoints only. */
   autoInferOrigins?: boolean;
+  /** Optional furniture placements & custom cabinets used to anchor sink/basin/toilet/shower positions. */
+  placements?: Placement[];
+  lookup?: (id: string) => CatalogItem | undefined;
+  cabinets?: CabinetSettings | null;
 };
 
 const r1 = (n: number) => Math.round(n * 10) / 10;
@@ -140,7 +145,11 @@ export function plumbingPlan(input: PlumbingInput): PlumbingPlan {
     : input.settings;
   const s = resolveElectric(effectiveSettingsInput, fp, effectiveRegionCode ?? market);
   const idx = wallIndex(fp);
-  const fixtures = plumbingFixtures(fp, s, idx);
+  const fixtures = plumbingFixtures(fp, s, idx, {
+    placements: input.placements,
+    lookup: input.lookup,
+    cabinets: input.cabinets,
+  });
   const issues: PlumbIssue[] = [];
   const roomById = new Map(fp.rooms.map((r) => [r.id, r]));
   const roomName = (id: string) => roomById.get(id)?.name ?? tr(id, id, id, id);

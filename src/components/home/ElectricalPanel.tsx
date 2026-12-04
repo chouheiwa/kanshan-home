@@ -8,6 +8,8 @@ import { CLASS_COLOUR, CLASS_LABEL, DEVICE_LABEL, tr, type CircuitClass } from "
 import { COPPER_RHO, DROP_LIMIT, SIMULTANEITY } from "@/lib/home/electric/settings";
 import { wallElevation } from "@/lib/home/electric/elevation";
 import { wallIndex } from "@/lib/home/electric/walls";
+import { ceilingWallPlan } from "@/lib/home/ceilingWall";
+import { detectMepFurnitureConflicts } from "@/lib/home/mep/conflicts";
 import { detectMepCrossings } from "@/lib/home/mep/crossings";
 import { MEP_REGIONAL_STANDARDS, PRIMARY_MEP_REGIONS, resolveMepStandard } from "@/lib/home/mep/standards";
 import { plumbingPlan, PLUMB_KIND_LABEL, PLUMB_SYSTEM_LABEL } from "@/lib/home/plumbing/plan";
@@ -177,6 +179,31 @@ const C = {
     "概念方案：負荷、坡度、線徑同喉徑都係示意數。施工前要由持牌電工同水喉師傅按當地規例核實。",
     "概念設計です。負荷・勾配・サイズはいずれも目安です。施工前に有資格者が現地基準で確認してください。",
   ),
+  conflictCardTitle: tr(
+    "Furniture & Cabinet Outlet Conflict Check",
+    "点位与家具/定制柜冲突检查",
+    "點位與家具／訂製櫃衝突檢查",
+    "家具・造作収納とのコンセント干渉チェック",
+  ),
+  conflictZero: tr(
+    "✓ Zero blocked outlets across the home",
+    "✓ 全屋零点位遮挡",
+    "✓ 全屋零點位遮擋",
+    "✓ 全室コンセント干渉なし",
+  ),
+  conflictCount: (n: number) =>
+    tr(
+      `${n} blocked outlet${n > 1 ? "s" : ""}`,
+      `发现 ${n} 处点位被遮挡`,
+      `發現 ${n} 處點位被遮擋`,
+      `${n} 件の干渉を検出`,
+    ),
+  ceilingClashHead: tr(
+    "Overhead MEP vs Ceiling Clearance",
+    "顶面管线 / 风管机与吊顶下吊校核",
+    "頂面管線／風管機與吊頂下吊校核",
+    "天井配管・空調ダクト下がり校核",
+  ),
 };
 
 const KITCHEN_LABEL: Record<(typeof KITCHEN_APPLIANCES)[number], I18n> = {
@@ -316,8 +343,35 @@ export function ElectricalPanel({
     [fp, design.placements, design.utilityPoints, design.levels, effectiveSettings, design.market, activeMepRegion, catalog],
   );
   const plumb = useMemo(
-    () => plumbingPlan({ fp, utilityPoints: design.utilityPoints, settings: effectiveSettings, market: design.market, mepRegion: activeMepRegion, levels: design.levels }),
-    [fp, design.utilityPoints, design.levels, effectiveSettings, design.market, activeMepRegion],
+    () =>
+      plumbingPlan({
+        fp,
+        utilityPoints: design.utilityPoints,
+        settings: effectiveSettings,
+        market: design.market,
+        mepRegion: activeMepRegion,
+        levels: design.levels,
+        placements: design.placements,
+        lookup: (id) => catalog.get(id),
+        cabinets: design.cabinets,
+      }),
+    [fp, design.utilityPoints, design.levels, effectiveSettings, design.market, activeMepRegion, design.placements, catalog, design.cabinets],
+  );
+  const furnitureConflicts = useMemo(
+    () => detectMepFurnitureConflicts(fp, design.placements, design.cabinets, plan, plumb, (id) => catalog.get(id)),
+    [fp, design.placements, design.cabinets, plan, plumb, catalog],
+  );
+  const ceilingMepClashes = useMemo(
+    () =>
+      ceilingWallPlan({
+        fp,
+        settings: design.ceilingWall,
+        market: design.market,
+        ceilingH: plan.settings.ceilingH,
+        elecPlan: plan,
+        plumbPlan: plumb,
+      }).mepClashes,
+    [fp, design.ceilingWall, design.market, plan, plumb],
   );
 
   const [heatingOverride, setHeatingOverride] = useState<HeatingSettings | null>(null);
@@ -819,8 +873,42 @@ export function ElectricalPanel({
           </div>
 
           <div className="soft-card elec-card">
+            <div className="row-between" style={{ gap: 8 }}>
+              <h3 className="serif">{t(C.conflictCardTitle)}</h3>
+              <span className={`chip ${furnitureConflicts.length ? "warn" : "ok"}`}>
+                {furnitureConflicts.length ? t(C.conflictCount(furnitureConflicts.length)) : t(C.conflictZero)}
+              </span>
+            </div>
+            {furnitureConflicts.length === 0 ? (
+              <p className="muted small" style={{ marginTop: 6 }}>{t(C.conflictZero)}</p>
+            ) : (
+              <ul className="elec-issues" style={{ marginTop: 8 }}>
+                {furnitureConflicts.map((cf) => (
+                  <li key={cf.id}>
+                    <span className="chip warn">!</span>
+                    <span>
+                      <b>{t(cf.roomName)} · {t(cf.pointLabel)}</b> ({Math.round(cf.y * 1000)}mm) ← {t(cf.blockerName)}
+                      <div className="small">{t(cf.suggestion)}</div>
+                      {cf.cutoutNote && <div className="muted tiny">✂ {t(cf.cutoutNote)}</div>}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+
+          <div className="soft-card elec-card">
             <h3 className="serif">{t(C.checks)}</h3>
             <ul className="elec-issues">
+              {ceilingMepClashes.map((cl) => (
+                <li key={cl.id}>
+                  <span className={`chip ${cl.severity}`}>!</span>
+                  <span>
+                    <b>{t(C.ceilingClashHead)}</b> — {t(cl.message)}
+                    <div className="muted tiny">{t(cl.suggestion)}</div>
+                  </span>
+                </li>
+              ))}
               {plan.issues.map((i, k) => {
                 const jumpKind = ISSUE_JUMP_KIND[i.code];
                 return (
