@@ -127,6 +127,12 @@ export function FurnitureSizerPopover({ item, placement, report, presets, lang, 
         <button type="button" className="fsizer-btn" onClick={() => onResize(null)} disabled={!isCustom}>{t(L.reset)}</button>
       </div>
 
+      {showRecommend && rec && (
+        <button type="button" className="fsizer-recommend" data-testid="fit-recommend-btn" onClick={() => onResize({ w: rec.w, d: rec.d, h: rec.h })}>
+          ✨ {t(L.recommend)}（{cmOf(rec.w)}×{cmOf(rec.d)}cm）
+        </button>
+      )}
+
       <section className="fsizer-sec">
         <h4>{t(L.presets)}</h4>
         <div className="fsizer-presets">
@@ -204,11 +210,6 @@ export function FurnitureSizerPopover({ item, placement, report, presets, lang, 
             <li key={i} className={report.status}>{s}</li>
           ))}
         </ul>
-        {showRecommend && rec && (
-          <button type="button" className="fsizer-recommend" data-testid="fit-recommend-btn" onClick={() => onResize({ w: rec.w, d: rec.d, h: rec.h })}>
-            ✨ {t(L.recommend)}（{cmOf(rec.w)}×{cmOf(rec.d)}cm）
-          </button>
-        )}
         {locked && <p className="fsizer-note">{t(L.readOnly)}</p>}
       </section>
     </aside>

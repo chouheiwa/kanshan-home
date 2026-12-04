@@ -248,3 +248,34 @@ test("床 / 沙发 / 冰箱：靠墙背侧不误报，背离墙面才判局促",
   assert.equal(frep.status, "fit");
   assert.ok(frep.recommendedPreset);
 });
+
+test("成套配椅：餐桌旁 5cm 塞入的 4 把餐椅 / 书桌配椅不误报超尺冲突，超尺扩大仍正常报冲突", () => {
+  // 4 把餐椅紧贴 140×80cm 餐桌前后各 5cm 摆放（典型样板间配椅布局）
+  const chairs: Placement[] = [
+    placement({ uid: "c1", itemId: "CHR-DIN-MD", roomId: "dining", x: 1.65, z: 1.7 + 0.4 + 0.05 + 0.29, rot: 180 }),
+    placement({ uid: "c2", itemId: "CHR-DIN-MD", roomId: "dining", x: 2.35, z: 1.7 + 0.4 + 0.05 + 0.29, rot: 180 }),
+    placement({ uid: "c3", itemId: "CHR-DIN-MD", roomId: "dining", x: 1.65, z: 1.7 - 0.4 - 0.05 - 0.29, rot: 0 }),
+    placement({ uid: "c4", itemId: "CHR-DIN-MD", roomId: "dining", x: 2.35, z: 1.7 - 0.4 - 0.05 - 0.29, rot: 0 }),
+  ];
+  const all = [table, ...chairs];
+  const rep = evaluateFurnitureFit(table, catalog, [dining], [], all);
+  assert.equal(rep.status, "fit", `expected fit with paired chairs, got ${rep.status} (${rep.issues.join("; ")})`);
+  assert.ok(rep.score >= 80, `score ${rep.score}`);
+  assert.equal(rep.clearances.find((c) => c.side === "front")!.blockedBy, "墙体");
+  assert.equal(rep.clearances.find((c) => c.side === "back")!.blockedBy, "墙体");
+
+  // 餐桌超尺放大到 360×120cm：依然触发超尺冲突（撞墙）并给出合理推荐尺码
+  const oversized = { ...table, customSize: { w: 3.6, d: 1.2 } };
+  const overRep = evaluateFurnitureFit(oversized, catalog, [dining], [], [oversized, ...chairs]);
+  assert.equal(overRep.status, "conflict");
+  assert.ok(overRep.recommendedPreset && overRep.recommendedPreset.w < 3.6);
+
+  // 书桌与贴近的书桌椅互不误报；但无关沙发紧贴仍报冲突
+  const study = room("study", "study", [0, 0, 3.2, 3.2]);
+  const desk = placement({ uid: "dk", itemId: "DSK-OAK-12", roomId: "study", x: 1.6, z: 0.35, rot: 0 });
+  const deskChair = placement({ uid: "dc", itemId: "CHR-DIN-WD", roomId: "study", x: 1.6, z: 0.35 + 0.3 + 0.05 + 0.26, rot: 180 });
+  const deskRep = evaluateFurnitureFit(desk, catalog, [study], [], [desk, deskChair]);
+  assert.equal(deskRep.status, "fit", `desk with paired chair should fit: ${deskRep.issues.join("; ")}`);
+  const chairRep = evaluateFurnitureFit(deskChair, catalog, [study], [], [desk, deskChair]);
+  assert.equal(chairRep.status, "fit", `paired chair tucked at desk should fit: ${chairRep.issues.join("; ")}`);
+});

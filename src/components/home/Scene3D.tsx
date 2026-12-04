@@ -464,6 +464,7 @@ function Scene3DInner(props: Props) {
                       currency={props.currency}
                       highlight={!eye && (props.highlight === p.uid || isSel || isSized)}
                       selected={isSel || isSized}
+                      hideLabel={Boolean(isSized && props.furnitureFit && !eye)}
                       still={!!eye}
                       labels={labels}
                       onMove={eye ? undefined : props.onMove}
@@ -1558,6 +1559,7 @@ function Furniture({
   currency,
   highlight,
   selected,
+  hideLabel,
   still,
   labels,
   onMove,
@@ -1573,6 +1575,7 @@ function Furniture({
   currency: { code: string; perCny: number };
   highlight: boolean;
   selected?: boolean;
+  hideLabel?: boolean;
   still?: boolean;
   labels: HTMLDivElement;
   onMove?: (uid: string, x: number, z: number) => void;
@@ -1704,7 +1707,9 @@ function Furniture({
             <planeGeometry args={[size.w + 0.12, size.d + 0.12]} />
             <meshBasicMaterial color={drag ? "#e07b2a" : "#2563EB"} transparent opacity={selected ? 0.28 : 0.2} depthWrite={false} />
           </mesh>
-          <SceneLabel layer={labels} position={[0, size.h + 0.3, 0]} title={item.name[lang]} details={`${item.priceCny > 0 ? `${currency.code} ${local} · ` : ""}${fmtDims([size.w, size.d, size.h], units)} · ${item.city}`} />
+          {!hideLabel && (
+            <SceneLabel layer={labels} position={[0, size.h + 0.3, 0]} title={item.name[lang]} details={`${item.priceCny > 0 ? `${currency.code} ${local} · ` : ""}${fmtDims([size.w, size.d, size.h], units)} · ${item.city}`} />
+          )}
         </>
       )}
     </group>

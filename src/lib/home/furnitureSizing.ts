@@ -373,7 +373,7 @@ const RULES: Record<string, Record<ClearanceSide, SideRule>> = {
 
 function ruleSetFor(item: Pick<CatalogItem, "category" | "shape" | "wallAligned">): { key: string; rules: Record<ClearanceSide, SideRule> } {
   const c = `${item.category ?? ""} ${item.shape ?? ""}`.toLowerCase();
-  if (/dining|floor_table|outdoor_table/.test(c)) return { key: "dining_table", rules: RULES.dining_table };
+  if (/dining_table|floor_table|outdoor_table/.test(c) || (item.shape === "table" && /dining/.test(c))) return { key: "dining_table", rules: RULES.dining_table };
   if (/sofa/.test(c)) return { key: "sofa", rules: RULES.sofa };
   if (/bed|crib|bunk/.test(c)) return { key: "bed", rules: RULES.bed };
   if (/coffee/.test(c)) return { key: "coffee_table", rules: RULES.coffee_table };
@@ -449,6 +449,52 @@ export type CatalogLookup = { get(id: string): CatalogItem | undefined };
 const isDecor = (it: Pick<CatalogItem, "shape" | "category">) =>
   it.shape === "rug" || it.shape === "cushion" || it.shape === "lamp" || /plant|planter/.test(it.category ?? "");
 
+const isDiningTableItem = (it: Pick<CatalogItem, "category" | "shape">) =>
+  /dining_table|floor_table|outdoor_table/.test(it.category ?? "") ||
+  (it.shape === "table" && /dining/.test(it.category ?? ""));
+
+const isDeskItem = (it: Pick<CatalogItem, "category" | "shape">) =>
+  it.category === "desk" || it.shape === "desk";
+
+const isCompanionChair = (it: Pick<CatalogItem, "category" | "shape">) => {
+  const cat = (it.category ?? "").toLowerCase();
+  if (cat === "armchair" || cat === "shoe_cabinet") return false;
+  return it.shape === "chair" || /dining_chair|desk_chair|office_chair|outdoor_chair|bar_stool|stool/.test(cat);
+};
+
+/** 两个朝向包围盒在主体局部坐标系下的最小边缘间距（米，重叠为负） */
+function boxEdgeGap(base: Box, other: Box): number {
+  const dx = other.cx - base.cx;
+  const dz = other.cz - base.cz;
+  const locX = dx * base.ux + dz * base.uz;
+  const locZ = dx * base.fx + dz * base.fz;
+  const oHalfX =
+    Math.abs(other.ux * base.ux + other.uz * base.uz) * other.halfW +
+    Math.abs(other.fx * base.ux + other.fz * base.uz) * other.halfD;
+  const oHalfZ =
+    Math.abs(other.ux * base.fx + other.uz * base.fz) * other.halfW +
+    Math.abs(other.fx * base.fx + other.fz * base.fz) * other.halfD;
+  return Math.max(Math.abs(locX) - (base.halfW + oHalfX), Math.abs(locZ) - (base.halfD + oHalfZ));
+}
+
+/** 餐桌/书桌与其成套配椅互相不判冲突：餐桌 0.75m 与书桌 0.80m 抽椅净距已把椅子算在内 */
+function isPairedCompanion(
+  selfBaseBox: Box,
+  selfCurrBox: Box,
+  selfItem: CatalogItem,
+  otherBox: Box,
+  otherItem: CatalogItem,
+): boolean {
+  const gap = Math.min(boxEdgeGap(selfBaseBox, otherBox), boxEdgeGap(selfCurrBox, otherBox));
+  if ((isDiningTableItem(selfItem) || isDeskItem(selfItem)) && isCompanionChair(otherItem)) {
+    return gap <= 0.65;
+  }
+  if (isCompanionChair(selfItem) && (isDiningTableItem(otherItem) || isDeskItem(otherItem))) {
+    return gap <= 0.4;
+  }
+  return false;
+}
+
 const EPS = 0.005;
 const DOOR_ZONE_R = 0.45; // 门扇开启区半径（门洞 0.9m 的一半）
 const SAMPLES = [-1, -0.75, -0.5, -0.25, 0, 0.25, 0.5, 0.75, 1];
@@ -468,6 +514,7 @@ function evaluateCore(
   rooms: Room[],
   doors: Door[],
   others: { p: Placement; it: CatalogItem; size: EffectiveSize }[],
+  nonSeatingEnds?: { left: boolean; right: boolean },
 ): Core {
   const box = makeBox(placement.x, placement.z, size.w, size.d, placement.rot);
   const level = placement.levelIndex ?? 0;
@@ -487,7 +534,16 @@ function evaluateCore(
   }
   const roomName = room?.name?.["zh-Hans"] ?? room?.name?.en ?? "未分配房间";
   const poly = room?.polygon ?? [];
-  const { key: ruleKey, rules } = ruleSetFor(item);
+  const { key: ruleKey, rules: baseRules } = ruleSetFor(item);
+  // 若餐桌已配椅且餐椅仅摆在前后长边、左右短边无座，短边按通行边（建议 45cm / 最低 30cm）判定
+  const rules: Record<ClearanceSide, SideRule> =
+    ruleKey === "dining_table" && nonSeatingEnds && (nonSeatingEnds.left || nonSeatingEnds.right)
+      ? {
+          ...baseRules,
+          ...(nonSeatingEnds.left ? { left: { recommended: 0.45, minimum: 0.3 } } : {}),
+          ...(nonSeatingEnds.right ? { right: { recommended: 0.45, minimum: 0.3 } } : {}),
+        }
+      : baseRules;
 
   const doorZones = doors.filter((d) => !room || nearestOnPoly({ x: d.x, z: d.z }, poly).dist < 0.3);
   void level;
@@ -706,7 +762,10 @@ export function evaluateFurnitureFit(
     };
   }
   const level = placement.levelIndex ?? 0;
-  const others = allPlacements
+  const eff = getEffectivePlacementSize(placement, item);
+  const baseBox = makeBox(placement.x, placement.z, item.w, item.d, placement.rot);
+  const currBox = makeBox(placement.x, placement.z, eff.w, eff.d, placement.rot);
+  const allOnLevel = allPlacements
     .filter((p) => p.uid !== placement.uid && (p.levelIndex ?? 0) === level)
     .map((p) => {
       const it = catalog.get(p.itemId);
@@ -714,13 +773,43 @@ export function evaluateFurnitureFit(
     })
     .filter((x): x is { p: Placement; it: CatalogItem; size: EffectiveSize } => !!x);
 
-  const eff = getEffectivePlacementSize(placement, item);
-  const core = evaluateCore(placement, item, eff, rooms, doors, others);
+  const pairedChairs: { p: Placement; it: CatalogItem; size: EffectiveSize; box: Box }[] = [];
+  const others: { p: Placement; it: CatalogItem; size: EffectiveSize }[] = [];
+  for (const o of allOnLevel) {
+    const ob = makeBox(o.p.x, o.p.z, o.size.w, o.size.d, o.p.rot);
+    if (isPairedCompanion(baseBox, currBox, item, ob, o.it)) {
+      if (isDiningTableItem(item) && isCompanionChair(o.it)) pairedChairs.push({ ...o, box: ob });
+    } else {
+      others.push(o);
+    }
+  }
+
+  let nonSeatingEnds: { left: boolean; right: boolean } | undefined;
+  if (isDiningTableItem(item) && pairedChairs.length > 0) {
+    let hasLeftChair = false;
+    let hasRightChair = false;
+    for (const ch of pairedChairs) {
+      const dx = ch.box.cx - baseBox.cx;
+      const dz = ch.box.cz - baseBox.cz;
+      const locX = dx * baseBox.ux + dz * baseBox.uz;
+      const locZ = dx * baseBox.fx + dz * baseBox.fz;
+      // 椅子中心位于餐桌左右短边外侧（而非前后长边外侧）才算端头座位
+      if (Math.abs(locZ) <= baseBox.halfD + 0.05) {
+        if (locX < -baseBox.halfW) hasLeftChair = true;
+        if (locX > baseBox.halfW) hasRightChair = true;
+      }
+    }
+    if (!hasLeftChair || !hasRightChair) {
+      nonSeatingEnds = { left: !hasLeftChair, right: !hasRightChair };
+    }
+  }
+
+  const core = evaluateCore(placement, item, eff, rooms, doors, others, nonSeatingEnds);
 
   // 最佳尺码：能拿到「完美匹配」的最大预设；都不行就取分数最高的
   let best: { preset: FurnitureSizePreset; score: number; status: FitStatus } | null = null;
   for (const preset of getFurnitureSizePresets(placement.itemId, item)) {
-    const c = evaluateCore(placement, item, { w: preset.w, d: preset.d, h: preset.h }, rooms, doors, others);
+    const c = evaluateCore(placement, item, { w: preset.w, d: preset.d, h: preset.h }, rooms, doors, others, nonSeatingEnds);
     const better =
       !best ||
       (c.status === "fit" && best.status !== "fit") ||
