@@ -62,10 +62,14 @@ import { issueKey, suggestFixes } from "@/lib/home/fixes";
 import type { Household, Units } from "@/lib/home/types";
 // Demo Mode
 import {
+  DEMO_BARE_SHELL_META,
+  DEMO_HANDOVER_SUGGESTIONS,
   DEMO_INTERACTIVE_AGENT_COMMANDS,
   DEMO_STYLE_CYCLE_IDS,
   DEMO_TRUSTED_AI_STAGES,
+  buildConversationalDemoState,
   createInitialDemoState,
+  demoTurnFromStepIndex,
   describeDemoSunHour,
   enrichDesignForDemo,
   getDemoAgentScenario,
@@ -73,14 +77,18 @@ import {
   interpolateDemoTemplate,
   jumpToDemoStep,
   nextDemoStep,
+  parseDemoStepParam,
   prevDemoStep,
+  resetDemoToBareShell,
   shouldAutoStartDemo,
+  stripDemoQuery,
   toggleDemoPlay,
   type DemoAgentScenarioId,
   type DemoEnrichOverrides,
   type DemoPlaybackState,
+  type DemoTurnNumber,
 } from "@/lib/home/demoScript";
-import { DemoDirector } from "./DemoDirector";
+import { DemoDirector, type DemoRevealPhase } from "./DemoDirector";
 import { DemoSpotlight } from "./DemoSpotlight";
 // Stage 9: Global Multi-Module Undo/Redo, Canvas Direct Manipulation & Custom Asset Upload
 import {
@@ -1188,7 +1196,13 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
       bridges: string | number;
     };
   };
-  const [demo, setDemo] = useState<DemoPlaybackState>(() => createInitialDemoState(false));
+  const [demo, setDemo] = useState<DemoPlaybackState>(() => createInitialDemoState(false, -1));
+  const [demoVisualTurn, setDemoVisualTurn] = useState<DemoTurnNumber>(0);
+  const [demoRevealPhase, setDemoRevealPhase] = useState<DemoRevealPhase>("replied");
+  const [preservedDemoDesign, setPreservedDemoDesign] = useState<Design | null>(null);
+  const [demoHandoverSuggestions, setDemoHandoverSuggestions] = useState(false);
+  const demoPrevTurnRef = useRef<DemoTurnNumber>(0);
+  const demoRevealTimersRef = useRef<ReturnType<typeof setTimeout>[]>([]);
   const [demoStyleIdx, setDemoStyleIdx] = useState(0);
   const [demoCabDoorsOpen, setDemoCabDoorsOpen] = useState(false);
   const [demoSunHour, setDemoSunHour] = useState(9.0);
@@ -1202,7 +1216,8 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
   const demoAgentTimersRef = useRef<ReturnType<typeof setTimeout>[]>([]);
   const demoAutoInitRef = useRef(false);
   const demoPromptSetRef = useRef(false);
-  const demoStep = demo.active ? getDemoStep(demo.stepIndex) : null;
+  const demoActiveTurn: DemoTurnNumber = demo.active ? demoTurnFromStepIndex(demo.stepIndex) : 0;
+  const demoStep = demo.active && demoActiveTurn > 0 ? getDemoStep(demoActiveTurn - 1) : null;
   const demoHighlight = demoStep?.action.highlightTarget ?? null;
   const demoAnim = demoStep?.action.animation ?? null;
 
@@ -1251,12 +1266,26 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
     return undefined;
   }, [demo.active, demoStep, demoAgentThemeId, demoStyleIdx, demoSunHour]);
 
-  const demoDesign = useMemo(
-    () => (demo.active && readyPlan && st ? enrichDesignForDemo(readyPlan, st.design, demoStep ?? undefined, demoEnrichOverrides) : null),
-    [demo.active, readyPlan, st, demoStep, demoEnrichOverrides],
+  // 5-Turn Conversational Demo: cumulative deterministic 3D design & live engine metrics
+  const demoConvState = useMemo(
+    () => (demo.active && readyPlan && st ? buildConversationalDemoState(readyPlan, st.design, demoVisualTurn) : null),
+    [demo.active, readyPlan, st, demoVisualTurn],
   );
+  const demoDesign = useMemo(() => {
+    if (demo.active && demoConvState) return demoConvState.design;
+    if (
+      !demo.active &&
+      preservedDemoDesign &&
+      st &&
+      preservedDemoDesign.id === st.design.id &&
+      preservedDemoDesign.updatedAt === st.design.updatedAt
+    ) {
+      return preservedDemoDesign;
+    }
+    return null;
+  }, [demo.active, demoConvState, preservedDemoDesign, st]);
 
-  // Baseline cost for Step 2 & Step 7 live style delta badges (strictly in-memory, zero DB writes)
+  // Baseline cost for live style delta badges (strictly in-memory, zero DB writes)
   const demoBaseCostLocal = useMemo(() => {
     if (!demo.active || !readyPlan || !st) return null;
     const base = enrichDesignForDemo(readyPlan, st.design, demoStep ?? undefined);
@@ -1269,9 +1298,9 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
   const effectiveLighting = (demo.active ? undefined : previewLighting) ?? demoDesign?.lighting ?? st?.design.lighting;
   const effectiveRenovation = (demo.active ? undefined : previewRenovation) ?? demoDesign?.renovation ?? st?.design.renovation;
   const effectiveCabinetDoorsOpen = demo.active
-    ? (demoAnim === "cabinet_doors" ? demoCabDoorsOpen : demoAgentDoorsOpen)
+    ? (demoVisualTurn === 3 ? demoCabDoorsOpen : demoAgentDoorsOpen)
     : cabinetDoorsOpen;
-  const effectiveXray = demo.active ? (xray || demoAgentXray) : xray;
+  const effectiveXray = demo.active ? (demoVisualTurn === 4 || demoAgentXray) : xray;
 
   // Villa Stage B-1: Multi-story effective levels, active floorplan & level-scoped placements/cabinets
   const rawLevels = demoDesign?.levels ?? st?.design.levels;
@@ -1339,10 +1368,10 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
     [readyPlan, st, demoDesign, activeLevelIndex],
   );
   useEffect(() => {
-    const fsOpen = activeTool === "fengshui" || mobileSheet === "fengshui";
+    const fsOpen = activeTool === "fengshui" || mobileSheet === "fengshui" || (demo.active && demoVisualTurn === 4);
     setShowFengshuiOverlay(fsOpen);
     if (!fsOpen) setActiveFengshuiFindingId(null);
-  }, [activeTool, mobileSheet]);
+  }, [activeTool, mobileSheet, demo.active, demoVisualTurn]);
 
   const mergeActiveLevelCabinets = useCallback(
     (levelCabinets: CabinetSettings): CabinetSettings => {
@@ -1361,18 +1390,38 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
     [isMultiLevel, st?.design.cabinets?.items, activeLevelIndex],
   );
 
+  const clearDemoRevealTimers = useCallback(() => {
+    for (const tid of demoRevealTimersRef.current) clearTimeout(tid);
+    demoRevealTimersRef.current = [];
+  }, []);
+
   const startDemo = useCallback(() => {
+    clearDemoRevealTimers();
     setPreviewTiling(null);
     setPreviewCabinets(null);
     setPreviewCeilingWall(null);
     setPreviewLighting(null);
     setPreviewRenovation(null);
-    setDemo(createInitialDemoState(true));
-  }, []);
+    setPreservedDemoDesign(null);
+    setDemoHandoverSuggestions(false);
+    demoPrevTurnRef.current = 0;
+    setDemoVisualTurn(0);
+    setDemoRevealPhase("replied");
+    setDemo(createInitialDemoState(true, -1));
+  }, [clearDemoRevealTimers]);
 
-  // Demo Mode: strict read-only exit always navigates cleanly back to Homepage "/" (never hands over demo design for editing)
+  // Demo Mode exit: cleanly leaves scripted walkthrough, preserves constructed 3D showroom state, strips ?demo=1 from URL
   const exitDemo = useCallback(() => {
-    setDemo(createInitialDemoState(false));
+    clearDemoRevealTimers();
+    if (readyPlan && st && demoActiveTurn > 0) {
+      const built = buildConversationalDemoState(readyPlan, st.design, demoActiveTurn);
+      setPreservedDemoDesign(built.design);
+    }
+    setDemo(createInitialDemoState(false, -1));
+    setDemoVisualTurn(0);
+    setDemoRevealPhase("replied");
+    setXray(false);
+    setShowFengshuiOverlay(false);
     setPreviewTiling(null);
     setPreviewCabinets(null);
     setPreviewCeilingWall(null);
@@ -1382,48 +1431,80 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
       resetDraft("");
       demoPromptSetRef.current = false;
     }
-    location.href = "/";
-  }, [resetDraft]);
+    try {
+      const nextUrl = stripDemoQuery(location.href);
+      if (nextUrl !== location.href) {
+        history.replaceState(history.state, "", nextUrl);
+      }
+    } catch {}
+  }, [clearDemoRevealTimers, readyPlan, st, demoActiveTurn, resetDraft]);
 
   useEffect(() => {
     if (demoAutoInitRef.current || !readyPlan) return;
     demoAutoInitRef.current = true;
     if (shouldAutoStartDemo(location.search)) {
-      setDemo(createInitialDemoState(true));
+      const initialStepIndex = parseDemoStepParam(location.search);
+      const initialTurn = demoTurnFromStepIndex(initialStepIndex);
+      demoPrevTurnRef.current = initialTurn;
+      setDemoVisualTurn(initialTurn);
+      setDemoRevealPhase("replied");
+      setDemo(createInitialDemoState(true, initialStepIndex));
     }
   }, [readyPlan]);
 
+  // Fast (~400–560ms) staged reveal when stepping forward +1 turn; instant deterministic sync on jump/prev/reset
+  useEffect(() => {
+    clearDemoRevealTimers();
+    if (!demo.active || !readyPlan) return;
+    const prevTurn = demoPrevTurnRef.current;
+    demoPrevTurnRef.current = demoActiveTurn;
+
+    const reducedMotion =
+      typeof window !== "undefined" && Boolean(window.matchMedia?.("(prefers-reduced-motion: reduce)").matches);
+    const isSequentialStep = demoActiveTurn > 0 && demoActiveTurn === prevTurn + 1;
+
+    if (!isSequentialStep || reducedMotion) {
+      setDemoVisualTurn(demoActiveTurn);
+      setDemoRevealPhase("replied");
+      return;
+    }
+
+    setDemoRevealPhase("user");
+    const tTools = setTimeout(() => setDemoRevealPhase("tools"), 160);
+    const tApply = setTimeout(() => {
+      setDemoVisualTurn(demoActiveTurn);
+      setDemoRevealPhase("applied");
+    }, 380);
+    const tReply = setTimeout(() => setDemoRevealPhase("replied"), 540);
+    demoRevealTimersRef.current = [tTools, tApply, tReply];
+    return () => clearDemoRevealTimers();
+  }, [demo.active, demoActiveTurn, readyPlan, clearDemoRevealTimers]);
+
   useEffect(() => {
     if (!demo.active || !readyPlan) return;
-    const step = getDemoStep(demo.stepIndex);
-    const act = step.action;
     if (planMenuRef.current) planMenuRef.current.open = false;
     if (prefsMenuRef.current) prefsMenuRef.current.open = false;
     setPhotoRoom(null);
-    setViewport(act.viewport);
-    setTour3d(Boolean(act.tour3d));
-    setActiveTool(act.activeTool);
-    setDrawerWide(Boolean(act.drawerWide));
-    if (act.homeSub) setHomeSub(act.homeSub);
-    if (act.styleSub) setStyleSub(act.styleSub);
-    if (act.decorSub) setDecorSub(act.decorSub);
-    if (act.budgetTab) selectTab(act.budgetTab);
-    setCutaway(act.cutaway);
-    setXray(act.xray);
-    setChatOpen(act.copilotOpen);
+    setViewport("design");
+    setTour3d(false);
+    setActiveTool(null);
+    setDrawerWide(false);
+    setCutaway(false);
+    setXray(demoVisualTurn === 4);
+    setChatOpen(false);
     setMobileSheet(null);
     setPreviewTiling(null);
     setPreviewCabinets(null);
     setPreviewCeilingWall(null);
     setPreviewLighting(null);
-    if (act.copilotSamplePrompt) {
-      resetDraft(act.copilotSamplePrompt[lang]);
+    if (demoStep?.action.copilotSamplePrompt) {
+      resetDraft(demoStep.action.copilotSamplePrompt[lang]);
       demoPromptSetRef.current = true;
     } else if (demoPromptSetRef.current) {
       resetDraft("");
       demoPromptSetRef.current = false;
     }
-  }, [demo.active, demo.stepIndex, readyPlan, lang, selectTab, resetDraft]);
+  }, [demo.active, demoVisualTurn, demoStep, readyPlan, lang, resetDraft]);
 
   const clearDemoAgentTimers = useCallback(() => {
     for (const tid of demoAgentTimersRef.current) clearTimeout(tid);
@@ -1928,6 +2009,7 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
       let brief: string | null = null;
       const urlObj = new URL(location.href);
       const aiPromptParam = urlObj.searchParams.get("aiPrompt");
+      const openChatParam = urlObj.searchParams.get("openChat");
       if (aiPromptParam && !aiPromptFiredRef.current && !shouldAutoStartDemo(location.search)) {
         aiPromptFiredRef.current = true;
         urlObj.searchParams.delete("aiPrompt");
@@ -1937,6 +2019,15 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
         } catch {}
         setChatOpen(true);
         void send(aiPromptParam, s);
+      } else if (openChatParam === "1" && !shouldAutoStartDemo(location.search)) {
+        urlObj.searchParams.delete("openChat");
+        history.replaceState(history.state, "", urlObj);
+        if (typeof window !== "undefined" && window.innerWidth <= 860) {
+          setMobileSheet("chat");
+        } else {
+          setChatOpen(true);
+        }
+        setDemoHandoverSuggestions(true);
       } else {
         try {
           brief = sessionStorage.getItem(BRIEF_KEY(id));
@@ -1978,6 +2069,7 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
         }
         const urlObj = new URL(location.href);
         const aiPromptParam = urlObj.searchParams.get("aiPrompt");
+        const openChatParam = urlObj.searchParams.get("openChat");
         if (aiPromptParam && !aiPromptFiredRef.current && !initial.home.isDemo && !shouldAutoStartDemo(location.search)) {
           aiPromptFiredRef.current = true;
           urlObj.searchParams.delete("aiPrompt");
@@ -1987,6 +2079,17 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
           } catch {}
           setChatOpen(true);
           void send(aiPromptParam, initial.state);
+          return;
+        }
+        if (openChatParam === "1" && !shouldAutoStartDemo(location.search)) {
+          urlObj.searchParams.delete("openChat");
+          history.replaceState(history.state, "", urlObj);
+          if (typeof window !== "undefined" && window.innerWidth <= 860) {
+            setMobileSheet("chat");
+          } else {
+            setChatOpen(true);
+          }
+          setDemoHandoverSuggestions(true);
           return;
         }
         let brief: string | null = null;
@@ -2462,13 +2565,15 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
   }
 
   /** One-click "▶ 用真实 AI 跑一次（克隆独立示范屋）": tries Workstream B judge-session, gracefully falls back to clone or /homes/new */
-  async function runWithRealAi() {
+  async function runWithRealAi(opts?: { openChatOnly?: boolean }) {
     if (launchingRealAi) return;
     setLaunchingRealAi(true);
     setError("");
     const activeMarket = st?.design.market ?? home?.market ?? "SG";
     const defaultPrompt = (isCn(activeMarket) ? COPILOT_CAPSULES_CN[0] : COPILOT_CAPSULES[0]).prompt[lang];
     const encodedPrompt = encodeURIComponent(defaultPrompt);
+    const nextQuery = (designId: string) =>
+      opts?.openChatOnly ? `plan=${designId}&openChat=1` : `plan=${designId}&aiPrompt=${encodedPrompt}`;
     try {
       // 1. Prefer POST /api/auth/judge-session (Workstream B one-click isolated judge workspace)
       try {
@@ -2480,10 +2585,12 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
         if (judgeRes.ok) {
           const j = (await judgeRes.json()) as { ok?: boolean; homeId?: string; designId?: string };
           if (j?.ok && j.homeId && j.designId) {
-            try {
-              sessionStorage.setItem(BRIEF_KEY(j.designId), defaultPrompt);
-            } catch {}
-            location.href = `/h/${j.homeId}?plan=${j.designId}&aiPrompt=${encodedPrompt}`;
+            if (!opts?.openChatOnly) {
+              try {
+                sessionStorage.setItem(BRIEF_KEY(j.designId), defaultPrompt);
+              } catch {}
+            }
+            location.href = `/h/${j.homeId}?${nextQuery(j.designId)}`;
             return;
           }
         }
@@ -2497,16 +2604,39 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
         if (cloneRes.ok) {
           const created = (await cloneRes.json()) as { home?: { id: string }; design?: { id: string } };
           if (created?.home?.id && created?.design?.id) {
-            try {
-              sessionStorage.setItem(BRIEF_KEY(created.design.id), defaultPrompt);
-            } catch {}
-            location.href = `/h/${created.home.id}?plan=${created.design.id}&aiPrompt=${encodedPrompt}`;
+            if (!opts?.openChatOnly) {
+              try {
+                sessionStorage.setItem(BRIEF_KEY(created.design.id), defaultPrompt);
+              } catch {}
+            }
+            location.href = `/h/${created.home.id}?${nextQuery(created.design.id)}`;
             return;
           }
         }
       }
 
-      // 3. Final fallback to /homes/new with current template
+      // 3. Fallback: if openChatOnly takeover, exit demo locally preserving full constructed state
+      if (opts?.openChatOnly) {
+        if (readyPlan && st) {
+          setPreservedDemoDesign(buildConversationalDemoState(readyPlan, st.design, 5).design);
+        }
+        setDemo(createInitialDemoState(false, -1));
+        setXray(false);
+        setShowFengshuiOverlay(false);
+        setDemoHandoverSuggestions(true);
+        if (typeof window !== "undefined" && window.innerWidth <= 860) {
+          setMobileSheet("chat");
+        } else {
+          setChatOpen(true);
+        }
+        try {
+          history.replaceState(history.state, "", stripDemoQuery(location.href));
+        } catch {}
+        setLaunchingRealAi(false);
+        return;
+      }
+
+      // 4. Final fallback to /homes/new with current template
       const tpl = st?.design.floorplanId ?? "sg-hdb-4rm";
       location.href = `/homes/new?template=${encodeURIComponent(tpl)}`;
     } catch (e) {
@@ -2514,6 +2644,37 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
       setLaunchingRealAi(false);
     }
   }
+
+  /**
+   * "立即接管真 AI 副驾":
+   * - On editable workspaces: exits scripted demo in-place, preserves full constructed showroom state,
+   *   opens the real AI Chat Drawer (/api/designs/[id]/chat), and pre-populates 3 follow-up chips.
+   * - On official read-only demo home: clones into an editable judge workspace and opens the real AI Chat Drawer with 3 follow-up chips.
+   */
+  const takeOverRealAi = useCallback(() => {
+    if (!home?.isDemo) {
+      clearDemoRevealTimers();
+      if (readyPlan && st) {
+        setPreservedDemoDesign(buildConversationalDemoState(readyPlan, st.design, 5).design);
+      }
+      setDemo(createInitialDemoState(false, -1));
+      setDemoVisualTurn(0);
+      setDemoRevealPhase("replied");
+      setXray(false);
+      setShowFengshuiOverlay(false);
+      setDemoHandoverSuggestions(true);
+      if (typeof window !== "undefined" && window.innerWidth <= 860) {
+        setMobileSheet("chat");
+      } else {
+        setChatOpen(true);
+      }
+      try {
+        history.replaceState(history.state, "", stripDemoQuery(location.href));
+      } catch {}
+      return;
+    }
+    void runWithRealAi({ openChatOnly: true });
+  }, [home?.isDemo, clearDemoRevealTimers, readyPlan, st]);
 
   const refresh = useCallback(async (id: string) => {
     const res = await fetch(`/api/designs/${id}`);
@@ -3086,6 +3247,51 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
         )}
         {error && <div className="chat-error" role="alert">{/LLM_API_KEY/.test(error) ? t("noKey") : error}</div>}
       </div>
+      {/* Pre-populated follow-up suggestion chips after taking over real AI from ?demo=1 */}
+      {!demo.active && demoHandoverSuggestions && !pending && (
+        <div className="demo-handover-chips-bar" data-testid="demo-handover-suggestions">
+          <div className="demo-handover-chips-head">
+            <span>
+              ✨{" "}
+              {lang === "en"
+                ? "You're now on Real AI Copilot — try a follow-up prompt:"
+                : lang === "ja"
+                  ? "実AIコパイロットへ切替完了 — 続けて質問できます："
+                  : lang === "zh-Hant"
+                    ? "已接管真實 AI 副駕（已保留滿配方案），點一下即可繼續提問："
+                    : "已接管真实 AI 副驾（已保留满配方案），点一下即可继续自由改造："}
+            </span>
+            <button
+              type="button"
+              className="demo-handover-chips-close"
+              onClick={() => setDemoHandoverSuggestions(false)}
+              aria-label="close"
+            >
+              ×
+            </button>
+          </div>
+          <div className="demo-handover-chips-list">
+            {DEMO_HANDOVER_SUGGESTIONS.map((s) => (
+              <button
+                key={s.id}
+                type="button"
+                className="demo-handover-suggestion-chip"
+                data-testid={`demo-handover-chip-${s.id}`}
+                onClick={() => {
+                  setDemoHandoverSuggestions(false);
+                  if (locked) {
+                    resetDraft(s.prompt[lang]);
+                  } else {
+                    void send(s.prompt[lang]);
+                  }
+                }}
+              >
+                {s.label[lang]}
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
       {/* Interactive Read-Only Demo Replay Commands + High-Contrast "Run with Real AI" CTA */}
       {demo.active && (
         <div className="demo-agent-cmd-bar" data-testid="demo-agent-commands">
@@ -4514,8 +4720,8 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
                     showFengshuiOverlay={showFengshuiOverlay && (viewport === "design" || viewport === "plan")}
                     activeFengshuiFindingId={activeFengshuiFindingId}
                     demoActive={demo.active}
-                    demoStepKey={demoStep?.id}
-                    demoCameraTarget={demoStep?.cameraTarget ?? null}
+                    demoStepKey={demo.active ? (demoStep ? demoStep.id : DEMO_BARE_SHELL_META.id) : undefined}
+                    demoCameraTarget={demo.active ? (demoStep ? demoStep.cameraTarget : DEMO_BARE_SHELL_META.cameraTarget) : null}
                     demoAnimation={demoAnim}
                   />
                 </SceneBoundary>
@@ -4562,29 +4768,11 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
               </div>
             )}
 
-            {/* Demo Mode Step 8 Completion Action Strip: Real AI CTA + Reverse-UGC + S3 Popularity Award Funnel */}
-            {demo.active && readyPlan && demoStep?.stepNumber === 8 && (
+            {/* Demo Mode Turn 5 Completion Action Strip: Real AI CTA + Reverse-UGC + S3 Popularity Award Funnel */}
+            {demo.active && readyPlan && demoStep?.stepNumber === 5 && (
               <div
                 data-testid="demo-completion-bar"
-                style={{
-                  position: "absolute",
-                  top: "14px",
-                  left: "50%",
-                  transform: "translateX(-50%)",
-                  zIndex: 28,
-                  maxWidth: "min(760px, calc(100% - 28px))",
-                  background: "rgba(255, 255, 255, 0.96)",
-                  backdropFilter: "blur(10px)",
-                  border: "1px solid #DBEAFE",
-                  borderRadius: "14px",
-                  padding: "10px 14px",
-                  boxShadow: "0 10px 28px rgba(15, 23, 42, 0.12)",
-                  display: "flex",
-                  flexWrap: "wrap",
-                  alignItems: "center",
-                  justifyContent: "center",
-                  gap: "8px 10px",
-                }}
+                className="demo-completion-strip"
               >
                 <button
                   type="button"
@@ -4592,12 +4780,12 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
                   data-testid="demo-completion-real-ai-btn"
                   onClick={() => void runWithRealAi()}
                   style={{
-                    padding: "7px 14px",
+                    padding: "6px 12px",
                     borderRadius: "999px",
                     border: "none",
                     background: "#2563EB",
                     color: "#FFFFFF",
-                    fontSize: "12.5px",
+                    fontSize: "12px",
                     fontWeight: 700,
                     cursor: launchingRealAi ? "wait" : "pointer",
                     boxShadow: "0 2px 8px rgba(37, 99, 235, 0.28)",
@@ -4614,12 +4802,12 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
                     display: "inline-flex",
                     alignItems: "center",
                     gap: "5px",
-                    padding: "6px 12px",
+                    padding: "5px 10px",
                     borderRadius: "999px",
                     border: "1px solid #BFDBFE",
                     background: "#EFF6FF",
                     color: "#1D4ED8",
-                    fontSize: "12px",
+                    fontSize: "11.5px",
                     fontWeight: 600,
                     textDecoration: "none",
                   }}
@@ -4635,12 +4823,12 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
                     display: "inline-flex",
                     alignItems: "center",
                     gap: "5px",
-                    padding: "6px 12px",
+                    padding: "5px 10px",
                     borderRadius: "999px",
                     border: "1px solid #E2E8F0",
                     background: "#FFFFFF",
                     color: "#111827",
-                    fontSize: "12px",
+                    fontSize: "11.5px",
                     fontWeight: 600,
                     textDecoration: "none",
                   }}
@@ -4651,20 +4839,30 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
               </div>
             )}
 
-            {/* Demo Mode: Floating Interactive Guided Product Tour Director */}
+            {/* Demo Mode: 5-Turn AI Conversational Demo Dock */}
             {demo.active && readyPlan && (
               <DemoDirector
                 lang={lang}
                 stepIndex={demo.stepIndex}
                 playing={demo.playing}
+                revealPhase={demoRevealPhase}
+                metrics={demoConvState?.metrics ?? null}
+                zhihuVars={demoZhihuVars}
+                designId={design.id}
                 withCopilot={chatOpen}
                 isStepReady={Boolean(readyPlan)}
                 liveStatusText={demoLiveStatusText}
+                onTakeOverRealAi={takeOverRealAi}
                 onSkipToRealAi={() => void runWithRealAi()}
                 launchingRealAi={launchingRealAi}
+                onOpenBudgetDrawer={() => {
+                  setActiveTool("budget");
+                  selectTab("plan");
+                }}
                 onPrev={() => setDemo((s) => prevDemoStep(s))}
                 onNext={() => setDemo((s) => nextDemoStep(s))}
                 onJump={(idx) => setDemo((s) => jumpToDemoStep(s, idx))}
+                onResetBare={() => setDemo((s) => resetDemoToBareShell(s))}
                 onTogglePlay={() => setDemo((s) => toggleDemoPlay(s))}
                 onExit={exitDemo}
               />
@@ -4853,8 +5051,8 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
           {issueCount > 0 && <i className={`wb-rail-dot ${riskCount > 0 ? "risk" : "warn"}`} aria-hidden="true" />}
         </button>
       </nav>
-      {/* Demo Mode: Non-blocking DOM-anchored spotlight ring & floating pointer coachmark */}
-      {demo.active && readyPlan && demoStep && (
+      {/* Demo Mode: Non-blocking DOM-anchored spotlight ring (only when an explicit inspector drawer is open) */}
+      {demo.active && readyPlan && demoStep && activeTool && (
         <DemoSpotlight
           active={demo.active}
           targetKey={demoStep.action.domTarget}
