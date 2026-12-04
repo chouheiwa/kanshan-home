@@ -105,23 +105,21 @@ export async function assertDesignAccess(req: Request, designId: string, mode: "
 /**
  * 供私有页面（/h/[id] 与 /d/[id]）在 SSR 阶段区分：
  * - "ok"：允许访问（官方示范屋或已登录本人私有屋）；
- * - "login_required"：非示范私有房屋且当前未登录 -> 引导跳转 /login?next=...；
- * - "missing"：不存在或已登录但非本人私有 -> 展示 404 / missing 防止枚举。
+ * - "login_required"：未登录且非官方示范屋（无论 ID 是否存在，统一要求登录以消除私有房屋 ID 存在性枚举侧信道）；
+ * - "missing"：已登录但房屋不存在或非本人私有 -> 展示 404 / missing 防止越权探测。
  */
 export async function classifyHomePageAccess(req: Request, homeId: string): Promise<"ok" | "missing" | "login_required"> {
   const home = await loadHome(homeId);
-  if (!home) return "missing";
-  if (home.isDemo) return "ok";
+  if (home?.isDemo) return "ok";
 
   const authUser = resolveAuthSession(req);
   if (!authUser) return "login_required";
-  if (home.userId && authUser.id === home.userId) return "ok";
+  if (home && home.userId && authUser.id === home.userId) return "ok";
   return "missing";
 }
 
 export async function classifyDesignPageAccess(req: Request, designId: string): Promise<"ok" | "missing" | "login_required"> {
   const d = await loadDesign(designId);
-  if (!d) return "missing";
-  if (!d.homeId) return resolveAuthSession(req) ? "missing" : "login_required";
+  if (!d || !d.homeId) return resolveAuthSession(req) ? "missing" : "login_required";
   return classifyHomePageAccess(req, d.homeId);
 }

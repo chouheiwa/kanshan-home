@@ -1154,7 +1154,7 @@ picture.kanshan { display: contents; }
   background: var(--panel); padding: 3px 10px 3px 4px; min-height: 36px;
 }
 .auth-avatar {
-  width: 26px; height: 26px; border-radius: 50%;
+  width: 26px; height: 26px; border-radius: 50%; flex: none;
   background: var(--brand); color: #fff; font-size: 12px; font-weight: 600;
   display: inline-flex; align-items: center; justify-content: center;
   flex-shrink: 0;
@@ -1166,6 +1166,7 @@ picture.kanshan { display: contents; }
 .auth-logout {
   border: 0; background: transparent; color: var(--muted);
   font-size: 12px; padding: 2px 4px; border-radius: 6px;
+  white-space: nowrap; flex: none; cursor: pointer;
 }
 .auth-logout:hover { color: var(--risk); background: var(--risk-bg); }
 
@@ -1414,6 +1415,12 @@ picture.kanshan { display: contents; }
   line-height: 1.48;
   text-align: center;
   color: #64748b;
+}
+.login-zhihu-dev-diag {
+  line-height: 1.45;
+  text-align: center;
+  color: #94a3b8;
+  word-break: break-word;
 }
 .login-zhihu-upgrade-hint {
   margin: 0;
@@ -3262,18 +3269,18 @@ picture.kanshan { display: contents; }
 }
 .kh-nav-inner {
   height: 100%;
-  max-width: 1280px;
+  max-width: 1380px;
   margin: 0 auto;
-  padding: 0 clamp(16px, 3vw, 32px);
+  padding: 0 clamp(14px, 2vw, 28px);
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 16px;
+  gap: 12px;
 }
 .kh-nav-left {
   display: flex;
   align-items: center;
-  gap: 28px;
+  gap: clamp(14px, 1.8vw, 24px);
   min-width: 0;
 }
 .kh-brand-wrap {
@@ -3287,14 +3294,16 @@ picture.kanshan { display: contents; }
   font-weight: 700;
   letter-spacing: -0.02em;
   color: var(--ink);
+  white-space: nowrap;
 }
 .kh-nav-links {
   display: flex;
   align-items: center;
-  gap: 22px;
+  gap: clamp(12px, 1.4vw, 20px);
+  min-width: 0;
 }
 .kh-nav-links a {
-  font-size: 14px;
+  font-size: 13.5px;
   font-weight: 500;
   color: var(--ink-2);
   white-space: nowrap;
@@ -3306,8 +3315,29 @@ picture.kanshan { display: contents; }
 .kh-nav-right {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
   flex: none;
+}
+@media (max-width: 1340px) {
+  .kh-nav-left {
+    gap: 14px;
+  }
+  .kh-nav-links {
+    gap: 11px;
+  }
+  .kh-nav-links a {
+    font-size: 13px;
+  }
+  .kh-nav-right {
+    gap: 6px;
+  }
+  .kh-nav .account-user-label {
+    max-width: 72px;
+  }
+  .kh-nav .kh-factory-pill {
+    padding: 4px 8px;
+    font-size: 12px;
+  }
 }
 
 .kh-main {
@@ -11511,7 +11541,7 @@ picture.kanshan { display: contents; }
   font-size: 11px;
 }
 .account-user-label {
-  max-width: 110px;
+  max-width: 88px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -12300,7 +12330,7 @@ picture.kanshan { display: contents; }
   overflow: hidden;
 }
 
-.fp-topbar {
+.fp-hud .fp-topbar {
   position: absolute;
   top: 14px;
   left: 50%;
@@ -12563,7 +12593,7 @@ picture.kanshan { display: contents; }
 }
 
 @media (max-width: 640px) {
-  .fp-topbar {
+  .fp-hud .fp-topbar {
     top: 10px;
     padding: 5px 8px;
     gap: 6px;
@@ -15829,6 +15859,18 @@ picture.kanshan { display: contents; }
   background: rgba(255, 255, 255, 0.08);
   border-color: rgba(255, 255, 255, 0.18);
   color: #F8FAFC;
+}
+
+.kh-nav.kh-nav-cinema.is-dark-glass .account-judge-badge {
+  color: #7DD3FC;
+  background: rgba(56, 189, 248, 0.18);
+  border: 1px solid rgba(56, 189, 248, 0.35);
+}
+
+.kh-nav.kh-nav-cinema.is-dark-glass .account-judge-badge:hover {
+  color: #BAE6FD;
+  background: rgba(56, 189, 248, 0.28);
+  border-color: rgba(125, 211, 252, 0.55);
 }
 
 .kh-nav.kh-nav-cinema.is-dark-glass .auth-logout {

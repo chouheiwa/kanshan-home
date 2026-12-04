@@ -5,10 +5,13 @@
 // 2B Foshan Factory: Full username/password login, 2B factory registration & 4-role demo quick-fill
 import { useEffect, useState, type FormEvent } from "react";
 import type { AuthUser } from "@/lib/auth";
+import { authCopy, localizeAuthApiError, resolveLoginNotice } from "@/lib/authI18n";
 import type { FactoryRole } from "@/lib/factoryAuth";
 import type { Lang } from "@/lib/home/types";
 import { KanshanMascot } from "./KanshanMascot";
 import { Brand, LangSwitch, useLang } from "./ui";
+
+const IS_DEV_ENV = process.env.NODE_ENV !== "production";
 
 const isJudgeAccount = (u: Pick<AuthUser, "username"> | null | undefined): boolean =>
   Boolean(u && /^judge_[a-f0-9]{8}$/i.test(u.username));
@@ -55,10 +58,10 @@ const COPY = {
     ja: "知乎アカウントでログイン",
   },
   zhihuPendingBadge: {
-    en: "Pending OAuth Keys",
-    "zh-Hans": "待接入凭证",
-    "zh-Hant": "待接入憑證",
-    ja: "認証キー待ち",
+    en: "Unavailable",
+    "zh-Hans": "暂未开放",
+    "zh-Hant": "暫未開放",
+    ja: "準備中",
   },
   zhihuReadySub: {
     en: "Official Zhihu OAuth 2.0 real-name sign-in · Cloud sync for all your 3D homes & plans",
@@ -67,16 +70,28 @@ const COPY = {
     ja: "知乎公式 OAuth 2.0 実名ログイン・すべての住まいと 3D プランをクラウド同期",
   },
   zhihuPendingSub: {
-    en: "Zhihu OAuth pending official credentials (ZHIHU_OAUTH_CLIENT_ID / SECRET) — activates automatically once configured",
-    "zh-Hans": "知乎 OAuth 待配置官方凭证（ZHIHU_OAUTH_CLIENT_ID / SECRET）",
-    "zh-Hant": "知乎 OAuth 待設定官方憑證（ZHIHU_OAUTH_CLIENT_ID / SECRET）",
-    ja: "知乎 OAuth 公式認証情報（ZHIHU_OAUTH_CLIENT_ID / SECRET）の設定待ちです",
+    en: "Zhihu sign-in is not enabled yet. You can preview the 3D official demo in read-only mode below.",
+    "zh-Hans": "知乎登录暂未开放，可先只读体验 3D 示范屋。",
+    "zh-Hant": "知乎登入暫未開放，可先唯讀體驗 3D 示範屋。",
+    ja: "知乎ログインは現在準備中です。公式 3D モデルルームは閲覧専用で体験できます。",
   },
   zhihuUnconfiguredNotice: {
-    en: "Zhihu OAuth credentials (ZHIHU_OAUTH_CLIENT_ID / SECRET) are not configured on this server yet. You can preview the official demo in read-only mode below.",
-    "zh-Hans": "当前环境尚未配置知乎官方 OAuth 凭证（ZHIHU_OAUTH_CLIENT_ID / SECRET）。配置完成后即可使用知乎账号登录，或先只读浏览官方示范屋。",
-    "zh-Hant": "目前環境尚未設定知乎官方 OAuth 憑證（ZHIHU_OAUTH_CLIENT_ID / SECRET）。設定完成後即可使用知乎帳號登入，或先唯讀瀏覽官方示範屋。",
-    ja: "この環境では知乎 OAuth 認証情報（ZHIHU_OAUTH_CLIENT_ID / SECRET）が未設定です。公式デモは閲覧専用でご覧いただけます。",
+    en: "Zhihu sign-in is not enabled on this server yet. You can explore the official 3D demo in read-only mode below.",
+    "zh-Hans": "知乎登录暂未开放，可先只读体验下方 3D 官方示范屋。",
+    "zh-Hant": "知乎登入暫未開放，可先唯讀體驗下方 3D 官方示範屋。",
+    ja: "この環境では知乎ログインはまだ公開されていません。公式 3D モデルルームは閲覧専用で体験できます。",
+  },
+  sessionExpiredNotice: {
+    en: "Your session has expired. Please sign in again to continue.",
+    "zh-Hans": "登录状态已过期，请重新登录以继续。",
+    "zh-Hant": "登入狀態已過期，請重新登入以繼續。",
+    ja: "セッションの有効期限が切れました。再度ログインしてください。",
+  },
+  genericErrorNotice: {
+    en: "Please sign in again to continue.",
+    "zh-Hans": "请重新登录以继续。",
+    "zh-Hant": "請重新登入以繼續。",
+    ja: "続行するには再度ログインしてください。",
   },
   zhihuErrorNotice: {
     en: "Zhihu OAuth sign-in did not complete (account verification or authorization expired). Please retry signing in with a verified Zhihu account.",
@@ -171,10 +186,10 @@ const COPY = {
     ja: "知乎アカウント連携で設計を永久保存",
   },
   judgeUpgradePending: {
-    en: "Zhihu OAuth binding activates automatically once official credentials (ZHIHU_OAUTH_CLIENT_ID / SECRET) are configured.",
-    "zh-Hans": "知乎 OAuth 待配置官方凭证（ZHIHU_OAUTH_CLIENT_ID / SECRET），配置后可一键绑定并同步方案。",
-    "zh-Hant": "知乎 OAuth 待設定官方憑證（ZHIHU_OAUTH_CLIENT_ID / SECRET），設定後可一鍵綁定並同步方案。",
-    ja: "知乎公式 OAuth 認証情報（ZHIHU_OAUTH_CLIENT_ID / SECRET）の設定後、連携して設計を同期できます。",
+    en: "Zhihu account binding is not enabled on this server yet.",
+    "zh-Hans": "知乎账号绑定暂未开放，开放后可一键绑定并同步当前方案。",
+    "zh-Hant": "知乎帳號綁定暫未開放，開放後可一鍵綁定並同步目前方案。",
+    ja: "知乎アカウント連携は現在準備中です。公開後にワンクリックで設計を同期できます。",
   },
 } as const;
 
@@ -268,43 +283,34 @@ export default function LoginPage({
   // Zhihu OAuth live configuration status (probed from /api/auth/zhihu/status)
   const [zhihuOAuthReady, setZhihuOAuthReady] = useState(false);
   const [zhihuStatusChecked, setZhihuStatusChecked] = useState(false);
-  const [zhihuParamNotice, setZhihuParamNotice] = useState<"unconfigured" | "error" | null>(() => {
-    if (initialZhihuOAuth === "unconfigured") return "unconfigured";
-    if (initialZhihuOAuth || initialErrorParam) return "error";
-    return null;
-  });
-  const [zhihuReason, setZhihuReason] = useState<string>("");
+  const [zhihuMissingEnv, setZhihuMissingEnv] = useState<string[]>([]);
+  const [noticeDismissed, setNoticeDismissed] = useState(false);
 
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
 
   useEffect(() => {
-    try {
-      const sp = new URLSearchParams(window.location.search);
-      const r = sp.get("reason") ?? "";
-      if (r) setZhihuReason(r);
-      const zo = sp.get("zhihu_oauth");
-      if (zo === "unconfigured") setZhihuParamNotice("unconfigured");
-      else if (zo === "error") setZhihuParamNotice("error");
-    } catch {
-      // ignore URL parsing errors
-    }
-  }, []);
-
-  useEffect(() => {
     let live = true;
     fetch("/api/auth/zhihu/status", { cache: "no-store" })
       .then((r) => (r.ok ? r.json() : null))
-      .then((j: { configured?: boolean; enabled?: boolean } | null) => {
+      .then((j: { configured?: boolean; enabled?: boolean; missingEnv?: unknown } | null) => {
         if (!live) return;
         setZhihuStatusChecked(true);
         if (j && (j.configured === true || j.enabled === true)) {
           setZhihuOAuthReady(true);
         }
+        setZhihuMissingEnv(
+          Array.isArray(j?.missingEnv)
+            ? j.missingEnv.filter((x): x is string => typeof x === "string" && x.trim().length > 0)
+            : [],
+        );
       })
       .catch(() => {
-        if (live) setZhihuStatusChecked(true);
+        if (live) {
+          setZhihuStatusChecked(true);
+          setZhihuMissingEnv([]);
+        }
       });
     return () => {
       live = false;
@@ -327,14 +333,18 @@ export default function LoginPage({
           requireFactory: true,
         }),
       });
-      const data = await res.json().catch(() => ({}));
+      const data = (await res.json().catch(() => ({}))) as {
+        error?: string;
+        code?: string;
+        factory?: unknown;
+      };
       if (!res.ok) {
-        setError(typeof data.error === "string" ? data.error : c("errGeneric"));
+        setError(localizeAuthApiError(data.code, data.error, lang as Lang, c("errGeneric")));
         return;
       }
       if (!data.factory) {
         await fetch("/api/auth/logout", { method: "POST" }).catch(() => {});
-        setError(c("notFactoryMember"));
+        setError(localizeAuthApiError("FACTORY_REQUIRED", null, lang as Lang, c("notFactoryMember")));
         return;
       }
       location.href = nextPath && nextPath !== "/" ? nextPath : "/factory";
@@ -367,9 +377,12 @@ export default function LoginPage({
           remember: true,
         }),
       });
-      const data = await res.json().catch(() => ({}));
+      const data = (await res.json().catch(() => ({}))) as {
+        error?: string;
+        code?: string;
+      };
       if (!res.ok) {
-        setError(typeof data.error === "string" ? data.error : c("errGeneric"));
+        setError(localizeAuthApiError(data.code, data.error, lang as Lang, c("errGeneric")));
         return;
       }
       location.href = "/factory";
@@ -402,26 +415,37 @@ export default function LoginPage({
 
   const zhihuStartHref = `/api/auth/zhihu/start?next=${encodeURIComponent(nextPath || "/")}`;
 
-  const zhihuErrorText =
-    zhihuReason === "account_unverified"
-      ? c("zhihuUnverifiedNotice")
-      : zhihuReason === "invalid_state"
-        ? c("zhihuStateNotice")
-        : zhihuReason === "access_denied"
-          ? c("zhihuDeniedNotice")
-          : c("zhihuErrorNotice");
+  const resolvedQueryNotice = noticeDismissed
+    ? { kind: "none" as const, severity: "info" as const, isZhihuOAuth: false }
+    : resolveLoginNotice({
+        zhihuOAuth: initialZhihuOAuth,
+        errorParam: initialErrorParam,
+        reason: initialReason,
+      });
 
-  const activeNotice =
-    notice ||
-    (zhihuParamNotice === "unconfigured"
+  const queryNoticeText =
+    resolvedQueryNotice.kind === "zhihu_unconfigured"
       ? c("zhihuUnconfiguredNotice")
-      : zhihuParamNotice === "error"
-        ? zhihuErrorText
-        : initialReason === "private"
-          ? c("privatePlanNotice")
-          : initialReason === "auth_required"
-            ? c("authRequiredNotice")
-            : "");
+      : resolvedQueryNotice.kind === "zhihu_account_unverified"
+        ? c("zhihuUnverifiedNotice")
+        : resolvedQueryNotice.kind === "zhihu_invalid_state"
+          ? c("zhihuStateNotice")
+          : resolvedQueryNotice.kind === "zhihu_access_denied"
+            ? c("zhihuDeniedNotice")
+            : resolvedQueryNotice.kind === "zhihu_error"
+              ? c("zhihuErrorNotice")
+              : resolvedQueryNotice.kind === "session_expired"
+                ? c("sessionExpiredNotice")
+                : resolvedQueryNotice.kind === "private"
+                  ? c("privatePlanNotice")
+                  : resolvedQueryNotice.kind === "auth_required"
+                    ? c("authRequiredNotice")
+                    : resolvedQueryNotice.kind === "generic_error"
+                      ? c("genericErrorNotice")
+                      : "";
+
+  const activeNotice = notice || queryNoticeText;
+  const activeNoticeIsError = !notice && resolvedQueryNotice.severity === "error";
 
   return (
     <div className="login-page">
@@ -508,7 +532,7 @@ export default function LoginPage({
                 role="tab"
                 aria-selected={role === "factory"}
                 data-testid="login-tab-factory"
-                onClick={() => { setRole("factory"); setError(""); setNotice(""); setZhihuParamNotice(null); }}
+                onClick={() => { setRole("factory"); setError(""); setNotice(""); setNoticeDismissed(true); }}
               >
                 {c("roleFactory")}
               </button>
@@ -559,9 +583,13 @@ export default function LoginPage({
 
                   {activeNotice && (
                     <p
-                      className={`login-alert ${zhihuParamNotice === "error" ? "error" : "info"}`}
-                      role={zhihuParamNotice === "error" ? "alert" : "status"}
-                      data-testid={zhihuParamNotice ? "zhihu-oauth-notice" : undefined}
+                      className={`login-alert ${activeNoticeIsError ? "error" : "info"}`}
+                      role={activeNoticeIsError ? "alert" : "status"}
+                      data-testid={
+                        !notice && resolvedQueryNotice.isZhihuOAuth
+                          ? "zhihu-oauth-notice"
+                          : "login-query-notice"
+                      }
                     >
                       {activeNotice}
                     </p>
@@ -598,6 +626,11 @@ export default function LoginPage({
                     <span className="muted tiny login-zhihu-sub" data-testid="login-zhihu-subtitle">
                       {zhihuOAuthReady ? c("zhihuReadySub") : c("zhihuPendingSub")}
                     </span>
+                    {!zhihuOAuthReady && IS_DEV_ENV && zhihuMissingEnv.length > 0 && (
+                      <span className="muted tiny login-zhihu-dev-diag" data-testid="login-zhihu-dev-missing">
+                        {authCopy("zhihuDevMissingPrefix", lang as Lang)} <code>{zhihuMissingEnv.join(", ")}</code>
+                      </span>
+                    )}
                   </div>
 
                   <div className="login-helper">
@@ -614,7 +647,7 @@ export default function LoginPage({
                         setRole("factory");
                         setError("");
                         setNotice("");
-                        setZhihuParamNotice(null);
+                        setNoticeDismissed(true);
                       }}
                     >
                       {c("factorySwitchLink")}

@@ -42,7 +42,7 @@ export default async function Page({
     if (requestedPlan) qs.set("plan", requestedPlan);
     if (sp.demo) qs.set("demo", sp.demo);
     const currentPath = `/h/${id}${qs.toString() ? `?${qs.toString()}` : ""}`;
-    redirect(`/login?next=${encodeURIComponent(currentPath)}&reason=private`);
+    redirect(`/login?next=${encodeURIComponent(currentPath)}&reason=auth_required`);
   }
   if (access === "missing") {
     const initial: StudioInitialData = { missing: true, fpList, catalog: CATALOG, markets: MARKETS };

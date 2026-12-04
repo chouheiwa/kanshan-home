@@ -10,9 +10,13 @@ import {
   useState,
   type ReactNode,
 } from "react";
+import { useLang } from "@/components/home/ui";
 import type { AnonQuotasSnapshot } from "@/lib/anonQuota";
 import type { AuthUser } from "@/lib/auth";
+import { authCopy } from "@/lib/authI18n";
+import { consumeAuthIntent, type PendingAuthIntent } from "@/lib/authIntent";
 import type { FactoryRole } from "@/lib/factoryAuth";
+import type { Lang } from "@/lib/home/types";
 import { AuthModal } from "./AuthModal";
 
 export type AuthFactorySummary = {
@@ -29,6 +33,8 @@ export type AuthSuccessMeta = {
 export type AuthModalOptions = {
   reason?: string;
   actionLabel?: string;
+  intent?: string;
+  draftText?: string;
   quotaKey?: string;
   limit?: number;
   used?: number;
@@ -47,6 +53,8 @@ export type AuthContextValue = {
   factory: AuthFactorySummary | null;
   quotas: AnonQuotasSnapshot | null;
   loading: boolean;
+  resumedIntent: PendingAuthIntent | null;
+  clearResumedIntent: () => void;
   refreshAuth: () => Promise<AuthUser | null>;
   logout: (opts?: { onAfterLogout?: () => void | Promise<void> }) => Promise<void>;
   openAuthModal: (opts?: AuthModalOptions) => void;
@@ -58,6 +66,8 @@ export type AuthContextValue = {
     opts: {
       reason?: string;
       actionLabel?: string;
+      intent?: string;
+      draftText?: string;
       homeId?: string;
       onAuthed: (user: AuthUser, meta?: AuthSuccessMeta) => void | Promise<void>;
     },
@@ -73,6 +83,8 @@ const FALLBACK_AUTH: AuthContextValue = {
   factory: null,
   quotas: null,
   loading: false,
+  resumedIntent: null,
+  clearResumedIntent: () => {},
   refreshAuth: async () => null,
   logout: async () => {},
   openAuthModal: () => {},
@@ -86,13 +98,26 @@ export function useAuth(): AuthContextValue {
   return useContext(AuthContext) ?? FALLBACK_AUTH;
 }
 
+/** Validate ?claimed=N query value (strict integer within reasonable bounds [1, 50]). */
+export function parseClaimedCount(raw: string | null | undefined): number | null {
+  if (!raw || !/^\d+$/.test(raw.trim())) return null;
+  const n = Number(raw.trim());
+  if (!Number.isInteger(n) || n < 1 || n > 50) return null;
+  return n;
+}
+
 export function AuthProvider({ children }: { children: ReactNode }) {
+  const [lang] = useLang();
+  const langRef = useRef<Lang>(lang);
+  langRef.current = lang;
+
   const [user, setUser] = useState<AuthUser | null>(null);
   const [isJudge, setIsJudge] = useState(false);
   const [factory, setFactory] = useState<AuthFactorySummary | null>(null);
   const [quotas, setQuotas] = useState<AnonQuotasSnapshot | null>(null);
   const [loading, setLoading] = useState(true);
   const [modalOpts, setModalOpts] = useState<AuthModalOptions | null>(null);
+  const [resumedIntent, setResumedIntent] = useState<PendingAuthIntent | null>(null);
   const [toast, setToast] = useState<string | null>(null);
   const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const userRef = useRef<AuthUser | null>(null);
@@ -105,6 +130,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       setToast(null);
       toastTimerRef.current = null;
     }, 4500);
+  }, []);
+
+  const clearResumedIntent = useCallback(() => {
+    setResumedIntent(null);
   }, []);
 
   const refreshAuth = useCallback(async (): Promise<AuthUser | null> => {
@@ -140,20 +169,52 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, []);
 
   useEffect(() => {
-    void refreshAuth();
-    // Detect ?claimed=N query param from Zhihu OAuth callback and display toast cleanly
-    try {
-      const url = new URL(window.location.href);
-      const claimed = Number(url.searchParams.get("claimed"));
-      if (Number.isFinite(claimed) && claimed > 0) {
-        showToast(`已自动将你此前体验的 ${claimed} 套房屋方案同步至当前账号。`);
-        url.searchParams.delete("claimed");
-        window.history.replaceState({}, "", `${url.pathname}${url.search}${url.hash}`);
+    let cancelled = false;
+    void (async () => {
+      const nextUser = await refreshAuth();
+      if (cancelled) return;
+
+      let showedClaimToast = false;
+      // Only consume ?claimed=N and show sync toast AFTER confirming authenticated user (P1-5).
+      // When unauthenticated, strip the query param silently and NEVER display a fake success toast.
+      try {
+        const url = new URL(window.location.href);
+        if (url.searchParams.has("claimed")) {
+          const claimed = parseClaimedCount(url.searchParams.get("claimed"));
+          url.searchParams.delete("claimed");
+          window.history.replaceState({}, "", `${url.pathname}${url.search}${url.hash}`);
+          if (nextUser !== null && claimed !== null) {
+            showToast(authCopy("claimedToast", langRef.current, { n: claimed }));
+            showedClaimToast = true;
+          }
+        }
+      } catch {
+        // ignore URL parsing errors
       }
-    } catch {
-      // ignore URL parsing errors
-    }
+
+      // Restore pending OAuth intent / draft after returning authenticated (P1-3).
+      if (nextUser !== null) {
+        try {
+          const currentPath = `${window.location.pathname}${window.location.search}`;
+          const intent = consumeAuthIntent(currentPath);
+          if (intent) {
+            setResumedIntent(intent);
+            if (!showedClaimToast) {
+              if (intent.actionLabel) {
+                showToast(authCopy("resumedIntentToast", langRef.current, { action: intent.actionLabel }));
+              } else if (intent.draftText) {
+                showToast(authCopy("resumedDraftToast", langRef.current));
+              }
+            }
+          }
+        } catch {
+          // ignore storage errors
+        }
+      }
+    })();
+
     return () => {
+      cancelled = true;
       if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
     };
   }, [refreshAuth, showToast]);
@@ -164,6 +225,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       setUser(null);
       setIsJudge(false);
       setFactory(null);
+      setResumedIntent(null);
       await refreshAuth();
       if (opts?.onAfterLogout) {
         await opts.onAfterLogout();
@@ -200,6 +262,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       opts: {
         reason?: string;
         actionLabel?: string;
+        intent?: string;
+        draftText?: string;
         homeId?: string;
         onAuthed: (user: AuthUser, meta?: AuthSuccessMeta) => void | Promise<void>;
       },
@@ -209,6 +273,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       setModalOpts({
         reason: serverReason ?? opts.reason,
         actionLabel: opts.actionLabel,
+        intent: opts.intent,
+        draftText: opts.draftText,
         homeId: opts.homeId,
         quotaKey: typeof data.quotaKey === "string" ? data.quotaKey : undefined,
         limit: typeof data.limit === "number" ? data.limit : undefined,
@@ -220,24 +286,6 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     [],
   );
 
-  const handleModalSuccess = useCallback(
-    async (payload: { user: AuthUser; claimedHomesCount?: number; homeId?: string; designId?: string }) => {
-      const pendingCallback = modalOpts?.onAuthed;
-      setModalOpts(null);
-      const freshUser = (await refreshAuth()) ?? payload.user;
-      if (payload.claimedHomesCount && payload.claimedHomesCount > 0) {
-        showToast(`登录成功！已自动将当前浏览器的 ${payload.claimedHomesCount} 套体验屋同步至你的账号。`);
-      }
-      if (pendingCallback) {
-        await pendingCallback(freshUser, {
-          homeId: payload.homeId,
-          designId: payload.designId,
-        });
-      }
-    },
-    [modalOpts, refreshAuth, showToast],
-  );
-
   const value = useMemo<AuthContextValue>(
     () => ({
       user,
@@ -245,6 +293,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       factory,
       quotas,
       loading,
+      resumedIntent,
+      clearResumedIntent,
       refreshAuth,
       logout,
       openAuthModal,
@@ -259,6 +309,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       factory,
       quotas,
       loading,
+      resumedIntent,
+      clearResumedIntent,
       refreshAuth,
       logout,
       openAuthModal,
@@ -276,7 +328,6 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         <AuthModal
           options={modalOpts}
           onClose={closeAuthModal}
-          onSuccess={handleModalSuccess}
         />
       )}
       {toast && (

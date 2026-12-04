@@ -58,8 +58,22 @@ export function FeedbackWidget({ token, itemId, initial, lang, compact = false }
   async function vote(v: "up" | "down") {
     if (voted) return;
     await requireAuth({
-      actionLabel: v === "up" ? "点赞家具推荐" : "标记暂不考虑",
-      reason: "请先登录后再对分享方案发表投票或留言。",
+      actionLabel:
+        lang === "en"
+          ? v === "up" ? "Like item" : "Downvote item"
+          : lang === "ja"
+            ? v === "up" ? "おすすめに投票" : "見送りとして投票"
+            : lang === "zh-Hant"
+              ? v === "up" ? "點讚傢俬推薦" : "標記暫不考慮"
+              : v === "up" ? "点赞家具推荐" : "标记暂不考虑",
+      reason:
+        lang === "en"
+          ? "Please sign in with Zhihu to vote or comment on this shared plan."
+          : lang === "ja"
+            ? "共有プランに投票・コメントするには知乎アカウントでログインしてください。"
+            : lang === "zh-Hant"
+              ? "請先登入後再對分享方案發表投票或留言。"
+              : "请先登录后再对分享方案发表投票或留言。",
       onAuthed: async () => {
         if (await post({ vote: v })) {
           setVoted(v);
@@ -86,8 +100,8 @@ export function FeedbackWidget({ token, itemId, initial, lang, compact = false }
         ) : (
           <span className="fb-count">👍 {fb.up} · 👎 {fb.down}</span>
         )}
-        {(total > 0 || hasComments) && (
-          <button type="button" className="fb-link" onClick={() => setOpen(!open)}>
+        {(Boolean(token) || total > 0 || hasComments) && (
+          <button type="button" className="fb-link" data-testid="feedback-comment-toggle" onClick={() => setOpen(!open)}>
             {t("commentsLabel")}{hasComments ? ` (${fb.comments.length})` : ""}
           </button>
         )}
@@ -105,7 +119,15 @@ export function FeedbackWidget({ token, itemId, initial, lang, compact = false }
               if (!trimmed) return;
               void requireAuth({
                 actionLabel: t("sendComment"),
-                reason: "请先登录后再对分享方案留言。",
+                reason:
+                  lang === "en"
+                    ? "Please sign in with Zhihu to leave a comment on this shared plan."
+                    : lang === "ja"
+                      ? "共有プランにコメントするには知乎アカウントでログインしてください。"
+                      : lang === "zh-Hant"
+                        ? "請先登入後再對分享方案留言。"
+                        : "请先登录后再对分享方案留言。",
+                draftText: trimmed,
                 onAuthed: async () => {
                   if (await post({ comment: trimmed })) setText("");
                 },

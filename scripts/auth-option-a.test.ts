@@ -219,7 +219,8 @@ test("Item #140: POST /api/auth/judge-session returns 403 JUDGE_PASSWORDLESS_DIS
       assert.ok(!src.includes(forbidden), `${name} must NOT contain "${forbidden}"`);
     }
     assert.ok(src.includes("知乎账号一键登录"), `${name} must display Zhihu OAuth CTA`);
-    assert.ok(src.includes("ZHIHU_OAUTH_CLIENT_ID / SECRET"), `${name} must display clear Zhihu OAuth env notice when unconfigured`);
+    assert.ok(!src.includes("ZHIHU_OAUTH_CLIENT_ID / SECRET"), `${name} must NOT expose outdated ZHIHU_OAUTH_CLIENT_ID / SECRET to end users`);
+    assert.ok(src.includes("missingEnv"), `${name} must consume real missingEnv from /api/auth/zhihu/status`);
   }
 
   assert.ok(!homesSrc.includes("评委一键"), "HomesPage.tsx must not contain 评委一键 copy");

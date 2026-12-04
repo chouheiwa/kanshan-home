@@ -581,7 +581,7 @@ test("P0-3 & P0-4: match write-guard, renders/[jobId] access + share/gallery, de
     assert.equal(unauthAssetAnon.status, 401);
     assert.equal(((await unauthAssetAnon.json()) as { code?: string }).code, "AUTH_REQUIRED");
 
-    // P0-4: Private page classification
+    // P0-4 & P1-9: Private page classification (unauthenticated non-demo IDs uniformly return login_required to prevent ID enumeration)
     assert.equal(await classifyHomePageAccess(new Request("http://localhost"), priv.home.id), "login_required");
     assert.equal(await classifyDesignPageAccess(new Request("http://localhost"), priv.design.id), "login_required");
     assert.equal(await classifyHomePageAccess(new Request("http://localhost", { headers: { cookie: cookieB } }), priv.home.id), "missing");
@@ -589,7 +589,8 @@ test("P0-3 & P0-4: match write-guard, renders/[jobId] access + share/gallery, de
     assert.equal(await classifyHomePageAccess(new Request("http://localhost", { headers: { cookie: cookieA } }), priv.home.id), "ok");
     assert.equal(await classifyDesignPageAccess(new Request("http://localhost", { headers: { cookie: cookieA } }), priv.design.id), "ok");
     assert.equal(await classifyHomePageAccess(new Request("http://localhost"), demo.home.id), "ok");
-    assert.equal(await classifyHomePageAccess(new Request("http://localhost"), "nonexistent01"), "missing");
+    assert.equal(await classifyHomePageAccess(new Request("http://localhost"), "nonexistent01"), "login_required");
+    assert.equal(await classifyHomePageAccess(new Request("http://localhost", { headers: { cookie: cookieA } }), "nonexistent01"), "missing");
   } finally {
     if (prevRenders === undefined) delete process.env.KANSHAN_RENDERS;
     else process.env.KANSHAN_RENDERS = prevRenders;

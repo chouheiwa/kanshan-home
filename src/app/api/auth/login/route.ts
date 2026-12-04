@@ -12,17 +12,23 @@ export async function POST(req: Request) {
   try {
     body = object(JSON.parse((await readBody(req, 4096)).toString("utf8")));
   } catch {
-    return Response.json({ error: "Invalid request." }, { status: 400 });
+    return Response.json({ error: "Invalid request.", code: "INVALID_REQUEST" }, { status: 400 });
   }
   const username = typeof body.username === "string" ? body.username : "";
   const password = typeof body.password === "string" ? body.password : "";
   const remember = body.remember === true;
   if (!username.trim() || !password) {
-    return Response.json({ error: "Please enter your username and password." }, { status: 400 });
+    return Response.json(
+      { error: "Please enter your username and password.", code: "MISSING_CREDENTIALS" },
+      { status: 400 },
+    );
   }
   const user = authenticateUser(username, password);
   if (!user) {
-    return Response.json({ error: "Invalid username or password." }, { status: 401 });
+    return Response.json(
+      { error: "Invalid username or password.", code: "INVALID_CREDENTIALS" },
+      { status: 401 },
+    );
   }
   const factorySession = resolveFactorySessionFromUser(user);
   // 2C 业主端彻底收敛为知乎 OAuth；账号密码登录严格仅限活跃的佛山合作工厂（2B）成员

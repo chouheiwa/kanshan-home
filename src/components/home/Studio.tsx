@@ -985,15 +985,18 @@ const ChatComposer = memo(function ChatComposer(props: {
   onSend: (text: string) => void;
   onStop: () => void;
   onOpenImport: () => void;
+  onDraftChange?: (text: string) => void;
 }) {
   const [text, setText] = useState("");
   useEffect(() => {
     setText(props.draftReset.text);
+    props.onDraftChange?.(props.draftReset.text);
   }, [props.draftReset]);
   const submit = () => {
     if (props.locked || !text.trim()) return;
     const msg = text;
     setText("");
+    props.onDraftChange?.("");
     props.onSend(msg);
   };
   const showCapsules = !props.pending && !props.hideCapsules && (props.demoReadOnly || !text.trim());
@@ -1045,7 +1048,10 @@ const ChatComposer = memo(function ChatComposer(props: {
         maxLength={8000}
         value={text}
         rows={2}
-        onChange={(e) => setText(e.target.value)}
+        onChange={(e) => {
+          setText(e.target.value);
+          props.onDraftChange?.(e.target.value);
+        }}
         onKeyDown={(e) => {
           if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
             e.preventDefault();
@@ -1077,14 +1083,16 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
   const [missing, setMissing] = useState(() => Boolean(initial?.missing));
   const [st, setSt] = useState<State | null>(() => initial?.state ?? null);
   const [fpList, setFpList] = useState<FpSummary[]>(() => initial?.fpList ?? []);
-  const { user, refreshAuth, openAuthModal, handleAuthRequired, showToast } = useAuth();
+  const { user, refreshAuth, openAuthModal, handleAuthRequired, showToast, resumedIntent, clearResumedIntent } = useAuth();
   const isGuest = !user;
+  const draftTextRef = useRef("");
 
   const gateGuest = useCallback(
     (actionLabel: string, onAuthed?: (u: AuthUser, meta?: AuthSuccessMeta) => void | Promise<void>) => {
+      const currentDraft = draftTextRef.current.trim();
       openAuthModal({
         actionLabel,
-        reason: "当前为未登录只读预览，请使用知乎账号登录后继续操作。",
+        draftText: currentDraft || undefined,
         homeId: home?.isDemo ? home.id : undefined,
         onAuthed: async (u, meta) => {
           if (onAuthed) {
@@ -1160,6 +1168,14 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
   const [renders, setRenders] = useState<RenderInfo[]>(() => initial?.renders ?? []);
   const [draftReset, setDraftReset] = useState({ text: "", seq: 0 });
   const resetDraft = useCallback((text: string) => setDraftReset((d) => ({ text, seq: d.seq + 1 })), []);
+  useEffect(() => {
+    if (!user || !resumedIntent) return;
+    if (resumedIntent.draftText) {
+      resetDraft(resumedIntent.draftText);
+      setChatOpen(true);
+    }
+    clearResumedIntent();
+  }, [user, resumedIntent, resetDraft, clearResumedIntent]);
   const openPlanAbort = useRef<AbortController | null>(null);
   const hydratedHomeRef = useRef<string | null>(initial ? homeId : null);
   const loadedFpIdRef = useRef<string | null>(
@@ -2988,6 +3004,8 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
         if (
           handleAuthRequired(res, errData, {
             actionLabel: "继续看山师傅 AI 对话",
+            intent: "ai_chat",
+            draftText: text,
             onAuthed: () => {
               void send(text, base);
             },
@@ -3723,6 +3741,9 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
         onSend={handleSendText}
         onStop={handleStopChat}
         onOpenImport={handleOpenImport}
+        onDraftChange={(v) => {
+          draftTextRef.current = v;
+        }}
       />
     </section>
   );

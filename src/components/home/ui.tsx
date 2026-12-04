@@ -15,6 +15,7 @@ export const LANG_FULL_LABEL: Record<Lang, string> = {
   ja: "日本語",
 };
 const LANG_KEY = "kanshan-lang";
+const LANG_EVENT = "kanshan:lang";
 /** 新增房屋时填的第一句需求，进工作台后自动发给看山师傅 */
 export const BRIEF_KEY = (designId: string) => `kanshan-brief:${designId}`;
 
@@ -28,6 +29,12 @@ export function useLang(): [Lang, (l: Lang) => void, Translate] {
       const saved = localStorage.getItem(LANG_KEY) as Lang | null;
       if (saved && LANGS.includes(saved)) setLang(saved);
     } catch {}
+    const onLang = (ev: Event) => {
+      const next = (ev as CustomEvent<Lang>).detail;
+      if (next && LANGS.includes(next)) setLang(next);
+    };
+    window.addEventListener(LANG_EVENT, onLang);
+    return () => window.removeEventListener(LANG_EVENT, onLang);
   }, []);
   const change = (l: Lang) => {
     setLang(l);
@@ -39,6 +46,11 @@ export function useLang(): [Lang, (l: Lang) => void, Translate] {
 export function rememberLang(l: Lang) {
   try {
     localStorage.setItem(LANG_KEY, l);
+  } catch {}
+  try {
+    if (typeof window !== "undefined") {
+      window.dispatchEvent(new CustomEvent<Lang>(LANG_EVENT, { detail: l }));
+    }
   } catch {}
 }
 

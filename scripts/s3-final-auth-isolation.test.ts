@@ -585,7 +585,8 @@ test("P0-4, P0-6, P1-3 & P1-4: Static contracts for AuthModal, LoginPage, Factor
   assert.ok(!authModalSrc.includes("⚡ 一键开启独立体验沙盒"));
   assert.ok(!authModalSrc.includes("/api/auth/judge-session"));
   assert.ok(authModalSrc.includes("/api/auth/zhihu/status"));
-  assert.ok(authModalSrc.includes("知乎 OAuth 待配置官方凭证（ZHIHU_OAUTH_CLIENT_ID / SECRET）"));
+  assert.ok(!authModalSrc.includes("ZHIHU_OAUTH_CLIENT_ID / SECRET"));
+  assert.ok(authModalSrc.includes("missingEnv"));
   assert.ok(authModalSrc.includes("佛山合作工厂员工（2B）？前往工厂工作台登录 →"));
   assert.ok(!authModalSrc.includes('type="password"'));
   assert.ok(!authModalSrc.includes("123456"));

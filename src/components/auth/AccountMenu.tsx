@@ -1,24 +1,32 @@
 "use client";
 
-// 全站统一顶栏账号胶囊：挂载于 /、/h/[id]、/homes/new、/d/[id]、/e/[id]、/help。
-// - 未登录：显示清晰的「登录保存」按钮（工作台内带“未登录 · 云端同步”轻提示）；
+// 全站统一顶栏账号胶囊：挂载于 /、/h/[id]、/homes/new、/d/[id]、/e/[id]、/help、/s/[token]。
+// - 完整支持四语国际化（zh-Hans / zh-Hant / en / ja）；
+// - 未登录：显示清晰的「登录保存」按钮（工作台内带“未登录 · 登录保存”轻提示）；
 // - 临时评委账号（judge_*）：清晰标识「临时体验」徽章并提供前往知乎账号登录绑定并迁移当前方案的入口；
-// - 已登录：显示用户名胶囊、工厂工作台入口（若是工厂成员）与退出按钮（退出后自动刷新页面数据）。
+// - 已登录：显示用户名胶囊、工厂工作台入口（若是工厂成员）与退出按钮。
 import { useEffect, useState } from "react";
+import { useLang } from "@/components/home/ui";
+import { authCopy } from "@/lib/authI18n";
+import type { Lang } from "@/lib/home/types";
 import { useAuth } from "./AuthProvider";
 
 export function AccountMenu({
   compact = false,
   loginMode = "link",
   showSyncHint = false,
+  lang: langOverride,
   onAfterLogout,
 }: {
   compact?: boolean;
   loginMode?: "link" | "modal";
   showSyncHint?: boolean;
+  lang?: Lang;
   onAfterLogout?: () => void | Promise<void>;
 }) {
   const { user, isJudge, factory, loading, logout, openAuthModal } = useAuth();
+  const [clientLang] = useLang();
+  const lang = langOverride ?? clientLang;
   const [nextPath, setNextPath] = useState("/");
   const [busy, setBusy] = useState(false);
   const [avatarFailed, setAvatarFailed] = useState(false);
@@ -38,6 +46,7 @@ export function AccountMenu({
   if (loading) return null;
 
   const loginHref = `/login?next=${encodeURIComponent(nextPath)}`;
+  const loginText = showSyncHint ? authCopy("guestLoginSave", lang) : authCopy("loginSave", lang);
 
   if (!user) {
     if (loginMode === "modal") {
@@ -46,16 +55,16 @@ export function AccountMenu({
           type="button"
           className={`btn-pill ghost small account-login-btn${compact ? " compact" : ""}`}
           data-testid="account-login-btn"
-          title="登录以云端保存并跨设备同步方案"
+          title={authCopy("loginSaveTitle", lang)}
           onClick={() =>
             openAuthModal({
-              actionLabel: "知乎登录云端保存",
-              reason: "使用知乎账号登录后，即可创建并云端同步你的专属房屋与 3D 方案，解锁完整 AI 设计与导出功能。",
+              actionLabel: authCopy("loginSaveAction", lang),
+              reason: authCopy("loginSaveReason", lang),
             })
           }
         >
           <span className="account-sync-dot" aria-hidden="true" />
-          <span>{showSyncHint ? "未登录 · 登录保存" : "登录保存"}</span>
+          <span>{loginText}</span>
         </button>
       );
     }
@@ -65,7 +74,7 @@ export function AccountMenu({
         href={loginHref}
         data-testid="account-login-btn"
       >
-        <span>{showSyncHint ? "未登录 · 登录保存" : "登录保存"}</span>
+        <span>{loginText}</span>
       </a>
     );
   }
@@ -83,7 +92,7 @@ export function AccountMenu({
     <div className={`account-menu-wrap${compact ? " compact" : ""}`} data-testid="account-menu">
       {factory && !compact && (
         <a className="btn-pill ghost small kh-factory-pill" href="/factory" data-testid="account-factory-link">
-          佛山工厂
+          {authCopy("factoryPortalPill", lang)}
         </a>
       )}
       <div className={`auth-pill${compact ? " compact" : ""}`}>
@@ -109,10 +118,10 @@ export function AccountMenu({
           <a
             href={loginHref}
             className="account-judge-badge"
-            title="当前为临时体验会话，点击可前往知乎账号登录绑定并自动迁移当前方案"
+            title={authCopy("judgeBadgeTitle", lang)}
             data-testid="account-judge-badge"
           >
-            临时体验
+            {authCopy("judgeBadge", lang)}
           </a>
         )}
         <button
@@ -129,7 +138,7 @@ export function AccountMenu({
             }
           }}
         >
-          退出
+          {authCopy("logout", lang)}
         </button>
       </div>
     </div>

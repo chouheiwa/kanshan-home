@@ -13,26 +13,26 @@ const VIRAL_CTA_COPY: Record<
 > = {
   "zh-Hans": {
     badge: "看山家装 · 知乎黑客松 S3",
-    headline: "喜欢这套 3D 全屋方案与佛山直采预算？知乎登录后 10 秒生成你家的专属版本",
-    primaryCta: "✨ 我也要设计同款（知乎登录后体验）",
+    headline: "喜欢这套 3D 全屋方案与佛山直采预算？免登录 30 秒免费体验同款 3D 样板间",
+    primaryCta: "✨ 30 秒体验同款 3D 样板间",
     secondaryCta: "知乎登录上传我家户型图 →",
   },
   "zh-Hant": {
     badge: "看山家裝 · 知乎黑客松 S3",
-    headline: "喜歡這套 3D 全屋方案與佛山直採預算？知乎登入後 10 秒生成你家的專屬版本",
-    primaryCta: "✨ 我也要設計同款（知乎登入後體驗）",
+    headline: "喜歡這套 3D 全屋方案與佛山直採預算？免登入 30 秒免費體驗同款 3D 樣板間",
+    primaryCta: "✨ 30 秒體驗同款 3D 樣板間",
     secondaryCta: "知乎登入上傳我家戶型圖 →",
   },
   en: {
     badge: "Kanshan Home · Zhihu Hackathon S3",
-    headline: "Like this 3D whole-home plan & Foshan factory-direct quote? Sign in with Zhihu to build yours in 10s",
-    primaryCta: "✨ Design Mine Like This (Sign In with Zhihu)",
+    headline: "Like this 3D whole-home plan & Foshan factory-direct quote? Explore a live 3D demo in 30s — no login needed",
+    primaryCta: "✨ Try a 3D Demo Home in 30s",
     secondaryCta: "Sign In with Zhihu & Upload Floorplan →",
   },
   ja: {
     badge: "看山ホーム · 知乎ハッカソン S3",
-    headline: "この3D住まいプランと仏山工場直結見積が気に入りましたか？知乎ログインですぐ体験",
-    primaryCta: "✨ 同じスタイルで3D体験（知乎ログイン）",
+    headline: "この3D住まいプランと仏山工場直結見積が気に入りましたか？ログイン不要・30秒で3Dモデルルームを体験",
+    primaryCta: "✨ 30秒で同スタイルの3Dモデルルームを体験",
     secondaryCta: "知乎ログインで間取りをアップロード →",
   },
 };
@@ -104,7 +104,7 @@ export default async function SharePage({
           </div>
           <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: "8px" }}>
             <a
-              href="/"
+              href="/?demo=1"
               data-testid="share-viral-cta"
               style={{
                 display: "inline-flex",

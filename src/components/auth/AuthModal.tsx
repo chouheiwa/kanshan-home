@@ -1,13 +1,36 @@
 "use client";
 
-// 轻量原位登录弹窗（2C 业主端严格仅支持知乎 OAuth 登录，彻底移除 2C 账号密码、注册表单与免密沙盒）：
-// - 在工作台/导出页/新建页触发 L1/L2 拦截时原位弹出，绝不刷新丢失当前草稿与 DOM 状态；
-// - 唯一 2C 主行动「知乎账号一键登录」（动态探测 /api/auth/zhihu/status，未配置时原位温和禁用提示，绝不跳离工作台）；
+// 轻量登录弹窗（2C 业主端严格仅支持知乎 OAuth 登录，无 2C 账号密码、注册表单或免密沙盒）：
+// - 跳转知乎 OAuth 前通过 sessionStorage（5 分钟 TTL）保存当前待续跑意图与 AI 输入草稿，回调返回原页后自动恢复；
+// - 动态探测 /api/auth/zhihu/status，未配置时向终端用户展示友好只读体验提示（不暴露错误环境变量名），非生产环境可选展示真实 missingEnv；
 // - 底部提供轻量 2B 佛山合作工厂工作台登录直达链接（/login?tab=factory）。
 import { useEffect, useState } from "react";
-import type { AuthUser } from "@/lib/auth";
 import { KanshanMascot } from "@/components/home/KanshanMascot";
+import { useLang } from "@/components/home/ui";
+import { authCopy } from "@/lib/authI18n";
+import { saveAuthIntent } from "@/lib/authIntent";
+import type { Lang } from "@/lib/home/types";
 import type { AuthModalOptions } from "./AuthProvider";
+
+const IS_DEV_ENV = process.env.NODE_ENV !== "production";
+
+const MODAL_COPY: Record<
+  "zhihuBtn" | "factoryLink",
+  Record<Lang, string>
+> = {
+  zhihuBtn: {
+    en: "Sign in with Zhihu",
+    "zh-Hans": "知乎账号一键登录",
+    "zh-Hant": "知乎帳號一鍵登入",
+    ja: "知乎アカウントでログイン",
+  },
+  factoryLink: {
+    en: "Foshan partner factory staff (2B)? Sign in to Factory Portal →",
+    "zh-Hans": "佛山合作工厂员工（2B）？前往工厂工作台登录 →",
+    "zh-Hant": "佛山合作工廠員工（2B）？前往工廠工作台登入 →",
+    ja: "仏山提携工場スタッフ（2B）？工場ポータルへログイン →",
+  },
+};
 
 export function AuthModal({
   options,
@@ -15,14 +38,10 @@ export function AuthModal({
 }: {
   options: AuthModalOptions;
   onClose: () => void;
-  onSuccess?: (payload: {
-    user: AuthUser;
-    claimedHomesCount?: number;
-    homeId?: string;
-    designId?: string;
-  }) => void | Promise<void>;
 }) {
+  const [lang] = useLang();
   const [zhihuConfigured, setZhihuConfigured] = useState<boolean | null>(null);
+  const [missingEnv, setMissingEnv] = useState<string[]>([]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -36,12 +55,20 @@ export function AuthModal({
     let live = true;
     fetch("/api/auth/zhihu/status", { cache: "no-store" })
       .then((r) => (r.ok ? r.json() : null))
-      .then((j: { configured?: boolean; enabled?: boolean } | null) => {
+      .then((j: { configured?: boolean; enabled?: boolean; missingEnv?: unknown } | null) => {
         if (!live) return;
         setZhihuConfigured(Boolean(j && (j.configured === true || j.enabled === true)));
+        setMissingEnv(
+          Array.isArray(j?.missingEnv)
+            ? j.missingEnv.filter((x): x is string => typeof x === "string" && x.trim().length > 0)
+            : [],
+        );
       })
       .catch(() => {
-        if (live) setZhihuConfigured(false);
+        if (live) {
+          setZhihuConfigured(false);
+          setMissingEnv([]);
+        }
       });
     return () => {
       live = false;
@@ -52,6 +79,20 @@ export function AuthModal({
     typeof window !== "undefined" ? `${window.location.pathname}${window.location.search}` : "/";
 
   const isZhihuReady = zhihuConfigured === true;
+
+  const handleZhihuStartClick = () => {
+    saveAuthIntent({
+      actionLabel: options.actionLabel,
+      path: currentPath,
+      intent: options.intent,
+      draftText: options.draftText,
+      homeId: options.homeId,
+    });
+  };
+
+  const eyebrowText = options.actionLabel
+    ? authCopy("modalEyebrowContinue", lang, { action: options.actionLabel })
+    : authCopy("modalEyebrowDefault", lang);
 
   return (
     <div
@@ -69,18 +110,22 @@ export function AuthModal({
       >
         <div className="auth-modal-head">
           <div className="auth-modal-brand-row">
-            <KanshanMascot variant="guide" action="greet" size={56} alt="刘看山 AI 家装顾问" className="auth-modal-mascot" />
+            <KanshanMascot
+              variant="guide"
+              action="greet"
+              size={56}
+              alt={authCopy("mascotAlt", lang)}
+              className="auth-modal-mascot"
+            />
             <div>
-              <span className="auth-modal-eyebrow">
-                {options.actionLabel ? `继续：${options.actionLabel}` : "看山家装 · 云端同步"}
-              </span>
-              <h2 id="auth-modal-title">使用知乎账号登录继续</h2>
+              <span className="auth-modal-eyebrow">{eyebrowText}</span>
+              <h2 id="auth-modal-title">{authCopy("modalTitle", lang)}</h2>
             </div>
           </div>
           <button
             type="button"
             className="auth-modal-close"
-            aria-label="关闭登录弹窗"
+            aria-label={authCopy("modalCloseLabel", lang)}
             data-testid="auth-modal-close"
             onClick={onClose}
           >
@@ -89,10 +134,10 @@ export function AuthModal({
         </div>
 
         <p className="auth-modal-reason" data-testid="auth-modal-reason">
-          {options.reason || "当前为未登录只读预览，请使用知乎账号登录后继续操作。"}
+          {options.reason || authCopy("modalDefaultReason", lang)}
         </p>
 
-        {/* 唯一 2C 登录方式：知乎账号一键登录（已配置时亮蓝 #0066FF 主按钮；未配置时清晰提示待配置凭证） */}
+        {/* 唯一 2C 登录方式：知乎账号一键登录（已配置时亮蓝 #0066FF 主按钮；未配置时友好提示只读体验） */}
         <div className={`login-zhihu-block auth-modal-zhihu-box${isZhihuReady ? " is-ready" : " is-pending"}`}>
           {isZhihuReady ? (
             <a
@@ -100,9 +145,10 @@ export function AuthModal({
               href={`/api/auth/zhihu/start?next=${encodeURIComponent(currentPath)}`}
               data-testid="auth-modal-zhihu"
               data-zhihu-configured="true"
+              onClick={handleZhihuStartClick}
             >
               <span className="zhihu-icon inverted" aria-hidden="true">知</span>
-              <span>知乎账号一键登录</span>
+              <span>{MODAL_COPY.zhihuBtn[lang]}</span>
             </a>
           ) : (
             <button
@@ -114,15 +160,20 @@ export function AuthModal({
               data-zhihu-configured={zhihuConfigured === false ? "false" : "pending"}
             >
               <span className="zhihu-icon" aria-hidden="true">知</span>
-              <span>知乎账号一键登录</span>
-              <span className="login-zhihu-badge">待配置</span>
+              <span>{MODAL_COPY.zhihuBtn[lang]}</span>
+              <span className="login-zhihu-badge">{authCopy("zhihuPendingBadge", lang)}</span>
             </button>
           )}
           <span className="muted tiny login-zhihu-sub" data-testid="auth-modal-zhihu-hint">
             {isZhihuReady
-              ? "知乎官方 OAuth 实名登录，云端同步你的专属房屋与 3D 方案。"
-              : "知乎 OAuth 待配置官方凭证（ZHIHU_OAUTH_CLIENT_ID / SECRET）"}
+              ? authCopy("zhihuReadyHint", lang)
+              : authCopy("zhihuUnavailableHint", lang)}
           </span>
+          {!isZhihuReady && IS_DEV_ENV && missingEnv.length > 0 && (
+            <span className="muted tiny login-zhihu-dev-diag" data-testid="auth-modal-zhihu-dev-missing">
+              {authCopy("zhihuDevMissingPrefix", lang)} <code>{missingEnv.join(", ")}</code>
+            </span>
+          )}
         </div>
 
         <div className="auth-modal-footer-actions auth-modal-factory-footer">
@@ -131,7 +182,7 @@ export function AuthModal({
             href="/login?tab=factory"
             data-testid="auth-modal-factory-link"
           >
-            佛山合作工厂员工（2B）？前往工厂工作台登录 →
+            {MODAL_COPY.factoryLink[lang]}
           </a>
         </div>
       </div>
