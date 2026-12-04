@@ -11,6 +11,8 @@ import { AccountMenu } from "@/components/auth/AccountMenu";
 import { useAuth } from "@/components/auth/AuthProvider";
 import { KanshanLogo } from "./KanshanLogo";
 import { KanshanMascot, type KanshanAction } from "./KanshanMascot";
+import { HeroSpatialCanvas } from "./HeroSpatialCanvas";
+import { HeroBentoShowcase } from "./HeroBentoShowcase";
 import { ZhihuInsightsCard } from "./ZhihuInsightsCard";
 import { useScrollReveal } from "./useScrollReveal";
 import { Brand, Icon, LangSwitch, PlanOutlineSvg, ago, checkLabel, count, displayHomeName, money, useLang, type IconName, type Translate } from "./ui";
@@ -24,6 +26,86 @@ const HACKATHON_PLAZA_COPY: Record<Lang, string> = {
   "zh-Hans": "知乎黑客松 S3 参赛作品 · 去活动广场体验反馈 / 点赞评论 ↗",
   "zh-Hant": "知乎黑客松 S3 參賽作品 · 去活動廣場體驗反饋 / 點讚評論 ↗",
   ja: "知乎ハッカソン S3 応募作品 · イベント広場で体験・応援 ↗",
+};
+
+const HERO_CINEMA_COPY: Record<
+  Lang,
+  {
+    eyebrow: string;
+    plazaShort: string;
+    headlineLine1: string;
+    headlineLine2: string;
+    subtitle: string;
+    ctaGuided: string;
+    ctaGuidedOpening: string;
+    ctaShowroom: string;
+    ctaShowroomOpening: string;
+    ctaCreateLink: string;
+    floatingTopLeft: string;
+    floatingTopRight: string;
+    scanningBadge: string;
+  }
+> = {
+  "zh-Hans": {
+    eyebrow: "知乎黑客松 S3 · 湾区共创季参赛作品",
+    plazaShort: "活动广场 ↗",
+    headlineLine1: "AI 空间造家",
+    headlineLine2: "从毛坯到佛山直采",
+    subtitle: "5 轮对话生成精装 3D · 1.62m 第一人称漫游 · 5GHz Wi-Fi 热力图 · 佛山源头工厂直连核价",
+    ctaGuided: "观看 5 轮 AI 对话演练",
+    ctaGuidedOpening: "正在启动 5 轮 AI 演练…",
+    ctaShowroom: "浏览 3D 精装示范屋",
+    ctaShowroomOpening: "正在打开 3D 示范屋…",
+    ctaCreateLink: "新建我的户型方案",
+    floatingTopLeft: "✦ 毛坯 → 精装实时演进",
+    floatingTopRight: "🚶 1.62m 第一人称漫游",
+    scanningBadge: "AI 空间重构中",
+  },
+  "zh-Hant": {
+    eyebrow: "知乎黑客松 S3 · 灣區共創季參賽作品",
+    plazaShort: "活動廣場 ↗",
+    headlineLine1: "AI 空間造家",
+    headlineLine2: "從毛坯到佛山直採",
+    subtitle: "5 輪對話生成精裝 3D · 1.62m 第一人稱漫遊 · 5GHz Wi-Fi 熱力圖 · 佛山源頭工廠直連核價",
+    ctaGuided: "觀看 5 輪 AI 對話演練",
+    ctaGuidedOpening: "正在啟動 5 輪 AI 演練…",
+    ctaShowroom: "瀏覽 3D 精裝示範屋",
+    ctaShowroomOpening: "正在打開 3D 示範屋…",
+    ctaCreateLink: "新建我的戶型方案",
+    floatingTopLeft: "✦ 毛坯 → 精裝即時演進",
+    floatingTopRight: "🚶 1.62m 第一人稱漫遊",
+    scanningBadge: "AI 空間重構中",
+  },
+  en: {
+    eyebrow: "Zhihu Hackathon S3 · Bay Area Co-Creation",
+    plazaShort: "Event Plaza ↗",
+    headlineLine1: "AI Spatial Homes",
+    headlineLine2: "Bare Shell to Foshan Direct",
+    subtitle: "5-turn AI 3D staging · 1.62m 1st-person walkthrough · 5GHz Wi-Fi heatmap · Direct Foshan factory pricing",
+    ctaGuided: "Watch 5-Turn AI Demo",
+    ctaGuidedOpening: "Launching 5-Turn AI Demo…",
+    ctaShowroom: "Explore 3D Showroom",
+    ctaShowroomOpening: "Opening 3D Showroom…",
+    ctaCreateLink: "Create my own floorplan",
+    floatingTopLeft: "✦ Bare Shell → Live Showroom",
+    floatingTopRight: "🚶 1.62m 1st-Person Roam",
+    scanningBadge: "AI Reconstructing",
+  },
+  ja: {
+    eyebrow: "知乎ハッカソン S3 · ベイエリア共創作品",
+    plazaShort: "イベント広場 ↗",
+    headlineLine1: "AI 空間ホーム設計",
+    headlineLine2: "空室から仏山工場直結へ",
+    subtitle: "5ターン対話で精装3D生成 · 1.62m一人称散策 · 5GHz Wi-Fiヒートマップ · 仏山工場直結の透明見積",
+    ctaGuided: "5ターン AI 対話デモを見る",
+    ctaGuidedOpening: "5ターン AI デモを起動中…",
+    ctaShowroom: "3D モデルルームを見る",
+    ctaShowroomOpening: "3D モデルルームを開いています…",
+    ctaCreateLink: "自分の間取りプランを作成",
+    floatingTopLeft: "✦ 空室 → 精装リアルタイム演進",
+    floatingTopRight: "🚶 1.62m 一人称ウォークスルー",
+    scanningBadge: "AI 空間再構築中",
+  },
 };
 
 const QUICK_TRY_COPY = {
@@ -116,7 +198,7 @@ const HERO_STAGE_COPY: Record<
     status3: "精装样板间实景 · 全屋零穿模落地",
     manualStatus: "手动对比模式 · 拖拽分割线查看毛坯 / 精装",
     pill1: "01 毛坯空房",
-    pill2: "02 AI 扫描演进",
+    pill2: "02 AI 激光扫描",
     pill3: "03 精装实景",
     pill1Short: "01 毛坯",
     pill2Short: "02 扫描",
@@ -231,39 +313,9 @@ const MASCOT_ROLE_TAG: Record<Lang, string> = {
   ja: "看山 · AI ホームデザイナー",
 };
 
-const TELEMETRY_PILLS: Record<Lang, readonly { tone: "blue" | "ok" | "cyan" | "warn"; text: string }[]> = {
-  "zh-Hans": [
-    { tone: "blue", text: "✨ 5 轮对话：毛坯 → 满配精装" },
-    { tone: "ok", text: "🚶 1.62m 第一人称进屋漫游" },
-    { tone: "cyan", text: "📐 模拟人生家具尺码 100分 适配" },
-    { tone: "warn", text: "⚡ 水走顶 · 电走地 5 地规范" },
-    { tone: "blue", text: "🏭 佛山直采对比核价 · 透明省钱" },
-  ],
-  "zh-Hant": [
-    { tone: "blue", text: "✨ 5 輪對話：毛坯 → 滿配精裝" },
-    { tone: "ok", text: "🚶 1.62m 第一人稱入屋漫遊" },
-    { tone: "cyan", text: "📐 模擬人生傢俬尺碼 100分 適配" },
-    { tone: "warn", text: "⚡ 水走頂 · 電走地 5 地規範" },
-    { tone: "blue", text: "🏭 佛山直採對比核價 · 透明慳錢" },
-  ],
-  en: [
-    { tone: "blue", text: "✨ 5 Turns: Bare Shell → Full Showroom" },
-    { tone: "ok", text: "🚶 1.62m First-Person Walkthrough" },
-    { tone: "cyan", text: "📐 Sims-Style 100/100 Furniture Fit" },
-    { tone: "warn", text: "⚡ Ceiling-Water · Floor-Power 5-Region MEP" },
-    { tone: "blue", text: "🏭 Foshan Direct vs Local Audit" },
-  ],
-  ja: [
-    { tone: "blue", text: "✨ 5ターン対話：空室 → フル内装" },
-    { tone: "ok", text: "🚶 1.62m 一人称ウォークスルー" },
-    { tone: "cyan", text: "📐 シムズ風 家具サイズ100点判定" },
-    { tone: "warn", text: "⚡ 天井給水・床配線 5地域MEP規格" },
-    { tone: "blue", text: "🏭 仏山工場直採 透明見積比較" },
-  ],
-};
-
 type MetricTickerSpec = {
   target: number;
+  prefix?: Record<Lang, string>;
   suffix: Record<Lang, string>;
   label: Record<Lang, string>;
 };
@@ -272,22 +324,23 @@ const HERO_METRICS: readonly MetricTickerSpec[] = [
   {
     target: 39,
     suffix: { "zh-Hans": " 件", "zh-Hant": " 件", en: " pcs", ja: " 点" },
-    label: { "zh-Hans": "全屋精装样板陈设", "zh-Hant": "全屋精裝樣板陳設", en: "Full Showroom Staging", ja: "全室モデル家具配置" },
+    label: { "zh-Hans": "全屋含双卫精装", "zh-Hant": "全屋含雙衛精裝", en: "Full Dual-Bath Staging", ja: "2浴室含め全室精装" },
+  },
+  {
+    target: 100,
+    suffix: { "zh-Hans": "%", "zh-Hant": "%", en: "%", ja: "%" },
+    label: { "zh-Hans": "5GHz Wi-Fi 覆盖", "zh-Hant": "5GHz Wi-Fi 覆蓋", en: "5GHz Wi-Fi Coverage", ja: "5GHz Wi-Fi カバー" },
   },
   {
     target: 5,
     suffix: { "zh-Hans": " 地", "zh-Hant": " 地", en: " Reg", ja: " 地域" },
-    label: { "zh-Hans": "水电规范引擎", "zh-Hant": "水電規範引擎", en: "MEP Code Regions", ja: "設備規格エンジン" },
+    label: { "zh-Hans": "水电与风水引擎", "zh-Hant": "水電與風水引擎", en: "MEP & Fengshui Engine", ja: "水電＆風水エンジン" },
   },
   {
-    target: 11,
-    suffix: { "zh-Hans": " 条", "zh-Hant": " 條", en: " Rules", ja: " 項目" },
-    label: { "zh-Hans": "格局风水规则", "zh-Hant": "格局風水規則", en: "Spatial Fengshui Rules", ja: "空間風水ルール" },
-  },
-  {
-    target: 40,
-    suffix: { "zh-Hans": "HQ", "zh-Hant": "HQ", en: "HQ", ja: "HQ" },
-    label: { "zh-Hans": "佛山源头直采", "zh-Hant": "佛山源頭直採", en: "Foshan Direct Container", ja: "仏山工場直結コンテナ" },
+    target: 42,
+    prefix: { "zh-Hans": "省 ", "zh-Hant": "慳 ", en: "-", ja: "-" },
+    suffix: { "zh-Hans": "%", "zh-Hant": "%", en: "%", ja: "%" },
+    label: { "zh-Hans": "佛山直采", "zh-Hant": "佛山直採", en: "Foshan Direct", ja: "仏山工場直採" },
   },
 ];
 
@@ -542,18 +595,6 @@ function useReducedMotion(): boolean {
   return reduced;
 }
 
-function splitHeroHeadline(raw: string): { lead: string; accent: string } {
-  const arrowIdx = raw.indexOf("⇄");
-  if (arrowIdx > 0) {
-    return { lead: raw.slice(0, arrowIdx).trim(), accent: raw.slice(arrowIdx).trim() };
-  }
-  const commaIdx = raw.indexOf("，");
-  if (commaIdx > 0) {
-    return { lead: raw.slice(0, commaIdx + 1), accent: raw.slice(commaIdx + 1).trim() };
-  }
-  return { lead: raw, accent: "" };
-}
-
 export default function HomesPage() {
   const [lang, setLang, t] = useLang();
   const { user, openAuthModal, requireAuth, handleAuthRequired } = useAuth();
@@ -571,6 +612,8 @@ export default function HomesPage() {
   const [scanPct, setScanPct] = useState(0);
   const [tilt, setTilt] = useState<{ rx: number; ry: number }>({ rx: 0, ry: 0 });
   const [metricVals, setMetricVals] = useState<number[]>(() => HERO_METRICS.map((m) => m.target));
+  const [navOverDark, setNavOverDark] = useState(true);
+  const darkBandRef = useRef<HTMLDivElement | null>(null);
 
   const heroFrameRef = useRef<HTMLDivElement | null>(null);
   const heroElapsedRef = useRef(0);
@@ -607,10 +650,10 @@ export default function HomesPage() {
       setScanPct(0);
       applyHeroRevealVars(0, 1, 0);
     } else if (stage === 2) {
-      heroElapsedRef.current = (HERO_STAGE1_END_MS + HERO_STAGE2_END_MS) / 2;
-      heroLastScanPctRef.current = 50;
-      setScanPct(50);
-      applyHeroRevealVars(50, 1, 1);
+      heroElapsedRef.current = HERO_STAGE1_END_MS + (HERO_STAGE2_END_MS - HERO_STAGE1_END_MS) * 0.52;
+      heroLastScanPctRef.current = 52;
+      setScanPct(52);
+      applyHeroRevealVars(52, 1, 1);
     } else {
       heroElapsedRef.current = HERO_STAGE2_END_MS + 600;
       heroLastScanPctRef.current = 100;
@@ -736,6 +779,23 @@ export default function HomesPage() {
     raf = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(raf);
   }, [reducedMotion]);
+
+  // Smooth dark-glass -> light-glass navbar transition as visitor scrolls past the dark Hero + Bento band
+  useEffect(() => {
+    const syncNavTheme = () => {
+      const el = darkBandRef.current;
+      if (!el) return;
+      const rect = el.getBoundingClientRect();
+      setNavOverDark(rect.bottom > 64);
+    };
+    syncNavTheme();
+    window.addEventListener("scroll", syncNavTheme, { passive: true });
+    window.addEventListener("resize", syncNavTheme, { passive: true });
+    return () => {
+      window.removeEventListener("scroll", syncNavTheme);
+      window.removeEventListener("resize", syncNavTheme);
+    };
+  }, []);
 
   // Auto-cycling active step in the 5-step workflow strip
   useEffect(() => {
@@ -1067,11 +1127,10 @@ export default function HomesPage() {
     [homes],
   );
 
-  const headlineParts = splitHeroHeadline(t("heroHeadline"));
+  const cinemaCopy = HERO_CINEMA_COPY[lang];
   const stageCopy = HERO_STAGE_COPY[lang];
   const stageSpeeches = HERO_STAGE_SPEECHES[lang];
   const guestProjectsCopy = GUEST_PROJECTS_COPY[lang];
-  const telemetry = TELEMETRY_PILLS[lang];
   const marqueeList = MARQUEE_ITEMS[lang];
   const currentWfStep = WORKFLOW_STEPS[activeStep] ?? WORKFLOW_STEPS[0];
   const heroMascotAction = HERO_STAGE_MASCOT_ACTION[heroStage];
@@ -1079,18 +1138,18 @@ export default function HomesPage() {
   const heroStatusText = heroManual
     ? `${stageCopy.manualStatus} · ${scanPct}%`
     : heroStage === 1
-      ? stageCopy.status1
+      ? cinemaCopy.floatingTopLeft
       : heroStage === 2
-        ? `${stageCopy.status2} · ${scanPct}%`
+        ? cinemaCopy.floatingTopLeft
         : stageCopy.status3;
-  const heroStatusTone = heroStage === 1 ? "warn" : heroStage === 2 ? "blue" : "ok";
+  const heroStatusTone = heroStage === 1 ? "warn" : heroStage === 2 ? "cyan" : "ok";
 
   return (
     <div className="kh-page">
       {actionDialog}
 
-      {/* Sticky Pure-White Navbar (60px) */}
-      <header className="kh-nav">
+      {/* Floating Translucent Glass Navbar (Midnight Glass over Cinema Hero -> Frosted White over Gallery) */}
+      <header className={`kh-nav kh-nav-cinema${navOverDark ? " is-dark-glass" : " is-light-glass"}`}>
         <div className="kh-nav-inner">
           <div className="kh-nav-left">
             <div className="kh-brand-wrap">
@@ -1100,6 +1159,7 @@ export default function HomesPage() {
               </a>
             </div>
             <nav className="kh-nav-links" aria-label="Primary">
+              <a href="#bento">{lang === "en" ? "Engine" : lang === "ja" ? "空間エンジン" : "黑科技"}</a>
               <a href="#showroom">{t("navShowroom")}</a>
               <a href="#projects">{t("navMyProjects")}</a>
               <a href="/e/sg-tengah-a" target="_blank" rel="noreferrer">
@@ -1136,325 +1196,105 @@ export default function HomesPage() {
           </div>
         )}
 
-        {/* Section 1: Dynamic Ambient Aurora + Blueprint Grid Split Hero (#FFFFFF band) */}
-        <section className="kh-hero-band kh-hero-enhanced">
-          {/* Living Ambient Aurora + Architectural Coordinate Grid + Laser Scan Line */}
-          <div className="kh-hero-backdrop" aria-hidden="true">
-            <span className="kh-hero-aurora kh-aurora-1" />
-            <span className="kh-hero-aurora kh-aurora-2" />
-            <span className="kh-hero-aurora kh-aurora-3" />
-            <span className="kh-hero-grid-bg" />
-            <span className="kh-hero-scanline" />
-          </div>
-
-          <div className="kh-container kh-hero-grid">
-            <div className="kh-hero-copy">
-              <span className="kh-eyebrow-pill kh-stagger kh-stagger-1">
-                <KanshanLogo size={18} variant="badge" className="kh-eyebrow-logo" />
-                <span className="kh-eyebrow-text">{t("heroEyebrow")}</span>
-                <span className="kh-pill-shimmer" aria-hidden="true" />
-              </span>
-
-              <h1 className="kh-stagger kh-stagger-2">
-                <span>{headlineParts.lead}</span>
-                {headlineParts.accent && (
-                  <>
-                    {" "}
-                    <span className="kh-headline-gradient">{headlineParts.accent}</span>
-                  </>
-                )}
-              </h1>
-
-              <p className="kh-hero-sub kh-stagger kh-stagger-3">{t("heroSubtitle")}</p>
-
-              <div className="kh-hero-actions kh-stagger kh-stagger-4">
-                <a
-                  className="btn-pill primary large kh-cta-primary-glow"
-                  href="/homes/new"
-                  onClick={(e) => openNewHome(e, t("heroCtaPrimary"))}
-                >
-                  <Icon name="plus" size={16} />
-                  <span>{t("heroCtaPrimary")}</span>
-                  <span className="kh-cta-arrow" aria-hidden="true">
-                    <Icon name="arrow" size={15} />
-                  </span>
-                </a>
-                <button
-                  type="button"
-                  className="btn-pill dark large kh-cta-lift"
-                  disabled={launching !== null}
-                  onClick={() => void openHeroDemo()}
-                >
-                  <Icon name="cube" size={16} />
-                  <span>{launching === "hero-demo" || launching === SHOWROOMS[0].id ? t("heroOpeningDemo") : t("heroCtaDemo")}</span>
-                </button>
-                {/* Demo Mode */}
-                <button
-                  type="button"
-                  className="btn-pill ghost large kh-hero-demo-btn kh-cta-lift"
-                  disabled={launching !== null}
-                  data-testid="hero-guided-demo-btn"
-                  onClick={() => void openGuidedDemo()}
-                >
-                  <svg width={14} height={14} viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
-                    <path d="M7 4.8v14.4c0 .7.8 1.1 1.4.7l11.2-7.2a.85.85 0 0 0 0-1.4L8.4 4.1A.85.85 0 0 0 7 4.8z" />
-                  </svg>
-                  <span>{launching === "guided-demo" ? t("heroOpeningGuidedDemo") : t("heroCtaGuidedDemo")}</span>
-                </button>
-              </div>
-
-              {/* S3 Quick-Try Entry & Popularity Award Funnel (Auth-gated edits preserved) */}
-              <div className="s3-zhihu-quicktry-row kh-stagger kh-stagger-5">
-                <button
-                  type="button"
-                  className="s3-zhihu-quicktry-pill"
-                  disabled={launching !== null}
-                  data-testid="hero-quick-try-btn"
-                  onClick={() => void openGuidedDemo()}
-                >
-                  <span className="s3-zhihu-quicktry-text">
-                    {launching === "guided-demo" ? QUICK_TRY_COPY.opening[lang] : QUICK_TRY_COPY.pill[lang]}
-                  </span>
-                  <span className="s3-zhihu-quicktry-arrow" aria-hidden="true">→</span>
-                </button>
-                <a
-                  href={HACKATHON_S3_PLAZA_URL}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  data-testid="hackathon-s3-plaza-pill"
-                  className="kh-plaza-pill"
-                >
-                  <span aria-hidden="true" style={{ color: "#0066FF" }}>★</span>
-                  <span>{HACKATHON_PLAZA_COPY[lang]}</span>
-                </a>
-                <span className="s3-zhihu-quicktry-hint">{QUICK_TRY_COPY.hint[lang]}</span>
-              </div>
-
-              <div className="kh-hero-badges kh-stagger kh-stagger-5">
-                <span>
-                  <Icon name="plan" size={14} /> {t("heroBadge1")}
-                </span>
-                <span>
-                  <Icon name="tour" size={14} /> {t("heroBadge2")}
-                </span>
-                <span>
-                  <Icon name="download" size={14} /> {t("heroBadge3")}
-                </span>
-                <span>
-                  <Icon name="wallet" size={14} /> {t("heroBadge4")}
-                </span>
-              </div>
+        {/* Dark Flagship Cinema Wrapper (Midnight Hero + Luminous Marquee + Interactive Spotlight Bento) */}
+        <div ref={darkBandRef} className="kh-cinema-zone">
+          {/* Section 1: Showstopping Midnight Spatial Cinema Hero */}
+          <section className="kh-hero-band kh-hero-enhanced kh-hero-cinema">
+            {/* 60fps Spatial Blueprint Perspective Grid & Bokeh Particle Canvas + Volumetric Aurora */}
+            <div className="kh-hero-backdrop" aria-hidden="true">
+              <HeroSpatialCanvas reducedMotion={reducedMotion} />
+              <span className="kh-hero-aurora kh-aurora-1" />
+              <span className="kh-hero-aurora kh-aurora-2" />
+              <span className="kh-hero-aurora kh-aurora-3" />
+              <span className="kh-hero-scanline" />
             </div>
 
-            {/* Right Column: Cinematic 3-Stage Bare Shell -> Laser Scan -> Final Showroom Stage + Mascot + Metric Ticker */}
-            <div className="kh-hero-media kh-stagger kh-stagger-3">
-              <div className="kh-hero-stage">
-                <div
-                  ref={heroFrameRef}
-                  className={`kh-hero-frame kh-hero-frame-3d kh-renovation-stage is-stage-${heroStage}${heroManual ? " is-manual" : ""}`}
-                  data-testid="hero-renovation-stage"
-                  data-hero-stage={String(heroStage)}
-                  data-hero-paused={heroPaused ? "true" : "false"}
-                  data-hero-manual={heroManual ? "true" : "false"}
-                  title={stageCopy.dragHint}
-                  onPointerDown={handleStagePointerDown}
-                  onPointerMove={handleStagePointerMove}
-                  onPointerUp={handleStagePointerUp}
-                  onPointerCancel={handleStagePointerUp}
-                  onPointerLeave={handleStagePointerLeave}
-                  style={
-                    reducedMotion
-                      ? undefined
-                      : {
-                          transform: `perspective(1100px) rotateX(${tilt.rx}deg) rotateY(${tilt.ry}deg)`,
-                        }
-                  }
-                >
-                  {/* Base layer (z-0): 100% raw concrete bare-shell apartment */}
-                  {/* eslint-disable-next-line @next/next/no-img-element */}
-                  <img
-                    src="/showcase/hero-living-bare.jpg"
-                    alt={stageCopy.bareAlt}
-                    className="kh-hero-img kh-hero-layer-bare"
-                    data-testid="hero-bare-img"
-                    draggable={false}
-                  />
-
-                  {/* Animated reveal layer (z-10): final sunny furnished showroom dynamically clipped */}
-                  {/* eslint-disable-next-line @next/next/no-img-element */}
-                  <img
-                    src="/showcase/hero-living.jpg"
-                    alt={t("heroHeadline")}
-                    className="kh-hero-img kh-hero-layer-final"
-                    data-testid="hero-finished-img"
-                    draggable={false}
-                  />
-
-                  {/* Glowing Architectural Blueprint / Zhihu-Blue Laser Scan Beam (z-20) */}
-                  <div
-                    className={`kh-laser-scan${heroManual ? " is-manual" : ""}`}
-                    data-testid="hero-laser-beam"
-                    aria-hidden="true"
+            <div className="kh-container kh-hero-grid">
+              {/* Left Column: Decluttered Flagship Display Copy, 2 Magnetic CTAs & Live Glass Stats */}
+              <div className="kh-hero-copy">
+                <div className="kh-eyebrow-row kh-stagger kh-stagger-1">
+                  <span className="kh-eyebrow-pill kh-eyebrow-cinema">
+                    <KanshanLogo size={18} variant="badge" className="kh-eyebrow-logo" />
+                    <span className="kh-eyebrow-text">{cinemaCopy.eyebrow}</span>
+                    <span className="kh-pill-shimmer" aria-hidden="true" />
+                  </span>
+                  <a
+                    href={HACKATHON_S3_PLAZA_URL}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    data-testid="hackathon-s3-plaza-pill"
+                    className="kh-plaza-chip-dark"
+                    title={HACKATHON_PLAZA_COPY[lang]}
+                    aria-label={HACKATHON_PLAZA_COPY[lang]}
                   >
-                    <span className="kh-laser-trail" />
-                    <span className="kh-laser-ticks" />
-                    <span className="kh-laser-ahead" />
-                    <span className="kh-laser-beam-line" />
-                    <span className="kh-laser-flare kh-laser-flare-top" />
-                    <span className="kh-laser-flare kh-laser-flare-mid" />
-                    <span className="kh-laser-flare kh-laser-flare-bot" />
-                    {heroManual && (
-                      <span className="kh-laser-handle">
-                        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round">
-                          <path d="M8 7l-5 5 5 5" />
-                          <path d="M16 7l5 5-5 5" />
-                        </svg>
-                      </span>
-                    )}
-                  </div>
-
-                  <div className="kh-hero-frame-vignette" aria-hidden="true" />
-                  <span className="kh-reticle kh-reticle-tl" aria-hidden="true" />
-                  <span className="kh-reticle kh-reticle-tr" aria-hidden="true" />
-                  <span className="kh-reticle kh-reticle-bl" aria-hidden="true" />
-                  <span className="kh-reticle kh-reticle-br" aria-hidden="true" />
-
-                  {/* Top Live Renovation Stage Badge + Stage-3 Floating Telemetry Callout */}
-                  <div className="kh-hero-telemetry kh-telemetry-top">
-                    <span
-                      className={`kh-telemetry-pill kh-stage-status-pill is-stage-${heroStage}`}
-                      data-testid="hero-stage-status"
-                    >
-                      <i className={`kh-radar-dot ${heroStatusTone}`} aria-hidden="true" />
-                      <span>{heroStatusText}</span>
-                    </span>
-                    <span className={`kh-telemetry-pill kh-float-p2 kh-stage3-only${heroStage === 3 ? " is-shown" : ""}`}>
-                      <i className={`kh-radar-dot ${telemetry[1].tone}`} aria-hidden="true" />
-                      <span>{telemetry[1].text}</span>
-                    </span>
-                  </div>
-
-                  {/* Floating Telemetry Callout Pills (displayed proudly at Stage 3 finished showroom) */}
-                  <div className={`kh-hero-telemetry kh-telemetry-bottom kh-stage3-only${heroStage === 3 ? " is-shown" : ""}`}>
-                    {telemetry.slice(2).map((pill, i) => (
-                      <span
-                        key={pill.text}
-                        className={`kh-telemetry-pill kh-float-p${i + 3}`}
-                      >
-                        <i className={`kh-radar-dot ${pill.tone}`} aria-hidden="true" />
-                        <span>{pill.text}</span>
-                      </span>
-                    ))}
-                  </div>
-
-                  {/* Compact Sleek Bottom Stage Control Bar */}
-                  <div
-                    className="kh-stage-controls"
-                    role="group"
-                    aria-label={stageCopy.dragHint}
-                    data-testid="hero-stage-controls"
-                    onPointerDown={(e) => e.stopPropagation()}
-                  >
-                    <div className="kh-stage-pills">
-                      <button
-                        type="button"
-                        className={`kh-stage-pill${heroStage === 1 ? " is-active" : ""}`}
-                        aria-pressed={heroStage === 1}
-                        data-testid="hero-stage-btn-1"
-                        onClick={() => jumpToHeroStage(1)}
-                      >
-                        <span className="kh-pill-full">{stageCopy.pill1}</span>
-                        <span className="kh-pill-short">{stageCopy.pill1Short}</span>
-                      </button>
-                      <button
-                        type="button"
-                        className={`kh-stage-pill${heroStage === 2 ? " is-active" : ""}`}
-                        aria-pressed={heroStage === 2}
-                        data-testid="hero-stage-btn-2"
-                        onClick={() => jumpToHeroStage(2)}
-                      >
-                        <span className="kh-pill-full">{stageCopy.pill2}</span>
-                        <span className="kh-pill-short">{stageCopy.pill2Short}</span>
-                      </button>
-                      <button
-                        type="button"
-                        className={`kh-stage-pill${heroStage === 3 ? " is-active" : ""}`}
-                        aria-pressed={heroStage === 3}
-                        data-testid="hero-stage-btn-3"
-                        onClick={() => jumpToHeroStage(3)}
-                      >
-                        <span className="kh-pill-full">{stageCopy.pill3}</span>
-                        <span className="kh-pill-short">{stageCopy.pill3Short}</span>
-                      </button>
-                    </div>
-                    <button
-                      type="button"
-                      className="kh-stage-toggle"
-                      data-testid="hero-stage-toggle"
-                      onClick={toggleHeroPlayback}
-                    >
-                      {!heroPaused && !heroManual ? (
-                        <>
-                          <svg width="11" height="11" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
-                            <rect x="6" y="5" width="4.5" height="14" rx="1.2" />
-                            <rect x="13.5" y="5" width="4.5" height="14" rx="1.2" />
-                          </svg>
-                          <span>{stageCopy.pause}</span>
-                        </>
-                      ) : (
-                        <>
-                          <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                            <path d="M3 12a9 9 0 1 0 3-6.7L3 8" />
-                            <path d="M3 3v5h5" />
-                          </svg>
-                          <span>{stageCopy.replay}</span>
-                        </>
-                      )}
-                    </button>
-                  </div>
+                    <span aria-hidden="true" className="kh-plaza-star">★</span>
+                    <span>{cinemaCopy.plazaShort}</span>
+                  </a>
                 </div>
 
-                {/* Hero Official Animated 3D Liu Kanshan「刘看山」Companion synced with 3-Stage Renovation Reveal */}
-                <div className="kh-mascot-dock" data-testid="hero-mascot-dock">
-                  <div className="kh-mascot-figure">
-                    <KanshanMascot
-                      variant="hero"
-                      action={heroMascotAction}
-                      hoverAction={heroMascotHover}
-                      size={96}
-                      interactive
-                      alt="知乎官方北极狐刘看山吉祥物"
-                      onInteract={cycleHeroStageFromMascot}
-                    />
-                  </div>
+                <h1 className="kh-cinema-h1 kh-stagger kh-stagger-2">
+                  <span className="kh-cinema-h1-line1">{cinemaCopy.headlineLine1}</span>
+                  <span className="kh-headline-gradient kh-cinema-h1-line2">{cinemaCopy.headlineLine2}</span>
+                </h1>
+
+                <p className="kh-hero-sub kh-cinema-sub kh-stagger kh-stagger-3">{cinemaCopy.subtitle}</p>
+
+                {/* ONLY 2 Clean High-Tension Primary CTAs */}
+                <div className="kh-hero-actions kh-cinema-actions kh-stagger kh-stagger-4">
                   <button
                     type="button"
-                    className="kh-mascot-bubble"
-                    data-testid="hero-mascot-speech"
-                    onClick={cycleHeroStageFromMascot}
+                    className="kh-btn-magnetic-primary"
+                    disabled={launching !== null}
+                    data-testid="hero-guided-demo-btn"
+                    onClick={() => void openGuidedDemo()}
                   >
-                    <div className="kh-mascot-bubble-head">
-                      <span className="kh-mascot-name-pill">
-                        <KanshanLogo size={14} variant="badge" />
-                        <span>{MASCOT_ROLE_TAG[lang]}</span>
-                      </span>
-                      <span className="kh-mascot-dots" aria-hidden="true">
-                        {([1, 2, 3] as const).map((s) => (
-                          <i key={s} className={s === heroStage ? "on" : undefined} />
-                        ))}
-                      </span>
-                    </div>
-                    <p key={`${lang}-${heroStage}`} className="kh-mascot-speech-text">
-                      {stageSpeeches[heroStage]}
-                    </p>
+                    <span className="kh-btn-play-dot" aria-hidden="true">
+                      <svg width={12} height={12} viewBox="0 0 24 24" fill="currentColor">
+                        <path d="M7 4.8v14.4c0 .7.8 1.1 1.4.7l11.2-7.2a.85.85 0 0 0 0-1.4L8.4 4.1A.85.85 0 0 0 7 4.8z" />
+                      </svg>
+                    </span>
+                    <span>{launching === "guided-demo" ? cinemaCopy.ctaGuidedOpening : cinemaCopy.ctaGuided}</span>
+                    <span className="kh-cta-arrow" aria-hidden="true">
+                      <Icon name="arrow" size={15} />
+                    </span>
+                  </button>
+
+                  <button
+                    type="button"
+                    className="kh-btn-frosted-glass"
+                    disabled={launching !== null}
+                    onClick={() => void openHeroDemo()}
+                  >
+                    <Icon name="cube" size={16} />
+                    <span>
+                      {launching === "hero-demo" || launching === SHOWROOMS[0].id
+                        ? cinemaCopy.ctaShowroomOpening
+                        : cinemaCopy.ctaShowroom}
+                    </span>
                   </button>
                 </div>
 
-                {/* Live Animated Metric Ticker Bar */}
-                <div className="kh-metric-ticker" data-testid="hero-metric-ticker">
+                {/* Compact Muted Auth-Gated Text Link Right Below */}
+                <div className="kh-hero-create-row kh-stagger kh-stagger-4">
+                  <a
+                    className="kh-hero-create-link"
+                    href="/homes/new"
+                    data-testid="hero-create-home-link"
+                    onClick={(e) => openNewHome(e, cinemaCopy.ctaCreateLink)}
+                  >
+                    <span>{cinemaCopy.ctaCreateLink}</span>
+                    <span aria-hidden="true">→</span>
+                  </a>
+                  <span className="kh-hero-create-sep" aria-hidden="true">·</span>
+                  <span className="kh-hero-create-note">{QUICK_TRY_COPY.hint[lang]}</span>
+                </div>
+
+                {/* Live Animated Hero Glass Stats Row */}
+                <div className="kh-metric-ticker kh-metric-cinema kh-stagger kh-stagger-5" data-testid="hero-metric-ticker">
                   {HERO_METRICS.map((m, idx) => (
                     <div key={m.label.en} className="kh-metric-cell">
                       <strong className="kh-metric-num">
+                        {m.prefix ? <span>{m.prefix[lang]}</span> : null}
                         {metricVals[idx]}
                         <span>{m.suffix[lang]}</span>
                       </strong>
@@ -1463,133 +1303,245 @@ export default function HomesPage() {
                   ))}
                 </div>
               </div>
-            </div>
-          </div>
-        </section>
 
-        {/* Infinite Smooth Feature Marquee Strip */}
-        <section className="kh-marquee-band" aria-label="Core spatial features">
-          <div className="kh-marquee-viewport">
-            <div className="kh-marquee-track">
-              {[0, 1].map((dup) => (
-                <div key={dup} className="kh-marquee-group" aria-hidden={dup === 1 || undefined}>
-                  {marqueeList.map((item) => (
-                    <span key={`${dup}-${item}`} className="kh-marquee-item">
-                      <KanshanLogo size={16} variant="mark" className="kh-marquee-logo" />
-                      <span>{item}</span>
-                    </span>
-                  ))}
-                </div>
-              ))}
-            </div>
-          </div>
-        </section>
-
-        {/* Interactive 5-Step Conversational Workflow Strip */}
-        <section
-          id="workflow"
-          ref={workflowReveal.ref}
-          className={`kh-band kh-band-white kh-workflow-band kh-reveal${workflowReveal.visible ? " is-visible" : ""}`}
-          aria-labelledby="workflow-h"
-          onMouseEnter={() => setWorkflowPaused(true)}
-          onMouseLeave={() => setWorkflowPaused(false)}
-        >
-          <div className="kh-container">
-            <div className="kh-section-head">
-              <div>
-                <span className="kh-section-eyebrow">
-                  <KanshanLogo size={16} variant="mark" />
-                  <span>{WORKFLOW_COPY.eyebrow[lang]}</span>
-                </span>
-                <h2 id="workflow-h">{WORKFLOW_COPY.title[lang]}</h2>
-                <p>{WORKFLOW_COPY.lead[lang]}</p>
-              </div>
-              <button
-                type="button"
-                className="btn-pill ghost small kh-wf-head-cta"
-                disabled={launching !== null}
-                onClick={() => void openGuidedDemo()}
-              >
-                <span>{WORKFLOW_COPY.cta[lang]}</span>
-                <Icon name="arrow" size={14} />
-              </button>
-            </div>
-
-            <div className="kh-wf-rail-wrap">
-              {/* Animated dashed connector with flowing blue light dot */}
-              <div className="kh-wf-connector" aria-hidden="true">
-                <span className="kh-wf-connector-dot" />
-              </div>
-
-              <div className="kh-wf-grid" role="tablist" aria-label={WORKFLOW_COPY.eyebrow[lang]}>
-                {WORKFLOW_STEPS.map((step, idx) => {
-                  const active = idx === activeStep;
-                  const done = idx < activeStep;
-                  return (
-                    <button
-                      key={step.num}
-                      type="button"
-                      role="tab"
-                      aria-selected={active}
-                      className={`kh-wf-node${active ? " is-active" : ""}${done ? " is-done" : ""}`}
-                      data-testid={`workflow-step-${idx + 1}`}
-                      onClick={() => {
-                        setActiveStep(idx);
-                        setWorkflowPaused(true);
-                      }}
+              {/* Right Column: Rotating Neon Border-Beam Bare-Shell -> Laser-Scan -> Showroom Stage + Glowing 3D Liu Kanshan */}
+              <div className="kh-hero-media kh-stagger kh-stagger-3">
+                <div className="kh-hero-stage">
+                  {/* Rotating Conic-Gradient Neon Border Beam Shell */}
+                  <div
+                    className="kh-cinema-beam-shell"
+                    style={
+                      reducedMotion
+                        ? undefined
+                        : {
+                            transform: `perspective(1200px) rotateX(${tilt.rx}deg) rotateY(${tilt.ry}deg)`,
+                          }
+                    }
+                  >
+                    <div
+                      ref={heroFrameRef}
+                      className={`kh-hero-frame kh-hero-frame-3d kh-renovation-stage is-stage-${heroStage}${heroManual ? " is-manual" : ""}`}
+                      data-testid="hero-renovation-stage"
+                      data-hero-stage={String(heroStage)}
+                      data-hero-paused={heroPaused ? "true" : "false"}
+                      data-hero-manual={heroManual ? "true" : "false"}
+                      title={stageCopy.dragHint}
+                      onPointerDown={handleStagePointerDown}
+                      onPointerMove={handleStagePointerMove}
+                      onPointerUp={handleStagePointerUp}
+                      onPointerCancel={handleStagePointerUp}
+                      onPointerLeave={handleStagePointerLeave}
                     >
-                      <div className="kh-wf-node-top">
-                        <span className="kh-wf-num">{step.num}</span>
-                        <span className="kh-wf-tag">{step.tag[lang]}</span>
-                      </div>
-                      <h3>{step.title[lang]}</h3>
-                      <p>{step.desc[lang]}</p>
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
+                      {/* Base layer (z-0): 100% pixel-aligned raw concrete bare-shell apartment */}
+                      {/* eslint-disable-next-line @next/next/no-img-element */}
+                      <img
+                        src="/showcase/hero-living-bare.jpg"
+                        alt={stageCopy.bareAlt}
+                        className="kh-hero-img kh-hero-layer-bare"
+                        data-testid="hero-bare-img"
+                        draggable={false}
+                      />
 
-            {/* Live Active-Step Preview Strip */}
-            <div className="kh-wf-preview" key={`${lang}-${currentWfStep.num}`}>
-              <div className="kh-wf-preview-left">
-                <KanshanMascot
-                  variant="avatar"
-                  action={(["idle", "laptop", "greet", "laptop", "ball"] as const)[activeStep] ?? "laptop"}
-                  size={52}
-                  alt="刘看山 AI 顾问"
-                />
-                <div className="kh-wf-preview-copy">
-                  <b>
-                    {currentWfStep.num} · {currentWfStep.title[lang]}
-                  </b>
-                  <span>{currentWfStep.prompt[lang]}</span>
+                      {/* Animated reveal layer (z-10): final sunny furnished showroom dynamically clipped */}
+                      {/* eslint-disable-next-line @next/next/no-img-element */}
+                      <img
+                        src="/showcase/hero-living.jpg"
+                        alt={t("heroHeadline")}
+                        className="kh-hero-img kh-hero-layer-final"
+                        data-testid="hero-finished-img"
+                        draggable={false}
+                      />
+
+                      {/* Enhanced Sci-Fi Architectural Blueprint & Cyan-Blue Laser Scan Beam (z-20) */}
+                      <div
+                        className={`kh-laser-scan${heroManual ? " is-manual" : ""}`}
+                        data-testid="hero-laser-beam"
+                        aria-hidden="true"
+                      >
+                        <span className="kh-laser-trail" />
+                        <span className="kh-laser-ticks" />
+                        <span className="kh-laser-ahead" />
+                        <span className="kh-laser-beam-line" />
+                        <span className="kh-laser-flare kh-laser-flare-top" />
+                        <span className="kh-laser-flare kh-laser-flare-mid" />
+                        <span className="kh-laser-flare kh-laser-flare-bot" />
+                        <span className={`kh-laser-pct-chip${scanPct > 65 ? " is-left" : ""}`}>
+                          <i className="kh-radar-dot cyan" />
+                          <span>
+                            {cinemaCopy.scanningBadge} · {scanPct}%
+                          </span>
+                        </span>
+                        {heroManual && (
+                          <span className="kh-laser-handle">
+                            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round">
+                              <path d="M8 7l-5 5 5 5" />
+                              <path d="M16 7l5 5-5 5" />
+                            </svg>
+                          </span>
+                        )}
+                      </div>
+
+                      <div className="kh-hero-frame-vignette" aria-hidden="true" />
+                      <span className="kh-reticle kh-reticle-tl" aria-hidden="true" />
+                      <span className="kh-reticle kh-reticle-tr" aria-hidden="true" />
+                      <span className="kh-reticle kh-reticle-bl" aria-hidden="true" />
+                      <span className="kh-reticle kh-reticle-br" aria-hidden="true" />
+
+                      {/* Orbiting Frosted-Dark Glass Floating Callouts (Top corners — never blocking center room) */}
+                      <div className="kh-hero-telemetry kh-telemetry-top">
+                        <span
+                          className={`kh-telemetry-pill kh-stage-status-pill is-stage-${heroStage}`}
+                          data-testid="hero-stage-status"
+                        >
+                          <i className={`kh-radar-dot ${heroStatusTone}`} aria-hidden="true" />
+                          <span>{heroStatusText}</span>
+                        </span>
+                        <span className="kh-telemetry-pill kh-float-p2 kh-callout-roam">
+                          <span>{cinemaCopy.floatingTopRight}</span>
+                        </span>
+                      </div>
+
+                      {/* Sleek Interactive Bottom Glass Stage Dock */}
+                      <div
+                        className="kh-stage-controls"
+                        role="group"
+                        aria-label={stageCopy.dragHint}
+                        data-testid="hero-stage-controls"
+                        onPointerDown={(e) => e.stopPropagation()}
+                      >
+                        <div className="kh-stage-pills">
+                          <button
+                            type="button"
+                            className={`kh-stage-pill${heroStage === 1 ? " is-active" : ""}`}
+                            aria-pressed={heroStage === 1}
+                            data-testid="hero-stage-btn-1"
+                            onClick={() => jumpToHeroStage(1)}
+                          >
+                            <span className="kh-pill-full">{stageCopy.pill1}</span>
+                            <span className="kh-pill-short">{stageCopy.pill1Short}</span>
+                          </button>
+                          <button
+                            type="button"
+                            className={`kh-stage-pill${heroStage === 2 ? " is-active" : ""}`}
+                            aria-pressed={heroStage === 2}
+                            data-testid="hero-stage-btn-2"
+                            onClick={() => jumpToHeroStage(2)}
+                          >
+                            <span className="kh-pill-full">{stageCopy.pill2}</span>
+                            <span className="kh-pill-short">{stageCopy.pill2Short}</span>
+                          </button>
+                          <button
+                            type="button"
+                            className={`kh-stage-pill${heroStage === 3 ? " is-active" : ""}`}
+                            aria-pressed={heroStage === 3}
+                            data-testid="hero-stage-btn-3"
+                            onClick={() => jumpToHeroStage(3)}
+                          >
+                            <span className="kh-pill-full">{stageCopy.pill3}</span>
+                            <span className="kh-pill-short">{stageCopy.pill3Short}</span>
+                          </button>
+                        </div>
+                        <button
+                          type="button"
+                          className="kh-stage-toggle"
+                          data-testid="hero-stage-toggle"
+                          onClick={toggleHeroPlayback}
+                        >
+                          {!heroPaused && !heroManual ? (
+                            <>
+                              <svg width="11" height="11" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                                <rect x="6" y="5" width="4.5" height="14" rx="1.2" />
+                                <rect x="13.5" y="5" width="4.5" height="14" rx="1.2" />
+                              </svg>
+                              <span>{stageCopy.pause}</span>
+                            </>
+                          ) : (
+                            <>
+                              <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                                <path d="M3 12a9 9 0 1 0 3-6.7L3 8" />
+                                <path d="M3 3v5h5" />
+                              </svg>
+                              <span>{stageCopy.replay}</span>
+                            </>
+                          )}
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Official Animated 3D Liu Kanshan Companion Dock on Luminous Midnight Glass Pedestal */}
+                  <div className="kh-mascot-dock kh-mascot-cinema" data-testid="hero-mascot-dock">
+                    <div className="kh-mascot-figure kh-mascot-pedestal">
+                      <span className="kh-pedestal-glow" aria-hidden="true" />
+                      <span className="kh-pedestal-ring" aria-hidden="true" />
+                      <KanshanMascot
+                        variant="hero"
+                        action={heroMascotAction}
+                        hoverAction={heroMascotHover}
+                        size={96}
+                        interactive
+                        alt="知乎官方北极狐刘看山吉祥物"
+                        onInteract={cycleHeroStageFromMascot}
+                      />
+                    </div>
+                    <button
+                      type="button"
+                      className="kh-mascot-bubble kh-mascot-bubble-cinema"
+                      data-testid="hero-mascot-speech"
+                      onClick={cycleHeroStageFromMascot}
+                    >
+                      <div className="kh-mascot-bubble-head">
+                        <span className="kh-mascot-name-pill">
+                          <KanshanLogo size={14} variant="badge" />
+                          <span>{MASCOT_ROLE_TAG[lang]}</span>
+                        </span>
+                        <span className="kh-mascot-dots" aria-hidden="true">
+                          {([1, 2, 3] as const).map((s) => (
+                            <i key={s} className={s === heroStage ? "on" : undefined} />
+                          ))}
+                        </span>
+                      </div>
+                      <p key={`${lang}-${heroStage}`} className="kh-mascot-speech-text">
+                        {stageSpeeches[heroStage]}
+                      </p>
+                    </button>
+                  </div>
                 </div>
               </div>
-              <div className="kh-wf-preview-right">
-                <span className="kh-wf-metric-badge">
-                  <i className="kh-radar-dot ok" aria-hidden="true" />
-                  <span>{currentWfStep.metric[lang]}</span>
-                </span>
-                <button
-                  type="button"
-                  className="btn-pill primary small"
-                  disabled={launching !== null}
-                  onClick={() => void openGuidedDemo()}
-                >
-                  <span>{WORKFLOW_COPY.cta[lang]}</span>
-                  <Icon name="arrow" size={14} />
-                </button>
+            </div>
+          </section>
+
+          {/* Luminous Dark Feature Marquee Strip */}
+          <section className="kh-marquee-band kh-marquee-cinema" aria-label="Core spatial features">
+            <div className="kh-marquee-viewport">
+              <div className="kh-marquee-track">
+                {[0, 1].map((dup) => (
+                  <div key={dup} className="kh-marquee-group" aria-hidden={dup === 1 || undefined}>
+                    {marqueeList.map((item) => (
+                      <span key={`${dup}-${item}`} className="kh-marquee-item">
+                        <KanshanLogo size={16} variant="badge" className="kh-marquee-logo" />
+                        <span>{item}</span>
+                      </span>
+                    ))}
+                  </div>
+                ))}
               </div>
             </div>
-          </div>
-        </section>
+          </section>
 
-        {/* Section 2: 3D Showroom Gallery (#F5F6F8 band) */}
+          {/* Section 2: Apple x Linear Interactive Spotlight Bento Showcase (6 Tiles, 4 Live Mini-Widgets) */}
+          <HeroBentoShowcase
+            lang={lang}
+            reducedMotion={reducedMotion}
+            onLaunchDemo={() => void openGuidedDemo()}
+          />
+        </div>
+
+        {/* Section 3: Upgraded 3D Showroom Gallery (#F5F6F8 band — smooth transition from Dark Flagship Bento) */}
         <section
           id="showroom"
           ref={showroomReveal.ref}
-          className={`kh-band kh-band-muted kh-reveal${showroomReveal.visible ? " is-visible" : ""}`}
+          className={`kh-band kh-band-muted kh-showroom-band kh-reveal${showroomReveal.visible ? " is-visible" : ""}`}
           aria-labelledby="showroom-h"
         >
           <div className="kh-container">
@@ -1601,45 +1553,23 @@ export default function HomesPage() {
             </div>
 
             <div className="kh-showroom-grid">
-              {SHOWROOMS.map((sr, idx) => {
-                const busy = launching === sr.id;
-                return (
-                  <article
-                    key={sr.id}
-                    className="kh-sr-card kh-reveal-card"
-                    style={{ transitionDelay: `${idx * 80}ms` }}
-                  >
-                    <div className="kh-sr-cover">
-                      {/* eslint-disable-next-line @next/next/no-img-element */}
-                      <img src={sr.image} alt={t(sr.titleKey)} className="kh-sr-img" loading="lazy" />
-                      <span className="kh-sr-tag">{t(sr.tagKey)}</span>
-                    </div>
-                    <div className="kh-sr-body">
-                      <h3>{t(sr.titleKey)}</h3>
-                      <p className="kh-sr-meta">{t(sr.metaKey)}</p>
-                      <button
-                        type="button"
-                        className="kh-sr-cta"
-                        disabled={launching !== null}
-                        onClick={() => void launchShowroom(sr)}
-                      >
-                        <span>{busy ? t("showroomOpening") : t("showroomOpenCta")}</span>
-                        <span className="kh-sr-cta-arrow" aria-hidden="true">
-                          <Icon name="arrow" size={15} />
-                        </span>
-                      </button>
-                    </div>
-                  </article>
-                );
-              })}
+              {SHOWROOMS.map((sr, idx) => (
+                <ShowroomCard
+                  key={sr.id}
+                  sr={sr}
+                  idx={idx}
+                  busy={launching === sr.id}
+                  disabled={launching !== null}
+                  reducedMotion={reducedMotion}
+                  t={t}
+                  onLaunch={() => void launchShowroom(sr)}
+                />
+              ))}
             </div>
           </div>
         </section>
 
-        {/* Section 2.5: Zhihu S3 4-API Ecosystem Insights Strip (#FFFFFF band) */}
-        <ZhihuInsightsCard lang={lang} />
-
-        {/* Section 3: My Projects (#FFFFFF band) */}
+        {/* Section 4: My Projects (#FFFFFF band — Strictly ZERO Add-Home when !user) */}
         <section id="projects" className="kh-band kh-band-white" aria-labelledby="homes-h" data-testid="my-homes-section">
           <div className="kh-container">
             <div className="kh-section-head">
@@ -1810,7 +1740,110 @@ export default function HomesPage() {
           </div>
         </section>
 
-        {/* Section 4: Core Capabilities Strip (#F5F6F8 band) */}
+        {/* Section 5: Interactive 5-Step Conversational Workflow Strip */}
+        <section
+          id="workflow"
+          ref={workflowReveal.ref}
+          className={`kh-band kh-band-muted kh-workflow-band kh-reveal${workflowReveal.visible ? " is-visible" : ""}`}
+          aria-labelledby="workflow-h"
+          onMouseEnter={() => setWorkflowPaused(true)}
+          onMouseLeave={() => setWorkflowPaused(false)}
+        >
+          <div className="kh-container">
+            <div className="kh-section-head">
+              <div>
+                <span className="kh-section-eyebrow">
+                  <KanshanLogo size={16} variant="mark" />
+                  <span>{WORKFLOW_COPY.eyebrow[lang]}</span>
+                </span>
+                <h2 id="workflow-h">{WORKFLOW_COPY.title[lang]}</h2>
+                <p>{WORKFLOW_COPY.lead[lang]}</p>
+              </div>
+              <button
+                type="button"
+                className="btn-pill ghost small kh-wf-head-cta"
+                disabled={launching !== null}
+                onClick={() => void openGuidedDemo()}
+              >
+                <span>{WORKFLOW_COPY.cta[lang]}</span>
+                <Icon name="arrow" size={14} />
+              </button>
+            </div>
+
+            <div className="kh-wf-rail-wrap">
+              {/* Animated dashed connector with flowing blue light dot */}
+              <div className="kh-wf-connector" aria-hidden="true">
+                <span className="kh-wf-connector-dot" />
+              </div>
+
+              <div className="kh-wf-grid" role="tablist" aria-label={WORKFLOW_COPY.eyebrow[lang]}>
+                {WORKFLOW_STEPS.map((step, idx) => {
+                  const active = idx === activeStep;
+                  const done = idx < activeStep;
+                  return (
+                    <button
+                      key={step.num}
+                      type="button"
+                      role="tab"
+                      aria-selected={active}
+                      className={`kh-wf-node${active ? " is-active" : ""}${done ? " is-done" : ""}`}
+                      data-testid={`workflow-step-${idx + 1}`}
+                      onClick={() => {
+                        setActiveStep(idx);
+                        setWorkflowPaused(true);
+                      }}
+                    >
+                      <div className="kh-wf-node-top">
+                        <span className="kh-wf-num">{step.num}</span>
+                        <span className="kh-wf-tag">{step.tag[lang]}</span>
+                      </div>
+                      <h3>{step.title[lang]}</h3>
+                      <p>{step.desc[lang]}</p>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* Live Active-Step Preview Strip */}
+            <div className="kh-wf-preview" key={`${lang}-${currentWfStep.num}`}>
+              <div className="kh-wf-preview-left">
+                <KanshanMascot
+                  variant="avatar"
+                  action={(["idle", "laptop", "greet", "laptop", "ball"] as const)[activeStep] ?? "laptop"}
+                  size={52}
+                  alt="刘看山 AI 顾问"
+                />
+                <div className="kh-wf-preview-copy">
+                  <b>
+                    {currentWfStep.num} · {currentWfStep.title[lang]}
+                  </b>
+                  <span>{currentWfStep.prompt[lang]}</span>
+                </div>
+              </div>
+              <div className="kh-wf-preview-right">
+                <span className="kh-wf-metric-badge">
+                  <i className="kh-radar-dot ok" aria-hidden="true" />
+                  <span>{currentWfStep.metric[lang]}</span>
+                </span>
+                <button
+                  type="button"
+                  className="btn-pill primary small"
+                  disabled={launching !== null}
+                  onClick={() => void openGuidedDemo()}
+                >
+                  <span>{WORKFLOW_COPY.cta[lang]}</span>
+                  <Icon name="arrow" size={14} />
+                </button>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        {/* Section 6: Zhihu S3 4-API Ecosystem Insights Strip (#FFFFFF band) */}
+        <ZhihuInsightsCard lang={lang} />
+
+        {/* Section 7: Core Capabilities Strip (#F5F6F8 band) */}
         <section
           ref={capsReveal.ref}
           className={`kh-band kh-band-muted kh-reveal${capsReveal.visible ? " is-visible" : ""}`}
@@ -1856,6 +1889,82 @@ export default function HomesPage() {
         </div>
       </footer>
     </div>
+  );
+}
+
+function ShowroomCard({
+  sr,
+  idx,
+  busy,
+  disabled,
+  reducedMotion,
+  t,
+  onLaunch,
+}: {
+  sr: ShowroomCardSpec;
+  idx: number;
+  busy: boolean;
+  disabled: boolean;
+  reducedMotion: boolean;
+  t: Translate;
+  onLaunch: () => void;
+}) {
+  const [cardTilt, setCardTilt] = useState<{ rx: number; ry: number }>({ rx: 0, ry: 0 });
+
+  const onMove = (e: ReactPointerEvent<HTMLElement>) => {
+    if (reducedMotion || e.pointerType === "touch") return;
+    const rect = e.currentTarget.getBoundingClientRect();
+    if (!rect.width || !rect.height) return;
+    const nx = (e.clientX - rect.left) / rect.width - 0.5;
+    const ny = (e.clientY - rect.top) / rect.height - 0.5;
+    setCardTilt({
+      rx: Number((-ny * 5.2).toFixed(2)),
+      ry: Number((nx * 5.2).toFixed(2)),
+    });
+  };
+
+  const onLeave = () => {
+    if (cardTilt.rx !== 0 || cardTilt.ry !== 0) {
+      setCardTilt({ rx: 0, ry: 0 });
+    }
+  };
+
+  const isTilted = cardTilt.rx !== 0 || cardTilt.ry !== 0;
+
+  return (
+    <article
+      className={`kh-sr-card kh-sr-card-flagship kh-reveal-card${isTilted ? " is-tilted" : ""}`}
+      style={{
+        transitionDelay: isTilted ? "0ms" : `${idx * 80}ms`,
+        transform:
+          !reducedMotion && isTilted
+            ? `perspective(950px) rotateX(${cardTilt.rx}deg) rotateY(${cardTilt.ry}deg) translateY(-5px)`
+            : undefined,
+      }}
+      onPointerMove={onMove}
+      onPointerLeave={onLeave}
+    >
+      <div className="kh-sr-cover">
+        {/* eslint-disable-next-line @next/next/no-img-element */}
+        <img src={sr.image} alt={t(sr.titleKey)} className="kh-sr-img" loading="lazy" />
+        <span className="kh-sr-tag">{t(sr.tagKey)}</span>
+      </div>
+      <div className="kh-sr-body">
+        <h3>{t(sr.titleKey)}</h3>
+        <p className="kh-sr-meta">{t(sr.metaKey)}</p>
+        <button
+          type="button"
+          className="kh-sr-cta"
+          disabled={disabled}
+          onClick={onLaunch}
+        >
+          <span>{busy ? t("showroomOpening") : t("showroomOpenCta")}</span>
+          <span className="kh-sr-cta-arrow" aria-hidden="true">
+            <Icon name="arrow" size={15} />
+          </span>
+        </button>
+      </div>
+    </article>
   );
 }
 
