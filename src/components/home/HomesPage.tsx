@@ -28,10 +28,10 @@ const HACKATHON_PLAZA_COPY: Record<Lang, string> = {
 
 const QUICK_TRY_COPY = {
   pill: {
-    en: "⚡ 30s Demo Tour (Read-Only 3D Showcase · Sign In to Edit)",
-    "zh-Hans": "⚡ 30 秒 3D 样板间导览（只读浏览 · 评委一键体验）",
-    "zh-Hant": "⚡ 30 秒 3D 樣板間導覽（唯讀瀏覽 · 評委一鍵體驗）",
-    ja: "⚡ 30秒 3D デモ見学（閲覧専用・ログインで編集）",
+    en: "⚡ 30s Demo Tour (Read-Only 3D Showcase · Sign In with Zhihu to Edit)",
+    "zh-Hans": "⚡ 30 秒 3D 样板间导览（只读浏览 · 知乎登录解锁编辑）",
+    "zh-Hant": "⚡ 30 秒 3D 樣板間導覽（唯讀瀏覽 · 知乎登入解鎖編輯）",
+    ja: "⚡ 30秒 3D デモ見学（閲覧専用・知乎ログインで編集）",
   },
   opening: {
     en: "Launching 30s Read-Only Demo Tour…",
@@ -40,10 +40,10 @@ const QUICK_TRY_COPY = {
     ja: "30秒デモツアーを起動中…",
   },
   hint: {
-    en: "Passive read-only 3D showcase · Sign in via Zhihu or 1-Click Judge Sandbox to edit & AI-design",
-    "zh-Hans": "支持只读浏览官方 3D 样板间 · 登录后或评委一键沙盒解锁全套编辑、AI 设计与导出",
-    "zh-Hant": "支援唯讀瀏覽官方 3D 樣板間 · 登入後或評委一鍵沙盒解鎖全套編輯、AI 設計與匯出",
-    ja: "公式 3D モデルルームを閲覧可能・ログインまたは審査員サンドボックスで全機能解放",
+    en: "Passive read-only 3D showcase · Sign in with Zhihu to unlock editing, AI design & export",
+    "zh-Hans": "支持只读浏览官方 3D 样板间 · 使用知乎账号登录解锁全套编辑、AI 设计与导出",
+    "zh-Hant": "支援唯讀瀏覽官方 3D 樣板間 · 使用知乎帳號登入解鎖全套編輯、AI 設計與匯出",
+    ja: "公式 3D モデルルームを閲覧可能・知乎ログインで全機能解放",
   },
 } satisfies Record<string, Record<Lang, string>>;
 
@@ -188,34 +188,34 @@ const GUEST_PROJECTS_COPY: Record<
   "zh-Hans": {
     badge: "访客只读模式",
     title: "登录后管理你的专属房屋与 3D 方案",
-    desc: "当前可自由浏览官方 3D 示范屋；登录知乎账号或一键开启评委独立沙盒后，即可创建并管理专属房屋与多套设计方案。",
-    cta: "登录 / 评委一键体验",
+    desc: "使用知乎账号登录后，即可创建并管理专属房屋与多套 3D 设计方案。",
+    cta: "知乎登录",
     actionLabel: "管理我的专属房屋",
-    reason: "登录后即可创建并管理你的专属房屋与 3D 方案（支持知乎账号登录或评委一键独立沙盒）。",
+    reason: "使用知乎账号登录后，即可创建并管理你的专属房屋与 3D 方案。",
   },
   "zh-Hant": {
     badge: "訪客唯讀模式",
     title: "登入後管理你的專屬房屋與 3D 方案",
-    desc: "當前可自由瀏覽官方 3D 示範屋；登入知乎帳號或一鍵開啟評委獨立沙盒後，即可建立並管理專屬房屋與多套設計方案。",
-    cta: "登入 / 評委一鍵體驗",
+    desc: "使用知乎帳號登入後，即可建立並管理專屬房屋與多套 3D 設計方案。",
+    cta: "知乎登入",
     actionLabel: "管理我的專屬房屋",
-    reason: "登入後即可建立並管理你的專屬房屋與 3D 方案（支援知乎帳號登入或評委一鍵獨立沙盒）。",
+    reason: "使用知乎帳號登入後，即可建立並管理你的專屬房屋與 3D 方案。",
   },
   en: {
     badge: "Guest Read-Only",
     title: "Sign in to manage your homes & 3D plans",
-    desc: "Browse official 3D demo showrooms freely. Sign in via Zhihu or launch a 1-click Judge Sandbox to create private homes and save plans.",
-    cta: "Sign In / 1-Click Judge Sandbox",
+    desc: "Browse official 3D demo showrooms freely. Sign in with your Zhihu account to create private homes and save 3D plans.",
+    cta: "Sign In with Zhihu",
     actionLabel: "Manage My Homes",
-    reason: "Sign in via Zhihu or 1-click Judge Sandbox to create and manage your own homes & 3D plans.",
+    reason: "Sign in with your Zhihu account to create and manage your own homes & 3D plans.",
   },
   ja: {
     badge: "ゲスト閲覧モード",
     title: "ログインしてマイホームと 3D プランを管理",
-    desc: "公式 3D モデルルームは自由に閲覧できます。ログインまたは審査員ワンクリック体験で、自分専用の住まい作成・保存が可能になります。",
-    cta: "ログイン / 審査員ワンクリック体験",
+    desc: "公式 3D モデルルームは自由に閲覧できます。知乎アカウントでログインすると、自分専用の住まい作成・保存が可能になります。",
+    cta: "知乎でログイン",
     actionLabel: "マイホームを管理",
-    reason: "ログインまたは審査員ワンクリック体験で、自分専用の住まいと 3D プランを作成・管理できます。",
+    reason: "知乎アカウントでログインすると、自分専用の住まいと 3D プランを作成・管理できます。",
   },
 };
 
@@ -812,7 +812,7 @@ export default function HomesPage() {
     e?.preventDefault();
     void requireAuth({
       actionLabel: label ?? t("navNewProject"),
-      reason: "请先登录后再新建房屋或上传户型图（支持知乎登录或评委一键独立沙盒）。",
+      reason: "请先使用知乎账号登录后，再新建房屋或上传户型图。",
       onAuthed: () => {
         location.href = "/homes/new";
       },
@@ -917,7 +917,7 @@ export default function HomesPage() {
     if (cloning) return;
     await requireAuth({
       actionLabel: "复制示范屋为我的房屋",
-      reason: "请先登录后再复制官方示范屋到个人空间进行自由编辑（支持知乎登录或评委一键独立沙盒）。",
+      reason: "请先使用知乎账号登录后，再复制官方示范屋到个人空间进行自由编辑。",
       homeId: h.isDemo ? h.id : undefined,
       onAuthed: async (_u, meta) => {
         if (meta?.homeId) {
@@ -954,7 +954,7 @@ export default function HomesPage() {
     if (launching) return;
     await requireAuth({
       actionLabel: `创建样板间：${t(spec.titleKey)}`,
-      reason: "请先登录后再基于样板间创建你的可编辑 3D 方案（支持知乎登录或评委一键独立沙盒）。",
+      reason: "请先使用知乎账号登录后，再基于样板间创建你的可编辑 3D 方案。",
       onAuthed: async () => {
         setLaunching(opts?.launchKey ?? spec.id);
         setError("");

@@ -1,10 +1,8 @@
 // POST /api/auth/judge-session
-// 评委一键生成完全隔离的独立体验账号（judge_<8-hex>）：
-// - 若请求者已登录正式非 judge 账号且未显式传 forceNewJudge: true，则绝不覆写其 kanshan_auth 会话 Cookie，
-//   而是直接将示范屋克隆到当前已登录账号名下并附带独立示范排产单；
-// - 若请求者未登录（或当前已是 judge_* 账号 / 显式要求 forceNewJudge: true），则创建独立 judge_<8-hex> 账号、
-//   克隆示范屋、生成专属佛山排产单并种入 HttpOnly kanshan_auth Cookie。
+// 已按产品要求默认关闭（返回 HTTP 403 JUDGE_PASSWORDLESS_DISABLED），所有 2C 用户与评委均须使用知乎 OAuth 登录。
+// 仅当本地 E2E 测试环境显式设置 ALLOW_E2E_JUDGE_SESSION=1 时开放隔离沙盒会话签发（生产环境严禁开启）。
 import crypto from "node:crypto";
+import { NextResponse } from "next/server";
 import {
   createAuthSession,
   createIsolatedJudgeUser,
@@ -39,6 +37,13 @@ const FALLBACK_SG_PLACEMENTS: Placement[] = [
 ];
 
 export async function POST(req: Request) {
+  if (process.env.ALLOW_E2E_JUDGE_SESSION !== "1") {
+    return NextResponse.json(
+      { error: "已关闭评委免密通道，请使用知乎账号登录。", code: "JUDGE_PASSWORDLESS_DISABLED" },
+      { status: 403, headers: { "Cache-Control": "no-store" } },
+    );
+  }
+
   const blocked = limited([LIMITS.judge, clientKey(req)]);
   if (blocked) return blocked;
 

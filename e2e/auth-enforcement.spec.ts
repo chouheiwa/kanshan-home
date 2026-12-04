@@ -1,5 +1,6 @@
 import { expect, test } from "@playwright/test";
 import { readMeta, trackPageErrors } from "./helpers";
+import { createJudgeSession } from "./helpers/auth";
 
 test.describe("Item #124 — Option A Enforcement (Unauthenticated Users Cannot Operate)", () => {
   test("backend API security: unauthenticated mutations, LLM, render, upload & clone endpoints ALL return 401 AUTH_REQUIRED", async ({
@@ -140,18 +141,33 @@ test.describe("Item #124 — Option A Enforcement (Unauthenticated Users Cannot 
       await page.getByTestId("auth-modal-close").click();
       await expect(authModal).toBeHidden();
 
-      // 5. Clicking Export CTA opens AuthModal (stays on page, does not navigate to /d/...)
+      // 5. Clicking Export CTA opens AuthModal with ONLY Zhihu OAuth (ZERO judge sandbox buttons or copy)
       await page.getByTestId("topbar-export-cta").click();
       await expect(authModal).toBeVisible();
       await expect(page.getByTestId("auth-modal-zhihu")).toBeVisible();
-      await expect(page.getByTestId("auth-modal-judge-btn")).toBeVisible();
+      await expect(page.getByTestId("auth-modal-zhihu")).toContainText("知乎账号一键登录");
+      await expect(page.getByTestId("auth-modal-judge-btn")).toHaveCount(0);
+      await expect(authModal).not.toContainText("评委");
+      await expect(authModal).not.toContainText("独立沙盒");
+      await expect(authModal).not.toContainText("免密");
+      await page.getByTestId("auth-modal-close").click();
+      await expect(authModal).toBeHidden();
 
-      // 6. Click 1-click Judge Sandbox login inside AuthModal -> authenticates & lands in unlocked editable Studio!
-      await page.getByTestId("auth-modal-judge-btn").click();
-      await page.waitForURL((url) => url.pathname.startsWith("/h/") && !url.pathname.includes(meta.demoHomeId), {
-        timeout: 25_000,
+      // 5b. DemoDirector takeover as guest opens AuthModal cleanly and NEVER calls /api/auth/judge-session
+      let judgeApiCalledFromUi = false;
+      page.on("request", (req) => {
+        if (req.url().includes("/api/auth/judge-session")) judgeApiCalledFromUi = true;
       });
-      await expect(page.getByTestId("account-judge-badge")).toBeVisible();
+      await page.goto(`/h/${meta.demoHomeId}?demo=1`);
+      await expect(page.getByTestId("demo-director")).toBeVisible({ timeout: 15_000 });
+      await page.getByTestId("demo-takeover-cta").click();
+      await expect(authModal).toBeVisible();
+      await expect(page.getByTestId("auth-modal-judge-btn")).toHaveCount(0);
+      expect(judgeApiCalledFromUi).toBe(false);
+
+      // 6. Authenticate via E2E harness helper -> lands in unlocked editable Studio!
+      const session = await createJudgeSession(page);
+      await page.goto(`/h/${session.homeId}?plan=${session.designId}`);
       await expect(page.getByTestId("guest-readonly-banner")).toHaveCount(0);
 
       // 7. Unlocked: Furniture Sizer opens cleanly!

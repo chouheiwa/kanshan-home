@@ -241,10 +241,10 @@ export function localizeStudioApiError(raw: string, lang: Lang = "zh-Hans"): str
     return "请求过于频繁，请稍等几秒后重试（登录账号可获得更高额度）。";
   }
   if (lower.includes("demo home is read-only") || lower.includes("http 403")) {
-    if (lang === "en") return "Demo home is read-only. Clone it to your workspace or open a judge session to edit.";
-    if (lang === "zh-Hant") return "示範屋為唯讀保護模式，請先複製為我的房屋或啟用評委獨立空間後再編輯。";
-    if (lang === "ja") return "デモ住宅は閲覧専用です。複製して自分のワークスペースで編集してください。";
-    return "示范屋为只读保护模式，请先「克隆为我的房屋」或使用评委独立账号后再编辑。";
+    if (lang === "en") return "Demo home is read-only. Sign in with Zhihu and clone it to your workspace to edit.";
+    if (lang === "zh-Hant") return "示範屋為唯讀保護模式，請先使用知乎帳號登入並「克隆為我的房屋」後再編輯。";
+    if (lang === "ja") return "デモ住宅は閲覧専用です。知乎アカウントでログインして複製後に編集してください。";
+    return "示范屋为只读保护模式，请先使用知乎账号登录并「克隆为我的房屋」后再编辑。";
   }
   if (lower.includes("unauthorized") || lower.includes("http 401")) {
     if (lang === "en") return "Please sign in to continue — your current design progress will be preserved.";
@@ -1083,7 +1083,7 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
     (actionLabel: string, onAuthed?: (u: AuthUser, meta?: AuthSuccessMeta) => void | Promise<void>) => {
       openAuthModal({
         actionLabel,
-        reason: "当前为未登录只读预览，请先登录后再操作（支持知乎登录或评委一键独立沙盒）。",
+        reason: "当前为未登录只读预览，请使用知乎账号登录后继续操作。",
         homeId: home?.isDemo ? home.id : undefined,
         onAuthed: async (u, meta) => {
           if (onAuthed) {
@@ -2800,7 +2800,7 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
     }
   }
 
-  /** One-click "▶ 用真实 AI 跑一次（克隆独立示范屋）": requires auth (opens AuthModal for guests so Judge 1-Click or Zhihu OAuth is explicit) */
+  /** One-click "▶ 用真实 AI 跑一次（克隆独立示范屋）": requires Zhihu auth (opens AuthModal for guests; clones via /clone when signed in) */
   async function runWithRealAi(opts?: { openChatOnly?: boolean }) {
     if (launchingRealAi) return;
     if (isGuest) {
@@ -2844,30 +2844,7 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
     const nextQuery = (designId: string) =>
       opts?.openChatOnly ? `plan=${designId}&openChat=1` : `plan=${designId}&aiPrompt=${encodedPrompt}`;
     try {
-      // 1. Prefer POST /api/auth/judge-session (Workstream B one-click isolated judge workspace)
-      try {
-        const judgeRes = await fetch("/api/auth/judge-session", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ homeId: home?.id, designId: st?.design.id, lang }),
-        });
-        if (judgeRes.ok) {
-          const j = (await judgeRes.json()) as { ok?: boolean; homeId?: string; designId?: string };
-          if (j?.ok && j.homeId && j.designId) {
-            if (!opts?.openChatOnly) {
-              try {
-                sessionStorage.setItem(BRIEF_KEY(j.designId), defaultPrompt);
-              } catch {}
-            }
-            location.href = `/h/${j.homeId}?${nextQuery(j.designId)}`;
-            return;
-          }
-        }
-      } catch {
-        // Gracefully fall through to existing demo-home clone flow
-      }
-
-      // 2. Fallback to existing POST /api/homes/[id]/clone endpoint
+      // 1. Authenticated user: clone official demo home into own workspace via POST /api/homes/[id]/clone
       if (home?.id) {
         const cloneRes = await fetch(`/api/homes/${home.id}/clone`, { method: "POST" });
         if (cloneRes.ok) {
@@ -3694,8 +3671,8 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
         >
           <span>
             {lang === "en"
-              ? "Read-only guest preview · Sign in or use 1-Click Judge Sandbox to unlock AI Design & full editing"
-              : "当前为未登录只读预览 · 点击「登录 / 评委一键体验」解锁全套 3D 编辑、家具试尺、水电切换与 AI 设计"}
+              ? "Read-only guest preview · Sign in with Zhihu to unlock AI Design & full 3D editing"
+              : "当前为未登录只读预览 · 点击「知乎登录」解锁全套 3D 编辑、家具试尺、水电切换与 AI 设计"}
           </span>
           <button
             type="button"
@@ -3703,7 +3680,7 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
             onClick={() => gateGuest("解锁全套 3D 编辑与 AI 设计")}
             style={{
               border: "none",
-              background: "#2563EB",
+              background: "#0066FF",
               color: "#FFFFFF",
               padding: "4px 10px",
               borderRadius: "999px",
@@ -3712,7 +3689,7 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
               cursor: "pointer",
             }}
           >
-            {lang === "en" ? "Sign in / Judge 1-Click" : "登录 / 评委一键体验"}
+            {lang === "en" ? "Sign in with Zhihu" : "知乎登录"}
           </button>
         </div>
       )}
@@ -4789,8 +4766,8 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
           <span>
             🔒{" "}
             {lang === "en"
-              ? "Read-only guest preview · Click \"Sign In / Judge 1-Click\" to unlock 3D editing, Furniture Sizer, MEP switching & AI Design"
-              : "当前为未登录只读预览 · 点击「登录 / 评委一键体验」解锁全套 3D 编辑、家具试尺、水电切换与 AI 设计"}
+              ? "Read-only guest preview · Click \"Sign In with Zhihu\" to unlock 3D editing, Furniture Sizer, MEP switching & AI Design"
+              : "当前为未登录只读预览 · 点击「知乎登录」解锁全套 3D 编辑、家具试尺、水电切换与 AI 设计"}
           </span>
           <span style={{ display: "inline-flex", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
             <button
@@ -4799,7 +4776,7 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
               data-testid="guest-banner-login-btn"
               onClick={() => gateGuest("解锁全套 3D 编辑与 AI 设计")}
             >
-              {lang === "en" ? "Sign In / Judge 1-Click" : "登录 / 评委一键体验"}
+              {lang === "en" ? "Sign In with Zhihu" : "知乎登录"}
             </button>
             {isDemoReadOnly && (
               <button

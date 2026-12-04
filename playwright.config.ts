@@ -57,7 +57,8 @@ export default defineConfig({
     },
     {
       // 启动已构建好的生产服务（由 npm run test:e2e 先行构建至 .next-build，秒级启动、零按需编译抖动）
-      command: `KANSHAN_DB=${E2E_DB} RATE_LIMIT=0 KANSHAN_DEMO=1 NEXT_DIST_DIR=.next-build LLM_BASE_URL=http://127.0.0.1:${MOCK_LLM_PORT}/v1 LLM_API_KEY=mock npx next start -p ${E2E_PORT} -H 127.0.0.1`,
+      // ALLOW_E2E_JUDGE_SESSION=1 仅在本地 Playwright 测试进程启用，用于需要登录态的 Studio/MEP 等用例，生产环境永不开启
+      command: `KANSHAN_DB=${E2E_DB} RATE_LIMIT=0 KANSHAN_DEMO=1 ALLOW_E2E_JUDGE_SESSION=1 NEXT_DIST_DIR=.next-build LLM_BASE_URL=http://127.0.0.1:${MOCK_LLM_PORT}/v1 LLM_API_KEY=mock npx next start -p ${E2E_PORT} -H 127.0.0.1`,
       url: `${BASE_URL}/api/catalog`,
       reuseExistingServer: false,
       timeout: 30_000,

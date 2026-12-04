@@ -44,8 +44,8 @@ export function AccountMenu({
           title="登录以云端保存并跨设备同步方案"
           onClick={() =>
             openAuthModal({
-              actionLabel: "登录云端保存",
-              reason: "通过知乎登录或一键独立体验沙盒后，当前浏览器的体验房屋将自动认领至你的专属空间，支持云端同步与完整 AI/导出功能。",
+              actionLabel: "知乎登录云端保存",
+              reason: "使用知乎账号登录后，即可创建并云端同步你的专属房屋与 3D 方案，解锁完整 AI 设计与导出功能。",
             })
           }
         >
@@ -83,7 +83,7 @@ export function AccountMenu({
           <a
             href={loginHref}
             className="account-judge-badge"
-            title="当前为评委独立体验沙盒，点击可前往知乎账号登录绑定并自动迁移当前方案"
+            title="当前为临时体验会话，点击可前往知乎账号登录绑定并自动迁移当前方案"
             data-testid="account-judge-badge"
           >
             临时体验

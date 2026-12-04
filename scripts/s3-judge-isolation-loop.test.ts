@@ -65,9 +65,11 @@ async function signInCookie(username: string, password = DEMO_FACTORY_PASS, ip =
   return (res.headers.get("set-cookie") ?? "").split(";")[0];
 }
 
-test("P0-2: POST /api/auth/judge-session creates isolated users with distinct cloned SG Tengah homes & per-judge factory orders", async () => {
+test("P0-2: POST /api/auth/judge-session (E2E flag) creates isolated users with distinct cloned SG Tengah homes & per-judge factory orders", async () => {
   const prevSandbox = process.env.SANDBOX_MODE;
+  const prevE2eJudge = process.env.ALLOW_E2E_JUDGE_SESSION;
   process.env.SANDBOX_MODE = "1";
+  process.env.ALLOW_E2E_JUDGE_SESSION = "1";
   try {
     // Seed an official SG Tengah demo home to verify cloning behavior
     const seededDemo = await store.createHome({
@@ -175,6 +177,8 @@ test("P0-2: POST /api/auth/judge-session creates isolated users with distinct cl
   } finally {
     if (prevSandbox === undefined) delete process.env.SANDBOX_MODE;
     else process.env.SANDBOX_MODE = prevSandbox;
+    if (prevE2eJudge === undefined) delete process.env.ALLOW_E2E_JUDGE_SESSION;
+    else process.env.ALLOW_E2E_JUDGE_SESSION = prevE2eJudge;
   }
 });
 

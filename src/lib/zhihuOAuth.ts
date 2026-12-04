@@ -74,8 +74,8 @@ export type EnvMap = Record<string, string | undefined>;
 
 export function getZhihuOAuthConfig(env: EnvMap = process.env): ZhihuOAuthConfig {
   return {
-    appId: (env.ZHIHU_OAUTH_APP_ID ?? "").trim(),
-    appSecret: (env.ZHIHU_OAUTH_APP_SECRET ?? "").trim(),
+    appId: (env.ZHIHU_OAUTH_APP_ID ?? env.ZHIHU_OAUTH_CLIENT_ID ?? "").trim(),
+    appSecret: (env.ZHIHU_OAUTH_APP_SECRET ?? env.ZHIHU_OAUTH_CLIENT_SECRET ?? "").trim(),
     redirectUri: (env.ZHIHU_OAUTH_REDIRECT_URI ?? "").trim(),
     authorizeUrl: (env.ZHIHU_OAUTH_AUTHORIZE_URL ?? "").trim() || DEFAULT_ZHIHU_AUTHORIZE_URL,
     tokenUrl: (env.ZHIHU_OAUTH_TOKEN_URL ?? "").trim() || DEFAULT_ZHIHU_TOKEN_URL,
@@ -251,6 +251,7 @@ function stateSigningSecret(env: EnvMap = process.env): string {
     env.ZHIHU_OAUTH_STATE_SECRET ??
     env.AUTH_SESSION_SECRET ??
     env.ZHIHU_OAUTH_APP_SECRET ??
+    env.ZHIHU_OAUTH_CLIENT_SECRET ??
     ""
   ).trim();
   return explicit || getPersistedOAuthFallbackSecret();

@@ -5,10 +5,13 @@ process.env.KANSHAN_DB = ":memory:";
 process.env.RATE_LIMIT = "0";
 
 import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
 import test from "node:test";
 import { AUTH_COOKIE, createAuthSession, createIsolatedJudgeUser } from "../src/lib/auth";
 import * as store from "../src/lib/home/store";
 import { assertHomeAccess, classifyHomePageAccess } from "../src/lib/session";
+import { getZhihuOAuthStatus } from "../src/lib/zhihuOAuth";
 
 import { GET as homesGET, POST as homesPOST } from "../src/app/api/homes/route";
 import { GET as homeGET, PATCH as homePATCH, DELETE as homeDELETE } from "../src/app/api/homes/[id]/route";
@@ -33,6 +36,7 @@ import { POST as shareFeedbackPOST } from "../src/app/api/share/[token]/feedback
 import { POST as rfqReplyPOST } from "../src/app/api/rfq/[token]/route";
 import { GET as zhihuGET } from "../src/app/api/designs/[id]/zhihu/route";
 import { GET as authMeGET } from "../src/app/api/auth/me/route";
+import { POST as judgeSessionPOST } from "../src/app/api/auth/judge-session/route";
 
 test("Option A: ALL 25 mutation/compute/LLM/upload/render/quote/clone handlers return 401 without login", async () => {
   const demo = await store.createHome({
@@ -159,4 +163,77 @@ test("Option A: session.ts closes fail-open bypass; GET /api/homes returns demo-
   } finally {
     if (prevSandbox !== undefined) process.env.SANDBOX_MODE = prevSandbox;
   }
+});
+
+test("Item #140: POST /api/auth/judge-session returns 403 JUDGE_PASSWORDLESS_DISABLED by default, UI has ZERO passwordless judge buttons, and Zhihu OAuth supports CLIENT_ID/SECRET aliases", async () => {
+  const prevFlag = process.env.ALLOW_E2E_JUDGE_SESSION;
+  delete process.env.ALLOW_E2E_JUDGE_SESSION;
+  try {
+    // 1. Default (unset) returns HTTP 403 JUDGE_PASSWORDLESS_DISABLED
+    const resDefault = await judgeSessionPOST(
+      new Request("http://localhost/api/auth/judge-session", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({}),
+      }),
+    );
+    assert.equal(resDefault.status, 403);
+    assert.equal(resDefault.headers.get("set-cookie"), null);
+    const bodyDefault = (await resDefault.json()) as { error?: string; code?: string };
+    assert.equal(bodyDefault.code, "JUDGE_PASSWORDLESS_DISABLED");
+    assert.equal(bodyDefault.error, "已关闭评委免密通道，请使用知乎账号登录。");
+
+    // 2. Non-"1" values also return 403
+    process.env.ALLOW_E2E_JUDGE_SESSION = "0";
+    const resZero = await judgeSessionPOST(
+      new Request("http://localhost/api/auth/judge-session", { method: "POST" }),
+    );
+    assert.equal(resZero.status, 403);
+    assert.equal(((await resZero.json()) as { code?: string }).code, "JUDGE_PASSWORDLESS_DISABLED");
+  } finally {
+    if (prevFlag === undefined) delete process.env.ALLOW_E2E_JUDGE_SESSION;
+    else process.env.ALLOW_E2E_JUDGE_SESSION = prevFlag;
+  }
+
+  // 3. Zero passwordless judge-sandbox buttons or copy in LoginPage.tsx, AuthModal.tsx, HomesPage.tsx & Studio.tsx
+  const root = process.cwd();
+  const loginSrc = fs.readFileSync(path.join(root, "src/components/home/LoginPage.tsx"), "utf8");
+  const authModalSrc = fs.readFileSync(path.join(root, "src/components/auth/AuthModal.tsx"), "utf8");
+  const homesSrc = fs.readFileSync(path.join(root, "src/components/home/HomesPage.tsx"), "utf8");
+  const studioSrc = fs.readFileSync(path.join(root, "src/components/home/Studio.tsx"), "utf8");
+
+  for (const [name, src] of [
+    ["LoginPage.tsx", loginSrc],
+    ["AuthModal.tsx", authModalSrc],
+  ] as const) {
+    for (const forbidden of [
+      "judge-session-btn",
+      "auth-modal-judge-btn",
+      "/api/auth/judge-session",
+      "评委 / 体验官免密极速通道",
+      "评委 / 体验官一键独立沙盒",
+      "一键开启独立体验沙盒",
+      "免密隔离",
+      "免密秒进",
+    ]) {
+      assert.ok(!src.includes(forbidden), `${name} must NOT contain "${forbidden}"`);
+    }
+    assert.ok(src.includes("知乎账号一键登录"), `${name} must display Zhihu OAuth CTA`);
+    assert.ok(src.includes("ZHIHU_OAUTH_CLIENT_ID / SECRET"), `${name} must display clear Zhihu OAuth env notice when unconfigured`);
+  }
+
+  assert.ok(!homesSrc.includes("评委一键"), "HomesPage.tsx must not contain 评委一键 copy");
+  assert.ok(!homesSrc.includes("独立沙盒"), "HomesPage.tsx must not contain 独立沙盒 copy");
+  assert.ok(!studioSrc.includes("/api/auth/judge-session"), "Studio.tsx must never call /api/auth/judge-session");
+  assert.ok(!studioSrc.includes("评委一键"), "Studio.tsx must not contain 评委一键 copy");
+  assert.ok(!studioSrc.includes("独立沙盒"), "Studio.tsx must not contain 独立沙盒 copy");
+
+  // 4. Zhihu OAuth config accepts ZHIHU_OAUTH_CLIENT_ID / ZHIHU_OAUTH_CLIENT_SECRET aliases
+  const aliasStatus = getZhihuOAuthStatus({
+    ZHIHU_OAUTH_CLIENT_ID: "zhihu_client_alias_1",
+    ZHIHU_OAUTH_CLIENT_SECRET: "zhihu_secret_alias_1",
+    ZHIHU_OAUTH_REDIRECT_URI: "https://kanshan.example.com/api/auth/zhihu/callback",
+  });
+  assert.equal(aliasStatus.configured, true);
+  assert.deepEqual(aliasStatus.missingEnv, []);
 });

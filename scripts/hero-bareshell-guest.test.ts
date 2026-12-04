@@ -34,7 +34,7 @@ test("Item #136 Part 1: HomesPage hides Add-Home button & card inside #projects 
   assert.match(src, /data-testid="projects-guest-notice"/);
   assert.match(src, /data-testid="projects-guest-login-btn"/);
   assert.ok(src.includes("登录后管理你的专属房屋与 3D 方案"), "guest notice title must be present");
-  assert.ok(src.includes("登录 / 评委一键体验"), "guest login CTA must be present");
+  assert.ok(src.includes('cta: "知乎登录"'), "guest login CTA must be Zhihu-only");
 });
 
 test("Item #136 Part 2: HomesPage wires 3-stage bare-shell -> laser-scan -> final showroom animation synced with Liu Kanshan", () => {

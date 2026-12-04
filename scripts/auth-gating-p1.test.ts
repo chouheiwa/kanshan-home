@@ -430,20 +430,21 @@ test("P1-2.4 & P1-3.1: L1 strong gating (share, gallery, accept quote, review, g
   assert.ok(home.id);
 });
 
-test("P1-3.2 & Scope Guardrails: 2C converged to Zhihu + Judge Sandbox (zero 2C password/admin/fake OAuth), 2B Factory 4 roles intact, AccountMenu mounted across 6 pages", () => {
+test("P1-3.2 & Scope Guardrails: 2C converged strictly to Zhihu OAuth ONLY (zero 2C password/admin/fake OAuth/judge sandbox), 2B Factory 4 roles intact, AccountMenu mounted across 6 pages", () => {
   const root = process.cwd();
   const loginSrc = fs.readFileSync(path.join(root, "src/components/home/LoginPage.tsx"), "utf8");
-  // Fake Phone tab, Google button, and 2C admin/123456 quick-fill removed
+  // Fake Phone tab, Google button, 2C admin/123456 quick-fill, and passwordless judge sandbox removed
   assert.ok(!loginSrc.includes("tabPhone"), "Fake phone tab should be removed from LoginPage.tsx");
   assert.ok(!loginSrc.includes("GoogleIcon"), "Fake GoogleIcon should be removed from LoginPage.tsx");
   assert.ok(!loginSrc.includes("Google 继续"), "Fake Google button copy should be removed from LoginPage.tsx");
   assert.ok(!loginSrc.includes("手机号登录"), "Fake phone login copy should be removed from LoginPage.tsx");
   assert.ok(!loginSrc.includes("123456"), "Shared 2C admin/123456 quick-fill must be removed from LoginPage.tsx");
   assert.ok(!loginSrc.includes("/api/auth/register"), "2C owner registration endpoint must be removed from LoginPage.tsx");
+  assert.ok(!loginSrc.includes("judge-session-btn"), "Passwordless judge sandbox button must be removed from LoginPage.tsx");
+  assert.ok(!loginSrc.includes("/api/auth/judge-session"), "judge-session fetch must be removed from LoginPage.tsx");
 
-  // 2C Zhihu OAuth + 1-click isolated judge sandbox + 4 Foshan 2B factory role quick-fills MUST remain intact
+  // 2C Zhihu OAuth + 4 Foshan 2B factory role quick-fills MUST remain intact
   assert.ok(loginSrc.includes("login-zhihu-btn"), "Zhihu OAuth button must be present");
-  assert.ok(loginSrc.includes("judge-session-btn"), "1-click isolated judge session button must be preserved");
   assert.ok(
     loginSrc.includes("foshan_boss") &&
       loginSrc.includes("foshan_quote") &&
@@ -456,7 +457,8 @@ test("P1-3.2 & Scope Guardrails: 2C converged to Zhihu + Judge Sandbox (zero 2C 
   assert.ok(!authModalSrc.includes('type="password"'), "AuthModal must have zero password inputs");
   assert.ok(!authModalSrc.includes("123456"), "AuthModal must not contain admin/123456");
   assert.ok(authModalSrc.includes("auth-modal-zhihu"), "AuthModal must contain Zhihu OAuth button");
-  assert.ok(authModalSrc.includes("auth-modal-judge-btn"), "AuthModal must contain 1-click judge sandbox button");
+  assert.ok(!authModalSrc.includes("auth-modal-judge-btn"), "AuthModal must NOT contain passwordless judge sandbox button");
+  assert.ok(!authModalSrc.includes("/api/auth/judge-session"), "AuthModal must NOT call /api/auth/judge-session");
   assert.ok(authModalSrc.includes("/login?tab=factory"), "AuthModal must link to 2B factory portal");
 
   const factoryPortalSrc = fs.readFileSync(path.join(root, "src/components/home/FactoryPortal.tsx"), "utf8");

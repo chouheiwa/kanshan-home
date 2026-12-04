@@ -71,33 +71,42 @@ test.describe("S3 Auth, Multi-Judge Isolation & Copilot/Reverse-UGC UX", () => {
 
     try {
       // 1. Unauthenticated visit to /d/[demoDesignId] redirects cleanly to /login?next=...&reason=auth_required
+      // and /login displays ONLY Zhihu OAuth for 2C (ZERO 评委 / 独立沙盒 / 免密 buttons or copy)
       await page.goto(`/d/${meta.demoDesignId}?lang=zh-Hans`);
       await page.waitForURL(/\/login\?/, { timeout: 15_000 });
       expect(page.url()).toContain("reason=auth_required");
+      await expect(page.getByTestId("login-zhihu-btn")).toBeVisible();
+      await expect(page.getByTestId("judge-session-btn")).toHaveCount(0);
+      await expect(page.locator(".login-card")).not.toContainText("评委");
+      await expect(page.locator(".login-card")).not.toContainText("独立沙盒");
+      await expect(page.locator(".login-card")).not.toContainText("免密");
 
-      // 2. Unauthenticated visitor passively views official demo /h/[demoHomeId] -> sees guest read-only banner (zero "免登录" / "3/3" quota copy)
+      // 2. Unauthenticated visitor passively views official demo /h/[demoHomeId] -> sees guest read-only banner (zero "免登录" / "3/3" / "评委" copy)
       await page.goto(`/h/${meta.demoHomeId}`);
       await expect(page.locator(".wb-rail")).toBeVisible();
       await expect(page.getByTestId("guest-readonly-banner")).toBeVisible();
+      await expect(page.getByTestId("guest-readonly-banner")).not.toContainText("评委");
       await expect(page.getByTestId("copilot-anon-quota-bar")).toHaveCount(0);
 
-      // Clicking AI Copilot trigger pops AuthModal cleanly (Zhihu OAuth + 1-click Judge Sandbox, zero password inputs)
+      // Clicking AI Copilot trigger pops AuthModal cleanly (Zhihu OAuth ONLY, ZERO judge sandbox buttons/copy, ZERO password inputs)
       await page.getByTestId("copilot-trigger").click();
       const authModal = page.getByTestId("auth-modal");
       await expect(authModal).toBeVisible();
       await expect(page.getByTestId("auth-modal-reason")).toBeVisible();
       await expect(page.getByTestId("auth-modal-zhihu")).toBeVisible();
       await expect(page.getByTestId("auth-modal-zhihu-hint")).toBeVisible();
-      await expect(page.getByTestId("auth-modal-judge-btn")).toBeVisible();
+      await expect(page.getByTestId("auth-modal-judge-btn")).toHaveCount(0);
+      await expect(authModal).not.toContainText("评委");
+      await expect(authModal).not.toContainText("独立沙盒");
+      await expect(authModal).not.toContainText("免密");
       await expect(page.getByTestId("auth-modal-factory-link")).toHaveAttribute("href", "/login?tab=factory");
       await expect(authModal.locator('input[type="password"]')).toHaveCount(0);
       await expect(authModal.locator("input")).toHaveCount(0);
 
-      // 3. Clicking 1-click Judge Sandbox inside AuthModal authenticates & opens unlocked Studio -> Reverse-UGC card works
-      await page.getByTestId("auth-modal-judge-btn").click();
-      await page.waitForURL((url) => url.pathname.startsWith("/h/") && !url.pathname.includes(meta.demoHomeId), { timeout: 25_000 });
+      // 3. Authenticate via E2E harness helper & verify unlocked Studio -> Reverse-UGC card works
+      const session = await createJudgeSession(page);
+      await page.goto(`/h/${session.homeId}?plan=${session.designId}`);
       await expect(page.locator(".wb-rail")).toBeVisible();
-      await expect(page.getByTestId("account-judge-badge")).toBeVisible();
       await expect(page.getByTestId("guest-readonly-banner")).toHaveCount(0);
 
       // Verify Reverse-UGC card in 避坑审核 tab shows honest offline badge, copy-draft button, and Zhihu S3 plaza CTA

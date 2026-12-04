@@ -56,7 +56,7 @@ test("P1-5: /s/[token] share page includes viral '我也要设计同款' CTA ban
   const src = readSrc("src/app/s/[token]/page.tsx");
   assert.match(src, /data-testid="share-viral-banner"/);
   assert.match(src, /data-testid="share-viral-cta"/);
-  assert.match(src, /✨ 我也要设计同款（登录后体验 \/ 评委一键体验）/);
+  assert.match(src, /✨ 我也要设计同款（知乎登录后体验）/);
   assert.doesNotMatch(src, /免登录/);
   assert.match(src, /className="no-print"/);
   assert.match(src, /href="\/"/);
