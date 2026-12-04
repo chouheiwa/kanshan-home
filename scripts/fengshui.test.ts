@@ -7,7 +7,9 @@ import test from "node:test";
 
 import { analyzeFengshui, applyFengshuiRemedy, FENGSHUI_DISCLAIMER, type FengshuiReport } from "../src/lib/home/fengshui";
 import { PRESETS, boundsOf, splitTJunctions } from "../src/lib/home/presets";
+import { findEstateFloorplan } from "../src/lib/home/estateLibrary";
 import { autoPlace, pointInPolygon, validate } from "../src/lib/home/layout";
+import { makeOrientedBox, obbInsidePolygon } from "../src/lib/home/spatial/usageField";
 import { findItem } from "../src/lib/home/catalog";
 import { buildInitialVillaDesign } from "../src/lib/home/levels/villaTemplates";
 import { selectToolsForTurn, TOOL_DEFS } from "../src/lib/agent/tools";
@@ -454,4 +456,192 @@ test("报告结构：score/grade/compass/summary/disclaimer/counts 完整，双�
   }
   const sum = r.counts.warning + r.counts.advisory + r.counts.good;
   assert.equal(sum, r.findings.length);
+});
+
+// ---------- P0/P1/P2 3D 几何同步与回归测试（Item #138） ----------
+function distPtSeg(p: Pt, a: Pt, b: Pt): number {
+  const dx = b.x - a.x;
+  const dz = b.z - a.z;
+  const t = Math.max(0, Math.min(1, ((p.x - a.x) * dx + (p.z - a.z) * dz) / (dx * dx + dz * dz || 1)));
+  return Math.hypot(p.x - (a.x + dx * t), p.z - (a.z + dz * t));
+}
+
+test("P0 零穿墙：全量预设明财位内缩 ≥0.36m（外环 0.30m 零穿外墙）且床头/沙发色带 100% 落在室内", () => {
+  for (const fp of PRESETS) {
+    const d = designOf(fp, [], { floorplanId: fp.id, importedFloorplan: undefined });
+    const r = analyzeFengshui(null, d, 0, fp);
+    if (r.wealthCorner) {
+      const living = fp.rooms.find((rm) => rm.id === r.wealthCorner!.roomId)!;
+      assert.ok(pointInPolygon(r.wealthCorner, living.polygon), `${fp.id} wealthCorner inside living`);
+      let minWallDist = Infinity;
+      for (let i = 0; i < living.polygon.length; i++) {
+        const a = living.polygon[i];
+        const b = living.polygon[(i + 1) % living.polygon.length];
+        minWallDist = Math.min(minWallDist, distPtSeg(r.wealthCorner, a, b));
+      }
+      assert.ok(minWallDist >= 0.35, `${fp.id} wealthCorner minWallDist=${minWallDist.toFixed(3)}m should be >= 0.35m so 0.30m ring never clips wall`);
+    }
+  }
+
+  // 靠窗床头 & 靠窗沙发：色带 OBB 四角全部严格在房间内（绝不伸出外墙）
+  const fp = PRESETS.find((p) => p.id === "sg-hdb-4rm")!;
+  const bedOnSouthWin = put("b-win", "BED-Q-OAK", "master", -3.8, 3.09, 180);
+  const sofaOnWestWin = put("s-win", "SOF-JP-3", "living", -5.39, -2.0, 90);
+  const r = analyzeFengshui(null, designOf(fp, [bedOnSouthWin, sofaOnWestWin]), 0, fp);
+  const ribbons = r.findings.filter((f) => f.overlay?.kind === "ribbon");
+  assert.ok(ribbons.length >= 2, "bed & sofa use wall-aligned ribbons");
+  for (const f of ribbons) {
+    const ov = f.overlay as { kind: "ribbon"; a: Pt; w: number; d: number; rot: number; h: number };
+    const rm = fp.rooms.find((x) => x.id === f.roomId)!;
+    const obb = makeOrientedBox(ov.a.x, ov.a.z, ov.w, ov.d, ov.rot);
+    assert.ok(obbInsidePolygon(obb, rm.polygon, 0.005), `${f.id} ribbon strictly inside ${rm.id}`);
+  }
+});
+
+test("P0 door_faces_bed 冲线垂直命中床边（无斜向偏移）", () => {
+  const fp = fpOf([room("master", "bedroom", [0, 0, 4, 4]), room("hall", "other", [0, 4, 4, 6])], [[1.6, 4]]);
+  const bed = put("b1", "BED-Q-OAK", "master", 2.0, 1.5, 0);
+  const r = analyzeFengshui(null, designOf(fp, [bed]), 0, fp);
+  const hit = byRule(r, "door_faces_bed")[0];
+  assert.ok(hit && hit.overlay?.kind === "line");
+  const ov = hit.overlay as { kind: "line"; a: Pt; b: Pt };
+  assert.ok(Math.abs(ov.a.x - ov.b.x) < 1e-6, `clash line should stay perpendicular along door x=${ov.a.x}, got ${ov.b.x}`);
+});
+
+test("P1 customSize 生效：放大后的床按真实自定义尺码判定床头靠窗", () => {
+  const fp = fpOf([room("master", "bedroom", [0, 0, 4, 4]), room("hall", "other", [0, 4, 4, 6])], [[2, 4]]);
+  // 原床深 2.1m，放 z=1.47 时原床头在 0.42m（会被误判为悬空），自定义加长至 d=2.8m 后真实床头在 0.07m（贴窗墙）
+  const resizedBed: Placement = { uid: "b-big", itemId: "BED-Q-OAK", roomId: "master", x: 2.0, z: 1.47, rot: 0, customSize: { w: 1.8, d: 2.8 } };
+  const r = analyzeFengshui(null, designOf(fp, [resizedBed]), 0, fp);
+  const f = byRule(r, "bed_head_window_or_floating")[0];
+  assert.ok(f && f.severity === "warning");
+  assert.ok(f.title["zh-Hans"].includes("靠窗"), `expected 床头靠窗, got ${f.title["zh-Hans"]}`);
+});
+
+test("P1 射线遮挡：落地灯不误挡穿堂煞；高定制柜可真实遮挡穿堂煞与门冲床", () => {
+  const fp = fpOf(
+    [room("living", "living", [0, 0, 6, 4]), room("balcony", "balcony", [0, -1.5, 6, 0])],
+    [[2, 0], [2.8, 0], [3.6, 0], [2.8, 4]],
+  );
+  // 细杆落地灯不应解除穿堂煞
+  const lamp = put("lmp1", "LMP-FLR-ARC", "living", 2.8, 2.2, 0);
+  const rLamp = analyzeFengshui(null, designOf(fp, [lamp]), 0, fp);
+  assert.equal(byRule(rLamp, "through_draft").filter((f) => f.severity === "warning").length, 1, "floor lamp must not block through_draft");
+
+  // 2.2m 高定制玄关柜直接拦截入户视线 → 转为藏风聚气 good
+  const tallCab: CabinetSpec = {
+    id: "cab-entry",
+    roomId: "living",
+    kind: "entryway",
+    widthMm: 1200,
+    heightMm: 2200,
+    depthMm: 380,
+    toeKickMm: 100,
+    carcassThicknessMm: 18,
+    backThicknessMm: 9,
+    doorThicknessMm: 18,
+    material: "plywood_multi",
+    doorStyle: "flat_matte",
+    hardwareTier: "domestic_dtc",
+    grainDirection: "vertical",
+    carcassColor: "#fff",
+    doorColor: "#eee",
+    zones: [{ id: "z1", kind: "shelves", widthRatio: 1 }],
+    worldPos: { x: 2.8, z: 2.4, rot: 0 },
+  };
+  const rCab = analyzeFengshui(null, designOf(fp, [], { cabinets: { items: [tallCab] } }), 0, fp);
+  assert.equal(byRule(rCab, "through_draft").filter((f) => f.severity === "warning").length, 0, "tall cabinet buffers through_draft");
+  assert.ok(byRule(rCab, "through_draft").some((f) => f.severity === "good"));
+});
+
+test("P1 展厅厨电 SKU（KIT-COOK-160 / APP-FRIDGE-2D）水火相冲检测 & 明财位绿植不被相邻电视柜误判 blocked", () => {
+  const fpKit = fpOf([room("kitchen", "kitchen", [0, 0, 4, 3]), room("living", "living", [0, 3, 4, 7])], [[2, 3]]);
+  // KIT-COOK-160 + 紧邻灶台侧的 APP-FRIDGE-2D → 触发水火相冲
+  const cook = put("k1", "KIT-COOK-160", "kitchen", 1.2, 0.37, 0);
+  const fridge = put("f1", "APP-FRIDGE-2D", "kitchen", 2.0, 0.4, 0);
+  const rKit = analyzeFengshui(null, designOf(fpKit, [cook, fridge]), 0, fpKit);
+  assert.equal(byRule(rKit, "stove_sink_clash").length, 1, "KIT-COOK-160 + adjacent fridge detected");
+
+  // SG Tengah DEMO 2 场景：明财位已有 PLT-OLIVE-150，相邻 35cm 外电视柜不得误判为 blocked
+  const tengah = PRESETS.find((p) => p.id === "sg-hdb-4rm")!;
+  const olive = put("plt1", "PLT-OLIVE-150", "living", -5.62, -0.14, 0);
+  const tvCab = put("tv1", "CAB-TV-WAL", "living", -4.25, -0.05, 180);
+  const rWc = analyzeFengshui(null, designOf(tengah, [olive, tvCab]), 0, tengah);
+  assert.equal(rWc.wealthCorner?.status, "adorned", "adorned olive tree must not be overridden to blocked by adjacent TV console");
+  assert.ok(byRule(rWc, "wealth_corner_spot").some((f) => f.severity === "good"));
+});
+
+test("P1 findEntry 绝不误选卧室门 & 多层别墅楼层间罗盘坐向一致不翻转", () => {
+  for (const id of ["est-sg-condo-3br", "est-hk-68-3br", "est-au-102-3br"]) {
+    const fp = findEstateFloorplan(id);
+    if (!fp) continue;
+    const r = analyzeFengshui(null, designOf(fp, [], { floorplanId: id, importedFloorplan: undefined }), 0, fp);
+    if (r.entry) {
+      const nearBed = fp.rooms.filter((rm) => rm.kind === "bedroom").some((rm) => pointInPolygon({ x: r.entry!.x + r.entry!.dirX * 0.3, z: r.entry!.z + r.entry!.dirZ * 0.3 }, rm.polygon));
+      assert.equal(nearBed, false, `${id} entry door must never belong to a bedroom`);
+    }
+  }
+
+  for (const id of ["villa-jp-ikkodate-3f", "villa-cn-courtyard-3f"]) {
+    const built = buildInitialVillaDesign(id)!;
+    const d = designOf(built.floorplan, built.placements, { levels: built.levels, cabinets: built.cabinets, north: 0 });
+    const r0 = analyzeFengshui(null, d, 0, built.floorplan);
+    const r1 = analyzeFengshui(null, d, 1, built.floorplan);
+    assert.equal(r1.compass.facingDeg, r0.compass.facingDeg, `${id} L1 compass must match L0 (${r0.compass.facingDeg} vs ${r1.compass.facingDeg})`);
+  }
+});
+
+test("P2 一键化解：严禁 0cm 静默空转成功；移床联动跟随床头柜与床边地毯；楼梯直冲屏风后真正解除", () => {
+  // 1) 移床联动跟随床头柜与床边地毯
+  const fp = fpOf([room("master", "bedroom", [0, 0, 4.4, 4.2]), room("hall", "other", [0, 4.2, 4.4, 6])], [[3.5, 4.2]]);
+  const bed = put("b1", "BED-Q-OAK", "master", 2.0, 1.12, 0);
+  const nsL = put("ns1", "NS-OAK", "master", 0.85, 0.3, 0);
+  const nsR = put("ns2", "NS-OAK", "master", 3.15, 0.3, 0);
+  const rug = put("rg1", "RUG-BED-12x18", "master", 2.0, 1.4, 0);
+  const d = designOf(fp, [bed, nsL, nsR, rug]);
+  const r = analyzeFengshui(null, d, 0, fp);
+  const w = byRule(r, "bed_head_window_or_floating").find((f) => f.severity === "warning");
+  assert.ok(w);
+  const res = applyFengshuiRemedy(null, d, w!.id, fp);
+  assert.ok(res.ok, res.message["zh-Hans"]);
+  assert.equal(res.resolvedFindingId, w!.id);
+  const movedBed = res.design.placements.find((p) => p.uid === "b1")!;
+  const movedNs = res.design.placements.filter((p) => p.uid === "ns1" || p.uid === "ns2");
+  assert.ok(movedNs.some((ns) => ns.rot === movedBed.rot && Math.hypot(ns.x - movedBed.x, ns.z - movedBed.z) < 1.8), "paired nightstands co-moved with bed");
+
+  // 2) 空间完全堵死无法移动床位时，必须诚实返回 ok:false 而非 0cm 空转 ok:true
+  const tiny = fpOf([room("bed", "bedroom", [0, 0, 2.3, 2.6]), room("hall", "other", [0, 2.6, 2.3, 4])], [[1.15, 2.6]]);
+  const trappedBed = put("b-trap", "BED-Q-OAK", "bed", 1.15, 1.15, 0);
+  const dTrap = designOf(tiny, [trappedBed]);
+  const rTrap = analyzeFengshui(null, dTrap, 0, tiny);
+  const wTrap = byRule(rTrap, "door_faces_bed")[0];
+  assert.ok(wTrap);
+  const resTrap = applyFengshuiRemedy(null, dTrap, wTrap.id, tiny);
+  assert.equal(resTrap.ok, false, "must reject no-op remedy when no clash-free solid-wall spot exists");
+
+  // 3) 楼梯直冲大门：放屏风后 stair_faces_entry 真正消除
+  const fpStair = fpOf([room("living", "living", [0, 0, 6, 6])], [[3, 6]]);
+  const dStair = designOf(fpStair, [], {
+    levels: {
+      enabled: true,
+      activeLevelIndex: 0,
+      levels: [
+        {
+          id: "l0",
+          levelIndex: 0,
+          label: N("1F"),
+          elevationM: 0,
+          ceilingHeightM: 2.8,
+          stairSpec: { id: "st1", kind: "straight", origin: { x: 3, z: 4.4 }, rotationDeg: 180, widthM: 1.0, floorToFloorM: 3.0, hasHandrail: true },
+        },
+        { id: "l1", levelIndex: 1, label: N("2F"), elevationM: 3.0, ceilingHeightM: 2.6 },
+      ],
+    },
+  });
+  const rStair = analyzeFengshui(null, dStair, 0, fpStair);
+  const wStair = byRule(rStair, "stair_faces_entry")[0];
+  assert.ok(wStair);
+  const resStair = applyFengshuiRemedy(null, dStair, wStair.id, fpStair);
+  assert.ok(resStair.ok);
+  assert.equal(resStair.resolvedFindingId, wStair.id, "stair_faces_entry must be genuinely resolved after screen placement");
 });

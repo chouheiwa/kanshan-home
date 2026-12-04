@@ -17,7 +17,8 @@ import { MEP_REGIONAL_STANDARDS, resolveMepStandard } from "@/lib/home/mep/stand
 import { computeThemeCostBreakdown } from "@/lib/home/themes/apply";
 import { getStyleTheme } from "@/lib/home/themes/presets";
 import type { StyleThemeId } from "@/lib/home/themes/types";
-import { buildCabinetBom, collectCabinetMepPoints } from "@/lib/home/cabinet";
+import { buildCabinetBom, CABINET_KIND_LABEL, collectCabinetMepPoints } from "@/lib/home/cabinet";
+import { roomInterior } from "@/lib/home/geometry";
 import { detectMepCrossings } from "@/lib/home/mep/crossings";
 import { FinishControls, FloorplanImport, UtilityEditor, WallReview } from "./PlanTools";
 import type { MepSubTab } from "./ElectricalPanel";
@@ -35,7 +36,7 @@ import type { CitationAuditSummary } from "@/lib/evidence";
 import { dedupeChatArtifacts } from "@/lib/home/conversation";
 import { ROUTING_MODES, type AgentEvent, type Budget, type CatalogItem, type ChatArtifact, type ComplianceIssue, type Design, type Finishes, type Floorplan, type ImportedFloorplan, type Lang, type Market, type MepRegionCode, type Placement, type RoutingMode, type ToolTrace, type UtilityPoint } from "@/lib/home/types";
 import type { TilingSettings } from "@/lib/home/tiling/types";
-import type { CabinetSettings } from "@/lib/home/cabinet/types"; // Stage 3
+import type { CabinetSettings, CabinetSpec } from "@/lib/home/cabinet/types"; // Stage 3
 import type { CeilingWallSettings } from "@/lib/home/ceilingWall/types"; // Stage 5
 import type { LightingSettings } from "@/lib/home/lighting/types"; // Stage 6
 import type { OpeningsSettings } from "@/lib/home/openings/types"; // Stage 8
@@ -112,6 +113,7 @@ import { customAssetToCatalogItem, type CustomAssetsState } from "@/lib/home/cus
 import { CanvasContextBar, type CanvasSelection } from "./CanvasContextBar";
 import { FirstPersonHUD } from "./FirstPersonHUD";
 import type { VirtualPadState, WalkSpawnRequest, WalkTelemetry } from "./FirstPersonController";
+import type { CameraFocusTarget } from "./Scene3D";
 import { captureStageCanvasDataUrl } from "@/lib/home/aiRender"; // Stage 10
 
 const Scene3D = dynamic(() => import("./Scene3D"), { ssr: false, loading: () => <div className="scene-loading">3D…</div> });
@@ -176,7 +178,7 @@ type DesignPatch = {
   placementAction?: { op: "rotate" | "duplicate" | "swap" | "delete" | "add_custom" | "resize"; uid?: string; deltaDeg?: number; toItemId?: string; assetId?: string; roomId?: string; customSize?: CustomSize | null }; // Stage 9 + 尺码模拟器
   customAssets?: CustomAssetsState | null; // Stage 9
   applyFix?: { uid: string; toItemId: string };
-  fengshuiRemedy?: { findingId: string };
+  fengshuiRemedy?: { findingId: string; levelIndex?: number };
   restore?: DesignSnapshot & { fullSnapshot?: boolean }; // Stage 9
   gallery?: boolean;
   units?: Units;
@@ -1404,19 +1406,191 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
     };
   }, [demoDesign, st?.design, isMultiLevel, activeLevelPlacements, activeLevelCabinets, effectiveLevels]);
 
-  // 格局风水：确定性报告随设计/楼层实时重算；叠层随抽屉开合自动启停
+  // 家具实时摆放（含卖场尺码模拟器实时预览的 customSize / rot），供 Scene3D 与格局风水引擎同步使用
+  const scenePlacements = useMemo(() => {
+    const base = demoDesign?.placements ?? st?.design.placements ?? [];
+    const ov = sizerOverride;
+    if (!ov || !base.some((p) => p.uid === ov.uid)) return base;
+    return base.map((p) => {
+      if (p.uid !== ov.uid) return p;
+      const next = { ...p };
+      if (ov.customSize) next.customSize = ov.customSize;
+      else delete next.customSize;
+      if (ov.rot !== undefined) next.rot = ov.rot;
+      return next;
+    });
+  }, [demoDesign, st?.design.placements, sizerOverride]);
+
+  // 面板联动 3D 平滑飞镜 + 聚光灯焦点状态
+  const [cameraFocus, setCameraFocus] = useState<CameraFocusTarget | null>(null);
+  const focusSeqRef = useRef(0);
+  const focusCamera = useCallback((target: Omit<CameraFocusTarget, "seq"> | null) => {
+    if (!target) {
+      setCameraFocus(null);
+      return;
+    }
+    focusSeqRef.current += 1;
+    setCameraFocus({ ...target, seq: focusSeqRef.current });
+  }, []);
+  useEffect(() => {
+    setCameraFocus(null);
+  }, [activeTool, st?.design.id, activeLevelIndex]);
+
+  // 格局风水：全量同步实时 scenePlacements / effectiveCabinets / effectiveLevels / home.north；切入自动开叠层，离开自动收起（除非用户手动固定）
   const [showFengshuiOverlay, setShowFengshuiOverlay] = useState(false);
+  const fsManualOverlayRef = useRef(false);
+  const fsWasOpenRef = useRef(false);
   const [activeFengshuiFindingId, setActiveFengshuiFindingId] = useState<string | null>(null);
   const [fsApplyingId, setFsApplyingId] = useState<string | null>(null);
+  const fengshuiDesign = useMemo<Design | null>(() => {
+    const base = demoDesign ?? st?.design;
+    if (!base) return null;
+    return {
+      ...base,
+      placements: scenePlacements,
+      cabinets: effectiveCabinets,
+      levels: effectiveLevels,
+    };
+  }, [demoDesign, st?.design, scenePlacements, effectiveCabinets, effectiveLevels]);
   const fengshuiReport = useMemo(
-    () => (readyPlan && st ? analyzeFengshui(null, demoDesign ?? st.design, activeLevelIndex, readyPlan) : null),
-    [readyPlan, st, demoDesign, activeLevelIndex],
+    () => (readyPlan && fengshuiDesign ? analyzeFengshui(home ? { north: home.north } : null, fengshuiDesign, activeLevelIndex, readyPlan) : null),
+    [readyPlan, fengshuiDesign, home, activeLevelIndex],
   );
+  const handleToggleFengshuiOverlay = useCallback((v: boolean) => {
+    fsManualOverlayRef.current = v;
+    setShowFengshuiOverlay(v);
+  }, []);
   useEffect(() => {
     const fsOpen = activeTool === "fengshui" || mobileSheet === "fengshui" || (demo.active && demoVisualTurn === 4);
-    setShowFengshuiOverlay(fsOpen);
-    if (!fsOpen) setActiveFengshuiFindingId(null);
+    if (fsOpen && !fsWasOpenRef.current) {
+      fsManualOverlayRef.current = false;
+      setShowFengshuiOverlay(true);
+    } else if (!fsOpen && fsWasOpenRef.current) {
+      if (!fsManualOverlayRef.current) setShowFengshuiOverlay(false);
+      setActiveFengshuiFindingId(null);
+    }
+    fsWasOpenRef.current = fsOpen;
   }, [activeTool, mobileSheet, demo.active, demoVisualTurn]);
+
+  // 统一点选聚焦回调：格局风水发现卡 / 明财位、房间（吊顶/背景墙）、定制柜
+  const focusRoomCamera = useCallback(
+    (roomId: string, opts?: { color?: string; distance?: number; label?: string }) => {
+      const fp = activeFloorplan ?? readyPlan;
+      const room = fp?.rooms.find((r) => r.id === roomId);
+      if (!room) return;
+      const ctr = roomInterior(room.polygon);
+      focusCamera({
+        x: ctr.x,
+        y: 1.0,
+        z: ctr.z,
+        distance: opts?.distance ?? 6.2,
+        label: opts?.label ?? room.name[lang],
+        color: opts?.color ?? "#2563EB",
+        radius: 0.65,
+      });
+    },
+    [activeFloorplan, readyPlan, focusCamera, lang],
+  );
+
+  const focusCabinetCamera = useCallback(
+    (cab: CabinetSpec) => {
+      const label = cab.name || CABINET_KIND_LABEL[cab.kind][lang];
+      if (cab.worldPos) {
+        const y = Math.min(1.4, (cab.heightMm / 1000) * 0.55 + (cab.worldPos.elevationM ?? 0));
+        focusCamera({
+          x: cab.worldPos.x,
+          y,
+          z: cab.worldPos.z,
+          distance: 4.6,
+          label,
+          color: "#2563EB",
+          radius: 0.5,
+        });
+        return;
+      }
+      if (cab.roomId) focusRoomCamera(cab.roomId, { label, distance: 5.5 });
+    },
+    [focusCamera, focusRoomCamera, lang],
+  );
+
+  const handleSelectFengshuiFinding = useCallback(
+    (id: string | null) => {
+      setActiveFengshuiFindingId(id);
+      if (!id || !fengshuiReport) {
+        focusCamera(null);
+        return;
+      }
+      setShowFengshuiOverlay(true);
+      const f = fengshuiReport.findings.find((item) => item.id === id);
+      if (!f) return;
+      const color = f.severity === "warning" ? "#D97706" : f.severity === "advisory" ? "#F59E0B" : "#059669";
+      const label = f.title[lang];
+      if (f.overlay?.kind === "line") {
+        const { a, b } = f.overlay;
+        const span = Math.hypot(b.x - a.x, b.z - a.z);
+        focusCamera({
+          x: (a.x + b.x) / 2,
+          y: 1.05,
+          z: (a.z + b.z) / 2,
+          distance: Math.max(4.4, Math.min(6.4, span * 1.35 + 2.9)),
+          label,
+          color,
+          radius: 0.42,
+        });
+        return;
+      }
+      if (f.overlay?.kind === "ribbon") {
+        focusCamera({
+          x: f.overlay.a.x,
+          y: Math.max(0.95, f.overlay.h + 0.08),
+          z: f.overlay.a.z,
+          distance: 4.5,
+          label,
+          color,
+          radius: 0.45,
+        });
+        return;
+      }
+      if (f.overlay?.kind === "zone") {
+        focusCamera({
+          x: f.overlay.a.x,
+          y: 0.85,
+          z: f.overlay.a.z,
+          distance: 4.6,
+          label,
+          color,
+          radius: 0.45,
+        });
+        return;
+      }
+      if (f.overlay?.kind === "point") {
+        focusCamera({
+          x: f.overlay.a.x,
+          y: f.ruleId === "wealth_corner_spot" ? 1.15 : 0.75,
+          z: f.overlay.a.z,
+          distance: 4.4,
+          label,
+          color: f.ruleId === "wealth_corner_spot" ? "#059669" : color,
+          radius: 0.38,
+        });
+        return;
+      }
+      if (f.ruleId === "wealth_corner_spot" && fengshuiReport.wealthCorner) {
+        const wc = fengshuiReport.wealthCorner;
+        focusCamera({ x: wc.x, y: 1.15, z: wc.z, distance: 4.4, label, color: "#059669", radius: 0.38 });
+        return;
+      }
+      if (f.ruleId === "through_draft" && fengshuiReport.entry) {
+        const e = fengshuiReport.entry;
+        focusCamera({ x: e.x + e.dirX * 0.7, y: 1.0, z: e.z + e.dirZ * 0.7, distance: 4.8, label, color: "#059669", radius: 0.45 });
+        return;
+      }
+      if (f.roomId) {
+        focusRoomCamera(f.roomId, { label, color, distance: 6.0 });
+      }
+    },
+    [fengshuiReport, focusCamera, focusRoomCamera, lang],
+  );
 
   const mergeActiveLevelCabinets = useCallback(
     (levelCabinets: CabinetSettings): CabinetSettings => {
@@ -2407,11 +2581,12 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
     const before = fengshuiReport.score;
     setFsApplyingId(findingId);
     try {
-      const data = await update(st, { fengshuiRemedy: { findingId } });
+      const data = await update(st, { fengshuiRemedy: { findingId, levelIndex: activeLevelIndex } });
       if (data) {
-        const after = analyzeFengshui(null, data.design, activeLevelIndex, readyPlan ?? undefined).score;
+        const after = analyzeFengshui(home ? { north: home.north } : null, data.design, activeLevelIndex, readyPlan ?? undefined).score;
         flashKanshan(t("fsRemedyToast").replace("{before}", String(before)).replace("{after}", String(after)), "ok");
         setActiveFengshuiFindingId(null);
+        focusCamera(null);
       }
     } finally {
       setFsApplyingId(null);
@@ -3261,6 +3436,15 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
                       updateVillaLevels({ activeLevelIndex: pLvl });
                     }
                     setSelection({ kind: "furniture", uid: p.uid });
+                    focusCamera({
+                      x: p.x,
+                      y: Math.max(0.6, eff.h * 0.6),
+                      z: p.z,
+                      distance: 4.6,
+                      label: it.name[lang],
+                      color: flagged ? "#DC2626" : "#2563EB",
+                      radius: 0.45,
+                    });
                   }
                 }}
               >
@@ -3687,6 +3871,7 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
                     }
                     setRoutingModeOverride(mode);
                   }}
+                  onFocusPoint={(pt) => focusCamera(pt)}
                 />
               </div>
             ) : <div className="soft-card"><p className="muted small">{t("awaitingStage")}</p></div>
@@ -3719,9 +3904,9 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
           report={fengshuiReport}
           lang={lang}
           activeFindingId={activeFengshuiFindingId}
-          onSelectFinding={setActiveFengshuiFindingId}
+          onSelectFinding={handleSelectFengshuiFinding}
           showOverlay={showFengshuiOverlay}
-          onToggleOverlay={setShowFengshuiOverlay}
+          onToggleOverlay={handleToggleFengshuiOverlay}
           onApplyRemedy={(id) => void handleApplyFengshuiRemedy(id)}
           applyingId={fsApplyingId}
           locked={locked}
@@ -3848,7 +4033,7 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
           ) : decorSub === "tiling" ? (
             <TilingPanel fp={activeFloorplan} design={activeLevelDesign ?? demoDesign ?? design} lang={lang} catalog={effectiveCatalog} locked={locked} focusRoomId={focusRoomId} onSave={(tiling) => patch({ tiling })} onPreview={locked ? undefined : setPreviewTiling} />
           ) : decorSub === "ceiling_wall" ? (
-            <CeilingWallPanel fp={activeFloorplan} design={activeLevelDesign ?? demoDesign ?? design} lang={lang} catalog={effectiveCatalog} locked={locked} focusRoomId={focusRoomId} focusSubTab={focusCwSubTab} isCeilingLookUpActive={viewport === "walk"} onToggleCeilingLookUp={handleCeilingLookUp} onSave={(ceilingWall) => patch({ ceilingWall, ...(typeof ceilingWall.ceilingHeightM === "number" ? { electric: { ceilingH: ceilingWall.ceilingHeightM } } : {}) })} onPreview={locked ? undefined : setPreviewCeilingWall} />
+            <CeilingWallPanel fp={activeFloorplan} design={activeLevelDesign ?? demoDesign ?? design} lang={lang} catalog={effectiveCatalog} locked={locked} focusRoomId={focusRoomId} focusSubTab={focusCwSubTab} isCeilingLookUpActive={viewport === "walk"} onToggleCeilingLookUp={handleCeilingLookUp} onFocusRoom={(rid) => focusRoomCamera(rid)} onSave={(ceilingWall) => patch({ ceilingWall, ...(typeof ceilingWall.ceilingHeightM === "number" ? { electric: { ceilingH: ceilingWall.ceilingHeightM } } : {}) })} onPreview={locked ? undefined : setPreviewCeilingWall} />
           ) : (
             <OpeningsLevelsPanel fp={readyPlan} design={effectiveLevels ? { ...design, levels: effectiveLevels } : design} lang={lang} locked={locked} onSaveOpenings={(openings) => patch({ openings })} onSaveLevels={(levels) => patch({ levels })} />
           )}
@@ -3869,6 +4054,7 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
             onPreview={locked ? undefined : (cabinets) => setPreviewCabinets(isMultiLevel ? mergeActiveLevelCabinets(cabinets) : cabinets)}
             doorsOpen={effectiveCabinetDoorsOpen}
             mepPoints={cabinetMepPoints}
+            onFocusCabinet={focusCabinetCamera}
             onToggleDoorsOpen={(open) => {
               if (isGuest) {
                 gateGuest("互动展开定制柜门");
@@ -4075,12 +4261,35 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
                 <ul className="checks">
                   {currentSt.compliance.map((c, i) => {
                     const fix = fixes[issueKey(c)];
+                    const linkedPlacement = c.uid ? scenePlacements.find((p) => p.uid === c.uid) : undefined;
+                    const linkedItem = linkedPlacement ? effectiveCatalog.get(linkedPlacement.itemId) : undefined;
+                    const focusCompliance = linkedPlacement
+                      ? () => {
+                          setHl(linkedPlacement.uid);
+                          const eff = linkedItem ? getEffectivePlacementSize(linkedPlacement, linkedItem) : null;
+                          focusCamera({
+                            x: linkedPlacement.x,
+                            y: Math.max(0.65, (eff?.h ?? 0.9) * 0.6),
+                            z: linkedPlacement.z,
+                            distance: 4.6,
+                            label: linkedItem?.name[lang] ?? t(KIND_LABEL[c.kind]),
+                            color: c.level === "risk" ? "#DC2626" : "#D97706",
+                            radius: 0.45,
+                          });
+                        }
+                      : undefined;
                     return (
-                      <li key={i} className={c.level} onMouseEnter={() => setHl(c.uid)} onMouseLeave={() => setHl(null)}>
+                      <li
+                        key={i}
+                        className={`${c.level}${focusCompliance ? " is-focusable" : ""}`}
+                        onMouseEnter={() => setHl(c.uid)}
+                        onMouseLeave={() => setHl(null)}
+                        onClick={focusCompliance}
+                      >
                         <span className="check-tag">{c.level === "risk" ? "RISK" : c.level === "warn" ? "CHECK" : t("tagNote")} · {t(KIND_LABEL[c.kind])}</span>
                         <span>{gloss(c.message[lang], lang, glossSeen)}</span>
                         {fix && (
-                          <button type="button" className="fix-btn" disabled={locked} onClick={() => void applyFix(fix.uid, fix.toItemId)} title={fix.reason[lang]}>
+                          <button type="button" className="fix-btn" disabled={locked} onClick={(e) => { e.stopPropagation(); void applyFix(fix.uid, fix.toItemId); }} title={fix.reason[lang]}>
                             ✨ {t("applyFix")} {fix.toName[lang]} ({fix.deltaLocal >= 0 ? "+" : ""}{money(fix.currency, fix.deltaLocal)})
                           </button>
                         )}
@@ -4276,19 +4485,6 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
 
   // ---------- 家具卖场尺码模拟器（Sims 式尺码 + 房间匹配度） ----------
   const sizerReadOnly = readOnly; // 未登录 / 只读示范屋 / 演示中严格禁止修改
-  const scenePlacements = useMemo(() => {
-    const base = demoDesign?.placements ?? design.placements;
-    const ov = sizerOverride;
-    if (!ov || !base.some((p) => p.uid === ov.uid)) return base;
-    return base.map((p) => {
-      if (p.uid !== ov.uid) return p;
-      const next = { ...p };
-      if (ov.customSize) next.customSize = ov.customSize;
-      else delete next.customSize;
-      if (ov.rot !== undefined) next.rot = ov.rot;
-      return next;
-    });
-  }, [demoDesign, design.placements, sizerOverride]);
   const sizerPlacement = sizerUid ? scenePlacements.find((p) => p.uid === sizerUid) : undefined;
   const sizerItem = sizerPlacement ? effectiveCatalog.get(sizerPlacement.itemId) : undefined;
   const sizerPresets = useMemo(() => (sizerItem ? getFurnitureSizePresets(sizerItem.id, sizerItem) : []), [sizerItem]);
@@ -5043,6 +5239,7 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
                     fengshui={fengshuiReport}
                     showFengshuiOverlay={showFengshuiOverlay && (viewport === "design" || viewport === "plan")}
                     activeFengshuiFindingId={activeFengshuiFindingId}
+                    cameraFocus={cameraFocus}
                     demoActive={demo.active}
                     demoStepKey={demo.active ? (demoStep ? demoStep.id : DEMO_BARE_SHELL_META.id) : undefined}
                     demoCameraTarget={demo.active ? (demoStep ? demoStep.cameraTarget : DEMO_BARE_SHELL_META.cameraTarget) : null}

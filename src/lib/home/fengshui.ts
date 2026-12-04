@@ -3,7 +3,8 @@
 // AI 只负责解读与决策，绝不生成随机结论。传统讲究与人居科学双视角成对输出，零恐吓话术。
 // 纯模块（不依赖 node:fs），前后端共用；如视扫描户型由调用方通过 fpOverride 传入。
 import { findItem } from "./catalog";
-import { cutDoors, wallSegments, windowFor, type WindowSpec } from "./geometry";
+import { getEffectivePlacementSize } from "./furnitureSizing";
+import { cutDoors, doorGaps, wallSegments, windowFor, type WindowSpec } from "./geometry";
 import { pointInPolygon, validate, type ValidateOptions } from "./layout";
 import { makeOrientedBox, obbOverlaps, pointToObbDist, cabinetFloorObb, type OrientedBox } from "./spatial/usageField";
 import { PRESETS } from "./presets";
@@ -36,7 +37,8 @@ export type FengshuiActionType = (typeof FENGSHUI_ACTION_TYPES)[number];
 export type FengshuiOverlay =
   | { kind: "line"; a: Pt; b: Pt }
   | { kind: "point"; a: Pt; radius: number }
-  | { kind: "zone"; a: Pt; w: number; d: number; rot: number };
+  | { kind: "zone"; a: Pt; w: number; d: number; rot: number }
+  | { kind: "ribbon"; a: Pt; w: number; d: number; rot: number; h: number };
 
 export type FengshuiFinding = {
   /** 稳定 ID：ruleId + 房间/家具定位，供一键化解与 2D/3D 高亮引用 */
@@ -217,23 +219,34 @@ function inwardNormal(info: DoorInfo, room: Room): Pt | null {
 
 type EntryInfo = { info: DoorInfo; dir: Pt; room: Room; inferred: boolean };
 
-/** 入户门：优先外墙上唯一朝内的门；户型未标注时按「入户紧邻餐厨」确定性推断（连通客厅/走廊与厨房的门） */
+/** 入户门：优先外墙上唯一朝内的门（绝不误选卧室/卫生间外门）；户型未标注时按「入户紧邻餐厨」确定性推断 */
 function findEntry(fp: Floorplan, infos: DoorInfo[]): EntryInfo | null {
   const exterior = infos.filter((i) => i.exterior && (i.roomsA.length || i.roomsB.length));
   if (exterior.length) {
-    // 多扇外门时取最宽（相邻门点合并的推拉门除外：优先单扇、靠客厅/玄关者）
+    // 多扇外门时优先单扇、靠玄关/客厅者；严禁把卧室/卫生间外门误判为入户门
     const scored = exterior
       .map((i) => {
         const rooms = i.roomsA.length ? i.roomsA : i.roomsB;
         const dir = i.roomsA.length ? i.n : { x: -i.n.x, z: -i.n.z };
         const room = rooms[0];
         const balcony = rooms.some((r) => r.kind === "balcony" || r.kind === "terrace" || r.kind === "courtyard");
+        const isBed = rooms.some((r) => r.kind === "bedroom");
+        const isBath = rooms.some((r) => r.kind === "bathroom");
+        const isGenkan = rooms.some((r) => r.kind === "genkan");
         const neighbors = fp.doors.filter((d) => d.id !== i.door.id && dist(d, i.door) < 1.0).length;
-        return { info: i, dir, room, score: (balcony ? 10 : 0) + neighbors * 4 + (room.kind === "living" ? -1 : 0) };
+        const score =
+          (balcony ? 10 : 0) +
+          (isBed ? 12 : 0) +
+          (isBath ? 14 : 0) +
+          neighbors * 4 +
+          (isGenkan ? -2 : room.kind === "living" ? -1 : 0);
+        return { info: i, dir, room, isBed, isBath, score };
       })
       .sort((a, b) => a.score - b.score);
     const best = scored[0];
-    return { info: best.info, dir: best.dir, room: best.room, inferred: false };
+    if (!best.isBed && !best.isBath) {
+      return { info: best.info, dir: best.dir, room: best.room, inferred: false };
+    }
   }
   // 推断：客厅/走廊 ↔ 厨房 的门（大陆户型入户常紧邻餐厨），取离厨房中心最近者
   const candidates = infos.filter((i) => {
@@ -253,15 +266,24 @@ function findEntry(fp: Floorplan, infos: DoorInfo[]): EntryInfo | null {
 
 type RayHit = {
   t: number;
-  kind: "wall" | "window" | "gap" | "furniture";
+  kind: "wall" | "window" | "gap" | "furniture" | "cabinet";
   point: Pt;
   window?: WindowSpec;
   gapRooms?: Room[];
   gapDoor?: Door;
   placement?: Placement;
+  cabinet?: CabinetSpec;
 };
 
-function castRay(fp: Floorplan, origin: Pt, dir: Pt, tall: Placement[], infos: DoorInfo[], maxT = 14): RayHit | null {
+function castRay(
+  fp: Floorplan,
+  origin: Pt,
+  dir: Pt,
+  tall: Placement[],
+  infos: DoorInfo[],
+  maxT = 14,
+  cabinets: CabinetSpec[] = [],
+): RayHit | null {
   const hits: RayHit[] = [];
   for (const w of wallSegments(fp)) {
     const t = raySeg(origin, dir, w.a, w.b);
@@ -273,20 +295,28 @@ function castRay(fp: Floorplan, origin: Pt, dir: Pt, tall: Placement[], infos: D
     const t = raySeg(origin, dir, win.a, win.b);
     if (t !== null && t < maxT) hits.push({ t, kind: "window", point: add(origin, dir, t), window: win });
   }
-  // 门洞：墙段已切掉门洞，射线穿过时按洞两侧房间分类
-  const gaps = doorGapSegs(fp);
+  // 门洞：统一复用 geometry.ts 的 doorGaps（支持边缘门与多扇合并推拉门），按线段距离匹配门信息
+  const gaps = doorGaps(fp);
   for (const g of gaps) {
     const t = raySeg(origin, dir, g.a, g.b);
     if (t === null || t >= maxT) continue;
-    const mid = { x: (g.a.x + g.b.x) / 2, z: (g.a.z + g.b.z) / 2 };
-    const info = infos.find((i) => dist(i.door, mid) < 0.75);
-    hits.push({ t, kind: "gap", point: add(origin, dir, t), gapRooms: info ? [...info.roomsA, ...info.roomsB] : [], gapDoor: info?.door });
+    const matched = infos.filter((i) => distPointSeg(i.door, g.a, g.b) < 0.25);
+    const gapRooms = matched.flatMap((m) => [...m.roomsA, ...m.roomsB]);
+    hits.push({ t, kind: "gap", point: add(origin, dir, t), gapRooms, gapDoor: matched[0]?.door });
   }
   for (const p of tall) {
     const item = findItem(p.itemId);
     if (!item) continue;
-    const t = rayObb(origin, dir, makeOrientedBox(p.x, p.z, item.w, item.d, p.rot));
+    const sz = getEffectivePlacementSize(p, item);
+    const t = rayObb(origin, dir, makeOrientedBox(p.x, p.z, sz.w, sz.d, p.rot));
     if (t !== null && t < maxT) hits.push({ t, kind: "furniture", point: add(origin, dir, t), placement: p });
+  }
+  for (const c of cabinets) {
+    if (c.heightMm < 1200) continue;
+    const obb = cabinetFloorObb(c);
+    if (!obb) continue;
+    const t = rayObb(origin, dir, obb);
+    if (t !== null && t < maxT) hits.push({ t, kind: "cabinet", point: add(origin, dir, t), cabinet: c });
   }
   if (!hits.length) return null;
   hits.sort((a, b) => a.t - b.t);
@@ -297,32 +327,6 @@ function castRay(fp: Floorplan, origin: Pt, dir: Pt, tall: Placement[], infos: D
     if (win) return win;
   }
   return first;
-}
-
-function doorGapSegs(fp: Floorplan): Seg[] {
-  const out: Seg[] = [];
-  const seen = new Set<string>();
-  for (const r of fp.rooms) {
-    const poly = r.polygon;
-    for (let i = 0; i < poly.length; i++) {
-      const a = poly[i];
-      const b = poly[(i + 1) % poly.length];
-      const key = [a, b].map((p) => `${p.x.toFixed(2)},${p.z.toFixed(2)}`).sort().join("|");
-      if (seen.has(key)) continue;
-      seen.add(key);
-      const segs = cutDoors(a, b, fp);
-      // cutDoors 返回实体段；洞 = 相邻实体段之间的空隙
-      for (let j = 0; j + 1 < segs.length; j++) {
-        if (dist(segs[j].b, segs[j + 1].a) > 0.1) out.push({ a: segs[j].b, b: segs[j + 1].a });
-      }
-      if (segs.length === 1 && dist(segs[0].a, segs[0].b) < dist(a, b) - 0.1) {
-        if (dist(segs[0].a, a) > 0.1) out.push({ a, b: segs[0].a });
-        if (dist(segs[0].b, b) > 0.1) out.push({ a: segs[0].b, b });
-      }
-      if (!segs.length) out.push({ a, b });
-    }
-  }
-  return out;
 }
 
 // ---------- 户型解析（纯客户端可用；如视扫描户型由调用方传 fpOverride） ----------
@@ -351,13 +355,18 @@ export function analyzeFengshui(
   const cabinets = filterCabinetsForLevel(design.cabinets, lvl);
   const infos = doorInfos(fp);
   const entry = findEntry(fp, infos);
-  const tall = placements.filter((p) => (findItem(p.itemId)?.h ?? 0) >= 1.2 && findItem(p.itemId)?.shape !== "rug");
+  const tall = placements.filter((p) => {
+    const it = findItem(p.itemId);
+    if (!it || it.shape === "rug" || it.shape === "lamp") return false;
+    return getEffectivePlacementSize(p, it).h >= 1.2;
+  });
+  const tallCabinets = cabinets.filter((c) => c.heightMm >= 1200 && !!c.worldPos);
   const solidWalls = wallSegments(fp);
   const windows = fp.rooms.map((r) => ({ room: r, win: windowFor(r, fp) })).filter((w): w is { room: Room; win: WindowSpec } => !!w.win);
   const living = fp.rooms.filter((r) => r.kind === "living").sort((a, b) => b.area - a.area)[0];
 
   const entryOrigin = entry ? add(entry.info.door, entry.dir, 0.06) : null;
-  const entryHit = entry && entryOrigin ? castRay(fp, entryOrigin, entry.dir, tall, infos) : null;
+  const entryHit = entry && entryOrigin ? castRay(fp, entryOrigin, entry.dir, tall, infos, 14, tallCabinets) : null;
 
   // ── 1. 入户穿堂煞 ──
   if (entry && entryHit) {
@@ -365,12 +374,20 @@ export function analyzeFengshui(
     const bigWindow = entryHit.kind === "window" && (entryHit.window?.width ?? 0) >= 1.2;
     if (balconyGap || bigWindow) {
       // 走廊宽度内（侧向 < 1.2m）已有屏风/高柜遮挡 → 视为已化解
-      const screened = tall.some((p) => {
-        const rel = sub(p, entry.info.door);
-        const along = dot(rel, entry.dir);
-        const lateral = Math.abs(rel.x * entry.dir.z - rel.z * entry.dir.x);
-        return along > 0.3 && along < entryHit.t - 0.1 && lateral < 1.2;
-      });
+      const screened =
+        tall.some((p) => {
+          const rel = sub(p, entry.info.door);
+          const along = dot(rel, entry.dir);
+          const lateral = Math.abs(rel.x * entry.dir.z - rel.z * entry.dir.x);
+          return along > 0.3 && along < entryHit.t - 0.1 && lateral < 1.2;
+        }) ||
+        tallCabinets.some((c) => {
+          if (!c.worldPos) return false;
+          const rel = sub(c.worldPos, entry.info.door);
+          const along = dot(rel, entry.dir);
+          const lateral = Math.abs(rel.x * entry.dir.z - rel.z * entry.dir.x);
+          return along > 0.3 && along < entryHit.t - 0.1 && lateral < 1.2;
+        });
       if (!screened) {
         findings.push({
           id: `through_draft:${entry.info.door.id}`,
@@ -396,19 +413,37 @@ export function analyzeFengshui(
       } else {
         findings.push(entryCalmFinding(entry, "screen"));
       }
-    } else if (entryHit.kind === "wall" || entryHit.kind === "furniture") {
-      findings.push(entryCalmFinding(entry, entryHit.kind === "furniture" ? "cabinet" : "wall"));
+    } else if (entryHit.kind === "wall" || entryHit.kind === "furniture" || entryHit.kind === "cabinet") {
+      findings.push(entryCalmFinding(entry, entryHit.kind === "wall" ? "wall" : "cabinet"));
     }
   }
 
   // ── 2. 开门见厨 / 开门见卫 ──
   if (entry) {
     const wetRooms = [...entry.info.roomsA, ...entry.info.roomsB].filter((r) => r.kind === "kitchen" || r.kind === "bathroom");
-    const entryIntoWet = wetRooms.length > 0 && !entry.inferred;
+    const entryScreened =
+      tall.some((p) => {
+        const rel = sub(p, entry.info.door);
+        const along = dot(rel, entry.dir);
+        const lateral = Math.abs(rel.x * entry.dir.z - rel.z * entry.dir.x);
+        return along > 0.3 && along < 2.2 && lateral < 0.9;
+      }) ||
+      tallCabinets.some((c) => {
+        if (!c.worldPos) return false;
+        const rel = sub(c.worldPos, entry.info.door);
+        const along = dot(rel, entry.dir);
+        const lateral = Math.abs(rel.x * entry.dir.z - rel.z * entry.dir.x);
+        return along > 0.3 && along < 2.2 && lateral < 0.9;
+      });
+    const entryIntoWet = wetRooms.length > 0 && !entry.inferred && !entryScreened;
     const hitWetGap = entryHit?.kind === "gap" && entryHit.gapRooms?.some((r) => r.kind === "kitchen" || r.kind === "bathroom");
     if (entryIntoWet || hitWetGap) {
       const wet = entryIntoWet ? wetRooms[0] : entryHit!.gapRooms!.find((r) => r.kind === "kitchen" || r.kind === "bathroom")!;
       const isBath = wet.kind === "bathroom";
+      const lineEnd =
+        entryHit && hitWetGap
+          ? entryHit.point
+          : add(entry.info.door, entry.dir, Math.min(entryHit?.t ?? 1.8, 1.8));
       findings.push({
         id: `entry_faces_kitchen_bath:${wet.id}`,
         ruleId: "entry_faces_kitchen_bath",
@@ -429,7 +464,7 @@ export function analyzeFengshui(
           isBath ? "入戶正對廁所會把私密區暴露給訪客，濕氣異味也易飄向客廳；緩衝隔斷改善私隱與動靜分區。" : "廚房油煙與操作台雜物直衝入戶，緩衝隔斷可阻油煙入廳並改善入戶第一印象與私隱。",
           isBath ? "玄関から浴室が見えるとプライバシーが損なわれ、湿気やにおいがリビングへ流れやすくなります。" : "玄関からキッチンが直視されると油煙がリビングへ流れやすく、第一印象も損なわれます。緩衝が有効です。",
         ),
-        overlay: { kind: "line", a: { x: entry.info.door.x, z: entry.info.door.z }, b: entryHit && hitWetGap ? entryHit.point : wetCenter(wet) },
+        overlay: { kind: "line", a: { x: entry.info.door.x, z: entry.info.door.z }, b: lineEnd },
         action: { type: "place_entry_screen", label: ACTION_LABEL.place_entry_screen },
       });
     }
@@ -480,10 +515,10 @@ export function analyzeFengshui(
     }
   }
 
-  // ── 4. 厨房水火相冲（灶台 vs 水槽） ──
-  const stoveSink = stoveSinkPoints(cabinets, fp);
+  // ── 4. 厨房水火相冲（灶台 vs 水槽 / 冰箱） ──
+  const stoveSink = stoveSinkPoints(cabinets, placements, fp);
   if (stoveSink) {
-    const { sink, hob, d, opposing } = stoveSink;
+    const { sink, hob, d, opposing, isFridge } = stoveSink;
     if (d < 0.65 || (opposing && d < 1.1)) {
       const kitchen = fp.rooms.find((r) => r.kind === "kitchen");
       findings.push({
@@ -491,18 +526,28 @@ export function analyzeFengshui(
         ruleId: "stove_sink_clash",
         severity: "warning",
         roomId: kitchen?.id,
-        title: L("Cooktop and sink are too close", "厨房水火相冲 · 灶槽间距不足", "廚房水火相沖 · 灶槽間距不足", "コンロとシンクが近すぎる"),
+        title: isFridge
+          ? L("Cooktop and refrigerator are too close", "厨房水火相冲 · 灶台紧邻冰箱", "廚房水火相沖 · 灶台緊鄰雪櫃", "コンロと冷蔵庫が近すぎる")
+          : L("Cooktop and sink are too close", "厨房水火相冲 · 灶槽间距不足", "廚房水火相沖 · 灶槽間距不足", "コンロとシンクが近すぎる"),
         traditional: L(
-          "Stove (fire) beside sink (water) is the classic “water-fire clash”; tradition keeps a prep buffer between them.",
-          "灶台（火）紧贴水槽（水）为「水火相冲」，传统布局讲究两者之间留出备菜缓冲。",
-          "灶台（火）緊貼水槽（水）為「水火相沖」，傳統布局講究兩者之間留出備菜緩衝。",
-          "コンロ（火）とシンク（水）の隣接は「水火相冲」とされ、間に下ごしらえスペースを設けるのがならわしです。",
+          isFridge ? "Stove (fire) next to or facing the fridge (cold/water) creates a water-fire clash; leave a prep counter between them." : "Stove (fire) beside sink (water) is the classic “water-fire clash”; tradition keeps a prep buffer between them.",
+          isFridge ? "灶台（火）紧贴或正对冰箱（水寒）为「水火相冲」，传统布局讲究两者之间以操作台过渡缓冲。" : "灶台（火）紧贴水槽（水）为「水火相冲」，传统布局讲究两者之间留出备菜缓冲。",
+          isFridge ? "灶台（火）緊貼或正對雪櫃（水寒）為「水火相沖」，傳統布局講究兩者之間以操作台過渡緩衝。" : "灶台（火）緊貼水槽（水）為「水火相沖」，傳統布局講究兩者之間留出備菜緩衝。",
+          isFridge ? "コンロ（火）と冷蔵庫（冷）の隣接・正対は「水火相冲」とされ、間に作業台を設けるのがならわしです。" : "コンロ（火）とシンク（水）の隣接は「水火相冲」とされ、間に下ごしらえスペースを設けるのがならわしです。",
         ),
         scientific: L(
-          `Only ${Math.round(d * 100)}cm between cooktop and sink: splashing water meets hot oil and there is no landing zone. Keep a ≥600mm prep buffer for safety and workflow.`,
-          `灶台与水槽净距仅 ${Math.round(d * 100)}cm：水花易溅入热油、也无备菜落手区。建议保留 ≥600mm 备菜缓冲区，安全且顺手。`,
-          `灶台與水槽淨距僅 ${Math.round(d * 100)}cm：水花易濺入熱油、也無備菜落手區。建議保留 ≥600mm 備菜緩衝區，安全且順手。`,
-          `コンロとシンクの間隔が ${Math.round(d * 100)}cm しかなく、水はねが熱い油に入る危険があります。600mm 以上の調理バッファを確保しましょう。`,
+          isFridge
+            ? `Only ${Math.round(d * 100)}cm between cooktop and refrigerator: heat radiates onto the fridge compressor, raising energy draw and grease buildup. Keep a ≥600mm buffer.`
+            : `Only ${Math.round(d * 100)}cm between cooktop and sink: splashing water meets hot oil and there is no landing zone. Keep a ≥600mm prep buffer for safety and workflow.`,
+          isFridge
+            ? `灶台与冰箱间距仅 ${Math.round(d * 100)}cm：高温热辐射影响冰箱散热与能耗，门体也易沾油烟；建议留出 ≥600mm 间隔。`
+            : `灶台与水槽净距仅 ${Math.round(d * 100)}cm：水花易溅入热油、也无备菜落手区。建议保留 ≥600mm 备菜缓冲区，安全且顺手。`,
+          isFridge
+            ? `灶台與雪櫃間距僅 ${Math.round(d * 100)}cm：高溫熱輻射影響雪櫃散熱與能耗，門體也易沾油煙；建議留出 ≥600mm 間隔。`
+            : `灶台與水槽淨距僅 ${Math.round(d * 100)}cm：水花易濺入熱油、也無備菜落手區。建議保留 ≥600mm 備菜緩衝區，安全且順手。`,
+          isFridge
+            ? `コンロと冷蔵庫の間隔が ${Math.round(d * 100)}cm しかなく、熱が放熱を妨げ消費電力を上げます。600mm 以上の離隔を確保しましょう。`
+            : `コンロとシンクの間隔が ${Math.round(d * 100)}cm しかなく、水はねが熱い油に入る危険があります。600mm 以上の調理バッファを確保しましょう。`,
         ),
         overlay: { kind: "line", a: sink, b: hob },
         advice: L(
@@ -522,8 +567,19 @@ export function analyzeFengshui(
     const roomWin = windows.find((w) => w.room.id === room.id)?.win;
     for (const bed of beds) {
       const item = findItem(bed.itemId)!;
+      const bedSize = getEffectivePlacementSize(bed, item);
       const front = frontOf(bed.rot);
-      const head = add(bed, front, -item.d / 2);
+      const head = add(bed, front, -bedSize.d / 2);
+      const ribbonDepth = 0.14;
+      const ribbonCenter = add(head, front, ribbonDepth / 2);
+      const ribbonOverlay: FengshuiOverlay = {
+        kind: "ribbon",
+        a: ribbonCenter,
+        w: Math.max(0.5, bedSize.w * 0.94),
+        d: ribbonDepth,
+        rot: bed.rot,
+        h: bedSize.h,
+      };
       const nearWindow = roomWin ? distPointSeg(head, roomWin.a, roomWin.b) < 0.35 : false;
       const wallGap = Math.min(...solidWalls.map((w) => distPointSeg(head, w.a, w.b)), Infinity);
       if (nearWindow || wallGap > 0.25) {
@@ -547,7 +603,7 @@ export function analyzeFengshui(
             nearWindow ? "床頭靠窗：頭部正對滲風、街燈與噪聲源，睡眠安全感與保溫性都下降。" : "床頭懸空不靠牆：頭部暴露在動線開敞側，睡眠安全感下降，床體也易移位。",
             nearWindow ? "頭側が窓の下だと隙間風・光・騒音が頭元に集中し、睡眠の安心感が下がります。" : "頭側が壁から離れていると動線にさらされ、睡眠の安心感が低下します。",
           ),
-          overlay: { kind: "point", a: head, radius: 0.45 },
+          overlay: ribbonOverlay,
           action: { type: "reposition_bed_solid_wall", label: ACTION_LABEL.reposition_bed_solid_wall, targetUid: bed.uid },
         });
       } else {
@@ -559,23 +615,25 @@ export function analyzeFengshui(
           title: L("Headboard rests on a solid wall", "床头有实墙靠山", "床頭有實牆靠山", "ベッドの頭側は実壁に接する"),
           traditional: L("The headboard rests on a solid wall — the classic “backed by a mountain” arrangement.", "床头贴实墙，正合「床头有靠」的传统佳局。", "床頭貼實牆，正合「床頭有靠」的傳統佳局。", "頭側が実壁に接する、伝統的な「靠山」の良配置です。"),
           scientific: L("A solid-backed headboard keeps the head away from drafts and circulation, supporting stable, secure sleep.", "实墙靠山让头部远离渗风与动线干扰，睡眠安全感与稳定性更好。", "實牆靠山讓頭部遠離滲風與動線干擾，睡眠安全感與穩定性更好。", "実壁についた頭側は隙間風や動線から守られ、安定した睡眠を支えます。"),
-          overlay: { kind: "point", a: head, radius: 0.35 },
+          overlay: ribbonOverlay,
         });
       }
 
-      // 门冲床：卧室门内法线射线命中床体
+      // 门冲床：卧室门内法线射线命中床体（考虑高柜/衣柜遮挡，冲线精准垂直落于床边命中点）
+      const tallWithoutBed = tall.filter((p) => p.uid !== bed.uid);
       for (const info of infos) {
         if (![...info.roomsA, ...info.roomsB].some((r) => r.id === room.id)) continue;
         const dir = inwardNormal(info, room);
         if (!dir) continue;
         const origin = add(info.door, dir, 0.06);
-        const wallHit = castRay(fp, origin, dir, [], infos, 6);
+        const wallHit = castRay(fp, origin, dir, tallWithoutBed, infos, 6, tallCabinets);
         const maxT = Math.min(wallHit?.t ?? 6, 6);
-        const bedObb = makeOrientedBox(bed.x, bed.z, item.w, item.d, bed.rot);
+        const bedObb = makeOrientedBox(bed.x, bed.z, bedSize.w, bedSize.d, bed.rot);
         const tBed = rayObb(origin, dir, bedObb);
         // 门轴须穿过床体核心带（擦边不算冲床）：床心到射线的侧向距离 < 短边 35%
         const lateral = Math.abs((bed.x - origin.x) * dir.z - (bed.z - origin.z) * dir.x);
-        if (tBed !== null && tBed < maxT - 0.05 && lateral < Math.min(item.w, item.d) * 0.35) {
+        if (tBed !== null && tBed < maxT - 0.05 && lateral < Math.min(bedSize.w, bedSize.d) * 0.35) {
+          const hitPt = add(origin, dir, tBed);
           findings.push({
             id: `door_faces_bed:${info.door.id}-${bed.uid}`,
             ruleId: "door_faces_bed",
@@ -584,13 +642,13 @@ export function analyzeFengshui(
             title: L("Bedroom door opens straight onto the bed", "卧门直冲床身", "房門直沖床身", "寝室ドアがベッドに直進"),
             traditional: L("Tradition avoids the door's line running straight into the bed (“门冲床”); shifting the bed off the door axis restores calm.", "传统讲究「门不冲床」：卧门开启方向不宜直对床身，宜将床移出门轴直线。", "傳統講究「門不沖床」：房門開啟方向不宜直對床身，宜將床移出門軸直線。", "伝統ではドアの延長線上にベッドを置く「門冲床」を避け、ベッドを軸線からずらします。"),
             scientific: L("A door aimed at the bed means light, noise and movement hit the sleeper directly at night; offsetting the bed protects the sleep zone.", "门轴直对床身：夜间开门的光线、噪声与走动直扰睡眠者，床侧移出轴线可保护睡眠区。", "門軸直對床身：夜間開門的光線、噪聲與走動直擾睡眠者，床側移出軸線可保護睡眠區。", "ドアがベッドを向くと夜間の光・音・動きが就寝者に直接届きます。ベッドを軸線からずらすと睡眠域を守れます。"),
-            overlay: { kind: "line", a: { x: info.door.x, z: info.door.z }, b: { x: bed.x, z: bed.z } },
+            overlay: { kind: "line", a: { x: info.door.x, z: info.door.z }, b: hitPt },
             action: { type: "reposition_bed_solid_wall", label: ACTION_LABEL.reposition_bed_solid_wall, targetUid: bed.uid },
           });
         }
       }
 
-      // 镜/电视对床
+      // 镜/电视对床（带视线遮挡校验）
       for (const p of placements) {
         if (p.roomId !== room.id || p.uid === bed.uid) continue;
         const it = findItem(p.itemId);
@@ -599,9 +657,13 @@ export function analyzeFengshui(
         const d = len(toBed);
         if (d < 0.5 || d > 3.5) continue;
         const f = frontOf(p.rot);
-        if (dot(f, norm(toBed)) < 0.75) continue;
+        const dirToBed = norm(toBed);
+        if (dot(f, dirToBed) < 0.75) continue;
         const lateral = Math.abs(toBed.x * f.z - toBed.z * f.x);
-        if (lateral > item.w / 2 + 0.25) continue;
+        if (lateral > bedSize.w / 2 + 0.25) continue;
+        const tallOthers = tall.filter((q) => q.uid !== p.uid && q.uid !== bed.uid);
+        const occ = castRay(fp, add(p, dirToBed, 0.06), dirToBed, tallOthers, infos, d - 0.1, tallCabinets);
+        if (occ && occ.t < d - 0.25) continue;
         const isMirror = it.category === "mirror";
         findings.push({
           id: `mirror_or_tv_faces_bed:${p.uid}-${bed.uid}`,
@@ -623,18 +685,29 @@ export function analyzeFengshui(
     const sofas = placements
       .filter((p) => p.roomId === living.id && findItem(p.itemId)?.shape === "sofa")
       .sort((a, b) => {
-        const ia = findItem(a.itemId)!;
-        const ib = findItem(b.itemId)!;
+        const ia = getEffectivePlacementSize(a, findItem(a.itemId)!);
+        const ib = getEffectivePlacementSize(b, findItem(b.itemId)!);
         return ib.w * ib.d - ia.w * ia.d;
       });
     const sofa = sofas[0];
     if (sofa) {
       const item = findItem(sofa.itemId)!;
+      const sofaSize = getEffectivePlacementSize(sofa, item);
       const front = frontOf(sofa.rot);
-      const back = add(sofa, front, -item.d / 2);
+      const back = add(sofa, front, -sofaSize.d / 2);
       const livingWin = windows.find((w) => w.room.id === living.id)?.win;
       const backToWindow = livingWin ? distPointSeg(back, livingWin.a, livingWin.b) < 0.35 : false;
       const wallGap = Math.min(...solidWalls.map((w) => distPointSeg(back, w.a, w.b)), Infinity);
+      // 严禁把警告盒放到外墙建筑外侧：始终严格落在室内沙发靠背边沿正上方
+      const sofaRibbonDepth = 0.16;
+      const sofaRibbonOverlay: FengshuiOverlay = {
+        kind: "ribbon",
+        a: add(back, front, sofaRibbonDepth / 2),
+        w: Math.max(0.5, sofaSize.w * 0.94),
+        d: sofaRibbonDepth,
+        rot: sofa.rot,
+        h: sofaSize.h,
+      };
       if (backToWindow || wallGap > 0.3) {
         findings.push({
           id: `sofa_no_backing:${sofa.uid}`,
@@ -644,7 +717,7 @@ export function analyzeFengshui(
           title: L("Main sofa has no solid backing", "客厅沙发无靠山", "客廳梳化無靠山", "メインソファの背後が開けている"),
           traditional: L("Tradition seats the main sofa against a solid wall — “backed by a mountain” — rather than floating or backed by a window.", "传统讲究主沙发宜背靠实墙「有靠山」，背后悬空或靠窗则气不聚，宜贴实墙重排。", "傳統講究主梳化宜背靠實牆「有靠山」，背後懸空或靠窗則氣不聚，宜貼實牆重排。", "伝統ではメインソファを実壁につけ「靠山」とし、背後を開けたり窓につけるのは避けます。"),
           scientific: L("A sofa backed by an aisle or window leaves sitters exposed to movement behind them; a solid backing (or a low console) restores comfort and defines the lounge zone.", "沙发背后是开敞动线或窗：就座者对背后走动缺乏安全感，会客区也不成形；背靠实墙或加矮柜界定客厅区更安定舒适。", "梳化背後是開敞動線或窗：就座者對背後走動缺乏安全感，會客區也不成形；背靠實牆或加矮櫃界定客廳區更安定舒適。", "背後が通路や窓のソファは座る人が背後の動きにさらされ落ち着きません。実壁づけかローコンソールで会客域を定義しましょう。"),
-          overlay: { kind: "zone", a: add(back, front, -0.25), w: item.w, d: 0.5, rot: sofa.rot },
+          overlay: sofaRibbonOverlay,
           action: { type: "align_sofa_solid_wall", label: ACTION_LABEL.align_sofa_solid_wall, targetUid: sofa.uid },
         });
       } else {
@@ -656,7 +729,7 @@ export function analyzeFengshui(
           title: L("Main sofa is backed by a solid wall", "客厅沙发背靠实墙", "客廳梳化背靠實牆", "メインソファは実壁に接する"),
           traditional: L("The main sofa rests against a solid wall — the settled, “backed” arrangement tradition favours.", "主沙发背靠实墙，正合「沙发有靠」的安定佳局。", "主梳化背靠實牆，正合「梳化有靠」的安定佳局。", "メインソファが実壁に接する、伝統が好む安定した配置です。"),
           scientific: L("A solid-backed sofa gives sitters a protected back and a clearly defined lounge zone.", "实墙靠山让就座者背后有安全感，会客区界定清晰。", "實牆靠山讓就座者背後有安全感，會客區界定清晰。", "実壁に背を預けられるソファは安心感があり、リビング域が明確になります。"),
-          overlay: { kind: "point", a: back, radius: 0.35 },
+          overlay: sofaRibbonOverlay,
         });
       }
     }
@@ -673,18 +746,39 @@ export function analyzeFengshui(
         const it = findItem(p.itemId);
         if (!it || it.shape === "rug" || it.category === "plant" || it.shape === "lamp") return false;
         if (p.roomId !== living.id) return false;
-        return pointToObbDist(marker, makeOrientedBox(p.x, p.z, it.w, it.d, p.rot)) < 0.45;
+        const sz = getEffectivePlacementSize(p, it);
+        return pointToObbDist(marker, makeOrientedBox(p.x, p.z, sz.w, sz.d, p.rot)) < 0.45;
+      });
+      const directBlockers = blockers.filter((p) => {
+        const it = findItem(p.itemId)!;
+        const sz = getEffectivePlacementSize(p, it);
+        return pointToObbDist(marker, makeOrientedBox(p.x, p.z, sz.w, sz.d, p.rot)) < 0.15;
       });
       const cabBlocked = cabinets.some((c) => {
         if (c.roomId && c.roomId !== living.id) return false;
         const obb = cabinetFloorObb(c);
         return obb ? pointToObbDist(marker, obb) < 0.45 : false;
       });
+      const directCabBlocked = cabinets.some((c) => {
+        if (c.roomId && c.roomId !== living.id) return false;
+        const obb = cabinetFloorObb(c);
+        return obb ? pointToObbDist(marker, obb) < 0.15 : false;
+      });
       const adorned = placements.some((p) => {
         const it = findItem(p.itemId);
         return !!it && (it.category === "plant" || it.shape === "lamp") && p.roomId === living.id && dist(p, marker) < 0.95;
       });
-      const status: WealthCornerStatus = nearDoor || blockers.length > 0 || cabBlocked || !corner.solid ? "blocked" : adorned ? "adorned" : "empty";
+      // 若明财位已有绿植/暖光点缀，且重家具未直接压占财位中心（<0.15m），则判为 adorned 而非被 35cm 外相邻电视柜误判 blocked
+      const status: WealthCornerStatus =
+        nearDoor || !corner.solid
+          ? "blocked"
+          : adorned
+            ? directBlockers.length > 0 || directCabBlocked
+              ? "blocked"
+              : "adorned"
+            : blockers.length > 0 || cabBlocked
+              ? "blocked"
+              : "empty";
       wealthCorner = { x: marker.x, z: marker.z, roomId: living.id, status };
       const sev: FengshuiSeverity = status === "adorned" ? "good" : "advisory";
       findings.push({
@@ -705,7 +799,7 @@ export function analyzeFengshui(
           "明財位是客廳視覺安定的錨點角落：乾淨、有實牆依靠、點綴綠植或暖光，能顯著提升空間的秩序感與被照料感。",
           "この静かな対角コーナーはリビングの視覚的な錨です。清潔で実壁に接し、植物や暖色ランプがあると空間が整って見えます。",
         ),
-        overlay: { kind: "point", a: marker, radius: 0.4 },
+        overlay: { kind: "point", a: marker, radius: 0.3 },
         ...(status !== "adorned" ? { action: { type: "enhance_wealth_corner" as const, label: ACTION_LABEL.enhance_wealth_corner } } : {}),
       });
     }
@@ -717,7 +811,7 @@ export function analyzeFengshui(
     if (lvlObj?.stairSpec) {
       const geo = computeStairGeometry(lvlObj.stairSpec);
       const poly = geo.footprintPolygon;
-      const wallHit = castRay(fp, add(entry.info.door, entry.dir, 0.06), entry.dir, [], infos, 6);
+      const wallHit = castRay(fp, add(entry.info.door, entry.dir, 0.06), entry.dir, tall, infos, 6, tallCabinets);
       const maxT = Math.min(wallHit?.t ?? 6, 6);
       let hitT: number | null = null;
       for (let t = 0.1; t < maxT; t += 0.08) {
@@ -741,8 +835,10 @@ export function analyzeFengshui(
     }
   }
 
-  // ── 11. 罗盘坐向与采光通风 ──
-  const compass = computeCompass(living, windows, northDeg, hasBearing);
+  // ── 11. 罗盘坐向与采光通风（多层别墅锚定首层主客厅/阳台立面，切换楼层绝不翻转坐向） ──
+  const primaryBaseFp = design.levels?.enabled ? resolveLevelFloorplan(base, design.levels, 0) : base;
+  const primaryOutward = resolvePrimaryFacadeOutward(primaryBaseFp);
+  const compass = computeCompass(living, windows, northDeg, hasBearing, primaryOutward);
   findings.push(compass.finding);
 
   const counts = {
@@ -827,39 +923,77 @@ function wetCenter(room: Room): Pt {
   return { x: (Math.min(...xs) + Math.max(...xs)) / 2, z: (Math.min(...zs) + Math.max(...zs)) / 2 };
 }
 
-/** 定制柜中水槽/灶台 bay 的世界坐标（沿柜宽按 widthRatio 分摊） */
-function stoveSinkPoints(cabs: CabinetSpec[], fp: Floorplan): { sink: Pt; hob: Pt; d: number; opposing: boolean } | null {
-  const sinks: { p: Pt; rot: number }[] = [];
+/** 定制柜 + 展厅厨电成品（KIT-COOK-160 / APP-FRIDGE-*）中水槽/冰箱/灶台的世界坐标 */
+function stoveSinkPoints(
+  cabs: CabinetSpec[],
+  placements: Placement[],
+  fp: Floorplan,
+): { sink: Pt; hob: Pt; d: number; opposing: boolean; isFridge: boolean } | null {
+  const sinks: { p: Pt; rot: number; isFridge: boolean }[] = [];
   const hobs: { p: Pt; rot: number }[] = [];
+  const kitchenIds = new Set(fp.rooms.filter((r) => r.kind === "kitchen").map((r) => r.id));
+
   for (const c of cabs) {
     if (c.kind !== "kitchen_base" || !c.worldPos) continue;
-    if (c.roomId && !fp.rooms.some((r) => r.id === c.roomId && r.kind === "kitchen")) continue;
+    if (c.roomId && !kitchenIds.has(c.roomId)) continue;
     const total = c.zones.reduce((s, z) => s + (z.widthRatio || 1), 0) || 1;
     const wM = c.widthMm / 1000;
     const rad = (c.worldPos.rot * Math.PI) / 180;
     let acc = 0;
+    let foundExplicit = false;
     for (const z of c.zones) {
       const zw = (wM * (z.widthRatio || 1)) / total;
       const lx = -wM / 2 + acc + zw / 2;
       acc += zw;
       const label = (z.applianceLabel ?? "").toLowerCase();
       const p = { x: c.worldPos.x + lx * Math.cos(rad), z: c.worldPos.z - lx * Math.sin(rad) };
-      if (label.includes("sink") || label.includes("水槽")) sinks.push({ p, rot: c.worldPos.rot });
-      if (label.includes("hob") || label.includes("stove") || label.includes("灶")) hobs.push({ p, rot: c.worldPos.rot });
+      if (label.includes("sink") || label.includes("水槽")) {
+        sinks.push({ p, rot: c.worldPos.rot, isFridge: false });
+        foundExplicit = true;
+      }
+      if (label.includes("hob") || label.includes("stove") || label.includes("灶")) {
+        hobs.push({ p, rot: c.worldPos.rot });
+        foundExplicit = true;
+      }
+    }
+    // 兜底：与 CabinetMeshes.tsx 一致，宽度 >= 1.5m 且未标 applianceLabel 的地柜默认含左水槽 + 右灶台
+    if (!foundExplicit && wM >= 1.5) {
+      const lxSink = -wM * 0.25;
+      const lxHob = wM * 0.25;
+      sinks.push({ p: { x: c.worldPos.x + lxSink * Math.cos(rad), z: c.worldPos.z - lxSink * Math.sin(rad) }, rot: c.worldPos.rot, isFridge: false });
+      hobs.push({ p: { x: c.worldPos.x + lxHob * Math.cos(rad), z: c.worldPos.z - lxHob * Math.sin(rad) }, rot: c.worldPos.rot });
     }
   }
-  let best: { sink: Pt; hob: Pt; d: number; opposing: boolean } | null = null;
+
+  for (const pl of placements) {
+    const it = findItem(pl.itemId);
+    if (!it) continue;
+    if (pl.roomId && kitchenIds.size > 0 && !kitchenIds.has(pl.roomId)) continue;
+    const sz = getEffectivePlacementSize(pl, it);
+    const rad = (pl.rot * Math.PI) / 180;
+    // 展厅一体式厨房操作台（如 KIT-COOK-160，3D 渲染水槽在 -w*0.25、电磁灶在 +w*0.24）
+    if (it.category === "kitchen_counter" && sz.h >= 1.7) {
+      const lxSink = -sz.w * 0.25;
+      const lxHob = sz.w * 0.24;
+      sinks.push({ p: { x: pl.x + lxSink * Math.cos(rad), z: pl.z - lxSink * Math.sin(rad) }, rot: pl.rot, isFridge: false });
+      hobs.push({ p: { x: pl.x + lxHob * Math.cos(rad), z: pl.z - lxHob * Math.sin(rad) }, rot: pl.rot });
+    } else if (it.category === "fridge") {
+      sinks.push({ p: { x: pl.x, z: pl.z }, rot: pl.rot, isFridge: true });
+    }
+  }
+
+  let best: { sink: Pt; hob: Pt; d: number; opposing: boolean; isFridge: boolean } | null = null;
   for (const s of sinks) {
     for (const h of hobs) {
       const d = dist(s.p, h.p);
       const opposing = Math.abs(((s.rot - h.rot + 540) % 360) - 180) < 20;
-      if (!best || d < best.d) best = { sink: s.p, hob: h.p, d, opposing };
+      if (!best || d < best.d) best = { sink: s.p, hob: h.p, d, opposing, isFridge: s.isFridge };
     }
   }
   return best;
 }
 
-/** 明财位：入户门斜对角、两边实墙的客厅角落（确定性评分取最优） */
+/** 明财位：入户门斜对角、两边实墙的客厅角落（确定性评分取最优；沿角平分线内缩 ≥0.55m 保证 0 穿墙） */
 function findWealthCorner(
   living: Room,
   fp: Floorplan,
@@ -882,9 +1016,17 @@ function findWealthCorner(
   const livingWin = windows.find((w) => w.room.id === living.id)?.win;
   let best: { marker: Pt; solid: boolean; score: number } | null = null;
   for (const c of corners) {
-    const bis = norm(add(norm(sub(c.prev, c.v)), norm(sub(c.next, c.v))));
-    const marker = add(c.v, bis, 0.42);
-    if (!pointInPolygon(marker, poly)) continue;
+    const uPrev = norm(sub(c.prev, c.v));
+    const uNext = norm(sub(c.next, c.v));
+    const bis = norm(add(uPrev, uNext));
+    const sinHalf = Math.abs(uPrev.x * bis.z - uPrev.z * bis.x);
+    // 垂直于两面墙的距离 ≥ 0.39m（90° 角沿平分线约 0.55m），远大于外环半径 0.30m + 半墙厚 0.06m，保证零穿墙
+    const dBis = Math.max(0.55, Math.min(0.85, 0.39 / Math.max(0.42, sinHalf)));
+    let marker = add(c.v, bis, dBis);
+    if (!pointInPolygon(marker, poly)) {
+      marker = add(c.v, bis, 0.52);
+      if (!pointInPolygon(marker, poly)) continue;
+    }
     const doorNear = fp.doors.some((d) => distPointSeg(d, c.v, c.prev) < 0.8 && dist(d, c.v) < 1.0) || fp.doors.some((d) => distPointSeg(d, c.v, c.next) < 0.8 && dist(d, c.v) < 1.0);
     const winNear = livingWin ? distPointSeg(c.v, livingWin.a, livingWin.b) < 0.6 : false;
     const wallNear = solidWalls.some((w) => distPointSeg(c.v, w.a, w.b) < 0.05);
@@ -893,6 +1035,28 @@ function findWealthCorner(
     if (!best || score > best.score) best = { marker, solid, score };
   }
   return best ? { marker: best.marker, solid: best.solid } : null;
+}
+
+/** 从首层主客厅/阳台立面解析建筑主朝向外法线（多层别墅所有楼层共享同一建筑坐向，绝不翻转） */
+function resolvePrimaryFacadeOutward(baseFp: Floorplan): Pt {
+  const baseLiving = baseFp.rooms.filter((r) => r.kind === "living").sort((a, b) => b.area - a.area)[0];
+  if (baseLiving) {
+    const win = windowFor(baseLiving, baseFp);
+    if (win) return { x: -win.inward.x, z: -win.inward.z };
+    // 客厅全宽对接阳台时（如大横厅），取相邻阳台的外墙采光面方向
+    const balconies = baseFp.rooms.filter((r) => r.kind === "balcony" || r.kind === "terrace");
+    for (const balc of balconies) {
+      const bw = windowFor(balc, baseFp);
+      if (bw) return { x: -bw.inward.x, z: -bw.inward.z };
+    }
+  }
+  // 兜底：首层最大带外窗房间
+  const sorted = [...baseFp.rooms].sort((a, b) => b.area - a.area);
+  for (const r of sorted) {
+    const win = windowFor(r, baseFp);
+    if (win) return { x: -win.inward.x, z: -win.inward.z };
+  }
+  return { x: 0, z: -1 };
 }
 
 const DIR8: I18n[] = [
@@ -912,10 +1076,11 @@ function computeCompass(
   windows: { room: Room; win: WindowSpec }[],
   northDeg: number,
   hasBearing: boolean,
+  primaryOutward?: Pt,
 ): { compass: FengshuiCompass; finding: FengshuiFinding } {
   const livingWin = living ? windows.find((w) => w.room.id === living.id)?.win : undefined;
-  // 朝向 = 客厅主窗外法线的罗盘方位；图上角度（上=0，顺时针）减去指北针偏角
-  const outward = livingWin ? { x: -livingWin.inward.x, z: -livingWin.inward.z } : { x: 0, z: -1 };
+  // 朝向 = 建筑主立面（优先首层客厅主窗/阳台立面）外法线的罗盘方位；图上角度（上=0，顺时针）减去指北针偏角
+  const outward = primaryOutward ?? (livingWin ? { x: -livingWin.inward.x, z: -livingWin.inward.z } : { x: 0, z: -1 });
   const planAngle = ((Math.atan2(outward.x, -outward.z) * 180) / Math.PI + 360) % 360;
   const facingDeg = ((planAngle - northDeg) % 360 + 360) % 360;
   const sittingDeg = (facingDeg + 180) % 360;
@@ -955,14 +1120,21 @@ const REMEDY_ITEMS: Record<FengshuiActionType, string> = {
   enhance_wealth_corner: "PLT-MONSTERA",
 };
 
+function isNightstandPlacement(p: Placement): boolean {
+  const it = findItem(p.itemId);
+  if (!it) return false;
+  return it.category === "nightstand" || p.itemId.startsWith("NS-");
+}
+
 export function applyFengshuiRemedy(
   home: Pick<Home, "north"> | null | undefined,
   design: Design,
   findingIdOrRuleId: string,
   fpOverride?: Floorplan,
+  levelIndex?: number,
 ): FengshuiRemedyResult {
   const base = resolveFengshuiFloorplan(design, fpOverride);
-  const before = analyzeFengshui(home, design, undefined, fpOverride);
+  const before = analyzeFengshui(home, design, levelIndex, fpOverride);
   const fail = (message: I18n): FengshuiRemedyResult => ({ ok: false, design, message, beforeScore: before.score, afterScore: before.score, addedItemIds: [] });
   if (!base || design.awaitingFloorplan) {
     return fail(L("Add a floor plan first.", "请先上传户型。", "請先上傳戶型。", "先に間取りを追加してください。"));
@@ -977,11 +1149,14 @@ export function applyFengshuiRemedy(
   const fp = design.levels?.enabled ? resolveLevelFloorplan(base, design.levels, lvl) : base;
   const next: Design = { ...design, placements: design.placements.map((p) => ({ ...p })) };
   const opts: ValidateOptions = {
+    checkDoorSwing: true,
     ...(design.cabinets?.items?.length ? { cabinets: design.cabinets } : {}),
     ...(design.levels?.enabled ? { levels: design.levels, levelIndex: lvl } : {}),
   };
   const addedItemIds: string[] = [];
   let message: I18n;
+  let movedDist: number | undefined;
+  let movedRotChanged = false;
 
   if (finding.action.type === "place_entry_screen") {
     const infos = doorInfos(fp);
@@ -994,9 +1169,12 @@ export function applyFengshuiRemedy(
     const item = findItem(REMEDY_ITEMS.place_entry_screen)!;
     const rot = rotFromFront({ x: -entry.dir.x, z: -entry.dir.z });
     const perp = { x: -entry.dir.z, z: entry.dir.x };
+    // 严格限制横向偏移在 ±(item.w/2 - 0.1) 内，确保屏风真实截断入户中心冲线
+    const maxLat = Math.max(0.15, item.w / 2 - 0.1);
+    const latOffsets = [0, 0.25, -0.25, maxLat, -maxLat].filter((s, idx, arr) => Math.abs(s) <= maxLat + 1e-6 && arr.indexOf(s) === idx);
     let placed: Placement | null = null;
     for (const t of [1.05, 1.4, 1.8, 2.2]) {
-      for (const s of [0, 0.35, -0.35, 0.7, -0.7]) {
+      for (const s of latOffsets) {
         const c = add(add(entry.info.door, entry.dir, t), perp, s);
         const room = fp.rooms.find((r) => r.kind !== "void" && r.kind !== "stairwell" && pointInPolygon(c, r.polygon));
         if (!room) continue;
@@ -1018,10 +1196,104 @@ export function applyFengshuiRemedy(
     const item = p ? findItem(p.itemId) : undefined;
     const room = p ? fp.rooms.find((r) => r.id === p.roomId) : undefined;
     if (!p || !item || !room) return fail(L("The target piece is no longer in the plan.", "目标家具已不在方案中。", "目標傢俬已不在方案中。", "対象の家具がプランにありません。"));
-    const cand = bestWallPlacement(fp, next.placements, p, item, room, opts, finding.action.type === "reposition_bed_solid_wall");
+    const isBed = finding.action.type === "reposition_bed_solid_wall";
+    const effSz = getEffectivePlacementSize(p, item);
+
+    // 识别同卧室与床成对的床头柜与床边地毯，避免它们阻挡新床位或在移床后被孤立在旧墙
+    const pairedNightstands: Placement[] = isBed
+      ? next.placements.filter((q) => {
+          if (q.uid === p.uid || q.roomId !== p.roomId) return false;
+          if ((q.levelIndex ?? 0) !== (p.levelIndex ?? 0)) return false;
+          if (!isNightstandPlacement(q)) return false;
+          const qItem = findItem(q.itemId);
+          const qSz = qItem ? getEffectivePlacementSize(q, qItem) : { w: 0.45, d: 0.4, h: 0.5 };
+          return dist(q, p) <= Math.max(effSz.w, effSz.d) / 2 + Math.max(qSz.w, qSz.d) / 2 + 0.75;
+        })
+      : [];
+    const pairedRugs: Placement[] = isBed
+      ? next.placements.filter((q) => {
+          if (q.uid === p.uid || q.roomId !== p.roomId) return false;
+          if ((q.levelIndex ?? 0) !== (p.levelIndex ?? 0)) return false;
+          const qItem = findItem(q.itemId);
+          return qItem?.shape === "rug" && dist(q, p) <= 1.8;
+        })
+      : [];
+    const pairedNsUids = new Set(pairedNightstands.map((q) => q.uid));
+    const searchPool = next.placements.filter((q) => !pairedNsUids.has(q.uid));
+    const levelCabinets = filterCabinetsForLevel(design.cabinets, lvl).filter((c) => c.heightMm >= 1200 && !!c.worldPos);
+    const excludeWindowWall = finding.ruleId === "bed_head_window_or_floating" || finding.ruleId === "sofa_no_backing";
+
+    const cand = bestWallPlacement(
+      fp,
+      searchPool,
+      p,
+      effSz,
+      room,
+      opts,
+      isBed,
+      excludeWindowWall,
+      finding.ruleId === "door_faces_bed",
+      levelCabinets,
+    );
     if (!cand) return fail(L("No solid-wall spot fits this piece right now.", "暂无可贴实墙的空位。", "暫無可貼實牆的空位。", "実壁沿いに置ける空きスペースがありません。"));
+
+    movedDist = dist(cand, p);
+    movedRotChanged = cand.rot !== p.rot;
     next.placements = next.placements.map((q) => (q.uid === uid ? cand : q));
-    message = finding.action.type === "reposition_bed_solid_wall"
+
+    // 联动跟随重排：将配对床头柜与床边地毯移至新床两侧与床前
+    if (isBed && (pairedNightstands.length > 0 || pairedRugs.length > 0)) {
+      const rad = (cand.rot * Math.PI) / 180;
+      const right = { x: Math.cos(rad), z: -Math.sin(rad) };
+      const front = frontOf(cand.rot);
+      const head = add(cand, front, -effSz.d / 2);
+
+      // 按旧相对左右顺序排序床头柜
+      const oldRad = (p.rot * Math.PI) / 180;
+      const oldRight = { x: Math.cos(oldRad), z: -Math.sin(oldRad) };
+      const sortedNs = [...pairedNightstands].sort((a, b) => dot(sub(a, p), oldRight) - dot(sub(b, p), oldRight));
+      const sideOrder = sortedNs.length === 1 ? [1, -1] : [-1, 1];
+
+      for (let idx = 0; idx < sortedNs.length; idx++) {
+        const ns = sortedNs[idx];
+        const nsItem = findItem(ns.itemId);
+        if (!nsItem) continue;
+        const nsSz = getEffectivePlacementSize(ns, nsItem);
+        const preferredSide = sideOrder[idx % sideOrder.length];
+        const trySides = [preferredSide, -preferredSide];
+        const othersWithoutNs = next.placements.filter((q) => q.uid !== ns.uid);
+        let movedNs: Placement | null = null;
+        for (const side of trySides) {
+          for (const gap of [0.08, 0.04, 0.14]) {
+            const lat = side * (effSz.w / 2 + nsSz.w / 2 + gap);
+            const pos = add(add(head, front, nsSz.d / 2 + 0.01), right, lat);
+            const nsCand: Placement = { ...ns, x: round2(pos.x), z: round2(pos.z), rot: cand.rot };
+            if (validate(fp, othersWithoutNs, nsCand, opts).ok) {
+              movedNs = nsCand;
+              break;
+            }
+          }
+          if (movedNs) break;
+        }
+        if (movedNs) {
+          next.placements = next.placements.map((q) => (q.uid === ns.uid ? movedNs! : q));
+        }
+      }
+
+      for (const rg of pairedRugs) {
+        const othersWithoutRg = next.placements.filter((q) => q.uid !== rg.uid);
+        for (const offsetFront of [0.25, 0.0, -0.15]) {
+          const pos = add(cand, front, offsetFront);
+          const rgCand: Placement = { ...rg, x: round2(pos.x), z: round2(pos.z), rot: cand.rot };
+          if (validate(fp, othersWithoutRg, rgCand, opts).ok) {
+            next.placements = next.placements.map((q) => (q.uid === rg.uid ? rgCand : q));
+            break;
+          }
+        }
+      }
+    }
+
+    message = isBed
       ? L("Moved the bed so its headboard rests on a solid wall, clear of the door axis.", "已将床头贴实墙重排，并避开卧门直冲轴线。", "已將床頭貼實牆重排，並避開房門直沖軸線。", "ベッドの頭側を実壁につけ、ドアの軸線から外しました。")
       : L("Re-backed the sofa onto a solid wall.", "已将沙发背靠实墙重排。", "已將梳化背靠實牆重排。", "ソファを実壁沿いに再配置しました。");
   } else {
@@ -1031,8 +1303,14 @@ export function applyFengshuiRemedy(
     const room = fp.rooms.find((r) => r.id === wc.roomId);
     if (!room) return fail(L("The living room changed.", "客厅已变化。", "客廳已變化。", "リビングが変わりました。"));
     const uid = `fs-plant-${room.id}`;
-    if (next.placements.some((q) => q.uid === uid)) {
-      return fail(L("Greenery is already in place at the wealth corner.", "明财位绿植已就位。", "明財位綠植已就位。", "明財位の緑は配置済みです。"));
+    const alreadyHasPlant = next.placements.some((q) => {
+      if (q.uid === uid) return true;
+      if (q.roomId !== room.id || (q.levelIndex ?? 0) !== lvl) return false;
+      const it = findItem(q.itemId);
+      return it?.category === "plant" && dist(q, wc) < 0.95;
+    });
+    if (alreadyHasPlant) {
+      return fail(L("Greenery is already in place at the wealth corner — clear nearby obstructions if it is still blocked.", "明财位已有绿植点缀；若仍提示受阻，请挪开附近遮挡家具。", "明財位已有綠植點綴；若仍提示受阻，請挪開附近遮擋傢俬。", "明財位にはすでに植物があります。遮蔽物がある場合は周囲の家具を少し空けてください。"));
     }
     const item = findItem(REMEDY_ITEMS.enhance_wealth_corner)!;
     let placed: Placement | null = null;
@@ -1076,6 +1354,17 @@ export function applyFengshuiRemedy(
     return fail(L("That adjustment would lower the harmony score, so it was not applied.", "该调整会降低格局评分，未应用。", "該調整會降低格局評分，未應用。", "この調整はスコアを下げるため適用しませんでした。"));
   }
   const stillThere = after.findings.some((f) => f.id === finding.id && f.severity !== "good");
+  // 严禁静默 0cm 空转成功：若原问题仍未化解且评分未提高或位移不足 5cm，直接返回 ok:false 并说明原因
+  if (stillThere && (after.score <= before.score || (movedDist !== undefined && movedDist < 0.05 && !movedRotChanged))) {
+    return fail(
+      L(
+        "No clash-free solid-wall spot is open right now — try shifting nearby furniture to free a solid wall first.",
+        "当前房间暂无可彻底避开冲煞且不碰撞其他家具的更优实墙位，请先微调周边家具腾出实墙空间。",
+        "當前房間暫無可徹底避開沖煞且不碰撞其他傢俬的更優實牆位，請先微調周邊傢俬騰出實牆空間。",
+        "干渉せずに問題を解消できる実壁位置がありません。周囲の家具を少し空けてからお試しください。",
+      ),
+    );
+  }
   return {
     ok: true,
     design: next,
@@ -1087,20 +1376,28 @@ export function applyFengshuiRemedy(
   };
 }
 
-/** 贴实墙最优位：避开窗墙与门轴，确定性评分 */
+/** 贴实墙最优位：避开窗墙与门轴，使用有效尺码（含 customSize）与门扇校验，确定性评分 */
 function bestWallPlacement(
   fp: Floorplan,
   placements: Placement[],
   p: Placement,
-  item: { w: number; d: number; id: string },
+  size: { w: number; d: number; h: number },
   room: Room,
   opts: ValidateOptions,
   isBed: boolean,
+  excludeWindowWall: boolean,
+  avoidDoorClash: boolean,
+  tallCabinets: CabinetSpec[],
 ): Placement | null {
   const poly = room.polygon;
   const win = windowFor(room, fp);
   const infos = doorInfos(fp);
   const others = placements.filter((q) => q.uid !== p.uid);
+  const tallOthers = others.filter((q) => {
+    const it = findItem(q.itemId);
+    if (!it || it.shape === "rug" || it.shape === "lamp") return false;
+    return getEffectivePlacementSize(q, it).h >= 1.2;
+  });
   let best: { cand: Placement; score: number } | null = null;
   for (let i = 0; i < poly.length; i++) {
     const a = poly[i];
@@ -1108,33 +1405,39 @@ function bestWallPlacement(
     const segs = cutDoors(a, b, fp);
     for (const seg of segs) {
       const l = dist(seg.a, seg.b);
-      if (l < item.w + 0.08) continue;
+      if (l < size.w + 0.08) continue;
       const u = norm(sub(seg.b, seg.a));
       let n = { x: -u.z, z: u.x };
       const mid = { x: (seg.a.x + seg.b.x) / 2, z: (seg.a.z + seg.b.z) / 2 };
       if (!pointInPolygon(add(mid, n, 0.1), poly)) n = { x: -n.x, z: -n.z };
       const rot = rotFromFront(n);
       const windowWall = win ? distPointSeg(mid, win.a, win.b) < l / 2 : false;
-      for (let t = item.w / 2; t <= l - item.w / 2 + 1e-6; t += 0.12) {
-        const tc = Math.min(t, l - item.w / 2);
-        const c = add(add(seg.a, u, tc), n, item.d / 2 + 0.065);
+      if (excludeWindowWall && windowWall) continue;
+      for (let t = size.w / 2; t <= l - size.w / 2 + 1e-6; t += 0.12) {
+        const tc = Math.min(t, l - size.w / 2);
+        const c = add(add(seg.a, u, tc), n, size.d / 2 + 0.065);
         const cand: Placement = { ...p, x: round2(c.x), z: round2(c.z), rot };
         if (!validate(fp, others, cand, opts).ok) continue;
         let score = dist(c, p) * 0.25 + (windowWall ? 6 : 0);
+        let doorClashes = false;
         if (isBed) {
           // 门冲床惩罚：任一卧室门内法线射线命中新床位
-          const obb = makeOrientedBox(cand.x, cand.z, item.w, item.d, rot);
+          const obb = makeOrientedBox(cand.x, cand.z, size.w, size.d, rot);
           for (const info of infos) {
             if (![...info.roomsA, ...info.roomsB].some((r) => r.id === room.id)) continue;
             const dir = inwardNormal(info, room);
             if (!dir) continue;
             const origin = add(info.door, dir, 0.06);
-            const wallHit = castRay(fp, origin, dir, [], infos, 6);
+            const wallHit = castRay(fp, origin, dir, tallOthers, infos, 6, tallCabinets);
             const tBed = rayObb(origin, dir, obb);
             const lateral = Math.abs((cand.x - origin.x) * dir.z - (cand.z - origin.z) * dir.x);
-            if (tBed !== null && tBed < (wallHit?.t ?? 6) - 0.05 && lateral < Math.min(item.w, item.d) * 0.35) score += 8;
+            if (tBed !== null && tBed < (wallHit?.t ?? 6) - 0.05 && lateral < Math.min(size.w, size.d) * 0.35) {
+              score += 12;
+              doorClashes = true;
+            }
           }
         }
+        if (avoidDoorClash && doorClashes) continue;
         if (!best || score < best.score) best = { cand, score };
       }
     }

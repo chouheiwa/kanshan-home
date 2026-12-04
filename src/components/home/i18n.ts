@@ -529,6 +529,7 @@ export const T = {
   fsAdvisoryTag: { en: "Advisory", "zh-Hans": "可优化", "zh-Hant": "可優化", ja: "助言" },
   fsGoodTag: { en: "Strength", "zh-Hans": "佳局", "zh-Hant": "佳局", ja: "良配置" },
   fsWealth: { en: "Wealth corner", "zh-Hans": "明财位", "zh-Hant": "明財位", ja: "明財位" },
+  fsEntry: { en: "Entry door", "zh-Hans": "入户门", "zh-Hant": "入戶門", ja: "玄関ドア" },
   fsEntryInferred: { en: "Entry door inferred from the kitchen side (not marked on the plan)", "zh-Hans": "户型未标注入户门，按餐厨侧推断", "zh-Hant": "戶型未標註入戶門，按餐廚側推斷", ja: "玄関ドア未記載のためキッチン側から推定" },
   fsNorthNotSet: { en: "Compass not set — shown as plan-up = north", "zh-Hans": "未设置指北针 · 暂按上北显示", "zh-Hant": "未設置指北針 · 暫按上北顯示", ja: "方位未設定・図の上を北として表示" },
   fsReadOnlyHint: { en: "Demo home is read-only — clone it to your workspace to apply remedies.", "zh-Hans": "示范屋为只读模式，克隆为我的房屋后即可一键化解。", "zh-Hant": "示範屋為唯讀模式，複製為我的房屋後即可一鍵化解。", ja: "デモ住宅は閲覧専用です。複製すると化解を適用できます。" },

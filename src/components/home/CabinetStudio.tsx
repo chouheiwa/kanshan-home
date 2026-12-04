@@ -163,6 +163,8 @@ type Props = {
   onToggleDoorsOpen?: (open: boolean) => void;
   // Cross-track MEP wire-up: wall-mounted electrical/plumbing points for back-panel cutout notes in CSV BOM
   mepPoints?: CabinetMepPoint[];
+  /** 点击定制柜时联动 3D 平滑飞镜高亮 */
+  onFocusCabinet?: (cab: CabinetSpec) => void;
 };
 
 function triggerDownload(filename: string, content: string, mime: string) {
@@ -713,7 +715,7 @@ function CutSheetSvg({ sheet }: { sheet: CutSheet }) {
   );
 }
 
-export function CabinetStudio({ fp, design, lang, locked, onSave, onPreview, doorsOpen: controlledDoorsOpen, onToggleDoorsOpen, mepPoints }: Props) {
+export function CabinetStudio({ fp, design, lang, locked, onSave, onPreview, doorsOpen: controlledDoorsOpen, onToggleDoorsOpen, mepPoints, onFocusCabinet }: Props) {
   const { user, openAuthModal } = useAuth();
   const isGuest = !user;
   const units = unitsOf(design);
@@ -951,7 +953,10 @@ export function CabinetStudio({ fp, design, lang, locked, onSave, onPreview, doo
                   key={c.id}
                   type="button"
                   className={`scope-chip${selected?.id === c.id ? " active" : ""}`}
-                  onClick={() => setSelectedId(c.id)}
+                  onClick={() => {
+                    setSelectedId(c.id);
+                    onFocusCabinet?.(c);
+                  }}
                 >
                   {c.name || CABINET_KIND_LABEL[c.kind][lang]}
                   {rName ? ` · ${rName}` : ""} · {fmtLen(c.widthMm / 1000, units)}

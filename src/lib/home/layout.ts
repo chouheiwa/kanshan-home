@@ -233,6 +233,29 @@ function wallCandidates(item: CatalogItem, room: Room, fp?: Floorplan): { x: num
   const kitchenC = wideLiving && fp && item.shape === "sofa" ? adjacentKitchenCenter(room, fp) : null;
   const roomC = centroid(poly);
 
+  // Match geometry.ts:windowFor — only the single longest doorless exterior wall carries the room's window
+  let actualWindowEdgeIdx = -1;
+  if (fp) {
+    let bestWinLen = -1;
+    for (let j = 0; j < poly.length; j++) {
+      const ja = poly[j];
+      const jb = poly[(j + 1) % poly.length];
+      const jLen = Math.hypot(jb.x - ja.x, jb.z - ja.z);
+      if (jLen < 1.2) continue;
+      const jMid = { x: (ja.x + jb.x) / 2, z: (ja.z + jb.z) / 2 };
+      let jnx = -(jb.z - ja.z) / jLen;
+      let jnz = (jb.x - ja.x) / jLen;
+      if (!pointInPolygon({ x: jMid.x + jnx * 0.1, z: jMid.z + jnz * 0.1 }, poly)) {
+        jnx = -jnx;
+        jnz = -jnz;
+      }
+      if (isExteriorWindowWall(ja, jb, jnx, jnz, fp) && jLen > bestWinLen) {
+        bestWinLen = jLen;
+        actualWindowEdgeIdx = j;
+      }
+    }
+  }
+
   for (let i = 0; i < poly.length; i++) {
     const rawA = poly[i];
     const rawB = poly[(i + 1) % poly.length];
@@ -260,18 +283,19 @@ function wallCandidates(item: CatalogItem, room: Room, fp?: Floorplan): { x: num
               : 270
         : ((Math.round((Math.atan2(nx, nz) * 180) / Math.PI) % 360) + 360) % 360;
 
-    // Avoid placing tall wardrobes/shelves, sofas, TV consoles, vanities, toilets, or fridges across exterior windows when solid walls exist
+    // Avoid placing beds under the room's actual window wall, and tall/fixture items across exterior windows when solid walls exist
     const windowPenalty =
       fp &&
-      (item.shape === "wardrobe" ||
-        item.shape === "shelf" ||
-        item.shape === "sofa" ||
-        item.category === "tv_cabinet" ||
-        item.category === "bath_vanity" ||
-        item.category === "toilet" ||
-        item.category === "fridge" ||
-        item.category === "kitchen_counter") &&
-      isExteriorWindowWall(rawA, rawB, nx, nz, fp)
+      ((item.shape === "bed" && i === actualWindowEdgeIdx) ||
+        ((item.shape === "wardrobe" ||
+          item.shape === "shelf" ||
+          item.shape === "sofa" ||
+          item.category === "tv_cabinet" ||
+          item.category === "bath_vanity" ||
+          item.category === "toilet" ||
+          item.category === "fridge" ||
+          item.category === "kitchen_counter") &&
+          isExteriorWindowWall(rawA, rawB, nx, nz, fp)))
         ? 1.4
         : 0;
 
