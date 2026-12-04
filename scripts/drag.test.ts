@@ -2,6 +2,7 @@
 // 运行：npx tsx --test scripts/drag.test.ts
 import assert from "node:assert/strict";
 import test from "node:test";
+import { AUTH_COOKIE, createAuthSession, createIsolatedJudgeUser } from "../src/lib/auth";
 import * as store from "../src/lib/home/store";
 import { runTool } from "../src/lib/agent/tools";
 import { PATCH } from "../src/app/api/designs/[id]/route";
@@ -11,11 +12,24 @@ import { validate } from "../src/lib/home/layout";
 process.env.KANSHAN_DB = ":memory:";
 process.env.RATE_LIMIT = "0";
 
-const call = (id: string, body: unknown) =>
-  PATCH(new Request("http://localhost/x", { method: "PATCH", body: JSON.stringify(body) }), { params: Promise.resolve({ id }) });
+let testUserId = "";
+let testCookie = "";
+function ensureAuth() {
+  if (!testCookie) {
+    const { user } = createIsolatedJudgeUser();
+    testUserId = user.id;
+    testCookie = `${AUTH_COOKIE}=${createAuthSession(user.id).token}`;
+  }
+}
+
+const call = (id: string, body: unknown) => {
+  ensureAuth();
+  return PATCH(new Request("http://localhost/x", { method: "PATCH", headers: { cookie: testCookie }, body: JSON.stringify(body) }), { params: Promise.resolve({ id }) });
+};
 
 async function setup() {
-  const { design } = await store.createHome({ name: "拖拽屋", market: "SG", lang: "en", floorplanId: "sg-hdb-4rm" });
+  ensureAuth();
+  const { design } = await store.createHome({ name: "拖拽屋", market: "SG", lang: "en", floorplanId: "sg-hdb-4rm", userId: testUserId });
   const c = { design, zhihuCalls: 2 };
   const sofa = (await runTool("place_item", { item_id: "SOF-JP-3", room_id: "living" }, c)).data as { uid: string };
   await runTool("place_item", { item_id: "CAB-TV-OAK", room_id: "living", facing_uid: sofa.uid }, c);

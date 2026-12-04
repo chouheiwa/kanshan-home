@@ -5,6 +5,7 @@
 // Run: KANSHAN_DB=:memory: npx tsx --test scripts/showroom-furnishing.test.ts
 import assert from "node:assert/strict";
 import test from "node:test";
+import { AUTH_COOKIE, createAuthSession, createIsolatedJudgeUser } from "../src/lib/auth";
 import { runTool } from "../src/lib/agent/tools";
 import { POST as starterPost } from "../src/app/api/homes/[id]/starter/route";
 import { CATALOG, findItem } from "../src/lib/home/catalog";
@@ -155,15 +156,19 @@ test("auto_furnish populates ALL room types (living, bedrooms, kitchen, bathroom
 });
 
 test("Starter API populates bathrooms, kitchen, living, master, and balcony with zero clipping", async () => {
+  const { user } = createIsolatedJudgeUser();
+  const cookie = `${AUTH_COOKIE}=${createAuthSession(user.id).token}`;
   const { home } = await store.createHome({
     name: "starter-full-showroom",
     market: "SG",
     lang: "zh-Hans",
     floorplanId: "sg-hdb-4rm",
+    userId: user.id,
   });
   const res = await starterPost(
     new Request("http://localhost/x", {
       method: "POST",
+      headers: { cookie },
       body: JSON.stringify({ style: "japandi", occupants: "family", lang: "zh-Hans" }),
     }),
     { params: Promise.resolve({ id: home.id }) },

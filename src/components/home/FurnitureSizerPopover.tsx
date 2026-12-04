@@ -123,12 +123,12 @@ export function FurnitureSizerPopover({ item, placement, report, presets, lang, 
       </div>
 
       <div className="fsizer-actions">
-        <button type="button" className="fsizer-btn" onClick={onRotate}>{t(L.rotate)}</button>
-        <button type="button" className="fsizer-btn" onClick={() => onResize(null)} disabled={!isCustom}>{t(L.reset)}</button>
+        <button type="button" className="fsizer-btn" disabled={locked} onClick={onRotate}>{t(L.rotate)}</button>
+        <button type="button" className="fsizer-btn" disabled={locked || !isCustom} onClick={() => onResize(null)}>{t(L.reset)}</button>
       </div>
 
       {showRecommend && rec && (
-        <button type="button" className="fsizer-recommend" data-testid="fit-recommend-btn" onClick={() => onResize({ w: rec.w, d: rec.d, h: rec.h })}>
+        <button type="button" className="fsizer-recommend" data-testid="fit-recommend-btn" disabled={locked} onClick={() => onResize({ w: rec.w, d: rec.d, h: rec.h })}>
           ✨ {t(L.recommend)}（{cmOf(rec.w)}×{cmOf(rec.d)}cm）
         </button>
       )}
@@ -146,6 +146,7 @@ export function FurnitureSizerPopover({ item, placement, report, presets, lang, 
                 className={`fsizer-preset${active ? " active" : ""}`}
                 data-testid={`size-preset-${i}`}
                 data-active={active ? "true" : undefined}
+                disabled={locked}
                 onClick={() => onResize({ w: p.w, d: p.d, h: p.h })}
               >
                 <b>{p.label}</b>
@@ -166,6 +167,7 @@ export function FurnitureSizerPopover({ item, placement, report, presets, lang, 
               id={`fsizer-${axis}`}
               className="fsizer-range"
               type="range"
+              disabled={locked}
               min={Math.max(30, limits[axis][0])}
               max={Math.min(400, limits[axis][1])}
               step={5}
@@ -178,6 +180,7 @@ export function FurnitureSizerPopover({ item, placement, report, presets, lang, 
               type="number"
               inputMode="numeric"
               data-testid={`size-input-${axis}`}
+              disabled={locked}
               min={limits[axis][0]}
               max={limits[axis][1]}
               step={1}

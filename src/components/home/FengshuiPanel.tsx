@@ -139,6 +139,7 @@ export function FengshuiPanel({
           type="button"
           className={`fs-overlay-toggle${showOverlay ? " on" : ""}`}
           aria-pressed={showOverlay}
+          disabled={locked}
           data-testid="fs-overlay-toggle"
           onClick={() => onToggleOverlay(!showOverlay)}
         >
@@ -177,7 +178,7 @@ export function FengshuiPanel({
         {!shown.length && <p className="muted small fs-empty">—</p>}
       </div>
 
-      <button type="button" className="btn-pill primary fs-ask-ai" data-testid="fs-ask-ai" onClick={onAskAi}>
+      <button type="button" className="btn-pill primary fs-ask-ai" data-testid="fs-ask-ai" disabled={locked} onClick={onAskAi}>
         <Icon name="chat" size={14} />
         <span>{t("fsAskAi")}</span>
       </button>

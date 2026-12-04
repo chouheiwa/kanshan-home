@@ -8,7 +8,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import test from "node:test";
-import { createAuthSession, authenticateUser } from "../src/lib/auth";
+import { createAuthSession, authenticateUser, createIsolatedJudgeUser } from "../src/lib/auth";
 import { DEMO_FACTORY_PASS, ensureDemoFactoryAccounts } from "../src/lib/factoryAuth";
 import { loadFactoryDesk } from "../src/lib/home/factoryDesk";
 import { factoryName, inboxToCsv, workshopCopyText } from "../src/lib/home/factoryInbox";
@@ -113,11 +113,11 @@ test("security: authenticated factory portal, RFQ reply, share feedback & estate
     assert.ok(!deskDump.includes(secret), `Factory desk payload leaked secret: ${secret}`);
   }
 
-  // 2. 工厂在线回价 API 返回不泄露方案 ID / 房屋 ID / 业主隐私
+  // 2. 工厂在线回价 API 返回不泄露方案 ID / 房屋 ID / 业主隐私（需登录工厂账号）
   const replyRes = await postRfqReply(
     new Request(`http://localhost/api/rfq/${rfqTok}`, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: { "Content-Type": "application/json", cookie: bossCookie },
       body: JSON.stringify({ lines: [{ itemId: "TBL-COF-OAK", unitCny: 850 }] }),
     }),
     { params: Promise.resolve({ token: rfqTok }) },
@@ -128,11 +128,13 @@ test("security: authenticated factory portal, RFQ reply, share feedback & estate
     assert.ok(!replyBody.includes(secret), `RFQ reply API leaked secret: ${secret}`);
   }
 
-  // 3. 只读分享页反馈 API 不泄露方案 ID / 工厂回价 Token
+  // 3. 只读分享页反馈 API 不泄露方案 ID / 工厂回价 Token（需登录账号）
+  const { user: fbUser } = createIsolatedJudgeUser();
+  const fbCookie = `kanshan_auth=${createAuthSession(fbUser.id).token}`;
   const fbRes = await postShareFeedback(
     new Request(`http://localhost/api/share/${shareTok}/feedback`, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: { "Content-Type": "application/json", cookie: fbCookie },
       body: JSON.stringify({ itemId: "TBL-COF-OAK", vote: "up", comment: "不错" }),
     }),
     { params: Promise.resolve({ token: shareTok }) },
@@ -152,35 +154,42 @@ test("security: authenticated factory portal, RFQ reply, share feedback & estate
   }
 });
 
-test("security: unauthenticated factory API calls are rejected with 401 and forged tokens are rejected with 404", async () => {
+test("security: unauthenticated factory & feedback API calls are rejected with 401 and forged tokens with auth are rejected with 404", async () => {
   const bad = "not_a_real_token_1234567890";
   const r1 = await postRfqReply(new Request(`http://localhost/api/rfq/${bad}`, { method: "POST", body: "{}" }), { params: Promise.resolve({ token: bad }) });
-  assert.equal(r1.status, 404);
+  assert.equal(r1.status, 401);
+  const bossCookie = cookieFor("foshan_boss");
+  const r1Authed = await postRfqReply(new Request(`http://localhost/api/rfq/${bad}`, { method: "POST", headers: { cookie: bossCookie }, body: "{}" }), { params: Promise.resolve({ token: bad }) });
+  assert.equal(r1Authed.status, 404);
   const r2 = await postGroupQuote(new Request("http://localhost/api/factory/group-quotes", { method: "POST", body: "{}" }));
   assert.equal(r2.status, 401);
   const r3 = await postShareFeedback(new Request(`http://localhost/api/share/${bad}/feedback`, { method: "POST", body: "{}" }), { params: Promise.resolve({ token: bad }) });
-  assert.equal(r3.status, 404);
+  assert.equal(r3.status, 401);
+  const { user: u } = createIsolatedJudgeUser();
+  const uCookie = `kanshan_auth=${createAuthSession(u.id).token}`;
+  const r3Authed = await postShareFeedback(new Request(`http://localhost/api/share/${bad}/feedback`, { method: "POST", headers: { cookie: uCookie }, body: "{}" }), { params: Promise.resolve({ token: bad }) });
+  assert.equal(r3Authed.status, 404);
   const r4 = await getFactoryDesk(new Request("http://localhost/api/factory/desk"));
   assert.equal(r4.status, 401);
 });
 
-test("security: SANDBOX_MODE=1 strictly isolates visitor homes across cookies", async () => {
+test("security: SANDBOX_MODE=1 strictly isolates user homes across accounts", async () => {
   const prev = process.env.SANDBOX_MODE;
   process.env.SANDBOX_MODE = "1";
   try {
-    const sidA = "11111111111111111111111111111111";
-    const sidB = "22222222222222222222222222222222";
+    const cookieA = `kanshan_auth=${createAuthSession(createIsolatedJudgeUser().user.id).token}`;
+    const cookieB = `kanshan_auth=${createAuthSession(createIsolatedJudgeUser().user.id).token}`;
     const cRes = await createHomeApi(
       new Request("http://localhost/api/homes", {
         method: "POST",
-        headers: { "Content-Type": "application/json", cookie: `kanshan_sid=${sidA}` },
+        headers: { "Content-Type": "application/json", cookie: cookieA },
         body: JSON.stringify({ name: "访客A私密房屋", market: "SG", lang: "zh-Hans", floorplanId: "sg-hdb-4rm" }),
       }),
     );
     assert.equal(cRes.status, 200);
-    const listB = await listHomesApi(new Request("http://localhost/api/homes", { headers: { cookie: `kanshan_sid=${sidB}` } }));
+    const listB = await listHomesApi(new Request("http://localhost/api/homes", { headers: { cookie: cookieB } }));
     const bodyB = await listB.text();
-    assert.ok(!bodyB.includes("访客A私密房屋"), "Visitor B must never see Visitor A's private home");
+    assert.ok(!bodyB.includes("访客A私密房屋"), "User B must never see User A's private home");
   } finally {
     if (prev === undefined) delete process.env.SANDBOX_MODE;
     else process.env.SANDBOX_MODE = prev;

@@ -74,17 +74,25 @@ test("P0-1: 2C password register/login blocked (403); judge-session & Zhihu OAut
   const prevSandbox = process.env.SANDBOX_MODE;
   process.env.SANDBOX_MODE = "1";
   try {
-    // 1. 2C /api/auth/register is strictly disabled (403, no cookie, no anonymous home claim)
+    // 1. Unauthenticated POST /api/homes is blocked with 401 AUTH_REQUIRED; 2C /api/auth/register is strictly disabled (403)
     const sidReg = "a1000000000000000000000000000001";
-    const anon1 = await homesPOST(
+    const anonBlocked = await homesPOST(
       new Request("http://localhost/api/homes", {
         method: "POST",
         headers: { "Content-Type": "application/json", cookie: `kanshan_sid=${sidReg}` },
         body: JSON.stringify({ name: "Anon Reg Home", market: "SG", lang: "zh-Hans", floorplanId: "sg-hdb-4rm" }),
       }),
     );
-    assert.equal(anon1.status, 200);
-    const anon1Id = ((await anon1.json()) as { home: { id: string } }).home.id;
+    assert.equal(anonBlocked.status, 401);
+    assert.equal(((await anonBlocked.json()) as { code?: string }).code, "AUTH_REQUIRED");
+    const anon1Created = await store.createHome({
+      name: "Legacy Anon Reg Home",
+      market: "SG",
+      lang: "zh-Hans",
+      floorplanId: "sg-hdb-4rm",
+      ownerSid: sidReg,
+    });
+    const anon1Id = anon1Created.home.id;
 
     const regRes = await registerPOST(
       new Request("http://localhost/api/auth/register", {
@@ -316,11 +324,22 @@ test("P0-3: no implicit RFQ issuance, explicit rfq/issue auth, /q/[token] templa
   assert.ok(token.length >= 16);
   assert.equal(store.issuedRfqsForDesign(d1.id).size, 1);
 
-  // /q/[token] first quote without login succeeds (when saveTemplate is false)
-  const firstQuote = await rfqReplyPOST(
+  // Option A: /api/rfq/[token] requires factory login unconditionally (unauthenticated -> 401; owning factory boss -> 200)
+  const firstQuoteNoAuth = await rfqReplyPOST(
     new Request(`http://localhost/api/rfq/${token}`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ lines: [{ itemId: "TBL-COF-OAK", unitCny: 900 }] }),
+    }),
+    { params: Promise.resolve({ token }) },
+  );
+  assert.equal(firstQuoteNoAuth.status, 401);
+
+  const bossCookie = await loginAs("foshan_boss", DEMO_FACTORY_PASS);
+  const firstQuote = await rfqReplyPOST(
+    new Request(`http://localhost/api/rfq/${token}`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", cookie: bossCookie },
       body: JSON.stringify({ lines: [{ itemId: "TBL-COF-OAK", unitCny: 900 }] }),
     }),
     { params: Promise.resolve({ token }) },
@@ -337,7 +356,6 @@ test("P0-3: no implicit RFQ issuance, explicit rfq/issue auth, /q/[token] templa
     { params: Promise.resolve({ token }) },
   );
   assert.equal(tplNoAuth.status, 401);
-  assert.equal(((await tplNoAuth.json()) as { code?: string }).code, "AUTH_REQUIRED");
 
   const wrongFacCookie = await loginAs("foshan_b_boss", DEMO_FACTORY_PASS);
   const tplWrongFac = await rfqReplyPOST(
@@ -361,7 +379,6 @@ test("P0-3: no implicit RFQ issuance, explicit rfq/issue auth, /q/[token] templa
   );
   assert.equal(tplProd.status, 403);
 
-  const bossCookie = await loginAs("foshan_boss", DEMO_FACTORY_PASS);
   const tplBoss = await rfqReplyPOST(
     new Request(`http://localhost/api/rfq/${token}`, {
       method: "POST",
@@ -420,7 +437,7 @@ test("P0-3 & P0-4: match write-guard, renders/[jobId] access + share/gallery, de
     assert.equal(isDevModelsAllowed("production"), false);
     assert.equal(isDevModelsAllowed("development"), true);
 
-    // Demo home blocks match & match-set with 403 (write guard)
+    // Demo home: unauthenticated match & match-set return 401 AUTH_REQUIRED; authenticated return 403 (read-only)
     const demo = await store.createHome({
       name: "P0 Demo Match Guard",
       market: "SG",
@@ -428,7 +445,7 @@ test("P0-3 & P0-4: match write-guard, renders/[jobId] access + share/gallery, de
       floorplanId: "sg-hdb-4rm",
       isDemo: true,
     });
-    const mRes = await matchPOST(
+    const mResUnauth = await matchPOST(
       new Request(`http://localhost/api/designs/${demo.design.id}/match`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -436,9 +453,9 @@ test("P0-3 & P0-4: match write-guard, renders/[jobId] access + share/gallery, de
       }),
       { params: Promise.resolve({ id: demo.design.id }) },
     );
-    assert.equal(mRes.status, 403);
+    assert.equal(mResUnauth.status, 401);
 
-    const msRes = await matchSetPOST(
+    const msResUnauth = await matchSetPOST(
       new Request(`http://localhost/api/designs/${demo.design.id}/match-set`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -446,7 +463,7 @@ test("P0-3 & P0-4: match write-guard, renders/[jobId] access + share/gallery, de
       }),
       { params: Promise.resolve({ id: demo.design.id }) },
     );
-    assert.equal(msRes.status, 403);
+    assert.equal(msResUnauth.status, 401);
 
     // Private home render access & page classification
     const regA = registerUser("p0_render_owner", "Password123!");
@@ -455,6 +472,26 @@ test("P0-3 & P0-4: match write-guard, renders/[jobId] access + share/gallery, de
     const userAId = regA.ok ? regA.user.id : "";
     const cookieA = `kanshan_auth=${createAuthSession(userAId, false).token}`;
     const cookieB = `kanshan_auth=${createAuthSession(regB.ok ? regB.user.id : "", false).token}`;
+
+    const mResAuthed = await matchPOST(
+      new Request(`http://localhost/api/designs/${demo.design.id}/match`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", cookie: cookieA },
+        body: JSON.stringify({ text: "oak sofa" }),
+      }),
+      { params: Promise.resolve({ id: demo.design.id }) },
+    );
+    assert.equal(mResAuthed.status, 403);
+
+    const msResAuthed = await matchSetPOST(
+      new Request(`http://localhost/api/designs/${demo.design.id}/match-set`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", cookie: cookieA },
+        body: JSON.stringify({ text: "1x oak sofa $1000" }),
+      }),
+      { params: Promise.resolve({ id: demo.design.id }) },
+    );
+    assert.equal(msResAuthed.status, 403);
 
     const priv = await store.createHome({
       name: "Private Render Home",
@@ -509,7 +546,7 @@ test("P0-3 & P0-4: match write-guard, renders/[jobId] access + share/gallery, de
     );
     assert.equal(galImgRes.status, 200);
 
-    // Assets upload requires auth (401)
+    // Assets upload requires auth (401 unauthenticated; 403 authenticated on demo)
     const fd = new FormData();
     fd.set("kind", "texture");
     fd.set("file", new File([new Uint8Array(makeTinyPng())], "t.png", { type: "image/png" }));
@@ -517,7 +554,13 @@ test("P0-3 & P0-4: match write-guard, renders/[jobId] access + share/gallery, de
       new Request(`http://localhost/api/designs/${demo.design.id}/assets`, { method: "POST", body: fd }),
       { params: Promise.resolve({ id: demo.design.id }) },
     );
-    assert.equal(unauthAsset.status, 403); // demo read-only
+    assert.equal(unauthAsset.status, 401);
+
+    const authedDemoAsset = await assetsPOST(
+      new Request(`http://localhost/api/designs/${demo.design.id}/assets`, { method: "POST", headers: { cookie: cookieA }, body: fd }),
+      { params: Promise.resolve({ id: demo.design.id }) },
+    );
+    assert.equal(authedDemoAsset.status, 403); // demo read-only
 
     const anonH = await store.createHome({ name: "Anon Asset Home", market: "SG", lang: "en", floorplanId: "sg-hdb-4rm" });
     const unauthAssetAnon = await assetsPOST(

@@ -2,6 +2,7 @@
 // 运行：npx tsx --test scripts/feedback.test.ts
 import assert from "node:assert/strict";
 import test from "node:test";
+import { AUTH_COOKIE, createAuthSession, createIsolatedJudgeUser } from "../src/lib/auth";
 import * as store from "../src/lib/home/store";
 import { runTool } from "../src/lib/agent/tools";
 import { POST } from "../src/app/api/share/[token]/feedback/route";
@@ -9,7 +10,16 @@ import { POST } from "../src/app/api/share/[token]/feedback/route";
 process.env.KANSHAN_DB = ":memory:";
 process.env.RATE_LIMIT = "0";
 
+let testCookie = "";
+function ensureAuth() {
+  if (!testCookie) {
+    const { user } = createIsolatedJudgeUser();
+    testCookie = `${AUTH_COOKIE}=${createAuthSession(user.id).token}`;
+  }
+}
+
 async function setup() {
+  ensureAuth();
   const { design } = await store.createHome({ name: "反馈屋", market: "SG", lang: "zh-Hans", floorplanId: "sg-hdb-4rm" });
   const c = { design, zhihuCalls: 2 };
   await runTool("place_item", { item_id: "SOF-JP-3", room_id: "living" }, c);
@@ -18,8 +28,10 @@ async function setup() {
   return { design, token };
 }
 
-const call = (token: string, body: unknown) =>
-  POST(new Request("http://localhost/api/share/x/feedback", { method: "POST", body: JSON.stringify(body) }), { params: Promise.resolve({ token }) });
+const call = (token: string, body: unknown) => {
+  ensureAuth();
+  return POST(new Request("http://localhost/api/share/x/feedback", { method: "POST", headers: { cookie: testCookie }, body: JSON.stringify(body) }), { params: Promise.resolve({ token }) });
+};
 
 test("分享 token 投票和留言：计数累加、留言截断、返回不含方案 id", async () => {
   const { design, token } = await setup();

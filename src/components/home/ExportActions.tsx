@@ -18,16 +18,23 @@ import type { TilingSettings } from "@/lib/home/tiling/types"; // Stage 7
 import type { CatalogItem, Floorplan, Lang, Placement, Units, WallClue } from "@/lib/home/types";
 
 export function CopyButton({ text, label, done }: { text: string; label: string; done: string }) {
+  const { requireAuth } = useAuth();
   const [ok, setOk] = useState(false);
   return (
     <button
       className="btn small-btn no-print"
-      onClick={async () => {
-        try {
-          await navigator.clipboard.writeText(text);
-          setOk(true);
-          setTimeout(() => setOk(false), 1500);
-        } catch {}
+      onClick={() => {
+        void requireAuth({
+          actionLabel: label,
+          reason: "请先登录后再复制方案或询价内容。",
+          onAuthed: async () => {
+            try {
+              await navigator.clipboard.writeText(text);
+              setOk(true);
+              setTimeout(() => setOk(false), 1500);
+            } catch {}
+          },
+        });
       }}
     >
       {ok ? done : label}

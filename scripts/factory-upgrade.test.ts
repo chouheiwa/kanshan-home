@@ -4,7 +4,7 @@ process.env.KANSHAN_DB = ":memory:";
 
 import assert from "node:assert/strict";
 import test from "node:test";
-import { authenticateUser, createAuthSession } from "../src/lib/auth";
+import { authenticateUser, createAuthSession, createIsolatedJudgeUser } from "../src/lib/auth";
 import { DEMO_FACTORY_PASS, ensureDemoFactoryAccounts } from "../src/lib/factoryAuth";
 import { CATALOG, findItem } from "../src/lib/home/catalog";
 import { computeBudget } from "../src/lib/home/budget";
@@ -185,7 +185,9 @@ test("P0-2 & P0-3: itemSpecsCN, RFQ snapshot diff fallback, workshop copy & CSV 
 
 test("P1: tiered group quotes — validation, evaluation, factory API auth, bilateral community visibility & cleanup", async () => {
   const today = "2026-11-22";
-  const h1 = await store.createHome({ name: "拼单户A", market: "SG", lang: "zh-Hans", floorplanId: "sg-hdb-4rm", estateId: "sg-tengah-a" });
+  const { user: u1 } = createIsolatedJudgeUser();
+  const u1Cookie = `kanshan_auth=${createAuthSession(u1.id).token}`;
+  const h1 = await store.createHome({ name: "拼单户A", market: "SG", lang: "zh-Hans", floorplanId: "sg-hdb-4rm", estateId: "sg-tengah-a", userId: u1.id });
   const h2 = await store.createHome({ name: "拼单户B", market: "SG", lang: "en", floorplanId: "sg-hdb-4rm", estateId: "sg-tengah-a" });
   const h3 = await store.createHome({ name: "拼单户C", market: "SG", lang: "en", floorplanId: "sg-hdb-5rm", estateId: "sg-tengah-a" });
 
@@ -289,8 +291,8 @@ test("P1: tiered group quotes — validation, evaluation, factory API auth, bila
   const dg = desk.groups.find((x) => x.id === g.id);
   assert.ok(dg?.quote && dg.eval?.activeTier?.discountPct === 5);
 
-  // 业主侧 GET /api/groups/[gid] 同步看到工厂阶梯价与下一档解锁提示，不含任何认证 Cookie
-  const grpRes = await getGroup(new Request(`http://localhost/api/groups/${g.id}?designId=${h1.design.id}`), { params: Promise.resolve({ gid: g.id }) });
+  // 业主侧 GET /api/groups/[gid] 同步看到工厂阶梯价与下一档解锁提示，不含任何工厂认证 Cookie
+  const grpRes = await getGroup(new Request(`http://localhost/api/groups/${g.id}?designId=${h1.design.id}`, { headers: { cookie: u1Cookie } }), { params: Promise.resolve({ gid: g.id }) });
   assert.equal(grpRes.status, 200);
   const grpJson = await grpRes.json();
   assert.equal(grpJson.groupQuotes.length, 1);

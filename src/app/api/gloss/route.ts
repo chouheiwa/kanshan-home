@@ -1,10 +1,13 @@
 // 知乎原话译文（英文 / 日文用户）：懒加载，服务端缓存 7 天。失败时不显示，不影响中文原文。
+import { requireUserSession } from "@/lib/auth";
 import { LIMITS, clientKey, limited } from "@/lib/rateLimit";
 import { glossQuote, type GlossLang } from "@/lib/gloss";
 import { object } from "@/lib/home/importPlan";
 import { readBody } from "@/lib/requestBody";
 
 export async function POST(req: Request) {
+  const auth = requireUserSession(req, "请先登录后再使用 AI 原话译文翻译。", { action: "gloss_translate" });
+  if (!auth.ok) return auth.response;
   const blocked = limited([LIMITS.llm, clientKey(req)]);
   if (blocked) return blocked;
   let input: Record<string, unknown>;

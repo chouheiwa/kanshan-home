@@ -1,13 +1,15 @@
 // 整套对标：贴本地购物车 / 报价单 → 逐件匹配 + 整套到岸价 vs 本地总价
-import { enforceAnonQuota } from "@/lib/anonQuota";
+import { requireUserSession } from "@/lib/auth";
 import { LIMITS, clientKey, limited } from "@/lib/rateLimit";
 import { loadDesign } from "@/lib/home/store";
 import { matchSet } from "@/lib/home/match";
 import { object } from "@/lib/home/importPlan";
 import { readBody } from "@/lib/requestBody";
-import { assertDesignAccess, withSessionCookie } from "@/lib/session";
+import { assertDesignAccess } from "@/lib/session";
 
 export async function POST(req: Request, ctx: { params: Promise<{ id: string }> }) {
+  const auth = requireUserSession(req, "请先登录后再使用整套报价对标。", { action: "match_set" });
+  if (!auth.ok) return auth.response;
   const id = (await ctx.params).id;
   const denied = await assertDesignAccess(req, id, "write");
   if (denied) return denied;
@@ -22,8 +24,5 @@ export async function POST(req: Request, ctx: { params: Promise<{ id: string }> 
     return Response.json({ error: "Invalid request." }, { status: 400 });
   }
   if (!text.trim()) return Response.json({ error: "Paste the cart or quotation first." }, { status: 400 });
-  const quota = enforceAnonQuota(req, "quote_audit");
-  if (!quota.ok) return quota.response;
-  const res = Response.json(await matchSet(d, text));
-  return quota.sess ? withSessionCookie(res, quota.sess, req) : res;
+  return Response.json(await matchSet(d, text));
 }

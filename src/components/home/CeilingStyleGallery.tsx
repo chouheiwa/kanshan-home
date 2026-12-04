@@ -316,6 +316,7 @@ export function CeilingStyleGallery({
             className={`csg-lookup-btn${isCeilingLookUpActive ? " active" : ""}`}
             data-testid="ceiling-lookup-btn"
             aria-pressed={isCeilingLookUpActive}
+            disabled={locked}
             title={`${t(isCeilingLookUpActive ? G.exitLookUpBtn : G.lookUpBtn)} · ${activeRoomName}`}
             onClick={() => onToggleCeilingLookUp(activeRoomId)}
           >

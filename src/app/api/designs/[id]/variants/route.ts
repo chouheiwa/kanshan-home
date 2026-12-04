@@ -1,3 +1,4 @@
+import { requireUserSession } from "@/lib/auth";
 import { loadDesign, updateDesign } from "@/lib/home/store";
 import { report } from "@/lib/home/budget";
 import { findItem } from "@/lib/home/catalog";
@@ -19,6 +20,8 @@ export async function GET(req: Request, ctx: { params: Promise<{ id: string }> }
   const rooms = validRooms(d, rawRooms);
   const target = Number(qs.get("target"));
   if (Number.isFinite(target) && target > 0) {
+    const auth = requireUserSession(req, "请先登录后再按目标预算计算适配方案。", { action: "fit_budget" });
+    if (!auth.ok) return auth.response;
     const v = fitBudget(d, target, rooms);
     return Response.json({ current: report(d).budget.totalLocal, rooms: rooms ?? [], fit: { ...v, placements: undefined, swaps: v.swaps.map((s) => ({ uid: s.uid, from: findItem(s.from)?.name, to: findItem(s.to)?.name })) } });
   }
@@ -36,6 +39,8 @@ export async function GET(req: Request, ctx: { params: Promise<{ id: string }> }
 
 /** 采用某个对比方案 */
 export async function POST(req: Request, ctx: { params: Promise<{ id: string }> }) {
+  const auth = requireUserSession(req, "请先登录后再切换或应用预算对比方案。", { action: "apply_variant" });
+  if (!auth.ok) return auth.response;
   const id = (await ctx.params).id;
   const denied = await assertDesignAccess(req, id, "write");
   if (denied) return denied;

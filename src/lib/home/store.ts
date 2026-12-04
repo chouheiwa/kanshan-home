@@ -767,9 +767,15 @@ export function countUserCustomAssets(userId: string): { count: number; totalByt
   return { count, totalBytes };
 }
 
-export async function listHomes(opts?: { ownerSid?: string; userId?: string; includeDemo?: boolean; includeUnowned?: boolean }): Promise<Home[]> {
+export async function listHomes(opts?: { ownerSid?: string; userId?: string; includeDemo?: boolean; includeUnowned?: boolean; demoOnly?: boolean }): Promise<Home[]> {
   if (db().prepare("SELECT 1 FROM designs d LEFT JOIN homes h ON h.id = d.home_id WHERE h.id IS NULL LIMIT 1").get()) {
     await migrateDesigns();
+  }
+  if (opts?.demoOnly) {
+    return db()
+      .prepare("SELECT data FROM homes WHERE is_demo = 1 ORDER BY COALESCE(updated_at, created_at) DESC")
+      .all()
+      .flatMap((r) => parse<Home>(r.data) ?? []);
   }
   if (opts?.userId || opts?.ownerSid) {
     const conds: string[] = [];

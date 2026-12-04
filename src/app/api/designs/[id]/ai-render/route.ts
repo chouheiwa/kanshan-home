@@ -13,10 +13,10 @@ import {
 } from "@/lib/home/aiRender";
 import { decodeImageDataUrl, newAiRenderId, renderWithProvider } from "@/lib/home/aiRender/provider";
 import { saveRenderArtifact } from "@/lib/home/aiRender/store";
-import { enforceAnonQuota, refundAnonQuota } from "@/lib/anonQuota";
+import { requireUserSession } from "@/lib/auth";
 import { LIMITS, clientKey, limited } from "@/lib/rateLimit";
 import { BodyTooLarge, readBody } from "@/lib/requestBody";
-import { assertDesignAccess, withSessionCookie } from "@/lib/session";
+import { assertDesignAccess } from "@/lib/session";
 
 export const runtime = "nodejs";
 
@@ -48,6 +48,8 @@ export async function GET(req: Request, ctx: { params: Promise<{ id: string }> }
 }
 
 export async function POST(req: Request, ctx: { params: Promise<{ id: string }> }) {
+  const auth = requireUserSession(req, "请先登录后再使用 AI 效果图渲染。", { action: "ai_render" });
+  if (!auth.ok) return auth.response;
   const id = (await ctx.params).id;
   const denied = await assertDesignAccess(req, id, "write");
   if (denied) return denied;
@@ -78,19 +80,10 @@ export async function POST(req: Request, ctx: { params: Promise<{ id: string }> 
       ? Math.max(0.2, Math.min(0.95, body.strength))
       : 0.72;
 
-  // L2 匿名渲染体验额度（与 /renders 合并赠送 1 次；第 2 次起返回 401 AUTH_REQUIRED）
-  const quota = enforceAnonQuota(req, "render");
-  if (!quota.ok) return quota.response;
-  const refundIfAnon = () => {
-    if (quota.sess) refundAnonQuota(quota.sess.sid, "render", quota.ip);
-  };
-  const finish = (res: Response) => (quota.sess ? withSessionCookie(res, quota.sess, req) : res);
-
   // Branch A: Raw-Room Virtual Staging (works even before floorplan upload if desired)
   if (rawKind === "virtual_staging") {
     const rawPhotoDataUrl = typeof body.rawPhotoDataUrl === "string" ? body.rawPhotoDataUrl : "";
     if (!decodeImageDataUrl(rawPhotoDataUrl, 4_000_000)) {
-      refundIfAnon();
       return Response.json({ error: "Provide a valid PNG/JPEG/WebP room photo (under 4MB)." }, { status: 400 });
     }
     const rawRoomKind = typeof body.roomKind === "string" ? body.roomKind : "living";
@@ -119,12 +112,9 @@ export async function POST(req: Request, ctx: { params: Promise<{ id: string }> 
         strength,
       });
     } catch (err) {
-      refundIfAnon();
-      return finish(
-        Response.json(
-          { error: err instanceof Error ? err.message : "AI 渲染服务暂时不可用，未消耗您的免费体验次数。" },
-          { status: 502 },
-        ),
+      return Response.json(
+        { error: err instanceof Error ? err.message : "AI 渲染服务暂时不可用，请稍后重试。" },
+        { status: 502 },
       );
     }
 
@@ -159,24 +149,21 @@ export async function POST(req: Request, ctx: { params: Promise<{ id: string }> 
       hasMask: false,
     });
 
-    return finish(Response.json(result));
+    return Response.json(result);
   }
 
   // Branch B: 3D Geometry-Constrained Fast Render / Local Brush Mask Inpainting
   if (d.awaitingFloorplan) {
-    refundIfAnon();
     return Response.json({ error: "Add a floor plan before rendering." }, { status: 422 });
   }
   const fp = designFloorplan(d);
   const roomId = typeof body.roomId === "string" && body.roomId ? body.roomId : fp.rooms[0]?.id ?? "";
   if (!fp.rooms.some((r) => r.id === roomId)) {
-    refundIfAnon();
     return Response.json({ error: "Unknown room." }, { status: 400 });
   }
 
   const sourceImageDataUrl = typeof body.sourceImageDataUrl === "string" ? body.sourceImageDataUrl : "";
   if (!decodeImageDataUrl(sourceImageDataUrl, 4_000_000)) {
-    refundIfAnon();
     return Response.json({ error: "Provide a valid source viewport image (PNG/JPEG/WebP under 4MB)." }, { status: 400 });
   }
 
@@ -190,7 +177,6 @@ export async function POST(req: Request, ctx: { params: Promise<{ id: string }> 
       ? body.maskImageDataUrl
       : undefined;
   if (maskImageDataUrl && !decodeImageDataUrl(maskImageDataUrl, 2_000_000)) {
-    refundIfAnon();
     return Response.json({ error: "Invalid brush mask image." }, { status: 400 });
   }
 
@@ -219,12 +205,9 @@ export async function POST(req: Request, ctx: { params: Promise<{ id: string }> 
       strength,
     });
   } catch (err) {
-    refundIfAnon();
-    return finish(
-      Response.json(
-        { error: err instanceof Error ? err.message : "AI 渲染服务暂时不可用，未消耗您的免费体验次数。" },
-        { status: 502 },
-      ),
+    return Response.json(
+      { error: err instanceof Error ? err.message : "AI 渲染服务暂时不可用，请稍后重试。" },
+      { status: 502 },
     );
   }
 
@@ -274,5 +257,5 @@ export async function POST(req: Request, ctx: { params: Promise<{ id: string }> 
     });
   }
 
-  return finish(Response.json(result));
+  return Response.json(result);
 }

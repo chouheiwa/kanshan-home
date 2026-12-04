@@ -2,6 +2,7 @@
 
 // 知乎相关的小组件：知乎原话逐字核对信任层审计条、风险提示配知乎讨论、发配家实录到知乎、可以回答的知乎问题。
 import { useEffect, useMemo, useState } from "react";
+import { useAuth } from "@/components/auth/AuthProvider";
 import type { CitationAuditSummary, CitationDropReason } from "@/lib/evidence";
 import type { ComplianceIssue, Lang } from "@/lib/home/types";
 import {
@@ -654,17 +655,24 @@ export function PublishToZhihu({
     [body, draftInput, lang],
   );
 
+  const { requireAuth } = useAuth();
   async function copyQuickIdea() {
-    const ideaText = buildZhihuIdeaCopy({
-      title: generated.title,
-      markdown: generated.markdown,
-      mode: "homeowner",
-      tags: generated.tags,
+    await requireAuth({
+      actionLabel: MODAL_L.copyIdea[lang],
+      reason: "请先登录后再复制知乎想法短稿。",
+      onAuthed: async () => {
+        const ideaText = buildZhihuIdeaCopy({
+          title: generated.title,
+          markdown: generated.markdown,
+          mode: "homeowner",
+          tags: generated.tags,
+        });
+        try {
+          await navigator.clipboard.writeText(ideaText);
+          setCopiedQuickIdea(true);
+        } catch {}
+      },
     });
-    try {
-      await navigator.clipboard.writeText(ideaText);
-      setCopiedQuickIdea(true);
-    } catch {}
   }
 
   return (
@@ -674,7 +682,13 @@ export function PublishToZhihu({
           type="button"
           className="btn small-btn primary no-print"
           data-testid="publish-to-zhihu-btn"
-          onClick={() => setOpen(true)}
+          onClick={() => {
+            void requireAuth({
+              actionLabel: MODAL_L.previewBtn[lang],
+              reason: "请先登录后再预览并生成知乎分享草稿。",
+              onAuthed: () => setOpen(true),
+            });
+          }}
         >
           {MODAL_L.previewBtn[lang]}
         </button>

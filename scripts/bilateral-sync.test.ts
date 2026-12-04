@@ -12,6 +12,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import test from "node:test";
+import { AUTH_COOKIE, createAuthSession, createIsolatedJudgeUser } from "../src/lib/auth";
 import { db } from "../src/lib/db";
 import { DEMO_FACTORY_PASS, ensureDemoFactoryAccounts } from "../src/lib/factoryAuth";
 import * as store from "../src/lib/home/store";
@@ -37,6 +38,8 @@ test("Bilateral live sync: advancing stage in /api/factory/orders/[orderId]/stag
   const prodCookie = await signInCookie("foshan_prod");
 
   // 创建一个含敏感业主名的测试房屋与方案，关联到 ord_muyu_sg_01
+  const { user: ownerUser } = createIsolatedJudgeUser();
+  const ownerCookie = `${AUTH_COOKIE}=${createAuthSession(ownerUser.id).token}`;
   const secretOwnerName = "绝密业主陈太_13800138000_chen@example.com";
   const secretSid = "aaaaaaaaaaaaaaaaaaaaaaaaaaaa1234";
   const { design } = await store.createHome({
@@ -45,13 +48,14 @@ test("Bilateral live sync: advancing stage in /api/factory/orders/[orderId]/stag
     lang: "zh-Hans",
     floorplanId: "sg-hdb-4rm",
     ownerSid: secretSid,
+    userId: ownerUser.id,
   });
 
   db().prepare("UPDATE factory_orders SET design_id = ? WHERE id = ?").run(design.id, "ord_muyu_sg_01");
 
   // 初始进度读取：应为 cutting (stageIndex = 1, totalStages = 6)
   const beforeRes = await factoryProgressGET(
-    new Request(`http://localhost/api/designs/${design.id}/factory-progress`),
+    new Request(`http://localhost/api/designs/${design.id}/factory-progress`, { headers: { cookie: ownerCookie } }),
     { params: Promise.resolve({ id: design.id }) },
   );
   assert.equal(beforeRes.status, 200);
@@ -80,7 +84,7 @@ test("Bilateral live sync: advancing stage in /api/factory/orders/[orderId]/stag
 
   // 业主端立即拉取 /api/designs/[id]/factory-progress
   const afterRes = await factoryProgressGET(
-    new Request(`http://localhost/api/designs/${design.id}/factory-progress`),
+    new Request(`http://localhost/api/designs/${design.id}/factory-progress`, { headers: { cookie: ownerCookie } }),
     { params: Promise.resolve({ id: design.id }) },
   );
   assert.equal(afterRes.status, 200);
@@ -124,15 +128,17 @@ test("Group-linked order resolution, brand-new empty state, and SANDBOX_MODE rea
   ensureDemoFactoryAccounts();
 
   // 1. 全新未关联任何订单的普通用户方案 -> 返回空数组，触发引导空状态
+  const { user: freshUser } = createIsolatedJudgeUser();
+  const freshCookie = `${AUTH_COOKIE}=${createAuthSession(freshUser.id).token}`;
   const fresh = await store.createHome({
     name: "全新普通用户屋",
     market: "SG",
     lang: "zh-Hans",
     floorplanId: "sg-hdb-4rm",
-    ownerSid: "bbbbbbbbbbbbbbbbbbbbbbbb5678",
+    userId: freshUser.id,
   });
   const freshRes = await factoryProgressGET(
-    new Request(`http://localhost/api/designs/${fresh.design.id}/factory-progress`),
+    new Request(`http://localhost/api/designs/${fresh.design.id}/factory-progress`, { headers: { cookie: freshCookie } }),
     { params: Promise.resolve({ id: fresh.design.id }) },
   );
   assert.equal(freshRes.status, 200);
@@ -140,18 +146,21 @@ test("Group-linked order resolution, brand-new empty state, and SANDBOX_MODE rea
   assert.deepEqual(freshJson.orders, []);
 
   // 2. 同楼盘拼单组（group_id）关联单：无直接 design_id 时自动通过 group_members / group_orders 匹配
+  const { user: grpUser } = createIsolatedJudgeUser();
+  const grpCookie = `${AUTH_COOKIE}=${createAuthSession(grpUser.id).token}`;
   const grpHome = await store.createHome({
     name: "登加拼单测试户",
     market: "SG",
     lang: "zh-Hans",
     floorplanId: "sg-hdb-4rm",
     estateId: "sg-tengah-a",
+    userId: grpUser.id,
   });
   const grp = store.createGroup("sg-tengah-a", grpHome.home.id, grpHome.design.id, "2027-01-15", "2026-11-25");
   db().prepare("UPDATE factory_orders SET group_id = ? WHERE id = ?").run(grp.id, "ord_muyu_grp_02");
 
   const grpRes = await factoryProgressGET(
-    new Request(`http://localhost/api/designs/${grpHome.design.id}/factory-progress`),
+    new Request(`http://localhost/api/designs/${grpHome.design.id}/factory-progress`, { headers: { cookie: grpCookie } }),
     { params: Promise.resolve({ id: grpHome.design.id }) },
   );
   assert.equal(grpRes.status, 200);

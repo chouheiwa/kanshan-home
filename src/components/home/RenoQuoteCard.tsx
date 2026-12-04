@@ -143,9 +143,9 @@ export function RenoQuoteCard({ design, plan, fp, lang, locked, mepBom }: { desi
       />
       {mode === "contract" ? (
         <>
-          <textarea rows={5} value={contractText} maxLength={24000} placeholder={t(C.contractPh)} onChange={(e) => setContractText(e.target.value)} />
+          <textarea rows={5} value={contractText} maxLength={24000} disabled={locked} placeholder={t(C.contractPh)} onChange={(e) => setContractText(e.target.value)} />
           <div className="row-gap">
-            <button type="button" className="btn-pill ghost" onClick={() => setContractText(SAMPLE_CONTRACT_TEXT)}>{t(C.contractSample)}</button>
+            <button type="button" className="btn-pill ghost" disabled={locked} onClick={() => setContractText(SAMPLE_CONTRACT_TEXT)}>{t(C.contractSample)}</button>
           </div>
           {contractAudit && (
             <div className="reno-result">

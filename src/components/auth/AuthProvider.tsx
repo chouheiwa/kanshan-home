@@ -21,18 +21,24 @@ export type AuthFactorySummary = {
   role: FactoryRole;
 };
 
+export type AuthSuccessMeta = {
+  homeId?: string;
+  designId?: string;
+};
+
 export type AuthModalOptions = {
   reason?: string;
   actionLabel?: string;
   quotaKey?: string;
   limit?: number;
   used?: number;
+  homeId?: string;
   initialMode?: "login" | "register";
-  onAuthed?: (user: AuthUser) => void | Promise<void>;
+  onAuthed?: (user: AuthUser, meta?: AuthSuccessMeta) => void | Promise<void>;
 };
 
 export type RequireAuthOptions = AuthModalOptions & {
-  onAuthed: (user: AuthUser) => void | Promise<void>;
+  onAuthed: (user: AuthUser, meta?: AuthSuccessMeta) => void | Promise<void>;
 };
 
 export type AuthContextValue = {
@@ -52,7 +58,8 @@ export type AuthContextValue = {
     opts: {
       reason?: string;
       actionLabel?: string;
-      onAuthed: (user: AuthUser) => void | Promise<void>;
+      homeId?: string;
+      onAuthed: (user: AuthUser, meta?: AuthSuccessMeta) => void | Promise<void>;
     },
   ) => boolean;
   showToast: (msg: string) => void;
@@ -193,7 +200,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       opts: {
         reason?: string;
         actionLabel?: string;
-        onAuthed: (user: AuthUser) => void | Promise<void>;
+        homeId?: string;
+        onAuthed: (user: AuthUser, meta?: AuthSuccessMeta) => void | Promise<void>;
       },
     ): boolean => {
       if (res.status !== 401 || data?.code !== "AUTH_REQUIRED") return false;
@@ -201,6 +209,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       setModalOpts({
         reason: serverReason ?? opts.reason,
         actionLabel: opts.actionLabel,
+        homeId: opts.homeId,
         quotaKey: typeof data.quotaKey === "string" ? data.quotaKey : undefined,
         limit: typeof data.limit === "number" ? data.limit : undefined,
         used: typeof data.used === "number" ? data.used : undefined,
@@ -212,7 +221,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   );
 
   const handleModalSuccess = useCallback(
-    async (payload: { user: AuthUser; claimedHomesCount?: number }) => {
+    async (payload: { user: AuthUser; claimedHomesCount?: number; homeId?: string; designId?: string }) => {
       const pendingCallback = modalOpts?.onAuthed;
       setModalOpts(null);
       const freshUser = (await refreshAuth()) ?? payload.user;
@@ -220,7 +229,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         showToast(`登录成功！已自动将当前浏览器的 ${payload.claimedHomesCount} 套体验屋同步至你的账号。`);
       }
       if (pendingCallback) {
-        await pendingCallback(freshUser);
+        await pendingCallback(freshUser, {
+          homeId: payload.homeId,
+          designId: payload.designId,
+        });
       }
     },
     [modalOpts, refreshAuth, showToast],

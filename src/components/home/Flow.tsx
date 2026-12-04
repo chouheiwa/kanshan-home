@@ -180,11 +180,11 @@ export function TimelineCard({ st, lang, t, locked, patch }: Props) {
       <p className={`tl-summary ${tl.fromMoveIn ? tl.status : ""}`}>{cn ? summaryText : gloss(summaryText, lang)}</p>
       {reminder && (
         <div className="row-gap" style={{ display: "flex", gap: 8, flexWrap: "wrap", marginBottom: 6 }}>
-          <button type="button" className="btn-pill ghost small" onClick={() => void copy("reminder", reminder.text)} title={t("reminderHint")}>
+          <button type="button" className="btn-pill ghost small" disabled={locked} onClick={() => void copy("reminder", reminder.text)} title={t("reminderHint")}>
             {copied === "reminder" ? t("copied") : t("copyReminder")}
           </button>
           {swatches.length > 0 && (
-            <button type="button" className="btn-pill ghost small" onClick={() => void copy("swatches", swatches.map((s) => `【${s.factory} · ${s.rfqNo}】\n${s.text}`).join("\n\n"))}>
+            <button type="button" className="btn-pill ghost small" disabled={locked} onClick={() => void copy("swatches", swatches.map((s) => `【${s.factory} · ${s.rfqNo}】\n${s.text}`).join("\n\n"))}>
               {copied === "swatches" ? t("copied") : t("copySwatchRequest")}
             </button>
           )}
@@ -205,7 +205,7 @@ export function TimelineCard({ st, lang, t, locked, patch }: Props) {
               {stage === "qc" && !done && photos.length > 0 && (
                 <div className="delay-box">
                   <p className="muted tiny" style={{ margin: 0 }}>{t("photoConfirmHint")}</p>
-                  <button type="button" className="btn-pill ghost small" onClick={() => void copy("photos", photos.map((p) => `【${p.factory} · ${p.rfqNo}】\n${p.text}`).join("\n\n"))}>
+                  <button type="button" className="btn-pill ghost small" disabled={locked} onClick={() => void copy("photos", photos.map((p) => `【${p.factory} · ${p.rfqNo}】\n${p.text}`).join("\n\n"))}>
                     {copied === "photos" ? t("copied") : t("copyPhotoRequest")}
                   </button>
                 </div>
@@ -222,7 +222,7 @@ export function TimelineCard({ st, lang, t, locked, patch }: Props) {
         <div className="delay-box">
           <div className="delay-row">
             <span className="muted small">{t("delayWhatIf")}</span>
-            <select value={delay} onChange={(e) => setDelay(Number(e.target.value))} aria-label={t("delayWhatIf")}>
+            <select value={delay} disabled={locked} onChange={(e) => setDelay(Number(e.target.value))} aria-label={t("delayWhatIf")}>
               <option value={0}>—</option>
               {[1, 2, 3, 6].map((n) => <option key={n} value={n}>+{n} {t("delayMonths")}</option>)}
             </select>
@@ -278,7 +278,7 @@ export function PoolCard({ st, market, lang, t, locked, patch }: Props) {
             {pool.hypothetical ? (
               <>
                 {t(cn ? "poolHypoCn" : "poolHypo")}{" "}
-                <select value={assume} onChange={(e) => setAssume(Number(e.target.value))} aria-label={t("households")}>
+                <select value={assume} disabled={locked} onChange={(e) => setAssume(Number(e.target.value))} aria-label={t("households")}>
                   {[2, 3, 4, 5, 6, 8].map((n) => <option key={n} value={n}>{n}</option>)}
                 </select>{" "}
                 {t("households")}
@@ -807,7 +807,7 @@ export function FreightQuoteCard({ st, lang, t, locked }: Props) {
               <p className="small ok-text">{t("noIssues")}</p>
             )}
             {review.cbmFollowupCN && (
-              <button type="button" className="btn-pill ghost small" onClick={async () => {
+              <button type="button" className="btn-pill ghost small" disabled={locked} onClick={async () => {
                 await navigator.clipboard.writeText(review.cbmFollowupCN!).catch(() => {});
                 setCopied(quote.id);
                 setTimeout(() => setCopied(""), 1500);

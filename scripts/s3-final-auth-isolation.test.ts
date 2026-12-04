@@ -370,83 +370,67 @@ test("P0-6: Rate limit splits LIMITS.auth, LIMITS.judge & LIMITS.create independ
   assert.equal(limited([LIMITS.judge, testIp]), null, "LIMITS.judge must be independent from LIMITS.create");
 });
 
-test("P1-2: refundAnonQuota refunds on upstream failures (chat, ai-render, reno-quote) & IP safety cap blocks cookie rotation", async () => {
+test("P1-2: Option A blocks unauthenticated chat/ai-render/reno-quote with 401; refundAnonQuota & IP safety cap helpers stay sound", async () => {
   // 1. Direct refund clamps cleanly at >= 0
   const clampSid = "e1000000000000000000000000000001";
   refundAnonQuota(clampSid, "chat", "198.51.100.60");
   assert.equal(getAnonQuotaUsed(clampSid, "chat"), 0);
 
-  // 2. Chat upstream failure (missing LLM_API_KEY) refunds anonymous chat quota
-  const prevKey = process.env.LLM_API_KEY;
-  const prevDeepSeek = process.env.DEEPSEEK_API_KEY;
-  delete process.env.LLM_API_KEY;
-  delete process.env.DEEPSEEK_API_KEY;
-  try {
-    const sid = "e1000000000000000000000000000002";
-    const { design } = await store.createHome({
-      name: "Refund Chat Test",
-      market: "SG",
-      lang: "zh-Hans",
-      floorplanId: "sg-hdb-4rm",
-      ownerSid: sid,
-    });
-    const chatRes = await chatPOST(
-      new Request(`http://localhost/api/designs/${design.id}/chat`, {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          cookie: `kanshan_sid=${sid}`,
-          "x-forwarded-for": "198.51.100.61",
-        },
-        body: JSON.stringify({ message: "帮我设计客厅" }),
-      }),
-      { params: Promise.resolve({ id: design.id }) },
-    );
-    assert.equal(chatRes.status, 200);
-    const sseText = await chatRes.text();
-    assert.match(sseText, /"type":"error"/, "Missing LLM key should emit SSE error event");
-    assert.equal(getAnonQuotaUsed(sid, "chat"), 0, "Failed chat turn must refund anonymous chat quota back to 0");
+  // 2. Under Option A, unauthenticated chat / reno-quote / ai-render return 401 AUTH_REQUIRED immediately
+  const sid = "e1000000000000000000000000000002";
+  const { design } = await store.createHome({
+    name: "Option A Auth Guard Test",
+    market: "SG",
+    lang: "zh-Hans",
+    floorplanId: "sg-hdb-4rm",
+    ownerSid: sid,
+  });
+  const chatRes = await chatPOST(
+    new Request(`http://localhost/api/designs/${design.id}/chat`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        cookie: `kanshan_sid=${sid}`,
+        "x-forwarded-for": "198.51.100.61",
+      },
+      body: JSON.stringify({ message: "帮我设计客厅" }),
+    }),
+    { params: Promise.resolve({ id: design.id }) },
+  );
+  assert.equal(chatRes.status, 401);
 
-    // 3. reno-quote error (0 priced lines / NoVisionModel) refunds quote_audit quota
-    const renoFail = await renoQuotePOST(
-      new Request(`http://localhost/api/designs/${design.id}/reno-quote`, {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          cookie: `kanshan_sid=${sid}`,
-          "x-forwarded-for": "198.51.100.61",
-        },
-        body: JSON.stringify({ text: "just some random text with no priced lines at all" }),
-      }),
-      { params: Promise.resolve({ id: design.id }) },
-    );
-    assert.equal(renoFail.status, 422);
-    assert.equal(getAnonQuotaUsed(sid, "quote_audit"), 0, "Failed reno-quote parse must refund quote_audit quota");
+  const renoFail = await renoQuotePOST(
+    new Request(`http://localhost/api/designs/${design.id}/reno-quote`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        cookie: `kanshan_sid=${sid}`,
+        "x-forwarded-for": "198.51.100.61",
+      },
+      body: JSON.stringify({ text: "just some random text with no priced lines at all" }),
+    }),
+    { params: Promise.resolve({ id: design.id }) },
+  );
+  assert.equal(renoFail.status, 401);
 
-    // 4. ai-render invalid viewport image after quota check refunds render quota
-    const renderFail = await aiRenderPOST(
-      new Request(`http://localhost/api/designs/${design.id}/ai-render`, {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          cookie: `kanshan_sid=${sid}`,
-          "x-forwarded-for": "198.51.100.61",
-        },
-        body: JSON.stringify({
-          kind: "fast_render",
-          roomId: "living",
-          style: "cream_wood",
-          sourceImageDataUrl: "not-a-valid-image",
-        }),
+  const renderFail = await aiRenderPOST(
+    new Request(`http://localhost/api/designs/${design.id}/ai-render`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        cookie: `kanshan_sid=${sid}`,
+        "x-forwarded-for": "198.51.100.61",
+      },
+      body: JSON.stringify({
+        kind: "fast_render",
+        roomId: "living",
+        style: "cream_wood",
+        sourceImageDataUrl: "not-a-valid-image",
       }),
-      { params: Promise.resolve({ id: design.id }) },
-    );
-    assert.equal(renderFail.status, 400);
-    assert.equal(getAnonQuotaUsed(sid, "render"), 0, "Failed ai-render must refund render quota");
-  } finally {
-    if (prevKey !== undefined) process.env.LLM_API_KEY = prevKey;
-    if (prevDeepSeek !== undefined) process.env.DEEPSEEK_API_KEY = prevDeepSeek;
-  }
+    }),
+    { params: Promise.resolve({ id: design.id }) },
+  );
+  assert.equal(renderFail.status, 401);
 
   // 5. Auxiliary IP safety cap prevents infinite cookie rotation
   const capIp = "198.51.100.77";

@@ -1,4 +1,5 @@
-// 家人反馈：分享页凭只读 token 对每件家具 👍/👎 或留一句话。不暴露方案 id，不能改方案本身。
+// 家人反馈：分享页需登录后才可对每件家具 👍/👎 或留一句话。不暴露方案 id，不能改方案本身。
+import { requireUserSession } from "@/lib/auth";
 import { LIMITS, limited } from "@/lib/rateLimit";
 import { loadDesign, resolveShareToken, updateDesign } from "@/lib/home/store";
 import { findItem } from "@/lib/home/catalog";
@@ -9,6 +10,8 @@ import type { ItemFeedback } from "@/lib/home/types";
 const MAX_COMMENTS = 30;
 
 export async function POST(req: Request, ctx: { params: Promise<{ token: string }> }) {
+  const auth = requireUserSession(req, "请先登录后再对分享方案发表投票或留言。", { action: "share_feedback" });
+  if (!auth.ok) return auth.response;
   const token = (await ctx.params).token;
   const blocked = limited([LIMITS.feedback, token]);
   if (blocked) return blocked;

@@ -1,16 +1,18 @@
 // 和智能体对话：SSE 推送工具调用、设计更新和最终回复
-import { enforceAnonQuota, refundAnonQuota } from "@/lib/anonQuota";
+import { requireUserSession } from "@/lib/auth";
 import { LIMITS, clientKey, limited } from "@/lib/rateLimit";
 import { loadDesign, updateDesign } from "@/lib/home/store";
 import { runAgent } from "@/lib/agent/agent";
 import { readBody, BodyTooLarge } from "@/lib/requestBody";
 import { report } from "@/lib/home/budget";
-import { assertDesignAccess, withSessionCookie } from "@/lib/session";
+import { assertDesignAccess } from "@/lib/session";
 import type { AgentEvent } from "@/lib/home/types";
 
 export const maxDuration = 300;
 
 export async function POST(req: Request, ctx: { params: Promise<{ id: string }> }) {
+  const auth = requireUserSession(req, "请先登录后再使用 AI 设计师对话。", { action: "ai_chat" });
+  if (!auth.ok) return auth.response;
   const { id } = await ctx.params;
   const denied = await assertDesignAccess(req, id, "write");
   if (denied) return denied;
@@ -30,10 +32,6 @@ export async function POST(req: Request, ctx: { params: Promise<{ id: string }> 
     return Response.json({ error: "Send a message of 1 to 8000 characters." }, { status: e instanceof BodyTooLarge ? 413 : 400 });
   }
 
-  // L2 匿名免费体验额度：匿名访客赠送 3 轮 AI 设计师对话，第 4 轮起返回 401 AUTH_REQUIRED
-  const quota = enforceAnonQuota(req, "chat");
-  if (!quota.ok) return quota.response;
-
   const enc = new TextEncoder();
   const abort = new AbortController();
   req.signal.addEventListener("abort", () => abort.abort(), { once: true });
@@ -48,10 +46,8 @@ export async function POST(req: Request, ctx: { params: Promise<{ id: string }> 
           open = false;
         }
       };
-      let streamedText = false;
       // 每次设计变化都带上最新预算和检查结果，侧栏实时跟着变
       const send = (e: AgentEvent) => {
-        if (e.type === "delta" || e.type === "text") streamedText = true;
         write(`data: ${JSON.stringify(e.type === "design" ? { ...e, ...report(e.design) } : e)}\n\n`);
       };
       const ping = setInterval(() => write(": keep-alive\n\n"), 10_000);
@@ -62,9 +58,6 @@ export async function POST(req: Request, ctx: { params: Promise<{ id: string }> 
         send({ type: "design", design: next });
         send({ type: "done" });
       } catch (e) {
-        if (quota.sess && !streamedText) {
-          refundAnonQuota(quota.sess.sid, "chat", quota.ip);
-        }
         if (!abort.signal.aborted) send({ type: "error", message: (e as Error).message });
       } finally {
         clearInterval(ping);
@@ -81,7 +74,7 @@ export async function POST(req: Request, ctx: { params: Promise<{ id: string }> 
       abort.abort();
     },
   });
-  const sseRes = new Response(stream, {
+  return new Response(stream, {
     headers: {
       "Content-Type": "text/event-stream; charset=utf-8",
       "Cache-Control": "no-cache, no-transform",
@@ -89,5 +82,4 @@ export async function POST(req: Request, ctx: { params: Promise<{ id: string }> 
       Connection: "keep-alive",
     },
   });
-  return quota.sess ? withSessionCookie(sseRes, quota.sess, req) : sseRes;
 }

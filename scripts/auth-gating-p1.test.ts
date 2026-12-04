@@ -48,7 +48,7 @@ function makeUserCookie(username: string, displayName: string) {
   };
 }
 
-test("P1-1: Migration v16 anon_quotas table & /api/auth/me returns quotas + issues kanshan_sid", async () => {
+test("P1-1: /api/auth/me returns quotas: null under Option A strict auth and does not mint kanshan_sid", async () => {
   const tables = db()
     .prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'anon_quotas'")
     .all() as { name: string }[];
@@ -56,19 +56,16 @@ test("P1-1: Migration v16 anon_quotas table & /api/auth/me returns quotas + issu
 
   const res = await getAuthMe(new Request("http://localhost/api/auth/me"));
   assert.equal(res.status, 200);
-  const setCookie = res.headers.get("set-cookie") ?? "";
-  assert.match(setCookie, /kanshan_sid=/, "Unauthenticated /api/auth/me should issue kanshan_sid");
+  assert.equal(res.headers.get("set-cookie"), null, "Unauthenticated /api/auth/me must not mint kanshan_sid");
   const json = (await res.json()) as {
     user: unknown;
-    quotas: { homes: { limit: number }; chat: { limit: number }; render: { limit: number } };
+    quotas: unknown;
   };
   assert.equal(json.user, null);
-  assert.equal(json.quotas.homes.limit, ANON_QUOTA_LIMITS.homes);
-  assert.equal(json.quotas.chat.limit, ANON_QUOTA_LIMITS.chat);
-  assert.equal(json.quotas.render.limit, ANON_QUOTA_LIMITS.render);
+  assert.equal(json.quotas, null);
 });
 
-test("P1-2.1: Anonymous visitor gets 1 free home; 2nd home & extra plan return 401 AUTH_REQUIRED; logged-in unlimited", async () => {
+test("P1-2.1: Option A blocks ALL unauthenticated home/plan creation with 401 AUTH_REQUIRED; logged-in unlimited", async () => {
   const sid = makeSid("a10000000001");
   const first = await postHome(
     new Request("http://localhost/api/homes", {
@@ -77,35 +74,8 @@ test("P1-2.1: Anonymous visitor gets 1 free home; 2nd home & extra plan return 4
       body: JSON.stringify({ name: "Anon First Home", market: "SG", lang: "zh-Hans", floorplanId: "sg-hdb-4rm" }),
     }),
   );
-  assert.equal(first.status, 200);
-  const firstBody = (await first.json()) as { home: { id: string }; design: { id: string } };
-
-  // 2nd anonymous home -> 401 AUTH_REQUIRED (quotaKey: "homes")
-  const second = await postHome(
-    new Request("http://localhost/api/homes", {
-      method: "POST",
-      headers: { "Content-Type": "application/json", cookie: `kanshan_sid=${sid}` },
-      body: JSON.stringify({ name: "Anon Second Home", market: "SG", lang: "zh-Hans", floorplanId: "sg-hdb-4rm" }),
-    }),
-  );
-  assert.equal(second.status, 401);
-  const secondBody = (await second.json()) as { code: string; quotaKey: string; limit: number; used: number };
-  assert.equal(secondBody.code, "AUTH_REQUIRED");
-  assert.equal(secondBody.quotaKey, "homes");
-  assert.equal(secondBody.limit, 1);
-  assert.equal(secondBody.used, 1);
-
-  // Additional plan inside anonymous home -> 401 AUTH_REQUIRED
-  const extraPlan = await postHomeDesign(
-    new Request(`http://localhost/api/homes/${firstBody.home.id}/designs`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json", cookie: `kanshan_sid=${sid}` },
-      body: JSON.stringify({ lang: "zh-Hans" }),
-    }),
-    { params: Promise.resolve({ id: firstBody.home.id }) },
-  );
-  assert.equal(extraPlan.status, 401);
-  assert.equal(((await extraPlan.json()) as { code: string }).code, "AUTH_REQUIRED");
+  assert.equal(first.status, 401);
+  assert.equal(((await first.json()) as { code: string }).code, "AUTH_REQUIRED");
 
   // Logged-in user can create multiple homes & extra plans freely
   const { cookie } = makeUserCookie("p1_multi_home_user", "Multi Owner");
@@ -118,6 +88,18 @@ test("P1-2.1: Anonymous visitor gets 1 free home; 2nd home & extra plan return 4
   );
   assert.equal(uHome1.status, 200);
   const uHome1Body = (await uHome1.json()) as { home: { id: string } };
+
+  // Unauthenticated extra plan on existing home -> 401 AUTH_REQUIRED
+  const extraPlan = await postHomeDesign(
+    new Request(`http://localhost/api/homes/${uHome1Body.home.id}/designs`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", cookie: `kanshan_sid=${sid}` },
+      body: JSON.stringify({ lang: "zh-Hans" }),
+    }),
+    { params: Promise.resolve({ id: uHome1Body.home.id }) },
+  );
+  assert.equal(extraPlan.status, 401);
+  assert.equal(((await extraPlan.json()) as { code: string }).code, "AUTH_REQUIRED");
 
   const uHome2 = await postHome(
     new Request("http://localhost/api/homes", {
@@ -139,57 +121,30 @@ test("P1-2.1: Anonymous visitor gets 1 free home; 2nd home & extra plan return 4
   assert.equal(uPlan2.status, 200);
 });
 
-test("P1-2.2 & 2.3: Anonymous chat (3), render (1), floorplan (1), quote_audit (1) quotas enforce 401 AUTH_REQUIRED and bypass for logged-in users", async () => {
+test("P1-2.2 & 2.3: Option A blocks unauthenticated chat, render, ai-render, freight-quote, match, floorplan with 401 and allows logged-in users", async () => {
   const sid = makeSid("b20000000001");
+  const { user: u, cookie } = makeUserCookie("p1_quota_bypass", "Quota Bypass User");
   const { design } = await store.createHome({
-    name: "Quota Test Home",
+    name: "Option A Auth Test Home",
     market: "SG",
     lang: "zh-Hans",
     floorplanId: "sg-hdb-4rm",
-    ownerSid: sid,
+    userId: u.id,
   });
 
-  // 1) AI Chat: 3 free successful turns -> 4th returns 401 AUTH_REQUIRED (failed LLM turns refund quota)
-  const origFetch = globalThis.fetch;
-  const origKey = process.env.LLM_API_KEY;
-  process.env.LLM_API_KEY = "sk-test-p1-chat-quota";
-  globalThis.fetch = (async () =>
-    Response.json({
-      choices: [{ message: { role: "assistant", content: "好的，已为您记录客厅设计偏好。" } }],
-    })) as typeof fetch;
-  try {
-    for (let i = 1; i <= 3; i++) {
-      const r = await postChat(
-        new Request(`http://localhost/api/designs/${design.id}/chat`, {
-          method: "POST",
-          headers: { "Content-Type": "application/json", cookie: `kanshan_sid=${sid}` },
-          body: JSON.stringify({ message: `Turn ${i}` }),
-        }),
-        { params: Promise.resolve({ id: design.id }) },
-      );
-      assert.equal(r.status, 200, `Chat turn ${i} should pass`);
-      await r.text(); // drain stream
-    }
-    const chat4 = await postChat(
-      new Request(`http://localhost/api/designs/${design.id}/chat`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json", cookie: `kanshan_sid=${sid}` },
-        body: JSON.stringify({ message: "Turn 4" }),
-      }),
-      { params: Promise.resolve({ id: design.id }) },
-    );
-    assert.equal(chat4.status, 401);
-    const chat4Body = (await chat4.json()) as { code: string; quotaKey: string; limit: number; used: number };
-    assert.equal(chat4Body.code, "AUTH_REQUIRED");
-    assert.equal(chat4Body.quotaKey, "chat");
-    assert.equal(chat4Body.limit, 3);
-    assert.equal(chat4Body.used, 3);
-  } finally {
-    globalThis.fetch = origFetch;
-    process.env.LLM_API_KEY = origKey ?? "";
-  }
+  // Unauthenticated AI chat -> 401
+  const chatUnauth = await postChat(
+    new Request(`http://localhost/api/designs/${design.id}/chat`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", cookie: `kanshan_sid=${sid}` },
+      body: JSON.stringify({ message: "Turn 1" }),
+    }),
+    { params: Promise.resolve({ id: design.id }) },
+  );
+  assert.equal(chatUnauth.status, 401);
+  assert.equal(((await chatUnauth.json()) as { code: string }).code, "AUTH_REQUIRED");
 
-  // 2) Render: 1 free render -> 2nd (ai-render) returns 401 AUTH_REQUIRED
+  // Unauthenticated render & ai-render -> 401
   const r1 = await postRender(
     new Request(`http://localhost/api/designs/${design.id}/renders`, {
       method: "POST",
@@ -198,7 +153,7 @@ test("P1-2.2 & 2.3: Anonymous chat (3), render (1), floorplan (1), quote_audit (
     }),
     { params: Promise.resolve({ id: design.id }) },
   );
-  assert.equal(r1.status, 200);
+  assert.equal(r1.status, 401);
 
   const r2 = await postAiRender(
     new Request(`http://localhost/api/designs/${design.id}/ai-render`, {
@@ -214,12 +169,8 @@ test("P1-2.2 & 2.3: Anonymous chat (3), render (1), floorplan (1), quote_audit (
     { params: Promise.resolve({ id: design.id }) },
   );
   assert.equal(r2.status, 401);
-  const r2Body = (await r2.json()) as { code: string; quotaKey: string; limit: number };
-  assert.equal(r2Body.code, "AUTH_REQUIRED");
-  assert.equal(r2Body.quotaKey, "render");
-  assert.equal(r2Body.limit, 1);
 
-  // 3) Quote audit & match (shared quota = 1): 1st freight-quote succeeds -> 2nd match returns 401
+  // Unauthenticated freight-quote & match -> 401
   const q1 = await postFreightQuote(
     new Request(`http://localhost/api/designs/${design.id}/freight-quote`, {
       method: "POST",
@@ -228,7 +179,7 @@ test("P1-2.2 & 2.3: Anonymous chat (3), render (1), floorplan (1), quote_audit (
     }),
     { params: Promise.resolve({ id: design.id }) },
   );
-  assert.equal(q1.status, 200);
+  assert.equal(q1.status, 401);
 
   const q2 = await postMatch(
     new Request(`http://localhost/api/designs/${design.id}/match`, {
@@ -239,11 +190,8 @@ test("P1-2.2 & 2.3: Anonymous chat (3), render (1), floorplan (1), quote_audit (
     { params: Promise.resolve({ id: design.id }) },
   );
   assert.equal(q2.status, 401);
-  const q2Body = (await q2.json()) as { code: string; quotaKey: string };
-  assert.equal(q2Body.code, "AUTH_REQUIRED");
-  assert.equal(q2Body.quotaKey, "quote_audit");
 
-  // 4) Floorplan import (quota = 1): 1st consumes quota -> 2nd returns 401
+  // Unauthenticated floorplan import -> 401
   const minimalDxf = [
     "0", "SECTION", "2", "HEADER", "9", "$INSUNITS", "70", "4", "0", "ENDSEC",
     "0", "SECTION", "2", "ENTITIES",
@@ -261,29 +209,18 @@ test("P1-2.2 & 2.3: Anonymous chat (3), render (1), floorplan (1), quote_audit (
       body: minimalDxf,
     }),
   );
-  assert.equal(fp1.status, 200);
+  assert.equal(fp1.status, 401);
 
-  const fp2 = await postFloorplanImport(
-    new Request("http://localhost/api/floorplan/import?format=dxf", {
+  // Logged-in user succeeds across all compute/render/import routes
+  const authedRender = await postRender(
+    new Request(`http://localhost/api/designs/${design.id}/renders`, {
       method: "POST",
-      headers: { "Content-Type": "application/octet-stream", cookie: `kanshan_sid=${sid}` },
-      body: minimalDxf,
+      headers: { "Content-Type": "application/json", cookie },
+      body: JSON.stringify({ roomId: "living", quality: "preview" }),
     }),
+    { params: Promise.resolve({ id: design.id }) },
   );
-  assert.equal(fp2.status, 401);
-  assert.equal(((await fp2.json()) as { quotaKey: string }).quotaKey, "floorplan");
-
-  // Snapshot reflects all consumed anonymous quotas cleanly
-  const snap = getAnonQuotasSnapshot(sid);
-  assert.equal(snap.chat.used, 3);
-  assert.equal(snap.chat.remaining, 0);
-  assert.equal(snap.render.used, 1);
-  assert.equal(snap.quote_audit.used, 1);
-  assert.equal(snap.floorplan.used, 1);
-
-  // Claim home and verify logged-in user bypasses quotas
-  const { user: u, cookie } = makeUserCookie("p1_quota_bypass", "Quota Bypass User");
-  store.claimAnonymousHomesForUser(sid, u.id);
+  assert.equal(authedRender.status, 200);
 
   const authedMatch = await postMatch(
     new Request(`http://localhost/api/designs/${design.id}/match`, {
@@ -370,7 +307,7 @@ test("P1-2.4 & P1-3.1: L1 strong gating (share, gallery, accept quote, review, g
     assert.equal(body.code, "AUTH_REQUIRED");
   }
 
-  // L3: Anonymous visitor CAN still edit their own home's non-gallery fields!
+  // Option A: Unauthenticated PATCH on ANY field returns 401 AUTH_REQUIRED!
   const normalEdit = await patchDesign(
     new Request(`http://localhost/api/designs/${design.id}`, {
       method: "PATCH",
@@ -379,7 +316,7 @@ test("P1-2.4 & P1-3.1: L1 strong gating (share, gallery, accept quote, review, g
     }),
     { params: Promise.resolve({ id: design.id }) },
   );
-  assert.equal(normalEdit.status, 200);
+  assert.equal(normalEdit.status, 401);
 
   // Now login & claim -> share generate + revoke, accept quote, review, group start/join/leave all succeed!
   const { user: u, cookie } = makeUserCookie("p1_l1_owner", "L1 Owner");
@@ -394,11 +331,21 @@ test("P1-2.4 & P1-3.1: L1 strong gating (share, gallery, accept quote, review, g
   assert.match(s1.path, /^\/s\/[a-zA-Z0-9_-]+$/);
   const tok1 = s1.path.replace(/^\/s\//, "");
 
-  // L3 regression: unauthenticated family member can submit feedback on shared link!
-  const fbRes = await postShareFeedback(
+  // Option A: share feedback rejects unauthenticated caller (401) and accepts authenticated user (200)
+  const fbUnauth = await postShareFeedback(
     new Request(`http://localhost/api/share/${tok1}/feedback`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ itemId: "SOF-JP-3", vote: "up", comment: "很好看" }),
+    }),
+    { params: Promise.resolve({ token: tok1 }) },
+  );
+  assert.equal(fbUnauth.status, 401);
+
+  const fbRes = await postShareFeedback(
+    new Request(`http://localhost/api/share/${tok1}/feedback`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", cookie },
       body: JSON.stringify({ itemId: "SOF-JP-3", vote: "up", comment: "很好看" }),
     }),
     { params: Promise.resolve({ token: tok1 }) },

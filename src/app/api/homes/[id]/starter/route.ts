@@ -9,11 +9,14 @@ import { findStarterStyle, starterOps, type Occupants } from "@/lib/home/starter
 import { object } from "@/lib/home/importPlan";
 import { readBody } from "@/lib/requestBody";
 import { LANGS, type Lang } from "@/lib/home/types";
+import { requireUserSession } from "@/lib/auth";
 import { assertHomeAccess } from "@/lib/session";
 
 const OCCUPANTS: Occupants[] = ["couple", "family", "solo"];
 
 export async function POST(req: Request, ctx: { params: Promise<{ id: string }> }) {
+  const auth = requireUserSession(req, "请先登录后再生成起步方案。", { action: "starter_design" });
+  if (!auth.ok) return auth.response;
   const homeId = (await ctx.params).id;
   const denied = await assertHomeAccess(req, homeId, "write");
   if (denied) return denied;

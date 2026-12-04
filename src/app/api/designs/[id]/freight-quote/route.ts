@@ -1,12 +1,12 @@
 // 货代 / 集运仓报价与体积核对接口：GET 列表 + 核对结果；POST 解析保存；DELETE 删除。
-import { enforceAnonQuota } from "@/lib/anonQuota";
+import { requireUserSession } from "@/lib/auth";
 import { LIMITS, clientKey, limited } from "@/lib/rateLimit";
 import { loadDesign, updateDesign } from "@/lib/home/store";
 import { BodyTooLarge, readBody } from "@/lib/requestBody";
 import { computeBudget } from "@/lib/home/budget";
 import { reviewFreightQuote } from "@/lib/home/freightQuote";
 import { parseFreightQuote } from "@/lib/home/freightQuoteParse";
-import { assertDesignAccess, withSessionCookie } from "@/lib/session";
+import { assertDesignAccess } from "@/lib/session";
 
 function formatList(d: NonNullable<Awaited<ReturnType<typeof loadDesign>>>) {
   const cbm = computeBudget(d.placements, d.market, d.quotes).cbm;
@@ -23,6 +23,8 @@ export async function GET(req: Request, ctx: { params: Promise<{ id: string }> }
 }
 
 export async function POST(req: Request, ctx: { params: Promise<{ id: string }> }) {
+  const auth = requireUserSession(req, "请先登录后再解析货代报价。", { action: "freight_quote" });
+  if (!auth.ok) return auth.response;
   const id = (await ctx.params).id;
   const denied = await assertDesignAccess(req, id, "write");
   if (denied) return denied;
@@ -38,8 +40,6 @@ export async function POST(req: Request, ctx: { params: Promise<{ id: string }> 
   } catch (e) {
     return Response.json({ error: e instanceof BodyTooLarge ? "Quote text is too large." : (e as Error).message }, { status: e instanceof BodyTooLarge ? 413 : 400 });
   }
-  const quota = enforceAnonQuota(req, "quote_audit");
-  if (!quota.ok) return quota.response;
   const quote = await parseFreightQuote(text);
   if (!quote.lines.length && !quote.quotedCbm) {
     return Response.json({ error: "No priced lines or CBM found. Paste the itemised quote." }, { status: 422 });
@@ -49,11 +49,12 @@ export async function POST(req: Request, ctx: { params: Promise<{ id: string }> 
     return d;
   });
   if (!updated) return Response.json({ error: "not found" }, { status: 404 });
-  const res = Response.json({ quotes: formatList(updated) });
-  return quota.sess ? withSessionCookie(res, quota.sess, req) : res;
+  return Response.json({ quotes: formatList(updated) });
 }
 
 export async function DELETE(req: Request, ctx: { params: Promise<{ id: string }> }) {
+  const auth = requireUserSession(req, "请先登录后再删除货代报价。", { action: "delete_freight_quote" });
+  if (!auth.ok) return auth.response;
   const id = (await ctx.params).id;
   const denied = await assertDesignAccess(req, id, "write");
   if (denied) return denied;

@@ -32,7 +32,7 @@ const COPY = {
     "zh-Hant": "3D 即時漫遊設計，到岸總價透明核算，源頭工廠一鍵直採",
     ja: "3D設計・透明見積・工場直結を一つのワークベンチで",
   },
-  tryDemo: { en: "Try demo home", "zh-Hans": "免登录体验示范屋", "zh-Hant": "免登入體驗示範屋", ja: "ログインなしで試す" },
+  tryDemo: { en: "Browse demo showcase", "zh-Hans": "只读浏览示范屋", "zh-Hant": "唯讀瀏覽示範屋", ja: "デモを見学する" },
   landedTitle: { en: "Transparent Landed Cost", "zh-Hans": "到岸价透明核算", "zh-Hant": "到岸價透明核算", ja: "到着総額の透明試算" },
   landedCheck: { en: "Voltage & doorway dimensions verified", "zh-Hans": "电压与入户尺寸已核对", "zh-Hant": "電壓與入戶尺寸已核對", ja: "電圧・搬入寸法を確認済み" },
   pillar1: { en: "3D Layout & MEP X-Ray", "zh-Hans": "3D 实时摆放与水电透视", "zh-Hant": "3D 即時擺放與水電透視", ja: "3D 配置・設備透視" },
@@ -125,8 +125,8 @@ const COPY = {
     "zh-Hant": "每次點擊自動建立獨立 judge_* 空間 + 專屬登加四房示範屋副本 + 獨立佛山工廠排產單，多位評委並發零衝突",
     ja: "クリックごとに専用 judge_* 空間・登加 HDB デモ複製・専用仏山工場オーダーを発行し、複数審査員の同時利用でも競合しません。",
   },
-  tryDemoPrefix: { en: "Or ", "zh-Hans": "免登录先 ", "zh-Hant": "免登入先 ", ja: "ログインなしで " },
-  tryDemoInline: { en: "explore the SG 4-Room demo home", "zh-Hans": "体验新加坡 4-Room 示范屋", "zh-Hant": "體驗新加坡 4-Room 示範屋", ja: "シンガポール 4-Room デモを体験" },
+  tryDemoPrefix: { en: "Or ", "zh-Hans": "或先只读浏览 ", "zh-Hant": "或先唯讀瀏覽 ", ja: "または先に " },
+  tryDemoInline: { en: "preview the SG 4-Room demo home", "zh-Hans": "新加坡 4-Room 官方示范屋", "zh-Hant": "新加坡 4-Room 官方示範屋", ja: "シンガポール 4-Room 公式デモを見る" },
   factorySwitchLink: {
     en: "Foshan Factory Portal (2B) →",
     "zh-Hans": "佛山合作工厂员工（2B）登录 →",
@@ -180,6 +180,12 @@ const COPY = {
     "zh-Hans": "请登录以查看你的私有方案，登录后将自动返回原页面。",
     "zh-Hant": "請登入以查看你的私有方案，登入後將自動返回原頁面。",
     ja: "非公開プランを表示するにはログインしてください。ログイン後、元のページへ自動的に戻ります。",
+  },
+  authRequiredNotice: {
+    en: "Please sign in before creating, editing, or exporting designs (Zhihu OAuth or 1-Click Judge Sandbox).",
+    "zh-Hans": "请先登录后再创建、编辑或导出方案（支持知乎账号登录或评委一键独立沙盒）。",
+    "zh-Hant": "請先登入後再建立、編輯或匯出方案（支援知乎帳號登入或評委一鍵獨立沙盒）。",
+    ja: "作成・編集・出力を行うにはログインしてください（知乎 OAuth またはワンクリック審査員サンドボックス）。",
   },
   judgeUpgradeZhihu: {
     en: "Bind Zhihu account to keep sandbox designs permanently",
@@ -464,7 +470,9 @@ export default function LoginPage({
         ? zhihuErrorText
         : initialReason === "private"
           ? c("privatePlanNotice")
-          : "");
+          : initialReason === "auth_required"
+            ? c("authRequiredNotice")
+            : "");
 
   return (
     <div className="login-page">

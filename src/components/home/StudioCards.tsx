@@ -19,7 +19,7 @@ function realseeUrl(value: string): string | null {
   return null;
 }
 
-export function HomeVr({ designId, t }: { designId: string; t: (key: keyof typeof T) => string }) {
+export function HomeVr({ designId, t, locked = false }: { designId: string; t: (key: keyof typeof T) => string; locked?: boolean }) {
   const key = `kanshan-home-vr:${designId}`;
   const [url, setUrl] = useState(() => {
     try {
@@ -52,6 +52,7 @@ export function HomeVr({ designId, t }: { designId: string; t: (key: keyof typeo
           className="home-vr-form"
           onSubmit={(event) => {
             event.preventDefault();
+            if (locked) return;
             const form = event.currentTarget;
             const input = String(new FormData(form).get("vr")).trim();
             const link = realseeUrl(input);
@@ -63,10 +64,10 @@ export function HomeVr({ designId, t }: { designId: string; t: (key: keyof typeo
           }}
         >
           <label htmlFor="home-vr-url">{t("vrShareLink")}</label>
-          <input key={url ?? ""} id="home-vr-url" name="vr" type="url" defaultValue={url ?? ""} placeholder="https://realsee.cn/…" required maxLength={2048} />
+          <input key={url ?? ""} id="home-vr-url" name="vr" type="url" defaultValue={url ?? ""} placeholder="https://realsee.cn/…" required maxLength={2048} disabled={locked} />
           <div className="home-vr-actions">
-            <button className="btn small-btn primary">{t("vrSave")}</button>
-            {url && <button className="btn small-btn" type="button" onClick={() => save(null)}>{t("vrRemove")}</button>}
+            <button className="btn small-btn primary" disabled={locked}>{t("vrSave")}</button>
+            {url && <button className="btn small-btn" type="button" disabled={locked} onClick={() => save(null)}>{t("vrRemove")}</button>}
           </div>
           {error && <div className="error" role="alert">{t(error)}</div>}
         </form>
@@ -78,8 +79,8 @@ export function HomeVr({ designId, t }: { designId: string; t: (key: keyof typeo
 type VariantInfo = { mode: "save" | "premium"; totalLocal: number; currency: string; swaps: { uid: string }[] };
 
 /** 省钱版 / 当前 / 品质版 三栏对比，一键采用（支持按房间范围过滤） */
-export function ComparePlans(props: { designId: string; version: string; rooms?: string[]; roomNames?: string[]; t: (k: keyof typeof T) => string; lang: Lang; currency: string; onApply: (s: State) => void }) {
-  const { t, rooms, roomNames } = props;
+export function ComparePlans(props: { designId: string; version: string; rooms?: string[]; roomNames?: string[]; t: (k: keyof typeof T) => string; lang: Lang; currency: string; locked?: boolean; onApply: (s: State) => void }) {
+  const { t, rooms, roomNames, locked = false } = props;
   const roomsKey = rooms?.length ? rooms.join(",") : "";
   const [data, setData] = useState<{ current: number; variants: VariantInfo[]; localAdvice?: LocalAdvice[] } | null>(null);
   const [busy, setBusy] = useState(false);
@@ -100,6 +101,7 @@ export function ComparePlans(props: { designId: string; version: string; rooms?:
   const prem = data.variants.find((v) => v.mode === "premium");
   const cur = save?.currency ?? "";
   const applyVariant = async (payload: { mode: "save" | "premium" | "fit"; target?: number }) => {
+    if (locked) return;
     setBusy(true);
     try {
       const r = await fetch(`/api/designs/${props.designId}/variants`, {
@@ -126,7 +128,7 @@ export function ComparePlans(props: { designId: string; version: string; rooms?:
             </span>
             <button
               className="btn-pill ghost small"
-              disabled={busy}
+              disabled={locked || busy}
               onClick={() => void applyVariant({ mode: v.mode })}
             >
               {t("apply")}
@@ -153,6 +155,7 @@ export function ComparePlans(props: { designId: string; version: string; rooms?:
       </div>
       <form className="fit-row" onSubmit={async (e) => {
         e.preventDefault();
+        if (locked) return;
         const n = Number(target);
         if (!(n > 0)) return;
         setBusy(true);
@@ -163,15 +166,15 @@ export function ComparePlans(props: { designId: string; version: string; rooms?:
         setBusy(false);
       }}>
         <span className="muted small">{t("fitBudget")}</span>
-        <input type="number" min={1} inputMode="decimal" value={target} onChange={(e) => setTarget(e.target.value)} placeholder={props.currency} aria-label={t("fitBudget")} />
-        <button className="btn-pill ghost small" disabled={busy || !(Number(target) > 0)}>{t("fitGo")}</button>
+        <input type="number" min={1} inputMode="decimal" value={target} disabled={locked} onChange={(e) => setTarget(e.target.value)} placeholder={props.currency} aria-label={t("fitBudget")} />
+        <button className="btn-pill ghost small" disabled={locked || busy || !(Number(target) > 0)}>{t("fitGo")}</button>
       </form>
       {fit && (
         <div className="fit-result small">
           <b>{props.currency} {Math.round(fit.totalLocal).toLocaleString("en")}</b> · {fit.swaps.length} {t("swapsN")}
           {!fit.reached && <p className="muted tiny">{t("notReached")}</p>}
           {fit.swaps.length > 0 && (
-            <button type="button" className="btn-pill primary small" disabled={busy} onClick={() => void applyVariant({ mode: "fit", target: fit.target })}>{t("apply")}</button>
+            <button type="button" className="btn-pill primary small" disabled={locked || busy} onClick={() => void applyVariant({ mode: "fit", target: fit.target })}>{t("apply")}</button>
           )}
         </div>
       )}
@@ -193,7 +196,7 @@ export function ComparePlans(props: { designId: string; version: string; rooms?:
 }
 
 /** 入户门 / 电梯尺寸：大件能不能送进屋（跟随尺寸单位） */
-export function AccessCard({ design, t, units, onChange }: { design: Design; t: (k: keyof typeof T) => string; units: Units; onChange: (a: Partial<Access>) => void }) {
+export function AccessCard({ design, t, units, locked = false, onChange }: { design: Design; t: (k: keyof typeof T) => string; units: Units; locked?: boolean; onChange: (a: Partial<Access>) => void }) {
   const a = { ...DEFAULT_ACCESS, ...design.access };
   const range = inputRange(units);
   const field = (k: "doorW" | "liftDoorW" | "liftDepth", label: string) => (
@@ -205,9 +208,11 @@ export function AccessCard({ design, t, units, onChange }: { design: Design; t: 
           min={range.min}
           max={range.max}
           step={range.step}
+          disabled={locked}
           defaultValue={inputOf(a[k], units)}
           key={`${design.id}-${k}-${a[k]}-${units}`}
           onBlur={(e) => {
+            if (locked) return;
             const v = Math.round(metresFrom(Number(e.target.value), units) * 100) / 100;
             if (v && Math.abs(v - a[k]) > 0.005) onChange({ [k]: v });
           }}

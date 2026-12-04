@@ -189,6 +189,22 @@ export function resolveAuthSession(req: Request): AuthUser | null {
   return resolveAuthToken(authTokenFromCookieHeader(req.headers.get("cookie")));
 }
 
+/** 统一 C 端严格登录态校验：未登录直接返回 401 AUTH_REQUIRED。 */
+export function requireUserSession(
+  req: Request,
+  message = "请先登录后再执行此操作。",
+  meta?: {
+    action?: string;
+    tab?: "owner" | "factory";
+  },
+): { ok: true; user: AuthUser } | { ok: false; response: Response } {
+  const user = resolveAuthSession(req);
+  if (!user) {
+    return { ok: false, response: authRequiredResponse(message, meta) };
+  }
+  return { ok: true, user };
+}
+
 export function deleteAuthSession(token: string | null | undefined): void {
   if (!token || !TOKEN_RE.test(token)) return;
   db().prepare("DELETE FROM auth_sessions WHERE token = ?").run(token);

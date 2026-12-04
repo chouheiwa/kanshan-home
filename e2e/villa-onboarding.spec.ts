@@ -1,5 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 import { trackPageErrors } from "./helpers";
+import { loginAsOwnerSandbox } from "./helpers/auth";
 
 async function assertZeroOverflow(page: Page, label: string) {
   const diff = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
@@ -9,6 +10,7 @@ async function assertZeroOverflow(page: Page, label: string) {
 test("Villa Stage A E2E: /homes/new building type selector -> 3 Villa/Ikkodate templates -> per-floor upload UI -> responsive 1440/1280/390 -> create 3F Japan Ikkodate", async ({ page }) => {
   const errors = trackPageErrors(page);
 
+  await loginAsOwnerSandbox(page);
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto("/homes/new");
   await expect(page.getByTestId("building-type-selector")).toBeVisible();

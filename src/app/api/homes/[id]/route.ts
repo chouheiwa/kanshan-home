@@ -6,6 +6,7 @@ import { mergeAccess } from "@/lib/home/access";
 import { readBody } from "@/lib/requestBody";
 import { estateProject } from "@/lib/home/estates";
 import { findEstate } from "@/lib/home/estateStore";
+import { requireUserSession } from "@/lib/auth";
 import { assertHomeAccess } from "@/lib/session";
 
 export async function GET(req: Request, ctx: { params: Promise<{ id: string }> }) {
@@ -19,6 +20,8 @@ export async function GET(req: Request, ctx: { params: Promise<{ id: string }> }
 
 /** 改房屋名、目的地、送货尺寸；会同步到这间屋的所有方案。户型和水电点位经方案接口修改。 */
 export async function PATCH(req: Request, ctx: { params: Promise<{ id: string }> }) {
+  const auth = requireUserSession(req, "请先登录后再修改房屋信息。", { action: "update_home" });
+  if (!auth.ok) return auth.response;
   const id = (await ctx.params).id;
   const denied = await assertHomeAccess(req, id, "write");
   if (denied) return denied;
@@ -52,6 +55,8 @@ export async function PATCH(req: Request, ctx: { params: Promise<{ id: string }>
 }
 
 export async function DELETE(req: Request, ctx: { params: Promise<{ id: string }> }) {
+  const auth = requireUserSession(req, "请先登录后再删除房屋。", { action: "delete_home" });
+  if (!auth.ok) return auth.response;
   const id = (await ctx.params).id;
   const denied = await assertHomeAccess(req, id, "write");
   if (denied) return denied;

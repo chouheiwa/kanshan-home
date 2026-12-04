@@ -926,6 +926,7 @@ export function OpeningsLevelsPanel({
                       <span>{COPY.vendorTotal[lang]}</span>
                       <input
                         type="number"
+                        disabled={locked}
                         placeholder={String(bom.totalCny)}
                         value={vendorTotalInput}
                         onChange={(e) => setVendorTotalInput(e.target.value)}
@@ -935,6 +936,7 @@ export function OpeningsLevelsPanel({
                       <span>{COPY.vendorUnit[lang]}</span>
                       <input
                         type="number"
+                        disabled={locked}
                         placeholder="680"
                         value={vendorUnitInput}
                         onChange={(e) => setVendorUnitInput(e.target.value)}

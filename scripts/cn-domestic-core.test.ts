@@ -16,6 +16,7 @@ process.env.RATE_LIMIT = "0";
 
 import assert from "node:assert/strict";
 import test from "node:test";
+import { AUTH_COOKIE, createAuthSession, createIsolatedJudgeUser } from "../src/lib/auth";
 import { POST as createHomeApi } from "../src/app/api/homes/route";
 import { advisoriesForMarket, ADVISORIES } from "../src/lib/home/advisory";
 import { anchorsForMarket } from "../src/lib/home/anchors";
@@ -462,10 +463,12 @@ test("5. villa-cn-courtyard-3f (B1+1F+2F · 255m²) has 0 2D/3D collisions on ev
 });
 
 test("6. POST /api/homes persists renovationStatus & climateZone cleanly + overseas SG/JP/HK/MO regression check", async () => {
+  const { user } = createIsolatedJudgeUser();
+  const cookie = `${AUTH_COOKIE}=${createAuthSession(user.id).token}`;
   const res = await createHomeApi(
     new Request("http://localhost/api/homes", {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: { "Content-Type": "application/json", cookie },
       body: JSON.stringify({
         name: "杭州未来科技城 143㎡ 精装微改",
         market: "CN",

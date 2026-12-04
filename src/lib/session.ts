@@ -6,7 +6,7 @@
 // - 匿名访客（未登录）拥有自己 owner_sid 且 user_id IS NULL 的房屋；
 // - 公网开启 SANDBOX_MODE=1 / PUBLIC_ISOLATION=1 后，无归属的非示范房屋默认对外隐藏。
 import crypto from "node:crypto";
-import { resolveAuthSession } from "./auth";
+import { authRequiredResponse, resolveAuthSession } from "./auth";
 import { loadDesign, loadHome } from "./home/store";
 
 export const SESSION_COOKIE = "kanshan_sid";
@@ -61,14 +61,18 @@ export function withSessionCookie(res: Response, sess: { sid: string; isNew: boo
 }
 
 /**
- * 校验对指定房屋的访问权限：
- * - 官方示范屋写操作始终返回 403；
- * - 已绑定 user_id 的私有房屋始终严格隔离（仅本人可访问）；
- * - 已登录用户不可通过 owner_sid 访问未认领匿名房屋（阻断公用浏览器换号串户）；
- * - 沙盒模式（SANDBOX_MODE=1 / PUBLIC_ISOLATION=1）下严格隔离所有匿名访客与无归属房屋。
- * 返回 null 表示放行（含房屋不存在时由路由返回正常 404）；否则直接返回 403/404 响应。
+ * 校验对指定房屋的访问权限（Option A 严格登录态防御）：
+ * - 任何写/克隆操作（write / clone）必须已登录，否则直接返回 401 AUTH_REQUIRED；
+ * - 官方示范屋（isDemo=true）对所有人只读可见（read），登录后可克隆（clone），写/删始终返回 403；
+ * - 私有非示范房屋仅归属其已登录的 user_id，彻底移除匿名 owner_sid / 无归属 fail-open 放行分支。
+ * 返回 null 表示放行（含房屋不存在时由路由返回正常 404）；否则直接返回 401/403/404 响应。
  */
 export async function assertHomeAccess(req: Request, homeId: string, mode: "read" | "write" | "clone"): Promise<Response | null> {
+  const authUser = resolveAuthSession(req);
+  if ((mode === "write" || mode === "clone") && !authUser) {
+    return authRequiredResponse("请先登录后再执行此操作。");
+  }
+
   const home = await loadHome(homeId);
   if (!home) return null;
   if (home.isDemo) {
@@ -78,49 +82,31 @@ export async function assertHomeAccess(req: Request, homeId: string, mode: "read
     return null;
   }
 
-  const sandbox = sandboxEnabled();
-  const authUser = resolveAuthSession(req);
-  const sid = readSessionId(req);
-
-  // 已绑定登录账号的私有房屋：无论是否开启沙盒模式，均仅归属该 user.id
-  if (home.userId) {
-    if (authUser && authUser.id === home.userId) return null;
-    return Response.json({ error: "not found" }, { status: 404 });
-  }
-
-  // 未绑定账号的匿名私有房屋：
-  // 1) 当请求已登录时，不再放行匿名 owner_sid 房屋，彻底杜绝公用电脑换号串户；
-  // 2) 未登录时仅放行 owner_sid === sid（本地非沙盒且未带 sid 的单测/旧脚本保持兼容）。
-  if (home.ownerSid) {
-    if (authUser) {
-      return Response.json({ error: "not found" }, { status: 404 });
-    }
-    if (sid && home.ownerSid === sid) return null;
-    if (sandbox || sid) {
-      return Response.json({ error: "not found" }, { status: 404 });
-    }
+  // 非示范私有房屋：仅允许归属该 user_id 的已登录用户访问
+  if (home.userId && authUser && authUser.id === home.userId) {
     return null;
   }
-
-  // 沙盒模式下无归属的非示范房屋默认对外隐藏，防止意外越权访问内部演示数据
-  if (sandbox) {
-    return Response.json({ error: "not found" }, { status: 404 });
-  }
-  return null;
+  return Response.json({ error: "not found" }, { status: 404 });
 }
 
 /** 校验对指定方案的访问权限（通过反查所属房屋实现）。 */
 export async function assertDesignAccess(req: Request, designId: string, mode: "read" | "write"): Promise<Response | null> {
+  if (mode === "write" && !resolveAuthSession(req)) {
+    return authRequiredResponse("请先登录后再执行此操作。");
+  }
   const d = await loadDesign(designId);
-  if (!d || !d.homeId) return null;
+  if (!d) return null;
+  if (!d.homeId) {
+    return Response.json({ error: "not found" }, { status: 404 });
+  }
   return assertHomeAccess(req, d.homeId, mode);
 }
 
 /**
  * 供私有页面（/h/[id] 与 /d/[id]）在 SSR 阶段区分：
- * - "ok"：允许访问；
- * - "login_required"：资源真实存在且已绑定某账号 user_id（非示范屋），但当前请求未登录 -> 引导跳转 /login?next=...；
- * - "missing"：不存在、已登录但非本人私有、或沙盒跨访客越权 -> 展示 404 / missing 防止枚举。
+ * - "ok"：允许访问（官方示范屋或已登录本人私有屋）；
+ * - "login_required"：非示范私有房屋且当前未登录 -> 引导跳转 /login?next=...；
+ * - "missing"：不存在或已登录但非本人私有 -> 展示 404 / missing 防止枚举。
  */
 export async function classifyHomePageAccess(req: Request, homeId: string): Promise<"ok" | "missing" | "login_required"> {
   const home = await loadHome(homeId);
@@ -128,27 +114,14 @@ export async function classifyHomePageAccess(req: Request, homeId: string): Prom
   if (home.isDemo) return "ok";
 
   const authUser = resolveAuthSession(req);
-  const sid = readSessionId(req);
-
-  if (home.userId) {
-    if (authUser && authUser.id === home.userId) return "ok";
-    if (!authUser) return "login_required";
-    return "missing";
-  }
-
-  if (home.ownerSid) {
-    if (authUser) return "missing";
-    if (sid && home.ownerSid === sid) return "ok";
-    if (sandboxEnabled() || sid) return "missing";
-    return "ok";
-  }
-
-  return sandboxEnabled() ? "missing" : "ok";
+  if (!authUser) return "login_required";
+  if (home.userId && authUser.id === home.userId) return "ok";
+  return "missing";
 }
 
 export async function classifyDesignPageAccess(req: Request, designId: string): Promise<"ok" | "missing" | "login_required"> {
   const d = await loadDesign(designId);
   if (!d) return "missing";
-  if (!d.homeId) return sandboxEnabled() ? "missing" : "ok";
+  if (!d.homeId) return resolveAuthSession(req) ? "missing" : "login_required";
   return classifyHomePageAccess(req, d.homeId);
 }

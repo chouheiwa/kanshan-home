@@ -2,6 +2,7 @@
 
 // 水电自动设计面板：强弱电电路 + 水路自动走管 + 地暖盘管 + 墙面展开图 + 3D 透视联动。所有数字来自纯计算引擎。
 import { useEffect, useMemo, useState } from "react";
+import { useAuth } from "@/components/auth/AuthProvider";
 import { electricalPlan, type Circuit } from "@/lib/home/electric/plan";
 import { CLASS_COLOUR, CLASS_LABEL, DEVICE_LABEL, tr, type CircuitClass } from "@/lib/home/electric/labels";
 import { COPPER_RHO, DROP_LIMIT, SIMULTANEITY } from "@/lib/home/electric/settings";
@@ -247,6 +248,8 @@ export function ElectricalPanel({
   routingModeOverride: propRoutingMode,
   onChangeRoutingMode,
 }: Props) {
+  const { user, openAuthModal } = useAuth();
+  const isGuest = !user;
   const t = (x: I18n) => x[lang];
   const [subTab, setSubTab] = useState<MepSubTab>(initialTab ?? "electric");
   useEffect(() => { if (initialTab) setSubTab(initialTab); }, [initialTab]);
@@ -272,6 +275,14 @@ export function ElectricalPanel({
   useEffect(() => { setLocalRoutingOverride(null); }, [design.id, design.electric?.routingMode]);
 
   const handleSelectMepRegion = (next: MepRegionCode) => {
+    if (isGuest) {
+      openAuthModal({
+        actionLabel: "切换水电地区规范",
+        reason: "当前为未登录只读预览，请先登录后再切换 5 地水电规范标准。",
+      });
+      return;
+    }
+    if (locked) return;
     const nextOverride = next === homeDefaultRegion && !design.electric?.mepStandard ? null : next;
     if (onChangeMepRegion) onChangeMepRegion(nextOverride);
     else setLocalRegionOverride(nextOverride);
@@ -351,14 +362,20 @@ export function ElectricalPanel({
   };
 
   const handleChangeRoutingMode = async (mode: RoutingMode) => {
+    if (isGuest) {
+      openAuthModal({
+        actionLabel: "切换水电走线工艺",
+        reason: "当前为未登录只读预览，请先登录后再切换水电走线工艺。",
+      });
+      return;
+    }
+    if (locked) return;
     if (onChangeRoutingMode) onChangeRoutingMode(mode);
     else setLocalRoutingOverride(mode);
-    if (!locked) {
-      const ok = await onSave({ routingMode: mode });
-      if (!ok) {
-        if (onChangeRoutingMode) onChangeRoutingMode(null);
-        else setLocalRoutingOverride(null);
-      }
+    const ok = await onSave({ routingMode: mode });
+    if (!ok) {
+      if (onChangeRoutingMode) onChangeRoutingMode(null);
+      else setLocalRoutingOverride(null);
     }
   };
 
@@ -416,6 +433,7 @@ export function ElectricalPanel({
                   type="button"
                   className={`mep-region-btn${active ? " on" : ""}`}
                   aria-pressed={active}
+                  disabled={!isGuest && locked}
                   data-testid={`mep-region-${reg}`}
                   onClick={() => handleSelectMepRegion(reg)}
                 >
@@ -526,6 +544,7 @@ export function ElectricalPanel({
                 type="button"
                 className={`mep-mode-btn${plan.settings.routingMode === mode ? " on" : ""}`}
                 aria-pressed={plan.settings.routingMode === mode}
+                disabled={!isGuest && locked}
                 onClick={() => void handleChangeRoutingMode(mode)}
               >
                 {t(ROUTING_MODE_LABEL[mode])}
@@ -1117,7 +1136,16 @@ export function ElectricalPanel({
               <button
                 type="button"
                 className="btn-pill ghost small"
+                disabled={!isGuest && locked}
                 onClick={() => {
+                  if (isGuest) {
+                    openAuthModal({
+                      actionLabel: t(C.downloadCsv),
+                      reason: "请先登录后再导出水电工程量 BOM 清单 CSV。",
+                    });
+                    return;
+                  }
+                  if (locked) return;
                   const blob = new Blob([mepBomToCsv(mepBom, lang)], { type: "text/csv;charset=utf-8" });
                   const url = URL.createObjectURL(blob);
                   const a = document.createElement("a");

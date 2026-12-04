@@ -10,6 +10,7 @@ process.env.KANSHAN_DB = ":memory:";
 
 import assert from "node:assert/strict";
 import test from "node:test";
+import { AUTH_COOKIE, createAuthSession, createIsolatedJudgeUser } from "../src/lib/auth";
 import { POST as createHomeApi } from "../src/app/api/homes/route";
 import { PATCH as patchDesignApi } from "../src/app/api/designs/[id]/route";
 import { findItem } from "../src/lib/home/catalog";
@@ -243,17 +244,20 @@ test("Villa Stage A: mergeLevelsSettings preserves doors, multi-level stairSpec,
   assert.ok((switched.levels.find((l) => l.levelIndex === 1)?.doors?.length ?? 0) >= 4, "2F doors preserved");
 
   // Full PATCH /api/designs/[id] & undo/redo restore round-trip through SQLite
+  const { user: villaU } = createIsolatedJudgeUser();
+  const villaCookie = `${AUTH_COOKIE}=${createAuthSession(villaU.id).token}`;
   const { design } = await store.createHome({
     name: "SG Townhouse Roundtrip",
     market: "SG",
     lang: "zh-Hans",
     floorplanId: "villa-sg-gba-townhouse-3f",
     villaTemplateId: "villa-sg-gba-townhouse-3f",
+    userId: villaU.id,
   });
   const patchRes = await patchDesignApi(
     new Request(`http://localhost/api/designs/${design.id}`, {
       method: "PATCH",
-      headers: { "Content-Type": "application/json" },
+      headers: { "Content-Type": "application/json", cookie: villaCookie },
       body: JSON.stringify({
         levels: { ...design.levels, activeLevelIndex: -1, viewMode: "exploded" },
       }),
@@ -272,7 +276,7 @@ test("Villa Stage A: mergeLevelsSettings preserves doors, multi-level stairSpec,
   const restoreRes = await patchDesignApi(
     new Request(`http://localhost/api/designs/${design.id}`, {
       method: "PATCH",
-      headers: { "Content-Type": "application/json" },
+      headers: { "Content-Type": "application/json", cookie: villaCookie },
       body: JSON.stringify({
         restore: {
           fullSnapshot: true,
@@ -384,11 +388,13 @@ test("Villa Stage A: Villa & Japanese Ikkodate anti-pitfall rules trigger accura
 });
 
 test("Villa Stage A: POST /api/homes creates full 3-floor Japanese Ikkodate & custom per-floor villa atomically", async () => {
+  const { user: apiU } = createIsolatedJudgeUser();
+  const apiCookie = `${AUTH_COOKIE}=${createAuthSession(apiU.id).token}`;
   // 1. Built-in villaTemplateId
   const res = await createHomeApi(
     new Request("http://localhost/api/homes", {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: { "Content-Type": "application/json", cookie: apiCookie },
       body: JSON.stringify({
         name: "世田谷三层木造一户建",
         market: "JP",
@@ -419,7 +425,7 @@ test("Villa Stage A: POST /api/homes creates full 3-floor Japanese Ikkodate & cu
   const customRes = await createHomeApi(
     new Request("http://localhost/api/homes", {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: { "Content-Type": "application/json", cookie: apiCookie },
       body: JSON.stringify({
         name: "自建双层独栋",
         market: "US",

@@ -1365,6 +1365,7 @@ export function UtilityEditor({
   initial,
   initialKind,
   lang,
+  locked = false,
   onSave,
   design,
   catalog,
@@ -1373,6 +1374,7 @@ export function UtilityEditor({
   initial: UtilityPoint[];
   initialKind?: UtilityPoint["kind"];
   lang: Lang;
+  locked?: boolean;
   onSave: (points: UtilityPoint[]) => Promise<boolean>;
   design?: Design;
   catalog?: Map<string, CatalogItem>;
@@ -1423,7 +1425,7 @@ export function UtilityEditor({
     <section className="utility-editor">
       <div className="plan-toolbar">
         <p>{t("source")}</p>
-        <select aria-label={t("pointType")} value={kind} onChange={(e) => setKind(e.target.value as UtilityPoint["kind"])}>
+        <select aria-label={t("pointType")} value={kind} disabled={locked} onChange={(e) => setKind(e.target.value as UtilityPoint["kind"])}>
           {UTILITY_KINDS.map((k) => <option key={k} value={k}>{t(k)}</option>)}
         </select>
       </div>
@@ -1457,8 +1459,8 @@ export function UtilityEditor({
           </div>
         )}
       </div>
-      <PlanDiagram fp={fp} lang={lang} points={points} onPick={(p) => {
-        if (status === "saving") return;
+      <PlanDiagram fp={fp} lang={lang} points={points} onPick={locked ? undefined : (p) => {
+        if (locked || status === "saving") return;
         const inside = fp.rooms.some((r) => pointInPolygon(p, r.polygon));
         if (!inside && !(kind === "ac_outdoor" && nearExterior(p))) return;
         const singleOrigin = kind === "panel" || kind === "supply" || kind === "network" || kind === "ufh_manifold";
@@ -1474,9 +1476,10 @@ export function UtilityEditor({
         <span>◎ {t("riserBadge")}</span>
       </div>
       <div className="plan-toolbar">
-        <button className="btn small-btn" disabled={!points.length || status === "saving"} onClick={() => change(points.slice(0, -1))}>{t("undo")}</button>
-        <button className="btn small-btn" disabled={!points.length || status === "saving"} onClick={() => change([])}>{t("clear")}</button>
-        <button className="btn small-btn primary" disabled={status === "saving"} onClick={async () => {
+        <button className="btn small-btn" disabled={locked || !points.length || status === "saving"} onClick={() => change(points.slice(0, -1))}>{t("undo")}</button>
+        <button className="btn small-btn" disabled={locked || !points.length || status === "saving"} onClick={() => change([])}>{t("clear")}</button>
+        <button className="btn small-btn primary" disabled={locked || status === "saving"} onClick={async () => {
+          if (locked) return;
           setStatus("saving");
           setStatus(await onSave(points) ? "saved" : "failed");
         }}>{t("save")}</button>

@@ -6,6 +6,7 @@ import { autoPlace } from "@/lib/home/layout";
 import { report } from "@/lib/home/budget";
 import { object } from "@/lib/home/importPlan";
 import { readBody } from "@/lib/requestBody";
+import { requireUserSession } from "@/lib/auth";
 import { assertDesignAccess } from "@/lib/session";
 import type { Room } from "@/lib/home/types";
 
@@ -14,6 +15,8 @@ const ROOM_FOR: Record<string, Room["kind"][]> = {
 };
 
 export async function POST(req: Request, ctx: { params: Promise<{ id: string }> }) {
+  const auth = requireUserSession(req, "请先登录后再向方案中添加家具。", { action: "place_item" });
+  if (!auth.ok) return auth.response;
   const id = (await ctx.params).id;
   const denied = await assertDesignAccess(req, id, "write");
   if (denied) return denied;

@@ -13,30 +13,29 @@ import { estateLayout, findEstate } from "@/lib/home/estateStore";
 import { isUnits } from "@/lib/home/units";
 import { normNorth } from "@/lib/home/north";
 import { hasHousehold, mergeHousehold } from "@/lib/home/household";
-import { enforceAnonQuota, refundAnonQuota } from "@/lib/anonQuota";
-import { resolveAuthSession } from "@/lib/auth";
+import { requireUserSession, resolveAuthSession } from "@/lib/auth";
 import { findVillaTemplate, mergeLevelsSettings, type LevelsSettings } from "@/lib/home/levels";
-import { readSessionId, sandboxEnabled, sessionFrom, withSessionCookie } from "@/lib/session";
+import { readSessionId, sandboxEnabled } from "@/lib/session";
 
-/** 我的房屋：每间屋连同方案摘要。已登录用户只返回自己名下与官方示范屋（不再放行残留匿名 owner_sid），未登录访客按 kanshan_sid 隔离并附带官方示范屋。 */
+/** 我的房屋：每间屋连同方案摘要。已登录用户返回自己名下与官方示范屋；未登录访客仅返回官方只读示范屋（isDemo = 1）。 */
 export async function GET(req: Request) {
   const sandbox = sandboxEnabled();
   const authUser = resolveAuthSession(req);
-  const sess = authUser ? null : sessionFrom(req);
   const homes = await listHomes(
     authUser
-      ? { userId: authUser.id, includeDemo: true, includeUnowned: !sandbox }
-      : { ownerSid: sess!.sid, includeDemo: true, includeUnowned: !sandbox },
+      ? { userId: authUser.id, includeDemo: true, includeUnowned: false }
+      : { demoOnly: true },
   );
   const byHome = await homeDesignsBatch(homes.map((h) => h.id));
   const out = homes.map((h) => homeSummary(h, byHome.get(h.id) ?? []));
   out.sort((a, b) => (a.isDemo ? 1 : 0) - (b.isDemo ? 1 : 0) || b.updatedAt - a.updatedAt);
-  const res = Response.json({ homes: out, sandbox }, { headers: { "Cache-Control": "no-store" } });
-  return sess ? withSessionCookie(res, sess, req) : res;
+  return Response.json({ homes: out, sandbox }, { headers: { "Cache-Control": "no-store" } });
 }
 
 /** 新增房屋（同时建第一个方案）：{ name, market, lang, floorplanId | importedFloorplan, access } */
 export async function POST(req: Request) {
+  const auth = requireUserSession(req, "请先登录后再创建房屋与设计方案。", { action: "create_home" });
+  if (!auth.ok) return auth.response;
   const blocked = limited([LIMITS.create, clientKey(req)]);
   if (blocked) return blocked;
   let input: Record<string, unknown>;
@@ -100,32 +99,21 @@ export async function POST(req: Request) {
   // 没选楼盘（或选的是内置示意户型）：户型 id 必须是内置的
   if (!importedFloorplan && effectiveFloorplanId !== null && (typeof effectiveFloorplanId !== "string" || !listFloorplans().some((f) => f.id === effectiveFloorplanId)))
     return Response.json({ error: "unknown floor plan" }, { status: 400 });
-  const quota = enforceAnonQuota(req, "homes");
-  if (!quota.ok) return quota.response;
-  const authUser = quota.user;
-  const sess = quota.sess;
-  const ownerSid = authUser ? (readSessionId(req) ?? undefined) : sess!.sid;
-  let created;
-  try {
-    created = await createHome({
-      name: name.slice(0, 60), market: market.toUpperCase(), lang: lang as Lang,
-      floorplanId: effectiveFloorplanId, importedFloorplan, access,
-      title: typeof title === "string" ? title.slice(0, 60) : undefined,
-      moveIn: validDate(input.moveIn) ? input.moveIn : estate ? suggestedMoveIn(estate) : undefined, project, estateId: estate?.id,
-      units: isUnits(input.units) ? input.units : undefined,
-      north: normNorth(input.north),
-      household: household && hasHousehold(household) ? household : undefined,
-      renovationStatus,
-      climateZone,
-      ownerSid,
-      userId: authUser?.id,
-      ...(matchedVilla && !initialLevels ? { villaTemplateId: matchedVilla.id } : {}),
-      ...(initialLevels ? { initialLevels } : {}),
-    });
-  } catch (err) {
-    if (quota.sess) refundAnonQuota(quota.sess.sid, "homes", quota.ip);
-    throw err;
-  }
-  const res = Response.json(created);
-  return sess ? withSessionCookie(res, sess, req) : res;
+  const ownerSid = readSessionId(req) ?? undefined;
+  const created = await createHome({
+    name: name.slice(0, 60), market: market.toUpperCase(), lang: lang as Lang,
+    floorplanId: effectiveFloorplanId, importedFloorplan, access,
+    title: typeof title === "string" ? title.slice(0, 60) : undefined,
+    moveIn: validDate(input.moveIn) ? input.moveIn : estate ? suggestedMoveIn(estate) : undefined, project, estateId: estate?.id,
+    units: isUnits(input.units) ? input.units : undefined,
+    north: normNorth(input.north),
+    household: household && hasHousehold(household) ? household : undefined,
+    renovationStatus,
+    climateZone,
+    ownerSid,
+    userId: auth.user.id,
+    ...(matchedVilla && !initialLevels ? { villaTemplateId: matchedVilla.id } : {}),
+    ...(initialLevels ? { initialLevels } : {}),
+  });
+  return Response.json(created);
 }

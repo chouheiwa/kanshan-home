@@ -25,22 +25,22 @@ const HACKATHON_PLAZA_COPY: Record<Lang, string> = {
 
 const QUICK_TRY_COPY = {
   pill: {
-    en: "⚡ 30s Quick Try (No Login · 3D + Foshan Factory Loop)",
-    "zh-Hans": "⚡ 30 秒极速体验（免登录 3D + 工厂闭环）",
-    "zh-Hant": "⚡ 30 秒極速體驗（免登入 3D + 工廠閉環）",
-    ja: "⚡ 30秒クイック体験（ログイン不要・3D＋工場連携）",
+    en: "⚡ 30s Demo Tour (Read-Only 3D Showcase · Sign In to Edit)",
+    "zh-Hans": "⚡ 30 秒 3D 样板间导览（只读浏览 · 评委一键体验）",
+    "zh-Hant": "⚡ 30 秒 3D 樣板間導覽（唯讀瀏覽 · 評委一鍵體驗）",
+    ja: "⚡ 30秒 3D デモ見学（閲覧専用・ログインで編集）",
   },
   opening: {
-    en: "Launching 30s Guided Tour…",
-    "zh-Hans": "正在进入 30 秒免登录体验…",
-    "zh-Hant": "正在進入 30 秒免登入體驗…",
-    ja: "30秒ツアーを起動中…",
+    en: "Launching 30s Read-Only Demo Tour…",
+    "zh-Hans": "正在进入 30 秒只读样板间导览…",
+    "zh-Hant": "正在進入 30 秒唯讀樣板間導覽…",
+    ja: "30秒デモツアーを起動中…",
   },
   hint: {
-    en: "1-click read-only live 3D studio walkthrough — zero sign-up required",
-    "zh-Hans": "一键直达只读 3D 示范方案与佛山工厂闭环，无需注册",
-    "zh-Hant": "一鍵直達唯讀 3D 示範方案與佛山工廠閉環，無需註冊",
-    ja: "登録不要・ワンクリックで3Dスタジオと工場連携を体験",
+    en: "Passive read-only 3D showcase · Sign in via Zhihu or 1-Click Judge Sandbox to edit & AI-design",
+    "zh-Hans": "支持只读浏览官方 3D 样板间 · 登录后或评委一键沙盒解锁全套编辑、AI 设计与导出",
+    "zh-Hant": "支援唯讀瀏覽官方 3D 樣板間 · 登入後或評委一鍵沙盒解鎖全套編輯、AI 設計與匯出",
+    ja: "公式 3D モデルルームを閲覧可能・ログインまたは審査員サンドボックスで全機能解放",
   },
 } satisfies Record<string, Record<Lang, string>>;
 
@@ -112,7 +112,7 @@ const CAPABILITIES: readonly {
 
 export default function HomesPage() {
   const [lang, setLang, t] = useLang();
-  const { handleAuthRequired } = useAuth();
+  const { user, requireAuth, handleAuthRequired } = useAuth();
   const { confirm: askConfirm, prompt: askPrompt, dialog: actionDialog } = useActionDialog(t);
   const [homes, setHomes] = useState<HomeSummary[] | null>(null);
   const [cloning, setCloning] = useState<string | null>(null);
@@ -123,6 +123,17 @@ export default function HomesPage() {
     const r = await fetch("/api/homes", { cache: "no-store" });
     if (!r.ok) throw new Error(`HTTP ${r.status}`);
     setHomes((await r.json()).homes);
+  }
+
+  function openNewHome(e?: { preventDefault: () => void }, label?: string) {
+    e?.preventDefault();
+    void requireAuth({
+      actionLabel: label ?? t("navNewProject"),
+      reason: "请先登录后再新建房屋或上传户型图（支持知乎登录或评委一键独立沙盒）。",
+      onAuthed: () => {
+        location.href = "/homes/new";
+      },
+    });
   }
 
   useEffect(() => {
@@ -159,97 +170,155 @@ export default function HomesPage() {
     })().catch((e) => setError(String(e)));
   }, []);
 
-  async function rename(h: HomeSummary) {
-    const name = await askPrompt(t("namePrompt"), homeName(h, lang, t));
-    if (name === null) return;
-    const r = await fetch(`/api/homes/${h.id}`, {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ name }),
-    });
-    if (r.ok) {
-      const next: HomeSummary = await r.json();
-      setHomes((list) => list?.map((x) => (x.id === h.id ? next : x)) ?? null);
+  useEffect(() => {
+    if (user?.id) {
+      void reloadHomes().catch(() => {});
     }
+  }, [user?.id]);
+
+  async function rename(h: HomeSummary) {
+    await requireAuth({
+      actionLabel: t("renameHome"),
+      reason: "请先登录后再重命名房屋。",
+      onAuthed: async () => {
+        const name = await askPrompt(t("namePrompt"), homeName(h, lang, t));
+        if (name === null) return;
+        const r = await fetch(`/api/homes/${h.id}`, {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ name }),
+        });
+        const j = await r.json().catch(() => ({}));
+        if (
+          handleAuthRequired(r, j, {
+            actionLabel: t("renameHome"),
+            onAuthed: () => {
+              void rename(h);
+            },
+          })
+        ) {
+          return;
+        }
+        if (r.ok) {
+          const next = j as HomeSummary;
+          setHomes((list) => list?.map((x) => (x.id === h.id ? next : x)) ?? null);
+        }
+      },
+    });
   }
 
   async function remove(h: HomeSummary) {
-    if (!(await askConfirm(t("confirmDeleteHome"), { danger: true }))) return;
-    const r = await fetch(`/api/homes/${h.id}`, { method: "DELETE" });
-    if (r.ok) setHomes((list) => list?.filter((x) => x.id !== h.id) ?? null);
+    await requireAuth({
+      actionLabel: t("deleteHome"),
+      reason: "请先登录后再删除房屋。",
+      onAuthed: async () => {
+        if (!(await askConfirm(t("confirmDeleteHome"), { danger: true }))) return;
+        const r = await fetch(`/api/homes/${h.id}`, { method: "DELETE" });
+        const j = await r.json().catch(() => ({}));
+        if (
+          handleAuthRequired(r, j, {
+            actionLabel: t("deleteHome"),
+            onAuthed: () => {
+              void remove(h);
+            },
+          })
+        ) {
+          return;
+        }
+        if (r.ok) setHomes((list) => list?.filter((x) => x.id !== h.id) ?? null);
+      },
+    });
   }
 
   async function cloneDemo(h: HomeSummary) {
     if (cloning) return;
-    setCloning(h.id);
-    try {
-      const r = await fetch(`/api/homes/${h.id}/clone`, { method: "POST" });
-      const j = await r.json().catch(() => ({}));
-      if (
-        handleAuthRequired(r, j, {
-          actionLabel: "复制示范屋为我的房屋",
-          onAuthed: () => {
-            void cloneDemo(h);
-          },
-        })
-      ) {
-        setCloning(null);
-        return;
-      }
-      if (!r.ok) throw new Error(j.error ?? `HTTP ${r.status}`);
-      location.href = `/h/${j.home.id}?plan=${j.design.id}`;
-    } catch (e) {
-      setError((e as Error).message);
-      setCloning(null);
-    }
+    await requireAuth({
+      actionLabel: "复制示范屋为我的房屋",
+      reason: "请先登录后再复制官方示范屋到个人空间进行自由编辑（支持知乎登录或评委一键独立沙盒）。",
+      homeId: h.isDemo ? h.id : undefined,
+      onAuthed: async (_u, meta) => {
+        if (meta?.homeId) {
+          location.href = `/h/${meta.homeId}${meta.designId ? `?plan=${meta.designId}` : ""}`;
+          return;
+        }
+        setCloning(h.id);
+        try {
+          const r = await fetch(`/api/homes/${h.id}/clone`, { method: "POST" });
+          const j = await r.json().catch(() => ({}));
+          if (
+            handleAuthRequired(r, j, {
+              actionLabel: "复制示范屋为我的房屋",
+              homeId: h.isDemo ? h.id : undefined,
+              onAuthed: () => {
+                void cloneDemo(h);
+              },
+            })
+          ) {
+            setCloning(null);
+            return;
+          }
+          if (!r.ok) throw new Error(j.error ?? `HTTP ${r.status}`);
+          location.href = `/h/${j.home.id}?plan=${j.design.id}`;
+        } catch (e) {
+          setError((e as Error).message);
+          setCloning(null);
+        }
+      },
+    });
   }
 
   async function launchShowroom(spec: ShowroomCardSpec, opts?: { demo?: boolean; launchKey?: string }) {
     if (launching) return;
-    setLaunching(opts?.launchKey ?? spec.id);
-    setError("");
-    try {
-      const createRes = await fetch("/api/homes", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          name: t(spec.titleKey),
-          market: spec.market,
-          lang,
-          floorplanId: spec.floorplanId,
-        }),
-      });
-      const created = await createRes.json().catch(() => ({}));
-      if (
-        handleAuthRequired(createRes, created, {
-          actionLabel: "创建新样板间方案",
-          onAuthed: () => {
-            void launchShowroom(spec, opts);
-          },
-        })
-      ) {
-        setLaunching(null);
-        return;
-      }
-      if (!createRes.ok) throw new Error(created.error ?? `HTTP ${createRes.status}`);
+    await requireAuth({
+      actionLabel: `创建样板间：${t(spec.titleKey)}`,
+      reason: "请先登录后再基于样板间创建你的可编辑 3D 方案（支持知乎登录或评委一键独立沙盒）。",
+      onAuthed: async () => {
+        setLaunching(opts?.launchKey ?? spec.id);
+        setError("");
+        try {
+          const createRes = await fetch("/api/homes", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              name: t(spec.titleKey),
+              market: spec.market,
+              lang,
+              floorplanId: spec.floorplanId,
+            }),
+          });
+          const created = await createRes.json().catch(() => ({}));
+          if (
+            handleAuthRequired(createRes, created, {
+              actionLabel: "创建新样板间方案",
+              onAuthed: () => {
+                void launchShowroom(spec, opts);
+              },
+            })
+          ) {
+            setLaunching(null);
+            return;
+          }
+          if (!createRes.ok) throw new Error(created.error ?? `HTTP ${createRes.status}`);
 
-      const starterRes = await fetch(`/api/homes/${created.home.id}/starter`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          style: spec.starterStyle,
-          occupants: spec.occupants,
-          lang,
-        }),
-      });
-      const baseUrl = starterRes.ok
-        ? `/h/${created.home.id}?plan=${(await starterRes.json()).design.id}`
-        : `/h/${created.home.id}?plan=${created.design.id}`;
-      location.href = opts?.demo ? appendDemoQuery(baseUrl) : baseUrl;
-    } catch (e) {
-      setError((e as Error).message);
-      setLaunching(null);
-    }
+          const starterRes = await fetch(`/api/homes/${created.home.id}/starter`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              style: spec.starterStyle,
+              occupants: spec.occupants,
+              lang,
+            }),
+          });
+          const baseUrl = starterRes.ok
+            ? `/h/${created.home.id}?plan=${(await starterRes.json()).design.id}`
+            : `/h/${created.home.id}?plan=${created.design.id}`;
+          location.href = opts?.demo ? appendDemoQuery(baseUrl) : baseUrl;
+        } catch (e) {
+          setError((e as Error).message);
+          setLaunching(null);
+        }
+      },
+    });
   }
 
   async function openHeroDemo() {
@@ -349,7 +418,7 @@ export default function HomesPage() {
                 await reloadHomes().catch((e) => setError(String(e)));
               }}
             />
-            <a className="btn-pill primary small kh-nav-cta" href="/homes/new">
+            <a className="btn-pill primary small kh-nav-cta" href="/homes/new" onClick={(e) => openNewHome(e, t("navNewProject"))}>
               <Icon name="plus" size={14} />
               <span>{t("navNewProject")}</span>
             </a>
@@ -377,7 +446,7 @@ export default function HomesPage() {
               <h1>{t("heroHeadline")}</h1>
               <p className="kh-hero-sub">{t("heroSubtitle")}</p>
               <div className="kh-hero-actions">
-                <a className="btn-pill primary large" href="/homes/new">
+                <a className="btn-pill primary large" href="/homes/new" onClick={(e) => openNewHome(e, t("heroCtaPrimary"))}>
                   <Icon name="plus" size={16} />
                   <span>{t("heroCtaPrimary")}</span>
                 </a>
@@ -533,7 +602,7 @@ export default function HomesPage() {
                 <h2 id="homes-h">{homes && homes.length > 0 ? t("myHomes") : t("quickStartTitle")}</h2>
                 <p>{t("homesLead")}</p>
               </div>
-              <a className="btn-pill primary small" href="/homes/new">
+              <a className="btn-pill primary small" href="/homes/new" onClick={(e) => openNewHome(e, t("addHome"))}>
                 <Icon name="plus" size={14} /> {t("addHome")}
               </a>
             </div>
@@ -547,7 +616,7 @@ export default function HomesPage() {
 
             {homes && homes.length === 0 && (
               <div className="kh-quickstart-strip">
-                <a className="kh-qs-item" href="/homes/new">
+                <a className="kh-qs-item" href="/homes/new" onClick={(e) => openNewHome(e, t("quickStartUpload"))}>
                   <span className="kh-qs-icon">
                     <Icon name="upload" size={20} />
                   </span>
@@ -557,7 +626,7 @@ export default function HomesPage() {
                   </span>
                   <Icon name="arrow" size={16} />
                 </a>
-                <a className="kh-qs-item" href="/homes/new">
+                <a className="kh-qs-item" href="/homes/new" onClick={(e) => openNewHome(e, t("quickStartTemplate"))}>
                   <span className="kh-qs-icon">
                     <Icon name="plan" size={20} />
                   </span>
@@ -595,7 +664,7 @@ export default function HomesPage() {
                       onDelete={() => remove(h)}
                     />
                   ))}
-                  <a className="home-card add" href="/homes/new">
+                  <a className="home-card add" href="/homes/new" onClick={(e) => openNewHome(e, t("addHome"))}>
                     <span className="add-icon">
                       <Icon name="plus" size={26} />
                     </span>

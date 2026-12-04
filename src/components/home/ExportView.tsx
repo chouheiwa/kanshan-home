@@ -764,12 +764,12 @@ export default async function ExportView({ d, langParam, mode, shareToken: token
           </div>
         </div>
         <div className="ex-actions no-print">
-          <PrintButton label={t("print")} requireLogin={owner} />
+          <PrintButton label={t("print")} requireLogin={true} />
           <ExportPlanButtons
             fp={isMultiLevel && d.levels ? ({ ...fp, levels: d.levels } as typeof fp) : fp}
             lang={lang}
             units={units}
-            requireLogin={owner}
+            requireLogin={true}
             menuLabel={t("cadMenu")}
             dxfLabel={t("exportDxf")}
             pdfLabel={t("exportMarkedPdf")}

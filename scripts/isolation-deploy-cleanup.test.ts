@@ -125,16 +125,22 @@ test("isolation: multi-user + guest + read-only demo + clone works cleanly under
     const sharedBrowserSid = "bbbbbbbbbbbbbbbbbbbbbbbbbbbb2222";
     const guestSid = "cccccccccccccccccccccccccccc3333";
 
-    // Pre-login anonymous home created in User A's browser (owner_sid set, user_id NULL)
-    const preLoginRes = await postHome(
+    // Unauthenticated POST /api/homes is strictly rejected (401 AUTH_REQUIRED)
+    const preLoginBlocked = await postHome(
       new Request("http://localhost/api/homes", {
         method: "POST",
         headers: { "Content-Type": "application/json", cookie: `kanshan_sid=${sharedBrowserSid}` },
         body: JSON.stringify({ name: "Pre-Login Draft", market: "SG", lang: "zh-Hans", floorplanId: "sg-hdb-4rm" }),
       }),
     );
-    assert.equal(preLoginRes.status, 200);
-    const preLogin = (await preLoginRes.json()) as { home: { id: string } };
+    assert.equal(preLoginBlocked.status, 401);
+    const preLogin = await store.createHome({
+      name: "Legacy Unclaimed Draft",
+      market: "SG",
+      lang: "zh-Hans",
+      floorplanId: "sg-hdb-4rm",
+      ownerSid: sharedBrowserSid,
+    });
 
     // Logged-in User A creates a private authenticated home
     const userARes = await postHome(
@@ -147,23 +153,23 @@ test("isolation: multi-user + guest + read-only demo + clone works cleanly under
     assert.equal(userARes.status, 200);
     const homeA = (await userARes.json()) as { home: { id: string }; design: { id: string } };
 
-    // User A sees own authenticated home + official demo home, and does NOT see unclaimed anonymous home (prevents shared-browser cross-account leak; claim happens on login!)
+    // User A sees own authenticated home + official demo home, and does NOT see unclaimed legacy home
     const listARes = await getHomes(
       new Request("http://localhost/api/homes", { headers: { cookie: `${userA.cookie}; kanshan_sid=${sharedBrowserSid}` } }),
     );
     const listA = (await listARes.json()) as { homes: { id: string }[]; sandbox: boolean };
     assert.equal(listA.sandbox, true);
     assert.ok(listA.homes.some((h) => h.id === homeA.home.id), "User A sees own authenticated home");
-    assert.ok(!listA.homes.some((h) => h.id === preLogin.home.id), "Logged-in user must NOT read unclaimed anonymous homes from shared browser sid");
+    assert.ok(!listA.homes.some((h) => h.id === preLogin.home.id), "Logged-in user must NOT read unclaimed legacy homes from shared browser sid");
     assert.ok(listA.homes.some((h) => h.id === demo.home.id), "User A sees official demo home");
 
-    // Logged-in User B (even with the SAME browser sid!) must NEVER see or access User A's authenticated home OR unclaimed anonymous home
+    // Logged-in User B (even with the SAME browser sid!) must NEVER see or access User A's authenticated home OR unclaimed legacy home
     const listBRes = await getHomes(
       new Request("http://localhost/api/homes", { headers: { cookie: `${userB.cookie}; kanshan_sid=${sharedBrowserSid}` } }),
     );
     const listB = (await listBRes.json()) as { homes: { id: string }[] };
     assert.ok(!listB.homes.some((h) => h.id === homeA.home.id), "User B must NOT see User A's authenticated home");
-    assert.ok(!listB.homes.some((h) => h.id === preLogin.home.id), "User B must NOT see unclaimed anonymous home from shared browser sid");
+    assert.ok(!listB.homes.some((h) => h.id === preLogin.home.id), "User B must NOT see unclaimed legacy home from shared browser sid");
     assert.ok(listB.homes.some((h) => h.id === demo.home.id), "User B sees official demo home");
 
     const bReadA = await getHome(
@@ -182,44 +188,45 @@ test("isolation: multi-user + guest + read-only demo + clone works cleanly under
     );
     assert.equal(bPatchA.status, 404, "User B editing User A's home returns 404");
 
-    // Anonymous guest with User A's old browser sid (after logout) must NOT see User A's authenticated home
+    // Unauthenticated guest sees ONLY official demo homes (zero private or unclaimed legacy homes)
     const anonSameSidList = (await (
       await getHomes(new Request("http://localhost/api/homes", { headers: { cookie: `kanshan_sid=${sharedBrowserSid}` } }))
     ).json()) as { homes: { id: string }[] };
     assert.ok(!anonSameSidList.homes.some((h) => h.id === homeA.home.id), "Anonymous visitor cannot see logged-in User A's home");
-    assert.ok(anonSameSidList.homes.some((h) => h.id === preLogin.home.id), "Anonymous visitor sees anonymous pre-login home");
+    assert.ok(!anonSameSidList.homes.some((h) => h.id === preLogin.home.id), "Anonymous visitor cannot see private/unclaimed homes");
+    assert.ok(anonSameSidList.homes.some((h) => h.id === demo.home.id), "Anonymous visitor sees official demo home");
 
-    // Independent Guest C sees only Demo Home, cannot mutate Demo (403), CAN clone Demo into own editable home
-    const guestList = (await (
-      await getHomes(new Request("http://localhost/api/homes", { headers: { cookie: `kanshan_sid=${guestSid}` } }))
-    ).json()) as { homes: { id: string }[] };
-    assert.ok(!guestList.homes.some((h) => h.id === homeA.home.id));
-    assert.ok(!guestList.homes.some((h) => h.id === preLogin.home.id));
-    assert.ok(guestList.homes.some((h) => h.id === demo.home.id));
+    // Unauthenticated guest cannot clone demo (401 AUTH_REQUIRED)
+    const guestCloneBlocked = await postClone(
+      new Request(`http://localhost/api/homes/${demo.home.id}/clone`, { method: "POST", headers: { cookie: `kanshan_sid=${guestSid}` } }),
+      { params: Promise.resolve({ id: demo.home.id }) },
+    );
+    assert.equal(guestCloneBlocked.status, 401);
 
+    // Authenticated user cannot delete Demo (403), CAN clone Demo into own editable home
     const demoMutate = await deleteHome(
       new Request(`http://localhost/api/homes/${demo.home.id}`, { method: "DELETE", headers: { cookie: userA.cookie } }),
       { params: Promise.resolve({ id: demo.home.id }) },
     );
     assert.equal(demoMutate.status, 403, "Demo home cannot be deleted even by authenticated user in sandbox mode");
 
-    const guestCloneRes = await postClone(
-      new Request(`http://localhost/api/homes/${demo.home.id}/clone`, { method: "POST", headers: { cookie: `kanshan_sid=${guestSid}` } }),
+    const userBCloneRes = await postClone(
+      new Request(`http://localhost/api/homes/${demo.home.id}/clone`, { method: "POST", headers: { cookie: userB.cookie } }),
       { params: Promise.resolve({ id: demo.home.id }) },
     );
-    assert.equal(guestCloneRes.status, 200);
-    const guestCloned = (await guestCloneRes.json()) as { home: { id: string; isDemo?: boolean } };
-    assert.equal(guestCloned.home.isDemo, undefined);
+    assert.equal(userBCloneRes.status, 200);
+    const userBCloned = (await userBCloneRes.json()) as { home: { id: string; isDemo?: boolean } };
+    assert.equal(userBCloned.home.isDemo, undefined);
 
-    const guestEditOwn = await patchHome(
-      new Request(`http://localhost/api/homes/${guestCloned.home.id}`, {
+    const userBEditOwn = await patchHome(
+      new Request(`http://localhost/api/homes/${userBCloned.home.id}`, {
         method: "PATCH",
-        headers: { "Content-Type": "application/json", cookie: `kanshan_sid=${guestSid}` },
-        body: JSON.stringify({ name: "Guest Cloned Copy" }),
+        headers: { "Content-Type": "application/json", cookie: userB.cookie },
+        body: JSON.stringify({ name: "User B Cloned Copy" }),
       }),
-      { params: Promise.resolve({ id: guestCloned.home.id }) },
+      { params: Promise.resolve({ id: userBCloned.home.id }) },
     );
-    assert.equal(guestEditOwn.status, 200);
+    assert.equal(userBEditOwn.status, 200);
   } finally {
     if (prevSandbox === undefined) delete process.env.SANDBOX_MODE;
     else process.env.SANDBOX_MODE = prevSandbox;

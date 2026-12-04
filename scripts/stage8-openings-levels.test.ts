@@ -9,6 +9,7 @@ process.env.KANSHAN_DB = ":memory:";
 
 import assert from "node:assert/strict";
 import test from "node:test";
+import { AUTH_COOKIE, createAuthSession, createIsolatedJudgeUser } from "../src/lib/auth";
 import { loadFloorplan } from "../src/lib/home/floorplan";
 import * as store from "../src/lib/home/store";
 import { PATCH as patchDesignApi } from "../src/app/api/designs/[id]/route";
@@ -269,11 +270,14 @@ test("Stage 8 agentTools & SQLite/API persistence round-trip", async () => {
     assert.ok(isOpeningsLevelsTool(def.function.name));
   }
 
+  const { user } = createIsolatedJudgeUser();
+  const cookie = `${AUTH_COOKIE}=${createAuthSession(user.id).token}`;
   const { design } = await store.createHome({
     name: "Stage 8 Duplex Test",
     market: "SG",
     lang: "zh-Hans",
     floorplanId: "sg-hdb-4rm",
+    userId: user.id,
   });
 
   // 1. auto_openings
@@ -319,7 +323,7 @@ test("Stage 8 agentTools & SQLite/API persistence round-trip", async () => {
   const patchRes = await patchDesignApi(
     new Request(`http://localhost/api/designs/${design.id}`, {
       method: "PATCH",
-      headers: { "Content-Type": "application/json" },
+      headers: { "Content-Type": "application/json", cookie },
       body: JSON.stringify({ openings: design.openings, levels: design.levels }),
     }),
     { params: Promise.resolve({ id: design.id }) },

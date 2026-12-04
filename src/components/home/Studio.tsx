@@ -55,7 +55,8 @@ import { HouseholdCard } from "./Household";
 import { NorthArrow } from "./NorthArrow";
 import { Kanshan } from "./Kanshan";
 import { AccountMenu } from "@/components/auth/AccountMenu";
-import { useAuth } from "@/components/auth/AuthProvider";
+import { useAuth, type AuthSuccessMeta } from "@/components/auth/AuthProvider";
+import type { AuthUser } from "@/lib/auth";
 import { useActionDialog } from "./ActionDialog";
 import { fmtArea, fmtDims, fmtVolume, unitsOf } from "@/lib/home/units";
 import { issueKey, suggestFixes } from "@/lib/home/fixes";
@@ -1069,7 +1070,39 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
   const [missing, setMissing] = useState(() => Boolean(initial?.missing));
   const [st, setSt] = useState<State | null>(() => initial?.state ?? null);
   const [fpList, setFpList] = useState<FpSummary[]>(() => initial?.fpList ?? []);
-  const { user, quotas, refreshAuth, openAuthModal, handleAuthRequired, showToast } = useAuth();
+  const { user, refreshAuth, openAuthModal, handleAuthRequired, showToast } = useAuth();
+  const isGuest = !user;
+
+  const gateGuest = useCallback(
+    (actionLabel: string, onAuthed?: (u: AuthUser, meta?: AuthSuccessMeta) => void | Promise<void>) => {
+      openAuthModal({
+        actionLabel,
+        reason: "当前为未登录只读预览，请先登录后再操作（支持知乎登录或评委一键独立沙盒）。",
+        homeId: home?.isDemo ? home.id : undefined,
+        onAuthed: async (u, meta) => {
+          if (onAuthed) {
+            await onAuthed(u, meta);
+            return;
+          }
+          if (meta?.homeId) {
+            location.href = `/h/${meta.homeId}${meta.designId ? `?plan=${meta.designId}` : ""}`;
+            return;
+          }
+          if (home?.isDemo) {
+            const r = await fetch(`/api/homes/${home.id}/clone`, { method: "POST" });
+            if (r.ok) {
+              const created = (await r.json()) as { home?: { id: string }; design?: { id: string } };
+              if (created.home?.id && created.design?.id) {
+                location.href = `/h/${created.home.id}?plan=${created.design.id}`;
+                return;
+              }
+            }
+          }
+        },
+      });
+    },
+    [openAuthModal, home?.id, home?.isDemo],
+  );
 
   // Option A Shell State: pure 4-mode viewport + left rail contextual right drawer + floating AI copilot
   const [viewport, setViewport] = useState<ViewportMode>("design");
@@ -1145,9 +1178,13 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
   const [mepRegionOverride, setMepRegionOverride] = useState<MepRegionCode | null>(null);
   const [routingModeOverride, setRoutingModeOverride] = useState<RoutingMode | null>(null);
   const handleChangeMepRegion = useCallback((next: MepRegionCode | null) => {
+    if (isGuest) {
+      gateGuest("切换水电地区规范");
+      return;
+    }
     setMepRegionOverride(next);
     setRoutingModeOverride(null);
-  }, []);
+  }, [isGuest, gateGuest]);
   const [cutaway, setCutaway] = useState(false);
   const [tour3d, setTour3d] = useState(false);
   const [mepTab, setMepTab] = useState<MepSubTab>("electric");
@@ -2420,6 +2457,10 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
   }
 
   function switchViewport(next: ViewportMode) {
+    if (next === "photo" && isGuest) {
+      gateGuest(t("vpRender"));
+      return;
+    }
     // Stage 10: capture current 3D WebGL frame before Scene3D unmounts into 效果图
     if (next === "photo" && viewport !== "photo") {
       setStageCaptureUrl(captureStageCanvasDataUrl(stageRef.current));
@@ -2551,6 +2592,10 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
 
   async function cloneThisDemo() {
     if (!home || cloningDemo) return;
+    if (isGuest) {
+      gateGuest("复制示范屋为我的房屋");
+      return;
+    }
     setCloningDemo(true);
     try {
       const r = await fetch(`/api/homes/${home.id}/clone`, { method: "POST" });
@@ -2558,7 +2603,12 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
       if (
         handleAuthRequired(r, payload, {
           actionLabel: "复制示范屋为我的房屋",
-          onAuthed: () => {
+          homeId: home.isDemo ? home.id : undefined,
+          onAuthed: (_u, meta) => {
+            if (meta?.homeId) {
+              location.href = `/h/${meta.homeId}${meta.designId ? `?plan=${meta.designId}` : ""}`;
+              return;
+            }
             void cloneThisDemo();
           },
         })
@@ -2576,9 +2626,42 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
     }
   }
 
-  /** One-click "▶ 用真实 AI 跑一次（克隆独立示范屋）": tries Workstream B judge-session, gracefully falls back to clone or /homes/new */
+  /** One-click "▶ 用真实 AI 跑一次（克隆独立示范屋）": requires auth (opens AuthModal for guests so Judge 1-Click or Zhihu OAuth is explicit) */
   async function runWithRealAi(opts?: { openChatOnly?: boolean }) {
     if (launchingRealAi) return;
+    if (isGuest) {
+      const activeMarket = st?.design.market ?? home?.market ?? "SG";
+      const defaultPrompt = (isCn(activeMarket) ? COPILOT_CAPSULES_CN[0] : COPILOT_CAPSULES[0]).prompt[lang];
+      const encodedPrompt = encodeURIComponent(defaultPrompt);
+      gateGuest("接管真实 AI 副驾并解锁编辑", async (_u, meta) => {
+        if (meta?.homeId && meta?.designId) {
+          const nextQ = opts?.openChatOnly
+            ? `plan=${meta.designId}&openChat=1`
+            : `plan=${meta.designId}&aiPrompt=${encodedPrompt}`;
+          if (!opts?.openChatOnly) {
+            try {
+              sessionStorage.setItem(BRIEF_KEY(meta.designId), defaultPrompt);
+            } catch {}
+          }
+          location.href = `/h/${meta.homeId}?${nextQ}`;
+          return;
+        }
+        if (home?.id) {
+          const cloneRes = await fetch(`/api/homes/${home.id}/clone`, { method: "POST" });
+          if (cloneRes.ok) {
+            const created = (await cloneRes.json()) as { home?: { id: string }; design?: { id: string } };
+            if (created?.home?.id && created?.design?.id) {
+              const nextQ = opts?.openChatOnly
+                ? `plan=${created.design.id}&openChat=1`
+                : `plan=${created.design.id}&aiPrompt=${encodedPrompt}`;
+              location.href = `/h/${created.home.id}?${nextQ}`;
+              return;
+            }
+          }
+        }
+      });
+      return;
+    }
     setLaunchingRealAi(true);
     setError("");
     const activeMarket = st?.design.market ?? home?.market ?? "SG";
@@ -2664,6 +2747,10 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
    * - On official read-only demo home: clones into an editable judge workspace and opens the real AI Chat Drawer with 3 follow-up chips.
    */
   const takeOverRealAi = useCallback(() => {
+    if (isGuest) {
+      void runWithRealAi({ openChatOnly: true });
+      return;
+    }
     if (!home?.isDemo) {
       clearDemoRevealTimers();
       if (readyPlan && st) {
@@ -2686,7 +2773,7 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
       return;
     }
     void runWithRealAi({ openChatOnly: true });
-  }, [home?.isDemo, clearDemoRevealTimers, readyPlan, st]);
+  }, [isGuest, home?.isDemo, clearDemoRevealTimers, readyPlan, st]);
 
   const refresh = useCallback(async (id: string) => {
     const res = await fetch(`/api/designs/${id}`);
@@ -2831,8 +2918,9 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
   }
 
   const isDemoReadOnly = !!home?.isDemo;
-  // Demo Mode: keep entire Studio strictly read-only while guided demo is active
-  const locked = !!pending || saving || isDemoReadOnly || demo.active;
+  const readOnly = isGuest || isDemoReadOnly || demo.active;
+  // Option A Enforcement: guests (!user), read-only official demos, and active guided demo are strictly locked
+  const locked = !!pending || saving || readOnly;
   const sendRef = useRef(send);
   sendRef.current = send;
   const moveItemRef = useRef(moveItem);
@@ -2842,12 +2930,25 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
   const redoRef = useRef(redo);
   redoRef.current = redo;
 
-  // Stage 9: Clear canvas selection in Demo Mode or non-interactive viewports
+  // Stage 9 + Option A: Clear canvas selection & local overrides for guests, Demo Mode, or non-interactive viewports
   useEffect(() => {
-    if (demo.active || isDemoReadOnly || (viewport !== "design" && viewport !== "plan")) {
+    if (isGuest || demo.active || isDemoReadOnly || (viewport !== "design" && viewport !== "plan")) {
       setSelection(null);
     }
-  }, [demo.active, isDemoReadOnly, viewport]);
+    if (isGuest) {
+      setSizerUid(null);
+      setSizerOverride(null);
+      setMepRegionOverride(null);
+      setRoutingModeOverride(null);
+      setLevelUiOverride(null);
+      setCabinetDoorsOpen(false);
+      setPreviewTiling(null);
+      setPreviewCabinets(null);
+      setPreviewCeilingWall(null);
+      setPreviewLighting(null);
+      setPreviewRenovation(null);
+    }
+  }, [isGuest, demo.active, isDemoReadOnly, viewport]);
 
   // Stage 9: Global Cmd/Ctrl+Z (undo) & Cmd/Ctrl+Shift+Z / Ctrl+Y (redo) + Escape (dismiss selection)
   useEffect(() => {
@@ -2986,6 +3087,10 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
     viewMode?: LevelViewMode;
     showExteriorShell?: boolean;
   }) => {
+    if (isGuest) {
+      gateGuest("切换别墅楼层与视图");
+      return;
+    }
     if (!effectiveLevels || !st) return;
     setLevelUiOverride((prev) => ({
       designId: st.design.id,
@@ -3010,8 +3115,13 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
     }
   };
   const handleHudRoutingMode = (mode: RoutingMode) => {
+    if (isGuest) {
+      gateGuest("切换水电走线工艺");
+      return;
+    }
+    if (locked) return;
     setRoutingModeOverride(mode);
-    if (!locked && !mepRegionOverride) {
+    if (!mepRegionOverride) {
       void patch({ electric: { routingMode: mode } });
     }
   };
@@ -3114,11 +3224,16 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
                 onMouseEnter={() => setHl(p.uid)}
                 onMouseLeave={() => setHl(null)}
                 onClick={() => {
+                  if (isGuest) {
+                    gateGuest("试用家具尺码模拟器");
+                    return;
+                  }
+                  if (locked) return;
                   if (viewport === "design" || viewport === "plan") {
-                    setSizerUid(p.uid); // 家具卖场尺码模拟器：只读示范屋也能点开试尺码
+                    setSizerUid(p.uid);
                     setSizerOverride(null);
                   }
-                  if (!locked && (viewport === "design" || viewport === "plan")) {
+                  if (viewport === "design" || viewport === "plan") {
                     if (isMultiLevel && pLvl !== activeLevelIndex) {
                       updateVillaLevels({ activeLevelIndex: pLvl });
                     }
@@ -3377,75 +3492,46 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
           marketCode={design.market}
         />
       )}
-      {!user && !demo.active && !isDemoReadOnly && quotas?.chat && (
+      {isGuest && !demo.active && (
         <div
-          data-testid="copilot-anon-quota-bar"
+          data-testid="copilot-guest-readonly-bar"
           style={{
             display: "flex",
             flexWrap: "wrap",
             alignItems: "center",
             justifyContent: "space-between",
             gap: "6px 10px",
-            padding: "6px 11px",
+            padding: "7px 11px",
             margin: "0 10px 6px",
             borderRadius: "10px",
-            border: quotas.chat.remaining <= 1 ? "1px solid #FDE68A" : "1px solid #E2E8F0",
-            background: quotas.chat.remaining <= 1 ? "#FFFBEB" : "#F8FAFC",
+            border: "1px solid #BFDBFE",
+            background: "#EFF6FF",
             fontSize: "11.5px",
-            color: quotas.chat.remaining <= 1 ? "#92400E" : "#475569",
+            color: "#1E3A8A",
           }}
         >
-          <span data-testid="copilot-anon-quota-text">
+          <span>
             {lang === "en"
-              ? `Guest Preview · ${quotas.chat.remaining}/${quotas.chat.limit} free AI turns left`
-              : lang === "ja"
-                ? `ログイン不要体験 · 残り ${quotas.chat.remaining}/${quotas.chat.limit} 回 AI 相談`
-                : lang === "zh-Hant"
-                  ? `免登入體驗 · 剩餘 ${quotas.chat.remaining}/${quotas.chat.limit} 輪 AI 對話`
-                  : `免登录体验 · 剩余 ${quotas.chat.remaining}/${quotas.chat.limit} 轮 AI 对话`}
+              ? "Read-only guest preview · Sign in or use 1-Click Judge Sandbox to unlock AI Design & full editing"
+              : "当前为未登录只读预览 · 点击「登录 / 评委一键体验」解锁全套 3D 编辑、家具试尺、水电切换与 AI 设计"}
           </span>
-          <span style={{ display: "inline-flex", alignItems: "center", gap: "8px" }}>
-            <button
-              type="button"
-              data-testid="copilot-quota-login-btn"
-              onClick={() =>
-                openAuthModal({
-                  actionLabel: "解锁不限次 AI 设计师对话",
-                  reason: "免费登录即可解锁不限次 AI 对话并自动认领当前浏览器的体验房屋。",
-                })
-              }
-              style={{
-                border: "none",
-                background: "transparent",
-                padding: 0,
-                color: "#2563EB",
-                fontSize: "11.5px",
-                fontWeight: 700,
-                cursor: "pointer",
-              }}
-            >
-              {lang === "en"
-                ? "Sign in for unlimited →"
-                : lang === "ja"
-                  ? "ログインで無制限 →"
-                  : lang === "zh-Hant"
-                    ? "登入解鎖不限次 →"
-                    : "登录解锁不限次 →"}
-            </button>
-            {quotas.chat.remaining <= 1 && (
-              <a
-                href="/login"
-                style={{
-                  color: "#0F172A",
-                  fontSize: "11px",
-                  fontWeight: 600,
-                  textDecoration: "underline",
-                }}
-              >
-                {lang === "en" ? "Judge 1-Click" : "评委一键入口"}
-              </a>
-            )}
-          </span>
+          <button
+            type="button"
+            data-testid="copilot-guest-login-btn"
+            onClick={() => gateGuest("解锁全套 3D 编辑与 AI 设计")}
+            style={{
+              border: "none",
+              background: "#2563EB",
+              color: "#FFFFFF",
+              padding: "4px 10px",
+              borderRadius: "999px",
+              fontSize: "11.5px",
+              fontWeight: 700,
+              cursor: "pointer",
+            }}
+          >
+            {lang === "en" ? "Sign in / Judge 1-Click" : "登录 / 评委一键体验"}
+          </button>
         </div>
       )}
       <ChatComposer
@@ -3456,7 +3542,7 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
         lang={lang}
         marketCode={design.market}
         locked={locked}
-        demoReadOnly={isDemoReadOnly || demo.active}
+        demoReadOnly={readOnly}
         hideCapsules={demo.active}
         pending={!!pending}
         placeholder={scoped.length ? t("scopePlaceholder").replace("{rooms}", scoped.map(roomName).join(lang === "en" ? ", " : "、")) : t("placeholder")}
@@ -3499,7 +3585,7 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
                 lang={lang}
                 locked={locked}
                 onSave={(renovation) => patch({ renovation })}
-                onPreview={setPreviewRenovation}
+                onPreview={locked ? undefined : setPreviewRenovation}
               />
             ) : <div className="soft-card"><p className="muted small">{t("awaitingStage")}</p></div>
           )}
@@ -3531,6 +3617,7 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
                   key={`${design.id}/${design.floorplanRevision ?? 0}/${activeLevelIndex}/${JSON.stringify(design.utilityPoints ?? [])}`}
                   fp={activeFloorplan}
                   lang={lang}
+                  locked={locked}
                   initial={design.utilityPoints ?? []}
                   initialKind={utilityKind}
                   design={design}
@@ -3564,7 +3651,13 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
                   mepRegionOverride={mepRegionOverride}
                   onChangeMepRegion={handleChangeMepRegion}
                   routingModeOverride={routingModeOverride}
-                  onChangeRoutingMode={setRoutingModeOverride}
+                  onChangeRoutingMode={(mode) => {
+                    if (isGuest) {
+                      gateGuest("切换水电走线工艺");
+                      return;
+                    }
+                    setRoutingModeOverride(mode);
+                  }}
                 />
               </div>
             ) : <div className="soft-card"><p className="muted small">{t("awaitingStage")}</p></div>
@@ -3574,7 +3667,7 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
               <div className="soft-card">
                 <div className="row-between">
                   <h3 className="serif">{homeTitle}</h3>
-                  <button type="button" className="btn-pill ghost small" onClick={() => void renameHome()}>{t("renameHome")}</button>
+                  <button type="button" className="btn-pill ghost small" disabled={locked} onClick={() => void renameHome()}>{t("renameHome")}</button>
                 </div>
                 <label className="field">
                   <span>{t("shipTo")}</span>
@@ -3583,8 +3676,8 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
                   </select>
                 </label>
               </div>
-              <AccessCard design={design} t={t} units={units} onChange={(access) => patch({ access })} />
-              <div className="soft-card"><HomeVr key={currentHome.id} designId={currentHome.id} t={t} /></div>
+              <AccessCard design={design} t={t} units={units} locked={locked} onChange={(access) => patch({ access })} />
+              <div className="soft-card"><HomeVr key={currentHome.id} designId={currentHome.id} t={t} locked={locked} /></div>
             </div>
           )}
         </div>
@@ -3675,7 +3768,7 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
                       <img src={`/api/renders/${r.id}/image`} alt={readyPlan.rooms.find((x) => x.id === r.roomId)?.name[lang] ?? t("renders")} />
                     </a>
                   ))}
-                  <button type="button" className="render-add" onClick={() => switchViewport("photo")}>{t("newRender")}</button>
+                  <button type="button" className="render-add" disabled={!isGuest && locked} onClick={() => switchViewport("photo")}>{t("newRender")}</button>
                   {design.estateId && (
                     <button type="button" className="render-add" disabled={locked} onClick={() => void patch({ gallery: !design.gallery })}>
                       {design.gallery ? t("galleryShared") : t("galleryShare")}
@@ -3696,6 +3789,7 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
                   t={t}
                   lang={lang}
                   currency={b.currency}
+                  locked={locked}
                   onApply={(s) => { setSt(s); void refreshHome(); }}
                 />
               )}
@@ -3723,9 +3817,9 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
           {!readyPlan || !activeFloorplan ? (
             <div className="soft-card"><p className="muted small">{t("awaitingStage")}</p></div>
           ) : decorSub === "tiling" ? (
-            <TilingPanel fp={activeFloorplan} design={activeLevelDesign ?? demoDesign ?? design} lang={lang} catalog={effectiveCatalog} locked={locked} focusRoomId={focusRoomId} onSave={(tiling) => patch({ tiling })} onPreview={demo.active ? undefined : setPreviewTiling} />
+            <TilingPanel fp={activeFloorplan} design={activeLevelDesign ?? demoDesign ?? design} lang={lang} catalog={effectiveCatalog} locked={locked} focusRoomId={focusRoomId} onSave={(tiling) => patch({ tiling })} onPreview={locked ? undefined : setPreviewTiling} />
           ) : decorSub === "ceiling_wall" ? (
-            <CeilingWallPanel fp={activeFloorplan} design={activeLevelDesign ?? demoDesign ?? design} lang={lang} catalog={effectiveCatalog} locked={locked} focusRoomId={focusRoomId} focusSubTab={focusCwSubTab} isCeilingLookUpActive={viewport === "walk"} onToggleCeilingLookUp={handleCeilingLookUp} onSave={(ceilingWall) => patch({ ceilingWall })} onPreview={demo.active ? undefined : setPreviewCeilingWall} />
+            <CeilingWallPanel fp={activeFloorplan} design={activeLevelDesign ?? demoDesign ?? design} lang={lang} catalog={effectiveCatalog} locked={locked} focusRoomId={focusRoomId} focusSubTab={focusCwSubTab} isCeilingLookUpActive={viewport === "walk"} onToggleCeilingLookUp={handleCeilingLookUp} onSave={(ceilingWall) => patch({ ceilingWall })} onPreview={locked ? undefined : setPreviewCeilingWall} />
           ) : (
             <OpeningsLevelsPanel fp={readyPlan} design={effectiveLevels ? { ...design, levels: effectiveLevels } : design} lang={lang} locked={locked} onSaveOpenings={(openings) => patch({ openings })} onSaveLevels={(levels) => patch({ levels })} />
           )}
@@ -3743,9 +3837,16 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
             lang={lang}
             locked={locked}
             onSave={(cabinets) => patch({ cabinets: isMultiLevel ? mergeActiveLevelCabinets(cabinets) : cabinets })}
-            onPreview={demo.active ? undefined : (cabinets) => setPreviewCabinets(isMultiLevel ? mergeActiveLevelCabinets(cabinets) : cabinets)}
+            onPreview={locked ? undefined : (cabinets) => setPreviewCabinets(isMultiLevel ? mergeActiveLevelCabinets(cabinets) : cabinets)}
             doorsOpen={effectiveCabinetDoorsOpen}
-            onToggleDoorsOpen={setCabinetDoorsOpen}
+            onToggleDoorsOpen={(open) => {
+              if (isGuest) {
+                gateGuest("互动展开定制柜门");
+                return;
+              }
+              if (locked) return;
+              setCabinetDoorsOpen(open);
+            }}
           />
         </div>
       ) : (
@@ -3764,7 +3865,7 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
             locked={locked}
             onSave={(lighting) => patch({ lighting })}
             onOpenNorth={() => openTool("home", { homeSub: "walls" })}
-            onPreview={demo.active ? undefined : setPreviewLighting}
+            onPreview={locked ? undefined : setPreviewLighting}
           />
         </div>
       ) : (
@@ -3921,6 +4022,7 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
                 t={t}
                 lang={lang}
                 currency={b.currency}
+                locked={locked}
                 onApply={(s) => { setSt(s); void refreshHome(); }}
               />
             )}
@@ -4139,7 +4241,7 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
   };
 
   // ---------- 家具卖场尺码模拟器（Sims 式尺码 + 房间匹配度） ----------
-  const sizerReadOnly = isDemoReadOnly || demo.active; // 只读示范屋 / 演示中：只做本地预览，不落库
+  const sizerReadOnly = readOnly; // 未登录 / 只读示范屋 / 演示中严格禁止修改
   const scenePlacements = useMemo(() => {
     const base = demoDesign?.placements ?? design.placements;
     const ov = sizerOverride;
@@ -4174,9 +4276,12 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
 
   /** 实时预览（本地立即生效）+ 防抖落库 */
   const handleSizerResize = (size: { w: number; d: number; h: number } | null) => {
-    if (!sizerUid) return;
+    if (isGuest) {
+      gateGuest("调整家具尺寸");
+      return;
+    }
+    if (!sizerUid || sizerReadOnly) return;
     setSizerOverride((prev) => ({ uid: sizerUid, rot: prev?.uid === sizerUid ? prev.rot : undefined, ...(size ? { customSize: size } : {}) }));
-    if (sizerReadOnly) return;
     if (resizeTimer.current) clearTimeout(resizeTimer.current);
     resizeTimer.current = setTimeout(() => {
       resizeTimer.current = null;
@@ -4185,13 +4290,11 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
   };
 
   const handleSizerRotate = () => {
-    if (!sizerUid) return;
-    if (sizerReadOnly) {
-      const cur = scenePlacements.find((p) => p.uid === sizerUid);
-      if (!cur) return;
-      setSizerOverride((prev) => ({ uid: sizerUid, customSize: prev?.uid === sizerUid ? prev.customSize : cur.customSize, rot: (((cur.rot + 90) % 360) + 360) % 360 }));
+    if (isGuest) {
+      gateGuest("旋转家具朝向");
       return;
     }
+    if (!sizerUid || sizerReadOnly) return;
     void handleRotateFurniture(sizerUid);
   };
 
@@ -4201,9 +4304,14 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
   }, []);
 
   const handleSelectPlacementForSizer = useCallback((uid: string | null) => {
+    if (isGuest) {
+      if (uid) gateGuest("试用家具尺码模拟器");
+      return;
+    }
+    if (locked) return;
     setSizerUid(uid);
     if (!uid) setSizerOverride(null);
-  }, []);
+  }, [isGuest, locked, gateGuest]);
 
   // 离开 3D / 2D 画布时收起尺码面板
   useEffect(() => {
@@ -4452,21 +4560,69 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
 
           <AccountMenu compact loginMode="modal" showSyncHint />
 
-          <a className={`btn-pill primary small wb-export-cta${demoHighlight === "topbar-export" ? " demo-spotlight" : ""}`} href={`/d/${design.id}`} target="_blank" rel="noreferrer">
+          <a
+            className={`btn-pill primary small wb-export-cta${demoHighlight === "topbar-export" ? " demo-spotlight" : ""}`}
+            href={`/d/${design.id}`}
+            target="_blank"
+            rel="noreferrer"
+            data-testid="topbar-export-cta"
+            onClick={(e) => {
+              if (isGuest) {
+                e.preventDefault();
+                gateGuest(t("exportDeliver"));
+              }
+            }}
+          >
             <Icon name="download" size={14} />
             <span>{t("exportDeliver")}</span>
           </a>
         </div>
       </header>
 
-      {isDemoReadOnly && !demo.active && (
+      {isGuest && !demo.active ? (
+        <div className="demo-banner guest-readonly-banner" role="status" data-testid="guest-readonly-banner">
+          <span>
+            🔒{" "}
+            {lang === "en"
+              ? "Read-only guest preview · Click \"Sign In / Judge 1-Click\" to unlock 3D editing, Furniture Sizer, MEP switching & AI Design"
+              : "当前为未登录只读预览 · 点击「登录 / 评委一键体验」解锁全套 3D 编辑、家具试尺、水电切换与 AI 设计"}
+          </span>
+          <span style={{ display: "inline-flex", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
+            <button
+              type="button"
+              className="btn-pill primary small"
+              data-testid="guest-banner-login-btn"
+              onClick={() => gateGuest("解锁全套 3D 编辑与 AI 设计")}
+            >
+              {lang === "en" ? "Sign In / Judge 1-Click" : "登录 / 评委一键体验"}
+            </button>
+            {isDemoReadOnly && (
+              <button
+                type="button"
+                className="btn-pill ghost small"
+                disabled={cloningDemo}
+                data-testid="demo-clone-btn"
+                onClick={() => void cloneThisDemo()}
+              >
+                {cloningDemo ? t("cloningDemo") : t("cloneDemo")}
+              </button>
+            )}
+          </span>
+        </div>
+      ) : isDemoReadOnly && !demo.active ? (
         <div className="demo-banner" role="status">
           <span>✨ {t("demoReadOnlyBanner")}</span>
-          <button type="button" className="btn-pill primary small" disabled={cloningDemo} onClick={() => void cloneThisDemo()}>
+          <button
+            type="button"
+            className="btn-pill primary small"
+            disabled={cloningDemo}
+            data-testid="demo-clone-btn"
+            onClick={() => void cloneThisDemo()}
+          >
             {cloningDemo ? t("cloningDemo") : t("cloneDemo")}
           </button>
         </div>
-      )}
+      ) : null}
 
       {/* 2. Workbench Main Body: Left Vertical Tool Rail + Full-Bleed Live Canvas + Contextual Right Drawer */}
       <div className="wb-body">
@@ -4577,6 +4733,7 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
                             type="button"
                             className={`xray-craft-btn${active ? " on" : ""}`}
                             aria-pressed={active}
+                            disabled={!isGuest && locked}
                             data-testid={`xray-craft-btn-${mode}`}
                             onClick={() => handleHudRoutingMode(mode)}
                           >
@@ -4598,7 +4755,7 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
             )}
 
             {/* Stage 9: Floating Coohom/Figma-style Direct Manipulation Context Bar ("点谁改谁") */}
-            {selection && readyPlan && (viewport === "design" || viewport === "plan") && !demo.active && !isDemoReadOnly && (
+            {selection && readyPlan && (viewport === "design" || viewport === "plan") && !isGuest && !demo.active && !isDemoReadOnly && (
               <CanvasContextBar
                 selection={selection}
                 lang={lang}
@@ -4636,8 +4793,8 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
               />
             )}
 
-            {/* 家具卖场尺码模拟器：点选任意家具即弹出尺码 / 匹配度面板（只读示范屋也能试） */}
-            {sizerPlacement && sizerItem && sizerReport && (viewport === "design" || viewport === "plan") && (
+            {/* 家具卖场尺码模拟器：登录后点选任意家具即弹出尺码 / 匹配度面板 */}
+            {!isGuest && sizerPlacement && sizerItem && sizerReport && (viewport === "design" || viewport === "plan") && (
               <FurnitureSizerPopover
                 item={sizerItem}
                 placement={sizerPlacement}
@@ -4727,7 +4884,19 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
                 <select aria-label={t("room")} value={activeRoom.id} onChange={(e) => setPanoramaRoom(e.target.value)}>
                   {activeFloorplan.rooms.map((r) => <option key={r.id} value={r.id}>{r.name[lang]}</option>)}
                 </select>
-                <button type="button" onClick={() => setPhotoRoom(activeRoom.id)}>{t("renderPanorama")}</button>
+                <button
+                  type="button"
+                  disabled={!isGuest && locked}
+                  onClick={() => {
+                    if (isGuest) {
+                      gateGuest(t("renderPanorama"));
+                      return;
+                    }
+                    setPhotoRoom(activeRoom.id);
+                  }}
+                >
+                  {t("renderPanorama")}
+                </button>
                 <button type="button" onClick={toggleFullscreen}>{t("fullscreen")}</button>
               </div>
             )}
@@ -4766,7 +4935,18 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
                           <button type="button" aria-pressed={tour3d} onClick={() => setTour3d(true)}>{t("tour3dMode")}</button>
                         </div>
                         {activeRoom && (
-                          <button type="button" className="pano-ctrl-btn" onClick={() => setPhotoRoom(activeRoom.id)}>
+                          <button
+                            type="button"
+                            className="pano-ctrl-btn"
+                            disabled={!isGuest && locked}
+                            onClick={() => {
+                              if (isGuest) {
+                                gateGuest(t("renderPanorama"));
+                                return;
+                              }
+                              setPhotoRoom(activeRoom.id);
+                            }}
+                          >
                             {t("renderPanorama")}
                           </button>
                         )}
@@ -4911,6 +5091,12 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
                   target="_blank"
                   rel="noreferrer"
                   data-testid="demo-reverse-ugc-link"
+                  onClick={(e) => {
+                    if (isGuest) {
+                      e.preventDefault();
+                      gateGuest(HONEST_DEMO_COPY.reverseUgcTitle[lang]);
+                    }
+                  }}
                   style={{
                     display: "inline-flex",
                     alignItems: "center",
@@ -4992,7 +5178,13 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
                   <button
                     type="button"
                     className="wb-copilot-trigger"
-                    onClick={() => setChatOpen(true)}
+                    onClick={() => {
+                      if (isGuest && !demo.active) {
+                        gateGuest("使用 AI 设计师副驾");
+                        return;
+                      }
+                      setChatOpen(true);
+                    }}
                     data-testid="copilot-trigger"
                   >
                     <Kanshan mood={pending ? "working" : kanshanWave ? "wave" : "idle"} size={34} className="chat-avatar" />
@@ -5138,7 +5330,13 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
           className="wb-mobile-btn"
           aria-pressed={mobileSheet === "chat"}
           data-mobile-nav="chat"
-          onClick={() => setMobileSheet((cur) => (cur === "chat" ? null : "chat"))}
+          onClick={() => {
+            if (isGuest && !demo.active) {
+              gateGuest("使用 AI 设计师副驾");
+              return;
+            }
+            setMobileSheet((cur) => (cur === "chat" ? null : "chat"));
+          }}
         >
           <Icon name="chat" size={18} />
           <span>{t("railAi")}</span>

@@ -249,18 +249,24 @@ test("Stage 9 API: custom texture + GLB upload/stream/delete, sandbox isolation 
   delete process.env.SANDBOX_MODE;
 
   try {
+    const regUploader = registerUser("stage9_uploader", "Stage9Pass123!");
+    assert.equal(regUploader.ok, true);
+    const uploaderId = regUploader.ok ? regUploader.user.id : "";
+    const uploaderCookie = regUploader.ok ? `kanshan_auth=${createAuthSession(uploaderId, false).token}` : "";
+
     const { design } = await store.createHome({
       name: "Stage 9 API Test Home",
       market: "SG",
       lang: "zh-Hans",
       floorplanId: "sg-hdb-4rm",
+      userId: uploaderId,
     });
 
     // 1. Place a sofa, then test rotate / duplicate / swap / delete via PATCH placementAction
     const placeRes = await placeItemApi(
       new Request(`http://localhost/api/designs/${design.id}/place`, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: { "Content-Type": "application/json", cookie: uploaderCookie },
         body: JSON.stringify({ itemId: "SOF-JP-3" }),
       }),
       { params: Promise.resolve({ id: design.id }) },
@@ -275,7 +281,7 @@ test("Stage 9 API: custom texture + GLB upload/stream/delete, sandbox isolation 
     const rotRes = await patchDesignApi(
       new Request(`http://localhost/api/designs/${design.id}`, {
         method: "PATCH",
-        headers: { "Content-Type": "application/json" },
+        headers: { "Content-Type": "application/json", cookie: uploaderCookie },
         body: JSON.stringify({ placementAction: { op: "rotate", uid: sofaUid, deltaDeg: 90 } }),
       }),
       { params: Promise.resolve({ id: design.id }) },
@@ -288,7 +294,7 @@ test("Stage 9 API: custom texture + GLB upload/stream/delete, sandbox isolation 
     const swapRes = await patchDesignApi(
       new Request(`http://localhost/api/designs/${design.id}`, {
         method: "PATCH",
-        headers: { "Content-Type": "application/json" },
+        headers: { "Content-Type": "application/json", cookie: uploaderCookie },
         body: JSON.stringify({ placementAction: { op: "swap", uid: sofaUid, toItemId: "SOF-ND-3" } }),
       }),
       { params: Promise.resolve({ id: design.id }) },
@@ -298,9 +304,6 @@ test("Stage 9 API: custom texture + GLB upload/stream/delete, sandbox isolation 
     assert.equal(swapBody.design.placements[0].itemId, "SOF-ND-3");
 
     // 2. Upload custom showroom texture via multipart/form-data (requires authenticated user)
-    const regUploader = registerUser("stage9_uploader", "Stage9Pass123!");
-    assert.equal(regUploader.ok, true);
-    const uploaderCookie = regUploader.ok ? `kanshan_auth=${createAuthSession(regUploader.user.id, false).token}` : "";
 
     const texForm = new FormData();
     texForm.set("kind", "texture");
@@ -332,7 +335,7 @@ test("Stage 9 API: custom texture + GLB upload/stream/delete, sandbox isolation 
 
     // Stream binary back and verify headers
     const binRes = await getAssetBinaryApi(
-      new Request(`http://localhost/api/designs/${design.id}/assets/${upTexData.asset.id}`),
+      new Request(`http://localhost/api/designs/${design.id}/assets/${upTexData.asset.id}`, { headers: { cookie: uploaderCookie } }),
       { params: Promise.resolve({ id: design.id, assetId: upTexData.asset.id }) },
     );
     assert.equal(binRes.status, 200);
@@ -365,7 +368,7 @@ test("Stage 9 API: custom texture + GLB upload/stream/delete, sandbox isolation 
     const snapRes = await patchDesignApi(
       new Request(`http://localhost/api/designs/${design.id}`, {
         method: "PATCH",
-        headers: { "Content-Type": "application/json" },
+        headers: { "Content-Type": "application/json", cookie: uploaderCookie },
         body: JSON.stringify({
           restore: {
             fullSnapshot: true,
@@ -394,7 +397,7 @@ test("Stage 9 API: custom texture + GLB upload/stream/delete, sandbox isolation 
       isDemo: true,
     });
     const demoUpRes = await uploadAssetApi(
-      new Request(`http://localhost/api/designs/${demoHome.design.id}/assets`, { method: "POST", body: texForm }),
+      new Request(`http://localhost/api/designs/${demoHome.design.id}/assets`, { method: "POST", headers: { cookie: uploaderCookie }, body: texForm }),
       { params: Promise.resolve({ id: demoHome.design.id }) },
     );
     assert.equal(demoUpRes.status, 403);
@@ -432,8 +435,13 @@ test("Stage 9 API: custom texture + GLB upload/stream/delete, sandbox isolation 
       { params: Promise.resolve({ id: design.id }) },
     );
     const tmpId = ((await tmpUp.json()) as { asset: { id: string } }).asset.id;
-    const delRes = await deleteAssetApi(
+    const unauthDelRes = await deleteAssetApi(
       new Request(`http://localhost/api/designs/${design.id}/assets?assetId=${tmpId}`, { method: "DELETE" }),
+      { params: Promise.resolve({ id: design.id }) },
+    );
+    assert.equal(unauthDelRes.status, 401);
+    const delRes = await deleteAssetApi(
+      new Request(`http://localhost/api/designs/${design.id}/assets?assetId=${tmpId}`, { method: "DELETE", headers: { cookie: uploaderCookie } }),
       { params: Promise.resolve({ id: design.id }) },
     );
     assert.equal(delRes.status, 200);

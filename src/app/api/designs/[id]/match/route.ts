@@ -1,13 +1,15 @@
 // 找同款：文字描述 / 截图 → 目录里最接近的款 + 加进方案后到岸价的增量
-import { enforceAnonQuota } from "@/lib/anonQuota";
+import { requireUserSession } from "@/lib/auth";
 import { LIMITS, clientKey, limited } from "@/lib/rateLimit";
 import { loadDesign } from "@/lib/home/store";
 import { findSimilar } from "@/lib/home/match";
 import { object } from "@/lib/home/importPlan";
 import { BodyTooLarge, readBody } from "@/lib/requestBody";
-import { assertDesignAccess, withSessionCookie } from "@/lib/session";
+import { assertDesignAccess } from "@/lib/session";
 
 export async function POST(req: Request, ctx: { params: Promise<{ id: string }> }) {
+  const auth = requireUserSession(req, "请先登录后再使用 AI 截图找同款。", { action: "match_item" });
+  if (!auth.ok) return auth.response;
   const id = (await ctx.params).id;
   const denied = await assertDesignAccess(req, id, "write");
   if (denied) return denied;
@@ -24,9 +26,6 @@ export async function POST(req: Request, ctx: { params: Promise<{ id: string }> 
   const text = typeof input.text === "string" ? input.text.slice(0, 2000) : "";
   const image = typeof input.image === "string" && /^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/.test(input.image) ? input.image : undefined;
   if (!text.trim() && !image) return Response.json({ error: "Describe the product or attach a screenshot." }, { status: 400 });
-  const quota = enforceAnonQuota(req, "quote_audit");
-  if (!quota.ok) return quota.response;
   const price = Number(input.priceLocal);
-  const res = Response.json(await findSimilar(d, { text, image, priceLocal: Number.isFinite(price) && price > 0 ? price : undefined }));
-  return quota.sess ? withSessionCookie(res, quota.sess, req) : res;
+  return Response.json(await findSimilar(d, { text, image, priceLocal: Number.isFinite(price) && price > 0 ? price : undefined }));
 }

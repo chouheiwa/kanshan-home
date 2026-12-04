@@ -4,6 +4,7 @@
 // Intuitive building-block configurator with live SVG front elevation, transparent projection-vs-expanded-vs-factory
 // anti-pitfall cost breakdown, 2D cut-sheet utilization preview, and one-click DXF / CSV / glTF factory exports.
 import { useEffect, useMemo, useRef, useState } from "react";
+import { useAuth } from "@/components/auth/AuthProvider";
 import { tr } from "@/lib/home/electric/labels";
 import {
   BOARD_FORMATS,
@@ -710,6 +711,8 @@ function CutSheetSvg({ sheet }: { sheet: CutSheet }) {
 }
 
 export function CabinetStudio({ fp, design, lang, locked, onSave, onPreview, doorsOpen: controlledDoorsOpen, onToggleDoorsOpen }: Props) {
+  const { user, openAuthModal } = useAuth();
+  const isGuest = !user;
   const units = unitsOf(design);
   const initialSettings = useMemo<CabinetSettings>(
     () =>
@@ -996,15 +999,37 @@ export function CabinetStudio({ fp, design, lang, locked, onSave, onPreview, doo
                       type="button"
                       className={`btn-pill small ${doorsOpen ? "primary" : "ghost"}`}
                       aria-pressed={doorsOpen}
+                      disabled={!isGuest && locked}
                       data-testid="cab-toggle-doors-anim"
-                      onClick={toggleDoorsOpen}
+                      onClick={() => {
+                        if (isGuest) {
+                          openAuthModal({
+                            actionLabel: C.animOpenDoors[lang],
+                            reason: "当前为未登录只读预览，请先登录后再互动展开定制柜门动画。",
+                          });
+                          return;
+                        }
+                        if (locked) return;
+                        toggleDoorsOpen();
+                      }}
                     >
                       {doorsOpen ? `⏹ ${C.animCloseDoors[lang]}` : `▶ ${C.animOpenDoors[lang]}`}
                     </button>
                     <button
                       type="button"
                       className="btn-pill ghost small"
-                      onClick={() => setPeekInside((v) => !v)}
+                      disabled={!isGuest && locked}
+                      onClick={() => {
+                        if (isGuest) {
+                          openAuthModal({
+                            actionLabel: C.peekInside[lang],
+                            reason: "当前为未登录只读预览，请先登录后再透视柜体内部格局。",
+                          });
+                          return;
+                        }
+                        if (locked) return;
+                        setPeekInside((v) => !v);
+                      }}
                     >
                       {peekInside ? C.showDoors[lang] : C.peekInside[lang]}
                     </button>
@@ -1544,39 +1569,66 @@ export function CabinetStudio({ fp, design, lang, locked, onSave, onPreview, doo
                   <button
                     type="button"
                     className="btn-pill primary small"
-                    onClick={() =>
+                    disabled={!isGuest && locked}
+                    onClick={() => {
+                      if (isGuest) {
+                        openAuthModal({
+                          actionLabel: C.downloadDxf[lang],
+                          reason: "请先登录后再导出定制柜 CNC 拆单 DXF 图纸。",
+                        });
+                        return;
+                      }
+                      if (locked) return;
                       triggerDownload(
                         `kanshan-cabinets-cutlist-${design.id}.dxf`,
                         exportCutlistToDxf(bom.layout, { title: `Kanshan Cabinet Cutlist (${bom.totalSheets} sheets)` }),
                         "application/dxf",
-                      )
-                    }
+                      );
+                    }}
                   >
                     ⬇ {C.downloadDxf[lang]}
                   </button>
                   <button
                     type="button"
                     className="btn-pill ghost small"
-                    onClick={() =>
+                    disabled={!isGuest && locked}
+                    onClick={() => {
+                      if (isGuest) {
+                        openAuthModal({
+                          actionLabel: C.downloadCsv[lang],
+                          reason: "请先登录后再导出定制柜 BOM 清单 CSV。",
+                        });
+                        return;
+                      }
+                      if (locked) return;
                       triggerDownload(
                         `kanshan-cabinets-bom-${design.id}.csv`,
                         exportCabinetBomToCsv(bom, lang),
                         "text/csv;charset=utf-8",
-                      )
-                    }
+                      );
+                    }}
                   >
                     ⬇ {C.downloadCsv[lang]}
                   </button>
                   <button
                     type="button"
                     className="btn-pill ghost small"
-                    onClick={() =>
+                    disabled={!isGuest && locked}
+                    onClick={() => {
+                      if (isGuest) {
+                        openAuthModal({
+                          actionLabel: C.downloadGltf[lang],
+                          reason: "请先登录后再导出定制柜 3D GLTF 模型。",
+                        });
+                        return;
+                      }
+                      if (locked) return;
                       triggerDownload(
                         `kanshan-cabinets-${design.id}.gltf`,
                         JSON.stringify(exportCabinetsToGltf(bom.decompositions), null, 2),
                         "model/gltf+json",
-                      )
-                    }
+                      );
+                    }}
                   >
                     ⬇ {C.downloadGltf[lang]}
                   </button>

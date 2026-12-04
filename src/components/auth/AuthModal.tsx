@@ -16,7 +16,12 @@ export function AuthModal({
 }: {
   options: AuthModalOptions;
   onClose: () => void;
-  onSuccess: (payload: { user: AuthUser; claimedHomesCount?: number }) => void | Promise<void>;
+  onSuccess: (payload: {
+    user: AuthUser;
+    claimedHomesCount?: number;
+    homeId?: string;
+    designId?: string;
+  }) => void | Promise<void>;
 }) {
   const [judgeBusy, setJudgeBusy] = useState(false);
   const [error, setError] = useState("");
@@ -56,7 +61,7 @@ export function AuthModal({
       const res = await fetch("/api/auth/judge-session", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({}),
+        body: JSON.stringify(options.homeId ? { homeId: options.homeId } : {}),
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok || !data.user) {
@@ -72,6 +77,8 @@ export function AuthModal({
       await onSuccess({
         user: judgeUser,
         claimedHomesCount: typeof data.claimedHomesCount === "number" ? data.claimedHomesCount : 0,
+        homeId: typeof data.homeId === "string" ? data.homeId : undefined,
+        designId: typeof data.designId === "string" ? data.designId : undefined,
       });
     } catch {
       setError("网络请求失败，请重试。");

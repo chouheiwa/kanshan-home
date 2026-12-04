@@ -1,5 +1,6 @@
 // 知乎信号：?signals=1 每类提示的知乎讨论 + 原话逐字核对审计遥测；?questions=1 可以回答的知乎问题。
 // 无知乎凭证时仍运行确定性逐字核对闸门自检（auditSource: "gate_self_check"），清晰标示核对通过与拦截条数。
+import { resolveAuthSession } from "@/lib/auth";
 import { LIMITS, clientKey, limited } from "@/lib/rateLimit";
 import { loadDesign } from "@/lib/home/store";
 import { report } from "@/lib/home/budget";
@@ -26,7 +27,7 @@ export async function GET(req: Request, ctx: { params: Promise<{ id: string }> }
   const u = new URL(req.url).searchParams;
   const wantSignals = Boolean(u.get("signals"));
   const wantQuestions = Boolean(u.get("questions"));
-  const demoReadOnly = u.get("demo") === "1";
+  const demoReadOnly = u.get("demo") === "1" || !resolveAuthSession(req);
   if (demoReadOnly || !zhihuAvailable()) {
     const audit = wantSignals ? runCitationGateSelfCheck(report(d).compliance, d.market) : undefined;
     const questions = wantQuestions ? offlineSampleQuestionsFor(d) : [];

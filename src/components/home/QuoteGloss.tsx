@@ -1,14 +1,17 @@
 "use client";
 
-// 知乎原话下的一行译文：仅英文 / 日文界面懒加载；标注「译文」，核对仍以中文原文为准。
+// 知乎原话下的一行译文：仅已登录英文 / 日文用户懒加载；未登录跳过 LLM 请求。标注「译文」，核对仍以中文原文为准。
 import { useEffect, useState } from "react";
+import { useAuth } from "@/components/auth/AuthProvider";
 import { T } from "./i18n";
 import type { Lang } from "@/lib/home/types";
 
 export function QuoteGloss({ text, lang }: { text: string; lang: Lang }) {
+  const { user } = useAuth();
   const [gloss, setGloss] = useState("");
   const [loading, setLoading] = useState(false);
   useEffect(() => {
+    if (!user) return;
     if (lang !== "en" && lang !== "ja") return;
     let live = true;
     setLoading(true);
@@ -18,8 +21,8 @@ export function QuoteGloss({ text, lang }: { text: string; lang: Lang }) {
       .catch(() => {})
       .finally(() => { if (live) setLoading(false); });
     return () => { live = false; };
-  }, [text, lang]);
-  if (lang !== "en" && lang !== "ja") return null;
+  }, [user, text, lang]);
+  if (!user || (lang !== "en" && lang !== "ja")) return null;
   if (!gloss && !loading) return null;
   return (
     <span className="zh-gloss">

@@ -1,5 +1,5 @@
 // 工厂回价：列出每张询价单的回价和审阅结果；提交（在线表单 / 粘贴微信回复）；采用或删除
-import { authRequiredResponse, resolveAuthSession } from "@/lib/auth";
+import { authRequiredResponse, requireUserSession, resolveAuthSession } from "@/lib/auth";
 import { LIMITS, clientKey, limited } from "@/lib/rateLimit";
 import { findIssuedRfqToken, loadDesign, updateDesign } from "@/lib/home/store";
 import { buildRfqs } from "@/lib/home/rfq";
@@ -40,6 +40,8 @@ async function body(req: Request) {
 
 /** 提交回价：mode=form 直接是结构化字段；mode=text 是粘贴的微信回复，先解析 */
 export async function POST(req: Request, ctx: { params: Promise<{ id: string }> }) {
+  const auth = requireUserSession(req, "请先登录后再提交或解析工厂回价。", { action: "submit_quote" });
+  if (!auth.ok) return auth.response;
   const id = (await ctx.params).id;
   const denied = await assertDesignAccess(req, id, "write");
   if (denied) return denied;

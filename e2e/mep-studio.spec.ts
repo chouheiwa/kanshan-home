@@ -1,5 +1,6 @@
 import { expect, test } from "@playwright/test";
 import { readMeta, trackPageErrors } from "./helpers";
+import { createJudgeSession } from "./helpers/auth";
 
 test("studio smoke E2E: Option A viewport modes, left rail tools, preferences popover & 4 inspector tabs render with zero runtime errors", async ({ page, request }) => {
   const errors = trackPageErrors(page);
@@ -21,7 +22,9 @@ test("studio smoke E2E: Option A viewport modes, left rail tools, preferences po
     if (u.pathname.startsWith("/api/")) apiHits.push(`${u.pathname}${u.search}`);
   });
 
-  await page.goto(`/h/${meta.demoHomeId}`);
+  // Authenticate via Judge Sandbox before testing interactive 5-Jurisdiction MEP switching on editable Studio
+  const judge = await createJudgeSession(page);
+  await page.goto(`/h/${judge.homeId}`);
   await expect(page.locator(".budget-card")).toBeVisible();
   expect(apiHits).not.toContain("/api/catalog");
   expect(apiHits).not.toContain("/api/floorplan?list=1");

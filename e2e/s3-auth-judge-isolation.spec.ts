@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
 import { readMeta, trackPageErrors } from "./helpers";
-import { createHomeInContext, createJudgeSession } from "./helpers/auth";
+import { createJudgeSession } from "./helpers/auth";
 
 test.describe("S3 Auth, Multi-Judge Isolation & Copilot/Reverse-UGC UX", () => {
   test("two concurrent judge contexts receive distinct judge_* accounts, isolated homes, cross-access 404, and valid live Studios", async ({
@@ -61,7 +61,7 @@ test.describe("S3 Auth, Multi-Judge Isolation & Copilot/Reverse-UGC UX", () => {
     }
   });
 
-  test("anonymous visitor hitting L1-gated action triggers AuthModal cleanly, and sees Copilot quota bar + Reverse-UGC draft copy", async ({
+  test("Option A: unauthenticated /d/[id] redirects to /login; guest on demo /h/[id] triggers AuthModal cleanly, and 1-click Judge unlocks Studio & Reverse-UGC draft copy", async ({
     browser,
   }) => {
     const meta = readMeta();
@@ -70,12 +70,19 @@ test.describe("S3 Auth, Multi-Judge Isolation & Copilot/Reverse-UGC UX", () => {
     const errors = trackPageErrors(page);
 
     try {
-      // 1. Anonymous visitor clicks L1-gated "Copy share link" on public demo export page -> AuthModal appears cleanly
+      // 1. Unauthenticated visit to /d/[demoDesignId] redirects cleanly to /login?next=...&reason=auth_required
       await page.goto(`/d/${meta.demoDesignId}?lang=zh-Hans`);
-      const copyShareBtn = page.getByTestId("copy-share-btn");
-      await expect(copyShareBtn).toBeVisible();
-      await copyShareBtn.click();
+      await page.waitForURL(/\/login\?/, { timeout: 15_000 });
+      expect(page.url()).toContain("reason=auth_required");
 
+      // 2. Unauthenticated visitor passively views official demo /h/[demoHomeId] -> sees guest read-only banner (zero "免登录" / "3/3" quota copy)
+      await page.goto(`/h/${meta.demoHomeId}`);
+      await expect(page.locator(".wb-rail")).toBeVisible();
+      await expect(page.getByTestId("guest-readonly-banner")).toBeVisible();
+      await expect(page.getByTestId("copilot-anon-quota-bar")).toHaveCount(0);
+
+      // Clicking AI Copilot trigger pops AuthModal cleanly (Zhihu OAuth + 1-click Judge Sandbox, zero password inputs)
+      await page.getByTestId("copilot-trigger").click();
       const authModal = page.getByTestId("auth-modal");
       await expect(authModal).toBeVisible();
       await expect(page.getByTestId("auth-modal-reason")).toBeVisible();
@@ -85,31 +92,13 @@ test.describe("S3 Auth, Multi-Judge Isolation & Copilot/Reverse-UGC UX", () => {
       await expect(page.getByTestId("auth-modal-factory-link")).toHaveAttribute("href", "/login?tab=factory");
       await expect(authModal.locator('input[type="password"]')).toHaveCount(0);
       await expect(authModal.locator("input")).toHaveCount(0);
-      await page.getByTestId("auth-modal-close").click();
-      await expect(authModal).toBeHidden();
 
-      // 2. Anonymous visitor creates their 1 free sandbox home -> Copilot displays remaining quota bar & Reverse-UGC card works
-      const { home } = await createHomeInContext(page, {
-        name: "[E2E] 匿名额度与反向UGC体验屋",
-        market: "SG",
-        lang: "zh-Hans",
-        floorplanId: "sg-hdb-4rm",
-      });
-
-      await page.goto(`/h/${home.id}`);
+      // 3. Clicking 1-click Judge Sandbox inside AuthModal authenticates & opens unlocked Studio -> Reverse-UGC card works
+      await page.getByTestId("auth-modal-judge-btn").click();
+      await page.waitForURL((url) => url.pathname.startsWith("/h/") && !url.pathname.includes(meta.demoHomeId), { timeout: 25_000 });
       await expect(page.locator(".wb-rail")).toBeVisible();
-
-      // Open floating AI Copilot drawer -> verify non-intrusive remaining quota bar
-      await page.getByTestId("copilot-trigger").click();
-      const quotaBar = page.getByTestId("copilot-anon-quota-bar");
-      await expect(quotaBar).toBeVisible();
-      await expect(page.getByTestId("copilot-anon-quota-text")).toContainText("3/3");
-
-      // Clicking quick-login link on quota bar opens AuthModal without crashing
-      await page.getByTestId("copilot-quota-login-btn").click();
-      await expect(authModal).toBeVisible();
-      await page.getByTestId("auth-modal-close").click();
-      await expect(authModal).toBeHidden();
+      await expect(page.getByTestId("account-judge-badge")).toBeVisible();
+      await expect(page.getByTestId("guest-readonly-banner")).toHaveCount(0);
 
       // Verify Reverse-UGC card in 避坑审核 tab shows honest offline badge, copy-draft button, and Zhihu S3 plaza CTA
       await page.locator('.inspector-tabs [role="tab"]', { hasText: /避坑|Audit/ }).click();

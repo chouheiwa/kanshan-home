@@ -52,11 +52,12 @@ test("P1-2: HomesPage openHeroDemo awaits /api/homes when homes === null and pla
   assert.match(fnBody, /const existingDemo = list\?\.find\(\(h\) => h\.isDemo\) \?\? list\?\.\[0\]/);
 });
 
-test("P1-5: /s/[token] share page includes viral '我也要设计同款' CTA banner without leaking designId or /q/", () => {
+test("P1-5: /s/[token] share page includes viral '我也要设计同款' CTA banner without leaking designId or /q/ or 免登录 copy", () => {
   const src = readSrc("src/app/s/[token]/page.tsx");
   assert.match(src, /data-testid="share-viral-banner"/);
   assert.match(src, /data-testid="share-viral-cta"/);
-  assert.match(src, /✨ 我也要设计同款（免登录 3D 体验）/);
+  assert.match(src, /✨ 我也要设计同款（登录后体验 \/ 评委一键体验）/);
+  assert.doesNotMatch(src, /免登录/);
   assert.match(src, /className="no-print"/);
   assert.match(src, /href="\/"/);
   assert.doesNotMatch(src, /\/q\//);
@@ -114,10 +115,11 @@ test("P0-8: buildReverseUgcZhihuDraft produces structured data-backed Zhihu draf
   assert.match(cnDraft, /ENF/);
 });
 
-test("P0-8 & P1-2: Studio.tsx wires Copilot anon quota bar, tool_start SSE spinner, honest offline Reverse-UGC badge, and DemoDirector skip/ready-gating", () => {
+test("P0-8 & P1-2: Studio.tsx wires Option A guest read-only bar (zero 免登录 quota copy), tool_start SSE spinner, honest offline Reverse-UGC badge, and DemoDirector skip/ready-gating", () => {
   const studioSrc = readSrc("src/components/home/Studio.tsx");
-  assert.match(studioSrc, /data-testid="copilot-anon-quota-bar"/);
-  assert.match(studioSrc, /免登录体验 · 剩余 \$\{quotas\.chat\.remaining\}\/\$\{quotas\.chat\.limit\} 轮 AI 对话/);
+  assert.match(studioSrc, /data-testid="guest-readonly-banner"/);
+  assert.match(studioSrc, /data-testid="copilot-guest-readonly-bar"/);
+  assert.doesNotMatch(studioSrc, /免登录体验/);
   assert.match(studioSrc, /e\.type === "tool_start"/);
   assert.match(studioSrc, /data-testid="reverse-ugc-copy-draft"/);
   assert.match(studioSrc, /data-testid="reverse-ugc-plaza-cta"/);

@@ -12,6 +12,7 @@ delete process.env.DEEPSEEK_API_KEY;
 import assert from "node:assert/strict";
 import test from "node:test";
 import nextConfig from "../next.config";
+import { AUTH_COOKIE, createAuthSession, createIsolatedJudgeUser } from "../src/lib/auth";
 import { db } from "../src/lib/db";
 import {
   DEMO_FACTORY_PASS,
@@ -342,12 +343,15 @@ test("P0-7: Real RFQ -> order persists real design_id; factory-progress removes 
     const bossCookie = await signInCookie("foshan_boss");
 
     // 1. Create a brand-new home + real RFQ -> convert via POST /api/factory/orders -> check DB design_id & bilateral progress
+    const { user: ownerU } = createIsolatedJudgeUser();
+    const ownerCookie = `${AUTH_COOKIE}=${createAuthSession(ownerU.id).token}`;
     const ownerHome = await store.createHome({
       name: "真实闭环测试屋",
       market: "SG",
       lang: "zh-Hans",
       floorplanId: "sg-hdb-4rm",
       estateId: "sg-tengah-a",
+      userId: ownerU.id,
     });
     const dOwner = (await store.updateDesign(ownerHome.design.id, (d) => ({
       ...d,
@@ -385,7 +389,7 @@ test("P0-7: Real RFQ -> order persists real design_id; factory-progress removes 
 
     const liveProg = await (
       await factoryProgressGET(
-        new Request(`http://localhost/api/designs/${dOwner.id}/factory-progress`),
+        new Request(`http://localhost/api/designs/${dOwner.id}/factory-progress`, { headers: { cookie: ownerCookie } }),
         { params: Promise.resolve({ id: dOwner.id }) },
       )
     ).json();
@@ -397,19 +401,25 @@ test("P0-7: Real RFQ -> order persists real design_id; factory-progress removes 
     db().prepare("UPDATE factory_orders SET cutlist_summary = NULL WHERE id = ?").run(convertJson.order.id);
     const nullCutlistProg = await (
       await factoryProgressGET(
-        new Request(`http://localhost/api/designs/${dOwner.id}/factory-progress`),
+        new Request(`http://localhost/api/designs/${dOwner.id}/factory-progress`, { headers: { cookie: ownerCookie } }),
         { params: Promise.resolve({ id: dOwner.id }) },
       )
     ).json();
     assert.equal(nullCutlistProg.orders[0].cutlistSummary, null, "missing cutlist must return null, never fabricated 16/86.5%");
 
     // 3. Privacy fix: Non-member home in the SAME estateId must NOT receive another group's factory order!
+    const { user: memU1 } = createIsolatedJudgeUser();
+    const memCookie1 = `${AUTH_COOKIE}=${createAuthSession(memU1.id).token}`;
+    const { user: memU2 } = createIsolatedJudgeUser();
+    const { user: nonMemU } = createIsolatedJudgeUser();
+    const nonMemCookie = `${AUTH_COOKIE}=${createAuthSession(nonMemU.id).token}`;
     const memberHome = await store.createHome({
       name: "同盘参团业主A",
       market: "SG",
       lang: "zh-Hans",
       floorplanId: "sg-hdb-4rm",
       estateId: "sg-punggol-b",
+      userId: memU1.id,
     });
     const memberHome2 = await store.createHome({
       name: "同盘参团业主B",
@@ -417,6 +427,7 @@ test("P0-7: Real RFQ -> order persists real design_id; factory-progress removes 
       lang: "en",
       floorplanId: "sg-hdb-4rm",
       estateId: "sg-punggol-b",
+      userId: memU2.id,
     });
     const nonMemberHome = await store.createHome({
       name: "同盘未参团邻居",
@@ -424,6 +435,7 @@ test("P0-7: Real RFQ -> order persists real design_id; factory-progress removes 
       lang: "zh-Hans",
       floorplanId: "sg-hdb-4rm",
       estateId: "sg-punggol-b",
+      userId: nonMemU.id,
     });
     const dMember = (await store.updateDesign(memberHome.design.id, (d) => ({
       ...d,
@@ -453,7 +465,7 @@ test("P0-7: Real RFQ -> order persists real design_id; factory-progress removes 
     // Member sees the group order
     const memberProg = await (
       await factoryProgressGET(
-        new Request(`http://localhost/api/designs/${dMember.id}/factory-progress`),
+        new Request(`http://localhost/api/designs/${dMember.id}/factory-progress`, { headers: { cookie: memCookie1 } }),
         { params: Promise.resolve({ id: dMember.id }) },
       )
     ).json();
@@ -462,7 +474,7 @@ test("P0-7: Real RFQ -> order persists real design_id; factory-progress removes 
     // Non-member in the SAME estateId MUST see empty orders[] (zero privacy leak!)
     const nonMemberProg = await (
       await factoryProgressGET(
-        new Request(`http://localhost/api/designs/${nonMemberHome.design.id}/factory-progress`),
+        new Request(`http://localhost/api/designs/${nonMemberHome.design.id}/factory-progress`, { headers: { cookie: nonMemCookie } }),
         { params: Promise.resolve({ id: nonMemberHome.design.id }) },
       )
     ).json();

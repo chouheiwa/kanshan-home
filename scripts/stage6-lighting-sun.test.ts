@@ -7,6 +7,7 @@ process.env.KANSHAN_DB = ":memory:";
 
 import assert from "node:assert/strict";
 import test from "node:test";
+import { AUTH_COOKIE, createAuthSession, createIsolatedJudgeUser } from "../src/lib/auth";
 import { findItem } from "../src/lib/home/catalog";
 import { electricalPlan } from "../src/lib/home/electric/plan";
 import { loadFloorplan } from "../src/lib/home/floorplan";
@@ -337,18 +338,21 @@ test("standalone agent tools: set_lighting_mood, simulate_lighting, and sun_stud
 });
 
 test("persistence: Design.lighting round-trips via PATCH /api/designs/[id], store duplicate & mergeDesign", async () => {
+  const { user } = createIsolatedJudgeUser();
+  const cookie = `${AUTH_COOKIE}=${createAuthSession(user.id).token}`;
   const { home, design } = await store.createHome({
     name: "Stage 6 Lighting Home",
     market: "JP",
     lang: "ja",
     floorplanId: "sg-hdb-4rm",
     north: 30,
+    userId: user.id,
   });
 
   const patchRes = await patchDesignApi(
     new Request(`http://localhost/api/designs/${design.id}`, {
       method: "PATCH",
-      headers: { "Content-Type": "application/json" },
+      headers: { "Content-Type": "application/json", cookie },
       body: JSON.stringify({
         lighting: {
           mood: "warm_home",

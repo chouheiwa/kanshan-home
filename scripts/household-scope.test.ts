@@ -2,6 +2,7 @@
 // 运行：npx tsx --test scripts/household-scope.test.ts
 import assert from "node:assert/strict";
 import test from "node:test";
+import { AUTH_COOKIE, createAuthSession, createIsolatedJudgeUser } from "../src/lib/auth";
 import { runTool } from "../src/lib/agent/tools";
 import { validRooms } from "../src/lib/agent/agent";
 import { GET as getVariants, POST as postVariants } from "../src/app/api/designs/[id]/variants/route";
@@ -270,13 +271,15 @@ test("batch tools: place_items supports ref/$ref & qty and clear_room respects r
 
 test("variants API: GET and POST respect rooms scope and reject bad JSON with 400", async () => {
   process.env.KANSHAN_DB = ":memory:";
-  const { design } = await store.createHome({ name: "对比范围", market: "SG", lang: "en", floorplanId: "sg-hdb-4rm" });
+  const { user } = createIsolatedJudgeUser();
+  const cookie = `${AUTH_COOKIE}=${createAuthSession(user.id).token}`;
+  const { design } = await store.createHome({ name: "对比范围", market: "SG", lang: "en", floorplanId: "sg-hdb-4rm", userId: user.id });
   const c = { design, zhihuCalls: 2 };
   await runTool("place_item", { item_id: "SOF-JP-3", room_id: "living" }, c);
   await runTool("place_item", { item_id: "BED-Q-PINE", room_id: "bed2" }, c);
   await store.saveDesign(design);
 
-  const g = await getVariants(new Request("http://localhost/api/designs/x/variants?rooms=bed2"), { params: Promise.resolve({ id: design.id }) });
+  const g = await getVariants(new Request("http://localhost/api/designs/x/variants?rooms=bed2", { headers: { cookie } }), { params: Promise.resolve({ id: design.id }) });
   assert.equal(g.status, 200);
   const gj = await g.json();
   assert.deepEqual(gj.rooms, ["bed2"]);
@@ -285,7 +288,7 @@ test("variants API: GET and POST respect rooms scope and reject bad JSON with 40
   assert.ok(premSwaps.every((s: { uid: string }) => design.placements.find((p) => p.uid === s.uid)?.roomId === "bed2"));
 
   const p = await postVariants(
-    new Request("http://localhost/api/designs/x/variants", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ mode: "premium", rooms: ["bed2"] }) }),
+    new Request("http://localhost/api/designs/x/variants", { method: "POST", headers: { "Content-Type": "application/json", cookie }, body: JSON.stringify({ mode: "premium", rooms: ["bed2"] }) }),
     { params: Promise.resolve({ id: design.id }) },
   );
   assert.equal(p.status, 200);
@@ -294,7 +297,7 @@ test("variants API: GET and POST respect rooms scope and reject bad JSON with 40
   assert.notEqual(pj.design.placements.find((x: { roomId: string }) => x.roomId === "bed2").itemId, "BED-Q-PINE", "bed2 upgraded");
 
   const bad = await postVariants(
-    new Request("http://localhost/api/designs/x/variants", { method: "POST", body: "{not json" }),
+    new Request("http://localhost/api/designs/x/variants", { method: "POST", headers: { cookie }, body: "{not json" }),
     { params: Promise.resolve({ id: design.id }) },
   );
   assert.equal(bad.status, 400);

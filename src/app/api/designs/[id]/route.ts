@@ -30,7 +30,7 @@ import { normNorth } from "@/lib/home/north";
 import { applyFixToPlacements } from "@/lib/home/fixes";
 import { applyFengshuiRemedy } from "@/lib/home/fengshui";
 import { sanitizeCustomSize, withoutCustomSize } from "@/lib/home/furnitureSizing"; // 家具卖场尺码模拟器
-import { authRequiredResponse, resolveAuthSession } from "@/lib/auth";
+import { requireUserSession } from "@/lib/auth";
 import { assertDesignAccess } from "@/lib/session";
 
 export async function GET(req: Request, ctx: { params: Promise<{ id: string }> }) {
@@ -49,6 +49,8 @@ export async function GET(req: Request, ctx: { params: Promise<{ id: string }> }
 
 /** 用户在界面上切换设置、填写尺寸、保存水电点位或电路需求单。 */
 export async function PATCH(req: Request, ctx: { params: Promise<{ id: string }> }) {
+  const auth = requireUserSession(req, "请先登录后再修改设计方案。", { action: "update_design" });
+  if (!auth.ok) return auth.response;
   const id = (await ctx.params).id;
   const denied = await assertDesignAccess(req, id, "write");
   if (denied) return denied;
@@ -61,11 +63,6 @@ export async function PATCH(req: Request, ctx: { params: Promise<{ id: string }>
       : Response.json({ error: "Invalid design data." }, { status: 400 });
   }
   const { market, lang, floorplanId, access } = body;
-  if (body.gallery === true && !resolveAuthSession(req)) {
-    return authRequiredResponse("请先登录后再将效果图公开晒图至同楼盘邻居画廊（支持随时下架）。", {
-      action: "gallery_publish",
-    });
-  }
   try {
     const d = await updateDesign(id, (d) => {
       if (typeof market === "string" && findMarket(market)) d.market = market.toUpperCase();
@@ -450,6 +447,8 @@ export async function PATCH(req: Request, ctx: { params: Promise<{ id: string }>
 
 /** 删除方案；房屋至少保留一个方案。 */
 export async function DELETE(req: Request, ctx: { params: Promise<{ id: string }> }) {
+  const auth = requireUserSession(req, "请先登录后再删除设计方案。", { action: "delete_design" });
+  if (!auth.ok) return auth.response;
   const id = (await ctx.params).id;
   const denied = await assertDesignAccess(req, id, "write");
   if (denied) return denied;

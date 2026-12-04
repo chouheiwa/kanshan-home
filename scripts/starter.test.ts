@@ -2,6 +2,7 @@
 // 运行：npx tsx --test scripts/starter.test.ts
 import assert from "node:assert/strict";
 import test from "node:test";
+import { AUTH_COOKIE, createAuthSession, createIsolatedJudgeUser } from "../src/lib/auth";
 import * as store from "../src/lib/home/store";
 import { POST } from "../src/app/api/homes/[id]/starter/route";
 import { STARTER_STYLES, findStarterStyle, starterOps } from "../src/lib/home/starter";
@@ -10,11 +11,24 @@ import { computeBudget } from "../src/lib/home/budget";
 process.env.KANSHAN_DB = ":memory:";
 process.env.RATE_LIMIT = "0";
 
-const call = (homeId: string, body: unknown) =>
-  POST(new Request("http://localhost/x", { method: "POST", body: JSON.stringify(body) }), { params: Promise.resolve({ id: homeId }) });
+let testUserId = "";
+let testCookie = "";
+function ensureAuth() {
+  if (!testCookie) {
+    const { user } = createIsolatedJudgeUser();
+    testUserId = user.id;
+    testCookie = `${AUTH_COOKIE}=${createAuthSession(user.id).token}`;
+  }
+}
+
+const call = (homeId: string, body: unknown) => {
+  ensureAuth();
+  return POST(new Request("http://localhost/x", { method: "POST", headers: { cookie: testCookie }, body: JSON.stringify(body) }), { params: Promise.resolve({ id: homeId }) });
+};
 
 async function newHome() {
-  const { home } = await store.createHome({ name: "起步屋", market: "SG", lang: "zh-Hans", floorplanId: "sg-hdb-4rm" });
+  ensureAuth();
+  const { home } = await store.createHome({ name: "起步屋", market: "SG", lang: "zh-Hans", floorplanId: "sg-hdb-4rm", userId: testUserId });
   return home.id;
 }
 
@@ -70,7 +84,7 @@ test("接口：坏风格 400、没户型 400、坏房屋 404", async () => {
   const homeId = await newHome();
   assert.equal((await call(homeId, { style: "nope" })).status, 400);
   assert.equal((await call("nonexistent0", { style: "japandi" })).status, 404);
-  const { home } = await store.createHome({ name: "空户型", market: "SG", lang: "en", floorplanId: null });
+  const { home } = await store.createHome({ name: "空户型", market: "SG", lang: "en", floorplanId: null, userId: testUserId });
   assert.equal((await call(home.id, { style: "japandi" })).status, 400);
 });
 

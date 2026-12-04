@@ -5,15 +5,17 @@ import { listJobs, saveRenderArtifact } from "@/lib/home/aiRender/store";
 import { designFloorplan } from "@/lib/home/floorplan";
 import { object } from "@/lib/home/importPlan";
 import { loadDesign } from "@/lib/home/store";
-import { enforceAnonQuota } from "@/lib/anonQuota";
+import { requireUserSession } from "@/lib/auth";
 import { LIMITS, clientKey, limited } from "@/lib/rateLimit";
 import { BodyTooLarge, readBody } from "@/lib/requestBody";
-import { assertDesignAccess, withSessionCookie } from "@/lib/session";
+import { assertDesignAccess } from "@/lib/session";
 
 export const runtime = "nodejs";
 
 /** Instant pure-TS / AI architectural render endpoint: { roomId, quality?, style? } */
 export async function POST(req: Request, ctx: { params: Promise<{ id: string }> }) {
+  const auth = requireUserSession(req, "请先登录后再渲染效果图或全景图。", { action: "render_room" });
+  if (!auth.ok) return auth.response;
   const id = (await ctx.params).id;
   const denied = await assertDesignAccess(req, id, "write");
   if (denied) return denied;
@@ -33,10 +35,6 @@ export async function POST(req: Request, ctx: { params: Promise<{ id: string }> 
   const fp = designFloorplan(d);
   const roomId = typeof body.roomId === "string" ? body.roomId : "";
   if (!fp.rooms.some((r) => r.id === roomId)) return Response.json({ error: "Unknown room" }, { status: 400 });
-
-  // L2 匿名渲染体验额度（与 /ai-render 合并赠送 1 次；第 2 次起返回 401 AUTH_REQUIRED）
-  const quota = enforceAnonQuota(req, "render");
-  if (!quota.ok) return quota.response;
 
   const rawQuality = typeof body.quality === "string" ? body.quality : "preview";
   const quality = rawQuality === "panorama" || rawQuality === "final" ? rawQuality : "preview";
@@ -77,8 +75,7 @@ export async function POST(req: Request, ctx: { params: Promise<{ id: string }> 
     providerLabel: out.providerLabel,
   });
 
-  const res = Response.json(record);
-  return quota.sess ? withSessionCookie(res, quota.sess, req) : res;
+  return Response.json(record);
 }
 
 export async function GET(req: Request, ctx: { params: Promise<{ id: string }> }) {

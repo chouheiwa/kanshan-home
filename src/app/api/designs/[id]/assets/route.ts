@@ -239,6 +239,9 @@ export async function POST(req: Request, ctx: { params: Promise<{ id: string }> 
 }
 
 export async function DELETE(req: Request, ctx: { params: Promise<{ id: string }> }) {
+  if (!resolveAuthSession(req)) {
+    return authRequiredResponse("请先登录后再删除自定义素材。", { action: "delete_asset" });
+  }
   const id = (await ctx.params).id;
   if (!isSafeDesignId(id)) return Response.json({ error: "not found" }, { status: 404 });
   const denied = await assertDesignAccess(req, id, "write");

@@ -162,6 +162,7 @@ export function ThemeSandboxPanel({ fp, design, lang, locked, onApply }: ThemeSa
                 <input
                   type="checkbox"
                   checked={ensureCabinets}
+                  disabled={locked}
                   onChange={(e) => setEnsureCabinets(e.target.checked)}
                 />
                 <span>{L.includeCabinets[lang]}</span>
@@ -247,6 +248,7 @@ export function ThemeSandboxPanel({ fp, design, lang, locked, onApply }: ThemeSa
                   key={tier}
                   type="button"
                   className={`btn-pill small ${sandbox.tier === tier ? "primary" : "ghost"}`}
+                  disabled={locked}
                   onClick={() => setSliderVal(Math.round(tierVal))}
                   data-testid={`sandbox-tier-${tier}`}
                 >
@@ -276,6 +278,7 @@ export function ThemeSandboxPanel({ fp, design, lang, locked, onApply }: ThemeSa
             id="budget-sandbox-slider"
             type="range"
             className="sandbox-range"
+            disabled={locked}
             min={Math.floor(bounds.minLocal)}
             max={Math.max(Math.floor(bounds.minLocal) + 100, Math.ceil(bounds.maxLocal))}
             step={Math.max(50, Math.round((bounds.maxLocal - bounds.minLocal) / 40))}

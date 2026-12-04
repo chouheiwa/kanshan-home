@@ -1,5 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 import { trackPageErrors } from "./helpers";
+import { loginAsOwnerSandbox } from "./helpers/auth";
 
 async function assertNoHorizontalOverflow(page: Page, label: string) {
   const diff = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
@@ -17,7 +18,8 @@ test("Stage 11 E2E: Estate Floorplan Library search -> RenovationPanel Red/Blue 
     }
   });
 
-  // ── 1. Searchable Residential Estate Floorplan Library on /homes/new ──
+  // ── 1. Searchable Residential Estate Floorplan Library on /homes/new (requires auth under Option A) ──
+  await loginAsOwnerSandbox(page);
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto("/homes/new");
   await expect(page.getByTestId("estate-floorplan-library")).toBeVisible();

@@ -465,6 +465,7 @@ export function AiRenderPanel(props: {
                 <button
                   type="button"
                   className={`btn-pill ghost small${showGuide ? " active-chip" : ""}`}
+                  disabled={locked}
                   onClick={() => setShowGuide((v) => !v)}
                   data-testid="ai-toggle-guide"
                 >
@@ -609,6 +610,7 @@ export function AiRenderPanel(props: {
                   key={r.id}
                   type="button"
                   className={r.id === roomId ? "on" : ""}
+                  disabled={locked}
                   onClick={() => setRoomId(r.id)}
                 >
                   {r.name[lang]}
@@ -639,6 +641,7 @@ export function AiRenderPanel(props: {
               <button
                 type="button"
                 className="btn-pill ghost small"
+                disabled={locked}
                 onClick={() => {
                   setRawPhotoUrl(buildSampleRawRoomDataUrl());
                   setResult(null);
@@ -654,6 +657,7 @@ export function AiRenderPanel(props: {
                 <span>{t("aiStagingRoomKind")}</span>
                 <select
                   value={stagingRoomKind}
+                  disabled={locked}
                   onChange={(e) => setStagingRoomKind(e.target.value as Room["kind"])}
                   data-testid="ai-staging-room-select"
                 >
@@ -670,6 +674,7 @@ export function AiRenderPanel(props: {
                   type="number"
                   min={4}
                   max={120}
+                  disabled={locked}
                   value={stagingAreaM2}
                   onChange={(e) => setStagingAreaM2(Math.max(4, Math.min(120, Number(e.target.value) || 18)))}
                 />
@@ -691,6 +696,7 @@ export function AiRenderPanel(props: {
                   type="button"
                   role="radio"
                   aria-checked={active}
+                  disabled={locked}
                   className={`ai-style-card${active ? " active" : ""}`}
                   data-style={id}
                   onClick={() => setStyle(id)}
