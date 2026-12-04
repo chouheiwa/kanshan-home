@@ -500,9 +500,10 @@ export const T = {
   viewOpenings: { en: "Openings & Floors", "zh-Hans": "门窗与多楼层", "zh-Hant": "門窗與多樓層", ja: "窓・多階層" },
   tabOpenings: { en: "Openings & multi-level", "zh-Hans": "门窗核价与多楼层", "zh-Hant": "門窗核價與多樓層", ja: "窓見積・多階層階段" },
   // Option A Workbench Shell
-  vp3d: { en: "3D View", "zh-Hans": "3D 实景", "zh-Hant": "3D 實景", ja: "3D 空間" },
+  vp3d: { en: "Bird's-Eye 3D", "zh-Hans": "鸟瞰 3D", "zh-Hant": "鳥瞰 3D", ja: "俯瞰 3D" },
+  vpWalk: { en: "First Person", "zh-Hans": "第一人称", "zh-Hant": "第一人稱", ja: "一人称漫遊" },
   vp2d: { en: "2D Plan", "zh-Hans": "2D 平面", "zh-Hant": "2D 平面", ja: "2D 平面" },
-  vp720: { en: "720° Tour", "zh-Hans": "720° 漫游", "zh-Hant": "720° 漫遊", ja: "720° ツアー" },
+  vp720: { en: "720° Tour", "zh-Hans": "720° 环视", "zh-Hant": "720° 環視", ja: "720° ツアー" },
   vpRender: { en: "Render", "zh-Hans": "效果图", "zh-Hant": "效果圖", ja: "パース" },
   railHome: { en: "Plan & MEP", "zh-Hans": "户型水电", "zh-Hant": "戶型水電", ja: "間取・設備" },
   railStyle: { en: "Style", "zh-Hans": "风格换装", "zh-Hant": "風格換裝", ja: "スタイル" },

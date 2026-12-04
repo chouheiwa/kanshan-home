@@ -5,8 +5,6 @@
 // (wood slats / sintered stone / French molding / floating TV) -> live SVG ceiling/elevation preview + carpentry BOM.
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
-  CEILING_STYLES,
-  CEILING_STYLE_BLURB,
   CEILING_STYLE_LABEL,
   CURTAIN_BOX_LABEL,
   CURTAIN_BOX_MODES,
@@ -29,6 +27,7 @@ import {
   type RoomCeilingConfig,
   type RoomCeilingGeometry,
 } from "@/lib/home/ceilingWall";
+import { CeilingStyleGallery } from "./CeilingStyleGallery";
 import { tr } from "@/lib/home/electric/labels";
 import { electricalPlan } from "@/lib/home/electric/plan";
 import { windowFor } from "@/lib/home/geometry";
@@ -111,6 +110,8 @@ type Props = {
   locked: boolean;
   focusRoomId?: string | null; // Stage 9: direct jump from 3D canvas selection
   focusSubTab?: "ceiling" | "feature" | null; // Stage 9
+  isCeilingLookUpActive?: boolean;
+  onToggleCeilingLookUp?: (roomId: string) => void;
   onSave: (ceilingWall: CeilingWallSettings) => Promise<boolean>;
   onPreview?: (ceilingWall: CeilingWallSettings) => void;
 };
@@ -349,7 +350,19 @@ function FeatureWallSvgPreview({
   );
 }
 
-export function CeilingWallPanel({ fp, design, lang, catalog, locked, focusRoomId, focusSubTab, onSave, onPreview }: Props) {
+export function CeilingWallPanel({
+  fp,
+  design,
+  lang,
+  catalog,
+  locked,
+  focusRoomId,
+  focusSubTab,
+  isCeilingLookUpActive,
+  onToggleCeilingLookUp,
+  onSave,
+  onPreview,
+}: Props) {
   const t = (x: I18n) => x[lang];
   const units: Units = unitsOf(design);
   const defaultSlabH = design.ceilingWall?.ceilingHeightM ?? design.electric?.ceilingH ?? 2.6;
@@ -632,37 +645,36 @@ export function CeilingWallPanel({ fp, design, lang, catalog, locked, focusRoomI
 
             {/* Right: C-end ceiling controls */}
             <div className="soft-card cw-controls">
-              <div className="cw-section-label">{t(C.ceilingStyle)}</div>
-              <div className="cw-style-grid">
-                {CEILING_STYLES.map((st) => (
-                  <button
-                    key={st}
-                    type="button"
-                    disabled={locked}
-                    className={`cw-style-card${activeCeiling.config.style === st ? " active" : ""}`}
-                    onClick={() => {
-                      const nextDrop =
-                        st === "flat"
-                          ? activeCeiling.config.moistureResistant
-                            ? 120
-                            : 0
-                          : st === "double_eyelid"
-                          ? 180
-                          : st === "cove"
-                          ? 200
-                          : 220;
-                      patchRoomCeiling(activeRoom.id, {
-                        style: st as CeilingStyle,
-                        dropMm: nextDrop,
-                        coveLed: st === "cove" || st === "suspended" || (st === "double_eyelid" && activeCeiling.config.coveLed),
-                      });
-                    }}
-                  >
-                    <b>{t(CEILING_STYLE_LABEL[st])}</b>
-                    <small className="muted">{t(CEILING_STYLE_BLURB[st])}</small>
-                  </button>
-                ))}
-              </div>
+              <CeilingStyleGallery
+                activeStyle={activeCeiling.config.style}
+                activeRoomId={activeRoom.id}
+                activeRoomName={activeRoom.name[lang]}
+                currentDropMm={activeCeiling.config.dropMm}
+                coveLed={activeCeiling.config.coveLed}
+                moistureResistant={activeCeiling.config.moistureResistant}
+                units={units}
+                lang={lang}
+                locked={locked}
+                isCeilingLookUpActive={isCeilingLookUpActive}
+                onToggleCeilingLookUp={onToggleCeilingLookUp}
+                onSelectStyle={(st: CeilingStyle) => {
+                  const nextDrop =
+                    st === "flat"
+                      ? activeCeiling.config.moistureResistant
+                        ? 120
+                        : 0
+                      : st === "double_eyelid"
+                      ? 180
+                      : st === "cove"
+                      ? 200
+                      : 220;
+                  patchRoomCeiling(activeRoom.id, {
+                    style: st,
+                    dropMm: nextDrop,
+                    coveLed: st === "cove" || st === "suspended" || (st === "double_eyelid" && activeCeiling.config.coveLed),
+                  });
+                }}
+              />
 
               <div className="cw-form-grid">
                 <label className="field">
