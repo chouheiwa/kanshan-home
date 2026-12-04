@@ -7,7 +7,7 @@ import { useEffect, useState, type FormEvent } from "react";
 import type { AuthUser } from "@/lib/auth";
 import type { FactoryRole } from "@/lib/factoryAuth";
 import type { Lang } from "@/lib/home/types";
-import { KanshanLogo } from "./KanshanLogo";
+import { KanshanMascot } from "./KanshanMascot";
 import { Brand, LangSwitch, useLang } from "./ui";
 
 const isJudgeAccount = (u: Pick<AuthUser, "username"> | null | undefined): boolean =>
@@ -538,7 +538,7 @@ export default function LoginPage({
         <section className="login-panel-col">
           <div className="soft-card login-card">
             <div className="login-mascot-welcome" data-testid="login-mascot-lockup">
-              <KanshanLogo size={46} variant="badge" animated label={c("brandName")} />
+              <KanshanMascot variant="guide" action="greet" size={60} alt={c("brandName")} className="login-mascot-figure" />
               <div className="login-mascot-copy">
                 <b>{c("brandName")} · 刘看山 AI 家装顾问</b>
                 <span>{c("brandSub")}</span>

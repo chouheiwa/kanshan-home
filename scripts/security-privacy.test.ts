@@ -196,7 +196,7 @@ test("security: SANDBOX_MODE=1 strictly isolates user homes across accounts", as
   }
 });
 
-test("security: legacy /quote, /r/[id], /api/reviews routes and retired mascot assets are completely removed (unconditional 404)", () => {
+test("security: legacy /quote, /r/[id], /api/reviews routes and retired assets are completely removed (unconditional 404)", () => {
   const root = process.cwd();
   for (const rel of [
     "src/app/quote",
@@ -208,9 +208,13 @@ test("security: legacy /quote, /r/[id], /api/reviews routes and retired mascot a
     "src/components/ReviewView.tsx",
     "data/demo/sz-89",
     "public/samples/quote-sz-89.png",
-    "public/kanshan",
     "scripts/kanshan-assets.ts",
   ]) {
     assert.equal(fs.existsSync(path.join(root, rel)), false, `${rel} must be deleted so legacy routes cleanly return 404`);
   }
+  assert.deepEqual(
+    fs.readdirSync(path.join(root, "public/kanshan")).sort(),
+    ["ball.webp", "greet.webp", "idle.webp", "laptop.webp", "sleep.webp", "static.png", "sway.webp"],
+    "public/kanshan must only contain the 7 official Liu Kanshan assets",
+  );
 });

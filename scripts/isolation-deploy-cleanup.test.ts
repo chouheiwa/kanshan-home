@@ -428,7 +428,6 @@ test("hygiene & deploy pack: retired assets/legacy routes deleted and deployment
   const root = process.cwd();
 
   const mustNotExist = [
-    "public/kanshan",
     "scripts/kanshan-assets.ts",
     "src/app/quote",
     "src/app/r",
@@ -443,6 +442,22 @@ test("hygiene & deploy pack: retired assets/legacy routes deleted and deployment
   for (const rel of mustNotExist) {
     assert.equal(fs.existsSync(path.join(root, rel)), false, `${rel} must be removed`);
   }
+
+  // Official Zhihu Liu Kanshan assets bundled under public/kanshan (Item #135)
+  const officialKanshanAssets = [
+    "ball.webp",
+    "greet.webp",
+    "idle.webp",
+    "laptop.webp",
+    "sleep.webp",
+    "static.png",
+    "sway.webp",
+  ];
+  assert.deepEqual(
+    fs.readdirSync(path.join(root, "public/kanshan")).sort(),
+    officialKanshanAssets,
+    "public/kanshan must contain only the 7 official Liu Kanshan assets",
+  );
 
   const mustExist = [
     "Dockerfile",

@@ -10,7 +10,7 @@ import { useActionDialog } from "./ActionDialog";
 import { AccountMenu } from "@/components/auth/AccountMenu";
 import { useAuth } from "@/components/auth/AuthProvider";
 import { KanshanLogo } from "./KanshanLogo";
-import { KanshanMascot } from "./KanshanMascot";
+import { KanshanMascot, type KanshanAction } from "./KanshanMascot";
 import { ZhihuInsightsCard } from "./ZhihuInsightsCard";
 import { useScrollReveal } from "./useScrollReveal";
 import { Brand, Icon, LangSwitch, PlanOutlineSvg, ago, checkLabel, count, displayHomeName, money, useLang, type IconName, type Translate } from "./ui";
@@ -966,15 +966,16 @@ export default function HomesPage() {
                   </div>
                 </div>
 
-                {/* Hero Arctic Fox Mascot「刘看山」Companion + Live Cycling Speech Bubble */}
+                {/* Hero Official Animated 3D Liu Kanshan「刘看山」Companion + Live Cycling Speech Bubble */}
                 <div className="kh-mascot-dock" data-testid="hero-mascot-dock">
                   <div className="kh-mascot-figure">
                     <KanshanMascot
                       variant="hero"
-                      mood="wave"
-                      size={88}
+                      action={(["greet", "laptop", "sway"] as const)[speechIdx % 3] as KanshanAction}
+                      hoverAction={speechIdx % 3 === 2 ? "ball" : "sway"}
+                      size={96}
                       interactive
-                      alt="知乎北极狐看山吉祥物"
+                      alt="知乎官方北极狐刘看山吉祥物"
                       onInteract={() => setSpeechIdx((prev) => (prev + 1) % speeches.length)}
                     />
                   </div>
@@ -1104,7 +1105,12 @@ export default function HomesPage() {
             {/* Live Active-Step Preview Strip */}
             <div className="kh-wf-preview" key={`${lang}-${currentWfStep.num}`}>
               <div className="kh-wf-preview-left">
-                <KanshanMascot variant="avatar" mood="wave" size={34} />
+                <KanshanMascot
+                  variant="avatar"
+                  action={(["idle", "laptop", "greet", "laptop", "ball"] as const)[activeStep] ?? "laptop"}
+                  size={52}
+                  alt="刘看山 AI 顾问"
+                />
                 <div className="kh-wf-preview-copy">
                   <b>
                     {currentWfStep.num} · {currentWfStep.title[lang]}

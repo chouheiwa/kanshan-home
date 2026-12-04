@@ -3283,7 +3283,7 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
   const chatContent = (onCloseChat: () => void) => (
     <section className="chat-card wb-copilot-card" aria-label={t("kanshan")}>
       <div className="chat-head">
-        <Kanshan mood={pending ? "working" : kanshanWave ? "wave" : "idle"} size={36} className="chat-avatar" />
+        <Kanshan action={pending || demo.active ? "laptop" : kanshanWave ? "greet" : "idle"} size={40} className="chat-avatar" />
         <div className="wb-chat-head-copy">
           <b>{t("kanshan")}</b>
           <small><i className="dot ok" aria-hidden="true" /> {t("chattingAbout")} · {activeTitle}</small>
@@ -3373,7 +3373,7 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
             {!design.messages.length && !pending && (
               <>
                 <div className="agent-greeting">
-                  <Kanshan mood="wave" size={84} className="greeting-kanshan" alt={t("title")} />
+                  <Kanshan action="greet" size={88} className="greeting-kanshan" alt={t("title")} />
                   <div>
                     <h2>{t("chatWelcome")}</h2>
                     <p className="kanshan-intro">{t(isCn(design.market) ? "kanshanIntroCn" : "kanshanIntro")}</p>
@@ -5221,7 +5221,7 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
                     }}
                     data-testid="copilot-trigger"
                   >
-                    <Kanshan mood={pending ? "working" : kanshanWave ? "wave" : "idle"} size={34} className="chat-avatar" />
+                    <Kanshan action={pending || demo.active ? "laptop" : kanshanWave ? "greet" : "idle"} size={38} className="chat-avatar" />
                     <span className="wb-copilot-placeholder">{t("copilotPrompt")}</span>
                     <span className="wb-copilot-cta">
                       {t("copilotOpen")}

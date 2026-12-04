@@ -13404,7 +13404,7 @@ picture.kanshan { display: contents; }
   100% { transform: translateX(130%) skewX(-12deg); }
 }
 
-/* --- 2. Animated Zhihu Arctic Fox Mascot「刘看山」 --- */
+/* --- 2. Official Animated 3D Liu Kanshan「刘看山」Mascot --- */
 .ks-fox-mascot {
   position: relative;
   display: inline-flex;
@@ -13416,149 +13416,74 @@ picture.kanshan { display: contents; }
   background: transparent;
   line-height: 0;
   user-select: none;
+  vertical-align: middle;
 }
-.ks-fox-mascot svg {
+.ks-fox-picture {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  height: 100%;
+  background: transparent;
+}
+.ks-fox-img {
   display: block;
   width: 100%;
   height: 100%;
-  overflow: visible;
+  object-fit: contain;
+  background: transparent !important;
+  border: 0 !important;
+  border-radius: 0 !important;
+  filter: drop-shadow(0 6px 12px rgba(15, 23, 42, 0.14));
+  transition: transform 0.24s cubic-bezier(0.22, 1, 0.36, 1), filter 0.24s ease;
+}
+.ks-fox--avatar .ks-fox-img {
+  filter: drop-shadow(0 2px 5px rgba(15, 23, 42, 0.14));
+}
+.ks-fox--guide .ks-fox-img {
+  filter: drop-shadow(0 4px 10px rgba(15, 23, 42, 0.14));
 }
 .ks-fox-mascot.is-interactive {
   cursor: pointer;
   transition: transform 0.22s cubic-bezier(0.22, 1, 0.36, 1);
 }
 .ks-fox-mascot.is-interactive:hover {
-  transform: translateY(-2px) scale(1.03);
+  transform: translateY(-2px) scale(1.04);
+}
+.ks-fox-mascot.is-interactive:hover .ks-fox-img {
+  filter: drop-shadow(0 8px 16px rgba(0, 102, 255, 0.2));
 }
 .ks-fox-mascot.is-interactive:active {
-  transform: scale(0.97);
+  transform: scale(0.96);
+}
+.ks-fox-mascot.is-bursting {
+  animation: ks-fox-hop 0.56s cubic-bezier(0.22, 1, 0.36, 1);
+}
+@keyframes ks-fox-hop {
+  0%, 100% { transform: translateY(0) scale(1); }
+  35% { transform: translateY(-6px) scale(1.06); }
+  65% { transform: translateY(-2px) scale(1.02); }
 }
 
-/* Natural periodic eye blink */
-.ks-fox-eyes {
-  transform-box: fill-box;
-  transform-origin: center center;
-  animation: ks-fox-blink 4.4s ease-in-out infinite;
-}
-@keyframes ks-fox-blink {
-  0%, 44%, 48%, 94%, 100% { transform: scaleY(1); }
-  46% { transform: scaleY(0.08); }
-  96% { transform: scaleY(0.1); }
-}
-
-/* Subtle right-ear twitch + extra perk on hover */
-.ks-fox-ear-right {
-  transform-box: fill-box;
-  transform-origin: 25% 90%;
-  animation: ks-fox-ear-twitch 5.6s ease-in-out infinite;
-}
-.ks-fox-mascot.is-interactive:hover .ks-fox-ear-right,
-.ks-fox-mascot.is-bursting .ks-fox-ear-right {
-  animation: ks-fox-ear-perk 0.48s cubic-bezier(0.22, 1, 0.36, 1) 2;
-}
-@keyframes ks-fox-ear-twitch {
-  0%, 72%, 82%, 100% { transform: rotate(0deg); }
-  75% { transform: rotate(8deg); }
-  78% { transform: rotate(-3deg); }
-}
-@keyframes ks-fox-ear-perk {
-  0%, 100% { transform: rotate(0deg); }
-  50% { transform: rotate(12deg); }
-}
-
-/* Fluffy Arctic Fox tail sway */
-.ks-fox-tail {
-  transform-box: fill-box;
-  transform-origin: 85% 85%;
-  animation: ks-fox-tail 3.4s ease-in-out infinite;
-}
-@keyframes ks-fox-tail {
-  0%, 100% { transform: rotate(-3deg); }
-  50% { transform: rotate(7deg); }
-}
-
-/* Gentle floating bob for Hero & Guide variants */
-.ks-fox-body-float {
-  animation: ks-fox-float 3.8s ease-in-out infinite;
-}
-@keyframes ks-fox-float {
-  0%, 100% { transform: translateY(0px); }
-  50% { transform: translateY(-4.5px); }
-}
-.ks-fox-shadow {
-  transform-box: fill-box;
-  transform-origin: center center;
-  animation: ks-fox-shadow 3.8s ease-in-out infinite;
-}
-@keyframes ks-fox-shadow {
-  0%, 100% { transform: scaleX(1); opacity: 0.22; }
-  50% { transform: scaleX(0.86); opacity: 0.13; }
-}
-
-/* Friendly paw wave (extra cheerful on hover or click!) */
-.ks-fox-paw-wave {
-  transform-box: fill-box;
-  transform-origin: 12% 85%;
-  animation: ks-fox-wave 2.4s ease-in-out infinite;
-}
-.ks-fox-mascot.is-interactive:hover .ks-fox-paw-wave,
-.ks-fox-mascot.is-bursting .ks-fox-paw-wave {
-  animation: ks-fox-wave-fast 0.42s ease-in-out infinite;
-}
-@keyframes ks-fox-wave {
-  0%, 100% { transform: rotate(0deg); }
-  25% { transform: rotate(-10deg); }
-  50% { transform: rotate(4deg); }
-  75% { transform: rotate(-8deg); }
-}
-@keyframes ks-fox-wave-fast {
-  0%, 100% { transform: rotate(-14deg); }
-  50% { transform: rotate(10deg); }
-}
-
-/* Holographic 3D blueprint glow & sparkle pulse */
-.ks-fox-holo {
-  transform-box: fill-box;
-  transform-origin: center center;
-  animation: ks-fox-holo 3.2s ease-in-out infinite;
-}
-@keyframes ks-fox-holo {
-  0%, 100% { transform: translateY(0px); }
-  50% { transform: translateY(-3px); }
-}
-.ks-fox-sparkle {
-  transform-box: fill-box;
-  transform-origin: center center;
-  animation: ks-fox-sparkle 2.8s ease-in-out infinite;
-}
-@keyframes ks-fox-sparkle {
-  0%, 100% { transform: scale(0.92) rotate(0deg); opacity: 0.72; }
-  50% { transform: scale(1.16) rotate(14deg); opacity: 1; }
-}
-
-/* Avatar working state */
-.ks-fox-work-ring {
-  transform-box: fill-box;
-  transform-origin: center center;
-  animation: spin 6s linear infinite;
-}
 .ks-fox--avatar.chat-avatar,
 .ks-fox--avatar.avatar {
   background: transparent;
-  border-radius: 10px;
+  border-radius: 0;
 }
 .ks-fox--guide.greeting-kanshan {
-  width: 68px !important;
-  height: 68px !important;
+  width: 84px !important;
+  height: 84px !important;
 }
-.ks-fox--avatar.toast-ai-icon {
-  border-radius: 7px;
+.ks-fox--avatar.toast-ai-icon,
+.kanshan-toast .ks-fox-img {
+  border-radius: 0 !important;
+  background: transparent !important;
 }
 
 /* DemoDirector mascot badges */
 .demo-mascot-badge-icon {
   flex: none;
-  border-radius: 7px;
+  margin: -4px 0 -4px -2px;
 }
 .demo-bubble-meta.ai {
   display: inline-flex;
@@ -13567,7 +13492,6 @@ picture.kanshan { display: contents; }
 }
 .demo-mascot-inline-icon {
   flex: none;
-  border-radius: 6px;
 }
 
 /* AuthModal & LoginPage unified Liu Kanshan Arctic Fox emblem header */
@@ -13577,11 +13501,16 @@ picture.kanshan { display: contents; }
   gap: 12px;
   min-width: 0;
 }
+.auth-modal-mascot,
+.login-mascot-figure {
+  flex: none;
+  margin: -6px 0 -6px -4px;
+}
 .login-mascot-welcome {
   display: flex;
   align-items: center;
   gap: 12px;
-  padding: 10px 12px;
+  padding: 8px 12px;
   border-radius: 12px;
   background: linear-gradient(135deg, #F8FAFC 0%, #EFF6FF 100%);
   border: 1px solid rgba(0, 102, 255, 0.14);
@@ -14450,7 +14379,7 @@ picture.kanshan { display: contents; }
   }
   .kh-mascot-figure .ks-fox-mascot {
     width: 72px !important;
-    height: 76px !important;
+    height: 72px !important;
   }
   .kh-telemetry-pill {
     font-size: 10.5px;
@@ -14493,15 +14422,7 @@ picture.kanshan { display: contents; }
 /* --- 9. Complete Reduced-Motion Accessibility Guard --- */
 @media (prefers-reduced-motion: reduce) {
   .ks-kanshan-sheen,
-  .ks-fox-eyes,
-  .ks-fox-ear-right,
-  .ks-fox-tail,
-  .ks-fox-body-float,
-  .ks-fox-shadow,
-  .ks-fox-paw-wave,
-  .ks-fox-holo,
-  .ks-fox-sparkle,
-  .ks-fox-work-ring,
+  .ks-fox-mascot.is-bursting,
   .kh-hero-aurora,
   .kh-hero-scanline,
   .kh-stagger,
