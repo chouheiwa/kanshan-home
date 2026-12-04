@@ -99,6 +99,8 @@ import {
 import { analyzeFengshui } from "@/lib/home/fengshui"; // 格局风水确定性引擎
 import { customAssetToCatalogItem, type CustomAssetsState } from "@/lib/home/customAssets";
 import { CanvasContextBar, type CanvasSelection } from "./CanvasContextBar";
+import { FirstPersonHUD } from "./FirstPersonHUD";
+import type { VirtualPadState, WalkSpawnRequest, WalkTelemetry } from "./FirstPersonController";
 import { captureStageCanvasDataUrl } from "@/lib/home/aiRender"; // Stage 10
 
 const Scene3D = dynamic(() => import("./Scene3D"), { ssr: false, loading: () => <div className="scene-loading">3D…</div> });
@@ -130,7 +132,7 @@ type Pending = {
   streamed?: string;
 } | null;
 type InspectorTab = "plan" | "check" | "order" | "tools";
-type ViewportMode = "design" | "plan" | "panorama" | "photo";
+type ViewportMode = "design" | "walk" | "plan" | "panorama" | "photo";
 type RailTool = "home" | "style" | "decor" | "cabinets" | "lighting" | "fengshui" | "budget";
 type HomeSubTab = "walls" | "renovation" | "utilities" | "electrical" | "delivery"; // Stage 11: added renovation sub-tab
 type StyleSubTab = "themes" | "finishes" | "furniture";
@@ -186,8 +188,9 @@ type RenderInfo = { id: string; status: string; quality: string; roomId: string 
 
 const VIEWPORT_MODES: readonly [ViewportMode, keyof typeof T, IconName][] = [
   ["design", "vp3d", "cube"],
-  ["plan", "vp2d", "plan"],
+  ["walk", "vpWalk", "walk"],
   ["panorama", "vp720", "tour"],
+  ["plan", "vp2d", "plan"],
   ["photo", "vpRender", "camera"],
 ];
 
@@ -1083,6 +1086,12 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
   const [cabinetDoorsOpen, setCabinetDoorsOpen] = useState(false); // Stage 11: interactive 3D cabinet door/drawer open state
 
   const [panoramaRoom, setPanoramaRoom] = useState("");
+  // First-Person Walkthrough state (localized view-mode & ceiling look-up wiring)
+  const [walkSpawnReq, setWalkSpawnReq] = useState<WalkSpawnRequest | null>(null);
+  const [walkTelemetry, setWalkTelemetry] = useState<WalkTelemetry | null>(null);
+  const walkPadRef = useRef<VirtualPadState>({ forward: 0, strafe: 0 });
+  const walkWakeRef = useRef<(() => void) | null>(null);
+  const walkSpawnSeqRef = useRef(0);
   const [importOpen, setImportOpen] = useState(false);
   // Stage 9: Canvas direct manipulation selection, focused drawer room & custom asset modal
   const [selection, setSelection] = useState<CanvasSelection | null>(null);
@@ -2304,9 +2313,46 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
     if (next === "photo" && viewport !== "photo") {
       setStageCaptureUrl(captureStageCanvasDataUrl(stageRef.current));
     }
+    if (next === "walk" && viewport !== "walk") {
+      walkSpawnSeqRef.current += 1;
+      setWalkSpawnReq({ id: walkSpawnSeqRef.current, roomId: panoramaRoom || undefined });
+    }
+    if (next !== "walk") {
+      walkPadRef.current.forward = 0;
+      walkPadRef.current.strafe = 0;
+    }
     setPhotoRoom(next === "photo" && readyPlan ? (readyPlan.rooms.find((r) => r.kind === "living") ?? readyPlan.rooms[0]).id : null);
     setViewport(next);
   }
+
+  const handleCeilingLookUp = useCallback((roomId: string) => {
+    setViewport((prev) => {
+      if (prev === "walk") {
+        walkPadRef.current.forward = 0;
+        walkPadRef.current.strafe = 0;
+        return "design";
+      }
+      walkSpawnSeqRef.current += 1;
+      setWalkSpawnReq({ id: walkSpawnSeqRef.current, roomId, ceilingLookUp: true });
+      setPhotoRoom(null);
+      setMobileSheet(null);
+      return "walk";
+    });
+  }, []);
+
+  const handleWalkTeleport = useCallback((roomId: string) => {
+    walkSpawnSeqRef.current += 1;
+    setWalkSpawnReq({ id: walkSpawnSeqRef.current, roomId });
+  }, []);
+
+  const handleWalkPitchToggle = useCallback(() => {
+    walkSpawnSeqRef.current += 1;
+    setWalkSpawnReq({
+      id: walkSpawnSeqRef.current,
+      pitchOnly: true,
+      ceilingLookUp: !(walkTelemetry?.lookingUp ?? false),
+    });
+  }, [walkTelemetry?.lookingUp]);
 
   function showArtifact(artifact: ChatArtifact) {
     if (artifact.kind === "upload") return setImportOpen(true);
@@ -2635,6 +2681,14 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
         setSelection(null);
+        setViewport((cur) => {
+          if (cur === "walk") {
+            walkPadRef.current.forward = 0;
+            walkPadRef.current.strafe = 0;
+            return "design";
+          }
+          return cur;
+        });
         return;
       }
       if (locked) return;
@@ -3446,7 +3500,7 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
           ) : decorSub === "tiling" ? (
             <TilingPanel fp={activeFloorplan} design={activeLevelDesign ?? demoDesign ?? design} lang={lang} catalog={effectiveCatalog} locked={locked} focusRoomId={focusRoomId} onSave={(tiling) => patch({ tiling })} onPreview={demo.active ? undefined : setPreviewTiling} />
           ) : decorSub === "ceiling_wall" ? (
-            <CeilingWallPanel fp={activeFloorplan} design={activeLevelDesign ?? demoDesign ?? design} lang={lang} catalog={effectiveCatalog} locked={locked} focusRoomId={focusRoomId} focusSubTab={focusCwSubTab} onSave={(ceilingWall) => patch({ ceilingWall })} onPreview={demo.active ? undefined : setPreviewCeilingWall} />
+            <CeilingWallPanel fp={activeFloorplan} design={activeLevelDesign ?? demoDesign ?? design} lang={lang} catalog={effectiveCatalog} locked={locked} focusRoomId={focusRoomId} focusSubTab={focusCwSubTab} isCeilingLookUpActive={viewport === "walk"} onToggleCeilingLookUp={handleCeilingLookUp} onSave={(ceilingWall) => patch({ ceilingWall })} onPreview={demo.active ? undefined : setPreviewCeilingWall} />
           ) : (
             <OpeningsLevelsPanel fp={readyPlan} design={effectiveLevels ? { ...design, levels: effectiveLevels } : design} lang={lang} locked={locked} onSaveOpenings={(openings) => patch({ openings })} onSaveLevels={(levels) => patch({ levels })} />
           )}
@@ -4009,7 +4063,7 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
           </details>
         </div>
 
-        {/* Center: ONLY 4 pure viewport modes */}
+        {/* Center: Pure 3D / First-Person / 720° / 2D / Render viewport switcher */}
         <nav className="stage-nav wb-viewport-nav" aria-label={t("plan")}>
           {VIEWPORT_MODES.map(([mode, label, icon]) => (
             <button
@@ -4019,6 +4073,7 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
               aria-pressed={viewport === mode}
               disabled={!readyPlan}
               data-viewport={mode}
+              data-testid={mode === "walk" ? "view-mode-walk" : undefined}
               onClick={() => switchViewport(mode)}
             >
               <Icon name={icon} size={14} />
@@ -4149,20 +4204,23 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
         {/* Dominant Full-Bleed Live Canvas */}
         <section className="wb-canvas-wrap stage-col" ref={stageRef} aria-label={activeTitle}>
           <div className="stage-card wb-canvas-card">
-            {/* Mobile-only compact 4-mode viewport switcher pill at top of canvas */}
-            <nav className="wb-mobile-vp" aria-label={t("plan")}>
-              {VIEWPORT_MODES.map(([mode, label]) => (
-                <button
-                  key={mode}
-                  type="button"
-                  aria-pressed={viewport === mode}
-                  disabled={!readyPlan}
-                  onClick={() => switchViewport(mode)}
-                >
-                  {t(label)}
-                </button>
-              ))}
-            </nav>
+            {/* Mobile-only compact viewport switcher pill at top of canvas (hidden during First-Person HUD) */}
+            {viewport !== "walk" && (
+              <nav className="wb-mobile-vp" aria-label={t("plan")}>
+                {VIEWPORT_MODES.map(([mode, label]) => (
+                  <button
+                    key={mode}
+                    type="button"
+                    aria-pressed={viewport === mode}
+                    disabled={!readyPlan}
+                    data-viewport={mode}
+                    onClick={() => switchViewport(mode)}
+                  >
+                    {t(label)}
+                  </button>
+                ))}
+              </nav>
+            )}
 
             {/* Interactive X-Ray Legend + Transparent Craft Reason & 1-Click Switcher */}
             {(viewport === "design" || viewport === "plan") && readyPlan && effectiveXray && (
@@ -4402,8 +4460,8 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
                 </div>
               )}
 
-              {/* Live Interactive 3D / 2D Plan / 3D Room Orbit Viewport */}
-              {readyPlan && (viewport === "design" || viewport === "plan" || (viewport === "panorama" && tour3d)) && (
+              {/* Live Interactive 3D / First-Person Walk / 2D Plan / 3D Room Orbit Viewport */}
+              {readyPlan && (viewport === "design" || viewport === "walk" || viewport === "plan" || (viewport === "panorama" && tour3d)) && (
                 <SceneBoundary key={`${design.id}/${design.floorplanRevision ?? 0}/${viewport === "panorama" ? "pano" : "3d"}`} fallback={
                   <div className="scene-loading scene-unavailable">
                     <p>{t("sceneUnavailable")}</p>
@@ -4419,6 +4477,11 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
                     highlight={hl}
                     top={viewport === "plan"}
                     cutaway={cutaway && viewport === "design"}
+                    walkMode={viewport === "walk"}
+                    walkSpawnRequest={walkSpawnReq}
+                    walkVirtualPadRef={walkPadRef}
+                    walkWakeCanvasRef={walkWakeRef}
+                    onWalkTelemetry={setWalkTelemetry}
                     finishes={demoDesign?.finishes ?? design.finishes}
                     tiling={effectiveTiling}
                     cabinets={effectiveCabinets}
@@ -4456,6 +4519,20 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
                     demoAnimation={demoAnim}
                   />
                 </SceneBoundary>
+              )}
+
+              {/* First-Person Walkthrough Floating HUD (Room Badge, Controls Hint, Pitch Toggle, 2D Minimap & Mobile Pad) */}
+              {readyPlan && activeFloorplan && viewport === "walk" && (
+                <FirstPersonHUD
+                  floorplan={activeFloorplan}
+                  lang={lang}
+                  telemetry={walkTelemetry}
+                  virtualPadRef={walkPadRef}
+                  wakeCanvasRef={walkWakeRef}
+                  onTeleportRoom={handleWalkTeleport}
+                  onToggleCeilingPitch={handleWalkPitchToggle}
+                  onExitWalk={() => switchViewport("design")}
+                />
               )}
 
               {/* Photorealistic Render Panel */}
@@ -4594,7 +4671,7 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
             )}
 
             {/* Bottom Floating Bar: Left = AI Copilot Trigger, Right/Center = Compact Canvas Viewport Controls */}
-            {viewport !== "photo" && (
+            {viewport !== "photo" && viewport !== "walk" && (
               <div className="wb-canvas-bottom">
                 {!chatOpen ? (
                   <button

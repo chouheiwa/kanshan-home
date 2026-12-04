@@ -73,6 +73,12 @@ import {
   type DemoCameraTarget,
 } from "@/lib/home/demoScript";
 import type { CanvasSelection } from "./CanvasContextBar";
+import {
+  FirstPersonController,
+  type VirtualPadState,
+  type WalkSpawnRequest,
+  type WalkTelemetry,
+} from "./FirstPersonController";
 
 const WALL_T = 0.12;
 const CUTAWAY_H = 1.08; // Stage 2: Low-Wall Cutaway / Dollhouse view height (m)
@@ -122,6 +128,12 @@ type Props = {
   demoStepKey?: string;
   demoCameraTarget?: DemoCameraTarget | null;
   demoAnimation?: DemoAnimationKind | null;
+  // True Interactive First-Person Walkthrough Mode
+  walkMode?: boolean;
+  walkSpawnRequest?: WalkSpawnRequest | null;
+  walkVirtualPadRef?: React.MutableRefObject<VirtualPadState>;
+  walkWakeCanvasRef?: React.MutableRefObject<(() => void) | null>;
+  onWalkTelemetry?: (telemetry: WalkTelemetry) => void;
 };
 
 function Scene3DInner(props: Props) {
@@ -143,6 +155,7 @@ function Scene3DInner(props: Props) {
   useEffect(() => () => {
     if (settleTimer.current) clearTimeout(settleTimer.current);
   }, []);
+  const isWalk = Boolean(props.walkMode && !panoramaRoom);
   const isMultiLevel = Boolean(props.levels?.enabled && props.levels.levels.length > 1);
   const viewMode: LevelViewMode = resolveLevelViewMode(props.levels);
   const activeLevelIndex = props.levels?.activeLevelIndex ?? 0;
@@ -188,13 +201,13 @@ function Scene3DInner(props: Props) {
     const sorted = [...props.levels.levels].sort((a, b) => a.levelIndex - b.levelIndex);
     const minLevelIndex = sorted[0].levelIndex;
     const targets =
-      panoramaRoom || viewMode === "single"
+      panoramaRoom || isWalk || viewMode === "single"
         ? [sorted.find((l) => l.levelIndex === activeLevelIndex) ?? sorted[0]]
         : sorted;
 
     return targets.map((lvl) => {
       const lvlFp = resolveLevelFloorplan(fp, props.levels, lvl.levelIndex);
-      const offsetY = panoramaRoom ? 0 : computeLevelRenderOffsetY(props.levels!, lvl.levelIndex, viewMode);
+      const offsetY = panoramaRoom || isWalk ? 0 : computeLevelRenderOffsetY(props.levels!, lvl.levelIndex, viewMode);
       const lvlPlacements = filterPlacementsForLevel(placements, lvl.levelIndex);
       const lvlCabItems = filterCabinetsForLevel(props.cabinets, lvl.levelIndex);
       const lvlCabinets =
@@ -217,7 +230,7 @@ function Scene3DInner(props: Props) {
         isUpperFloor: lvl.levelIndex > minLevelIndex,
       };
     });
-  }, [isMultiLevel, props.levels, props.cabinets, fp, placements, wallH, viewMode, activeLevelIndex, panoramaRoom]);
+  }, [isMultiLevel, props.levels, props.cabinets, fp, placements, wallH, viewMode, activeLevelIndex, panoramaRoom, isWalk]);
 
   const activeRendered = renderedLevels.find((l) => l.isActive) ?? renderedLevels[0];
 
@@ -248,7 +261,7 @@ function Scene3DInner(props: Props) {
   }, [renderedLevels, fp, isMultiLevel, props.levels, viewMode, panoramaRoom]);
 
   const skyPalette = useMemo(() => resolveSkyDomePalette(props.lighting), [props.lighting]);
-  const selectable = !!props.onSelect && !panoramaRoom;
+  const selectable = !!props.onSelect && !panoramaRoom && !isWalk;
   const selectedCabinetId = props.selection?.kind === "cabinet" ? props.selection.cabinetId : null;
 
   // Smart focus target for Step 3 (3D Custom Cabinet door-opening animation): pick primary wardrobe or TV/living cabinet
@@ -271,7 +284,7 @@ function Scene3DInner(props: Props) {
     return null;
   }, [activeRendered.cabinets, activeRendered.offsetY]);
 
-  const eye = useMemo(() => {
+  const panoEye = useMemo(() => {
     if (!panoramaRoom) return null;
     const activeFp = activeRendered.fp;
     const activePl = activeRendered.placements;
@@ -284,13 +297,15 @@ function Scene3DInner(props: Props) {
     const cam = photoCamera(panoramaRoom, activePl, activeFp.rooms.map((room) => room.polygon), furniture, furniture, activeFp.doors);
     return { ...cam, pos: [cam.pos[0], 1.55, cam.pos[2]] as const };
   }, [catalog, activeRendered, panoramaRoom]);
-  const lookTarget = eye ? new THREE.Vector3(...eye.pos) : null;
-  const lookVector = eye ? new THREE.Vector3(eye.pos[0] - eye.target[0], 0, eye.pos[2] - eye.target[2]) : null;
+  /** Interior eye-level view: true for both 720° panorama and First-Person Walkthrough (full ceilings + opaque walls). */
+  const eye = Boolean(panoEye || isWalk);
+  const lookTarget = panoEye ? new THREE.Vector3(...panoEye.pos) : null;
+  const lookVector = panoEye ? new THREE.Vector3(panoEye.pos[0] - panoEye.target[0], 0, panoEye.pos[2] - panoEye.target[2]) : null;
   if (lookVector?.lengthSq() === 0) lookVector.z = 1;
   const cameraPosition = lookTarget && lookVector ? lookTarget.clone().add(lookVector.setLength(0.002)) : null;
 
   return (
-    <div className="scene-surface" ref={surfaceRef} data-demo-active={props.demoActive ? "true" : undefined}>
+    <div className="scene-surface" ref={surfaceRef} data-demo-active={props.demoActive ? "true" : undefined} data-walk-mode={isWalk ? "true" : undefined}>
     <div className="scene-labels" ref={setLabels} />
     {labels && <Canvas
       key={`${fp.id}-${panoramaRoom ? `pano-${panoramaRoom.id}` : "scene"}`}
@@ -301,14 +316,14 @@ function Scene3DInner(props: Props) {
       camera={{
         position: cameraPosition ?? (top ? [cx, effectiveSpan * 1.7 + cy, cz + 0.001] : [cx + effectiveSpan * 0.62, effectiveSpan * 0.92 + cy * 0.65, cz + effectiveSpan * 0.88]),
         fov: eye ? 68 : 38,
-        near: eye ? 0.015 : 0.05,
+        near: isWalk ? 0.08 : panoEye ? 0.015 : 0.05,
         far: 220,
       }}
       onPointerMissed={() => {
         if (selectable) props.onSelect?.(null);
       }}
     >
-      <DemandSync trigger={[fp, placements, finishes, props.tiling, props.cabinets, props.cabinetDoorsOpen, props.ceilingWall, props.lighting, props.openings, props.levels, props.renovation, props.customAssets, props.selection, props.north, top, props.cutaway, props.highlight, props.xray, props.mep, props.mepVisibleSystems, props.highlightedCircuitId, props.highlightedRunId, wallH, props.focusRooms, panoramaRoom, orbiting, dragging, viewMode, activeLevelIndex, props.demoActive, props.demoStepKey, props.demoAnimation, props.fengshui, props.showFengshuiOverlay, props.activeFengshuiFindingId]} />
+      <DemandSync trigger={[fp, placements, finishes, props.tiling, props.cabinets, props.cabinetDoorsOpen, props.ceilingWall, props.lighting, props.openings, props.levels, props.renovation, props.customAssets, props.selection, props.north, top, props.cutaway, props.highlight, props.xray, props.mep, props.mepVisibleSystems, props.highlightedCircuitId, props.highlightedRunId, wallH, props.focusRooms, panoramaRoom, isWalk, props.walkSpawnRequest, orbiting, dragging, viewMode, activeLevelIndex, props.demoActive, props.demoStepKey, props.demoAnimation, props.fengshui, props.showFengshuiOverlay, props.activeFengshuiFindingId]} />
       <color attach="background" args={[skyPalette.backgroundHex]} />
       {/* Stage 9: Outdoor Horizon & Sky Environment Dome driven by LightingSettings hour/mood */}
       <OutdoorSkyDome center={[cx, 0, cz]} radius={Math.max(54, effectiveSpan * 4.8)} palette={skyPalette} />
@@ -539,7 +554,19 @@ function Scene3DInner(props: Props) {
         <ToneMapping mode={ToneMappingMode.ACES_FILMIC} />
         <Vignette offset={0.25} darkness={0.28} />
       </EffectComposer>
-      {lookTarget
+      {isWalk ? (
+        <FirstPersonController
+          floorplan={activeRendered.fp}
+          placements={activeRendered.placements}
+          catalog={catalog}
+          lang={props.lang}
+          floorElevation={activeRendered.offsetY}
+          spawnRequest={props.walkSpawnRequest}
+          virtualPadRef={props.walkVirtualPadRef}
+          wakeCanvasRef={props.walkWakeCanvasRef}
+          onTelemetry={props.onWalkTelemetry}
+        />
+      ) : lookTarget
         ? <OrbitControls makeDefault target={lookTarget} enablePan={false} enableZoom={false} minDistance={0.002} maxDistance={0.002} enableDamping rotateSpeed={-0.48} minPolarAngle={0.1} maxPolarAngle={Math.PI - 0.1} onStart={() => handleOrbit(true)} onEnd={() => handleOrbit(false)} />
         : (
           <SceneOrbitControls
@@ -808,12 +835,29 @@ function SceneOrbitControls({
     toLook: THREE.Vector3;
   } | null>(null);
 
-  // Standard (non-demo) camera snap on top / floorplan / viewMode changes
+  // Standard (non-demo) camera snap on top / floorplan / viewMode changes & clean restore after First-Person walk
   useEffect(() => {
     if (demoActive) return;
     flyRef.current = null;
+    const persp = camera as THREE.PerspectiveCamera;
+    if ("fov" in persp && (persp.fov !== 38 || persp.near !== 0.05)) {
+      persp.fov = 38;
+      persp.near = 0.05;
+      persp.updateProjectionMatrix();
+    }
+    camera.rotation.order = "XYZ";
     if (first.current) {
       first.current = false;
+      // Restore exact bird's-eye / top camera when mounting after First-Person mode
+      if (top) camera.position.set(cx, span * 1.7 + cy, cz + 0.001);
+      else camera.position.set(cx + span * 0.62, span * 0.92 + cy * 0.65, cz + span * 0.88);
+      if (controls.current) {
+        controls.current.target.set(cx, cy, cz);
+        controls.current.update();
+      } else {
+        camera.lookAt(cx, cy, cz);
+      }
+      invalidate();
       return;
     }
     if (top) camera.position.set(cx, span * 1.7 + cy, cz + 0.001);
@@ -1296,7 +1340,7 @@ function Wall({
     const target = xray ? 0.16 : solid ? 1 : facing > 0.05 ? 0.06 : 1;
     const cur = opacityRef.current;
     const diff = target - cur;
-    const next = Math.abs(diff) < 0.005 ? target : cur + diff * 0.18;
+    const next = solid && !xray ? 1 : Math.abs(diff) < 0.005 ? target : cur + diff * 0.18;
     if (next === cur) return;
     opacityRef.current = next;
     groupRef.current.traverse((obj) => {
