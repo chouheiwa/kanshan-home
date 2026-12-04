@@ -98,6 +98,9 @@ const C = {
   colQty: tr("Quantity", "工程量", "工程量", "数量"),
   colRange: tr("Est. cost range", "估算区间", "估算區間", "目安金額"),
   howCalc: tr("Deterministic BOM breakdown", "确定性算量说明", "確定性算量說明", "積算根拠"),
+  mepClashTitle: tr("Overhead MEP & AC clearance check", "水电/风管机顶面下吊校核", "水電／風管機頂面下吊校核", "設備配管・空調下がり干渉チェック"),
+  mepClashApply: tr("Auto-fit drop", "一键适配下吊", "一鍵適配下吊", "自動で下がり調整"),
+  legendAcSoffit: tr("AC soffit", "空调风口边吊", "冷氣風口邊吊", "空調下がり"),
 };
 
 type SubTab = "ceiling" | "feature" | "bom";
@@ -187,6 +190,40 @@ function CeilingSvgPreview({
             stroke="#2563eb"
             strokeWidth={0.03}
           />
+        );
+      })()}
+      {/* Local AC soffit box & linear diffuser grille */}
+      {room.acSoffit && (() => {
+        const sf = room.acSoffit;
+        const poly = [
+          sf.a,
+          sf.b,
+          { x: sf.b.x + sf.inward.x * sf.depthM, z: sf.b.z + sf.inward.z * sf.depthM },
+          { x: sf.a.x + sf.inward.x * sf.depthM, z: sf.a.z + sf.inward.z * sf.depthM },
+        ];
+        const ux = (sf.b.x - sf.a.x) / (sf.lengthM || 1);
+        const uz = (sf.b.z - sf.a.z) / (sf.lengthM || 1);
+        const halfG = sf.grilleLengthM / 2;
+        return (
+          <g>
+            <polygon
+              points={pts(poly)}
+              fill="rgba(15, 118, 110, 0.16)"
+              stroke="#0f766e"
+              strokeWidth={0.03}
+            />
+            {sf.ducted && (
+              <line
+                x1={sf.grilleCenter.x - ux * halfG}
+                y1={sf.grilleCenter.z - uz * halfG}
+                x2={sf.grilleCenter.x + ux * halfG}
+                y2={sf.grilleCenter.z + uz * halfG}
+                stroke="#111827"
+                strokeWidth={0.08}
+                strokeLinecap="butt"
+              />
+            )}
+          </g>
         );
       })()}
       {/* Downlights */}
@@ -421,8 +458,17 @@ export function CeilingWallPanel({
     [fp, design.placements, design.utilityPoints, design.electric, design.market, catalog],
   );
   const plumbPlan = useMemo(
-    () => plumbingPlan({ fp, utilityPoints: design.utilityPoints, settings: design.electric, market: design.market }),
-    [fp, design.utilityPoints, design.electric, design.market],
+    () =>
+      plumbingPlan({
+        fp,
+        utilityPoints: design.utilityPoints,
+        settings: design.electric,
+        market: design.market,
+        placements: design.placements,
+        lookup: (id) => catalog.get(id),
+        cabinets: design.cabinets,
+      }),
+    [fp, design.utilityPoints, design.electric, design.market, design.placements, catalog, design.cabinets],
   );
 
   const plan = useMemo(
@@ -573,6 +619,8 @@ export function CeilingWallPanel({
               const auto = defaultCeilingWallSettings(fp, plan.slabHeightM, {
                 placements: design.placements,
                 cabinets: design.cabinets,
+                acType: elecPlan.settings.acType,
+                acRooms: elecPlan.settings.acRooms,
               });
               setDraft(auto);
               setDirty(true);
@@ -635,12 +683,58 @@ export function CeilingWallPanel({
                 <span><i style={{ background: "#b67c32" }} />{t(C.legendCove)} ({activeCeiling.covePerimeterM} m)</span>
                 <span><i style={{ background: "#4a6b7c" }} />{t(C.legendCurtain)} ({activeCeiling.curtainBox?.lengthM ?? 0} m)</span>
                 <span><i style={{ background: "#8a5f2c" }} />{t(C.legendDownlight)} ({activeCeiling.downlights.length})</span>
+                {activeCeiling.acSoffit && (
+                  <span><i style={{ background: "#0f766e" }} />{t(C.legendAcSoffit)} ({fmtMm(activeCeiling.acSoffit.dropMm, units)})</span>
+                )}
               </div>
               {activeCeiling.clearHeight.warning && (
                 <div className={`cw-alert ${activeCeiling.clearHeight.status}`}>
                   ⚠ {t(activeCeiling.clearHeight.warning)}
                 </div>
               )}
+              {(() => {
+                const roomClashes = plan.mepClashes.filter((c) => c.roomId === activeCeiling.roomId);
+                if (!roomClashes.length) return null;
+                return (
+                  <div className="cw-alert warn" style={{ marginTop: 8 }}>
+                    <div className="row-between" style={{ gap: 8, marginBottom: 4 }}>
+                      <b>⚠ {t(C.mepClashTitle)} ({roomClashes.length})</b>
+                      {!locked && (
+                        <button
+                          type="button"
+                          className="btn-pill ghost small"
+                          onClick={() => {
+                            const maxSoffit = Math.max(
+                              activeCeiling.config.acSoffitMm,
+                              ...roomClashes
+                                .filter((c) => c.kind === "ducted_ac" || c.kind === "refrigerant")
+                                .map((c) => c.requiredDropMm),
+                            );
+                            const maxDrop = Math.max(
+                              activeCeiling.config.dropMm,
+                              ...roomClashes
+                                .filter((c) => c.kind !== "ducted_ac" && c.kind !== "refrigerant")
+                                .map((c) => c.requiredDropMm),
+                            );
+                            patchRoomCeiling(activeRoom.id, {
+                              acSoffitMm: maxSoffit,
+                              dropMm: maxDrop,
+                            });
+                          }}
+                        >
+                          {t(C.mepClashApply)}
+                        </button>
+                      )}
+                    </div>
+                    {roomClashes.map((c) => (
+                      <div key={c.id} className="small" style={{ marginTop: 4 }}>
+                        <div>{t(c.message)}</div>
+                        <div className="muted tiny">{t(c.suggestion)}</div>
+                      </div>
+                    ))}
+                  </div>
+                );
+              })()}
             </div>
 
             {/* Right: C-end ceiling controls */}

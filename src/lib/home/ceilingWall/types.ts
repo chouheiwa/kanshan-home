@@ -106,6 +106,39 @@ export type DownlightPoint = {
   wallOffsetM: number;
 };
 
+export type AcSoffitGeometry = {
+  wallIndex: number;
+  a: Pt;
+  b: Pt;
+  inward: Pt;
+  lengthM: number;
+  /** Horizontal projection from wall centerline into room (m). */
+  depthM: number;
+  /** Vertical drop depth below structural slab (mm). */
+  dropMm: number;
+  /** Linear supply/return diffuser grille centre in world XZ. */
+  grilleCenter: Pt;
+  /** Linear diffuser grille length (m). */
+  grilleLengthM: number;
+  /** Bottom elevation Y of the soffit / flush grille mount (m). */
+  grilleY: number;
+  /** True when the soffit is required/driven by ducted AC (linear diffuser grilles mount here). */
+  ducted: boolean;
+};
+
+export type MepCeilingClash = {
+  id: string;
+  roomId: string;
+  roomName: I18n;
+  kind: "ducted_ac" | "cold_water" | "hot_water" | "refrigerant" | "overhead_conduit";
+  requiredDropMm: number;
+  actualDropMm: number;
+  protrusionMm: number;
+  severity: "warn" | "risk";
+  message: I18n;
+  suggestion: I18n;
+};
+
 export type RoomCeilingGeometry = {
   roomId: string;
   config: RoomCeilingConfig;
@@ -117,6 +150,7 @@ export type RoomCeilingGeometry = {
   gypsumNetAreaM2: number;
   clearHeight: ClearHeightCheck;
   curtainBox: CurtainBoxGeometry | null;
+  acSoffit?: AcSoffitGeometry | null;
   coveSegments: LedCoveSegment[];
   covePerimeterM: number;
   downlights: DownlightPoint[];
@@ -259,5 +293,6 @@ export type CeilingWallPlan = {
   rooms: RoomCeilingGeometry[];
   featureWalls: FeatureWallGeometry[];
   clearHeightWarnings: { roomId: string; clearHeight: ClearHeightCheck }[];
+  mepClashes: MepCeilingClash[];
   bom: CeilingWallBom;
 };

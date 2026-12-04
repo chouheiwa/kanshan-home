@@ -13,8 +13,10 @@ import type {
   FeatureWallGeometry,
   RoomCeilingGeometry,
 } from "@/lib/home/ceilingWall/types";
+import type { ElectricalPlan } from "@/lib/home/electric/plan";
 import { WALL_H } from "@/lib/home/geometry";
-import type { Floorplan, Pt } from "@/lib/home/types";
+import type { PlumbingPlan } from "@/lib/home/plumbing/plan";
+import type { ElectricSettings, Floorplan, Pt } from "@/lib/home/types";
 
 const WALL_HALF_T = 0.06;
 
@@ -81,7 +83,7 @@ const RoomCeilingMesh = memo(function RoomCeilingMesh({
           { depth: slab.depthM, bevelEnabled: false },
         ),
         y: slab.y,
-        color: slab.key === "eyelid-step" ? "#f1ede4" : color,
+        color: slab.key === "eyelid-step" ? "#f1ede4" : slab.key === "ac-soffit" ? "#f3efe7" : color,
       });
     }
     return out;
@@ -315,6 +317,10 @@ export type CeilingWallMeshesProps = {
   ceilingWall?: CeilingWallSettings;
   floorplan: Floorplan;
   wallH?: number;
+  /** Optional MEP context so ducted AC rooms automatically render a real 3D AC soffit plenum box. */
+  acType?: ElectricSettings["acType"];
+  electrical?: ElectricalPlan | null;
+  plumbing?: PlumbingPlan | null;
   /** Toggle ceiling geometry (e.g. hide in top-down or low-wall cutaway mode). */
   showCeiling?: boolean;
   /**
@@ -329,22 +335,34 @@ export type CeilingWallMeshesProps = {
 };
 
 /**
- * Renders configured dropped ceilings, double-eyelid borders, recessed LED coves, downlights,
- * and feature walls (wood slats, stone split, French molding, floating TV console) inside R3F.
+ * Renders configured dropped ceilings, double-eyelid borders, local AC soffit boxes, recessed LED coves,
+ * downlights, and feature walls (wood slats, stone split, French molding, floating TV console) inside R3F.
  */
 export const CeilingWallMeshes = memo(function CeilingWallMeshes({
   ceilingWall,
   floorplan,
   wallH = WALL_H,
+  acType,
+  electrical,
+  plumbing,
   showCeiling = true,
   undersideOnly = false,
   showFeatureWalls = true,
   covePulse = false,
 }: CeilingWallMeshesProps) {
+  const effectiveAcType = acType ?? electrical?.settings.acType;
   const plan = useMemo(() => {
-    if (!ceilingWall) return null;
-    return ceilingWallPlan({ fp: floorplan, settings: ceilingWall, ceilingH: wallH });
-  }, [ceilingWall, floorplan, wallH]);
+    // Even if user hasn't customized ceilingWall yet, ducted AC needs its 3D perimeter soffit box!
+    if (!ceilingWall && effectiveAcType !== "ducted") return null;
+    return ceilingWallPlan({
+      fp: floorplan,
+      settings: ceilingWall,
+      ceilingH: wallH,
+      acType: effectiveAcType,
+      elecPlan: electrical,
+      plumbPlan: plumbing,
+    });
+  }, [ceilingWall, floorplan, wallH, effectiveAcType, electrical, plumbing]);
 
   if (!plan) return null;
 

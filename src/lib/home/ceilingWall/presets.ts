@@ -3,7 +3,7 @@ import type { CabinetSettings } from "../cabinet/types";
 import { findItem } from "../catalog";
 import { tr } from "../electric/labels";
 import { windowFor } from "../geometry";
-import type { Floorplan, I18n, Placement, Room, Units } from "../types";
+import type { ElectricSettings, Floorplan, I18n, Placement, Room, Units } from "../types";
 import { IN_PER_M } from "../units";
 import { doorsOf, toSegment, wallIndex } from "../walls";
 import {
@@ -122,7 +122,11 @@ export function fmtHeightM(m: number, units: Units): string {
 }
 
 /** Sensible C-end default ceiling configuration per room kind & area. */
-export function defaultRoomCeilingConfig(room: Room, hasWindow = true): RoomCeilingConfig {
+export function defaultRoomCeilingConfig(
+  room: Room,
+  hasWindow = true,
+  acType?: ElectricSettings["acType"],
+): RoomCeilingConfig {
   const area = Math.max(1, room.area);
   const autoDownlights = (perM2: number, min: number, max: number) =>
     Math.max(min, Math.min(max, Math.round(area / perM2)));
@@ -135,7 +139,7 @@ export function defaultRoomCeilingConfig(room: Room, hasWindow = true): RoomCeil
       curtainBox: hasWindow ? "double" : "none",
       coveLed: true,
       downlightCount: autoDownlights(3.8, 4, 12),
-      acSoffitMm: 260,
+      acSoffitMm: acType === "ducted" ? 280 : 0,
       borderWidthMm: 320,
       moistureResistant: false,
       accentColor: "#f8f6f1",
@@ -149,7 +153,7 @@ export function defaultRoomCeilingConfig(room: Room, hasWindow = true): RoomCeil
       curtainBox: hasWindow ? "double" : "none",
       coveLed: true,
       downlightCount: autoDownlights(3.5, 4, 8),
-      acSoffitMm: 0,
+      acSoffitMm: acType === "ducted" ? 280 : 0,
       borderWidthMm: 280,
       moistureResistant: false,
       accentColor: "#f8f6f1",
@@ -268,7 +272,12 @@ export function bestFeatureWallIndex(room: Room, fp: Floorplan, opts?: FeatureWa
 export function defaultCeilingWallSettings(
   fp: Floorplan,
   ceilingHeightM = 2.6,
-  opts?: { placements?: Placement[]; cabinets?: CabinetSettings },
+  opts?: {
+    placements?: Placement[];
+    cabinets?: CabinetSettings;
+    acType?: ElectricSettings["acType"];
+    acRooms?: string[];
+  },
 ): CeilingWallSettings {
   const rooms: Record<string, RoomCeilingConfig> = {};
   const featureWalls: FeatureWallConfig[] = [];
@@ -278,9 +287,15 @@ export function defaultCeilingWallSettings(
   const bedrooms = fp.rooms.filter((r) => r.kind === "bedroom").sort((a, b) => b.area - a.area);
   const masterBedId = bedrooms[0]?.id;
 
+  const acRoomSet = opts?.acRooms ? new Set(opts.acRooms) : null;
+
   for (const room of fp.rooms) {
     const hasWindow = !!windowFor(room, fp);
-    rooms[room.id] = defaultRoomCeilingConfig(room, hasWindow);
+    const roomAcType =
+      opts?.acType === "ducted" && (!acRoomSet || acRoomSet.has(room.id))
+        ? "ducted"
+        : opts?.acType;
+    rooms[room.id] = defaultRoomCeilingConfig(room, hasWindow, roomAcType);
 
     if (room.kind === "living" && !featureWalls.some((fw) => fw.roomId === room.id)) {
       const hasCustomTv = (opts?.cabinets?.items ?? []).some((c) => c.roomId === room.id && c.kind === "tv_wall");

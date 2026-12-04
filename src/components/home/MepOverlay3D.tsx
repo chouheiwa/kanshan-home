@@ -28,6 +28,7 @@ import { CLASS_COLOUR, CLASS_LABEL, DEVICE_LABEL } from "@/lib/home/electric/lab
 import type { Circuit, ElectricalPlan } from "@/lib/home/electric/plan";
 import type { P3 } from "@/lib/home/electric/routing";
 import type { HeatingPlan } from "@/lib/home/heating/types";
+import type { MepFurnitureConflict } from "@/lib/home/mep/conflicts";
 import type { LevelsSettings, LevelViewMode } from "@/lib/home/levels/types";
 import { detectMepCrossings, type MepCrossing, type MepVerticalRiser } from "@/lib/home/mep/crossings";
 import { computeLevelRenderOffsetY } from "./OpeningsLevelsMeshes";
@@ -1042,6 +1043,7 @@ export type MepOverlay3DProps = {
   highlightedRunId?: string | null;
   onSelectCircuit?: (circuitId: string | null) => void;
   onSelectRun?: (runId: string | null) => void;
+  conflicts?: MepFurnitureConflict[];
 };
 
 type RenderRoute = {
@@ -1075,6 +1077,7 @@ export const MepOverlay3D = memo(function MepOverlay3D({
   highlightedRunId = null,
   onSelectCircuit,
   onSelectRun,
+  conflicts = [],
 }: MepOverlay3DProps) {
   const unitCyl = useMemo(() => new THREE.CylinderGeometry(1, 1, 1, 10), []);
   const unitSph = useMemo(() => new THREE.SphereGeometry(1, 10, 10), []);
@@ -1264,8 +1267,8 @@ export const MepOverlay3D = memo(function MepOverlay3D({
           );
         }
       }
-      // SG HDB Surface PVC Trunking casing (visual indicator for no RC wall chasing)
-      if (isSg) {
+      // Surface PVC Trunking casing (driven by install === "trunking", default ON for SG HDB)
+      if (electrical.settings.install === "trunking") {
         const trunkSegs: { a: P3; b: P3; radius: number }[] = [];
         for (const c of electrical.circuits) {
           for (const s of c.segments) {
@@ -1916,6 +1919,35 @@ export const MepOverlay3D = memo(function MepOverlay3D({
             </group>
           );
         })}
+
+      {/* Blocked-Outlet Conflict Badges in X-Ray View */}
+      {conflicts.length > 0 && (
+        <group name="mep-xray-conflict-badges">
+          {conflicts.map((c) => {
+            const tip: MepTooltipInfo = {
+              id: c.id,
+              title: zh ? `⚠ 点位被遮挡 · ${c.pointLabel[lang]}` : `⚠ Blocked · ${c.pointLabel[lang]}`,
+              subtitle: c.suggestion[lang],
+              color: "#F59E0B",
+              pos: [c.x, c.y + 0.2, c.z],
+            };
+            return (
+              <group
+                key={c.id}
+                position={[c.x, c.y, c.z]}
+                onPointerOver={(e) => { e.stopPropagation(); handleHoverNode(tip); }}
+                onPointerOut={(e) => { e.stopPropagation(); handleHoverNode(null); }}
+                onClick={(e) => { e.stopPropagation(); handleClickNode(tip); }}
+              >
+                <mesh>
+                  <octahedronGeometry args={[0.055, 0]} />
+                  <meshStandardMaterial color="#F59E0B" emissive="#F59E0B" emissiveIntensity={0.85} roughness={0.25} />
+                </mesh>
+              </group>
+            );
+          })}
+        </group>
+      )}
 
       {/* Active Hover / Click Tooltip (zero permanent clutter when nothing is hovered/clicked) */}
       {activeTooltip && <MepNodeTooltip info={activeTooltip} />}

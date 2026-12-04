@@ -26,6 +26,7 @@ import type { PlumbingPlan } from "@/lib/home/plumbing/plan";
 import { CabinetMeshes } from "./CabinetMeshes";
 import { CeilingWallMeshes } from "./CeilingWallMeshes"; // Stage 5
 import { LightingRig } from "./LightingRig"; // Stage 6
+import { MepFinishedTerminals3D } from "./MepFinishedTerminals3D";
 import {
   DEFAULT_MEP_VISIBLE,
   MepGhostContext,
@@ -33,6 +34,7 @@ import {
   XrayGhostWrapper,
   type MepVisibleSystems,
 } from "./MepOverlay3D";
+import { detectMepFurnitureConflicts } from "@/lib/home/mep/conflicts";
 import {
   GuardrailMeshes,
   OpeningsLevelsMeshes,
@@ -305,6 +307,17 @@ function Scene3DInner(props: Props) {
   }, [catalog, activeRendered, panoramaRoom]);
   /** Interior eye-level view: true for both 720° panorama and First-Person Walkthrough (full ceilings + opaque walls). */
   const eye = Boolean(panoEye || isWalk);
+  const mepConflicts = useMemo(() => {
+    if (!props.mep) return [];
+    return detectMepFurnitureConflicts(
+      activeRendered.fp,
+      activeRendered.placements,
+      activeRendered.cabinets,
+      props.mep.electrical,
+      props.mep.plumbing,
+      (id) => catalog.get(id),
+    );
+  }, [activeRendered.fp, activeRendered.placements, activeRendered.cabinets, props.mep, catalog]);
   const lookTarget = panoEye ? new THREE.Vector3(...panoEye.pos) : null;
   const lookVector = panoEye ? new THREE.Vector3(panoEye.pos[0] - panoEye.target[0], 0, panoEye.pos[2] - panoEye.target[2]) : null;
   if (lookVector?.lengthSq() === 0) lookVector.z = 1;
@@ -380,6 +393,7 @@ function Scene3DInner(props: Props) {
           highlightedRunId={props.highlightedRunId}
           onSelectCircuit={props.onSelectCircuit}
           onSelectRun={props.onSelectRun}
+          conflicts={mepConflicts}
         />
       )}
 
@@ -525,14 +539,34 @@ function Scene3DInner(props: Props) {
                     demoHardfinishPulse: Boolean(props.demoActive && props.demoAnimation === "hardfinish_pulse"),
                   });
                   return (
-                    <CeilingWallMeshes
-                      ceilingWall={props.ceilingWall}
-                      floorplan={rl.fp}
-                      wallH={rl.wallH}
-                      showCeiling={ceilingVis.show}
-                      undersideOnly={ceilingVis.undersideOnly}
-                      covePulse={Boolean(props.demoActive && props.demoAnimation === "hardfinish_pulse")}
-                    />
+                    <>
+                      <CeilingWallMeshes
+                        ceilingWall={props.ceilingWall}
+                        floorplan={rl.fp}
+                        wallH={rl.wallH}
+                        acType={props.mep?.electrical.settings.acType}
+                        electrical={props.mep?.electrical}
+                        plumbing={props.mep?.plumbing}
+                        showCeiling={ceilingVis.show}
+                        undersideOnly={ceilingVis.undersideOnly}
+                        covePulse={Boolean(props.demoActive && props.demoAnimation === "hardfinish_pulse")}
+                      />
+                      {/* Finished 3D Architectural MEP Terminals (Birdseye 3D + First-Person Walk + 720° Eye) */}
+                      {!props.xray && props.mep && (
+                        <MepFinishedTerminals3D
+                          floorplan={rl.fp}
+                          electrical={props.mep.electrical}
+                          plumbing={props.mep.plumbing}
+                          ceilingWall={props.ceilingWall}
+                          wallH={rl.wallH}
+                          cutaway={!!props.cutaway && !eye && !top}
+                          cutawayH={CUTAWAY_H}
+                          top={!!top}
+                          showCeiling={ceilingVis.show}
+                          conflicts={mepConflicts}
+                        />
+                      )}
+                    </>
                   );
                 })()}
               </XrayGhostWrapper>
