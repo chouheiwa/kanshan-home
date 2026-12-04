@@ -87,6 +87,17 @@ import {
 const WALL_T = 0.12;
 const CUTAWAY_H = 1.08; // Stage 2: Low-Wall Cutaway / Dollhouse view height (m)
 
+export type CameraFocusTarget = {
+  x: number;
+  y?: number;
+  z: number;
+  distance?: number;
+  label?: string;
+  color?: string;
+  radius?: number;
+  seq: number;
+};
+
 type Props = {
   floorplan: Floorplan;
   placements: Placement[];
@@ -127,6 +138,8 @@ type Props = {
   fengshui?: FengshuiReport | null; // 格局风水确定性报告
   showFengshuiOverlay?: boolean; // 2D/3D 冲线与明财位叠层开关
   activeFengshuiFindingId?: string | null; // 面板选中的发现条目高亮
+  /** 面板联动 3D 平滑飞镜 + 脉冲聚光高亮目标（点哪一栏、点哪一条，3D 立刻飞镜指给你看） */
+  cameraFocus?: CameraFocusTarget | null;
   // 家具卖场尺码模拟器：点选家具（只读示范屋 / 演示模式也能用），并把匹配度报告交给 3D 叠层渲染
   selectedPlacementId?: string | null;
   onSelectPlacement?: (uid: string | null) => void;
@@ -343,7 +356,7 @@ function Scene3DInner(props: Props) {
         props.onSelectPlacement?.(null);
       }}
     >
-      <DemandSync trigger={[fp, placements, finishes, props.tiling, props.cabinets, props.cabinetDoorsOpen, props.ceilingWall, props.lighting, props.openings, props.levels, props.renovation, props.customAssets, props.selection, props.north, top, props.cutaway, props.highlight, props.xray, props.mep, props.mepVisibleSystems, props.highlightedCircuitId, props.highlightedRunId, wallH, props.focusRooms, panoramaRoom, isWalk, props.walkSpawnRequest, orbiting, dragging, viewMode, activeLevelIndex, props.demoActive, props.demoStepKey, props.demoAnimation, props.fengshui, props.showFengshuiOverlay, props.activeFengshuiFindingId, props.selectedPlacementId, props.furnitureFit]} />
+      <DemandSync trigger={[fp, placements, finishes, props.tiling, props.cabinets, props.cabinetDoorsOpen, props.ceilingWall, props.lighting, props.openings, props.levels, props.renovation, props.customAssets, props.selection, props.north, top, props.cutaway, props.highlight, props.xray, props.mep, props.mepVisibleSystems, props.highlightedCircuitId, props.highlightedRunId, wallH, props.focusRooms, panoramaRoom, isWalk, props.walkSpawnRequest, orbiting, dragging, viewMode, activeLevelIndex, props.demoActive, props.demoStepKey, props.demoAnimation, props.fengshui, props.showFengshuiOverlay, props.activeFengshuiFindingId, props.cameraFocus, props.selectedPlacementId, props.furnitureFit]} />
       <color attach="background" args={[skyPalette.backgroundHex]} />
       {/* Stage 9: Outdoor Horizon & Sky Environment Dome driven by LightingSettings hour/mood */}
       <OutdoorSkyDome center={[cx, 0, cz]} radius={Math.max(54, effectiveSpan * 4.8)} palette={skyPalette} />
@@ -397,15 +410,26 @@ function Scene3DInner(props: Props) {
         />
       )}
 
-      {/* 格局风水叠层：冲线虚线带 + 明财位翠金信标 + 指北标（2D 顶视贴地 / 3D 抬升视线高度） */}
+      {/* 格局风水叠层：冲线虚线带 + 床头/沙发靠山色带 + 入户门箭头 + 明财位翠金信标 + 前景指北标 */}
       {props.showFengshuiOverlay && props.fengshui && !eye && (
         <FengshuiOverlay3D
           report={props.fengshui}
           activeFindingId={props.activeFengshuiFindingId}
           lang={props.lang}
+          labels={labels}
           top={!!top}
           offsetY={activeRendered.offsetY}
           bounds={activeRendered.fp.bounds}
+        />
+      )}
+
+      {/* 面板联动 3D 聚光灯焦点环 + 悬浮指示徽标 */}
+      {props.cameraFocus && !eye && (
+        <FocusSpotlight3D
+          focus={props.cameraFocus}
+          labels={labels}
+          offsetY={activeRendered.offsetY}
+          top={!!top}
         />
       )}
 
@@ -633,6 +657,8 @@ function Scene3DInner(props: Props) {
             demoStepKey={props.demoStepKey}
             demoCameraTarget={props.demoCameraTarget ?? null}
             cabinetFocus={primaryCabinetFocus}
+            cameraFocus={props.cameraFocus ?? null}
+            focusOffsetY={activeRendered.offsetY}
             surfaceRef={surfaceRef}
           />
         )}
@@ -839,7 +865,7 @@ function DemoWallRiseGroup({
   return <group ref={grpRef}>{children}</group>;
 }
 
-/** 3D / 俯视共用同一个 WebGL 上下文：支持普通切视图 + Demo Mode 平滑相机运镜（DemoCameraRig）与柔和巡航 */
+/** 3D / 俯视共用同一个 WebGL 上下文：支持普通切视图 + 面板点选飞镜（cameraFocus）+ Demo Mode 平滑相机运镜 */
 function SceneOrbitControls({
   top,
   cx,
@@ -853,6 +879,8 @@ function SceneOrbitControls({
   demoStepKey,
   demoCameraTarget,
   cabinetFocus,
+  cameraFocus,
+  focusOffsetY = 0,
   surfaceRef,
 }: {
   top: boolean;
@@ -867,6 +895,8 @@ function SceneOrbitControls({
   demoStepKey?: string;
   demoCameraTarget?: DemoCameraTarget | null;
   cabinetFocus?: { x: number; y: number; z: number; rotY?: number } | null;
+  cameraFocus?: CameraFocusTarget | null;
+  focusOffsetY?: number;
   surfaceRef?: React.RefObject<HTMLDivElement | null>;
 }) {
   const { camera, invalidate } = useThree();
@@ -874,6 +904,7 @@ function SceneOrbitControls({
   const first = useRef(true);
   const userDraggedRef = useRef(false);
   const lastTelemetryRef = useRef(0);
+  const lastFocusSeqRef = useRef<number | null>(null);
   const cabinetFocusRef = useRef(cabinetFocus);
   cabinetFocusRef.current = cabinetFocus;
   const flyRef = useRef<{
@@ -885,11 +916,22 @@ function SceneOrbitControls({
     fromLook: THREE.Vector3;
     toLook: THREE.Vector3;
   } | null>(null);
+  const focusFlyRef = useRef<{
+    active: boolean;
+    elapsed: number;
+    duration: number;
+    fromPos: THREE.Vector3;
+    toPos: THREE.Vector3;
+    fromLook: THREE.Vector3;
+    toLook: THREE.Vector3;
+    seq: number;
+  } | null>(null);
 
   // Standard (non-demo) camera snap on top / floorplan / viewMode changes & clean restore after First-Person walk
   useEffect(() => {
     if (demoActive) return;
     flyRef.current = null;
+    focusFlyRef.current = null;
     const persp = camera as THREE.PerspectiveCamera;
     if ("fov" in persp && (persp.fov !== 38 || persp.near !== 0.05)) {
       persp.fov = 38;
@@ -922,6 +964,78 @@ function SceneOrbitControls({
     invalidate();
   }, [demoActive, top, cx, cy, cz, span, viewMode, camera, invalidate]);
 
+  // Panel-to-3D Smooth Birdseye Focus Fly-To (~450ms, yields immediately on user drag)
+  useEffect(() => {
+    if (demoActive) return;
+    if (!cameraFocus) {
+      focusFlyRef.current = null;
+      if (surfaceRef?.current) delete surfaceRef.current.dataset.focusCam;
+      return;
+    }
+    if (cameraFocus.seq === lastFocusSeqRef.current) return;
+    lastFocusSeqRef.current = cameraFocus.seq;
+
+    const toLook = new THREE.Vector3(
+      cameraFocus.x,
+      top ? focusOffsetY : (cameraFocus.y ?? 0.85) + focusOffsetY,
+      cameraFocus.z,
+    );
+    let toPos: THREE.Vector3;
+    if (top) {
+      const h = Math.max(7.2, Math.min(13.5, (cameraFocus.distance ?? 5.0) * 1.85));
+      toPos = new THREE.Vector3(toLook.x, h + focusOffsetY, toLook.z + 0.001);
+    } else {
+      const curTarget = controls.current ? controls.current.target : new THREE.Vector3(cx, cy, cz);
+      let hx = camera.position.x - curTarget.x;
+      let hz = camera.position.z - curTarget.z;
+      const hLen = Math.hypot(hx, hz);
+      if (hLen < 0.35) {
+        hx = 0.58;
+        hz = 0.81;
+      } else {
+        hx /= hLen;
+        hz /= hLen;
+      }
+      const d = Math.max(4.6, Math.min(8.5, (cameraFocus.distance ?? 5.2) + 0.6));
+      // 舒适高俯角建筑鸟瞰（~58°）：既清晰拉近聚焦目标点，又干净越过 2.6m 室内隔墙零遮挡
+      toPos = new THREE.Vector3(
+        toLook.x + hx * d * 0.52,
+        Math.max(focusOffsetY + 4.4, toLook.y + d * 0.85),
+        toLook.z + hz * d * 0.52,
+      );
+    }
+
+    if (prefersReducedMotion()) {
+      camera.position.copy(toPos);
+      if (controls.current) {
+        controls.current.target.copy(toLook);
+        controls.current.update();
+      } else {
+        camera.lookAt(toLook);
+      }
+      focusFlyRef.current = null;
+      if (surfaceRef?.current) {
+        surfaceRef.current.dataset.focusCam = `${cameraFocus.seq}:${toPos.x.toFixed(2)},${toPos.y.toFixed(2)},${toPos.z.toFixed(2)}`;
+      }
+      invalidate();
+      return;
+    }
+
+    const fromPos = camera.position.clone();
+    const fromLook = controls.current ? controls.current.target.clone() : new THREE.Vector3(cx, cy, cz);
+    focusFlyRef.current = {
+      active: true,
+      elapsed: 0,
+      duration: 0.45,
+      fromPos,
+      toPos,
+      fromLook,
+      toLook,
+      seq: cameraFocus.seq,
+    };
+    invalidate();
+  }, [cameraFocus, demoActive, top, focusOffsetY, cx, cy, cz, camera, invalidate, surfaceRef]);
+
   // Demo Mode: launch smooth cubicEaseInOut fly-to choreography on every step change
   useEffect(() => {
     if (!demoActive || !demoCameraTarget) {
@@ -929,6 +1043,7 @@ function SceneOrbitControls({
       if (surfaceRef?.current) delete surfaceRef.current.dataset.demoCam;
       return;
     }
+    focusFlyRef.current = null;
     userDraggedRef.current = false;
     const reduced = prefersReducedMotion();
     const bounds = { cx, cy, cz, span };
@@ -982,11 +1097,36 @@ function SceneOrbitControls({
     invalidate();
   }, [demoActive, demoStepKey, demoCameraTarget, cx, cy, cz, span, camera, invalidate, surfaceRef]);
 
-  // 60fps DemoAnimationDriver under frameloop="demand" — stops immediately when demoActive exits
+  // 60fps AnimationDriver under frameloop="demand" — drives Panel Focus Fly-To & Demo Mode, sleeps cleanly at rest
   useFrame((state, delta) => {
-    if (!demoActive || !demoCameraTarget) return;
     const ctrl = controls.current;
     const dt = Math.min(delta, 0.05);
+
+    if (!demoActive) {
+      const ffly = focusFlyRef.current;
+      if (!ffly || !ffly.active) return;
+      ffly.elapsed += dt;
+      const t = Math.min(1, ffly.elapsed / ffly.duration);
+      const e = cubicEaseInOut(t);
+      camera.position.lerpVectors(ffly.fromPos, ffly.toPos, e);
+      if (ctrl) {
+        ctrl.target.lerpVectors(ffly.fromLook, ffly.toLook, e);
+        ctrl.update();
+      } else {
+        const curLook = new THREE.Vector3().lerpVectors(ffly.fromLook, ffly.toLook, e);
+        camera.lookAt(curLook);
+      }
+      if (t >= 1) {
+        ffly.active = false;
+        if (surfaceRef?.current) {
+          surfaceRef.current.dataset.focusCam = `${ffly.seq}:${camera.position.x.toFixed(2)},${camera.position.y.toFixed(2)},${camera.position.z.toFixed(2)}`;
+        }
+      }
+      state.invalidate();
+      return;
+    }
+
+    if (!demoCameraTarget) return;
     let moved = false;
 
     const fly = flyRef.current;
@@ -1045,6 +1185,7 @@ function SceneOrbitControls({
       maxDistance={Math.max(24, span * 3.2)}
       enableDamping
       onStart={() => {
+        if (focusFlyRef.current) focusFlyRef.current.active = false;
         if (demoActive) {
           userDraggedRef.current = true;
           if (flyRef.current) flyRef.current.active = false;
@@ -1053,6 +1194,137 @@ function SceneOrbitControls({
       }}
       onEnd={() => onInteract(false)}
     />
+  );
+}
+
+/** 面板点选 3D 聚光灯焦点环 + 脉冲波纹 + 安全 DOM 浮标（零 drei <Html>） */
+function FocusSpotlight3D({
+  focus,
+  labels,
+  offsetY = 0,
+  top,
+}: {
+  focus: CameraFocusTarget;
+  labels: HTMLDivElement;
+  offsetY?: number;
+  top?: boolean;
+}) {
+  const color = focus.color ?? "#2563EB";
+  const r = focus.radius ?? 0.42;
+  const targetY = focus.y ?? 0.85;
+  const pulseRingRef = useRef<THREE.Mesh>(null);
+  const pulseMatRef = useRef<THREE.MeshBasicMaterial>(null);
+  const elapsedRef = useRef(0);
+  const lastSeqRef = useRef(focus.seq);
+  const invalidate = useThree((s) => s.invalidate);
+
+  // DOM 浮标安全投影
+  const anchorRef = useRef<THREE.Group>(null);
+  const wrapRef = useRef<HTMLDivElement | null>(null);
+  const pillRef = useRef<HTMLDivElement | null>(null);
+  const projected = useMemo(() => new THREE.Vector3(), []);
+  const lastPosRef = useRef<{ x: number; y: number; hidden: boolean } | null>(null);
+
+  useEffect(() => {
+    lastSeqRef.current = focus.seq;
+    elapsedRef.current = 0;
+    invalidate();
+  }, [focus.seq, invalidate]);
+
+  useLayoutEffect(() => {
+    if (!focus.label) return;
+    const wrap = document.createElement("div");
+    wrap.className = "scene-label";
+    wrap.hidden = true;
+    const pill = document.createElement("div");
+    pill.className = "scene-focus-badge";
+    pill.dataset.testid = "scene-focus-badge";
+    wrap.append(pill);
+    labels.append(wrap);
+    wrapRef.current = wrap;
+    pillRef.current = pill;
+    lastPosRef.current = null;
+    invalidate();
+    return () => {
+      wrapRef.current = null;
+      pillRef.current = null;
+      wrap.remove();
+    };
+  }, [labels, focus.label, invalidate]);
+
+  useLayoutEffect(() => {
+    const pill = pillRef.current;
+    if (!pill || !focus.label) return;
+    pill.style.setProperty("--focus-color", color);
+    pill.textContent = "";
+    const dot = document.createElement("i");
+    dot.setAttribute("aria-hidden", "true");
+    pill.append(dot, document.createTextNode(focus.label));
+    invalidate();
+  }, [focus.label, color, invalidate]);
+
+  useFrame((state, delta) => {
+    // 1. 脉冲波纹动画（约 2.6 秒后平稳停驻，不长期占用 demand 帧率）
+    if (elapsedRef.current < 2.6 && !prefersReducedMotion()) {
+      elapsedRef.current += Math.min(delta, 0.05);
+      const cycle = (elapsedRef.current * 1.15) % 1;
+      if (pulseRingRef.current) {
+        const s = 1 + cycle * 0.72;
+        pulseRingRef.current.scale.set(s, s, 1);
+      }
+      if (pulseMatRef.current) {
+        pulseMatRef.current.opacity = Math.max(0.08, (1 - cycle) * 0.72);
+      }
+      state.invalidate();
+    } else if (pulseRingRef.current && pulseMatRef.current) {
+      pulseRingRef.current.scale.set(1.18, 1.18, 1);
+      pulseMatRef.current.opacity = 0.28;
+    }
+
+    // 2. 更新屏幕投影浮标
+    const wrap = wrapRef.current;
+    if (!wrap || !anchorRef.current) return;
+    anchorRef.current.getWorldPosition(projected).project(state.camera);
+    const hidden = projected.z < -1 || projected.z > 1;
+    const x = ((projected.x + 1) * state.size.width) / 2;
+    const y = ((1 - projected.y) * state.size.height) / 2;
+    const prev = lastPosRef.current;
+    if (prev && prev.hidden === hidden && (hidden || (Math.abs(x - prev.x) < 0.5 && Math.abs(y - prev.y) < 0.5))) return;
+    lastPosRef.current = { x, y, hidden };
+    wrap.hidden = hidden;
+    if (!hidden) wrap.style.transform = `translate3d(${x}px, ${y}px, 0) translate(-50%, -50%)`;
+  });
+
+  const ringY = top ? 2.3 : Math.max(0.05, Math.min(targetY, 1.8));
+  const badgeY = top ? 2.42 : Math.max(1.38, targetY + 0.52);
+
+  return (
+    <group name="scene-focus-spotlight" position={[focus.x, offsetY, focus.z]}>
+      {/* 实心聚焦主环 */}
+      <mesh position={[0, ringY, 0]} rotation={[-Math.PI / 2, 0, 0]} raycast={() => null} renderOrder={11}>
+        <ringGeometry args={[r * 0.76, r, 48]} />
+        <meshBasicMaterial color={color} transparent opacity={0.92} depthWrite={false} />
+      </mesh>
+      {/* 外扩脉冲波纹环 */}
+      <mesh ref={pulseRingRef} position={[0, ringY + 0.004, 0]} rotation={[-Math.PI / 2, 0, 0]} raycast={() => null} renderOrder={11}>
+        <ringGeometry args={[r * 0.94, r * 1.12, 48]} />
+        <meshBasicMaterial ref={pulseMatRef} color={color} transparent opacity={0.68} depthWrite={false} />
+      </mesh>
+      {/* 3D 精确定位竖向光针 + 顶珠 */}
+      {!top && (
+        <>
+          <mesh position={[0, Math.max(0.55, targetY + 0.16) / 2, 0]} raycast={() => null} renderOrder={10}>
+            <cylinderGeometry args={[0.012, 0.012, Math.max(0.55, targetY + 0.16), 10]} />
+            <meshBasicMaterial color={color} transparent opacity={0.52} depthWrite={false} />
+          </mesh>
+          <mesh position={[0, Math.max(0.62, targetY + 0.22), 0]} raycast={() => null} renderOrder={12}>
+            <sphereGeometry args={[0.068, 20, 16]} />
+            <meshStandardMaterial color={color} emissive={color} emissiveIntensity={1.6} roughness={0.25} />
+          </mesh>
+        </>
+      )}
+      <group ref={anchorRef} position={[0, badgeY, 0]} />
+    </group>
   );
 }
 

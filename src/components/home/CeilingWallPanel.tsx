@@ -117,6 +117,8 @@ type Props = {
   onToggleCeilingLookUp?: (roomId: string) => void;
   onSave: (ceilingWall: CeilingWallSettings) => Promise<boolean>;
   onPreview?: (ceilingWall: CeilingWallSettings) => void;
+  /** 选中房间时联动 3D 平滑飞镜聚焦该房间 */
+  onFocusRoom?: (roomId: string) => void;
 };
 
 function CeilingSvgPreview({
@@ -399,6 +401,7 @@ export function CeilingWallPanel({
   onToggleCeilingLookUp,
   onSave,
   onPreview,
+  onFocusRoom,
 }: Props) {
   const t = (x: I18n) => x[lang];
   const units: Units = unitsOf(design);
@@ -644,7 +647,10 @@ export function CeilingWallPanel({
                   key={r.roomId}
                   type="button"
                   className={`scope-chip${r.roomId === activeRoomId ? " active" : ""}`}
-                  onClick={() => setSelectedRoomId(r.roomId)}
+                  onClick={() => {
+                    setSelectedRoomId(r.roomId);
+                    onFocusRoom?.(r.roomId);
+                  }}
                 >
                   <i
                     className={`dot ${r.clearHeight.status === "ok" ? "ok" : r.clearHeight.status === "warn" ? "warn" : "risk"}`}

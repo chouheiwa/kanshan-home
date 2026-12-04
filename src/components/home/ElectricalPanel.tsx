@@ -250,6 +250,8 @@ type Props = {
   onChangeMepRegion?: (region: MepRegionCode | null) => void;
   routingModeOverride?: RoutingMode | null;
   onChangeRoutingMode?: (mode: RoutingMode | null) => void;
+  /** 点击遮挡冲突点位或回路时联动 3D 平滑飞镜高亮 */
+  onFocusPoint?: (target: { x: number; y?: number; z: number; distance?: number; label?: string; color?: string; radius?: number } | null) => void;
 };
 
 export function ElectricalPanel({
@@ -274,6 +276,7 @@ export function ElectricalPanel({
   onChangeMepRegion,
   routingModeOverride: propRoutingMode,
   onChangeRoutingMode,
+  onFocusPoint,
 }: Props) {
   const { user, openAuthModal } = useAuth();
   const isGuest = !user;
@@ -399,6 +402,7 @@ export function ElectricalPanel({
 
   const [localSelectedCircuit, setLocalSelectedCircuit] = useState<string | null>(null);
   const [localSelectedRun, setLocalSelectedRun] = useState<string | null>(null);
+  const [activeConflictId, setActiveConflictId] = useState<string | null>(null);
   const selected = propHighlightedCircuit !== undefined ? propHighlightedCircuit : localSelectedCircuit;
   const selectedRun = propHighlightedRun !== undefined ? propHighlightedRun : localSelectedRun;
 
@@ -407,12 +411,68 @@ export function ElectricalPanel({
     else setLocalSelectedCircuit(id);
     if (id && onHighlightRun) onHighlightRun(null);
     else if (id) setLocalSelectedRun(null);
+    setActiveConflictId(null);
+    if (!id) {
+      onFocusPoint?.(null);
+      return;
+    }
+    if (!xrayActive && onToggleXray) onToggleXray(true);
+    const hit = plan.circuits.find((c) => c.id === id);
+    if (hit && onFocusPoint) {
+      const pts = hit.points.map((pid) => plan.points.find((pt) => pt.id === pid)).filter((pt): pt is NonNullable<typeof pt> => !!pt);
+      let fx: number | null = null;
+      let fy = 1.0;
+      let fz: number | null = null;
+      if (pts.length > 0) {
+        fx = pts.reduce((s, p) => s + p.at.x, 0) / pts.length;
+        fy = pts.reduce((s, p) => s + p.h, 0) / pts.length;
+        fz = pts.reduce((s, p) => s + p.at.z, 0) / pts.length;
+      } else if (hit.rooms.length > 0) {
+        const rm = fp.rooms.find((r) => r.id === hit.rooms[0]);
+        if (rm && rm.polygon.length > 0) {
+          fx = rm.polygon.reduce((s, p) => s + p.x, 0) / rm.polygon.length;
+          fz = rm.polygon.reduce((s, p) => s + p.z, 0) / rm.polygon.length;
+        }
+      }
+      if (fx !== null && fz !== null) {
+        onFocusPoint({
+          x: fx,
+          y: fy,
+          z: fz,
+          distance: 5.8,
+          label: `${hit.id} · ${t(CLASS_LABEL[hit.cls])}`,
+          color: CLASS_COLOUR[hit.cls],
+          radius: 0.55,
+        });
+      }
+    }
   };
   const selectRun = (id: string | null) => {
     if (onHighlightRun) onHighlightRun(id);
     else setLocalSelectedRun(id);
     if (id && onHighlightCircuit) onHighlightCircuit(null);
     else if (id) setLocalSelectedCircuit(null);
+    setActiveConflictId(null);
+    if (!id) {
+      onFocusPoint?.(null);
+      return;
+    }
+    if (!xrayActive && onToggleXray) onToggleXray(true);
+    const run = plumb.runs.find((r) => r.id === id);
+    if (run && run.segments.length > 0 && onFocusPoint) {
+      const pts = run.segments.flatMap((s) => [s.a, s.b]);
+      const fx = pts.reduce((s, p) => s + p.x, 0) / pts.length;
+      const fz = pts.reduce((s, p) => s + p.z, 0) / pts.length;
+      onFocusPoint({
+        x: fx,
+        y: 0.85,
+        z: fz,
+        distance: 5.5,
+        label: t(PLUMB_SYSTEM_LABEL[run.system]),
+        color: PLUMB_COLOUR[run.system],
+        radius: 0.5,
+      });
+    }
   };
 
   const handleChangeRoutingMode = async (mode: RoutingMode) => {
@@ -883,16 +943,48 @@ export function ElectricalPanel({
               <p className="muted small" style={{ marginTop: 6 }}>{t(C.conflictZero)}</p>
             ) : (
               <ul className="elec-issues" style={{ marginTop: 8 }}>
-                {furnitureConflicts.map((cf) => (
-                  <li key={cf.id}>
-                    <span className="chip warn">!</span>
-                    <span>
-                      <b>{t(cf.roomName)} · {t(cf.pointLabel)}</b> ({Math.round(cf.y * 1000)}mm) ← {t(cf.blockerName)}
-                      <div className="small">{t(cf.suggestion)}</div>
-                      {cf.cutoutNote && <div className="muted tiny">✂ {t(cf.cutoutNote)}</div>}
-                    </span>
-                  </li>
-                ))}
+                {furnitureConflicts.map((cf) => {
+                  const focusConflict = () => {
+                    const nextId = activeConflictId === cf.id ? null : cf.id;
+                    setActiveConflictId(nextId);
+                    if (!nextId) {
+                      onFocusPoint?.(null);
+                      return;
+                    }
+                    onFocusPoint?.({
+                      x: cf.x,
+                      y: cf.y,
+                      z: cf.z,
+                      distance: 4.1,
+                      label: `${t(cf.roomName)} · ${t(cf.pointLabel)}`,
+                      color: "#EF4444",
+                      radius: 0.3,
+                    });
+                  };
+                  return (
+                    <li
+                      key={cf.id}
+                      className={`elec-conflict-item${activeConflictId === cf.id ? " active" : ""}`}
+                      data-testid="mep-conflict-item"
+                      role="button"
+                      tabIndex={0}
+                      onClick={focusConflict}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter" || e.key === " ") {
+                          e.preventDefault();
+                          focusConflict();
+                        }
+                      }}
+                    >
+                      <span className="chip warn">!</span>
+                      <span>
+                        <b>{t(cf.roomName)} · {t(cf.pointLabel)}</b> ({Math.round(cf.y * 1000)}mm) ← {t(cf.blockerName)}
+                        <div className="small">{t(cf.suggestion)}</div>
+                        {cf.cutoutNote && <div className="muted tiny">✂ {t(cf.cutoutNote)}</div>}
+                      </span>
+                    </li>
+                  );
+                })}
               </ul>
             )}
           </div>

@@ -10,7 +10,7 @@ import { mergeRenovationSettings } from "@/lib/home/renovation/decorAdvanced"; /
 import { STYLE_THEME_IDS, type StyleThemeId, type ThemeCeilingStyleHint, type ThemeLightingMoodHint, type ThemeMetadata } from "@/lib/home/themes/types"; // Stage 7
 import { validateUtilityPoints } from "@/lib/home/utilities";
 import { mergeElectric } from "@/lib/home/electric/settings";
-import { deleteDesign, homeDesigns, loadDesign, migrateDesigns, updateDesign } from "@/lib/home/store";
+import { deleteDesign, homeDesigns, loadDesign, loadHome, migrateDesigns, updateDesign } from "@/lib/home/store";
 import { mergeAccess } from "@/lib/home/access";
 import { BodyTooLarge, readBody } from "@/lib/requestBody";
 import { report } from "@/lib/home/budget";
@@ -63,6 +63,13 @@ export async function PATCH(req: Request, ctx: { params: Promise<{ id: string }>
       : Response.json({ error: "Invalid design data." }, { status: 400 });
   }
   const { market, lang, floorplanId, access } = body;
+  const homeForFs =
+    body.fengshuiRemedy !== undefined
+      ? await (async () => {
+          const cur = await loadDesign(id);
+          return cur?.homeId ? await loadHome(cur.homeId) : null;
+        })()
+      : null;
   try {
     const d = await updateDesign(id, (d) => {
       if (typeof market === "string" && findMarket(market)) d.market = market.toUpperCase();
@@ -182,12 +189,13 @@ export async function PATCH(req: Request, ctx: { params: Promise<{ id: string }>
         if (!res.ok) throw new Error(res.error);
         d.placements = res.placements;
       }
-      // 格局风水一键空间化解：确定性引擎校验零穿模后落位，评分不降才应用
+      // 格局风水一键空间化解：确定性引擎校验零穿模后落位，支持多层 levelIndex 与房屋指北针同步
       if (body.fengshuiRemedy !== undefined) {
         if (d.awaitingFloorplan) throw new Error("Add a floor plan first.");
-        const { findingId } = object(body.fengshuiRemedy);
+        const { findingId, levelIndex } = object(body.fengshuiRemedy);
         if (typeof findingId !== "string" || !findingId) throw new Error("Invalid remedy target.");
-        const res = applyFengshuiRemedy(null, d, findingId, designFloorplan(d));
+        const lvl = typeof levelIndex === "number" && Number.isInteger(levelIndex) ? levelIndex : undefined;
+        const res = applyFengshuiRemedy(homeForFs ? { north: homeForFs.north } : null, d, findingId, designFloorplan(d), lvl);
         if (!res.ok) throw new Error(res.message[d.lang]);
         d.placements = res.design.placements;
       }

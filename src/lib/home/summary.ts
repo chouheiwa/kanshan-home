@@ -34,6 +34,7 @@ export type HomeSummary = {
   bedrooms: number;
   outline?: PlanOutline;
   access?: Home["access"];
+  north?: number;
   cover?: string;
   isDemo?: boolean;
   plans: PlanSummary[];
@@ -70,6 +71,7 @@ export function homeSummary(home: Home, designs: Design[]): HomeSummary {
     bedrooms: fp?.rooms.filter((r) => r.kind === "bedroom").length ?? 0,
     outline: fp ? { rooms: fp.rooms.map((r) => ({ kind: r.kind, polygon: r.polygon.map((p) => [r2(p.x), r2(p.z)] as [number, number]) })), bounds: fp.bounds, area: Math.round(fp.rooms.reduce((s, r) => s + r.area, 0)) } : undefined,
     access: home.access,
+    ...(home.north !== undefined ? { north: home.north } : {}),
     cover: latest.find((p) => p.cover)?.cover,
     ...(home.isDemo ? { isDemo: true } : {}),
     plans,
