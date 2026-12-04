@@ -338,7 +338,7 @@ test("7. Multi-level villas & Japanese Ikkodate generate vertical inter-floor ri
   }
 });
 
-test("8. Demo Mode Step 6 enriches MEP settings non-destructively and renders full orthogonal MEP immediately", () => {
+test("8. Demo Mode Turn 4 (MEP X-Ray) enriches MEP settings non-destructively and renders full orthogonal MEP immediately", () => {
   const bare: Design = {
     id: "demo-mep-test",
     createdAt: 1,
@@ -349,11 +349,12 @@ test("8. Demo Mode Step 6 enriches MEP settings non-destructively and renders fu
     messages: [],
     notes: [],
   };
-  const step6 = DEMO_STEPS[5];
-  assert.equal(step6.action.xray, true);
-  const enriched = enrichDesignForDemo(hdb, bare, step6);
+  const mepTurn = DEMO_STEPS.find((s) => s.action.xray)!;
+  assert.ok(mepTurn, "DEMO_STEPS must include an MEP X-Ray turn");
+  assert.equal(mepTurn.action.xray, true);
+  const enriched = enrichDesignForDemo(hdb, bare, mepTurn);
   assert.equal(bare.electric, undefined, "original design unmutated");
-  assert.ok(enriched.electric, "Step 6 enriches electric brief for rich MEP showcase");
+  assert.ok(enriched.electric, "MEP turn enriches electric brief for rich MEP showcase");
   const elec = electricalPlan({ fp: hdb, placements: enriched.placements, settings: enriched.electric, market: enriched.market, lookup });
   const plumb = plumbingPlan({ fp: hdb, settings: enriched.electric, market: enriched.market });
   assert.ok(elec.totals.conduitM > 10 && elec.dataRoute && elec.dataRoute.lengthM > 0 && elec.refrigerant && elec.refrigerant.lengthM > 0);

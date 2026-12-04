@@ -1,17 +1,22 @@
-// Unit tests for Animated Interactive Guided Product Tour (?demo=1): npx tsx --test scripts/demo-mode.test.ts
+// Unit tests for 5-Turn Conversational Build-from-Bare-Shell Demo (?demo=1): npx tsx --test scripts/demo-mode.test.ts
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
   DEMO_AGENT_SCENARIOS,
+  DEMO_BARE_SHELL_META,
   DEMO_BILATERAL_LINKS,
+  DEMO_HANDOVER_SUGGESTIONS,
   DEMO_INTERACTIVE_AGENT_COMMANDS,
   DEMO_STEPS,
   DEMO_STYLE_CYCLE_IDS,
   DEMO_SUN_SWEEP_KEYFRAMES,
   DEMO_TRUSTED_AI_STAGES,
   appendDemoQuery,
+  buildBareShellDesign,
+  buildConversationalDemoState,
   buildDemoPreviewOverlays,
   createInitialDemoState,
+  demoTurnFromStepIndex,
   describeDemoSunHour,
   enrichDesignForDemo,
   formatDemoClock,
@@ -20,118 +25,193 @@ import {
   interpolateDemoTemplate,
   jumpToDemoStep,
   nextDemoStep,
+  parseDemoStepParam,
   prevDemoStep,
+  resetDemoToBareShell,
   resolveDemoCameraWorld,
   shouldAutoStartDemo,
   stripDemoQuery,
   toggleDemoPlay,
 } from "../src/lib/home/demoScript";
+import { analyzeFloorplanUsage } from "../src/lib/home/spatial";
 import { PRESETS } from "../src/lib/home/presets";
 import { LANGS, type Design } from "../src/lib/home/types";
 
 const VALID_VIEWPORTS = new Set(["design", "plan", "panorama", "photo"]);
-const VALID_RAILS = new Set(["home", "style", "decor", "cabinets", "lighting", "budget", null]);
+const VALID_RAILS = new Set(["home", "style", "decor", "cabinets", "lighting", "fengshui", "budget", null]);
 
-test("DEMO_STEPS defines all 8 animated guided-tour steps with complete 4-language copy, DOM targets & camera choreography", () => {
-  assert.equal(DEMO_STEPS.length, 8);
+test("DEMO_STEPS defines 5 authentic conversational build-from-empty-room turns with complete 4-language copy, tool calls & camera choreography", () => {
+  assert.equal(DEMO_STEPS.length, 5);
   assert.equal(DEMO_BILATERAL_LINKS.createHome, "/homes/new");
   assert.equal(DEMO_BILATERAL_LINKS.factoryPortal, "/factory");
+  assert.equal(DEMO_HANDOVER_SUGGESTIONS.length, 3);
 
   const ids = new Set<string>();
-  const domTargets = new Set<string>();
-  const animations = new Set<string>();
-
   for (let i = 0; i < DEMO_STEPS.length; i++) {
     const s = DEMO_STEPS[i];
-    assert.equal(s.stepNumber, i + 1, `step ${i} has sequential stepNumber`);
-    assert.ok(!ids.has(s.id), `duplicate step id: ${s.id}`);
+    assert.equal(s.stepNumber, i + 1, `turn ${i + 1} has sequential stepNumber`);
+    assert.ok(!ids.has(s.id), `duplicate turn id: ${s.id}`);
     ids.add(s.id);
-    assert.ok(!domTargets.has(s.action.domTarget), `duplicate domTarget: ${s.action.domTarget}`);
-    domTargets.add(s.action.domTarget);
-    assert.ok(!animations.has(s.action.animation), `duplicate animation: ${s.action.animation}`);
-    animations.add(s.action.animation);
 
-    assert.ok(s.durationMs >= 4000 && s.durationMs <= 12000, `step ${s.id} has reasonable durationMs`);
+    assert.ok(s.durationMs >= 4000 && s.durationMs <= 12000, `turn ${s.id} has reasonable durationMs`);
     assert.ok(VALID_VIEWPORTS.has(s.action.viewport), `valid viewport for ${s.id}`);
     assert.ok(VALID_RAILS.has(s.action.activeTool), `valid rail tool for ${s.id}`);
     assert.equal(s.cameraTarget.pos.length, 3);
     assert.equal(s.cameraTarget.lookAt.length, 3);
+    assert.ok(s.toolCalls.length >= 2, `turn ${s.id} shows >= 2 deterministic tool calls`);
 
     for (const lang of LANGS) {
-      for (const field of [s.badge, s.title, s.narration, s.liveActionPill, s.spotlightCallout, s.spotlightHint]) {
+      for (const field of [
+        s.turnLabel,
+        s.stageTransition,
+        s.badge,
+        s.title,
+        s.narration,
+        s.liveActionPill,
+        s.spotlightCallout,
+        s.spotlightHint,
+        s.userPrompt,
+        s.aiReplyTemplate,
+        s.auditNote,
+      ]) {
         const txt = field[lang];
         assert.ok(typeof txt === "string" && txt.trim().length > 0, `missing ${lang} copy in ${s.id}`);
         assert.ok(!txt.includes("@auto"), `unexpected @auto placeholder in ${s.id}`);
       }
-      if (s.action.copilotSamplePrompt) {
-        const promptTxt = s.action.copilotSamplePrompt[lang];
-        assert.ok(typeof promptTxt === "string" && promptTxt.trim().length > 10, `missing ${lang} sample prompt in ${s.id}`);
-        assert.ok(!promptTxt.includes("@auto"), `unexpected @auto in sample prompt ${s.id}`);
+      for (const tc of s.toolCalls) {
+        assert.ok(tc.code.trim().length > 3);
+        assert.ok(tc.label[lang].trim().length > 3);
       }
     }
   }
 
-  // Exact 8-step guided feature walkthrough mapping
-  assert.equal(DEMO_STEPS[0].action.activeTool, "home");
-  assert.equal(DEMO_STEPS[0].action.homeSub, "walls");
-  assert.equal(DEMO_STEPS[0].action.domTarget, "floorplan-panel");
-  assert.equal(DEMO_STEPS[0].action.animation, "wall_rise");
-  assert.ok(DEMO_STEPS[0].cameraTarget.introPos, "Step 1 starts with top-down intro reveal");
+  // Exact 5-turn conversational tool & state mapping
+  assert.deepEqual(
+    DEMO_STEPS[0].toolCalls.map((t) => t.code),
+    ['set_style("cream_wood")', 'set_ceiling("floating")', "recalc_budget()"],
+  );
+  assert.deepEqual(
+    DEMO_STEPS[1].toolCalls.map((t) => t.code),
+    ["auto_furnish(full_showroom)", "equip_wet_zones(bath×2, kitchen)"],
+  );
+  assert.deepEqual(
+    DEMO_STEPS[2].toolCalls.map((t) => t.code),
+    ["generate_cabinets(4 zones)", "cost_estimate(local_vs_foshan_40HQ)"],
+  );
+  assert.equal(DEMO_STEPS[2].action.cabinetDoorsOpen, true);
 
-  assert.equal(DEMO_STEPS[1].action.activeTool, "style");
-  assert.equal(DEMO_STEPS[1].action.styleSub, "themes");
-  assert.equal(DEMO_STEPS[1].action.domTarget, "theme-panel");
-  assert.equal(DEMO_STEPS[1].action.animation, "style_cycle");
+  assert.deepEqual(
+    DEMO_STEPS[3].toolCalls.map((t) => t.code),
+    ["generate_mep_plan()", "check_fengshui()", "apply_fengshui_remedy()"],
+  );
+  assert.equal(DEMO_STEPS[3].action.xray, true);
+  assert.equal(DEMO_STEPS[3].action.fengshuiOverlay, true);
 
-  assert.equal(DEMO_STEPS[2].action.activeTool, "cabinets");
-  assert.equal(DEMO_STEPS[2].action.domTarget, "cabinet-panel");
-  assert.equal(DEMO_STEPS[2].action.animation, "cabinet_doors");
-
-  assert.equal(DEMO_STEPS[3].action.activeTool, "decor");
-  assert.equal(DEMO_STEPS[3].action.decorSub, "ceiling_wall");
-  assert.equal(DEMO_STEPS[3].action.domTarget, "hardfinish-panel");
-  assert.equal(DEMO_STEPS[3].action.animation, "hardfinish_pulse");
-
-  assert.equal(DEMO_STEPS[4].action.activeTool, "lighting");
+  assert.deepEqual(
+    DEMO_STEPS[4].toolCalls.map((t) => t.code),
+    ["zhihu_pitfall_audit()", "prepare_factory_rfq()"],
+  );
+  assert.equal(DEMO_STEPS[4].action.xray, false);
+  assert.equal(DEMO_STEPS[4].action.fengshuiOverlay, false);
   assert.equal(DEMO_STEPS[4].action.lightingMood, "warm_home");
-  assert.equal(DEMO_STEPS[4].action.domTarget, "lighting-panel");
-  assert.equal(DEMO_STEPS[4].action.animation, "sun_sweep");
-
-  assert.equal(DEMO_STEPS[5].action.activeTool, "home");
-  assert.equal(DEMO_STEPS[5].action.homeSub, "electrical");
-  assert.equal(DEMO_STEPS[5].action.xray, true);
-  assert.equal(DEMO_STEPS[5].action.domTarget, "mep-panel");
-  assert.equal(DEMO_STEPS[5].action.animation, "mep_circuits");
-
-  assert.equal(DEMO_STEPS[6].action.activeTool, "budget");
-  assert.equal(DEMO_STEPS[6].action.budgetTab, "check");
-  assert.equal(DEMO_STEPS[6].action.copilotOpen, true);
-  assert.equal(DEMO_STEPS[6].action.domTarget, "trust-ai-panel");
-  assert.equal(DEMO_STEPS[6].action.animation, "trusted_ai_walkthrough");
-  assert.ok(DEMO_STEPS[6].action.copilotSamplePrompt);
-
-  assert.equal(DEMO_STEPS[7].action.activeTool, "budget");
-  assert.equal(DEMO_STEPS[7].action.budgetTab, "order");
-  assert.equal(DEMO_STEPS[7].action.highlightTarget, "topbar-export");
-  assert.equal(DEMO_STEPS[7].action.domTarget, "factory-sync-panel");
-  assert.equal(DEMO_STEPS[7].action.animation, "hero_orbit");
 });
 
-test("resolveDemoCameraWorld scales cleanly for apartments & villas, intro reveal & cabinet focus", () => {
+test("buildConversationalDemoState deterministically transforms Bare Shell (Stage 0) through Turns 1..5 with 0 clipping and real engine metrics", () => {
+  const fp = PRESETS[0]; // sg-hdb-4rm
+  const baseDesign: Design = {
+    id: "d-conv-test",
+    homeId: "h-conv-test",
+    market: "SG",
+    lang: "zh-Hans",
+    floorplanId: fp.id,
+    placements: [],
+    messages: [],
+    notes: [],
+    createdAt: 1,
+    updatedAt: 1,
+  };
+
+  // Stage 0: Bare Shell Empty Apartment
+  const s0 = buildConversationalDemoState(fp, baseDesign, 0);
+  assert.equal(s0.turn, 0);
+  assert.equal(s0.design.placements.length, 0, "Bare shell must have 0 furniture");
+  assert.equal(s0.design.cabinets?.items.length, 0, "Bare shell must have 0 custom cabinets");
+  assert.equal(Object.keys(s0.design.ceilingWall?.rooms ?? {}).length, 0, "Bare shell must have NO ceiling drop");
+  assert.equal(s0.design.finishes?.wallColor, "#dcdcd8", "Bare shell has raw unpainted plaster walls");
+  assert.equal(s0.design.tiling?.rooms?.[fp.rooms[0].id]?.presetId, "bare-concrete");
+
+  // Turn 1: Hard finishes + floating ceiling (still 0 furniture, 0 cabinets)
+  const s1 = buildConversationalDemoState(fp, baseDesign, 1);
+  assert.equal(s1.design.placements.length, 0, "Turn 1 still has 0 furniture");
+  assert.equal(s1.design.cabinets?.items.length, 0, "Turn 1 still has 0 custom cabinets");
+  assert.equal(s1.design.themeMeta?.themeId, "cream_wood");
+  const living = fp.rooms.find((r) => r.kind === "living")!;
+  assert.equal(s1.design.ceilingWall?.rooms[living.id]?.style, "suspended", "Turn 1 sets floating ceiling in living room");
+  assert.ok(s1.metrics.tilingAreaM2 > 30);
+  assert.ok(s1.metrics.downlightCount >= 6);
+
+  // Turn 2: Full magazine showroom soft furnishings + dual bath & kitchen wet zones (0 cabinets yet)
+  const s2 = buildConversationalDemoState(fp, baseDesign, 2);
+  assert.ok(s2.design.placements.length >= 15, `Turn 2 should populate full showroom (got ${s2.design.placements.length})`);
+  assert.equal(s2.design.cabinets?.items.length, 0, "Turn 2 has 0 custom cabinets before Turn 3");
+  assert.ok(s2.metrics.wetZoneCount >= 6, `Turn 2 equips kitchen + both bathrooms (got ${s2.metrics.wetZoneCount})`);
+  assert.equal(s2.metrics.furnishedRooms, s2.metrics.totalRooms, "Turn 2 leaves ZERO empty furnishable rooms");
+  const usage2 = analyzeFloorplanUsage(fp, s2.design.placements);
+  assert.equal(usage2.obstacleOverlaps.length, 0, "Turn 2 showroom placements must have 0 clipping");
+
+  // Turn 3: Parametric custom cabinets + Foshan direct savings
+  const s3 = buildConversationalDemoState(fp, baseDesign, 3);
+  assert.ok((s3.design.cabinets?.items.length ?? 0) >= 2, "Turn 3 generates custom cabinets");
+  assert.equal(s3.design.cabinets?.boardFormatId, "std_1220x2440");
+  assert.ok(typeof s3.metrics.boards === "number" && s3.metrics.boards > 0);
+  assert.ok(typeof s3.metrics.yieldPct === "number" && s3.metrics.yieldPct > 0);
+  assert.ok(s3.metrics.foshanTotalLocal > 0);
+  assert.ok(s3.metrics.localMidLocal > s3.metrics.foshanTotalLocal, "Foshan direct must be cheaper than local retail benchmark");
+  assert.ok(s3.metrics.savingPct > 0);
+
+  // Turn 4: MEP X-Ray + Fengshui audit & remedy
+  const s4 = buildConversationalDemoState(fp, baseDesign, 4);
+  assert.ok(s4.metrics.circuits >= 3, "Turn 4 computes real MEP circuits");
+  assert.ok(s4.metrics.plumbingRuns >= 1, "Turn 4 computes real plumbing runs");
+  assert.ok(s4.fengshuiBefore && s4.fengshuiAfter);
+  assert.ok(s4.metrics.fengshuiAfterScore >= s4.metrics.fengshuiBeforeScore, "Remedy never lowers Fengshui score");
+
+  // Turn 5: Final clean showroom + full template interpolation
+  const s5 = buildConversationalDemoState(fp, baseDesign, 5);
+  assert.equal(s5.design.lighting?.mood, "warm_home");
+  assert.ok(s5.design.placements.length >= s2.design.placements.length);
+  assert.equal(s5.design.cabinets?.items.length, s3.design.cabinets?.items.length);
+
+  // Jumping directly to Turn 3 produces exact same deterministic result
+  const s3Jump = buildConversationalDemoState(fp, baseDesign, 3);
+  assert.equal(s3Jump.design.placements.length, s3.design.placements.length);
+  assert.equal(s3Jump.design.cabinets?.items.length, s3.design.cabinets?.items.length);
+  assert.equal(s3Jump.metrics.foshanTotal, s3.metrics.foshanTotal);
+
+  // Original baseDesign must remain completely untouched
+  assert.equal(baseDesign.placements.length, 0);
+  assert.equal(baseDesign.cabinets, undefined);
+  assert.equal(baseDesign.tiling, undefined);
+  assert.equal(baseDesign.ceilingWall, undefined);
+
+  // Bare shell standalone helper
+  const bare = buildBareShellDesign(fp, baseDesign);
+  assert.equal(bare.placements.length, 0);
+  assert.equal(bare.cabinets?.items.length, 0);
+});
+
+test("resolveDemoCameraWorld scales cleanly for apartments & villas, Bare Shell intro reveal & Turn 3 cabinet focus", () => {
   const aptBounds = { cx: 4, cy: 0.4, cz: 3, span: 9 };
   const villaBounds = { cx: 10, cy: 2.5, cz: 8, span: 22 };
 
-  // Step 1 top-down intro is much higher than isometric destination
-  const step1Intro = resolveDemoCameraWorld(DEMO_STEPS[0].cameraTarget, aptBounds, { useIntro: true });
-  const step1Dest = resolveDemoCameraWorld(DEMO_STEPS[0].cameraTarget, aptBounds);
-  assert.ok(step1Intro.pos[1] > step1Dest.pos[1] + 4, "intro camera should start high top-down");
+  const bareIntro = resolveDemoCameraWorld(DEMO_BARE_SHELL_META.cameraTarget, aptBounds, { useIntro: true });
+  const bareDest = resolveDemoCameraWorld(DEMO_BARE_SHELL_META.cameraTarget, aptBounds);
+  assert.ok(bareIntro.pos[1] > bareDest.pos[1] + 4, "Bare Shell intro camera starts high top-down");
 
-  // Villa scales proportionally farther away than apartment
-  const aptHero = resolveDemoCameraWorld(DEMO_STEPS[7].cameraTarget, aptBounds);
-  const villaHero = resolveDemoCameraWorld(DEMO_STEPS[7].cameraTarget, villaBounds);
+  const aptHero = resolveDemoCameraWorld(DEMO_STEPS[4].cameraTarget, aptBounds);
+  const villaHero = resolveDemoCameraWorld(DEMO_STEPS[4].cameraTarget, villaBounds);
   assert.ok(villaHero.pos[1] > aptHero.pos[1] * 1.8, "villa camera scales with larger span");
 
-  // Step 3 smart cabinet focus frames the cabinet directly
   const cabCam = resolveDemoCameraWorld(DEMO_STEPS[2].cameraTarget, aptBounds, {
     cabinetFocus: { x: 2.5, y: 0, z: 1.5, rotY: 0 },
   });
@@ -181,7 +261,7 @@ test("DEMO_AGENT_SCENARIOS & 3 clickable interactive AI design commands have com
 
   for (const sc of DEMO_AGENT_SCENARIOS) {
     assert.equal(getDemoAgentScenario(sc.id).id, sc.id);
-    assert.ok(sc.tools.length >= 2, `scenario ${sc.id} has multiple choreographed tool steps`);
+    assert.ok(sc.tools.length >= 2);
     for (const lang of LANGS) {
       assert.ok(sc.userPrompt[lang].trim().length > 8);
       if (sc.id !== "intro_full") {
@@ -190,50 +270,64 @@ test("DEMO_AGENT_SCENARIOS & 3 clickable interactive AI design commands have com
       const rendered = interpolateDemoTemplate(sc.assistantReply[lang], sampleVars);
       assert.ok(!rendered.includes("{"), `all placeholders interpolated in ${sc.id} (${lang}): ${rendered}`);
       assert.ok(!rendered.includes("@auto"));
-      for (const tool of sc.tools) {
-        assert.ok(tool.label[lang].trim().length > 3);
-        assert.ok(tool.doneMs > tool.startMs);
-      }
     }
   }
 });
 
-test("deterministic demo playback state transitions and URL query helpers", () => {
+test("deterministic demo playback state transitions (Bare Shell -1 -> Turn 1..5) and URL query helpers (?demo=1&step=N)", () => {
   let state = createInitialDemoState(true);
-  assert.deepEqual(state, { active: true, stepIndex: 0, playing: false });
+  assert.deepEqual(state, { active: true, stepIndex: -1, playing: false });
+  assert.equal(demoTurnFromStepIndex(state.stepIndex), 0);
 
-  assert.equal(prevDemoStep(state).stepIndex, 0);
+  assert.equal(prevDemoStep(state).stepIndex, -1);
 
   state = toggleDemoPlay(state);
   assert.equal(state.playing, true);
-  for (let i = 1; i < DEMO_STEPS.length; i++) {
+  // Advance from Bare Shell (-1) through Turn 1 (0) .. Turn 5 (4)
+  for (let expected = 0; expected < DEMO_STEPS.length; expected++) {
     state = nextDemoStep(state);
-    assert.equal(state.stepIndex, i);
+    assert.equal(state.stepIndex, expected);
+    assert.equal(demoTurnFromStepIndex(state.stepIndex), expected + 1);
   }
-  assert.equal(state.stepIndex, 7);
+  assert.equal(state.stepIndex, 4);
   state = nextDemoStep(state);
-  assert.equal(state.stepIndex, 7);
+  assert.equal(state.stepIndex, 4);
   assert.equal(state.playing, false);
 
+  // Pressing play at final Turn 5 restarts smoothly from Bare Shell (-1)
   state = toggleDemoPlay(state);
-  assert.equal(state.stepIndex, 0);
+  assert.equal(state.stepIndex, -1);
   assert.equal(state.playing, true);
 
-  assert.equal(jumpToDemoStep(state, 99).stepIndex, 7);
-  assert.equal(jumpToDemoStep(state, -5).stepIndex, 0);
-  assert.equal(getDemoStep(999).stepNumber, 8);
+  // Reset to bare shell
+  state = jumpToDemoStep(state, 3);
+  assert.equal(state.stepIndex, 3);
+  state = resetDemoToBareShell(state);
+  assert.deepEqual(state, { active: true, stepIndex: -1, playing: false });
+
+  assert.equal(jumpToDemoStep(state, 99).stepIndex, 4);
+  assert.equal(jumpToDemoStep(state, -5).stepIndex, -1);
+  assert.equal(getDemoStep(999).stepNumber, 5);
   assert.equal(getDemoStep(-10).stepNumber, 1);
 
   assert.equal(shouldAutoStartDemo("?demo=1"), true);
   assert.equal(shouldAutoStartDemo("?plan=abc&demo=true"), true);
   assert.equal(shouldAutoStartDemo("?plan=abc"), false);
+
+  assert.equal(parseDemoStepParam("?demo=1"), -1);
+  assert.equal(parseDemoStepParam("?demo=1&step=0"), -1);
+  assert.equal(parseDemoStepParam("?demo=1&step=1"), 0);
+  assert.equal(parseDemoStepParam("?demo=1&step=3"), 2);
+  assert.equal(parseDemoStepParam("?demo=1&step=5"), 4);
+  assert.equal(parseDemoStepParam("?demo=1&step=99"), 4);
+
   assert.equal(appendDemoQuery("/h/h1?plan=d1"), "/h/h1?plan=d1&demo=1");
-  assert.equal(appendDemoQuery("/h/h1"), "/h/h1?demo=1");
-  assert.equal(stripDemoQuery("/h/h1?plan=d1&demo=1"), "/h/h1?plan=d1");
+  assert.equal(appendDemoQuery("/h/h1", 3), "/h/h1?demo=1&step=3");
+  assert.equal(stripDemoQuery("/h/h1?plan=d1&demo=1&step=3"), "/h/h1?plan=d1");
   assert.equal(stripDemoQuery("/h/h1?demo=1"), "/h/h1");
 });
 
-test("buildDemoPreviewOverlays & enrichDesignForDemo enrich minimal designs non-destructively with live theme & sun overrides", () => {
+test("buildDemoPreviewOverlays & enrichDesignForDemo enrich minimal designs non-destructively with conversationalTurn & theme overrides", () => {
   const fp = PRESETS[0];
   const bareDesign: Design = {
     id: "d-demo-test",
@@ -248,21 +342,20 @@ test("buildDemoPreviewOverlays & enrichDesignForDemo enrich minimal designs non-
     updatedAt: 1,
   };
 
-  // Step 5 sun sweep override
-  const step5 = DEMO_STEPS[4];
-  const overlays = buildDemoPreviewOverlays(fp, bareDesign, step5, { lightingHour: 19.5 });
+  const overlays = buildDemoPreviewOverlays(fp, bareDesign, DEMO_STEPS[4], { lightingHour: 19.5 });
   assert.ok(Object.keys(overlays.tiling.rooms ?? {}).length >= fp.rooms.length);
   assert.ok(overlays.cabinets.items.length > 0);
   assert.ok(Object.keys(overlays.ceilingWall.rooms).length >= fp.rooms.length);
-  assert.ok(overlays.ceilingWall.featureWalls.length > 0);
   assert.equal(overlays.lighting.mood, "warm_home");
   assert.equal(overlays.lighting.hour, 19.5);
 
-  // Step 2 live theme cycling override
-  const step2 = DEMO_STEPS[1];
-  const styled = enrichDesignForDemo(fp, bareDesign, step2, { themeId: "japandi_wabi" });
+  const styled = enrichDesignForDemo(fp, bareDesign, DEMO_STEPS[0], { themeId: "japandi_wabi" });
   assert.equal(styled.themeMeta?.themeId, "japandi_wabi");
   assert.equal(styled.finishes?.wallpaper, "linen");
+
+  const bareViaEnrich = enrichDesignForDemo(fp, bareDesign, undefined, { conversationalTurn: 0 });
+  assert.equal(bareViaEnrich.placements.length, 0);
+  assert.equal(bareViaEnrich.cabinets?.items.length, 0);
 
   // Original design object must remain completely unmutated
   assert.equal(bareDesign.tiling, undefined);

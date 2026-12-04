@@ -375,16 +375,15 @@ test("Real regulatory & industry anchors integrity and Trusted AI division polic
   assert.equal(classifyToolResponsibility("zhihu_experience"), "compliance_zhihu");
 });
 
-test("Bilateral Going-Global Demo Flow (?demo=1): 8 read-only steps & /factory handoff", () => {
-  assert.equal(DEMO_STEPS.length, 8);
+test("Bilateral Going-Global Demo Flow (?demo=1): 5 conversational turns & /factory handoff", () => {
+  assert.equal(DEMO_STEPS.length, 5);
   assert.equal(DEMO_BILATERAL_LINKS.createHome, "/homes/new");
   assert.equal(DEMO_BILATERAL_LINKS.factoryPortal, "/factory");
 
   // Narrative emphasizes Trusted AI ("AI 只能决策，不能算账"), Foshan 1220×2440 CNC, Zhihu verbatim trust layer, and /factory
-  assert.match(DEMO_STEPS[1].title["zh-Hans"], /AI 只能决策/);
+  assert.match(DEMO_STEPS[0].title["zh-Hans"], /AI 只能决策/);
+  assert.match(DEMO_STEPS[2].title["zh-Hans"], /AI 只能决策，不能算账/);
   assert.match(DEMO_STEPS[2].narration["zh-Hans"], /1220×2440/);
-  assert.match(DEMO_STEPS[6].title["zh-Hans"], /AI 只能决策，不能算账/);
-  assert.match(DEMO_STEPS[6].narration["zh-Hans"], /知乎/);
-  assert.match(DEMO_STEPS[7].narration["zh-Hans"], /知乎/);
-  assert.match(DEMO_STEPS[7].narration["zh-Hans"], /\/factory/);
+  assert.match(DEMO_STEPS[4].narration["zh-Hans"], /知乎/);
+  assert.match(DEMO_STEPS[4].narration["zh-Hans"], /\/factory/);
 });
