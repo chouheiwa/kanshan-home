@@ -68,6 +68,7 @@ import {
   DEMO_INTERACTIVE_AGENT_COMMANDS,
   DEMO_STYLE_CYCLE_IDS,
   DEMO_TRUSTED_AI_STAGES,
+  buildConversationalDemoBundle,
   buildConversationalDemoState,
   createInitialDemoState,
   demoTurnFromStepIndex,
@@ -81,6 +82,8 @@ import {
   parseDemoStepParam,
   prevDemoStep,
   resetDemoToBareShell,
+  resolveDemoVisualStage,
+  selectConversationalDemoState,
   shouldAutoStartDemo,
   stripDemoQuery,
   toggleDemoPlay,
@@ -88,8 +91,9 @@ import {
   type DemoEnrichOverrides,
   type DemoPlaybackState,
   type DemoTurnNumber,
+  type DemoVisualStage,
 } from "@/lib/home/demoScript";
-import { DemoDirector, type DemoRevealPhase } from "./DemoDirector";
+import { DemoDirector } from "./DemoDirector";
 import { DemoSpotlight } from "./DemoSpotlight";
 // Stage 9: Global Multi-Module Undo/Redo, Canvas Direct Manipulation & Custom Asset Upload
 import {
@@ -1240,12 +1244,11 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
     };
   };
   const [demo, setDemo] = useState<DemoPlaybackState>(() => createInitialDemoState(false, -1));
-  const [demoVisualTurn, setDemoVisualTurn] = useState<DemoTurnNumber>(0);
-  const [demoRevealPhase, setDemoRevealPhase] = useState<DemoRevealPhase>("replied");
+  const [demoVisualStage, setDemoVisualStage] = useState<DemoVisualStage>(() =>
+    resolveDemoVisualStage(0, "done", 0),
+  );
   const [preservedDemoDesign, setPreservedDemoDesign] = useState<Design | null>(null);
   const [demoHandoverSuggestions, setDemoHandoverSuggestions] = useState(false);
-  const demoPrevTurnRef = useRef<DemoTurnNumber>(0);
-  const demoRevealTimersRef = useRef<ReturnType<typeof setTimeout>[]>([]);
   const [demoStyleIdx, setDemoStyleIdx] = useState(0);
   const [demoCabDoorsOpen, setDemoCabDoorsOpen] = useState(false);
   const [demoSunHour, setDemoSunHour] = useState(9.0);
@@ -1311,10 +1314,17 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
     return undefined;
   }, [demo.active, demoStep, demoAgentThemeId, demoStyleIdx, demoSunHour]);
 
-  // 5-Turn Conversational Demo: cumulative deterministic 3D design & live engine metrics
+  // 5-Turn Conversational Demo: precomputed bundle + O(1) progressive per-tool 3D sub-stage selection
+  const demoConvBundle = useMemo(
+    () => (demo.active && readyPlan && st ? buildConversationalDemoBundle(readyPlan, st.design) : null),
+    [demo.active, readyPlan, st],
+  );
   const demoConvState = useMemo(
-    () => (demo.active && readyPlan && st ? buildConversationalDemoState(readyPlan, st.design, demoVisualTurn) : null),
-    [demo.active, readyPlan, st, demoVisualTurn],
+    () =>
+      demoConvBundle
+        ? selectConversationalDemoState(demoConvBundle, demoVisualStage.turn, demoVisualStage.completedTools)
+        : null,
+    [demoConvBundle, demoVisualStage.turn, demoVisualStage.completedTools],
   );
   const demoDesign = useMemo(() => {
     if (demo.active && demoConvState) return demoConvState.design;
@@ -1343,9 +1353,9 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
   const effectiveLighting = (demo.active ? undefined : previewLighting) ?? demoDesign?.lighting ?? st?.design.lighting;
   const effectiveRenovation = (demo.active ? undefined : previewRenovation) ?? demoDesign?.renovation ?? st?.design.renovation;
   const effectiveCabinetDoorsOpen = demo.active
-    ? (demoVisualTurn === 3 ? demoCabDoorsOpen : demoAgentDoorsOpen)
+    ? (demoVisualStage.cabinetDoorsOpen ? demoCabDoorsOpen : demoAgentDoorsOpen)
     : cabinetDoorsOpen;
-  const effectiveXray = demo.active ? (demoVisualTurn === 4 || demoAgentXray) : xray;
+  const effectiveXray = demo.active ? (demoVisualStage.xray || demoAgentXray) : xray;
 
   // Villa Stage B-1: Multi-story effective levels, active floorplan & level-scoped placements/cabinets
   const rawLevels = demoDesign?.levels ?? st?.design.levels;
@@ -1413,10 +1423,13 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
     [readyPlan, st, demoDesign, activeLevelIndex],
   );
   useEffect(() => {
-    const fsOpen = activeTool === "fengshui" || mobileSheet === "fengshui" || (demo.active && demoVisualTurn === 4);
+    const fsOpen =
+      activeTool === "fengshui" ||
+      mobileSheet === "fengshui" ||
+      (demo.active && demoVisualStage.fengshuiOverlay);
     setShowFengshuiOverlay(fsOpen);
     if (!fsOpen) setActiveFengshuiFindingId(null);
-  }, [activeTool, mobileSheet, demo.active, demoVisualTurn]);
+  }, [activeTool, mobileSheet, demo.active, demoVisualStage.fengshuiOverlay]);
 
   const mergeActiveLevelCabinets = useCallback(
     (levelCabinets: CabinetSettings): CabinetSettings => {
@@ -1435,13 +1448,7 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
     [isMultiLevel, st?.design.cabinets?.items, activeLevelIndex],
   );
 
-  const clearDemoRevealTimers = useCallback(() => {
-    for (const tid of demoRevealTimersRef.current) clearTimeout(tid);
-    demoRevealTimersRef.current = [];
-  }, []);
-
   const startDemo = useCallback(() => {
-    clearDemoRevealTimers();
     setPreviewTiling(null);
     setPreviewCabinets(null);
     setPreviewCeilingWall(null);
@@ -1449,22 +1456,18 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
     setPreviewRenovation(null);
     setPreservedDemoDesign(null);
     setDemoHandoverSuggestions(false);
-    demoPrevTurnRef.current = 0;
-    setDemoVisualTurn(0);
-    setDemoRevealPhase("replied");
+    setDemoVisualStage(resolveDemoVisualStage(0, "done", 0));
     setDemo(createInitialDemoState(true, -1));
-  }, [clearDemoRevealTimers]);
+  }, []);
 
   // Demo Mode exit: cleanly leaves scripted walkthrough, preserves constructed 3D showroom state, strips ?demo=1 from URL
   const exitDemo = useCallback(() => {
-    clearDemoRevealTimers();
     if (readyPlan && st && demoActiveTurn > 0) {
       const built = buildConversationalDemoState(readyPlan, st.design, demoActiveTurn);
       setPreservedDemoDesign(built.design);
     }
     setDemo(createInitialDemoState(false, -1));
-    setDemoVisualTurn(0);
-    setDemoRevealPhase("replied");
+    setDemoVisualStage(resolveDemoVisualStage(0, "done", 0));
     setXray(false);
     setShowFengshuiOverlay(false);
     setPreviewTiling(null);
@@ -1482,7 +1485,7 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
         history.replaceState(history.state, "", nextUrl);
       }
     } catch {}
-  }, [clearDemoRevealTimers, readyPlan, st, demoActiveTurn, resetDraft]);
+  }, [readyPlan, st, demoActiveTurn, resetDraft]);
 
   useEffect(() => {
     if (demoAutoInitRef.current || !readyPlan) return;
@@ -1490,40 +1493,10 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
     if (shouldAutoStartDemo(location.search)) {
       const initialStepIndex = parseDemoStepParam(location.search);
       const initialTurn = demoTurnFromStepIndex(initialStepIndex);
-      demoPrevTurnRef.current = initialTurn;
-      setDemoVisualTurn(initialTurn);
-      setDemoRevealPhase("replied");
+      setDemoVisualStage(resolveDemoVisualStage(initialTurn, "done", Number.POSITIVE_INFINITY));
       setDemo(createInitialDemoState(true, initialStepIndex));
     }
   }, [readyPlan]);
-
-  // Fast (~400–560ms) staged reveal when stepping forward +1 turn; instant deterministic sync on jump/prev/reset
-  useEffect(() => {
-    clearDemoRevealTimers();
-    if (!demo.active || !readyPlan) return;
-    const prevTurn = demoPrevTurnRef.current;
-    demoPrevTurnRef.current = demoActiveTurn;
-
-    const reducedMotion =
-      typeof window !== "undefined" && Boolean(window.matchMedia?.("(prefers-reduced-motion: reduce)").matches);
-    const isSequentialStep = demoActiveTurn > 0 && demoActiveTurn === prevTurn + 1;
-
-    if (!isSequentialStep || reducedMotion) {
-      setDemoVisualTurn(demoActiveTurn);
-      setDemoRevealPhase("replied");
-      return;
-    }
-
-    setDemoRevealPhase("user");
-    const tTools = setTimeout(() => setDemoRevealPhase("tools"), 160);
-    const tApply = setTimeout(() => {
-      setDemoVisualTurn(demoActiveTurn);
-      setDemoRevealPhase("applied");
-    }, 380);
-    const tReply = setTimeout(() => setDemoRevealPhase("replied"), 540);
-    demoRevealTimersRef.current = [tTools, tApply, tReply];
-    return () => clearDemoRevealTimers();
-  }, [demo.active, demoActiveTurn, readyPlan, clearDemoRevealTimers]);
 
   useEffect(() => {
     if (!demo.active || !readyPlan) return;
@@ -1535,7 +1508,7 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
     setActiveTool(null);
     setDrawerWide(false);
     setCutaway(false);
-    setXray(demoVisualTurn === 4);
+    setXray(demoVisualStage.xray);
     setChatOpen(false);
     setMobileSheet(null);
     setPreviewTiling(null);
@@ -1549,7 +1522,7 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
       resetDraft("");
       demoPromptSetRef.current = false;
     }
-  }, [demo.active, demoVisualTurn, demoStep, readyPlan, lang, resetDraft]);
+  }, [demo.active, demoVisualStage.turn, demoVisualStage.xray, demoStep, readyPlan, lang, resetDraft]);
 
   const clearDemoAgentTimers = useCallback(() => {
     for (const tid of demoAgentTimersRef.current) clearTimeout(tid);
@@ -1755,10 +1728,14 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
       return () => clearInterval(id);
     }
 
-    // Step 3: 3D Cabinet Doors physically open & close (false -> true quickly after entry, then cycle)
+    // Step 3: 3D Cabinet Doors physically open & close right after generate_cabinets(4 zones) completes
     if (demoAnim === "cabinet_doors") {
+      if (!demoVisualStage.cabinetDoorsOpen) {
+        setDemoCabDoorsOpen(false);
+        return;
+      }
       setDemoCabDoorsOpen(false);
-      const openTimer = setTimeout(() => setDemoCabDoorsOpen(true), 420);
+      const openTimer = setTimeout(() => setDemoCabDoorsOpen(true), 280);
       if (reducedMotion) {
         return () => clearTimeout(openTimer);
       }
@@ -1811,7 +1788,7 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
       runDemoAgentRef.current("intro_full", { reset: true });
       return () => clearDemoAgentTimers();
     }
-  }, [demo.active, demo.stepIndex, demoAnim, readyPlan, clearDemoAgentTimers]);
+  }, [demo.active, demo.stepIndex, demoAnim, demoVisualStage.cabinetDoorsOpen, readyPlan, clearDemoAgentTimers]);
 
   // Fetch real Zhihu citation audit telemetry during Demo Mode (never hard-code fake Zhihu counts!)
   useEffect(() => {
@@ -2774,13 +2751,11 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
       return;
     }
     if (!home?.isDemo) {
-      clearDemoRevealTimers();
       if (readyPlan && st) {
         setPreservedDemoDesign(buildConversationalDemoState(readyPlan, st.design, 5).design);
       }
       setDemo(createInitialDemoState(false, -1));
-      setDemoVisualTurn(0);
-      setDemoRevealPhase("replied");
+      setDemoVisualStage(resolveDemoVisualStage(0, "done", 0));
       setXray(false);
       setShowFengshuiOverlay(false);
       setDemoHandoverSuggestions(true);
@@ -2795,7 +2770,7 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
       return;
     }
     void runWithRealAi({ openChatOnly: true });
-  }, [isGuest, home?.isDemo, clearDemoRevealTimers, readyPlan, st]);
+  }, [isGuest, home?.isDemo, readyPlan, st]);
 
   const refresh = useCallback(async (id: string) => {
     const res = await fetch(`/api/designs/${id}`);
@@ -5178,13 +5153,13 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
                 lang={lang}
                 stepIndex={demo.stepIndex}
                 playing={demo.playing}
-                revealPhase={demoRevealPhase}
                 metrics={demoConvState?.metrics ?? null}
                 zhihuVars={demoZhihuVars}
                 designId={design.id}
                 withCopilot={chatOpen}
                 isStepReady={Boolean(readyPlan)}
                 liveStatusText={demoLiveStatusText}
+                onVisualStageChange={setDemoVisualStage}
                 onTakeOverRealAi={takeOverRealAi}
                 onSkipToRealAi={() => void runWithRealAi()}
                 launchingRealAi={launchingRealAi}

@@ -105,11 +105,32 @@ export type DemoStepAction = {
   drawerWide?: boolean;
 };
 
+export type DemoPacingSpeed = "1x" | "2x" | "instant";
+
+export type DemoTurnPhase = "typing" | "thinking" | "tools" | "replying" | "done";
+
+export type DemoVisualStage = {
+  /** Which turn (0..5) the 3D scene represents */
+  turn: DemoTurnNumber;
+  /** Number of tools completed inside `turn` (0..N; >= N means full turn applied) */
+  completedTools: number;
+  /** Whether 3D MEP glass X-Ray should be active at this sub-stage */
+  xray: boolean;
+  /** Whether 3D Spatial Fengshui overlay should be active at this sub-stage */
+  fengshuiOverlay: boolean;
+  /** Whether 3D custom cabinet doors should animate open at this sub-stage */
+  cabinetDoorsOpen: boolean;
+};
+
 export type DemoToolCallPill = {
   id: string;
   /** Exact deterministic tool call signature displayed in the AI tool pill (e.g. `set_style("cream_wood")`). */
   code: string;
   label: I18n;
+  /** Concise live status subtext displayed while this tool is actively executing */
+  runningHint: I18n;
+  /** Authentic execution duration at 1x speed (~800-950ms) */
+  durationMs: number;
 };
 
 export type DemoTurnNumber = 0 | 1 | 2 | 3 | 4 | 5;
@@ -130,7 +151,11 @@ export type DemoStep = {
   spotlightHint: I18n;
   /** Authentic homeowner prompt bubble for this conversational turn */
   userPrompt: I18n;
-  /** Real deterministic tool calls executed by the AI agent on this turn */
+  /** Authentic spatial & engineering reasoning lines streamed during Phase 2 ("thinking") */
+  thinkingSteps: readonly I18n[];
+  /** Thinking duration at 1x speed (~1500-2000ms) */
+  thinkingDurationMs: number;
+  /** Real deterministic tool calls executed sequentially by the AI agent on this turn */
   toolCalls: readonly DemoToolCallPill[];
   /** Concise AI reply template interpolated strictly with real deterministic engine metrics */
   aiReplyTemplate: I18n;
@@ -638,21 +663,69 @@ export const DEMO_STEPS: readonly DemoStep[] = [
       "這套 95㎡ 三房兩衛我想裝成現代奶油原木風，客廳做懸浮無主燈吊頂、全屋通鋪柔光人字拼木紋磚，先幫我定硬裝基調。",
       "この95㎡ 3LDKをモダンクリームウッド調にしたいです。リビングにフローティング間接照明天井、全室にマット木目タイルを敷いて内装ベースを決めてください。",
     ),
+    thinkingDurationMs: 1800,
+    thinkingSteps: [
+      tr(
+        "Parsed floorplan geometry: ~95 m² 3-bed 2-bath bare shell at 2.60 m raw slab height, 0 furniture & 0 ceiling drops.",
+        "识别户型结构：约 95㎡ 格局、原始层高 2.60m，当前水泥毛坯空房（0 家具、无吊顶造型）。",
+        "識別戶型結構：約 95㎡ 格局、原始層高 2.60m，目前水泥毛坯空房（0 傢俬、無假天花）。",
+        "間取り解析：約95㎡・スラブ高2.60mのスケルトン空室（家具0点・天井造作なし）を確認。",
+      ),
+      tr(
+        "Selected Modern Cream Wood PBR palette: warm matte plaster walls + staggered soft-matte wood-grain floor tiles with origin optimization.",
+        "锁定现代奶油原木材质：暖奶油艺术漆墙面 + 客卧柔光木纹砖通铺，并自动优化起铺原点降低裁砖损耗。",
+        "鎖定現代奶油原木材質：暖奶油藝術漆牆面 + 客臥柔光木紋磚通鋪，並自動優化起鋪原點降損耗。",
+        "モダンクリームウッド仕様を選定：クリーム漆喰調壁＋木目マットタイルの起舗最適化を計画。",
+      ),
+      tr(
+        "Verified living-room floating ceiling clearance: 160 mm drop leaves 2.44 m clear height (compliant) with 3000K hidden cove LED & recessed downlights.",
+        "校核客厅悬浮无主灯吊顶参数：下吊 160mm 后净高 2.44m 符合舒适净高规范，预埋 3000K 暗藏灯带与防眩射灯。",
+        "校核客廳懸浮無主燈吊頂參數：下吊 160mm 後淨高 2.44m 合規，預埋 3000K 暗藏燈帶與防眩射燈。",
+        "リビングのフローティング天井を検算：下がり160mmで有効高2.44mを確保、3000K間接LEDとダウンライトを配置。",
+      ),
+      tr(
+        "Sequencing deterministic tools: wall/floor finishes → floating ceiling build → hard-finish cost takeoff.",
+        "编排工具调用顺序：先落地奶油原木墙地材质 → 再生成悬浮吊顶结构 → 最后由确定性引擎核定硬装造价。",
+        "編排工具調用順序：先落地奶油原木牆地材質 → 再生成懸浮吊頂結構 → 最後由確定性引擎核定硬裝造價。",
+        "ツール実行順序を決定：壁床仕上適用 → フローティング天井生成 → 決定論コスト積算。",
+      ),
+    ],
     toolCalls: [
       {
         id: "t1-style",
         code: 'set_style("cream_wood")',
         label: tr("Apply Cream Wood walls & wood-grain floor", "奶油原木墙地材质落地", "奶油原木牆地材質落地", "クリームウッド壁床適用"),
+        runningHint: tr(
+          "Applying warm cream plaster walls & optimizing wood-grain tile layout across rooms…",
+          "正在为全屋墙面上暖奶油艺术漆，并优化通铺柔光木纹砖起铺原点…",
+          "正在為全屋牆面上暖奶油藝術漆，並優化通鋪柔光木紋磚起鋪原點…",
+          "クリーム壁塗装と全室木目タイルの割付最適化を3Dへ反映中…",
+        ),
+        durationMs: 900,
       },
       {
         id: "t1-ceiling",
         code: 'set_ceiling("floating")',
         label: tr("Build floating no-main-light ceiling + cove LED", "生成悬浮无主灯吊顶与暗藏灯带", "生成懸浮無主燈吊頂與暗藏燈帶", "フローティング天井＋間接LED生成"),
+        runningHint: tr(
+          "Constructing 160mm floating ceiling drop, 3000K recessed cove LED & downlight grid…",
+          "正在客厅构建 160mm 悬浮无主灯吊顶、3000K 暗藏灯槽与防眩射灯矩阵…",
+          "正在客廳構建 160mm 懸浮無主燈吊頂、3000K 暗藏燈槽與防眩射燈矩陣…",
+          "160mmフローティング天井・3000K間接照明・ダウンライト配置を生成中…",
+        ),
+        durationMs: 900,
       },
       {
         id: "t1-budget",
         code: "recalc_budget()",
         label: tr("Compute deterministic hard-decor & tiling takeoff", "确定性核定硬装与铺砖造价", "確定性核定硬裝與鋪磚造價", "内装・タイル見積を決定論算出"),
+        runningHint: tr(
+          "Computing deterministic tiling area, cut wastage & hard-finish bill of quantities…",
+          "正在按实测净面积确定性核算铺砖采购面积、裁切损耗与硬装造价…",
+          "正在按實測淨面積確定性核算鋪磚採購面積、裁切損耗與硬裝造價…",
+          "決定論エンジンでタイル必要面積・ロス率・内装見積を算出中…",
+        ),
+        durationMs: 800,
       },
     ],
     aiReplyTemplate: tr(
@@ -731,16 +804,57 @@ export const DEMO_STEPS: readonly DemoStep[] = [
       "硬裝質感有了！現在幫我把客廳、餐廳、主次臥、露台，還有兩間洗手間和廚房全部配齊，要真正精裝樣板間的效果。",
       "内装の質感が出ましたね！リビング・ダイニング・各寝室・バルコニーに加え、キッチンと2つの浴室もモデルルーム水準で揃えてください。",
     ),
+    thinkingDurationMs: 1900,
+    thinkingSteps: [
+      tr(
+        "Mapping all 8 functional zones: living/dining spine, master & secondary bedrooms, balcony lounge, kitchen, and dual ~3.2 m² bathrooms.",
+        "拆解全屋 8 大功能区动线：客餐厅主轴、主次卧睡眠区、阳台休闲区、厨房备餐区及双 3.2㎡ 卫生间干湿分区。",
+        "拆解全屋 8 大功能區動線：客餐廳主軸、主次臥睡眠區、露台休閒區、廚房備餐區及雙 3.2㎡ 洗手間。",
+        "全8ゾーンの動線を解析：リビング・ダイニング・各寝室・バルコニー・キッチン・2つの浴室（各約3.2㎡）。",
+      ),
+      tr(
+        "Running 0-clipping collision checks: reserving ≥900 mm primary walkways and full door-swing clearance arcs before seating furniture.",
+        "启动 0 穿模碰撞约束：优先预留 ≥900mm 主过道与全部房门开启扇面，杜绝家具压线或遮挡门洞。",
+        "啟動 0 穿模碰撞約束：優先預留 ≥900mm 主過道與全部房門開啟扇面，杜絕傢俬壓線或遮擋門洞。",
+        "干渉ゼロ制約を適用：主通路900mm以上と全ドア開閉クリアランスを確保して配置座標を算出。",
+      ),
+      tr(
+        "Scheduling wet-zone engineering fixtures: dual-bathroom LED floating vanities, frameless glass showers, ceramic toilets + kitchen double-door fridge & prep counter.",
+        "规划厨卫湿区设备：双卫同步配齐悬浮灯镜浴室柜、无框玻璃淋浴房与一体马桶，厨房落位双开门冰箱与备餐操作台。",
+        "規劃廚衛濕區設備：雙衛同步配齊懸浮燈鏡浴室櫃、無框玻璃淋浴房與馬桶，廚房落位雙門雪櫃與備餐台。",
+        "水回り設備を計画：2浴室へLED鏡洗面台・ガラスシャワー・トイレ、キッチンへ両開き冷蔵庫と調理台を配置。",
+      ),
+      tr(
+        "Executing sequential placement tools so dry living zones furnish first, followed immediately by kitchen & dual-bath wet fixtures.",
+        "分步执行 3D 落位工具：先配齐客餐厅/主次卧/阳台软装，再落地双卫与厨房设备并核定软装到岸小计。",
+        "分步執行 3D 落位工具：先配齊客餐廳/主次臥/露台軟裝，再落地雙衛與廚房設備並核定到岸小計。",
+        "順次ツール実行：居室・バルコニー家具を先に配置し、続けてキッチン＆2浴室設備を3Dへ反映。",
+      ),
+    ],
     toolCalls: [
       {
         id: "t2-furnish",
         code: "auto_furnish(full_showroom)",
         label: tr("Furnish living, dining, bedrooms & balcony", "配齐客餐厅、主次卧软装与阳台", "配齊客餐廳、主次臥軟裝與露台", "リビング・寝室・バルコニー配置"),
+        runningHint: tr(
+          "Placing sofa, rug, dining set, layered beds, lamps & balcony seating with 0 clipping…",
+          "正在按 0 穿模约束依次落位沙发茶几、餐桌椅、主次卧床品与阳台休闲区…",
+          "正在按 0 穿模約束依次落位梳化茶几、餐桌椅、主次臥床品與露台休閒區…",
+          "ソファ・ラグ・ダイニング・寝室・バルコニー家具を干渉ゼロで配置中…",
+        ),
+        durationMs: 950,
       },
       {
         id: "t2-wet",
         code: "equip_wet_zones(bath×2, kitchen)",
         label: tr("Equip dual bathrooms & kitchen appliances", "落位双卫洁具与厨房冰箱备餐台", "落位雙衛潔具與廚房雪櫃備餐台", "2浴室設備＆キッチン家電を配置"),
+        runningHint: tr(
+          "Installing floating LED vanities, frameless showers, toilets in BOTH baths + kitchen fridge…",
+          "正在为双卫生间安装悬浮灯镜浴室柜、无框淋浴房、马桶，并落位厨房双开门冰箱…",
+          "正在為雙洗手間安裝懸浮燈鏡浴室櫃、無框淋浴房、座廁，並落位廚房雙門雪櫃…",
+          "2浴室へ洗面台・シャワー・トイレ、キッチンへ両開き冷蔵庫と調理台を配置中…",
+        ),
+        durationMs: 900,
       },
     ],
     aiReplyTemplate: tr(
@@ -819,16 +933,57 @@ export const DEMO_STEPS: readonly DemoStep[] = [
       "玄關鞋櫃、電視牆櫃、主臥衣櫃和廚房櫥櫃我想走佛山源頭工廠直採，幫我生成訂造櫃並對比本地總包能省多少錢？",
       "玄関収納・TV壁面収納・主寝室ワードローブ・キッチン収納を仏山工場直採にしたいです。造作収納を生成して現地施工との節約額を比較してください。",
     ),
+    thinkingDurationMs: 1700,
+    thinkingSteps: [
+      tr(
+        "Scanning clear wall spans across entry, TV wall, master bedroom & kitchen while respecting placed furniture and door swings.",
+        "扫描玄关、电视墙、主卧与厨房 4 大定制柜落位墙面，自动避让既有门窗洞口与已落位软装。",
+        "掃描玄關、電視牆、主臥與廚房 4 大訂造櫃落位牆面，自動避讓既有門窗洞口與已落位軟裝。",
+        "玄関・TV壁面・主寝室・キッチンの壁面スパンを解析し、ドアと家具を回避した造作収納寸法を算出。",
+      ),
+      tr(
+        "Configuring parametric carcass specs: 9 mm dado back panels, anti-warp straighteners on >2.2 m tall doors, harmonized with Cream Wood finish.",
+        "设定参数化工艺标准：锁定 9mm 插槽背板、>2.2m 一门到顶高门自动配拉直器，并同步奶油原木肤感门板色号。",
+        "設定參數化工藝標準：鎖定 9mm 插槽背板、>2.2m 高門自動配拉直器，同步奶油原木門板色號。",
+        "造作仕様を固定：9mm溝入れ背板・高さ2.2m超扉に反り止め金具を追加し、クリームウッド調へ統一。",
+      ),
+      tr(
+        "Running Foshan 1220×2440 mm 2D MaxRects CNC board nesting (4 mm kerf) to compute exact sheet count & utilization.",
+        "运行佛山标准 1220×2440mm 大板二维排料算法（4mm 锯路），精准核算大板张数与板材利用率。",
+        "運行佛山標準 1220×2440mm 大板二維排料演算法（4mm 鋸路），精準核算大板張數與利用率。",
+        "仏山標準1220×2440mm原板の2D板取りネスティング（刃幅4mm）で必要枚数と歩留まりを計算。",
+      ),
+      tr(
+        "Cross-checking deterministic Foshan direct landed cost (incl. freight & tax) against local contractor benchmark to quantify real savings.",
+        "由确定性计价引擎汇总佛山源头直采含税海运到岸总价，与本地总包参考价区间对比核定省钱金额（AI 绝不手算报价）。",
+        "由確定性計價引擎匯總佛山直採到岸總價，與本地總包參考價對比核定慳錢金額（AI 絕不手算報價）。",
+        "決定論コストエンジンで仏山直採の到着総額（輸送・税込）と現地相場を比較し節約額を確定。",
+      ),
+    ],
     toolCalls: [
       {
         id: "t3-cabs",
         code: "generate_cabinets(4 zones)",
         label: tr("Generate parametric cabinets & 1220×2440 CNC cutlist", "生成全屋定制柜与 1220×2440 开料单", "生成全屋訂造櫃與 1220×2440 開料單", "造作収納＆1220×2440板取り生成"),
+        runningHint: tr(
+          "Generating parametric entry, TV, wardrobe & kitchen cabinets in 3D and opening doors…",
+          "正在 3D 中生成玄关/电视墙/主卧/厨房定制柜体，同步展开柜门展示内部挂衣与抽屉…",
+          "正在 3D 中生成玄關/電視牆/主臥/廚房訂造櫃體，同步展開櫃門展示內部結構…",
+          "4ゾーンのパラメトリック造作収納を3D生成し、扉を開放して内部構成を表示中…",
+        ),
+        durationMs: 950,
       },
       {
         id: "t3-cost",
         code: "cost_estimate(local_vs_foshan_40HQ)",
         label: tr("Deterministic landed budget vs local benchmark", "确定性核算佛山直采到岸价 vs 本地总包", "確定性核算佛山直採到岸價 vs 本地總包", "仏山直採到着総額 vs 現地相場を算出"),
+        runningHint: tr(
+          "Nesting 1220×2440 CNC sheets & computing landed Foshan direct vs local contractor savings…",
+          "正在执行 1220×2440 排板开料，并核算佛山直采含税海运到岸价与本地总包差额…",
+          "正在執行 1220×2440 排板開料，並核算佛山直採到岸價與本地總包差額…",
+          "1220×2440板取りと仏山工場直採 vs 現地見積の節約差額を決定論算出中…",
+        ),
+        durationMs: 900,
       },
     ],
     aiReplyTemplate: tr(
@@ -907,21 +1062,69 @@ export const DEMO_STEPS: readonly DemoStep[] = [
       "這套房的水電管線怎麼走才合規不踩坑？順便幫我查一下戶型格局風水，有沖煞直接幫我化解。",
       "電気・給排水の配管はどう通せば安全ですか？間取りの風水バランスもチェックし、気になる点があればそのまま改善してください。",
     ),
+    thinkingDurationMs: 2000,
+    thinkingSteps: [
+      tr(
+        "Applying regional MEP standards (SG HDB / 5-market electrical & plumbing codes): routing independent orthogonal circuits from the DB panel + hot/cold/drain runs.",
+        "依据新加坡 HDB / 五地水电规范，从配电箱出发规划横平竖直独立强弱电回路与冷热水给排水走管。",
+        "依據新加坡 HDB / 五地水電規範，從配電箱出發規劃橫平豎直獨立強弱電迴路與冷熱水給排水走管。",
+        "地域設備規格に基づき、分電盤からの直交独立回路と給水・給湯・排水ルートを計画。",
+      ),
+      tr(
+        "Detecting 3D strong/weak conduit intersections to place crossing bridges with mandatory 300 mm aluminum foil shielding.",
+        "扫描全屋强弱电立体交叉点位，自动生成过桥弯并标注 300mm 锡箔纸防电磁干扰屏蔽工艺。",
+        "掃描全屋強弱電立體交叉點位，自動生成過橋彎並標註 300mm 錫箔紙防干擾屏蔽工藝。",
+        "強弱電配線の立体交差点を検出し、過橋と300mmアルミ箔シールドの施工仕様を自動付与。",
+      ),
+      tr(
+        "Evaluating 11 deterministic spatial Fengshui geometry rules: locating the diagonal living-room Wealth Corner (明财位) and checking bed-door / entry-balcony sightlines.",
+        "叠加 11 条确定性格局风水几何规则：定位客厅入户对角「明财位」，筛查穿堂风、门冲床头与沙发靠背支撑。",
+        "疊加 11 條確定性格局風水幾何規則：定位客廳入戶對角「明財位」，篩查穿堂風與門沖床頭。",
+        "11項目の決定論空間風水ルールを実行：対角の明財位を特定し、ドア・ベッド・視線軸の干渉を診断。",
+      ),
+      tr(
+        "Staging 3 sequential tools: enable 3D MEP X-Ray → project Fengshui geometry overlay → apply 0-clipping spatial remedy live.",
+        "按序执行 3 个 3D 工具：开启墙体玻璃水电透视 → 叠加格局风水诊断层 → 实时落位 0 穿模化解动作。",
+        "按序執行 3 個 3D 工具：開啟牆體玻璃水電透視 → 疊加格局風水診斷層 → 即時落位 0 穿模化解動作。",
+        "3ツールを順次実行：3D配管X-Ray起動 → 風水オーバーレイ投影 → 干渉ゼロの空間改善を即時適用。",
+      ),
+    ],
     toolCalls: [
       {
         id: "t4-mep",
         code: "generate_mep_plan()",
         label: tr("Generate 3D orthogonal conduits, plumbing & bridges", "生成横平竖直 3D 水电管线与过桥弯", "生成橫平豎直 3D 水電管線與過橋彎", "3D直交配管・給排水・過橋を生成"),
+        runningHint: tr(
+          "Switching walls to glass X-Ray & routing orthogonal circuits, plumbing & 300mm foil bridges…",
+          "正在开启 3D 墙体玻璃透视，排布强弱电独立回路、冷热水管与 300mm 锡箔过桥弯…",
+          "正在開啟 3D 牆體玻璃透視，排布強弱電獨立迴路、冷熱水管與 300mm 錫箔過橋彎…",
+          "3Dガラス透過X-Rayを起動し、直交回路・給排水・300mmアルミ箔過橋を生成中…",
+        ),
+        durationMs: 900,
       },
       {
         id: "t4-fs-check",
         code: "check_fengshui()",
         label: tr("Locate wealth corner & sightline clashes", "确定性几何定位「明财位」与动线冲煞", "確定性幾何定位「明財位」與動線沖煞", "明財位・視線軸を幾何学判定"),
+        runningHint: tr(
+          "Running 11 spatial geometry rules to pinpoint Wealth Corner (明财位) & sightline clashes…",
+          "正在运行 11 条确定性格局风水几何规则，标出客厅「明财位」并定位冲煞线…",
+          "正在運行 11 條確定性格局風水幾何規則，標出客廳「明財位」並定位沖煞線…",
+          "11の幾何学ルールで明財位と視線・動線の干渉ラインを3D投影中…",
+        ),
+        durationMs: 850,
       },
       {
         id: "t4-fs-remedy",
         code: "apply_fengshui_remedy()",
         label: tr("Apply 0-clipping spatial remedy live in 3D", "3D 实时一键落位空间化解方案", "3D 即時一鍵落位空間化解方案", "干渉ゼロで空間改善を3D自動配置"),
+        runningHint: tr(
+          "Applying 0-clipping spatial remedy live in 3D and recalculating harmony score…",
+          "正在 3D 中实时执行 0 穿模空间化解动作，并重算格局和谐评分…",
+          "正在 3D 中即時執行 0 穿模空間化解動作，並重算格局和諧評分…",
+          "干渉ゼロの空間改善を3Dへ即時反映し、風水調和スコアを再計算中…",
+        ),
+        durationMs: 850,
       },
     ],
     aiReplyTemplate: tr(
@@ -1000,16 +1203,51 @@ export const DEMO_STEPS: readonly DemoStep[] = [
       "對照知乎裝修翻車帖做最後一道避坑覆核，沒問題的話幫我準備佛山工廠可報價的拆單詢價包！",
       "知乎のリフォーム失敗談と照合して最終チェックし、問題なければ仏山工場へ見積依頼できる加工・家具RFQパックを用意してください！",
     ),
+    thinkingDurationMs: 1600,
+    thinkingSteps: [
+      tr(
+        "Querying Zhihu homeowner renovation pitfall lessons through the Verbatim Quote Gate (blocking unverified claims & promo ads).",
+        "检索知乎真实装修翻车原话核验高频避坑点，启用逐字核对闸门自动拦截未核实引文与软广。",
+        "檢索知乎真實裝修翻車原話核驗高頻避坑點，啟用逐字核對閘門自動攔截未核實引文與軟廣。",
+        "知乎の実体験リフォーム失敗談を原文一致ゲートで照合（未検証引用・宣伝を自動遮断）。",
+      ),
+      tr(
+        "Auditing cross-border compliance: target-market voltage/plug standards, lift/doorway delivery clearances & ceiling height checks.",
+        "自动复检出海合规项：核对目标市场电压/插头制式、大件沙发/定制柜电梯门宽搬运净距与全屋净高。",
+        "自動複檢出海合規項：核對目標市場電壓/插頭制式、大件傢俬電梯門寬搬運淨距與全屋淨高。",
+        "越境コンプライアンスを監査：仕向地の電圧・プラグ規格、エレベーター搬入寸法・天井高を最終確認。",
+      ),
+      tr(
+        "Switching 3D back to warm 3000K showroom lighting and packaging a quotable Chinese CNC 1220×2440 & furniture RFQ bundle for /factory.",
+        "关闭透视切回温馨 3000K 精装光影，整理佛山合作工厂可直接报价的中文 1220×2440 生产拆单包（直连 /factory）。",
+        "關閉透視切回溫馨 3000K 精裝光影，整理佛山合作工廠可直接報價的中文 1220×2440 生產拆單包。",
+        "3000Kの完成モデルルーム照明へ戻し、/factoryで即見積できる仏山工場向け中国語CNC・家具RFQパックを作成。",
+      ),
+    ],
     toolCalls: [
       {
         id: "t5-zhihu",
         code: "zhihu_pitfall_audit()",
         label: tr("Run Zhihu verbatim pitfall & compliance audit", "知乎原话逐字核对 + 电压/搬运/净高复检", "知乎原話逐字核對 + 電壓/搬運/淨高覆檢", "知乎原文照合＆電圧・搬入監査"),
+        runningHint: tr(
+          "Verifying Zhihu renovation warnings verbatim & returning 3D to warm showroom lighting…",
+          "正在逐字核对知乎高频避坑经验与搬运合规项，并切回温馨精装实景光影…",
+          "正在逐字核對知乎高頻避坑經驗與搬運合規項，並切回溫馨精裝實景光影…",
+          "知乎原文ゲート検証・搬入チェックを実行し、完成モデルルーム照明へ復帰中…",
+        ),
+        durationMs: 900,
       },
       {
         id: "t5-rfq",
         code: "prepare_factory_rfq()",
         label: tr("Package Foshan 1220×2440 CNC & furniture RFQ", "打包佛山工厂 1220×2440 拆单与询价包", "打包佛山工廠 1220×2440 拆單與詢價包", "仏山工場1220×2440加工＆見積パック作成"),
+        runningHint: tr(
+          "Packaging Foshan 1220×2440 CNC cutlist, hardware BOM & furniture RFQ for /factory…",
+          "正在生成佛山合作工厂可直接报价的中文 1220×2440 拆单清单与整屋询价包…",
+          "正在生成佛山合作工廠可直接報價的中文 1220×2440 拆單清單與整屋詢價包…",
+          "仏山工場向け1220×2440 CNC板取り・金物BOM・家具RFQパックを出力中…",
+        ),
+        durationMs: 850,
       },
     ],
     aiReplyTemplate: tr(
@@ -1102,6 +1340,100 @@ export type ConversationalDemoState = {
   fengshuiAfter: FengshuiReport | null;
   metrics: DemoTurnMetrics;
 };
+
+export type ConversationalDemoBundle = {
+  bareDesign: Design;
+  turn1StyleOnlyDesign: Design;
+  turn1Design: Design;
+  turn2SoftOnlyDesign: Design;
+  turn2Design: Design;
+  turn3Design: Design;
+  preRemedyDesign: Design;
+  turn4Design: Design;
+  turn5Design: Design;
+  fengshuiBefore: FengshuiReport;
+  fengshuiAfter: FengshuiReport;
+  metricsByTurn: Record<DemoTurnNumber, DemoTurnMetrics>;
+};
+
+export function demoSpeedMultiplier(speed: DemoPacingSpeed): number {
+  if (speed === "instant") return 0;
+  if (speed === "2x") return 0.5;
+  return 1;
+}
+
+export function computeTypingDurationMs(prompt: string, speed: DemoPacingSpeed): number {
+  const mult = demoSpeedMultiplier(speed);
+  if (mult === 0) return 0;
+  const raw = Math.max(1200, Math.min(1550, Math.round(prompt.length * 24)));
+  return Math.max(200, Math.round(raw * mult));
+}
+
+/**
+ * Resolves the exact 3D visual sub-stage for a given turn, choreography phase, and completed tool count.
+ * Guarantees lockstep 3D scene progression as each tool flips from running -> done.
+ */
+export function resolveDemoVisualStage(
+  turn: DemoTurnNumber,
+  phase: DemoTurnPhase,
+  completedTools: number,
+): DemoVisualStage {
+  if (turn === 0) {
+    return {
+      turn: 0,
+      completedTools: 0,
+      xray: false,
+      fengshuiOverlay: false,
+      cabinetDoorsOpen: false,
+    };
+  }
+  const step = getDemoStep(turn - 1);
+  const totalTools = step.toolCalls.length;
+  const effectiveCompleted =
+    phase === "typing" || phase === "thinking"
+      ? 0
+      : phase === "replying" || phase === "done"
+        ? totalTools
+        : Math.max(0, Math.min(totalTools, Math.trunc(completedTools)));
+
+  // Progressive 3D overlay flags per turn & completed tool index
+  if (turn === 3) {
+    return {
+      turn,
+      completedTools: effectiveCompleted,
+      xray: false,
+      fengshuiOverlay: false,
+      cabinetDoorsOpen: effectiveCompleted >= 1,
+    };
+  }
+  if (turn === 4) {
+    return {
+      turn,
+      completedTools: effectiveCompleted,
+      xray: effectiveCompleted >= 1,
+      fengshuiOverlay: effectiveCompleted >= 2,
+      cabinetDoorsOpen: false,
+    };
+  }
+  if (turn === 5) {
+    // Before tool 1 completes, still displaying Turn 4's X-Ray & Fengshui until audit flips back to warm showroom
+    const stillOnTurn4 = effectiveCompleted === 0;
+    return {
+      turn,
+      completedTools: effectiveCompleted,
+      xray: stillOnTurn4,
+      fengshuiOverlay: stillOnTurn4,
+      cabinetDoorsOpen: false,
+    };
+  }
+  return {
+    turn,
+    completedTools: effectiveCompleted,
+    xray: false,
+    fengshuiOverlay: false,
+    cabinetDoorsOpen: false,
+  };
+}
 
 const fmtMoney = (currency: string, amount: number): string =>
   `${currency} ${Math.round(amount).toLocaleString("en")}`;
@@ -1354,14 +1686,13 @@ const WET_ZONE_CATS = new Set(["bath_vanity", "toilet", "shower_enclosure", "fri
 const FURNISHABLE_KINDS = new Set(["living", "dining", "bedroom", "kitchen", "bathroom", "balcony"]);
 
 /**
- * Pure, 100% deterministic cumulative builder for the 5-turn conversational demo (Stage 0 → Turn 1..5).
- * Jumping directly to ANY turn computes the exact cumulative 3D design and real engine metrics without drift.
+ * Precomputes all cumulative conversational demo designs (including progressive per-tool intermediate stages)
+ * and real deterministic engine metrics ONCE per (floorplan, baseDesign) for O(1) 60fps tool-step transitions.
  */
-export function buildConversationalDemoState(
+export function buildConversationalDemoBundle(
   fp: Floorplan,
   baseDesign: Design,
-  turn: DemoTurnNumber,
-): ConversationalDemoState {
+): ConversationalDemoBundle {
   const ceilingH = baseDesign.ceilingWall?.ceilingHeightM ?? baseDesign.electric?.ceilingH ?? 2.6;
   const totalAreaM2 = Math.round(fp.rooms.reduce((s, r) => s + r.area, 0) * 10) / 10;
 
@@ -1370,6 +1701,10 @@ export function buildConversationalDemoState(
 
   // Stage 1: Cream Wood Hard Finishes + Floating Ceiling (0 furniture, 0 cabinets)
   const turn1Design = buildTurn1HardDecorDesign(fp, baseDesign);
+  const turn1StyleOnlyDesign: Design = {
+    ...turn1Design,
+    ceilingWall: bareDesign.ceilingWall,
+  };
   const t1Cost = computeThemeCostBreakdown(turn1Design, turn1Design.market, undefined, fp);
   const t1Tiling = tilingPlan({
     fp,
@@ -1392,6 +1727,13 @@ export function buildConversationalDemoState(
 
   // Stage 2: Full Showroom Soft Furnishings + Kitchen & Dual Bathrooms (0 cabinets yet)
   const showroomPlacements = buildShowroomPlacements(fp, baseDesign);
+  const dryShowroomPlacements = showroomPlacements.filter(
+    (p) => !WET_ZONE_CATS.has(findItem(p.itemId)?.category ?? ""),
+  );
+  const turn2SoftOnlyDesign: Design = {
+    ...turn1Design,
+    placements: dryShowroomPlacements,
+  };
   const turn2Design: Design = {
     ...turn1Design,
     placements: showroomPlacements,
@@ -1523,59 +1865,122 @@ export function buildConversationalDemoState(
     turn5Design.levels,
     fp,
   );
-  const activeBudget = turn >= 4 ? finalBudget : turn3Budget;
-  const localMidLocal = Math.round((activeBudget.retailLowLocal + activeBudget.retailHighLocal) / 2);
 
-  const metrics: DemoTurnMetrics = {
-    areaM2: totalAreaM2,
-    tilingAreaM2,
-    clearHeightM,
-    downlightCount,
-    hardDecorTotal,
-    furnitureCount: turn2Design.placements.length,
-    wetZoneCount,
-    furnishedRooms,
-    totalRooms: Math.max(1, furnishableRooms.length),
-    furnitureSubtotal: fmtMoney(turn2Budget.currency, turn2Budget.totalLocal),
-    cabinetCount: turn3Cabinets.items.length,
-    boards: cabBom ? cabBom.layout.totalSheets : "—",
-    yieldPct: cabBom ? Math.round(cabBom.layout.overallUtilizationPct) : "—",
-    foshanTotal: fmtMoney(activeBudget.currency, activeBudget.totalLocal),
-    foshanTotalLocal: Math.round(activeBudget.totalLocal),
-    localRetailRange: `${fmtMoney(activeBudget.currency, activeBudget.retailLowLocal)}–${fmtMoney(activeBudget.currency, activeBudget.retailHighLocal)}`,
-    localMidLocal,
-    savingAmount: fmtMoney(activeBudget.currency, Math.max(0, activeBudget.savingLocal)),
-    savingPct: Math.max(0, activeBudget.savingPct),
-    cbm: activeBudget.cbm,
-    freightMode: activeBudget.freightMode,
-    currency: activeBudget.currency,
-    circuits: elecPlan.circuits.length,
-    plumbingRuns: plumbPlan.runs.length,
-    bridges: crossings.length,
-    fengshuiBeforeScore: fsBefore.score,
-    fengshuiAfterScore: fsAfter.score,
-    fengshuiRemedySummary,
-    wealthCornerStatus: fsAfter.wealthCorner?.status ?? "none",
-    remedyApplied: appliedMessages.length > 0,
-    complianceCount,
+  const makeMetrics = (activeBudget: typeof turn3Budget): DemoTurnMetrics => {
+    const localMidLocal = Math.round((activeBudget.retailLowLocal + activeBudget.retailHighLocal) / 2);
+    return {
+      areaM2: totalAreaM2,
+      tilingAreaM2,
+      clearHeightM,
+      downlightCount,
+      hardDecorTotal,
+      furnitureCount: turn2Design.placements.length,
+      wetZoneCount,
+      furnishedRooms,
+      totalRooms: Math.max(1, furnishableRooms.length),
+      furnitureSubtotal: fmtMoney(turn2Budget.currency, turn2Budget.totalLocal),
+      cabinetCount: turn3Cabinets.items.length,
+      boards: cabBom ? cabBom.layout.totalSheets : "—",
+      yieldPct: cabBom ? Math.round(cabBom.layout.overallUtilizationPct) : "—",
+      foshanTotal: fmtMoney(activeBudget.currency, activeBudget.totalLocal),
+      foshanTotalLocal: Math.round(activeBudget.totalLocal),
+      localRetailRange: `${fmtMoney(activeBudget.currency, activeBudget.retailLowLocal)}–${fmtMoney(activeBudget.currency, activeBudget.retailHighLocal)}`,
+      localMidLocal,
+      savingAmount: fmtMoney(activeBudget.currency, Math.max(0, activeBudget.savingLocal)),
+      savingPct: Math.max(0, activeBudget.savingPct),
+      cbm: activeBudget.cbm,
+      freightMode: activeBudget.freightMode,
+      currency: activeBudget.currency,
+      circuits: elecPlan.circuits.length,
+      plumbingRuns: plumbPlan.runs.length,
+      bridges: crossings.length,
+      fengshuiBeforeScore: fsBefore.score,
+      fengshuiAfterScore: fsAfter.score,
+      fengshuiRemedySummary,
+      wealthCornerStatus: fsAfter.wealthCorner?.status ?? "none",
+      remedyApplied: appliedMessages.length > 0,
+      complianceCount,
+    };
   };
 
-  const designByTurn: Record<DemoTurnNumber, Design> = {
-    0: bareDesign,
-    1: turn1Design,
-    2: turn2Design,
-    3: turn3Design,
-    4: turn4Design,
-    5: turn5Design,
+  const preTurn4Metrics = makeMetrics(turn3Budget);
+  const postTurn4Metrics = makeMetrics(finalBudget);
+  const metricsByTurn: Record<DemoTurnNumber, DemoTurnMetrics> = {
+    0: preTurn4Metrics,
+    1: preTurn4Metrics,
+    2: preTurn4Metrics,
+    3: preTurn4Metrics,
+    4: postTurn4Metrics,
+    5: postTurn4Metrics,
   };
 
   return {
-    turn,
-    design: designByTurn[turn],
+    bareDesign,
+    turn1StyleOnlyDesign,
+    turn1Design,
+    turn2SoftOnlyDesign,
+    turn2Design,
+    turn3Design,
+    preRemedyDesign,
+    turn4Design,
+    turn5Design,
     fengshuiBefore: fsBefore,
     fengshuiAfter: fsAfter,
-    metrics,
+    metricsByTurn,
   };
+}
+
+/** O(1) selector returning the progressive 3D design snapshot for `(turn, completedTools)`. */
+export function selectConversationalDemoState(
+  bundle: ConversationalDemoBundle,
+  turn: DemoTurnNumber,
+  completedTools = Number.POSITIVE_INFINITY,
+): ConversationalDemoState {
+  let design: Design;
+  if (turn === 0) {
+    design = bundle.bareDesign;
+  } else if (turn === 1) {
+    if (completedTools <= 0) design = bundle.bareDesign;
+    else if (completedTools === 1) design = bundle.turn1StyleOnlyDesign;
+    else design = bundle.turn1Design;
+  } else if (turn === 2) {
+    if (completedTools <= 0) design = bundle.turn1Design;
+    else if (completedTools === 1) design = bundle.turn2SoftOnlyDesign;
+    else design = bundle.turn2Design;
+  } else if (turn === 3) {
+    if (completedTools <= 0) design = bundle.turn2Design;
+    else design = bundle.turn3Design;
+  } else if (turn === 4) {
+    if (completedTools <= 0) design = bundle.turn3Design;
+    else if (completedTools < 3) design = bundle.preRemedyDesign;
+    else design = bundle.turn4Design;
+  } else {
+    if (completedTools <= 0) design = bundle.turn4Design;
+    else design = bundle.turn5Design;
+  }
+
+  return {
+    turn,
+    design,
+    fengshuiBefore: bundle.fengshuiBefore,
+    fengshuiAfter: bundle.fengshuiAfter,
+    metrics: bundle.metricsByTurn[turn],
+  };
+}
+
+/**
+ * Pure, 100% deterministic cumulative builder for the 5-turn conversational demo (Stage 0 → Turn 1..5).
+ * Jumping directly to ANY turn computes the exact cumulative 3D design and real engine metrics without drift.
+ * Optional `completedTools` returns the progressive per-tool sub-stage design inside `turn`.
+ */
+export function buildConversationalDemoState(
+  fp: Floorplan,
+  baseDesign: Design,
+  turn: DemoTurnNumber,
+  completedTools = Number.POSITIVE_INFINITY,
+): ConversationalDemoState {
+  const bundle = buildConversationalDemoBundle(fp, baseDesign);
+  return selectConversationalDemoState(bundle, turn, completedTools);
 }
 
 /** Converts a normalized DemoCameraTarget into world-space camera position & lookAt for any apartment or villa size. */

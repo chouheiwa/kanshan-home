@@ -13,9 +13,12 @@ import {
   DEMO_TRUSTED_AI_STAGES,
   appendDemoQuery,
   buildBareShellDesign,
+  buildConversationalDemoBundle,
   buildConversationalDemoState,
   buildDemoPreviewOverlays,
+  computeTypingDurationMs,
   createInitialDemoState,
+  demoSpeedMultiplier,
   demoTurnFromStepIndex,
   describeDemoSunHour,
   enrichDesignForDemo,
@@ -29,6 +32,8 @@ import {
   prevDemoStep,
   resetDemoToBareShell,
   resolveDemoCameraWorld,
+  resolveDemoVisualStage,
+  selectConversationalDemoState,
   shouldAutoStartDemo,
   stripDemoQuery,
   toggleDemoPlay,
@@ -59,6 +64,11 @@ test("DEMO_STEPS defines 5 authentic conversational build-from-empty-room turns 
     assert.equal(s.cameraTarget.pos.length, 3);
     assert.equal(s.cameraTarget.lookAt.length, 3);
     assert.ok(s.toolCalls.length >= 2, `turn ${s.id} shows >= 2 deterministic tool calls`);
+    assert.ok(s.thinkingSteps.length >= 3, `turn ${s.id} has >= 3 concrete engineering thinking steps`);
+    assert.ok(
+      s.thinkingDurationMs >= 1500 && s.thinkingDurationMs <= 2200,
+      `turn ${s.id} has realistic 1x thinking duration (${s.thinkingDurationMs}ms)`,
+    );
 
     for (const lang of LANGS) {
       for (const field of [
@@ -78,9 +88,16 @@ test("DEMO_STEPS defines 5 authentic conversational build-from-empty-room turns 
         assert.ok(typeof txt === "string" && txt.trim().length > 0, `missing ${lang} copy in ${s.id}`);
         assert.ok(!txt.includes("@auto"), `unexpected @auto placeholder in ${s.id}`);
       }
+      for (const stepLine of s.thinkingSteps) {
+        const lineTxt = stepLine[lang];
+        assert.ok(typeof lineTxt === "string" && lineTxt.trim().length > 10, `missing ${lang} thinkingStep in ${s.id}`);
+        assert.ok(!lineTxt.includes("@auto"), `unexpected @auto in thinkingSteps of ${s.id}`);
+      }
       for (const tc of s.toolCalls) {
         assert.ok(tc.code.trim().length > 3);
         assert.ok(tc.label[lang].trim().length > 3);
+        assert.ok(tc.runningHint[lang].trim().length > 8, `missing ${lang} runningHint for ${tc.id}`);
+        assert.ok(tc.durationMs >= 750 && tc.durationMs <= 1200, `realistic 1x tool duration for ${tc.id}`);
       }
     }
   }
@@ -363,4 +380,64 @@ test("buildDemoPreviewOverlays & enrichDesignForDemo enrich minimal designs non-
   assert.equal(bareDesign.ceilingWall, undefined);
   assert.equal(bareDesign.lighting, undefined);
   assert.equal(bareDesign.themeMeta, undefined);
+});
+
+test("realistic 4-phase pacing helpers & progressive per-tool 3D sub-stage mutations advance in lockstep", () => {
+  const fp = PRESETS[0];
+  const baseDesign: Design = {
+    id: "d-pacing-test",
+    homeId: "h-pacing-test",
+    market: "SG",
+    lang: "zh-Hans",
+    floorplanId: fp.id,
+    placements: [],
+    messages: [],
+    notes: [],
+    createdAt: 1,
+    updatedAt: 1,
+  };
+
+  // Speed multipliers & typing duration scaling
+  assert.equal(demoSpeedMultiplier("1x"), 1);
+  assert.equal(demoSpeedMultiplier("2x"), 0.5);
+  assert.equal(demoSpeedMultiplier("instant"), 0);
+  const t1x = computeTypingDurationMs(DEMO_STEPS[0].userPrompt["zh-Hans"], "1x");
+  const t2x = computeTypingDurationMs(DEMO_STEPS[0].userPrompt["zh-Hans"], "2x");
+  const tInstant = computeTypingDurationMs(DEMO_STEPS[0].userPrompt["zh-Hans"], "instant");
+  assert.ok(t1x >= 1200 && t1x <= 1600, `1x typing duration should be 1.2s-1.6s (got ${t1x}ms)`);
+  assert.ok(t2x >= 550 && t2x <= 850 && t2x < t1x, `2x typing duration should be ~half of 1x (got ${t2x}ms)`);
+  assert.equal(tInstant, 0);
+
+  // Progressive 3D mutations inside each turn via O(1) bundle selector
+  const bundle = buildConversationalDemoBundle(fp, baseDesign);
+
+  // Turn 1: Tool 0 (still bare) -> Tool 1 (Cream Wood walls/floor, NO ceiling) -> Tool 2 (floating ceiling added!)
+  const t1Before = selectConversationalDemoState(bundle, 1, 0);
+  const t1AfterStyle = selectConversationalDemoState(bundle, 1, 1);
+  const t1AfterCeiling = selectConversationalDemoState(bundle, 1, 2);
+  assert.equal(t1Before.design.finishes?.wallColor, "#dcdcd8", "before Tool 1 completes, still bare plaster");
+  assert.equal(t1AfterStyle.design.themeMeta?.themeId, "cream_wood", "after Tool 1, Cream Wood finishes applied");
+  assert.equal(Object.keys(t1AfterStyle.design.ceilingWall?.rooms ?? {}).length, 0, "after Tool 1 only, ceiling still unbuilt");
+  assert.ok(Object.keys(t1AfterCeiling.design.ceilingWall?.rooms ?? {}).length > 0, "after Tool 2, floating ceiling built");
+
+  // Turn 2: Tool 0 (0 furniture) -> Tool 1 (dry rooms furnished) -> Tool 2 (wet zones added)
+  const t2Before = selectConversationalDemoState(bundle, 2, 0);
+  const t2AfterDry = selectConversationalDemoState(bundle, 2, 1);
+  const t2AfterWet = selectConversationalDemoState(bundle, 2, 2);
+  assert.equal(t2Before.design.placements.length, 0);
+  assert.ok(t2AfterDry.design.placements.length >= 8, "after Tool 1, dry showroom furniture placed");
+  assert.ok(t2AfterWet.design.placements.length > t2AfterDry.design.placements.length, "after Tool 2, dual bath & kitchen fixtures added");
+
+  // Turn 3/4/5 visual overlay progression via resolveDemoVisualStage
+  assert.equal(resolveDemoVisualStage(3, "thinking", 0).cabinetDoorsOpen, false);
+  assert.equal(resolveDemoVisualStage(3, "tools", 1).cabinetDoorsOpen, true);
+
+  assert.equal(resolveDemoVisualStage(4, "tools", 0).xray, false);
+  assert.equal(resolveDemoVisualStage(4, "tools", 1).xray, true);
+  assert.equal(resolveDemoVisualStage(4, "tools", 1).fengshuiOverlay, false);
+  assert.equal(resolveDemoVisualStage(4, "tools", 2).fengshuiOverlay, true);
+
+  assert.equal(resolveDemoVisualStage(5, "tools", 0).xray, true);
+  assert.equal(resolveDemoVisualStage(5, "tools", 1).xray, false);
+  assert.equal(resolveDemoVisualStage(5, "done", 2).fengshuiOverlay, false);
 });
