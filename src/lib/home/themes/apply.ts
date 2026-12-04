@@ -11,6 +11,7 @@ import { resolveMarketRates, localRange } from "../calculators/pricing";
 import { CATALOG, findItem } from "../catalog";
 import { tr } from "../electric/labels";
 import { autoPlace, validate } from "../layout";
+import { withoutCustomSize } from "../furnitureSizing"; // 换款后尺码跟着新款走
 import { findMarket, MARKETS } from "../markets";
 import { bedSleeps } from "../members";
 import { PRESETS } from "../presets";
@@ -292,7 +293,7 @@ export function restylePlacementsForTheme(
       let okAll = true;
       for (const p of out.filter((q) => q.itemId === itemId)) {
         const others = working.filter((q) => q.uid !== p.uid);
-        let nextP: Placement | null = { ...p, itemId: cand.id };
+        let nextP: Placement | null = withoutCustomSize({ ...p, itemId: cand.id });
         if (!validate(fp, others, nextP, valOpts).ok) {
           nextP = autoPlace(fp, others, p.uid, cand.id, p.roomId, undefined, undefined, valOpts);
         }

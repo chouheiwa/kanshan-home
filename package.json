@@ -7,7 +7,7 @@
     "build": "next build --turbopack",
     "start": "next start",
     "typecheck": "tsc --noEmit",
-    "test": "tsx --test scripts/*.test.ts",
+    "test": "tsx --test scripts/*.test.ts src/lib/home/__tests__/*.test.ts",
     "test:e2e": "NEXT_DIST_DIR=.next-build next build --turbopack && playwright test",
     "test:e2e:fast": "playwright test",
     "test:e2e:headed": "playwright test --headed",

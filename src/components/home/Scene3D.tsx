@@ -48,7 +48,9 @@ import {
 } from "./OpeningsLevelsMeshes"; // Stage 8 + Villa Stage B-1
 import { RenovationMeshes } from "./RenovationMeshes"; // Stage 11
 import { FengshuiOverlay3D } from "./FengshuiOverlay3D"; // 格局风水 2D/3D 冲线与明财位叠层
+import { FurnitureFitOverlay3D } from "./FurnitureFitOverlay3D"; // 家具卖场尺码模拟器：Sims 式净距与匹配度叠层
 import type { FengshuiReport } from "@/lib/home/fengshui";
+import { getEffectivePlacementSize, type FurnitureFitReport } from "@/lib/home/furnitureSizing";
 import type { CabinetSettings } from "@/lib/home/cabinet/types";
 import type { CeilingWallSettings } from "@/lib/home/ceilingWall/types"; // Stage 5
 import { resolveCeilingVisibility } from "@/lib/home/ceilingWall/renderGeometry"; // Stage 5 Z-fighting / bird's-eye lid guards
@@ -117,6 +119,10 @@ type Props = {
   fengshui?: FengshuiReport | null; // 格局风水确定性报告
   showFengshuiOverlay?: boolean; // 2D/3D 冲线与明财位叠层开关
   activeFengshuiFindingId?: string | null; // 面板选中的发现条目高亮
+  // 家具卖场尺码模拟器：点选家具（只读示范屋 / 演示模式也能用），并把匹配度报告交给 3D 叠层渲染
+  selectedPlacementId?: string | null;
+  onSelectPlacement?: (uid: string | null) => void;
+  furnitureFit?: { placement: Placement; report: FurnitureFitReport } | null;
   // Demo Mode: smooth 3D camera choreography & live step animations
   demoActive?: boolean;
   demoStepKey?: string;
@@ -278,7 +284,7 @@ function Scene3DInner(props: Props) {
     const furniture = activePl.flatMap((p) => {
       const item = catalog.get(p.itemId);
       if (!item || item.shape === "rug" || p.roomId !== panoramaRoom.id) return [];
-      const { minX, minZ, maxX, maxZ } = footprint(item, p.x, p.z, p.rot);
+      const { minX, minZ, maxX, maxZ } = footprint(item, p.x, p.z, p.rot, p.customSize);
       return [[{ x: minX, z: minZ }, { x: maxX, z: minZ }, { x: maxX, z: maxZ }, { x: minX, z: maxZ }]];
     });
     const cam = photoCamera(panoramaRoom, activePl, activeFp.rooms.map((room) => room.polygon), furniture, furniture, activeFp.doors);
@@ -306,9 +312,10 @@ function Scene3DInner(props: Props) {
       }}
       onPointerMissed={() => {
         if (selectable) props.onSelect?.(null);
+        props.onSelectPlacement?.(null);
       }}
     >
-      <DemandSync trigger={[fp, placements, finishes, props.tiling, props.cabinets, props.cabinetDoorsOpen, props.ceilingWall, props.lighting, props.openings, props.levels, props.renovation, props.customAssets, props.selection, props.north, top, props.cutaway, props.highlight, props.xray, props.mep, props.mepVisibleSystems, props.highlightedCircuitId, props.highlightedRunId, wallH, props.focusRooms, panoramaRoom, orbiting, dragging, viewMode, activeLevelIndex, props.demoActive, props.demoStepKey, props.demoAnimation, props.fengshui, props.showFengshuiOverlay, props.activeFengshuiFindingId]} />
+      <DemandSync trigger={[fp, placements, finishes, props.tiling, props.cabinets, props.cabinetDoorsOpen, props.ceilingWall, props.lighting, props.openings, props.levels, props.renovation, props.customAssets, props.selection, props.north, top, props.cutaway, props.highlight, props.xray, props.mep, props.mepVisibleSystems, props.highlightedCircuitId, props.highlightedRunId, wallH, props.focusRooms, panoramaRoom, orbiting, dragging, viewMode, activeLevelIndex, props.demoActive, props.demoStepKey, props.demoAnimation, props.fengshui, props.showFengshuiOverlay, props.activeFengshuiFindingId, props.selectedPlacementId, props.furnitureFit]} />
       <color attach="background" args={[skyPalette.backgroundHex]} />
       {/* Stage 9: Outdoor Horizon & Sky Environment Dome driven by LightingSettings hour/mood */}
       <OutdoorSkyDome center={[cx, 0, cz]} radius={Math.max(54, effectiveSpan * 4.8)} palette={skyPalette} />
@@ -332,8 +339,9 @@ function Scene3DInner(props: Props) {
         position={[cx, groundY, cz]}
         receiveShadow
         onClick={(e) => {
-          if (!selectable) return;
           e.stopPropagation();
+          props.onSelectPlacement?.(null);
+          if (!selectable) return;
           props.onSelect?.(null);
         }}
       >
@@ -431,6 +439,7 @@ function Scene3DInner(props: Props) {
                 {rl.placements.map((p) => {
                   const it = props.catalog.get(p.itemId);
                   const isSel = props.selection?.kind === "furniture" && props.selection.uid === p.uid;
+                  const isSized = props.selectedPlacementId === p.uid;
                   return it ? (
                     <Furniture
                       key={p.uid}
@@ -438,12 +447,13 @@ function Scene3DInner(props: Props) {
                       item={it}
                       lang={props.lang}
                       currency={props.currency}
-                      highlight={!eye && (props.highlight === p.uid || isSel)}
-                      selected={isSel}
+                      highlight={!eye && (props.highlight === p.uid || isSel || isSized)}
+                      selected={isSel || isSized}
                       still={!!eye}
                       labels={labels}
                       onMove={eye ? undefined : props.onMove}
                       onSelect={selectable ? () => props.onSelect?.({ kind: "furniture", uid: p.uid }) : undefined}
+                      onPick={props.onSelectPlacement ? () => props.onSelectPlacement?.(p.uid) : undefined}
                       setDragging={setDragging}
                       units={props.units ?? "metric"}
                       levelOffsetY={rl.offsetY}
@@ -510,6 +520,10 @@ function Scene3DInner(props: Props) {
                   );
                 })()}
               </XrayGhostWrapper>
+              {/* 家具卖场尺码模拟器：选中家具的 Sims 式净距 / 匹配度叠层（不参与拾取） */}
+              {props.furnitureFit && !eye && rl.placements.some((q) => q.uid === props.furnitureFit!.placement.uid) && (
+                <FurnitureFitOverlay3D placement={props.furnitureFit.placement} report={props.furnitureFit.report} labels={labels} top={!!top} />
+              )}
               {isPrimaryDecorFloor && (
                 <RenovationMeshes renovation={props.renovation} floorplan={rl.fp} ceilingH={rl.wallH} />
               )}
@@ -1504,6 +1518,7 @@ function Furniture({
   labels,
   onMove,
   onSelect,
+  onPick,
   setDragging,
   units,
   levelOffsetY = 0,
@@ -1518,6 +1533,8 @@ function Furniture({
   labels: HTMLDivElement;
   onMove?: (uid: string, x: number, z: number) => void;
   onSelect?: () => void;
+  /** 家具卖场尺码模拟器：点选即打开尺码面板（与只读 / 演示模式无关，始终可用） */
+  onPick?: () => void;
   setDragging: (v: boolean) => void;
   units: Units;
   levelOffsetY?: number;
@@ -1556,6 +1573,12 @@ function Furniture({
     inv();
   });
   const local = Math.round(item.priceCny * currency.perCny).toLocaleString();
+  // 家具卖场尺码模拟器：用户改过尺码的家具按 customSize 实时缩放（缺省 = 目录原尺，sx/sy/sz 全为 1）
+  const size = getEffectivePlacementSize(p, item);
+  const pick = () => {
+    onSelect?.();
+    onPick?.();
+  };
   return (
     <group
       ref={ref}
@@ -1564,10 +1587,10 @@ function Furniture({
       onPointerOver={(e) => (e.stopPropagation(), !still && setHover(true))}
       onPointerOut={() => setHover(false)}
       onPointerDown={(e) => {
-        if ((!onMove && !onSelect) || still) return;
+        if ((!onMove && !onSelect && !onPick) || still) return;
         e.stopPropagation();
         if (!onMove) {
-          onSelect?.();
+          pick();
           return;
         }
         try {
@@ -1603,7 +1626,7 @@ function Furniture({
           onMove(p.uid, nx, nz);
         } else {
           // Stage 9: clean click without dragging selects this furniture item for the floating context bar
-          onSelect?.();
+          pick();
         }
       }}
       onPointerCancel={() => {
@@ -1616,25 +1639,28 @@ function Furniture({
       {/* Stage 9: Subtle contact grounding shadow decal under furniture */}
       {item.shape !== "rug" && (
         <mesh position={[0, 0.003, 0]} rotation={[-Math.PI / 2, 0, 0]} raycast={() => null}>
-          <planeGeometry args={[item.w * 1.18, item.d * 1.18]} />
+          <planeGeometry args={[size.w * 1.18, size.d * 1.18]} />
           <meshBasicMaterial map={shadowTex} transparent opacity={0.44} depthWrite={false} />
         </mesh>
       )}
-      {item.model ? (
-        <Suspense fallback={<Procedural item={item} />}>
-          <ModelFit id={item.model} w={item.w} d={item.d} h={item.h} />
-        </Suspense>
-      ) : (
-        <Procedural item={item} />
-      )}
-      <FurnitureStylingAccents item={item} />
+      {/* 尺码模拟器：整件家具（含写实模型 / 程序化外形 / 软装点缀）按自定义尺码等比拉伸 */}
+      <group scale={[size.sx, size.sy, size.sz]}>
+        {item.model ? (
+          <Suspense fallback={<Procedural item={item} />}>
+            <ModelFit id={item.model} w={item.w} d={item.d} h={item.h} />
+          </Suspense>
+        ) : (
+          <Procedural item={item} />
+        )}
+        <FurnitureStylingAccents item={item} />
+      </group>
       {(hover || highlight || drag || selected) && (
         <>
           <mesh position={[0, 0.007, 0]} rotation={[-Math.PI / 2, 0, 0]}>
-            <planeGeometry args={[item.w + 0.12, item.d + 0.12]} />
+            <planeGeometry args={[size.w + 0.12, size.d + 0.12]} />
             <meshBasicMaterial color={drag ? "#e07b2a" : "#2563EB"} transparent opacity={selected ? 0.28 : 0.2} depthWrite={false} />
           </mesh>
-          <SceneLabel layer={labels} position={[0, item.h + 0.3, 0]} title={item.name[lang]} details={`${item.priceCny > 0 ? `${currency.code} ${local} · ` : ""}${fmtDims([item.w, item.d, item.h], units)} · ${item.city}`} />
+          <SceneLabel layer={labels} position={[0, size.h + 0.3, 0]} title={item.name[lang]} details={`${item.priceCny > 0 ? `${currency.code} ${local} · ` : ""}${fmtDims([size.w, size.d, size.h], units)} · ${item.city}`} />
         </>
       )}
     </group>

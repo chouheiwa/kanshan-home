@@ -97,6 +97,8 @@ import {
   type HistoryState,
 } from "@/lib/home/history";
 import { analyzeFengshui } from "@/lib/home/fengshui"; // 格局风水确定性引擎
+import { evaluateFurnitureFit, getEffectivePlacementSize, getFurnitureSizePresets, type CustomSize } from "@/lib/home/furnitureSizing"; // 家具卖场尺码模拟器
+import { FurnitureSizerPopover } from "./FurnitureSizerPopover";
 import { customAssetToCatalogItem, type CustomAssetsState } from "@/lib/home/customAssets";
 import { CanvasContextBar, type CanvasSelection } from "./CanvasContextBar";
 import { captureStageCanvasDataUrl } from "@/lib/home/aiRender"; // Stage 10
@@ -160,7 +162,7 @@ type DesignPatch = {
   project?: string;
   orderStage?: { stage: string; done: boolean };
   movePlacement?: { uid: string; x: number; z: number };
-  placementAction?: { op: "rotate" | "duplicate" | "swap" | "delete" | "add_custom"; uid?: string; deltaDeg?: number; toItemId?: string; assetId?: string; roomId?: string }; // Stage 9
+  placementAction?: { op: "rotate" | "duplicate" | "swap" | "delete" | "add_custom" | "resize"; uid?: string; deltaDeg?: number; toItemId?: string; assetId?: string; roomId?: string; customSize?: CustomSize | null }; // Stage 9 + 尺码模拟器
   customAssets?: CustomAssetsState | null; // Stage 9
   applyFix?: { uid: string; toItemId: string };
   fengshuiRemedy?: { findingId: string };
@@ -1054,6 +1056,10 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
   const [importOpen, setImportOpen] = useState(false);
   // Stage 9: Canvas direct manipulation selection, focused drawer room & custom asset modal
   const [selection, setSelection] = useState<CanvasSelection | null>(null);
+  // 家具卖场尺码模拟器：点选家具 + 本地实时预览（只读示范屋 / 演示模式下也能试尺码）
+  const [sizerUid, setSizerUid] = useState<string | null>(null);
+  const [sizerOverride, setSizerOverride] = useState<{ uid: string; customSize?: CustomSize; rot?: number } | null>(null);
+  const resizeTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [focusRoomId, setFocusRoomId] = useState<string | null>(null);
   const [focusCwSubTab, setFocusCwSubTab] = useState<"ceiling" | "feature" | null>(null);
   const [assetModal, setAssetModal] = useState<{ open: boolean; tab?: "texture" | "glb"; surface?: "floor" | "wall"; roomId?: string }>({ open: false });
@@ -1170,6 +1176,8 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
     setLevelUiOverride(null);
     setMepRegionOverride(null);
     setSelection(null); // Stage 9
+    setSizerUid(null); // 家具卖场尺码模拟器
+    setSizerOverride(null);
   }, [activeDesignId]);
 
   // Stage 9: Merge user-uploaded custom .glb models into the live catalog map
@@ -2592,6 +2600,8 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
         setSelection(null);
+        setSizerUid(null);
+        setSizerOverride(null);
         return;
       }
       if (locked) return;
@@ -2825,8 +2835,9 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
             const it = effectiveCatalog.get(p.itemId);
             if (!it) return null;
             const flagged = st.compliance.some((c) => c.uid === p.uid && c.level === "risk");
-            const isSel = selection?.kind === "furniture" && selection.uid === p.uid;
+            const isSel = (selection?.kind === "furniture" && selection.uid === p.uid) || sizerUid === p.uid;
             const pLvl = getEffectiveLevelIndex(p);
+            const eff = getEffectivePlacementSize(p, it);
             return (
               <li
                 key={p.uid}
@@ -2835,6 +2846,10 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
                 onMouseEnter={() => setHl(p.uid)}
                 onMouseLeave={() => setHl(null)}
                 onClick={() => {
+                  if (viewport === "design" || viewport === "plan") {
+                    setSizerUid(p.uid); // 家具卖场尺码模拟器：只读示范屋也能点开试尺码
+                    setSizerOverride(null);
+                  }
                   if (!locked && (viewport === "design" || viewport === "plan")) {
                     if (isMultiLevel && pLvl !== activeLevelIndex) {
                       updateVillaLevels({ activeLevelIndex: pLvl });
@@ -2847,7 +2862,7 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
                 <span className="it-name">
                   {isMultiLevel && <em className="villa-panel-lvl-badge">{shortFloorCode(pLvl)}</em>}
                   {it.name[lang]}
-                  <small>{it.city} · {fmtDims([it.w, it.d], units)}{activeFloorplan && (scoped.length || isMultiLevel) ? ` · ${roomName(p.roomId)}` : ""}</small>
+                  <small>{it.city} · {fmtDims([eff.w, eff.d], units)}{p.customSize ? " · 改尺" : ""}{activeFloorplan && (scoped.length || isMultiLevel) ? ` · ${roomName(p.roomId)}` : ""}</small>
                 </span>
                 <span className="it-price">{it.priceCny > 0 ? fmt(it.priceCny) : "GLB"}</span>
               </li>
@@ -3808,6 +3823,82 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
     await patch({ cabinets: { ...effectiveCabinets, items: nextItems } });
   };
 
+  // ---------- 家具卖场尺码模拟器（Sims 式尺码 + 房间匹配度） ----------
+  const sizerReadOnly = isDemoReadOnly || demo.active; // 只读示范屋 / 演示中：只做本地预览，不落库
+  const scenePlacements = useMemo(() => {
+    const base = demoDesign?.placements ?? design.placements;
+    const ov = sizerOverride;
+    if (!ov || !base.some((p) => p.uid === ov.uid)) return base;
+    return base.map((p) => {
+      if (p.uid !== ov.uid) return p;
+      const next = { ...p };
+      if (ov.customSize) next.customSize = ov.customSize;
+      else delete next.customSize;
+      if (ov.rot !== undefined) next.rot = ov.rot;
+      return next;
+    });
+  }, [demoDesign, design.placements, sizerOverride]);
+  const sizerPlacement = sizerUid ? scenePlacements.find((p) => p.uid === sizerUid) : undefined;
+  const sizerItem = sizerPlacement ? effectiveCatalog.get(sizerPlacement.itemId) : undefined;
+  const sizerPresets = useMemo(() => (sizerItem ? getFurnitureSizePresets(sizerItem.id, sizerItem) : []), [sizerItem]);
+  const sizerReport = useMemo(() => {
+    const fp = activeFloorplan ?? readyPlan;
+    if (!sizerPlacement || !sizerItem || !fp) return null;
+    return evaluateFurnitureFit(sizerPlacement, effectiveCatalog, fp.rooms, fp.doors, scenePlacements);
+  }, [sizerPlacement, sizerItem, activeFloorplan, readyPlan, effectiveCatalog, scenePlacements]);
+  const sizerFit = sizerPlacement && sizerReport ? { placement: sizerPlacement, report: sizerReport } : null;
+
+  /** 落库：改尺码是「如实保存 + 报告冲突」，不是拒绝保存；上一次保存还在路上时稍后重试。 */
+  const persistSizerSize = async (uid: string, customSize: CustomSize | null) => {
+    for (let attempt = 0; attempt < 4; attempt++) {
+      const ok = await patch({ placementAction: { op: "resize", uid, customSize } });
+      if (ok) return;
+      await new Promise((r) => setTimeout(r, 350));
+    }
+  };
+
+  /** 实时预览（本地立即生效）+ 防抖落库 */
+  const handleSizerResize = (size: { w: number; d: number; h: number } | null) => {
+    if (!sizerUid) return;
+    setSizerOverride((prev) => ({ uid: sizerUid, rot: prev?.uid === sizerUid ? prev.rot : undefined, ...(size ? { customSize: size } : {}) }));
+    if (sizerReadOnly) return;
+    if (resizeTimer.current) clearTimeout(resizeTimer.current);
+    resizeTimer.current = setTimeout(() => {
+      resizeTimer.current = null;
+      void persistSizerSize(sizerUid, size);
+    }, 380);
+  };
+
+  const handleSizerRotate = () => {
+    if (!sizerUid) return;
+    if (sizerReadOnly) {
+      const cur = scenePlacements.find((p) => p.uid === sizerUid);
+      if (!cur) return;
+      setSizerOverride((prev) => ({ uid: sizerUid, customSize: prev?.uid === sizerUid ? prev.customSize : cur.customSize, rot: (((cur.rot + 90) % 360) + 360) % 360 }));
+      return;
+    }
+    void handleRotateFurniture(sizerUid);
+  };
+
+  const handleSizerClose = useCallback(() => {
+    setSizerUid(null);
+    setSizerOverride(null);
+  }, []);
+
+  const handleSelectPlacementForSizer = useCallback((uid: string | null) => {
+    setSizerUid(uid);
+    if (!uid) setSizerOverride(null);
+  }, []);
+
+  // 离开 3D / 2D 画布时收起尺码面板
+  useEffect(() => {
+    if (viewport !== "design" && viewport !== "plan") {
+      setSizerUid(null);
+      setSizerOverride(null);
+    }
+  }, [viewport]);
+
+
   // Dynamic real-time Live Action Pill text for DemoDirector (reflects exact running sub-animation)
   const demoLiveStatusText = (() => {
     if (!demo.active || !demoStep) return undefined;
@@ -4192,6 +4283,21 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
               />
             )}
 
+            {/* 家具卖场尺码模拟器：点选任意家具即弹出尺码 / 匹配度面板（只读示范屋也能试） */}
+            {sizerPlacement && sizerItem && sizerReport && (viewport === "design" || viewport === "plan") && (
+              <FurnitureSizerPopover
+                item={sizerItem}
+                placement={sizerPlacement}
+                report={sizerReport}
+                presets={sizerPresets}
+                lang={lang}
+                locked={sizerReadOnly}
+                onResize={handleSizerResize}
+                onRotate={handleSizerRotate}
+                onClose={handleSizerClose}
+              />
+            )}
+
             {/* Villa Stage B-1: Coohom Pure-White Floating Canvas Floor Switcher HUD */}
             {isMultiLevel && effectiveLevels && readyPlan && (viewport === "design" || viewport === "plan") && (
               <aside
@@ -4327,7 +4433,7 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
                 }>
                   <Scene3D
                     floorplan={readyPlan}
-                    placements={demoDesign?.placements ?? design.placements}
+                    placements={scenePlacements}
                     catalog={effectiveCatalog}
                     lang={lang}
                     currency={cur}
@@ -4369,6 +4475,9 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
                     demoStepKey={demoStep?.id}
                     demoCameraTarget={demoStep?.cameraTarget ?? null}
                     demoAnimation={demoAnim}
+                    selectedPlacementId={sizerUid}
+                    onSelectPlacement={viewport === "design" || viewport === "plan" ? handleSelectPlacementForSizer : undefined}
+                    furnitureFit={sizerFit}
                   />
                 </SceneBoundary>
               )}

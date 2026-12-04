@@ -111,6 +111,11 @@ export type Placement = {
   rot: number; // 度
   /** Multi-story floor level index (-1 = B1, 0 = 1F, 1 = 2F, 2 = 3F). Defaults to 0 when omitted. */
   levelIndex?: number;
+  /**
+   * 家具卖场尺码模拟器：用户为这一件家具改过的尺码（米）。缺省 = 按目录原尺（CatalogItem.w/d/h）摆放；
+   * 存在时 3D/2D 渲染与房间匹配度计算都按这个尺码走。h 缺省 = 保持目录高度。
+   */
+  customSize?: { w: number; d: number; h?: number };
 };
 
 /** 一间房屋：户型、送货条件、水电点位属于房屋，同一间屋的所有方案共用。 */
