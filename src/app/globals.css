@@ -13335,12 +13335,12 @@ picture.kanshan { display: contents; }
 
 
 /* ============================================================================
-   Item #127 — Architectural「山」Brand Logo, Animated Zhihu Arctic Fox Mascot
-   「刘看山」& High-Craft Homepage Motion Choreography (Pure-White × Zhihu Blue)
+   Item #127 / #129 — Zhihu Arctic Fox「刘看山」Brand Icon, Animated Mascot
+   & High-Craft Homepage Motion Choreography (Pure-White × Zhihu Blue)
    ============================================================================ */
 
-/* --- 1. Iconic Architectural「山」Brand Mark --- */
-.brand-mark.brand-mark-shan {
+/* --- 1. Iconic Zhihu Arctic Fox「刘看山」Brand Mark --- */
+.brand-mark.brand-mark-kanshan {
   background: transparent;
   padding: 0;
   width: auto;
@@ -13352,15 +13352,15 @@ picture.kanshan { display: contents; }
   box-shadow: none;
   transition: transform 0.22s cubic-bezier(0.22, 1, 0.36, 1);
 }
-.brand-mark.brand-mark-shan:hover {
+.brand-mark.brand-mark-kanshan:hover {
   transform: translateY(-1px) scale(1.03);
 }
-.wb-topbar .brand-mark.brand-mark-shan {
+.wb-topbar .brand-mark.brand-mark-kanshan {
   width: 30px;
   height: 30px;
 }
 
-.ks-shan-logo {
+.ks-kanshan-logo {
   position: relative;
   display: inline-flex;
   align-items: center;
@@ -13370,20 +13370,20 @@ picture.kanshan { display: contents; }
   overflow: hidden;
   line-height: 0;
 }
-.ks-shan-logo--badge {
+.ks-kanshan-logo--badge {
   box-shadow: 0 4px 12px rgba(0, 102, 255, 0.26), 0 1px 2px rgba(15, 23, 42, 0.08);
 }
-.ks-shan-logo--mark,
-.ks-shan-logo--mono {
+.ks-kanshan-logo--mark,
+.ks-kanshan-logo--mono {
   border-radius: 0;
   overflow: visible;
 }
-.ks-shan-logo svg {
+.ks-kanshan-logo svg {
   display: block;
   width: 100%;
   height: 100%;
 }
-.ks-shan-sheen {
+.ks-kanshan-sheen {
   position: absolute;
   inset: -20%;
   background: linear-gradient(
@@ -13395,8 +13395,8 @@ picture.kanshan { display: contents; }
   transform: translateX(-140%) skewX(-12deg);
   pointer-events: none;
 }
-.ks-shan-logo.is-animated:hover .ks-shan-sheen,
-.brand-mark-shan:hover .ks-shan-sheen {
+.ks-kanshan-logo.is-animated:hover .ks-kanshan-sheen,
+.brand-mark-kanshan:hover .ks-kanshan-sheen {
   animation: ks-logo-sheen 0.72s cubic-bezier(0.22, 1, 0.36, 1) forwards;
 }
 @keyframes ks-logo-sheen {
@@ -13570,22 +13570,12 @@ picture.kanshan { display: contents; }
   border-radius: 6px;
 }
 
-/* AuthModal & LoginPage welcoming「山」+ Arctic Fox lockup */
+/* AuthModal & LoginPage unified Liu Kanshan Arctic Fox emblem header */
 .auth-modal-brand-row {
   display: flex;
   align-items: center;
   gap: 12px;
   min-width: 0;
-}
-.auth-modal-mascot-lockup {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding: 4px 6px;
-  border-radius: 12px;
-  background: linear-gradient(135deg, #F8FAFC 0%, #EFF6FF 100%);
-  border: 1px solid rgba(0, 102, 255, 0.14);
-  flex: none;
 }
 .login-mascot-welcome {
   display: flex;
@@ -13596,12 +13586,6 @@ picture.kanshan { display: contents; }
   background: linear-gradient(135deg, #F8FAFC 0%, #EFF6FF 100%);
   border: 1px solid rgba(0, 102, 255, 0.14);
   margin-bottom: 4px;
-}
-.login-mascot-icons {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  flex: none;
 }
 .login-mascot-copy {
   display: flex;
@@ -13749,7 +13733,7 @@ picture.kanshan { display: contents; }
   }
 }
 
-/* Eyebrow badge with「山」logo & subtle glass shimmer sweep */
+/* Eyebrow badge with Liu Kanshan logo & subtle glass shimmer sweep */
 .kh-hero-enhanced .kh-eyebrow-pill {
   position: relative;
   overflow: hidden;
@@ -14155,7 +14139,7 @@ picture.kanshan { display: contents; }
   white-space: nowrap;
 }
 .kh-marquee-logo {
-  opacity: 0.85;
+  opacity: 1;
 }
 @keyframes ks-marquee {
   0% { transform: translateX(0); }
@@ -14508,7 +14492,7 @@ picture.kanshan { display: contents; }
 
 /* --- 9. Complete Reduced-Motion Accessibility Guard --- */
 @media (prefers-reduced-motion: reduce) {
-  .ks-shan-sheen,
+  .ks-kanshan-sheen,
   .ks-fox-eyes,
   .ks-fox-ear-right,
   .ks-fox-tail,

@@ -3,7 +3,7 @@
 // Animated Zhihu Arctic Fox Mascot「刘看山 · AI 家装设计师」
 // Crisp studio-grade vector craft: snow-white fur with ice-blue shading,
 // upright pointed fox ears (subtle twitch), expressive blinking eyes with catchlights,
-// Zhihu-Blue (#0066FF) designer scarf stamped with a mini white「山」mark,
+// Zhihu-Blue (#0066FF) designer scarf with crisp white woven trim,
 // fluffy swaying tail, and interactive hover/click cheerful wave!
 import { useId, useState } from "react";
 
@@ -176,7 +176,7 @@ export function KanshanMascot({
               <path d="M28.6 42.3 Q30.3 44.1 32 42.3 Q33.7 44.1 35.4 42.3" stroke="#1E293B" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
             </g>
 
-            {/* Iconic Zhihu-Blue designer scarf collar with mini white「山」emblem */}
+            {/* Iconic Zhihu-Blue designer scarf collar with crisp white fold stripe */}
             <path
               d="M14 50.5 C19.5 46.8 44.5 46.8 50 50.5 L54 63 L10 63 Z"
               fill={`url(#${scarfId})`}
@@ -185,11 +185,8 @@ export function KanshanMascot({
               strokeLinejoin="round"
             />
             <path d="M18 50.4 C25 53.2 39 53.2 46 50.4" stroke="#60A5FA" strokeWidth="1.2" strokeLinecap="round" opacity="0.7" />
-            {/* Mini white 「山」 emblem stamped on scarf center */}
-            <path
-              d="M27.4 55.0 L28.4 54.0 L29.3 55.0 L29.3 57.6 L31.0 57.6 L31.0 52.8 L32.0 51.8 L33.0 52.8 L33.0 57.6 L34.7 57.6 L34.7 55.0 L35.6 54.0 L36.6 55.0 L36.6 59.0 L27.4 59.0 Z"
-              fill="#FFFFFF"
-            />
+            <path d="M22.5 55.6 C27.8 57.2 36.2 57.2 41.5 55.6" stroke="#FFFFFF" strokeWidth="1.6" strokeLinecap="round" opacity="0.92" />
+            <path d="M26 58.6 C29.5 59.5 34.5 59.5 38 58.6" stroke="#BFDBFE" strokeWidth="1.2" strokeLinecap="round" opacity="0.75" />
           </g>
 
           {/* Outer refined border */}
@@ -292,7 +289,7 @@ export function KanshanMascot({
               strokeLinejoin="round"
             />
 
-            {/* Zhihu-Blue designer scarf + mini 「山」 badge */}
+            {/* Zhihu-Blue designer scarf with clean minimal white fold stripe */}
             <path
               d="M36 69 C46 75 74 75 84 69 C87 74 86 80 80 82 C70 85 50 85 40 82 C34 80 33 74 36 69 Z"
               fill={`url(#${scarfId})`}
@@ -307,12 +304,9 @@ export function KanshanMascot({
               strokeWidth="1.7"
               strokeLinejoin="round"
             />
-            {/* Mini white 「山」 badge on scarf knot */}
-            <rect x="53.5" y="72.5" width="13" height="12" rx="3.5" fill="#1D4ED8" stroke="#93C5FD" strokeWidth="1" />
-            <path
-              d="M56.4 78.2 L57.2 77.3 L57.9 78.2 L57.9 80.5 L59.3 80.5 L59.3 76.2 L60.0 75.3 L60.7 76.2 L60.7 80.5 L62.1 80.5 L62.1 78.2 L62.8 77.3 L63.6 78.2 L63.6 81.8 L56.4 81.8 Z"
-              fill="#FFFFFF"
-            />
+            {/* Clean minimalist scarf fold & white trim stripe */}
+            <path d="M44 77.5 C53 80.5 67 80.5 76 77.5" stroke="#FFFFFF" strokeWidth="1.8" strokeLinecap="round" opacity="0.9" />
+            <path d="M69 90.2 L77 92.6" stroke="#FFFFFF" strokeWidth="1.6" strokeLinecap="round" opacity="0.88" />
 
             {/* Fox Head */}
             <g className="ks-fox-head-group">
@@ -516,7 +510,7 @@ export function KanshanMascot({
             strokeLinejoin="round"
           />
 
-          {/* Signature Zhihu-Blue (#0066FF) Designer Scarf + mini white 「山」 badge */}
+          {/* Signature Zhihu-Blue (#0066FF) Designer Scarf with clean white trim fold */}
           <path
             d="M57 98 C72 108 112 108 127 98 C131 105 129 114 121 117 C106 122 78 122 63 117 C55 114 53 105 57 98 Z"
             fill={`url(#${scarfGrad})`}
@@ -532,13 +526,11 @@ export function KanshanMascot({
             strokeWidth="2.1"
             strokeLinejoin="round"
           />
-          <path d="M105 133 L117 137" stroke="#93C5FD" strokeWidth="1.6" strokeLinecap="round" />
-          {/* Crisp Zhihu-Blue 「山」 badge pinned on scarf center */}
-          <rect x="81.5" y="102.5" width="21" height="19" rx="5.5" fill="#1D4ED8" stroke="#93C5FD" strokeWidth="1.3" />
-          <path
-            d="M86.2 111.4 L87.5 110.0 L88.7 111.3 L88.7 115.2 L90.8 115.2 L90.8 107.8 L92.0 106.4 L93.2 107.8 L93.2 115.2 L95.3 115.2 L95.3 111.3 L96.5 110.0 L97.8 111.4 L97.8 117.4 L86.2 117.4 Z"
-            fill="#FFFFFF"
-          />
+          {/* Minimalist scarf knot fold & crisp white designer stripe */}
+          <path d="M68 110.5 C82 115.2 102 115.2 116 110.5" stroke="#FFFFFF" strokeWidth="2.3" strokeLinecap="round" opacity="0.92" />
+          <path d="M77 115.5 C86 117.6 98 117.6 107 115.5" stroke="#93C5FD" strokeWidth="1.6" strokeLinecap="round" opacity="0.78" />
+          <path d="M105 132.5 L117 136.5" stroke="#FFFFFF" strokeWidth="2" strokeLinecap="round" opacity="0.9" />
+          <path d="M104 128.5 L116 132.5" stroke="#93C5FD" strokeWidth="1.5" strokeLinecap="round" opacity="0.75" />
 
           {/* Sculpted Arctic Fox Head */}
           <g className="ks-fox-head-group">

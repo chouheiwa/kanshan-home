@@ -4,6 +4,23 @@ import { useId } from "react";
 
 export type KanshanLogoVariant = "badge" | "mark" | "mono";
 
+// Scalable Zhihu Arctic Fox「刘看山」head silhouette (viewBox 0 0 48 48)
+// Designed for razor-sharp readability at 14px/16px (pills, marquee, favicon),
+// 28px/34px (navbars & Studio topbar), and 44px/48px (Login & AuthModal headers).
+const FOX_HEAD_PATH =
+  "M 24 15.8 C 21.4 15.8 19.6 16.3 18.2 17.2 C 16.8 12.2 14.6 8.0 12.6 7.4 C 10.8 7.8 9.4 14.6 10.2 21.6 C 8.2 24.0 7.2 26.8 8.3 29.5 C 9.5 32.4 12.2 34.8 15.8 37.0 C 18.8 38.9 21.3 39.8 24 39.8 C 26.7 39.8 29.2 38.9 32.2 37.0 C 35.8 34.8 38.5 32.4 39.7 29.5 C 40.8 26.8 39.8 24.0 37.8 21.6 C 38.6 14.6 37.2 7.8 35.4 7.4 C 33.4 8.0 31.2 12.2 29.8 17.2 C 28.4 16.3 26.6 15.8 24 15.8 Z";
+
+const LEFT_INNER_EAR_PATH =
+  "M 16.4 17.8 C 15.2 14.2 13.9 11.4 12.9 11.3 C 11.9 11.4 11.6 15.2 12.2 19.6 C 13.6 18.8 15.0 18.2 16.4 17.8 Z";
+
+const RIGHT_INNER_EAR_PATH =
+  "M 31.6 17.8 C 32.8 14.2 34.1 11.4 35.1 11.3 C 36.1 11.4 36.4 15.2 35.8 19.6 C 34.4 18.8 33.0 18.2 31.6 17.8 Z";
+
+const NOSE_PATH =
+  "M 21.6 30.8 C 21.6 29.7 26.4 29.7 26.4 30.8 C 26.4 32.1 24.9 33.3 24.0 33.3 C 23.1 33.3 21.6 32.1 21.6 30.8 Z";
+
+const SMILE_PATH = "M 20.9 34.9 Q 22.45 36.6 24.0 34.9 Q 25.55 36.6 27.1 34.9";
+
 export function KanshanLogo({
   size = 34,
   variant = "badge",
@@ -20,63 +37,23 @@ export function KanshanLogo({
   const uid = useId().replace(/[^a-zA-Z0-9_-]/g, "");
   const bgGradId = `ks-logo-bg-${uid}`;
   const sheenGradId = `ks-logo-sheen-${uid}`;
-  const markGradId = `ks-logo-mark-${uid}`;
-  const ridgeGradId = `ks-logo-ridge-${uid}`;
   const borderGradId = `ks-logo-border-${uid}`;
+  const furGradId = `ks-logo-fur-${uid}`;
+  const earGradId = `ks-logo-ear-${uid}`;
+  const markStrokeGradId = `ks-logo-stroke-${uid}`;
 
   const cls = [
-    "ks-shan-logo",
-    `ks-shan-logo--${variant}`,
+    "ks-kanshan-logo",
+    `ks-kanshan-logo--${variant}`,
     animated ? "is-animated" : "",
     className,
   ]
     .filter(Boolean)
     .join(" ");
 
-  // Iconic architectural geometric 「山」字 mark (crisp at 16px, 24px, 32px, 44px, 64px)
-  // Three balanced beveled peaks standing on a grounded horizontal base beam.
-  const shanPaths = (
-    <g className="ks-shan-peaks">
-      {/* Grounded architectural base beam + symmetrical left/right vertical peaks + tall center peak */}
-      <path
-        d="
-          M 10.5 22.8
-          L 13.6 19.6
-          L 16.4 22.4
-          L 16.4 31.6
-          L 21.1 31.6
-          L 21.1 13.4
-          L 24.0 10.2
-          L 26.9 13.4
-          L 26.9 31.6
-          L 31.6 31.6
-          L 31.6 22.4
-          L 34.4 19.6
-          L 37.5 22.8
-          L 37.5 34.4
-          C 37.5 36.0 36.2 37.2 34.6 37.2
-          L 13.4 37.2
-          C 11.8 37.2 10.5 36.0 10.5 34.4
-          Z
-        "
-        fill={variant === "badge" ? "#FFFFFF" : variant === "mark" ? `url(#${markGradId})` : "currentColor"}
-      />
-      {/* Crisp architectural bevel ridge facet on central peak */}
-      {variant !== "mono" && (
-        <path
-          d="M 24.0 10.2 L 26.9 13.4 L 26.9 31.6 L 24.0 31.6 Z"
-          fill={variant === "badge" ? `url(#${ridgeGradId})` : "rgba(255, 255, 255, 0.24)"}
-        />
-      )}
-      {/* Subtle precision roofline accent notch on left & right shoulders */}
-      {variant === "badge" && (
-        <>
-          <path d="M 13.6 19.6 L 16.4 22.4 L 16.4 31.6 L 14.3 31.6 L 14.3 21.6 Z" fill="rgba(191, 219, 254, 0.34)" />
-          <path d="M 34.4 19.6 L 37.5 22.8 L 37.5 34.4 L 35.1 34.4 L 35.1 22.1 Z" fill="rgba(191, 219, 254, 0.28)" />
-        </>
-      )}
-    </g>
-  );
+  const isBadge = variant === "badge";
+  const isMark = variant === "mark";
+  const isMono = variant === "mono";
 
   return (
     <span
@@ -107,21 +84,26 @@ export function KanshanLogo({
           </radialGradient>
           <linearGradient id={borderGradId} x1="24" y1="1" x2="24" y2="47" gradientUnits="userSpaceOnUse">
             <stop offset="0%" stopColor="#FFFFFF" stopOpacity="0.48" />
-            <stop offset="45%" stopColor="#93C5FD" stopOpacity="0.14" />
+            <stop offset="45%" stopColor="#93C5FD" stopOpacity="0.16" />
             <stop offset="100%" stopColor="#1E3A8A" stopOpacity="0.22" />
           </linearGradient>
-          <linearGradient id={markGradId} x1="10" y1="10" x2="38" y2="38" gradientUnits="userSpaceOnUse">
-            <stop offset="0%" stopColor="#0066FF" />
-            <stop offset="55%" stopColor="#2563EB" />
-            <stop offset="100%" stopColor="#1D4ED8" />
+          <linearGradient id={furGradId} x1="24" y1="8" x2="24" y2="40" gradientUnits="userSpaceOnUse">
+            <stop offset="0%" stopColor="#FFFFFF" />
+            <stop offset="76%" stopColor="#F8FBFF" />
+            <stop offset="100%" stopColor="#E6F0FF" />
           </linearGradient>
-          <linearGradient id={ridgeGradId} x1="24" y1="10" x2="27" y2="32" gradientUnits="userSpaceOnUse">
-            <stop offset="0%" stopColor="#DBEAFE" stopOpacity="0.6" />
-            <stop offset="100%" stopColor="#BFDBFE" stopOpacity="0.2" />
+          <linearGradient id={earGradId} x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stopColor="#60A5FA" stopOpacity={isBadge ? "0.72" : "0.78"} />
+            <stop offset="100%" stopColor="#BFDBFE" stopOpacity="0.96" />
+          </linearGradient>
+          <linearGradient id={markStrokeGradId} x1="10" y1="8" x2="38" y2="40" gradientUnits="userSpaceOnUse">
+            <stop offset="0%" stopColor="#0066FF" />
+            <stop offset="55%" stopColor="#1D4ED8" />
+            <stop offset="100%" stopColor="#1E3A8A" />
           </linearGradient>
         </defs>
 
-        {variant === "badge" && (
+        {isBadge && (
           <>
             <rect x="1" y="1" width="46" height="46" rx="12" fill={`url(#${bgGradId})`} />
             <rect x="1" y="1" width="46" height="46" rx="12" fill={`url(#${sheenGradId})`} />
@@ -129,9 +111,64 @@ export function KanshanLogo({
           </>
         )}
 
-        {shanPaths}
+        <g className="ks-kanshan-fox-mark">
+          {/* Subtle grounded depth under snow-white fox silhouette on Zhihu-Blue badge */}
+          {isBadge && (
+            <path d={FOX_HEAD_PATH} fill="#1E3A8A" fillOpacity="0.22" transform="translate(0 1.3)" />
+          )}
+
+          {/* Crisp snow-white Arctic Fox「刘看山」head & tall pointed ears */}
+          <path
+            d={FOX_HEAD_PATH}
+            fill={isMono ? "none" : `url(#${furGradId})`}
+            stroke={isBadge ? "rgba(30, 58, 138, 0.14)" : isMark ? `url(#${markStrokeGradId})` : "currentColor"}
+            strokeWidth={isBadge ? "0.9" : "2.5"}
+            strokeLinejoin="round"
+          />
+
+          {/* Signature soft ice-blue inner ear triangles */}
+          <path
+            d={LEFT_INNER_EAR_PATH}
+            fill={isMono ? "currentColor" : `url(#${earGradId})`}
+            fillOpacity={isMono ? "0.2" : "1"}
+          />
+          <path
+            d={RIGHT_INNER_EAR_PATH}
+            fill={isMono ? "currentColor" : `url(#${earGradId})`}
+            fillOpacity={isMono ? "0.2" : "1"}
+          />
+
+          {/* Soft Arctic sky cheek blush */}
+          {!isMono && (
+            <>
+              <ellipse cx="14.0" cy="30.6" rx="2.3" ry="1.25" fill="#93C5FD" fillOpacity="0.46" />
+              <ellipse cx="34.0" cy="30.6" rx="2.3" ry="1.25" fill="#93C5FD" fillOpacity="0.46" />
+            </>
+          )}
+
+          {/* Gentle dark-navy eyes with crisp specular catchlights */}
+          <ellipse cx="18.2" cy="26.4" rx="2.15" ry="2.55" fill={isMono ? "currentColor" : "#0F172A"} />
+          <ellipse cx="29.8" cy="26.4" rx="2.15" ry="2.55" fill={isMono ? "currentColor" : "#0F172A"} />
+          {!isMono && (
+            <>
+              <circle cx="17.5" cy="25.4" r="0.8" fill="#FFFFFF" />
+              <circle cx="29.1" cy="25.4" r="0.8" fill="#FFFFFF" />
+            </>
+          )}
+
+          {/* Cute dark-navy button nose + subtle warm smile */}
+          <path d={NOSE_PATH} fill={isMono ? "currentColor" : "#0F172A"} />
+          {!isMono && <ellipse cx="23.3" cy="30.6" rx="0.7" ry="0.38" fill="#FFFFFF" fillOpacity="0.62" />}
+          <path
+            d={SMILE_PATH}
+            stroke={isMono ? "currentColor" : "#1E293B"}
+            strokeWidth="1.5"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
+        </g>
       </svg>
-      {animated && variant === "badge" && <span className="ks-shan-sheen" aria-hidden="true" />}
+      {animated && isBadge && <span className="ks-kanshan-sheen" aria-hidden="true" />}
     </span>
   );
 }

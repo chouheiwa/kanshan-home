@@ -54,7 +54,7 @@ export function Brand({
   animated?: boolean;
 }) {
   return (
-    <a className="brand-mark brand-mark-shan" href={href} aria-label={label}>
+    <a className="brand-mark brand-mark-kanshan" href={href} aria-label={label}>
       <KanshanLogo size={size} variant="badge" animated={animated} />
     </a>
   );

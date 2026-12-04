@@ -139,7 +139,7 @@ const HERO_METRICS: readonly MetricTickerSpec[] = [
 
 const MARQUEE_ITEMS: Record<Lang, readonly string[]> = {
   "zh-Hans": [
-    "山字品牌标识",
+    "刘看山 AI 伴游",
     "AI 对话式造家",
     "第一人称步行漫游",
     "吊顶立体剖面图解",
@@ -149,7 +149,7 @@ const MARQUEE_ITEMS: Record<Lang, readonly string[]> = {
     "佛山工厂拆单直连",
   ],
   "zh-Hant": [
-    "山字品牌標識",
+    "劉看山 AI 伴遊",
     "AI 對話式造家",
     "第一人稱步行漫遊",
     "吊頂立體剖面圖解",
@@ -159,7 +159,7 @@ const MARQUEE_ITEMS: Record<Lang, readonly string[]> = {
     "佛山工廠拆單直連",
   ],
   en: [
-    "Iconic 山 Architectural Mark",
+    "Liu Kanshan AI Companion",
     "5-Turn AI Conversational Design",
     "1.62m First-Person Walkthrough",
     "3D Ceiling Cross-Section Diagrams",
@@ -169,7 +169,7 @@ const MARQUEE_ITEMS: Record<Lang, readonly string[]> = {
     "Foshan Factory CNC Direct Sync",
   ],
   ja: [
-    "「山」建築ブランドマーク",
+    "知乎・劉看山 AI コンパニオン",
     "AI対話式3Dホーム設計",
     "1.62m一人称ウォークスルー",
     "天井立体断面ガイド",
@@ -1026,7 +1026,7 @@ export default function HomesPage() {
                 <div key={dup} className="kh-marquee-group" aria-hidden={dup === 1 || undefined}>
                   {marqueeList.map((item) => (
                     <span key={`${dup}-${item}`} className="kh-marquee-item">
-                      <KanshanLogo size={15} variant="mark" className="kh-marquee-logo" />
+                      <KanshanLogo size={16} variant="mark" className="kh-marquee-logo" />
                       <span>{item}</span>
                     </span>
                   ))}
@@ -1049,7 +1049,7 @@ export default function HomesPage() {
             <div className="kh-section-head">
               <div>
                 <span className="kh-section-eyebrow">
-                  <KanshanLogo size={15} variant="mark" />
+                  <KanshanLogo size={16} variant="mark" />
                   <span>{WORKFLOW_COPY.eyebrow[lang]}</span>
                 </span>
                 <h2 id="workflow-h">{WORKFLOW_COPY.title[lang]}</h2>
