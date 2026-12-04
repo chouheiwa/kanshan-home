@@ -501,7 +501,7 @@ function offlineGlobalFallbackFor(query: string, count: number): GlobalSearchIte
  * 联网成功结果缓存 30 分钟；上游失败写入 5 分钟负向缓存；未配置凭证或网络异常时优雅降级到诚实标注的离线基准话题。
  */
 export async function hotList(limit = 20, opts?: ZhihuApiCallOptions): Promise<HotItem[]> {
-  const clamped = Math.max(1, Math.min(50, Math.round(limit)));
+  const clamped = Math.max(1, Math.min(30, Math.round(limit)));
   const mode = opts?.fetchImpl ? "http" : backend(opts?.env);
   if (mode === "none" || (mode === "cli" && opts?.skipCli)) {
     return OFFLINE_HOT_BENCHMARKS.slice(0, clamped).map((x) => ({ ...x }));
@@ -550,12 +550,17 @@ export async function hotList(limit = 20, opts?: ZhihuApiCallOptions): Promise<H
 export async function zhihuSearch(query: string, count = 10, opts?: ZhihuApiCallOptions): Promise<SearchItem[]> {
   const normalizedQuery = query.trim();
   if (!normalizedQuery) return [];
-  const negKey = `zhihu:neg:zhihu_search:${count}:${normalizedQuery}`;
+  const clamped = Math.max(1, Math.min(10, Math.round(count)));
+  const mode = opts?.fetchImpl ? "http" : backend(opts?.env);
+  if (mode === "none" || (mode === "cli" && opts?.skipCli)) {
+    return [];
+  }
+  const negKey = `zhihu:neg:zhihu_search:${clamped}:${normalizedQuery}`;
   if (!opts?.bypassCache && getNegativeCache(negKey)) {
     return [];
   }
   try {
-    return await withRetry(() => zhihuSearchOnce(normalizedQuery, count, opts));
+    return await withRetry(() => zhihuSearchOnce(normalizedQuery, clamped, opts));
   } catch (e) {
     setNegativeCache(negKey, (e as Error)?.message ?? "zhihu_search_failed");
     throw e;
@@ -704,14 +709,29 @@ async function zhidaOnce(
 
 export type QuestionItem = { Title: string; Url: string };
 
-/** 开放平台「适合回答的问题」（按话题推荐，需要知乎实时授权或本机命令行凭证） */
+/** 开放平台「适合回答的问题」（按话题推荐，需要知乎实时授权或本机命令行凭证；未配置时优雅返回空数组） */
 export async function questionRecommend(query: string, count = 10, opts?: ZhihuApiCallOptions): Promise<QuestionItem[]> {
+  const mode = opts?.fetchImpl ? "http" : backend(opts?.env);
+  if (mode === "none" || (mode === "cli" && opts?.skipCli)) {
+    return [];
+  }
+  const clamped = Math.max(1, Math.min(20, Math.round(count)));
+  const normalizedQuery = query.trim();
   return withRetry(async () => {
-    const mode = opts?.fetchImpl ? "http" : backend(opts?.env);
+    const queryParams: Record<string, string | number> = { Count: clamped };
+    if (normalizedQuery) queryParams.Query = normalizedQuery;
     const env =
       mode === "http"
-        ? await getJson<{ Items: QuestionItem[] }>("/api/v1/user/question_recommendations", { Query: query, Count: count }, opts)
-        : (JSON.parse(await runCli(["question", "recommend", "--query", query, "--count", String(count)], ZHIHU_CLI_TIMEOUT_MS, opts?.env)) as Envelope<{ Items: QuestionItem[] }>);
+        ? await getJson<{ Items: QuestionItem[] }>("/api/v1/user/question_recommendations", queryParams, opts)
+        : (JSON.parse(
+            await runCli(
+              normalizedQuery
+                ? ["question", "recommend", "--query", normalizedQuery, "--count", String(clamped)]
+                : ["question", "recommend", "--count", String(clamped)],
+              ZHIHU_CLI_TIMEOUT_MS,
+              opts?.env,
+            ),
+          ) as Envelope<{ Items: QuestionItem[] }>);
     return unwrap(env, "问题推荐").Items ?? [];
   });
 }

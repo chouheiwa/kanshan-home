@@ -37,15 +37,17 @@ services:
       AI_RENDER_BASE_URL: ${AI_RENDER_BASE_URL:-}
       AI_RENDER_API_KEY: ${AI_RENDER_API_KEY:-}
       AI_RENDER_MODEL: ${AI_RENDER_MODEL:-}
-      # Optional Zhihu Open Platform & OAuth 2.0
+      # Optional Zhihu Open Platform & Hackathon S3 Official OAuth 2.0
       ZHIHU_ACCESS_SECRET: ${ZHIHU_ACCESS_SECRET:-}
       ZHIHU_OAUTH_APP_ID: ${ZHIHU_OAUTH_APP_ID:-}
+      ZHIHU_OAUTH_APP_KEY: ${ZHIHU_OAUTH_APP_KEY:-}
+      ZHIHU_OAUTH_CLIENT_ID: ${ZHIHU_OAUTH_CLIENT_ID:-}
+      ZHIHU_OAUTH_CLIENT_SECRET: ${ZHIHU_OAUTH_CLIENT_SECRET:-}
       ZHIHU_OAUTH_APP_SECRET: ${ZHIHU_OAUTH_APP_SECRET:-}
       ZHIHU_OAUTH_REDIRECT_URI: ${ZHIHU_OAUTH_REDIRECT_URI:-}
-      ZHIHU_OAUTH_AUTHORIZE_URL: ${ZHIHU_OAUTH_AUTHORIZE_URL:-https://www.zhihu.com/oauth/authorize}
-      ZHIHU_OAUTH_TOKEN_URL: ${ZHIHU_OAUTH_TOKEN_URL:-https://www.zhihu.com/oauth/token}
-      ZHIHU_OAUTH_USERINFO_URL: ${ZHIHU_OAUTH_USERINFO_URL:-https://www.zhihu.com/api/v4/me}
-      ZHIHU_OAUTH_SCOPE: ${ZHIHU_OAUTH_SCOPE:-read}
+      ZHIHU_OAUTH_AUTHORIZE_URL: ${ZHIHU_OAUTH_AUTHORIZE_URL:-https://openapi.zhihu.com/authorize}
+      ZHIHU_OAUTH_TOKEN_URL: ${ZHIHU_OAUTH_TOKEN_URL:-https://openapi.zhihu.com/access_token}
+      ZHIHU_OAUTH_USERINFO_URL: ${ZHIHU_OAUTH_USERINFO_URL:-https://openapi.zhihu.com/user}
     volumes:
       - kanshan_data:/app/data
     healthcheck:

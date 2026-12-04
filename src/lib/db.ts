@@ -267,6 +267,14 @@ const MIGRATIONS: ((db: DatabaseSync) => void)[] = [
       CREATE INDEX IF NOT EXISTS anon_quotas_updated ON anon_quotas (updated_at);
     `);
   },
+  // 17：知乎 S3 官方 OAuth 用户画像字段（hash_id、avatar_url、headline）
+  (db) => {
+    const userCols = new Set(db.prepare("PRAGMA table_info(users)").all().map((r) => String(r.name)));
+    if (!userCols.has("zhihu_hash_id")) db.exec("ALTER TABLE users ADD COLUMN zhihu_hash_id TEXT;");
+    if (!userCols.has("avatar_url")) db.exec("ALTER TABLE users ADD COLUMN avatar_url TEXT;");
+    if (!userCols.has("headline")) db.exec("ALTER TABLE users ADD COLUMN headline TEXT;");
+    db.exec("CREATE INDEX IF NOT EXISTS users_zhihu_hash_id ON users (zhihu_hash_id) WHERE zhihu_hash_id IS NOT NULL;");
+  },
 ];
 
 /** 当前数据库版本（迁移的个数） */

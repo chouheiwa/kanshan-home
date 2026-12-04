@@ -13,6 +13,9 @@ export type AuthUser = {
   username: string;
   displayName: string;
   role: "admin" | "owner";
+  avatarUrl?: string;
+  headline?: string;
+  authProvider?: string;
 };
 
 /** 判断是否为评委一键生成的临时隔离体验账号（judge_<8-hex>）。 */
@@ -80,14 +83,22 @@ export function authenticateUser(rawUsername: string, password: string): AuthUse
   ensureDefaultAdmin();
   const username = rawUsername.trim().toLowerCase();
   if (!username || !password) return null;
-  const row = db().prepare("SELECT id, username, password_hash, display_name, role FROM users WHERE username = ?").get(username);
+  const row = db()
+    .prepare("SELECT id, username, password_hash, display_name, role, avatar_url, headline, auth_provider FROM users WHERE username = ?")
+    .get(username);
   if (!row) return null;
   if (!verifyPassword(password, String(row.password_hash))) return null;
+  const avatarUrl = typeof row.avatar_url === "string" && row.avatar_url.trim() ? row.avatar_url.trim() : undefined;
+  const headline = typeof row.headline === "string" && row.headline.trim() ? row.headline.trim() : undefined;
+  const authProvider = typeof row.auth_provider === "string" && row.auth_provider.trim() ? row.auth_provider.trim() : undefined;
   return {
     id: String(row.id),
     username: String(row.username),
     displayName: String(row.display_name),
     role: row.role === "admin" ? "admin" : "owner",
+    ...(avatarUrl ? { avatarUrl } : {}),
+    ...(headline ? { headline } : {}),
+    ...(authProvider ? { authProvider } : {}),
   };
 }
 
@@ -171,17 +182,23 @@ export function resolveAuthToken(token: string | null | undefined): AuthUser | n
   if (!token || !TOKEN_RE.test(token)) return null;
   const now = Date.now();
   const row = db().prepare(
-    `SELECT u.id, u.username, u.display_name, u.role
+    `SELECT u.id, u.username, u.display_name, u.role, u.avatar_url, u.headline, u.auth_provider
      FROM auth_sessions s
      JOIN users u ON u.id = s.user_id
      WHERE s.token = ? AND s.expires_at > ?`,
   ).get(token, now);
   if (!row) return null;
+  const avatarUrl = typeof row.avatar_url === "string" && row.avatar_url.trim() ? row.avatar_url.trim() : undefined;
+  const headline = typeof row.headline === "string" && row.headline.trim() ? row.headline.trim() : undefined;
+  const authProvider = typeof row.auth_provider === "string" && row.auth_provider.trim() ? row.auth_provider.trim() : undefined;
   return {
     id: String(row.id),
     username: String(row.username),
     displayName: String(row.display_name),
     role: row.role === "admin" ? "admin" : "owner",
+    ...(avatarUrl ? { avatarUrl } : {}),
+    ...(headline ? { headline } : {}),
+    ...(authProvider ? { authProvider } : {}),
   };
 }
 
@@ -210,7 +227,7 @@ export function deleteAuthSession(token: string | null | undefined): void {
   db().prepare("DELETE FROM auth_sessions WHERE token = ?").run(token);
 }
 
-function isHttpsRequest(req?: Request): boolean {
+export function isHttpsRequest(req?: Request): boolean {
   if (!req) return false;
   const proto = req.headers.get("x-forwarded-proto")?.split(",")[0]?.trim().toLowerCase();
   if (proto === "https") return true;
@@ -222,11 +239,11 @@ function isHttpsRequest(req?: Request): boolean {
   }
 }
 
-function secureCookieFlag(req?: Request): string {
-  const override = process.env.AUTH_COOKIE_SECURE?.trim().toLowerCase();
+export function secureCookieFlag(req?: Request, env: Record<string, string | undefined> = process.env): string {
+  const override = env.AUTH_COOKIE_SECURE?.trim().toLowerCase();
   if (override === "1" || override === "true") return "; Secure";
   if (override === "0" || override === "false") return "";
-  return process.env.NODE_ENV === "production" && isHttpsRequest(req) ? "; Secure" : "";
+  return env.NODE_ENV === "production" && isHttpsRequest(req) ? "; Secure" : "";
 }
 
 export function withAuthCookie(res: Response, token: string, remember: boolean, req?: Request): Response {

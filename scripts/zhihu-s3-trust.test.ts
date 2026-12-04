@@ -54,12 +54,11 @@ import type { ComplianceIssue } from "../src/lib/home/types";
 
 const CONFIGURED_ENV: Record<string, string | undefined> = {
   ZHIHU_OAUTH_APP_ID: "zhihu_app_s3_demo",
-  ZHIHU_OAUTH_APP_SECRET: "super_secret_do_not_leak_999",
+  ZHIHU_OAUTH_APP_KEY: "super_secret_do_not_leak_999",
   ZHIHU_OAUTH_REDIRECT_URI: "https://kanshan.example.com/api/auth/zhihu/callback",
-  ZHIHU_OAUTH_AUTHORIZE_URL: "https://www.zhihu.com/oauth/authorize",
-  ZHIHU_OAUTH_TOKEN_URL: "https://www.zhihu.com/oauth/token",
-  ZHIHU_OAUTH_USERINFO_URL: "https://www.zhihu.com/api/v4/me",
-  ZHIHU_OAUTH_SCOPE: "read",
+  ZHIHU_OAUTH_AUTHORIZE_URL: "https://openapi.zhihu.com/authorize",
+  ZHIHU_OAUTH_TOKEN_URL: "https://openapi.zhihu.com/access_token",
+  ZHIHU_OAUTH_USERINFO_URL: "https://openapi.zhihu.com/user",
 };
 
 test("Zhihu OAuth adapter: config detection, status non-leakage & unconfigured graceful fallback", async () => {
@@ -67,7 +66,7 @@ test("Zhihu OAuth adapter: config detection, status non-leakage & unconfigured g
   assert.equal(emptyStatus.configured, false);
   assert.deepEqual(emptyStatus.missingEnv, [
     "ZHIHU_OAUTH_APP_ID",
-    "ZHIHU_OAUTH_APP_SECRET",
+    "ZHIHU_OAUTH_APP_KEY",
     "ZHIHU_OAUTH_REDIRECT_URI",
   ]);
   assert.equal(emptyStatus.redirectUriConfigured, false);
@@ -77,20 +76,21 @@ test("Zhihu OAuth adapter: config detection, status non-leakage & unconfigured g
   assert.equal(okStatus.configured, true);
   assert.deepEqual(okStatus.missingEnv, []);
   assert.equal(okStatus.redirectUriConfigured, true);
-  assert.equal(okStatus.authorizeBase, "https://www.zhihu.com/oauth/authorize");
-  assert.ok(!JSON.stringify(okStatus).includes(CONFIGURED_ENV.ZHIHU_OAUTH_APP_SECRET!), "status must never leak secret");
+  assert.equal(okStatus.redirectUri, CONFIGURED_ENV.ZHIHU_OAUTH_REDIRECT_URI);
+  assert.equal(okStatus.authorizeBase, "https://openapi.zhihu.com/authorize");
+  assert.ok(!JSON.stringify(okStatus).includes(CONFIGURED_ENV.ZHIHU_OAUTH_APP_KEY!), "status must never leak appKey");
 
   // Route handler /api/auth/zhihu/status never leaks secret even when env is set
-  const prevSecret = process.env.ZHIHU_OAUTH_APP_SECRET;
-  process.env.ZHIHU_OAUTH_APP_SECRET = "route_secret_should_never_appear";
+  const prevKey = process.env.ZHIHU_OAUTH_APP_KEY;
+  process.env.ZHIHU_OAUTH_APP_KEY = "route_secret_should_never_appear";
   try {
     const res = await zhihuStatusGET();
     assert.equal(res.status, 200);
     const text = await res.text();
     assert.ok(!text.includes("route_secret_should_never_appear"));
   } finally {
-    if (prevSecret === undefined) delete process.env.ZHIHU_OAUTH_APP_SECRET;
-    else process.env.ZHIHU_OAUTH_APP_SECRET = prevSecret;
+    if (prevKey === undefined) delete process.env.ZHIHU_OAUTH_APP_KEY;
+    else process.env.ZHIHU_OAUTH_APP_KEY = prevKey;
   }
 
   // Unconfigured /start: HTML redirect vs JSON 503
@@ -120,11 +120,10 @@ test("Zhihu OAuth adapter: authorize URL generation, exact redirect_uri check & 
   });
   assert.equal(built.nextPath, "/", "open redirect must be normalized to /");
   const u = new URL(built.url);
-  assert.equal(u.origin + u.pathname, "https://www.zhihu.com/oauth/authorize");
-  assert.equal(u.searchParams.get("client_id"), "zhihu_app_s3_demo");
+  assert.equal(u.origin + u.pathname, "https://openapi.zhihu.com/authorize");
+  assert.equal(u.searchParams.get("app_id"), "zhihu_app_s3_demo");
   assert.equal(u.searchParams.get("redirect_uri"), "https://kanshan.example.com/api/auth/zhihu/callback");
   assert.equal(u.searchParams.get("response_type"), "code");
-  assert.equal(u.searchParams.get("scope"), "read");
   assert.equal(u.searchParams.get("state"), state);
 
   assert.throws(
@@ -179,9 +178,9 @@ test("Zhihu OAuth adapter: start -> state validation -> mocked token & profile e
       assert.equal(init?.method, "POST");
       const bodyStr = String(init?.body ?? "");
       assert.ok(bodyStr.includes("code=auth_code_777"));
-      assert.ok(bodyStr.includes("client_id=zhihu_app_s3_demo"));
-      assert.ok(bodyStr.includes("client_secret=super_secret_do_not_leak_999"));
-      return new Response(JSON.stringify({ access_token: "zh_tok_xyz", token_type: "Bearer", expires_in: 7200 }), {
+      assert.ok(bodyStr.includes("app_id=zhihu_app_s3_demo"));
+      assert.ok(bodyStr.includes("app_key=super_secret_do_not_leak_999"));
+      return new Response(JSON.stringify({ code: 20000, access_token: "zh_tok_xyz", token_type: "Bearer", expires_in: 7200 }), {
         status: 200,
         headers: { "Content-Type": "application/json" },
       });

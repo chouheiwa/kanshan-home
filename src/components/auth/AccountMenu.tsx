@@ -21,6 +21,7 @@ export function AccountMenu({
   const { user, isJudge, factory, loading, logout, openAuthModal } = useAuth();
   const [nextPath, setNextPath] = useState("/");
   const [busy, setBusy] = useState(false);
+  const [avatarFailed, setAvatarFailed] = useState(false);
 
   useEffect(() => {
     try {
@@ -29,6 +30,10 @@ export function AccountMenu({
       setNextPath("/");
     }
   }, []);
+
+  useEffect(() => {
+    setAvatarFailed(false);
+  }, [user?.avatarUrl]);
 
   if (loading) return null;
 
@@ -65,6 +70,15 @@ export function AccountMenu({
     );
   }
 
+  const hasValidAvatar = Boolean(user.avatarUrl && /^https?:\/\//i.test(user.avatarUrl) && !avatarFailed);
+  const labelText =
+    user.authProvider === "zhihu" || !compact
+      ? user.displayName || user.username
+      : user.username;
+  const labelTitle = user.headline
+    ? `${user.displayName || user.username} · ${user.headline}`
+    : user.displayName || user.username;
+
   return (
     <div className={`account-menu-wrap${compact ? " compact" : ""}`} data-testid="account-menu">
       {factory && !compact && (
@@ -73,11 +87,23 @@ export function AccountMenu({
         </a>
       )}
       <div className={`auth-pill${compact ? " compact" : ""}`}>
-        <span className="auth-avatar" aria-hidden="true">
-          {(user.displayName || user.username).slice(0, 1).toUpperCase()}
-        </span>
-        <span className="small account-user-label" title={user.username}>
-          {compact ? user.username : user.displayName || user.username}
+        {hasValidAvatar ? (
+          // eslint-disable-next-line @next/next/no-img-element
+          <img
+            src={user.avatarUrl}
+            alt=""
+            className="auth-avatar auth-avatar-img"
+            referrerPolicy="no-referrer"
+            onError={() => setAvatarFailed(true)}
+            data-testid="account-avatar-img"
+          />
+        ) : (
+          <span className="auth-avatar" aria-hidden="true">
+            {(user.displayName || user.username).slice(0, 1).toUpperCase()}
+          </span>
+        )}
+        <span className="small account-user-label" title={labelTitle}>
+          {labelText}
         </span>
         {isJudge && (
           <a

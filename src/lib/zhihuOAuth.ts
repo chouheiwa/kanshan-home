@@ -1,9 +1,10 @@
-// 知乎 OAuth 2.0 适配层（环境变量驱动，零硬编码密钥，支持单测注入 fetchImpl）。
-// 兼容当前 Migration v13 的 users 表，也自动兼容未来合入 zhihu_uid 列后的表结构。
+// 知乎黑客松 S3 官方 OAuth 2.0 适配层（严格对齐 openapi.zhihu.com 官方规范与实测协议偏差）。
+// 零硬编码密钥，支持单测注入 fetchImpl；兼容 Migration v13/v14/v17 users 表结构。
 import crypto from "node:crypto";
 import {
   createAuthSession,
   hashPassword,
+  isHttpsRequest,
   isJudgeUser,
   resolveAuthSession,
   safeNextPath,
@@ -14,15 +15,19 @@ import { db } from "./db";
 import { claimAnonymousHomesForUser, migrateJudgeHomesToUser } from "./home/store";
 import { readSessionId } from "./session";
 
-export const ZHIHU_STATE_COOKIE = "kanshan_zhihu_state";
+export const ZHIHU_INTENT_COOKIE = "kanshan_zhihu_oauth_intent";
+/** Backwards-compatible alias for ZHIHU_INTENT_COOKIE. */
+export const ZHIHU_STATE_COOKIE = ZHIHU_INTENT_COOKIE;
 export const ZHIHU_STATE_TTL_SEC = 600; // 10 minutes
-export const DEFAULT_ZHIHU_AUTHORIZE_URL = "https://www.zhihu.com/oauth/authorize";
-export const DEFAULT_ZHIHU_TOKEN_URL = "https://www.zhihu.com/oauth/token";
-export const DEFAULT_ZHIHU_USERINFO_URL = "https://www.zhihu.com/api/v4/me";
-export const DEFAULT_ZHIHU_SCOPE = "read";
+export const DEFAULT_ZHIHU_AUTHORIZE_URL = "https://openapi.zhihu.com/authorize";
+export const DEFAULT_ZHIHU_TOKEN_URL = "https://openapi.zhihu.com/access_token";
+export const DEFAULT_ZHIHU_USERINFO_URL = "https://openapi.zhihu.com/user";
+export const DEFAULT_ZHIHU_SCOPE = "";
 
 export type ZhihuOAuthConfig = {
   appId: string;
+  appKey: string;
+  /** Backwards-compatible alias for appKey. */
   appSecret: string;
   redirectUri: string;
   authorizeUrl: string;
@@ -35,6 +40,7 @@ export type ZhihuOAuthStatus = {
   configured: boolean;
   missingEnv: string[];
   authorizeBase: string;
+  redirectUri: string;
   redirectUriConfigured: boolean;
 };
 
@@ -47,18 +53,33 @@ export type ZhihuTokenResponse = {
 };
 
 export type ZhihuUserProfile = {
+  /** Lossless int64 string uid (or hash_id fallback if uid absent). */
   uid: string;
+  hashId?: string;
   urlToken?: string;
+  fullname: string;
+  /** Backwards-compatible alias for fullname. */
   name: string;
+  gender?: string;
   headline?: string;
+  description?: string;
+  avatarPath?: string;
+  /** Backwards-compatible alias for avatarPath. */
   avatarUrl?: string;
+  profileUrl?: string;
 };
 
-export type ZhihuStatePayload = {
+export type ZhihuIntentPayload = {
+  nonce: string;
+  /** Backwards-compatible alias for nonce. */
   state: string;
   next: string;
+  issuedAt: number;
   exp: number;
 };
+
+/** Backwards-compatible alias for ZhihuIntentPayload. */
+export type ZhihuStatePayload = ZhihuIntentPayload;
 
 function isValidHttpUrl(raw: string): boolean {
   if (!raw) return false;
@@ -70,13 +91,40 @@ function isValidHttpUrl(raw: string): boolean {
   }
 }
 
+function sanitizeAvatarUrl(raw: unknown): string | undefined {
+  if (typeof raw !== "string") return undefined;
+  const trimmed = raw.trim();
+  if (!trimmed) return undefined;
+  try {
+    const u = new URL(trimmed);
+    if (u.protocol === "https:" || u.protocol === "http:") {
+      return u.toString();
+    }
+  } catch {
+    // ignore malformed avatar URL
+  }
+  return undefined;
+}
+
 export type EnvMap = Record<string, string | undefined>;
 
 export function getZhihuOAuthConfig(env: EnvMap = process.env): ZhihuOAuthConfig {
+  const appId = (env.ZHIHU_OAUTH_APP_ID || env.ZHIHU_OAUTH_CLIENT_ID || "").trim();
+  const appKey = (
+    env.ZHIHU_OAUTH_APP_KEY ||
+    env.ZHIHU_OAUTH_CLIENT_SECRET ||
+    env.ZHIHU_OAUTH_APP_SECRET ||
+    ""
+  ).trim();
+  const explicitRedirect = (env.ZHIHU_OAUTH_REDIRECT_URI ?? "").trim();
+  const siteUrl = (env.NEXT_PUBLIC_SITE_URL ?? "").trim().replace(/\/$/, "");
+  const redirectUri = explicitRedirect || (siteUrl ? `${siteUrl}/api/auth/zhihu/callback` : "");
+
   return {
-    appId: (env.ZHIHU_OAUTH_APP_ID ?? env.ZHIHU_OAUTH_CLIENT_ID ?? "").trim(),
-    appSecret: (env.ZHIHU_OAUTH_APP_SECRET ?? env.ZHIHU_OAUTH_CLIENT_SECRET ?? "").trim(),
-    redirectUri: (env.ZHIHU_OAUTH_REDIRECT_URI ?? "").trim(),
+    appId,
+    appKey,
+    appSecret: appKey,
+    redirectUri,
     authorizeUrl: (env.ZHIHU_OAUTH_AUTHORIZE_URL ?? "").trim() || DEFAULT_ZHIHU_AUTHORIZE_URL,
     tokenUrl: (env.ZHIHU_OAUTH_TOKEN_URL ?? "").trim() || DEFAULT_ZHIHU_TOKEN_URL,
     userinfoUrl: (env.ZHIHU_OAUTH_USERINFO_URL ?? "").trim() || DEFAULT_ZHIHU_USERINFO_URL,
@@ -84,12 +132,12 @@ export function getZhihuOAuthConfig(env: EnvMap = process.env): ZhihuOAuthConfig
   };
 }
 
-/** 对外暴露的配置健康状态：绝不泄露 appSecret 或敏感凭证。 */
+/** 对外暴露的配置健康状态：绝不泄露 appKey、appSecret 或 ZHIHU_ACCESS_SECRET。 */
 export function getZhihuOAuthStatus(env: EnvMap = process.env): ZhihuOAuthStatus {
   const cfg = getZhihuOAuthConfig(env);
   const missingEnv: string[] = [];
   if (!cfg.appId) missingEnv.push("ZHIHU_OAUTH_APP_ID");
-  if (!cfg.appSecret) missingEnv.push("ZHIHU_OAUTH_APP_SECRET");
+  if (!cfg.appKey) missingEnv.push("ZHIHU_OAUTH_APP_KEY");
   if (!cfg.redirectUri) missingEnv.push("ZHIHU_OAUTH_REDIRECT_URI");
   const redirectUriConfigured = isValidHttpUrl(cfg.redirectUri);
   let authorizeBase = DEFAULT_ZHIHU_AUTHORIZE_URL;
@@ -103,6 +151,7 @@ export function getZhihuOAuthStatus(env: EnvMap = process.env): ZhihuOAuthStatus
     configured: missingEnv.length === 0 && redirectUriConfigured && isValidHttpUrl(cfg.authorizeUrl),
     missingEnv,
     authorizeBase,
+    redirectUri: redirectUriConfigured ? cfg.redirectUri : "",
     redirectUriConfigured,
   };
 }
@@ -127,8 +176,13 @@ export function sanitizeNextPath(next: string | null | undefined): string {
   }
 }
 
+/**
+ * 构造知乎官方 S3 授权页面 URL：
+ * `https://openapi.zhihu.com/authorize?redirect_uri={encoded}&app_id={app_id}&response_type=code`
+ * 若传入 16+ 位密码学随机数 state，一并附带以支持平台未来回传 state 时严格核验。
+ */
 export function buildZhihuAuthorizeUrl(
-  state: string,
+  state?: string,
   nextPath?: string | null,
   opts?: { expectedRedirectUri?: string; env?: EnvMap },
 ): { url: string; nextPath: string } {
@@ -138,7 +192,7 @@ export function buildZhihuAuthorizeUrl(
   if (!status.configured) {
     throw new Error(`Zhihu OAuth is not configured (missing: ${status.missingEnv.join(", ") || "invalid redirect URI"})`);
   }
-  if (!state || state.trim().length < 16) {
+  if (state !== undefined && state.trim().length < 16) {
     throw new Error("OAuth state must be a cryptographic nonce of at least 16 characters.");
   }
   if (opts?.expectedRedirectUri !== undefined && opts.expectedRedirectUri !== cfg.redirectUri) {
@@ -146,23 +200,29 @@ export function buildZhihuAuthorizeUrl(
   }
   const safeNext = sanitizeNextPath(nextPath);
   const url = new URL(cfg.authorizeUrl);
-  url.searchParams.set("client_id", cfg.appId);
-  url.searchParams.set("response_type", "code");
   url.searchParams.set("redirect_uri", cfg.redirectUri);
-  url.searchParams.set("scope", cfg.scope);
-  url.searchParams.set("state", state);
+  url.searchParams.set("app_id", cfg.appId);
+  url.searchParams.set("response_type", "code");
+  if (cfg.scope) {
+    url.searchParams.set("scope", cfg.scope);
+  }
+  if (state !== undefined) {
+    url.searchParams.set("state", state.trim());
+  }
   return { url: url.toString(), nextPath: safeNext };
 }
 
-export function encodeZhihuStateCookie(
-  state: string,
+export function encodeZhihuIntentCookie(
+  nonce: string,
   nextPath: string,
   now = Date.now(),
   env: EnvMap = process.env,
 ): string {
-  const payload: ZhihuStatePayload = {
-    state,
+  const payload: ZhihuIntentPayload = {
+    nonce,
+    state: nonce,
     next: sanitizeNextPath(nextPath),
+    issuedAt: now,
     exp: now + ZHIHU_STATE_TTL_SEC * 1000,
   };
   const payloadB64 = Buffer.from(JSON.stringify(payload), "utf8").toString("base64url");
@@ -170,11 +230,14 @@ export function encodeZhihuStateCookie(
   return `${payloadB64}.${sigB64}`;
 }
 
-export function decodeZhihuStateCookie(
+/** Backwards-compatible alias for encodeZhihuIntentCookie. */
+export const encodeZhihuStateCookie = encodeZhihuIntentCookie;
+
+export function decodeZhihuIntentCookie(
   raw: string | null | undefined,
   now = Date.now(),
   env: EnvMap = process.env,
-): ZhihuStatePayload | null {
+): ZhihuIntentPayload | null {
   if (!raw) return null;
   const dot = raw.indexOf(".");
   if (dot <= 0 || dot !== raw.lastIndexOf(".")) return null;
@@ -183,24 +246,44 @@ export function decodeZhihuStateCookie(
   if (!payloadB64 || !sigB64) return null;
   if (!verifyZhihuStateSignature(payloadB64, sigB64, env)) return null;
   try {
-    const parsed = JSON.parse(Buffer.from(payloadB64, "base64url").toString("utf8")) as Partial<ZhihuStatePayload>;
-    if (
-      typeof parsed.state !== "string" ||
-      parsed.state.length < 16 ||
-      typeof parsed.exp !== "number" ||
-      parsed.exp <= now
-    ) {
+    const parsed = JSON.parse(Buffer.from(payloadB64, "base64url").toString("utf8")) as Partial<ZhihuIntentPayload>;
+    const nonce =
+      typeof parsed.nonce === "string" && parsed.nonce.length >= 16
+        ? parsed.nonce
+        : typeof parsed.state === "string" && parsed.state.length >= 16
+          ? parsed.state
+          : "";
+    if (!nonce) return null;
+
+    const ttlMs = ZHIHU_STATE_TTL_SEC * 1000;
+    const hasIssuedAt = typeof parsed.issuedAt === "number" && Number.isFinite(parsed.issuedAt);
+    const hasExp = typeof parsed.exp === "number" && Number.isFinite(parsed.exp);
+    if (!hasIssuedAt && !hasExp) return null;
+
+    if (hasIssuedAt) {
+      if (parsed.issuedAt! > now + 5_000) return null;
+      if (now - parsed.issuedAt! >= ttlMs) return null;
+    }
+    if (hasExp && parsed.exp! <= now) {
       return null;
     }
+
+    const issuedAt = hasIssuedAt ? parsed.issuedAt! : parsed.exp! - ttlMs;
+    const exp = hasExp ? parsed.exp! : issuedAt + ttlMs;
     return {
-      state: parsed.state,
+      nonce,
+      state: nonce,
       next: sanitizeNextPath(parsed.next),
-      exp: parsed.exp,
+      issuedAt,
+      exp,
     };
   } catch {
     return null;
   }
 }
+
+/** Backwards-compatible alias for decodeZhihuIntentCookie. */
+export const decodeZhihuStateCookie = decodeZhihuIntentCookie;
 
 const FALLBACK_SECRET_KEY = "zhihu_oauth_fallback_secret";
 let cachedFallbackSecret: string | null = null;
@@ -248,10 +331,11 @@ export function getPersistedOAuthFallbackSecret(): string {
 
 function stateSigningSecret(env: EnvMap = process.env): string {
   const explicit = (
-    env.ZHIHU_OAUTH_STATE_SECRET ??
-    env.AUTH_SESSION_SECRET ??
-    env.ZHIHU_OAUTH_APP_SECRET ??
-    env.ZHIHU_OAUTH_CLIENT_SECRET ??
+    env.ZHIHU_OAUTH_STATE_SECRET ||
+    env.AUTH_SESSION_SECRET ||
+    env.ZHIHU_OAUTH_APP_KEY ||
+    env.ZHIHU_OAUTH_CLIENT_SECRET ||
+    env.ZHIHU_OAUTH_APP_SECRET ||
     ""
   ).trim();
   return explicit || getPersistedOAuthFallbackSecret();
@@ -296,15 +380,42 @@ export function readCookieFromHeader(cookieHeader: string | null | undefined, na
   return null;
 }
 
-export function zhihuStateSetCookie(state: string, nextPath: string, env: EnvMap = process.env): string {
-  const val = encodeZhihuStateCookie(state, nextPath, Date.now(), env);
-  return `${ZHIHU_STATE_COOKIE}=${val}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${ZHIHU_STATE_TTL_SEC}`;
+function intentSecureFlag(req?: Request, env: EnvMap = process.env): string {
+  const override = env.AUTH_COOKIE_SECURE?.trim().toLowerCase();
+  if (override === "1" || override === "true") return "; Secure";
+  if (override === "0" || override === "false") return "";
+  return isHttpsRequest(req) ? "; Secure" : "";
 }
 
-export function clearZhihuStateSetCookie(): string {
-  return `${ZHIHU_STATE_COOKIE}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0`;
+export function zhihuIntentSetCookie(
+  nonce: string,
+  nextPath: string,
+  env: EnvMap = process.env,
+  req?: Request,
+): string {
+  const val = encodeZhihuIntentCookie(nonce, nextPath, Date.now(), env);
+  const secure = intentSecureFlag(req, env);
+  return `${ZHIHU_INTENT_COOKIE}=${val}; Path=/; HttpOnly; SameSite=Lax${secure}; Max-Age=${ZHIHU_STATE_TTL_SEC}`;
 }
 
+/** Backwards-compatible alias for zhihuIntentSetCookie. */
+export const zhihuStateSetCookie = zhihuIntentSetCookie;
+
+export function clearZhihuIntentSetCookie(req?: Request, env: EnvMap = process.env): string {
+  const secure = intentSecureFlag(req, env);
+  return `${ZHIHU_INTENT_COOKIE}=; Path=/; HttpOnly; SameSite=Lax${secure}; Max-Age=0`;
+}
+
+/** Backwards-compatible alias for clearZhihuIntentSetCookie. */
+export const clearZhihuStateSetCookie = clearZhihuIntentSetCookie;
+
+/**
+ * 换取知乎 OAuth Access Token：
+ * - POST https://openapi.zhihu.com/access_token
+ * - Content-Type: application/x-www-form-urlencoded
+ * - 表单字段：app_id、app_key、grant_type=authorization_code、redirect_uri、code
+ * - 实测协议偏差 #3：code=20000 表示成功，优先检查 access_token 是否存在！
+ */
 export async function exchangeZhihuCodeForToken(
   code: string,
   fetchImpl: typeof fetch = fetch,
@@ -319,11 +430,11 @@ export async function exchangeZhihuCodeForToken(
     throw new Error("Authorization code is required.");
   }
   const body = new URLSearchParams({
+    app_id: cfg.appId,
+    app_key: cfg.appKey,
     grant_type: "authorization_code",
-    code: cleanCode,
-    client_id: cfg.appId,
-    client_secret: cfg.appSecret,
     redirect_uri: cfg.redirectUri,
+    code: cleanCode,
   });
   const res = await fetchImpl(cfg.tokenUrl, {
     method: "POST",
@@ -336,21 +447,192 @@ export async function exchangeZhihuCodeForToken(
   if (!res.ok) {
     throw new Error(`Zhihu token exchange failed (HTTP ${res.status}).`);
   }
-  const raw = (await res.json()) as Record<string, unknown>;
-  const data = (raw.data && typeof raw.data === "object" ? raw.data : raw) as Record<string, unknown>;
-  const accessToken = typeof data.access_token === "string" ? data.access_token.trim() : "";
-  if (!accessToken) {
-    throw new Error("Zhihu token response missing access_token.");
+  let raw: Record<string, unknown>;
+  try {
+    const parsed = await res.json();
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+      throw new Error("non-object token payload");
+    }
+    raw = parsed as Record<string, unknown>;
+  } catch {
+    throw new Error("Zhihu token response is not valid JSON.");
   }
+
+  const nestedData =
+    raw.data && typeof raw.data === "object" && !Array.isArray(raw.data)
+      ? (raw.data as Record<string, unknown>)
+      : null;
+  const data = nestedData ?? raw;
+
+  // Deviation #3: check access_token FIRST; code: 20000 is SUCCESS on live Zhihu!
+  const accessToken =
+    typeof data.access_token === "string" && data.access_token.trim()
+      ? data.access_token.trim()
+      : typeof raw.access_token === "string" && raw.access_token.trim()
+        ? raw.access_token.trim()
+        : "";
+
+  if (!accessToken) {
+    const errCode = raw.code ?? data.code;
+    throw new Error(
+      errCode !== undefined
+        ? `Zhihu token response missing access_token (code ${String(errCode)}).`
+        : "Zhihu token response missing access_token.",
+    );
+  }
+
+  const tokenType =
+    typeof data.token_type === "string"
+      ? data.token_type
+      : typeof raw.token_type === "string"
+        ? raw.token_type
+        : undefined;
+  const expiresInRaw = data.expires_in ?? raw.expires_in;
+  const expiresIn =
+    typeof expiresInRaw === "number" && Number.isFinite(expiresInRaw)
+      ? expiresInRaw
+      : typeof expiresInRaw === "string" && /^\d+$/.test(expiresInRaw)
+        ? Number(expiresInRaw)
+        : undefined;
+  const scope =
+    typeof data.scope === "string" ? data.scope : typeof raw.scope === "string" ? raw.scope : undefined;
+  const openId =
+    typeof data.openid === "string"
+      ? data.openid
+      : typeof data.open_id === "string"
+        ? data.open_id
+        : undefined;
+
   return {
     accessToken,
-    tokenType: typeof data.token_type === "string" ? data.token_type : undefined,
-    expiresIn: typeof data.expires_in === "number" ? data.expires_in : undefined,
-    scope: typeof data.scope === "string" ? data.scope : undefined,
-    openId: typeof data.openid === "string" ? data.openid : typeof data.open_id === "string" ? data.open_id : undefined,
+    tokenType,
+    expiresIn,
+    scope,
+    openId,
   };
 }
 
+/**
+ * 在 JSON.parse 之前将原始响应文本中的 int64 数字型 "uid"（如 969570047710216203）无损转为字符串，
+ * 避免 JavaScript IEEE-754 Number 超过 MAX_SAFE_INTEGER 后末尾精度丢失。
+ * 正则按 JSON 字符串字面量完整跳过字符串值，不会误伤 description/headline 内的文本内容。
+ */
+export function preserveInt64UidInJson(rawText: string): string {
+  return rawText.replace(
+    /"(?:\\.|[^"\\])*"(?:\s*:\s*(-?\d+)(?=\s*[,}\]]))?/g,
+    (match, numLiteral: string | undefined) => {
+      if (numLiteral === undefined) return match;
+      const keyMatch = match.match(/^"([^"]+)"\s*:/);
+      if (keyMatch && keyMatch[1] === "uid") {
+        return `"uid":"${numLiteral}"`;
+      }
+      return match;
+    },
+  );
+}
+
+function isZhihuSuccessCode(code: unknown): boolean {
+  if (code === undefined || code === null) return true;
+  return code === 20000 || code === 0 || code === "20000" || code === "0";
+}
+
+/**
+ * 解析 GET https://openapi.zhihu.com/user 原始响应文本：
+ * - 无损提取 int64 uid 字符串；
+ * - 接受 code === 20000（或 0 / 缺失），拒绝 HTTP 200 错误体（如 {"code":404,"data":"User don't exist"}）；
+ * - 拒绝同时缺失 uid 与 hash_id 的无效响应。
+ */
+export function parseZhihuUserProfileRaw(rawText: string): ZhihuUserProfile {
+  const losslessText = preserveInt64UidInJson(rawText);
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(losslessText);
+  } catch {
+    throw new Error("Zhihu userinfo response is not valid JSON.");
+  }
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+    throw new Error("Zhihu userinfo response must be a JSON object.");
+  }
+  const raw = parsed as Record<string, unknown>;
+
+  if (!isZhihuSuccessCode(raw.code)) {
+    throw new Error(`Zhihu userinfo returned error code ${String(raw.code)}.`);
+  }
+  if (raw.error) {
+    throw new Error("Zhihu userinfo returned an error payload.");
+  }
+
+  const nestedData =
+    raw.data && typeof raw.data === "object" && !Array.isArray(raw.data)
+      ? (raw.data as Record<string, unknown>)
+      : null;
+  const data = nestedData ?? raw;
+
+  if (!isZhihuSuccessCode(data.code)) {
+    throw new Error(`Zhihu userinfo data returned error code ${String(data.code)}.`);
+  }
+
+  if (
+    data.is_realname === false ||
+    data.realname_verified === false ||
+    data.phone_verified === false ||
+    data.is_verified_phone === false
+  ) {
+    throw new Error("Zhihu account_unverified: real-name or phone verification required.");
+  }
+
+  const uidCandidate = data.uid ?? data.id;
+  const uidStr =
+    uidCandidate !== undefined && uidCandidate !== null && String(uidCandidate).trim()
+      ? String(uidCandidate).trim()
+      : "";
+  const hashId = typeof data.hash_id === "string" && data.hash_id.trim() ? data.hash_id.trim() : undefined;
+
+  if (!uidStr && !hashId) {
+    throw new Error("Zhihu profile response missing user identifier (uid / hash_id).");
+  }
+
+  const canonicalUid = uidStr || hashId!;
+  const urlToken = typeof data.url_token === "string" && data.url_token.trim() ? data.url_token.trim() : undefined;
+  const fullname = (
+    (typeof data.fullname === "string" && data.fullname.trim()) ||
+    (typeof data.name === "string" && data.name.trim()) ||
+    (typeof data.nickname === "string" && data.nickname.trim()) ||
+    urlToken ||
+    `知乎用户 ${canonicalUid.slice(0, 8)}`
+  ).slice(0, 40);
+
+  const avatarPath = sanitizeAvatarUrl(data.avatar_path) ?? sanitizeAvatarUrl(data.avatar_url);
+  const headline =
+    typeof data.headline === "string" && data.headline.trim()
+      ? data.headline.trim().slice(0, 120)
+      : undefined;
+  const description =
+    typeof data.description === "string" && data.description.trim()
+      ? data.description.trim().slice(0, 400)
+      : undefined;
+  const gender = typeof data.gender === "string" && data.gender.trim() ? data.gender.trim() : undefined;
+  const profileUrl = sanitizeAvatarUrl(data.url);
+
+  return {
+    uid: canonicalUid,
+    ...(hashId ? { hashId } : {}),
+    ...(urlToken ? { urlToken } : {}),
+    fullname,
+    name: fullname,
+    ...(gender ? { gender } : {}),
+    ...(headline ? { headline } : {}),
+    ...(description ? { description } : {}),
+    ...(avatarPath ? { avatarPath, avatarUrl: avatarPath } : {}),
+    ...(profileUrl ? { profileUrl } : {}),
+  };
+}
+
+/**
+ * 获取当前授权知乎用户基础信息：
+ * - GET https://openapi.zhihu.com/user
+ * - 仅传 Authorization: Bearer <access_token>（无需 ZHIHU_ACCESS_SECRET）
+ */
 export async function fetchZhihuUserProfile(
   accessToken: string,
   fetchImpl: typeof fetch = fetch,
@@ -371,34 +653,8 @@ export async function fetchZhihuUserProfile(
   if (!res.ok) {
     throw new Error(`Zhihu userinfo request failed (HTTP ${res.status}).`);
   }
-  const raw = (await res.json()) as Record<string, unknown>;
-  const data = (raw.data && typeof raw.data === "object" ? raw.data : raw) as Record<string, unknown>;
-  const uidRaw = data.id ?? data.uid ?? data.open_id ?? data.url_token;
-  const uid = uidRaw !== undefined && uidRaw !== null ? String(uidRaw).trim() : "";
-  if (
-    data.is_realname === false ||
-    data.realname_verified === false ||
-    data.phone_verified === false ||
-    data.is_verified_phone === false
-  ) {
-    throw new Error("Zhihu account_unverified: real-name or phone verification required.");
-  }
-  if (!uid) {
-    throw new Error("Zhihu profile response missing user identifier.");
-  }
-  const urlToken = typeof data.url_token === "string" && data.url_token.trim() ? data.url_token.trim() : undefined;
-  const name =
-    (typeof data.name === "string" && data.name.trim()) ||
-    (typeof data.nickname === "string" && data.nickname.trim()) ||
-    urlToken ||
-    `知乎用户 ${uid.slice(0, 8)}`;
-  return {
-    uid,
-    urlToken,
-    name: name.slice(0, 40),
-    headline: typeof data.headline === "string" ? data.headline.trim().slice(0, 120) : undefined,
-    avatarUrl: typeof data.avatar_url === "string" ? data.avatar_url.trim() : undefined,
-  };
+  const rawText = await res.text();
+  return parseZhihuUserProfileRaw(rawText);
 }
 
 function zhihuUsernameFor(uid: string): string {
@@ -410,19 +666,32 @@ function zhihuUsernameFor(uid: string): string {
 
 /**
  * 将知乎 OAuth 用户幂等写入 users 表：
- * - 优先绑定 Migration v14 新增的 users.zhihu_uid 与 users.auth_provider='zhihu' 列；
- * - 若运行在旧版 v13 表结构上，则自动降级为按 zhihu_<uid> 用户名匹配与写入。
+ * - 持久化无损字符串 uid (zhihu_uid)、hash_id (zhihu_hash_id)、fullname (display_name)、avatar_path (avatar_url)、headline；
+ * - 自动兼容 v13 / v14 / v17 表结构。
  */
 export function upsertZhihuUser(profile: ZhihuUserProfile): AuthUser {
   const conn = db();
   const cols = new Set(conn.prepare("PRAGMA table_info(users)").all().map((r) => String(r.name)));
   const hasZhihuUid = cols.has("zhihu_uid");
+  const hasZhihuHashId = cols.has("zhihu_hash_id");
   const hasAuthProvider = cols.has("auth_provider");
+  const hasAvatarUrl = cols.has("avatar_url");
+  const hasHeadline = cols.has("headline");
+
   const username = zhihuUsernameFor(profile.uid);
-  const displayName = profile.name.trim().slice(0, 40) || username;
+  const displayName = (profile.fullname || profile.name).trim().slice(0, 40) || username;
+  const avatarUrl = profile.avatarPath ?? profile.avatarUrl ?? null;
+  const headline = profile.headline?.trim().slice(0, 120) || null;
+  const hashId = profile.hashId?.trim() || null;
 
   let existing: Record<string, unknown> | undefined;
-  if (hasZhihuUid) {
+  if (hasZhihuUid && hasZhihuHashId && hashId) {
+    existing = conn
+      .prepare(
+        "SELECT id, username, display_name, role, zhihu_uid, zhihu_hash_id, avatar_url, headline FROM users WHERE zhihu_uid = ? OR zhihu_hash_id = ? OR username = ? LIMIT 1",
+      )
+      .get(profile.uid, hashId, username) as Record<string, unknown> | undefined;
+  } else if (hasZhihuUid) {
     existing = conn
       .prepare("SELECT id, username, display_name, role, zhihu_uid FROM users WHERE zhihu_uid = ? OR username = ? LIMIT 1")
       .get(profile.uid, username) as Record<string, unknown> | undefined;
@@ -434,20 +703,43 @@ export function upsertZhihuUser(profile: ZhihuUserProfile): AuthUser {
 
   if (existing) {
     const id = String(existing.id);
-    if (hasZhihuUid && hasAuthProvider) {
-      conn
-        .prepare("UPDATE users SET display_name = ?, zhihu_uid = COALESCE(zhihu_uid, ?), auth_provider = 'zhihu' WHERE id = ?")
-        .run(displayName, profile.uid, id);
-    } else if (hasZhihuUid) {
-      conn.prepare("UPDATE users SET display_name = ?, zhihu_uid = COALESCE(zhihu_uid, ?) WHERE id = ?").run(displayName, profile.uid, id);
-    } else {
-      conn.prepare("UPDATE users SET display_name = ? WHERE id = ?").run(displayName, id);
+    const sets: string[] = ["display_name = ?"];
+    const params: (string | number | null)[] = [displayName];
+    if (hasZhihuUid) {
+      sets.push("zhihu_uid = COALESCE(zhihu_uid, ?)");
+      params.push(profile.uid);
     }
+    if (hasZhihuHashId && hashId) {
+      sets.push("zhihu_hash_id = COALESCE(zhihu_hash_id, ?)");
+      params.push(hashId);
+    }
+    if (hasAuthProvider) {
+      sets.push("auth_provider = 'zhihu'");
+    }
+    if (hasAvatarUrl && avatarUrl) {
+      sets.push("avatar_url = ?");
+      params.push(avatarUrl);
+    }
+    if (hasHeadline && headline) {
+      sets.push("headline = ?");
+      params.push(headline);
+    }
+    params.push(id);
+    conn.prepare(`UPDATE users SET ${sets.join(", ")} WHERE id = ?`).run(...params);
+
+    const finalAvatar =
+      avatarUrl || (typeof existing.avatar_url === "string" && existing.avatar_url.trim() ? existing.avatar_url.trim() : undefined);
+    const finalHeadline =
+      headline || (typeof existing.headline === "string" && existing.headline.trim() ? existing.headline.trim() : undefined);
+
     return {
       id,
       username: String(existing.username),
       displayName,
       role: existing.role === "admin" ? "admin" : "owner",
+      ...(finalAvatar ? { avatarUrl: finalAvatar } : {}),
+      ...(finalHeadline ? { headline: finalHeadline } : {}),
+      authProvider: "zhihu",
     };
   }
 
@@ -455,27 +747,45 @@ export function upsertZhihuUser(profile: ZhihuUserProfile): AuthUser {
   const randomSecret = crypto.randomBytes(24).toString("hex");
   const passwordHash = hashPassword(randomSecret);
   const now = Date.now();
-  if (hasZhihuUid && hasAuthProvider) {
-    conn
-      .prepare(
-        "INSERT INTO users (id, username, password_hash, display_name, role, created_at, zhihu_uid, auth_provider) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-      )
-      .run(id, username, passwordHash, displayName, "owner", now, profile.uid, "zhihu");
-  } else if (hasZhihuUid) {
-    conn
-      .prepare(
-        "INSERT INTO users (id, username, password_hash, display_name, role, created_at, zhihu_uid) VALUES (?, ?, ?, ?, ?, ?, ?)",
-      )
-      .run(id, username, passwordHash, displayName, "owner", now, profile.uid);
-  } else {
-    conn
-      .prepare("INSERT INTO users (id, username, password_hash, display_name, role, created_at) VALUES (?, ?, ?, ?, ?, ?)")
-      .run(id, username, passwordHash, displayName, "owner", now);
+
+  const insertCols = ["id", "username", "password_hash", "display_name", "role", "created_at"];
+  const insertVals: (string | number | null)[] = [id, username, passwordHash, displayName, "owner", now];
+  if (hasZhihuUid) {
+    insertCols.push("zhihu_uid");
+    insertVals.push(profile.uid);
   }
-  return { id, username, displayName, role: "owner" };
+  if (hasZhihuHashId) {
+    insertCols.push("zhihu_hash_id");
+    insertVals.push(hashId);
+  }
+  if (hasAuthProvider) {
+    insertCols.push("auth_provider");
+    insertVals.push("zhihu");
+  }
+  if (hasAvatarUrl) {
+    insertCols.push("avatar_url");
+    insertVals.push(avatarUrl);
+  }
+  if (hasHeadline) {
+    insertCols.push("headline");
+    insertVals.push(headline);
+  }
+
+  const placeholders = insertCols.map(() => "?").join(", ");
+  conn.prepare(`INSERT INTO users (${insertCols.join(", ")}) VALUES (${placeholders})`).run(...insertVals);
+
+  return {
+    id,
+    username,
+    displayName,
+    role: "owner",
+    ...(avatarUrl ? { avatarUrl } : {}),
+    ...(headline ? { headline } : {}),
+    authProvider: "zhihu",
+  };
 }
 
-/** 处理 /api/auth/zhihu/start 请求（未配置时给出友好重定向或 503 JSON，已配置时签发防 CSRF state Cookie 并 302 跳转）。 */
+/** 处理 /api/auth/zhihu/start 请求（未配置时优雅重定向或 503 JSON；已配置时签发短期 HttpOnly intent Cookie 并 302 跳转至 openapi.zhihu.com/authorize）。 */
 export function handleZhihuStart(req: Request, env: EnvMap = process.env): Response {
   const url = new URL(req.url);
   const nextPath = sanitizeNextPath(url.searchParams.get("next"));
@@ -489,7 +799,7 @@ export function handleZhihuStart(req: Request, env: EnvMap = process.env): Respo
           configured: false,
           error: "Zhihu OAuth is not configured on this server.",
           missingEnv: status.missingEnv,
-          setupHint: "Set ZHIHU_OAUTH_APP_ID, ZHIHU_OAUTH_APP_SECRET, and ZHIHU_OAUTH_REDIRECT_URI in .env.local.",
+          setupHint: "Set ZHIHU_OAUTH_APP_ID, ZHIHU_OAUTH_APP_KEY, and ZHIHU_OAUTH_REDIRECT_URI in .env.local.",
         },
         { status: 503, headers: { "Cache-Control": "no-store" } },
       );
@@ -502,13 +812,13 @@ export function handleZhihuStart(req: Request, env: EnvMap = process.env): Respo
       },
     });
   }
-  const state = crypto.randomBytes(24).toString("hex");
-  const { url: authorizeUrl } = buildZhihuAuthorizeUrl(state, nextPath, { env });
+  const nonce = crypto.randomBytes(24).toString("hex");
+  const { url: authorizeUrl } = buildZhihuAuthorizeUrl(nonce, nextPath, { env });
   const headers = new Headers({
     Location: authorizeUrl,
     "Cache-Control": "no-store",
   });
-  headers.append("Set-Cookie", zhihuStateSetCookie(state, nextPath, env));
+  headers.append("Set-Cookie", zhihuIntentSetCookie(nonce, nextPath, env, req));
   return new Response(null, { status: 302, headers });
 }
 
@@ -540,14 +850,21 @@ function classifyUpstreamErrorReason(err: unknown): string {
   return "upstream_error";
 }
 
-/** 处理 /api/auth/zhihu/callback 请求（支持测试注入 fetchImpl 与 env；所有失败路径均 302 友好跳转 /login）。 */
+/**
+ * 处理 /api/auth/zhihu/callback 请求：
+ * - 偏差 #1：优先读取 authorization_code，兼容 code；
+ * - 偏差 #2：知乎线上回调不返 state。始终读取并立即销毁一次性 kanshan_zhihu_oauth_intent Cookie；
+ *   若 URL 携带 state 则严格比对 intent.nonce；若省略 state 则要求签名且 10 分钟内的有效 intent Cookie 存在；
+ * - 仅在服务端使用 access_token，绝不将其写入 Cookie、URL、客户端 JSON 或日志。
+ */
 export async function handleZhihuCallback(
   req: Request,
   fetchImpl: typeof fetch = fetch,
   env: EnvMap = process.env,
 ): Promise<Response> {
+  const clearCookieHeader = clearZhihuIntentSetCookie(req, env);
   const clearHeaders = new Headers({ "Cache-Control": "no-store" });
-  clearHeaders.append("Set-Cookie", clearZhihuStateSetCookie());
+  clearHeaders.append("Set-Cookie", clearCookieHeader);
 
   const reqUrl = new URL(req.url);
   const providerError = reqUrl.searchParams.get("error");
@@ -562,21 +879,31 @@ export async function handleZhihuCallback(
     return new Response(null, { status: 302, headers });
   }
 
-  const stateParam = reqUrl.searchParams.get("state");
-  const codeParam = reqUrl.searchParams.get("code");
-  const rawCookie = readCookieFromHeader(req.headers.get("cookie"), ZHIHU_STATE_COOKIE);
-  const cookieState = decodeZhihuStateCookie(rawCookie, Date.now(), env);
-
-  if (!cookieState || !verifyZhihuState(stateParam, cookieState.state)) {
+  // Always validate the signed, short-lived (<10m) single-use login-intent cookie
+  const rawCookie = readCookieFromHeader(req.headers.get("cookie"), ZHIHU_INTENT_COOKIE);
+  const intent = decodeZhihuIntentCookie(rawCookie, Date.now(), env);
+  if (!intent) {
     return zhihuErrorRedirect("invalid_state", clearHeaders);
   }
-  if (!codeParam || !codeParam.trim()) {
+
+  // Deviation #2: If `state` query param IS present, verify strictly against intent.nonce.
+  // If `state` is ABSENT (verified live Zhihu behavior), the fresh signed intent cookie protects against unsolicited CSRF.
+  if (reqUrl.searchParams.has("state")) {
+    const stateParam = reqUrl.searchParams.get("state");
+    if (!verifyZhihuState(stateParam, intent.nonce)) {
+      return zhihuErrorRedirect("invalid_state", clearHeaders);
+    }
+  }
+
+  // Deviation #1: Read `authorization_code` first, fall back to `code`.
+  const authCode = (reqUrl.searchParams.get("authorization_code") ?? reqUrl.searchParams.get("code") ?? "").trim();
+  if (!authCode) {
     return zhihuErrorRedirect("missing_code", clearHeaders);
   }
 
   let profile: ZhihuUserProfile;
   try {
-    const tokenRes = await exchangeZhihuCodeForToken(codeParam, fetchImpl, env);
+    const tokenRes = await exchangeZhihuCodeForToken(authCode, fetchImpl, env);
     profile = await fetchZhihuUserProfile(tokenRes.accessToken, fetchImpl, env);
   } catch (err) {
     return zhihuErrorRedirect(classifyUpstreamErrorReason(err), clearHeaders);
@@ -592,7 +919,7 @@ export async function handleZhihuCallback(
       : 0;
   const claimedHomesCount = anonClaimed + judgeMigrated;
   const { token } = createAuthSession(user.id, true);
-  let safeNext = sanitizeNextPath(cookieState.next);
+  let safeNext = sanitizeNextPath(intent.next);
   if (claimedHomesCount > 0) {
     try {
       const nextUrl = new URL(safeNext, "https://kanshan.local");
@@ -611,6 +938,6 @@ export async function handleZhihuCallback(
   });
   const authed = withAuthCookie(redirect, token, true, req);
   const finalHeaders = new Headers(authed.headers);
-  finalHeaders.append("Set-Cookie", clearZhihuStateSetCookie());
+  finalHeaders.append("Set-Cookie", clearCookieHeader);
   return new Response(null, { status: 302, headers: finalHeaders });
 }

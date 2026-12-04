@@ -1157,6 +1157,11 @@ picture.kanshan { display: contents; }
   width: 26px; height: 26px; border-radius: 50%;
   background: var(--brand); color: #fff; font-size: 12px; font-weight: 600;
   display: inline-flex; align-items: center; justify-content: center;
+  flex-shrink: 0;
+}
+.auth-avatar-img {
+  object-fit: cover;
+  display: block;
 }
 .auth-logout {
   border: 0; background: transparent; color: var(--muted);
