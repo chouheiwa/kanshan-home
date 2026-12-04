@@ -563,6 +563,8 @@ function Scene3DInner(props: Props) {
                           cutawayH={CUTAWAY_H}
                           top={!!top}
                           showCeiling={ceilingVis.show}
+                          solidWalls={!!top || !!eye || (!!props.cutaway && !eye && !top)}
+                          wallCenter={{ x: cx, z: cz }}
                           conflicts={mepConflicts}
                         />
                       )}

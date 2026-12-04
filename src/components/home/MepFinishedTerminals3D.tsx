@@ -5,14 +5,15 @@
 // dual-gang media plates, DB & NET flush wall panels, split AC indoor units / ducted ceiling grilles + thermostats,
 // SG HDB surface PVC trunking, ceiling fans/PoE APs, water heaters, floor drains, washer taps, angle valves,
 // and subtle amber conflict badges when outlets are blocked by furniture or custom cabinets.
-import { memo, useEffect, useMemo } from "react";
+import { memo, useEffect, useMemo, useRef } from "react";
+import { useFrame } from "@react-three/fiber";
 import * as THREE from "three";
 import { ceilingWallPlan } from "@/lib/home/ceilingWall";
 import type { AcSoffitGeometry, CeilingWallSettings } from "@/lib/home/ceilingWall/types";
 import type { ElecPoint } from "@/lib/home/electric/fixtures";
 import type { ElectricalPlan } from "@/lib/home/electric/plan";
 import { toSegment, wallAt, wallIndex, type Wall } from "@/lib/home/electric/walls";
-import { WALL_H } from "@/lib/home/geometry";
+import { buildWallOpenings, WALL_H } from "@/lib/home/geometry";
 import type { MepFurnitureConflict } from "@/lib/home/mep/conflicts";
 import type { PlumbFixture } from "@/lib/home/plumbing/fixtures";
 import type { PlumbingPlan } from "@/lib/home/plumbing/plan";
@@ -36,6 +37,10 @@ export type MepFinishedTerminals3DProps = {
   top?: boolean;
   /** True when room ceilings are visible (First-Person Walk, 720° Panorama, or Step 4 ceiling preview). */
   showCeiling?: boolean;
+  /** True when walls remain solid (Walk, 720° Panorama, Low-Wall Cutaway, 2D Top) vs dynamically faded in Birdseye 3D. */
+  solidWalls?: boolean;
+  /** Floorplan center matching `<Walls center={...} />` so Birdseye wall-fade sync is bit-for-bit identical. */
+  wallCenter?: Pt;
   /** Furniture & custom-cabinet socket-blocked conflicts to highlight with subtle amber badges. */
   conflicts?: MepFurnitureConflict[];
 };
@@ -64,6 +69,7 @@ type SplitAcUnit = {
   y: number;
   z: number;
   rotY: number;
+  wall: Wall;
 };
 
 type TrunkRun = {
@@ -75,6 +81,16 @@ type TrunkRun = {
   w: number;
   h: number;
   d: number;
+  wall: Wall;
+};
+
+type WallFadeMeta = {
+  midX: number;
+  midZ: number;
+  outNx: number;
+  outNz: number;
+  inNx: number;
+  inNz: number;
 };
 
 function resolveWallPlacement(
@@ -258,6 +274,8 @@ export const MepFinishedTerminals3D = memo(function MepFinishedTerminals3D({
   cutawayH = 1.08,
   top = false,
   showCeiling = false,
+  solidWalls = false,
+  wallCenter,
   conflicts = [],
 }: MepFinishedTerminals3DProps) {
   const assets = useMemo(() => createSharedAssets(), []);
@@ -274,9 +292,83 @@ export const MepFinishedTerminals3D = memo(function MepFinishedTerminals3D({
   const acType = electrical.settings.acType;
   const isTrunking = electrical.settings.install === "trunking";
 
-  // Precompute wall index & ceiling plan (for ducted AC soffit grille alignment & ceiling underside height)
+  // Precompute wall index, Birdseye wall-fade metadata (exact parity with <Walls />), & ceiling plan
   const wIdx = useMemo(() => wallIndex(floorplan), [floorplan]);
   const roomById = useMemo(() => new Map(floorplan.rooms.map((r) => [r.id, r])), [floorplan.rooms]);
+  const wallMountedRef = useRef<THREE.Group>(null);
+
+  const getWallFadeMeta = useMemo(() => {
+    const c = wallCenter ?? {
+      x: (floorplan.bounds.minX + floorplan.bounds.maxX) / 2,
+      z: (floorplan.bounds.minZ + floorplan.bounds.maxZ) / 2,
+    };
+    const openings = buildWallOpenings(floorplan, wallH, c);
+    const edgeKey = (a: Pt, b: Pt) => [a, b].map((p) => `${p.x.toFixed(1)},${p.z.toFixed(1)}`).sort().join("|");
+    const byKey = new Map(openings.map((w) => [edgeKey(w.a, w.b), w]));
+    const cache = new Map<string, WallFadeMeta>();
+
+    return (wall: Wall): WallFadeMeta => {
+      const k = `${wall.roomId}:${wall.index}`;
+      const hit = cache.get(k);
+      if (hit) return hit;
+
+      const exact = byKey.get(edgeKey(wall.a, wall.b));
+      let midX: number;
+      let midZ: number;
+      let outNx: number;
+      let outNz: number;
+      if (exact) {
+        midX = exact.mid.x;
+        midZ = exact.mid.z;
+        outNx = exact.n.x;
+        outNz = exact.n.z;
+      } else {
+        midX = (wall.a.x + wall.b.x) / 2;
+        midZ = (wall.a.z + wall.b.z) / 2;
+        outNx = -wall.u.z;
+        outNz = wall.u.x;
+        if (outNx * (midX - c.x) + outNz * (midZ - c.z) < 0) {
+          outNx = -outNx;
+          outNz = -outNz;
+        }
+      }
+      const meta: WallFadeMeta = {
+        midX,
+        midZ,
+        outNx,
+        outNz,
+        inNx: wall.n.x,
+        inNz: wall.n.z,
+      };
+      cache.set(k, meta);
+      return meta;
+    };
+  }, [floorplan, wallH, wallCenter]);
+
+  // Sync Birdseye visibility of every wall-mounted terminal with its host <Wall /> fade state
+  // so no switches, sockets, split AC indoor units, PVC trunking, or water heaters ever float over faded walls.
+  useFrame(({ camera }) => {
+    const root = wallMountedRef.current;
+    if (!root) return;
+    const visit = (node: THREE.Object3D) => {
+      const meta = node.userData?.mepWallFade as WallFadeMeta | undefined;
+      if (meta) {
+        if (solidWalls) {
+          node.visible = true;
+        } else {
+          const vx = camera.position.x - meta.midX;
+          const vz = camera.position.z - meta.midZ;
+          const dist = Math.hypot(vx, vz) || 1;
+          const wallFacing = (meta.outNx * vx + meta.outNz * vz) / dist;
+          const inFacing = (meta.inNx * vx + meta.inNz * vz) / dist;
+          node.visible = wallFacing <= 0.05 && inFacing >= -0.02;
+        }
+        return;
+      }
+      for (let i = 0; i < node.children.length; i++) visit(node.children[i]);
+    };
+    visit(root);
+  });
 
   const ceilingInfo = useMemo(() => {
     const plan = ceilingWallPlan({
@@ -448,6 +540,7 @@ export const MepFinishedTerminals3D = memo(function MepFinishedTerminals3D({
           y: unitH,
           z: cz,
           rotY: Math.atan2(w.n.x, w.n.z),
+          wall: w,
         });
       }
     }
@@ -489,6 +582,7 @@ export const MepFinishedTerminals3D = memo(function MepFinishedTerminals3D({
             w: span,
             h: 0.024,
             d: 0.015,
+            wall,
           });
         }
 
@@ -516,6 +610,7 @@ export const MepFinishedTerminals3D = memo(function MepFinishedTerminals3D({
             w: 0.024,
             h: topEnd - botEnd,
             d: 0.015,
+            wall,
           });
         }
       }
@@ -597,6 +692,7 @@ export const MepFinishedTerminals3D = memo(function MepFinishedTerminals3D({
         y: c.y,
         z: wp ? wp.z : c.z,
         rotY: wp ? wp.rotY : 0,
+        wall: wp?.wall,
       };
     });
   }, [conflicts, wIdx]);
@@ -612,9 +708,9 @@ export const MepFinishedTerminals3D = memo(function MepFinishedTerminals3D({
         </group>
       ))}
 
-      {/* Wall-mounted architectural terminals (hidden only in pure 2D top-down mode) */}
+      {/* Wall-mounted architectural terminals (hidden in pure 2D top-down mode; dynamically synced to Birdseye wall fade) */}
       {!top && (
-        <>
+        <group ref={wallMountedRef} name="mep-finished-wall-terminals">
           {/* 86-type Switches, Sockets, Dual-Gang Media Plates, Data & Thermostats */}
           {plates.map((item) => {
             if (item.pos.y + 0.05 > effectiveH) return null;
@@ -623,6 +719,7 @@ export const MepFinishedTerminals3D = memo(function MepFinishedTerminals3D({
                 key={`plate-${item.id}`}
                 position={[item.pos.x, item.pos.y, item.pos.z]}
                 rotation={[0, item.pos.rotY, 0]}
+                userData={{ mepWallFade: getWallFadeMeta(item.pos.wall) }}
               >
                 {item.kind === "dual_media" ? (
                   <>
@@ -684,6 +781,7 @@ export const MepFinishedTerminals3D = memo(function MepFinishedTerminals3D({
               name="mep-finished-db-panel"
               position={[dbPlacement.x, dbPlacement.y, dbPlacement.z]}
               rotation={[0, dbPlacement.rotY, 0]}
+              userData={{ mepWallFade: getWallFadeMeta(dbPlacement.wall) }}
             >
               <mesh geometry={geo.dbFrame} material={mat.panelFrame} castShadow receiveShadow />
               <mesh geometry={geo.dbDoor} material={mat.panelBody} position={[0, 0, 0.0075]} receiveShadow />
@@ -698,6 +796,7 @@ export const MepFinishedTerminals3D = memo(function MepFinishedTerminals3D({
               name="mep-finished-net-box"
               position={[netPlacement.x, netPlacement.y, netPlacement.z]}
               rotation={[0, netPlacement.rotY, 0]}
+              userData={{ mepWallFade: getWallFadeMeta(netPlacement.wall) }}
             >
               <mesh geometry={geo.netFrame} material={mat.panelFrame} castShadow receiveShadow />
               <mesh geometry={geo.netDoor} material={mat.panelBody} position={[0, 0, 0.0065]} receiveShadow />
@@ -714,6 +813,7 @@ export const MepFinishedTerminals3D = memo(function MepFinishedTerminals3D({
                 name={ac.id}
                 position={[ac.x, ac.y, ac.z]}
                 rotation={[0, ac.rotY, 0]}
+                userData={{ mepWallFade: getWallFadeMeta(ac.wall) }}
               >
                 <mesh geometry={geo.acBody} material={mat.acWhite} castShadow receiveShadow />
                 <mesh geometry={geo.acTopTrim} material={mat.plateBezel} position={[0, 0.142, -0.01]} />
@@ -735,6 +835,7 @@ export const MepFinishedTerminals3D = memo(function MepFinishedTerminals3D({
                   position={[tr.x, tr.y, tr.z]}
                   rotation={[0, tr.rotY, 0]}
                   scale={[tr.w, tr.h, tr.d]}
+                  userData={{ mepWallFade: getWallFadeMeta(tr.wall) }}
                   receiveShadow
                 />
               ))}
@@ -750,6 +851,7 @@ export const MepFinishedTerminals3D = memo(function MepFinishedTerminals3D({
                 name={`mep-finished-wh-${wh.id}`}
                 position={[wh.pos.x, wh.pos.y, wh.pos.z]}
                 rotation={[0, wh.pos.rotY, 0]}
+                userData={{ mepWallFade: getWallFadeMeta(wh.pos.wall) }}
               >
                 {wh.storage ? (
                   <group position={[0, 0, 0.175]}>
@@ -789,6 +891,7 @@ export const MepFinishedTerminals3D = memo(function MepFinishedTerminals3D({
                 key={`washer-tap-${wt.id}`}
                 position={[wt.pos.x, wt.pos.y, wt.pos.z]}
                 rotation={[0, wt.pos.rotY, 0]}
+                userData={{ mepWallFade: getWallFadeMeta(wt.pos.wall) }}
               >
                 <mesh geometry={geo.valveFlange} material={mat.chrome} rotation={[Math.PI / 2, 0, 0]} position={[0, 0, 0.004]} />
                 <mesh geometry={geo.tapSpout} material={mat.chrome} rotation={[Math.PI / 2, 0, 0]} position={[0, 0, 0.048]} />
@@ -806,6 +909,7 @@ export const MepFinishedTerminals3D = memo(function MepFinishedTerminals3D({
                 key={`angle-valve-${av.id}`}
                 position={[av.pos.x, av.pos.y, av.pos.z]}
                 rotation={[0, av.pos.rotY, 0]}
+                userData={{ mepWallFade: getWallFadeMeta(av.pos.wall) }}
               >
                 {/* Cold angle valve (right) */}
                 <group position={[av.hasHot ? 0.075 : 0, 0, 0]}>
@@ -824,7 +928,27 @@ export const MepFinishedTerminals3D = memo(function MepFinishedTerminals3D({
               </group>
             );
           })}
-        </>
+          {/* Subtle Amber Warning Rings at Blocked Outlet Positions */}
+          {conflictMarkers.length > 0 && (
+            <group name="mep-conflict-badges">
+              {conflictMarkers.map((cm) => {
+                if (cm.y + 0.06 > effectiveH) return null;
+                return (
+                  <group
+                    key={cm.id}
+                    position={[cm.x, cm.y, cm.z]}
+                    rotation={[0, cm.rotY, 0]}
+                    userData={cm.wall ? { mepWallFade: getWallFadeMeta(cm.wall) } : undefined}
+                  >
+                    <mesh geometry={geo.conflictRing} material={mat.conflictAmber} />
+                    <mesh geometry={geo.conflictPin} material={mat.conflictAmber} position={[0, 0.008, 0.004]} />
+                    <mesh geometry={geo.conflictDot} material={mat.conflictAmber} position={[0, -0.022, 0.004]} />
+                  </group>
+                );
+              })}
+            </group>
+          )}
+        </group>
       )}
 
       {/* Ceiling Terminals (visible when ceilings are shown: Walk, 720° Panorama, or Step 4 ceiling preview) */}
@@ -886,22 +1010,6 @@ export const MepFinishedTerminals3D = memo(function MepFinishedTerminals3D({
                 <mesh geometry={geo.rackBar} material={mat.brushedSteel} />
                 <mesh geometry={geo.rackRod} material={mat.chrome} position={[0, -0.024, -0.08]} rotation={[0, 0, Math.PI / 2]} />
                 <mesh geometry={geo.rackRod} material={mat.chrome} position={[0, -0.024, 0.08]} rotation={[0, 0, Math.PI / 2]} />
-              </group>
-            );
-          })}
-        </group>
-      )}
-
-      {/* Subtle Amber Warning Rings at Blocked Outlet Positions */}
-      {!top && conflictMarkers.length > 0 && (
-        <group name="mep-conflict-badges">
-          {conflictMarkers.map((cm) => {
-            if (cm.y + 0.06 > effectiveH) return null;
-            return (
-              <group key={cm.id} position={[cm.x, cm.y, cm.z]} rotation={[0, cm.rotY, 0]}>
-                <mesh geometry={geo.conflictRing} material={mat.conflictAmber} />
-                <mesh geometry={geo.conflictPin} material={mat.conflictAmber} position={[0, 0.008, 0.004]} />
-                <mesh geometry={geo.conflictDot} material={mat.conflictAmber} position={[0, -0.022, 0.004]} />
               </group>
             );
           })}

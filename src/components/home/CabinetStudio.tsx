@@ -35,6 +35,7 @@ import {
   TALL_DOOR_STRAIGHTENER_THRESHOLD_MM,
   type BoardMaterial,
   type CabinetKind,
+  type CabinetMepPoint,
   type CabinetSettings,
   type CabinetSpec,
   type CutSheet,
@@ -160,6 +161,8 @@ type Props = {
   // Stage 11: interactive 3D door/drawer open animation state synced to Studio/Scene3D
   doorsOpen?: boolean;
   onToggleDoorsOpen?: (open: boolean) => void;
+  // Cross-track MEP wire-up: wall-mounted electrical/plumbing points for back-panel cutout notes in CSV BOM
+  mepPoints?: CabinetMepPoint[];
 };
 
 function triggerDownload(filename: string, content: string, mime: string) {
@@ -710,7 +713,7 @@ function CutSheetSvg({ sheet }: { sheet: CutSheet }) {
   );
 }
 
-export function CabinetStudio({ fp, design, lang, locked, onSave, onPreview, doorsOpen: controlledDoorsOpen, onToggleDoorsOpen }: Props) {
+export function CabinetStudio({ fp, design, lang, locked, onSave, onPreview, doorsOpen: controlledDoorsOpen, onToggleDoorsOpen, mepPoints }: Props) {
   const { user, openAuthModal } = useAuth();
   const isGuest = !user;
   const units = unitsOf(design);
@@ -1603,7 +1606,11 @@ export function CabinetStudio({ fp, design, lang, locked, onSave, onPreview, doo
                       if (locked) return;
                       triggerDownload(
                         `kanshan-cabinets-bom-${design.id}.csv`,
-                        exportCabinetBomToCsv(bom, lang),
+                        exportCabinetBomToCsv(bom, lang, {
+                          levels: design.levels,
+                          floorplan: fp,
+                          mepPoints,
+                        }),
                         "text/csv;charset=utf-8",
                       );
                     }}

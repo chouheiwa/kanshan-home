@@ -17,7 +17,7 @@ import { MEP_REGIONAL_STANDARDS, resolveMepStandard } from "@/lib/home/mep/stand
 import { computeThemeCostBreakdown } from "@/lib/home/themes/apply";
 import { getStyleTheme } from "@/lib/home/themes/presets";
 import type { StyleThemeId } from "@/lib/home/themes/types";
-import { buildCabinetBom } from "@/lib/home/cabinet";
+import { buildCabinetBom, collectCabinetMepPoints } from "@/lib/home/cabinet";
 import { detectMepCrossings } from "@/lib/home/mep/crossings";
 import { FinishControls, FloorplanImport, UtilityEditor, WallReview } from "./PlanTools";
 import type { MepSubTab } from "./ElectricalPanel";
@@ -1959,6 +1959,7 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
     });
   }, [mepFloorplan, dMarket, syncedElectric, dUtilityPoints, activeLevelPlacements, activeLevelCabinets, catalog]);
   const mepPlans = useMemo(() => (elecPlan && plumbPlan ? { electrical: elecPlan, plumbing: plumbPlan, heating: heatPlan } : null), [elecPlan, plumbPlan, heatPlan]);
+  const cabinetMepPoints = useMemo(() => collectCabinetMepPoints(elecPlan, plumbPlan), [elecPlan, plumbPlan]);
   const auditMepBom = useMemo(() => {
     if (!needMepForAudit || !elecPlan || !plumbPlan || !st) return null;
     return buildMepBom({ electrical: elecPlan, plumbing: plumbPlan, heating: heatPlan ?? undefined, market: st.design.market, units: unitsOf(st.design) });
@@ -1973,10 +1974,10 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
       tiling: effectiveTiling ?? baseDesign.tiling,
       cabinets: effectiveCabinets ?? baseDesign.cabinets,
       ceilingWall: effectiveCeilingWall ?? baseDesign.ceilingWall,
-      electric: effectiveElectric ?? baseDesign.electric,
+      electric: syncedElectric ?? baseDesign.electric,
     };
     return computeThemeCostBreakdown(designForCost, designForCost.market, undefined, readyPlan, home?.name);
-  }, [readyPlan, st, demoDesign, effectiveTiling, effectiveCabinets, effectiveCeilingWall, effectiveElectric, home?.name]);
+  }, [readyPlan, st, demoDesign, effectiveTiling, effectiveCabinets, effectiveCeilingWall, syncedElectric, home?.name]);
 
   // Step 6 live MEP circuit spotlight synchronization (strictly read-only visual filter)
   const demoMepTargetCircuits = useMemo(() => {
@@ -3867,6 +3868,7 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
             onSave={(cabinets) => patch({ cabinets: isMultiLevel ? mergeActiveLevelCabinets(cabinets) : cabinets })}
             onPreview={locked ? undefined : (cabinets) => setPreviewCabinets(isMultiLevel ? mergeActiveLevelCabinets(cabinets) : cabinets)}
             doorsOpen={effectiveCabinetDoorsOpen}
+            mepPoints={cabinetMepPoints}
             onToggleDoorsOpen={(open) => {
               if (isGuest) {
                 gateGuest("互动展开定制柜门");
