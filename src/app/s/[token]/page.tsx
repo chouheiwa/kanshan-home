@@ -1,5 +1,5 @@
 // 只读分享页：/s/<token>。和导出页同一套内容，但不显示方案 id、询价单和编辑入口。
-// S3 社区传播裂变入口：顶部呈现只读浏览与登录后/评委一键同款体验 CTA，帮助知乎/微信读者一键转化。
+// S3 社区传播裂变入口：顶部呈现只读浏览与知乎登录后同款体验 CTA，帮助知乎/微信读者一键转化。
 import { notFound } from "next/navigation";
 import { loadDesign, resolveShareToken } from "@/lib/home/store";
 import ExportView from "@/components/home/ExportView";
@@ -13,27 +13,27 @@ const VIRAL_CTA_COPY: Record<
 > = {
   "zh-Hans": {
     badge: "看山家装 · 知乎黑客松 S3",
-    headline: "喜欢这套 3D 全屋方案与佛山直采预算？登录后 10 秒生成你家的专属版本",
-    primaryCta: "✨ 我也要设计同款（登录后体验 / 评委一键体验）",
-    secondaryCta: "登录上传我家户型图 →",
+    headline: "喜欢这套 3D 全屋方案与佛山直采预算？知乎登录后 10 秒生成你家的专属版本",
+    primaryCta: "✨ 我也要设计同款（知乎登录后体验）",
+    secondaryCta: "知乎登录上传我家户型图 →",
   },
   "zh-Hant": {
     badge: "看山家裝 · 知乎黑客松 S3",
-    headline: "喜歡這套 3D 全屋方案與佛山直採預算？登入後 10 秒生成你家的專屬版本",
-    primaryCta: "✨ 我也要設計同款（登入後體驗 / 評委一鍵體驗）",
-    secondaryCta: "登入上傳我家戶型圖 →",
+    headline: "喜歡這套 3D 全屋方案與佛山直採預算？知乎登入後 10 秒生成你家的專屬版本",
+    primaryCta: "✨ 我也要設計同款（知乎登入後體驗）",
+    secondaryCta: "知乎登入上傳我家戶型圖 →",
   },
   en: {
     badge: "Kanshan Home · Zhihu Hackathon S3",
-    headline: "Like this 3D whole-home plan & Foshan factory-direct quote? Sign in to build yours in 10s",
-    primaryCta: "✨ Design Mine Like This (Sign In / Judge Sandbox)",
-    secondaryCta: "Sign In & Upload Floorplan →",
+    headline: "Like this 3D whole-home plan & Foshan factory-direct quote? Sign in with Zhihu to build yours in 10s",
+    primaryCta: "✨ Design Mine Like This (Sign In with Zhihu)",
+    secondaryCta: "Sign In with Zhihu & Upload Floorplan →",
   },
   ja: {
     badge: "看山ホーム · 知乎ハッカソン S3",
-    headline: "この3D住まいプランと仏山工場直結見積が気に入りましたか？ログインしてすぐ体験",
-    primaryCta: "✨ 同じスタイルで3D体験（ログイン / 審査員サンドボックス）",
-    secondaryCta: "ログインして間取りをアップロード →",
+    headline: "この3D住まいプランと仏山工場直結見積が気に入りましたか？知乎ログインですぐ体験",
+    primaryCta: "✨ 同じスタイルで3D体験（知乎ログイン）",
+    secondaryCta: "知乎ログインで間取りをアップロード →",
   },
 };
 

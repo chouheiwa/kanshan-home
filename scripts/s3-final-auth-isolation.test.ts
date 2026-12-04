@@ -84,9 +84,11 @@ test("P0-4 & P1-4: registerUser blocks reserved judge_<8-hex> prefix & 2C /api/a
   assert.equal(okReg.ok, true);
 });
 
-test("P0-4: judge-session claims anonymous homes, 2C password login/register blocked (403), & Zhihu OAuth migrates judge_* homes seamlessly", async () => {
+test("P0-4: judge-session (E2E flag) claims anonymous homes, 2C password login/register blocked (403), & Zhihu OAuth migrates judge_* homes seamlessly", async () => {
   const prevSandbox = process.env.SANDBOX_MODE;
+  const prevE2eJudge = process.env.ALLOW_E2E_JUDGE_SESSION;
   process.env.SANDBOX_MODE = "1";
+  process.env.ALLOW_E2E_JUDGE_SESSION = "1";
   try {
     // 1. Anonymous visitor creates a home under kanshan_sid before hitting AuthModal
     const anonSid = "f1000000000000000000000000000001";
@@ -212,10 +214,15 @@ test("P0-4: judge-session claims anonymous homes, 2C password login/register blo
   } finally {
     if (prevSandbox === undefined) delete process.env.SANDBOX_MODE;
     else process.env.SANDBOX_MODE = prevSandbox;
+    if (prevE2eJudge === undefined) delete process.env.ALLOW_E2E_JUDGE_SESSION;
+    else process.env.ALLOW_E2E_JUDGE_SESSION = prevE2eJudge;
   }
 });
 
 test("P0-5: Protected demo factory blocks overwriting seeded demo RFQs & group quotes (403) while allowing judge/custom RFQs & preserving CN ord_muyu_cn_04", async () => {
+  const prevE2eJudge = process.env.ALLOW_E2E_JUDGE_SESSION;
+  process.env.ALLOW_E2E_JUDGE_SESSION = "1";
+  try {
   ensureDemoFactoryAccounts();
   // Verify Mainland China CN domestic order ord_muyu_cn_04 remains 100% intact
   const cnOrder = db()
@@ -341,6 +348,10 @@ test("P0-5: Protected demo factory blocks overwriting seeded demo RFQs & group q
     { params: Promise.resolve({ rfqNo: seededRfq.no }) },
   );
   assert.equal(customQuoteRes.status, 200);
+  } finally {
+    if (prevE2eJudge === undefined) delete process.env.ALLOW_E2E_JUDGE_SESSION;
+    else process.env.ALLOW_E2E_JUDGE_SESSION = prevE2eJudge;
+  }
 });
 
 test("P0-6: Rate limit splits LIMITS.auth, LIMITS.judge & LIMITS.create independently and returns Chinese 429 with Retry-After", async () => {
@@ -466,14 +477,30 @@ test("P1-2: Option A blocks unauthenticated chat/ai-render/reno-quote with 401; 
 });
 
 test("P1-4: cleanupStaleJudgeAccounts removes >24h judge_* accounts, homes, designs & orders while preserving fresh judge, formal users & demos", async () => {
-  // Create a stale judge session, a fresh judge session, a formal user, and a demo home
-  const staleRes = await judgeSessionPOST(
-    new Request("http://localhost/api/auth/judge-session", {
-      method: "POST",
-      headers: { "Content-Type": "application/json", "x-forwarded-for": "198.51.100.81" },
-      body: JSON.stringify({}),
-    }),
-  );
+  const prevE2eJudge = process.env.ALLOW_E2E_JUDGE_SESSION;
+  process.env.ALLOW_E2E_JUDGE_SESSION = "1";
+  let staleRes: Response;
+  let freshRes: Response;
+  try {
+    // Create a stale judge session, a fresh judge session, a formal user, and a demo home
+    staleRes = await judgeSessionPOST(
+      new Request("http://localhost/api/auth/judge-session", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "x-forwarded-for": "198.51.100.81" },
+        body: JSON.stringify({}),
+      }),
+    );
+    freshRes = await judgeSessionPOST(
+      new Request("http://localhost/api/auth/judge-session", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "x-forwarded-for": "198.51.100.82" },
+        body: JSON.stringify({}),
+      }),
+    );
+  } finally {
+    if (prevE2eJudge === undefined) delete process.env.ALLOW_E2E_JUDGE_SESSION;
+    else process.env.ALLOW_E2E_JUDGE_SESSION = prevE2eJudge;
+  }
   assert.equal(staleRes.status, 201);
   const stale = (await staleRes.json()) as {
     user: { id: string; username: string };
@@ -481,14 +508,6 @@ test("P1-4: cleanupStaleJudgeAccounts removes >24h judge_* accounts, homes, desi
     designId: string;
     orderId: string;
   };
-
-  const freshRes = await judgeSessionPOST(
-    new Request("http://localhost/api/auth/judge-session", {
-      method: "POST",
-      headers: { "Content-Type": "application/json", "x-forwarded-for": "198.51.100.82" },
-      body: JSON.stringify({}),
-    }),
-  );
   assert.equal(freshRes.status, 201);
   const fresh = (await freshRes.json()) as typeof stale;
 
@@ -560,20 +579,21 @@ test("P1-4: Zhihu OAuth fallback HMAC secret is cryptographically random, persis
 test("P0-4, P0-6, P1-3 & P1-4: Static contracts for AuthModal, LoginPage, Factory UI, Nginx, Docker/Env & entrypoint", () => {
   const root = process.cwd();
 
-  // AuthModal (2C converged: Zhihu OAuth + 1-Click Sandbox ONLY, zero password inputs or admin/123456)
+  // AuthModal (2C strictly Zhihu OAuth ONLY — zero password inputs, zero judge-session, zero admin/123456)
   const authModalSrc = fs.readFileSync(path.join(root, "src/components/auth/AuthModal.tsx"), "utf8");
   assert.ok(authModalSrc.includes("知乎账号一键登录"));
-  assert.ok(authModalSrc.includes("⚡ 一键开启独立体验沙盒（免费解锁全部功能）"));
-  assert.ok(authModalSrc.includes("/api/auth/judge-session"));
+  assert.ok(!authModalSrc.includes("⚡ 一键开启独立体验沙盒"));
+  assert.ok(!authModalSrc.includes("/api/auth/judge-session"));
   assert.ok(authModalSrc.includes("/api/auth/zhihu/status"));
-  assert.ok(authModalSrc.includes("知乎 OAuth 待配置官方凭证，请点击下方一键独立沙盒继续体验"));
+  assert.ok(authModalSrc.includes("知乎 OAuth 待配置官方凭证（ZHIHU_OAUTH_CLIENT_ID / SECRET）"));
   assert.ok(authModalSrc.includes("佛山合作工厂员工（2B）？前往工厂工作台登录 →"));
   assert.ok(!authModalSrc.includes('type="password"'));
   assert.ok(!authModalSrc.includes("123456"));
 
   // LoginPage
   const loginSrc = fs.readFileSync(path.join(root, "src/components/home/LoginPage.tsx"), "utf8");
-  assert.ok(!loginSrc.includes("forceNewJudge: Boolean(user)"), "LoginPage must not overwrite formal user session automatically");
+  assert.ok(!loginSrc.includes("judge-session-btn"), "LoginPage must remove passwordless judge sandbox button");
+  assert.ok(!loginSrc.includes("/api/auth/judge-session"), "LoginPage must not call /api/auth/judge-session");
   assert.ok(!loginSrc.includes("123456"), "LoginPage must not contain 2C admin/123456");
 
   // FactoryPortal (15s visibility-aware polling, manual refresh, error state)

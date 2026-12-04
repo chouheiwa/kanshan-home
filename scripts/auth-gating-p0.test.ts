@@ -70,9 +70,11 @@ async function loginAs(username: string, password: string, extraCookie = ""): Pr
   return (res.headers.get("set-cookie") ?? "").split(";")[0];
 }
 
-test("P0-1: 2C password register/login blocked (403); judge-session & Zhihu OAuth claim anonymous homes and block shared-browser cross-account leaks", async () => {
+test("P0-1: 2C password register/login blocked (403); judge-session (E2E flag) & Zhihu OAuth claim anonymous homes and block shared-browser cross-account leaks", async () => {
   const prevSandbox = process.env.SANDBOX_MODE;
+  const prevE2eJudge = process.env.ALLOW_E2E_JUDGE_SESSION;
   process.env.SANDBOX_MODE = "1";
+  process.env.ALLOW_E2E_JUDGE_SESSION = "1";
   try {
     // 1. Unauthenticated POST /api/homes is blocked with 401 AUTH_REQUIRED; 2C /api/auth/register is strictly disabled (403)
     const sidReg = "a1000000000000000000000000000001";
@@ -195,10 +197,15 @@ test("P0-1: 2C password register/login blocked (403); judge-session & Zhihu OAut
   } finally {
     if (prevSandbox === undefined) delete process.env.SANDBOX_MODE;
     else process.env.SANDBOX_MODE = prevSandbox;
+    if (prevE2eJudge === undefined) delete process.env.ALLOW_E2E_JUDGE_SESSION;
+    else process.env.ALLOW_E2E_JUDGE_SESSION = prevE2eJudge;
   }
 });
 
-test("P0-2: /api/auth/login rejects ALL non-factory 2C users with 403 (no cookie, no claim) & judge-session preserves official account", async () => {
+test("P0-2: /api/auth/login rejects ALL non-factory 2C users with 403 (no cookie, no claim) & judge-session preserves official account when ALLOW_E2E_JUDGE_SESSION=1", async () => {
+  const prevE2eJudge = process.env.ALLOW_E2E_JUDGE_SESSION;
+  process.env.ALLOW_E2E_JUDGE_SESSION = "1";
+  try {
   const sid = "b2000000000000000000000000000001";
   const anonHome = await store.createHome({
     name: "Unclaimed On Failed 2C Password Login",
@@ -263,6 +270,10 @@ test("P0-2: /api/auth/login rejects ALL non-factory 2C users with 403 (no cookie
   const forcedBody = (await judgeForced.json()) as { preservedSession: boolean; user: { username: string } };
   assert.equal(forcedBody.preservedSession, false);
   assert.match(forcedBody.user.username, /^judge_[a-f0-9]{8}$/);
+  } finally {
+    if (prevE2eJudge === undefined) delete process.env.ALLOW_E2E_JUDGE_SESSION;
+    else process.env.ALLOW_E2E_JUDGE_SESSION = prevE2eJudge;
+  }
 });
 
 test("P0-3: no implicit RFQ issuance, explicit rfq/issue auth, /q/[token] template & accepted-revision protection", async () => {

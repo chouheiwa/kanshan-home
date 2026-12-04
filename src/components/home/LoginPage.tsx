@@ -1,7 +1,7 @@
 "use client";
 
 // Modern Kujiale / Coohom Pure-White Tech Login Page (2-Column Architectural Showcase + Minimal White Card)
-// 2C Homeowner: Zhihu OAuth + 1-Click Isolated Judge Sandbox ONLY (zero 2C username/password or registration)
+// 2C Homeowner: Zhihu OAuth ONLY (zero 2C username/password, registration, or passwordless judge sandbox)
 // 2B Foshan Factory: Full username/password login, 2B factory registration & 4-role demo quick-fill
 import { useEffect, useState, type FormEvent } from "react";
 import type { AuthUser } from "@/lib/auth";
@@ -61,70 +61,46 @@ const COPY = {
     ja: "認証キー待ち",
   },
   zhihuReadySub: {
-    en: "Official Zhihu OAuth 2.0 real-name sign-in · Automatically migrates your sandbox homes",
-    "zh-Hans": "知乎官方 OAuth 2.0 实名登录，绑定后自动同步并保留沙盒中的全部房屋方案",
-    "zh-Hant": "知乎官方 OAuth 2.0 實名登入，綁定後自動同步並保留沙盒中的全部房屋方案",
-    ja: "知乎公式 OAuth 2.0 実名ログイン（サンドボックス内のプランを自動移行）",
+    en: "Official Zhihu OAuth 2.0 real-name sign-in · Cloud sync for all your 3D homes & plans",
+    "zh-Hans": "知乎官方 OAuth 2.0 实名登录，登录后自动云端同步你的全部房屋与 3D 方案",
+    "zh-Hant": "知乎官方 OAuth 2.0 實名登入，登入後自動雲端同步你的全部房屋與 3D 方案",
+    ja: "知乎公式 OAuth 2.0 実名ログイン・すべての住まいと 3D プランをクラウド同期",
   },
   zhihuPendingSub: {
-    en: "Automatically enabled once official Zhihu OAuth credentials are configured — use the 1-Click Isolated Sandbox below.",
-    "zh-Hans": "接入知乎官方 OAuth 凭证后自动启用，当前请使用下方一键独立体验沙盒",
-    "zh-Hant": "接入知乎官方 OAuth 憑證後自動啟用，目前請使用下方一鍵獨立體驗沙盒",
-    ja: "知乎公式 OAuth 認証情報の設定後に自動有効化されます。現在は下のワンクリック独立体験サンドボックスをご利用ください。",
+    en: "Zhihu OAuth pending official credentials (ZHIHU_OAUTH_CLIENT_ID / SECRET) — activates automatically once configured",
+    "zh-Hans": "知乎 OAuth 待配置官方凭证（ZHIHU_OAUTH_CLIENT_ID / SECRET）",
+    "zh-Hant": "知乎 OAuth 待設定官方憑證（ZHIHU_OAUTH_CLIENT_ID / SECRET）",
+    ja: "知乎 OAuth 公式認証情報（ZHIHU_OAUTH_CLIENT_ID / SECRET）の設定待ちです",
   },
   zhihuUnconfiguredNotice: {
-    en: "Zhihu OAuth credentials are not configured on this server yet. Please use the 1-Click Isolated Sandbox below to start immediately.",
-    "zh-Hans": "当前环境尚未配置知乎官方 OAuth 凭证。请直接点击下方「评委 / 体验官一键独立沙盒（免密隔离）」立即体验全流程。",
-    "zh-Hant": "目前環境尚未設定知乎官方 OAuth 憑證。請直接點擊下方「評委 / 體驗官一鍵獨立沙盒（免密隔離）」立即體驗全流程。",
-    ja: "この環境では知乎 OAuth 認証情報が未設定です。下のワンクリック独立体験サンドボックスからすぐにお試しいただけます。",
+    en: "Zhihu OAuth credentials (ZHIHU_OAUTH_CLIENT_ID / SECRET) are not configured on this server yet. You can preview the official demo in read-only mode below.",
+    "zh-Hans": "当前环境尚未配置知乎官方 OAuth 凭证（ZHIHU_OAUTH_CLIENT_ID / SECRET）。配置完成后即可使用知乎账号登录，或先只读浏览官方示范屋。",
+    "zh-Hant": "目前環境尚未設定知乎官方 OAuth 憑證（ZHIHU_OAUTH_CLIENT_ID / SECRET）。設定完成後即可使用知乎帳號登入，或先唯讀瀏覽官方示範屋。",
+    ja: "この環境では知乎 OAuth 認証情報（ZHIHU_OAUTH_CLIENT_ID / SECRET）が未設定です。公式デモは閲覧専用でご覧いただけます。",
   },
   zhihuErrorNotice: {
-    en: "Zhihu OAuth sign-in did not complete (account verification or authorization expired). Use the 1-Click Isolated Sandbox below to start immediately.",
-    "zh-Hans": "知乎授权登录未能完成（可能是当前知乎账号尚未实名/未绑定手机号，或授权状态已过期）。建议直接点击下方「评委 / 体验官一键独立沙盒（免密隔离）」秒进体验。",
-    "zh-Hant": "知乎授權登入未能完成（可能是目前知乎帳號尚未實名/未綁定手機號，或授權狀態已過期）。建議直接點擊下方「評委 / 體驗官一鍵獨立沙盒（免密隔離）」立即體驗。",
-    ja: "知乎 OAuth ログインが完了しませんでした。下のワンクリック独立体験サンドボックスをご利用ください。",
+    en: "Zhihu OAuth sign-in did not complete (account verification or authorization expired). Please retry signing in with a verified Zhihu account.",
+    "zh-Hans": "知乎授权登录未能完成（可能是当前知乎账号尚未实名/未绑定手机号，或授权状态已过期），请重试知乎账号登录。",
+    "zh-Hant": "知乎授權登入未能完成（可能是目前知乎帳號尚未實名/未綁定手機號，或授權狀態已過期），請重試知乎帳號登入。",
+    ja: "知乎 OAuth ログインが完了しませんでした。実名認証済みの知乎アカウントで再度お試しください。",
   },
   zhihuUnverifiedNotice: {
-    en: "Zhihu authorization could not verify real-name / phone binding on this account. Use the 1-Click Isolated Sandbox below immediately.",
-    "zh-Hans": "知乎授权未通过：当前知乎账号可能尚未完成实名或手机号绑定。请直接点击下方「评委 / 体验官一键独立沙盒（免密隔离）」，无需绑定即可立即体验全流程。",
-    "zh-Hant": "知乎授權未通過：目前知乎帳號可能尚未完成實名或手機號綁定。請直接點擊下方「評委 / 體驗官一鍵獨立沙盒（免密隔離）」立即體驗。",
-    ja: "この知乎アカウントは実名・電話番号未認証のためログインできませんでした。下のワンクリック独立体験サンドボックスをご利用ください。",
+    en: "Zhihu authorization could not verify real-name / phone binding on this account. Please verify your Zhihu account and retry.",
+    "zh-Hans": "知乎授权未通过：当前知乎账号可能尚未完成实名或手机号绑定，请完成认证后重新使用知乎账号登录。",
+    "zh-Hant": "知乎授權未通過：目前知乎帳號可能尚未完成實名或手機號綁定，請完成認證後重新使用知乎帳號登入。",
+    ja: "この知乎アカウントは実名・電話番号未認証のためログインできませんでした。認証後に再度お試しください。",
   },
   zhihuStateNotice: {
-    en: "Zhihu sign-in session expired or state check failed. Please retry Zhihu sign-in or use the 1-Click Isolated Sandbox below.",
-    "zh-Hans": "知乎登录状态校验已过期或失效，请重试知乎登录，或直接点击下方「评委 / 体验官一键独立沙盒（免密隔离）」进入工作台。",
-    "zh-Hant": "知乎登入狀態校驗已過期或失效，請重試知乎登入，或直接點擊下方「評委 / 體驗官一鍵獨立沙盒（免密隔離）」進入工作台。",
-    ja: "知乎ログインの検証期限が切れました。再試行するか、下のワンクリック独立体験サンドボックスをご利用ください。",
+    en: "Zhihu sign-in session expired or state check failed. Please click Sign in with Zhihu to try again.",
+    "zh-Hans": "知乎登录状态校验已过期或失效，请重新点击「知乎账号一键登录」重试。",
+    "zh-Hant": "知乎登入狀態校驗已過期或失效，請重新點擊「知乎帳號一鍵登入」重試。",
+    ja: "知乎ログインの検証期限が切れました。もう一度「知乎アカウントでログイン」をお試しください。",
   },
   zhihuDeniedNotice: {
-    en: "Zhihu authorization was cancelled. You can retry anytime or use the 1-Click Isolated Sandbox below.",
-    "zh-Hans": "你已取消知乎授权登录。可随时重试，或直接点击下方「评委 / 体验官一键独立沙盒（免密隔离）」进入工作台。",
-    "zh-Hant": "你已取消知乎授權登入。可隨時重試，或直接點擊下方「評委 / 體驗官一鍵獨立沙盒（免密隔離）」進入工作台。",
-    ja: "知乎ログインがキャンセルされました。再試行するか、下のワンクリック独立体験サンドボックスをご利用ください。",
-  },
-  sandboxDivider: {
-    en: "Or start instantly without credentials",
-    "zh-Hans": "评委 / 体验官免密极速通道",
-    "zh-Hant": "評委 / 體驗官免密極速通道",
-    ja: "審査員・体験者向け即時サンドボックス",
-  },
-  judgeSessionBtn: {
-    en: "⚡ 1-Click Isolated Judge / Reviewer Sandbox (Passwordless)",
-    "zh-Hans": "⚡ 评委 / 体验官一键独立沙盒（免密隔离）",
-    "zh-Hant": "⚡ 評委 / 體驗官一鍵獨立沙盒（免密隔離）",
-    ja: "⚡ 審査員・体験者ワンクリック独立サンドボックス（パスワード不要）",
-  },
-  judgeSessionBusy: {
-    en: "Creating isolated sandbox workspace…",
-    "zh-Hans": "正在生成独立体验沙盒空间…",
-    "zh-Hant": "正在生成獨立體驗沙盒空間…",
-    ja: "独立体験ワークスペースを作成中…",
-  },
-  judgeSessionHint: {
-    en: "Creates a private judge_* workspace + cloned SG Tengah HDB 4-Room demo home + dedicated Foshan factory order — zero collision between concurrent judges.",
-    "zh-Hans": "每次点击自动创建独立 judge_* 空间 + 专属登加四房示范屋副本 + 独立佛山工厂排产单，多位评委并发零冲突",
-    "zh-Hant": "每次點擊自動建立獨立 judge_* 空間 + 專屬登加四房示範屋副本 + 獨立佛山工廠排產單，多位評委並發零衝突",
-    ja: "クリックごとに専用 judge_* 空間・登加 HDB デモ複製・専用仏山工場オーダーを発行し、複数審査員の同時利用でも競合しません。",
+    en: "Zhihu authorization was cancelled. You can retry signing in with Zhihu anytime.",
+    "zh-Hans": "你已取消知乎授权登录，随时可重新点击「知乎账号一键登录」继续。",
+    "zh-Hant": "你已取消知乎授權登入，隨時可重新點擊「知乎帳號一鍵登入」繼續。",
+    ja: "知乎ログインがキャンセルされました。いつでも再度ログインできます。",
   },
   tryDemoPrefix: { en: "Or ", "zh-Hans": "或先只读浏览 ", "zh-Hant": "或先唯讀瀏覽 ", ja: "または先に " },
   tryDemoInline: { en: "preview the SG 4-Room demo home", "zh-Hans": "新加坡 4-Room 官方示范屋", "zh-Hant": "新加坡 4-Room 官方示範屋", ja: "シンガポール 4-Room 公式デモを見る" },
@@ -159,7 +135,7 @@ const COPY = {
   factoryTabReg: { en: "Factory Registration", "zh-Hans": "新厂入驻注册", "zh-Hant": "新廠入駐註冊", ja: "工場を新規登録" },
   factoryEnter: { en: "Sign in to Factory Portal →", "zh-Hans": "登录并进入工厂工作台 →", "zh-Hant": "登入並進入工廠工作台 →", ja: "工場ポータルへログイン →" },
   factoryRegSubmit: { en: "Create Factory & Enter →", "zh-Hans": "完成工厂注册并进入 →", "zh-Hant": "完成工廠註冊並進入 →", ja: "工場を登録して開始 →" },
-  factoryQuickLabel: { en: "Judge 1-Click Quick-Fill (Password: Foshan2026!)", "zh-Hans": "评委一键填入演示角色（密码统一 Foshan2026!）", "zh-Hant": "評委一鍵填入示範角色（密碼統一 Foshan2026!）", ja: "デモ工場ロール入力 (Foshan2026!)" },
+  factoryQuickLabel: { en: "Demo Factory Role Quick-Fill (Password: Foshan2026!)", "zh-Hans": "演示工厂角色一键填入（密码统一 Foshan2026!）", "zh-Hant": "示範工廠角色一鍵填入（密碼統一 Foshan2026!）", ja: "デモ工場ロール入力 (Foshan2026!)" },
   factoryNamePh: { en: "Factory name (e.g. Foshan Nanhai Woodcraft)", "zh-Hans": "工厂名称（如：佛山南海·臻木定制厂）", "zh-Hant": "工廠名稱（如：佛山南海·臻木定製廠）", ja: "工場名を入力" },
   factoryCityPh: { en: "City (e.g. Foshan Shunde)", "zh-Hans": "产业带城市（如：佛山顺德）", "zh-Hant": "產業帶城市（如：佛山順德）", ja: "所在地（例：仏山順徳）" },
   factoryAdminNamePh: { en: "Factory owner display name", "zh-Hans": "厂长 / 负责人姓名（如：陈厂长）", "zh-Hant": "廠長 / 負責人姓名", ja: "責任者氏名" },
@@ -183,22 +159,22 @@ const COPY = {
     ja: "非公開プランを表示するにはログインしてください。ログイン後、元のページへ自動的に戻ります。",
   },
   authRequiredNotice: {
-    en: "Please sign in before creating, editing, or exporting designs (Zhihu OAuth or 1-Click Judge Sandbox).",
-    "zh-Hans": "请先登录后再创建、编辑或导出方案（支持知乎账号登录或评委一键独立沙盒）。",
-    "zh-Hant": "請先登入後再建立、編輯或匯出方案（支援知乎帳號登入或評委一鍵獨立沙盒）。",
-    ja: "作成・編集・出力を行うにはログインしてください（知乎 OAuth またはワンクリック審査員サンドボックス）。",
+    en: "Please sign in with your Zhihu account before creating, editing, or exporting designs.",
+    "zh-Hans": "请先使用知乎账号登录后，再创建、编辑或导出方案。",
+    "zh-Hant": "請先使用知乎帳號登入後，再建立、編輯或匯出方案。",
+    ja: "作成・編集・出力を行うには知乎アカウントでログインしてください。",
   },
   judgeUpgradeZhihu: {
-    en: "Bind Zhihu account to keep sandbox designs permanently",
-    "zh-Hans": "绑定知乎账号，永久保存当前沙盒方案",
-    "zh-Hant": "綁定知乎帳號，永久儲存目前沙盒方案",
-    ja: "知乎アカウント連携でサンドボックス設計を永久保存",
+    en: "Bind Zhihu account to keep your designs permanently",
+    "zh-Hans": "绑定知乎账号，永久保存当前方案",
+    "zh-Hant": "綁定知乎帳號，永久儲存目前方案",
+    ja: "知乎アカウント連携で設計を永久保存",
   },
   judgeUpgradePending: {
-    en: "Zhihu OAuth binding activates automatically once official credentials are configured (all sandbox designs migrate seamlessly).",
-    "zh-Hans": "接入知乎官方 OAuth 凭证后，可在此一键绑定知乎账号并自动迁移当前沙盒中的全部房屋方案。",
-    "zh-Hant": "接入知乎官方 OAuth 憑證後，可在此一鍵綁定知乎帳號並自動遷移目前沙盒中的全部房屋方案。",
-    ja: "知乎公式 OAuth 認証情報の設定後、ここで連携するとサンドボックス内の設計が自動移行されます。",
+    en: "Zhihu OAuth binding activates automatically once official credentials (ZHIHU_OAUTH_CLIENT_ID / SECRET) are configured.",
+    "zh-Hans": "知乎 OAuth 待配置官方凭证（ZHIHU_OAUTH_CLIENT_ID / SECRET），配置后可一键绑定并同步方案。",
+    "zh-Hant": "知乎 OAuth 待設定官方憑證（ZHIHU_OAUTH_CLIENT_ID / SECRET），設定後可一鍵綁定並同步方案。",
+    ja: "知乎公式 OAuth 認証情報（ZHIHU_OAUTH_CLIENT_ID / SECRET）の設定後、連携して設計を同期できます。",
   },
 } as const;
 
@@ -300,7 +276,6 @@ export default function LoginPage({
   const [zhihuReason, setZhihuReason] = useState<string>("");
 
   const [busy, setBusy] = useState(false);
-  const [judgeBusy, setJudgeBusy] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
 
@@ -423,33 +398,6 @@ export default function LoginPage({
     setFacPassword("Foshan2026!");
     setError("");
     setNotice("");
-  }
-
-  async function handleJudgeSession(opts?: { forceNewJudge?: boolean }) {
-    setError("");
-    setNotice("");
-    setZhihuParamNotice(null);
-    setJudgeBusy(true);
-    try {
-      const res = await fetch("/api/auth/judge-session", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(opts?.forceNewJudge === true ? { forceNewJudge: true } : {}),
-      });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok || !data.homeId) {
-        setError(typeof data.error === "string" ? data.error : c("errGeneric"));
-        return;
-      }
-      const target = data.designId
-        ? `/h/${encodeURIComponent(String(data.homeId))}?plan=${encodeURIComponent(String(data.designId))}`
-        : `/h/${encodeURIComponent(String(data.homeId))}`;
-      location.href = target;
-    } catch {
-      setError(c("errGeneric"));
-    } finally {
-      setJudgeBusy(false);
-    }
   }
 
   const zhihuStartHref = `/api/auth/zhihu/start?next=${encodeURIComponent(nextPath || "/")}`;
@@ -593,34 +541,6 @@ export default function LoginPage({
                       </p>
                     )
                   )}
-                  <button
-                    type="button"
-                    className="btn-pill ghost"
-                    data-testid="judge-session-btn"
-                    disabled={busy || judgeBusy}
-                    onClick={() => void handleJudgeSession()}
-                  >
-                    {judgeBusy
-                      ? c("judgeSessionBusy")
-                      : isJudgeAccount(user)
-                        ? c("judgeSessionBtn")
-                        : "在当前账号下克隆一套示范屋实测（保留登录态）"}
-                  </button>
-                  {!isJudgeAccount(user) && (
-                    <button
-                      type="button"
-                      className="btn-pill ghost"
-                      data-testid="judge-session-force-new-btn"
-                      disabled={busy || judgeBusy}
-                      onClick={() => {
-                        if (window.confirm("当前已登录正式账号，确定要切换为全新的临时评委独立沙盒吗？")) {
-                          void handleJudgeSession({ forceNewJudge: true });
-                        }
-                      }}
-                    >
-                      创建新的独立评委沙盒（切换为临时账号）
-                    </button>
-                  )}
                   {factoryInfo && (
                     <a className="btn-pill ghost" href="/factory">
                       {c("continueToFactory")}（{factoryInfo.name}）
@@ -677,26 +597,6 @@ export default function LoginPage({
                     )}
                     <span className="muted tiny login-zhihu-sub" data-testid="login-zhihu-subtitle">
                       {zhihuOAuthReady ? c("zhihuReadySub") : c("zhihuPendingSub")}
-                    </span>
-                  </div>
-
-                  <div className="login-divider">
-                    <span>{c("sandboxDivider")}</span>
-                  </div>
-
-                  {/* Fallback CTA: 1-Click Isolated Judge / Reviewer Sandbox */}
-                  <div className="login-judge-banner">
-                    <button
-                      type="button"
-                      className={`btn-pill ${zhihuOAuthReady ? "ghost" : "primary"} large login-submit`}
-                      data-testid="judge-session-btn"
-                      disabled={busy || judgeBusy}
-                      onClick={() => void handleJudgeSession()}
-                    >
-                      {judgeBusy ? c("judgeSessionBusy") : c("judgeSessionBtn")}
-                    </button>
-                    <span className="muted tiny login-judge-hint">
-                      {c("judgeSessionHint")}
                     </span>
                   </div>
 

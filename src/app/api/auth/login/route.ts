@@ -25,11 +25,11 @@ export async function POST(req: Request) {
     return Response.json({ error: "Invalid username or password." }, { status: 401 });
   }
   const factorySession = resolveFactorySessionFromUser(user);
-  // 2C 业主端彻底收敛为知乎 OAuth + 一键体验沙盒；账号密码登录严格仅限活跃的佛山合作工厂（2B）成员
+  // 2C 业主端彻底收敛为知乎 OAuth；账号密码登录严格仅限活跃的佛山合作工厂（2B）成员
   if (!factorySession) {
     return Response.json(
       {
-        error: "业主端请使用知乎登录或一键体验沙盒；账号密码登录仅限佛山合作工厂（2B）",
+        error: "业主端请使用知乎账号登录；账号密码登录仅限佛山合作工厂（2B）",
         code: "OWNER_PASSWORD_LOGIN_DISABLED",
       },
       { status: 403, headers: { "Cache-Control": "no-store" } },

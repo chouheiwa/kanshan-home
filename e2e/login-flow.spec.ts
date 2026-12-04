@@ -1,7 +1,8 @@
 import { expect, test } from "@playwright/test";
 import { trackPageErrors } from "./helpers";
+import { createJudgeSession } from "./helpers/auth";
 
-test("login E2E: 2C Owner tab shows ONLY Zhihu OAuth + 1-click Judge Sandbox (zero password inputs), 2B Factory tab keeps password login/registration, and 2C password APIs return 403", async ({
+test("login E2E: 2C Owner tab shows ONLY Zhihu OAuth (ZERO passwordless judge sandbox buttons/copy, ZERO password inputs), 2B Factory tab keeps password login/registration, and 2C password APIs return 403", async ({
   page,
   request,
 }) => {
@@ -39,18 +40,21 @@ test("login E2E: 2C Owner tab shows ONLY Zhihu OAuth + 1-click Judge Sandbox (ze
   await expect(page.getByTestId("login-tab-owner")).toContainText("业主登录");
   await expect(page.getByTestId("login-tab-factory")).toContainText("佛山合作工厂");
 
-  // 4. 2C 业主 Tab：仅知乎登录 + 一键独立体验沙盒，严禁出现任何用户名/密码输入框或 admin/123456
+  // 4. 2C 业主 Tab：严格仅知乎 OAuth 登录，严禁出现任何评委免密沙盒按钮/文案、用户名/密码输入框或 admin/123456
   await expect(page.getByTestId("login-zhihu-btn")).toBeVisible();
   await expect(page.getByTestId("login-zhihu-btn")).toContainText("知乎账号一键登录");
   await expect(page.getByTestId("login-zhihu-subtitle")).toBeVisible();
-  await expect(page.getByTestId("judge-session-btn")).toBeVisible();
-  await expect(page.getByTestId("judge-session-btn")).toContainText("一键独立沙盒");
+  await expect(page.getByTestId("judge-session-btn")).toHaveCount(0);
+  await expect(page.locator(".login-card")).not.toContainText("评委");
+  await expect(page.locator(".login-card")).not.toContainText("独立沙盒");
+  await expect(page.locator(".login-card")).not.toContainText("免密");
   await expect(page.locator('input[type="password"]')).toHaveCount(0);
   await expect(page.locator('input[name="username"]')).toHaveCount(0);
   await expect(page.locator(".login-card")).not.toContainText("123456");
   await expect(page.locator(".login-card")).not.toContainText("微信登录");
   await expect(page.locator(".login-card")).not.toContainText("邮箱验证码");
   await expect(page.locator(".login-card")).not.toContainText("Google 继续");
+  await expect(page.getByTestId("switch-to-factory-link")).toBeVisible();
 
   // 5. 切换至 2B 佛山合作工厂 Tab：保留完整账号密码登录、新厂入驻注册与 4 角色演示快捷填入
   await page.getByTestId("login-tab-factory").click();
@@ -75,12 +79,10 @@ test("login E2E: 2C Owner tab shows ONLY Zhihu OAuth + 1-click Judge Sandbox (ze
   await expect(page.locator('input[name="factoryRegPassword"]')).toBeVisible();
   await expect(page.getByTestId("factory-register-submit")).toBeVisible();
 
-  // 6. 切回 2C 业主 Tab，点击一键独立体验沙盒秒进专属工作台，再退出恢复未登录状态
-  await page.getByTestId("login-tab-owner").click();
-  await page.getByTestId("judge-session-btn").click();
-  await page.waitForURL((url) => url.pathname.startsWith("/h/"), { timeout: 25_000 });
-  await expect(page.getByTestId("account-judge-badge")).toBeVisible();
-
+  // 6. 已登录态访问工作台与退出恢复未登录状态（通过 E2E 测试夹具建会话）
+  const session = await createJudgeSession(page);
+  await page.goto(`/h/${session.homeId}?plan=${session.designId}`);
+  await expect(page.getByTestId("account-logout-btn")).toBeVisible();
   await page.getByTestId("account-logout-btn").click();
   await expect(page.getByTestId("account-login-btn")).toBeVisible();
 
@@ -88,6 +90,7 @@ test("login E2E: 2C Owner tab shows ONLY Zhihu OAuth + 1-click Judge Sandbox (ze
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto("/login");
   await expect(page.locator('input[type="password"]')).toHaveCount(0);
+  await expect(page.getByTestId("judge-session-btn")).toHaveCount(0);
   const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
   expect(overflow).toBeLessThanOrEqual(2);
 

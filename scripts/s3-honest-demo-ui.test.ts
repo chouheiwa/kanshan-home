@@ -87,9 +87,10 @@ test("P0-1: Studio.tsx removes ALL fabricated number floors, removes misleading 
   assert.ok(studioSrc.includes('cabBom ? cabBom.layout.totalSheets : "—"'));
   assert.ok(studioSrc.includes('cabBom ? Math.round(cabBom.layout.overallUtilizationPct) : "—"'));
 
-  // High-contrast "Run with Real AI" CTA wired to /api/auth/judge-session with graceful clone fallback
+  // High-contrast "Run with Real AI" CTA opens AuthModal for guests and clones via /clone (never calls /api/auth/judge-session)
   assert.ok(studioSrc.includes("▶ 用真实 AI 跑一次（克隆独立示范屋）"));
-  assert.ok(studioSrc.includes("/api/auth/judge-session"));
+  assert.ok(!studioSrc.includes("/api/auth/judge-session"));
+  assert.ok(studioSrc.includes("gateGuest("));
   assert.ok(studioSrc.includes("/clone"));
   assert.ok(studioSrc.includes("aiPrompt"));
   assert.ok(studioSrc.includes('data-testid="demo-run-real-ai-btn"'));
