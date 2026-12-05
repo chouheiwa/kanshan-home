@@ -42,6 +42,8 @@ import type { CeilingWallSettings } from "@/lib/home/ceilingWall/types"; // Stag
 import type { LightingSettings } from "@/lib/home/lighting/types"; // Stage 6
 import type { OpeningsSettings } from "@/lib/home/openings/types"; // Stage 8
 import type { LevelsSettings, LevelViewMode } from "@/lib/home/levels/types"; // Stage 8 + Villa B-1
+import type { ConstructionCommandState, Stage3DLinkAction } from "@/lib/home/constructionTypes";
+import type { ConstructionTab } from "./ConstructionCommandPanel";
 import {
   filterCabinetsForLevel,
   filterPlacementsForLevel,
@@ -214,6 +216,7 @@ const OpeningsLevelsPanel = dynamic(() => import("./OpeningsLevelsPanel").then((
 const RenovationPanel = dynamic(() => import("./RenovationPanel").then((m) => m.RenovationPanel), { ssr: false, loading: () => <div className="scene-loading">…</div> }); // Stage 11
 const FengshuiPanel = dynamic(() => import("./FengshuiPanel").then((m) => m.FengshuiPanel), { ssr: false, loading: () => <div className="scene-loading">…</div> }); // 格局风水
 const KidsRoomPanel = dynamic(() => import("./KidsRoomPanel").then((m) => m.KidsRoomPanel), { ssr: false, loading: () => <div className="scene-loading">…</div> }); // 成长型儿童房
+const ConstructionCommandPanel = dynamic(() => import("./ConstructionCommandPanel").then((m) => m.ConstructionCommandPanel), { ssr: false, loading: () => <div className="scene-loading">…</div> }); // 装修落地指挥台
 const RenderPanel = dynamic(() => import("./RenderPanel").then((m) => m.RenderPanel), { ssr: false, loading: () => <div className="scene-loading">…</div> });
 const GroupOrderCard = dynamic(() => import("./GroupOrderCard").then((m) => m.GroupOrderCard), { ssr: false });
 const RenoQuoteCard = dynamic(() => import("./RenoQuoteCard").then((m) => m.RenoQuoteCard), { ssr: false });
@@ -232,7 +235,7 @@ type Pending = {
 } | null;
 type InspectorTab = "plan" | "check" | "order" | "tools";
 type ViewportMode = "design" | "walk" | "plan" | "panorama" | "photo";
-type RailTool = "home" | "style" | "decor" | "cabinets" | "lighting" | "fengshui" | "kids" | "budget";
+type RailTool = "home" | "style" | "decor" | "cabinets" | "lighting" | "fengshui" | "kids" | "construction" | "budget";
 type HomeSubTab = "walls" | "renovation" | "utilities" | "electrical" | "delivery"; // Stage 11: added renovation sub-tab
 type StyleSubTab = "themes" | "finishes" | "furniture";
 type DecorSubTab = "tiling" | "ceiling_wall" | "openings";
@@ -267,6 +270,7 @@ type DesignPatch = {
   fengshuiRemedy?: { findingId: string; levelIndex?: number };
   kidsRoom?: KidsRoomSettings | null;
   applyKidsRoom?: Partial<KidsRoomSettings> & { evolve?: boolean };
+  construction?: ConstructionCommandState | null;
   restore?: DesignSnapshot & { fullSnapshot?: boolean }; // Stage 9
   gallery?: boolean;
   units?: Units;
@@ -303,6 +307,7 @@ const RAIL_TOOLS: readonly { id: Exclude<RailTool, "budget">; label: keyof typeo
   { id: "lighting", label: "railLighting", icon: "sun" },
   { id: "fengshui", label: "railFengshui", icon: "compass" },
   { id: "kids", label: "railKids", icon: "kids" },
+  { id: "construction", label: "railConstruction", icon: "hardhat" },
 ];
 
 const ARTIFACT_LABEL = {
@@ -1996,6 +2001,69 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
     },
     [focusCamera, focusRoomCamera, lang],
   );
+
+  // 装修落地指挥台：3D 强联动状态与工序视口回调（点击甘特图阶段/验收阶段自动切换 3D 透视/剖视/柜门/镜头聚焦）
+  const [activeConstruction3D, setActiveConstruction3D] = useState<Stage3DLinkAction | null>(null);
+  const [constructionInitialTab, setConstructionInitialTab] = useState<ConstructionTab>("gantt");
+  const handleConstruction3DLink = useCallback(
+    (action: Stage3DLinkAction) => {
+      setActiveConstruction3D(action);
+      if (viewport !== "design" && viewport !== "plan") {
+        setViewport("design");
+      }
+      if (action.xray !== undefined) {
+        setXray(action.xray);
+      }
+      if (action.mepSystems) {
+        setMepVisibleSystems({
+          ...DEFAULT_MEP_VISIBLE,
+          ...action.mepSystems,
+        });
+      } else if (action.xray) {
+        setMepVisibleSystems(DEFAULT_MEP_VISIBLE);
+      }
+      if (action.cutaway !== undefined) {
+        setCutaway(action.cutaway);
+      }
+      if (action.openCabinetDoors !== undefined) {
+        setCabinetDoorsOpen(action.openCabinetDoors);
+      } else {
+        setCabinetDoorsOpen(false);
+      }
+
+      const fp = activeFloorplan ?? readyPlan;
+      if (!fp) return;
+
+      if (action.kind === "cabinets" && effectiveCabinets?.items?.length) {
+        focusCabinetCamera(effectiveCabinets.items[0]);
+        return;
+      }
+
+      const targetRoom =
+        (action.focusRoomId ? fp.rooms.find((r) => r.id === action.focusRoomId) : undefined) ??
+        (action.roomKinds?.length
+          ? fp.rooms.find((r) => action.roomKinds!.includes(r.kind))
+          : undefined) ??
+        fp.rooms.find((r) => r.kind === "living") ??
+        fp.rooms[0];
+
+      if (targetRoom && action.kind !== "overview" && action.kind !== "handover") {
+        focusRoomCamera(targetRoom.id, {
+          color: action.accentColor,
+          distance: action.kind === "waterproof_heating" ? 4.8 : action.kind === "ceiling" ? 6.6 : 5.8,
+          label: action.label[lang],
+        });
+      } else {
+        focusCamera(null);
+      }
+    },
+    [viewport, activeFloorplan, readyPlan, effectiveCabinets, focusCabinetCamera, focusRoomCamera, focusCamera, lang],
+  );
+  useEffect(() => {
+    if (activeTool !== "construction" && mobileSheet !== "construction") {
+      setActiveConstruction3D(null);
+    }
+  }, [activeTool, mobileSheet]);
 
   const handleSelectFengshuiFinding = useCallback(
     (id: string | null) => {
@@ -4603,6 +4671,30 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
       );
     }
 
+    if (tool === "construction") {
+      return (
+        <ConstructionCommandPanel
+          key={`${design.id}-${constructionInitialTab}`}
+          design={demoDesign ?? design}
+          fp={activeFloorplan ?? readyPlan ?? null}
+          lang={lang}
+          homeName={home?.name}
+          readOnly={readOnly}
+          isDemoReadOnly={isDemoReadOnly}
+          isGuest={isGuest}
+          activeStageId={activeConstruction3D?.stageId ?? null}
+          initialTab={constructionInitialTab}
+          onFocus3DStage={handleConstruction3DLink}
+          onSaveConstruction={(construction) => patch({ construction })}
+          onPhotoStateUpdated={(updatedDesign) => {
+            setSt((prev) => (prev ? { ...prev, design: updatedDesign } : prev));
+          }}
+          onBlockedWrite={promptWriteBlocked}
+          onNotify={(msg, tone) => flashKanshan(msg, tone === "warn" ? "warn" : "ok")}
+        />
+      );
+    }
+
     if (tool === "style") {
       return (
         <div className="wb-drawer-stack">
@@ -4839,6 +4931,22 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
                   <b>{fmtLocalVal(wholeHomeCost.mepLocal)}</b>
                 </div>
               </div>
+              <button
+                type="button"
+                className="cc-budget-bridge-btn"
+                data-testid="budget-open-construction-ledger"
+                onClick={() => {
+                  setConstructionInitialTab("ledger");
+                  openTool("construction");
+                }}
+              >
+                <span>
+                  {lang === "en"
+                    ? "Full Landing Ledger (+Windows / Demo / Appliances / Actuals)"
+                    : "查看全屋落地总账（含封窗/拆改/辅材/家电 + 实支增项预警）"}
+                </span>
+                <span>→</span>
+              </button>
             </>
           )}
 
@@ -5133,6 +5241,7 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
     lighting: "railLighting",
     fengshui: "railFengshui",
     kids: "railKids",
+    construction: "railConstruction",
     budget: "railBudget",
   };
 
@@ -5732,6 +5841,27 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
                     </div>
                   </div>
                 )}
+              </div>
+            )}
+
+            {/* Construction Command 3D Stage Link HUD Pill */}
+            {(viewport === "design" || viewport === "plan") && readyPlan && activeConstruction3D && (
+              <div className="cc-3d-stage-hud" data-testid="cc-3d-stage-hud" role="status">
+                <span className="cc-3d-stage-dot" style={{ background: activeConstruction3D.accentColor }} />
+                <span>{activeConstruction3D.label[lang]}</span>
+                <button
+                  type="button"
+                  aria-label="clear 3d stage link"
+                  onClick={() => {
+                    setActiveConstruction3D(null);
+                    setXray(false);
+                    setCutaway(false);
+                    setCabinetDoorsOpen(false);
+                    focusCamera(null);
+                  }}
+                >
+                  ×
+                </button>
               </div>
             )}
 

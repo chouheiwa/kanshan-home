@@ -30,6 +30,7 @@ import { normNorth } from "@/lib/home/north";
 import { applyFixToPlacements } from "@/lib/home/fixes";
 import { applyFengshuiRemedy } from "@/lib/home/fengshui";
 import { evolveKidsRoomLayout, mergeKidsRoomSettings } from "@/lib/home/kidsRoom";
+import { mergeConstructionState } from "@/lib/home/constructionTracker";
 import { sanitizeCustomSize, withoutCustomSize } from "@/lib/home/furnitureSizing"; // 家具卖场尺码模拟器
 import { requireUserSession } from "@/lib/auth";
 import { assertDesignAccess } from "@/lib/session";
@@ -179,6 +180,11 @@ export async function PATCH(req: Request, ctx: { params: Promise<{ id: string }>
         if (d.awaitingFloorplan) throw new Error("Add a floor plan before configuring a growable kids' room.");
         if (body.kidsRoom === null) delete d.kidsRoom;
         else d.kidsRoom = mergeKidsRoomSettings(d.kidsRoom, body.kidsRoom, designFloorplan(d));
+      }
+      // Construction Command Center: Gantt schedule, 7-phase site inspections, expense ledger & material comparisons
+      if (body.construction !== undefined) {
+        if (body.construction === null) delete d.construction;
+        else d.construction = mergeConstructionState(d.construction, body.construction);
       }
       if (body.applyKidsRoom !== undefined) {
         if (d.awaitingFloorplan) throw new Error("Add a floor plan before configuring a growable kids' room.");

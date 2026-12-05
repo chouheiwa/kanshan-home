@@ -63,6 +63,9 @@ import { THEME_TOOL_DEFS, isThemeTool, runThemeTool } from "../home/themes/agent
 import { OPENINGS_LEVELS_TOOL_DEFS, isOpeningsLevelsTool, runOpeningsLevelsTool } from "../home/openings/agentTools"; // Stage 8
 import { AI_RENDER_TOOL_DEFS, isAiRenderTool, runAiRenderTool } from "../home/aiRender/agentTools"; // Stage 10
 import { RENOVATION_TOOL_DEFS, isRenovationTool, runRenovationTool } from "../home/renovation/agentTools"; // Stage 11
+import { buildConstructionGantt, buildSiteInspectionSummary } from "../home/constructionTracker";
+import { evaluateMaterialComparisons, summarizeExpenseLedger } from "../home/expenseLedger";
+import { RENO_PHASES, type RenoPhase } from "../home/checklists";
 import { analyzeFloorplanUsage } from "../home/spatial";
 import { analyzeFengshui, applyFengshuiRemedy, FENGSHUI_DISCLAIMER } from "../home/fengshui";
 import {
@@ -621,6 +624,25 @@ export const TOOL_DEFS: ToolDef[] = [
   ...AI_RENDER_TOOL_DEFS,
   // Stage 11: Red/Blue Wall Demolition, Structural Elements, Floor Borders/Tracks & Estate Floorplan Library tools
   ...RENOVATION_TOOL_DEFS,
+  // 装修落地指挥台：确定性查询施工甘特图进度、7 阶段验收未通过项、实支记账与增项超 10% 风险、主材误工预警
+  {
+    type: "function",
+    function: {
+      name: "get_construction_status",
+      description:
+        "Query the deterministic Construction Command Center state for this home: 10-stage hard-decor Gantt progress & dates, 7-phase on-site inspection pass/needs-fix/pending items (optionally filtered by phase), whole-home 12-bucket landing budget vs actual paid expenses, change-order >10% redline alert & over-budget categories, and urgent un-ordered material lead-time alerts. Use this whenever the homeowner asks about site progress, unpassed inspection items (e.g. MEP/waterproofing), budget overruns, or material ordering deadlines.",
+      parameters: {
+        type: "object",
+        properties: {
+          phase: {
+            type: "string",
+            enum: RENO_PHASES,
+            description: "Optional inspection phase filter (demolition, mep_rough_in, waterproofing, tiling, carpentry, painting, handover)",
+          },
+        },
+      },
+    },
+  },
   // 格局风水（传统堪舆 × 现代人居科学）：确定性几何引擎工具
   {
     type: "function",
@@ -920,6 +942,113 @@ export async function runTool(name: string, args: Record<string, unknown>, ctx: 
     data: { error: `This turn is limited to rooms ${scope!.join(", ")}; ${roomId || "that room"} is outside. Leave it unchanged, or tell the user to add it to the selected rooms.`, selected_rooms: scope },
   });
   const units = unitsOf(d);
+
+  // 装修落地指挥台查询：施工进度、验收未通过项、增项与超支预警、主材误工提醒
+  if (name === "get_construction_status") {
+    const lang = d.lang ?? "zh-Hans";
+    const gantt = buildConstructionGantt(d, fp);
+    const inspection = buildSiteInspectionSummary(d, fp);
+    const ledger = summarizeExpenseLedger(d, fp);
+    const comparison = evaluateMaterialComparisons(d.construction?.materials?.items ?? [], gantt);
+
+    const rawPhase = str("phase");
+    const phaseFilter = rawPhase && RENO_PHASES.includes(rawPhase as RenoPhase) ? (rawPhase as RenoPhase) : null;
+    const filteredPhases = phaseFilter
+      ? inspection.phases.filter((p) => p.checklist.phase === phaseFilter)
+      : inspection.phases;
+
+    const unpassedByPhase = filteredPhases.map((p) => {
+      const checks = d.construction?.inspections?.checks ?? {};
+      const unpassed = p.checklist.items
+        .filter((it) => {
+          const st = checks[it.id]?.status ?? "pending";
+          return st === "pending" || st === "needs_fix";
+        })
+        .map((it) => ({
+          id: it.id,
+          status: checks[it.id]?.status ?? "pending",
+          critical: it.critical,
+          threshold: it.threshold,
+          text: it.text[lang],
+          note: checks[it.id]?.note,
+        }));
+      return {
+        phase: p.checklist.phase,
+        title: p.checklist.title[lang],
+        passed: p.passedCount,
+        total: p.totalItems - p.naCount,
+        needs_fix: p.needsFixCount,
+        photos: p.photos.length,
+        unpassed_items: unpassed,
+      };
+    });
+
+    return {
+      ok: true,
+      summary: `gantt ${gantt.progressPct}% · QC ${inspection.passedCount}/${inspection.totalItems} (${inspection.needsFixCount} fix) · paid ${ledger.currency} ${Math.round(ledger.totalPaidLocal)}/${ledger.totalBudgetLocal} · change orders ${ledger.changeOrderShareOfPaidPct}%`,
+      data: {
+        gantt: {
+          start_date: gantt.startDate,
+          end_date: gantt.endDate,
+          total_days: gantt.totalDays,
+          progress_pct: gantt.progressPct,
+          completed_stages: gantt.completedCount,
+          in_progress_stages: gantt.stages.filter((s) => s.status === "in_progress").map((s) => ({
+            id: s.id,
+            name: s.name[lang],
+            start_date: s.startDate,
+            end_date: s.endDate,
+          })),
+          urgent_procurement_reminders: gantt.urgentReminders.map((r) => ({
+            stage_id: r.stageId,
+            deadline: r.deadlineDate,
+            severity: r.severity,
+            text: r.text[lang],
+          })),
+        },
+        inspections: {
+          overall_pct: inspection.overallPct,
+          passed: inspection.passedCount,
+          total: inspection.totalItems,
+          needs_fix_count: inspection.needsFixCount,
+          total_photos: inspection.totalPhotos,
+          phases: unpassedByPhase,
+        },
+        ledger: {
+          currency: ledger.currency,
+          total_budget: ledger.totalBudgetLocal,
+          total_paid: ledger.totalPaidLocal,
+          remaining: ledger.remainingLocal,
+          change_order_total: ledger.changeOrderLocal,
+          change_order_pct_of_paid: ledger.changeOrderShareOfPaidPct,
+          change_order_over_10pct_alert: ledger.changeOrderAlert,
+          over_budget_categories: ledger.categories
+            .filter((c) => c.overBudget)
+            .map((c) => ({
+              category: c.category,
+              label: c.label[lang],
+              budget: c.budgetLocal,
+              paid: c.paidLocal,
+              overrun: c.overrunLocal,
+            })),
+        },
+        materials: {
+          urgent_delay_count: comparison.urgentCount,
+          selected_total: comparison.selectedTotalLocal,
+          total_savings: comparison.totalSavingsLocal,
+          urgent_items: comparison.items
+            .filter((m) => m.delayRisk === "urgent" || m.delayRisk === "warn")
+            .map((m) => ({
+              name: m.name,
+              status: m.status,
+              deadline: m.orderDeadlineDate,
+              delay_risk: m.delayRisk,
+              message: m.delayMessage?.[lang],
+            })),
+        },
+      },
+    };
+  }
 
   // 格局风水：确定性几何引擎（传统堪舆 × 现代人居科学双视角，零随机结论）
   if (name === "configure_kids_room" || name === "check_kids_room_safety") {

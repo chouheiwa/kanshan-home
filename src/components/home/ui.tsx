@@ -583,7 +583,8 @@ export type IconName =
   | "terminal"
   | "compass"
   | "walk"
-  | "kids";
+  | "kids"
+  | "hardhat";
 
 export function Icon({ name, size = 16 }: { name: IconName; size?: number }) {
   const paths: Record<IconName, React.ReactNode> = {
@@ -625,6 +626,7 @@ export function Icon({ name, size = 16 }: { name: IconName; size?: number }) {
     compass: <><circle cx="12" cy="12" r="9" /><path d="M15.5 8.5l-2.2 5-5 2.2 2.2-5 5-2.2z" /><circle cx="12" cy="12" r="0.6" fill="currentColor" /></>,
     walk: <><circle cx="13" cy="5" r="2" /><path d="M10 17l-2 4" /><path d="M14 14l2 7" /><path d="M9 12l2-3 3 2 3-1" /><path d="M11 9l-1 5 4 2" /></>,
     kids: <><circle cx="12" cy="8" r="4" /><path d="M6 20a6 6 0 0 1 12 0" /><path d="M9.5 7.5h.01M14.5 7.5h.01" /><path d="M10 10a2.5 2.5 0 0 0 4 0" /></>,
+    hardhat: <><path d="M2 18a1 1 0 0 0 1 1h18a1 1 0 0 0 1-1v-2a1 1 0 0 0-1-1H3a1 1 0 0 0-1 1v2z" /><path d="M10 10V5a2 2 0 0 1 4 0v5" /><path d="M4 15v-3a8 8 0 0 1 16 0v3" /></>,
   };
   return (
     <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.9} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
