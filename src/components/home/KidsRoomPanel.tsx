@@ -115,6 +115,7 @@ export function KidsRoomPanel({
   onSelectSafetyCheck,
   onCloneDemo,
   onAskAi,
+  onBlockedAction,
 }: {
   lang: Lang;
   rooms: Room[];
@@ -135,6 +136,7 @@ export function KidsRoomPanel({
   onSelectSafetyCheck: (check: KidsSafetyCheck) => void;
   onCloneDemo?: () => void;
   onAskAi: () => void;
+  onBlockedAction?: (actionLabel: string) => void;
 }) {
   const stageMeta = KIDS_STAGE_META[settings.stage];
   const stageIdx = STAGE_INDEX[settings.stage];
@@ -418,8 +420,14 @@ export function KidsRoomPanel({
         type="button"
         className="btn-pill primary kids-ask-ai"
         data-testid="kids-ask-ai-btn"
-        disabled={previewOnly || busy}
-        onClick={onAskAi}
+        disabled={busy || (previewOnly && !onBlockedAction)}
+        onClick={() => {
+          if (previewOnly && onBlockedAction) {
+            onBlockedAction(L.askAi[lang]);
+            return;
+          }
+          onAskAi();
+        }}
       >
         <Icon name="chat" size={14} />
         <span>{L.askAi[lang]}</span>

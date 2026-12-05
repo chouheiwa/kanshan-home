@@ -247,6 +247,9 @@ const copy = {
   totalsLine: ["Total area %s · Perimeter %s · %s walls", "總面積 %s · 總周長 %s · %s 段牆體", "合計面積 %s・周長 %s・壁%s本", "总面积 %s · 总周长 %s · %s 段墙体"],
   close: ["Close", "關閉", "閉じる", "关闭"],
   start: ["Use this floor plan", "用呢個戶型", "この間取りを使う", "使用这个户型"],
+  createNow3d: ["Generate 3D Home Now →", "立即生成 3D 戶型 →", "今すぐ 3D 間取りを生成 →", "立即生成 3D 户型 →"],
+  importDraftOnly: ["Import draft & customize", "僅匯入草圖先調設定", "下書き取込して詳細設定", "仅导入草图先调设置"],
+  creating3d: ["Generating 3D home…", "正在生成 3D 戶型…", "3D間取りを生成中…", "正在生成 3D 户型…"],
   saving: ["Saving…", "儲存緊…", "保存中…", "正在保存…"],
   saved: ["Saved", "已儲存", "保存済み", "已保存"],
   failed: ["The plan could not be saved. Try again.", "戶型儲存失敗，請再試。", "間取りを保存できませんでした。", "户型保存失败，请重试。"],
@@ -751,12 +754,18 @@ export function FloorplanImport({
   lang,
   onClose,
   onSave,
+  onCreateNow,
+  onBeforeRecognize,
   units = "metric",
   initialFile = null,
 }: {
   lang: Lang;
   onClose: () => void;
   onSave: (plan: ImportedFloorplan) => Promise<boolean>;
+  /** Optional 1-step handler (used on /homes/new single-floor upload) to create home & jump straight to 3D Studio. */
+  onCreateNow?: (plan: ImportedFloorplan, fileName: string) => Promise<boolean>;
+  /** Optional pre-recognize guard (returns false if caller intercepted with contextual AuthModal). */
+  onBeforeRecognize?: () => boolean;
   units?: Units;
   initialFile?: File | null;
 }) {
@@ -968,6 +977,9 @@ export function FloorplanImport({
       await handleFileSelect(file);
       return;
     }
+    if (onBeforeRecognize && !onBeforeRecognize()) {
+      return;
+    }
     setBusy(true);
     setError("");
     let preparedPreviewUrl = "";
@@ -1004,6 +1016,8 @@ export function FloorplanImport({
       if (
         handleAuthRequired(res, body, {
           actionLabel: t("recognize"),
+          intent: "create_home",
+          nextPath: "/homes/new?resume=1&upload=1",
           onAuthed: () => {
             void recognize(form);
           },
@@ -1015,7 +1029,7 @@ export function FloorplanImport({
       if (!res.ok) throw new Error(body.error);
       setPlan(body);
       setSourceImage(isRasterPlanFormat(detected) ? preparedPreviewUrl : "");
-      setConfirmed(false);
+      setConfirmed(Boolean(onCreateNow));
     } catch (e) {
       if (preparedPreviewUrl) URL.revokeObjectURL(preparedPreviewUrl);
       setError((e as Error).message);
@@ -1095,6 +1109,9 @@ export function FloorplanImport({
 
   async function autoRecognizeActiveSheet() {
     if (!activeSheet?.pngBlob) return;
+    if (onBeforeRecognize && !onBeforeRecognize()) {
+      return;
+    }
     setBusy(true);
     setError("");
     try {
@@ -1110,6 +1127,8 @@ export function FloorplanImport({
       if (
         handleAuthRequired(res, body, {
           actionLabel: t("autoRecognizePage"),
+          intent: "create_home",
+          nextPath: "/homes/new?resume=1&upload=1",
           onAuthed: () => {
             void autoRecognizeActiveSheet();
           },
@@ -1125,7 +1144,7 @@ export function FloorplanImport({
       });
       setPlan(normalized);
       setSourceImage(activeSheet.dataUrl);
-      setConfirmed(false);
+      setConfirmed(Boolean(onCreateNow));
     } catch (e) {
       setError((e as Error).message);
     } finally {
@@ -1756,20 +1775,54 @@ export function FloorplanImport({
               <span>{t("confirm")}</span>
             </label>
             <div className="pi-footer-actions">
-              <button
-                type="button"
-                className="pi-btn-primary"
-                disabled={!confirmed || busy}
-                onClick={async () => {
-                  setBusy(true);
-                  setError("");
-                  if (!await onSave(plan)) setError(t("failed"));
-                  setBusy(false);
-                }}
-              >
-                {busy && <span className="pi-spinner light" aria-hidden="true" />}
-                <span>{t(busy ? "saving" : "start")}</span>
-              </button>
+              {onCreateNow ? (
+                <>
+                  <button
+                    type="button"
+                    className="pi-btn-secondary"
+                    data-testid="plan-import-use-draft"
+                    disabled={!confirmed || busy}
+                    onClick={async () => {
+                      setBusy(true);
+                      setError("");
+                      if (!(await onSave(plan))) setError(t("failed"));
+                      setBusy(false);
+                    }}
+                  >
+                    <span>{t("importDraftOnly")}</span>
+                  </button>
+                  <button
+                    type="button"
+                    className="pi-btn-primary"
+                    data-testid="plan-import-create-now"
+                    disabled={!confirmed || busy}
+                    onClick={async () => {
+                      setBusy(true);
+                      setError("");
+                      if (!(await onCreateNow(plan, fileName))) setError(t("failed"));
+                      setBusy(false);
+                    }}
+                  >
+                    {busy && <span className="pi-spinner light" aria-hidden="true" />}
+                    <span>{t(busy ? "creating3d" : "createNow3d")}</span>
+                  </button>
+                </>
+              ) : (
+                <button
+                  type="button"
+                  className="pi-btn-primary"
+                  disabled={!confirmed || busy}
+                  onClick={async () => {
+                    setBusy(true);
+                    setError("");
+                    if (!await onSave(plan)) setError(t("failed"));
+                    setBusy(false);
+                  }}
+                >
+                  {busy && <span className="pi-spinner light" aria-hidden="true" />}
+                  <span>{t(busy ? "saving" : "start")}</span>
+                </button>
+              )}
             </div>
           </footer>
         </div>

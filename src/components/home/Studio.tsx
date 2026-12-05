@@ -58,6 +58,7 @@ import { NorthArrow } from "./NorthArrow";
 import { Kanshan } from "./Kanshan";
 import { AccountMenu } from "@/components/auth/AccountMenu";
 import { useAuth, type AuthSuccessMeta } from "@/components/auth/AuthProvider";
+import type { AuthIntentScenario } from "@/lib/authGrowth";
 import type { AuthUser } from "@/lib/auth";
 import { redirectAfterPrivateLogout } from "@/lib/authSync";
 import { useActionDialog } from "./ActionDialog";
@@ -1237,10 +1238,17 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
   const draftTextRef = useRef("");
 
   const gateGuest = useCallback(
-    (actionLabel: string, onAuthed?: (u: AuthUser, meta?: AuthSuccessMeta) => void | Promise<void>) => {
+    (
+      actionLabel: string,
+      onAuthed?: (u: AuthUser, meta?: AuthSuccessMeta) => void | Promise<void>,
+      intent?: AuthIntentScenario,
+      nextPath?: string,
+    ) => {
       const currentDraft = draftTextRef.current.trim();
       openAuthModal({
         actionLabel,
+        intent: intent ?? "general",
+        nextPath,
         draftText: currentDraft || undefined,
         homeId: home?.isDemo ? home.id : undefined,
         onAuthed: async (u, meta) => {
@@ -3265,7 +3273,7 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
 
   function switchViewport(next: ViewportMode) {
     if (next === "photo" && isGuest) {
-      gateGuest(t("vpRender"));
+      gateGuest(t("vpRender"), undefined, "ai_render");
       return;
     }
     const nextPhotoRoom =
@@ -3405,7 +3413,7 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
   async function cloneThisDemo() {
     if (!home || cloningDemo) return;
     if (isGuest) {
-      gateGuest("复制示范屋为我的房屋");
+      gateGuest("复制示范屋为我的房屋", undefined, "create_home");
       return;
     }
     setCloningDemo(true);
@@ -3471,7 +3479,7 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
             }
           }
         }
-      });
+      }, "ai_chat");
       return;
     }
     setLaunchingRealAi(true);
@@ -3726,9 +3734,9 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
   const busyLocked = !!pending || saving || demo.active;
   // Option A Enforcement: guests (!user), read-only official demos, and active guided demo are strictly locked
   const locked = busyLocked || readOnly;
-  const promptWriteBlocked = (actionLabel: string) => {
+  const promptWriteBlocked = (actionLabel: string, intent?: AuthIntentScenario) => {
     if (isGuest) {
-      gateGuest(actionLabel);
+      gateGuest(actionLabel, undefined, intent);
       return;
     }
     if (isDemoReadOnly) {
@@ -4559,6 +4567,7 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
           applyingId={fsApplyingId}
           locked={locked}
           onAskAi={askAiFengshui}
+          onBlockedAction={(label) => promptWriteBlocked(label, "fengshui")}
         />
       ) : (
         <div className="soft-card"><p className="muted small">{t("awaitingStage")}</p></div>
@@ -4595,8 +4604,15 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
             void applyKidsRoomChange({ enabled: true, kidsTheme }, { evolve: !effectiveKidsSettings.enabled, focusRoom: false });
           }}
           onSelectSafetyCheck={handleSelectKidsSafetyCheck}
-          onCloneDemo={isDemoReadOnly ? () => void cloneThisDemo() : isGuest ? () => gateGuest("保存成长型儿童房方案") : undefined}
+          onCloneDemo={
+            isGuest
+              ? () => gateGuest("定制并保存成长型儿童房方案", undefined, "kids_room")
+              : isDemoReadOnly
+                ? () => void cloneThisDemo()
+                : undefined
+          }
           onAskAi={askAiKidsRoom}
+          onBlockedAction={(label) => promptWriteBlocked(label, "kids_room")}
         />
       ) : (
         <div className="soft-card"><p className="muted small">{t("awaitingStage")}</p></div>
@@ -4625,6 +4641,7 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
                   design={demoDesign ?? design}
                   lang={lang}
                   locked={locked}
+                  onBlockedAction={(label) => promptWriteBlocked(label, "style_swap")}
                   onApply={async (nextDesign, summaryText) => {
                     const ok = await patch({
                       restore: { placements: nextDesign.placements, finishes: nextDesign.finishes },
@@ -5574,15 +5591,15 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
               type="button"
               className="btn-pill primary small"
               data-testid="guest-banner-login-btn"
-              onClick={() => gateGuest(lang === "en" ? "Clone, Edit & AI Design" : "解锁克隆编辑、AI 对话与施工图导出")}
+              onClick={() => gateGuest(lang === "en" ? "Clone, Edit & AI Design" : "免费设计我家 · 解锁 AI 对话与编辑", undefined, "general")}
             >
               {lang === "en"
-                ? "Sign In with Zhihu"
+                ? "Free Design · Sign In with Zhihu"
                 : lang === "ja"
-                  ? "知乎ログイン"
+                  ? "無料設計・知乎ログイン"
                   : lang === "zh-Hant"
-                    ? "知乎登入"
-                    : "知乎登录"}
+                    ? "免費設計我家 / 知乎登入"
+                    : "免费设计我家 / 知乎登录"}
             </button>
             {isDemoReadOnly && (
               <button
@@ -5909,7 +5926,7 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
                   disabled={!isGuest && locked}
                   onClick={() => {
                     if (isGuest) {
-                      gateGuest(t("renderPanorama"));
+                      gateGuest(t("renderPanorama"), undefined, "ai_render");
                       return;
                     }
                     setPhotoRoom(activeRoom.id);
@@ -5961,7 +5978,7 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
                             disabled={!isGuest && locked}
                             onClick={() => {
                               if (isGuest) {
-                                gateGuest(t("renderPanorama"));
+                                gateGuest(t("renderPanorama"), undefined, "ai_render");
                                 return;
                               }
                               setPhotoRoom(activeRoom.id);
@@ -6129,6 +6146,7 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
                   locked={locked}
                   initialCaptureDataUrl={stageCaptureUrl}
                   onCaptureRoom3D={captureRoom3D}
+                  onBlockedAction={(label) => promptWriteBlocked(label, "ai_render")}
                 />
               )}
             </div>
@@ -6227,6 +6245,15 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
                 zhihuVars={demoZhihuVars}
                 designId={design.id}
                 withCopilot={chatOpen}
+                isAuthenticated={!isGuest}
+                onOpenZhihuLogin={() =>
+                  gateGuest(
+                    lang === "en" ? "Design My Home in 3D" : "知乎一键登录 · 免费设计我家",
+                    undefined,
+                    "create_home",
+                    "/homes/new",
+                  )
+                }
                 isStepReady={Boolean(readyPlan)}
                 isPlacementChoreographyActive={placementChoreoBusy}
                 liveStatusText={demoLiveStatusText}
@@ -6260,7 +6287,7 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
                     className="wb-copilot-trigger"
                     onClick={() => {
                       if (isGuest && !demo.active) {
-                        gateGuest("使用 AI 设计师副驾");
+                        gateGuest("使用 AI 设计师副驾", undefined, "ai_chat");
                         return;
                       }
                       setChatOpen(true);
@@ -6444,7 +6471,7 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
           data-mobile-nav="chat"
           onClick={() => {
             if (isGuest && !demo.active) {
-              gateGuest("使用 AI 设计师副驾");
+              gateGuest("使用 AI 设计师副驾", undefined, "ai_chat");
               return;
             }
             setMobileSheet((cur) => (cur === "chat" ? null : "chat"));

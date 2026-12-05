@@ -60,20 +60,28 @@ test.describe("Item #124 — Option A Enforcement (Unauthenticated Users Cannot 
     expect(meJson.quotas).toBeNull();
   });
 
-  test("SSR page gates: unauthenticated /homes/new, /new and /d/<demoDesignId> redirect to /login", async ({
+  test("SSR page gates: unauthenticated /d/<demoDesignId> redirects to /login; /homes/new & /new allow guest preview and gate creation via contextual AuthModal", async ({
     browser,
   }) => {
     const meta = readMeta();
     const ctx = await browser.newContext();
     const page = await ctx.newPage();
     try {
+      let postHomesCalled = false;
+      page.on("request", (req) => {
+        if (req.url().endsWith("/api/homes") && req.method() === "POST") postHomesCalled = true;
+      });
+
       await page.goto("/homes/new");
-      await page.waitForURL(/\/login\?/, { timeout: 15_000 });
-      expect(page.url()).toContain("reason=auth_required");
+      await expect(page.getByTestId("simple-newhome-page")).toBeVisible();
+      await page.getByTestId("newhome-primary-create-btn").click();
+      await expect(page.getByTestId("auth-modal")).toBeVisible();
+      await expect(page.getByTestId("auth-modal")).toHaveAttribute("data-auth-intent", "create_home");
+      expect(postHomesCalled).toBe(false);
 
       await page.goto("/new");
-      await page.waitForURL(/\/login\?/, { timeout: 15_000 });
-      expect(page.url()).toContain("reason=auth_required");
+      await page.waitForURL(/\/homes\/new/, { timeout: 15_000 });
+      await expect(page.getByTestId("simple-newhome-page")).toBeVisible();
 
       await page.goto(`/d/${meta.demoDesignId}`);
       await page.waitForURL(/\/login\?/, { timeout: 15_000 });

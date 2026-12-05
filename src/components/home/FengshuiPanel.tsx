@@ -95,6 +95,7 @@ export function FengshuiPanel({
   applyingId,
   locked,
   onAskAi,
+  onBlockedAction,
 }: {
   report: FengshuiReport;
   lang: Lang;
@@ -106,6 +107,7 @@ export function FengshuiPanel({
   applyingId?: string | null;
   locked?: boolean;
   onAskAi: () => void;
+  onBlockedAction?: (actionLabel: string) => void;
 }) {
   const t = (k: keyof typeof T) => T[k][lang];
   const [filter, setFilter] = useState<Filter>("all");
@@ -170,15 +172,34 @@ export function FengshuiPanel({
             active={activeFindingId === f.id}
             applying={applyingId === f.id}
             locked={locked}
+            hasBlockedHandler={Boolean(onBlockedAction)}
             sevTag={sevTag(f.severity)}
             onSelect={() => onSelectFinding(activeFindingId === f.id ? null : f.id)}
-            onApply={() => onApplyRemedy(f.id)}
+            onApply={() => {
+              if (locked && onBlockedAction) {
+                onBlockedAction(f.action?.label[lang] ?? t("fsOneClick"));
+                return;
+              }
+              onApplyRemedy(f.id);
+            }}
           />
         ))}
         {!shown.length && <p className="muted small fs-empty">—</p>}
       </div>
 
-      <button type="button" className="btn-pill primary fs-ask-ai" data-testid="fs-ask-ai" disabled={locked} onClick={onAskAi}>
+      <button
+        type="button"
+        className="btn-pill primary fs-ask-ai"
+        data-testid="fs-ask-ai"
+        disabled={locked && !onBlockedAction}
+        onClick={() => {
+          if (locked && onBlockedAction) {
+            onBlockedAction(t("fsAskAi"));
+            return;
+          }
+          onAskAi();
+        }}
+      >
         <Icon name="chat" size={14} />
         <span>{t("fsAskAi")}</span>
       </button>
@@ -194,6 +215,7 @@ function FindingCard({
   active,
   applying,
   locked,
+  hasBlockedHandler,
   sevTag,
   onSelect,
   onApply,
@@ -203,6 +225,7 @@ function FindingCard({
   active: boolean;
   applying: boolean;
   locked?: boolean;
+  hasBlockedHandler?: boolean;
   sevTag: string;
   onSelect: () => void;
   onApply: () => void;
@@ -245,7 +268,7 @@ function FindingCard({
         <button
           type="button"
           className="btn-pill small fs-remedy-btn"
-          disabled={applying || locked}
+          disabled={applying || (locked && !hasBlockedHandler)}
           title={f.action.label[lang]}
           data-testid="fs-remedy-btn"
           onClick={(e) => {

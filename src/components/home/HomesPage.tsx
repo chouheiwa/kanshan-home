@@ -109,6 +109,56 @@ const HERO_CINEMA_COPY: Record<
   },
 };
 
+const HERO_QUICK_HOOK_COPY: Record<
+  Lang,
+  {
+    label: string;
+    upload: string;
+    p2br: string;
+    p3br: string;
+    p4br: string;
+    mobileCreate: string;
+    mobileLogin: string;
+  }
+> = {
+  "zh-Hans": {
+    label: "30 秒测我家 3D 方案与预算",
+    upload: "传我家户型图",
+    p2br: "两房 (~75㎡)",
+    p3br: "三房 (~105㎡)",
+    p4br: "四房/别墅 (~145㎡+)",
+    mobileCreate: "免费设计我家",
+    mobileLogin: "知乎一键登录",
+  },
+  "zh-Hant": {
+    label: "30 秒測我家 3D 方案與預算",
+    upload: "傳我家戶型圖",
+    p2br: "兩房 (~75㎡)",
+    p3br: "三房 (~105㎡)",
+    p4br: "四房/別墅 (~145㎡+)",
+    mobileCreate: "免費設計我家",
+    mobileLogin: "知乎一鍵登入",
+  },
+  en: {
+    label: "Get Your 3D Plan & Budget in 30s",
+    upload: "Upload Floorplan",
+    p2br: "2-Bed (~75㎡)",
+    p3br: "3-Bed (~105㎡)",
+    p4br: "4-Bed / Villa (~145㎡+)",
+    mobileCreate: "Design My Home",
+    mobileLogin: "Sign in with Zhihu",
+  },
+  ja: {
+    label: "30秒で自宅の3Dプラン＆予算を試算",
+    upload: "間取り図を送信",
+    p2br: "2LDK (~75㎡)",
+    p3br: "3LDK (~105㎡)",
+    p4br: "4LDK・戸建て (~145㎡+)",
+    mobileCreate: "無料で自宅を設計",
+    mobileLogin: "知乎でログイン",
+  },
+};
+
 const QUICK_TRY_COPY = {
   pill: {
     en: "⚡ 30s Demo Tour (Read-Only 3D Showcase · Sign In with Zhihu to Edit)",
@@ -890,15 +940,10 @@ export default function HomesPage({ heroKpis }: { heroKpis?: HeroKpiStats } = {}
     setHomes((await r.json()).homes);
   }
 
-  function openNewHome(e?: { preventDefault: () => void }, label?: string) {
-    e?.preventDefault();
-    void requireAuth({
-      actionLabel: label ?? t("navNewProject"),
-      reason: "请先使用知乎账号登录后，再新建房屋或上传户型图。",
-      onAuthed: () => {
-        location.href = "/homes/new";
-      },
-    });
+  function openNewHome(e?: { preventDefault: () => void }, _label?: string) {
+    // /homes/new now supports zero-friction guest preview & selection, prompting in-place Zhihu OAuth only on submit/import.
+    if (e) return;
+    location.href = "/homes/new";
   }
 
   useEffect(() => {
@@ -1184,6 +1229,7 @@ export default function HomesPage({ heroKpis }: { heroKpis?: HeroKpiStats } = {}
   );
 
   const cinemaCopy = HERO_CINEMA_COPY[lang];
+  const quickHookCopy = HERO_QUICK_HOOK_COPY[lang];
   const stageCopy = HERO_STAGE_COPY[lang];
   const stageSpeeches = HERO_STAGE_SPEECHES[lang];
   const guestProjectsCopy = GUEST_PROJECTS_COPY[lang];
@@ -1240,7 +1286,7 @@ export default function HomesPage({ heroKpis }: { heroKpis?: HeroKpiStats } = {}
                 await reloadHomes().catch((e) => setError(String(e)));
               }}
             />
-            <a className="btn-pill primary small kh-nav-cta" href="/homes/new" onClick={(e) => openNewHome(e, t("navNewProject"))}>
+            <a className="btn-pill primary small kh-nav-cta" href="/homes/new">
               <Icon name="plus" size={14} />
               <span>{t("navNewProject")}</span>
             </a>
@@ -1338,13 +1384,51 @@ export default function HomesPage({ heroKpis }: { heroKpis?: HeroKpiStats } = {}
                   </button>
                 </div>
 
-                {/* Compact Muted Auth-Gated Text Link Right Below */}
+                {/* Zero-Barrier 30s Quick-Entry Micro-Interaction Hook Bar */}
+                <div className="kh-quick-hook-bar kh-stagger kh-stagger-4" data-testid="hero-quick-preset-bar">
+                  <div className="kh-quick-hook-head">
+                    <span className="kh-quick-hook-dot" aria-hidden="true" />
+                    <span className="kh-quick-hook-label">{quickHookCopy.label}</span>
+                  </div>
+                  <div className="kh-quick-hook-pills">
+                    <a
+                      href="/homes/new?upload=1"
+                      className="kh-quick-hook-pill is-upload"
+                      data-testid="hero-preset-upload"
+                    >
+                      <Icon name="upload" size={13} />
+                      <span>{quickHookCopy.upload}</span>
+                    </a>
+                    <a
+                      href="/homes/new?preset=2br"
+                      className="kh-quick-hook-pill"
+                      data-testid="hero-preset-2br"
+                    >
+                      <span>{quickHookCopy.p2br}</span>
+                    </a>
+                    <a
+                      href="/homes/new?preset=3br"
+                      className="kh-quick-hook-pill"
+                      data-testid="hero-preset-3br"
+                    >
+                      <span>{quickHookCopy.p3br}</span>
+                    </a>
+                    <a
+                      href="/homes/new?preset=4br"
+                      className="kh-quick-hook-pill"
+                      data-testid="hero-preset-4br"
+                    >
+                      <span>{quickHookCopy.p4br}</span>
+                    </a>
+                  </div>
+                </div>
+
+                {/* Compact Text Link Right Below */}
                 <div className="kh-hero-create-row kh-stagger kh-stagger-4">
                   <a
                     className="kh-hero-create-link"
                     href="/homes/new"
                     data-testid="hero-create-home-link"
-                    onClick={(e) => openNewHome(e, cinemaCopy.ctaCreateLink)}
                   >
                     <span>{cinemaCopy.ctaCreateLink}</span>
                     <span aria-hidden="true">→</span>
@@ -1955,6 +2039,31 @@ export default function HomesPage({ heroKpis }: { heroKpis?: HeroKpiStats } = {}
           </div>
         </div>
       </footer>
+
+      {/* Mobile-only Sticky Bottom Conversion Bar (<= 768px, unauthenticated visitors) */}
+      {!user && (
+        <div className="kh-mobile-growth-bar" data-testid="mobile-growth-cta-bar" role="region" aria-label={quickHookCopy.label}>
+          <a href="/homes/new" className="kh-mgb-secondary" data-testid="mobile-growth-new-home">
+            <Icon name="upload" size={15} />
+            <span>{quickHookCopy.mobileCreate}</span>
+          </a>
+          <button
+            type="button"
+            className="kh-mgb-primary"
+            data-testid="mobile-growth-login-btn"
+            onClick={() =>
+              openAuthModal({
+                intent: "general",
+                actionLabel: quickHookCopy.mobileLogin,
+                nextPath: "/homes/new",
+              })
+            }
+          >
+            <span className="zhihu-icon inverted" aria-hidden="true">知</span>
+            <span>{quickHookCopy.mobileLogin}</span>
+          </button>
+        </div>
+      )}
     </div>
   );
 }
