@@ -33,6 +33,7 @@ import { SegmentedTabs } from "./PanelPrimitives"; // Stage 11
 import { BRIEF_KEY, Brand, Icon, LangSwitch, PlanOutlineSvg, count, toOutline, useLang } from "./ui";
 import { AccountMenu } from "@/components/auth/AccountMenu";
 import { useAuth } from "@/components/auth/AuthProvider";
+import { redirectAfterPrivateLogout } from "@/lib/authSync";
 
 // Stage 11: Searchable Estate Floorplan Library UI labels (4 languages)
 const EL = {
@@ -500,7 +501,14 @@ export default function NewHome() {
         </div>
         <div className="site-head-end">
           <LangSwitch lang={lang} onChange={setLang} />
-          <AccountMenu loginMode="modal" showSyncHint />
+          <AccountMenu
+            loginMode="modal"
+            showSyncHint
+            privateRoute
+            onAfterLogout={() => {
+              redirectAfterPrivateLogout(window.location.pathname);
+            }}
+          />
         </div>
       </header>
 

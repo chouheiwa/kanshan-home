@@ -1,7 +1,7 @@
 // POST /api/designs/[id]/rfq/issue
 // 显式将方案询价单正式发送至佛山合作工厂收件箱并签发 /q/[token] 回价链接。
 // 必须 C 端已登录（401 AUTH_REQUIRED），彻底切断打开 /d/[id] 即隐式灌水工厂收件箱的副作用。
-import { authRequiredResponse, resolveAuthSession } from "@/lib/auth";
+import { requireOwnerSession } from "@/lib/auth";
 import { object } from "@/lib/home/importPlan";
 import { buildRfqs, snapshotRfq } from "@/lib/home/rfq";
 import { loadDesign, rfqToken } from "@/lib/home/store";
@@ -11,15 +11,12 @@ import { assertDesignAccess } from "@/lib/session";
 
 export async function POST(req: Request, ctx: { params: Promise<{ id: string }> }) {
   const id = (await ctx.params).id;
+  const auth = requireOwnerSession(req, "请先登录后再正式发送询价单给佛山工厂并生成回价链接。", {
+    action: "rfq_issue",
+  });
+  if (!auth.ok) return auth.response;
   const denied = await assertDesignAccess(req, id, "write");
   if (denied) return denied;
-
-  const authUser = resolveAuthSession(req);
-  if (!authUser) {
-    return authRequiredResponse("请先登录后再正式发送询价单给佛山工厂并生成回价链接。", {
-      action: "rfq_issue",
-    });
-  }
 
   const blocked = limited([LIMITS.create, clientKey(req)]);
   if (blocked) return blocked;

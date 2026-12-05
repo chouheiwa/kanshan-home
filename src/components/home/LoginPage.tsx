@@ -4,8 +4,9 @@
 // 2C Homeowner: Zhihu OAuth ONLY (zero 2C username/password, registration, or passwordless judge sandbox)
 // 2B Foshan Factory: Full username/password login, 2B factory registration & 4-role demo quick-fill
 import { useEffect, useState, type FormEvent } from "react";
-import type { AuthUser } from "@/lib/auth";
+import type { AccountScope, AuthUser } from "@/lib/auth";
 import { authCopy, localizeAuthApiError, resolveLoginNotice } from "@/lib/authI18n";
+import { broadcastAuthLogout } from "@/lib/authSync";
 import type { FactoryRole } from "@/lib/factoryAuth";
 import type { Lang } from "@/lib/home/types";
 import { KanshanMascot } from "./KanshanMascot";
@@ -190,6 +191,24 @@ const COPY = {
     "zh-Hant": "請先使用知乎帳號登入後，再建立、編輯或匯出方案。",
     ja: "作成・編集・出力を行うには知乎アカウントでログインしてください。",
   },
+  factoryNeedsZhihuNotice: {
+    en: "You are currently signed in with a Foshan partner factory (2B) account. To experience homeowner (2C) 3D design, please switch to a Zhihu account.",
+    "zh-Hans": "当前已登录佛山合作工厂账号，如需体验 C 端业主设计请切换使用知乎账号登录。",
+    "zh-Hant": "目前已登入佛山合作工廠帳號，如需體驗 C 端業主設計請切換使用知乎帳號登入。",
+    ja: "現在は仏山提携工場（2B）アカウントでログイン中です。オーナー（2C）設計を体験するには知乎アカウントへ切り替えてください。",
+  },
+  switchToZhihuBtn: {
+    en: "Sign in with Zhihu Account",
+    "zh-Hans": "使用知乎账号登录",
+    "zh-Hant": "使用知乎帳號登入",
+    ja: "知乎アカウントでログイン",
+  },
+  openFactoryPortalBtn: {
+    en: "Open Factory Portal →",
+    "zh-Hans": "进入工厂工作台 →",
+    "zh-Hant": "進入工廠工作台 →",
+    ja: "工場ポータルへ進む →",
+  },
   judgeUpgradeZhihu: {
     en: "Bind Zhihu account to keep your designs permanently",
     "zh-Hans": "绑定知乎账号，永久保存当前方案",
@@ -259,6 +278,7 @@ const FACTORY_QUICK_ROLES: ReadonlyArray<{ id: string; username: string; label: 
 
 export default function LoginPage({
   initialUser,
+  initialAccountScope,
   initialFactory,
   initialTab = "owner",
   nextPath,
@@ -267,6 +287,7 @@ export default function LoginPage({
   initialReason,
 }: {
   initialUser: AuthUser | null;
+  initialAccountScope?: AccountScope | null;
   initialFactory?: { id: string; name: string; role: FactoryRole } | null;
   initialTab?: "owner" | "factory";
   nextPath: string;
@@ -278,6 +299,7 @@ export default function LoginPage({
   const c = (k: CopyKey) => COPY[k][lang as Lang];
 
   const [user, setUser] = useState<AuthUser | null>(initialUser);
+  const [accountScope, setAccountScope] = useState<AccountScope | null>(initialAccountScope ?? null);
   const [factoryInfo, setFactoryInfo] = useState(initialFactory ?? null);
   const [role, setRole] = useState<"owner" | "factory">(initialTab);
   const [factoryMode, setFactoryMode] = useState<"login" | "register">("login");
@@ -408,7 +430,9 @@ export default function LoginPage({
     setBusy(true);
     try {
       await fetch("/api/auth/logout", { method: "POST" });
+      broadcastAuthLogout();
       setUser(null);
+      setAccountScope(null);
       setFactoryInfo(null);
     } finally {
       setBusy(false);
@@ -451,12 +475,19 @@ export default function LoginPage({
                   ? c("privatePlanNotice")
                   : resolvedQueryNotice.kind === "auth_required"
                     ? c("authRequiredNotice")
-                    : resolvedQueryNotice.kind === "generic_error"
-                      ? c("genericErrorNotice")
-                      : "";
+                    : resolvedQueryNotice.kind === "factory_needs_zhihu"
+                      ? c("factoryNeedsZhihuNotice")
+                      : resolvedQueryNotice.kind === "generic_error"
+                        ? c("genericErrorNotice")
+                        : "";
 
   const activeNotice = notice || queryNoticeText;
   const activeNoticeIsError = !notice && resolvedQueryNotice.severity === "error";
+  const isPureFactoryUser = Boolean(
+    user &&
+      (accountScope === "factory_staff" ||
+        (factoryInfo && user.authProvider !== "zhihu" && !isJudgeAccount(user))),
+  );
 
   return (
     <div className="login-page">
@@ -550,7 +581,66 @@ export default function LoginPage({
             </div>
 
             {role === "owner" ? (
-              user ? (
+              user && isPureFactoryUser ? (
+                <div className="login-signed-box" data-testid="factory-owner-boundary-card">
+                  <h1>{c("ownerTitle")}</h1>
+                  <p className="muted small">
+                    {c("alreadySignedIn")}
+                    {lang === "en" ? ": " : "："}
+                    <b>{user.displayName}</b>
+                    {lang === "en" ? " (" : "（"}
+                    <code>{user.username}</code>
+                    {lang === "en" ? ")" : "）"}
+                    {factoryInfo ? ` · ${factoryInfo.name}` : ""}
+                  </p>
+                  <p
+                    className="login-alert info"
+                    role="status"
+                    data-testid="factory-owner-boundary-notice"
+                  >
+                    {c("factoryNeedsZhihuNotice")}
+                  </p>
+                  <a
+                    className="btn-pill primary large login-submit"
+                    href="/factory"
+                    data-testid="factory-goto-portal-btn"
+                  >
+                    {c("openFactoryPortalBtn")}
+                  </a>
+                  <div className={`login-zhihu-block${zhihuOAuthReady ? " is-ready" : " is-pending"}`}>
+                    {zhihuOAuthReady ? (
+                      <a
+                        href={zhihuStartHref}
+                        className="btn-pill large login-submit login-zhihu-primary"
+                        data-testid="login-zhihu-btn"
+                        data-zhihu-configured="true"
+                      >
+                        <ZhihuIcon inverted />
+                        <span>{c("switchToZhihuBtn")}</span>
+                      </a>
+                    ) : (
+                      <button
+                        type="button"
+                        className="btn-pill large login-submit login-zhihu-pending"
+                        data-testid="login-zhihu-btn"
+                        data-zhihu-configured={zhihuStatusChecked ? "false" : "pending"}
+                        disabled
+                        aria-disabled="true"
+                      >
+                        <ZhihuIcon />
+                        <span>{c("switchToZhihuBtn")}</span>
+                        <span className="login-zhihu-badge">{c("zhihuPendingBadge")}</span>
+                      </button>
+                    )}
+                    <span className="muted tiny login-zhihu-sub" data-testid="login-zhihu-subtitle">
+                      {zhihuOAuthReady ? c("zhihuReadySub") : c("zhihuPendingSub")}
+                    </span>
+                  </div>
+                  <button type="button" className="btn-pill ghost" disabled={busy} onClick={() => void handleLogout()}>
+                    {c("switchAccount")}
+                  </button>
+                </div>
+              ) : user ? (
                 <div className="login-signed-box">
                   <h1>{c("ownerTitle")}</h1>
                   <p className="muted small">

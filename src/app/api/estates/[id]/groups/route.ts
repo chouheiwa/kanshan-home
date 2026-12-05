@@ -1,5 +1,5 @@
 // 楼盘的拼单：GET 公开列表（只有截单日、户数、合计体积）；POST 发起拼单 { designId, cutoff }
-import { authRequiredResponse, resolveAuthSession } from "@/lib/auth";
+import { requireOwnerSession } from "@/lib/auth";
 import { findEstate } from "@/lib/home/estateStore";
 import { createGroup, groupMembers, groupMembersBatch, listGroups, loadDesign } from "@/lib/home/store";
 import { summarise } from "@/lib/home/groupOrder";
@@ -32,11 +32,10 @@ export async function POST(req: Request, ctx: { params: Promise<{ id: string }> 
     return Response.json({ error: "Invalid request." }, { status: 400 });
   }
   const designId = typeof body.designId === "string" ? body.designId : "";
-  if (!resolveAuthSession(req)) {
-    return authRequiredResponse("请先登录后再发起同楼盘拼单，确保拼单成员真实可联系。", {
-      action: "group_order",
-    });
-  }
+  const auth = requireOwnerSession(req, "请先登录后再发起同楼盘拼单，确保拼单成员真实可联系。", {
+    action: "group_order",
+  });
+  if (!auth.ok) return auth.response;
   if (designId) {
     const denied = await assertDesignAccess(req, designId, "write");
     if (denied) return denied;

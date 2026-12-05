@@ -59,6 +59,7 @@ import { Kanshan } from "./Kanshan";
 import { AccountMenu } from "@/components/auth/AccountMenu";
 import { useAuth, type AuthSuccessMeta } from "@/components/auth/AuthProvider";
 import type { AuthUser } from "@/lib/auth";
+import { redirectAfterPrivateLogout } from "@/lib/authSync";
 import { useActionDialog } from "./ActionDialog";
 import { fmtArea, fmtDims, fmtVolume, unitsOf } from "@/lib/home/units";
 import { issueKey, suggestFixes } from "@/lib/home/fixes";
@@ -1082,8 +1083,8 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
   const [missing, setMissing] = useState(() => Boolean(initial?.missing));
   const [st, setSt] = useState<State | null>(() => initial?.state ?? null);
   const [fpList, setFpList] = useState<FpSummary[]>(() => initial?.fpList ?? []);
-  const { user, refreshAuth, openAuthModal, handleAuthRequired, showToast, resumedIntent, clearResumedIntent } = useAuth();
-  const isGuest = !user;
+  const { user, isFactoryOnly, refreshAuth, openAuthModal, handleAuthRequired, showToast, resumedIntent, clearResumedIntent } = useAuth();
+  const isGuest = !user || isFactoryOnly;
   const draftTextRef = useRef("");
 
   const gateGuest = useCallback(
@@ -4859,7 +4860,20 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
             </div>
           </details>
 
-          <AccountMenu compact loginMode="modal" showSyncHint lang={lang} />
+          <AccountMenu
+            compact
+            loginMode="modal"
+            showSyncHint
+            lang={lang}
+            privateRoute={!isDemoReadOnly}
+            onAfterLogout={
+              !isDemoReadOnly
+                ? () => {
+                    redirectAfterPrivateLogout(window.location.pathname);
+                  }
+                : undefined
+            }
+          />
 
           <a
             className={`btn-pill primary small wb-export-cta${demoHighlight === "topbar-export" ? " demo-spotlight" : ""}`}

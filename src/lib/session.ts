@@ -6,7 +6,12 @@
 // - 匿名访客（未登录）拥有自己 owner_sid 且 user_id IS NULL 的房屋；
 // - 公网开启 SANDBOX_MODE=1 / PUBLIC_ISOLATION=1 后，无归属的非示范房屋默认对外隐藏。
 import crypto from "node:crypto";
-import { authRequiredResponse, resolveAuthSession } from "./auth";
+import {
+  authRequiredResponse,
+  factoryCannotAccessOwnerResponse,
+  isFactoryOnlyUser,
+  resolveAuthSession,
+} from "./auth";
 import { loadDesign, loadHome } from "./home/store";
 
 export const SESSION_COOKIE = "kanshan_sid";
@@ -69,8 +74,13 @@ export function withSessionCookie(res: Response, sess: { sid: string; isNew: boo
  */
 export async function assertHomeAccess(req: Request, homeId: string, mode: "read" | "write" | "clone"): Promise<Response | null> {
   const authUser = resolveAuthSession(req);
-  if ((mode === "write" || mode === "clone") && !authUser) {
-    return authRequiredResponse("请先登录后再执行此操作。");
+  if (mode === "write" || mode === "clone") {
+    if (!authUser) {
+      return authRequiredResponse("请先登录后再执行此操作。");
+    }
+    if (isFactoryOnlyUser(authUser)) {
+      return factoryCannotAccessOwnerResponse(mode === "clone" ? "clone_home" : "write_home");
+    }
   }
 
   const home = await loadHome(homeId);
@@ -82,8 +92,8 @@ export async function assertHomeAccess(req: Request, homeId: string, mode: "read
     return null;
   }
 
-  // 非示范私有房屋：仅允许归属该 user_id 的已登录用户访问
-  if (home.userId && authUser && authUser.id === home.userId) {
+  // 非示范私有房屋：仅允许归属该 user_id 的非纯工厂 C 端业主访问
+  if (home.userId && authUser && !isFactoryOnlyUser(authUser) && authUser.id === home.userId) {
     return null;
   }
   return Response.json({ error: "not found" }, { status: 404 });
@@ -91,8 +101,14 @@ export async function assertHomeAccess(req: Request, homeId: string, mode: "read
 
 /** 校验对指定方案的访问权限（通过反查所属房屋实现）。 */
 export async function assertDesignAccess(req: Request, designId: string, mode: "read" | "write"): Promise<Response | null> {
-  if (mode === "write" && !resolveAuthSession(req)) {
-    return authRequiredResponse("请先登录后再执行此操作。");
+  if (mode === "write") {
+    const authUser = resolveAuthSession(req);
+    if (!authUser) {
+      return authRequiredResponse("请先登录后再执行此操作。");
+    }
+    if (isFactoryOnlyUser(authUser)) {
+      return factoryCannotAccessOwnerResponse("write_design");
+    }
   }
   const d = await loadDesign(designId);
   if (!d) return null;
@@ -114,6 +130,7 @@ export async function classifyHomePageAccess(req: Request, homeId: string): Prom
 
   const authUser = resolveAuthSession(req);
   if (!authUser) return "login_required";
+  if (isFactoryOnlyUser(authUser)) return "missing";
   if (home && home.userId && authUser.id === home.userId) return "ok";
   return "missing";
 }

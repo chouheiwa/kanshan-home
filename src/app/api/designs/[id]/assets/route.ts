@@ -20,7 +20,7 @@ import {
   type CustomGlbAsset,
   type CustomTextureAsset,
 } from "@/lib/home/customAssets";
-import { authRequiredResponse, resolveAuthSession } from "@/lib/auth";
+import { requireOwnerSession } from "@/lib/auth";
 import { designFloorplan } from "@/lib/home/floorplan";
 import { roomInterior } from "@/lib/home/geometry";
 import { countUserCustomAssets, loadDesign, updateDesign } from "@/lib/home/store";
@@ -61,15 +61,13 @@ export async function GET(req: Request, ctx: { params: Promise<{ id: string }> }
 export async function POST(req: Request, ctx: { params: Promise<{ id: string }> }) {
   const id = (await ctx.params).id;
   if (!isSafeDesignId(id)) return Response.json({ error: "not found" }, { status: 404 });
+  const auth = requireOwnerSession(req, "请先登录后再上传自定义贴图或 .glb 3D 模型。", {
+    action: "asset_upload",
+  });
+  if (!auth.ok) return auth.response;
+  const authUser = auth.user;
   const denied = await assertDesignAccess(req, id, "write");
   if (denied) return denied;
-
-  const authUser = resolveAuthSession(req);
-  if (!authUser) {
-    return authRequiredResponse("请先登录后再上传自定义贴图或 .glb 3D 模型。", {
-      action: "asset_upload",
-    });
-  }
   const blocked = limited([LIMITS.upload, `user:${authUser.id}`], [LIMITS.upload, `ip:${clientIp(req)}`]);
   if (blocked) return blocked;
 
@@ -239,9 +237,8 @@ export async function POST(req: Request, ctx: { params: Promise<{ id: string }> 
 }
 
 export async function DELETE(req: Request, ctx: { params: Promise<{ id: string }> }) {
-  if (!resolveAuthSession(req)) {
-    return authRequiredResponse("请先登录后再删除自定义素材。", { action: "delete_asset" });
-  }
+  const auth = requireOwnerSession(req, "请先登录后再删除自定义素材。", { action: "delete_asset" });
+  if (!auth.ok) return auth.response;
   const id = (await ctx.params).id;
   if (!isSafeDesignId(id)) return Response.json({ error: "not found" }, { status: 404 });
   const denied = await assertDesignAccess(req, id, "write");

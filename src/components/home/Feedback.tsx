@@ -35,7 +35,14 @@ export function FeedbackWidget({ token, itemId, initial, lang, compact = false }
       const j = await r.json().catch(() => ({}));
       if (
         handleAuthRequired(r, j, {
-          actionLabel: "提交分享页反馈",
+          actionLabel:
+            lang === "en"
+              ? "Submit feedback"
+              : lang === "ja"
+                ? "フィードバックを送信"
+                : lang === "zh-Hant"
+                  ? "提交分享頁回饋"
+                  : "提交分享页反馈",
           onAuthed: () => {
             void post(body);
           },

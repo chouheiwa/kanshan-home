@@ -12,9 +12,15 @@ import {
 } from "react";
 import { useLang } from "@/components/home/ui";
 import type { AnonQuotasSnapshot } from "@/lib/anonQuota";
-import type { AuthUser } from "@/lib/auth";
+import type { AccountScope, AuthUser } from "@/lib/auth";
 import { authCopy } from "@/lib/authI18n";
 import { consumeAuthIntent, type PendingAuthIntent } from "@/lib/authIntent";
+import {
+  broadcastAuthLogout,
+  isAlwaysPrivateAuthPath,
+  redirectAfterPrivateLogout,
+  subscribeAuthLogout,
+} from "@/lib/authSync";
 import type { FactoryRole } from "@/lib/factoryAuth";
 import type { Lang } from "@/lib/home/types";
 import { AuthModal } from "./AuthModal";
@@ -50,11 +56,14 @@ export type RequireAuthOptions = AuthModalOptions & {
 export type AuthContextValue = {
   user: AuthUser | null;
   isJudge: boolean;
+  accountScope: AccountScope | null;
+  isFactoryOnly: boolean;
   factory: AuthFactorySummary | null;
   quotas: AnonQuotasSnapshot | null;
   loading: boolean;
   resumedIntent: PendingAuthIntent | null;
   clearResumedIntent: () => void;
+  registerProtectedRoute: (isProtected: boolean) => () => void;
   refreshAuth: () => Promise<AuthUser | null>;
   logout: (opts?: { onAfterLogout?: () => void | Promise<void> }) => Promise<void>;
   openAuthModal: (opts?: AuthModalOptions) => void;
@@ -80,11 +89,14 @@ const AuthContext = createContext<AuthContextValue | null>(null);
 const FALLBACK_AUTH: AuthContextValue = {
   user: null,
   isJudge: false,
+  accountScope: null,
+  isFactoryOnly: false,
   factory: null,
   quotas: null,
   loading: false,
   resumedIntent: null,
   clearResumedIntent: () => {},
+  registerProtectedRoute: () => () => {},
   refreshAuth: async () => null,
   logout: async () => {},
   openAuthModal: () => {},
@@ -113,6 +125,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const [user, setUser] = useState<AuthUser | null>(null);
   const [isJudge, setIsJudge] = useState(false);
+  const [accountScope, setAccountScope] = useState<AccountScope | null>(null);
   const [factory, setFactory] = useState<AuthFactorySummary | null>(null);
   const [quotas, setQuotas] = useState<AnonQuotasSnapshot | null>(null);
   const [loading, setLoading] = useState(true);
@@ -122,6 +135,17 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const userRef = useRef<AuthUser | null>(null);
   userRef.current = user;
+  const accountScopeRef = useRef<AccountScope | null>(null);
+  accountScopeRef.current = accountScope;
+  const protectedRouteCountRef = useRef(0);
+
+  const registerProtectedRoute = useCallback((isProtected: boolean) => {
+    if (!isProtected) return () => {};
+    protectedRouteCountRef.current += 1;
+    return () => {
+      protectedRouteCountRef.current = Math.max(0, protectedRouteCountRef.current - 1);
+    };
+  }, []);
 
   const showToast = useCallback((msg: string) => {
     setToast(msg);
@@ -142,6 +166,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       if (!res.ok) {
         setUser(null);
         setIsJudge(false);
+        setAccountScope(null);
         setFactory(null);
         setQuotas(null);
         return null;
@@ -149,18 +174,33 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       const data = (await res.json()) as {
         user?: AuthUser | null;
         isJudge?: boolean;
+        accountScope?: AccountScope | null;
         factory?: AuthFactorySummary | null;
         quotas?: AnonQuotasSnapshot | null;
       };
       const nextUser = data.user ?? null;
+      const nextScope: AccountScope | null =
+        data.accountScope ??
+        (nextUser
+          ? data.isJudge
+            ? "judge_sandbox"
+            : nextUser.authProvider === "zhihu"
+              ? "owner_zhihu"
+              : data.factory
+                ? "factory_staff"
+                : "owner_zhihu"
+          : null);
       setUser(nextUser);
       setIsJudge(Boolean(data.isJudge));
+      setAccountScope(nextScope);
+      accountScopeRef.current = nextScope;
       setFactory(data.factory ?? null);
       setQuotas(data.quotas ?? null);
       return nextUser;
     } catch {
       setUser(null);
       setIsJudge(false);
+      setAccountScope(null);
       setFactory(null);
       return null;
     } finally {
@@ -219,17 +259,41 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     };
   }, [refreshAuth, showToast]);
 
+  // P0-3: Multi-tab logout sync via BroadcastChannel("kanshan_auth") + localStorage storage event fallback.
+  useEffect(() => {
+    return subscribeAuthLogout(() => {
+      setUser(null);
+      setIsJudge(false);
+      setAccountScope(null);
+      accountScopeRef.current = null;
+      setFactory(null);
+      setResumedIntent(null);
+      try {
+        const pathname = window.location.pathname;
+        if (protectedRouteCountRef.current > 0 || isAlwaysPrivateAuthPath(pathname)) {
+          redirectAfterPrivateLogout(pathname);
+        }
+      } catch {
+        // ignore non-browser environments
+      }
+    });
+  }, []);
+
   const logout = useCallback(
     async (opts?: { onAfterLogout?: () => void | Promise<void> }) => {
       await fetch("/api/auth/logout", { method: "POST" }).catch(() => {});
+      broadcastAuthLogout();
       setUser(null);
       setIsJudge(false);
+      setAccountScope(null);
+      accountScopeRef.current = null;
       setFactory(null);
       setResumedIntent(null);
-      await refreshAuth();
       if (opts?.onAfterLogout) {
         await opts.onAfterLogout();
+        return;
       }
+      await refreshAuth();
     },
     [refreshAuth],
   );
@@ -245,6 +309,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const requireAuth = useCallback(
     async (opts: RequireAuthOptions): Promise<boolean> => {
       const current = userRef.current ?? (loading ? await refreshAuth() : null);
+      if (current && accountScopeRef.current === "factory_staff") {
+        setModalOpts({
+          ...opts,
+          reason: authCopy("factoryNeedsZhihuReason", langRef.current),
+        });
+        return false;
+      }
       if (current) {
         await opts.onAuthed(current);
         return true;
@@ -268,17 +339,23 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         onAuthed: (user: AuthUser, meta?: AuthSuccessMeta) => void | Promise<void>;
       },
     ): boolean => {
-      if (res.status !== 401 || data?.code !== "AUTH_REQUIRED") return false;
-      const serverReason = typeof data.error === "string" && data.error.trim() ? data.error : undefined;
+      const isUnauth = res.status === 401 && data?.code === "AUTH_REQUIRED";
+      const isFactoryBlocked = res.status === 403 && data?.code === "FACTORY_ACCOUNT_CANNOT_ACCESS_OWNER_API";
+      if (!isUnauth && !isFactoryBlocked) return false;
+      const serverReason = isFactoryBlocked
+        ? authCopy("factoryNeedsZhihuReason", langRef.current)
+        : typeof data?.error === "string" && data.error.trim()
+          ? data.error
+          : undefined;
       setModalOpts({
         reason: serverReason ?? opts.reason,
         actionLabel: opts.actionLabel,
         intent: opts.intent,
         draftText: opts.draftText,
         homeId: opts.homeId,
-        quotaKey: typeof data.quotaKey === "string" ? data.quotaKey : undefined,
-        limit: typeof data.limit === "number" ? data.limit : undefined,
-        used: typeof data.used === "number" ? data.used : undefined,
+        quotaKey: typeof data?.quotaKey === "string" ? data.quotaKey : undefined,
+        limit: typeof data?.limit === "number" ? data.limit : undefined,
+        used: typeof data?.used === "number" ? data.used : undefined,
         onAuthed: opts.onAuthed,
       });
       return true;
@@ -286,15 +363,20 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     [],
   );
 
+  const isFactoryOnly = accountScope === "factory_staff";
+
   const value = useMemo<AuthContextValue>(
     () => ({
       user,
       isJudge,
+      accountScope,
+      isFactoryOnly,
       factory,
       quotas,
       loading,
       resumedIntent,
       clearResumedIntent,
+      registerProtectedRoute,
       refreshAuth,
       logout,
       openAuthModal,
@@ -306,11 +388,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     [
       user,
       isJudge,
+      accountScope,
+      isFactoryOnly,
       factory,
       quotas,
       loading,
       resumedIntent,
       clearResumedIntent,
+      registerProtectedRoute,
       refreshAuth,
       logout,
       openAuthModal,

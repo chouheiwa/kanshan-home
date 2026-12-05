@@ -5,6 +5,7 @@
 // 实时成本毛利试算器 + 一键转排产订单 + 可打印车间工单与外箱唛头 + 看山工厂 AI 副驾 + 严格三角色 RBAC 与零 PII 隔离。
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import type { AuthUser } from "@/lib/auth";
+import { broadcastAuthLogout, subscribeAuthLogout } from "@/lib/authSync";
 import type { CalculateTieredQuoteResult, FactoryAiToolName } from "@/lib/factoryAi";
 import type {
   FactoryMemberRecord,
@@ -837,9 +838,17 @@ export default function FactoryPortal({
     }
   }
 
+  useEffect(() => {
+    if (!session) return;
+    return subscribeAuthLogout(() => {
+      window.location.replace("/login?tab=factory&reason=private");
+    });
+  }, [session]);
+
   async function handleLogout() {
     await fetch("/api/auth/logout", { method: "POST" }).catch(() => {});
-    location.href = "/login?tab=factory";
+    broadcastAuthLogout();
+    window.location.replace("/login?tab=factory");
   }
 
   const rfqs = useMemo(() => desk?.rfqs ?? [], [desk]);

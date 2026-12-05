@@ -15876,8 +15876,12 @@ picture.kanshan { display: contents; }
 }
 
 .kh-nav.kh-nav-cinema.is-dark-glass .auth-pill {
-  background: rgba(255, 255, 255, 0.08);
-  border-color: rgba(255, 255, 255, 0.18);
+  background: rgba(255, 255, 255, 0.1);
+  border-color: rgba(255, 255, 255, 0.22);
+  color: #F8FAFC;
+}
+
+.kh-nav.kh-nav-cinema.is-dark-glass .account-user-label {
   color: #F8FAFC;
 }
 
@@ -15894,7 +15898,11 @@ picture.kanshan { display: contents; }
 }
 
 .kh-nav.kh-nav-cinema.is-dark-glass .auth-logout {
-  color: #CBD5E1;
+  color: #E2E8F0;
+}
+
+.kh-nav.kh-nav-cinema.is-dark-glass .auth-logout:hover {
+  color: #FFFFFF;
 }
 
 .kh-nav.kh-nav-cinema.is-dark-glass .kh-nav-cta {

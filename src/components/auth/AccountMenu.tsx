@@ -8,6 +8,7 @@
 import { useEffect, useState } from "react";
 import { useLang } from "@/components/home/ui";
 import { authCopy } from "@/lib/authI18n";
+import { redirectAfterPrivateLogout } from "@/lib/authSync";
 import type { Lang } from "@/lib/home/types";
 import { useAuth } from "./AuthProvider";
 
@@ -16,20 +17,27 @@ export function AccountMenu({
   loginMode = "link",
   showSyncHint = false,
   lang: langOverride,
+  privateRoute = false,
   onAfterLogout,
 }: {
   compact?: boolean;
   loginMode?: "link" | "modal";
   showSyncHint?: boolean;
   lang?: Lang;
+  /** True on private auth-gated pages (/d/[id], private /h/[id], /homes/new): clears DOM & replaces location to /login on logout (and on cross-tab logout). */
+  privateRoute?: boolean;
   onAfterLogout?: () => void | Promise<void>;
 }) {
-  const { user, isJudge, factory, loading, logout, openAuthModal } = useAuth();
+  const { user, isJudge, factory, loading, logout, openAuthModal, registerProtectedRoute } = useAuth();
   const [clientLang] = useLang();
   const lang = langOverride ?? clientLang;
   const [nextPath, setNextPath] = useState("/");
   const [busy, setBusy] = useState(false);
   const [avatarFailed, setAvatarFailed] = useState(false);
+
+  useEffect(() => {
+    return registerProtectedRoute(privateRoute);
+  }, [privateRoute, registerProtectedRoute]);
 
   useEffect(() => {
     try {
@@ -132,7 +140,14 @@ export function AccountMenu({
           onClick={async () => {
             setBusy(true);
             try {
-              await logout({ onAfterLogout });
+              const afterLogout =
+                onAfterLogout ??
+                (privateRoute
+                  ? () => {
+                      redirectAfterPrivateLogout(window.location.pathname);
+                    }
+                  : undefined);
+              await logout({ onAfterLogout: afterLogout });
             } finally {
               setBusy(false);
             }

@@ -12,7 +12,10 @@ export async function POST(req: Request) {
   try {
     body = object(JSON.parse((await readBody(req, 16 * 1024)).toString("utf8")));
   } catch (e) {
-    return Response.json({ error: "提交内容无效。" }, { status: e instanceof BodyTooLarge ? 413 : 400 });
+    return Response.json(
+      { error: "提交内容无效。", code: "INVALID_REQUEST" },
+      { status: e instanceof BodyTooLarge ? 413 : 400 },
+    );
   }
 
   const factoryName = typeof body.factoryName === "string" ? body.factoryName : "";
@@ -40,7 +43,7 @@ export async function POST(req: Request) {
     catalogKey,
   });
   if (!created.ok) {
-    return Response.json({ error: created.error }, { status: created.status });
+    return Response.json({ error: created.error, code: created.code }, { status: created.status });
   }
 
   const { token } = createAuthSession(created.user.id, remember);

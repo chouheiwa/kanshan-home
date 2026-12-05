@@ -1,7 +1,7 @@
 // 方案导出页（业主）：/d/<方案id>。分享给别人用页面上的「复制分享链接」，那是只读链接 /s/<token>。
 import { cookies, headers } from "next/headers";
 import { notFound, redirect } from "next/navigation";
-import { AUTH_COOKIE, resolveAuthToken } from "@/lib/auth";
+import { AUTH_COOKIE, isFactoryOnlyUser, resolveAuthToken } from "@/lib/auth";
 import { loadDesign } from "@/lib/home/store";
 import { classifyDesignPageAccess } from "@/lib/session";
 import ExportView from "@/components/home/ExportView";
@@ -16,6 +16,9 @@ export default async function ExportPage({ params, searchParams }: { params: Pro
   const user = resolveAuthToken(cookieStore.get(AUTH_COOKIE)?.value);
   if (!user) {
     redirect(`/login?next=${encodeURIComponent(currentPath)}&reason=auth_required`);
+  }
+  if (isFactoryOnlyUser(user)) {
+    redirect(`/login?tab=owner&reason=factory_needs_zhihu`);
   }
   const hdrs = await headers();
   const access = await classifyDesignPageAccess(

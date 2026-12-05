@@ -129,7 +129,7 @@ export default async function SharePage({
               {copy.primaryCta}
             </a>
             <a
-              href="/homes/new"
+              href="/login?next=/homes/new"
               data-testid="share-viral-new-home"
               style={{
                 display: "inline-flex",

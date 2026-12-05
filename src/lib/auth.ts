@@ -18,9 +18,58 @@ export type AuthUser = {
   authProvider?: string;
 };
 
+/** 账号域隔离：严格区分 C 端知乎业主、E2E 临时评委沙盒、以及纯 2B 佛山合作工厂成员。 */
+export type AccountScope = "owner_zhihu" | "factory_staff" | "judge_sandbox";
+
 /** 判断是否为评委一键生成的临时隔离体验账号（judge_<8-hex>）。 */
 export function isJudgeUser(user: Pick<AuthUser, "username"> | null | undefined): boolean {
   return Boolean(user && /^judge_[a-f0-9]{8}$/i.test(user.username));
+}
+
+/** 判断用户在 factory_members 表中是否归属合作工厂成员。 */
+function hasFactoryMembershipRecord(userId: string): boolean {
+  try {
+    const row = db().prepare("SELECT 1 FROM factory_members WHERE user_id = ? LIMIT 1").get(userId);
+    return Boolean(row);
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * 解析账号域（P0-2 2B/2C 严格边界）：
+ * - authProvider === "zhihu" -> "owner_zhihu"（拥有完整 C 端业主权限）；
+ * - judge_<8-hex> -> "judge_sandbox"（本地 E2E 测试隔离沙盒，拥有 C 端业主权限）；
+ * - authProvider === "factory" 或在 factory_members 中存在成员记录且非 zhihu / judge -> "factory_staff"（纯 2B 工厂成员，严禁访问 2C 业主接口）；
+ * - 其余（仅限单测/内部本地业主账号且无工厂成员身份）-> "owner_zhihu"。
+ */
+export function resolveAccountScope(user: AuthUser | null | undefined): AccountScope | null {
+  if (!user) return null;
+  if (user.authProvider === "zhihu") return "owner_zhihu";
+  if (isJudgeUser(user)) return "judge_sandbox";
+  if (user.authProvider === "factory" || hasFactoryMembershipRecord(user.id)) {
+    return "factory_staff";
+  }
+  return "owner_zhihu";
+}
+
+/** 是否为纯 2B 佛山合作工厂成员（不得访问 2C 业主写接口、AI 接口与建房页）。 */
+export function isFactoryOnlyUser(user: AuthUser | null | undefined): boolean {
+  return resolveAccountScope(user) === "factory_staff";
+}
+
+/** 统一返回 403 FACTORY_ACCOUNT_CANNOT_ACCESS_OWNER_API，阻断纯 2B 工厂账号越权调用 2C 业主接口。 */
+export function factoryCannotAccessOwnerResponse(action?: string): Response {
+  return Response.json(
+    {
+      error: "当前已登录佛山合作工厂账号，如需体验 C 端业主设计请切换使用知乎账号登录。",
+      code: "FACTORY_ACCOUNT_CANNOT_ACCESS_OWNER_API",
+      requiredScope: "owner_zhihu",
+      currentScope: "factory_staff",
+      ...(action ? { action } : {}),
+    },
+    { status: 403, headers: { "Cache-Control": "no-store" } },
+  );
 }
 
 /** 统一返回 401 AUTH_REQUIRED 响应，供前端 AuthModal 自动唤起并原位续跑。 */
@@ -206,7 +255,27 @@ export function resolveAuthSession(req: Request): AuthUser | null {
   return resolveAuthToken(authTokenFromCookieHeader(req.headers.get("cookie")));
 }
 
-/** 统一 C 端严格登录态校验：未登录直接返回 401 AUTH_REQUIRED。 */
+/** 统一 C 端业主严格登录态与账户域校验：未登录返 401 AUTH_REQUIRED；纯 2B 工厂账号返 403 FACTORY_ACCOUNT_CANNOT_ACCESS_OWNER_API。 */
+export function requireOwnerSession(
+  req: Request,
+  message = "请先登录后再执行此操作。",
+  meta?: {
+    action?: string;
+    tab?: "owner" | "factory";
+  },
+): { ok: true; user: AuthUser; scope: "owner_zhihu" | "judge_sandbox" } | { ok: false; response: Response } {
+  const user = resolveAuthSession(req);
+  if (!user) {
+    return { ok: false, response: authRequiredResponse(message, meta) };
+  }
+  const scope = resolveAccountScope(user);
+  if (scope === "factory_staff") {
+    return { ok: false, response: factoryCannotAccessOwnerResponse(meta?.action) };
+  }
+  return { ok: true, user, scope: scope ?? "owner_zhihu" };
+}
+
+/** 统一 C 端严格登录态校验（默认等价于 requireOwnerSession，阻断纯 2B 工厂账号击穿 C 端写接口与 AI 接口）。 */
 export function requireUserSession(
   req: Request,
   message = "请先登录后再执行此操作。",
@@ -215,11 +284,7 @@ export function requireUserSession(
     tab?: "owner" | "factory";
   },
 ): { ok: true; user: AuthUser } | { ok: false; response: Response } {
-  const user = resolveAuthSession(req);
-  if (!user) {
-    return { ok: false, response: authRequiredResponse(message, meta) };
-  }
-  return { ok: true, user };
+  return requireOwnerSession(req, message, meta);
 }
 
 export function deleteAuthSession(token: string | null | undefined): void {

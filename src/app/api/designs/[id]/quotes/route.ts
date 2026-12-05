@@ -1,5 +1,5 @@
 // 工厂回价：列出每张询价单的回价和审阅结果；提交（在线表单 / 粘贴微信回复）；采用或删除
-import { authRequiredResponse, requireUserSession, resolveAuthSession } from "@/lib/auth";
+import { requireOwnerSession } from "@/lib/auth";
 import { LIMITS, clientKey, limited } from "@/lib/rateLimit";
 import { findIssuedRfqToken, loadDesign, updateDesign } from "@/lib/home/store";
 import { buildRfqs } from "@/lib/home/rfq";
@@ -40,7 +40,7 @@ async function body(req: Request) {
 
 /** 提交回价：mode=form 直接是结构化字段；mode=text 是粘贴的微信回复，先解析 */
 export async function POST(req: Request, ctx: { params: Promise<{ id: string }> }) {
-  const auth = requireUserSession(req, "请先登录后再提交或解析工厂回价。", { action: "submit_quote" });
+  const auth = requireOwnerSession(req, "请先登录后再提交或解析工厂回价。", { action: "submit_quote" });
   if (!auth.ok) return auth.response;
   const id = (await ctx.params).id;
   const denied = await assertDesignAccess(req, id, "write");
@@ -71,14 +71,13 @@ export async function POST(req: Request, ctx: { params: Promise<{ id: string }> 
 
 /** 采用 / 取消采用（采用后到岸价按报价单价算），或删除：采纳工厂报价属商业履约动作，要求 C 端登录。 */
 export async function PATCH(req: Request, ctx: { params: Promise<{ id: string }> }) {
+  const auth = requireOwnerSession(req, "请先登录后再采纳或变更工厂报价，以便同步追踪后续排产履约进度。", {
+    action: "accept_quote",
+  });
+  if (!auth.ok) return auth.response;
   const id = (await ctx.params).id;
   const denied = await assertDesignAccess(req, id, "write");
   if (denied) return denied;
-  if (!resolveAuthSession(req)) {
-    return authRequiredResponse("请先登录后再采纳或变更工厂报价，以便同步追踪后续排产履约进度。", {
-      action: "accept_quote",
-    });
-  }
   let input: Record<string, unknown>;
   try {
     input = await body(req);

@@ -463,7 +463,7 @@ export function ensureDemoFactoryAccounts(): void {
   const findUser = conn.prepare("SELECT id FROM users WHERE username = ?");
   const insertUser = conn.prepare(
     `INSERT OR IGNORE INTO users (id, username, password_hash, display_name, role, auth_provider, created_at)
-     VALUES (?, ?, ?, ?, 'owner', 'local', ?)`,
+     VALUES (?, ?, ?, ?, 'owner', 'factory', ?)`,
   );
   const insertMember = conn.prepare(
     `INSERT OR IGNORE INTO factory_members (id, factory_id, user_id, role, title, status, created_at)
@@ -812,23 +812,25 @@ export function registerFactoryOrganization(input: {
   password: string;
   displayName?: string;
   catalogKey?: string;
-}): { ok: true; user: AuthUser; factory: FactoryRecord; memberId: string } | { ok: false; status: 400 | 409; error: string } {
+}):
+  | { ok: true; user: AuthUser; factory: FactoryRecord; memberId: string }
+  | { ok: false; status: 400 | 409; code: string; error: string } {
   ensureDemoFactoryAccounts();
   const factoryName = input.factoryName.trim();
   if (factoryName.length < 2 || factoryName.length > 60) {
-    return { ok: false, status: 400, error: "工厂名称需为 2–60 个字符。" };
+    return { ok: false, status: 400, code: "FACTORY_NAME_INVALID", error: "工厂名称需为 2–60 个字符。" };
   }
   const rawUser = input.username.trim();
   const username = rawUser.toLowerCase();
   if (!USERNAME_RE.test(rawUser)) {
-    return { ok: false, status: 400, error: "管理员账号需为 3–32 位字母、数字、下划线、横线或中文。" };
+    return { ok: false, status: 400, code: "USERNAME_INVALID", error: "管理员账号需为 3–32 位字母、数字、下划线、横线或中文。" };
   }
   if (typeof input.password !== "string" || input.password.length < 6 || input.password.length > 128) {
-    return { ok: false, status: 400, error: "密码长度需为 6–128 位。" };
+    return { ok: false, status: 400, code: "PASSWORD_INVALID", error: "密码长度需为 6–128 位。" };
   }
   const conn = db();
   if (conn.prepare("SELECT 1 FROM users WHERE username = ?").get(username)) {
-    return { ok: false, status: 409, error: "该管理员账号已被注册，请更换用户名。" };
+    return { ok: false, status: 409, code: "USERNAME_TAKEN", error: "该管理员账号已被注册，请更换用户名。" };
   }
 
   const city = (input.city ?? "佛山顺德").trim().slice(0, 32) || "佛山顺德";
@@ -849,7 +851,7 @@ export function registerFactoryOrganization(input: {
 
   transaction(conn, () => {
     conn
-      .prepare("INSERT INTO users (id, username, password_hash, display_name, role, auth_provider, created_at) VALUES (?, ?, ?, ?, 'owner', 'local', ?)")
+      .prepare("INSERT INTO users (id, username, password_hash, display_name, role, auth_provider, created_at) VALUES (?, ?, ?, ?, 'owner', 'factory', ?)")
       .run(userId, username, hashPassword(input.password), displayName, nowMs);
     conn
       .prepare(
@@ -875,7 +877,7 @@ export function registerFactoryOrganization(input: {
 
   return {
     ok: true,
-    user: { id: userId, username, displayName, role: "owner" },
+    user: { id: userId, username, displayName, role: "owner", authProvider: "factory" },
     factory: getFactoryById(factoryId)!,
     memberId,
   };
@@ -937,7 +939,7 @@ export function createFactoryMember(
 
   transaction(conn, () => {
     conn
-      .prepare("INSERT INTO users (id, username, password_hash, display_name, role, auth_provider, created_at) VALUES (?, ?, ?, ?, 'owner', 'local', ?)")
+      .prepare("INSERT INTO users (id, username, password_hash, display_name, role, auth_provider, created_at) VALUES (?, ?, ?, ?, 'owner', 'factory', ?)")
       .run(userId, username, hashPassword(initialPassword), displayName, Date.now());
     conn
       .prepare("INSERT INTO factory_members (id, factory_id, user_id, role, title, status, created_at) VALUES (?, ?, ?, ?, ?, 'active', ?)")

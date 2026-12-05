@@ -13,16 +13,16 @@ import { estateLayout, findEstate } from "@/lib/home/estateStore";
 import { isUnits } from "@/lib/home/units";
 import { normNorth } from "@/lib/home/north";
 import { hasHousehold, mergeHousehold } from "@/lib/home/household";
-import { requireUserSession, resolveAuthSession } from "@/lib/auth";
+import { isFactoryOnlyUser, requireOwnerSession, resolveAuthSession } from "@/lib/auth";
 import { findVillaTemplate, mergeLevelsSettings, type LevelsSettings } from "@/lib/home/levels";
 import { readSessionId, sandboxEnabled } from "@/lib/session";
 
-/** 我的房屋：每间屋连同方案摘要。已登录用户返回自己名下与官方示范屋；未登录访客仅返回官方只读示范屋（isDemo = 1）。 */
+/** 我的房屋：每间屋连同方案摘要。已登录 C 端业主返回自己名下与官方示范屋；未登录访客或纯 2B 工厂账号仅返回官方只读示范屋（isDemo = 1）。 */
 export async function GET(req: Request) {
   const sandbox = sandboxEnabled();
   const authUser = resolveAuthSession(req);
   const homes = await listHomes(
-    authUser
+    authUser && !isFactoryOnlyUser(authUser)
       ? { userId: authUser.id, includeDemo: true, includeUnowned: false }
       : { demoOnly: true },
   );
@@ -34,7 +34,7 @@ export async function GET(req: Request) {
 
 /** 新增房屋（同时建第一个方案）：{ name, market, lang, floorplanId | importedFloorplan, access } */
 export async function POST(req: Request) {
-  const auth = requireUserSession(req, "请先登录后再创建房屋与设计方案。", { action: "create_home" });
+  const auth = requireOwnerSession(req, "请先登录后再创建房屋与设计方案。", { action: "create_home" });
   if (!auth.ok) return auth.response;
   const blocked = limited([LIMITS.create, clientKey(req)]);
   if (blocked) return blocked;

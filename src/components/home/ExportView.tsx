@@ -1147,7 +1147,7 @@ export default async function ExportView({ d, langParam, mode, shareToken: token
               {t("studio")}
             </a>
           )}
-          <AccountMenu compact loginMode="modal" showSyncHint={owner} lang={lang} />
+          <AccountMenu compact loginMode="modal" showSyncHint={owner} lang={lang} privateRoute={owner} />
           <LangLinkDropdown lang={lang} />
         </div>
       </header>

@@ -108,7 +108,28 @@ function sanitizeAvatarUrl(raw: unknown): string | undefined {
 
 export type EnvMap = Record<string, string | undefined>;
 
-export function getZhihuOAuthConfig(env: EnvMap = process.env): ZhihuOAuthConfig {
+function resolveRequestOrigin(req?: Request): string {
+  if (!req) return "";
+  try {
+    const xfHost = req.headers.get("x-forwarded-host")?.split(",")[0]?.trim();
+    const host = xfHost || req.headers.get("host")?.trim();
+    if (host) {
+      const xfProto = req.headers.get("x-forwarded-proto")?.split(",")[0]?.trim().toLowerCase();
+      const proto = xfProto === "https" || xfProto === "http" ? xfProto : new URL(req.url).protocol.replace(/:$/, "");
+      const candidate = `${proto}://${host}`;
+      if (isValidHttpUrl(candidate)) return candidate.replace(/\/$/, "");
+    }
+    const u = new URL(req.url);
+    if (u.protocol === "https:" || u.protocol === "http:") {
+      return u.origin.replace(/\/$/, "");
+    }
+  } catch {
+    // ignore invalid request URLs
+  }
+  return "";
+}
+
+export function getZhihuOAuthConfig(env: EnvMap = process.env, req?: Request): ZhihuOAuthConfig {
   const appId = (env.ZHIHU_OAUTH_APP_ID || env.ZHIHU_OAUTH_CLIENT_ID || "").trim();
   const appKey = (
     env.ZHIHU_OAUTH_APP_KEY ||
@@ -118,7 +139,10 @@ export function getZhihuOAuthConfig(env: EnvMap = process.env): ZhihuOAuthConfig
   ).trim();
   const explicitRedirect = (env.ZHIHU_OAUTH_REDIRECT_URI ?? "").trim();
   const siteUrl = (env.NEXT_PUBLIC_SITE_URL ?? "").trim().replace(/\/$/, "");
-  const redirectUri = explicitRedirect || (siteUrl ? `${siteUrl}/api/auth/zhihu/callback` : "");
+  const originFallback = appId && appKey ? resolveRequestOrigin(req) : "";
+  const redirectUri =
+    explicitRedirect ||
+    (siteUrl ? `${siteUrl}/api/auth/zhihu/callback` : originFallback ? `${originFallback}/api/auth/zhihu/callback` : "");
 
   return {
     appId,
@@ -133,8 +157,8 @@ export function getZhihuOAuthConfig(env: EnvMap = process.env): ZhihuOAuthConfig
 }
 
 /** 对外暴露的配置健康状态：绝不泄露 appKey、appSecret 或 ZHIHU_ACCESS_SECRET。 */
-export function getZhihuOAuthStatus(env: EnvMap = process.env): ZhihuOAuthStatus {
-  const cfg = getZhihuOAuthConfig(env);
+export function getZhihuOAuthStatus(env: EnvMap = process.env, req?: Request): ZhihuOAuthStatus {
+  const cfg = getZhihuOAuthConfig(env, req);
   const missingEnv: string[] = [];
   if (!cfg.appId) missingEnv.push("ZHIHU_OAUTH_APP_ID");
   if (!cfg.appKey) missingEnv.push("ZHIHU_OAUTH_APP_KEY");
@@ -156,8 +180,8 @@ export function getZhihuOAuthStatus(env: EnvMap = process.env): ZhihuOAuthStatus
   };
 }
 
-export function isZhihuOAuthConfigured(env: EnvMap = process.env): boolean {
-  return getZhihuOAuthStatus(env).configured;
+export function isZhihuOAuthConfigured(env: EnvMap = process.env, req?: Request): boolean {
+  return getZhihuOAuthStatus(env, req).configured;
 }
 
 /** 严格站内相对路径校验，阻断所有开放重定向（//evil、/\evil、协议头、控制字符等）。 */
@@ -184,11 +208,11 @@ export function sanitizeNextPath(next: string | null | undefined): string {
 export function buildZhihuAuthorizeUrl(
   state?: string,
   nextPath?: string | null,
-  opts?: { expectedRedirectUri?: string; env?: EnvMap },
+  opts?: { expectedRedirectUri?: string; env?: EnvMap; req?: Request },
 ): { url: string; nextPath: string } {
   const env = opts?.env ?? process.env;
-  const cfg = getZhihuOAuthConfig(env);
-  const status = getZhihuOAuthStatus(env);
+  const cfg = getZhihuOAuthConfig(env, opts?.req);
+  const status = getZhihuOAuthStatus(env, opts?.req);
   if (!status.configured) {
     throw new Error(`Zhihu OAuth is not configured (missing: ${status.missingEnv.join(", ") || "invalid redirect URI"})`);
   }
@@ -420,9 +444,10 @@ export async function exchangeZhihuCodeForToken(
   code: string,
   fetchImpl: typeof fetch = fetch,
   env: EnvMap = process.env,
+  req?: Request,
 ): Promise<ZhihuTokenResponse> {
-  const cfg = getZhihuOAuthConfig(env);
-  if (!isZhihuOAuthConfigured(env)) {
+  const cfg = getZhihuOAuthConfig(env, req);
+  if (!isZhihuOAuthConfigured(env, req)) {
     throw new Error("Zhihu OAuth is not configured.");
   }
   const cleanCode = code.trim();
@@ -789,7 +814,7 @@ export function upsertZhihuUser(profile: ZhihuUserProfile): AuthUser {
 export function handleZhihuStart(req: Request, env: EnvMap = process.env): Response {
   const url = new URL(req.url);
   const nextPath = sanitizeNextPath(url.searchParams.get("next"));
-  const status = getZhihuOAuthStatus(env);
+  const status = getZhihuOAuthStatus(env, req);
   if (!status.configured) {
     const accept = (req.headers.get("accept") ?? "").toLowerCase();
     const wantsJson = accept.includes("application/json") && !accept.includes("text/html");
@@ -813,7 +838,7 @@ export function handleZhihuStart(req: Request, env: EnvMap = process.env): Respo
     });
   }
   const nonce = crypto.randomBytes(24).toString("hex");
-  const { url: authorizeUrl } = buildZhihuAuthorizeUrl(nonce, nextPath, { env });
+  const { url: authorizeUrl } = buildZhihuAuthorizeUrl(nonce, nextPath, { env, req });
   const headers = new Headers({
     Location: authorizeUrl,
     "Cache-Control": "no-store",
@@ -873,7 +898,7 @@ export async function handleZhihuCallback(
     return zhihuErrorRedirect(reason, clearHeaders);
   }
 
-  if (!isZhihuOAuthConfigured(env)) {
+  if (!isZhihuOAuthConfigured(env, req)) {
     const headers = new Headers(clearHeaders);
     headers.set("Location", "/login?zhihu_oauth=unconfigured");
     return new Response(null, { status: 302, headers });
@@ -903,7 +928,7 @@ export async function handleZhihuCallback(
 
   let profile: ZhihuUserProfile;
   try {
-    const tokenRes = await exchangeZhihuCodeForToken(authCode, fetchImpl, env);
+    const tokenRes = await exchangeZhihuCodeForToken(authCode, fetchImpl, env, req);
     profile = await fetchZhihuUserProfile(tokenRes.accessToken, fetchImpl, env);
   } catch (err) {
     return zhihuErrorRedirect(classifyUpstreamErrorReason(err), clearHeaders);

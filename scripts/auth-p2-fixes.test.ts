@@ -48,14 +48,16 @@ test("P2-2 & P2-3: Studio write triggers stay clickable with lock/clone prompts 
   assert.ok(T.guestDemoBanner.en.includes("MEP X-Ray, Wi-Fi & Fengshui"), "en guest banner must mention open MEP/Wi-Fi/Fengshui viewing");
 });
 
-test("P2-4: Share page /s/[token] softens locked export actions and mounts AccountMenu without touching P0-3", () => {
+test("P2-4: Share page /s/[token] softens locked export actions and mounts AccountMenu with P0-3 privateRoute on owner mode", () => {
   const root = process.cwd();
   const exportViewSrc = fs.readFileSync(path.join(root, "src/components/home/ExportView.tsx"), "utf8");
   const exportActionsSrc = fs.readFileSync(path.join(root, "src/components/home/ExportActions.tsx"), "utf8");
 
   assert.ok(exportViewSrc.includes("shareMode={!owner}"), "ExportView must pass shareMode={!owner} to PrintButton & ExportPlanButtons");
-  assert.ok(exportViewSrc.includes('<AccountMenu compact loginMode="modal" showSyncHint={owner} lang={lang} />'), "ExportView must mount AccountMenu in both owner and share modes");
-  assert.ok(!exportViewSrc.includes("onAfterLogout"), "P0-3 guardrail: ExportView must not add logout redirects");
+  assert.ok(
+    exportViewSrc.includes('<AccountMenu compact loginMode="modal" showSyncHint={owner} lang={lang} privateRoute={owner} />'),
+    "ExportView must mount AccountMenu with privateRoute={owner}",
+  );
   assert.ok(exportActionsSrc.includes("ex-share-locked-btn"), "ExportActions must style guest share export buttons subtly");
 });
 

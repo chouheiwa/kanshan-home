@@ -6,6 +6,7 @@ import { NextResponse } from "next/server";
 import {
   createAuthSession,
   createIsolatedJudgeUser,
+  isFactoryOnlyUser,
   isJudgeUser,
   resolveAuthSession,
   withAuthCookie,
@@ -70,7 +71,9 @@ export async function POST(req: Request) {
 
   const existingUser = resolveAuthSession(req);
   const forceNewJudge = body.forceNewJudge === true;
-  const preserveOfficialSession = Boolean(existingUser && !isJudgeUser(existingUser) && !forceNewJudge);
+  const preserveOfficialSession = Boolean(
+    existingUser && !isJudgeUser(existingUser) && !isFactoryOnlyUser(existingUser) && !forceNewJudge,
+  );
 
   const allocated = preserveOfficialSession
     ? { user: existingUser!, suffix: crypto.randomBytes(4).toString("hex") }

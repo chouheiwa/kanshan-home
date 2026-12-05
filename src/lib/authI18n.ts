@@ -151,6 +151,12 @@ export const AUTH_UI_COPY = {
     "zh-Hant": "已登入，並為你恢復了先前的 AI 輸入草稿。",
     ja: "ログイン完了。入力中の AI プロンプト下書きを復元しました。",
   },
+  factoryNeedsZhihuReason: {
+    en: "You are signed in with a Foshan partner factory (2B) account. To create or edit homeowner (2C) 3D designs, please switch to a Zhihu account.",
+    "zh-Hans": "当前已登录佛山合作工厂账号，如需体验 C 端业主设计请切换使用知乎账号登录。",
+    "zh-Hant": "目前已登入佛山合作工廠帳號，如需體驗 C 端業主設計請切換使用知乎帳號登入。",
+    ja: "現在は仏山提携工場（2B）アカウントでログイン中です。オーナー（2C）設計を利用するには知乎アカウントへ切り替えてください。",
+  },
 } as const;
 
 export type AuthUiCopyKey = keyof typeof AUTH_UI_COPY;
@@ -190,6 +196,18 @@ export const AUTH_API_ERROR_COPY: Record<string, Record<Lang, string>> = {
     "zh-Hans": "业主端请使用知乎账号登录；账号密码登录仅限佛山合作工厂（2B）。",
     "zh-Hant": "業主端請使用知乎帳號登入；帳號密碼登入僅限佛山合作工廠（2B）。",
     ja: "オーナーは知乎 OAuth でログインしてください。パスワードログインは仏山提携工場（2B）専用です。",
+  },
+  FACTORY_ONLY_LOGIN: {
+    en: "Password login is restricted to Foshan partner factories (2B). Homeowners please use Zhihu OAuth.",
+    "zh-Hans": "账号密码登录仅限佛山合作工厂（2B）；业主端请使用知乎账号登录。",
+    "zh-Hant": "帳號密碼登入僅限佛山合作工廠（2B）；業主端請使用知乎帳號登入。",
+    ja: "パスワードログインは仏山提携工場（2B）専用です。オーナーは知乎 OAuth でログインしてください。",
+  },
+  FACTORY_ACCOUNT_CANNOT_ACCESS_OWNER_API: {
+    en: "Foshan partner factory (2B) accounts cannot access homeowner (2C) APIs. Please switch to a Zhihu account.",
+    "zh-Hans": "当前已登录佛山合作工厂账号，如需体验 C 端业主设计请切换使用知乎账号登录。",
+    "zh-Hant": "目前已登入佛山合作工廠帳號，如需體驗 C 端業主設計請切換使用知乎帳號登入。",
+    ja: "仏山提携工場（2B）アカウントではオーナー（2C）機能を利用できません。知乎アカウントへ切り替えてください。",
   },
   FACTORY_REQUIRED: {
     en: "This account is not linked to an active Foshan factory. Please use a factory account or register your factory.",
@@ -248,6 +266,7 @@ export type LoginNoticeKind =
   | "session_expired"
   | "auth_required"
   | "private"
+  | "factory_needs_zhihu"
   | "generic_error";
 
 export type ResolvedLoginNotice = {
@@ -297,6 +316,9 @@ export function resolveLoginNotice(params: {
     if (err === "private") {
       return { kind: "private", severity: "info", isZhihuOAuth: false };
     }
+    if (err === "factory_needs_zhihu") {
+      return { kind: "factory_needs_zhihu", severity: "info", isZhihuOAuth: false };
+    }
     if (err === "account_unverified") {
       return { kind: "zhihu_account_unverified", severity: "error", isZhihuOAuth: true };
     }
@@ -318,6 +340,9 @@ export function resolveLoginNotice(params: {
   }
   if (reason === "session_expired") {
     return { kind: "session_expired", severity: "info", isZhihuOAuth: false };
+  }
+  if (reason === "factory_needs_zhihu") {
+    return { kind: "factory_needs_zhihu", severity: "info", isZhihuOAuth: false };
   }
 
   return { kind: "none", severity: "info", isZhihuOAuth: false };

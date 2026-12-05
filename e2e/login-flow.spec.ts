@@ -79,12 +79,14 @@ test("login E2E: 2C Owner tab shows ONLY Zhihu OAuth (ZERO passwordless judge sa
   await expect(page.locator('input[name="factoryRegPassword"]')).toBeVisible();
   await expect(page.getByTestId("factory-register-submit")).toBeVisible();
 
-  // 6. 已登录态访问工作台与退出恢复未登录状态（通过 E2E 测试夹具建会话）
+  // 6. 已登录态访问私有工作台后点击退出：立即清屏并重定向至 /login?next=...&reason=private（P0-3）
   const session = await createJudgeSession(page);
   await page.goto(`/h/${session.homeId}?plan=${session.designId}`);
   await expect(page.getByTestId("account-logout-btn")).toBeVisible();
   await page.getByTestId("account-logout-btn").click();
-  await expect(page.getByTestId("account-login-btn")).toBeVisible();
+  await page.waitForURL(/\/login\?/, { timeout: 15_000 });
+  expect(page.url()).toContain("reason=private");
+  await expect(page.getByTestId("login-zhihu-btn")).toBeVisible();
 
   // 7. 移动端 390×844 无横向溢出
   await page.setViewportSize({ width: 390, height: 844 });
