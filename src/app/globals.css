@@ -7855,20 +7855,28 @@ picture.kanshan { display: contents; }
 }
 .s3-zhihu-country-switch {
   display: inline-flex;
-  padding: 2px;
-  border-radius: 999px;
+  flex-wrap: wrap;
+  gap: 2px;
+  padding: 3px;
+  border-radius: 16px;
   background: #F1F5F9;
   border: 1px solid var(--line, #E2E8F0);
+  max-width: 100%;
 }
 .s3-zhihu-country-switch button {
   border: 0;
   background: transparent;
-  padding: 4px 12px;
+  padding: 5px 10px;
   border-radius: 999px;
   font-size: 12px;
   font-weight: 600;
   color: var(--muted, #64748B);
   cursor: pointer;
+  white-space: nowrap;
+  transition: background 0.15s ease, color 0.15s ease, box-shadow 0.15s ease;
+}
+.s3-zhihu-country-switch button:hover {
+  color: var(--ink, #0F172A);
 }
 .s3-zhihu-country-switch button.on {
   background: #FFFFFF;

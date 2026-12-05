@@ -634,83 +634,391 @@ async function getJson<T>(
   return res.json();
 }
 
-const OFFLINE_HOT_BENCHMARKS: readonly HotItem[] = [
-  {
-    Title: "新加坡 4-Room BTO 装修预算怎么控？从佛山直采家具海运到底能省多少",
-    Url: "https://www.zhihu.com/search?type=content&q=%E6%96%B0%E5%8A%A0%E5%9D%A1+BTO+%E4%BD%9B%E5%B1%B1%E5%AE%B6%E5%85%B7+%E6%B5%B7%E8%BF%90",
-    ThumbnailUrl: "",
-    Summary: "海外业主关注焦点：算清 9% GST 消费税、LCL 拼箱体积重与佛山出厂价差，避免隐性增项。",
-    IsOfflineFallback: true,
-  },
-  {
-    Title: "佛山全屋定制家具工厂出海：1220×2440 标准板材套料与防潮封边实操经验",
-    Url: "https://www.zhihu.com/search?type=content&q=%E4%BD%9B%E5%B1%B1+%E5%85%A8%E5%B1%8B%E5%AE%9A%E5%88%B6+%E5%87%BA%E6%B5%B7",
-    ThumbnailUrl: "",
-    Summary: "大湾区板式定制厂热议：热带高湿气候优先 PUR 封边与 ENF 级板材，开料利用率直接影响报价。",
-    IsOfflineFallback: true,
-  },
-  {
-    Title: "组屋装修防空壕（Bomb Shelter）和承重墙避坑清单：进场前哪些必须向 HDB 报批",
-    Url: "https://www.zhihu.com/search?type=content&q=%E6%96%B0%E5%8A%A0%E5%9D%A1+HDB+%E9%98%B2%E7%A9%BA%E5%A3%95+%E8%A3%85%E4%BF%AE",
-    ThumbnailUrl: "",
-    Summary: "过来人高赞提醒：承重墙及防空壕墙体严禁擅自拆改钻孔，务必先通过 HDB Renovation Permit 核准。",
-    IsOfflineFallback: true,
-  },
-  {
-    Title: "国内买床架运海外为什么总对不上床垫？新加坡/澳洲/北美 Queen 尺寸对照",
-    Url: "https://www.zhihu.com/search?type=content&q=%E6%B5%B7%E5%A4%96+%E5%BA%8A%E5%9E%AB%E5%B0%BA%E5%AF%B8+%E5%9B%BD%E5%86%85%E5%BA%8A%E6%9E%B6",
-    ThumbnailUrl: "",
-    Summary: "新加坡标准 Queen 床垫为 152×190 cm，国内常规 150×200 cm 床架需提前下单改内径，避免到货返工。",
-    IsOfflineFallback: true,
-  },
-];
+export type InsightRegionCode = "SG" | "US" | "HK" | "JP" | "CN";
+
+export const SUPPORTED_INSIGHT_REGIONS: readonly InsightRegionCode[] = [
+  "SG",
+  "US",
+  "HK",
+  "JP",
+  "CN",
+] as const;
+
+export function normalizeInsightCountry(raw?: string | null): InsightRegionCode {
+  const code = (raw ?? "").trim().toUpperCase();
+  if ((SUPPORTED_INSIGHT_REGIONS as readonly string[]).includes(code)) {
+    return code as InsightRegionCode;
+  }
+  return "SG";
+}
+
+const OFFLINE_HOT_BENCHMARKS_BY_REGION: Record<InsightRegionCode, readonly HotItem[]> = {
+  SG: [
+    {
+      Title: "新加坡 4-Room BTO 装修预算怎么控？从佛山直采家具海运到底能省多少",
+      Url: "https://www.zhihu.com/search?type=content&q=%E6%96%B0%E5%8A%A0%E5%9D%A1+BTO+%E4%BD%9B%E5%B1%B1%E5%AE%B6%E5%85%B7+%E6%B5%B7%E8%BF%90",
+      ThumbnailUrl: "",
+      Summary: "海外业主关注焦点：算清 9% GST 消费税、LCL 拼箱体积重与佛山出厂价差，避免隐性增项。",
+      IsOfflineFallback: true,
+    },
+    {
+      Title: "组屋装修防空壕（Bomb Shelter）和承重墙避坑清单：进场前哪些必须向 HDB 报批",
+      Url: "https://www.zhihu.com/search?type=content&q=%E6%96%B0%E5%8A%A0%E5%9D%A1+HDB+%E9%98%B2%E7%A9%BA%E5%A3%95+%E8%A3%85%E4%BF%AE",
+      ThumbnailUrl: "",
+      Summary: "过来人高赞提醒：承重墙及防空壕墙体严禁擅自拆改钻孔，务必先通过 HDB Renovation Permit 核准。",
+      IsOfflineFallback: true,
+    },
+    {
+      Title: "新加坡 Queen 152×190cm 床垫与国内床架对不上怎么办？230V 英标插座选型经验",
+      Url: "https://www.zhihu.com/search?type=content&q=%E6%96%B0%E5%8A%A0%E5%9D%A1+Queen+%E5%BA%8A%E5%9E%AB+%E8%8B%B1%E6%A0%87%E6%8F%92%E5%BA%A7",
+      ThumbnailUrl: "",
+      Summary: "新加坡标准 Queen 床垫为 152×190 cm，下单前改床架内径并核对 SS 638 230V/13A 插座规格。",
+      IsOfflineFallback: true,
+    },
+    {
+      Title: "佛山全屋定制家具工厂出海新加坡：防潮 PUR 封边与 1220×2440 板材套料实操",
+      Url: "https://www.zhihu.com/search?type=content&q=%E4%BD%9B%E5%B1%B1+%E5%85%A8%E5%B1%8B%E5%AE%9A%E5%88%B6+%E6%96%B0%E5%8A%A0%E5%9D%A1+%E9%98%B2%E6%BD%AE",
+      ThumbnailUrl: "",
+      Summary: "热带高湿气候优先 PUR 封边与防潮芯板，提前核算海运体积与清关资料可明显压降到岸总价。",
+      IsOfflineFallback: true,
+    },
+  ],
+  US: [
+    {
+      Title: "北美独立屋装修从国内佛山直采定制柜与软装，海运到门避坑和关税实测",
+      Url: "https://www.zhihu.com/search?type=content&q=%E7%BE%8E%E5%9B%BD+%E8%A3%85%E4%BF%AE+%E4%BD%9B%E5%B1%B1%E5%AE%B6%E5%85%B7+%E6%B5%B7%E8%BF%90",
+      ThumbnailUrl: "",
+      Summary: "北美业主实操经验：提前核对美西/美东港口清关周期、木箱熏蒸与 EPA TSCA Title VI 环保合规。",
+      IsOfflineFallback: true,
+    },
+    {
+      Title: "美国 CPSC STURDY 防倾倒法案落地后，买斗柜和高衣柜要注意哪些锚固细节？",
+      Url: "https://www.zhihu.com/search?type=content&q=%E7%BE%8E%E5%9B%BD+CPSC+STURDY+%E6%96%97%E6%9F%9C+%E9%98%B2%E5%80%BE%E5%80%92",
+      ThumbnailUrl: "",
+      Summary: "依据 ASTM F2057 稳定性要求，儿童房与卧室储物柜务必配齐墙体防倾倒锚固件并固定到木龙骨。",
+      IsOfflineFallback: true,
+    },
+    {
+      Title: "国内买的灯具和智能家居带去美国能用吗？120V/60Hz NEC 规范与 UL 认证避坑",
+      Url: "https://www.zhihu.com/search?type=content&q=%E7%BE%8E%E5%9B%BD+120V+UL+%E8%AE%A4%E8%AF%81+%E7%81%AF%E5%85%B7+%E8%A3%85%E4%BF%AE",
+      ThumbnailUrl: "",
+      Summary: "美国住宅采用 120V/60Hz 供电与 GFCI 保护，灯具和带电家具应确认 UL/ETL 认证以免影响验收与保险。",
+      IsOfflineFallback: true,
+    },
+    {
+      Title: "美国 House 定制橱柜对比佛山工厂直发：EPA TSCA Title VI 板材认证与尺寸换算",
+      Url: "https://www.zhihu.com/search?type=content&q=%E7%BE%8E%E5%9B%BD+%E6%A9%B1%E6%9F%9C+%E4%BD%9B%E5%B1%B1%E5%AE%9A%E5%88%B6+TSCA",
+      ThumbnailUrl: "",
+      Summary: "英制柜体深度与嵌入式厨电尺寸需提前按英寸换算复尺，人造板须具备 CARB/TSCA Title VI 达标文件。",
+      IsOfflineFallback: true,
+    },
+  ],
+  HK: [
+    {
+      Title: "香港居屋/私楼小户型从佛山定制全屋柜过关经验：尺寸复尺与电梯搬运怎么避坑",
+      Url: "https://www.zhihu.com/search?type=content&q=%E9%A6%99%E6%B8%AF+%E8%A3%85%E4%BF%AE+%E4%BD%9B%E5%B1%B1+%E5%85%A8%E5%B1%8B%E5%AE%9A%E5%88%B6",
+      ThumbnailUrl: "",
+      Summary: "港人业主热议：超高地台床与顶天立地衣柜需先量准升降机斜对角净空，分段拆单避免卡梯返工。",
+      IsOfflineFallback: true,
+    },
+    {
+      Title: "香港装修拆墙和改露台有哪些红线？屋宇署小型工程监管制度（MWCS）必看清单",
+      Url: "https://www.zhihu.com/search?type=content&q=%E9%A6%99%E6%B8%AF+%E5%B1%8B%E5%AE%87%E7%BD%B2+%E5%B0%8F%E5%9E%8B%E5%B7%A5%E7%A8%8B+%E8%A3%85%E4%BF%AE",
+      ThumbnailUrl: "",
+      Summary: "涉及主力墙、露台围栏或外墙铝窗改动须按 MWCS 呈报注册承建商，切勿听信无牌游击队违规拆改。",
+      IsOfflineFallback: true,
+    },
+    {
+      Title: "香港住宅重拉电线为什么要索要 EMSD WR1 完工证明？13A 环形电路验收要点",
+      Url: "https://www.zhihu.com/search?type=content&q=%E9%A6%99%E6%B8%AF+EMSD+WR1+%E7%94%B5%E5%8A%9B+%E8%A3%85%E4%BF%AE",
+      ThumbnailUrl: "",
+      Summary: "香港 220V BS 1363 电力工程须由注册电工施工并出具 WR1 证明书，确保漏电断路器与接地阻值合规。",
+      IsOfflineFallback: true,
+    },
+    {
+      Title: "香港屋苑装修施工时间与噪音条例踩坑复盘：如何排期避免被管理处停工罚款",
+      Url: "https://www.zhihu.com/search?type=content&q=%E9%A6%99%E6%B8%AF+%E5%99%AA%E9%9F%B3%E7%AE%A1%E5%88%B6%E6%9D%A1%E4%BE%8B+%E8%A3%85%E4%BF%AE%E6%97%B6%E9%97%B4",
+      ThumbnailUrl: "",
+      Summary: "平日晚 7 点至翌晨 7 点及公众假期严禁机动敲凿，进场前须向管理处备案施工证与升降机保护期。",
+      IsOfflineFallback: true,
+    },
+  ],
+  JP: [
+    {
+      Title: "日本一户建/公寓翻新从国内采购建材和家具，PSE 100V 电器与海运实测避坑",
+      Url: "https://www.zhihu.com/search?type=content&q=%E6%97%A5%E6%9C%AC+%E4%B8%80%E6%88%B7%E5%BB%BA+%E8%A3%85%E4%BF%AE+PSE+100V",
+      ThumbnailUrl: "",
+      Summary: "在日业主分享：灯具与小家电务必确认 PSE 认证与东 50Hz/西 60Hz 频率适配，避免 220V 电器无法直插。",
+      IsOfflineFallback: true,
+    },
+    {
+      Title: "日本装修选板材为什么都盯紧 F☆☆☆☆？建筑基准法甲醛分级与国内 ENF 对比",
+      Url: "https://www.zhihu.com/search?type=content&q=%E6%97%A5%E6%9C%AC+%E8%A3%85%E4%BF%AE+F4%E6%98%9F+%E7%94%B2%E9%86%9B+%E6%9D%BF%E6%9D%90",
+      ThumbnailUrl: "",
+      Summary: "日本《建筑基准法》仅对 F☆☆☆☆ 建材开放无面积上限使用，定制柜与地板胶黏剂均需核对等级证书。",
+      IsOfflineFallback: true,
+    },
+    {
+      Title: "日本中古公寓改造避坑：耐震壁拆不得、高柜必装耐震突っ張り防倾倒固定器",
+      Url: "https://www.zhihu.com/search?type=content&q=%E6%97%A5%E6%9C%AC+%E5%85%AC%E5%AF%93+%E8%A3%85%E4%BF%AE+%E8%80%90%E9%9C%87+%E5%AE%B6%E5%85%B7%E5%9B%BA%E5%AE%9A",
+      ThumbnailUrl: "",
+      Summary: "木造筋交耐震壁与 RC 剪力墙严禁改动；餐边柜、衣柜等高柜按消防厅指引安装防倾倒支撑更安心。",
+      IsOfflineFallback: true,
+    },
+    {
+      Title: "日本收纳动线与干湿四分离实操：从佛山定制紧凑柜体如何兼顾通道净宽",
+      Url: "https://www.zhihu.com/search?type=content&q=%E6%97%A5%E6%9C%AC+%E8%A3%85%E4%BF%AE+%E5%B9%B2%E6%B9%BF%E5%88%86%E7%A6%BB+%E6%94%B6%E7%BA%B3+%E5%AE%9A%E5%88%B6%E6%9F%9C",
+      ThumbnailUrl: "",
+      Summary: "日式尺模与狭小玄关动线对柜深极其敏感，建议先用 3D 核验开门半径与日本床垫（140/160×195cm）内径。",
+      IsOfflineFallback: true,
+    },
+  ],
+  CN: [
+    {
+      Title: "佛山全屋定制工厂直采避坑全记录：GB/T 39600 ENF 级板材与 PUR 封边怎么验",
+      Url: "https://www.zhihu.com/search?type=content&q=%E4%BD%9B%E5%B1%B1+%E5%85%A8%E5%B1%8B%E5%AE%9A%E5%88%B6+ENF+%E6%9D%BF%E6%9D%90+%E9%81%BF%E5%9D%91",
+      ThumbnailUrl: "",
+      Summary: "国内业主高赞攻略：核对国标 GB/T 39600-2021 ENF（≤0.025 mg/m³）检测报告、五金品牌与投影/展开面积口径。",
+      IsOfflineFallback: true,
+    },
+    {
+      Title: "新房装修水电改造验收避坑清单：GB 50054 强弱电间距 30cm 与分路漏保怎么查",
+      Url: "https://www.zhihu.com/search?type=content&q=%E8%A3%85%E4%BF%AE+%E6%B0%B4%E7%94%B5%E9%AA%8C%E6%94%B6+%E5%BC%BA%E5%BC%B1%E7%94%B5+%E6%BC%8F%E4%BF%9D+%E9%81%BF%E5%9D%91",
+      ThumbnailUrl: "",
+      Summary: "依据 GB 50054 与 JGJ 242 规范，强弱电分管间距 ≥300mm 交叉包锡箔，厨卫空调独立空开并配 30mA 漏保。",
+      IsOfflineFallback: true,
+    },
+    {
+      Title: "依据 GB 50327 装修施工规范，承重墙红线与厨卫 48 小时闭水试验怎么留证据？",
+      Url: "https://www.zhihu.com/search?type=content&q=GB50327+%E6%89%BF%E9%87%8D%E5%A2%99+%E9%97%AD%E6%B0%B4%E8%AF%95%E9%AA%8C+%E8%A3%85%E4%BF%AE%E9%AA%8C%E6%94%B6",
+      ThumbnailUrl: "",
+      Summary: "拆改前先向物业核对建筑结构图严禁动承重墙与配重墙；厨卫闭水试验满 48 小时并请楼下邻里签字留档。",
+      IsOfflineFallback: true,
+    },
+    {
+      Title: "120㎡ 精装/毛坯房从佛山工厂直采软装和定制柜，国内专线物流比本地门店省多少",
+      Url: "https://www.zhihu.com/search?type=content&q=%E4%BD%9B%E5%B1%B1%E5%AE%B6%E5%85%B7+%E5%9B%BD%E5%86%85%E7%9B%B4%E9%87%87+%E5%85%A8%E5%B1%8B%E5%AE%9A%E5%88%B6+%E7%9C%81%E9%92%B1",
+      ThumbnailUrl: "",
+      Summary: "实算 1220×2440 大板开料利用率、国内零担/专车运费与上门安装费，对比本地卖场明晰每一笔差价。",
+      IsOfflineFallback: true,
+    },
+  ],
+};
+
+const OFFLINE_HOT_BENCHMARKS: readonly HotItem[] = OFFLINE_HOT_BENCHMARKS_BY_REGION.SG;
 
 type RegulatoryAnchorSpec = {
   id: string;
   code: string;
-  country: string;
+  country: InsightRegionCode;
   query: string;
   title: string;
   fallbackSnippet: string;
   fallbackSourceName: string;
   fallbackSourceUrl: string;
+  matchKeywords: RegExp;
 };
 
-const REGULATORY_ANCHOR_SPECS: readonly RegulatoryAnchorSpec[] = [
-  {
-    id: "iras-gst-9",
-    code: "IRAS-GST-9%",
-    country: "SG",
-    query: "Singapore IRAS GST 9% imported goods furniture CIF",
-    title: "新加坡 IRAS 进口消费税 9% GST 法定税率",
-    fallbackSnippet:
-      "自 2024 年 1 月 1 日起，新加坡进口家具与跨境货品按到岸完税价（CIF：货值 + 运费 + 保险）统一征收 9% GST 消费税。",
-    fallbackSourceName: "IRAS (Inland Revenue Authority of Singapore)",
-    fallbackSourceUrl: "https://www.iras.gov.sg/taxes/goods-services-tax-(gst)/gst-rate-change",
-  },
-  {
-    id: "hdb-reno-permit",
-    code: "HDB-PERMIT",
-    country: "SG",
-    query: "Singapore HDB renovation permit guidelines structural wall household shelter",
-    title: "新加坡 HDB 组屋装修许可与防空壕结构规范",
-    fallbackSnippet:
-      "HDB 规定进场拆改前须委任注册承包商并获批 Renovation Permit；所有承重结构墙与防空壕（Household Shelter）严禁违规拆改或钻孔。",
-    fallbackSourceName: "Housing & Development Board (HDB)",
-    fallbackSourceUrl: "https://www.hdb.gov.sg/residential/living-in-an-hdb-flat/renovation/guidelines",
-  },
-  {
-    id: "cpsc-sturdy-act",
-    code: "CPSC-STURDY",
-    country: "US",
-    query: "US CPSC STURDY Act clothing storage unit furniture tip-over ASTM F2057",
-    title: "美国 CPSC STURDY 法案家具防倾倒强制标准",
-    fallbackSnippet:
-      "美国 CPSC 依据 STURDY Act（ASTM F2057）强制要求斗柜、衣柜等储物家具通过抗倾倒稳定性测试并随附防倾倒锚固件与合规标签。",
-    fallbackSourceName: "U.S. Consumer Product Safety Commission (CPSC)",
-    fallbackSourceUrl: "https://www.cpsc.gov/Business--Manufacturing/Business-Education/Business-Guidance/STURDY",
-  },
-];
+const REGULATORY_ANCHOR_SPECS_BY_REGION: Record<InsightRegionCode, readonly RegulatoryAnchorSpec[]> = {
+  SG: [
+    {
+      id: "iras-gst-9",
+      code: "IRAS-GST-9%",
+      country: "SG",
+      query: "Singapore IRAS GST 9% imported goods furniture CIF",
+      title: "新加坡 IRAS 进口消费税 9% GST（CIF 到岸完税价）",
+      fallbackSnippet:
+        "自 2024 年 1 月 1 日起，新加坡进口家具与跨境货品按到岸完税价（CIF：货值 + 运费 + 保险）统一征收 9% GST 消费税。",
+      fallbackSourceName: "IRAS (Inland Revenue Authority of Singapore)",
+      fallbackSourceUrl: "https://www.iras.gov.sg/taxes/goods-services-tax-(gst)/gst-rate-change",
+      matchKeywords: /gst|iras|9%|cif|消费税/i,
+    },
+    {
+      id: "hdb-reno-permit",
+      code: "HDB-PERMIT",
+      country: "SG",
+      query: "Singapore HDB renovation permit guidelines structural wall household shelter",
+      title: "新加坡 HDB 组屋装修许可与防空壕（Household Shelter）结构红线",
+      fallbackSnippet:
+        "HDB 规定进场拆改前须委任注册承包商并获批 Renovation Permit；所有承重结构墙与防空壕（Household Shelter）严禁违规拆改或钻孔。",
+      fallbackSourceName: "Housing & Development Board (HDB)",
+      fallbackSourceUrl: "https://www.hdb.gov.sg/residential/living-in-an-hdb-flat/renovation/guidelines",
+      matchKeywords: /hdb|permit|shelter|组屋|防空|装修许可/i,
+    },
+    {
+      id: "sg-ss638",
+      code: "SG-SS638",
+      country: "SG",
+      query: "Singapore SS 638 230V 13A BS 1363 electrical code Queen 152x190 mattress",
+      title: "新加坡 230V/13A BS 1363 电气规范与 Queen 152×190cm 床垫内径标准",
+      fallbackSnippet:
+        "新加坡住宅执行 SS 638 电气规范（230V/50Hz、13A BS 1363 Type G 插座、EMA Safety Mark 认证）；当地标准 Queen 床垫为 152×190 cm，国内床架须定制内径。",
+      fallbackSourceName: "EMA Singapore / Enterprise Singapore (SS 638)",
+      fallbackSourceUrl: "https://www.ema.gov.sg/regulations-licences/electricity",
+      matchKeywords: /ss\s?638|230v|bs\s?1363|queen|152|床垫|ema/i,
+    },
+  ],
+  US: [
+    {
+      id: "cpsc-sturdy-act",
+      code: "CPSC-STURDY",
+      country: "US",
+      query: "US CPSC STURDY Act clothing storage unit furniture tip-over ASTM F2057",
+      title: "美国 CPSC STURDY Act（ASTM F2057）斗柜/储物柜防倾倒强制标准",
+      fallbackSnippet:
+        "美国 CPSC 依据 STURDY Act（ASTM F2057）强制要求斗柜、衣柜等储物家具通过抗倾倒稳定性测试并随附防倾倒锚固件与合规标签。",
+      fallbackSourceName: "U.S. Consumer Product Safety Commission (CPSC)",
+      fallbackSourceUrl: "https://www.cpsc.gov/Business--Manufacturing/Business-Education/Business-Guidance/STURDY",
+      matchKeywords: /sturdy|cpsc|astm|f2057|tip-over|倾倒/i,
+    },
+    {
+      id: "us-nec-ul",
+      code: "US-NEC-UL",
+      country: "US",
+      query: "US NEC NFPA 70 120V 60Hz residential electrical code UL listing certification",
+      title: "美国 120V/60Hz NEC 住宅电气规范与 UL 安全认证要求",
+      fallbackSnippet:
+        "美国住宅执行 NFPA 70（NEC）120V/60Hz 供电标准与厨卫 GFCI 漏电保护要求，入境灯具、电动家具与家电须具备 UL / ETL 安全认证标志。",
+      fallbackSourceName: "NFPA (NEC) / UL Standards",
+      fallbackSourceUrl: "https://www.nfpa.org/codes-and-standards/nfpa-70-standard-development/70",
+      matchKeywords: /nec|nfpa|120v|60hz|ul\b|gfci/i,
+    },
+    {
+      id: "us-tsca-vi",
+      code: "US-TSCA-VI",
+      country: "US",
+      query: "US EPA TSCA Title VI composite wood products formaldehyde emission standard",
+      title: "美国 EPA TSCA Title VI 复合木制品人造板甲醛排放强制标准",
+      fallbackSnippet:
+        "美国 EPA TSCA Title VI（40 CFR Part 770）对进口胶合板、MDF 及刨花板家具设定严格甲醛释放限值，清关须提供第三方 TPC 认证与合规标签。",
+      fallbackSourceName: "U.S. Environmental Protection Agency (EPA)",
+      fallbackSourceUrl: "https://www.epa.gov/formaldehyde/formaldehyde-emission-standards-composite-wood-products",
+      matchKeywords: /tsca|epa|composite wood|formaldehyde|甲醛/i,
+    },
+  ],
+  HK: [
+    {
+      id: "hk-bd-mwcs",
+      code: "HK-BD-MWCS",
+      country: "HK",
+      query: "Hong Kong Buildings Department Minor Works Control System MWCS structural wall balcony",
+      title: "香港屋宇署小型工程监管制度（MWCS）与结构墙/露台改动报批红线",
+      fallbackSnippet:
+        "香港住宅涉及非结构间隔拆改、外墙铝窗或露台工程须按屋宇署小型工程监管制度（MWCS）委任注册承建商呈报；结构主力墙与消防门严禁擅改。",
+      fallbackSourceName: "香港屋宇署 Buildings Department (BD)",
+      fallbackSourceUrl: "https://www.bd.gov.hk/tc/building-works/minor-works/index.html",
+      matchKeywords: /mwcs|屋宇署|buildings department|小型工程|露台/i,
+    },
+    {
+      id: "hk-emsd-wr1",
+      code: "HK-EMSD-WR1",
+      country: "HK",
+      query: "Hong Kong EMSD Electricity Wiring Regulations 220V BS 1363 WR1 certificate",
+      title: "香港机电工程署 EMSD 220V BS 1363 电力布线与 WR1 完工证明",
+      fallbackSnippet:
+        "香港住宅电力布线（220V/50Hz、BS 1363 13A 三脚方插与环形插座电路）须由 EMSD 注册电业工程人员承造，竣工须签发 WR1 完工证明书。",
+      fallbackSourceName: "香港机电工程署 EMSD",
+      fallbackSourceUrl: "https://www.emsd.gov.hk/tc/electricity_safety/electricity_legislation/index.html",
+      matchKeywords: /emsd|wr1|机电工程署|环形电路|完工证明/i,
+    },
+    {
+      id: "hk-epd-noise",
+      code: "HK-EPD-NOISE",
+      country: "HK",
+      query: "Hong Kong EPD Noise Control Ordinance domestic renovation permitted hours lift protection",
+      title: "香港环保署《噪音管制条例》住宅装修施工时段与大件电梯搬运规范",
+      fallbackSnippet:
+        "香港《噪音管制条例》禁止于平日 19:00–次日 07:00 及公众假期全天进行机动敲凿施工；大件定制柜进场须按屋苑升降机尺寸预约保护板及货梯时段。",
+      fallbackSourceName: "香港环境保护署 EPD",
+      fallbackSourceUrl: "https://www.epd.gov.hk/epd/tc_chi/environmentinhk/noise/guide_ref/domestic_renovation.html",
+      matchKeywords: /epd|噪音|noise control|电梯|升降机|施工时段/i,
+    },
+  ],
+  JP: [
+    {
+      id: "jp-pse-100v",
+      code: "JP-PSE-100V",
+      country: "JP",
+      query: "Japan METI PSE Electrical Appliance and Material Safety Act 100V 50Hz 60Hz",
+      title: "日本经产省 PSE 电气安全认证与 100V（东50Hz/西60Hz）电器电压适配",
+      fallbackSnippet:
+        "日本《电气用品安全法》要求入境灯具与带电家具取得经产省 PSE 认证标志，并严格适配 100V 电压及东日本 50Hz / 西日本 60Hz 电源频率差异。",
+      fallbackSourceName: "日本经济产业省 METI (PSE)",
+      fallbackSourceUrl: "https://www.meti.go.jp/english/policy/economy/consumer/pse/index.html",
+      matchKeywords: /pse|meti|100v|50hz|60hz|经产省/i,
+    },
+    {
+      id: "jp-f4star",
+      code: "JP-F4STAR",
+      country: "JP",
+      query: "Japan Building Standards Act F four star F☆☆☆☆ formaldehyde interior material limit",
+      title: "日本建筑基准法 F☆☆☆☆ 最高环保等级人造板与粘合剂限值",
+      fallbackSnippet:
+        "日本《建筑基准法》将室内建材甲醛释放分级，F☆☆☆☆（≤0.3 mg/L，使用面积无上限）为住宅全屋定制板材、地板与粘合剂的最高环保等级标准。",
+      fallbackSourceName: "日本国土交通省 MLIT / JIS",
+      fallbackSourceUrl: "https://www.mlit.go.jp/jutakukentiku/build/sickhouse.html",
+      matchKeywords: /f☆☆☆☆|f4star|four star|建筑基准法|sickhouse|mlit/i,
+    },
+    {
+      id: "jp-seismic",
+      code: "JP-SEISMIC",
+      country: "JP",
+      query: "Japan seismic load bearing wall furniture tip-over anchoring earthquake prevention",
+      title: "日本一户建/公寓耐震壁红线与高位家具防倾倒固定（耐震突っ張り）规范",
+      fallbackSnippet:
+        "日本一户建木构筋交耐震壁与公寓 RC 剪力墙严禁擅自拆改开洞；衣柜、餐边柜等高位家具须遵循防灾指引配置 L 型墙面锚固或耐震突っ張り撑杆。",
+      fallbackSourceName: "东京消防厅 / MLIT 住宅耐震指引",
+      fallbackSourceUrl: "https://www.tfd.metro.tokyo.lg.jp/lfe/bou_topic/jisin/point.html",
+      matchKeywords: /seismic|耐震|突っ張り|一户建|防倾倒固定/i,
+    },
+  ],
+  CN: [
+    {
+      id: "cn-gb-enf",
+      code: "CN-GB-ENF",
+      country: "CN",
+      query: "中国国家标准 GB/T 39600-2021 人造板 ENF 级 甲醛释放量 0.025",
+      title: "国家标准 GB/T 39600-2021 人造板 ENF 级（≤0.025 mg/m³）甲醛限值",
+      fallbackSnippet:
+        "国家标准 GB/T 39600-2021 将人造板甲醛释放量划分为 E1、E0 与最高 ENF 级（≤0.025 mg/m³），佛山全屋定制柜进场前可对照第三方检测报告逐批核验。",
+      fallbackSourceName: "国家市场监督管理总局 / 国家标准委 (GB/T 39600-2021)",
+      fallbackSourceUrl: "https://openstd.samr.gov.cn/",
+      matchKeywords: /39600|enf|0\.025|人造板|甲醛/i,
+    },
+    {
+      id: "cn-gb50327",
+      code: "CN-GB50327",
+      country: "CN",
+      query: "GB 50327 住宅装饰装修工程施工规范 承重墙 厨卫 48小时 闭水试验",
+      title: "GB 50327 住宅装饰装修工程施工规范（承重墙禁止拆改与厨卫 48h 闭水验收）",
+      fallbackSnippet:
+        "依据 GB 50327 住宅装饰装修施工规范，严禁拆改承重墙、配重墙与主体梁柱；厨卫防水涂刷到位后须完成 24–48 小时闭水试验且楼下无渗漏验收。",
+      fallbackSourceName: "住房和城乡建设部 (GB 50327)",
+      fallbackSourceUrl: "https://www.mohurd.gov.cn/",
+      matchKeywords: /50327|承重墙|闭水|防水|施工规范/i,
+    },
+    {
+      id: "cn-gb50054",
+      code: "CN-GB50054",
+      country: "CN",
+      query: "GB 50054 低压配电设计规范 220V 住宅 强弱电分管间距 漏电保护",
+      title: "GB 50054 220V 住宅强弱电分管间距与分路漏保配电验收规范",
+      fallbackSnippet:
+        "依据 GB 50054 低压配电设计规范与 JGJ 242 住宅电气规范，220V/50Hz 强弱电须分管敷设（平行间距 ≥300mm 交叉做屏蔽），插座与厨卫分路配置 30mA 漏保。",
+      fallbackSourceName: "住房和城乡建设部 (GB 50054 / JGJ 242)",
+      fallbackSourceUrl: "https://www.mohurd.gov.cn/",
+      matchKeywords: /50054|jgj\s?242|强弱电|漏保|配电|220v/i,
+    },
+  ],
+};
+
+const REGULATORY_ANCHOR_SPECS: readonly RegulatoryAnchorSpec[] = SUPPORTED_INSIGHT_REGIONS.flatMap(
+  (region) => REGULATORY_ANCHOR_SPECS_BY_REGION[region],
+);
+
+export function getRegulatorySpecsForRegion(country?: string | null): readonly RegulatoryAnchorSpec[] {
+  return REGULATORY_ANCHOR_SPECS_BY_REGION[normalizeInsightCountry(country)];
+}
 
 function stripHtml(text: string): string {
   return (text ?? "").replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim();
@@ -763,11 +1071,12 @@ function offlineGlobalFallbackFor(query: string, count: number): GlobalSearchIte
   const q = query.toLowerCase();
   const scored = REGULATORY_ANCHOR_SPECS.map((spec) => {
     let score = 0;
-    if (/gst|iras|9%|tax|消费税/.test(q) && spec.id === "iras-gst-9") score += 10;
-    if (/hdb|permit|shelter|组屋|防空|装修许可/.test(q) && spec.id === "hdb-reno-permit") score += 10;
-    if (/sturdy|cpsc|astm|tip-over|倾倒|美国/.test(q) && spec.id === "cpsc-sturdy-act") score += 10;
-    if (/singapore|sg|新加坡/.test(q) && spec.country === "SG") score += 3;
-    if (/us|usa|america|美国/.test(q) && spec.country === "US") score += 3;
+    if (spec.matchKeywords.test(q)) score += 10;
+    if (/singapore|\bsg\b|新加坡/.test(q) && spec.country === "SG") score += 4;
+    if (/\bus\b|usa|america|美国/.test(q) && spec.country === "US") score += 4;
+    if (/hong\s?kong|\bhk\b|香港/.test(q) && spec.country === "HK") score += 4;
+    if (/japan|\bjp\b|日本/.test(q) && spec.country === "JP") score += 4;
+    if (/china|\bcn\b|中国|内地|国标/.test(q) && spec.country === "CN") score += 4;
     return { spec, score };
   }).sort((a, b) => b.score - a.score);
 
@@ -1051,7 +1360,7 @@ export function getZhihuCapabilitiesSummary(
       nameEn: "Global Web Search",
       endpoint: "/api/v1/content/global_search",
       dailyQuota: "5000/day",
-      wiredIn: "跨境法规实时锚点核验（IRAS 9% GST / HDB / CPSC STURDY）",
+      wiredIn: "跨境五地官方政策实时核验（SG / US / HK / JP / CN）",
     },
     {
       id: "zhida",
@@ -1090,10 +1399,32 @@ export function getZhihuCapabilitiesSummary(
 
 const HOME_TREND_PATTERNS: Array<{ re: RegExp; weight: number; tag: string }> = [
   { re: /佛山|大湾区|家具|定制|全屋|出海|外贸|工厂/i, weight: 5, tag: "出海直采" },
-  { re: /新加坡|BTO|HDB|组屋|防空壕|海外|跨境|海运|清关|GST/i, weight: 5, tag: "跨境合规" },
-  { re: /装修|家装|建材|瓷砖|水电|橱柜|衣柜|床垫|沙发|避坑|软装|interior|furniture|renovation/i, weight: 4, tag: "家装避坑" },
+  {
+    re: /新加坡|BTO|HDB|组屋|防空壕|香港|屋宇署|EMSD|日本|一户建|PSE|耐震|北美|美国|CPSC|TSCA|海外|跨境|海运|清关|GST/i,
+    weight: 5,
+    tag: "跨境合规",
+  },
+  { re: /装修|家装|建材|瓷砖|水电|橱柜|衣柜|床垫|沙发|避坑|软装|ENF|闭水|承重墙|interior|furniture|renovation/i, weight: 4, tag: "家装避坑" },
   { re: /买房|楼盘|户型|房产|验房|精装|毛坯|居家|家电/i, weight: 2, tag: "居住趋势" },
 ];
+
+const REGION_EXCLUSIVE_PATTERNS: Record<InsightRegionCode, RegExp> = {
+  SG: /新加坡|BTO|HDB|组屋|防空壕|IRAS|SS\s?638/i,
+  US: /美国|北美|CPSC|STURDY|NEC|TSCA|UL认证/i,
+  HK: /香港|居屋|公屋|屋宇署|MWCS|EMSD|WR1|环保署|屋苑/i,
+  JP: /日本|一户建|PSE|100V|F☆☆☆☆|耐震|突っ張り|中古公寓/i,
+  CN: /国内|内地|国标|GB\/T\s?39600|GB\s?50327|GB\s?50054|ENF|闭水试验/i,
+};
+
+function matchesOtherRegion(text: string, region: InsightRegionCode): boolean {
+  for (const other of SUPPORTED_INSIGHT_REGIONS) {
+    if (other === region) continue;
+    if (REGION_EXCLUSIVE_PATTERNS[other].test(text) && !REGION_EXCLUSIVE_PATTERNS[region].test(text)) {
+      return true;
+    }
+  }
+  return false;
+}
 
 export function scoreHotItem(item: Pick<HotItem, "Title" | "Summary">): { score: number; tag: string } {
   const hay = `${item.Title ?? ""} ${item.Summary ?? ""}`;
@@ -1112,10 +1443,12 @@ export function scoreHotItem(item: Pick<HotItem, "Title" | "Summary">): { score:
   return { score, tag: topTag };
 }
 
-const SUPPLEMENTAL_SEARCH_QUERIES: Record<string, string[]> = {
-  SG: ["新加坡 BTO 佛山 家具 海运 避坑", "新加坡 组屋 装修 避坑 经验"],
-  US: ["北美 海运 佛山 家具 避坑", "美国 装修 定制家具 出海"],
-  CN: ["佛山 全屋定制 直采 避坑 经验", "国内 装修 水电 环保 避坑"],
+const SUPPLEMENTAL_SEARCH_QUERIES: Record<InsightRegionCode, string[]> = {
+  SG: ["新加坡 BTO 佛山 家具 海运 避坑", "新加坡 组屋 HDB 装修 避坑 经验"],
+  US: ["美国 装修 佛山 家具 海运 避坑", "美国 CPSC STURDY 防倾倒 定制家具"],
+  HK: ["香港 装修 佛山 全屋定制 避坑", "香港 居屋 屋宇署 MWCS EMSD 水电 装修"],
+  JP: ["日本 一户建 装修 佛山 家具 海运", "日本 装修 PSE 100V F4星 耐震 避坑"],
+  CN: ["佛山 全屋定制 ENF 板材 直采 避坑", "国内 装修 GB50327 闭水 水电 漏保 避坑"],
 };
 
 function summarizeSources(sources: ZhihuCacheHitSource[]): ZhihuCacheHitSource {
@@ -1128,15 +1461,15 @@ function summarizeSources(sources: ZhihuCacheHitSource[]): ZhihuCacheHitSource {
 
 /**
  * 首页知乎生态洞察聚合器（内置 Singleflight 防并发刷爆 + 双层持久化缓存状态透传）：
- * - 调用 `hotList()` 拉取知乎热榜并严格过滤出 score > 0 的家装/出海相关话题（绝不混入娱乐八卦热榜）；
- * - 若实时热榜相关话题不足 2 条，自动使用 `zhihu_search` 检索真实家装出海讨论补充并诚实标注来源；
- * - 调用 `globalSearch()` 核验跨境官方合规锚点（新加坡 IRAS 9% GST / HDB 装修许可 / 美国 CPSC STURDY Act）。
+ * - 严格按 `country`（SG / US / HK / JP / CN）返回该地区专属的 3 条权威政策核验规则（`globalChecks`）与地区专属知乎检索主题（`hotTopics`）；
+ * - 严禁把新加坡的 IRAS/HDB 等异地规则或异地讨论混入 US / HK / JP / CN；
+ * - 完整接入 L1 内存 + L2 SQLite（`zhihu_api_cache`）+ Singleflight + 429 Stale-If-Error 容灾缓存体系。
  */
 export async function getZhihuEcosystemInsights(
   country = "SG",
   opts?: ZhihuApiCallOptions,
 ): Promise<ZhihuEcosystemInsights> {
-  const normalizedCountry = /^[A-Za-z]{2}$/.test(country.trim()) ? country.trim().toUpperCase() : "SG";
+  const normalizedCountry = normalizeInsightCountry(country);
   const singleflightKey = `insights:${normalizedCountry}`;
   if (!opts?.bypassCache && inFlightInsights.has(singleflightKey)) {
     return inFlightInsights.get(singleflightKey)!;
@@ -1145,19 +1478,26 @@ export async function getZhihuEcosystemInsights(
   const run = (async (): Promise<ZhihuEcosystemInsights> => {
     const now = opts?.now ?? Date.now();
     const fetchedAt = new Date(now).toISOString();
+    const regionOfflineBenchmarks = OFFLINE_HOT_BENCHMARKS_BY_REGION[normalizedCountry];
 
-    // 1) Hot List topic extraction & strict relevance filtering (score > 0 only in live mode!)
+    // 1) Hot List topic extraction & strict region + relevance filtering (score > 0 only in live mode!)
     const hotRes = await hotListWithMeta(20, opts);
     const rawHot = hotRes.data;
     const hotIsLive = hotRes.isLive && rawHot.length > 0 && rawHot.every((x) => !x.IsOfflineFallback);
     let searchSupplementLive = false;
+    const searchSources: ZhihuCacheHitSource[] = [];
 
     let hotTopics: ZhihuHotTopicCard[] = [];
     if (hotIsLive) {
       const relevantLiveHot = rawHot
         .map((item, idx) => {
+          const hay = `${item.Title ?? ""} ${item.Summary ?? ""}`;
+          if (matchesOtherRegion(hay, normalizedCountry)) {
+            return { item, idx, score: 0, tag: "" };
+          }
           const { score, tag } = scoreHotItem(item);
-          return { item, idx, score, tag };
+          const regionBoost = REGION_EXCLUSIVE_PATTERNS[normalizedCountry].test(hay) ? 6 : 0;
+          return { item, idx, score: score > 0 ? score + regionBoost : 0, tag };
         })
         .filter((entry) => entry.score > 0)
         .sort((a, b) => b.score - a.score || a.idx - b.idx);
@@ -1173,19 +1513,21 @@ export async function getZhihuEcosystemInsights(
         mode: "live" as const,
       }));
 
-      // If < 2 live hot-list items are relevant to renovation/export, supplement via live zhihu_search
+      // If < 2 live hot-list items match this region's renovation/export scope, supplement via live zhihu_search
       if (hotTopics.length < 2) {
         const seenUrls = new Set(hotTopics.map((t) => t.url));
-        const queries = SUPPLEMENTAL_SEARCH_QUERIES[normalizedCountry] ?? SUPPLEMENTAL_SEARCH_QUERIES.SG;
+        const queries = SUPPLEMENTAL_SEARCH_QUERIES[normalizedCountry];
         for (const q of queries) {
           if (hotTopics.length >= 4) break;
           const searchRes = await zhihuSearchWithMeta(q, 6, opts);
+          if (searchRes.isLive) searchSources.push(searchRes.source);
           for (const item of searchRes.data) {
             if (hotTopics.length >= 4) break;
             const title = stripHtml(item.Title || "").replace(/\s*-\s*知乎$/, "");
             const summary = stripHtml(item.ContentText || "").slice(0, 110);
             const url = item.Url || "";
             if (!title || !url || seenUrls.has(url)) continue;
+            if (matchesOtherRegion(`${title} ${summary}`, normalizedCountry)) continue;
             const { score, tag } = scoreHotItem({ Title: title, Summary: summary });
             seenUrls.add(url);
             searchSupplementLive = true;
@@ -1203,9 +1545,9 @@ export async function getZhihuEcosystemInsights(
         }
       }
 
-      // If still empty after live hot_list + search supplement, fall back to clearly labeled offline benchmarks
+      // If still empty after live hot_list + search supplement, fall back to clearly labeled region-specific offline benchmarks
       if (hotTopics.length === 0) {
-        hotTopics = OFFLINE_HOT_BENCHMARKS.slice(0, 4).map((item, idx) => {
+        hotTopics = regionOfflineBenchmarks.slice(0, 4).map((item, idx) => {
           const { score, tag } = scoreHotItem(item);
           return {
             rank: idx + 1,
@@ -1220,7 +1562,7 @@ export async function getZhihuEcosystemInsights(
         });
       }
     } else {
-      hotTopics = rawHot.slice(0, 4).map((item, idx) => {
+      hotTopics = regionOfflineBenchmarks.slice(0, 4).map((item, idx) => {
         const { score, tag } = scoreHotItem(item);
         return {
           rank: idx + 1,
@@ -1235,16 +1577,12 @@ export async function getZhihuEcosystemInsights(
       });
     }
 
-    // 2) Global Search regulatory verification (prioritize selected country first, always covering SG + US anchors)
-    const orderedSpecs = [...REGULATORY_ANCHOR_SPECS].sort((a, b) => {
-      const aMatch = a.country === normalizedCountry ? 1 : 0;
-      const bMatch = b.country === normalizedCountry ? 1 : 0;
-      return bMatch - aMatch;
-    });
+    // 2) Global Search regulatory verification: strictly return the 3 authoritative specs for normalizedCountry ONLY
+    const regionSpecs = REGULATORY_ANCHOR_SPECS_BY_REGION[normalizedCountry];
 
     const globalSources: ZhihuCacheHitSource[] = [];
     const globalChecks: GlobalRegulatoryCheck[] = await Promise.all(
-      orderedSpecs.map(async (spec) => {
+      regionSpecs.map(async (spec) => {
         const res = await globalSearchWithMeta(spec.query, 2, opts);
         globalSources.push(res.source);
         const top = res.data[0];
@@ -1277,7 +1615,7 @@ export async function getZhihuEcosystemInsights(
     });
 
     const globalSearchSource = summarizeSources(globalSources);
-    const overallSource = summarizeSources([hotRes.source, globalSearchSource]);
+    const overallSource = summarizeSources([hotRes.source, ...searchSources, globalSearchSource]);
     const allCaps: ZhihuCacheCapability[] = [
       "hot_list",
       "zhihu_search",

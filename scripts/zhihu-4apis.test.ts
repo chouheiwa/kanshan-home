@@ -218,10 +218,16 @@ test("hotList() & getZhihuEcosystemInsights(): extracts/scores renovation & expo
   const offlineInsights = await getZhihuEcosystemInsights("SG", { bypassCache: true, env: OFFLINE_ENV });
   assert.equal(offlineInsights.mode, "offline_fallback");
   assert.equal(offlineInsights.globalChecks.length, 3);
+  assert.ok(offlineInsights.globalChecks.every((c) => c.country === "SG"));
   assert.ok(offlineInsights.globalChecks.some((c) => c.code === "IRAS-GST-9%"));
   assert.ok(offlineInsights.globalChecks.some((c) => c.code === "HDB-PERMIT"));
-  assert.ok(offlineInsights.globalChecks.some((c) => c.code === "CPSC-STURDY"));
+  assert.ok(offlineInsights.globalChecks.some((c) => c.code === "SG-SS638"));
   assert.equal(offlineInsights.globalChecks[0].statusLabel, OFFLINE_GLOBAL_STATUS_LABEL);
+
+  const offlineUsInsights = await getZhihuEcosystemInsights("US", { bypassCache: true, env: OFFLINE_ENV });
+  assert.equal(offlineUsInsights.globalChecks.length, 3);
+  assert.ok(offlineUsInsights.globalChecks.every((c) => c.country === "US"));
+  assert.ok(offlineUsInsights.globalChecks.some((c) => c.code === "CPSC-STURDY"));
 
   // Route handler GET /api/zhihu/insights?country=SG returns valid JSON schema
   const prevSecret = process.env.ZHIHU_ACCESS_SECRET;

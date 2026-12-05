@@ -4,7 +4,42 @@
 // 以及跨境官方政策核验信源（绝不向终端用户暴露内部接口 ID、配额或缓存技术词）。
 import { useEffect, useState } from "react";
 import type { Lang } from "@/lib/home/types";
-import type { ZhihuCapabilityId, ZhihuEcosystemInsights } from "@/lib/zhihu";
+import type { InsightRegionCode, ZhihuCapabilityId, ZhihuEcosystemInsights } from "@/lib/zhihu";
+
+const INSIGHT_REGIONS: readonly InsightRegionCode[] = ["SG", "US", "HK", "JP", "CN"] as const;
+
+const REGION_LABELS: Record<InsightRegionCode, Record<Lang, string>> = {
+  SG: {
+    en: "Singapore SG",
+    "zh-Hans": "新加坡 SG",
+    "zh-Hant": "新加坡 SG",
+    ja: "シンガポール SG",
+  },
+  US: {
+    en: "US",
+    "zh-Hans": "美国 US",
+    "zh-Hant": "美國 US",
+    ja: "米国 US",
+  },
+  HK: {
+    en: "Hong Kong HK",
+    "zh-Hans": "香港 HK",
+    "zh-Hant": "香港 HK",
+    ja: "香港 HK",
+  },
+  JP: {
+    en: "Japan JP",
+    "zh-Hans": "日本 JP",
+    "zh-Hant": "日本 JP",
+    ja: "日本 JP",
+  },
+  CN: {
+    en: "Mainland CN",
+    "zh-Hans": "内地 CN",
+    "zh-Hant": "內地 CN",
+    ja: "中国本土 CN",
+  },
+};
 
 const COPY = {
   sectionTitle: {
@@ -97,18 +132,6 @@ const COPY = {
     "zh-Hant": "核驗市場",
     ja: "対象市場",
   },
-  countrySg: {
-    en: "Singapore SG",
-    "zh-Hans": "新加坡 SG",
-    "zh-Hant": "新加坡 SG",
-    ja: "シンガポール SG",
-  },
-  countryUs: {
-    en: "United States US",
-    "zh-Hans": "美国 US",
-    "zh-Hant": "美國 US",
-    ja: "アメリカ US",
-  },
   liveCheckPill: {
     en: "✓ Official Verified",
     "zh-Hans": "✓ 官方信源核验",
@@ -166,10 +189,10 @@ const FEATURE_PILLARS: Record<
       ja: "公式ルール照合",
     },
     desc: {
-      en: "Cross-checks SG & US tax and renovation regulations",
-      "zh-Hans": "对照新美税率与装修法规信源，减少合规返工",
-      "zh-Hant": "對照新美稅率與裝修法規信源，減少合規返工",
-      ja: "シンガポール・米国の税制と施工規制を照合",
+      en: "Cross-checks SG, US, HK, JP & CN renovation and safety rules",
+      "zh-Hans": "对照新/美/港/日/内地五地税率与装修法规信源，减少合规返工",
+      "zh-Hant": "對照新/美/港/日/內地五地稅率與裝修法規信源，減少合規返工",
+      ja: "SG・米国・香港・日本・中国の5地域の建築・安全規制を照合",
     },
   },
   zhida: {
@@ -195,7 +218,7 @@ function fmtVerifiedTime(iso: string): string {
 }
 
 export function ZhihuInsightsCard({ lang }: { lang: Lang }) {
-  const [country, setCountry] = useState<"SG" | "US">("SG");
+  const [country, setCountry] = useState<InsightRegionCode>("SG");
   const [data, setData] = useState<ZhihuEcosystemInsights | null>(null);
   const [loading, setLoading] = useState(true);
 
@@ -228,7 +251,12 @@ export function ZhihuInsightsCard({ lang }: { lang: Lang }) {
       data-testid="zhihu-insights-section"
     >
       <div className="kh-container">
-        <div className="s3-zhihu-card" data-testid="zhihu-insights-card">
+        <div
+          className="s3-zhihu-card"
+          data-testid="zhihu-insights-card"
+          data-country={data?.country ?? country}
+          aria-busy={loading ? "true" : "false"}
+        >
           {/* Card Header */}
           <div className="s3-zhihu-head">
             <div className="s3-zhihu-head-copy">
@@ -252,16 +280,22 @@ export function ZhihuInsightsCard({ lang }: { lang: Lang }) {
             </div>
 
             <div className="s3-zhihu-head-controls">
-              <div className="s3-zhihu-country-switch" role="group" aria-label={COPY.countryLabel[lang]}>
-                {(["SG", "US"] as const).map((code) => (
+              <div
+                className="s3-zhihu-country-switch"
+                role="group"
+                aria-label={COPY.countryLabel[lang]}
+                data-testid="zhihu-country-switch"
+              >
+                {INSIGHT_REGIONS.map((code) => (
                   <button
                     key={code}
                     type="button"
                     className={country === code ? "on" : ""}
                     aria-pressed={country === code}
+                    data-testid={`zhihu-country-${code.toLowerCase()}`}
                     onClick={() => setCountry(code)}
                   >
-                    {code === "SG" ? COPY.countrySg[lang] : COPY.countryUs[lang]}
+                    {REGION_LABELS[code][lang]}
                   </button>
                 ))}
               </div>
@@ -288,7 +322,7 @@ export function ZhihuInsightsCard({ lang }: { lang: Lang }) {
                   <div className="s3-zhihu-topic-list">
                     {data.hotTopics.map((topic) => (
                       <a
-                        key={`${topic.rank}-${topic.title}`}
+                        key={`${data.country}-${topic.rank}-${topic.title}`}
                         href={topic.url}
                         target="_blank"
                         rel="noreferrer"
@@ -319,9 +353,15 @@ export function ZhihuInsightsCard({ lang }: { lang: Lang }) {
                   <div className="s3-zhihu-col-head">
                     <h3>{COPY.globalHeading[lang]}</h3>
                   </div>
-                  <div className="s3-zhihu-check-list">
+                  <div className="s3-zhihu-check-list" data-country={data.country}>
                     {data.globalChecks.map((chk) => (
-                      <article key={chk.id} className="s3-zhihu-check-card">
+                      <article
+                        key={chk.id}
+                        className="s3-zhihu-check-card"
+                        data-testid="zhihu-check-card"
+                        data-check-country={chk.country}
+                        data-check-code={chk.code}
+                      >
                         <div className="s3-zhihu-check-head">
                           <div className="s3-zhihu-check-codes">
                             <span className="s3-zhihu-country-chip">{chk.country}</span>

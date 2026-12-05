@@ -2,6 +2,7 @@
 
 // Modern Kujiale / Coohom Product Homepage + Animated Hero Stage + Arctic Fox Mascot + 3D Showroom Gallery + My Projects
 import { useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
+import type { HeroKpiStats } from "@/lib/home/heroKpis";
 import type { HomeSummary, PlanSummary } from "@/lib/home/summary";
 import type { Lang } from "@/lib/home/types";
 import { fmtArea } from "@/lib/home/units";
@@ -313,31 +314,43 @@ const MASCOT_ROLE_TAG: Record<Lang, string> = {
   ja: "看山 · AI ホームデザイナー",
 };
 
-type MetricTickerSpec = {
-  target: number;
+type HeroMetricSpec = {
+  testId: string;
+  key: keyof HeroKpiStats;
   prefix?: Record<Lang, string>;
   suffix: Record<Lang, string>;
   label: Record<Lang, string>;
 };
 
-const HERO_METRICS: readonly MetricTickerSpec[] = [
+const FALLBACK_HERO_KPIS: HeroKpiStats = {
+  furnishingCount: 41,
+  wifi5gCoveragePct: 100,
+  regionStandardCount: 5,
+  foshanSavingPct: 56,
+};
+
+const HERO_METRICS: readonly HeroMetricSpec[] = [
   {
-    target: 39,
+    testId: "hero-kpi-furnishings",
+    key: "furnishingCount",
     suffix: { "zh-Hans": " 件", "zh-Hant": " 件", en: " pcs", ja: " 点" },
     label: { "zh-Hans": "全屋含双卫精装", "zh-Hant": "全屋含雙衛精裝", en: "Full Dual-Bath Staging", ja: "2浴室含め全室精装" },
   },
   {
-    target: 100,
+    testId: "hero-kpi-wifi",
+    key: "wifi5gCoveragePct",
     suffix: { "zh-Hans": "%", "zh-Hant": "%", en: "%", ja: "%" },
     label: { "zh-Hans": "5GHz Wi-Fi 覆盖", "zh-Hant": "5GHz Wi-Fi 覆蓋", en: "5GHz Wi-Fi Coverage", ja: "5GHz Wi-Fi カバー" },
   },
   {
-    target: 5,
+    testId: "hero-kpi-regions",
+    key: "regionStandardCount",
     suffix: { "zh-Hans": " 地", "zh-Hant": " 地", en: " Reg", ja: " 地域" },
     label: { "zh-Hans": "水电与风水引擎", "zh-Hant": "水電與風水引擎", en: "MEP & Fengshui Engine", ja: "水電＆風水エンジン" },
   },
   {
-    target: 42,
+    testId: "hero-kpi-saving",
+    key: "foshanSavingPct",
     prefix: { "zh-Hans": "省 ", "zh-Hant": "慳 ", en: "-", ja: "-" },
     suffix: { "zh-Hans": "%", "zh-Hant": "%", en: "%", ja: "%" },
     label: { "zh-Hans": "佛山直采", "zh-Hant": "佛山直採", en: "Foshan Direct", ja: "仏山工場直採" },
@@ -595,7 +608,8 @@ function useReducedMotion(): boolean {
   return reduced;
 }
 
-export default function HomesPage() {
+export default function HomesPage({ heroKpis }: { heroKpis?: HeroKpiStats } = {}) {
+  const kpis = heroKpis ?? FALLBACK_HERO_KPIS;
   const [lang, setLang, t] = useLang();
   const { user, openAuthModal, requireAuth, handleAuthRequired } = useAuth();
   const { confirm: askConfirm, prompt: askPrompt, dialog: actionDialog } = useActionDialog(t);
@@ -605,13 +619,12 @@ export default function HomesPage() {
   const [error, setError] = useState("");
   const reducedMotion = useReducedMotion();
 
-  // Hero 3-Stage Bare Shell -> Laser Scan -> Final Showroom state + 3D tilt + metric count-up
+  // Hero 3-Stage Bare Shell -> Laser Scan -> Final Showroom state + 3D tilt
   const [heroStage, setHeroStage] = useState<HeroRevealStage>(1);
   const [heroPaused, setHeroPaused] = useState(false);
   const [heroManual, setHeroManual] = useState(false);
   const [scanPct, setScanPct] = useState(0);
   const [tilt, setTilt] = useState<{ rx: number; ry: number }>({ rx: 0, ry: 0 });
-  const [metricVals, setMetricVals] = useState<number[]>(() => HERO_METRICS.map((m) => m.target));
   const [navOverDark, setNavOverDark] = useState(true);
   const darkBandRef = useRef<HTMLDivElement | null>(null);
   const scrollBarRef = useRef<HTMLSpanElement | null>(null);
@@ -630,7 +643,6 @@ export default function HomesPage() {
   const workflowReveal = useScrollReveal<HTMLElement>();
   const showroomReveal = useScrollReveal<HTMLElement>();
   const capsReveal = useScrollReveal<HTMLElement>();
-  const metricAnimatedRef = useRef(false);
 
   function applyHeroRevealVars(pct: number, revealOpacity: number, laserOpacity: number) {
     const el = heroFrameRef.current;
@@ -759,27 +771,6 @@ export default function HomesPage() {
     raf = requestAnimationFrame(step);
     return () => cancelAnimationFrame(raf);
   }, [reducedMotion, heroPaused, heroManual]);
-
-  // Smooth count-up for hero metric ticker on mount (respects reduced motion)
-  useEffect(() => {
-    if (reducedMotion || metricAnimatedRef.current) {
-      setMetricVals(HERO_METRICS.map((m) => m.target));
-      return;
-    }
-    metricAnimatedRef.current = true;
-    const duration = 900;
-    const start = performance.now();
-    let raf = 0;
-    const tick = (now: number) => {
-      const p = Math.min(1, (now - start) / duration);
-      const eased = 1 - Math.pow(1 - p, 3);
-      setMetricVals(HERO_METRICS.map((m) => Math.max(1, Math.round(m.target * eased))));
-      if (p < 1) raf = requestAnimationFrame(tick);
-      else setMetricVals(HERO_METRICS.map((m) => m.target));
-    };
-    raf = requestAnimationFrame(tick);
-    return () => cancelAnimationFrame(raf);
-  }, [reducedMotion]);
 
   // Smooth dark-glass -> light-glass navbar transition + 60fps GPU-only 2px top scroll progress bar
   useEffect(() => {
@@ -1362,18 +1353,21 @@ export default function HomesPage() {
                   <span className="kh-hero-create-note">{QUICK_TRY_COPY.hint[lang]}</span>
                 </div>
 
-                {/* Live Animated Hero Glass Stats Row */}
+                {/* Deterministic SSR-Synced Hero Glass Stats Row (CSS opacity+translateY reveal only; zero JS count-up) */}
                 <div className="kh-metric-ticker kh-metric-cinema kh-stagger kh-stagger-5" data-testid="hero-metric-ticker">
-                  {HERO_METRICS.map((m, idx) => (
-                    <div key={m.label.en} className="kh-metric-cell">
-                      <strong className="kh-metric-num">
-                        {m.prefix ? <span>{m.prefix[lang]}</span> : null}
-                        {metricVals[idx]}
-                        <span>{m.suffix[lang]}</span>
-                      </strong>
-                      <small>{m.label[lang]}</small>
-                    </div>
-                  ))}
+                  {HERO_METRICS.map((m) => {
+                    const value = kpis[m.key];
+                    return (
+                      <div key={m.key} className="kh-metric-cell" data-testid={m.testId} data-kpi-value={String(value)}>
+                        <strong className="kh-metric-num" data-testid={`${m.testId}-value`}>
+                          {m.prefix ? <span>{m.prefix[lang]}</span> : null}
+                          {value}
+                          <span>{m.suffix[lang]}</span>
+                        </strong>
+                        <small>{m.label[lang]}</small>
+                      </div>
+                    );
+                  })}
                 </div>
               </div>
 
