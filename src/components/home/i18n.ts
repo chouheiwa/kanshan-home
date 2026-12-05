@@ -530,6 +530,7 @@ export const T = {
   railBudget: { en: "Budget", "zh-Hans": "预算避坑", "zh-Hant": "預算避坑", ja: "予算・監査" },
   railAi: { en: "Kanshan", "zh-Hans": "看山师傅", "zh-Hant": "看山師傅", ja: "看山AI" },
   railFengshui: { en: "Harmony", "zh-Hans": "格局风水", "zh-Hant": "格局風水", ja: "格局風水" },
+  railKids: { en: "Kids Room", "zh-Hans": "儿童房", "zh-Hant": "兒童房", ja: "子ども部屋" },
   fsScore: { en: "Harmony score", "zh-Hans": "格局评分", "zh-Hant": "格局評分", ja: "格局スコア" },
   fsRemedyCount: { en: "to remedy", "zh-Hans": "建议化解", "zh-Hant": "建議化解", ja: "化解推奨" },
   fsGoodCount: { en: "strengths", "zh-Hans": "宜居加分", "zh-Hant": "宜居加分", ja: "宜居プラス" },

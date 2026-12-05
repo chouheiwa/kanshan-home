@@ -6,6 +6,7 @@ import { BOARD_MATERIAL_LABEL, CABINET_KIND_LABEL, DOOR_STYLE_LABEL, HARDWARE_TI
 import { findEstateFloorplan } from "./estateLibrary";
 import { findVillaTemplate } from "./levels";
 import { CN_NAME, findMarket, isDomesticMarket } from "./markets";
+import { getKidsItemCraftTags, isKidsCatalogItem, KIDS_FACTORY_CRAFT_TAGS } from "./kidsRoom";
 import { PRESETS } from "./presets";
 import { factoryRequirements } from "./rules";
 import type { CatalogItem, Design, Floorplan, Household, Market, RfqSnapshot, RfqSnapshotLine, Room } from "./types";
@@ -462,8 +463,15 @@ export function buildCabinetRfq(d: Design, index: number, opts: { replyUrl?: (no
   const sampleCabMarks = lines.map((l) => l.packingMark).filter(Boolean).slice(0, 3).join(" / ");
 
   const domestic = isDomesticMarket(m.code);
+  const hasKidsCabinet = !!d.kidsRoom?.enabled && orderedDecomps.some((dec) => dec.spec.roomId === d.kidsRoom?.roomId);
+  const kidsCabReq = hasKidsCabinet
+    ? [
+        `儿童房专属工艺：${KIDS_FACTORY_CRAFT_TAGS.enf}、${KIDS_FACTORY_CRAFT_TAGS.pur}、${KIDS_FACTORY_CRAFT_TAGS.r15}，高柜随箱附带${KIDS_FACTORY_CRAFT_TAGS.antiTip}（对齐 CPSC STURDY）。`,
+      ]
+    : [];
   const req = domestic
     ? [
+        ...kidsCabReq,
         `板材开料与环保：按 ${boardFmt.widthMm}×${boardFmt.lengthMm}mm 原板排料共需 ${bom.totalSheets} 张（柜体 ${bom.layout.byGroup.carcass.sheets} 张 / 门板 ${bom.layout.byGroup.door.sheets} 张 / 背板 ${bom.layout.byGroup.back.sheets} 张，利用率 ${bom.layout.overallUtilizationPct}%），板材锁死国标 GB/T 39600 ENF 级，随单附 DXF 排料图与 CSV 板件清单。`,
         `封边工艺：PUR 封边共 ${bom.totalEdgeBandingM} 米（柜体 1.0mm / 门板四边 2mm 同色激光/PUR 防潮封边），背板采用 9mm 插槽工艺。`,
         `五金明细：${hwText || "按标准缓冲五金配套"}。`,
@@ -552,6 +560,11 @@ export function itemSpecsCN(item: CatalogItem, market: Market, household?: House
   }
   if (FRAGILE_RE.test(item.material)) {
     out.push(domestic ? "易碎：需加防撞木框与护角" : "易碎：需打免熏蒸木架");
+  }
+  if (isKidsCatalogItem(item)) {
+    for (const tag of getKidsItemCraftTags(item)) {
+      if (!out.includes(tag)) out.push(tag);
+    }
   }
   const members = household?.members ?? [];
   if (members.some((x) => x.age === "senior") && ["sofa", "armchair", "bed", "dining_chair"].includes(item.category)) {

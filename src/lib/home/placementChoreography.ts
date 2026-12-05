@@ -76,13 +76,21 @@ const CATEGORY_ANCHOR_PRIORITY: Record<string, number> = {
   altar_cabinet: 46,
   // Bedroom & Study
   bed: 10,
+  kids_bed: 10,
   bunk_bed: 12,
   crib: 16,
   nightstand: 22,
+  kids_nightstand: 22,
   wardrobe: 28,
   desk: 34,
+  kids_desk: 32,
+  kids_table: 36,
   chair: 42,
+  kids_chair: 40,
+  kids_lounge: 46,
   shelf: 48,
+  kids_shelf: 48,
+  kids_rug: 56,
   // Kitchen & Bathrooms (wet zones)
   fridge: 14,
   kitchen_counter: 18,
@@ -459,6 +467,140 @@ function buildFurnitureRationale(
     return {
       icon: "🚪",
       headline: `🚪 ${rName} · ${dimText} 衣柜贴无窗侧墙排布，避让 86 开关插座与门扇开启扇，不遮挡自然采光`,
+    };
+  }
+
+  if (cat === "kids_bed") {
+    if (lang === "en") {
+      return {
+        icon: "🧸",
+        headline: `🧸 ${rName} · ${dimText} growable kids' bed anchored on solid wall away from window — original wardrobe & outlets untouched!`,
+      };
+    }
+    if (lang === "ja") {
+      return {
+        icon: "🧸",
+        headline: `🧸 ${rName} · ${dimText} 成長キッズベッドを窓から離し実壁配置（既存クローゼット・配線は解体不要）`,
+      };
+    }
+    if (lang === "zh-Hant") {
+      return {
+        icon: "🧸",
+        headline: `🧸 ${rName} · ${dimText} 成長兒童床靠實牆避窗落位（原有通頂衣櫃與強弱電點位零砸牆保留！）`,
+      };
+    }
+    return {
+      icon: "🧸",
+      headline: `🧸 ${rName} · ${dimText} 成长儿童床靠实墙避窗防攀爬落位，原有通顶衣柜与水电插座零砸墙保留！`,
+    };
+  }
+
+  if (cat === "kids_desk") {
+    if (lang === "en") {
+      return {
+        icon: "📚",
+        headline: `📚 ${rName} · ${dimText} study desk placed by window for left-hand daylight (4000K RG0 lamp) — plugs right into pre-wired outlets!`,
+      };
+    }
+    if (lang === "ja") {
+      return {
+        icon: "📚",
+        headline: `📚 ${rName} · ${dimText} 学習デスクを窓辺左採光へ配置（4000K RG0ライト）、先行コンセント＆Cat6Aをそのまま活用！`,
+      };
+    }
+    if (lang === "zh-Hant") {
+      return {
+        icon: "📚",
+        headline: `📚 ${rName} · ${dimText} 護眼學習桌靠窗左手進光排布（4000K RG0 護眼燈），直接複用預留雙 86 插座與 Cat6A 網口！`,
+      };
+    }
+    return {
+      icon: "📚",
+      headline: `📚 ${rName} · ${dimText} 护眼学习桌靠窗左手进光排布（防手影+4000K RG0护眼灯），直接复用预留双 86 插座与网口不砸墙！`,
+    };
+  }
+
+  if (cat === "kids_rug") {
+    if (lang === "en") {
+      return {
+        icon: "🧩",
+        headline: `🧩 ${rName} · ${dimText} soft eco crawling & play mat laid in central zone with ≥75cm safe running clearance`,
+      };
+    }
+    if (lang === "ja") {
+      return {
+        icon: "🧩",
+        headline: `🧩 ${rName} · ${dimText} ソフトプレイマットを中央に配置、75cm以上の安全動線を確保`,
+      };
+    }
+    if (lang === "zh-Hant") {
+      return {
+        icon: "🧩",
+        headline: `🧩 ${rName} · ${dimText} 柔軟爬行活動墊鋪設於中央開闊區，留足 ≥75cm 安全活動通道`,
+      };
+    }
+    return {
+      icon: "🧩",
+      headline: `🧩 ${rName} · ${dimText} 柔软环保爬行活动垫落位于中央开阔区，主通道净宽 ≥75cm 防磕碰`,
+    };
+  }
+
+  if (cat === "kids_shelf") {
+    const isTall = eff.h >= 0.75;
+    if (lang === "en") {
+      return {
+        icon: "📖",
+        headline: isTall
+          ? `📖 ${rName} · ${dimText} tall bookcase anchored on solid wall with CPSC STURDY anti-tip L-bracket`
+          : `📖 ${rName} · ${dimText} low open picture-book shelf (<75cm) with R15 rounded corners`,
+      };
+    }
+    if (lang === "ja") {
+      return {
+        icon: "📖",
+        headline: isTall
+          ? `📖 ${rName} · ${dimText} トール本棚を実壁へ配置（CPSC STURDY L字転倒防止固定）`
+          : `📖 ${rName} · ${dimText} 低重心絵本ラック（75cm未満・R15角丸加工）`,
+      };
+    }
+    if (lang === "zh-Hant") {
+      return {
+        icon: "📖",
+        headline: isTall
+          ? `📖 ${rName} · ${dimText} 成長高書櫃貼實牆並標配 L 型防傾倒錨固包（對齊 CPSC STURDY）`
+          : `📖 ${rName} · ${dimText} 矮層開放式繪本架（R15 圓角 + ENF 級板材），寶寶伸手可取`,
+      };
+    }
+    return {
+      icon: "📖",
+      headline: isTall
+        ? `📖 ${rName} · ${dimText} 靠墙成长高书柜标配 L 型墙面防倾倒锚固包（对齐 CPSC STURDY），ENF 级板材 + PUR 封边`
+        : `📖 ${rName} · ${dimText} 矮层开放式绘本架（R15 圆角倒角 + ENF 级板材），低重心防倾倒`,
+    };
+  }
+
+  if (cat === "kids_table" || cat === "kids_chair" || cat === "kids_nightstand" || cat === "kids_lounge") {
+    if (lang === "en") {
+      return {
+        icon: "✨",
+        headline: `✨ ${rName} · ${dimText} R15-rounded kids' piece settled cleanly inside zone — zero door clash`,
+      };
+    }
+    if (lang === "ja") {
+      return {
+        icon: "✨",
+        headline: `✨ ${rName} · ${dimText} R15角丸キッズ家具を安全ゾーンへ配置（ドア干渉ゼロ）`,
+      };
+    }
+    if (lang === "zh-Hant") {
+      return {
+        icon: "✨",
+        headline: `✨ ${rName} · ${dimText} R15 圓角兒童房模組家具落位，避讓門扇與通道無磕碰`,
+      };
+    }
+    return {
+      icon: "✨",
+      headline: `✨ ${rName} · ${dimText} R15 圆角倒角模块家具精准落位，避让门扇开启扇与活动通道`,
     };
   }
 

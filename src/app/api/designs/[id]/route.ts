@@ -29,6 +29,7 @@ import { mergeHousehold } from "@/lib/home/household";
 import { normNorth } from "@/lib/home/north";
 import { applyFixToPlacements } from "@/lib/home/fixes";
 import { applyFengshuiRemedy } from "@/lib/home/fengshui";
+import { evolveKidsRoomLayout, mergeKidsRoomSettings } from "@/lib/home/kidsRoom";
 import { sanitizeCustomSize, withoutCustomSize } from "@/lib/home/furnitureSizing"; // 家具卖场尺码模拟器
 import { requireUserSession } from "@/lib/auth";
 import { assertDesignAccess } from "@/lib/session";
@@ -172,6 +173,34 @@ export async function PATCH(req: Request, ctx: { params: Promise<{ id: string }>
         if (d.awaitingFloorplan) throw new Error("Add a floor plan before configuring renovation changes.");
         if (body.renovation === null) delete d.renovation;
         else d.renovation = mergeRenovationSettings(d.renovation, body.renovation, designFloorplan(d));
+      }
+      // Growable Kids Room 3D Engine: persist settings & optionally run atomic 3-stage layout evolution
+      if (body.kidsRoom !== undefined) {
+        if (d.awaitingFloorplan) throw new Error("Add a floor plan before configuring a growable kids' room.");
+        if (body.kidsRoom === null) delete d.kidsRoom;
+        else d.kidsRoom = mergeKidsRoomSettings(d.kidsRoom, body.kidsRoom, designFloorplan(d));
+      }
+      if (body.applyKidsRoom !== undefined) {
+        if (d.awaitingFloorplan) throw new Error("Add a floor plan before configuring a growable kids' room.");
+        const fp = designFloorplan(d);
+        const merged = mergeKidsRoomSettings(d.kidsRoom, body.applyKidsRoom, fp);
+        const evolveFlag = object(body.applyKidsRoom).evolve !== false;
+        const nextRev = (d.kidsRoom?.revision ?? 0) + (evolveFlag ? 1 : 0);
+        const nextSettings = { ...merged, enabled: true, revision: nextRev };
+        if (evolveFlag) {
+          const evolved = evolveKidsRoomLayout({
+            fp,
+            roomId: nextSettings.roomId,
+            stage: nextSettings.stage,
+            existingPlacements: d.placements,
+            cabinets: d.cabinets,
+            levels: d.levels,
+            revision: nextRev,
+          });
+          if (!evolved.ok) throw new Error(evolved.reason ?? "Could not lay out growable kids' room furniture.");
+          d.placements = evolved.placements;
+        }
+        d.kidsRoom = nextSettings;
       }
       if (body.gallery !== undefined) {
         if (body.gallery === true) {

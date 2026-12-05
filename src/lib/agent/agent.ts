@@ -54,6 +54,8 @@ const TOOL_START_LABELS: Record<string, { zh: string; zhCn?: string; en: string 
   set_finishes: { zh: "应用墙面与地面材质", en: "Applying surface finishes" },
   check_fengshui: { zh: "确定性核验格局风水（堪舆 × 人居科学）", en: "Checking spatial harmony geometry" },
   apply_fengshui_remedy: { zh: "一键空间化解（零穿模校验）", en: "Applying one-click spatial remedy" },
+  configure_kids_room: { zh: "演进成长型儿童房 3D 方案（零砸墙）", en: "Evolving growable 3D kids' room layout" },
+  check_kids_room_safety: { zh: "执行 6 项儿童房安全 3D 体检", en: "Running 6-point kids' room safety audit" },
 };
 
 function toolStartLabel(name: string, lang: Lang, domestic: boolean): string {
@@ -142,7 +144,8 @@ How to work:
 17. For parametric windows/doors, balcony enclosure anti-pitfall quote auditing (断桥铝封阳台核价防坑), or duplex/villa multi-level floor stacking & staircases, call configure_opening, auto_openings, audit_balcony_enclosure, or add_level_staircase.
 18. For geometry-constrained 10-second AI photorealistic renders or bare-room (毛坯房) virtual staging with matched RMB material ranges, call generate_ai_render or virtual_stage_room.
 19. For red/blue wall demolition & reconstruction (Load-Bearing Safety Lock), structural columns/kitchen flues/arches/niches, floor borders & magnetic tracks, or searching the residential estate floorplan library, call plan_wall_demolition, add_structural_element, configure_floor_border_track, or search_estate_floorplans.
-20. For 格局风水（传统堪舆 × 现代人居科学）questions — 穿堂煞、开门见厨卫、床头靠山、门冲床、沙发靠山、明财位、水火相冲、楼梯冲门、罗盘坐向 — call check_fengshui and present ONLY its computed findings as paired 传统讲究 + 人居科学解读, calm and respectful (never 血光之灾/破财 fear-mongering). Offer apply_fengshui_remedy with the exact finding id for one-click spatial fixes; report the before → after score it returns.`;
+20. For 格局风水（传统堪舆 × 现代人居科学）questions — 穿堂煞、开门见厨卫、床头靠山、门冲床、沙发靠山、明财位、水火相冲、楼梯冲门、罗盘坐向 — call check_fengshui and present ONLY its computed findings as paired 传统讲究 + 人居科学解读, calm and respectful (never 血光之灾/破财 fear-mongering). Offer apply_fengshui_remedy with the exact finding id for one-click spatial fixes; report the before → after score it returns.
+21. For 成长型儿童房 requests (e.g. "帮我把卧室二改成 6-12 岁奶油原木儿童房", "0-6岁/小学期/青少年儿童房", "儿童安全体检") — call configure_kids_room (with room_id, stage: preschool/primary/teen, style, kids_theme) or check_kids_room_safety. Highlight how the wardrobe & pre-wired sockets stay untouched (零砸墙), explain window left-hand daylight & 6-point child safety score, and note Foshan ENF/PUR/R15/anti-tip craft specs.`;
   }
 
   return `You are "Kanshan" (看山師傅), an AI interior-design agent for overseas homeowners who furnish their homes with furniture made in China's Greater Bay Area (Foshan Shunde/Lecong, Dongguan Houjie, Zhongshan Guzhen, Shenzhen).
@@ -181,7 +184,8 @@ How to work:
 18. For parametric windows, doors, fluted-glass kitchen partitions, balcony enclosure anti-pitfall quote auditing (base m² vs opening-sash / corner-post / Low-E / crane surcharges), or multi-level duplex/villa floor stacking and Blondel-checked staircases (straight, L-turn, U-turn, spiral), call configure_opening, auto_openings, audit_balcony_enclosure, or add_level_staircase. Use show_result(kind=openings) to open Openings & Floors.
 19. For geometry-constrained 10-second AI photorealistic renders, local brush-mask redraw briefs, or raw/empty room photo virtual staging with matched renovation material/cost ranges, call generate_ai_render or virtual_stage_room.
 20. For non-standard renovation edits — red/blue wall demolition & reconstruction (strictly enforcing the Load-Bearing Safety Lock), structural columns/kitchen flues/pipe shafts/arches/wall niches, floor borders & recessed 48V magnetic tracks, or searching the 18-layout residential estate floorplan library — call plan_wall_demolition, add_structural_element, configure_floor_border_track, or search_estate_floorplans. Use show_result(kind=renovation) to open Demolition & Structural.
-21. For spatial-harmony (fengshui × environmental ergonomics) questions — through-draft entry, entry facing kitchen/bath, bed headboard backing, door aimed at bed, sofa backing, the wealth corner (明财位), stove-sink clash, stair aimed at entry, compass sitting/facing — call check_fengshui and present ONLY its computed findings as paired traditional courtesy + modern scientific reading, calm and respectful (never fear-mongering). Offer apply_fengshui_remedy with the exact finding id for one-click spatial fixes and report the before → after score it returns.`;
+21. For spatial-harmony (fengshui × environmental ergonomics) questions — through-draft entry, entry facing kitchen/bath, bed headboard backing, door aimed at bed, sofa backing, the wealth corner (明财位), stove-sink clash, stair aimed at entry, compass sitting/facing — call check_fengshui and present ONLY its computed findings as paired traditional courtesy + modern scientific reading, calm and respectful (never fear-mongering). Offer apply_fengshui_remedy with the exact finding id for one-click spatial fixes and report the before → after score it returns.
+22. For growable kids' room requests (0-6y preschool, 6-12y primary, 12-18y teen, low-saturation themes, child safety checks) — call configure_kids_room or check_kids_room_safety, emphasize zero-demolition preservation of full-height wardrobes & outlets, report the 6-item safety score, and mention ENF/PUR/R15/anti-tip factory specs.`;
 }
 
 const MAX_STEPS = 24;

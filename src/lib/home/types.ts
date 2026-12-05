@@ -210,6 +210,7 @@ export type Design = {
   levels?: import("./levels/types").LevelsSettings; // Stage 8
   customAssets?: import("./customAssets").CustomAssetsState; // Stage 9
   renovation?: import("./renovation/types").RenovationSettings; // Stage 11
+  kidsRoom?: import("./kidsRoom").KidsRoomSettings; // Growable Kids Room 3D Engine
   utilityPoints?: UtilityPoint[];
   access?: Access; // 入户门 / 电梯尺寸（米），用于大件能否进门的检查
   moveIn?: string;
