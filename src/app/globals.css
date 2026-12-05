@@ -13740,6 +13740,421 @@ picture.kanshan { display: contents; }
   }
 }
 
+/* Mobile Compact Peek Dock elements stay hidden on desktop (>= 769px) */
+.demo-mobile-peek-head,
+.demo-mobile-peek-status,
+.demo-mobile-peek-actions,
+.demo-mobile-reset-pill {
+  display: none;
+}
+
+/* Mobile (<= 768px, e.g. 390x844): Ultra-Compact 3-Row Frosted-Glass Peek Dock (<= 185px default, <= 44dvh expanded) */
+@media (max-width: 768px) {
+  .wb-shell.demo-active .wb-canvas-bottom,
+  .wb-shell.demo-active .wb-canvas-controls,
+  .wb-shell.demo-active .demo-completion-strip {
+    display: none !important;
+  }
+
+  /* Compact top overlays during mobile demo so 3D house stays maximally visible */
+  .wb-shell.demo-active .wb-mobile-vp {
+    top: 8px;
+    padding: 2px;
+    background: rgba(255, 255, 255, 0.88);
+    backdrop-filter: blur(10px);
+    -webkit-backdrop-filter: blur(10px);
+  }
+  .wb-shell.demo-active .wb-canvas-card .xray-hud-stack {
+    top: 44px;
+    left: 8px;
+    right: 8px;
+    gap: 4px;
+  }
+  .wb-shell.demo-active .wb-canvas-card .xray-legend {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    justify-content: flex-start;
+    scrollbar-width: none;
+    padding: 3px 6px;
+    background: rgba(255, 255, 255, 0.88);
+    backdrop-filter: blur(10px);
+    -webkit-backdrop-filter: blur(10px);
+  }
+  .wb-shell.demo-active .wb-canvas-card .xray-legend::-webkit-scrollbar {
+    display: none;
+  }
+  .wb-shell.demo-active .wb-canvas-card .xray-craft-bar {
+    display: none;
+  }
+  .wb-shell.demo-active .wifi-canvas-hud {
+    top: 44px;
+    padding: 4px 9px;
+    font-size: 10px;
+    background: rgba(255, 255, 255, 0.88);
+  }
+  .wb-shell.demo-active .wifi-canvas-hud.under-xray {
+    top: 78px;
+  }
+  .wb-shell.demo-active .wifi-canvas-hud .wifi-hud-scale {
+    display: none;
+  }
+
+  .demo-director.demo-chat-dock,
+  .demo-director.demo-chat-dock.with-copilot {
+    top: auto;
+    left: 8px;
+    right: 8px;
+    bottom: 8px;
+    width: auto;
+    max-width: calc(100% - 16px);
+    max-height: 185px;
+    background: rgba(255, 255, 255, 0.88);
+    backdrop-filter: blur(14px);
+    -webkit-backdrop-filter: blur(14px);
+    border: 1px solid rgba(203, 213, 225, 0.88);
+    border-radius: 16px;
+    box-shadow: 0 10px 28px rgba(15, 23, 42, 0.14), 0 2px 6px rgba(15, 23, 42, 0.06);
+    padding: 0;
+    overflow: hidden;
+    transition:
+      max-height 0.24s cubic-bezier(0.22, 1, 0.36, 1),
+      background-color 0.2s ease,
+      box-shadow 0.2s ease;
+  }
+
+  .demo-director.demo-chat-dock.is-mobile-expanded,
+  .demo-director.demo-chat-dock.with-copilot.is-mobile-expanded {
+    max-height: 44dvh;
+    background: rgba(255, 255, 255, 0.95);
+    box-shadow: 0 16px 40px rgba(15, 23, 42, 0.18), 0 2px 8px rgba(15, 23, 42, 0.08);
+  }
+
+  /* Row 1: Single-line Compact Peek Header (~34px) */
+  .demo-mobile-peek-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 5px;
+    flex-wrap: nowrap;
+    min-height: 34px;
+    padding: 6px 9px 4px;
+    flex: none;
+  }
+  .demo-director.demo-chat-dock.is-mobile-expanded .demo-mobile-peek-head {
+    padding-bottom: 6px;
+    border-bottom: 1px solid rgba(226, 232, 240, 0.9);
+  }
+  .demo-mobile-peek-id {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    min-width: 0;
+    flex: 0 0 auto;
+  }
+  .demo-mobile-avatar {
+    flex: none;
+    border-radius: 999px;
+    overflow: hidden;
+  }
+  .demo-mobile-stage-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 2px 7px;
+    border-radius: 999px;
+    background: rgba(239, 246, 255, 0.94);
+    border: 1px solid rgba(191, 219, 254, 0.96);
+    color: #1D4ED8;
+    font-size: 11px;
+    font-weight: 700;
+    line-height: 1.35;
+    white-space: nowrap;
+  }
+  .demo-mobile-stage-pill .demo-pill-dot {
+    width: 6px;
+    height: 6px;
+  }
+  .demo-mobile-stage-pill .demo-pill-dot.is-busy {
+    animation: demo-think-pulse 1s ease-in-out infinite;
+  }
+  .demo-mobile-progress {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 3px;
+    flex: 1 1 auto;
+    min-width: 0;
+    overflow: hidden;
+  }
+  .demo-mobile-dot {
+    width: 5px;
+    height: 5px;
+    border-radius: 999px;
+    background: #CBD5E1;
+    flex: none;
+    transition: width 0.18s ease, background-color 0.18s ease;
+  }
+  .demo-mobile-dot.done {
+    background: #93C5FD;
+  }
+  .demo-mobile-dot.active {
+    width: 13px;
+    background: #2563EB;
+  }
+  .demo-mobile-head-btns {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    flex: none;
+  }
+  .demo-mobile-chip-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 2px;
+    height: 24px;
+    padding: 0 7px;
+    border-radius: 999px;
+    border: 1px solid rgba(203, 213, 225, 0.92);
+    background: rgba(255, 255, 255, 0.92);
+    color: #334155;
+    font-size: 10.5px;
+    font-weight: 700;
+    line-height: 1;
+    white-space: nowrap;
+    cursor: pointer;
+  }
+  .demo-mobile-chip-btn.is-fast,
+  .demo-mobile-expand-btn.is-open {
+    border-color: #93C5FD;
+    background: #EFF6FF;
+    color: #1D4ED8;
+  }
+  .demo-mobile-chev {
+    flex: none;
+    transition: transform 0.2s ease;
+  }
+  .demo-mobile-chev.is-open {
+    transform: rotate(180deg);
+  }
+  .demo-mobile-close-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 24px;
+    height: 24px;
+    padding: 0;
+    border-radius: 999px;
+    border: 1px solid rgba(226, 232, 240, 0.92);
+    background: rgba(248, 250, 252, 0.92);
+    color: #475569;
+    cursor: pointer;
+    flex: none;
+  }
+
+  /* Row 2: Compact Live Broadcast / Guide Line (~28–36px) */
+  .demo-mobile-peek-status {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 3px 10px 5px;
+    min-height: 26px;
+    max-height: 38px;
+    overflow: hidden;
+    flex: none;
+  }
+  .demo-mobile-status-text {
+    font-size: 11.5px;
+    line-height: 1.32;
+    font-weight: 600;
+    color: #1E293B;
+    overflow: hidden;
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+    min-width: 0;
+    flex: 1;
+  }
+  .demo-mobile-peek-status.is-busy .demo-mobile-status-text {
+    color: #1D4ED8;
+  }
+  .demo-director.demo-chat-dock.is-mobile-expanded .demo-mobile-peek-status {
+    display: none;
+  }
+
+  /* Row 3: Deduplicated Single-Row Action Bar (~42px) */
+  .demo-mobile-peek-actions {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    padding: 4px 9px 8px;
+    flex: none;
+    flex-wrap: nowrap;
+  }
+  .demo-director.demo-chat-dock.is-mobile-expanded .demo-mobile-peek-actions {
+    padding: 6px 9px 7px;
+    border-top: 1px solid rgba(226, 232, 240, 0.9);
+    background: rgba(255, 255, 255, 0.96);
+  }
+  .demo-mobile-icon-btn {
+    flex: none;
+    width: 32px;
+    height: 34px;
+    padding: 0;
+    border-radius: 9px;
+    border: 1px solid #CBD5E1;
+    background: rgba(255, 255, 255, 0.94);
+    color: #334155;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+  }
+  .demo-mobile-icon-btn:disabled {
+    opacity: 0.4;
+    cursor: not-allowed;
+  }
+  .demo-mobile-primary-btn {
+    flex: 1 1 auto;
+    min-width: 0;
+    height: 34px;
+    padding: 0 10px;
+    border: 0;
+    border-radius: 9px;
+    background: #2563EB;
+    color: #FFFFFF;
+    font-size: 12px;
+    font-weight: 700;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 4px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    cursor: pointer;
+    box-shadow: 0 3px 10px rgba(37, 99, 235, 0.26);
+  }
+  .demo-mobile-primary-btn.is-playing {
+    background: #0F172A;
+    box-shadow: 0 3px 10px rgba(15, 23, 42, 0.22);
+  }
+  .demo-mobile-sec-btn {
+    flex: none;
+    height: 34px;
+    padding: 0 9px;
+    border-radius: 9px;
+    border: 1px solid #CBD5E1;
+    background: rgba(255, 255, 255, 0.94);
+    color: #334155;
+    font-size: 11px;
+    font-weight: 700;
+    white-space: nowrap;
+    cursor: pointer;
+  }
+  .demo-mobile-sec-btn.is-active {
+    border-color: #2563EB;
+    background: #EFF6FF;
+    color: #1D4ED8;
+  }
+  .demo-mobile-ai-btn {
+    flex: none;
+    height: 34px;
+    padding: 0 9px;
+    border-radius: 9px;
+    border: 1px solid #93C5FD;
+    background: #EFF6FF;
+    color: #1D4ED8;
+    font-size: 11px;
+    font-weight: 700;
+    white-space: nowrap;
+    cursor: pointer;
+  }
+  .demo-mobile-ai-btn:disabled {
+    opacity: 0.6;
+    cursor: wait;
+  }
+
+  /* Collapsed by default: hide tall desktop sections so dock stays <= 185px */
+  .demo-director.demo-chat-dock .demo-dock-top,
+  .demo-director.demo-chat-dock .demo-dock-status,
+  .demo-director.demo-chat-dock .demo-chat-timeline,
+  .demo-director.demo-chat-dock .demo-composer,
+  .demo-director.demo-chat-dock .demo-dock-foot {
+    display: none;
+  }
+
+  /* Expanded state: single-row horizontal scrollable stepper + scrollable timeline + composer inside <= 44dvh */
+  .demo-director.demo-chat-dock.is-mobile-expanded .demo-dock-top {
+    display: block;
+    padding: 5px 9px;
+    background: rgba(248, 250, 252, 0.92);
+    border-bottom: 1px solid rgba(226, 232, 240, 0.9);
+  }
+  .demo-director.demo-chat-dock.is-mobile-expanded .demo-honest-badge,
+  .demo-director.demo-chat-dock.is-mobile-expanded .demo-dock-head-row,
+  .demo-director.demo-chat-dock.is-mobile-expanded .demo-speed-bar {
+    display: none;
+  }
+  .demo-director.demo-chat-dock.is-mobile-expanded .demo-turn-stepper {
+    display: flex;
+    flex-wrap: nowrap;
+    align-items: center;
+    gap: 5px;
+    overflow-x: auto;
+    scrollbar-width: none;
+    -webkit-overflow-scrolling: touch;
+  }
+  .demo-director.demo-chat-dock.is-mobile-expanded .demo-turn-stepper::-webkit-scrollbar {
+    display: none;
+  }
+  .demo-director.demo-chat-dock.is-mobile-expanded .demo-turn-pill {
+    flex: 0 0 auto;
+    padding: 4px 9px;
+    border-radius: 999px;
+    font-size: 10.5px;
+    white-space: nowrap;
+  }
+  .demo-director.demo-chat-dock.is-mobile-expanded .demo-mobile-reset-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
+    border-style: dashed;
+  }
+  .demo-director.demo-chat-dock.is-mobile-expanded .demo-mobile-reset-pill:disabled {
+    opacity: 0.45;
+    cursor: not-allowed;
+  }
+  .demo-director.demo-chat-dock.is-mobile-expanded .demo-chat-timeline {
+    display: flex;
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow-y: auto;
+    padding: 8px 10px;
+    gap: 8px;
+    background: rgba(255, 255, 255, 0.85);
+  }
+  .demo-director.demo-chat-dock.is-mobile-expanded .demo-composer {
+    display: flex;
+    padding: 5px 9px;
+    background: rgba(248, 250, 252, 0.94);
+  }
+  .demo-director.demo-chat-dock.is-mobile-expanded .demo-bare-cta-wrap {
+    gap: 6px;
+  }
+  .demo-director.demo-chat-dock.is-mobile-expanded .demo-start-turn1-btn {
+    padding: 7px 10px;
+    font-size: 11.5px;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .demo-director.demo-chat-dock,
+    .demo-director.demo-chat-dock.with-copilot {
+      transition: none;
+    }
+  }
+}
+
 /* ---------- 家具卖场尺码模拟器（Furniture Sizer） ---------- */
 .fsizer {
   position: absolute;

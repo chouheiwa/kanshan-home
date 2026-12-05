@@ -879,6 +879,43 @@ function DemoWallRiseGroup({
   return <group ref={grpRef}>{children}</group>;
 }
 
+/**
+ * Portrait narrow-screen (aspect < 0.85 or width <= 768) 3D bird's-eye framing:
+ * Because PerspectiveCamera locks vertical FOV (38°), a tall portrait viewport cuts horizontal FOV in half.
+ * Smoothly pulls camera back so the entire apartment fits horizontally, and nudges lookAt downward
+ * so the 3D home floats cleanly in the upper ~65% golden viewing zone above the mobile dock.
+ */
+function applyPortraitCameraFraming(
+  pos: THREE.Vector3,
+  lookAt: THREE.Vector3,
+  viewportW: number,
+  viewportH: number,
+  opts?: { top?: boolean; demoActive?: boolean; gentle?: boolean },
+) {
+  const aspect = viewportH > 0 ? viewportW / viewportH : 1.5;
+  const isPortraitNarrow = aspect < 0.85 || viewportW <= 768;
+  if (!isPortraitNarrow) return;
+
+  const rawScale = aspect < 0.85 ? 1.12 / Math.max(aspect, 0.42) : 1.12;
+  const maxScale = opts?.gentle ? 1.56 : 2.15;
+  const distScale = Math.min(maxScale, Math.max(1.12, rawScale));
+
+  const offset = pos.clone().sub(lookAt);
+  const origDist = offset.length();
+  offset.multiplyScalar(distScale);
+  pos.copy(lookAt).add(offset);
+
+  const newDist = origDist * distScale;
+  if (opts?.top) {
+    const zShift = Math.min(2.8, newDist * (opts.demoActive ? 0.068 : 0.04));
+    lookAt.z += zShift;
+    pos.z += zShift;
+  } else {
+    const yShift = Math.min(2.6, newDist * (opts?.demoActive ? 0.065 : 0.042));
+    lookAt.y -= yShift;
+  }
+}
+
 /** 3D / 俯视共用同一个 WebGL 上下文：支持普通切视图 + 面板点选飞镜（cameraFocus）+ Demo Mode 平滑相机运镜 */
 function SceneOrbitControls({
   top,
@@ -913,7 +950,7 @@ function SceneOrbitControls({
   focusOffsetY?: number;
   surfaceRef?: React.RefObject<HTMLDivElement | null>;
 }) {
-  const { camera, invalidate } = useThree();
+  const { camera, size, invalidate } = useThree();
   const controls = useRef<ComponentRef<typeof OrbitControls>>(null);
   const first = useRef(true);
   const userDraggedRef = useRef(false);
@@ -921,6 +958,9 @@ function SceneOrbitControls({
   const lastFocusSeqRef = useRef<number | null>(null);
   const cabinetFocusRef = useRef(cabinetFocus);
   cabinetFocusRef.current = cabinetFocus;
+  const sizeRef = useRef(size);
+  sizeRef.current = size;
+  const isPortraitViewport = size.height > 0 && (size.width / size.height < 0.85 || size.width <= 768);
   const flyRef = useRef<{
     active: boolean;
     elapsed: number;
@@ -953,30 +993,36 @@ function SceneOrbitControls({
       persp.updateProjectionMatrix();
     }
     camera.rotation.order = "XYZ";
+    const basePos = top
+      ? new THREE.Vector3(cx, span * 1.7 + cy, cz + 0.001)
+      : new THREE.Vector3(cx + span * 0.62, span * 0.92 + cy * 0.65, cz + span * 0.88);
+    const baseLook = new THREE.Vector3(cx, cy, cz);
+    applyPortraitCameraFraming(basePos, baseLook, sizeRef.current.width, sizeRef.current.height, {
+      top,
+      demoActive: false,
+    });
     if (first.current) {
       first.current = false;
       // Restore exact bird's-eye / top camera when mounting after First-Person mode
-      if (top) camera.position.set(cx, span * 1.7 + cy, cz + 0.001);
-      else camera.position.set(cx + span * 0.62, span * 0.92 + cy * 0.65, cz + span * 0.88);
+      camera.position.copy(basePos);
       if (controls.current) {
-        controls.current.target.set(cx, cy, cz);
+        controls.current.target.copy(baseLook);
         controls.current.update();
       } else {
-        camera.lookAt(cx, cy, cz);
+        camera.lookAt(baseLook);
       }
       invalidate();
       return;
     }
-    if (top) camera.position.set(cx, span * 1.7 + cy, cz + 0.001);
-    else camera.position.set(cx + span * 0.62, span * 0.92 + cy * 0.65, cz + span * 0.88);
+    camera.position.copy(basePos);
     if (controls.current) {
-      controls.current.target.set(cx, cy, cz);
+      controls.current.target.copy(baseLook);
       controls.current.update();
     } else {
-      camera.lookAt(cx, cy, cz);
+      camera.lookAt(baseLook);
     }
     invalidate();
-  }, [demoActive, top, cx, cy, cz, span, viewMode, camera, invalidate]);
+  }, [demoActive, top, cx, cy, cz, span, viewMode, isPortraitViewport, camera, invalidate]);
 
   // Panel-to-3D Smooth Birdseye Focus Fly-To (~450ms, yields immediately on user drag)
   useEffect(() => {
@@ -1064,6 +1110,11 @@ function SceneOrbitControls({
     const dest = resolveDemoCameraWorld(demoCameraTarget, bounds, { cabinetFocus: cabinetFocusRef.current });
     const toPos = new THREE.Vector3(...dest.pos);
     const toLook = new THREE.Vector3(...dest.lookAt);
+    applyPortraitCameraFraming(toPos, toLook, sizeRef.current.width, sizeRef.current.height, {
+      top,
+      demoActive: true,
+      gentle: demoCameraTarget.focusHint === "cabinet",
+    });
 
     if (reduced) {
       camera.position.copy(toPos);
@@ -1087,6 +1138,11 @@ function SceneOrbitControls({
       const intro = resolveDemoCameraWorld(demoCameraTarget, bounds, { useIntro: true });
       fromPos = new THREE.Vector3(...intro.pos);
       fromLook = new THREE.Vector3(...intro.lookAt);
+      applyPortraitCameraFraming(fromPos, fromLook, sizeRef.current.width, sizeRef.current.height, {
+        top,
+        demoActive: true,
+        gentle: demoCameraTarget.focusHint === "cabinet",
+      });
       camera.position.copy(fromPos);
       if (controls.current) {
         controls.current.target.copy(fromLook);
@@ -1109,7 +1165,7 @@ function SceneOrbitControls({
       toLook,
     };
     invalidate();
-  }, [demoActive, demoStepKey, demoCameraTarget, cx, cy, cz, span, camera, invalidate, surfaceRef]);
+  }, [demoActive, demoStepKey, demoCameraTarget, top, cx, cy, cz, span, isPortraitViewport, camera, invalidate, surfaceRef]);
 
   // 60fps AnimationDriver under frameloop="demand" — drives Panel Focus Fly-To & Demo Mode, sleeps cleanly at rest
   useFrame((state, delta) => {
@@ -1196,7 +1252,7 @@ function SceneOrbitControls({
       target={[cx, cy, cz]}
       maxPolarAngle={Math.PI / 2.15}
       minDistance={2.2}
-      maxDistance={Math.max(24, span * 3.2)}
+      maxDistance={Math.max(32, span * 4.4)}
       enableDamping
       onStart={() => {
         if (focusFlyRef.current) focusFlyRef.current.active = false;

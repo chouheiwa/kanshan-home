@@ -302,6 +302,116 @@ const CONTROLS_LABEL: Record<
   },
 };
 
+const MOBILE_PEEK_COPY: Record<
+  Lang,
+  {
+    stageTags: readonly [string, string, string, string, string, string];
+    speedShort: Record<DemoPacingSpeed, string>;
+    expand: string;
+    collapse: string;
+    barePrompt: string;
+    startTurn1: string;
+    nextTurn: (next: number, total: number) => string;
+    pause: string;
+    skip: string;
+    resetBare: string;
+    auto: string;
+    replay: string;
+    realAi: string;
+    realAiBusy: string;
+    typingLive: (turn: number) => string;
+    thinkingLive: (sec: string) => string;
+    toolLive: (fnName: string, detail: string) => string;
+    replyingLive: string;
+    speedCycleTitle: string;
+  }
+> = {
+  en: {
+    stageTags: ["Bare", "Finishes", "Furnish", "Cabinets", "MEP", "Ready"],
+    speedShort: { "1x": "1×", "2x": "2×", instant: "Max" },
+    expand: "Expand",
+    collapse: "Collapse",
+    barePrompt: "Bare shell ready · Watch AI build this 3D home in 5 turns",
+    startTurn1: "Start Turn 1 AI Build",
+    nextTurn: (n, tot) => `Next ${n}/${tot}`,
+    pause: "Pause",
+    skip: "Skip Anim",
+    resetBare: "Replay Bare",
+    auto: "Auto",
+    replay: "Replay",
+    realAi: "Real AI",
+    realAiBusy: "Opening…",
+    typingLive: (n) => `Homeowner typing Turn ${n}…`,
+    thinkingLive: (s) => `Liu Kanshan thinking… (${s}s)`,
+    toolLive: (fn, d) => `Running ${fn} · ${d}`,
+    replyingLive: "Liu Kanshan replying · Syncing 3D & budget…",
+    speedCycleTitle: "Switch pacing speed (1× / 2× / Instant)",
+  },
+  "zh-Hans": {
+    stageTags: ["毛坯", "硬装", "软装", "定制柜", "水电", "完工"],
+    speedShort: { "1x": "1×", "2x": "2×", instant: "极速" },
+    expand: "展开",
+    collapse: "收起",
+    barePrompt: "毛坯空房就绪 · 5 轮对话看 AI 实时装成精装样板间",
+    startTurn1: "开始第 1 轮 AI 造家",
+    nextTurn: (n, tot) => `下一步 ${n}/${tot}`,
+    pause: "暂停",
+    skip: "跳过动效",
+    resetBare: "重看毛坯",
+    auto: "自动",
+    replay: "重播",
+    realAi: "真 AI",
+    realAiBusy: "启动中",
+    typingLive: (n) => `业主输入中 · 第 ${n} 轮需求…`,
+    thinkingLive: (s) => `刘看山思考中… (${s}s)`,
+    toolLive: (fn, d) => `执行 ${fn} · ${d}`,
+    replyingLive: "刘看山回复中 · 核定 3D 与预算…",
+    speedCycleTitle: "切换演练节奏（1× / 2× / 极速）",
+  },
+  "zh-Hant": {
+    stageTags: ["毛坯", "硬裝", "軟裝", "訂造櫃", "水電", "完工"],
+    speedShort: { "1x": "1×", "2x": "2×", instant: "極速" },
+    expand: "展開",
+    collapse: "收起",
+    barePrompt: "毛坯空房就緒 · 5 輪對話看 AI 即時裝成精裝樣板間",
+    startTurn1: "開始第 1 輪 AI 造家",
+    nextTurn: (n, tot) => `下一步 ${n}/${tot}`,
+    pause: "暫停",
+    skip: "跳過動效",
+    resetBare: "重看毛坯",
+    auto: "自動",
+    replay: "重播",
+    realAi: "真 AI",
+    realAiBusy: "啟動中",
+    typingLive: (n) => `業主輸入中 · 第 ${n} 輪需求…`,
+    thinkingLive: (s) => `劉看山思考中… (${s}s)`,
+    toolLive: (fn, d) => `執行 ${fn} · ${d}`,
+    replyingLive: "劉看山回覆中 · 核定 3D 與預算…",
+    speedCycleTitle: "切換演練節奏（1× / 2× / 極速）",
+  },
+  ja: {
+    stageTags: ["空室", "内装", "家具", "収納", "設備", "完成"],
+    speedShort: { "1x": "1×", "2x": "2×", instant: "即時" },
+    expand: "展開",
+    collapse: "閉じる",
+    barePrompt: "空室スタンバイ · 5ターンのAI対話で3D空間が完成",
+    startTurn1: "第1ターン AI家づくり",
+    nextTurn: (n, tot) => `次へ ${n}/${tot}`,
+    pause: "一時停止",
+    skip: "スキップ",
+    resetBare: "空室へ",
+    auto: "自動",
+    replay: "再再生",
+    realAi: "実AI",
+    realAiBusy: "起動中",
+    typingLive: (n) => `オーナー入力中 · 第${n}ターン…`,
+    thinkingLive: (s) => `劉看山が思考中… (${s}s)`,
+    toolLive: (fn, d) => `実行 ${fn} · ${d}`,
+    replyingLive: "劉看山が回答中 · 3Dと見積を同期…",
+    speedCycleTitle: "再生速度を切替（1× / 2× / 即時）",
+  },
+};
+
 const HACKATHON_S3_PLAZA_URL =
   process.env.NEXT_PUBLIC_S3_PLAZA_URL ||
   "https://www.zhihu.com/hackathon/project/30210?activity_code=zhihu_hackathon_2026_p3";
@@ -470,11 +580,14 @@ export function DemoDirector({
   const t = (k: keyof typeof T) => T[k][lang];
   const labels = CONTROLS_LABEL[lang];
   const pacing = PACING_COPY[lang];
+  const mobileCopy = MOBILE_PEEK_COPY[lang];
   const takeoverShort = TAKEOVER_CTA_SHORT[lang];
   const takeoverFull = TAKEOVER_CTA_FULL[lang];
   const skipLabels = SKIP_TO_REAL_AI_LABEL[lang];
   const timelineRef = useRef<HTMLDivElement>(null);
   const [targetReady, setTargetReady] = useState(false);
+  // Mobile (<= 768px) defaults to Ultra-Compact Peek Dock; expands smoothly on demand to <= 44dvh
+  const [mobileExpanded, setMobileExpanded] = useState(false);
 
   // 4-Phase Choreography State (mounts settled in "done" for direct ?demo=1&step=N deep-links!)
   const [speed, setSpeed] = useState<DemoPacingSpeed>("1x");
@@ -559,7 +672,9 @@ export function DemoDirector({
   }, [activeStep]);
 
   // Trigger a sequential advance (runs full 4-phase choreography unless instant/reduced-motion)
+  // Auto-collapses expanded mobile sheet so the user watches the live 3D transformation unobstructed.
   const handleSequentialAdvance = useCallback(() => {
+    setMobileExpanded(false);
     if (isAnimating) {
       finishCurrentTurnNow();
       return;
@@ -568,6 +683,13 @@ export function DemoDirector({
     transitionKindRef.current = "sequential";
     onNext();
   }, [isAnimating, finishCurrentTurnNow, isLast, onNext]);
+
+  const handleTogglePlay = useCallback(() => {
+    if (!playing) {
+      setMobileExpanded(false);
+    }
+    onTogglePlay();
+  }, [playing, onTogglePlay]);
 
   const handleJump = useCallback(
     (idx: number) => {
@@ -596,6 +718,11 @@ export function DemoDirector({
     },
     [isAnimating, finishCurrentTurnNow],
   );
+
+  const handleCycleSpeed = useCallback(() => {
+    const next: DemoPacingSpeed = speed === "1x" ? "2x" : speed === "2x" ? "instant" : "1x";
+    handleSpeedSelect(next);
+  }, [speed, handleSpeedSelect]);
 
   // Detect turn transitions: sequential +1 runs 4-phase pacing; jumps/deep-links/reduced-motion settle immediately
   useEffect(() => {
@@ -836,16 +963,16 @@ export function DemoDirector({
     return () => clearTimeout(timer);
   }, [playing, targetReady, activeTurn, phase, isLast, autoPlayPauseMs, onNext, onTogglePlay]);
 
-  // Smoothly scroll chat timeline to the latest reasoning line / tool pill / streamed reply
+  // Smoothly scroll chat timeline to the latest reasoning line / tool pill / streamed reply (and on mobile expand)
   const replyScrollBucket = phase === "replying" ? Math.floor(replyVisibleChars / 28) : 0;
   useEffect(() => {
     const el = timelineRef.current;
     if (!el) return;
     const raf = requestAnimationFrame(() => {
-      el.scrollTo({ top: el.scrollHeight, behavior: "smooth" });
+      el.scrollTo({ top: el.scrollHeight, behavior: mobileExpanded ? "auto" : "smooth" });
     });
     return () => cancelAnimationFrame(raf);
-  }, [activeTurn, phase, thinkingVisibleCount, completedTools, replyScrollBucket]);
+  }, [activeTurn, phase, thinkingVisibleCount, completedTools, replyScrollBucket, mobileExpanded]);
 
   // Keyboard shortcuts: ArrowRight / ArrowLeft, Space, Escape to exit
   useEffect(() => {
@@ -887,6 +1014,34 @@ export function DemoDirector({
     return DEMO_BARE_SHELL_META.summary[lang];
   })();
 
+  // Concise mobile peek status broadcast (max 1–2 lines, real-time tool/thinking progress while watching 3D)
+  const mobilePeekStatus = (() => {
+    if (activeStep && phase === "typing") return mobileCopy.typingLive(activeTurn);
+    if (activeStep && phase === "thinking") {
+      return mobileCopy.thinkingLive((thinkingElapsedMs / 1000).toFixed(1));
+    }
+    if (activeStep && phase === "tools") {
+      const runningTool = activeStep.toolCalls[completedTools];
+      if (runningTool) {
+        const fnName = runningTool.code.split("(")[0] || runningTool.code;
+        const extraCount =
+          runningTool.id === "t2-furnish" && metrics?.furnitureCount
+            ? lang === "en"
+              ? `${metrics.furnitureCount} showroom items placed`
+              : lang === "ja"
+                ? `${metrics.furnitureCount}点の家具を配置`
+                : `${metrics.furnitureCount} 件软装落地`
+            : runningTool.label[lang];
+        return mobileCopy.toolLive(fnName, extraCount);
+      }
+    }
+    if (activeStep && phase === "replying") return mobileCopy.replyingLive;
+    if (activeStep) return activeStep.spotlightCallout[lang];
+    return mobileCopy.barePrompt;
+  })();
+
+  const mobileStagePillText = `${activeTurn}/${total} ${mobileCopy.stageTags[activeTurn]}`;
+
   // Header Liu Kanshan mascot reflects real-time state (`laptop` while thinking/running tools, `greet` when done/idle welcome)
   const headerMascotAction: KanshanAction =
     activeTurn === 0
@@ -920,17 +1075,129 @@ export function DemoDirector({
           ? "finished"
           : "ready";
 
+  const handleMobilePrimaryClick = () => {
+    if (playing) {
+      onTogglePlay();
+      return;
+    }
+    if (isAnimating) {
+      finishCurrentTurnNow();
+      return;
+    }
+    if (isLast) {
+      handleResetBare();
+      return;
+    }
+    handleSequentialAdvance();
+  };
+
+  const mobilePrimaryLabel = playing
+    ? `⏸ ${mobileCopy.pause}`
+    : isAnimating
+      ? `⏭ ${mobileCopy.skip}`
+      : isBare
+        ? `▶ ${mobileCopy.startTurn1}`
+        : !isLast
+          ? `${mobileCopy.nextTurn(activeTurn + 1, total)} ›`
+          : `↺ ${mobileCopy.resetBare}`;
+
   return (
     <aside
-      className={`demo-director demo-chat-dock${withCopilot ? " with-copilot" : ""}${playing ? " is-playing" : ""}`}
+      className={`demo-director demo-chat-dock${withCopilot ? " with-copilot" : ""}${playing ? " is-playing" : ""}${mobileExpanded ? " is-mobile-expanded" : ""}`}
       data-testid="demo-director"
       data-step={activeTurn}
       data-step-id={activeStep ? activeStep.id : DEMO_BARE_SHELL_META.id}
       data-turn-phase={phase}
       data-demo-speed={speed}
       data-step-ready={targetReady ? "true" : "false"}
+      data-mobile-expanded={mobileExpanded ? "true" : "false"}
       aria-label={t("demoModeLabel")}
     >
+      {/* Mobile (<= 768px) Row 1: Ultra-Compact Peek Header (single line, ~32px) */}
+      <div className="demo-mobile-peek-head">
+        <div className="demo-mobile-peek-id">
+          <KanshanMascot
+            variant="avatar"
+            action={headerMascotAction}
+            size={24}
+            className="demo-mobile-avatar"
+            alt="刘看山 AI 顾问"
+          />
+          <span className="demo-mobile-stage-pill" data-testid="demo-mobile-stage-pill">
+            <span className={`demo-pill-dot${isAnimating ? " is-busy" : ""}`} aria-hidden="true" />
+            <span>{mobileStagePillText}</span>
+          </span>
+        </div>
+
+        <div className="demo-mobile-progress" aria-hidden="true">
+          {[0, 1, 2, 3, 4, 5].map((idx) => (
+            <span
+              key={idx}
+              className={`demo-mobile-dot${idx === activeTurn ? " active" : idx < activeTurn ? " done" : ""}`}
+            />
+          ))}
+        </div>
+
+        <div className="demo-mobile-head-btns">
+          <button
+            type="button"
+            className={`demo-mobile-chip-btn${speed !== "1x" ? " is-fast" : ""}`}
+            data-testid="demo-mobile-speed-cycle"
+            title={mobileCopy.speedCycleTitle}
+            aria-label={`${pacing.speedLabel}: ${mobileCopy.speedShort[speed]}`}
+            onClick={handleCycleSpeed}
+          >
+            {mobileCopy.speedShort[speed]}
+          </button>
+          <button
+            type="button"
+            className={`demo-mobile-chip-btn demo-mobile-expand-btn${mobileExpanded ? " is-open" : ""}`}
+            data-testid="demo-mobile-expand-toggle"
+            aria-expanded={mobileExpanded}
+            onClick={() => setMobileExpanded((v) => !v)}
+          >
+            <span>{mobileExpanded ? mobileCopy.collapse : mobileCopy.expand}</span>
+            <svg
+              className={`demo-mobile-chev${mobileExpanded ? " is-open" : ""}`}
+              width={11}
+              height={11}
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth={2.5}
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              aria-hidden="true"
+            >
+              <path d="M18 15l-6-6-6 6" />
+            </svg>
+          </button>
+          <button
+            type="button"
+            className="demo-mobile-close-btn"
+            data-testid="demo-mobile-exit"
+            aria-label={labels.exit}
+            title={labels.exit}
+            onClick={onExit}
+          >
+            <svg width={13} height={13} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2.4} strokeLinecap="round" aria-hidden="true">
+              <path d="M18 6L6 18" />
+              <path d="M6 6l12 12" />
+            </svg>
+          </button>
+        </div>
+      </div>
+
+      {/* Mobile (<= 768px) Row 2: Live Concise Status / Broadcast Line (hidden when expanded) */}
+      <div
+        className={`demo-mobile-peek-status${isAnimating ? " is-busy" : ""}`}
+        data-testid="demo-mobile-status"
+        role="status"
+        aria-live="polite"
+      >
+        <span className={`demo-live-dot${isAnimating ? " is-busy" : ""}`} aria-hidden="true" />
+        <span className="demo-mobile-status-text">{mobilePeekStatus}</span>
+      </div>
       {/* Top Honest Demo Badge + Quick Actions + Speed Control Strip */}
       <div className="demo-dock-top">
         <div className="demo-honest-badge" data-testid="demo-honest-badge" role="status">
@@ -1054,6 +1321,16 @@ export function DemoDirector({
               </button>
             );
           })}
+          <button
+            type="button"
+            className="demo-turn-pill demo-mobile-reset-pill"
+            data-testid="demo-mobile-reset-bare"
+            disabled={isBare}
+            onClick={handleResetBare}
+            title={labels.resetBare}
+          >
+            ↺ {labels.resetBare}
+          </button>
         </div>
       </div>
 
@@ -1520,7 +1797,7 @@ export function DemoDirector({
             className={`demo-btn play${playing ? " active" : ""}`}
             aria-pressed={playing}
             data-testid="demo-play"
-            onClick={onTogglePlay}
+            onClick={handleTogglePlay}
           >
             {playing ? (
               <svg width={11} height={11} viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
@@ -1567,6 +1844,52 @@ export function DemoDirector({
           onClick={onTakeOverRealAi}
         >
           <span>✨ {launchingRealAi ? takeoverShort.busy : takeoverShort.idle}</span>
+        </button>
+      </div>
+
+      {/* Mobile (<= 768px) Row 3: Deduplicated Compact Action Bar (~38px, 1 row) */}
+      <div className="demo-mobile-peek-actions">
+        <button
+          type="button"
+          className="demo-mobile-icon-btn"
+          disabled={isBare}
+          data-testid="demo-mobile-prev"
+          aria-label={t("demoPrev")}
+          title={t("demoPrev")}
+          onClick={handlePrev}
+        >
+          <svg width={14} height={14} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2.4} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+            <path d="M15 18l-6-6 6-6" />
+          </svg>
+        </button>
+
+        <button
+          type="button"
+          className={`demo-mobile-primary-btn${playing ? " is-playing" : ""}`}
+          data-testid="demo-mobile-primary"
+          onClick={handleMobilePrimaryClick}
+        >
+          <span>{mobilePrimaryLabel}</span>
+        </button>
+
+        <button
+          type="button"
+          className={`demo-mobile-sec-btn${playing ? " is-active" : ""}`}
+          aria-pressed={playing}
+          data-testid="demo-mobile-auto"
+          onClick={handleTogglePlay}
+        >
+          <span>{playing ? mobileCopy.pause : isLast ? mobileCopy.replay : mobileCopy.auto}</span>
+        </button>
+
+        <button
+          type="button"
+          disabled={launchingRealAi}
+          className="demo-mobile-ai-btn"
+          data-testid="demo-mobile-real-ai"
+          onClick={onTakeOverRealAi}
+        >
+          <span>✨ {launchingRealAi ? mobileCopy.realAiBusy : mobileCopy.realAi}</span>
         </button>
       </div>
     </aside>
