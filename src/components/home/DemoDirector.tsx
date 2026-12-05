@@ -7,11 +7,12 @@
 //   3. tools    (~0.8–1.0s/tool) — Tools execute sequentially (⏳ -> ✓ 0.9s) driving progressive 3D scene mutations
 //   4. replying (~1.6–2.2s @1x) -> done — Streamed reply with typing cursor, audit strip, Liu Kanshan switches to `greet`
 // Direct deep-links (?demo=1&step=N), stepper jumps & prefers-reduced-motion settle immediately in "done" state.
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   DEMO_BARE_SHELL_META,
   DEMO_BILATERAL_LINKS,
   DEMO_STEPS,
+  advanceDemoTypingTick,
   computeTypingDurationMs,
   demoSpeedMultiplier,
   demoTurnFromStepIndex,
@@ -22,6 +23,7 @@ import {
   type DemoTurnMetrics,
   type DemoTurnNumber,
   type DemoTurnPhase,
+  type DemoTypingTickState,
   type DemoVisualStage,
 } from "@/lib/home/demoScript";
 import type { Lang } from "@/lib/home/types";
@@ -89,6 +91,10 @@ const PACING_COPY: Record<
     composerWorking: string;
     composerFinished: string;
     composerTypingTag: (turn: number) => string;
+    composerSendingTag: (turn: number) => string;
+    composerWorkingTag: (turn: number) => string;
+    composerReadyTag: string;
+    composerFinishedTag: string;
     composerSend: string;
     thinkingActive: (sec: string) => string;
     thinkingDone: (sec: string, open: boolean) => string;
@@ -112,6 +118,10 @@ const PACING_COPY: Record<
     composerWorking: "Liu Kanshan is thinking & driving the 3D engine…",
     composerFinished: "Walkthrough done · Click Take Over Real AI below to chat freely",
     composerTypingTag: (n) => `Homeowner typing Turn ${n} prompt…`,
+    composerSendingTag: (n) => `Sending Turn ${n} prompt…`,
+    composerWorkingTag: (n) => `Liu Kanshan is executing Turn ${n}…`,
+    composerReadyTag: "Simulated homeowner input · Click Next or Send",
+    composerFinishedTag: "5-turn demo complete · Take over Real AI anytime",
     composerSend: "Send",
     thinkingActive: (s) => `Liu Kanshan is thinking… (${s}s)`,
     thinkingDone: (s, open) => `Finished thinking (${s}s · click to ${open ? "collapse" : "expand"})`,
@@ -134,6 +144,10 @@ const PACING_COPY: Record<
     composerWorking: "刘看山正在思考并分步执行 3D 任务…",
     composerFinished: "5 轮演练已完成 · 点下方「立即接管真 AI 副驾」自由提问",
     composerTypingTag: (n) => `正在模拟业主输入第 ${n} 轮需求…`,
+    composerSendingTag: (n) => `正在发送第 ${n} 轮需求…`,
+    composerWorkingTag: (n) => `刘看山正在执行第 ${n} 轮方案…`,
+    composerReadyTag: "模拟业主输入框 · 点「下一步」或右侧发送",
+    composerFinishedTag: "5 轮演练已完成 · 随时可接管真 AI 自由提问",
     composerSend: "发送",
     thinkingActive: (s) => `刘看山正在思考… (${s}s)`,
     thinkingDone: (s, open) => `已完成思考（耗时 ${s}s · 点击${open ? "收起" : "展开"}）`,
@@ -156,6 +170,10 @@ const PACING_COPY: Record<
     composerWorking: "劉看山正在思考並分步執行 3D 任務…",
     composerFinished: "5 輪演練已完成 · 點下方「立即接管真 AI 副駕」自由提問",
     composerTypingTag: (n) => `正在模擬業主輸入第 ${n} 輪需求…`,
+    composerSendingTag: (n) => `正在發送第 ${n} 輪需求…`,
+    composerWorkingTag: (n) => `劉看山正在執行第 ${n} 輪方案…`,
+    composerReadyTag: "模擬業主輸入框 · 點「下一步」或右側發送",
+    composerFinishedTag: "5 輪演練已完成 · 隨時可接管真 AI 自由提問",
     composerSend: "發送",
     thinkingActive: (s) => `劉看山正在思考… (${s}s)`,
     thinkingDone: (s, open) => `已完成思考（耗時 ${s}s · 點擊${open ? "收起" : "展開"}）`,
@@ -178,6 +196,10 @@ const PACING_COPY: Record<
     composerWorking: "劉看山が思考し、3Dエンジンを順次操作中…",
     composerFinished: "デモ完了 · 下の「実AIコパイロットへ引継」から自由に質問できます",
     composerTypingTag: (n) => `オーナーが第${n}ターンの要望を入力中…`,
+    composerSendingTag: (n) => `第${n}ターンの要望を送信中…`,
+    composerWorkingTag: (n) => `劉看山が第${n}ターンを実行中…`,
+    composerReadyTag: "オーナー入力デモ ·「次へ」または送信をクリック",
+    composerFinishedTag: "5ターン完了 · いつでも実AIへ引継ぎ可能",
     composerSend: "送信",
     thinkingActive: (s) => `劉看山が思考中… (${s}s)`,
     thinkingDone: (s, open) => `思考完了（${s}s · クリックで${open ? "閉じる" : "開く"}）`,
@@ -431,13 +453,15 @@ type Props = {
   withCopilot?: boolean;
   /** Ready-gating flag: wait until canvas is ready before auto-advancing */
   isStepReady?: boolean;
+  /** True while Studio's staggered 3D placement choreography is still landing items; auto-play waits cleanly */
+  isPlacementChoreographyActive?: boolean;
   liveStatusText?: string;
   /** Synchronized real-metric spatial layout narration from unified 3D placement choreography */
   placementNarration?: string | null;
   /** Notify Studio when pacing speed changes so 3D staggered arrival matches 1x/2x/instant */
   onSpeedChange?: (speed: DemoPacingSpeed) => void;
-  /** Notify Studio to immediately settle any in-flight 3D placement choreography on skip/jump */
-  onSettlePlacementChoreography?: () => void;
+  /** Notify Studio to immediately settle any in-flight 3D placement choreography on skip/jump (`skipNextDiff=true`) or clear stale narration on sequential advance (`skipNextDiff=false`) */
+  onSettlePlacementChoreography?: (skipNextDiff?: boolean) => void;
   /** Called whenever progressive 3D sub-stage advances (in lockstep with each tool completion) */
   onVisualStageChange?: (stage: DemoVisualStage) => void;
   /** Take over real AI Copilot preserving the full constructed home state */
@@ -564,6 +588,7 @@ export function DemoDirector({
   designId,
   withCopilot = false,
   isStepReady = true,
+  isPlacementChoreographyActive = false,
   liveStatusText,
   placementNarration,
   onSpeedChange,
@@ -594,12 +619,18 @@ export function DemoDirector({
   const takeoverFull = TAKEOVER_CTA_FULL[lang];
   const skipLabels = SKIP_TO_REAL_AI_LABEL[lang];
   const timelineRef = useRef<HTMLDivElement>(null);
+  const composerInputRef = useRef<HTMLDivElement>(null);
   const [targetReady, setTargetReady] = useState(false);
   // Mobile (<= 768px) defaults to Ultra-Compact Peek Dock; expands smoothly on demand to <= 44dvh
   const [mobileExpanded, setMobileExpanded] = useState(false);
 
   // 4-Phase Choreography State (mounts settled in "done" for direct ?demo=1&step=N deep-links!)
+  // `syncedTurn` + `pendingSequentialTurn` ensure zero 1-frame flash when transitioning sequentially into "typing".
+  // `runId` increments monotonically for each turn execution so phase timers are keyed strictly by scalars.
   const [speed, setSpeed] = useState<DemoPacingSpeed>("1x");
+  const [syncedTurn, setSyncedTurn] = useState<DemoTurnNumber>(activeTurn);
+  const [pendingSequentialTurn, setPendingSequentialTurn] = useState<DemoTurnNumber | null>(null);
+  const [runId, setRunId] = useState(0);
   const [phase, setPhase] = useState<DemoTurnPhase>("done");
   const [typedChars, setTypedChars] = useState(0);
   const [isSendingFlash, setIsSendingFlash] = useState(false);
@@ -615,14 +646,45 @@ export function DemoDirector({
   const [replyVisibleChars, setReplyVisibleChars] = useState<number>(Number.MAX_SAFE_INTEGER);
   const [thinkingOverrideMap, setThinkingOverrideMap] = useState<Record<number, boolean>>({});
 
-  const prevTurnRef = useRef<DemoTurnNumber>(activeTurn);
-  const transitionKindRef = useRef<"sequential" | "jump">("jump");
-  const speedRef = useRef<DemoPacingSpeed>(speed);
-  speedRef.current = speed;
-  const lastEmittedStageKeyRef = useRef<string>("");
-  const awaitingTypingStartRef = useRef<boolean>(false);
+  // Synchronously derive effective phase/counters during a turn-change render BEFORE useLayoutEffect commits,
+  // eliminating any single-frame "completed turn flash" before Phase 1 typing starts.
+  const isTurnTransition = activeTurn !== syncedTurn;
+  const willStartSequentialTyping =
+    isTurnTransition &&
+    activeTurn > 0 &&
+    pendingSequentialTurn === activeTurn &&
+    speed !== "instant" &&
+    !prefersReducedMotion();
 
-  const isAnimating = activeTurn > 0 && phase !== "done";
+  const effectivePhase: DemoTurnPhase = isTurnTransition
+    ? willStartSequentialTyping
+      ? "typing"
+      : "done"
+    : phase;
+  const effectiveTypedChars = isTurnTransition ? 0 : typedChars;
+  const effectiveIsSendingFlash = isTurnTransition ? false : isSendingFlash;
+  const effectiveThinkingVisibleCount = isTurnTransition
+    ? willStartSequentialTyping
+      ? 0
+      : (activeStep?.thinkingSteps.length ?? 0)
+    : thinkingVisibleCount;
+  const effectiveThinkingElapsedMs = isTurnTransition
+    ? willStartSequentialTyping
+      ? 0
+      : (activeStep?.thinkingDurationMs ?? 0)
+    : thinkingElapsedMs;
+  const effectiveCompletedTools = isTurnTransition
+    ? willStartSequentialTyping
+      ? 0
+      : (activeStep?.toolCalls.length ?? 0)
+    : completedTools;
+  const effectiveReplyVisibleChars = isTurnTransition
+    ? willStartSequentialTyping
+      ? 0
+      : Number.MAX_SAFE_INTEGER
+    : replyVisibleChars;
+
+  const isAnimating = activeTurn > 0 && effectivePhase !== "done";
 
   const templateVars = useMemo<Record<string, string | number>>(
     () => ({
@@ -663,10 +725,71 @@ export function DemoDirector({
     return parseReplyLines(text).totalChars;
   }, [activeStep, lang, templateVars]);
 
-  // Immediately complete the current turn cleanly to "done" (skip animation)
+  // Ref-backed latest callbacks & read-only config: NEVER put unstable parent callbacks or object props
+  // into timer/animation useEffect dependency arrays (prevents Studio re-renders from cancelling typing!).
+  const callbacksRef = useRef({
+    onSpeedChange,
+    onSettlePlacementChoreography,
+    onVisualStageChange,
+    onTakeOverRealAi,
+    onSkipToRealAi,
+    onOpenBudgetDrawer,
+    onEnterFirstPersonWalk,
+    onPrev,
+    onNext,
+    onJump,
+    onResetBare,
+    onTogglePlay,
+    onExit,
+  });
+  callbacksRef.current = {
+    onSpeedChange,
+    onSettlePlacementChoreography,
+    onVisualStageChange,
+    onTakeOverRealAi,
+    onSkipToRealAi,
+    onOpenBudgetDrawer,
+    onEnterFirstPersonWalk,
+    onPrev,
+    onNext,
+    onJump,
+    onResetBare,
+    onTogglePlay,
+    onExit,
+  };
+
+  const latestRef = useRef({
+    lang,
+    activeTurn,
+    activeStep,
+    activeReplyPlainLen,
+    effectivePhase,
+    isBare,
+    isLast,
+    playing,
+  });
+  latestRef.current = {
+    lang,
+    activeTurn,
+    activeStep,
+    activeReplyPlainLen,
+    effectivePhase,
+    isBare,
+    isLast,
+    playing,
+  };
+
+  const speedRef = useRef<DemoPacingSpeed>(speed);
+  speedRef.current = speed;
+  const lastEmittedStageKeyRef = useRef<string>("");
+
+  // Immediately complete the current turn cleanly to "done" (skip animation).
+  // Stable zero-dep callback backed by refs so it NEVER triggers phase effect cleanups.
   const finishCurrentTurnNow = useCallback(() => {
-    onSettlePlacementChoreography?.();
-    if (!activeStep) {
+    callbacksRef.current.onSettlePlacementChoreography?.(true);
+    const step = latestRef.current.activeStep;
+    setPendingSequentialTurn(null);
+    if (!step) {
       setPhase("done");
       setTypedChars(0);
       setIsSendingFlash(false);
@@ -675,79 +798,95 @@ export function DemoDirector({
     }
     setTypedChars(0);
     setIsSendingFlash(false);
-    setThinkingVisibleCount(activeStep.thinkingSteps.length);
-    setThinkingElapsedMs(activeStep.thinkingDurationMs);
-    setCompletedTools(activeStep.toolCalls.length);
+    setThinkingVisibleCount(step.thinkingSteps.length);
+    setThinkingElapsedMs(step.thinkingDurationMs);
+    setCompletedTools(step.toolCalls.length);
     setReplyVisibleChars(Number.MAX_SAFE_INTEGER);
     setPhase("done");
-  }, [activeStep, onSettlePlacementChoreography]);
+  }, []);
 
   // Trigger a sequential advance (runs full 4-phase choreography unless instant/reduced-motion)
   // Auto-collapses expanded mobile sheet so the user watches the live 3D transformation unobstructed.
   const handleSequentialAdvance = useCallback(() => {
     setMobileExpanded(false);
-    if (isAnimating) {
+    if (latestRef.current.activeTurn > 0 && latestRef.current.effectivePhase !== "done") {
       finishCurrentTurnNow();
       return;
     }
-    if (isLast) return;
-    transitionKindRef.current = "sequential";
-    onNext();
-  }, [isAnimating, finishCurrentTurnNow, isLast, onNext]);
+    if (latestRef.current.isLast) return;
+    callbacksRef.current.onSettlePlacementChoreography?.(false);
+    const targetTurn = Math.min(DEMO_STEPS.length, latestRef.current.activeTurn + 1) as DemoTurnNumber;
+    setPendingSequentialTurn(targetTurn);
+    callbacksRef.current.onNext();
+  }, [finishCurrentTurnNow]);
 
   const handleTogglePlay = useCallback(() => {
-    if (!playing) {
+    if (!latestRef.current.playing) {
       setMobileExpanded(false);
     }
-    onTogglePlay();
-  }, [playing, onTogglePlay]);
+    callbacksRef.current.onTogglePlay();
+  }, []);
 
   const handleJump = useCallback(
     (idx: number) => {
-      transitionKindRef.current = "jump";
-      onSettlePlacementChoreography?.();
-      onJump(idx);
+      setPendingSequentialTurn(null);
+      callbacksRef.current.onSettlePlacementChoreography?.(true);
+      if (demoTurnFromStepIndex(idx) === latestRef.current.activeTurn) {
+        finishCurrentTurnNow();
+        return;
+      }
+      callbacksRef.current.onJump(idx);
     },
-    [onJump, onSettlePlacementChoreography],
+    [finishCurrentTurnNow],
   );
 
   const handlePrev = useCallback(() => {
-    transitionKindRef.current = "jump";
-    onSettlePlacementChoreography?.();
-    onPrev();
-  }, [onPrev, onSettlePlacementChoreography]);
+    setPendingSequentialTurn(null);
+    callbacksRef.current.onSettlePlacementChoreography?.(true);
+    callbacksRef.current.onPrev();
+  }, []);
 
   const handleResetBare = useCallback(() => {
-    transitionKindRef.current = "jump";
-    onSettlePlacementChoreography?.();
-    onResetBare();
-  }, [onResetBare, onSettlePlacementChoreography]);
+    setPendingSequentialTurn(null);
+    callbacksRef.current.onSettlePlacementChoreography?.(true);
+    callbacksRef.current.onResetBare();
+  }, []);
 
+  // Mid-turn 1x <-> 2x switching updates speedRef.current dynamically without resetting typed text or restarting the turn!
   const handleSpeedSelect = useCallback(
     (nextSpeed: DemoPacingSpeed) => {
+      speedRef.current = nextSpeed;
       setSpeed(nextSpeed);
-      onSpeedChange?.(nextSpeed);
-      if (nextSpeed === "instant" && isAnimating) {
+      callbacksRef.current.onSpeedChange?.(nextSpeed);
+      if (nextSpeed === "instant" && latestRef.current.activeTurn > 0 && latestRef.current.effectivePhase !== "done") {
         finishCurrentTurnNow();
       }
     },
-    [isAnimating, finishCurrentTurnNow, onSpeedChange],
+    [finishCurrentTurnNow],
   );
 
   const handleCycleSpeed = useCallback(() => {
-    const next: DemoPacingSpeed = speed === "1x" ? "2x" : speed === "2x" ? "instant" : "1x";
+    const cur = speedRef.current;
+    const next: DemoPacingSpeed = cur === "1x" ? "2x" : cur === "2x" ? "instant" : "1x";
     handleSpeedSelect(next);
-  }, [speed, handleSpeedSelect]);
+  }, [handleSpeedSelect]);
 
-  // Detect turn transitions: sequential +1 runs 4-phase pacing; jumps/deep-links/reduced-motion settle immediately
-  useEffect(() => {
-    const prevTurn = prevTurnRef.current;
-    prevTurnRef.current = activeTurn;
-    const kind = transitionKindRef.current;
-    transitionKindRef.current = "jump";
+  // Commit turn transitions synchronously before paint: sequential +1 runs 4-phase pacing; jumps/deep-links settle immediately.
+  useLayoutEffect(() => {
+    if (activeTurn === syncedTurn) return;
+    const step = activeTurn > 0 ? getDemoStep(activeTurn - 1) : null;
+    const startTyping =
+      activeTurn > 0 &&
+      step !== null &&
+      pendingSequentialTurn === activeTurn &&
+      speedRef.current !== "instant" &&
+      !prefersReducedMotion();
 
-    if (activeTurn === 0 || !activeStep) {
-      awaitingTypingStartRef.current = false;
+    setSyncedTurn(activeTurn);
+    setPendingSequentialTurn(null);
+    setRunId((id) => id + 1);
+
+    if (!step) {
       setPhase("done");
       setTypedChars(0);
       setIsSendingFlash(false);
@@ -758,22 +897,18 @@ export function DemoDirector({
       return;
     }
 
-    const isSequential = kind === "sequential" && activeTurn === prevTurn + 1;
-    if (!isSequential || speedRef.current === "instant" || prefersReducedMotion()) {
-      awaitingTypingStartRef.current = false;
+    if (!startTyping) {
       setPhase("done");
       setTypedChars(0);
       setIsSendingFlash(false);
-      setThinkingVisibleCount(activeStep.thinkingSteps.length);
-      setThinkingElapsedMs(activeStep.thinkingDurationMs);
-      setCompletedTools(activeStep.toolCalls.length);
+      setThinkingVisibleCount(step.thinkingSteps.length);
+      setThinkingElapsedMs(step.thinkingDurationMs);
+      setCompletedTools(step.toolCalls.length);
       setReplyVisibleChars(Number.MAX_SAFE_INTEGER);
       return;
     }
 
     // Begin Phase 1: Homeowner typing in the bottom composer
-    // Guard onVisualStageChange from emitting stale previous-turn "done" stage before "typing" commits!
-    awaitingTypingStartRef.current = true;
     setThinkingOverrideMap((prev) => {
       if (!(activeTurn in prev)) return prev;
       const copy = { ...prev };
@@ -787,34 +922,57 @@ export function DemoDirector({
     setCompletedTools(0);
     setReplyVisibleChars(0);
     setPhase("typing");
-  }, [activeTurn, activeStep]);
+  }, [activeTurn, syncedTurn, pendingSequentialTurn]);
 
-  // Phase 1 Runner: Character-by-character typing in bottom composer -> blue Send flash -> Phase 2 ("thinking")
+  // Phase 1 Runner: Strictly scalar-keyed virtual-clock typing -> Send flash -> atomic commit into Phase 2 ("thinking").
+  // Immune to parent re-renders and mid-turn 1x <-> 2x pacing changes (never clears or rewinds typed text).
   useEffect(() => {
-    if (phase !== "typing" || !activeStep) return;
-    if (speed === "instant" || prefersReducedMotion()) {
+    if (phase !== "typing" || activeTurn === 0 || activeTurn !== syncedTurn) return;
+    const step = getDemoStep(activeTurn - 1);
+    if (speedRef.current === "instant" || prefersReducedMotion()) {
       finishCurrentTurnNow();
       return;
     }
-    const fullPrompt = activeStep.userPrompt[lang];
-    const totalTypingMs = computeTypingDurationMs(fullPrompt, speed);
-    const sendFlashMs = speed === "2x" ? 110 : 190;
-    const startTs = performance.now();
+
+    const initialPrompt = step.userPrompt[latestRef.current.lang];
+    const baseTypingMs = computeTypingDurationMs(initialPrompt, "1x");
+    let tickState: DemoTypingTickState = {
+      virtualElapsedMs: 0,
+      typedChars: 0,
+      isSendingFlash: false,
+      finished: false,
+    };
+    let lastTs = performance.now();
 
     const interval = window.setInterval(() => {
-      const elapsed = performance.now() - startTs;
-      if (elapsed < totalTypingMs) {
-        const nextChars = Math.min(
-          fullPrompt.length,
-          Math.max(1, Math.ceil((elapsed / totalTypingMs) * fullPrompt.length)),
-        );
-        setTypedChars(nextChars);
-        setIsSendingFlash(false);
-      } else if (elapsed < totalTypingMs + sendFlashMs) {
-        setTypedChars(fullPrompt.length);
-        setIsSendingFlash(true);
+      const now = performance.now();
+      const deltaMs = now - lastTs;
+      lastTs = now;
+
+      const curSpeed = speedRef.current;
+      if (curSpeed === "instant" || prefersReducedMotion()) {
+        window.clearInterval(interval);
+        finishCurrentTurnNow();
+        return;
+      }
+
+      const curPrompt = step.userPrompt[latestRef.current.lang];
+      tickState = advanceDemoTypingTick({
+        prev: tickState,
+        deltaMs,
+        promptLength: curPrompt.length,
+        baseTypingMs,
+        baseSendFlashMs: 190,
+        speed: curSpeed,
+      });
+
+      if (!tickState.finished) {
+        setTypedChars(tickState.typedChars);
+        setIsSendingFlash(tickState.isSendingFlash);
       } else {
         window.clearInterval(interval);
+        // Atomic single-commit transition: composer switches to stable placeholder on the EXACT same frame
+        // the complete homeowner bubble mounts in visibleTurns above.
         setTypedChars(0);
         setIsSendingFlash(false);
         setThinkingVisibleCount(1);
@@ -824,77 +982,132 @@ export function DemoDirector({
     }, 28);
 
     return () => window.clearInterval(interval);
-  }, [phase, activeStep, lang, speed, finishCurrentTurnNow]);
+  }, [phase, activeTurn, syncedTurn, runId, finishCurrentTurnNow]);
 
-  // Phase 2 Runner: Liu Kanshan `laptop` deep thinking — streams reasoning lines one by one -> Phase 3 ("tools")
+  // Phase 2 Runner: Liu Kanshan `laptop` deep thinking — virtual-clock streaming -> Phase 3 ("tools")
   useEffect(() => {
-    if (phase !== "thinking" || !activeStep) return;
-    const mult = demoSpeedMultiplier(speed);
-    if (mult === 0 || prefersReducedMotion()) {
+    if (phase !== "thinking" || activeTurn === 0 || activeTurn !== syncedTurn) return;
+    const step = getDemoStep(activeTurn - 1);
+    if (speedRef.current === "instant" || prefersReducedMotion()) {
       finishCurrentTurnNow();
       return;
     }
-    const targetMs = Math.max(350, Math.round(activeStep.thinkingDurationMs * mult));
-    const stepCount = activeStep.thinkingSteps.length;
-    const startTs = performance.now();
+
+    const baseTargetMs = Math.max(350, step.thinkingDurationMs);
+    const stepCount = step.thinkingSteps.length;
+    let virtualElapsedMs = 0;
+    let maxVisible = 1;
+    let maxElapsedMs = 100;
+    let lastTs = performance.now();
 
     const interval = window.setInterval(() => {
-      const elapsed = performance.now() - startTs;
-      const ratio = Math.min(1, elapsed / targetMs);
-      const visible = Math.min(stepCount, Math.max(1, Math.floor(ratio * stepCount) + 1));
-      setThinkingVisibleCount(visible);
-      setThinkingElapsedMs(Math.round(ratio * activeStep.thinkingDurationMs));
-      if (elapsed >= targetMs) {
+      const now = performance.now();
+      const deltaMs = Math.max(0, Math.min(250, now - lastTs));
+      lastTs = now;
+
+      const curSpeed = speedRef.current;
+      const mult = demoSpeedMultiplier(curSpeed);
+      if (mult === 0 || prefersReducedMotion()) {
+        window.clearInterval(interval);
+        finishCurrentTurnNow();
+        return;
+      }
+
+      virtualElapsedMs += deltaMs * (1 / mult);
+      const ratio = Math.min(1, virtualElapsedMs / baseTargetMs);
+      maxVisible = Math.max(maxVisible, Math.min(stepCount, Math.max(1, Math.floor(ratio * stepCount) + 1)));
+      maxElapsedMs = Math.max(maxElapsedMs, Math.round(ratio * step.thinkingDurationMs));
+      setThinkingVisibleCount(maxVisible);
+      setThinkingElapsedMs(maxElapsedMs);
+
+      if (virtualElapsedMs >= baseTargetMs) {
         window.clearInterval(interval);
         setThinkingVisibleCount(stepCount);
-        setThinkingElapsedMs(activeStep.thinkingDurationMs);
+        setThinkingElapsedMs(step.thinkingDurationMs);
         setCompletedTools(0);
         setPhase("tools");
       }
     }, 75);
 
     return () => window.clearInterval(interval);
-  }, [phase, activeStep, speed, finishCurrentTurnNow]);
+  }, [phase, activeTurn, syncedTurn, runId, finishCurrentTurnNow]);
 
-  // Phase 3 Runner: Sequential tool execution (~0.8–1.0s/tool @1x) driving progressive 3D mutations
+  // Phase 3 Runner: Sequential tool execution (~0.8–1.0s/tool @1x) with live speed adaptation & zero parent-render resets
   useEffect(() => {
-    if (phase !== "tools" || !activeStep) return;
-    const mult = demoSpeedMultiplier(speed);
-    if (mult === 0 || prefersReducedMotion()) {
+    if (phase !== "tools" || activeTurn === 0 || activeTurn !== syncedTurn) return;
+    const step = getDemoStep(activeTurn - 1);
+    if (speedRef.current === "instant" || prefersReducedMotion()) {
       finishCurrentTurnNow();
       return;
     }
-    const currentTool = activeStep.toolCalls[completedTools];
+    const currentTool = step.toolCalls[completedTools];
     if (!currentTool) {
       setReplyVisibleChars(0);
       setPhase("replying");
       return;
     }
-    const toolMs = Math.max(200, Math.round(currentTool.durationMs * mult));
-    const tid = window.setTimeout(() => {
-      setCompletedTools((c) => c + 1);
-    }, toolMs);
-    return () => window.clearTimeout(tid);
-  }, [phase, activeStep, completedTools, speed, finishCurrentTurnNow]);
 
-  // Phase 4 Runner: Streamed assistant reply (~1.6–2.2s @1x) -> "done"
+    const baseToolMs = Math.max(200, currentTool.durationMs);
+    let virtualElapsedMs = 0;
+    let lastTs = performance.now();
+
+    const interval = window.setInterval(() => {
+      const now = performance.now();
+      const deltaMs = Math.max(0, Math.min(250, now - lastTs));
+      lastTs = now;
+
+      const curSpeed = speedRef.current;
+      const mult = demoSpeedMultiplier(curSpeed);
+      if (mult === 0 || prefersReducedMotion()) {
+        window.clearInterval(interval);
+        finishCurrentTurnNow();
+        return;
+      }
+
+      virtualElapsedMs += deltaMs * (1 / mult);
+      if (virtualElapsedMs >= baseToolMs) {
+        window.clearInterval(interval);
+        setCompletedTools((c) => c + 1);
+      }
+    }, 40);
+
+    return () => window.clearInterval(interval);
+  }, [phase, activeTurn, syncedTurn, runId, completedTools, finishCurrentTurnNow]);
+
+  // Phase 4 Runner: Streamed assistant reply (~1.6–2.2s @1x) -> "done" (immune to async metric updates & speed toggles)
   useEffect(() => {
-    if (phase !== "replying" || !activeStep) return;
-    const mult = demoSpeedMultiplier(speed);
-    if (mult === 0 || prefersReducedMotion()) {
+    if (phase !== "replying" || activeTurn === 0 || activeTurn !== syncedTurn) return;
+    if (speedRef.current === "instant" || prefersReducedMotion()) {
       finishCurrentTurnNow();
       return;
     }
-    const totalChars = Math.max(1, activeReplyPlainLen);
-    const replyMs = Math.max(380, Math.round(1850 * mult));
-    const startTs = performance.now();
+
+    const baseReplyMs = 1850;
+    let virtualElapsedMs = 0;
+    let maxChars = 0;
+    let lastTs = performance.now();
 
     const interval = window.setInterval(() => {
-      const elapsed = performance.now() - startTs;
-      const ratio = Math.min(1, elapsed / replyMs);
+      const now = performance.now();
+      const deltaMs = Math.max(0, Math.min(250, now - lastTs));
+      lastTs = now;
+
+      const curSpeed = speedRef.current;
+      const mult = demoSpeedMultiplier(curSpeed);
+      if (mult === 0 || prefersReducedMotion()) {
+        window.clearInterval(interval);
+        finishCurrentTurnNow();
+        return;
+      }
+
+      virtualElapsedMs += deltaMs * (1 / mult);
+      const totalChars = Math.max(1, latestRef.current.activeReplyPlainLen);
+      const ratio = Math.min(1, virtualElapsedMs / baseReplyMs);
       const nextChars = Math.min(totalChars, Math.max(2, Math.ceil(ratio * totalChars)));
-      setReplyVisibleChars(nextChars);
-      if (elapsed >= replyMs) {
+      maxChars = Math.max(maxChars, nextChars);
+      setReplyVisibleChars(maxChars);
+
+      if (virtualElapsedMs >= baseReplyMs) {
         window.clearInterval(interval);
         setReplyVisibleChars(Number.MAX_SAFE_INTEGER);
         setPhase("done");
@@ -902,21 +1115,18 @@ export function DemoDirector({
     }, 30);
 
     return () => window.clearInterval(interval);
-  }, [phase, activeStep, activeReplyPlainLen, speed, finishCurrentTurnNow]);
+  }, [phase, activeTurn, syncedTurn, runId, finishCurrentTurnNow]);
 
-  // Notify Studio.tsx whenever the progressive 3D visual stage changes
+  // Notify Studio.tsx whenever the progressive 3D visual stage changes (ref-backed callback, scalar deps only)
   useEffect(() => {
-    if (!onVisualStageChange) return;
-    if (awaitingTypingStartRef.current) {
-      if (phase !== "typing") return;
-      awaitingTypingStartRef.current = false;
-    }
-    const stage = resolveDemoVisualStage(activeTurn, phase, completedTools);
+    const onVisualStage = callbacksRef.current.onVisualStageChange;
+    if (!onVisualStage) return;
+    const stage = resolveDemoVisualStage(activeTurn, effectivePhase, effectiveCompletedTools);
     const key = `${stage.turn}:${stage.completedTools}:${stage.xray ? 1 : 0}:${stage.fengshuiOverlay ? 1 : 0}:${stage.cabinetDoorsOpen ? 1 : 0}`;
     if (lastEmittedStageKeyRef.current === key) return;
     lastEmittedStageKeyRef.current = key;
-    onVisualStageChange(stage);
-  }, [activeTurn, phase, completedTools, onVisualStageChange]);
+    onVisualStage(stage);
+  }, [activeTurn, effectivePhase, effectiveCompletedTools]);
 
   // Ready-gating: wait until 3D canvas / stage is mounted before starting auto-play countdown
   useEffect(() => {
@@ -959,7 +1169,8 @@ export function DemoDirector({
     };
   }, [isStepReady, stepIndex]);
 
-  // Auto-play timer: waits for ready-gating AND current turn completion ("done"), then pauses ~2.2s @1x before next turn
+  // Auto-play timer: waits for ready-gating, turn completion ("done") AND 3D placement choreography completion,
+  // then leaves a natural pause before advancing to the next turn (never spawns competing timers).
   const autoPlayPauseMs = isBare
     ? speed === "instant"
       ? 300
@@ -974,20 +1185,43 @@ export function DemoDirector({
 
   useEffect(() => {
     if (!playing || !targetReady) return;
-    if (activeTurn > 0 && phase !== "done") return;
-    const timer = setTimeout(() => {
-      if (isLast) {
-        onTogglePlay();
+    if (activeTurn > 0 && effectivePhase !== "done") return;
+    if (isPlacementChoreographyActive) return;
+
+    const timer = window.setTimeout(() => {
+      if (latestRef.current.isLast) {
+        callbacksRef.current.onTogglePlay();
       } else {
-        transitionKindRef.current = "sequential";
-        onNext();
+        callbacksRef.current.onSettlePlacementChoreography?.(false);
+        const targetTurn = Math.min(DEMO_STEPS.length, latestRef.current.activeTurn + 1) as DemoTurnNumber;
+        setPendingSequentialTurn(targetTurn);
+        callbacksRef.current.onNext();
       }
     }, autoPlayPauseMs);
-    return () => clearTimeout(timer);
-  }, [playing, targetReady, activeTurn, phase, isLast, autoPlayPauseMs, onNext, onTogglePlay]);
+    return () => window.clearTimeout(timer);
+  }, [playing, targetReady, activeTurn, effectivePhase, isPlacementChoreographyActive, autoPlayPauseMs]);
+
+  // Keep the fixed-height composer input scrolled to the active typing caret if text exceeds visible lines
+  useLayoutEffect(() => {
+    const el = composerInputRef.current;
+    if (!el) return;
+    if (effectivePhase === "typing") {
+      el.scrollTop = el.scrollHeight;
+    } else if (el.scrollTop !== 0) {
+      el.scrollTop = 0;
+    }
+  }, [effectivePhase, effectiveTypedChars]);
+
+  // Immediately scroll the newly committed homeowner bubble into view on the exact Send frame (typing -> thinking),
+  // eliminating any delayed scroll lag while the composer clears.
+  useLayoutEffect(() => {
+    if (effectivePhase !== "thinking") return;
+    const el = timelineRef.current;
+    if (el) el.scrollTop = el.scrollHeight;
+  }, [activeTurn, effectivePhase]);
 
   // Smoothly scroll chat timeline to the latest reasoning line / tool pill / streamed reply (and on mobile expand)
-  const replyScrollBucket = phase === "replying" ? Math.floor(replyVisibleChars / 28) : 0;
+  const replyScrollBucket = effectivePhase === "replying" ? Math.floor(effectiveReplyVisibleChars / 28) : 0;
   useEffect(() => {
     const el = timelineRef.current;
     if (!el) return;
@@ -995,14 +1229,14 @@ export function DemoDirector({
       el.scrollTo({ top: el.scrollHeight, behavior: mobileExpanded ? "auto" : "smooth" });
     });
     return () => cancelAnimationFrame(raf);
-  }, [activeTurn, phase, thinkingVisibleCount, completedTools, replyScrollBucket, mobileExpanded]);
+  }, [activeTurn, effectivePhase, effectiveThinkingVisibleCount, effectiveCompletedTools, replyScrollBucket, mobileExpanded]);
 
   // Keyboard shortcuts: ArrowRight / ArrowLeft, Space, Escape to exit
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
         e.preventDefault();
-        onExit();
+        callbacksRef.current.onExit();
         return;
       }
       if (isEditableTarget(e.target)) return;
@@ -1013,26 +1247,27 @@ export function DemoDirector({
         handleSequentialAdvance();
       } else if (e.key === "ArrowLeft") {
         e.preventDefault();
-        if (!isBare) handlePrev();
+        if (!latestRef.current.isBare) handlePrev();
       } else if (e.key === " " || e.code === "Space") {
         e.preventDefault();
-        onTogglePlay();
+        handleTogglePlay();
       }
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [isBare, handleSequentialAdvance, handlePrev, onTogglePlay, onExit]);
+  }, [handleSequentialAdvance, handlePrev, handleTogglePlay]);
 
   // Live 3D status bar text reflects the exact running phase, tool & synchronized layout narration
+  // Prioritize active typing/thinking over any stale previous-turn placement narration!
   const liveText = (() => {
+    if (activeStep && effectivePhase === "typing") return pacing.statusTyping(activeTurn);
+    if (activeStep && effectivePhase === "thinking") return pacing.statusThinking(activeTurn);
     if (placementNarration && placementNarration.trim().length > 0) return placementNarration;
-    if (activeStep && phase === "typing") return pacing.statusTyping(activeTurn);
-    if (activeStep && phase === "thinking") return pacing.statusThinking(activeTurn);
-    if (activeStep && phase === "tools") {
-      const runningTool = activeStep.toolCalls[completedTools];
+    if (activeStep && effectivePhase === "tools") {
+      const runningTool = activeStep.toolCalls[effectiveCompletedTools];
       if (runningTool) return runningTool.runningHint[lang];
     }
-    if (activeStep && phase === "replying") return pacing.statusReplying;
+    if (activeStep && effectivePhase === "replying") return pacing.statusReplying;
     if (liveStatusText && liveStatusText.trim().length > 0) return liveStatusText;
     if (activeStep) return activeStep.liveActionPill[lang];
     return DEMO_BARE_SHELL_META.summary[lang];
@@ -1040,13 +1275,13 @@ export function DemoDirector({
 
   // Concise mobile peek status broadcast (max 1–2 lines, real-time tool/thinking & spatial layout narration while watching 3D)
   const mobilePeekStatus = (() => {
-    if (placementNarration && placementNarration.trim().length > 0) return placementNarration;
-    if (activeStep && phase === "typing") return mobileCopy.typingLive(activeTurn);
-    if (activeStep && phase === "thinking") {
-      return mobileCopy.thinkingLive((thinkingElapsedMs / 1000).toFixed(1));
+    if (activeStep && effectivePhase === "typing") return mobileCopy.typingLive(activeTurn);
+    if (activeStep && effectivePhase === "thinking") {
+      return mobileCopy.thinkingLive((effectiveThinkingElapsedMs / 1000).toFixed(1));
     }
-    if (activeStep && phase === "tools") {
-      const runningTool = activeStep.toolCalls[completedTools];
+    if (placementNarration && placementNarration.trim().length > 0) return placementNarration;
+    if (activeStep && effectivePhase === "tools") {
+      const runningTool = activeStep.toolCalls[effectiveCompletedTools];
       if (runningTool) {
         const fnName = runningTool.code.split("(")[0] || runningTool.code;
         const extraCount =
@@ -1060,7 +1295,7 @@ export function DemoDirector({
         return mobileCopy.toolLive(fnName, extraCount);
       }
     }
-    if (activeStep && phase === "replying") return mobileCopy.replyingLive;
+    if (activeStep && effectivePhase === "replying") return mobileCopy.replyingLive;
     if (activeStep) return activeStep.spotlightCallout[lang];
     return mobileCopy.barePrompt;
   })();
@@ -1071,9 +1306,9 @@ export function DemoDirector({
   const headerMascotAction: KanshanAction =
     activeTurn === 0
       ? "greet"
-      : phase === "typing"
+      : effectivePhase === "typing"
         ? "idle"
-        : phase === "done"
+        : effectivePhase === "done"
           ? "greet"
           : "laptop";
 
@@ -1082,16 +1317,16 @@ export function DemoDirector({
   const visibleTurns =
     activeTurn === 0
       ? []
-      : phase === "typing"
+      : effectivePhase === "typing"
         ? DEMO_STEPS.slice(0, activeTurn - 1)
         : DEMO_STEPS.slice(0, activeTurn);
 
   const composerText =
-    phase === "typing" && activeStep ? activeStep.userPrompt[lang].slice(0, typedChars) : "";
+    effectivePhase === "typing" && activeStep ? activeStep.userPrompt[lang].slice(0, effectiveTypedChars) : "";
 
   const composerState: "typing" | "sending" | "busy" | "ready" | "finished" =
-    phase === "typing"
-      ? isSendingFlash
+    effectivePhase === "typing"
+      ? effectiveIsSendingFlash
         ? "sending"
         : "typing"
       : isAnimating
@@ -1100,9 +1335,20 @@ export function DemoDirector({
           ? "finished"
           : "ready";
 
+  const composerTagText =
+    composerState === "sending"
+      ? pacing.composerSendingTag(activeTurn)
+      : composerState === "typing"
+        ? pacing.composerTypingTag(activeTurn)
+        : composerState === "busy"
+          ? pacing.composerWorkingTag(activeTurn)
+          : composerState === "finished"
+            ? pacing.composerFinishedTag
+            : pacing.composerReadyTag;
+
   const handleMobilePrimaryClick = () => {
     if (playing) {
-      onTogglePlay();
+      handleTogglePlay();
       return;
     }
     if (isAnimating) {
@@ -1132,7 +1378,7 @@ export function DemoDirector({
       data-testid="demo-director"
       data-step={activeTurn}
       data-step-id={activeStep ? activeStep.id : DEMO_BARE_SHELL_META.id}
-      data-turn-phase={phase}
+      data-turn-phase={effectivePhase}
       data-demo-speed={speed}
       data-step-ready={targetReady ? "true" : "false"}
       data-mobile-expanded={mobileExpanded ? "true" : "false"}
@@ -1401,7 +1647,7 @@ export function DemoDirector({
         {/* Cumulative Dialogue Turns */}
         {visibleTurns.map((step) => {
           const isCurrentTurn = step.stepNumber === activeTurn;
-          const turnPhase: DemoTurnPhase = isCurrentTurn ? phase : "done";
+          const turnPhase: DemoTurnPhase = isCurrentTurn ? effectivePhase : "done";
           const isThinkingActive = isCurrentTurn && turnPhase === "thinking";
           const showTools = turnPhase === "tools" || turnPhase === "replying" || turnPhase === "done";
           const showReply = turnPhase === "replying" || turnPhase === "done";
@@ -1410,18 +1656,18 @@ export function DemoDirector({
 
           const turnCompletedTools = isCurrentTurn
             ? turnPhase === "tools"
-              ? completedTools
+              ? effectiveCompletedTools
               : turnPhase === "replying" || turnPhase === "done"
                 ? step.toolCalls.length
                 : 0
             : step.toolCalls.length;
 
           const thinkingLinesShown = isThinkingActive
-            ? Math.max(1, thinkingVisibleCount)
+            ? Math.max(1, effectiveThinkingVisibleCount)
             : step.thinkingSteps.length;
 
           const thinkingSecStr = (
-            (isThinkingActive ? thinkingElapsedMs : step.thinkingDurationMs) / 1000
+            (isThinkingActive ? effectiveThinkingElapsedMs : step.thinkingDurationMs) / 1000
           ).toFixed(1);
 
           const defaultThinkingOpen = isCurrentTurn && turnPhase !== "done";
@@ -1461,8 +1707,8 @@ export function DemoDirector({
                 <em>{step.stageTransition[lang]}</em>
               </div>
 
-              {/* (a) Homeowner Chat Bubble */}
-              <div className="demo-bubble-user demo-step-enter" data-testid={`demo-turn-${step.stepNumber}-user`}>
+              {/* (a) Homeowner Chat Bubble — visible immediately at Send commit (no opacity:0 flash frame) */}
+              <div className="demo-bubble-user demo-bubble-enter" data-testid={`demo-turn-${step.stepNumber}-user`}>
                 <div className="demo-bubble-meta">{labels.homeownerRole}</div>
                 <p>{step.userPrompt[lang]}</p>
               </div>
@@ -1602,7 +1848,7 @@ export function DemoDirector({
                   >
                     {renderReplyLines(
                       replyText,
-                      isReplyingNow ? replyVisibleChars : undefined,
+                      isReplyingNow ? effectiveReplyVisibleChars : undefined,
                       isReplyingNow,
                     )}
 
@@ -1747,48 +1993,52 @@ export function DemoDirector({
         })}
       </div>
 
-      {/* Phase 1 Realistic Demo Composer Input Box */}
+      {/* Phase 1 Realistic Demo Composer Input Box — fixed-height stable DOM across all phases (0px jump/flicker) */}
       <div
         className={`demo-composer is-${composerState}`}
         data-testid="demo-composer"
         data-composer-state={composerState}
       >
-        {phase === "typing" && activeTurn > 0 && (
-          <div className="demo-composer-tag">
-            <span className="demo-composer-tag-dot" aria-hidden="true" />
-            <span>{pacing.composerTypingTag(activeTurn)}</span>
-          </div>
-        )}
+        <div className="demo-composer-tag" data-testid="demo-composer-tag">
+          <span
+            className={`demo-composer-tag-dot${composerState === "typing" || composerState === "sending" || composerState === "busy" ? " is-active" : ""}`}
+            aria-hidden="true"
+          />
+          <span className="demo-composer-tag-text">{composerTagText}</span>
+        </div>
         <div className="demo-composer-row">
           <div
-            className={`demo-composer-input${phase === "typing" ? " is-typing" : ""}`}
+            ref={composerInputRef}
+            className={`demo-composer-input${effectivePhase === "typing" ? " is-typing" : ""}`}
             data-testid="demo-composer-input"
             aria-readonly="true"
           >
-            {phase === "typing" ? (
+            {effectivePhase === "typing" ? (
               <>
-                <span className="demo-composer-typed">{composerText}</span>
+                <span className="demo-composer-typed" data-testid="demo-composer-typed">{composerText}</span>
                 <span className="demo-typing-caret" aria-hidden="true" />
               </>
-            ) : isAnimating ? (
-              <span className="demo-composer-placeholder">{pacing.composerWorking}</span>
-            ) : isLast ? (
-              <span className="demo-composer-placeholder">{pacing.composerFinished}</span>
             ) : (
-              <span className="demo-composer-placeholder">{pacing.composerPlaceholder}</span>
+              <span className="demo-composer-placeholder" data-testid="demo-composer-placeholder">
+                {isAnimating
+                  ? pacing.composerWorking
+                  : isLast
+                    ? pacing.composerFinished
+                    : pacing.composerPlaceholder}
+              </span>
             )}
           </div>
           <button
             type="button"
-            className={`demo-composer-send${isSendingFlash ? " is-flashing" : ""}${composerState === "ready" ? " is-ready" : ""}`}
+            className={`demo-composer-send${effectiveIsSendingFlash ? " is-flashing" : ""}${composerState === "ready" ? " is-ready" : ""}`}
             data-testid="demo-composer-send"
-            disabled={isAnimating && phase !== "typing"}
+            disabled={isAnimating && effectivePhase !== "typing"}
             aria-label={pacing.composerSend}
             onClick={() => {
-              if (phase === "typing") {
+              if (effectivePhase === "typing") {
                 finishCurrentTurnNow();
               } else if (!isAnimating) {
-                if (isLast) onTakeOverRealAi();
+                if (isLast) callbacksRef.current.onTakeOverRealAi();
                 else handleSequentialAdvance();
               }
             }}

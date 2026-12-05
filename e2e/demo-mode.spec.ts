@@ -382,4 +382,251 @@ test.describe("5-Turn Conversational Build-from-Bare-Shell Demo (?demo=1) — Re
     await expect(director).toBeHidden();
     expect(errors).toEqual([]);
   });
+
+  test("anti-flicker continuous sampling (~100ms): Turn 1 & Turn 2 typing is strictly monotonic with prefix consistency, zero rewind/reset, same-frame user bubble on Send, stable composer height & safe mid-typing speed toggle", async ({
+    page,
+  }) => {
+    const errors = trackPageErrors(page);
+    const meta = readMeta();
+
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto(`/h/${meta.demoHomeId}?demo=1`);
+
+    const director = page.getByTestId("demo-director");
+    const composer = page.getByTestId("demo-composer");
+    const composerInput = page.getByTestId("demo-composer-input");
+
+    await expect(director).toBeVisible({ timeout: 15_000 });
+    await expect(director).toHaveAttribute("data-step", "0");
+    await expect(director).toHaveAttribute("data-demo-speed", "1x");
+    await expect(composer).toBeVisible();
+
+    const idleComposerBox = await composer.boundingBox();
+    const idleInputBox = await composerInput.boundingBox();
+    expect(idleComposerBox).toBeTruthy();
+    expect(idleInputBox).toBeTruthy();
+
+    type TypingSample = {
+      tMs: number;
+      phase: string | null;
+      composerState: string | null;
+      typedText: string;
+      composerHeight: number;
+      inputHeight: number;
+      userBubbleVisible: boolean;
+      userBubbleOpacity: number;
+      userBubbleText: string;
+    };
+
+    async function sampleTypingTurn(turnNumber: number): Promise<{
+      typingSamples: TypingSample[];
+      sendFrameSample: TypingSample | null;
+      allHeights: { composer: number[]; input: number[] };
+    }> {
+      const typingSamples: TypingSample[] = [];
+      const allHeights = {
+        composer: [idleComposerBox!.height],
+        input: [idleInputBox!.height],
+      };
+      let sendFrameSample: TypingSample | null = null;
+      const startTs = Date.now();
+
+      // Continuously sample every ~95ms from the start of typing until the Send transition into "thinking"
+      while (Date.now() - startTs < 5_500) {
+        const snap = await page.evaluate((turnNum) => {
+          const dir = document.querySelector('[data-testid="demo-director"]');
+          const comp = document.querySelector('[data-testid="demo-composer"]');
+          const inp = document.querySelector('[data-testid="demo-composer-input"]');
+          const typed = document.querySelector('[data-testid="demo-composer-typed"]');
+          const bubble = document.querySelector(`[data-testid="demo-turn-${turnNum}-user"]`);
+          const bubbleStyle = bubble ? window.getComputedStyle(bubble) : null;
+          const bubbleRect = bubble ? bubble.getBoundingClientRect() : null;
+          return {
+            phase: dir?.getAttribute("data-turn-phase") ?? null,
+            composerState: comp?.getAttribute("data-composer-state") ?? null,
+            typedText: typed?.textContent ?? "",
+            composerHeight: comp ? comp.getBoundingClientRect().height : 0,
+            inputHeight: inp ? inp.getBoundingClientRect().height : 0,
+            userBubbleVisible: Boolean(
+              bubble &&
+                bubbleRect &&
+                bubbleRect.width > 0 &&
+                bubbleRect.height > 0 &&
+                bubbleStyle &&
+                bubbleStyle.display !== "none" &&
+                bubbleStyle.visibility !== "hidden",
+            ),
+            userBubbleOpacity: bubbleStyle ? parseFloat(bubbleStyle.opacity || "0") : 0,
+            userBubbleText: bubble?.querySelector("p")?.textContent ?? "",
+          };
+        }, turnNumber);
+
+        const sample: TypingSample = { tMs: Date.now() - startTs, ...snap };
+        allHeights.composer.push(sample.composerHeight);
+        allHeights.input.push(sample.inputHeight);
+
+        if (sample.phase === "typing") {
+          typingSamples.push(sample);
+        } else if (sample.phase === "thinking" || sample.phase === "tools" || sample.phase === "replying" || sample.phase === "done") {
+          sendFrameSample = sample;
+          break;
+        }
+        await page.waitForTimeout(95);
+      }
+
+      return { typingSamples, sendFrameSample, allHeights };
+    }
+
+    function assertMonotonicAntiFlicker(
+      label: string,
+      res: {
+        typingSamples: TypingSample[];
+        sendFrameSample: TypingSample | null;
+        allHeights: { composer: number[]; input: number[] };
+      },
+    ) {
+      // Must have at least 12 continuous samples during typing
+      expect(
+        res.typingSamples.length,
+        `${label}: expected >= 12 typing samples (~100ms cadence), got ${res.typingSamples.length}`,
+      ).toBeGreaterThanOrEqual(12);
+
+      // Strictly monotonic non-decreasing length + exact prefix consistency (ZERO rewind/reset!)
+      let prevLen = 0;
+      let prevText = "";
+      let maxLen = 0;
+      for (let i = 0; i < res.typingSamples.length; i++) {
+        const s = res.typingSamples[i];
+        const curLen = s.typedText.length;
+        expect(
+          curLen,
+          `${label} sample #${i} (${s.tMs}ms): typed length regressed from ${prevLen} ("${prevText}") to ${curLen} ("${s.typedText}")`,
+        ).toBeGreaterThanOrEqual(prevLen);
+        expect(
+          s.typedText.startsWith(prevText),
+          `${label} sample #${i} (${s.tMs}ms): prefix mismatch ("${s.typedText}" does not start with "${prevText}")`,
+        ).toBe(true);
+        prevLen = curLen;
+        prevText = s.typedText;
+        maxLen = Math.max(maxLen, curLen);
+      }
+      expect(maxLen, `${label}: typing must actually advance text`).toBeGreaterThanOrEqual(15);
+
+      // Same-frame Send commit: full homeowner bubble immediately visible (no blank opacity:0 frame!)
+      expect(res.sendFrameSample, `${label}: must transition cleanly from typing to thinking`).toBeTruthy();
+      expect(res.sendFrameSample!.userBubbleVisible, `${label}: user bubble must be visible immediately on Send`).toBe(true);
+      expect(res.sendFrameSample!.userBubbleOpacity, `${label}: user bubble must not flash from opacity 0`).toBeGreaterThanOrEqual(0.85);
+      expect(res.sendFrameSample!.userBubbleText.length).toBeGreaterThanOrEqual(maxLen);
+      expect(res.sendFrameSample!.userBubbleText.startsWith(prevText)).toBe(true);
+
+      // Composer container & input heights remain completely stable across idle -> typing -> sending -> thinking
+      const minCompH = Math.min(...res.allHeights.composer);
+      const maxCompH = Math.max(...res.allHeights.composer);
+      const minInpH = Math.min(...res.allHeights.input);
+      const maxInpH = Math.max(...res.allHeights.input);
+      expect(
+        maxCompH - minCompH,
+        `${label}: composer outer height jumped (${minCompH.toFixed(1)}px -> ${maxCompH.toFixed(1)}px)`,
+      ).toBeLessThanOrEqual(2);
+      expect(
+        maxInpH - minInpH,
+        `${label}: composer input height jumped (${minInpH.toFixed(1)}px -> ${maxInpH.toFixed(1)}px)`,
+      ).toBeLessThanOrEqual(2);
+
+      // Print compact verification trace for sampling audit
+      const lens = res.typingSamples.map((s) => `${s.tMs}ms:${s.typedText.length}`).join(", ");
+      console.log(
+        `[anti-flicker] ${label}: samples=${res.typingSamples.length} [${lens}] | sendOpacity=${res.sendFrameSample!.userBubbleOpacity.toFixed(2)} | composerH=${minCompH.toFixed(1)}..${maxCompH.toFixed(1)}px | inputH=${minInpH.toFixed(1)}..${maxInpH.toFixed(1)}px`,
+      );
+    }
+
+    // ── Turn 1 (1x realistic speed): continuous ~95ms sampling ──
+    await page.getByTestId("demo-start-turn-1").click();
+    await expect(director).toHaveAttribute("data-step", "1");
+    await expect(director).toHaveAttribute("data-turn-phase", "typing");
+    const turn1Res = await sampleTypingTurn(1);
+    assertMonotonicAntiFlicker("Turn 1 (1x)", turn1Res);
+
+    // Settle Turn 1 cleanly before starting Turn 2
+    await page.getByTestId("demo-skip-turn-anim").click();
+    await expect(director).toHaveAttribute("data-turn-phase", "done");
+
+    // ── Turn 2 (1x realistic speed — multi-line showroom prompt from user screenshot): continuous ~95ms sampling ──
+    await page.getByTestId("demo-next").click();
+    await expect(director).toHaveAttribute("data-step", "2");
+    await expect(director).toHaveAttribute("data-turn-phase", "typing");
+    const turn2Res = await sampleTypingTurn(2);
+    assertMonotonicAntiFlicker("Turn 2 (1x)", turn2Res);
+
+    // Settle Turn 2 cleanly, then verify Turn 3 mid-typing speed switch (1x -> 2x) NEVER resets or rewinds text!
+    await page.getByTestId("demo-skip-turn-anim").click();
+    await expect(director).toHaveAttribute("data-turn-phase", "done");
+
+    await page.getByTestId("demo-next").click();
+    await expect(director).toHaveAttribute("data-step", "3");
+    await expect(director).toHaveAttribute("data-turn-phase", "typing");
+    await expect
+      .poll(async () => (await page.getByTestId("demo-composer-typed").textContent())?.length ?? 0, {
+        timeout: 2_000,
+        intervals: [40],
+      })
+      .toBeGreaterThanOrEqual(8);
+
+    const textBeforeSwitch = (await page.getByTestId("demo-composer-typed").textContent()) ?? "";
+    await page.getByTestId("demo-speed-2x").click();
+    await expect(director).toHaveAttribute("data-demo-speed", "2x");
+
+    // Immediately verify text did NOT rewind to 0 or lose prefix after switching 1x -> 2x
+    const afterSwitch = await page.evaluate(() => ({
+      phase: document.querySelector('[data-testid="demo-director"]')?.getAttribute("data-turn-phase") ?? null,
+      typedText: document.querySelector('[data-testid="demo-composer-typed"]')?.textContent ?? "",
+      bubbleText: document.querySelector('[data-testid="demo-turn-3-user"] p')?.textContent ?? "",
+    }));
+    if (afterSwitch.phase === "typing") {
+      expect(afterSwitch.typedText.length).toBeGreaterThanOrEqual(textBeforeSwitch.length);
+      expect(afterSwitch.typedText.startsWith(textBeforeSwitch)).toBe(true);
+    } else {
+      expect(afterSwitch.bubbleText.startsWith(textBeforeSwitch)).toBe(true);
+    }
+
+    // Wait for Turn 3 Send commit cleanly
+    await expect(page.getByTestId("demo-turn-3-user")).toBeVisible({ timeout: 3_000 });
+
+    // ── Mobile (390x844) expanded composer during 1x typing: zero rewind & stable height ──
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto(`/h/${meta.demoHomeId}?demo=1`);
+    await expect(director).toBeVisible({ timeout: 15_000 });
+    await page.getByTestId("demo-mobile-primary").click();
+    await expect(director).toHaveAttribute("data-step", "1");
+    await expect(director).toHaveAttribute("data-turn-phase", "typing");
+    await page.getByTestId("demo-mobile-expand-toggle").click();
+    await expect(director).toHaveAttribute("data-mobile-expanded", "true");
+    await expect(composer).toBeVisible();
+
+    const mobileSamples: { tMs: number; text: string; inputH: number; phase: string | null }[] = [];
+    const mStart = Date.now();
+    while (Date.now() - mStart < 3_500) {
+      const mSnap = await page.evaluate(() => ({
+        phase: document.querySelector('[data-testid="demo-director"]')?.getAttribute("data-turn-phase") ?? null,
+        text: document.querySelector('[data-testid="demo-composer-typed"]')?.textContent ?? "",
+        inputH: document.querySelector('[data-testid="demo-composer-input"]')?.getBoundingClientRect().height ?? 0,
+      }));
+      mobileSamples.push({ tMs: Date.now() - mStart, ...mSnap });
+      if (mSnap.phase !== "typing") break;
+      await page.waitForTimeout(95);
+    }
+    const mobileTypingOnly = mobileSamples.filter((s) => s.phase === "typing");
+    expect(mobileTypingOnly.length).toBeGreaterThanOrEqual(4);
+    let mPrev = "";
+    for (const s of mobileTypingOnly) {
+      expect(s.text.length).toBeGreaterThanOrEqual(mPrev.length);
+      expect(s.text.startsWith(mPrev)).toBe(true);
+      mPrev = s.text;
+    }
+    const mobileHeights = mobileSamples.map((s) => s.inputH).filter((h) => h > 0);
+    expect(Math.max(...mobileHeights) - Math.min(...mobileHeights)).toBeLessThanOrEqual(2);
+    await expect(page.getByTestId("demo-turn-1-user")).toBeVisible({ timeout: 2_000 });
+
+    expect(errors).toEqual([]);
+  });
 });

@@ -1369,6 +1369,76 @@ export function computeTypingDurationMs(prompt: string, speed: DemoPacingSpeed):
   return Math.max(200, Math.round(raw * mult));
 }
 
+export type DemoTypingTickState = {
+  virtualElapsedMs: number;
+  typedChars: number;
+  isSendingFlash: boolean;
+  finished: boolean;
+};
+
+/**
+ * Pure monotonic step function for DemoDirector Phase 1 typing choreography.
+ * Advances a virtual clock scaled by the live pacing speed (`1x` / `2x`) so:
+ * - Parent re-renders never reset or truncate progress
+ * - Mid-turn speed switches dynamically scale the remaining time without rewinding text
+ */
+export function advanceDemoTypingTick(params: {
+  prev: DemoTypingTickState;
+  deltaMs: number;
+  promptLength: number;
+  baseTypingMs: number;
+  baseSendFlashMs?: number;
+  speed: DemoPacingSpeed;
+}): DemoTypingTickState {
+  const { prev, promptLength, baseTypingMs, speed } = params;
+  const baseSendFlashMs = params.baseSendFlashMs ?? 190;
+  const safePromptLen = Math.max(0, Math.trunc(promptLength));
+
+  if (prev.finished || speed === "instant" || safePromptLen === 0) {
+    return {
+      virtualElapsedMs: Math.max(prev.virtualElapsedMs, baseTypingMs + baseSendFlashMs),
+      typedChars: safePromptLen,
+      isSendingFlash: false,
+      finished: true,
+    };
+  }
+
+  const mult = demoSpeedMultiplier(speed);
+  const rate = mult > 0 ? 1 / mult : 1;
+  const clampedDt = Math.max(0, Math.min(250, Number.isFinite(params.deltaMs) ? params.deltaMs : 0));
+  const nextVirtual = prev.virtualElapsedMs + clampedDt * rate;
+  const safeBaseTyping = Math.max(1, baseTypingMs);
+
+  if (nextVirtual < safeBaseTyping) {
+    const rawChars = Math.min(
+      safePromptLen,
+      Math.max(1, Math.ceil((nextVirtual / safeBaseTyping) * safePromptLen)),
+    );
+    return {
+      virtualElapsedMs: nextVirtual,
+      typedChars: Math.max(prev.typedChars, rawChars),
+      isSendingFlash: false,
+      finished: false,
+    };
+  }
+
+  if (nextVirtual < safeBaseTyping + baseSendFlashMs) {
+    return {
+      virtualElapsedMs: nextVirtual,
+      typedChars: safePromptLen,
+      isSendingFlash: true,
+      finished: false,
+    };
+  }
+
+  return {
+    virtualElapsedMs: nextVirtual,
+    typedChars: safePromptLen,
+    isSendingFlash: false,
+    finished: true,
+  };
+}
+
 /**
  * Resolves the exact 3D visual sub-stage for a given turn, choreography phase, and completed tool count.
  * Guarantees lockstep 3D scene progression as each tool flips from running -> done.

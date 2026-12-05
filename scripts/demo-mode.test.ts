@@ -11,7 +11,9 @@ import {
   DEMO_STYLE_CYCLE_IDS,
   DEMO_SUN_SWEEP_KEYFRAMES,
   DEMO_TRUSTED_AI_STAGES,
+  advanceDemoTypingTick,
   appendDemoQuery,
+  type DemoTypingTickState,
   buildBareShellDesign,
   buildConversationalDemoBundle,
   buildConversationalDemoState,
@@ -440,4 +442,88 @@ test("realistic 4-phase pacing helpers & progressive per-tool 3D sub-stage mutat
   assert.equal(resolveDemoVisualStage(5, "tools", 0).xray, true);
   assert.equal(resolveDemoVisualStage(5, "tools", 1).xray, false);
   assert.equal(resolveDemoVisualStage(5, "done", 2).fengshuiOverlay, false);
+});
+
+test("advanceDemoTypingTick is strictly monotonic, prefix-consistent, and immune to mid-turn 1x <-> 2x speed toggles", () => {
+  const prompt = DEMO_STEPS[1].userPrompt["zh-Hans"];
+  const baseTypingMs = computeTypingDurationMs(prompt, "1x");
+  assert.ok(prompt.length >= 30, "Turn 2 Chinese prompt should be multi-line");
+  assert.ok(baseTypingMs >= 1200 && baseTypingMs <= 1600);
+
+  // 1. Pure 1x typing: strictly monotonic non-decreasing, hits sending flash at full length, then finishes
+  let state: DemoTypingTickState = {
+    virtualElapsedMs: 0,
+    typedChars: 0,
+    isSendingFlash: false,
+    finished: false,
+  };
+  let prevLen = 0;
+  let prevText = "";
+  let sawSendingFlash = false;
+  let ticks1x = 0;
+
+  while (!state.finished && ticks1x < 200) {
+    state = advanceDemoTypingTick({
+      prev: state,
+      deltaMs: 28,
+      promptLength: prompt.length,
+      baseTypingMs,
+      baseSendFlashMs: 190,
+      speed: "1x",
+    });
+    ticks1x += 1;
+    const text = prompt.slice(0, state.typedChars);
+    assert.ok(state.typedChars >= prevLen, `typedChars must never decrease (${prevLen} -> ${state.typedChars})`);
+    assert.ok(text.startsWith(prevText), "typed text must always preserve previous prefix");
+    if (state.isSendingFlash) {
+      sawSendingFlash = true;
+      assert.equal(state.typedChars, prompt.length, "sending flash shows full prompt");
+    }
+    prevLen = state.typedChars;
+    prevText = text;
+  }
+  assert.equal(state.finished, true);
+  assert.equal(state.typedChars, prompt.length);
+  assert.equal(sawSendingFlash, true, "should enter sending flash before commit");
+
+  // 2. Mid-turn speed switch (1x -> 2x -> 1x): never resets or truncates already-typed characters and finishes faster
+  let mixed: DemoTypingTickState = {
+    virtualElapsedMs: 0,
+    typedChars: 0,
+    isSendingFlash: false,
+    finished: false,
+  };
+  let mixedPrevLen = 0;
+  let ticksMixed = 0;
+  while (!mixed.finished && ticksMixed < 200) {
+    const liveSpeed = ticksMixed < 15 ? "1x" : ticksMixed < 35 ? "2x" : "1x";
+    mixed = advanceDemoTypingTick({
+      prev: mixed,
+      deltaMs: 28,
+      promptLength: prompt.length,
+      baseTypingMs,
+      baseSendFlashMs: 190,
+      speed: liveSpeed,
+    });
+    ticksMixed += 1;
+    assert.ok(
+      mixed.typedChars >= mixedPrevLen,
+      `mid-turn speed switch must never rewind typedChars (${mixedPrevLen} -> ${mixed.typedChars})`,
+    );
+    mixedPrevLen = mixed.typedChars;
+  }
+  assert.equal(mixed.finished, true);
+  assert.ok(ticksMixed < ticks1x, `switching to 2x mid-turn finishes faster (${ticksMixed} < ${ticks1x} ticks)`);
+
+  // 3. Instant switch mid-typing completes immediately at full length
+  const instantDone = advanceDemoTypingTick({
+    prev: { virtualElapsedMs: 500, typedChars: 18, isSendingFlash: false, finished: false },
+    deltaMs: 28,
+    promptLength: prompt.length,
+    baseTypingMs,
+    speed: "instant",
+  });
+  assert.equal(instantDone.finished, true);
+  assert.equal(instantDone.typedChars, prompt.length);
+  assert.equal(instantDone.isSendingFlash, false);
 });

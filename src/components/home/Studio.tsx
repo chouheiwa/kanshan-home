@@ -1490,6 +1490,7 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
   const [demoPacingSpeed, setDemoPacingSpeed] = useState<PlacementSpeed>("1x");
   const [placementArrivals, setPlacementArrivals] = useState<ReadonlyMap<string, PlacementArrivalSpec>>(() => new Map());
   const [placementSettleSeq, setPlacementSettleSeq] = useState(0);
+  const [placementChoreoBusy, setPlacementChoreoBusy] = useState(false);
   const [activePlacementBeat, setActivePlacementBeat] = useState<PlacementNarrationBeat | null>(null);
   const [choreographyFocus, setChoreographyFocus] = useState<{ x: number; z: number; seq: number } | null>(null);
   const choreoTimersRef = useRef<ReturnType<typeof setTimeout>[]>([]);
@@ -1498,6 +1499,7 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
   const choreoPrevPlacementIdsRef = useRef<Set<string> | null>(null);
   const choreoPrevCabinetIdsRef = useRef<Set<string> | null>(null);
   const choreoSkipNextRef = useRef(false);
+  const choreoFinishAtMsRef = useRef(0);
 
   const clearChoreoTimers = useCallback(() => {
     for (const tid of choreoTimersRef.current) clearTimeout(tid);
@@ -1506,7 +1508,9 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
 
   const settlePlacementChoreography = useCallback((skipNextDiff = false) => {
     clearChoreoTimers();
+    choreoFinishAtMsRef.current = 0;
     if (skipNextDiff) choreoSkipNextRef.current = true;
+    setPlacementChoreoBusy(false);
     setActivePlacementBeat(null);
     setChoreographyFocus(null);
     setPlacementArrivals(new Map());
@@ -1530,7 +1534,9 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
       choreoPrevPlacementIdsRef.current = new Set(nextPIds);
       choreoPrevCabinetIdsRef.current = new Set(nextCIds);
       choreoSkipNextRef.current = false;
+      choreoFinishAtMsRef.current = 0;
       clearChoreoTimers();
+      setPlacementChoreoBusy(false);
       setActivePlacementBeat(null);
       setChoreographyFocus(null);
       setPlacementArrivals(new Map());
@@ -1566,6 +1572,8 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
 
     if (skipNow || plan.arrivals.length === 0) {
       clearChoreoTimers();
+      choreoFinishAtMsRef.current = 0;
+      setPlacementChoreoBusy(false);
       setActivePlacementBeat(null);
       setChoreographyFocus(null);
       setPlacementArrivals(new Map());
@@ -1574,6 +1582,8 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
     }
 
     clearChoreoTimers();
+    choreoFinishAtMsRef.current = Math.max(choreoFinishAtMsRef.current, nowMs + plan.totalDurationMs);
+    setPlacementChoreoBusy(true);
     setPlacementArrivals((prev) => {
       const merged = new Map(prev);
       for (const [id, spec] of plan.arrivalMap) merged.set(id, spec);
@@ -1608,11 +1618,19 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
       choreoTimersRef.current.push(tid);
     }
 
+    // Mark staggered placement arrivals finished once the last piece lands (so Demo auto-play advances cleanly afterwards)
+    const remainingBusyMs = Math.max(120, Math.ceil(choreoFinishAtMsRef.current - nowMs) + 160);
+    const doneTid = setTimeout(() => {
+      choreoFinishAtMsRef.current = 0;
+      setPlacementChoreoBusy(false);
+    }, remainingBusyMs);
+    choreoTimersRef.current.push(doneTid);
+
     // Hold final rationale briefly after last piece settles, then fade cleanly
     const clearTid = setTimeout(() => {
       setActivePlacementBeat(null);
       setChoreographyFocus(null);
-    }, plan.totalDurationMs + 2400);
+    }, remainingBusyMs + 2200);
     choreoTimersRef.current.push(clearTid);
   }, [
     scenePlacements,
@@ -2138,7 +2156,14 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
     }
 
     // Step 7: Live Animated Agent-Does-Design Playback + Trusted AI + Zhihu Trust Gate
+    // Only run the legacy Copilot drawer sandbox replay when Copilot is actually open so Turn 2's
+    // 5-turn DemoDirector walkthrough isn't flooded with background Copilot state re-renders.
     if (demoAnim === "trusted_ai_walkthrough") {
+      if (!chatOpen) {
+        setDemoAiStage(0);
+        setDemoAgentEntries([]);
+        return;
+      }
       setDemoAiStage(0);
       runDemoAgentRef.current("intro_full", { reset: true });
       return () => clearDemoAgentTimers();
@@ -3103,6 +3128,21 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
     }
     void runWithRealAi({ openChatOnly: true });
   }, [isGuest, home?.isDemo, readyPlan, st]);
+
+  // Stable memoized callbacks passed to <DemoDirector> (defense-in-depth alongside DemoDirector's ref-backed callbacks)
+  const handleDemoSettleChoreography = useCallback(
+    (skipNextDiff = true) => settlePlacementChoreography(skipNextDiff),
+    [settlePlacementChoreography],
+  );
+  const handleDemoPrev = useCallback(() => setDemo((s) => prevDemoStep(s)), []);
+  const handleDemoNext = useCallback(() => setDemo((s) => nextDemoStep(s)), []);
+  const handleDemoJump = useCallback((idx: number) => setDemo((s) => jumpToDemoStep(s, idx)), []);
+  const handleDemoResetBare = useCallback(() => setDemo((s) => resetDemoToBareShell(s)), []);
+  const handleDemoTogglePlay = useCallback(() => setDemo((s) => toggleDemoPlay(s)), []);
+  const handleDemoOpenBudgetDrawer = useCallback(() => {
+    setActiveTool("budget");
+    selectTab("plan");
+  }, [selectTab]);
 
   const refresh = useCallback(async (id: string) => {
     const res = await fetch(`/api/designs/${id}`);
@@ -5648,27 +5688,25 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
                 designId={design.id}
                 withCopilot={chatOpen}
                 isStepReady={Boolean(readyPlan)}
+                isPlacementChoreographyActive={placementChoreoBusy}
                 liveStatusText={demoLiveStatusText}
                 placementNarration={activePlacementBeat?.headline ?? null}
                 onSpeedChange={setDemoPacingSpeed}
-                onSettlePlacementChoreography={() => settlePlacementChoreography(true)}
+                onSettlePlacementChoreography={handleDemoSettleChoreography}
                 onVisualStageChange={setDemoVisualStage}
                 onTakeOverRealAi={takeOverRealAi}
                 onSkipToRealAi={() => void runWithRealAi()}
                 launchingRealAi={launchingRealAi}
-                onOpenBudgetDrawer={() => {
-                  setActiveTool("budget");
-                  selectTab("plan");
-                }}
+                onOpenBudgetDrawer={handleDemoOpenBudgetDrawer}
                 onEnterFirstPersonWalk={() => {
                   exitDemo();
                   switchViewport("walk");
                 }}
-                onPrev={() => setDemo((s) => prevDemoStep(s))}
-                onNext={() => setDemo((s) => nextDemoStep(s))}
-                onJump={(idx) => setDemo((s) => jumpToDemoStep(s, idx))}
-                onResetBare={() => setDemo((s) => resetDemoToBareShell(s))}
-                onTogglePlay={() => setDemo((s) => toggleDemoPlay(s))}
+                onPrev={handleDemoPrev}
+                onNext={handleDemoNext}
+                onJump={handleDemoJump}
+                onResetBare={handleDemoResetBare}
+                onTogglePlay={handleDemoTogglePlay}
                 onExit={exitDemo}
               />
             )}
