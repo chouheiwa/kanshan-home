@@ -50,7 +50,7 @@ import {
 } from "@/lib/home/levels/multiLevel"; // Villa Stage B-1
 import type { RenovationSettings } from "@/lib/home/renovation/types"; // Stage 11
 import type { HomeSummary, PlanSummary } from "@/lib/home/summary";
-import { BRIEF_KEY, Brand, Icon, LangSwitch, PlanOutlineSvg, checkLabel, count, displayHomeName, money, readSavedLang, rememberLang, type IconName } from "./ui";
+import { BRIEF_KEY, Brand, Icon, LangSwitch, PlanOutlineSvg, checkLabel, count, detectClientLang, displayHomeName, money, readSavedLang, rememberLang, useLang, type IconName } from "./ui";
 import { BudgetExtras, FreightQuoteCard, PoolCard, QuotesCard, SetMatchCard, SimilarCard, TimelineCard, freightLabel } from "./Flow";
 import { GlossaryCard, gloss } from "./Gloss";
 import { HouseholdCard } from "./Household";
@@ -1239,6 +1239,7 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
     }, 4500);
   }, []);
 
+  const [appLang] = useLang();
   const [localLangOverride, setLocalLangOverride] = useState<Lang | null>(null);
   useEffect(() => {
     const saved = readSavedLang();
@@ -1246,7 +1247,7 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
       setLocalLangOverride(saved);
     }
   }, [home?.isDemo, isGuest]);
-  const lang: Lang = localLangOverride ?? st?.design.lang ?? "en";
+  const lang: Lang = localLangOverride ?? st?.design.lang ?? appLang;
   const fp = st?.design.awaitingFloorplan ? null : st?.design.importedFloorplan ?? presetFloorplan;
   const readyPlan = fp && (!st?.design.floorplanId || fp.id === st.design.floorplanId) ? fp : null;
   const dPlacements = st?.design.placements;
@@ -2359,10 +2360,7 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
       }
       if (initial.home && !initial.home.plans.length) {
         (async () => {
-          let l: Lang = "en";
-          try {
-            l = (localStorage.getItem("kanshan-lang") as Lang) || "en";
-          } catch {}
+          const l: Lang = detectClientLang();
           await fetch(`/api/homes/${homeId}/designs`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ lang: l }) });
           const summary: HomeSummary = await fetch(`/api/homes/${homeId}`).then((r) => r.json());
           setHome(summary);
@@ -2380,10 +2378,7 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
       if (!h.ok) return setMissing(true);
       let summary: HomeSummary = await h.json();
       if (!summary.plans.length) {
-        let l: Lang = "en";
-        try {
-          l = (localStorage.getItem("kanshan-lang") as Lang) || "en";
-        } catch {}
+        const l: Lang = detectClientLang();
         await fetch(`/api/homes/${homeId}/designs`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ lang: l }) });
         summary = await fetch(`/api/homes/${homeId}`).then((r) => r.json());
       }

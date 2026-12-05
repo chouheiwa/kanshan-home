@@ -43,6 +43,13 @@ import {
 import * as store from "../src/lib/home/store";
 import { assertHomeAccess } from "../src/lib/session";
 import { getZhihuOAuthConfig, getZhihuOAuthStatus, upsertZhihuUser } from "../src/lib/zhihuOAuth";
+import {
+  DEFAULT_LANG,
+  htmlLangAttr,
+  matchBrowserLanguages,
+  parseAcceptLanguage,
+  resolvePreferredLang,
+} from "../src/lib/i18nLang";
 
 async function loginFactoryCookie(username: string, password = DEMO_FACTORY_PASS): Promise<string> {
   const res = await loginPOST(
@@ -388,4 +395,82 @@ test("P1-4 request-origin callback fallback & P1-8 factory register structured e
   );
   assert.equal(badPass.status, 400);
   assert.equal(((await badPass.json()) as { code?: string }).code, "PASSWORD_INVALID");
+});
+
+test("Browser language auto-detection (SSR + Client): follows ?lang -> saved/cookie -> Accept-Language/navigator.languages -> zh-Hans fallback", () => {
+  assert.equal(DEFAULT_LANG, "zh-Hans");
+
+  // Accept-Language header parsing with q-value weights
+  assert.equal(parseAcceptLanguage("zh-CN,zh;q=0.9,en;q=0.8"), "zh-Hans");
+  assert.equal(parseAcceptLanguage("zh-TW,zh;q=0.9"), "zh-Hant");
+  assert.equal(parseAcceptLanguage("zh-HK,zh;q=0.9,en;q=0.8"), "zh-Hant");
+  assert.equal(parseAcceptLanguage("zh-MO;q=0.9,zh-CN;q=0.8"), "zh-Hant");
+  assert.equal(parseAcceptLanguage("ja-JP,ja;q=0.9,en;q=0.8"), "ja");
+  assert.equal(parseAcceptLanguage("en-US,en;q=0.9"), "en");
+  assert.equal(parseAcceptLanguage("fr-FR,de-DE;q=0.8"), null);
+  assert.equal(parseAcceptLanguage(""), null);
+  assert.equal(parseAcceptLanguage(null), null);
+
+  // Client navigator.languages matching
+  assert.equal(matchBrowserLanguages(["zh-CN", "en-US"]), "zh-Hans");
+  assert.equal(matchBrowserLanguages(["zh-SG", "en"]), "zh-Hans");
+  assert.equal(matchBrowserLanguages(["zh-TW", "zh-CN"]), "zh-Hant");
+  assert.equal(matchBrowserLanguages(["ja-JP", "en-US"]), "ja");
+  assert.equal(matchBrowserLanguages(["en-GB", "zh-CN"]), "en");
+  assert.equal(matchBrowserLanguages(["fr-FR", "es-ES"]), null);
+
+  // Full resolver priority: ?lang > saved/cookie > Accept-Language / browserLanguages > zh-Hans fallback
+  assert.equal(
+    resolvePreferredLang({ acceptLanguage: "zh-CN,zh;q=0.9,en;q=0.8" }),
+    "zh-Hans",
+  );
+  assert.equal(
+    resolvePreferredLang({ acceptLanguage: "zh-TW,zh;q=0.9" }),
+    "zh-Hant",
+  );
+  assert.equal(
+    resolvePreferredLang({ acceptLanguage: "ja-JP,ja;q=0.9,en;q=0.8" }),
+    "ja",
+  );
+  assert.equal(
+    resolvePreferredLang({ acceptLanguage: "en-US,en;q=0.9" }),
+    "en",
+  );
+  // Empty / unknown language strictly falls back to zh-Hans (never en!)
+  assert.equal(resolvePreferredLang({ acceptLanguage: "" }), "zh-Hans");
+  assert.equal(resolvePreferredLang({ acceptLanguage: "fr-FR" }), "zh-Hans");
+  assert.equal(resolvePreferredLang({ browserLanguages: ["fr-FR", "de-DE"] }), "zh-Hans");
+  assert.equal(resolvePreferredLang({}), "zh-Hans");
+
+  // Manual user preference (cookie or saved localStorage) overrides browser language
+  assert.equal(
+    resolvePreferredLang({ cookieLang: "en", acceptLanguage: "zh-CN,zh;q=0.9" }),
+    "en",
+  );
+  assert.equal(
+    resolvePreferredLang({ savedLang: "ja", browserLanguages: ["zh-CN", "en-US"] }),
+    "ja",
+  );
+
+  // Explicit URL ?lang= overrides saved preference and browser language
+  assert.equal(
+    resolvePreferredLang({ queryLang: "zh-Hant", savedLang: "en", cookieLang: "en", acceptLanguage: "en-US" }),
+    "zh-Hant",
+  );
+
+  // HTML lang attribute mapping
+  assert.equal(htmlLangAttr("zh-Hans"), "zh-CN");
+  assert.equal(htmlLangAttr("zh-Hant"), "zh-TW");
+  assert.equal(htmlLangAttr("ja"), "ja");
+  assert.equal(htmlLangAttr("en"), "en");
+
+  // Source guardrails: ui.tsx no longer hardcodes useState<Lang>("en") and layout.tsx injects SSR initialLang
+  const root = process.cwd();
+  const uiSrc = fs.readFileSync(path.join(root, "src/components/home/ui.tsx"), "utf8");
+  assert.ok(!uiSrc.includes('useState<Lang>("en")'), "ui.tsx must not hardcode useState<Lang>('en')");
+  assert.ok(uiSrc.includes("LangProvider"), "ui.tsx must export LangProvider for SSR->client hydration sync");
+
+  const layoutSrc = fs.readFileSync(path.join(root, "src/app/layout.tsx"), "utf8");
+  assert.ok(layoutSrc.includes("resolveServerLang"), "layout.tsx must resolve SSR language from cookie/Accept-Language");
+  assert.ok(layoutSrc.includes("<LangProvider initialLang={initialLang}>"), "layout.tsx must pass initialLang to LangProvider");
 });

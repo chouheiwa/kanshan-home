@@ -218,4 +218,79 @@ test.describe("Auth QA Hardening Regressions (P0-2, P0-3, P1-1..P1-9, P2-1..P2-6
       await ctx.close();
     }
   });
+
+  test("Browser language auto-detection: fresh zh-CN visitor renders Simplified Chinese, en-US renders English, unknown fr-FR falls back to zh-Hans, and manual switch persists", async ({
+    browser,
+  }) => {
+    // 1. Fresh visitor with zh-CN browser locale -> immediate Simplified Chinese on first paint, zero hydration warnings, no auto-lock in storage
+    {
+      const ctx = await browser.newContext({ locale: "zh-CN", viewport: { width: 1440, height: 900 } });
+      const page = await ctx.newPage();
+      const errors = trackPageErrors(page);
+      const hydrationErrors: string[] = [];
+      page.on("console", (msg) => {
+        if (msg.type() === "error" && /hydrat/i.test(msg.text())) {
+          hydrationErrors.push(msg.text());
+        }
+      });
+      try {
+        await page.goto("/");
+        await expect(page.locator(".kh-brand-name")).toContainText("看山家装");
+        await expect(page.getByTestId("lang-switch-trigger")).toContainText("简中");
+        expect(await page.locator("html").getAttribute("lang")).toBe("zh-CN");
+        // Auto-detection must NOT lock user's manual preference in localStorage or cookie
+        const stored = await page.evaluate(() => ({
+          ls: localStorage.getItem("kanshan-lang"),
+          hasCookie: document.cookie.includes("kanshan_lang="),
+        }));
+        expect(stored.ls).toBeNull();
+        expect(stored.hasCookie).toBe(false);
+
+        // Manual switch to EN persists and overrides zh-CN browser locale after reload
+        await page.getByTestId("lang-switch-trigger").click();
+        await page.locator('[data-lang-option="en"]').click();
+        await expect(page.locator(".kh-brand-name")).toContainText("Kanshan Home");
+        await page.reload();
+        await expect(page.locator(".kh-brand-name")).toContainText("Kanshan Home");
+        await expect(page.getByTestId("lang-switch-trigger")).toContainText("EN");
+
+        expect(hydrationErrors).toEqual([]);
+        expect(errors).toEqual([]);
+      } finally {
+        await ctx.close();
+      }
+    }
+
+    // 2. Fresh visitor with en-US browser locale -> immediate English on first paint
+    {
+      const ctx = await browser.newContext({ locale: "en-US", viewport: { width: 1440, height: 900 } });
+      const page = await ctx.newPage();
+      const errors = trackPageErrors(page);
+      try {
+        await page.goto("/");
+        await expect(page.locator(".kh-brand-name")).toContainText("Kanshan Home");
+        await expect(page.getByTestId("lang-switch-trigger")).toContainText("EN");
+        expect(await page.locator("html").getAttribute("lang")).toBe("en");
+        expect(errors).toEqual([]);
+      } finally {
+        await ctx.close();
+      }
+    }
+
+    // 3. Fresh visitor with unsupported browser locale (fr-FR) -> falls back to zh-Hans (never hardcoded en)
+    {
+      const ctx = await browser.newContext({ locale: "fr-FR", viewport: { width: 1440, height: 900 } });
+      const page = await ctx.newPage();
+      const errors = trackPageErrors(page);
+      try {
+        await page.goto("/");
+        await expect(page.locator(".kh-brand-name")).toContainText("看山家装");
+        await expect(page.getByTestId("lang-switch-trigger")).toContainText("简中");
+        expect(await page.locator("html").getAttribute("lang")).toBe("zh-CN");
+        expect(errors).toEqual([]);
+      } finally {
+        await ctx.close();
+      }
+    }
+  });
 });

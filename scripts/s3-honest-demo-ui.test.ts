@@ -103,8 +103,13 @@ test("P0-8: layout.tsx, OG image, Homepage Hero copy, and honest AI advisor bran
   const kanshanSrc = readSrc("src/components/home/Kanshan.tsx");
   const i18nSrc = readSrc("src/components/home/i18n.ts");
 
-  // HTML lang + S3 metadata + OG/Twitter cards
-  assert.ok(layoutSrc.includes('<html lang="zh-CN">'), 'layout.tsx must set <html lang="zh-CN">');
+  // HTML lang + S3 metadata + OG/Twitter cards (supports SSR dynamic htmlLangAttr with zh-Hans/zh-CN default)
+  assert.ok(
+    layoutSrc.includes('<html lang="zh-CN">') ||
+      (layoutSrc.includes("<html lang={htmlLangAttr(initialLang)}>") &&
+        layoutSrc.includes('resolveServerLang(undefined, "zh-Hans")')),
+    'layout.tsx must set <html lang="zh-CN"> or dynamic htmlLangAttr(initialLang) defaulting to zh-Hans',
+  );
   assert.ok(!layoutSrc.includes('<html lang="en">'));
   assert.ok(layoutSrc.includes("看山家装"));
   assert.ok(layoutSrc.includes("佛山源头工厂直供"));

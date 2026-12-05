@@ -1,6 +1,10 @@
 import type { Metadata } from "next";
 import { AuthProvider } from "@/components/auth/AuthProvider";
+import { LangProvider } from "@/components/home/ui";
+import { htmlLangAttr, resolveServerLang } from "@/lib/i18nServer";
 import "./globals.css";
+
+export const dynamic = "force-dynamic";
 
 const S3_TITLE = "看山家装：AI 3D全屋设计与佛山直采";
 const S3_DESC =
@@ -46,11 +50,14 @@ export const metadata: Metadata = {
   },
 };
 
-export default function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {
+export default async function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {
+  const initialLang = await resolveServerLang(undefined, "zh-Hans");
   return (
-    <html lang="zh-CN">
+    <html lang={htmlLangAttr(initialLang)}>
       <body>
-        <AuthProvider>{children}</AuthProvider>
+        <LangProvider initialLang={initialLang}>
+          <AuthProvider>{children}</AuthProvider>
+        </LangProvider>
       </body>
     </html>
   );
