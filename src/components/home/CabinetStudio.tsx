@@ -47,6 +47,8 @@ import {
 } from "@/lib/home/cabinet";
 import type { Design, Floorplan, Lang, Units } from "@/lib/home/types";
 import { fmtArea, fmtDims, fmtLen, fmtVolume, unitsOf } from "@/lib/home/units";
+import { auditKitchenBathLanding, type KitchenBathCheckItem } from "@/lib/home/kitchenBathAudit";
+import { auditWholeHomeStorage, defaultStorageNeedProfile, type StorageNeedProfile } from "@/lib/home/storageAudit";
 import { CollapsibleAdvanced, PanelHeader, SegmentedTabs, type PanelStatus } from "./PanelPrimitives";
 import { money } from "./ui";
 
@@ -60,8 +62,21 @@ const C = {
   ),
   advTitle: tr("Board grain & back-panel specs", "进阶板材工艺参数（纹路/背板）", "進階板材工藝參數（紋路/背板）", "木目方向・背板仕様（詳細）"),
   tabDesign: tr("Design", "柜体立面", "櫃體立面", "設計・立面"),
+  tabStorageKb: tr("Storage & Kitchen/Bath", "收纳与厨卫", "收納與廚衛", "収納・水回り"),
   tabCost: tr("Pricing", "透明核价", "透明核價", "見積・防坑"),
   tabCutlist: tr("Cutlist", "板材排料", "板材排料", "板取り出力"),
+  bathOptionsTitle: tr("Bathroom 3D Fixtures & Wall-Hung Toilet", "卫浴悬浮柜细节 & 壁挂马桶 3D 预览", "衛浴懸浮櫃細節 & 壁掛馬桶 3D 預覽", "洗面・壁掛けトイレ3Dオプション"),
+  optWallHungToilet: tr("Wall-hung toilet (concealed cistern false wall + flush plate)", "壁挂马桶（隐藏式水箱假墙 + 检修面板）", "壁掛馬桶（隱藏水箱假牆 + 檢修面板）", "壁掛けトイレ（ライニング壁＋点検パネル）"),
+  optWetDryCurb: tr("Wet/dry separation shower curb + glass screen", "干湿分离挡水条 + 淋浴玻璃隔断", "乾濕分離擋水條 + 淋浴隔斷", "乾湿分離止水縁＋シャワーガラス"),
+  optUnderLed: tr("Under-vanity anti-splash sensor LED strip", "下沿防溅感应灯带", "下沿防濺感應燈帶", "下端センサー防滴LED"),
+  optWallDrain: tr("Wall-drain U-cutout clearance", "墙排下水避让槽示意", "牆排下水避讓槽示意", "壁排水回避クリアランス"),
+  optHighLowStep: tr("Enable 9cm golden high-low countertop step in 3D", "3D 启用 9cm 黄金高低台面落差", "3D 啟用 9cm 高低台面落差", "3D高低差9cmカウンター有効"),
+  storageTitle: tr("Whole-Home Storage Volume & Ratio Audit", "全屋收纳容积 & 储物率实时评估", "全屋收納容積 & 儲物率實時評估", "全館収納容積＆収納率診断"),
+  kbTitle: tr("Kitchen High-Low Ergonomics & Wet-Area Audit", "厨房黄金高低台面 & 厨卫阳台防坑专检", "廚房高低台面 & 廚衛陽台防坑專檢", "キッチン高低差・水回り防坑診断"),
+  chefHeight: tr("Primary cook height (cm)", "常做饭人身高 (cm)", "常煮飯身高 (cm)", "主に料理する方の身長 (cm)"),
+  applyHighLow: tr("Sync height to kitchen base", "一键同步高低台到厨房地柜", "一鍵同步高低台到廚房地櫃", "キッチン下台へ反映"),
+  fly3d: tr("3D Fly-to", "3D 飞镜", "3D 飛鏡", "3D確認"),
+  quickLiving: tr("Quick-add Wave 3 living cabinets:", "高频厨卫阳台定制柜一键落位：", "高頻廚衛陽台櫃一鍵落位：", "水回り・造作収納クイック追加："),
   autoSuggest: tr("Auto-design for home", "按户型一键配柜", "按戶型一鍵配櫃", "間取りから自動提案"),
   addPreset: tr("+ Add template…", "+ 添加柜体模板…", "+ 新增櫃體模板…", "+ テンプレートを追加…"),
   save: tr("Save cabinets", "保存定制柜方案", "儲存訂造櫃方案", "収納プランを保存"),
@@ -149,7 +164,7 @@ const C = {
 const CARCASS_SWATCHES = ["#e8dfd2", "#ebe8e2", "#dfc9ac", "#c9a87c", "#9c7a56", "#d8d4cc"];
 const DOOR_SWATCHES = ["#f3efe8", "#ede7dc", "#d9dfd8", "#cad4dc", "#7b7873", "#c8a986", "#4a4642"];
 
-type SubTab = "design" | "cost" | "cutlist";
+type SubTab = "design" | "storage_kb" | "cost" | "cutlist";
 
 type Props = {
   fp: Floorplan;
@@ -165,6 +180,8 @@ type Props = {
   mepPoints?: CabinetMepPoint[];
   /** 点击定制柜时联动 3D 平滑飞镜高亮 */
   onFocusCabinet?: (cab: CabinetSpec) => void;
+  /** Item #161: 点击厨卫/阳台防坑专检项时联动 3D 平滑飞镜 */
+  onFocusPoint3D?: (pt: { x: number; y: number; z: number; distance: number; radius: number; label: string; color: string }) => void;
 };
 
 function triggerDownload(filename: string, content: string, mime: string) {
@@ -715,7 +732,7 @@ function CutSheetSvg({ sheet }: { sheet: CutSheet }) {
   );
 }
 
-export function CabinetStudio({ fp, design, lang, locked, onSave, onPreview, doorsOpen: controlledDoorsOpen, onToggleDoorsOpen, mepPoints, onFocusCabinet }: Props) {
+export function CabinetStudio({ fp, design, lang, locked, onSave, onPreview, doorsOpen: controlledDoorsOpen, onToggleDoorsOpen, mepPoints, onFocusCabinet, onFocusPoint3D }: Props) {
   const { user, openAuthModal } = useAuth();
   const isGuest = !user;
   const units = unitsOf(design);
@@ -740,6 +757,36 @@ export function CabinetStudio({ fp, design, lang, locked, onSave, onPreview, doo
   };
   const [activeSheetIdx, setActiveSheetIdx] = useState(0);
   const [saveState, setSaveState] = useState<"idle" | "saving" | "saved" | "error">("idle");
+  const [storageProfile, setStorageProfile] = useState<StorageNeedProfile>(() =>
+    defaultStorageNeedProfile(design.household),
+  );
+  const [activeKbCheckId, setActiveKbCheckId] = useState<string | null>(null);
+  const chefHeightCm = draft.kitchenChefHeightCm ?? 165;
+
+  const storageReport = useMemo(
+    () =>
+      auditWholeHomeStorage({
+        fp,
+        cabinets: draft,
+        placements: design.placements,
+        household: design.household,
+        profileOverrides: storageProfile,
+      }),
+    [fp, draft, design.placements, design.household, storageProfile],
+  );
+
+  const kbReport = useMemo(
+    () =>
+      auditKitchenBathLanding({
+        fp,
+        cabinets: draft,
+        electric: design.electric,
+        placements: design.placements,
+        chefHeightCm,
+        climateZone: design.climateZone,
+      }),
+    [fp, draft, design.electric, design.placements, chefHeightCm, design.climateZone],
+  );
 
   // Sync live draft edits to the adjacent 3D viewport
   useEffect(() => {
@@ -830,6 +877,7 @@ export function CabinetStudio({ fp, design, lang, locked, onSave, onPreview, doo
     setDraft((prev) => ({ ...prev, items: [...prev.items, nextItem] }));
     setSelectedId(id);
     setSaveState("idle");
+    onFocusCabinet?.(nextItem);
   };
 
   const duplicateSelected = () => {
@@ -917,6 +965,7 @@ export function CabinetStudio({ fp, design, lang, locked, onSave, onPreview, doo
           ariaLabel={C.studioTitle[lang]}
           items={[
             { id: "design", label: C.tabDesign[lang] },
+            { id: "storage_kb", label: C.tabStorageKb[lang] },
             { id: "cost", label: C.tabCost[lang] },
             { id: "cutlist", label: C.tabCutlist[lang] },
           ]}
@@ -943,6 +992,40 @@ export function CabinetStudio({ fp, design, lang, locked, onSave, onPreview, doo
           </select>
         </div>
 
+        {/* Item #161: Quick-add strip for the 4 Wave 3 living cabinets + live storage ratio pill */}
+        <div className="cab-quick-living" data-testid="cab-quick-living">
+          <div className="cab-quick-living-pills">
+            {[
+              { id: "sideboard_waterbar_1800", zh: "+ 餐边水吧柜", en: "+ Sideboard" },
+              { id: "balcony_laundry_1800", zh: "+ 阳台家政柜", en: "+ Laundry Unit" },
+              { id: "bath_vanity_1000", zh: "+ 浴室镜柜", en: "+ Bath Vanity" },
+              { id: "bay_window_desk_1800", zh: "+ 飘窗书桌柜", en: "+ Bay Desk" },
+            ].map((q) => (
+              <button
+                key={q.id}
+                type="button"
+                className="scope-chip"
+                data-testid={`cab-quick-add-${q.id}`}
+                disabled={locked || draft.items.length >= 24}
+                onClick={() => addFromPreset(q.id)}
+              >
+                {lang === "en" ? q.en : q.zh}
+              </button>
+            ))}
+          </div>
+          <button
+            type="button"
+            className={`cab-storage-mini-pill${storageReport.meetsGoldenRatio ? " ok" : " warn"}`}
+            data-testid="cab-storage-ratio-pill"
+            onClick={() => setSubTab("storage_kb")}
+          >
+            <span>{storageReport.totalEffectiveVolumeM3} m³</span>
+            <b>
+              {lang === "en" ? "Storage" : "储物率"} {storageReport.storageRatioPct}%
+            </b>
+          </button>
+        </div>
+
         {/* Cabinet Strip */}
         {draft.items.length > 0 && (
           <div className="cab-pills">
@@ -967,11 +1050,275 @@ export function CabinetStudio({ fp, design, lang, locked, onSave, onPreview, doo
         )}
       </div>
 
-      {!draft.items.length ? (
+      {/* TAB 2: WHOLE-HOME STORAGE VOLUME & KITCHEN/BATH ERGONOMICS AUDIT (always accessible even before adding cabinets) */}
+      {subTab === "storage_kb" && (
+        <div className="cab-storage-kb-stack" data-testid="cab-storage-kb-panel">
+          {/* Whole-Home Storage Volume & Ratio Audit Card */}
+          <div className="soft-card cab-storage-card" data-testid="storage-audit-card">
+            <div className="row-between">
+              <div>
+                <h4 className="serif">{C.storageTitle[lang]}</h4>
+                <small className="muted">
+                  {lang === "en"
+                    ? `Net floor area ${storageReport.usableAreaM2} m² · Golden target ≥ ${storageReport.goldenTargetPct}%`
+                    : `套内面积 ${storageReport.usableAreaM2} ㎡ · 行业储物黄金线 ≥ ${storageReport.goldenTargetPct}%`}
+                </small>
+              </div>
+              <span className={`chip ${storageReport.meetsGoldenRatio ? "ok" : "warn"}`} data-testid="storage-grade-chip">
+                {storageReport.gradeLabel[lang]}
+              </span>
+            </div>
+
+            <div className="cab-storage-kpis">
+              <div className="tiling-kpi">
+                <span className="muted tiny">{lang === "en" ? "Effective Volume" : "全屋有效收纳容积"}</span>
+                <b data-testid="storage-effective-m3">{storageReport.totalEffectiveVolumeM3} m³</b>
+              </div>
+              <div className="tiling-kpi">
+                <span className="muted tiny">{lang === "en" ? "Family Need" : "家庭刚需容积"}</span>
+                <b>{storageReport.totalRequiredVolumeM3} m³</b>
+              </div>
+              <div className="tiling-kpi">
+                <span className="muted tiny">{lang === "en" ? "Storage Ratio" : "套内储物率"}</span>
+                <b style={{ color: storageReport.meetsGoldenRatio ? "#059669" : "#D97706" }} data-testid="storage-ratio-value">
+                  {storageReport.storageRatioPct}%
+                </b>
+              </div>
+            </div>
+
+            {/* Household Storage Needs Controls */}
+            <div className="cab-storage-inputs">
+              <label className="cab-mini-num">
+                <span>{lang === "en" ? "Adults" : "大人"}</span>
+                <input
+                  type="number"
+                  min={1}
+                  max={8}
+                  value={storageProfile.adults}
+                  onChange={(e) => setStorageProfile((p) => ({ ...p, adults: Number(e.target.value) || 1 }))}
+                />
+              </label>
+              <label className="cab-mini-num">
+                <span>{lang === "en" ? "Kids" : "小孩"}</span>
+                <input
+                  type="number"
+                  min={0}
+                  max={6}
+                  value={storageProfile.kids}
+                  onChange={(e) => setStorageProfile((p) => ({ ...p, kids: Math.max(0, Number(e.target.value) || 0) }))}
+                />
+              </label>
+              <label className="cab-mini-num">
+                <span>{lang === "en" ? "Shoes" : "鞋子(双)"}</span>
+                <input
+                  type="number"
+                  min={6}
+                  max={200}
+                  step={2}
+                  value={storageProfile.shoePairs}
+                  onChange={(e) => setStorageProfile((p) => ({ ...p, shoePairs: Number(e.target.value) || 20 }))}
+                />
+              </label>
+              <label className="cab-mini-num">
+                <span>{lang === "en" ? "Bedding" : "被褥(套)"}</span>
+                <input
+                  type="number"
+                  min={1}
+                  max={24}
+                  value={storageProfile.seasonalBeddingSets}
+                  onChange={(e) => setStorageProfile((p) => ({ ...p, seasonalBeddingSets: Number(e.target.value) || 4 }))}
+                />
+              </label>
+              <label className="cab-mini-num">
+                <span>{lang === "en" ? "Toy Bins" : "绘本玩具箱"}</span>
+                <input
+                  type="number"
+                  min={0}
+                  max={30}
+                  value={storageProfile.kidsBooksToyBins}
+                  onChange={(e) => setStorageProfile((p) => ({ ...p, kidsBooksToyBins: Math.max(0, Number(e.target.value) || 0) }))}
+                />
+              </label>
+            </div>
+
+            {/* 5-Zone Progress Bars + One-Click Fill */}
+            <div className="cab-storage-zones">
+              {storageReport.categories.map((cat) => {
+                const barTone = cat.status === "ok" ? "#059669" : cat.status === "tight" ? "#D97706" : "#DC2626";
+                return (
+                  <div key={cat.id} className="cab-storage-zone-row" data-testid={`storage-cat-${cat.id}`}>
+                    <div className="row-between">
+                      <b>{cat.label[lang]}</b>
+                      <span className="tiny muted">
+                        {cat.currentM3} / {cat.requiredM3} m³ ({cat.pct}%)
+                      </span>
+                    </div>
+                    <div className="cab-progress-track">
+                      <div
+                        className="cab-progress-fill"
+                        style={{ width: `${Math.min(100, cat.pct)}%`, background: barTone }}
+                      />
+                    </div>
+                    {cat.status !== "ok" && (
+                      <div className="row-between" style={{ marginTop: 4 }}>
+                        <span className="tiny" style={{ color: barTone }}>
+                          {lang === "en" ? `Short by ${cat.deficitM3} m³` : `紧缺 ${cat.deficitM3} m³`}
+                        </span>
+                        <button
+                          type="button"
+                          className="btn-pill ghost small"
+                          disabled={locked || draft.items.length >= 24}
+                          data-testid={`storage-fill-${cat.id}`}
+                          onClick={() => addFromPreset(cat.recommendedPresetId)}
+                        >
+                          + {cat.recommendedLabel[lang]}
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* Kitchen Golden High-Low Countertop + 7-Point Kitchen/Bath/Balcony Audit */}
+          <div className="soft-card cab-kb-card" data-testid="kitchen-bath-audit-card">
+            <div className="row-between">
+              <div>
+                <h4 className="serif">{C.kbTitle[lang]}</h4>
+                <small className="muted">
+                  {lang === "en"
+                    ? "Click any item to smoothly fly the 3D camera directly to that kitchen/bath/balcony spot."
+                    : "点击任意厨卫/阳台防坑专检项，3D 视口平滑飞镜定位到对应空间！"}
+                </small>
+              </div>
+              <span className={`chip ${kbReport.score >= 85 ? "ok" : "warn"}`} data-testid="kb-audit-score">
+                {kbReport.score}/100
+              </span>
+            </div>
+
+            {/* Chef Height -> Golden High-Low Countertop Calculator */}
+            <div className="cab-ergo-box" data-testid="kitchen-ergonomics-box">
+              <div className="row-between">
+                <label className="tiny" htmlFor="chef-height-input">
+                  <b>{C.chefHeight[lang]}</b>
+                </label>
+                <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                  <input
+                    id="chef-height-input"
+                    type="range"
+                    min={145}
+                    max={195}
+                    step={1}
+                    value={chefHeightCm}
+                    data-testid="chef-height-slider"
+                    onChange={(e) => {
+                      const nextH = Number(e.target.value);
+                      setDraft((prev) => ({ ...prev, kitchenChefHeightCm: nextH }));
+                      setSaveState("idle");
+                    }}
+                  />
+                  <b className="cab-ergo-height-val" data-testid="chef-height-val">{chefHeightCm} cm</b>
+                </div>
+              </div>
+
+              <div className="cab-ergo-steps">
+                <div className="cab-ergo-step high">
+                  <span className="tiny muted">{lang === "en" ? "Prep / Sink High Zone" : "备菜 / 洗菜高台"}</span>
+                  <strong data-testid="ergo-prep-cm">{kbReport.ergonomics.prepSinkRecommendedCm} cm</strong>
+                  <small className="muted">({kbReport.ergonomics.prepSinkMinCm}–{kbReport.ergonomics.prepSinkMaxCm} cm)</small>
+                </div>
+                <div className="cab-ergo-diff">
+                  <span>Δ {kbReport.ergonomics.stepDiffCm} cm</span>
+                </div>
+                <div className="cab-ergo-step low">
+                  <span className="tiny muted">{lang === "en" ? "Cooking / Hob Low Zone" : "炒菜 / 灶台低台"}</span>
+                  <strong data-testid="ergo-hob-cm">{kbReport.ergonomics.hobRecommendedCm} cm</strong>
+                  <small className="muted">{lang === "en" ? "No shoulder lift" : "掂勺不架胳膊"}</small>
+                </div>
+                <div className="cab-ergo-step wall">
+                  <span className="tiny muted">{lang === "en" ? "Wall Cab Bottom" : "吊柜底距地"}</span>
+                  <strong>{kbReport.ergonomics.wallCabinetBottomCm} cm</strong>
+                  <small className="muted">{lang === "en" ? "Anti-headbump" : "不碰头视线佳"}</small>
+                </div>
+              </div>
+
+              <p className="tiny muted" style={{ margin: "6px 0 0" }}>{kbReport.ergonomics.explanation[lang]}</p>
+
+              {draft.items.some((c) => c.kind === "kitchen_base") && (
+                <button
+                  type="button"
+                  className="btn-pill ghost small"
+                  disabled={locked}
+                  style={{ marginTop: 6 }}
+                  data-testid="apply-high-low-btn"
+                  onClick={() => {
+                    const targetCarcassMm = Math.max(720, Math.min(920, kbReport.ergonomics.hobRecommendedCm * 10 - 32));
+                    const stepMm = kbReport.ergonomics.stepDiffCm * 10;
+                    setDraft((prev) => ({
+                      ...prev,
+                      items: prev.items.map((c) =>
+                        c.kind === "kitchen_base" ? { ...c, heightMm: targetCarcassMm, highLowStepMm: stepMm } : c,
+                      ),
+                    }));
+                    setSaveState("idle");
+                    const kbCab = draft.items.find((c) => c.kind === "kitchen_base");
+                    if (kbCab) onFocusCabinet?.(kbCab);
+                  }}
+                >
+                  ✨ {C.applyHighLow[lang]}
+                </button>
+              )}
+            </div>
+
+            {/* 7-Point Click-to-Fly Kitchen/Bath/Balcony Audit List */}
+            <div className="cab-kb-list">
+              {kbReport.checks.map((chk: KitchenBathCheckItem) => {
+                const active = activeKbCheckId === chk.id;
+                const tone = chk.status === "pass" ? "ok" : chk.status === "warn" ? "warn" : "risk";
+                const color = chk.status === "risk" ? "#DC2626" : chk.status === "warn" ? "#D97706" : "#059669";
+                return (
+                  <button
+                    key={chk.id}
+                    type="button"
+                    className={`kids-safety-card st-${chk.status}${active ? " active" : ""}`}
+                    data-testid={`kb-check-${chk.id}`}
+                    onClick={() => {
+                      setActiveKbCheckId(chk.id);
+                      onFocusPoint3D?.({
+                        ...chk.focus3D,
+                        label: chk.title[lang],
+                        color,
+                      });
+                    }}
+                  >
+                    <div className="kids-safety-top">
+                      <span className={`chip ${tone} kids-st-chip`}>
+                        {chk.space === "kitchen"
+                          ? lang === "en" ? "Kitchen" : "厨房"
+                          : chk.space === "balcony"
+                            ? lang === "en" ? "Balcony" : "阳台"
+                            : lang === "en" ? "Bath" : "卫浴"}
+                      </span>
+                      <strong>{chk.title[lang]}</strong>
+                      <span className="kids-fly-pill">{C.fly3d[lang]}</span>
+                    </div>
+                    <p className="kids-safety-sum">{chk.summary[lang]}</p>
+                    <p className="kids-safety-detail muted tiny">{chk.detail[lang]}</p>
+                    <span className="kids-std-ref">{chk.standardRef}</span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {subTab !== "storage_kb" && !draft.items.length ? (
         <div className="soft-card cab-empty">
           <p className="muted">{C.emptyHint[lang]}</p>
           <div className="cab-preset-grid">
-            {CABINET_PRESETS.slice(0, 6).map((p) => (
+            {CABINET_PRESETS.map((p) => (
               <button
                 key={p.id}
                 type="button"
@@ -985,7 +1332,7 @@ export function CabinetStudio({ fp, design, lang, locked, onSave, onPreview, doo
             ))}
           </div>
         </div>
-      ) : (
+      ) : subTab !== "storage_kb" ? (
         <>
           {/* TAB 1: DESIGN & ELEVATION */}
           {subTab === "design" && selected && selectedDec && (
@@ -1299,6 +1646,81 @@ export function CabinetStudio({ fp, design, lang, locked, onSave, onPreview, doo
                     />
                     <span>✨ {C.interiorLed[lang]}</span>
                   </label>
+
+                  {/* Item #161: Bathroom Vanity 3D Wall-Hung Toilet & Wet/Dry Curb Toggles */}
+                  {selected.kind === "bath_vanity" && (
+                    <div className="cab-bath-opts" data-testid="cab-bath-options">
+                      <span className="tiny muted" style={{ fontWeight: 600 }}>{C.bathOptionsTitle[lang]}</span>
+                      <label className="reno-checkbox-row">
+                        <input
+                          type="checkbox"
+                          checked={selected.bathOptions?.wallHungToilet !== false}
+                          disabled={locked}
+                          data-testid="cab-bath-wall-toilet-toggle"
+                          onChange={(e) =>
+                            updateSelected({
+                              bathOptions: { ...(selected.bathOptions ?? {}), wallHungToilet: e.target.checked },
+                            })
+                          }
+                        />
+                        <span>🚽 {C.optWallHungToilet[lang]}</span>
+                      </label>
+                      <label className="reno-checkbox-row">
+                        <input
+                          type="checkbox"
+                          checked={selected.bathOptions?.wetDryShowerCurb !== false}
+                          disabled={locked}
+                          data-testid="cab-bath-curb-toggle"
+                          onChange={(e) =>
+                            updateSelected({
+                              bathOptions: { ...(selected.bathOptions ?? {}), wetDryShowerCurb: e.target.checked },
+                            })
+                          }
+                        />
+                        <span>🚿 {C.optWetDryCurb[lang]}</span>
+                      </label>
+                      <label className="reno-checkbox-row">
+                        <input
+                          type="checkbox"
+                          checked={selected.bathOptions?.underVanityLed !== false}
+                          disabled={locked}
+                          onChange={(e) =>
+                            updateSelected({
+                              bathOptions: { ...(selected.bathOptions ?? {}), underVanityLed: e.target.checked },
+                            })
+                          }
+                        />
+                        <span>💡 {C.optUnderLed[lang]}</span>
+                      </label>
+                      <label className="reno-checkbox-row">
+                        <input
+                          type="checkbox"
+                          checked={selected.bathOptions?.wallDrainCutout !== false}
+                          disabled={locked}
+                          onChange={(e) =>
+                            updateSelected({
+                              bathOptions: { ...(selected.bathOptions ?? {}), wallDrainCutout: e.target.checked },
+                            })
+                          }
+                        />
+                        <span>🔧 {C.optWallDrain[lang]}</span>
+                      </label>
+                    </div>
+                  )}
+
+                  {/* Item #161: Kitchen Base 3D High-Low Step Toggle */}
+                  {selected.kind === "kitchen_base" && (
+                    <label className="reno-checkbox-row">
+                      <input
+                        type="checkbox"
+                        checked={Boolean(selected.highLowStepMm && selected.highLowStepMm >= 40)}
+                        disabled={locked}
+                        data-testid="cab-highlow-toggle"
+                        onChange={(e) => updateSelected({ highLowStepMm: e.target.checked ? 90 : 0 })}
+                      />
+                      <span>📐 {C.optHighLowStep[lang]}</span>
+                    </label>
+                  )}
                 </div>
 
                 <CollapsibleAdvanced title={C.advTitle[lang]}>
@@ -1702,7 +2124,7 @@ export function CabinetStudio({ fp, design, lang, locked, onSave, onPreview, doo
             </div>
           )}
         </>
-      )}
+      ) : null}
     </div>
   );
 }

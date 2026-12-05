@@ -246,7 +246,10 @@ export function computeCabinetCost(
     market.humid &&
     decompositions.some(
       (d) =>
-        (d.spec.kind === "kitchen_base" || d.spec.kind === "kitchen_tall") &&
+        (d.spec.kind === "kitchen_base" ||
+          d.spec.kind === "kitchen_tall" ||
+          d.spec.kind === "balcony_laundry" ||
+          d.spec.kind === "bath_vanity") &&
         (d.spec.material === "mdf_lacquer" || d.spec.material === "enf_particle"),
     )
   ) {

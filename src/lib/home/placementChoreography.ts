@@ -112,11 +112,15 @@ const CATEGORY_ANCHOR_PRIORITY: Record<string, number> = {
 
 const CABINET_KIND_PRIORITY: Record<CabinetKind, number> = {
   tv_wall: 14,
+  sideboard: 16,
   kitchen_base: 18,
   kitchen_wall: 22,
   kitchen_tall: 26,
   wardrobe: 32,
+  bay_window_desk: 34,
   entryway: 38,
+  balcony_laundry: 40,
+  bath_vanity: 42,
 };
 
 const ROOM_KIND_BASE_PRIORITY: Record<RoomKind, number> = {

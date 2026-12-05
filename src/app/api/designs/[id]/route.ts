@@ -30,6 +30,8 @@ import { normNorth } from "@/lib/home/north";
 import { applyFixToPlacements } from "@/lib/home/fixes";
 import { applyFengshuiRemedy } from "@/lib/home/fengshui";
 import { evolveKidsRoomLayout, mergeKidsRoomSettings } from "@/lib/home/kidsRoom";
+import { mergeWholeHomeSafetyState } from "@/lib/home/wholeHomeChildSafety"; // Item #161
+import { mergeAirQualitySettings } from "@/lib/home/airQuality"; // Item #161
 import { mergeConstructionState } from "@/lib/home/constructionTracker";
 import { sanitizeCustomSize, withoutCustomSize } from "@/lib/home/furnitureSizing"; // 家具卖场尺码模拟器
 import { requireUserSession } from "@/lib/auth";
@@ -180,6 +182,16 @@ export async function PATCH(req: Request, ctx: { params: Promise<{ id: string }>
         if (d.awaitingFloorplan) throw new Error("Add a floor plan before configuring a growable kids' room.");
         if (body.kidsRoom === null) delete d.kidsRoom;
         else d.kidsRoom = mergeKidsRoomSettings(d.kidsRoom, body.kidsRoom, designFloorplan(d));
+      }
+      // Item #161: Whole-Home Child Safety checklist & Low-VOC eco-auxiliary material confirmation persistence
+      if (body.wholeHomeSafety !== undefined) {
+        if (body.wholeHomeSafety === null) delete d.wholeHomeSafety;
+        else d.wholeHomeSafety = mergeWholeHomeSafetyState(d.wholeHomeSafety, body.wholeHomeSafety);
+      }
+      // Item #161: Post-completion HCHO / TVOC per-room air quality ledger persistence
+      if (body.airQuality !== undefined) {
+        if (body.airQuality === null) delete d.airQuality;
+        else d.airQuality = mergeAirQualitySettings(d.airQuality, body.airQuality, d.awaitingFloorplan ? undefined : designFloorplan(d));
       }
       // Construction Command Center: Gantt schedule, 7-phase site inspections, expense ledger & material comparisons
       if (body.construction !== undefined) {

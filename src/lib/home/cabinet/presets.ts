@@ -32,6 +32,10 @@ export const CABINET_KIND_LABEL: Record<CabinetKind, I18n> = {
   kitchen_tall: tr("Kitchen tall / appliance cabinet", "厨房高柜 / 电器柜", "廚房高櫃 / 電器櫃", "キッチントール・家電収納"),
   entryway: tr("Entryway shoe & coat cabinet", "玄关鞋柜 / 满墙入户柜", "玄關鞋櫃 / 入戶櫃", "玄関シューズクローク"),
   tv_wall: tr("TV storage wall", "客厅满墙电视柜", "客廳滿牆電視櫃", "壁面テレビ収納ボード"),
+  sideboard: tr("Dining sideboard & water bar", "餐边柜（含水吧台 + 玻璃吊柜）", "餐邊櫃（含水吧台 + 玻璃吊櫃）", "ダイニングボード・水バー"),
+  balcony_laundry: tr("Balcony washer-dryer & housekeeping", "阳台洗烘家政柜（含扫地机基站）", "陽台洗烘家政櫃（含掃地機基站）", "バルコニー洗乾・家事収納"),
+  bath_vanity: tr("Floating bath vanity + mirror cabinet", "浴室悬浮柜 + 镜柜（可配壁挂马桶）", "浴室懸浮櫃 + 鏡櫃（可配壁掛馬桶）", "フロート洗面化粧台＋ミラーキャビネット"),
+  bay_window_desk: tr("Bay-window drawer & study desk", "飘窗抽屉柜 / 书桌一体柜", "飄窗抽屜櫃 / 書桌一體櫃", "出窓引き出し＋一体型デスク"),
 };
 
 export const BOARD_MATERIAL_LABEL: Record<BoardMaterial, I18n> = {
@@ -76,6 +80,11 @@ export const ZONE_KIND_LABEL: Record<ZoneKind, I18n> = {
   shoe_rack: tr("Shoe rack shelves", "鞋柜多层板", "鞋櫃多層板", "シューズ棚"),
   tv_niche: tr("TV recess & console", "电视内嵌区 + 地台抽", "電視內嵌區 + 地台抽", "テレビニッチ＋下台"),
   open_display: tr("Open display niche", "开放展示格", "開放展示格", "オープン飾り棚"),
+  water_bar: tr("Water bar & track socket alcove", "水吧镂空台 + 轨道插座槽", "水吧鏤空台 + 軌道插座槽", "水バー・電源レールニッチ"),
+  washer_dryer_stack: tr("600×650mm stacked washer/dryer bay", "洗烘叠放 600×650 嵌入位", "洗烘疊放 600×650 嵌入位", "洗濯乾燥機ビルトイン枠"),
+  cleaning_tall: tr("Cleaning tall & robot-dock cutout", "家政工具高柜 + 扫地机基站位", "家政工具高櫃 + 掃地機基站位", "掃除用具トール＋ロボット掃除機基地"),
+  vanity_basin: tr("Floating basin & wall-drain cutout", "台下盆 + 墙排下水避让区", "台下盆 + 牆排下水避讓區", "洗面ボウル＋壁排水回避枠"),
+  bay_desk: tr("Cantilevered bay-window desk", "飘窗延伸书桌位", "飄窗延伸書桌位", "出窓一体型デスク部"),
 };
 
 export const BOARD_FORMATS: BoardFormat[] = [
@@ -341,6 +350,149 @@ export const CABINET_PRESETS: CabinetPreset[] = [
         { id: "z1", kind: "open_display", widthRatio: 0.7, shelves: 5 },
         { id: "z2", kind: "tv_niche", widthRatio: 1.8, shelves: 1, drawers: 3, applianceLabel: "tv" },
         { id: "z3", kind: "shelves", widthRatio: 0.8, shelves: 5 },
+      ],
+    },
+  },
+  // Item #161 Wave 3: 4 High-Frequency Living Custom Cabinetry Presets
+  {
+    id: "sideboard_waterbar_1800",
+    kind: "sideboard",
+    label: tr("Dining Sideboard & Water Bar (1.8m)", "餐边柜 + 水吧台/玻璃展示吊柜 (1.8m)", "餐邊櫃 + 水吧台/玻璃展示吊櫃 (1.8m)", "水バー付ダイニングボード (1.8m)"),
+    blurb: tr(
+      "Water-dispenser & coffee alcove + power track slot + tinted glass display uppers + 3 drawers",
+      "管线机/咖啡机镂空水吧台 + 轨道插座槽位 + 极窄玻璃展示吊柜 + 3 抽屉收纳",
+      "管線機/咖啡機鏤空水吧台 + 軌道插座槽位 + 極窄玻璃展示吊櫃 + 3 抽屜收納",
+      "給湯器・コーヒーニッチ＋電源レール＋ガラス吊戸棚＋引出し3段",
+    ),
+    roomKinds: ["dining", "living"],
+    defaults: {
+      presetId: "sideboard_waterbar_1800",
+      kind: "sideboard",
+      widthMm: 1800,
+      heightMm: 2350,
+      depthMm: 400,
+      toeKickMm: 80,
+      carcassThicknessMm: 18,
+      backThicknessMm: 9,
+      doorThicknessMm: 18,
+      material: "enf_particle",
+      doorStyle: "fluted_glass",
+      hardwareTier: "mid_hettich",
+      grainDirection: "vertical",
+      carcassColor: "#e6dbc8",
+      doorColor: "#f4f0e8",
+      interiorLed: true,
+      zones: [
+        { id: "z1", kind: "water_bar", widthRatio: 1.8, shelves: 2, drawers: 3, applianceLabel: "water_bar" },
+        { id: "z2", kind: "shelves", widthRatio: 0.9, shelves: 5 },
+      ],
+    },
+  },
+  {
+    id: "balcony_laundry_1800",
+    kind: "balcony_laundry",
+    label: tr("Balcony Washer-Dryer Housekeeping Unit (1.8m)", "阳台洗烘家政柜 + 扫地机基站位 (1.8m)", "陽台洗烘家政櫃 + 掃地機基站位 (1.8m)", "バルコニー洗乾・家事収納 (1.8m)"),
+    blurb: tr(
+      "600×650mm stacked washer/dryer bay + hand-wash basin + robot-dock cutout + broom tall bay",
+      "洗烘叠放 600×650mm 嵌入机身 + 侧边手洗搓衣台 + 底部扫地机上下水基站镂空 + 清洁高柜",
+      "洗烘疊放 600×650mm 嵌入機身 + 側邊手洗搓衣台 + 底部掃地機上下水基站鏤空 + 清潔高櫃",
+      "洗濯乾燥機縦積み＋手洗いシンク＋ロボット掃除機基地＋掃除用具高台",
+    ),
+    roomKinds: ["balcony", "laundry", "living"],
+    defaults: {
+      presetId: "balcony_laundry_1800",
+      kind: "balcony_laundry",
+      widthMm: 1800,
+      heightMm: 2350,
+      depthMm: 680,
+      toeKickMm: 80,
+      carcassThicknessMm: 18,
+      backThicknessMm: 9,
+      doorThicknessMm: 18,
+      material: "plywood_multi",
+      doorStyle: "pet_skin",
+      hardwareTier: "mid_hettich",
+      grainDirection: "none",
+      carcassColor: "#eae6df",
+      doorColor: "#f3f1ec",
+      zones: [
+        { id: "z1", kind: "washer_dryer_stack", widthRatio: 1.1, shelves: 1, applianceLabel: "washer_dryer" },
+        { id: "z2", kind: "vanity_basin", widthRatio: 1.0, shelves: 2, drawers: 1, applianceLabel: "handwash_sink" },
+        { id: "z3", kind: "cleaning_tall", widthRatio: 0.85, shelves: 3, applianceLabel: "robot_dock" },
+      ],
+    },
+  },
+  {
+    id: "bath_vanity_1000",
+    kind: "bath_vanity",
+    label: tr("Floating Bath Vanity + Mirror Cabinet (1.0m)", "浴室悬浮柜 + 镜柜（含壁挂马桶预览）(1.0m)", "浴室懸浮櫃 + 鏡櫃（含壁掛馬桶預覽）(1.0m)", "フロート洗面台＋ミラーキャビネット (1.0m)"),
+    blurb: tr(
+      "Suspended anti-splash LED vanity + mirror cabinet w/ hairdryer cubby + wall-drain cutout + optional wall-hung toilet",
+      "防潮多层板悬浮浴室柜 + 下沿感应灯带 + 半开放吹风机镜柜 + 墙排避让 + 可勾选壁挂马桶/干湿挡水条",
+      "防潮多層板懸浮浴室櫃 + 下沿感應燈帶 + 半開放風筒鏡櫃 + 牆排避讓 + 可勾選壁掛馬桶/乾濕擋水條",
+      "耐湿フロート洗面台＋下端LED＋ドライヤー棚ミラー＋壁掛けトイレ対応",
+    ),
+    roomKinds: ["bathroom"],
+    defaults: {
+      presetId: "bath_vanity_1000",
+      kind: "bath_vanity",
+      widthMm: 1000,
+      heightMm: 520,
+      depthMm: 500,
+      toeKickMm: 0,
+      carcassThicknessMm: 18,
+      backThicknessMm: 9,
+      doorThicknessMm: 18,
+      material: "plywood_multi",
+      doorStyle: "pet_skin",
+      hardwareTier: "mid_hettich",
+      grainDirection: "none",
+      carcassColor: "#e6e2da",
+      doorColor: "#d9e0dc",
+      interiorLed: true,
+      bathOptions: {
+        wallHungToilet: true,
+        wetDryShowerCurb: true,
+        underVanityLed: true,
+        wallDrainCutout: true,
+      },
+      zones: [
+        { id: "z1", kind: "vanity_basin", widthRatio: 1.4, shelves: 1, drawers: 2, applianceLabel: "basin" },
+        { id: "z2", kind: "open_display", widthRatio: 0.6, shelves: 2, applianceLabel: "hairdryer" },
+      ],
+    },
+  },
+  {
+    id: "bay_window_desk_1800",
+    kind: "bay_window_desk",
+    label: tr("Bay-Window Drawer & Study Desk (1.8m)", "飘窗抽屉柜 / 书桌一体柜 (1.8m)", "飄窗抽屜櫃 / 書桌一體櫃 (1.8m)", "出窓引き出し＋一体型書斎デスク (1.8m)"),
+    blurb: tr(
+      "Low bay-window storage drawers + cantilevered writing desk + side open bookshelf for bedroom/study/living",
+      "飘窗矮抽屉储物 + 延伸防碰腿书桌台面 + 侧边绘本/书架格，适配卧室/书房/客厅/阳台",
+      "飄窗矮抽屜儲物 + 延伸防撞腳書桌台面 + 側邊繪本/書架格，適配睡房/書房/客廳/陽台",
+      "出窓下引き出し収納＋一体型デスク＋本棚オープン収納（寝室・書斎向け）",
+    ),
+    roomKinds: ["bedroom", "study", "living", "balcony", "dining"],
+    defaults: {
+      presetId: "bay_window_desk_1800",
+      kind: "bay_window_desk",
+      widthMm: 1800,
+      heightMm: 750,
+      depthMm: 550,
+      toeKickMm: 60,
+      carcassThicknessMm: 18,
+      backThicknessMm: 9,
+      doorThicknessMm: 18,
+      material: "enf_particle",
+      doorStyle: "flat_matte",
+      hardwareTier: "domestic_dtc",
+      grainDirection: "horizontal",
+      carcassColor: "#e3d3bc",
+      doorColor: "#f3efe6",
+      zones: [
+        { id: "z1", kind: "drawers", widthRatio: 1.2, shelves: 0, drawers: 3 },
+        { id: "z2", kind: "bay_desk", widthRatio: 1.3, shelves: 1, drawers: 1, applianceLabel: "desk" },
+        { id: "z3", kind: "open_display", widthRatio: 0.6, shelves: 3 },
       ],
     },
   },
@@ -669,8 +821,9 @@ export function placeCabinetOnBestWall(
   if (room.kind === "void" || room.kind === "stairwell") return null;
   const poly = room.polygon;
   const depthM = opts.depthMm / 1000;
-  const elevationM = opts.elevationM ?? (opts.kind === "kitchen_wall" ? 1.48 : 0);
-  const minWidthMm = Math.max(600, opts.minWidthMm ?? 800);
+  const elevationM =
+    opts.elevationM ?? (opts.kind === "kitchen_wall" ? 1.48 : opts.kind === "bath_vanity" ? 0.3 : 0);
+  const minWidthMm = Math.max(500, opts.minWidthMm ?? (opts.kind === "bath_vanity" ? 700 : 800));
   const minSpanM = minWidthMm / 1000;
   const targetLevel = opts.levelIndex ?? 0;
   const blockedPolys = opts.blockedPolygons ?? (opts.levels ? getBlockedFloorPolygonsForLevel(opts.levels, targetLevel) : []);
@@ -766,8 +919,9 @@ export function placeCabinetOnBestWall(
         if (!fit) continue;
 
         let score = fit.widthMm / 1000;
-        // Tall cabinets (wardrobe, tv_wall, kitchen_tall, entryway) strongly avoid blocking the window wall
-        if (hasWindow && opts.kind !== "kitchen_base") score -= 3.2;
+        // Tall cabinets strongly avoid blocking the window wall; bay_window_desk PREFERS the window wall!
+        if (hasWindow && opts.kind === "bay_window_desk") score += 2.6;
+        else if (hasWindow && opts.kind !== "kitchen_base" && opts.kind !== "bath_vanity") score -= 3.2;
 
         if (opts.kind === "tv_wall" && sofa && sofaFront) {
           const dot = inward.x * sofaFront.x + inward.z * sofaFront.z;
@@ -1047,6 +1201,22 @@ function sanitizeCabinetSpec(raw: unknown, idx: number, validRooms?: Set<string>
     }
   }
   const interiorLed = typeof o.interiorLed === "boolean" ? o.interiorLed : undefined;
+  let bathOptions: CabinetSpec["bathOptions"];
+  if (o.bathOptions && typeof o.bathOptions === "object" && !Array.isArray(o.bathOptions)) {
+    const bo = o.bathOptions as Record<string, unknown>;
+    bathOptions = {
+      ...(typeof bo.wallHungToilet === "boolean" ? { wallHungToilet: bo.wallHungToilet } : {}),
+      ...(typeof bo.wetDryShowerCurb === "boolean" ? { wetDryShowerCurb: bo.wetDryShowerCurb } : {}),
+      ...(typeof bo.underVanityLed === "boolean" ? { underVanityLed: bo.underVanityLed } : {}),
+      ...(typeof bo.wallDrainCutout === "boolean" ? { wallDrainCutout: bo.wallDrainCutout } : {}),
+    };
+  } else if (kind === "bath_vanity" && base.bathOptions) {
+    bathOptions = { ...base.bathOptions };
+  }
+  const highLowStepMm =
+    typeof o.highLowStepMm === "number" && Number.isFinite(o.highLowStepMm)
+      ? Math.round(clamp(o.highLowStepMm, 0, 140))
+      : undefined;
   const levelIndex =
     typeof o.levelIndex === "number" && Number.isFinite(o.levelIndex)
       ? Math.round(clamp(o.levelIndex, -2, 5))
@@ -1078,6 +1248,8 @@ function sanitizeCabinetSpec(raw: unknown, idx: number, validRooms?: Set<string>
     ...(cornerWingSide ? { cornerWingSide } : {}),
     ...(beamNotchMm ? { beamNotchMm } : {}),
     ...(interiorLed !== undefined ? { interiorLed } : {}),
+    ...(bathOptions ? { bathOptions } : {}),
+    ...(highLowStepMm !== undefined ? { highLowStepMm } : {}),
   };
 }
 
@@ -1108,10 +1280,16 @@ export function mergeCabinetSettings(
       ? o.boardFormatId
       : (existing?.boardFormatId ?? "std_1220x2440");
 
+  const kitchenChefHeightCm =
+    typeof o.kitchenChefHeightCm === "number" && Number.isFinite(o.kitchenChefHeightCm)
+      ? Math.round(clamp(o.kitchenChefHeightCm, 140, 205))
+      : existing?.kitchenChefHeightCm;
+
   return {
     items,
     boardFormatId,
     kerfMm: numVal(o.kerfMm, existing?.kerfMm ?? 3, 0, 8),
     minOffcutMm: numVal(o.minOffcutMm, existing?.minOffcutMm ?? 150, 50, 600),
+    ...(kitchenChefHeightCm !== undefined ? { kitchenChefHeightCm } : {}),
   };
 }

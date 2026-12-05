@@ -126,7 +126,7 @@ export function decomposeCabinet(spec: CabinetSpec): CabinetDecomposition {
   const T = spec.carcassThicknessMm;
   const BT = spec.backThicknessMm;
   const DT = spec.doorThicknessMm;
-  const kick = spec.kind === "kitchen_wall" ? 0 : spec.toeKickMm;
+  const kick = spec.kind === "kitchen_wall" || spec.kind === "bath_vanity" ? 0 : spec.toeKickMm;
 
   // Carcass body sits behind hinged/sliding doors (doors overlay front edge by DT)
   const isSliding = spec.doorStyle === "sliding";
@@ -200,8 +200,8 @@ export function decomposeCabinet(spec: CabinetSpec): CabinetDecomposition {
   const carcassFrontZ = carcassCenterZ + carcassDepth / 2;
   const carcassBackZ = carcassCenterZ - carcassDepth / 2;
 
-  // 1. Left & Right side panels (full height H for wardrobes/tall/entryway/tv_wall, boxHeight for kitchen_wall)
-  const sideH = spec.kind === "kitchen_wall" ? boxHeight : H;
+  // 1. Left & Right side panels (full height H for wardrobes/tall/entryway/tv_wall, boxHeight for kitchen_wall/bath_vanity)
+  const sideH = spec.kind === "kitchen_wall" || spec.kind === "bath_vanity" ? boxHeight : H;
   addPanel({
     role: "side",
     label: tr("Side panel (L/R)", "左右侧板", "左右側板", "側板（左右）"),
@@ -426,8 +426,17 @@ export function decomposeCabinet(spec: CabinetSpec): CabinetDecomposition {
 
     // Drawers in this zone
     const drawerCount = zone.drawers ?? (zone.kind === "drawers" ? 3 : 0);
-    const drawerH = spec.kind === "kitchen_base" ? Math.round((innerH - 20) / Math.max(1, drawerCount)) : 185;
-    const drawerZoneH = drawerCount > 0 ? Math.min(innerH * 0.55, drawerCount * drawerH) : 0;
+    const drawerH =
+      spec.kind === "kitchen_base" || spec.kind === "bath_vanity" || spec.kind === "bay_window_desk"
+        ? Math.round((innerH - 20) / Math.max(1, drawerCount))
+        : 185;
+    const drawerZoneH =
+      drawerCount > 0
+        ? Math.min(
+            spec.kind === "bath_vanity" || spec.kind === "bay_window_desk" ? innerH * 0.88 : innerH * 0.55,
+            drawerCount * drawerH,
+          )
+        : 0;
     const effectiveDrawerH = drawerCount > 0 ? Math.max(110, Math.round(drawerZoneH / drawerCount)) : 0;
 
     if (drawerCount > 0) {
@@ -496,14 +505,22 @@ export function decomposeCabinet(spec: CabinetSpec): CabinetDecomposition {
         qty: drawerCount,
       });
 
-      // 3D meshes for drawer fronts (visible for kitchen_base, tv_niche, or open cabinets)
+      // 3D meshes for drawer fronts (visible for kitchen_base, bath_vanity, bay_window_desk, tv_niche, water_bar, or open cabinets)
+      const drawerExposed =
+        spec.doorStyle === "open" ||
+        spec.kind === "kitchen_base" ||
+        spec.kind === "bath_vanity" ||
+        spec.kind === "bay_window_desk" ||
+        zone.kind === "tv_niche" ||
+        zone.kind === "water_bar" ||
+        zone.kind === "vanity_basin";
       for (let di = 0; di < drawerCount; di++) {
         const dy = boxBottomY + T + effectiveDrawerH * (di + 0.5);
         addMesh({
           role: "drawer_front",
           cx: toM(bayCenterX),
           cy: toM(dy),
-          cz: toM(carcassFrontZ - (spec.doorStyle === "open" || spec.kind === "kitchen_base" || zone.kind === "tv_niche" ? 0 : 28)),
+          cz: toM(carcassFrontZ - (drawerExposed ? 0 : 28)),
           sx: toM(bayW - DRAWER_FRONT_GAP_MM),
           sy: toM(effectiveDrawerH - DRAWER_FRONT_GAP_MM),
           sz: toM(DT),
@@ -512,7 +529,7 @@ export function decomposeCabinet(spec: CabinetSpec): CabinetDecomposition {
           anim: { kind: "drawer", slideAxis: "z", slideDist: r3(Math.min(0.36, toM(boxD) * 0.65)) }, // Stage 11
         });
       }
-      if (spec.kind === "kitchen_base" || zone.kind === "tv_niche" || spec.doorStyle === "open") {
+      if (drawerExposed) {
         totalHandles += drawerCount;
       }
     }
@@ -597,12 +614,17 @@ export function decomposeCabinet(spec: CabinetSpec): CabinetDecomposition {
       }
     }
 
-    // Hinged doors per bay (skipped for sliding, open, open_display, tv_niche, appliance_bay, or drawer-only kitchen_base)
+    // Hinged doors per bay (skipped for sliding, open, open_display, tv_niche, water_bar alcove, washer_dryer_stack, bay_desk, or exposed-drawer bases)
     const bayHasHingedDoors =
       !isSliding &&
       spec.doorStyle !== "open" &&
       zone.kind !== "open_display" &&
       zone.kind !== "tv_niche" &&
+      zone.kind !== "water_bar" &&
+      zone.kind !== "washer_dryer_stack" &&
+      zone.kind !== "bay_desk" &&
+      !(spec.kind === "bath_vanity" && zone.kind === "vanity_basin" && drawerCount > 0) &&
+      !(spec.kind === "bay_window_desk" && zone.kind === "drawers") &&
       !(spec.kind === "kitchen_base" && zone.kind === "drawers");
 
     if (bayHasHingedDoors) {
@@ -770,10 +792,10 @@ export function decomposeCabinet(spec: CabinetSpec): CabinetDecomposition {
   const camQty = 8 + dividerCount * 6 + (kick > 0 ? 4 : 0) + (adv.hardwareCounts.cam_connector ?? 0);
   pushHw("cam_connector", camQty);
 
-  if (spec.kind === "kitchen_base" || spec.kind === "kitchen_tall") {
+  if (spec.kind === "kitchen_base" || spec.kind === "kitchen_tall" || spec.kind === "balcony_laundry") {
     pushHw("adjustable_foot", Math.max(4, Math.ceil(W / 600) * 2));
   }
-  if (H >= 1200 && spec.kind !== "kitchen_wall") {
+  if ((H >= 1200 && spec.kind !== "kitchen_wall") || spec.kind === "bath_vanity") {
     pushHw("anti_tip_bracket", Math.max(2, Math.ceil(W / 1200)));
   }
   // Stage 11: advanced hardware entries

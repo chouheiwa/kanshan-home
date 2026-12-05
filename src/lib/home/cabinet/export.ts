@@ -35,6 +35,9 @@ const MEP_CUTOUT_CABINET_KINDS = new Set<CabinetSpec["kind"]>([
   "kitchen_tall",
   "tv_wall",
   "wardrobe",
+  "sideboard",
+  "balcony_laundry",
+  "bath_vanity",
 ]);
 
 const MEP_KIND_ZH: Record<string, string> = {

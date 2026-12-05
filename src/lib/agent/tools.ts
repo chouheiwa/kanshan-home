@@ -86,6 +86,10 @@ import {
   type KidsStyleKey,
   type KidsThemeId,
 } from "../home/kidsRoom";
+import { auditKitchenBathLanding } from "../home/kitchenBathAudit"; // Item #161
+import { auditWholeHomeStorage } from "../home/storageAudit"; // Item #161
+import { auditWholeHomeChildSafety } from "../home/wholeHomeChildSafety"; // Item #161
+import { buildDemoAirQualitySettings, summarizeAirQuality } from "../home/airQuality"; // Item #161
 import {
   DOOR_JOINTS,
   FLOOR_PRESETS,
@@ -740,6 +744,37 @@ export const TOOL_DEFS: ToolDef[] = [
       },
     },
   },
+  {
+    type: "function",
+    function: {
+      name: "audit_storage_and_kitchen_bath",
+      description:
+        "Audit whole-home effective storage volume (m³) & net-floor-area storage ratio (%) against the 12% golden benchmark (by entryway shoes, wardrobe/bedding, dining/kitchen, kids books/toys, laundry/housekeeping) with one-click cabinet recommendations (sideboard, balcony_laundry, bath_vanity, bay_window_desk), AND run ergonomic high-low kitchen countertop height calculation (based on cook height cm) plus 7 kitchen/bath/balcony anti-pitfall checks (integral arc backsplash, under-sink foil/leak drain, check valve, zero-built-in fridge/oven vents, 600x650 washer-dryer stack, floating vanity & wall-hung toilet).",
+      parameters: {
+        type: "object",
+        properties: {
+          chef_height_cm: { type: "number", description: "Primary cook height in cm (140-205, default 165)" },
+          adults: { type: "number", description: "Optional override for number of adults" },
+          kids: { type: "number", description: "Optional override for number of kids" },
+          shoe_pairs: { type: "number", description: "Optional override for total shoe pairs" },
+          bedding_sets: { type: "number", description: "Optional override for seasonal bedding sets" },
+          kids_toy_bins: { type: "number", description: "Optional override for kids' books & toy bins" },
+        },
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "audit_whole_home_child_safety_and_air",
+      description:
+        "Run the 6-item whole-home child safety 3D audit (high-rise window restrictors, interior door anti-pinch strips & magnetic stoppers, living/dining sharp corner guards & drawer locks, bathroom R10 anti-slip & 38°C thermostatic shower, kitchen child gate & hob child-lock, and 5-item low-VOC eco-auxiliary material checklist) AND evaluate post-completion indoor air quality (HCHO / TVOC) per room against GB/T 18883-2022 (<=0.08 mg/m³) & strict kids-family target (<=0.05 mg/m³).",
+      parameters: {
+        type: "object",
+        properties: {},
+      },
+    },
+  },
 ];
 
 const CORE_TOOL_NAMES = new Set([
@@ -829,8 +864,12 @@ const CONTEXTUAL_TOOL_GROUPS: Array<{
     tools: ["check_fengshui", "apply_fengshui_remedy"],
   },
   {
-    pattern: /儿童房|兒童房|成长|成長|学龄前|學齡前|小学|小學|青少年|宝宝|寶寶|有娃|孩子|护眼|護眼|防倾倒|防傾倒|绘本|繪本|爬行垫|爬行墊|鼠尾草|杏粉|雾霾蓝|霧霾藍|kids room|kid's room|nursery|children/i,
-    tools: ["configure_kids_room", "check_kids_room_safety"],
+    pattern: /儿童房|兒童房|成长|成長|学龄前|學齡前|小学|小學|青少年|宝宝|寶寶|有娃|孩子|护眼|護眼|防倾倒|防傾倒|绘本|繪本|爬行垫|爬行墊|鼠尾草|杏粉|雾霾蓝|霧霾藍|适娃|適娃|防撞|防夹手|限位器|甲醛|空气|空氣|通风|通風|环保|環保|tvoc|hcho|cma|kids room|kid's room|nursery|children|childproof|formaldehyde|air quality/i,
+    tools: ["configure_kids_room", "check_kids_room_safety", "audit_whole_home_child_safety_and_air"],
+  },
+  {
+    pattern: /收纳|收納|储物|儲物|储物率|儲物率|容积|容積|餐边柜|餐邊櫃|水吧|阳台柜|陽台櫃|家政柜|家政櫃|洗烘|浴室柜|浴室櫃|镜柜|鏡櫃|壁挂马桶|壁掛馬桶|飘窗|飄窗|高低台|台面|挡水条|止逆阀|散热缝|storage|sideboard|laundry|vanity|bay window|countertop|ergonomic/i,
+    tools: ["audit_storage_and_kitchen_bath", "add_cabinet", "get_cabinet_bom"],
   },
 ];
 
@@ -2754,6 +2793,138 @@ export async function runTool(name: string, args: Record<string, unknown>, ctx: 
             explain: r.explain.map((e) => e.en),
           })),
           explain: spatial.explain.map((e) => e.en),
+        },
+      };
+    }
+    case "audit_storage_and_kitchen_bath": {
+      if (!fp) return { ok: false, summary: "needs a floor plan", data: { error: "Upload a floor plan first." } };
+      const chefHeightCm = typeof args.chef_height_cm === "number" && Number.isFinite(args.chef_height_cm)
+        ? args.chef_height_cm
+        : (d.cabinets?.kitchenChefHeightCm ?? 165);
+      const storage = auditWholeHomeStorage({
+        fp,
+        cabinets: d.cabinets,
+        placements: d.placements,
+        household: d.household,
+        profileOverrides: {
+          ...(typeof args.adults === "number" ? { adults: args.adults } : {}),
+          ...(typeof args.kids === "number" ? { kids: args.kids } : {}),
+          ...(typeof args.shoe_pairs === "number" ? { shoePairs: args.shoe_pairs } : {}),
+          ...(typeof args.bedding_sets === "number" ? { seasonalBeddingSets: args.bedding_sets } : {}),
+          ...(typeof args.kids_toy_bins === "number" ? { kidsBooksToyBins: args.kids_toy_bins } : {}),
+        },
+      });
+      const kb = auditKitchenBathLanding({
+        fp,
+        cabinets: d.cabinets,
+        electric: d.electric,
+        placements: d.placements,
+        chefHeightCm,
+        climateZone: d.climateZone,
+      });
+      return {
+        ok: true,
+        summary: `storage ${storage.totalEffectiveVolumeM3} m³ (${storage.storageRatioPct}% vs 12% target) · kitchen ${kb.ergonomics.prepSinkRecommendedCm}/${kb.ergonomics.hobRecommendedCm} cm · ${kb.score}/100`,
+        data: {
+          storage: {
+            usable_area_m2: storage.usableAreaM2,
+            effective_volume_m3: storage.totalEffectiveVolumeM3,
+            required_volume_m3: storage.totalRequiredVolumeM3,
+            storage_ratio_pct: storage.storageRatioPct,
+            golden_target_pct: storage.goldenTargetPct,
+            meets_golden_ratio: storage.meetsGoldenRatio,
+            grade: storage.gradeLabel[d.lang],
+            categories: storage.categories.map((c) => ({
+              id: c.id,
+              label: c.label[d.lang],
+              current_m3: c.currentM3,
+              required_m3: c.requiredM3,
+              pct: c.pct,
+              status: c.status,
+              recommended_preset_id: c.recommendedPresetId,
+            })),
+          },
+          kitchen_ergonomics: {
+            chef_height_cm: kb.ergonomics.chefHeightCm,
+            prep_sink_cm: kb.ergonomics.prepSinkRecommendedCm,
+            prep_sink_range_cm: [kb.ergonomics.prepSinkMinCm, kb.ergonomics.prepSinkMaxCm],
+            hob_cm: kb.ergonomics.hobRecommendedCm,
+            step_diff_cm: kb.ergonomics.stepDiffCm,
+            wall_cabinet_bottom_cm: kb.ergonomics.wallCabinetBottomCm,
+            explanation: kb.ergonomics.explanation[d.lang],
+          },
+          kitchen_bath_audit: {
+            score: kb.score,
+            counts: kb.counts,
+            checks: kb.checks.map((c) => ({
+              id: c.id,
+              space: c.space,
+              room: c.roomName[d.lang],
+              status: c.status,
+              title: c.title[d.lang],
+              summary: c.summary[d.lang],
+              standard_ref: c.standardRef,
+            })),
+          },
+        },
+        artifact: chatArtifact(d, "cabinets"),
+      };
+    }
+    case "audit_whole_home_child_safety_and_air": {
+      if (!fp) return { ok: false, summary: "needs a floor plan", data: { error: "Upload a floor plan first." } };
+      const safety = auditWholeHomeChildSafety({
+        fp,
+        placements: d.placements,
+        cabinets: d.cabinets,
+        tiling: d.tiling,
+        state: d.wholeHomeSafety,
+      });
+      const airSettings = d.airQuality?.records?.length ? d.airQuality : buildDemoAirQualitySettings(fp);
+      const air = summarizeAirQuality(fp, airSettings);
+      return {
+        ok: true,
+        summary: `child safety ${safety.score}/100 (${safety.ecoCheckedCount}/${safety.ecoTotalCount} eco) · air ${air.moveInReady ? "ready" : air.overallStatus} (max HCHO ${air.maxHchoMgM3 ?? "n/a"} mg/m³)`,
+        data: {
+          whole_home_child_safety: {
+            score: safety.score,
+            eco_material_score: safety.ecoMaterialScore,
+            eco_checked: `${safety.ecoCheckedCount}/${safety.ecoTotalCount}`,
+            grade: safety.gradeLabel[d.lang],
+            counts: safety.counts,
+            estimated_kit_cny: safety.totalEstimatedCny,
+            checks: safety.checks.map((c) => ({
+              id: c.id,
+              room: c.roomName[d.lang],
+              status: c.status,
+              title: c.title[d.lang],
+              summary: c.summary[d.lang],
+              standard_ref: c.standardRef,
+              item_count: c.itemCount,
+            })),
+          },
+          air_quality: {
+            standard: "GB/T 18883-2022 (HCHO <= 0.08, Kids <= 0.05; TVOC <= 0.60 mg/m³)",
+            using_demo_sample: !d.airQuality?.records?.length,
+            move_in_ready: air.moveInReady,
+            overall_status: air.overallStatus,
+            overall_label: air.overallLabel[d.lang],
+            pass_rooms: air.passRooms,
+            caution_rooms: air.cautionRooms,
+            fail_rooms: air.failRooms,
+            untested_rooms: air.untestedRooms,
+            max_hcho_mg_m3: air.maxHchoMgM3,
+            max_tvoc_mg_m3: air.maxTvocMgM3,
+            estimated_extra_vent_days: air.estimatedExtraVentDays,
+            rooms: air.rooms.map((r) => ({
+              room_id: r.roomId,
+              room: r.roomName[d.lang],
+              status: r.status,
+              hcho_mg_m3: r.latest?.hchoMgM3 ?? null,
+              tvoc_mg_m3: r.latest?.tvocMgM3 ?? null,
+              sealed_12h: r.latest?.sealed12h ?? null,
+              date: r.latest?.date ?? null,
+            })),
+          },
         },
       };
     }

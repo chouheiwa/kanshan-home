@@ -255,6 +255,404 @@ const KitchenBaseFixtures = memo(function KitchenBaseFixtures({ spec }: { spec: 
           </mesh>
         </group>
       )}
+
+      {/* Item #161: Optional golden high-low countertop visual raised deck on the prep/sink half */}
+      {spec.highLowStepMm && spec.highLowStepMm >= 40 && showBoth && (
+        <mesh position={[-w * 0.22, topY + (spec.highLowStepMm / 2000), 0.008]} castShadow receiveShadow>
+          <boxGeometry args={[w * 0.56, spec.highLowStepMm / 1000, d + 0.022]} />
+          <meshStandardMaterial color="#f5f2ec" roughness={0.2} metalness={0.04} />
+        </mesh>
+      )}
+    </group>
+  );
+});
+
+/** Item #161: Dining Sideboard — water bar countertop, recessed power track rail, instant hot water dispenser, espresso machine & upper tinted-glass display cabinets. */
+const SideboardFixtures = memo(function SideboardFixtures({ spec }: { spec: CabinetSpec }) {
+  const w = spec.widthMm / 1000;
+  const h = spec.heightMm / 1000;
+  const d = spec.depthMm / 1000;
+  if (w < 0.8 || h < 1.5) return null;
+
+  const counterY = Math.min(0.88, h * 0.42);
+  const alcoveTopY = Math.min(1.48, h * 0.68);
+  const zones = spec.zones?.length ? spec.zones : [];
+  const totalRatio = zones.reduce((s, z) => s + (z.widthRatio || 1), 0) || 1;
+  let wbX = -w * 0.15;
+  let wbW = w * 0.62;
+  let cursor = -w / 2;
+  for (const z of zones) {
+    const zw = (w * (z.widthRatio || 1)) / totalRatio;
+    if (z.kind === "water_bar") {
+      wbX = cursor + zw / 2;
+      wbW = zw;
+      break;
+    }
+    cursor += zw;
+  }
+  const usableW = Math.max(0.55, wbW - 0.06);
+
+  return (
+    <group name={`sideboard-fixtures-${spec.id}`}>
+      {/* Sintered stone water-bar countertop */}
+      <mesh position={[wbX, counterY, 0.01]} castShadow receiveShadow>
+        <boxGeometry args={[usableW, 0.028, d + 0.015]} />
+        <meshStandardMaterial color="#f1ede6" roughness={0.22} metalness={0.05} />
+      </mesh>
+      {/* Warm wood slatted back panel inside water-bar alcove */}
+      <mesh position={[wbX, (counterY + alcoveTopY) / 2, -d / 2 + 0.032]} receiveShadow>
+        <boxGeometry args={[usableW - 0.02, alcoveTopY - counterY - 0.03, 0.016]} />
+        <meshStandardMaterial color="#c9a87c" roughness={0.62} />
+      </mesh>
+      {/* Matte-black recessed power track rail (轨道插座) + 3 round adapter pucks */}
+      <group position={[wbX, counterY + 0.17, -d / 2 + 0.048]}>
+        <mesh castShadow>
+          <boxGeometry args={[Math.min(usableW * 0.72, 0.65), 0.058, 0.02]} />
+          <meshStandardMaterial color="#23262b" roughness={0.35} metalness={0.65} />
+        </mesh>
+        {[-0.18, 0, 0.18].map((px, i) => (
+          <mesh key={i} position={[px * Math.min(1, usableW / 0.8), 0, 0.014]} rotation={[Math.PI / 2, 0, 0]}>
+            <cylinderGeometry args={[0.022, 0.022, 0.016, 16]} />
+            <meshStandardMaterial color="#383c44" metalness={0.75} roughness={0.28} />
+          </mesh>
+        ))}
+      </group>
+      {/* Wall-mounted instant-hot water dispenser (管线机) */}
+      <group position={[wbX - usableW * 0.25, counterY + 0.28, -d / 2 + 0.085]}>
+        <mesh castShadow>
+          <boxGeometry args={[0.17, 0.29, 0.095]} />
+          <meshStandardMaterial color="#f6f7f9" roughness={0.2} metalness={0.08} />
+        </mesh>
+        <mesh position={[0, 0.05, 0.049]}>
+          <boxGeometry args={[0.11, 0.06, 0.004]} />
+          <meshStandardMaterial color="#181b20" emissive="#38bdf8" emissiveIntensity={0.35} roughness={0.12} />
+        </mesh>
+      </group>
+      {/* Compact espresso coffee machine (咖啡机) + ceramic cup */}
+      <group position={[wbX + usableW * 0.22, counterY + 0.014, 0.02]}>
+        <mesh position={[0, 0.14, -0.02]} castShadow>
+          <boxGeometry args={[0.21, 0.28, 0.24]} />
+          <meshStandardMaterial color="#2f3237" roughness={0.32} metalness={0.48} />
+        </mesh>
+        <mesh position={[0, 0.21, 0.1]} castShadow>
+          <boxGeometry args={[0.09, 0.05, 0.05]} />
+          <meshStandardMaterial color="#c8ccd2" metalness={0.85} roughness={0.22} />
+        </mesh>
+        <mesh position={[0, 0.04, 0.08]} castShadow>
+          <cylinderGeometry args={[0.028, 0.024, 0.065, 14]} />
+          <meshStandardMaterial color="#ede8df" roughness={0.35} />
+        </mesh>
+      </group>
+      {/* Warm under-upper-cabinet LED task strip */}
+      <mesh position={[wbX, alcoveTopY - 0.014, -d / 2 + 0.08]}>
+        <boxGeometry args={[usableW - 0.06, 0.012, 0.022]} />
+        <meshStandardMaterial color="#fff3d6" emissive="#fde047" emissiveIntensity={1.55} />
+      </mesh>
+      {/* Upper narrow-frame tinted glass display doors (玻璃展示吊柜) */}
+      {h - alcoveTopY > 0.45 && (
+        <group position={[wbX, (alcoveTopY + h - 0.02) / 2, d / 2 - 0.012]}>
+          <mesh>
+            <boxGeometry args={[usableW - 0.02, h - alcoveTopY - 0.06, 0.014]} />
+            <meshStandardMaterial color="#b49a78" transparent opacity={0.38} roughness={0.14} metalness={0.18} />
+          </mesh>
+          {/* Slim dark aluminum frame bars */}
+          {[-usableW / 2 + 0.015, 0, usableW / 2 - 0.015].map((fx, i) => (
+            <mesh key={i} position={[fx, 0, 0.004]}>
+              <boxGeometry args={[0.018, h - alcoveTopY - 0.05, 0.018]} />
+              <meshStandardMaterial color="#2a2d32" metalness={0.78} roughness={0.3} />
+            </mesh>
+          ))}
+        </group>
+      )}
+    </group>
+  );
+});
+
+/** Item #161: Balcony Laundry Housekeeping Unit — 600×650mm stacked washer/dryer, hand-wash sink, bottom robot vacuum auto-wash dock & tall broom bay. */
+const BalconyLaundryFixtures = memo(function BalconyLaundryFixtures({ spec }: { spec: CabinetSpec }) {
+  const w = spec.widthMm / 1000;
+  const h = spec.heightMm / 1000;
+  const d = spec.depthMm / 1000;
+  if (w < 0.9 || d < 0.45) return null;
+
+  const zones = spec.zones?.length ? spec.zones : [];
+  const totalRatio = zones.reduce((s, z) => s + (z.widthRatio || 1), 0) || 1;
+  let stackX = -w * 0.3;
+  let stackW = Math.min(0.64, w * 0.36);
+  let sinkX = 0;
+  let sinkW = Math.min(0.62, w * 0.34);
+  let dockX = w * 0.32;
+  let dockW = Math.min(0.5, w * 0.28);
+  let cursor = -w / 2;
+  for (const z of zones) {
+    const zw = (w * (z.widthRatio || 1)) / totalRatio;
+    const zcx = cursor + zw / 2;
+    if (z.kind === "washer_dryer_stack") {
+      stackX = zcx;
+      stackW = Math.min(0.62, zw - 0.03);
+    } else if (z.kind === "vanity_basin") {
+      sinkX = zcx;
+      sinkW = zw - 0.03;
+    } else if (z.kind === "cleaning_tall") {
+      dockX = zcx;
+      dockW = zw - 0.03;
+    }
+    cursor += zw;
+  }
+
+  const machineD = Math.min(0.62, d - 0.04);
+  const machineZ = d / 2 - machineD / 2 - 0.01;
+
+  return (
+    <group name={`balcony-laundry-fixtures-${spec.id}`}>
+      {/* Stacked 600×650mm Front-Load Washer (bottom) + Heat-Pump Dryer (top) */}
+      <group position={[stackX, 0, machineZ]}>
+        {[0.44, 1.32].map((my, idx) => (
+          <group key={idx} position={[0, my, 0]}>
+            <mesh castShadow receiveShadow>
+              <boxGeometry args={[stackW, 0.83, machineD]} />
+              <meshStandardMaterial color={idx === 0 ? "#f2f4f7" : "#eef1f5"} roughness={0.28} metalness={0.12} />
+            </mesh>
+            {/* Dark tinted circular porthole drum door */}
+            <mesh position={[0, -0.04, machineD / 2 + 0.008]} rotation={[Math.PI / 2, 0, 0]}>
+              <cylinderGeometry args={[stackW * 0.34, stackW * 0.34, 0.024, 24]} />
+              <meshStandardMaterial color="#1f242c" roughness={0.12} metalness={0.35} />
+            </mesh>
+            {/* Chrome drum bezel ring */}
+            <mesh position={[0, -0.04, machineD / 2 + 0.022]}>
+              <ringGeometry args={[stackW * 0.31, stackW * 0.35, 24]} />
+              <meshStandardMaterial color="#cfd5dc" metalness={0.85} roughness={0.2} />
+            </mesh>
+            {/* Upper control panel fascia */}
+            <mesh position={[0, 0.31, machineD / 2 + 0.004]}>
+              <boxGeometry args={[stackW * 0.88, 0.11, 0.01]} />
+              <meshStandardMaterial color="#252930" roughness={0.25} />
+            </mesh>
+          </group>
+        ))}
+        {/* Pull-out laundry folding tray between washer & dryer */}
+        <mesh position={[0, 0.88, 0.02]} castShadow>
+          <boxGeometry args={[stackW, 0.028, machineD]} />
+          <meshStandardMaterial color="#d8c3a5" roughness={0.55} />
+        </mesh>
+      </group>
+
+      {/* Side hand-wash laundry sink (手洗搓衣台) + high-arc faucet */}
+      {w >= 1.2 && (
+        <group position={[sinkX, 0.88, 0]}>
+          <mesh castShadow receiveShadow>
+            <boxGeometry args={[sinkW, 0.032, d + 0.015]} />
+            <meshStandardMaterial color="#f5f3ef" roughness={0.2} />
+          </mesh>
+          <mesh position={[0, 0.018, 0.02]}>
+            <boxGeometry args={[sinkW * 0.78, 0.008, d * 0.62]} />
+            <meshStandardMaterial color="#d9dee4" roughness={0.32} />
+          </mesh>
+          {/* High-arc chrome laundry faucet */}
+          <mesh position={[0, 0.14, -d * 0.28]} castShadow>
+            <cylinderGeometry args={[0.012, 0.014, 0.24, 12]} />
+            <meshStandardMaterial color="#bcc3cc" metalness={0.85} roughness={0.22} />
+          </mesh>
+        </group>
+      )}
+
+      {/* Bottom recessed robot vacuum auto-wash base station (扫地机上下水基站) */}
+      {w >= 1.4 && (
+        <group position={[dockX, 0, d / 2 - 0.22]}>
+          {/* Auto-wash water-plumbed tower */}
+          <mesh position={[0, 0.24, -0.06]} castShadow receiveShadow>
+            <boxGeometry args={[Math.min(0.38, dockW * 0.82), 0.46, 0.26]} />
+            <meshStandardMaterial color="#f7f8fa" roughness={0.24} metalness={0.08} />
+          </mesh>
+          {/* Circular robot vacuum docked cleanly at floor */}
+          <mesh position={[0, 0.05, 0.09]} castShadow>
+            <cylinderGeometry args={[0.16, 0.16, 0.09, 24]} />
+            <meshStandardMaterial color="#e5e8ec" roughness={0.26} metalness={0.2} />
+          </mesh>
+          {/* LiDAR turret dome */}
+          <mesh position={[0, 0.105, 0.09]}>
+            <cylinderGeometry args={[0.045, 0.048, 0.024, 16]} />
+            <meshStandardMaterial color="#2a2f38" metalness={0.6} roughness={0.25} />
+          </mesh>
+        </group>
+      )}
+    </group>
+  );
+});
+
+/** Item #161: Bathroom Floating Vanity + Illuminated Mirror Cabinet + Hairdryer Cubby + Optional Wall-Hung Toilet & Wet/Dry Curb. */
+const BathVanityFixtures = memo(function BathVanityFixtures({ spec }: { spec: CabinetSpec }) {
+  const w = spec.widthMm / 1000;
+  const h = spec.heightMm / 1000;
+  const d = spec.depthMm / 1000;
+  const elev = spec.worldPos?.elevationM ?? 0.3;
+  const opts = spec.bathOptions ?? {
+    wallHungToilet: true,
+    wetDryShowerCurb: true,
+    underVanityLed: true,
+    wallDrainCutout: true,
+  };
+
+  return (
+    <group name={`bath-vanity-fixtures-${spec.id}`}>
+      {/* Sintered stone vanity top + ceramic integrated basin + gunmetal faucet */}
+      <mesh position={[0, h + 0.016, 0.008]} castShadow receiveShadow>
+        <boxGeometry args={[w + 0.015, 0.032, d + 0.02]} />
+        <meshStandardMaterial color="#f5f4f0" roughness={0.18} metalness={0.05} />
+      </mesh>
+      <mesh position={[-w * 0.1, h + 0.035, 0.02]}>
+        <boxGeometry args={[Math.min(0.48, w * 0.48), 0.008, d * 0.62]} />
+        <meshStandardMaterial color="#e8ecef" roughness={0.15} />
+      </mesh>
+      <mesh position={[-w * 0.1, h + 0.11, -d * 0.24]} castShadow>
+        <cylinderGeometry args={[0.013, 0.015, 0.16, 12]} />
+        <meshStandardMaterial color="#373c44" metalness={0.82} roughness={0.26} />
+      </mesh>
+      <mesh position={[-w * 0.1, h + 0.17, -d * 0.17]} rotation={[Math.PI / 2, 0, 0]}>
+        <cylinderGeometry args={[0.01, 0.01, 0.12, 10]} />
+        <meshStandardMaterial color="#373c44" metalness={0.82} roughness={0.26} />
+      </mesh>
+
+      {/* Under-vanity anti-splash warm motion-sensor LED strip (下沿防溅感应灯带) */}
+      {opts.underVanityLed !== false && (
+        <mesh position={[0, -0.012, -d * 0.12]}>
+          <boxGeometry args={[w * 0.86, 0.014, 0.026]} />
+          <meshStandardMaterial color="#fff3d6" emissive="#fde68a" emissiveIntensity={1.65} />
+        </mesh>
+      )}
+
+      {/* Wall-drain PVC pipe clearance sleeve tucked cleanly beneath rear (墙排下水避让) */}
+      {opts.wallDrainCutout !== false && (
+        <mesh position={[-w * 0.1, -0.08, -d * 0.32]} rotation={[Math.PI / 2, 0, 0]}>
+          <cylinderGeometry args={[0.028, 0.028, 0.14, 12]} />
+          <meshStandardMaterial color="#94a3b8" roughness={0.45} metalness={0.25} />
+        </mesh>
+      )}
+
+      {/* Upper Illuminated Mirror Cabinet (镜柜) + Half-Open Hairdryer Cubby (半开放吹风机格) */}
+      <group position={[0, h + 0.72, -d / 2 + 0.095]}>
+        {/* Mirror cabinet body */}
+        <mesh castShadow receiveShadow>
+          <boxGeometry args={[w, 0.68, 0.17]} />
+          <meshStandardMaterial color={spec.carcassColor} roughness={0.55} />
+        </mesh>
+        {/* Mirrored door front (left 75%) */}
+        <mesh position={[-w * 0.12, 0, 0.09]}>
+          <boxGeometry args={[w * 0.74, 0.66, 0.012]} />
+          <meshStandardMaterial color="#dde6ef" metalness={0.88} roughness={0.08} envMapIntensity={1.5} />
+        </mesh>
+        {/* Backlit warm LED halo behind mirror cabinet */}
+        <mesh position={[0, 0, -0.088]}>
+          <boxGeometry args={[w + 0.04, 0.72, 0.008]} />
+          <meshStandardMaterial color="#fff8e8" emissive="#fef08a" emissiveIntensity={1.25} />
+        </mesh>
+        {/* Right side half-open hairdryer cubby (半开放吹风机格) + hairdryer prop */}
+        <group position={[w * 0.37, -0.08, 0.02]}>
+          <mesh position={[0, 0, 0]}>
+            <boxGeometry args={[w * 0.22, 0.42, 0.13]} />
+            <meshStandardMaterial color="#c9a87c" roughness={0.62} />
+          </mesh>
+          {/* Miniature hairdryer barrel + handle */}
+          <mesh position={[0, -0.05, 0.04]} rotation={[0, 0, Math.PI / 2]}>
+            <cylinderGeometry args={[0.024, 0.02, 0.09, 10]} />
+            <meshStandardMaterial color="#e11d48" roughness={0.3} metalness={0.4} />
+          </mesh>
+        </group>
+      </group>
+
+      {/* Optional Wall-Hung Toilet (壁挂马桶: concealed cistern false wall + chrome flush plate + floating bowl) */}
+      {opts.wallHungToilet && (
+        <group name={`wall-hung-toilet-${spec.id}`} position={[w / 2 + 0.44, -elev, -d / 2 + 0.1]}>
+          {/* Concealed cistern false wall (隐藏式水箱假墙) */}
+          <mesh position={[0, 0.58, 0]} castShadow receiveShadow>
+            <boxGeometry args={[0.68, 1.16, 0.2]} />
+            <meshStandardMaterial color="#eae6df" roughness={0.42} />
+          </mesh>
+          {/* Chrome dual-flush inspection panel (检修面板) */}
+          <mesh position={[0, 0.96, 0.104]}>
+            <boxGeometry args={[0.22, 0.14, 0.01]} />
+            <meshStandardMaterial color="#cfd5dc" metalness={0.85} roughness={0.18} />
+          </mesh>
+          {/* Floating rimless ceramic bowl (悬浮离地 14cm) */}
+          <mesh position={[0, 0.36, 0.32]} castShadow receiveShadow>
+            <boxGeometry args={[0.36, 0.3, 0.46]} />
+            <meshStandardMaterial color="#f8fafc" roughness={0.16} metalness={0.04} />
+          </mesh>
+          {/* Soft-close slim seat lid */}
+          <mesh position={[0, 0.52, 0.32]}>
+            <boxGeometry args={[0.35, 0.025, 0.44]} />
+            <meshStandardMaterial color="#ffffff" roughness={0.12} />
+          </mesh>
+        </group>
+      )}
+
+      {/* Optional Wet/Dry Separation Shower Curb (干湿分离挡水条) + Frameless Glass Screen */}
+      {opts.wetDryShowerCurb && (
+        <group name={`wet-dry-curb-${spec.id}`} position={[-w / 2 - 0.18, -elev, 0.28]}>
+          {/* Stone threshold water-retaining curb */}
+          <mesh position={[0, 0.025, 0]} receiveShadow>
+            <boxGeometry args={[0.06, 0.05, 1.05]} />
+            <meshStandardMaterial color="#3b3f46" roughness={0.35} />
+          </mesh>
+          {/* Slim tempered shower glass partition */}
+          <mesh position={[0, 1.02, -0.1]}>
+            <boxGeometry args={[0.012, 1.95, 0.82]} />
+            <meshStandardMaterial color="#d8eef5" transparent opacity={0.28} roughness={0.08} metalness={0.12} />
+          </mesh>
+        </group>
+      )}
+    </group>
+  );
+});
+
+/** Item #161: Bay-Window Drawer & Cantilevered Study Desk — warm desktop slab, plush bay cushion & pillows, architect desk lamp. */
+const BayWindowDeskFixtures = memo(function BayWindowDeskFixtures({ spec }: { spec: CabinetSpec }) {
+  const w = spec.widthMm / 1000;
+  const h = spec.heightMm / 1000;
+  const d = spec.depthMm / 1000;
+  if (w < 0.8) return null;
+
+  return (
+    <group name={`bay-window-desk-fixtures-${spec.id}`}>
+      {/* Cantilevered oak desk top slab */}
+      <mesh position={[0, h + 0.015, 0.035]} castShadow receiveShadow>
+        <boxGeometry args={[w + 0.02, 0.03, d + 0.09]} />
+        <meshStandardMaterial color="#d6b992" roughness={0.48} />
+      </mesh>
+      {/* Bay-window linen bench cushion (left drawer zone) */}
+      <mesh position={[-w * 0.22, h + 0.055, 0.02]} castShadow receiveShadow>
+        <boxGeometry args={[w * 0.44, 0.05, d * 0.85]} />
+        <meshStandardMaterial color="#e8e2d5" roughness={0.85} />
+      </mesh>
+      {/* Two cozy low-saturation accent throw pillows */}
+      <mesh position={[-w * 0.34, h + 0.17, -d * 0.22]} rotation={[0.2, 0.25, 0]} castShadow>
+        <boxGeometry args={[0.24, 0.22, 0.09]} />
+        <meshStandardMaterial color="#a7b8a8" roughness={0.88} />
+      </mesh>
+      <mesh position={[-w * 0.21, h + 0.16, -d * 0.24]} rotation={[0.18, -0.15, 0]} castShadow>
+        <boxGeometry args={[0.21, 0.19, 0.08]} />
+        <meshStandardMaterial color="#dfd3c3" roughness={0.88} />
+      </mesh>
+      {/* Study desk lamp & open laptop on right desk zone */}
+      <group position={[w * 0.16, h + 0.03, 0.02]}>
+        <mesh position={[0, 0.008, 0.04]} castShadow>
+          <boxGeometry args={[0.28, 0.014, 0.2]} />
+          <meshStandardMaterial color="#9aa3af" metalness={0.7} roughness={0.28} />
+        </mesh>
+        <mesh position={[0, 0.1, -0.05]} rotation={[-0.25, 0, 0]} castShadow>
+          <boxGeometry args={[0.28, 0.18, 0.01]} />
+          <meshStandardMaterial color="#272d36" emissive="#60a5fa" emissiveIntensity={0.28} roughness={0.2} />
+        </mesh>
+        {/* Minimalist architect lamp */}
+        <mesh position={[0.2, 0.18, -0.1]} castShadow>
+          <cylinderGeometry args={[0.008, 0.008, 0.34, 10]} />
+          <meshStandardMaterial color="#c8a265" metalness={0.75} roughness={0.3} />
+        </mesh>
+        <mesh position={[0.18, 0.35, -0.08]}>
+          <coneGeometry args={[0.075, 0.09, 16]} />
+          <meshStandardMaterial color="#fff4dc" emissive="#fde68a" emissiveIntensity={1.1} />
+        </mesh>
+      </group>
     </group>
   );
 });
@@ -348,10 +746,11 @@ const CabinetMeshUnit = memo(function CabinetMeshUnit({
 
   // Resolve world transform: prefer explicit worldPos, else fall back to linked room interior
   const transform = useMemo(() => {
+    const defaultElev = spec.kind === "kitchen_wall" ? 1.48 : spec.kind === "bath_vanity" ? 0.3 : 0;
     if (spec.worldPos) {
       return {
         x: spec.worldPos.x,
-        y: spec.worldPos.elevationM ?? (spec.kind === "kitchen_wall" ? 1.48 : 0),
+        y: spec.worldPos.elevationM ?? defaultElev,
         z: spec.worldPos.z,
         rotY: (spec.worldPos.rot * Math.PI) / 180,
       };
@@ -360,7 +759,7 @@ const CabinetMeshUnit = memo(function CabinetMeshUnit({
     const c = room ? roomInterior(room.polygon) : { x: 0, z: 0 };
     return {
       x: c.x,
-      y: spec.kind === "kitchen_wall" ? 1.48 : 0,
+      y: defaultElev,
       z: c.z,
       rotY: 0,
     };
@@ -383,6 +782,10 @@ const CabinetMeshUnit = memo(function CabinetMeshUnit({
           />
         ))}
         {spec.kind === "kitchen_base" && <KitchenBaseFixtures spec={spec} />}
+        {spec.kind === "sideboard" && <SideboardFixtures spec={spec} />}
+        {spec.kind === "balcony_laundry" && <BalconyLaundryFixtures spec={spec} />}
+        {spec.kind === "bath_vanity" && <BathVanityFixtures spec={spec} />}
+        {spec.kind === "bay_window_desk" && <BayWindowDeskFixtures spec={spec} />}
       </group>
       {/* Precision Zhihu-blue ground landing footprint halo */}
       <mesh

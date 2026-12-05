@@ -139,6 +139,22 @@ import {
   type KidsStyleKey,
   type KidsThemeId,
 } from "@/lib/home/kidsRoom"; // 成长型儿童房引擎
+import {
+  auditWholeHomeChildSafety,
+  defaultWholeHomeSafetyState,
+  type EcoMaterialId,
+  type WholeHomeSafetyCheck,
+  type WholeHomeSafetyCheckId,
+  type WholeHomeSafetyState,
+} from "@/lib/home/wholeHomeChildSafety"; // Item #161 全屋适娃安全 3D 体检
+import {
+  buildDemoAirQualitySettings,
+  summarizeAirQuality,
+  type AirQualityRecord,
+  type AirQualitySettings,
+  type RoomAirSummary,
+} from "@/lib/home/airQuality"; // Item #161 完工环保空气（甲醛/TVOC）监测
+import type { KidsPanelSubTab } from "./KidsRoomPanel";
 import { evaluateFurnitureFit, getEffectivePlacementSize, getFurnitureSizePresets, type CustomSize } from "@/lib/home/furnitureSizing"; // 家具卖场尺码模拟器
 import { FurnitureSizerPopover } from "./FurnitureSizerPopover";
 import { customAssetToCatalogItem, type CustomAssetsState } from "@/lib/home/customAssets";
@@ -272,6 +288,8 @@ type DesignPatch = {
   fengshuiRemedy?: { findingId: string; levelIndex?: number };
   kidsRoom?: KidsRoomSettings | null;
   applyKidsRoom?: Partial<KidsRoomSettings> & { evolve?: boolean };
+  wholeHomeSafety?: WholeHomeSafetyState | null;
+  airQuality?: AirQualitySettings | null;
   construction?: ConstructionCommandState | null;
   restore?: DesignSnapshot & { fullSnapshot?: boolean }; // Stage 9
   gallery?: boolean;
@@ -1324,6 +1342,14 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
   const [previewKidsPlacements, setPreviewKidsPlacements] = useState<Placement[] | null>(null);
   const [activeKidsSafetyId, setActiveKidsSafetyId] = useState<string | null>(null);
   const [kidsBusy, setKidsBusy] = useState(false);
+  // Item #161: 全屋适娃安全防护 + 完工环保空气监测（甲醛/TVOC）3D 强联动状态
+  const [kidsSubTab, setKidsSubTab] = useState<KidsPanelSubTab>("kids_room");
+  const [previewWholeSafety, setPreviewWholeSafety] = useState<WholeHomeSafetyState | null>(null);
+  const [activeWholeSafetyId, setActiveWholeSafetyId] = useState<string | null>(null);
+  const [showWholeSafetyBeacons, setShowWholeSafetyBeacons] = useState(false);
+  const [showAirOverlay, setShowAirOverlay] = useState(false);
+  const [activeAirRoomId, setActiveAirRoomId] = useState<string | null>(null);
+  const [previewAirQuality, setPreviewAirQuality] = useState<AirQualitySettings | null>(null);
   const kidsFocusClearTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const resizeTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [focusRoomId, setFocusRoomId] = useState<string | null>(null);
@@ -2836,6 +2862,178 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
       setChatOpen(true);
     }
   }, [kidsCandidateRooms, effectiveKidsSettings.roomId, lang, resetDraft]);
+
+  // Item #161: Whole-Home Child Safety 3D Audit & Air Quality HCHO/TVOC Engine
+  const effectiveWholeSafetyState = useMemo<WholeHomeSafetyState>(() => {
+    return previewWholeSafety ?? st?.design.wholeHomeSafety ?? defaultWholeHomeSafetyState(effectiveCabinets);
+  }, [previewWholeSafety, st?.design.wholeHomeSafety, effectiveCabinets]);
+
+  const wholeHomeSafetyReport = useMemo(() => {
+    const fp = activeFloorplan ?? readyPlan;
+    if (!fp) return null;
+    return auditWholeHomeChildSafety({
+      fp,
+      placements: previewKidsPlacements ?? st?.design.placements ?? [],
+      cabinets: effectiveCabinets,
+      tiling: effectiveTiling,
+      state: effectiveWholeSafetyState,
+    });
+  }, [activeFloorplan, readyPlan, previewKidsPlacements, st?.design.placements, effectiveCabinets, effectiveTiling, effectiveWholeSafetyState]);
+
+  const { airQualitySummary, usingDemoAirSample, savedAirSettings } = useMemo(() => {
+    const fp = activeFloorplan ?? readyPlan;
+    if (!fp) return { airQualitySummary: null, usingDemoAirSample: false, savedAirSettings: null as AirQualitySettings | null };
+    const saved = previewAirQuality ?? st?.design.airQuality ?? null;
+    const hasSaved = Boolean(saved?.records?.length);
+    const effectiveAir = hasSaved ? saved! : buildDemoAirQualitySettings(fp);
+    return {
+      airQualitySummary: summarizeAirQuality(fp, effectiveAir),
+      usingDemoAirSample: !hasSaved,
+      savedAirSettings: saved,
+    };
+  }, [activeFloorplan, readyPlan, previewAirQuality, st?.design.airQuality]);
+
+  const handleKidsSubTabChange = useCallback((next: KidsPanelSubTab) => {
+    setKidsSubTab(next);
+    setActiveWholeSafetyId(null);
+    setActiveAirRoomId(null);
+    focusCamera(null);
+    if (next === "whole_safety") {
+      setShowWholeSafetyBeacons(true);
+      setShowAirOverlay(false);
+    } else if (next === "air_quality") {
+      setShowAirOverlay(true);
+      setShowWholeSafetyBeacons(false);
+    } else {
+      setShowWholeSafetyBeacons(false);
+      setShowAirOverlay(false);
+    }
+  }, [focusCamera]);
+
+  const handleSelectWholeSafetyCheck = useCallback(
+    (chk: WholeHomeSafetyCheck) => {
+      setShowWholeSafetyBeacons(true);
+      if (activeWholeSafetyId === chk.id) {
+        setActiveWholeSafetyId(null);
+        focusCamera(null);
+        return;
+      }
+      setActiveWholeSafetyId(chk.id);
+      const color = chk.status === "risk" ? "#DC2626" : chk.status === "warn" ? "#D97706" : "#059669";
+      focusCamera({
+        x: chk.focus3D.x,
+        y: chk.focus3D.y,
+        z: chk.focus3D.z,
+        distance: chk.focus3D.distance,
+        radius: chk.focus3D.radius,
+        label: chk.title[lang],
+        color,
+      });
+    },
+    [activeWholeSafetyId, focusCamera, lang],
+  );
+
+  const handleToggleEcoMaterial = useCallback(
+    (id: EcoMaterialId) => {
+      const cur = new Set(effectiveWholeSafetyState.ecoMaterialsChecked ?? []);
+      if (cur.has(id)) cur.delete(id);
+      else cur.add(id);
+      const next: WholeHomeSafetyState = {
+        ...effectiveWholeSafetyState,
+        ecoMaterialsChecked: [...cur],
+        updatedAt: Date.now(),
+      };
+      if (isGuest || home?.isDemo || demo.active) {
+        setPreviewWholeSafety(next);
+        return;
+      }
+      setPreviewWholeSafety(next);
+      void patch({ wholeHomeSafety: next }).then((ok) => {
+        if (ok) setPreviewWholeSafety(null);
+      });
+    },
+    [effectiveWholeSafetyState, isGuest, home?.isDemo, demo.active, patch],
+  );
+
+  const handleToggleWholeSafetyAck = useCallback(
+    (id: WholeHomeSafetyCheckId) => {
+      const cur = new Set(effectiveWholeSafetyState.acknowledgedCheckIds ?? []);
+      if (cur.has(id)) cur.delete(id);
+      else cur.add(id);
+      const next: WholeHomeSafetyState = {
+        ...effectiveWholeSafetyState,
+        acknowledgedCheckIds: [...cur],
+        updatedAt: Date.now(),
+      };
+      if (isGuest || home?.isDemo || demo.active) {
+        setPreviewWholeSafety(next);
+        return;
+      }
+      setPreviewWholeSafety(next);
+      void patch({ wholeHomeSafety: next }).then((ok) => {
+        if (ok) setPreviewWholeSafety(null);
+      });
+    },
+    [effectiveWholeSafetyState, isGuest, home?.isDemo, demo.active, patch],
+  );
+
+  const handleSelectAirRoom = useCallback(
+    (rSum: RoomAirSummary) => {
+      setShowAirOverlay(true);
+      setActiveAirRoomId(rSum.roomId);
+      const color =
+        rSum.status === "fail" ? "#DC2626" : rSum.status === "caution" ? "#D97706" : rSum.status === "pass" ? "#059669" : "#2563EB";
+      const label = rSum.latest
+        ? `${rSum.roomName[lang]} · HCHO ${rSum.latest.hchoMgM3.toFixed(3)}`
+        : `${rSum.roomName[lang]} · ${rSum.statusLabel[lang]}`;
+      focusCamera({
+        x: rSum.center3D.x,
+        y: 1.15,
+        z: rSum.center3D.z,
+        distance: 5.4,
+        radius: 0.7,
+        label,
+        color,
+      });
+    },
+    [focusCamera, lang],
+  );
+
+  const handleAddAirRecord = useCallback(
+    (rec: Omit<AirQualityRecord, "id">) => {
+      const existingRecords = savedAirSettings?.records ?? [];
+      const nextRecord: AirQualityRecord = {
+        ...rec,
+        id: `air-${Date.now().toString(36).slice(-6)}`,
+      };
+      const nextAir: AirQualitySettings = {
+        ...(savedAirSettings ?? {}),
+        records: [...existingRecords, nextRecord],
+        updatedAt: Date.now(),
+      };
+      setPreviewAirQuality(nextAir);
+      void patch({ airQuality: nextAir }).then((ok) => {
+        if (ok) setPreviewAirQuality(null);
+      });
+    },
+    [savedAirSettings, patch],
+  );
+
+  const handleDeleteAirRecord = useCallback(
+    (recordId: string) => {
+      const existingRecords = savedAirSettings?.records ?? [];
+      const nextAir: AirQualitySettings = {
+        ...(savedAirSettings ?? {}),
+        records: existingRecords.filter((r) => r.id !== recordId),
+        updatedAt: Date.now(),
+      };
+      setPreviewAirQuality(nextAir);
+      void patch({ airQuality: nextAir }).then((ok) => {
+        if (ok) setPreviewAirQuality(null);
+      });
+    },
+    [savedAirSettings, patch],
+  );
   const cabinetMepPoints = useMemo(() => collectCabinetMepPoints(elecPlan, plumbPlan), [elecPlan, plumbPlan]);
   const auditMepBom = useMemo(() => {
     if (!needMepForAudit || !elecPlan || !plumbPlan || !st) return null;
@@ -4671,6 +4869,7 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
         <KidsRoomPanel
           lang={lang}
           rooms={kidsCandidateRooms}
+          allRooms={(activeFloorplan ?? readyPlan)?.rooms ?? kidsCandidateRooms}
           settings={effectiveKidsSettings}
           effectiveStyle={effectiveKidsStyle}
           palette={effectiveKidsPalette}
@@ -4680,6 +4879,24 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
           previewOnly={readOnly}
           busy={kidsBusy || busyLocked}
           currency={cur}
+          subTab={kidsSubTab}
+          onSubTabChange={handleKidsSubTabChange}
+          wholeHomeSafetyState={effectiveWholeSafetyState}
+          wholeHomeSafetyReport={wholeHomeSafetyReport}
+          activeWholeSafetyId={activeWholeSafetyId}
+          showWholeSafetyBeacons={showWholeSafetyBeacons}
+          onToggleWholeSafetyBeacons={setShowWholeSafetyBeacons}
+          onSelectWholeSafetyCheck={handleSelectWholeSafetyCheck}
+          onToggleEcoMaterial={handleToggleEcoMaterial}
+          onToggleWholeSafetyAck={handleToggleWholeSafetyAck}
+          airSummary={airQualitySummary}
+          usingDemoAirSample={usingDemoAirSample}
+          showAirOverlay={showAirOverlay}
+          activeAirRoomId={activeAirRoomId}
+          onToggleAirOverlay={setShowAirOverlay}
+          onSelectAirRoom={handleSelectAirRoom}
+          onAddAirRecord={handleAddAirRecord}
+          onDeleteAirRecord={handleDeleteAirRecord}
           onSelectRoom={(roomId) => {
             void applyKidsRoomChange({ roomId }, { evolve: effectiveKidsSettings.enabled, focusRoom: true });
           }}
@@ -4877,6 +5094,7 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
             doorsOpen={effectiveCabinetDoorsOpen}
             mepPoints={cabinetMepPoints}
             onFocusCabinet={focusCabinetCamera}
+            onFocusPoint3D={(pt) => focusCamera(pt)}
             onToggleDoorsOpen={(open) => {
               if (isGuest) {
                 gateGuest("互动展开定制柜门");
@@ -6207,6 +6425,12 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
                     showWifiHeatmap={showWifiHeatmap && (viewport === "design" || viewport === "plan")}
                     cameraFocus={cameraFocus}
                     kidsRoomVisual={kidsRoomVisual}
+                    showWholeHomeSafetyBeacons={showWholeSafetyBeacons && (activeTool === "kids" || mobileSheet === "kids") && (viewport === "design" || viewport === "plan")}
+                    wholeHomeSafetyChecks={wholeHomeSafetyReport?.checks}
+                    activeWholeHomeSafetyId={activeWholeSafetyId}
+                    showAirQualityOverlay={showAirOverlay && (activeTool === "kids" || mobileSheet === "kids") && (viewport === "design" || viewport === "plan")}
+                    airQualitySummary={airQualitySummary}
+                    activeAirRoomId={activeAirRoomId}
                     demoActive={demo.active}
                     demoStepKey={demo.active ? (demoStep ? demoStep.id : DEMO_BARE_SHELL_META.id) : undefined}
                     demoCameraTarget={demo.active ? (demoStep ? demoStep.cameraTarget : DEMO_BARE_SHELL_META.cameraTarget) : null}

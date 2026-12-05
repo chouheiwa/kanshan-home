@@ -10,6 +10,11 @@ export const CABINET_KINDS = [
   "kitchen_tall",
   "entryway",
   "tv_wall",
+  // Item #161 Wave 3: 4 high-frequency living custom cabinetry kinds
+  "sideboard",
+  "balcony_laundry",
+  "bath_vanity",
+  "bay_window_desk",
 ] as const;
 export type CabinetKind = (typeof CABINET_KINDS)[number];
 
@@ -55,6 +60,12 @@ export const ZONE_KINDS = [
   "shoe_rack",
   "tv_niche",
   "open_display",
+  // Item #161 Wave 3: specialized zones for sideboard, balcony laundry, bathroom vanity & bay-window desk
+  "water_bar",
+  "washer_dryer_stack",
+  "cleaning_tall",
+  "vanity_basin",
+  "bay_desk",
 ] as const;
 export type ZoneKind = (typeof ZONE_KINDS)[number];
 
@@ -131,6 +142,15 @@ export type CabinetSpec = {
   beamNotchMm?: { widthMm: number; heightMm: number };
   /** Integrated interior motion-sensor LED strips. */
   interiorLed?: boolean;
+  /** Item #161: Bathroom floating vanity + mirror cabinet + wall-hung toilet & wet/dry curb preview options. */
+  bathOptions?: {
+    wallHungToilet?: boolean;
+    wetDryShowerCurb?: boolean;
+    underVanityLed?: boolean;
+    wallDrainCutout?: boolean;
+  };
+  /** Item #161: Optional kitchen high-low countertop step height in mm (e.g. 80–100mm). */
+  highLowStepMm?: number;
 };
 
 /** Persisted per-design custom cabinet configuration (stored on Design.cabinets). */
@@ -139,6 +159,8 @@ export type CabinetSettings = {
   boardFormatId?: string;
   kerfMm?: number;
   minOffcutMm?: number;
+  /** Item #161: Primary cook's height in cm (140–205, default 165) for ergonomic high-low kitchen countertop calculation. */
+  kitchenChefHeightCm?: number;
 };
 
 export type MaterialGroup = "carcass" | "back" | "door";

@@ -2,6 +2,7 @@
 // Ensures unauthenticated L3 homepage tours ("Watch 5-Turn AI Walkthrough" / "Explore 3D Demo")
 // never fall back to a login wall even on a fresh, unseeded database.
 import { runTool } from "@/lib/agent/tools";
+import { buildDemoAirQualitySettings } from "@/lib/home/airQuality";
 import { SAMPLE_ESTATES, estateProject, suggestedMoveIn } from "@/lib/home/estates";
 import { roomInterior } from "@/lib/home/geometry";
 import { PRESETS } from "@/lib/home/presets";
@@ -106,6 +107,7 @@ async function ensureOfficialDemoHomeInner(): Promise<HomeSummary> {
   }
   ctx.design.utilityPoints = buildDemoMepOrigins(fp4);
   ctx.design.electric = DEFAULT_DEMO_ELECTRIC;
+  ctx.design.airQuality = buildDemoAirQualitySettings(fp4);
   await saveDesign(ctx.design);
 
   const plans = await homeDesigns(created.home.id);

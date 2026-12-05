@@ -52,6 +52,9 @@ import {
 } from "./OpeningsLevelsMeshes"; // Stage 8 + Villa Stage B-1
 import { RenovationMeshes } from "./RenovationMeshes"; // Stage 11
 import { FengshuiOverlay3D } from "./FengshuiOverlay3D"; // 格局风水 2D/3D 冲线与明财位叠层
+import { SafetyAirOverlay3D } from "./SafetyAirOverlay3D"; // Item #161 全屋适娃安全 3D 信标 + 空气质量热力标
+import type { AirQualitySummary } from "@/lib/home/airQuality";
+import type { WholeHomeSafetyCheck } from "@/lib/home/wholeHomeChildSafety";
 import { WifiHeatmapOverlay3D } from "./WifiHeatmapOverlay3D"; // 全屋 5GHz Wi-Fi 信号热力图与有线回程 3D 叠层
 import { FurnitureFitOverlay3D } from "./FurnitureFitOverlay3D"; // 家具卖场尺码模拟器：Sims 式净距与匹配度叠层
 import type { FengshuiReport } from "@/lib/home/fengshui";
@@ -168,6 +171,13 @@ type Props = {
   cameraFocus?: CameraFocusTarget | null;
   /** 成长型儿童房实时风格/配色材质联动（墙面、床品、爬行垫、书桌木饰面与衣柜门板） */
   kidsRoomVisual?: { roomId: string; stage: KidsStage; palette: KidsRoomPalette } | null;
+  /** Item #161: 全屋适娃安全 3D 飞镜信标与完工环保空气 3D 热力标 */
+  showWholeHomeSafetyBeacons?: boolean;
+  wholeHomeSafetyChecks?: WholeHomeSafetyCheck[];
+  activeWholeHomeSafetyId?: string | null;
+  showAirQualityOverlay?: boolean;
+  airQualitySummary?: AirQualitySummary | null;
+  activeAirRoomId?: string | null;
   // 家具卖场尺码模拟器：点选家具（只读示范屋 / 演示模式也能用），并把匹配度报告交给 3D 叠层渲染
   selectedPlacementId?: string | null;
   onSelectPlacement?: (uid: string | null) => void;
@@ -460,7 +470,7 @@ function Scene3DInner(props: Props) {
         props.onSelectPlacement?.(null);
       }}
     >
-      <DemandSync trigger={[fp, placements, finishes, props.tiling, props.cabinets, props.cabinetDoorsOpen, props.ceilingWall, props.lighting, props.openings, props.levels, props.renovation, props.customAssets, props.selection, props.north, top, props.cutaway, props.highlight, props.xray, props.showHvacOverlay, props.mep, props.mepVisibleSystems, props.highlightedCircuitId, props.highlightedRunId, wallH, props.focusRooms, panoramaRoom, isWalk, props.photoCaptureMode, props.walkSpawnRequest, orbiting, dragging, viewMode, activeLevelIndex, props.demoActive, props.demoStepKey, props.demoAnimation, props.fengshui, props.showFengshuiOverlay, props.activeFengshuiFindingId, props.showWifiHeatmap, props.cameraFocus, props.selectedPlacementId, props.furnitureFit, props.kidsRoomVisual, props.buildAnimSeq, props.buildAnimSkipSeq]} />
+      <DemandSync trigger={[fp, placements, finishes, props.tiling, props.cabinets, props.cabinetDoorsOpen, props.ceilingWall, props.lighting, props.openings, props.levels, props.renovation, props.customAssets, props.selection, props.north, top, props.cutaway, props.highlight, props.xray, props.showHvacOverlay, props.mep, props.mepVisibleSystems, props.highlightedCircuitId, props.highlightedRunId, wallH, props.focusRooms, panoramaRoom, isWalk, props.photoCaptureMode, props.walkSpawnRequest, orbiting, dragging, viewMode, activeLevelIndex, props.demoActive, props.demoStepKey, props.demoAnimation, props.fengshui, props.showFengshuiOverlay, props.activeFengshuiFindingId, props.showWifiHeatmap, props.cameraFocus, props.selectedPlacementId, props.furnitureFit, props.kidsRoomVisual, props.showWholeHomeSafetyBeacons, props.activeWholeHomeSafetyId, props.showAirQualityOverlay, props.airQualitySummary, props.activeAirRoomId, props.buildAnimSeq, props.buildAnimSkipSeq]} />
       <FloorplanBuildDriver
         buildAnimRef={buildAnimRef}
         buildAnimSeq={props.buildAnimSeq ?? 0}
@@ -574,6 +584,22 @@ function Scene3DInner(props: Props) {
           labels={labels}
           offsetY={activeRendered.offsetY}
           top={!!top}
+        />
+      )}
+
+      {/* Item #161: 全屋适娃安全 3D 信标 & 完工甲醛/TVOC 分房间 3D 状态标注 */}
+      {(props.showWholeHomeSafetyBeacons || props.showAirQualityOverlay) && !eye && (
+        <SafetyAirOverlay3D
+          fp={activeRendered.fp}
+          lang={props.lang}
+          labels={labels}
+          offsetY={activeRendered.offsetY}
+          showSafetyBeacons={props.showWholeHomeSafetyBeacons}
+          safetyChecks={props.wholeHomeSafetyChecks}
+          activeSafetyId={props.activeWholeHomeSafetyId}
+          showAirOverlay={props.showAirQualityOverlay}
+          airSummary={props.airQualitySummary}
+          activeAirRoomId={props.activeAirRoomId}
         />
       )}
 
