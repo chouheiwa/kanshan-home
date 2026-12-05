@@ -20147,4 +20147,208 @@ picture.kanshan { display: contents; }
   }
 }
 
+/* ==========================================================================
+   Item #156 Follow-up: Modal Recognition Reveal & 2D->3D Extrusion HUD
+   ========================================================================== */
+@keyframes piReviewScan {
+  0% { transform: translateY(-20%); opacity: 0; }
+  12% { opacity: 1; }
+  88% { opacity: 0.95; }
+  100% { transform: translateY(310%); opacity: 0; }
+}
+@keyframes piRoomHighlightReveal {
+  0% { fill: #DBEAFE; fill-opacity: 0.25; }
+  45% { fill: #93C5FD; fill-opacity: 0.65; }
+  100% { fill: #fbf7ef; fill-opacity: 1; }
+}
+@keyframes piWallStrokeReveal {
+  0% { stroke: #0066FF; stroke-opacity: 0.25; }
+  50% { stroke: #0066FF; stroke-opacity: 1; }
+  100% { stroke: #3f463b; stroke-opacity: 1; }
+}
+@keyframes buildHudSlideIn {
+  from {
+    opacity: 0;
+    transform: translate(-50%, -8px) scale(0.97);
+  }
+  to {
+    opacity: 1;
+    transform: translate(-50%, 0) scale(1);
+  }
+}
+@keyframes buildCubePulse {
+  0%, 100% { transform: scale(1); }
+  50% { transform: scale(1.1); }
+}
+
+.pi-canvas-frame {
+  position: relative;
+  overflow: hidden;
+}
+.pi-review-scan-beam {
+  position: absolute;
+  inset: 0 10px auto 10px;
+  height: 76px;
+  background: linear-gradient(180deg, rgba(0, 102, 255, 0) 0%, rgba(0, 102, 255, 0.16) 80%, rgba(0, 102, 255, 0.85) 100%);
+  border-bottom: 2px solid #0066FF;
+  box-shadow: 0 4px 16px rgba(0, 102, 255, 0.28);
+  pointer-events: none;
+  animation: piReviewScan 0.95s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+.pi-review-scan-pill {
+  position: absolute;
+  top: 18px;
+  right: 18px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 11px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.94);
+  border: 1px solid #BFDBFE;
+  box-shadow: 0 4px 14px rgba(0, 102, 255, 0.14);
+  color: #1D4ED8;
+  font-size: 12px;
+  font-weight: 600;
+  pointer-events: none;
+  backdrop-filter: blur(8px);
+}
+.pi-reveal-room {
+  animation: piRoomHighlightReveal 0.72s ease-out both;
+}
+.pi-reveal-wall {
+  animation: piWallStrokeReveal 0.65s ease-out both;
+}
+
+/* 3D Viewport Floating 2D->3D Build Animation Pill HUD */
+.build-anim-hud {
+  position: absolute;
+  top: 16px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 26;
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  max-width: calc(100% - 28px);
+  padding: 9px 14px 11px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.92);
+  border: 1px solid rgba(0, 102, 255, 0.2);
+  box-shadow: 0 12px 32px rgba(15, 23, 42, 0.14), 0 2px 8px rgba(0, 102, 255, 0.1);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  color: #0F172A;
+  font-size: 13px;
+  font-weight: 600;
+  overflow: hidden;
+  animation: buildHudSlideIn 220ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+.build-anim-hud.is-done {
+  border-color: rgba(16, 185, 129, 0.34);
+  box-shadow: 0 12px 28px rgba(15, 23, 42, 0.12), 0 2px 8px rgba(16, 185, 129, 0.14);
+}
+.build-anim-hud-icon {
+  width: 26px;
+  height: 26px;
+  border-radius: 999px;
+  background: linear-gradient(135deg, #0066FF 0%, #2563EB 100%);
+  color: #FFFFFF;
+  display: grid;
+  place-items: center;
+  flex: none;
+  animation: buildCubePulse 1.2s ease-in-out infinite;
+}
+.build-anim-hud.is-done .build-anim-hud-icon {
+  background: linear-gradient(135deg, #10B981 0%, #059669 100%);
+  animation: none;
+}
+.build-anim-hud-text {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: #0F172A;
+}
+.build-anim-hud-stat {
+  padding: 2px 9px;
+  border-radius: 999px;
+  background: #EFF6FF;
+  color: #1D4ED8;
+  font-size: 11.5px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  flex: none;
+}
+.build-anim-hud.is-done .build-anim-hud-stat {
+  background: #ECFDF5;
+  color: #047857;
+}
+.build-anim-hud-skip {
+  height: 24px;
+  padding: 0 10px;
+  border-radius: 999px;
+  border: 1px solid #E2E8F0;
+  background: #FFFFFF;
+  color: #475569;
+  font-size: 11.5px;
+  font-weight: 600;
+  white-space: nowrap;
+  flex: none;
+  transition: background 140ms ease, color 140ms ease, border-color 140ms ease;
+}
+.build-anim-hud-skip:hover {
+  background: #F1F5F9;
+  border-color: #CBD5E1;
+  color: #0F172A;
+}
+.build-anim-hud-track {
+  position: absolute;
+  left: 14px;
+  right: 14px;
+  bottom: 0;
+  height: 2.5px;
+  background: rgba(15, 23, 42, 0.06);
+  border-radius: 999px;
+  overflow: hidden;
+}
+.build-anim-hud-fill {
+  display: block;
+  height: 100%;
+  background: linear-gradient(90deg, #0066FF 0%, #38BDF8 100%);
+  border-radius: 999px;
+  transition: width 75ms linear;
+}
+.build-anim-hud.is-done .build-anim-hud-fill {
+  background: linear-gradient(90deg, #10B981 0%, #34D399 100%);
+}
+.build-anim-replay-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+@media (max-width: 640px) {
+  .build-anim-hud {
+    top: 10px;
+    padding: 7px 11px 9px;
+    gap: 7px;
+    font-size: 12px;
+    border-radius: 16px;
+  }
+  .build-anim-hud-stat {
+    display: none;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .pi-review-scan-beam,
+  .pi-reveal-room,
+  .pi-reveal-wall,
+  .build-anim-hud,
+  .build-anim-hud-icon {
+    animation: none !important;
+  }
+}
+
+
 

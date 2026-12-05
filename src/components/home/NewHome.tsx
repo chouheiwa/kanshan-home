@@ -23,6 +23,7 @@ import {
   type VillaTemplate,
 } from "@/lib/home/levels"; // Villa Stage A
 import { DEFAULT_ACCESS, type ClimateZone, type Floorplan, type Household, type ImportedFloorplan, type RenovationStatus, type Units } from "@/lib/home/types";
+import { markPendingBuildAnim } from "@/lib/home/buildAnim";
 import { STARTER_STYLES, type Occupants } from "@/lib/home/starter";
 import { defaultUnits, fmtArea, inputOf, inputRange, inputUnit, metresFrom } from "@/lib/home/units";
 import { FloorplanImport } from "./PlanTools";
@@ -442,14 +443,16 @@ export default function NewHome() {
         });
         const sj = await sr.json();
         if (sr.ok) {
-          location.href = `/h/${data.home.id}?plan=${sj.design.id}`;
+          if (effectiveImported) markPendingBuildAnim(sj.design.id);
+          location.href = `/h/${data.home.id}?plan=${sj.design.id}${effectiveImported ? "&buildAnim=1" : ""}`;
           return;
         }
       }
       try {
         if (brief.trim()) sessionStorage.setItem(BRIEF_KEY(data.design.id), brief.trim());
       } catch {}
-      location.href = `/h/${data.home.id}?plan=${data.design.id}`;
+      if (effectiveImported) markPendingBuildAnim(data.design.id);
+      location.href = `/h/${data.home.id}?plan=${data.design.id}${effectiveImported ? "&buildAnim=1" : ""}`;
     } catch (err) {
       setError((err as Error).message);
       setBusy(false);

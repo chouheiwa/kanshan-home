@@ -100,6 +100,23 @@ test("Item #155 E2E: /homes/new single-floor JPG upload, Studio replace JPG + on
   await page.waitForURL(/\/h\/[^?]+\?plan=/, { timeout: 20_000 });
   await expect(page.locator(".wb-rail")).toBeVisible({ timeout: 20_000 });
 
+  // ── 1b. 2D -> 3D Build Animation auto-triggers once, strips ?buildAnim=1, supports Skip & Replay ──
+  await expect(page.getByTestId("replay-build-anim-btn")).toBeVisible({ timeout: 10_000 });
+  await expect.poll(() => new URL(page.url()).searchParams.has("buildAnim")).toBe(false);
+  const hud = page.getByTestId("build-anim-hud");
+  if (await hud.isVisible()) {
+    const skipBtn = page.getByTestId("build-anim-skip-btn");
+    if (await skipBtn.isVisible()) {
+      await skipBtn.click();
+      await expect(hud).toHaveAttribute("data-phase", "done");
+    }
+  }
+  // Replay 2D->3D build animation button works cleanly on demand
+  await page.getByTestId("replay-build-anim-btn").click();
+  await expect(hud).toBeVisible();
+  await page.getByTestId("build-anim-skip-btn").click();
+  await expect(hud).toHaveAttribute("data-phase", "done");
+
   // ── 2. Studio Replace Floorplan modal: upload .jpeg -> Open one-click capture -> Auto-recognize page ──
   await page.locator('.wb-rail [data-rail="home"]').click();
   const studioImportBtn = page

@@ -157,6 +157,12 @@ const copy = {
     "已按 %sm 自动估算宽度",
   ],
   roomsSummary: ["%s rooms", "%s 個房間", "%s 室", "%s 个房间"],
+  aiDetectedBadge: [
+    "AI detected %s rooms & walls",
+    "AI 已識別 %s 個房間與牆體輪廓",
+    "AIが%s室と壁輪郭を認識",
+    "AI 已识别 %s 个房间与墙体轮廓",
+  ],
   file: [
     "Drawing (JPG, JPEG, PNG, WebP, PDF, DXF, DWG · PDF up to 15 MB)",
     "圖紙（JPG、JPEG、PNG、WebP、PDF、DXF、DWG；PDF 最多 15 MB）",
@@ -406,6 +412,7 @@ export function PlanDiagram({
   onPick,
   showDimensions = false,
   units = "metric",
+  revealRooms = false,
   children,
 }: {
   fp: Drawing;
@@ -415,6 +422,7 @@ export function PlanDiagram({
   onPick?: (p: Pt) => void;
   showDimensions?: boolean;
   units?: Units;
+  revealRooms?: boolean;
   children?: ReactNode;
 }) {
   const { minX, minZ, maxX, maxZ } = fp.bounds;
@@ -438,11 +446,16 @@ export function PlanDiagram({
 
   return (
     <svg className={`plan-diagram${onPick ? " plan-diagram-pick" : ""}`} viewBox={`${minX - inset} ${minZ - inset} ${maxX - minX + inset * 2} ${maxZ - minZ + inset * 2}`} onClick={onPick ? pick : undefined} role="img" aria-label={t("review")}>
-      {fp.rooms.map((room) => {
+      {fp.rooms.map((room, roomIdx) => {
         const c = roomInterior(room.polygon);
         return (
           <g key={room.id}>
-            <polygon fill="#fbf7ef" points={room.polygon.map((p) => `${p.x},${p.z}`).join(" ")} />
+            <polygon
+              className={revealRooms ? "pi-reveal-room" : undefined}
+              style={revealRooms ? { animationDelay: `${roomIdx * 90}ms` } : undefined}
+              fill="#fbf7ef"
+              points={room.polygon.map((p) => `${p.x},${p.z}`).join(" ")}
+            />
             <text x={c.x} y={c.z} textAnchor="middle" fontSize={fontSize} fill="#5e594f">{room.name[lang]}</text>
             {showDimensions && (
               <text x={c.x} y={c.z + fontSize * 1.15} textAnchor="middle" fontSize={fontSize * 0.78} fill="#8c8578">
@@ -452,7 +465,21 @@ export function PlanDiagram({
           </g>
         );
       })}
-      {walls.map(({ a, b }, i) => <line key={i} x1={a.x} y1={a.z} x2={b.x} y2={b.z} stroke="#3f463b" strokeWidth={3} vectorEffect="non-scaling-stroke" strokeLinecap="round" />)}
+      {walls.map(({ a, b }, i) => (
+        <line
+          key={i}
+          className={revealRooms ? "pi-reveal-wall" : undefined}
+          style={revealRooms ? { animationDelay: `${110 + Math.min(i, 12) * 32}ms` } : undefined}
+          x1={a.x}
+          y1={a.z}
+          x2={b.x}
+          y2={b.z}
+          stroke="#3f463b"
+          strokeWidth={3}
+          vectorEffect="non-scaling-stroke"
+          strokeLinecap="round"
+        />
+      ))}
       {fp.doors.map((d) => <circle key={d.id} cx={d.x} cy={d.z} r={span * 0.013} fill="#7a8d6d"><title>{t("door")}</title></circle>)}
       {fp.wallClues?.map(({ a, b, reason }, i) => <line key={i} x1={a.x} y1={a.z} x2={b.x} y2={b.z} stroke="#d57527" strokeWidth={4} strokeDasharray={reason === "thick" ? "5 4" : undefined} vectorEffect="non-scaling-stroke"><title>{t(reason === "label" ? "clueLabel" : "clueThickness")}</title></line>)}
       {dims.map((dim) => {
@@ -756,6 +783,22 @@ export function FloorplanImport({
   const [showDims, setShowDims] = useState(true);
   const [edit2dMode, setEdit2dMode] = useState(false);
   const [error, setError] = useState("");
+  const [revealScan, setRevealScan] = useState(false);
+
+  useEffect(() => {
+    if (!plan) {
+      setRevealScan(false);
+      return;
+    }
+    const reduced = typeof window !== "undefined" && window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+    if (reduced) {
+      setRevealScan(false);
+      return;
+    }
+    setRevealScan(true);
+    const timer = setTimeout(() => setRevealScan(false), 1150);
+    return () => clearTimeout(timer);
+  }, [plan]);
 
   // PDF multi-page + interactive takeoff state
   const pdfHandleRef = useRef<BrowserPdfHandle | null>(null);
@@ -1640,7 +1683,7 @@ export function FloorplanImport({
               )}
             </div>
 
-            <div className="pi-canvas-frame">
+            <div className={`pi-canvas-frame${revealScan ? " is-revealing" : ""}`}>
               {edit2dMode ? (
                 <Plan2DEditor
                   fp={plan}
@@ -1652,7 +1695,16 @@ export function FloorplanImport({
                   }}
                 />
               ) : (
-                <PlanDiagram fp={plan} lang={lang} showDimensions={showDims} units={units} onPick={editDoors && !busy ? doorAt : undefined} />
+                <PlanDiagram fp={plan} lang={lang} showDimensions={showDims} units={units} revealRooms={revealScan} onPick={editDoors && !busy ? doorAt : undefined} />
+              )}
+              {revealScan && (
+                <>
+                  <div className="pi-review-scan-beam" aria-hidden="true" />
+                  <div className="pi-review-scan-pill" aria-hidden="true">
+                    <span className="pi-ready-dot" />
+                    {t("aiDetectedBadge").replace("%s", String(plan.rooms.length))}
+                  </div>
+                </>
               )}
             </div>
 

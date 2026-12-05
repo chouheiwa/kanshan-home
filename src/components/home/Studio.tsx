@@ -143,6 +143,63 @@ import { FirstPersonHUD } from "./FirstPersonHUD";
 import type { VirtualPadState, WalkSpawnRequest, WalkTelemetry } from "./FirstPersonController";
 import type { CameraFocusTarget, RoomSnapshotCaptureFn } from "./Scene3D";
 import { captureStageCanvasDataUrl } from "@/lib/home/aiRender"; // Stage 10
+import {
+  BUILD_ANIM_SPEC,
+  consumePendingBuildAnim,
+  evaluateBuildAnim,
+  type BuildAnimPhase,
+} from "@/lib/home/buildAnim";
+
+const BUILD_HUD_COPY = {
+  scan: {
+    en: "2D Blueprint → 3D Building · Scanning floor layout",
+    "zh-Hans": "2D 户型图 → 3D 建模中 · 蓝图扫描铺底",
+    "zh-Hant": "2D 戶型圖 → 3D 建模中 · 藍圖掃描鋪底",
+    ja: "2D間取り → 3Dモデリング中 · 平面スキャン",
+  },
+  extrude: {
+    en: "2D Blueprint → 3D Building · Extruding 3D walls",
+    "zh-Hans": "2D 户型图 → 3D 建模中 · 墙体拔地而起",
+    "zh-Hant": "2D 戶型圖 → 3D 建模中 · 牆體拔地而起",
+    ja: "2D間取り → 3Dモデリング中 · 3D壁立ち上げ",
+  },
+  camera: {
+    en: "2D Blueprint → 3D Building · Tilting to 3D perspective",
+    "zh-Hans": "2D 户型图 → 3D 建模中 · 切换 3D 立体视角",
+    "zh-Hant": "2D 戶型圖 → 3D 建模中 · 切換 3D 立體視角",
+    ja: "2D間取り → 3Dモデリング中 · 3D視点へ移行",
+  },
+  done: {
+    en: "2D → 3D Modeling Complete",
+    "zh-Hans": "2D → 3D 建模完成",
+    "zh-Hant": "2D → 3D 建模完成",
+    ja: "2D → 3D モデリング完了",
+  },
+  skip: {
+    en: "Skip",
+    "zh-Hans": "跳过",
+    "zh-Hant": "跳過",
+    ja: "スキップ",
+  },
+  replayShort: {
+    en: "Replay 2D→3D",
+    "zh-Hans": "重播 2D→3D",
+    "zh-Hant": "重播 2D→3D",
+    ja: "2D→3D再生",
+  },
+  replayTitle: {
+    en: "Replay 2D→3D floorplan build animation",
+    "zh-Hans": "重播 2D→3D 建房动画",
+    "zh-Hant": "重播 2D→3D 建房動畫",
+    ja: "2D→3D建ち上げアニメーションを再生",
+  },
+  roomsStat: {
+    en: "{n} rooms",
+    "zh-Hans": "{n} 间房",
+    "zh-Hant": "{n} 間房",
+    ja: "{n}室",
+  },
+} satisfies Record<string, Record<Lang, string>>;
 
 const Scene3D = dynamic(() => import("./Scene3D"), { ssr: false, loading: () => <div className="scene-loading">3D…</div> });
 const AssetUploadModal = dynamic(() => import("./AssetUploadModal").then((m) => m.AssetUploadModal), { ssr: false }); // Stage 9
@@ -1393,6 +1450,118 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
   const [demoAgentXray, setDemoAgentXray] = useState(false);
   const [demoAgentRunningId, setDemoAgentRunningId] = useState<DemoAgentScenarioId | null>(null);
   const demoAgentTimersRef = useRef<ReturnType<typeof setTimeout>[]>([]);
+
+  // 2D Blueprint -> 3D Extrusion Build Animation state (triggered on custom floorplan import/create/replay)
+  const [buildAnimSeq, setBuildAnimSeq] = useState(0);
+  const [buildAnimSkipSeq, setBuildAnimSkipSeq] = useState(0);
+  const [buildAnimHud, setBuildAnimHud] = useState<{ visible: boolean; phase: BuildAnimPhase; progress: number }>({
+    visible: false,
+    phase: "idle",
+    progress: 0,
+  });
+  const buildAnimDoneTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const buildAnimFallbackTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const buildAnimFallbackRafRef = useRef<number | null>(null);
+  const buildAnimWebglAliveRef = useRef(false);
+  const buildAnimConsumedDesignRef = useRef<string | null>(null);
+
+  const clearBuildAnimTimers = useCallback(() => {
+    if (buildAnimDoneTimerRef.current) {
+      clearTimeout(buildAnimDoneTimerRef.current);
+      buildAnimDoneTimerRef.current = null;
+    }
+    if (buildAnimFallbackTimerRef.current) {
+      clearTimeout(buildAnimFallbackTimerRef.current);
+      buildAnimFallbackTimerRef.current = null;
+    }
+    if (buildAnimFallbackRafRef.current !== null) {
+      cancelAnimationFrame(buildAnimFallbackRafRef.current);
+      buildAnimFallbackRafRef.current = null;
+    }
+  }, []);
+
+  useEffect(() => clearBuildAnimTimers, [clearBuildAnimTimers]);
+
+  const scheduleBuildAnimFadeOut = useCallback((ms = 1750) => {
+    if (buildAnimDoneTimerRef.current) clearTimeout(buildAnimDoneTimerRef.current);
+    buildAnimDoneTimerRef.current = setTimeout(() => {
+      setBuildAnimHud((prev) => (prev.phase === "done" ? { ...prev, visible: false } : prev));
+    }, ms);
+  }, []);
+
+  const handleBuildAnimState = useCallback(
+    (state: { active: boolean; phase: BuildAnimPhase; progress: number }) => {
+      buildAnimWebglAliveRef.current = true;
+      if (buildAnimFallbackTimerRef.current) {
+        clearTimeout(buildAnimFallbackTimerRef.current);
+        buildAnimFallbackTimerRef.current = null;
+      }
+      if (buildAnimFallbackRafRef.current !== null) {
+        cancelAnimationFrame(buildAnimFallbackRafRef.current);
+        buildAnimFallbackRafRef.current = null;
+      }
+      setBuildAnimHud({ visible: true, phase: state.phase, progress: state.progress });
+      if (state.phase === "done") {
+        scheduleBuildAnimFadeOut(1750);
+      }
+    },
+    [scheduleBuildAnimFadeOut],
+  );
+
+  const startBuildAnim = useCallback(() => {
+    clearBuildAnimTimers();
+    setViewport("design");
+    const reduced = typeof window !== "undefined" && Boolean(window.matchMedia?.("(prefers-reduced-motion: reduce)").matches);
+    if (reduced) {
+      setBuildAnimHud({ visible: true, phase: "done", progress: 1 });
+      scheduleBuildAnimFadeOut(1100);
+      return;
+    }
+    buildAnimWebglAliveRef.current = false;
+    setBuildAnimSeq((s) => s + 1);
+    setBuildAnimHud({ visible: true, phase: "scan", progress: 0 });
+
+    // Graceful fallback driver when WebGL is disabled (e.g. headless environments) so HUD still settles cleanly
+    const startTs = performance.now();
+    buildAnimFallbackTimerRef.current = setTimeout(() => {
+      if (buildAnimWebglAliveRef.current) return;
+      const tick = () => {
+        if (buildAnimWebglAliveRef.current) return;
+        const elapsedSec = (performance.now() - startTs) / 1000;
+        const snap = evaluateBuildAnim(elapsedSec, BUILD_ANIM_SPEC);
+        setBuildAnimHud({ visible: true, phase: snap.phase, progress: snap.progress });
+        if (snap.done) {
+          buildAnimFallbackRafRef.current = null;
+          scheduleBuildAnimFadeOut(1750);
+          return;
+        }
+        buildAnimFallbackRafRef.current = requestAnimationFrame(tick);
+      };
+      buildAnimFallbackRafRef.current = requestAnimationFrame(tick);
+    }, 240);
+  }, [clearBuildAnimTimers, scheduleBuildAnimFadeOut]);
+
+  const skipBuildAnim = useCallback(() => {
+    clearBuildAnimTimers();
+    setBuildAnimSkipSeq((s) => s + 1);
+    setBuildAnimHud({ visible: true, phase: "done", progress: 1 });
+    scheduleBuildAnimFadeOut(1150);
+  }, [clearBuildAnimTimers, scheduleBuildAnimFadeOut]);
+
+  // Trigger Scenario A: one-shot entry from /homes/new after uploading a custom floorplan (refresh never replays)
+  const importedDesignId = st?.design.importedFloorplan ? st.design.id : null;
+  useEffect(() => {
+    if (!importedDesignId || typeof window === "undefined") return;
+    if (buildAnimConsumedDesignRef.current === importedDesignId) return;
+    buildAnimConsumedDesignRef.current = importedDesignId;
+    const { shouldPlay, cleanedSearch } = consumePendingBuildAnim(importedDesignId, window.location.search);
+    if (cleanedSearch !== null) {
+      window.history.replaceState(null, "", `${window.location.pathname}${cleanedSearch}${window.location.hash}`);
+    }
+    if (shouldPlay) {
+      startBuildAnim();
+    }
+  }, [importedDesignId, startBuildAnim]);
   const demoAutoInitRef = useRef(false);
   const demoPromptSetRef = useRef(false);
   const demoActiveTurn: DemoTurnNumber = demo.active ? demoTurnFromStepIndex(demo.stepIndex) : 0;
@@ -3811,6 +3980,7 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
       const attached = await update(st, { importedFloorplan: plan, expectedFloorplanRevision: design.floorplanRevision ?? 0, replacePlan: replacing });
       if (!attached) return false;
       setImportOpen(false);
+      startBuildAnim();
       if (resume) {
         setChatOpen(true);
         void send(t("continueAfterUpload"), attached);
@@ -5875,8 +6045,57 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
                     selectedPlacementId={sizerUid}
                     onSelectPlacement={viewport === "design" || viewport === "plan" ? handleSelectPlacementForSizer : undefined}
                     furnitureFit={sizerFit}
+                    buildAnimSeq={buildAnimSeq}
+                    buildAnimSkipSeq={buildAnimSkipSeq}
+                    onBuildAnimState={handleBuildAnimState}
                   />
                 </SceneBoundary>
+              )}
+
+              {/* 2D -> 3D Floorplan Extrusion Progress Floating Pill HUD */}
+              {buildAnimHud.visible && readyPlan && (viewport === "design" || viewport === "plan") && (
+                <div
+                  className={`build-anim-hud${buildAnimHud.phase === "done" ? " is-done" : ""}`}
+                  data-testid="build-anim-hud"
+                  data-phase={buildAnimHud.phase}
+                  role="status"
+                  aria-live="polite"
+                >
+                  <span className="build-anim-hud-icon" aria-hidden="true">
+                    {buildAnimHud.phase === "done" ? (
+                      <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round">
+                        <path d="M3.5 8.5 6.5 11.5 12.5 4.5" />
+                      </svg>
+                    ) : (
+                      <svg width="15" height="15" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
+                        <path d="M10 2.5 17 6.5v7L10 17.5 3 13.5v-7l7-4Z" />
+                        <path d="M10 10.5V17.5M10 10.5l7-4M10 10.5l-7-4" />
+                      </svg>
+                    )}
+                  </span>
+                  <span className="build-anim-hud-text">
+                    {BUILD_HUD_COPY[buildAnimHud.phase === "idle" ? "scan" : buildAnimHud.phase][lang]}
+                  </span>
+                  <span className="build-anim-hud-stat">
+                    {BUILD_HUD_COPY.roomsStat[lang].replace("{n}", String(readyPlan.rooms.length))} · {fmtArea(readyPlan.rooms.reduce((s, r) => s + r.area, 0), units)}
+                  </span>
+                  {buildAnimHud.phase !== "done" && (
+                    <button
+                      type="button"
+                      className="build-anim-hud-skip"
+                      data-testid="build-anim-skip-btn"
+                      onClick={skipBuildAnim}
+                    >
+                      {BUILD_HUD_COPY.skip[lang]}
+                    </button>
+                  )}
+                  <span className="build-anim-hud-track" aria-hidden="true">
+                    <span
+                      className="build-anim-hud-fill"
+                      style={{ width: `${Math.round(buildAnimHud.progress * 100)}%` }}
+                    />
+                  </span>
+                </div>
               )}
 
               {/* First-Person Walkthrough Floating HUD (Room Badge, Controls Hint, Pitch Toggle, 2D Minimap & Mobile Pad) */}
@@ -6086,6 +6305,22 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
                         onClick={() => setCutaway((v) => !v)}
                       >
                         ◫ {cutaway ? t("cutawayViewOn") : t("cutawayView")}
+                      </button>
+                    )}
+                    {Boolean(design.importedFloorplan) && (
+                      <button
+                        type="button"
+                        className={`xray-btn build-anim-replay-btn${buildAnimHud.visible && buildAnimHud.phase !== "done" ? " on" : ""}`}
+                        data-testid="replay-build-anim-btn"
+                        title={BUILD_HUD_COPY.replayTitle[lang]}
+                        aria-label={BUILD_HUD_COPY.replayTitle[lang]}
+                        onClick={startBuildAnim}
+                      >
+                        <svg width="12" height="12" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                          <path d="M10 2.5 17 6.5v7L10 17.5 3 13.5v-7l7-4Z" />
+                          <path d="M10 10.5V17.5M10 10.5l7-4M10 10.5l-7-4" />
+                        </svg>
+                        <span>{BUILD_HUD_COPY.replayShort[lang]}</span>
                       </button>
                     )}
                     {/* Stage 9: Custom Showroom Texture & GLB Upload trigger */}

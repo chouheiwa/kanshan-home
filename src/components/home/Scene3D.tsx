@@ -60,6 +60,14 @@ import type { KidsRoomPalette, KidsStage } from "@/lib/home/kidsRoom"; // Growab
 import { resolveCeilingVisibility } from "@/lib/home/ceilingWall/renderGeometry"; // Stage 5 Z-fighting / bird's-eye lid guards
 import type { LightingSettings } from "@/lib/home/lighting/types"; // Stage 6
 import type { OpeningsSettings } from "@/lib/home/openings/types"; // Stage 8
+import {
+  BUILD_ANIM_SPEC,
+  evaluateBuildAnim,
+  evaluateRoomFloorReveal,
+  evaluateWallExtrude,
+  interpolateBuildCamera,
+  type BuildAnimPhase,
+} from "@/lib/home/buildAnim";
 import type { FloorLevel, LevelsSettings, LevelViewMode } from "@/lib/home/levels/types"; // Stage 8
 import {
   filterCabinetsForLevel,
@@ -179,12 +187,31 @@ type Props = {
   // On-demand synchronous interior 3D snapshot capture for AI Render Studio
   photoCaptureMode?: boolean;
   captureRef?: React.MutableRefObject<RoomSnapshotCaptureFn | null>;
+  // 2D Blueprint -> 3D Extrusion Build Animation (after floorplan import / replay)
+  buildAnimSeq?: number;
+  buildAnimSkipSeq?: number;
+  onBuildAnimState?: (state: { active: boolean; phase: BuildAnimPhase; progress: number }) => void;
+};
+
+type BuildAnimRuntime = {
+  active: boolean;
+  seq: number;
+  elapsedSec: number;
+  phase: BuildAnimPhase;
+  cameraYielded: boolean;
 };
 
 function Scene3DInner(props: Props) {
   const { floorplan: fp, top, panoramaRoom, finishes, placements, catalog } = props;
   const wallH = props.ceilingH ?? props.mep?.electrical.settings.ceilingH ?? WALL_H;
   const surfaceRef = useRef<HTMLDivElement>(null);
+  const buildAnimRef = useRef<BuildAnimRuntime>({
+    active: false,
+    seq: 0,
+    elapsedSec: BUILD_ANIM_SPEC.totalSec,
+    phase: "idle",
+    cameraYielded: false,
+  });
   const [labels, setLabels] = useState<HTMLDivElement | null>(null);
   const [dragging, setDragging] = useState(false);
   const [orbiting, setOrbiting] = useState(false);
@@ -430,7 +457,17 @@ function Scene3DInner(props: Props) {
         props.onSelectPlacement?.(null);
       }}
     >
-      <DemandSync trigger={[fp, placements, finishes, props.tiling, props.cabinets, props.cabinetDoorsOpen, props.ceilingWall, props.lighting, props.openings, props.levels, props.renovation, props.customAssets, props.selection, props.north, top, props.cutaway, props.highlight, props.xray, props.mep, props.mepVisibleSystems, props.highlightedCircuitId, props.highlightedRunId, wallH, props.focusRooms, panoramaRoom, isWalk, props.photoCaptureMode, props.walkSpawnRequest, orbiting, dragging, viewMode, activeLevelIndex, props.demoActive, props.demoStepKey, props.demoAnimation, props.fengshui, props.showFengshuiOverlay, props.activeFengshuiFindingId, props.showWifiHeatmap, props.cameraFocus, props.selectedPlacementId, props.furnitureFit, props.kidsRoomVisual]} />
+      <DemandSync trigger={[fp, placements, finishes, props.tiling, props.cabinets, props.cabinetDoorsOpen, props.ceilingWall, props.lighting, props.openings, props.levels, props.renovation, props.customAssets, props.selection, props.north, top, props.cutaway, props.highlight, props.xray, props.mep, props.mepVisibleSystems, props.highlightedCircuitId, props.highlightedRunId, wallH, props.focusRooms, panoramaRoom, isWalk, props.photoCaptureMode, props.walkSpawnRequest, orbiting, dragging, viewMode, activeLevelIndex, props.demoActive, props.demoStepKey, props.demoAnimation, props.fengshui, props.showFengshuiOverlay, props.activeFengshuiFindingId, props.showWifiHeatmap, props.cameraFocus, props.selectedPlacementId, props.furnitureFit, props.kidsRoomVisual, props.buildAnimSeq, props.buildAnimSkipSeq]} />
+      <FloorplanBuildDriver
+        buildAnimRef={buildAnimRef}
+        buildAnimSeq={props.buildAnimSeq ?? 0}
+        buildAnimSkipSeq={props.buildAnimSkipSeq ?? 0}
+        disabled={Boolean(eye || props.demoActive)}
+        bounds={activeRendered.fp.bounds}
+        offsetY={activeRendered.offsetY}
+        onBuildAnimState={props.onBuildAnimState}
+        surfaceRef={surfaceRef}
+      />
       <RoomSnapshotBridge
         captureRef={props.captureRef}
         floorplan={activeRendered.fp}
@@ -538,10 +575,13 @@ function Scene3DInner(props: Props) {
               name={`villa-level-${rl.levelIndex}`}
               position={[0, rl.offsetY, 0]}
             >
-              {rl.fp.rooms.map((r) => (
+              {rl.fp.rooms.map((r, roomIdx) => (
                 <RoomFloor
                   key={r.id}
                   room={r}
+                  roomIndex={roomIdx}
+                  totalRooms={rl.fp.rooms.length}
+                  buildAnimRef={buildAnimRef}
                   lang={props.lang}
                   label={showFloorLabels}
                   ceiling={!!eye}
@@ -581,6 +621,7 @@ function Scene3DInner(props: Props) {
                   onSelectWall={selectable && rl.isActive ? (sel) => props.onSelect?.(sel) : undefined}
                   cutouts={rl.cutouts}
                   kidsRoomVisual={rl.isActive ? props.kidsRoomVisual : null}
+                  buildAnimRef={buildAnimRef}
                 />
               </DemoWallRiseGroup>
               <XrayGhostWrapper active={Boolean(props.xray && !eye)} opacity={0.18}>
@@ -782,6 +823,9 @@ function Scene3DInner(props: Props) {
             choreographyFocus={props.choreographyFocus ?? null}
             focusOffsetY={activeRendered.offsetY}
             surfaceRef={surfaceRef}
+            buildAnimRef={buildAnimRef}
+            buildAnimSeq={props.buildAnimSeq ?? 0}
+            buildAnimSkipSeq={props.buildAnimSkipSeq ?? 0}
           />
         )}
 
@@ -1106,6 +1150,226 @@ function prefersReducedMotion(): boolean {
   return typeof window !== "undefined" && Boolean(window.matchMedia?.("(prefers-reduced-motion: reduce)").matches);
 }
 
+/**
+ * 2D Blueprint -> 3D Extrusion Build Animation Driver:
+ * Runs in a single 60fps useFrame under frameloop="demand" with zero geometry rebuilds.
+ * Drives the Stage-1 glowing Zhihu-blue blueprint scan beam & floor grid, advances shared `buildAnimRef`
+ * for RoomFloor / Wall / SceneLabel / SceneOrbitControls, and reports throttled phase/progress to Studio HUD.
+ */
+function FloorplanBuildDriver({
+  buildAnimRef,
+  buildAnimSeq,
+  buildAnimSkipSeq,
+  disabled,
+  bounds,
+  offsetY,
+  onBuildAnimState,
+  surfaceRef,
+}: {
+  buildAnimRef: React.MutableRefObject<BuildAnimRuntime>;
+  buildAnimSeq: number;
+  buildAnimSkipSeq: number;
+  disabled: boolean;
+  bounds: Floorplan["bounds"];
+  offsetY: number;
+  onBuildAnimState?: (state: { active: boolean; phase: BuildAnimPhase; progress: number }) => void;
+  surfaceRef: React.RefObject<HTMLDivElement | null>;
+}) {
+  const invalidate = useThree((s) => s.invalidate);
+  const lastHandledSeqRef = useRef(0);
+  const lastHandledSkipRef = useRef(0);
+  const lastReportedTimeRef = useRef(0);
+  const lastReportedPhaseRef = useRef<BuildAnimPhase>("idle");
+  const cbRef = useRef(onBuildAnimState);
+  cbRef.current = onBuildAnimState;
+
+  const gridRef = useRef<THREE.Mesh>(null);
+  const gridMatRef = useRef<THREE.MeshBasicMaterial>(null);
+  const beamGroupRef = useRef<THREE.Group>(null);
+  const beamCoreMatRef = useRef<THREE.MeshBasicMaterial>(null);
+  const beamTrailMatRef = useRef<THREE.MeshBasicMaterial>(null);
+
+  const w = Math.max(2, bounds.maxX - bounds.minX);
+  const d = Math.max(2, bounds.maxZ - bounds.minZ);
+  const cx = (bounds.minX + bounds.maxX) / 2;
+  const cz = (bounds.minZ + bounds.maxZ) / 2;
+
+  const gridTex = useMemo(() => {
+    if (typeof document === "undefined") return null;
+    const canvas = document.createElement("canvas");
+    canvas.width = 256;
+    canvas.height = 256;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return null;
+    ctx.fillStyle = "rgba(239, 246, 255, 0.35)";
+    ctx.fillRect(0, 0, 256, 256);
+    ctx.strokeStyle = "rgba(0, 102, 255, 0.28)";
+    ctx.lineWidth = 1;
+    for (let i = 0; i <= 256; i += 32) {
+      ctx.beginPath();
+      ctx.moveTo(i + 0.5, 0);
+      ctx.lineTo(i + 0.5, 256);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.moveTo(0, i + 0.5);
+      ctx.lineTo(256, i + 0.5);
+      ctx.stroke();
+    }
+    ctx.strokeStyle = "rgba(0, 102, 255, 0.52)";
+    ctx.lineWidth = 1.8;
+    ctx.strokeRect(0.5, 0.5, 255, 255);
+    const tex = new THREE.CanvasTexture(canvas);
+    tex.wrapS = THREE.RepeatWrapping;
+    tex.wrapT = THREE.RepeatWrapping;
+    tex.repeat.set(Math.max(2, Math.round((w + 1.4) / 1.5)), Math.max(2, Math.round((d + 1.4) / 1.5)));
+    return tex;
+  }, [w, d]);
+  useEffect(() => () => { gridTex?.dispose(); }, [gridTex]);
+
+  useEffect(() => {
+    if (buildAnimSeq <= 0 || buildAnimSeq === lastHandledSeqRef.current) return;
+    lastHandledSeqRef.current = buildAnimSeq;
+    const rt = buildAnimRef.current;
+
+    if (disabled || prefersReducedMotion()) {
+      rt.active = false;
+      rt.seq = buildAnimSeq;
+      rt.elapsedSec = BUILD_ANIM_SPEC.totalSec;
+      rt.phase = "done";
+      rt.cameraYielded = false;
+      lastReportedPhaseRef.current = "done";
+      if (surfaceRef.current) {
+        surfaceRef.current.dataset.buildAnim = "done";
+        surfaceRef.current.dataset.buildProgress = "1.00";
+      }
+      cbRef.current?.({ active: false, phase: "done", progress: 1 });
+      invalidate();
+      return;
+    }
+
+    rt.active = true;
+    rt.seq = buildAnimSeq;
+    rt.elapsedSec = 0;
+    rt.phase = "scan";
+    rt.cameraYielded = false;
+    lastReportedTimeRef.current = 0;
+    lastReportedPhaseRef.current = "scan";
+    if (surfaceRef.current) {
+      surfaceRef.current.dataset.buildAnim = "scan";
+      surfaceRef.current.dataset.buildProgress = "0.00";
+    }
+    cbRef.current?.({ active: true, phase: "scan", progress: 0 });
+    invalidate();
+  }, [buildAnimSeq, disabled, buildAnimRef, invalidate, surfaceRef]);
+
+  useEffect(() => {
+    if (buildAnimSkipSeq <= 0 || buildAnimSkipSeq === lastHandledSkipRef.current) return;
+    lastHandledSkipRef.current = buildAnimSkipSeq;
+    const rt = buildAnimRef.current;
+    if (!rt.active) return;
+    rt.active = false;
+    rt.elapsedSec = BUILD_ANIM_SPEC.totalSec;
+    rt.phase = "done";
+    lastReportedPhaseRef.current = "done";
+    if (gridRef.current) gridRef.current.visible = false;
+    if (beamGroupRef.current) beamGroupRef.current.visible = false;
+    if (surfaceRef.current) {
+      surfaceRef.current.dataset.buildAnim = "done";
+      surfaceRef.current.dataset.buildProgress = "1.00";
+    }
+    cbRef.current?.({ active: false, phase: "done", progress: 1 });
+    invalidate();
+  }, [buildAnimSkipSeq, buildAnimRef, invalidate, surfaceRef]);
+
+  useFrame((state, delta) => {
+    const rt = buildAnimRef.current;
+    if (!rt.active) {
+      if (gridRef.current?.visible) gridRef.current.visible = false;
+      if (beamGroupRef.current?.visible) beamGroupRef.current.visible = false;
+      return;
+    }
+
+    rt.elapsedSec = Math.min(BUILD_ANIM_SPEC.totalSec, rt.elapsedSec + Math.min(delta, 0.05));
+    const snap = evaluateBuildAnim(rt.elapsedSec);
+    rt.phase = snap.phase;
+
+    if (gridRef.current && gridMatRef.current) {
+      const showGrid = snap.blueprintGridOpacity > 0.006;
+      gridRef.current.visible = showGrid;
+      if (showGrid) gridMatRef.current.opacity = snap.blueprintGridOpacity;
+    }
+
+    if (beamGroupRef.current && beamCoreMatRef.current && beamTrailMatRef.current) {
+      beamGroupRef.current.visible = snap.scanActive;
+      if (snap.scanActive) {
+        const zSweep = bounds.minZ - 0.35 + (d + 0.7) * snap.scanProgress;
+        beamGroupRef.current.position.z = zSweep;
+        const fade = Math.sin(Math.min(1, snap.scanProgress) * Math.PI);
+        beamCoreMatRef.current.opacity = 0.92 * Math.max(0.25, fade);
+        beamTrailMatRef.current.opacity = 0.28 * fade;
+      }
+    }
+
+    const now = performance.now();
+    if (
+      snap.done ||
+      snap.phase !== lastReportedPhaseRef.current ||
+      now - lastReportedTimeRef.current >= 65
+    ) {
+      lastReportedTimeRef.current = now;
+      lastReportedPhaseRef.current = snap.phase;
+      if (surfaceRef.current) {
+        surfaceRef.current.dataset.buildAnim = snap.phase;
+        surfaceRef.current.dataset.buildProgress = snap.progress.toFixed(2);
+      }
+      cbRef.current?.({ active: !snap.done, phase: snap.phase, progress: snap.progress });
+    }
+
+    if (snap.done) {
+      rt.active = false;
+      if (gridRef.current) gridRef.current.visible = false;
+      if (beamGroupRef.current) beamGroupRef.current.visible = false;
+    }
+    state.invalidate();
+  });
+
+  const padW = w + 1.4;
+  const padD = d + 1.4;
+  const trailDepth = Math.min(1.8, Math.max(0.75, d * 0.22));
+
+  return (
+    <group>
+      <mesh
+        ref={gridRef}
+        visible={false}
+        rotation={[-Math.PI / 2, 0, 0]}
+        position={[cx, offsetY + 0.012, cz]}
+        raycast={() => null}
+      >
+        <planeGeometry args={[padW, padD]} />
+        <meshBasicMaterial
+          ref={gridMatRef}
+          map={gridTex}
+          color="#2563EB"
+          transparent
+          opacity={0}
+          depthWrite={false}
+        />
+      </mesh>
+      <group ref={beamGroupRef} visible={false} position={[cx, offsetY + 0.036, bounds.minZ]}>
+        <mesh raycast={() => null}>
+          <boxGeometry args={[padW, 0.032, 0.09]} />
+          <meshBasicMaterial ref={beamCoreMatRef} color="#0066FF" transparent opacity={0} depthWrite={false} />
+        </mesh>
+        <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, -0.01, -trailDepth / 2]} raycast={() => null}>
+          <planeGeometry args={[padW, trailDepth]} />
+          <meshBasicMaterial ref={beamTrailMatRef} color="#60A5FA" transparent opacity={0} depthWrite={false} />
+        </mesh>
+      </group>
+    </group>
+  );
+}
+
 /** Step 1 architectural reveal: walls gracefully rise from 2D blueprint (scaleY 0.14) to full 3D height. */
 function DemoWallRiseGroup({
   active,
@@ -1207,6 +1471,9 @@ function SceneOrbitControls({
   choreographyFocus,
   focusOffsetY = 0,
   surfaceRef,
+  buildAnimRef,
+  buildAnimSeq = 0,
+  buildAnimSkipSeq = 0,
 }: {
   top: boolean;
   cx: number;
@@ -1224,6 +1491,9 @@ function SceneOrbitControls({
   choreographyFocus?: { x: number; z: number; seq: number } | null;
   focusOffsetY?: number;
   surfaceRef?: React.RefObject<HTMLDivElement | null>;
+  buildAnimRef?: React.MutableRefObject<BuildAnimRuntime>;
+  buildAnimSeq?: number;
+  buildAnimSkipSeq?: number;
 }) {
   const { camera, size, invalidate } = useThree();
   const controls = useRef<ComponentRef<typeof OrbitControls>>(null);
@@ -1231,6 +1501,13 @@ function SceneOrbitControls({
   const userDraggedRef = useRef(false);
   const lastTelemetryRef = useRef(0);
   const lastFocusSeqRef = useRef<number | null>(null);
+  const lastBuildSeqRef = useRef(0);
+  const lastBuildSkipRef = useRef(0);
+  const buildCamArcRef = useRef<{
+    topPos: THREE.Vector3;
+    birdPos: THREE.Vector3;
+    target: THREE.Vector3;
+  } | null>(null);
   const cabinetFocusRef = useRef(cabinetFocus);
   cabinetFocusRef.current = cabinetFocus;
   const sizeRef = useRef(size);
@@ -1297,14 +1574,20 @@ function SceneOrbitControls({
     if (first.current) {
       first.current = false;
       // Restore exact bird's-eye / top camera when mounting after First-Person mode
-      camera.position.copy(basePos);
-      if (controls.current) {
-        controls.current.target.copy(baseLook);
-        controls.current.update();
-      } else {
-        camera.lookAt(baseLook);
+      // (skip snapping to bird's-eye if a 2D->3D build animation is starting on mount)
+      if (!(buildAnimSeq > 0 && !top && !prefersReducedMotion())) {
+        camera.position.copy(basePos);
+        if (controls.current) {
+          controls.current.target.copy(baseLook);
+          controls.current.update();
+        } else {
+          camera.lookAt(baseLook);
+        }
+        invalidate();
       }
-      invalidate();
+      return;
+    }
+    if (buildAnimRef?.current.active && !buildAnimRef.current.cameraYielded && !top) {
       return;
     }
     camera.position.copy(basePos);
@@ -1315,7 +1598,63 @@ function SceneOrbitControls({
       camera.lookAt(baseLook);
     }
     invalidate();
-  }, [demoActive, top, cx, cy, cz, span, viewMode, isPortraitViewport, camera, invalidate]);
+  }, [demoActive, top, cx, cy, cz, span, viewMode, isPortraitViewport, camera, invalidate, buildAnimSeq, buildAnimRef]);
+
+  // 2D -> 3D Build Animation Camera Initialization (Stage 1 starts near-top-down 2D, Stage 3 tilts to 45° 3D)
+  useEffect(() => {
+    if (demoActive || top || buildAnimSeq <= 0 || buildAnimSeq === lastBuildSeqRef.current) return;
+    lastBuildSeqRef.current = buildAnimSeq;
+    const birdPos = new THREE.Vector3(cx + span * 0.62, span * 0.92 + cy * 0.65, cz + span * 0.88);
+    const birdTarget = new THREE.Vector3(cx, cy, cz);
+    applyPortraitCameraFraming(birdPos, birdTarget, sizeRef.current.width, sizeRef.current.height, {
+      top: false,
+      demoActive: false,
+    });
+    if (prefersReducedMotion()) {
+      buildCamArcRef.current = null;
+      camera.position.copy(birdPos);
+      if (controls.current) {
+        controls.current.target.copy(birdTarget);
+        controls.current.update();
+      } else {
+        camera.lookAt(birdTarget);
+      }
+      invalidate();
+      return;
+    }
+    const topPos = new THREE.Vector3(cx + span * 0.04, span * 1.62 + cy, cz + span * 0.14);
+    const topTarget = new THREE.Vector3(cx, cy, cz);
+    applyPortraitCameraFraming(topPos, topTarget, sizeRef.current.width, sizeRef.current.height, {
+      top: true,
+      demoActive: false,
+    });
+    buildCamArcRef.current = { topPos, birdPos, target: birdTarget };
+    camera.position.copy(topPos);
+    if (controls.current) {
+      controls.current.target.copy(birdTarget);
+      controls.current.update();
+    } else {
+      camera.lookAt(birdTarget);
+    }
+    invalidate();
+  }, [buildAnimSeq, demoActive, top, cx, cy, cz, span, camera, invalidate]);
+
+  // Snap cleanly to final 45° 3D bird's-eye when user clicks "Skip" (unless user already grabbed camera)
+  useEffect(() => {
+    if (buildAnimSkipSeq <= 0 || buildAnimSkipSeq === lastBuildSkipRef.current) return;
+    lastBuildSkipRef.current = buildAnimSkipSeq;
+    const arc = buildCamArcRef.current;
+    if (!arc || top || demoActive || buildAnimRef?.current.cameraYielded) return;
+    camera.position.copy(arc.birdPos);
+    if (controls.current) {
+      controls.current.target.copy(arc.target);
+      controls.current.update();
+    } else {
+      camera.lookAt(arc.target);
+    }
+    buildCamArcRef.current = null;
+    invalidate();
+  }, [buildAnimSkipSeq, top, demoActive, buildAnimRef, camera, invalidate]);
 
   // Panel-to-3D Smooth Birdseye Focus Fly-To (~450ms, yields immediately on user drag)
   useEffect(() => {
@@ -1466,6 +1805,23 @@ function SceneOrbitControls({
     const dt = Math.min(delta, 0.05);
 
     if (!demoActive) {
+      const rt = buildAnimRef?.current;
+      const arc = buildCamArcRef.current;
+      if (rt && rt.active && arc && !rt.cameraYielded && !top && !prefersReducedMotion()) {
+        const snap = evaluateBuildAnim(rt.elapsedSec);
+        const pos = interpolateBuildCamera(snap.cameraTilt, arc.topPos, arc.birdPos, arc.target);
+        camera.position.set(pos.x, pos.y, pos.z);
+        if (ctrl) {
+          ctrl.target.copy(arc.target);
+          ctrl.update();
+        } else {
+          camera.lookAt(arc.target);
+        }
+        if (snap.done) buildCamArcRef.current = null;
+        state.invalidate();
+        return;
+      }
+
       const ffly = focusFlyRef.current;
       if (ffly && ffly.active) {
         ffly.elapsed += dt;
@@ -1578,6 +1934,10 @@ function SceneOrbitControls({
         if (focusFlyRef.current) focusFlyRef.current.active = false;
         choreoTargetRef.current = null;
         userDraggedRef.current = true;
+        if (buildAnimRef?.current) {
+          buildAnimRef.current.cameraYielded = true;
+          buildCamArcRef.current = null;
+        }
         if (demoActive) {
           if (flyRef.current) flyRef.current.active = false;
         }
@@ -1720,11 +2080,23 @@ function FocusSpotlight3D({
 }
 
 /** Project labels into a dedicated overlay so they can be removed safely during view changes. */
-function SceneLabel({ layer, position, title, details }: { layer: HTMLDivElement; position: [number, number, number]; title: string; details?: string }) {
+function SceneLabel({
+  layer,
+  position,
+  title,
+  details,
+  buildAnimRef,
+}: {
+  layer: HTMLDivElement;
+  position: [number, number, number];
+  title: string;
+  details?: string;
+  buildAnimRef?: React.MutableRefObject<BuildAnimRuntime>;
+}) {
   const anchor = useRef<THREE.Group>(null);
   const element = useRef<HTMLDivElement>(null);
   const projected = useMemo(() => new THREE.Vector3(), []);
-  const last = useRef<{ x: number; y: number; hidden: boolean } | null>(null);
+  const last = useRef<{ x: number; y: number; hidden: boolean; opacity: number } | null>(null);
   const invalidate = useThree((s) => s.invalidate);
 
   useLayoutEffect(() => {
@@ -1757,14 +2129,24 @@ function SceneLabel({ layer, position, title, details }: { layer: HTMLDivElement
     const label = element.current;
     if (!label || !anchor.current) return;
     anchor.current.getWorldPosition(projected).project(camera);
-    const hidden = projected.z < -1 || projected.z > 1;
+    const rt = buildAnimRef?.current;
+    const opacity = rt && rt.active ? evaluateBuildAnim(rt.elapsedSec).openingReveal : 1;
+    const hidden = projected.z < -1 || projected.z > 1 || opacity < 0.02;
     const x = (projected.x + 1) * size.width / 2;
     const y = (1 - projected.y) * size.height / 2;
     const prev = last.current;
-    if (prev && prev.hidden === hidden && (hidden || (Math.abs(x - prev.x) < 0.5 && Math.abs(y - prev.y) < 0.5))) return;
-    last.current = { x, y, hidden };
+    if (
+      prev &&
+      prev.hidden === hidden &&
+      Math.abs(prev.opacity - opacity) < 0.02 &&
+      (hidden || (Math.abs(x - prev.x) < 0.5 && Math.abs(y - prev.y) < 0.5))
+    ) return;
+    last.current = { x, y, hidden, opacity };
     label.hidden = hidden;
-    if (!hidden) label.style.transform = `translate3d(${x}px, ${y}px, 0) translate(-50%, -50%)`;
+    if (!hidden) {
+      label.style.transform = `translate3d(${x}px, ${y}px, 0) translate(-50%, -50%)`;
+      label.style.opacity = opacity < 0.99 ? opacity.toFixed(2) : "";
+    }
   });
 
   return <group ref={anchor} position={position} />;
@@ -1774,6 +2156,9 @@ function SceneLabel({ layer, position, title, details }: { layer: HTMLDivElement
 
 function RoomFloor({
   room,
+  roomIndex = 0,
+  totalRooms = 1,
+  buildAnimRef,
   lang,
   label,
   ceiling,
@@ -1792,6 +2177,9 @@ function RoomFloor({
   slabThicknessM,
 }: {
   room: Room;
+  roomIndex?: number;
+  totalRooms?: number;
+  buildAnimRef?: React.MutableRefObject<BuildAnimRuntime>;
   lang: Lang;
   label: boolean;
   ceiling: boolean;
@@ -1810,6 +2198,9 @@ function RoomFloor({
   slabThicknessM?: number;
 }) {
   const gl = useThree((s) => s.gl);
+  const floorGroupRef = useRef<THREE.Group>(null);
+  const scanOverlayRef = useRef<THREE.Mesh>(null);
+  const scanOverlayMatRef = useRef<THREE.MeshBasicMaterial>(null);
   const geo = useMemo(() => {
     const built = buildRoomFloorShape(room.polygon, cutouts ?? []);
     return built ? new THREE.ShapeGeometry(built.shape) : null;
@@ -1844,15 +2235,38 @@ function RoomFloor({
   const customMap = useCustomSurfaceTexture(designId, customFloor, 1, 1);
 
   const c = room.polygon.reduce((a, p) => ({ x: a.x + p.x / room.polygon.length, z: a.z + p.z / room.polygon.length }), { x: 0, z: 0 });
+
+  useFrame(() => {
+    const grp = floorGroupRef.current;
+    const ov = scanOverlayRef.current;
+    const ovMat = scanOverlayMatRef.current;
+    const rt = buildAnimRef?.current;
+    if (!grp) return;
+    if (!rt || !rt.active) {
+      if (grp.position.y !== 0) grp.position.y = 0;
+      if (!grp.visible) grp.visible = true;
+      if (ov && ov.visible) ov.visible = false;
+      return;
+    }
+    const rev = evaluateRoomFloorReveal(rt.elapsedSec, roomIndex, totalRooms);
+    grp.visible = rev > 0.01;
+    grp.position.y = -0.025 * (1 - rev);
+    if (ov && ovMat) {
+      const pulse = Math.sin(rev * Math.PI) * 0.34;
+      ov.visible = pulse > 0.01;
+      if (ov.visible) ovMat.opacity = pulse;
+    }
+  });
+
   if (!geo) {
     // Open upper-floor double-height void or stairwell hole: omit solid slab!
     return label ? (
-      <SceneLabel layer={labels} position={[c.x, 0.05, c.z]} title={room.name[lang]} />
+      <SceneLabel layer={labels} position={[c.x, 0.05, c.z]} title={room.name[lang]} buildAnimRef={buildAnimRef} />
     ) : null;
   }
 
   return (
-    <group>
+    <group ref={floorGroupRef}>
       <mesh
         geometry={geo}
         rotation={[-Math.PI / 2, 0, 0]}
@@ -1873,6 +2287,10 @@ function RoomFloor({
           envMapIntensity={pbr.envMapIntensity}
         />
       </mesh>
+      {/* Stage-1 blueprint floor scan highlight overlay (zero geometry rebuilds; hidden at rest) */}
+      <mesh ref={scanOverlayRef} visible={false} geometry={geo} rotation={[-Math.PI / 2, 0, 0]} position={[0, 0.008, 0]} raycast={() => null}>
+        <meshBasicMaterial ref={scanOverlayMatRef} color="#0066FF" transparent opacity={0} depthWrite={false} />
+      </mesh>
       {/* Upper-floor structural slab underside so atriums & exploded views show realistic slab thickness */}
       {isUpperFloor && (
         <mesh geometry={geo} rotation={[-Math.PI / 2, 0, 0]} position={[0, -(slabThicknessM ?? 0.18), 0]} receiveShadow>
@@ -1888,7 +2306,7 @@ function RoomFloor({
         </mesh>
       )}
       {label && (
-        <SceneLabel layer={labels} position={[c.x, 0.03, c.z]} title={`${focus || selected ? "● " : ""}${room.name[lang]} · ${fmtArea(room.area, units)}`} />
+        <SceneLabel layer={labels} position={[c.x, 0.03, c.z]} title={`${focus || selected ? "● " : ""}${room.name[lang]} · ${fmtArea(room.area, units)}`} buildAnimRef={buildAnimRef} />
       )}
     </group>
   );
@@ -1943,6 +2361,7 @@ function Walls({
   onSelectWall,
   cutouts,
   kidsRoomVisual,
+  buildAnimRef,
 }: {
   fp: Floorplan;
   lang: Lang;
@@ -1960,6 +2379,7 @@ function Walls({
   onSelectWall?: (sel: Extract<CanvasSelection, { kind: "wall" }>) => void;
   cutouts?: CutoutOpening[];
   kidsRoomVisual?: { roomId: string; stage: KidsStage; palette: KidsRoomPalette } | null;
+  buildAnimRef?: React.MutableRefObject<BuildAnimRuntime>;
 }) {
   const effectiveH = cutaway ? Math.min(wallH, CUTAWAY_H) : wallH;
   const kidsRoomObj = useMemo(
@@ -2000,6 +2420,9 @@ function Walls({
           <Wall
             key={i}
             w={w}
+            wallIndex={i}
+            totalWalls={walls.length}
+            buildAnimRef={buildAnimRef}
             solid={top || panorama || cutaway}
             cutaway={cutaway}
             xray={!!xray}
@@ -2032,6 +2455,9 @@ const CUT_CAP_COLOR = "#6f675c";
 
 function Wall({
   w,
+  wallIndex = 0,
+  totalWalls = 1,
+  buildAnimRef,
   solid,
   cutaway,
   xray,
@@ -2047,6 +2473,9 @@ function Wall({
   onSelect,
 }: {
   w: WallWithOpenings;
+  wallIndex?: number;
+  totalWalls?: number;
+  buildAnimRef?: React.MutableRefObject<BuildAnimRuntime>;
   solid: boolean;
   cutaway: boolean;
   xray: boolean;
@@ -2067,12 +2496,17 @@ function Wall({
   const pbr = useMemo(() => pbrPlasterWall(color, pattern, w.len, gl), [color, pattern, w.len, gl]);
   const customMap = useCustomSurfaceTexture(designId, customWall, Math.max(0.5, w.len), Math.max(0.5, effectiveH));
   const groupRef = useRef<THREE.Group>(null);
+  const ridgeRef = useRef<THREE.Group>(null);
+  const ridgeCoreMatRef = useRef<THREE.MeshBasicMaterial>(null);
+  const ridgeHaloMatRef = useRef<THREE.MeshBasicMaterial>(null);
+  const openingsRef = useRef<THREE.Group>(null);
   const opacityRef = useRef(1);
 
   useLayoutEffect(() => {
     if (!solid || xray || !groupRef.current) return;
     opacityRef.current = 1;
     groupRef.current.traverse((obj) => {
+      if (obj.userData.buildGlow) return;
       const m = obj as THREE.Mesh;
       if (!m.isMesh || !m.material) return;
       const mat = m.material as THREE.MeshStandardMaterial;
@@ -2091,17 +2525,47 @@ function Wall({
   }, [solid, xray]);
 
   useFrame(({ camera, invalidate }) => {
-    if (!groupRef.current) return;
+    const grp = groupRef.current;
+    if (!grp) return;
+
+    // 2D -> 3D Wall Extrusion Animation (scaleY 0.02 -> 1.0 anchored at y=0 + glowing blue top ridge)
+    const rt = buildAnimRef?.current;
+    const buildActive = Boolean(rt && rt.active);
+    if (buildActive && rt) {
+      const { scaleY, glowOpacity } = evaluateWallExtrude(rt.elapsedSec, wallIndex, totalWalls);
+      grp.scale.y = scaleY;
+      if (ridgeRef.current && ridgeCoreMatRef.current && ridgeHaloMatRef.current) {
+        const showGlow = glowOpacity > 0.01;
+        ridgeRef.current.visible = showGlow;
+        if (showGlow) {
+          // Counter-scale Y so the glowing crest keeps a crisp constant ~4cm ribbon thickness while rising
+          ridgeRef.current.scale.y = 1 / Math.max(0.14, scaleY);
+          ridgeCoreMatRef.current.opacity = glowOpacity;
+          ridgeHaloMatRef.current.opacity = glowOpacity * 0.36;
+        }
+      }
+      if (openingsRef.current) {
+        const opRev = evaluateBuildAnim(rt.elapsedSec).openingReveal;
+        openingsRef.current.visible = opRev > 0.03;
+      }
+    } else {
+      if (grp.scale.y !== 1) grp.scale.y = 1;
+      if (ridgeRef.current?.visible) ridgeRef.current.visible = false;
+      if (openingsRef.current && !openingsRef.current.visible) openingsRef.current.visible = true;
+    }
+
     const vx = camera.position.x - w.mid.x;
     const vz = camera.position.z - w.mid.z;
     const facing = (w.n.x * vx + w.n.z * vz) / (Math.hypot(vx, vz) || 1);
-    const target = xray ? 0.16 : solid ? 1 : facing > 0.05 ? 0.06 : 1;
+    const keepSolidDuringRise = buildActive && rt && rt.elapsedSec < 1.55;
+    const target = xray ? 0.16 : (solid || keepSolidDuringRise) ? 1 : facing > 0.05 ? 0.06 : 1;
     const cur = opacityRef.current;
     const diff = target - cur;
-    const next = solid && !xray ? 1 : Math.abs(diff) < 0.005 ? target : cur + diff * 0.18;
+    const next = (solid || keepSolidDuringRise) && !xray ? 1 : Math.abs(diff) < 0.005 ? target : cur + diff * 0.18;
     if (next === cur) return;
     opacityRef.current = next;
-    groupRef.current.traverse((obj) => {
+    grp.traverse((obj) => {
+      if (obj.userData.buildGlow) return;
       const m = obj as THREE.Mesh;
       if (!m.isMesh || !m.material) return;
       const mat = m.material as THREE.MeshStandardMaterial;
@@ -2191,7 +2655,19 @@ function Wall({
           <meshStandardMaterial color="#e3ddd3" roughness={0.55} />
         </mesh>
       ))}
+      {/* Glowing Zhihu-blue top ridge crest during 2D -> 3D wall extrusion (hidden at rest) */}
+      <group ref={ridgeRef} visible={false} position={[0, effectiveH + 0.008, 0]} userData={{ buildGlow: true }}>
+        <mesh userData={{ buildGlow: true }} raycast={() => null}>
+          <boxGeometry args={[w.len + WALL_T + 0.015, 0.042, WALL_T + 0.036]} />
+          <meshBasicMaterial ref={ridgeCoreMatRef} color="#0066FF" transparent opacity={0} depthWrite={false} />
+        </mesh>
+        <mesh position={[0, 0.018, 0]} userData={{ buildGlow: true }} raycast={() => null}>
+          <boxGeometry args={[w.len + WALL_T + 0.05, 0.075, WALL_T + 0.085]} />
+          <meshBasicMaterial ref={ridgeHaloMatRef} color="#60A5FA" transparent opacity={0} depthWrite={false} />
+        </mesh>
+      </group>
       {/* Parametric door casings & window frames / sills / mullions / physical reflective glass */}
+      <group ref={openingsRef}>
       {w.openings.map((op, idx) => {
         const cx = (op.s0 + op.s1) / 2 - w.len / 2;
         const ow = op.s1 - op.s0;
@@ -2316,6 +2792,7 @@ function Wall({
           </group>
         );
       })}
+      </group>
     </group>
   );
 }
