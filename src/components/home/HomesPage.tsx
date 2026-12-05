@@ -324,7 +324,7 @@ type HeroMetricSpec = {
 
 const FALLBACK_HERO_KPIS: HeroKpiStats = {
   furnishingCount: 41,
-  wifi5gCoveragePct: 100,
+  wifi5gCoveragePct: 98,
   regionStandardCount: 5,
   foshanSavingPct: 56,
 };

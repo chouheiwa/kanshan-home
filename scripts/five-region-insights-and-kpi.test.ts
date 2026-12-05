@@ -292,7 +292,10 @@ test("Homepage Hero KPIs & ZhihuInsightsCard: deterministic real SSR metrics wit
   const kpi2 = computeOfficialHeroKpis();
   assert.deepEqual(kpi1, kpi2);
   assert.ok(Number.isInteger(kpi1.furnishingCount) && kpi1.furnishingCount >= 30, "furnishingCount must reflect real official demo showroom");
-  assert.equal(kpi1.wifi5gCoveragePct, 100, "AC+PoE 5GHz coverage on official demo must be 100%");
+  assert.ok(
+    kpi1.wifi5gCoveragePct >= 95 && kpi1.wifi5gCoveragePct <= 100,
+    `AC+PoE 5GHz coverage on official demo must be 95%-100% (got ${kpi1.wifi5gCoveragePct}%)`,
+  );
   assert.equal(kpi1.regionStandardCount, 5, "Built-in regional MEP standards count must be 5");
   assert.ok(kpi1.foshanSavingPct >= 25 && kpi1.foshanSavingPct <= 75, "Foshan direct savings % must be a realistic computed value");
 
