@@ -1,6 +1,7 @@
 import { DEFAULT_FINISHES, FLOORS, WALLPAPERS, validateFinishes } from "../home/finishes";
 // 智能体可调用的工具。所有对设计的修改都经过摆放引擎校验；价格、关税、合规全部由程序计算。
 import { CATALOG, CATEGORIES, STYLES, findItem, searchCatalog } from "../home/catalog";
+import { summarizeLayoutRationale } from "../home/placementChoreography";
 import { designFloorplan, listFloorplans } from "../home/floorplan";
 import { autoPlace, validate } from "../home/layout";
 import { report } from "../home/budget";
@@ -1619,10 +1620,20 @@ export async function runTool(name: string, args: Record<string, unknown>, ctx: 
           placed.push(brief(p, d));
         }
       }
+      const catMap = new Map(CATALOG.map((it) => [it.id, it]));
+      const newlyPlaced = d.placements.slice(Math.max(0, d.placements.length - placed.length));
+      const layoutRationale = summarizeLayoutRationale({
+        placements: newlyPlaced,
+        catalog: catMap,
+        floorplan: fp,
+        market: d.market,
+        lang: d.lang,
+        maxLines: 5,
+      });
       return {
         ok: placed.length > 0,
         summary: `${placed.length} placed${failed.length ? ` · ${failed.length} skipped` : ""}`,
-        data: { placed, failed },
+        data: { placed, failed, layout_rationale: layoutRationale },
       };
     }
     case "auto_furnish": {
@@ -1767,11 +1778,21 @@ export async function runTool(name: string, args: Record<string, unknown>, ctx: 
         }
       }
 
+      const catMap = new Map(CATALOG.map((it) => [it.id, it]));
+      const newlyPlaced = d.placements.slice(Math.max(0, d.placements.length - placed.length));
+      const layoutRationale = summarizeLayoutRationale({
+        placements: newlyPlaced,
+        catalog: catMap,
+        floorplan: levelFp,
+        market: d.market,
+        lang: d.lang,
+        maxLines: 5,
+      });
       return {
         ok: true,
         summary: `${floorCode}: ${placed.length} items placed`,
         artifact: chatArtifact(d, "design"),
-        data: { level_index: levelIndex, floor_code: floorCode, placed_count: placed.length, placed },
+        data: { level_index: levelIndex, floor_code: floorCode, placed_count: placed.length, placed, layout_rationale: layoutRationale },
       };
     }
     case "clear_room": {

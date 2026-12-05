@@ -96,6 +96,13 @@ import {
   type DemoTurnNumber,
   type DemoVisualStage,
 } from "@/lib/home/demoScript";
+import {
+  buildPlacementChoreography,
+  diffNewPlacementIds,
+  type PlacementArrivalSpec,
+  type PlacementNarrationBeat,
+  type PlacementSpeed,
+} from "@/lib/home/placementChoreography";
 import { DemoDirector } from "./DemoDirector";
 import { DemoSpotlight } from "./DemoSpotlight";
 // Stage 9: Global Multi-Module Undo/Redo, Canvas Direct Manipulation & Custom Asset Upload
@@ -1477,6 +1484,148 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
   useEffect(() => {
     setCameraFocus(null);
   }, [activeTool, st?.design.id, activeLevelIndex]);
+
+  // Unified 3D Staggered Placement Choreography & Spatial Layout Narration Driver
+  // Powers BOTH ?demo=1 walkthroughs AND formal AI chat (auto_furnish / place_items / add_cabinet) & manual adds identically.
+  const [demoPacingSpeed, setDemoPacingSpeed] = useState<PlacementSpeed>("1x");
+  const [placementArrivals, setPlacementArrivals] = useState<ReadonlyMap<string, PlacementArrivalSpec>>(() => new Map());
+  const [placementSettleSeq, setPlacementSettleSeq] = useState(0);
+  const [activePlacementBeat, setActivePlacementBeat] = useState<PlacementNarrationBeat | null>(null);
+  const [choreographyFocus, setChoreographyFocus] = useState<{ x: number; z: number; seq: number } | null>(null);
+  const choreoTimersRef = useRef<ReturnType<typeof setTimeout>[]>([]);
+  const choreoFocusSeqRef = useRef(0);
+  const choreoDesignKeyRef = useRef<string>("");
+  const choreoPrevPlacementIdsRef = useRef<Set<string> | null>(null);
+  const choreoPrevCabinetIdsRef = useRef<Set<string> | null>(null);
+  const choreoSkipNextRef = useRef(false);
+
+  const clearChoreoTimers = useCallback(() => {
+    for (const tid of choreoTimersRef.current) clearTimeout(tid);
+    choreoTimersRef.current = [];
+  }, []);
+
+  const settlePlacementChoreography = useCallback((skipNextDiff = false) => {
+    clearChoreoTimers();
+    if (skipNextDiff) choreoSkipNextRef.current = true;
+    setActivePlacementBeat(null);
+    setChoreographyFocus(null);
+    setPlacementArrivals(new Map());
+    setPlacementSettleSeq((s) => s + 1);
+  }, [clearChoreoTimers]);
+
+  useEffect(() => () => clearChoreoTimers(), [clearChoreoTimers]);
+
+  useEffect(() => {
+    const fp = activeFloorplan ?? readyPlan;
+    if (!fp || !st?.design) return;
+
+    const cabItems = effectiveCabinets?.items ?? [];
+    const nextPIds = scenePlacements.map((p) => p.uid);
+    const nextCIds = cabItems.map((c) => c.id);
+    const nextKey = `${st.design.id}:${fp.id}:${demo.active ? "demo" : "live"}`;
+
+    // Initial mount or switching design / entering demo: snapshot existing IDs settled without rain-from-sky
+    if (choreoDesignKeyRef.current !== nextKey || choreoPrevPlacementIdsRef.current === null) {
+      choreoDesignKeyRef.current = nextKey;
+      choreoPrevPlacementIdsRef.current = new Set(nextPIds);
+      choreoPrevCabinetIdsRef.current = new Set(nextCIds);
+      choreoSkipNextRef.current = false;
+      clearChoreoTimers();
+      setActivePlacementBeat(null);
+      setChoreographyFocus(null);
+      setPlacementArrivals(new Map());
+      return;
+    }
+
+    const addedPIdSet = new Set(diffNewPlacementIds(choreoPrevPlacementIdsRef.current, nextPIds));
+    const addedCIdSet = new Set(diffNewPlacementIds(choreoPrevCabinetIdsRef.current ?? new Set(), nextCIds));
+    choreoPrevPlacementIdsRef.current = new Set(nextPIds);
+    choreoPrevCabinetIdsRef.current = new Set(nextCIds);
+
+    if (addedPIdSet.size === 0 && addedCIdSet.size === 0) return;
+
+    const reducedMotion =
+      typeof window !== "undefined" &&
+      Boolean(window.matchMedia?.("(prefers-reduced-motion: reduce)").matches);
+    const skipNow = choreoSkipNextRef.current || reducedMotion;
+    choreoSkipNextRef.current = false;
+
+    const nowMs = typeof performance !== "undefined" ? performance.now() : Date.now();
+    const plan = buildPlacementChoreography({
+      newPlacements: scenePlacements.filter((p) => addedPIdSet.has(p.uid)),
+      allPlacements: scenePlacements,
+      newCabinets: cabItems.filter((c) => addedCIdSet.has(c.id)),
+      catalog: effectiveCatalog,
+      floorplan: fp,
+      market: st.design.market,
+      lang,
+      speed: demo.active ? demoPacingSpeed : "1x",
+      nowMs,
+      immediate: skipNow,
+    });
+
+    if (skipNow || plan.arrivals.length === 0) {
+      clearChoreoTimers();
+      setActivePlacementBeat(null);
+      setChoreographyFocus(null);
+      setPlacementArrivals(new Map());
+      setPlacementSettleSeq((s) => s + 1);
+      return;
+    }
+
+    clearChoreoTimers();
+    setPlacementArrivals((prev) => {
+      const merged = new Map(prev);
+      for (const [id, spec] of plan.arrivalMap) merged.set(id, spec);
+      return merged;
+    });
+
+    // Schedule synchronized real-metric layout narration beats (throttled per zone/headline so every rationale is readable)
+    let lastShownHeadline = "";
+    let lastShownAt = -1000;
+    const minHeadlineGapMs = demo.active && demoPacingSpeed === "instant" ? 120 : demo.active && demoPacingSpeed === "2x" ? 360 : 580;
+
+    for (let i = 0; i < plan.beats.length; i++) {
+      const beat = plan.beats[i];
+      const isFirst = i === 0;
+      const isLastBeat = i === plan.beats.length - 1;
+      const headlineChanged = beat.headline !== lastShownHeadline;
+      const enoughGap = beat.delayMs - lastShownAt >= minHeadlineGapMs;
+      if (!isFirst && !isLastBeat && (!headlineChanged || !enoughGap)) continue;
+
+      lastShownHeadline = beat.headline;
+      lastShownAt = beat.delayMs;
+
+      const tid = setTimeout(() => {
+        setActivePlacementBeat(beat);
+        choreoFocusSeqRef.current += 1;
+        setChoreographyFocus({
+          x: beat.focusPoint.x,
+          z: beat.focusPoint.z,
+          seq: choreoFocusSeqRef.current,
+        });
+      }, beat.delayMs);
+      choreoTimersRef.current.push(tid);
+    }
+
+    // Hold final rationale briefly after last piece settles, then fade cleanly
+    const clearTid = setTimeout(() => {
+      setActivePlacementBeat(null);
+      setChoreographyFocus(null);
+    }, plan.totalDurationMs + 2400);
+    choreoTimersRef.current.push(clearTid);
+  }, [
+    scenePlacements,
+    effectiveCabinets,
+    activeFloorplan,
+    readyPlan,
+    st?.design,
+    effectiveCatalog,
+    lang,
+    demo.active,
+    demoPacingSpeed,
+    clearChoreoTimers,
+  ]);
 
   // 格局风水：全量同步实时 scenePlacements / effectiveCabinets / effectiveLevels / home.north；切入自动开叠层，离开自动收起（除非用户手动固定）
   const [showFengshuiOverlay, setShowFengshuiOverlay] = useState(false);
@@ -5074,6 +5223,24 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
               </div>
             )}
 
+            {/* Unified 3D Spatial Layout Narration Pill (Demo Mode desktop + Formal AI Chat desktop & mobile) */}
+            {(viewport === "design" || viewport === "plan") && readyPlan && activePlacementBeat && (
+              <div
+                className={`layout-narration-hud${demo.active ? " in-demo" : ""}${effectiveXray ? " under-xray" : ""}`}
+                data-testid="layout-narration-hud"
+                role="status"
+                aria-live="polite"
+              >
+                <span className="layout-narration-dot" aria-hidden="true" />
+                {activePlacementBeat.totalSteps > 1 && (
+                  <span className="layout-narration-count">
+                    {activePlacementBeat.stepNum}/{activePlacementBeat.totalSteps}
+                  </span>
+                )}
+                <span className="layout-narration-text">{activePlacementBeat.headline}</span>
+              </div>
+            )}
+
             {toast && (
               <div className={`kanshan-toast ${toast.tone}`} role="status">
                 <Kanshan mood={toast.tone === "ok" ? "wave" : "working"} size={24} className="toast-ai-icon" />
@@ -5342,6 +5509,9 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
                     demoStepKey={demo.active ? (demoStep ? demoStep.id : DEMO_BARE_SHELL_META.id) : undefined}
                     demoCameraTarget={demo.active ? (demoStep ? demoStep.cameraTarget : DEMO_BARE_SHELL_META.cameraTarget) : null}
                     demoAnimation={demoAnim}
+                    placementArrivals={placementArrivals}
+                    placementSettleSeq={placementSettleSeq}
+                    choreographyFocus={choreographyFocus}
                     selectedPlacementId={sizerUid}
                     onSelectPlacement={viewport === "design" || viewport === "plan" ? handleSelectPlacementForSizer : undefined}
                     furnitureFit={sizerFit}
@@ -5479,6 +5649,9 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
                 withCopilot={chatOpen}
                 isStepReady={Boolean(readyPlan)}
                 liveStatusText={demoLiveStatusText}
+                placementNarration={activePlacementBeat?.headline ?? null}
+                onSpeedChange={setDemoPacingSpeed}
+                onSettlePlacementChoreography={() => settlePlacementChoreography(true)}
                 onVisualStageChange={setDemoVisualStage}
                 onTakeOverRealAi={takeOverRealAi}
                 onSkipToRealAi={() => void runWithRealAi()}

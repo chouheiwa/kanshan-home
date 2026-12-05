@@ -807,28 +807,28 @@ export const DEMO_STEPS: readonly DemoStep[] = [
     thinkingDurationMs: 1900,
     thinkingSteps: [
       tr(
-        "Mapping all 8 functional zones: living/dining spine, master & secondary bedrooms, balcony lounge, kitchen, and dual ~3.2 m² bathrooms.",
-        "拆解全屋 8 大功能区动线：客餐厅主轴、主次卧睡眠区、阳台休闲区、厨房备餐区及双 3.2㎡ 卫生间干湿分区。",
-        "拆解全屋 8 大功能區動線：客餐廳主軸、主次臥睡眠區、露台休閒區、廚房備餐區及雙 3.2㎡ 洗手間。",
-        "全8ゾーンの動線を解析：リビング・ダイニング・各寝室・バルコニー・キッチン・2つの浴室（各約3.2㎡）。",
+        "Applying active/quiet zoning across all 8 functional rooms: Living/Dining social axis anchored first, followed by Master & Secondary Bedrooms, Kitchen & dual ~3.2 m² Bathrooms.",
+        "按「动静分区、先大件后小件」规划全屋 8 大功能区：先锚定客餐厅公共动线，再依次推进主卧、次卧、厨房与双 3.2㎡ 卫浴湿区。",
+        "按「動靜分區、先大件後小件」規劃全屋 8 大功能區：先錨定客餐廳公共動線，再依次推進主臥、次臥、廚房與雙 3.2㎡ 衛浴濕區。",
+        "動静分離と大型家具アンカー優先で全8ゾーンを計画：リビング・ダイニングを起点に主寝室・個室・キッチン・2浴室へ順次展開。",
       ),
       tr(
-        "Running 0-clipping collision checks: reserving ≥900 mm primary walkways and full door-swing clearance arcs before seating furniture.",
-        "启动 0 穿模碰撞约束：优先预留 ≥900mm 主过道与全部房门开启扇面，杜绝家具压线或遮挡门洞。",
-        "啟動 0 穿模碰撞約束：優先預留 ≥900mm 主過道與全部房門開啟扇面，杜絕傢俬壓線或遮擋門洞。",
-        "干渉ゼロ制約を適用：主通路900mm以上と全ドア開閉クリアランスを確保して配置座標を算出。",
+        "Living & Dining anchor geometry: main sofa backed on solid load-bearing wall (~3.2 m viewing distance to TV console, ≥45 cm coffee-table legroom); dining table centered with ≥85 cm chair pull-out & primary corridor clearance.",
+        "客餐厅核心锚定：主沙发背靠承重实墙，与电视墙保持约 3.2m 黄金观影距、茶几前留足 45cm 腿部动线；餐桌居中落位，四周保留 ≥85cm 拉椅与主通道净距。",
+        "客餐廳核心錨定：主梳化背靠承重實牆，與電視牆保持約 3.2m 黃金觀影距、茶几前留足 45cm 腿部動線；餐桌居中落位，四周保留 ≥85cm 拉椅與主通道淨距。",
+        "LDKアンカー計算：主ソファを耐力壁へ背付けし視聴距離約3.2m・ローテーブル前45cmを確保、ダイニング周囲に≥85cmの通路・椅子引き余白を確保。",
       ),
       tr(
-        "Scheduling wet-zone engineering fixtures: dual-bathroom LED floating vanities, frameless glass showers, ceramic toilets + kitchen double-door fridge & prep counter.",
-        "规划厨卫湿区设备：双卫同步配齐悬浮灯镜浴室柜、无框玻璃淋浴房与一体马桶，厨房落位双开门冰箱与备餐操作台。",
-        "規劃廚衛濕區設備：雙衛同步配齊懸浮燈鏡浴室櫃、無框玻璃淋浴房與馬桶，廚房落位雙門雪櫃與備餐台。",
-        "水回り設備を計画：2浴室へLED鏡洗面台・ガラスシャワー・トイレ、キッチンへ両開き冷蔵庫と調理台を配置。",
+        "Bedrooms & cross-border sizing: 152×190 cm SG standard Queen bed backed on solid wall avoiding bathroom/door sightlines with 55 cm bilateral bedside walkways; wardrobes flush on windowless side walls clear of 86 switches & door arcs.",
+        "卧室与跨国尺寸校准：主卧按 152×190cm 新加坡标准 Queen 床背靠实墙、避开卫浴与房门直冲，双侧留足 55cm 落脚区；衣柜与书桌避让 86 开关插座、门扇开启扇与自然采光窗。",
+        "臥室與跨國尺寸校準：主臥按 152×190cm 新加坡標準 Queen 床背靠實牆、避開衛浴與房門直沖，雙側留足 55cm 落腳區；衣櫃與書桌避讓 86 開關插座、門扇與自然採光窗。",
+        "寝室と地域規格校正：SG標準152×190cmクイーンベッドを実壁へ背付けしドア直線を回避（両側55cm確保）、収納は無窓側壁へ配置し86スイッチと採光を保護。",
       ),
       tr(
-        "Executing sequential placement tools so dry living zones furnish first, followed immediately by kitchen & dual-bath wet fixtures.",
-        "分步执行 3D 落位工具：先配齐客餐厅/主次卧/阳台软装，再落地双卫与厨房设备并核定软装到岸小计。",
-        "分步執行 3D 落位工具：先配齊客餐廳/主次臥/露台軟裝，再落地雙衛與廚房設備並核定到岸小計。",
-        "順次ツール実行：居室・バルコニー家具を先に配置し、続けてキッチン＆2浴室設備を3Dへ反映。",
+        "Kitchen & dual-bath engineering: kitchen appliances aligned to Wash→Prep→Cook work triangle; both bathrooms strictly dry/wet separated aligned to plumbing stacks, verified 0 clipping.",
+        "厨卫工程落位：厨房按「取→洗→切→炒」黄金三角落位冰箱与备餐台；双卫悬浮浴室柜、无框淋浴房与马桶严格干湿分离并精准对齐原给排水位，全屋校验 0 穿模。",
+        "廚衛工程落位：廚房按「取→洗→切→炒」黃金三角落位雪櫃與備餐台；雙衛懸浮浴室櫃、無框淋浴房與座廁嚴格乾濕分離並精準對齊給排水位，全屋 0 穿模。",
+        "水回り配置：キッチンは「冷蔵→洗→切→炒」の黄金三角、2浴室はLED洗面台・ガラスシャワー・トイレを乾湿分離し給排水立管へ整合（干渉0件）。",
       ),
     ],
     toolCalls: [
@@ -858,10 +858,10 @@ export const DEMO_STEPS: readonly DemoStep[] = [
       },
     ],
     aiReplyTemplate: tr(
-      "Full magazine showroom is live in 3D — **{furnitureCount} pieces** placed across **{furnishedRooms}/{totalRooms} rooms** with **0 clipping**:\n- **Living, Dining & Bedrooms**: Sofa + rug + OLED TV console + olive tree + dining set + layered beds, bedside lamps & balcony lounge\n- **Kitchen & Dual Bathrooms ({wetZoneCount} wet-zone fixtures)**: Floating vanity + backlit LED mirror, frameless glass shower & ceramic toilet in BOTH bathrooms, plus double-door fridge & prep counter in kitchen\n- **Loose furnishing landed subtotal**: **{furnitureSubtotal}**",
-      "全屋软装与厨卫洁具已按真实几何引擎无碰撞落位（共 **{furnitureCount} 件**，覆盖 **{furnishedRooms}/{totalRooms} 间功能区**，**0 穿模碰撞**）：\n- **客餐厅 / 主次卧 / 阳台**：沙发、地毯、电视柜、橄榄树、餐桌椅、主次卧床品灯具与阳台休闲桌椅一步到位\n- **双卫 + 厨房满配（{wetZoneCount} 件厨卫设备）**：两间卫生间均配齐悬浮浴室柜 + LED 镜灯、无框玻璃淋浴房与一体马桶；厨房落位双开门冰箱与备餐操作台\n- **活动软装与洁具到岸小计**：**{furnitureSubtotal}**",
-      "全屋軟裝與廚衛潔具已無碰撞落位（共 **{furnitureCount} 件**，覆蓋 **{furnishedRooms}/{totalRooms} 間功能區**，**0 穿模碰撞**）：\n- **客餐廳 / 主次臥 / 露台**：梳化、地毯、電視櫃、橄欖樹、餐桌椅、主次臥床品燈具與露台桌椅\n- **雙衛 + 廚房滿配（{wetZoneCount} 件廚衛設備）**：兩間洗手間均配齊懸浮浴室櫃 + LED 鏡燈、無框淋浴房與馬桶；廚房落位雙門雪櫃\n- **活動軟裝與潔具到岸小計**：**{furnitureSubtotal}**",
-      "全室の家具・水回りを干渉ゼロで配置しました（計 **{furnitureCount}点**・**{furnishedRooms}/{totalRooms}室**・**干渉0件**）：\n- **居室・バルコニー**：ソファ・ラグ・TVボード・ダイニング・寝室一式・バルコニーセット\n- **キッチン＆2浴室（{wetZoneCount}点）**：2浴室ともLEDミラー洗面台・ガラスシャワー・トイレ完備、キッチンに両開き冷蔵庫＆調理台\n- **家具・設備到着小計**：**{furnitureSubtotal}**",
+      "Full magazine showroom is live in 3D — **{furnitureCount} pieces** placed zone-by-zone across **{furnishedRooms}/{totalRooms} rooms** with **0 clipping**:\n- **Spatial Layout Rationale (Active/Quiet Zoning)**: Main sofa anchored to solid wall (~3.2 m viewing distance, 45 cm legroom), dining table centered with ≥85 cm chair & corridor clearance; bedrooms use SG Queen **152×190 cm** sizing backed on solid walls away from door sightlines (55 cm bedside walkways) while keeping 86 switches & windows clear\n- **Kitchen & Dual Bathrooms ({wetZoneCount} wet-zone fixtures)**: Wash→Prep→Cook kitchen triangle + BOTH bathrooms strictly dry/wet separated (floating LED vanity, frameless glass shower, ceramic toilet) aligned to plumbing stacks\n- **Loose furnishing landed subtotal**: **{furnitureSubtotal}**",
+      "全屋软装与厨卫洁具已按分区先大件后小件逐件丝滑落位（共 **{furnitureCount} 件**，覆盖 **{furnishedRooms}/{totalRooms} 间功能区**，**0 穿模碰撞**）：\n- **全屋排布逻辑摘要（动静分离 · 尺寸校准）**：客餐厅主沙发贴承重实墙（约 3.2m 观影距 + 45cm 茶几腿部动线）、餐桌居中留足 **≥85cm** 拉椅与主通道；主次卧按新加坡标准 Queen **152×190cm** 床背靠实墙避门冲（双侧 55cm 落脚区），全屋避让 86 开关插座、门扇开启扇与采光窗\n- **厨房 & 双卫满配（{wetZoneCount} 件厨卫设备）**：厨房按「取→洗→切→炒」三角落位双开门冰箱与备餐台；双卫均配悬浮灯镜浴室柜、无框玻璃淋浴房与马桶，严格干湿分离并对齐给排水位\n- **活动软装与洁具到岸小计**：**{furnitureSubtotal}**",
+      "全屋軟裝與廚衛潔具已按分區逐件落位（共 **{furnitureCount} 件**，覆蓋 **{furnishedRooms}/{totalRooms} 間功能區**，**0 穿模碰撞**）：\n- **全屋排布邏輯摘要（動靜分離）**：客餐廳主梳化貼實牆（約 3.2m 觀影距 + 45cm 茶几動線）、餐桌居中留足 **≥85cm** 主通道；主次臥按新加坡標準 Queen **152×190cm** 床靠實牆避門沖（雙側 55cm 落腳區），全程避讓 86 開關與門扇\n- **廚房 & 雙衛滿配（{wetZoneCount} 件設備）**：廚房按黃金三角落位，雙衛嚴格乾濕分離並對齊給排水位\n- **活動軟裝與潔具到岸小計**：**{furnitureSubtotal}**",
+      "全室の家具・水回りをゾーン別に順次配置しました（計 **{furnitureCount}点**・**{furnishedRooms}/{totalRooms}室**・**干渉0件**）：\n- **配置ロジック要約（動静分離・寸法校正）**：主ソファを耐力壁へ配置（視聴距離約3.2m・45cm動線）、ダイニング周囲 **≥85cm** 確保；寝室はSG標準 **152×190cm** クイーンベッドを実壁背付け・ドア直線回避（両側55cm）、86スイッチと採光を保護\n- **キッチン＆2浴室（{wetZoneCount}点）**：黄金三角のキッチン動線＋2浴室とも乾湿分離で給排水立管へ整合\n- **家具・設備到着小計**：**{furnitureSubtotal}**",
     ),
     auditNote: tr(
       "Deterministic Engine: {furnitureCount} items · {wetZoneCount} wet-zone fixtures · 0 clipping",
@@ -887,7 +887,7 @@ export const DEMO_STEPS: readonly DemoStep[] = [
       copilotOpen: false,
       highlightTarget: "drawer-style",
       domTarget: "theme-panel",
-      animation: "wall_rise",
+      animation: "trusted_ai_walkthrough",
     },
   },
   {
@@ -936,10 +936,10 @@ export const DEMO_STEPS: readonly DemoStep[] = [
     thinkingDurationMs: 1700,
     thinkingSteps: [
       tr(
-        "Scanning clear wall spans across entry, TV wall, master bedroom & kitchen while respecting placed furniture and door swings.",
-        "扫描玄关、电视墙、主卧与厨房 4 大定制柜落位墙面，自动避让既有门窗洞口与已落位软装。",
-        "掃描玄關、電視牆、主臥與廚房 4 大訂造櫃落位牆面，自動避讓既有門窗洞口與已落位軟裝。",
-        "玄関・TV壁面・主寝室・キッチンの壁面スパンを解析し、ドアと家具を回避した造作収納寸法を算出。",
+        "Cabinet placement logic: full-height wardrobes flush on windowless side walls (zero daylight blockage, clear of 86 switches & door swing arcs); L-shaped kitchen cabinetry aligned to Wash→Prep→Cook work triangle & plumbing points.",
+        "定制柜排布逻辑：通顶衣柜与玄关柜紧贴无窗侧墙落位，不遮挡自然采光并避让 86 开关插座与门扇开启扇；L 型厨房橱柜按「洗→切→炒」黄金三角落位并精准对齐给排水位。",
+        "訂造櫃排布邏輯：通頂衣櫃與玄關櫃緊貼無窗側牆落位，不遮擋自然採光並避讓 86 開關與門扇；L 型廚房櫥櫃按「洗→切→炒」黃金三角對齊給排水位。",
+        "造作収納の配置ロジック：天井高ワードローブは無窓側壁へ収め採光・86スイッチ・ドア開閉を回避、L型キッチンは「洗→切→炒」黄金三角と給排水へ整合。",
       ),
       tr(
         "Configuring parametric carcass specs: 9 mm dado back panels, anti-warp straighteners on >2.2 m tall doors, harmonized with Cream Wood finish.",

@@ -71,12 +71,23 @@ test.describe("5-Turn Conversational Build-from-Bare-Shell Demo (?demo=1) — Re
     await page.getByTestId("demo-turn-1-thinking-toggle").click();
     await expect(turn1Thinking).toHaveAttribute("data-expanded", "false");
 
-    // Test 1x speed + immediate Skip button settles Turn 2 cleanly to "done" without waiting!
-    await page.getByTestId("demo-speed-1x").click();
-    await expect(director).toHaveAttribute("data-demo-speed", "1x");
+    // Test 2x speed Turn 2 live staggered furniture choreography -> floating Spatial Layout Narration HUD appears without overlapping Demo Dock, and Skip settles cleanly!
+    await page.getByTestId("demo-speed-2x").click();
     await page.getByTestId("demo-next").click();
     await expect(director).toHaveAttribute("data-step", "2");
     await expect(director).toHaveAttribute("data-turn-phase", "typing");
+    await expect(director).toHaveAttribute("data-turn-phase", "tools", { timeout: 5_000 });
+    const narrationHud = page.getByTestId("layout-narration-hud");
+    await expect(narrationHud).toBeVisible({ timeout: 5_000 });
+    await expect(narrationHud).toContainText(/沙发|实墙|餐桌|观影距|sofa|solid wall|dining|bed/i);
+    const hudBox = await narrationHud.boundingBox();
+    const dockBox = await director.boundingBox();
+    expect(hudBox).toBeTruthy();
+    expect(dockBox).toBeTruthy();
+    // Narration HUD stays cleanly left of the right-hand Demo Dock
+    expect(hudBox!.x + hudBox!.width).toBeLessThanOrEqual(dockBox!.x + 2);
+
+    // Immediate Skip settles Turn 2 & choreography cleanly to "done" without waiting!
     await page.getByTestId("demo-skip-turn-anim").click();
     await expect(director).toHaveAttribute("data-turn-phase", "done");
     await expect(page.getByTestId("demo-turn-2-reply")).toBeVisible();
@@ -328,6 +339,20 @@ test.describe("5-Turn Conversational Build-from-Bare-Shell Demo (?demo=1) — Re
     await page.getByTestId("demo-mobile-primary").click();
     await expect(director).toHaveAttribute("data-step", "1");
     await expect(director).toHaveAttribute("data-mobile-expanded", "false");
+
+    // Advance sequentially from Turn 1 -> Turn 2 at 2x speed: live spatial layout rationale streams directly into Compact Peek Dock Row 2 (dock stays <= 185px, no duplicate top HUD bar!)
+    await page.getByTestId("demo-mobile-speed-cycle").click(); // instant -> 1x
+    await page.getByTestId("demo-mobile-speed-cycle").click(); // 1x -> 2x
+    await expect(director).toHaveAttribute("data-demo-speed", "2x");
+    await page.getByTestId("demo-mobile-primary").click();
+    await expect(director).toHaveAttribute("data-step", "2");
+    await expect(director).toHaveAttribute("data-turn-phase", "tools", { timeout: 6_000 });
+    await expect(page.getByTestId("demo-mobile-status")).toContainText(/沙发|实墙|餐桌|观影距|sofa|solid wall|dining|bed/i, { timeout: 5_000 });
+    await expect(page.getByTestId("layout-narration-hud")).toBeHidden();
+    const turn2RunningBox = await director.boundingBox();
+    expect(turn2RunningBox).toBeTruthy();
+    expect(turn2RunningBox!.height).toBeLessThanOrEqual(185);
+    expect((turn2RunningBox!.y - (topBox!.y + topBox!.height)) / viewport.height).toBeGreaterThanOrEqual(0.55);
 
     // Direct deep-link ?demo=1&step=2 on mobile starts compact with zero overflow
     await page.goto(`/h/${meta.demoHomeId}?demo=1&step=2`);

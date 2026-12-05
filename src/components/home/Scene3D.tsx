@@ -77,6 +77,11 @@ import {
   type DemoAnimationKind,
   type DemoCameraTarget,
 } from "@/lib/home/demoScript";
+import {
+  buildPlacementChoreography,
+  diffNewPlacementIds,
+  type PlacementArrivalSpec,
+} from "@/lib/home/placementChoreography";
 import type { CanvasSelection } from "./CanvasContextBar";
 import {
   FirstPersonController,
@@ -151,6 +156,10 @@ type Props = {
   demoStepKey?: string;
   demoCameraTarget?: DemoCameraTarget | null;
   demoAnimation?: DemoAnimationKind | null;
+  // Shared Staggered Placement Choreography (used across Demo, Formal AI Chat & Manual Add)
+  placementArrivals?: ReadonlyMap<string, PlacementArrivalSpec>;
+  placementSettleSeq?: number;
+  choreographyFocus?: { x: number; z: number; seq: number } | null;
   // True Interactive First-Person Walkthrough Mode
   walkMode?: boolean;
   walkSpawnRequest?: WalkSpawnRequest | null;
@@ -182,6 +191,56 @@ function Scene3DInner(props: Props) {
   const isMultiLevel = Boolean(props.levels?.enabled && props.levels.levels.length > 1);
   const viewMode: LevelViewMode = resolveLevelViewMode(props.levels);
   const activeLevelIndex = props.levels?.activeLevelIndex ?? 0;
+
+  // Built-in incremental placement/cabinet diff fallback so staggered one-by-one 3D arrival works
+  // universally in Scene3D even when called without external Studio-synchronized arrival schedules.
+  const prevDesignKeyRef = useRef<string>("");
+  const prevSeenPlacementIdsRef = useRef<Set<string> | null>(null);
+  const prevSeenCabinetIdsRef = useRef<Set<string> | null>(null);
+  const internalArrivalsRef = useRef<Map<string, PlacementArrivalSpec>>(new Map());
+  const designKey = `${props.designId ?? ""}:${fp.id}`;
+
+  const effectiveArrivalMap = useMemo<ReadonlyMap<string, PlacementArrivalSpec>>(() => {
+    if (props.placementArrivals) return props.placementArrivals;
+    const allCabItems = props.cabinets?.items ?? [];
+    const nextPIds = placements.map((p) => p.uid);
+    const nextCIds = allCabItems.map((c) => c.id);
+
+    if (prevDesignKeyRef.current !== designKey || prevSeenPlacementIdsRef.current === null) {
+      prevDesignKeyRef.current = designKey;
+      prevSeenPlacementIdsRef.current = new Set(nextPIds);
+      prevSeenCabinetIdsRef.current = new Set(nextCIds);
+      internalArrivalsRef.current = new Map();
+      return internalArrivalsRef.current;
+    }
+
+    const addedPIds = new Set(diffNewPlacementIds(prevSeenPlacementIdsRef.current, nextPIds));
+    const addedCIds = new Set(diffNewPlacementIds(prevSeenCabinetIdsRef.current ?? new Set(), nextCIds));
+    prevSeenPlacementIdsRef.current = new Set(nextPIds);
+    prevSeenCabinetIdsRef.current = new Set(nextCIds);
+
+    if (addedPIds.size === 0 && addedCIds.size === 0) {
+      return internalArrivalsRef.current;
+    }
+
+    const nowMs = typeof performance !== "undefined" ? performance.now() : Date.now();
+    const plan = buildPlacementChoreography({
+      newPlacements: placements.filter((p) => addedPIds.has(p.uid)),
+      allPlacements: placements,
+      newCabinets: allCabItems.filter((c) => addedCIds.has(c.id)),
+      catalog,
+      floorplan: fp,
+      market: props.market,
+      lang: props.lang,
+      speed: "1x",
+      nowMs,
+      immediate: Boolean(panoramaRoom || prefersReducedMotion()),
+    });
+    const merged = new Map(internalArrivalsRef.current);
+    for (const [k, v] of plan.arrivalMap) merged.set(k, v);
+    internalArrivalsRef.current = merged;
+    return merged;
+  }, [props.placementArrivals, designKey, placements, props.cabinets, catalog, fp, props.market, props.lang, panoramaRoom]);
 
   type RenderedLevel = {
     key: string;
@@ -525,6 +584,8 @@ function Scene3DInner(props: Props) {
                       setDragging={setDragging}
                       units={props.units ?? "metric"}
                       levelOffsetY={rl.offsetY}
+                      arrival={effectiveArrivalMap.get(p.uid)}
+                      settleSeq={props.placementSettleSeq ?? 0}
                     />
                   ) : null;
                 })}
@@ -565,6 +626,8 @@ function Scene3DInner(props: Props) {
                     floorplan={rl.fp}
                     highlightId={selectedCabinetId}
                     doorsOpen={props.cabinetDoorsOpen}
+                    arrivalMap={effectiveArrivalMap}
+                    settleSeq={props.placementSettleSeq ?? 0}
                   />
                 </group>
                 {isPrimaryDecorFloor && (() => {
@@ -672,6 +735,7 @@ function Scene3DInner(props: Props) {
             demoCameraTarget={props.demoCameraTarget ?? null}
             cabinetFocus={primaryCabinetFocus}
             cameraFocus={props.cameraFocus ?? null}
+            choreographyFocus={props.choreographyFocus ?? null}
             focusOffsetY={activeRendered.offsetY}
             surfaceRef={surfaceRef}
           />
@@ -931,6 +995,7 @@ function SceneOrbitControls({
   demoCameraTarget,
   cabinetFocus,
   cameraFocus,
+  choreographyFocus,
   focusOffsetY = 0,
   surfaceRef,
 }: {
@@ -947,6 +1012,7 @@ function SceneOrbitControls({
   demoCameraTarget?: DemoCameraTarget | null;
   cabinetFocus?: { x: number; y: number; z: number; rotY?: number } | null;
   cameraFocus?: CameraFocusTarget | null;
+  choreographyFocus?: { x: number; z: number; seq: number } | null;
   focusOffsetY?: number;
   surfaceRef?: React.RefObject<HTMLDivElement | null>;
 }) {
@@ -961,6 +1027,24 @@ function SceneOrbitControls({
   const sizeRef = useRef(size);
   sizeRef.current = size;
   const isPortraitViewport = size.height > 0 && (size.width / size.height < 0.85 || size.width <= 768);
+  const choreoTargetRef = useRef<{ x: number; z: number } | null>(null);
+  const lastChoreoSeqRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    if (!choreographyFocus || top || prefersReducedMotion()) {
+      choreoTargetRef.current = null;
+      return;
+    }
+    if (choreographyFocus.seq === lastChoreoSeqRef.current) return;
+    lastChoreoSeqRef.current = choreographyFocus.seq;
+    // Restrained gentle focus bias toward active room zone (keeps whole apartment framed; stops if user drags)
+    const bias = isPortraitViewport ? 0.12 : 0.2;
+    choreoTargetRef.current = {
+      x: cx + (choreographyFocus.x - cx) * bias,
+      z: cz + (choreographyFocus.z - cz) * bias,
+    };
+    invalidate();
+  }, [choreographyFocus, top, cx, cz, isPortraitViewport, invalidate]);
   const flyRef = useRef<{
     active: boolean;
     elapsed: number;
@@ -1174,25 +1258,42 @@ function SceneOrbitControls({
 
     if (!demoActive) {
       const ffly = focusFlyRef.current;
-      if (!ffly || !ffly.active) return;
-      ffly.elapsed += dt;
-      const t = Math.min(1, ffly.elapsed / ffly.duration);
-      const e = cubicEaseInOut(t);
-      camera.position.lerpVectors(ffly.fromPos, ffly.toPos, e);
-      if (ctrl) {
-        ctrl.target.lerpVectors(ffly.fromLook, ffly.toLook, e);
-        ctrl.update();
-      } else {
-        const curLook = new THREE.Vector3().lerpVectors(ffly.fromLook, ffly.toLook, e);
-        camera.lookAt(curLook);
+      if (ffly && ffly.active) {
+        ffly.elapsed += dt;
+        const t = Math.min(1, ffly.elapsed / ffly.duration);
+        const e = cubicEaseInOut(t);
+        camera.position.lerpVectors(ffly.fromPos, ffly.toPos, e);
+        if (ctrl) {
+          ctrl.target.lerpVectors(ffly.fromLook, ffly.toLook, e);
+          ctrl.update();
+        } else {
+          const curLook = new THREE.Vector3().lerpVectors(ffly.fromLook, ffly.toLook, e);
+          camera.lookAt(curLook);
+        }
+        if (t >= 1) {
+          ffly.active = false;
+          if (surfaceRef?.current) {
+            surfaceRef.current.dataset.focusCam = `${ffly.seq}:${camera.position.x.toFixed(2)},${camera.position.y.toFixed(2)},${camera.position.z.toFixed(2)}`;
+          }
+        }
+        state.invalidate();
+        return;
       }
-      if (t >= 1) {
-        ffly.active = false;
-        if (surfaceRef?.current) {
-          surfaceRef.current.dataset.focusCam = `${ffly.seq}:${camera.position.x.toFixed(2)},${camera.position.y.toFixed(2)},${camera.position.z.toFixed(2)}`;
+      // Gentle restrained zone hint during formal AI chat / batch placement (yields immediately on user drag)
+      const ct = choreoTargetRef.current;
+      if (ct && ctrl && !userDraggedRef.current && !prefersReducedMotion()) {
+        const dx = ct.x - ctrl.target.x;
+        const dz = ct.z - ctrl.target.z;
+        if (Math.hypot(dx, dz) > 0.015) {
+          const alpha = 1 - Math.exp(-3.2 * dt);
+          ctrl.target.x += dx * alpha;
+          ctrl.target.z += dz * alpha;
+          ctrl.update();
+          state.invalidate();
+        } else {
+          choreoTargetRef.current = null;
         }
       }
-      state.invalidate();
       return;
     }
 
@@ -1219,6 +1320,16 @@ function SceneOrbitControls({
       !userDraggedRef.current &&
       !prefersReducedMotion()
     ) {
+      const ct = choreoTargetRef.current;
+      if (ct && ctrl) {
+        const dx = ct.x - ctrl.target.x;
+        const dz = ct.z - ctrl.target.z;
+        if (Math.hypot(dx, dz) > 0.015) {
+          const alpha = 1 - Math.exp(-2.8 * dt);
+          ctrl.target.x += dx * alpha;
+          ctrl.target.z += dz * alpha;
+        }
+      }
       const pivot = ctrl ? ctrl.target : new THREE.Vector3(cx, cy, cz);
       const offset = camera.position.clone().sub(pivot);
       const rad = THREE.MathUtils.degToRad(demoCameraTarget.slowOrbitDegPerSec) * dt;
@@ -1256,8 +1367,9 @@ function SceneOrbitControls({
       enableDamping
       onStart={() => {
         if (focusFlyRef.current) focusFlyRef.current.active = false;
+        choreoTargetRef.current = null;
+        userDraggedRef.current = true;
         if (demoActive) {
-          userDraggedRef.current = true;
           if (flyRef.current) flyRef.current.active = false;
         }
         onInteract(true);
@@ -1946,6 +2058,8 @@ function Furniture({
   setDragging,
   units,
   levelOffsetY = 0,
+  arrival,
+  settleSeq = 0,
 }: {
   p: Placement;
   item: CatalogItem;
@@ -1963,10 +2077,15 @@ function Furniture({
   setDragging: (v: boolean) => void;
   units: Units;
   levelOffsetY?: number;
+  arrival?: PlacementArrivalSpec;
+  settleSeq?: number;
 }) {
   const gl = useThree((s) => s.gl);
   const ref = useRef<THREE.Group>(null);
-  const born = useRef(performance.now());
+  const bodyRef = useRef<THREE.Group>(null);
+  const shadowMatRef = useRef<THREE.MeshBasicMaterial>(null);
+  const haloRef = useRef<THREE.Mesh>(null);
+  const haloMatRef = useRef<THREE.MeshBasicMaterial>(null);
   const [hover, setHover] = useState(false);
   const [drag, setDrag] = useState(false);
   const dragPos = useRef<{ dx: number; dz: number; x: number; z: number } | null>(null);
@@ -1975,18 +2094,101 @@ function Furniture({
   const shadowTex = useMemo(() => contactShadowTexture(gl), [gl]);
   const invalidate = useThree((s) => s.invalidate);
 
+  const reduced = prefersReducedMotion();
+  const isImmediateArrival = Boolean(still || reduced || !arrival || arrival.immediate);
+  const arrivalSettledRef = useRef<boolean>(isImmediateArrival);
+
+  useEffect(() => {
+    if (isImmediateArrival) {
+      arrivalSettledRef.current = true;
+      if (bodyRef.current) {
+        bodyRef.current.visible = true;
+        bodyRef.current.position.y = 0;
+        bodyRef.current.scale.set(1, 1, 1);
+      }
+      if (shadowMatRef.current) shadowMatRef.current.opacity = 0.44;
+      if (haloRef.current) haloRef.current.visible = false;
+      invalidate();
+      return;
+    }
+    arrivalSettledRef.current = false;
+    invalidate();
+  }, [arrival, isImmediateArrival, settleSeq, invalidate]);
+
+  const local = Math.round(item.priceCny * currency.perCny).toLocaleString();
+  // 家具卖场尺码模拟器：用户改过尺码的家具按 customSize 实时缩放（缺省 = 目录原尺，sx/sy/sz 全为 1）
+  const size = getEffectivePlacementSize(p, item);
+
   useFrame(({ invalidate: inv }) => {
     const g = ref.current;
     if (!g) return;
-    const t = still ? 1 : Math.min(1, (performance.now() - born.current) / 650);
+
+    let needsFrame = false;
+
+    // 1. Apple Keynote-grade staggered one-by-one landing (Y +0.26m -> 0 easeOutCubic, scale 0.88 -> 1.0, Zhihu-blue ground halo)
+    if (!arrivalSettledRef.current && arrival && !isImmediateArrival) {
+      const body = bodyRef.current;
+      const now = performance.now();
+      const dur = Math.max(120, arrival.durationMs);
+      const elapsed = now - arrival.startAtMs;
+      if (elapsed < 0) {
+        if (body) body.visible = false;
+        if (shadowMatRef.current) shadowMatRef.current.opacity = 0;
+        if (haloRef.current) haloRef.current.visible = false;
+        needsFrame = true;
+      } else {
+        const t = Math.min(1, elapsed / dur);
+        const e = 1 - Math.pow(1 - t, 3);
+        if (body) {
+          body.visible = true;
+          body.position.y = t >= 1 ? 0 : (1 - e) * 0.26;
+          const sc = t >= 1 ? 1 : 0.88 + 0.12 * e;
+          body.scale.set(sc, sc, sc);
+        }
+        if (shadowMatRef.current) {
+          shadowMatRef.current.opacity = 0.44 * e;
+        }
+
+        const ringStart = dur * 0.56;
+        const ringDur = 460;
+        const ringT = (elapsed - ringStart) / ringDur;
+        if (haloRef.current && haloMatRef.current) {
+          if (ringT >= 0 && ringT < 1) {
+            const re = 1 - Math.pow(1 - ringT, 3);
+            const rScale = 0.82 + 0.44 * re;
+            const opacity = Math.sin(ringT * Math.PI) * 0.52;
+            haloRef.current.visible = true;
+            haloRef.current.scale.set(
+              Math.max(0.55, size.w * 1.1) * rScale,
+              Math.max(0.55, size.d * 1.1) * rScale,
+              1,
+            );
+            haloMatRef.current.opacity = opacity;
+          } else {
+            haloRef.current.visible = false;
+          }
+        }
+
+        if (t >= 1 && ringT >= 1) {
+          arrivalSettledRef.current = true;
+          if (body) {
+            body.visible = true;
+            body.position.y = 0;
+            body.scale.set(1, 1, 1);
+          }
+          if (shadowMatRef.current) shadowMatRef.current.opacity = 0.44;
+          if (haloRef.current) haloRef.current.visible = false;
+        } else {
+          needsFrame = true;
+        }
+      }
+    }
+
+    // 2. Smooth X/Z position interpolation for drag-to-move & move_item
     const tx = dragPos.current?.x ?? p.x;
     const tz = dragPos.current?.z ?? p.z;
     const dx = tx - g.position.x;
     const dz = tz - g.position.z;
-    const settled = t >= 1 && !dragPos.current && Math.abs(dx) < 0.002 && Math.abs(dz) < 0.002 && g.position.y === 0;
-    if (settled) return;
-    const e = 1 - Math.pow(1 - t, 3);
-    g.position.y = t >= 1 ? 0 : (1 - e) * 1.4;
     if (Math.abs(dx) < 0.002 && Math.abs(dz) < 0.002) {
       g.position.x = tx;
       g.position.z = tz;
@@ -1994,12 +2196,11 @@ function Furniture({
       const k = dragPos.current ? 0.55 : 0.22;
       g.position.x += dx * k;
       g.position.z += dz * k;
+      needsFrame = true;
     }
-    inv();
+
+    if (needsFrame || dragPos.current) inv();
   });
-  const local = Math.round(item.priceCny * currency.perCny).toLocaleString();
-  // 家具卖场尺码模拟器：用户改过尺码的家具按 customSize 实时缩放（缺省 = 目录原尺，sx/sy/sz 全为 1）
-  const size = getEffectivePlacementSize(p, item);
   const pick = () => {
     onSelect?.();
     onPick?.();
@@ -2007,7 +2208,7 @@ function Furniture({
   return (
     <group
       ref={ref}
-      position={[p.x, still ? 0 : 1.4, p.z]}
+      position={[p.x, 0, p.z]}
       rotation={[0, (p.rot * Math.PI) / 180, 0]}
       onPointerOver={(e) => (e.stopPropagation(), !still && setHover(true))}
       onPointerOut={() => setHover(false)}
@@ -2061,23 +2262,37 @@ function Furniture({
         setDragging(false);
       }}
     >
-      {/* Stage 9: Subtle contact grounding shadow decal under furniture */}
+      {/* Stage 9: Subtle contact grounding shadow decal under furniture (softly fades in on touchdown) */}
       {item.shape !== "rug" && (
         <mesh position={[0, 0.003, 0]} rotation={[-Math.PI / 2, 0, 0]} raycast={() => null}>
           <planeGeometry args={[size.w * 1.18, size.d * 1.18]} />
-          <meshBasicMaterial map={shadowTex} transparent opacity={0.44} depthWrite={false} />
+          <meshBasicMaterial ref={shadowMatRef} map={shadowTex} transparent opacity={isImmediateArrival ? 0.44 : 0} depthWrite={false} />
         </mesh>
       )}
-      {/* 尺码模拟器：整件家具（含写实模型 / 程序化外形 / 软装点缀）按自定义尺码等比拉伸 */}
-      <group scale={[size.sx, size.sy, size.sz]}>
-        {item.model ? (
-          <Suspense fallback={<Procedural item={item} />}>
-            <ModelFit id={item.model} w={item.w} d={item.d} h={item.h} />
-          </Suspense>
-        ) : (
-          <Procedural item={item} />
-        )}
-        <FurnitureStylingAccents item={item} />
+      {/* Precision Zhihu-blue ground landing footprint halo (expands & fades smoothly ~460ms on touchdown) */}
+      <mesh
+        ref={haloRef}
+        visible={false}
+        position={[0, 0.009, 0]}
+        rotation={[-Math.PI / 2, 0, 0]}
+        raycast={() => null}
+      >
+        <ringGeometry args={[0.45, 0.53, 40]} />
+        <meshBasicMaterial ref={haloMatRef} color="#2563EB" transparent opacity={0} depthWrite={false} />
+      </mesh>
+      {/* Animated body wrapper (Y +0.26m -> 0 easeOutCubic, scale 0.88 -> 1.0) */}
+      <group ref={bodyRef} visible={isImmediateArrival}>
+        {/* 尺码模拟器：整件家具（含写实模型 / 程序化外形 / 软装点缀）按自定义尺码等比拉伸 */}
+        <group scale={[size.sx, size.sy, size.sz]}>
+          {item.model ? (
+            <Suspense fallback={<Procedural item={item} />}>
+              <ModelFit id={item.model} w={item.w} d={item.d} h={item.h} />
+            </Suspense>
+          ) : (
+            <Procedural item={item} />
+          )}
+          <FurnitureStylingAccents item={item} />
+        </group>
       </group>
       {(hover || highlight || drag || selected) && (
         <>

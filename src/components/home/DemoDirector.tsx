@@ -432,6 +432,12 @@ type Props = {
   /** Ready-gating flag: wait until canvas is ready before auto-advancing */
   isStepReady?: boolean;
   liveStatusText?: string;
+  /** Synchronized real-metric spatial layout narration from unified 3D placement choreography */
+  placementNarration?: string | null;
+  /** Notify Studio when pacing speed changes so 3D staggered arrival matches 1x/2x/instant */
+  onSpeedChange?: (speed: DemoPacingSpeed) => void;
+  /** Notify Studio to immediately settle any in-flight 3D placement choreography on skip/jump */
+  onSettlePlacementChoreography?: () => void;
   /** Called whenever progressive 3D sub-stage advances (in lockstep with each tool completion) */
   onVisualStageChange?: (stage: DemoVisualStage) => void;
   /** Take over real AI Copilot preserving the full constructed home state */
@@ -559,6 +565,9 @@ export function DemoDirector({
   withCopilot = false,
   isStepReady = true,
   liveStatusText,
+  placementNarration,
+  onSpeedChange,
+  onSettlePlacementChoreography,
   onVisualStageChange,
   onTakeOverRealAi,
   onSkipToRealAi,
@@ -611,6 +620,7 @@ export function DemoDirector({
   const speedRef = useRef<DemoPacingSpeed>(speed);
   speedRef.current = speed;
   const lastEmittedStageKeyRef = useRef<string>("");
+  const awaitingTypingStartRef = useRef<boolean>(false);
 
   const isAnimating = activeTurn > 0 && phase !== "done";
 
@@ -655,6 +665,7 @@ export function DemoDirector({
 
   // Immediately complete the current turn cleanly to "done" (skip animation)
   const finishCurrentTurnNow = useCallback(() => {
+    onSettlePlacementChoreography?.();
     if (!activeStep) {
       setPhase("done");
       setTypedChars(0);
@@ -669,7 +680,7 @@ export function DemoDirector({
     setCompletedTools(activeStep.toolCalls.length);
     setReplyVisibleChars(Number.MAX_SAFE_INTEGER);
     setPhase("done");
-  }, [activeStep]);
+  }, [activeStep, onSettlePlacementChoreography]);
 
   // Trigger a sequential advance (runs full 4-phase choreography unless instant/reduced-motion)
   // Auto-collapses expanded mobile sheet so the user watches the live 3D transformation unobstructed.
@@ -694,29 +705,33 @@ export function DemoDirector({
   const handleJump = useCallback(
     (idx: number) => {
       transitionKindRef.current = "jump";
+      onSettlePlacementChoreography?.();
       onJump(idx);
     },
-    [onJump],
+    [onJump, onSettlePlacementChoreography],
   );
 
   const handlePrev = useCallback(() => {
     transitionKindRef.current = "jump";
+    onSettlePlacementChoreography?.();
     onPrev();
-  }, [onPrev]);
+  }, [onPrev, onSettlePlacementChoreography]);
 
   const handleResetBare = useCallback(() => {
     transitionKindRef.current = "jump";
+    onSettlePlacementChoreography?.();
     onResetBare();
-  }, [onResetBare]);
+  }, [onResetBare, onSettlePlacementChoreography]);
 
   const handleSpeedSelect = useCallback(
     (nextSpeed: DemoPacingSpeed) => {
       setSpeed(nextSpeed);
+      onSpeedChange?.(nextSpeed);
       if (nextSpeed === "instant" && isAnimating) {
         finishCurrentTurnNow();
       }
     },
-    [isAnimating, finishCurrentTurnNow],
+    [isAnimating, finishCurrentTurnNow, onSpeedChange],
   );
 
   const handleCycleSpeed = useCallback(() => {
@@ -732,6 +747,7 @@ export function DemoDirector({
     transitionKindRef.current = "jump";
 
     if (activeTurn === 0 || !activeStep) {
+      awaitingTypingStartRef.current = false;
       setPhase("done");
       setTypedChars(0);
       setIsSendingFlash(false);
@@ -744,6 +760,7 @@ export function DemoDirector({
 
     const isSequential = kind === "sequential" && activeTurn === prevTurn + 1;
     if (!isSequential || speedRef.current === "instant" || prefersReducedMotion()) {
+      awaitingTypingStartRef.current = false;
       setPhase("done");
       setTypedChars(0);
       setIsSendingFlash(false);
@@ -755,6 +772,8 @@ export function DemoDirector({
     }
 
     // Begin Phase 1: Homeowner typing in the bottom composer
+    // Guard onVisualStageChange from emitting stale previous-turn "done" stage before "typing" commits!
+    awaitingTypingStartRef.current = true;
     setThinkingOverrideMap((prev) => {
       if (!(activeTurn in prev)) return prev;
       const copy = { ...prev };
@@ -888,6 +907,10 @@ export function DemoDirector({
   // Notify Studio.tsx whenever the progressive 3D visual stage changes
   useEffect(() => {
     if (!onVisualStageChange) return;
+    if (awaitingTypingStartRef.current) {
+      if (phase !== "typing") return;
+      awaitingTypingStartRef.current = false;
+    }
     const stage = resolveDemoVisualStage(activeTurn, phase, completedTools);
     const key = `${stage.turn}:${stage.completedTools}:${stage.xray ? 1 : 0}:${stage.fengshuiOverlay ? 1 : 0}:${stage.cabinetDoorsOpen ? 1 : 0}`;
     if (lastEmittedStageKeyRef.current === key) return;
@@ -1000,8 +1023,9 @@ export function DemoDirector({
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [isBare, handleSequentialAdvance, handlePrev, onTogglePlay, onExit]);
 
-  // Live 3D status bar text reflects the exact running phase & tool
+  // Live 3D status bar text reflects the exact running phase, tool & synchronized layout narration
   const liveText = (() => {
+    if (placementNarration && placementNarration.trim().length > 0) return placementNarration;
     if (activeStep && phase === "typing") return pacing.statusTyping(activeTurn);
     if (activeStep && phase === "thinking") return pacing.statusThinking(activeTurn);
     if (activeStep && phase === "tools") {
@@ -1014,8 +1038,9 @@ export function DemoDirector({
     return DEMO_BARE_SHELL_META.summary[lang];
   })();
 
-  // Concise mobile peek status broadcast (max 1–2 lines, real-time tool/thinking progress while watching 3D)
+  // Concise mobile peek status broadcast (max 1–2 lines, real-time tool/thinking & spatial layout narration while watching 3D)
   const mobilePeekStatus = (() => {
+    if (placementNarration && placementNarration.trim().length > 0) return placementNarration;
     if (activeStep && phase === "typing") return mobileCopy.typingLive(activeTurn);
     if (activeStep && phase === "thinking") {
       return mobileCopy.thinkingLive((thinkingElapsedMs / 1000).toFixed(1));
