@@ -17,7 +17,7 @@ import {
   pbrWoodGrainSet,
 } from "./textures";
 import { WALL_H, buildWallOpenings, photoCamera, type WallWithOpenings } from "@/lib/home/geometry";
-import { footprint, pointInPolygon } from "@/lib/home/layout";
+import { footprint, pointInPolygon, resolveMovedPlacement, type MoveResolution } from "@/lib/home/layout";
 import { boundsOf } from "@/lib/home/presets";
 import { fmtArea, fmtDims } from "@/lib/home/units";
 import type { ElectricalPlan } from "@/lib/home/electric/plan";
@@ -138,6 +138,7 @@ type Props = {
   household?: Household;
   panoramaRoom?: Room;
   onMove?: (uid: string, x: number, z: number) => void;
+  onMoveBlocked?: (reason: string) => void;
   units?: Units;
   focusRooms?: string[]; // 对话限定的房间：地面加一层高亮
   xray?: boolean; // 3D 水电透视模式
@@ -600,6 +601,16 @@ function Scene3DInner(props: Props) {
                       still={!!eye}
                       labels={labels}
                       onMove={eye ? undefined : props.onMove}
+                      onMoveBlocked={eye ? undefined : props.onMoveBlocked}
+                      resolveDrag={
+                        !eye && props.onMove
+                          ? (nx: number, nz: number) =>
+                              resolveMovedPlacement(rl.fp, rl.placements, p, nx, nz, {
+                                ...(rl.cabinets?.items?.length ? { cabinets: rl.cabinets } : {}),
+                                ...(props.levels?.enabled ? { levels: props.levels, levelIndex: p.levelIndex ?? rl.levelIndex } : {}),
+                              })
+                          : undefined
+                      }
                       onSelect={selectable ? () => props.onSelect?.({ kind: "furniture", uid: p.uid }) : undefined}
                       onPick={props.onSelectPlacement ? () => props.onSelectPlacement?.(p.uid) : undefined}
                       setDragging={setDragging}
@@ -2322,6 +2333,8 @@ function Furniture({
   still,
   labels,
   onMove,
+  onMoveBlocked,
+  resolveDrag,
   onSelect,
   onPick,
   setDragging,
@@ -2341,6 +2354,8 @@ function Furniture({
   still?: boolean;
   labels: HTMLDivElement;
   onMove?: (uid: string, x: number, z: number) => void;
+  onMoveBlocked?: (reason: string) => void;
+  resolveDrag?: (x: number, z: number) => MoveResolution;
   onSelect?: () => void;
   /** 家具卖场尺码模拟器：点选即打开尺码面板（与只读 / 演示模式无关，始终可用） */
   onPick?: () => void;
@@ -2359,7 +2374,16 @@ function Furniture({
   const haloMatRef = useRef<THREE.MeshBasicMaterial>(null);
   const [hover, setHover] = useState(false);
   const [drag, setDrag] = useState(false);
-  const dragPos = useRef<{ dx: number; dz: number; x: number; z: number } | null>(null);
+  const dragPos = useRef<{
+    dx: number;
+    dz: number;
+    x: number;
+    z: number;
+    startClientX: number;
+    startClientY: number;
+    blocked: boolean;
+    blockReason?: string;
+  } | null>(null);
   const plane = useMemo(() => new THREE.Plane(new THREE.Vector3(0, 1, 0), -levelOffsetY), [levelOffsetY]);
   const hit = useMemo(() => new THREE.Vector3(), []);
   const shadowTex = useMemo(() => contactShadowTexture(gl), [gl]);
@@ -2456,21 +2480,36 @@ function Furniture({
     }
 
     // 2. Smooth X/Z position interpolation for drag-to-move & move_item
-    const tx = dragPos.current?.x ?? p.x;
-    const tz = dragPos.current?.z ?? p.z;
+    const activeDrag = dragPos.current;
+    const tx = activeDrag?.x ?? p.x;
+    const tz = activeDrag?.z ?? p.z;
     const dx = tx - g.position.x;
     const dz = tz - g.position.z;
     if (Math.abs(dx) < 0.002 && Math.abs(dz) < 0.002) {
       g.position.x = tx;
       g.position.z = tz;
     } else {
-      const k = dragPos.current ? 0.55 : 0.22;
+      const k = activeDrag ? 0.55 : 0.22;
       g.position.x += dx * k;
       g.position.z += dz * k;
       needsFrame = true;
     }
 
-    if (needsFrame || dragPos.current) inv();
+    // 3. Live drag collision halo feedback (blue = valid/wall-clamped, red = blocked by door/furniture/wall)
+    if (haloRef.current && haloMatRef.current && arrivalSettledRef.current) {
+      if (activeDrag && Math.hypot(activeDrag.x - p.x, activeDrag.z - p.z) >= 0.03) {
+        haloRef.current.visible = true;
+        haloRef.current.scale.set(Math.max(0.55, size.w * 1.12), Math.max(0.55, size.d * 1.12), 1);
+        haloMatRef.current.color.set(activeDrag.blocked ? "#EF4444" : "#2563EB");
+        haloMatRef.current.opacity = activeDrag.blocked ? 0.68 : 0.45;
+      } else if (!activeDrag && haloRef.current.visible) {
+        haloRef.current.visible = false;
+        haloMatRef.current.color.set("#2563EB");
+        haloMatRef.current.opacity = 0;
+      }
+    }
+
+    if (needsFrame || activeDrag) inv();
   });
   const pick = () => {
     onSelect?.();
@@ -2485,6 +2524,7 @@ function Furniture({
       onPointerOut={() => setHover(false)}
       onPointerDown={(e) => {
         if ((!onMove && !onSelect && !onPick) || still) return;
+        if (typeof e.button === "number" && e.button !== 0) return;
         e.stopPropagation();
         if (!onMove) {
           pick();
@@ -2494,7 +2534,15 @@ function Furniture({
           (e.target as Element & { setPointerCapture: (id: number) => void }).setPointerCapture(e.pointerId);
         } catch {}
         if (!e.ray.intersectPlane(plane, hit)) return;
-        dragPos.current = { dx: p.x - hit.x, dz: p.z - hit.z, x: p.x, z: p.z };
+        dragPos.current = {
+          dx: p.x - hit.x,
+          dz: p.z - hit.z,
+          x: p.x,
+          z: p.z,
+          startClientX: e.clientX,
+          startClientY: e.clientY,
+          blocked: false,
+        };
         setDrag(true);
         setDragging(true);
       }}
@@ -2502,8 +2550,25 @@ function Furniture({
         if (!dragPos.current) return;
         e.stopPropagation();
         if (e.ray.intersectPlane(plane, hit)) {
-          dragPos.current.x = hit.x + dragPos.current.dx;
-          dragPos.current.z = hit.z + dragPos.current.dz;
+          const rawX = hit.x + dragPos.current.dx;
+          const rawZ = hit.z + dragPos.current.dz;
+          if (resolveDrag) {
+            const res = resolveDrag(rawX, rawZ);
+            if (res.ok) {
+              dragPos.current.x = res.placement.x;
+              dragPos.current.z = res.placement.z;
+              dragPos.current.blocked = false;
+              dragPos.current.blockReason = undefined;
+            } else {
+              dragPos.current.x = rawX;
+              dragPos.current.z = rawZ;
+              dragPos.current.blocked = true;
+              dragPos.current.blockReason = res.reason;
+            }
+          } else {
+            dragPos.current.x = rawX;
+            dragPos.current.z = rawZ;
+          }
           invalidate();
         }
       }}
@@ -2513,16 +2578,23 @@ function Furniture({
         try {
           (e.target as Element & { releasePointerCapture: (id: number) => void }).releasePointerCapture(e.pointerId);
         } catch {}
-        const { x, z } = dragPos.current;
+        const { x, z, startClientX, startClientY, blocked, blockReason } = dragPos.current;
         dragPos.current = null;
         setDrag(false);
         setDragging(false);
         const nx = Math.round(x * 100) / 100;
         const nz = Math.round(z * 100) / 100;
-        if (Math.hypot(nx - p.x, nz - p.z) >= 0.015) {
+        const pxMoved = Math.hypot(e.clientX - startClientX, e.clientY - startClientY);
+        const worldMoved = Math.hypot(nx - p.x, nz - p.z);
+        if (pxMoved < 6 && worldMoved < 0.06) {
+          // Stage 9: clean click without dragging selects this furniture item for the floating context bar
+          pick();
+        } else if (blocked) {
+          onMoveBlocked?.(blockReason ?? "That spot is blocked by a wall, a door or another piece.");
+          invalidate();
+        } else if (worldMoved >= 0.015) {
           onMove(p.uid, nx, nz);
         } else {
-          // Stage 9: clean click without dragging selects this furniture item for the floating context bar
           pick();
         }
       }}

@@ -19,6 +19,7 @@ export const ZHIHU_INTENT_COOKIE = "kanshan_zhihu_oauth_intent";
 /** Backwards-compatible alias for ZHIHU_INTENT_COOKIE. */
 export const ZHIHU_STATE_COOKIE = ZHIHU_INTENT_COOKIE;
 export const ZHIHU_STATE_TTL_SEC = 600; // 10 minutes
+export const ZHIHU_MAX_CONCURRENT_INTENTS = 4; // Bounded sliding window for concurrent tabs / WeChat XWEB double-nav
 export const DEFAULT_ZHIHU_AUTHORIZE_URL = "https://openapi.zhihu.com/authorize";
 export const DEFAULT_ZHIHU_TOKEN_URL = "https://openapi.zhihu.com/access_token";
 export const DEFAULT_ZHIHU_USERINFO_URL = "https://openapi.zhihu.com/user";
@@ -69,6 +70,13 @@ export type ZhihuUserProfile = {
   profileUrl?: string;
 };
 
+export type ZhihuIntentEntry = {
+  nonce: string;
+  next: string;
+  issuedAt: number;
+  exp: number;
+};
+
 export type ZhihuIntentPayload = {
   nonce: string;
   /** Backwards-compatible alias for nonce. */
@@ -76,6 +84,8 @@ export type ZhihuIntentPayload = {
   next: string;
   issuedAt: number;
   exp: number;
+  /** Bounded sliding window of concurrent non-expired login intents (prevents WeChat XWEB / double-click clobbering). */
+  recent?: ZhihuIntentEntry[];
 };
 
 /** Backwards-compatible alias for ZhihuIntentPayload. */
@@ -236,18 +246,64 @@ export function buildZhihuAuthorizeUrl(
   return { url: url.toString(), nextPath: safeNext };
 }
 
+function isValidIntentTimestamps(issuedAt: unknown, exp: unknown, now: number): { issuedAt: number; exp: number } | null {
+  const ttlMs = ZHIHU_STATE_TTL_SEC * 1000;
+  const hasIssuedAt = typeof issuedAt === "number" && Number.isFinite(issuedAt);
+  const hasExp = typeof exp === "number" && Number.isFinite(exp);
+  if (!hasIssuedAt && !hasExp) return null;
+  if (hasIssuedAt) {
+    if (issuedAt > now + 5_000) return null;
+    if (now - issuedAt >= ttlMs) return null;
+  }
+  if (hasExp && exp <= now) return null;
+  const normIssuedAt = hasIssuedAt ? issuedAt : (exp as number) - ttlMs;
+  const normExp = hasExp ? (exp as number) : normIssuedAt + ttlMs;
+  return { issuedAt: normIssuedAt, exp: normExp };
+}
+
+function normalizeRecentEntries(
+  entries: readonly Partial<ZhihuIntentEntry>[] | undefined,
+  now: number,
+): ZhihuIntentEntry[] {
+  if (!Array.isArray(entries) || entries.length === 0) return [];
+  const seen = new Set<string>();
+  const valid: ZhihuIntentEntry[] = [];
+  for (const raw of entries) {
+    if (!raw || typeof raw !== "object") continue;
+    const nonce = typeof raw.nonce === "string" && raw.nonce.length >= 16 ? raw.nonce : "";
+    if (!nonce || seen.has(nonce)) continue;
+    const ts = isValidIntentTimestamps(raw.issuedAt, raw.exp, now);
+    if (!ts) continue;
+    seen.add(nonce);
+    valid.push({
+      nonce,
+      next: sanitizeNextPath(raw.next),
+      issuedAt: ts.issuedAt,
+      exp: ts.exp,
+    });
+  }
+  valid.sort((a, b) => a.issuedAt - b.issuedAt);
+  return valid.slice(-ZHIHU_MAX_CONCURRENT_INTENTS);
+}
+
 export function encodeZhihuIntentCookie(
   nonce: string,
   nextPath: string,
   now = Date.now(),
   env: EnvMap = process.env,
+  priorEntries?: readonly ZhihuIntentEntry[],
 ): string {
+  const safeNext = sanitizeNextPath(nextPath);
+  const exp = now + ZHIHU_STATE_TTL_SEC * 1000;
+  const currentEntry: ZhihuIntentEntry = { nonce, next: safeNext, issuedAt: now, exp };
+  const mergedRecent = normalizeRecentEntries([...(priorEntries ?? []), currentEntry], now);
   const payload: ZhihuIntentPayload = {
     nonce,
     state: nonce,
-    next: sanitizeNextPath(nextPath),
+    next: safeNext,
     issuedAt: now,
-    exp: now + ZHIHU_STATE_TTL_SEC * 1000,
+    exp,
+    ...(mergedRecent.length > 1 ? { recent: mergedRecent } : {}),
   };
   const payloadB64 = Buffer.from(JSON.stringify(payload), "utf8").toString("base64url");
   const sigB64 = signZhihuStatePayload(payloadB64, env);
@@ -279,27 +335,27 @@ export function decodeZhihuIntentCookie(
           : "";
     if (!nonce) return null;
 
-    const ttlMs = ZHIHU_STATE_TTL_SEC * 1000;
-    const hasIssuedAt = typeof parsed.issuedAt === "number" && Number.isFinite(parsed.issuedAt);
-    const hasExp = typeof parsed.exp === "number" && Number.isFinite(parsed.exp);
-    if (!hasIssuedAt && !hasExp) return null;
+    const topTs = isValidIntentTimestamps(parsed.issuedAt, parsed.exp, now);
+    const recentValid = normalizeRecentEntries(parsed.recent, now);
+    if (!topTs && recentValid.length === 0) return null;
 
-    if (hasIssuedAt) {
-      if (parsed.issuedAt! > now + 5_000) return null;
-      if (now - parsed.issuedAt! >= ttlMs) return null;
-    }
-    if (hasExp && parsed.exp! <= now) {
-      return null;
-    }
+    const topEntry: ZhihuIntentEntry = topTs
+      ? {
+          nonce,
+          next: sanitizeNextPath(parsed.next),
+          issuedAt: topTs.issuedAt,
+          exp: topTs.exp,
+        }
+      : recentValid[recentValid.length - 1];
 
-    const issuedAt = hasIssuedAt ? parsed.issuedAt! : parsed.exp! - ttlMs;
-    const exp = hasExp ? parsed.exp! : issuedAt + ttlMs;
+    const allValid = normalizeRecentEntries([...recentValid, ...(topTs ? [topEntry] : [])], now);
     return {
-      nonce,
-      state: nonce,
-      next: sanitizeNextPath(parsed.next),
-      issuedAt,
-      exp,
+      nonce: topEntry.nonce,
+      state: topEntry.nonce,
+      next: topEntry.next,
+      issuedAt: topEntry.issuedAt,
+      exp: topEntry.exp,
+      ...(allValid.length > 1 ? { recent: allValid } : {}),
     };
   } catch {
     return null;
@@ -393,15 +449,57 @@ export function verifyZhihuState(provided: string | null | undefined, expected: 
   return crypto.timingSafeEqual(a, b);
 }
 
-export function readCookieFromHeader(cookieHeader: string | null | undefined, name: string): string | null {
-  if (!cookieHeader) return null;
+export function readAllCookiesFromHeader(cookieHeader: string | null | undefined, name: string): string[] {
+  if (!cookieHeader) return [];
+  const out: string[] = [];
   for (const part of cookieHeader.split(";")) {
     const eq = part.indexOf("=");
     if (eq < 0) continue;
     const k = part.slice(0, eq).trim();
-    if (k === name) return part.slice(eq + 1).trim();
+    if (k === name) out.push(part.slice(eq + 1).trim());
   }
-  return null;
+  return out;
+}
+
+export function readCookieFromHeader(cookieHeader: string | null | undefined, name: string): string | null {
+  return readAllCookiesFromHeader(cookieHeader, name)[0] ?? null;
+}
+
+function collectValidIntentEntriesFromRequest(
+  req: Request,
+  now: number,
+  env: EnvMap,
+): ZhihuIntentEntry[] {
+  const rawValues = readAllCookiesFromHeader(req.headers.get("cookie"), ZHIHU_INTENT_COOKIE);
+  const collected: ZhihuIntentEntry[] = [];
+  for (const raw of rawValues) {
+    const decoded = decodeZhihuIntentCookie(raw, now, env);
+    if (!decoded) continue;
+    if (decoded.recent?.length) {
+      collected.push(...decoded.recent);
+    } else {
+      collected.push({
+        nonce: decoded.nonce,
+        next: decoded.next,
+        issuedAt: decoded.issuedAt,
+        exp: decoded.exp,
+      });
+    }
+  }
+  return normalizeRecentEntries(collected, now);
+}
+
+/** Detect speculative browser/WeChat XWEB prefetch or HEAD probes so they never overwrite or consume single-use OAuth state/code. */
+export function isOAuthPrefetchRequest(req: Request): boolean {
+  if (req.method === "HEAD") return true;
+  const purpose = (
+    req.headers.get("sec-purpose") ||
+    req.headers.get("purpose") ||
+    req.headers.get("x-purpose") ||
+    req.headers.get("x-moz") ||
+    ""
+  ).toLowerCase();
+  return purpose.includes("prefetch") || purpose.includes("preview") || purpose.includes("prerender");
 }
 
 function intentSecureFlag(req?: Request, env: EnvMap = process.env): string {
@@ -416,8 +514,9 @@ export function zhihuIntentSetCookie(
   nextPath: string,
   env: EnvMap = process.env,
   req?: Request,
+  priorEntries?: readonly ZhihuIntentEntry[],
 ): string {
-  const val = encodeZhihuIntentCookie(nonce, nextPath, Date.now(), env);
+  const val = encodeZhihuIntentCookie(nonce, nextPath, Date.now(), env, priorEntries);
   const secure = intentSecureFlag(req, env);
   return `${ZHIHU_INTENT_COOKIE}=${val}; Path=/; HttpOnly; SameSite=Lax${secure}; Max-Age=${ZHIHU_STATE_TTL_SEC}`;
 }
@@ -812,6 +911,9 @@ export function upsertZhihuUser(profile: ZhihuUserProfile): AuthUser {
 
 /** 处理 /api/auth/zhihu/start 请求（未配置时优雅重定向或 503 JSON；已配置时签发短期 HttpOnly intent Cookie 并 302 跳转至 openapi.zhihu.com/authorize）。 */
 export function handleZhihuStart(req: Request, env: EnvMap = process.env): Response {
+  if (isOAuthPrefetchRequest(req)) {
+    return new Response(null, { status: 204, headers: { "Cache-Control": "no-store" } });
+  }
   const url = new URL(req.url);
   const nextPath = sanitizeNextPath(url.searchParams.get("next"));
   const status = getZhihuOAuthStatus(env, req);
@@ -837,13 +939,14 @@ export function handleZhihuStart(req: Request, env: EnvMap = process.env): Respo
       },
     });
   }
+  const priorEntries = collectValidIntentEntriesFromRequest(req, Date.now(), env);
   const nonce = crypto.randomBytes(24).toString("hex");
   const { url: authorizeUrl } = buildZhihuAuthorizeUrl(nonce, nextPath, { env, req });
   const headers = new Headers({
     Location: authorizeUrl,
     "Cache-Control": "no-store",
   });
-  headers.append("Set-Cookie", zhihuIntentSetCookie(nonce, nextPath, env, req));
+  headers.append("Set-Cookie", zhihuIntentSetCookie(nonce, nextPath, env, req, priorEntries));
   return new Response(null, { status: 302, headers });
 }
 
@@ -887,6 +990,9 @@ export async function handleZhihuCallback(
   fetchImpl: typeof fetch = fetch,
   env: EnvMap = process.env,
 ): Promise<Response> {
+  if (isOAuthPrefetchRequest(req)) {
+    return new Response(null, { status: 204, headers: { "Cache-Control": "no-store" } });
+  }
   const clearCookieHeader = clearZhihuIntentSetCookie(req, env);
   const clearHeaders = new Headers({ "Cache-Control": "no-store" });
   clearHeaders.append("Set-Cookie", clearCookieHeader);
@@ -904,21 +1010,26 @@ export async function handleZhihuCallback(
     return new Response(null, { status: 302, headers });
   }
 
-  // Always validate the signed, short-lived (<10m) single-use login-intent cookie
-  const rawCookie = readCookieFromHeader(req.headers.get("cookie"), ZHIHU_INTENT_COOKIE);
-  const intent = decodeZhihuIntentCookie(rawCookie, Date.now(), env);
-  if (!intent) {
+  // Always validate the signed, short-lived (<10m) login-intent cookie(s) — tolerates duplicate Cookie header entries
+  // and concurrent /start nonces (up to 4 within the 10-minute window) without weakening CSRF verification.
+  const validEntries = collectValidIntentEntriesFromRequest(req, Date.now(), env);
+  if (validEntries.length === 0) {
     return zhihuErrorRedirect("invalid_state", clearHeaders);
   }
 
-  // Deviation #2: If `state` query param IS present, verify strictly against intent.nonce.
+  // Deviation #2: If `state` query param IS present, verify strictly in constant time against our signed nonces.
   // If `state` is ABSENT (verified live Zhihu behavior), the fresh signed intent cookie protects against unsolicited CSRF.
+  let matchedIntent: ZhihuIntentEntry | undefined;
   if (reqUrl.searchParams.has("state")) {
     const stateParam = reqUrl.searchParams.get("state");
-    if (!verifyZhihuState(stateParam, intent.nonce)) {
+    matchedIntent = validEntries.find((entry) => verifyZhihuState(stateParam, entry.nonce));
+    if (!matchedIntent) {
       return zhihuErrorRedirect("invalid_state", clearHeaders);
     }
+  } else {
+    matchedIntent = validEntries[validEntries.length - 1];
   }
+  const intent = matchedIntent;
 
   // Deviation #1: Read `authorization_code` first, fall back to `code`.
   const authCode = (reqUrl.searchParams.get("authorization_code") ?? reqUrl.searchParams.get("code") ?? "").trim();

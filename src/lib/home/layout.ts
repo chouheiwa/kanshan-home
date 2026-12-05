@@ -1,6 +1,7 @@
 // 摆放引擎（确定性，不靠模型）：校验与自动布置。
 // 约定：家具局部坐标 +z 为「正面」，rot 绕 y 轴（度）；支持正交 0/90/180/270 与任意角度斜墙摆放。
 import { findItem } from "./catalog";
+import { isCustomModelItemId } from "./customAssets";
 import { getEffectivePlacementSize } from "./furnitureSizing"; // 家具卖场尺码模拟器：改过尺码的摆放按自定义尺码校验
 import type { CabinetSettings } from "./cabinet/types";
 import type { LevelsSettings } from "./levels/types";
@@ -728,6 +729,243 @@ export function autoPlace(
     }
   }
   return null;
+}
+
+export type MoveBlockCode = "out_of_room" | "doorway" | "overlap" | "blocked";
+export type MoveResolution =
+  | { ok: true; placement: Placement; clamped: boolean }
+  | { ok: false; reason: string; code: MoveBlockCode };
+
+function classifyValidateFailure(reason: string): MoveBlockCode {
+  if (
+    reason.startsWith("does not fit inside") ||
+    reason.startsWith("unknown room") ||
+    reason.startsWith("cannot place furniture inside")
+  ) {
+    return "out_of_room";
+  }
+  if (reason.startsWith("blocks a doorway") || reason.startsWith("blocks door")) return "doorway";
+  if (reason.startsWith("overlaps ")) return "overlap";
+  return "blocked";
+}
+
+function closestPointOnSegment(pt: Pt, a: Pt, b: Pt): { point: Pt; dist: number } {
+  const dx = b.x - a.x;
+  const dz = b.z - a.z;
+  const lenSq = dx * dx + dz * dz;
+  const t = lenSq > 1e-9 ? Math.max(0, Math.min(1, ((pt.x - a.x) * dx + (pt.z - a.z) * dz) / lenSq)) : 0;
+  const px = a.x + dx * t;
+  const pz = a.z + dz * t;
+  return { point: { x: px, z: pz }, dist: Math.hypot(pt.x - px, pt.z - pz) };
+}
+
+function closestPointOnPolygon(pt: Pt, poly: Pt[]): { point: Pt; dist: number } {
+  let best = { point: poly[0] ?? pt, dist: Infinity };
+  for (let i = 0; i < poly.length; i++) {
+    const res = closestPointOnSegment(pt, poly[i], poly[(i + 1) % poly.length]);
+    if (res.dist < best.dist) best = res;
+  }
+  return best;
+}
+
+function interiorPointOfPolygon(poly: Pt[]): Pt {
+  const middle = centroid(poly);
+  if (pointInPolygon(middle, poly)) return middle;
+  const levels = [...new Set(poly.map((p) => p.z))].sort((a, b) => a - b);
+  let widest = -1;
+  let interior = middle;
+  for (let i = 1; i < levels.length; i++) {
+    const z = (levels[i - 1] + levels[i]) / 2;
+    const xs = poly
+      .flatMap((a, j) => {
+        const b = poly[(j + 1) % poly.length];
+        return (a.z > z) === (b.z > z) ? [] : [a.x + ((b.x - a.x) * (z - a.z)) / (b.z - a.z)];
+      })
+      .sort((a, b) => a - b);
+    for (let j = 0; j + 1 < xs.length; j += 2) {
+      const w = xs[j + 1] - xs[j];
+      if (w > widest) {
+        widest = w;
+        interior = { x: (xs[j] + xs[j + 1]) / 2, z };
+      }
+    }
+  }
+  return interior;
+}
+
+const WALL_CLAMP_DIRS: readonly [number, number][] = [
+  [1, 0], [-1, 0], [0, 1], [0, -1],
+  [0.707, 0.707], [-0.707, -0.707], [0.707, -0.707], [-0.707, 0.707],
+];
+
+const WALL_CLAMP_RADII = [0.04, 0.08, 0.12, 0.18, 0.25, 0.35, 0.48, 0.65, 0.85, 1.05, 1.25] as const;
+
+function findClosestWallClampedSpot(
+  fp: Floorplan,
+  others: Placement[],
+  base: Placement,
+  room: Room,
+  target: Pt,
+  anchor: Pt,
+  maxClamp: number,
+  opts?: ValidateOptions,
+): Placement | null {
+  let best: Placement | null = null;
+  let bestDist = Infinity;
+  const tryCand = (cx: number, cz: number) => {
+    const rx = round(cx);
+    const rz = round(cz);
+    const d = Math.hypot(rx - target.x, rz - target.z);
+    if (d >= bestDist) return;
+    const cand: Placement = { ...base, roomId: room.id, x: rx, z: rz };
+    if (validate(fp, others, cand, opts).ok) {
+      best = cand;
+      bestDist = d;
+    }
+  };
+
+  // 1. Nudge along vector from anchor toward room interior (handles wall-hugging sofa/bed slides cleanly)
+  const ctr = interiorPointOfPolygon(room.polygon);
+  const toCtrX = ctr.x - anchor.x;
+  const toCtrZ = ctr.z - anchor.z;
+  const toCtrLen = Math.hypot(toCtrX, toCtrZ);
+  if (toCtrLen > 1e-4) {
+    const ux = toCtrX / toCtrLen;
+    const uz = toCtrZ / toCtrLen;
+    for (const r of WALL_CLAMP_RADII) {
+      if (r > maxClamp) break;
+      tryCand(anchor.x + ux * r, anchor.z + uz * r);
+    }
+  }
+
+  // 2. Cardinal & diagonal wall-slide offsets around anchor
+  for (const r of WALL_CLAMP_RADII) {
+    if (r > maxClamp) break;
+    for (const [dx, dz] of WALL_CLAMP_DIRS) {
+      tryCand(anchor.x + dx * r, anchor.z + dz * r);
+    }
+  }
+  return best;
+}
+
+function hasDirectOverlap(
+  placements: Placement[],
+  cand: Placement,
+  item: CatalogItem,
+  opts?: ValidateOptions,
+): string | null {
+  const candLevel = cand.levelIndex ?? opts?.levelIndex ?? 0;
+  const candSize = getEffectivePlacementSize(cand, item);
+  const obb = makeOrientedBox(cand.x, cand.z, candSize.w, candSize.d, cand.rot);
+  for (const p of placements) {
+    if (p.uid === cand.uid) continue;
+    if ((p.levelIndex ?? 0) !== candLevel) continue;
+    const other = findItem(p.itemId);
+    if (!other) continue;
+    const rugInvolved = item.shape === "rug" || other.shape === "rug";
+    const bothRugs = item.shape === "rug" && other.shape === "rug";
+    if (rugInvolved && !bothRugs) continue;
+    const otherSize = getEffectivePlacementSize(p, other);
+    const otherObb = makeOrientedBox(p.x, p.z, otherSize.w, otherSize.d, p.rot);
+    if (obbOverlaps(obb, otherObb, 0.005)) return `overlaps ${other.name.en}`;
+  }
+  if (item.shape !== "rug" && opts?.cabinets?.items?.length) {
+    for (const cab of opts.cabinets.items) {
+      if ((cab.levelIndex ?? 0) !== candLevel) continue;
+      if (cab.roomId && cab.roomId !== cand.roomId) continue;
+      const cabObb = cabinetFloorObb(cab);
+      if (!cabObb) continue;
+      if (obbOverlaps(obb, cabObb, 0.005)) return `overlaps custom cabinet ${cabinetLabel(cab).en}`;
+    }
+  }
+  return null;
+}
+
+/**
+ * Resolve a dragged furniture drop `(x, z)` deterministically (shared by PATCH /api/designs/[id] and 3D drag preview):
+ * - Supports dragging furniture across rooms by automatically updating `roomId` to the target room containing `(x, z)`;
+ * - Smoothly clamps minor wall-boundary overshoots when sliding wall-hugging pieces along walls;
+ * - Strictly rejects drops far outside the floor plan, into doorways, or overlapping other furniture/cabinets.
+ */
+export function resolveMovedPlacement(
+  fp: Floorplan,
+  placements: Placement[],
+  p: Placement,
+  x: number,
+  z: number,
+  opts?: ValidateOptions,
+): MoveResolution {
+  const rx = round(x);
+  const rz = round(z);
+  const target: Pt = { x: rx, z: rz };
+  const others = placements.filter((q) => q.uid !== p.uid);
+  const validRooms = fp.rooms.filter((r) => r.kind !== "void" && r.kind !== "stairwell");
+
+  const containingRoom =
+    validRooms.find((r) => r.id === p.roomId && pointInPolygon(target, r.polygon)) ??
+    validRooms.find((r) => pointInPolygon(target, r.polygon));
+
+  if (isCustomModelItemId(p.itemId)) {
+    if (containingRoom) {
+      return { ok: true, placement: { ...p, roomId: containingRoom.id, x: rx, z: rz }, clamped: false };
+    }
+    let nearest: { room: Room; point: Pt; dist: number } | null = null;
+    for (const r of validRooms) {
+      const c = closestPointOnPolygon(target, r.polygon);
+      const preferBias = r.id === p.roomId ? -1e-4 : 0;
+      if (!nearest || c.dist + preferBias < nearest.dist) {
+        nearest = { room: r, point: c.point, dist: c.dist };
+      }
+    }
+    if (nearest && nearest.dist <= 0.35) {
+      const ctr = interiorPointOfPolygon(nearest.room.polygon);
+      const vx = ctr.x - nearest.point.x;
+      const vz = ctr.z - nearest.point.z;
+      const len = Math.hypot(vx, vz) || 1;
+      const clampedPt = { x: round(nearest.point.x + (vx / len) * 0.05), z: round(nearest.point.z + (vz / len) * 0.05) };
+      if (pointInPolygon(clampedPt, nearest.room.polygon)) {
+        return { ok: true, placement: { ...p, roomId: nearest.room.id, x: clampedPt.x, z: clampedPt.z }, clamped: true };
+      }
+    }
+    return { ok: false, reason: "Keep the custom model inside the room.", code: "out_of_room" };
+  }
+
+  const item = findItem(p.itemId);
+  if (!item) return { ok: false, reason: `unknown item ${p.itemId}`, code: "blocked" };
+  const size = getEffectivePlacementSize(p, item);
+  const maxClamp = Math.min(1.3, Math.max(size.w, size.d) / 2 + 0.18);
+
+  if (containingRoom) {
+    const exact: Placement = { ...p, roomId: containingRoom.id, x: rx, z: rz };
+    const chk = validate(fp, others, exact, opts);
+    if (chk.ok) return { ok: true, placement: exact, clamped: false };
+    // Never wall-clamp away from an explicit overlap with another piece or custom cabinet
+    const overlapReason = hasDirectOverlap(others, exact, item, opts);
+    if (overlapReason) return { ok: false, reason: overlapReason, code: "overlap" };
+    const code = classifyValidateFailure(chk.reason);
+    if (code === "out_of_room") {
+      const clamped = findClosestWallClampedSpot(fp, others, exact, containingRoom, target, target, maxClamp, opts);
+      if (clamped) return { ok: true, placement: clamped, clamped: true };
+    }
+    return { ok: false, reason: chk.reason, code };
+  }
+
+  // Pointer drifted slightly past a wall boundary (<= 0.35m) while sliding furniture: clamp cleanly inside nearest room.
+  let nearest: { room: Room; point: Pt; dist: number } | null = null;
+  for (const r of validRooms) {
+    const c = closestPointOnPolygon(target, r.polygon);
+    const preferBias = r.id === p.roomId ? -1e-4 : 0;
+    if (!nearest || c.dist + preferBias < nearest.dist) {
+      nearest = { room: r, point: c.point, dist: c.dist };
+    }
+  }
+  if (!nearest || nearest.dist > 0.35) {
+    return { ok: false, reason: "does not fit inside any room at this position", code: "out_of_room" };
+  }
+
+  const clamped = findClosestWallClampedSpot(fp, others, { ...p, roomId: nearest.room.id }, nearest.room, target, nearest.point, maxClamp, opts);
+  if (clamped) return { ok: true, placement: clamped, clamped: true };
+  return { ok: false, reason: `does not fit inside ${nearest.room.name.en} at this position`, code: "out_of_room" };
 }
 
 const round = (n: number) => Math.round(n * 100) / 100;

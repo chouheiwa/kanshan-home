@@ -800,7 +800,7 @@ export function analyzeFengshui(
           "この静かな対角コーナーはリビングの視覚的な錨です。清潔で実壁に接し、植物や暖色ランプがあると空間が整って見えます。",
         ),
         overlay: { kind: "point", a: marker, radius: 0.3 },
-        ...(status !== "adorned" ? { action: { type: "enhance_wealth_corner" as const, label: ACTION_LABEL.enhance_wealth_corner } } : {}),
+        ...(status !== "adorned" && !nearDoor && corner.solid ? { action: { type: "enhance_wealth_corner" as const, label: ACTION_LABEL.enhance_wealth_corner } } : {}),
       });
     }
   }
@@ -1356,6 +1356,16 @@ export function applyFengshuiRemedy(
   const stillThere = after.findings.some((f) => f.id === finding.id && f.severity !== "good");
   // 严禁静默 0cm 空转成功：若原问题仍未化解且评分未提高或位移不足 5cm，直接返回 ok:false 并说明原因
   if (stillThere && (after.score <= before.score || (movedDist !== undefined && movedDist < 0.05 && !movedRotChanged))) {
+    if (finding.action.type === "enhance_wealth_corner") {
+      return fail(
+        L(
+          "This wealth corner is opened by a door or blocked by heavy furniture — clear nearby obstructions first.",
+          "该明财位临近门洞或被大件家具压占，请先挪开附近遮挡家具后再点缀。",
+          "該明財位臨近門洞或被大件傢俬壓佔，請先挪開附近遮擋傢俬後再點綴。",
+          "この明財位は開口部や大型家具に近接しているため、周囲を少し空けてからお試しください。",
+        ),
+      );
+    }
     return fail(
       L(
         "No clash-free solid-wall spot is open right now — try shifting nearby furniture to free a solid wall first.",

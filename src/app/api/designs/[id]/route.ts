@@ -18,7 +18,7 @@ import { findMarket } from "@/lib/home/markets";
 import { findItem } from "@/lib/home/catalog";
 import { designFloorplan, listFloorplans } from "@/lib/home/floorplan";
 import { roomInterior } from "@/lib/home/geometry"; // Stage 9
-import { autoPlace, pointInPolygon, validate } from "@/lib/home/layout"; // Stage 9
+import { autoPlace, pointInPolygon, resolveMovedPlacement, validate } from "@/lib/home/layout"; // Stage 9
 import { applyConversationPlan } from "@/lib/home/conversation";
 import { listJobs } from "@/lib/home/aiRender/store"; // Stage 10
 import { object, validateImportedPlan } from "@/lib/home/importPlan";
@@ -269,6 +269,21 @@ export async function PATCH(req: Request, ctx: { params: Promise<{ id: string }>
                 if (placed) break;
               }
               if (!placed) {
+                // Fine distance-sorted 2D grid around (p.x, p.z) handles asymmetric clearances (e.g. coffee table + wall/cabinet)
+                const offsets: [number, number][] = [];
+                for (let gx = -1.5; gx <= 1.501; gx += 0.15) {
+                  for (let gz = -1.5; gz <= 1.501; gz += 0.15) {
+                    if (Math.abs(gx) < 0.01 && Math.abs(gz) < 0.01) continue;
+                    offsets.push([gx, gz]);
+                  }
+                }
+                offsets.sort((a, b) => (a[0] * a[0] + a[1] * a[1]) - (b[0] * b[0] + b[1] * b[1]));
+                for (const [dx, dz] of offsets) {
+                  const cand: Placement = { ...exact, x: Math.round((p.x + dx) * 100) / 100, z: Math.round((p.z + dz) * 100) / 100 };
+                  if (validate(fp, others, cand, cabOpts).ok) { placed = cand; break; }
+                }
+              }
+              if (!placed) {
                 const room = fp.rooms.find((r) => r.id === p.roomId);
                 if (room) {
                   const ctr = roomInterior(room.polygon);
@@ -352,14 +367,12 @@ export async function PATCH(req: Request, ctx: { params: Promise<{ id: string }>
           ...(d.cabinets?.items?.length ? { cabinets: d.cabinets } : {}),
           ...(d.levels?.enabled ? { levels: d.levels, levelIndex: p.levelIndex ?? 0 } : {}),
         };
-        const np = { ...p, x: Math.round(x * 100) / 100, z: Math.round(z * 100) / 100 };
-        if (isCustomModelItemId(p.itemId)) { // Stage 9: allow moving uploaded custom GLB inside its room
-          const room = fp.rooms.find((r) => r.id === p.roomId);
-          if (!room || !pointInPolygon({ x: np.x, z: np.z }, room.polygon)) throw new Error("Keep the custom model inside the room.");
-        } else if (!validate(fp, d.placements.filter((q) => q.uid !== uid), np, cabOpts).ok) {
+        const resolved = resolveMovedPlacement(fp, d.placements, p, x, z, cabOpts);
+        if (!resolved.ok) {
+          if (isCustomModelItemId(p.itemId)) throw new Error("Keep the custom model inside the room.");
           throw new Error("That spot is blocked by a wall, a door or another piece.");
         }
-        d.placements = d.placements.map((q) => (q.uid === uid ? np : q));
+        d.placements = d.placements.map((q) => (q.uid === uid ? resolved.placement : q));
       }
       if (body.restore !== undefined) {
         if (d.awaitingFloorplan) throw new Error("Add a floor plan first.");

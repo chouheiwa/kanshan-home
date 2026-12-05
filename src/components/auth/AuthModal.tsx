@@ -4,7 +4,7 @@
 // - 跳转知乎 OAuth 前通过 sessionStorage（5 分钟 TTL）保存当前待续跑意图与 AI 输入草稿，回调返回原页后自动恢复；
 // - 动态探测 /api/auth/zhihu/status，未配置时向终端用户展示友好只读体验提示（不暴露错误环境变量名），非生产环境可选展示真实 missingEnv；
 // - 底部提供轻量 2B 佛山合作工厂工作台登录直达链接（/login?tab=factory）。
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState, type MouseEvent } from "react";
 import { KanshanLogo } from "@/components/home/KanshanLogo";
 import { KanshanMascot } from "@/components/home/KanshanMascot";
 import { useLang } from "@/components/home/ui";
@@ -80,8 +80,15 @@ export function AuthModal({
     typeof window !== "undefined" ? `${window.location.pathname}${window.location.search}` : "/";
 
   const isZhihuReady = zhihuConfigured === true;
+  const zhihuClickGuardRef = useRef(0);
 
-  const handleZhihuStartClick = () => {
+  const handleZhihuStartClick = (e: MouseEvent<HTMLAnchorElement>) => {
+    const now = Date.now();
+    if (now - zhihuClickGuardRef.current < 3000) {
+      e.preventDefault();
+      return;
+    }
+    zhihuClickGuardRef.current = now;
     saveAuthIntent({
       actionLabel: options.actionLabel,
       path: currentPath,
@@ -147,6 +154,7 @@ export function AuthModal({
             <a
               className="btn-pill large auth-modal-submit login-zhihu-primary"
               href={`/api/auth/zhihu/start?next=${encodeURIComponent(currentPath)}`}
+              rel="nofollow"
               data-testid="auth-modal-zhihu"
               data-zhihu-configured="true"
               onClick={handleZhihuStartClick}

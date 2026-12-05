@@ -3,7 +3,7 @@
 // Modern Kujiale / Coohom Pure-White Tech Login Page (2-Column Architectural Showcase + Minimal White Card)
 // 2C Homeowner: Zhihu OAuth ONLY (zero 2C username/password, registration, or passwordless judge sandbox)
 // 2B Foshan Factory: Full username/password login, 2B factory registration & 4-role demo quick-fill
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent, type MouseEvent } from "react";
 import type { AccountScope, AuthUser } from "@/lib/auth";
 import { authCopy, localizeAuthApiError, resolveLoginNotice } from "@/lib/authI18n";
 import { broadcastAuthLogout } from "@/lib/authSync";
@@ -449,6 +449,15 @@ export default function LoginPage({
   }
 
   const zhihuStartHref = `/api/auth/zhihu/start?next=${encodeURIComponent(nextPath || "/")}`;
+  const zhihuClickGuardRef = useRef(0);
+  const handleZhihuNavClick = (e: MouseEvent<HTMLAnchorElement>) => {
+    const now = Date.now();
+    if (now - zhihuClickGuardRef.current < 3000) {
+      e.preventDefault();
+      return;
+    }
+    zhihuClickGuardRef.current = now;
+  };
 
   const resolvedQueryNotice = noticeDismissed
     ? { kind: "none" as const, severity: "info" as const, isZhihuOAuth: false }
@@ -611,9 +620,11 @@ export default function LoginPage({
                     {zhihuOAuthReady ? (
                       <a
                         href={zhihuStartHref}
+                        rel="nofollow"
                         className="btn-pill large login-submit login-zhihu-primary"
                         data-testid="login-zhihu-btn"
                         data-zhihu-configured="true"
+                        onClick={handleZhihuNavClick}
                       >
                         <ZhihuIcon inverted />
                         <span>{c("switchToZhihuBtn")}</span>
@@ -658,9 +669,11 @@ export default function LoginPage({
                     zhihuOAuthReady ? (
                       <a
                         href={zhihuStartHref}
+                        rel="nofollow"
                         className="btn-pill large login-submit login-zhihu-primary"
                         data-testid="login-zhihu-btn"
                         data-zhihu-configured="true"
+                        onClick={handleZhihuNavClick}
                       >
                         <ZhihuIcon inverted />
                         <span>{c("judgeUpgradeZhihu")}</span>
@@ -709,9 +722,11 @@ export default function LoginPage({
                     {zhihuOAuthReady ? (
                       <a
                         href={zhihuStartHref}
+                        rel="nofollow"
                         className="btn-pill large login-submit login-zhihu-primary"
                         data-testid="login-zhihu-btn"
                         data-zhihu-configured="true"
+                        onClick={handleZhihuNavClick}
                       >
                         <ZhihuIcon inverted />
                         <span>{c("zhihuPrimaryBtn")}</span>

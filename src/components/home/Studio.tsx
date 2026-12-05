@@ -292,6 +292,72 @@ export function localizeStudioApiError(raw: string, lang: Lang = "zh-Hans"): str
     if (lang === "ja") return "サーバーが一時的に混雑しています。少し待ってから再試行してください。";
     return "服务暂时繁忙，请稍等几秒后重试。";
   }
+  if (lower.includes("blocks a doorway") || lower.includes("blocks door")) {
+    if (lang === "en") return "That spot blocks a doorway (needs 50 cm clearance) — bounced back for you.";
+    if (lang === "zh-Hant") return "這個位置會擋住門口通道（需預留 50cm 淨距），已幫你彈回原位。";
+    if (lang === "ja") return "ドアの通路（50cm以上必要）を塞ぐため元の位置に戻しました。";
+    return "这个位置会挡住门口通道（需预留 50cm 净距），已帮你弹回原位。";
+  }
+  if (lower.includes("blocks a stairwell") || lower.includes("double-height void")) {
+    if (lang === "en") return "That spot overlaps a stairwell or double-height void opening — bounced back for you.";
+    if (lang === "zh-Hant") return "這個位置落入樓梯間或挑空洞口，已幫你彈回原位。";
+    if (lang === "ja") return "階段室または吹き抜け開口に重なるため元の位置に戻しました。";
+    return "这个位置落入楼梯间或挑空洞口，已帮你弹回原位。";
+  }
+  if (lower.includes("overlaps custom cabinet")) {
+    if (lang === "en") return "That spot overlaps a custom cabinet — bounced back for you.";
+    if (lang === "zh-Hant") return "這個位置與定制櫃重疊，已幫你彈回原位。";
+    if (lang === "ja") return "造作収納と重なるため元の位置に戻しました。";
+    return "这个位置与定制柜重叠，已帮你弹回原位。";
+  }
+  if (lower.includes("overlaps ")) {
+    if (lang === "en") return "That spot overlaps another piece of furniture — bounced back for you.";
+    if (lang === "zh-Hant") return "這個位置與其他傢俬重疊，已幫你彈回原位。";
+    if (lang === "ja") return "他の家具と重なるため元の位置に戻しました。";
+    return "这个位置与其他家具重叠，已帮你弹回原位。";
+  }
+  if (lower.includes("does not fit inside") || lower.includes("keep the custom model inside")) {
+    if (lang === "en") return "Keep the piece inside a valid room boundary — bounced back for you.";
+    if (lang === "zh-Hant") return "請將傢俬保持在房間牆體範圍內，已幫你彈回原位。";
+    if (lang === "ja") return "家具は部屋の壁の内側に収まる位置へ配置してください。";
+    return "请将家具保持在房间墙体范围内，已帮你弹回原位。";
+  }
+  if (lower.includes("that spot is blocked")) {
+    if (lang === "en") return "That spot hits a wall, door or another piece — bounced back for you.";
+    if (lang === "zh-Hant") return "這裡擋住了牆、門或其他傢俬，已幫你彈回原位。";
+    if (lang === "ja") return "壁・ドア・他の家具に当たるため元の位置に戻しました。";
+    return "这里挡住了墙、门或其他家具，已帮你弹回原位。";
+  }
+  if (lower.includes("not enough clearance to rotate")) {
+    if (lang === "en") return "Not enough clearance to rotate here — move nearby pieces slightly first.";
+    if (lang === "zh-Hant") return "目前位置旋轉空間不足，請先稍微挪開周邊傢俬。";
+    if (lang === "ja") return "回転するスペースが足りません。周囲の家具を少し空けてください。";
+    return "当前位置旋转空间不足，请先稍微挪开周边家具。";
+  }
+  if (lower.includes("no space left in this room to duplicate")) {
+    if (lang === "en") return "No clear floor space left in this room to duplicate this piece.";
+    if (lang === "zh-Hant") return "這個房間已無多餘空位複製此傢俬，可先騰出空間。";
+    if (lang === "ja") return "この部屋には複製を置く空きスペースがありません。";
+    return "这个房间已无多余空位复制此家具，可先腾出空间。";
+  }
+  if (lower.includes("replacement piece does not fit") || lower.includes("replacement item does not fit")) {
+    if (lang === "en") return "The replacement piece is too large for the free space in this room.";
+    if (lang === "zh-Hant") return "替換後的傢俬尺寸偏大，目前房間放不下，請先騰出空間。";
+    if (lang === "ja") return "交換先の家具が大きすぎてこの部屋に収まりません。";
+    return "替换后的家具尺寸偏大，当前房间放不下，请先腾出空间。";
+  }
+  if (lower.includes("being changed by someone else")) {
+    if (lang === "en") return "Another update just finished — please try that change again.";
+    if (lang === "zh-Hant") return "方案剛同步完成，請再操作一次。";
+    if (lang === "ja") return "別の更新と競合しました。もう一度お試しください。";
+    return "方案刚刚同步完成，请再试一次。";
+  }
+  if (lower.includes("generate a render first")) {
+    if (lang === "en") return "Generate at least one 3D render first before sharing anonymously to the gallery.";
+    if (lang === "zh-Hant") return "請先生成一張 3D 效果圖，再匿名分享到同樓盤畫廊。";
+    if (lang === "ja") return "ギャラリーへ匿名公開する前に、まず3Dレンダリングを1枚生成してください。";
+    return "请先生成一张 3D 效果图，再匿名分享到同楼盘画廊。";
+  }
   return msg;
 }
 
@@ -2830,7 +2896,9 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
       void refreshHome();
       return data;
     } catch (e) {
-      setError((e as Error).message);
+      const msg = (e as Error).message;
+      setError(msg);
+      if (msg) flashKanshan(msg, "warn");
       return null;
     } finally {
       savingRef.current = false;
@@ -2900,7 +2968,9 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
       historyRef.current.state = prevState;
       setHistoryMeta({ undo: prevState.past.length, redo: prevState.future.length });
       historyApplying.current = false;
-      setError((e as Error).message);
+      const msg = (e as Error).message;
+      setError(msg);
+      if (msg) flashKanshan(msg, "warn");
     }
   }
 
@@ -2930,8 +3000,9 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
     } catch (e) {
       historyApplying.current = true;
       setSt(prev);
-      setError((e as Error).message);
-      flashKanshan(t("kanshanBlocked"), "warn");
+      const msg = (e as Error).message;
+      setError(msg);
+      flashKanshan(msg || t("kanshanBlocked"), "warn");
     }
   }
 
@@ -3571,6 +3642,19 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
   const handleStopChat = useCallback(() => { chatAbort.current?.abort(); }, []);
   const handleOpenImport = useCallback(() => { setImportOpen(true); }, []);
   const handleSceneMove = useCallback((uid: string, x: number, z: number) => { void moveItemRef.current(uid, x, z); }, []);
+  const handleSceneMoveBlocked = useCallback((reason: string) => {
+    const msg = localizeStudioApiError(reason, lang);
+    setError(msg);
+    flashKanshan(msg || t("kanshanBlocked"), "warn");
+  }, [flashKanshan, lang, t]);
+  const variantsVersion = useMemo(() => {
+    if (!st) return "";
+    const d = st.design;
+    const itemsKey = d.placements
+      .map((p) => `${p.uid}:${p.itemId}:${p.roomId}:${p.customSize ? `${p.customSize.w}x${p.customSize.d}` : ""}`)
+      .join("|");
+    return `${itemsKey}#${d.market}#${d.messages.length}#${JSON.stringify(d.quotes ?? [])}`;
+  }, [st]);
 
   const cur = useMemo(
     () => (market ? { code: market.currency, perCny: market.perCny } : { code: st?.budget.currency ?? "SGD", perCny: 1 }),
@@ -4429,7 +4513,7 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
               {design.placements.length > 0 && !pending && (
                 <ComparePlans
                   designId={design.id}
-                  version={JSON.stringify(design.placements) + design.market + design.messages.length + JSON.stringify(design.quotes ?? [])}
+                  version={variantsVersion}
                   rooms={scoped}
                   roomNames={scoped.map(roomName)}
                   t={t}
@@ -4671,7 +4755,7 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
             {design.placements.length > 0 && !pending && (
               <ComparePlans
                 designId={design.id}
-                version={JSON.stringify(design.placements) + design.market + design.messages.length + JSON.stringify(design.quotes ?? [])}
+                version={variantsVersion}
                 rooms={scoped}
                 roomNames={scoped.map(roomName)}
                 t={t}
@@ -5764,6 +5848,7 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
                     household={design.household}
                     panoramaRoom={viewport === "panorama" ? activeRoom ?? undefined : undefined}
                     onMove={(viewport === "design" || viewport === "plan") && !locked ? handleSceneMove : undefined}
+                    onMoveBlocked={(viewport === "design" || viewport === "plan") && !locked ? handleSceneMoveBlocked : undefined}
                     units={units}
                     focusRooms={scoped}
                     xray={effectiveXray && (viewport === "design" || viewport === "plan")}
