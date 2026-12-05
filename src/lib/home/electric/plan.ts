@@ -717,7 +717,15 @@ export function electricalPlan(input: PlanInput): ElectricalPlan {
   }
 
   // ---------- 材料：一管一回路；电线按火、零、地三根算 ----------
-  const wifi = computeWifiCoverage(fp, s, activeLevelIndex, totalLevels, input.utilityPoints);
+  const wifi = computeWifiCoverage(
+    fp,
+    s,
+    activeLevelIndex,
+    totalLevels,
+    input.utilityPoints,
+    input.placements,
+    input.lookup,
+  );
   const cableM: Record<string, number> = {};
   for (const c of circuits) cableM[String(c.cableMm2)] = r1((cableM[String(c.cableMm2)] ?? 0) + c.lengthM * 3);
   return {

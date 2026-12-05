@@ -65,6 +65,12 @@ const C = {
     "✨ AC+PoE AP へ一括アップグレード（全室死角ゼロ）",
   ),
   wifiRoomHint: tr("Click any room to fly 3D camera & inspect 5GHz signal", "点击任意房间，3D 相机平滑飞镜定位信号实况", "點擊任意房間，3D 相機平滑飛鏡定位訊號", "各部屋をクリックして3Dカメラ移動・電波確認"),
+  wifiNodeScheduleTitle: tr("Node Placement & Orthogonal Wiring Rules", "网络节点实装点位与正交布线规范", "網絡節點實裝點位與正交布線規範", "機器設置位置・直交配線仕様"),
+  wifiWeakBoxName: tr("Weak-Current Box", "弱电箱", "弱電箱", "弱電盤"),
+  wifiMountWallBox: tr("Wall Box", "实墙暗装", "實牆暗裝", "壁埋込"),
+  wifiMountFurniture: tr("Console Top", "台面贴墙", "檯面貼牆", "台面設置"),
+  wifiMountWall86: tr("86 Wall Plate", "86 贴墙", "86 貼牆", "86壁面"),
+  wifiMountCeiling: tr("Ceiling AP", "吊顶吸顶", "吊頂吸頂", "天井吸頂"),
   wifiWeakBoxTitle: tr("Weak-Current Box & Cabling Reserve", "弱电箱与网线预留规格", "弱電箱與網線預留規格", "弱電ボックス・先行配線仕様"),
   inferredBanner: tr(
     "MEP origins auto-inferred — drag/click to calibrate",
@@ -912,6 +918,100 @@ export function ElectricalPanel({
                   </button>
                 );
               })}
+            </div>
+
+            {/* Node Placement & Orthogonal Wiring Schedule */}
+            <div className="wifi-node-schedule" data-testid="wifi-node-schedule">
+              <div className="wifi-node-schedule-title">📐 {t(C.wifiNodeScheduleTitle)}</div>
+              <div className="wifi-node-list">
+                <button
+                  type="button"
+                  className="wifi-node-row"
+                  data-testid="wifi-node-row-netbox"
+                  onClick={() => {
+                    if (onToggleWifiHeatmap && !showWifiHeatmap) onToggleWifiHeatmap(true);
+                    onFocusPoint?.({
+                      x: plan.wifi.networkBox.x,
+                      y: plan.wifi.networkBox.y,
+                      z: plan.wifi.networkBox.z,
+                      distance: 3.6,
+                      label: `${t(C.wifiWeakBoxName)} · ${plan.wifi.networkBox.mountLabel[lang]}`,
+                      color: "#7C3AED",
+                      radius: 0.35,
+                    });
+                  }}
+                >
+                  <div className="wifi-node-main">
+                    <div className="wifi-node-headline">
+                      <i className="wifi-node-dot" style={{ background: "#7C3AED" }} />
+                      <strong>{t(C.wifiWeakBoxName)}</strong>
+                      <span className="wifi-node-arrow">→</span>
+                      <span>{plan.wifi.networkBox.mountLabel[lang]}</span>
+                    </div>
+                    <span className="muted tiny">
+                      {plan.wifi.topology === "fttr"
+                        ? tr("ONT + FTTR optical splitter hub", "光猫 + FTTR 主光猫/分光器汇聚点", "光貓 + FTTR 主光貓匯聚點", "ONU＋FTTR主光ゲートウェイ")[lang]
+                        : plan.wifi.topology === "ac_poe_ap"
+                          ? tr("ONT + concealed PoE AC switch hub", "光猫 + 弱电箱内藏 PoE AC 主交换机", "光貓 + PoE AC 主交換機", "ONU＋PoE ACスイッチ収納")[lang]
+                          : tr("ONT + Cat6A star distribution hub", "入户光纤光猫 + Cat6A 弱电星型汇聚点", "光貓 + Cat6A 弱電匯聚點", "ONU＋Cat6Aスター配線起点")[lang]}
+                    </span>
+                  </div>
+                  <span className="wifi-mount-badge wall_box">{t(C.wifiMountWallBox)}</span>
+                </button>
+                {plan.wifi.nodes.map((node) => {
+                  const run = plan.wifi.backhaulRuns.find((r) => r.nodeId === node.id);
+                  const mountBadge =
+                    node.mountType === "ceiling"
+                      ? t(C.wifiMountCeiling)
+                      : node.mountType === "wall_86"
+                        ? t(C.wifiMountWall86)
+                        : node.mountType === "wall_box"
+                          ? t(C.wifiMountWallBox)
+                          : t(C.wifiMountFurniture);
+                  const dotColor =
+                    node.backhaul === "fiber"
+                      ? "#06B6D4"
+                      : node.mountType === "ceiling"
+                        ? "#0066FF"
+                        : node.mountType === "wall_86"
+                          ? "#2563EB"
+                          : "#7C3AED";
+                  return (
+                    <button
+                      key={node.id}
+                      type="button"
+                      className="wifi-node-row"
+                      data-testid={`wifi-node-row-${node.id}`}
+                      onClick={() => {
+                        if (onToggleWifiHeatmap && !showWifiHeatmap) onToggleWifiHeatmap(true);
+                        onFocusPoint?.({
+                          x: node.x,
+                          y: node.y,
+                          z: node.z,
+                          distance: 3.6,
+                          label: `${node.shortLabel[lang]} → ${node.mountLabel[lang]}`,
+                          color: dotColor,
+                          radius: 0.35,
+                        });
+                      }}
+                    >
+                      <div className="wifi-node-main">
+                        <div className="wifi-node-headline">
+                          <i className="wifi-node-dot" style={{ background: dotColor }} />
+                          <strong>{node.shortLabel[lang]}</strong>
+                          <span className="wifi-node-arrow">→</span>
+                          <span>{node.mountLabel[lang]}</span>
+                        </div>
+                        <span className="muted tiny">
+                          {node.wiringLabel[lang]}
+                          {run ? ` · ${run.lengthM} m` : ""}
+                        </span>
+                      </div>
+                      <span className={`wifi-mount-badge ${node.mountType}`}>{mountBadge}</span>
+                    </button>
+                  );
+                })}
+              </div>
             </div>
 
             {/* Weak-Current Box & Dual Cat6A Reserve Spec Callout */}
