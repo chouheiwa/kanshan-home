@@ -2825,7 +2825,7 @@ picture.kanshan { display: contents; }
     border-top: 1px solid var(--line);
     box-shadow: 0 -4px 18px rgba(15, 23, 42, 0.08);
     display: grid;
-    grid-template-columns: repeat(8, minmax(0, 1fr));
+    grid-template-columns: repeat(9, minmax(0, 1fr));
     align-items: center;
     padding: 2px 2px env(safe-area-inset-bottom, 0);
   }
@@ -2840,9 +2840,12 @@ picture.kanshan { display: contents; }
     justify-content: center;
     gap: 2px;
     padding: 4px 1px;
-    font-size: 10px;
+    font-size: 9.5px;
     line-height: 1.1;
     white-space: nowrap;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
     overflow: hidden;
   }
   .wb-mobile-btn[aria-pressed="true"] {
@@ -18219,3 +18222,502 @@ picture.kanshan { display: contents; }
     transform: none !important;
   }
 }
+
+/* ---------- Growable Kids' Room Workbench Panel ---------- */
+.kids-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+}
+.kids-hero-card,
+.kids-block {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+.kids-hero-top {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.kids-title {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 700;
+  color: var(--ink);
+}
+.kids-sub {
+  margin: 2px 0 0;
+  line-height: 1.35;
+}
+.kids-preview-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: #eff6ff;
+  color: #1d4ed8;
+  border: 1px solid #bfdbfe;
+  font-size: 11px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.kids-section-label {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--ink-2);
+}
+.kids-room-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.kids-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: var(--panel);
+  color: var(--ink);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: border-color 160ms ease, background 160ms ease, color 160ms ease;
+}
+.kids-pill em {
+  font-style: normal;
+  font-size: 11px;
+  color: var(--ink-3);
+}
+.kids-pill.active {
+  border-color: #2563eb;
+  background: #eff6ff;
+  color: #1d4ed8;
+}
+.kids-pill.active em {
+  color: #2563eb;
+}
+.kids-enable-btn,
+.kids-clone-btn,
+.kids-ask-ai {
+  width: 100%;
+  justify-content: center;
+}
+.kids-block-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.kids-block-head b {
+  font-size: 13px;
+  color: var(--ink);
+}
+.kids-age-badge {
+  font-size: 11px;
+  font-weight: 600;
+  color: #059669;
+  background: #ecfdf5;
+  border: 1px solid #a7f3d0;
+  padding: 2px 8px;
+  border-radius: 999px;
+  white-space: nowrap;
+}
+.kids-timeline-track {
+  position: relative;
+  height: 16px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 14%;
+}
+.kids-timeline-track::before {
+  content: "";
+  position: absolute;
+  left: 14%;
+  right: 14%;
+  height: 3px;
+  border-radius: 999px;
+  background: #e2e8f0;
+}
+.kids-timeline-fill {
+  position: absolute;
+  left: 14%;
+  height: 3px;
+  border-radius: 999px;
+  background: #2563eb;
+  max-width: 72%;
+  transition: width 260ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+.kids-timeline-dot {
+  position: relative;
+  z-index: 1;
+  width: 10px;
+  height: 10px;
+  border-radius: 999px;
+  background: #ffffff;
+  border: 2px solid #cbd5e1;
+  transition: border-color 200ms ease, background 200ms ease;
+}
+.kids-timeline-dot.active {
+  border-color: #2563eb;
+  background: #2563eb;
+}
+.kids-stage-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+}
+.kids-stage-btn {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  padding: 8px 4px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: #ffffff;
+  color: var(--ink);
+  cursor: pointer;
+  text-align: center;
+  transition: border-color 160ms ease, background 160ms ease, box-shadow 160ms ease;
+}
+.kids-stage-btn strong {
+  font-size: 12px;
+  font-weight: 700;
+}
+.kids-stage-btn span {
+  font-size: 11px;
+  color: var(--ink-2);
+}
+.kids-stage-btn.active {
+  border-color: #2563eb;
+  background: #eff6ff;
+  box-shadow: 0 2px 8px rgba(37, 99, 235, 0.14);
+}
+.kids-stage-btn.active strong,
+.kids-stage-btn.active span {
+  color: #1d4ed8;
+}
+.kids-stage-bullets {
+  margin: 0;
+  padding-left: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  font-size: 11.5px;
+  color: var(--ink-2);
+  line-height: 1.4;
+}
+.kids-keep-note {
+  margin: 0;
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  padding: 6px 8px;
+  border-radius: 8px;
+  background: #f0fdf4;
+  border: 1px solid #bbf7d0;
+  color: #166534;
+  font-size: 11px;
+  line-height: 1.4;
+}
+.kids-keep-note svg {
+  flex: 0 0 auto;
+  margin-top: 2px;
+}
+.kids-style-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+.kids-style-chip {
+  padding: 4px 9px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: #ffffff;
+  color: var(--ink-2);
+  font-size: 11.5px;
+  font-weight: 500;
+  cursor: pointer;
+}
+.kids-style-chip.active {
+  border-color: #2563eb;
+  background: #eff6ff;
+  color: #1d4ed8;
+  font-weight: 600;
+}
+.kids-theme-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.kids-theme-card {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  width: 100%;
+  padding: 7px 9px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: #ffffff;
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 160ms ease, background 160ms ease;
+}
+.kids-theme-card.active {
+  border-color: #2563eb;
+  background: #f8fbff;
+  box-shadow: 0 1px 6px rgba(37, 99, 235, 0.12);
+}
+.kids-swatches {
+  display: inline-flex;
+  align-items: center;
+  flex: 0 0 auto;
+}
+.kids-swatches i {
+  width: 15px;
+  height: 15px;
+  border-radius: 999px;
+  border: 1.5px solid #ffffff;
+  box-shadow: 0 0 0 1px rgba(15, 23, 42, 0.12);
+  margin-left: -4px;
+}
+.kids-swatches i:first-child {
+  margin-left: 0;
+}
+.kids-theme-copy {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.kids-theme-copy strong {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ink);
+}
+.kids-theme-copy small {
+  font-size: 10.5px;
+  color: var(--ink-3);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.kids-mat-strip {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 4px;
+  padding-top: 4px;
+  border-top: 1px dashed var(--line);
+}
+.kids-mat-chip {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
+}
+.kids-mat-chip i {
+  width: 100%;
+  height: 14px;
+  border-radius: 4px;
+  border: 1px solid rgba(15, 23, 42, 0.12);
+}
+.kids-mat-chip em {
+  font-style: normal;
+  font-size: 10px;
+  color: var(--ink-3);
+}
+.kids-score-ring {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.kids-score-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.kids-score-meta b {
+  font-size: 13px;
+  color: var(--ink);
+}
+.kids-score-meta span {
+  font-size: 12px;
+  font-weight: 600;
+}
+.kids-safety-counters {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.kids-cnt {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--ink-2);
+}
+.kids-cnt i {
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+}
+.kids-cnt.ok i { background: #059669; }
+.kids-cnt.warn i { background: #d97706; }
+.kids-cnt.risk i { background: #dc2626; }
+.kids-safety-hint {
+  margin: 0;
+}
+.kids-safety-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.kids-safety-card {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  width: 100%;
+  padding: 8px 10px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: #ffffff;
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 160ms ease, background 160ms ease, box-shadow 160ms ease;
+}
+.kids-safety-card.st-risk {
+  border-left: 3px solid #dc2626;
+}
+.kids-safety-card.st-warn {
+  border-left: 3px solid #d97706;
+}
+.kids-safety-card.st-pass {
+  border-left: 3px solid #059669;
+}
+.kids-safety-card.active {
+  border-color: #2563eb;
+  background: #f8fbff;
+  box-shadow: 0 2px 10px rgba(37, 99, 235, 0.14);
+}
+.kids-safety-top {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.kids-safety-top strong {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ink);
+  flex: 1;
+  min-width: 0;
+}
+.kids-st-chip {
+  font-size: 10px;
+  padding: 1px 6px;
+}
+.kids-fly-pill {
+  flex: 0 0 auto;
+  font-size: 10px;
+  font-weight: 600;
+  color: #2563eb;
+  background: #eff6ff;
+  border: 1px solid #bfdbfe;
+  padding: 1px 6px;
+  border-radius: 999px;
+}
+.kids-safety-sum {
+  margin: 0;
+  font-size: 11.5px;
+  color: var(--ink);
+  line-height: 1.4;
+}
+.kids-safety-detail {
+  margin: 0;
+  line-height: 1.4;
+}
+.kids-std-ref {
+  font-size: 10px;
+  color: var(--ink-3);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+.kids-total-price {
+  font-size: 13px;
+  font-weight: 700;
+  color: #2563eb;
+  white-space: nowrap;
+}
+.kids-craft-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.kids-craft-pill {
+  font-size: 10.5px;
+  font-weight: 600;
+  padding: 2px 7px;
+  border-radius: 6px;
+  background: #f1f5f9;
+  color: #334155;
+  border: 1px solid #e2e8f0;
+}
+.kids-wardrobe-ok {
+  margin: 0;
+  color: #166534;
+  font-weight: 600;
+}
+.kids-bom-lines {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding-top: 4px;
+  border-top: 1px solid var(--line);
+}
+.kids-bom-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.kids-bom-info {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.kids-bom-info strong {
+  font-size: 11.5px;
+  color: var(--ink);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.kids-bom-info small {
+  font-size: 10.5px;
+  color: var(--ink-3);
+}
+.kids-bom-price {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ink);
+  white-space: nowrap;
+}
+.kids-bom-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding-top: 6px;
+  border-top: 1px dashed var(--line);
+  font-size: 12px;
+  color: var(--ink);
+}
+

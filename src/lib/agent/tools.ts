@@ -66,6 +66,21 @@ import { RENOVATION_TOOL_DEFS, isRenovationTool, runRenovationTool } from "../ho
 import { analyzeFloorplanUsage } from "../home/spatial";
 import { analyzeFengshui, applyFengshuiRemedy, FENGSHUI_DISCLAIMER } from "../home/fengshui";
 import {
+  KIDS_STAGES,
+  KIDS_STYLE_KEYS,
+  KIDS_THEME_IDS,
+  auditKidsRoomSafety,
+  buildKidsRoomFactorySummary,
+  evolveKidsRoomLayout,
+  mergeKidsRoomSettings,
+  pickDefaultKidsRoom,
+  resolveEffectiveKidsStyle,
+  resolveKidsRoomPalette,
+  type KidsStage,
+  type KidsStyleKey,
+  type KidsThemeId,
+} from "../home/kidsRoom";
+import {
   DOOR_JOINTS,
   FLOOR_PRESETS,
   TILING_MATERIALS,
@@ -637,6 +652,37 @@ export const TOOL_DEFS: ToolDef[] = [
       },
     },
   },
+  {
+    type: "function",
+    function: {
+      name: "configure_kids_room",
+      description:
+        "Configure or evolve a target bedroom into a growable 3D kids' room across 3 lifecycle stages ('preschool' 0-6y, 'primary' 6-12y, 'teen' 12-18y) with whole-home style harmony + 5 curated low-saturation color themes. Preserves all walls, doors, windows, full-height wardrobes & MEP outlets with zero demolition and zero clipping; runs the 6-item children's safety 3D audit and returns Foshan ENF/PUR/R15/anti-tip craft breakdown. Examples: '帮我把卧室二改成 6-12 岁奶油原木儿童房', '把儿童房升级成青少年学习房'.",
+      parameters: {
+        type: "object",
+        properties: {
+          room_id: { type: "string", description: "Target bedroom ID or name (e.g. 'bed2', '卧室二', '卧室三'). Defaults to secondary bedroom." },
+          stage: { type: "string", enum: KIDS_STAGES, description: "'preschool' (0-6y), 'primary' (6-12y), or 'teen' (12-18y)" },
+          kids_theme: { type: "string", enum: KIDS_THEME_IDS, description: "Low-saturation color theme: sage_cream / oat_wood / mist_blue / apricot_french / nordic_slate" },
+          style: { type: "string", enum: ["inherit", ...KIDS_STYLE_KEYS], description: "Style adaptation: 'inherit' (follows whole-home style) or explicit cream_wood / japandi_wood / modern_minimal / light_french / wabi_sabi / nordic_fresh / modern_walnut" },
+        },
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "check_kids_room_safety",
+      description:
+        "Run the 6-item deterministic children's safety 3D spatial audit on the kids' room: tall bookcase anti-tip anchoring (CPSC STURDY), study desk natural daylight + 4000K Ra>=95 RG0 lamp, MEP AC cold-draft vs bed head, window climbing fall hazard, >=75cm play walkway clearance, and child-safe 86 shutters + dual desk sockets & Cat6A pre-wire. Returns score 0-100 and exact 3D focus coordinates.",
+      parameters: {
+        type: "object",
+        properties: {
+          room_id: { type: "string", description: "Optional bedroom ID/name; defaults to configured kids' room or secondary bedroom" },
+        },
+      },
+    },
+  },
 ];
 
 const CORE_TOOL_NAMES = new Set([
@@ -724,6 +770,10 @@ const CONTEXTUAL_TOOL_GROUPS: Array<{
   {
     pattern: /风水|堪輿|堪舆|穿堂|财位|財位|床头|床頭|靠山|冲门|沖門|水火|屏风|屏風|罗盘|羅盤|煞|格局|朝向|坐向|fengshui|feng shui|harmony|wealth corner/i,
     tools: ["check_fengshui", "apply_fengshui_remedy"],
+  },
+  {
+    pattern: /儿童房|兒童房|成长|成長|学龄前|學齡前|小学|小學|青少年|宝宝|寶寶|有娃|孩子|护眼|護眼|防倾倒|防傾倒|绘本|繪本|爬行垫|爬行墊|鼠尾草|杏粉|雾霾蓝|霧霾藍|kids room|kid's room|nursery|children/i,
+    tools: ["configure_kids_room", "check_kids_room_safety"],
   },
 ];
 
@@ -872,6 +922,139 @@ export async function runTool(name: string, args: Record<string, unknown>, ctx: 
   const units = unitsOf(d);
 
   // 格局风水：确定性几何引擎（传统堪舆 × 现代人居科学双视角，零随机结论）
+  if (name === "configure_kids_room" || name === "check_kids_room_safety") {
+    if (!fp) return { ok: false, summary: "no floorplan", data: { error: "Attach or select a floor plan first." } };
+    const lang = d.lang ?? "zh-Hans";
+    const requestedRoom = str("room_id") || d.kidsRoom?.roomId;
+    const targetRoom = pickDefaultKidsRoom(fp, requestedRoom);
+    if (!targetRoom) return { ok: false, summary: "no bedroom found", data: { error: "No bedroom available in floor plan." } };
+
+    if (name === "configure_kids_room") {
+      const rawStage = str("stage") ?? "";
+      const rawTheme = str("kids_theme") ?? "";
+      const stage = (KIDS_STAGES as readonly string[]).includes(rawStage)
+        ? (rawStage as KidsStage)
+        : (d.kidsRoom?.stage ?? "primary");
+      const kidsTheme = (KIDS_THEME_IDS as readonly string[]).includes(rawTheme)
+        ? (rawTheme as KidsThemeId)
+        : (d.kidsRoom?.kidsTheme ?? "sage_cream");
+      const rawStyle = str("style") ?? "";
+      const styleOverride: KidsStyleKey | "inherit" =
+        rawStyle === "inherit"
+          ? "inherit"
+          : (KIDS_STYLE_KEYS as readonly string[]).includes(rawStyle)
+            ? (rawStyle as KidsStyleKey)
+            : (d.kidsRoom?.styleOverride ?? "inherit");
+      const nextRev = (d.kidsRoom?.revision ?? 0) + 1;
+      const evolved = evolveKidsRoomLayout({
+        fp,
+        roomId: targetRoom.id,
+        stage,
+        existingPlacements: d.placements,
+        cabinets: d.cabinets,
+        levels: d.levels,
+        revision: nextRev,
+      });
+      if (!evolved.ok) {
+        return { ok: false, summary: "kids room layout failed", data: { error: evolved.reason ?? "Could not fit kids room layout." } };
+      }
+      d.placements = evolved.placements;
+      d.kidsRoom = mergeKidsRoomSettings(
+        d.kidsRoom,
+        { enabled: true, roomId: targetRoom.id, stage, kidsTheme, styleOverride, revision: nextRev },
+        fp,
+      );
+      const effStyle = resolveEffectiveKidsStyle({
+        styleOverride: d.kidsRoom.styleOverride,
+        themeId: d.themeMeta?.themeId,
+        finishes: d.finishes,
+      });
+      const palette = resolveKidsRoomPalette(effStyle, d.kidsRoom.kidsTheme);
+      const elecPlan = electricalPlan({
+        fp,
+        placements: d.placements,
+        utilityPoints: d.utilityPoints,
+        settings: d.electric,
+        market: d.market,
+        lookup: findItem,
+        levels: d.levels,
+      });
+      const safety = auditKidsRoomSafety({
+        fp,
+        roomId: targetRoom.id,
+        stage,
+        placements: d.placements,
+        cabinets: d.cabinets,
+        electricPlan: elecPlan,
+      });
+      const bom = buildKidsRoomFactorySummary({
+        roomId: targetRoom.id,
+        stage,
+        placements: d.placements,
+        cabinets: d.cabinets,
+      });
+      return {
+        ok: true,
+        summary: `${targetRoom.name[lang]} · ${stage} (${kidsTheme}) · 安全体检 ${safety.score}/100`,
+        data: {
+          room_id: targetRoom.id,
+          room_name: targetRoom.name[lang],
+          stage,
+          style: effStyle,
+          kids_theme: kidsTheme,
+          palette: { wall: palette.wallColor, bedding: palette.beddingDuvet, rug: palette.rugColor, wood: palette.woodColor },
+          added_items: evolved.addedPlacements.map((p) => ({ uid: p.uid, item_id: p.itemId, name: findItem(p.itemId)?.name[lang] })),
+          preserved_wardrobes: evolved.preservedWardrobeUids.length,
+          narration: evolved.narration[lang],
+          safety_score: safety.score,
+          safety_checks: safety.checks.map((c) => ({ id: c.id, status: c.status, title: c.title[lang], summary: c.summary[lang], focus3D: c.focus3D })),
+          factory_subtotal_cny: bom.totalCny,
+          factory_craft: bom.craftHighlights,
+        },
+        artifact: chatArtifact(d, "design", targetRoom.id),
+      };
+    }
+
+    const stage = d.kidsRoom?.stage ?? "primary";
+    const elecPlan = electricalPlan({
+      fp,
+      placements: d.placements,
+      utilityPoints: d.utilityPoints,
+      settings: d.electric,
+      market: d.market,
+      lookup: findItem,
+      levels: d.levels,
+    });
+    const safety = auditKidsRoomSafety({
+      fp,
+      roomId: targetRoom.id,
+      stage,
+      placements: d.placements,
+      cabinets: d.cabinets,
+      electricPlan: elecPlan,
+    });
+    return {
+      ok: true,
+      summary: `${targetRoom.name[lang]} 儿童安全体检 ${safety.score}/100（${safety.counts.pass} 项通过 / ${safety.counts.warn + safety.counts.risk} 项提示）`,
+      data: {
+        room_id: safety.roomId,
+        room_name: safety.roomName[lang],
+        stage: safety.stage,
+        score: safety.score,
+        grade: safety.gradeLabel[lang],
+        checks: safety.checks.map((c) => ({
+          id: c.id,
+          status: c.status,
+          title: c.title[lang],
+          summary: c.summary[lang],
+          detail: c.detail[lang],
+          standard: c.standardRef,
+          focus3D: c.focus3D,
+        })),
+      },
+    };
+  }
+
   if (name === "check_fengshui" || name === "apply_fengshui_remedy") {
     if (!fp) return { ok: false, summary: "no floor plan", data: { error: "Add a floor plan before the spatial harmony analysis." } };
     const lang = d.lang;

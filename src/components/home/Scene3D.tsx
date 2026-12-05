@@ -56,6 +56,7 @@ import type { FengshuiReport } from "@/lib/home/fengshui";
 import { getEffectivePlacementSize, type FurnitureFitReport } from "@/lib/home/furnitureSizing";
 import type { CabinetSettings } from "@/lib/home/cabinet/types";
 import type { CeilingWallSettings } from "@/lib/home/ceilingWall/types"; // Stage 5
+import type { KidsRoomPalette, KidsStage } from "@/lib/home/kidsRoom"; // Growable Kids Room 3D Engine
 import { resolveCeilingVisibility } from "@/lib/home/ceilingWall/renderGeometry"; // Stage 5 Z-fighting / bird's-eye lid guards
 import type { LightingSettings } from "@/lib/home/lighting/types"; // Stage 6
 import type { OpeningsSettings } from "@/lib/home/openings/types"; // Stage 8
@@ -147,6 +148,8 @@ type Props = {
   showWifiHeatmap?: boolean; // 3D/2D 5GHz Wi-Fi 信号热力图叠层开关
   /** 面板联动 3D 平滑飞镜 + 脉冲聚光高亮目标（点哪一栏、点哪一条，3D 立刻飞镜指给你看） */
   cameraFocus?: CameraFocusTarget | null;
+  /** 成长型儿童房实时风格/配色材质联动（墙面、床品、爬行垫、书桌木饰面与衣柜门板） */
+  kidsRoomVisual?: { roomId: string; stage: KidsStage; palette: KidsRoomPalette } | null;
   // 家具卖场尺码模拟器：点选家具（只读示范屋 / 演示模式也能用），并把匹配度报告交给 3D 叠层渲染
   selectedPlacementId?: string | null;
   onSelectPlacement?: (uid: string | null) => void;
@@ -417,7 +420,7 @@ function Scene3DInner(props: Props) {
         props.onSelectPlacement?.(null);
       }}
     >
-      <DemandSync trigger={[fp, placements, finishes, props.tiling, props.cabinets, props.cabinetDoorsOpen, props.ceilingWall, props.lighting, props.openings, props.levels, props.renovation, props.customAssets, props.selection, props.north, top, props.cutaway, props.highlight, props.xray, props.mep, props.mepVisibleSystems, props.highlightedCircuitId, props.highlightedRunId, wallH, props.focusRooms, panoramaRoom, isWalk, props.walkSpawnRequest, orbiting, dragging, viewMode, activeLevelIndex, props.demoActive, props.demoStepKey, props.demoAnimation, props.fengshui, props.showFengshuiOverlay, props.activeFengshuiFindingId, props.showWifiHeatmap, props.cameraFocus, props.selectedPlacementId, props.furnitureFit]} />
+      <DemandSync trigger={[fp, placements, finishes, props.tiling, props.cabinets, props.cabinetDoorsOpen, props.ceilingWall, props.lighting, props.openings, props.levels, props.renovation, props.customAssets, props.selection, props.north, top, props.cutaway, props.highlight, props.xray, props.mep, props.mepVisibleSystems, props.highlightedCircuitId, props.highlightedRunId, wallH, props.focusRooms, panoramaRoom, isWalk, props.walkSpawnRequest, orbiting, dragging, viewMode, activeLevelIndex, props.demoActive, props.demoStepKey, props.demoAnimation, props.fengshui, props.showFengshuiOverlay, props.activeFengshuiFindingId, props.showWifiHeatmap, props.cameraFocus, props.selectedPlacementId, props.furnitureFit, props.kidsRoomVisual]} />
       <color attach="background" args={[skyPalette.backgroundHex]} />
       {/* Stage 9: Outdoor Horizon & Sky Environment Dome driven by LightingSettings hour/mood */}
       <OutdoorSkyDome center={[cx, 0, cz]} radius={Math.max(54, effectiveSpan * 4.8)} palette={skyPalette} />
@@ -559,6 +562,7 @@ function Scene3DInner(props: Props) {
                   selectedWallIdx={rl.isActive && props.selection?.kind === "wall" ? props.selection.wallIdx : null}
                   onSelectWall={selectable && rl.isActive ? (sel) => props.onSelect?.(sel) : undefined}
                   cutouts={rl.cutouts}
+                  kidsRoomVisual={rl.isActive ? props.kidsRoomVisual : null}
                 />
               </DemoWallRiseGroup>
               <XrayGhostWrapper active={Boolean(props.xray && !eye)} opacity={0.18}>
@@ -586,6 +590,7 @@ function Scene3DInner(props: Props) {
                       levelOffsetY={rl.offsetY}
                       arrival={effectiveArrivalMap.get(p.uid)}
                       settleSeq={props.placementSettleSeq ?? 0}
+                      kidsPalette={rl.isActive && props.kidsRoomVisual?.roomId === p.roomId ? props.kidsRoomVisual.palette : undefined}
                     />
                   ) : null;
                 })}
@@ -622,7 +627,18 @@ function Scene3DInner(props: Props) {
                   }}
                 >
                   <CabinetMeshes
-                    cabinets={rl.cabinets}
+                    cabinets={
+                      rl.isActive && props.kidsRoomVisual && rl.cabinets?.items?.length
+                        ? {
+                            ...rl.cabinets,
+                            items: rl.cabinets.items.map((cab) =>
+                              cab.roomId === props.kidsRoomVisual!.roomId
+                                ? { ...cab, doorColor: props.kidsRoomVisual!.palette.wardrobeDoorColor }
+                                : cab,
+                            ),
+                          }
+                        : rl.cabinets
+                    }
                     floorplan={rl.fp}
                     highlightId={selectedCabinetId}
                     doorsOpen={props.cabinetDoorsOpen}
@@ -1733,6 +1749,7 @@ function Walls({
   selectedWallIdx,
   onSelectWall,
   cutouts,
+  kidsRoomVisual,
 }: {
   fp: Floorplan;
   lang: Lang;
@@ -1749,8 +1766,13 @@ function Walls({
   selectedWallIdx: number | null;
   onSelectWall?: (sel: Extract<CanvasSelection, { kind: "wall" }>) => void;
   cutouts?: CutoutOpening[];
+  kidsRoomVisual?: { roomId: string; stage: KidsStage; palette: KidsRoomPalette } | null;
 }) {
   const effectiveH = cutaway ? Math.min(wallH, CUTAWAY_H) : wallH;
+  const kidsRoomObj = useMemo(
+    () => (kidsRoomVisual ? fp.rooms.find((r) => r.id === kidsRoomVisual.roomId) ?? null : null),
+    [fp.rooms, kidsRoomVisual],
+  );
   const walls = useMemo(() => {
     const raw = buildWallOpenings(fp, wallH, center, cutaway ? CUTAWAY_H : undefined);
     if (!cutouts?.length) return raw;
@@ -1761,6 +1783,20 @@ function Walls({
       {walls.map((w, i) => {
         const owner = wallOwnerInfo(w, fp, lang);
         const wallBinding = (owner.roomId ? customWalls?.[owner.roomId] : undefined) ?? customWalls?.["*"];
+        let kidsWallFace: { localZ: 1 | -1; color: string; wainscotColor: string } | undefined;
+        if (kidsRoomVisual && kidsRoomObj) {
+          const lzX = -Math.sin(w.ang);
+          const lzZ = Math.cos(w.ang);
+          const plusInKids = pointInPolygon({ x: w.mid.x + lzX * 0.22, z: w.mid.z + lzZ * 0.22 }, kidsRoomObj.polygon);
+          const minusInKids = pointInPolygon({ x: w.mid.x - lzX * 0.22, z: w.mid.z - lzZ * 0.22 }, kidsRoomObj.polygon);
+          if (plusInKids !== minusInKids) {
+            kidsWallFace = {
+              localZ: plusInKids ? 1 : -1,
+              color: kidsRoomVisual.palette.wallColor,
+              wainscotColor: kidsRoomVisual.palette.accentWallColor,
+            };
+          }
+        }
         const showCurtains =
           !top &&
           (owner.roomKind === "living" ||
@@ -1778,6 +1814,7 @@ function Walls({
             finishes={finishes}
             designId={designId}
             customWall={wallBinding}
+            kidsWallFace={kidsWallFace}
             glassReflectivity={glassReflectivity}
             selected={selectedWallIdx === i}
             showCurtains={showCurtains}
@@ -1809,6 +1846,7 @@ function Wall({
   finishes,
   designId,
   customWall,
+  kidsWallFace,
   glassReflectivity,
   selected,
   showCurtains,
@@ -1823,6 +1861,7 @@ function Wall({
   finishes?: Finishes;
   designId?: string;
   customWall?: CustomSurfaceBinding;
+  kidsWallFace?: { localZ: 1 | -1; color: string; wainscotColor: string };
   glassReflectivity: number;
   selected?: boolean;
   showCurtains?: boolean;
@@ -1896,6 +1935,33 @@ function Wall({
               emissiveIntensity={selected ? 0.14 : 0}
             />
           </mesh>
+          {/* Growable Kids Room interior wall finish (harmonized low-saturation paint + subtle dado band on kids-room side only) */}
+          {kidsWallFace && !xray && (
+            <>
+              <mesh
+                position={[p.cx, p.y0 + p.h / 2, kidsWallFace.localZ * (WALL_T / 2 + 0.004)]}
+                receiveShadow
+                raycast={() => null}
+              >
+                <boxGeometry args={[Math.max(0.02, p.w - 0.01), p.h, 0.006]} />
+                <meshStandardMaterial color={kidsWallFace.color} roughness={0.88} />
+              </mesh>
+              {p.y0 < 1.0 && p.h > 0.35 && (
+                <mesh
+                  position={[
+                    p.cx,
+                    p.y0 + Math.min(1.05, p.y0 + p.h) / 2,
+                    kidsWallFace.localZ * (WALL_T / 2 + 0.0085),
+                  ]}
+                  receiveShadow
+                  raycast={() => null}
+                >
+                  <boxGeometry args={[Math.max(0.02, p.w - 0.015), Math.max(0.04, Math.min(1.05, p.y0 + p.h) - p.y0), 0.004]} />
+                  <meshStandardMaterial color={kidsWallFace.wainscotColor} roughness={0.86} />
+                </mesh>
+              )}
+            </>
+          )}
           {/* Low-wall cutaway architectural top section cap */}
           {cutaway && p.y0 + p.h >= effectiveH - 0.02 && (
             <mesh position={[p.cx, effectiveH + 0.008, 0]}>
@@ -2060,6 +2126,7 @@ function Furniture({
   levelOffsetY = 0,
   arrival,
   settleSeq = 0,
+  kidsPalette,
 }: {
   p: Placement;
   item: CatalogItem;
@@ -2079,6 +2146,7 @@ function Furniture({
   levelOffsetY?: number;
   arrival?: PlacementArrivalSpec;
   settleSeq?: number;
+  kidsPalette?: KidsRoomPalette;
 }) {
   const gl = useThree((s) => s.gl);
   const ref = useRef<THREE.Group>(null);
@@ -2285,11 +2353,11 @@ function Furniture({
         {/* 尺码模拟器：整件家具（含写实模型 / 程序化外形 / 软装点缀）按自定义尺码等比拉伸 */}
         <group scale={[size.sx, size.sy, size.sz]}>
           {item.model ? (
-            <Suspense fallback={<Procedural item={item} />}>
+            <Suspense fallback={<Procedural item={item} kidsPalette={kidsPalette} />}>
               <ModelFit id={item.model} w={item.w} d={item.d} h={item.h} />
             </Suspense>
           ) : (
-            <Procedural item={item} />
+            <Procedural item={item} kidsPalette={kidsPalette} />
           )}
           <FurnitureStylingAccents item={item} />
         </group>
@@ -2725,9 +2793,370 @@ const DiningPendantFixtures = memo(function DiningPendantFixtures({
   );
 });
 
-function Procedural({ item }: { item: CatalogItem }) {
-  const { w, d, h, color } = item;
-  const legC = isWoody(item.material) ? "#9b7650" : "#2e2e30";
+function Procedural({ item, kidsPalette }: { item: CatalogItem; kidsPalette?: KidsRoomPalette }) {
+  const { w, d, h } = item;
+  const color = kidsPalette
+    ? item.shape === "rug"
+      ? kidsPalette.rugColor
+      : item.shape === "wardrobe"
+        ? kidsPalette.wardrobeDoorColor
+        : item.shape === "desk"
+          ? kidsPalette.deskTopColor
+          : item.category === "kids_lounge" || item.id === "KID-CHR-ERGO"
+            ? kidsPalette.accentColor
+            : isWoody(item.material)
+              ? kidsPalette.woodColor
+              : kidsPalette.accentColor
+    : item.color;
+  const legC = isWoody(item.material) ? (kidsPalette ? darker(kidsPalette.woodColor, 0.88) : "#9b7650") : "#2e2e30";
+
+  // ---------- 成长型儿童房专属程序化 3D 模型（防摔护栏床 / 柔软爬行垫 / 绘本架 / 升降护眼桌 / 锚固高书柜 / 积木小桌 / 阅读单椅） ----------
+  if (item.category === "kids_bed") {
+    const isLowGuard = item.id === "KID-BED-LOW";
+    const frameH = isLowGuard ? 0.16 : 0.26;
+    const duvetColor = kidsPalette?.beddingDuvet ?? "#dce4d7";
+    const throwColor = kidsPalette?.beddingThrow ?? "#8fa28a";
+    const pillowColor = kidsPalette?.beddingPillow ?? "#c9b395";
+    const woodTone = kidsPalette?.woodColor ?? color;
+    const isSingle = w < 1.35;
+    return (
+      <group>
+        {/* R15 rounded wooden bed base */}
+        <RB size={[w, frameH, d]} pos={[0, frameH / 2, 0]} r={0.032}>
+          <Wood color={woodTone} />
+        </RB>
+        {/* Breathable kids mattress */}
+        <RB size={[w - 0.08, isLowGuard ? 0.14 : 0.2, d - 0.12]} pos={[0, frameH + (isLowGuard ? 0.07 : 0.095), 0.03]} r={0.06}>
+          <meshStandardMaterial color="#faf8f3" roughness={0.95} />
+        </RB>
+        {/* Harmonized low-saturation bedding duvet + throw blanket */}
+        <RB size={[w - 0.02, 0.075, d * 0.62]} pos={[0, frameH + (isLowGuard ? 0.16 : 0.215), d * 0.15]} r={0.036}>
+          <Fabric color={duvetColor} />
+        </RB>
+        <RB size={[w + 0.01, 0.038, d * 0.22]} pos={[0, frameH + (isLowGuard ? 0.195 : 0.252), d * 0.34]} r={0.018}>
+          <Fabric color={throwColor} coarse />
+        </RB>
+        {/* Rounded headboard */}
+        <RB size={[w + 0.03, h, 0.08]} pos={[0, h / 2, -d / 2 + 0.04]} r={0.038}>
+          <Wood color={darker(woodTone, 0.94)} />
+        </RB>
+        {/* Soft upholstered headboard cushion pad */}
+        <RB size={[w - 0.1, Math.max(0.24, h - frameH - 0.18), 0.045]} pos={[0, frameH + 0.14 + Math.max(0.24, h - frameH - 0.18) / 2, -d / 2 + 0.095]} r={0.025}>
+          <Fabric color={kidsPalette?.wardrobeDoorColor ?? "#f2ede5"} />
+        </RB>
+        {/* Preschool 0-6y rounded safety guard rails (left + foot + half right leaving easy climb-in gap) */}
+        {isLowGuard && (
+          <group>
+            {/* Left full safety rail */}
+            <RB size={[0.035, 0.045, d - 0.1]} pos={[-w / 2 + 0.02, 0.56, 0]} r={0.015}>
+              <Wood color={woodTone} />
+            </RB>
+            {[-0.62, -0.36, -0.1, 0.16, 0.42, 0.66].map((rz, idx) => (
+              <mesh key={`gl-${idx}`} position={[-w / 2 + 0.02, 0.36, rz]} castShadow>
+                <cylinderGeometry args={[0.013, 0.013, 0.4, 10]} />
+                <Wood color={woodTone} />
+              </mesh>
+            ))}
+            {/* Right half-length safety rail (open entry near foot) */}
+            <RB size={[0.035, 0.045, d * 0.56]} pos={[w / 2 - 0.02, 0.56, -d * 0.18]} r={0.015}>
+              <Wood color={woodTone} />
+            </RB>
+            {[-0.62, -0.38, -0.14, 0.1].map((rz, idx) => (
+              <mesh key={`gr-${idx}`} position={[w / 2 - 0.02, 0.36, rz]} castShadow>
+                <cylinderGeometry args={[0.013, 0.013, 0.4, 10]} />
+                <Wood color={woodTone} />
+              </mesh>
+            ))}
+            {/* Footboard rail */}
+            <RB size={[w, 0.045, 0.035]} pos={[0, 0.56, d / 2 - 0.02]} r={0.015}>
+              <Wood color={woodTone} />
+            </RB>
+          </group>
+        )}
+        {/* Pillows */}
+        {(isSingle ? [0] : [-1, 1]).map((sx) => (
+          <group key={sx}>
+            <RB size={[isSingle ? w * 0.56 : w * 0.38, 0.12, 0.32]} pos={[sx * w * 0.22, frameH + (isLowGuard ? 0.18 : 0.24), -d / 2 + 0.3]} r={0.055}>
+              <meshStandardMaterial color="#ffffff" roughness={0.95} />
+            </RB>
+            <group position={[sx * w * 0.18, frameH + (isLowGuard ? 0.22 : 0.28), -d / 2 + 0.44]} rotation={[-0.32, sx * -0.08, 0]}>
+              <RB size={[isSingle ? w * 0.36 : w * 0.24, 0.2, 0.09]} pos={[0, 0, 0]} r={0.042}>
+                <Fabric color={pillowColor} />
+              </RB>
+            </group>
+          </group>
+        ))}
+      </group>
+    );
+  }
+
+  if (item.category === "kids_rug") {
+    const baseC = kidsPalette?.rugColor ?? color;
+    const borderC = kidsPalette?.rugBorder ?? darker(color, 0.88);
+    const tileC = kidsPalette?.beddingDuvet ?? darker(baseC, 0.96);
+    return (
+      <group>
+        <RB size={[w, 0.022, d]} pos={[0, 0.011, 0]} r={0.012}>
+          <Fabric color={borderC} coarse />
+        </RB>
+        <RB size={[Math.max(0.2, w - 0.14), 0.008, Math.max(0.2, d - 0.14)]} pos={[0, 0.022, 0]} r={0.004}>
+          <Fabric color={baseC} coarse />
+        </RB>
+        {/* Subtle low-saturation quilted play-mat grid tiles */}
+        {[
+          [-w * 0.2, -d * 0.2],
+          [w * 0.2, d * 0.2],
+        ].map(([tx, tz], idx) => (
+          <mesh key={idx} position={[tx, 0.027, tz]} receiveShadow>
+            <boxGeometry args={[w * 0.36, 0.003, d * 0.36]} />
+            <Fabric color={tileC} />
+          </mesh>
+        ))}
+      </group>
+    );
+  }
+
+  if (item.category === "kids_desk") {
+    const isGrow = item.id === "KID-DSK-GROW";
+    const topC = kidsPalette?.deskTopColor ?? color;
+    const woodC = kidsPalette?.woodColor ?? "#c7a77c";
+    const glowC = kidsPalette?.lampGlow ?? "#fff4db";
+    return (
+      <group>
+        {/* R15 rounded anti-glare matte desktop */}
+        <RB size={[w, 0.036, d]} pos={[0, h - 0.018, 0]} r={0.014}>
+          {isGrow ? <meshStandardMaterial color={topC} roughness={0.48} /> : <Wood color={topC} />}
+        </RB>
+        {/* Dual height-adjustable lift columns + stable sled feet */}
+        {[-1, 1].map((sx) => (
+          <group key={sx} position={[sx * (w * 0.41), 0, 0]}>
+            <RB size={[0.055, h - 0.04, 0.075]} pos={[0, (h - 0.04) / 2 + 0.02, -0.02]} r={0.012}>
+              <meshStandardMaterial color={isGrow ? "#e5e3de" : darker(woodC, 0.85)} roughness={0.42} metalness={isGrow ? 0.18 : 0.05} />
+            </RB>
+            <RB size={[0.06, 0.03, d * 0.86]} pos={[0, 0.015, 0]} r={0.01}>
+              <meshStandardMaterial color={isGrow ? "#d8d6d0" : darker(woodC, 0.8)} roughness={0.45} />
+            </RB>
+          </group>
+        ))}
+        {/* Under-desk rounded book drawer */}
+        <RB size={[w * 0.72, 0.09, d * 0.68]} pos={[0, h - 0.085, 0.03]} r={0.012}>
+          <Wood color={woodC} />
+        </RB>
+        {isGrow ? (
+          /* Built-in 4000K Ra>=95 RG0 eye-care study lamp + low bookstand hutch */
+          <group>
+            <RB size={[w * 0.84, 0.16, 0.14]} pos={[0, h + 0.08, -d / 2 + 0.08]} r={0.012}>
+              <Wood color={woodC} />
+            </RB>
+            <group position={[-w * 0.34, h, -d / 2 + 0.12]}>
+              <mesh position={[0, 0.22, 0]} castShadow>
+                <cylinderGeometry args={[0.012, 0.015, 0.44, 12]} />
+                <meshStandardMaterial color="#f0eee9" roughness={0.35} />
+              </mesh>
+              <RB size={[0.34, 0.022, 0.07]} pos={[0.14, 0.43, 0.09]} r={0.008}>
+                <meshStandardMaterial color="#f5f3ee" roughness={0.32} />
+              </RB>
+              <mesh position={[0.14, 0.415, 0.09]}>
+                <boxGeometry args={[0.3, 0.006, 0.048]} />
+                <meshStandardMaterial color="#fff9eb" emissive={glowC} emissiveIntensity={1.55} />
+              </mesh>
+              <pointLight position={[0.14, 0.36, 0.12]} intensity={0.75} distance={2.2} decay={2} color={glowC} />
+            </group>
+          </group>
+        ) : (
+          /* Teen 140cm study/PC desk: slim matte display + desk lamp */
+          <group>
+            <RB size={[0.52, 0.31, 0.024]} pos={[0.05, h + 0.25, -d / 2 + 0.14]} r={0.01}>
+              <meshStandardMaterial color="#2a2d33" roughness={0.32} metalness={0.35} />
+            </RB>
+            <mesh position={[0.05, h + 0.06, -d / 2 + 0.13]} castShadow>
+              <cylinderGeometry args={[0.018, 0.024, 0.12, 12]} />
+              <meshStandardMaterial color="#454952" metalness={0.6} roughness={0.35} />
+            </mesh>
+            <mesh position={[0.05, h + 0.008, -d / 2 + 0.14]}>
+              <boxGeometry args={[0.18, 0.014, 0.12]} />
+              <meshStandardMaterial color="#454952" metalness={0.6} roughness={0.35} />
+            </mesh>
+            {/* Slim study lamp on left */}
+            <mesh position={[-w * 0.36, h + 0.2, -d / 2 + 0.14]} castShadow>
+              <cylinderGeometry args={[0.01, 0.013, 0.4, 10]} />
+              <meshStandardMaterial color="#3b3e44" metalness={0.5} roughness={0.35} />
+            </mesh>
+            <mesh position={[-w * 0.28, h + 0.39, -d / 2 + 0.2]}>
+              <boxGeometry args={[0.24, 0.016, 0.05]} />
+              <meshStandardMaterial color="#fff7e6" emissive={glowC} emissiveIntensity={1.25} />
+            </mesh>
+          </group>
+        )}
+      </group>
+    );
+  }
+
+  if (item.category === "kids_shelf") {
+    const woodC = kidsPalette?.woodColor ?? color;
+    const accentC = kidsPalette?.accentColor ?? "#8fa28a";
+    const pillowC = kidsPalette?.beddingPillow ?? "#c9b395";
+    const isTall = h >= 1.1;
+    const tiers = isTall ? 5 : 3;
+    return (
+      <group>
+        {Array.from({ length: tiers + 1 }).map((_, i) => (
+          <RB key={i} size={[w, 0.024, d]} pos={[0, 0.02 + (i * (h - 0.04)) / tiers, 0]} r={0.008}>
+            <Wood color={woodC} />
+          </RB>
+        ))}
+        {[-1, 1].map((sx) => (
+          <RB key={sx} size={[0.026, h, d]} pos={[(sx * (w - 0.026)) / 2, h / 2, 0]} r={0.01}>
+            <Wood color={darker(woodC, 0.92)} />
+          </RB>
+        ))}
+        {/* Back panel */}
+        <mesh position={[0, h / 2, -d / 2 + 0.01]}>
+          <boxGeometry args={[w - 0.03, h - 0.04, 0.014]} />
+          <meshStandardMaterial color={kidsPalette?.wardrobeDoorColor ?? "#f0ebe2"} roughness={0.72} />
+        </mesh>
+        {/* Curated muted picture books & study books */}
+        {Array.from({ length: tiers }).map((_, ti) =>
+          Array.from({ length: isTall ? 5 : 4 }).map((__, bi) => {
+            const bookColors = [accentC, pillowC, "#d9cfc1", "#93a3b1", "#c7a38c"];
+            const stepY = (h - 0.04) / tiers;
+            return (
+              <mesh
+                key={`${ti}-${bi}`}
+                position={[-w * 0.34 + bi * (w * 0.17), 0.035 + ti * stepY + Math.min(0.11, stepY * 0.36), 0.02]}
+                castShadow
+              >
+                <boxGeometry args={[isTall ? 0.045 : 0.11, Math.min(0.2, stepY * 0.68), isTall ? d * 0.65 : 0.04]} />
+                <meshStandardMaterial color={bookColors[(ti + bi) % bookColors.length]} roughness={0.82} />
+              </mesh>
+            );
+          }),
+        )}
+        {/* Wall L-bracket anti-tip anchor hardware at top-back of tall bookcase */}
+        {isTall && (
+          [-w * 0.32, w * 0.32].map((ax, idx) => (
+            <mesh key={idx} position={[ax, h + 0.015, -d / 2 + 0.02]}>
+              <boxGeometry args={[0.05, 0.03, 0.04]} />
+              <meshStandardMaterial color="#6b7280" metalness={0.82} roughness={0.28} />
+            </mesh>
+          ))
+        )}
+      </group>
+    );
+  }
+
+  if (item.category === "kids_table") {
+    const woodC = kidsPalette?.woodColor ?? color;
+    const accentC = kidsPalette?.accentColor ?? "#8fa28a";
+    const pillowC = kidsPalette?.beddingPillow ?? "#c9b395";
+    return (
+      <group>
+        <RB size={[w, 0.032, d]} pos={[0, h - 0.016, 0]} r={0.02}>
+          <Wood color={woodC} />
+        </RB>
+        {[[-1, -1], [1, -1], [-1, 1], [1, 1]].map(([sx, sz], i) => (
+          <Leg key={i} pos={[(sx * (w - 0.1)) / 2, (sz * (d - 0.1)) / 2]} h={h - 0.032} color={darker(woodC, 0.92)} r={0.02} />
+        ))}
+        {/* Tiny muted wooden blocks & drawing paper sheet on activity table */}
+        <mesh position={[-0.08, h + 0.004, 0.02]}>
+          <boxGeometry args={[0.26, 0.005, 0.19]} />
+          <meshStandardMaterial color="#fbfaf6" roughness={0.92} />
+        </mesh>
+        <mesh position={[0.16, h + 0.025, -0.06]} castShadow>
+          <boxGeometry args={[0.05, 0.05, 0.05]} />
+          <meshStandardMaterial color={accentC} roughness={0.68} />
+        </mesh>
+        <mesh position={[0.21, h + 0.025, 0.02]} castShadow>
+          <boxGeometry args={[0.045, 0.045, 0.045]} />
+          <meshStandardMaterial color={pillowC} roughness={0.68} />
+        </mesh>
+      </group>
+    );
+  }
+
+  if (item.category === "kids_nightstand") {
+    const woodC = kidsPalette?.woodColor ?? color;
+    const glowC = kidsPalette?.lampGlow ?? "#ffe6bd";
+    return (
+      <group>
+        {[[-1, -1], [1, -1], [-1, 1], [1, 1]].map(([sx, sz], i) => (
+          <Leg key={i} pos={[(sx * (w - 0.07)) / 2, (sz * (d - 0.07)) / 2]} h={0.09} color={darker(woodC, 0.9)} r={0.014} />
+        ))}
+        <RB size={[w, h - 0.09, d]} pos={[0, 0.09 + (h - 0.09) / 2, 0]} r={0.022}>
+          <Wood color={woodC} />
+        </RB>
+        {/* Warm soft night-light globe on top */}
+        <mesh position={[0, h + 0.075, -0.02]}>
+          <sphereGeometry args={[0.068, 20, 16]} />
+          <meshStandardMaterial color="#fff9ed" emissive={glowC} emissiveIntensity={1.15} roughness={0.35} />
+        </mesh>
+      </group>
+    );
+  }
+
+  if (item.category === "kids_lounge") {
+    const fabC = kidsPalette?.accentColor ?? color;
+    const woodC = kidsPalette?.woodColor ?? "#c7a77c";
+    return (
+      <group>
+        {[[-1, -1], [1, -1], [-1, 1], [1, 1]].map(([sx, sz], i) => (
+          <Leg key={i} pos={[(sx * (w - 0.12)) / 2, (sz * (d - 0.12)) / 2]} h={0.22} color={woodC} r={0.02} />
+        ))}
+        <RB size={[w * 0.92, 0.2, d * 0.88]} pos={[0, 0.32, 0.02]} r={0.07}>
+          <Fabric color={fabC} coarse />
+        </RB>
+        <RB size={[w * 0.88, h - 0.36, 0.16]} pos={[0, 0.36 + (h - 0.36) / 2, -d / 2 + 0.1]} r={0.07}>
+          <Fabric color={fabC} coarse />
+        </RB>
+        {[-1, 1].map((sx) => (
+          <RB key={sx} size={[0.1, 0.24, d * 0.72]} pos={[sx * (w * 0.42), 0.44, -0.02]} r={0.045}>
+            <Fabric color={darker(fabC, 0.94)} coarse />
+          </RB>
+        ))}
+      </group>
+    );
+  }
+
+  if (item.category === "kids_chair") {
+    const isErgo = item.id === "KID-CHR-ERGO";
+    const fabC = kidsPalette?.accentColor ?? color;
+    const woodC = kidsPalette?.woodColor ?? "#d4b792";
+    const seatY = item.seatH ?? 0.32;
+    return (
+      <group>
+        {isErgo ? (
+          <>
+            <mesh position={[0, seatY / 2, 0]} castShadow>
+              <cylinderGeometry args={[0.024, 0.03, seatY, 12]} />
+              <meshStandardMaterial color="#d8d6d0" metalness={0.3} roughness={0.4} />
+            </mesh>
+            <mesh position={[0, 0.02, 0]} castShadow>
+              <cylinderGeometry args={[w * 0.42, w * 0.44, 0.03, 18]} />
+              <meshStandardMaterial color="#d8d6d0" roughness={0.45} />
+            </mesh>
+            <RB size={[w * 0.84, 0.07, d * 0.82]} pos={[0, seatY, 0.01]} r={0.03}>
+              <Fabric color={fabC} />
+            </RB>
+            <RB size={[w * 0.78, h - seatY - 0.06, 0.06]} pos={[0, seatY + (h - seatY) / 2, -d / 2 + 0.06]} r={0.028}>
+              <Fabric color={fabC} />
+            </RB>
+          </>
+        ) : (
+          <>
+            {[[-1, -1], [1, -1], [-1, 1], [1, 1]].map(([sx, sz], i) => (
+              <Leg key={i} pos={[(sx * (w - 0.08)) / 2, (sz * (d - 0.08)) / 2]} h={seatY} color={darker(woodC, 0.92)} r={0.015} />
+            ))}
+            <RB size={[w, 0.036, d * 0.88]} pos={[0, seatY, 0.01]} r={0.018}>
+              <Wood color={woodC} />
+            </RB>
+            <RB size={[w * 0.88, h - seatY - 0.04, 0.032]} pos={[0, seatY + (h - seatY) / 2, -d / 2 + 0.03]} r={0.016}>
+              <Wood color={woodC} />
+            </RB>
+          </>
+        )}
+      </group>
+    );
+  }
 
   // ---------- 卫浴洁具（悬空浴室柜+LED背光镜 / 一体陶瓷马桶 / 极简玻璃淋浴房+顶喷花洒） ----------
   if (item.category === "bath_vanity") {

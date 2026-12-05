@@ -120,6 +120,21 @@ import {
   type HistoryState,
 } from "@/lib/home/history";
 import { analyzeFengshui } from "@/lib/home/fengshui"; // 格局风水确定性引擎
+import {
+  auditKidsRoomSafety,
+  buildKidsRoomFactorySummary,
+  defaultKidsRoomSettings,
+  evolveKidsRoomLayout,
+  listKidsCandidateRooms,
+  mergeKidsRoomSettings,
+  resolveEffectiveKidsStyle,
+  resolveKidsRoomPalette,
+  type KidsRoomSettings,
+  type KidsSafetyCheck,
+  type KidsStage,
+  type KidsStyleKey,
+  type KidsThemeId,
+} from "@/lib/home/kidsRoom"; // 成长型儿童房引擎
 import { evaluateFurnitureFit, getEffectivePlacementSize, getFurnitureSizePresets, type CustomSize } from "@/lib/home/furnitureSizing"; // 家具卖场尺码模拟器
 import { FurnitureSizerPopover } from "./FurnitureSizerPopover";
 import { customAssetToCatalogItem, type CustomAssetsState } from "@/lib/home/customAssets";
@@ -141,6 +156,7 @@ const PanoramaTour = dynamic(() => import("./PanoramaTour").then((m) => m.Panora
 const OpeningsLevelsPanel = dynamic(() => import("./OpeningsLevelsPanel").then((m) => m.OpeningsLevelsPanel), { ssr: false, loading: () => <div className="scene-loading">…</div> }); // Stage 8
 const RenovationPanel = dynamic(() => import("./RenovationPanel").then((m) => m.RenovationPanel), { ssr: false, loading: () => <div className="scene-loading">…</div> }); // Stage 11
 const FengshuiPanel = dynamic(() => import("./FengshuiPanel").then((m) => m.FengshuiPanel), { ssr: false, loading: () => <div className="scene-loading">…</div> }); // 格局风水
+const KidsRoomPanel = dynamic(() => import("./KidsRoomPanel").then((m) => m.KidsRoomPanel), { ssr: false, loading: () => <div className="scene-loading">…</div> }); // 成长型儿童房
 const RenderPanel = dynamic(() => import("./RenderPanel").then((m) => m.RenderPanel), { ssr: false, loading: () => <div className="scene-loading">…</div> });
 const GroupOrderCard = dynamic(() => import("./GroupOrderCard").then((m) => m.GroupOrderCard), { ssr: false });
 const RenoQuoteCard = dynamic(() => import("./RenoQuoteCard").then((m) => m.RenoQuoteCard), { ssr: false });
@@ -159,7 +175,7 @@ type Pending = {
 } | null;
 type InspectorTab = "plan" | "check" | "order" | "tools";
 type ViewportMode = "design" | "walk" | "plan" | "panorama" | "photo";
-type RailTool = "home" | "style" | "decor" | "cabinets" | "lighting" | "fengshui" | "budget";
+type RailTool = "home" | "style" | "decor" | "cabinets" | "lighting" | "fengshui" | "kids" | "budget";
 type HomeSubTab = "walls" | "renovation" | "utilities" | "electrical" | "delivery"; // Stage 11: added renovation sub-tab
 type StyleSubTab = "themes" | "finishes" | "furniture";
 type DecorSubTab = "tiling" | "ceiling_wall" | "openings";
@@ -192,6 +208,8 @@ type DesignPatch = {
   customAssets?: CustomAssetsState | null; // Stage 9
   applyFix?: { uid: string; toItemId: string };
   fengshuiRemedy?: { findingId: string; levelIndex?: number };
+  kidsRoom?: KidsRoomSettings | null;
+  applyKidsRoom?: Partial<KidsRoomSettings> & { evolve?: boolean };
   restore?: DesignSnapshot & { fullSnapshot?: boolean }; // Stage 9
   gallery?: boolean;
   units?: Units;
@@ -227,6 +245,7 @@ const RAIL_TOOLS: readonly { id: Exclude<RailTool, "budget">; label: keyof typeo
   { id: "cabinets", label: "railCabinets", icon: "cabinet" },
   { id: "lighting", label: "railLighting", icon: "sun" },
   { id: "fengshui", label: "railFengshui", icon: "compass" },
+  { id: "kids", label: "railKids", icon: "kids" },
 ];
 
 const ARTIFACT_LABEL = {
@@ -1163,6 +1182,12 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
   // 家具卖场尺码模拟器：点选家具 + 本地实时预览（只读示范屋 / 演示模式下也能试尺码）
   const [sizerUid, setSizerUid] = useState<string | null>(null);
   const [sizerOverride, setSizerOverride] = useState<{ uid: string; customSize?: CustomSize; rot?: number } | null>(null);
+  // 成长型儿童房：未登录/示范屋支持只读 3 阶段 3D 演进预览，保存/克隆走既有 Option A 鉴权守卫
+  const [previewKidsRoom, setPreviewKidsRoom] = useState<KidsRoomSettings | null>(null);
+  const [previewKidsPlacements, setPreviewKidsPlacements] = useState<Placement[] | null>(null);
+  const [activeKidsSafetyId, setActiveKidsSafetyId] = useState<string | null>(null);
+  const [kidsBusy, setKidsBusy] = useState(false);
+  const kidsFocusClearTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const resizeTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [focusRoomId, setFocusRoomId] = useState<string | null>(null);
   const [focusCwSubTab, setFocusCwSubTab] = useState<"ceiling" | "feature" | null>(null);
@@ -1455,9 +1480,9 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
     };
   }, [demoDesign, st?.design, isMultiLevel, activeLevelPlacements, activeLevelCabinets, effectiveLevels]);
 
-  // 家具实时摆放（含卖场尺码模拟器实时预览的 customSize / rot），供 Scene3D 与格局风水引擎同步使用
+  // 家具实时摆放（含卖场尺码模拟器实时预览的 customSize / rot，以及只读示范屋成长型儿童房 3 阶段预览），供 Scene3D 与格局风水引擎同步使用
   const scenePlacements = useMemo(() => {
-    const base = demoDesign?.placements ?? st?.design.placements ?? [];
+    const base = demoDesign?.placements ?? previewKidsPlacements ?? st?.design.placements ?? [];
     const ov = sizerOverride;
     if (!ov || !base.some((p) => p.uid === ov.uid)) return base;
     return base.map((p) => {
@@ -1468,7 +1493,13 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
       if (ov.rot !== undefined) next.rot = ov.rot;
       return next;
     });
-  }, [demoDesign, st?.design.placements, sizerOverride]);
+  }, [demoDesign, previewKidsPlacements, st?.design.placements, sizerOverride]);
+
+  useEffect(() => {
+    setPreviewKidsRoom(null);
+    setPreviewKidsPlacements(null);
+    setActiveKidsSafetyId(null);
+  }, [st?.design.id, demo.active]);
 
   // 面板联动 3D 平滑飞镜 + 聚光灯焦点状态
   const [cameraFocus, setCameraFocus] = useState<CameraFocusTarget | null>(null);
@@ -2317,6 +2348,157 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
     });
   }, [mepFloorplan, dMarket, syncedElectric, dUtilityPoints, activeLevelPlacements, activeLevelCabinets, catalog]);
   const mepPlans = useMemo(() => (elecPlan && plumbPlan ? { electrical: elecPlan, plumbing: plumbPlan, heating: heatPlan } : null), [elecPlan, plumbPlan, heatPlan]);
+  const kidsCandidateRooms = useMemo(() => listKidsCandidateRooms(activeFloorplan ?? readyPlan), [activeFloorplan, readyPlan]);
+  const effectiveKidsSettings = useMemo<KidsRoomSettings>(() => {
+    const fp = activeFloorplan ?? readyPlan;
+    const src = previewKidsRoom ?? st?.design.kidsRoom;
+    if (src) return mergeKidsRoomSettings(undefined, src, fp);
+    return defaultKidsRoomSettings(fp);
+  }, [previewKidsRoom, st?.design.kidsRoom, activeFloorplan, readyPlan]);
+  const effectiveKidsStyle = useMemo<KidsStyleKey>(() => {
+    const baseDesign = demoDesign ?? st?.design;
+    return resolveEffectiveKidsStyle({
+      styleOverride: effectiveKidsSettings.styleOverride,
+      themeId: baseDesign?.themeMeta?.themeId,
+      finishes: baseDesign?.finishes,
+    });
+  }, [effectiveKidsSettings.styleOverride, demoDesign, st?.design]);
+  const effectiveKidsPalette = useMemo(
+    () => resolveKidsRoomPalette(effectiveKidsStyle, effectiveKidsSettings.kidsTheme),
+    [effectiveKidsStyle, effectiveKidsSettings.kidsTheme],
+  );
+  const kidsRoomVisual = useMemo(
+    () =>
+      effectiveKidsSettings.enabled && effectiveKidsSettings.roomId
+        ? { roomId: effectiveKidsSettings.roomId, stage: effectiveKidsSettings.stage, palette: effectiveKidsPalette }
+        : null,
+    [effectiveKidsSettings.enabled, effectiveKidsSettings.roomId, effectiveKidsSettings.stage, effectiveKidsPalette],
+  );
+  const kidsSafetyReport = useMemo(() => {
+    const fp = activeFloorplan ?? readyPlan;
+    if (!fp) return null;
+    return auditKidsRoomSafety({
+      fp,
+      roomId: effectiveKidsSettings.roomId,
+      stage: effectiveKidsSettings.stage,
+      placements: scenePlacements,
+      cabinets: effectiveCabinets,
+      electricPlan: elecPlan,
+    });
+  }, [activeFloorplan, readyPlan, effectiveKidsSettings.roomId, effectiveKidsSettings.stage, scenePlacements, effectiveCabinets, elecPlan]);
+  const kidsFactorySummary = useMemo(
+    () =>
+      buildKidsRoomFactorySummary({
+        roomId: effectiveKidsSettings.roomId,
+        stage: effectiveKidsSettings.stage,
+        placements: scenePlacements,
+        cabinets: effectiveCabinets,
+      }),
+    [effectiveKidsSettings.roomId, effectiveKidsSettings.stage, scenePlacements, effectiveCabinets],
+  );
+  async function applyKidsRoomChange(
+    partial: Partial<KidsRoomSettings>,
+    opts?: { evolve?: boolean; focusRoom?: boolean },
+  ) {
+    const fp = activeFloorplan ?? readyPlan;
+    if (!fp || !st) return;
+    const canPersist = !isGuest && !home?.isDemo && !demo.active;
+    const shouldEvolve = opts?.evolve === true;
+    const nextRev = (effectiveKidsSettings.revision ?? 0) + (shouldEvolve ? 1 : 0);
+    const nextSettings: KidsRoomSettings = mergeKidsRoomSettings(
+      effectiveKidsSettings,
+      { ...partial, enabled: partial.enabled ?? true, revision: nextRev },
+      fp,
+    );
+    setActiveKidsSafetyId(null);
+    if (kidsFocusClearTimerRef.current) {
+      clearTimeout(kidsFocusClearTimerRef.current);
+      kidsFocusClearTimerRef.current = null;
+    }
+    const frameKidsRoom = (rid: string) => {
+      focusRoomCamera(rid, { distance: 5.4, color: "#2563EB" });
+      kidsFocusClearTimerRef.current = setTimeout(() => {
+        setCameraFocus((cur) => (cur && cur.radius === 0.65 ? null : cur));
+        kidsFocusClearTimerRef.current = null;
+      }, 1150);
+    };
+
+    if (!canPersist) {
+      // 只读示范屋 / 访客：纯前端 3D 演进预览，不写库；点击保存/克隆走 Option A 鉴权守卫
+      setPreviewKidsRoom(nextSettings);
+      if (shouldEvolve) {
+        const basePlacements = previewKidsPlacements ?? st.design.placements;
+        const res = evolveKidsRoomLayout({
+          fp,
+          roomId: nextSettings.roomId,
+          stage: nextSettings.stage,
+          existingPlacements: basePlacements,
+          cabinets: effectiveCabinets,
+          levels: effectiveLevels,
+          revision: nextRev,
+        });
+        if (res.ok) setPreviewKidsPlacements(res.placements);
+      }
+      if (opts?.focusRoom !== false) frameKidsRoom(nextSettings.roomId);
+      return;
+    }
+
+    setKidsBusy(true);
+    try {
+      await patch({
+        applyKidsRoom: {
+          roomId: nextSettings.roomId,
+          stage: nextSettings.stage,
+          kidsTheme: nextSettings.kidsTheme,
+          styleOverride: nextSettings.styleOverride,
+          enabled: true,
+          evolve: shouldEvolve,
+        },
+      });
+      if (opts?.focusRoom !== false) frameKidsRoom(nextSettings.roomId);
+    } finally {
+      setKidsBusy(false);
+    }
+  }
+  const handleSelectKidsSafetyCheck = useCallback(
+    (chk: KidsSafetyCheck) => {
+      if (kidsFocusClearTimerRef.current) {
+        clearTimeout(kidsFocusClearTimerRef.current);
+        kidsFocusClearTimerRef.current = null;
+      }
+      if (activeKidsSafetyId === chk.id) {
+        setActiveKidsSafetyId(null);
+        focusCamera(null);
+        return;
+      }
+      setActiveKidsSafetyId(chk.id);
+      const color = chk.status === "risk" ? "#DC2626" : chk.status === "warn" ? "#D97706" : "#059669";
+      focusCamera({
+        x: chk.focus3D.x,
+        y: chk.focus3D.y,
+        z: chk.focus3D.z,
+        distance: chk.focus3D.distance,
+        radius: chk.focus3D.radius,
+        label: chk.title[lang],
+        color,
+      });
+    },
+    [activeKidsSafetyId, focusCamera, lang],
+  );
+  const askAiKidsRoom = useCallback(() => {
+    const targetRoom = kidsCandidateRooms.find((r) => r.id === effectiveKidsSettings.roomId);
+    const rName = targetRoom?.name[lang] ?? (lang === "en" ? "Bedroom 2" : "卧室二");
+    const prompt =
+      lang === "en"
+        ? `Turn ${rName} into a 6–12y growable cream-wood kids' room with left-hand daylight desk and run the 6-point child safety audit.`
+        : `帮我把${rName}改成 6-12 岁奶油原木成长型儿童房，保留原有衣柜不动，并做一次 6 项儿童安全体检。`;
+    resetDraft(prompt);
+    if (typeof window !== "undefined" && window.innerWidth <= 860) {
+      setMobileSheet("chat");
+    } else {
+      setChatOpen(true);
+    }
+  }, [kidsCandidateRooms, effectiveKidsSettings.roomId, lang, resetDraft]);
   const cabinetMepPoints = useMemo(() => collectCabinetMepPoints(elecPlan, plumbPlan), [elecPlan, plumbPlan]);
   const auditMepBom = useMemo(() => {
     if (!needMepForAudit || !elecPlan || !plumbPlan || !st) return null;
@@ -4118,6 +4300,44 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
       );
     }
 
+    if (tool === "kids") {
+      return kidsSafetyReport && kidsCandidateRooms.length > 0 ? (
+        <KidsRoomPanel
+          lang={lang}
+          rooms={kidsCandidateRooms}
+          settings={effectiveKidsSettings}
+          effectiveStyle={effectiveKidsStyle}
+          palette={effectiveKidsPalette}
+          safetyReport={kidsSafetyReport}
+          factorySummary={kidsFactorySummary}
+          activeSafetyId={activeKidsSafetyId}
+          previewOnly={readOnly}
+          busy={kidsBusy || busyLocked}
+          currency={cur}
+          onSelectRoom={(roomId) => {
+            void applyKidsRoomChange({ roomId }, { evolve: effectiveKidsSettings.enabled, focusRoom: true });
+          }}
+          onEnable={() => {
+            void applyKidsRoomChange({ enabled: true }, { evolve: true, focusRoom: true });
+          }}
+          onSelectStage={(stage: KidsStage) => {
+            void applyKidsRoomChange({ enabled: true, stage }, { evolve: true, focusRoom: true });
+          }}
+          onSelectStyle={(styleOverride: KidsStyleKey | "inherit") => {
+            void applyKidsRoomChange({ enabled: true, styleOverride }, { evolve: !effectiveKidsSettings.enabled, focusRoom: false });
+          }}
+          onSelectTheme={(kidsTheme: KidsThemeId) => {
+            void applyKidsRoomChange({ enabled: true, kidsTheme }, { evolve: !effectiveKidsSettings.enabled, focusRoom: false });
+          }}
+          onSelectSafetyCheck={handleSelectKidsSafetyCheck}
+          onCloneDemo={isDemoReadOnly ? () => void cloneThisDemo() : isGuest ? () => gateGuest("保存成长型儿童房方案") : undefined}
+          onAskAi={askAiKidsRoom}
+        />
+      ) : (
+        <div className="soft-card"><p className="muted small">{t("awaitingStage")}</p></div>
+      );
+    }
+
     if (tool === "style") {
       return (
         <div className="wb-drawer-stack">
@@ -4647,6 +4867,7 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
     cabinets: "railCabinets",
     lighting: "railLighting",
     fengshui: "railFengshui",
+    kids: "railKids",
     budget: "railBudget",
   };
 
@@ -5545,6 +5766,7 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
                     activeFengshuiFindingId={activeFengshuiFindingId}
                     showWifiHeatmap={showWifiHeatmap && (viewport === "design" || viewport === "plan")}
                     cameraFocus={cameraFocus}
+                    kidsRoomVisual={kidsRoomVisual}
                     demoActive={demo.active}
                     demoStepKey={demo.active ? (demoStep ? demoStep.id : DEMO_BARE_SHELL_META.id) : undefined}
                     demoCameraTarget={demo.active ? (demoStep ? demoStep.cameraTarget : DEMO_BARE_SHELL_META.cameraTarget) : null}
