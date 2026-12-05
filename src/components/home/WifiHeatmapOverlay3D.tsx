@@ -3,8 +3,12 @@
 // 3D 5GHz Wi-Fi Signal Heatmap & Whole-Home Networking Overlay (Item #139):
 // - Bilinear-interpolated CanvasTexture strictly clipped to interior room polygons (0 exterior bleed, 0 Z-fighting)
 // - Semantic signal ramp: Emerald (#10B981, -35..-62 dBm) → Amber (#F59E0B, -63..-72 dBm) → Coral Red (#EF4444, < -73 dBm)
-// - Animated concentric translucent Wi-Fi ripple rings + sleek 3D node beacons
-// - Crisp purple (Cat6A) / cyan (FTTR optical fiber) backhaul cable runs from Weak-Current Box (弱电箱) to every AP/Mesh node
+// - Distinct real-world 3D architectural equipment models:
+//   * Ceiling AP: circular disc suspended at ceiling height (y ≈ 2.56–2.65m) + vertical translucent dashed guide line to floor projection ring
+//   * 86 Wall-Plate AP: slim vertical white 86 faceplate flush on solid wall at y = 0.35m rotated to wall normal
+//   * Main Router / Mesh Node: sleek desktop router / Mesh cylinder resting squarely on TV console / desk / nightstand top (y ≈ 0.50–0.75m)
+//   * Weak-Current Box: wall-recessed rectangular enclosure flush on entrance solid wall (y = 0.45m)
+// - Strictly orthogonal Manhattan Cat6A (purple) / FTTR optical fiber (cyan) runs with clean 90° joints
 // - Safe Scene3D DOM labels layer (zero @react-three/drei <Html> unmount crashes)
 import { useEffect, useLayoutEffect, useMemo, useRef } from "react";
 import { useFrame, useThree } from "@react-three/fiber";
@@ -225,7 +229,42 @@ function WifiNodeLabel({
   return <group ref={anchor} position={position} />;
 }
 
-/** Concentric animated Wi-Fi signal ripple rings around an active router / AP / Mesh / FTTR node */
+/** Vertical translucent dashed drop line from a Ceiling AP down to its floor projection circle */
+function CeilingDropGuide({
+  x,
+  z,
+  yBottom,
+  yTop,
+  color,
+}: {
+  x: number;
+  z: number;
+  yBottom: number;
+  yTop: number;
+  color: string;
+}) {
+  const dashes = useMemo(() => {
+    const out: number[] = [];
+    const step = 0.16;
+    for (let y = yBottom + 0.08; y < yTop - 0.06; y += step) {
+      out.push(y);
+    }
+    return out;
+  }, [yBottom, yTop]);
+
+  return (
+    <group name="wifi-ceiling-drop-guide">
+      {dashes.map((y, i) => (
+        <mesh key={i} position={[x, y, z]} raycast={() => null} renderOrder={7}>
+          <cylinderGeometry args={[0.0045, 0.0045, 0.075, 6]} />
+          <meshBasicMaterial color={color} transparent opacity={0.58} depthWrite={false} />
+        </mesh>
+      ))}
+    </group>
+  );
+}
+
+/** Architectural 3D Wi-Fi node beacon + concentric signal ripple rings (differentiates ceiling / wall_86 / furniture_top) */
 function WifiNodeRipples({
   node,
   accent,
@@ -252,7 +291,6 @@ function WifiNodeRipples({
   }, [topoKey, node.id, invalidate]);
 
   useFrame((state, delta) => {
-    // Run smooth ripple burst for 3.2s after toggling or switching topology, then settle calmly for demand-loop efficiency
     if (elapsedRef.current < 3.2 && !prefersReducedMotion()) {
       elapsedRef.current += Math.min(delta, 0.05);
       const t1 = (elapsedRef.current * 0.65) % 1;
@@ -260,82 +298,161 @@ function WifiNodeRipples({
       if (pulse1Ref.current && mat1Ref.current) {
         const s = 0.45 + t1 * 1.45;
         pulse1Ref.current.scale.set(s, s, 1);
-        mat1Ref.current.opacity = Math.max(0.06, (1 - t1) * 0.68);
+        mat1Ref.current.opacity = Math.max(0.06, (1 - t1) * 0.62);
       }
       if (pulse2Ref.current && mat2Ref.current) {
         const s = 0.45 + t2 * 1.45;
         pulse2Ref.current.scale.set(s, s, 1);
-        mat2Ref.current.opacity = Math.max(0.06, (1 - t2) * 0.68);
+        mat2Ref.current.opacity = Math.max(0.06, (1 - t2) * 0.62);
       }
       state.invalidate();
     } else {
       if (pulse1Ref.current && mat1Ref.current) {
         pulse1Ref.current.scale.set(0.95, 0.95, 1);
-        mat1Ref.current.opacity = 0.42;
+        mat1Ref.current.opacity = 0.38;
       }
       if (pulse2Ref.current && mat2Ref.current) {
-        pulse2Ref.current.scale.set(1.55, 1.55, 1);
-        mat2Ref.current.opacity = 0.24;
+        pulse2Ref.current.scale.set(1.5, 1.5, 1);
+        mat2Ref.current.opacity = 0.22;
       }
     }
   });
 
-  const floorRingY = offsetY + (top ? 2.28 : 0.045);
-  const beaconY = offsetY + (top ? 2.34 : node.kind === "ceiling_ap" ? Math.min(node.y, 2.35) : Math.max(0.45, node.y));
+  const isCeiling = node.mountType === "ceiling";
+  const isWall86 = node.mountType === "wall_86";
+  const rotY = node.rotY ?? 0;
+
+  // Offset floor ripple slightly inward for flush wall_86 so the ring never clips into the adjacent wall
+  const rippleX = isWall86 ? node.x + Math.sin(rotY) * 0.14 : node.x;
+  const rippleZ = isWall86 ? node.z + Math.cos(rotY) * 0.14 : node.z;
+  const rippleScale = isCeiling ? 1.0 : 0.72;
+
+  const floorRingY = offsetY + (top ? 2.28 : 0.046);
+  const beaconY = offsetY + (top ? 2.35 : node.y);
 
   return (
     <group name={`wifi-node-${node.id}`}>
-      {/* Concentric floor ripple rings */}
-      <group position={[node.x, floorRingY, node.z]} rotation={[-Math.PI / 2, 0, 0]}>
+      {/* Concentric floor projection / ripple rings */}
+      <group
+        position={[rippleX, floorRingY, rippleZ]}
+        rotation={[-Math.PI / 2, 0, 0]}
+        scale={[rippleScale, rippleScale, 1]}
+      >
         <mesh raycast={() => null} renderOrder={7}>
-          <ringGeometry args={[0.16, 0.22, 32]} />
-          <meshBasicMaterial color={accent} transparent opacity={0.86} depthWrite={false} />
+          <ringGeometry args={[0.14, 0.20, 32]} />
+          <meshBasicMaterial color={accent} transparent opacity={0.85} depthWrite={false} />
         </mesh>
+        {isCeiling && (
+          <mesh raycast={() => null} renderOrder={7}>
+            <circleGeometry args={[0.045, 20]} />
+            <meshBasicMaterial color={accent} transparent opacity={0.75} depthWrite={false} />
+          </mesh>
+        )}
         <mesh ref={pulse1Ref} raycast={() => null} renderOrder={7}>
-          <ringGeometry args={[0.38, 0.43, 40]} />
-          <meshBasicMaterial ref={mat1Ref} color={accent} transparent opacity={0.42} depthWrite={false} />
+          <ringGeometry args={[0.34, 0.39, 40]} />
+          <meshBasicMaterial ref={mat1Ref} color={accent} transparent opacity={0.38} depthWrite={false} />
         </mesh>
         <mesh ref={pulse2Ref} raycast={() => null} renderOrder={7}>
-          <ringGeometry args={[0.56, 0.60, 44]} />
-          <meshBasicMaterial ref={mat2Ref} color={accent} transparent opacity={0.24} depthWrite={false} />
+          <ringGeometry args={[0.50, 0.54, 44]} />
+          <meshBasicMaterial ref={mat2Ref} color={accent} transparent opacity={0.22} depthWrite={false} />
         </mesh>
       </group>
 
-      {/* Sleek 3D architectural node beacon */}
-      <group position={[node.x, beaconY, node.z]}>
-        {node.kind === "ceiling_ap" ? (
-          <>
+      {/* Ceiling AP: vertical translucent dashed guide line down to floor projection ring */}
+      {isCeiling && !top && (
+        <CeilingDropGuide
+          x={node.x}
+          z={node.z}
+          yBottom={floorRingY}
+          yTop={beaconY}
+          color={accent}
+        />
+      )}
+
+      {/* Distinct 3D Equipment Model per Mount Type */}
+      <group position={[node.x, beaconY, node.z]} rotation={[0, rotY, 0]}>
+        {isCeiling ? (
+          /* Ceiling AP: sleek circular saucer disc mounted at ceiling height (y ≈ 2.56–2.65m) */
+          <group name={`wifi-beacon-ceiling-${node.id}`}>
+            <mesh position={[0, 0.018, 0]} raycast={() => null} renderOrder={9}>
+              <cylinderGeometry args={[0.06, 0.07, 0.02, 20]} />
+              <meshStandardMaterial color="#E5E7EB" roughness={0.4} metalness={0.1} />
+            </mesh>
             <mesh raycast={() => null} renderOrder={9}>
-              <cylinderGeometry args={[0.14, 0.13, 0.036, 24]} />
-              <meshStandardMaterial color="#FFFFFF" roughness={0.3} metalness={0.08} />
+              <cylinderGeometry args={[0.155, 0.135, 0.036, 28]} />
+              <meshStandardMaterial color="#FFFFFF" roughness={0.25} metalness={0.08} />
             </mesh>
             <mesh position={[0, -0.02, 0]} rotation={[Math.PI / 2, 0, 0]} raycast={() => null} renderOrder={10}>
-              <torusGeometry args={[0.075, 0.009, 8, 24]} />
+              <torusGeometry args={[0.085, 0.011, 8, 28]} />
               <meshBasicMaterial color={accent} />
             </mesh>
-          </>
-        ) : node.kind === "wall_ap" || node.kind === "fttr_sub" ? (
-          <>
-            <mesh raycast={() => null} renderOrder={9}>
-              <boxGeometry args={[0.13, 0.13, 0.04]} />
-              <meshStandardMaterial color="#FFFFFF" roughness={0.3} metalness={0.08} />
+          </group>
+        ) : isWall86 ? (
+          /* 86 Wall-Plate AP: slim vertical white square 86 faceplate flush on wall at y = 0.35m */
+          <group name={`wifi-beacon-wall86-${node.id}`}>
+            {/* Back 86 faceplate body flush to wall */}
+            <mesh position={[0, 0, 0.008]} raycast={() => null} renderOrder={9}>
+              <boxGeometry args={[0.14, 0.14, 0.024]} />
+              <meshStandardMaterial color="#FFFFFF" roughness={0.26} metalness={0.06} />
             </mesh>
-            <mesh position={[0, 0.03, 0.022]} raycast={() => null} renderOrder={10}>
-              <boxGeometry args={[0.075, 0.014, 0.008]} />
+            {/* Subtle inner bevel */}
+            <mesh position={[0, 0, 0.021]} raycast={() => null} renderOrder={9}>
+              <boxGeometry args={[0.114, 0.114, 0.006]} />
+              <meshStandardMaterial color="#F3F4F6" roughness={0.3} metalness={0.05} />
+            </mesh>
+            {/* Top status LED strip */}
+            <mesh position={[0, 0.036, 0.026]} raycast={() => null} renderOrder={10}>
+              <boxGeometry args={[0.072, 0.012, 0.006]} />
               <meshBasicMaterial color={accent} />
             </mesh>
-          </>
+            {/* Bottom RJ45 / optical pass-through port */}
+            <mesh position={[0, -0.034, 0.026]} raycast={() => null} renderOrder={10}>
+              <boxGeometry args={[0.026, 0.02, 0.006]} />
+              <meshBasicMaterial color="#1F2937" />
+            </mesh>
+          </group>
+        ) : node.kind === "mesh" ? (
+          /* Desktop Mesh Node: sleek vertical cylindrical Mesh tower resting squarely on desk / nightstand top */
+          <group name={`wifi-beacon-mesh-${node.id}`}>
+            <mesh position={[0, 0.095, 0]} raycast={() => null} renderOrder={9}>
+              <cylinderGeometry args={[0.058, 0.068, 0.19, 24]} />
+              <meshStandardMaterial color="#FFFFFF" roughness={0.26} metalness={0.06} />
+            </mesh>
+            <mesh position={[0, 0.192, 0]} rotation={[Math.PI / 2, 0, 0]} raycast={() => null} renderOrder={10}>
+              <torusGeometry args={[0.048, 0.008, 8, 24]} />
+              <meshBasicMaterial color={accent} />
+            </mesh>
+            <mesh position={[0, 0.04, 0.065]} raycast={() => null} renderOrder={10}>
+              <boxGeometry args={[0.028, 0.008, 0.006]} />
+              <meshBasicMaterial color={accent} />
+            </mesh>
+          </group>
         ) : (
-          <>
-            <mesh raycast={() => null} renderOrder={9}>
-              <cylinderGeometry args={[0.095, 0.115, 0.22, 20]} />
-              <meshStandardMaterial color="#FFFFFF" roughness={0.28} metalness={0.06} />
+          /* Desktop Main Router / FTTR TV-Console Gateway: flat architectural router chassis + rear fin antennas resting on TV stand top */
+          <group name={`wifi-beacon-router-${node.id}`}>
+            {/* Router flat body resting squarely on y = node.y */}
+            <mesh position={[0, 0.028, 0]} raycast={() => null} renderOrder={9}>
+              <boxGeometry args={[0.24, 0.052, 0.14]} />
+              <meshStandardMaterial color="#F9FAFB" roughness={0.28} metalness={0.08} />
             </mesh>
-            <mesh position={[0, 0.112, 0]} rotation={[Math.PI / 2, 0, 0]} raycast={() => null} renderOrder={10}>
-              <torusGeometry args={[0.075, 0.011, 8, 24]} />
+            {/* Dark chamfered front bezel */}
+            <mesh position={[0, 0.028, 0.071]} raycast={() => null} renderOrder={10}>
+              <boxGeometry args={[0.21, 0.032, 0.004]} />
+              <meshStandardMaterial color="#1F2937" roughness={0.4} metalness={0.2} />
+            </mesh>
+            {/* Front glowing status LED bar */}
+            <mesh position={[0, 0.028, 0.075]} raycast={() => null} renderOrder={10}>
+              <boxGeometry args={[0.085, 0.009, 0.005]} />
               <meshBasicMaterial color={accent} />
             </mesh>
-          </>
+            {/* 3 slim architectural rear antennas */}
+            {[-0.08, 0, 0.08].map((ax) => (
+              <mesh key={ax} position={[ax, 0.105, -0.052]} rotation={[-0.14, 0, 0]} raycast={() => null} renderOrder={9}>
+                <boxGeometry args={[0.014, 0.145, 0.024]} />
+                <meshStandardMaterial color="#374151" roughness={0.35} metalness={0.15} />
+              </mesh>
+            ))}
+          </group>
         )}
       </group>
     </group>
@@ -367,7 +484,7 @@ function CableSegment({
     return { mid: center, len: length, quat: q };
   }, [a, b]);
 
-  if (len < 0.02) return null;
+  if (len < 0.015) return null;
   return (
     <mesh position={mid} quaternion={quat} raycast={() => null} renderOrder={8}>
       <cylinderGeometry args={[radius, radius, len, 8]} />
@@ -397,13 +514,15 @@ export function WifiHeatmapOverlay3D({ floorplan, wifi, lang, labels, top, offse
 
   const nodeAccent = (node: WifiNode): string => {
     if (node.backhaul === "fiber") return "#06B6D4";
-    if (node.kind === "ceiling_ap" || node.kind === "wall_ap") return "#0066FF";
+    if (node.mountType === "ceiling") return "#0066FF";
+    if (node.mountType === "wall_86") return "#2563EB";
     if (node.kind === "mesh") return "#7C3AED";
     return "#0066FF";
   };
 
   const netLabel =
-    lang === "en" ? "NET Box" : lang === "ja" ? "弱電盤" : lang === "zh-Hant" ? "弱電箱" : "弱电箱";
+    lang === "en" ? "Weak-Current Box" : lang === "ja" ? "弱電盤" : lang === "zh-Hant" ? "弱電箱" : "弱电箱";
+  const netRotY = wifi.networkBox.rotY ?? 0;
 
   return (
     <group name="wifi-heatmap-overlay-3d">
@@ -429,28 +548,43 @@ export function WifiHeatmapOverlay3D({ floorplan, wifi, lang, labels, top, offse
         </mesh>
       )}
 
-      {/* 2. Weak-Current Box (弱电箱 NET) origin marker */}
-      <group position={[wifi.networkBox.x, offsetY + (top ? 2.34 : 0.58), wifi.networkBox.z]}>
-        <mesh raycast={() => null} renderOrder={9}>
-          <boxGeometry args={[0.18, 0.14, 0.08]} />
+      {/* 2. Weak-Current Box (弱电箱 NET) recessed flush on entrance solid wall (y = 0.45m) */}
+      <group
+        name="wifi-weak-current-box"
+        position={[wifi.networkBox.x, offsetY + (top ? 2.34 : wifi.networkBox.y), wifi.networkBox.z]}
+        rotation={[0, netRotY, 0]}
+      >
+        {/* Outer recessed trim frame */}
+        <mesh position={[0, 0, 0.012]} raycast={() => null} renderOrder={9}>
+          <boxGeometry args={[0.26, 0.20, 0.032]} />
+          <meshStandardMaterial color="#F3F4F6" roughness={0.35} metalness={0.12} />
+        </mesh>
+        {/* Violet low-voltage box faceplate */}
+        <mesh position={[0, 0, 0.026]} raycast={() => null} renderOrder={9}>
+          <boxGeometry args={[0.22, 0.16, 0.012]} />
           <meshBasicMaterial color="#7C3AED" />
         </mesh>
-        <mesh position={[0, 0, 0.044]} raycast={() => null} renderOrder={10}>
-          <boxGeometry args={[0.12, 0.025, 0.01]} />
+        {/* White front louver / indicator bars */}
+        <mesh position={[0, 0.03, 0.034]} raycast={() => null} renderOrder={10}>
+          <boxGeometry args={[0.13, 0.018, 0.006]} />
           <meshBasicMaterial color="#FFFFFF" />
+        </mesh>
+        <mesh position={[0, -0.02, 0.034]} raycast={() => null} renderOrder={10}>
+          <boxGeometry args={[0.13, 0.012, 0.006]} />
+          <meshBasicMaterial color="#DDD6FE" />
         </mesh>
       </group>
       {labels && (
         <WifiNodeLabel
           layer={labels}
-          position={[wifi.networkBox.x, offsetY + (top ? 2.42 : 0.92), wifi.networkBox.z]}
+          position={[wifi.networkBox.x, offsetY + (top ? 2.44 : wifi.networkBox.y + 0.34), wifi.networkBox.z]}
           text={netLabel}
           accent="#7C3AED"
           testId="wifi-label-netbox"
         />
       )}
 
-      {/* 3. Cat6A (purple) / FTTR Optical Fiber (cyan) Backhaul Cable Runs from Weak-Current Box */}
+      {/* 3. Strictly Orthogonal Cat6A (purple) / FTTR Optical Fiber (cyan) Backhaul Runs */}
       {wifi.backhaulRuns.map((run) => {
         const col = run.kind === "fiber" ? "#06B6D4" : "#7C3AED";
         const r = run.kind === "fiber" ? 0.011 : 0.015;
@@ -461,29 +595,43 @@ export function WifiHeatmapOverlay3D({ floorplan, wifi, lang, labels, top, offse
               const yA = offsetY + (top ? 2.3 : prev.y);
               const yB = offsetY + (top ? 2.3 : pt.y);
               return (
-                <CableSegment
-                  key={`${run.id}-${idx}`}
-                  a={[prev.x, yA, prev.z]}
-                  b={[pt.x, yB, pt.z]}
-                  color={col}
-                  radius={r}
-                />
+                <group key={`${run.id}-${idx}`}>
+                  <CableSegment
+                    a={[prev.x, yA, prev.z]}
+                    b={[pt.x, yB, pt.z]}
+                    color={col}
+                    radius={r}
+                  />
+                  {/* Crisp 90° elbow joint sphere */}
+                  {idx < run.points.length - 2 && (
+                    <mesh position={[pt.x, yB, pt.z]} raycast={() => null} renderOrder={8}>
+                      <sphereGeometry args={[r * 1.18, 8, 8]} />
+                      <meshBasicMaterial color={col} transparent opacity={0.94} depthWrite={false} />
+                    </mesh>
+                  )}
+                </group>
               );
             })}
           </group>
         );
       })}
 
-      {/* 4. Active Wi-Fi Nodes: Animated Concentric Ripple Rings + 3D Beacons + Safe DOM Labels */}
+      {/* 4. Active Wi-Fi Nodes: Distinct 3D Architectural Beacons + Floor Projections + Safe DOM Labels */}
       {activeNodes.map((node) => {
         const accent = nodeAccent(node);
         const labelY =
           offsetY +
           (top
-            ? 2.44
-            : node.kind === "ceiling_ap"
-              ? Math.min(node.y, 2.38) + 0.16
-              : Math.max(0.75, node.y + 0.34));
+            ? 2.46
+            : node.mountType === "ceiling"
+              ? node.y + 0.16
+              : node.mountType === "wall_86"
+                ? node.y + 0.30
+                : node.y + 0.36);
+        const labelText =
+          node.mountType === "ceiling"
+            ? `${node.shortLabel[lang]} · ${node.y.toFixed(2)}m`
+            : node.shortLabel[lang];
         return (
           <group key={node.id}>
             <WifiNodeRipples
@@ -497,7 +645,7 @@ export function WifiHeatmapOverlay3D({ floorplan, wifi, lang, labels, top, offse
               <WifiNodeLabel
                 layer={labels}
                 position={[node.x, labelY, node.z]}
-                text={node.shortLabel[lang]}
+                text={labelText}
                 accent={accent}
                 testId={`wifi-label-${node.id}`}
               />

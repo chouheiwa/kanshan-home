@@ -754,8 +754,8 @@ export default async function ExportView({ d, langParam, mode, shareToken: token
             </p>
             <div className="ex-wifi-nodes">
               {mepElec.wifi.nodes.map((n) => (
-                <span key={n.id} className="ex-wifi-node-chip">
-                  <b>{n.shortLabel[lang]}</b> · {n.roomName[lang]} ({n.backhaul === "fiber" ? "FTTR" : n.backhaul === "cat6a" ? "Cat6A" : "Main"})
+                <span key={n.id} className="ex-wifi-node-chip" title={n.wiringLabel[lang]}>
+                  <b>{n.shortLabel[lang]}</b> · {n.mountLabel[lang]} ({n.backhaul === "fiber" ? "FTTR" : "Cat6A"})
                 </span>
               ))}
             </div>

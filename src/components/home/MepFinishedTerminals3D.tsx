@@ -686,7 +686,7 @@ export const MepFinishedTerminals3D = memo(function MepFinishedTerminals3D({
     const nodes = electrical.wifi?.nodes ?? [];
     const out: { id: string; pos: WallPlacement; isFiber: boolean }[] = [];
     for (const n of nodes) {
-      if (n.kind !== "wall_ap" && !(n.kind === "fttr_sub" && n.y < 1.2)) continue;
+      if (n.mountType !== "wall_86") continue;
       const pos = resolveWallPlacement(wIdx, n.roomId, n.wallIndex, { x: n.x, z: n.z }, Math.max(0.28, n.y), 0.006);
       if (pos) out.push({ id: n.id, pos, isFiber: n.backhaul === "fiber" });
     }
@@ -700,7 +700,7 @@ export const MepFinishedTerminals3D = memo(function MepFinishedTerminals3D({
       electrical.points.filter((pt) => pt.mount === "ceiling" && pt.device === "ap").map((pt) => pt.roomId),
     );
     return nodes
-      .filter((n) => (n.kind === "ceiling_ap" || (n.kind === "fttr_sub" && n.y >= 1.2)) && !existingApRooms.has(n.roomId))
+      .filter((n) => n.mountType === "ceiling" && !existingApRooms.has(n.roomId))
       .map((n) => {
         const roomCeil = ceilingInfo.byRoom.get(n.roomId);
         const mountY = roomCeil
