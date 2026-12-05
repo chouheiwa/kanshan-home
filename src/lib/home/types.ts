@@ -361,7 +361,7 @@ export type AgentEvent =
 
 export type WallClue = { a: Pt; b: Pt; reason: "label" | "thick" };
 export type ImportedFloorplan = Floorplan & {
-  format: "png" | "dxf" | "dwg" | "pdf";
+  format: "png" | "jpg" | "webp" | "dxf" | "dwg" | "pdf";
   wallClues: WallClue[];
   scaleProvenance?: import("./takeoff/scale").ScaleProvenance;
 };

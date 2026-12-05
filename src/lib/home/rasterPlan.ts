@@ -97,7 +97,11 @@ function sealDoorGaps(raster: Raster, scale: number, ids: Int32Array): Pt[] {
   return candidates;
 }
 
-export function planFromRaster({ pixels, width, height }: Raster, widthMetres: number): ImportedFloorplan {
+export function planFromRaster(
+  { pixels, width, height }: Raster,
+  widthMetres: number,
+  format: "png" | "jpg" | "webp" = "png",
+): ImportedFloorplan {
   const ids = new Int32Array(width * height);
   const regions: Region[] = [];
   let minX = width, maxX = 0, minY = height, maxY = 0;
@@ -109,7 +113,7 @@ export function planFromRaster({ pixels, width, height }: Raster, widthMetres: n
     minY = Math.min(minY, y); maxY = Math.max(maxY, y);
   }
   const scale = widthMetres / (maxX - minX + 1);
-  if (!Number.isFinite(scale) || scale <= 0 || maxX - minX < 8) throw new Error("No wall strokes found in the PNG.");
+  if (!Number.isFinite(scale) || scale <= 0 || maxX - minX < 8) throw new Error("No wall strokes found in the image.");
   const doorCandidates = sealDoorGaps({ pixels, width, height }, scale, ids);
   let id = 0;
   const minCells = Math.max(75, 0.8 / (scale * scale));
@@ -152,5 +156,5 @@ export function planFromRaster({ pixels, width, height }: Raster, widthMetres: n
     if (runs.every((size) => size >= 0.22 && size < 0.64)) wallClues.push({ a: convert(a), b: convert(b), reason: "thick" });
   });
   if (!regions.length) throw new Error("No enclosed rooms found. Use a clean, cropped plan or configure a vision model.");
-  return validateImportedPlan({ format: "png", rooms: regions.map(({ boundary }) => ({ polygon: boundary.map(convert) })), doors: doorCandidates.map(convert), wallClues });
+  return validateImportedPlan({ format, rooms: regions.map(({ boundary }) => ({ polygon: boundary.map(convert) })), doors: doorCandidates.map(convert), wallClues });
 }

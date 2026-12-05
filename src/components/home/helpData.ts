@@ -245,7 +245,7 @@ export const HELP_FEATURES: readonly HelpFeatureItem[] = [
       ja: "販売図面PDFやDXFを取り込み、既知の壁長で実寸を校正。耐力壁の確認と方位（北向き）設定まで完了します。",
     },
     tags: [
-      { en: "DXF / PDF / PNG", "zh-Hans": "DXF/PDF", "zh-Hant": "DXF/PDF", ja: "DXF/PDF" },
+      { en: "JPG / PNG / PDF / DXF", "zh-Hans": "JPG/PNG/PDF/DXF", "zh-Hant": "JPG/PNG/PDF/DXF", ja: "JPG/PNG/PDF/DXF" },
       { en: "Scale Calibration", "zh-Hans": "比例尺标定", "zh-Hant": "比例尺標定", ja: "縮尺校正" },
       { en: "North Compass", "zh-Hans": "正北朝向", "zh-Hant": "正北朝向", ja: "方位設定" },
     ],

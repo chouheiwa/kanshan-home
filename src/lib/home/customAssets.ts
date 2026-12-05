@@ -2,6 +2,8 @@
 // Isomorphic pure TypeScript (safe for both client components and Next.js server routes — zero node:* imports).
 import type { CatalogItem, Floorplan } from "./types";
 
+import { normalizeImageMime } from "./imageFormats";
+
 export const MAX_TEXTURE_BYTES = 5 * 1024 * 1024; // 5 MB
 export const MAX_GLB_BYTES = 15 * 1024 * 1024; // 15 MB
 export const MAX_ASSETS_PER_DESIGN = 24;
@@ -186,7 +188,12 @@ export function validateTextureUpload(
   if (!detected) {
     return { ok: false, error: "Only valid JPEG, PNG, or WebP images are supported." };
   }
-  if (declaredMime && declaredMime !== "application/octet-stream" && !(ALLOWED_TEXTURE_MIMES as readonly string[]).includes(declaredMime)) {
+  const normalizedDeclared = declaredMime ? normalizeImageMime(declaredMime) : null;
+  if (
+    declaredMime &&
+    declaredMime.toLowerCase() !== "application/octet-stream" &&
+    (!normalizedDeclared || !(ALLOWED_TEXTURE_MIMES as readonly string[]).includes(normalizedDeclared))
+  ) {
     return { ok: false, error: `Unsupported image MIME type: ${declaredMime}.` };
   }
   if (!Number.isFinite(widthMm) || !Number.isFinite(heightMm) || widthMm < 50 || widthMm > 5000 || heightMm < 50 || heightMm > 5000) {

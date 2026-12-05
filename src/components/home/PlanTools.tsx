@@ -19,7 +19,14 @@ import {
   wallEndpoints,
   type Plan2DModel,
 } from "@/lib/home/plan2d/walls";
-import { captureRoomAtPoint, rgbaToGrayscale, type GrayscaleRaster } from "@/lib/home/takeoff/oneclick";
+import {
+  FLOORPLAN_UPLOAD_ACCEPT,
+  detectFloorplanFormat,
+  isRasterPlanFormat,
+  type RasterPlanFormat,
+} from "@/lib/home/imageFormats";
+import { prepareRasterPlanUpload, rasterFileToTakeoff } from "@/lib/home/clientImage";
+import { captureRoomAtPoint, type GrayscaleRaster } from "@/lib/home/takeoff/oneclick";
 import { openPdfInBrowser, type BrowserPdfHandle, type RenderedPdfPage } from "@/lib/home/takeoff/pdfIngest";
 import {
   appendDimensionCheck,
@@ -62,11 +69,38 @@ import { ExportPlanButtons } from "./ExportActions";
 
 const copy = {
   upload: ["Import floor plan", "匯入戶型圖", "間取り図を取り込む", "导入户型图"],
-  file: ["Drawing (PDF, PNG, DXF, DWG · PDF up to 15 MB)", "圖紙（PDF、PNG、DXF、DWG；PDF 最多 15 MB）", "図面（PDF・PNG・DXF・DWG、PDFは最大15 MB）", "图纸（PDF、PNG、DXF、DWG；PDF 最多 15 MB）"],
+  file: [
+    "Drawing (JPG, JPEG, PNG, WebP, PDF, DXF, DWG · PDF up to 15 MB)",
+    "圖紙（JPG、JPEG、PNG、WebP、PDF、DXF、DWG；PDF 最多 15 MB）",
+    "図面（JPG・JPEG・PNG・WebP・PDF・DXF・DWG、PDFは最大15 MB）",
+    "图纸（JPG、JPEG、PNG、WebP、PDF、DXF、DWG；PDF 最多 15 MB）",
+  ],
   width: ["Actual plan width (m)", "圖上戶型嘅實際闊度（米）", "間取り全体の実際の幅（m）", "户型的实际宽度（米）"],
   widthFt: ["Actual plan width (ft)", "圖上戶型嘅實際闊度（呎）", "間取り全体の実際の幅（ft）", "户型的实际宽度（英尺）"],
-  scale: ["PDF opens an interactive page picker & one-click room capture. PNG needs a width; CAD uses drawing units.", "PDF 支援選頁、兩點校準同單擊識房。PNG 要填實際闊度，CAD 用圖紙單位。", "PDFはページ選択・2点縮尺校正・ワンクリック部屋取得に対応。PNGは幅が必要、CADは図面単位を使用します。", "PDF 支持选页、两点校准与一键识房。PNG 需要填写实际宽度，CAD 使用图纸单位。"],
-  vision: ["If a vision model is configured, the PNG is sent to that service for recognition.", "如果已設定視覺模型，PNG 會交俾該服務識別。", "画像認識モデルが設定されている場合、PNGはそのサービスに送信されます。", "如果已配置视觉模型，PNG 会发送给该服务识别。"],
+  scale: [
+    "JPG / JPEG / PNG / WebP images support auto-recognition or one-click room capture (oversized photos are auto-compressed). PDF opens a page picker; CAD uses drawing units.",
+    "JPG / JPEG / PNG / WebP 圖片支援自動識別同一鍵識房（大圖會自動等比壓縮）。PDF 支援選頁，CAD 用圖紙單位。",
+    "JPG・JPEG・PNG・WebP画像は自動認識・ワンクリック部屋取得に対応（高解像度画像は自動圧縮）。PDFはページ選択、CADは図面単位を使用します。",
+    "JPG / JPEG / PNG / WebP 图片支持自动识别与一键识房（大图会自动等比压缩）。PDF 支持选页，CAD 使用图纸单位。",
+  ],
+  vision: [
+    "If a vision model is configured, the image (JPG / PNG / WebP) is sent to that service for recognition.",
+    "如果已設定視覺模型，圖片（JPG / PNG / WebP）會交俾該服務識別。",
+    "画像認識モデルが設定されている場合、画像（JPG / PNG / WebP）はそのサービスに送信されます。",
+    "如果已配置视觉模型，图片（JPG / PNG / WebP）会发送给该服务识别。",
+  ],
+  unsupportedFile: [
+    "Unsupported file format. Please choose a JPG, JPEG, PNG, WebP, PDF, DXF, or DWG file.",
+    "不支援該檔案格式，請選擇 JPG、JPEG、PNG、WebP、PDF、DXF 或 DWG 檔案。",
+    "未対応のファイル形式です。JPG・JPEG・PNG・WebP・PDF・DXF・DWG を選択してください。",
+    "不支持该文件格式，请选择 JPG、JPEG、PNG、WebP、PDF、DXF 或 DWG 文件。",
+  ],
+  dropOrChoose: [
+    "Drag & drop a JPG / PNG / WebP / PDF / DXF file here, or choose one below.",
+    "可將 JPG / PNG / WebP / PDF / DXF 拖到此處，或在下方選擇檔案。",
+    "JPG・PNG・WebP・PDF・DXF をここにドロップするか、下から選択してください。",
+    "支持将 JPG / PNG / WebP / PDF / DXF 拖到此处，或在下方选择文件。",
+  ],
   recognize: ["Recognize drawing", "識別圖紙", "図面を認識", "识别图纸"],
   recognizing: ["Recognizing…", "識別緊…", "認識中…", "正在识别…"],
   openInteractive: ["Open one-click capture", "開啟單擊識房", "ワンクリック取得を開く", "打开一键识房"],
@@ -530,41 +564,28 @@ type CapturedRoomDraft = {
   areaM2: number;
 };
 
-async function pngFileToRaster(file: File): Promise<{ dataUrl: string; raster: GrayscaleRaster; width: number; height: number }> {
-  const dataUrl = await new Promise<string>((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => resolve(String(reader.result));
-    reader.onerror = () => reject(new Error("Could not read PNG file."));
-    reader.readAsDataURL(file);
-  });
-  const img = await new Promise<HTMLImageElement>((resolve, reject) => {
-    const el = new Image();
-    el.onload = () => resolve(el);
-    el.onerror = () => reject(new Error("Could not decode PNG image."));
-    el.src = dataUrl;
-  });
-  const scale = Math.min(1, 1800 / Math.max(img.naturalWidth, img.naturalHeight, 1));
-  const width = Math.max(1, Math.round(img.naturalWidth * scale));
-  const height = Math.max(1, Math.round(img.naturalHeight * scale));
-  const canvas = document.createElement("canvas");
-  canvas.width = width;
-  canvas.height = height;
-  const ctx = canvas.getContext("2d", { willReadFrequently: true });
-  if (!ctx) throw new Error("Canvas 2D context unavailable.");
-  ctx.fillStyle = "#ffffff";
-  ctx.fillRect(0, 0, width, height);
-  ctx.drawImage(img, 0, 0, width, height);
-  const rgba = ctx.getImageData(0, 0, width, height).data;
-  return { dataUrl, raster: rgbaToGrayscale(rgba, width, height), width, height };
-}
-
-export function FloorplanImport({ lang, onClose, onSave, units = "metric" }: { lang: Lang; onClose: () => void; onSave: (plan: ImportedFloorplan) => Promise<boolean>; units?: Units }) {
+export function FloorplanImport({
+  lang,
+  onClose,
+  onSave,
+  units = "metric",
+  initialFile = null,
+}: {
+  lang: Lang;
+  onClose: () => void;
+  onSave: (plan: ImportedFloorplan) => Promise<boolean>;
+  units?: Units;
+  initialFile?: File | null;
+}) {
   const t = translate(lang);
   const [plan, setPlan] = useState<ImportedFloorplan | null>(null);
   const [fileName, setFileName] = useState("");
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
+  const [selectedPreviewUrl, setSelectedPreviewUrl] = useState("");
   const [sourceImage, setSourceImage] = useState("");
+  const [dragOver, setDragOver] = useState(false);
   useEffect(() => () => { if (sourceImage && sourceImage.startsWith("blob:")) URL.revokeObjectURL(sourceImage); }, [sourceImage]);
+  useEffect(() => () => { if (selectedPreviewUrl && selectedPreviewUrl.startsWith("blob:")) URL.revokeObjectURL(selectedPreviewUrl); }, [selectedPreviewUrl]);
 
   const [busy, setBusy] = useState(false);
   const { handleAuthRequired } = useAuth();
@@ -577,7 +598,7 @@ export function FloorplanImport({ lang, onClose, onSave, units = "metric" }: { l
   // PDF multi-page + interactive takeoff state
   const pdfHandleRef = useRef<BrowserPdfHandle | null>(null);
   const [pdfThumbs, setPdfThumbs] = useState<Array<{ pageNumber: number; url: string; scaleLabel?: string }>>([]);
-  const [activeSheet, setActiveSheet] = useState<(RenderedPdfPage & { sourceFormat: "pdf" | "png" }) | null>(null);
+  const [activeSheet, setActiveSheet] = useState<(RenderedPdfPage & { sourceFormat: "pdf" | RasterPlanFormat; uploadFormat: RasterPlanFormat }) | null>(null);
   const [takeoffStep, setTakeoffStep] = useState<"calibrate" | "check" | "capture">("calibrate");
   const [pickPts, setPickPts] = useState<PxPoint[]>([]);
   const [knownLenInput, setKnownLenInput] = useState(units === "imperial" ? "12" : "4");
@@ -591,11 +612,13 @@ export function FloorplanImport({ lang, onClose, onSave, units = "metric" }: { l
     pdfHandleRef.current = null;
   }, []);
 
-  const format = fileName.split(".").pop()?.toLowerCase();
+  const format = selectedFile ? detectFloorplanFormat(selectedFile) : null;
+  const isRaster = isRasterPlanFormat(format);
 
   function resetAll() {
     setPlan(null);
     setSourceImage("");
+    setSelectedPreviewUrl("");
     setError("");
     setEditDoors(false);
     setEdit2dMode(false);
@@ -614,7 +637,7 @@ export function FloorplanImport({ lang, onClose, onSave, units = "metric" }: { l
     setError("");
     try {
       const rendered = await handle.renderPage(pageNumber);
-      setActiveSheet({ ...rendered, sourceFormat: "pdf" });
+      setActiveSheet({ ...rendered, sourceFormat: "pdf", uploadFormat: "png" });
       setPickPts([]);
       setCapturedRooms([]);
       if (rendered.detectedScale) {
@@ -639,11 +662,25 @@ export function FloorplanImport({ lang, onClose, onSave, units = "metric" }: { l
 
   async function handleFileSelect(file: File | null) {
     resetAll();
+    if (!file) {
+      setSelectedFile(null);
+      setFileName("");
+      return;
+    }
+    const detected = detectFloorplanFormat(file);
+    if (!detected) {
+      setSelectedFile(null);
+      setFileName("");
+      setError(t("unsupportedFile"));
+      return;
+    }
     setSelectedFile(file);
-    setFileName(file?.name ?? "");
-    if (!file) return;
-    const ext = file.name.split(".").pop()?.toLowerCase();
-    if (ext !== "pdf") return;
+    setFileName(file.name);
+    if (isRasterPlanFormat(detected)) {
+      setSelectedPreviewUrl(URL.createObjectURL(file));
+      return;
+    }
+    if (detected !== "pdf") return;
 
     setBusy(true);
     setError("");
@@ -667,23 +704,31 @@ export function FloorplanImport({ lang, onClose, onSave, units = "metric" }: { l
     }
   }
 
-  async function openPngInteractive() {
+  useEffect(() => {
+    if (initialFile) {
+      void handleFileSelect(initialFile);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [initialFile]);
+
+  async function openRasterInteractive() {
     if (!selectedFile) return;
     setBusy(true);
     setError("");
     try {
-      const { dataUrl, raster, width, height } = await pngFileToRaster(selectedFile);
+      const sheet = await rasterFileToTakeoff(selectedFile);
       setActiveSheet({
         pageNumber: 1,
-        width,
-        height,
+        width: sheet.width,
+        height: sheet.height,
         dpi: 150,
         scale: 1,
-        dataUrl,
-        raster,
-        pngBlob: selectedFile,
+        dataUrl: sheet.dataUrl,
+        raster: sheet.raster,
+        pngBlob: sheet.uploadBlob,
         detectedScale: null,
-        sourceFormat: "png",
+        sourceFormat: sheet.sourceFormat,
+        uploadFormat: sheet.uploadFormat,
       });
       setTakeoffStep("calibrate");
     } catch (e) {
@@ -695,20 +740,35 @@ export function FloorplanImport({ lang, onClose, onSave, units = "metric" }: { l
 
   async function recognize(form: HTMLFormElement) {
     const data = new FormData(form);
-    const file = data.get("plan");
-    if (!(file instanceof File) || !file.size || !format) return;
-    if (format === "pdf") {
+    const formFile = data.get("plan");
+    const file = selectedFile ?? (formFile instanceof File && formFile.size ? formFile : null);
+    if (!file || !file.size) return;
+    const detected = detectFloorplanFormat(file);
+    if (!detected) {
+      setError(t("unsupportedFile"));
+      return;
+    }
+    if (detected === "pdf") {
       await handleFileSelect(file);
       return;
     }
     setBusy(true);
     setError("");
+    let preparedPreviewUrl = "";
     try {
-      const query = new URLSearchParams({ format });
+      let uploadBlob: Blob = file;
+      let uploadFormat: string = detected;
+      if (isRasterPlanFormat(detected)) {
+        const prepared = await prepareRasterPlanUpload(file);
+        uploadBlob = prepared.blob;
+        uploadFormat = prepared.format;
+        preparedPreviewUrl = prepared.previewUrl;
+      }
+      const query = new URLSearchParams({ format: uploadFormat });
       const width = String(data.get("width") ?? "").trim();
       // 英制用户填英尺，接口按米收
       if (width) query.set("width", units === "imperial" ? String(Math.round(metresFromBig(Number(width), "imperial") * 1000) / 1000) : width);
-      const res = await fetch(`/api/floorplan/import?${query}`, { method: "POST", headers: { "Content-Type": "application/octet-stream" }, body: file });
+      const res = await fetch(`/api/floorplan/import?${query}`, { method: "POST", headers: { "Content-Type": "application/octet-stream" }, body: uploadBlob });
       const body = await res.json().catch(() => ({}));
       if (
         handleAuthRequired(res, body, {
@@ -718,14 +778,19 @@ export function FloorplanImport({ lang, onClose, onSave, units = "metric" }: { l
           },
         })
       ) {
+        if (preparedPreviewUrl) URL.revokeObjectURL(preparedPreviewUrl);
         return;
       }
       if (!res.ok) throw new Error(body.error);
       setPlan(body);
-      setSourceImage(format === "png" ? URL.createObjectURL(file) : "");
+      setSourceImage(isRasterPlanFormat(detected) ? preparedPreviewUrl : "");
       setConfirmed(false);
-    } catch (e) { setError((e as Error).message); }
-    finally { setBusy(false); }
+    } catch (e) {
+      if (preparedPreviewUrl) URL.revokeObjectURL(preparedPreviewUrl);
+      setError((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
   }
 
   function handleTakeoffClick(event: MouseEvent<SVGSVGElement>) {
@@ -804,7 +869,7 @@ export function FloorplanImport({ lang, onClose, onSave, units = "metric" }: { l
     try {
       const cal = calibration ?? calibrateFromPageWidth(activeSheet.width, 10, { pageNumber: activeSheet.pageNumber, dpi: activeSheet.dpi });
       const widthM = Math.max(1, Math.min(60, Math.round(activeSheet.width * cal.metresPerPixel * 100) / 100));
-      const query = new URLSearchParams({ format: "png", width: String(widthM) });
+      const query = new URLSearchParams({ format: activeSheet.uploadFormat, width: String(widthM) });
       const res = await fetch(`/api/floorplan/import?${query}`, {
         method: "POST",
         headers: { "Content-Type": "application/octet-stream" },
@@ -896,18 +961,37 @@ export function FloorplanImport({ lang, onClose, onSave, units = "metric" }: { l
   return (
     <Modal title={t("upload")} onClose={busy ? () => {} : onClose} closeLabel={t("close")}>
       {!plan && !activeSheet && pdfThumbs.length === 0 ? (
-        <form className="plan-upload" onSubmit={(e) => { e.preventDefault(); void recognize(e.currentTarget); }}>
-          <label>{t("file")}<input name="plan" type="file" accept=".pdf,.png,.dxf,.dwg" required disabled={busy} onChange={(e) => void handleFileSelect(e.target.files?.[0] ?? null)} /></label>
+        <form
+          className={`plan-upload${dragOver ? " over" : ""}`}
+          onDragOver={(e) => { e.preventDefault(); if (!busy) setDragOver(true); }}
+          onDragLeave={() => setDragOver(false)}
+          onDrop={(e) => {
+            e.preventDefault();
+            setDragOver(false);
+            if (busy) return;
+            void handleFileSelect(e.dataTransfer.files?.[0] ?? null);
+          }}
+          onSubmit={(e) => { e.preventDefault(); void recognize(e.currentTarget); }}
+        >
+          <p className="muted small" style={{ margin: 0 }}>{t("dropOrChoose")}</p>
+          <label>{t("file")}<input name="plan" type="file" accept={FLOORPLAN_UPLOAD_ACCEPT} required={!selectedFile} disabled={busy} onChange={(e) => void handleFileSelect(e.target.files?.[0] ?? null)} /></label>
+          {selectedPreviewUrl && (
+            <div className="plan-selected-preview" data-testid="plan-upload-preview">
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img className="plan-original" src={selectedPreviewUrl} alt={fileName || t("original")} style={{ maxHeight: 220, objectFit: "contain" }} />
+              {fileName && <small className="muted">{fileName}</small>}
+            </div>
+          )}
           {format !== "pdf" && (
-            <label>{t(units === "imperial" ? "widthFt" : "width")}<input name="width" type="number" min={units === "imperial" ? 3 : 1} max={units === "imperial" ? 200 : 60} step="any" required={format === "png"} disabled={busy} /></label>
+            <label>{t(units === "imperial" ? "widthFt" : "width")}<input name="width" type="number" min={units === "imperial" ? 3 : 1} max={units === "imperial" ? 200 : 60} step="any" required={isRaster} disabled={busy} /></label>
           )}
           <p>{t("scale")}</p>
-          {format === "png" && <p>{t("vision")}</p>}
+          {isRaster && <p>{t("vision")}</p>}
           {busy && format === "pdf" && <p>{t("loadingPdf")}</p>}
           <div className="plan-toolbar">
             {format !== "pdf" && <button className="btn primary" disabled={busy}>{t(busy ? "recognizing" : "recognize")}</button>}
-            {format === "png" && selectedFile && (
-              <button type="button" className="btn" disabled={busy} onClick={() => void openPngInteractive()}>
+            {isRaster && selectedFile && (
+              <button type="button" className="btn" disabled={busy} onClick={() => void openRasterInteractive()}>
                 {t("openInteractive")}
               </button>
             )}

@@ -176,7 +176,7 @@ export const T = {
   homeName: { en: "Home name", "zh-Hans": "房屋名称", "zh-Hant": "房屋名稱", ja: "住まいの名前" },
   homeNamePh: { en: "e.g. Toa Payoh flat", "zh-Hans": "例如：大巴窑 组屋", "zh-Hant": "例如：大巴窰 組屋", ja: "例：トアパヨの部屋" },
   dropPlan: { en: "Import your floor plan", "zh-Hans": "导入你的户型图", "zh-Hant": "匯入你嘅戶型圖", ja: "間取り図を取り込む" },
-  dropPlanHint: { en: "PDF · PNG · DXF · DWG, up to 5 MB", "zh-Hans": "PDF · PNG · DXF · DWG，最多 5 MB", "zh-Hant": "PDF · PNG · DXF · DWG，最多 5 MB", ja: "PDF・PNG・DXF・DWG、最大5 MB" },
+  dropPlanHint: { en: "JPG / JPEG / PNG / WebP · PDF · DXF · DWG", "zh-Hans": "JPG / JPEG / PNG / WebP · PDF · DXF · DWG", "zh-Hant": "JPG / JPEG / PNG / WebP · PDF · DXF · DWG", ja: "JPG / JPEG / PNG / WebP・PDF・DXF・DWG" },
   imported: { en: "Imported", "zh-Hans": "已导入", "zh-Hant": "已匯入", ja: "取り込み済み" },
   estateTitle: { en: "Got a BTO / condo in our list?", "zh-Hans": "你的楼盘在列表里吗？", "zh-Hant": "你個屋苑喺列表入面嗎？", ja: "物件がリストにありますか？" },
   estateHint: {
@@ -652,7 +652,7 @@ export const T = {
     ja: "図面解析・内装積算・オーダー収納・照明解析から施工図出力まで一貫対応。",
   },
   cap1Title: { en: "PDF / 2D Smart Floorplan", "zh-Hans": "PDF / 2D 智能户型", "zh-Hant": "PDF / 2D 智能戶型", ja: "PDF / 2D スマート間取り" },
-  cap1Desc: { en: "Import PDF, PNG or DXF plans, calibrate scale and audit load-bearing walls.", "zh-Hans": "支持 PDF / PNG / DXF 导入、比例尺标定、2D 墙体编辑与拆改核验。", "zh-Hant": "支援 PDF / PNG / DXF 匯入、比例尺標定、2D 牆體編輯與拆改核驗。", ja: "PDF・PNG・DXFを取り込み、縮尺校正と壁構成の編集を高速化。" },
+  cap1Desc: { en: "Import JPG, JPEG, PNG, WebP, PDF or DXF plans, calibrate scale and audit load-bearing walls.", "zh-Hans": "支持 JPG / JPEG / PNG / WebP / PDF / DXF 导入、比例尺标定、2D 墙体编辑与拆改核验。", "zh-Hant": "支援 JPG / JPEG / PNG / WebP / PDF / DXF 匯入、比例尺標定、2D 牆體編輯與拆改核驗。", ja: "JPG・JPEG・PNG・WebP・PDF・DXFを取り込み、縮尺校正と壁構成の編集を高速化。" },
   cap2Title: { en: "Precision Tiling & Ceilings", "zh-Hans": "精细排砖与顶墙造型", "zh-Hant": "精細排磚與頂牆造型", ja: "精密タイル割付・天井壁" },
   cap2Desc: { en: "Whole-home tile layout, offcut reuse BOM, cove ceilings & feature walls.", "zh-Hans": "全屋通铺排砖算料、余料复用省砖、吊顶灯槽与背景墙立面联动。", "zh-Hant": "全屋通鋪排磚算料、餘料復用慳磚、假天花燈槽與背景牆立面聯動。", ja: "端材再利用を含むタイル積算、間接照明天井とアクセント壁を連動設計。" },
   cap3Title: { en: "Parametric Custom Cabinets", "zh-Hans": "参数化全屋定制柜", "zh-Hant": "參數化全屋訂造櫃", ja: "パラメトリック造作収納" },

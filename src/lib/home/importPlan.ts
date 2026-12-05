@@ -100,8 +100,11 @@ function intersects(a: Pt, b: Pt, c: Pt, d: Pt): boolean {
 
 export function validateImportedPlan(input: unknown): ImportedFloorplan {
   const raw = object(input);
-  const format = raw.format;
-  if (format !== "png" && format !== "dxf" && format !== "dwg" && format !== "pdf") throw new Error("Unknown floor-plan format.");
+  const rawFormat = typeof raw.format === "string" ? raw.format.trim().toLowerCase() : "";
+  const format = rawFormat === "jpeg" || rawFormat === "jfif" ? "jpg" : rawFormat;
+  if (format !== "png" && format !== "jpg" && format !== "webp" && format !== "dxf" && format !== "dwg" && format !== "pdf") {
+    throw new Error("Unknown floor-plan format.");
+  }
   if (!Array.isArray(raw.rooms) || !raw.rooms.length || raw.rooms.length > 36) throw new Error("No usable room outlines (maximum 36 rooms).");
   const rooms = raw.rooms.map((value, i): Room => {
     const room = object(value);

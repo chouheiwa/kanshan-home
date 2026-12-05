@@ -507,6 +507,8 @@ input[type="range"], input[type="checkbox"], input[type="radio"] { accent-color:
 .btn-pill.danger-btn:hover { filter: brightness(0.92); }
 .stop-btn { color: var(--risk); border-color: var(--risk); }
 .plan-upload, .plan-review { display: grid; gap: 10px; }
+.plan-upload.over { outline: 2px dashed var(--accent, #2563eb); outline-offset: 6px; border-radius: 10px; }
+.plan-selected-preview { display: grid; gap: 4px; padding: 8px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); text-align: center; }
 .plan-upload label { display: grid; gap: 3px; }
 .plan-upload .btn, .plan-review .btn { justify-self: start; }
 .plan-dialog select, .plan-dialog input:not([type="checkbox"]), .plan-finish select, .panorama-toolbar select, .utility-editor select {

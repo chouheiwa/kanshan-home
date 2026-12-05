@@ -3,6 +3,7 @@ import { requireUserSession } from "@/lib/auth";
 import { LIMITS, clientKey, limited } from "@/lib/rateLimit";
 import { loadDesign, updateDesign } from "@/lib/home/store";
 import { NoVisionModel, parseRenoImage, parseRenoQuote, reviewForDesign } from "@/lib/home/renoQuoteParse";
+import { normalizeImageDataUrl } from "@/lib/home/imageFormats";
 import { object } from "@/lib/home/importPlan";
 import { BodyTooLarge, readBody } from "@/lib/requestBody";
 import { assertDesignAccess } from "@/lib/session";
@@ -32,14 +33,15 @@ export async function POST(req: Request, ctx: { params: Promise<{ id: string }> 
   try {
     const body = object(JSON.parse((await readBody(req, 6 * 1024 * 1024)).toString("utf8")));
     if (typeof body.image === "string") {
-      if (!/^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/.test(body.image)) throw new Error();
-      image = body.image;
+      const normalized = normalizeImageDataUrl(body.image);
+      if (!normalized) throw new Error();
+      image = normalized;
     } else {
       if (typeof body.text !== "string" || !body.text.trim() || body.text.length > 12000) throw new Error();
       text = body.text.trim();
     }
   } catch (e) {
-    return Response.json({ error: "Paste the quotation text (up to 12,000 characters) or attach a PNG / JPEG screenshot (up to 5 MB)." }, { status: e instanceof BodyTooLarge ? 413 : 400 });
+    return Response.json({ error: "Paste the quotation text (up to 12,000 characters) or attach a JPG / JPEG / PNG / WebP screenshot (up to 5 MB)." }, { status: e instanceof BodyTooLarge ? 413 : 400 });
   }
   if (!(await loadDesign(id))) return Response.json({ error: "not found" }, { status: 404 });
   let quote;

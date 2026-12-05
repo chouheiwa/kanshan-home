@@ -7,13 +7,13 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import * as THREE from "three";
 import {
   MAX_GLB_BYTES,
-  MAX_TEXTURE_BYTES,
   customAssetUrl,
   validateGlbBinary,
   type CustomAssetsState,
   type CustomGlbAsset,
   type CustomTextureAsset,
 } from "@/lib/home/customAssets";
+import { RASTER_IMAGE_ACCEPT, detectImageFormatFromFile } from "@/lib/home/imageFormats";
 import { tr } from "@/lib/home/electric/labels";
 import type { Design, Floorplan, I18n, Lang } from "@/lib/home/types";
 import { useAuth } from "@/components/auth/AuthProvider";
@@ -29,7 +29,7 @@ const L = {
   ),
   tabTexture: tr("Showroom Texture Cropper", "展厅贴图裁剪", "展廳貼圖裁剪", "テクスチャ切り抜き"),
   tabGlb: tr("3D Model (.glb)", "上传 .glb 3D 模型", "上傳 .glb 3D 模型", ".glb 3Dモデル"),
-  dropTexture: tr("Choose a JPEG / PNG / WebP photo of tile, wood, or stone (max 5 MB)", "选择门店实拍瓷砖 / 地板 / 岩板照片（JPEG/PNG/WebP，≤ 5 MB）", "選擇門市實拍瓷磚 / 地板 / 岩板照片（JPEG/PNG/WebP，≤ 5 MB）", "タイル・床材の写真を選択（JPEG/PNG/WebP・最大5MB）"),
+  dropTexture: tr("Choose a JPG / JPEG / PNG / WebP photo of tile, wood, or stone", "选择门店实拍瓷砖 / 地板 / 岩板照片（JPG / JPEG / PNG / WebP）", "選擇門市實拍瓷磚 / 地板 / 岩板照片（JPG / JPEG / PNG / WebP）", "タイル・床材の写真を選択（JPG・JPEG・PNG・WebP）"),
   dropGlb: tr("Choose a binary glTF 2.0 (.glb) 3D model (max 15 MB)", "选择二进制 glTF 2.0 (.glb) 3D 模型（≤ 15 MB）", "選擇二進位 glTF 2.0 (.glb) 3D 模型（≤ 15 MB）", "バイナリ glTF 2.0 (.glb) ファイルを選択（最大15MB）"),
   cropHint: tr("Drag inside box to pan · drag corner handle to resize repeat region", "拖动选框移动裁剪区 · 拖动右下角手柄调整重复区域", "拖動選框移動裁剪區 · 拖動右下角手柄調整重複區域", "枠内ドラッグで移動・右下ハンドルでサイズ調整"),
   livePreview: tr("Live seamless 3×3 tiled preview", "实时 3×3 无缝平铺预览", "即時 3×3 無縫平鋪預覽", "リアルタイム 3×3 シームレスプレビュー"),
@@ -225,12 +225,12 @@ export function AssetUploadModal(props: Props) {
   const handleTextureFile = (file: File | undefined) => {
     setError("");
     if (!file) return;
-    if (file.size > MAX_TEXTURE_BYTES) {
-      setError(`Image exceeds ${Math.round(MAX_TEXTURE_BYTES / (1024 * 1024))} MB limit.`);
+    if (file.size > 20 * 1024 * 1024) {
+      setError("Image exceeds 20 MB limit.");
       return;
     }
-    if (!/^image\/(jpeg|png|webp)$/i.test(file.type)) {
-      setError("Please choose a JPEG, PNG, or WebP image.");
+    if (!detectImageFormatFromFile(file)) {
+      setError("Please choose a JPG, JPEG, PNG, or WebP image.");
       return;
     }
     setTexName((cur) => cur || file.name.replace(/\.[^.]+$/, "").slice(0, 48));
@@ -532,7 +532,7 @@ export function AssetUploadModal(props: Props) {
             <label className="drop-zone asset-drop">
               <input
                 type="file"
-                accept="image/jpeg,image/png,image/webp"
+                accept={RASTER_IMAGE_ACCEPT}
                 disabled={locked || busy}
                 data-testid="texture-file-input"
                 onChange={(e) => handleTextureFile(e.target.files?.[0])}

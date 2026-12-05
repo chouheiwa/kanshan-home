@@ -13,6 +13,8 @@ import {
   type AiRenderStyle,
 } from "@/lib/home/aiRender";
 import type { CatalogItem, Design, Floorplan, Lang, Room } from "@/lib/home/types";
+import { prepareImageDataUrl } from "@/lib/home/clientImage";
+import { RASTER_IMAGE_ACCEPT, detectImageFormatFromFile } from "@/lib/home/imageFormats";
 import { useAuth } from "@/components/auth/AuthProvider";
 import { T } from "./i18n";
 
@@ -133,28 +135,10 @@ function buildSampleRawRoomDataUrl(): string {
 }
 
 function readFileAsScaledDataUrl(file: File, maxDim = 1024): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onerror = () => reject(new Error("Failed to read file"));
-    reader.onload = () => {
-      const img = new Image();
-      img.onerror = () => reject(new Error("Invalid image file"));
-      img.onload = () => {
-        const scale = Math.min(1, maxDim / Math.max(img.width, img.height));
-        const w = Math.max(1, Math.round(img.width * scale));
-        const h = Math.max(1, Math.round(img.height * scale));
-        const canvas = document.createElement("canvas");
-        canvas.width = w;
-        canvas.height = h;
-        const ctx = canvas.getContext("2d");
-        if (!ctx) return reject(new Error("Canvas unavailable"));
-        ctx.drawImage(img, 0, 0, w, h);
-        resolve(canvas.toDataURL("image/png"));
-      };
-      img.src = String(reader.result);
-    };
-    reader.readAsDataURL(file);
-  });
+  if (!detectImageFormatFromFile(file)) {
+    return Promise.reject(new Error("Only JPG, JPEG, PNG, or WebP images are supported."));
+  }
+  return prepareImageDataUrl(file, { maxDim, maxBytes: 4.5 * 1024 * 1024, preferMime: "image/jpeg" });
 }
 
 export function AiRenderPanel(props: {
@@ -826,7 +810,7 @@ export function AiRenderPanel(props: {
               <input
                 ref={fileInputRef}
                 type="file"
-                accept="image/png,image/jpeg,image/webp"
+                accept={RASTER_IMAGE_ACCEPT}
                 className="sr-only"
                 onChange={handleUploadRawPhoto}
               />

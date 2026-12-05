@@ -53,14 +53,15 @@ export type ProviderRenderOutput = {
   elapsedMs: number;
 };
 
-const DATA_URL_RE = /^data:image\/(png|jpeg|jpg|webp);base64,([A-Za-z0-9+/=\s]+)$/i;
+const DATA_URL_RE = /^data:image\/(png|jpeg|jpg|pjpeg|webp);base64,([A-Za-z0-9+/=\s]+)$/i;
 
 export function decodeImageDataUrl(dataUrl: string, maxBytes = 6_000_000): { mime: string; buffer: Buffer } | null {
   const m = DATA_URL_RE.exec(dataUrl.trim());
   if (!m) return null;
   const raw = Buffer.from(m[2].replace(/\s+/g, ""), "base64");
   if (!raw.length || raw.byteLength > maxBytes) return null;
-  return { mime: `image/${m[1].toLowerCase() === "jpg" ? "jpeg" : m[1].toLowerCase()}`, buffer: raw };
+  const sub = m[1].toLowerCase();
+  return { mime: `image/${sub === "jpg" || sub === "pjpeg" ? "jpeg" : sub}`, buffer: raw };
 }
 
 function clampByte(n: number): number {

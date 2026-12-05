@@ -11,6 +11,8 @@ import type { MepBom } from "@/lib/home/mepBom";
 import { CAT_LABEL, SAMPLE_CARPENTRY_QUOTE, SAMPLE_CN_RENO_QUOTE, SAMPLE_FULL_TRADE_QUOTE, SAMPLE_RENO_QUOTE, reviewRenoQuote, type RenoQuote } from "@/lib/home/renoQuote";
 import { ceilingWallPlan } from "@/lib/home/ceilingWall"; // Stage 5
 import { tilingPlan } from "@/lib/home/tiling";
+import { prepareImageDataUrl } from "@/lib/home/clientImage";
+import { RASTER_IMAGE_ACCEPT, detectImageFormatFromFile } from "@/lib/home/imageFormats";
 import type { Design, Floorplan, I18n, Lang } from "@/lib/home/types";
 import { useAuth } from "@/components/auth/AuthProvider";
 import { PanelHeader, SegmentedTabs } from "./PanelPrimitives";
@@ -116,10 +118,13 @@ export function RenoQuoteCard({ design, plan, fp, lang, locked, mepBom }: { desi
 
   function upload(file?: File) {
     if (!file) return;
-    if (file.size > 5 * 1024 * 1024) return setError(t(C.tooBig));
-    const reader = new FileReader();
-    reader.onload = () => typeof reader.result === "string" && void send({ image: reader.result });
-    reader.readAsDataURL(file);
+    if (!detectImageFormatFromFile(file)) {
+      return setError("JPG / JPEG / PNG / WebP only");
+    }
+    setError("");
+    void prepareImageDataUrl(file, { maxDim: 2048, maxBytes: 4.5 * 1024 * 1024 })
+      .then((url) => send({ image: url }))
+      .catch((e) => setError((e as Error).message || t(C.tooBig)));
   }
 
   async function remove(id: string) {
@@ -185,7 +190,7 @@ export function RenoQuoteCard({ design, plan, fp, lang, locked, mepBom }: { desi
         )}
         <label className={`btn-pill ghost ${locked || busy ? "disabled" : ""}`}>
           {t(C.upload)}
-          <input type="file" accept="image/png,image/jpeg,image/webp" hidden disabled={locked || busy} onChange={(e) => { upload(e.target.files?.[0]); e.target.value = ""; }} />
+          <input type="file" accept={RASTER_IMAGE_ACCEPT} hidden disabled={locked || busy} onChange={(e) => { upload(e.target.files?.[0]); e.target.value = ""; }} />
         </label>
         <button type="button" className="btn-pill primary" disabled={locked || busy || !text.trim()} onClick={() => void send({ text })}>{busy ? t(C.checking) : t(C.check)}</button>
       </div>

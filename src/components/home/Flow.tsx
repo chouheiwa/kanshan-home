@@ -15,6 +15,8 @@ import type { QuoteReview } from "@/lib/home/quotes";
 import type { MatchReport, SetReport } from "@/lib/home/match";
 import type { FactoryQuote } from "@/lib/home/types";
 import { FactoryReview } from "./FactoryReview";
+import { prepareImageDataUrl } from "@/lib/home/clientImage";
+import { RASTER_IMAGE_ACCEPT, detectImageFormatFromFile } from "@/lib/home/imageFormats";
 import { fmtDims, fmtVolume, unitsOf } from "@/lib/home/units";
 import { useAuth } from "@/components/auth/AuthProvider";
 import { gloss } from "./Gloss";
@@ -498,12 +500,11 @@ export function SimilarCard({ st, market, t, locked, onState }: Props) {
   const [res, setRes] = useState<MatchReport | null>(null);
   function readFile(f?: File) {
     if (!f) return;
-    if (!/^image\/(png|jpeg|webp)$/.test(f.type)) return setError("PNG / JPEG / WebP only");
-    if (f.size > 4 * 1024 * 1024) return setError("Max 4 MB");
+    if (!detectImageFormatFromFile(f)) return setError("JPG / JPEG / PNG / WebP only");
     setError("");
-    const reader = new FileReader();
-    reader.onload = () => setImage(String(reader.result));
-    reader.readAsDataURL(f);
+    void prepareImageDataUrl(f, { maxDim: 1600, maxBytes: 3.5 * 1024 * 1024 })
+      .then((url) => setImage(url))
+      .catch((e) => setError((e as Error).message || "Could not decode image"));
   }
   async function find() {
     setBusy(true);
@@ -573,7 +574,7 @@ export function SimilarCard({ st, market, t, locked, onState }: Props) {
           ) : (
             <span>📷 {t("dropImageHint")}</span>
           )}
-          <input type="file" accept="image/png,image/jpeg,image/webp" hidden onChange={(e) => readFile(e.target.files?.[0])} />
+          <input type="file" accept={RASTER_IMAGE_ACCEPT} hidden onChange={(e) => readFile(e.target.files?.[0])} />
         </label>
         <textarea rows={2} maxLength={2000} value={text} onChange={(e) => setText(e.target.value)} placeholder={t("similarPh")} aria-label={t("similar")} />
         <div className="similar-row">

@@ -62,11 +62,11 @@ const EL = {
   villaGalleryTitle: tr("Multi-Story Villa & Japan Ikkodate Templates", "多层别墅与日本一户建样板库", "多層別墅與日本一戶建樣板庫", "多層ヴィラ・日本一戸建てテンプレート"),
   villaGalleryHint: tr("1-click loads all storeys, staircases, double-height voids, exterior features & zero-clipping furniture.", "一键载入全屋多层户型、楼梯、挑空中庭、庭院外立面与零穿模家具定制柜。", "一鍵載入全屋多層戶型、樓梯、挑空中庭、庭院外立面與零穿模傢俬訂造櫃。", "ワンクリックで全階間取り・階段・吹き抜け・外構・家具配置を一括生成します。"),
   perFloorTitle: tr("Per-Floor Custom Floorplan Upload", "逐层上传自定义户型图", "逐層上傳自訂戶型圖", "階別カスタム間取り図アップロード"),
-  perFloorHint: tr("Upload separate floorplan images / PDF / DXF drawings for B1, 1F, 2F, 3F and set each floor's ceiling height.", "可为 B1 / 1F / 2F / 3F 分别上传独立平面图（图片 / PDF / DXF）并设置每层层高。", "可為 B1 / 1F / 2F / 3F 分別上傳獨立平面圖（圖片 / PDF / DXF）並設定每層樓高。", "B1・1F・2F・3Fごとに別々の間取り図（画像・PDF・DXF）と天井高を設定できます。"),
+  perFloorHint: tr("Upload separate floorplan drawings (JPG / JPEG / PNG / WebP / PDF / DXF) for B1, 1F, 2F, 3F and set each floor's ceiling height.", "可为 B1 / 1F / 2F / 3F 分别上传独立平面图（JPG / JPEG / PNG / WebP / PDF / DXF）并设置每层层高。", "可為 B1 / 1F / 2F / 3F 分別上傳獨立平面圖（JPG / JPEG / PNG / WebP / PDF / DXF）並設定每層樓高。", "B1・1F・2F・3Fごとに別々の間取り図（JPG・JPEG・PNG・WebP・PDF・DXF）と天井高を設定できます。"),
   addFloor: tr("+ Add Floor", "+ 新增楼层", "+ 新增樓層", "+ 階を追加"),
   addBasement: tr("+ Add B1", "+ 添加地下室 B1", "+ 添加地庫 B1", "+ 地下 B1 追加"),
   ceilingH: tr("Ceiling height (m)", "本层层高（米）", "本層樓高（米）", "天井高（m）"),
-  uploadThisFloor: tr("Upload floorplan for this floor", "上传本层户型图（图 / PDF / DXF）", "上傳本層戶型圖（圖 / PDF / DXF）", "この階の間取り図をアップロード"),
+  uploadThisFloor: tr("Upload floorplan for this floor (JPG / PNG / WebP / PDF / DXF)", "上传本层户型图（JPG / PNG / WebP / PDF / DXF）", "上傳本層戶型圖（JPG / PNG / WebP / PDF / DXF）", "この階の間取り図をアップロード（JPG・PNG・WebP・PDF・DXF）"),
   replaceThisFloor: tr("Replace floorplan", "重新上传本层图纸", "重新上傳本層圖紙", "この階の図面を差し替え"),
   uploadedOk: tr("Uploaded", "已识别", "已識別", "取込済"),
   notUploadedYet: tr("Not uploaded yet", "待上传", "待上傳", "未登録"),
@@ -206,6 +206,7 @@ export default function NewHome() {
   const [choice, setChoice] = useState<Choice>({ kind: "sample", id: "sg-hdb-4rm" });
   const [preview, setPreview] = useState<Floorplan | null>(null);
   const [importOpen, setImportOpen] = useState(false);
+  const [importInitialFile, setImportInitialFile] = useState<File | null>(null);
   const [name, setName] = useState("");
   const [market, setMarket] = useState("SG");
   const [renovationStatus, setRenovationStatus] = useState<RenovationStatus>("rough");
@@ -386,7 +387,7 @@ export default function NewHome() {
     setError("");
     try {
       const useCustomMultiFloor = isMultiStory && villaSourceMode === "custom_floors";
-      const groundDraft = customFloors.find((f) => f.levelIndex === 0) ?? customFloors.find((f) => f.plan);
+      const groundDraft = customFloors.find((f) => f.levelIndex === 0 && f.plan) ?? customFloors.find((f) => f.plan);
       const customLevels = useCustomMultiFloor ? buildCustomLevelsPayload(buildingType, customFloors) : undefined;
       const effectiveImported = useCustomMultiFloor
         ? groundDraft?.plan
@@ -476,16 +477,18 @@ export default function NewHome() {
   return (
     <div className="page">
       {importOpen && (
-        <FloorplanImport lang={lang} units={units} onClose={() => { setImportOpen(false); setImportTargetLevel(null); }} onSave={async (plan) => {
+        <FloorplanImport lang={lang} units={units} initialFile={importInitialFile} onClose={() => { setImportOpen(false); setImportTargetLevel(null); setImportInitialFile(null); }} onSave={async (plan) => {
           if (importTargetLevel !== null) {
             setCustomFloors((prev) =>
               prev.map((f) => (f.levelIndex === importTargetLevel ? { ...f, plan, fileName: plan.name[lang] || plan.source } : f)),
             );
             setImportTargetLevel(null);
+            setImportInitialFile(null);
             setImportOpen(false);
             return true;
           }
           setChoice({ kind: "import", plan });
+          setImportInitialFile(null);
           setImportOpen(false);
           return true;
         }} />
@@ -665,8 +668,17 @@ export default function NewHome() {
                             type="button"
                             className={`drop-zone per-floor-drop${activeDraftFloor.plan ? " done" : ""}`}
                             data-testid={`floor-upload-btn-${activeDraftFloor.levelIndex}`}
+                            onDragOver={(e) => { e.preventDefault(); }}
+                            onDrop={(e) => {
+                              e.preventDefault();
+                              const dropped = e.dataTransfer.files?.[0] ?? null;
+                              setImportTargetLevel(activeDraftFloor.levelIndex);
+                              setImportInitialFile(dropped);
+                              setImportOpen(true);
+                            }}
                             onClick={() => {
                               setImportTargetLevel(activeDraftFloor.levelIndex);
+                              setImportInitialFile(null);
                               setImportOpen(true);
                             }}
                           >
@@ -823,7 +835,25 @@ export default function NewHome() {
                     )}
                   </div>
                 )}
-                <button type="button" className={`drop-zone ${choice.kind === "import" ? "done" : ""}`} onClick={() => { setEstateId(null); setImportOpen(true); }}>
+                <button
+                  type="button"
+                  className={`drop-zone ${choice.kind === "import" ? "done" : ""}`}
+                  data-testid="newhome-upload-plan-btn"
+                  onDragOver={(e) => { e.preventDefault(); }}
+                  onDrop={(e) => {
+                    e.preventDefault();
+                    setEstateId(null);
+                    setImportTargetLevel(null);
+                    setImportInitialFile(e.dataTransfer.files?.[0] ?? null);
+                    setImportOpen(true);
+                  }}
+                  onClick={() => {
+                    setEstateId(null);
+                    setImportTargetLevel(null);
+                    setImportInitialFile(null);
+                    setImportOpen(true);
+                  }}
+                >
                   <span className="drop-icon"><Icon name="upload" size={26} /></span>
                   <span>
                     <b>{choice.kind === "import" ? `${t("imported")} · ${choice.plan.name[lang]}` : t("dropPlan")}</b>

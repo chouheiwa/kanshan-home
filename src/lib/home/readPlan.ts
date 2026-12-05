@@ -5,13 +5,19 @@ import path from "node:path";
 import { promisify } from "node:util";
 import sharp from "sharp";
 import { parseDxf } from "./cad";
+import {
+  detectRasterFormatFromBytes,
+  isRasterPlanFormat,
+  normalizePlanFormatParam,
+  type RasterPlanFormat,
+} from "./imageFormats";
 import { object, validateImportedPlan } from "./importPlan";
 import { planFromRaster } from "./rasterPlan";
 import type { ImportedFloorplan } from "./types";
 
-export const MAX_PLAN_BYTES = 5 * 1024 * 1024;
+export const MAX_PLAN_BYTES = 10 * 1024 * 1024;
 
-async function recognizeVision(image: Buffer, aspect: number, widthMetres: number) {
+async function recognizeVision(image: Buffer, aspect: number, widthMetres: number, format: RasterPlanFormat) {
   const base = process.env.FLOORPLAN_VISION_BASE_URL?.replace(/\/+$/, "");
   if (!base || !process.env.FLOORPLAN_VISION_MODEL) return null;
   const res = await fetch(`${base}/chat/completions`, {
@@ -49,7 +55,7 @@ async function recognizeVision(image: Buffer, aspect: number, widthMetres: numbe
   const x0 = Math.min(...xs), z0 = Math.min(...zs), scale = widthMetres / (Math.max(...xs) - x0);
   const metric = ({ x, z }: ReturnType<typeof normalized>) => ({ x: (x - x0) * scale, z: (z - z0) * scale * aspect });
   return validateImportedPlan({
-    format: "png",
+    format,
     rooms: polygons.map((r) => ({ ...r, polygon: r.polygon.map(metric) })),
     doors: Array.isArray(raw.doors) ? raw.doors.slice(0, 72).map((p) => metric(normalized(p))) : [],
     wallClues: Array.isArray(raw.wallClues) ? raw.wallClues.slice(0, 140).map((value) => {
@@ -59,8 +65,10 @@ async function recognizeVision(image: Buffer, aspect: number, widthMetres: numbe
   });
 }
 
-export async function readUploadedPlan(bytes: Buffer, format: string, widthMetres?: number): Promise<ImportedFloorplan> {
-  if (!bytes.length || bytes.length > MAX_PLAN_BYTES) throw new Error("Upload a file under 5 MB.");
+export async function readUploadedPlan(bytes: Buffer, rawFormat: string, widthMetres?: number): Promise<ImportedFloorplan> {
+  if (!bytes.length || bytes.length > MAX_PLAN_BYTES) throw new Error("Upload a file under 10 MB.");
+  const format = normalizePlanFormatParam(rawFormat);
+  if (!format) throw new Error("Upload a JPG, JPEG, PNG, WebP, ASCII DXF, or DWG file.");
   if (format === "dxf") return parseDxf(bytes.toString("utf8"), widthMetres);
   if (format === "dwg") {
     if (!/^AC10\d{2}$/.test(bytes.subarray(0, 6).toString("ascii"))) throw new Error("Invalid DWG file.");
@@ -71,7 +79,7 @@ export async function readUploadedPlan(bytes: Buffer, format: string, widthMetre
       try {
         await promisify(execFile)(process.env.DWG2DXF_BIN || "dwg2dxf", ["-o", output, input], { cwd: dir, timeout: 20_000, maxBuffer: 128 * 1024, env: { PATH: process.env.PATH ?? "", NODE_ENV: process.env.NODE_ENV } });
       } catch (e) {
-        if ((e as NodeJS.ErrnoException).code === "ENOENT") throw new Error("DWG conversion is unavailable on this server. Export an ASCII DXF or PNG.");
+        if ((e as NodeJS.ErrnoException).code === "ENOENT") throw new Error("DWG conversion is unavailable on this server. Export an ASCII DXF, JPG, or PNG.");
         throw new Error("DWG conversion failed. Export a 2D ASCII DXF from your CAD editor.");
       }
       if ((await stat(output)).size > 12 * 1024 * 1024) throw new Error("Converted CAD drawing is too large.");
@@ -80,18 +88,21 @@ export async function readUploadedPlan(bytes: Buffer, format: string, widthMetre
       await rm(dir, { recursive: true, force: true });
     }
   }
-  if (format !== "png" || bytes.subarray(0, 8).toString("hex") !== "89504e470d0a1a0a") throw new Error("Upload a PNG, ASCII DXF, or DWG file.");
-  if (!widthMetres) throw new Error("Enter the actual plan width in metres for a PNG.");
-  const image = sharp(bytes, { limitInputPixels: 25_000_000 }).flatten({ background: "#ffffff" });
+  if (!isRasterPlanFormat(format)) throw new Error("Upload a JPG, JPEG, PNG, WebP, ASCII DXF, or DWG file.");
+  const detected = detectRasterFormatFromBytes(bytes);
+  if (!detected) throw new Error("Upload a valid JPG, JPEG, PNG, WebP, ASCII DXF, or DWG file.");
+  if (!widthMetres) throw new Error("Enter the actual plan width in metres for an image floor plan.");
+  // .rotate() automatically normalizes EXIF Orientation on phone-captured JPEGs before resizing/tracing.
+  const image = sharp(bytes, { limitInputPixels: 40_000_000 }).rotate().flatten({ background: "#ffffff" });
   if (process.env.FLOORPLAN_VISION_BASE_URL && process.env.FLOORPLAN_VISION_MODEL) {
     try {
       const { data, info } = await image.clone().resize(1600, 1600, { fit: "inside", withoutEnlargement: true }).png().toBuffer({ resolveWithObject: true });
-      const recognized = await recognizeVision(data, info.height / info.width, widthMetres);
+      const recognized = await recognizeVision(data, info.height / info.width, widthMetres, detected);
       if (recognized) return recognized;
     } catch {
       // Clean drawings can still be traced locally when vision is unavailable.
     }
   }
   const { data, info } = await image.resize(720, 720, { fit: "inside", withoutEnlargement: true }).greyscale().raw().toBuffer({ resolveWithObject: true });
-  return planFromRaster({ pixels: data, width: info.width, height: info.height }, widthMetres);
+  return planFromRaster({ pixels: data, width: info.width, height: info.height }, widthMetres, detected);
 }

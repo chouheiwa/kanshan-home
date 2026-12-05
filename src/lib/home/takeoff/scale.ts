@@ -35,7 +35,7 @@ export type DimensionCheck = {
 export type ScaleProvenance = {
   calibration: ScaleCalibration;
   checks: DimensionCheck[];
-  sourceFormat: "pdf" | "png" | "dxf" | "dwg";
+  sourceFormat: "pdf" | "png" | "jpg" | "webp" | "dxf" | "dwg";
   sourceName?: string;
   pageNumber?: number;
   verified: boolean;
@@ -286,9 +286,11 @@ export function sanitizeScaleProvenance(raw: unknown): ScaleProvenance | undefin
   if (!Number.isFinite(mpp) || mpp <= 0 || mpp > 1) return undefined;
   const methods: CalibrationMethod[] = ["two_point", "page_width", "ratio_label", "cad_units"];
   const method = methods.includes(cal.method as CalibrationMethod) ? (cal.method as CalibrationMethod) : "two_point";
-  const formats: ScaleProvenance["sourceFormat"][] = ["pdf", "png", "dxf", "dwg"];
-  const sourceFormat = formats.includes(obj.sourceFormat as ScaleProvenance["sourceFormat"])
-    ? (obj.sourceFormat as ScaleProvenance["sourceFormat"])
+  const formats: ScaleProvenance["sourceFormat"][] = ["pdf", "png", "jpg", "webp", "dxf", "dwg"];
+  const rawFormat = typeof obj.sourceFormat === "string" ? obj.sourceFormat.toLowerCase() : "";
+  const normalizedFormat = rawFormat === "jpeg" || rawFormat === "jfif" ? "jpg" : rawFormat;
+  const sourceFormat = formats.includes(normalizedFormat as ScaleProvenance["sourceFormat"])
+    ? (normalizedFormat as ScaleProvenance["sourceFormat"])
     : "pdf";
 
   const calibration: ScaleCalibration = {
