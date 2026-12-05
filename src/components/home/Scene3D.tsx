@@ -89,6 +89,12 @@ import {
   type WalkSpawnRequest,
   type WalkTelemetry,
 } from "./FirstPersonController";
+import { computeInteriorPhotoCamera, hasMeaningfulPixels } from "@/lib/home/aiRender";
+
+export type RoomSnapshotCaptureFn = (
+  roomId?: string,
+  opts?: { width?: number; height?: number },
+) => string | null;
 
 const WALL_T = 0.12;
 const CUTAWAY_H = 1.08; // Stage 2: Low-Wall Cutaway / Dollhouse view height (m)
@@ -166,6 +172,9 @@ type Props = {
   walkVirtualPadRef?: React.MutableRefObject<VirtualPadState>;
   walkWakeCanvasRef?: React.MutableRefObject<(() => void) | null>;
   onWalkTelemetry?: (telemetry: WalkTelemetry) => void;
+  // On-demand synchronous interior 3D snapshot capture for AI Render Studio
+  photoCaptureMode?: boolean;
+  captureRef?: React.MutableRefObject<RoomSnapshotCaptureFn | null>;
 };
 
 function Scene3DInner(props: Props) {
@@ -379,8 +388,8 @@ function Scene3DInner(props: Props) {
     const cam = photoCamera(panoramaRoom, activePl, activeFp.rooms.map((room) => room.polygon), furniture, furniture, activeFp.doors);
     return { ...cam, pos: [cam.pos[0], 1.55, cam.pos[2]] as const };
   }, [catalog, activeRendered, panoramaRoom]);
-  /** Interior eye-level view: true for both 720° panorama and First-Person Walkthrough (full ceilings + opaque walls). */
-  const eye = Boolean(panoEye || isWalk);
+  /** Interior eye-level view: true for 720° panorama, First-Person Walk, and AI Render interior capture (full ceilings + opaque walls). */
+  const eye = Boolean(panoEye || isWalk || props.photoCaptureMode);
   const mepConflicts = useMemo(() => {
     if (!props.mep) return [];
     return detectMepFurnitureConflicts(
@@ -417,7 +426,15 @@ function Scene3DInner(props: Props) {
         props.onSelectPlacement?.(null);
       }}
     >
-      <DemandSync trigger={[fp, placements, finishes, props.tiling, props.cabinets, props.cabinetDoorsOpen, props.ceilingWall, props.lighting, props.openings, props.levels, props.renovation, props.customAssets, props.selection, props.north, top, props.cutaway, props.highlight, props.xray, props.mep, props.mepVisibleSystems, props.highlightedCircuitId, props.highlightedRunId, wallH, props.focusRooms, panoramaRoom, isWalk, props.walkSpawnRequest, orbiting, dragging, viewMode, activeLevelIndex, props.demoActive, props.demoStepKey, props.demoAnimation, props.fengshui, props.showFengshuiOverlay, props.activeFengshuiFindingId, props.showWifiHeatmap, props.cameraFocus, props.selectedPlacementId, props.furnitureFit]} />
+      <DemandSync trigger={[fp, placements, finishes, props.tiling, props.cabinets, props.cabinetDoorsOpen, props.ceilingWall, props.lighting, props.openings, props.levels, props.renovation, props.customAssets, props.selection, props.north, top, props.cutaway, props.highlight, props.xray, props.mep, props.mepVisibleSystems, props.highlightedCircuitId, props.highlightedRunId, wallH, props.focusRooms, panoramaRoom, isWalk, props.photoCaptureMode, props.walkSpawnRequest, orbiting, dragging, viewMode, activeLevelIndex, props.demoActive, props.demoStepKey, props.demoAnimation, props.fengshui, props.showFengshuiOverlay, props.activeFengshuiFindingId, props.showWifiHeatmap, props.cameraFocus, props.selectedPlacementId, props.furnitureFit]} />
+      <RoomSnapshotBridge
+        captureRef={props.captureRef}
+        floorplan={activeRendered.fp}
+        placements={activeRendered.placements}
+        catalog={catalog}
+        levelOffsetY={activeRendered.offsetY}
+        wallH={activeRendered.wallH}
+      />
       <color attach="background" args={[skyPalette.backgroundHex]} />
       {/* Stage 9: Outdoor Horizon & Sky Environment Dome driven by LightingSettings hour/mood */}
       <OutdoorSkyDome center={[cx, 0, cz]} radius={Math.max(54, effectiveSpan * 4.8)} palette={skyPalette} />
@@ -882,6 +899,171 @@ function DemandSync({ trigger }: { trigger: unknown[] }) {
   useEffect(() => {
     invalidate();
   }, [invalidate, trigger]);
+  return null;
+}
+
+/**
+ * Synchronous on-demand interior 3D snapshot capturer.
+ * Without enabling `preserveDrawingBuffer` permanently (preserving 60fps performance),
+ * temporarily renders from an architectural interior camera with ACESFilmicToneMapping,
+ * extracts a crisp PNG data URL in the exact same frame, and restores the live camera with zero UI jump.
+ */
+function RoomSnapshotBridge({
+  captureRef,
+  floorplan,
+  placements,
+  catalog,
+  levelOffsetY,
+  wallH,
+}: {
+  captureRef?: React.MutableRefObject<RoomSnapshotCaptureFn | null>;
+  floorplan: Floorplan;
+  placements: Placement[];
+  catalog: Map<string, CatalogItem>;
+  levelOffsetY: number;
+  wallH: number;
+}) {
+  const { gl, scene, camera, invalidate } = useThree();
+  const stateRef = useRef({ floorplan, placements, catalog, levelOffsetY, wallH });
+  stateRef.current = { floorplan, placements, catalog, levelOffsetY, wallH };
+
+  useEffect(() => {
+    if (!captureRef) return;
+    const capture: RoomSnapshotCaptureFn = (roomId, opts) => {
+      try {
+        const ctx = gl.getContext();
+        if (!ctx || ctx.isContextLost()) return null;
+
+        const targetW = Math.min(1344, Math.max(320, Math.round(opts?.width ?? 1280)));
+        const targetH = Math.min(832, Math.max(200, Math.round(opts?.height ?? 800)));
+
+        const cur = stateRef.current;
+        const camSpec = computeInteriorPhotoCamera({
+          floorplan: cur.floorplan,
+          roomId,
+          placements: cur.placements,
+          catalog: cur.catalog,
+          levelOffsetY: cur.levelOffsetY,
+          ceilingH: cur.wallH,
+        });
+
+        const captureCam = new THREE.PerspectiveCamera(
+          camSpec?.fov ?? 64,
+          targetW / targetH,
+          0.05,
+          220,
+        );
+        if (camSpec && !camSpec.fallbackToCurrentView) {
+          captureCam.position.set(...camSpec.pos);
+          captureCam.lookAt(...camSpec.target);
+        } else {
+          captureCam.position.copy(camera.position);
+          captureCam.quaternion.copy(camera.quaternion);
+          if (camera instanceof THREE.PerspectiveCamera) {
+            captureCam.fov = camera.fov;
+          }
+        }
+        captureCam.aspect = targetW / targetH;
+        captureCam.updateProjectionMatrix();
+        captureCam.updateMatrixWorld(true);
+
+        // Temporarily guarantee solid opaque walls (in case capture fires before Wall useFrame/layout settles)
+        const savedWalls: Array<{
+          mat: THREE.MeshStandardMaterial;
+          opacity: number;
+          transparent: boolean;
+          depthWrite: boolean;
+        }> = [];
+        scene.traverse((obj) => {
+          if (!obj.userData?.wallGroup) return;
+          obj.traverse((child) => {
+            const mesh = child as THREE.Mesh;
+            if (!mesh.isMesh || !mesh.material || child.userData?.glass) return;
+            const mat = mesh.material as THREE.MeshStandardMaterial;
+            if (mat.opacity < 0.99 || mat.transparent) {
+              savedWalls.push({
+                mat,
+                opacity: mat.opacity,
+                transparent: mat.transparent,
+                depthWrite: mat.depthWrite,
+              });
+              mat.opacity = 1;
+              mat.transparent = false;
+              mat.depthWrite = true;
+              mat.needsUpdate = true;
+            }
+          });
+        });
+
+        const prevSize = new THREE.Vector2();
+        gl.getSize(prevSize);
+        const prevDpr = gl.getPixelRatio();
+        const prevToneMapping = gl.toneMapping;
+        const prevExposure = gl.toneMappingExposure;
+        const prevTarget = gl.getRenderTarget();
+        const prevAutoClear = gl.autoClear;
+
+        let dataUrl: string | null = null;
+        try {
+          gl.setRenderTarget(null);
+          gl.autoClear = true;
+          gl.setPixelRatio(1);
+          gl.setSize(targetW, targetH, false);
+          gl.toneMapping = THREE.ACESFilmicToneMapping;
+          gl.toneMappingExposure = 1.04;
+          gl.clear(true, true, true);
+          gl.render(scene, captureCam);
+
+          // Fast synchronous pixel sanity verification (64x40 downsampled check) before PNG encoding
+          let valid = true;
+          if (typeof document !== "undefined") {
+            const probe = document.createElement("canvas");
+            probe.width = 64;
+            probe.height = 40;
+            const pctx = probe.getContext("2d");
+            if (pctx) {
+              pctx.drawImage(gl.domElement, 0, 0, 64, 40);
+              valid = hasMeaningfulPixels(pctx.getImageData(0, 0, 64, 40).data);
+            }
+          }
+          if (valid) {
+            const encoded = gl.domElement.toDataURL("image/png");
+            if (encoded && encoded.startsWith("data:image/png;base64,") && encoded.length > 256) {
+              dataUrl = encoded;
+            }
+          }
+        } finally {
+          for (const s of savedWalls) {
+            s.mat.opacity = s.opacity;
+            s.mat.transparent = s.transparent;
+            s.mat.depthWrite = s.depthWrite;
+            s.mat.needsUpdate = true;
+          }
+          gl.toneMapping = prevToneMapping;
+          gl.toneMappingExposure = prevExposure;
+          gl.autoClear = prevAutoClear;
+          gl.setPixelRatio(prevDpr);
+          if (prevSize.x > 0 && prevSize.y > 0) {
+            gl.setSize(prevSize.x, prevSize.y, false);
+          }
+          gl.setRenderTarget(prevTarget);
+          gl.render(scene, camera);
+          invalidate();
+        }
+        return dataUrl;
+      } catch {
+        return null;
+      }
+    };
+
+    captureRef.current = capture;
+    return () => {
+      if (captureRef.current === capture) {
+        captureRef.current = null;
+      }
+    };
+  }, [captureRef, gl, scene, camera, invalidate]);
+
   return null;
 }
 
@@ -1837,6 +2019,27 @@ function Wall({
   const groupRef = useRef<THREE.Group>(null);
   const opacityRef = useRef(1);
 
+  useLayoutEffect(() => {
+    if (!solid || xray || !groupRef.current) return;
+    opacityRef.current = 1;
+    groupRef.current.traverse((obj) => {
+      const m = obj as THREE.Mesh;
+      if (!m.isMesh || !m.material) return;
+      const mat = m.material as THREE.MeshStandardMaterial;
+      if (obj.userData.glass) {
+        mat.opacity = 0.28;
+      } else {
+        mat.opacity = 1;
+        if (mat.transparent) {
+          mat.transparent = false;
+          mat.needsUpdate = true;
+        }
+        mat.depthWrite = true;
+      }
+      if (obj.userData.wallPanel) m.castShadow = true;
+    });
+  }, [solid, xray]);
+
   useFrame(({ camera, invalidate }) => {
     if (!groupRef.current) return;
     const vx = camera.position.x - w.mid.x;
@@ -1869,7 +2072,7 @@ function Wall({
   });
 
   return (
-    <group ref={groupRef} position={[w.mid.x, 0, w.mid.z]} rotation={[0, -w.ang, 0]}>
+    <group ref={groupRef} userData={{ wallGroup: true }} position={[w.mid.x, 0, w.mid.z]} rotation={[0, -w.ang, 0]}>
       {w.panels.map((p, idx) => (
         <group key={`p-${idx}`}>
           <mesh

@@ -6,8 +6,33 @@ import sharp from "sharp";
 import { getStylePreset } from "./prompts";
 import type { AiRenderKind, AiRenderMode, AiRenderStyle, StudioGradeParams } from "./types";
 
-const MAX_DIM = 1024;
-const CLOUD_TIMEOUT_MS = 18_000;
+const MAX_DIM = 1344;
+export const DEFAULT_CLOUD_TIMEOUT_MS = 65_000;
+export const DEFAULT_AI_RENDER_SIZE = "1344x832";
+const MAX_REMOTE_IMAGE_BYTES = 16_000_000;
+
+export function getCloudTimeoutMs(): number {
+  const raw = process.env.AI_RENDER_TIMEOUT_MS?.trim();
+  if (!raw) return DEFAULT_CLOUD_TIMEOUT_MS;
+  const parsed = Number.parseInt(raw, 10);
+  if (!Number.isFinite(parsed) || parsed < 1_000) return DEFAULT_CLOUD_TIMEOUT_MS;
+  return Math.min(300_000, parsed);
+}
+
+export function getCloudRenderSize(): { sizeStr: string; width: number; height: number } {
+  const raw = process.env.AI_RENDER_SIZE?.trim() || DEFAULT_AI_RENDER_SIZE;
+  const m = /^(\d{3,4})x(\d{3,4})$/i.exec(raw);
+  if (!m) {
+    return { sizeStr: DEFAULT_AI_RENDER_SIZE, width: 1344, height: 832 };
+  }
+  const width = Math.min(2048, Math.max(256, Number.parseInt(m[1], 10)));
+  const height = Math.min(2048, Math.max(256, Number.parseInt(m[2], 10)));
+  return { sizeStr: `${width}x${height}`, width, height };
+}
+
+export function getCloudModelName(): string {
+  return process.env.AI_RENDER_MODEL?.trim() || "gpt-image-1";
+}
 
 export type ProviderRenderInput = {
   kind: AiRenderKind;
@@ -30,7 +55,7 @@ export type ProviderRenderOutput = {
 
 const DATA_URL_RE = /^data:image\/(png|jpeg|jpg|webp);base64,([A-Za-z0-9+/=\s]+)$/i;
 
-export function decodeImageDataUrl(dataUrl: string, maxBytes = 4_000_000): { mime: string; buffer: Buffer } | null {
+export function decodeImageDataUrl(dataUrl: string, maxBytes = 6_000_000): { mime: string; buffer: Buffer } | null {
   const m = DATA_URL_RE.exec(dataUrl.trim());
   if (!m) return null;
   const raw = Buffer.from(m[2].replace(/\s+/g, ""), "base64");
@@ -253,9 +278,33 @@ export async function renderStudioPreview(input: ProviderRenderInput): Promise<P
   };
 }
 
+async function fetchRemoteImageAsPng(urlStr: string, timeoutMs: number): Promise<Buffer | null> {
+  let parsed: URL;
+  try {
+    parsed = new URL(urlStr);
+  } catch {
+    return null;
+  }
+  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+    return null;
+  }
+  const imgRes = await fetch(parsed.toString(), {
+    method: "GET",
+    signal: AbortSignal.timeout(Math.min(30_000, Math.max(3_000, timeoutMs))),
+  });
+  if (!imgRes.ok) return null;
+  const contentLen = Number.parseInt(imgRes.headers.get("content-length") ?? "0", 10);
+  if (Number.isFinite(contentLen) && contentLen > MAX_REMOTE_IMAGE_BYTES) return null;
+  const arr = await imgRes.arrayBuffer();
+  if (!arr.byteLength || arr.byteLength > MAX_REMOTE_IMAGE_BYTES) return null;
+  return sharp(Buffer.from(arr)).png({ compressionLevel: 6 }).toBuffer();
+}
+
 /**
  * Optional cloud OpenAI-compatible Image Edit/Generate adapter.
  * Activated ONLY when AI_RENDER_API_KEY is configured in environment variables.
+ * Supports both `data[0].b64_json` and `data[0].url` upstream payloads, landscape 1344x832 framing,
+ * and configurable 65s timeout for Colab GPU / RealVisXL+ControlNet inference.
  * Safely falls back to Architectural Studio Preview if the upstream call errors or times out.
  */
 export async function renderWithProvider(input: ProviderRenderInput): Promise<ProviderRenderOutput> {
@@ -265,28 +314,42 @@ export async function renderWithProvider(input: ProviderRenderInput): Promise<Pr
   }
 
   const baseUrl = (process.env.AI_RENDER_BASE_URL?.trim() || "https://api.openai.com/v1").replace(/\/+$/, "");
-  const model = process.env.AI_RENDER_MODEL?.trim() || "gpt-image-1";
+  const model = getCloudModelName();
+  const timeoutMs = getCloudTimeoutMs();
+  const { sizeStr, width: targetW, height: targetH } = getCloudRenderSize();
   const t0 = Date.now();
 
   try {
     const decoded = decodeImageDataUrl(input.sourceDataUrl);
     if (!decoded) return renderStudioPreview(input);
 
-    const pngSrc = await sharp(decoded.buffer)
-      .resize({ width: MAX_DIM, height: MAX_DIM, fit: "inside", withoutEnlargement: true })
-      .png()
-      .toBuffer();
+    // Keep crisp architectural landscape framing up to target size (<= 1344px) instead of squashing to square
+    const preprocessMaxW = Math.min(MAX_DIM, targetW);
+    const preprocessMaxH = Math.min(MAX_DIM, targetH);
+    const { data: pngSrc, info: srcInfo } = await sharp(decoded.buffer)
+      .rotate()
+      .resize({
+        width: preprocessMaxW,
+        height: preprocessMaxH,
+        fit: "inside",
+        withoutEnlargement: true,
+      })
+      .png({ compressionLevel: 6 })
+      .toBuffer({ resolveWithObject: true });
 
     const form = new FormData();
     form.append("model", model);
     form.append("prompt", input.prompt.slice(0, 3800));
-    form.append("size", "1024x1024");
+    form.append("size", sizeStr);
     form.append("image", new Blob([new Uint8Array(pngSrc)], { type: "image/png" }), "source.png");
 
     if (input.maskDataUrl) {
-      const decodedMask = decodeImageDataUrl(input.maskDataUrl, 2_000_000);
+      const decodedMask = decodeImageDataUrl(input.maskDataUrl, 3_000_000);
       if (decodedMask) {
-        const pngMask = await sharp(decodedMask.buffer).png().toBuffer();
+        const pngMask = await sharp(decodedMask.buffer)
+          .resize(srcInfo.width, srcInfo.height, { fit: "fill" })
+          .png()
+          .toBuffer();
         form.append("mask", new Blob([new Uint8Array(pngMask)], { type: "image/png" }), "mask.png");
       }
     }
@@ -295,7 +358,7 @@ export async function renderWithProvider(input: ProviderRenderInput): Promise<Pr
       method: "POST",
       headers: { Authorization: `Bearer ${apiKey}` },
       body: form,
-      signal: AbortSignal.timeout(CLOUD_TIMEOUT_MS),
+      signal: AbortSignal.timeout(timeoutMs),
     });
 
     if (!res.ok) {
@@ -304,13 +367,31 @@ export async function renderWithProvider(input: ProviderRenderInput): Promise<Pr
 
     const json = (await res.json()) as { data?: Array<{ b64_json?: string; url?: string }> };
     const first = json.data?.[0];
+
     if (first?.b64_json) {
-      return {
-        mode: "cloud_ai",
-        afterDataUrl: `data:image/png;base64,${first.b64_json}`,
-        providerLabel: `Cloud AI (${model})`,
-        elapsedMs: Math.max(1, Date.now() - t0),
-      };
+      const cleanedB64 = first.b64_json.replace(/^data:image\/[a-z+.-]+;base64,/i, "").replace(/\s+/g, "");
+      const rawBuf = Buffer.from(cleanedB64, "base64");
+      if (rawBuf.byteLength > 0) {
+        const pngBuf = await sharp(rawBuf).png({ compressionLevel: 6 }).toBuffer();
+        return {
+          mode: "cloud_ai",
+          afterDataUrl: `data:image/png;base64,${pngBuf.toString("base64")}`,
+          providerLabel: `Cloud AI (${model})`,
+          elapsedMs: Math.max(1, Date.now() - t0),
+        };
+      }
+    }
+
+    if (first?.url) {
+      const pngBuf = await fetchRemoteImageAsPng(first.url, timeoutMs);
+      if (pngBuf && pngBuf.byteLength > 0) {
+        return {
+          mode: "cloud_ai",
+          afterDataUrl: `data:image/png;base64,${pngBuf.toString("base64")}`,
+          providerLabel: `Cloud AI (${model})`,
+          elapsedMs: Math.max(1, Date.now() - t0),
+        };
+      }
     }
 
     return renderStudioPreview(input);

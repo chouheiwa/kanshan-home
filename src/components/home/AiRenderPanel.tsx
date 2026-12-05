@@ -168,23 +168,30 @@ export function AiRenderPanel(props: {
   t: (k: keyof typeof T) => string;
   locked: boolean;
   initialCaptureDataUrl?: string | null;
+  onCaptureRoom3D?: (roomId?: string, opts?: { width?: number; height?: number }) => string | null;
 }) {
-  const { mode, design, fp, roomId, setRoomId, catalog, lang, t, locked, initialCaptureDataUrl } = props;
+  const { mode, design, fp, roomId, setRoomId, catalog, lang, t, locked, initialCaptureDataUrl, onCaptureRoom3D } = props;
   const { handleAuthRequired } = useAuth();
 
   // Shared controls
   const [style, setStyle] = useState<AiRenderStyle>("cream_wood");
   const [promptOverride, setPromptOverride] = useState("");
+  const [bypassCache, setBypassCache] = useState(false);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
   const [result, setResult] = useState<AiRenderResult | null>(null);
   const [wipePct, setWipePct] = useState(52);
+  const [compareView, setCompareView] = useState<"slider" | "side_by_side" | "after_only">("slider");
+  const [fullscreenOpen, setFullscreenOpen] = useState(false);
   const [showGuide, setShowGuide] = useState(false);
 
   // Fast-render source capture + interactive brush mask state
   const [sourceDataUrl, setSourceDataUrl] = useState<string>("");
   const [guideDataUrl, setGuideDataUrl] = useState<string>("");
   const [edgeDensity, setEdgeDensity] = useState<number>(0);
+  const [captureSource, setCaptureSource] = useState<"3d_live" | "2d_fallback">(
+    initialCaptureDataUrl ? "3d_live" : "2d_fallback",
+  );
   const [brushEnabled, setBrushEnabled] = useState(false);
   const [brushSize, setBrushSize] = useState(30);
   const [hasMaskStrokes, setHasMaskStrokes] = useState(false);
@@ -192,6 +199,8 @@ export function AiRenderPanel(props: {
   const drawingRef = useRef(false);
   const lastPtRef = useRef<{ x: number; y: number } | null>(null);
   const usedInitialCaptureRef = useRef(false);
+  const captureSeqRef = useRef(0);
+  const captureSourceRef = useRef<"3d_live" | "2d_fallback">(initialCaptureDataUrl ? "3d_live" : "2d_fallback");
 
   // Virtual staging state
   const [rawPhotoUrl, setRawPhotoUrl] = useState<string>("");
@@ -199,50 +208,123 @@ export function AiRenderPanel(props: {
   const [stagingAreaM2, setStagingAreaM2] = useState<number>(22);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
-  // Before/After wipe drag tracking
+  // Before/After wipe drag tracking (stage & fullscreen modal)
   const compareRef = useRef<HTMLDivElement | null>(null);
+  const modalCompareRef = useRef<HTMLDivElement | null>(null);
   const draggingWipeRef = useRef(false);
 
-  // Synthesize or reuse source guide image when room changes in fast_render mode
+  const applyDataUrlCapture = useCallback(
+    (dataUrl: string, source: "3d_live" | "2d_fallback") => {
+      const seq = ++captureSeqRef.current;
+      // Show image immediately to avoid any blank frame while Sobel guide extracts
+      setSourceDataUrl(dataUrl);
+      setCaptureSource(source);
+      captureSourceRef.current = source;
+
+      const img = new Image();
+      img.onload = () => {
+        if (seq !== captureSeqRef.current) return;
+        const maxW = 1344;
+        const scale = Math.min(1, maxW / Math.max(1, img.width));
+        const w = Math.max(1, Math.round(img.width * scale));
+        const h = Math.max(1, Math.round(img.height * scale));
+        const c = document.createElement("canvas");
+        c.width = w;
+        c.height = h;
+        const ctx = c.getContext("2d");
+        if (!ctx) return;
+        ctx.drawImage(img, 0, 0, w, h);
+        const extracted = extractGuideFromCanvas(c);
+        if (seq !== captureSeqRef.current) return;
+        setSourceDataUrl(extracted.beforeDataUrl);
+        setGuideDataUrl(extracted.guideDataUrl);
+        setEdgeDensity(extracted.edgeDensity);
+        setCaptureSource(source);
+        captureSourceRef.current = source;
+      };
+      img.src = dataUrl;
+    },
+    [],
+  );
+
+  // Capture live Three.js interior camera frame FIRST; only fall back to 2D architectural canvas when WebGL fails
   const refreshRoomCapture = useCallback(
-    (preferInitialCapture: boolean) => {
-      if (preferInitialCapture && initialCaptureDataUrl && !usedInitialCaptureRef.current) {
+    (opts?: { preferInitial?: boolean; targetRoomId?: string }) => {
+      const targetId = opts?.targetRoomId ?? roomId;
+      const live3d = onCaptureRoom3D?.(targetId, { width: 1280, height: 800 }) ?? null;
+      if (live3d) {
         usedInitialCaptureRef.current = true;
-        const img = new Image();
-        img.onload = () => {
-          const c = document.createElement("canvas");
-          c.width = img.width;
-          c.height = img.height;
-          const ctx = c.getContext("2d");
-          if (!ctx) return;
-          ctx.drawImage(img, 0, 0);
-          const extracted = extractGuideFromCanvas(c);
-          setSourceDataUrl(extracted.beforeDataUrl);
-          setGuideDataUrl(extracted.guideDataUrl);
-          setEdgeDensity(extracted.edgeDensity);
-        };
-        img.src = initialCaptureDataUrl;
-        return;
+        applyDataUrlCapture(live3d, "3d_live");
+        return true;
       }
 
-      const canvas = renderArchitecturalRoomCanvas(fp, design, roomId, catalog, 880, 540);
+      if (opts?.preferInitial && initialCaptureDataUrl && !usedInitialCaptureRef.current) {
+        usedInitialCaptureRef.current = true;
+        applyDataUrlCapture(initialCaptureDataUrl, "3d_live");
+        return true;
+      }
+
+      captureSeqRef.current += 1;
+      const canvas = renderArchitecturalRoomCanvas(fp, design, targetId, catalog, 1280, 800);
       const extracted = extractGuideFromCanvas(canvas);
       setSourceDataUrl(extracted.beforeDataUrl);
       setGuideDataUrl(extracted.guideDataUrl);
       setEdgeDensity(extracted.edgeDensity);
+      setCaptureSource("2d_fallback");
+      captureSourceRef.current = "2d_fallback";
+      return false;
     },
-    [fp, design, roomId, catalog, initialCaptureDataUrl],
+    [fp, design, roomId, catalog, initialCaptureDataUrl, onCaptureRoom3D, applyDataUrlCapture],
   );
 
   useEffect(() => {
     if (mode === "fast_render") {
-      refreshRoomCapture(!sourceDataUrl);
+      // Immediately seed view (uses pre-captured 3D frame or immediate live 3D frame)
+      const gotImmediate3D = refreshRoomCapture({ preferInitial: !usedInitialCaptureRef.current, targetRoomId: roomId });
+
+      // After Scene3D commits photoCaptureMode (ceilings + solid walls + interior lighting), recapture crisp interior frame
+      let cancelled = false;
+      let raf2 = 0;
+      const raf1 = requestAnimationFrame(() => {
+        raf2 = requestAnimationFrame(() => {
+          if (cancelled) return;
+          const refined = onCaptureRoom3D?.(roomId, { width: 1280, height: 800 }) ?? null;
+          if (refined) {
+            applyDataUrlCapture(refined, "3d_live");
+          }
+        });
+      });
+      // Safety retry once if Scene3D chunk was still hydrating on initial mount
+      const retryTimer = !gotImmediate3D
+        ? setTimeout(() => {
+            if (cancelled || captureSourceRef.current === "3d_live") return;
+            const delayed = onCaptureRoom3D?.(roomId, { width: 1280, height: 800 }) ?? null;
+            if (delayed) applyDataUrlCapture(delayed, "3d_live");
+          }, 500)
+        : null;
+
+      return () => {
+        cancelled = true;
+        cancelAnimationFrame(raf1);
+        if (raf2) cancelAnimationFrame(raf2);
+        if (retryTimer) clearTimeout(retryTimer);
+      };
     } else if (!rawPhotoUrl) {
       // Preload a clean bare-room sample so user sees instant before-state (and can upload their own photo anytime)
       setRawPhotoUrl(buildSampleRawRoomDataUrl());
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [mode, roomId]);
+
+  // Close fullscreen modal on Escape
+  useEffect(() => {
+    if (!fullscreenOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setFullscreenOpen(false);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [fullscreenOpen]);
 
   // Clear mask when switching rooms or mode
   const clearMask = useCallback(() => {
@@ -350,8 +432,8 @@ export function AiRenderPanel(props: {
     return out.toDataURL("image/png");
   };
 
-  const updateWipeFromClientX = (clientX: number) => {
-    const el = compareRef.current;
+  const updateWipeFromClientX = (clientX: number, targetEl?: HTMLDivElement | null) => {
+    const el = targetEl ?? compareRef.current;
     if (!el) return;
     const rect = el.getBoundingClientRect();
     if (!rect.width) return;
@@ -364,7 +446,7 @@ export function AiRenderPanel(props: {
     if (!file) return;
     setErr("");
     try {
-      const url = await readFileAsScaledDataUrl(file, 1024);
+      const url = await readFileAsScaledDataUrl(file, 1344);
       setRawPhotoUrl(url);
       setResult(null);
     } catch (ex) {
@@ -374,11 +456,12 @@ export function AiRenderPanel(props: {
     }
   };
 
-  const runRender = async () => {
+  const runRender = async (opts?: { forceBypassCache?: boolean }) => {
     if (busy || locked) return;
     setBusy(true);
     setErr("");
     try {
+      const effectiveBypassCache = Boolean(opts?.forceBypassCache ?? bypassCache);
       let payload: Record<string, unknown>;
       if (mode === "virtual_staging") {
         if (!rawPhotoUrl) throw new Error(t("aiRenderNeedPhoto"));
@@ -389,19 +472,30 @@ export function AiRenderPanel(props: {
           style,
           rawPhotoDataUrl: rawPhotoUrl,
           customPrompt: promptOverride.trim() || undefined,
+          bypassCache: effectiveBypassCache || undefined,
         };
       } else {
-        if (!sourceDataUrl) throw new Error(t("aiRenderNeedSource"));
+        // Refresh real Three.js 3D frame immediately before submitting (unless user painted pixel-aligned mask strokes)
+        let activeSourceUrl = sourceDataUrl;
+        if (!hasMaskStrokes && onCaptureRoom3D) {
+          const fresh3d = onCaptureRoom3D(roomId, { width: 1280, height: 800 });
+          if (fresh3d) {
+            activeSourceUrl = fresh3d;
+            applyDataUrlCapture(fresh3d, "3d_live");
+          }
+        }
+        if (!activeSourceUrl) throw new Error(t("aiRenderNeedSource"));
         const maskDataUrl = brushEnabled && hasMaskStrokes ? exportMaskDataUrl() : undefined;
         payload = {
           kind: maskDataUrl ? "inpaint" : "fast_render",
           roomId,
           style,
-          sourceImageDataUrl: sourceDataUrl,
+          sourceImageDataUrl: activeSourceUrl,
           guideImageDataUrl: guideDataUrl || undefined,
           maskImageDataUrl: maskDataUrl,
           promptOverride: promptOverride.trim() || undefined,
           strength: 0.74,
+          bypassCache: effectiveBypassCache || undefined,
         };
       }
 
@@ -415,7 +509,7 @@ export function AiRenderPanel(props: {
         handleAuthRequired(res, data as Record<string, unknown>, {
           actionLabel: "继续 AI 效果图渲染",
           onAuthed: () => {
-            void runRender();
+            void runRender(opts);
           },
         })
       ) {
@@ -423,7 +517,8 @@ export function AiRenderPanel(props: {
       }
       if (!res.ok) throw new Error(data.error ?? `HTTP ${res.status}`);
       setResult(data);
-      setWipePct(55);
+      setCompareView("slider");
+      setWipePct(50);
       setShowGuide(false);
     } catch (ex) {
       setErr((ex as Error).message);
@@ -434,6 +529,20 @@ export function AiRenderPanel(props: {
 
   const previewSrc = mode === "virtual_staging" ? rawPhotoUrl : showGuide && guideDataUrl ? guideDataUrl : sourceDataUrl;
   const activeStylePreset = AI_RENDER_STYLE_PRESETS[style];
+  const beforeLabel = mode === "fast_render" ? t("aiRenderAnchorLabel") : t("aiRenderBefore");
+  const afterLabel =
+    result?.mode === "cloud_ai"
+      ? t("aiRenderCinematicLabel")
+      : mode === "fast_render"
+        ? t("aiRenderCinematicLabel")
+        : t("aiRenderAfter");
+  const resultModeBadgeText = result
+    ? result.mode === "cloud_ai"
+      ? result.cacheHit
+        ? t("aiRenderModeCloudCached")
+        : t("aiRenderModeCloud")
+      : t("aiRenderModeStudio")
+    : "";
 
   return (
     <div className="ai-render-layout" data-testid={mode === "virtual_staging" ? "virtual-staging-panel" : "ai-fast-render-panel"}>
@@ -443,25 +552,50 @@ export function AiRenderPanel(props: {
           <div className="ai-render-stage-meta">
             {result ? (
               <>
-                <span className={`chip ${result.mode === "cloud_ai" ? "ok" : "plain"}`} data-testid="ai-render-mode-badge">
-                  {result.mode === "cloud_ai" ? t("aiRenderModeCloud") : t("aiRenderModeStudio")}
+                <span
+                  className={`chip ${result.mode === "cloud_ai" ? "ok" : "plain"}`}
+                  data-testid="ai-render-mode-badge"
+                  data-mode={result.mode}
+                  data-cache-hit={result.cacheHit ? "true" : "false"}
+                >
+                  {resultModeBadgeText}
                 </span>
                 <span className="muted tiny">
                   {activeStylePreset.label[lang]} · {(result.elapsedMs / 1000).toFixed(2)}s
                   {result.hasMask ? ` · ${t("aiRenderLocalInpaintBadge")}` : ""}
                 </span>
               </>
+            ) : mode === "virtual_staging" ? (
+              <span className="muted tiny">{t("aiStagingStageHint")}</span>
             ) : (
-              <span className="muted tiny">
-                {mode === "virtual_staging"
-                  ? t("aiStagingStageHint")
-                  : `${t("aiRenderGuideReady")} · ${Math.round(edgeDensity * 100)}% ${t("aiRenderEdgeDensity")}`}
-              </span>
+              <>
+                <span
+                  className={`chip ${captureSource === "3d_live" ? "ok" : "plain"}`}
+                  data-testid="ai-capture-source-badge"
+                  data-source={captureSource}
+                >
+                  {captureSource === "3d_live" ? t("aiRenderSource3D") : t("aiRenderSource2D")}
+                </span>
+                <span className="muted tiny">
+                  {t("aiRenderGuideReady")} · {Math.round(edgeDensity * 100)}% {t("aiRenderEdgeDensity")}
+                </span>
+              </>
             )}
           </div>
           <div className="ai-render-stage-actions">
             {mode === "fast_render" && !result && (
               <>
+                <button
+                  type="button"
+                  className="btn-pill ghost small"
+                  disabled={locked}
+                  onClick={() => {
+                    refreshRoomCapture({ preferInitial: false, targetRoomId: roomId });
+                  }}
+                  data-testid="ai-recapture-3d"
+                >
+                  {t("aiRenderRecapture3D")}
+                </button>
                 <button
                   type="button"
                   className={`btn-pill ghost small${showGuide ? " active-chip" : ""}`}
@@ -484,6 +618,42 @@ export function AiRenderPanel(props: {
             )}
             {result && (
               <>
+                <div className="ai-view-seg" role="group" data-testid="ai-compare-view-modes">
+                  {(
+                    [
+                      ["slider", "aiRenderViewSlider"],
+                      ["side_by_side", "aiRenderViewSideBySide"],
+                      ["after_only", "aiRenderViewAfterOnly"],
+                    ] as const
+                  ).map(([viewKey, labelKey]) => (
+                    <button
+                      key={viewKey}
+                      type="button"
+                      className={compareView === viewKey ? "active" : ""}
+                      onClick={() => setCompareView(viewKey)}
+                      data-testid={`ai-view-${viewKey}`}
+                    >
+                      {t(labelKey)}
+                    </button>
+                  ))}
+                </div>
+                <button
+                  type="button"
+                  className="btn-pill ghost small"
+                  onClick={() => setFullscreenOpen(true)}
+                  data-testid="ai-render-fullscreen"
+                >
+                  {t("aiRenderFullscreen")}
+                </button>
+                <button
+                  type="button"
+                  className="btn-pill ghost small"
+                  disabled={busy || locked}
+                  onClick={() => void runRender({ forceBypassCache: true })}
+                  data-testid="ai-force-rerender"
+                >
+                  {t("aiRenderForceRerender")}
+                </button>
                 <button
                   type="button"
                   className="btn-pill ghost small"
@@ -506,36 +676,67 @@ export function AiRenderPanel(props: {
 
         <div className="ai-render-viewport">
           {result ? (
-            <div
-              ref={compareRef}
-              className="ai-compare-wrap"
-              data-testid="ai-before-after-compare"
-              onPointerDown={(e) => {
-                draggingWipeRef.current = true;
-                e.currentTarget.setPointerCapture(e.pointerId);
-                updateWipeFromClientX(e.clientX);
-              }}
-              onPointerMove={(e) => {
-                if (draggingWipeRef.current) updateWipeFromClientX(e.clientX);
-              }}
-              onPointerUp={() => {
-                draggingWipeRef.current = false;
-              }}
-            >
-              {/* After image (full background) */}
-              {/* eslint-disable-next-line @next/next/no-img-element */}
-              <img src={result.afterDataUrl} alt={t("aiRenderAfter")} className="ai-compare-img" draggable={false} />
-              {/* Before image (clipped left side) */}
-              <div className="ai-compare-before" style={{ clipPath: `inset(0 ${100 - wipePct}% 0 0)` }}>
+            compareView === "side_by_side" ? (
+              <div className="ai-side-by-side" data-testid="ai-side-by-side-compare">
+                <figure className="ai-side-card">
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img src={result.beforeDataUrl} alt={beforeLabel} className="ai-compare-img" draggable={false} />
+                  <figcaption className="ai-compare-tag left">{beforeLabel}</figcaption>
+                </figure>
+                <figure className="ai-side-card">
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img src={result.afterDataUrl} alt={afterLabel} className="ai-compare-img" draggable={false} />
+                  <figcaption className="ai-compare-tag right">{afterLabel}</figcaption>
+                </figure>
+              </div>
+            ) : compareView === "after_only" ? (
+              <div className="ai-source-wrap" data-testid="ai-after-only-view">
                 {/* eslint-disable-next-line @next/next/no-img-element */}
-                <img src={result.beforeDataUrl} alt={t("aiRenderBefore")} className="ai-compare-img" draggable={false} />
+                <img src={result.afterDataUrl} alt={afterLabel} className="ai-compare-img" draggable={false} />
+                <span className="ai-compare-tag right">{afterLabel}</span>
               </div>
-              <div className="ai-compare-divider" style={{ left: `${wipePct}%` }} aria-hidden="true">
-                <span className="ai-compare-handle">⇄</span>
+            ) : (
+              <div
+                ref={compareRef}
+                className="ai-compare-wrap"
+                tabIndex={0}
+                role="group"
+                aria-label={t("aiRenderWipeSlider")}
+                data-testid="ai-before-after-compare"
+                onKeyDown={(e) => {
+                  if (e.key === "ArrowLeft") setWipePct((v) => Math.max(0, v - 5));
+                  if (e.key === "ArrowRight") setWipePct((v) => Math.min(100, v + 5));
+                }}
+                onPointerDown={(e) => {
+                  draggingWipeRef.current = true;
+                  e.currentTarget.setPointerCapture(e.pointerId);
+                  updateWipeFromClientX(e.clientX, e.currentTarget);
+                }}
+                onPointerMove={(e) => {
+                  if (draggingWipeRef.current) updateWipeFromClientX(e.clientX, e.currentTarget);
+                }}
+                onPointerUp={() => {
+                  draggingWipeRef.current = false;
+                }}
+                onPointerCancel={() => {
+                  draggingWipeRef.current = false;
+                }}
+              >
+                {/* After image (full background) */}
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img src={result.afterDataUrl} alt={afterLabel} className="ai-compare-img" draggable={false} />
+                {/* Before image (clipped left side) */}
+                <div className="ai-compare-before" style={{ clipPath: `inset(0 ${100 - wipePct}% 0 0)` }}>
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img src={result.beforeDataUrl} alt={beforeLabel} className="ai-compare-img" draggable={false} />
+                </div>
+                <div className="ai-compare-divider" style={{ left: `${wipePct}%` }} aria-hidden="true">
+                  <span className="ai-compare-handle">⇄</span>
+                </div>
+                <span className="ai-compare-tag left">{beforeLabel}</span>
+                <span className="ai-compare-tag right">{afterLabel}</span>
               </div>
-              <span className="ai-compare-tag left">{t("aiRenderBefore")}</span>
-              <span className="ai-compare-tag right">{t("aiRenderAfter")}</span>
-            </div>
+            )
           ) : (
             <div className="ai-source-wrap">
               {previewSrc ? (
@@ -547,8 +748,8 @@ export function AiRenderPanel(props: {
               {mode === "fast_render" && brushEnabled && (
                 <canvas
                   ref={maskCanvasRef}
-                  width={880}
-                  height={540}
+                  width={1280}
+                  height={800}
                   className="ai-mask-canvas"
                   data-testid="ai-mask-canvas"
                   onPointerDown={onMaskPointerDown}
@@ -562,9 +763,9 @@ export function AiRenderPanel(props: {
         </div>
 
         {/* Accessible range slider synced with Before/After Drag Wipe */}
-        {result && (
+        {result && compareView === "slider" && (
           <div className="ai-wipe-bar">
-            <span className="muted tiny">{t("aiRenderBefore")}</span>
+            <span className="muted tiny">{beforeLabel}</span>
             <input
               type="range"
               min={0}
@@ -574,7 +775,7 @@ export function AiRenderPanel(props: {
               data-testid="ai-wipe-slider"
               onChange={(e) => setWipePct(Number(e.target.value))}
             />
-            <span className="muted tiny">{t("aiRenderAfter")} ({wipePct}%)</span>
+            <span className="muted tiny">{afterLabel} ({wipePct}%)</span>
           </div>
         )}
 
@@ -743,6 +944,17 @@ export function AiRenderPanel(props: {
           </div>
         )}
 
+        <label className="ai-bypass-cache-row">
+          <input
+            type="checkbox"
+            checked={bypassCache}
+            disabled={busy || locked}
+            onChange={(e) => setBypassCache(e.target.checked)}
+            data-testid="ai-bypass-cache-toggle"
+          />
+          <span>{t("aiRenderBypassCacheLabel")}</span>
+        </label>
+
         <button
           type="button"
           className="btn-pill primary ai-render-cta"
@@ -797,6 +1009,78 @@ export function AiRenderPanel(props: {
           </details>
         )}
       </aside>
+
+      {/* Fullscreen Lightbox for Cinematic Comparison & HD PNG Download */}
+      {fullscreenOpen && result && (
+        <div
+          className="ai-lightbox-backdrop"
+          role="dialog"
+          aria-modal="true"
+          data-testid="ai-fullscreen-lightbox"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setFullscreenOpen(false);
+          }}
+        >
+          <div className="ai-lightbox-card">
+            <div className="ai-lightbox-head">
+              <div className="ai-render-stage-meta">
+                <span className={`chip ${result.mode === "cloud_ai" ? "ok" : "plain"}`}>{resultModeBadgeText}</span>
+                <span className="muted tiny">
+                  {activeStylePreset.label[lang]} · {(result.elapsedMs / 1000).toFixed(2)}s
+                </span>
+              </div>
+              <div className="ai-render-stage-actions">
+                <a
+                  className="btn-pill primary small"
+                  href={result.afterDataUrl}
+                  download={`kanshan-${mode}-${style}.png`}
+                >
+                  {t("aiRenderDownloadHd")}
+                </a>
+                <button
+                  type="button"
+                  className="btn-pill ghost small"
+                  onClick={() => setFullscreenOpen(false)}
+                >
+                  ✕
+                </button>
+              </div>
+            </div>
+            <div className="ai-lightbox-body">
+              <div
+                ref={modalCompareRef}
+                className="ai-compare-wrap"
+                onPointerDown={(e) => {
+                  draggingWipeRef.current = true;
+                  e.currentTarget.setPointerCapture(e.pointerId);
+                  updateWipeFromClientX(e.clientX, e.currentTarget);
+                }}
+                onPointerMove={(e) => {
+                  if (draggingWipeRef.current) updateWipeFromClientX(e.clientX, e.currentTarget);
+                }}
+                onPointerUp={() => {
+                  draggingWipeRef.current = false;
+                }}
+                onPointerCancel={() => {
+                  draggingWipeRef.current = false;
+                }}
+              >
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img src={result.afterDataUrl} alt={afterLabel} className="ai-compare-img" draggable={false} />
+                <div className="ai-compare-before" style={{ clipPath: `inset(0 ${100 - wipePct}% 0 0)` }}>
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img src={result.beforeDataUrl} alt={beforeLabel} className="ai-compare-img" draggable={false} />
+                </div>
+                <div className="ai-compare-divider" style={{ left: `${wipePct}%` }} aria-hidden="true">
+                  <span className="ai-compare-handle">⇄</span>
+                </div>
+                <span className="ai-compare-tag left">{beforeLabel}</span>
+                <span className="ai-compare-tag right">{afterLabel}</span>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

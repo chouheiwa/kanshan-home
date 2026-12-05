@@ -1,6 +1,290 @@
 // Stage 10: Pure client-side WebGL/Canvas snapshot & Sobel edge/lineart + luminance-depth guide map extractor,
-// plus deterministic architectural room preview fallback when a live WebGL frame is unavailable.
-import type { CatalogItem, Design, Floorplan, Room } from "../types";
+// interior architectural camera calculator, plus deterministic room preview fallback when WebGL is unavailable.
+import { WALL_H, photoCamera, roomInterior, windowFor } from "../geometry";
+import { footprint, pointInPolygon } from "../layout";
+import type { CatalogItem, Design, Floorplan, Placement, Pt, Room } from "../types";
+
+export type RoomPhotoCameraSpec = {
+  pos: [number, number, number];
+  target: [number, number, number];
+  fov: number;
+  roomId: string;
+  fallbackToCurrentView: boolean;
+};
+
+function pointToSegDist(p: Pt, a: Pt, b: Pt): number {
+  const dx = b.x - a.x;
+  const dz = b.z - a.z;
+  const lenSq = dx * dx + dz * dz || 1;
+  const t = Math.max(0, Math.min(1, ((p.x - a.x) * dx + (p.z - a.z) * dz) / lenSq));
+  return Math.hypot(p.x - (a.x + dx * t), p.z - (a.z + dz * t));
+}
+
+function minWallDistance(p: Pt, poly: Pt[]): number {
+  let minD = Infinity;
+  for (let i = 0; i < poly.length; i++) {
+    const d = pointToSegDist(p, poly[i], poly[(i + 1) % poly.length]);
+    if (d < minD) minD = d;
+  }
+  return minD;
+}
+
+function polygonArea(poly: Pt[]): number {
+  let sum = 0;
+  for (let i = 0; i < poly.length; i++) {
+    const a = poly[i];
+    const b = poly[(i + 1) % poly.length];
+    sum += a.x * b.z - b.x * a.z;
+  }
+  return Math.abs(sum) / 2;
+}
+
+function segmentStaysInsidePolygon(a: Pt, b: Pt, poly: Pt[]): boolean {
+  const steps = 12;
+  for (let i = 1; i < steps; i++) {
+    const t = i / steps;
+    const pt = { x: a.x + (b.x - a.x) * t, z: a.z + (b.z - a.z) * t };
+    if (!pointInPolygon(pt, poly)) return false;
+  }
+  return true;
+}
+
+/**
+ * Compute an authentic interior architectural photography camera inside the requested room:
+ * - 1.45m eye height, 62°–66° wide-angle lens (~24mm architectural feel)
+ * - Positioned near a clean corner / doorway with wall-clearance guard (>=0.20–0.32m),
+ *   framing the room's primary furniture group and exterior window without piercing walls.
+ * - Flags `fallbackToCurrentView: true` when a room is too cramped (<1.3m² or <0.85m wide).
+ */
+export function computeInteriorPhotoCamera(opts: {
+  floorplan: Floorplan;
+  roomId?: string;
+  placements: Placement[];
+  catalog: Map<string, CatalogItem>;
+  levelOffsetY?: number;
+  ceilingH?: number;
+}): RoomPhotoCameraSpec | null {
+  const { floorplan: fp, roomId, placements, catalog, levelOffsetY = 0, ceilingH = WALL_H } = opts;
+  const room: Room | undefined = roomId
+    ? fp.rooms.find((r) => r.id === roomId)
+    : fp.rooms.find((r) => r.kind === "living") ?? fp.rooms[0];
+
+  if (!room || room.polygon.length < 3) return null;
+
+  const poly = room.polygon;
+  const xs = poly.map((p) => p.x);
+  const zs = poly.map((p) => p.z);
+  const spanX = Math.max(...xs) - Math.min(...xs);
+  const spanZ = Math.max(...zs) - Math.min(...zs);
+  const minSpan = Math.min(spanX, spanZ);
+  const area = room.area > 0 ? room.area : polygonArea(poly);
+  const center = roomInterior(poly);
+  const eyeY = levelOffsetY + Math.min(1.45, Math.max(1.2, ceilingH * 0.55));
+  const targetY = levelOffsetY + Math.min(1.12, Math.max(0.88, ceilingH * 0.42));
+  const fov = area < 7.5 ? 66 : area < 14 ? 64 : 62;
+
+  if (area < 1.3 || minSpan < 0.85) {
+    return {
+      pos: [center.x, eyeY, center.z],
+      target: [center.x, targetY, center.z + 0.5],
+      fov,
+      roomId: room.id,
+      fallbackToCurrentView: true,
+    };
+  }
+
+  const roomPlacements = placements.filter((p) => p.roomId === room.id || pointInPolygon(p, poly));
+  const weightedItems: Array<Pt & { area?: number }> = [];
+  const avoidPolys: Pt[][] = [];
+  const tallPolys: Pt[][] = [];
+
+  for (const p of roomPlacements) {
+    const item = catalog.get(p.itemId);
+    if (!item) continue;
+    const fpBox = footprint(item, p.x, p.z, p.rot, p.customSize);
+    const pad = 0.12;
+    const polyBox: Pt[] = [
+      { x: fpBox.minX - pad, z: fpBox.minZ - pad },
+      { x: fpBox.maxX + pad, z: fpBox.minZ - pad },
+      { x: fpBox.maxX + pad, z: fpBox.maxZ + pad },
+      { x: fpBox.minX - pad, z: fpBox.maxZ + pad },
+    ];
+    if (item.shape !== "rug") {
+      const boxArea = Math.max(0.25, (fpBox.maxX - fpBox.minX) * (fpBox.maxZ - fpBox.minZ));
+      const isPrimary = /sofa|bed|dining|table|tv|kitchen|counter|vanity|island/i.test(`${item.id} ${item.shape} ${item.category}`);
+      weightedItems.push({ x: p.x, z: p.z, area: boxArea * (isPrimary ? 1.85 : 1) });
+      avoidPolys.push(polyBox);
+      const effH = p.customSize?.h ?? item.h;
+      if (effH >= 1.35) tallPolys.push(polyBox);
+    }
+  }
+
+  // Primary focal target: weighted furniture center blended gently toward exterior window
+  const wSum = weightedItems.reduce((s, it) => s + (it.area ?? 1), 0);
+  let target: Pt =
+    weightedItems.length > 0 && wSum > 0
+      ? {
+          x: weightedItems.reduce((s, it) => s + it.x * (it.area ?? 1), 0) / wSum,
+          z: weightedItems.reduce((s, it) => s + it.z * (it.area ?? 1), 0) / wSum,
+        }
+      : center;
+  if (!pointInPolygon(target, poly)) target = center;
+
+  const win = windowFor(room, fp);
+  const winFocus: Pt | null = win
+    ? {
+        x: (win.a.x + win.b.x) / 2 + win.inward.x * 0.28,
+        z: (win.a.z + win.b.z) / 2 + win.inward.z * 0.28,
+      }
+    : null;
+  if (winFocus) {
+    const blended = {
+      x: target.x * 0.78 + winFocus.x * 0.22,
+      z: target.z * 0.78 + winFocus.z * 0.22,
+    };
+    if (pointInPolygon(blended, poly) && segmentStaysInsidePolygon(center, blended, poly)) {
+      target = blended;
+    }
+  }
+
+  const baseCam = photoCamera(
+    room,
+    weightedItems,
+    fp.rooms.map((r) => r.polygon),
+    avoidPolys,
+    tallPolys,
+    fp.doors,
+  );
+
+  // Collect candidate interior camera positions
+  type Cand = { pt: Pt; isDoor: boolean; isCorner: boolean };
+  const rawCands: Cand[] = [
+    { pt: { x: baseCam.pos[0], z: baseCam.pos[2] }, isDoor: false, isCorner: true },
+    { pt: center, isDoor: false, isCorner: false },
+  ];
+
+  for (const v of poly) {
+    const d = Math.hypot(center.x - v.x, center.z - v.z) || 1;
+    for (const inset of [0.38, 0.58, 0.85, 1.15]) {
+      if (inset >= d) continue;
+      rawCands.push({
+        pt: { x: v.x + ((center.x - v.x) / d) * inset, z: v.z + ((center.z - v.z) / d) * inset },
+        isDoor: false,
+        isCorner: true,
+      });
+    }
+  }
+
+  for (let i = 0; i < poly.length; i++) {
+    const a = poly[i];
+    const b = poly[(i + 1) % poly.length];
+    const len = Math.hypot(b.x - a.x, b.z - a.z);
+    if (len < 1.1) continue;
+    const mid = { x: (a.x + b.x) / 2, z: (a.z + b.z) / 2 };
+    let n = { x: -(b.z - a.z) / len, z: (b.x - a.x) / len };
+    if (!pointInPolygon({ x: mid.x + n.x * 0.1, z: mid.z + n.z * 0.1 }, poly)) n = { x: -n.x, z: -n.z };
+    for (const inset of [0.36, 0.52]) {
+      rawCands.push({ pt: { x: mid.x + n.x * inset, z: mid.z + n.z * inset }, isDoor: false, isCorner: false });
+    }
+  }
+
+  for (const door of fp.doors) {
+    for (let i = 0; i < poly.length; i++) {
+      const a = poly[i];
+      const b = poly[(i + 1) % poly.length];
+      if (pointToSegDist(door, a, b) > 0.22) continue;
+      const len = Math.hypot(b.x - a.x, b.z - a.z) || 1;
+      let n = { x: -(b.z - a.z) / len, z: (b.x - a.x) / len };
+      if (!pointInPolygon({ x: door.x + n.x * 0.1, z: door.z + n.z * 0.1 }, poly)) n = { x: -n.x, z: -n.z };
+      for (const inset of [0.36, 0.56]) {
+        rawCands.push({ pt: { x: door.x + n.x * inset, z: door.z + n.z * inset }, isDoor: true, isCorner: false });
+      }
+    }
+  }
+
+  const desiredWallClearance = minSpan < 1.8 ? 0.2 : 0.3;
+  const insideCands = rawCands.filter((c) => pointInPolygon(c.pt, poly));
+  const safeCands = insideCands.filter(
+    (c) => minWallDistance(c.pt, poly) >= desiredWallClearance && segmentStaysInsidePolygon(c.pt, target, poly),
+  );
+  const relaxedCands = safeCands.length
+    ? safeCands
+    : insideCands.filter((c) => minWallDistance(c.pt, poly) >= 0.18 && segmentStaysInsidePolygon(c.pt, target, poly));
+  const pool = relaxedCands.length ? relaxedCands : insideCands.length ? insideCands : [{ pt: center, isDoor: false, isCorner: false }];
+
+  const scoreCand = (c: Cand): number => {
+    const p = c.pt;
+    const fx = target.x - p.x;
+    const fz = target.z - p.z;
+    const dist = Math.hypot(fx, fz);
+    if (dist < 0.25) return -100;
+
+    // Wide architectural distance, gently diminishing beyond 5m
+    let score = Math.min(dist, 5.2) * 1.15;
+
+    // Clear wall margin bonus / penalty
+    const wallD = minWallDistance(p, poly);
+    if (wallD < 0.32) score -= (0.32 - wallD) * 6.0;
+    else score += Math.min(0.4, (wallD - 0.32) * 0.35);
+
+    // Avoid sitting inside furniture footprint
+    const insideFurniture = avoidPolys.some((box) => pointInPolygon(p, box));
+    if (insideFurniture) score -= 4.2;
+
+    // Penalize tall furniture close in front of camera lens (wardrobe / fridge side-blocking)
+    const dirX = fx / dist;
+    const dirZ = fz / dist;
+    for (const box of tallPolys) {
+      const bx = (box[0].x + box[2].x) / 2 - p.x;
+      const bz = (box[0].z + box[2].z) / 2 - p.z;
+      const bd = Math.hypot(bx, bz);
+      if (bd > 0.05 && bd < 1.35) {
+        const align = (bx * dirX + bz * dirZ) / bd;
+        if (align > 0.55) score -= (1.35 - bd) * 2.4;
+      }
+    }
+
+    // Bonus for framing exterior daylight window ahead of camera (instead of back-to-window)
+    if (winFocus) {
+      const wx = winFocus.x - p.x;
+      const wz = winFocus.z - p.z;
+      const wd = Math.hypot(wx, wz) || 1;
+      const winDot = (wx * dirX + wz * dirZ) / wd;
+      if (winDot > 0.2) score += 0.9 * winDot;
+    }
+
+    if (c.isDoor) score += 0.55;
+    else if (c.isCorner) score += 0.25;
+
+    return score;
+  };
+
+  let best = pool[0];
+  let bestScore = scoreCand(best);
+  for (let i = 1; i < pool.length; i++) {
+    const s = scoreCand(pool[i]);
+    if (s > bestScore) {
+      bestScore = s;
+      best = pool[i];
+    }
+  }
+
+  // Ensure look direction isn't degenerate if camera landed right on target
+  let lookX = target.x;
+  let lookZ = target.z;
+  if (Math.hypot(lookX - best.pt.x, lookZ - best.pt.z) < 0.25) {
+    lookX = winFocus ? winFocus.x : best.pt.x + 0.6;
+    lookZ = winFocus ? winFocus.z : best.pt.z + 0.6;
+  }
+
+  return {
+    pos: [best.pt.x, eyeY, best.pt.z],
+    target: [lookX, targetY, lookZ],
+    fov,
+    roomId: room.id,
+    fallbackToCurrentView: false,
+  };
+}
 
 export type SobelGuideOutput = {
   width: number;

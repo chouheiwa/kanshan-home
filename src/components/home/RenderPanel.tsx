@@ -24,8 +24,9 @@ export function RenderPanel(props: {
   catalog?: Map<string, CatalogItem>;
   locked?: boolean;
   initialCaptureDataUrl?: string | null;
+  onCaptureRoom3D?: (roomId?: string, opts?: { width?: number; height?: number }) => string | null;
 }) {
-  const { fp, roomId, t, design, catalog, locked = false, initialCaptureDataUrl } = props;
+  const { fp, roomId, t, design, catalog, locked = false, initialCaptureDataUrl, onCaptureRoom3D } = props;
   const [subTab, setSubTab] = useState<RenderSubTab>("ai_fast");
 
   const effectiveDesign: Design = design ?? {
@@ -81,6 +82,7 @@ export function RenderPanel(props: {
             t={t}
             locked={locked}
             initialCaptureDataUrl={initialCaptureDataUrl}
+            onCaptureRoom3D={onCaptureRoom3D}
           />
         )}
         {subTab === "virtual_staging" && (

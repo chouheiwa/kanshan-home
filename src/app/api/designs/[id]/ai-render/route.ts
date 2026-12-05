@@ -11,8 +11,16 @@ import {
   type AiRenderHistoryItem,
   type AiRenderResult,
 } from "@/lib/home/aiRender";
-import { decodeImageDataUrl, newAiRenderId, renderWithProvider } from "@/lib/home/aiRender/provider";
-import { saveRenderArtifact } from "@/lib/home/aiRender/store";
+import { decodeImageDataUrl, getCloudModelName, newAiRenderId, renderWithProvider } from "@/lib/home/aiRender/provider";
+import {
+  computeCloudRenderCacheKey,
+  computeDesignStructuralHash,
+  computeLightingSignature,
+  readCloudRenderCache,
+  saveRenderArtifact,
+  sha256Hex,
+  writeCloudRenderCache,
+} from "@/lib/home/aiRender/store";
 import { requireUserSession } from "@/lib/auth";
 import { LIMITS, clientKey, limited } from "@/lib/rateLimit";
 import { BodyTooLarge, readBody } from "@/lib/requestBody";
@@ -20,7 +28,7 @@ import { assertDesignAccess } from "@/lib/session";
 
 export const runtime = "nodejs";
 
-const MAX_BODY_BYTES = 4_800_000; // 4.8 MB strict cap for base64 image + optional mask
+const MAX_BODY_BYTES = 8_000_000; // 8 MB cap for crisp 1344x832 3D PNG + optional guide & mask
 const MAX_HISTORY_PER_DESIGN = 12;
 const ROOM_KINDS: readonly Room["kind"][] = ["living", "bedroom", "kitchen", "bathroom", "balcony", "other"];
 
@@ -79,12 +87,16 @@ export async function POST(req: Request, ctx: { params: Promise<{ id: string }> 
     typeof body.strength === "number" && Number.isFinite(body.strength)
       ? Math.max(0.2, Math.min(0.95, body.strength))
       : 0.72;
+  const bypassCache = body.bypassCache === true;
+  const modelName = getCloudModelName();
+  const lightingSig = computeLightingSignature(d);
 
   // Branch A: Raw-Room Virtual Staging (works even before floorplan upload if desired)
   if (rawKind === "virtual_staging") {
     const rawPhotoDataUrl = typeof body.rawPhotoDataUrl === "string" ? body.rawPhotoDataUrl : "";
-    if (!decodeImageDataUrl(rawPhotoDataUrl, 4_000_000)) {
-      return Response.json({ error: "Provide a valid PNG/JPEG/WebP room photo (under 4MB)." }, { status: 400 });
+    const decodedRawPhoto = decodeImageDataUrl(rawPhotoDataUrl, 6_000_000);
+    if (!decodedRawPhoto) {
+      return Response.json({ error: "Provide a valid PNG/JPEG/WebP room photo (under 6MB)." }, { status: 400 });
     }
     const rawRoomKind = typeof body.roomKind === "string" ? body.roomKind : "living";
     const roomKind: Room["kind"] = ROOM_KINDS.includes(rawRoomKind as Room["kind"])
@@ -100,22 +112,61 @@ export async function POST(req: Request, ctx: { params: Promise<{ id: string }> 
     const built = buildVirtualStagingPrompt({ roomKind, style, roomAreaM2, customPrompt });
     const stagingSummary = buildVirtualStagingSummary({ roomKind, style, roomAreaM2, marketCode });
 
-    let out;
-    try {
-      out = await renderWithProvider({
-        kind: "virtual_staging",
-        style,
-        sourceDataUrl: rawPhotoDataUrl,
-        prompt: built.prompt,
-        negativePrompt: built.negativePrompt,
-        promptOverride: customPrompt,
-        strength,
-      });
-    } catch (err) {
-      return Response.json(
-        { error: err instanceof Error ? err.message : "AI 渲染服务暂时不可用，请稍后重试。" },
-        { status: 502 },
-      );
+    const reqT0 = Date.now();
+    const cacheKey = computeCloudRenderCacheKey({
+      designStructuralHash: sha256Hex(Buffer.concat([decodedRawPhoto.buffer, Buffer.from(`:${roomKind}:${roomAreaM2 ?? ""}`)])),
+      roomId: `staging:${roomKind}`,
+      style,
+      lighting: lightingSig,
+      mode: "virtual_staging",
+      normalizedPrompt: customPrompt ?? built.prompt,
+      maskHash: "none",
+      modelName,
+    });
+
+    let out: { mode: "cloud_ai" | "studio_preview"; afterDataUrl: string; providerLabel: string; elapsedMs: number };
+    let cacheHit = false;
+    const cached = !bypassCache ? readCloudRenderCache(cacheKey) : null;
+    if (cached) {
+      cacheHit = true;
+      out = {
+        mode: "cloud_ai",
+        afterDataUrl: cached.afterDataUrl,
+        providerLabel: cached.providerLabel,
+        elapsedMs: Math.max(1, Date.now() - reqT0),
+      };
+    } else {
+      try {
+        out = await renderWithProvider({
+          kind: "virtual_staging",
+          style,
+          sourceDataUrl: rawPhotoDataUrl,
+          prompt: built.prompt,
+          negativePrompt: built.negativePrompt,
+          promptOverride: customPrompt,
+          strength,
+        });
+      } catch (err) {
+        return Response.json(
+          { error: err instanceof Error ? err.message : "AI 渲染服务暂时不可用，请稍后重试。" },
+          { status: 502 },
+        );
+      }
+      if (out.mode === "cloud_ai") {
+        const decodedCloud = decodeImageDataUrl(out.afterDataUrl, 16_000_000);
+        if (decodedCloud) {
+          writeCloudRenderCache({
+            cacheKey,
+            mode: out.mode,
+            kind: "virtual_staging",
+            style,
+            roomId: `staging:${roomKind}`,
+            pngBuffer: decodedCloud.buffer,
+            providerLabel: out.providerLabel,
+            modelName,
+          });
+        }
+      }
     }
 
     const result: AiRenderResult = {
@@ -132,6 +183,7 @@ export async function POST(req: Request, ctx: { params: Promise<{ id: string }> 
       createdAt: Date.now(),
       providerLabel: out.providerLabel,
       hasMask: false,
+      cacheHit,
       stagingSummary,
     };
 
@@ -147,6 +199,7 @@ export async function POST(req: Request, ctx: { params: Promise<{ id: string }> 
       createdAt: result.createdAt,
       providerLabel: result.providerLabel,
       hasMask: false,
+      cacheHit,
     });
 
     return Response.json(result);
@@ -163,12 +216,12 @@ export async function POST(req: Request, ctx: { params: Promise<{ id: string }> 
   }
 
   const sourceImageDataUrl = typeof body.sourceImageDataUrl === "string" ? body.sourceImageDataUrl : "";
-  if (!decodeImageDataUrl(sourceImageDataUrl, 4_000_000)) {
-    return Response.json({ error: "Provide a valid source viewport image (PNG/JPEG/WebP under 4MB)." }, { status: 400 });
+  if (!decodeImageDataUrl(sourceImageDataUrl, 6_000_000)) {
+    return Response.json({ error: "Provide a valid source viewport image (PNG/JPEG/WebP under 6MB)." }, { status: 400 });
   }
 
   const guideImageDataUrl =
-    typeof body.guideImageDataUrl === "string" && decodeImageDataUrl(body.guideImageDataUrl, 2_000_000)
+    typeof body.guideImageDataUrl === "string" && decodeImageDataUrl(body.guideImageDataUrl, 3_000_000)
       ? body.guideImageDataUrl
       : undefined;
 
@@ -176,7 +229,8 @@ export async function POST(req: Request, ctx: { params: Promise<{ id: string }> 
     typeof body.maskImageDataUrl === "string" && body.maskImageDataUrl.length > 0
       ? body.maskImageDataUrl
       : undefined;
-  if (maskImageDataUrl && !decodeImageDataUrl(maskImageDataUrl, 2_000_000)) {
+  const decodedMask = maskImageDataUrl ? decodeImageDataUrl(maskImageDataUrl, 3_000_000) : null;
+  if (maskImageDataUrl && !decodedMask) {
     return Response.json({ error: "Invalid brush mask image." }, { status: 400 });
   }
 
@@ -191,24 +245,64 @@ export async function POST(req: Request, ctx: { params: Promise<{ id: string }> 
     hasMask,
   });
 
-  let out;
-  try {
-    out = await renderWithProvider({
-      kind,
-      style,
-      sourceDataUrl: sourceImageDataUrl,
-      guideDataUrl: guideImageDataUrl,
-      maskDataUrl: maskImageDataUrl,
-      prompt: promptBundle.prompt,
-      negativePrompt: promptBundle.negativePrompt,
-      promptOverride,
-      strength,
-    });
-  } catch (err) {
-    return Response.json(
-      { error: err instanceof Error ? err.message : "AI 渲染服务暂时不可用，请稍后重试。" },
-      { status: 502 },
-    );
+  const reqT0 = Date.now();
+  const designStructuralHash = computeDesignStructuralHash(d, fp, roomId);
+  const cacheKey = computeCloudRenderCacheKey({
+    designStructuralHash,
+    roomId,
+    style,
+    lighting: lightingSig,
+    mode: kind,
+    normalizedPrompt: promptOverride ?? promptBundle.prompt,
+    maskHash: decodedMask ? sha256Hex(decodedMask.buffer) : "none",
+    modelName,
+  });
+
+  let out: { mode: "cloud_ai" | "studio_preview"; afterDataUrl: string; providerLabel: string; elapsedMs: number };
+  let cacheHit = false;
+  const cached = !bypassCache ? readCloudRenderCache(cacheKey) : null;
+  if (cached) {
+    cacheHit = true;
+    out = {
+      mode: "cloud_ai",
+      afterDataUrl: cached.afterDataUrl,
+      providerLabel: cached.providerLabel,
+      elapsedMs: Math.max(1, Date.now() - reqT0),
+    };
+  } else {
+    try {
+      out = await renderWithProvider({
+        kind,
+        style,
+        sourceDataUrl: sourceImageDataUrl,
+        guideDataUrl: guideImageDataUrl,
+        maskDataUrl: maskImageDataUrl,
+        prompt: promptBundle.prompt,
+        negativePrompt: promptBundle.negativePrompt,
+        promptOverride,
+        strength,
+      });
+    } catch (err) {
+      return Response.json(
+        { error: err instanceof Error ? err.message : "AI 渲染服务暂时不可用，请稍后重试。" },
+        { status: 502 },
+      );
+    }
+    if (out.mode === "cloud_ai") {
+      const decodedCloud = decodeImageDataUrl(out.afterDataUrl, 16_000_000);
+      if (decodedCloud) {
+        writeCloudRenderCache({
+          cacheKey,
+          mode: out.mode,
+          kind,
+          style,
+          roomId,
+          pngBuffer: decodedCloud.buffer,
+          providerLabel: out.providerLabel,
+          modelName,
+        });
+      }
+    }
   }
 
   const result: AiRenderResult = {
@@ -226,6 +320,7 @@ export async function POST(req: Request, ctx: { params: Promise<{ id: string }> 
     createdAt: Date.now(),
     providerLabel: out.providerLabel,
     hasMask,
+    cacheHit,
   };
 
   recordHistory({
@@ -240,10 +335,11 @@ export async function POST(req: Request, ctx: { params: Promise<{ id: string }> 
     createdAt: result.createdAt,
     providerLabel: result.providerLabel,
     hasMask,
+    cacheHit,
   });
 
   // Persist completed room render PNG + metadata for Home covers, ExportView, and Community Gallery
-  const decodedAfter = decodeImageDataUrl(result.afterDataUrl, 8_000_000);
+  const decodedAfter = decodeImageDataUrl(result.afterDataUrl, 16_000_000);
   if (decodedAfter && result.roomId) {
     saveRenderArtifact({
       id: result.id,

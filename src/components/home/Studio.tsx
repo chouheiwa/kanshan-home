@@ -126,7 +126,7 @@ import { customAssetToCatalogItem, type CustomAssetsState } from "@/lib/home/cus
 import { CanvasContextBar, type CanvasSelection } from "./CanvasContextBar";
 import { FirstPersonHUD } from "./FirstPersonHUD";
 import type { VirtualPadState, WalkSpawnRequest, WalkTelemetry } from "./FirstPersonController";
-import type { CameraFocusTarget } from "./Scene3D";
+import type { CameraFocusTarget, RoomSnapshotCaptureFn } from "./Scene3D";
 import { captureStageCanvasDataUrl } from "@/lib/home/aiRender"; // Stage 10
 
 const Scene3D = dynamic(() => import("./Scene3D"), { ssr: false, loading: () => <div className="scene-loading">3D…</div> });
@@ -1170,6 +1170,12 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
   const [saving, setSaving] = useState(false);
   const savingRef = useRef(false);
   const stageRef = useRef<HTMLElement>(null);
+  const sceneCaptureRef = useRef<RoomSnapshotCaptureFn | null>(null);
+  const captureRoom3D = useCallback(
+    (targetRoomId?: string, opts?: { width?: number; height?: number }) =>
+      sceneCaptureRef.current?.(targetRoomId, opts) ?? null,
+    [],
+  );
   const [photoRoom, setPhotoRoom] = useState<string | null>(null);
   const [stageCaptureUrl, setStageCaptureUrl] = useState<string | null>(null); // Stage 10
   const [renders, setRenders] = useState<RenderInfo[]>(() => initial?.renders ?? []);
@@ -2840,9 +2846,14 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
       gateGuest(t("vpRender"));
       return;
     }
-    // Stage 10: capture current 3D WebGL frame before Scene3D unmounts into 效果图
+    const nextPhotoRoom =
+      next === "photo" && readyPlan
+        ? (readyPlan.rooms.find((r) => r.kind === "living") ?? readyPlan.rooms[0]).id
+        : null;
+    // Stage 10: synchronous on-demand Three.js interior camera capture when entering 效果图
     if (next === "photo" && viewport !== "photo") {
-      setStageCaptureUrl(captureStageCanvasDataUrl(stageRef.current));
+      const live3d = sceneCaptureRef.current?.(nextPhotoRoom ?? undefined, { width: 1280, height: 800 }) ?? null;
+      setStageCaptureUrl(live3d ?? captureStageCanvasDataUrl(stageRef.current, 1280));
     }
     if (next === "walk" && viewport !== "walk") {
       setSizerUid(null);
@@ -2854,7 +2865,7 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
       walkPadRef.current.forward = 0;
       walkPadRef.current.strafe = 0;
     }
-    setPhotoRoom(next === "photo" && readyPlan ? (readyPlan.rooms.find((r) => r.kind === "living") ?? readyPlan.rooms[0]).id : null);
+    setPhotoRoom(nextPhotoRoom);
     setViewport(next);
   }
 
@@ -5490,8 +5501,8 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
                 </div>
               )}
 
-              {/* Live Interactive 3D / First-Person Walk / 2D Plan / 3D Room Orbit Viewport */}
-              {readyPlan && (viewport === "design" || viewport === "walk" || viewport === "plan" || (viewport === "panorama" && tour3d)) && (
+              {/* Live Interactive 3D / First-Person Walk / 2D Plan / 3D Room Orbit / Hidden Interior Capture Viewport */}
+              {readyPlan && (viewport === "design" || viewport === "walk" || viewport === "plan" || viewport === "photo" || (viewport === "panorama" && tour3d)) && (
                 <SceneBoundary key={`${design.id}/${design.floorplanRevision ?? 0}/${viewport === "panorama" ? "pano" : "3d"}`} fallback={
                   <div className="scene-loading scene-unavailable">
                     <p>{t("sceneUnavailable")}</p>
@@ -5508,6 +5519,8 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
                     top={viewport === "plan"}
                     cutaway={cutaway && viewport === "design"}
                     walkMode={viewport === "walk"}
+                    photoCaptureMode={viewport === "photo"}
+                    captureRef={sceneCaptureRef}
                     walkSpawnRequest={walkSpawnReq}
                     walkVirtualPadRef={walkPadRef}
                     walkWakeCanvasRef={walkWakeRef}
@@ -5589,6 +5602,7 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
                   catalog={catalog}
                   locked={locked}
                   initialCaptureDataUrl={stageCaptureUrl}
+                  onCaptureRoom3D={captureRoom3D}
                 />
               )}
             </div>

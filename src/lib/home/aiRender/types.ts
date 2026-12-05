@@ -62,6 +62,8 @@ export type AiRenderRequest = {
   promptOverride?: string;
   /** Stylization strength 0.2..0.95 (default 0.65) */
   strength?: number;
+  /** Force regeneration bypassing persistent cloud render disk cache */
+  bypassCache?: boolean;
 };
 
 export type VirtualStagingRequest = {
@@ -76,6 +78,8 @@ export type VirtualStagingRequest = {
   customPrompt?: string;
   /** Optional market code override (defaults to design.market) */
   market?: string;
+  /** Force regeneration bypassing persistent cloud render disk cache */
+  bypassCache?: boolean;
 };
 
 export type VirtualStagingMaterialItem = {
@@ -113,6 +117,7 @@ export type AiRenderResult = {
   createdAt: number;
   providerLabel: string;
   hasMask: boolean;
+  cacheHit?: boolean;
   stagingSummary?: VirtualStagingMaterialSummary;
 };
 
@@ -129,6 +134,7 @@ export type AiRenderHistoryItem = {
   createdAt: number;
   providerLabel: string;
   hasMask: boolean;
+  cacheHit?: boolean;
 };
 
 export type ArchitecturalPromptBundle = {
