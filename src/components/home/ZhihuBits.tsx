@@ -35,7 +35,7 @@ export const ZHIHU_S3_PLAZA_FEEDBACK_URL =
 export const ZHIHU_S3_FEEDBACK_LABEL = "觉得有用？去知乎黑客松 S3 活动广场体验反馈 ↗";
 
 const OFFLINE_QUESTIONS_HONEST_NOTICE =
-  "离线示例问题 · 接入实时知乎授权后自动动态匹配最新问答";
+  "精选热门话题参考 · 登录后按当前方案实时匹配";
 
 const FALLBACK_SG_QUESTIONS: Question[] = [
   {
@@ -171,22 +171,22 @@ const L = {
     ja: "未検証・広告を {n} 件ブロック",
   },
   gateRule: {
-    en: "Rule: ≥6-char exact substring match + ad regex filter — unverified quotes are never shown.",
-    "zh-Hans": "≥6 字逐字子串比对 + 软广正则过滤，核对不通过绝不展示",
-    "zh-Hant": "≥6 字逐字子串比對 + 軟廣正則過濾，核對唔通過絕唔展示",
-    ja: "6文字以上の完全一致照合＋広告正規表現フィルタ。未照合の引用は一切表示しません。",
+    en: "Every quote is matched verbatim against original Zhihu posts with ad filtering — unverified quotes are never shown.",
+    "zh-Hans": "原文逐字核对并自动过滤推广软广，未核实引用绝不展示",
+    "zh-Hant": "原文逐字核對並自動過濾推廣軟廣，未核實引用絕不展示",
+    ja: "知乎の原文と完全一致照合し広告を自動除外。未検証の引用は一切表示しません。",
   },
   gateSelfCheckTag: {
-    en: "Offline gate self-check sample (verifies interception rules — not live Zhihu search)",
-    "zh-Hans": "离线闸门自检样本（验证拦截规则用，非实时知乎检索）",
-    "zh-Hant": "離線閘門自檢樣本（驗證攔截規則用，非實時知乎檢索）",
-    ja: "オフライン照合ゲート自己診断サンプル（ブロック規則検証用・リアルタイム知乎検索ではありません）",
+    en: "Verification Preview · Offline Sample",
+    "zh-Hans": "核验规则示例 · 离线预览",
+    "zh-Hant": "核驗規則示例 · 離線預覽",
+    ja: "照合プレビュー · オフライン見本",
   },
   liveTag: {
-    en: "Live Zhihu retrieval audit",
-    "zh-Hans": "实时知乎检索核对遥测",
-    "zh-Hant": "實時知乎檢索核對遙測",
-    ja: "ライブ知乎検索の照合結果",
+    en: "Live Zhihu Verification",
+    "zh-Hans": "知乎实时核验",
+    "zh-Hant": "知乎實時核驗",
+    ja: "知乎リアルタイム照合",
   },
   breakdown: {
     en: "Candidates: {total} · Unverified dropped: {dropped} · Ads filtered: {ads}",
@@ -210,6 +210,12 @@ const L = {
     "zh-Hans": "这些问题正有人在问。你的真实数字就是最有用的回答。",
     "zh-Hant": "呢啲問題而家有人問緊。你嘅真實數字就係最有用嘅答案。",
     ja: "今まさに質問されている内容です。あなたの実際の数字が一番役立つ回答になります。",
+  },
+  questionsOfflineNotice: {
+    en: "Curated Zhihu topics · Live matching updates with your plan",
+    "zh-Hans": "精选热门话题参考 · 登录后按当前方案实时匹配",
+    "zh-Hant": "精選熱門話題參考 · 登入後按當前方案實時匹配",
+    ja: "厳選トピック参考 · ログイン後にプラン連動で自動提案",
   },
   none: { en: "No matching questions found.", "zh-Hans": "暂时没找到相关问题。", "zh-Hant": "暫時搵唔到相關問題。", ja: "該当する質問が見つかりませんでした。" },
 } satisfies Record<string, Record<Lang, string>>;
@@ -374,9 +380,9 @@ const MODAL_L = {
     ja: "知乎記事ドラフトプレビュー（工場輸出レポート）",
   },
   noAutoPost: {
-    en: "Manual review & copy only · Zero automated spam publishing",
-    "zh-Hans": "人工审阅复制 · 严格遵循 S3 规范，零自动代发",
-    "zh-Hant": "人工審閱複製 · 嚴格遵循 S3 規範，零自動代發",
+    en: "Manual preview & copy only — never auto-posted",
+    "zh-Hans": "仅作草稿预览与手动复制，不会自动代发",
+    "zh-Hant": "僅作草稿預覽與手動複製，不會自動代發",
     ja: "手動確認・コピー専用（自動投稿なし）",
   },
   copyOnly: {
@@ -759,8 +765,7 @@ export function ZhihuQuestions({ designId, lang, market }: { designId: string; l
     return () => ctrl.abort();
   }, [designId, fallbackQuestions]);
 
-  const honestNotice =
-    qs?.find((q) => q.honestNotice)?.honestNotice ?? (isOfflineSample ? OFFLINE_QUESTIONS_HONEST_NOTICE : undefined);
+  const honestNotice = isOfflineSample ? L.questionsOfflineNotice[lang] : undefined;
 
   return (
     <div className="ex-rfq no-print" data-testid="zhihu-questions-card">

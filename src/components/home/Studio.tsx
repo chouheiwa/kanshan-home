@@ -379,10 +379,10 @@ const HONEST_DEMO_COPY = {
     ja: "知乎コミュニティへの還元 · 実測予算とデータで知乎の質問に回答",
   },
   reverseUgcSub: {
-    en: "Matched via questionsFor() from your destination market, estate & selected furniture — zero auto-posting.",
-    "zh-Hans": "基于当前方案的地域、户型与已选家具通过 questionsFor() 匹配知乎热问；人工确认后可带实测明细回复社区（零自动发帖）。",
-    "zh-Hant": "基於當前方案的地域、戶型與已選傢俬匹配知乎熱問；人工確認後可帶實測明細回覆社區（零自動發帖）。",
-    ja: "市場・間取り・選定家具から questionsFor() で関連質問を抽出（自動投稿なし）。",
+    en: "Matched to your destination market, floorplan & selected furniture — copy your verified breakdown to share manually.",
+    "zh-Hans": "基于当前方案的地域、户型与已选家具匹配相关知乎热问；人工确认后可带实测明细分享经验（不会自动发帖）。",
+    "zh-Hant": "基於當前方案的地域、戶型與已選傢俬匹配相關知乎熱問；人工確認後可帶實測明細分享經驗（不會自動發帖）。",
+    ja: "市場・間取り・選定家具に合わせて関連する知乎の質問を提案します（自動投稿なし）。",
   },
   reverseUgcExportBtn: {
     en: "Open Delivery Pack & Preview Zhihu Draft ↗",
@@ -391,22 +391,22 @@ const HONEST_DEMO_COPY = {
     ja: "納品ページで知乎ドラフトを確認 ↗",
   },
   reverseUgcOfflineNote: {
-    en: "Live Zhihu Q&A feed requires ZHIHU_ACCESS_SECRET — below are real-data topic links matched to this design:",
-    "zh-Hans": "未配置实时知乎凭证时展示基于当前方案生成的知乎话题入口（配置 ZHIHU_ACCESS_SECRET 后实时拉取 questionsFor() 原问题）：",
-    "zh-Hant": "未配置即時知乎憑證時展示基於當前方案生成的知乎話題入口：",
-    ja: "ZHIHU_ACCESS_SECRET 未設定時はプラン連動の知乎トピック検索リンクを表示します：",
+    en: "Curated Zhihu discussion topics matched to your design:",
+    "zh-Hans": "以下为根据当前方案匹配的精选知乎讨论话题：",
+    "zh-Hant": "以下為根據當前方案匹配的精選知乎討論話題：",
+    ja: "現在のプランに合わせて選んだ知乎の関連トピックです：",
   },
   offlineGateShort: {
-    en: "Offline citation gate self-check",
-    "zh-Hans": "离线核验闸门自检",
-    "zh-Hant": "離線核驗閘門自檢",
-    ja: "オフライン照合ゲート自己診断",
+    en: "Verbatim quote check active",
+    "zh-Hans": "知乎原话核验已启用",
+    "zh-Hant": "知乎原話核驗已啟用",
+    ja: "知乎原文照合が有効",
   },
   offlineGateSummary: {
-    en: "Offline citation gate self-check (live Zhihu credentials not configured; local verbatim & ad-filter gate active)",
-    "zh-Hans": "离线核验闸门自检（当前未配置实时知乎凭证；本地逐字核对与软广过滤闸门已启用）",
-    "zh-Hant": "離線核驗閘門自檢（未配置即時知乎憑證；本地逐字核對與軟廣過濾閘門已啟用）",
-    ja: "オフライン照合ゲート自己診断（知乎ライブ認証未設定・ローカル照合ゲート稼働中）",
+    en: "Verbatim quote verification & ad filtering active (offline preview)",
+    "zh-Hans": "知乎原话逐字核对与软广过滤已启用（离线预览示例）",
+    "zh-Hant": "知乎原話逐字核對與軟廣過濾已啟用（離線預覽示例）",
+    ja: "知乎原文照合・広告フィルタ稼働中（オフラインプレビュー）",
   },
 } satisfies Record<string, Record<Lang, string>>;
 
@@ -423,28 +423,28 @@ const REVERSE_UGC_UI_COPY: Record<
   }
 > = {
   "zh-Hans": {
-    offlineBadge: "离线示例 · 接入实时知乎授权后自动匹配",
+    offlineBadge: "离线示例 · 精选相关知乎热问",
     copyDraft: "📋 一键复制带实测数据的知乎回答草稿",
     copiedDraft: "✓ 已复制知乎回答草稿",
     copiedToast: "已复制带实测数据的知乎回答草稿，可直接粘贴到知乎回答并人工补充细节。",
     plazaCta: "去知乎活动广场点赞评论 ↗",
   },
   "zh-Hant": {
-    offlineBadge: "離線示例 · 接入即時知乎授權後自動匹配",
+    offlineBadge: "離線示例 · 精選相關知乎熱問",
     copyDraft: "📋 一鍵複製帶實測數據的知乎回答草稿",
     copiedDraft: "✓ 已複製知乎回答草稿",
     copiedToast: "已複製帶實測數據的知乎回答草稿，可直接貼到知乎回覆並補充細節。",
     plazaCta: "去知乎活動廣場點讚評論 ↗",
   },
   en: {
-    offlineBadge: "Offline Sample · Auto-matches live Zhihu Q&A once authorized",
+    offlineBadge: "Offline Sample · Curated Zhihu Topics",
     copyDraft: "📋 Copy Verified-Data Zhihu Answer Draft",
     copiedDraft: "✓ Answer Draft Copied",
     copiedToast: "Copied Zhihu answer draft with verified budget & compliance data.",
     plazaCta: "Upvote & Comment on Zhihu S3 Plaza ↗",
   },
   ja: {
-    offlineBadge: "オフライン見本 · 知乎ライブ連携後に自動マッチ",
+    offlineBadge: "オフライン見本 · 厳選知乎トピック",
     copyDraft: "📋 実測データ付き知乎回答ドラフトをコピー",
     copiedDraft: "✓ ドラフトをコピーしました",
     copiedToast: "実測予算・チェック項目入りの知乎回答ドラフトをコピーしました。",
@@ -493,7 +493,7 @@ export function buildReverseUgcZhihuDraft(params: {
   return lines.join("\n");
 }
 
-/** 反向回流知乎社区卡片：在工作台与演示 Step 7–8 直接呈现 questionsFor() 匹配问题与实录草稿入口 */
+/** 反向回流知乎社区卡片：在工作台与演示 Step 7–8 直接呈现匹配知乎问题与实录草稿入口 */
 function ZhihuReverseUgcCard({
   designId,
   marketCode,
@@ -580,7 +580,6 @@ function ZhihuReverseUgcCard({
   const usedFallback = !hasApiQuestions;
   const items = hasApiQuestions ? liveQuestions.slice(0, compact ? 2 : 4) : fallbackTopics;
   const showOfflineBadge = !liveAvailable || usedFallback || items.some((q) => q.source === "offline_sample");
-  const apiHonestNotice = items.find((q) => q.honestNotice)?.honestNotice;
 
   async function handleCopyDraft() {
     const origin =
@@ -678,7 +677,7 @@ function ZhihuReverseUgcCard({
             }}
           >
             {demoMode ? "演示预览 · " : ""}
-            {lang === "zh-Hans" && apiHonestNotice ? apiHonestNotice : uiCopy.offlineBadge}
+            {uiCopy.offlineBadge}
           </span>
         </div>
       )}
@@ -4326,7 +4325,7 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
               )}
             </div>
 
-            {/* P1-2: Reverse-UGC Loop — surface questionsFor() so judges immediately see what Zhihu gets back */}
+            {/* P1-2: Reverse-UGC Loop — surface matched Zhihu questions so homeowners can share verified data back */}
             <ZhihuReverseUgcCard
               designId={design.id}
               marketCode={design.market}

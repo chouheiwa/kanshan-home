@@ -429,6 +429,7 @@ test("P0-4 Truthful offline capability summary: zero active:true offline & zero 
   const uiFiles = [
     "src/components/home/ZhihuInsightsCard.tsx",
     "src/components/home/ZhihuBits.tsx",
+    "src/components/home/Studio.tsx",
     "src/lib/zhihuSignals.ts",
   ];
   for (const rel of uiFiles) {

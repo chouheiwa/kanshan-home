@@ -15,7 +15,7 @@ test("share link E2E: read-only share page shows viral CTA, allows family vote/c
   // 打开只读分享页，确认不泄露方案 id 且不含工厂询价回价链接，并展示 S3 裂变 CTA
   await page.goto(`${sharePath}?lang=zh-Hans`);
   await expect(page.getByTestId("share-viral-cta")).toBeVisible();
-  await expect(page.getByTestId("share-viral-cta")).toContainText("我也要设计同款");
+  await expect(page.getByTestId("share-viral-cta")).toContainText("30 秒体验同款 3D 样板间");
   const html = await page.content();
   expect(html).not.toContain(designId);
   expect(html).not.toContain("/q/");

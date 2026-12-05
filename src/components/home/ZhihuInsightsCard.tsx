@@ -1,77 +1,83 @@
 "use client";
 
-// 首页「知乎生态洞察」纯白卡片：诚实展示知乎黑客松 S3 全部 4 项官方开放能力的实时/离线状态、
-// 严选过滤后的家装与出海避坑风向（绝不混入娱乐八卦热榜）、以及全网搜索跨境法规锚点核验。
+// 首页「知乎家装洞察」纯白卡片：以克制的 C 端产品语言呈现知乎真实家装与出海避坑风向、
+// 以及跨境官方政策核验信源（绝不向终端用户暴露内部接口 ID、配额或缓存技术词）。
 import { useEffect, useState } from "react";
 import type { Lang } from "@/lib/home/types";
-import type { ZhihuEcosystemInsights } from "@/lib/zhihu";
+import type { ZhihuCapabilityId, ZhihuEcosystemInsights } from "@/lib/zhihu";
 
 const COPY = {
   sectionTitle: {
-    en: "Zhihu Ecosystem Insights",
-    "zh-Hans": "知乎生态洞察 · 真实风向与跨境法规核验",
-    "zh-Hant": "知乎生態洞察 · 真實風向與跨境法規核驗",
-    ja: "知乎エコシステム・インサイト",
+    en: "Zhihu Home Insights · Real Pitfalls & Policy Checks",
+    "zh-Hans": "知乎家装洞察 · 真实避坑与跨境政策核验",
+    "zh-Hant": "知乎家裝洞察 · 真實避坑與跨境政策核驗",
+    ja: "知乎住まいインサイト · 実体験と越境ルール照合",
   },
   sectionLead: {
-    en: "Adapted for all 4 official Zhihu Hackathon S3 Open APIs — renovation & GBA export community pulse plus cross-border regulatory verification.",
-    "zh-Hans": "适配知乎黑客松 S3 四大官方开放能力，聚合家装出海真实避坑风向与跨境法规官方信源核验。",
-    "zh-Hant": "適配知乎黑客松 S3 四大官方開放能力，聚合家裝出海真實避坑風向與跨境法規官方信源核驗。",
-    ja: "知乎ハッカソン S3 公式オープン API 4種に対応し、住まいトレンドと越境規制を検証。",
+    en: "Powered by real Zhihu renovation discussions and verified official cross-border regulations.",
+    "zh-Hans": "源自知乎真实装修讨论与官方政策信源核验，助你提前规避预算、尺寸与跨境合规盲区。",
+    "zh-Hant": "源自知乎真實裝修討論與官方政策信源核驗，助你提前規避預算、尺寸與跨境合規盲區。",
+    ja: "知乎のリアルな住まい議論と公式規制ソースの照合で、予算・寸法・越境ルールの盲点を事前に回避。",
   },
   capBadgeLive: {
-    en: "{total} Capabilities Wired · Live {live}/{total}",
-    "zh-Hans": "{total} 项能力已接入 · 实时 {live}/{total}",
-    "zh-Hant": "{total} 項能力已接入 · 實時 {live}/{total}",
-    ja: "{total} 機能連携済 · ライブ {live}/{total}",
+    en: "Live Zhihu Insights",
+    "zh-Hans": "知乎实时内容驱动",
+    "zh-Hant": "知乎實時內容驅動",
+    ja: "知乎リアルタイム連携",
   },
   capBadgeOffline: {
-    en: "{total} Capabilities Adapted · Offline Baseline",
-    "zh-Hans": "{total} 项能力已适配 · 离线基线模式",
-    "zh-Hant": "{total} 項能力已適配 · 離線基線模式",
-    ja: "{total} 機能対応済 · オフライン基準モード",
+    en: "Curated Zhihu Reference",
+    "zh-Hans": "知乎精选案例参考",
+    "zh-Hant": "知乎精選案例參考",
+    ja: "知乎厳選リファレンス",
   },
   capSub: {
-    en: "Hot List · Zhihu Search · Global Search · Zhida Agent",
-    "zh-Hans": "知乎热榜 · 知乎搜索 · 全网搜索 · 直答 Agent",
-    "zh-Hant": "知乎熱榜 · 知乎搜索 · 全網搜索 · 直答 Agent",
-    ja: "熱榜 · 知乎検索 · ウェブ検索 · 直答Agent",
+    en: "Real Owner Discussions · Official Policy Verification",
+    "zh-Hans": "源自知乎真实讨论与跨境政策核验",
+    "zh-Hant": "源自知乎真實討論與跨境政策核驗",
+    ja: "実体験の議論 · 越境ルール照合",
   },
   hotHeading: {
-    en: "Zhihu Community Pulse · Renovation & GBA Export",
+    en: "Zhihu Community Pulse · Renovation & Direct Sourcing",
     "zh-Hans": "知乎家装与出海避坑风向",
     "zh-Hant": "知乎家裝與出海避坑風向",
     ja: "知乎リフォーム・越境トレンド",
   },
   globalHeading: {
-    en: "Global Search · Cross-Border Regulatory Anchors",
-    "zh-Hans": "全网搜索 · 跨境法规锚点核验",
-    "zh-Hant": "全網搜索 · 跨境法規錨點核驗",
-    ja: "ウェブ検索 · 越境法規アンカー検証",
+    en: "Cross-Border Policy & Compliance Checks",
+    "zh-Hans": "跨境法规与政策核验",
+    "zh-Hant": "跨境法規與政策核驗",
+    ja: "越境法規・コンプライアンス照合",
   },
   liveMode: {
-    en: "Live API Connected",
-    "zh-Hans": "实时接口已连通",
-    "zh-Hant": "實時接口已連通",
-    ja: "ライブAPI接続中",
+    en: "Live Sync",
+    "zh-Hans": "实时同步",
+    "zh-Hant": "實時同步",
+    ja: "リアルタイム更新",
   },
   offlineMode: {
-    en: "Running in offline verification baseline mode; automatically switches to live retrieval once official Zhihu authorization is enabled",
-    "zh-Hans": "当前运行于离线核验基准模式，接入知乎官方实时授权后自动切换在线检索",
-    "zh-Hant": "當前運行於離線核驗基準模式，接入知乎官方實時授權後自動切換在線檢索",
-    ja: "現在はオフライン検証基準モードで動作中です。公式知乎認証を有効化すると自動でライブ検索に切り替わります",
+    en: "Curated Reference",
+    "zh-Hans": "精选参考案例",
+    "zh-Hant": "精選參考案例",
+    ja: "厳選リファレンス",
+  },
+  topicOfflineLabel: {
+    en: "Curated Case",
+    "zh-Hans": "精选参考",
+    "zh-Hant": "精選參考",
+    ja: "厳選参考",
   },
   capLiveTag: {
     en: "Live",
-    "zh-Hans": "实时已连通",
-    "zh-Hant": "實時已連通",
+    "zh-Hans": "实时",
+    "zh-Hant": "實時",
     ja: "ライブ",
   },
   capOfflineTag: {
-    en: "Offline baseline",
-    "zh-Hans": "离线基线",
-    "zh-Hant": "離線基線",
-    ja: "オフライン基準",
+    en: "Reference",
+    "zh-Hans": "参考",
+    "zh-Hant": "參考",
+    ja: "参考",
   },
   sourceLink: {
     en: "Official source ↗",
@@ -80,10 +86,10 @@ const COPY = {
     ja: "公式ソース ↗",
   },
   loading: {
-    en: "Loading Zhihu ecosystem signals…",
-    "zh-Hans": "正在拉取知乎热榜与全网法规核验…",
-    "zh-Hant": "正在拉取知乎熱榜與全網法規核驗…",
-    ja: "知乎トレンドと規制アンカーを読み込み中…",
+    en: "Loading Zhihu community insights…",
+    "zh-Hans": "正在加载知乎真实讨论与政策核验…",
+    "zh-Hant": "正在載入知乎真實討論與政策核驗…",
+    ja: "知乎のトレンドと規制情報を読み込み中…",
   },
   countryLabel: {
     en: "Focus market",
@@ -104,18 +110,83 @@ const COPY = {
     ja: "アメリカ US",
   },
   liveCheckPill: {
-    en: "✓ Live Verified",
-    "zh-Hans": "✓ 全网实时核验",
-    "zh-Hant": "✓ 全網實時核驗",
-    ja: "✓ リアルタイム検証済",
+    en: "✓ Official Verified",
+    "zh-Hans": "✓ 官方信源核验",
+    "zh-Hant": "✓ 官方信源核驗",
+    ja: "✓ 公式ソース確認済",
   },
   offlineCheckPill: {
-    en: "Offline Baseline",
-    "zh-Hans": "离线基准锚点",
-    "zh-Hant": "離線基準錨點",
-    ja: "オフライン基準",
+    en: "Official Reference",
+    "zh-Hans": "官方政策基准",
+    "zh-Hant": "官方政策基準",
+    ja: "公式基準",
   },
 } satisfies Record<string, Record<Lang, string>>;
+
+const FEATURE_PILLARS: Record<
+  ZhihuCapabilityId,
+  {
+    title: Record<Lang, string>;
+    desc: Record<Lang, string>;
+  }
+> = {
+  hot_list: {
+    title: {
+      en: "Community Pulse",
+      "zh-Hans": "知乎热榜风向",
+      "zh-Hant": "知乎熱榜風向",
+      ja: "知乎トレンド",
+    },
+    desc: {
+      en: "Tracks trending renovation & direct-sourcing pitfalls",
+      "zh-Hans": "实时追踪家装与出海直采热门避坑话题",
+      "zh-Hant": "實時追蹤家裝與出海直採熱門避坑話題",
+      ja: "住まい・越境調達の注目トピックを追跡",
+    },
+  },
+  zhihu_search: {
+    title: {
+      en: "Verified Discussions",
+      "zh-Hans": "知乎真实讨论",
+      "zh-Hant": "知乎真實討論",
+      ja: "知乎リアル体験談",
+    },
+    desc: {
+      en: "Matches top-voted homeowner answers to your plan",
+      "zh-Hans": "按户型与风险点匹配高赞业主实测经验",
+      "zh-Hant": "按戶型與風險點匹配高讚業主實測經驗",
+      ja: "間取りとリスクに合う高評価の体験談を抽出",
+    },
+  },
+  global_search: {
+    title: {
+      en: "Policy Verification",
+      "zh-Hans": "官方政策核验",
+      "zh-Hant": "官方政策核驗",
+      ja: "公式ルール照合",
+    },
+    desc: {
+      en: "Cross-checks SG & US tax and renovation regulations",
+      "zh-Hans": "对照新美税率与装修法规信源，减少合规返工",
+      "zh-Hant": "對照新美稅率與裝修法規信源，減少合規返工",
+      ja: "シンガポール・米国の税制と施工規制を照合",
+    },
+  },
+  zhida: {
+    title: {
+      en: "Smart Synthesis",
+      "zh-Hans": "知乎直答提炼",
+      "zh-Hant": "知乎直答提煉",
+      ja: "要点サマリー",
+    },
+    desc: {
+      en: "Extracts verbatim pros & cons while filtering out ads",
+      "zh-Hans": "逐字核对避坑原话与正反观点，自动过滤软广",
+      "zh-Hant": "逐字核對避坑原話與正反觀點，自動過濾軟廣",
+      ja: "原文一致の要点と賛否を抽出し広告を除外",
+    },
+  },
+};
 
 function fmtVerifiedTime(iso: string): string {
   const d = new Date(iso);
@@ -145,14 +216,9 @@ export function ZhihuInsightsCard({ lang }: { lang: Lang }) {
     return () => ctrl.abort();
   }, [country]);
 
-  const totalCount = data?.capabilities.totalCount ?? 4;
   const liveCount = data?.capabilities.liveCount ?? 0;
   const isAnyLive = liveCount > 0;
-  const capBadgeText = isAnyLive
-    ? COPY.capBadgeLive[lang]
-        .replace(/\{total\}/g, String(totalCount))
-        .replace(/\{live\}/g, String(liveCount))
-    : COPY.capBadgeOffline[lang].replace(/\{total\}/g, String(totalCount));
+  const capBadgeText = isAnyLive ? COPY.capBadgeLive[lang] : COPY.capBadgeOffline[lang];
 
   return (
     <section
@@ -212,13 +278,12 @@ export function ZhihuInsightsCard({ lang }: { lang: Lang }) {
             <div className="s3-zhihu-loading muted small">{COPY.loading[lang]}</div>
           ) : data ? (
             <>
-              {/* Two-Column Ecosystem Grid */}
+              {/* Two-Column Insights Grid */}
               <div className="s3-zhihu-grid">
-                {/* Left Column: Zhihu Hot List / Search-Supplemented Renovation & Export Pulse */}
+                {/* Left Column: Renovation & Direct-Sourcing Community Pulse */}
                 <div className="s3-zhihu-col" data-testid="zhihu-hot-topics-col">
                   <div className="s3-zhihu-col-head">
                     <h3>{COPY.hotHeading[lang]}</h3>
-                    <span className="s3-zhihu-api-tag">hot_list · 100/day</span>
                   </div>
                   <div className="s3-zhihu-topic-list">
                     {data.hotTopics.map((topic) => (
@@ -237,7 +302,7 @@ export function ZhihuInsightsCard({ lang }: { lang: Lang }) {
                               className={`s3-zhihu-status-pill ${topic.mode === "live" ? "live" : "offline"}`}
                               data-testid="zhihu-topic-source-label"
                             >
-                              {topic.sourceLabel}
+                              {topic.mode === "live" ? topic.sourceLabel : COPY.topicOfflineLabel[lang]}
                             </span>
                           )}
                           <span className="s3-zhihu-topic-ext" aria-hidden="true">↗</span>
@@ -249,11 +314,10 @@ export function ZhihuInsightsCard({ lang }: { lang: Lang }) {
                   </div>
                 </div>
 
-                {/* Right Column: Global Search Regulatory Verification */}
+                {/* Right Column: Cross-Border Regulatory Verification */}
                 <div className="s3-zhihu-col" data-testid="zhihu-global-checks-col">
                   <div className="s3-zhihu-col-head">
                     <h3>{COPY.globalHeading[lang]}</h3>
-                    <span className="s3-zhihu-api-tag">global_search · 5000/day</span>
                   </div>
                   <div className="s3-zhihu-check-list">
                     {data.globalChecks.map((chk) => (
@@ -261,7 +325,7 @@ export function ZhihuInsightsCard({ lang }: { lang: Lang }) {
                         <div className="s3-zhihu-check-head">
                           <div className="s3-zhihu-check-codes">
                             <span className="s3-zhihu-country-chip">{chk.country}</span>
-                            <code className="s3-zhihu-anchor-code">{chk.code}</code>
+                            <span className="s3-zhihu-anchor-code">{chk.code}</span>
                           </div>
                           <span className={`s3-zhihu-status-pill ${chk.mode === "live" ? "live" : "offline"}`}>
                             {chk.mode === "live" ? COPY.liveCheckPill[lang] : COPY.offlineCheckPill[lang]}
@@ -281,34 +345,36 @@ export function ZhihuInsightsCard({ lang }: { lang: Lang }) {
                 </div>
               </div>
 
-              {/* 4 Official Capabilities Matrix Footer (per-capability truthful live vs offline status) */}
+              {/* Consumer-facing feature highlights (no internal API IDs, quotas, or endpoints) */}
               <div className="s3-zhihu-cap-strip" data-testid="zhihu-capabilities-strip">
-                {data.capabilities.capabilities.map((cap) => (
-                  <div key={cap.id} className="s3-zhihu-cap-item" data-active={cap.active ? "true" : "false"}>
-                    <div className="s3-zhihu-cap-item-top">
-                      <b style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
-                        <span
-                          aria-hidden="true"
-                          style={{
-                            width: 7,
-                            height: 7,
-                            borderRadius: "50%",
-                            display: "inline-block",
-                            background: cap.active ? "#16a34a" : "#94a3b8",
-                          }}
-                        />
-                        {lang === "en" ? cap.nameEn : cap.name}
-                      </b>
-                      <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
+                {data.capabilities.capabilities.map((cap) => {
+                  const pillar = FEATURE_PILLARS[cap.id];
+                  return (
+                    <div key={cap.id} className="s3-zhihu-cap-item" data-active={cap.active ? "true" : "false"}>
+                      <div className="s3-zhihu-cap-item-top">
+                        <b style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
+                          <span
+                            aria-hidden="true"
+                            style={{
+                              width: 7,
+                              height: 7,
+                              borderRadius: "50%",
+                              display: "inline-block",
+                              background: cap.active ? "#16a34a" : "#94a3b8",
+                            }}
+                          />
+                          {pillar ? pillar.title[lang] : lang === "en" ? cap.nameEn : cap.name}
+                        </b>
                         <span className={`s3-zhihu-status-pill ${cap.active ? "live" : "offline"}`}>
                           {cap.active ? COPY.capLiveTag[lang] : COPY.capOfflineTag[lang]}
                         </span>
-                        <code>{cap.dailyQuota}</code>
+                      </div>
+                      <span className="s3-zhihu-cap-wired">
+                        {pillar ? pillar.desc[lang] : ""}
                       </span>
                     </div>
-                    <span className="s3-zhihu-cap-wired">{cap.wiredIn}</span>
-                  </div>
-                ))}
+                  );
+                })}
               </div>
             </>
           ) : null}

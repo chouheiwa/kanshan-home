@@ -121,6 +121,45 @@ test.describe("S3 Auth, Multi-Judge Isolation & Copilot/Reverse-UGC UX", () => {
       await copyDraftBtn.click();
       await expect(copyDraftBtn).toContainText("已复制");
 
+      // Verify Studio DOM text contains zero internal Zhihu API IDs, daily quotas, or developer debug jargon
+      const studioBodyText = await page.locator("body").innerText();
+      for (const forbidden of [
+        "hot_list",
+        "global_search",
+        "zhihu_search",
+        "100/day",
+        "5000/day",
+        "endpoint",
+        "/api/v1/",
+        "questionsFor()",
+        "ZHIHU_ACCESS_SECRET",
+      ]) {
+        expect(studioBodyText, `Studio UI must not expose "${forbidden}"`).not.toContain(forbidden);
+      }
+
+      // 4. Verify Homepage Zhihu Insights section renders clean C-end copy with zero internal quota/API debug tags
+      await page.goto("/?lang=zh-Hans");
+      const insightsCard = page.getByTestId("zhihu-insights-card");
+      await expect(insightsCard).toBeVisible();
+      await expect(page.getByTestId("zhihu-hot-topics-col")).toBeVisible();
+      await expect(page.getByTestId("zhihu-global-checks-col")).toBeVisible();
+      await expect(page.getByTestId("zhihu-capabilities-strip")).toBeVisible();
+      const homeBodyText = await page.locator("body").innerText();
+      for (const forbidden of [
+        "hot_list",
+        "global_search",
+        "zhihu_search",
+        "100/day",
+        "5000/day",
+        "endpoint",
+        "/api/v1/",
+        "/api/zhihu/insights",
+        "l1_memory",
+        "live_fresh",
+      ]) {
+        expect(homeBodyText, `Homepage UI must not expose "${forbidden}"`).not.toContain(forbidden);
+      }
+
       expect(errors).toEqual([]);
     } finally {
       await ctx.close();

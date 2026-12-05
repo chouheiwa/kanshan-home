@@ -124,9 +124,22 @@ test("P0-8 & P1-2: Studio.tsx wires Option A guest read-only bar (zero 免登录
   assert.match(studioSrc, /data-testid="reverse-ugc-copy-draft"/);
   assert.match(studioSrc, /data-testid="reverse-ugc-plaza-cta"/);
   assert.match(studioSrc, /data-testid="reverse-ugc-offline-badge"/);
-  assert.match(studioSrc, /离线示例 · 接入实时知乎授权后自动匹配/);
+  assert.match(studioSrc, /离线示例 · 精选相关知乎热问/);
+  assert.doesNotMatch(studioSrc, /questionsFor\(\)/);
+  assert.doesNotMatch(studioSrc, /ZHIHU_ACCESS_SECRET/);
   assert.match(studioSrc, /source === "offline_sample"/);
   assert.match(studioSrc, /onSkipToRealAi=/);
+
+  // Verify frontend Zhihu UI components never expose internal API IDs, daily quotas, or endpoint paths
+  const insightsSrc = readSrc("src/components/home/ZhihuInsightsCard.tsx");
+  assert.doesNotMatch(insightsSrc, /100\/day|5000\/day|dailyQuota|cap\.wiredIn|\/api\/v1\//);
+  assert.doesNotMatch(insightsSrc, /hot_list ·|global_search ·|zhihu_search ·/);
+  assert.doesNotMatch(insightsSrc, /项能力已接入|实时接口已连通|离线基线模式/);
+  assert.match(insightsSrc, /知乎实时内容驱动/);
+  assert.match(insightsSrc, /源自知乎真实讨论与跨境政策核验/);
+
+  const zhihuBitsSrc = readSrc("src/components/home/ZhihuBits.tsx");
+  assert.doesNotMatch(zhihuBitsSrc, /遥测|子串比对|正则过滤|离线闸门自检样本/);
 
   const directorSrc = readSrc("src/components/home/DemoDirector.tsx");
   assert.match(directorSrc, /data-testid="demo-skip-real-ai"/);

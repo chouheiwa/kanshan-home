@@ -83,7 +83,7 @@ test("P0-1: Studio.tsx removes ALL fabricated number floors, removes misleading 
   // Honest replay copy & real fallback marker "—"
   assert.ok(studioSrc.includes("演示回放 · 数值来自真实确定性引擎（非实时大模型）"));
   assert.ok(studioSrc.includes("已按真实引擎计算并演示完成"));
-  assert.ok(studioSrc.includes("离线核验闸门自检"));
+  assert.ok(studioSrc.includes("知乎原话逐字核对与软广过滤已启用（离线预览示例）"));
   assert.ok(studioSrc.includes('cabBom ? cabBom.layout.totalSheets : "—"'));
   assert.ok(studioSrc.includes('cabBom ? Math.round(cabBom.layout.overallUtilizationPct) : "—"'));
 

@@ -145,7 +145,7 @@ test.describe("Item #124 — Option A Enforcement (Unauthenticated Users Cannot 
       await page.getByTestId("topbar-export-cta").click();
       await expect(authModal).toBeVisible();
       await expect(page.getByTestId("auth-modal-zhihu")).toBeVisible();
-      await expect(page.getByTestId("auth-modal-zhihu")).toContainText("知乎账号一键登录");
+      await expect(page.getByTestId("auth-modal-zhihu")).toContainText(/知乎账号一键登录|Sign in with Zhihu/);
       await expect(page.getByTestId("auth-modal-judge-btn")).toHaveCount(0);
       await expect(authModal).not.toContainText("评委");
       await expect(authModal).not.toContainText("独立沙盒");
