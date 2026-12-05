@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState, type MouseEvent, type ReactNode } from "react";
+import { useEffect, useId, useMemo, useRef, useState, type MouseEvent, type ReactNode } from "react";
 import { DEFAULT_FINISHES, FLOORS, WALLPAPERS } from "@/lib/home/finishes";
 import { roomInterior, wallSegments } from "@/lib/home/geometry";
 import { distanceToEdge, ROOM_KINDS, validateImportedPlan } from "@/lib/home/importPlan";
@@ -69,6 +69,94 @@ import { ExportPlanButtons } from "./ExportActions";
 
 const copy = {
   upload: ["Import floor plan", "匯入戶型圖", "間取り図を取り込む", "导入户型图"],
+  uploadSubtitle: [
+    "Upload JPG, PNG, WebP, PDF or CAD — AI traces walls & rooms into a 3D plan",
+    "上傳常見圖片、PDF 或 CAD，AI 自動識別牆體與房間生成 3D 戶型",
+    "画像・PDF・CADをアップロードするとAIが壁と部屋を認識し3D化します",
+    "上传常见图片、PDF 或 CAD，AI 自动识别墙体与房间生成 3D 户型",
+  ],
+  step1Upload: ["Upload drawing", "上傳圖紙", "図面アップロード", "上传图纸"],
+  step2Review: ["Recognize & verify", "識房與校對", "認識・確認", "识房与校对"],
+  step3Generate: ["Build 3D plan", "生成 3D 戶型", "3D間取り生成", "生成 3D 户型"],
+  dropCtaLead: ["Click to upload", "點擊上傳", "クリックして選択", "点击上传"],
+  dropCtaTail: [
+    ", or drag & drop your floor plan here",
+    "，或將戶型圖拖到此處",
+    "、または間取り図をここにドロップ",
+    "，或将户型图拖到此处",
+  ],
+  badgeImages: ["JPG / PNG / WebP", "JPG / PNG / WebP", "JPG・PNG・WebP", "JPG / PNG / WebP"],
+  badgePdf: ["PDF Multi-page (≤15MB)", "PDF 多頁（≤15MB）", "PDF 複数頁（≤15MB）", "PDF 多页（≤15MB）"],
+  badgeCad: ["CAD · DXF / DWG", "CAD · DXF / DWG", "CAD・DXF / DWG", "CAD · DXF / DWG"],
+  readyBadge: ["Ready", "已就緒", "準備完了", "已就绪"],
+  changeFile: ["Change file", "重新選擇", "ファイル変更", "重新选择"],
+  clearFile: ["Clear", "清除", "クリア", "清除"],
+  rasterReadyHint: [
+    "Supports AI auto-recognition or interactive one-click room capture",
+    "支援 AI 自動識別，亦可切換一鍵識房",
+    "AI自動認識またはワンクリック部屋取得に対応",
+    "支持 AI 自动识别，也可切换一键识房",
+  ],
+  cadReadyHint: [
+    "Reads CAD drawing units & wall layers automatically",
+    "自動讀取 CAD 圖紙單位與牆體圖層",
+    "CADの図面単位と壁レイヤーを自動で読み込みます",
+    "自动读取 CAD 图纸单位与墙体图层",
+  ],
+  widthLabel: ["Actual plan width", "戶型的實際闊度", "間取り全体の幅", "户型的实际宽度"],
+  widthOptionalTag: [
+    "Optional · AI auto-estimates scale",
+    "選填 · AI 亦會自動估算比例",
+    "任意・AIが縮尺を自動推定",
+    "选填 · AI 也会自动估算比例",
+  ],
+  widthPhMetric: [
+    "e.g. 11.5 (leave blank to auto-estimate)",
+    "例如 11.5，留空則自動估算",
+    "例：11.5（空欄なら自動推定）",
+    "例如 11.5，留空则自动估算",
+  ],
+  widthPhImperial: [
+    "e.g. 38 (leave blank to auto-estimate)",
+    "例如 38，留空則自動估算",
+    "例：38（空欄なら自動推定）",
+    "例如 38，留空则自动估算",
+  ],
+  unitMetre: ["m", "m（米）", "m", "m（米）"],
+  unitFeet: ["ft", "ft（呎）", "ft", "ft（英尺）"],
+  presetAuto: ["Auto", "留空自動", "自動推定", "留空自动"],
+  preset2brM: ["9m · 2-Bed", "9m · 兩房", "9m・2LDK", "9m · 两房"],
+  preset3brM: ["11.5m · 3-Bed", "11.5m · 三房", "11.5m・3LDK", "11.5m · 三房"],
+  preset4brM: ["14m · 4-Bed+", "14m · 大四房", "14m・4LDK+", "14m · 大四房"],
+  preset2brFt: ["30ft · 2-Bed", "30ft · 兩房", "30ft・2LDK", "30ft · 两房"],
+  preset3brFt: ["38ft · 3-Bed", "38ft · 三房", "38ft・3LDK", "38ft · 三房"],
+  preset4brFt: ["46ft · 4-Bed+", "46ft · 大四房", "46ft・4LDK+", "46ft · 大四房"],
+  footerTip: [
+    "Auto-orients & compresses high-res mobile photos",
+    "手機高清拍圖自動糾偏與壓縮",
+    "スマホ高画質写真も自動で補正・圧縮",
+    "手机高清拍图自动纠偏与压缩",
+  ],
+  cancel: ["Cancel", "取消", "キャンセル", "取消"],
+  scanningTitle: [
+    "AI is analyzing your floor plan…",
+    "AI 正在識別牆體與房間輪廓…",
+    "AIが壁と部屋の輪郭を解析中…",
+    "AI 正在识别墙体与房间轮廓…",
+  ],
+  scanningSub: [
+    "Auto-orienting image, tracing walls & detecting doors",
+    "正在自動糾偏、追蹤牆體線段並檢測門洞",
+    "自動傾き補正・壁トレース・ドア検出を実行中",
+    "正在自动纠偏、追踪墙体线段并检测门洞",
+  ],
+  autoEstimatedBadge: [
+    "Auto-scaled %sm wide",
+    "已按 %sm 自動估算寬度",
+    "幅 %sm で自動推定",
+    "已按 %sm 自动估算宽度",
+  ],
+  roomsSummary: ["%s rooms", "%s 個房間", "%s 室", "%s 个房间"],
   file: [
     "Drawing (JPG, JPEG, PNG, WebP, PDF, DXF, DWG · PDF up to 15 MB)",
     "圖紙（JPG、JPEG、PNG、WebP、PDF、DXF、DWG；PDF 最多 15 MB）",
@@ -101,7 +189,7 @@ const copy = {
     "JPG・PNG・WebP・PDF・DXF をここにドロップするか、下から選択してください。",
     "支持将 JPG / PNG / WebP / PDF / DXF 拖到此处，或在下方选择文件。",
   ],
-  recognize: ["Recognize drawing", "識別圖紙", "図面を認識", "识别图纸"],
+  recognize: ["Recognize drawing", "開始識別圖紙", "図面を認識する", "开始识别图纸"],
   recognizing: ["Recognizing…", "識別緊…", "認識中…", "正在识别…"],
   openInteractive: ["Open one-click capture", "開啟單擊識房", "ワンクリック取得を開く", "打开一键识房"],
   loadingPdf: ["Loading PDF pages…", "載入 PDF 頁面緊…", "PDFページを読み込み中…", "正在加载 PDF 页面…"],
@@ -216,16 +304,84 @@ function translate(lang: Lang) {
   return (key: keyof typeof copy) => copy[key][languageIndex[lang]];
 }
 
-function Modal({ children, title, onClose, closeLabel }: { children: ReactNode; title: string; onClose: () => void; closeLabel: string }) {
+function formatBytes(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+}
+
+function Modal({
+  children,
+  title,
+  subtitle,
+  wide = false,
+  headerExtra,
+  onClose,
+  closeLabel,
+  disableBackdropClose = false,
+}: {
+  children: ReactNode;
+  title: string;
+  subtitle?: string;
+  wide?: boolean;
+  headerExtra?: ReactNode;
+  onClose: () => void;
+  closeLabel: string;
+  disableBackdropClose?: boolean;
+}) {
   return (
     <dialog
-      className="plan-dialog"
-      ref={(node) => { if (node && !node.open) node.showModal(); }}
-      onCancel={(event) => { event.preventDefault(); onClose(); }}
+      className={`plan-dialog plan-import-dialog${wide ? " is-wide" : ""}`}
+      tabIndex={-1}
+      ref={(node) => {
+        if (node && !node.open) {
+          node.showModal();
+          node.focus({ preventScroll: true });
+        }
+      }}
+      onCancel={(event) => {
+        event.preventDefault();
+        onClose();
+      }}
+      onClick={(event) => {
+        if (!disableBackdropClose && event.target === event.currentTarget) {
+          onClose();
+        }
+      }}
       aria-label={title}
     >
-      <header><h2>{title}</h2><button className="btn small-btn" onClick={onClose}>{closeLabel}</button></header>
-      {children}
+      <div className="pi-shell">
+        <header className="pi-header">
+          <div className="pi-header-lead">
+            <span className="pi-brand-badge" aria-hidden="true">
+              <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+                <rect x="3" y="3" width="18" height="18" rx="3" />
+                <path d="M3 12h8v9" />
+                <path d="M13 3v6h8" />
+                <path d="M11 16a4 4 0 0 1 4-4" strokeDasharray="2 2" />
+              </svg>
+            </span>
+            <div className="pi-header-text">
+              <h2>{title}</h2>
+              {subtitle && <p className="pi-subtitle">{subtitle}</p>}
+            </div>
+          </div>
+          <button
+            type="button"
+            className="pi-close-btn"
+            onClick={onClose}
+            aria-label={closeLabel}
+            title={closeLabel}
+          >
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+              <path d="M18 6 6 18" />
+              <path d="m6 6 12 12" />
+            </svg>
+          </button>
+        </header>
+        {headerExtra}
+        {children}
+      </div>
     </dialog>
   );
 }
@@ -578,10 +734,16 @@ export function FloorplanImport({
   initialFile?: File | null;
 }) {
   const t = translate(lang);
+  const fileInputId = useId();
+  const widthInputId = useId();
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [plan, setPlan] = useState<ImportedFloorplan | null>(null);
   const [fileName, setFileName] = useState("");
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
   const [selectedPreviewUrl, setSelectedPreviewUrl] = useState("");
+  const [imageDims, setImageDims] = useState<{ w: number; h: number } | null>(null);
+  const [widthInput, setWidthInput] = useState("");
+  const [autoWidthUsedM, setAutoWidthUsedM] = useState<number | null>(null);
   const [sourceImage, setSourceImage] = useState("");
   const [dragOver, setDragOver] = useState(false);
   useEffect(() => () => { if (sourceImage && sourceImage.startsWith("blob:")) URL.revokeObjectURL(sourceImage); }, [sourceImage]);
@@ -619,7 +781,10 @@ export function FloorplanImport({
     setPlan(null);
     setSourceImage("");
     setSelectedPreviewUrl("");
+    setImageDims(null);
+    setAutoWidthUsedM(null);
     setError("");
+    setConfirmed(false);
     setEditDoors(false);
     setEdit2dMode(false);
     setActiveSheet(null);
@@ -630,6 +795,13 @@ export function FloorplanImport({
     setCapturedRooms([]);
     void pdfHandleRef.current?.destroy();
     pdfHandleRef.current = null;
+  }
+
+  function clearSelection() {
+    resetAll();
+    setSelectedFile(null);
+    setFileName("");
+    if (fileInputRef.current) fileInputRef.current.value = "";
   }
 
   async function selectPdfPage(handle: BrowserPdfHandle, pageNumber: number) {
@@ -671,6 +843,7 @@ export function FloorplanImport({
     if (!detected) {
       setSelectedFile(null);
       setFileName("");
+      if (fileInputRef.current) fileInputRef.current.value = "";
       setError(t("unsupportedFile"));
       return;
     }
@@ -758,16 +931,31 @@ export function FloorplanImport({
     try {
       let uploadBlob: Blob = file;
       let uploadFormat: string = detected;
+      let preparedW = 0;
+      let preparedH = 0;
       if (isRasterPlanFormat(detected)) {
         const prepared = await prepareRasterPlanUpload(file);
         uploadBlob = prepared.blob;
         uploadFormat = prepared.format;
         preparedPreviewUrl = prepared.previewUrl;
+        preparedW = prepared.width;
+        preparedH = prepared.height;
       }
       const query = new URLSearchParams({ format: uploadFormat });
-      const width = String(data.get("width") ?? "").trim();
-      // 英制用户填英尺，接口按米收
-      if (width) query.set("width", units === "imperial" ? String(Math.round(metresFromBig(Number(width), "imperial") * 1000) / 1000) : width);
+      const rawWidth = String(data.get("width") ?? widthInput ?? "").trim();
+      // 英制用户填英尺，接口按米收；留空时按图幅纵横比智能估算常见住宅宽度
+      if (rawWidth) {
+        const num = Number(rawWidth);
+        query.set("width", units === "imperial" ? String(Math.round(metresFromBig(num, "imperial") * 1000) / 1000) : rawWidth);
+        setAutoWidthUsedM(null);
+      } else if (isRasterPlanFormat(detected)) {
+        const aspect = preparedW > 0 && preparedH > 0 ? preparedW / preparedH : 1.35;
+        const estimatedM = Math.min(18, Math.max(8, Math.round(aspect * 8.5 * 2) / 2));
+        query.set("width", String(estimatedM));
+        setAutoWidthUsedM(estimatedM);
+      } else {
+        setAutoWidthUsedM(null);
+      }
       const res = await fetch(`/api/floorplan/import?${query}`, { method: "POST", headers: { "Content-Type": "application/octet-stream" }, body: uploadBlob });
       const body = await res.json().catch(() => ({}));
       if (
@@ -957,14 +1145,68 @@ export function FloorplanImport({
   }
 
   const lastCheck = provenance?.checks[provenance.checks.length - 1];
+  const isUploadStage = !plan && !activeSheet && pdfThumbs.length === 0;
+  const currentStep = isUploadStage ? 1 : plan && confirmed ? 3 : 2;
+  const widthPresets = units === "imperial"
+    ? [
+        { val: "", label: t("presetAuto") },
+        { val: "30", label: t("preset2brFt") },
+        { val: "38", label: t("preset3brFt") },
+        { val: "46", label: t("preset4brFt") },
+      ]
+    : [
+        { val: "", label: t("presetAuto") },
+        { val: "9", label: t("preset2brM") },
+        { val: "11.5", label: t("preset3brM") },
+        { val: "14", label: t("preset4brM") },
+      ];
+
+  const stepper = (
+    <nav className="pi-stepper" aria-label={t("upload")}>
+      {([
+        [1, t("step1Upload")],
+        [2, t("step2Review")],
+        [3, t("step3Generate")],
+      ] as const).map(([stepNum, label], idx) => {
+        const state = stepNum < currentStep ? "done" : stepNum === currentStep ? "active" : "upcoming";
+        return (
+          <div key={stepNum} className="pi-step-group">
+            {idx > 0 && <span className={`pi-step-connector${stepNum <= currentStep ? " filled" : ""}`} aria-hidden="true" />}
+            <span className={`pi-step-pill ${state}`} aria-current={state === "active" ? "step" : undefined}>
+              <span className="pi-step-dot" aria-hidden="true">
+                {state === "done" ? (
+                  <svg width="11" height="11" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="2.6" strokeLinecap="round" strokeLinejoin="round">
+                    <path d="M3.5 8.5 6.5 11.5 12.5 4.5" />
+                  </svg>
+                ) : (
+                  stepNum
+                )}
+              </span>
+              <span className="pi-step-label">{label}</span>
+            </span>
+          </div>
+        );
+      })}
+    </nav>
+  );
 
   return (
-    <Modal title={t("upload")} onClose={busy ? () => {} : onClose} closeLabel={t("close")}>
-      {!plan && !activeSheet && pdfThumbs.length === 0 ? (
+    <Modal
+      title={t("upload")}
+      subtitle={t("uploadSubtitle")}
+      wide={!isUploadStage}
+      headerExtra={stepper}
+      onClose={busy ? () => {} : onClose}
+      closeLabel={t("close")}
+      disableBackdropClose={busy}
+    >
+      {isUploadStage ? (
         <form
-          className={`plan-upload${dragOver ? " over" : ""}`}
+          className={`plan-upload pi-form${dragOver ? " over" : ""}`}
           onDragOver={(e) => { e.preventDefault(); if (!busy) setDragOver(true); }}
-          onDragLeave={() => setDragOver(false)}
+          onDragLeave={(e) => {
+            if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setDragOver(false);
+          }}
           onDrop={(e) => {
             e.preventDefault();
             setDragOver(false);
@@ -973,258 +1215,513 @@ export function FloorplanImport({
           }}
           onSubmit={(e) => { e.preventDefault(); void recognize(e.currentTarget); }}
         >
-          <p className="muted small" style={{ margin: 0 }}>{t("dropOrChoose")}</p>
-          <label>{t("file")}<input name="plan" type="file" accept={FLOORPLAN_UPLOAD_ACCEPT} required={!selectedFile} disabled={busy} onChange={(e) => void handleFileSelect(e.target.files?.[0] ?? null)} /></label>
-          {selectedPreviewUrl && (
-            <div className="plan-selected-preview" data-testid="plan-upload-preview">
-              {/* eslint-disable-next-line @next/next/no-img-element */}
-              <img className="plan-original" src={selectedPreviewUrl} alt={fileName || t("original")} style={{ maxHeight: 220, objectFit: "contain" }} />
-              {fileName && <small className="muted">{fileName}</small>}
-            </div>
-          )}
-          {format !== "pdf" && (
-            <label>{t(units === "imperial" ? "widthFt" : "width")}<input name="width" type="number" min={units === "imperial" ? 3 : 1} max={units === "imperial" ? 200 : 60} step="any" required={isRaster} disabled={busy} /></label>
-          )}
-          <p>{t("scale")}</p>
-          {isRaster && <p>{t("vision")}</p>}
-          {busy && format === "pdf" && <p>{t("loadingPdf")}</p>}
-          <div className="plan-toolbar">
-            {format !== "pdf" && <button className="btn primary" disabled={busy}>{t(busy ? "recognizing" : "recognize")}</button>}
-            {isRaster && selectedFile && (
-              <button type="button" className="btn" disabled={busy} onClick={() => void openRasterInteractive()}>
-                {t("openInteractive")}
-              </button>
-            )}
-          </div>
-        </form>
-      ) : !plan && !activeSheet && pdfThumbs.length > 0 ? (
-        <div className="plan-review">
-          <div className="plan-toolbar">
-            <h3>{t("pickPage").replace("%s", String(pdfHandleRef.current?.info.pageCount ?? pdfThumbs.length))}</h3>
-            <button type="button" className="btn small-btn" disabled={busy} onClick={resetAll}>{t("retry")}</button>
-          </div>
-          <div className="pdf-page-grid">
-            {pdfThumbs.map((thumb) => (
-              <button
-                key={thumb.pageNumber}
-                type="button"
-                className="pdf-page-card"
-                disabled={busy}
-                onClick={() => pdfHandleRef.current && void selectPdfPage(pdfHandleRef.current, thumb.pageNumber)}
-              >
-                {/* eslint-disable-next-line @next/next/no-img-element */}
-                <img src={thumb.url} alt={t("pageNum").replace("%s", String(thumb.pageNumber))} />
-                <span>{t("pageNum").replace("%s", String(thumb.pageNumber))}</span>
-                {thumb.scaleLabel && <small>{t("detectedScale").replace("%s", thumb.scaleLabel)}</small>}
-              </button>
-            ))}
-          </div>
-        </div>
-      ) : !plan && activeSheet ? (
-        <div className="plan-review">
-          <div className="plan-toolbar">
-            <button type="button" className={`btn small-btn ${takeoffStep === "calibrate" ? "primary" : ""}`} onClick={() => { setTakeoffStep("calibrate"); setPickPts([]); }}>
-              {t("stepCalibrate")}
-            </button>
-            <button type="button" className={`btn small-btn ${takeoffStep === "check" ? "primary" : ""}`} disabled={!calibration} onClick={() => { setTakeoffStep("check"); setPickPts([]); }}>
-              {t("stepCheck")}
-            </button>
-            <button type="button" className={`btn small-btn ${takeoffStep === "capture" ? "primary" : ""}`} onClick={() => { setTakeoffStep("capture"); setPickPts([]); }}>
-              {t("stepCapture")}
-            </button>
-            <button type="button" className="btn small-btn" disabled={busy} onClick={resetAll}>{t("retry")}</button>
-          </div>
+          <div className="pi-body">
+            <input
+              ref={fileInputRef}
+              id={fileInputId}
+              className="pi-file-input-sr"
+              name="plan"
+              type="file"
+              accept={FLOORPLAN_UPLOAD_ACCEPT}
+              required={!selectedFile}
+              disabled={busy}
+              onChange={(e) => void handleFileSelect(e.target.files?.[0] ?? null)}
+            />
 
-          <p>{t(takeoffStep === "calibrate" ? "calibrateHint" : takeoffStep === "check" ? "checkHint" : "captureHint")}</p>
-
-          {calibration && (
-            <div className="plan-toolbar">
-              <span className="chip ok">{t("scaleReady").replace("%s", calibration.pixelsPerMetre.toFixed(1))}</span>
-              {lastCheck && (
-                <span className={`chip ${lastCheck.status === "pass" ? "ok" : lastCheck.status === "warn" ? "warn" : ""}`}>
-                  {t(lastCheck.status === "pass" ? "checkPass" : lastCheck.status === "warn" ? "checkWarn" : "checkFail").replace("%s", lastCheck.errorPct.toFixed(1))}
+            {!selectedFile ? (
+              <label htmlFor={fileInputId} className={`pi-dropzone${dragOver ? " over" : ""}`}>
+                <span className="pi-drop-badge" aria-hidden="true">
+                  <svg width="28" height="28" viewBox="0 0 28 28" fill="none">
+                    <rect x="3" y="5" width="22" height="18" rx="4" fill="#EFF6FF" stroke="#0066FF" strokeWidth="1.6" />
+                    <path d="M3 12h7v11" stroke="#93C5FD" strokeWidth="1.5" />
+                    <path d="M14 19V11.5" stroke="#0066FF" strokeWidth="2" strokeLinecap="round" />
+                    <path d="m10.5 14.5 3.5-3.5 3.5 3.5" stroke="#0066FF" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
+                  </svg>
                 </span>
+                <div className="pi-drop-copy">
+                  <span className="pi-drop-title">
+                    <span className="pi-drop-lead">{t("dropCtaLead")}</span>
+                    <span>{t("dropCtaTail")}</span>
+                  </span>
+                </div>
+                <div className="pi-format-pills" aria-label={t("file")}>
+                  <span className="pi-format-pill">
+                    <svg width="13" height="13" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                      <rect x="2.5" y="3.5" width="15" height="13" rx="2.5" />
+                      <circle cx="7" cy="8" r="1.3" fill="currentColor" stroke="none" />
+                      <path d="m4.5 14 3.5-3.5 2.5 2.5 2-2 3 3" />
+                    </svg>
+                    {t("badgeImages")}
+                  </span>
+                  <span className="pi-format-pill">
+                    <svg width="13" height="13" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                      <path d="M5 2.5h6.5L15.5 6.5V17a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V3.5a1 1 0 0 1 1-1Z" />
+                      <path d="M11 2.5V7h4.5" />
+                    </svg>
+                    {t("badgePdf")}
+                  </span>
+                  <span className="pi-format-pill">
+                    <svg width="13" height="13" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                      <rect x="3" y="3" width="14" height="14" rx="2" />
+                      <path d="M3 10h6v7M11 3v5h6" />
+                    </svg>
+                    {t("badgeCad")}
+                  </span>
+                </div>
+              </label>
+            ) : (
+              <div className={`pi-preview-card${dragOver ? " over" : ""}${busy ? " is-scanning" : ""}`} data-testid="plan-upload-preview">
+                <div className="pi-preview-thumb">
+                  {selectedPreviewUrl ? (
+                    <>
+                      {/* eslint-disable-next-line @next/next/no-img-element */}
+                      <img
+                        className="pi-preview-img"
+                        src={selectedPreviewUrl}
+                        alt={fileName || t("original")}
+                        onLoad={(e) => setImageDims({ w: e.currentTarget.naturalWidth, h: e.currentTarget.naturalHeight })}
+                      />
+                    </>
+                  ) : (
+                    <div className="pi-doc-thumb" aria-hidden="true">
+                      <svg width="34" height="34" viewBox="0 0 32 32" fill="none">
+                        <path d="M7 4h11l7 7v17a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2Z" fill="#EFF6FF" stroke="#2563EB" strokeWidth="1.8" />
+                        <path d="M18 4v7h7" stroke="#2563EB" strokeWidth="1.8" strokeLinejoin="round" />
+                        <path d="M10 17h12M10 22h8" stroke="#60A5FA" strokeWidth="1.8" strokeLinecap="round" />
+                      </svg>
+                      <span className="pi-doc-ext">{(format ?? "FILE").toUpperCase()}</span>
+                    </div>
+                  )}
+                  {busy && <div className="pi-scan-line" aria-hidden="true" />}
+                </div>
+                <div className="pi-preview-meta">
+                  <div className="pi-preview-badges">
+                    <span className="pi-ready-pill">
+                      <i className="pi-ready-dot" aria-hidden="true" />
+                      {t("readyBadge")}
+                    </span>
+                    {format && <span className="pi-ext-pill">{format.toUpperCase()}</span>}
+                    <span className="pi-size-pill">{formatBytes(selectedFile.size)}</span>
+                    {imageDims && <span className="pi-size-pill">{imageDims.w}×{imageDims.h}</span>}
+                  </div>
+                  <div className="pi-file-name" title={fileName}>{fileName}</div>
+                  <p className="pi-file-hint">{isRaster ? t("rasterReadyHint") : t("cadReadyHint")}</p>
+                  <div className="pi-file-actions">
+                    <button type="button" className="pi-mini-btn" disabled={busy} onClick={() => fileInputRef.current?.click()}>
+                      {t("changeFile")}
+                    </button>
+                    <button type="button" className="pi-mini-btn ghost" disabled={busy} onClick={clearSelection}>
+                      {t("clearFile")}
+                    </button>
+                    {isRaster && selectedFile && (
+                      <button type="button" className="pi-mini-btn accent" disabled={busy} onClick={() => void openRasterInteractive()}>
+                        {t("openInteractive")}
+                      </button>
+                    )}
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {format !== "pdf" && (
+              <div className="pi-scale-card">
+                <div className="pi-scale-head">
+                  <label htmlFor={widthInputId} className="pi-scale-label">
+                    <svg width="15" height="15" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                      <path d="M2.5 7.5h15v5h-15z" />
+                      <path d="M6 7.5v2.5M9.5 7.5v3.2M13 7.5v2.5" />
+                    </svg>
+                    <span>{t("widthLabel")}</span>
+                  </label>
+                  <span className="pi-optional-tag">{t("widthOptionalTag")}</span>
+                </div>
+                <div className="pi-width-input-wrap">
+                  <input
+                    id={widthInputId}
+                    name="width"
+                    type="number"
+                    min={units === "imperial" ? 3 : 1}
+                    max={units === "imperial" ? 200 : 60}
+                    step="any"
+                    value={widthInput}
+                    onChange={(e) => setWidthInput(e.target.value)}
+                    placeholder={t(units === "imperial" ? "widthPhImperial" : "widthPhMetric")}
+                    disabled={busy}
+                  />
+                  <span className="pi-width-unit">{t(units === "imperial" ? "unitFeet" : "unitMetre")}</span>
+                </div>
+                <div className="pi-preset-row" role="group" aria-label={t("widthLabel")}>
+                  {widthPresets.map((preset) => {
+                    const active = widthInput.trim() === preset.val;
+                    return (
+                      <button
+                        key={preset.val || "auto"}
+                        type="button"
+                        className={`pi-preset-chip${active ? " active" : ""}`}
+                        aria-pressed={active}
+                        disabled={busy}
+                        onClick={() => setWidthInput(preset.val)}
+                      >
+                        {preset.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+
+            {busy && (
+              <div className="pi-scanning-banner" role="status">
+                <span className="pi-spinner" aria-hidden="true" />
+                <div>
+                  <b>{t(format === "pdf" ? "loadingPdf" : "scanningTitle")}</b>
+                  <p>{t("scanningSub")}</p>
+                </div>
+              </div>
+            )}
+
+            {error && <p className="pi-error-banner error" role="alert">{error}</p>}
+          </div>
+
+          <footer className="pi-footer">
+            <span className="pi-footer-tip">
+              <svg width="14" height="14" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <path d="M10 2.5 12 7l4.5 2L12 11l-2 4.5L8 11 3.5 9 8 7l2-4.5Z" />
+              </svg>
+              <span>{t("footerTip")}</span>
+            </span>
+            <div className="pi-footer-actions">
+              <button type="button" className="pi-btn-secondary" disabled={busy} onClick={onClose}>
+                {t("cancel")}
+              </button>
+              {format !== "pdf" && (
+                <button type="submit" className="pi-btn-primary" disabled={!selectedFile || busy}>
+                  {busy ? (
+                    <span className="pi-spinner light" aria-hidden="true" />
+                  ) : (
+                    <svg width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                      <path d="M3 6.5V4.5A1.5 1.5 0 0 1 4.5 3h2M13.5 3h2A1.5 1.5 0 0 1 17 4.5v2M17 13.5v2a1.5 1.5 0 0 1-1.5 1.5h-2M6.5 17h-2A1.5 1.5 0 0 1 3 15.5v-2" />
+                      <path d="M6.5 10h7" />
+                    </svg>
+                  )}
+                  <span>{t(busy ? "recognizing" : "recognize")}</span>
+                </button>
               )}
             </div>
-          )}
+          </footer>
+        </form>
+      ) : !plan && !activeSheet && pdfThumbs.length > 0 ? (
+        <div className="plan-review pi-stage-wrap">
+          <div className="pi-body">
+            <div className="pi-stage-head">
+              <h3>{t("pickPage").replace("%s", String(pdfHandleRef.current?.info.pageCount ?? pdfThumbs.length))}</h3>
+              <button type="button" className="pi-mini-btn" disabled={busy} onClick={clearSelection}>{t("retry")}</button>
+            </div>
+            <div className="pdf-page-grid">
+              {pdfThumbs.map((thumb) => (
+                <button
+                  key={thumb.pageNumber}
+                  type="button"
+                  className="pdf-page-card"
+                  disabled={busy}
+                  onClick={() => pdfHandleRef.current && void selectPdfPage(pdfHandleRef.current, thumb.pageNumber)}
+                >
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img src={thumb.url} alt={t("pageNum").replace("%s", String(thumb.pageNumber))} />
+                  <span className="pdf-page-num">{t("pageNum").replace("%s", String(thumb.pageNumber))}</span>
+                  {thumb.scaleLabel && <small className="pdf-scale-badge">{t("detectedScale").replace("%s", thumb.scaleLabel)}</small>}
+                </button>
+              ))}
+            </div>
+            {error && <p className="pi-error-banner error" role="alert">{error}</p>}
+          </div>
+          <footer className="pi-footer">
+            <span className="pi-footer-tip">{fileName}</span>
+            <div className="pi-footer-actions">
+              <button type="button" className="pi-btn-secondary" disabled={busy} onClick={clearSelection}>{t("retry")}</button>
+            </div>
+          </footer>
+        </div>
+      ) : !plan && activeSheet ? (
+        <div className="plan-review pi-stage-wrap">
+          <div className="pi-body">
+            <div className="pi-stage-head">
+              <div className="pi-seg-bar" role="tablist">
+                <button type="button" className={`pi-seg-btn${takeoffStep === "calibrate" ? " active" : ""}`} onClick={() => { setTakeoffStep("calibrate"); setPickPts([]); }}>
+                  {t("stepCalibrate")}
+                </button>
+                <button type="button" className={`pi-seg-btn${takeoffStep === "check" ? " active" : ""}`} disabled={!calibration} onClick={() => { setTakeoffStep("check"); setPickPts([]); }}>
+                  {t("stepCheck")}
+                </button>
+                <button type="button" className={`pi-seg-btn${takeoffStep === "capture" ? " active" : ""}`} onClick={() => { setTakeoffStep("capture"); setPickPts([]); }}>
+                  {t("stepCapture")}
+                </button>
+              </div>
+              <button type="button" className="pi-mini-btn" disabled={busy} onClick={clearSelection}>{t("retry")}</button>
+            </div>
 
-          <div className="takeoff-stage">
-            <svg
-              className="plan-diagram plan-diagram-pick takeoff-svg"
-              viewBox={`0 0 ${activeSheet.width} ${activeSheet.height}`}
-              onClick={handleTakeoffClick}
-              role="img"
-              aria-label={t("stepCapture")}
-            >
-              <image href={activeSheet.dataUrl} x={0} y={0} width={activeSheet.width} height={activeSheet.height} />
-              {capturedRooms.map((r, idx) => (
-                <g key={r.id}>
-                  <polygon
-                    points={r.pixelPolygon.map((p) => `${p.x},${p.y}`).join(" ")}
-                    fill="rgba(42, 111, 82, 0.24)"
-                    stroke="#2a6f52"
+            <div className="pi-hint-bar">
+              <span>{t(takeoffStep === "calibrate" ? "calibrateHint" : takeoffStep === "check" ? "checkHint" : "captureHint")}</span>
+              {calibration && (
+                <div className="pi-status-chips">
+                  <span className="chip ok">{t("scaleReady").replace("%s", calibration.pixelsPerMetre.toFixed(1))}</span>
+                  {lastCheck && (
+                    <span className={`chip ${lastCheck.status === "pass" ? "ok" : lastCheck.status === "warn" ? "warn" : "risk"}`}>
+                      {t(lastCheck.status === "pass" ? "checkPass" : lastCheck.status === "warn" ? "checkWarn" : "checkFail").replace("%s", lastCheck.errorPct.toFixed(1))}
+                    </span>
+                  )}
+                </div>
+              )}
+            </div>
+
+            <div className="takeoff-stage pi-canvas-frame">
+              <svg
+                className="plan-diagram plan-diagram-pick takeoff-svg"
+                viewBox={`0 0 ${activeSheet.width} ${activeSheet.height}`}
+                onClick={handleTakeoffClick}
+                role="img"
+                aria-label={t("stepCapture")}
+              >
+                <image href={activeSheet.dataUrl} x={0} y={0} width={activeSheet.width} height={activeSheet.height} />
+                {capturedRooms.map((r, idx) => (
+                  <g key={r.id}>
+                    <polygon
+                      points={r.pixelPolygon.map((p) => `${p.x},${p.y}`).join(" ")}
+                      fill="rgba(0, 102, 255, 0.16)"
+                      stroke="#0066FF"
+                      strokeWidth={3}
+                      vectorEffect="non-scaling-stroke"
+                    />
+                    <text
+                      x={r.pixelPolygon.reduce((s, p) => s + p.x, 0) / r.pixelPolygon.length}
+                      y={r.pixelPolygon.reduce((s, p) => s + p.y, 0) / r.pixelPolygon.length}
+                      textAnchor="middle"
+                      fontSize={Math.max(14, activeSheet.width / 42)}
+                      fill="#1D4ED8"
+                      fontWeight={600}
+                    >
+                      {idx + 1} · {fmtArea(r.areaM2, units)}
+                    </text>
+                  </g>
+                ))}
+                {pickPts.length === 2 && (
+                  <line
+                    x1={pickPts[0].x}
+                    y1={pickPts[0].y}
+                    x2={pickPts[1].x}
+                    y2={pickPts[1].y}
+                    stroke={takeoffStep === "check" ? "#D97706" : "#0066FF"}
                     strokeWidth={3}
                     vectorEffect="non-scaling-stroke"
                   />
-                  <text
-                    x={r.pixelPolygon.reduce((s, p) => s + p.x, 0) / r.pixelPolygon.length}
-                    y={r.pixelPolygon.reduce((s, p) => s + p.y, 0) / r.pixelPolygon.length}
-                    textAnchor="middle"
-                    fontSize={Math.max(14, activeSheet.width / 42)}
-                    fill="#163b2b"
-                    fontWeight={600}
-                  >
-                    {idx + 1} · {fmtArea(r.areaM2, units)}
-                  </text>
-                </g>
-              ))}
-              {pickPts.length === 2 && (
-                <line
-                  x1={pickPts[0].x}
-                  y1={pickPts[0].y}
-                  x2={pickPts[1].x}
-                  y2={pickPts[1].y}
-                  stroke={takeoffStep === "check" ? "#d57527" : "#205baa"}
-                  strokeWidth={3}
-                  vectorEffect="non-scaling-stroke"
-                />
-              )}
-              {pickPts.map((pt, i) => (
-                <circle key={i} cx={pt.x} cy={pt.y} r={Math.max(5, activeSheet.width / 160)} fill={takeoffStep === "check" ? "#d57527" : "#205baa"} stroke="#fff" strokeWidth={2} vectorEffect="non-scaling-stroke" />
-              ))}
-            </svg>
-          </div>
-
-          {(takeoffStep === "calibrate" || takeoffStep === "check") && (
-            <div className="plan-toolbar">
-              <label className="plan2d-inline">
-                <span>{t("knownLength").replace("%s", bigUnit(units))}</span>
-                <input type="number" step="any" min={0.1} max={200} value={knownLenInput} onChange={(e) => setKnownLenInput(e.target.value)} style={{ width: 90 }} />
-              </label>
-              {takeoffStep === "calibrate" ? (
-                <>
-                  <button type="button" className="btn small-btn primary" disabled={pickPts.length !== 2} onClick={applyTwoPointScale}>{t("applyScale")}</button>
-                  {activeSheet.detectedScale && (
-                    <button
-                      type="button"
-                      className="btn small-btn"
-                      onClick={() => {
-                        const cal = calibrateFromRatio(activeSheet.detectedScale!.ratio, activeSheet.dpi, {
-                          labelText: activeSheet.detectedScale!.label,
-                          pageNumber: activeSheet.pageNumber,
-                        });
-                        setCalibration(cal);
-                        setProvenance(createProvenance(cal, activeSheet.sourceFormat, { sourceName: fileName, pageNumber: activeSheet.pageNumber }));
-                        setTakeoffStep("capture");
-                      }}
-                    >
-                      {t("applyDetectedScale").replace("%s", activeSheet.detectedScale.label)}
-                    </button>
-                  )}
-                </>
-              ) : (
-                <button type="button" className="btn small-btn primary" disabled={pickPts.length !== 2 || !calibration} onClick={runDimensionCheck}>{t("verifyScale")}</button>
-              )}
-              {pickPts.length > 0 && <button type="button" className="btn small-btn" onClick={() => setPickPts([])}>{t("clearPoints")}</button>}
+                )}
+                {pickPts.map((pt, i) => (
+                  <circle key={i} cx={pt.x} cy={pt.y} r={Math.max(5, activeSheet.width / 160)} fill={takeoffStep === "check" ? "#D97706" : "#0066FF"} stroke="#fff" strokeWidth={2} vectorEffect="non-scaling-stroke" />
+                ))}
+              </svg>
             </div>
-          )}
 
-          {takeoffStep === "capture" && (
-            <div className="plan-toolbar">
-              <label className="plan2d-inline">
-                <span>{t("roomKindLabel")}</span>
-                <select value={captureKind} onChange={(e) => setCaptureKind(e.target.value as Room["kind"])}>
-                  {ROOM_KINDS.map((k) => <option key={k} value={k}>{t(k)}</option>)}
-                </select>
-              </label>
-              <button type="button" className="btn small-btn" disabled={busy || !activeSheet.pngBlob} onClick={() => void autoRecognizeActiveSheet()}>
-                {t(busy ? "recognizing" : "autoRecognizePage")}
-              </button>
-              <button type="button" className="btn small-btn primary" disabled={!capturedRooms.length || busy} onClick={finalizeCapturedRooms}>
-                {t("proceedReview")}
-              </button>
-            </div>
-          )}
+            {(takeoffStep === "calibrate" || takeoffStep === "check") && (
+              <div className="pi-control-card">
+                <label className="plan2d-inline">
+                  <span>{t("knownLength").replace("%s", bigUnit(units))}</span>
+                  <input type="number" step="any" min={0.1} max={200} value={knownLenInput} onChange={(e) => setKnownLenInput(e.target.value)} style={{ width: 92 }} />
+                </label>
+                {takeoffStep === "calibrate" ? (
+                  <>
+                    <button type="button" className="pi-btn-primary compact" disabled={pickPts.length !== 2} onClick={applyTwoPointScale}>{t("applyScale")}</button>
+                    {activeSheet.detectedScale && (
+                      <button
+                        type="button"
+                        className="pi-mini-btn accent"
+                        onClick={() => {
+                          const cal = calibrateFromRatio(activeSheet.detectedScale!.ratio, activeSheet.dpi, {
+                            labelText: activeSheet.detectedScale!.label,
+                            pageNumber: activeSheet.pageNumber,
+                          });
+                          setCalibration(cal);
+                          setProvenance(createProvenance(cal, activeSheet.sourceFormat, { sourceName: fileName, pageNumber: activeSheet.pageNumber }));
+                          setTakeoffStep("capture");
+                        }}
+                      >
+                        {t("applyDetectedScale").replace("%s", activeSheet.detectedScale.label)}
+                      </button>
+                    )}
+                  </>
+                ) : (
+                  <button type="button" className="pi-btn-primary compact" disabled={pickPts.length !== 2 || !calibration} onClick={runDimensionCheck}>{t("verifyScale")}</button>
+                )}
+                {pickPts.length > 0 && <button type="button" className="pi-mini-btn ghost" onClick={() => setPickPts([])}>{t("clearPoints")}</button>}
+              </div>
+            )}
 
-          {capturedRooms.length > 0 && (
-            <div className="plan-room-list">
-              <strong>{t("capturedCount").replace("%s", String(capturedRooms.length))}</strong>
-              {capturedRooms.map((r, i) => (
-                <div key={r.id} className="plan-toolbar">
-                  <span>{i + 1}. {t(r.kind)} · {fmtArea(r.areaM2, units)}</span>
-                  <button type="button" className="btn small-btn" onClick={() => setCapturedRooms((prev) => prev.filter((x) => x.id !== r.id))}>
-                    {t("removeRoom")}
-                  </button>
+            {takeoffStep === "capture" && (
+              <div className="pi-control-card">
+                <label className="plan2d-inline">
+                  <span>{t("roomKindLabel")}</span>
+                  <select value={captureKind} onChange={(e) => setCaptureKind(e.target.value as Room["kind"])}>
+                    {ROOM_KINDS.map((k) => <option key={k} value={k}>{t(k)}</option>)}
+                  </select>
+                </label>
+                <div className="pi-control-spacer" />
+                <button type="button" className="pi-mini-btn accent" disabled={busy || !activeSheet.pngBlob} onClick={() => void autoRecognizeActiveSheet()}>
+                  {t(busy ? "recognizing" : "autoRecognizePage")}
+                </button>
+                <button type="button" className="pi-btn-primary compact" disabled={!capturedRooms.length || busy} onClick={finalizeCapturedRooms}>
+                  {t("proceedReview")}
+                </button>
+              </div>
+            )}
+
+            {capturedRooms.length > 0 && (
+              <div className="pi-captured-list">
+                <strong>{t("capturedCount").replace("%s", String(capturedRooms.length))}</strong>
+                <div className="pi-captured-chips">
+                  {capturedRooms.map((r, i) => (
+                    <div key={r.id} className="pi-captured-chip">
+                      <span>{i + 1}. {t(r.kind)} · {fmtArea(r.areaM2, units)}</span>
+                      <button type="button" className="pi-chip-rm" onClick={() => setCapturedRooms((prev) => prev.filter((x) => x.id !== r.id))}>
+                        {t("removeRoom")}
+                      </button>
+                    </div>
+                  ))}
                 </div>
-              ))}
-            </div>
-          )}
+              </div>
+            )}
+
+            {error && <p className="pi-error-banner error" role="alert">{error}</p>}
+          </div>
         </div>
       ) : plan ? (
-        <div className="plan-review">
-          <div className="plan-toolbar">
-            <h3>{t("review")} · {fmtArea(plan.rooms.reduce((sum, room) => sum + room.area, 0), units)}</h3>
-            <button className="btn small-btn" disabled={busy} onClick={resetAll}>{t("retry")}</button>
-            <ExportPlanButtons
-              fp={plan}
-              lang={lang}
-              units={units}
-              dxfLabel={t("exportDxf")}
-              pdfLabel={t("exportPdf")}
-              title={plan.name[lang]}
-              filenameBase="kanshan-imported-plan"
-            />
+        <div className="plan-review pi-stage-wrap">
+          <div className="pi-body">
+            <div className="pi-stage-head">
+              <div className="pi-review-summary">
+                <h3>{t("review")}</h3>
+                <div className="pi-review-stats">
+                  <span className="pi-stat-badge primary">{fmtArea(plan.rooms.reduce((sum, room) => sum + room.area, 0), units)}</span>
+                  <span className="pi-stat-badge">{t("roomsSummary").replace("%s", String(plan.rooms.length))}</span>
+                  <span className="pi-stat-badge">
+                    {fmtRoomLen(plan.bounds.maxX - plan.bounds.minX, units)} × {fmtRoomLen(plan.bounds.maxZ - plan.bounds.minZ, units)}
+                  </span>
+                  {autoWidthUsedM !== null && (
+                    <span className="pi-stat-badge soft">{t("autoEstimatedBadge").replace("%s", String(autoWidthUsedM))}</span>
+                  )}
+                </div>
+              </div>
+              <div className="pi-review-tools">
+                <ExportPlanButtons
+                  fp={plan}
+                  lang={lang}
+                  units={units}
+                  dxfLabel={t("exportDxf")}
+                  pdfLabel={t("exportPdf")}
+                  title={plan.name[lang]}
+                  filenameBase="kanshan-imported-plan"
+                />
+                <button type="button" className="pi-mini-btn" disabled={busy} onClick={clearSelection}>{t("retry")}</button>
+              </div>
+            </div>
+
+            <div className="pi-toggle-bar">
+              <label className={`pi-toggle-pill${showDims ? " on" : ""}`}>
+                <input type="checkbox" checked={showDims} onChange={(e) => setShowDims(e.target.checked)} />
+                <span>{t("showDims")}</span>
+              </label>
+              <label className={`pi-toggle-pill${edit2dMode ? " on" : ""}`}>
+                <input type="checkbox" checked={edit2dMode} onChange={(e) => { setEdit2dMode(e.target.checked); if (e.target.checked) setEditDoors(false); }} />
+                <span>{t("edit2d")}</span>
+              </label>
+              {!edit2dMode && (
+                <label className={`pi-toggle-pill${editDoors ? " on" : ""}`}>
+                  <input type="checkbox" checked={editDoors} onChange={(e) => setEditDoors(e.target.checked)} />
+                  <span>{t("door")}</span>
+                </label>
+              )}
+            </div>
+
+            <div className="pi-canvas-frame">
+              {edit2dMode ? (
+                <Plan2DEditor
+                  fp={plan}
+                  lang={lang}
+                  units={units}
+                  onChange={(next) => {
+                    setPlan({ ...plan, ...next });
+                    setConfirmed(false);
+                  }}
+                />
+              ) : (
+                <PlanDiagram fp={plan} lang={lang} showDimensions={showDims} units={units} onPick={editDoors && !busy ? doorAt : undefined} />
+              )}
+            </div>
+
+            {editDoors && !edit2dMode && <p className="pi-inline-hint">{t("doors")}</p>}
+
+            {sourceImage && (
+              <details className="pi-original-details">
+                <summary>{t("original")}</summary>
+                <div className="pi-original-body">
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img className="plan-original" src={sourceImage} alt={t("original")} />
+                </div>
+              </details>
+            )}
+
+            <div className="pi-structural-note">
+              <span className="pi-structural-dot" aria-hidden="true" />
+              <p>{t("structural")}</p>
+            </div>
+
+            <div className="plan-room-list pi-room-grid">
+              {plan.rooms.map((room) => (
+                <label key={room.id} className="pi-room-card">
+                  <span className="pi-room-card-head">
+                    <span className="pi-room-name">{room.name[lang]}</span>
+                    <span className="pi-room-area">{fmtArea(room.area, units)}</span>
+                  </span>
+                  <select
+                    value={room.kind}
+                    disabled={busy}
+                    onChange={(e) => {
+                      const kind = ROOM_KINDS.find((k) => k === e.target.value);
+                      if (!kind) return;
+                      setPlan({ ...plan, rooms: plan.rooms.map((r) => r.id === room.id ? { ...r, kind } : r) });
+                    }}
+                  >
+                    {ROOM_KINDS.map((kind) => <option key={kind} value={kind}>{t(kind)}</option>)}
+                  </select>
+                </label>
+              ))}
+            </div>
+
+            {error && <p className="pi-error-banner error" role="alert">{error}</p>}
           </div>
 
-          <div className="plan-toolbar">
-            <label><input type="checkbox" checked={showDims} onChange={(e) => setShowDims(e.target.checked)} /> {t("showDims")}</label>
-            <label><input type="checkbox" checked={edit2dMode} onChange={(e) => { setEdit2dMode(e.target.checked); if (e.target.checked) setEditDoors(false); }} /> {t("edit2d")}</label>
-            {!edit2dMode && <label><input type="checkbox" checked={editDoors} onChange={(e) => setEditDoors(e.target.checked)} /> {t("door")}</label>}
-          </div>
-
-          {edit2dMode ? (
-            <Plan2DEditor
-              fp={plan}
-              lang={lang}
-              units={units}
-              onChange={(next) => {
-                setPlan({ ...plan, ...next });
-                setConfirmed(false);
-              }}
-            />
-          ) : (
-            <PlanDiagram fp={plan} lang={lang} showDimensions={showDims} units={units} onPick={editDoors && !busy ? doorAt : undefined} />
-          )}
-
-          <p>{fmtRoomLen(plan.bounds.maxX - plan.bounds.minX, units)} × {fmtRoomLen(plan.bounds.maxZ - plan.bounds.minZ, units)}</p>
-          {sourceImage && <details>
-            <summary>{t("original")}</summary>
-            {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img className="plan-original" src={sourceImage} alt={t("original")} />
-          </details>}
-          <p>{t("structural")}</p>
-          {editDoors && !edit2dMode && <p>{t("doors")}</p>}
-          <div className="plan-room-list">
-            {plan.rooms.map((room) => <label key={room.id}>{room.name[lang]} · {fmtArea(room.area, units)}
-              <select value={room.kind} disabled={busy} onChange={(e) => {
-                const kind = ROOM_KINDS.find((k) => k === e.target.value);
-                if (!kind) return;
-                setPlan({ ...plan, rooms: plan.rooms.map((r) => r.id === room.id ? { ...r, kind } : r) });
-              }}>
-                {ROOM_KINDS.map((kind) => <option key={kind} value={kind}>{t(kind)}</option>)}
-              </select>
-            </label>)}
-          </div>
-          <label><input type="checkbox" checked={confirmed} onChange={(e) => setConfirmed(e.target.checked)} /> {t("confirm")}</label>
-          <button className="btn primary" disabled={!confirmed || busy} onClick={async () => {
-            setBusy(true);
-            setError("");
-            if (!await onSave(plan)) setError(t("failed"));
-            setBusy(false);
-          }}>{t(busy ? "saving" : "start")}</button>
+          <footer className="pi-footer pi-review-footer">
+            <label className={`pi-confirm-check${confirmed ? " checked" : ""}`}>
+              <input type="checkbox" checked={confirmed} onChange={(e) => setConfirmed(e.target.checked)} />
+              <span>{t("confirm")}</span>
+            </label>
+            <div className="pi-footer-actions">
+              <button
+                type="button"
+                className="pi-btn-primary"
+                disabled={!confirmed || busy}
+                onClick={async () => {
+                  setBusy(true);
+                  setError("");
+                  if (!await onSave(plan)) setError(t("failed"));
+                  setBusy(false);
+                }}
+              >
+                {busy && <span className="pi-spinner light" aria-hidden="true" />}
+                <span>{t(busy ? "saving" : "start")}</span>
+              </button>
+            </div>
+          </footer>
         </div>
       ) : null}
-      {error && <p className="error" role="alert">{error}</p>}
     </Modal>
   );
 }

@@ -66,8 +66,10 @@ const EL = {
   addFloor: tr("+ Add Floor", "+ 新增楼层", "+ 新增樓層", "+ 階を追加"),
   addBasement: tr("+ Add B1", "+ 添加地下室 B1", "+ 添加地庫 B1", "+ 地下 B1 追加"),
   ceilingH: tr("Ceiling height (m)", "本层层高（米）", "本層樓高（米）", "天井高（m）"),
-  uploadThisFloor: tr("Upload floorplan for this floor (JPG / PNG / WebP / PDF / DXF)", "上传本层户型图（JPG / PNG / WebP / PDF / DXF）", "上傳本層戶型圖（JPG / PNG / WebP / PDF / DXF）", "この階の間取り図をアップロード（JPG・PNG・WebP・PDF・DXF）"),
+  uploadThisFloor: tr("Upload floorplan for this floor", "上传本层户型图", "上傳本層戶型圖", "この階の間取り図をアップロード"),
   replaceThisFloor: tr("Replace floorplan", "重新上传本层图纸", "重新上傳本層圖紙", "この階の図面を差し替え"),
+  uploadActionPill: tr("Upload", "选择图纸", "選擇圖紙", "図面を選択"),
+  replaceActionPill: tr("Replace", "更换图纸", "更換圖紙", "差し替え"),
   uploadedOk: tr("Uploaded", "已识别", "已識別", "取込済"),
   notUploadedYet: tr("Not uploaded yet", "待上传", "待上傳", "未登録"),
   removeFloor: tr("Remove floor", "删除此层", "刪除此層", "この階を削除"),
@@ -242,6 +244,7 @@ export default function NewHome() {
   const [customFloors, setCustomFloors] = useState<CustomFloorDraft[]>(() => defaultDraftFloorsFor("villa"));
   const [activeFloorTab, setActiveFloorTab] = useState<number>(0);
   const [importTargetLevel, setImportTargetLevel] = useState<number | null>(null);
+  const [dropHoverTarget, setDropHoverTarget] = useState<"single" | number | null>(null);
 
   const isMultiStory = buildingType !== "apartment";
   const activeVillaTemplate = useMemo(
@@ -666,11 +669,13 @@ export default function NewHome() {
                           </label>
                           <button
                             type="button"
-                            className={`drop-zone per-floor-drop${activeDraftFloor.plan ? " done" : ""}`}
+                            className={`drop-zone per-floor-drop${activeDraftFloor.plan ? " done" : ""}${dropHoverTarget === activeDraftFloor.levelIndex ? " over" : ""}`}
                             data-testid={`floor-upload-btn-${activeDraftFloor.levelIndex}`}
-                            onDragOver={(e) => { e.preventDefault(); }}
+                            onDragOver={(e) => { e.preventDefault(); setDropHoverTarget(activeDraftFloor.levelIndex); }}
+                            onDragLeave={() => setDropHoverTarget((cur) => (cur === activeDraftFloor.levelIndex ? null : cur))}
                             onDrop={(e) => {
                               e.preventDefault();
+                              setDropHoverTarget(null);
                               const dropped = e.dataTransfer.files?.[0] ?? null;
                               setImportTargetLevel(activeDraftFloor.levelIndex);
                               setImportInitialFile(dropped);
@@ -682,14 +687,23 @@ export default function NewHome() {
                               setImportOpen(true);
                             }}
                           >
-                            <span className="drop-icon"><Icon name="upload" size={22} /></span>
-                            <span>
+                            <span className="drop-icon" aria-hidden="true">
+                              <svg width="22" height="22" viewBox="0 0 28 28" fill="none">
+                                <rect x="3" y="5" width="22" height="18" rx="4" fill="#EFF6FF" stroke="currentColor" strokeWidth="1.6" />
+                                <path d="M14 19V11.5" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />
+                                <path d="m10.5 14.5 3.5-3.5 3.5 3.5" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
+                              </svg>
+                            </span>
+                            <span className="drop-copy">
                               <b>
                                 {activeDraftFloor.plan
                                   ? `${EL.replaceThisFloor[lang]} · ${activeDraftFloor.fileName ?? activeDraftFloor.plan.name[lang]}`
                                   : EL.uploadThisFloor[lang]}
                               </b>
                               <small>{t("dropPlanHint")}</small>
+                            </span>
+                            <span className="drop-cta-pill">
+                              {activeDraftFloor.plan ? EL.replaceActionPill[lang] : EL.uploadActionPill[lang]}
                             </span>
                           </button>
                         </div>
@@ -837,11 +851,13 @@ export default function NewHome() {
                 )}
                 <button
                   type="button"
-                  className={`drop-zone ${choice.kind === "import" ? "done" : ""}`}
+                  className={`drop-zone${choice.kind === "import" ? " done" : ""}${dropHoverTarget === "single" ? " over" : ""}`}
                   data-testid="newhome-upload-plan-btn"
-                  onDragOver={(e) => { e.preventDefault(); }}
+                  onDragOver={(e) => { e.preventDefault(); setDropHoverTarget("single"); }}
+                  onDragLeave={() => setDropHoverTarget((cur) => (cur === "single" ? null : cur))}
                   onDrop={(e) => {
                     e.preventDefault();
+                    setDropHoverTarget(null);
                     setEstateId(null);
                     setImportTargetLevel(null);
                     setImportInitialFile(e.dataTransfer.files?.[0] ?? null);
@@ -854,10 +870,20 @@ export default function NewHome() {
                     setImportOpen(true);
                   }}
                 >
-                  <span className="drop-icon"><Icon name="upload" size={26} /></span>
-                  <span>
+                  <span className="drop-icon" aria-hidden="true">
+                    <svg width="24" height="24" viewBox="0 0 28 28" fill="none">
+                      <rect x="3" y="5" width="22" height="18" rx="4" fill="#EFF6FF" stroke="currentColor" strokeWidth="1.6" />
+                      <path d="M3 12h7v11" stroke="#93C5FD" strokeWidth="1.4" />
+                      <path d="M14 19V11.5" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />
+                      <path d="m10.5 14.5 3.5-3.5 3.5 3.5" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
+                    </svg>
+                  </span>
+                  <span className="drop-copy">
                     <b>{choice.kind === "import" ? `${t("imported")} · ${choice.plan.name[lang]}` : t("dropPlan")}</b>
                     <small>{t("dropPlanHint")}</small>
+                  </span>
+                  <span className="drop-cta-pill">
+                    {choice.kind === "import" ? EL.replaceActionPill[lang] : EL.uploadActionPill[lang]}
                   </span>
                 </button>
                 <div className="divider-label"><span>{t("orSample")}</span></div>
