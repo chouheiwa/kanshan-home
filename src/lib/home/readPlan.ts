@@ -65,11 +65,43 @@ async function recognizeVision(image: Buffer, aspect: number, widthMetres: numbe
   });
 }
 
-export async function readUploadedPlan(bytes: Buffer, rawFormat: string, widthMetres?: number): Promise<ImportedFloorplan> {
+export function scaleImportedPlanToArea(plan: ImportedFloorplan, targetAreaM2: number): ImportedFloorplan {
+  if (!Number.isFinite(targetAreaM2) || targetAreaM2 < 10 || targetAreaM2 > 1500) return plan;
+  const rawArea = plan.rooms.reduce((sum, r) => sum + r.area, 0);
+  if (!Number.isFinite(rawArea) || rawArea <= 0.1) return plan;
+  const k = Math.max(0.15, Math.min(6, Math.sqrt(targetAreaM2 / rawArea)));
+  if (Math.abs(k - 1) < 0.002) return plan;
+  const scalePt = (p: { x: number; z: number }) => ({ x: p.x * k, z: p.z * k });
+  return validateImportedPlan({
+    format: plan.format,
+    rooms: plan.rooms.map((r) => ({
+      kind: r.kind,
+      label: r.name["zh-Hans"] || r.name.en,
+      polygon: r.polygon.map(scalePt),
+    })),
+    doors: plan.doors.map((d) => scalePt(d)),
+    wallClues: (plan.wallClues ?? []).map((w) => ({
+      a: scalePt(w.a),
+      b: scalePt(w.b),
+      reason: w.reason,
+    })),
+    ...(plan.scaleProvenance ? { scaleProvenance: plan.scaleProvenance } : {}),
+  });
+}
+
+export async function readUploadedPlan(
+  bytes: Buffer,
+  rawFormat: string,
+  widthMetres?: number,
+  targetAreaM2?: number,
+): Promise<ImportedFloorplan> {
   if (!bytes.length || bytes.length > MAX_PLAN_BYTES) throw new Error("Upload a file under 10 MB.");
   const format = normalizePlanFormatParam(rawFormat);
   if (!format) throw new Error("Upload a JPG, JPEG, PNG, WebP, ASCII DXF, or DWG file.");
-  if (format === "dxf") return parseDxf(bytes.toString("utf8"), widthMetres);
+  if (format === "dxf") {
+    const parsed = parseDxf(bytes.toString("utf8"), widthMetres);
+    return !widthMetres && targetAreaM2 ? scaleImportedPlanToArea(parsed, targetAreaM2) : parsed;
+  }
   if (format === "dwg") {
     if (!/^AC10\d{2}$/.test(bytes.subarray(0, 6).toString("ascii"))) throw new Error("Invalid DWG file.");
     const dir = await mkdtemp(path.join(tmpdir(), "kanshan-dwg-"));
@@ -83,7 +115,8 @@ export async function readUploadedPlan(bytes: Buffer, rawFormat: string, widthMe
         throw new Error("DWG conversion failed. Export a 2D ASCII DXF from your CAD editor.");
       }
       if ((await stat(output)).size > 12 * 1024 * 1024) throw new Error("Converted CAD drawing is too large.");
-      return parseDxf(await readFile(output, "utf8"), widthMetres, "dwg");
+      const parsed = parseDxf(await readFile(output, "utf8"), widthMetres, "dwg");
+      return !widthMetres && targetAreaM2 ? scaleImportedPlanToArea(parsed, targetAreaM2) : parsed;
     } finally {
       await rm(dir, { recursive: true, force: true });
     }
@@ -91,18 +124,26 @@ export async function readUploadedPlan(bytes: Buffer, rawFormat: string, widthMe
   if (!isRasterPlanFormat(format)) throw new Error("Upload a JPG, JPEG, PNG, WebP, ASCII DXF, or DWG file.");
   const detected = detectRasterFormatFromBytes(bytes);
   if (!detected) throw new Error("Upload a valid JPG, JPEG, PNG, WebP, ASCII DXF, or DWG file.");
-  if (!widthMetres) throw new Error("Enter the actual plan width in metres for an image floor plan.");
+  if (!widthMetres && !targetAreaM2) {
+    throw new Error("Enter the actual plan width in metres or approximate floor area for an image floor plan.");
+  }
+  const effectiveWidth =
+    widthMetres ??
+    Math.min(24, Math.max(6, Math.round(Math.sqrt((targetAreaM2 ?? 100) * 1.25) * 10) / 10));
   // .rotate() automatically normalizes EXIF Orientation on phone-captured JPEGs before resizing/tracing.
   const image = sharp(bytes, { limitInputPixels: 40_000_000 }).rotate().flatten({ background: "#ffffff" });
   if (process.env.FLOORPLAN_VISION_BASE_URL && process.env.FLOORPLAN_VISION_MODEL) {
     try {
       const { data, info } = await image.clone().resize(1600, 1600, { fit: "inside", withoutEnlargement: true }).png().toBuffer({ resolveWithObject: true });
-      const recognized = await recognizeVision(data, info.height / info.width, widthMetres, detected);
-      if (recognized) return recognized;
+      const recognized = await recognizeVision(data, info.height / info.width, effectiveWidth, detected);
+      if (recognized) {
+        return !widthMetres && targetAreaM2 ? scaleImportedPlanToArea(recognized, targetAreaM2) : recognized;
+      }
     } catch {
       // Clean drawings can still be traced locally when vision is unavailable.
     }
   }
   const { data, info } = await image.resize(720, 720, { fit: "inside", withoutEnlargement: true }).greyscale().raw().toBuffer({ resolveWithObject: true });
-  return planFromRaster({ pixels: data, width: info.width, height: info.height }, widthMetres, detected);
+  const traced = planFromRaster({ pixels: data, width: info.width, height: info.height }, effectiveWidth, detected);
+  return !widthMetres && targetAreaM2 ? scaleImportedPlanToArea(traced, targetAreaM2) : traced;
 }

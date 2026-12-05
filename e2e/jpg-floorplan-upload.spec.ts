@@ -79,8 +79,9 @@ test("Item #155 E2E: /homes/new single-floor JPG upload, Studio replace JPG + on
   await expect(dialog.locator(".plan-room-list label")).toHaveCount(2);
   await expect(dialog.locator("details summary", { hasText: /原始户型图|Original drawing/ })).toBeVisible();
 
-  // Confirm scale & outlines -> 1-step direct create & jump to 3D Studio with ?buildAnim=1
-  await dialog.locator("label", { hasText: /核对房间轮廓|checked the room outlines/ }).locator('input[type="checkbox"]').check();
+  // Onboarding review mode hides premature DXF/PDF export & drops mandatory checkbox -> 1-click "确认户型，立即进入 3D"
+  await expect(dialog.getByTestId("plan-import-onboarding-hint")).toBeVisible();
+  await expect(dialog.getByRole("button", { name: /导出 DXF|Export DXF/ })).toHaveCount(0);
   const createResPromise = page.waitForResponse(
     (r) => r.url().endsWith("/api/homes") && r.request().method() === "POST",
   );

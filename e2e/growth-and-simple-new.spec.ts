@@ -151,8 +151,18 @@ test.describe("Item #158 — Growth Conversion & Ultra-Simple 1-Step /homes/new"
       await expect(page.getByTestId("simple-newhome-page")).toBeVisible();
       await expect(page.getByTestId("newhome-upload-plan-btn")).toBeVisible();
       await expect(page.getByTestId("account-login-btn")).toBeVisible();
+      await expect(page.getByTestId("cn-renovation-status-row")).toBeVisible();
       const newOverflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
       expect(newOverflow, `/homes/new 390px overflow ${newOverflow}px`).toBeLessThanOrEqual(2);
+
+      // Verify all 4 mobile category tabs render full text with ZERO ellipsis truncation
+      const tabButtons = page.locator('[data-testid="newhome-category-tabs"] [role="tab"]');
+      const tabCount = await tabButtons.count();
+      expect(tabCount).toBe(4);
+      for (let i = 0; i < tabCount; i++) {
+        const truncated = await tabButtons.nth(i).evaluate((el) => el.scrollWidth - el.clientWidth);
+        expect(truncated, `Category tab #${i} text truncated by ${truncated}px`).toBeLessThanOrEqual(2);
+      }
 
       expect(errors).toEqual([]);
     } finally {

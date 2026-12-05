@@ -325,6 +325,25 @@ export function readPendingNewHomeDraft(
   }
 }
 
+/** Infer default market, category tab, region filter & curated floorplan from UI language. */
+export function defaultOnboardingConfigForLang(lang: Lang): {
+  market: string;
+  categoryTab: "cn" | "sg" | "community";
+  regionFilter: "ALL" | "CN" | "SG" | "HK" | "JP";
+  floorplanId: string;
+} {
+  if (lang === "zh-Hans") {
+    return { market: "CN", categoryTab: "cn", regionFilter: "CN", floorplanId: "est-cn-105-3br2b" };
+  }
+  if (lang === "zh-Hant") {
+    return { market: "HK", categoryTab: "community", regionFilter: "HK", floorplanId: "est-hk-68-3br" };
+  }
+  if (lang === "ja") {
+    return { market: "JP", categoryTab: "community", regionFilter: "JP", floorplanId: "est-jp-74-3ldk" };
+  }
+  return { market: "SG", categoryTab: "sg", regionFilter: "SG", floorplanId: "est-sg-bto-4rm" };
+}
+
 export function clearPendingNewHomeDraft(storage: StorageLike | null = defaultSessionStorage()): void {
   if (!storage) return;
   try {

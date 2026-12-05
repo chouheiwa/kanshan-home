@@ -10,6 +10,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import test from "node:test";
+import sharp from "sharp";
 import { POST as homesPOST } from "../src/app/api/homes/route";
 import { POST as floorplanImportPOST } from "../src/app/api/floorplan/import/route";
 import {
@@ -19,6 +20,7 @@ import {
   PENDING_NEW_HOME_TTL_MS,
   WECHAT_OAUTH_TIP,
   clearPendingNewHomeDraft,
+  defaultOnboardingConfigForLang,
   isWeChatBrowser,
   normalizeAuthScenario,
   readPendingNewHomeDraft,
@@ -26,6 +28,7 @@ import {
   savePendingNewHomeDraft,
   type AuthIntentScenario,
 } from "../src/lib/authGrowth";
+import { readUploadedPlan, scaleImportedPlanToArea } from "../src/lib/home/readPlan";
 import { LANGS } from "../src/lib/home/types";
 
 function makeMemoryStorage() {
@@ -223,4 +226,30 @@ test("Item #158: Static wiring checks for AuthModal, LoginPage, NewHome, HomesPa
   assert.ok(studio.includes('"fengshui"'));
   assert.ok(studio.includes('"kids_room"'));
   assert.ok(studio.includes('"style_swap"'));
+});
+
+test("Item #158 follow-up: language-inferred default market & area-based floorplan scaling via sqrt(targetArea/rawArea)", async () => {
+  // 1. Language -> default market & floorplan mapping
+  assert.equal(defaultOnboardingConfigForLang("zh-Hans").market, "CN");
+  assert.equal(defaultOnboardingConfigForLang("zh-Hans").floorplanId, "est-cn-105-3br2b");
+  assert.equal(defaultOnboardingConfigForLang("zh-Hant").market, "HK");
+  assert.equal(defaultOnboardingConfigForLang("ja").market, "JP");
+  assert.equal(defaultOnboardingConfigForLang("en").market, "SG");
+
+  // 2. Real JPEG floorplan parsed with area=115 (no width!) scales cleanly to ~115 m²
+  const svg = Buffer.from(
+    '<svg width="410" height="220" xmlns="http://www.w3.org/2000/svg">' +
+      '<rect width="410" height="220" fill="white"/>' +
+      '<path d="M12 12 H398 V208 H12 Z M205 12 V85 M205 124 V208" stroke="black" stroke-width="12" fill="none"/>' +
+    "</svg>",
+  );
+  const jpeg = await sharp(svg).jpeg({ quality: 88 }).toBuffer();
+  const planByArea = await readUploadedPlan(jpeg, "jpg", undefined, 115);
+  const totalArea = planByArea.rooms.reduce((s, r) => s + r.area, 0);
+  assert.ok(Math.abs(totalArea - 115) < 4, `Expected total area ~115 m², got ${totalArea}`);
+
+  // scaleImportedPlanToArea scales existing plan accurately
+  const rescaled = scaleImportedPlanToArea(planByArea, 95);
+  const rescaledArea = rescaled.rooms.reduce((s, r) => s + r.area, 0);
+  assert.ok(Math.abs(rescaledArea - 95) < 3, `Expected rescaled area ~95 m², got ${rescaledArea}`);
 });

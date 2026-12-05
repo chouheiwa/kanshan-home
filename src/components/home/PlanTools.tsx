@@ -104,6 +104,43 @@ const copy = {
     "自动读取 CAD 图纸单位与墙体图层",
   ],
   widthLabel: ["Actual plan width", "戶型的實際闊度", "間取り全体の幅", "户型的实际宽度"],
+  areaLabel: ["Approx. floor area", "房屋大約面積", "おおよその専有面積", "房屋大致面积"],
+  areaOptionalTag: [
+    "Optional · Auto-scaled if left blank",
+    "選填 · 留空自動估算比例",
+    "任意・空欄なら自動推定",
+    "选填 · 留空自动估算比例",
+  ],
+  areaPhMetric: [
+    "e.g. 115 (leave blank to auto-estimate)",
+    "例如 115，留空則自動估算",
+    "例：115（空欄なら自動推定）",
+    "例如 115，留空则自动估算",
+  ],
+  areaPhImperial: [
+    "e.g. 1100 sq ft (leave blank to auto)",
+    "例如 1100 呎（留空自動）",
+    "例：1100 sq ft（空欄で自動）",
+    "例如 1100 平方英尺（留空自动）",
+  ],
+  areaUnitMetric: ["m²", "㎡", "㎡", "㎡"],
+  areaUnitImperial: ["sq ft", "平方呎", "sq ft", "平方英尺"],
+  orWidthInline: [
+    "Or exact width (%s)",
+    "或填外框總闊（%s）",
+    "または全体幅（%s）",
+    "或填外框总宽（%s）",
+  ],
+  areaPreset75: ["75㎡ · 2-Bed", "75㎡ · 兩房", "75㎡・2LDK", "75㎡ · 两房"],
+  areaPreset95: ["95㎡ · 3-Bed", "95㎡ · 剛需三房", "95㎡・3LDK", "95㎡ · 刚需三房"],
+  areaPreset115: ["115㎡ · 3-Bed+", "115㎡ · 改善三房", "115㎡・広め3LDK", "115㎡ · 改善三房"],
+  areaPreset140: ["140㎡ · 4-Bed", "140㎡ · 大四房", "140㎡・4LDK", "140㎡ · 大四房"],
+  onboardingReviewHint: [
+    "Tip: Click any room above to adjust its type — you can fine-tune walls & doors anytime inside 3D Studio.",
+    "提示：可在上方調整房間類型，進入 3D 工作台後仍可隨時微調尺寸與門窗。",
+    "ヒント：上で部屋タイプを変更でき、3Dスタジオ内でもいつでも微調整できます。",
+    "提示：可在上方调整房间类型，进入 3D 工作台后仍可随时微调尺寸与门窗。",
+  ],
   widthOptionalTag: [
     "Optional · AI auto-estimates scale",
     "選填 · AI 亦會自動估算比例",
@@ -247,7 +284,7 @@ const copy = {
   totalsLine: ["Total area %s · Perimeter %s · %s walls", "總面積 %s · 總周長 %s · %s 段牆體", "合計面積 %s・周長 %s・壁%s本", "总面积 %s · 总周长 %s · %s 段墙体"],
   close: ["Close", "關閉", "閉じる", "关闭"],
   start: ["Use this floor plan", "用呢個戶型", "この間取りを使う", "使用这个户型"],
-  createNow3d: ["Generate 3D Home Now →", "立即生成 3D 戶型 →", "今すぐ 3D 間取りを生成 →", "立即生成 3D 户型 →"],
+  createNow3d: ["Confirm Plan & Enter 3D →", "確認戶型，立即進入 3D →", "間取りを確定して 3D へ →", "确认户型，立即进入 3D →"],
   importDraftOnly: ["Import draft & customize", "僅匯入草圖先調設定", "下書き取込して詳細設定", "仅导入草图先调设置"],
   creating3d: ["Generating 3D home…", "正在生成 3D 戶型…", "3D間取りを生成中…", "正在生成 3D 户型…"],
   saving: ["Saving…", "儲存緊…", "保存中…", "正在保存…"],
@@ -756,6 +793,7 @@ export function FloorplanImport({
   onSave,
   onCreateNow,
   onBeforeRecognize,
+  mode = "studio",
   units = "metric",
   initialFile = null,
 }: {
@@ -766,18 +804,23 @@ export function FloorplanImport({
   onCreateNow?: (plan: ImportedFloorplan, fileName: string) => Promise<boolean>;
   /** Optional pre-recognize guard (returns false if caller intercepted with contextual AuthModal). */
   onBeforeRecognize?: () => boolean;
+  /** "onboarding" simplifies /homes/new review (hides premature DXF/PDF export & drops mandatory checkbox). */
+  mode?: "onboarding" | "studio";
   units?: Units;
   initialFile?: File | null;
 }) {
+  const isOnboarding = mode === "onboarding";
   const t = translate(lang);
   const fileInputId = useId();
   const widthInputId = useId();
+  const areaInputId = useId();
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [plan, setPlan] = useState<ImportedFloorplan | null>(null);
   const [fileName, setFileName] = useState("");
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
   const [selectedPreviewUrl, setSelectedPreviewUrl] = useState("");
   const [imageDims, setImageDims] = useState<{ w: number; h: number } | null>(null);
+  const [areaInput, setAreaInput] = useState("");
   const [widthInput, setWidthInput] = useState("");
   const [autoWidthUsedM, setAutoWidthUsedM] = useState<number | null>(null);
   const [sourceImage, setSourceImage] = useState("");
@@ -998,10 +1041,18 @@ export function FloorplanImport({
       }
       const query = new URLSearchParams({ format: uploadFormat });
       const rawWidth = String(data.get("width") ?? widthInput ?? "").trim();
-      // 英制用户填英尺，接口按米收；留空时按图幅纵横比智能估算常见住宅宽度
+      const rawArea = String(data.get("area") ?? areaInput ?? "").trim();
+      // 优先使用显式宽度（米/英尺）；其次使用更符合业主直觉的房屋大致面积（㎡/sq ft）；均留空时按图幅纵横比智能估算
       if (rawWidth) {
         const num = Number(rawWidth);
         query.set("width", units === "imperial" ? String(Math.round(metresFromBig(num, "imperial") * 1000) / 1000) : rawWidth);
+        setAutoWidthUsedM(null);
+      } else if (rawArea) {
+        const areaNum = Number(rawArea);
+        const areaM2 = units === "imperial" ? Math.round((areaNum / 10.7639) * 10) / 10 : areaNum;
+        if (Number.isFinite(areaM2) && areaM2 >= 10 && areaM2 <= 1500) {
+          query.set("area", String(areaM2));
+        }
         setAutoWidthUsedM(null);
       } else if (isRasterPlanFormat(detected)) {
         const aspect = preparedW > 0 && preparedH > 0 ? preparedW / preparedH : 1.35;
@@ -1208,20 +1259,7 @@ export function FloorplanImport({
 
   const lastCheck = provenance?.checks[provenance.checks.length - 1];
   const isUploadStage = !plan && !activeSheet && pdfThumbs.length === 0;
-  const currentStep = isUploadStage ? 1 : plan && confirmed ? 3 : 2;
-  const widthPresets = units === "imperial"
-    ? [
-        { val: "", label: t("presetAuto") },
-        { val: "30", label: t("preset2brFt") },
-        { val: "38", label: t("preset3brFt") },
-        { val: "46", label: t("preset4brFt") },
-      ]
-    : [
-        { val: "", label: t("presetAuto") },
-        { val: "9", label: t("preset2brM") },
-        { val: "11.5", label: t("preset3brM") },
-        { val: "14", label: t("preset4brM") },
-      ];
+  const currentStep = isUploadStage ? 1 : plan && (confirmed || isOnboarding) ? 3 : 2;
 
   const stepper = (
     <nav className="pi-stepper" aria-label={t("upload")}>
@@ -1388,33 +1426,64 @@ export function FloorplanImport({
             {format !== "pdf" && (
               <div className="pi-scale-card">
                 <div className="pi-scale-head">
-                  <label htmlFor={widthInputId} className="pi-scale-label">
+                  <label htmlFor={areaInputId} className="pi-scale-label">
                     <svg width="15" height="15" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                      <path d="M2.5 7.5h15v5h-15z" />
-                      <path d="M6 7.5v2.5M9.5 7.5v3.2M13 7.5v2.5" />
+                      <rect x="3" y="3" width="14" height="14" rx="2" />
+                      <path d="M3 10h14M10 3v14" />
                     </svg>
-                    <span>{t("widthLabel")}</span>
+                    <span>{t("areaLabel")}</span>
                   </label>
-                  <span className="pi-optional-tag">{t("widthOptionalTag")}</span>
+                  <span className="pi-optional-tag">{t("areaOptionalTag")}</span>
                 </div>
-                <div className="pi-width-input-wrap">
-                  <input
-                    id={widthInputId}
-                    name="width"
-                    type="number"
-                    min={units === "imperial" ? 3 : 1}
-                    max={units === "imperial" ? 200 : 60}
-                    step="any"
-                    value={widthInput}
-                    onChange={(e) => setWidthInput(e.target.value)}
-                    placeholder={t(units === "imperial" ? "widthPhImperial" : "widthPhMetric")}
-                    disabled={busy}
-                  />
-                  <span className="pi-width-unit">{t(units === "imperial" ? "unitFeet" : "unitMetre")}</span>
+                <div className="pi-scale-dual-row">
+                  <div className="pi-width-input-wrap">
+                    <input
+                      id={areaInputId}
+                      name="area"
+                      type="number"
+                      min={units === "imperial" ? 110 : 10}
+                      max={units === "imperial" ? 16000 : 1500}
+                      step="any"
+                      value={areaInput}
+                      data-testid="plan-import-area-input"
+                      onChange={(e) => {
+                        setAreaInput(e.target.value);
+                        if (e.target.value.trim()) setWidthInput("");
+                      }}
+                      placeholder={t(units === "imperial" ? "areaPhImperial" : "areaPhMetric")}
+                      disabled={busy}
+                    />
+                    <span className="pi-width-unit">{t(units === "imperial" ? "areaUnitImperial" : "areaUnitMetric")}</span>
+                  </div>
+                  <div className="pi-width-input-wrap pi-width-secondary">
+                    <input
+                      id={widthInputId}
+                      name="width"
+                      type="number"
+                      min={units === "imperial" ? 3 : 1}
+                      max={units === "imperial" ? 200 : 60}
+                      step="any"
+                      value={widthInput}
+                      aria-label={t("widthLabel")}
+                      onChange={(e) => {
+                        setWidthInput(e.target.value);
+                        if (e.target.value.trim()) setAreaInput("");
+                      }}
+                      placeholder={t("orWidthInline").replace("%s", t(units === "imperial" ? "unitFeet" : "unitMetre"))}
+                      disabled={busy}
+                    />
+                    <span className="pi-width-unit">{t(units === "imperial" ? "unitFeet" : "unitMetre")}</span>
+                  </div>
                 </div>
-                <div className="pi-preset-row" role="group" aria-label={t("widthLabel")}>
-                  {widthPresets.map((preset) => {
-                    const active = widthInput.trim() === preset.val;
+                <div className="pi-preset-row" role="group" aria-label={t("areaLabel")}>
+                  {[
+                    { val: "", label: t("presetAuto") },
+                    { val: units === "imperial" ? "810" : "75", label: t("areaPreset75") },
+                    { val: units === "imperial" ? "1020" : "95", label: t("areaPreset95") },
+                    { val: units === "imperial" ? "1240" : "115", label: t("areaPreset115") },
+                    { val: units === "imperial" ? "1510" : "140", label: t("areaPreset140") },
+                  ].map((preset) => {
+                    const active = areaInput.trim() === preset.val && !widthInput.trim();
                     return (
                       <button
                         key={preset.val || "auto"}
@@ -1422,7 +1491,11 @@ export function FloorplanImport({
                         className={`pi-preset-chip${active ? " active" : ""}`}
                         aria-pressed={active}
                         disabled={busy}
-                        onClick={() => setWidthInput(preset.val)}
+                        data-testid={`plan-area-preset-${preset.val || "auto"}`}
+                        onClick={() => {
+                          setAreaInput(preset.val);
+                          setWidthInput("");
+                        }}
                       >
                         {preset.label}
                       </button>
@@ -1672,15 +1745,17 @@ export function FloorplanImport({
                 </div>
               </div>
               <div className="pi-review-tools">
-                <ExportPlanButtons
-                  fp={plan}
-                  lang={lang}
-                  units={units}
-                  dxfLabel={t("exportDxf")}
-                  pdfLabel={t("exportPdf")}
-                  title={plan.name[lang]}
-                  filenameBase="kanshan-imported-plan"
-                />
+                {!isOnboarding && (
+                  <ExportPlanButtons
+                    fp={plan}
+                    lang={lang}
+                    units={units}
+                    dxfLabel={t("exportDxf")}
+                    pdfLabel={t("exportPdf")}
+                    title={plan.name[lang]}
+                    filenameBase="kanshan-imported-plan"
+                  />
+                )}
                 <button type="button" className="pi-mini-btn" disabled={busy} onClick={clearSelection}>{t("retry")}</button>
               </div>
             </div>
@@ -1770,10 +1845,16 @@ export function FloorplanImport({
           </div>
 
           <footer className="pi-footer pi-review-footer">
-            <label className={`pi-confirm-check${confirmed ? " checked" : ""}`}>
-              <input type="checkbox" checked={confirmed} onChange={(e) => setConfirmed(e.target.checked)} />
-              <span>{t("confirm")}</span>
-            </label>
+            {isOnboarding ? (
+              <p className="pi-onboarding-hint" data-testid="plan-import-onboarding-hint">
+                {t("onboardingReviewHint")}
+              </p>
+            ) : (
+              <label className={`pi-confirm-check${confirmed ? " checked" : ""}`}>
+                <input type="checkbox" checked={confirmed} onChange={(e) => setConfirmed(e.target.checked)} />
+                <span>{t("confirm")}</span>
+              </label>
+            )}
             <div className="pi-footer-actions">
               {onCreateNow ? (
                 <>
@@ -1781,7 +1862,7 @@ export function FloorplanImport({
                     type="button"
                     className="pi-btn-secondary"
                     data-testid="plan-import-use-draft"
-                    disabled={!confirmed || busy}
+                    disabled={(!isOnboarding && !confirmed) || busy}
                     onClick={async () => {
                       setBusy(true);
                       setError("");
@@ -1795,7 +1876,7 @@ export function FloorplanImport({
                     type="button"
                     className="pi-btn-primary"
                     data-testid="plan-import-create-now"
-                    disabled={!confirmed || busy}
+                    disabled={(!isOnboarding && !confirmed) || busy}
                     onClick={async () => {
                       setBusy(true);
                       setError("");

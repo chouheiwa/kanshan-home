@@ -9,6 +9,7 @@ import { AccountMenu } from "@/components/auth/AccountMenu";
 import { useAuth } from "@/components/auth/AuthProvider";
 import {
   clearPendingNewHomeDraft,
+  defaultOnboardingConfigForLang,
   readPendingNewHomeDraft,
   savePendingNewHomeDraft,
 } from "@/lib/authGrowth";
@@ -322,16 +323,17 @@ export default function NewHome() {
   const [lang, setLang, t] = useLang();
   const { user, isFactoryOnly, loading: authLoading, openAuthModal, handleAuthRequired } = useAuth();
   const isGuestOrFactory = !user || isFactoryOnly;
+  const initialLangCfg = defaultOnboardingConfigForLang(lang);
 
   const [samples, setSamples] = useState<FpSummary[]>([]);
-  const [choice, setChoice] = useState<Choice>({ kind: "sample", id: "est-cn-105-3br2b" });
+  const [choice, setChoice] = useState<Choice>({ kind: "sample", id: initialLangCfg.floorplanId });
   const [preview, setPreview] = useState<Floorplan | null>(
-    () => ESTATE_FLOORPLANS.find((e) => e.id === "est-cn-105-3br2b")?.floorplan ?? null,
+    () => ESTATE_FLOORPLANS.find((e) => e.id === initialLangCfg.floorplanId)?.floorplan ?? null,
   );
   const [importOpen, setImportOpen] = useState(false);
   const [importInitialFile, setImportInitialFile] = useState<File | null>(null);
   const [name, setName] = useState("");
-  const [market, setMarket] = useState("CN");
+  const [market, setMarket] = useState(initialLangCfg.market);
   const [renovationStatus, setRenovationStatus] = useState<RenovationStatus>("rough");
   const [climateZone, setClimateZone] = useState<ClimateZone>("south_humid");
   const [access, setAccess] = useState({ doorW: DEFAULT_ACCESS.doorW, liftDoorW: DEFAULT_ACCESS.liftDoorW, liftDepth: DEFAULT_ACCESS.liftDepth });
@@ -353,13 +355,14 @@ export default function NewHome() {
   const [qsStyle, setQsStyle] = useState("japandi");
   const [qsBudget, setQsBudget] = useState("");
 
-  // Simplified 1-step UI state
-  const [categoryTab, setCategoryTab] = useState<CategoryTab>("cn");
+  // Simplified 1-step UI state (defaults adapt dynamically to language: zh-Hans->CN, zh-Hant->HK, ja->JP, en->SG)
+  const [categoryTab, setCategoryTab] = useState<CategoryTab>(initialLangCfg.categoryTab);
   const [advancedOpen, setAdvancedOpen] = useState(false);
   const [libQuery, setLibQuery] = useState("");
-  const [libRegion, setLibRegion] = useState<EstateRegion | "ALL">("ALL");
+  const [libRegion, setLibRegion] = useState<EstateRegion | "ALL">(initialLangCfg.regionFilter);
   const [libBeds, setLibBeds] = useState<number | "all" | "4+">("all");
   const [libArea, setLibArea] = useState<AreaBand>("all");
+  const userTouchedSelectionRef = useRef(false);
 
   // Villa Stage A: Building type, multi-story templates & per-floor upload
   const [buildingType, setBuildingType] = useState<BuildingType>("apartment");
@@ -417,6 +420,7 @@ export default function NewHome() {
 
   const pickLibraryEntry = useCallback(
     (entry: EstateFloorplanEntry) => {
+      userTouchedSelectionRef.current = true;
       setEstateId(null);
       setBuildingType(entry.villaTemplateId ? entry.buildingType ?? "villa" : "apartment");
       setChoice({ kind: "sample", id: entry.id });
@@ -435,6 +439,7 @@ export default function NewHome() {
 
   const pickVillaTemplate = useCallback(
     (tpl: VillaTemplate) => {
+      userTouchedSelectionRef.current = true;
       setEstateId(null);
       setCategoryTab("villa");
       setBuildingType(tpl.buildingType);
@@ -473,8 +478,10 @@ export default function NewHome() {
   }
 
   function handleCategoryTabChange(next: CategoryTab) {
+    userTouchedSelectionRef.current = true;
     setCategoryTab(next);
     setLibQuery("");
+    if (next === "community") setLibRegion("ALL");
     if (next === "villa") {
       if (buildingType === "apartment") setBuildingType("villa");
       if (!selectedVillaId && villaSourceMode === "template") {
@@ -542,6 +549,20 @@ export default function NewHome() {
     setChoice({ kind: "sample", id: s.id });
     if (s.market && MARKETS.some((m) => m.code === s.market)) setMarket(s.market);
   }
+
+  // Sync default market & layout when UI language changes (before user explicitly picks a plan/market)
+  useEffect(() => {
+    if (userTouchedSelectionRef.current) return;
+    const sp = new URLSearchParams(location.search);
+    if (sp.get("preset") || sp.get("estate") || sp.get("resume") === "1") return;
+    const cfg = defaultOnboardingConfigForLang(lang);
+    setMarket(cfg.market);
+    setCategoryTab(cfg.categoryTab);
+    setLibRegion(cfg.regionFilter);
+    setChoice({ kind: "sample", id: cfg.floorplanId });
+    const matched = ESTATE_FLOORPLANS.find((e) => e.id === cfg.floorplanId);
+    if (matched) setPreview(matched.floorplan);
+  }, [lang]);
 
   // Handle ?preset= / ?upload=1 / ?estate= query params on mount
   useEffect(() => {
@@ -957,6 +978,7 @@ export default function NewHome() {
       {importOpen && (
         <FloorplanImport
           lang={lang}
+          mode={isSingleFloorImport ? "onboarding" : "studio"}
           units={units}
           initialFile={importInitialFile}
           onClose={() => {
@@ -1097,6 +1119,45 @@ export default function NewHome() {
                 {choice.kind === "import" ? EL.path1ImportedCta[lang] : EL.path1DropCta[lang]}
               </span>
             </button>
+
+            {/* Lightweight 1-row quick meta strip: Auto home name + CN Property Status pills (毛坯 / 精装微改 / 二手老房) */}
+            <div className="nh-quick-meta-bar" data-testid="newhome-quick-meta">
+              <label className="nh-quick-name-field">
+                <span className="muted tiny">{t("homeName")}</span>
+                <input
+                  value={name}
+                  maxLength={60}
+                  placeholder={isDomesticMarket(market) ? EL.cnHomeNamePh[lang] : t("homeNamePh")}
+                  data-testid="newhome-quick-name-input"
+                  onChange={(e) => setName(e.target.value)}
+                />
+              </label>
+              {isDomesticMarket(market) && (
+                <div className="nh-quick-reno-group" role="group" aria-label={EL.cnRenoStatusLabel[lang]} data-testid="cn-renovation-status-row">
+                  <span className="muted tiny">{EL.cnRenoStatusLabel[lang]}</span>
+                  <div className="chip-row">
+                    {(
+                      [
+                        ["rough", EL.cnRenoRough],
+                        ["semi_fitted", EL.cnRenoSemiFitted],
+                        ["resale", EL.cnRenoResale],
+                      ] as const
+                    ).map(([val, lbl]) => (
+                      <button
+                        key={val}
+                        type="button"
+                        className={`chip-btn${renovationStatus === val ? " active" : ""}`}
+                        aria-pressed={renovationStatus === val}
+                        data-testid={`cn-reno-${val}`}
+                        onClick={() => setRenovationStatus(val)}
+                      >
+                        {lbl[lang]}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </div>
           </section>
 
           {/* Path 2: Quick Pick Common Floorplans (1-Click Launch into 3D) */}
@@ -1485,14 +1546,17 @@ export default function NewHome() {
             )}
           </section>
 
-          {/* Collapsible Advanced Settings (Default Collapsed — zero visual clutter!) */}
-          <section className="soft-card nh-advanced-card" data-testid="newhome-advanced-panel">
-            <button
-              type="button"
+          {/* Collapsible Advanced Settings (<details>, Default Collapsed — zero visual clutter!) */}
+          <details
+            className="soft-card nh-advanced-card"
+            data-testid="newhome-advanced-panel"
+            open={advancedOpen}
+            onToggle={(e) => setAdvancedOpen((e.currentTarget as HTMLDetailsElement).open)}
+          >
+            <summary
               className="nh-advanced-toggle"
               aria-expanded={advancedOpen}
               data-testid="newhome-advanced-toggle"
-              onClick={() => setAdvancedOpen((o) => !o)}
             >
               <div className="nh-advanced-toggle-copy">
                 <b>{EL.advancedTitle[lang]}</b>
@@ -1501,24 +1565,20 @@ export default function NewHome() {
               <span className={`nh-advanced-chevron${advancedOpen ? " open" : ""}`} aria-hidden="true">
                 ▾
               </span>
-            </button>
+            </summary>
 
             {advancedOpen && (
               <div className="nh-advanced-body" data-testid="newhome-advanced-body">
                 <div className="field-grid">
                   <label className="field">
-                    <span>{t("homeName")}</span>
-                    <input
-                      value={name}
-                      maxLength={60}
-                      placeholder={isDomesticMarket(market) ? EL.cnHomeNamePh[lang] : t("homeNamePh")}
-                      data-testid="newhome-name-input"
-                      onChange={(e) => setName(e.target.value)}
-                    />
-                  </label>
-                  <label className="field">
                     <span>{t("shipTo")}</span>
-                    <select value={market} onChange={(e) => setMarket(e.target.value)}>
+                    <select
+                      value={market}
+                      onChange={(e) => {
+                        userTouchedSelectionRef.current = true;
+                        setMarket(e.target.value);
+                      }}
+                    >
                       {MARKETS.map((m) => (
                         <option key={m.code} value={m.code}>
                           {m.name[lang]} · {m.currency}
@@ -1552,31 +1612,15 @@ export default function NewHome() {
                   </label>
                 </div>
 
+                {effectivePreview && (
+                  <div className="nh-advanced-north">
+                    <span className="muted tiny">{lang === "en" ? "Orientation / North Compass" : lang === "ja" ? "方位（北向き設定）" : "户型朝向 / 指北针"}</span>
+                    <NorthArrow deg={north} lang={lang} onChange={(d) => setNorth(d ?? undefined)} />
+                  </div>
+                )}
+
                 {isDomesticMarket(market) && (
-                  <div className="cn-domain-selectors" data-testid="cn-domain-selectors" style={{ display: "grid", gap: 10, marginTop: 12, paddingTop: 12, borderTop: "1px solid var(--line, rgba(0,0,0,0.08))" }}>
-                    <div style={{ display: "grid", gap: 6 }} role="group" aria-label={EL.cnRenoStatusLabel[lang]} data-testid="cn-renovation-status-row">
-                      <span className="muted tiny">{EL.cnRenoStatusLabel[lang]}</span>
-                      <div className="chip-row" style={{ flexWrap: "wrap" }}>
-                        {(
-                          [
-                            ["rough", EL.cnRenoRough],
-                            ["semi_fitted", EL.cnRenoSemiFitted],
-                            ["resale", EL.cnRenoResale],
-                          ] as const
-                        ).map(([val, lbl]) => (
-                          <button
-                            key={val}
-                            type="button"
-                            className={`chip-btn${renovationStatus === val ? " active" : ""}`}
-                            aria-pressed={renovationStatus === val}
-                            data-testid={`cn-reno-${val}`}
-                            onClick={() => setRenovationStatus(val)}
-                          >
-                            {lbl[lang]}
-                          </button>
-                        ))}
-                      </div>
-                    </div>
+                  <div className="cn-domain-selectors" data-testid="cn-domain-selectors" style={{ display: "grid", gap: 10, marginTop: 8, paddingTop: 10, borderTop: "1px solid var(--line, rgba(0,0,0,0.08))" }}>
                     <div style={{ display: "grid", gap: 6 }} role="group" aria-label={EL.cnClimateLabel[lang]} data-testid="cn-climate-zone-row">
                       <span className="muted tiny">{EL.cnClimateLabel[lang]}</span>
                       <div className="chip-row" style={{ flexWrap: "wrap" }}>
@@ -1702,7 +1746,7 @@ export default function NewHome() {
                 )}
               </div>
             )}
-          </section>
+          </details>
 
           {error && <p className="error" role="alert">{error}</p>}
 
@@ -1754,7 +1798,6 @@ export default function NewHome() {
                   <p>{t("noPreview")}</p>
                 </div>
               )}
-              {effectivePreview && <NorthArrow deg={north} lang={lang} onChange={(d) => setNorth(d ?? undefined)} />}
             </div>
             {effectivePreview && (
               <div className="stat-tiles">
