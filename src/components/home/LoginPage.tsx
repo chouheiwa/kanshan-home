@@ -5,6 +5,7 @@
 // 2B Foshan Factory: Full username/password login, 2B factory registration & 4-role demo quick-fill
 import { useEffect, useRef, useState, type FormEvent, type MouseEvent } from "react";
 import type { AccountScope, AuthUser } from "@/lib/auth";
+import { AUTH_TRUST_BADGES, WECHAT_OAUTH_TIP, isWeChatBrowser } from "@/lib/authGrowth";
 import { authCopy, localizeAuthApiError, resolveLoginNotice } from "@/lib/authI18n";
 import { broadcastAuthLogout } from "@/lib/authSync";
 import type { FactoryRole } from "@/lib/factoryAuth";
@@ -318,10 +319,15 @@ export default function LoginPage({
   const [zhihuStatusChecked, setZhihuStatusChecked] = useState(false);
   const [zhihuMissingEnv, setZhihuMissingEnv] = useState<string[]>([]);
   const [noticeDismissed, setNoticeDismissed] = useState(false);
+  const [inWeChat, setInWeChat] = useState(false);
 
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
+
+  useEffect(() => {
+    setInWeChat(isWeChatBrowser());
+  }, []);
 
   useEffect(() => {
     let live = true;
@@ -646,6 +652,12 @@ export default function LoginPage({
                     <span className="muted tiny login-zhihu-sub" data-testid="login-zhihu-subtitle">
                       {zhihuOAuthReady ? c("zhihuReadySub") : c("zhihuPendingSub")}
                     </span>
+                    {inWeChat && (
+                      <p className="wechat-oauth-tip" data-testid="login-wechat-oauth-tip" role="note">
+                        <span aria-hidden="true">💬</span>
+                        <span>{WECHAT_OAUTH_TIP[lang as Lang]}</span>
+                      </p>
+                    )}
                   </div>
                   <button type="button" className="btn-pill ghost" disabled={busy} onClick={() => void handleLogout()}>
                     {c("switchAccount")}
@@ -718,12 +730,20 @@ export default function LoginPage({
                   {error && <p className="login-alert error" role="alert">{error}</p>}
 
                   {/* Primary CTA: Zhihu OAuth */}
+                  <ul className="auth-modal-trust-badges login-trust-badges" data-testid="login-trust-badges">
+                    {AUTH_TRUST_BADGES.map((b) => (
+                      <li key={b.id} className="auth-modal-trust-chip">
+                        <span aria-hidden="true">{b.icon}</span>
+                        <span>{b.label[lang as Lang]}</span>
+                      </li>
+                    ))}
+                  </ul>
                   <div className={`login-zhihu-block${zhihuOAuthReady ? " is-ready" : " is-pending"}`}>
                     {zhihuOAuthReady ? (
                       <a
                         href={zhihuStartHref}
                         rel="nofollow"
-                        className="btn-pill large login-submit login-zhihu-primary"
+                        className="btn-pill large login-submit login-zhihu-primary auth-modal-zhihu-gradient"
                         data-testid="login-zhihu-btn"
                         data-zhihu-configured="true"
                         onClick={handleZhihuNavClick}
@@ -744,6 +764,12 @@ export default function LoginPage({
                         <span>{c("zhihuPrimaryBtn")}</span>
                         <span className="login-zhihu-badge">{c("zhihuPendingBadge")}</span>
                       </button>
+                    )}
+                    {inWeChat && (
+                      <p className="wechat-oauth-tip" data-testid="login-wechat-oauth-tip" role="note">
+                        <span aria-hidden="true">💬</span>
+                        <span>{WECHAT_OAUTH_TIP[lang as Lang]}</span>
+                      </p>
                     )}
                     <span className="muted tiny login-zhihu-sub" data-testid="login-zhihu-subtitle">
                       {zhihuOAuthReady ? c("zhihuReadySub") : c("zhihuPendingSub")}

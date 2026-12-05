@@ -55,6 +55,7 @@ export function AccountMenu({
 
   const loginHref = `/login?next=${encodeURIComponent(nextPath)}`;
   const loginText = showSyncHint ? authCopy("guestLoginSave", lang) : authCopy("loginSave", lang);
+  const loginShortText = showSyncHint ? authCopy("loginSaveShort", lang) : authCopy("loginSaveShort", lang);
 
   if (!user) {
     if (loginMode === "modal") {
@@ -66,13 +67,15 @@ export function AccountMenu({
           title={authCopy("loginSaveTitle", lang)}
           onClick={() =>
             openAuthModal({
+              intent: "general",
               actionLabel: authCopy("loginSaveAction", lang),
               reason: authCopy("loginSaveReason", lang),
             })
           }
         >
           <span className="account-sync-dot" aria-hidden="true" />
-          <span>{loginText}</span>
+          <span className="account-login-full">{loginText}</span>
+          <span className="account-login-short" aria-hidden="true">{loginShortText}</span>
         </button>
       );
     }
@@ -82,7 +85,8 @@ export function AccountMenu({
         href={loginHref}
         data-testid="account-login-btn"
       >
-        <span>{loginText}</span>
+        <span className="account-login-full">{loginText}</span>
+        <span className="account-login-short" aria-hidden="true">{loginShortText}</span>
       </a>
     );
   }

@@ -1,13 +1,21 @@
 "use client";
 
-// 轻量登录弹窗（2C 业主端严格仅支持知乎 OAuth 登录，无 2C 账号密码、注册表单或免密沙盒）：
+// 场景化知乎一键登录弹窗（2C 业主端严格仅支持知乎 OAuth 登录，无 2C 账号密码、注册表单或免密沙盒）：
+// - 支持按场景 intent（ai_render / ai_chat / create_home / kids_room / fengshui / style_swap / general）呈现价值导向标题与 3 枚低摩擦信任徽章；
+// - 自动识别微信内置浏览器（MicroMessenger）并在按钮下方给出友好授权提示；
 // - 跳转知乎 OAuth 前通过 sessionStorage（5 分钟 TTL）保存当前待续跑意图与 AI 输入草稿，回调返回原页后自动恢复；
-// - 动态探测 /api/auth/zhihu/status，未配置时向终端用户展示友好只读体验提示（不暴露错误环境变量名），非生产环境可选展示真实 missingEnv；
+// - 动态探测 /api/auth/zhihu/status，未配置时向终端用户展示友好只读体验提示，非生产环境可选展示真实 missingEnv；
 // - 底部提供轻量 2B 佛山合作工厂工作台登录直达链接（/login?tab=factory）。
 import { useEffect, useRef, useState, type MouseEvent } from "react";
 import { KanshanLogo } from "@/components/home/KanshanLogo";
 import { KanshanMascot } from "@/components/home/KanshanMascot";
 import { useLang } from "@/components/home/ui";
+import {
+  AUTH_TRUST_BADGES,
+  WECHAT_OAUTH_TIP,
+  isWeChatBrowser,
+  resolveAuthScenario,
+} from "@/lib/authGrowth";
 import { authCopy } from "@/lib/authI18n";
 import { saveAuthIntent } from "@/lib/authIntent";
 import type { Lang } from "@/lib/home/types";
@@ -43,6 +51,11 @@ export function AuthModal({
   const [lang] = useLang();
   const [zhihuConfigured, setZhihuConfigured] = useState<boolean | null>(null);
   const [missingEnv, setMissingEnv] = useState<string[]>([]);
+  const [inWeChat, setInWeChat] = useState(false);
+
+  useEffect(() => {
+    setInWeChat(isWeChatBrowser());
+  }, []);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -78,7 +91,12 @@ export function AuthModal({
 
   const currentPath =
     typeof window !== "undefined" ? `${window.location.pathname}${window.location.search}` : "/";
+  const targetNextPath =
+    options.nextPath && options.nextPath.startsWith("/") && !options.nextPath.startsWith("//")
+      ? options.nextPath
+      : currentPath;
 
+  const scenario = resolveAuthScenario(options.intent);
   const isZhihuReady = zhihuConfigured === true;
   const zhihuClickGuardRef = useRef(0);
 
@@ -91,8 +109,8 @@ export function AuthModal({
     zhihuClickGuardRef.current = now;
     saveAuthIntent({
       actionLabel: options.actionLabel,
-      path: currentPath,
-      intent: options.intent,
+      path: targetNextPath,
+      intent: options.intent ?? scenario.scenario,
       draftText: options.draftText,
       homeId: options.homeId,
     });
@@ -100,7 +118,7 @@ export function AuthModal({
 
   const eyebrowText = options.actionLabel
     ? authCopy("modalEyebrowContinue", lang, { action: options.actionLabel })
-    : authCopy("modalEyebrowDefault", lang);
+    : scenario.badge[lang];
 
   return (
     <div
@@ -109,11 +127,12 @@ export function AuthModal({
       onClick={onClose}
     >
       <div
-        className="auth-modal-card"
+        className="auth-modal-card auth-modal-contextual"
         role="dialog"
         aria-modal="true"
         aria-labelledby="auth-modal-title"
         data-testid="auth-modal"
+        data-auth-intent={scenario.scenario}
         onClick={(e) => e.stopPropagation()}
       >
         <div className="auth-modal-head">
@@ -121,16 +140,18 @@ export function AuthModal({
             <KanshanMascot
               variant="guide"
               action="greet"
-              size={56}
+              size={58}
               alt={authCopy("mascotAlt", lang)}
               className="auth-modal-mascot"
             />
-            <div>
-              <span className="auth-modal-eyebrow" style={{ display: "inline-flex", alignItems: "center", gap: "6px" }}>
-                <KanshanLogo size={16} variant="badge" />
+            <div className="auth-modal-title-group">
+              <span className="auth-modal-eyebrow auth-modal-scenario-pill" data-testid="auth-modal-scenario-badge">
+                <KanshanLogo size={15} variant="badge" />
                 <span>{eyebrowText}</span>
               </span>
-              <h2 id="auth-modal-title">{authCopy("modalTitle", lang)}</h2>
+              <h2 id="auth-modal-title" data-testid="auth-modal-title">
+                {scenario.title[lang]}
+              </h2>
             </div>
           </div>
           <button
@@ -145,15 +166,25 @@ export function AuthModal({
         </div>
 
         <p className="auth-modal-reason" data-testid="auth-modal-reason">
-          {options.reason || authCopy("modalDefaultReason", lang)}
+          {options.reason || scenario.subtitle[lang]}
         </p>
 
-        {/* 唯一 2C 登录方式：知乎账号一键登录（已配置时亮蓝 #0066FF 主按钮；未配置时友好提示只读体验） */}
+        {/* 3 Low-Friction Trust Badges */}
+        <ul className="auth-modal-trust-badges" data-testid="auth-modal-trust-badges">
+          {AUTH_TRUST_BADGES.map((b) => (
+            <li key={b.id} className="auth-modal-trust-chip">
+              <span aria-hidden="true">{b.icon}</span>
+              <span>{b.label[lang]}</span>
+            </li>
+          ))}
+        </ul>
+
+        {/* 唯一 2C 登录方式：知乎账号一键登录（高质感知乎蓝渐变主按钮；未配置时友好提示只读体验） */}
         <div className={`login-zhihu-block auth-modal-zhihu-box${isZhihuReady ? " is-ready" : " is-pending"}`}>
           {isZhihuReady ? (
             <a
-              className="btn-pill large auth-modal-submit login-zhihu-primary"
-              href={`/api/auth/zhihu/start?next=${encodeURIComponent(currentPath)}`}
+              className="btn-pill large auth-modal-submit login-zhihu-primary auth-modal-zhihu-gradient"
+              href={`/api/auth/zhihu/start?next=${encodeURIComponent(targetNextPath)}`}
               rel="nofollow"
               data-testid="auth-modal-zhihu"
               data-zhihu-configured="true"
@@ -175,6 +206,12 @@ export function AuthModal({
               <span>{MODAL_COPY.zhihuBtn[lang]}</span>
               <span className="login-zhihu-badge">{authCopy("zhihuPendingBadge", lang)}</span>
             </button>
+          )}
+          {inWeChat && (
+            <p className="wechat-oauth-tip" data-testid="wechat-oauth-tip" role="note">
+              <span aria-hidden="true">💬</span>
+              <span>{WECHAT_OAUTH_TIP[lang]}</span>
+            </p>
           )}
           <span className="muted tiny login-zhihu-sub" data-testid="auth-modal-zhihu-hint">
             {isZhihuReady

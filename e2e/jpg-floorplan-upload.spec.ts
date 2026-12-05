@@ -30,9 +30,8 @@ test("Item #155 E2E: /homes/new single-floor JPG upload, Studio replace JPG + on
   const jpegBuffer = await makeRealJpegFloorplan();
   await loginAsOwnerSandbox(page);
 
-  // ── 1. /homes/new single-floor real .JPG upload -> recognize -> create home -> enter Studio ──
+  // ── 1. /homes/new single-floor real .JPG upload -> recognize -> 1-step "立即生成 3D 户型" -> enter Studio ──
   await page.goto("/homes/new");
-  await page.getByTestId("newhome-tab-quick").click();
 
   const uploadBtn = page.getByTestId("newhome-upload-plan-btn");
   await expect(uploadBtn).toBeVisible();
@@ -80,20 +79,13 @@ test("Item #155 E2E: /homes/new single-floor JPG upload, Studio replace JPG + on
   await expect(dialog.locator(".plan-room-list label")).toHaveCount(2);
   await expect(dialog.locator("details summary", { hasText: /原始户型图|Original drawing/ })).toBeVisible();
 
-  // Confirm scale & outlines -> use floor plan
-  await dialog.locator("label", { hasText: /核对房间轮廓|checked the room outlines/ }).locator('input[type="checkbox"]').check();
-  await dialog.getByRole("button", { name: /使用这个户型|Use this floor plan/ }).click();
-  await expect(dialog).toBeHidden();
-
-  // Side preview reflects the 2 imported rooms
-  await expect(page.locator(".stat-tiles")).toContainText("2");
-
-  // Submit /homes/new to create home and land in 3D Studio
-  await page.locator('input[maxlength="60"]').fill("[E2E] JPG 户型验证屋");
+  // Onboarding review mode hides premature DXF/PDF export & drops mandatory checkbox -> 1-click "确认户型，立即进入 3D"
+  await expect(dialog.getByTestId("plan-import-onboarding-hint")).toBeVisible();
+  await expect(dialog.getByRole("button", { name: /导出 DXF|Export DXF/ })).toHaveCount(0);
   const createResPromise = page.waitForResponse(
     (r) => r.url().endsWith("/api/homes") && r.request().method() === "POST",
   );
-  await page.getByRole("button", { name: /创建房屋|Create home/ }).click();
+  await dialog.getByTestId("plan-import-create-now").click();
   const createRes = await createResPromise;
   expect(createRes.status()).toBe(200);
 

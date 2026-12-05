@@ -14,10 +14,10 @@ export default async function Page({
 }) {
   const cookieStore = await cookies();
   const user = resolveAuthToken(cookieStore.get(AUTH_COOKIE)?.value);
-  if (!user) {
-    redirect("/login?next=/homes/new&reason=auth_required");
-  }
-  if (isFactoryOnlyUser(user)) {
+  // Strict 2B/2C isolation: pure Foshan factory accounts must switch to a Zhihu homeowner account.
+  // Unauthenticated guests are allowed to preview & select floorplans here; actual creation/import
+  // triggers in-place contextual Zhihu OAuth login and remains 401-protected on all backend APIs.
+  if (user && isFactoryOnlyUser(user)) {
     redirect("/login?tab=owner&reason=factory_needs_zhihu");
   }
   const sp = await searchParams;

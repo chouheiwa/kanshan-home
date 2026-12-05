@@ -25,8 +25,9 @@ export function RenderPanel(props: {
   locked?: boolean;
   initialCaptureDataUrl?: string | null;
   onCaptureRoom3D?: (roomId?: string, opts?: { width?: number; height?: number }) => string | null;
+  onBlockedAction?: (actionLabel: string) => void;
 }) {
-  const { fp, roomId, t, design, catalog, locked = false, initialCaptureDataUrl, onCaptureRoom3D } = props;
+  const { fp, roomId, t, design, catalog, locked = false, initialCaptureDataUrl, onCaptureRoom3D, onBlockedAction } = props;
   const [subTab, setSubTab] = useState<RenderSubTab>("ai_fast");
 
   const effectiveDesign: Design = design ?? {
@@ -83,6 +84,7 @@ export function RenderPanel(props: {
             locked={locked}
             initialCaptureDataUrl={initialCaptureDataUrl}
             onCaptureRoom3D={onCaptureRoom3D}
+            onBlockedAction={onBlockedAction}
           />
         )}
         {subTab === "virtual_staging" && (
@@ -96,6 +98,7 @@ export function RenderPanel(props: {
             lang={props.lang}
             t={t}
             locked={locked}
+            onBlockedAction={onBlockedAction}
           />
         )}
         {subTab === "video_export" && (

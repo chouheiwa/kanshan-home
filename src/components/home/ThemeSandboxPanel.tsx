@@ -24,6 +24,7 @@ export type ThemeSandboxPanelProps = {
   lang: Lang;
   locked: boolean;
   onApply: (nextDesign: Design, summaryText: string) => Promise<boolean> | void;
+  onBlockedAction?: (actionLabel: string) => void;
 };
 
 const L = {
@@ -90,7 +91,7 @@ const CAT_LABEL: Record<"tiling" | "cabinets" | "furniture" | "hard_decor", keyo
   furniture: "furniture",
 };
 
-export function ThemeSandboxPanel({ fp, design, lang, locked, onApply }: ThemeSandboxPanelProps) {
+export function ThemeSandboxPanel({ fp, design, lang, locked, onApply, onBlockedAction }: ThemeSandboxPanelProps) {
   const [ensureCabinets, setEnsureCabinets] = useState(false);
   const [activeThemeId, setActiveThemeId] = useState<StyleThemeId | undefined>(design.themeMeta?.themeId);
   const [busy, setBusy] = useState(false);
@@ -122,7 +123,11 @@ export function ThemeSandboxPanel({ fp, design, lang, locked, onApply }: ThemeSa
   const fmtMoney = (v: number) => `${cur} ${Math.round(v).toLocaleString("en")}`;
 
   async function handleApplyTheme(themeId: StyleThemeId) {
-    if (locked || busy) return;
+    if (busy) return;
+    if (locked) {
+      onBlockedAction?.(L.applyTheme[lang]);
+      return;
+    }
     setBusy(true);
     try {
       const res = applyStyleTheme(design, themeId, { ensureCabinets, includeComparison: false, fp });
@@ -134,7 +139,11 @@ export function ThemeSandboxPanel({ fp, design, lang, locked, onApply }: ThemeSa
   }
 
   async function handleApplySandbox() {
-    if (locked || busy) return;
+    if (busy) return;
+    if (locked) {
+      onBlockedAction?.(L.applyBudget[lang]);
+      return;
+    }
     setBusy(true);
     try {
       await onApply(sandbox.design, sandbox.explain[0][lang]);
@@ -219,7 +228,7 @@ export function ThemeSandboxPanel({ fp, design, lang, locked, onApply }: ThemeSa
                 <button
                   type="button"
                   className={`btn-pill small ${isCurrent ? "ghost" : "primary"}`}
-                  disabled={locked || busy}
+                  disabled={busy || (locked && !onBlockedAction)}
                   onClick={() => void handleApplyTheme(preset.id)}
                   data-testid={`apply-theme-${preset.id}`}
                 >
@@ -322,7 +331,7 @@ export function ThemeSandboxPanel({ fp, design, lang, locked, onApply }: ThemeSa
             <button
               type="button"
               className="btn-pill primary small"
-              disabled={locked || busy}
+              disabled={busy || (locked && !onBlockedAction)}
               onClick={() => void handleApplySandbox()}
               data-testid="apply-budget-sandbox"
             >

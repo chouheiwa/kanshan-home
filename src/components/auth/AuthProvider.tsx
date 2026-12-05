@@ -41,6 +41,7 @@ export type AuthModalOptions = {
   actionLabel?: string;
   intent?: string;
   draftText?: string;
+  nextPath?: string;
   quotaKey?: string;
   limit?: number;
   used?: number;
@@ -77,6 +78,7 @@ export type AuthContextValue = {
       actionLabel?: string;
       intent?: string;
       draftText?: string;
+      nextPath?: string;
       homeId?: string;
       onAuthed: (user: AuthUser, meta?: AuthSuccessMeta) => void | Promise<void>;
     },
@@ -335,6 +337,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         actionLabel?: string;
         intent?: string;
         draftText?: string;
+        nextPath?: string;
         homeId?: string;
         onAuthed: (user: AuthUser, meta?: AuthSuccessMeta) => void | Promise<void>;
       },
@@ -352,6 +355,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         actionLabel: opts.actionLabel,
         intent: opts.intent,
         draftText: opts.draftText,
+        nextPath: opts.nextPath,
         homeId: opts.homeId,
         quotaKey: typeof data?.quotaKey === "string" ? data.quotaKey : undefined,
         limit: typeof data?.limit === "number" ? data.limit : undefined,

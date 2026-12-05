@@ -4,10 +4,16 @@ import type { Lang } from "@/lib/home/types";
 export const AUTH_UI_COPY = {
   // AccountMenu
   loginSave: {
-    en: "Sign in",
-    "zh-Hans": "登录保存",
-    "zh-Hant": "登入儲存",
-    ja: "ログイン",
+    en: "Sign in · Free 3D Plan",
+    "zh-Hans": "登录 · 免费做我家 3D 方案",
+    "zh-Hant": "登入 · 免費做我家 3D 方案",
+    ja: "ログイン・無料3D設計",
+  },
+  loginSaveShort: {
+    en: "Free 3D · Sign in",
+    "zh-Hans": "免费设计 · 登录",
+    "zh-Hant": "免費設計 · 登入",
+    ja: "無料設計・ログイン",
   },
   guestLoginSave: {
     en: "Guest · Sign in",

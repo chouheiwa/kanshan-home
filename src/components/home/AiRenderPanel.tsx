@@ -153,8 +153,9 @@ export function AiRenderPanel(props: {
   locked: boolean;
   initialCaptureDataUrl?: string | null;
   onCaptureRoom3D?: (roomId?: string, opts?: { width?: number; height?: number }) => string | null;
+  onBlockedAction?: (actionLabel: string) => void;
 }) {
-  const { mode, design, fp, roomId, setRoomId, catalog, lang, t, locked, initialCaptureDataUrl, onCaptureRoom3D } = props;
+  const { mode, design, fp, roomId, setRoomId, catalog, lang, t, locked, initialCaptureDataUrl, onCaptureRoom3D, onBlockedAction } = props;
   const { handleAuthRequired } = useAuth();
 
   // Shared controls
@@ -441,7 +442,11 @@ export function AiRenderPanel(props: {
   };
 
   const runRender = async (opts?: { forceBypassCache?: boolean }) => {
-    if (busy || locked) return;
+    if (busy) return;
+    if (locked) {
+      onBlockedAction?.(mode === "virtual_staging" ? t("aiStagingRunBtn") : t("aiRenderRunBtn"));
+      return;
+    }
     setBusy(true);
     setErr("");
     try {
@@ -942,7 +947,7 @@ export function AiRenderPanel(props: {
         <button
           type="button"
           className="btn-pill primary ai-render-cta"
-          disabled={busy || locked}
+          disabled={busy || (locked && !onBlockedAction)}
           onClick={() => void runRender()}
           data-testid={mode === "virtual_staging" ? "ai-staging-submit" : "ai-render-submit"}
         >
