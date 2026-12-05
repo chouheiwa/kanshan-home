@@ -8,7 +8,9 @@ import { designFloorplan } from "@/lib/home/floorplan";
 import { findItem } from "@/lib/home/catalog";
 import { CLASS_LABEL } from "@/lib/home/electric/labels";
 import { electricalPlan } from "@/lib/home/electric/plan";
+import { buildMepHandoverSheet } from "@/lib/home/electric/handover";
 import { heatingPlan } from "@/lib/home/heating"; // Stage 7
+import { computeHvacPlan } from "@/lib/home/hvac"; // Item #160
 import { resolveMepOrigins } from "@/lib/home/mep/origins";
 import { WIFI_TOPOLOGY_META } from "@/lib/home/mep/wifiHeatmap";
 import { buildMepBom } from "@/lib/home/mepBom";
@@ -488,12 +490,33 @@ export default async function ExportView({ d, langParam, mode, shareToken: token
         lookup: findItem,
       })
     : null; // Stage 7
+  const mepHvac = hasMepOrigins
+    ? computeHvacPlan({
+        fp,
+        market: d.market,
+        settings: d.electric,
+        placements: d.placements,
+        cabinets: d.cabinets,
+        ceilingWall: d.ceilingWall,
+        household: d.household,
+        lookup: findItem,
+      })
+    : null;
+  const mepHandover = mepElec
+    ? buildMepHandoverSheet({
+        fp,
+        electrical: mepElec,
+        plumbing: mepPlumb,
+        lang,
+      })
+    : null;
   const mepBom =
     mepElec || mepPlumb
       ? buildMepBom({
           electrical: mepElec,
           plumbing: mepPlumb,
           heating: mepHeat ?? undefined,
+          hvac: mepHvac ?? undefined,
           market: d.market,
           units,
         })
@@ -692,11 +715,13 @@ export default async function ExportView({ d, langParam, mode, shareToken: token
           ? ({ en: "Standard Basic", "zh-Hans": "基础常规", "zh-Hant": "基礎常規", ja: "標準基本" }[lang])
           : ({ en: "Smart-Ready (Neutral Wire)", "zh-Hans": "零线智能预留", "zh-Hant": "零線智能預留", ja: "中性線スマート準備" }[lang]);
   const heaterLabel = (wh?: string) =>
-    wh === "instant"
-      ? ({ en: "Instant Electric Heater", "zh-Hans": "即热式热水器", "zh-Hant": "即熱式熱水爐", ja: "瞬間式給湯器" }[lang])
-      : wh === "none"
-        ? ({ en: "None / Central Hot Water", "zh-Hans": "无独立热水器", "zh-Hant": "無獨立熱水爐", ja: "給湯器なし" }[lang])
-        : ({ en: "Storage Tank Heater", "zh-Hans": "储水式热水器", "zh-Hant": "儲水式熱水爐", ja: "貯湯式給湯器" }[lang]);
+    wh === "gas"
+      ? ({ en: "Gas Water Heater (GB 55009)", "zh-Hans": "燃气热水器 (GB 55009 强排)", "zh-Hant": "燃氣熱水爐 (GB 55009)", ja: "ガス給湯器（強制排気）" }[lang])
+      : wh === "instant"
+        ? ({ en: "Instant Electric Heater", "zh-Hans": "即热式热水器", "zh-Hant": "即熱式熱水爐", ja: "瞬間式給湯器" }[lang])
+        : wh === "none"
+          ? ({ en: "None / Central Hot Water", "zh-Hans": "无独立热水器", "zh-Hant": "無獨立熱水爐", ja: "給湯器なし" }[lang])
+          : ({ en: "Storage Tank Heater", "zh-Hans": "储水式热水器", "zh-Hant": "儲水式熱水爐", ja: "貯湯式給湯器" }[lang]);
   const tradeLabel = (trKind: "electrical" | "plumbing" | "heating") =>
     trKind === "electrical" ? t("mepTradeElec") : trKind === "plumbing" ? t("mepTradePlumb") : t("mepTradeHeat");
 
@@ -893,7 +918,53 @@ export default async function ExportView({ d, langParam, mode, shareToken: token
                 : t("mepUfhOff")}
             </b>
           </span>
+          {mepHvac?.erv.enabled && (
+            <span>
+              {lang === "en" ? "Whole-Home ERV" : "全屋新风 ERV"}:{" "}
+              <b>{mepHvac.erv.airflowM3h} m³/h · {mepHvac.erv.totals.totalDuctM} m · {mepHvac.erv.totals.beamAdapters} {lang === "en" ? "beam nodes" : "处过梁节点"}</b>
+            </span>
+          )}
         </div>
+
+        {/* Item #160: Room-by-Room MEP Height Handover Sheet (Worker Wall-Printable Schedule) */}
+        {mepHandover && mepHandover.rows.length > 0 && (
+          <div style={{ marginTop: 18 }} data-testid="export-mep-handover-sheet">
+            <h3 style={{ margin: "0 0 6px", fontSize: 15 }}>
+              {lang === "en"
+                ? `Room-by-Room MEP Height Handover Sheet (${mepHandover.summary.totalPoints} points)`
+                : `分房间水电点位高度交底表（工人贴墙弹线版 · 共 ${mepHandover.summary.totalPoints} 点）`}
+            </h3>
+            <table className="ex-table">
+              <thead>
+                <tr>
+                  <th>{lang === "en" ? "Code" : "编号"}</th>
+                  <th>{lang === "en" ? "Room" : "房间"}</th>
+                  <th>{lang === "en" ? "Point & Spec" : "功能名称与规格"}</th>
+                  <th>{lang === "en" ? "Circuit / System" : "回路/系统"}</th>
+                  <th className="num">{lang === "en" ? "Height" : "离地高度"}</th>
+                  <th>{lang === "en" ? "Wall / Offset" : "墙面/距角"}</th>
+                  <th>{lang === "en" ? "Control & Site Notes" : "双控与施工注意"}</th>
+                </tr>
+              </thead>
+              <tbody>
+                {mepHandover.rows.map((r) => (
+                  <tr key={r.code}>
+                    <td className="mono"><b>{r.code}</b></td>
+                    <td>{r.roomName[lang]}</td>
+                    <td><b>{r.label}</b><div className="muted tiny">{r.spec}</div></td>
+                    <td className="tiny">{r.circuitOrSystem}</td>
+                    <td className="num mono"><b>{r.heightMm} mm</b></td>
+                    <td className="tiny mono">{r.wallLabel} · {r.offsetCm} cm</td>
+                    <td className="tiny">
+                      {r.controlLink !== "—" ? `[${r.controlLink}] ` : ""}
+                      {r.constructionNote}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
       </section>
     ) : null;
 

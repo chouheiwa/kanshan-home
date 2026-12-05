@@ -3,6 +3,16 @@
 import { object } from "../importPlan";
 import { findMarket } from "../markets";
 import { mergeHeatingSettings } from "../heating/layout";
+import { ERV_MODES, type ErvMode, type HvacSettings } from "../hvac/types";
+import {
+  MANUAL_POINT_KINDS,
+  SWITCH_CONTROL_MODES,
+  type ManualMepPoint,
+  type ManualPointKind,
+  type MultiWaySwitchGroup,
+  type PointOverride,
+  type SwitchControlMode,
+} from "./manualTypes";
 import { resolveMepStandard } from "../mep/standards";
 import {
   AC_TYPES, INSTALL_METHODS, KITCHEN_APPLIANCES, LAUNDRY_APPLIANCES, MEP_REGION_CODES, ROUTING_MODES, SMART_LEVELS, SMART_PROTOCOLS, WATER_HEATERS, WIFI_TOPOLOGIES,
@@ -51,6 +61,12 @@ export type ResolvedElectric = ElectricSettings & {
   routingMode: RoutingMode;
   wifiTopology: WifiTopology;
   floorRaiseMm: number;
+  zeroColdWater: boolean;
+  manualPoints: ManualMepPoint[];
+  pointOverrides: Record<string, PointOverride>;
+  hiddenAutoPointIds: string[];
+  switchGroups?: MultiWaySwitchGroup[];
+  hvac: Required<Pick<HvacSettings, "ervMode">> & HvacSettings;
 };
 
 /** 计算时用的完整设置：补默认值、丢掉户型里已经不存在的房间 */
@@ -59,6 +75,12 @@ export function resolveElectric(settings: ElectricSettings | undefined, fp: Floo
   const s = { ...defaults, ...settings };
   const ids = new Set(fp.rooms.map((r) => r.id));
   const shelterRoomId = s.shelterRoomId && ids.has(s.shelterRoomId) ? s.shelterRoomId : undefined;
+  const manualPoints = (s.manualPoints ?? []).filter((p) => ids.has(p.roomId) && p.roomId !== shelterRoomId);
+  const switchGroups = s.switchGroups
+    ? s.switchGroups.filter((g) => ids.has(g.roomId))
+    : undefined;
+  const hvacBase = s.hvac ?? {};
+  const ervHostRoomId = hvacBase.ervHostRoomId && ids.has(hvacBase.ervHostRoomId) ? hvacBase.ervHostRoomId : undefined;
   return {
     ...s,
     acRooms: (s.acRooms ?? defaultAcRooms(fp)).filter((id) => ids.has(id) && id !== shelterRoomId),
@@ -69,6 +91,16 @@ export function resolveElectric(settings: ElectricSettings | undefined, fp: Floo
     wifiTopology: s.wifiTopology ?? defaultWifiTopology(fp, totalLevels),
     floorRaiseMm: s.floorRaiseMm ?? DEFAULT_FLOOR_RAISE_MM,
     shelterRoomId,
+    zeroColdWater: Boolean(s.zeroColdWater && s.waterHeater === "gas"),
+    manualPoints,
+    pointOverrides: s.pointOverrides ?? {},
+    hiddenAutoPointIds: s.hiddenAutoPointIds ?? [],
+    ...(switchGroups ? { switchGroups } : {}),
+    hvac: {
+      ...hvacBase,
+      ervMode: hvacBase.ervMode ?? "none",
+      ...(ervHostRoomId ? { ervHostRoomId } : {}),
+    },
   };
 }
 
@@ -132,6 +164,150 @@ export function mergeElectric(base: ElectricSettings | undefined, input: unknown
   if (raw.heating !== undefined) {
     if (cleared("heating")) delete out.heating;
     else out.heating = mergeHeatingSettings(out.heating, raw.heating, fp);
+  }
+  // Item #160: zero-cold-water recirculation loop (paired with gas water heater)
+  if (raw.zeroColdWater !== undefined) {
+    if (cleared("zeroColdWater") || raw.zeroColdWater === false) delete out.zeroColdWater;
+    else if (typeof raw.zeroColdWater === "boolean") out.zeroColdWater = raw.zeroColdWater;
+    else throw new Error("zeroColdWater must be a boolean.");
+  }
+  // Item #160: manual MEP points (max 120 points)
+  if (raw.manualPoints !== undefined) {
+    if (cleared("manualPoints")) delete out.manualPoints;
+    else {
+      if (!Array.isArray(raw.manualPoints)) throw new Error("manualPoints must be a list.");
+      const seenIds = new Set<string>();
+      const cleaned: ManualMepPoint[] = [];
+      for (const entry of raw.manualPoints.slice(0, 120)) {
+        const item = object(entry);
+        const id = typeof item.id === "string" && item.id.trim() ? item.id.trim().slice(0, 48) : `mp_${cleaned.length + 1}`;
+        if (seenIds.has(id)) continue;
+        seenIds.add(id);
+        const roomId = typeof item.roomId === "string" ? item.roomId : "";
+        if (!roomIds.has(roomId)) throw new Error(`manualPoints[${id}].roomId must be a valid room id.`);
+        const kind = pick<ManualPointKind>(MANUAL_POINT_KINDS, item.kind, "manualPoints.kind");
+        const heightMm = range(item.heightMm, 50, 3600, "manualPoints.heightMm", true);
+        const offsetCm = range(item.offsetCm ?? 60, 0, 1500, "manualPoints.offsetCm", false);
+        const wallIndex = item.wallIndex !== undefined && item.wallIndex !== null
+          ? range(item.wallIndex, 0, 64, "manualPoints.wallIndex", true)
+          : undefined;
+        const label = typeof item.label === "string" && item.label.trim() ? item.label.trim().slice(0, 48) : undefined;
+        const note = typeof item.note === "string" && item.note.trim() ? item.note.trim().slice(0, 140) : undefined;
+        cleaned.push({
+          id,
+          roomId,
+          kind,
+          offsetCm: Math.round(offsetCm),
+          heightMm,
+          ...(wallIndex !== undefined ? { wallIndex } : {}),
+          ...(label ? { label } : {}),
+          ...(note ? { note } : {}),
+        });
+      }
+      out.manualPoints = cleaned;
+    }
+  }
+  // Item #160: per-point height / offset / label / note overrides
+  if (raw.pointOverrides !== undefined) {
+    if (cleared("pointOverrides")) delete out.pointOverrides;
+    else {
+      const ovObj = object(raw.pointOverrides);
+      const nextOv: Record<string, PointOverride> = {};
+      for (const [pid, rawVal] of Object.entries(ovObj).slice(0, 200)) {
+        if (!pid.trim() || rawVal === null) continue;
+        const item = object(rawVal);
+        const entry: PointOverride = {};
+        if (item.heightMm !== undefined && item.heightMm !== null) {
+          entry.heightMm = range(item.heightMm, 50, 3600, `pointOverrides[${pid}].heightMm`, true);
+        }
+        if (item.offsetCm !== undefined && item.offsetCm !== null) {
+          entry.offsetCm = Math.round(range(item.offsetCm, 0, 1500, `pointOverrides[${pid}].offsetCm`, false));
+        }
+        if (item.wallIndex !== undefined && item.wallIndex !== null) {
+          entry.wallIndex = range(item.wallIndex, 0, 64, `pointOverrides[${pid}].wallIndex`, true);
+        }
+        if (typeof item.label === "string" && item.label.trim()) {
+          entry.label = item.label.trim().slice(0, 48);
+        }
+        if (typeof item.note === "string" && item.note.trim()) {
+          entry.note = item.note.trim().slice(0, 140);
+        }
+        if (Object.keys(entry).length > 0) nextOv[pid.trim().slice(0, 48)] = entry;
+      }
+      out.pointOverrides = nextOv;
+    }
+  }
+  // Item #160: hidden/deleted auto point IDs
+  if (raw.hiddenAutoPointIds !== undefined) {
+    if (cleared("hiddenAutoPointIds")) delete out.hiddenAutoPointIds;
+    else {
+      if (!Array.isArray(raw.hiddenAutoPointIds)) throw new Error("hiddenAutoPointIds must be a list.");
+      out.hiddenAutoPointIds = [
+        ...new Set(
+          raw.hiddenAutoPointIds
+            .filter((v): v is string => typeof v === "string" && v.trim().length > 0)
+            .map((v) => v.trim().slice(0, 48)),
+        ),
+      ].slice(0, 200);
+    }
+  }
+  // Item #160: dual-way / three-way switch control groups
+  if (raw.switchGroups !== undefined) {
+    if (cleared("switchGroups")) delete out.switchGroups;
+    else {
+      if (!Array.isArray(raw.switchGroups)) throw new Error("switchGroups must be a list.");
+      const groups: MultiWaySwitchGroup[] = [];
+      const seen = new Set<string>();
+      for (const entry of raw.switchGroups.slice(0, 40)) {
+        const g = object(entry);
+        const id = typeof g.id === "string" && g.id.trim() ? g.id.trim().slice(0, 48) : `swg_${groups.length + 1}`;
+        if (seen.has(id)) continue;
+        seen.add(id);
+        const roomId = typeof g.roomId === "string" ? g.roomId : "";
+        if (!roomIds.has(roomId)) throw new Error(`switchGroups[${id}].roomId must be a valid room id.`);
+        const mode = pick<SwitchControlMode>(SWITCH_CONTROL_MODES, g.mode ?? "two_way", "switchGroups.mode");
+        const name = typeof g.name === "string" && g.name.trim() ? g.name.trim().slice(0, 60) : `${mode === "three_way" ? "三控" : "双控"}组 ${groups.length + 1}`;
+        const switchPointIds = Array.isArray(g.switchPointIds)
+          ? [...new Set(g.switchPointIds.filter((v): v is string => typeof v === "string" && v.trim().length > 0).map((v) => v.trim().slice(0, 48)))].slice(0, 4)
+          : [];
+        const lightPointIds = Array.isArray(g.lightPointIds)
+          ? [...new Set(g.lightPointIds.filter((v): v is string => typeof v === "string" && v.trim().length > 0).map((v) => v.trim().slice(0, 48)))].slice(0, 8)
+          : [];
+        groups.push({
+          id,
+          roomId,
+          name,
+          mode,
+          switchPointIds,
+          lightPointIds,
+          ...(g.autoGenerated === true ? { autoGenerated: true } : {}),
+        });
+      }
+      out.switchGroups = groups;
+    }
+  }
+  // Item #160: central AC & whole-home ERV fresh-air settings
+  if (raw.hvac !== undefined) {
+    if (cleared("hvac")) delete out.hvac;
+    else {
+      const hRaw = object(raw.hvac);
+      const nextHvac: HvacSettings = { ...(out.hvac ?? {}) };
+      if (hRaw.ervMode !== undefined) nextHvac.ervMode = pick<ErvMode>(ERV_MODES, hRaw.ervMode, "hvac.ervMode");
+      if (hRaw.ervAirflowM3h !== undefined) {
+        if (hRaw.ervAirflowM3h === null || hRaw.ervAirflowM3h === "") delete nextHvac.ervAirflowM3h;
+        else nextHvac.ervAirflowM3h = range(hRaw.ervAirflowM3h, 100, 800, "hvac.ervAirflowM3h", true);
+      }
+      if (hRaw.ervHostRoomId !== undefined) {
+        if (hRaw.ervHostRoomId === null || hRaw.ervHostRoomId === "") delete nextHvac.ervHostRoomId;
+        else if (typeof hRaw.ervHostRoomId === "string" && roomIds.has(hRaw.ervHostRoomId)) nextHvac.ervHostRoomId = hRaw.ervHostRoomId;
+        else throw new Error("hvac.ervHostRoomId must be a valid room id.");
+      }
+      if (hRaw.ceilingDropMm !== undefined) {
+        if (hRaw.ceilingDropMm === null || hRaw.ceilingDropMm === "") delete nextHvac.ceilingDropMm;
+        else nextHvac.ceilingDropMm = range(hRaw.ceilingDropMm, 180, 550, "hvac.ceilingDropMm", true);
+      }
+      out.hvac = nextHvac;
+    }
   }
   return out;
 }

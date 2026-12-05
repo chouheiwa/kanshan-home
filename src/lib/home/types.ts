@@ -374,7 +374,7 @@ export type UtilityPoint = Pt & { kind: (typeof UTILITY_KINDS)[number]; levelInd
 export const SMART_LEVELS = ["none", "ready", "wireless", "wired"] as const;
 export const SMART_PROTOCOLS = ["wifi", "zigbee", "matter"] as const;
 export const AC_TYPES = ["split", "multi", "ducted"] as const;
-export const WATER_HEATERS = ["storage", "instant", "none"] as const;
+export const WATER_HEATERS = ["storage", "instant", "gas", "none"] as const;
 export const KITCHEN_APPLIANCES = ["hob", "oven", "dishwasher", "purifier", "disposer"] as const;
 export const LAUNDRY_APPLIANCES = ["washer", "dryer", "rack"] as const;
 export const INSTALL_METHODS = ["concealed", "trunking", "ceilingVoid"] as const;
@@ -406,4 +406,16 @@ export type ElectricSettings = {
   mainA?: number; // 总开关额定电流（安）
   shelterRoomId?: string; // 新加坡组屋防空房：不钻孔、不走线、不加点位
   heating?: import("./heating/types").HeatingSettings; // Stage 2: optional underfloor heating settings
+  /** Item #160: Zero-cold-water hot recirculation loop (paired with gas water heater) */
+  zeroColdWater?: boolean;
+  /** Item #160: User-added manual MEP points (electrical, data, plumbing, gas, robot dock) */
+  manualPoints?: import("./electric/manualTypes").ManualMepPoint[];
+  /** Item #160: Per-point height (mm), wall offset (cm), label & note overrides */
+  pointOverrides?: Record<string, import("./electric/manualTypes").PointOverride>;
+  /** Item #160: Auto-generated point IDs hidden/deleted by the user */
+  hiddenAutoPointIds?: string[];
+  /** Item #160: Dual-way / three-way switch control groups */
+  switchGroups?: import("./electric/manualTypes").MultiWaySwitchGroup[];
+  /** Item #160: Central AC & whole-home ERV fresh-air settings */
+  hvac?: import("./hvac/types").HvacSettings;
 };

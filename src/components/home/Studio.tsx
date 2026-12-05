@@ -10,6 +10,7 @@ import { electricalPlan } from "@/lib/home/electric/plan";
 import { defaultElectric } from "@/lib/home/electric/settings";
 import { CLASS_COLOUR, CLASS_LABEL } from "@/lib/home/electric/labels";
 import { heatingPlan } from "@/lib/home/heating"; // Stage 2
+import { computeHvacPlan } from "@/lib/home/hvac"; // Item #160
 import { plumbingPlan } from "@/lib/home/plumbing/plan";
 import { PLUMB_COLOUR } from "@/lib/home/plumbing/labels";
 import { buildMepBom } from "@/lib/home/mepBom";
@@ -1376,6 +1377,8 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
   const [routingModeOverride, setRoutingModeOverride] = useState<RoutingMode | null>(null);
   const [showWifiHeatmap, setShowWifiHeatmap] = useState(false);
   const [wifiTopologyOverride, setWifiTopologyOverride] = useState<WifiTopology | null>(null);
+  const [showHvacOverlay, setShowHvacOverlay] = useState(false);
+  const [electricPreviewPatch, setElectricPreviewPatch] = useState<Partial<NonNullable<Design["electric"]>> | null>(null);
   const handleChangeMepRegion = useCallback((next: MepRegionCode | null) => {
     if (isGuest) {
       gateGuest("切换水电地区规范");
@@ -2607,8 +2610,9 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
   const needMepForAudit = activeTool === "budget" && tab === "check";
   const syncedCeilingH = effectiveCeilingWall?.ceilingHeightM ?? effectiveElectric?.ceilingH;
   const syncedElectric = useMemo(() => {
-    if (syncedCeilingH === undefined) return effectiveElectric;
-    if (effectiveElectric?.ceilingH === syncedCeilingH) return effectiveElectric;
+    const hasPreview = Boolean(electricPreviewPatch);
+    if (syncedCeilingH === undefined && !hasPreview) return effectiveElectric;
+    if (!hasPreview && effectiveElectric?.ceilingH === syncedCeilingH) return effectiveElectric;
     const regionCode = effectiveElectric?.mepStandard ?? resolveMepStandard(dMarket, home?.name).region;
     const regStd = MEP_REGIONAL_STANDARDS[regionCode];
     return {
@@ -2619,9 +2623,11 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
       install: effectiveElectric?.install ?? regStd.defaultInstall,
       routingMode: effectiveElectric?.routingMode ?? regStd.defaultRoutingMode,
       ...(effectiveElectric ?? {}),
-      ceilingH: syncedCeilingH,
+      ...(electricPreviewPatch ?? {}),
+      ...(electricPreviewPatch?.hvac ? { hvac: { ...(effectiveElectric?.hvac ?? {}), ...electricPreviewPatch.hvac } } : {}),
+      ...(syncedCeilingH !== undefined ? { ceilingH: syncedCeilingH } : {}),
     };
-  }, [effectiveElectric, syncedCeilingH, dMarket, home?.name]);
+  }, [effectiveElectric, electricPreviewPatch, syncedCeilingH, dMarket, home?.name]);
   const elecPlan = useMemo(() => {
     if (!mepFloorplan || !dMarket) return null;
     return electricalPlan({
@@ -2634,8 +2640,9 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
       homeName: home?.name,
       lookup: (id) => catalog.get(id),
       levels: effectiveLevels,
+      cabinets: activeLevelCabinets,
     });
-  }, [mepFloorplan, activeLevelPlacements, dUtilityPoints, syncedElectric, dMarket, effectiveMepRegion, home?.name, catalog, effectiveLevels]);
+  }, [mepFloorplan, activeLevelPlacements, dUtilityPoints, syncedElectric, dMarket, effectiveMepRegion, home?.name, catalog, effectiveLevels, activeLevelCabinets]);
   const plumbPlan = useMemo(() => {
     if (!mepFloorplan || !dMarket) return null;
     return plumbingPlan({
@@ -2664,7 +2671,20 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
       lookup: (id) => catalog.get(id),
     });
   }, [mepFloorplan, dMarket, syncedElectric, dUtilityPoints, activeLevelPlacements, activeLevelCabinets, catalog]);
-  const mepPlans = useMemo(() => (elecPlan && plumbPlan ? { electrical: elecPlan, plumbing: plumbPlan, heating: heatPlan } : null), [elecPlan, plumbPlan, heatPlan]);
+  const hvacPlan = useMemo(() => {
+    if (!mepFloorplan || !dMarket) return null;
+    return computeHvacPlan({
+      fp: mepFloorplan,
+      market: dMarket,
+      settings: syncedElectric,
+      placements: activeLevelPlacements,
+      cabinets: activeLevelCabinets,
+      ceilingWall: effectiveCeilingWall,
+      household: st?.design.household,
+      lookup: (id) => catalog.get(id),
+    });
+  }, [mepFloorplan, dMarket, syncedElectric, activeLevelPlacements, activeLevelCabinets, effectiveCeilingWall, st?.design.household, catalog]);
+  const mepPlans = useMemo(() => (elecPlan && plumbPlan ? { electrical: elecPlan, plumbing: plumbPlan, heating: heatPlan, hvac: hvacPlan } : null), [elecPlan, plumbPlan, heatPlan, hvacPlan]);
   const kidsCandidateRooms = useMemo(() => listKidsCandidateRooms(activeFloorplan ?? readyPlan), [activeFloorplan, readyPlan]);
   const effectiveKidsSettings = useMemo<KidsRoomSettings>(() => {
     const fp = activeFloorplan ?? readyPlan;
@@ -2819,8 +2839,8 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
   const cabinetMepPoints = useMemo(() => collectCabinetMepPoints(elecPlan, plumbPlan), [elecPlan, plumbPlan]);
   const auditMepBom = useMemo(() => {
     if (!needMepForAudit || !elecPlan || !plumbPlan || !st) return null;
-    return buildMepBom({ electrical: elecPlan, plumbing: plumbPlan, heating: heatPlan ?? undefined, market: st.design.market, units: unitsOf(st.design) });
-  }, [needMepForAudit, elecPlan, plumbPlan, heatPlan, st]);
+    return buildMepBom({ electrical: elecPlan, plumbing: plumbPlan, heating: heatPlan ?? undefined, hvac: hvacPlan ?? undefined, market: st.design.market, units: unitsOf(st.design) });
+  }, [needMepForAudit, elecPlan, plumbPlan, heatPlan, hvacPlan, st]);
 
   // Unified Whole-Home Budget Ledger (single source of truth across Top Bar Pill, Budget Card & Theme Sandbox)
   const wholeHomeCost = useMemo(() => {
@@ -4595,6 +4615,10 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
                     }
                     setWifiTopologyOverride(topo);
                   }}
+                  showHvacOverlay={showHvacOverlay}
+                  onToggleHvacOverlay={setShowHvacOverlay}
+                  electricPreviewPatch={electricPreviewPatch}
+                  onPreviewElectric={setElectricPreviewPatch}
                   onFocusPoint={(pt) => focusCamera(pt)}
                 />
               </div>
@@ -6169,6 +6193,7 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
                     units={units}
                     focusRooms={scoped}
                     xray={effectiveXray && (viewport === "design" || viewport === "plan")}
+                    showHvacOverlay={showHvacOverlay && (viewport === "design" || viewport === "plan")}
                     mep={mepPlans}
                     mepVisibleSystems={mepVisibleSystems}
                     highlightedCircuitId={highlightedCircuitId}
@@ -6453,6 +6478,27 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
                       onClick={() => setShowWifiHeatmap((v) => !v)}
                     >
                       📶 {showWifiHeatmap ? (lang === "en" ? "Wi-Fi ON" : "Wi-Fi 热力图✓") : (lang === "en" ? "Wi-Fi 5GHz" : "3D Wi-Fi 热力图")}
+                    </button>
+                    <button
+                      type="button"
+                      className={`xray-btn${showHvacOverlay ? " on" : ""}`}
+                      aria-pressed={showHvacOverlay}
+                      data-testid="canvas-hvac-overlay-btn"
+                      onClick={() => {
+                        setShowHvacOverlay((prev) => {
+                          const next = !prev;
+                          if (next && hvacPlan && !hvacPlan.isCentralAc && !hvacPlan.erv.enabled) {
+                            setElectricPreviewPatch((cur) => ({
+                              ...(cur ?? {}),
+                              acType: "multi",
+                              hvac: { ...(cur?.hvac ?? {}), ervMode: "ceiling_supply_return" },
+                            }));
+                          }
+                          return next;
+                        });
+                      }}
+                    >
+                      ❄️ {showHvacOverlay ? (lang === "en" ? "HVAC/ERV ON" : "空调新风 3D✓") : (lang === "en" ? "AC & ERV 3D" : "空调新风 3D")}
                     </button>
                     {viewport === "design" && (
                       <button

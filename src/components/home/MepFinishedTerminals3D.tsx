@@ -22,7 +22,7 @@ import type { Floorplan, MepRegionCode, Pt } from "@/lib/home/types";
 const WALL_HALF_T = 0.06;
 const PLATE_OFFSET = 0.005; // clean inward offset off wall plaster (0 Z-fighting, 0 floating)
 const WET_ROOM_KINDS = new Set(["kitchen", "bathroom", "balcony", "laundry"]);
-const WET_COVER_DEVICES = new Set(["counter", "washer", "dryer", "mirror", "socket", "dishwasher", "purifier", "disposer"]);
+const WET_COVER_DEVICES = new Set(["counter", "washer", "dryer", "mirror", "socket", "dishwasher", "purifier", "disposer", "smart_toilet", "robot_dock"]);
 
 export type MepFinishedTerminals3DProps = {
   floorplan: Floorplan;
@@ -201,6 +201,8 @@ function createSharedAssets() {
     pvcTrunk: new THREE.MeshStandardMaterial({ color: "#F4F2EC", roughness: 0.48, metalness: 0.02 }),
     hotRing: new THREE.MeshStandardMaterial({ color: "#DC2626", roughness: 0.4 }),
     coldRing: new THREE.MeshStandardMaterial({ color: "#2563EB", roughness: 0.4 }),
+    gasRing: new THREE.MeshStandardMaterial({ color: "#16A34A", roughness: 0.35 }),
+    recircRing: new THREE.MeshStandardMaterial({ color: "#F97316", roughness: 0.35 }),
     conflictAmber: new THREE.MeshStandardMaterial({
       color: "#F59E0B",
       emissive: "#F59E0B",
@@ -625,15 +627,16 @@ export const MepFinishedTerminals3D = memo(function MepFinishedTerminals3D({
     };
   }, [electrical, wIdx, roomById, acType, wallH, isTrunking, effectiveH]);
 
-  // 4. Plumbing finished hardware (water heater, floor drains, washer taps, under-sink/vanity angle valves)
+  // 4. Plumbing finished hardware (water heater, gas heater, floor drains, washer taps, under-sink/vanity angle valves)
   const { waterHeaters, floorDrains, washerTaps, angleValves } = useMemo(() => {
-    const heaters: { id: string; pos: WallPlacement; storage: boolean }[] = [];
+    const heaters: { id: string; pos: WallPlacement; mode: "storage" | "instant" | "gas"; zeroCold?: boolean }[] = [];
     const drains: PlumbFixture[] = [];
     const washers: { id: string; pos: WallPlacement }[] = [];
     const valves: { id: string; pos: WallPlacement; hasHot: boolean }[] = [];
 
-    const hasWaterHeater = electrical.settings.waterHeater !== "none";
-    const isStorage = electrical.settings.waterHeater === "storage";
+    const heaterSetting = electrical.settings.waterHeater;
+    const hasWaterHeater = heaterSetting !== "none";
+    const zeroCold = Boolean(electrical.settings.zeroColdWater);
 
     for (const f of plumbing.fixtures) {
       if (f.kind === "floor_drain") {
@@ -644,11 +647,13 @@ export const MepFinishedTerminals3D = memo(function MepFinishedTerminals3D({
       const pos = resolveWallPlacement(wIdx, f.roomId, f.wall, f.at, f.h, 0.004);
       if (!pos) continue;
 
-      if (f.kind === "water_heater" && hasWaterHeater) {
-        heaters.push({ id: f.id, pos, storage: isStorage });
+      if (f.kind === "gas_heater" && heaterSetting === "gas") {
+        heaters.push({ id: f.id, pos, mode: "gas", zeroCold });
+      } else if (f.kind === "water_heater" && hasWaterHeater) {
+        heaters.push({ id: f.id, pos, mode: heaterSetting === "storage" ? "storage" : "instant" });
       } else if (f.kind === "washer") {
         washers.push({ id: f.id, pos });
-      } else if (f.kind === "sink" || f.kind === "basin" || f.kind === "toilet") {
+      } else if (f.kind === "sink" || f.kind === "basin" || f.kind === "toilet" || f.kind === "water_manual" || f.kind === "robot_dock") {
         valves.push({ id: f.id, pos, hasHot: f.systems.includes("hot") });
       }
     }
@@ -656,14 +661,14 @@ export const MepFinishedTerminals3D = memo(function MepFinishedTerminals3D({
     // Fallback to electrical water_heater point if plumbing had none
     if (hasWaterHeater && heaters.length === 0) {
       for (const pt of electrical.points) {
-        if (pt.device !== "water_heater" || pt.mount !== "wall") continue;
+        if ((pt.device !== "water_heater" && pt.device !== "gas_valve") || pt.mount !== "wall") continue;
         const pos = resolveWallPlacement(wIdx, pt.roomId, pt.wall, pt.at, pt.h, 0.004);
-        if (pos) heaters.push({ id: pt.id, pos, storage: isStorage });
+        if (pos) heaters.push({ id: pt.id, pos, mode: heaterSetting === "gas" ? "gas" : heaterSetting === "storage" ? "storage" : "instant", zeroCold });
       }
     }
 
     return { waterHeaters: heaters, floorDrains: drains, washerTaps: washers, angleValves: valves };
-  }, [plumbing.fixtures, electrical.points, electrical.settings.waterHeater, wIdx]);
+  }, [plumbing.fixtures, electrical.points, electrical.settings.waterHeater, electrical.settings.zeroColdWater, wIdx]);
 
   // 5. Ceiling hardware (bath exhaust fan, PoE AP disc, electric drying rack)
   const ceilingTerminals = useMemo(() => {
@@ -884,7 +889,7 @@ export const MepFinishedTerminals3D = memo(function MepFinishedTerminals3D({
                 rotation={[0, wh.pos.rotY, 0]}
                 userData={{ mepWallFade: getWallFadeMeta(wh.pos.wall) }}
               >
-                {wh.storage ? (
+                {wh.mode === "storage" ? (
                   <group position={[0, 0, 0.175]}>
                     <mesh
                       geometry={geo.whTank}
@@ -900,6 +905,26 @@ export const MepFinishedTerminals3D = memo(function MepFinishedTerminals3D({
                     {/* Twin chrome cold/hot bottom stubs */}
                     <mesh geometry={geo.pipeStub} material={mat.chrome} position={[-0.08, -0.21, -0.04]} />
                     <mesh geometry={geo.pipeStub} material={mat.chrome} position={[0.08, -0.21, -0.04]} />
+                  </group>
+                ) : wh.mode === "gas" ? (
+                  <group position={[0, 0, 0.08]}>
+                    {/* Sleek wall-hung gas water heater cabinet + top GB 55009 forced-exhaust stainless flue */}
+                    <mesh material={mat.acWhite} castShadow receiveShadow>
+                      <boxGeometry args={[0.34, 0.54, 0.15]} />
+                    </mesh>
+                    <mesh geometry={geo.whGlass} material={mat.oledBg} position={[0, 0.06, 0.078]} />
+                    <mesh geometry={geo.thermoReadout} material={mat.cyanLed} position={[0, 0.06, 0.082]} />
+                    {/* Top stainless forced-exhaust flue */}
+                    <mesh material={mat.brushedSteel} position={[0, 0.36, -0.01]}>
+                      <cylinderGeometry args={[0.032, 0.032, 0.22, 12]} />
+                    </mesh>
+                    {/* Bottom cold, hot, green gas, and optional orange zero-cold-water stubs */}
+                    <mesh geometry={geo.pipeStub} material={mat.hotRing} position={[-0.09, -0.32, -0.02]} />
+                    <mesh geometry={geo.pipeStub} material={mat.gasRing} position={[-0.02, -0.32, -0.02]} />
+                    <mesh geometry={geo.pipeStub} material={mat.coldRing} position={[0.05, -0.32, -0.02]} />
+                    {wh.zeroCold && (
+                      <mesh geometry={geo.pipeStub} material={mat.recircRing} position={[0.11, -0.32, -0.02]} />
+                    )}
                   </group>
                 ) : (
                   <group position={[0, 0, 0.05]}>

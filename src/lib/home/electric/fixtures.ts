@@ -4,6 +4,7 @@ import { roomInterior, windowFor } from "../geometry";
 import { pointInPolygon } from "../layout";
 import type { CatalogItem, Floorplan, I18n, Placement, Pt, Room } from "../types";
 import { tr, type CircuitClass, type DeviceKind } from "./labels";
+import type { ManualPointKind } from "./manualTypes";
 import type { ResolvedElectric } from "./settings";
 import { along, dist, doorsOf, project, toSegment, wallAt, wallIndex, type DoorOnWall, type Wall, type WallIndex } from "./walls";
 
@@ -26,6 +27,13 @@ export type ElecPoint = {
   neutral?: boolean; // 开关盒带零线（智能预留）
   serves?: string; // 开关：控制哪个房间的灯
   circuitId?: string;
+  /** Item #160: Auto-generated vs user-added manual point */
+  source?: "auto" | "manual";
+  manualKind?: ManualPointKind;
+  customLabel?: string;
+  note?: string;
+  overridden?: boolean;
+  switchGroupId?: string;
 };
 export type Skipped = { device: DeviceKind; roomId: string; reason: I18n };
 
@@ -56,6 +64,9 @@ const R = {
   doorbell: tr("Power for a video doorbell or smart lock by the entrance", "入户门旁预留可视门铃 / 智能门锁电源", "大門旁預留視像門鐘 / 智能門鎖電源", "玄関横にドアホン・スマートロック用電源"),
   data: tr("Network point (Cat6 low-voltage run from weak-current box)", "网口（六类网线独立弱电通道）", "網絡插座（六類網線獨立弱電通道）", "LANコンセント（弱電ボックスからのCat6配線）"),
   thermostat: tr("Wall thermostat for ducted air-con, 1.4 m high near door", "风管机墙面温控面板，离地 1.4m，靠门安装", "風管機牆面溫控面板，離地 1.4m，近門安裝", "ダクト式エアコンの壁面リモコン（高さ1.4m）"),
+  flueValve: tr("Kitchen flue check valve at 2.35 m (above ceiling keel to prevent odor backflow)", "厨房公共烟道止逆阀，离地 2350mm（吊顶龙骨上方防倒烟）", "廚房公共煙道止逆閥，離地 2350mm", "キッチン排気逆止弁（高さ2350mm）"),
+  smartToilet: tr("Smart toilet IP44 splash-proof socket at 400 mm, clear of shower spray", "智能马桶防溅盒插座，离地 400mm，避开淋浴花洒直喷", "智能馬桶防濺盒插座，離地 400mm", "温水便座用防滴コンセント（高さ400mm）"),
+  gasHeater: tr("Gas water heater 220V power & gas valve at 1450 mm (GB 55009 exterior flue)", "燃气热水器电源与燃气阀位，离地 1450mm（GB 55009 强排直通室外）", "燃氣熱水爐電源與燃氣閥位，離地 1450mm", "ガス給湯器電源・ガス栓（高さ1450mm）"),
 };
 
 function acReason(btu: number, exterior: boolean): I18n {
@@ -282,6 +293,11 @@ export function electricPoints(fp: Floorplan, placements: Placement[], lookup: (
     }
     if (!placed) place({ device: "counter", cls: "kitchen", wall: counter, s: (sinkS + hobS) / 2, h: 1.1, loadW: 800, reason: R.counter, maxShift: 0.5 });
     place({ device: "hood", cls: "kitchen", wall: counter, s: hobS, h: 2.1, loadW: 200, reason: R.hood, maxShift: 0.4 });
+    place({ device: "flue_valve", cls: "kitchen", wall: counter, s: Math.min(counter.len - 0.25, hobS + 0.3), h: Math.min(r3(H - 0.15), 2.35), loadW: 0, reason: R.flueValve, maxShift: 0.6, quiet: true });
+    if (s.waterHeater === "gas") {
+      const extWall = [...wallsOf(r.id)].sort((a, b) => b.exterior - a.exterior || b.len - a.len)[0] ?? counter;
+      place({ device: "gas_valve", cls: "kitchen", wall: extWall, s: Math.max(0.35, Math.min(extWall.len - 0.35, extWall.len * 0.25)), h: 1.45, loadW: 100, reason: R.gasHeater, maxShift: 0.8, quiet: true });
+    }
     if (s.kitchen.includes("hob")) place({ device: "hob", cls: "hob", wall: counter, s: hobS, h: 0.5, loadW: 4000, reason: R.hob, maxShift: 0.4 });
     if (s.kitchen.includes("oven")) place({ device: "oven", cls: "oven", wall: counter, s: hobS + 0.6, h: 0.5, loadW: 2500, reason: R.oven, maxShift: 0.4 });
     if (s.kitchen.includes("dishwasher")) place({ device: "dishwasher", cls: "kitchen", wall: counter, s: sinkS - 0.35, h: 0.5, loadW: 1800, reason: R.underSink, maxShift: 0.3 });
@@ -313,8 +329,14 @@ export function electricPoints(fp: Floorplan, placements: Placement[], lookup: (
       const inside = roomInterior(r.polygon);
       const fanAt = { x: far.x + (inside.x - far.x) * 0.4, z: far.z + (inside.z - far.z) * 0.4 };
       ceiling("fan", "lighting", r.id, pointInPolygon(fanAt, r.polygon) ? fanAt : inside, 30, R.fan);
+      // Smart toilet waterproof splash-box socket at 400mm on dry side away from shower direct spray
+      const dryWall = walls.filter((w) => w !== doorWall).sort((a, b) => dist(along(a, a.len / 2), sh.door) - dist(along(b, b.len / 2), sh.door))[0];
+      if (dryWall) {
+        const dryS = Math.max(0.3, Math.min(dryWall.len - 0.3, project(dryWall, sh.door).s + 0.35));
+        place({ device: "smart_toilet", cls: "bathroom", wall: dryWall, s: dryS, h: 0.4, loadW: 1200, reason: R.smartToilet, maxShift: 0.8, quiet: true });
+      }
     }
-    if (s.waterHeater !== "none") {
+    if (s.waterHeater === "storage" || s.waterHeater === "instant") {
       const target = sh?.door ?? roomInterior(r.polygon);
       const wall = [...walls].sort((a, b) => dist(along(b, b.len / 2), target) - dist(along(a, a.len / 2), target))[0];
       if (wall) place({ device: "water_heater", cls: "water_heater", wall, s: wall.len / 2, h: s.waterHeater === "storage" ? 1.9 : 1.8, loadW: s.waterHeater === "storage" ? 2500 : 4500, reason: s.waterHeater === "storage" ? R.storage : R.instant, maxShift: 0.8, ignoreShower: true });

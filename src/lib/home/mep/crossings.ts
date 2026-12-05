@@ -188,13 +188,13 @@ function unitDirXZ(s: Seg3): { dx: number; dz: number } {
 export function detectMepCrossings(opts: {
   circuits: Array<{ id: string; segments: Seg3[] }>;
   dataRoute?: Pick<LowVoltageRoute, "segments"> | null;
-  plumbingRuns?: Array<{ id: string; system: "cold" | "hot" | "drain"; segments: Seg3[] }> | null;
+  plumbingRuns?: Array<{ id: string; system: "cold" | "hot" | "drain" | "recirc" | "gas"; segments: Seg3[] }> | null;
 }): MepCrossing[] {
   const crossings: MepCrossing[] = [];
   const powerSegs: TaggedSeg[] = opts.circuits.flatMap((c) => c.segments.map((s) => ({ ...s, id: c.id })));
   const dataSegs: TaggedSeg[] = (opts.dataRoute?.segments ?? []).map((s) => ({ ...s, id: "DATA" }));
-  const waterSegs: Array<TaggedSeg & { system: "cold" | "hot" | "drain" }> = (opts.plumbingRuns ?? [])
-    .filter((r) => r.system === "cold" || r.system === "hot")
+  const waterSegs: Array<TaggedSeg & { system: "cold" | "hot" }> = (opts.plumbingRuns ?? [])
+    .filter((r): r is { id: string; system: "cold" | "hot"; segments: Seg3[] } => r.system === "cold" || r.system === "hot")
     .flatMap((r) => r.segments.map((s) => ({ ...s, id: r.id, system: r.system })));
 
   const isDup = (kind: MepCrossingKind, x: number, y: number, z: number, minDist = 0.14) =>

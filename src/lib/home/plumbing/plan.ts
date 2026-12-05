@@ -7,6 +7,7 @@ import { resolveMepOrigins, type ResolvedOrigin } from "../mep/origins";
 import { resolveMepStandard, type MepPlumbingTopology, type MepRegionalStandard } from "../mep/standards";
 import type { CatalogItem, ElectricSettings, Floorplan, I18n, MepRegionCode, Placement, Room, UtilityPoint } from "../types";
 import { tr } from "../electric/labels";
+import { applyPlumbingPointOverrides } from "../electric/overrides";
 import type { P3 } from "../electric/routing";
 import { resolveElectric, type ResolvedElectric } from "../electric/settings";
 import { project, toSegment, wallIndex } from "../electric/walls";
@@ -61,6 +62,8 @@ export type PlumbingPlan = {
   totals: {
     coldPipeM: number;
     hotPipeM: number;
+    recircPipeM: number;
+    gasPipeM: number;
     drain50M: number;
     drain110M: number;
     chaseM: number;
@@ -145,11 +148,12 @@ export function plumbingPlan(input: PlumbingInput): PlumbingPlan {
     : input.settings;
   const s = resolveElectric(effectiveSettingsInput, fp, effectiveRegionCode ?? market);
   const idx = wallIndex(fp);
-  const fixtures = plumbingFixtures(fp, s, idx, {
+  const baseFixtures = plumbingFixtures(fp, s, idx, {
     placements: input.placements,
     lookup: input.lookup,
     cabinets: input.cabinets,
   });
+  const fixtures = applyPlumbingPointOverrides(fp, idx, baseFixtures, s);
   const issues: PlumbIssue[] = [];
   const roomById = new Map(fp.rooms.map((r) => [r.id, r]));
   const roomName = (id: string) => roomById.get(id)?.name ?? tr(id, id, id, id);
@@ -294,9 +298,9 @@ export function plumbingPlan(input: PlumbingInput): PlumbingPlan {
     }
   }
 
-  // 2. 热水系统 RH（以热水器/分水器为起点，严格遵循「电上水下 + 热上冷下」位于 H - 0.22m，距冷水管 120mm 垂直分离 + 平行偏移，混水阀左移 -75mm「左热」）
-  const heaters = fixtures.filter((f) => f.kind === "water_heater");
-  const hotTargets = fixtures.filter((f) => f.kind !== "water_heater" && f.systems.includes("hot"));
+  // 2. 热水系统 RH（以热水器/燃气热水器/分水器为起点，严格遵循「电上水下 + 热上冷下」位于 H - 0.22m，距冷水管 120mm 垂直分离 + 平行偏移，混水阀左移 -75mm「左热」）
+  const heaters = fixtures.filter((f) => f.kind === "water_heater" || f.kind === "gas_heater");
+  const hotTargets = fixtures.filter((f) => f.kind !== "water_heater" && f.kind !== "gas_heater" && f.systems.includes("hot"));
   if (hotTargets.length && !heaters.length && s.waterHeater !== "none") {
     issues.push({ level: "warn", code: "no_heater", message: tr(
       `${hotTargets.length} hot-water fixture(s) need hot supply, but no bathroom was found to host a water heater. Consider an under-sink point-of-use heater in the kitchen.`,
@@ -377,7 +381,7 @@ export function plumbingPlan(input: PlumbingInput): PlumbingPlan {
           unreached,
           segments: tree.segments,
         });
-        if (tree.farthestM > 12) {
+        if (tree.farthestM > 12 && !s.zeroColdWater) {
           issues.push({ level: "info", code: "hot_long", runId, message: tr(
             `${runId}: farthest hot-water run is ${r1(tree.farthestM)} m (> 12 m). Expect a wait for hot water; consider a recirculation loop or point-of-use heater.`,
             `${runId}：最远热水支管 ${r1(tree.farthestM)} m（超过 12m），放热水等待时间较长，可考虑加回水循环或厨房小厨宝。`,
@@ -387,6 +391,123 @@ export function plumbingPlan(input: PlumbingInput): PlumbingPlan {
         }
       }
     }
+
+    // 2b. Item #160: 零冷水回水管（燃气热水器 + zeroColdWater 时，从最远端用水点回水至燃气热水器，位于 H - 0.26m 暖橙色回水管）
+    const gasHeater = heaters.find((h) => h.kind === "gas_heater");
+    if (gasHeater && s.zeroColdWater && hotTargets.length) {
+      const recircBandY = r3(H - 0.26);
+      const rNet = buildPlumbNetwork(fp, idx, [gasHeater, ...hotTargets], {
+        bandY: recircBandY,
+        insetM: 0.1,
+        shelter: s.shelterRoomId,
+        mixerSide: "hot",
+      });
+      const rRoot = rNet.deviceNode.get(gasHeater.id);
+      if (rRoot !== undefined) {
+        const dists = shortestCost(rNet, rRoot);
+        const reachable = hotTargets
+          .map((f) => ({ f, node: rNet.deviceNode.get(f.id) }))
+          .filter((x): x is { f: PlumbFixture; node: number } => x.node !== undefined && Number.isFinite(dists[x.node]))
+          .sort((a, b) => dists[b.node] - dists[a.node]);
+        const farthest = reachable[0];
+        if (farthest) {
+          const rTree = routePlumbTree(rNet, rRoot, [farthest.node]);
+          runs.push({
+            id: "P-RECIRC",
+            system: "recirc",
+            originId: gasHeater.id,
+            fixtures: [farthest.f.id],
+            rooms: rTree.rooms,
+            pipeMm: 20,
+            pipeSpec: "PPR DN20 保温零冷水回水管 + 单向止回阀",
+            topology: standard.plumbingTopology,
+            lengthM: r1(rTree.lengthM),
+            chaseM: standard.wallChasingAllowed ? computeChaseM(rTree.segments) : 0,
+            farthestM: r1(rTree.farthestM),
+            bends: rTree.bends,
+            tees: Math.max(1, rTree.junctions),
+            crossesDryRoom: false,
+            unreached: [],
+            segments: rTree.segments,
+          });
+          issues.push({
+            level: "info",
+            code: "zero_cold_water_active",
+            runId: "P-RECIRC",
+            message: tr(
+              `Zero-cold-water loop (P-RECIRC, ${r1(rTree.lengthM)} m insulated PPR20) connects the farthest hot outlet in ${roomName(farthest.f.roomId).en} back to the gas water heater with a check valve.`,
+              `已生成零冷水回水管路（P-RECIRC，约 ${r1(rTree.lengthM)} m 保温 PPR20）：由最远端「${roomName(farthest.f.roomId)["zh-Hans"]}」用水点回接至燃气热水器并配单向阀。`,
+              `已生成零冷水回水管路（P-RECIRC，約 ${r1(rTree.lengthM)} m）：由最遠端「${roomName(farthest.f.roomId)["zh-Hant"]}」回接至燃氣熱水爐。`,
+              `即湯循環ループ（P-RECIRC、約 ${r1(rTree.lengthM)} m）を最遠箇所からガス給湯器へ接続しました。`,
+            ),
+          });
+        }
+      }
+    }
+  }
+
+  // 2c. Item #160: 燃气支管系统（GB 55009：明装镀锌管/不锈钢波纹管，厨房燃气立管至燃气热水器/燃气接口，绿色标识）
+  const gasFixtures = fixtures.filter((f) => f.systems.includes("gas"));
+  if (gasFixtures.length) {
+    const kitchenRoom = fp.rooms.find((r) => r.kind === "kitchen") ?? roomById.get(gasFixtures[0].roomId);
+    const gasOrigin = supply && supply.roomId === kitchenRoom?.id ? supply : gasFixtures[0];
+    const gasTargets = gasFixtures.filter((f) => f.id !== gasOrigin.id);
+    let gasSegments: { a: P3; b: P3 }[] = [];
+    let gasLen = 0;
+    let gasBends = 0;
+    if (gasTargets.length) {
+      const gNet = buildPlumbNetwork(fp, idx, [gasOrigin, ...gasTargets], {
+        bandY: r3(Math.min(H - 0.16, 2.25)),
+        insetM: 0.06,
+        shelter: s.shelterRoomId,
+      });
+      const gRoot = gNet.deviceNode.get(gasOrigin.id);
+      const gTerms = gasTargets.map((f) => gNet.deviceNode.get(f.id)).filter((n): n is number => n !== undefined);
+      if (gRoot !== undefined && gTerms.length) {
+        const gTree = routePlumbTree(gNet, gRoot, gTerms);
+        gasSegments = gTree.segments;
+        gasLen = r1(gTree.lengthM);
+        gasBends = gTree.bends;
+      }
+    }
+    // Always include a vertical exposed riser stub at the gas heater/valve so gas line is visible in 3D
+    if (!gasSegments.length) {
+      const f = gasFixtures[0];
+      gasSegments = [
+        { a: { x: f.at.x, y: 0.2, z: f.at.z }, b: { x: f.at.x, y: f.h, z: f.at.z } },
+        { a: { x: f.at.x, y: f.h, z: f.at.z }, b: { x: f.at.x, y: Math.min(H - 0.18, f.h + 0.55), z: f.at.z } },
+      ];
+      gasLen = r1(Math.min(H - 0.18, f.h + 0.55) - 0.2);
+    }
+    runs.push({
+      id: "P-GAS",
+      system: "gas",
+      originId: gasOrigin.id,
+      fixtures: gasFixtures.map((f) => f.id),
+      rooms: [...new Set(gasFixtures.map((f) => f.roomId))],
+      pipeMm: 15,
+      pipeSpec: "DN15 明装镀锌/不锈钢燃气波纹管 (GB 55009)",
+      topology: standard.plumbingTopology,
+      lengthM: gasLen,
+      chaseM: 0, // GB 55009 strictly forbids concealing gas pipes in masonry chases
+      farthestM: gasLen,
+      bends: gasBends,
+      tees: Math.max(0, gasFixtures.length - 1),
+      crossesDryRoom: false,
+      unreached: [],
+      segments: gasSegments,
+    });
+    issues.push({
+      level: "info",
+      code: "gb55009_gas_piping",
+      runId: "P-GAS",
+      message: tr(
+        "GB 55009 Gas Safety: gas pipes must remain exposed/accessible (no wall chasing), fitted with stainless corrugated hose & shutoff ball valve, plus ≥300×300 mm gas-meter access hatch.",
+        "GB 55009 燃气规范：燃气管道严禁暗埋开槽，须采用明装镀锌管/不锈钢波纹管并配总球阀，橱柜严禁封死燃气表检修口（≥300×300mm）。",
+        "GB 55009 燃氣規範：燃氣管嚴禁暗埋，須明裝不銹鋼波紋管並保留燃氣表檢修口。",
+        "ガス配管は壁内埋設厳禁です。点検可能な露出配管およびメーター点検口を確保してください。",
+      ),
+    });
   }
 
   // 3. 排水系统（多立管支持：每个排水点自动选择最近可达立管，连续 1.5%–2.0% 重力降坡流向立管）
@@ -549,11 +670,13 @@ export function plumbingPlan(input: PlumbingInput): PlumbingPlan {
 
   const coldPipeM = r1(runs.filter((r) => r.system === "cold").reduce((sum, r) => sum + r.lengthM, 0));
   const hotPipeM = r1(runs.filter((r) => r.system === "hot").reduce((sum, r) => sum + r.lengthM, 0));
+  const recircPipeM = r1(runs.filter((r) => r.system === "recirc").reduce((sum, r) => sum + r.lengthM, 0));
+  const gasPipeM = r1(runs.filter((r) => r.system === "gas").reduce((sum, r) => sum + r.lengthM, 0));
   const drain50M = r1(runs.filter((r) => r.system === "drain").reduce((sum, r) => sum + (r.drain50M ?? 0), 0));
   const drain110M = r1(runs.filter((r) => r.system === "drain").reduce((sum, r) => sum + (r.drain110M ?? 0), 0));
   const chaseM = r1(runs.reduce((sum, r) => sum + r.chaseM, 0));
   const angleValves = fixtures
-    .filter((f) => f.kind !== "shower" && f.kind !== "water_heater")
+    .filter((f) => f.kind !== "shower" && f.kind !== "water_heater" && f.kind !== "gas_heater")
     .reduce((sum, f) => sum + (f.systems.includes("cold") ? 1 : 0) + (f.systems.includes("hot") ? 1 : 0), 0);
   const floorDrains = fixtures.filter((f) => f.kind === "floor_drain").length;
   const tees = runs.reduce((sum, r) => sum + r.tees, 0);
@@ -572,7 +695,7 @@ export function plumbingPlan(input: PlumbingInput): PlumbingPlan {
     runs,
     risers,
     issues,
-    totals: { coldPipeM, hotPipeM, drain50M, drain110M, chaseM, angleValves, floorDrains, tees, elbows },
+    totals: { coldPipeM, hotPipeM, recircPipeM, gasPipeM, drain50M, drain110M, chaseM, angleValves, floorDrains, tees, elbows },
   };
 }
 

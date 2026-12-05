@@ -28,6 +28,12 @@ export type PlumbFixture = {
   systems: PlumbSystem[];
   drainDiameterMm?: 50 | 110;
   reason: I18n;
+  /** Item #160: Manual/override metadata */
+  source?: "auto" | "manual";
+  manualPointId?: string;
+  customLabel?: string;
+  note?: string;
+  overridden?: boolean;
 };
 
 const R = {
@@ -40,6 +46,7 @@ const R = {
   showerDrain: tr("Shower floor drain (DN50 trap)", "淋浴区地漏（DN50 存水弯）", "淋浴區地漏（DN50 隔氣）", "シャワー床排水口（DN50トラップ）"),
   toilet: tr("Toilet cold angle valve & DN110 soil outlet", "马桶冷水角阀与 DN110 排污口", "坐廁冷水角閥同 DN110 排污口", "トイレ給水・DN110汚水管"),
   heater: tr("Water heater cold inlet & hot outlet manifold", "热水器冷水进水与热水总出口", "熱水爐冷水入水同熱水總出口", "給湯器の給水入口・給湯出口"),
+  gasHeater: tr("Gas water heater (GB 55009 exterior flue, cold/hot/gas & optional zero-cold-water return, H=1.45 m)", "燃气热水器（GB 55009 强排直通室外，离地 1450mm，含冷热燃气及零冷水回水接口）", "燃氣熱水爐（GB 55009 強排直通室外，離地 1450mm）", "ガス給湯器（屋外強制排気・高さ1450mm）"),
   washer: tr("Washing machine cold tap (1.1 m) & DN50 drain", "洗衣机冷水龙头（离地 1.1m）与 DN50 排水", "洗衣機冷水龍頭（離地 1.1m）同 DN50 排水", "洗濯機水栓（高さ1.1m）とDN50排水"),
   balconyDrain: tr("Balcony / laundry floor drain (DN50)", "阳台 / 洗衣区地漏（DN50）", "露台 / 洗衣區地漏（DN50）", "バルコニー・洗濯場床排水口（DN50）"),
 };
@@ -144,6 +151,12 @@ export function plumbingFixtures(
     if (s.kitchen.includes("dishwasher")) wallPt("dishwasher", counter, sinkS - 0.4, 0.45, ["cold", "drain"], R.dishwasher, 50);
     if (s.kitchen.includes("purifier")) wallPt("purifier", counter, sinkS + 0.2, 0.45, ["cold", "drain"], R.purifier, 50);
     if (s.kitchen.includes("disposer")) wallPt("disposer", counter, sinkS + 0.35, 0.4, ["drain"], R.disposer, 50);
+    // Gas water heater placed in kitchen (or ventilated balcony fallback below), NEVER inside enclosed bathroom (GB 55009)
+    if (s.waterHeater === "gas" && !out.some((f) => f.kind === "gas_heater")) {
+      const extWall = [...roomWalls].sort((a, b) => b.exterior - a.exterior || b.len - a.len)[0] ?? counter;
+      const gasS = Math.max(0.35, Math.min(extWall.len - 0.35, extWall.len * 0.25));
+      wallPt("gas_heater", extWall, gasS, 1.45, s.zeroColdWater ? ["cold", "hot", "recirc", "gas"] : ["cold", "hot", "gas"], R.gasHeater);
+    }
   }
 
   // ---------- 卫生间 ----------
@@ -189,9 +202,19 @@ export function plumbingFixtures(
         : thirdWall.len / 2);
     wallPt("toilet", thirdWall, toiletS, 0.25, ["cold", "drain"], R.toilet, 110);
 
-    // 4. 热水器：离门最远墙的高位
-    if (hasHot) {
+    // 4. 热水器：电热水器放卫生间离门最远墙高位；燃气热水器严禁放卫生间（GB 55009）
+    if (hasHot && s.waterHeater !== "gas") {
       wallPt("water_heater", showerWall, Math.max(0.3, showerWall.len - 0.35), s.waterHeater === "storage" ? 1.9 : 1.75, ["cold", "hot"], R.heater);
+    }
+  }
+
+  // Fallback gas water heater on ventilated balcony if floorplan has no kitchen
+  if (s.waterHeater === "gas" && !out.some((f) => f.kind === "gas_heater")) {
+    const bal = rooms.find((x) => x.kind === "balcony");
+    const balWalls = bal ? wallsOf(bal.id) : [];
+    const extWall = [...balWalls].sort((a, b) => b.exterior - a.exterior || b.len - a.len)[0];
+    if (extWall) {
+      wallPt("gas_heater", extWall, extWall.len / 2, 1.45, s.zeroColdWater ? ["cold", "hot", "recirc", "gas"] : ["cold", "hot", "gas"], R.gasHeater);
     }
   }
 

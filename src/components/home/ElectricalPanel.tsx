@@ -4,11 +4,13 @@
 import { useEffect, useMemo, useState } from "react";
 import { useAuth } from "@/components/auth/AuthProvider";
 import { electricalPlan, type Circuit } from "@/lib/home/electric/plan";
+import { buildMepHandoverSheet } from "@/lib/home/electric/handover";
 import { CLASS_COLOUR, CLASS_LABEL, DEVICE_LABEL, tr, type CircuitClass } from "@/lib/home/electric/labels";
 import { COPPER_RHO, DROP_LIMIT, SIMULTANEITY } from "@/lib/home/electric/settings";
 import { wallElevation } from "@/lib/home/electric/elevation";
 import { wallIndex } from "@/lib/home/electric/walls";
 import { ceilingWallPlan } from "@/lib/home/ceilingWall";
+import { computeHvacPlan } from "@/lib/home/hvac";
 import { detectMepFurnitureConflicts } from "@/lib/home/mep/conflicts";
 import { detectMepCrossings } from "@/lib/home/mep/crossings";
 import { MEP_REGIONAL_STANDARDS, PRIMARY_MEP_REGIONS, resolveMepStandard } from "@/lib/home/mep/standards";
@@ -26,6 +28,10 @@ import { PlanDiagram, type Drawing } from "./PlanTools";
 import { bigInputOf, fmtArea, fmtRoomLen, metresFromBig, unitsOf } from "@/lib/home/units";
 import { PanelHeader, SegmentedTabs } from "./PanelPrimitives";
 import { RenoQuoteCard } from "./RenoQuoteCard";
+import { MepPointEditorCard } from "./MepPointEditorCard";
+import { MepSwitchApplianceCard } from "./MepSwitchApplianceCard";
+import { MepHvacErvCard } from "./MepHvacErvCard";
+import { MepHandoverSheetCard } from "./MepHandoverSheetCard";
 
 const C = {
   tabElectric: tr("Electrical & Smart", "电路与弱电", "電路與弱電", "電気・弱電"),
@@ -119,6 +125,7 @@ const C = {
   waterHeater: tr("Water heater", "热水器", "熱水爐", "給湯器"),
   storage: tr("Storage", "储水式", "儲水式", "貯湯式"),
   instant: tr("Instant", "即热式", "即熱式", "瞬間式"),
+  gas: tr("Gas (GB 55009)", "燃气热水器 (强排)", "燃氣熱水爐", "ガス給湯器"),
   noHeater: tr("None", "不装", "唔裝", "なし"),
   install: tr("Installation", "布线方式", "佈線方式", "配線方法"),
   concealed: tr("Concealed in walls", "暗埋", "暗藏", "埋込"),
@@ -237,7 +244,7 @@ const KITCHEN_LABEL: Record<(typeof KITCHEN_APPLIANCES)[number], I18n> = {
 const LAUNDRY_LABEL: Record<(typeof LAUNDRY_APPLIANCES)[number], I18n> = { washer: DEVICE_LABEL.washer, dryer: DEVICE_LABEL.dryer, rack: DEVICE_LABEL.rack };
 const LEVEL_LABEL = { none: C.none, ready: C.ready, wireless: C.wireless, wired: C.wired } as const;
 const AC_TYPE_LABEL = { split: C.acSplit, multi: C.acMulti, ducted: C.acDucted } as const;
-const HEATER_LABEL = { storage: C.storage, instant: C.instant, none: C.noHeater } as const;
+const HEATER_LABEL = { storage: C.storage, instant: C.instant, gas: C.gas, none: C.noHeater } as const;
 const INSTALL_LABEL = { concealed: C.concealed, trunking: C.trunking, ceilingVoid: C.ceilingVoid } as const;
 const ROUTING_MODE_LABEL: Record<RoutingMode, I18n> = {
   water_top_elec_floor: C.modeWaterTopElecFloor,
@@ -279,6 +286,12 @@ type Props = {
   onToggleWifiHeatmap?: (next: boolean) => void;
   wifiTopologyOverride?: WifiTopology | null;
   onChangeWifiTopology?: (topology: WifiTopology | null) => void;
+  /** Item #160: Central AC & Whole-Home ERV 3D overlay toggle */
+  showHvacOverlay?: boolean;
+  onToggleHvacOverlay?: (next: boolean) => void;
+  /** Item #160: Local interactive preview patch for public demo / read-only users (syncs to 3D without writing DB) */
+  electricPreviewPatch?: Partial<ElectricSettings> | null;
+  onPreviewElectric?: (patch: Partial<ElectricSettings> | null) => void;
   /** 点击遮挡冲突点位或回路时联动 3D 平滑飞镜高亮 */
   onFocusPoint?: (target: { x: number; y?: number; z: number; distance?: number; label?: string; color?: string; radius?: number } | null) => void;
 };
@@ -309,13 +322,40 @@ export function ElectricalPanel({
   onToggleWifiHeatmap,
   wifiTopologyOverride: propWifiTopology,
   onChangeWifiTopology,
+  showHvacOverlay,
+  onToggleHvacOverlay,
+  electricPreviewPatch,
+  onPreviewElectric,
   onFocusPoint,
 }: Props) {
   const { user, openAuthModal } = useAuth();
   const isGuest = !user;
   const t = (x: I18n) => x[lang];
   const [subTab, setSubTab] = useState<MepSubTab>(initialTab ?? "electric");
+  const [electricFocus, setElectricFocus] = useState<"points" | "controls">("points");
+  const [localPreviewPatch, setLocalPreviewPatch] = useState<Partial<ElectricSettings> | null>(null);
+  useEffect(() => { setLocalPreviewPatch(null); }, [design.id]);
   useEffect(() => { if (initialTab) setSubTab(initialTab); }, [initialTab]);
+  const activePreviewPatch = electricPreviewPatch !== undefined ? electricPreviewPatch : localPreviewPatch;
+  const readOnlyPreview = isGuest || locked;
+
+  const handleMutateElectric = (patchObj: Record<string, unknown>) => {
+    const nextMerged: Partial<ElectricSettings> = {
+      ...(activePreviewPatch ?? {}),
+      ...(patchObj as Partial<ElectricSettings>),
+      ...(patchObj.hvac ? { hvac: { ...(design.electric?.hvac ?? {}), ...(activePreviewPatch?.hvac ?? {}), ...(patchObj.hvac as Record<string, unknown>) } } : {}),
+    };
+    if (onPreviewElectric) onPreviewElectric(nextMerged);
+    else setLocalPreviewPatch(nextMerged);
+    if (!readOnlyPreview) {
+      void onSave(patchObj).then((ok) => {
+        if (ok) {
+          if (onPreviewElectric) onPreviewElectric(null);
+          else setLocalPreviewPatch(null);
+        }
+      });
+    }
+  };
 
   // Local fallbacks when rendered standalone without Studio sync props
   const [localVisible, setLocalVisible] = useState<MepVisibleSystems>(DEFAULT_MEP_VISIBLE);
@@ -361,7 +401,7 @@ export function ElectricalPanel({
 
   const effectiveSettings: ElectricSettings | undefined = useMemo(() => {
     const base = design.electric;
-    if (!base && !routingOverride && !activeRegionOverride && !wifiOverride) return undefined;
+    if (!base && !routingOverride && !activeRegionOverride && !wifiOverride && !activePreviewPatch) return undefined;
     const regionDefaults = MEP_REGIONAL_STANDARDS[activeMepRegion];
     const next: ElectricSettings = {
       smartLevel: base?.smartLevel ?? "ready",
@@ -370,6 +410,8 @@ export function ElectricalPanel({
       laundry: base?.laundry ?? ["washer"],
       install: activeRegionOverride ? regionDefaults.defaultInstall : (base?.install ?? regionDefaults.defaultInstall),
       ...(base ?? {}),
+      ...(activePreviewPatch ?? {}),
+      ...(activePreviewPatch?.hvac ? { hvac: { ...(base?.hvac ?? {}), ...activePreviewPatch.hvac } } : {}),
       mepStandard: activeMepRegion,
       routingMode: routingOverride ?? (activeRegionOverride ? regionDefaults.defaultRoutingMode : (base?.routingMode ?? regionDefaults.defaultRoutingMode)),
       ...(wifiOverride ? { wifiTopology: wifiOverride } : {}),
@@ -378,11 +420,11 @@ export function ElectricalPanel({
       next.install = regionDefaults.defaultInstall;
     }
     return next;
-  }, [design.electric, routingOverride, activeRegionOverride, activeMepRegion, wifiOverride]);
+  }, [design.electric, routingOverride, activeRegionOverride, activeMepRegion, wifiOverride, activePreviewPatch]);
 
   const plan = useMemo(
-    () => electricalPlan({ fp, placements: design.placements, utilityPoints: design.utilityPoints, settings: effectiveSettings, market: design.market, mepRegion: activeMepRegion, lookup: (id) => catalog.get(id), levels: design.levels }),
-    [fp, design.placements, design.utilityPoints, design.levels, effectiveSettings, design.market, activeMepRegion, catalog],
+    () => electricalPlan({ fp, placements: design.placements, utilityPoints: design.utilityPoints, settings: effectiveSettings, market: design.market, mepRegion: activeMepRegion, lookup: (id) => catalog.get(id), levels: design.levels, cabinets: design.cabinets }),
+    [fp, design.placements, design.utilityPoints, design.levels, design.cabinets, effectiveSettings, design.market, activeMepRegion, catalog],
   );
   const plumb = useMemo(
     () =>
@@ -430,9 +472,34 @@ export function ElectricalPanel({
     () => heatingPlan({ fp, market: design.market, settings: effectiveHeating, utilityPoints: design.utilityPoints, shelterRoomId: design.electric?.shelterRoomId, placements: design.placements, cabinets: design.cabinets, lookup: (id) => catalog.get(id) }),
     [fp, design.market, effectiveHeating, design.utilityPoints, design.electric?.shelterRoomId, design.placements, design.cabinets, catalog],
   );
+  const hvacPlan = useMemo(
+    () =>
+      computeHvacPlan({
+        fp,
+        market: design.market,
+        settings: effectiveSettings,
+        placements: design.placements,
+        cabinets: design.cabinets,
+        ceilingWall: design.ceilingWall,
+        household: design.household,
+        lookup: (id) => catalog.get(id),
+      }),
+    [fp, design.market, effectiveSettings, design.placements, design.cabinets, design.ceilingWall, design.household, catalog],
+  );
+  const handoverSheet = useMemo(
+    () =>
+      buildMepHandoverSheet({
+        fp,
+        electrical: plan,
+        plumbing: plumb,
+        conflicts: furnitureConflicts,
+        lang,
+      }),
+    [fp, plan, plumb, furnitureConflicts, lang],
+  );
   const mepBom = useMemo(
-    () => buildMepBom({ electrical: plan, plumbing: plumb, heating: heat, market: design.market, units: unitsOf(design) }),
-    [plan, plumb, heat, design],
+    () => buildMepBom({ electrical: plan, plumbing: plumb, heating: heat, hvac: hvacPlan, market: design.market, units: unitsOf(design) }),
+    [plan, plumb, heat, hvacPlan, design],
   );
   const allCrossings = useMemo(
     () => detectMepCrossings({ circuits: plan.circuits, dataRoute: plan.dataRoute, plumbingRuns: plumb.runs }),
@@ -769,12 +836,104 @@ export function ElectricalPanel({
             { id: "elevation", label: t(C.tabElevation) },
           ]}
         />
+
+        {/* Item #160: Quick Engineering Sub-Navigation (强弱电与点位 / 双控与家电预留 / 空调与新风 3D / 交底高度表) */}
+        <div className="mep-upgrade-nav" data-testid="mep-upgrade-nav" role="group" aria-label={lang === "en" ? "MEP engineering tools" : "水电暖通工程子功能"}>
+          <button
+            type="button"
+            className={`mep-upgrade-pill${subTab === "electric" && electricFocus === "points" ? " on" : ""}`}
+            data-testid="mep-nav-points"
+            onClick={() => {
+              setSubTab("electric");
+              setElectricFocus("points");
+            }}
+          >
+            ⚡ {lang === "en" ? "Points & Circuits" : "强弱电与点位"}
+          </button>
+          <button
+            type="button"
+            className={`mep-upgrade-pill${subTab === "electric" && electricFocus === "controls" ? " on" : ""}`}
+            data-testid="mep-nav-controls"
+            onClick={() => {
+              setSubTab("electric");
+              setElectricFocus("controls");
+            }}
+          >
+            🔀 {lang === "en" ? "2/3-Way & Appliances" : "双控与家电预留"}
+          </button>
+          <button
+            type="button"
+            className={`mep-upgrade-pill${subTab === "heating" ? " on" : ""}`}
+            data-testid="mep-nav-hvac"
+            onClick={() => {
+              setSubTab("heating");
+              onFocusPoint?.(null);
+              onToggleHvacOverlay?.(true);
+            }}
+          >
+            ❄️ {lang === "en" ? "AC & ERV 3D" : "空调与新风 3D"}
+          </button>
+          <button
+            type="button"
+            className={`mep-upgrade-pill${subTab === "elevation" ? " on" : ""}`}
+            data-testid="mep-nav-handover"
+            onClick={() => setSubTab("elevation")}
+          >
+            📋 {lang === "en" ? "Height Handover" : "交底高度表"}
+          </button>
+        </div>
       </div>
 
       <BriefForm key={JSON.stringify(design.electric ?? null) + fp.id + units} fp={fp} lang={lang} settings={plan.settings} market={design.market} locked={locked} onSave={onSave} open={false} units={units} />
 
       {subTab === "electric" && (
         <>
+          {electricFocus === "points" ? (
+            <>
+              <MepPointEditorCard
+                fp={fp}
+                plan={plan}
+                plumb={plumb}
+                conflicts={furnitureConflicts}
+                lang={lang}
+                readOnlyPreview={readOnlyPreview}
+                onMutateElectric={handleMutateElectric}
+                onFocusPoint={onFocusPoint}
+                onEnsureXray={() => { if (!xrayActive && onToggleXray) onToggleXray(true); }}
+              />
+              <MepSwitchApplianceCard
+                fp={fp}
+                plan={plan}
+                lang={lang}
+                onMutateElectric={handleMutateElectric}
+                onFocusPoint={onFocusPoint}
+                onEnsureXray={() => { if (!xrayActive && onToggleXray) onToggleXray(true); }}
+              />
+            </>
+          ) : (
+            <>
+              <MepSwitchApplianceCard
+                fp={fp}
+                plan={plan}
+                lang={lang}
+                onMutateElectric={handleMutateElectric}
+                onFocusPoint={onFocusPoint}
+                onEnsureXray={() => { if (!xrayActive && onToggleXray) onToggleXray(true); }}
+              />
+              <MepPointEditorCard
+                fp={fp}
+                plan={plan}
+                plumb={plumb}
+                conflicts={furnitureConflicts}
+                lang={lang}
+                readOnlyPreview={readOnlyPreview}
+                onMutateElectric={handleMutateElectric}
+                onFocusPoint={onFocusPoint}
+                onEnsureXray={() => { if (!xrayActive && onToggleXray) onToggleXray(true); }}
+              />
+            </>
+          )}
+
           {/* Item #139: Whole-Home Networking Planner & 3D 5GHz Wi-Fi Signal Heatmap Card */}
           <div className="soft-card elec-card wifi-planner-card" data-testid="wifi-planner-card">
             <div className="row-between" style={{ gap: 8, flexWrap: "wrap" }}>
@@ -1499,6 +1658,16 @@ export function ElectricalPanel({
 
       {subTab === "heating" && (
         <>
+          <MepHvacErvCard
+            fp={fp}
+            hvac={hvacPlan}
+            lang={lang}
+            showHvacOverlay={showHvacOverlay}
+            onToggleHvacOverlay={onToggleHvacOverlay}
+            onMutateElectric={handleMutateElectric}
+            onFocusPoint={onFocusPoint}
+          />
+
           <div className="soft-card elec-card">
             <div className="row-between">
               <h3 className="serif">{t(C.heatingTitle)}</h3>
@@ -1673,7 +1842,16 @@ export function ElectricalPanel({
       )}
 
       {subTab === "elevation" && (
-        <WallElevationCard fp={fp} placements={design.placements} catalog={catalog} elecPlan={plan} plumbPlan={plumb} lang={lang} len={len} />
+        <>
+          <MepHandoverSheetCard
+            sheet={handoverSheet}
+            projectTitle={design.title ?? fp.name[lang]}
+            lang={lang}
+            onFocusPoint={onFocusPoint}
+            onEnsureXray={() => { if (!xrayActive && onToggleXray) onToggleXray(true); }}
+          />
+          <WallElevationCard fp={fp} placements={design.placements} catalog={catalog} elecPlan={plan} plumbPlan={plumb} lang={lang} len={len} />
+        </>
       )}
     </section>
   );

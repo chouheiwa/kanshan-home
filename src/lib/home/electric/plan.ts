@@ -1,4 +1,5 @@
 // 电路设计入口：零配置智能起点推断 → 点位与≥300mm强弱电避让 → 分回路 → 多通道正交走线 → 交叉过桥弯与层间立管 → 材料汇总。
+import type { CabinetSettings } from "../cabinet/types";
 import { roomInterior } from "../geometry";
 import { pointInPolygon } from "../layout";
 import type { LevelsSettings } from "../levels/types";
@@ -16,6 +17,8 @@ import type { CatalogItem, ElectricSettings, Floorplan, I18n, MepRegionCode, Pla
 import { groupCircuits, sizeCircuit, type Sizing } from "./circuits";
 import { CEILING_FIXTURE_DROP_M, electricPoints, type ElecPoint } from "./fixtures";
 import { CLASS_LABEL, DEVICE_LABEL, tr, type CircuitClass, type DeviceKind } from "./labels";
+import type { ApplianceReserveCheck, ResolvedSwitchControl } from "./manualTypes";
+import { applyElectricPointOverrides, auditApplianceReserves, resolveSwitchControls } from "./overrides";
 import { buildNetwork, INSET, LANE_PITCH, routeRingFinal, routeTree, sweepHorizontalBends, type P3 } from "./routing";
 import { COPPER_RHO, DROP_LIMIT, SIMULTANEITY, resolveElectric, type ResolvedElectric } from "./settings";
 import { dist, project, toSegment, wallIndex } from "./walls";
@@ -74,6 +77,12 @@ export type ElectricalPlan = {
   refrigerant?: RefrigerantRun;
   crossings: MepCrossing[];
   risers: MepVerticalRiser[];
+  /** Item #160: Resolved dual-way / three-way switch control groups */
+  switchControls: ResolvedSwitchControl[];
+  /** Item #160: Built-in appliance offset & gas compliance reserve audits */
+  applianceChecks: ApplianceReserveCheck[];
+  /** Item #160: Original auto-generated points before user hiddenAutoPointIds filter (for restore UX) */
+  hiddenAutoPoints: ElecPoint[];
   issues: ElecIssue[];
   totals: {
     circuits: number;
@@ -90,6 +99,9 @@ export type ElectricalPlan = {
     apCount: number;
     crossingCount: number;
     powerDataBridgeCount: number;
+    manualPoints: number;
+    multiWayConduitM: number;
+    multiWaySwitchPanels: number;
   };
 };
 
@@ -105,6 +117,7 @@ export type PlanInput = {
   homeName?: string;
   lookup: (id: string) => CatalogItem | undefined;
   levels?: LevelsSettings | null;
+  cabinets?: CabinetSettings | null;
   /** Defaults to true (zero-config auto-inferred origins). Pass false to require manual utilityPoints only. */
   autoInferOrigins?: boolean;
 };
@@ -171,7 +184,10 @@ export function electricalPlan(input: PlanInput): ElectricalPlan {
   const s = resolveElectric(effectiveSettingsInput, fp, effectiveRegionCode ?? market, totalLevels);
   const voltage = standard.nominalVoltageV;
   const idx = wallIndex(fp);
-  const { points, skipped, shower } = electricPoints(fp, placements, lookup, s, idx);
+  const { points: autoPoints, skipped, shower } = electricPoints(fp, placements, lookup, s, idx);
+  const hiddenSet = new Set(s.hiddenAutoPointIds);
+  const hiddenAutoPoints = autoPoints.filter((p) => hiddenSet.has(p.id));
+  const points = applyElectricPointOverrides(fp, idx, autoPoints, s);
   const issues: ElecIssue[] = [];
   const roomById = new Map(fp.rooms.map((r) => [r.id, r]));
   const roomName = (id: string) => roomById.get(id)?.name ?? tr(id, id, id, id);
@@ -716,6 +732,31 @@ export function electricalPlan(input: PlanInput): ElectricalPlan {
     });
   }
 
+  // ---------- Item #160: 双控/三控映射 + 现代嵌入家电/燃气合规专检 ----------
+  const switchControls = resolveSwitchControls(fp, points, s);
+  const multiWayConduitM = r1(switchControls.reduce((sum, sc) => sum + sc.extraConduitM, 0));
+  const multiWaySwitchPanels = switchControls.reduce((sum, sc) => sum + sc.extraSwitchPanels, 0);
+  const applianceChecks = auditApplianceReserves({
+    fp,
+    points,
+    placements,
+    cabinets: input.cabinets,
+    settings: s,
+    lookup,
+  });
+  if (s.waterHeater === "gas") {
+    issues.push({
+      level: "info",
+      code: "gb55009_gas_heater",
+      message: tr(
+        `Gas water heater active (GB 55009): exterior forced-exhaust flue required, never install inside enclosed bathroom, keep gas meter hatch ≥300×300 mm unobstructed${s.zeroColdWater ? "; zero-cold-water recirculation loop enabled" : ""}.`,
+        `已启用燃气热水器（GB 55009 燃气规范）：强排烟管须直通室外（向下微倾防倒灌），严禁装在密闭卫生间内，燃气表预留 ≥300×300mm 检修口${s.zeroColdWater ? "；已联动零冷水回水管路" : ""}。`,
+        `已啟用燃氣熱水爐（GB 55009）：強排煙道直通室外，嚴禁裝於密閉浴室並預留燃氣表檢修口${s.zeroColdWater ? "；已啟用零冷水回水" : ""}。`,
+        `ガス給湯器有効：強制排気ダクトの屋外直結・密閉浴室への設置禁止・ガスメーター点検口確保が必要です${s.zeroColdWater ? "（即湯循環ループ有効）" : ""}。`,
+      ),
+    });
+  }
+
   // ---------- 材料：一管一回路；电线按火、零、地三根算 ----------
   const wifi = computeWifiCoverage(
     fp,
@@ -728,6 +769,10 @@ export function electricalPlan(input: PlanInput): ElectricalPlan {
   );
   const cableM: Record<string, number> = {};
   for (const c of circuits) cableM[String(c.cableMm2)] = r1((cableM[String(c.cableMm2)] ?? 0) + c.lengthM * 3);
+  if (multiWayConduitM > 0) {
+    cableM["1.5"] = r1((cableM["1.5"] ?? 0) + multiWayConduitM * 2);
+  }
+  const baseConduitM = r1(circuits.reduce((sum, c) => sum + c.lengthM, 0));
   return {
     settings: s,
     standardRegion: standard.region,
@@ -746,22 +791,28 @@ export function electricalPlan(input: PlanInput): ElectricalPlan {
     refrigerant,
     crossings,
     risers,
+    switchControls,
+    applianceChecks,
+    hiddenAutoPoints,
     issues,
     totals: {
       circuits: circuits.length,
       demandA,
-      conduitM: r1(circuits.reduce((sum, c) => sum + c.lengthM, 0)),
+      conduitM: r1(baseConduitM + multiWayConduitM),
       chaseM: r1(circuits.reduce((sum, c) => sum + c.chaseM, 0)),
       cableM,
       cat6M: dataRoute?.lengthM ?? 0,
       refrigerantM: refrigerant?.lengthM ?? 0,
-      boxes: points.filter((p) => p.mount === "wall").length,
+      boxes: points.filter((p) => p.mount === "wall").length + multiWaySwitchPanels,
       junctions: circuits.reduce((sum, c) => sum + c.junctions, 0),
       neutralSwitches,
       dataPoints,
       apCount,
       crossingCount: crossings.length,
       powerDataBridgeCount,
+      manualPoints: points.filter((p) => p.source === "manual").length,
+      multiWayConduitM,
+      multiWaySwitchPanels,
     },
   };
 }

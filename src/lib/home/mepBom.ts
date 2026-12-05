@@ -6,6 +6,7 @@ import { tr } from "./electric/labels";
 import { electricalPlan, type ElectricalPlan } from "./electric/plan";
 import { heatingPlan } from "./heating";
 import type { HeatingPlan } from "./heating/types";
+import { computeHvacPlan, type HvacPlan } from "./hvac";
 import { resolveMepStandard } from "./mep/standards";
 import { plumbingPlan, type PlumbingPlan } from "./plumbing/plan";
 import { fmtQtyUnit, localRange, moneyStr, resolveMarketRates } from "./calculators/pricing";
@@ -196,6 +197,7 @@ export function buildMepBom(opts: {
   electrical?: ElectricalPlan | null;
   plumbing?: PlumbingPlan | null;
   heating?: HeatingPlan | null;
+  hvac?: HvacPlan | null;
   market: string;
   units?: Units;
 }): MepBom {
@@ -474,11 +476,27 @@ export function buildMepBom(opts: {
       );
     }
 
-    // Water heater equipment & dedicated hookup allowance (storage vs instant vs none)
+    // Water heater equipment & dedicated hookup allowance (storage vs instant vs gas vs none)
     const heaterKind = el.settings.waterHeater ?? "storage";
     if (heaterKind !== "none") {
       const heaterPoints = el.points.filter((p) => p.device === "water_heater").length;
-      if (heaterKind === "storage") {
+      if (heaterKind === "gas") {
+        add(
+          "plumbing",
+          "PL-GAS-HEATER",
+          tr(
+            `Gas water heater (GB 55009 forced-exhaust flue${el.settings.zeroColdWater ? " + zero-cold-water pump" : ""})`,
+            `燃气热水器与强排烟管（GB 55009${el.settings.zeroColdWater ? " · 含零冷水循环泵" : ""}）`,
+            `燃氣熱水爐與強排煙管（GB 55009${el.settings.zeroColdWater ? " · 含零冷水" : ""}）`,
+            `ガス給湯器・強制排気筒（${el.settings.zeroColdWater ? "即湯循環ポンプ付" : "標準"}）`,
+          ),
+          1,
+          "set",
+          el.settings.zeroColdWater ? [3600, 5800] : [2200, 3800],
+          0.25,
+          tr("16L constant-temp gas water heater, exterior stainless flue & gas shutoff valve.", "含 16L 恒温燃气热水器、穿墙强排烟道及燃气总球阀安装。", "含 16L 恆溫燃氣熱水爐、強排煙道及球閥。", "16Lガス給湯器・屋外排気筒・ガス栓施工。"),
+        );
+      } else if (heaterKind === "storage") {
         const unitsCnt = Math.max(1, Math.ceil(heaterPoints / 2));
         add(
           "electrical",
@@ -520,6 +538,30 @@ export function buildMepBom(opts: {
     }
     if (t.hotPipeM > 0) {
       add("plumbing", "PL-HOT", pipeSpec.hotLabel, t.hotPipeM, "m", pipeSpec.hotRange, 0.55, pipeSpec.hotExplain);
+    }
+    if (t.recircPipeM > 0) {
+      add(
+        "plumbing",
+        "PL-RECIRC",
+        tr("Zero-cold-water insulated PPR20 recirculation pipe & check valve", "零冷水保温回水管（PPR DN20 + 单向止回阀）", "零冷水保溫回水管（PPR DN20 + 止回閥）", "即湯循環断熱配管（逆止弁付）"),
+        t.recircPipeM,
+        "m",
+        [62, 108],
+        0.55,
+        tr("Dedicated return loop from farthest hot outlet back to gas water heater.", "由最远端热水点拉回燃气热水器的独立保温回水支路。", "由最遠端熱水點拉返燃氣熱水爐。", "最遠給湯箇所からガス給湯器へのリターン循環管。"),
+      );
+    }
+    if (t.gasPipeM > 0) {
+      add(
+        "plumbing",
+        "PL-GAS",
+        tr("Exposed DN15 stainless corrugated gas pipe & shutoff valve", "DN15 明装不锈钢燃气波纹管与总阀（GB 55009）", "DN15 明裝燃氣波紋管與球閥", "DN15 露出ガス配管・ガス栓"),
+        t.gasPipeM,
+        "m",
+        [95, 165],
+        0.5,
+        tr("GB 55009 compliant exposed gas branch piping (never chased inside walls).", "严格明装或橱柜可检修敷设，严禁暗埋开槽。", "嚴禁暗埋開坑，保持可檢修。", "壁内埋設禁止の露出ガス配管。"),
+      );
     }
     if (region === "JP" || pl.headerBox) {
       add(
@@ -632,6 +674,91 @@ export function buildMepBom(opts: {
     }
   }
 
+  // 4. Item #160: Whole-Home Fresh Air ERV & Central AC Condensate BOM
+  const hv = opts.hvac;
+  if (hv) {
+    if (hv.totals.condensatePipeM > 0) {
+      add(
+        "electrical",
+        "EL-AC-COND",
+        tr("Insulated PVC condensate drainage piping (1.5% slope)", "中央空调保温冷凝水排水管（1.5% 坡度）", "中央冷氣保溫去水喉（1.5% 坡度）", "空調断熱ドレン配管（勾配1.5%）"),
+        hv.totals.condensatePipeM,
+        "m",
+        [36, 64],
+        0.6,
+        tr("Sloped condensate drain with anti-condensation foam insulation to nearest wet-zone stack.", "空调内机接水盘按坡度排入卫生间/阳台立管，全程套防结露保温棉。", "按坡度接入立管並套防結露保溫棉。", "結露防止断熱付きドレン配管。"),
+      );
+    }
+    if (hv.erv.enabled) {
+      const flow = hv.erv.airflowM3h || hv.erv.recommendedAirflowM3h;
+      const isWall = hv.erv.mode === "wall_mounted";
+      const hostRange: [number, number] = isWall
+        ? [2800, 4800]
+        : flow >= 500
+          ? [10500, 16800]
+          : flow >= 350
+            ? [8200, 13200]
+            : [6500, 10500];
+      add(
+        "heating",
+        "ERV-HOST",
+        tr(
+          `Whole-home ERV heat-recovery unit (${flow} m³/h · ${isWall ? "wall-mounted" : hv.erv.mode === "floor_supply_ceiling_return" ? "floor-supply" : "ceiling-ducted"})`,
+          `全屋全热交换新风主机（${flow} m³/h · ${isWall ? "壁挂式" : hv.erv.mode === "floor_supply_ceiling_return" ? "地送顶回" : "顶送顶回"}）`,
+          `全屋全熱交換新風主機（${flow} m³/h）`,
+          `全熱交換型24時間換気 ERV本体（${flow} m³/h）`,
+        ),
+        1,
+        "set",
+        hostRange,
+        0.28,
+        tr("Includes DC brushless ERV host, HEPA H13 + enthalpy core, silencer & outdoor intake/exhaust hoods.", "含直流变频全热交换主机、HEPA 滤网、消音箱、室外防雨进排风帽与减震吊装。", "含全熱交換主機、濾網、消音箱及防雨風帽。", "全熱交換換気本体・フィルター・屋外フード・吊り施工一式。"),
+      );
+      if (hv.erv.totals.totalDuctM > 0) {
+        const isFlat = hv.erv.mode === "floor_supply_ceiling_return";
+        add(
+          "heating",
+          "ERV-DUCT",
+          tr(
+            `ERV food-grade HDPE ${isFlat ? "flat + ceiling" : "insulated"} supply & return ducts`,
+            `新风食品级 HDPE ${isFlat ? "地送扁管 + 顶回风管" : "送排风主管与支管"}`,
+            `新風 HDPE 送排風管路`,
+            `換気システム HDPE 給気・排気ダクト`,
+          ),
+          hv.erv.totals.totalDuctM,
+          "m",
+          isFlat ? [85, 145] : [68, 118],
+          0.5,
+          tr(`Supply ${hv.erv.totals.supplyDuctM} m + Return ${hv.erv.totals.returnDuctM} m with airtight distribution manifold.`, `送风管 ${hv.erv.totals.supplyDuctM}m + 回风管 ${hv.erv.totals.returnDuctM}m，含分配箱与密封卡箍。`, `送風 ${hv.erv.totals.supplyDuctM}m + 回風 ${hv.erv.totals.returnDuctM}m。`, `給気 ${hv.erv.totals.supplyDuctM}m ＋ 排気 ${hv.erv.totals.returnDuctM}m。`),
+        );
+      }
+      if (hv.totals.ervGrilles > 0) {
+        add(
+          "heating",
+          "ERV-GRILLE",
+          tr(`ERV air diffusers & dampers (${hv.erv.totals.supplyGrilles} supply, ${hv.erv.totals.returnGrilles} return)`, `新风送回风口与风量调节阀（${hv.erv.totals.supplyGrilles} 送 / ${hv.erv.totals.returnGrilles} 回）`, `新風送回風口與調節閥（共 ${hv.totals.ervGrilles} 個）`, `給気・排気グリルおよび風量調整ダンパー（${hv.totals.ervGrilles} 個）`),
+          hv.totals.ervGrilles,
+          "pcs",
+          [110, 195],
+          0.35,
+          tr("Low-noise ABS/aluminum adjustable diffusers matched to each room.", "低噪防结露风口与可调风阀，均衡各房间新风量。", "低噪防結露風口與可調風閥。", "各室向け低騒音給排気グリル。"),
+        );
+      }
+      if (hv.erv.totals.beamAdapters > 0) {
+        add(
+          "heating",
+          "ERV-BEAM",
+          tr(`Over-beam flat adapters / beam core-drilling sleeves (${hv.erv.totals.beamAdapters} nodes)`, `新风过梁器 / 穿梁打孔套管（${hv.erv.totals.beamAdapters} 处跨梁节点）`, `新風過樑器 / 穿樑套管（${hv.erv.totals.beamAdapters} 處）`, `過梁フラットアダプター・梁貫通スリーブ（${hv.erv.totals.beamAdapters} 箇所）`),
+          hv.erv.totals.beamAdapters,
+          "set",
+          [260, 460],
+          0.55,
+          tr("Flat over-beam duct transitions or structural-verified core sleeves to avoid cutting main rebar.", "用于新风管跨梁位置，优先过梁器绕梁或经物业核验套管开孔，严禁切主筋。", "跨樑位置過樑器或套管開孔。", "梁横断部のフラット変換部材または貫通スリーブ施工。"),
+        );
+      }
+    }
+  }
+
   const sub = (trade: MepTrade): [number, number] => [
     Math.round(lines.filter((l) => l.trade === trade).reduce((s, l) => s + l.totalLow, 0)),
     Math.round(lines.filter((l) => l.trade === trade).reduce((s, l) => s + l.totalHigh, 0)),
@@ -715,10 +842,26 @@ export function computeMepBudgetLocal(
         lookup: findItem,
       })
     : null;
+  const hvac =
+    design.electric?.acType === "multi" ||
+    design.electric?.acType === "ducted" ||
+    (design.electric?.hvac?.ervMode && design.electric.hvac.ervMode !== "none")
+      ? computeHvacPlan({
+          fp,
+          market: code,
+          settings: design.electric,
+          placements: design.placements,
+          cabinets: design.cabinets,
+          ceilingWall: design.ceilingWall,
+          household: design.household,
+          lookup: findItem,
+        })
+      : null;
   const bom = buildMepBom({
     electrical,
     plumbing,
     heating,
+    hvac,
     market: code,
     units,
   });

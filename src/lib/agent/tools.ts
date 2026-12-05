@@ -31,6 +31,9 @@ import { CLASS_LABEL, DEVICE_LABEL } from "../home/electric/labels";
 import { plumbingPlan, PLUMB_KIND_LABEL, PLUMB_SYSTEM_LABEL } from "../home/plumbing/plan";
 import { CALCULATOR_IDS, estimateWholeHomeMaterials, type CalculatorId, type FastTilePattern, type RemodelTier } from "../home/calculators";
 import { HEATING_PATTERNS, HEATING_SYSTEMS, heatingPlan, mergeHeatingSettings } from "../home/heating";
+import { computeHvacPlan, ERV_MODES } from "../home/hvac";
+import { buildMepHandoverSheet } from "../home/electric/handover";
+import { detectMepFurnitureConflicts } from "../home/mep/conflicts";
 import { buildMepBom } from "../home/mepBom";
 import { auditRenovationContract } from "../home/contractAudit";
 import { buildCabinetBom } from "../home/cabinet";
@@ -142,6 +145,10 @@ export const TOOL_DEFS: ToolDef[] = [
           protocol: { type: "string", enum: SMART_PROTOCOLS, description: "wireless smart-home protocol (wifi, zigbee, matter)" },
           ac_type: { type: "string", enum: AC_TYPES, description: "split (1 circuit per unit), multi (System 3/4 shared condenser + refrigerant trunk), or ducted (ceiling void + thermostats)" },
           water_heater: { type: "string", enum: WATER_HEATERS },
+          zero_cold_water: { type: "boolean", description: "enable zero-cold-water hot recirculation loop (paired with gas water heater)" },
+          erv_mode: { type: "string", enum: ERV_MODES, description: "whole-home fresh air ERV mode: none, ceiling_supply_return, floor_supply_ceiling_return, or wall_mounted" },
+          erv_airflow_m3h: { type: "number", description: "optional manual ERV airflow override in m³/h (150, 250, 350, or 500)" },
+          ceiling_drop_mm: { type: "number", description: "effective ceiling/soffit drop in mm (200–500) for central AC & ERV clearance checks" },
           kitchen: { type: "array", items: { type: "string", enum: KITCHEN_APPLIANCES }, description: "complete list of electric kitchen appliances" },
           laundry: { type: "array", items: { type: "string", enum: LAUNDRY_APPLIANCES }, description: "complete list of laundry appliances" },
           install: { type: "string", enum: INSTALL_METHODS, description: "concealed in walls, surface trunking, or in a false ceiling" },
@@ -168,6 +175,34 @@ export const TOOL_DEFS: ToolDef[] = [
     function: {
       name: "auto_plumbing",
       description: "Draft the automatic plumbing design (cold water tree, hot water tree from water heater, multi-stack gravity drainage trees with slope/fall checks, dry-zone crossing warnings, toilet relocation distance check, and pipe materials) from the floor plan, saved brief and marked water inlet / drain stacks. Never guess inlet or stack positions.",
+      parameters: { type: "object", properties: {} },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "configure_hvac_erv",
+      description: "Configure central AC (multi-split / ducted), whole-home fresh air ERV system (ceiling_supply_return / floor_supply_ceiling_return / wall_mounted / none), and optionally gas water heater with zero-cold-water recirculation loop. Computes 3D indoor AC units, 350x350 inspection hatches, ERV airflow & ducts, beam-crossing nodes, and collisions.",
+      parameters: {
+        type: "object",
+        properties: {
+          ac_type: { type: "string", enum: AC_TYPES },
+          ac_rooms: { type: "array", items: { type: "string" } },
+          erv_mode: { type: "string", enum: ERV_MODES },
+          erv_airflow_m3h: { type: "number" },
+          erv_host_room_id: { type: "string" },
+          ceiling_drop_mm: { type: "number" },
+          water_heater: { type: "string", enum: WATER_HEATERS },
+          zero_cold_water: { type: "boolean" },
+        },
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "audit_mep_hvac_conflicts",
+      description: "Audit all MEP, appliance reserve, central AC & ERV conflicts across the home: furniture/cabinet socket occlusion, zero-built-in fridge & dishwasher offset, robot vacuum dock, smart toilet, flue check valve, GB 55009 gas heater, central AC 350x350 access hatch occlusion, ERV beam-crossing nodes & cross-duct headroom clashes.",
       parameters: { type: "object", properties: {} },
     },
   },
@@ -753,8 +788,8 @@ const CONTEXTUAL_TOOL_GROUPS: Array<{
     tools: ["pool_estimate", "estate_insights", "find_similar", "match_set", "set_market"],
   },
   {
-    pattern: /水电|电路|插座|开关|空调|空开|配电|强弱电|智能家居|网线|水路|排水|给水|地暖|暖气|管线|点位|mep|electric|socket|circuit|breaker|plumb|water|drain|pipe|heat|ufh|aircon|air-con|utility|utilities/i,
-    tools: ["draft_utilities", "set_electric_brief", "auto_electrical", "auto_plumbing", "auto_heating"],
+    pattern: /水电|电路|插座|开关|空调|空开|配电|强弱电|智能家居|网线|水路|排水|给水|地暖|暖气|管线|点位|新风|燃气|零冷水|双控|三控|扫地机|零嵌|检修口|过梁器|交底|mep|electric|socket|circuit|breaker|plumb|water|drain|pipe|heat|ufh|aircon|air-con|hvac|erv|fresh air|gas|utility|utilities/i,
+    tools: ["draft_utilities", "set_electric_brief", "auto_electrical", "auto_plumbing", "auto_heating", "configure_hvac_erv", "audit_mep_hvac_conflicts"],
   },
   {
     pattern: /瓷砖|地砖|墙砖|木地板|铺贴|通铺|美缝|踢脚线|主材|乳胶漆|防水|腻子|算量|硬装|tile|tiling|flooring|plank|grout|paint|material|takeoff|waterproof/i,
@@ -1480,10 +1515,112 @@ export async function runTool(name: string, args: Record<string, unknown>, ctx: 
     }
     case "set_electric_brief": {
       if (!fp) return { ok: false, summary: "needs a floor plan", data: { error: "Upload a floor plan first." } };
-      const keys = { smart_level: "smartLevel", protocol: "protocol", ac_type: "acType", water_heater: "waterHeater", kitchen: "kitchen", laundry: "laundry", install: "install", ac_rooms: "acRooms", ceiling_height_m: "ceilingH", floor_raise_mm: "floorRaiseMm", panel_ways: "panelWays", main_breaker_a: "mainA", shelter_room_id: "shelterRoomId" } as const;
-      const input = Object.fromEntries(Object.entries(keys).filter(([k]) => args[k] !== undefined).map(([k, v]) => [v, args[k]]));
+      const keys = {
+        smart_level: "smartLevel",
+        protocol: "protocol",
+        ac_type: "acType",
+        water_heater: "waterHeater",
+        zero_cold_water: "zeroColdWater",
+        kitchen: "kitchen",
+        laundry: "laundry",
+        install: "install",
+        ac_rooms: "acRooms",
+        ceiling_height_m: "ceilingH",
+        floor_raise_mm: "floorRaiseMm",
+        panel_ways: "panelWays",
+        main_breaker_a: "mainA",
+        shelter_room_id: "shelterRoomId",
+      } as const;
+      const input: Record<string, unknown> = Object.fromEntries(Object.entries(keys).filter(([k]) => args[k] !== undefined).map(([k, v]) => [v, args[k]]));
+      if (args.erv_mode !== undefined || args.erv_airflow_m3h !== undefined || args.ceiling_drop_mm !== undefined) {
+        input.hvac = {
+          ...(d.electric?.hvac ?? {}),
+          ...(args.erv_mode !== undefined ? { ervMode: args.erv_mode } : {}),
+          ...(args.erv_airflow_m3h !== undefined ? { ervAirflowM3h: args.erv_airflow_m3h } : {}),
+          ...(args.ceiling_drop_mm !== undefined ? { ceilingDropMm: args.ceiling_drop_mm } : {}),
+        };
+      }
       d.electric = mergeElectric(d.electric, input, fp, d.market);
-      return { ok: true, summary: `${d.electric.smartLevel} · ${d.electric.acType ?? "split"} · ${d.electric.install}`, data: { saved: d.electric, note: "Call auto_electrical or auto_plumbing to draft the MEP design." } };
+      return { ok: true, summary: `${d.electric.smartLevel} · ${d.electric.acType ?? "split"} · ${d.electric.waterHeater} · ERV ${d.electric.hvac?.ervMode ?? "none"}`, data: { saved: d.electric, note: "Call auto_electrical, auto_plumbing, or configure_hvac_erv to inspect routes and clashes." } };
+    }
+    case "configure_hvac_erv": {
+      if (!fp) return { ok: false, summary: "needs a floor plan", data: { error: "Upload a floor plan first." } };
+      const patchInput: Record<string, unknown> = {};
+      if (args.ac_type !== undefined) patchInput.acType = args.ac_type;
+      if (args.ac_rooms !== undefined) patchInput.acRooms = args.ac_rooms;
+      if (args.water_heater !== undefined) patchInput.waterHeater = args.water_heater;
+      if (args.zero_cold_water !== undefined) patchInput.zeroColdWater = args.zero_cold_water;
+      if (args.erv_mode !== undefined || args.erv_airflow_m3h !== undefined || args.erv_host_room_id !== undefined || args.ceiling_drop_mm !== undefined) {
+        patchInput.hvac = {
+          ...(d.electric?.hvac ?? {}),
+          ...(args.erv_mode !== undefined ? { ervMode: args.erv_mode } : {}),
+          ...(args.erv_airflow_m3h !== undefined ? { ervAirflowM3h: args.erv_airflow_m3h } : {}),
+          ...(args.erv_host_room_id !== undefined ? { ervHostRoomId: args.erv_host_room_id } : {}),
+          ...(args.ceiling_drop_mm !== undefined ? { ceilingDropMm: args.ceiling_drop_mm } : {}),
+        };
+      }
+      if (Object.keys(patchInput).length > 0) {
+        d.electric = mergeElectric(d.electric, patchInput, fp, d.market);
+      }
+      const hvac = computeHvacPlan({
+        fp,
+        market: d.market,
+        settings: d.electric,
+        placements: d.placements,
+        cabinets: d.cabinets,
+        ceilingWall: d.ceilingWall,
+        household: d.household,
+        lookup: findItem,
+      });
+      return {
+        ok: true,
+        summary: `AC ${hvac.acType} (${hvac.acUnits.length} units) · ERV ${hvac.erv.mode} (${hvac.erv.airflowM3h} m³/h) · ${hvac.collisions.length} check(s)`,
+        data: {
+          ac_type: hvac.acType,
+          ceiling_drop_mm: hvac.ceilingDropMm,
+          ac_units: hvac.acUnits.map((u) => ({
+            room: u.roomName.en,
+            hp: u.hp,
+            cooling_kw: u.coolingKw,
+            size_mm: `${u.widthMm}x${u.depthMm}x${u.heightMm}`,
+            hatch_blocked: u.accessHatch.blocked,
+            condensate_m: u.condensateLengthM,
+          })),
+          erv: {
+            enabled: hvac.erv.enabled,
+            mode: hvac.erv.mode,
+            airflow_m3h: hvac.erv.airflowM3h,
+            recommended_m3h: hvac.erv.recommendedAirflowM3h,
+            host_room: hvac.erv.host?.roomName.en ?? null,
+            outdoor_spacing_m: hvac.erv.host?.outdoorSpacingM ?? null,
+            total_duct_m: hvac.erv.totals.totalDuctM,
+            beam_crossings: hvac.erv.beamCrossings.length,
+          },
+          collisions: hvac.collisions.map((c) => ({ severity: c.severity, code: c.code, room: c.roomName.en, title: c.title.en, detail: c.detail.en })),
+          totals: hvac.totals,
+        },
+        artifact: chatArtifact(d, "electrical"),
+      };
+    }
+    case "audit_mep_hvac_conflicts": {
+      if (!fp) return { ok: false, summary: "needs a floor plan", data: { error: "Upload a floor plan first." } };
+      const elec = electricalPlan({ fp, placements: d.placements, utilityPoints: d.utilityPoints, settings: d.electric, market: d.market, lookup: findItem, cabinets: d.cabinets });
+      const plumb = plumbingPlan({ fp, utilityPoints: d.utilityPoints, settings: d.electric, market: d.market, placements: d.placements, lookup: findItem, cabinets: d.cabinets });
+      const furnitureConflicts = detectMepFurnitureConflicts(fp, d.placements, d.cabinets, elec, plumb, findItem);
+      const hvac = computeHvacPlan({ fp, market: d.market, settings: d.electric, placements: d.placements, cabinets: d.cabinets, ceilingWall: d.ceilingWall, household: d.household, lookup: findItem });
+      const handover = buildMepHandoverSheet({ fp, electrical: elec, plumbing: plumb, conflicts: furnitureConflicts, lang: d.lang });
+      return {
+        ok: true,
+        summary: `${furnitureConflicts.length} outlet clash(es) · ${hvac.collisions.length} HVAC/ERV check(s) · ${handover.summary.totalPoints} handover pts`,
+        data: {
+          furniture_outlet_conflicts: furnitureConflicts.map((c) => ({ room: c.roomName.en, point: c.pointLabel.en, blocker: c.blockerName.en, suggestion: c.suggestion.en })),
+          appliance_reserves: elec.applianceChecks.map((a) => ({ code: a.code, status: a.status, room: a.roomName.en, title: a.title.en, height_mm: a.recommendedHeightMm, detail: a.detail.en })),
+          switch_controls: elec.switchControls.map((s) => ({ name: s.name, mode: s.mode, switches: s.switchPoints.length, extra_conduit_m: s.extraConduitM })),
+          hvac_collisions: hvac.collisions.map((c) => ({ severity: c.severity, code: c.code, room: c.roomName.en, title: c.title.en, detail: c.detail.en })),
+          handover_summary: handover.summary,
+        },
+        artifact: chatArtifact(d, "electrical"),
+      };
     }
     case "auto_electrical": {
       if (!fp) return { ok: false, summary: "needs a floor plan", data: { error: "Upload a floor plan first." } };

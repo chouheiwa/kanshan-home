@@ -27,6 +27,7 @@ import { CabinetMeshes } from "./CabinetMeshes";
 import { CeilingWallMeshes } from "./CeilingWallMeshes"; // Stage 5
 import { LightingRig } from "./LightingRig"; // Stage 6
 import { MepFinishedTerminals3D } from "./MepFinishedTerminals3D";
+import { HvacOverlay3D } from "./HvacOverlay3D";
 import {
   DEFAULT_MEP_VISIBLE,
   MepGhostContext,
@@ -34,6 +35,7 @@ import {
   XrayGhostWrapper,
   type MepVisibleSystems,
 } from "./MepOverlay3D";
+import type { HvacPlan } from "@/lib/home/hvac/types";
 import { detectMepFurnitureConflicts } from "@/lib/home/mep/conflicts";
 import {
   GuardrailMeshes,
@@ -150,7 +152,8 @@ type Props = {
   units?: Units;
   focusRooms?: string[]; // 对话限定的房间：地面加一层高亮
   xray?: boolean; // 3D 水电透视模式
-  mep?: { electrical: ElectricalPlan; plumbing: PlumbingPlan; heating?: HeatingPlan | null } | null;
+  showHvacOverlay?: boolean; // Item #160: 空调与全屋新风 ERV 3D 透视开关
+  mep?: { electrical: ElectricalPlan; plumbing: PlumbingPlan; heating?: HeatingPlan | null; hvac?: HvacPlan | null } | null;
   mepVisibleSystems?: MepVisibleSystems;
   highlightedCircuitId?: string | null;
   highlightedRunId?: string | null;
@@ -457,7 +460,7 @@ function Scene3DInner(props: Props) {
         props.onSelectPlacement?.(null);
       }}
     >
-      <DemandSync trigger={[fp, placements, finishes, props.tiling, props.cabinets, props.cabinetDoorsOpen, props.ceilingWall, props.lighting, props.openings, props.levels, props.renovation, props.customAssets, props.selection, props.north, top, props.cutaway, props.highlight, props.xray, props.mep, props.mepVisibleSystems, props.highlightedCircuitId, props.highlightedRunId, wallH, props.focusRooms, panoramaRoom, isWalk, props.photoCaptureMode, props.walkSpawnRequest, orbiting, dragging, viewMode, activeLevelIndex, props.demoActive, props.demoStepKey, props.demoAnimation, props.fengshui, props.showFengshuiOverlay, props.activeFengshuiFindingId, props.showWifiHeatmap, props.cameraFocus, props.selectedPlacementId, props.furnitureFit, props.kidsRoomVisual, props.buildAnimSeq, props.buildAnimSkipSeq]} />
+      <DemandSync trigger={[fp, placements, finishes, props.tiling, props.cabinets, props.cabinetDoorsOpen, props.ceilingWall, props.lighting, props.openings, props.levels, props.renovation, props.customAssets, props.selection, props.north, top, props.cutaway, props.highlight, props.xray, props.showHvacOverlay, props.mep, props.mepVisibleSystems, props.highlightedCircuitId, props.highlightedRunId, wallH, props.focusRooms, panoramaRoom, isWalk, props.photoCaptureMode, props.walkSpawnRequest, orbiting, dragging, viewMode, activeLevelIndex, props.demoActive, props.demoStepKey, props.demoAnimation, props.fengshui, props.showFengshuiOverlay, props.activeFengshuiFindingId, props.showWifiHeatmap, props.cameraFocus, props.selectedPlacementId, props.furnitureFit, props.kidsRoomVisual, props.buildAnimSeq, props.buildAnimSkipSeq]} />
       <FloorplanBuildDriver
         buildAnimRef={buildAnimRef}
         buildAnimSeq={props.buildAnimSeq ?? 0}
@@ -526,6 +529,16 @@ function Scene3DInner(props: Props) {
           onSelectCircuit={props.onSelectCircuit}
           onSelectRun={props.onSelectRun}
           conflicts={mepConflicts}
+        />
+      )}
+
+      {/* Item #160: True 3D Central AC Multi-Split (Indoor Units / 350×350 Hatches / Condensate) + Whole-Home ERV Ducts & Beam-Crossing Nodes */}
+      {(props.showHvacOverlay || (props.xray && (props.mepVisibleSystems ?? DEFAULT_MEP_VISIBLE).hvac)) && !eye && props.mep?.hvac && (
+        <HvacOverlay3D
+          hvac={props.mep.hvac}
+          lang={props.lang}
+          offsetY={activeRendered.offsetY}
+          showLabels={labels && !top}
         />
       )}
 

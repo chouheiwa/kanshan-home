@@ -1335,44 +1335,65 @@ export const MepOverlay3D = memo(function MepOverlay3D({
       );
     }
 
-    // 4. Plumbing (Hot RH above Cold J per GB/T 50106 + Sloped Gravity Drain W; JP Header Star uses blue/pink sleeved PEX with ZERO mid-wall tees)
+    // 4. Plumbing (Hot RH above Cold J per GB/T 50106 + Zero-Cold-Water Recirc + Gas GB 55009 + Sloped Gravity Drain W)
     for (const r of plumbing.runs) {
       if (r.system === "cold" && !visibleSystems.cold) continue;
-      if (r.system === "hot" && !visibleSystems.hot) continue;
+      if ((r.system === "hot" || r.system === "recirc") && !visibleSystems.hot) continue;
       if (r.system === "drain" && !visibleSystems.drain) continue;
+      if (r.system === "gas" && !visibleSystems.hot && !visibleSystems.cold) continue;
       const isHl = highlightedRunId === r.id;
       const isStar = r.topology === "jp_header_star";
       const col =
         r.system === "hot"
           ? isStar ? "#F43F5E" : "#EF4444"
-          : r.system === "cold"
-            ? isStar ? "#0EA5E9" : "#2563EB"
-            : "#64748B";
+          : r.system === "recirc"
+            ? "#F97316"
+            : r.system === "gas"
+              ? "#16A34A"
+              : r.system === "cold"
+                ? isStar ? "#0EA5E9" : "#2563EB"
+                : "#64748B";
       const specLabel = r.pipeSpec ?? `PPR DN${r.pipeMm}`;
       const title =
         r.system === "hot"
           ? zh
             ? `热水管 RH · ${specLabel}`
             : `Hot Water RH · ${specLabel}`
-          : r.system === "cold"
+          : r.system === "recirc"
             ? zh
-              ? `冷水管 J · ${specLabel}`
-              : `Cold Water J · ${specLabel}`
-            : zh
-              ? `排水管 W · PVC DN110 / DN50`
-              : `Gravity Drain W · PVC DN110 / DN50`;
+              ? `零冷水回水管 · ${specLabel}`
+              : `Zero-Cold-Water Recirc · ${specLabel}`
+            : r.system === "gas"
+              ? zh
+                ? `燃气管道 G · GB 55009 明装`
+                : `Gas Pipe G · GB 55009 Exposed`
+              : r.system === "cold"
+                ? zh
+                  ? `冷水管 J · ${specLabel}`
+                  : `Cold Water J · ${specLabel}`
+                : zh
+                  ? `排水管 W · PVC DN110 / DN50`
+                  : `Gravity Drain W · PVC DN110 / DN50`;
       const sub =
         r.system === "hot"
           ? zh
             ? `${isStar ? "さや管ヘッダー星型零三通 · " : "电上水下 · "}热上冷下 H=${(H - 0.22).toFixed(2)}m / 左热右冷 150mm · ${r.lengthM}m`
             : `${isStar ? "JP Header Star (0 tees) · " : ""}Hot-above-Cold H=${(H - 0.22).toFixed(2)}m · 150mm L-Hot/R-Cold · ${r.lengthM}m`
-          : r.system === "cold"
+          : r.system === "recirc"
             ? zh
-              ? `${isStar ? "さや管ヘッダー星型零三通 · " : ""}热上冷下 · 冷管居下 H=${(H - 0.34).toFixed(2)}m / 距热管 120mm · ${r.lengthM}m`
-              : `${isStar ? "JP Header Star (0 tees) · " : ""}Cold below Hot H=${(H - 0.34).toFixed(2)}m · 120mm gap · ${r.lengthM}m`
-            : zh
-              ? `连续重力坡度 · DN110 i=1.5% / DN50 i=2.0% · ${r.lengthM}m`
-              : `Sloped gravity · DN110 i=1.5% / DN50 i=2.0% · ${r.lengthM}m`;
+              ? `燃气零冷水回水循环 H=${(H - 0.26).toFixed(2)}m · 含单向止回阀 · ${r.lengthM}m`
+              : `Zero-cold-water recirculation loop H=${(H - 0.26).toFixed(2)}m · ${r.lengthM}m`
+            : r.system === "gas"
+              ? zh
+                ? `GB 55009 燃气明装管道（严禁暗埋）· ${r.lengthM}m`
+                : `GB 55009 exposed gas line · ${r.lengthM}m`
+              : r.system === "cold"
+                ? zh
+                  ? `${isStar ? "さや管ヘッダー星型零三通 · " : ""}热上冷下 · 冷管居下 H=${(H - 0.34).toFixed(2)}m / 距热管 120mm · ${r.lengthM}m`
+                  : `${isStar ? "JP Header Star (0 tees) · " : ""}Cold below Hot H=${(H - 0.34).toFixed(2)}m · 120mm gap · ${r.lengthM}m`
+                : zh
+                  ? `连续重力坡度 · DN110 i=1.5% / DN50 i=2.0% · ${r.lengthM}m`
+                  : `Sloped gravity · DN110 i=1.5% / DN50 i=2.0% · ${r.lengthM}m`;
       buildRoute(
         `plumb-${r.id}`,
         r.id,
@@ -1381,7 +1402,7 @@ export const MepOverlay3D = memo(function MepOverlay3D({
         r.segments.map((s) => ({
           a: s.a,
           b: s.b,
-          radius: r.system === "drain" ? ((s.dn ?? r.pipeMm) >= 110 ? 0.036 : 0.021) : isStar ? 0.014 : 0.015,
+          radius: r.system === "drain" ? ((s.dn ?? r.pipeMm) >= 110 ? 0.036 : 0.021) : r.system === "gas" ? 0.017 : isStar ? 0.014 : 0.015,
         })),
         isHl,
         title,
@@ -1916,6 +1937,68 @@ export const MepOverlay3D = memo(function MepOverlay3D({
                 <meshStandardMaterial color="#0F766E" emissive="#14B8A6" emissiveIntensity={0.3} roughness={0.42} transparent={boxOpacity < 1} opacity={boxOpacity} />
               </mesh>
               <EquipmentPlaque text={zh ? `AC 外机 #${idx + 1}` : `AC Unit #${idx + 1}`} bg="#0F766E" fg="#CCFBF1" position={[0, 0.25, 0]} width={0.34} opacity={boxOpacity} />
+            </group>
+          );
+        })}
+
+      {/* Item #160: Dual-Way / Three-Way Switch Control Dashed Arc Links in 3D X-Ray */}
+      {visibleSystems.power && (electrical.switchControls?.length ?? 0) > 0 && (
+        <group name="mep-switch-control-arcs">
+          {electrical.switchControls.map((sc) =>
+            sc.links.map((lk, li) => {
+              const a = new THREE.Vector3(lk.from.x, lk.from.y, lk.from.z);
+              const b = new THREE.Vector3(lk.to.x, lk.to.y, lk.to.z);
+              const distLen = a.distanceTo(b);
+              if (distLen < 0.08) return null;
+              const mid = a.clone().lerp(b, 0.5);
+              mid.y = Math.min(electrical.settings.ceilingH - 0.08, Math.max(a.y, b.y) + Math.min(0.65, distLen * 0.25));
+              const curve = new THREE.QuadraticBezierCurve3(a, mid, b);
+              const dashes = Math.max(4, Math.min(18, Math.round(distLen / 0.22)));
+              const col = lk.kind === "switch_pair" ? "#F59E0B" : "#FDE047";
+              return (
+                <group key={`${sc.id}-lk-${li}`}>
+                  {Array.from({ length: dashes }).map((_, di) => {
+                    const t0 = di / dashes;
+                    const t1 = Math.min(1, (di + 0.55) / dashes);
+                    const p0 = curve.getPoint(t0);
+                    const p1 = curve.getPoint(t1);
+                    const segDir = p1.clone().sub(p0);
+                    const segLen = segDir.length();
+                    if (segLen < 0.01) return null;
+                    const segMid = p0.clone().lerp(p1, 0.5);
+                    const quat = new THREE.Quaternion().setFromUnitVectors(UP, segDir.normalize());
+                    return (
+                      <mesh key={di} position={[segMid.x, segMid.y, segMid.z]} quaternion={quat}>
+                        <cylinderGeometry args={[0.0085, 0.0085, segLen, 6]} />
+                        <meshStandardMaterial color={col} emissive={col} emissiveIntensity={0.95} toneMapped={false} />
+                      </mesh>
+                    );
+                  })}
+                </group>
+              );
+            }),
+          )}
+        </group>
+      )}
+
+      {/* Item #160: Manual & Gas / Robot-Dock Highlight Halos in 3D X-Ray */}
+      {electrical.points
+        .filter((p) => p.source === "manual" || p.device === "gas_valve" || p.device === "robot_dock" || p.device === "flue_valve")
+        .map((p) => {
+          const haloCol =
+            p.device === "gas_valve"
+              ? "#16A34A"
+              : p.device === "robot_dock"
+                ? "#0EA5E9"
+                : p.device === "flue_valve"
+                  ? "#F59E0B"
+                  : "#10B981";
+          return (
+            <group key={`manual-halo-${p.id}`} position={[p.at.x, p.h, p.at.z]}>
+              <mesh>
+                <sphereGeometry args={[0.045, 14, 14]} />
+                <meshStandardMaterial color={haloCol} emissive={haloCol} emissiveIntensity={1.05} toneMapped={false} />
+              </mesh>
             </group>
           );
         })}
