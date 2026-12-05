@@ -71,12 +71,23 @@ test.describe("5-Turn Conversational Build-from-Bare-Shell Demo (?demo=1) — Re
     await page.getByTestId("demo-turn-1-thinking-toggle").click();
     await expect(turn1Thinking).toHaveAttribute("data-expanded", "false");
 
-    // Test 1x speed + immediate Skip button settles Turn 2 cleanly to "done" without waiting!
-    await page.getByTestId("demo-speed-1x").click();
-    await expect(director).toHaveAttribute("data-demo-speed", "1x");
+    // Test 2x speed Turn 2 live staggered furniture choreography -> floating Spatial Layout Narration HUD appears without overlapping Demo Dock, and Skip settles cleanly!
+    await page.getByTestId("demo-speed-2x").click();
     await page.getByTestId("demo-next").click();
     await expect(director).toHaveAttribute("data-step", "2");
     await expect(director).toHaveAttribute("data-turn-phase", "typing");
+    await expect(director).toHaveAttribute("data-turn-phase", "tools", { timeout: 5_000 });
+    const narrationHud = page.getByTestId("layout-narration-hud");
+    await expect(narrationHud).toBeVisible({ timeout: 5_000 });
+    await expect(narrationHud).toContainText(/沙发|实墙|餐桌|观影距|sofa|solid wall|dining|bed/i);
+    const hudBox = await narrationHud.boundingBox();
+    const dockBox = await director.boundingBox();
+    expect(hudBox).toBeTruthy();
+    expect(dockBox).toBeTruthy();
+    // Narration HUD stays cleanly left of the right-hand Demo Dock
+    expect(hudBox!.x + hudBox!.width).toBeLessThanOrEqual(dockBox!.x + 2);
+
+    // Immediate Skip settles Turn 2 & choreography cleanly to "done" without waiting!
     await page.getByTestId("demo-skip-turn-anim").click();
     await expect(director).toHaveAttribute("data-turn-phase", "done");
     await expect(page.getByTestId("demo-turn-2-reply")).toBeVisible();
@@ -253,19 +264,25 @@ test.describe("5-Turn Conversational Build-from-Bare-Shell Demo (?demo=1) — Re
     expect(errors).toEqual([]);
   });
 
-  test("mobile (390x844): ?demo=1 Conversational Demo Dock fits viewport cleanly as compact bottom drawer with zero horizontal overflow across Stage 0, step=2 & step=5", async ({
+  test("mobile (390x844): ?demo=1 defaults to Ultra-Compact Peek Dock (<=185px, >=55% 3D viewport), expands to <=44dvh, auto-collapses on step advance, and has 0px overflow & 0 errors", async ({
     page,
   }) => {
     const errors = trackPageErrors(page);
     const meta = readMeta();
 
-    await page.setViewportSize({ width: 390, height: 844 });
+    const viewport = { width: 390, height: 844 };
+    await page.setViewportSize(viewport);
     await page.goto(`/h/${meta.demoHomeId}?demo=1`);
 
     const director = page.getByTestId("demo-director");
     await expect(director).toBeVisible({ timeout: 15_000 });
     await expect(director).toHaveAttribute("data-step", "0");
-    await expect(page.getByTestId("demo-step-indicator")).toContainText(/Read-Only|只读|唯讀|閲覧専用/);
+    await expect(director).toHaveAttribute("data-mobile-expanded", "false");
+    await expect(page.getByTestId("demo-mobile-stage-pill")).toBeVisible();
+    await expect(page.getByTestId("demo-mobile-status")).toBeVisible();
+    await expect(page.getByTestId("demo-mobile-primary")).toBeVisible();
+    await expect(page.getByTestId("demo-mobile-real-ai")).toBeVisible();
+    await expect(page.locator(".wb-canvas-bottom")).toBeHidden();
 
     const topBox = await page.locator(".wb-topbar").boundingBox();
     expect(topBox).toBeTruthy();
@@ -275,29 +292,93 @@ test.describe("5-Turn Conversational Build-from-Bare-Shell Demo (?demo=1) — Re
     expect(dirBox).toBeTruthy();
     expect(dirBox!.x).toBeGreaterThanOrEqual(0);
     expect(dirBox!.x + dirBox!.width).toBeLessThanOrEqual(392);
+    // Strict Compact Peek Dock height <= 185px (< 26% of 844px viewport)
+    expect(dirBox!.height).toBeLessThanOrEqual(185);
+    expect(dirBox!.height / viewport.height).toBeLessThan(0.26);
+    // Unobstructed 3D canvas area above DemoDirector >= 55% of viewport height
+    const visibleCanvasAboveDock = dirBox!.y - (topBox!.y + topBox!.height);
+    expect(visibleCanvasAboveDock / viewport.height).toBeGreaterThanOrEqual(0.55);
 
     const overflowStage0 = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
-    expect(overflowStage0).toBeLessThanOrEqual(2);
+    expect(overflowStage0).toBeLessThanOrEqual(0);
 
-    // Direct deep-link ?demo=1&step=2 on mobile settles immediately with zero overflow
+    // Speed quick-cycle button cycles 1x -> 2x -> instant cleanly
+    await expect(director).toHaveAttribute("data-demo-speed", "1x");
+    await page.getByTestId("demo-mobile-speed-cycle").click();
+    await expect(director).toHaveAttribute("data-demo-speed", "2x");
+    await page.getByTestId("demo-mobile-speed-cycle").click();
+    await expect(director).toHaveAttribute("data-demo-speed", "instant");
+
+    // Expand toggle reveals horizontal single-row stepper, chat timeline, composer & reset inside <= 44dvh
+    const expandBtn = page.getByTestId("demo-mobile-expand-toggle");
+    await expandBtn.click();
+    await expect(director).toHaveAttribute("data-mobile-expanded", "true");
+    await expect(page.getByTestId("demo-chat-timeline")).toBeVisible();
+    await expect(page.getByTestId("demo-composer")).toBeVisible();
+    await expect(page.getByTestId("demo-step-dot-0")).toBeVisible();
+    await expect(page.getByTestId("demo-step-dot-5")).toBeVisible();
+    await expect(page.getByTestId("demo-mobile-reset-bare")).toBeVisible();
+
+    // Wait briefly for CSS max-height transition to settle before measuring expanded height
+    await page.waitForTimeout(280);
+    const expandedBox = await director.boundingBox();
+    expect(expandedBox).toBeTruthy();
+    expect(expandedBox!.height).toBeLessThanOrEqual(Math.ceil(viewport.height * 0.44) + 2);
+
+    // Clicking Collapse smoothly folds back to compact state
+    await expandBtn.click();
+    await expect(director).toHaveAttribute("data-mobile-expanded", "false");
+    await page.waitForTimeout(280);
+    const collapsedAgainBox = await director.boundingBox();
+    expect(collapsedAgainBox).toBeTruthy();
+    expect(collapsedAgainBox!.height).toBeLessThanOrEqual(185);
+
+    // Expand again, then advance to Turn 1 -> auto-collapses so user watches 3D house transform!
+    await expandBtn.click();
+    await expect(director).toHaveAttribute("data-mobile-expanded", "true");
+    await page.getByTestId("demo-mobile-primary").click();
+    await expect(director).toHaveAttribute("data-step", "1");
+    await expect(director).toHaveAttribute("data-mobile-expanded", "false");
+
+    // Advance sequentially from Turn 1 -> Turn 2 at 2x speed: live spatial layout rationale streams directly into Compact Peek Dock Row 2 (dock stays <= 185px, no duplicate top HUD bar!)
+    await page.getByTestId("demo-mobile-speed-cycle").click(); // instant -> 1x
+    await page.getByTestId("demo-mobile-speed-cycle").click(); // 1x -> 2x
+    await expect(director).toHaveAttribute("data-demo-speed", "2x");
+    await page.getByTestId("demo-mobile-primary").click();
+    await expect(director).toHaveAttribute("data-step", "2");
+    await expect(director).toHaveAttribute("data-turn-phase", "tools", { timeout: 6_000 });
+    await expect(page.getByTestId("demo-mobile-status")).toContainText(/沙发|实墙|餐桌|观影距|sofa|solid wall|dining|bed/i, { timeout: 5_000 });
+    await expect(page.getByTestId("layout-narration-hud")).toBeHidden();
+    const turn2RunningBox = await director.boundingBox();
+    expect(turn2RunningBox).toBeTruthy();
+    expect(turn2RunningBox!.height).toBeLessThanOrEqual(185);
+    expect((turn2RunningBox!.y - (topBox!.y + topBox!.height)) / viewport.height).toBeGreaterThanOrEqual(0.55);
+
+    // Direct deep-link ?demo=1&step=2 on mobile starts compact with zero overflow
     await page.goto(`/h/${meta.demoHomeId}?demo=1&step=2`);
     await expect(director).toBeVisible({ timeout: 15_000 });
     await expect(director).toHaveAttribute("data-step", "2");
     await expect(director).toHaveAttribute("data-turn-phase", "done");
+    await expect(director).toHaveAttribute("data-mobile-expanded", "false");
+    const turn2CompactBox = await director.boundingBox();
+    expect(turn2CompactBox).toBeTruthy();
+    expect(turn2CompactBox!.height).toBeLessThanOrEqual(185);
     const overflowTurn2 = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
-    expect(overflowTurn2).toBeLessThanOrEqual(2);
+    expect(overflowTurn2).toBeLessThanOrEqual(0);
 
-    // Jump to Turn 5 on mobile and verify handover card & zero horizontal overflow
+    // Expand & jump to Turn 5 on mobile and verify handover card & zero horizontal overflow
+    await page.getByTestId("demo-mobile-expand-toggle").click();
+    await expect(director).toHaveAttribute("data-mobile-expanded", "true");
     await page.getByTestId("demo-step-dot-5").click();
     await expect(director).toHaveAttribute("data-step", "5");
     await expect(director).toHaveAttribute("data-turn-phase", "done");
     await expect(page.getByTestId("demo-takeover-real-ai")).toBeVisible();
     await expect(page.getByTestId("demo-factory-portal")).toBeVisible();
     const overflowTurn5 = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
-    expect(overflowTurn5).toBeLessThanOrEqual(2);
+    expect(overflowTurn5).toBeLessThanOrEqual(0);
 
     // Exit Demo closes dock cleanly
-    await page.getByTestId("demo-exit").click();
+    await page.getByTestId("demo-mobile-exit").click();
     await expect(director).toBeHidden();
     expect(errors).toEqual([]);
   });

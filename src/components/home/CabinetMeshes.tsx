@@ -5,12 +5,13 @@
 // Ready to mount inside Scene3D.tsx with 2 lines:
 //   import { CabinetMeshes } from "./CabinetMeshes";
 //   <CabinetMeshes cabinets={props.cabinets} floorplan={fp} doorsOpen={props.cabinetDoorsOpen} />
-import { memo, useMemo, useRef } from "react";
-import { useFrame } from "@react-three/fiber";
+import { memo, useEffect, useMemo, useRef } from "react";
+import { useFrame, useThree } from "@react-three/fiber";
 import * as THREE from "three";
 import { decomposeCabinet } from "@/lib/home/cabinet/geometry";
 import type { BoxMesh3D, CabinetSettings, CabinetSpec } from "@/lib/home/cabinet/types";
 import { roomInterior } from "@/lib/home/geometry";
+import type { PlacementArrivalSpec } from "@/lib/home/placementChoreography";
 import type { Floorplan } from "@/lib/home/types";
 
 type AnimatedCabinetBoxProps = {
@@ -110,6 +111,8 @@ type CabinetUnitProps = {
   floorplan?: Floorplan;
   highlighted?: boolean;
   targetOpenRatio: number;
+  arrival?: PlacementArrivalSpec;
+  settleSeq?: number;
 };
 
 /** Showroom-grade countertop slab, undermount sink + gooseneck faucet, induction cooktop & slim range hood for kitchen_base units. */
@@ -261,9 +264,87 @@ const CabinetMeshUnit = memo(function CabinetMeshUnit({
   floorplan,
   highlighted,
   targetOpenRatio,
+  arrival,
+  settleSeq = 0,
 }: CabinetUnitProps) {
   const dec = useMemo(() => decomposeCabinet(spec), [spec]);
   const isFlutedGlass = spec.doorStyle === "fluted_glass";
+  const bodyRef = useRef<THREE.Group>(null);
+  const haloRef = useRef<THREE.Mesh>(null);
+  const haloMatRef = useRef<THREE.MeshBasicMaterial>(null);
+  const invalidate = useThree((s) => s.invalidate);
+  const settledRef = useRef<boolean>(!arrival || arrival.immediate);
+
+  const reducedMotion =
+    typeof window !== "undefined" &&
+    Boolean(window.matchMedia?.("(prefers-reduced-motion: reduce)").matches);
+
+  useEffect(() => {
+    if (!arrival || arrival.immediate || reducedMotion) {
+      settledRef.current = true;
+      if (bodyRef.current) {
+        bodyRef.current.visible = true;
+        bodyRef.current.position.y = 0;
+        bodyRef.current.scale.set(1, 1, 1);
+      }
+      if (haloRef.current) haloRef.current.visible = false;
+      invalidate();
+      return;
+    }
+    settledRef.current = false;
+    invalidate();
+  }, [arrival, reducedMotion, settleSeq, invalidate]);
+
+  useFrame((state) => {
+    if (settledRef.current || !arrival || arrival.immediate || reducedMotion) return;
+    const body = bodyRef.current;
+    if (!body) return;
+    const now = performance.now();
+    const dur = Math.max(120, arrival.durationMs);
+    const elapsed = now - arrival.startAtMs;
+    if (elapsed < 0) {
+      body.visible = false;
+      if (haloRef.current) haloRef.current.visible = false;
+      state.invalidate();
+      return;
+    }
+    const t = Math.min(1, elapsed / dur);
+    const ease = 1 - Math.pow(1 - t, 3);
+    body.visible = true;
+    body.position.y = t >= 1 ? 0 : (1 - ease) * 0.26;
+    const sc = t >= 1 ? 1 : 0.88 + 0.12 * ease;
+    body.scale.set(sc, sc, sc);
+
+    // Zhihu-blue ground footprint halo expanding softly upon touchdown (~460ms)
+    const ringStart = dur * 0.58;
+    const ringDur = 460;
+    const ringT = (elapsed - ringStart) / ringDur;
+    if (haloRef.current && haloMatRef.current) {
+      if (ringT >= 0 && ringT < 1) {
+        const re = 1 - Math.pow(1 - ringT, 3);
+        const rScale = 0.82 + 0.42 * re;
+        const opacity = Math.sin(ringT * Math.PI) * 0.48;
+        haloRef.current.visible = true;
+        haloRef.current.scale.set(
+          Math.max(0.6, arrival.footprintW * 1.08) * rScale,
+          Math.max(0.45, arrival.footprintD * 1.14) * rScale,
+          1,
+        );
+        haloMatRef.current.opacity = opacity;
+      } else {
+        haloRef.current.visible = false;
+      }
+    }
+
+    if (t >= 1 && ringT >= 1) {
+      settledRef.current = true;
+      body.position.y = 0;
+      body.scale.set(1, 1, 1);
+      if (haloRef.current) haloRef.current.visible = false;
+      return;
+    }
+    state.invalidate();
+  });
 
   // Resolve world transform: prefer explicit worldPos, else fall back to linked room interior
   const transform = useMemo(() => {
@@ -291,16 +372,29 @@ const CabinetMeshUnit = memo(function CabinetMeshUnit({
       position={[transform.x, transform.y, transform.z]}
       rotation={[0, transform.rotY, 0]}
     >
-      {dec.meshes.map((box) => (
-        <AnimatedCabinetBox
-          key={box.id}
-          box={box}
-          targetOpenRatio={targetOpenRatio}
-          highlighted={highlighted}
-          isFlutedGlass={isFlutedGlass}
-        />
-      ))}
-      {spec.kind === "kitchen_base" && <KitchenBaseFixtures spec={spec} />}
+      <group ref={bodyRef} visible={!arrival || arrival.immediate || reducedMotion}>
+        {dec.meshes.map((box) => (
+          <AnimatedCabinetBox
+            key={box.id}
+            box={box}
+            targetOpenRatio={targetOpenRatio}
+            highlighted={highlighted}
+            isFlutedGlass={isFlutedGlass}
+          />
+        ))}
+        {spec.kind === "kitchen_base" && <KitchenBaseFixtures spec={spec} />}
+      </group>
+      {/* Precision Zhihu-blue ground landing footprint halo */}
+      <mesh
+        ref={haloRef}
+        visible={false}
+        position={[0, Math.max(-transform.y + 0.009, 0.009), 0]}
+        rotation={[-Math.PI / 2, 0, 0]}
+        raycast={() => null}
+      >
+        <ringGeometry args={[0.45, 0.53, 40]} />
+        <meshBasicMaterial ref={haloMatRef} color="#2563EB" transparent opacity={0} depthWrite={false} />
+      </mesh>
     </group>
   );
 });
@@ -312,6 +406,8 @@ export type CabinetMeshesProps = {
   // Stage 11: Interactive 3D door & drawer open/close animation
   doorsOpen?: boolean;
   doorOpenRatio?: number;
+  arrivalMap?: ReadonlyMap<string, PlacementArrivalSpec>;
+  settleSeq?: number;
 };
 
 /**
@@ -324,6 +420,8 @@ export const CabinetMeshes = memo(function CabinetMeshes({
   highlightId,
   doorsOpen = false,
   doorOpenRatio,
+  arrivalMap,
+  settleSeq = 0,
 }: CabinetMeshesProps) {
   if (!cabinets?.items?.length) return null;
   const targetRatio =
@@ -342,6 +440,8 @@ export const CabinetMeshes = memo(function CabinetMeshes({
           floorplan={floorplan}
           highlighted={highlightId === spec.id}
           targetOpenRatio={targetRatio}
+          arrival={arrivalMap?.get(spec.id)}
+          settleSeq={settleSeq}
         />
       ))}
     </group>
