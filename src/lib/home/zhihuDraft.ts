@@ -175,7 +175,7 @@ export function buildHomeownerZhihuDraft(input: HomeownerZhihuDraftInput): Zhihu
     tags.join(" "),
     "",
     "---",
-    "*本文草稿由「看山家装」根据确定性算账与空间校核数据生成，不含任何自动代发行为，请核对个人真实报价单后在知乎编辑器自主发布。*",
+    "*本文草稿由「看山家装：AI 3D全屋设计与佛山直采」根据确定性算账与空间校核数据生成，不含任何自动代发行为，请核对个人真实报价单后在知乎编辑器自主发布。*",
   );
 
   return {
@@ -253,7 +253,7 @@ export function buildFactoryZhihuDraft(input: FactoryZhihuDraftInput): ZhihuDraf
     tags.join(" "),
     "",
     "---",
-    "*本文草稿由「看山家装」佛山合作工厂工作台生成，需工厂负责人审阅后自行复制至知乎编辑器发布。*",
+    "*本文草稿由「看山家装：AI 3D全屋设计与佛山直采」佛山合作工厂工作台生成，需工厂负责人审阅后自行复制至知乎编辑器发布。*",
   );
 
   return {

@@ -3,10 +3,10 @@ import type { Lang } from "@/lib/home/types";
 export const T = {
   title: { en: "Kanshan Home", "zh-Hans": "看山家装", "zh-Hant": "看山家裝", ja: "看山ホーム" },
   tagline: {
-    en: "AI interior designer · furnished from China's Greater Bay Area factories",
-    "zh-Hans": "AI 室内设计师 · 大湾区工厂直送全屋家具",
-    "zh-Hant": "AI 室內設計師 · 大灣區工廠直送全屋家具",
-    ja: "AIインテリアデザイナー・中国大湾区の工場から家具を直送",
+    en: "AI 3D Interior Design & Foshan Direct",
+    "zh-Hans": "AI 3D全屋设计与佛山直采",
+    "zh-Hant": "AI 3D全屋設計與佛山直採",
+    ja: "AI 3D全室設計＆仏山工場直採",
   },
   shipTo: { en: "Ship to", "zh-Hans": "送到", "zh-Hant": "送到", ja: "配送先" },
   tab3d: { en: "AI 3D design", "zh-Hans": "AI 3D 设计", "zh-Hant": "AI 3D 設計", ja: "AI 3Dデザイン" },
@@ -674,10 +674,10 @@ export const T = {
     ja: "ユーザーヘルプ＆機能マニュアル",
   },
   helpHeroTitle: {
-    en: "Master Kanshan Studio in 3 Minutes",
-    "zh-Hans": "3 分钟上手看山工作台",
-    "zh-Hant": "3 分鐘上手看山工作台",
-    ja: "3分でわかる看山スタジオ完全ガイド",
+    en: "Master Kanshan Home in 3 Minutes",
+    "zh-Hans": "3 分钟上手看山家装",
+    "zh-Hant": "3 分鐘上手看山家裝",
+    ja: "3分でわかる看山ホーム完全ガイド",
   },
   helpHeroSub: {
     en: "A plain-language map of every Stage 1–8 capability — where to click in the 3D workbench, what homeowner problem it solves, and ready-to-copy AI prompts.",

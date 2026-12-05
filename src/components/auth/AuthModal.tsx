@@ -5,6 +5,7 @@
 // - 动态探测 /api/auth/zhihu/status，未配置时向终端用户展示友好只读体验提示（不暴露错误环境变量名），非生产环境可选展示真实 missingEnv；
 // - 底部提供轻量 2B 佛山合作工厂工作台登录直达链接（/login?tab=factory）。
 import { useEffect, useState } from "react";
+import { KanshanLogo } from "@/components/home/KanshanLogo";
 import { KanshanMascot } from "@/components/home/KanshanMascot";
 import { useLang } from "@/components/home/ui";
 import { authCopy } from "@/lib/authI18n";
@@ -118,7 +119,10 @@ export function AuthModal({
               className="auth-modal-mascot"
             />
             <div>
-              <span className="auth-modal-eyebrow">{eyebrowText}</span>
+              <span className="auth-modal-eyebrow" style={{ display: "inline-flex", alignItems: "center", gap: "6px" }}>
+                <KanshanLogo size={16} variant="badge" />
+                <span>{eyebrowText}</span>
+              </span>
               <h2 id="auth-modal-title">{authCopy("modalTitle", lang)}</h2>
             </div>
           </div>

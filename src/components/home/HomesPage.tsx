@@ -19,13 +19,13 @@ import { Brand, Icon, LangSwitch, PlanOutlineSvg, ago, checkLabel, count, displa
 
 const HACKATHON_S3_PLAZA_URL =
   process.env.NEXT_PUBLIC_S3_PLAZA_URL ||
-  "https://hackathon-s3.event.zhihu.com/?utm_source=kanshan_home&utm_medium=homepage";
+  "https://www.zhihu.com/hackathon/project/30210?activity_code=zhihu_hackathon_2026_p3";
 
 const HACKATHON_PLAZA_COPY: Record<Lang, string> = {
-  en: "Zhihu Hackathon S3 Entry · Try, Feedback & Upvote on Event Plaza ↗",
-  "zh-Hans": "知乎黑客松 S3 参赛作品 · 去活动广场体验反馈 / 点赞评论 ↗",
-  "zh-Hant": "知乎黑客松 S3 參賽作品 · 去活動廣場體驗反饋 / 點讚評論 ↗",
-  ja: "知乎ハッカソン S3 応募作品 · イベント広場で体験・応援 ↗",
+  en: "Zhihu Hackathon S3 Entry · View Project, Upvote & Comment ↗",
+  "zh-Hans": "知乎黑客松 S3 参赛作品 · 去作品页点赞评论 / 体验反馈 ↗",
+  "zh-Hant": "知乎黑客松 S3 參賽作品 · 去作品頁點讚評論 / 體驗反饋 ↗",
+  ja: "知乎ハッカソン S3 応募作品 · 作品ページで応援・フィードバック ↗",
 };
 
 const HERO_CINEMA_COPY: Record<
@@ -48,7 +48,7 @@ const HERO_CINEMA_COPY: Record<
 > = {
   "zh-Hans": {
     eyebrow: "知乎黑客松 S3 · 湾区共创季参赛作品",
-    plazaShort: "活动广场 ↗",
+    plazaShort: "参赛作品 ↗",
     headlineLine1: "AI 空间造家",
     headlineLine2: "从毛坯到佛山直采",
     subtitle: "5 轮对话生成精装 3D · 1.62m 第一人称漫游 · 5GHz Wi-Fi 热力图 · 佛山源头工厂直连核价",
@@ -63,7 +63,7 @@ const HERO_CINEMA_COPY: Record<
   },
   "zh-Hant": {
     eyebrow: "知乎黑客松 S3 · 灣區共創季參賽作品",
-    plazaShort: "活動廣場 ↗",
+    plazaShort: "參賽作品 ↗",
     headlineLine1: "AI 空間造家",
     headlineLine2: "從毛坯到佛山直採",
     subtitle: "5 輪對話生成精裝 3D · 1.62m 第一人稱漫遊 · 5GHz Wi-Fi 熱力圖 · 佛山源頭工廠直連核價",
@@ -78,7 +78,7 @@ const HERO_CINEMA_COPY: Record<
   },
   en: {
     eyebrow: "Zhihu Hackathon S3 · Bay Area Co-Creation",
-    plazaShort: "Event Plaza ↗",
+    plazaShort: "S3 Project ↗",
     headlineLine1: "AI Spatial Homes",
     headlineLine2: "Bare Shell to Foshan Direct",
     subtitle: "5-turn AI 3D staging · 1.62m 1st-person walkthrough · 5GHz Wi-Fi heatmap · Direct Foshan factory pricing",
@@ -93,7 +93,7 @@ const HERO_CINEMA_COPY: Record<
   },
   ja: {
     eyebrow: "知乎ハッカソン S3 · ベイエリア共創作品",
-    plazaShort: "イベント広場 ↗",
+    plazaShort: "応募作品 ↗",
     headlineLine1: "AI 空間ホーム設計",
     headlineLine2: "空室から仏山工場直結へ",
     subtitle: "5ターン対話で精装3D生成 · 1.62m一人称散策 · 5GHz Wi-Fiヒートマップ · 仏山工場直結の透明見積",

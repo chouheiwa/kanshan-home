@@ -83,7 +83,8 @@ export default async function SharePage({
               style={{
                 display: "inline-flex",
                 alignItems: "center",
-                padding: "2px 8px",
+                gap: "6px",
+                padding: "3px 9px 3px 4px",
                 borderRadius: "999px",
                 background: "#DBEAFE",
                 color: "#1D4ED8",
@@ -92,6 +93,14 @@ export default async function SharePage({
                 whiteSpace: "nowrap",
               }}
             >
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img
+                src="/kanshan/brand-icon-128.png"
+                alt=""
+                width={18}
+                height={18}
+                style={{ borderRadius: "5px", display: "block", flexShrink: 0 }}
+              />
               {copy.badge}
             </span>
             <span style={{ fontSize: "13px", fontWeight: 600, color: "#0F172A", lineHeight: 1.4 }}>

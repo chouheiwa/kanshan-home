@@ -144,11 +144,11 @@ test("P1-2 & P1-3: Reverse-UGC questionsFor() loop surfaced in Studio.tsx and Po
   assert.ok(studioSrc.includes('data-testid="zhihu-reverse-ugc-card"'));
 
   // Popularity Award Funnel on both Homepage and Demo Step 8 completion bar
-  const plazaUrl = "https://hackathon-s3.event.zhihu.com/";
-  assert.ok(homesSrc.includes(plazaUrl), "HomesPage.tsx must link to hackathon S3 event plaza");
-  assert.ok(homesSrc.includes("知乎黑客松 S3 参赛作品 · 去活动广场体验反馈 / 点赞评论 ↗"));
-  assert.ok(studioSrc.includes(plazaUrl), "Studio.tsx Demo completion must link to hackathon S3 event plaza");
-  assert.ok(studioSrc.includes("知乎黑客松 S3 参赛作品 · 去活动广场体验反馈 / 点赞评论 ↗"));
+  const projectUrl = "https://www.zhihu.com/hackathon/project/30210?activity_code=zhihu_hackathon_2026_p3";
+  assert.ok(homesSrc.includes(projectUrl), "HomesPage.tsx must link to published Zhihu S3 project page");
+  assert.ok(homesSrc.includes("知乎黑客松 S3 参赛作品 · 去作品页点赞评论 / 体验反馈 ↗"));
+  assert.ok(studioSrc.includes(projectUrl), "Studio.tsx Demo completion must link to published Zhihu S3 project page");
+  assert.ok(studioSrc.includes("知乎黑客松 S3 参赛作品 · 去作品页点赞评论 / 体验反馈 ↗"));
 });
 
 test("P1-9: MARKETS preserves CN domestic entry & order untouched, and provides transparent tariffNote & benchmarkNote", () => {

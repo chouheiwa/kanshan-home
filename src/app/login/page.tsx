@@ -1,9 +1,13 @@
+import type { Metadata } from "next";
 import { cookies } from "next/headers";
 import LoginPage from "@/components/home/LoginPage";
 import { AUTH_COOKIE, ensureDefaultAdmin, resolveAuthToken, safeNextPath } from "@/lib/auth";
 import { ensureDemoFactoryAccounts, resolveFactorySessionFromUser } from "@/lib/factoryAuth";
 
 export const dynamic = "force-dynamic";
+export const metadata: Metadata = {
+  title: "登录 · 看山家装：AI 3D全屋设计与佛山直采",
+};
 
 export default async function Page({
   searchParams,

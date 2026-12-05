@@ -30,9 +30,10 @@ type Question = {
 type AuditSource = "live" | "gate_self_check";
 
 export const ZHIHU_S3_PLAZA_FEEDBACK_URL =
-  "https://hackathon-s3.event.zhihu.com/?utm_source=kanshan_home&utm_medium=s3_demo";
+  process.env.NEXT_PUBLIC_S3_PLAZA_URL ||
+  "https://www.zhihu.com/hackathon/project/30210?activity_code=zhihu_hackathon_2026_p3";
 
-export const ZHIHU_S3_FEEDBACK_LABEL = "觉得有用？去知乎黑客松 S3 活动广场体验反馈 ↗";
+export const ZHIHU_S3_FEEDBACK_LABEL = "觉得有用？去知乎黑客松 S3 作品页点赞评论 ↗";
 
 const OFFLINE_QUESTIONS_HONEST_NOTICE =
   "精选热门话题参考 · 登录后按当前方案实时匹配";
@@ -132,7 +133,7 @@ export function buildZhihuIdeaCopy(params: {
     return [
       `🏭 佛山工厂出海实测：用「看山家装」B2B 拆单排产 ${batchStr}（${boardStr}1220×2440 大板平均利用率 ${utilStr}，0 条业主隐私泄露）。`,
       `📐 不懂英文也能把海外 3D 整屋方案直接转成中文 CNC 开料单、防潮/防倾倒工艺清单与三档拼单阶梯报价。`,
-      `🔗 来知乎黑客松 S3 活动广场体验「看山家装」：${ZHIHU_S3_PLAZA_FEEDBACK_URL} ${tagTail}`,
+      `🔗 来知乎黑客松 S3 作品页体验「看山家装：AI 3D全屋设计与佛山直采」：${withZhihuUtm(ZHIHU_S3_PLAZA_FEEDBACK_URL)} ${tagTail}`,
     ].join("\n");
   }
 
@@ -147,7 +148,7 @@ export function buildZhihuIdeaCopy(params: {
   return [
     `🏠 刚用「看山家装」3D 零穿模跑完 ${itemStr} 整屋方案：${totalStr}${saveStr}${utilStr}。`,
     `🛡 报价与尺寸由确定性引擎 100% 核定锁死，顺手把知乎过来人避坑原话逐字核对了一遍（自动拦截软广与未核实引用）。`,
-    `🔗 免费试算同款 3D 配家与佛山工厂直采账单：${ZHIHU_S3_PLAZA_FEEDBACK_URL} ${tagTail}`,
+    `🔗 免费试算同款 3D 配家与佛山工厂直采账单：${withZhihuUtm(ZHIHU_S3_PLAZA_FEEDBACK_URL)} ${tagTail}`,
   ].join("\n");
 }
 

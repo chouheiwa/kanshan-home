@@ -34,13 +34,14 @@ import { CopyButton, ExportPlanButtons, PrintButton, ShareButton } from "@/compo
 import { ExportRfqSection } from "@/components/home/ExportRfqSection";
 import { AccountMenu } from "@/components/auth/AccountMenu";
 import { PanoramaTour } from "@/components/home/PanoramaTour"; // Stage 7
-import { PublishToZhihu, ZhihuQuestions } from "@/components/home/ZhihuBits";
+import { PublishToZhihu, ZHIHU_S3_FEEDBACK_LABEL, ZHIHU_S3_PLAZA_FEEDBACK_URL, ZhihuQuestions } from "@/components/home/ZhihuBits";
 import { FeedbackWidget } from "@/components/home/Feedback";
 import { advisoriesForMarket } from "@/lib/home/advisory";
 import { anchorsForMarket } from "@/lib/home/anchors";
 import { T } from "@/components/home/i18n";
 import { QuoteGloss } from "@/components/home/QuoteGloss";
 import { Kanshan } from "@/components/home/Kanshan";
+import { KanshanLogo } from "@/components/home/KanshanLogo";
 import { LangLinkDropdown } from "@/components/home/ui";
 import { FactoryFulfillmentCard } from "@/components/home/FactoryFulfillmentCard";
 
@@ -55,6 +56,12 @@ const L = {
     ja: "造作収納・内装積算が設定済みです（置き家具は未追加）。下の6面施工図・CAD・資材積算をそのまま書き出せます。",
   },
   cabinetsConfigured: { en: "Custom cabinets", "zh-Hans": "定制柜", "zh-Hant": "訂造櫃", ja: "造作収納" },
+  brandFull: {
+    en: "Kanshan Home · AI 3D Interior Design & Foshan Direct",
+    "zh-Hans": "看山家装：AI 3D全屋设计与佛山直采",
+    "zh-Hant": "看山家裝：AI 3D全屋設計與佛山直採",
+    ja: "看山ホーム：AI 3D全室設計＆仏山工場直採",
+  },
   by: { en: "Planned with Kanshan", "zh-Hans": "看山师傅出品", "zh-Hant": "看山師傅出品", ja: "看山と一緒に作成" },
   print: { en: "Save as PDF", "zh-Hans": "保存为 PDF", "zh-Hant": "存成 PDF", ja: "PDFで保存" },
   exportDxf: { en: "Export DXF", "zh-Hans": "导出 DXF", "zh-Hant": "匯出 DXF", ja: "DXF出力" },
@@ -1065,7 +1072,10 @@ export default async function ExportView({ d, langParam, mode, shareToken: token
         <div className="ex-brand">
           <Kanshan mood="wave" size={72} className="ex-kanshan" alt={t("by")} />
           <div>
-            <div className="muted small">Kanshan Home · 看山家裝 · {t("by")}</div>
+            <div className="muted small" style={{ display: "inline-flex", alignItems: "center", gap: "6px", flexWrap: "wrap" }}>
+              <KanshanLogo size={18} variant="badge" />
+              <span>{t("brandFull")} · {t("by")}</span>
+            </div>
             <h1>{pageTitle}</h1>
             <div className="muted">
               {fp.name[lang]} · {t("shipTo")} {m.name[lang]} · {new Date(d.createdAt).toISOString().slice(0, 10)}{owner ? ` · #${d.id}` : ""}
@@ -1476,6 +1486,15 @@ export default async function ExportView({ d, langParam, mode, shareToken: token
                 <span className="ex-actions">
                   <CopyButton text={article.body} label={t("copyArticle")} done={t("copied")} />
                   <PublishToZhihu body={article.body} lang={lang} />
+                  <a
+                    href={ZHIHU_S3_PLAZA_FEEDBACK_URL}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="btn small-btn ghost no-print"
+                    data-testid="export-zhihu-s3-project-link"
+                  >
+                    ★ {ZHIHU_S3_FEEDBACK_LABEL}
+                  </a>
                 </span>
               </div>
               <pre>{article.body}</pre>

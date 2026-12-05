@@ -39,9 +39,12 @@ test("P0-3: layout.tsx resolves production metadataBase to https://kanshanhome.c
   assert.equal(siteOverride.origin, "https://s3.kanshanhome.top");
 });
 
-test("P1-2: HomesPage openHeroDemo awaits /api/homes when homes === null and plaza URL reads NEXT_PUBLIC_S3_PLAZA_URL", () => {
+test("P1-2: HomesPage openHeroDemo awaits /api/homes when homes === null and project URL reads NEXT_PUBLIC_S3_PLAZA_URL", () => {
   const src = readSrc("src/components/home/HomesPage.tsx");
-  assert.match(src, /process\.env\.NEXT_PUBLIC_S3_PLAZA_URL\s*\|\|\s*"https:\/\/hackathon-s3\.event\.zhihu\.com\/\?utm_source=kanshan_home&utm_medium=homepage"/);
+  assert.match(
+    src,
+    /process\.env\.NEXT_PUBLIC_S3_PLAZA_URL\s*\|\|\s*"https:\/\/www\.zhihu\.com\/hackathon\/project\/30210\?activity_code=zhihu_hackathon_2026_p3"/,
+  );
 
   // Ensure openHeroDemo checks list === null and fetches /api/homes before falling back to launchShowroom
   const fnMatch = src.match(/async function openHeroDemo\(\)\s*\{[\s\S]*?\n  \}/);
@@ -146,4 +149,57 @@ test("P0-8 & P1-2: Studio.tsx wires Option A guest read-only bar (zero 免登录
   assert.match(directorSrc, /跳过导览 · 直接用真实 AI 体验/);
   assert.match(directorSrc, /data-step-ready=\{targetReady \? "true" : "false"\}/);
   assert.match(directorSrc, /if \(!playing \|\| !targetReady\) return;/);
+});
+
+test("Brand Sync: new 3D brand icons, favicons, manifest, unified brand title, and published Zhihu S3 project URL", () => {
+  // Brand icon PNGs & Next.js App Router icons exist; conflicting icon.svg removed
+  for (const rel of [
+    "public/kanshan/brand-icon.png",
+    "public/kanshan/brand-icon-128.png",
+    "src/app/icon.png",
+    "src/app/apple-icon.png",
+    "src/app/favicon.ico",
+    "src/app/manifest.ts",
+    // Existing transparent 3D animated Liu Kanshan mascot assets must remain intact
+    "public/kanshan/greet.webp",
+    "public/kanshan/laptop.webp",
+    "public/kanshan/idle.webp",
+    "public/kanshan/sway.webp",
+    "public/kanshan/ball.webp",
+    "public/kanshan/sleep.webp",
+    "public/kanshan/static.png",
+  ]) {
+    assert.ok(fs.existsSync(path.join(ROOT, rel)), `Expected asset to exist: ${rel}`);
+  }
+  assert.ok(!fs.existsSync(path.join(ROOT, "src/app/icon.svg")), "Old src/app/icon.svg must be removed");
+
+  // KanshanLogo uses the new brand-icon PNGs
+  const logoSrc = readSrc("src/components/home/KanshanLogo.tsx");
+  assert.match(logoSrc, /\/kanshan\/brand-icon-128\.png/);
+  assert.match(logoSrc, /\/kanshan\/brand-icon\.png/);
+
+  // Unified full title in layout.tsx & manifest.ts
+  const layoutSrc = readSrc("src/app/layout.tsx");
+  assert.match(layoutSrc, /看山家装：AI 3D全屋设计与佛山直采/);
+  const manifestSrc = readSrc("src/app/manifest.ts");
+  assert.match(manifestSrc, /看山家装：AI 3D全屋设计与佛山直采/);
+  assert.match(manifestSrc, /short_name:\s*"看山家装"/);
+
+  // Zero "看山工作台" leftovers in user-facing UI dictionaries
+  assert.doesNotMatch(readSrc("src/components/home/i18n.ts"), /看山工作台/);
+  assert.doesNotMatch(readSrc("src/components/home/helpData.ts"), /看山工作台/);
+
+  // Published Zhihu S3 project direct URL across all CTA entry points
+  const projectUrl = "https://www.zhihu.com/hackathon/project/30210?activity_code=zhihu_hackathon_2026_p3";
+  for (const rel of [
+    "src/components/home/HomesPage.tsx",
+    "src/components/home/Studio.tsx",
+    "src/components/home/DemoDirector.tsx",
+    "src/components/home/ZhihuBits.tsx",
+    ".env.example",
+  ]) {
+    const content = readSrc(rel);
+    assert.ok(content.includes(projectUrl), `${rel} must reference published Zhihu S3 project URL`);
+    assert.ok(!content.includes("hackathon-s3.event.zhihu.com"), `${rel} must not retain legacy placeholder plaza URL`);
+  }
 });

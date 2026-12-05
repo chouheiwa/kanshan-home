@@ -12,7 +12,7 @@ import { loadAuthenticatedFactoryDesk } from "@/lib/home/factoryDesk";
 
 export const dynamic = "force-dynamic";
 export const metadata: Metadata = {
-  title: "佛山合作工厂工作台 · 看山家装",
+  title: "佛山合作工厂工作台 · 看山家装：AI 3D全屋设计与佛山直采",
   robots: { index: false, follow: false },
 };
 

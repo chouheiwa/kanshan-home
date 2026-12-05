@@ -25,16 +25,16 @@ const COPY = {
     ja: "劉看山 AI 住まいアドバイザー",
   },
   brandSub: {
-    en: "Cloud 3D Whole-Home Studio · Greater Bay Area Factory Direct",
-    "zh-Hans": "云端 3D 全屋家装工作台 · 大湾区工厂直采",
-    "zh-Hant": "雲端 3D 全屋家裝工作台 · 大灣區工廠直採",
-    ja: "クラウド 3D 全室スタジオ · 大湾区工場直結",
+    en: "AI 3D Interior Design & Foshan Direct",
+    "zh-Hans": "AI 3D全屋设计与佛山直采",
+    "zh-Hant": "AI 3D全屋設計與佛山直採",
+    ja: "AI 3D全室設計＆仏山工場直採",
   },
   showcaseTag: {
-    en: "Cloud 3D Interior Workbench",
-    "zh-Hans": "云端 3D 全屋设计工作台",
-    "zh-Hant": "雲端 3D 全屋設計工作台",
-    ja: "クラウド 3D インテリアスタジオ",
+    en: "Kanshan Home · AI 3D Interior Design & Foshan Direct",
+    "zh-Hans": "看山家装：AI 3D全屋设计与佛山直采",
+    "zh-Hant": "看山家裝：AI 3D全屋設計與佛山直採",
+    ja: "看山ホーム：AI 3D全室設計＆仏山工場直採",
   },
   showcaseHeadline: {
     en: "Design in 3D, audit every cost, source direct from Foshan",
@@ -50,7 +50,12 @@ const COPY = {
   pillar3: { en: "6-Sheet CAD & Compliance", "zh-Hans": "6 联施工图与新港日美合规", "zh-Hant": "6 聯施工圖與新港日美合規", ja: "6面施工図・各国規格対応" },
   roleOwner: { en: "Homeowner", "zh-Hans": "业主登录", "zh-Hant": "業主登入", ja: "オーナー" },
   roleFactory: { en: "Foshan Factory", "zh-Hans": "佛山合作工厂", "zh-Hant": "佛山合作工廠", ja: "仏山提携工場" },
-  ownerTitle: { en: "Sign in to your home studio", "zh-Hans": "登录你的房屋工作台", "zh-Hant": "登入你的房屋工作台", ja: "住まいスタジオにログイン" },
+  ownerTitle: {
+    en: "Kanshan Home · AI 3D Interior Design & Foshan Direct",
+    "zh-Hans": "看山家装：AI 3D全屋设计与佛山直采",
+    "zh-Hant": "看山家裝：AI 3D全屋設計與佛山直採",
+    ja: "看山ホーム：AI 3D全室設計＆仏山工場直採",
+  },
   ownerSub: {
     en: "Zhihu OAuth real-name sign-in · Cloud sync for 3D plans, landed costs & factory quotes",
     "zh-Hans": "业主端采用知乎账号一键登录，云端同步户型方案、3D 摆放与佛山工厂回价单",

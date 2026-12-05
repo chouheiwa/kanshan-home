@@ -430,8 +430,9 @@ test("P0-8 & P1-1 & P1-4: ZhihuBits UTM & 3-line 想法体 copy, ChatBubble/Fact
   const zhihuBitsSrc = readSrc("src/components/home/ZhihuBits.tsx");
   assert.ok(zhihuBitsSrc.includes("一键复制知乎想法体（3 行实测数据 + 链接）"));
   assert.ok(zhihuBitsSrc.includes(ZHIHU_S3_FEEDBACK_LABEL));
-  assert.ok(zhihuBitsSrc.includes("utm_source=kanshan_home"));
-  assert.ok(zhihuBitsSrc.includes("utm_medium=s3_demo"));
+  assert.ok(zhihuBitsSrc.includes("https://www.zhihu.com/hackathon/project/30210?activity_code=zhihu_hackathon_2026_p3"));
+  assert.ok(zhihuBitsSrc.includes("utm_source"));
+  assert.ok(zhihuBitsSrc.includes("utm_medium"));
   assert.ok(!zhihuBitsSrc.includes("ZHIHU_ACCESS_SECRET"), "ZhihuBits must not leak ZHIHU_ACCESS_SECRET");
 
   const chatBubbleSrc = readSrc("src/components/home/ChatBubble.tsx");

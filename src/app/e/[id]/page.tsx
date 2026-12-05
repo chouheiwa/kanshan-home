@@ -141,7 +141,7 @@ export default async function EstatePage({ params, searchParams }: { params: Pro
     <main className="export estate">
       <header className="ex-head">
         <div>
-          <div className="muted small">Kanshan Home · {t("community")}</div>
+          <div className="muted small">{T.title[lang]} · {t("community")}</div>
           <h1>{estate.name[lang]}</h1>
           <div className="muted">
             {estate.town[lang]} · {estate.kind} · {t("keys")} {estate.keys} · {t("moveIn")} {suggestedMoveIn(estate)}

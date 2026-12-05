@@ -3912,9 +3912,10 @@ picture.kanshan { display: contents; }
   padding: 26px 28px 24px;
 }
 .login-title-block h1 {
-  font-size: 22px;
+  font-size: 20px;
   font-weight: 700;
   letter-spacing: -0.02em;
+  text-wrap: balance;
 }
 .login-helper {
   border-radius: 8px;
@@ -13911,22 +13912,28 @@ picture.kanshan { display: contents; }
   align-items: center;
   justify-content: center;
   flex: none;
-  border-radius: 26%;
+  border-radius: 24%;
   overflow: hidden;
   line-height: 0;
+  background: #0635A8;
 }
 .ks-kanshan-logo--badge {
-  box-shadow: 0 4px 12px rgba(0, 102, 255, 0.26), 0 1px 2px rgba(15, 23, 42, 0.08);
+  box-shadow: 0 4px 12px rgba(0, 102, 255, 0.28), 0 1px 2px rgba(15, 23, 42, 0.12), inset 0 0 0 1px rgba(255, 255, 255, 0.2);
 }
 .ks-kanshan-logo--mark,
 .ks-kanshan-logo--mono {
-  border-radius: 0;
-  overflow: visible;
+  border-radius: 22%;
+  overflow: hidden;
+  box-shadow: 0 1px 4px rgba(0, 62, 179, 0.22);
 }
-.ks-kanshan-logo svg {
+.ks-kanshan-logo svg,
+.ks-kanshan-logo img,
+.ks-kanshan-logo-img {
   display: block;
   width: 100%;
   height: 100%;
+  object-fit: cover;
+  border-radius: inherit;
 }
 .ks-kanshan-sheen {
   position: absolute;

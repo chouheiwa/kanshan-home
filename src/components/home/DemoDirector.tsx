@@ -230,7 +230,7 @@ const CONTROLS_LABEL: Record<
     homeownerRole: "Homeowner",
     aiRole: "Liu Kanshan · AI Agent",
     sixSheetPack: "6-Sheet Pack ↗",
-    plazaPill: "Zhihu S3 Plaza ↗",
+    plazaPill: "Zhihu S3 Project ↗",
     foshanLabel: "Foshan Direct",
     localLabel: "Local Benchmark",
     savingsLabel: "Est. Savings",
@@ -251,7 +251,7 @@ const CONTROLS_LABEL: Record<
     homeownerRole: "业主",
     aiRole: "刘看山 · AI 设计师",
     sixSheetPack: "6 联施工图 ↗",
-    plazaPill: "知乎黑客松 S3 广场 ↗",
+    plazaPill: "知乎黑客松 S3 作品页 ↗",
     foshanLabel: "佛山源头直采",
     localLabel: "本地总包参考",
     savingsLabel: "确定性核定省下",
@@ -272,7 +272,7 @@ const CONTROLS_LABEL: Record<
     homeownerRole: "業主",
     aiRole: "劉看山 · AI 設計師",
     sixSheetPack: "6 聯施工圖 ↗",
-    plazaPill: "知乎黑客松 S3 廣場 ↗",
+    plazaPill: "知乎黑客松 S3 作品頁 ↗",
     foshanLabel: "佛山源頭直採",
     localLabel: "本地總包參考",
     savingsLabel: "確定性核定慳下",
@@ -293,7 +293,7 @@ const CONTROLS_LABEL: Record<
     homeownerRole: "オーナー",
     aiRole: "劉看山 · AIデザイナー",
     sixSheetPack: "6枚施工図 ↗",
-    plazaPill: "Zhihu S3 広場 ↗",
+    plazaPill: "Zhihu S3 作品ページ ↗",
     foshanLabel: "仏山工場直採",
     localLabel: "現地相場目安",
     savingsLabel: "推定節約額",
@@ -304,7 +304,7 @@ const CONTROLS_LABEL: Record<
 
 const HACKATHON_S3_PLAZA_URL =
   process.env.NEXT_PUBLIC_S3_PLAZA_URL ||
-  "https://hackathon-s3.event.zhihu.com/?utm_source=kanshan_home&utm_medium=demo_turn5";
+  "https://www.zhihu.com/hackathon/project/30210?activity_code=zhihu_hackathon_2026_p3";
 
 type Props = {
   lang: Lang;

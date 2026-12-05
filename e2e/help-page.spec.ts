@@ -53,16 +53,16 @@ test("Help & Feature Guide (/help): homepage & studio entry points, filter/searc
   };
 
   await switchLang("zh-Hans");
-  await expect(page.locator("h1")).toContainText("3 分钟上手看山工作台");
+  await expect(page.locator("h1")).toContainText("3 分钟上手看山家装");
 
   await switchLang("zh-Hant");
-  await expect(page.locator("h1")).toContainText("3 分鐘上手看山工作台");
+  await expect(page.locator("h1")).toContainText("3 分鐘上手看山家裝");
 
   await switchLang("ja");
-  await expect(page.locator("h1")).toContainText("3分でわかる看山スタジオ完全ガイド");
+  await expect(page.locator("h1")).toContainText("3分でわかる看山ホーム完全ガイド");
 
   await switchLang("zh-Hans");
-  await expect(page.locator("h1")).toContainText("3 分钟上手看山工作台");
+  await expect(page.locator("h1")).toContainText("3 分钟上手看山家装");
 
   // 3. Category filtering
   const featureCards = page.locator('[data-testid="help-features-grid"] .kh-help-feat-card');

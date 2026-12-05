@@ -443,9 +443,11 @@ test("hygiene & deploy pack: retired assets/legacy routes deleted and deployment
     assert.equal(fs.existsSync(path.join(root, rel)), false, `${rel} must be removed`);
   }
 
-  // Official Zhihu Liu Kanshan assets bundled under public/kanshan (Item #135)
+  // Official Zhihu Liu Kanshan & Brand Icon assets bundled under public/kanshan
   const officialKanshanAssets = [
     "ball.webp",
+    "brand-icon-128.png",
+    "brand-icon.png",
     "greet.webp",
     "idle.webp",
     "laptop.webp",
@@ -456,7 +458,7 @@ test("hygiene & deploy pack: retired assets/legacy routes deleted and deployment
   assert.deepEqual(
     fs.readdirSync(path.join(root, "public/kanshan")).sort(),
     officialKanshanAssets,
-    "public/kanshan must contain only the 7 official Liu Kanshan assets",
+    "public/kanshan must contain only the 9 official Liu Kanshan & brand icon assets",
   );
 
   const mustExist = [

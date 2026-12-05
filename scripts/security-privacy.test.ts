@@ -214,7 +214,17 @@ test("security: legacy /quote, /r/[id], /api/reviews routes and retired assets a
   }
   assert.deepEqual(
     fs.readdirSync(path.join(root, "public/kanshan")).sort(),
-    ["ball.webp", "greet.webp", "idle.webp", "laptop.webp", "sleep.webp", "static.png", "sway.webp"],
-    "public/kanshan must only contain the 7 official Liu Kanshan assets",
+    [
+      "ball.webp",
+      "brand-icon-128.png",
+      "brand-icon.png",
+      "greet.webp",
+      "idle.webp",
+      "laptop.webp",
+      "sleep.webp",
+      "static.png",
+      "sway.webp",
+    ],
+    "public/kanshan must only contain the 9 official Liu Kanshan & brand icon assets",
   );
 });

@@ -339,7 +339,7 @@ class SceneBoundary extends Component<{ fallback: ReactNode; children: ReactNode
 const isCn = (code?: string | null) => isDomesticMarket(code);
 const HACKATHON_S3_PLAZA_URL =
   process.env.NEXT_PUBLIC_S3_PLAZA_URL ||
-  "https://hackathon-s3.event.zhihu.com/?utm_source=kanshan_home&utm_medium=studio";
+  "https://www.zhihu.com/hackathon/project/30210?activity_code=zhihu_hackathon_2026_p3";
 
 const HONEST_DEMO_COPY = {
   replayHead: {
@@ -367,10 +367,10 @@ const HONEST_DEMO_COPY = {
     ja: "独立デモ住宅を複製して実AIを起動中…",
   },
   plazaPill: {
-    en: "Zhihu Hackathon S3 Entry · Try, Feedback & Upvote ↗",
-    "zh-Hans": "知乎黑客松 S3 参赛作品 · 去活动广场体验反馈 / 点赞评论 ↗",
-    "zh-Hant": "知乎黑客松 S3 參賽作品 · 去活動廣場體驗反饋 / 點讚評論 ↗",
-    ja: "知乎ハッカソン S3 応募作品 · イベント広場で体験・応援 ↗",
+    en: "Zhihu Hackathon S3 Entry · View Project, Upvote & Comment ↗",
+    "zh-Hans": "知乎黑客松 S3 参赛作品 · 去作品页点赞评论 / 体验反馈 ↗",
+    "zh-Hant": "知乎黑客松 S3 參賽作品 · 去作品頁點讚評論 / 體驗反饋 ↗",
+    ja: "知乎ハッカソン S3 応募作品 · 作品ページで応援・フィードバック ↗",
   },
   reverseUgcTitle: {
     en: "Reverse-UGC to Zhihu · Answer real Zhihu questions with your verified budget & measurements",
@@ -427,28 +427,28 @@ const REVERSE_UGC_UI_COPY: Record<
     copyDraft: "📋 一键复制带实测数据的知乎回答草稿",
     copiedDraft: "✓ 已复制知乎回答草稿",
     copiedToast: "已复制带实测数据的知乎回答草稿，可直接粘贴到知乎回答并人工补充细节。",
-    plazaCta: "去知乎活动广场点赞评论 ↗",
+    plazaCta: "去知乎作品页点赞评论 ↗",
   },
   "zh-Hant": {
     offlineBadge: "離線示例 · 精選相關知乎熱問",
     copyDraft: "📋 一鍵複製帶實測數據的知乎回答草稿",
     copiedDraft: "✓ 已複製知乎回答草稿",
     copiedToast: "已複製帶實測數據的知乎回答草稿，可直接貼到知乎回覆並補充細節。",
-    plazaCta: "去知乎活動廣場點讚評論 ↗",
+    plazaCta: "去知乎作品頁點讚評論 ↗",
   },
   en: {
     offlineBadge: "Offline Sample · Curated Zhihu Topics",
     copyDraft: "📋 Copy Verified-Data Zhihu Answer Draft",
     copiedDraft: "✓ Answer Draft Copied",
     copiedToast: "Copied Zhihu answer draft with verified budget & compliance data.",
-    plazaCta: "Upvote & Comment on Zhihu S3 Plaza ↗",
+    plazaCta: "Upvote & Comment on Zhihu S3 Project ↗",
   },
   ja: {
     offlineBadge: "オフライン見本 · 厳選知乎トピック",
     copyDraft: "📋 実測データ付き知乎回答ドラフトをコピー",
     copiedDraft: "✓ ドラフトをコピーしました",
     copiedToast: "実測予算・チェック項目入りの知乎回答ドラフトをコピーしました。",
-    plazaCta: "知乎ハッカソン広場で応援 ↗",
+    plazaCta: "知乎作品ページで応援 ↗",
   },
 };
 
@@ -489,7 +489,7 @@ export function buildReverseUgcZhihuDraft(params: {
   }
   lines.push("");
   lines.push(`完整 3D 方案与透明明细参考：${params.shareUrl}`);
-  lines.push("（以上数据由「看山家装」确定性引擎生成，仅作个人装修实测参考，欢迎交流指正）");
+  lines.push("（以上数据由「看山家装：AI 3D全屋设计与佛山直采」确定性引擎生成，仅作个人装修实测参考，欢迎交流指正）");
   return lines.join("\n");
 }
 

@@ -66,10 +66,10 @@ export const AUTH_UI_COPY = {
     ja: "劉看山 AI 住まいアドバイザー",
   },
   modalEyebrowDefault: {
-    en: "Kanshan Home · Cloud Sync",
-    "zh-Hans": "看山家装 · 云端同步",
-    "zh-Hant": "看山家裝 · 雲端同步",
-    ja: "看山ホーム · クラウド同期",
+    en: "Kanshan Home · AI 3D Interior Design & Foshan Direct",
+    "zh-Hans": "看山家装：AI 3D全屋设计与佛山直采",
+    "zh-Hant": "看山家裝：AI 3D全屋設計與佛山直採",
+    ja: "看山ホーム：AI 3D全室設計＆仏山工場直採",
   },
   modalEyebrowContinue: {
     en: "Continue: {action}",

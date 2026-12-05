@@ -944,9 +944,9 @@ export const HELP_FAQS: readonly HelpFaqItem[] = [
     },
     answer: {
       en: "Kanshan uses a single unified budget ledger covering 4 buckets — base hard-decor (ceilings/walls/MEP), tiling & floors, custom cabinets, and loose furniture (including cross-border freight CBM, duty and GST for your chosen market). Every preview or saved change recalculates the exact same engine in real time, so there are zero conflicting totals across panels.",
-      "zh-Hans": "看山工作台采用唯一统一总账引擎，实时汇总「基装与顶墙、铺砖主材、全屋定制柜、活动家具（含目标市场海运 CBM、关税与 GST 到岸费）」四大板块。无论你在排砖、定制柜还是风格沙盒里实时预览或保存改动，顶栏胶囊、右侧预算卡片与沙盒差价都读取同一套实时计算结果，彻底避免「各算各的账」。",
-      "zh-Hant": "看山工作台採用唯一統一總賬引擎，即時匯總「基裝與頂牆、鋪磚主材、全屋訂造櫃、活動傢俬（含目標市場海運 CBM、關稅與 GST 到岸費）」四大板塊。無論你在排磚、訂造櫃還是風格沙盒裡即時預覽或保存改動，頂欄膠囊、右側預算卡片與沙盒差價都讀取同一套即時計算結果，徹底避免「各算各的賬」。",
-      ja: "看山スタジオでは「下地・天井壁」「タイル・床材」「造作収納」「置き家具（輸送CBM・関税・消費税含む）」の4区分を単一の統一エンジンでリアルタイム計算しています。どのパネルで変更しても上部バー・予算カード・テーマ切替の金額が常に完全に一致します。",
+      "zh-Hans": "看山家装采用唯一统一总账引擎，实时汇总「基装与顶墙、铺砖主材、全屋定制柜、活动家具（含目标市场海运 CBM、关税与 GST 到岸费）」四大板块。无论你在排砖、定制柜还是风格沙盒里实时预览或保存改动，顶栏胶囊、右侧预算卡片与沙盒差价都读取同一套实时计算结果，彻底避免「各算各的账」。",
+      "zh-Hant": "看山家裝採用唯一統一總賬引擎，即時匯總「基裝與頂牆、鋪磚主材、全屋訂造櫃、活動傢俬（含目標市場海運 CBM、關稅與 GST 到岸費）」四大板塊。無論你在排磚、訂造櫃還是風格沙盒裡即時預覽或保存改動，頂欄膠囊、右側預算卡片與沙盒差價都讀取同一套即時計算結果，徹底避免「各算各的賬」。",
+      ja: "看山ホームでは「下地・天井壁」「タイル・床材」「造作収納」「置き家具（輸送CBM・関税・消費税含む）」の4区分を単一の統一エンジンでリアルタイム計算しています。どのパネルで変更しても上部バー・予算カード・テーマ切替の金額が常に完全に一致します。",
     },
   },
   {
