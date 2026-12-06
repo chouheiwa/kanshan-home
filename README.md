@@ -149,3 +149,9 @@ npm run test:e2e                                     # 21/21 Playwright 桌面 (
 ---
 
 > **这套系统让一个佛山小厂不需要懂英文、不需要开跨境店，就能接到新加坡整屋定制订单。**
+
+---
+
+## License
+
+本项目采用 [MIT License](./LICENSE) 开源许可协议（`Copyright (c) 2026 chouheiwa`）。第三方开源依赖与素材合规披露见 [`THIRD_PARTY_NOTICES.md`](./THIRD_PARTY_NOTICES.md)。
