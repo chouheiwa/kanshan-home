@@ -1696,7 +1696,7 @@ picture.kanshan { display: contents; }
 .tradeoff-row { display: grid; grid-template-columns: auto 1fr auto; align-items: center; gap: 10px; padding: 10px 12px; border-radius: 12px; background: var(--bg); border: 1px solid var(--line); }
 .tradeoff-delta { font-family: var(--num); font-weight: 600; white-space: nowrap; }
 
-.pano-tour { display: flex; flex-direction: column; height: 100%; min-height: 440px; background: #0F172A; border-radius: 16px; overflow: hidden; color: #fff; }
+.pano-tour { position: relative; display: flex; flex-direction: column; height: 100%; min-height: 440px; background: #0F172A; border-radius: 16px; overflow: hidden; color: #fff; }
 .pano-tour.compact { min-height: 380px; }
 .pano-tour.fade .pano-canvas { opacity: 0.72; }
 .pano-topbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 12px; background: rgba(15, 23, 42, 0.92); border-bottom: 1px solid rgba(255, 255, 255, 0.1); }
@@ -1709,7 +1709,7 @@ picture.kanshan { display: contents; }
 .pano-mode-switch button[aria-pressed="true"] { background: #F8FAFC; color: #0F172A; font-weight: 600; }
 .pano-ctrl-btn { border: 1px solid rgba(255, 255, 255, 0.22); background: transparent; color: #F8FAFC; border-radius: 999px; padding: 4px 10px; font-size: 12px; }
 .pano-viewport { position: relative; flex: 1; min-height: 340px; overflow: hidden; user-select: none; }
-.pano-canvas { width: 100%; height: 100%; display: block; cursor: grab; touch-action: none; transition: opacity 0.16s ease; }
+.pano-canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; cursor: grab; touch-action: none; transition: opacity 0.16s ease; }
 .pano-canvas:active { cursor: grabbing; }
 .pano-hud-tl { position: absolute; top: 12px; left: 12px; display: flex; flex-direction: column; gap: 2px; padding: 7px 12px; border-radius: 12px; background: rgba(15, 23, 42, 0.72); backdrop-filter: blur(6px); font-size: 12px; pointer-events: none; }
 .pano-hud-tl span { opacity: 0.8; font-size: 11px; }
@@ -24780,5 +24780,596 @@ picture.kanshan { display: contents; }
   .cab-craft-grid,
   .cab-live-bom-strip {
     grid-template-columns: 1fr;
+  }
+}
+
+
+/* ==========================================================================
+   Item #170: 4-Way Room Wall Elevations (A/B/C/D), Interior Doors & Free Mullions,
+   Multi-Camera Bookmarks / Batch Cloud Render Queue, and 720° Glowing Hotspots
+   ========================================================================== */
+
+.elev4-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+}
+.elev4-header-card,
+.elev4-canvas-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.elev4-view-toggle {
+  display: inline-flex;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+.elev4-pill-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.elev4-dir-row {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 6px;
+}
+.elev4-dir-btn {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  padding: 7px 9px;
+  border-radius: 10px;
+  border: 1px solid #CBD5E1;
+  background: #FFFFFF;
+  color: #0F172A;
+  cursor: pointer;
+  text-align: left;
+  transition: border-color 0.15s ease, background 0.15s ease;
+}
+.elev4-dir-btn b {
+  font-size: 12px;
+  line-height: 1.25;
+}
+.elev4-dir-btn small {
+  font-size: 10.5px;
+  color: #64748B;
+}
+.elev4-dir-btn.active {
+  border-color: #2563EB;
+  background: #EFF6FF;
+  color: #1D4ED8;
+}
+.elev4-svg-frame {
+  width: 100%;
+  border-radius: 10px;
+  overflow: hidden;
+  border: 1px solid #E2E8F0;
+  background: #FFFFFF;
+  cursor: pointer;
+}
+.elev4-svg-frame svg {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+.elev4-meta-strip {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+.elev4-kpi {
+  padding: 8px 10px;
+  border-radius: 9px;
+  background: #F8FAFC;
+  border: 1px solid #E2E8F0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+.elev4-kpi small {
+  font-size: 10.5px;
+  color: #64748B;
+}
+.elev4-kpi b {
+  font-size: 12px;
+  color: #0F172A;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex-wrap: wrap;
+}
+.elev4-swatch {
+  display: inline-block;
+  width: 11px;
+  height: 11px;
+  border-radius: 3px;
+  border: 1px solid rgba(15, 23, 42, 0.25);
+  flex: none;
+}
+.elev4-mep-block {
+  padding: 9px 10px;
+  border-radius: 9px;
+  background: #F8FAFC;
+  border: 1px solid #E2E8F0;
+}
+.elev4-mep-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.elev4-mep-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 8px;
+  border-radius: 999px;
+  border: 1px solid #CBD5E1;
+  background: #FFFFFF;
+  font-size: 11px;
+  color: #1E293B;
+}
+.elev4-mep-chip code {
+  font-family: ui-monospace, SFMono-Regular, monospace;
+  font-weight: 700;
+  font-size: 11px;
+  color: #0F172A;
+}
+.elev4-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.elev4-grid-2x2 {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+.elev4-grid-card {
+  padding: 6px;
+  border: 1px solid #CBD5E1;
+  background: #FFFFFF;
+  border-radius: 12px;
+  cursor: pointer;
+  text-align: left;
+}
+.elev4-grid-card:hover {
+  border-color: #2563EB;
+}
+.ex-elevations {
+  margin-top: 20px;
+}
+
+/* Interior Door 4-Style Cards & Window Free Mullion Quick Controls */
+.st8-interior-doors {
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px solid #E2E8F0;
+}
+.st8-door-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+}
+.st8-door-card {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  border: 1px solid #CBD5E1;
+  background: #FFFFFF;
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 0.14s ease, background 0.14s ease;
+}
+.st8-door-card b {
+  font-size: 12px;
+  color: #0F172A;
+}
+.st8-door-card small {
+  font-size: 10.5px;
+  line-height: 1.3;
+}
+.st8-door-card.active {
+  border-color: #2563EB;
+  background: #EFF6FF;
+}
+.st8-door-card.active b {
+  color: #1D4ED8;
+}
+.st8-mullion-quick {
+  margin-bottom: 10px;
+  padding: 9px 10px;
+  border-radius: 10px;
+  background: #F8FAFC;
+  border: 1px solid #E2E8F0;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+.st8-quick-row {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.st8-seg-btns {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+/* Floating 3D Multi-Camera Bookmarks & Keyframe Trajectory HUD */
+.cam-bookmark-hud {
+  position: absolute;
+  left: 14px;
+  right: 14px;
+  bottom: 58px;
+  z-index: 26;
+  max-width: 780px;
+  margin: 0 auto;
+  padding: 10px 12px;
+  border-radius: 14px;
+  background: rgba(255, 255, 255, 0.96);
+  border: 1px solid #CBD5E1;
+  box-shadow: 0 10px 28px rgba(15, 23, 42, 0.14);
+  backdrop-filter: blur(8px);
+}
+.cam-bm-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.cam-bm-title {
+  font-size: 12.5px;
+  font-weight: 700;
+  color: #0F172A;
+}
+.cam-bm-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.cam-bm-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 8px;
+}
+.cam-bm-chip {
+  padding: 4px 10px;
+  border-radius: 999px;
+  border: 1px solid #BFDBFE;
+  background: #EFF6FF;
+  color: #1D4ED8;
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.cam-bm-chip:hover {
+  background: #DBEAFE;
+}
+
+/* Render Studio Bookmark & Batch Render Queue */
+.ai-bookmark-block {
+  border-top: 1px solid #E2E8F0;
+  padding-top: 10px;
+}
+.ai-bookmark-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 8px;
+}
+.ai-bookmark-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 8px;
+}
+.ai-bookmark-chip {
+  display: inline-flex;
+  align-items: center;
+  border-radius: 999px;
+  border: 1px solid #CBD5E1;
+  background: #F8FAFC;
+  overflow: hidden;
+}
+.ai-bookmark-chip.active {
+  border-color: #2563EB;
+  background: #EFF6FF;
+}
+.ai-bookmark-pick {
+  border: 0;
+  background: transparent;
+  padding: 4px 8px;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: #0F172A;
+  cursor: pointer;
+}
+.ai-bookmark-del {
+  border: 0;
+  background: transparent;
+  padding: 4px 7px 4px 2px;
+  font-size: 12px;
+  color: #64748B;
+  cursor: pointer;
+}
+.ai-batch-cta {
+  width: 100%;
+  justify-content: center;
+}
+.ai-batch-status {
+  margin-top: 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.ai-batch-gallery {
+  margin-top: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.ai-batch-thumbs {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+}
+.ai-batch-thumb {
+  border: 1px solid #CBD5E1;
+  border-radius: 8px;
+  padding: 3px;
+  background: #FFFFFF;
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  text-align: left;
+}
+.ai-batch-thumb.active {
+  border-color: #2563EB;
+  box-shadow: 0 0 0 2px rgba(37, 99, 235, 0.2);
+}
+.ai-batch-thumb img {
+  width: 100%;
+  aspect-ratio: 16 / 10;
+  object-fit: cover;
+  border-radius: 5px;
+  display: block;
+}
+.ai-batch-thumb span {
+  font-size: 10.5px;
+  color: #334155;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* 3D WebGL 720° Glowing Floor Hotspot Pills & Floating Material/Budget Cards */
+.pano3d-hotspot-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 12px;
+  border-radius: 999px;
+  border: 1.5px solid #38BDF8;
+  background: rgba(15, 23, 42, 0.86);
+  color: #FFFFFF;
+  font-size: 12px;
+  font-weight: 700;
+  white-space: nowrap;
+  cursor: pointer;
+  box-shadow: 0 6px 18px rgba(14, 165, 233, 0.36);
+}
+.pano3d-hotspot-pill:hover {
+  background: #0284C7;
+}
+.pano3d-hotspot-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #38BDF8;
+  box-shadow: 0 0 8px #38BDF8;
+}
+.pano3d-mat-card {
+  min-width: 148px;
+  max-width: 210px;
+  padding: 7px 10px;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.94);
+  border: 1px solid rgba(15, 23, 42, 0.14);
+  box-shadow: 0 6px 18px rgba(15, 23, 42, 0.16);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  pointer-events: none;
+}
+.pano3d-mat-top {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+.pano3d-mat-swatch {
+  width: 10px;
+  height: 10px;
+  border-radius: 3px;
+  border: 1px solid rgba(15, 23, 42, 0.22);
+}
+.pano3d-mat-badge {
+  font-size: 10px;
+  font-weight: 700;
+  color: #2563EB;
+}
+.pano3d-mat-card b {
+  font-size: 11.5px;
+  color: #0F172A;
+  line-height: 1.25;
+}
+.pano3d-mat-card small {
+  font-size: 10px;
+  color: #475569;
+  line-height: 1.25;
+}
+
+/* PanoramaTour 2D Spherical Material Pins & Share Immersive Mode */
+.pano-ctrl-btn.is-active {
+  background: #EFF6FF;
+  border-color: #2563EB;
+  color: #1D4ED8;
+}
+.pano-mat-pin {
+  position: absolute;
+  transform: translate(-50%, -100%);
+  z-index: 6;
+  display: inline-flex;
+  align-items: flex-start;
+  gap: 6px;
+  padding: 6px 9px;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.94);
+  border: 1px solid rgba(15, 23, 42, 0.15);
+  box-shadow: 0 6px 16px rgba(15, 23, 42, 0.18);
+  max-width: 196px;
+  pointer-events: none;
+}
+.pano-mat-dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  border: 1px solid rgba(15, 23, 42, 0.25);
+  margin-top: 3px;
+  flex: none;
+}
+.pano-mat-body {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+.pano-mat-body small {
+  font-size: 9.5px;
+  font-weight: 700;
+  color: #2563EB;
+}
+.pano-mat-body b {
+  font-size: 11px;
+  color: #0F172A;
+  line-height: 1.25;
+}
+.pano-mat-body span {
+  font-size: 10px;
+  color: #475569;
+}
+.pano-mat-strip {
+  position: absolute;
+  top: 72px;
+  right: 12px;
+  z-index: 6;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  max-width: 225px;
+  pointer-events: none;
+}
+.pano-mat-chip {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 5px 8px;
+  border-radius: 9px;
+  background: rgba(255, 255, 255, 0.92);
+  border: 1px solid rgba(15, 23, 42, 0.12);
+  box-shadow: 0 3px 10px rgba(15, 23, 42, 0.12);
+}
+.pano-mat-chip i {
+  width: 11px;
+  height: 11px;
+  border-radius: 3px;
+  border: 1px solid rgba(15, 23, 42, 0.2);
+  flex: none;
+}
+.pano-mat-chip b {
+  display: block;
+  font-size: 10.5px;
+  color: #0F172A;
+  line-height: 1.2;
+}
+.pano-mat-chip small {
+  display: block;
+  font-size: 9.5px;
+  color: #475569;
+}
+.ex-tour.is-immersive {
+  padding: 14px;
+  border-radius: 16px;
+  border: 1.5px solid #93C5FD;
+  background: #F8FAFC;
+  box-shadow: 0 12px 30px rgba(37, 99, 235, 0.12);
+}
+.ex-tour.is-immersive .pano-viewport {
+  min-height: 480px;
+}
+
+@media (max-width: 640px) {
+  .export {
+    max-width: 100%;
+    overflow-x: clip;
+  }
+  .export table {
+    display: block;
+    max-width: 100%;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+  }
+  .pano-wrap,
+  .pano-viewport {
+    max-width: 100%;
+    overflow: hidden;
+  }
+  .elev4-dir-row {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .elev4-meta-strip,
+  .elev4-grid-2x2,
+  .st8-door-grid {
+    grid-template-columns: 1fr;
+  }
+  .cam-bookmark-hud {
+    left: 8px;
+    right: 8px;
+    bottom: 66px;
+    padding: 8px 10px;
+  }
+  .ex-tour.is-immersive .pano-viewport {
+    min-height: 340px;
+  }
+  .pano-mat-pin {
+    display: none;
+  }
+  .pano-mat-strip {
+    position: static;
+    display: flex;
+    flex-direction: row;
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    max-width: 100%;
+    padding: 8px 10px;
+    gap: 6px;
+    background: rgba(15, 23, 42, 0.96);
+    border-top: 1px solid rgba(255, 255, 255, 0.12);
+    pointer-events: auto;
+  }
+  .pano-mat-chip {
+    flex: 0 0 auto;
+    max-width: 210px;
   }
 }

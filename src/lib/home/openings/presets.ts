@@ -5,13 +5,18 @@ import type { Floorplan, I18n, Room, Units } from "../types";
 import { fmtDims } from "../units";
 import {
   GLASS_SPECS,
+  INTERIOR_DOOR_KINDS,
   OPENING_KINDS,
   PROFILE_SERIES,
+  WINDOW_SASH_MODES,
   type GlassSpec,
+  type InteriorDoorKind,
   type OpeningConfig,
   type OpeningKind,
   type OpeningsSettings,
   type ProfileSeries,
+  type TransomPosition,
+  type WindowSashMode,
 } from "./types";
 
 export const OPENING_KIND_LABEL: Record<OpeningKind, I18n> = {
@@ -21,7 +26,24 @@ export const OPENING_KIND_LABEL: Record<OpeningKind, I18n> = {
   folding_door: tr("Folding partition door", "多扇折叠门", "多扇摺疊門", "折れ戸（パーテーション）"),
   sliding_door: tr("Sliding patio / partition door", "推拉门 / 移门", "趟門 / 推拉門", "引き戸（大開口）"),
   fluted_glass_door: tr("Slim fluted-glass door", "极窄长虹玻璃门", "極窄長虹玻璃門", "スリム枠リブガラス戸"),
+  solid_wood: tr("Flush solid-wood composite door", "极简平板烤漆/实木复合门", "極簡平板烤漆/實木複合門", "フラット木製複合ドア"),
+  invisible: tr("Wall-flush invisible door", "同色墙面隐形门", "同色牆面隱形門", "壁面同化インビジブルドア"),
+  pocket_sliding: tr("Top-rail ultra-slim sliding / folding door", "吊轨极窄推拉 / 联动折叠门", "吊軌極窄推拉 / 聯動摺疊門", "上吊り極細引き戸・折れ戸"),
   balcony_enclosure: tr("Balcony enclosure system", "封阳台整窗系统", "封露台整窗系統", "バルコニー囲いシステム窓"),
+};
+
+export const WINDOW_SASH_MODE_LABEL: Record<WindowSashMode, I18n> = {
+  fixed_floor_glass: tr("Fixed floor-to-ceiling glass", "固定大落地玻璃", "固定大落地玻璃", "FIX大判ガラス"),
+  tilt_turn: tr("Inward tilt & turn", "内开内倒", "內開內倒", "内開き内倒し"),
+  sliding: tr("Dual-track sliding", "推拉开启", "推拉開啟", "引き違い"),
+  bay_corner: tr("Bay corner mullion", "飘窗转角", "飄窗轉角", "出窓コーナー"),
+};
+
+export const TRANSOM_POSITION_LABEL: Record<TransomPosition, I18n> = {
+  none: tr("Full-height glass", "通顶无横梃", "通頂無橫梃", "欄間なし"),
+  top: tr("Upper fixed vent transom", "上部固定气窗", "上部固定氣窗", "上部FIX欄間"),
+  bottom: tr("Lower safety guardrail transom", "下部护栏横梃", "下部護欄橫梃", "下部安全欄間"),
+  both: tr("Top vent + bottom guardrail", "上下双横梃", "上下雙橫梃", "上下欄間付き"),
 };
 
 export const PROFILE_SERIES_LABEL: Record<ProfileSeries, I18n> = {
@@ -40,11 +62,11 @@ export const GLASS_SPEC_LABEL: Record<GlassSpec, I18n> = {
 };
 
 export const FRAME_COLOR_SWATCHES = [
+  { hex: "#1f2022", label: tr("Matte black", "哑光黑", "啞光黑", "マットブラック") },
+  { hex: "#c5a880", label: tr("Champagne gold", "香槟金", "香檳金", "シャンパンゴールド") },
+  { hex: "#f3efe6", label: tr("Cream white broken-bridge Al", "奶白断桥铝", "奶白斷橋鋁", "クリームホワイト断熱アルミ") },
   { hex: "#2d3136", label: tr("Matte charcoal", "氟碳星空灰", "氟碳星空灰", "マットチャコール") },
-  { hex: "#1f2022", label: tr("Anodized black", "极简砂黑", "極簡砂黑", "アルマイトブラック") },
   { hex: "#5a4d41", label: tr("Warm bronze", "深咖古铜", "深啡古銅", "ウォームブロンズ") },
-  { hex: "#d9d4c9", label: tr("Cream champagne", "奶油香槟", "奶油香檳", "クリームシャンパン") },
-  { hex: "#eef0f2", label: tr("Pure white", "雅致象牙白", "雅緻象牙白", "ピュアホワイト") },
 ] as const;
 
 export type OpeningPreset = {
@@ -235,12 +257,134 @@ export const OPENING_PRESETS: OpeningPreset[] = [
   },
 ];
 
+/** Item #170: Dedicated 4-style Interior Door Catalog with real 3D geometry & hardware takeoff. */
+export const INTERIOR_DOOR_PRESETS: OpeningPreset[] = [
+  {
+    id: "interior_solid_wood_door",
+    kind: "solid_wood",
+    label: tr("Flush Solid-Wood Composite Door", "极简平板烤漆 / 实木复合门", "極簡平板烤漆 / 實木複合門", "フラット木製複合ドア"),
+    blurb: tr(
+      "45mm bridge-core solid-wood composite leaf with ultra-slim casing & silent magnetic lock",
+      "45mm 桥洞力学板实木复合门 + 极简门套线 + 磁吸静音锁，卧室隔音标配",
+      "45mm 實木複合門 + 極簡門套線 + 磁吸靜音鎖，睡房隔音標配",
+      "45mm木製複合ドア＋スリム枠＋マグネット静音ロック（寝室標準）",
+    ),
+    roomKinds: ["bedroom", "study", "other"],
+    defaults: {
+      presetId: "interior_solid_wood_door",
+      kind: "solid_wood",
+      profile: "slim_16",
+      glass: "double_clear",
+      widthMm: 880,
+      heightMm: 2150,
+      sillHeightMm: 0,
+      frameColor: "#d9cfc2",
+      mullionCols: 1,
+      transomRow: false,
+      openingSashes: 1,
+      hasScreenMesh: false,
+      cornerPosts: 0,
+      floorLevel: 6,
+      waterproofSealant: false,
+    },
+  },
+  {
+    id: "interior_invisible_door",
+    kind: "invisible",
+    label: tr("Wall-Flush Invisible Door", "同色墙面隐形门", "同色牆面隱形門", "壁面同化インビジブルドア"),
+    blurb: tr(
+      "Frameless trim-free leaf flush with adjacent wall finish, 4mm shadow reveal & concealed 3D hydraulic hinges",
+      "无门套线与墙面同色齐平，3D 呈现 4mm 极简缝隙与三维暗藏液压合页，电视墙/背景墙一体化神器",
+      "無門套線與牆面同色齊平，呈現 4mm 極簡縫隙與暗藏液壓合頁，背景牆一體化必備",
+      "枠なし壁面フラット仕上げ・4mmスリット目地・隠し油圧丁番仕様",
+    ),
+    roomKinds: ["living", "bedroom", "bathroom", "other"],
+    defaults: {
+      presetId: "interior_invisible_door",
+      kind: "invisible",
+      profile: "slim_16",
+      glass: "double_clear",
+      widthMm: 860,
+      heightMm: 2200,
+      sillHeightMm: 0,
+      frameColor: "#ede6da",
+      mullionCols: 1,
+      transomRow: false,
+      openingSashes: 1,
+      hasScreenMesh: false,
+      cornerPosts: 0,
+      floorLevel: 6,
+      waterproofSealant: false,
+    },
+  },
+  {
+    id: "interior_fluted_glass_door",
+    kind: "fluted_glass_door",
+    label: tr("16mm Slim Fluted-Glass Kitchen/Bath Door", "极窄铝框长虹玻璃厨卫门", "極窄鋁框長虹玻璃廚衛門", "16mm極細リブガラス室内戸"),
+    blurb: tr(
+      "16mm ultra-slim matte black or champagne aluminum frame + translucent vertical fluted tempered glass",
+      "16mm 极窄黑/香槟金钛镁铝框 + 超白长虹竖纹双层钢化玻璃，透光不透影、厨卫颜值标配",
+      "16mm 極窄黑/香檳金鋁框 + 超白長虹豎紋雙層鋼化玻璃，透光不透影",
+      "16mm極細ブラック/シャンパン枠＋高透過縦リブ強化ガラス（キッチン・浴室向け）",
+    ),
+    roomKinds: ["kitchen", "bathroom", "laundry"],
+    defaults: {
+      presetId: "interior_fluted_glass_door",
+      kind: "fluted_glass_door",
+      profile: "slim_16",
+      glass: "fluted_tempered",
+      widthMm: 900,
+      heightMm: 2200,
+      sillHeightMm: 0,
+      frameColor: "#1f2022",
+      mullionCols: 1,
+      transomRow: false,
+      openingSashes: 1,
+      hasScreenMesh: false,
+      cornerPosts: 0,
+      floorLevel: 6,
+      waterproofSealant: false,
+    },
+  },
+  {
+    id: "interior_pocket_sliding_door",
+    kind: "pocket_sliding",
+    label: tr("Top-Rail Ultra-Slim Sliding / Linked Folding Door", "吊轨极窄推拉门 / 联动折叠门", "吊軌極窄推拉門 / 聯動摺疊門", "上吊り極細引き戸・連動折れ戸"),
+    blurb: tr(
+      "Floor-track-free heavy-duty top hanging rail with soft-close rollers for wide kitchen or balcony openings",
+      "无地轨顶装吊轨 + 缓冲阻尼滑轮 + 多扇极窄联动，扫地机器人无障碍通行，适合厨房/阳台大洞口",
+      "無地軌頂裝吊軌 + 緩衝滑輪 + 多扇極窄聯動，掃地機械人無障礙通行",
+      "床レールレス上吊り戸＋ソフトクローズ仕様（キッチン・バルコニー大開口向け）",
+    ),
+    roomKinds: ["kitchen", "living", "balcony"],
+    defaults: {
+      presetId: "interior_pocket_sliding_door",
+      kind: "pocket_sliding",
+      profile: "slim_16",
+      glass: "double_clear",
+      widthMm: 1800,
+      heightMm: 2250,
+      sillHeightMm: 0,
+      frameColor: "#1f2022",
+      mullionCols: 3,
+      transomRow: false,
+      openingSashes: 3,
+      hasScreenMesh: false,
+      cornerPosts: 0,
+      floorLevel: 6,
+      waterproofSealant: false,
+    },
+  },
+];
+
+const ALL_OPENING_PRESETS: OpeningPreset[] = [...OPENING_PRESETS, ...INTERIOR_DOOR_PRESETS];
+
 export function findOpeningPreset(id?: string): OpeningPreset {
-  return OPENING_PRESETS.find((p) => p.id === id) ?? OPENING_PRESETS[0];
+  return ALL_OPENING_PRESETS.find((p) => p.id === id) ?? OPENING_PRESETS[0];
 }
 
 export function defaultPresetForOpeningKind(kind: OpeningKind): OpeningPreset {
-  return OPENING_PRESETS.find((p) => p.kind === kind) ?? OPENING_PRESETS[0];
+  return ALL_OPENING_PRESETS.find((p) => p.kind === kind) ?? OPENING_PRESETS[0];
 }
 
 export function formatOpeningDims(cfg: Pick<OpeningConfig, "widthMm" | "heightMm" | "sillHeightMm">, units: Units): string {
@@ -261,8 +405,19 @@ export function createOpeningFromPreset(
 
 const clamp = (n: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, n));
 
+export function isInteriorDoorKind(kind: OpeningKind): kind is InteriorDoorKind {
+  return (INTERIOR_DOOR_KINDS as readonly string[]).includes(kind);
+}
+
 export function isDoorKind(kind: OpeningKind): boolean {
-  return kind === "folding_door" || kind === "sliding_door" || kind === "fluted_glass_door";
+  return (
+    kind === "folding_door" ||
+    kind === "sliding_door" ||
+    kind === "fluted_glass_door" ||
+    kind === "solid_wood" ||
+    kind === "invisible" ||
+    kind === "pocket_sliding"
+  );
 }
 
 export function sanitizeOpening(raw: unknown, index: number, fp?: Floorplan, defaultFloor = 6): OpeningConfig | null {
@@ -321,6 +476,15 @@ export function sanitizeOpening(raw: unknown, index: number, fp?: Floorplan, def
     }
   }
 
+  const transomPosition =
+    r.transomPosition === "top" || r.transomPosition === "bottom" || r.transomPosition === "both"
+      ? r.transomPosition
+      : undefined;
+  const transomRow = typeof r.transomRow === "boolean" ? r.transomRow : Boolean(transomPosition) || Boolean(d.transomRow);
+  const sashMode = WINDOW_SASH_MODES.includes(r.sashMode as WindowSashMode)
+    ? (r.sashMode as WindowSashMode)
+    : undefined;
+
   return {
     id,
     presetId: preset.id,
@@ -335,7 +499,9 @@ export function sanitizeOpening(raw: unknown, index: number, fp?: Floorplan, def
     ...(bayDepthMm !== undefined ? { bayDepthMm } : {}),
     frameColor,
     mullionCols,
-    transomRow: typeof r.transomRow === "boolean" ? r.transomRow : Boolean(d.transomRow),
+    transomRow,
+    ...(transomPosition ? { transomPosition } : {}),
+    ...(sashMode ? { sashMode } : {}),
     openingSashes,
     hasScreenMesh: isDoorKind(kind) ? false : typeof r.hasScreenMesh === "boolean" ? r.hasScreenMesh : d.hasScreenMesh,
     cornerPosts,

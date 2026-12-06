@@ -216,6 +216,7 @@ export type Design = {
   wholeHomeSafety?: import("./wholeHomeChildSafety").WholeHomeSafetyState; // Item #161 Whole-Home Child Safety & Low-VOC Checklist
   airQuality?: import("./airQuality").AirQualitySettings; // Item #161 Post-Completion HCHO/TVOC Per-Room Air Quality Ledger
   construction?: import("./constructionTypes").ConstructionCommandState; // Construction Command Center
+  cameraBookmarks?: import("./cameraPresets").CameraBookmark[]; // Item #170: 3D Multi-Camera Bookmarks & Keyframe Tour Presets
   utilityPoints?: UtilityPoint[];
   access?: Access; // 入户门 / 电梯尺寸（米），用于大件能否进门的检查
   moveIn?: string;

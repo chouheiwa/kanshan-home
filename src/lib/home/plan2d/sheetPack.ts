@@ -34,7 +34,10 @@ import { fmtTileSize } from "../tiling/presets";
 import type { TilingPlan, TilingSettings } from "../tiling/types";
 import { evaluateDemolition } from "../renovation/demolition"; // Stage 11
 import type { RenovationSettings } from "../renovation/types"; // Stage 11
-import type { CatalogItem, Design, Floorplan, I18n, Lang, Placement, Pt, Room, Units, WallClue } from "../types";
+import { buildAllRoomElevations, emitRoomElevationsToDxf, type RoomWallElevation } from "../elevations"; // Item #170
+import type { OpeningsSettings } from "../openings/types"; // Item #170
+import type { SurfaceFinishesState } from "../surfaceBrush"; // Item #170
+import type { CatalogItem, Design, Finishes, Floorplan, I18n, Lang, Placement, Pt, Room, Units, WallClue } from "../types";
 import { fmtArea, fmtDims, fmtRoomLen, unitsOf } from "../units";
 import { computeDimensionChains, computeQuantities } from "./dimensions";
 import { computeWallMitres, fromFloorplan, openingWorldEndpoints, type Plan2DModel } from "./walls";
@@ -121,6 +124,11 @@ export type SheetPackInput = {
   tiling?: TilingSettings;
   cabinets?: CabinetSettings;
   ceilingWall?: CeilingWallSettings; // Stage 5 synergy
+  openings?: OpeningsSettings; // Item #170: 4-way elevation openings & mullions
+  surfaceFinishes?: SurfaceFinishesState; // Item #170: single-wall material codes on elevations
+  finishes?: Finishes;
+  /** Item #170: When true, append dedicated per-room A/B/C/D 4-way wall elevation pages to the PDF pack. */
+  includeRoomElevationPages?: boolean;
   renovation?: RenovationSettings; // Stage 11: Red/Blue demolition & structural overlay on Sheet 01
   levels?: LevelsSettings; // Villa Stage B-2: Multi-floor per-level sheets + 2D stair & void overlays
   themeMeta?: ThemeMetadata;
@@ -210,7 +218,11 @@ type ResolvedPackContext = {
   electricSettings?: Design["electric"];
   utilityPoints?: Design["utilityPoints"];
   cabinets?: CabinetSettings;
+  ceilingWall?: CeilingWallSettings;
   ceilingPlan: CeilingWallPlan | null;
+  openings?: OpeningsSettings;
+  surfaceFinishes?: SurfaceFinishesState;
+  finishes?: Finishes;
   renovation?: RenovationSettings; // Stage 11
   levels?: LevelsSettings; // Villa Stage B-2
   themeMeta?: ThemeMetadata;
@@ -311,7 +323,11 @@ function resolveContext(input: SheetPackInput): ResolvedPackContext {
     electricSettings: input.electricSettings,
     utilityPoints: input.utilityPoints,
     cabinets: input.cabinets,
+    ceilingWall: input.ceilingWall,
     ceilingPlan,
+    openings: input.openings,
+    surfaceFinishes: input.surfaceFinishes,
+    finishes: input.finishes,
     renovation: input.renovation, // Stage 11
     levels: effectiveLevels,
     themeMeta: input.themeMeta,
@@ -2070,6 +2086,86 @@ function drawCabinetFrontElevation(
   drawCenteredText(page, font, `W x D x H: ${dimsText}`, boxX + boxW / 2, boxY + 8, 6.2, COLORS.muted);
 }
 
+/** Draw a single scaled room wall elevation (A/B/C/D) inside a PDF box cell. */
+function drawRoomWallElevationPdfCell(
+  page: PDFPage,
+  elev: RoomWallElevation,
+  boxX: number,
+  boxY: number,
+  boxW: number,
+  boxH: number,
+  font: PDFFont,
+  bold: PDFFont,
+): void {
+  page.drawRectangle({
+    x: boxX,
+    y: boxY,
+    width: boxW,
+    height: boxH,
+    borderColor: COLORS.line,
+    borderWidth: 0.6,
+    color: rgb(1, 1, 1),
+  });
+  const roomEn = toPdfSafeText(elev.roomName.en || elev.roomId);
+  const title = `${elev.dxfTag} - ${roomEn} (${elev.wallFinish.code})`;
+  page.drawText(toPdfSafeText(title).slice(0, 42), { x: boxX + 6, y: boxY + boxH - 11, size: 6.8, font: bold, color: COLORS.accent });
+
+  const padTop = 18;
+  const padBot = 20;
+  const padSide = 22;
+  const sc = Math.min((boxW - padSide * 2) / Math.max(800, elev.lengthMm), (boxH - padTop - padBot) / Math.max(2000, elev.ceilingHeightMm));
+  const wPt = elev.lengthMm * sc;
+  const hPt = elev.ceilingHeightMm * sc;
+  const wx0 = boxX + (boxW - wPt) / 2;
+  const wy0 = boxY + padBot;
+
+  page.drawRectangle({ x: wx0, y: wy0, width: wPt, height: hPt, borderColor: COLORS.ink, borderWidth: 0.9, color: rgb(0.985, 0.98, 0.965) });
+  // Ceiling drop soffit
+  if (elev.ceilingDropMm > 0) {
+    const dropPt = elev.ceilingDropMm * sc;
+    page.drawRectangle({ x: wx0, y: wy0 + hPt - dropPt, width: wPt, height: dropPt, color: rgb(0.90, 0.92, 0.95), borderColor: COLORS.blue, borderWidth: 0.5 });
+  }
+  // Openings with mullions
+  for (const op of elev.openings) {
+    const ox = wx0 + op.s0Mm * sc;
+    const ow = Math.max(4, op.widthMm * sc);
+    const oy = wy0 + op.bottomMm * sc;
+    const oh = Math.max(4, op.heightMm * sc);
+    page.drawRectangle({
+      x: ox,
+      y: oy,
+      width: ow,
+      height: oh,
+      color: op.kind === "window" ? rgb(0.86, 0.94, 0.99) : rgb(0.94, 0.90, 0.84),
+      borderColor: op.kind === "window" ? COLORS.blue : COLORS.ink,
+      borderWidth: 0.7,
+    });
+    for (let c = 1; c < Math.max(1, op.mullionCols); c++) {
+      const mx = ox + (ow * c) / op.mullionCols;
+      page.drawLine({ start: { x: mx, y: oy }, end: { x: mx, y: oy + oh }, thickness: 0.5, color: COLORS.ink });
+    }
+  }
+  // Cabinets
+  for (const cab of elev.cabinets) {
+    const cx = wx0 + cab.s0Mm * sc;
+    const cw = Math.max(4, cab.widthMm * sc);
+    const ch = Math.max(4, cab.heightMm * sc);
+    page.drawRectangle({ x: cx, y: wy0, width: cw, height: ch, color: rgb(0.93, 0.90, 0.85), borderColor: COLORS.ink, borderWidth: 0.7 });
+  }
+  // MEP points + mm leaders
+  for (const pt of elev.mepPoints.slice(0, 8)) {
+    const px = wx0 + pt.sMm * sc;
+    const py = wy0 + pt.heightMm * sc;
+    const c = pt.isPlumbing ? COLORS.blue : COLORS.warn;
+    page.drawLine({ start: { x: px, y: wy0 }, end: { x: px, y: py }, thickness: 0.4, color: c, dashArray: [2, 2] });
+    page.drawCircle({ x: px, y: py, size: 2.2, color: c });
+    page.drawText(`${pt.code}+${pt.heightMm}`, { x: Math.min(wx0 + wPt - 22, px + 3), y: py + 1.5, size: 4.8, font, color: c });
+  }
+
+  const footer = `W=${elev.lengthMm}mm | H=${elev.ceilingHeightMm}mm / Clear ${elev.clearCeilingHeightMm}mm | MEP:${elev.mepPoints.length}`;
+  drawCenteredText(page, font, footer, boxX + boxW / 2, boxY + 8, 5.8, COLORS.muted);
+}
+
 function renderSheet06CabinetsElevations(
   doc: PDFDocument,
   ctx: ResolvedPackContext,
@@ -2119,51 +2215,35 @@ function renderSheet06CabinetsElevations(
       drawCabinetFrontElevation(page, cab, idx, bx, by, cellW, cellH, ctx.units, font, bold);
     });
   } else {
-    // Graceful fallback when no custom cabinets are configured: draw 2 key interior wall elevations (living + master)
-    const keyRooms = [
-      ctx.model.rooms.find((r) => r.kind === "living"),
-      ctx.model.rooms.find((r) => r.kind === "bedroom"),
-    ].filter((r): r is NonNullable<typeof r> => Boolean(r));
-    const shownRooms = keyRooms.length ? keyRooms : ctx.model.rooms.slice(0, 2);
-    const cols = Math.max(1, shownRooms.length);
-    const cellW = (vpW - 14 - (cols - 1) * 6) / cols;
-    const cellH = elevH - 10;
-    shownRooms.forEach((room, idx) => {
-      const bx = vpX + 7 + idx * (cellW + 6);
-      const by = vpY + 6;
-      page.drawRectangle({ x: bx, y: by, width: cellW, height: cellH, borderColor: COLORS.line, borderWidth: 0.6, color: rgb(1, 1, 1) });
-      page.drawText(`E${idx + 1}: ${pdfRoomName(room, ctx.lang)} Key Wall Elevation`, { x: bx + 6, y: by + cellH - 12, size: 7.2, font: bold, color: COLORS.accent });
-
-      // Compute longest edge length of room for schematic elevation
-      let wallLen = 3.2;
-      for (let i = 0; i < room.polygon.length; i++) {
-        const a = room.polygon[i];
-        const b = room.polygon[(i + 1) % room.polygon.length];
-        wallLen = Math.max(wallLen, Math.hypot(b.x - a.x, b.z - a.z));
-      }
-      const sc = Math.min((cellW - 36) / wallLen, (cellH - 48) / ctx.ceilingH);
-      const wPt = wallLen * sc;
-      const hPt = ctx.ceilingH * sc;
-      const wx0 = bx + (cellW - wPt) / 2;
-      const wy0 = by + 22;
-
-      page.drawRectangle({ x: wx0, y: wy0, width: wPt, height: hPt, borderColor: COLORS.ink, borderWidth: 1, color: rgb(0.98, 0.975, 0.96) });
-      // Skirting band (80mm) & soffit band (140mm)
-      page.drawLine({ start: { x: wx0, y: wy0 + 0.08 * sc }, end: { x: wx0 + wPt, y: wy0 + 0.08 * sc }, thickness: 0.5, color: COLORS.muted });
-      page.drawLine({ start: { x: wx0, y: wy0 + hPt - 0.14 * sc }, end: { x: wx0 + wPt, y: wy0 + hPt - 0.14 * sc }, thickness: 0.6, color: COLORS.gold, dashArray: [3, 2] });
-      // Standard outlet / switch datum lines (0.3m & 1.3m)
-      page.drawLine({ start: { x: wx0, y: wy0 + 0.3 * sc }, end: { x: wx0 + wPt, y: wy0 + 0.3 * sc }, thickness: 0.4, color: COLORS.warn, dashArray: [2, 3] });
-      page.drawLine({ start: { x: wx0, y: wy0 + 1.3 * sc }, end: { x: wx0 + wPt, y: wy0 + 1.3 * sc }, thickness: 0.4, color: COLORS.accent, dashArray: [2, 3] });
-      drawCenteredText(
-        page,
-        font,
-        `Wall ${toPdfSafeText(fmtRoomLen(wallLen, ctx.units))} x H ${toPdfSafeText(fmtRoomLen(ctx.ceilingH, ctx.units))} | Sockets +300mm / Switches +1300mm`,
-        bx + cellW / 2,
-        by + 10,
-        6,
-        COLORS.muted,
-      );
+    // Draw real 4-way A/B/C/D elevations for primary room when no custom cabinets are configured
+    const primaryRoom = ctx.model.rooms.find((r) => r.kind === "living") ?? ctx.model.rooms[0];
+    const allElevs = buildAllRoomElevations({
+      fp: ctx.fp,
+      placements: ctx.placements,
+      lookup: ctx.lookup,
+      finishes: ctx.finishes,
+      surfaceFinishes: ctx.surfaceFinishes,
+      ceilingWall: ctx.ceilingWall,
+      cabinets: ctx.cabinets,
+      openings: ctx.openings,
+      elecPlan: ctx.electrical,
+      plumbPlan: ctx.plumbing,
+      ceilingH: ctx.ceilingH,
     });
+    const roomElev = allElevs.find((e) => e.roomId === primaryRoom?.id) ?? allElevs[0];
+    if (roomElev) {
+      const cols = 2;
+      const rows = 2;
+      const cellW = (vpW - 14 - 6) / cols;
+      const cellH = (elevH - 10 - 6) / rows;
+      roomElev.ordered.forEach((elev, idx) => {
+        const col = idx % 2;
+        const row = Math.floor(idx / 2);
+        const bx = vpX + 7 + col * (cellW + 6);
+        const by = vpY + elevH - 4 - (row + 1) * cellH - row * 6;
+        drawRoomWallElevationPdfCell(page, elev, bx, by, cellW, cellH, font, bold);
+      });
+    }
   }
 
   // Sidebar: Custom Cabinet / Wall Elevation Schedule
@@ -2245,6 +2325,9 @@ export async function exportConstructionPackPdf(input: SheetPackInput): Promise<
     renderSheet04CeilingLighting(doc, ctx, pageSize, font, bold);
     renderSheet05Mep(doc, ctx, pageSize, font, bold);
     renderSheet06CabinetsElevations(doc, ctx, pageSize, font, bold);
+    if (input.includeRoomElevationPages) {
+      appendRoomElevationPages(doc, ctx, pageSize, font, bold);
+    }
     return doc.save();
   }
 
@@ -2346,6 +2429,132 @@ export async function exportConstructionPackPdf(input: SheetPackInput): Promise<
   }
 
   renderSheet06CabinetsElevations(doc, ctx, pageSize, font, bold, fixedMeta("cabinets_elevations"));
+
+  if (input.includeRoomElevationPages) {
+    appendRoomElevationPages(doc, ctx, pageSize, font, bold);
+  }
+
+  return doc.save();
+}
+
+function appendRoomElevationPages(
+  doc: PDFDocument,
+  ctx: ResolvedPackContext,
+  pageSize: "A4" | "A3",
+  font: PDFFont,
+  bold: PDFFont,
+): void {
+  const roomElevs = buildAllRoomElevations({
+    fp: ctx.fp,
+    placements: ctx.placements,
+    lookup: ctx.lookup,
+    finishes: ctx.finishes,
+    surfaceFinishes: ctx.surfaceFinishes,
+    ceilingWall: ctx.ceilingWall,
+    cabinets: ctx.cabinets,
+    openings: ctx.openings,
+    elecPlan: ctx.electrical,
+    plumbPlan: ctx.plumbing,
+    ceilingH: ctx.ceilingH,
+  });
+  for (let ri = 0; ri < roomElevs.length; ri++) {
+    const re = roomElevs[ri];
+    const roomEn = toPdfSafeText(re.roomName.en || re.roomId);
+    const elevMeta: SheetMeta = {
+      index: 7 + ri,
+      sheetNo: `EL-${String(ri + 1).padStart(2, "0")}`,
+      code: `EL-${String(ri + 1).padStart(2, "0")}`,
+      id: "cabinets_elevations",
+      title: tr(`${roomEn} 4-Way Elevations`, `${re.roomName["zh-Hans"]} 四向立面图`, `${re.roomName["zh-Hant"]} 四向立面圖`, `${re.roomName.ja} 4方向立面図`),
+      pdfTitle: `ELEVATION SHEET EL-${String(ri + 1).padStart(2, "0")} - ${roomEn.toUpperCase()} (A-NORTH / B-SOUTH / C-EAST / D-WEST)`,
+    };
+    const frame = setupSheetFrame(doc, elevMeta, ctx, pageSize, font, bold);
+    const { page, sideX, headerY, vpX, vpY, vpW, vpH } = frame;
+    const cellW = (vpW - 18) / 2;
+    const cellH = (vpH - 18) / 2;
+    re.ordered.forEach((elev, idx) => {
+      const col = idx % 2;
+      const row = Math.floor(idx / 2);
+      const bx = vpX + 6 + col * (cellW + 6);
+      const by = vpY + vpH - 6 - (row + 1) * cellH - row * 6;
+      drawRoomWallElevationPdfCell(page, elev, bx, by, cellW, cellH, font, bold);
+    });
+    let y = headerY - 14;
+    page.drawText(`ROOM: ${roomEn}`, { x: sideX, y, size: 8, font: bold, color: COLORS.ink });
+    y -= 13;
+    for (const elev of re.ordered) {
+      page.drawText(`${elev.dxfTag}: ${elev.lengthMm}x${elev.ceilingHeightMm}mm`, { x: sideX, y, size: 6.8, font: bold, color: COLORS.accent });
+      y -= 9.5;
+      page.drawText(`  Clear: ${elev.clearCeilingHeightMm}mm | ${elev.wallFinish.code}`, { x: sideX, y, size: 6.2, font, color: COLORS.muted });
+      y -= 9;
+      page.drawText(`  Openings: ${elev.openings.length} | Cab: ${elev.cabinets.length} | MEP: ${elev.mepPoints.length}`, { x: sideX, y, size: 6.2, font, color: COLORS.ink });
+      y -= 11;
+    }
+  }
+}
+
+/** Item #170: Standalone multi-page Room 4-Way Wall Elevation (A/B/C/D) PDF exporter. */
+export async function exportRoomElevationsPdf(input: SheetPackInput): Promise<Uint8Array> {
+  const ctx = resolveContext(input);
+  const pageSize = input.pageSize ?? "A4";
+  const doc = await PDFDocument.create();
+  doc.setTitle(`${ctx.projectName} - Room 4-Way Wall Elevations (A/B/C/D)`);
+  doc.setCreator("Kanshan Home Engineering");
+  const font = await doc.embedFont(StandardFonts.Helvetica);
+  const bold = await doc.embedFont(StandardFonts.HelveticaBold);
+
+  const roomElevs = buildAllRoomElevations({
+    fp: ctx.fp,
+    placements: ctx.placements,
+    lookup: ctx.lookup,
+    finishes: ctx.finishes,
+    surfaceFinishes: ctx.surfaceFinishes,
+    ceilingWall: ctx.ceilingWall,
+    cabinets: ctx.cabinets,
+    openings: ctx.openings,
+    elecPlan: ctx.electrical,
+    plumbPlan: ctx.plumbing,
+    ceilingH: ctx.ceilingH,
+  });
+
+  for (let ri = 0; ri < roomElevs.length; ri++) {
+    const re = roomElevs[ri];
+    const roomEn = toPdfSafeText(re.roomName.en || re.roomId);
+    const elevMeta: SheetMeta = {
+      index: ri + 1,
+      sheetNo: `${String(ri + 1).padStart(2, "0")}/${String(roomElevs.length).padStart(2, "0")}`,
+      code: `EL-${String(ri + 1).padStart(2, "0")}`,
+      id: "cabinets_elevations",
+      title: tr(`${roomEn} 4-Way Elevations`, `${re.roomName["zh-Hans"]} 四向立面图`, `${re.roomName["zh-Hant"]} 四向立面圖`, `${re.roomName.ja} 4方向立面図`),
+      pdfTitle: `ELEVATION ${String(ri + 1).padStart(2, "0")}/${String(roomElevs.length).padStart(2, "0")} - ${roomEn.toUpperCase()} (A/B/C/D)`,
+    };
+    const frame = setupSheetFrame(doc, elevMeta, ctx, pageSize, font, bold);
+    const { page, sideX, headerY, vpX, vpY, vpW, vpH } = frame;
+    const cellW = (vpW - 18) / 2;
+    const cellH = (vpH - 18) / 2;
+    re.ordered.forEach((elev, idx) => {
+      const col = idx % 2;
+      const row = Math.floor(idx / 2);
+      const bx = vpX + 6 + col * (cellW + 6);
+      const by = vpY + vpH - 6 - (row + 1) * cellH - row * 6;
+      drawRoomWallElevationPdfCell(page, elev, bx, by, cellW, cellH, font, bold);
+    });
+    let y = headerY - 14;
+    page.drawText(`ROOM: ${roomEn} (${re.areaM2} m2)`, { x: sideX, y, size: 7.8, font: bold, color: COLORS.ink });
+    y -= 13;
+    for (const elev of re.ordered) {
+      page.drawText(`${elev.dxfTag}: W=${elev.lengthMm} H=${elev.ceilingHeightMm}mm`, { x: sideX, y, size: 6.6, font: bold, color: COLORS.accent });
+      y -= 9;
+      page.drawText(`  Clear: ${elev.clearCeilingHeightMm}mm | ${elev.wallFinish.code}`, { x: sideX, y, size: 6.1, font, color: COLORS.muted });
+      y -= 9;
+      const mepSummary = elev.mepPoints.slice(0, 4).map((p) => `${p.code}:${p.heightMm}`).join(" ");
+      if (mepSummary) {
+        page.drawText(`  MEP(mm): ${mepSummary}`.slice(0, 36), { x: sideX, y, size: 5.8, font, color: COLORS.warn });
+        y -= 9;
+      }
+      y -= 3;
+    }
+  }
 
   return doc.save();
 }
@@ -2881,6 +3090,27 @@ export function exportConstructionPackDxf(input: SheetPackInput): string {
     );
     dxf.text("A-ELEV", { x: elevX, z: elevBaseZ - 0.18 }, 0.12, `E1 KEY WALL ELEVATION H=${ctx.ceilingH.toFixed(2)}m`);
   }
+
+  // Item #170: Per-Room 4-Way Wall Elevations (A-North / B-South / C-East / D-West) on A-ELEV & A-DIM
+  const packRoomElevs = buildAllRoomElevations({
+    fp: ctx.fp,
+    placements: ctx.placements,
+    lookup: ctx.lookup,
+    finishes: ctx.finishes,
+    surfaceFinishes: ctx.surfaceFinishes,
+    ceilingWall: ctx.ceilingWall,
+    cabinets: ctx.cabinets,
+    openings: ctx.openings,
+    elecPlan: ctx.electrical,
+    plumbPlan: ctx.plumbing,
+    ceilingH: ctx.ceilingH,
+  });
+  const elevDxfBounds = emitRoomElevationsToDxf(packRoomElevs, dxf, {
+    originX: ctx.fp.bounds.minX,
+    originZ: elevBaseZ + ctx.ceilingH + 1.4,
+    maxRooms: 6,
+  });
+  maxPackX = Math.max(maxPackX, elevDxfBounds.maxX);
 
   // Title Block & 6-Sheet Index (A-TITLE)
   dxf.text(

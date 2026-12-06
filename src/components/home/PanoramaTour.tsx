@@ -6,12 +6,15 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } fro
 import { buildWallOpenings, WALL_H } from "@/lib/home/geometry";
 import { tr } from "@/lib/home/electric/labels";
 import {
+  buildRoomMaterialAnnotations,
   buildTourGraph,
   getTourLightingPalette,
   normDeg,
   projectHotspotToViewport,
   type TourLightingMode,
 } from "@/lib/home/tour";
+import type { CabinetSettings } from "@/lib/home/cabinet/types";
+import type { SurfaceFinishesState } from "@/lib/home/surfaceBrush";
 import type { ThemeMetadata } from "@/lib/home/themes/types";
 import type { TilingSettings } from "@/lib/home/tiling/types";
 import type { CatalogItem, Finishes, Floorplan, I18n, Lang, Placement, Pt, Units } from "@/lib/home/types";
@@ -22,7 +25,9 @@ export type PanoramaTourProps = {
   placements?: Placement[];
   catalog?: CatalogItem[] | Map<string, CatalogItem>;
   finishes?: Finishes;
+  surfaceFinishes?: SurfaceFinishesState;
   tiling?: TilingSettings;
+  cabinets?: CabinetSettings;
   themeMeta?: ThemeMetadata;
   lang: Lang;
   units: Units;
@@ -30,21 +35,23 @@ export type PanoramaTourProps = {
   initialRoomId?: string;
   onRoomChange?: (roomId: string) => void;
   compact?: boolean;
+  initialShowAnnotations?: boolean;
   extraControls?: ReactNode;
   onFullscreen?: () => void;
 };
 
 const L = {
   dragHint: tr(
-    "Drag to look 720° · Click doorway beacons to walk between rooms",
-    "拖拽 720° 环视 · 点击门洞热点漫游切换房间",
-    "拖曳 720° 環視 · 點擊門洞熱點漫遊切換房間",
-    "ドラッグで720°見渡し・ドアのホットスポットで部屋移動",
+    "Drag to look 720° · Click glowing floor rings to walk between rooms",
+    "拖拽 720° 环视 · 点击地面发光热点穿梭房间",
+    "拖曳 720° 環視 · 點擊地面發光熱點穿梭房間",
+    "ドラッグで720°見渡し・床のホットスポットで部屋移動",
   ),
   day: tr("Daylight", "日光白天", "日光白天", "昼光"),
   evening: tr("Evening", "温馨夜晚", "溫馨夜晚", "夜間照明"),
+  annotations: tr("Material Tags", "材质与预算标注", "材質與預算標註", "素材・予算タグ"),
   minimap: tr("Minimap radar", "小地图视锥", "小地圖視錐", "ミニマップ"),
-  enter: tr("Walk to", "进入", "進入", "移動："),
+  enter: tr("Go to", "前往", "前往", "移動："),
   fullscreen: tr("Fullscreen", "全屏", "全螢幕", "全画面"),
   resetView: tr("Reset view", "回正视角", "重設視角", "視点リセット"),
   noHotspots: tr("Single room view", "单房间环视", "單房間環視", "単一ルーム表示"),
@@ -177,7 +184,9 @@ export function PanoramaTour({
   placements = [],
   catalog,
   finishes,
+  surfaceFinishes,
   tiling,
+  cabinets,
   themeMeta,
   lang,
   units,
@@ -185,6 +194,7 @@ export function PanoramaTour({
   initialRoomId,
   onRoomChange,
   compact = false,
+  initialShowAnnotations = true,
   extraControls,
   onFullscreen,
 }: PanoramaTourProps) {
@@ -196,7 +206,7 @@ export function PanoramaTour({
     return catalog instanceof Map ? catalog : new Map(catalog.map((c) => [c.id, c]));
   }, [catalog]);
 
-  const graph = useMemo(() => buildTourGraph(fp, { placements }), [fp, placements]);
+  const graph = useMemo(() => buildTourGraph(fp, { placements, eyeHeightM: 1.62 }), [fp, placements]);
   const wallOpenings = useMemo(() => buildWallOpenings(fp, WALL_H), [fp]);
 
   const [roomId, setRoomId] = useState<string>(() =>
@@ -206,6 +216,7 @@ export function PanoramaTour({
   const [pitchDeg, setPitchDeg] = useState<number>(-4);
   const [fovDeg, setFovDeg] = useState<number>(78);
   const [lightingMode, setLightingMode] = useState<TourLightingMode>("day");
+  const [showAnnotations, setShowAnnotations] = useState<boolean>(initialShowAnnotations);
   const [transitioning, setTransitioning] = useState(false);
 
   // Sync external initialRoomId changes cleanly
@@ -219,6 +230,23 @@ export function PanoramaTour({
 
   const activeNode = graph.nodeById[roomId] ?? graph.nodes[0];
   const palette = useMemo(() => getTourLightingPalette(lightingMode, themeMeta), [lightingMode, themeMeta]);
+  const roomAnnotations = useMemo(
+    () =>
+      activeNode
+        ? buildRoomMaterialAnnotations({
+            fp,
+            roomId: activeNode.roomId,
+            placements,
+            catalog: catalogMap,
+            finishes,
+            surfaceFinishes,
+            tiling,
+            cabinets,
+            eyeHeightM: activeNode.eyeHeightM,
+          })
+        : [],
+    [activeNode, fp, placements, catalogMap, finishes, surfaceFinishes, tiling, cabinets],
+  );
 
   const teleportToRoom = useCallback(
     (nextRoomId: string, arrivalYaw?: number) => {
@@ -476,7 +504,23 @@ export function PanoramaTour({
     drawables.sort((a, b) => b.depth - a.depth);
     for (const d of drawables) d.draw();
 
-    // 6. Ceiling lamp glow halo (especially atmospheric in evening mode)
+    // 6. Glowing ground-plane hotspot rings projected on y = 0.02m toward each adjacent room
+    for (const hs of activeNode.hotspots) {
+      const vx = activeNode.center.x - hs.doorAt.x;
+      const vz = activeNode.center.z - hs.doorAt.z;
+      const vLen = Math.hypot(vx, vz) || 1;
+      const pull = Math.min(0.45, vLen * 0.28);
+      const rx = hs.doorAt.x + (vx / vLen) * pull;
+      const rz = hs.doorAt.z + (vz / vLen) * pull;
+      const ringPts: Vec3[] = [];
+      for (let i = 0; i < 16; i++) {
+        const a = (i / 16) * Math.PI * 2;
+        ringPts.push({ x: rx + Math.cos(a) * 0.28, y: 0.02, z: rz + Math.sin(a) * 0.28 });
+      }
+      drawCanvasPoly(ctx, cam.projectPoly(ringPts), "rgba(56, 189, 248, 0.34)", "#38BDF8", 2.4);
+    }
+
+    // 7. Ceiling lamp glow halo (especially atmospheric in evening mode)
     const lampPt = cam.projectPoly([
       { x: activeNode.center.x - 0.18, y: WALL_H - 0.04, z: activeNode.center.z - 0.18 },
       { x: activeNode.center.x + 0.18, y: WALL_H - 0.04, z: activeNode.center.z - 0.18 },
@@ -535,6 +579,15 @@ export function PanoramaTour({
     }))
     .filter((item) => item.proj.visible);
 
+  const visibleAnnotations = showAnnotations
+    ? roomAnnotations
+        .map((ann) => ({
+          ann,
+          proj: projectHotspotToViewport(ann.azimuthDeg, ann.pitchDeg, yawDeg, pitchDeg, fovDeg),
+        }))
+        .filter((item) => item.proj.visible)
+    : [];
+
   return (
     <div
       ref={containerRef}
@@ -574,6 +627,15 @@ export function PanoramaTour({
               🌙 {L.evening[lang]}
             </button>
           </div>
+          <button
+            type="button"
+            className={`pano-ctrl-btn${showAnnotations ? " is-active" : ""}`}
+            aria-pressed={showAnnotations}
+            data-testid="tour-annotations-toggle"
+            onClick={() => setShowAnnotations((v) => !v)}
+          >
+            🏷 {L.annotations[lang]}
+          </button>
           <button
             type="button"
             className="pano-ctrl-btn"
@@ -638,9 +700,26 @@ export function PanoramaTour({
           >
             <span className="pano-hotspot-ring" aria-hidden="true" />
             <span className="pano-hotspot-label">
-              {L.enter[lang]} {hs.toRoomName[lang]} · {fmtRoomLen(hs.distanceM, units)}
+              → {L.enter[lang]} {hs.toRoomName[lang]} · {fmtRoomLen(hs.distanceM, units)}
             </span>
           </button>
+        ))}
+
+        {/* Item #170: Floating Material & Budget Annotation Cards projected in 720° view */}
+        {visibleAnnotations.map(({ ann, proj }) => (
+          <div
+            key={ann.id}
+            className="pano-mat-pin"
+            style={{ left: `${proj.xPct}%`, top: `${proj.yPct}%` }}
+            data-testid={`tour-annotation-${ann.category}`}
+          >
+            <span className="pano-mat-dot" style={{ background: ann.swatchHex }} />
+            <div className="pano-mat-body">
+              <small>{ann.badge[lang]}</small>
+              <b>{ann.title[lang]}</b>
+              <span>{ann.spec[lang]}</span>
+            </div>
+          </div>
         ))}
 
         {/* Quick-step adjacent room bar when user isn't facing a doorway */}
@@ -695,6 +774,21 @@ export function PanoramaTour({
           </svg>
         </div>
       </div>
+
+      {/* Compact room material cards strip (floating top-right on desktop, docked strip below viewport on mobile) */}
+      {showAnnotations && roomAnnotations.length > 0 && (
+        <div className="pano-mat-strip" data-testid="tour-annotations-strip">
+          {roomAnnotations.slice(0, 3).map((ann) => (
+            <div key={ann.id} className="pano-mat-chip">
+              <i style={{ background: ann.swatchHex }} />
+              <div>
+                <b>{ann.title[lang]}</b>
+                <small>{ann.spec[lang]}</small>
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
     </div>
   );
 }

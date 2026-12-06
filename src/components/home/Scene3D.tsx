@@ -2,7 +2,7 @@
 
 import { memo, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Canvas, useFrame, useThree } from "@react-three/fiber";
-import { Environment, OrbitControls, RoundedBox, useGLTF } from "@react-three/drei";
+import { Environment, Html, OrbitControls, RoundedBox, useGLTF } from "@react-three/drei";
 import type { ComponentRef } from "react";
 import { EffectComposer, N8AO, SMAA, ToneMapping, Vignette } from "@react-three/postprocessing";
 import { ToneMappingMode } from "postprocessing";
@@ -111,10 +111,17 @@ import {
   type WalkTelemetry,
 } from "./FirstPersonController";
 import { computeInteriorPhotoCamera, hasMeaningfulPixels } from "@/lib/home/aiRender";
+import { buildRoomMaterialAnnotations, buildTourGraph } from "@/lib/home/tour"; // Item #170: 3D 720° hotspots & material tags
+
+export type LiveCameraPose = {
+  pos: [number, number, number];
+  target: [number, number, number];
+  fov: number;
+};
 
 export type RoomSnapshotCaptureFn = (
   roomId?: string,
-  opts?: { width?: number; height?: number },
+  opts?: { width?: number; height?: number; customCamera?: { pos: [number, number, number]; target: [number, number, number]; fov?: number } },
 ) => string | null;
 
 const WALL_T = 0.12;
@@ -124,6 +131,9 @@ export type CameraFocusTarget = {
   x: number;
   y?: number;
   z: number;
+  /** Item #170: Optional exact camera position for bookmark / wall-elevation head-on fly-to. */
+  fromPos?: [number, number, number];
+  fov?: number;
   distance?: number;
   label?: string;
   color?: string;
@@ -242,6 +252,12 @@ type Props = {
   onSelectLight?: (id: string | null) => void;
   freeLightPlaceActive?: boolean;
   onPlaceLightAt?: (roomId: string, pt: Pt) => void;
+  // Item #170: Multi-Camera Bookmark readback, live Keyframe Trajectory playback, WebGL canvas ref, and 720° 3D hotspots + material tags
+  cameraReadRef?: React.MutableRefObject<(() => LiveCameraPose | null) | null>;
+  webglCanvasRef?: React.MutableRefObject<HTMLCanvasElement | null>;
+  trajectoryPose?: { pos: [number, number, number]; target: [number, number, number]; fov?: number } | null;
+  onSelectPanoramaRoom?: (roomId: string) => void;
+  showTourAnnotations?: boolean;
 };
 
 type BuildAnimRuntime = {
@@ -521,7 +537,7 @@ function Scene3DInner(props: Props) {
       return [[{ x: minX, z: minZ }, { x: maxX, z: minZ }, { x: maxX, z: maxZ }, { x: minX, z: maxZ }]];
     });
     const cam = photoCamera(panoramaRoom, activePl, activeFp.rooms.map((room) => room.polygon), furniture, furniture, activeFp.doors);
-    return { ...cam, pos: [cam.pos[0], 1.55, cam.pos[2]] as const };
+    return { ...cam, pos: [cam.pos[0], 1.62, cam.pos[2]] as const };
   }, [catalog, activeRendered, panoramaRoom]);
   /** Interior eye-level view: true for 720° panorama, First-Person Walk, and AI Render interior capture (full ceilings + opaque walls). */
   const eye = Boolean(panoEye || isWalk || props.photoCaptureMode);
@@ -562,7 +578,7 @@ function Scene3DInner(props: Props) {
         props.onSelectPlacement?.(null);
       }}
     >
-      <DemandSync trigger={[fp, placements, finishes, props.surfaceFinishes, props.brushMode, props.activeBrushTarget, props.measureActive, props.measureLines, liveDragPos, props.tiling, props.cabinets, props.cabinetDoorsOpen, props.ceilingWall, props.lighting, props.selectedLightId, props.freeLightPlaceActive, props.openings, props.levels, props.renovation, props.customAssets, props.selection, props.north, top, props.cutaway, props.highlight, props.xray, props.mepRawXray, props.mepPowerStyle, props.mepShowHeightRuler, props.selectedMepPointId, props.showHvacOverlay, props.mep, props.mepVisibleSystems, props.highlightedCircuitId, props.highlightedRunId, wallH, props.focusRooms, panoramaRoom, isWalk, props.photoCaptureMode, props.walkSpawnRequest, orbiting, dragging, viewMode, activeLevelIndex, props.demoActive, props.demoStepKey, props.demoAnimation, props.fengshui, props.showFengshuiOverlay, props.activeFengshuiFindingId, props.showWifiHeatmap, props.cameraFocus, props.selectedPlacementId, props.furnitureFit, props.kidsRoomVisual, props.showWholeHomeSafetyBeacons, props.activeWholeHomeSafetyId, props.showAirQualityOverlay, props.airQualitySummary, props.activeAirRoomId, props.buildAnimSeq, props.buildAnimSkipSeq]} />
+      <DemandSync trigger={[fp, placements, finishes, props.surfaceFinishes, props.brushMode, props.activeBrushTarget, props.measureActive, props.measureLines, liveDragPos, props.tiling, props.cabinets, props.cabinetDoorsOpen, props.ceilingWall, props.lighting, props.selectedLightId, props.freeLightPlaceActive, props.openings, props.levels, props.renovation, props.customAssets, props.selection, props.north, top, props.cutaway, props.highlight, props.xray, props.mepRawXray, props.mepPowerStyle, props.mepShowHeightRuler, props.selectedMepPointId, props.showHvacOverlay, props.mep, props.mepVisibleSystems, props.highlightedCircuitId, props.highlightedRunId, wallH, props.focusRooms, panoramaRoom, props.showTourAnnotations, props.trajectoryPose, isWalk, props.photoCaptureMode, props.walkSpawnRequest, orbiting, dragging, viewMode, activeLevelIndex, props.demoActive, props.demoStepKey, props.demoAnimation, props.fengshui, props.showFengshuiOverlay, props.activeFengshuiFindingId, props.showWifiHeatmap, props.cameraFocus, props.selectedPlacementId, props.furnitureFit, props.kidsRoomVisual, props.showWholeHomeSafetyBeacons, props.activeWholeHomeSafetyId, props.showAirQualityOverlay, props.airQualitySummary, props.activeAirRoomId, props.buildAnimSeq, props.buildAnimSkipSeq]} />
       <FloorplanBuildDriver
         buildAnimRef={buildAnimRef}
         buildAnimSeq={props.buildAnimSeq ?? 0}
@@ -575,6 +591,7 @@ function Scene3DInner(props: Props) {
       />
       <RoomSnapshotBridge
         captureRef={props.captureRef}
+        webglCanvasRef={props.webglCanvasRef}
         floorplan={activeRendered.fp}
         placements={activeRendered.placements}
         catalog={catalog}
@@ -975,9 +992,28 @@ function Scene3DInner(props: Props) {
             levels={props.levels}
             floorplan={fp}
             household={props.household}
+            wallColor={finishes?.wallColor}
+            surfaceFinishes={props.surfaceFinishes}
             sceneManagesLevels
           />
         </XrayGhostWrapper>
+        {/* Item #170: 720° 3D Glowing Floor Room-Switch Hotspot Rings & Floating Material/Budget Cards */}
+        {panoramaRoom && (
+          <PanoramaHotspots3D
+            floorplan={activeRendered.fp}
+            room={panoramaRoom}
+            placements={activeRendered.placements}
+            catalog={catalog}
+            finishes={finishes}
+            surfaceFinishes={props.surfaceFinishes}
+            tiling={props.tiling}
+            cabinets={activeRendered.cabinets}
+            lang={props.lang}
+            labels={labels}
+            showAnnotations={Boolean(props.showTourAnnotations)}
+            onSelectRoom={props.onSelectPanoramaRoom}
+          />
+        )}
       </MepGhostContext.Provider>
         );
       })()}
@@ -1040,6 +1076,8 @@ function Scene3DInner(props: Props) {
             buildAnimRef={buildAnimRef}
             buildAnimSeq={props.buildAnimSeq ?? 0}
             buildAnimSkipSeq={props.buildAnimSkipSeq ?? 0}
+            cameraReadRef={props.cameraReadRef}
+            trajectoryPose={props.trajectoryPose ?? null}
           />
         )}
 
@@ -1195,6 +1233,7 @@ function DemandSync({ trigger }: { trigger: unknown[] }) {
  */
 function RoomSnapshotBridge({
   captureRef,
+  webglCanvasRef,
   floorplan,
   placements,
   catalog,
@@ -1202,6 +1241,7 @@ function RoomSnapshotBridge({
   wallH,
 }: {
   captureRef?: React.MutableRefObject<RoomSnapshotCaptureFn | null>;
+  webglCanvasRef?: React.MutableRefObject<HTMLCanvasElement | null>;
   floorplan: Floorplan;
   placements: Placement[];
   catalog: Map<string, CatalogItem>;
@@ -1211,6 +1251,14 @@ function RoomSnapshotBridge({
   const { gl, scene, camera, invalidate } = useThree();
   const stateRef = useRef({ floorplan, placements, catalog, levelOffsetY, wallH });
   stateRef.current = { floorplan, placements, catalog, levelOffsetY, wallH };
+
+  useEffect(() => {
+    if (!webglCanvasRef) return;
+    webglCanvasRef.current = gl.domElement;
+    return () => {
+      if (webglCanvasRef.current === gl.domElement) webglCanvasRef.current = null;
+    };
+  }, [webglCanvasRef, gl]);
 
   useEffect(() => {
     if (!captureRef) return;
@@ -1223,22 +1271,28 @@ function RoomSnapshotBridge({
         const targetH = Math.min(832, Math.max(200, Math.round(opts?.height ?? 800)));
 
         const cur = stateRef.current;
-        const camSpec = computeInteriorPhotoCamera({
-          floorplan: cur.floorplan,
-          roomId,
-          placements: cur.placements,
-          catalog: cur.catalog,
-          levelOffsetY: cur.levelOffsetY,
-          ceilingH: cur.wallH,
-        });
+        const customCam = opts?.customCamera;
+        const camSpec = customCam
+          ? null
+          : computeInteriorPhotoCamera({
+              floorplan: cur.floorplan,
+              roomId,
+              placements: cur.placements,
+              catalog: cur.catalog,
+              levelOffsetY: cur.levelOffsetY,
+              ceilingH: cur.wallH,
+            });
 
         const captureCam = new THREE.PerspectiveCamera(
-          camSpec?.fov ?? 64,
+          customCam?.fov ?? camSpec?.fov ?? 64,
           targetW / targetH,
           0.05,
           220,
         );
-        if (camSpec && !camSpec.fallbackToCurrentView) {
+        if (customCam) {
+          captureCam.position.set(...customCam.pos);
+          captureCam.lookAt(...customCam.target);
+        } else if (camSpec && !camSpec.fallbackToCurrentView) {
           captureCam.position.set(...camSpec.pos);
           captureCam.lookAt(...camSpec.target);
         } else {
@@ -1688,6 +1742,8 @@ function SceneOrbitControls({
   buildAnimRef,
   buildAnimSeq = 0,
   buildAnimSkipSeq = 0,
+  cameraReadRef,
+  trajectoryPose,
 }: {
   top: boolean;
   cx: number;
@@ -1708,6 +1764,8 @@ function SceneOrbitControls({
   buildAnimRef?: React.MutableRefObject<BuildAnimRuntime>;
   buildAnimSeq?: number;
   buildAnimSkipSeq?: number;
+  cameraReadRef?: React.MutableRefObject<(() => LiveCameraPose | null) | null>;
+  trajectoryPose?: { pos: [number, number, number]; target: [number, number, number]; fov?: number } | null;
 }) {
   const { camera, size, invalidate } = useThree();
   const controls = useRef<ComponentRef<typeof OrbitControls>>(null);
@@ -1870,7 +1928,44 @@ function SceneOrbitControls({
     invalidate();
   }, [buildAnimSkipSeq, top, demoActive, buildAnimRef, camera, invalidate]);
 
-  // Panel-to-3D Smooth Birdseye Focus Fly-To (~450ms, yields immediately on user drag)
+  // Expose live 3D camera pose reader for "+ 收藏当前机位"
+  useEffect(() => {
+    if (!cameraReadRef) return;
+    const reader = (): LiveCameraPose | null => {
+      const tgt = controls.current ? controls.current.target : new THREE.Vector3(cx, cy, cz);
+      const fov = camera instanceof THREE.PerspectiveCamera ? Math.round(camera.fov) : 45;
+      const r3 = (n: number) => Math.round(n * 1000) / 1000;
+      return {
+        pos: [r3(camera.position.x), r3(camera.position.y), r3(camera.position.z)],
+        target: [r3(tgt.x), r3(tgt.y), r3(tgt.z)],
+        fov,
+      };
+    };
+    cameraReadRef.current = reader;
+    return () => {
+      if (cameraReadRef.current === reader) cameraReadRef.current = null;
+    };
+  }, [cameraReadRef, camera, cx, cy, cz]);
+
+  // Live Keyframe Trajectory Playback driver (smoothly drives camera along Catmull-Rom path)
+  useEffect(() => {
+    if (!trajectoryPose) return;
+    focusFlyRef.current = null;
+    camera.position.set(...trajectoryPose.pos);
+    if (controls.current) {
+      controls.current.target.set(...trajectoryPose.target);
+      controls.current.update();
+    } else {
+      camera.lookAt(...trajectoryPose.target);
+    }
+    if (trajectoryPose.fov && camera instanceof THREE.PerspectiveCamera) {
+      camera.fov = trajectoryPose.fov;
+      camera.updateProjectionMatrix();
+    }
+    invalidate();
+  }, [trajectoryPose, camera, invalidate]);
+
+  // Panel-to-3D Smooth Birdseye / Bookmark / Wall-Elevation Focus Fly-To (~450ms, yields immediately on user drag)
   useEffect(() => {
     if (demoActive) return;
     if (!cameraFocus) {
@@ -1890,6 +1985,12 @@ function SceneOrbitControls({
     if (top) {
       const h = Math.max(7.2, Math.min(13.5, (cameraFocus.distance ?? 5.0) * 1.85));
       toPos = new THREE.Vector3(toLook.x, h + focusOffsetY, toLook.z + 0.001);
+    } else if (cameraFocus.fromPos) {
+      toPos = new THREE.Vector3(
+        cameraFocus.fromPos[0],
+        cameraFocus.fromPos[1] + focusOffsetY,
+        cameraFocus.fromPos[2],
+      );
     } else {
       const curTarget = controls.current ? controls.current.target : new THREE.Vector3(cx, cy, cz);
       let hx = camera.position.x - curTarget.x;
@@ -5532,4 +5633,153 @@ function Procedural({ item, kidsPalette }: { item: CatalogItem; kidsPalette?: Ki
         </group>
       );
   }
+}
+
+/**
+ * Item #170: Real 3D WebGL 720° Panorama Glowing Ground Hotspot Rings & Floating Material/Budget Cards.
+ */
+function PanoramaHotspots3D({
+  floorplan,
+  room,
+  placements,
+  catalog,
+  finishes,
+  surfaceFinishes,
+  tiling,
+  cabinets,
+  lang,
+  labels,
+  showAnnotations,
+  onSelectRoom,
+}: {
+  floorplan: Floorplan;
+  room: Room;
+  placements: Placement[];
+  catalog: Map<string, CatalogItem>;
+  finishes?: Finishes;
+  surfaceFinishes?: SurfaceFinishesState;
+  tiling?: TilingSettings;
+  cabinets?: CabinetSettings;
+  lang: Lang;
+  labels: HTMLElement | null;
+  showAnnotations: boolean;
+  onSelectRoom?: (roomId: string) => void;
+}) {
+  const graph = useMemo(
+    () => buildTourGraph(floorplan, { placements, eyeHeightM: 1.62 }),
+    [floorplan, placements],
+  );
+  const activeNode = graph.nodeById[room.id];
+
+  const annotations = useMemo(() => {
+    if (!showAnnotations) return [];
+    return buildRoomMaterialAnnotations({
+      fp: floorplan,
+      roomId: room.id,
+      placements,
+      catalog,
+      finishes,
+      surfaceFinishes,
+      tiling,
+      cabinets,
+      eyeHeightM: 1.62,
+    });
+  }, [showAnnotations, floorplan, room.id, placements, catalog, finishes, surfaceFinishes, tiling, cabinets]);
+
+  const portalRef = useRef<HTMLElement>(labels!);
+  portalRef.current = labels!;
+
+  if (!activeNode) return null;
+
+  return (
+    <group name="panorama-720-hotspots-3d">
+      {activeNode.hotspots.map((hs) => {
+        const vx = activeNode.center.x - hs.doorAt.x;
+        const vz = activeNode.center.z - hs.doorAt.z;
+        const vLen = Math.hypot(vx, vz) || 1;
+        const pull = Math.min(0.45, vLen * 0.28);
+        const rx = hs.doorAt.x + (vx / vLen) * pull;
+        const rz = hs.doorAt.z + (vz / vLen) * pull;
+        const labelPrefix = lang === "en" ? "→ Go to " : lang === "ja" ? "→ " : "→ 前往";
+
+        return (
+          <group key={hs.id} position={[rx, 0.032, rz]}>
+            <mesh
+              rotation={[-Math.PI / 2, 0, 0]}
+              onClick={(e) => {
+                e.stopPropagation();
+                onSelectRoom?.(hs.toRoomId);
+              }}
+            >
+              <ringGeometry args={[0.24, 0.34, 36]} />
+              <meshStandardMaterial
+                color="#38BDF8"
+                emissive="#0EA5E9"
+                emissiveIntensity={1.65}
+                transparent
+                opacity={0.92}
+                side={THREE.DoubleSide}
+              />
+            </mesh>
+            <mesh
+              rotation={[-Math.PI / 2, 0, 0]}
+              position={[0, 0.002, 0]}
+              onClick={(e) => {
+                e.stopPropagation();
+                onSelectRoom?.(hs.toRoomId);
+              }}
+            >
+              <circleGeometry args={[0.22, 32]} />
+              <meshStandardMaterial
+                color="#E0F2FE"
+                emissive="#38BDF8"
+                emissiveIntensity={0.95}
+                transparent
+                opacity={0.48}
+                side={THREE.DoubleSide}
+              />
+            </mesh>
+            {labels && (
+              <Html position={[0, 0.36, 0]} center portal={portalRef} distanceFactor={5.2} zIndexRange={[20, 0]}>
+                <button
+                  type="button"
+                  className="pano3d-hotspot-pill"
+                  data-testid={`tour-3d-hotspot-${hs.toRoomId}`}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onSelectRoom?.(hs.toRoomId);
+                  }}
+                >
+                  <span className="pano3d-hotspot-dot" aria-hidden="true" />
+                  <span>{labelPrefix}{hs.toRoomName[lang]}</span>
+                </button>
+              </Html>
+            )}
+          </group>
+        );
+      })}
+
+      {showAnnotations &&
+        labels &&
+        annotations.map((ann) => (
+          <Html
+            key={ann.id}
+            position={[ann.pos.x, ann.pos.y, ann.pos.z]}
+            center
+            portal={portalRef}
+            distanceFactor={5.5}
+            zIndexRange={[18, 0]}
+          >
+            <div className="pano3d-mat-card" data-testid={`tour-3d-annotation-${ann.category}`}>
+              <div className="pano3d-mat-top">
+                <i className="pano3d-mat-swatch" style={{ background: ann.swatchHex }} />
+                <span className="pano3d-mat-badge">{ann.badge[lang]}</span>
+              </div>
+              <b>{ann.title[lang]}</b>
+              <small>{ann.spec[lang]}</small>
+            </div>
+          </Html>
+        ))}
+    </group>
+  );
 }

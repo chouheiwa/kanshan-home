@@ -8,9 +8,33 @@ export const OPENING_KINDS = [
   "folding_door",
   "sliding_door",
   "fluted_glass_door",
+  "solid_wood",
+  "invisible",
+  "pocket_sliding",
   "balcony_enclosure",
 ] as const;
 export type OpeningKind = (typeof OPENING_KINDS)[number];
+
+/** Item #170: 4 selectable interior door styles with 3D geometry & takeoff. */
+export const INTERIOR_DOOR_KINDS = [
+  "solid_wood",
+  "invisible",
+  "fluted_glass_door",
+  "pocket_sliding",
+] as const;
+export type InteriorDoorKind = (typeof INTERIOR_DOOR_KINDS)[number];
+
+/** Item #170: Window sash opening mode (fixed floor-to-ceiling / tilt-turn / sliding / bay corner). */
+export const WINDOW_SASH_MODES = [
+  "fixed_floor_glass",
+  "tilt_turn",
+  "sliding",
+  "bay_corner",
+] as const;
+export type WindowSashMode = (typeof WINDOW_SASH_MODES)[number];
+
+export const TRANSOM_POSITIONS = ["none", "top", "bottom", "both"] as const;
+export type TransomPosition = (typeof TRANSOM_POSITIONS)[number];
 
 export const PROFILE_SERIES = ["al_70", "al_80", "al_108", "slim_16"] as const;
 export type ProfileSeries = (typeof PROFILE_SERIES)[number];
@@ -44,8 +68,12 @@ export type OpeningConfig = {
   sillHeightMm: number; // 0 for full-height doors; 450–1100 mm for windows/balcony parapet
   bayDepthMm?: number; // bay window sill depth (mm), used when kind === "bay_window"
   frameColor: string;
-  mullionCols: number; // vertical bays (1–10)
+  mullionCols: number; // vertical bays (1–10; quick UI presets 1–5)
   transomRow?: boolean; // horizontal transom division (fixed bottom safety strip or top vent)
+  /** Item #170: Upper fixed vent transom, lower safety guardrail transom, or both. */
+  transomPosition?: "top" | "bottom" | "both";
+  /** Item #170: Explicit sash mode for windows (fixed large glass / tilt-turn / sliding / bay corner). */
+  sashMode?: WindowSashMode;
   openingSashes: number; // operable casement/sliding/folding leaves
   hasScreenMesh: boolean; // 304 stainless / HD diamond insect screen per operable sash
   cornerPosts: number; // 0–4 structural corner posts (L-balcony = 1, U-balcony/bay = 2)
@@ -86,7 +114,11 @@ export type OpeningHardwareKind =
   | "sliding_roller"
   | "corner_post"
   | "sealant_tube"
-  | "bay_sill_stone";
+  | "bay_sill_stone"
+  | "magnetic_lock"
+  | "hydraulic_hinge"
+  | "door_casing"
+  | "top_hanging_rail";
 
 export type OpeningHardwareLine = {
   kind: OpeningHardwareKind;
@@ -133,6 +165,9 @@ export type OpeningsBom = {
   perCny: number;
   items: OpeningBreakdown[];
   totalOpenings: number;
+  totalInteriorDoors: number;
+  interiorDoorCny: number;
+  windowEnclosureAreaM2: number;
   totalGrossAreaM2: number;
   totalBilledAreaM2: number;
   totalGlassAreaM2: number;

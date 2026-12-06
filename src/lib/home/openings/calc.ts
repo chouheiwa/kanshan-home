@@ -3,7 +3,7 @@
 import { tr } from "../electric/labels";
 import { findMarket } from "../markets";
 import type { I18n } from "../types";
-import { isDoorKind } from "./presets";
+import { isDoorKind, isInteriorDoorKind } from "./presets";
 import type {
   BalconyEnclosureQuoteAudit,
   BalconyQuoteVerdict,
@@ -64,6 +64,10 @@ const HINGE_PAIR_CNY = 110;
 const FOLDING_TRACK_CNY_PER_M = 280;
 const SLIDING_ROLLER_CNY = 95;
 const BAY_SILL_STONE_CNY_M2 = 480;
+const MAGNETIC_LOCK_CNY = 260;
+const HYDRAULIC_HINGE_CNY = 280;
+const DOOR_CASING_CNY = 380;
+const TOP_HANGING_RAIL_CNY_PER_M = 420;
 
 const HARDWARE_LABELS: Record<OpeningHardwareKind, I18n> = {
   handle: tr("Heavy-duty sash handle", "执手把手（标配进口级）", "執手把手（標配進口級）", "窓ハンドル"),
@@ -75,6 +79,10 @@ const HARDWARE_LABELS: Record<OpeningHardwareKind, I18n> = {
   corner_post: tr("Structural 90°/135° corner post (m)", "转角加强立柱（米）", "轉角加強立柱（米）", "コーナー補強支柱（m）"),
   sealant_tube: tr("Neutral weatherproof structural silicone", "中性耐候结构防水密封胶（支）", "中性耐候結構防水密封膠（支）", "耐候性変成シリコーンシーラント（本）"),
   bay_sill_stone: tr("Bay window quartz/marble sill (m²)", "飘窗石英/大理石台面（㎡）", "飄窗石英/雲石枱面（㎡）", "出窓石材カウンター（㎡）"),
+  magnetic_lock: tr("Silent magnetic mortise lock set", "磁吸静音门锁套件（套）", "磁吸靜音門鎖套件（套）", "マグネット静音ドアロック"),
+  hydraulic_hinge: tr("Concealed 3D hydraulic self-closing hinge", "三维暗藏液压合页（只）", "三維暗藏液壓合頁（隻）", "隠し3D油圧クローザー丁番"),
+  door_casing: tr("Minimalist matched door casing set", "极简同色门套线（套）", "極簡同色門套線（套）", "スリムドア枠セット"),
+  top_hanging_rail: tr("Floor-free heavy-duty top hanging rail (m)", "无地轨承重吊轨 + 阻尼器（米）", "無地軌承重吊軌 + 阻尼器（米）", "上吊りソフトクローズレール（m）"),
 };
 
 /**
@@ -91,7 +99,10 @@ export function computeMullionCells(cfg: OpeningConfig): MullionCell[] {
 
   // Decide which columns have operable sashes (outer columns first for balanced cross-ventilation)
   const operableCols = new Set<number>();
-  const sashTarget = Math.min(cols, Math.max(0, Math.round(cfg.openingSashes)));
+  const sashTarget =
+    cfg.sashMode === "fixed_floor_glass" && !isDoorKind(cfg.kind)
+      ? 0
+      : Math.min(cols, Math.max(0, Math.round(cfg.openingSashes)));
   if (isDoorKind(cfg.kind) || cfg.kind === "sliding_window") {
     for (let c = 0; c < sashTarget; c++) operableCols.add(c);
   } else {
@@ -105,9 +116,19 @@ export function computeMullionCells(cfg: OpeningConfig): MullionCell[] {
     }
   }
 
-  const hasTransom = Boolean(cfg.transomRow) && !isDoorKind(cfg.kind) && innerH >= 900;
-  const transomH = hasTransom ? Math.round(Math.min(480, Math.max(320, innerH * 0.28))) : 0;
-  const mainH = hasTransom ? innerH - transomH : innerH;
+  const effectiveTransomPos: "none" | "top" | "bottom" | "both" =
+    isDoorKind(cfg.kind) || innerH < 900
+      ? "none"
+      : cfg.transomPosition
+        ? cfg.transomPosition
+        : cfg.transomRow
+          ? "bottom"
+          : "none";
+  const hasTopTransom = effectiveTransomPos === "top" || effectiveTransomPos === "both";
+  const hasBottomTransom = effectiveTransomPos === "bottom" || effectiveTransomPos === "both";
+  const topTransomH = hasTopTransom ? Math.round(Math.min(440, Math.max(280, innerH * 0.24))) : 0;
+  const bottomTransomH = hasBottomTransom ? Math.round(Math.min(480, Math.max(320, innerH * (hasTopTransom ? 0.24 : 0.28)))) : 0;
+  const mainH = Math.max(260, innerH - topTransomH - bottomTransomH);
 
   const cells: MullionCell[] = [];
   for (let c = 0; c < cols; c++) {
@@ -115,14 +136,37 @@ export function computeMullionCells(cfg: OpeningConfig): MullionCell[] {
     const cellW = Math.round(colW);
     const isOp = operableCols.has(c);
 
-    // Main row (top or full height)
+    let cursorY = frameMm;
+    let rowIdx = 0;
+
+    // Optional upper fixed vent transom row
+    if (hasTopTransom) {
+      const tPaneW = Math.max(120, cellW - frameMm * 0.6);
+      const tPaneH = Math.max(100, topTransomH - frameMm * 0.6);
+      cells.push({
+        col: c,
+        row: rowIdx++,
+        xMm,
+        yMm: Math.round(cursorY),
+        widthMm: cellW,
+        heightMm: topTransomH,
+        paneAreaM2: round2((tPaneW * tPaneH) / 1_000_000),
+        operable: false,
+        hasScreen: false,
+        glass: cfg.glass,
+        isTransom: true,
+      });
+      cursorY += topTransomH;
+    }
+
+    // Main row
     const paneW = Math.max(120, cellW - (isOp ? frameMm * 1.4 : frameMm * 0.6));
     const paneH = Math.max(120, mainH - (isOp ? frameMm * 1.4 : frameMm * 0.6));
     cells.push({
       col: c,
-      row: 0,
+      row: rowIdx++,
       xMm,
-      yMm: frameMm,
+      yMm: Math.round(cursorY),
       widthMm: cellW,
       heightMm: Math.round(mainH),
       paneAreaM2: round2((paneW * paneH) / 1_000_000),
@@ -131,18 +175,19 @@ export function computeMullionCells(cfg: OpeningConfig): MullionCell[] {
       glass: cfg.glass,
       isTransom: false,
     });
+    cursorY += mainH;
 
     // Optional lower safety transom row (fixed laminated/tempered glass)
-    if (hasTransom) {
+    if (hasBottomTransom) {
       const tPaneW = Math.max(120, cellW - frameMm * 0.6);
-      const tPaneH = Math.max(100, transomH - frameMm * 0.6);
+      const tPaneH = Math.max(100, bottomTransomH - frameMm * 0.6);
       cells.push({
         col: c,
-        row: 1,
+        row: rowIdx++,
         xMm,
-        yMm: Math.round(frameMm + mainH),
+        yMm: Math.round(cursorY),
         widthMm: cellW,
-        heightMm: transomH,
+        heightMm: bottomTransomH,
         paneAreaM2: round2((tPaneW * tPaneH) / 1_000_000),
         operable: false,
         hasScreen: false,
@@ -214,6 +259,17 @@ export function calculateOpening(cfg: OpeningConfig, marketCode = "SG"): Opening
     pushHw("handle", operableCount, HANDLE_CNY);
     pushHw("multipoint_lock", operableCount, MULTIPOINT_LOCK_CNY);
     pushHw("hinge_pair", operableCount, HINGE_PAIR_CNY);
+  } else if (cfg.kind === "solid_wood") {
+    pushHw("magnetic_lock", 1, MAGNETIC_LOCK_CNY);
+    pushHw("door_casing", 1, DOOR_CASING_CNY);
+    pushHw("hinge_pair", 2, HINGE_PAIR_CNY);
+  } else if (cfg.kind === "invisible") {
+    pushHw("magnetic_lock", 1, MAGNETIC_LOCK_CNY + 60);
+    pushHw("hydraulic_hinge", 2, HYDRAULIC_HINGE_CNY);
+  } else if (cfg.kind === "pocket_sliding") {
+    pushHw("top_hanging_rail", round1(wM), TOP_HANGING_RAIL_CNY_PER_M);
+    pushHw("sliding_roller", Math.max(2, operableCount * 2), SLIDING_ROLLER_CNY);
+    pushHw("handle", Math.max(1, operableCount), HANDLE_CNY);
   } else if (cfg.kind === "folding_door") {
     pushHw("folding_track", round1(wM), FOLDING_TRACK_CNY_PER_M);
     pushHw("handle", Math.max(1, Math.ceil(operableCount / 2)), HANDLE_CNY);
@@ -242,14 +298,24 @@ export function calculateOpening(cfg: OpeningConfig, marketCode = "SG"): Opening
   }
 
   // Cost breakdown separating headline base area vs hidden add-ons
-  const baseUnitRateCny = PROFILE_BASE_CNY_M2[cfg.profile];
+  const baseUnitRateCny =
+    cfg.kind === "invisible"
+      ? 1480
+      : cfg.kind === "solid_wood"
+        ? 1080
+        : cfg.kind === "pocket_sliding"
+          ? 760
+          : PROFILE_BASE_CNY_M2[cfg.profile];
   const baseAreaCny = Math.round(billedAreaM2 * baseUnitRateCny);
 
   // Opening-sash surcharge (开启扇加价): casement/bay/balcony charge per operable sash; sliding/folding have track/roller hardware instead
   const sashUnitSurcharge = isCasementType ? OPENING_SASH_SURCHARGE_CNY[cfg.profile] : 0;
   const openingSashSurchargeCny = Math.round(operableCount * sashUnitSurcharge);
 
-  const glassUpgradeCny = Math.round(billedAreaM2 * GLASS_UPGRADE_CNY_M2[cfg.glass]);
+  const glassUpgradeCny =
+    cfg.kind === "solid_wood" || cfg.kind === "invisible"
+      ? 0
+      : Math.round(billedAreaM2 * GLASS_UPGRADE_CNY_M2[cfg.glass]);
   const cornerPostCny = hardware.filter((h) => h.kind === "corner_post").reduce((s, h) => s + h.totalCny, 0);
   const screenMeshCny = hardware.filter((h) => h.kind === "screen_mesh").reduce((s, h) => s + h.totalCny, 0);
 
@@ -413,6 +479,12 @@ export function buildOpeningsBom(settings: OpeningsSettings | undefined, marketC
   }
 
   const totalGrossAreaM2 = round2(items.reduce((s, x) => s + x.grossAreaM2, 0));
+  const interiorDoorItems = items.filter((x) => isInteriorDoorKind(x.config.kind));
+  const totalInteriorDoors = interiorDoorItems.length;
+  const interiorDoorCny = interiorDoorItems.reduce((s, x) => s + x.totalCny, 0);
+  const windowEnclosureAreaM2 = round2(
+    items.filter((x) => !isDoorKind(x.config.kind)).reduce((s, x) => s + x.grossAreaM2, 0),
+  );
   const totalBilledAreaM2 = round2(items.reduce((s, x) => s + x.billedAreaM2, 0));
   const totalGlassAreaM2 = round2(items.reduce((s, x) => s + x.glassAreaM2, 0));
   const totalProfileLengthM = round2(items.reduce((s, x) => s + x.profileLengthM, 0));
@@ -471,6 +543,9 @@ export function buildOpeningsBom(settings: OpeningsSettings | undefined, marketC
     perCny,
     items,
     totalOpenings: items.length,
+    totalInteriorDoors,
+    interiorDoorCny,
+    windowEnclosureAreaM2,
     totalGrossAreaM2,
     totalBilledAreaM2,
     totalGlassAreaM2,

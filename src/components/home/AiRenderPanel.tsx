@@ -1,7 +1,7 @@
 "use client";
 
-// Stage 10: Geometry-Constrained AI 10-Second Photoreal Render, Local Brush Mask Inpainting,
-// and Raw-Room Virtual Staging UI. Matches Modern Kujiale/Coohom pure-white design system.
+// Stage 10 + Item #170: Geometry-Constrained AI 10-Second Photoreal Render, Local Brush Mask Inpainting,
+// Multi-Camera Bookmark Batch Cloud Queue Render, and Raw-Room Virtual Staging UI.
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   AI_RENDER_STYLES,
@@ -12,6 +12,10 @@ import {
   type AiRenderResult,
   type AiRenderStyle,
 } from "@/lib/home/aiRender";
+import {
+  generateRecommendedBookmarks,
+  type CameraBookmark,
+} from "@/lib/home/cameraPresets";
 import type { CatalogItem, Design, Floorplan, Lang, Room } from "@/lib/home/types";
 import { prepareImageDataUrl } from "@/lib/home/clientImage";
 import { RASTER_IMAGE_ACCEPT, detectImageFormatFromFile } from "@/lib/home/imageFormats";
@@ -152,11 +156,43 @@ export function AiRenderPanel(props: {
   t: (k: keyof typeof T) => string;
   locked: boolean;
   initialCaptureDataUrl?: string | null;
-  onCaptureRoom3D?: (roomId?: string, opts?: { width?: number; height?: number }) => string | null;
+  onCaptureRoom3D?: (
+    roomId?: string,
+    opts?: { width?: number; height?: number; customCamera?: { pos: [number, number, number]; target: [number, number, number]; fov?: number } },
+  ) => string | null;
   onBlockedAction?: (actionLabel: string) => void;
+  bookmarks?: CameraBookmark[];
+  onSaveCurrentBookmark?: () => void;
+  onGenerateRecommendedBookmarks?: () => void;
+  onDeleteBookmark?: (id: string) => void;
+  onFocusBookmark?: (bm: CameraBookmark) => void;
 }) {
-  const { mode, design, fp, roomId, setRoomId, catalog, lang, t, locked, initialCaptureDataUrl, onCaptureRoom3D, onBlockedAction } = props;
+  const {
+    mode,
+    design,
+    fp,
+    roomId,
+    setRoomId,
+    catalog,
+    lang,
+    t,
+    locked,
+    initialCaptureDataUrl,
+    onCaptureRoom3D,
+    onBlockedAction,
+    bookmarks = [],
+    onSaveCurrentBookmark,
+    onGenerateRecommendedBookmarks,
+    onDeleteBookmark,
+    onFocusBookmark,
+  } = props;
   const { handleAuthRequired } = useAuth();
+
+  // Item #170: Multi-camera bookmark batch render queue state
+  const [activeBookmarkId, setActiveBookmarkId] = useState<string | null>(null);
+  const [batchRunning, setBatchRunning] = useState(false);
+  const [batchProgress, setBatchProgress] = useState<{ done: number; total: number; currentName: string } | null>(null);
+  const [batchResults, setBatchResults] = useState<Array<{ bookmarkId: string; name: string; result: AiRenderResult }>>([]);
 
   // Shared controls
   const [style, setStyle] = useState<AiRenderStyle>("cream_wood");
@@ -516,6 +552,90 @@ export function AiRenderPanel(props: {
     }
   };
 
+  const runBatchRenderQueue = async () => {
+    if (batchRunning || busy) return;
+    if (locked) {
+      onBlockedAction?.(lang === "en" ? "Batch Cloud Render Queue" : "一键批量队列出图");
+      return;
+    }
+    const queue = bookmarks.length > 0 ? bookmarks : generateRecommendedBookmarks(fp, design.placements, lang);
+    if (!bookmarks.length) onGenerateRecommendedBookmarks?.();
+    if (!queue.length) return;
+
+    setBatchRunning(true);
+    setErr("");
+    setBatchResults([]);
+    const collected: Array<{ bookmarkId: string; name: string; result: AiRenderResult }> = [];
+
+    try {
+      for (let i = 0; i < queue.length; i++) {
+        const bm = queue[i];
+        setBatchProgress({ done: i, total: queue.length, currentName: bm.name });
+        const targetRoomId = bm.roomId && fp.rooms.some((r) => r.id === bm.roomId) ? bm.roomId : roomId;
+
+        let srcUrl =
+          onCaptureRoom3D?.(targetRoomId, {
+            width: 1280,
+            height: 800,
+            customCamera: { pos: bm.pos, target: bm.target, fov: bm.fov },
+          }) ?? null;
+        if (!srcUrl) {
+          const fallbackCanvas = renderArchitecturalRoomCanvas(fp, design, targetRoomId, catalog, 1280, 800);
+          srcUrl = extractGuideFromCanvas(fallbackCanvas).beforeDataUrl;
+        }
+
+        const res = await fetch(`/api/designs/${design.id}/ai-render`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            kind: "fast_render",
+            roomId: targetRoomId,
+            style,
+            sourceImageDataUrl: srcUrl,
+            promptOverride: `${bm.name}${promptOverride.trim() ? ` · ${promptOverride.trim()}` : ""}`,
+            strength: 0.72,
+          }),
+        });
+        const data = (await res.json().catch(() => ({}))) as AiRenderResult & { error?: string; code?: string };
+        if (
+          handleAuthRequired(res, data as Record<string, unknown>, {
+            actionLabel: lang === "en" ? "Batch Cloud Render Queue" : "一键批量队列出图",
+            onAuthed: () => {
+              void runBatchRenderQueue();
+            },
+          })
+        ) {
+          return;
+        }
+        if (!res.ok) throw new Error(data.error ?? `HTTP ${res.status}`);
+        collected.push({ bookmarkId: bm.id, name: bm.name, result: data });
+        setBatchResults([...collected]);
+        setResult(data);
+        setActiveBookmarkId(bm.id);
+        setBatchProgress({ done: i + 1, total: queue.length, currentName: bm.name });
+      }
+    } catch (ex) {
+      setErr((ex as Error).message);
+    } finally {
+      setBatchRunning(false);
+    }
+  };
+
+  const downloadBatchAll = async () => {
+    if (!batchResults.length) return;
+    // Trigger sequential PNG downloads cleanly for each rendered camera view
+    for (let i = 0; i < batchResults.length; i++) {
+      const item = batchResults[i];
+      const a = document.createElement("a");
+      a.href = item.result.afterDataUrl;
+      a.download = `kanshan-batch-${i + 1}-${style}.png`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      await new Promise((r) => setTimeout(r, 120));
+    }
+  };
+
   const previewSrc = mode === "virtual_staging" ? rawPhotoUrl : showGuide && guideDataUrl ? guideDataUrl : sourceDataUrl;
   const activeStylePreset = AI_RENDER_STYLE_PRESETS[style];
   const beforeLabel = mode === "fast_render" ? t("aiRenderAnchorLabel") : t("aiRenderBefore");
@@ -792,22 +912,151 @@ export function AiRenderPanel(props: {
       {/* Right Control Panel */}
       <aside className="ai-render-sidebar">
         {mode === "fast_render" ? (
-          <div className="ai-control-block">
-            <label className="ai-block-label">{t("room")}</label>
-            <div className="ai-room-pills">
-              {fp.rooms.map((r) => (
-                <button
-                  key={r.id}
-                  type="button"
-                  className={r.id === roomId ? "on" : ""}
-                  disabled={locked}
-                  onClick={() => setRoomId(r.id)}
-                >
-                  {r.name[lang]}
-                </button>
-              ))}
+          <>
+            <div className="ai-control-block">
+              <label className="ai-block-label">{t("room")}</label>
+              <div className="ai-room-pills">
+                {fp.rooms.map((r) => (
+                  <button
+                    key={r.id}
+                    type="button"
+                    className={r.id === roomId ? "on" : ""}
+                    disabled={locked}
+                    onClick={() => setRoomId(r.id)}
+                  >
+                    {r.name[lang]}
+                  </button>
+                ))}
+              </div>
             </div>
-          </div>
+
+            {/* Item #170: Multi-Camera Bookmark Library & One-Click Batch Cloud Render Queue */}
+            <div className="ai-control-block ai-bookmark-block" data-testid="render-camera-bookmarks">
+              <div className="row-between" style={{ marginBottom: 6 }}>
+                <label className="ai-block-label" style={{ margin: 0 }}>
+                  {lang === "en" ? "Saved Camera Views & Batch Render" : "多机位收藏 · 一键批量出图"}
+                </label>
+                <span className="tiny muted">{bookmarks.length} {lang === "en" ? "views" : "个机位"}</span>
+              </div>
+              <div className="ai-bookmark-actions">
+                {onSaveCurrentBookmark && (
+                  <button
+                    type="button"
+                    className="btn-pill ghost small"
+                    disabled={locked || batchRunning}
+                    data-testid="render-save-bookmark-btn"
+                    onClick={onSaveCurrentBookmark}
+                  >
+                    {lang === "en" ? "+ Save Current View" : "+ 收藏当前机位"}
+                  </button>
+                )}
+                {onGenerateRecommendedBookmarks && (
+                  <button
+                    type="button"
+                    className="btn-pill ghost small"
+                    disabled={locked || batchRunning}
+                    data-testid="render-gen-presets-btn"
+                    onClick={onGenerateRecommendedBookmarks}
+                  >
+                    {lang === "en" ? "✨ 4 Flagship Views" : "✨ 一键生成 4 大推荐机位"}
+                  </button>
+                )}
+              </div>
+
+              {bookmarks.length > 0 && (
+                <div className="ai-bookmark-list">
+                  {bookmarks.map((bm, idx) => (
+                    <div
+                      key={bm.id}
+                      className={`ai-bookmark-chip${activeBookmarkId === bm.id ? " active" : ""}`}
+                      data-testid={`render-bookmark-${idx}`}
+                    >
+                      <button
+                        type="button"
+                        className="ai-bookmark-pick"
+                        onClick={() => {
+                          setActiveBookmarkId(bm.id);
+                          if (bm.roomId && fp.rooms.some((r) => r.id === bm.roomId)) setRoomId(bm.roomId);
+                          onFocusBookmark?.(bm);
+                          const snap = onCaptureRoom3D?.(bm.roomId ?? roomId, {
+                            width: 1280,
+                            height: 800,
+                            customCamera: { pos: bm.pos, target: bm.target, fov: bm.fov },
+                          });
+                          if (snap) applyDataUrlCapture(snap, "3d_live");
+                        }}
+                      >
+                        📷 {bm.name}
+                      </button>
+                      {onDeleteBookmark && (
+                        <button
+                          type="button"
+                          className="ai-bookmark-del"
+                          aria-label="Remove bookmark"
+                          disabled={locked || batchRunning}
+                          onClick={() => onDeleteBookmark(bm.id)}
+                        >
+                          ×
+                        </button>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              <button
+                type="button"
+                className="btn-pill primary small ai-batch-cta"
+                disabled={batchRunning || busy}
+                data-testid="ai-batch-render-btn"
+                onClick={() => void runBatchRenderQueue()}
+              >
+                {batchRunning && batchProgress
+                  ? `${lang === "en" ? "Rendering queue" : "队列渲染中"} ${batchProgress.done}/${batchProgress.total} · ${batchProgress.currentName}`
+                  : lang === "en"
+                    ? `Batch Render Queue (${Math.max(1, bookmarks.length || 4)} Views)`
+                    : `一键批量出图（队列渲染 ${Math.max(1, bookmarks.length || 4)} 机位）`}
+              </button>
+
+              {batchProgress && (
+                <div className="ai-batch-status" data-testid="ai-batch-progress">
+                  <span className="tiny muted">
+                    {batchProgress.done}/{batchProgress.total} · {batchProgress.currentName}
+                  </span>
+                  <div className="video-rec-progress">
+                    <i style={{ width: `${Math.round((batchProgress.done / Math.max(1, batchProgress.total)) * 100)}%` }} />
+                  </div>
+                </div>
+              )}
+
+              {batchResults.length > 0 && (
+                <div className="ai-batch-gallery" data-testid="ai-batch-gallery">
+                  <div className="ai-batch-thumbs">
+                    {batchResults.map((item, idx) => (
+                      <button
+                        key={`${item.bookmarkId}-${idx}`}
+                        type="button"
+                        className={`ai-batch-thumb${result?.id === item.result.id ? " active" : ""}`}
+                        onClick={() => setResult(item.result)}
+                      >
+                        {/* eslint-disable-next-line @next/next/no-img-element */}
+                        <img src={item.result.afterDataUrl} alt={item.name} />
+                        <span>{item.name}</span>
+                      </button>
+                    ))}
+                  </div>
+                  <button
+                    type="button"
+                    className="btn-pill ghost small"
+                    data-testid="ai-batch-download-all"
+                    onClick={() => void downloadBatchAll()}
+                  >
+                    {lang === "en" ? `Download All (${batchResults.length} PNGs)` : `一键打包下载全部 (${batchResults.length} 张)`}
+                  </button>
+                </div>
+              )}
+            </div>
+          </>
         ) : (
           <div className="ai-control-block">
             <label className="ai-block-label">{t("aiStagingUploadTitle")}</label>
