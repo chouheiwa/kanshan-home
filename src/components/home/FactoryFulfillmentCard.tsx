@@ -14,6 +14,7 @@ type FactoryEvent = {
   fromStage: string | null;
   toStage: StageKey;
   note: string;
+  photoUrl?: string;
   createdAt: string;
 };
 
@@ -455,6 +456,26 @@ export function FactoryFulfillmentCard({
                           <time className="s3-sync-event-time">{formatTime(ev.createdAt)}</time>
                         </div>
                         {ev.note && <div className="s3-sync-event-note">{ev.note}</div>}
+                        {ev.photoUrl && (
+                          <div style={{ marginTop: 6 }}>
+                            <a href={ev.photoUrl} target="_blank" rel="noreferrer" title="查看车间质检实拍大图">
+                              {/* eslint-disable-next-line @next/next/no-img-element */}
+                              <img
+                                src={ev.photoUrl}
+                                alt="佛山车间质检/包装实拍"
+                                data-testid="factory-event-photo"
+                                style={{
+                                  width: 120,
+                                  height: 84,
+                                  objectFit: "cover",
+                                  borderRadius: 6,
+                                  border: "1px solid #cbd5e1",
+                                  display: "block",
+                                }}
+                              />
+                            </a>
+                          </div>
+                        )}
                       </li>
                     ))}
                   </ul>

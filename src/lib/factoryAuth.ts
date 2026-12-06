@@ -5,15 +5,17 @@ import { hashPassword, resolveAuthSession, type AuthUser } from "./auth";
 import { db, transaction } from "./db";
 import {
   CATALOG_KEY_OPTIONS,
+  FACTORY_ECO_CERT_OPTIONS,
   MATERIAL_FACTORY_NAME,
   factoryMatchesCatalog,
   normalizeFactoryCatalogKey,
   resolveFactoryCatalogKeys,
+  type FactoryCraftContext,
 } from "./home/factoryCatalog";
 import { updateDesign } from "./home/store";
 import type { OrderStage } from "./home/types";
 
-export { CATALOG_KEY_OPTIONS, factoryMatchesCatalog, resolveFactoryCatalogKeys };
+export { CATALOG_KEY_OPTIONS, FACTORY_ECO_CERT_OPTIONS, factoryMatchesCatalog, resolveFactoryCatalogKeys, type FactoryCraftContext };
 
 export const FACTORY_ROLES = ["owner", "estimator", "production"] as const;
 export type FactoryRole = (typeof FACTORY_ROLES)[number];
@@ -81,6 +83,7 @@ export type FactoryRecord = {
   catalogKeys: string[];
   city: string;
   specialties: string[];
+  certifications: string[];
   supportedPorts: string[];
   leadDays: number;
   moqCny: number;
@@ -155,6 +158,7 @@ export type FactoryOrderEventRecord = {
   fromStage: string | null;
   toStage: FactoryOrderStage;
   note: string;
+  photoUrl?: string | null;
   createdAt: string;
 };
 
@@ -171,6 +175,7 @@ export type FactoryOrderPublic = {
   stage: FactoryOrderStage;
   etaDays: number | null;
   cutlistSummary: CutlistSummary;
+  craftContext?: FactoryCraftContext;
   updatedAt: string;
   createdAt: string;
   events: FactoryOrderEventRecord[];
@@ -261,6 +266,7 @@ function mapFactoryRow(row: Record<string, unknown>): FactoryRecord {
     catalogKeys,
     city: row.city ? String(row.city) : "佛山",
     specialties: parseJsonArray(row.specialties),
+    certifications: parseJsonArray(row.certifications),
     supportedPorts: parseJsonArray(row.supported_ports),
     leadDays: Number(row.lead_days ?? 18),
     moqCny: Number(row.moq_cny ?? 15000),
@@ -294,6 +300,7 @@ export const DEMO_FACTORIES = {
     ],
     city: "佛山南海",
     specialties: ["全屋原木/实木多层定制", "国内直发 ENF 全屋定制", "新加坡 HDB/BTO 出口包装", "北美 STURDY 防倾倒", "母婴防抓耐磨面料"],
+    certifications: ["ENF", "F☆☆☆☆", "CARB-P2", "PUR/激光封边", "R15 儿童圆角", "防猫抓面料"],
     supportedPorts: ["CN", "SG", "MY", "AU", "US", "HK", "JP"],
     leadDays: 18,
     moqCny: 15000,
@@ -316,6 +323,7 @@ export const DEMO_FACTORIES = {
     ],
     city: "佛山顺德乐从",
     specialties: ["极简烤漆衣柜系统", "悬浮电视柜", "澳洲/新加坡整柜拼箱", "ISPM-15 出口打木架"],
+    certifications: ["ENF", "PUR/激光封边"],
     supportedPorts: ["CN", "SG", "AU", "HK", "AE"],
     leadDays: 20,
     moqCny: 18000,
@@ -495,11 +503,11 @@ export function ensureDemoFactoryAccounts(): void {
   const nowMs = Date.now();
 
   const upsertFactory = conn.prepare(
-    `INSERT OR IGNORE INTO factories (id, slug, name, catalog_key, catalog_keys, city, specialties, supported_ports, lead_days, moq_cny, status, created_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'active', ?)`,
+    `INSERT OR IGNORE INTO factories (id, slug, name, catalog_key, catalog_keys, city, specialties, certifications, supported_ports, lead_days, moq_cny, status, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'active', ?)`,
   );
   const syncDemoCatalogKeys = conn.prepare(
-    "UPDATE factories SET catalog_keys = ? WHERE id = ?",
+    "UPDATE factories SET catalog_keys = ?, certifications = COALESCE(certifications, ?) WHERE id = ?",
   );
   const reactivateFactory = conn.prepare(
     "UPDATE factories SET status = 'active' WHERE id = ? AND status != 'active'",
@@ -526,12 +534,13 @@ export function ensureDemoFactoryAccounts(): void {
       JSON.stringify(fac.catalogKeys),
       fac.city,
       JSON.stringify(fac.specialties),
+      JSON.stringify(fac.certifications),
       JSON.stringify(fac.supportedPorts),
       fac.leadDays,
       fac.moqCny,
       nowIso,
     );
-    syncDemoCatalogKeys.run(JSON.stringify(fac.catalogKeys), fac.id);
+    syncDemoCatalogKeys.run(JSON.stringify(fac.catalogKeys), JSON.stringify(fac.certifications), fac.id);
     reactivateFactory.run(fac.id);
 
     for (const acc of fac.accounts) {
@@ -851,6 +860,7 @@ export function registerFactoryOrganization(input: {
   factoryName: string;
   city?: string;
   specialties?: string[];
+  certifications?: string[];
   supportedPorts?: string[];
   leadDays?: number;
   moqCny?: number;
@@ -882,6 +892,7 @@ export function registerFactoryOrganization(input: {
 
   const city = (input.city ?? "佛山顺德").trim().slice(0, 32) || "佛山顺德";
   const specialties = (input.specialties ?? ["全屋板式定制", "国内直发与出口打包"]).map((s) => s.trim()).filter(Boolean).slice(0, 12);
+  const certifications = (input.certifications ?? ["ENF", "PUR/激光封边"]).map((s) => s.trim()).filter(Boolean).slice(0, 12);
   const supportedPorts = (input.supportedPorts ?? ["CN", "SG", "MY", "AU"])
     .map((p) => p.trim().toUpperCase())
     .filter((p) => ALLOWED_PORTS.has(p));
@@ -911,8 +922,8 @@ export function registerFactoryOrganization(input: {
       .run(userId, username, hashPassword(input.password), displayName, nowMs);
     conn
       .prepare(
-        `INSERT INTO factories (id, slug, name, catalog_key, catalog_keys, city, specialties, supported_ports, lead_days, moq_cny, status, created_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'active', ?)`,
+        `INSERT INTO factories (id, slug, name, catalog_key, catalog_keys, city, specialties, certifications, supported_ports, lead_days, moq_cny, status, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'active', ?)`,
       )
       .run(
         factoryId,
@@ -922,6 +933,7 @@ export function registerFactoryOrganization(input: {
         normalizedCatalogKeys.length ? JSON.stringify(normalizedCatalogKeys) : null,
         city,
         JSON.stringify(specialties),
+        JSON.stringify(certifications),
         JSON.stringify(supportedPorts.length ? supportedPorts : ["SG"]),
         leadDays,
         moqCny,
@@ -1115,6 +1127,7 @@ export function updateFactoryProfile(
     leadDays?: number;
     moqCny?: number;
     specialties?: string[];
+    certifications?: string[];
     supportedPorts?: string[];
     catalogKeys?: string[];
   },
@@ -1148,6 +1161,10 @@ export function updateFactoryProfile(
     patch.specialties !== undefined
       ? patch.specialties.map((s) => String(s).trim()).filter(Boolean).slice(0, 12)
       : current.specialties;
+  const certifications =
+    patch.certifications !== undefined
+      ? [...new Set(patch.certifications.map((s) => String(s).trim()).filter(Boolean))].slice(0, 12)
+      : current.certifications;
   const supportedPorts =
     patch.supportedPorts !== undefined
       ? patch.supportedPorts
@@ -1163,7 +1180,7 @@ export function updateFactoryProfile(
   db()
     .prepare(
       `UPDATE factories
-       SET name = ?, city = ?, lead_days = ?, moq_cny = ?, specialties = ?, supported_ports = ?, catalog_key = ?, catalog_keys = ?
+       SET name = ?, city = ?, lead_days = ?, moq_cny = ?, specialties = ?, certifications = ?, supported_ports = ?, catalog_key = ?, catalog_keys = ?
        WHERE id = ?`,
     )
     .run(
@@ -1172,6 +1189,7 @@ export function updateFactoryProfile(
       leadDays,
       moqCny,
       JSON.stringify(specialties),
+      JSON.stringify(certifications),
       JSON.stringify(supportedPorts),
       primaryCatalogKey,
       catalogKeys.length ? JSON.stringify(catalogKeys) : null,
@@ -1179,6 +1197,37 @@ export function updateFactoryProfile(
     );
 
   return { ok: true, factory: getFactoryById(factoryId)! };
+}
+
+function deriveOrderCraftContext(cutlist: CutlistSummary, destinationCountry: string): FactoryCraftContext {
+  const panels = cutlist.panels ?? [];
+  const allCutouts = panels.flatMap((p) => p.mepCutouts ?? []);
+  const mepCutoutCount = allCutouts.length;
+  const hasGasCutout = allCutouts.some((c) => c.trade === "gas" || /燃气/.test(c.label));
+  const hasEmbeddedCatLitter = allCutouts.some((c) => /猫洞|猫砂/.test(c.label));
+  const floorSet = new Set<string>();
+  for (const p of panels) {
+    if (p.floorCode) floorSet.add(p.floorCode);
+    else if (p.packingMark) {
+      const m = p.packingMark.match(/^(B\d+|\d+F)-/i);
+      if (m) floorSet.add(m[1].toUpperCase());
+    }
+  }
+  const ecoGradeTarget = /CARB-P2/i.test(cutlist.boardSpec)
+    ? "CARB_P2"
+    : /F☆☆☆☆|F4/i.test(cutlist.boardSpec)
+      ? "F4_STAR"
+      : /ENF/i.test(cutlist.boardSpec) || isDomesticDestination(destinationCountry)
+        ? "ENF"
+        : undefined;
+  return {
+    ...(mepCutoutCount > 0 ? { mepCutoutCount } : {}),
+    ...(hasGasCutout ? { hasGasCutout: true } : {}),
+    ...(hasEmbeddedCatLitter ? { hasEmbeddedCatLitter: true, hasPetSafeReq: true } : {}),
+    ...(ecoGradeTarget ? { ecoGradeTarget } : {}),
+    ...(floorSet.size > 0 ? { floorSummary: [...floorSet] } : {}),
+    exactSheetCount: cutlist.boardCount,
+  };
 }
 
 export function listFactoryOrders(factoryId: string): FactoryOrderPublic[] {
@@ -1198,7 +1247,7 @@ export function listFactoryOrders(factoryId: string): FactoryOrderPublic[] {
     const placeholders = orderIds.map(() => "?").join(",");
     const evRows = conn
       .prepare(
-        `SELECT id, order_id, actor_user_id, actor_name, actor_role, from_stage, to_stage, note, created_at
+        `SELECT id, order_id, actor_user_id, actor_name, actor_role, from_stage, to_stage, note, photo_url, created_at
          FROM factory_order_events
          WHERE order_id IN (${placeholders})
          ORDER BY created_at DESC`,
@@ -1216,28 +1265,34 @@ export function listFactoryOrders(factoryId: string): FactoryOrderPublic[] {
         fromStage: e.from_stage ? String(e.from_stage) : null,
         toStage: isFactoryOrderStage(e.to_stage) ? e.to_stage : "confirmed",
         note: e.note ? String(e.note) : "",
+        ...(typeof e.photo_url === "string" && e.photo_url ? { photoUrl: e.photo_url } : {}),
         createdAt: String(e.created_at),
       });
       eventsByOrder.set(oid, list);
     }
   }
 
-  return rows.map((r) => ({
-    id: String(r.id),
-    factoryId: String(r.factory_id),
-    rfqNo: r.rfq_no ? String(r.rfq_no) : null,
-    groupId: r.group_id ? String(r.group_id) : null,
-    title: String(r.title),
-    destinationCountry: String(r.destination_country),
-    itemCount: Number(r.item_count),
-    amountCny: r.amount_cny !== null && r.amount_cny !== undefined ? Number(r.amount_cny) : null,
-    stage: isFactoryOrderStage(r.stage) ? r.stage : "confirmed",
-    etaDays: r.eta_days !== null && r.eta_days !== undefined ? Number(r.eta_days) : null,
-    cutlistSummary: parseCutlistSummary(r.cutlist_summary),
-    updatedAt: String(r.updated_at),
-    createdAt: String(r.created_at),
-    events: eventsByOrder.get(String(r.id)) ?? [],
-  }));
+  return rows.map((r) => {
+    const cutlistSummary = parseCutlistSummary(r.cutlist_summary);
+    const destinationCountry = String(r.destination_country);
+    return {
+      id: String(r.id),
+      factoryId: String(r.factory_id),
+      rfqNo: r.rfq_no ? String(r.rfq_no) : null,
+      groupId: r.group_id ? String(r.group_id) : null,
+      title: String(r.title),
+      destinationCountry,
+      itemCount: Number(r.item_count),
+      amountCny: r.amount_cny !== null && r.amount_cny !== undefined ? Number(r.amount_cny) : null,
+      stage: isFactoryOrderStage(r.stage) ? r.stage : "confirmed",
+      etaDays: r.eta_days !== null && r.eta_days !== undefined ? Number(r.eta_days) : null,
+      cutlistSummary,
+      craftContext: deriveOrderCraftContext(cutlistSummary, destinationCountry),
+      updatedAt: String(r.updated_at),
+      createdAt: String(r.created_at),
+      events: eventsByOrder.get(String(r.id)) ?? [],
+    };
+  });
 }
 
 export function getFactoryOrderForTenant(factoryId: string, orderId: string): FactoryOrderPublic | null {
@@ -1254,10 +1309,28 @@ const STAGE_TO_DESIGN_MILESTONE: Record<FactoryOrderStage, OrderStage> = {
   shipped: "shipped",
 };
 
+const STAGE_TO_CONSTRUCTION_PROCUREMENT: Record<FactoryOrderStage, "deposit_paid" | "awaiting_delivery" | "installed"> = {
+  confirmed: "deposit_paid",
+  cutting: "deposit_paid",
+  edge_banding: "deposit_paid",
+  qc_passed: "deposit_paid",
+  packed: "awaiting_delivery",
+  shipped: "awaiting_delivery",
+};
+
+const SAFE_WORKSHOP_PHOTO_URL_RE = /^\/api\/factory\/orders\/[A-Za-z0-9_-]{3,64}\/photo\/[A-Za-z0-9_.-]{3,64}$/;
+
+export function sanitizeWorkshopPhotoUrl(raw: unknown): string | null {
+  if (typeof raw !== "string") return null;
+  const clean = raw.trim();
+  if (!clean || clean.length > 256) return null;
+  return SAFE_WORKSHOP_PHOTO_URL_RE.test(clean) ? clean : null;
+}
+
 export async function advanceFactoryOrderStage(
   factoryId: string,
   orderId: string,
-  input: { toStage: FactoryOrderStage; note?: string },
+  input: { toStage: FactoryOrderStage; note?: string; photoUrl?: string },
   actor: { userId: string; displayName: string; role: FactoryRole },
 ): Promise<{ ok: true; order: FactoryOrderPublic; event: FactoryOrderEventRecord } | { ok: false; status: 400 | 404; error: string }> {
   if (!isFactoryOrderStage(input.toStage)) {
@@ -1272,7 +1345,9 @@ export async function advanceFactoryOrderStage(
   }
 
   const fromStage = row.stage ? String(row.stage) : "confirmed";
-  const note = (input.note ?? "").trim().slice(0, 300) || `推进至「${stageLabelForOrder(input.toStage, row.destination_country)}」`;
+  const stageLbl = stageLabelForOrder(input.toStage, row.destination_country);
+  const note = (input.note ?? "").trim().slice(0, 300) || `推进至「${stageLbl}」`;
+  const photoUrl = sanitizeWorkshopPhotoUrl(input.photoUrl);
   const nowIso = new Date().toISOString();
   const eventId = `ev_${crypto.randomBytes(6).toString("hex")}`;
 
@@ -1282,20 +1357,55 @@ export async function advanceFactoryOrderStage(
       .run(input.toStage, nowIso, orderId, factoryId);
     conn
       .prepare(
-        `INSERT INTO factory_order_events (id, order_id, actor_user_id, actor_name, actor_role, from_stage, to_stage, note, created_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        `INSERT INTO factory_order_events (id, order_id, actor_user_id, actor_name, actor_role, from_stage, to_stage, note, photo_url, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
-      .run(eventId, orderId, actor.userId, actor.displayName, actor.role, fromStage, input.toStage, note, nowIso);
+      .run(eventId, orderId, actor.userId, actor.displayName, actor.role, fromStage, input.toStage, note, photoUrl, nowIso);
   });
 
-  // 如关联了业主方案，安全镜像同步里程碑日期到方案的 order tracker（绝不反向暴露业主隐私给工厂）
+  // 如关联了业主方案，安全镜像同步里程碑日期到 order tracker 与施工指挥中心 materials 采购状态（绝不反向暴露业主隐私给工厂）
   if (row.design_id) {
     const milestone = STAGE_TO_DESIGN_MILESTONE[input.toStage];
     const today = nowIso.slice(0, 10);
-    await updateDesign(String(row.design_id), (d) => ({
-      ...d,
-      order: { ...(d.order ?? {}), [milestone]: today },
-    })).catch(() => {});
+    const isCn = isDomesticDestination(row.destination_country);
+    const nextProcStatus =
+      isCn && input.toStage === "shipped"
+        ? "installed"
+        : STAGE_TO_CONSTRUCTION_PROCUREMENT[input.toStage];
+    await updateDesign(String(row.design_id), (d) => {
+      const existingMats = d.construction?.materials?.items ?? [];
+      const hasCabMat = existingMats.some((it) => it.category === "cabinets");
+      const syncedMaterials = existingMats.length
+        ? existingMats.map((it) =>
+            it.category === "cabinets" || (!hasCabMat && it.category === "other")
+              ? {
+                  ...it,
+                  status: nextProcStatus,
+                  note: `[MES ${today}] 佛山车间进度：${stageLbl}${note ? ` · ${note.slice(0, 80)}` : ""}`,
+                }
+              : it,
+          )
+        : [
+            {
+              id: `mat_mes_${orderId.slice(-8)}`,
+              category: "cabinets" as const,
+              name: "全屋定制柜 / 工厂直采家具",
+              linkedStageId: "install_grout" as const,
+              leadDaysBeforeStage: 25,
+              status: nextProcStatus,
+              vendors: [],
+              note: `[MES ${today}] 佛山车间进度：${stageLbl}${note ? ` · ${note.slice(0, 80)}` : ""}`,
+            },
+          ];
+      return {
+        ...d,
+        order: { ...(d.order ?? {}), [milestone]: today },
+        construction: {
+          ...(d.construction ?? {}),
+          materials: { items: syncedMaterials },
+        },
+      };
+    }).catch(() => {});
   }
 
   const updated = getFactoryOrderForTenant(factoryId, orderId)!;

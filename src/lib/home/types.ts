@@ -262,6 +262,8 @@ export type FactoryQuote = {
   payment?: string;
   packaging?: string;
   certs?: string;
+  ecoGrade?: "ENF" | "F4_STAR" | "CARB_P2" | "E0";
+  ecoReportNo?: string;
   validDays?: number;
   totalCny?: number; // 工厂自己写的合计（用来核对）
   notes?: string;
@@ -303,6 +305,8 @@ export type FactoryTemplate = {
   deposit?: number; // 百分比 0–100
   packaging?: string;
   certs?: string;
+  ecoGrade?: "ENF" | "F4_STAR" | "CARB_P2" | "E0";
+  ecoReportNo?: string;
   validDays?: number;
   notes?: string;
 };

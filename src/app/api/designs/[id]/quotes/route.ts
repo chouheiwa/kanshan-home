@@ -3,7 +3,9 @@ import { requireOwnerSession } from "@/lib/auth";
 import { LIMITS, clientKey, limited } from "@/lib/rateLimit";
 import { findIssuedRfqToken, loadDesign, updateDesign } from "@/lib/home/store";
 import { buildRfqs } from "@/lib/home/rfq";
-import { reviewQuote } from "@/lib/home/quotes";
+import { extrasTotalOf, reviewQuote } from "@/lib/home/quotes";
+import { findMarket } from "@/lib/home/markets";
+import type { ExpenseEntry } from "@/lib/home/constructionTypes";
 import { QuoteInputError, submitQuote } from "@/lib/home/quoteSubmit";
 import { report } from "@/lib/home/budget";
 import { object } from "@/lib/home/importPlan";
@@ -84,10 +86,49 @@ export async function PATCH(req: Request, ctx: { params: Promise<{ id: string }>
   } catch {
     return Response.json({ error: "Invalid request." }, { status: 400 });
   }
+  const recordToLedger = input.recordToLedger === true;
+  const ledgerPaymentKind = input.ledgerPaymentKind === "final" ? "final" : "deposit";
+  let ledgerEntry: ExpenseEntry | undefined;
   const d = await updateDesign(id, (x) => {
     const quotes = (x.quotes ?? []).flatMap((q) => (q.rfqNo !== input.rfqNo ? [q] : input.remove ? [] : [{ ...q, accepted: !!input.accepted, ...(input.accepted ? { needsReconfirm: undefined } : {}) }]));
-    return { ...x, quotes };
+    let nextConstruction = x.construction;
+    if (recordToLedger && input.accepted === true && typeof input.rfqNo === "string") {
+      const adopted = quotes.find((q) => q.rfqNo === input.rfqNo);
+      const rfq = buildRfqs(x).find((r) => r.no === input.rfqNo);
+      if (adopted && rfq) {
+        const byId = new Map(adopted.lines.map((l) => [l.itemId, l.unitCny]));
+        const linesSum = rfq.lines.reduce((s, l) => s + (byId.get(l.item.id) ?? 0) * l.qty, 0);
+        const totalCny = Math.round(linesSum + extrasTotalOf(adopted.extras));
+        const depositRatio = adopted.deposit !== undefined && adopted.deposit > 0 && adopted.deposit < 1 ? adopted.deposit : 0.3;
+        const payRatio = ledgerPaymentKind === "final" ? Math.max(0.05, 1 - depositRatio) : depositRatio;
+        const m = findMarket(x.market);
+        const rate = m?.perCny ?? 1;
+        const amountLocal = Math.max(1, Math.round(totalCny * payRatio * rate));
+        const isCabinetRfq = rfq.lines.some((l) => l.item.id.startsWith("CAB-CUSTOM-"));
+        const entryId = `exp_rfq_${adopted.rfqNo.replace(/[^A-Za-z0-9]/g, "")}_${ledgerPaymentKind}`;
+        const existingExpenses = x.construction?.ledger?.expenses ?? [];
+        const entry: ExpenseEntry = {
+          id: entryId,
+          category: isCabinetRfq ? "custom_cabinets" : "furniture",
+          amountLocal,
+          paymentKind: ledgerPaymentKind,
+          vendor: adopted.factory,
+          date: new Date().toISOString().slice(0, 10),
+          note: `${adopted.rfqNo} · ${ledgerPaymentKind === "final" ? `尾款 (${Math.round(payRatio * 100)}%)` : `定金 (${Math.round(payRatio * 100)}%)`} · 总价 ¥${totalCny}`,
+          createdAt: Date.now(),
+        };
+        ledgerEntry = entry;
+        nextConstruction = {
+          ...(x.construction ?? {}),
+          ledger: {
+            ...(x.construction?.ledger ?? {}),
+            expenses: [...existingExpenses.filter((e) => e.id !== entryId), entry],
+          },
+        };
+      }
+    }
+    return { ...x, quotes, ...(nextConstruction ? { construction: nextConstruction } : {}) };
   });
   if (!d) return Response.json({ error: "not found" }, { status: 404 });
-  return Response.json({ rfqs: listing(d), design: d, ...report(d) });
+  return Response.json({ rfqs: listing(d), design: d, ...(ledgerEntry ? { ledgerEntry } : {}), ...report(d) });
 }

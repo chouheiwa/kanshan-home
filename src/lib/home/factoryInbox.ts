@@ -1,7 +1,11 @@
 // 工厂工作台（纯计算）：把业主发给这家工厂的询价单整理成「收件箱」，再做一份海外需求洞察。
 // 给工厂看的只有询价需要的信息：目的地、楼盘名、型号数量、目标价、交期、需求要点；
 // 不出现方案 id、户型、业主姓名或联系方式。需求要点由程序从方案里推出来，不经过大模型。
+import { buildCabinetBom } from "./cabinet";
+import { computeDesignCabinetMepSummary } from "./cabinet/mepBridge";
 import { findItem } from "./catalog";
+import { buildConstructionGantt } from "./constructionTracker";
+import type { FactoryCraftContext } from "./factoryCatalog";
 import { groupRfqs, type GroupMember, type GroupOrder, groupStatus } from "./groupOrder";
 import { evaluateGroupQuote, type GroupFactoryQuote, type GroupQuoteEval } from "./groupQuote";
 import { findMarket, CN_NAME } from "./markets";
@@ -45,8 +49,9 @@ export type InboxRfq = {
   urgency: "late" | "tight" | "ok" | "open";
   tags: string[];
   status: InboxStatus;
-  quote?: { totalCny: number; extrasTotal?: number; taxMode?: TaxMode; leadDays?: number; revision?: number; needsReconfirm?: boolean; at: number };
+  quote?: { totalCny: number; extrasTotal?: number; taxMode?: TaxMode; leadDays?: number; revision?: number; needsReconfirm?: boolean; ecoGrade?: string; ecoReportNo?: string; at: number };
   diff?: RfqDiff; // 业主在签发 / 报价后改动了方案时的差异说明
+  craftContext?: FactoryCraftContext; // P1-5: 脱敏工艺上下文（零业主 PII）
 };
 
 export type InboxSource = { design: Design; rfqNo: string; token: string; issuedAt: number; estate?: string; group?: { households: number; cutoff: string }; snapshot?: RfqSnapshot };
@@ -71,7 +76,7 @@ export function catalogFactories(catalog: { factory: string; city: string }[]): 
 }
 
 /** 从方案推出给工厂看的需求要点 */
-function tagsFor(d: Design, lines: RfqLine[], requirements: string[], group?: InboxSource["group"]): string[] {
+function tagsFor(d: Design, lines: RfqLine[], requirements: string[], group?: InboxSource["group"], today?: string): string[] {
   const m = findMarket(d.market)!;
   const tags: string[] = [];
   if (group) tags.push(`同楼盘拼单 ${group.households} 户`);
@@ -84,8 +89,41 @@ function tagsFor(d: Design, lines: RfqLine[], requirements: string[], group?: In
   if (members.some((x) => x.age === "senior") && lines.some((l) => cats.includes(l.item.category))) tags.push("家有长者：坐高 ≥45cm、带扶手");
   if (members.some((x) => x.mobility)) tags.push("家人用助行器 / 轮椅");
   if (members.some((x) => x.age === "infant" || x.age === "child")) tags.push("有小孩：防倾倒、圆角");
+  if (d.kidsRoom?.enabled) tags.push("成长儿童房：ENF + R15圆角");
   if ((d.household?.cats ?? 0) > 0) tags.push("养猫：防抓面料");
   if ((d.household?.dogs ?? 0) > 0) tags.push("养狗：可拆洗套");
+  if (d.petHome?.enabled) {
+    tags.push("宠物友好住宅：防抓耐磨/可拆洗");
+  }
+  if (d.petHome?.enabled && d.petHome.litterBox?.enabled && d.petHome.litterBox.location === "cabinet_embedded") {
+    tags.push("嵌入式猫砂柜：Ø220mm猫洞+透气孔");
+  }
+  if (lines.some((l) => l.item.id === "PET-CAT-TREE" || l.item.category === "pet_cat_tree")) {
+    tags.push("宠物爬架高件：防倾倒锚固");
+  }
+  if (
+    d.wholeHomeSafety?.ecoMaterialsChecked?.includes("enf_boards") ||
+    d.airQuality?.records?.some((r) => r.hchoMgM3 > 0.05 || r.tvocMgM3 > 0.4)
+  ) {
+    tags.push(m.code === "JP" ? "高标环保：F☆☆☆☆ / ENF + 检测号" : m.code === "US" ? "高标环保：CARB-P2 / ENF + 检测号" : "高标环保：ENF 级 + CMA检测号");
+  }
+  if (lines.some((l) => Boolean(l.customSizeNote))) tags.push("含非标改尺件");
+  if (d.construction?.schedule) {
+    try {
+      const gantt = buildConstructionGantt(d, undefined, { asOfDate: today });
+      const carp = gantt.stages.find((st) => st.id === "carpentry_cabinet_measure");
+      const inst = gantt.stages.find((st) => st.id === "install_grout");
+      if (inst?.startDate) {
+        tags.push(
+          carp?.status === "passed"
+            ? `木工已复尺 · 预计进场 ${inst.startDate}`
+            : `施工甘特排期 · 预计进场 ${inst.startDate}`,
+        );
+      }
+    } catch {
+      // ignore invalid schedule
+    }
+  }
   if (requirements.some((r) => /STURDY/.test(r))) tags.push("美国 STURDY 防倾倒");
   if (requirements.some((r) => /CPC/.test(r))) tags.push("儿童产品证书 CPC");
   return tags;
@@ -122,11 +160,54 @@ export function factoryInbox(factory: string | string[], sources: InboxSource[],
       const left = days(today, tl.latestOrder);
       urgency = left < 0 ? "late" : left <= 14 ? "tight" : "ok";
     }
-    const tags = tagsFor(s.design, rfq.lines, rfq.requirements, s.group);
+    const tags = tagsFor(s.design, rfq.lines, rfq.requirements, s.group, today);
     if (urgency === "late") tags.unshift("交期已紧：需加急");
     else if (urgency === "tight") tags.unshift("两周内要下定金");
     const extrasTotal = quote ? extrasTotalOf(quote.extras) : 0;
     const quoteLinesSum = quote ? rfq.lines.reduce((n, l) => n + (byId.get(l.item.id) ?? 0) * l.qty, 0) : 0;
+
+    // P1-5: 组装脱敏工艺上下文（零业主 PII）
+    const isCabinetRfq = rfq.lines.some((l) => l.item.id.startsWith("CAB-CUSTOM-"));
+    const mepSummary = isCabinetRfq && s.design.cabinets?.items?.length ? computeDesignCabinetMepSummary(s.design) : null;
+    const exactSheetCount =
+      isCabinetRfq && s.design.cabinets?.items?.length
+        ? buildCabinetBom(s.design.cabinets, s.design.market).totalSheets
+        : undefined;
+    let targetInstallDate: string | undefined;
+    let carpentryMeasured: boolean | undefined;
+    if (s.design.construction?.schedule) {
+      try {
+        const gantt = buildConstructionGantt(s.design, undefined, { asOfDate: today });
+        targetInstallDate = gantt.stages.find((st) => st.id === "install_grout")?.startDate;
+        carpentryMeasured = gantt.stages.find((st) => st.id === "carpentry_cabinet_measure")?.status === "passed";
+      } catch {
+        // non-fatal
+      }
+    }
+    const floorSummary = [...new Set(rfq.lines.map((l) => l.floorCode).filter((x): x is string => Boolean(x)))];
+    const hasEmbeddedCatLitter = Boolean(
+      s.design.petHome?.enabled &&
+        s.design.petHome.litterBox?.enabled &&
+        s.design.petHome.litterBox.location === "cabinet_embedded",
+    );
+    const craftContext: FactoryCraftContext = {
+      ...(mepSummary && mepSummary.totalCutouts > 0 ? { mepCutoutCount: mepSummary.totalCutouts } : {}),
+      ...(mepSummary?.hasGasCutout ? { hasGasCutout: true } : {}),
+      ...(mepSummary?.hasHvacHatchConflict ? { hasHvacHatchConflict: true } : {}),
+      ...(s.design.petHome?.enabled ? { hasPetSafeReq: true } : {}),
+      ...(hasEmbeddedCatLitter ? { hasEmbeddedCatLitter: true } : {}),
+      ...(s.design.wholeHomeSafety?.ecoMaterialsChecked?.includes("enf_boards") ||
+      s.design.airQuality?.records?.some((r) => r.hchoMgM3 > 0.05 || r.tvocMgM3 > 0.4) ||
+      m.code === "CN"
+        ? { ecoGradeTarget: m.code === "JP" ? "F4_STAR" : m.code === "US" ? "CARB_P2" : "ENF" }
+        : {}),
+      ...(floorSummary.length ? { floorSummary } : {}),
+      ...(targetInstallDate ? { targetInstallDate } : {}),
+      ...(carpentryMeasured !== undefined ? { carpentryMeasured } : {}),
+      ...(exactSheetCount !== undefined ? { exactSheetCount } : {}),
+      ...(rfq.lines.some((l) => Boolean(l.customSizeNote)) ? { hasCustomResizedItems: true } : {}),
+    };
+
     out.push({
       no: rfq.no,
       token: s.token,
@@ -143,7 +224,7 @@ export function factoryInbox(factory: string | string[], sources: InboxSource[],
         size: `${Math.round(l.item.w * 100)}×${Math.round(l.item.d * 100)}×${Math.round(l.item.h * 100)}`,
         material: materialCN(l.item.material),
         color: l.item.color,
-        specs: mergeLineSpecs(l, m, s.design.household),
+        specs: mergeLineSpecs(l, m, s.design.household, s.design.petHome),
         ...(l.levelIndex !== undefined ? { levelIndex: l.levelIndex } : {}),
         ...(l.floorCode ? { floorCode: l.floorCode } : {}),
         ...(l.packingMark ? { packingMark: l.packingMark } : {}),
@@ -162,6 +243,8 @@ export function factoryInbox(factory: string | string[], sources: InboxSource[],
             totalCny: Math.round(quoteLinesSum + extrasTotal),
             ...(extrasTotal > 0 ? { extrasTotal } : {}),
             ...(quote.taxMode ? { taxMode: quote.taxMode } : {}),
+            ...(quote.ecoGrade ? { ecoGrade: quote.ecoGrade } : {}),
+            ...(quote.ecoReportNo ? { ecoReportNo: quote.ecoReportNo } : {}),
             leadDays: quote.leadDays,
             revision: quote.revision,
             needsReconfirm: quote.needsReconfirm,
@@ -169,6 +252,7 @@ export function factoryInbox(factory: string | string[], sources: InboxSource[],
           }
         : undefined,
       ...(diff ? { diff } : {}),
+      ...(Object.keys(craftContext).length > 0 ? { craftContext } : {}),
     });
   }
   const statusRank: Record<InboxStatus, number> = { new: 0, quoted: 1, accepted: 2 };

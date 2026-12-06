@@ -18,6 +18,7 @@ export type HomeownerFactoryEvent = {
   fromStage: string | null;
   toStage: FactoryOrderStage;
   note: string;
+  photoUrl?: string;
   createdAt: string;
 };
 
@@ -165,7 +166,7 @@ export async function GET(req: Request, ctx: { params: Promise<{ id: string }> }
     // 严格脱敏：绝不查询或返回 actor_user_id、username、password_hash 或任何业主 PII
     const evRows = conn
       .prepare(
-        `SELECT order_id, actor_name, actor_role, from_stage, to_stage, note, created_at
+        `SELECT order_id, actor_name, actor_role, from_stage, to_stage, note, photo_url, created_at
          FROM factory_order_events
          WHERE order_id IN (${placeholders})
          ORDER BY created_at DESC`,
@@ -178,12 +179,14 @@ export async function GET(req: Request, ctx: { params: Promise<{ id: string }> }
       const rawRole = typeof e.actor_role === "string" ? e.actor_role : "production";
       const toStage: FactoryOrderStage = isFactoryOrderStage(e.to_stage) ? e.to_stage : "confirmed";
       const fromStage = e.from_stage && isFactoryOrderStage(e.from_stage) ? String(e.from_stage) : null;
+      const photoUrl = typeof e.photo_url === "string" && e.photo_url.trim() ? e.photo_url.trim() : undefined;
       list.push({
         actorName: e.actor_name ? String(e.actor_name) : "佛山车间",
         actorRole: ALLOWED_ROLES.has(rawRole) ? rawRole : "production",
         fromStage,
         toStage,
         note: e.note ? String(e.note) : "",
+        ...(photoUrl ? { photoUrl } : {}),
         createdAt: String(e.created_at),
       });
       eventsByOrder.set(oid, list);

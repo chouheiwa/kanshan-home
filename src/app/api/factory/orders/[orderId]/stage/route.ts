@@ -27,11 +27,12 @@ export async function POST(req: Request, ctx: { params: Promise<{ orderId: strin
     );
   }
   const note = typeof body.note === "string" ? body.note : undefined;
+  const photoUrl = typeof body.photoUrl === "string" ? body.photoUrl : undefined;
 
   const res = await advanceFactoryOrderStage(
     auth.session.factory.id,
     orderId,
-    { toStage, note },
+    { toStage, note, photoUrl },
     {
       userId: auth.session.user.id,
       displayName: auth.session.user.displayName,

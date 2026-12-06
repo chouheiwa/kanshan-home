@@ -14,7 +14,12 @@ import type {
   FactoryRole,
   FactorySession,
 } from "@/lib/factoryAuth";
-import { CATALOG_KEY_OPTIONS } from "@/lib/home/factoryCatalog";
+import {
+  CATALOG_KEY_OPTIONS,
+  FACTORY_ECO_CERT_OPTIONS,
+  FACTORY_ECO_GRADE_LABELS,
+  type FactoryEcoGrade,
+} from "@/lib/home/factoryCatalog";
 import type { AuthenticatedFactoryDeskPayload } from "@/lib/home/factoryDesk";
 import {
   inboxToCsv,
@@ -317,6 +322,13 @@ function InlineRfqQuoteForm({
       ? "五层防撞纸箱 + 珍珠棉护角 + 分房安装编码贴（国内专线入户，预约师傅上门安装）"
       : template?.packaging ?? "五层瓦楞纸箱 + 珍珠棉护角 + ISPM-15 免熏蒸夹板木架",
   );
+  const [certs, setCerts] = useState(
+    template?.certs ?? (isDomestic ? "国标 ENF 级、CCC 3C" : "ISPM-15、Safety Mark"),
+  );
+  const [ecoGrade, setEcoGrade] = useState<"" | FactoryEcoGrade>(
+    template?.ecoGrade ?? (isDomestic ? "ENF" : rfq.market === "JP" ? "F4_STAR" : rfq.market === "US" ? "CARB_P2" : "ENF"),
+  );
+  const [ecoReportNo, setEcoReportNo] = useState(template?.ecoReportNo ?? "");
   const [notes, setNotes] = useState(template?.notes ?? "");
   const [saveTemplate, setSaveTemplate] = useState(false);
   const [allowRevision, setAllowRevision] = useState(rfq.status === "accepted");
@@ -349,6 +361,9 @@ function InlineRfqQuoteForm({
           deposit: Number(deposit) || 30,
           validDays: Number(validDays) || 20,
           packaging,
+          certs,
+          ...(ecoGrade ? { ecoGrade } : {}),
+          ...(ecoReportNo.trim() ? { ecoReportNo: ecoReportNo.trim() } : {}),
           notes,
           saveTemplate,
           allowRevision,
@@ -435,6 +450,42 @@ function InlineRfqQuoteForm({
         <label className="field"><span>报价有效期（天）</span><input type="number" min={1} value={validDays} onChange={(e) => setValidDays(e.target.value)} /></label>
       </div>
 
+      <div className="fp-grid-3">
+        <label className="field">
+          <span>{isDomestic ? "安全与 3C 认证（certs）" : "出口认证 / 熏蒸证明（certs）"}</span>
+          <input
+            value={certs}
+            onChange={(e) => setCerts(e.target.value)}
+            maxLength={200}
+            data-testid="inline-quote-certs"
+            placeholder={isDomestic ? "如：国标 ENF、CCC 3C 认证" : "如：Safety Mark、UL、ISPM-15"}
+          />
+        </label>
+        <label className="field">
+          <span>结构化环保等级（ecoGrade）</span>
+          <select
+            value={ecoGrade}
+            onChange={(e) => setEcoGrade(e.target.value as "" | FactoryEcoGrade)}
+            data-testid="inline-quote-eco-grade"
+          >
+            <option value="">未声明</option>
+            {(Object.entries(FACTORY_ECO_GRADE_LABELS) as [FactoryEcoGrade, string][]).map(([k, lbl]) => (
+              <option key={k} value={k}>{lbl}</option>
+            ))}
+          </select>
+        </label>
+        <label className="field">
+          <span>CMA / SGS 批次检测报告号</span>
+          <input
+            value={ecoReportNo}
+            onChange={(e) => setEcoReportNo(e.target.value)}
+            maxLength={80}
+            data-testid="inline-quote-eco-report"
+            placeholder="如：CMA-2026-FS-0891"
+          />
+        </label>
+      </div>
+
       <label className="field"><span>{isDomestic ? "国内直发包装与安装方案" : "出口包装方案"}</span><input value={packaging} onChange={(e) => setPackaging(e.target.value)} maxLength={240} /></label>
       <label className="field"><span>报价备注（可选）</span><input value={notes} onChange={(e) => setNotes(e.target.value)} maxLength={300} placeholder="如：可免费寄色卡小样，确认图纸后排产" /></label>
 
@@ -483,6 +534,7 @@ function GroupQuoteEditor({
   onCancel: () => void;
 }) {
   const existing = group.quote;
+  const groupIsDomestic = isDomesticDest(group.dest);
   const [prices, setPrices] = useState<Record<string, string>>(() =>
     Object.fromEntries(
       group.lines.map((l) => {
@@ -557,7 +609,7 @@ function GroupQuoteEditor({
   return (
     <form className="gq-form" onSubmit={(e) => void submit(e)}>
       <div className="row-between">
-        <b>拼单阶梯报价（{group.estate} · 当前 {group.households} 户，合并 {group.qty} 件）</b>
+        <b>{groupIsDomestic ? "同小区团购阶梯报价" : "拼单阶梯报价"}（{group.estate} · 当前 {group.households} 户，合并 {group.qty} 件）</b>
         <button
           type="button"
           className="btn-pill ghost small"
@@ -630,10 +682,12 @@ function GroupQuoteEditor({
               <span className="muted tiny">（{discountLabelCN(t.discountPct || 0)}）</span>
             </label>
             <label className="gq-chk">
-              <input type="checkbox" checked={!!t.freeDelivery} onChange={(e) => updateTier(idx, { freeDelivery: e.target.checked })} /> 免送仓费
+              <input type="checkbox" checked={!!t.freeDelivery} onChange={(e) => updateTier(idx, { freeDelivery: e.target.checked })} />{" "}
+              {groupIsDomestic ? "免专线入户费" : "免送仓费"}
             </label>
             <label className="gq-chk">
-              <input type="checkbox" checked={!!t.freeCrating} onChange={(e) => updateTier(idx, { freeCrating: e.target.checked })} /> 免木架费
+              <input type="checkbox" checked={!!t.freeCrating} onChange={(e) => updateTier(idx, { freeCrating: e.target.checked })} />{" "}
+              {groupIsDomestic ? "免上门复尺费" : "免木架费"}
             </label>
             {tiers.length > 1 && (
               <button type="button" className="link-btn" onClick={() => setTiers((list) => list.filter((_, i) => i !== idx))}>删除</button>
@@ -660,7 +714,11 @@ function GroupQuoteEditor({
       </div>
       <label className="fr-check">
         <input type="checkbox" checked={perHouseholdPack} onChange={(e) => setPerHouseholdPack(e.target.checked)} />
-        <span>确认按户分开包装、每箱外箱贴匿名户号唛头（A / B / C…），装箱单按户分列</span>
+        <span>
+          {groupIsDomestic
+            ? "确认按户分开防撞打包、每箱贴「户号-分房安装编码贴」（A / B / C…），专车集中入户安装"
+            : "确认按户分开包装、每箱外箱贴匿名户号唛头（A / B / C…），装箱单按户分列"}
+        </span>
       </label>
       <label className="field"><span>补充说明（可选）</span><input value={notes} onChange={(e) => setNotes(e.target.value)} maxLength={400} placeholder="例如：截单后统一付定金排产，可免费寄面料和木色小样" /></label>
       {error && <p className="login-alert error" role="alert">{error}</p>}
@@ -712,6 +770,8 @@ export default function FactoryPortal({
   // MES Orders Master-Detail state
   const [selectedOrderId, setSelectedOrderId] = useState<string | null>(initialDesk?.orders[0]?.id ?? null);
   const [orderNotes, setOrderNotes] = useState<Record<string, string>>({});
+  const [orderPhotoUrls, setOrderPhotoUrls] = useState<Record<string, string>>({});
+  const [photoUploadingId, setPhotoUploadingId] = useState<string | null>(null);
   const [orderBusyId, setOrderBusyId] = useState<string | null>(null);
   const [orderMessage, setOrderMessage] = useState<{ type: "ok" | "error"; text: string } | null>(null);
   const [factoryDraftOpen, setFactoryDraftOpen] = useState(false);
@@ -736,6 +796,7 @@ export default function FactoryPortal({
   const [profLeadDays, setProfLeadDays] = useState(String(initialSession?.factory.leadDays ?? 18));
   const [profMoq, setProfMoq] = useState(String(initialSession?.factory.moqCny ?? 15000));
   const [profSpecialties, setProfSpecialties] = useState((initialSession?.factory.specialties ?? []).join("，"));
+  const [profCerts, setProfCerts] = useState<string[]>(initialSession?.factory.certifications ?? ["ENF", "PUR/激光封边"]);
   const [profPorts, setProfPorts] = useState<string[]>(initialSession?.factory.supportedPorts ?? ["SG"]);
   const [profCatalogKeys, setProfCatalogKeys] = useState<string[]>(
     initialSession?.factory.catalogKeys?.length
@@ -1060,15 +1121,44 @@ export default function FactoryPortal({
     }
   }
 
+  async function handleOrderPhotoUpload(orderId: string, file: File | null) {
+    if (!file) return;
+    setPhotoUploadingId(orderId);
+    setOrderMessage(null);
+    try {
+      const fd = new FormData();
+      fd.append("photo", file);
+      const res = await fetch(`/api/factory/orders/${encodeURIComponent(orderId)}/photo`, {
+        method: "POST",
+        body: fd,
+      });
+      if (res.status === 401) {
+        handleFactoryUnauthorized();
+        return;
+      }
+      const j = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(typeof j.error === "string" ? j.error : `HTTP ${res.status}`);
+      if (typeof j.photoUrl === "string") {
+        setOrderPhotoUrls((prev) => ({ ...prev, [orderId]: j.photoUrl }));
+        setOrderMessage({ type: "ok", text: "车间质检/包装实拍图已上传，点击推进工序后将同步至业主验收相册。" });
+      }
+    } catch (err) {
+      setOrderMessage({ type: "error", text: (err as Error).message });
+    } finally {
+      setPhotoUploadingId(null);
+    }
+  }
+
   async function advanceOrder(order: FactoryOrderPublic, toStage: FactoryOrderStage) {
     setOrderBusyId(order.id);
     setOrderMessage(null);
     try {
       const note = orderNotes[order.id] ?? "";
+      const photoUrl = orderPhotoUrls[order.id];
       const res = await fetch(`/api/factory/orders/${encodeURIComponent(order.id)}/stage`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ stage: toStage, note }),
+        body: JSON.stringify({ stage: toStage, note, ...(photoUrl ? { photoUrl } : {}) }),
       });
       if (res.status === 401) {
         handleFactoryUnauthorized();
@@ -1085,9 +1175,14 @@ export default function FactoryPortal({
           : prev,
       );
       setOrderNotes((m) => ({ ...m, [order.id]: "" }));
+      setOrderPhotoUrls((m) => {
+        const next = { ...m };
+        delete next[order.id];
+        return next;
+      });
       setOrderMessage({
         type: "ok",
-        text: `订单「${order.title}」已更新至「${stageLabelFor(toStage, order.destinationCountry)}」并记入车间审计日志。`,
+        text: `订单「${order.title}」已更新至「${stageLabelFor(toStage, order.destinationCountry)}」并记入车间审计日志${photoUrl ? "（含质检实拍图，已同步业主端）" : ""}。`,
       });
     } catch (err) {
       setOrderMessage({ type: "error", text: (err as Error).message });
@@ -1227,6 +1322,7 @@ export default function FactoryPortal({
           leadDays: Number(profLeadDays),
           moqCny: Number(profMoq),
           specialties,
+          certifications: profCerts,
           supportedPorts: profPorts,
           catalogKeys: profCatalogKeys,
         }),
@@ -2346,6 +2442,28 @@ export default function FactoryPortal({
                                     }
                                     aria-label={`${ord.title} 工序备注`}
                                   />
+                                  <label
+                                    className="fp2-btn secondary sm"
+                                    style={{ cursor: "pointer", whiteSpace: "nowrap" }}
+                                    data-testid={`upload-qc-photo-${ord.id}`}
+                                  >
+                                    {photoUploadingId === ord.id
+                                      ? "上传中…"
+                                      : orderPhotoUrls[ord.id]
+                                        ? "📷 已附质检图 ✓"
+                                        : "📷 附车间质检图"}
+                                    <input
+                                      type="file"
+                                      accept="image/jpeg,image/png,image/webp"
+                                      style={{ display: "none" }}
+                                      disabled={isBusy || photoUploadingId === ord.id}
+                                      onChange={(e) => {
+                                        const f = e.target.files?.[0] ?? null;
+                                        e.target.value = "";
+                                        void handleOrderPhotoUpload(ord.id, f);
+                                      }}
+                                    />
+                                  </label>
                                   {nextStage ? (
                                     <button
                                       type="button"
@@ -2402,6 +2520,23 @@ export default function FactoryPortal({
                                     {stageLabelFor(ev.toStage, ord.destinationCountry)}
                                   </span>
                                   <span className="fp-audit-note">{ev.note}</span>
+                                  {ev.photoUrl && (
+                                    <a
+                                      href={ev.photoUrl}
+                                      target="_blank"
+                                      rel="noreferrer"
+                                      style={{ display: "inline-flex", alignItems: "center", gap: 6, marginLeft: 8 }}
+                                      data-testid={`audit-photo-${ev.id}`}
+                                    >
+                                      {/* eslint-disable-next-line @next/next/no-img-element */}
+                                      <img
+                                        src={ev.photoUrl}
+                                        alt="车间质检/包装实拍"
+                                        style={{ width: 56, height: 40, objectFit: "cover", borderRadius: 4, border: "1px solid #cbd5e1" }}
+                                      />
+                                      <span className="muted tiny">查看质检图</span>
+                                    </a>
+                                  )}
                                 </li>
                               ))}
                             </ul>
@@ -2713,6 +2848,30 @@ export default function FactoryPortal({
                               }
                             />
                             <span>{p.label}</span>
+                          </label>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  <div className="field" data-testid="profile-eco-certs">
+                    <span>环保与安全工艺资质认证（可多选，用于对齐母婴/宠物/出口标准）</span>
+                    <div className="fp-port-grid">
+                      {FACTORY_ECO_CERT_OPTIONS.map((cert) => {
+                        const checked = profCerts.includes(cert);
+                        return (
+                          <label key={cert} className={`fp-port-chip ${checked ? "on" : ""}`}>
+                            <input
+                              type="checkbox"
+                              disabled={!canEditProfileEffective}
+                              checked={checked}
+                              onChange={(e) =>
+                                setProfCerts((cur) =>
+                                  e.target.checked ? [...cur, cert] : cur.filter((x) => x !== cert),
+                                )
+                              }
+                            />
+                            <span>{cert}</span>
                           </label>
                         );
                       })}

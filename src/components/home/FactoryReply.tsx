@@ -2,6 +2,8 @@
 
 // 工厂在线回价表单（简体中文）：支持历史报价完整回填、已采用锁定修订、附加费与税票拆分、常用条款一键套用、移动端友好输入。
 import { useState } from "react";
+import { FACTORY_ECO_GRADE_LABELS, type FactoryEcoGrade } from "@/lib/home/factoryCatalog";
+import { isDomesticMarket } from "@/lib/home/markets";
 import type { FactoryTemplate, QuoteExtras, QuoteLine, TaxMode } from "@/lib/home/types";
 
 type Line = {
@@ -27,6 +29,8 @@ type ExistingQuote = {
   deposit?: number;
   packaging?: string;
   certs?: string;
+  ecoGrade?: FactoryEcoGrade;
+  ecoReportNo?: string;
   validDays?: number;
   notes?: string;
   accepted?: boolean;
@@ -44,6 +48,7 @@ type FactoryAuthState = {
 
 export default function FactoryReply(props: {
   token: string;
+  market?: string;
   leadDays: number;
   electric?: string;
   lines: Line[];
@@ -51,6 +56,7 @@ export default function FactoryReply(props: {
   template?: FactoryTemplate;
   factoryAuth?: FactoryAuthState;
 }) {
+  const isDomestic = isDomesticMarket(props.market);
   const ex = props.existing;
   const [prices, setPrices] = useState<Record<string, string>>(() =>
     Object.fromEntries((ex?.lines ?? []).map((l) => [l.itemId, String(l.unitCny)])),
@@ -69,6 +75,8 @@ export default function FactoryReply(props: {
     deposit: ex?.deposit !== undefined ? String(Math.round(ex.deposit * 100)) : "30",
     packaging: ex?.packaging ?? "",
     certs: ex?.certs ?? "",
+    ecoGrade: (ex?.ecoGrade ?? (isDomestic ? "ENF" : "")) as "" | FactoryEcoGrade,
+    ecoReportNo: ex?.ecoReportNo ?? "",
     validDays: ex?.validDays ? String(ex.validDays) : "15",
     notes: ex?.notes ?? "",
   });
@@ -86,7 +94,7 @@ export default function FactoryReply(props: {
   const extrasTotal = (Number(extras.cratingCny) || 0) + (Number(extras.customCny) || 0) + (Number(extras.deliveryCny) || 0);
   const total = Math.round((linesTotal + extrasTotal) * 100) / 100;
 
-  const set = (k: keyof typeof form) => (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => setForm((f) => ({ ...f, [k]: e.target.value }));
+  const set = (k: keyof typeof form) => (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>) => setForm((f) => ({ ...f, [k]: e.target.value }));
   const setEx = (k: keyof typeof extras) => (e: React.ChangeEvent<HTMLInputElement>) => setExtras((x) => ({ ...x, [k]: e.target.value }));
 
   function fillTargets() {
@@ -102,6 +110,8 @@ export default function FactoryReply(props: {
       deposit: tpl.deposit !== undefined ? String(tpl.deposit) : f.deposit,
       packaging: tpl.packaging ?? f.packaging,
       certs: tpl.certs ?? f.certs,
+      ecoGrade: tpl.ecoGrade ?? f.ecoGrade,
+      ecoReportNo: tpl.ecoReportNo ?? f.ecoReportNo,
       validDays: tpl.validDays !== undefined ? String(tpl.validDays) : f.validDays,
       notes: tpl.notes ?? f.notes,
     }));
@@ -132,6 +142,8 @@ export default function FactoryReply(props: {
           payment: form.deposit ? `${form.deposit}% 定金，余款验货后付清` : undefined,
           packaging: form.packaging,
           certs: form.certs,
+          ...(form.ecoGrade ? { ecoGrade: form.ecoGrade } : {}),
+          ...(form.ecoReportNo.trim() ? { ecoReportNo: form.ecoReportNo.trim() } : {}),
           validDays: Number(form.validDays) || undefined,
           notes: form.notes,
           totalCny: total || undefined,
@@ -304,30 +316,68 @@ export default function FactoryReply(props: {
         </tbody>
       </table>
 
-      <section className="fr-extras">
-        <h3>税票与附加费用（可选，单独列明不挤占商品单价）</h3>
+      <section className="fr-extras" data-testid="factory-reply-extras">
+        <h3>
+          {isDomestic
+            ? "税票与国内直发附加费用（可选，单独列明不挤占商品单价）"
+            : "税票与附加费用（可选，单独列明不挤占商品单价）"}
+        </h3>
         <div className="fr-tax-row" role="radiogroup" aria-label="税票类型">
           <label className={`fr-radio ${taxMode === "ex_tax" ? "on" : ""}`}>
             <input type="radio" name="taxMode" value="ex_tax" disabled={locked} checked={taxMode === "ex_tax"} onChange={() => setTaxMode("ex_tax")} />
-            <span>出厂未税价 <small className="muted">（拼箱买单出口常见）</small></span>
+            <span>
+              出厂未税价{" "}
+              <small className="muted">
+                {isDomestic ? "（国内直发普通收据/未税价）" : "（拼箱买单出口常见）"}
+              </small>
+            </span>
           </label>
           <label className={`fr-radio ${taxMode === "vat13" ? "on" : ""}`}>
             <input type="radio" name="taxMode" value="vat13" disabled={locked} checked={taxMode === "vat13"} onChange={() => setTaxMode("vat13")} />
-            <span>含 13% 增值税专票 <small className="muted">（正规报关退税）</small></span>
+            <span>
+              含 13% 增值税专票{" "}
+              <small className="muted">
+                {isDomestic ? "（国内直采含税合规开票）" : "（正规报关退税）"}
+              </small>
+            </span>
           </label>
         </div>
         <div className="field-grid">
           <label className="field">
-            <span>打木架 / 出口加固包装费（元）</span>
-            <input type="number" min={0} step="1" disabled={locked} value={extras.cratingCny} onChange={setEx("cratingCny")} placeholder="例如：600（免熏蒸夹板木架）" />
+            <span>{isDomestic ? "防撞护角打包费（元）" : "打木架 / 出口加固包装费（元）"}</span>
+            <input
+              type="number"
+              min={0}
+              step="1"
+              disabled={locked}
+              value={extras.cratingCny}
+              onChange={setEx("cratingCny")}
+              placeholder={isDomestic ? "例如：0（常规五层纸箱+珍珠棉护角免费）" : "例如：600（免熏蒸夹板木架）"}
+            />
           </label>
           <label className="field">
-            <span>非标改尺 / 换面料 / 改插头认证费（元）</span>
-            <input type="number" min={0} step="1" disabled={locked} value={extras.customCny} onChange={setEx("customCny")} placeholder="例如：450（改新加坡 Queen 内框等）" />
+            <span>{isDomestic ? "上门复尺 / 改尺安装预估费（元）" : "非标改尺 / 换面料 / 改插头认证费（元）"}</span>
+            <input
+              type="number"
+              min={0}
+              step="1"
+              disabled={locked}
+              value={extras.customCny}
+              onChange={setEx("customCny")}
+              placeholder={isDomestic ? "例如：680（上门激光复尺与安装调平）" : "例如：450（改新加坡 Queen 内框等）"}
+            />
           </label>
           <label className="field">
-            <span>送广州 / 佛山集货仓短驳运费（元）</span>
-            <input type="number" min={0} step="1" disabled={locked} value={extras.deliveryCny} onChange={setEx("deliveryCny")} placeholder="例如：300" />
+            <span>{isDomestic ? "国内专线物流入户费（元）" : "送广州 / 佛山集货仓短驳运费（元）"}</span>
+            <input
+              type="number"
+              min={0}
+              step="1"
+              disabled={locked}
+              value={extras.deliveryCny}
+              onChange={setEx("deliveryCny")}
+              placeholder={isDomestic ? "例如：480（佛山专线送货上楼入户）" : "例如：300"}
+            />
           </label>
         </div>
         <div className="fr-total-bar">
@@ -340,11 +390,62 @@ export default function FactoryReply(props: {
       <div className="field-grid">
         <label className="field"><span>交期（天，从收到定金起算；要求 {props.leadDays} 天内）</span><input type="number" min={1} disabled={locked} value={form.leadDays} onChange={set("leadDays")} /></label>
         <label className="field"><span>定金比例（%）</span><input type="number" min={0} max={100} disabled={locked} value={form.deposit} onChange={set("deposit")} /></label>
-        <label className="field"><span>包装方式</span><input disabled={locked} value={form.packaging} onChange={set("packaging")} placeholder="例如：五层瓦楞纸箱 + 护角 + 珍珠棉，石材件打免熏蒸夹板木架（ISPM-15）" /></label>
-        <label className="field"><span>认证 / 熏蒸证明{props.electric ? `（带电产品需要 ${props.electric}）` : ""}</span><input disabled={locked} value={form.certs} onChange={set("certs")} placeholder="例如：Safety Mark、ISPM-15 熏蒸" /></label>
+        <label className="field">
+          <span>{isDomestic ? "国内防撞包装与上门安装说明" : "包装方式"}</span>
+          <input
+            disabled={locked}
+            value={form.packaging}
+            onChange={set("packaging")}
+            placeholder={
+              isDomestic
+                ? "例如：五层防撞纸箱 + 护角 + 珍珠棉，专线入户含上门安装调平，主体质保2年/五金5年（无需出口熏蒸）"
+                : "例如：五层瓦楞纸箱 + 护角 + 珍珠棉，石材件打免熏蒸夹板木架（ISPM-15）"
+            }
+          />
+        </label>
+        <label className="field">
+          <span>
+            {isDomestic
+              ? `3C / 环保及安全认证${props.electric ? `（带电产品需 ${props.electric}）` : ""}`
+              : `认证 / 熏蒸证明${props.electric ? `（带电产品需要 ${props.electric}）` : ""}`}
+          </span>
+          <input
+            disabled={locked}
+            value={form.certs}
+            onChange={set("certs")}
+            placeholder={isDomestic ? "例如：国标 ENF、CCC 3C 认证" : "例如：Safety Mark、ISPM-15 熏蒸"}
+          />
+        </label>
+        <label className="field">
+          <span>板材环保等级声明</span>
+          <select disabled={locked} value={form.ecoGrade} onChange={set("ecoGrade")} data-testid="reply-eco-grade">
+            <option value="">请选择环保等级</option>
+            {(Object.entries(FACTORY_ECO_GRADE_LABELS) as [FactoryEcoGrade, string][]).map(([k, lbl]) => (
+              <option key={k} value={k}>{lbl}</option>
+            ))}
+          </select>
+        </label>
+        <label className="field">
+          <span>CMA / SGS 批次检测报告号（可选）</span>
+          <input disabled={locked} value={form.ecoReportNo} onChange={set("ecoReportNo")} placeholder="例如：CMA-2026-FS-0891" maxLength={80} />
+        </label>
         <label className="field"><span>报价有效期（天）</span><input type="number" min={1} disabled={locked} value={form.validDays} onChange={set("validDays")} /></label>
       </div>
-      <label className="field"><span>备注</span><textarea rows={3} maxLength={600} disabled={locked} value={form.notes} onChange={set("notes")} placeholder="可补充色卡寄送说明、非标工艺细节或货期说明" /></label>
+      <label className="field">
+        <span>备注</span>
+        <textarea
+          rows={3}
+          maxLength={600}
+          disabled={locked}
+          value={form.notes}
+          onChange={set("notes")}
+          placeholder={
+            isDomestic
+              ? "可补充上门激光复尺排期、售后质保条款（如主体≥2年/五金≥5年/破损包赔）及色卡寄送说明"
+              : "可补充色卡寄送说明、非标工艺细节或货期说明"
+          }
+        />
+      </label>
 
       {!locked && (
         <div className="fr-template-guard">

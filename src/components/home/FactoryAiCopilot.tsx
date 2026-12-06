@@ -286,7 +286,7 @@ function StructuredToolCard({
     return (
       <div className="fp2-ai-struct" data-testid="ai-result-audit">
         <div className="fp2-ai-struct-head">
-          <b>海外审单风险清单 · {a.destinationName}</b>
+          <b>{a.auditTitle || `审单风险清单 · ${a.destinationName}`}</b>
           <span className={`fp2-risk-pill ${a.riskScore >= 70 ? "high" : "mid"}`}>
             防返工关注度 {a.riskScore}/100
           </span>
@@ -310,10 +310,11 @@ function StructuredToolCard({
 
   if (tr.tool === "calculate_tiered_quote") {
     const q: CalculateTieredQuoteResult = tr;
+    const isCnQuote = q.fulfillmentMode === "domestic_cn";
     return (
       <div className="fp2-ai-struct" data-testid="ai-result-quote">
         <div className="fp2-ai-struct-head">
-          <b>三档拼单阶梯报价试算（目标毛利 {q.targetMarginPct}%）</b>
+          <b>{isCnQuote ? `国内直发三档团购报价试算（目标毛利 ${q.targetMarginPct}%）` : `三档拼单阶梯报价试算（目标毛利 ${q.targetMarginPct}%）`}</b>
           <span className="fp2-mono fp2-muted-xs">预估 {q.estimatedSheets} 张大板</span>
         </div>
         <div className="fp2-ai-cost-strip">
@@ -321,7 +322,14 @@ function StructuredToolCard({
           <span>五金 {yuan(q.costBreakdown.hardwareCostCny)}</span>
           <span>PUR封边 {yuan(q.costBreakdown.edgeBandingCny)}</span>
           <span>CNC人工 {yuan(q.costBreakdown.cncLaborCny)}</span>
-          <span>出口木架 {yuan(q.costBreakdown.exportCrateCny)}</span>
+          {isCnQuote ? (
+            <>
+              <span>防撞打包+专线入户 {yuan(q.costBreakdown.domesticPackAndLogisticsCny ?? 0)}</span>
+              <span>上门安装 {yuan(q.costBreakdown.domesticInstallCny ?? 0)}</span>
+            </>
+          ) : (
+            <span>出口木架 {yuan(q.costBreakdown.exportCrateCny)}</span>
+          )}
           <b>总成本 {yuan(q.costBreakdown.totalDirectCostCny)}</b>
         </div>
         <div className="fp2-ai-tier-cards">
@@ -362,10 +370,11 @@ function StructuredToolCard({
 
   if (tr.tool === "optimize_batch_nesting") {
     const n: OptimizeBatchNestingResult = tr;
+    const isCnNest = n.fulfillmentMode === "domestic_cn";
     return (
       <div className="fp2-ai-struct" data-testid="ai-result-nesting">
         <div className="fp2-ai-struct-head">
-          <b>多单同色合单套料 &amp; 装柜方案</b>
+          <b>{isCnNest ? "多单同色合单套料 & 国内专车配载方案" : "多单同色合单套料 & 装柜方案"}</b>
           <span className="fp2-chip-green">
             省 {n.totalSavedBoards} 张大板（{yuan(n.estimatedMaterialSavingCny)}）
           </span>
@@ -380,7 +389,7 @@ function StructuredToolCard({
             <b className="fp2-mono">{n.avgBeforeUtilPct}% → {n.avgAfterUtilPct}%</b>
           </div>
           <div>
-            <small>推荐柜型</small>
+            <small>{isCnNest ? "推荐货车车型" : "推荐柜型"}</small>
             <b>{n.containerPlan.recommendedContainer}</b>
           </div>
         </div>
@@ -394,32 +403,34 @@ function StructuredToolCard({
   }
 
   const b: DraftBilingualReplyResult = tr;
+  const isCnReply = Boolean(b.isDomesticMode || !b.englishReply?.trim());
   return (
     <div className="fp2-ai-struct" data-testid="ai-result-bilingual">
       <div className="fp2-ai-struct-head">
-        <b>中英双语海外客商回复</b>
+        <b>{isCnReply ? "国内直发专业业主沟通话术" : "中英双语海外客商回复"}</b>
         <button
           type="button"
           className="fp2-btn secondary sm"
           onClick={async () => {
-            await navigator.clipboard
-              .writeText(`${b.chineseReply}\n\n---\n\n${b.englishReply}`)
-              .catch(() => {});
+            const copyPayload = isCnReply ? b.chineseReply : `${b.chineseReply}\n\n---\n\n${b.englishReply}`;
+            await navigator.clipboard.writeText(copyPayload).catch(() => {});
             setCopiedEn(true);
             setTimeout(() => setCopiedEn(false), 1800);
           }}
         >
-          {copiedEn ? "已复制双语消息 ✓" : "📋 复制双语回复"}
+          {copiedEn ? "已复制消息 ✓" : isCnReply ? "📋 复制中文回复" : "📋 复制双语回复"}
         </button>
       </div>
       <div className="fp2-bilingual-box">
-        <small>中文确认版</small>
+        <small>{isCnReply ? "国内直发业主确认版（无内部成本）" : "中文确认版"}</small>
         <p>{b.chineseReply}</p>
       </div>
-      <div className="fp2-bilingual-box en">
-        <small>English Customer Reply</small>
-        <p>{b.englishReply}</p>
-      </div>
+      {!isCnReply && (
+        <div className="fp2-bilingual-box en" data-testid="ai-bilingual-en-box">
+          <small>English Customer Reply</small>
+          <p>{b.englishReply}</p>
+        </div>
+      )}
       <div className="fp2-safety-row">
         {b.safetyChecks.map((s) => (
           <span key={s}>{s}</span>
@@ -512,7 +523,9 @@ export function FactoryAiCopilot({
 
   useEffect(() => {
     if (open && pendingTrigger) {
-      const preset = SCENARIO_CAPSULES.find((c) => c.tool === pendingTrigger.tool);
+      const isCnDest = String(contextTarget.dest ?? "").trim().toUpperCase() === "CN";
+      const capsules = isCnDest ? SCENARIO_CAPSULES_CN : SCENARIO_CAPSULES;
+      const preset = capsules.find((c) => c.tool === pendingTrigger.tool);
       void sendPrompt(pendingTrigger.prompt || preset?.prompt || "", pendingTrigger.tool);
       onPendingHandled();
     }

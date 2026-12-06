@@ -52,14 +52,41 @@ function buildRealCabinetCutlistSummary(d: Design, destCode: string, batchTag: s
   const packingMarks = buildCabinetPackingMarks(bom.decompositions, { levels: d.levels, floorplan: fp });
   const mepSummary = computeDesignCabinetMepSummary(d);
   const isCn = isDomesticDestination(destCode);
+  const hasEmbeddedCatLitter = Boolean(
+    d.petHome?.enabled && d.petHome.litterBox?.enabled && d.petHome.litterBox.location === "cabinet_embedded",
+  );
+  const catCabIdx = hasEmbeddedCatLitter
+    ? Math.max(
+        0,
+        bom.decompositions.findIndex((dec) =>
+          ["balcony_laundry", "entryway", "sideboard", "bath_vanity", "tv_wall"].includes(dec.spec.kind),
+        ),
+      )
+    : -1;
 
   const panels: CutlistPanelSpec[] = [];
-  for (const dec of bom.decompositions) {
+  bom.decompositions.forEach((dec, decIdx) => {
     const cabName = dec.spec.name || CABINET_KIND_LABEL[dec.spec.kind]["zh-Hans"];
     const lvlIdx = dec.spec.levelIndex ?? 0;
     const floorCode = rfqFloorCode(lvlIdx);
     const packingMark = packingMarks[dec.spec.id] ?? `${floorCode}-定制区-CAB01`;
-    const cutouts = mepSummary.cutoutSpecsByCabinetId.get(dec.spec.id) ?? [];
+    const baseCutouts = mepSummary.cutoutSpecsByCabinetId.get(dec.spec.id) ?? [];
+    const cutouts =
+      decIdx === catCabIdx
+        ? [
+            ...baseCutouts,
+            {
+              label: "嵌入式猫砂柜 Ø220mm 猫洞+Ø60mm透气孔",
+              offsetLeftMm: 260,
+              elevationBottomMm: 180,
+              elevationFloorMm: 260,
+              widthMm: 220,
+              heightMm: 220,
+              trade: "combo" as const,
+              kind: "cat_litter_hole",
+            },
+          ]
+        : baseCutouts;
     const hasBack = dec.panels.some((p) => p.role === "back");
 
     dec.panels.forEach((p, idx) => {
@@ -96,7 +123,7 @@ function buildRealCabinetCutlistSummary(d: Design, destCode: string, batchTag: s
           : {}),
       });
     });
-  }
+  });
 
   const hwSummary =
     bom.hardwareSummary

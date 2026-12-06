@@ -37,6 +37,21 @@ export const FACTORY_ECO_GRADE_LABELS: Record<FactoryEcoGrade, string> = {
   E0: "国标 E0 级（≤0.050mg/m³）",
 };
 
+/** 脱敏工艺上下文（严格零业主 PII）：供 Factory AI 副驾与核价台精准算板/审单/合单 */
+export type FactoryCraftContext = {
+  mepCutoutCount?: number;
+  hasGasCutout?: boolean;
+  hasHvacHatchConflict?: boolean;
+  hasPetSafeReq?: boolean;
+  hasEmbeddedCatLitter?: boolean;
+  ecoGradeTarget?: string;
+  floorSummary?: string[];
+  targetInstallDate?: string;
+  carpentryMeasured?: boolean;
+  exactSheetCount?: number;
+  hasCustomResizedItems?: boolean;
+};
+
 export function normalizeFactoryCatalogKey(raw: string): string {
   return raw.replace(/\s*\(sample\)\s*$/i, "").trim();
 }

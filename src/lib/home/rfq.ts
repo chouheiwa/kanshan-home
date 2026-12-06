@@ -9,6 +9,7 @@ import { getEffectivePlacementSize } from "./furnitureSizing";
 import { findVillaTemplate } from "./levels";
 import { CN_NAME, findMarket, isDomesticMarket } from "./markets";
 import { getKidsItemCraftTags, isKidsCatalogItem, KIDS_FACTORY_CRAFT_TAGS } from "./kidsRoom";
+import { isPoweredPetItemId, type PetHomeSettings } from "./petHome";
 import { PRESETS } from "./presets";
 import { factoryRequirements } from "./rules";
 import type { CatalogItem, Design, Floorplan, Household, Market, RfqSnapshot, RfqSnapshotLine, Room } from "./types";
@@ -354,10 +355,40 @@ export function buildRfqs(d: Design, opts: { replyUrl?: (no: string) => string |
           `非标改尺提醒：本单含 ${customResizedLines.length} 项非标改尺件（${customResizedLines.map((l) => `${l.nameCN} ${l.customSizeNote}`).join("；")}），请核实结构承重与改尺附加费后报价。`,
         ]
       : [];
+    const hasHighHchoOrMaternal = Boolean(
+      d.wholeHomeSafety?.ecoMaterialsChecked?.includes("enf_boards") ||
+        d.airQuality?.records?.some((r) => r.hchoMgM3 > 0.05 || r.tvocMgM3 > 0.4) ||
+        d.kidsRoom?.enabled ||
+        d.household?.members?.some((x) => x.age === "infant" || x.age === "child"),
+    );
+    const strictEcoReq = hasHighHchoOrMaternal
+      ? [
+          domestic
+            ? "母婴/空气健康高标环保：全屋板材与漆面锁死国标 GB/T 39600 ENF 级（≤0.025mg/m³）+ 水性无毒漆，报价请注明环保等级并附 CMA/SGS 同批次检测报告号。"
+            : `母婴/空气健康高标环保：板材与涂装须达到 ${m.code === "JP" ? "F☆☆☆☆ / ENF" : m.code === "US" ? "CARB-P2 / ENF" : "ENF / F☆☆☆☆"} 环保标准，报价请填写环保等级与 CMA/SGS 批次检测报告号。`,
+        ]
+      : [];
+    const petModeReq: string[] = [];
+    if (d.petHome?.enabled) {
+      const petNotes: string[] = [];
+      if (d.petHome.petType === "cat" || d.petHome.petType === "both") petNotes.push("软包/面料改用防猫抓耐磨科技布（马丁代尔 ≥40000 转）");
+      if (d.petHome.petType === "dog" || d.petHome.petType === "both") petNotes.push("沙发/座椅优先可拆洗防污面料套");
+      if (lines.some((l) => l.item.id === "PET-CAT-TREE" || l.item.category === "pet_cat_tree")) {
+        petNotes.push("猫爬架高件须随箱附防倾倒墙面锚固件");
+      }
+      if (lines.some((l) => isPoweredPetItemId(l.item.id))) {
+        petNotes.push("宠物带电设备配防咬编织电源线与防泼溅保护");
+      }
+      if (petNotes.length) {
+        petModeReq.push(`宠物友好住宅工艺（${d.petHome.petCount} 只宠物）：${petNotes.join("；")}。`);
+      }
+    }
     const req = domestic
       ? [
           `交期：请确认 ${lead} 天内可完成生产并发运（以收到定金起算），并注明大货排产周期。`,
           ...customSizeReq,
+          ...strictEcoReq,
+          ...petModeReq,
           "国内防撞打包：加厚五层瓦楞纸箱 + 护角 + 珍珠棉；单件毛重超过 30kg 或石材/玻璃易碎件加打防撞木框，请提供件数与包装体积（无需出口熏蒸）。",
           ...(isMultiLevel
             ? [
@@ -378,6 +409,8 @@ export function buildRfqs(d: Design, opts: { replyUrl?: (no: string) => string |
       : [
           `交期：请确认 ${lead} 天内可出货（以收到定金起算），并注明大货生产周期。`,
           ...customSizeReq,
+          ...strictEcoReq,
+          ...petModeReq,
           "包装：出口五层瓦楞纸箱 + 护角 + 珍珠棉；单件毛重超过 30kg 或易碎件加打木架。请提供每箱尺寸、毛重和体积（装箱单）。",
           ...(isMultiLevel
             ? [
@@ -385,7 +418,7 @@ export function buildRfqs(d: Design, opts: { replyUrl?: (no: string) => string |
               ]
             : []),
           "木质包装（托盘、木架）须符合 ISPM-15，经热处理或熏蒸并带 IPPC 标识，否则目的港可能拒收。",
-          ...(wood ? [`实木件：目的地${humid ? "湿热" : "气候与国内不同"}，请控制含水率在 10%–12%，并说明防开裂处理和油漆类型（是否为 E0/E1 环保级）。`] : []),
+          ...(wood ? [`实木件：目的地${humid ? "湿热" : "气候与国内不同"}，请控制含水率在 10%–12%，并说明防开裂处理和油漆/板材环保等级（建议 ENF / F☆☆☆☆ / CARB-P2 高标环保级）。`] : []),
           ...electric.map(
             (l) =>
               `带电产品「${l.nameCN}」：目的地${CN_NAME[m.code] ?? m.code}电压 ${m.voltage}，插头请改为 ${m.plug}；请提供 ${m.electricCert} 认证证书，没有的话请说明可否办理及费用。`,
@@ -469,6 +502,17 @@ export function buildCabinetRfq(d: Design, index: number, opts: { replyUrl?: (no
   const mepSummary = computeDesignCabinetMepSummary(d);
   let hasLedCabinet = false;
 
+  const hasEmbeddedCatLitter = Boolean(
+    d.petHome?.enabled && d.petHome.litterBox?.enabled && d.petHome.litterBox.location === "cabinet_embedded",
+  );
+  const embeddedCatTargetIdx = hasEmbeddedCatLitter
+    ? Math.max(
+        0,
+        orderedDecomps.findIndex((dec) =>
+          ["balcony_laundry", "entryway", "sideboard", "bath_vanity", "tv_wall"].includes(dec.spec.kind),
+        ),
+      )
+    : -1;
   const lines: RfqLine[] = orderedDecomps.map((dec, idx) => {
     const share = dec.expandedPanelAreaM2 / totalExp;
     const priceCny = Math.max(200, Math.round((bom.cost.factoryDirectCny * share) / 10) * 10);
@@ -516,6 +560,12 @@ export function buildCabinetRfq(d: Design, index: number, opts: { replyUrl?: (no
     }
     for (const hw of mepSummary.hvacWarningsByCabinetId.get(dec.spec.id) ?? []) {
       extraSpecs.push(hw);
+    }
+    if (idx === embeddedCatTargetIdx) {
+      extraSpecs.push("嵌入式猫砂柜工艺：侧板/门板预开 Ø220mm 圆弧猫洞（内圈 R8 打磨）+ 背板 Ø60mm 透气除臭孔");
+    }
+    if (d.petHome?.enabled) {
+      extraSpecs.push("宠物友好：耐磨防抓饰面 + 防潮封边");
     }
 
     const item: CatalogItem = {
@@ -599,9 +649,30 @@ export function buildCabinetRfq(d: Design, index: number, opts: { replyUrl?: (no
         `儿童房专属工艺：${KIDS_FACTORY_CRAFT_TAGS.enf}、${KIDS_FACTORY_CRAFT_TAGS.pur}、${KIDS_FACTORY_CRAFT_TAGS.r15}，高柜随箱附带${KIDS_FACTORY_CRAFT_TAGS.antiTip}（对齐 CPSC STURDY）。`,
       ]
     : [];
+  const petCabReq: string[] = [];
+  if (d.petHome?.enabled) {
+    petCabReq.push(
+      hasEmbeddedCatLitter
+        ? "宠物友好与嵌入式猫砂柜工艺：柜体选用耐抓耐刮高耐磨饰面与四边 PUR 防潮封边，指定柜体侧板/门板 CNC 预开 Ø220mm 圆弧猫洞（R8 倒圆防刮伤）+ 背板预留 Ø60mm 透气/除臭孔与踢脚防潮密封。"
+        : "宠物友好定制柜工艺：门板与见光面选用耐抓耐刮饰面及四边 PUR 防潮封边，下柜踢脚密封防宠物钻入与尿液渗水。",
+    );
+  }
+  const cabEcoReq: string[] = [];
+  if (
+    d.wholeHomeSafety?.ecoMaterialsChecked?.includes("enf_boards") ||
+    d.airQuality?.records?.some((r) => r.hchoMgM3 > 0.05 || r.tvocMgM3 > 0.4)
+  ) {
+    cabEcoReq.push(
+      domestic
+        ? "空气健康与低 VOC 强控：板材严格锁定 ENF 级（≤0.025mg/m³）并采用无醛 PUR/激光封边，报价须填写环保等级与 CMA/SGS 检测报告号。"
+        : `空气健康与低 VOC 强控：板材须达 ${m.code === "JP" ? "F☆☆☆☆ / ENF" : m.code === "US" ? "CARB-P2 / ENF" : "ENF / F☆☆☆☆"} 并采用无醛 PUR/激光封边，报价须附 CMA/SGS 批次检测号。`,
+    );
+  }
   const req = domestic
     ? [
         ...kidsCabReq,
+        ...petCabReq,
+        ...cabEcoReq,
         ...ledElectricReq,
         ...mepCutoutReq,
         ...hvacClearanceReq,
@@ -619,6 +690,9 @@ export function buildCabinetRfq(d: Design, index: number, opts: { replyUrl?: (no
         ...(opts.replyUrl?.(no) ? [`在线回价：请打开 ${opts.replyUrl(no)} 逐项填写单价和条件（也可以直接回复微信）。`] : []),
       ]
     : [
+        ...kidsCabReq,
+        ...petCabReq,
+        ...cabEcoReq,
         ...ledElectricReq,
         ...mepCutoutReq,
         ...hvacClearanceReq,
@@ -669,7 +743,7 @@ const CAT_RISK_RE = /boucl[eé]|linen|velvet|rattan|paper cord|jute/i;
 const FRAGILE_RE = /marble|sintered stone|glass/i;
 
 /** 单件商品的车间工艺与合规标签（简体中文），让工厂逐行一眼看清该件具体要注意什么 */
-export function itemSpecsCN(item: CatalogItem, market: Market, household?: Household): string[] {
+export function itemSpecsCN(item: CatalogItem, market: Market, household?: Household, petHome?: PetHomeSettings): string[] {
   const out: string[] = [];
   const domestic = isDomesticMarket(market.code);
   if (item.electric) {
@@ -717,18 +791,24 @@ export function itemSpecsCN(item: CatalogItem, market: Market, household?: House
       out.push(market.code === "US" ? "水性漆 · 需 CPC 证书" : "儿童睡具：水性环保漆");
     }
   }
-  if ((household?.cats ?? 0) > 0 && CAT_RISK_RE.test(item.material)) {
-    out.push("养猫：建议换防猫抓面料");
+  if (((household?.cats ?? 0) > 0 || (petHome?.enabled && (petHome.petType === "cat" || petHome.petType === "both"))) && CAT_RISK_RE.test(item.material)) {
+    out.push("养猫：建议换防猫抓耐磨面料");
   }
-  if ((household?.dogs ?? 0) > 0 && ["sofa", "armchair"].includes(item.category)) {
-    out.push("养狗：建议可拆洗套");
+  if (((household?.dogs ?? 0) > 0 || (petHome?.enabled && (petHome.petType === "dog" || petHome.petType === "both"))) && ["sofa", "armchair"].includes(item.category)) {
+    out.push("养狗：建议可拆洗防污套");
+  }
+  if (item.id === "PET-CAT-TREE" || item.category === "pet_cat_tree") {
+    out.push("宠物爬架高件：配防倾倒墙面锚固件");
+  }
+  if (isPoweredPetItemId(item.id)) {
+    out.push("宠物智能电器：防咬编织电源线 + 防泼溅保护");
   }
   return out;
 }
 
-/** 合并单品常规工艺标签与行内附加工艺（非标改尺、高级柜体、MEP 开孔、暖通避让等），去重输出 */
-export function mergeLineSpecs(line: RfqLine, market: Market, household?: Household): string[] {
-  const base = itemSpecsCN(line.item, market, household);
+/** 合并单品常规工艺标签与行内附加工艺（非标改尺、高级柜体、MEP 开孔、暖通避让、宠物/环保等），去重输出 */
+export function mergeLineSpecs(line: RfqLine, market: Market, household?: Household, petHome?: PetHomeSettings): string[] {
+  const base = itemSpecsCN(line.item, market, household, petHome);
   if (!line.extraSpecs?.length) return base;
   const out = [...base];
   for (const s of line.extraSpecs) {
@@ -738,7 +818,7 @@ export function mergeLineSpecs(line: RfqLine, market: Market, household?: Househ
 }
 
 /** 捕获询价单快照（签发 / 报价时落库，防止后续方案变动导致工厂单据悄悄漂移） */
-export function snapshotRfq(rfq: Rfq, marketCode: string, household?: Household): RfqSnapshot {
+export function snapshotRfq(rfq: Rfq, marketCode: string, household?: Household, petHome?: PetHomeSettings): RfqSnapshot {
   const m = findMarket(marketCode)!;
   const lines: RfqSnapshotLine[] = rfq.lines.map((l) => ({
     id: l.item.id,
@@ -748,7 +828,7 @@ export function snapshotRfq(rfq: Rfq, marketCode: string, household?: Household)
     size: `${Math.round(l.item.w * 100)}×${Math.round(l.item.d * 100)}×${Math.round(l.item.h * 100)}`,
     material: materialCN(l.item.material),
     color: l.item.color,
-    specs: mergeLineSpecs(l, m, household),
+    specs: mergeLineSpecs(l, m, household, petHome),
     ...(l.levelIndex !== undefined ? { levelIndex: l.levelIndex } : {}),
     ...(l.floorCode ? { floorCode: l.floorCode } : {}),
     ...(l.packingMark ? { packingMark: l.packingMark } : {}),

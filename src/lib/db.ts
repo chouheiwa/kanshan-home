@@ -300,6 +300,13 @@ const MIGRATIONS: ((db: DatabaseSync) => void)[] = [
       WHERE catalog_keys IS NULL AND catalog_key IS NOT NULL AND trim(catalog_key) != '';
     `);
   },
+  // 20：P1-1 车间质检/包装实拍照片列（factory_order_events.photo_url）+ P1-3 工厂环保与安全工艺资质（factories.certifications）
+  (db) => {
+    const evCols = new Set(db.prepare("PRAGMA table_info(factory_order_events)").all().map((r) => String(r.name)));
+    if (!evCols.has("photo_url")) db.exec("ALTER TABLE factory_order_events ADD COLUMN photo_url TEXT;");
+    const facCols = new Set(db.prepare("PRAGMA table_info(factories)").all().map((r) => String(r.name)));
+    if (!facCols.has("certifications")) db.exec("ALTER TABLE factories ADD COLUMN certifications TEXT;");
+  },
 ];
 
 /** 当前数据库版本（迁移的个数） */

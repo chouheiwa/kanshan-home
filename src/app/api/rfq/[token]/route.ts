@@ -64,6 +64,8 @@ export async function POST(req: Request, ctx: { params: Promise<{ token: string 
         ...(q.deposit !== undefined ? { deposit: Math.round(q.deposit * 100) } : {}),
         ...(q.packaging ? { packaging: q.packaging } : {}),
         ...(q.certs ? { certs: q.certs } : {}),
+        ...(q.ecoGrade ? { ecoGrade: q.ecoGrade } : {}),
+        ...(q.ecoReportNo ? { ecoReportNo: q.ecoReportNo } : {}),
         ...(q.validDays ? { validDays: q.validDays } : {}),
         ...(q.notes ? { notes: q.notes } : {}),
       };

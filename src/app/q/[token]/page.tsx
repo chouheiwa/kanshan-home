@@ -70,6 +70,7 @@ export default async function QuotePage({ params }: { params: Promise<{ token: s
       </section>
       <FactoryReply
         token={token}
+        market={m.code}
         leadDays={rfq.leadDays}
         electric={rfq.lines.some((l) => l.item.electric) ? m.electricCert : undefined}
         lines={rfq.lines.map((l) => ({
@@ -79,7 +80,7 @@ export default async function QuotePage({ params }: { params: Promise<{ token: s
           size: `${Math.round(l.item.w * 100)}×${Math.round(l.item.d * 100)}×${Math.round(l.item.h * 100)}`,
           material: materialCN(l.item.material),
           color: l.item.color,
-          specs: mergeLineSpecs(l, m, d.household),
+          specs: mergeLineSpecs(l, m, d.household, d.petHome),
           target: l.target,
           ...(l.floorCode ? { floorCode: l.floorCode } : {}),
           ...(l.packingMark ? { packingMark: l.packingMark } : {}),
@@ -96,6 +97,8 @@ export default async function QuotePage({ params }: { params: Promise<{ token: s
                 deposit: existing.deposit,
                 packaging: existing.packaging,
                 certs: existing.certs,
+                ecoGrade: existing.ecoGrade,
+                ecoReportNo: existing.ecoReportNo,
                 validDays: existing.validDays,
                 notes: existing.notes,
                 accepted: existing.accepted,

@@ -504,16 +504,21 @@ export function runAuditOverseasOrder(params: {
     });
   }
 
-  // P0-4: 确定性背板水电/机电开孔、燃气阀与暖通检修口避让检测
+  // P0-4 & P1-5: 确定性背板水电/机电开孔、燃气阀、宠物母婴、环保等级、暖通检修口与施工进场排期冲突检测
+  const craft = order?.craftContext ?? rfq?.craftContext;
   const panelsWithMep = panels.filter((p) => (p.mepCutouts?.length ?? 0) > 0);
-  const totalMepCutouts = panelsWithMep.reduce((s, p) => s + (p.mepCutouts?.length ?? 0), 0);
+  const panelMepCount = panelsWithMep.reduce((s, p) => s + (p.mepCutouts?.length ?? 0), 0);
+  const totalMepCutouts = Math.max(panelMepCount, craft?.mepCutoutCount ?? 0);
   const hasMepSpecText = /背板水电开孔|MEP_Cutout|墙排下水|燃气阀|扫地机上下水/.test(allTags);
   if (totalMepCutouts > 0 || hasMepSpecText) {
     const sampleLabels = panelsWithMep
       .flatMap((p) => (p.mepCutouts ?? []).map((c) => `${p.partCode}:${c.label}(左${c.offsetLeftMm}/底${c.elevationBottomMm}mm)`))
       .slice(0, 3)
       .join("；");
-    const hasGas = /燃气/.test(allTags) || panelsWithMep.some((p) => p.mepCutouts?.some((c) => c.trade === "gas" || /燃气/.test(c.label)));
+    const hasGas =
+      Boolean(craft?.hasGasCutout) ||
+      /燃气/.test(allTags) ||
+      panelsWithMep.some((p) => p.mepCutouts?.some((c) => c.trade === "gas" || /燃气/.test(c.label)));
     risks.push({
       severity: "critical",
       category: "背板 MEP 机电 CNC 预开孔",
@@ -527,7 +532,7 @@ export function runAuditOverseasOrder(params: {
     );
   }
 
-  if (/检修口|吊顶净高|空调回风|避梁/.test(allTags)) {
+  if (craft?.hasHvacHatchConflict || /检修口|吊顶净高|空调回风|避梁/.test(allTags)) {
     risks.push({
       severity: "warning",
       category: "暖通检修口与顶部避梁",
@@ -537,7 +542,26 @@ export function runAuditOverseasOrder(params: {
     checklist.push("核验高柜顶部与中央空调 350×350mm 检修口/顶梁净高间隙，留足拆装余量");
   }
 
-  if (/非标改尺|调墙待复尺/.test(allTags)) {
+  if (craft?.hasPetSafeReq || craft?.hasEmbeddedCatLitter || /养猫|养狗|宠物|猫洞|猫砂/.test(allTags)) {
+    risks.push({
+      severity: "warning",
+      category: "宠物友好工艺复核",
+      title: craft?.hasEmbeddedCatLitter || /猫洞|猫砂/.test(allTags)
+        ? "含嵌入式猫砂柜工艺（Ø220mm 圆弧猫洞 + Ø60mm 透气除臭孔）与耐抓防潮要求"
+        : "含宠物友好住宅工艺（耐抓面料 / 可拆洗防污 / 防咬电源线）",
+      workshopAction:
+        craft?.hasEmbeddedCatLitter || /猫洞|猫砂/.test(allTags)
+          ? "指定柜体侧板/门板 CNC 预开 Ø220mm 圆弧猫洞（内圈 R8 打磨防刮伤）并加背板 Ø60mm 透气孔，下柜踢脚全 PUR 密封防渗水。"
+          : "软包改用高耐磨防猫抓科技布（马丁代尔 ≥40000 转），猫爬架高件随箱配墙面防倾倒锚固件，带电宠物件加防咬线套。",
+    });
+    checklist.push("核检宠物友好耐抓工艺、嵌入式猫砂柜 Ø220mm 猫洞 R8 倒圆与透气孔");
+  }
+
+  if (craft?.ecoGradeTarget) {
+    checklist.push(`板材批次严格锁死 ${craft.ecoGradeTarget} 环保标准并随货附 CMA/SGS 批次检测号`);
+  }
+
+  if (craft?.hasCustomResizedItems || /非标改尺|调墙待复尺/.test(allTags)) {
     risks.push({
       severity: "warning",
       category: "非标改尺 / 调墙待复尺",
@@ -549,11 +573,31 @@ export function runAuditOverseasOrder(params: {
 
   const criticalCount = risks.filter((r) => r.severity === "critical").length;
   const warningCount = risks.filter((r) => r.severity === "warning").length;
-  const riskScore = Math.min(96, 35 + criticalCount * 22 + warningCount * 10);
   const baseLead = order?.etaDays ?? rfq?.leadDays ?? group?.leadDays ?? (isDomesticCn ? 12 : 18);
   const recommendedLeadDays = isDomesticCn
     ? Math.max(baseLead, 10)
     : Math.max(baseLead, criticalCount >= 2 ? 18 : 15);
+
+  if (craft?.targetInstallDate) {
+    const todayMs = Date.now();
+    const targetMs = Date.parse(`${craft.targetInstallDate}T00:00:00Z`);
+    if (Number.isFinite(targetMs)) {
+      const daysUntilInstall = Math.round((targetMs - todayMs) / 86_400_000);
+      if (daysUntilInstall < recommendedLeadDays + 3) {
+        risks.push({
+          severity: "critical",
+          category: "施工进场排期冲突",
+          title: `施工甘特图预计进场日 ${craft.targetInstallDate}（仅剩 ${daysUntilInstall} 天），紧于建议排产交期 ${recommendedLeadDays} 天`,
+          workshopAction: `${craft.carpentryMeasured ? "现场木工已完成复尺，" : "现场木工尚未完成终版复尺，"}请立即安排加急排机或与业主协商推迟安装窗口，避免工地停工待料。`,
+        });
+        checklist.push(`对齐施工指挥中心预计进场日 ${craft.targetInstallDate}，锁定优先排产工位`);
+      }
+    }
+  }
+
+  const finalCritical = risks.filter((r) => r.severity === "critical").length;
+  const finalWarning = risks.filter((r) => r.severity === "warning").length;
+  const riskScore = Math.min(96, 35 + finalCritical * 22 + finalWarning * 10);
 
   return {
     tool: "audit_overseas_order",
@@ -611,7 +655,10 @@ export function runCalculateTieredQuote(params: {
     targetRef = rfq.no;
     targetTitle = safeClean(`${rfq.no} · ${rfq.dest}${rfq.estate ? ` ${rfq.estate}` : ""}`);
     itemCount = rfq.qty;
-    estimatedSheets = estimateSheetsFromLines(rfq.lines, rfq.qty);
+    estimatedSheets =
+      rfq.craftContext?.exactSheetCount && rfq.craftContext.exactSheetCount > 0
+        ? rfq.craftContext.exactSheetCount
+        : estimateSheetsFromLines(rfq.lines, rfq.qty);
     referenceTargetCny = rfq.targetCny;
     lineInputs = rfq.lines.map((l) => ({ id: l.id, qty: l.qty, target: l.target }));
   } else if (order) {
@@ -619,15 +666,16 @@ export function runCalculateTieredQuote(params: {
     targetRef = order.id;
     targetTitle = safeClean(order.title);
     itemCount = order.itemCount;
-    estimatedSheets = order.cutlistSummary.boardCount;
+    estimatedSheets = order.craftContext?.exactSheetCount ?? order.cutlistSummary.boardCount;
     referenceTargetCny = order.amountCny ?? order.itemCount * 2200;
   }
 
-  // 确定性佛山出厂成本模型
+  // 确定性佛山出厂成本模型（P1-5: 纳入非标背板 MEP 开孔与猫洞 CNC 加工人工附加）
+  const mepCutoutCount = order?.craftContext?.mepCutoutCount ?? rfq?.craftContext?.mepCutoutCount ?? 0;
   const boardCostCny = Math.round(estimatedSheets * BOARD_UNIT_COST_CNY);
   const hardwareCostCny = Math.round(itemCount * 165);
   const edgeBandingCny = Math.round(estimatedSheets * 42);
-  const cncLaborCny = Math.round(estimatedSheets * 95 + itemCount * 60);
+  const cncLaborCny = Math.round(estimatedSheets * 95 + itemCount * 60 + mepCutoutCount * 45);
 
   let adjBoard: number;
   let adjHardware: number;
@@ -857,7 +905,10 @@ export function runOptimizeBatchNesting(
   }
 
   for (const rfq of openRfqs.slice(0, 4)) {
-    const sheets = estimateSheetsFromLines(rfq.lines, rfq.qty);
+    const sheets =
+      rfq.craftContext?.exactSheetCount && rfq.craftContext.exactSheetCount > 0
+        ? rfq.craftContext.exactSheetCount
+        : estimateSheetsFromLines(rfq.lines, rfq.qty);
     const key = isDomesticCn
       ? "国标 GB/T 39600 ENF 18mm 实木多层板（同批次色号）"
       : rfq.market === "US"
@@ -924,6 +975,20 @@ export function runOptimizeBatchNesting(
   const estimatedMaterialSavingCny = totalSavedBoards * BOARD_UNIT_COST_CNY;
 
   const totalVolumeCbm = estimateCbmFromItems(totalItems, totalCombinedBoards);
+  const realFloors = [
+    ...new Set([
+      ...(options?.focusOrder?.craftContext?.floorSummary ?? []),
+      ...(options?.focusRfq?.craftContext?.floorSummary ?? []),
+      ...activeOrders.flatMap((o) => o.craftContext?.floorSummary ?? []),
+      ...openRfqs.flatMap((r) => r.craftContext?.floorSummary ?? []),
+    ]),
+  ];
+  const floorPlanText =
+    realFloors.length > 1
+      ? `按真实多层唛头（${realFloors.join(" → ")}）分区装车：高层（${realFloors[realFloors.length - 1]}）靠前先进、底层（${realFloors[0]}）靠门先卸即装`
+      : realFloors.length === 1
+      ? `单层全屋（${realFloors[0]}）按空间安装动线分区码放，每箱贴分房安装编码贴`
+      : null;
 
   if (isDomesticCn) {
     const fill42mTruckPct = Math.min(100, Math.round((totalVolumeCbm / 18) * 100));
@@ -937,7 +1002,7 @@ export function runOptimizeBatchNesting(
 
     const loadingSequence = [
       "① 车厢前部底层：摆放超长通顶柜立板（≥2100mm）与重型台面板，底部加垫珍珠棉防震条并以拉紧器固定防行车偏移",
-      "② 中段按空间安装动线分区：先装主卧/次卧柜体箱，后装餐边柜/玄关柜箱，每箱贴国内「空间-柜号」安装编码贴便于按序入户",
+      `② 中段分区分层配载：${floorPlanText ?? "按空间安装动线先装卧室柜体箱、后装客餐厅柜体箱，每箱贴国内「空间-柜号」安装编码贴"}`,
       "③ 上层与车尾轻泡件防护：放柜门板、拉直器与五金包，四周加防撞护角与防雨缠绕膜，车尾预留师傅上门安装工具位",
     ];
 
@@ -973,7 +1038,7 @@ export function runOptimizeBatchNesting(
 
   const loadingSequence = [
     "① 最底层靠近柜头：摆放高密度重件（实木床架、台面板、免熏蒸木架大柜侧板），加防滑垫条固定重心",
-    "② 中段按户/按楼层分区：先装 2F 主卧/次卧柜体箱（到港后卸），后装 1F 客厅/厨餐柜体箱（到港先卸即装）",
+    `② 中段按户/分层分区：${floorPlanText ?? "按分箱唛头分区装柜，先装卧室柜体箱（到港后卸），后装客餐厅柜体箱（到港先卸即装）"}`,
     "③ 上层轻泡与易碎防护：放柜门板、层板与珍珠棉护角箱，顶部塞气囊防海运晃动，柜门内侧挂氯化钙集装箱干燥棒",
   ];
 

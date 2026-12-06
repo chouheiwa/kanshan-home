@@ -20,6 +20,7 @@ export async function PATCH(req: Request) {
     leadDays: body.leadDays !== undefined ? Number(body.leadDays) : undefined,
     moqCny: body.moqCny !== undefined ? Number(body.moqCny) : undefined,
     specialties: Array.isArray(body.specialties) ? body.specialties.map(String) : undefined,
+    certifications: Array.isArray(body.certifications) ? body.certifications.map(String) : undefined,
     supportedPorts: Array.isArray(body.supportedPorts) ? body.supportedPorts.map(String) : undefined,
     catalogKeys: Array.isArray(body.catalogKeys) ? body.catalogKeys.map(String) : undefined,
   });
