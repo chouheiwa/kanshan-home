@@ -89,6 +89,7 @@ import {
 import { auditKitchenBathLanding } from "../home/kitchenBathAudit"; // Item #161
 import { auditWholeHomeStorage } from "../home/storageAudit"; // Item #161
 import { auditWholeHomeChildSafety } from "../home/wholeHomeChildSafety"; // Item #161
+import { applyPetFriendlyLayout, auditPetFriendlyHome, defaultPetHomeSettings, mergePetHomeSettings } from "../home/petHome"; // Item #165
 import { buildDemoAirQualitySettings, summarizeAirQuality } from "../home/airQuality"; // Item #161
 import {
   DOOR_JOINTS,
@@ -775,6 +776,44 @@ export const TOOL_DEFS: ToolDef[] = [
       },
     },
   },
+  {
+    type: "function",
+    function: {
+      name: "configure_pet_friendly_home",
+      description:
+        "Configure the 3D Pet-Friendly Home Engine (cat / dog / both, 1-5 pets, kids+pets coexistence mode, and independent Powered ⚡ vs Unpowered switches for litter box, water fountain, auto feeder, cat tree, pet dryer/purifier, and paw-wash station), auto-place zero-collision 3D pet facilities with >=1.5m feed-to-litter separation (strictly avoiding kids' rooms & bedrooms), and dynamically sync MEP electrical outlets (auto-creating IP44 splash/anti-chew sockets for powered devices, or removing redundant outlets when switched to unpowered!).",
+      parameters: {
+        type: "object",
+        properties: {
+          pet_type: { type: "string", enum: ["cat", "dog", "both"], description: "Type of pet(s): cat, dog, or both" },
+          pet_count: { type: "number", description: "Number of pets (1-5)" },
+          has_kids: { type: "boolean", description: "Whether the household also has infants/children (enables strict kid-pet isolation checks)" },
+          litter_enabled: { type: "boolean", description: "Include a litter box (default true for cats)" },
+          litter_powered: { type: "boolean", description: "true = Smart Auto Self-Cleaning Litter Box ⚡ (generates 350mm IP44 splash outlet); false = Unpowered Classic Litter Box (no outlet)" },
+          litter_location: { type: "string", enum: ["balcony", "bathroom", "living", "hallway", "cabinet_embedded"], description: "Preferred litter zone" },
+          water_enabled: { type: "boolean", description: "Include pet water station" },
+          water_powered: { type: "boolean", description: "true = Smart Circulating Water Fountain ⚡ (generates 300mm anti-chew low outlet); false = Unpowered ceramic bowl (no outlet)" },
+          feeder_enabled: { type: "boolean", description: "Include pet feeding station" },
+          feeder_powered: { type: "boolean", description: "true = Smart Timed Auto-Feeder ⚡; false = Unpowered ceramic bowl stand (no outlet)" },
+          cat_tree: { type: "boolean", description: "Place solid-oak cat tree & space capsule in living room" },
+          pet_dryer_or_purifier: { type: "boolean", description: "Reserve 350mm 10A socket for pet dryer box / fur HEPA purifier ⚡" },
+          paw_wash_station: { type: "boolean", description: "Reserve entryway/balcony paw-wash & dog lounger zone" },
+        },
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "audit_pet_friendly_home",
+      description:
+        "Run the 6-point 3D Pet-Friendly & Kid-Pet Coexistence Audit: (1) >=1.5m feed-to-litter separation, (2) powered pet outlet & anti-chew safety or zero-redundancy unpowered verification, (3) odor ventilation & N+1 litter count, (4) scratch-resistant & non-slip material audit, (5) high-rise 304 steel mesh / kitchen latch / robot vacuum anti-poop, and (6) kid+pet physical isolation.",
+      parameters: {
+        type: "object",
+        properties: {},
+      },
+    },
+  },
 ];
 
 const CORE_TOOL_NAMES = new Set([
@@ -870,6 +909,11 @@ const CONTEXTUAL_TOOL_GROUPS: Array<{
   {
     pattern: /收纳|收納|储物|儲物|储物率|儲物率|容积|容積|餐边柜|餐邊櫃|水吧|阳台柜|陽台櫃|家政柜|家政櫃|洗烘|浴室柜|浴室櫃|镜柜|鏡櫃|壁挂马桶|壁掛馬桶|飘窗|飄窗|高低台|台面|挡水条|止逆阀|散热缝|storage|sideboard|laundry|vanity|bay window|countertop|ergonomic/i,
     tools: ["audit_storage_and_kitchen_bath", "add_cabinet", "get_cabinet_bom"],
+  },
+  {
+    pattern: /宠|寵|猫|貓|狗|犬|猫砂|貓砂|饮水机|飲水機|喂食器|餵食器|猫爬架|貓爬架|洗爪|烘干箱|烘乾箱|猫抓布|貓抓布|防咬线|防咬線|童宠|pet|cat|dog|litter|fountain|feeder|paw/i,
+    tools: ["configure_pet_friendly_home", "audit_pet_friendly_home", "auto_electrical"],
+    whenDesign: (d) => Boolean(d?.petHome?.enabled),
   },
 ];
 
@@ -1663,7 +1707,7 @@ export async function runTool(name: string, args: Record<string, unknown>, ctx: 
     }
     case "auto_electrical": {
       if (!fp) return { ok: false, summary: "needs a floor plan", data: { error: "Upload a floor plan first." } };
-      const plan = electricalPlan({ fp, placements: d.placements, utilityPoints: d.utilityPoints, settings: d.electric, market: d.market, lookup: findItem });
+      const plan = electricalPlan({ fp, placements: d.placements, utilityPoints: d.utilityPoints, settings: d.electric, market: d.market, lookup: findItem, petHome: d.petHome });
       const devices: Record<string, number> = {};
       for (const p of plan.points) devices[DEVICE_LABEL[p.device].en] = (devices[DEVICE_LABEL[p.device].en] ?? 0) + 1;
       return {
@@ -2925,6 +2969,148 @@ export async function runTool(name: string, args: Record<string, unknown>, ctx: 
               date: r.latest?.date ?? null,
             })),
           },
+        },
+      };
+    }
+    case "configure_pet_friendly_home": {
+      if (!fp) return { ok: false, summary: "needs a floor plan", data: { error: "Upload a floor plan first." } };
+      const cur = d.petHome ?? defaultPetHomeSettings({ household: d.household, kidsRoom: d.kidsRoom, placements: d.placements, fp });
+      const rawPatch: Record<string, unknown> = {
+        enabled: true,
+        ...(args.pet_type !== undefined ? { petType: args.pet_type } : {}),
+        ...(args.pet_count !== undefined ? { petCount: Number(args.pet_count) } : {}),
+        ...(args.has_kids !== undefined ? { hasKids: Boolean(args.has_kids) } : {}),
+        ...(args.cat_tree !== undefined ? { catTreeOrWallRun: Boolean(args.cat_tree) } : {}),
+        ...(args.pet_dryer_or_purifier !== undefined ? { petDryerOrPurifier: Boolean(args.pet_dryer_or_purifier) } : {}),
+        ...(args.paw_wash_station !== undefined ? { pawWashStation: Boolean(args.paw_wash_station) } : {}),
+        litterBox: {
+          ...cur.litterBox,
+          ...(args.litter_enabled !== undefined ? { enabled: Boolean(args.litter_enabled) } : {}),
+          ...(args.litter_powered !== undefined ? { powered: Boolean(args.litter_powered) } : {}),
+          ...(args.litter_location !== undefined ? { location: args.litter_location } : {}),
+        },
+        waterFountain: {
+          ...cur.waterFountain,
+          ...(args.water_enabled !== undefined ? { enabled: Boolean(args.water_enabled) } : {}),
+          ...(args.water_powered !== undefined ? { powered: Boolean(args.water_powered) } : {}),
+        },
+        autoFeeder: {
+          ...cur.autoFeeder,
+          ...(args.feeder_enabled !== undefined ? { enabled: Boolean(args.feeder_enabled) } : {}),
+          ...(args.feeder_powered !== undefined ? { powered: Boolean(args.feeder_powered) } : {}),
+        },
+      };
+      const nextSettings = mergePetHomeSettings(cur, rawPatch, { household: d.household, kidsRoom: d.kidsRoom, placements: d.placements, fp });
+      const laid = applyPetFriendlyLayout({
+        fp,
+        placements: d.placements,
+        settings: nextSettings,
+        cabinets: d.cabinets,
+        levels: d.levels,
+        kidsRoom: d.kidsRoom,
+        levelIndex: d.levels?.activeLevelIndex ?? 0,
+      });
+      d.petHome = { ...nextSettings, enabled: true };
+      d.placements = laid.placements;
+      const elec = electricalPlan({
+        fp,
+        placements: d.placements,
+        utilityPoints: d.utilityPoints,
+        settings: d.electric,
+        market: d.market,
+        lookup: findItem,
+        levels: d.levels,
+        cabinets: d.cabinets,
+        petHome: d.petHome,
+      });
+      const petSockets = elec.points.filter(
+        (p) => p.device === "pet_litter_socket" || p.device === "pet_feed_socket" || p.device === "pet_dryer_socket",
+      );
+      const audit = auditPetFriendlyHome({
+        fp,
+        placements: d.placements,
+        settings: d.petHome,
+        electrical: elec,
+        finishes: d.finishes,
+        cabinets: d.cabinets,
+        kidsRoom: d.kidsRoom,
+        household: d.household,
+      });
+      return {
+        ok: laid.ok,
+        summary: `pet home (${d.petHome.petType}×${d.petHome.petCount}) · ${laid.placed.length} placed · ${petSockets.length} pet MEP outlet(s) · score ${audit.score}/100`,
+        data: {
+          settings: d.petHome,
+          placed: laid.placed.map((p) => ({
+            uid: p.uid,
+            itemId: p.itemId,
+            roomId: p.roomId,
+            name: findItem(p.itemId)?.name[d.lang] ?? p.itemId,
+          })),
+          litter_to_feed_distance_m: laid.litterToFeedDistanceM,
+          pet_mep_outlets: petSockets.map((pt) => ({
+            id: pt.id,
+            device: pt.device,
+            label: DEVICE_LABEL[pt.device][d.lang],
+            room: pt.roomName?.[d.lang] ?? pt.roomId,
+            height_mm: Math.round(pt.h * 1000),
+            note: pt.reason[d.lang],
+          })),
+          audit_score: audit.score,
+          audit_checks: audit.checks.map((c) => ({
+            id: c.id,
+            status: c.status,
+            title: c.title[d.lang],
+            summary: c.summary[d.lang],
+          })),
+        },
+        artifact: chatArtifact(d, "design"),
+      };
+    }
+    case "audit_pet_friendly_home": {
+      if (!fp) return { ok: false, summary: "needs a floor plan", data: { error: "Upload a floor plan first." } };
+      const settings = d.petHome ?? defaultPetHomeSettings({ household: d.household, kidsRoom: d.kidsRoom, placements: d.placements, fp });
+      const elec = electricalPlan({
+        fp,
+        placements: d.placements,
+        utilityPoints: d.utilityPoints,
+        settings: d.electric,
+        market: d.market,
+        lookup: findItem,
+        levels: d.levels,
+        cabinets: d.cabinets,
+        petHome: settings,
+      });
+      const audit = auditPetFriendlyHome({
+        fp,
+        placements: d.placements,
+        settings,
+        electrical: elec,
+        finishes: d.finishes,
+        cabinets: d.cabinets,
+        kidsRoom: d.kidsRoom,
+        household: d.household,
+      });
+      return {
+        ok: true,
+        summary: `pet audit ${audit.score}/100 · sep ${audit.litterToFeedDistanceM ?? "n/a"}m · ${audit.poweredPetSocketCount} pet outlet(s)`,
+        data: {
+          score: audit.score,
+          grade: audit.gradeLabel[d.lang],
+          counts: audit.counts,
+          litter_to_feed_distance_m: audit.litterToFeedDistanceM,
+          has_powered_devices: audit.hasPoweredDevices,
+          powered_pet_socket_count: audit.poweredPetSocketCount,
+          recommended_litter_boxes: audit.recommendedLitterBoxes,
+          checks: audit.checks.map((c) => ({
+            id: c.id,
+            room: c.roomName[d.lang],
+            status: c.status,
+            title: c.title[d.lang],
+            summary: c.summary[d.lang],
+            detail: c.detail[d.lang],
+            focus3D: c.focus3D,
+          })),
         },
       };
     }

@@ -22,7 +22,7 @@ import type { Floorplan, MepRegionCode, Pt } from "@/lib/home/types";
 const WALL_HALF_T = 0.06;
 const PLATE_OFFSET = 0.005; // clean inward offset off wall plaster (0 Z-fighting, 0 floating)
 const WET_ROOM_KINDS = new Set(["kitchen", "bathroom", "balcony", "laundry"]);
-const WET_COVER_DEVICES = new Set(["counter", "washer", "dryer", "mirror", "socket", "dishwasher", "purifier", "disposer", "smart_toilet", "robot_dock"]);
+const WET_COVER_DEVICES = new Set(["counter", "washer", "dryer", "mirror", "socket", "dishwasher", "purifier", "disposer", "smart_toilet", "robot_dock", "pet_litter_socket", "pet_feed_socket", "pet_dryer_socket"]);
 
 export type MepFinishedTerminals3DProps = {
   floorplan: Floorplan;

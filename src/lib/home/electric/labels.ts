@@ -7,6 +7,7 @@ export const DEVICE_KINDS = [
   "panel", "light", "fan", "switch", "socket", "tv", "desk", "ac", "ac_outdoor", "thermostat", "water_heater", "hob", "oven", "hood", "fridge", "counter",
   "dishwasher", "purifier", "disposer", "washer", "dryer", "rack", "mirror", "curtain", "doorbell", "data", "network_box", "ap",
   "gas_valve", "flue_valve", "robot_dock", "smart_toilet", "erv_unit",
+  "pet_litter_socket", "pet_feed_socket", "pet_dryer_socket",
 ] as const;
 export type DeviceKind = (typeof DEVICE_KINDS)[number];
 
@@ -49,6 +50,9 @@ export const DEVICE_LABEL: Record<DeviceKind, I18n> = {
   robot_dock: tr("Robot vacuum water/power dock", "扫地机上下水基站", "掃地機上下水基站", "ロボット掃除機給排水基地"),
   smart_toilet: tr("Smart toilet IP44 socket", "智能马桶防溅插座", "智能馬桶防濺插座", "温水洗浄便座コンセント"),
   erv_unit: tr("Whole-home ERV host power", "全屋新风 ERV 主机电源", "全屋新風 ERV 主機電源", "全熱交換換気 ERV 電源"),
+  pet_litter_socket: tr("Auto litter-box splash socket", "自动猫砂盆防溅插座", "自動貓砂盆防濺插座", "自動猫トイレ防滴コンセント"),
+  pet_feed_socket: tr("Pet water/feeder anti-chew socket", "自动饮水/喂食防咬低位插座", "自動飲水/餵食防咬低位插座", "自動給水・給餌器 防噛コンセント"),
+  pet_dryer_socket: tr("Pet dryer / purifier socket", "宠物烘干/除毛净化器插座", "寵物烘乾/除毛淨化器插座", "ペット乾燥・空気清浄機コンセント"),
 };
 
 export const CLASS_LABEL: Record<CircuitClass, I18n> = {

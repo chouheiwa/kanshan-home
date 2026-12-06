@@ -820,6 +820,7 @@ export function computeMepBudgetLocal(
     homeName,
     lookup: findItem,
     levels: design.levels,
+    petHome: design.petHome,
   });
   const plumbing = plumbingPlan({
     fp,

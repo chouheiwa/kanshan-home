@@ -54,6 +54,7 @@ import { RenovationMeshes } from "./RenovationMeshes"; // Stage 11
 import { FengshuiOverlay3D } from "./FengshuiOverlay3D"; // 格局风水 2D/3D 冲线与明财位叠层
 import { SafetyAirOverlay3D } from "./SafetyAirOverlay3D"; // Item #161 全屋适娃安全 3D 信标 + 空气质量热力标
 import type { AirQualitySummary } from "@/lib/home/airQuality";
+import type { PetAuditCheck } from "@/lib/home/petHome";
 import type { WholeHomeSafetyCheck } from "@/lib/home/wholeHomeChildSafety";
 import { WifiHeatmapOverlay3D } from "./WifiHeatmapOverlay3D"; // 全屋 5GHz Wi-Fi 信号热力图与有线回程 3D 叠层
 import { FurnitureFitOverlay3D } from "./FurnitureFitOverlay3D"; // 家具卖场尺码模拟器：Sims 式净距与匹配度叠层
@@ -175,6 +176,10 @@ type Props = {
   showWholeHomeSafetyBeacons?: boolean;
   wholeHomeSafetyChecks?: WholeHomeSafetyCheck[];
   activeWholeHomeSafetyId?: string | null;
+  /** Item #165: 宠物友好 & 童宠共存 6 项 3D 飞镜信标 */
+  showPetAuditBeacons?: boolean;
+  petAuditChecks?: PetAuditCheck[];
+  activePetAuditId?: string | null;
   showAirQualityOverlay?: boolean;
   airQualitySummary?: AirQualitySummary | null;
   activeAirRoomId?: string | null;
@@ -587,8 +592,8 @@ function Scene3DInner(props: Props) {
         />
       )}
 
-      {/* Item #161: 全屋适娃安全 3D 信标 & 完工甲醛/TVOC 分房间 3D 状态标注 */}
-      {(props.showWholeHomeSafetyBeacons || props.showAirQualityOverlay) && !eye && (
+      {/* Item #161 + #165: 全屋适娃安全 / 宠物友好 6 项 3D 信标 & 完工甲醛/TVOC 分房间 3D 状态标注 */}
+      {(props.showWholeHomeSafetyBeacons || props.showPetAuditBeacons || props.showAirQualityOverlay) && !eye && (
         <SafetyAirOverlay3D
           fp={activeRendered.fp}
           lang={props.lang}
@@ -597,6 +602,9 @@ function Scene3DInner(props: Props) {
           showSafetyBeacons={props.showWholeHomeSafetyBeacons}
           safetyChecks={props.wholeHomeSafetyChecks}
           activeSafetyId={props.activeWholeHomeSafetyId}
+          showPetBeacons={props.showPetAuditBeacons}
+          petAuditChecks={props.petAuditChecks}
+          activePetAuditId={props.activePetAuditId}
           showAirOverlay={props.showAirQualityOverlay}
           airSummary={props.airQualitySummary}
           activeAirRoomId={props.activeAirRoomId}
@@ -3945,6 +3953,289 @@ function Procedural({ item, kidsPalette }: { item: CatalogItem; kidsPalette?: Ki
             </RB>
           </>
         )}
+      </group>
+    );
+  }
+
+  // ---------- Item #165: 宠物友好型专属 3D 模型（智能插电 ⚡ vs 非插电经典双模式，肉眼清晰可辨） ----------
+  if (item.category === "pet_litter_auto") {
+    const baseH = 0.16;
+    const drumR = Math.min(w, d) * 0.44;
+    const drumY = baseH + drumR * 0.94;
+    return (
+      <group>
+        {/* Front honeycomb litter-trapping mat */}
+        <RB size={[w * 0.92, 0.012, 0.24]} pos={[0, 0.006, d / 2 + 0.06]} r={0.005}>
+          <meshStandardMaterial color="#3c434d" roughness={0.9} />
+        </RB>
+        {/* Smart base housing & pull-out odor-sealed waste drawer */}
+        <RB size={[w * 0.88, baseH, d * 0.88]} pos={[0, baseH / 2, -0.01]} r={0.03}>
+          <meshStandardMaterial color="#e8e5df" roughness={0.38} />
+        </RB>
+        <RB size={[w * 0.62, baseH * 0.52, 0.024]} pos={[0, baseH * 0.44, d * 0.44]} r={0.008}>
+          <meshStandardMaterial color="#d5d1c8" roughness={0.42} />
+        </RB>
+        {/* Rotating spherical-cylindrical drum cabin */}
+        <mesh position={[0, drumY, -0.02]} rotation={[Math.PI / 2, 0, 0]} castShadow receiveShadow>
+          <cylinderGeometry args={[drumR, drumR, d * 0.84, 28]} />
+          <meshStandardMaterial color="#f6f5f2" roughness={0.28} metalness={0.04} />
+        </mesh>
+        {/* Warm champagne front entry bezel ring */}
+        <mesh position={[0, drumY - 0.02, d * 0.4]} castShadow>
+          <torusGeometry args={[drumR * 0.56, 0.026, 12, 28]} />
+          <meshStandardMaterial color="#d8cbb8" roughness={0.35} metalness={0.12} />
+        </mesh>
+        {/* Dark recessed circular cat entrance tunnel */}
+        <mesh position={[0, drumY - 0.02, d * 0.39]} rotation={[Math.PI / 2, 0, 0]}>
+          <cylinderGeometry args={[drumR * 0.52, drumR * 0.48, 0.08, 24]} />
+          <meshStandardMaterial color="#252930" roughness={0.85} />
+        </mesh>
+        {/* Top odor-seal control deck + glowing blue LED status bar (powered signature) */}
+        <RB size={[w * 0.38, 0.045, d * 0.34]} pos={[0, Math.min(h - 0.025, drumY + drumR - 0.01), -0.04]} r={0.014}>
+          <meshStandardMaterial color="#ecebe7" roughness={0.3} />
+        </RB>
+        <mesh position={[0, Math.min(h, drumY + drumR + 0.016), 0.08]}>
+          <boxGeometry args={[0.11, 0.014, 0.02]} />
+          <meshStandardMaterial color="#38bdf8" emissive="#0ea5e9" emissiveIntensity={1.6} toneMapped={false} />
+        </mesh>
+        <mesh position={[0.075, Math.min(h, drumY + drumR + 0.016), 0.08]}>
+          <sphereGeometry args={[0.011, 12, 12]} />
+          <meshStandardMaterial color="#34d399" emissive="#10b981" emissiveIntensity={1.5} toneMapped={false} />
+        </mesh>
+        {/* Rear anti-chew braided power cord stub */}
+        <mesh position={[0.12, 0.12, -d / 2 - 0.015]} rotation={[Math.PI / 2, 0, 0]}>
+          <cylinderGeometry args={[0.008, 0.008, 0.05, 8]} />
+          <meshStandardMaterial color="#334155" roughness={0.6} />
+        </mesh>
+      </group>
+    );
+  }
+
+  if (item.category === "pet_litter_basic") {
+    const trayH = h * 0.42;
+    const hoodH = h * 0.56;
+    return (
+      <group>
+        {/* Front classic litter-trapping mat */}
+        <RB size={[w * 0.9, 0.01, 0.2]} pos={[0, 0.005, d / 2 + 0.05]} r={0.004}>
+          <meshStandardMaterial color="#64748b" roughness={0.92} />
+        </RB>
+        {/* Deep matte resin bottom tray (unpowered) */}
+        <RB size={[w, trayH, d]} pos={[0, trayH / 2 + 0.005, 0]} r={0.032}>
+          <meshStandardMaterial color="#d8d4ca" roughness={0.62} />
+        </RB>
+        {/* Semi-transparent frosted polycarbonate hood */}
+        <RB size={[w * 0.97, hoodH, d * 0.96]} pos={[0, trayH + hoodH / 2 - 0.01, 0]} r={0.055}>
+          <meshStandardMaterial color="#eef2f6" roughness={0.35} transparent opacity={0.74} />
+        </RB>
+        {/* Hinged translucent front flap curtain door */}
+        <RB size={[w * 0.42, h * 0.5, 0.016]} pos={[0, h * 0.4, d / 2 + 0.002]} r={0.008}>
+          <meshStandardMaterial color="#dbe4ee" roughness={0.28} transparent opacity={0.62} />
+        </RB>
+        {/* Top recessed carry handle (zero LEDs, zero cords) */}
+        <RB size={[0.14, 0.022, 0.032]} pos={[0, h - 0.006, 0]} r={0.008}>
+          <meshStandardMaterial color="#9aa3ad" roughness={0.5} />
+        </RB>
+      </group>
+    );
+  }
+
+  if (item.category === "pet_water_auto") {
+    const bodyH = h * 0.78;
+    return (
+      <group>
+        {/* Rounded matte-white smart water fountain body */}
+        <RB size={[w, bodyH, d]} pos={[0, bodyH / 2, 0]} r={0.045}>
+          <meshStandardMaterial color="#f6f7f9" roughness={0.26} metalness={0.04} />
+        </RB>
+        {/* Shimmering pale-blue circulating water basin */}
+        <mesh position={[0, bodyH + 0.004, 0]} rotation={[-Math.PI / 2, 0, 0]}>
+          <circleGeometry args={[Math.min(w, d) * 0.38, 24]} />
+          <meshStandardMaterial color="#7dd3fc" emissive="#38bdf8" emissiveIntensity={0.22} roughness={0.1} metalness={0.08} transparent opacity={0.86} />
+        </mesh>
+        {/* Stainless silent water fountain spout + flowing dome */}
+        <mesh position={[0, bodyH + 0.02, -0.02]} castShadow>
+          <cylinderGeometry args={[0.016, 0.022, 0.04, 16]} />
+          <meshStandardMaterial color="#d1d5db" metalness={0.82} roughness={0.2} />
+        </mesh>
+        <mesh position={[0, bodyH + 0.04, -0.02]}>
+          <sphereGeometry args={[0.018, 14, 14]} />
+          <meshStandardMaterial color="#bae6fd" roughness={0.08} transparent opacity={0.85} />
+        </mesh>
+        {/* Silent pump glowing cyan LED indicator */}
+        <mesh position={[0, bodyH * 0.55, d / 2 + 0.003]}>
+          <sphereGeometry args={[0.009, 10, 10]} />
+          <meshStandardMaterial color="#22d3ee" emissive="#06b6d4" emissiveIntensity={1.6} toneMapped={false} />
+        </mesh>
+        {/* Rear anti-chew power cord stub */}
+        <mesh position={[0, 0.04, -d / 2 - 0.014]} rotation={[Math.PI / 2, 0, 0]}>
+          <cylinderGeometry args={[0.005, 0.005, 0.032, 8]} />
+          <meshStandardMaterial color="#334155" roughness={0.6} />
+        </mesh>
+      </group>
+    );
+  }
+
+  if (item.category === "pet_feeder_auto") {
+    const baseH = h * 0.44;
+    const hopH = h * 0.52;
+    return (
+      <group>
+        {/* Matte white smart dispenser base */}
+        <RB size={[w, baseH, d * 0.62]} pos={[0, baseH / 2, -d * 0.16]} r={0.028}>
+          <meshStandardMaterial color="#f3f4f6" roughness={0.3} />
+        </RB>
+        {/* Translucent sealed kibble hopper with visible golden kibble inside */}
+        <RB size={[w * 0.9, hopH, d * 0.54]} pos={[0, baseH + hopH / 2 - 0.01, -d * 0.16]} r={0.032}>
+          <meshStandardMaterial color="#e2e8f0" roughness={0.22} transparent opacity={0.5} />
+        </RB>
+        <RB size={[w * 0.76, hopH * 0.65, d * 0.44]} pos={[0, baseH + hopH * 0.34, -d * 0.16]} r={0.02}>
+          <meshStandardMaterial color="#9a6b3a" roughness={0.85} />
+        </RB>
+        {/* Top desiccant lid */}
+        <RB size={[w * 0.94, 0.026, d * 0.58]} pos={[0, h - 0.013, -d * 0.16]} r={0.01}>
+          <meshStandardMaterial color="#e5e7eb" roughness={0.32} />
+        </RB>
+        {/* Front OLED panel + emerald timer LED */}
+        <mesh position={[0, baseH * 0.68, d * 0.155]}>
+          <boxGeometry args={[w * 0.48, 0.038, 0.008]} />
+          <meshStandardMaterial color="#1f2937" roughness={0.25} />
+        </mesh>
+        <mesh position={[w * 0.12, baseH * 0.68, d * 0.162]}>
+          <sphereGeometry args={[0.007, 10, 10]} />
+          <meshStandardMaterial color="#34d399" emissive="#10b981" emissiveIntensity={1.6} toneMapped={false} />
+        </mesh>
+        {/* Front stainless steel feeding bowl + tray */}
+        <RB size={[w * 0.88, 0.042, d * 0.44]} pos={[0, 0.021, d * 0.27]} r={0.014}>
+          <meshStandardMaterial color="#eceef1" roughness={0.35} />
+        </RB>
+        <mesh position={[0, 0.046, d * 0.27]} castShadow>
+          <cylinderGeometry args={[w * 0.36, w * 0.3, 0.036, 20]} />
+          <meshStandardMaterial color="#cbd5e1" metalness={0.86} roughness={0.18} />
+        </mesh>
+        <mesh position={[0, 0.056, d * 0.27]} rotation={[-Math.PI / 2, 0, 0]}>
+          <circleGeometry args={[w * 0.28, 16]} />
+          <meshStandardMaterial color="#8c5d30" roughness={0.9} />
+        </mesh>
+      </group>
+    );
+  }
+
+  if (item.category === "pet_bowl_basic") {
+    return (
+      <group>
+        {/* Solid oak elevated 15-deg neck-saving frame */}
+        <RB size={[0.022, h * 0.72, d * 0.86]} pos={[-w / 2 + 0.025, h * 0.36, 0]} r={0.006}>
+          <Wood color={color} />
+        </RB>
+        <RB size={[0.022, h * 0.72, d * 0.86]} pos={[w / 2 - 0.025, h * 0.36, 0]} r={0.006}>
+          <Wood color={color} />
+        </RB>
+        <group position={[0, h * 0.66, 0]} rotation={[0.18, 0, 0]}>
+          <RB size={[w, 0.02, d * 0.92]} pos={[0, 0, 0]} r={0.008}>
+            <Wood color={color} />
+          </RB>
+          {/* Left glazed ceramic water bowl */}
+          <mesh position={[-w * 0.23, 0.022, 0]} castShadow>
+            <cylinderGeometry args={[0.072, 0.06, 0.048, 20]} />
+            <meshStandardMaterial color="#fbfaf7" roughness={0.14} metalness={0.03} />
+          </mesh>
+          <mesh position={[-w * 0.23, 0.042, 0]} rotation={[-Math.PI / 2, 0, 0]}>
+            <circleGeometry args={[0.062, 18]} />
+            <meshStandardMaterial color="#bae6fd" roughness={0.1} transparent opacity={0.85} />
+          </mesh>
+          {/* Right glazed ceramic food bowl */}
+          <mesh position={[w * 0.23, 0.022, 0]} castShadow>
+            <cylinderGeometry args={[0.072, 0.06, 0.048, 20]} />
+            <meshStandardMaterial color="#f5efe6" roughness={0.16} metalness={0.03} />
+          </mesh>
+          <mesh position={[w * 0.23, 0.042, 0]} rotation={[-Math.PI / 2, 0, 0]}>
+            <circleGeometry args={[0.06, 18]} />
+            <meshStandardMaterial color="#9a6b3a" roughness={0.9} />
+          </mesh>
+        </group>
+      </group>
+    );
+  }
+
+  if (item.category === "pet_cat_tree") {
+    const postColor = "#c8a878"; // natural woven sisal
+    return (
+      <group>
+        {/* Heavy solid oak floor base */}
+        <RB size={[w, 0.036, d]} pos={[0, 0.018, 0]} r={0.012}>
+          <Wood color={color} />
+        </RB>
+        {/* Two sisal-wrapped scratching columns */}
+        <mesh position={[-w * 0.24, h * 0.42, -d * 0.14]} castShadow receiveShadow>
+          <cylinderGeometry args={[0.048, 0.048, h * 0.8, 16]} />
+          <meshStandardMaterial color={postColor} roughness={0.94} />
+        </mesh>
+        <mesh position={[w * 0.22, h * 0.5, d * 0.08]} castShadow receiveShadow>
+          <cylinderGeometry args={[0.052, 0.052, h * 0.96, 16]} />
+          <meshStandardMaterial color={postColor} roughness={0.94} />
+        </mesh>
+        {/* Tier 1 jumping step */}
+        <RB size={[w * 0.56, 0.028, d * 0.52]} pos={[-w * 0.16, h * 0.28, d * 0.12]} r={0.01}>
+          <Wood color={color} />
+        </RB>
+        {/* Tier 2 cozy cat condo box */}
+        <RB size={[w * 0.52, 0.34, d * 0.54]} pos={[-w * 0.18, h * 0.56, -d * 0.1]} r={0.022}>
+          <Wood color={color} />
+        </RB>
+        <mesh position={[-w * 0.18, h * 0.54, d * 0.175]} rotation={[Math.PI / 2, 0, 0]}>
+          <cylinderGeometry args={[0.1, 0.1, 0.02, 20]} />
+          <meshStandardMaterial color="#2a2826" roughness={0.9} />
+        </mesh>
+        {/* Tier 3 clear acrylic space capsule with wooden ring */}
+        <group position={[w * 0.14, h * 0.72, d * 0.06]}>
+          <mesh rotation={[Math.PI / 2, 0, 0]} castShadow>
+            <torusGeometry args={[0.17, 0.018, 10, 24]} />
+            <Wood color={color} />
+          </mesh>
+          <mesh position={[0, -0.02, 0]}>
+            <sphereGeometry args={[0.165, 22, 14, 0, Math.PI * 2, Math.PI * 0.45, Math.PI * 0.55]} />
+            <meshStandardMaterial color="#e0f2fe" roughness={0.08} metalness={0.08} transparent opacity={0.44} side={THREE.DoubleSide} />
+          </mesh>
+        </group>
+        {/* Top lookout perch + soft cream pad */}
+        <RB size={[w * 0.62, 0.028, d * 0.56]} pos={[w * 0.1, h - 0.04, 0]} r={0.012}>
+          <Wood color={color} />
+        </RB>
+        <RB size={[w * 0.52, 0.045, d * 0.46]} pos={[w * 0.1, h - 0.005, 0]} r={0.02}>
+          <Fabric color="#ebe5da" coarse />
+        </RB>
+      </group>
+    );
+  }
+
+  if (item.category === "pet_bed") {
+    const rimH = h;
+    const wallT = 0.11;
+    return (
+      <group>
+        {/* Non-slip base */}
+        <RB size={[w, 0.04, d]} pos={[0, 0.02, 0]} r={0.02}>
+          <meshStandardMaterial color="#3f464e" roughness={0.88} />
+        </RB>
+        {/* Plush inner cushion */}
+        <RB size={[w - wallT * 1.4, h * 0.55, d - wallT * 1.3]} pos={[0, 0.04 + h * 0.25, 0.02]} r={0.055}>
+          <Fabric color="#eae5dc" coarse />
+        </RB>
+        {/* Scratch-resistant bolstered U-shaped rim */}
+        <RB size={[w, rimH, wallT]} pos={[0, rimH / 2, -d / 2 + wallT / 2]} r={0.052}>
+          <Fabric color={color} />
+        </RB>
+        <RB size={[wallT, rimH, d]} pos={[-w / 2 + wallT / 2, rimH / 2, 0]} r={0.052}>
+          <Fabric color={color} />
+        </RB>
+        <RB size={[wallT, rimH, d]} pos={[w / 2 - wallT / 2, rimH / 2, 0]} r={0.052}>
+          <Fabric color={color} />
+        </RB>
+        {/* Low step-in front bolster */}
+        <RB size={[w * 0.64, rimH * 0.46, wallT * 0.85]} pos={[0, rimH * 0.23, d / 2 - wallT * 0.42]} r={0.036}>
+          <Fabric color={color} />
+        </RB>
       </group>
     );
   }

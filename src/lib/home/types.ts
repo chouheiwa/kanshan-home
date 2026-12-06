@@ -211,6 +211,7 @@ export type Design = {
   customAssets?: import("./customAssets").CustomAssetsState; // Stage 9
   renovation?: import("./renovation/types").RenovationSettings; // Stage 11
   kidsRoom?: import("./kidsRoom").KidsRoomSettings; // Growable Kids Room 3D Engine
+  petHome?: import("./petHome").PetHomeSettings; // Item #165: 3D Pet-Friendly Home Engine (Powered / Unpowered dual mode)
   wholeHomeSafety?: import("./wholeHomeChildSafety").WholeHomeSafetyState; // Item #161 Whole-Home Child Safety & Low-VOC Checklist
   airQuality?: import("./airQuality").AirQualitySettings; // Item #161 Post-Completion HCHO/TVOC Per-Room Air Quality Ledger
   construction?: import("./constructionTypes").ConstructionCommandState; // Construction Command Center

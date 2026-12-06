@@ -423,8 +423,8 @@ export function ElectricalPanel({
   }, [design.electric, routingOverride, activeRegionOverride, activeMepRegion, wifiOverride, activePreviewPatch]);
 
   const plan = useMemo(
-    () => electricalPlan({ fp, placements: design.placements, utilityPoints: design.utilityPoints, settings: effectiveSettings, market: design.market, mepRegion: activeMepRegion, lookup: (id) => catalog.get(id), levels: design.levels, cabinets: design.cabinets }),
-    [fp, design.placements, design.utilityPoints, design.levels, design.cabinets, effectiveSettings, design.market, activeMepRegion, catalog],
+    () => electricalPlan({ fp, placements: design.placements, utilityPoints: design.utilityPoints, settings: effectiveSettings, market: design.market, mepRegion: activeMepRegion, lookup: (id) => catalog.get(id), levels: design.levels, cabinets: design.cabinets, petHome: design.petHome }),
+    [fp, design.placements, design.utilityPoints, design.levels, design.cabinets, design.petHome, effectiveSettings, design.market, activeMepRegion, catalog],
   );
   const plumb = useMemo(
     () =>

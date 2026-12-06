@@ -105,6 +105,8 @@ function isExpectedServicePairing(pointKind: "electric" | "plumbing", device: st
     if (pointKind === "plumbing" && ["sink", "dishwasher", "purifier", "disposer"].includes(device)) return true;
     if (pointKind === "electric" && ["hob", "oven", "hood", "counter", "dishwasher", "purifier", "disposer"].includes(device)) return true;
   }
+  if (pointKind === "electric" && device === "pet_litter_socket" && box.category === "pet_litter_auto") return true;
+  if (pointKind === "electric" && device === "pet_feed_socket" && (box.category === "pet_water_auto" || box.category === "pet_feeder_auto")) return true;
   return false;
 }
 

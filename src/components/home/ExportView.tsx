@@ -466,6 +466,7 @@ export default async function ExportView({ d, langParam, mode, shareToken: token
         homeName,
         lookup: findItem,
         levels: d.levels,
+        petHome: d.petHome,
       })
     : undefined;
   const mepPlumb = hasMepOrigins

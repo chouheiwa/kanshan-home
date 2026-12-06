@@ -6,6 +6,7 @@ import { useLayoutEffect, useMemo, useRef } from "react";
 import { useFrame, useThree } from "@react-three/fiber";
 import * as THREE from "three";
 import type { AirQualitySummary, RoomAirStatus } from "@/lib/home/airQuality";
+import type { PetAuditCheck } from "@/lib/home/petHome";
 import type { WholeHomeSafetyCheck } from "@/lib/home/wholeHomeChildSafety";
 import type { Floorplan, Lang, Pt } from "@/lib/home/types";
 
@@ -118,12 +119,14 @@ function PulsingSafetyBeacon({
   offsetY,
   labels,
   lang,
+  prefix = "safety",
 }: {
-  check: WholeHomeSafetyCheck;
+  check: Pick<WholeHomeSafetyCheck, "id" | "status" | "title" | "roomName" | "focus3D"> | Pick<PetAuditCheck, "id" | "status" | "title" | "roomName" | "focus3D">;
   active: boolean;
   offsetY: number;
   labels: HTMLDivElement;
   lang: Lang;
+  prefix?: "safety" | "pet";
 }) {
   const ringRef = useRef<THREE.Mesh>(null);
   const color = SAFETY_COLOR[check.status];
@@ -138,7 +141,7 @@ function PulsingSafetyBeacon({
   });
 
   return (
-    <group name={`safety-beacon-${check.id}`} position={[x, offsetY, z]}>
+    <group name={`${prefix}-beacon-${check.id}`} position={[x, offsetY, z]}>
       {/* Concentric floor target ring */}
       <mesh ref={ringRef} position={[0, 0.032, 0]} rotation={[-Math.PI / 2, 0, 0]} raycast={() => null}>
         <ringGeometry args={[active ? 0.2 : 0.14, active ? 0.32 : 0.22, 32]} />
@@ -159,12 +162,12 @@ function PulsingSafetyBeacon({
         <FloatingDomBadge
           layer={labels}
           position={[0, y + 0.28, 0]}
-          className="sa3d-badge safety"
+          className={`sa3d-badge ${prefix}`}
           title={check.title[lang]}
           sub={check.roomName[lang]}
           color={color}
           active={false}
-          testId={`safety-3d-badge-${check.id}`}
+          testId={`${prefix}-3d-badge-${check.id}`}
         />
       )}
     </group>
@@ -215,6 +218,9 @@ export type SafetyAirOverlay3DProps = {
   showSafetyBeacons?: boolean;
   safetyChecks?: WholeHomeSafetyCheck[];
   activeSafetyId?: string | null;
+  showPetBeacons?: boolean;
+  petAuditChecks?: PetAuditCheck[];
+  activePetAuditId?: string | null;
   showAirOverlay?: boolean;
   airSummary?: AirQualitySummary | null;
   activeAirRoomId?: string | null;
@@ -228,6 +234,9 @@ export function SafetyAirOverlay3D({
   showSafetyBeacons = false,
   safetyChecks = [],
   activeSafetyId = null,
+  showPetBeacons = false,
+  petAuditChecks = [],
+  activePetAuditId = null,
   showAirOverlay = false,
   airSummary = null,
   activeAirRoomId = null,
@@ -245,6 +254,20 @@ export function SafetyAirOverlay3D({
             offsetY={offsetY}
             labels={labels}
             lang={lang}
+            prefix="safety"
+          />
+        ))}
+
+      {showPetBeacons &&
+        petAuditChecks.map((chk) => (
+          <PulsingSafetyBeacon
+            key={chk.id}
+            check={chk}
+            active={activePetAuditId === chk.id}
+            offsetY={offsetY}
+            labels={labels}
+            lang={lang}
+            prefix="pet"
           />
         ))}
 

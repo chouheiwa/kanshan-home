@@ -57,6 +57,14 @@ import { BRIEF_KEY, Brand, Icon, LangSwitch, PlanOutlineSvg, checkLabel, count, 
 import { BudgetExtras, FreightQuoteCard, PoolCard, QuotesCard, SetMatchCard, SimilarCard, TimelineCard, freightLabel } from "./Flow";
 import { GlossaryCard, gloss } from "./Gloss";
 import { HouseholdCard } from "./Household";
+import { PetHomePanel } from "./PetHomePanel";
+import {
+  applyPetFriendlyLayout,
+  auditPetFriendlyHome,
+  defaultPetHomeSettings,
+  type PetAuditCheck,
+  type PetHomeSettings,
+} from "@/lib/home/petHome";
 import { NorthArrow } from "./NorthArrow";
 import { Kanshan } from "./Kanshan";
 import { AccountMenu } from "@/components/auth/AccountMenu";
@@ -253,7 +261,7 @@ type Pending = {
 } | null;
 type InspectorTab = "plan" | "check" | "order" | "tools";
 type ViewportMode = "design" | "walk" | "plan" | "panorama" | "photo";
-type RailTool = "home" | "style" | "decor" | "cabinets" | "lighting" | "fengshui" | "kids" | "construction" | "budget";
+type RailTool = "home" | "style" | "decor" | "cabinets" | "lighting" | "fengshui" | "kids" | "pet" | "construction" | "budget";
 type HomeSubTab = "walls" | "renovation" | "utilities" | "electrical" | "delivery"; // Stage 11: added renovation sub-tab
 type StyleSubTab = "themes" | "finishes" | "furniture";
 type DecorSubTab = "tiling" | "ceiling_wall" | "openings";
@@ -288,6 +296,8 @@ type DesignPatch = {
   fengshuiRemedy?: { findingId: string; levelIndex?: number };
   kidsRoom?: KidsRoomSettings | null;
   applyKidsRoom?: Partial<KidsRoomSettings> & { evolve?: boolean };
+  petHome?: PetHomeSettings | null;
+  applyPetLayout?: Partial<PetHomeSettings>;
   wholeHomeSafety?: WholeHomeSafetyState | null;
   airQuality?: AirQualitySettings | null;
   construction?: ConstructionCommandState | null;
@@ -327,6 +337,7 @@ const RAIL_TOOLS: readonly { id: Exclude<RailTool, "budget">; label: keyof typeo
   { id: "lighting", label: "railLighting", icon: "sun" },
   { id: "fengshui", label: "railFengshui", icon: "compass" },
   { id: "kids", label: "railKids", icon: "kids" },
+  { id: "pet", label: "railPet", icon: "paw" },
   { id: "construction", label: "railConstruction", icon: "hardhat" },
 ];
 
@@ -1350,6 +1361,12 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
   const [showAirOverlay, setShowAirOverlay] = useState(false);
   const [activeAirRoomId, setActiveAirRoomId] = useState<string | null>(null);
   const [previewAirQuality, setPreviewAirQuality] = useState<AirQualitySettings | null>(null);
+  // Item #165: 3D 宠物友好型家装（插电 ⚡ / 非插电双模式实时预览 + 6 项 3D 飞镜体检）
+  const [previewPetSettings, setPreviewPetSettings] = useState<PetHomeSettings | null>(null);
+  const [previewPetPlacements, setPreviewPetPlacements] = useState<Placement[] | null>(null);
+  const [petBusy, setPetBusy] = useState(false);
+  const [showPetBeacons, setShowPetBeacons] = useState(false);
+  const [activePetAuditId, setActivePetAuditId] = useState<string | null>(null);
   const kidsFocusClearTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const resizeTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [focusRoomId, setFocusRoomId] = useState<string | null>(null);
@@ -1733,9 +1750,9 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
   );
 
   const activeLevelPlacements = useMemo(() => {
-    const all = st?.design.placements ?? [];
+    const all = previewPetPlacements ?? previewKidsPlacements ?? st?.design.placements ?? [];
     return isMultiLevel ? filterPlacementsForLevel(all, activeLevelIndex) : all;
-  }, [st?.design.placements, isMultiLevel, activeLevelIndex]);
+  }, [previewPetPlacements, previewKidsPlacements, st?.design.placements, isMultiLevel, activeLevelIndex]);
 
   const activeLevelCabinets: CabinetSettings | undefined = useMemo(() => {
     if (!effectiveCabinets) return undefined;
@@ -1765,7 +1782,7 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
 
   // 家具实时摆放（含卖场尺码模拟器实时预览的 customSize / rot，以及只读示范屋成长型儿童房 3 阶段预览），供 Scene3D 与格局风水引擎同步使用
   const scenePlacements = useMemo(() => {
-    const base = demoDesign?.placements ?? previewKidsPlacements ?? st?.design.placements ?? [];
+    const base = demoDesign?.placements ?? previewPetPlacements ?? previewKidsPlacements ?? st?.design.placements ?? [];
     const ov = sizerOverride;
     if (!ov || !base.some((p) => p.uid === ov.uid)) return base;
     return base.map((p) => {
@@ -1776,12 +1793,15 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
       if (ov.rot !== undefined) next.rot = ov.rot;
       return next;
     });
-  }, [demoDesign, previewKidsPlacements, st?.design.placements, sizerOverride]);
+  }, [demoDesign, previewPetPlacements, previewKidsPlacements, st?.design.placements, sizerOverride]);
 
   useEffect(() => {
     setPreviewKidsRoom(null);
     setPreviewKidsPlacements(null);
     setActiveKidsSafetyId(null);
+    setPreviewPetSettings(null);
+    setPreviewPetPlacements(null);
+    setActivePetAuditId(null);
   }, [st?.design.id, demo.active]);
 
   // 面板联动 3D 平滑飞镜 + 聚光灯焦点状态
@@ -2654,6 +2674,19 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
       ...(syncedCeilingH !== undefined ? { ceilingH: syncedCeilingH } : {}),
     };
   }, [effectiveElectric, electricPreviewPatch, syncedCeilingH, dMarket, home?.name]);
+  const effectivePetSettings = useMemo<PetHomeSettings>(() => {
+    return (
+      previewPetSettings ??
+      st?.design.petHome ??
+      defaultPetHomeSettings({
+        household: st?.design.household,
+        kidsRoom: st?.design.kidsRoom,
+        placements: st?.design.placements,
+        fp: activeFloorplan ?? readyPlan ?? undefined,
+      })
+    );
+  }, [previewPetSettings, st?.design.petHome, st?.design.household, st?.design.kidsRoom, st?.design.placements, activeFloorplan, readyPlan]);
+
   const elecPlan = useMemo(() => {
     if (!mepFloorplan || !dMarket) return null;
     return electricalPlan({
@@ -2667,8 +2700,9 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
       lookup: (id) => catalog.get(id),
       levels: effectiveLevels,
       cabinets: activeLevelCabinets,
+      petHome: effectivePetSettings,
     });
-  }, [mepFloorplan, activeLevelPlacements, dUtilityPoints, syncedElectric, dMarket, effectiveMepRegion, home?.name, catalog, effectiveLevels, activeLevelCabinets]);
+  }, [mepFloorplan, activeLevelPlacements, dUtilityPoints, syncedElectric, dMarket, effectiveMepRegion, home?.name, catalog, effectiveLevels, activeLevelCabinets, effectivePetSettings]);
   const plumbPlan = useMemo(() => {
     if (!mepFloorplan || !dMarket) return null;
     return plumbingPlan({
@@ -2864,6 +2898,190 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
   }, [kidsCandidateRooms, effectiveKidsSettings.roomId, lang, resetDraft]);
 
   // Item #161: Whole-Home Child Safety 3D Audit & Air Quality HCHO/TVOC Engine
+  const petAuditReport = useMemo(() => {
+    const fp = activeFloorplan ?? readyPlan;
+    if (!fp) return null;
+    return auditPetFriendlyHome({
+      fp,
+      placements: activeLevelPlacements,
+      settings: effectivePetSettings,
+      electrical: elecPlan,
+      finishes: st?.design.finishes,
+      cabinets: effectiveCabinets,
+      kidsRoom: effectiveKidsSettings,
+      household: st?.design.household,
+    });
+  }, [activeFloorplan, readyPlan, activeLevelPlacements, effectivePetSettings, elecPlan, st?.design.finishes, effectiveCabinets, effectiveKidsSettings, st?.design.household]);
+
+  const handleUpdatePetSettings = useCallback(
+    async (partial: Partial<PetHomeSettings>, opts?: { relayout?: boolean }) => {
+      const fp = activeFloorplan ?? readyPlan;
+      const next: PetHomeSettings = {
+        ...effectivePetSettings,
+        ...partial,
+        litterBox: partial.litterBox ? { ...effectivePetSettings.litterBox, ...partial.litterBox } : effectivePetSettings.litterBox,
+        waterFountain: partial.waterFountain ? { ...effectivePetSettings.waterFountain, ...partial.waterFountain } : effectivePetSettings.waterFountain,
+        autoFeeder: partial.autoFeeder ? { ...effectivePetSettings.autoFeeder, ...partial.autoFeeder } : effectivePetSettings.autoFeeder,
+        updatedAt: Date.now(),
+      };
+      let nextPlacements: Placement[] | null = null;
+      if (opts?.relayout && fp) {
+        const res = applyPetFriendlyLayout({
+          fp,
+          placements: previewPetPlacements ?? st?.design.placements ?? [],
+          settings: next,
+          cabinets: effectiveCabinets,
+          levels: effectiveLevels,
+          kidsRoom: effectiveKidsSettings,
+          levelIndex: activeLevelIndex,
+        });
+        nextPlacements = res.placements;
+      }
+      setPreviewPetSettings(next);
+      if (nextPlacements) setPreviewPetPlacements(nextPlacements);
+
+      if (isGuest || home?.isDemo || demo.active) return;
+      setPetBusy(true);
+      try {
+        const ok = await patch(opts?.relayout ? { applyPetLayout: next } : { petHome: next });
+        if (ok) {
+          setPreviewPetSettings(null);
+          setPreviewPetPlacements(null);
+        }
+      } finally {
+        setPetBusy(false);
+      }
+    },
+    [
+      activeFloorplan,
+      readyPlan,
+      effectivePetSettings,
+      previewPetPlacements,
+      st?.design.placements,
+      effectiveCabinets,
+      effectiveLevels,
+      effectiveKidsSettings,
+      activeLevelIndex,
+      isGuest,
+      home?.isDemo,
+      demo.active,
+      patch,
+    ],
+  );
+
+  const handleApplyPetLayout = useCallback(async () => {
+    const fp = activeFloorplan ?? readyPlan;
+    if (!fp) return;
+    const next: PetHomeSettings = { ...effectivePetSettings, enabled: true, updatedAt: Date.now() };
+    const res = applyPetFriendlyLayout({
+      fp,
+      placements: previewPetPlacements ?? st?.design.placements ?? [],
+      settings: next,
+      cabinets: effectiveCabinets,
+      levels: effectiveLevels,
+      kidsRoom: effectiveKidsSettings,
+      levelIndex: activeLevelIndex,
+    });
+    setPreviewPetSettings(next);
+    setPreviewPetPlacements(res.placements);
+    setShowPetBeacons(true);
+    const focusTarget = res.placed[0];
+    if (focusTarget) {
+      focusCamera({
+        x: focusTarget.x,
+        y: 0.55,
+        z: focusTarget.z,
+        distance: 4.0,
+        radius: 0.6,
+        label: lang === "en" ? "Pet Zone Placed" : "宠物专属区已科学落位",
+        color: "#059669",
+      });
+    }
+    if (isGuest || home?.isDemo || demo.active) return;
+    setPetBusy(true);
+    try {
+      const ok = await patch({ applyPetLayout: next });
+      if (ok) {
+        setPreviewPetSettings(null);
+        setPreviewPetPlacements(null);
+      }
+    } finally {
+      setPetBusy(false);
+    }
+  }, [
+    activeFloorplan,
+    readyPlan,
+    effectivePetSettings,
+    previewPetPlacements,
+    st?.design.placements,
+    effectiveCabinets,
+    effectiveLevels,
+    effectiveKidsSettings,
+    activeLevelIndex,
+    focusCamera,
+    lang,
+    isGuest,
+    home?.isDemo,
+    demo.active,
+    patch,
+  ]);
+
+  const handleSelectPetAuditCheck = useCallback(
+    (chk: PetAuditCheck) => {
+      setShowPetBeacons(true);
+      if (activePetAuditId === chk.id) {
+        setActivePetAuditId(null);
+        focusCamera(null);
+        return;
+      }
+      setActivePetAuditId(chk.id);
+      const color = chk.status === "risk" ? "#DC2626" : chk.status === "warn" ? "#D97706" : "#059669";
+      focusCamera({
+        x: chk.focus3D.x,
+        y: chk.focus3D.y,
+        z: chk.focus3D.z,
+        distance: chk.focus3D.distance,
+        radius: chk.focus3D.radius,
+        label: chk.title[lang],
+        color,
+      });
+    },
+    [activePetAuditId, focusCamera, lang],
+  );
+
+  const handleSelectPetSocket = useCallback(
+    (pt: { id: string; at: { x: number; z: number }; h: number; device: string }) => {
+      setXray(true);
+      focusCamera({
+        x: pt.at.x,
+        y: pt.h,
+        z: pt.at.z,
+        distance: 3.2,
+        radius: 0.42,
+        label: lang === "en" ? `Pet Outlet · ${Math.round(pt.h * 1000)}mm` : `宠物专属插座 · ${Math.round(pt.h * 1000)}mm`,
+        color: "#EA580C",
+      });
+    },
+    [focusCamera, lang],
+  );
+
+  const askAiPetHome = useCallback(() => {
+    const poweredSummary =
+      effectivePetSettings.litterBox.powered || effectivePetSettings.waterFountain.powered || effectivePetSettings.autoFeeder.powered
+        ? "插电智能猫砂盆/饮水机/喂食器并联动规划防溅防咬水电插座"
+        : "非插电猫砂盆与食水碗（不加多余插座）并保证食水与猫砂盆 ≥1.5m 分区";
+    const prompt =
+      lang === "en"
+        ? `Configure a pet-friendly home for ${effectivePetSettings.petCount} ${effectivePetSettings.petType}(s)${effectivePetSettings.hasKids ? " with kids at home" : ""}, optimize ≥1.5m litter-to-feed separation and matching MEP outlets.`
+        : `我家养了 ${effectivePetSettings.petCount} 只${effectivePetSettings.petType === "dog" ? "狗" : effectivePetSettings.petType === "both" ? "猫狗双全" : "猫"}${effectivePetSettings.hasKids ? "且家中有娃" : ""}，请按「${poweredSummary}」帮我科学规划 3D 位置、水电点位与童宠共存体检。`;
+    resetDraft(prompt);
+    if (window.matchMedia("(max-width: 1024px)").matches) {
+      setMobileSheet("chat");
+    } else {
+      setChatOpen(true);
+    }
+  }, [effectivePetSettings, lang, resetDraft]);
+
   const effectiveWholeSafetyState = useMemo<WholeHomeSafetyState>(() => {
     return previewWholeSafety ?? st?.design.wholeHomeSafety ?? defaultWholeHomeSafetyState(effectiveCabinets);
   }, [previewWholeSafety, st?.design.wholeHomeSafety, effectiveCabinets]);
@@ -4864,6 +5082,39 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
       );
     }
 
+    if (tool === "pet") {
+      return petAuditReport ? (
+        <PetHomePanel
+          lang={lang}
+          settings={effectivePetSettings}
+          report={petAuditReport}
+          elecPoints={elecPlan?.points ?? []}
+          xrayActive={xray}
+          showBeacons={showPetBeacons}
+          activeCheckId={activePetAuditId}
+          previewOnly={readOnly}
+          busy={petBusy || busyLocked}
+          onUpdateSettings={(p, o) => void handleUpdatePetSettings(p, o)}
+          onApplyLayout={() => void handleApplyPetLayout()}
+          onToggleXray={(v) => setXray(v)}
+          onToggleBeacons={(v) => setShowPetBeacons(v)}
+          onSelectCheck={handleSelectPetAuditCheck}
+          onSelectSocket={handleSelectPetSocket}
+          onOpenMepHandover={() => openTool("home", { homeSub: "electrical" })}
+          onSaveOrAuth={
+            isGuest
+              ? () => gateGuest("保存 3D 宠物友好方案与专属水电点位", undefined, "pet_home")
+              : isDemoReadOnly
+                ? () => void cloneThisDemo()
+                : undefined
+          }
+          onAskAi={askAiPetHome}
+        />
+      ) : (
+        <div className="soft-card"><p className="muted small">{t("awaitingStage")}</p></div>
+      );
+    }
+
     if (tool === "kids") {
       return kidsSafetyReport && kidsCandidateRooms.length > 0 ? (
         <KidsRoomPanel
@@ -5500,6 +5751,7 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
     lighting: "railLighting",
     fengshui: "railFengshui",
     kids: "railKids",
+    pet: "railPet",
     construction: "railConstruction",
     budget: "railBudget",
   };
@@ -6428,6 +6680,9 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
                     showWholeHomeSafetyBeacons={showWholeSafetyBeacons && (activeTool === "kids" || mobileSheet === "kids") && (viewport === "design" || viewport === "plan")}
                     wholeHomeSafetyChecks={wholeHomeSafetyReport?.checks}
                     activeWholeHomeSafetyId={activeWholeSafetyId}
+                    showPetAuditBeacons={showPetBeacons && (activeTool === "pet" || mobileSheet === "pet") && (viewport === "design" || viewport === "plan")}
+                    petAuditChecks={petAuditReport?.checks}
+                    activePetAuditId={activePetAuditId}
                     showAirQualityOverlay={showAirOverlay && (activeTool === "kids" || mobileSheet === "kids") && (viewport === "design" || viewport === "plan")}
                     airQualitySummary={airQualitySummary}
                     activeAirRoomId={activeAirRoomId}

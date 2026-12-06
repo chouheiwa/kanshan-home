@@ -14,6 +14,7 @@ import { resolveMepOrigins, type ResolvedOrigin } from "../mep/origins";
 import { resolveMepStandard, type MepRegionalStandard, type MepSocketTopology } from "../mep/standards";
 import { computeWifiCoverage, type WifiCoverageResult } from "../mep/wifiHeatmap";
 import type { CatalogItem, ElectricSettings, Floorplan, I18n, MepRegionCode, Placement, UtilityPoint } from "../types";
+import type { PetHomeSettings } from "../petHome";
 import { groupCircuits, sizeCircuit, type Sizing } from "./circuits";
 import { CEILING_FIXTURE_DROP_M, electricPoints, type ElecPoint } from "./fixtures";
 import { CLASS_LABEL, DEVICE_LABEL, tr, type CircuitClass, type DeviceKind } from "./labels";
@@ -118,6 +119,8 @@ export type PlanInput = {
   lookup: (id: string) => CatalogItem | undefined;
   levels?: LevelsSettings | null;
   cabinets?: CabinetSettings | null;
+  /** Item #165: Optional pet-friendly home settings (powers pet dryer/purifier outlet & dual-mode MEP linkage). */
+  petHome?: PetHomeSettings | null;
   /** Defaults to true (zero-config auto-inferred origins). Pass false to require manual utilityPoints only. */
   autoInferOrigins?: boolean;
 };
@@ -184,7 +187,7 @@ export function electricalPlan(input: PlanInput): ElectricalPlan {
   const s = resolveElectric(effectiveSettingsInput, fp, effectiveRegionCode ?? market, totalLevels);
   const voltage = standard.nominalVoltageV;
   const idx = wallIndex(fp);
-  const { points: autoPoints, skipped, shower } = electricPoints(fp, placements, lookup, s, idx);
+  const { points: autoPoints, skipped, shower } = electricPoints(fp, placements, lookup, s, idx, input.petHome ?? undefined);
   const hiddenSet = new Set(s.hiddenAutoPointIds);
   const hiddenAutoPoints = autoPoints.filter((p) => hiddenSet.has(p.id));
   const points = applyElectricPointOverrides(fp, idx, autoPoints, s);

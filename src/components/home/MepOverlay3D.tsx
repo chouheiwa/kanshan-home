@@ -1981,24 +1981,60 @@ export const MepOverlay3D = memo(function MepOverlay3D({
         </group>
       )}
 
-      {/* Item #160: Manual & Gas / Robot-Dock Highlight Halos in 3D X-Ray */}
+      {/* Item #160 + #165: Manual, Gas / Robot-Dock & Pet-Friendly Smart Outlet Highlight Halos in 3D X-Ray */}
       {electrical.points
-        .filter((p) => p.source === "manual" || p.device === "gas_valve" || p.device === "robot_dock" || p.device === "flue_valve")
+        .filter(
+          (p) =>
+            p.source === "manual" ||
+            p.device === "gas_valve" ||
+            p.device === "robot_dock" ||
+            p.device === "flue_valve" ||
+            p.device === "pet_litter_socket" ||
+            p.device === "pet_feed_socket" ||
+            p.device === "pet_dryer_socket",
+        )
         .map((p) => {
+          const isPetSocket =
+            p.device === "pet_litter_socket" || p.device === "pet_feed_socket" || p.device === "pet_dryer_socket";
           const haloCol =
-            p.device === "gas_valve"
-              ? "#16A34A"
-              : p.device === "robot_dock"
-                ? "#0EA5E9"
-                : p.device === "flue_valve"
-                  ? "#F59E0B"
-                  : "#10B981";
+            p.device === "pet_litter_socket"
+              ? "#F97316"
+              : p.device === "pet_feed_socket"
+                ? "#06B6D4"
+                : p.device === "pet_dryer_socket"
+                  ? "#8B5CF6"
+                  : p.device === "gas_valve"
+                    ? "#16A34A"
+                    : p.device === "robot_dock"
+                      ? "#0EA5E9"
+                      : p.device === "flue_valve"
+                        ? "#F59E0B"
+                        : "#10B981";
+          const petTip: MepTooltipInfo = {
+            id: `pet-tip-${p.id}`,
+            title: `⚡ ${DEVICE_LABEL[p.device][lang]}`,
+            subtitle: `${Math.round(p.h * 1000)}mm · ${p.reason[lang]}`,
+            color: haloCol,
+            pos: [p.at.x, p.h + 0.16, p.at.z],
+          };
           return (
-            <group key={`manual-halo-${p.id}`} position={[p.at.x, p.h, p.at.z]}>
+            <group
+              key={`manual-halo-${p.id}`}
+              position={[p.at.x, p.h, p.at.z]}
+              onPointerOver={isPetSocket ? (e) => { e.stopPropagation(); handleHoverNode(petTip); } : undefined}
+              onPointerOut={isPetSocket ? (e) => { e.stopPropagation(); handleHoverNode(null); } : undefined}
+              onClick={isPetSocket ? (e) => { e.stopPropagation(); handleClickNode(petTip); } : undefined}
+            >
               <mesh>
-                <sphereGeometry args={[0.045, 14, 14]} />
-                <meshStandardMaterial color={haloCol} emissive={haloCol} emissiveIntensity={1.05} toneMapped={false} />
+                <sphereGeometry args={[isPetSocket ? 0.056 : 0.045, 16, 16]} />
+                <meshStandardMaterial color={haloCol} emissive={haloCol} emissiveIntensity={isPetSocket ? 1.35 : 1.05} toneMapped={false} />
               </mesh>
+              {isPetSocket && (
+                <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, -p.h + 0.03, 0]}>
+                  <ringGeometry args={[0.11, 0.18, 24]} />
+                  <meshBasicMaterial color={haloCol} transparent opacity={0.78} side={THREE.DoubleSide} depthWrite={false} />
+                </mesh>
+              )}
             </group>
           );
         })}

@@ -6,6 +6,7 @@ export type AuthIntentScenario =
   | "ai_chat"
   | "create_home"
   | "kids_room"
+  | "pet_home"
   | "fengshui"
   | "style_swap"
   | "general";
@@ -100,6 +101,27 @@ export const AUTH_SCENARIO_COPY: Record<AuthIntentScenario, AuthScenarioCopy> = 
       "zh-Hans": "保存 0–3 / 4–8 / 9–15 岁三阶段演进方案、圆角防倾倒安全体检与环保定制柜清单。",
       "zh-Hant": "儲存 0–3 / 4–8 / 9–15 歲三階段演進方案、圓角防傾倒安全體檢與環保訂造櫃清單。",
       ja: "幼児期から中高生までの3段階レイアウト、安全チェック、エコ収納プランを保存できます。",
+    },
+  },
+  pet_home: {
+    scenario: "pet_home",
+    badge: {
+      en: "3D Pet-Friendly Home",
+      "zh-Hans": "3D 宠物友好型家装",
+      "zh-Hant": "3D 寵物友好型家裝",
+      ja: "3D ペット共生リフォーム",
+    },
+    title: {
+      en: "Sign in with Zhihu · Save your 3D pet layout & MEP outlets",
+      "zh-Hans": "知乎一键登录 · 保存你的 3D 宠物动线与专属水电方案",
+      "zh-Hant": "知乎一鍵登入 · 儲存你的 3D 寵物動線與專屬水電方案",
+      ja: "知乎ログイン · ペット3D配置＆専用コンセント計画を保存",
+    },
+    subtitle: {
+      en: "Keep powered ⚡ / unpowered pet layouts, ≥1.5m feed-to-litter separation, IP44 splash outlets & kid-pet safety checks synced to your cloud home.",
+      "zh-Hans": "永久保存插电⚡/非插电双模式落位、食水↔猫砂盆 ≥1.5m 分区、350mm 防溅插座与童宠共存体检清单。",
+      "zh-Hant": "永久儲存插電⚡/非插電雙模式落位、食水↔貓砂盆 ≥1.5m 分區、防濺插座與童寵共存體檢。",
+      ja: "電源あり⚡/なし切替・1.5m分離配置・防滴コンセント・子ども共存診断をクラウド保存します。",
     },
   },
   fengshui: {

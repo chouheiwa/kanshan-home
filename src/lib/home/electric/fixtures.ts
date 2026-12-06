@@ -2,6 +2,7 @@
 // 点位挂在墙上（房间、墙段、沿墙距离、离地高度），避开门洞、窗、靠墙家具和假定的淋浴区。高度和负荷都是示意值。
 import { roomInterior, windowFor } from "../geometry";
 import { pointInPolygon } from "../layout";
+import type { PetHomeSettings } from "../petHome";
 import type { CatalogItem, Floorplan, I18n, Placement, Pt, Room } from "../types";
 import { tr, type CircuitClass, type DeviceKind } from "./labels";
 import type { ManualPointKind } from "./manualTypes";
@@ -67,6 +68,9 @@ const R = {
   flueValve: tr("Kitchen flue check valve at 2.35 m (above ceiling keel to prevent odor backflow)", "厨房公共烟道止逆阀，离地 2350mm（吊顶龙骨上方防倒烟）", "廚房公共煙道止逆閥，離地 2350mm", "キッチン排気逆止弁（高さ2350mm）"),
   smartToilet: tr("Smart toilet IP44 splash-proof socket at 400 mm, clear of shower spray", "智能马桶防溅盒插座，离地 400mm，避开淋浴花洒直喷", "智能馬桶防濺盒插座，離地 400mm", "温水便座用防滴コンセント（高さ400mm）"),
   gasHeater: tr("Gas water heater 220V power & gas valve at 1450 mm (GB 55009 exterior flue)", "燃气热水器电源与燃气阀位，离地 1450mm（GB 55009 强排直通室外）", "燃氣熱水爐電源與燃氣閥位，離地 1450mm", "ガス給湯器電源・ガス栓（高さ1450mm）"),
+  petLitterSocket: tr("Auto litter-box IP44 splash socket at 350 mm with concealed chew-proof cable channel", "自动猫砂盆防溅插座 · 距地 350mm · 走隐蔽防咬线槽", "自動貓砂盆防濺插座 · 離地 350mm · 走隱蔽防咬線槽", "自動猫トイレ防滴コンセント（高さ350mm・防噛配線）"),
+  petFeedSocket: tr("Pet water/feeder anti-chew low socket at 300 mm with splash cover (≥ 1.5 m from litter box)", "自动饮水/喂食防咬低位插座 · 距地 300mm · 配防溅盖板与防咬线槽", "自動飲水/餵食防咬低位插座 · 離地 300mm · 配防濺蓋板", "自動給水・給餌器 防噛低位コンセント（高さ300mm・防滴）"),
+  petDryerSocket: tr("Pet dryer box / fur HEPA purifier 10A socket at 350 mm with safety shutters", "宠物烘干箱/除毛净化器专用插座 · 距地 350mm · 防毛絮安全门", "寵物烘乾箱/除毛淨化器專用插座 · 離地 350mm", "ペット乾燥・除毛空気清浄機コンセント（高さ350mm）"),
 };
 
 function acReason(btu: number, exterior: boolean): I18n {
@@ -103,7 +107,14 @@ function furnitureWall(p: Placement, it: CatalogItem, walls: Wall[]) {
   return { wall: best, s: project(best, p).s, side: Math.sign(right.x * best.u.x + right.z * best.u.z) || 1 };
 }
 
-export function electricPoints(fp: Floorplan, placements: Placement[], lookup: (id: string) => CatalogItem | undefined, s: ResolvedElectric, idx: WallIndex = wallIndex(fp)) {
+export function electricPoints(
+  fp: Floorplan,
+  placements: Placement[],
+  lookup: (id: string) => CatalogItem | undefined,
+  s: ResolvedElectric,
+  idx: WallIndex = wallIndex(fp),
+  petHome?: PetHomeSettings,
+) {
   const H = s.ceilingH;
   const rooms = fp.rooms.filter((r) => r.id !== s.shelterRoomId);
   const wallsOf = (id: string) => idx.byRoom.get(id) ?? [];
@@ -132,8 +143,9 @@ export function electricPoints(fp: Floorplan, placements: Placement[], lookup: (
     const fw = furnitureWall(p, it, wallsOf(p.roomId));
     if (!fw) continue;
     backed.push({ p, it, ...fw });
-    // 书桌、桌子下面是空的，背后可以有低位插座
-    if (it.shape !== "desk" && it.shape !== "table") blockers.push({ wall: fw.wall, s0: fw.s - it.w / 2 - 0.05, s1: fw.s + it.w / 2 + 0.05, bottom: 0, top: it.h + 0.05 });
+    // 书桌、桌子下面是空的，背后可以有低位插座；插电宠物设备背后的专属防溅低位插座不自遮挡
+    const isPoweredPet = it.category === "pet_litter_auto" || it.category === "pet_water_auto" || it.category === "pet_feeder_auto";
+    if (it.shape !== "desk" && it.shape !== "table" && !isPoweredPet) blockers.push({ wall: fw.wall, s0: fw.s - it.w / 2 - 0.05, s1: fw.s + it.w / 2 + 0.05, bottom: 0, top: it.h + 0.05 });
   }
   // 卫生间没有标淋浴位置：假定在离门最远的一端，那一带不放低位点
   const shower = new Map<string, { door: Pt; reach: number }>();
@@ -398,14 +410,98 @@ export function electricPoints(fp: Floorplan, placements: Placement[], lookup: (
     for (const at of spots) ceiling("light", "lighting", r.id, at, r.kind === "bathroom" ? 40 : 60, R.light);
   }
 
-  // ---------- 带电家具（台灯、落地灯）1.6m 内没有插座就补一个 ----------
+  // ---------- 带电家具（台灯、落地灯）1.6m 内没有插座就补一个（插电宠物设施走下方专属防溅/防咬点位） ----------
   for (const p of placements) {
     const it = lookup(p.itemId);
-    if (!it?.electric || it.shape === "desk" || p.roomId === s.shelterRoomId) continue;
+    if (!it?.electric || it.shape === "desk" || it.category.startsWith("pet_") || p.roomId === s.shelterRoomId) continue;
     const near = points.some((q) => q.roomId === p.roomId && q.cls === "general" && q.h < 1.3 && dist(q.at, p) < 1.6);
     if (near) continue;
     const wall = [...wallsOf(p.roomId)].sort((a, b) => toSegment(a, p) - toSegment(b, p))[0];
     if (wall) place({ device: "socket", cls: "general", wall, s: Math.max(0.2, Math.min(wall.len - 0.2, project(wall, p).s)), h: 0.3, loadW: 150, reason: R.lamp, forUid: p.uid, maxShift: 1 });
+  }
+
+  // ---------- Item #165: 宠物友好智能插电设备专属点位（非插电经典款不生成冗余插座） ----------
+  const backedByUid = new Map(backed.map((b) => [b.p.uid, b]));
+  const nearestWallFor = (p: Placement): { wall: Wall; s: number } | null => {
+    const b = backedByUid.get(p.uid);
+    if (b) return { wall: b.wall, s: Math.max(0.2, Math.min(b.wall.len - 0.2, b.s)) };
+    const ws = wallsOf(p.roomId);
+    if (!ws.length) return null;
+    const w = [...ws].sort((a, b2) => toSegment(a, p) - toSegment(b2, p))[0];
+    return { wall: w, s: Math.max(0.2, Math.min(w.len - 0.2, project(w, p).s)) };
+  };
+
+  // 1) 自动猫砂盆 ⚡ -> 距地 350mm 防溅盒插座 + 隐蔽防咬线槽
+  for (const p of placements) {
+    if (p.itemId !== "PET-LITTER-AUTO" || p.roomId === s.shelterRoomId) continue;
+    const nw = nearestWallFor(p);
+    if (!nw) continue;
+    const roomKind = roomById.get(p.roomId)?.kind;
+    const cls: CircuitClass = roomKind === "bathroom" ? "bathroom" : roomKind === "balcony" || roomKind === "laundry" ? "laundry" : "general";
+    place({
+      device: "pet_litter_socket",
+      cls,
+      wall: nw.wall,
+      s: nw.s,
+      h: 0.35,
+      alt: [0.45, 0.3],
+      loadW: 60,
+      reason: R.petLitterSocket,
+      forUid: p.uid,
+      maxShift: 0.9,
+      ignoreShower: false,
+    });
+  }
+
+  // 2) 智能循环饮水机 ⚡ & 智能定时喂食器 ⚡ -> 距地 300mm 防咬低位插座（同房近邻 <0.95m 共享双联防溅位）
+  const placedPetFeedSockets: { roomId: string; at: Pt }[] = [];
+  for (const p of placements) {
+    if ((p.itemId !== "PET-WATER-AUTO" && p.itemId !== "PET-FEEDER-AUTO") || p.roomId === s.shelterRoomId) continue;
+    if (placedPetFeedSockets.some((f) => f.roomId === p.roomId && dist(f.at, p) < 0.95)) continue;
+    const nw = nearestWallFor(p);
+    if (!nw) continue;
+    const roomKind = roomById.get(p.roomId)?.kind;
+    const cls: CircuitClass = roomKind === "kitchen" ? "kitchen" : "general";
+    const pt = place({
+      device: "pet_feed_socket",
+      cls,
+      wall: nw.wall,
+      s: nw.s,
+      h: 0.3,
+      alt: [0.35, 0.45],
+      loadW: 40,
+      reason: R.petFeedSocket,
+      forUid: p.uid,
+      maxShift: 0.9,
+    });
+    if (pt) placedPetFeedSockets.push({ roomId: p.roomId, at: pt.at });
+  }
+
+  // 3) 宠物烘干箱 / 宠物除毛空气净化器 ⚡（开启 petDryerOrPurifier 时自动按需预留 350mm 10A 专用插座）
+  if (petHome?.enabled && petHome.petDryerOrPurifier) {
+    const dryerRoom =
+      rooms.find((r) => r.kind === "balcony") ??
+      rooms.find((r) => r.kind === "living") ??
+      rooms.find((r) => r.kind === "laundry") ??
+      rooms[0];
+    if (dryerRoom) {
+      const ws = wallsOf(dryerRoom.id);
+      const bestWall = [...ws].sort((a, b) => freeLen(b, 0.35) - freeLen(a, 0.35))[0];
+      if (bestWall) {
+        place({
+          device: "pet_dryer_socket",
+          cls: dryerRoom.kind === "balcony" || dryerRoom.kind === "laundry" ? "laundry" : "general",
+          wall: bestWall,
+          s: Math.max(0.25, Math.min(bestWall.len - 0.25, bestWall.len * 0.65)),
+          h: 0.35,
+          alt: [0.45, 0.3],
+          loadW: 1200,
+          reason: R.petDryerSocket,
+          maxShift: 1.2,
+          quiet: true,
+        });
+      }
+    }
   }
 
   return { points, skipped, shower: [...shower.keys()] };

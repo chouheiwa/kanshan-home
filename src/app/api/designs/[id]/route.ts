@@ -30,6 +30,7 @@ import { normNorth } from "@/lib/home/north";
 import { applyFixToPlacements } from "@/lib/home/fixes";
 import { applyFengshuiRemedy } from "@/lib/home/fengshui";
 import { evolveKidsRoomLayout, mergeKidsRoomSettings } from "@/lib/home/kidsRoom";
+import { applyPetFriendlyLayout, mergePetHomeSettings } from "@/lib/home/petHome"; // Item #165
 import { mergeWholeHomeSafetyState } from "@/lib/home/wholeHomeChildSafety"; // Item #161
 import { mergeAirQualitySettings } from "@/lib/home/airQuality"; // Item #161
 import { mergeConstructionState } from "@/lib/home/constructionTracker";
@@ -219,6 +220,41 @@ export async function PATCH(req: Request, ctx: { params: Promise<{ id: string }>
           d.placements = evolved.placements;
         }
         d.kidsRoom = nextSettings;
+      }
+      // Item #165: 3D Pet-Friendly Home Engine persistence & atomic layout sync
+      if (body.petHome !== undefined) {
+        if (body.petHome === null) delete d.petHome;
+        else {
+          d.petHome = mergePetHomeSettings(d.petHome, body.petHome, {
+            household: d.household,
+            kidsRoom: d.kidsRoom,
+            placements: d.placements,
+            fp: d.awaitingFloorplan ? undefined : designFloorplan(d),
+          });
+        }
+      }
+      if (body.applyPetLayout !== undefined) {
+        if (d.awaitingFloorplan) throw new Error("Add a floor plan before laying out pet-friendly facilities.");
+        const fp = designFloorplan(d);
+        const merged = mergePetHomeSettings(d.petHome, body.applyPetLayout, {
+          household: d.household,
+          kidsRoom: d.kidsRoom,
+          placements: d.placements,
+          fp,
+        });
+        const nextSettings = { ...merged, enabled: true };
+        const laid = applyPetFriendlyLayout({
+          fp,
+          placements: d.placements,
+          settings: nextSettings,
+          cabinets: d.cabinets,
+          levels: d.levels,
+          kidsRoom: d.kidsRoom,
+          levelIndex: d.levels?.activeLevelIndex ?? 0,
+        });
+        if (!laid.ok) throw new Error(laid.reason ?? "Could not lay out pet-friendly facilities.");
+        d.placements = laid.placements;
+        d.petHome = nextSettings;
       }
       if (body.gallery !== undefined) {
         if (body.gallery === true) {

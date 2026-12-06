@@ -122,6 +122,12 @@ function elecDeviceSpec(device: string, loadW: number, neutral: boolean | undefi
       return isEn ? `Water heater (${loadW}W)` : `热水器专线 (${loadW}W)`;
     case "curtain":
       return isEn ? "Motorized curtain 10A in box" : "窗帘盒内侧 10A 插座";
+    case "pet_litter_socket":
+      return isEn ? "10A IP44 splash socket + anti-chew duct" : "10A 五孔 IP44 防溅插座 + 防咬线槽";
+    case "pet_feed_socket":
+      return isEn ? "10A splash socket + anti-chew sheath" : "10A 带安全门防溅插座 + 防咬护套";
+    case "pet_dryer_socket":
+      return isEn ? "10A 5-hole pet dryer/purifier socket (1200W)" : "10A 五孔防毛絮安全门插座 (1200W)";
     default:
       return loadW > 0 ? `${loadW}W` : isEn ? "Standard 86 box" : "国标 86 底盒";
   }
@@ -167,6 +173,18 @@ function elecConstructionNote(device: string, customNote: string | undefined, la
       return isEn
         ? "Embed Ø50 PVC wall sleeve between TV (1100mm) and console (400mm) to hide cables."
         : "墙内预埋50管连通电视背后与电视柜，隐藏电源/HDMI线";
+    case "pet_litter_socket":
+      return isEn
+        ? "Auto litter box dedicated point: H=350mm, IP44 splash cover + concealed chew-proof cable duct."
+        : "自动猫砂盆防溅插座 · 距地 350mm · 配 IP44 防溅盒并走隐蔽防咬线槽，防尿液飞溅与啃咬";
+    case "pet_feed_socket":
+      return isEn
+        ? "Pet fountain/feeder low point: H=300mm, ≥1.5m from litter box, splash cover + braided anti-chew sleeve."
+        : "自动饮水/喂食防咬低位插座 · 距地 300mm · 距猫砂盆 ≥ 1.5m，饮水机旁加防溅保护防漏电";
+    case "pet_dryer_socket":
+      return isEn
+        ? "Pet dryer box / fur HEPA purifier point: H=350mm, keep ≥600mm ventilation clearance."
+        : "宠物烘干箱/除毛净化器专用插座 · 距地 350mm · 预留 ≥ 600mm 散热净空与防毛絮安全门";
     default:
       return isEn ? "Verify final cabinet drawings before chasing walls." : "开槽弹线前与定制柜图纸复核点位净距";
   }
