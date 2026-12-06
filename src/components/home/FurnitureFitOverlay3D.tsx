@@ -82,6 +82,8 @@ type Props = {
   offsetY?: number;
   /** 2D 顶视模式：标签贴地更近 */
   top?: boolean;
+  /** 当 Item #168 酷家乐实时四向净距标尺接管净距线与胶囊时，避免重复叠字 */
+  hideClearanceLines?: boolean;
 };
 
 function pillText(c: ClearanceEntry): string {
@@ -90,7 +92,7 @@ function pillText(c: ClearanceEntry): string {
   return `${SIDE_NAME[c.side]} ${cm}cm`;
 }
 
-export function FurnitureFitOverlay3D({ placement, report, labels, offsetY = 0, top }: Props) {
+export function FurnitureFitOverlay3D({ placement, report, labels, offsetY = 0, top, hideClearanceLines }: Props) {
   const size = report.size;
   const color = FIT_COLORS[report.status];
   const rotRad = (placement.rot * Math.PI) / 180;
@@ -168,7 +170,7 @@ export function FurnitureFitOverlay3D({ placement, report, labels, offsetY = 0, 
       </group>
 
       {/* 四向净距激光尺（世界坐标） */}
-      {lines.map((l) => (
+      {!hideClearanceLines && lines.map((l) => (
         <group key={l.c.side}>
           {l.len > 0.01 && (
             <mesh position={[l.mid[0], y + 0.012, l.mid[1]]} rotation={[0, -l.ang, 0]} raycast={() => null} renderOrder={8}>

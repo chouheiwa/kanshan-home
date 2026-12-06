@@ -79,6 +79,7 @@ function assemble(row: Row): Loaded | null {
         delete design.customAssets.roomWalls;
       }
       delete design.renovation; // Stage 11
+      delete design.surfaceFinishes; // Item #168
     }
   }
   return { design, version: Number(row.version ?? 0), home, homeVersion: Number(row.home_version ?? 0) };
@@ -145,7 +146,7 @@ export function mergeDesign(base: Design, mine: Design, theirs: Design): Design 
         continue;
       }
       out.placements = mergeByKey(base.placements, mine.placements, theirs.placements, (p) => p.uid);
-    } else if (k === "tiling" || k === "cabinets" || k === "ceilingWall" || k === "lighting" || k === "openings" || k === "levels" || k === "customAssets" || k === "renovation") { // Stage 3 + Stage 5 + Stage 6 + Stage 8 + Stage 9 + Stage 11
+    } else if (k === "tiling" || k === "cabinets" || k === "ceilingWall" || k === "lighting" || k === "openings" || k === "levels" || k === "customAssets" || k === "renovation" || k === "surfaceFinishes") { // Stage 3 + Stage 5 + Stage 6 + Stage 8 + Stage 9 + Stage 11 + Item #168
       if (planMovedUnderUs) continue;
       if (m[k] === undefined) delete out[k];
       else out[k] = structuredClone(m[k]);

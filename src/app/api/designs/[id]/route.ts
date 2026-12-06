@@ -1,4 +1,6 @@
 import { validateFinishes } from "@/lib/home/finishes";
+import { mergeSurfaceFinishes } from "@/lib/home/surfaceBrush"; // Item #168
+import { validateWallEditedPlan } from "@/lib/home/wallEdit"; // Item #168
 import { mergeTilingSettings } from "@/lib/home/tiling/presets";
 import { mergeCabinetSettings } from "@/lib/home/cabinet/presets"; // Stage 3
 import { mergeCeilingWallSettings } from "@/lib/home/ceilingWall/presets"; // Stage 5
@@ -83,6 +85,37 @@ export async function PATCH(req: Request, ctx: { params: Promise<{ id: string }>
         if ((d.floorplanRevision ?? 0) !== body.expectedFloorplanRevision) throw new Error("The floor plan changed. Reopen the upload before replacing it.");
         if ((d.placements.length || d.utilityPoints?.length) && body.replacePlan !== true) throw new Error("Confirm replacing the plan and clearing its furniture and service points.");
         applyConversationPlan(d, validateImportedPlan(body.importedFloorplan));
+      } else if (body.wallEditFloorplan !== undefined) {
+        // Item #168: Free wall drag / resize / room merge-split — updates custom polygon geometry
+        // while intelligently preserving valid placements, finishes, surfaceFinishes & MEP settings!
+        const validated = validateWallEditedPlan(body.wallEditFloorplan);
+        d.importedFloorplan = validated;
+        d.floorplanId = validated.id;
+        d.floorplanRevision = (d.floorplanRevision ?? 0) + 1;
+        delete d.awaitingFloorplan;
+        // Reconcile existing furniture placements to the updated rooms (keep inside room, nudge into roomInterior if wall moved over it)
+        const nextPlacements: Placement[] = [];
+        for (const p of d.placements) {
+          const containingRoom =
+            validated.rooms.find((r) => pointInPolygon({ x: p.x, z: p.z }, r.polygon)) ??
+            validated.rooms.find((r) => r.id === p.roomId);
+          if (!containingRoom) continue;
+          if (pointInPolygon({ x: p.x, z: p.z }, containingRoom.polygon)) {
+            nextPlacements.push({ ...p, roomId: containingRoom.id });
+          } else {
+            const ctr = roomInterior(containingRoom.polygon);
+            nextPlacements.push({
+              ...p,
+              roomId: containingRoom.id,
+              x: Math.round(ctr.x * 100) / 100,
+              z: Math.round(ctr.z * 100) / 100,
+            });
+          }
+        }
+        d.placements = nextPlacements;
+        if (d.surfaceFinishes) {
+          d.surfaceFinishes = mergeSurfaceFinishes(undefined, d.surfaceFinishes, validated);
+        }
       } else if (typeof floorplanId === "string" && floorplanId !== d.floorplanId) {
         const selected = listFloorplans().find((plan) => plan.id === floorplanId);
         if (!selected) throw new Error("Unknown sample floor plan.");
@@ -109,6 +142,11 @@ export async function PATCH(req: Request, ctx: { params: Promise<{ id: string }>
         d.order = order;
       }
       if (body.finishes !== undefined) d.finishes = validateFinishes(body.finishes);
+      if (body.surfaceFinishes !== undefined) {
+        if (d.awaitingFloorplan) throw new Error("Add a floor plan before brushing surface materials.");
+        if (body.surfaceFinishes === null) delete d.surfaceFinishes;
+        else d.surfaceFinishes = mergeSurfaceFinishes(d.surfaceFinishes, body.surfaceFinishes, designFloorplan(d));
+      }
       if (body.tiling !== undefined) {
         if (d.awaitingFloorplan) throw new Error("Add a floor plan before configuring tiling.");
         if (body.tiling === null) delete d.tiling;
@@ -481,6 +519,12 @@ export async function PATCH(req: Request, ctx: { params: Promise<{ id: string }>
           else d.finishes = validateFinishes(finishes);
         } else if (isFull) {
           delete d.finishes;
+        }
+        if (snap.surfaceFinishes !== undefined) {
+          if (snap.surfaceFinishes === null) delete d.surfaceFinishes;
+          else d.surfaceFinishes = mergeSurfaceFinishes(undefined, snap.surfaceFinishes, fp);
+        } else if (isFull) {
+          delete d.surfaceFinishes;
         }
         // Stage 9: multi-module global undo/redo restore
         if (snap.tiling !== undefined) {

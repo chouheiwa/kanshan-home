@@ -107,6 +107,7 @@ type Props = {
   locked: boolean;
   onSave: (renovation: RenovationSettings) => Promise<boolean>;
   onPreview?: (renovation: RenovationSettings) => void;
+  onOpenWallEditor?: () => void;
 };
 
 /** Interactive 2D Red/Blue Demolition, Reconstruction, Structural & Track Plan SVG. */
@@ -312,7 +313,7 @@ function defaultWallSegment(fp: Floorplan, index: number): { p1: Pt; p2: Pt; roo
   };
 }
 
-export function RenovationPanel({ fp, design, lang, locked, onSave, onPreview }: Props) {
+export function RenovationPanel({ fp, design, lang, locked, onSave, onPreview, onOpenWallEditor }: Props) {
   const units = unitsOf(design);
   const initialSettings = useMemo<RenovationSettings>(
     () => (design.renovation ? structuredClone(design.renovation) : emptyRenovationSettings()),
@@ -543,6 +544,27 @@ export function RenovationPanel({ fp, design, lang, locked, onSave, onPreview }:
             { id: "bom", label: R.tabBom[lang], testId: "reno-sub-bom" },
           ]}
         />
+
+        {onOpenWallEditor && (
+          <div className="kj-wall-entry-banner">
+            <div className="kj-wall-entry-copy">
+              <strong>{lang === "en" ? "Free Wall Drag & Room Merge/Split" : "自由改墙 / 改尺寸 · 联动 3D 重算"}</strong>
+              <span>
+                {lang === "en"
+                  ? "Drag walls, type exact mm, knock down non-load-bearing walls & recalculate 3D, tiling & budget."
+                  : "直接拖墙推拉毫米、打通非承重墙合并房间或隔墙拆分，一键同步 3D 墙体、净面积、铺砖与总预算。"}
+              </span>
+            </div>
+            <button
+              type="button"
+              className="btn-pill primary small"
+              data-testid="reno-open-wall-editor-btn"
+              onClick={onOpenWallEditor}
+            >
+              📐 {lang === "en" ? "Edit Walls" : "自由改墙 / 改尺寸"}
+            </button>
+          </div>
+        )}
 
         {/* Interactive 2D Red/Blue Demolition & Architectural Overlay SVG */}
         <div className="reno-svg-card">

@@ -172,6 +172,19 @@ import { CanvasContextBar, type CanvasSelection } from "./CanvasContextBar";
 import { FirstPersonHUD } from "./FirstPersonHUD";
 import type { VirtualPadState, WalkSpawnRequest, WalkTelemetry } from "./FirstPersonController";
 import type { CameraFocusTarget, RoomSnapshotCaptureFn } from "./Scene3D";
+import type { LaserMeasureLine } from "@/lib/home/measure";
+import {
+  SURFACE_MATERIALS,
+  applyFloorSurface,
+  applyRoomAllWalls,
+  applyWallSurface,
+  emptySurfaceFinishes,
+  eyedropSurfaceMaterial,
+  findSurfaceMaterial,
+  formatSurfaceMaterialName,
+  type SurfaceFinishesState,
+} from "@/lib/home/surfaceBrush";
+import { toManualImportedFloorplan } from "@/lib/home/wallEdit";
 import { captureStageCanvasDataUrl } from "@/lib/home/aiRender"; // Stage 10
 import {
   BUILD_ANIM_SPEC,
@@ -242,6 +255,8 @@ const ThemeSandboxPanel = dynamic(() => import("./ThemeSandboxPanel").then((m) =
 const PanoramaTour = dynamic(() => import("./PanoramaTour").then((m) => m.PanoramaTour), { ssr: false, loading: () => <div className="scene-loading">…</div> }); // Stage 7
 const OpeningsLevelsPanel = dynamic(() => import("./OpeningsLevelsPanel").then((m) => m.OpeningsLevelsPanel), { ssr: false, loading: () => <div className="scene-loading">…</div> }); // Stage 8
 const RenovationPanel = dynamic(() => import("./RenovationPanel").then((m) => m.RenovationPanel), { ssr: false, loading: () => <div className="scene-loading">…</div> }); // Stage 11
+const MaterialBrushPanel = dynamic(() => import("./MaterialBrushPanel").then((m) => m.MaterialBrushPanel), { ssr: false, loading: () => <div className="scene-loading">…</div> }); // Item #168
+const WallEditCanvas = dynamic(() => import("./WallEditCanvas").then((m) => m.WallEditCanvas), { ssr: false, loading: () => <div className="scene-loading">…</div> }); // Item #168
 const FengshuiPanel = dynamic(() => import("./FengshuiPanel").then((m) => m.FengshuiPanel), { ssr: false, loading: () => <div className="scene-loading">…</div> }); // 格局风水
 const KidsRoomPanel = dynamic(() => import("./KidsRoomPanel").then((m) => m.KidsRoomPanel), { ssr: false, loading: () => <div className="scene-loading">…</div> }); // 成长型儿童房
 const ConstructionCommandPanel = dynamic(() => import("./ConstructionCommandPanel").then((m) => m.ConstructionCommandPanel), { ssr: false, loading: () => <div className="scene-loading">…</div> }); // 装修落地指挥台
@@ -265,7 +280,7 @@ type InspectorTab = "plan" | "check" | "order" | "tools";
 type ViewportMode = "design" | "walk" | "plan" | "panorama" | "photo";
 type RailTool = "home" | "style" | "decor" | "cabinets" | "lighting" | "fengshui" | "kids" | "pet" | "construction" | "budget";
 type HomeSubTab = "walls" | "renovation" | "utilities" | "electrical" | "delivery"; // Stage 11: added renovation sub-tab
-type StyleSubTab = "themes" | "finishes" | "furniture";
+type StyleSubTab = "themes" | "brush" | "finishes" | "furniture"; // Item #168: added single-surface Material Brush & Eyedropper sub-tab
 type DecorSubTab = "tiling" | "ceiling_wall" | "openings";
 
 type DesignPatch = {
@@ -274,6 +289,8 @@ type DesignPatch = {
   floorplanId?: string;
   access?: Partial<Access>;
   finishes?: Finishes;
+  surfaceFinishes?: SurfaceFinishesState | null; // Item #168
+  wallEditFloorplan?: ImportedFloorplan; // Item #168
   tiling?: TilingSettings | null;
   cabinets?: CabinetSettings | null;
   ceilingWall?: CeilingWallSettings | null;
@@ -1329,6 +1346,16 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
   const [previewCeilingWall, setPreviewCeilingWall] = useState<CeilingWallSettings | null>(null);
   const [previewLighting, setPreviewLighting] = useState<LightingSettings | null>(null);
   const [previewRenovation, setPreviewRenovation] = useState<RenovationSettings | null>(null); // Stage 11: live 3D renovation preview
+  // Item #168 (Kujiale Tier 1): Laser Measure Ruler, Free Wall Edit Preview & Single-Surface Material Brush / Eyedropper
+  const [measureActive, setMeasureActive] = useState(false);
+  const [measureLines, setMeasureLines] = useState<LaserMeasureLine[]>([]);
+  const [measurePendingPt, setMeasurePendingPt] = useState<{ x: number; z: number } | null>(null);
+  const [wallEditOpen, setWallEditOpen] = useState(false);
+  const [previewFloorplan, setPreviewFloorplan] = useState<Floorplan | null>(null);
+  const [brushMode, setBrushMode] = useState<"brush" | "eyedropper" | null>(null);
+  const [activeBrushMaterialId, setActiveBrushMaterialId] = useState<string>("wall-fluted-oak-slats");
+  const [previewSurfaceFinishes, setPreviewSurfaceFinishes] = useState<SurfaceFinishesState | null>(null);
+  const [brushUndoStack, setBrushUndoStack] = useState<SurfaceFinishesState[]>([]);
   const [levelUiOverride, setLevelUiOverride] = useState<{
     designId: string;
     activeLevelIndex?: number;
@@ -1476,7 +1503,8 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
   }, [home?.isDemo, isGuest]);
   const lang: Lang = localLangOverride ?? st?.design.lang ?? appLang;
   const fp = st?.design.awaitingFloorplan ? null : st?.design.importedFloorplan ?? presetFloorplan;
-  const readyPlan = fp && (!st?.design.floorplanId || fp.id === st.design.floorplanId) ? fp : null;
+  const baseReadyPlan = fp && (!st?.design.floorplanId || fp.id === st.design.floorplanId) ? fp : null;
+  const readyPlan = previewFloorplan ?? baseReadyPlan;
   const dPlacements = st?.design.placements;
   const dUtilityPoints = st?.design.utilityPoints;
   const dElectric = st?.design.electric;
@@ -1725,6 +1753,8 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
   const effectiveCeilingWall = (demo.active ? undefined : previewCeilingWall) ?? demoDesign?.ceilingWall ?? st?.design.ceilingWall;
   const effectiveLighting = (demo.active ? undefined : previewLighting) ?? demoDesign?.lighting ?? st?.design.lighting;
   const effectiveRenovation = (demo.active ? undefined : previewRenovation) ?? demoDesign?.renovation ?? st?.design.renovation;
+  const effectiveSurfaceFinishes = previewSurfaceFinishes ?? st?.design.surfaceFinishes;
+  const activeBrushSpec = findSurfaceMaterial(activeBrushMaterialId) ?? SURFACE_MATERIALS[0];
   const effectiveCabinetDoorsOpen = demo.active
     ? (demoVisualStage.cabinetDoorsOpen ? demoCabDoorsOpen : demoAgentDoorsOpen)
     : cabinetDoorsOpen;
@@ -1809,6 +1839,11 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
     setPreviewPetSettings(null);
     setPreviewPetPlacements(null);
     setActivePetAuditId(null);
+    setPreviewFloorplan(null);
+    setPreviewSurfaceFinishes(null);
+    setBrushUndoStack([]);
+    setMeasureLines([]);
+    setMeasurePendingPt(null);
   }, [st?.design.id, demo.active]);
 
   // 面板联动 3D 平滑飞镜 + 聚光灯焦点状态
@@ -4974,6 +5009,7 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
                 locked={locked}
                 onSave={(renovation) => patch({ renovation })}
                 onPreview={locked ? undefined : setPreviewRenovation}
+                onOpenWallEditor={() => setWallEditOpen(true)}
               />
             ) : <div className="soft-card"><p className="muted small">{t("awaitingStage")}</p></div>
           )}
@@ -4985,6 +5021,16 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
                   <button type="button" className="btn-pill primary small" disabled={locked} onClick={() => setImportOpen(true)}>
                     <Icon name="upload" size={14} /> {readyPlan ? t("replacePlan") : t("uploadPlan")}
                   </button>
+                  {readyPlan && (
+                    <button
+                      type="button"
+                      className="btn-pill ghost small"
+                      data-testid="open-wall-edit-btn"
+                      onClick={() => setWallEditOpen(true)}
+                    >
+                      📐 {lang === "en" ? "Free Wall Edit" : "自由改墙 / 改尺寸"}
+                    </button>
+                  )}
                   {samplePicker}
                 </div>
               </div>
@@ -5246,10 +5292,42 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
             compact
             items={[
               { id: "themes", label: t("styleTabThemes") },
+              {
+                id: "brush",
+                label: lang === "en" ? "Material Brush" : "单面材质刷",
+                testId: "style-tab-brush",
+              },
               { id: "finishes", label: t("styleTabFinishes") },
               { id: "furniture", label: t("styleTabFurniture"), badge: looseItemCount },
             ]}
           />
+          {styleSub === "brush" && (
+            readyPlan ? (
+              <MaterialBrushPanel
+                fp={activeFloorplan ?? readyPlan}
+                lang={lang}
+                ceilingH={syncedCeilingH}
+                surfaceFinishes={effectiveSurfaceFinishes}
+                brushMode={brushMode}
+                activeMaterialId={activeBrushMaterialId}
+                canUndo={brushUndoStack.length > 0}
+                readOnly={readOnly || locked}
+                onSelectMaterial={setActiveBrushMaterialId}
+                onChangeBrushMode={(mode) => {
+                  setBrushMode(mode);
+                  if (mode) {
+                    setMeasureActive(false);
+                    setSelection(null);
+                  }
+                }}
+                onBrushWall={handleBrushWall}
+                onBrushAllRoomWalls={handleBrushRoomAllWalls}
+                onBrushFloor={handleBrushFloor}
+                onUndo={handleUndoBrush}
+                onResetAll={handleResetSurfaceFinishes}
+              />
+            ) : <div className="soft-card"><p className="muted small">{t("awaitingStage")}</p></div>
+          )}
           {styleSub === "themes" && (
             readyPlan ? (
               <div data-demo-target="theme-panel">
@@ -5894,8 +5972,199 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
     if (viewport !== "design" && viewport !== "plan") {
       setSizerUid(null);
       setSizerOverride(null);
+      setMeasureActive(false);
+      setBrushMode(null);
     }
   }, [viewport]);
+
+  // ---------- Item #168 (Kujiale Tier 1): Laser Measure, Single-Surface Material Brush & Free Wall Edit ----------
+  const handleToggleMeasure = useCallback(() => {
+    setMeasureActive((prev) => {
+      const next = !prev;
+      if (next) {
+        setBrushMode(null);
+        setSelection(null);
+      }
+      return next;
+    });
+  }, []);
+
+  const handleAddMeasureLine = useCallback((line: LaserMeasureLine) => {
+    setMeasureLines((prev) => [...prev.slice(-11), line]);
+  }, []);
+
+  const handleClearMeasureLines = useCallback(() => {
+    setMeasureLines([]);
+    setMeasurePendingPt(null);
+  }, []);
+
+  const commitSurfaceFinishes = useCallback(
+    (next: SurfaceFinishesState, toastText?: string) => {
+      const prev = effectiveSurfaceFinishes ?? emptySurfaceFinishes();
+      setBrushUndoStack((stack) => [...stack.slice(-19), structuredClone(prev)]);
+      setPreviewSurfaceFinishes(next);
+      if (toastText) flashKanshan(toastText, "ok");
+      if (!readOnly && !locked) {
+        void patch({ surfaceFinishes: next }).then((ok) => {
+          if (ok) setPreviewSurfaceFinishes(null);
+        });
+      }
+    },
+    [effectiveSurfaceFinishes, readOnly, locked, patch, flashKanshan],
+  );
+
+  const handleBrushWall = useCallback(
+    (roomId: string, wallIndex: number) => {
+      const spec = findSurfaceMaterial(activeBrushMaterialId);
+      if (!spec || spec.target !== "wall") return;
+      const next = applyWallSurface(effectiveSurfaceFinishes, roomId, wallIndex, spec.id);
+      const room = readyPlan?.rooms.find((r) => r.id === roomId);
+      commitSurfaceFinishes(
+        next,
+        lang === "en"
+          ? `Painted ${room?.name.en ?? roomId} wall #${wallIndex + 1}: ${spec.name.en}`
+          : `已刷涂 ${room?.name[lang] ?? roomId} 墙${wallIndex + 1}：${formatSurfaceMaterialName(spec, lang)}`,
+      );
+    },
+    [activeBrushMaterialId, effectiveSurfaceFinishes, readyPlan, commitSurfaceFinishes, lang],
+  );
+
+  const handleBrushRoomAllWalls = useCallback(
+    (roomId: string) => {
+      const spec = findSurfaceMaterial(activeBrushMaterialId);
+      if (!spec || spec.target !== "wall" || !readyPlan) return;
+      const next = applyRoomAllWalls(effectiveSurfaceFinishes, readyPlan, roomId, spec.id);
+      const room = readyPlan.rooms.find((r) => r.id === roomId);
+      commitSurfaceFinishes(
+        next,
+        lang === "en"
+          ? `Painted all walls in ${room?.name.en ?? roomId}: ${spec.name.en}`
+          : `已一键刷涂 ${room?.name[lang] ?? roomId} 四面墙：${formatSurfaceMaterialName(spec, lang)}`,
+      );
+    },
+    [activeBrushMaterialId, effectiveSurfaceFinishes, readyPlan, commitSurfaceFinishes, lang],
+  );
+
+  const handleBrushFloor = useCallback(
+    (roomId: string) => {
+      const spec = findSurfaceMaterial(activeBrushMaterialId);
+      if (!spec || spec.target !== "floor") return;
+      const next = applyFloorSurface(effectiveSurfaceFinishes, roomId, spec.id);
+      const room = readyPlan?.rooms.find((r) => r.id === roomId);
+      commitSurfaceFinishes(
+        next,
+        lang === "en"
+          ? `Applied ${spec.name.en} to ${room?.name.en ?? roomId} floor`
+          : `已铺贴 ${room?.name[lang] ?? roomId} 地面：${spec.name[lang]}（损耗 ${Math.round(spec.wastagePct * 100)}%）`,
+      );
+    },
+    [activeBrushMaterialId, effectiveSurfaceFinishes, readyPlan, commitSurfaceFinishes, lang],
+  );
+
+  const handleEyedropWall = useCallback(
+    (roomId: string, wallIndex: number) => {
+      const sampled = eyedropSurfaceMaterial(effectiveSurfaceFinishes, { kind: "wall", roomId, wallIndex });
+      if (!sampled) return;
+      setActiveBrushMaterialId(sampled.id);
+      setBrushMode("brush");
+      flashKanshan(
+        lang === "en"
+          ? `Eyedropped wall finish: ${sampled.name.en} — switched to Brush`
+          : `已吸取墙面材质「${formatSurfaceMaterialName(sampled, lang)}」，已自动切回材质刷！`,
+        "ok",
+      );
+    },
+    [effectiveSurfaceFinishes, lang, flashKanshan],
+  );
+
+  const handleEyedropFloor = useCallback(
+    (roomId: string) => {
+      const sampled = eyedropSurfaceMaterial(effectiveSurfaceFinishes, { kind: "floor", roomId });
+      if (!sampled) return;
+      setActiveBrushMaterialId(sampled.id);
+      setBrushMode("brush");
+      flashKanshan(
+        lang === "en"
+          ? `Eyedropped floor finish: ${sampled.name.en} — switched to Brush`
+          : `已吸取地面材质「${sampled.name[lang]}」，已自动切回材质刷！`,
+        "ok",
+      );
+    },
+    [effectiveSurfaceFinishes, lang, flashKanshan],
+  );
+
+  const handleUndoBrush = useCallback(() => {
+    setBrushUndoStack((stack) => {
+      if (!stack.length) return stack;
+      const prev = stack[stack.length - 1];
+      setPreviewSurfaceFinishes(prev);
+      if (!readOnly && !locked) {
+        void patch({ surfaceFinishes: prev }).then((ok) => {
+          if (ok) setPreviewSurfaceFinishes(null);
+        });
+      }
+      flashKanshan(lang === "en" ? "Undid last brush stroke." : "已撤销上一次材质刷涂。", "ok");
+      return stack.slice(0, -1);
+    });
+  }, [readOnly, locked, patch, lang, flashKanshan]);
+
+  const handleResetSurfaceFinishes = useCallback(() => {
+    commitSurfaceFinishes(
+      emptySurfaceFinishes(),
+      lang === "en" ? "Cleared all single-surface overrides." : "已清空所有单面墙/地面材质覆写。",
+    );
+  }, [commitSurfaceFinishes, lang]);
+
+  const handleApplyWallEdit = useCallback(
+    async (nextFp: Floorplan): Promise<boolean> => {
+      if (readOnly || locked) {
+        setPreviewFloorplan(nextFp);
+        flashKanshan(
+          lang === "en"
+            ? "Updated 3D walls, room areas, tiling & budget locally!"
+            : "已实时同步到 3D 户型，房间净面积、铺砖、乳胶漆与预算已联动重算！",
+          "ok",
+        );
+        return true;
+      }
+      const payload = toManualImportedFloorplan(nextFp);
+      const ok = await patch({ wallEditFloorplan: payload });
+      if (ok) {
+        setPreviewFloorplan(null);
+        flashKanshan(
+          lang === "en"
+            ? "Saved custom wall layout & recalculated 3D, tiling, paint, MEP & budget!"
+            : "已保存自定义户型改墙方案，3D 墙体、净面积、铺砖、水电与全屋总预算已同步重算！",
+          "ok",
+        );
+      }
+      return ok;
+    },
+    [readOnly, locked, patch, lang, flashKanshan],
+  );
+
+  // ESC key clears active laser lines / exits measure or brush tool cleanly
+  useEffect(() => {
+    if (!measureActive && !brushMode && !wallEditOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      if (wallEditOpen) {
+        setWallEditOpen(false);
+        return;
+      }
+      if (measureActive) {
+        if (measurePendingPt) return; // LaserMeasureOverlay3D handles pending first
+        if (measureLines.length > 0) setMeasureLines([]);
+        else setMeasureActive(false);
+        return;
+      }
+      if (brushMode) {
+        setBrushMode(null);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [measureActive, measurePendingPt, measureLines.length, brushMode, wallEditOpen]);
 
 
   // Dynamic real-time Live Action Pill text for DemoDirector (reflects exact running sub-animation)
@@ -6625,8 +6894,8 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
               />
             )}
 
-            {/* 家具卖场尺码模拟器：登录后点选任意家具即弹出尺码 / 匹配度面板 */}
-            {!isGuest && sizerPlacement && sizerItem && sizerReport && (viewport === "design" || viewport === "plan") && (
+            {/* 家具卖场尺码模拟器：登录后点选任意家具即弹出尺码 / 匹配度面板（测距标尺或材质刷激活时自动让出画布） */}
+            {!isGuest && !measureActive && !brushMode && sizerPlacement && sizerItem && sizerReport && (viewport === "design" || viewport === "plan") && (
               <FurnitureSizerPopover
                 item={sizerItem}
                 placement={sizerPlacement}
@@ -6882,8 +7151,140 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
                     buildAnimSeq={buildAnimSeq}
                     buildAnimSkipSeq={buildAnimSkipSeq}
                     onBuildAnimState={handleBuildAnimState}
+                    measureActive={measureActive && (viewport === "design" || viewport === "plan")}
+                    measureLines={measureLines}
+                    onAddMeasureLine={handleAddMeasureLine}
+                    onMeasurePendingChange={setMeasurePendingPt}
+                    surfaceFinishes={effectiveSurfaceFinishes}
+                    brushMode={viewport === "design" || viewport === "plan" ? brushMode : null}
+                    activeBrushTarget={activeBrushSpec.target}
+                    onBrushWall={handleBrushWall}
+                    onBrushFloor={handleBrushFloor}
+                    onEyedropWall={handleEyedropWall}
+                    onEyedropFloor={handleEyedropFloor}
                   />
                 </SceneBoundary>
+              )}
+
+              {/* Item #168: Floating Laser Measure HUD Pill (click 2 points, clear, ESC exit) */}
+              {measureActive && readyPlan && (viewport === "design" || viewport === "plan") && (
+                <div className="kj-floating-hud" data-testid="laser-measure-hud" role="status">
+                  <span className="kj-hud-badge">📏 {lang === "en" ? "Laser Measure" : "激光测距标尺"}</span>
+                  <span className="kj-hud-text">
+                    {measurePendingPt
+                      ? lang === "en"
+                        ? "Click 2nd point (magnetic snap active) · ESC cancels"
+                        : "请点击第 2 点拉出测距线（自动磁吸墙角/门洞/家具角点）"
+                      : lang === "en"
+                        ? "Click any 1st point in 3D/2D to start measuring"
+                        : "点击 3D/2D 任意第 1 点开始测距 · 支持连续拉多条"}
+                  </span>
+                  {measureLines.length > 0 && (
+                    <button
+                      type="button"
+                      className="kj-hud-btn"
+                      data-testid="laser-measure-clear-btn"
+                      onClick={handleClearMeasureLines}
+                    >
+                      {lang === "en" ? `Clear (${measureLines.length})` : `清空标尺 (${measureLines.length})`}
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    className="kj-hud-btn is-close"
+                    data-testid="laser-measure-exit-btn"
+                    onClick={() => setMeasureActive(false)}
+                  >
+                    ✕ ESC
+                  </button>
+                </div>
+              )}
+
+              {/* Item #168: Floating Material Brush / Eyedropper HUD Pill */}
+              {brushMode && !measureActive && readyPlan && (viewport === "design" || viewport === "plan") && (
+                <div className="kj-floating-hud" data-testid="material-brush-hud" role="status">
+                  <span
+                    className="kj-hud-swatch"
+                    style={{ backgroundColor: activeBrushSpec.swatchHex }}
+                  />
+                  <span className="kj-hud-badge">
+                    {brushMode === "eyedropper"
+                      ? lang === "en"
+                        ? "🧪 Eyedropper"
+                        : "🧪 材质吸管"
+                      : lang === "en"
+                        ? "🖌️ Brush"
+                        : "🖌️ 材质刷"}
+                  </span>
+                  <span className="kj-hud-text">
+                    {brushMode === "eyedropper"
+                      ? lang === "en"
+                        ? "Click any wall or floor to sample its finish"
+                        : "点击 3D 墙面或地面吸取材质，自动切回刷涂"
+                      : `${formatSurfaceMaterialName(activeBrushSpec, lang)} · ${
+                          activeBrushSpec.target === "floor"
+                            ? lang === "en"
+                              ? "Click room floor"
+                              : "单击房间地面铺贴"
+                            : lang === "en"
+                              ? "Click single wall"
+                              : "单击单面墙刷涂"
+                        }`}
+                  </span>
+                  <button
+                    type="button"
+                    className="kj-hud-btn"
+                    data-testid="hud-toggle-eyedropper-btn"
+                    onClick={() => setBrushMode((m) => (m === "eyedropper" ? "brush" : "eyedropper"))}
+                  >
+                    {brushMode === "eyedropper"
+                      ? lang === "en"
+                        ? "🖌️ Brush"
+                        : "切材质刷"
+                      : lang === "en"
+                        ? "🧪 Eyedrop"
+                        : "吸管取色"}
+                  </button>
+                  {brushUndoStack.length > 0 && (
+                    <button
+                      type="button"
+                      className="kj-hud-btn"
+                      data-testid="hud-brush-undo-btn"
+                      onClick={handleUndoBrush}
+                    >
+                      ↩ {lang === "en" ? "Undo" : "撤销"}
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    className="kj-hud-btn is-close"
+                    onClick={() => setBrushMode(null)}
+                  >
+                    ✕
+                  </button>
+                </div>
+              )}
+
+              {/* Item #168: Free Wall Drag / Resize & Room Merge/Split Editor Overlay */}
+              {wallEditOpen && readyPlan && (
+                <div
+                  className="kj-wall-modal-backdrop"
+                  data-testid="wall-edit-modal"
+                  onClick={(e) => {
+                    if (e.target === e.currentTarget) setWallEditOpen(false);
+                  }}
+                >
+                  <div className="kj-wall-modal-shell">
+                    <WallEditCanvas
+                      fp={activeFloorplan ?? readyPlan}
+                      lang={lang}
+                      ceilingH={syncedCeilingH}
+                      readOnly={readOnly || locked}
+                      onApply={handleApplyWallEdit}
+                      onClose={() => setWallEditOpen(false)}
+                    />
+                  </div>
+                </div>
               )}
 
               {/* 2D -> 3D Floorplan Extrusion Progress Floating Pill HUD */}
@@ -7132,6 +7533,50 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
                     >
                       ⚡ {xray ? t("mepXrayOn") : t("mepXray")}
                     </button>
+                    {/* Item #168: Laser Distance Measure Ruler toggle */}
+                    <button
+                      type="button"
+                      className={`xray-btn${measureActive ? " on" : ""}`}
+                      aria-pressed={measureActive}
+                      data-testid="canvas-measure-btn"
+                      onClick={handleToggleMeasure}
+                    >
+                      📏 {measureActive ? (lang === "en" ? "Measure ON" : "测距标尺✓") : (lang === "en" ? "Measure" : "测距标尺")}
+                    </button>
+                    {/* Item #168: Single-Surface Material Brush & Eyedropper quick trigger */}
+                    <button
+                      type="button"
+                      className={`xray-btn${brushMode ? " on" : ""}`}
+                      aria-pressed={Boolean(brushMode)}
+                      data-testid="canvas-brush-btn"
+                      onClick={() => {
+                        if (brushMode) {
+                          setBrushMode(null);
+                        } else {
+                          setMeasureActive(false);
+                          setBrushMode("brush");
+                          setActiveTool("style");
+                          setStyleSub("brush");
+                          if (typeof window !== "undefined" && window.innerWidth <= 900) {
+                            setMobileSheet("style");
+                          }
+                        }
+                      }}
+                    >
+                      🖌️ {brushMode === "eyedropper" ? (lang === "en" ? "Eyedropper✓" : "材质吸管✓") : brushMode === "brush" ? (lang === "en" ? "Brush ON" : "材质刷✓") : (lang === "en" ? "Material Brush" : "材质刷")}
+                    </button>
+                    {/* Item #168: Free Wall Edit quick trigger in 2D Plan mode */}
+                    {viewport === "plan" && (
+                      <button
+                        type="button"
+                        className={`xray-btn${wallEditOpen ? " on" : ""}`}
+                        aria-pressed={wallEditOpen}
+                        data-testid="canvas-wall-edit-btn"
+                        onClick={() => setWallEditOpen(true)}
+                      >
+                        📐 {lang === "en" ? "Edit Walls" : "自由改墙"}
+                      </button>
+                    )}
                     <button
                       type="button"
                       className={`xray-btn${showWifiHeatmap ? " on" : ""}`}

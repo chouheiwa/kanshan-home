@@ -11,6 +11,7 @@ import {
   contactShadowTexture,
   pbrFabricSet,
   pbrPlasterWall,
+  pbrSurfaceMaterial,
   pbrTileFloor,
   pbrTilingSet,
   pbrWoodFloor,
@@ -59,6 +60,9 @@ import type { PetAuditCheck } from "@/lib/home/petHome";
 import type { WholeHomeSafetyCheck } from "@/lib/home/wholeHomeChildSafety";
 import { WifiHeatmapOverlay3D } from "./WifiHeatmapOverlay3D"; // 全屋 5GHz Wi-Fi 信号热力图与有线回程 3D 叠层
 import { FurnitureFitOverlay3D } from "./FurnitureFitOverlay3D"; // 家具卖场尺码模拟器：Sims 式净距与匹配度叠层
+import { LaserMeasureOverlay3D } from "./LaserMeasureOverlay3D"; // Item #168: 3D/2D 激光测距标尺 + 选中家具实时四向净距线
+import { computeFourWayClearance, type LaserMeasureLine } from "@/lib/home/measure";
+import { findSurfaceMaterial, wallSurfaceKey, type SurfaceFinishesState, type SurfaceTargetKind } from "@/lib/home/surfaceBrush";
 import type { FengshuiReport } from "@/lib/home/fengshui";
 import { getEffectivePlacementSize, type FurnitureFitReport } from "@/lib/home/furnitureSizing";
 import type { CabinetSettings } from "@/lib/home/cabinet/types";
@@ -220,6 +224,18 @@ type Props = {
   buildAnimSeq?: number;
   buildAnimSkipSeq?: number;
   onBuildAnimState?: (state: { active: boolean; phase: BuildAnimPhase; progress: number }) => void;
+  // Item #168 (Kujiale Tier 1): 3D/2D Laser Distance Ruler + Single-Surface Material Brush & Eyedropper
+  measureActive?: boolean;
+  measureLines?: LaserMeasureLine[];
+  onAddMeasureLine?: (line: LaserMeasureLine) => void;
+  onMeasurePendingChange?: (pending: Pt | null) => void;
+  surfaceFinishes?: SurfaceFinishesState;
+  brushMode?: "brush" | "eyedropper" | null;
+  activeBrushTarget?: SurfaceTargetKind;
+  onBrushWall?: (roomId: string, wallIndex: number) => void;
+  onBrushFloor?: (roomId: string) => void;
+  onEyedropWall?: (roomId: string, wallIndex: number) => void;
+  onEyedropFloor?: (roomId: string) => void;
 };
 
 type BuildAnimRuntime = {
@@ -243,6 +259,7 @@ function Scene3DInner(props: Props) {
   });
   const [labels, setLabels] = useState<HTMLDivElement | null>(null);
   const [dragging, setDragging] = useState(false);
+  const [liveDragPos, setLiveDragPos] = useState<{ uid: string; x: number; z: number } | null>(null);
   const [orbiting, setOrbiting] = useState(false);
   const settleTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const handleOrbit = useCallback((active: boolean) => {
@@ -412,8 +429,60 @@ function Scene3DInner(props: Props) {
   }, [renderedLevels, fp, isMultiLevel, props.levels, viewMode, panoramaRoom]);
 
   const skyPalette = useMemo(() => resolveSkyDomePalette(props.lighting), [props.lighting]);
-  const selectable = !!props.onSelect && !panoramaRoom && !isWalk;
+  const selectable = !!props.onSelect && !panoramaRoom && !isWalk && !props.measureActive && !props.brushMode;
   const selectedCabinetId = props.selection?.kind === "cabinet" ? props.selection.cabinetId : null;
+
+  // Item #168: Real-time Kujiale 4-way clearance laser lines for any selected or actively dragged furniture / custom cabinet
+  const activeFourWayClearance = useMemo(() => {
+    if (panoramaRoom || isWalk || props.photoCaptureMode) return null;
+    const rawXray = Boolean(props.xray && (props.mepRawXray ?? true));
+    if (rawXray) return null;
+
+    const activeUid =
+      liveDragPos?.uid ??
+      props.selectedPlacementId ??
+      (props.selection?.kind === "furniture" ? props.selection.uid : null);
+    if (activeUid) {
+      const selP = activeRendered.placements.find((p) => p.uid === activeUid);
+      if (selP) {
+        return computeFourWayClearance({
+          fp: activeRendered.fp,
+          placements: activeRendered.placements,
+          catalog,
+          cabinets: activeRendered.cabinets,
+          selectedPlacement: selP,
+          livePos: liveDragPos && liveDragPos.uid === selP.uid ? { x: liveDragPos.x, z: liveDragPos.z } : null,
+        });
+      }
+    }
+    if (selectedCabinetId) {
+      const selCab = activeRendered.cabinets?.items?.find((c) => c.id === selectedCabinetId);
+      if (selCab) {
+        return computeFourWayClearance({
+          fp: activeRendered.fp,
+          placements: activeRendered.placements,
+          catalog,
+          cabinets: activeRendered.cabinets,
+          selectedCabinet: selCab,
+        });
+      }
+    }
+    return null;
+  }, [
+    panoramaRoom,
+    isWalk,
+    props.photoCaptureMode,
+    props.xray,
+    props.mepRawXray,
+    liveDragPos,
+    props.selectedPlacementId,
+    props.selection,
+    selectedCabinetId,
+    activeRendered.fp,
+    activeRendered.placements,
+    activeRendered.cabinets,
+    catalog,
+  ]);
 
   // Smart focus target for Step 3 (3D Custom Cabinet door-opening animation): pick primary wardrobe or TV/living cabinet
   const primaryCabinetFocus = useMemo(() => {
@@ -482,11 +551,12 @@ function Scene3DInner(props: Props) {
         far: 220,
       }}
       onPointerMissed={() => {
+        if (props.measureActive || props.brushMode) return;
         if (selectable) props.onSelect?.(null);
         props.onSelectPlacement?.(null);
       }}
     >
-      <DemandSync trigger={[fp, placements, finishes, props.tiling, props.cabinets, props.cabinetDoorsOpen, props.ceilingWall, props.lighting, props.openings, props.levels, props.renovation, props.customAssets, props.selection, props.north, top, props.cutaway, props.highlight, props.xray, props.mepRawXray, props.mepPowerStyle, props.mepShowHeightRuler, props.selectedMepPointId, props.showHvacOverlay, props.mep, props.mepVisibleSystems, props.highlightedCircuitId, props.highlightedRunId, wallH, props.focusRooms, panoramaRoom, isWalk, props.photoCaptureMode, props.walkSpawnRequest, orbiting, dragging, viewMode, activeLevelIndex, props.demoActive, props.demoStepKey, props.demoAnimation, props.fengshui, props.showFengshuiOverlay, props.activeFengshuiFindingId, props.showWifiHeatmap, props.cameraFocus, props.selectedPlacementId, props.furnitureFit, props.kidsRoomVisual, props.showWholeHomeSafetyBeacons, props.activeWholeHomeSafetyId, props.showAirQualityOverlay, props.airQualitySummary, props.activeAirRoomId, props.buildAnimSeq, props.buildAnimSkipSeq]} />
+      <DemandSync trigger={[fp, placements, finishes, props.surfaceFinishes, props.brushMode, props.activeBrushTarget, props.measureActive, props.measureLines, liveDragPos, props.tiling, props.cabinets, props.cabinetDoorsOpen, props.ceilingWall, props.lighting, props.openings, props.levels, props.renovation, props.customAssets, props.selection, props.north, top, props.cutaway, props.highlight, props.xray, props.mepRawXray, props.mepPowerStyle, props.mepShowHeightRuler, props.selectedMepPointId, props.showHvacOverlay, props.mep, props.mepVisibleSystems, props.highlightedCircuitId, props.highlightedRunId, wallH, props.focusRooms, panoramaRoom, isWalk, props.photoCaptureMode, props.walkSpawnRequest, orbiting, dragging, viewMode, activeLevelIndex, props.demoActive, props.demoStepKey, props.demoAnimation, props.fengshui, props.showFengshuiOverlay, props.activeFengshuiFindingId, props.showWifiHeatmap, props.cameraFocus, props.selectedPlacementId, props.furnitureFit, props.kidsRoomVisual, props.showWholeHomeSafetyBeacons, props.activeWholeHomeSafetyId, props.showAirQualityOverlay, props.airQualitySummary, props.activeAirRoomId, props.buildAnimSeq, props.buildAnimSkipSeq]} />
       <FloorplanBuildDriver
         buildAnimRef={buildAnimRef}
         buildAnimSeq={props.buildAnimSeq ?? 0}
@@ -530,6 +600,7 @@ function Scene3DInner(props: Props) {
         position={[cx, groundY, cz]}
         receiveShadow
         onClick={(e) => {
+          if (props.measureActive || props.brushMode) return;
           e.stopPropagation();
           props.onSelectPlacement?.(null);
           if (!selectable) return;
@@ -659,6 +730,11 @@ function Scene3DInner(props: Props) {
                   roomTiling={props.tiling?.rooms?.[r.id]}
                   designId={props.designId}
                   customFloor={props.customAssets?.roomFloors?.[r.id]}
+                  surfaceFloorMaterialId={props.surfaceFinishes?.floors?.[r.id]}
+                  brushMode={!eye && !rawXrayActive && rl.isActive ? props.brushMode : null}
+                  activeBrushTarget={props.activeBrushTarget}
+                  onBrushFloor={props.onBrushFloor}
+                  onEyedropFloor={props.onEyedropFloor}
                   labels={labels}
                   units={props.units ?? "metric"}
                   focus={!eye && !!props.focusRooms?.includes(r.id)}
@@ -687,6 +763,11 @@ function Scene3DInner(props: Props) {
                   finishes={finishes}
                   designId={props.designId}
                   customWalls={props.customAssets?.roomWalls}
+                  surfaceWalls={props.surfaceFinishes?.walls}
+                  brushMode={!eye && !rawXrayActive && rl.isActive ? props.brushMode : null}
+                  activeBrushTarget={props.activeBrushTarget}
+                  onBrushWall={props.onBrushWall}
+                  onEyedropWall={props.onEyedropWall}
                   glassReflectivity={skyPalette.glassReflectivity}
                   selectedWallIdx={rl.isActive && props.selection?.kind === "wall" ? props.selection.wallIdx : null}
                   onSelectWall={selectable && rl.isActive ? (sel) => props.onSelect?.(sel) : undefined}
@@ -714,11 +795,11 @@ function Scene3DInner(props: Props) {
                       currency={props.currency}
                       highlight={!eye && !rawXrayActive && (props.highlight === p.uid || isSel || isSized)}
                       selected={!rawXrayActive && (isSel || isSized)}
-                      hideLabel={rawXrayActive || Boolean(isSized && props.furnitureFit && !eye)}
+                      hideLabel={rawXrayActive || Boolean(props.measureActive) || Boolean(props.brushMode) || Boolean(isSized && props.furnitureFit && !eye)}
                       still={!!eye}
                       labels={labels}
-                      onMove={eye || rawXrayActive ? undefined : props.onMove}
-                      onMoveBlocked={eye || rawXrayActive ? undefined : props.onMoveBlocked}
+                      onMove={eye || rawXrayActive || props.measureActive || Boolean(props.brushMode) ? undefined : props.onMove}
+                      onMoveBlocked={eye || rawXrayActive || props.measureActive || Boolean(props.brushMode) ? undefined : props.onMoveBlocked}
                       resolveDrag={
                         !eye && !rawXrayActive && props.onMove
                           ? (nx: number, nz: number) =>
@@ -729,8 +810,9 @@ function Scene3DInner(props: Props) {
                           : undefined
                       }
                       onSelect={selectable && !rawXrayActive ? () => props.onSelect?.({ kind: "furniture", uid: p.uid }) : undefined}
-                      onPick={props.onSelectPlacement && !rawXrayActive ? () => props.onSelectPlacement?.(p.uid) : undefined}
+                      onPick={props.onSelectPlacement && !rawXrayActive && !props.measureActive && !props.brushMode ? () => props.onSelectPlacement?.(p.uid) : undefined}
                       setDragging={setDragging}
+                      onDragLive={setLiveDragPos}
                       units={props.units ?? "metric"}
                       levelOffsetY={rl.offsetY}
                       arrival={effectiveArrivalMap.get(p.uid)}
@@ -844,7 +926,13 @@ function Scene3DInner(props: Props) {
               </XrayGhostWrapper>
               {/* 家具卖场尺码模拟器：选中家具的 Sims 式净距 / 匹配度叠层（不参与拾取） */}
               {props.furnitureFit && !eye && !rawXrayActive && rl.placements.some((q) => q.uid === props.furnitureFit!.placement.uid) && (
-                <FurnitureFitOverlay3D placement={props.furnitureFit.placement} report={props.furnitureFit.report} labels={labels} top={!!top} />
+                <FurnitureFitOverlay3D
+                  placement={props.furnitureFit.placement}
+                  report={props.furnitureFit.report}
+                  labels={labels}
+                  top={!!top}
+                  hideClearanceLines={Boolean(activeFourWayClearance)}
+                />
               )}
               {isPrimaryDecorFloor && (
                 <RenovationMeshes renovation={props.renovation} floorplan={rl.fp} ceilingH={rl.wallH} />
@@ -871,6 +959,24 @@ function Scene3DInner(props: Props) {
       </MepGhostContext.Provider>
         );
       })()}
+      {/* Item #168: 3D/2D Laser Distance Measure Ruler + Auto 4-Way Clearance Lines */}
+      {!eye && (props.measureActive || (props.measureLines?.length ?? 0) > 0 || activeFourWayClearance) && (
+        <LaserMeasureOverlay3D
+          floorplan={activeRendered.fp}
+          placements={activeRendered.placements}
+          catalog={catalog}
+          cabinets={activeRendered.cabinets}
+          labels={labels}
+          lang={props.lang}
+          offsetY={activeRendered.offsetY}
+          top={!!top}
+          measureActive={Boolean(props.measureActive)}
+          measureLines={props.measureLines ?? []}
+          onAddMeasureLine={props.onAddMeasureLine}
+          onMeasurePendingChange={props.onMeasurePendingChange}
+          fourWayClearance={activeFourWayClearance}
+        />
+      )}
       <EffectComposer multisampling={0} enableNormalPass={false}>
         <N8AO halfRes aoRadius={0.7} distanceFalloff={0.8} intensity={4.5} quality="medium" />
         <SMAA />
@@ -2316,6 +2422,11 @@ function RoomFloor({
   roomTiling,
   designId,
   customFloor,
+  surfaceFloorMaterialId,
+  brushMode,
+  activeBrushTarget,
+  onBrushFloor,
+  onEyedropFloor,
   labels,
   units,
   focus,
@@ -2338,6 +2449,11 @@ function RoomFloor({
   roomTiling?: RoomFloorTiling;
   designId?: string;
   customFloor?: CustomSurfaceBinding;
+  surfaceFloorMaterialId?: string;
+  brushMode?: "brush" | "eyedropper" | null;
+  activeBrushTarget?: SurfaceTargetKind;
+  onBrushFloor?: (roomId: string) => void;
+  onEyedropFloor?: (roomId: string) => void;
   labels: HTMLDivElement;
   units: Units;
   focus: boolean;
@@ -2349,6 +2465,11 @@ function RoomFloor({
   rawXray?: boolean;
 }) {
   const gl = useThree((s) => s.gl);
+  const invalidate = useThree((s) => s.invalidate);
+  const [brushHover, setBrushHover] = useState(false);
+  const floorBrushInteractive =
+    !rawXray &&
+    (brushMode === "eyedropper" || (brushMode === "brush" && activeBrushTarget === "floor"));
   const blueprintTex = useMemo(() => (rawXray ? getBlueprintGridFloorTex(gl) : null), [rawXray, gl]);
   const floorGroupRef = useRef<THREE.Group>(null);
   const scanOverlayRef = useRef<THREE.Mesh>(null);
@@ -2359,8 +2480,12 @@ function RoomFloor({
   }, [room, cutouts]);
   useEffect(() => () => { geo?.dispose(); }, [geo]);
 
-  // Stage 9: Matched procedural PBR texture triplet (albedo + bumpMap + roughnessMap)
+  // Stage 9 + Item #168: Matched procedural PBR texture triplet (single-room brush override -> tiling -> finishes -> default)
   const pbr = useMemo(() => {
+    if (surfaceFloorMaterialId) {
+      const spec = findSurfaceMaterial(surfaceFloorMaterialId);
+      if (spec) return pbrSurfaceMaterial(spec, 1, 1, gl);
+    }
     if (roomTiling) return pbrTilingSet(roomTiling, gl);
     if (room.kind === "courtyard") return pbrTileFloor("#b5c2a4", 0.45, "travertine", gl);
     if (room.kind === "terrace" || room.kind === "balcony") return pbrTileFloor("#bdb8ae", 0.3, "travertine", gl);
@@ -2381,7 +2506,7 @@ function RoomFloor({
       return pbrWoodFloor("oak", room.kind === "bedroom" ? "#cfa77c" : "#c9a27a", gl);
     }
     return pbrTileFloor(room.kind === "bathroom" || room.kind === "laundry" ? "#e6e8e8" : "#ece8e1", 0.6, "porcelain", gl);
-  }, [room.kind, finishes?.floor, roomTiling, gl]);
+  }, [room.kind, finishes?.floor, roomTiling, surfaceFloorMaterialId, gl]);
 
   // Optional custom uploaded showroom texture override
   const customMap = useCustomSurfaceTexture(designId, customFloor, 1, 1);
@@ -2423,7 +2548,25 @@ function RoomFloor({
         geometry={geo}
         rotation={[-Math.PI / 2, 0, 0]}
         receiveShadow={!rawXray}
+        onPointerOver={(e) => {
+          if (!floorBrushInteractive) return;
+          e.stopPropagation();
+          setBrushHover(true);
+          invalidate();
+        }}
+        onPointerOut={() => {
+          if (brushHover) {
+            setBrushHover(false);
+            invalidate();
+          }
+        }}
         onClick={(e) => {
+          if (floorBrushInteractive) {
+            e.stopPropagation();
+            if (brushMode === "eyedropper") onEyedropFloor?.(room.id);
+            else onBrushFloor?.(room.id);
+            return;
+          }
           if (!onSelect || rawXray) return;
           e.stopPropagation();
           onSelect();
@@ -2464,9 +2607,14 @@ function RoomFloor({
       {ceiling && <mesh geometry={geo} rotation={[-Math.PI / 2, 0, 0]} position={[0, wallH, 0]}>
         <meshStandardMaterial color="#f8f5ec" side={THREE.BackSide} roughness={1} />
       </mesh>}
-      {(focus || selected) && (
-        <mesh geometry={geo} rotation={[-Math.PI / 2, 0, 0]} position={[0, 0.004, 0]}>
-          <meshBasicMaterial color="#2563EB" transparent opacity={selected ? 0.16 : 0.22} depthWrite={false} />
+      {(focus || selected || (floorBrushInteractive && brushHover)) && (
+        <mesh geometry={geo} rotation={[-Math.PI / 2, 0, 0]} position={[0, 0.006, 0]} raycast={() => null}>
+          <meshBasicMaterial
+            color={floorBrushInteractive && brushHover ? "#0066FF" : "#2563EB"}
+            transparent
+            opacity={floorBrushInteractive && brushHover ? 0.28 : selected ? 0.16 : 0.22}
+            depthWrite={false}
+          />
         </mesh>
       )}
       {label && (
@@ -2507,7 +2655,37 @@ function wallOwnerInfo(
   };
 }
 
-/** Stage 2 + Stage 9 + Villa B-1: 墙体真实门窗开洞 + 挑空观景廊自动敞开 + PBR 物理材质 + 点击选中墙面 */
+function matchRoomWallEdgeIndex(w: WallWithOpenings, room: Room): number {
+  const poly = room.polygon;
+  let bestIdx = 0;
+  let bestDist = Infinity;
+  for (let i = 0; i < poly.length; i++) {
+    const a = poly[i];
+    const b = poly[(i + 1) % poly.length];
+    const dx = b.x - a.x;
+    const dz = b.z - a.z;
+    const lenSq = dx * dx + dz * dz;
+    if (lenSq < 1e-6) continue;
+    const t = Math.max(0, Math.min(1, ((w.mid.x - a.x) * dx + (w.mid.z - a.z) * dz) / lenSq));
+    const px = a.x + dx * t;
+    const pz = a.z + dz * t;
+    const d = Math.hypot(w.mid.x - px, w.mid.z - pz);
+    if (d < bestDist) {
+      bestDist = d;
+      bestIdx = i;
+    }
+  }
+  return bestIdx;
+}
+
+type WallSurfaceFaceSpec = {
+  localZ: 1 | -1;
+  roomId: string;
+  wallIndex: number;
+  materialId?: string;
+};
+
+/** Stage 2 + Stage 9 + Villa B-1 + Item #168: 墙体真实门窗开洞 + 单面材质刷 PBR + 挑空观景廊自动敞开 */
 function Walls({
   fp,
   lang,
@@ -2521,6 +2699,11 @@ function Walls({
   finishes,
   designId,
   customWalls,
+  surfaceWalls,
+  brushMode,
+  activeBrushTarget,
+  onBrushWall,
+  onEyedropWall,
   glassReflectivity,
   selectedWallIdx,
   onSelectWall,
@@ -2540,6 +2723,11 @@ function Walls({
   finishes?: Finishes;
   designId?: string;
   customWalls?: Record<string, CustomSurfaceBinding>;
+  surfaceWalls?: Record<string, string>;
+  brushMode?: "brush" | "eyedropper" | null;
+  activeBrushTarget?: SurfaceTargetKind;
+  onBrushWall?: (roomId: string, wallIndex: number) => void;
+  onEyedropWall?: (roomId: string, wallIndex: number) => void;
   glassReflectivity: number;
   selectedWallIdx: number | null;
   onSelectWall?: (sel: Extract<CanvasSelection, { kind: "wall" }>) => void;
@@ -2562,6 +2750,23 @@ function Walls({
       {walls.map((w, i) => {
         const owner = wallOwnerInfo(w, fp, lang);
         const wallBinding = (owner.roomId ? customWalls?.[owner.roomId] : undefined) ?? customWalls?.["*"];
+        // Item #168: Resolve independent interior wall faces (+Z and -Z) mapped to canonical `roomId:wallIndex`
+        const lzX = -Math.sin(w.ang);
+        const lzZ = Math.cos(w.ang);
+        const surfaceFaces: WallSurfaceFaceSpec[] = [];
+        for (const side of [1, -1] as const) {
+          const probe = { x: w.mid.x + side * lzX * 0.22, z: w.mid.z + side * lzZ * 0.22 };
+          const room = fp.rooms.find((r) => pointInPolygon(probe, r.polygon));
+          if (!room) continue;
+          const edgeIdx = matchRoomWallEdgeIndex(w, room);
+          const key = wallSurfaceKey(room.id, edgeIdx);
+          surfaceFaces.push({
+            localZ: side,
+            roomId: room.id,
+            wallIndex: edgeIdx,
+            materialId: surfaceWalls?.[key],
+          });
+        }
         let kidsWallFace: { localZ: 1 | -1; color: string; wainscotColor: string } | undefined;
         if (kidsRoomVisual && kidsRoomObj) {
           const lzX = -Math.sin(w.ang);
@@ -2597,6 +2802,11 @@ function Walls({
             finishes={finishes}
             designId={designId}
             customWall={wallBinding}
+            surfaceFaces={surfaceFaces}
+            brushMode={brushMode}
+            activeBrushTarget={activeBrushTarget}
+            onBrushWall={onBrushWall}
+            onEyedropWall={onEyedropWall}
             kidsWallFace={kidsWallFace}
             glassReflectivity={glassReflectivity}
             selected={selectedWallIdx === i}
@@ -2633,6 +2843,11 @@ function Wall({
   finishes,
   designId,
   customWall,
+  surfaceFaces,
+  brushMode,
+  activeBrushTarget,
+  onBrushWall,
+  onEyedropWall,
   kidsWallFace,
   glassReflectivity,
   selected,
@@ -2652,6 +2867,11 @@ function Wall({
   finishes?: Finishes;
   designId?: string;
   customWall?: CustomSurfaceBinding;
+  surfaceFaces?: WallSurfaceFaceSpec[];
+  brushMode?: "brush" | "eyedropper" | null;
+  activeBrushTarget?: SurfaceTargetKind;
+  onBrushWall?: (roomId: string, wallIndex: number) => void;
+  onEyedropWall?: (roomId: string, wallIndex: number) => void;
   kidsWallFace?: { localZ: 1 | -1; color: string; wainscotColor: string };
   glassReflectivity: number;
   selected?: boolean;
@@ -2660,9 +2880,24 @@ function Wall({
   onSelect?: () => void;
 }) {
   const gl = useThree((s) => s.gl);
+  const invalidate = useThree((s) => s.invalidate);
+  const [hoveredFaceZ, setHoveredFaceZ] = useState<1 | -1 | null>(null);
+  const wallBrushInteractive =
+    !rawXray &&
+    !xray &&
+    (brushMode === "eyedropper" || (brushMode === "brush" && activeBrushTarget === "wall"));
   const color = finishes?.wallColor ?? "#f6f3ee";
   const pattern = finishes?.wallpaper ?? "plain";
   const pbr = useMemo(() => pbrPlasterWall(color, pattern, w.len, gl), [color, pattern, w.len, gl]);
+  const facePbrMap = useMemo(() => {
+    const out = new Map<1 | -1, ReturnType<typeof pbrSurfaceMaterial>>();
+    for (const face of surfaceFaces ?? []) {
+      if (!face.materialId) continue;
+      const spec = findSurfaceMaterial(face.materialId);
+      if (spec) out.set(face.localZ, pbrSurfaceMaterial(spec, Math.max(0.6, w.len), Math.max(0.6, effectiveH), gl));
+    }
+    return out;
+  }, [surfaceFaces, w.len, effectiveH, gl]);
   const customMap = useCustomSurfaceTexture(designId, customWall, Math.max(0.5, w.len), Math.max(0.5, effectiveH));
   const groupRef = useRef<THREE.Group>(null);
   const ridgeRef = useRef<THREE.Group>(null);
@@ -2816,6 +3051,93 @@ function Wall({
               <RawWallPanelEdges w={p.w + (w.openings.length ? 0.01 : WALL_T)} h={p.h} d={WALL_T} />
             </group>
           )}
+          {/* Item #168: Per-face single-wall PBR finish (`roomId:wallIndex`) + translucent Kujiale-blue brush/eyedropper hover highlight */}
+          {!xray && !rawXray && (surfaceFaces ?? []).map((face) => {
+            const facePbr = facePbrMap.get(face.localZ);
+            const isFaceHovered = wallBrushInteractive && hoveredFaceZ === face.localZ;
+            if (!facePbr && !wallBrushInteractive) return null;
+            return (
+              <group key={`sf-${face.localZ}`}>
+                {facePbr && (
+                  <mesh
+                    position={[p.cx, p.y0 + p.h / 2, face.localZ * (WALL_T / 2 + 0.0045)]}
+                    receiveShadow
+                    raycast={wallBrushInteractive ? undefined : () => null}
+                    onPointerOver={
+                      wallBrushInteractive
+                        ? (e) => {
+                            if (opacityRef.current < 0.4) return;
+                            e.stopPropagation();
+                            setHoveredFaceZ(face.localZ);
+                            invalidate();
+                          }
+                        : undefined
+                    }
+                    onPointerOut={
+                      wallBrushInteractive
+                        ? () => {
+                            setHoveredFaceZ((cur) => (cur === face.localZ ? null : cur));
+                            invalidate();
+                          }
+                        : undefined
+                    }
+                    onClick={
+                      wallBrushInteractive
+                        ? (e) => {
+                            if (opacityRef.current < 0.4) return;
+                            e.stopPropagation();
+                            if (brushMode === "eyedropper") onEyedropWall?.(face.roomId, face.wallIndex);
+                            else onBrushWall?.(face.roomId, face.wallIndex);
+                          }
+                        : undefined
+                    }
+                  >
+                    <boxGeometry args={[Math.max(0.02, p.w + (w.openings.length ? 0.004 : WALL_T - 0.01)), p.h, 0.007]} />
+                    <meshStandardMaterial
+                      color="#ffffff"
+                      map={facePbr.map}
+                      bumpMap={facePbr.bumpMap}
+                      bumpScale={facePbr.bumpScale}
+                      roughnessMap={facePbr.roughnessMap}
+                      roughness={facePbr.roughness}
+                      metalness={facePbr.metalness}
+                      envMapIntensity={facePbr.envMapIntensity}
+                    />
+                  </mesh>
+                )}
+                {wallBrushInteractive && (
+                  <mesh
+                    position={[p.cx, p.y0 + p.h / 2, face.localZ * (WALL_T / 2 + 0.011)]}
+                    userData={{ rawEdge: true }}
+                    onPointerOver={(e) => {
+                      if (opacityRef.current < 0.4) return;
+                      e.stopPropagation();
+                      setHoveredFaceZ(face.localZ);
+                      invalidate();
+                    }}
+                    onPointerOut={() => {
+                      setHoveredFaceZ((cur) => (cur === face.localZ ? null : cur));
+                      invalidate();
+                    }}
+                    onClick={(e) => {
+                      if (opacityRef.current < 0.4) return;
+                      e.stopPropagation();
+                      if (brushMode === "eyedropper") onEyedropWall?.(face.roomId, face.wallIndex);
+                      else onBrushWall?.(face.roomId, face.wallIndex);
+                    }}
+                  >
+                    <boxGeometry args={[Math.max(0.02, p.w), p.h, 0.003]} />
+                    <meshBasicMaterial
+                      color="#0066FF"
+                      transparent
+                      opacity={isFaceHovered ? 0.28 : 0.001}
+                      depthWrite={false}
+                    />
+                  </mesh>
+                )}
+              </group>
+            );
+          })}
           {/* Growable Kids Room interior wall finish (harmonized low-saturation paint + subtle dado band on kids-room side only) */}
           {kidsWallFace && !xray && (
             <>
@@ -3018,6 +3340,7 @@ function Furniture({
   onSelect,
   onPick,
   setDragging,
+  onDragLive,
   units,
   levelOffsetY = 0,
   arrival,
@@ -3040,6 +3363,7 @@ function Furniture({
   /** 家具卖场尺码模拟器：点选即打开尺码面板（与只读 / 演示模式无关，始终可用） */
   onPick?: () => void;
   setDragging: (v: boolean) => void;
+  onDragLive?: (pos: { uid: string; x: number; z: number } | null) => void;
   units: Units;
   levelOffsetY?: number;
   arrival?: PlacementArrivalSpec;
@@ -3249,6 +3573,7 @@ function Furniture({
             dragPos.current.x = rawX;
             dragPos.current.z = rawZ;
           }
+          onDragLive?.({ uid: p.uid, x: dragPos.current.x, z: dragPos.current.z });
           invalidate();
         }
       }}
@@ -3262,6 +3587,7 @@ function Furniture({
         dragPos.current = null;
         setDrag(false);
         setDragging(false);
+        onDragLive?.(null);
         const nx = Math.round(x * 100) / 100;
         const nz = Math.round(z * 100) / 100;
         const pxMoved = Math.hypot(e.clientX - startClientX, e.clientY - startClientY);
@@ -3283,6 +3609,7 @@ function Furniture({
         dragPos.current = null;
         setDrag(false);
         setDragging(false);
+        onDragLive?.(null);
       }}
     >
       {/* Stage 9: Subtle contact grounding shadow decal under furniture (softly fades in on touchdown) */}

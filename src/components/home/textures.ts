@@ -4,6 +4,7 @@
 // UV 单位为米：ShapeGeometry 的 UV 直接取形状坐标，所以 1 个纹理周期 = 1 米 × repeat 的倒数。
 import * as THREE from "three";
 import { PBR_MATERIAL_PRESETS } from "@/lib/home/pbrAssets";
+import type { SurfaceMaterialSpec } from "@/lib/home/surfaceBrush";
 import type { RoomFloorTiling } from "@/lib/home/tiling/types";
 
 export type PbrTextureSet = {
@@ -885,4 +886,442 @@ export function contactShadowTexture(gl?: THREE.WebGLRenderer): THREE.Texture {
   t.colorSpace = THREE.NoColorSpace;
   cache.set(key, t);
   return t;
+}
+
+// ---------------- Item #168: Single-Surface Material Brush & Chevron/Herringbone PBR Generator ----------------
+
+/**
+ * High-precision procedural Canvas PBR triplet (albedo + bump + roughness) for all
+ * Kujiale-grade single-surface wall paints, feature walls, and Chevron / Herringbone / Designer floors.
+ * Zero external image dependencies, cached per WebGLRenderer for steady 60fps.
+ */
+export function pbrSurfaceMaterial(
+  spec: SurfaceMaterialSpec,
+  widthM = 2.4,
+  heightM = 2.6,
+  gl?: THREE.WebGLRenderer,
+): PbrTextureSet {
+  const cache = pbrStoreFor(gl);
+  const repX = spec.target === "floor"
+    ? (spec.pattern === "large_tile_750x1500" ? 1 / 1.5 : spec.pattern === "checkerboard" ? 1 / 0.6 : spec.pattern === "terrazzo" ? 1 / 1.2 : 1 / 1.15)
+    : Math.max(1, Math.round(widthM / (spec.pattern === "fluted_wood" ? 0.65 : spec.pattern === "french_moulding" ? 1.2 : spec.pattern === "sintered_marble" ? 2.4 : 1.3)));
+  const repY = spec.target === "floor"
+    ? (spec.pattern === "large_tile_750x1500" ? 1 / 1.5 : spec.pattern === "checkerboard" ? 1 / 0.6 : spec.pattern === "terrazzo" ? 1 / 1.2 : 1 / 1.15)
+    : (spec.pattern === "french_moulding" || spec.pattern === "sintered_marble" ? 1 : Math.max(1, Math.round(heightM / 1.3)));
+
+  const key = `pbr-surf-${spec.id}-${repX.toFixed(2)}-${repY.toFixed(2)}`;
+  if (cache.has(key)) return cache.get(key)!;
+
+  // Reuse optimized plaster / fluted / fabric generators for simple wall materials
+  if (spec.pattern === "matte_paint") {
+    const base = pbrPlasterWall(spec.swatchHex, "plain", widthM, gl);
+    cache.set(key, base);
+    return base;
+  }
+  if (spec.pattern === "fluted_wood") {
+    const base = pbrPlasterWall(spec.swatchHex, "fluted", widthM, gl);
+    cache.set(key, base);
+    return base;
+  }
+  if (spec.pattern === "warm_fabric") {
+    const base = pbrPlasterWall(spec.swatchHex, "linen", widthM, gl);
+    cache.set(key, base);
+    return base;
+  }
+
+  const S = spec.target === "floor" || spec.pattern === "sintered_marble" ? 512 : 512;
+  const [cAlb, gAlb] = makeCanvas(S);
+  const [cBmp, gBmp] = makeCanvas(S);
+  const [cRgh, gRgh] = makeCanvas(S);
+  const seed = [...spec.id].reduce((acc, ch) => (acc * 31 + ch.charCodeAt(0)) >>> 0, 19);
+  const r = rng(seed);
+  const baseHex = spec.swatchHex;
+  const secHex = spec.secondaryHex ?? shadeHex(baseHex, -0.14);
+
+  let bumpScale = 0.014;
+  let roughness = 0.68;
+  let metalness = 0.02;
+  let envMapIntensity = 0.85;
+
+  if (spec.pattern === "chevron_wood") {
+    // True French Chevron (45° V-shaped interlocking parquet columns meeting on crisp vertical spines)
+    const cols = 4; // 2 V-pairs across tile width
+    const rows = 8;
+    const colW = S / cols;
+    const rowH = S / rows;
+    gAlb.fillStyle = shadeHex(baseHex, -0.22);
+    gAlb.fillRect(0, 0, S, S);
+    gBmp.fillStyle = gray(48);
+    gBmp.fillRect(0, 0, S, S);
+    gRgh.fillStyle = gray(236);
+    gRgh.fillRect(0, 0, S, S);
+
+    for (let c = 0; c < cols; c++) {
+      const slope = c % 2 === 0 ? 1 : -1;
+      const x0 = c * colW;
+      const x1 = x0 + colW;
+      for (let row = -2; row <= rows + 2; row++) {
+        const yBase = row * rowH;
+        const yLeft = slope > 0 ? yBase : yBase + colW * 0.58;
+        const yRight = slope > 0 ? yBase + colW * 0.58 : yBase;
+        const tone = (r() - 0.5) * 0.11;
+        const plankColor = shadeHex(baseHex, tone);
+        const rghByte = Math.round((0.46 + r() * 0.16) * 255);
+
+        const tracePoly = (ctx: CanvasRenderingContext2D) => {
+          ctx.beginPath();
+          ctx.moveTo(x0, yLeft);
+          ctx.lineTo(x1, yRight);
+          ctx.lineTo(x1, yRight + rowH);
+          ctx.lineTo(x0, yLeft + rowH);
+          ctx.closePath();
+        };
+
+        gAlb.save();
+        tracePoly(gAlb);
+        gAlb.fillStyle = plankColor;
+        gAlb.fill();
+        gAlb.clip();
+        // Diagonal wood grain fibers aligned to the 45° chevron plank angle
+        for (let k = 0; k < 10; k++) {
+          const frac = (k + 0.3 + r() * 0.4) / 10;
+          const gyL = yLeft + frac * rowH;
+          const gyR = yRight + frac * rowH;
+          gAlb.globalAlpha = 0.14 + r() * 0.08;
+          gAlb.strokeStyle = shadeHex(baseHex, -0.18 - r() * 0.08);
+          gAlb.lineWidth = 1 + r() * 1.4;
+          gAlb.beginPath();
+          gAlb.moveTo(x0, gyL);
+          gAlb.lineTo(x1, gyR + (r() - 0.5) * 3);
+          gAlb.stroke();
+        }
+        gAlb.restore();
+
+        tracePoly(gBmp);
+        gBmp.fillStyle = gray(212 + (r() - 0.5) * 16);
+        gBmp.fill();
+        tracePoly(gRgh);
+        gRgh.fillStyle = gray(rghByte);
+        gRgh.fill();
+
+        // Crisp beveled V-groove seam
+        tracePoly(gAlb);
+        gAlb.strokeStyle = shadeHex(baseHex, -0.26);
+        gAlb.lineWidth = 2.2;
+        gAlb.stroke();
+        tracePoly(gBmp);
+        gBmp.strokeStyle = gray(42);
+        gBmp.lineWidth = 2.6;
+        gBmp.stroke();
+        tracePoly(gRgh);
+        gRgh.strokeStyle = gray(245);
+        gRgh.lineWidth = 2.4;
+        gRgh.stroke();
+      }
+    }
+    bumpScale = 0.018;
+    roughness = 0.52;
+    envMapIntensity = 0.88;
+  } else if (spec.pattern === "herringbone_wood") {
+    // Classic 90° interlocking Herringbone parquet
+    const set = pbrWoodFloor("herringbone", baseHex, gl);
+    cache.set(key, set);
+    return set;
+  } else if (spec.pattern === "large_tile_750x1500") {
+    // 750×1500mm rectified soft-matte porcelain slabs (2 rows × 1 col per 1.5m×1.5m tile)
+    gAlb.fillStyle = baseHex;
+    gAlb.fillRect(0, 0, S, S);
+    gBmp.fillStyle = gray(210);
+    gBmp.fillRect(0, 0, S, S);
+    gRgh.fillStyle = gray(142);
+    gRgh.fillRect(0, 0, S, S);
+
+    // Subtle matte mineral stone clouding
+    for (let k = 0; k < 28; k++) {
+      const cx = r() * S;
+      const cy = r() * S;
+      const rad = 35 + r() * 90;
+      const grad = gAlb.createRadialGradient(cx, cy, 4, cx, cy, rad);
+      grad.addColorStop(0, shadeHex(baseHex, (r() - 0.5) * 0.04));
+      grad.addColorStop(1, hexToRgba(baseHex, 0));
+      gAlb.fillStyle = grad;
+      gAlb.fillRect(0, 0, S, S);
+    }
+
+    // 2 horizontal slabs (1500mm × 750mm) with 1/2 staggered vertical joint
+    const slabH = S / 2;
+    const drawGrout = (x1: number, y1: number, x2: number, y2: number) => {
+      gAlb.strokeStyle = shadeHex(baseHex, -0.14);
+      gAlb.lineWidth = 2;
+      gAlb.beginPath(); gAlb.moveTo(x1, y1); gAlb.lineTo(x2, y2); gAlb.stroke();
+      gBmp.strokeStyle = gray(70);
+      gBmp.lineWidth = 2.4;
+      gBmp.beginPath(); gBmp.moveTo(x1, y1); gBmp.lineTo(x2, y2); gBmp.stroke();
+      gRgh.strokeStyle = gray(232);
+      gRgh.lineWidth = 2.4;
+      gRgh.beginPath(); gRgh.moveTo(x1, y1); gRgh.lineTo(x2, y2); gRgh.stroke();
+    };
+    drawGrout(0, 1, S, 1);
+    drawGrout(0, slabH, S, slabH);
+    drawGrout(1, 0, 1, slabH);
+    drawGrout(S / 2, slabH, S / 2, S);
+
+    bumpScale = 0.01;
+    roughness = 0.44;
+    envMapIntensity = 0.96;
+  } else if (spec.pattern === "terrazzo") {
+    // Artisan speckled terrazzo (600×600mm tiles with multi-hue marble aggregate chips)
+    gAlb.fillStyle = baseHex;
+    gAlb.fillRect(0, 0, S, S);
+    gBmp.fillStyle = gray(202);
+    gBmp.fillRect(0, 0, S, S);
+    gRgh.fillStyle = gray(148);
+    gRgh.fillRect(0, 0, S, S);
+
+    const chipPalette = ["#52525B", "#A8A29E", "#C27D5E", "#8B9D83", "#D6C5A9", "#F5F2EB", "#78716C"];
+    for (let i = 0; i < 420; i++) {
+      const cx = r() * S;
+      const cy = r() * S;
+      const rad = 2.5 + r() * 11;
+      const sides = 4 + Math.floor(r() * 3);
+      const col = chipPalette[Math.floor(r() * chipPalette.length)];
+      const chipRough = Math.round((0.28 + r() * 0.22) * 255);
+      const traceChip = (ctx: CanvasRenderingContext2D) => {
+        ctx.beginPath();
+        for (let s = 0; s < sides; s++) {
+          const ang = (s / sides) * Math.PI * 2 + r() * 0.4;
+          const rr = rad * (0.65 + r() * 0.45);
+          const px = cx + Math.cos(ang) * rr;
+          const py = cy + Math.sin(ang) * rr;
+          if (s === 0) ctx.moveTo(px, py);
+          else ctx.lineTo(px, py);
+        }
+        ctx.closePath();
+      };
+      traceChip(gAlb);
+      gAlb.fillStyle = col;
+      gAlb.fill();
+      traceChip(gRgh);
+      gRgh.fillStyle = gray(chipRough);
+      gRgh.fill();
+      traceChip(gBmp);
+      gBmp.fillStyle = gray(216);
+      gBmp.fill();
+    }
+    // 2×2 600mm grout grid
+    for (const pos of [1, S / 2]) {
+      gAlb.strokeStyle = shadeHex(baseHex, -0.15);
+      gAlb.lineWidth = 2;
+      gAlb.beginPath(); gAlb.moveTo(pos, 0); gAlb.lineTo(pos, S); gAlb.stroke();
+      gAlb.beginPath(); gAlb.moveTo(0, pos); gAlb.lineTo(S, pos); gAlb.stroke();
+      gBmp.strokeStyle = gray(75);
+      gBmp.lineWidth = 2.4;
+      gBmp.beginPath(); gBmp.moveTo(pos, 0); gBmp.lineTo(pos, S); gBmp.stroke();
+      gBmp.beginPath(); gBmp.moveTo(0, pos); gBmp.lineTo(S, pos); gBmp.stroke();
+    }
+    bumpScale = 0.012;
+    roughness = 0.48;
+    envMapIntensity = 0.94;
+  } else if (spec.pattern === "checkerboard") {
+    // Vintage Black & White Checkerboard tiles (2×2 = 0.6m cycle => 300mm tiles)
+    const half = S / 2;
+    for (let row = 0; row < 2; row++) {
+      for (let col = 0; col < 2; col++) {
+        const dark = (row + col) % 2 === 0;
+        const fill = dark ? baseHex : secHex;
+        gAlb.fillStyle = fill;
+        gAlb.fillRect(col * half, row * half, half, half);
+        // Subtle natural stone clouding inside each square
+        gAlb.save();
+        gAlb.globalAlpha = 0.08;
+        for (let v = 0; v < 5; v++) {
+          gAlb.strokeStyle = dark ? "#94A3B8" : "#9CA3AF";
+          gAlb.lineWidth = 1.5 + r() * 2;
+          gAlb.beginPath();
+          gAlb.moveTo(col * half + r() * half, row * half + r() * half);
+          gAlb.lineTo(col * half + r() * half, row * half + r() * half);
+          gAlb.stroke();
+        }
+        gAlb.restore();
+        gBmp.fillStyle = gray(215);
+        gBmp.fillRect(col * half + 2, row * half + 2, half - 4, half - 4);
+        gRgh.fillStyle = gray(dark ? 112 : 128);
+        gRgh.fillRect(col * half + 2, row * half + 2, half - 4, half - 4);
+      }
+    }
+    for (const pos of [1, half]) {
+      gAlb.strokeStyle = "#8B857C";
+      gAlb.lineWidth = 3;
+      gAlb.beginPath(); gAlb.moveTo(pos, 0); gAlb.lineTo(pos, S); gAlb.stroke();
+      gAlb.beginPath(); gAlb.moveTo(0, pos); gAlb.lineTo(S, pos); gAlb.stroke();
+      gBmp.strokeStyle = gray(60);
+      gBmp.lineWidth = 3;
+      gBmp.beginPath(); gBmp.moveTo(pos, 0); gBmp.lineTo(pos, S); gBmp.stroke();
+      gBmp.beginPath(); gBmp.moveTo(0, pos); gBmp.lineTo(S, pos); gBmp.stroke();
+    }
+    bumpScale = 0.014;
+    roughness = 0.38;
+    envMapIntensity = 1.02;
+  } else if (spec.pattern === "microcement") {
+    // Seamless Venetian trowel microcement
+    gAlb.fillStyle = baseHex;
+    gAlb.fillRect(0, 0, S, S);
+    gBmp.fillStyle = gray(194);
+    gBmp.fillRect(0, 0, S, S);
+    gRgh.fillStyle = gray(210);
+    gRgh.fillRect(0, 0, S, S);
+
+    for (let k = 0; k < 42; k++) {
+      const cx = r() * S;
+      const cy = r() * S;
+      const rad = 24 + r() * 88;
+      const delta = (r() - 0.5) * 0.085;
+      const g = gAlb.createRadialGradient(cx, cy, 4, cx, cy, rad);
+      g.addColorStop(0, shadeHex(baseHex, delta));
+      g.addColorStop(1, hexToRgba(baseHex, 0));
+      gAlb.fillStyle = g;
+      gAlb.fillRect(0, 0, S, S);
+
+      const gb = gBmp.createRadialGradient(cx, cy, 2, cx, cy, rad * 0.8);
+      gb.addColorStop(0, gray(194 + delta * 340));
+      gb.addColorStop(1, "rgba(194,194,194,0)");
+      gBmp.fillStyle = gb;
+      gBmp.fillRect(0, 0, S, S);
+    }
+    bumpScale = 0.015;
+    roughness = 0.82;
+    envMapIntensity = 0.62;
+  } else if (spec.pattern === "sintered_marble") {
+    // Fishbelly White Calacatta sintered marble slab with golden-grey diagonal veining
+    gAlb.fillStyle = baseHex;
+    gAlb.fillRect(0, 0, S, S);
+    gBmp.fillStyle = gray(222);
+    gBmp.fillRect(0, 0, S, S);
+    gRgh.fillStyle = gray(68);
+    gRgh.fillRect(0, 0, S, S);
+
+    // Broad cloudy marble veins
+    for (let v = 0; v < 9; v++) {
+      let x = -40 + r() * (S * 0.6);
+      let y = r() * S;
+      gAlb.save();
+      gAlb.strokeStyle = v % 3 === 0 ? "rgba(182, 166, 138, 0.24)" : "rgba(148, 154, 162, 0.28)";
+      gAlb.lineWidth = 8 + r() * 16;
+      gAlb.lineCap = "round";
+      gAlb.beginPath();
+      gAlb.moveTo(x, y);
+      for (let step = 0; step < 6; step++) {
+        x += S * (0.14 + r() * 0.12);
+        y += (r() - 0.38) * 95;
+        gAlb.lineTo(x, y);
+      }
+      gAlb.stroke();
+      // Fine sharp secondary mineral fissure
+      gAlb.strokeStyle = "rgba(116, 122, 130, 0.36)";
+      gAlb.lineWidth = 1.2 + r() * 1.4;
+      gAlb.stroke();
+      gAlb.restore();
+    }
+    // Bookmatched slab center seam
+    gAlb.strokeStyle = "rgba(180, 178, 172, 0.45)";
+    gAlb.lineWidth = 1.5;
+    gAlb.beginPath(); gAlb.moveTo(S / 2, 0); gAlb.lineTo(S / 2, S); gAlb.stroke();
+
+    bumpScale = 0.005;
+    roughness = 0.22;
+    metalness = 0.04;
+    envMapIntensity = 1.18;
+  } else if (spec.pattern === "french_moulding") {
+    // Parisian gypsum double-frame wainscoting wall panels
+    gAlb.fillStyle = baseHex;
+    gAlb.fillRect(0, 0, S, S);
+    gBmp.fillStyle = gray(185);
+    gBmp.fillRect(0, 0, S, S);
+    gRgh.fillStyle = gray(212);
+    gRgh.fillRect(0, 0, S, S);
+
+    const drawMouldingBox = (x: number, y: number, w: number, h: number) => {
+      // Outer raised trim shadow + highlight
+      gAlb.strokeStyle = shadeHex(baseHex, -0.14);
+      gAlb.lineWidth = 7;
+      gAlb.strokeRect(x + 2, y + 2, w, h);
+      gAlb.strokeStyle = shadeHex(baseHex, 0.06);
+      gAlb.lineWidth = 5;
+      gAlb.strokeRect(x, y, w, h);
+      // Inner delicate trim
+      gAlb.strokeStyle = shadeHex(baseHex, -0.11);
+      gAlb.lineWidth = 3;
+      gAlb.strokeRect(x + 14, y + 14, w - 28, h - 28);
+
+      gBmp.strokeStyle = gray(248);
+      gBmp.lineWidth = 8;
+      gBmp.strokeRect(x, y, w, h);
+      gBmp.strokeStyle = gray(235);
+      gBmp.lineWidth = 4;
+      gBmp.strokeRect(x + 14, y + 14, w - 28, h - 28);
+    };
+
+    // Upper tall panel + lower dado chair-rail panel
+    drawMouldingBox(28, 30, S - 56, S * 0.56);
+    drawMouldingBox(28, S * 0.66, S - 56, S * 0.26);
+    // Horizontal chair rail
+    gAlb.fillStyle = shadeHex(baseHex, 0.04);
+    gAlb.fillRect(0, S * 0.61, S, 10);
+    gAlb.fillStyle = shadeHex(baseHex, -0.13);
+    gAlb.fillRect(0, S * 0.61 + 10, S, 4);
+    gBmp.fillStyle = gray(248);
+    gBmp.fillRect(0, S * 0.61, S, 12);
+
+    bumpScale = 0.022;
+    roughness = 0.78;
+    envMapIntensity = 0.68;
+  } else if (spec.pattern === "vintage_brick") {
+    // Running-bond vintage red clay brick with recessed lime mortar
+    gAlb.fillStyle = secHex;
+    gAlb.fillRect(0, 0, S, S);
+    gBmp.fillStyle = gray(55);
+    gBmp.fillRect(0, 0, S, S);
+    gRgh.fillStyle = gray(244);
+    gRgh.fillRect(0, 0, S, S);
+
+    const rows = 10;
+    const cols = 4;
+    const bh = S / rows;
+    const bw = S / cols;
+    const mortar = 5;
+    for (let row = 0; row < rows; row++) {
+      const offset = (row % 2) * (bw * 0.5);
+      for (let col = -1; col <= cols; col++) {
+        const bx = col * bw + offset + mortar / 2;
+        const by = row * bh + mortar / 2;
+        const tone = (r() - 0.5) * 0.16;
+        gAlb.fillStyle = shadeHex(baseHex, tone);
+        gAlb.fillRect(bx, by, bw - mortar, bh - mortar);
+        // Subtle weathered kiln speckles
+        for (let sp = 0; sp < 6; sp++) {
+          gAlb.fillStyle = shadeHex(baseHex, tone + (r() - 0.5) * 0.14);
+          gAlb.fillRect(bx + r() * (bw - mortar - 6), by + r() * (bh - mortar - 4), 5 + r() * 8, 3 + r() * 4);
+        }
+        gBmp.fillStyle = gray(205 + (r() - 0.5) * 28);
+        gBmp.fillRect(bx + 1, by + 1, bw - mortar - 2, bh - mortar - 2);
+        gRgh.fillStyle = gray(218 + (r() - 0.5) * 20);
+        gRgh.fillRect(bx + 1, by + 1, bw - mortar - 2, bh - mortar - 2);
+      }
+    }
+    bumpScale = 0.026;
+    roughness = 0.88;
+    envMapIntensity = 0.52;
+  }
+
+  const set: PbrTextureSet = {
+    map: wrapTexture(cAlb, repX, repY, true),
+    bumpMap: wrapTexture(cBmp, repX, repY, false),
+    roughnessMap: wrapTexture(cRgh, repX, repY, false),
+    bumpScale,
+    roughness,
+    metalness,
+    envMapIntensity,
+  };
+  cache.set(key, set);
+  return set;
 }

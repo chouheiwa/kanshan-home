@@ -201,6 +201,7 @@ export type Design = {
   floorplanId?: string; // 缺省 = 如视扫描户型（早期设计）
   importedFloorplan?: ImportedFloorplan;
   finishes?: Finishes;
+  surfaceFinishes?: import("./surfaceBrush").SurfaceFinishesState; // Item #168: Single-surface wall & floor Material Brush / Eyedropper overrides
   tiling?: import("./tiling/types").TilingSettings;
   cabinets?: import("./cabinet/types").CabinetSettings; // Stage 3
   ceilingWall?: import("./ceilingWall/types").CeilingWallSettings; // Stage 5

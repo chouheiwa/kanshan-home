@@ -7,6 +7,7 @@ import type { LevelsSettings } from "./levels/types";
 import type { LightingSettings } from "./lighting/types";
 import type { OpeningsSettings } from "./openings/types";
 import type { RenovationSettings } from "./renovation/types"; // Stage 11
+import type { SurfaceFinishesState } from "./surfaceBrush"; // Item #168
 import type { ThemeMetadata } from "./themes/types";
 import type { TilingSettings } from "./tiling/types";
 import type { Design, Finishes, Placement } from "./types";
@@ -16,6 +17,7 @@ export const DEFAULT_MAX_HISTORY = 40;
 export type DesignSnapshot = {
   placements: Placement[];
   finishes?: Finishes;
+  surfaceFinishes?: SurfaceFinishesState;
   tiling?: TilingSettings;
   ceilingWall?: CeilingWallSettings;
   cabinets?: CabinetSettings;
@@ -41,12 +43,13 @@ function cloneValue<T>(value: T): T {
 /** Extract a clean multi-module undoable snapshot from a full Design document. */
 export function snapshotFromDesign(design: Pick<
   Design,
-  "placements" | "finishes" | "tiling" | "ceilingWall" | "cabinets" | "lighting" | "openings" | "levels" | "themeMeta" | "customAssets" | "renovation"
+  "placements" | "finishes" | "surfaceFinishes" | "tiling" | "ceilingWall" | "cabinets" | "lighting" | "openings" | "levels" | "themeMeta" | "customAssets" | "renovation"
 >): DesignSnapshot {
   const snap: DesignSnapshot = {
     placements: cloneValue(design.placements ?? []),
   };
   if (design.finishes !== undefined) snap.finishes = cloneValue(design.finishes);
+  if (design.surfaceFinishes !== undefined) snap.surfaceFinishes = cloneValue(design.surfaceFinishes);
   if (design.tiling !== undefined) snap.tiling = cloneValue(design.tiling);
   if (design.ceilingWall !== undefined) snap.ceilingWall = cloneValue(design.ceilingWall);
   if (design.cabinets !== undefined) snap.cabinets = cloneValue(design.cabinets);
@@ -64,6 +67,7 @@ export function snapshotKey(snap: DesignSnapshot): string {
   return JSON.stringify([
     snap.placements ?? [],
     snap.finishes ?? null,
+    snap.surfaceFinishes ?? null,
     snap.tiling ?? null,
     snap.ceilingWall ?? null,
     snap.cabinets ?? null,

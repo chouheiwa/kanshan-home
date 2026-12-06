@@ -1,4 +1,13 @@
 import { DEFAULT_FINISHES, FLOORS, WALLPAPERS, validateFinishes } from "../home/finishes";
+import {
+  SURFACE_MATERIALS,
+  applyFloorSurface,
+  applyRoomAllWalls,
+  applyWallSurface,
+  computeSurfaceFinishBom,
+  findSurfaceMaterialByQuery,
+  pickPrimaryWallIndex,
+} from "../home/surfaceBrush"; // Item #168
 // 智能体可调用的工具。所有对设计的修改都经过摆放引擎校验；价格、关税、合规全部由程序计算。
 import { CATALOG, CATEGORIES, STYLES, findItem, searchCatalog } from "../home/catalog";
 import { summarizeLayoutRationale } from "../home/placementChoreography";
@@ -287,6 +296,39 @@ export const TOOL_DEFS: ToolDef[] = [
           floor: { type: "string", enum: FLOORS },
         },
 
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "apply_surface_material",
+      description:
+        "Apply a single-surface wall finish (paint code like Nippon Cocoa Milk / Dulux Apricot Gray / Morandi Sage, or accent wall like fluted oak wood slats / microcement / sintered marble slab / French moulding / vintage brick / fabric) to a specific room wall or all walls of a room, OR apply a designer floor pattern (French Chevron oak/walnut 12% waste, Classic Herringbone warm/light oak 10% waste, 750x1500 soft-matte tile, terrazzo, vintage B&W checkerboard) to a specific room floor. Accepts batch `operations` for multi-room/multi-surface requests.",
+      parameters: {
+        type: "object",
+        properties: {
+          operations: {
+            type: "array",
+            description: "Optional batch list of surface edits (use when the user asks to paint multiple walls/floors at once).",
+            items: {
+              type: "object",
+              properties: {
+                room_id: { type: "string", description: "Room ID from get_floorplan (e.g. living, master, bed2)" },
+                target: { type: "string", enum: ["wall", "floor"] },
+                material: { type: "string", description: "Material ID or Chinese/English name (e.g. 原木木格栅, 杏子灰, 可可蛋奶, 暖橡木人字拼, 法式鱼骨拼)" },
+                wall_index: { type: "number", description: "Optional 0-based wall index for single wall; omit to auto-pick the main feature wall" },
+                all_walls: { type: "boolean", description: "True to paint all 4 walls of the room" },
+              },
+              required: ["room_id", "target", "material"],
+            },
+          },
+          room_id: { type: "string", description: "Single-operation room ID (if not using operations array)" },
+          target: { type: "string", enum: ["wall", "floor"] },
+          material: { type: "string", description: "Material ID or natural name (e.g. wall-fluted-oak-slats, paint-dulux-apricot-gray, floor-herringbone-warm-oak, 原木木格栅, 杏子灰, 暖橡木人字拼)" },
+          wall_index: { type: "number", description: "Optional 0-based wall index on the room polygon" },
+          all_walls: { type: "boolean", description: "Set true to brush all walls of the room" },
+        },
       },
     },
   },
@@ -827,6 +869,7 @@ const CORE_TOOL_NAMES = new Set([
   "remove_item",
   "clear_room",
   "set_finishes",
+  "apply_surface_material",
   "get_budget",
   "compare_plans",
   "fit_budget",
@@ -1557,6 +1600,94 @@ export async function runTool(name: string, args: Record<string, unknown>, ctx: 
       }
       d.finishes = validateFinishes({ ...DEFAULT_FINISHES, ...d.finishes, ...args });
       return { ok: true, summary: `${d.finishes.wallpaper} · ${d.finishes.floor}`, data: d.finishes };
+    }
+    case "apply_surface_material": {
+      if (!fp) return { ok: false, summary: "needs a floor plan", data: { error: "Add a floor plan first." } };
+      type RawOp = { room_id?: unknown; target?: unknown; material?: unknown; wall_index?: unknown; all_walls?: unknown };
+      const rawOps: RawOp[] = Array.isArray(args.operations) && args.operations.length > 0
+        ? (args.operations as RawOp[])
+        : [{ room_id: args.room_id, target: args.target, material: args.material, wall_index: args.wall_index, all_walls: args.all_walls }];
+      let nextState = d.surfaceFinishes;
+      const applied: Array<{ roomId: string; roomName: string; target: "wall" | "floor"; materialId: string; materialName: string; wastagePct: number; wallIndex?: number; allWalls?: boolean }> = [];
+      const errors: string[] = [];
+
+      for (const op of rawOps) {
+        const roomIdRaw = typeof op.room_id === "string" ? op.room_id.trim() : "";
+        const room =
+          fp.rooms.find((r) => r.id === roomIdRaw) ??
+          fp.rooms.find((r) => r.name["zh-Hans"] === roomIdRaw || r.name.en.toLowerCase() === roomIdRaw.toLowerCase()) ??
+          fp.rooms.find((r) => roomIdRaw && (r.name["zh-Hans"].includes(roomIdRaw) || r.kind === roomIdRaw.toLowerCase()));
+        if (!room) {
+          errors.push(`Unknown room "${roomIdRaw}". Available: ${fp.rooms.map((r) => r.id).join(", ")}`);
+          continue;
+        }
+        const target = op.target === "floor" ? "floor" : "wall";
+        const matQuery = typeof op.material === "string" ? op.material : "";
+        const spec = findSurfaceMaterialByQuery(matQuery, target) ?? findSurfaceMaterialByQuery(matQuery);
+        if (!spec || spec.target !== target) {
+          const validList = SURFACE_MATERIALS.filter((m) => m.target === target).map((m) => `${m.id}(${m.name["zh-Hans"]})`).join(", ");
+          errors.push(`Unknown ${target} material "${matQuery}". Try: ${validList}`);
+          continue;
+        }
+        if (target === "floor") {
+          nextState = applyFloorSurface(nextState, room.id, spec.id);
+          applied.push({
+            roomId: room.id,
+            roomName: room.name[d.lang],
+            target: "floor",
+            materialId: spec.id,
+            materialName: spec.name[d.lang],
+            wastagePct: Math.round(spec.wastagePct * 100),
+          });
+        } else if (op.all_walls === true) {
+          nextState = applyRoomAllWalls(nextState, fp, room.id, spec.id);
+          applied.push({
+            roomId: room.id,
+            roomName: room.name[d.lang],
+            target: "wall",
+            materialId: spec.id,
+            materialName: spec.name[d.lang],
+            wastagePct: Math.round(spec.wastagePct * 100),
+            allWalls: true,
+          });
+        } else {
+          const idx =
+            typeof op.wall_index === "number" && Number.isInteger(op.wall_index) && op.wall_index >= 0 && op.wall_index < room.polygon.length
+              ? op.wall_index
+              : pickPrimaryWallIndex(fp, room.id);
+          nextState = applyWallSurface(nextState, room.id, idx, spec.id);
+          applied.push({
+            roomId: room.id,
+            roomName: room.name[d.lang],
+            target: "wall",
+            materialId: spec.id,
+            materialName: spec.name[d.lang],
+            wastagePct: Math.round(spec.wastagePct * 100),
+            wallIndex: idx,
+          });
+        }
+      }
+
+      if (!applied.length) {
+        return { ok: false, summary: "surface material not applied", data: { errors } };
+      }
+      d.surfaceFinishes = nextState;
+      const bom = computeSurfaceFinishBom(fp, d.surfaceFinishes, d.electric?.ceilingH);
+      return {
+        ok: true,
+        summary: applied.map((a) => `${a.roomName}·${a.materialName}`).join(" / "),
+        artifact: chatArtifact(d, "design"),
+        data: {
+          applied,
+          errors: errors.length ? errors : undefined,
+          bom: {
+            totalCostCny: bom.totalCostCny,
+            totalExtraFloorWastageCostCny: bom.totalExtraFloorWastageCostCny,
+            overriddenWallCount: bom.overriddenWallCount,
+            overriddenFloorCount: bom.overriddenFloorCount,
+          },
+        },
+      };
     }
     case "show_result": {
       const kind = RESULT_KINDS.find((value) => value === args.kind);
