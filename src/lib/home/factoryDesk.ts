@@ -54,7 +54,16 @@ export async function loadFactoryDesk(factory: string | string[], today = new Da
   for (const t of tokens) {
     const design = designs.get(t.designId);
     if (!design) continue;
-    if (!design.placements.length && !design.cabinets?.items?.length && !t.snapshot) continue;
+    const hasMaterialConfig = Boolean(
+      (design.surfaceFinishes &&
+        (Object.keys(design.surfaceFinishes.walls ?? {}).length > 0 ||
+          Object.keys(design.surfaceFinishes.floors ?? {}).length > 0)) ||
+        (design.tiling &&
+          (Object.keys(design.tiling.rooms ?? {}).length > 0 ||
+            Object.keys(design.tiling.walls ?? {}).length > 0)) ||
+        design.openings?.items?.length,
+    );
+    if (!design.placements.length && !design.cabinets?.items?.length && !hasMaterialConfig && !t.snapshot) continue;
     sources.push({
       design,
       rfqNo: t.rfqNo,

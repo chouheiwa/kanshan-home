@@ -17,6 +17,7 @@ import {
   type FactorySession,
 } from "./factoryAuth";
 import type { AuthenticatedFactoryDeskPayload } from "./home/factoryDesk";
+import { estimateUnifiedBoardSheets } from "./home/factoryCatalog";
 import type { FactoryGroup, InboxRfq } from "./home/factoryInbox";
 import { stripPiiForFactoryDraft } from "./home/zhihuDraft";
 
@@ -220,25 +221,12 @@ function safeClean(text: string): string {
   return stripPiiForFactoryDraft(text || "");
 }
 
-function estimateSheetsFromLines(lines: { qty: number; size?: string }[], fallbackItems: number): number {
-  if (!lines.length) return Math.max(6, Math.round(fallbackItems * 2.1));
-  let areaSqm = 0;
-  for (const l of lines) {
-    const nums = (l.size ?? "")
-      .split(/[×xX*]/)
-      .map((v) => Number(v.trim()))
-      .filter((n) => Number.isFinite(n) && n > 0);
-    if (nums.length >= 3) {
-      const [wCm, dCm, hCm] = nums;
-      // 近似柜体/家具展开用板面积（m²）：顶底+两侧+背板/门板系数
-      const boxArea = (2 * (wCm * dCm + dCm * hCm) + 1.45 * (wCm * hCm)) / 10_000;
-      areaSqm += Math.max(0.9, Math.min(14, boxArea)) * Math.max(1, l.qty);
-    } else {
-      areaSqm += 3.4 * Math.max(1, l.qty);
-    }
-  }
-  const usablePerSheet = (1.22 * 2.44) * 0.86; // ~2.56 m²/张有效净面积
-  return Math.max(4, Math.ceil(areaSqm / usablePerSheet));
+function estimateSheetsFromLines(
+  lines: { qty: number; size?: string }[],
+  fallbackItems: number,
+  exactSheetCount?: number | null,
+): number {
+  return estimateUnifiedBoardSheets({ exactSheetCount, lines, itemCount: fallbackItems });
 }
 
 function estimateCbmFromItems(itemCount: number, boardCount: number): number {

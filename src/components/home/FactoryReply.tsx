@@ -3,8 +3,10 @@
 // 工厂在线回价表单（简体中文）：支持历史报价完整回填、已采用锁定修订、附加费与税票拆分、常用条款一键套用、移动端友好输入。
 import { useState } from "react";
 import { FACTORY_ECO_GRADE_LABELS, type FactoryEcoGrade } from "@/lib/home/factoryCatalog";
+import { B2B_LANG_OPTIONS, b2bT, toB2bLang } from "@/lib/home/factoryI18n";
 import { isDomesticMarket } from "@/lib/home/markets";
 import type { FactoryTemplate, QuoteExtras, QuoteLine, TaxMode } from "@/lib/home/types";
+import { useLang } from "./ui";
 
 type Line = {
   id: string;
@@ -56,6 +58,9 @@ export default function FactoryReply(props: {
   template?: FactoryTemplate;
   factoryAuth?: FactoryAuthState;
 }) {
+  const [lang, setLang] = useLang();
+  const b2bLang = toB2bLang(lang);
+  const bt = (k: Parameters<typeof b2bT>[1]) => b2bT(b2bLang, k);
   const isDomestic = isDomesticMarket(props.market);
   const ex = props.existing;
   const [prices, setPrices] = useState<Record<string, string>>(() =>
@@ -177,6 +182,36 @@ export default function FactoryReply(props: {
 
   return (
     <form className="factory-form" onSubmit={submit}>
+      <div className="row-between" style={{ marginBottom: 8 }}>
+        <span className="muted tiny">{bt("replyKicker")}</span>
+        <div
+          role="group"
+          aria-label="Language"
+          data-testid="factory-reply-lang-switcher"
+          style={{ display: "inline-flex", gap: 4, background: "#f1f5f9", padding: 2, borderRadius: 999 }}
+        >
+          {B2B_LANG_OPTIONS.map((opt) => (
+            <button
+              key={opt.code}
+              type="button"
+              data-testid={`reply-lang-${opt.code}`}
+              onClick={() => setLang(opt.code)}
+              style={{
+                border: "none",
+                borderRadius: 999,
+                padding: "2px 9px",
+                fontSize: 11,
+                fontWeight: b2bLang === opt.code ? 700 : 500,
+                background: b2bLang === opt.code ? "#0f172a" : "transparent",
+                color: b2bLang === opt.code ? "#ffffff" : "#475569",
+                cursor: "pointer",
+              }}
+            >
+              {opt.label}
+            </button>
+          ))}
+        </div>
+      </div>
       {!canPerformPrivileged && (
         <div className="fd-banner warn" role="status" data-testid="factory-reply-auth-banner">
           <div className="row-between">
@@ -195,7 +230,7 @@ export default function FactoryReply(props: {
               </p>
             </div>
             <a className="btn-pill primary small" href={loginHref}>
-              前往工厂登录 →
+              {bt("replyGoLogin")}
             </a>
           </div>
         </div>
@@ -237,12 +272,12 @@ export default function FactoryReply(props: {
       )}
 
       <div className="row-between factory-bar">
-        <h2>逐项报价</h2>
+        <h2>{bt("replyHeading")}</h2>
         {!locked && (
           <div className="row-gap">
-            <button type="button" className="btn-pill ghost small" onClick={fillTargets}>一键按目标价填入</button>
+            <button type="button" className="btn-pill ghost small" onClick={fillTargets}>{bt("replyFillTargets")}</button>
             {props.template && (
-              <button type="button" className="btn-pill ghost small" onClick={applyTemplate}>套用本厂常用条款</button>
+              <button type="button" className="btn-pill ghost small" onClick={applyTemplate}>{bt("replyApplyTpl")}</button>
             )}
           </div>
         )}

@@ -4,15 +4,26 @@ import { cookies } from "next/headers";
 import { notFound } from "next/navigation";
 import { AUTH_COOKIE, resolveAuthToken } from "@/lib/auth";
 import { factoryMatchesCatalog, resolveFactorySessionFromUser } from "@/lib/factoryAuth";
+import { b2bT } from "@/lib/home/factoryI18n";
 import { loadDesign, loadFactoryTemplate, resolveRfqToken } from "@/lib/home/store";
 import { buildRfqs, diffRfqSnapshot, materialCN, mergeLineSpecs, rfqFromSnapshot } from "@/lib/home/rfq";
 import { findMarket, CN_NAME } from "@/lib/home/markets";
+import { resolveServerLang } from "@/lib/i18nServer";
 import FactoryReply from "@/components/home/FactoryReply";
+import { LangProvider } from "@/components/home/ui";
 
 export const dynamic = "force-dynamic";
 
-export default async function QuotePage({ params }: { params: Promise<{ token: string }> }) {
+export default async function QuotePage({
+  params,
+  searchParams,
+}: {
+  params: Promise<{ token: string }>;
+  searchParams?: Promise<{ lang?: string }>;
+}) {
   const { token } = await params;
+  const sp = searchParams ? await searchParams : undefined;
+  const initialLang = await resolveServerLang(sp?.lang, "zh-Hans");
   const ref = resolveRfqToken(token);
   const d = ref ? await loadDesign(ref.designId) : null;
   if (!ref || !d) notFound();
@@ -39,10 +50,11 @@ export default async function QuotePage({ params }: { params: Promise<{ token: s
     factoryName: facSession?.factory.name,
   };
   return (
+    <LangProvider initialLang={initialLang}>
     <main className="export factory">
       <header className="ex-head">
         <div>
-          <div className="muted small">看山家装 · 工厂回价</div>
+          <div className="muted small">{b2bT(initialLang, "replyKicker")}</div>
           <h1>{rfq.no}</h1>
           <div className="muted">致：{rfq.factory}（{rfq.city}）· 目的地 {CN_NAME[m.code] ?? m.code} · 共 {rfq.lines.reduce((s, l) => s + l.qty, 0)} 件</div>
         </div>
@@ -65,7 +77,7 @@ export default async function QuotePage({ params }: { params: Promise<{ token: s
         </section>
       )}
       <section>
-        <h2>询价要求</h2>
+        <h2>{b2bT(initialLang, "replyReqHeading")}</h2>
         <ol className="ex-steps">{rfq.requirements.filter((r) => !r.startsWith("在线回价")).map((r, i) => <li key={i}>{r}</li>)}</ol>
       </section>
       <FactoryReply
@@ -112,5 +124,6 @@ export default async function QuotePage({ params }: { params: Promise<{ token: s
       />
       <p className="muted tiny ex-foot">本页由看山家装生成；目录与目标价为示意数据，以工厂正式报价为准。提交后业主会收到逐项核对结果。</p>
     </main>
+    </LangProvider>
   );
 }

@@ -37,6 +37,9 @@ export type CncSheetLayout = {
   sheetIndex: number;
   boardLengthMm: number;
   boardWidthMm: number;
+  /** P2-4: 严格按「材质 + 厚度」分组排板，杜绝 9mm 背板与 18mm 柜体/25mm 实木混排同一张大板 */
+  materialGroup: string;
+  thicknessMm: number;
   panels: PlacedCncPanel[];
   usedAreaSqm: number;
   wasteAreaSqm: number;
@@ -205,12 +208,20 @@ export function packCncSheets(
     }
   });
 
-  // 降序排列（大件先排），典型工业级 FFDH（First-Fit Decreasing Height）开料策略
-  pieces.sort((a, b) => b.spanY - a.spanY || b.spanX - a.spanX);
+  // P2-4: 严格按「材质 + 厚度」分组套料排板，确保 9mm 背板、18mm 柜体门板、25mm 实木板绝不混排同一张原板
+  const piecesByGroup = new Map<string, { materialGroup: string; thicknessMm: number; pieces: Piece[] }>();
+  for (const piece of pieces) {
+    const rawMat = (piece.spec.material || "ENF 实木多层板").trim();
+    const thick = Math.max(3, Math.round(piece.spec.thicknessMm || 18));
+    const groupKey = `${rawMat.toLowerCase()}||${thick}`;
+    const label = rawMat.includes(`${thick}mm`) ? rawMat : `${rawMat} · ${thick}mm`;
+    const bucket = piecesByGroup.get(groupKey) ?? { materialGroup: label, thicknessMm: thick, pieces: [] };
+    bucket.pieces.push(piece);
+    piecesByGroup.set(groupKey, bucket);
+  }
 
   type Shelf = { y: number; height: number; cursorX: number };
-  type MutableSheet = { shelves: Shelf[]; usedY: number; panels: PlacedCncPanel[] };
-  const sheets: MutableSheet[] = [];
+  type MutableSheet = { shelves: Shelf[]; usedY: number; panels: PlacedCncPanel[]; materialGroup: string; thicknessMm: number };
 
   function tryPlaceOnSheet(sheet: MutableSheet, piece: Piece): PlacedCncPanel | null {
     // 尝试的摆放姿态：若未锁纹理且两个尺寸都合法，也允许 90° 旋转以提升利用率
@@ -290,38 +301,57 @@ export function packCncSheets(
     };
   }
 
-  for (const piece of pieces) {
-    let placed: PlacedCncPanel | null = null;
-    for (const sheet of sheets) {
-      placed = tryPlaceOnSheet(sheet, piece);
-      if (placed) break;
+  const totalBoardSqm = (boardLengthMm * boardWidthMm) / 1_000_000;
+  // 按组内板件数降序（主材 18mm 大板优先排在前列，背板 9mm / 特厚 25mm 紧随其后）
+  const orderedGroups = [...piecesByGroup.values()].sort(
+    (a, b) => b.pieces.length - a.pieces.length || b.thicknessMm - a.thicknessMm,
+  );
+  const computed: Omit<CncSheetLayout, "sheetIndex">[] = [];
+
+  for (const grp of orderedGroups) {
+    // 组内降序排列（大件先排），典型工业级 FFDH（First-Fit Decreasing Height）开料策略
+    grp.pieces.sort((a, b) => b.spanY - a.spanY || b.spanX - a.spanX);
+    const groupSheets: MutableSheet[] = [];
+    for (const piece of grp.pieces) {
+      let placed: PlacedCncPanel | null = null;
+      for (const sheet of groupSheets) {
+        placed = tryPlaceOnSheet(sheet, piece);
+        if (placed) break;
+      }
+      if (!placed) {
+        const fresh: MutableSheet = {
+          shelves: [],
+          usedY: 0,
+          panels: [],
+          materialGroup: grp.materialGroup,
+          thicknessMm: grp.thicknessMm,
+        };
+        tryPlaceOnSheet(fresh, piece);
+        groupSheets.push(fresh);
+      }
     }
-    if (!placed) {
-      const fresh: MutableSheet = { shelves: [], usedY: 0, panels: [] };
-      tryPlaceOnSheet(fresh, piece);
-      sheets.push(fresh);
-    }
+    const groupComputed = groupSheets.map((s) => {
+      const usedAreaSqm =
+        Math.round(
+          s.panels.reduce((acc, p) => acc + (p.spanX * p.spanY) / 1_000_000, 0) * 100,
+        ) / 100;
+      const wasteAreaSqm = Math.max(0, Math.round((totalBoardSqm - usedAreaSqm) * 100) / 100);
+      const utilizationPct = Math.min(99.5, Math.round((usedAreaSqm / totalBoardSqm) * 1000) / 10);
+      return {
+        boardLengthMm,
+        boardWidthMm,
+        materialGroup: s.materialGroup,
+        thicknessMm: s.thicknessMm,
+        panels: s.panels,
+        usedAreaSqm,
+        wasteAreaSqm,
+        utilizationPct,
+      };
+    });
+    groupComputed.sort((a, b) => b.utilizationPct - a.utilizationPct || b.panels.length - a.panels.length);
+    computed.push(...groupComputed);
   }
 
-  const totalBoardSqm = (boardLengthMm * boardWidthMm) / 1_000_000;
-  const computed = sheets.map((s) => {
-    const usedAreaSqm =
-      Math.round(
-        s.panels.reduce((acc, p) => acc + (p.spanX * p.spanY) / 1_000_000, 0) * 100,
-      ) / 100;
-    const wasteAreaSqm = Math.max(0, Math.round((totalBoardSqm - usedAreaSqm) * 100) / 100);
-    const utilizationPct = Math.min(99.5, Math.round((usedAreaSqm / totalBoardSqm) * 1000) / 10);
-    return {
-      boardLengthMm,
-      boardWidthMm,
-      panels: s.panels,
-      usedAreaSqm,
-      wasteAreaSqm,
-      utilizationPct,
-    };
-  });
-  // 将满载高利用率大板排在前列（更符合佛山开料机优先排满板作业习惯）
-  computed.sort((a, b) => b.utilizationPct - a.utilizationPct || b.panels.length - a.panels.length);
   return computed.map((s, idx) => ({ sheetIndex: idx + 1, ...s }));
 }
 
@@ -389,6 +419,9 @@ export function FactoryNestingViewer({
 
   const [selectedUid, setSelectedUid] = useState<string | null>(null);
   const [labelModalOpen, setLabelModalOpen] = useState(false);
+  const [labelPage, setLabelPage] = useState(1);
+  const [showAllLabels, setShowAllLabels] = useState(false);
+  const LABELS_PER_PAGE = 6;
 
   const selectedPanel =
     currentSheet?.panels.find((p) => p.uid === selectedUid) ??
@@ -438,7 +471,7 @@ export function FactoryNestingViewer({
     ? "推荐 20GP 小柜整发"
     : "推荐 40HQ 高柜整发";
 
-  // 生成分楼层外箱唛头列表（零业主 PII）
+  // 生成分楼层外箱唛头列表（零业主 PII；P2-4 取消前 6 件截断，支持全量分页与整批打印）
   const crateLabels = useMemo(() => {
     const uniqueMarks = new Map<string, { mark: string; group: string; panels: number; spec: string }>();
     for (const s of sheets) {
@@ -453,8 +486,13 @@ export function FactoryNestingViewer({
         uniqueMarks.set(p.floorMark, cur);
       }
     }
-    return [...uniqueMarks.values()].slice(0, 6);
+    return [...uniqueMarks.values()];
   }, [sheets]);
+  const totalLabelPages = Math.max(1, Math.ceil(crateLabels.length / LABELS_PER_PAGE));
+  const safeLabelPage = Math.min(labelPage, totalLabelPages);
+  const visibleCrateLabels = showAllLabels
+    ? crateLabels
+    : crateLabels.slice((safeLabelPage - 1) * LABELS_PER_PAGE, safeLabelPage * LABELS_PER_PAGE);
 
   if (!currentSheet) return null;
 
@@ -482,13 +520,16 @@ export function FactoryNestingViewer({
               }}
             >
               <span>大板 #{s.sheetIndex}</span>
+              <small style={{ fontSize: 10, opacity: 0.85 }}>{s.thicknessMm}mm</small>
               <em>{s.utilizationPct}%</em>
             </button>
           ))}
         </div>
 
         <div className="fp2-nesting-actions">
-          <span className="fp2-spec-pill">1220 × 2440 mm · 锯路 4mm · 批次总利用率 {order.cutlistSummary.utilizationPct}%</span>
+          <span className="fp2-spec-pill" data-testid="cnc-sheet-material-group">
+            {currentSheet.materialGroup} · 1220×2440mm · 锯路 4mm · 批次总利用率 {order.cutlistSummary.utilizationPct}%
+          </span>
           <button
             type="button"
             className="fp2-btn secondary"
@@ -920,14 +961,53 @@ export function FactoryNestingViewer({
                 </div>
               </div>
 
-              {/* 分楼层外箱贴纸预览 */}
-              <h4 className="fp2-crate-heading">
-                {isDomesticCn
-                  ? `可扫码国内直发分房安装贴纸（共 ${crateLabels.length} 组）`
-                  : `可扫码分楼层外箱唛头贴纸（共 ${crateLabels.length} 组）`}
-              </h4>
+              {/* 分楼层外箱贴纸预览（支持全量无截断分页与整批展开打印） */}
+              <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10, flexWrap: "wrap" }}>
+                <h4 className="fp2-crate-heading" style={{ margin: 0 }}>
+                  {isDomesticCn
+                    ? `可扫码国内直发分房安装贴纸（全量共 ${crateLabels.length} 组）`
+                    : `可扫码分楼层外箱唛头贴纸（全量共 ${crateLabels.length} 组）`}
+                </h4>
+                {crateLabels.length > LABELS_PER_PAGE && (
+                  <div className="no-print" style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 12 }}>
+                    {!showAllLabels && (
+                      <>
+                        <button
+                          type="button"
+                          className="fp2-btn ghost"
+                          disabled={safeLabelPage <= 1}
+                          onClick={() => setLabelPage((p) => Math.max(1, p - 1))}
+                        >
+                          上一页
+                        </button>
+                        <span className="fp2-mono">
+                          第 {safeLabelPage}/{totalLabelPages} 页
+                        </span>
+                        <button
+                          type="button"
+                          className="fp2-btn ghost"
+                          disabled={safeLabelPage >= totalLabelPages}
+                          onClick={() => setLabelPage((p) => Math.min(totalLabelPages, p + 1))}
+                        >
+                          下一页
+                        </button>
+                      </>
+                    )}
+                    <button
+                      type="button"
+                      className="fp2-btn secondary"
+                      data-testid="toggle-all-crate-labels"
+                      onClick={() => setShowAllLabels((v) => !v)}
+                    >
+                      {showAllLabels ? "收起分页" : `展开全部 ${crateLabels.length} 组`}
+                    </button>
+                  </div>
+                )}
+              </div>
               <div className="fp2-crate-grid">
-                {crateLabels.map((lbl, idx) => (
+                {visibleCrateLabels.map((lbl, relIdx) => {
+                  const idx = showAllLabels ? relIdx : (safeLabelPage - 1) * LABELS_PER_PAGE + relIdx;
+                  return (
                   <div key={lbl.mark} className="fp2-crate-sticker" data-testid={`crate-sticker-${idx}`}>
                     <div className="fp2-crate-top">
                       <span className="fp2-crate-mark">{lbl.mark}</span>
@@ -968,7 +1048,8 @@ export function FactoryNestingViewer({
                     </div>
                     <DeterministicBarcode code={`${order.id}-${lbl.mark}`} />
                   </div>
-                ))}
+                  );
+                })}
               </div>
             </div>
           </div>

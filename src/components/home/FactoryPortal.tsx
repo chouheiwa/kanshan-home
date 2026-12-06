@@ -16,10 +16,12 @@ import type {
 } from "@/lib/factoryAuth";
 import {
   CATALOG_KEY_OPTIONS,
+  estimateUnifiedBoardSheets,
   FACTORY_ECO_CERT_OPTIONS,
   FACTORY_ECO_GRADE_LABELS,
   type FactoryEcoGrade,
 } from "@/lib/home/factoryCatalog";
+import { B2B_LANG_OPTIONS, b2bT, toB2bLang } from "@/lib/home/factoryI18n";
 import type { AuthenticatedFactoryDeskPayload } from "@/lib/home/factoryDesk";
 import {
   inboxToCsv,
@@ -39,7 +41,7 @@ import { FactoryAiCopilot, type FactoryAiContextTarget } from "./FactoryAiCopilo
 import { FactoryNestingViewer } from "./FactoryNestingViewer";
 import { Kanshan } from "./Kanshan";
 import { T } from "./i18n";
-import { Brand } from "./ui";
+import { Brand, useLang } from "./ui";
 import { ZhihuDraftModal } from "./ZhihuBits";
 
 const FACTORY_ROLE_LABELS: Record<FactoryRole, string> = {
@@ -218,10 +220,17 @@ function isResettableDemoOrderId(orderId?: string | null): boolean {
   return Boolean(orderId && (DEMO_RESETTABLE_ORDER_IDS.has(orderId) || orderId.startsWith("ord_judge_")));
 }
 
-/** 确定性客户端佛山出厂成本拆分模型（用于报价页实时毛利滑块试算，区分国内直发 vs 海外出口） */
-function computeClientCostModel(targetCny: number, qty: number, marginPct: number, isDomestic = false) {
+/** 确定性客户端佛山出厂成本拆分模型（与 Factory AI 副驾共用 estimateUnifiedBoardSheets 统一算板公式） */
+function computeClientCostModel(
+  targetCny: number,
+  qty: number,
+  marginPct: number,
+  isDomestic = false,
+  lines?: { qty: number; size?: string }[],
+  exactSheetCount?: number | null,
+) {
   const safeTarget = Math.max(2000, targetCny || qty * 1800);
-  const estSheets = Math.max(4, Math.ceil(qty * 2.15));
+  const estSheets = estimateUnifiedBoardSheets({ exactSheetCount, lines, itemCount: qty });
   const rawBoard = estSheets * 245;
   const rawHardware = qty * 165;
   const rawEdge = estSheets * 42;
@@ -742,6 +751,9 @@ export default function FactoryPortal({
   initialMembers: FactoryMemberRecord[];
   signedInUser: AuthUser | null;
 }) {
+  const [lang, setLang] = useLang();
+  const b2bLang = toB2bLang(lang);
+  const bt = (k: Parameters<typeof b2bT>[1]) => b2bT(b2bLang, k);
   const [session, setSession] = useState<FactorySession | null>(initialSession);
   const [desk, setDesk] = useState<AuthenticatedFactoryDeskPayload | null>(initialDesk);
   const [members, setMembers] = useState<FactoryMemberRecord[]>(initialMembers);
@@ -1354,13 +1366,40 @@ export default function FactoryPortal({
             <div className="fp-brand-group">
               <Brand label="看山家装" />
               <div>
-                <b>看山家装 · 佛山智能制造 B2B 工厂工作台</b>
-                <span className="muted tiny">实名认证 · CNC 套料 MES · 看山工厂 AI 副驾 · 跨境零 PII 隔离</span>
+                <b>{bt("portalBrandTitle")}</b>
+                <span className="muted tiny">{bt("portalBrandSub")}</span>
               </div>
             </div>
             <div className="fp-top-actions">
-              <a className="btn-pill ghost small" href="/">返回业主首页</a>
-              <a className="btn-pill primary small" href="/login?tab=factory&next=/factory">工厂登录 / 注册</a>
+              <div
+                role="group"
+                aria-label="Language"
+                data-testid="factory-lang-switcher"
+                style={{ display: "inline-flex", gap: 3, background: "#e2e8f0", padding: 2, borderRadius: 999 }}
+              >
+                {B2B_LANG_OPTIONS.map((opt) => (
+                  <button
+                    key={opt.code}
+                    type="button"
+                    data-testid={`factory-lang-${opt.code}`}
+                    onClick={() => setLang(opt.code)}
+                    style={{
+                      border: "none",
+                      borderRadius: 999,
+                      padding: "3px 9px",
+                      fontSize: 11,
+                      fontWeight: b2bLang === opt.code ? 700 : 500,
+                      background: b2bLang === opt.code ? "#0f172a" : "transparent",
+                      color: b2bLang === opt.code ? "#ffffff" : "#334155",
+                      cursor: "pointer",
+                    }}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
+              <a className="btn-pill ghost small" href="/">{bt("backHome")}</a>
+              <a className="btn-pill primary small" href="/login?tab=factory&next=/factory">{bt("factoryLoginRegister")}</a>
             </div>
           </div>
         </header>
@@ -1372,11 +1411,11 @@ export default function FactoryPortal({
               <div>
                 <span className="fp-shield-badge">
                   <span className="fp-shield-dot" aria-hidden="true" />
-                  跨境最小信息隔离 · 仅授权佛山合作工厂可访问
+                  {bt("gateShield")}
                 </span>
-                <h1>请登录佛山合作工厂账号</h1>
+                <h1>{bt("gateHeading")}</h1>
                 <p className="muted small">
-                  新版佛山智能制造工作台集成海外询价毛利试算、1220×2440 交互式 CNC 套料 MES、分楼层外箱唛头打印与专属「看山工厂 AI 副驾」。
+                  {bt("gateDesc")}
                 </p>
               </div>
             </div>
@@ -1389,10 +1428,10 @@ export default function FactoryPortal({
 
             <div className="fp-gate-cta-row">
               <a className="btn-pill primary large" href="/login?tab=factory&next=/factory">
-                前往工厂登录 / 新厂入驻注册 →
+                {bt("gatePrimaryCta")}
               </a>
               <a className="btn-pill ghost large" href="/">
-                返回看山家装首页
+                {bt("backHome")}
               </a>
             </div>
 
@@ -1438,19 +1477,19 @@ export default function FactoryPortal({
   const activeOrdersCount = orders.filter((o) => o.stage !== "shipped").length;
 
   const navItems: { id: PortalTab; icon: string; label: string; badge: string | number; testId: string }[] = [
-    { id: "overview", icon: "◈", label: "总览驾驶舱", badge: "LIVE", testId: "fp-tab-overview" },
-    { id: "rfqs", icon: "▤", label: "海外询价与拼单", badge: rfqs.length + groups.length, testId: "fp-tab-rfqs" },
-    { id: "orders", icon: "⬡", label: "智能拆单与排产 MES", badge: orders.length, testId: "fp-tab-orders" },
-    { id: "team", icon: "◎", label: "成员与权限 RBAC", badge: permissions.canManageMembers ? members.length : "RBAC", testId: "fp-tab-team" },
-    { id: "profile", icon: "❖", label: "工厂档案与口碑", badge: `${factory.leadDays}d`, testId: "fp-tab-profile" },
+    { id: "overview", icon: "◈", label: bt("navOverview"), badge: "LIVE", testId: "fp-tab-overview" },
+    { id: "rfqs", icon: "▤", label: bt("navRfqs"), badge: rfqs.length + groups.length, testId: "fp-tab-rfqs" },
+    { id: "orders", icon: "⬡", label: bt("navOrders"), badge: orders.length, testId: "fp-tab-orders" },
+    { id: "team", icon: "◎", label: bt("navTeam"), badge: permissions.canManageMembers ? members.length : "RBAC", testId: "fp-tab-team" },
+    { id: "profile", icon: "❖", label: bt("navProfile"), badge: `${factory.leadDays}d`, testId: "fp-tab-profile" },
   ];
 
   const sectionTitles: Record<PortalTab, { title: string; subtitle: string }> = {
-    overview: { title: "总览驾驶舱", subtitle: "实时产能利用率、海外紧急交期倒计时与多国出口分布" },
-    rfqs: { title: "海外询价与同楼盘拼单", subtitle: "Master-Detail 核价台 · 成本毛利试算 · 一键转入排产订单" },
-    orders: { title: "智能拆单与排产 MES", subtitle: "1220×2440 CNC 套料交互检视 · 装柜测算 · 6 阶段审计与唛头打印" },
-    team: { title: "成员与三角色权限（RBAC）", subtitle: "最小权限分权协作与最后一位在职厂长保护" },
-    profile: { title: "工厂档案与海外口碑", subtitle: "板材工艺、出口口岸产能配置与匿名业主验收评价" },
+    overview: { title: bt("secOverviewTitle"), subtitle: bt("secOverviewSub") },
+    rfqs: { title: bt("secRfqsTitle"), subtitle: bt("secRfqsSub") },
+    orders: { title: bt("secOrdersTitle"), subtitle: bt("secOrdersSub") },
+    team: { title: bt("secTeamTitle"), subtitle: bt("secTeamSub") },
+    profile: { title: bt("secProfileTitle"), subtitle: bt("secProfileSub") },
   };
 
   const factoryDraft = buildFactoryZhihuDraft({
@@ -1472,7 +1511,14 @@ export default function FactoryPortal({
 
   const activeRfqIsDomestic = activeRfq ? isDomesticDest(activeRfq.market) || isDomesticDest(activeRfq.dest) : false;
   const activeCostModel = activeRfq
-    ? computeClientCostModel(activeRfq.targetCny, activeRfq.qty, marginPct, activeRfqIsDomestic)
+    ? computeClientCostModel(
+        activeRfq.targetCny,
+        activeRfq.qty,
+        marginPct,
+        activeRfqIsDomestic,
+        activeRfq.lines,
+        activeRfq.craftContext?.exactSheetCount,
+      )
     : null;
 
   return (
@@ -1498,7 +1544,7 @@ export default function FactoryPortal({
           </div>
           <div className="fp2-pii-shield" data-testid="privacy-shield-badge">
             <span className="fp2-pii-dot" aria-hidden="true" />
-            <span>跨境最小信息隔离 · 零业主 PII</span>
+            <span>{bt("piiShieldShort")}</span>
           </div>
           {isDemoProtected && (
             <div style={{ marginTop: 8 }}>
@@ -1548,9 +1594,9 @@ export default function FactoryPortal({
           </button>
 
           <div className="fp2-side-links">
-            <a href="/">← 返回看山首页</a>
+            <a href="/">{bt("backHomeShort")}</a>
             <button type="button" onClick={() => void handleLogout()}>
-              退出登录
+              {bt("signOut")}
             </button>
           </div>
         </div>
@@ -1576,6 +1622,33 @@ export default function FactoryPortal({
           </div>
 
           <div className="fp2-topbar-actions">
+            <div
+              role="group"
+              aria-label="Language"
+              data-testid="factory-lang-switcher"
+              style={{ display: "inline-flex", gap: 3, background: "#e2e8f0", padding: 2, borderRadius: 999 }}
+            >
+              {B2B_LANG_OPTIONS.map((opt) => (
+                <button
+                  key={opt.code}
+                  type="button"
+                  data-testid={`factory-lang-${opt.code}`}
+                  onClick={() => setLang(opt.code)}
+                  style={{
+                    border: "none",
+                    borderRadius: 999,
+                    padding: "3px 9px",
+                    fontSize: 11,
+                    fontWeight: b2bLang === opt.code ? 700 : 500,
+                    background: b2bLang === opt.code ? "#0f172a" : "transparent",
+                    color: b2bLang === opt.code ? "#ffffff" : "#334155",
+                    cursor: "pointer",
+                  }}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
             {lastSyncedAt && (
               <span
                 className="fp2-muted-xs"
@@ -1584,7 +1657,7 @@ export default function FactoryPortal({
                 suppressHydrationWarning
                 style={{ whiteSpace: "nowrap" }}
               >
-                上次同步 {(() => {
+                {bt("lastSyncPrefix")} {(() => {
                   const d = new Date(lastSyncedAt);
                   if (Number.isNaN(d.getTime())) return "--:--:--";
                   return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}:${String(d.getSeconds()).padStart(2, "0")}`;
@@ -1595,10 +1668,11 @@ export default function FactoryPortal({
               type="button"
               className="fp2-btn secondary"
               data-testid="factory-desk-refresh"
+              title={b2bLang === "en" ? "Refresh" : "↻ 刷新"}
               disabled={refreshing}
               onClick={() => void refreshDesk()}
             >
-              {refreshing ? "同步中…" : "↻ 刷新"}
+              {refreshing ? bt("refreshingBtn") : bt("refreshBtn")}
             </button>
             <button
               type="button"
@@ -1606,7 +1680,7 @@ export default function FactoryPortal({
               data-testid="factory-zhihu-draft-btn"
               onClick={() => setFactoryDraftOpen(true)}
             >
-              ✍ 生成知乎出海复盘草稿
+              {bt("zhihuDraftBtn")}
             </button>
             <button
               type="button"
@@ -1614,7 +1688,7 @@ export default function FactoryPortal({
               data-testid="factory-ai-trigger"
               onClick={() => setAiOpen((v) => !v)}
             >
-              ✨ 工厂 AI 副驾
+              {bt("aiCopilotBtn")}
             </button>
           </div>
         </header>
@@ -1650,7 +1724,7 @@ export default function FactoryPortal({
               <section className="fp2-kpi-grid" aria-label="核心经营指标">
                 <div className="fp2-kpi-card">
                   <div className="fp2-kpi-top">
-                    <span>待回价海外询价</span>
+                    <span>{bt("kpiPendingRfq")}</span>
                     <i className="fp2-kpi-dot amber" />
                   </div>
                   <strong className="fp2-mono">{desk.stats.new}</strong>
@@ -1659,7 +1733,7 @@ export default function FactoryPortal({
 
                 <div className="fp2-kpi-card">
                   <div className="fp2-kpi-top">
-                    <span>进行中排产订单</span>
+                    <span>{bt("kpiActiveOrders")}</span>
                     <i className="fp2-kpi-dot blue" />
                   </div>
                   <strong className="fp2-mono">{activeOrdersCount}</strong>
@@ -1668,7 +1742,7 @@ export default function FactoryPortal({
 
                 <div className="fp2-kpi-card">
                   <div className="fp2-kpi-top">
-                    <span>本月板材平均利用率</span>
+                    <span>{bt("kpiAvgUtil")}</span>
                     <i className="fp2-kpi-dot green" />
                   </div>
                   <strong className="fp2-mono">{avgUtilizationPct}%</strong>
@@ -1677,11 +1751,11 @@ export default function FactoryPortal({
 
                 <div className="fp2-kpi-card">
                   <div className="fp2-kpi-top">
-                    <span>海外拼单池总货值</span>
+                    <span>{bt("kpiGroupPool")}</span>
                     <i className="fp2-kpi-dot indigo" />
                   </div>
                   <strong className="fp2-mono">{yuan(groupPoolTotalCny)}</strong>
-                  <small>{groups.length} 个楼盘团 · {groups.reduce((s, g) => s + g.households, 0)} 户邻居拼柜</small>
+                  <small>{groups.length} 个楼盘团 · {groups.reduce((s, g) => s + g.households, 0)} 户邻居拼单</small>
                 </div>
               </section>
 
@@ -1689,25 +1763,25 @@ export default function FactoryPortal({
               <section className="fp2-ai-banner">
                 <div className="fp2-ai-banner-head">
                   <div>
-                    <span className="fp2-ai-badge">✨ 看山工厂 AI 副驾 · 确定性算料核价</span>
-                    <h3>把海外复杂单变成佛山车间一眼看懂的防返工工艺与高毛利报价</h3>
+                    <span className="fp2-ai-badge">{bt("aiBannerBadge")}</span>
+                    <h3>{bt("aiBannerTitle")}</h3>
                   </div>
                   <button
                     type="button"
                     className="fp2-btn primary"
                     onClick={() => setAiOpen(true)}
                   >
-                    打开完整副驾对话 →
+                    {bt("aiBannerOpen")}
                   </button>
                 </div>
                 <div className="fp2-ai-quick-grid">
                   <button type="button" onClick={() => openAiWithTool("audit_overseas_order")}>
-                    <b>🔍 审海外单防返工</b>
-                    <span>查 SG/JP/US 防潮 PUR、电梯 KD 与 STURDY 防倾倒</span>
+                    <b>{bt("aiQuickAudit")}</b>
+                    <span>查国内 ENF/电梯进梯 &amp; SG/JP/US 防潮 PUR/STURDY 防倾倒</span>
                   </button>
                   <button type="button" onClick={() => openAiWithTool("calculate_tiered_quote")}>
-                    <b>💰 25% 毛利三档阶梯价</b>
-                    <span>拆解板材/五金/木架成本，一键生成 1/3/5 户报价</span>
+                    <b>{bt("aiQuickQuote")}</b>
+                    <span>拆解板材/五金/物流或木架成本，一键生成 1/3/5 户报价</span>
                   </button>
                   <button type="button" onClick={() => openAiWithTool("optimize_batch_nesting")}>
                     <b>📐 多单同色合单套料</b>
@@ -1836,7 +1910,7 @@ export default function FactoryPortal({
               {!permissions.canQuote && (
                 <div className="fp-rbac-notice" role="status" data-testid="rbac-quote-readonly">
                   <b>只读模式（{FACTORY_ROLE_LABELS[member.role]}）：</b>
-                  你可以查看海外询价单的尺寸、材质、工艺与安全认证要求以便提前拆单评估；提交/修改报价、拼单阶梯价与一键转排产仅限「报价 / 接单员」与「厂长 / 管理员」操作。
+                  你可以查看询价单的尺寸、材质、工艺与安全认证要求以便提前拆单评估；提交/修改报价、拼单阶梯价与一键转排产仅限「报价 / 接单员」与「厂长 / 管理员」操作。
                 </div>
               )}
 
@@ -1851,11 +1925,11 @@ export default function FactoryPortal({
                 <div className="fd-tabs" role="tablist" aria-label="按询价状态筛选">
                   {(
                     [
-                      ["all", "全部", rfqCounts.all],
-                      ["new", "待回价", rfqCounts.new],
-                      ["quoted", "已回价", rfqCounts.quoted],
-                      ["accepted", "已采用", rfqCounts.accepted],
-                      ["urgent", "交期急", rfqCounts.urgent],
+                      ["all", bt("statusAll"), rfqCounts.all],
+                      ["new", bt("statusNew"), rfqCounts.new],
+                      ["quoted", bt("statusQuoted"), rfqCounts.quoted],
+                      ["accepted", bt("statusAccepted"), rfqCounts.accepted],
+                      ["urgent", bt("statusUrgent"), rfqCounts.urgent],
                     ] as const
                   ).map(([id, label, n]) => (
                     <button
@@ -1878,7 +1952,7 @@ export default function FactoryPortal({
                     aria-label="按目的地筛选"
                     data-testid="rfq-dest-filter"
                   >
-                    <option value="all">全部目的地</option>
+                    <option value="all">{bt("allDests")}</option>
                     <option value="CN">CN 国内直发（全国专线入户）</option>
                     {dests.map((d) => <option key={d} value={d}>{d}</option>)}
                   </select>
@@ -1886,12 +1960,12 @@ export default function FactoryPortal({
                     type="search"
                     value={query}
                     onChange={(e) => setQuery(e.target.value)}
-                    placeholder="搜单号 / 楼盘 / 型号"
+                    placeholder={bt("searchRfqPlaceholder")}
                     aria-label="搜索询价单"
                   />
                   {rfqs.length > 0 && (
                     <button type="button" className="fp2-btn secondary" onClick={exportRfqCsv}>
-                      导出 CSV（{filteredRfqs.length} 单）
+                      {bt("exportCsv")}（{filteredRfqs.length}）
                     </button>
                   )}
                 </div>
@@ -1900,10 +1974,10 @@ export default function FactoryPortal({
               {/* Master-Detail Split Layout */}
               <div className="fp2-master-detail">
                 {/* LEFT MASTER QUEUE */}
-                <section className="fp2-master-col" aria-label="海外询价与拼单队列">
+                <section className="fp2-master-col" aria-label="询价与拼单队列">
                   <div className="fp2-col-label">
-                    <span>海外询价列表（{filteredRfqs.length}）</span>
-                    <small>点击切换右侧核价台</small>
+                    <span>{bt("rfqListHeading")}（{filteredRfqs.length}）</span>
+                    <small>{bt("rfqListHint")}</small>
                   </div>
                   {filteredRfqs.length === 0 ? (
                     <div className="fp2-empty">当前筛选条件下暂无匹配询价单。</div>
@@ -2174,7 +2248,7 @@ export default function FactoryPortal({
                       </details>
                     </article>
                   ) : (
-                    <div className="fp2-empty">本厂暂无匹配的海外询价单。</div>
+                    <div className="fp2-empty">本厂暂无匹配的询价单。</div>
                   )}
 
                   {/* 同楼盘拼单 · 阶梯回价池 */}
@@ -2183,7 +2257,7 @@ export default function FactoryPortal({
                       <div className="fp2-panel-head">
                         <div>
                           <h3>同楼盘拼单 · 三档阶梯回价池</h3>
-                          <span className="fp2-muted-xs">同楼盘 ≥2 户合并排产走柜，优惠门槛实时同步至海外业主楼盘社群页</span>
+                          <span className="fp2-muted-xs">同小区/楼盘 ≥2 户合并排产发运，优惠门槛实时同步至业主楼盘社群页</span>
                         </div>
                         <button
                           type="button"
@@ -2318,7 +2392,7 @@ export default function FactoryPortal({
               )}
 
               {orders.length === 0 ? (
-                <div className="fp2-empty">本厂暂无排产履约订单。可在「海外询价与拼单」中点击一键转入排产。</div>
+                <div className="fp2-empty">本厂暂无排产履约订单。可在「{bt("navRfqs")}」中点击一键转入排产。</div>
               ) : (
                 <div className="fp2-master-detail mes">
                   {/* LEFT: Active Production Queue */}

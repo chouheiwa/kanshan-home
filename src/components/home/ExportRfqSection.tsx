@@ -5,6 +5,7 @@
 // - 点击「正式发送询价单给佛山工厂 / 生成回价链接」时要求 C 端已登录（支持后续接入 AuthModal 原位续跑），
 //   调用 POST /api/designs/[id]/rfq/issue 才签发 rfq_tokens 并推送至工厂工作台。
 import { useState } from "react";
+import { MATERIAL_FACTORY_NAME } from "@/lib/home/factoryCatalog";
 import type { Lang } from "@/lib/home/types";
 import { useAuth } from "@/components/auth/AuthProvider";
 import { CopyButton } from "./ExportActions";
@@ -148,6 +149,7 @@ export function ExportRfqSection({
       )}
       {items.map((r) => {
         const isIssued = Boolean(r.replyPath);
+        const isMaterialRfq = r.factory === MATERIAL_FACTORY_NAME;
         const fullReplyUrl = r.replyPath ? `${origin}${r.replyPath}` : "";
         return (
           <div key={r.no} className="ex-rfq" data-testid={`export-rfq-${r.no}`}>
@@ -156,6 +158,11 @@ export function ExportRfqSection({
                 <b>
                   {r.no} · {r.factory}（{r.city}）
                 </b>{" "}
+                {isMaterialRfq && (
+                  <span className="chip no-print" data-testid="export-material-rfq-badge">
+                    {lang === "en" ? "🧱 Foshan Material & Window Direct RFQ" : "🧱 硬装主材/拼花/门窗直采"}
+                  </span>
+                )}{" "}
                 <span className={`chip no-print ${isIssued ? "ok" : "plain"}`}>
                   {isIssued ? t("issuedBadge") : t("previewBadge")}
                 </span>

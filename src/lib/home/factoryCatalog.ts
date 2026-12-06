@@ -87,3 +87,38 @@ export function factoryMatchesCatalog(
   const nameNorm = normalizeFactoryCatalogKey(factory.name);
   return keys.some((k) => k === targetNorm || k === targetFactory) || nameNorm === targetNorm || factory.name === targetFactory;
 }
+
+/**
+ * 统一 1220×2440mm 大板张数估算公式（供工作台核价器与 Factory AI 副驾共用，杜绝算板分叉）：
+ * 1) 优先使用真实 `buildCabinetBom().totalSheets`（`exactSheetCount`）；
+ * 2) 其次按明细行尺寸 `W×D×H` cm 展开面积 ÷ 2.56m² 有效利用面积估算；
+ * 3) 最后按件数保守兜底。
+ */
+export function estimateUnifiedBoardSheets(opts: {
+  exactSheetCount?: number | null;
+  lines?: { qty: number; size?: string }[];
+  itemCount?: number;
+}): number {
+  if (typeof opts.exactSheetCount === "number" && Number.isFinite(opts.exactSheetCount) && opts.exactSheetCount > 0) {
+    return Math.max(1, Math.round(opts.exactSheetCount));
+  }
+  const lines = opts.lines ?? [];
+  const fallbackItems = Math.max(1, Math.round(opts.itemCount ?? 4));
+  if (!lines.length) return Math.max(4, Math.ceil(fallbackItems * 2.15));
+  let areaSqm = 0;
+  for (const l of lines) {
+    const nums = (l.size ?? "")
+      .split(/[×xX*]/)
+      .map((v) => Number(v.trim()))
+      .filter((n) => Number.isFinite(n) && n > 0);
+    if (nums.length >= 3) {
+      const [wCm, dCm, hCm] = nums;
+      const boxArea = (2 * (wCm * dCm + dCm * hCm) + 1.45 * (wCm * hCm)) / 10_000;
+      areaSqm += Math.max(0.9, Math.min(14, boxArea)) * Math.max(1, l.qty);
+    } else {
+      areaSqm += 3.4 * Math.max(1, l.qty);
+    }
+  }
+  const usablePerSheet = (1.22 * 2.44) * 0.86; // ~2.56 m²/张有效净面积
+  return Math.max(4, Math.ceil(areaSqm / usablePerSheet));
+}

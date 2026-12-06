@@ -5,13 +5,17 @@ import { buildCabinetBom } from "./cabinet"; // Stage 3
 import { computeDesignCabinetMepSummary } from "./cabinet/mepBridge";
 import { BOARD_MATERIAL_LABEL, CABINET_KIND_LABEL, DOOR_STYLE_LABEL, HARDWARE_TIER_LABEL } from "./cabinet/presets"; // Stage 3
 import { findEstateFloorplan } from "./estateLibrary";
+import { MATERIAL_FACTORY_NAME } from "./factoryCatalog";
 import { getEffectivePlacementSize } from "./furnitureSizing";
 import { findVillaTemplate } from "./levels";
 import { CN_NAME, findMarket, isDomesticMarket } from "./markets";
 import { getKidsItemCraftTags, isKidsCatalogItem, KIDS_FACTORY_CRAFT_TAGS } from "./kidsRoom";
+import { buildOpeningsBom, GLASS_SPEC_LABEL, OPENING_KIND_LABEL, PROFILE_SERIES_LABEL } from "./openings";
 import { isPoweredPetItemId, type PetHomeSettings } from "./petHome";
 import { PRESETS } from "./presets";
 import { factoryRequirements } from "./rules";
+import { computeSurfaceFinishBom } from "./surfaceBrush";
+import { tilingPlan } from "./tiling";
 import type { CatalogItem, Design, Floorplan, Household, Market, RfqSnapshot, RfqSnapshotLine, Room } from "./types";
 
 function resolveRfqFloorplan(d: Design): Floorplan | undefined {
@@ -138,7 +142,7 @@ function findRoomForLevel(d: Design, roomId: string | undefined, levelIndex: num
 export function formatFloorPackingMark(
   levelIndex: number | undefined,
   roomLabelCN: string,
-  prefix: "F" | "CAB",
+  prefix: "F" | "CAB" | "W",
   seqNo: number,
 ): string {
   const floor = rfqFloorCode(levelIndex);
@@ -456,8 +460,15 @@ export function buildRfqs(d: Design, opts: { replyUrl?: (no: string) => string |
     return { no, factory: factory.replace(" (sample)", ""), city, lines, requirements: req, leadDays: lead, text };
   });
   // Stage 3: Append custom cabinet factory RFQ when design has configured cabinets
-  const cabRfq = buildCabinetRfq(d, i + 1, opts);
-  if (cabRfq) out.push(cabRfq);
+  let nextIdx = i + 1;
+  const cabRfq = buildCabinetRfq(d, nextIdx, opts);
+  if (cabRfq) {
+    out.push(cabRfq);
+    nextIdx++;
+  }
+  // P1-6: Append Foshan direct material RFQ when surfaceFinishes / tiling / openings are configured
+  const matRfq = buildMaterialRfq(d, nextIdx, opts);
+  if (matRfq) out.push(matRfq);
   return out;
 }
 
@@ -736,6 +747,238 @@ export function buildCabinetRfq(d: Design, index: number, opts: { replyUrl?: (no
   ].join("\n");
 
   return { no, factory: CABINET_FACTORY_NAME, city, lines, requirements: req, leadDays: lead, text };
+}
+
+/**
+ * P1-6: 佛山硬装建材直采询价单（面材涂刷/鱼骨拼/人字拼损耗、佛山瓷砖铺贴、佛山断桥铝系统门窗/封阳台）。
+ * 仅在方案显式配置 surfaceFinishes / tiling / openings 时生成，不影响纯成品家具方案的既有 RFQ 数量。
+ */
+export function buildMaterialRfq(
+  d: Design,
+  index: number,
+  opts: { replyUrl?: (no: string) => string | null | undefined } = {},
+): Rfq | null {
+  const hasSurface = Boolean(
+    d.surfaceFinishes &&
+      (Object.keys(d.surfaceFinishes.walls ?? {}).length > 0 ||
+        Object.keys(d.surfaceFinishes.floors ?? {}).length > 0),
+  );
+  const hasTiling = Boolean(
+    d.tiling &&
+      (Object.keys(d.tiling.rooms ?? {}).length > 0 ||
+        Object.keys(d.tiling.walls ?? {}).length > 0),
+  );
+  const hasOpenings = Boolean(d.openings?.items?.length);
+  if (!hasSurface && !hasTiling && !hasOpenings) return null;
+
+  const m = findMarket(d.market)!;
+  const domestic = isDomesticMarket(m.code);
+  const baseFp = resolveRfqFloorplan(d);
+  const isMultiLevel = Boolean(d.levels?.enabled && d.levels.levels.length > 1);
+  const no = rfqNo(d.id, index);
+  const city = "佛山禅城/南海";
+  const lead = hasOpenings ? 18 : 10;
+  const lines: RfqLine[] = [];
+  const matReqNotes: string[] = [];
+
+  // 1. 单墙/单地面材质刷（含法式鱼骨拼 12% 损耗、经典人字拼 10% 损耗、木格栅/岩板/微水泥）
+  if (hasSurface && baseFp) {
+    const surfBom = computeSurfaceFinishBom(baseFp, d.surfaceFinishes);
+    for (const sLine of surfBom.lines) {
+      const spec = sLine.spec;
+      const pct = Math.round(sLine.wastagePct * 100);
+      const qty = Math.max(1, Math.ceil(sLine.grossAreaM2));
+      const extraSpecs: string[] = [
+        `净面积 ${sLine.netAreaM2}㎡ · 损耗 ${pct}% → 含损采买 ${sLine.grossAreaM2}㎡`,
+      ];
+      if (spec.pattern === "chevron_wood") {
+        extraSpecs.push(`法式鱼骨拼 45° 裁切（12% 损耗，较直拼多耗 ${sLine.extraWastageAreaM2}㎡）`);
+      } else if (spec.pattern === "herringbone_wood") {
+        extraSpecs.push(`经典人字拼 90° 裁切（10% 损耗，较直拼多耗 ${sLine.extraWastageAreaM2}㎡）`);
+      }
+      if (sLine.paintBuckets5L) {
+        extraSpecs.push(`两遍涂刷约需 5L 装 ${sLine.paintBuckets5L} 桶`);
+      }
+      const id = `MAT-SURF-${spec.id.toUpperCase().replace(/[^A-Z0-9_-]/g, "").slice(0, 22)}`;
+      const nameCN = `${spec.name["zh-Hans"]}${spec.brandCode ? `（${spec.brandCode}）` : ""}（按㎡直采）`;
+      const item: CatalogItem = {
+        id,
+        category: "material_surface",
+        shape: "rug",
+        name: {
+          en: spec.name.en,
+          "zh-Hans": nameCN,
+          "zh-Hant": spec.name["zh-Hant"],
+          ja: spec.name.ja,
+        },
+        styles: ["modern"],
+        w: 1,
+        d: 1,
+        h: 0.02,
+        color: spec.swatchHex,
+        material: spec.category === "floor_wood" ? "solid oak" : spec.category === "floor_tile" ? "sintered stone" : spec.name["zh-Hans"],
+        priceCny: spec.unitPriceCnyM2,
+        factory: MATERIAL_FACTORY_NAME,
+        city,
+        leadDays: 8,
+        cbm: Math.max(0.03, Math.round(sLine.grossAreaM2 * 0.02 * 100) / 100),
+        wallAligned: false,
+      };
+      lines.push({
+        item,
+        nameCN,
+        qty,
+        target: targetPrice(item),
+        extraSpecs,
+      });
+    }
+    if (surfBom.totalExtraFloorWastageCostCny > 0) {
+      matReqNotes.push(
+        `拼花地板损耗备料：本单含法式鱼骨拼（12% 损耗）或经典人字拼（10% 损耗），请按含损采买面积（多备约 ¥${surfBom.totalExtraFloorWastageCostCny.toLocaleString("en")} 余料）同色号同批次整单发运，避免后期补货色差。`,
+      );
+    }
+  }
+
+  // 2. 佛山瓷砖/石材铺贴 BOM（按箱直采，附美缝与瓷砖胶参考）
+  if (hasTiling && baseFp) {
+    const tPlan = tilingPlan({ fp: baseFp, settings: d.tiling });
+    for (const tLine of tPlan.bom.lines) {
+      const unitCnyPerM2 = tLine.material === "stone" ? 360 : tLine.material === "wood" ? 260 : 145;
+      const areaPerBox = tLine.boxes > 0 ? tLine.buyAreaM2 / tLine.boxes : 1.44;
+      const boxPriceCny = Math.max(80, Math.round((areaPerBox * unitCnyPerM2) / 5) * 5);
+      const nameCN = `${tLine.specCode} ${tLine.label["zh-Hans"]}（${tLine.tileW}×${tLine.tileH}mm · 按箱）`;
+      const extraSpecs: string[] = [
+        `净铺 ${tLine.netAreaM2}㎡ · 含损 ${tLine.wastagePct}% 采买 ${tLine.buyAreaM2}㎡（${tLine.boxes} 箱 / ${tLine.buyCount} 片）`,
+        `规格 ${tLine.tileW}×${tLine.tileH}mm · 铺法 ${tLine.pattern}`,
+      ];
+      if (tLine.offcutSaved > 0) {
+        extraSpecs.push(`余料套裁复用省 ${tLine.offcutSaved} 片`);
+      }
+      const item: CatalogItem = {
+        id: `MAT-TILE-${tLine.specCode}`,
+        category: "material_tile",
+        shape: "rug",
+        name: {
+          en: `${tLine.specCode} ${tLine.label.en}`,
+          "zh-Hans": nameCN,
+          "zh-Hant": `${tLine.specCode} ${tLine.label["zh-Hant"]}`,
+          ja: `${tLine.specCode} ${tLine.label.ja}`,
+        },
+        styles: ["modern"],
+        w: tLine.tileW / 1000,
+        d: tLine.tileH / 1000,
+        h: 0.012,
+        color: tLine.color,
+        material: "sintered stone",
+        priceCny: boxPriceCny,
+        factory: MATERIAL_FACTORY_NAME,
+        city,
+        leadDays: 10,
+        cbm: Math.max(0.04, Math.round((tLine.cbm / Math.max(1, tLine.boxes)) * 100) / 100),
+        wallAligned: false,
+      };
+      lines.push({
+        item,
+        nameCN,
+        qty: Math.max(1, tLine.boxes),
+        target: targetPrice(item),
+        extraSpecs,
+      });
+    }
+    if (tPlan.bom.lines.length > 0) {
+      matReqNotes.push(
+        `瓷砖同色号同尺码锁批：共 ${tPlan.bom.totalBoxes} 箱（含损 ${tPlan.bom.totalBuyAreaM2}㎡，总重约 ${tPlan.bom.totalWeightKg}kg），须标注同一窑炉色号（Tone）与工作尺寸（Caliber），随单可配防霉美缝 ${tPlan.bom.totalGroutTubes} 支与强力瓷砖胶 ${tPlan.bom.totalAdhesiveBags} 袋。`,
+      );
+    }
+  }
+
+  // 3. 佛山断桥铝系统门窗 / 封阳台（含防低价增项条款）
+  if (hasOpenings) {
+    const oBom = buildOpeningsBom(d.openings, d.market);
+    oBom.items.forEach((ob, idx) => {
+      const cfg = ob.config;
+      const lvlIdx = cfg.villaLevelIndex ?? 0;
+      const floorCode = isMultiLevel ? rfqFloorCode(lvlIdx) : undefined;
+      const roomCN = compactRoomLabelCN(findRoomForLevel(d, cfg.roomId, lvlIdx, baseFp));
+      const packingMark = isMultiLevel ? formatFloorPackingMark(lvlIdx, roomCN, "W", idx + 1) : undefined;
+      const kindCN = OPENING_KIND_LABEL[cfg.kind]["zh-Hans"];
+      const profileCN = PROFILE_SERIES_LABEL[cfg.profile]["zh-Hans"];
+      const glassCN = GLASS_SPEC_LABEL[cfg.glass]["zh-Hans"];
+      const nameCN = cfg.name ? `${kindCN} · ${cfg.name}` : `${kindCN}（${cfg.widthMm}×${cfg.heightMm}mm）`;
+      const extraSpecs: string[] = [
+        `${profileCN} · ${glassCN}`,
+        `计费面积 ${ob.billedAreaM2}㎡（玻璃净面积 ${ob.glassAreaM2}㎡）`,
+        `开启扇 ${cfg.openingSashes} 扇${cfg.hasScreenMesh ? " + 304金刚网纱窗" : ""}${cfg.cornerPosts > 0 ? ` + 转角立柱 ${cfg.cornerPosts} 根` : ""}`,
+      ];
+      if (ob.craneRequired) extraSpecs.push(`高楼层（${cfg.floorLevel}F）超大玻璃须高空吊装`);
+      if (cfg.removeOldWindow) extraSpecs.push("含旧窗拆除与垃圾清运");
+      const item: CatalogItem = {
+        id: `MAT-OPEN-${cfg.id.toUpperCase().replace(/[^A-Z0-9_-]/g, "").slice(0, 18) || String(idx + 1).padStart(2, "0")}`,
+        category: "material_opening",
+        shape: "shelf",
+        name: {
+          en: `${OPENING_KIND_LABEL[cfg.kind].en} ${cfg.widthMm}x${cfg.heightMm}mm`,
+          "zh-Hans": nameCN,
+          "zh-Hant": `${OPENING_KIND_LABEL[cfg.kind]["zh-Hant"]}（${cfg.widthMm}×${cfg.heightMm}mm）`,
+          ja: `${OPENING_KIND_LABEL[cfg.kind].ja} ${cfg.widthMm}×${cfg.heightMm}mm`,
+        },
+        styles: ["modern"],
+        w: cfg.widthMm / 1000,
+        d: 0.12,
+        h: cfg.heightMm / 1000,
+        color: cfg.frameColor,
+        material: "aluminum glass",
+        priceCny: ob.totalCny,
+        factory: MATERIAL_FACTORY_NAME,
+        city,
+        leadDays: 18,
+        cbm: Math.max(0.15, Math.round(ob.grossAreaM2 * 0.14 * 100) / 100),
+        wallAligned: true,
+      };
+      lines.push({
+        item,
+        nameCN,
+        qty: 1,
+        target: targetPrice(item),
+        ...(isMultiLevel ? { levelIndex: lvlIdx, floorCode, packingMark, packingMarks: [packingMark!] } : {}),
+        extraSpecs,
+      });
+    });
+    matReqNotes.push(
+      `系统门窗防隐性增项报价：共 ${oBom.totalOpenings} 樘（计费面积 ${oBom.totalBilledAreaM2}㎡ / 开启扇 ${oBom.totalOpeningSashes} 扇 / 转角立柱 ${oBom.totalCornerPosts} 根），报价须一口价写明是否包含开启扇五金、304 金刚网纱扇、转角加强立柱、耐候密封胶、拆旧清运与高空吊装费，严禁复尺后翻倍加项。`,
+    );
+  }
+
+  if (!lines.length) return null;
+
+  const req = [
+    ...matReqNotes,
+    domestic
+      ? `国内直发与防破损打包：瓷砖/岩板/玻璃门窗须采用加厚防撞木架 + 护角托盘发货，国内专线物流送货至楼下/入户并明确破损补发责任（运输破损率 >1% 免费补发）。`
+      : `出口防碎木箱包装：瓷砖/岩板/门窗玻璃须使用 ISPM-15 免熏蒸夹板木箱（带 IPPC 标识）+ 高密度珍珠棉防震缓冲，提供毛重/体积装箱单及易碎险建议，送至佛山/广州集货仓。`,
+    `交期与验货：请确认 ${lead} 天内备齐同批次货品并发送色号/检验实拍照片确认后发货。`,
+    ...(opts.replyUrl?.(no) ? [`在线回价：请打开 ${opts.replyUrl(no)} 逐项填写单价和条件（也可以直接回复微信）。`] : []),
+  ];
+
+  const rows = lines.map(
+    (l, k) =>
+      `${k + 1} | ${l.item.id} | ${l.nameCN} | ${Math.round(l.item.w * 100)}×${Math.round(l.item.d * 100)}×${Math.round(l.item.h * 100)} | ${l.qty} | ${l.target} | ${(l.extraSpecs ?? []).join("；")}`,
+  );
+  const text = [
+    `【佛山硬装建材直采询价单】${no}`,
+    `致：${MATERIAL_FACTORY_NAME}（${city}）`,
+    `项目：${domestic ? "国内" : "海外"}业主硬装主材/门窗/铺贴工厂直采，目的地 ${CN_NAME[m.code] ?? m.code}，共 ${lines.length} 项建材明细`,
+    "",
+    "序号 | 型号 | 品名 | 规格(cm) | 采买数量 | 目标单价(元) | 损耗与工艺说明",
+    ...rows,
+    "",
+    "建材直采与防坑要求：",
+    ...req.map((r, k) => `${k + 1}. ${r}`),
+    "",
+    "（本询价单由看山家装硬装算料引擎生成；含损面积与参考单价为示意估算，以工厂同批次现货及正式复尺报价为准。）",
+  ].join("\n");
+
+  return { no, factory: MATERIAL_FACTORY_NAME, city, lines, requirements: req, leadDays: lead, text };
 }
 
 const WOOD_RE = /oak|walnut|pine|beech|ash|wood/i;
