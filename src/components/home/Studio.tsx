@@ -22,6 +22,8 @@ import type { StyleThemeId } from "@/lib/home/themes/types";
 import { buildCabinetBom, CABINET_KIND_LABEL, collectCabinetMepPoints } from "@/lib/home/cabinet";
 import { roomInterior } from "@/lib/home/geometry";
 import { detectMepCrossings } from "@/lib/home/mep/crossings";
+import { detectMepFurnitureConflicts } from "@/lib/home/mep/conflicts";
+import { buildMepInspectorSpec, type PowerConduitStyle } from "@/lib/home/mep/parallelRouting";
 import { FinishControls, FloorplanImport, UtilityEditor, WallReview } from "./PlanTools";
 import type { MepSubTab } from "./ElectricalPanel";
 import { DEFAULT_MEP_VISIBLE, type MepVisibleSystems } from "./MepOverlay3D";
@@ -1413,6 +1415,11 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
     setVisitedTabs((prev) => (prev.has(next) ? prev : new Set(prev).add(next)));
   }, []);
   const [xray, setXray] = useState(false);
+  const [mepRawXray, setMepRawXray] = useState(true);
+  const [mepPowerStyle, setMepPowerStyle] = useState<PowerConduitStyle>("red");
+  const [mepShowHeightRuler, setMepShowHeightRuler] = useState(false);
+  const [selectedMepPointId, setSelectedMepPointId] = useState<string | null>(null);
+  const [focusEditMepPointId, setFocusEditMepPointId] = useState<string | null>(null);
   const [mepVisibleSystems, setMepVisibleSystems] = useState<MepVisibleSystems>(DEFAULT_MEP_VISIBLE);
   const [highlightedCircuitId, setHighlightedCircuitId] = useState<string | null>(null);
   const [highlightedRunId, setHighlightedRunId] = useState<string | null>(null);
@@ -2745,6 +2752,30 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
     });
   }, [mepFloorplan, dMarket, syncedElectric, activeLevelPlacements, activeLevelCabinets, effectiveCeilingWall, st?.design.household, catalog]);
   const mepPlans = useMemo(() => (elecPlan && plumbPlan ? { electrical: elecPlan, plumbing: plumbPlan, heating: heatPlan, hvac: hvacPlan } : null), [elecPlan, plumbPlan, heatPlan, hvacPlan]);
+  const mepStudioConflicts = useMemo(() => {
+    if (!mepFloorplan || !elecPlan || !plumbPlan) return [];
+    return detectMepFurnitureConflicts(
+      mepFloorplan,
+      activeLevelPlacements,
+      activeLevelCabinets,
+      elecPlan,
+      plumbPlan,
+      (id) => catalog.get(id),
+    );
+  }, [mepFloorplan, activeLevelPlacements, activeLevelCabinets, elecPlan, plumbPlan, catalog]);
+  const mepInspectorSpec = useMemo(() => {
+    if (!elecPlan || !plumbPlan) return null;
+    return buildMepInspectorSpec({
+      electrical: elecPlan,
+      plumbing: plumbPlan,
+      conflicts: mepStudioConflicts,
+      highlightedCircuitId,
+      highlightedRunId,
+      selectedPointId: selectedMepPointId,
+      powerStyle: mepPowerStyle,
+      lang,
+    });
+  }, [elecPlan, plumbPlan, mepStudioConflicts, highlightedCircuitId, highlightedRunId, selectedMepPointId, mepPowerStyle, lang]);
   const kidsCandidateRooms = useMemo(() => listKidsCandidateRooms(activeFloorplan ?? readyPlan), [activeFloorplan, readyPlan]);
   const effectiveKidsSettings = useMemo<KidsRoomSettings>(() => {
     const fp = activeFloorplan ?? readyPlan;
@@ -5036,6 +5067,8 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
                   electricPreviewPatch={electricPreviewPatch}
                   onPreviewElectric={setElectricPreviewPatch}
                   onFocusPoint={(pt) => focusCamera(pt)}
+                  focusEditPointId={focusEditMepPointId}
+                  onClearFocusEditPoint={() => setFocusEditMepPointId(null)}
                 />
               </div>
             ) : <div className="soft-card"><p className="muted small">{t("awaitingStage")}</p></div>
@@ -6287,21 +6320,33 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
               </nav>
             )}
 
-            {/* Interactive X-Ray Legend + Transparent Craft Reason & 1-Click Switcher */}
+            {/* Interactive Kujiale-Grade X-Ray Control Bar + Craft Switcher */}
             {(viewport === "design" || viewport === "plan") && readyPlan && effectiveXray && (
               <div className="xray-hud-stack">
-                <div className={`xray-legend${demo.active && (demoAnim === "mep_circuits" || demoAgentXray) ? " demo-spotlight" : ""}`} role="toolbar" aria-label={t("mepXray")}>
+                <div
+                  className={`xray-legend${demo.active && (demoAnim === "mep_circuits" || demoAgentXray) ? " demo-spotlight" : ""}`}
+                  role="toolbar"
+                  aria-label={t("mepXray")}
+                  data-testid="mep-xray-toolbar"
+                >
                   {([
-                    ["power", CLASS_COLOUR.lighting, t("mepPower")],
-                    ["data", CLASS_COLOUR.data, t("mepData")],
-                    ["cold", "#2563EB", t("mepCold")],
-                    ["hot", "#EF4444", t("mepHot")],
-                    ["drain", "#64748B", t("mepDrain")],
-                    ...(heatPlan?.enabled ? [["heating", "#EA580C", t("mepHeating")] as const] : []),
+                    [
+                      "power",
+                      mepPowerStyle === "yellow" ? "#EAB308" : "#DC2626",
+                      lang === "en"
+                        ? mepPowerStyle === "yellow" ? "Power Yellow" : "Power Red"
+                        : mepPowerStyle === "yellow" ? "强电黄管" : "强电红管",
+                    ],
+                    ["data", "#2563EB", lang === "en" ? "Data Blue" : "弱电蓝管"],
+                    ["cold", "#0EA5E9", lang === "en" ? "Cold PPR" : "冷水 PPR"],
+                    ["hot", "#EF4444", lang === "en" ? "Hot PPR" : "热水 PPR"],
+                    ["drain", "#64748B", lang === "en" ? "PVC Drain" : "PVC 排水"],
+                    ...(heatPlan?.enabled ? [["heating", "#EA580C", lang === "en" ? "UFH" : "地暖"] as const] : []),
                   ] as const).map(([key, col, label]) => (
                     <button
                       key={key}
                       type="button"
+                      data-testid={`mep-layer-${key}`}
                       className={`xray-legend-pill${mepVisibleSystems[key] ? " on" : ""}`}
                       aria-pressed={mepVisibleSystems[key]}
                       onClick={() => setMepVisibleSystems((prev) => ({ ...prev, [key]: !prev[key] }))}
@@ -6309,13 +6354,47 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
                       <i style={{ background: col }} />{label}
                     </button>
                   ))}
-                  {(highlightedCircuitId || highlightedRunId) && (
+                  <button
+                    type="button"
+                    data-testid="mep-power-style-toggle"
+                    className="xray-legend-pill xray-style-chip"
+                    title={lang === "en" ? "Switch Strong Power Conduit Red / Yellow" : "切换强电管红/黄国标色"}
+                    onClick={() => setMepPowerStyle((prev) => (prev === "red" ? "yellow" : "red"))}
+                  >
+                    <i style={{ background: mepPowerStyle === "red" ? "#EAB308" : "#DC2626" }} />
+                    {lang === "en" ? (mepPowerStyle === "red" ? "Yellow" : "Red") : mepPowerStyle === "red" ? "切黄管" : "切红管"}
+                  </button>
+                  <span className="xray-legend-sep" aria-hidden="true" />
+                  <button
+                    type="button"
+                    data-testid="mep-toggle-raw-xray"
+                    className={`xray-legend-pill xray-mode-pill${mepRawXray ? " on" : ""}`}
+                    aria-pressed={mepRawXray}
+                    onClick={() => setMepRawXray((prev) => !prev)}
+                  >
+                    {lang === "en" ? "Raw X-Ray" : "毛坯 X 光"}
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="mep-toggle-height-ruler"
+                    className={`xray-legend-pill xray-mode-pill${mepShowHeightRuler ? " on" : ""}`}
+                    aria-pressed={mepShowHeightRuler}
+                    onClick={() => setMepShowHeightRuler((prev) => !prev)}
+                  >
+                    {lang === "en" ? "Height Ruler" : "高度标尺"}
+                  </button>
+                  {(highlightedCircuitId || highlightedRunId || selectedMepPointId) && (
                     <button
                       type="button"
-                      className="xray-legend-pill on"
-                      onClick={() => { setHighlightedCircuitId(null); setHighlightedRunId(null); }}
+                      data-testid="mep-reset-isolation"
+                      className="xray-legend-pill xray-reset-pill on"
+                      onClick={() => {
+                        setHighlightedCircuitId(null);
+                        setHighlightedRunId(null);
+                        setSelectedMepPointId(null);
+                      }}
                     >
-                      ✕ {highlightedCircuitId ?? highlightedRunId}
+                      ✕ {lang === "en" ? "Reset All" : "重置全部显示"}
                     </button>
                   )}
                 </div>
@@ -6353,6 +6432,98 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
                   </div>
                 )}
               </div>
+            )}
+
+            {/* Item #166: 3D Circuit / Run / Point Engineering Spec Floating Inspector Card */}
+            {(viewport === "design" || viewport === "plan") && readyPlan && effectiveXray && mepInspectorSpec && (
+              <aside className="mep-spec-card" data-testid="mep-spec-card" aria-label={lang === "en" ? "MEP Circuit Specification" : "水电回路规格卡"}>
+                <div className="mep-spec-head">
+                  <span className="mep-spec-badge" style={{ background: mepInspectorSpec.color }}>
+                    {mepInspectorSpec.badge}
+                  </span>
+                  <strong className="mep-spec-title">{mepInspectorSpec.title}</strong>
+                  <button
+                    type="button"
+                    className="mep-spec-close"
+                    aria-label={lang === "en" ? "Reset isolation" : "重置全部显示"}
+                    onClick={() => {
+                      setHighlightedCircuitId(null);
+                      setHighlightedRunId(null);
+                      setSelectedMepPointId(null);
+                    }}
+                  >
+                    ✕
+                  </button>
+                </div>
+                <p className="mep-spec-line">{mepInspectorSpec.specLine}</p>
+                <div className="mep-spec-metrics">
+                  {mepInspectorSpec.lengthM !== undefined && (
+                    <span>{lang === "en" ? `Length ${mepInspectorSpec.lengthM}m` : `管长 ${mepInspectorSpec.lengthM}m`}</span>
+                  )}
+                  {mepInspectorSpec.heightMm !== undefined && (
+                    <span>{lang === "en" ? `Height ${mepInspectorSpec.heightMm}mm` : `离地 H=${mepInspectorSpec.heightMm}mm`}</span>
+                  )}
+                  {mepInspectorSpec.pointCount !== undefined && (
+                    <span>{lang === "en" ? `${mepInspectorSpec.pointCount} pts` : `${mepInspectorSpec.pointCount} 个点位`}</span>
+                  )}
+                  <span className={mepInspectorSpec.blockedBy ? "mep-spec-warn" : "mep-spec-ok"}>
+                    {mepInspectorSpec.blockedBy
+                      ? lang === "en"
+                        ? `⚠ Blocked by ${mepInspectorSpec.blockedBy}`
+                        : `⚠ 被${mepInspectorSpec.blockedBy}遮挡`
+                      : lang === "en"
+                        ? "✓ Clear of furniture"
+                        : "✓ 无家具/柜体遮挡"}
+                  </span>
+                </div>
+                <div className="mep-spec-actions">
+                  {mepInspectorSpec.editablePointId && (
+                    <button
+                      type="button"
+                      data-testid="mep-spec-edit-point"
+                      className="mep-spec-btn primary"
+                      onClick={() => {
+                        setHomeSub("electrical");
+                        setMepTab("electric");
+                        openTool("home");
+                        setFocusEditMepPointId(mepInspectorSpec.editablePointId!);
+                        if (mepInspectorSpec.focusPos) {
+                          focusCamera({
+                            x: mepInspectorSpec.focusPos.x,
+                            y: mepInspectorSpec.focusPos.y,
+                            z: mepInspectorSpec.focusPos.z,
+                            distance: 3.4,
+                            label: mepInspectorSpec.title,
+                            color: mepInspectorSpec.color,
+                          });
+                        }
+                      }}
+                    >
+                      {lang === "en" ? "Adjust Height / Edit" : "调高度 / 编辑点位"}
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    data-testid="mep-spec-ruler-btn"
+                    className={`mep-spec-btn${mepShowHeightRuler ? " active" : ""}`}
+                    onClick={() => setMepShowHeightRuler((prev) => !prev)}
+                  >
+                    {lang === "en" ? "Height Ruler" : "高度标尺"}
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="mep-spec-reset"
+                    className="mep-spec-btn"
+                    onClick={() => {
+                      setHighlightedCircuitId(null);
+                      setHighlightedRunId(null);
+                      setSelectedMepPointId(null);
+                    }}
+                  >
+                    {lang === "en" ? "Show All" : "重置全部显示"}
+                  </button>
+                </div>
+              </aside>
             )}
 
             {/* Construction Command 3D Stage Link HUD Pill */}
@@ -6663,13 +6834,25 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
                     units={units}
                     focusRooms={scoped}
                     xray={effectiveXray && (viewport === "design" || viewport === "plan")}
+                    mepRawXray={mepRawXray}
+                    mepPowerStyle={mepPowerStyle}
+                    mepShowHeightRuler={mepShowHeightRuler}
+                    mepHeightRulerTargets={mepInspectorSpec?.rulerTargets}
+                    selectedMepPointId={selectedMepPointId}
                     showHvacOverlay={showHvacOverlay && (viewport === "design" || viewport === "plan")}
                     mep={mepPlans}
                     mepVisibleSystems={mepVisibleSystems}
                     highlightedCircuitId={highlightedCircuitId}
                     highlightedRunId={highlightedRunId}
-                    onSelectCircuit={(id) => { setHighlightedCircuitId(id); if (id) setHighlightedRunId(null); }}
-                    onSelectRun={(id) => { setHighlightedRunId(id); if (id) setHighlightedCircuitId(null); }}
+                    onSelectCircuit={(id) => { setHighlightedCircuitId(id); if (id) { setHighlightedRunId(null); setSelectedMepPointId(null); } }}
+                    onSelectRun={(id) => { setHighlightedRunId(id); if (id) { setHighlightedCircuitId(null); setSelectedMepPointId(null); } }}
+                    onSelectMepPoint={(ptId, circuitId) => {
+                      setSelectedMepPointId(ptId);
+                      if (circuitId) {
+                        setHighlightedCircuitId(circuitId);
+                        setHighlightedRunId(null);
+                      }
+                    }}
                     ceilingH={syncedCeilingH}
                     fengshui={fengshuiReport}
                     showFengshuiOverlay={showFengshuiOverlay && (viewport === "design" || viewport === "plan")}

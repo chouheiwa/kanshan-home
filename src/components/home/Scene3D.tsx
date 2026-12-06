@@ -37,6 +37,7 @@ import {
 } from "./MepOverlay3D";
 import type { HvacPlan } from "@/lib/home/hvac/types";
 import { detectMepFurnitureConflicts } from "@/lib/home/mep/conflicts";
+import type { HeightRulerTarget, PowerConduitStyle } from "@/lib/home/mep/parallelRouting";
 import {
   GuardrailMeshes,
   OpeningsLevelsMeshes,
@@ -161,8 +162,18 @@ type Props = {
   mepVisibleSystems?: MepVisibleSystems;
   highlightedCircuitId?: string | null;
   highlightedRunId?: string | null;
+  selectedMepPointId?: string | null;
   onSelectCircuit?: (circuitId: string | null) => void;
   onSelectRun?: (runId: string | null) => void;
+  onSelectMepPoint?: (pointId: string | null, circuitId?: string | null) => void;
+  /** Item #166: Raw-shell X-Ray stage mode (hides/ghosts furniture to 0.08, translucent concrete walls 0.28 + architectural grid floor). */
+  mepRawXray?: boolean;
+  /** Item #166: Strong-power PVC conduit color style ("red" | "yellow"). */
+  mepPowerStyle?: PowerConduitStyle;
+  /** Item #166: Show 3D vertical laser height dimension rulers. */
+  mepShowHeightRuler?: boolean;
+  /** Item #166: Active height ruler targets for isolated circuit/point. */
+  mepHeightRulerTargets?: HeightRulerTarget[];
   ceilingH?: number; // 实际层高（米），缺省 WALL_H (2.6m)
   fengshui?: FengshuiReport | null; // 格局风水确定性报告
   showFengshuiOverlay?: boolean; // 2D/3D 冲线与明财位叠层开关
@@ -475,7 +486,7 @@ function Scene3DInner(props: Props) {
         props.onSelectPlacement?.(null);
       }}
     >
-      <DemandSync trigger={[fp, placements, finishes, props.tiling, props.cabinets, props.cabinetDoorsOpen, props.ceilingWall, props.lighting, props.openings, props.levels, props.renovation, props.customAssets, props.selection, props.north, top, props.cutaway, props.highlight, props.xray, props.showHvacOverlay, props.mep, props.mepVisibleSystems, props.highlightedCircuitId, props.highlightedRunId, wallH, props.focusRooms, panoramaRoom, isWalk, props.photoCaptureMode, props.walkSpawnRequest, orbiting, dragging, viewMode, activeLevelIndex, props.demoActive, props.demoStepKey, props.demoAnimation, props.fengshui, props.showFengshuiOverlay, props.activeFengshuiFindingId, props.showWifiHeatmap, props.cameraFocus, props.selectedPlacementId, props.furnitureFit, props.kidsRoomVisual, props.showWholeHomeSafetyBeacons, props.activeWholeHomeSafetyId, props.showAirQualityOverlay, props.airQualitySummary, props.activeAirRoomId, props.buildAnimSeq, props.buildAnimSkipSeq]} />
+      <DemandSync trigger={[fp, placements, finishes, props.tiling, props.cabinets, props.cabinetDoorsOpen, props.ceilingWall, props.lighting, props.openings, props.levels, props.renovation, props.customAssets, props.selection, props.north, top, props.cutaway, props.highlight, props.xray, props.mepRawXray, props.mepPowerStyle, props.mepShowHeightRuler, props.selectedMepPointId, props.showHvacOverlay, props.mep, props.mepVisibleSystems, props.highlightedCircuitId, props.highlightedRunId, wallH, props.focusRooms, panoramaRoom, isWalk, props.photoCaptureMode, props.walkSpawnRequest, orbiting, dragging, viewMode, activeLevelIndex, props.demoActive, props.demoStepKey, props.demoAnimation, props.fengshui, props.showFengshuiOverlay, props.activeFengshuiFindingId, props.showWifiHeatmap, props.cameraFocus, props.selectedPlacementId, props.furnitureFit, props.kidsRoomVisual, props.showWholeHomeSafetyBeacons, props.activeWholeHomeSafetyId, props.showAirQualityOverlay, props.airQualitySummary, props.activeAirRoomId, props.buildAnimSeq, props.buildAnimSkipSeq]} />
       <FloorplanBuildDriver
         buildAnimRef={buildAnimRef}
         buildAnimSeq={props.buildAnimSeq ?? 0}
@@ -494,9 +505,11 @@ function Scene3DInner(props: Props) {
         levelOffsetY={activeRendered.offsetY}
         wallH={activeRendered.wallH}
       />
-      <color attach="background" args={[skyPalette.backgroundHex]} />
+      <color attach="background" args={[props.xray && !eye && (props.mepRawXray ?? true) ? "#E8EDF3" : skyPalette.backgroundHex]} />
       {/* Stage 9: Outdoor Horizon & Sky Environment Dome driven by LightingSettings hour/mood */}
-      <OutdoorSkyDome center={[cx, 0, cz]} radius={Math.max(54, effectiveSpan * 4.8)} palette={skyPalette} />
+      {!(props.xray && !eye && (props.mepRawXray ?? true)) && (
+        <OutdoorSkyDome center={[cx, 0, cz]} radius={Math.max(54, effectiveSpan * 4.8)} palette={skyPalette} />
+      )}
       <Environment files="/hdri/lebombo_1k.hdr" environmentIntensity={skyPalette.envIntensity} />
       <LightingRig
         floorplan={activeRendered.fp}
@@ -524,11 +537,12 @@ function Scene3DInner(props: Props) {
         }}
       >
         <planeGeometry args={[effectiveSpan * 5, effectiveSpan * 5]} />
-        <meshStandardMaterial color={skyPalette.groundHex} roughness={0.95} />
+        <meshStandardMaterial color={props.xray && !eye && (props.mepRawXray ?? true) ? "#DCE3EC" : skyPalette.groundHex} roughness={0.95} />
       </mesh>
       {/* Kujiale-Grade 3D X-Ray MEP Overlay (active floor conduits/pipes + multi-level inter-floor vertical risers) */}
       {props.xray && !eye && props.mep && (
         <MepOverlay3D
+          floorplan={activeRendered.fp}
           electrical={props.mep.electrical}
           plumbing={props.mep.plumbing}
           heating={props.mep.heating}
@@ -541,9 +555,14 @@ function Scene3DInner(props: Props) {
           visibleSystems={props.mepVisibleSystems ?? DEFAULT_MEP_VISIBLE}
           highlightedCircuitId={props.highlightedCircuitId}
           highlightedRunId={props.highlightedRunId}
+          selectedPointId={props.selectedMepPointId}
           onSelectCircuit={props.onSelectCircuit}
           onSelectRun={props.onSelectRun}
+          onSelectPoint={props.onSelectMepPoint}
           conflicts={mepConflicts}
+          powerConduitStyle={props.mepPowerStyle ?? "red"}
+          showHeightRuler={Boolean(props.mepShowHeightRuler)}
+          heightRulerTargets={props.mepHeightRulerTargets}
         />
       )}
 
@@ -611,8 +630,11 @@ function Scene3DInner(props: Props) {
         />
       )}
 
-      {/* Multi-Level 3D Orchestrator: Single / Stacked / Exploded Floors + X-Ray Ghosting */}
-      <MepGhostContext.Provider value={{ xrayGhost: Boolean(props.xray && !eye), ghostOpacity: 0.18 }}>
+      {/* Multi-Level 3D Orchestrator: Single / Stacked / Exploded Floors + Raw/Standard X-Ray Ghosting */}
+      {(() => {
+        const rawXrayActive = Boolean(props.xray && !eye && (props.mepRawXray ?? true));
+        return (
+      <MepGhostContext.Provider value={{ xrayGhost: Boolean(props.xray && !eye), rawXrayMode: rawXrayActive, ghostOpacity: rawXrayActive ? 0.08 : 0.18 }}>
         {renderedLevels.map((rl) => {
           const showFloorLabels = !eye && (!isMultiLevel || rl.isActive || viewMode === "single");
           const isPrimaryDecorFloor = isMultiLevel ? rl.isActive : true;
@@ -645,6 +667,7 @@ function Scene3DInner(props: Props) {
                   cutouts={rl.cutouts}
                   isUpperFloor={rl.isUpperFloor}
                   slabThicknessM={rl.slabThicknessM}
+                  rawXray={rawXrayActive}
                 />
               ))}
               <DemoWallRiseGroup
@@ -658,6 +681,7 @@ function Scene3DInner(props: Props) {
                   cutaway={!!props.cutaway && !eye && !top}
                   panorama={!!eye}
                   xray={!!props.xray && !eye}
+                  rawXray={rawXrayActive}
                   wallH={rl.wallH}
                   center={{ x: cx, z: cz }}
                   finishes={finishes}
@@ -671,7 +695,12 @@ function Scene3DInner(props: Props) {
                   buildAnimRef={buildAnimRef}
                 />
               </DemoWallRiseGroup>
-              <XrayGhostWrapper active={Boolean(props.xray && !eye)} opacity={0.18}>
+              {/* Furniture & soft decor: cleanly hidden in Raw X-Ray mode (0-delay instant restore on exit) */}
+              <group visible={!rawXrayActive}>
+              <XrayGhostWrapper
+                active={Boolean(props.xray && !eye && !rawXrayActive)}
+                opacity={0.18}
+              >
                 {rl.placements.map((p) => {
                   const it = props.catalog.get(p.itemId);
                   const isSel = props.selection?.kind === "furniture" && props.selection.uid === p.uid;
@@ -683,15 +712,15 @@ function Scene3DInner(props: Props) {
                       item={it}
                       lang={props.lang}
                       currency={props.currency}
-                      highlight={!eye && (props.highlight === p.uid || isSel || isSized)}
-                      selected={isSel || isSized}
-                      hideLabel={Boolean(isSized && props.furnitureFit && !eye)}
+                      highlight={!eye && !rawXrayActive && (props.highlight === p.uid || isSel || isSized)}
+                      selected={!rawXrayActive && (isSel || isSized)}
+                      hideLabel={rawXrayActive || Boolean(isSized && props.furnitureFit && !eye)}
                       still={!!eye}
                       labels={labels}
-                      onMove={eye ? undefined : props.onMove}
-                      onMoveBlocked={eye ? undefined : props.onMoveBlocked}
+                      onMove={eye || rawXrayActive ? undefined : props.onMove}
+                      onMoveBlocked={eye || rawXrayActive ? undefined : props.onMoveBlocked}
                       resolveDrag={
-                        !eye && props.onMove
+                        !eye && !rawXrayActive && props.onMove
                           ? (nx: number, nz: number) =>
                               resolveMovedPlacement(rl.fp, rl.placements, p, nx, nz, {
                                 ...(rl.cabinets?.items?.length ? { cabinets: rl.cabinets } : {}),
@@ -699,8 +728,8 @@ function Scene3DInner(props: Props) {
                               })
                           : undefined
                       }
-                      onSelect={selectable ? () => props.onSelect?.({ kind: "furniture", uid: p.uid }) : undefined}
-                      onPick={props.onSelectPlacement ? () => props.onSelectPlacement?.(p.uid) : undefined}
+                      onSelect={selectable && !rawXrayActive ? () => props.onSelect?.({ kind: "furniture", uid: p.uid }) : undefined}
+                      onPick={props.onSelectPlacement && !rawXrayActive ? () => props.onSelectPlacement?.(p.uid) : undefined}
                       setDragging={setDragging}
                       units={props.units ?? "metric"}
                       levelOffsetY={rl.offsetY}
@@ -711,7 +740,7 @@ function Scene3DInner(props: Props) {
                   ) : null;
                 })}
                 {/* Magazine Showroom Details: Framed minimalist wall art behind smooth wall-backed sofas/beds & dining pendants in 720° */}
-                {!top && !props.cutaway && (
+                {!top && !props.cutaway && !rawXrayActive && (
                   <ShowroomWallArt
                     fp={rl.fp}
                     placements={rl.placements}
@@ -727,10 +756,18 @@ function Scene3DInner(props: Props) {
                     wallH={rl.wallH}
                   />
                 )}
+              </XrayGhostWrapper>
+              </group>
+              {/* Custom Cabinets: subtle translucent 0.16 outline in Raw X-Ray so owner spots cabinet-blocked sockets */}
+              <XrayGhostWrapper
+                active={Boolean(props.xray && !eye)}
+                opacity={rawXrayActive ? 0.16 : 0.18}
+                disableRaycast={rawXrayActive}
+              >
                 {/* Stage 9: Raycast selection wrapper around CabinetMeshes (zero modification to CabinetMeshes.tsx!) */}
                 <group
                   onClick={(e) => {
-                    if (!selectable) return;
+                    if (!selectable || rawXrayActive) return;
                     let obj: THREE.Object3D | null = e.object;
                     while (obj) {
                       if (obj.name.startsWith("custom-cabinet-")) {
@@ -756,7 +793,7 @@ function Scene3DInner(props: Props) {
                         : rl.cabinets
                     }
                     floorplan={rl.fp}
-                    highlightId={selectedCabinetId}
+                    highlightId={rawXrayActive ? null : selectedCabinetId}
                     doorsOpen={props.cabinetDoorsOpen}
                     arrivalMap={effectiveArrivalMap}
                     settleSeq={props.placementSettleSeq ?? 0}
@@ -806,7 +843,7 @@ function Scene3DInner(props: Props) {
                 })()}
               </XrayGhostWrapper>
               {/* 家具卖场尺码模拟器：选中家具的 Sims 式净距 / 匹配度叠层（不参与拾取） */}
-              {props.furnitureFit && !eye && rl.placements.some((q) => q.uid === props.furnitureFit!.placement.uid) && (
+              {props.furnitureFit && !eye && !rawXrayActive && rl.placements.some((q) => q.uid === props.furnitureFit!.placement.uid) && (
                 <FurnitureFitOverlay3D placement={props.furnitureFit.placement} report={props.furnitureFit.report} labels={labels} top={!!top} />
               )}
               {isPrimaryDecorFloor && (
@@ -822,7 +859,7 @@ function Scene3DInner(props: Props) {
         })}
 
         {/* Parametric Openings + Architectural Exterior Shell (ghosted in X-Ray so multi-floor MEP risers stay crisp) */}
-        <XrayGhostWrapper active={Boolean(props.xray && !eye)} opacity={0.18}>
+        <XrayGhostWrapper active={Boolean(props.xray && !eye)} opacity={rawXrayActive ? 0.12 : 0.18} disableRaycast={rawXrayActive}>
           <OpeningsLevelsMeshes
             openings={props.openings}
             levels={props.levels}
@@ -832,6 +869,8 @@ function Scene3DInner(props: Props) {
           />
         </XrayGhostWrapper>
       </MepGhostContext.Provider>
+        );
+      })()}
       <EffectComposer multisampling={0} enableNormalPass={false}>
         <N8AO halfRes aoRadius={0.7} distanceFalloff={0.8} intensity={4.5} quality="medium" />
         <SMAA />
@@ -2201,6 +2240,69 @@ function SceneLabel({
 
 // ---------------- 房间与墙 ----------------
 
+let _blueprintGridTex: THREE.CanvasTexture | null = null;
+function getBlueprintGridFloorTex(gl: THREE.WebGLRenderer): THREE.CanvasTexture | null {
+  if (typeof document === "undefined") return null;
+  if (_blueprintGridTex) return _blueprintGridTex;
+  const size = 256;
+  const canvas = document.createElement("canvas");
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext("2d");
+  if (!ctx) return null;
+  // Clean bare concrete / architectural drafting grid floor
+  ctx.fillStyle = "#EEF2F6";
+  ctx.fillRect(0, 0, size, size);
+  // Subtle concrete micro-grain speckles
+  ctx.fillStyle = "rgba(148, 163, 184, 0.08)";
+  for (let i = 0; i < 180; i++) {
+    const x = (i * 73) % size;
+    const y = (i * 137) % size;
+    ctx.fillRect(x, y, 2, 2);
+  }
+  // Minor 0.25m sub-grid lines
+  ctx.strokeStyle = "#DDE4EE";
+  ctx.lineWidth = 1;
+  for (let k = 1; k < 4; k++) {
+    const p = Math.round((size * k) / 4) + 0.5;
+    ctx.beginPath();
+    ctx.moveTo(p, 0);
+    ctx.lineTo(p, size);
+    ctx.moveTo(0, p);
+    ctx.lineTo(size, p);
+    ctx.stroke();
+  }
+  // Major 1.0m architectural layout grid lines
+  ctx.strokeStyle = "#B8C5D6";
+  ctx.lineWidth = 2;
+  ctx.strokeRect(1, 1, size - 2, size - 2);
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(1, 1);
+  tex.anisotropy = Math.min(8, gl.capabilities.getMaxAnisotropy());
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.needsUpdate = true;
+  _blueprintGridTex = tex;
+  return tex;
+}
+
+function RawWallPanelEdges({ w, h, d }: { w: number; h: number; d: number }) {
+  const edgesGeo = useMemo(() => {
+    const box = new THREE.BoxGeometry(w, h, d);
+    const edges = new THREE.EdgesGeometry(box, 20);
+    box.dispose();
+    return edges;
+  }, [w, h, d]);
+  useEffect(() => () => edgesGeo.dispose(), [edgesGeo]);
+  return (
+    <lineSegments geometry={edgesGeo} raycast={() => null} userData={{ rawEdge: true }}>
+      <lineBasicMaterial color="#64748B" transparent opacity={0.55} depthWrite={false} />
+    </lineSegments>
+  );
+}
+
 function RoomFloor({
   room,
   roomIndex = 0,
@@ -2222,6 +2324,7 @@ function RoomFloor({
   cutouts,
   isUpperFloor,
   slabThicknessM,
+  rawXray,
 }: {
   room: Room;
   roomIndex?: number;
@@ -2243,8 +2346,10 @@ function RoomFloor({
   cutouts?: CutoutOpening[];
   isUpperFloor?: boolean;
   slabThicknessM?: number;
+  rawXray?: boolean;
 }) {
   const gl = useThree((s) => s.gl);
+  const blueprintTex = useMemo(() => (rawXray ? getBlueprintGridFloorTex(gl) : null), [rawXray, gl]);
   const floorGroupRef = useRef<THREE.Group>(null);
   const scanOverlayRef = useRef<THREE.Mesh>(null);
   const scanOverlayMatRef = useRef<THREE.MeshBasicMaterial>(null);
@@ -2317,22 +2422,34 @@ function RoomFloor({
       <mesh
         geometry={geo}
         rotation={[-Math.PI / 2, 0, 0]}
-        receiveShadow
+        receiveShadow={!rawXray}
         onClick={(e) => {
-          if (!onSelect) return;
+          if (!onSelect || rawXray) return;
           e.stopPropagation();
           onSelect();
         }}
       >
-        <meshStandardMaterial
-          map={customMap ?? pbr.map}
-          bumpMap={customMap ? null : pbr.bumpMap}
-          bumpScale={customMap ? 0 : pbr.bumpScale}
-          roughnessMap={customMap ? null : pbr.roughnessMap}
-          roughness={customMap ? 0.52 : pbr.roughness}
-          metalness={pbr.metalness}
-          envMapIntensity={pbr.envMapIntensity}
-        />
+        {rawXray ? (
+          <meshStandardMaterial
+            key="raw-blueprint-floor"
+            color="#F4F7FA"
+            map={blueprintTex}
+            roughness={0.94}
+            metalness={0.02}
+            envMapIntensity={0.2}
+          />
+        ) : (
+          <meshStandardMaterial
+            key="finished-floor"
+            map={customMap ?? pbr.map}
+            bumpMap={customMap ? null : pbr.bumpMap}
+            bumpScale={customMap ? 0 : pbr.bumpScale}
+            roughnessMap={customMap ? null : pbr.roughnessMap}
+            roughness={customMap ? 0.52 : pbr.roughness}
+            metalness={pbr.metalness}
+            envMapIntensity={pbr.envMapIntensity}
+          />
+        )}
       </mesh>
       {/* Stage-1 blueprint floor scan highlight overlay (zero geometry rebuilds; hidden at rest) */}
       <mesh ref={scanOverlayRef} visible={false} geometry={geo} rotation={[-Math.PI / 2, 0, 0]} position={[0, 0.008, 0]} raycast={() => null}>
@@ -2399,6 +2516,7 @@ function Walls({
   center,
   panorama,
   xray,
+  rawXray,
   wallH,
   finishes,
   designId,
@@ -2417,6 +2535,7 @@ function Walls({
   center: Pt;
   panorama: boolean;
   xray?: boolean;
+  rawXray?: boolean;
   wallH: number;
   finishes?: Finishes;
   designId?: string;
@@ -2473,6 +2592,7 @@ function Walls({
             solid={top || panorama || cutaway}
             cutaway={cutaway}
             xray={!!xray}
+            rawXray={!!rawXray}
             effectiveH={effectiveH}
             finishes={finishes}
             designId={designId}
@@ -2508,6 +2628,7 @@ function Wall({
   solid,
   cutaway,
   xray,
+  rawXray,
   effectiveH,
   finishes,
   designId,
@@ -2526,6 +2647,7 @@ function Wall({
   solid: boolean;
   cutaway: boolean;
   xray: boolean;
+  rawXray: boolean;
   effectiveH: number;
   finishes?: Finishes;
   designId?: string;
@@ -2550,10 +2672,26 @@ function Wall({
   const opacityRef = useRef(1);
 
   useLayoutEffect(() => {
-    if (!solid || xray || !groupRef.current) return;
+    if (!groupRef.current) return;
+    if (rawXray) {
+      opacityRef.current = 0.28;
+      groupRef.current.traverse((obj) => {
+        if (obj.userData.buildGlow || obj.userData.rawEdge) return;
+        const m = obj as THREE.Mesh;
+        if (!m.isMesh || !m.material) return;
+        const mat = m.material as THREE.MeshStandardMaterial;
+        mat.opacity = obj.userData.glass ? 0.08 : 0.28;
+        mat.transparent = true;
+        mat.depthWrite = false;
+        mat.needsUpdate = true;
+        if (obj.userData.wallPanel) m.castShadow = false;
+      });
+      return;
+    }
+    if (xray) return;
     opacityRef.current = 1;
     groupRef.current.traverse((obj) => {
-      if (obj.userData.buildGlow) return;
+      if (obj.userData.buildGlow || obj.userData.rawEdge) return;
       const m = obj as THREE.Mesh;
       if (!m.isMesh || !m.material) return;
       const mat = m.material as THREE.MeshStandardMaterial;
@@ -2569,7 +2707,7 @@ function Wall({
       }
       if (obj.userData.wallPanel) m.castShadow = true;
     });
-  }, [solid, xray]);
+  }, [solid, xray, rawXray]);
 
   useFrame(({ camera, invalidate }) => {
     const grp = groupRef.current;
@@ -2605,14 +2743,14 @@ function Wall({
     const vz = camera.position.z - w.mid.z;
     const facing = (w.n.x * vx + w.n.z * vz) / (Math.hypot(vx, vz) || 1);
     const keepSolidDuringRise = buildActive && rt && rt.elapsedSec < 1.55;
-    const target = xray ? 0.16 : (solid || keepSolidDuringRise) ? 1 : facing > 0.05 ? 0.06 : 1;
+    const target = rawXray ? 0.28 : xray ? 0.16 : (solid || keepSolidDuringRise) ? 1 : facing > 0.05 ? 0.06 : 1;
     const cur = opacityRef.current;
     const diff = target - cur;
     const next = (solid || keepSolidDuringRise) && !xray ? 1 : Math.abs(diff) < 0.005 ? target : cur + diff * 0.18;
     if (next === cur) return;
     opacityRef.current = next;
     grp.traverse((obj) => {
-      if (obj.userData.buildGlow) return;
+      if (obj.userData.buildGlow || obj.userData.rawEdge) return;
       const m = obj as THREE.Mesh;
       if (!m.isMesh || !m.material) return;
       const mat = m.material as THREE.MeshStandardMaterial;
@@ -2638,28 +2776,46 @@ function Wall({
         <group key={`p-${idx}`}>
           <mesh
             position={[p.cx, p.y0 + p.h / 2, 0]}
-            castShadow
-            receiveShadow
+            castShadow={!rawXray}
+            receiveShadow={!rawXray}
             userData={{ wallPanel: true }}
             onClick={(e) => {
-              if (!onSelect || opacityRef.current < 0.5) return;
+              if (!onSelect || rawXray || opacityRef.current < 0.5) return;
               e.stopPropagation();
               onSelect();
             }}
           >
             <boxGeometry args={[p.w + (w.openings.length ? 0.01 : WALL_T), p.h, WALL_T]} />
-            <meshStandardMaterial
-              color="#ffffff"
-              map={customMap ?? pbr.map}
-              bumpMap={customMap ? null : pbr.bumpMap}
-              bumpScale={customMap ? 0 : pbr.bumpScale}
-              roughnessMap={customMap ? null : pbr.roughnessMap}
-              roughness={customMap ? 0.78 : pbr.roughness}
-              envMapIntensity={pbr.envMapIntensity}
-              emissive={selected ? "#2563EB" : "#000000"}
-              emissiveIntensity={selected ? 0.14 : 0}
-            />
+            {rawXray ? (
+              <meshStandardMaterial
+                key="raw-concrete-wall"
+                color="#CBD5E1"
+                roughness={0.92}
+                metalness={0.04}
+                transparent
+                opacity={0.28}
+                depthWrite={false}
+              />
+            ) : (
+              <meshStandardMaterial
+                key="finished-wall"
+                color="#ffffff"
+                map={customMap ?? pbr.map}
+                bumpMap={customMap ? null : pbr.bumpMap}
+                bumpScale={customMap ? 0 : pbr.bumpScale}
+                roughnessMap={customMap ? null : pbr.roughnessMap}
+                roughness={customMap ? 0.78 : pbr.roughness}
+                envMapIntensity={pbr.envMapIntensity}
+                emissive={selected ? "#2563EB" : "#000000"}
+                emissiveIntensity={selected ? 0.14 : 0}
+              />
+            )}
           </mesh>
+          {rawXray && (
+            <group position={[p.cx, p.y0 + p.h / 2, 0]}>
+              <RawWallPanelEdges w={p.w + (w.openings.length ? 0.01 : WALL_T)} h={p.h} d={WALL_T} />
+            </group>
+          )}
           {/* Growable Kids Room interior wall finish (harmonized low-saturation paint + subtle dado band on kids-room side only) */}
           {kidsWallFace && !xray && (
             <>

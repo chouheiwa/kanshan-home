@@ -294,6 +294,9 @@ type Props = {
   onPreviewElectric?: (patch: Partial<ElectricSettings> | null) => void;
   /** 点击遮挡冲突点位或回路时联动 3D 平滑飞镜高亮 */
   onFocusPoint?: (target: { x: number; y?: number; z: number; distance?: number; label?: string; color?: string; radius?: number } | null) => void;
+  /** Item #166: Jump directly into inline height editor for a point clicked in 3D X-Ray */
+  focusEditPointId?: string | null;
+  onClearFocusEditPoint?: () => void;
 };
 
 export function ElectricalPanel({
@@ -327,6 +330,8 @@ export function ElectricalPanel({
   electricPreviewPatch,
   onPreviewElectric,
   onFocusPoint,
+  focusEditPointId,
+  onClearFocusEditPoint,
 }: Props) {
   const { user, openAuthModal } = useAuth();
   const isGuest = !user;
@@ -336,6 +341,11 @@ export function ElectricalPanel({
   const [localPreviewPatch, setLocalPreviewPatch] = useState<Partial<ElectricSettings> | null>(null);
   useEffect(() => { setLocalPreviewPatch(null); }, [design.id]);
   useEffect(() => { if (initialTab) setSubTab(initialTab); }, [initialTab]);
+  useEffect(() => {
+    if (!focusEditPointId) return;
+    setSubTab("electric");
+    setElectricFocus("points");
+  }, [focusEditPointId]);
   const activePreviewPatch = electricPreviewPatch !== undefined ? electricPreviewPatch : localPreviewPatch;
   const readOnlyPreview = isGuest || locked;
 
@@ -900,6 +910,8 @@ export function ElectricalPanel({
                 onMutateElectric={handleMutateElectric}
                 onFocusPoint={onFocusPoint}
                 onEnsureXray={() => { if (!xrayActive && onToggleXray) onToggleXray(true); }}
+                externalFocusPointId={focusEditPointId}
+                onClearExternalFocusPoint={onClearFocusEditPoint}
               />
               <MepSwitchApplianceCard
                 fp={fp}
@@ -930,6 +942,8 @@ export function ElectricalPanel({
                 onMutateElectric={handleMutateElectric}
                 onFocusPoint={onFocusPoint}
                 onEnsureXray={() => { if (!xrayActive && onToggleXray) onToggleXray(true); }}
+                externalFocusPointId={focusEditPointId}
+                onClearExternalFocusPoint={onClearFocusEditPoint}
               />
             </>
           )}
@@ -1363,7 +1377,7 @@ export function ElectricalPanel({
                 </thead>
                 <tbody>
                   {plan.circuits.map((c) => (
-                    <tr key={c.id} aria-selected={selected === c.id} onClick={() => selectCircuit(selected === c.id ? null : c.id)}>
+                    <tr key={c.id} data-testid={`mep-circuit-row-${c.id}`} aria-selected={selected === c.id} onClick={() => selectCircuit(selected === c.id ? null : c.id)}>
                       <td className="elec-id">
                         <i className="elec-dot" style={{ background: colour(c.cls) }} />{c.id}
                         {c.topology === "ring_final" && (

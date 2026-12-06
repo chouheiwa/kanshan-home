@@ -3,7 +3,7 @@
 // Item #160: Interactive Manual MEP Point Editor Card
 // Supports adding custom points by room + kind, editing exact height (mm) & wall offset (cm),
 // hiding/restoring auto points, clicking any row to fly 3D camera & highlight + real-time conflict badge.
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { DEVICE_LABEL, tr } from "@/lib/home/electric/labels";
 import {
   HEIGHT_PRESETS_MM,
@@ -32,6 +32,8 @@ export function MepPointEditorCard({
   onMutateElectric,
   onFocusPoint,
   onEnsureXray,
+  externalFocusPointId,
+  onClearExternalFocusPoint,
 }: {
   fp: Floorplan;
   plan: ElectricalPlan;
@@ -42,6 +44,8 @@ export function MepPointEditorCard({
   onMutateElectric: (patch: Record<string, unknown>) => void;
   onFocusPoint?: (target: FocusTarget | null) => void;
   onEnsureXray?: () => void;
+  externalFocusPointId?: string | null;
+  onClearExternalFocusPoint?: () => void;
 }) {
   const isEn = lang === "en";
   const idx = useMemo(() => wallIndex(fp), [fp]);
@@ -53,6 +57,14 @@ export function MepPointEditorCard({
   const [addLabel, setAddLabel] = useState<string>("");
   const [editingId, setEditingId] = useState<string | null>(null);
   const [activeId, setActiveId] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!externalFocusPointId) return;
+    setFilterRoomId("all");
+    setEditingId(externalFocusPointId);
+    setActiveId(externalFocusPointId);
+    onClearExternalFocusPoint?.();
+  }, [externalFocusPointId, onClearExternalFocusPoint]);
 
   const conflictByPt = useMemo(() => {
     const map = new Map<string, MepFurnitureConflict>();
