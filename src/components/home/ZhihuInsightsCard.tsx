@@ -4,7 +4,12 @@
 // 以及跨境官方政策核验信源（绝不向终端用户暴露内部接口 ID、配额或缓存技术词）。
 import { useEffect, useState } from "react";
 import type { Lang } from "@/lib/home/types";
-import type { InsightRegionCode, ZhihuCapabilityId, ZhihuEcosystemInsights } from "@/lib/zhihu";
+import type {
+  InsightRegionCode,
+  ZhihuCapabilityId,
+  ZhihuEcosystemInsights,
+  ZhihuHotTopicCard,
+} from "@/lib/zhihu";
 
 const INSIGHT_REGIONS: readonly InsightRegionCode[] = ["SG", "US", "HK", "JP", "CN"] as const;
 
@@ -96,11 +101,23 @@ const COPY = {
     "zh-Hant": "精選參考案例",
     ja: "厳選リファレンス",
   },
+  topicHotLabel: {
+    en: "Zhihu Hot · Renovation",
+    "zh-Hans": "知乎热榜 · 家装相关",
+    "zh-Hant": "知乎熱榜 · 家裝相關",
+    ja: "知乎トレンド · 住まい関連",
+  },
+  topicSearchLabel: {
+    en: "Zhihu Verified",
+    "zh-Hans": "知乎实测",
+    "zh-Hant": "知乎實測",
+    ja: "知乎実体験",
+  },
   topicOfflineLabel: {
-    en: "Curated Case",
-    "zh-Hans": "精选参考",
-    "zh-Hant": "精選參考",
-    ja: "厳選参考",
+    en: "Curated Pitfall Guide",
+    "zh-Hans": "精选避坑指南",
+    "zh-Hant": "精選避坑指南",
+    ja: "厳選ガイド",
   },
   capLiveTag: {
     en: "Live",
@@ -217,6 +234,21 @@ function fmtVerifiedTime(iso: string): string {
   return d.toISOString().slice(0, 16).replace("T", " ") + " UTC";
 }
 
+function resolveTopicSourceBadge(topic: ZhihuHotTopicCard, country: string, lang: Lang): string {
+  if (topic.source === "curated_fallback" || topic.mode === "offline_fallback") {
+    return COPY.topicOfflineLabel[lang];
+  }
+  if (lang === "zh-Hans" && topic.sourceLabel) {
+    return topic.sourceLabel;
+  }
+  if (topic.source === "hot_list") {
+    return COPY.topicHotLabel[lang];
+  }
+  const regionKey = (INSIGHT_REGIONS.includes(country as InsightRegionCode) ? country : "SG") as InsightRegionCode;
+  const regionName = REGION_LABELS[regionKey][lang].replace(/\s+[A-Z]{2}$/, "");
+  return `${COPY.topicSearchLabel[lang]} · ${regionName}`;
+}
+
 export function ZhihuInsightsCard({ lang }: { lang: Lang }) {
   const [country, setCountry] = useState<InsightRegionCode>("SG");
   const [data, setData] = useState<ZhihuEcosystemInsights | null>(null);
@@ -331,12 +363,13 @@ export function ZhihuInsightsCard({ lang }: { lang: Lang }) {
                         <div className="s3-zhihu-topic-top">
                           <span className="s3-zhihu-rank">#{topic.rank}</span>
                           <span className="s3-zhihu-topic-tag">{topic.tag}</span>
-                          {topic.sourceLabel && (
+                          {(topic.sourceLabel || topic.source) && (
                             <span
                               className={`s3-zhihu-status-pill ${topic.mode === "live" ? "live" : "offline"}`}
                               data-testid="zhihu-topic-source-label"
+                              data-topic-source={topic.source ?? (topic.mode === "live" ? "zhihu_search" : "curated_fallback")}
                             >
-                              {topic.mode === "live" ? topic.sourceLabel : COPY.topicOfflineLabel[lang]}
+                              {resolveTopicSourceBadge(topic, data.country, lang)}
                             </span>
                           )}
                           <span className="s3-zhihu-topic-ext" aria-hidden="true">↗</span>

@@ -63,6 +63,18 @@ export type DailyBudgetStatus = {
   unlimited?: boolean;
 };
 
+export const ZHIHU_INSIGHTS_CACHE_VERSION = "v2";
+
+export function insightsHotListCacheKey(limit: number): string {
+  const clamped = Math.max(1, Math.min(30, Math.round(limit)));
+  return `insights_${ZHIHU_INSIGHTS_CACHE_VERSION}:hot_list:limit=${clamped}`;
+}
+
+export function insightsZhihuSearchCacheKey(query: string, count: number): string {
+  const clamped = Math.max(1, Math.min(10, Math.round(count)));
+  return `insights_${ZHIHU_INSIGHTS_CACHE_VERSION}:zhihu_search:count=${clamped}:q=${normalizeZhihuQuery(query)}`;
+}
+
 /** 归一化查询词：去除首尾空白、合并连续空白并转小写，最大化缓存命中率 */
 export function normalizeZhihuQuery(q: string): string {
   return q.trim().replace(/\s+/g, " ").toLowerCase();
@@ -515,12 +527,15 @@ export type ZhihuCapabilitiesSummary = {
   capabilities: ZhihuCapabilityStatus[];
 };
 
+export type ZhihuHotTopicSource = "hot_list" | "zhihu_search" | "curated_fallback";
+
 export type ZhihuHotTopicCard = {
   rank: number;
   title: string;
   summary: string;
   url: string;
   tag: string;
+  source: ZhihuHotTopicSource;
   sourceLabel: string;
   relevanceScore: number;
   mode: "live" | "offline_fallback";
@@ -543,6 +558,7 @@ export type ZhihuInsightsCacheStatus = {
   source: ZhihuCacheHitSource;
   hotListSource: ZhihuCacheHitSource;
   globalSearchSource: ZhihuCacheHitSource;
+  cacheVersion: string;
   cooldownCapabilities: ZhihuCacheCapability[];
   ttlPolicy: typeof ZHIHU_TTL_POLICY_LABELS;
 };
@@ -1020,8 +1036,40 @@ export function getRegulatorySpecsForRegion(country?: string | null): readonly R
   return REGULATORY_ANCHOR_SPECS_BY_REGION[normalizeInsightCountry(country)];
 }
 
+const MEDIA_PLACEHOLDER_RE =
+  /\[(?:图片|视频|动图|语音|表情|链接|卡片|公式|文件|知乎视频|查看图片|image|video|gif)\]|【(?:图片|视频|动图|语音|表情)】/gi;
+
 function stripHtml(text: string): string {
   return (text ?? "").replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim();
+}
+
+/** 清理知乎正文/标题中的 HTML 标签、HTML 实体、[图片]/[视频] 等无意义占位符与多余空白 */
+export function cleanZhihuText(raw: string): string {
+  return (raw ?? "")
+    .replace(/<\/?(?:em|strong|b|i|u|span|a|mark|small|sub|sup)\b[^>]*>/gi, "")
+    .replace(/<[^>]+>/g, " ")
+    .replace(/!\[[^\]]*\]\([^)]*\)/g, " ")
+    .replace(MEDIA_PLACEHOLDER_RE, " ")
+    .replace(/[=\-_~*]{4,}/g, " ")
+    .replace(/&nbsp;/gi, " ")
+    .replace(/&amp;/gi, "&")
+    .replace(/&lt;/gi, "<")
+    .replace(/&gt;/gi, ">")
+    .replace(/&quot;/gi, '"')
+    .replace(/&#39;|&apos;/gi, "'")
+    .replace(/\s+/g, " ")
+    .replace(/\s*([，。！？；：、])\s*/g, "$1")
+    .replace(/([，。！？；：、])\1+/g, "$1")
+    .trim();
+}
+
+/** 优雅清理并截断摘要文本（移除残余 [图片] 占位符，避免生硬截断标点） */
+export function formatInsightSummary(raw: string, fallback: string, maxLen = 110): string {
+  const cleaned = cleanZhihuText(raw);
+  const base = cleaned || fallback;
+  if (base.length <= maxLen) return base;
+  const trimmed = base.slice(0, maxLen).replace(/[，、；：,.;:(\[【“"'\-\s]+$/, "");
+  return `${trimmed || base.slice(0, maxLen)}…`;
 }
 
 function hostOf(url: string): string {
@@ -1095,7 +1143,7 @@ async function hotListWithMeta(limit = 20, opts?: ZhihuApiCallOptions): Promise<
   const clamped = Math.max(1, Math.min(30, Math.round(limit)));
   return runCachedCapability<HotItem[]>({
     capability: "hot_list",
-    cacheKey: `hot_list:limit=${clamped}`,
+    cacheKey: insightsHotListCacheKey(clamped),
     opts,
     fetcher: async (mode) => {
       const env =
@@ -1127,11 +1175,10 @@ async function zhihuSearchWithMeta(
   const trimmed = query.trim();
   if (!trimmed) return { data: [], source: "offline_fallback", isLive: false };
   const clamped = Math.max(1, Math.min(10, Math.round(count)));
-  const normalizedKey = normalizeZhihuQuery(trimmed);
 
   return runCachedCapability<SearchItem[]>({
     capability: "zhihu_search",
-    cacheKey: `zhihu_search:count=${clamped}:q=${normalizedKey}`,
+    cacheKey: insightsZhihuSearchCacheKey(trimmed, clamped),
     opts,
     fetcher: async (mode) => {
       const env =
@@ -1397,24 +1444,94 @@ export function getZhihuCapabilitiesSummary(
   };
 }
 
-const HOME_TREND_PATTERNS: Array<{ re: RegExp; weight: number; tag: string }> = [
-  { re: /佛山|大湾区|家具|定制|全屋|出海|外贸|工厂/i, weight: 5, tag: "出海直采" },
+/**
+ * 硬黑名单：财经股评、季报财报、企业停产/参保舆情、政经外交、芯片数码、娱乐体育、考试求职等非家装噪点。
+ * 只要标题或正文命中即直接一票否决，严防英伟达 10-Q / 娃哈哈停产等无关热点混入家装风向卡片。
+ */
+export const NON_HOME_NOISE_RE =
+  /股价|季报|财报|年报|中报|10-Q|10-K|\bSEC\b|证券交易委员会|内控.{0,4}缺陷|参保人数|英伟达|\bNVIDIA\b|娃哈哈|市值|A股|美股|港股|股市|涨停|跌停|牛市|熊市|\bIPO\b|纳斯达克|道琼斯|标普|美联储|加息|降息|做空|证监会|股票|基金净值|比特币|以太坊|加密货币|芯片|光刻机|显卡|算力|裁员|降薪|暂停生产|破产清算|董事长|宗庆后|宗馥莉|马斯克|特斯拉|新能源车|比亚迪|小米汽车|娱乐圈|明星|红毯|绯闻|塌房|演唱会|综艺|电视剧|票房|影评|球赛|世界杯|\bNBA\b|欧冠|足球|篮球|电竞|战队|夺冠|奥运|金牌|高考|考研|公务员|国考|申论|俄乌|战争|大选|总统|外交|军事|关税战|贸易战/i;
+
+/** 软广/引流/AI 软文占位/货代广告拦截 */
+const INSIGHT_AD_RE =
+  /(?:加|联系|咨询).{0,6}(?:微信|vx|v信|wx|电话|客服)|微信号|私信.{0,4}(?:报价|咨询)|一站式.{0,8}(?:搞定|DDP|专线|專線)|DDP\s*专线|专线.{0,4}(?:招|欢迎)|免费(?:报价|咨询)|点击.{0,4}(?:链接|主页)|承接.{0,4}(?:海运|集运|装修)|代购.{0,4}微信|以下(?:为您|為您)定制|知乎\/[头頭][条條][风風]格[软軟]文|去除(?:了)?\s*AI\s*的?[机機]械感|全[链鏈]路自[营營]|自[营營][仓倉]|代收集[货貨]|[进進][仓倉][码碼]|跨店[铺鋪]集[货貨]|[国國][际際]搬家(?:公司|[业業][务務])|海[运運]公司(?:精[选選]|推荐)|批发商城|哪家好|口碑解析|实力拆解|招募开启|考察之行/i;
+
+/**
+ * 高纯度家装/家居/室内改造核心词必中白名单：
+ * 任何进入「知乎家装与出海避坑风向」的条目必须真实命中该白名单；
+ * 仅命中「美国」「工厂」「出海」「生产」「合规」等泛词绝不允许放行。
+ */
+export const HOME_CORE_WHITELIST_RE =
+  /装修|家装|装潢|室内设计|硬装|软装|全屋定制|定制柜|定制家具|全屋柜|木工|油漆|乳胶漆|水电(?!站|发电)|瓷砖|地板(?!价)|吊顶|封窗|断桥铝|地暖|新风|中央空调|(?:厨卫|卫生间|阳台|屋顶|装修|刷|做)防水|防水(?:涂料|工程|验收|层|避坑)|闭水试验|刷墙|美缝|验房|(?:旧房|老房|二手房|房屋|公寓|房子|厨房|卫生间|独立屋|一户建|老宅|住宅|室内|阳台|墙面|地板|家具)翻新|翻新(?:房子|老房|旧房|公寓|厨房|卫生间|装修|改造)|毛坯房|精装房|户型改造|户型|拆改|承重墙|防空壕|防空房|甲醛|板材|封边|人造板|\bENF\b|家具|家私|橱柜|衣柜|餐边柜|玄关柜|电视柜|鞋柜|斗柜|高柜|柜体|沙发|床架|床垫|餐桌|书桌|地台床|榻榻米|厨房装修|卫生间装修|干湿.*分离|儿童房|灯具|智能家居|卫浴|马桶|花洒|海运家具|家具海运|佛山家具|乐从家具|顺德家具|一户建|组屋装修|BTO装修|公屋装修|居屋装修|独立屋装修|耐震壁|中古公寓|(?:重拉|换|改|住宅|装修|室内|全屋)电线|强弱电|(?:电力|强弱电|装修|住宅)布线|リフォーム|インテリア|renovation|remodel(?:ing)?|interior\s+design|furniture|cabinetry|home\s+improvement/i;
+
+const HOME_CORE_GLOBAL_RE = new RegExp(HOME_CORE_WHITELIST_RE.source, "gi");
+
+/** 标题居住/建筑语境提示（配合正文多核心词用于热榜二次确认） */
+const HOME_HOUSING_TITLE_HINT_RE =
+  /房|家|屋|宅|厨|卫|卧|厅|阳台|墙|门|窗|柜|床|桌|椅|灯|砖|漆|木|搬家|海运|佛山|公寓|别墅|住宅|楼|BTO|HDB|组屋|居屋|公屋|屋苑/i;
+
+function countDistinctHomeCoreMatches(text: string): number {
+  const found = new Set<string>();
+  for (const m of text.matchAll(HOME_CORE_GLOBAL_RE)) {
+    const token = m[0]?.trim().toLowerCase();
+    if (token) found.add(token);
+  }
+  return found.size;
+}
+
+const HOME_TREND_BONUS_PATTERNS: Array<{ re: RegExp; weight: number; tag: string }> = [
+  { re: /佛山|顺德|乐从|大湾区|海运|拼箱|集运|直采|出海|跨境.{0,6}(?:家具|定制|搬家)|国内买家具/i, weight: 5, tag: "出海直采" },
   {
-    re: /新加坡|BTO|HDB|组屋|防空壕|香港|屋宇署|EMSD|日本|一户建|PSE|耐震|北美|美国|CPSC|TSCA|海外|跨境|海运|清关|GST/i,
+    re: /BTO|HDB|防空壕|屋宇署|MWCS|EMSD|WR1|PSE|100V|120V|230V|CPSC|STURDY|NEC|TSCA|UL认证|GST|关税|清关|报批|许可|耐震|F☆☆☆☆|F4星|验收标准|合规|法规|条例/i,
     weight: 5,
     tag: "跨境合规",
   },
-  { re: /装修|家装|建材|瓷砖|水电|橱柜|衣柜|床垫|沙发|避坑|软装|ENF|闭水|承重墙|interior|furniture|renovation/i, weight: 4, tag: "家装避坑" },
-  { re: /买房|楼盘|户型|房产|验房|精装|毛坯|居家|家电/i, weight: 2, tag: "居住趋势" },
+  {
+    re: /装修|家装|避坑|踩坑|建材|瓷砖|地板|水电|橱柜|衣柜|床垫|沙发|软装|硬装|全屋定制|定制柜|ENF|闭水|承重墙|验房|翻新|甲醛|interior|furniture|renovation/i,
+    weight: 4,
+    tag: "家装避坑",
+  },
 ];
 
+/** 跨地区排他规则：用于拦截异地内容串台（如新加坡 BTO/HDB 混入美国/日本） */
 const REGION_EXCLUSIVE_PATTERNS: Record<InsightRegionCode, RegExp> = {
-  SG: /新加坡|BTO|HDB|组屋|防空壕|IRAS|SS\s?638/i,
-  US: /美国|北美|CPSC|STURDY|NEC|TSCA|UL认证/i,
-  HK: /香港|居屋|公屋|屋宇署|MWCS|EMSD|WR1|环保署|屋苑/i,
-  JP: /日本|一户建|PSE|100V|F☆☆☆☆|耐震|突っ張り|中古公寓/i,
-  CN: /国内|内地|国标|GB\/T\s?39600|GB\s?50327|GB\s?50054|ENF|闭水试验/i,
+  SG: /新加坡|狮城|BTO|HDB|组屋|防空壕|IRAS|SS\s?638/i,
+  US: /美国|北美|美西|美东|加州|德州|纽约|洛杉矶|西雅图|CPSC|STURDY|NFPA\s?70|TSCA|UL认证/i,
+  HK: /香港|港人|港楼|居屋|公屋|私楼|屋宇署|MWCS|EMSD|WR1|环保署|屋苑|港岛|九龙|新界/i,
+  JP: /日本|东京|大阪|京都|在日|一户建|PSE|100V|F☆☆☆☆|F4星|耐震|突っ張り|中古公寓|リフォーム/i,
+  CN: /国内装修|内地装修|国标|GB\/T\s?39600|GB\s?50327|GB\s?50054|闭水试验|国内专线/i,
 };
+
+/** 目标地区强相关性校验：SG/US/HK/JP 必须真实命中目标地区语境（含繁简体） */
+const REGION_STRICT_PATTERNS: Record<InsightRegionCode, RegExp> = {
+  SG: /新加坡|狮城|獅城|BTO|HDB|组屋|組屋|防空壕|IRAS|SS\s?638|新加坡元|\bSGD\b/i,
+  US: /美国|美國|北美|美西|美东|加州|德州|纽约|紐約|洛杉矶|洛杉磯|西雅图|西雅圖|独立屋|獨立屋|独栋|獨棟|\bHouse\b|CPSC|STURDY|NEC|NFPA\s?70|TSCA|120V|UL认证|UL認證/i,
+  HK: /香港|港人|港楼|港樓|居屋|公屋|私楼|私樓|屋宇署|MWCS|EMSD|WR1|屋苑|港岛|港島|九龙|九龍|新界/i,
+  JP: /日本|东京|東京|大阪|京都|在日|一户建|一戶建|中古公寓|日式|PSE|100V|F☆☆☆☆|F4星|耐震|突っ張り|干湿.*分离|乾濕.*分離|リフォーム/i,
+  CN: /国内|内地|中国|佛山|顺德|乐从|毛坯|精装|新房|二手房|全屋定制|国标|ENF|水电|闭水|装修|家装/i,
+};
+
+const REGION_STRICT_GLOBAL_PATTERNS: Record<InsightRegionCode, RegExp> = {
+  SG: new RegExp(REGION_STRICT_PATTERNS.SG.source, "gi"),
+  US: new RegExp(REGION_STRICT_PATTERNS.US.source, "gi"),
+  HK: new RegExp(REGION_STRICT_PATTERNS.HK.source, "gi"),
+  JP: new RegExp(REGION_STRICT_PATTERNS.JP.source, "gi"),
+  CN: new RegExp(REGION_STRICT_PATTERNS.CN.source, "gi"),
+};
+
+const REGION_SEARCH_SOURCE_LABELS: Record<InsightRegionCode, string> = {
+  SG: "知乎实测 · 新加坡装修",
+  US: "知乎实测 · 美国装修改造",
+  HK: "知乎实测 · 香港装修改造",
+  JP: "知乎实测 · 日本装修改造",
+  CN: "知乎实测 · 国内家装避坑",
+};
+
+function buildSearchSourceLabel(country: InsightRegionCode, tag: string, hay: string): string {
+  if ((tag === "出海直采" || tag === "佛山直采") && /佛山|顺德|乐从|大湾区/i.test(hay)) {
+    return country === "CN" ? "知乎实测 · 佛山直采" : "知乎实测 · 佛山出海";
+  }
+  return REGION_SEARCH_SOURCE_LABELS[country];
+}
 
 function matchesOtherRegion(text: string, region: InsightRegionCode): boolean {
   for (const other of SUPPORTED_INSIGHT_REGIONS) {
@@ -1426,12 +1543,63 @@ function matchesOtherRegion(text: string, region: InsightRegionCode): boolean {
   return false;
 }
 
-export function scoreHotItem(item: Pick<HotItem, "Title" | "Summary">): { score: number; tag: string } {
-  const hay = `${item.Title ?? ""} ${item.Summary ?? ""}`;
-  let score = 0;
-  let topTag = "知乎热议";
+export function matchesInsightRegion(text: string, region: InsightRegionCode, title?: string): boolean {
+  if (matchesOtherRegion(text, region)) return false;
+  if (region === "CN") return true;
+  if (title !== undefined) {
+    if (REGION_STRICT_PATTERNS[region].test(title)) return true;
+    // 若标题未显式出现地区词，则正文至少命中 2 次目标地区语境词，防止通用软文顺带提及某国而串台
+    const matches = [...text.matchAll(REGION_STRICT_GLOBAL_PATTERNS[region])];
+    return matches.length >= 2;
+  }
+  return REGION_STRICT_PATTERNS[region].test(text);
+}
+
+export type ScoreHotItemOptions = {
+  /** 为 true 时（如全站热榜）要求标题本身命中家装核心词，或标题具居住语境且正文命中 >=2 个核心词 */
+  requireTitleCore?: boolean;
+  /** 指定目标地区时同步执行跨地区串台与地区相关性校验 */
+  country?: InsightRegionCode;
+};
+
+export function scoreHotItem(
+  item: Pick<HotItem, "Title" | "Summary">,
+  options?: ScoreHotItemOptions,
+): { score: number; tag: string; rejectedReason?: string } {
+  const title = cleanZhihuText(item.Title ?? "");
+  const summary = cleanZhihuText(item.Summary ?? "");
+  const hay = `${title} ${summary}`.trim();
+  if (!hay) return { score: 0, tag: "", rejectedReason: "empty" };
+
+  // 闸门 1：非家装噪点硬黑名单 + 软广一票否决
+  if (NON_HOME_NOISE_RE.test(hay)) {
+    return { score: 0, tag: "", rejectedReason: "noise_blacklist" };
+  }
+  if (INSIGHT_AD_RE.test(hay)) {
+    return { score: 0, tag: "", rejectedReason: "ad_filtered" };
+  }
+
+  // 闸门 2：高纯度家装/家居核心词必中白名单
+  const titleCoreHit = HOME_CORE_WHITELIST_RE.test(title);
+  const summaryCoreHits = countDistinctHomeCoreMatches(summary);
+  const passesCoreGate = options?.requireTitleCore
+    ? titleCoreHit || (HOME_HOUSING_TITLE_HINT_RE.test(title) && summaryCoreHits >= 2)
+    : titleCoreHit || summaryCoreHits >= 2 || (summaryCoreHits >= 1 && HOME_HOUSING_TITLE_HINT_RE.test(title));
+
+  if (!passesCoreGate) {
+    return { score: 0, tag: "", rejectedReason: "missing_home_core" };
+  }
+
+  // 闸门 3：地区排他与目标地区强相关性校验
+  if (options?.country && !matchesInsightRegion(hay, options.country, title)) {
+    return { score: 0, tag: "", rejectedReason: "region_mismatch" };
+  }
+
+  let score = (titleCoreHit ? 6 : 2) + Math.min(4, summaryCoreHits * 2);
+  let topTag = "家装避坑";
   let topWeight = 0;
-  for (const rule of HOME_TREND_PATTERNS) {
+
+  for (const rule of HOME_TREND_BONUS_PATTERNS) {
     if (rule.re.test(hay)) {
       score += rule.weight;
       if (rule.weight > topWeight) {
@@ -1440,15 +1608,48 @@ export function scoreHotItem(item: Pick<HotItem, "Title" | "Summary">): { score:
       }
     }
   }
+
+  // 中国大陆本地装修不误标“出海直采”或“跨境合规”
+  if (options?.country === "CN") {
+    if (topTag === "出海直采") {
+      topTag = /佛山|顺德|乐从|工厂直采/i.test(hay) ? "佛山直采" : "家装避坑";
+    } else if (topTag === "跨境合规") {
+      topTag = "装修规范";
+    }
+  }
+
+  if (options?.country) {
+    if (REGION_STRICT_PATTERNS[options.country].test(title)) {
+      score += 10;
+    } else if (REGION_STRICT_PATTERNS[options.country].test(hay)) {
+      score += 4;
+    }
+  }
+
   return { score, tag: topTag };
 }
 
-const SUPPLEMENTAL_SEARCH_QUERIES: Record<InsightRegionCode, string[]> = {
-  SG: ["新加坡 BTO 佛山 家具 海运 避坑", "新加坡 组屋 HDB 装修 避坑 经验"],
-  US: ["美国 装修 佛山 家具 海运 避坑", "美国 CPSC STURDY 防倾倒 定制家具"],
-  HK: ["香港 装修 佛山 全屋定制 避坑", "香港 居屋 屋宇署 MWCS EMSD 水电 装修"],
-  JP: ["日本 一户建 装修 佛山 家具 海运", "日本 装修 PSE 100V F4星 耐震 避坑"],
-  CN: ["佛山 全屋定制 ENF 板材 直采 避坑", "国内 装修 GB50327 闭水 水电 漏保 避坑"],
+export const SUPPLEMENTAL_SEARCH_QUERIES: Record<InsightRegionCode, readonly string[]> = {
+  SG: [
+    "新加坡 BTO 装修",
+    "新加坡 装修 经验",
+  ],
+  US: [
+    "美国 房子 装修 翻新 避坑",
+    "国内买家具 海运 美国 值得吗",
+  ],
+  HK: [
+    "香港 装修 避坑 公屋 居屋 私楼",
+    "香港 装修 全屋定制 家具 避坑",
+  ],
+  JP: [
+    "日本 一户建 装修 翻新 避坑",
+    "日本 家装 设计 经验 避坑",
+  ],
+  CN: [
+    "第一次装修 全流程 避坑 水电 定制柜",
+    "佛山 家具 全屋定制 避坑 经验",
+  ],
 };
 
 function summarizeSources(sources: ZhihuCacheHitSource[]): ZhihuCacheHitSource {
@@ -1470,7 +1671,7 @@ export async function getZhihuEcosystemInsights(
   opts?: ZhihuApiCallOptions,
 ): Promise<ZhihuEcosystemInsights> {
   const normalizedCountry = normalizeInsightCountry(country);
-  const singleflightKey = `insights:${normalizedCountry}`;
+  const singleflightKey = `insights_${ZHIHU_INSIGHTS_CACHE_VERSION}:${normalizedCountry}`;
   if (!opts?.bypassCache && inFlightInsights.has(singleflightKey)) {
     return inFlightInsights.get(singleflightKey)!;
   }
@@ -1479,8 +1680,9 @@ export async function getZhihuEcosystemInsights(
     const now = opts?.now ?? Date.now();
     const fetchedAt = new Date(now).toISOString();
     const regionOfflineBenchmarks = OFFLINE_HOT_BENCHMARKS_BY_REGION[normalizedCountry];
+    const hasLiveBackend = Boolean(opts?.fetchImpl) || backend(opts?.env) !== "none";
 
-    // 1) Hot List topic extraction & strict region + relevance filtering (score > 0 only in live mode!)
+    // 1) 优先级 1：从知乎实时热榜中，用严格双闸门（高纯度家装白名单 + 噪点黑名单 + 地区强相关性）筛选真正命中该地区的家装热点
     const hotRes = await hotListWithMeta(20, opts);
     const rawHot = hotRes.data;
     const hotIsLive = hotRes.isLive && rawHot.length > 0 && rawHot.every((x) => !x.IsOfflineFallback);
@@ -1488,90 +1690,121 @@ export async function getZhihuEcosystemInsights(
     const searchSources: ZhihuCacheHitSource[] = [];
 
     let hotTopics: ZhihuHotTopicCard[] = [];
+    const seenUrls = new Set<string>();
+    const seenTitles = new Set<string>();
+
     if (hotIsLive) {
       const relevantLiveHot = rawHot
         .map((item, idx) => {
-          const hay = `${item.Title ?? ""} ${item.Summary ?? ""}`;
-          if (matchesOtherRegion(hay, normalizedCountry)) {
-            return { item, idx, score: 0, tag: "" };
-          }
-          const { score, tag } = scoreHotItem(item);
-          const regionBoost = REGION_EXCLUSIVE_PATTERNS[normalizedCountry].test(hay) ? 6 : 0;
-          return { item, idx, score: score > 0 ? score + regionBoost : 0, tag };
+          const scored = scoreHotItem(item, {
+            requireTitleCore: true,
+            country: normalizedCountry,
+          });
+          return { item, idx, score: scored.score, tag: scored.tag };
         })
         .filter((entry) => entry.score > 0)
         .sort((a, b) => b.score - a.score || a.idx - b.idx);
 
-      hotTopics = relevantLiveHot.slice(0, 4).map((entry, idx) => ({
-        rank: idx + 1,
-        title: stripHtml(entry.item.Title),
-        summary: stripHtml(entry.item.Summary || "知乎热榜家装相关实时讨论，点击查看社区原文与高赞观点。").slice(0, 110),
-        url: entry.item.Url || "https://www.zhihu.com/hot",
-        tag: entry.tag,
-        sourceLabel: "知乎热榜 · 家装相关",
-        relevanceScore: entry.score,
-        mode: "live" as const,
-      }));
-
-      // If < 2 live hot-list items match this region's renovation/export scope, supplement via live zhihu_search
-      if (hotTopics.length < 2) {
-        const seenUrls = new Set(hotTopics.map((t) => t.url));
-        const queries = SUPPLEMENTAL_SEARCH_QUERIES[normalizedCountry];
-        for (const q of queries) {
-          if (hotTopics.length >= 4) break;
-          const searchRes = await zhihuSearchWithMeta(q, 6, opts);
-          if (searchRes.isLive) searchSources.push(searchRes.source);
-          for (const item of searchRes.data) {
-            if (hotTopics.length >= 4) break;
-            const title = stripHtml(item.Title || "").replace(/\s*-\s*知乎$/, "");
-            const summary = stripHtml(item.ContentText || "").slice(0, 110);
-            const url = item.Url || "";
-            if (!title || !url || seenUrls.has(url)) continue;
-            if (matchesOtherRegion(`${title} ${summary}`, normalizedCountry)) continue;
-            const { score, tag } = scoreHotItem({ Title: title, Summary: summary });
-            seenUrls.add(url);
-            searchSupplementLive = true;
-            hotTopics.push({
-              rank: hotTopics.length + 1,
-              title,
-              summary: summary || "知乎实时检索家装与出海避坑讨论，点击查看社区原文。",
-              url,
-              tag: score > 0 ? tag : "出海直采",
-              sourceLabel: "知乎实时检索 · 家装出海",
-              relevanceScore: Math.max(1, score),
-              mode: "live",
-            });
-          }
-        }
-      }
-
-      // If still empty after live hot_list + search supplement, fall back to clearly labeled region-specific offline benchmarks
-      if (hotTopics.length === 0) {
-        hotTopics = regionOfflineBenchmarks.slice(0, 4).map((item, idx) => {
-          const { score, tag } = scoreHotItem(item);
-          return {
-            rank: idx + 1,
-            title: stripHtml(item.Title),
-            summary: stripHtml(item.Summary).slice(0, 110),
-            url: item.Url,
-            tag,
-            sourceLabel: "离线基准样本 · 家装出海",
-            relevanceScore: score,
-            mode: "offline_fallback" as const,
-          };
+      for (const entry of relevantLiveHot) {
+        if (hotTopics.length >= 4) break;
+        const title = cleanZhihuText(entry.item.Title);
+        const url = entry.item.Url || "https://www.zhihu.com/hot";
+        const normTitle = normalizeZhihuQuery(title);
+        if (!title || seenUrls.has(url) || seenTitles.has(normTitle)) continue;
+        seenUrls.add(url);
+        seenTitles.add(normTitle);
+        hotTopics.push({
+          rank: hotTopics.length + 1,
+          title,
+          summary: formatInsightSummary(
+            entry.item.Summary,
+            "知乎热榜家装相关实时讨论，点击查看社区原文与高赞观点。",
+          ),
+          url,
+          tag: entry.tag,
+          source: "hot_list",
+          sourceLabel: "知乎热榜 · 家装相关",
+          relevanceScore: entry.score,
+          mode: "live",
         });
       }
-    } else {
+    }
+
+    // 2) 优先级 2（主力实时源）：当热榜精准命中不足 4 条时，按地区发送高纯度家装避坑检索词并通过同一套双闸门+地区校验精选排序
+    if (hasLiveBackend && hotTopics.length < 4) {
+      const queries = SUPPLEMENTAL_SEARCH_QUERIES[normalizedCountry];
+      type RankedSearchCandidate = {
+        card: Omit<ZhihuHotTopicCard, "rank">;
+        rankScore: number;
+      };
+      const candidates: RankedSearchCandidate[] = [];
+
+      for (const q of queries) {
+        const searchRes = await zhihuSearchWithMeta(q, 8, opts);
+        if (searchRes.isLive) searchSources.push(searchRes.source);
+        for (const item of searchRes.data) {
+          const title = cleanZhihuText(item.Title || "").replace(/\s*-\s*知乎$/, "").trim();
+          const fullBody = cleanZhihuText(item.ContentText || "");
+          const url = (item.Url || "").trim();
+          const normTitle = normalizeZhihuQuery(title);
+          if (!title || !url || seenUrls.has(url) || seenTitles.has(normTitle)) continue;
+
+          const scored = scoreHotItem(
+            { Title: title, Summary: fullBody },
+            { requireTitleCore: true, country: normalizedCountry },
+          );
+          if (scored.score <= 0) continue;
+
+          seenUrls.add(url);
+          seenTitles.add(normTitle);
+          searchSupplementLive = true;
+          const votes = Math.max(0, Number(item.VoteUpCount ?? 0));
+          const isQaAnswer = item.ContentType === "Answer" || /zhihu\.com\/question\//i.test(url);
+          const rankScore =
+            scored.score * 10 + (isQaAnswer ? 18 : 0) + Math.min(25, Math.round(Math.log10(votes + 1) * 8));
+          candidates.push({
+            rankScore,
+            card: {
+              title,
+              summary: formatInsightSummary(
+                fullBody,
+                "知乎实测家装与出海避坑讨论，点击查看社区原文。",
+              ),
+              url,
+              tag: scored.tag,
+              source: "zhihu_search",
+              sourceLabel: buildSearchSourceLabel(normalizedCountry, scored.tag, `${title} ${fullBody}`),
+              relevanceScore: scored.score,
+              mode: "live",
+            },
+          });
+        }
+        // 第一组核心词已拿到充足高相关性候选，不再额外消耗第二组检索额度
+        if (hotTopics.length + candidates.length >= 4) break;
+      }
+
+      candidates.sort((a, b) => b.rankScore - a.rankScore || b.card.relevanceScore - a.card.relevanceScore);
+      for (const c of candidates.slice(0, Math.max(0, 4 - hotTopics.length))) {
+        hotTopics.push({
+          rank: hotTopics.length + 1,
+          ...c.card,
+        });
+      }
+    }
+
+    // 3) 精选离线降级兜底：仅在无凭证 / 配额耗尽 / 上游异常且严格过滤后为空时，回退至对应地区真实家装避坑精选条目
+    if (hotTopics.length === 0) {
       hotTopics = regionOfflineBenchmarks.slice(0, 4).map((item, idx) => {
-        const { score, tag } = scoreHotItem(item);
+        const { score, tag } = scoreHotItem(item, { country: normalizedCountry });
         return {
           rank: idx + 1,
-          title: stripHtml(item.Title),
-          summary: stripHtml(item.Summary).slice(0, 110),
+          title: cleanZhihuText(item.Title),
+          summary: formatInsightSummary(item.Summary, "地区家装与出海避坑精选要点。"),
           url: item.Url || "https://www.zhihu.com/hot",
-          tag,
-          sourceLabel: "离线基准样本 · 家装出海",
-          relevanceScore: score,
+          tag: tag || "家装避坑",
+          source: "curated_fallback",
+          sourceLabel: "精选避坑指南",
+          relevanceScore: Math.max(1, score),
           mode: "offline_fallback" as const,
         };
       });
@@ -1643,6 +1876,7 @@ export async function getZhihuEcosystemInsights(
         source: overallSource,
         hotListSource: hotRes.source,
         globalSearchSource,
+        cacheVersion: ZHIHU_INSIGHTS_CACHE_VERSION,
         cooldownCapabilities,
         ttlPolicy: ZHIHU_TTL_POLICY_LABELS,
       },

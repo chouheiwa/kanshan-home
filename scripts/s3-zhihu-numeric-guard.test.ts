@@ -413,8 +413,8 @@ test("P0-4 Live hot-list filters out 0-score celebrity topics and supplements fr
   assert.ok(insights.hotTopics.every((t) => !/明星|红毯|电竞/.test(t.title)), "0-score celebrity/esports topics must be strictly excluded");
   assert.ok(insights.hotTopics.every((t) => t.relevanceScore > 0));
   assert.ok(searchCalled >= 1, "must supplement via zhihu_search when <2 live hot_list items are relevant");
-  assert.ok(insights.hotTopics.some((t) => t.sourceLabel === "知乎热榜 · 家装相关"));
-  assert.ok(insights.hotTopics.some((t) => t.sourceLabel === "知乎实时检索 · 家装出海"));
+  assert.ok(insights.hotTopics.some((t) => t.source === "hot_list" && t.sourceLabel === "知乎热榜 · 家装相关"));
+  assert.ok(insights.hotTopics.some((t) => t.source === "zhihu_search" && /^知乎实测 · /.test(t.sourceLabel)));
 });
 
 test("P0-4 Truthful offline capability summary: zero active:true offline & zero ZHIHU_ACCESS_SECRET in user-facing copy", async () => {
