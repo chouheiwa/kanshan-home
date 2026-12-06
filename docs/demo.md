@@ -1,9 +1,9 @@
-> **⚠️ 历史草稿说明（Pre-S3 Legacy Draft）**：本文档为早期开发阶段的内部演示笔记（文中提及的本地 Blender 路径追踪渲染、旧版 `/f/<token>` 工厂链接与 `RATE_LIMIT=0` 已在 S3 终审版中演进为 WebGL 实时 3D、AI 10 秒效果图、`Factory Portal v2 (/factory)` 工业 MES 工作台与多评委独立沙盒）。
+> **⚠️ 历史草稿说明（Pre-S3 Legacy Draft）**：本文档为早期开发阶段的内部演示笔记（文中提及的本地 Blender 路径追踪渲染、旧版 `/f/<token>` 工厂链接与 `RATE_LIMIT=0` 已在 2026 年 12 月现网版中演进为 WebGL 实时 3D、Colab T4 电影级实景渲染、5 轮 AI 对话演练、2C 知乎 OAuth 2.0 鉴权与 `Factory Portal v2 (/factory)` 工业 MES 工作台）。
 >
-> **最新知乎黑客松 S3 终审版演示脚本与线上公网体验入口请看：**
-> - 线上公网 8 步免登录演示：**https://kanshanhome.chouheiwa.top/?demo=1**（首页：**https://kanshanhome.chouheiwa.top** ｜ 佛山工厂工作台：**https://kanshanhome.chouheiwa.top/factory**）
-> - S3 180 秒实操视频分镜脚本：**[`docs/HACKATHON_S3_VIDEO_SCRIPT.md`](./HACKATHON_S3_VIDEO_SCRIPT.md)**
-> - S3 产品说明计划书 & 总决赛路演手册：**[`docs/HACKATHON_S3_PITCH.md`](./HACKATHON_S3_PITCH.md)**（打印版 PDF：**[`docs/HACKATHON_S3_PITCH.pdf`](./HACKATHON_S3_PITCH.pdf)**）
+> **最新现网演示脚本与线上公网体验入口请看：**
+> - 线上公网 5 轮免登录 AI 对话演练：**https://kanshanhome.chouheiwa.top/?demo=1**（首页：**https://kanshanhome.chouheiwa.top** ｜ 佛山工厂工作台：**https://kanshanhome.chouheiwa.top/factory**）
+> - 180 秒实操视频分镜脚本：**[`docs/HACKATHON_S3_VIDEO_SCRIPT.md`](./HACKATHON_S3_VIDEO_SCRIPT.md)**
+> - 产品说明计划书 & 总决赛路演手册：**[`docs/HACKATHON_S3_PITCH.md`](./HACKATHON_S3_PITCH.md)**（打印版 PDF：**[`docs/HACKATHON_S3_PITCH.pdf`](./HACKATHON_S3_PITCH.pdf)**）
 
 ---
 

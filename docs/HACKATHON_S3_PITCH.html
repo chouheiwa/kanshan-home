@@ -29,21 +29,21 @@
       background: var(--bg);
       color: var(--ink);
       font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Segoe UI", Roboto, sans-serif;
-      line-height: 1.58;
+      line-height: 1.54;
       -webkit-font-smoothing: antialiased;
     }
     .page {
       max-width: 1020px;
-      margin: 22px auto 44px;
+      margin: 20px auto 40px;
       background: var(--surface);
       border: 1px solid var(--line);
       border-radius: 16px;
       box-shadow: 0 12px 32px rgba(15, 23, 42, 0.06);
-      padding: 36px 40px;
+      padding: 34px 38px;
     }
     .print-bar {
       max-width: 1020px;
-      margin: 16px auto 0;
+      margin: 14px auto 0;
       display: flex;
       justify-content: space-between;
       align-items: center;
@@ -66,8 +66,8 @@
     /* Cover Header */
     .hero {
       border-bottom: 2px solid var(--ink);
-      padding-bottom: 20px;
-      margin-bottom: 22px;
+      padding-bottom: 16px;
+      margin-bottom: 18px;
     }
     .hero-top {
       display: flex;
@@ -75,7 +75,7 @@
       align-items: center;
       justify-content: space-between;
       gap: 8px;
-      margin-bottom: 10px;
+      margin-bottom: 8px;
     }
     .track-pill {
       display: inline-flex;
@@ -100,15 +100,32 @@
       border-radius: 999px;
     }
     h1 {
-      margin: 0 0 6px;
-      font-size: 27px;
+      margin: 0 0 5px;
+      font-size: 26px;
       line-height: 1.24;
       letter-spacing: -0.02em;
     }
     .subtitle {
-      margin: 0 0 14px;
-      font-size: 14.5px;
+      margin: 0 0 12px;
+      font-size: 14px;
       color: var(--ink-2);
+    }
+    .meta-strip {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 6px 14px;
+      margin: 0 0 12px;
+      padding: 7px 12px;
+      border-radius: 10px;
+      border: 1px solid var(--brand-border);
+      background: #F8FAFC;
+      font-size: 11.8px;
+    }
+    .meta-strip a {
+      color: var(--brand);
+      font-weight: 600;
+      text-decoration: none;
     }
     .quote-banner {
       display: grid;
@@ -116,7 +133,7 @@
       gap: 10px;
     }
     .quote-box {
-      padding: 11px 14px;
+      padding: 10px 13px;
       border-radius: 11px;
       border: 1px solid var(--brand-border);
       background: var(--brand-soft);
@@ -134,12 +151,12 @@
       margin-bottom: 2px;
     }
     .quote-box.green small { color: var(--ok); }
-    .quote-box strong { font-size: 13.5px; color: var(--ink); }
+    .quote-box strong { font-size: 13.2px; color: var(--ink); }
 
-    section { margin-bottom: 24px; }
+    section { margin-bottom: 20px; }
     h2 {
-      margin: 0 0 10px;
-      font-size: 17.5px;
+      margin: 0 0 9px;
+      font-size: 16.5px;
       font-weight: 800;
       color: var(--ink);
       display: flex;
@@ -150,39 +167,39 @@
     }
     h3 {
       margin: 12px 0 6px;
-      font-size: 14px;
+      font-size: 13.8px;
       font-weight: 700;
       color: var(--ink);
     }
-    p { margin: 0 0 8px; font-size: 13px; color: var(--ink-2); }
+    p { margin: 0 0 7px; font-size: 12.6px; color: var(--ink-2); }
 
     /* KPI Grid */
     .kpi-grid {
       display: grid;
       grid-template-columns: repeat(4, minmax(0, 1fr));
-      gap: 10px;
-      margin: 12px 0 2px;
+      gap: 9px;
+      margin: 11px 0 2px;
     }
     .kpi {
       border: 1px solid var(--line);
-      border-radius: 11px;
-      padding: 10px 12px;
+      border-radius: 10px;
+      padding: 9px 11px;
       background: #FCFDFE;
     }
     .kpi-val {
-      font-size: 19px;
+      font-size: 18px;
       font-weight: 800;
       color: var(--brand);
       line-height: 1.2;
     }
     .kpi-label {
-      font-size: 11.5px;
+      font-size: 11.2px;
       font-weight: 700;
       color: var(--ink);
       margin-top: 3px;
     }
     .kpi-sub {
-      font-size: 10.5px;
+      font-size: 10.2px;
       color: var(--muted);
       margin-top: 2px;
     }
@@ -191,21 +208,54 @@
     .arch-card {
       border: 1px solid var(--line);
       border-radius: 12px;
-      padding: 12px;
+      padding: 10px;
       background: #FFFFFF;
     }
     .arch-card svg { width: 100%; height: auto; display: block; }
+
+    /* Capabilities Grid */
+    .cap-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 8px;
+      margin-top: 6px;
+    }
+    .cap-card {
+      border: 1px solid var(--line);
+      border-radius: 10px;
+      padding: 8px 11px;
+      background: #FCFDFE;
+      break-inside: avoid;
+      page-break-inside: avoid;
+    }
+    .cap-card h4 {
+      margin: 0 0 3px;
+      font-size: 12.2px;
+      font-weight: 700;
+      color: var(--ink);
+    }
+    .cap-card h4 span {
+      color: var(--brand);
+      font-weight: 800;
+      margin-right: 4px;
+    }
+    .cap-card p {
+      margin: 0;
+      font-size: 11.2px;
+      line-height: 1.44;
+      color: var(--ink-2);
+    }
 
     /* Tables */
     table {
       width: 100%;
       border-collapse: collapse;
-      font-size: 12px;
-      margin: 6px 0 4px;
+      font-size: 11.6px;
+      margin: 5px 0 4px;
     }
     th, td {
       border: 1px solid var(--line);
-      padding: 7px 9px;
+      padding: 6px 8px;
       text-align: left;
       vertical-align: top;
     }
@@ -219,12 +269,12 @@
       background: #F1F5F9;
       padding: 1px 4px;
       border-radius: 4px;
-      font-size: 11px;
+      font-size: 10.8px;
       color: #0F172A;
     }
     .badge {
       display: inline-block;
-      font-size: 10.5px;
+      font-size: 10px;
       font-weight: 700;
       padding: 2px 7px;
       border-radius: 999px;
@@ -238,13 +288,13 @@
     .card-grid-2 {
       display: grid;
       grid-template-columns: repeat(2, minmax(0, 1fr));
-      gap: 10px;
-      margin-top: 8px;
+      gap: 9px;
+      margin-top: 6px;
     }
     .info-card {
       border: 1px solid var(--line);
-      border-radius: 11px;
-      padding: 11px 13px;
+      border-radius: 10px;
+      padding: 10px 12px;
       background: #FCFDFE;
       break-inside: avoid;
       page-break-inside: avoid;
@@ -254,24 +304,24 @@
       background: var(--brand-soft);
     }
     .info-card h4 {
-      margin: 0 0 5px;
-      font-size: 12.8px;
+      margin: 0 0 4px;
+      font-size: 12.4px;
       font-weight: 700;
       color: var(--ink);
     }
-    .info-card p { margin: 0; font-size: 11.8px; color: var(--ink-2); }
+    .info-card p { margin: 0; font-size: 11.4px; color: var(--ink-2); }
 
     /* Screenshot Gallery */
     .shot-grid {
       display: grid;
       grid-template-columns: repeat(2, minmax(0, 1fr));
-      gap: 12px;
+      gap: 11px;
       margin-top: 8px;
     }
     figure.shot {
       margin: 0;
       border: 1px solid var(--line);
-      border-radius: 11px;
+      border-radius: 10px;
       overflow: hidden;
       background: #FFFFFF;
       break-inside: avoid;
@@ -279,20 +329,23 @@
     }
     figure.shot img {
       width: 100%;
-      height: auto;
+      aspect-ratio: 16 / 10;
+      object-fit: cover;
+      object-position: top center;
       display: block;
       border-bottom: 1px solid var(--line);
     }
     figure.shot figcaption {
-      padding: 7px 10px;
-      font-size: 11.2px;
+      padding: 6px 9px;
+      font-size: 10.9px;
+      line-height: 1.42;
       color: var(--ink-2);
       background: #FCFDFE;
     }
     figure.shot figcaption strong {
       display: block;
       color: var(--ink);
-      font-size: 12px;
+      font-size: 11.6px;
       margin-bottom: 2px;
     }
 
@@ -300,54 +353,55 @@
     .step-list {
       display: grid;
       grid-template-columns: repeat(5, minmax(0, 1fr));
-      gap: 8px;
-      margin-top: 8px;
+      gap: 7px;
+      margin-top: 6px;
     }
     .step-card {
       border: 1px solid var(--line);
-      border-radius: 10px;
-      padding: 9px;
+      border-radius: 9px;
+      padding: 8px;
       background: #FCFDFE;
-      font-size: 11.4px;
+      font-size: 10.8px;
+      line-height: 1.4;
     }
     .step-time {
-      font-size: 10.5px;
+      font-size: 10px;
       font-weight: 800;
       color: var(--brand);
-      margin-bottom: 3px;
+      margin-bottom: 2px;
     }
-    .step-card strong { display: block; font-size: 12px; margin-bottom: 3px; color: var(--ink); }
+    .step-card strong { display: block; font-size: 11.4px; margin-bottom: 2px; color: var(--ink); }
 
     .notice-box {
       border: 1px solid var(--warn-border);
       background: var(--warn-soft);
-      border-radius: 10px;
-      padding: 9px 12px;
-      font-size: 11.5px;
+      border-radius: 9px;
+      padding: 8px 11px;
+      font-size: 11px;
       color: var(--warn);
       margin-top: 8px;
     }
 
     .footer {
       border-top: 1px solid var(--line);
-      padding-top: 12px;
-      margin-top: 18px;
+      padding-top: 10px;
+      margin-top: 12px;
       display: flex;
       justify-content: space-between;
       flex-wrap: wrap;
       gap: 8px;
-      font-size: 11px;
+      font-size: 10.6px;
       color: var(--muted);
     }
 
     @media screen and (max-width: 780px) {
-      .page { padding: 20px 16px; margin: 10px; }
-      .quote-banner, .kpi-grid, .shot-grid, .step-list, .card-grid-2 { grid-template-columns: 1fr; }
+      .page { padding: 18px 14px; margin: 10px; }
+      .quote-banner, .kpi-grid, .shot-grid, .step-list, .card-grid-2, .cap-grid { grid-template-columns: 1fr; }
     }
 
     @media print {
-      @page { size: A4 portrait; margin: 7.5mm 9mm; }
-      html, body { background: #FFFFFF; font-size: 11.2px; line-height: 1.44; }
+      @page { size: A4 portrait; margin: 8mm 9mm; }
+      html, body { background: #FFFFFF; font-size: 11px; line-height: 1.42; }
       .no-print { display: none !important; }
       .page {
         max-width: none;
@@ -360,28 +414,37 @@
       .hero { padding-bottom: 10px; margin-bottom: 10px; }
       .hero-top { margin-bottom: 6px; }
       section { margin-bottom: 10px; break-inside: auto; }
-      h1 { font-size: 21px; margin-bottom: 4px; }
-      h2 { font-size: 14.5px; margin-bottom: 6px; break-after: avoid; page-break-after: avoid; }
-      h3 { font-size: 13px; margin: 8px 0 4px; break-after: avoid; page-break-after: avoid; }
-      p { font-size: 11.5px; margin-bottom: 5px; }
-      .subtitle { font-size: 12.2px; margin-bottom: 7px; }
-      .quote-box { padding: 7px 11px; }
-      .quote-box strong { font-size: 12.2px; }
-      .kpi-grid { gap: 7px; margin: 8px 0 0; }
-      .kpi { padding: 7px 9px; }
-      .kpi-val { font-size: 15.5px; }
-      .kpi-label { font-size: 11px; margin-top: 2px; }
-      .kpi-sub { font-size: 9.8px; }
-      .arch-card { padding: 7px 8px; }
-      .arch-card svg { max-height: 315px; width: 100%; }
-      table { font-size: 11px; margin: 4px 0 2px; }
-      th, td { padding: 5px 7px; }
-      .step-list { gap: 6px; margin-top: 5px; }
-      .step-card { padding: 6px 7px; font-size: 10.6px; }
-      .notice-box { padding: 7px 10px; font-size: 10.8px; margin-top: 6px; }
-      .footer { padding-top: 7px; margin-top: 8px; font-size: 10.2px; }
+      h1 { font-size: 20.5px; margin-bottom: 4px; }
+      h2 { font-size: 14px; margin-bottom: 6px; break-after: avoid; page-break-after: avoid; }
+      h3 { font-size: 12.4px; margin: 8px 0 4px; break-after: avoid; page-break-after: avoid; }
+      p { font-size: 11px; margin-bottom: 5px; }
+      .subtitle { font-size: 11.8px; margin-bottom: 7px; }
+      .meta-strip { margin-bottom: 7px; padding: 5px 10px; font-size: 10.6px; }
+      .quote-box { padding: 7px 10px; }
+      .quote-box strong { font-size: 11.8px; }
+      .kpi-grid { gap: 7px; margin: 7px 0 0; }
+      .kpi { padding: 6px 8px; }
+      .kpi-val { font-size: 15px; }
+      .kpi-label { font-size: 10.5px; margin-top: 2px; }
+      .kpi-sub { font-size: 9.4px; }
+      .arch-card { padding: 6px 8px; }
+      .arch-card svg { max-height: 310px; width: 100%; }
+      .cap-grid { gap: 6px; }
+      .cap-card { padding: 6px 9px; }
+      .cap-card h4 { font-size: 11px; margin-bottom: 2px; }
+      .cap-card p { font-size: 10px; line-height: 1.38; }
+      table { font-size: 10.4px; margin: 4px 0 2px; }
+      th, td { padding: 4.5px 6.5px; }
+      .shot-grid { gap: 9px; margin-top: 6px; }
+      figure.shot figcaption { padding: 5px 8px; font-size: 10px; }
+      figure.shot figcaption strong { font-size: 10.8px; }
+      .step-list { gap: 5px; margin-top: 5px; }
+      .step-card { padding: 5.5px 6.5px; font-size: 9.8px; }
+      .step-card strong { font-size: 10.5px; }
+      .notice-box { padding: 6px 9px; font-size: 10px; margin-top: 6px; }
+      .footer { padding-top: 6px; margin-top: 8px; font-size: 9.8px; }
       .page-break { break-before: page; page-break-before: always; }
-      .arch-card, .kpi, .quote-box, table tr, figure.shot, .step-card, .info-card, .notice-box {
+      .arch-card, .kpi, .quote-box, table tr, figure.shot, .step-card, .info-card, .cap-card, .notice-box {
         break-inside: avoid;
         page-break-inside: avoid;
       }
@@ -394,30 +457,31 @@
 </head>
 <body>
   <div class="print-bar no-print">
-    <span>知乎黑客松 S3 终审提交版 · 已配套生成高清 A4 PDF（docs/HACKATHON_S3_PITCH.pdf）</span>
+    <span>看山家装（2026 年 12 月最新现网版）· 高清无页眉 A4 PDF（docs/HACKATHON_S3_PITCH.pdf）</span>
     <button class="print-btn" onclick="window.print()">打印 / 导出 PDF</button>
   </div>
 
   <main class="page">
-    <!-- COVER HERO -->
+    <!-- PAGE 1: COVER HERO + PROBLEM + 3-LAYER ARCHITECTURE -->
     <header class="hero">
       <div class="hero-top">
         <span class="track-pill">知乎黑客松 S3 · 湾区共创季（AI × 出海）</span>
         <div class="meta-tags">
           <span class="meta-tag">AI 决策 × 代码级数值护栏</span>
-          <span class="meta-tag">知乎 4/4 能力 + 反向回流 UGC</span>
-          <span class="meta-tag">佛山 Factory v2 MES · 5 秒自动同步</span>
+          <span class="meta-tag">工程 BIM 级 3D 水电暖通</span>
+          <span class="meta-tag">佛山 Factory v2 MES · 5 秒同步</span>
+          <span class="meta-tag">MIT 开源</span>
         </div>
       </div>
       <h1>看山家装（Kanshan Home）· 产品说明计划书</h1>
       <p class="subtitle">
-        把新加坡/海外新房业主的 3D 整屋设计，直接翻译成佛山工厂可开料报价、并自动回传 6 道车间工序的中文生产单（同步支持中国大陆国内家装）。
+        专业云端 3D 全屋设计与大湾区源头工厂直连平台——把新加坡/海外及国内新房业主的 3D 整屋设计，直接翻译成佛山工厂可开料报价、并自动回传 6 道车间工序的中文生产单。
       </p>
-      <div style="display:flex;flex-wrap:wrap;align-items:center;gap:8px 14px;margin:-4px 0 12px;padding:7px 12px;border-radius:10px;border:1px solid var(--brand-border);background:#F8FAFC;font-size:12px;">
-        <span><strong>线上公网入口：</strong><a href="https://kanshanhome.chouheiwa.top" style="color:var(--brand);font-weight:700;text-decoration:none;">https://kanshanhome.chouheiwa.top</a></span>
-        <span><strong>8 步演示：</strong><a href="https://kanshanhome.chouheiwa.top/?demo=1" style="color:var(--brand);text-decoration:none;">https://kanshanhome.chouheiwa.top/?demo=1</a></span>
-        <span><strong>佛山工厂：</strong><a href="https://kanshanhome.chouheiwa.top/factory" style="color:var(--brand);text-decoration:none;">https://kanshanhome.chouheiwa.top/factory</a></span>
-        <span style="color:var(--ok);font-weight:600;">Next.js 16.4.6 + React 19.3.1 · 440 单元 + 21/21 E2E 全绿 · 0 漏洞 · schema v16</span>
+      <div class="meta-strip">
+        <span><strong>线上公网：</strong><a href="https://kanshanhome.chouheiwa.top">https://kanshanhome.chouheiwa.top</a></span>
+        <span><strong>5 轮 AI 演练：</strong><a href="https://kanshanhome.chouheiwa.top/?demo=1">/?demo=1</a></span>
+        <span><strong>佛山工厂：</strong><a href="https://kanshanhome.chouheiwa.top/factory">/factory</a></span>
+        <span style="color:var(--ok);font-weight:700;">Next.js 16.4.6 + React 19.3.1 · 692/692 单测 + 48 E2E · 0 漏洞 · SQLite WAL v21</span>
       </div>
       <div class="quote-banner">
         <div class="quote-box">
@@ -432,47 +496,45 @@
 
       <div class="kpi-grid">
         <div class="kpi">
-          <div class="kpi-val">35%–48%</div>
-          <div class="kpi-label">海外直采省钱空间（估算）</div>
-          <div class="kpi-sub">行业估算示意区间（对比本地 2.4–3.6×）</div>
+          <div class="kpi-val">40%–56%</div>
+          <div class="kpi-label">40HQ 同楼盘拼柜省钱空间</div>
+          <div class="kpi-sub">行业估算示意（单户直采约 35%–48%）</div>
         </div>
         <div class="kpi">
-          <div class="kpi-val">9% GST</div>
-          <div class="kpi-label">真实 IRAS 法定税率 + 数值护栏</div>
-          <div class="kpi-sub">确定性引擎核定 · 偏差自动纠偏公示</div>
+          <div class="kpi-val">692 / 692</div>
+          <div class="kpi-label">全量单元测试与几何回归</div>
+          <div class="kpi-sub">48 项 E2E · 41+ 户型配电箱 0 越界</div>
         </div>
         <div class="kpi">
-          <div class="kpi-val">1220×2440</div>
-          <div class="kpi-label">佛山交互式 CNC 套料 MES</div>
-          <div class="kpi-sub">4 mm 锯路 · PUR 封边 · 工厂 AI 副驾</div>
+          <div class="kpi-val">18 路 + JGJ 142</div>
+          <div class="kpi-label">样板工地级 3D 水电暖通 BIM</div>
+          <div class="kpi-sub">29 处过桥弯 · 双回字圆角地暖 · 5 地法规</div>
         </div>
         <div class="kpi">
           <div class="kpi-val">每 5 秒同步</div>
-          <div class="kpi-label">6 道工序自动回传业主端</div>
-          <div class="kpi-sub">多评委一键隔离 · 3 角色 RBAC · 零 PII</div>
+          <div class="kpi-label">佛山 6 道工序自动回传业主端</div>
+          <div class="kpi-sub">2C 知乎 OAuth · 2B 3 角色 RBAC · 零 PII</div>
         </div>
       </div>
     </header>
 
-    <!-- 1. PROBLEM & SOLUTION -->
     <section>
-      <h2>一、湾区出海痛点与诚实可验证的破局架构</h2>
+      <h2>一、湾区出海痛点与 2026 年 12 月现网破局架构</h2>
       <p>
         按行业估算示意区间，新加坡一套 90 m² 四房式 HDB 组屋在本地配齐整屋家具与定制柜通常需要 <strong>2.5–3.5 万新币</strong>；
-        距离仅 4 小时航程的佛山顺德、南海源头厂出厂价往往不到一半，却被四道壁垒阻隔：
-        <strong>① 语言与法规壁垒</strong>（小厂不懂英文 HDB 平面、Safety Mark 与 9% GST）、
-        <strong>② AI 算账幻觉与 3D 穿模</strong>（通用大模型常算错海运费或摆出穿墙家具）、
-        <strong>③ 攻略真伪难辨</strong>（跨境软广充斥全网）、
-        <strong>④ 下单后生产进度黑盒</strong>。
+        四小时航程外的佛山顺德、南海优质源头厂出厂价不到一半，却长期受阻于四道壁垒：
+        <strong>① 语言与 5 地法规壁垒</strong>（新加坡 9% IRAS GST / HDB 防空壕、美国 STURDY、香港屋宇署、日本 PSE 与国内 JGJ 142）、
+        <strong>② 大模型算账幻觉与 3D 施工落差</strong>（算错海运费、家具穿墙或水电无施工精度）、
+        <strong>③ 攻略软广难辨真伪</strong>、
+        <strong>④ 跨境生产周期长达月余却处于黑盒</strong>。
       </p>
       <p>
-        <strong>看山家装</strong>以「<strong>诚实演示回放 + 一键真实 AI 隔离体验 + 行内绿标金额一致性护栏 + 知乎双向生态闭环 + 佛山 Factory Portal v2 工业 MES</strong>」打通全链路：免登录演示透明标注确定性回放，<strong>评委一键隔离体验（<code>judge-session</code>）不受匿名额度限制、自带独立示范屋与排产单</strong>，演示工厂成员/档案/内置报价均为只读 403 保护且互不干扰；金额一致性护栏具备<strong>行内绿标下划线与纠偏对比可视化</strong>；离线模式下反向回流知乎问答提供诚实示例并支持<strong>一键复制实测回答与 3 行知乎想法体</strong>；车间推进 6 道工序后，业主端每 5 秒自动轮询同步。
+        <strong>看山家装</strong>已于 <code>https://kanshanhome.chouheiwa.top</code> 全量上线（原生 Node 24 + 非 root <code>systemd</code> 严格沙箱 + Nginx SSE + Let's Encrypt HTTPS 自动续期 + GitHub Webhook 自动部署）：<strong>2C 业主与评委端</strong>免登录即可免费只读浏览官方 3D 示范屋、水电 BIM 透视、Wi-Fi 热力图、格局风水与 <strong>5 轮沉浸式 AI 对话演练</strong>，正式编辑、AI 多轮造家对话、6 联/四向立面 CAD 导出与佛山询价统一采用 <strong>知乎 OAuth 2.0 官方登录</strong>（彻底移除 2C 账号密码登录与匿名可写通道，严格 401/403 隔离）；<strong>2B 佛山合作工厂端（<code>/factory</code>）</strong>独立保留账号密码认证、3 角色 RBAC、跨厂硬隔离与零业主 PII 脱敏，车间推进 6 道工序后每 5 秒自动回传业主端。
       </p>
     </section>
 
-    <!-- 2. INLINE SVG 3-LAYER ARCHITECTURE DIAGRAM -->
     <section>
-      <h2>二、三层系统架构图（AI 决策与数值护栏 → 确定性引擎 → 双边隐私 MES 履约）</h2>
+      <h2>二、三层系统架构图（AI 决策与数值护栏 → 确定性 BIM 与渲染引擎 → 佛山 MES 履约）</h2>
       <div class="arch-card">
         <svg viewBox="0 0 960 468" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="看山家装三层系统架构图">
           <defs>
@@ -496,56 +558,56 @@
           <rect x="12" y="26" width="930" height="118" rx="12" fill="#EFF6FF" stroke="#93C5FD" stroke-width="1.5" />
           <text x="28" y="48" font-size="12.5" font-weight="800" fill="#1D4ED8">LAYER 1 · AI 决策、代码级数值护栏与知乎双向生态层（只决策，不算账；偏差自动纠偏）</text>
 
-          <rect x="28" y="60" width="208" height="70" rx="9" fill="#FFFFFF" stroke="#BFDBFE" stroke-width="1.2" />
-          <text x="40" y="81" font-size="12" font-weight="700" fill="#0F172A">海外 &amp; 国内业主端</text>
-          <text x="40" y="99" font-size="10.5" fill="#475569">8 步诚实演示回放 · 4 语切换</text>
-          <text x="40" y="115" font-size="10.5" fill="#1D4ED8">一键克隆独立示范屋跑真实 AI</text>
+          <rect x="28" y="60" width="214" height="70" rx="9" fill="#FFFFFF" stroke="#BFDBFE" stroke-width="1.2" />
+          <text x="40" y="81" font-size="11.8" font-weight="700" fill="#0F172A">2C 海外 &amp; 国内业主 / 评委</text>
+          <text x="40" y="99" font-size="10.2" fill="#475569">免登录只读示范屋与 5 轮演练</text>
+          <text x="40" y="115" font-size="10.2" fill="#1D4ED8">知乎 OAuth 2.0 正式编辑与导出</text>
 
           <rect x="268" y="60" width="248" height="70" rx="9" fill="#FFFFFF" stroke="#BFDBFE" stroke-width="1.2" />
-          <text x="280" y="81" font-size="12" font-weight="700" fill="#0F172A">看山家装 AI 顾问 + 数值护栏</text>
-          <text x="280" y="99" font-size="10.5" fill="#475569">SSE 实时步骤流 · 每日配额守卫</text>
-          <text x="280" y="115" font-size="10.5" fill="#065F46">金额一致性校验 ✓ / 自动纠偏公示</text>
+          <text x="280" y="81" font-size="11.8" font-weight="700" fill="#0F172A">看山家装 AI 顾问 + 数值护栏</text>
+          <text x="280" y="99" font-size="10.2" fill="#475569">SSE 实时思考步骤流 · 配额守卫</text>
+          <text x="280" y="115" font-size="10.2" fill="#065F46">行内绿标校验 ✓ / 偏差自动纠偏</text>
 
-          <rect x="548" y="60" width="182" height="70" rx="9" fill="#FFFFFF" stroke="#BFDBFE" stroke-width="1.2" />
-          <text x="560" y="81" font-size="12" font-weight="700" fill="#0F172A">知乎 4/4 官方开放能力</text>
-          <text x="560" y="99" font-size="10.5" fill="#475569">热榜 · 知乎搜索 · 全网 · 直答</text>
-          <text x="560" y="115" font-size="10.5" fill="#475569">HMAC-SHA256 OAuth 2.0</text>
+          <rect x="542" y="60" width="190" height="70" rx="9" fill="#FFFFFF" stroke="#BFDBFE" stroke-width="1.2" />
+          <text x="554" y="81" font-size="11.8" font-weight="700" fill="#0F172A">知乎缓存引擎 + 5 地法规</text>
+          <text x="554" y="99" font-size="10.2" fill="#475569">热榜 · 搜索 · 全网 · 直答 Agent</text>
+          <text x="554" y="115" font-size="10.2" fill="#475569">新/美/港/日/内地官方法规核验</text>
 
           <rect x="752" y="60" width="174" height="70" rx="9" fill="#ECFDF5" stroke="#6EE7B7" stroke-width="1.2" />
-          <text x="764" y="81" font-size="12" font-weight="700" fill="#065F46">原话核对 + 反向回流</text>
-          <text x="764" y="99" font-size="10.5" fill="#065F46">≥6 字逐字比对 · 软广过滤</text>
-          <text x="764" y="115" font-size="10.5" fill="#065F46">匹配待回答问题 · 双边草稿</text>
+          <text x="764" y="81" font-size="11.8" font-weight="700" fill="#065F46">原话核对 + 反向回流</text>
+          <text x="764" y="99" font-size="10.2" fill="#065F46">≥6 字逐字比对 · 软广拦截</text>
+          <text x="764" y="115" font-size="10.2" fill="#065F46">零隐私实测草稿 &amp; 3 行想法体</text>
 
-          <line x1="236" y1="95" x2="265" y2="95" stroke="#2563EB" stroke-width="1.8" marker-end="url(#arrowBlue)" />
-          <line x1="516" y1="95" x2="545" y2="95" stroke="#2563EB" stroke-width="1.8" marker-end="url(#arrowBlue)" />
-          <line x1="730" y1="95" x2="749" y2="95" stroke="#059669" stroke-width="1.8" marker-end="url(#arrowGreen)" />
+          <line x1="242" y1="95" x2="265" y2="95" stroke="#2563EB" stroke-width="1.8" marker-end="url(#arrowBlue)" />
+          <line x1="516" y1="95" x2="539" y2="95" stroke="#2563EB" stroke-width="1.8" marker-end="url(#arrowBlue)" />
+          <line x1="732" y1="95" x2="749" y2="95" stroke="#059669" stroke-width="1.8" marker-end="url(#arrowGreen)" />
 
           <!-- Connectors L1 -> L2 -->
           <line x1="220" y1="144" x2="220" y2="173" stroke="#2563EB" stroke-width="1.8" marker-end="url(#arrowBlue)" />
           <line x1="480" y1="144" x2="480" y2="173" stroke="#2563EB" stroke-width="1.8" marker-end="url(#arrowBlue)" />
           <line x1="760" y1="144" x2="760" y2="173" stroke="#059669" stroke-width="1.8" marker-end="url(#arrowGreen)" />
-          <text x="230" y="164" font-size="10" font-weight="600" fill="#2563EB">空间与工具调度</text>
-          <text x="490" y="164" font-size="10" font-weight="600" fill="#2563EB">柜体与预算校验</text>
+          <text x="230" y="164" font-size="10" font-weight="600" fill="#2563EB">BIM 空间与漫游调度</text>
+          <text x="490" y="164" font-size="10" font-weight="600" fill="#2563EB">立面 CAD 与开料核定</text>
           <text x="770" y="164" font-size="10" font-weight="600" fill="#059669">核验原话 / 反哺 UGC</text>
 
           <!-- Layer 2 -->
           <rect x="12" y="176" width="930" height="116" rx="12" fill="#ECFDF5" stroke="#6EE7B7" stroke-width="1.5" />
-          <text x="28" y="198" font-size="12.5" font-weight="800" fill="#065F46">LAYER 2 · 确定性计算与 3D 零穿模引擎层（100% TypeScript 纯代码算定，AI 零编造）</text>
+          <text x="28" y="198" font-size="12.5" font-weight="800" fill="#065F46">LAYER 2 · 确定性工程 BIM、施工图与 1:1 电影级渲染层（纯代码核定，AI 零编造）</text>
 
-          <rect x="28" y="210" width="284" height="68" rx="9" fill="#FFFFFF" stroke="#A7F3D0" stroke-width="1.2" />
-          <text x="40" y="231" font-size="12" font-weight="700" fill="#0F172A">3D 零穿模几何与水电 X-Ray 引擎</text>
-          <text x="40" y="249" font-size="10.5" fill="#475569">碰撞检测 · 无障碍通道 · 5 区域水电规范</text>
-          <text x="40" y="265" font-size="10.5" fill="#475569">2D/3D 低墙剖视 · 日照模拟 · 多层别墅</text>
+          <rect x="28" y="210" width="286" height="68" rx="9" fill="#FFFFFF" stroke="#A7F3D0" stroke-width="1.2" />
+          <text x="40" y="230" font-size="11.6" font-weight="700" fill="#0F172A">样板工地级 3D 水电暖通 BIM 引擎</text>
+          <text x="40" y="247" font-size="10.1" fill="#475569">18 路强弱电走廊 · 29 过桥弯 · JGJ 142 双回字地暖</text>
+          <text x="40" y="263" font-size="10.1" fill="#475569">实墙配电箱 0 越界 · 1.62m 漫游 · 5GHz Wi-Fi</text>
 
           <rect x="334" y="210" width="290" height="68" rx="9" fill="#FFFFFF" stroke="#A7F3D0" stroke-width="1.2" />
-          <text x="346" y="231" font-size="12" font-weight="700" fill="#0F172A">佛山 1220×2440 mm 二维套料引擎</text>
-          <text x="346" y="249" font-size="10.5" fill="#475569">4 mm 锯路损耗 · 顺纹锁定 · 余料追踪</text>
-          <text x="346" y="265" font-size="10.5" fill="#475569">6 联施工图 PDF / DXF &amp; CNC 开料 CSV</text>
+          <text x="346" y="230" font-size="11.6" font-weight="700" fill="#0F172A">四向立面 CAD · CNC 套料 · Colab T4 渲染</text>
+          <text x="346" y="247" font-size="10.1" fill="#475569">A/B/C/D 立面 PDF/DXF · 暖金 IES &amp; 55/75mm 开孔</text>
+          <text x="346" y="263" font-size="10.1" fill="#475569">1220×2440 二维套料 · RealVisXL+ControlNet Depth</text>
 
-          <rect x="646" y="210" width="280" height="68" rx="9" fill="#FFFFFF" stroke="#A7F3D0" stroke-width="1.2" />
-          <text x="658" y="231" font-size="12" font-weight="700" fill="#0F172A">跨境 &amp; 国内双轨账本与合规引擎</text>
-          <text x="658" y="249" font-size="10.5" fill="#475569">IRAS 9% GST · LCL/FCL 比价 · HDB 规则</text>
-          <text x="658" y="265" font-size="10.5" fill="#475569">中国大陆直发人民币 0 关税 · 拼单阶梯省钱</text>
+          <rect x="644" y="210" width="282" height="68" rx="9" fill="#FFFFFF" stroke="#A7F3D0" stroke-width="1.2" />
+          <text x="656" y="230" font-size="11.6" font-weight="700" fill="#0F172A">双轨账本与全周期人居专项引擎</text>
+          <text x="656" y="247" font-size="10.1" fill="#475569">9% GST · 40HQ 拼柜省 40–56% · 国内 0 关税直发</text>
+          <text x="656" y="263" font-size="10.1" fill="#475569">0–18 岁儿童房 · 宠物双模式 · 格局风水 · 多层别墅</text>
 
           <!-- Connectors L2 -> L3 -->
           <line x1="170" y1="292" x2="170" y2="321" stroke="#475569" stroke-width="1.6" marker-end="url(#arrowSlate)" />
@@ -557,25 +619,25 @@
 
           <!-- Layer 3 -->
           <rect x="12" y="324" width="930" height="126" rx="12" fill="#F8FAFC" stroke="#94A3B8" stroke-width="1.5" />
-          <text x="28" y="346" font-size="12.5" font-weight="800" fill="#0F172A">LAYER 3 · 多评委隔离沙盒 &amp; 佛山 Factory Portal v2 工业 MES（SQLite WAL · RBAC · 零 PII）</text>
+          <text x="28" y="346" font-size="12.5" font-weight="800" fill="#0F172A">LAYER 3 · 严格鉴权零 PII 网关 &amp; 佛山 Factory Portal v2 工业 MES（SQLite WAL v21 · RBAC）</text>
 
           <rect x="28" y="358" width="234" height="78" rx="9" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1.2" />
-          <text x="40" y="379" font-size="12" font-weight="700" fill="#0F172A">脱敏网关 &amp; 多评委隔离</text>
-          <text x="40" y="397" font-size="10.5" fill="#475569">评委一键独立 judge_* 会话</text>
-          <text x="40" y="413" font-size="10.5" fill="#475569">匿名 RFQ 单号 · /s/ 只读脱敏</text>
-          <text x="40" y="429" font-size="10.5" fill="#475569">演示工厂只读 403 守卫保护</text>
+          <text x="40" y="379" font-size="11.6" font-weight="700" fill="#0F172A">严苛鉴权 &amp; 零 PII 网关</text>
+          <text x="40" y="396" font-size="10.2" fill="#475569">2C 仅知乎 OAuth · 匿名 401 隔离</text>
+          <text x="40" y="412" font-size="10.2" fill="#475569">匿名 RFQ 单号 · 零业主姓名电话</text>
+          <text x="40" y="428" font-size="10.2" fill="#475569">演示工厂成员/报价只读 403 保护</text>
 
           <rect x="290" y="358" width="336" height="78" rx="9" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1.2" />
-          <text x="302" y="379" font-size="12" font-weight="700" fill="#0F172A">佛山 Factory Portal v2（/factory）</text>
-          <text x="302" y="397" font-size="10.5" fill="#475569">交互式 CNC 套料 SVG · 看山工厂 AI 副驾 + 数值校验</text>
-          <text x="302" y="413" font-size="10.5" fill="#475569">3 角色 RBAC · A/B 跨厂硬隔离 · 支持国内直发单</text>
-          <text x="302" y="429" font-size="10.5" fill="#065F46">25% 毛利阶梯价 · 6 工序推进 · 一键重置演示阶段</text>
+          <text x="302" y="379" font-size="11.6" font-weight="700" fill="#0F172A">佛山 Factory Portal v2（/factory · 2B 独立认证）</text>
+          <text x="302" y="396" font-size="10.2" fill="#475569">交互式 CNC 套料 SVG · 看山工厂 AI 副驾 + 数值校验</text>
+          <text x="302" y="412" font-size="10.2" fill="#475569">3 角色 RBAC · A/B 跨厂硬隔离 · 支持海外/国内直发</text>
+          <text x="302" y="428" font-size="10.2" fill="#065F46">25% 毛利阶梯价 · 6 工序推进 · 一键重置演示阶段</text>
 
           <rect x="654" y="358" width="272" height="78" rx="9" fill="#EFF6FF" stroke="#60A5FA" stroke-width="1.4" />
-          <text x="666" y="379" font-size="12" font-weight="700" fill="#1D4ED8">双边自动同步履约总线</text>
-          <text x="666" y="397" font-size="10.5" fill="#1E293B">真实 RFQ 一键转产（关联方案 ID）</text>
-          <text x="666" y="413" font-size="10.5" fill="#1E293B">6 道车间工序 + 师傅审计流水</text>
-          <text x="666" y="429" font-size="10.5" fill="#1D4ED8">业主端每 5 秒自动轮询免刷新同步</text>
+          <text x="666" y="379" font-size="11.6" font-weight="700" fill="#1D4ED8">双边自动同步履约总线</text>
+          <text x="666" y="396" font-size="10.2" fill="#1E293B">真实 RFQ 一键转产（关联方案 ID）</text>
+          <text x="666" y="412" font-size="10.2" fill="#1E293B">6 道车间工序 + 质检拍照审计流水</text>
+          <text x="666" y="428" font-size="10.2" fill="#1D4ED8">业主端每 5 秒自动轮询免刷新同步</text>
 
           <line x1="262" y1="397" x2="287" y2="397" stroke="#475569" stroke-width="1.6" marker-end="url(#arrowSlate)" />
           <line x1="626" y1="397" x2="651" y2="397" stroke="#2563EB" stroke-width="1.8" marker-end="url(#arrowBlue)" />
@@ -583,209 +645,304 @@
       </div>
     </section>
 
-    <!-- 3. ZHIHU ECOSYSTEM VALUE & COMMERCIALIZATION -->
+    <!-- PAGE 2: 12 CORE CAPABILITIES + S3 RUBRIC ALIGNMENT -->
     <section class="page-break">
-      <h2>三、与知乎社区生态的双向价值闭环（知乎能得到什么）</h2>
-      <p>
-        我们不只把知乎 API 当成单向搜索框，而是构建了<strong>「消费知乎避坑经验 → 产出真实 3D 与到岸账本 → 反向回流高质量知乎专业回答」</strong>的社区飞轮：
-      </p>
-      <div class="card-grid-2">
-        <div class="info-card highlight">
-          <h4>1. 反向回流知乎问答（待回答问题智能匹配 + 离线诚实示例）</h4>
-          <p>业主算完 9% GST 到岸账本与避坑项后，系统自动匹配知乎上「新加坡 BTO 海运家具预算/踩坑」等高意向提问；离线模式亦提供诚实标注的代表性示例问题，支持<strong>一键复制实测回答草稿与 3 行知乎想法体</strong>（零自动发帖、严格零 PII），沉淀高赞稀缺专业 UGC。</p>
+      <h2>三、2026 年 12 月最新 12 项王牌核心能力全景</h2>
+      <div class="cap-grid">
+        <div class="cap-card">
+          <h4><span>01</span> 5 轮沉浸式 AI 对话造家演练（兼容 <code>?demo=1</code>）</h4>
+          <p>毛坯空房起步，真实呈现用户输入 → 看山思考与工具调度 → 家具逐件渐进落地与排布逻辑说明，支持 1×/2×/极速节奏控制。</p>
         </div>
-        <div class="info-card">
-          <h4>2. 业主 + 佛山源头厂「双边创作者」飞轮</h4>
-          <p>业主可发「跨境配家实录」，佛山工厂在 <code>/factory</code> v2 也可一键生成零隐私「出海交付工艺复盘」（板材套料率、PUR 防潮、装箱经验），将大湾区制造厂长引入知乎专业创作者生态。</p>
+        <div class="cap-card">
+          <h4><span>02</span> 样板工地级 3D 水电暖通 BIM 引擎</h4>
+          <p>18 路强弱电并行走廊 + 成排管卡 + 星型弱电蓝管 + 29 处 300mm 锡箔纸过桥弯 + 顶面黄管 + <strong>正交双回字圆角地暖（JGJ 142）</strong> + 铜质分集水器 + <strong>实墙防悬空配电箱</strong>（41+ 套内置户型与示范屋楼层 0 越界）。</p>
         </div>
-        <div class="info-card">
-          <h4>3. 放大高净值海外华人消费搜索价值</h4>
-          <p>完整接入知乎热榜、知乎搜索、全网法规核验与直答 Agent（配缓存与每日配额保护 + HMAC-SHA256 OAuth 2.0），把海外置业搜索需求承接为可交互 3D 方案工具，巩固知乎「大额消费决策第一站」。</p>
+        <div class="cap-card">
+          <h4><span>03</span> 昼夜光影与无主灯暖金 IES 洗墙光晕</h4>
+          <p>白天日照与夜间开灯一键切换，呈现无主灯暖金 IES 洗墙光晕与 3000K 氛围光，自动输出 <strong>灯具开孔径（55/75mm）与采购清单</strong>。</p>
         </div>
-        <div class="info-card">
-          <h4>4. 大湾区高客单价出海供应链商业转化位</h4>
-          <p>整屋定制属 5–15 万人民币高客单价品类，匿名同楼盘拼单需求与佛山源头厂透明口碑榜单可天然对接知乎内容营销与产业带专题，打通「内容种草 → 工具算账 → 工厂履约」。</p>
+        <div class="cap-card">
+          <h4><span>04</span> 分房间四向墙面立面 CAD（A/B/C/D）+ 3×2 侧栏</h4>
+          <p>自动标注吊顶净高、单面饰面色号、定制柜、门窗洞口与 86 电位离地毫米线，支持 6 联施工图 PDF/DXF 导出，全站 3×2 标签零截断。</p>
+        </div>
+        <div class="cap-card">
+          <h4><span>05</span> 单面材质刷 + 激光测距 + 自由家具尺码模拟</h4>
+          <p>单面墙/地自由刷涂木格栅、法式鱼骨拼、岩板并实时算量；3D 激光测距标尺；自由家具尺码测距实时校验四向净距与碰撞。</p>
+        </div>
+        <div class="cap-card">
+          <h4><span>06</span> 1.62m 第一人称漫游 + 3D Wi-Fi 热力图 + 空调新风</h4>
+          <p>点击地面瞬移 / 一键抬头看吊顶 / 户型小地图 / 720° 环视；<strong>3D Wi-Fi 5GHz 热力图遵循真实入户弱电布线</strong>（不突兀放客厅中央）；空调新风 3D 管路可视化。</p>
+        </div>
+        <div class="cap-card">
+          <h4><span>07</span> 0–18 岁零砸墙成长儿童房规划</h4>
+          <p>覆盖婴儿期至中学期 4 阶段免砸墙空间推演、护眼书桌照明、模块化衣柜尺码预留与全屋防倾倒安全校核。</p>
+        </div>
+        <div class="cap-card">
+          <h4><span>08</span> 宠物友好型家装（智能插电 / 非插电基础双模式）</h4>
+          <p>插电版自动联动水电插座、防咬线槽与交底表，非插电版不强加冗余电路；内置排泄↔食水间距校验、通风除臭、耐抓材质与有娃有宠共存安全。</p>
+        </div>
+        <div class="cap-card">
+          <h4><span>09</span> 格局风水（传统堪舆 × 现代人居科学 3D 联动）</h4>
+          <p>将穿堂风压、动线隐私、采光日照、厨卫异味与噪音隔离融入传统格局诊断，在 3D 空间内直观高亮并给出可落地化解方案。</p>
+        </div>
+        <div class="cap-card">
+          <h4><span>10</span> 多楼层别墅与日本一户建架构</h4>
+          <p>支持平层 / 复式 / 联排 / 独栋 / 日本一户建，内置日本三层一户建、新加坡/大湾区联排、北美独栋等跨国多层样板，支持分层建模与全栋叠层透视。</p>
+        </div>
+        <div class="cap-card">
+          <h4><span>11</span> 自部署 Colab Tesla T4 GPU 电影级实景渲染</h4>
+          <p>基于 <strong>RealVisXL V5.0 + ControlNet Depth</strong>，以 3D 视口深度图为 1:1 几何硬约束生成照片级实景效果图，杜绝 AI 改墙幻觉。</p>
+        </div>
+        <div class="cap-card">
+          <h4><span>12</span> 知乎实时避坑 + 5 地法规 + 佛山 40HQ 拼柜 &amp; MES</h4>
+          <p>知乎实时缓存引擎 + 新/美/港/日/内地 5 地官方法规信源实时核验 + 40HQ 同楼盘拼柜省 40%–56% + 2B 工厂 CNC 套料与 6 工序 5 秒同步。</p>
         </div>
       </div>
 
-      <h3>四、后续商业落地设想（估算模型）</h3>
+      <h3>四、S3 官方评审维度对齐矩阵（40% / 25% / 25% / 10%）</h3>
       <table>
         <thead>
           <tr>
-            <th style="width: 18%;">落地阶段</th>
-            <th style="width: 41%;">冷启动抓手</th>
-            <th>商业化与单位经济（估算模型）</th>
-          </tr>
-        </thead>
-        <tbody>
-          <tr>
-            <td><span class="badge blue">0–3 个月</span><br/><strong>首批试点闭环</strong></td>
-            <td>在佛山南海/顺德签约 1–3 家具备 PUR 封边与出口包装能力的源头厂，免费赋能 <code>/factory</code> v2 拆单套料与工厂 AI；聚焦新加坡 Tengah / Punggol 新交房 BTO 开展首批 5–10 户邻里拼柜试点。</td>
-            <td>业主端 3D 设计与算账免费引流；以同楼盘 3–5 户拼满 40HQ 高柜摊薄海运清关成本，跑通从 3D 图纸到佛山交货的真实履约口碑。</td>
-          </tr>
-          <tr>
-            <td><span class="badge green">3–12 个月</span><br/><strong>规模复制盈利</strong></td>
-            <td>从新加坡 HDB 复制至澳/港/日/美及中国大陆一线城市精装微改（系统已内置 5 地水电规范与国内直发双轨引擎）。</td>
-            <td><strong>估算模型</strong>：收取 <strong>3%–5% 履约技术服务费</strong> + 集货验货物流增值服务；按户均 8–12 万元估算，单楼盘 10 户成团即贡献 80–120 万元 GMV，业主省钱、工厂毛利优于电商内卷。</td>
-          </tr>
-        </tbody>
-      </table>
-
-      <h3>五、S3 官方评审维度对齐（40% / 25% / 25% / 10%）</h3>
-      <table>
-        <thead>
-          <tr>
-            <th style="width: 16%;">评审维度</th>
-            <th style="width: 9%;">权重</th>
-            <th>可现场实测的核心交付</th>
+            <th style="width: 15%;">评审维度</th>
+            <th style="width: 8%;">权重</th>
+            <th>可现场实测的核心交付证据</th>
           </tr>
         </thead>
         <tbody>
           <tr>
             <td><strong>1. AI 场景价值</strong></td>
             <td><span class="badge blue">40%</span></td>
-            <td>打通大湾区家居供应链出海全链路：海外业主行业估算可省 35%–48% 溢价，佛山工厂零英文门槛直接看中文 CNC 套料与 25% 毛利阶梯价；同步支持国内家装直发。</td>
+            <td>切入大湾区万亿家居供应链出海高客单价痛点：海外业主同楼盘 40HQ 拼柜行业估算省 <strong>40%–56%</strong>（单户 35%–48%）；佛山小厂无需懂英文直接看中文 CNC 套料与 25% 毛利阶梯价；同步完整兼容中国大陆国内直发、儿童房、宠物双模式与多层别墅。</td>
           </tr>
           <tr>
             <td><strong>2. 创新度</strong></td>
             <td><span class="badge blue">25%</span></td>
-            <td>诚实演示回放 + 一键克隆跑真实 AI + <strong>行内绿标下划线与纠偏对比可视化</strong>数值护栏；知乎原话核对 + 反向回流知乎问答（离线诚实示例 + 一键复制实测回答与 3 行知乎想法体）；Factory Portal v2 工业 MES + 工厂 AI 副驾；业主 5 秒 / 工厂 15 秒自动轮询同步。</td>
+            <td><strong>代码级金额一致性护栏</strong>（行内绿标下划线 + 偏差自动纠偏对比）；<strong>样板工地级 3D 水电暖通 BIM</strong>（18 路走廊 + JGJ 142 双回字地暖 + 实墙配电箱）+ <strong>Colab T4 1:1 实景渲染</strong>；知乎原话逐字核对 + 5 地官方法规实时核验 + 反向回流知乎问答；佛山 MES + 业主端每 5 秒同步。</td>
           </tr>
           <tr>
             <td><strong>3. 完成度</strong></td>
             <td><span class="badge green">25%</span></td>
-            <td>全栈可运行：<strong>Next.js 16.4.6 + React 19.3.1</strong> + Three.js WebGL + SQLite WAL（<code>schemaVersion: 16</code>）+ <strong>2C 业主仅知乎 OAuth + 一键独立评委沙盒（彻底移除 2C 账号密码与共享 admin，后端强返 403）</strong> + <strong>2B 佛山合作工厂独立账号密码 3 角色 RBAC &amp; 跨厂隔离</strong> + 演示工厂成员/档案/内置报价只读 403 守卫 + 5 分钟 Docker 部署；<code>npm audit --omit=dev</code> <strong>0 vulnerabilities</strong>，<strong>440/440 单元测试 + 21/21 桌面/移动 E2E 全绿</strong>。</td>
+            <td>生产级现网运行（<code>https://kanshanhome.chouheiwa.top</code>，Node 24 + 非 root <code>systemd</code> 沙箱 + Nginx + Let's Encrypt HTTPS + GitHub Webhook + Docker 自托管）：<strong>Next.js 16.4.6 + React 19.3.1 + Three.js 0.187.0 + SQLite WAL v21 + MIT 开源</strong>；2C 知乎 OAuth 严格 401 隔离 + 2B 工厂 3 角色 RBAC 与跨厂隔离；<code>npm audit --omit=dev</code> <strong>0 漏洞</strong>，<strong>692/692 单测 + 48 项 E2E</strong> 全面验证。</td>
           </tr>
           <tr>
             <td><strong>4. 体验与设计</strong></td>
             <td><span class="badge green">10%</span></td>
-            <td>纯白极简 CAD 工作台、8 步引导演示（第 3 步定制柜、第 5 步日照、第 6 步水电 X-Ray）、4 语切换、1440 / 1280 / 390 px 零溢出零报错。</td>
+            <td>专业云端 3D 设计工作台美学：暗夜蓝首页、5 轮 AI 对话演练、1.62m 第一人称漫游、全站无截断 3×2 侧栏标签、单面材质刷与自由家具尺码测距、4 语切换与 1440/1280/390 零溢出。</td>
           </tr>
         </tbody>
       </table>
     </section>
 
-    <!-- 6. REAL PRODUCT SCREENSHOTS PART 1 -->
+    <!-- PAGE 3: ZHIHU BI-DIRECTIONAL ECOSYSTEM + COMMERCIALIZATION + HONEST ANCHORS -->
     <section class="page-break">
-      <h2>六、真实产品实拍图鉴（WebGL 3D、实时大模型校验与知乎闭环）</h2>
+      <h2>五、与知乎社区生态的双向价值闭环（知乎能得到什么）</h2>
+      <p>
+        我们不只把知乎 API 当成单向搜索框，而是构建了<strong>「消费知乎避坑经验 → 产出真实 3D 与到岸账本 → 反向回流高质量知乎专业回答」</strong>的社区飞轮：
+      </p>
+      <div class="card-grid-2">
+        <div class="info-card highlight">
+          <h4>1. 反向回流知乎问答（零隐私实测草稿 + 3 行想法体）</h4>
+          <p>业主算完 9% GST 到岸账本与水电避坑项后，系统自动匹配知乎上「新加坡 BTO 海运家具预算/踩坑」等高意向待回答提问，支持<strong>一键复制实测回答草稿与 3 行知乎想法体</strong>（零自动发帖、严格零 PII），沉淀稀缺高赞专业 UGC。</p>
+        </div>
+        <div class="info-card">
+          <h4>2. 业主 + 佛山源头厂「双边创作者」飞轮</h4>
+          <p>业主可发「跨境配家实录」，佛山工厂在 <code>/factory</code> v2 也可一键生成零隐私「出海交付工艺复盘」（1220×2440 套料率、PUR 防潮、装箱经验），将大湾区制造厂长转化为知乎硬核产业创作者。</p>
+        </div>
+        <div class="info-card">
+          <h4>3. 实时避坑缓存引擎 + 5 地官方法规信源核验</h4>
+          <p>完整接入知乎热榜、知乎搜索、全网搜索与直答 Agent（配 SQLite 持久化缓存、每日配额守卫与 ≥6 字原话逐字核对），叠加新/美/港/日/内地 5 地官方法规核验，承接高净值海外华人搜索流量。</p>
+        </div>
+        <div class="info-card">
+          <h4>4. 大湾区高客单价出海供应链商业转化场景</h4>
+          <p>整屋定制属 5–15 万人民币高客单价品类，匿名同楼盘 40HQ 拼柜需求与佛山源头厂透明口碑榜单可天然对接知乎产业带专题，跑通「内容信任 → 工具算账 → 工厂履约」。</p>
+        </div>
+      </div>
+
+      <h3>六、后续商业落地设想（估算模型）</h3>
+      <table>
+        <thead>
+          <tr>
+            <th style="width: 17%;">落地阶段</th>
+            <th style="width: 42%;">冷启动抓手</th>
+            <th>商业化与单位经济（估算模型）</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td><span class="badge blue">0–3 个月</span><br/><strong>首批试点闭环</strong></td>
+            <td>在佛山南海/顺德签约 1–3 家具备 PUR 封边与出口包装能力的源头厂，免费赋能 <code>/factory</code> v2 拆单套料与工厂 AI；聚焦新加坡 Tengah / Punggol 新交房 BTO 开展首批 5–10 户邻里 40HQ 拼柜试点。</td>
+            <td>业主端 3D 设计、BIM 水电算量与避坑工具永久免费引流；以同楼盘 3–5 户拼满 40HQ 高柜摊薄海运清关成本（行业估算较本地省 40%–56%），跑通真实履约口碑。</td>
+          </tr>
+          <tr>
+            <td><span class="badge green">3–12 个月</span><br/><strong>5 地复制盈利</strong></td>
+            <td>从新加坡 HDB 复制至香港、日本、美国及中国大陆一线城市精装微改（系统已内置 5 地官方法规、多层别墅/一户建与国内直发双轨引擎）。</td>
+            <td><strong>估算模型</strong>：收取 <strong>3%–5% 履约技术服务费</strong> + 集货验货物流增值服务；按户均 8–12 万元估算，单楼盘 10 户成团即贡献 80–120 万元 GMV，工厂毛利显著优于国内低价内卷。</td>
+          </tr>
+        </tbody>
+      </table>
+
+      <h3>七、真实法规/产业锚点 vs 行业估算示意边界（诚实声明）</h3>
+      <table>
+        <thead>
+          <tr>
+            <th style="width: 17%;">分类</th>
+            <th style="width: 31%;">具体标准</th>
+            <th>诚实边界说明</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td><span class="badge green">真实法规锚点</span></td>
+            <td>新加坡 IRAS 9% GST · HDB 规范 · 5 地官方信源</td>
+            <td>2024 年起法定 9% CIF 消费税；同步核验新 HDB / 美 STURDY / 港屋宇署 MWCS 与机电署 WR1 / 日 PSE / 国内 JGJ 142 地暖规范</td>
+          </tr>
+          <tr>
+            <td><span class="badge green">真实产业锚点</span></td>
+            <td>佛山 1220×2440 mm · LCL / 40HQ 拼柜</td>
+            <td>4 mm 锯路二维套料与顺纹锁定；海运按 CBM/体积重取大并自动对比 20GP/40HQ；国内直发按 4.2m/6.8m 专车核算</td>
+          </tr>
+          <tr>
+            <td><span class="badge amber">行业估算/示意</span></td>
+            <td>40HQ 拼柜约省 40%–56% · 本地 2.5–3.5 万新币</td>
+            <td>明确标注为行业估算/示意区间，用于前期预算判断；<strong>最终成交单价与清关额以佛山工厂 <code>/factory</code> 确认报价与货代账单为准</strong></td>
+          </tr>
+        </tbody>
+      </table>
+    </section>
+
+    <!-- PAGE 4: PRODUCT SCREENSHOTS PART 1 -->
+    <section class="page-break">
+      <h2>八、真实产品实拍图鉴（一）：首页、5 轮 AI 演练与工程 BIM 级水电暖通</h2>
       <div class="shot-grid">
         <figure class="shot">
-          <img src="./assets/s3/s3-00-homepage-hero.png" alt="首页 S3 主视觉与极速体验入口" />
+          <img src="./assets/s3/01-homepage-dec2026.jpg" alt="看山家装首页主视觉" />
           <figcaption>
-            <strong>1. 首页 S3 定位、30 秒极速体验与活动广场入口</strong>
-            聚焦「新加坡/海外 3D 配家 ⇄ 佛山工厂直供（同步支持国内家装）」，下方衔接诚实标注模式的知乎生态洞察卡片。
+            <strong>1. 首页主视觉：AI 空间造家 · 从毛坯到佛山直采</strong>
+            直达 5 轮 AI 对话演练、3D 精装示范屋、1.62m 第一人称漫游、5GHz Wi-Fi 热力图与 5 地合规直采。
           </figcaption>
         </figure>
         <figure class="shot">
-          <img src="./assets/s3/clip-fix-01-topdown.png" alt="3D 零穿模实景与风格换装" />
+          <img src="./assets/s3/02-5round-ai-demo.jpg" alt="5 轮沉浸式 AI 对话造家演练" />
           <figcaption>
-            <strong>2. 3D 零穿模实时渲染 &amp; 一键整屋风格换装</strong>
-            真实 WebGL 渲染新加坡四房 HDB，确定性几何引擎确保零穿模，切换风格实时联动算出整屋差价。
+            <strong>2. 5 轮沉浸式 AI 对话造家演练（<code>?demo=1</code>）</strong>
+            毛坯空房起步，实时透明呈现看山思考步骤与 3D 工具执行队列，硬装吊顶与家具逐件落地。
           </figcaption>
         </figure>
         <figure class="shot">
-          <img src="./assets/s3/s3-06-zhihu-trust.png" alt="第 7 步诚实演示回放与一键真实 AI" />
+          <img src="./assets/s3/04-mep-18conduit-corridor.jpg" alt="样板工地级 3D 水电大动脉" />
           <figcaption>
-            <strong>3. 诚实演示回放（第 7 步）+ 一键「用真实 AI 跑一次」</strong>
-            明确标注「数值来自真实确定性引擎（非实时大模型）」，蓝色 CTA 一键克隆独立示范屋运行真实大模型。
+            <strong>3. 样板工地级 3D 水电大动脉（18 路强弱电并行走廊）</strong>
+            18 路强电红管走廊齐排 + 成排管卡 + 星型弱电蓝管 + 29 处 300mm 过桥弯 + 顶面黄管 + 实墙段配电箱。
           </figcaption>
         </figure>
         <figure class="shot">
-          <img src="./assets/s3/s3-08-trusted-ai-chat.png" alt="真实大模型运行与数值护栏自动纠偏" />
+          <img src="./assets/s3/05-mep-spiral-ufh.jpg" alt="正交双回字平滑圆角地暖与铜质分集水器" />
           <figcaption>
-            <strong>4. 真实大模型实测：代码级数值护栏自动纠偏公示</strong>
-            真实大模型回复后由代码核验发现体积与周期偏差并当场纠偏，审计条亮出「引擎数值已纠偏」徽章。
+            <strong>4. 正交双回字平滑圆角地暖（<code>JGJ 142</code>）+ 3D 铜质分集水器</strong>
+            8 回路正交双回字平滑圆角盘管（铺设 89.48㎡ / 710.3m），3D 铜质分集水器严格贴实墙零悬空。
           </figcaption>
         </figure>
       </div>
     </section>
 
-    <!-- 7. REAL PRODUCT SCREENSHOTS PART 2 -->
+    <!-- PAGE 5: PRODUCT SCREENSHOTS PART 2 -->
     <section class="page-break">
-      <h2>七、双边自动同步、真实锚点与佛山 Factory Portal v2 工业 MES</h2>
+      <h2>九、真实产品实拍图鉴（二）：IES 光影、四向立面 CAD、Colab T4 渲染与 5 地法规</h2>
       <div class="shot-grid">
         <figure class="shot">
-          <img src="./assets/s3/s3-05-demo-bilateral.png" alt="第 8 步反向回流知乎与每 5 秒自动同步" />
+          <img src="./assets/s3/06-night-ies-wallwash.jpg" alt="昼夜光影与无主灯暖金 IES 洗墙光晕" />
           <figcaption>
-            <strong>5. 第 8 步双边闭环：反向回流知乎 + 每 5 秒自动同步</strong>
-            顶部直达「反向回流知乎问答」与活动广场，右侧实时每 5 秒自动轮询佛山 6 道车间工序。
+            <strong>5. 昼夜光影与无主灯暖金 IES 洗墙光晕（97㎡ 示范屋）</strong>
+            夜间 3000K 暖金 IES 洗墙氛围仿真，同步自动输出《灯具开孔径（55/75mm）与采购清单》。
           </figcaption>
         </figure>
         <figure class="shot">
-          <img src="./assets/s3/s3-07-real-anchors.png" alt="真实法规与产业锚点声明" />
+          <img src="./assets/s3/08-elevation-4way-cad.jpg" alt="分房间四向墙面立面 CAD 与无截断 3x2 侧栏标签" />
           <figcaption>
-            <strong>6. 真实法规/产业锚点 vs 行业估算示意边界</strong>
-            交付页诚实拆分 IRAS 9% GST、HDB 规范、1220×2440 开料真锚点与目录参考价示意边界。
+            <strong>6. 分房间四向墙面立面 CAD（A/B/C/D）+ 无截断 3×2 标签</strong>
+            自动汇总吊顶净高、饰面色号与 86 插座开关离地毫米线，支持 6 联施工图 PDF/DXF 导出。
           </figcaption>
         </figure>
+        <figure class="shot">
+          <img src="./assets/s3/11-cinematic-colab-render.jpg" alt="Colab Tesla T4 电影级几何约束实景渲染" />
+          <figcaption>
+            <strong>7. 自部署 Colab Tesla T4（RealVisXL V5.0 + ControlNet Depth）</strong>
+            以 3D 视口深度图为 1:1 几何硬约束生成电影级实景效果图，家具墙体门窗零移位。
+          </figcaption>
+        </figure>
+        <figure class="shot">
+          <img src="./assets/s3/12-overseas-compliance.jpg" alt="知乎实时避坑缓存引擎与 5 地官方法规核验" />
+          <figcaption>
+            <strong>8. 知乎实时避坑缓存引擎 + 5 地官方法规信源实时核验</strong>
+            联动知乎真实高赞避坑讨论与新/美/港/日/内地 5 地官方政策信源（附官方原文链接）。
+          </figcaption>
+        </figure>
+      </div>
+    </section>
+
+    <!-- PAGE 6: FACTORY MES + AUTH ARCHITECTURE + ACCOUNTS + 180s STORYBOARD -->
+    <section class="page-break">
+      <h2>十、佛山 Factory Portal v2 MES、现网鉴权架构与 180 秒路演节奏</h2>
+      <div class="shot-grid" style="margin-bottom: 10px;">
         <figure class="shot">
           <img src="./assets/s3/s3-02-factory-orders.png" alt="佛山 Factory Portal v2 CNC 套料与工厂 AI 副驾" />
           <figcaption>
-            <strong>7. Factory Portal v2：交互式 CNC 套料 + 工厂 AI 副驾</strong>
-            1220×2440 套料图（橙边 PUR 防潮封边）+ 工厂 AI 25% 毛利三档报价试算 + 代码级数值护栏 + 演示只读保护。
+            <strong>9. Factory Portal v2：1220×2440 CNC 套料 + 看山工厂 AI 副驾</strong>
+            橙边 PUR 防潮封边 + 红虚线机电预开孔 + 海外/国内直发单共存 + 演示只读保护与确定性核价护栏。
           </figcaption>
         </figure>
         <figure class="shot">
-          <img src="./assets/s3/s3-03-factory-members.png" alt="佛山工厂 3 角色 RBAC 与演示工厂只读保护" />
+          <img src="./assets/s3/clip-fix-01-topdown.png" alt="3D 零穿模实时渲染与一键整屋风格换装" />
           <figcaption>
-            <strong>8. 3 角色 RBAC 权限矩阵 + 演示工厂只读防篡改保护</strong>
-            厂长/报价员/拆单员精确分权，演示厂成员与档案锁定只读（403 守卫），A/B 两厂数据彻底隔离。
+            <strong>10. 3D 零穿模实时渲染 &amp; 一键整屋风格换装实时算价</strong>
+            确定性几何引擎保障家具零穿模，一键切换奶油原木 / 现代极简 / 日式侘寂实时对比造价差额。
           </figcaption>
         </figure>
       </div>
-    </section>
 
-    <!-- 8. JUDGE ACCOUNTS, 8-STEP DEMO & VIDEO STORYBOARD -->
-    <section class="page-break">
-      <h2>八、评委开箱体验入口（2C 知乎/沙盒 · 2B 工厂 RBAC）、真实边界声明与 180 秒路演节奏</h2>
-      <p style="font-size: 12px; color: #475569; margin: 0 0 10px;">
-        <strong>账号体系收敛</strong>：2C 业主端彻底移除账号密码与共享 <code>admin</code>（后端 API 强返 <code>403</code>），仅保留 <strong>知乎账号一键登录（OAuth 2.0）</strong> + <strong>一键独立评委沙盒</strong>（接入官方凭证后知乎登录自动为主入口，升级绑定自动迁移沙盒方案）；账号密码与 3 角色 RBAC 严格仅限 <strong>2B 佛山合作工厂</strong>。
+      <h3>现网鉴权架构与体验入口速查表（公网直达：<code>https://kanshanhome.chouheiwa.top</code>）</h3>
+      <p style="margin-bottom: 5px;">
+        <strong>2C 与 2B 严苛鉴权隔离</strong>：<strong>2C 业主与评委端</strong>免登录即可免费只读浏览官方 3D 精装示范屋、水电透视 / Wi-Fi 热力图 / 格局风水与 5 轮演练，正式编辑、AI 对话、6 联施工图导出与佛山询价统一采用 <strong>知乎 OAuth 2.0 官方登录</strong>（已彻底移除 2C 账号密码登录与匿名可写通道，严格 401/403 拦截）；<strong>2B 佛山合作工厂端（<code>/factory</code> &amp; <code>/login?tab=factory</code>）</strong>独立保留账号密码认证、3 角色 RBAC 与零业主 PII 隔离。
       </p>
       <table>
         <thead>
           <tr>
-            <th>体验角色</th>
+            <th>视角 / 角色</th>
             <th>完整公网入口 URL</th>
-            <th>账号 / 密码</th>
+            <th>认证方式 / 账号密码</th>
             <th>核心验证动作</th>
           </tr>
         </thead>
         <tbody>
           <tr>
-            <td><span class="badge blue">2C 主入口</span> 知乎 OAuth 登录</td>
+            <td><span class="badge blue">免登录只读</span> 5 轮演练 &amp; 示范屋</td>
+            <td><code>https://kanshanhome.chouheiwa.top/?demo=1</code></td>
+            <td>无需登录（只读）</td>
+            <td>观摩 5 轮 AI 对话演练；自由体验水电 BIM 透视、双回字地暖、暖金 IES、Wi-Fi 热力图与四向立面</td>
+          </tr>
+          <tr>
+            <td><span class="badge blue">2C 官方</span> 知乎 OAuth 2.0</td>
             <td><code>https://kanshanhome.chouheiwa.top/login</code></td>
             <td>知乎账号一键授权</td>
-            <td>接入官方 OAuth 凭证后自动为主按钮；从 <code>judge_*</code> 沙盒升级绑定知乎时自动迁移全部房屋方案</td>
-          </tr>
-          <tr>
-            <td><span class="badge blue">2C 评委首推</span> 一键独立沙盒</td>
-            <td><code>https://kanshanhome.chouheiwa.top/login</code><br/>（或弹窗 / 演示第 7 步）</td>
-            <td>一键生成 <code>judge_*</code>（免密）</td>
-            <td><strong>不受匿名额度限制</strong>、自带独立示范屋 + 专属排产单 + 自动触发真实大模型与行内绿标数值校验，多评委并发零冲突</td>
-          </tr>
-          <tr>
-            <td><span class="badge blue">免登录</span> 8 步引导演示</td>
-            <td><code>https://kanshanhome.chouheiwa.top/?demo=1</code></td>
-            <td>无需登录</td>
-            <td>体验第 3 步定制柜开料、第 5 步日照、第 6 步水电 X-Ray、第 7 步回放+真实 AI、第 8 步反向回流知乎与双边闭环</td>
+            <td>克隆编辑专属方案、真实 AI 多轮造家对话（行内绿标数值校验）、6 联/四向立面 PDF/DXF 导出与佛山询价</td>
           </tr>
           <tr>
             <td><span class="badge green">2B 佛山 A 厂</span> 厂长 (owner)</td>
             <td><code>https://kanshanhome.chouheiwa.top/login?tab=factory</code></td>
             <td><code>foshan_boss</code> / <code>Foshan2026!</code></td>
-            <td>交互式 CNC 套料、国内直发单（<code>ord_muyu_cn_04</code>）共存、工厂 AI 25% 毛利试算、推进并一键「重置演示阶段」（成员/档案/内置报价只读 403 保护）</td>
+            <td>审海外/国内（含 <code>ord_muyu_cn_04</code>）RFQ、交互式 CNC 套料、工厂 AI 25% 毛利试算、推进并一键重置演示阶段</td>
           </tr>
           <tr>
             <td><span class="badge amber">2B 佛山 A 厂</span> 报价/拆单员</td>
             <td><code>https://kanshanhome.chouheiwa.top/login?tab=factory</code></td>
-            <td><code>foshan_quote</code> / <code>foshan_prod</code><br/>（<code>Foshan2026!</code>）</td>
-            <td>验证精确 RBAC 403 拦截；拆单员推进工序后，业主端免刷新每 5 秒自动同步亮灯（工厂侧同步 15 秒自动轮询+手动刷新）</td>
+            <td><code>foshan_quote</code> / <code>foshan_prod</code>（<code>Foshan2026!</code>）</td>
+            <td>验证 3 角色 RBAC 403 拦截；拆单员推进 6 道车间工序 → 业主端每 5 秒自动轮询免刷新同步</td>
           </tr>
           <tr>
             <td><span class="badge amber">2B 佛山 B 厂</span> 跨厂隔离验证</td>
             <td><code>https://kanshanhome.chouheiwa.top/login?tab=factory</code></td>
             <td><code>foshan_b_boss</code> / <code>Foshan2026!</code></td>
-            <td>3 秒验证多租户硬隔离：顺德 B 厂完全不可见南海 A 厂任何询价单、报价或排产批次</td>
+            <td>3 秒验证跨厂多租户硬隔离：顺德 B 厂完全不可见南海 A 厂任何询价单、报价或排产批次</td>
           </tr>
         </tbody>
       </table>
@@ -793,68 +950,40 @@
       <h3>180 秒实操演示视频结构总览（详见 <code>docs/HACKATHON_S3_VIDEO_SCRIPT.md</code>）</h3>
       <div class="step-list">
         <div class="step-card">
-          <div class="step-time">0:00 – 0:20</div>
+          <div class="step-time">0:00 – 0:22</div>
           <strong>痛点与铁律</strong>
-          行业估算新加坡配家 vs 佛山直供；亮出「AI 只能决策，不能算账」。
+          暗夜蓝首页亮出 40HQ 拼柜省 40–56% 与「AI 只能决策，不能算账」。
         </div>
         <div class="step-card">
-          <div class="step-time">0:20 – 0:45</div>
-          <strong>3D 工程实力</strong>
-          第 3 步定制柜开料、第 5 步日照光影、第 6 步 3D 水电 X 光透视。
+          <div class="step-time">0:22 – 0:55</div>
+          <strong>5 轮对话 + 水电 BIM</strong>
+          5 轮 AI 造家演练；18 路水电走廊、29 处过桥弯与 JGJ 142 双回字地暖。
         </div>
         <div class="step-card">
-          <div class="step-time">0:45 – 1:33</div>
-          <strong>真实 AI + 回流知乎</strong>
-          第 7 步诚实回放 → 一键克隆跑真实 AI（数值纠偏）+ 反向回流知乎问答。
+          <div class="step-time">0:55 – 1:25</div>
+          <strong>光影 · 立面 · T4 渲染</strong>
+          暖金 IES 洗墙、四向立面 CAD、1.62m 漫游、Wi-Fi 热力图与 Colab T4 实景。
         </div>
         <div class="step-card">
-          <div class="step-time">1:33 – 2:38</div>
-          <strong>佛山 v2 + 5 秒同步</strong>
-          交互式 CNC 套料 + 工厂 AI 副驾 + 真实 RFQ 推进，业主端 5 秒自动同步。
+          <div class="step-time">1:25 – 2:38</div>
+          <strong>知乎闭环 + 佛山 MES</strong>
+          知乎 OAuth 真实 AI 绿标护栏、5 地法规回流 + 佛山 CNC 套料 5 秒同步。
         </div>
         <div class="step-card">
           <div class="step-time">2:38 – 3:00</div>
-          <strong>多评委隔离收尾</strong>
-          评委一键独立体验 + 跨厂隔离；大湾区零门槛出海金句收尾。
+          <strong>工程基线与愿景</strong>
+          692 单测 / 48 E2E / MIT 开源 + 跨厂隔离；大湾区零门槛出海金句收尾。
         </div>
       </div>
 
-      <h3>真实法规/产业锚点 vs 行业估算示意边界</h3>
-      <table>
-        <thead>
-          <tr>
-            <th style="width: 17%;">分类</th>
-            <th style="width: 30%;">具体标准</th>
-            <th>诚实边界说明</th>
-          </tr>
-        </thead>
-        <tbody>
-          <tr>
-            <td><span class="badge green">真实法规锚点</span></td>
-            <td>新加坡 IRAS 9% GST · HDB 4-Room</td>
-            <td>2024 年起法定 9% CIF 消费税；HDB ~90–97 m²、防空壕禁改与装修许可提醒</td>
-          </tr>
-          <tr>
-            <td><span class="badge green">真实产业锚点</span></td>
-            <td>佛山 1220×2440 mm · LCL/FCL</td>
-            <td>4 mm 锯路二维套料与顺纹锁定；海运按 CBM/体积重取大并自动对比 20GP/40HQ</td>
-          </tr>
-          <tr>
-            <td><span class="badge amber">行业估算/示意</span></td>
-            <td>本地 2.5–3.5 万新币 · 约省 35%–48% · 美国 25% 关税</td>
-            <td>明确标注为行业估算/示意区间；所有最终成交单价与清关额以佛山工厂 <code>/factory</code> 确认报价与货代账单为准</td>
-          </tr>
-        </tbody>
-      </table>
-
       <div class="notice-box">
-        <strong>无真实用户数据声明（S3 赛事合规）：</strong>本仓库及演示环境内全部样板户型、模拟询价单、拼单记录及佛山合作演示工厂均为人工合成与脱敏测试夹具，不包含任何真实用户个人隐私信息（PII）或真实商业客户合同数据。开源与视觉素材来源详见 <code>THIRD_PARTY_NOTICES.md</code>。
+        <strong>无真实用户数据声明（合规披露）：</strong>本仓库及现网演示环境内全部样板户型、模拟询价单、拼单记录及佛山合作演示工厂均为人工合成与脱敏测试夹具，不包含任何真实用户个人隐私信息（PII）或真实商业客户合同数据。本项目采用 MIT License 开源，第三方依赖与素材来源详见 <code>THIRD_PARTY_NOTICES.md</code>。
       </div>
     </section>
 
     <footer class="footer">
-      <span>看山家装（Kanshan Home）· 知乎黑客松 S3 湾区共创季</span>
-      <span>文档源码：docs/HACKATHON_S3_PITCH.md · docs/HACKATHON_S3_PITCH.html · docs/HACKATHON_S3_PITCH.pdf</span>
+      <span>看山家装（Kanshan Home）· 知乎黑客松 S3 湾区共创季 · MIT License</span>
+      <span>线上实测：https://kanshanhome.chouheiwa.top ｜ 源码：docs/HACKATHON_S3_PITCH.md / .html / .pdf</span>
     </footer>
   </main>
 </body>
