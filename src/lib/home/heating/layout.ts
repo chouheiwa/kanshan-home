@@ -86,6 +86,7 @@ export function mergeHeatingSettings(
   } else if (raw.rooms === null) {
     delete out.rooms;
   }
+  if (typeof raw.dryZonesOnly === "boolean") out.dryZonesOnly = raw.dryZonesOnly;
   return out;
 }
 
@@ -154,8 +155,9 @@ function buildSerpentinePath(poly: Pt[], spacingM: number, clipX?: [number, numb
 }
 
 /**
- * Generate counter-flow bifilar spiral (double spiral) path inside the largest inscribed bounding zone of a room slice.
- * Falls back cleanly to keep-out-clipped serpentine when obstacles or concave shapes intrude.
+ * Generate counter-flow bifilar spiral (double spiral / 回字形双回盘管) path inside the largest
+ * clear inscribed zone of a room slice, trimming away edge-aligned fixed wardrobes & cabinets first.
+ * Falls back cleanly to keep-out-clipped serpentine when interior obstacles or concave shapes intrude.
  */
 function buildSpiralPath(poly: Pt[], spacingM: number, clipX?: [number, number], keepOuts: KeepOutBox[] = []): Pt[] {
   const xs = poly.map((p) => p.x);
@@ -165,10 +167,34 @@ function buildSpiralPath(poly: Pt[], spacingM: number, clipX?: [number, number],
   let z0 = Math.min(...zs) + EDGE_INSET_M;
   let z1 = Math.max(...zs) - EDGE_INSET_M;
 
-  // Shrink spiral box away from keep-out obstacles along edges if they encroach cleanly
+  // Trim inscribed spiral box cleanly away from wall-backed wardrobes / fixed cabinets
   if (keepOuts.length) {
-    const hitsAny = keepOuts.some((b) => b.maxX > x0 + 0.05 && b.minX < x1 - 0.05 && b.maxZ > z0 + 0.05 && b.minZ < z1 - 0.05);
-    if (hitsAny) {
+    const pad = 0.08;
+    for (const b of keepOuts) {
+      if (b.maxX <= x0 + 0.02 || b.minX >= x1 - 0.02 || b.maxZ <= z0 + 0.02 || b.minZ >= z1 - 0.02) continue;
+      // Evaluate 4 single-edge trims and choose the trim that keeps the largest clear area
+      const cands: Array<[number, number, number, number]> = [
+        [Math.max(x0, b.maxX + pad), x1, z0, z1],
+        [x0, Math.min(x1, b.minX - pad), z0, z1],
+        [x0, x1, Math.max(z0, b.maxZ + pad), z1],
+        [x0, x1, z0, Math.min(z1, b.minZ - pad)],
+      ];
+      let best: [number, number, number, number] | null = null;
+      let bestArea = 0;
+      for (const c of cands) {
+        const w = c[1] - c[0];
+        const h = c[3] - c[2];
+        if (w >= spacingM * 2.5 && h >= spacingM * 2.5 && w * h > bestArea) {
+          bestArea = w * h;
+          best = c;
+        }
+      }
+      if (best) {
+        [x0, x1, z0, z1] = best;
+      }
+    }
+    const stillHits = keepOuts.some((b) => b.maxX > x0 + 0.03 && b.minX < x1 - 0.03 && b.maxZ > z0 + 0.03 && b.minZ < z1 - 0.03);
+    if (stillHits) {
       const serp = buildSerpentinePath(poly, spacingM, clipX, keepOuts);
       if (serp.length >= 4) return serp;
     }
@@ -479,11 +505,12 @@ export function heatingPlan(input: {
   const manualSupply = utilityPoints?.find((p) => p.kind === "supply");
   const manualUfh = utilityPoints?.find((p) => p.kind === "ufh_manifold");
 
-  let manifoldLoc: { roomId: string; at: Pt; inferred: boolean; reason: I18n } | undefined;
+  let manifoldLoc: { roomId: string; at: Pt; wallIndex?: number; inferred: boolean; reason: I18n } | undefined;
   if (manualUfh && origins.ufhManifold) {
     manifoldLoc = {
       roomId: origins.ufhManifold.roomId,
       at: { x: r2(origins.ufhManifold.x), z: r2(origins.ufhManifold.z) },
+      wallIndex: origins.ufhManifold.wallIndex,
       inferred: false,
       reason: origins.ufhManifold.reason,
     };
@@ -491,6 +518,7 @@ export function heatingPlan(input: {
     manifoldLoc = {
       roomId: origins.supply.roomId,
       at: { x: r2(origins.supply.x), z: r2(origins.supply.z) },
+      wallIndex: origins.supply.wallIndex,
       inferred: false,
       reason: tr(
         "Placed beside the marked main water supply for short boiler/heat-pump headers.",
@@ -503,15 +531,21 @@ export function heatingPlan(input: {
     manifoldLoc = {
       roomId: origins.ufhManifold.roomId,
       at: { x: r2(origins.ufhManifold.x), z: r2(origins.ufhManifold.z) },
+      wallIndex: origins.ufhManifold.wallIndex,
       inferred: origins.ufhManifold.inferred,
       reason: origins.ufhManifold.reason,
     };
   }
 
   const selectedIds = input.settings?.rooms?.length ? new Set(input.settings.rooms) : null;
+  const dryZonesOnly = Boolean(input.settings?.dryZonesOnly);
   const targetRooms = fp.rooms.filter((r) => {
-    if (r.id === shelterRoomId || r.kind === "balcony" || r.kind === "terrace" || r.kind === "courtyard" || r.kind === "void" || r.kind === "garage") return false;
+    if (r.id === shelterRoomId || r.kind === "balcony" || r.kind === "terrace" || r.kind === "courtyard" || r.kind === "void" || r.kind === "garage" || r.kind === "stairwell") return false;
+    if (dryZonesOnly && (r.kind === "bathroom" || r.kind === "kitchen" || r.kind === "laundry")) return false;
     if (selectedIds) return selectedIds.has(r.id);
+    if (dryZonesOnly) {
+      return r.kind === "living" || r.kind === "dining" || r.kind === "bedroom" || r.kind === "study" || r.kind === "washitsu" || (r.kind === "other" && r.area >= 4);
+    }
     return r.kind === "living" || r.kind === "dining" || r.kind === "bedroom" || r.kind === "bathroom" || r.kind === "study" || r.kind === "washitsu" || r.kind === "other";
   });
 
@@ -595,6 +629,17 @@ export function heatingPlan(input: {
     const heatLoadW = Math.round(d.zoneArea * (HEAT_W_M2[d.room.kind] ?? 85));
     const pressureDropKpa = system === "hydronic" ? r1(pipeLengthM * 0.21) : 0;
 
+    const pxs = d.path.map((p) => p.x);
+    const pzs = d.path.map((p) => p.z);
+    const underlayBox = d.path.length >= 2
+      ? {
+          minX: r2(Math.min(...pxs) - 0.08),
+          maxX: r2(Math.max(...pxs) + 0.08),
+          minZ: r2(Math.min(...pzs) - 0.08),
+          maxZ: r2(Math.max(...pzs) + 0.08),
+        }
+      : undefined;
+
     return {
       id: d.id,
       roomId: d.room.id,
@@ -615,6 +660,7 @@ export function heatingPlan(input: {
       returnTrunk: trunks.returnTrunk,
       supplySegments: pathToSegments(trunks.supplyTrunk),
       returnSegments: pathToSegments(trunks.returnTrunk),
+      ...(underlayBox ? { underlayBox } : {}),
     };
   });
 
@@ -697,7 +743,14 @@ export function heatingPlan(input: {
   const thermostats = new Set(loops.map((l) => l.roomId)).size;
 
   const manifold = manifoldLoc
-    ? { roomId: manifoldLoc.roomId, at: manifoldLoc.at, ports: loops.length, inferred: manifoldLoc.inferred, reason: manifoldLoc.reason }
+    ? {
+        roomId: manifoldLoc.roomId,
+        at: manifoldLoc.at,
+        ...(manifoldLoc.wallIndex !== undefined ? { wallIndex: manifoldLoc.wallIndex } : {}),
+        ports: loops.length,
+        inferred: manifoldLoc.inferred,
+        reason: manifoldLoc.reason,
+      }
     : undefined;
 
   const explain: I18n[] = [

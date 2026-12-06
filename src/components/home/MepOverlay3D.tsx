@@ -1,21 +1,14 @@
 "use client";
 
-// Kujiale-Grade 3D BIM MEP Renderer (`Item #166`):
-// - Parallel non-overlapping 35mm combed conduits/pipes + >=150mm strong/weak isolation + vertical water/elec stratification
-// - Real physical pipe diameters & PBR materials:
-//   * Strong Power: Ø20mm matte GB construction red (#DC2626) / toggleable yellow (#EAB308) PVC
-//   * Weak Power: Ø20mm sapphire blue (#2563EB) PVC
-//   * Cold Water: Ø25mm engineering blue (#0EA5E9) PPR with coupling rings
-//   * Hot Water: Ø25mm warm coral-red (#EF4444) PPR with elastomeric foam insulation segments (recirc: bright orange ring markers)
-//   * Gravity Drain: Ø50mm branches + Ø75/Ø110mm main trunks in matte gray (#64748B) PVC-U with 45° wyes, P-traps & floor drain sockets
-// - Smooth circular-arc conduit bends (R = 0.08–0.12m) & instanced straight-run pipe clamps every 0.88m
-// - 3D raised crossing bridge arch (+25–36mm) + centered 300mm metallic silver aluminum-foil EMI shield (metalness 0.85, roughness 0.25)
-// - Wall-aligned recessed 86 junction boxes (86×86×50mm, red/blue) + silver metallic locknut glands
-// - Realistic PZ30 distribution panel (dark frame, acrylic door, MCB breaker modules, fan-out conduit bundle) & NET fiber box
-// - Kitchen/Bath standard Left-Hot / Right-Cold 150mm dual female-threaded elbows with red/blue test caps
-// - 3D vertical laser height dimension rulers (H=300mm / H=1150mm / H=1300mm)
-// - Single-circuit isolation (0.12 dimming) + smooth `useFrame` glowing flow pulse particles (respecting prefers-reduced-motion)
-// - Exported `MepGhostContext` & `XrayGhostWrapper` supporting raw-shell X-Ray mode (0.08 non-blocking furniture ghost)
+// GB Template-Site 3D BIM MEP Renderer (`Item #166 + #171`):
+// - Strong-power multi-conduit arterial corridor highway (8–14 independent Ø20mm red PVC conduits, 30–32mm pitch)
+// - Weak-current strict GB star topology (3–6+ dedicated Ø20mm sapphire-blue PVC conduits direct to NET box, >=150mm isolation)
+// - Dedicated overhead lighting circuits in engineering yellow/amber PVC (Ø20mm #F59E0B at ceiling - 0.06m)
+// - Multi-conduit galvanized gang pipe straps (every 800mm with twin mounting screws) + single-pipe clamp rings
+// - Twin cold/hot PPR ceiling hangers (every 600mm) + Left-Hot/Right-Cold 150mm dual female-threaded elbows
+// - One-click whole-home dry-zone bifilar spiral UFH overlay (y=0.032m PE-RT Ø20 warm orange + silver grid foil underlay + 3D brass manifold)
+// - 3D raised crossing bridge arch (+25–36mm) + centered 300mm metallic silver aluminum-foil EMI shield
+// - Single-circuit / star-data / lighting / UFH isolation (0.12 dimming) + smooth `useFrame` glowing flow pulse particles
 import {
   createContext,
   memo,
@@ -43,19 +36,24 @@ import { detectMepCrossings, type MepCrossing, type MepVerticalRiser } from "@/l
 import {
   assignParallelConduitLanes,
   buildCrossingBridgeData,
+  buildGangPipeStraps,
   buildSmoothRouteBundle,
+  buildTwinPprHangers,
   computeDrainFittings,
   computeDualWaterOutlets,
   computeWallBoxPoses,
+  filterSingleClampsOutsideGangs,
   getPipeSpec,
   selectDefaultHeightRulerTargets,
   type DrainFittingDetail,
   type DualWaterOutlet,
+  type GangPipeStrap,
   type HeightRulerTarget,
   type MepRawRouteInput,
   type MepRouteSystem,
   type PipeClampTransform,
   type PowerConduitStyle,
+  type TwinPprHanger,
 } from "@/lib/home/mep/parallelRouting";
 import type { PlumbFixture } from "@/lib/home/plumbing/fixtures";
 import { PLUMB_KIND_LABEL } from "@/lib/home/plumbing/labels";
@@ -65,6 +63,7 @@ import { computeLevelRenderOffsetY } from "./OpeningsLevelsMeshes";
 
 export type MepVisibleSystems = {
   power: boolean;
+  lighting: boolean;
   data: boolean;
   cold: boolean;
   hot: boolean;
@@ -75,6 +74,7 @@ export type MepVisibleSystems = {
 
 export const DEFAULT_MEP_VISIBLE: MepVisibleSystems = {
   power: true,
+  lighting: true,
   data: true,
   cold: true,
   hot: true,
@@ -552,7 +552,7 @@ function buildElecTooltip(
 ): MepTooltipInfo {
   const room = resolveRoomLabel(pt.roomId, lang, pt.roomName, roomNameMap);
   const circuit = pt.circuitId ? circuitById.get(pt.circuitId) : undefined;
-  const color = pt.cls === "data" ? "#2563EB" : powerColor;
+  const color = pt.cls === "data" ? "#2563EB" : pt.cls === "lighting" ? "#F59E0B" : powerColor;
   const deviceLabel =
     pt.device === "light"
       ? lang === "zh-Hans"
@@ -589,7 +589,7 @@ function buildElecTooltip(
     };
   }
 
-  const clsLabel = CLASS_LABEL[pt.cls][lang];
+  const clsLabel = circuit?.label?.[lang] ?? CLASS_LABEL[pt.cls][lang];
   const gb = circuit ? circuitGbSpec(circuit) : null;
   const titleParts = [baseName];
   if (circuit && gb) {
@@ -1211,11 +1211,12 @@ const HeightRuler3D = memo(function HeightRuler3D({ targets }: { targets: Height
   );
 });
 
-/** Realistic PZ30 Strong-Power Distribution Panel (dark frame, acrylic door, MCB modules, red fan-out bundle). */
+/** Realistic PZ30 Strong-Power Distribution Panel (dark frame, acrylic door, 2-row MCB modules, top yellow lighting + bottom red multi-conduit fan-out comb & gang exit bracket). */
 const Pz30DistributionBox = memo(function Pz30DistributionBox({
   pos,
   rotY,
   circuitCount,
+  lightingCount,
   powerColor,
   plaqueText,
   plaqueBg,
@@ -1229,6 +1230,7 @@ const Pz30DistributionBox = memo(function Pz30DistributionBox({
   pos: [number, number, number];
   rotY: number;
   circuitCount: number;
+  lightingCount: number;
   powerColor: string;
   plaqueText: string;
   plaqueBg: string;
@@ -1240,8 +1242,11 @@ const Pz30DistributionBox = memo(function Pz30DistributionBox({
   onClick: () => void;
 }) {
   const transparent = boxOpacity < 0.99;
-  const mcbCount = Math.max(6, Math.min(12, circuitCount + 2));
-  const conduitCount = Math.max(5, Math.min(9, circuitCount));
+  const strongCount = Math.max(8, Math.min(14, Math.max(1, circuitCount - lightingCount)));
+  const topLightCount = Math.max(2, Math.min(4, lightingCount || 2));
+  const mcbPerRow = Math.max(7, Math.min(11, Math.ceil((circuitCount + 2) / 2)));
+  const boxW = Math.max(0.42, Math.min(0.56, 0.14 + strongCount * 0.032));
+  const fanSpan = boxW - 0.07;
 
   return (
     <group
@@ -1263,42 +1268,44 @@ const Pz30DistributionBox = memo(function Pz30DistributionBox({
     >
       {/* Main dark steel PZ30 enclosure body */}
       <mesh>
-        <boxGeometry args={[0.38, 0.3, 0.1]} />
-        <meshStandardMaterial color="#1E293B" roughness={0.36} metalness={0.48} transparent={transparent} opacity={boxOpacity} />
+        <boxGeometry args={[boxW, 0.34, 0.11]} />
+        <meshStandardMaterial color="#1E293B" roughness={0.36} metalness={0.5} transparent={transparent} opacity={boxOpacity} />
       </mesh>
       {/* Inner light-gray DIN rail cavity backplate */}
-      <mesh position={[0, 0, 0.042]}>
-        <boxGeometry args={[0.33, 0.24, 0.018]} />
+      <mesh position={[0, 0, 0.048]}>
+        <boxGeometry args={[boxW - 0.05, 0.28, 0.018]} />
         <meshStandardMaterial color="#E2E8F0" roughness={0.55} metalness={0.18} transparent={transparent} opacity={boxOpacity} />
       </mesh>
-      {/* Row of miniature circuit breakers (MCB / RCBO) inside the PZ30 box */}
-      {Array.from({ length: mcbCount }).map((_, i) => {
-        const x = -0.135 + (0.27 * i) / Math.max(1, mcbCount - 1);
-        const isMain = i === 0;
-        return (
-          <group key={i} position={[x, 0.015, 0.056]}>
-            <mesh>
-              <boxGeometry args={[0.02, 0.072, 0.022]} />
-              <meshStandardMaterial color="#F8FAFC" roughness={0.42} transparent={transparent} opacity={boxOpacity} />
-            </mesh>
-            {/* Colored breaker toggle switch */}
-            <mesh position={[0, 0.008, 0.014]}>
-              <boxGeometry args={[0.014, 0.018, 0.01]} />
-              <meshStandardMaterial
-                color={isMain ? "#DC2626" : i % 3 === 0 ? "#2563EB" : "#0F172A"}
-                emissive={isMain ? "#DC2626" : "#000000"}
-                emissiveIntensity={isMain ? 0.3 : 0}
-                roughness={0.35}
-                transparent={transparent}
-                opacity={boxOpacity}
-              />
-            </mesh>
-          </group>
-        );
-      })}
+      {/* Dual rows of miniature circuit breakers (Main 63A 2P + RCBO / MCB modules) */}
+      {[0.052, -0.052].map((rowY, rIdx) =>
+        Array.from({ length: mcbPerRow }).map((_, i) => {
+          const x = -(boxW - 0.1) / 2 + ((boxW - 0.1) * i) / Math.max(1, mcbPerRow - 1);
+          const isMain = rIdx === 0 && i === 0;
+          const isLightMcb = rIdx === 0 && i > 0 && i <= topLightCount;
+          return (
+            <group key={`mcb-${rIdx}-${i}`} position={[x, rowY, 0.062]}>
+              <mesh>
+                <boxGeometry args={[0.02, 0.072, 0.022]} />
+                <meshStandardMaterial color="#F8FAFC" roughness={0.42} transparent={transparent} opacity={boxOpacity} />
+              </mesh>
+              <mesh position={[0, 0.008, 0.014]}>
+                <boxGeometry args={[0.014, 0.018, 0.01]} />
+                <meshStandardMaterial
+                  color={isMain ? "#DC2626" : isLightMcb ? "#F59E0B" : i % 3 === 0 ? "#2563EB" : "#0F172A"}
+                  emissive={isMain ? "#DC2626" : isLightMcb ? "#F59E0B" : "#000000"}
+                  emissiveIntensity={isMain || isLightMcb ? 0.3 : 0}
+                  roughness={0.35}
+                  transparent={transparent}
+                  opacity={boxOpacity}
+                />
+              </mesh>
+            </group>
+          );
+        }),
+      )}
       {/* Top status indicator bar */}
-      <mesh position={[0, 0.115, 0.054]}>
-        <boxGeometry args={[0.32, 0.016, 0.006]} />
+      <mesh position={[0, 0.132, 0.06]}>
+        <boxGeometry args={[boxW - 0.06, 0.016, 0.006]} />
         <meshStandardMaterial
           color={hasRingFinal ? "#10B981" : powerColor}
           emissive={hasRingFinal ? "#10B981" : powerColor}
@@ -1308,52 +1315,71 @@ const Pz30DistributionBox = memo(function Pz30DistributionBox({
         />
       </mesh>
       {/* Translucent smoky acrylic observation window door */}
-      <mesh position={[0, 0, 0.068]}>
-        <boxGeometry args={[0.34, 0.25, 0.008]} />
+      <mesh position={[0, 0, 0.074]}>
+        <boxGeometry args={[boxW - 0.04, 0.29, 0.008]} />
         <meshStandardMaterial
           color="#94A3B8"
           metalness={0.25}
           roughness={0.12}
           transparent
-          opacity={Math.min(0.26, boxOpacity * 0.26)}
+          opacity={Math.min(0.24, boxOpacity * 0.24)}
           depthWrite={false}
         />
       </mesh>
-      {/* Top & bottom neat fan-out red/yellow conduit bundle with silver metallic locknut glands */}
-      {Array.from({ length: conduitCount }).map((_, i) => {
-        const x = -0.14 + (0.28 * i) / Math.max(1, conduitCount - 1);
+      {/* TOP: Yellow engineering lighting conduits + metallic locknut glands exiting upward to ceiling */}
+      {Array.from({ length: topLightCount }).map((_, i) => {
+        const span = Math.min(0.18, (topLightCount - 1) * 0.04);
+        const x = topLightCount === 1 ? 0 : -span / 2 + (span * i) / (topLightCount - 1);
         return (
-          <group key={`fan-${i}`}>
-            {/* Top locknut + stub */}
-            <mesh position={[x, 0.158, 0]}>
-              <cylinderGeometry args={[0.014, 0.014, 0.018, 10]} />
-              <meshStandardMaterial color="#CBD5E1" metalness={0.82} roughness={0.24} transparent={transparent} opacity={boxOpacity} />
+          <group key={`top-light-${i}`}>
+            <mesh position={[x, 0.18, 0]}>
+              <cylinderGeometry args={[0.0145, 0.0145, 0.02, 10]} />
+              <meshStandardMaterial color="#CBD5E1" metalness={0.86} roughness={0.22} transparent={transparent} opacity={boxOpacity} />
             </mesh>
-            <mesh position={[x, 0.22, 0]}>
-              <cylinderGeometry args={[0.0105, 0.0105, 0.11, 10]} />
-              <meshStandardMaterial color={powerColor} roughness={0.4} transparent={transparent} opacity={boxOpacity} />
-            </mesh>
-            {/* Bottom locknut + stub */}
-            <mesh position={[x, -0.158, 0]}>
-              <cylinderGeometry args={[0.014, 0.014, 0.018, 10]} />
-              <meshStandardMaterial color="#CBD5E1" metalness={0.82} roughness={0.24} transparent={transparent} opacity={boxOpacity} />
-            </mesh>
-            <mesh position={[x, -0.22, 0]}>
-              <cylinderGeometry args={[0.0105, 0.0105, 0.11, 10]} />
-              <meshStandardMaterial color={powerColor} roughness={0.4} transparent={transparent} opacity={boxOpacity} />
+            <mesh position={[x, 0.26, 0]}>
+              <cylinderGeometry args={[0.0106, 0.0106, 0.15, 10]} />
+              <meshStandardMaterial color="#F59E0B" emissive="#F59E0B" emissiveIntensity={0.14} roughness={0.38} transparent={transparent} opacity={boxOpacity} />
             </mesh>
           </group>
         );
       })}
-      <EquipmentPlaque text={plaqueText} bg={plaqueBg} fg={plaqueFg} position={[0, 0.34, 0.02]} width={0.44} opacity={boxOpacity} />
+      {/* BOTTOM: Multi-circuit strong-power red conduit comb + metallic locknuts + stainless gang exit strap */}
+      {Array.from({ length: strongCount }).map((_, i) => {
+        const x = -fanSpan / 2 + (fanSpan * i) / Math.max(1, strongCount - 1);
+        return (
+          <group key={`bot-fan-${i}`}>
+            <mesh position={[x, -0.18, 0]}>
+              <cylinderGeometry args={[0.0145, 0.0145, 0.02, 10]} />
+              <meshStandardMaterial color="#CBD5E1" metalness={0.86} roughness={0.22} transparent={transparent} opacity={boxOpacity} />
+            </mesh>
+            <mesh position={[x, -0.34, 0]}>
+              <cylinderGeometry args={[0.0108, 0.0108, 0.31, 10]} />
+              <meshStandardMaterial color={powerColor} emissive={powerColor} emissiveIntensity={0.12} roughness={0.4} transparent={transparent} opacity={boxOpacity} />
+            </mesh>
+          </group>
+        );
+      })}
+      {/* Stainless steel multi-pipe exit gang strap bar + twin flange screws right below PZ30 */}
+      <mesh position={[0, -0.34, 0.01]}>
+        <boxGeometry args={[fanSpan + 0.065, 0.022, 0.016]} />
+        <meshStandardMaterial color="#94A3B8" metalness={0.82} roughness={0.26} transparent={transparent} opacity={boxOpacity} />
+      </mesh>
+      {[-1, 1].map((side) => (
+        <mesh key={`pz-screw-${side}`} position={[side * (fanSpan / 2 + 0.022), -0.34, 0.02]} rotation={[Math.PI / 2, 0, 0]}>
+          <cylinderGeometry args={[0.006, 0.006, 0.008, 8]} />
+          <meshStandardMaterial color="#E2E8F0" metalness={0.9} roughness={0.2} transparent={transparent} opacity={boxOpacity} />
+        </mesh>
+      ))}
+      <EquipmentPlaque text={plaqueText} bg={plaqueBg} fg={plaqueFg} position={[0, 0.39, 0.02]} width={0.48} opacity={boxOpacity} />
     </group>
   );
 });
 
-/** Realistic NET Weak-Current Fiber Box with optical terminal & blue conduit bundle. */
+/** Realistic NET Weak-Current Fiber Box with optical terminal & star-topology blue conduit comb + gang strap. */
 const NetWeakCurrentBox = memo(function NetWeakCurrentBox({
   pos,
   rotY,
+  branchCount,
   plaqueText,
   boxOpacity,
   onOver,
@@ -1362,6 +1388,7 @@ const NetWeakCurrentBox = memo(function NetWeakCurrentBox({
 }: {
   pos: [number, number, number];
   rotY: number;
+  branchCount: number;
   plaqueText: string;
   boxOpacity: number;
   onOver: () => void;
@@ -1369,6 +1396,9 @@ const NetWeakCurrentBox = memo(function NetWeakCurrentBox({
   onClick: () => void;
 }) {
   const transparent = boxOpacity < 0.99;
+  const pipes = Math.max(3, Math.min(8, branchCount || 4));
+  const boxW = Math.max(0.32, Math.min(0.42, 0.14 + pipes * 0.036));
+  const fanSpan = boxW - 0.08;
   return (
     <group
       name="mep-net-weak-box"
@@ -1388,39 +1418,283 @@ const NetWeakCurrentBox = memo(function NetWeakCurrentBox({
       }}
     >
       <mesh>
-        <boxGeometry args={[0.32, 0.24, 0.095]} />
-        <meshStandardMaterial color="#1E3A8A" roughness={0.38} metalness={0.4} transparent={transparent} opacity={boxOpacity} />
+        <boxGeometry args={[boxW, 0.25, 0.098]} />
+        <meshStandardMaterial color="#1E3A8A" roughness={0.38} metalness={0.42} transparent={transparent} opacity={boxOpacity} />
       </mesh>
-      {/* Inner fiber ONT & router patch panel */}
-      <mesh position={[0, 0, 0.044]}>
-        <boxGeometry args={[0.27, 0.19, 0.014]} />
+      {/* Inner fiber ONT & PoE switch patch panel */}
+      <mesh position={[0, 0, 0.046]}>
+        <boxGeometry args={[boxW - 0.05, 0.19, 0.014]} />
         <meshStandardMaterial color="#EFF6FF" roughness={0.5} transparent={transparent} opacity={boxOpacity} />
       </mesh>
-      <mesh position={[-0.04, 0.02, 0.055]}>
-        <boxGeometry args={[0.14, 0.06, 0.018]} />
+      <mesh position={[-0.03, 0.02, 0.056]}>
+        <boxGeometry args={[0.16, 0.06, 0.018]} />
         <meshStandardMaterial color="#334155" roughness={0.4} transparent={transparent} opacity={boxOpacity} />
       </mesh>
       {/* Glowing optical fiber status LEDs */}
-      {[-0.08, -0.055, -0.03].map((lx, idx) => (
-        <mesh key={idx} position={[lx, 0.02, 0.066]}>
-          <sphereGeometry args={[0.006, 8, 8]} />
+      {[-0.08, -0.055, -0.03, -0.005].map((lx, idx) => (
+        <mesh key={idx} position={[lx, 0.02, 0.068]}>
+          <sphereGeometry args={[0.0055, 8, 8]} />
           <meshStandardMaterial color={idx === 0 ? "#22C55E" : "#38BDF8"} emissive={idx === 0 ? "#22C55E" : "#38BDF8"} emissiveIntensity={1.4} />
         </mesh>
       ))}
-      {/* Neat blue PVC conduit bundle exiting box */}
-      {[-0.09, -0.045, 0, 0.045, 0.09].map((x, idx) => (
-        <group key={idx}>
-          <mesh position={[x, -0.128, 0]}>
-            <cylinderGeometry args={[0.013, 0.013, 0.016, 10]} />
-            <meshStandardMaterial color="#CBD5E1" metalness={0.82} roughness={0.24} transparent={transparent} opacity={boxOpacity} />
+      {/* Star-topology sapphire-blue PVC conduit fan-out + metallic locknuts + gang exit bar */}
+      {Array.from({ length: pipes }).map((_, idx) => {
+        const x = -fanSpan / 2 + (fanSpan * idx) / Math.max(1, pipes - 1);
+        return (
+          <group key={idx}>
+            <mesh position={[x, -0.134, 0]}>
+              <cylinderGeometry args={[0.0135, 0.0135, 0.018, 10]} />
+              <meshStandardMaterial color="#CBD5E1" metalness={0.86} roughness={0.22} transparent={transparent} opacity={boxOpacity} />
+            </mesh>
+            <mesh position={[x, -0.23, 0]}>
+              <cylinderGeometry args={[0.0105, 0.0105, 0.18, 10]} />
+              <meshStandardMaterial color="#2563EB" emissive="#2563EB" emissiveIntensity={0.14} roughness={0.4} transparent={transparent} opacity={boxOpacity} />
+            </mesh>
+          </group>
+        );
+      })}
+      <mesh position={[0, -0.24, 0.01]}>
+        <boxGeometry args={[fanSpan + 0.055, 0.02, 0.015]} />
+        <meshStandardMaterial color="#94A3B8" metalness={0.82} roughness={0.26} transparent={transparent} opacity={boxOpacity} />
+      </mesh>
+      <EquipmentPlaque text={plaqueText} bg="#1D4ED8" fg="#EFF6FF" position={[0, 0.25, 0.02]} width={0.44} opacity={boxOpacity} />
+    </group>
+  );
+});
+
+/** Realistic 3D Copper/Brass UFH Distribution Manifold (上下双排黄铜集管 + 红/蓝温控小阀头 + PE-RT 下引立管). */
+const CopperUfhManifold = memo(function CopperUfhManifold({
+  pos,
+  rotY,
+  ports,
+  heatedAreaM2,
+  pipeLengthM,
+  zh,
+  boxOpacity,
+  isHighlighted,
+  onOver,
+  onOut,
+  onClick,
+}: {
+  pos: [number, number, number];
+  rotY: number;
+  ports: number;
+  heatedAreaM2: number;
+  pipeLengthM: number;
+  zh: boolean;
+  boxOpacity: number;
+  isHighlighted: boolean;
+  onOver: () => void;
+  onOut: () => void;
+  onClick: () => void;
+}) {
+  const transparent = boxOpacity < 0.99;
+  const nPorts = Math.max(3, Math.min(10, ports || 4));
+  const barLen = Math.max(0.32, Math.min(0.62, 0.12 + nPorts * 0.052));
+  const boxW = barLen + 0.1;
+
+  return (
+    <group
+      name="mep-copper-ufh-manifold"
+      position={pos}
+      rotation={[0, rotY, 0]}
+      onPointerOver={(e) => {
+        e.stopPropagation();
+        onOver();
+      }}
+      onPointerOut={(e) => {
+        e.stopPropagation();
+        onOut();
+      }}
+      onClick={(e) => {
+        e.stopPropagation();
+        onClick();
+      }}
+    >
+      {/* Recessed wall manifold cabinet backplate */}
+      <mesh position={[0, 0, -0.025]}>
+        <boxGeometry args={[boxW, 0.34, 0.06]} />
+        <meshStandardMaterial
+          color={isHighlighted ? "#431407" : "#1E293B"}
+          roughness={0.42}
+          metalness={0.35}
+          transparent={transparent}
+          opacity={boxOpacity}
+        />
+      </mesh>
+      <mesh position={[0, 0, 0.008]}>
+        <boxGeometry args={[boxW - 0.04, 0.29, 0.01]} />
+        <meshStandardMaterial color="#F1F5F9" roughness={0.6} transparent={transparent} opacity={boxOpacity} />
+      </mesh>
+
+      {/* Upper Burnished Brass Supply Header Bar (黄铜供水集管) */}
+      <mesh position={[0, 0.075, 0.042]} rotation={[0, 0, Math.PI / 2]}>
+        <cylinderGeometry args={[0.02, 0.02, barLen, 16]} />
+        <meshStandardMaterial
+          color="#D97706"
+          emissive="#EA580C"
+          emissiveIntensity={isHighlighted ? 0.55 : 0.18}
+          metalness={0.86}
+          roughness={0.22}
+          transparent={transparent}
+          opacity={boxOpacity}
+        />
+      </mesh>
+      {/* Lower Burnished Brass Return Header Bar (黄铜回水集管) */}
+      <mesh position={[0, -0.055, 0.042]} rotation={[0, 0, Math.PI / 2]}>
+        <cylinderGeometry args={[0.02, 0.02, barLen, 16]} />
+        <meshStandardMaterial
+          color="#CA8A04"
+          emissive="#D97706"
+          emissiveIntensity={isHighlighted ? 0.45 : 0.14}
+          metalness={0.86}
+          roughness={0.24}
+          transparent={transparent}
+          opacity={boxOpacity}
+        />
+      </mesh>
+      {/* Twin side brass mounting brackets & main ball shutoff valves */}
+      {[-1, 1].map((side) => (
+        <group key={`br-${side}`}>
+          <mesh position={[side * (barLen / 2 - 0.015), 0.01, 0.026]}>
+            <boxGeometry args={[0.018, 0.2, 0.032]} />
+            <meshStandardMaterial color="#94A3B8" metalness={0.8} roughness={0.28} transparent={transparent} opacity={boxOpacity} />
           </mesh>
-          <mesh position={[x, -0.185, 0]}>
-            <cylinderGeometry args={[0.01, 0.01, 0.1, 10]} />
-            <meshStandardMaterial color="#2563EB" roughness={0.4} transparent={transparent} opacity={boxOpacity} />
+          {/* End pressure gauge / auto air-bleed valve */}
+          <mesh position={[side * (barLen / 2 + 0.016), 0.075, 0.042]}>
+            <cylinderGeometry args={[0.015, 0.015, 0.036, 12]} />
+            <meshStandardMaterial color="#F59E0B" metalness={0.85} roughness={0.24} transparent={transparent} opacity={boxOpacity} />
           </mesh>
         </group>
       ))}
-      <EquipmentPlaque text={plaqueText} bg="#1D4ED8" fg="#EFF6FF" position={[0, 0.24, 0.02]} width={0.38} opacity={boxOpacity} />
+      {/* Individual Red Supply Flow-Meter Valve Heads + Blue Return Actuator Valve Heads + PE-RT Drop Risers */}
+      {Array.from({ length: nPorts }).map((_, i) => {
+        const span = barLen - 0.09;
+        const x = nPorts === 1 ? 0 : -span / 2 + (span * i) / (nPorts - 1);
+        return (
+          <group key={`port-${i}`}>
+            {/* Red thermal supply valve knob (上排红阀头) */}
+            <mesh position={[x, 0.112, 0.042]}>
+              <cylinderGeometry args={[0.013, 0.015, 0.032, 10]} />
+              <meshStandardMaterial color="#EF4444" emissive="#EF4444" emissiveIntensity={0.35} roughness={0.3} transparent={transparent} opacity={boxOpacity} />
+            </mesh>
+            {/* Brass union + warm orange PE-RT supply drop to floor */}
+            <mesh position={[x - 0.008, -0.17, 0.036]}>
+              <cylinderGeometry args={[0.0095, 0.0095, 0.45, 8]} />
+              <meshStandardMaterial color="#EA580C" emissive="#EA580C" emissiveIntensity={0.18} roughness={0.36} transparent={transparent} opacity={boxOpacity} />
+            </mesh>
+            {/* Blue thermal return valve knob (下排蓝阀头) */}
+            <mesh position={[x, -0.02, 0.042]}>
+              <cylinderGeometry args={[0.013, 0.015, 0.03, 10]} />
+              <meshStandardMaterial color="#0284C7" emissive="#0EA5E9" emissiveIntensity={0.35} roughness={0.3} transparent={transparent} opacity={boxOpacity} />
+            </mesh>
+            {/* Blue/orange PE-RT return drop to floor */}
+            <mesh position={[x + 0.008, -0.23, 0.048]}>
+              <cylinderGeometry args={[0.0095, 0.0095, 0.34, 8]} />
+              <meshStandardMaterial color="#FB923C" emissive="#F97316" emissiveIntensity={0.14} roughness={0.36} transparent={transparent} opacity={boxOpacity} />
+            </mesh>
+          </group>
+        );
+      })}
+      <EquipmentPlaque
+        text={zh ? `铜质分集水器 · ${ports}路 ${heatedAreaM2}㎡` : `Brass Manifold · ${ports} Loops ${heatedAreaM2}㎡`}
+        bg="#9A3412"
+        fg="#FFF7ED"
+        position={[0, 0.28, 0.03]}
+        width={0.58}
+        height={0.12}
+        opacity={boxOpacity}
+      />
+      <EquipmentPlaque
+        text={zh ? `盘管总长 ${pipeLengthM}m · PE-RT Ø20` : `Total Coil ${pipeLengthM}m · PE-RT Ø20`}
+        bg="rgba(15, 23, 42, 0.92)"
+        fg="#FDBA74"
+        position={[0, 0.19, 0.03]}
+        width={0.48}
+        height={0.095}
+        opacity={boxOpacity}
+      />
+    </group>
+  );
+});
+
+/** Silver-gray reflective aluminum grid foil underlay mats beneath dry-zone UFH spiral coils (y = 0.025m). */
+const UfhReflectiveGridOverlay = memo(function UfhReflectiveGridOverlay({
+  heating,
+  dimmed,
+}: {
+  heating: HeatingPlan;
+  dimmed: boolean;
+}) {
+  const gridTex = useMemo(() => {
+    if (typeof document === "undefined") return null;
+    const canvas = document.createElement("canvas");
+    canvas.width = 128;
+    canvas.height = 128;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return null;
+    ctx.fillStyle = "#CBD5E1";
+    ctx.fillRect(0, 0, 128, 128);
+    // Fine 50mm sub-grid
+    ctx.strokeStyle = "rgba(100, 116, 139, 0.35)";
+    ctx.lineWidth = 1;
+    for (let i = 0; i <= 128; i += 32) {
+      ctx.beginPath(); ctx.moveTo(i, 0); ctx.lineTo(i, 128); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(0, i); ctx.lineTo(128, i); ctx.stroke();
+    }
+    // Major 200mm reflective foil alignment grid
+    ctx.strokeStyle = "rgba(71, 85, 105, 0.65)";
+    ctx.lineWidth = 2;
+    ctx.strokeRect(1, 1, 126, 126);
+    const tex = new THREE.CanvasTexture(canvas);
+    tex.wrapS = THREE.RepeatWrapping;
+    tex.wrapT = THREE.RepeatWrapping;
+    tex.colorSpace = THREE.SRGBColorSpace;
+    tex.needsUpdate = true;
+    return tex;
+  }, []);
+
+  useEffect(() => () => gridTex?.dispose(), [gridTex]);
+
+  const boxes = useMemo(() => {
+    const out: Array<{ key: string; cx: number; cz: number; w: number; d: number }> = [];
+    for (const lp of heating.loops) {
+      if (!lp.underlayBox) continue;
+      const w = Math.max(0.3, lp.underlayBox.maxX - lp.underlayBox.minX);
+      const d = Math.max(0.3, lp.underlayBox.maxZ - lp.underlayBox.minZ);
+      out.push({
+        key: lp.id,
+        cx: (lp.underlayBox.minX + lp.underlayBox.maxX) * 0.5,
+        cz: (lp.underlayBox.minZ + lp.underlayBox.maxZ) * 0.5,
+        w,
+        d,
+      });
+    }
+    return out;
+  }, [heating.loops]);
+
+  if (!gridTex || !boxes.length) return null;
+
+  return (
+    <group name="mep-ufh-reflective-underlay">
+      {boxes.map((b) => (
+        <mesh
+          key={`ufh-mat-${b.key}`}
+          position={[b.cx, 0.025, b.cz]}
+          rotation={[-Math.PI / 2, 0, 0]}
+        >
+          <planeGeometry args={[b.w, b.d]} />
+          <meshStandardMaterial
+            map={gridTex}
+            color="#E2E8F0"
+            metalness={0.48}
+            roughness={0.34}
+            transparent
+            opacity={dimmed ? 0.08 : 0.34}
+            depthWrite={false}
+          />
+        </mesh>
+      ))}
     </group>
   );
 });
@@ -1514,6 +1788,7 @@ export const MepOverlay3D = memo(function MepOverlay3D({
   heightRulerTargets,
 }: MepOverlay3DProps) {
   const unitCyl = useMemo(() => new THREE.CylinderGeometry(1, 1, 1, 12), []);
+  const unitBox = useMemo(() => new THREE.BoxGeometry(1, 1, 1), []);
   const unitSph = useMemo(() => new THREE.SphereGeometry(1, 10, 10), []);
   // Real 86 recessed junction box: 86×86×50mm
   const unitBox86 = useMemo(() => new THREE.BoxGeometry(0.086, 0.086, 0.05), []);
@@ -1566,6 +1841,7 @@ export const MepOverlay3D = memo(function MepOverlay3D({
   useEffect(
     () => () => {
       unitCyl.dispose();
+      unitBox.dispose();
       unitSph.dispose();
       unitBox86.dispose();
       unitBox86Inner.dispose();
@@ -1573,7 +1849,7 @@ export const MepOverlay3D = memo(function MepOverlay3D({
       unitNodeSph.dispose();
       unitCone.dispose();
     },
-    [unitCyl, unitSph, unitBox86, unitBox86Inner, unitLocknut, unitNodeSph, unitCone],
+    [unitCyl, unitBox, unitSph, unitBox86, unitBox86Inner, unitLocknut, unitNodeSph, unitCone],
   );
 
   const handleHoverIndexOnRoute = useCallback(
@@ -1635,8 +1911,8 @@ export const MepOverlay3D = memo(function MepOverlay3D({
     return map;
   }, [electrical.points, heating, levels]);
 
-  // ── Parallel Anti-Overlap Routing + Smooth Big-Arc Conduit & Pipe Geometry ──
-  const routes = useMemo<RenderRoute[]>(() => {
+  // ── Parallel Anti-Overlap Routing + Smooth Big-Arc Conduits + Gang Straps + Twin PPR Ceiling Hangers ──
+  const { routes, gangStrapBatches, twinPprHangerBatches, combedPowerRoutes, combedDataSegs } = useMemo(() => {
     const H = electrical.settings.ceilingH;
     type MetaItem = {
       input: MepRawRouteInput;
@@ -1653,77 +1929,103 @@ export const MepOverlay3D = memo(function MepOverlay3D({
 
     const metaList: MetaItem[] = [];
 
-    // 1. Strong Power Circuits (GB Red #DC2626 / Yellow #EAB308 Ø20mm PVC)
-    if (visibleSystems.power) {
-      for (const c of electrical.circuits) {
-        const isHl = highlightedCircuitId === c.id;
-        const gb = circuitGbSpec(c);
-        const clsLabel = CLASS_LABEL[c.cls][lang];
-        const title = `${gb.code} (${c.id} ${clsLabel}) · ${gb.spec}`;
-        const sub = zh
-          ? `BV ${c.cableMm2}mm² · C${c.breakerA} · 管长 ${c.lengthM}m · 35mm 平行列队排管`
-          : `BV ${c.cableMm2}mm² · C${c.breakerA} · ${c.lengthM}m · 35mm parallel lane`;
+    // 1. Strong Power Red Conduits (8–14 independent circuits) + Overhead Lighting Yellow Conduits (L1/L2 at ceiling - 0.06m)
+    for (const c of electrical.circuits) {
+      const isLighting = c.cls === "lighting";
+      if (isLighting && !visibleSystems.lighting) continue;
+      if (!isLighting && !visibleSystems.power) continue;
+      const isHl = highlightedCircuitId === c.id;
+      const gb = circuitGbSpec(c);
+      const clsLabel = c.label?.[lang] ?? CLASS_LABEL[c.cls][lang];
+      const title = `${gb.code} (${c.id} ${clsLabel}) · ${gb.spec}`;
+      const sub = isLighting
+        ? zh
+          ? `BV-3×${c.cableMm2}mm² · C${c.breakerA} · 顶面黄管 H=${(H - 0.06).toFixed(2)}m · 管长 ${c.lengthM}m`
+          : `BV-3×${c.cableMm2}mm² · C${c.breakerA} · Overhead Yellow H=${(H - 0.06).toFixed(2)}m · ${c.lengthM}m`
+        : zh
+          ? `BV-3×${c.cableMm2}mm² · C${c.breakerA} ${c.rcd ? "漏保" : "空开"} · 管长 ${c.lengthM}m · 30mm 平行列队排管`
+          : `BV-3×${c.cableMm2}mm² · C${c.breakerA} · ${c.lengthM}m · 30mm parallel lane`;
+      metaList.push({
+        input: { id: `elec-${c.id}`, system: isLighting ? "lighting" : "power", segments: c.segments },
+        highlightKey: c.id,
+        kind: "circuit",
+        isHighlighted: isHl,
+        tooltipTitle: title,
+        tooltipSubtitle: sub,
+      });
+      if (!isLighting && c.topology === "ring_final" && c.returnLegSegments?.length) {
         metaList.push({
-          input: { id: `elec-${c.id}`, system: "power", segments: c.segments },
+          input: { id: `elec-ring-return-${c.id}`, system: "power", segments: c.returnLegSegments },
           highlightKey: c.id,
           kind: "circuit",
+          colorOverride: "#10B981",
           isHighlighted: isHl,
-          tooltipTitle: title,
-          tooltipSubtitle: sub,
+          tooltipTitle: zh ? `${c.id} 13A 环形回归线 (${region} 32A MCB)` : `${c.id} 13A Ring Return (${region} 32A MCB)`,
+          tooltipSubtitle: zh ? `闭环回归段 ${c.returnLegM ?? 0}m · 2.5mm² 环形最终电路` : `Return leg ${c.returnLegM ?? 0}m · 2.5mm² Ring Final`,
         });
-        if (c.topology === "ring_final" && c.returnLegSegments?.length) {
-          metaList.push({
-            input: { id: `elec-ring-return-${c.id}`, system: "power", segments: c.returnLegSegments },
-            highlightKey: c.id,
-            kind: "circuit",
-            colorOverride: "#10B981",
-            isHighlighted: isHl,
-            tooltipTitle: zh ? `${c.id} 13A 环形回归线 (${region} 32A MCB)` : `${c.id} 13A Ring Return (${region} 32A MCB)`,
-            tooltipSubtitle: zh ? `闭环回归段 ${c.returnLegM ?? 0}m · 2.5mm² 环形最终电路` : `Return leg ${c.returnLegM ?? 0}m · 2.5mm² Ring Final`,
-          });
-        }
       }
-      if (electrical.settings.install === "trunking") {
-        const trunkSegs: { a: P3; b: P3 }[] = [];
-        for (const c of electrical.circuits) {
-          for (const s of c.segments) {
-            if (Math.hypot(s.a.x - s.b.x, s.a.z - s.b.z) < 0.04 || s.a.y >= wallH - 0.25) {
-              trunkSegs.push({ a: s.a, b: s.b });
-            }
+    }
+    if (visibleSystems.power && electrical.settings.install === "trunking") {
+      const trunkSegs: { a: P3; b: P3 }[] = [];
+      for (const c of electrical.circuits) {
+        for (const s of c.segments) {
+          if (Math.hypot(s.a.x - s.b.x, s.a.z - s.b.z) < 0.04 || s.a.y >= wallH - 0.25) {
+            trunkSegs.push({ a: s.a, b: s.b });
           }
         }
-        if (trunkSegs.length) {
-          metaList.push({
-            input: { id: "sg-surface-trunking", system: "hvac", segments: trunkSegs },
-            highlightKey: "SG-TRUNK",
-            kind: "aux",
-            colorOverride: "#94A3B8",
-            isHighlighted: false,
-            tooltipTitle: zh ? "SG HDB 明装 PVC 线槽" : "SG HDB Surface PVC Trunking",
-            tooltipSubtitle: zh ? "严禁 RC 结构墙开槽 · SS 638 明装线槽护套" : "SS 638 surface PVC trunking",
-            skipTees: true,
-            baseOpacity: 0.26,
-          });
-        }
+      }
+      if (trunkSegs.length) {
+        metaList.push({
+          input: { id: "sg-surface-trunking", system: "hvac", segments: trunkSegs },
+          highlightKey: "SG-TRUNK",
+          kind: "aux",
+          colorOverride: "#94A3B8",
+          isHighlighted: false,
+          tooltipTitle: zh ? "SG HDB 明装 PVC 线槽" : "SG HDB Surface PVC Trunking",
+          tooltipSubtitle: zh ? "严禁 RC 结构墙开槽 · SS 638 明装线槽护套" : "SS 638 surface PVC trunking",
+          skipTees: true,
+          baseOpacity: 0.26,
+        });
       }
     }
 
-    // 2. Weak Power (Sapphire Blue #2563EB Ø20mm PVC)
+    // 2. Weak Power Strict Star Topology (3–6+ dedicated Ø20mm Sapphire Blue #2563EB PVC conduits direct to NET box)
     if (visibleSystems.data && electrical.dataRoute) {
-      const isHl = highlightedCircuitId === "DATA";
       const isDataFloor =
         electrical.settings.routingMode === "water_top_elec_floor" ||
         electrical.settings.routingMode === "point_to_point";
-      metaList.push({
-        input: { id: "elec-data", system: "data", segments: electrical.dataRoute.segments },
-        highlightKey: "DATA",
-        kind: "circuit",
-        isHighlighted: isHl,
-        tooltipTitle: zh ? `弱电网线 TD · Cat6 Ø20mm 蓝管` : `Weak-Current TD · Cat6 Ø20mm Blue PVC`,
-        tooltipSubtitle: isDataFloor
-          ? zh ? `地面强弱分离 ≥150mm · ${electrical.dataRoute.lengthM}m` : `Floor separated >=150mm · ${electrical.dataRoute.lengthM}m`
-          : zh ? `顶面分层走管 · 强弱电隔离 · ${electrical.dataRoute.lengthM}m` : `Overhead stratified · ${electrical.dataRoute.lengthM}m`,
-      });
+      const branches = electrical.dataRoute.branches;
+      if (branches && branches.length > 0) {
+        for (const br of branches) {
+          const isHl = highlightedCircuitId === "DATA" || highlightedCircuitId === br.id;
+          const roomLabel = resolveRoomLabel(br.roomId, lang, undefined, roomNameMap);
+          metaList.push({
+            input: { id: `elec-data-${br.id}`, system: "data", segments: br.segments },
+            highlightKey: br.id,
+            kind: "circuit",
+            isHighlighted: isHl,
+            tooltipTitle: zh
+              ? `${br.id} ${roomLabel}星型弱电单管 · Cat6 Ø20mm 宝蓝管`
+              : `${br.id} ${roomLabel} Star Data · Cat6 Ø20mm Blue PVC`,
+            tooltipSubtitle: isDataFloor
+              ? zh ? `国标星型直通弱电箱（不串联）· 强弱隔离 ≥150mm · ${br.lengthM}m` : `GB Star direct to NET · >=150mm isolation · ${br.lengthM}m`
+              : zh ? `顶面分层星型独立单管 · ${br.lengthM}m` : `Overhead star dedicated conduit · ${br.lengthM}m`,
+            skipTees: true,
+          });
+        }
+      } else {
+        const isHl = highlightedCircuitId === "DATA";
+        metaList.push({
+          input: { id: "elec-data", system: "data", segments: electrical.dataRoute.segments },
+          highlightKey: "DATA",
+          kind: "circuit",
+          isHighlighted: isHl,
+          tooltipTitle: zh ? `弱电网线 TD · Cat6 Ø20mm 蓝管` : `Weak-Current TD · Cat6 Ø20mm Blue PVC`,
+          tooltipSubtitle: isDataFloor
+            ? zh ? `地面强弱分离 ≥150mm · ${electrical.dataRoute.lengthM}m` : `Floor separated >=150mm · ${electrical.dataRoute.lengthM}m`
+            : zh ? `顶面分层走管 · 强弱电隔离 · ${electrical.dataRoute.lengthM}m` : `Overhead stratified · ${electrical.dataRoute.lengthM}m`,
+        });
+      }
     }
 
     // 3. HVAC Refrigerant
@@ -1790,42 +2092,41 @@ export const MepOverlay3D = memo(function MepOverlay3D({
       });
     }
 
-    // 5. Underfloor Heating (UFH)
+    // 5. Underfloor Heating (UFH) — Individual clickable bifilar spiral loops at y = 0.032m (cleanly above floor electrical conduits)
     if (visibleSystems.heating && heating?.enabled && heating.loops.length) {
-      const supplySegs: { a: P3; b: P3 }[] = [];
-      const returnSegs: { a: P3; b: P3 }[] = [];
+      const UFH_Y = 0.032;
       for (const loop of heating.loops) {
-        const half = Math.ceil(loop.segments.length / 2);
+        const isLoopHl = highlightedRunId === loop.id || highlightedRunId === "UFH-MANIFOLD" || highlightedRunId === "UFH-ALL";
+        const loopSegs: { a: P3; b: P3 }[] = [];
         for (const s of loop.supplySegments ?? []) {
-          supplySegs.push({ a: { x: s.a.x, y: 0.026, z: s.a.z }, b: { x: s.b.x, y: 0.026, z: s.b.z } });
+          loopSegs.push({ a: { x: s.a.x, y: UFH_Y + 0.002, z: s.a.z }, b: { x: s.b.x, y: UFH_Y + 0.002, z: s.b.z } });
         }
-        loop.segments.forEach((s, idx) => {
-          const target = idx < half ? supplySegs : returnSegs;
-          target.push({ a: { x: s.a.x, y: 0.024, z: s.a.z }, b: { x: s.b.x, y: 0.024, z: s.b.z } });
-        });
+        for (const s of loop.segments) {
+          loopSegs.push({ a: { x: s.a.x, y: UFH_Y, z: s.a.z }, b: { x: s.b.x, y: UFH_Y, z: s.b.z } });
+        }
         for (const s of loop.returnSegments ?? []) {
-          returnSegs.push({ a: { x: s.a.x, y: 0.024, z: s.a.z }, b: { x: s.b.x, y: 0.024, z: s.b.z } });
+          loopSegs.push({ a: { x: s.a.x, y: UFH_Y - 0.001, z: s.a.z }, b: { x: s.b.x, y: UFH_Y - 0.001, z: s.b.z } });
+        }
+        if (loopSegs.length) {
+          metaList.push({
+            input: { id: `ufh-loop-${loop.id}`, system: "heating_supply", segments: loopSegs },
+            highlightKey: loop.id,
+            kind: "run",
+            colorOverride: "#EA580C",
+            isHighlighted: isLoopHl,
+            tooltipTitle: zh
+              ? `${loop.id} ${loop.roomName[lang]}回字地暖盘管 · PE-RT Ø20`
+              : `${loop.id} ${loop.roomName[lang]} Spiral UFH · PE-RT Ø20`,
+            tooltipSubtitle: zh
+              ? `管间距 ${loop.spacingMm}mm · 采暖 ${loop.heatedAreaM2}㎡ · 管长 ${loop.pipeLengthM}m · 汇入铜质分集水器`
+              : `${loop.spacingMm}mm pitch · ${loop.heatedAreaM2}㎡ · ${loop.pipeLengthM}m · To Brass Manifold`,
+            skipTees: true,
+          });
         }
       }
-      metaList.push({
-        input: { id: "ufh-supply", system: "heating_supply", segments: supplySegs },
-        highlightKey: "UFH-S",
-        kind: "aux",
-        isHighlighted: false,
-        tooltipTitle: zh ? "地暖供水管 UFH-G · PE-RT Ø20" : "UFH Supply · PE-RT Ø20",
-        tooltipSubtitle: zh ? `${heating.loops.length} 回路水地暖供水` : `${heating.loops.length} hydronic loops`,
-      });
-      metaList.push({
-        input: { id: "ufh-return", system: "heating_return", segments: returnSegs },
-        highlightKey: "UFH-H",
-        kind: "aux",
-        isHighlighted: false,
-        tooltipTitle: zh ? "地暖回水管 UFH-H · PE-RT Ø20" : "UFH Return · PE-RT Ø20",
-        tooltipSubtitle: zh ? `${heating.loops.length} 回路水地暖回水` : `${heating.loops.length} hydronic loops`,
-      });
     }
 
-    // Run Parallel Non-Overlapping 35mm Lane Routing Engine across all visible routes
+    // Run Parallel Non-Overlapping 32mm Lane Routing Engine across all visible routes
     const combed = assignParallelConduitLanes(
       metaList.map((m) => m.input),
       {
@@ -1834,10 +2135,23 @@ export const MepOverlay3D = memo(function MepOverlay3D({
       },
     );
 
+    // Multi-conduit galvanized gang pipe straps (every 800mm across >=2 parallel conduits)
+    const gangStraps: GangPipeStrap[] = buildGangPipeStraps(combed);
+    // Cold & Hot PPR twin ceiling suspension hangers (every 600mm)
+    const twinHangers: TwinPprHanger[] = buildTwinPprHangers(combed, H);
+
     const out: RenderRoute[] = [];
+    const powerCombedForCrossings: Array<{ id: string; segments: { a: P3; b: P3 }[] }> = [];
+    const dataCombedForCrossings: { a: P3; b: P3 }[] = [];
+
     metaList.forEach((meta, idx) => {
       const path = combed[idx];
       if (!path?.segments.length) return;
+      if (meta.input.system === "power") {
+        powerCombedForCrossings.push({ id: meta.highlightKey, segments: path.segments });
+      } else if (meta.input.system === "data") {
+        dataCombedForCrossings.push(...path.segments);
+      }
       const spec = getPipeSpec(meta.input.system, {
         powerStyle: powerConduitStyle,
         isJpHeader: meta.isJpStar,
@@ -1871,8 +2185,13 @@ export const MepOverlay3D = memo(function MepOverlay3D({
         ? []
         : bundle.teePoints.map((p) => jointSphereMatrix(p, spec.renderRadiusM * radMult * 1.42));
 
+      // Keep single clamps only where a gang strap isn't already clamping the bundle
+      const soloClamps =
+        meta.input.system === "power" || meta.input.system === "data" || meta.input.system === "lighting"
+          ? filterSingleClampsOutsideGangs(bundle.clamps, gangStraps)
+          : bundle.clamps;
       const clampMatrices: THREE.Matrix4[] = [];
-      for (const c of bundle.clamps) {
+      for (const c of soloClamps) {
         const cm = clampMatrix({ ...c, radiusM: c.radiusM * radMult }, 0.018, 1.45);
         if (cm) clampMatrices.push(cm);
       }
@@ -1919,7 +2238,118 @@ export const MepOverlay3D = memo(function MepOverlay3D({
       });
     });
 
-    return out;
+    // Build InstancedMesh matrices for Multi-Conduit Gang Straps (bar + saddle humps + end mounting screws)
+    const gangBarMats: THREE.Matrix4[] = [];
+    const gangSaddleMats: THREE.Matrix4[] = [];
+    const gangScrewMats: THREE.Matrix4[] = [];
+    const qIdent = new THREE.Quaternion();
+
+    for (const g of gangStraps) {
+      if (g.axis === "horiz_x") {
+        // Pipes run along X, strap spans along Z on top of pipes
+        gangBarMats.push(
+          new THREE.Matrix4().compose(
+            new THREE.Vector3(g.center.x, g.center.y + 0.013, g.center.z),
+            qIdent,
+            new THREE.Vector3(0.034, 0.011, g.widthM),
+          ),
+        );
+        for (const pp of g.pipePositions) {
+          const sm = clampMatrix({ pos: pp, dir: g.pipeDir, radiusM: 0.011 }, 0.028, 1.44);
+          if (sm) gangSaddleMats.push(sm);
+        }
+        for (const sp of g.screwPositions) {
+          gangScrewMats.push(
+            new THREE.Matrix4().compose(
+              new THREE.Vector3(sp.x, sp.y + 0.02, sp.z),
+              qIdent,
+              new THREE.Vector3(0.0085, 0.008, 0.0085),
+            ),
+          );
+        }
+      } else if (g.axis === "horiz_z") {
+        // Pipes run along Z, strap spans along X
+        gangBarMats.push(
+          new THREE.Matrix4().compose(
+            new THREE.Vector3(g.center.x, g.center.y + 0.013, g.center.z),
+            qIdent,
+            new THREE.Vector3(g.widthM, 0.011, 0.034),
+          ),
+        );
+        for (const pp of g.pipePositions) {
+          const sm = clampMatrix({ pos: pp, dir: g.pipeDir, radiusM: 0.011 }, 0.028, 1.44);
+          if (sm) gangSaddleMats.push(sm);
+        }
+        for (const sp of g.screwPositions) {
+          gangScrewMats.push(
+            new THREE.Matrix4().compose(
+              new THREE.Vector3(sp.x, sp.y + 0.02, sp.z),
+              qIdent,
+              new THREE.Vector3(0.0085, 0.008, 0.0085),
+            ),
+          );
+        }
+      } else {
+        // Vertical wall bundle: horizontal strap spans along spanDir (X or Z)
+        const spansZ = Math.abs(g.spanDir.z) > Math.abs(g.spanDir.x);
+        gangBarMats.push(
+          new THREE.Matrix4().compose(
+            new THREE.Vector3(g.center.x, g.center.y, g.center.z),
+            qIdent,
+            spansZ ? new THREE.Vector3(0.022, 0.028, g.widthM) : new THREE.Vector3(g.widthM, 0.028, 0.022),
+          ),
+        );
+        for (const pp of g.pipePositions) {
+          const sm = clampMatrix({ pos: pp, dir: g.pipeDir, radiusM: 0.011 }, 0.026, 1.42);
+          if (sm) gangSaddleMats.push(sm);
+        }
+        for (const sp of g.screwPositions) {
+          gangScrewMats.push(
+            new THREE.Matrix4().compose(
+              new THREE.Vector3(sp.x, sp.y, sp.z),
+              qIdent,
+              new THREE.Vector3(0.008, 0.008, 0.008),
+            ),
+          );
+        }
+      }
+    }
+
+    // Build InstancedMesh matrices for Cold/Hot PPR Twin Ceiling Hangers (threaded rod + crossbar + dual collars)
+    const pprRodMats: THREE.Matrix4[] = [];
+    const pprBracketMats: THREE.Matrix4[] = [];
+    const pprCollarMats: THREE.Matrix4[] = [];
+
+    for (const hgr of twinHangers) {
+      const rodMat = segmentMatrix(hgr.topAnchor, hgr.bottomAnchor, 0.0045);
+      if (rodMat) pprRodMats.push(rodMat);
+      // Ceiling anchor flange plate
+      pprBracketMats.push(
+        new THREE.Matrix4().compose(
+          new THREE.Vector3(hgr.topAnchor.x, hgr.topAnchor.y, hgr.topAnchor.z),
+          qIdent,
+          new THREE.Vector3(0.045, 0.006, 0.045),
+        ),
+      );
+      // Cold pipe rubber-lined steel ring collar
+      const coldRing = clampMatrix({ pos: hgr.coldPos, dir: hgr.pipeDir, radiusM: 0.0145 }, 0.022, 1.38);
+      if (coldRing) pprCollarMats.push(coldRing);
+      if (hgr.isTwin) {
+        const hotRing = clampMatrix({ pos: hgr.hotPos, dir: hgr.pipeDir, radiusM: 0.018 }, 0.022, 1.24);
+        if (hotRing) pprCollarMats.push(hotRing);
+        // Connecting strut between hot & cold collars
+        const bridgeMat = segmentMatrix(hgr.hotPos, hgr.coldPos, 0.0055);
+        if (bridgeMat) pprRodMats.push(bridgeMat);
+      }
+    }
+
+    return {
+      routes: out,
+      gangStrapBatches: { barMats: gangBarMats, saddleMats: gangSaddleMats, screwMats: gangScrewMats },
+      twinPprHangerBatches: { rodMats: pprRodMats, bracketMats: pprBracketMats, collarMats: pprCollarMats },
+      combedPowerRoutes: powerCombedForCrossings,
+      combedDataSegs: dataCombedForCrossings,
+    };
   }, [
     electrical,
     plumbing,
@@ -1933,18 +2363,23 @@ export const MepOverlay3D = memo(function MepOverlay3D({
     wallH,
     region,
     powerConduitStyle,
+    roomNameMap,
   ]);
 
-  // Combined strong/weak & water/power crossings
+  // Combined strong/weak & water/power crossings (aligned to exact combed 3D coordinates!)
   const crossings = useMemo<MepCrossing[]>(() => {
     return detectMepCrossings({
-      circuits: visibleSystems.power ? electrical.circuits : [],
-      dataRoute: visibleSystems.data ? electrical.dataRoute : undefined,
+      circuits: visibleSystems.power
+        ? (combedPowerRoutes.length ? combedPowerRoutes : electrical.circuits.filter((c) => c.cls !== "lighting"))
+        : [],
+      dataRoute: visibleSystems.data
+        ? (combedDataSegs.length ? { segments: combedDataSegs } : electrical.dataRoute)
+        : undefined,
       plumbingRuns: plumbing.runs.filter(
         (r) => (r.system === "cold" && visibleSystems.cold) || (r.system === "hot" && visibleSystems.hot),
       ),
     });
-  }, [electrical.circuits, electrical.dataRoute, plumbing.runs, visibleSystems]);
+  }, [combedPowerRoutes, combedDataSegs, electrical.circuits, electrical.dataRoute, plumbing.runs, visibleSystems]);
 
   // Dual Left-Hot / Right-Cold 150mm outlets & Drain PVC-U fittings
   const dualWaterOutlets = useMemo<DualWaterOutlet[]>(() => {
@@ -2000,15 +2435,22 @@ export const MepOverlay3D = memo(function MepOverlay3D({
     const q = new THREE.Quaternion();
     const s1 = new THREE.Vector3(1, 1, 1);
 
+    const dataBranchByPoint = new Map<string, string>();
+    for (const br of electrical.dataRoute?.branches ?? []) dataBranchByPoint.set(br.pointId, br.id);
+
     for (const pose of wallPoses) {
       const pt = pose.point;
       if (pt.cls === "data" && !visibleSystems.data) continue;
-      if (pt.cls !== "data" && !visibleSystems.power) continue;
+      if (pt.cls === "lighting" && !visibleSystems.lighting) continue;
+      if (pt.cls !== "data" && pt.cls !== "lighting" && !visibleSystems.power) continue;
+      const dataBranchId = pt.cls === "data" ? dataBranchByPoint.get(pt.id) : undefined;
       const hlMatch =
         selectedPointId === pt.id ||
-        highlightedCircuitId === (pt.cls === "data" ? "DATA" : pt.circuitId);
+        (pt.cls === "data"
+          ? highlightedCircuitId === "DATA" || (dataBranchId !== undefined && highlightedCircuitId === dataBranchId)
+          : highlightedCircuitId === pt.circuitId);
       const dimmed = anyHighlight && !hlMatch;
-      const col = pt.cls === "data" ? "#2563EB" : powerSpec.color;
+      const col = pt.cls === "data" ? "#2563EB" : pt.cls === "lighting" ? "#F59E0B" : powerSpec.color;
       const tooltip = buildElecTooltip(pt, lang, circuitById, roomNameMap, powerSpec.color);
 
       const k = `${col}|${dimmed ? 1 : 0}`;
@@ -2043,10 +2485,16 @@ export const MepOverlay3D = memo(function MepOverlay3D({
     for (const pt of electrical.points) {
       if (pt.mount !== "ceiling") continue;
       if (pt.cls === "data" && !visibleSystems.data) continue;
-      if (pt.cls !== "data" && !visibleSystems.power) continue;
-      const hlMatch = selectedPointId === pt.id || highlightedCircuitId === (pt.cls === "data" ? "DATA" : pt.circuitId);
+      if (pt.cls === "lighting" && !visibleSystems.lighting) continue;
+      if (pt.cls !== "data" && pt.cls !== "lighting" && !visibleSystems.power) continue;
+      const dataBranchId = pt.cls === "data" ? dataBranchByPoint.get(pt.id) : undefined;
+      const hlMatch =
+        selectedPointId === pt.id ||
+        (pt.cls === "data"
+          ? highlightedCircuitId === "DATA" || (dataBranchId !== undefined && highlightedCircuitId === dataBranchId)
+          : highlightedCircuitId === pt.circuitId);
       const dimmed = anyHighlight && !hlMatch;
-      const col = pt.cls === "data" ? "#2563EB" : powerSpec.color;
+      const col = pt.cls === "data" ? "#2563EB" : pt.cls === "lighting" ? "#F59E0B" : powerSpec.color;
       const conduitY = findCeilingConduitY(pt, electrical, wallH);
       const tooltip = buildElecTooltip(pt, lang, circuitById, roomNameMap, powerSpec.color, conduitY);
       ceilList.push({ pt, conduitY, color: col, dimmed, tooltip });
@@ -2141,6 +2589,18 @@ export const MepOverlay3D = memo(function MepOverlay3D({
         : 0,
     [floorplan, electrical.networkBox],
   );
+  const ufhRotY = useMemo(
+    () =>
+      heating?.manifold
+        ? resolveWallRotY(floorplan, heating.manifold.roomId, heating.manifold.wallIndex, heating.manifold.at)
+        : 0,
+    [floorplan, heating?.manifold],
+  );
+  const lightingCircuitCount = useMemo(
+    () => electrical.circuits.filter((c) => c.cls === "lighting").length,
+    [electrical.circuits],
+  );
+  const dataStarCount = electrical.dataRoute?.branches?.length ?? electrical.totals.dataPoints;
 
   return (
     <group name="mep-overlay-3d">
@@ -2247,6 +2707,80 @@ export const MepOverlay3D = memo(function MepOverlay3D({
             </group>
           );
         })}
+
+        {/* Silver-Gray Reflective Grid Foil Underlay Mat beneath Dry-Zone UFH Coils (y = 0.025m) */}
+        {visibleSystems.heating && heating?.enabled && heating.loops.length > 0 && (
+          <UfhReflectiveGridOverlay
+            heating={heating}
+            dimmed={anyHighlight && !highlightedRunId?.startsWith("H") && highlightedRunId !== "UFH-MANIFOLD"}
+          />
+        )}
+
+        {/* Galvanized Multi-Conduit Gang Pipe Straps (长排联合骑马卡 + 两侧固定螺丝帽 every 800mm) */}
+        {gangStrapBatches.barMats.length > 0 && (
+          <group name="mep-gang-pipe-straps">
+            <InstancedBatch
+              geometry={unitBox}
+              color="#475569"
+              matrices={gangStrapBatches.barMats}
+              opacity={anyHighlight ? 0.16 : 1}
+              emissiveIntensity={0.08}
+              metalness={0.78}
+              roughness={0.3}
+            />
+            <InstancedBatch
+              geometry={unitCyl}
+              color="#334155"
+              matrices={gangStrapBatches.saddleMats}
+              opacity={anyHighlight ? 0.14 : 1}
+              emissiveIntensity={0.05}
+              metalness={0.76}
+              roughness={0.32}
+            />
+            <InstancedBatch
+              geometry={unitCyl}
+              color="#F8FAFC"
+              matrices={gangStrapBatches.screwMats}
+              opacity={anyHighlight ? 0.16 : 1}
+              emissiveIntensity={0.22}
+              metalness={0.92}
+              roughness={0.16}
+            />
+          </group>
+        )}
+
+        {/* Cold & Hot PPR Ceiling Twin Pipe Suspension Hangers (冷热 PPR 双管吊卡支架 every 600mm) */}
+        {(visibleSystems.cold || visibleSystems.hot) && twinPprHangerBatches.rodMats.length > 0 && (
+          <group name="mep-twin-ppr-hangers">
+            <InstancedBatch
+              geometry={unitCyl}
+              color="#CBD5E1"
+              matrices={twinPprHangerBatches.rodMats}
+              opacity={anyHighlight && !highlightedRunId ? 0.14 : 1}
+              emissiveIntensity={0.06}
+              metalness={0.84}
+              roughness={0.24}
+            />
+            <InstancedBatch
+              geometry={unitBox}
+              color="#64748B"
+              matrices={twinPprHangerBatches.bracketMats}
+              opacity={anyHighlight && !highlightedRunId ? 0.14 : 1}
+              emissiveIntensity={0.04}
+              metalness={0.76}
+              roughness={0.34}
+            />
+            <InstancedBatch
+              geometry={unitCyl}
+              color="#334155"
+              matrices={twinPprHangerBatches.collarMats}
+              opacity={anyHighlight && !highlightedRunId ? 0.14 : 1}
+              emissiveIntensity={0.05}
+              metalness={0.74}
+              roughness={0.32}
+            />
+          </group>
+        )}
 
         {/* Strong × Weak 3D Raised Crossing Bridges (过桥弯) + 300mm Silver Aluminum Foil Wrap */}
         {crossings.map((cr) => {
@@ -2379,6 +2913,7 @@ export const MepOverlay3D = memo(function MepOverlay3D({
               pos={[electrical.panel.at.x, electrical.panel.h, electrical.panel.at.z]}
               rotY={panelRotY}
               circuitCount={electrical.circuits.length}
+              lightingCount={lightingCircuitCount}
               powerColor={powerSpec.color}
               plaqueText={dbPlaqueText}
               plaqueBg={isSg ? "#991B1B" : hasRingFinal ? "#065F46" : "#0F172A"}
@@ -2407,7 +2942,8 @@ export const MepOverlay3D = memo(function MepOverlay3D({
             <NetWeakCurrentBox
               pos={[electrical.networkBox.at.x, electrical.networkBox.h, electrical.networkBox.at.z]}
               rotY={netRotY}
-              plaqueText={zh ? "NET 弱电箱" : "NET Box"}
+              branchCount={dataStarCount}
+              plaqueText={zh ? `NET 星型弱电箱 (${dataStarCount}管)` : `NET Star Box (${dataStarCount})`}
               boxOpacity={boxOpacity}
               onOver={() => handleHoverNode(netTip)}
               onOut={() => handleHoverNode(null)}
@@ -2518,36 +3054,38 @@ export const MepOverlay3D = memo(function MepOverlay3D({
             );
           })}
 
-        {/* UFH Manifold */}
+        {/* 3D Copper/Brass UFH Distribution Manifold (上下双排黄铜集管 + 红/蓝温控阀头) */}
         {visibleSystems.heating && heating?.enabled && heating.manifold && (() => {
+          const isManifoldHl = highlightedRunId === "UFH-MANIFOLD" || highlightedRunId === "UFH-ALL";
           const ufhTip: MepTooltipInfo = {
             id: "equip-ufh-manifold",
-            title: zh ? "UFH 地暖分集水器" : "UFH Manifold",
-            subtitle: zh ? `${heating.loops.length} 回路水地暖 · 红供蓝回` : `${heating.loops.length} hydronic loops`,
+            title: zh
+              ? `铜质分集水器 · ${heating.totals.loopCount} 回路`
+              : `Brass UFH Manifold · ${heating.totals.loopCount} Loops`,
+            subtitle: zh
+              ? `采暖面积 ${heating.totals.heatedAreaM2}㎡ · 盘管总长 ${heating.totals.pipeLengthM}m · PE-RT Ø20 (${heating.spacingMm}mm)`
+              : `Heated ${heating.totals.heatedAreaM2}㎡ · Total ${heating.totals.pipeLengthM}m · PE-RT Ø20 (${heating.spacingMm}mm)`,
             color: "#EA580C",
-            pos: [heating.manifold.at.x, 0.78, heating.manifold.at.z],
+            pos: [heating.manifold.at.x, 0.85, heating.manifold.at.z],
           };
           return (
-            <group
-              position={[heating.manifold.at.x, 0.45, heating.manifold.at.z]}
-              onPointerOver={(e) => { e.stopPropagation(); handleHoverNode(ufhTip); }}
-              onPointerOut={(e) => { e.stopPropagation(); handleHoverNode(null); }}
-              onClick={(e) => { e.stopPropagation(); handleClickNode(ufhTip); }}
-            >
-              <mesh>
-                <boxGeometry args={[0.36, 0.26, 0.1]} />
-                <meshStandardMaterial color="#9A3412" roughness={0.38} transparent={boxOpacity < 1} opacity={boxOpacity} />
-              </mesh>
-              <mesh position={[0, 0.055, 0.055]} rotation={[0, 0, Math.PI / 2]}>
-                <cylinderGeometry args={[0.016, 0.016, 0.3, 10]} />
-                <meshStandardMaterial color="#EA580C" emissive="#F97316" emissiveIntensity={0.45} metalness={0.5} />
-              </mesh>
-              <mesh position={[0, -0.055, 0.055]} rotation={[0, 0, Math.PI / 2]}>
-                <cylinderGeometry args={[0.016, 0.016, 0.3, 10]} />
-                <meshStandardMaterial color="#0284C7" emissive="#38BDF8" emissiveIntensity={0.45} metalness={0.5} />
-              </mesh>
-              <EquipmentPlaque text={zh ? "UFH 分集水器" : "UFH Manifold"} bg="#C2410C" fg="#FFF7ED" position={[0, 0.24, 0]} width={0.4} opacity={boxOpacity} />
-            </group>
+            <CopperUfhManifold
+              pos={[heating.manifold.at.x, 0.48, heating.manifold.at.z]}
+              rotY={ufhRotY}
+              ports={heating.totals.loopCount}
+              heatedAreaM2={heating.totals.heatedAreaM2}
+              pipeLengthM={heating.totals.pipeLengthM}
+              zh={zh}
+              boxOpacity={boxOpacity}
+              isHighlighted={isManifoldHl}
+              onOver={() => handleHoverNode(ufhTip)}
+              onOut={() => handleHoverNode(null)}
+              onClick={() => {
+                handleClickNode(ufhTip);
+                onSelectPoint?.(null, null);
+                onSelectRun?.(isManifoldHl ? null : "UFH-MANIFOLD");
+              }}
+            />
           );
         })()}
 
@@ -2580,7 +3118,7 @@ export const MepOverlay3D = memo(function MepOverlay3D({
           })}
 
         {/* Dual-Way / Three-Way Switch Control Dashed Arc Links */}
-        {visibleSystems.power && (electrical.switchControls?.length ?? 0) > 0 && (
+        {visibleSystems.lighting && (electrical.switchControls?.length ?? 0) > 0 && (
           <group name="mep-switch-control-arcs">
             {electrical.switchControls.map((sc) =>
               sc.links.map((lk, li) => {

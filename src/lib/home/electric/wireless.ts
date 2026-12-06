@@ -145,9 +145,25 @@ export function checkStrongWeakClearance(points: ElecPoint[]): ClearanceWarning[
   return warns;
 }
 
+import type { DeviceKind } from "./labels";
+
+export type LowVoltageBranch = {
+  id: string;
+  pointId: string;
+  roomId: string;
+  device: DeviceKind;
+  laneIndex: number;
+  lengthM: number;
+  bends: number;
+  segments: { a: P3; b: P3 }[];
+};
+
 export type LowVoltageRoute = {
   originId: string;
+  /** Item #171: Strict GB star topology ("star") — every room data/AP point gets its own dedicated blue conduit back to NET box. */
+  topology?: "star" | "tree";
   points: string[];
+  branches?: LowVoltageBranch[];
   lengthM: number;
   bends: number;
   unreached: string[];

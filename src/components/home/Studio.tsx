@@ -1443,6 +1443,7 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
   }, []);
   const [xray, setXray] = useState(false);
   const [mepRawXray, setMepRawXray] = useState(true);
+  const [mepFloorHeatOverlay, setMepFloorHeatOverlay] = useState(false);
   const [mepPowerStyle, setMepPowerStyle] = useState<PowerConduitStyle>("red");
   const [mepShowHeightRuler, setMepShowHeightRuler] = useState(false);
   const [selectedMepPointId, setSelectedMepPointId] = useState<string | null>(null);
@@ -2760,19 +2761,31 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
       cabinets: activeLevelCabinets,
     });
   }, [mepFloorplan, dUtilityPoints, syncedElectric, dMarket, effectiveMepRegion, home?.name, effectiveLevels, activeLevelPlacements, catalog, activeLevelCabinets]);
+  const effectiveFloorHeatOn = Boolean(
+    mepFloorHeatOverlay || (syncedElectric?.heating?.enabled && mepVisibleSystems.heating),
+  );
   const heatPlan = useMemo(() => {
-    if (!mepFloorplan || !dMarket || !syncedElectric?.heating?.enabled) return null;
+    const enabled = Boolean(mepFloorHeatOverlay || syncedElectric?.heating?.enabled);
+    if (!mepFloorplan || !dMarket || !enabled) return null;
+    const baseHeating = syncedElectric?.heating;
     return heatingPlan({
       fp: mepFloorplan,
       market: dMarket,
-      settings: syncedElectric.heating,
+      settings: {
+        system: "hydronic",
+        pattern: "spiral",
+        spacingMm: 180,
+        dryZonesOnly: !baseHeating?.enabled,
+        ...(baseHeating ?? {}),
+        enabled: true,
+      },
       utilityPoints: dUtilityPoints,
-      shelterRoomId: syncedElectric.shelterRoomId,
+      shelterRoomId: syncedElectric?.shelterRoomId,
       placements: activeLevelPlacements,
       cabinets: activeLevelCabinets,
       lookup: (id) => catalog.get(id),
     });
-  }, [mepFloorplan, dMarket, syncedElectric, dUtilityPoints, activeLevelPlacements, activeLevelCabinets, catalog]);
+  }, [mepFloorHeatOverlay, mepFloorplan, dMarket, syncedElectric, dUtilityPoints, activeLevelPlacements, activeLevelCabinets, catalog]);
   const hvacPlan = useMemo(() => {
     if (!mepFloorplan || !dMarket) return null;
     return computeHvacPlan({
@@ -2803,6 +2816,7 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
     return buildMepInspectorSpec({
       electrical: elecPlan,
       plumbing: plumbPlan,
+      heating: heatPlan,
       conflicts: mepStudioConflicts,
       highlightedCircuitId,
       highlightedRunId,
@@ -2810,7 +2824,7 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
       powerStyle: mepPowerStyle,
       lang,
     });
-  }, [elecPlan, plumbPlan, mepStudioConflicts, highlightedCircuitId, highlightedRunId, selectedMepPointId, mepPowerStyle, lang]);
+  }, [elecPlan, plumbPlan, heatPlan, mepStudioConflicts, highlightedCircuitId, highlightedRunId, selectedMepPointId, mepPowerStyle, lang]);
   const kidsCandidateRooms = useMemo(() => listKidsCandidateRooms(activeFloorplan ?? readyPlan), [activeFloorplan, readyPlan]);
   const effectiveKidsSettings = useMemo<KidsRoomSettings>(() => {
     const fp = activeFloorplan ?? readyPlan;
@@ -3369,6 +3383,7 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
       setHighlightedRunId(null);
       setMepVisibleSystems({
         power: false,
+        lighting: false,
         data: false,
         cold: true,
         hot: true,
@@ -6589,7 +6604,7 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
               </nav>
             )}
 
-            {/* Interactive Kujiale-Grade X-Ray Control Bar + Craft Switcher */}
+            {/* Interactive GB Template-Site 3D X-Ray Control Bar + Craft Switcher */}
             {(viewport === "design" || viewport === "plan") && readyPlan && effectiveXray && (
               <div className="xray-hud-stack">
                 <div
@@ -6606,11 +6621,11 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
                         ? mepPowerStyle === "yellow" ? "Power Yellow" : "Power Red"
                         : mepPowerStyle === "yellow" ? "强电黄管" : "强电红管",
                     ],
+                    ["lighting", "#F59E0B", lang === "en" ? "Lighting Yellow" : "照明黄管"],
                     ["data", "#2563EB", lang === "en" ? "Data Blue" : "弱电蓝管"],
                     ["cold", "#0EA5E9", lang === "en" ? "Cold PPR" : "冷水 PPR"],
                     ["hot", "#EF4444", lang === "en" ? "Hot PPR" : "热水 PPR"],
                     ["drain", "#64748B", lang === "en" ? "PVC Drain" : "PVC 排水"],
-                    ...(heatPlan?.enabled ? [["heating", "#EA580C", lang === "en" ? "UFH" : "地暖"] as const] : []),
                   ] as const).map(([key, col, label]) => (
                     <button
                       key={key}
@@ -6623,6 +6638,27 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
                       <i style={{ background: col }} />{label}
                     </button>
                   ))}
+                  <button
+                    type="button"
+                    data-testid="mep-toggle-floorheat"
+                    className={`xray-legend-pill xray-mode-pill${effectiveFloorHeatOn ? " on" : ""}`}
+                    aria-pressed={effectiveFloorHeatOn}
+                    onClick={() => {
+                      if (effectiveFloorHeatOn) {
+                        setMepFloorHeatOverlay(false);
+                        setMepVisibleSystems((prev) => ({ ...prev, heating: false }));
+                        if (highlightedRunId === "UFH-MANIFOLD" || highlightedRunId?.startsWith("H")) {
+                          setHighlightedRunId(null);
+                        }
+                      } else {
+                        setMepFloorHeatOverlay(true);
+                        setMepVisibleSystems((prev) => ({ ...prev, heating: true }));
+                      }
+                    }}
+                  >
+                    <i style={{ background: "#EA580C" }} />
+                    {lang === "en" ? "Floor Heating" : "地暖盘管"}
+                  </button>
                   <button
                     type="button"
                     data-testid="mep-power-style-toggle"
@@ -6667,7 +6703,11 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
                     </button>
                   )}
                 </div>
-                {elecPlan && (
+                {elecPlan && (() => {
+                  const strongCnt = elecPlan.circuits.filter((c) => c.cls !== "lighting").length;
+                  const lightCnt = elecPlan.circuits.filter((c) => c.cls === "lighting").length;
+                  const starCnt = elecPlan.dataRoute?.branches?.length ?? elecPlan.totals.dataPoints;
+                  return (
                   <div
                     className="xray-craft-bar"
                     data-testid="xray-craft-bar"
@@ -6679,6 +6719,27 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
                       <span className="xray-craft-text">
                         {describeXrayCraft(elecPlan.standardRegion, elecPlan.settings.routingMode, lang)}
                       </span>
+                      <span className="xray-craft-stats" data-testid="mep-xray-stats">
+                        {lang === "en"
+                          ? `· ${strongCnt} Power · ${starCnt} Star Data · ${lightCnt} Lighting`
+                          : `· 强电 ${strongCnt} 路 · 星型弱电 ${starCnt} 管 · 照明 ${lightCnt} 路`}
+                      </span>
+                      {effectiveFloorHeatOn && heatPlan?.enabled && (
+                        <button
+                          type="button"
+                          className="xray-craft-ufh-chip"
+                          data-testid="mep-floorheat-summary"
+                          onClick={() => {
+                            setHighlightedCircuitId(null);
+                            setSelectedMepPointId(null);
+                            setHighlightedRunId((prev) => (prev === "UFH-MANIFOLD" ? null : "UFH-MANIFOLD"));
+                          }}
+                        >
+                          {lang === "en"
+                            ? `UFH ${heatPlan.totals.loopCount} loops · ${heatPlan.totals.heatedAreaM2}㎡ · ${heatPlan.totals.pipeLengthM}m`
+                            : `回字地暖 ${heatPlan.totals.loopCount} 路 · ${heatPlan.totals.heatedAreaM2}㎡ · ${heatPlan.totals.pipeLengthM}m`}
+                        </button>
+                      )}
                     </span>
                     <div className="xray-craft-seg" role="group" aria-label={lang === "en" ? "Switch routing craft" : "切换走线工艺"}>
                       {ROUTING_MODES.map((mode) => {
@@ -6699,7 +6760,8 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
                       })}
                     </div>
                   </div>
-                )}
+                  );
+                })()}
               </div>
             )}
 
@@ -6726,6 +6788,12 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
                 </div>
                 <p className="mep-spec-line">{mepInspectorSpec.specLine}</p>
                 <div className="mep-spec-metrics">
+                  {mepInspectorSpec.areaM2 !== undefined && (
+                    <span>{lang === "en" ? `Area ${mepInspectorSpec.areaM2}㎡` : `铺设面积 ${mepInspectorSpec.areaM2}㎡`}</span>
+                  )}
+                  {mepInspectorSpec.loopCount !== undefined && (
+                    <span>{lang === "en" ? `${mepInspectorSpec.loopCount} loops` : `${mepInspectorSpec.loopCount} 回路`}</span>
+                  )}
                   {mepInspectorSpec.lengthM !== undefined && (
                     <span>{lang === "en" ? `Length ${mepInspectorSpec.lengthM}m` : `管长 ${mepInspectorSpec.lengthM}m`}</span>
                   )}
@@ -6735,6 +6803,7 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
                   {mepInspectorSpec.pointCount !== undefined && (
                     <span>{lang === "en" ? `${mepInspectorSpec.pointCount} pts` : `${mepInspectorSpec.pointCount} 个点位`}</span>
                   )}
+                  {mepInspectorSpec.kind !== "heating" && (
                   <span className={mepInspectorSpec.blockedBy ? "mep-spec-warn" : "mep-spec-ok"}>
                     {mepInspectorSpec.blockedBy
                       ? lang === "en"
@@ -6744,6 +6813,7 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
                         ? "✓ Clear of furniture"
                         : "✓ 无家具/柜体遮挡"}
                   </span>
+                  )}
                 </div>
                 <div className="mep-spec-actions">
                   {mepInspectorSpec.editablePointId && (

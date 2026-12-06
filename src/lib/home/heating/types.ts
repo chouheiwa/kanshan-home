@@ -17,6 +17,8 @@ export type HeatingSettings = {
   rooms?: string[];
   /** Supply water temperature in °C for hydronic (default 45°C) */
   supplyTempC?: number;
+  /** Item #171: When true, lay coils only in dry habitable zones (living/dining/bedrooms/study), auto-excluding wet bathrooms & kitchen cabinets */
+  dryZonesOnly?: boolean;
 };
 
 export type HeatingLoop = {
@@ -46,6 +48,8 @@ export type HeatingLoop = {
   returnTrunk: Pt[];
   supplySegments: { a: Pt; b: Pt }[];
   returnSegments: { a: Pt; b: Pt }[];
+  /** Bounding zone of the heated coil area (for rendering silver reflective grid underlay mat) */
+  underlayBox?: { minX: number; maxX: number; minZ: number; maxZ: number };
 };
 
 export type HeatingIssue = {
@@ -64,7 +68,7 @@ export type HeatingPlan = {
   spacingMm: number;
   supplyTempC: number;
   originsInferred?: boolean;
-  manifold?: { roomId: string; at: Pt; ports: number; inferred?: boolean; reason: I18n };
+  manifold?: { roomId: string; at: Pt; wallIndex?: number; ports: number; inferred?: boolean; reason: I18n };
   loops: HeatingLoop[];
   issues: HeatingIssue[];
   totals: {

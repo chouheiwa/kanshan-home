@@ -1,16 +1,18 @@
-// Kujiale-Grade BIM 3D MEP Geometry & Parallel Routing Engine (Item #166)
+// GB Template-Site BIM 3D MEP Geometry & Parallel Routing Engine (Item #166 + #171)
 // Pure deterministic TypeScript (zero WebGL runtime dependency) powering:
-// 1. Parallel non-overlapping conduit/pipe lane assignment (35mm pitch + >=150mm strong/weak isolation + vertical water/elec stratification)
-// 2. Smooth circular-arc conduit bends (R = 0.08–0.12m) replacing sharp 90° corners, with zero NaN/degenerate segments
-// 3. Real physical outer diameters (Ø20 power/data, Ø25 PPR cold/hot, Ø50/Ø75/Ø110 PVC-U drain) & PBR material specs
-// 4. Pipe clamps (every 0.85m), hot-water thermal insulation sleeves, 45° drain wyes, S/P traps, and 3D crossing bridge + 300mm silver foil
+// 1. Parallel non-overlapping conduit/pipe lane assignment (30mm pitch + >=150mm strong/weak isolation + vertical water/elec stratification)
+// 2. Smooth circular-arc conduit bends (R = 0.08–0.12m, R >= 6D) replacing sharp 90° corners, with zero NaN/degenerate segments
+// 3. Real physical outer diameters (Ø20 power/lighting/data, Ø25 PPR cold/hot, Ø50/Ø75/Ø110 PVC-U drain, Ø20 PE-RT UFH) & PBR material specs
+// 4. Multi-conduit gang pipe straps (every 800mm with flange screws), single-pipe clamps, twin cold/hot PPR ceiling hangers (every 600mm),
+//    hot-water thermal insulation sleeves, 45° drain wyes, S/P traps, and 3D crossing bridge + 300mm silver foil
 // 5. Kitchen/Bath dual Left-Hot / Right-Cold 150mm outlets & wall-aligned 86 junction box orientations
-// 6. Single-circuit isolation & engineering spec inspector card + 3D height ruler targets
+// 6. Single-circuit / star-data-branch / lighting / UFH isolation & engineering spec inspector card + 3D height ruler targets
 import type { ElecPoint } from "../electric/fixtures";
 import { CLASS_LABEL, DEVICE_LABEL } from "../electric/labels";
 import type { Circuit, ElectricalPlan } from "../electric/plan";
 import type { P3 } from "../electric/routing";
 import { toSegment, wallAt, wallIndex, type Wall } from "../electric/walls";
+import type { HeatingPlan } from "../heating/types";
 import type { PlumbFixture } from "../plumbing/fixtures";
 import { PLUMB_KIND_LABEL } from "../plumbing/labels";
 import type { PlumbRun, PlumbingPlan } from "../plumbing/plan";
@@ -18,16 +20,19 @@ import type { Floorplan, Lang, RoutingMode } from "../types";
 import type { MepFurnitureConflict } from "./conflicts";
 import type { MepCrossing } from "./crossings";
 
-export const PARALLEL_LANE_PITCH_M = 0.035; // 35mm center-to-center parallel conduit spacing
+export const PARALLEL_LANE_PITCH_M = 0.032; // 32mm center-to-center parallel conduit spacing (28–32mm GB standard)
 export const STRONG_WEAK_ISOLATION_M = 0.15; // 150mm code-compliant strong/weak separation band
 export const DUAL_OUTLET_SPACING_M = 0.15; // 150mm Left-Hot / Right-Cold GB standard spacing
 export const FOIL_SHIELD_LENGTH_M = 0.3; // 300mm silver aluminum foil EMI shield wrap
-export const DEFAULT_BEND_RADIUS_M = 0.095; // 95mm smooth living-wire conduit bend radius (0.08–0.12m)
-export const PIPE_CLAMP_INTERVAL_M = 0.88; // 0.8–1.0m straight-run pipe clamp spacing
+export const DEFAULT_BEND_RADIUS_M = 0.12; // 120mm smooth living-wire conduit bend radius (R >= 6D for Ø20mm)
+export const PIPE_CLAMP_INTERVAL_M = 0.85; // 0.75–0.85m straight-run pipe clamp spacing
+export const GANG_STRAP_INTERVAL_M = 0.8; // 800mm (750–850mm) multi-conduit gang pipe strap spacing
+export const TWIN_PPR_HANGER_INTERVAL_M = 0.6; // 600mm cold/hot twin PPR ceiling hanger spacing
 
 export type PowerConduitStyle = "red" | "yellow";
 
 export type MepRouteSystem =
+  | "lighting"
   | "power"
   | "data"
   | "cold"
@@ -60,6 +65,17 @@ export function getPipeSpec(
 ): PipeMaterialSpec {
   const powerStyle = opts?.powerStyle ?? "red";
   switch (system) {
+    case "lighting":
+      return {
+        outerDiameterMm: 20,
+        radiusM: 0.01,
+        renderRadiusM: 0.0106,
+        color: "#F59E0B",
+        metalness: 0.14,
+        roughness: 0.4,
+        labelZh: "Ø20mm 工程黄 PVC 照明管",
+        labelEn: "Ø20mm Engineering Yellow PVC Lighting Conduit",
+      };
     case "power": {
       const isYellow = powerStyle === "yellow";
       return {
@@ -267,16 +283,17 @@ function rangesOverlap(a0: number, a1: number, b0: number, b1: number, margin = 
 }
 
 const SYSTEM_SORT_ORDER: Record<MepRouteSystem, number> = {
-  power: 0,
-  data: 1,
-  hot: 2,
-  recirc: 3,
-  cold: 4,
-  gas: 5,
-  hvac: 6,
-  drain: 7,
-  heating_supply: 8,
-  heating_return: 9,
+  lighting: 0,
+  power: 1,
+  data: 2,
+  hot: 3,
+  recirc: 4,
+  cold: 5,
+  gas: 6,
+  hvac: 7,
+  drain: 8,
+  heating_supply: 9,
+  heating_return: 10,
 };
 
 /**
@@ -326,12 +343,16 @@ export function assignParallelConduitLanes(
         if (axis !== "vertical" && Math.abs(a.y - b.y) < 0.05) {
           const avgY = (a.y + b.y) * 0.5;
           if (routingMode === "all_top" && avgY > ceilingH - 0.65) {
-            if (rt.system === "power" && avgY < ceilingH - 0.14) {
-              const targetY = r4(ceilingH - 0.075);
+            if (rt.system === "lighting") {
+              const targetY = r4(ceilingH - 0.06);
               a.y = targetY;
               b.y = targetY;
-            } else if (rt.system === "data" && avgY > ceilingH - 0.12) {
-              const targetY = r4(ceilingH - 0.145);
+            } else if (rt.system === "power" && avgY < ceilingH - 0.14) {
+              const targetY = r4(ceilingH - 0.105);
+              a.y = targetY;
+              b.y = targetY;
+            } else if (rt.system === "data" && avgY > ceilingH - 0.13) {
+              const targetY = r4(ceilingH - 0.155);
               a.y = targetY;
               b.y = targetY;
             } else if (rt.system === "hot" && avgY > ceilingH - 0.2) {
@@ -363,7 +384,7 @@ export function assignParallelConduitLanes(
 
   // Skip parallel combing for UFH coils & drain (drain has gravity slope and single-pipe runs)
   const combable = (sys: MepRouteSystem) =>
-    sys === "power" || sys === "data" || sys === "cold" || sys === "hot" || sys === "recirc";
+    sys === "lighting" || sys === "power" || sys === "data" || sys === "cold" || sys === "hot" || sys === "recirc";
 
   // Helper: assign sorted slots to a colliding cluster of segments
   const assignClusterOffsets = (
@@ -419,43 +440,49 @@ export function assignParallelConduitLanes(
   };
 
   // 1A. Horizontal corridor clustering (X-running corridors offset in Z; Z-running corridors offset in X)
-  const horizBuckets = new Map<string, WorkSeg[]>();
+  // Group by axis & vertical stratum only (no rigid lateral bucket boundary), then connect segments
+  // whose longitudinal spans overlap and whose lateral proximity falls inside the parallel/isolation envelope.
+  const horizLayers = new Map<string, WorkSeg[]>();
   for (const segs of routeSegs) {
     for (const seg of segs) {
       if (!combable(seg.system)) continue;
       if (seg.axis !== "horiz_x" && seg.axis !== "horiz_z") continue;
-      const yBucket = Math.round(((seg.a.y + seg.b.y) * 0.5) / 0.16);
-      const constCoord = seg.axis === "horiz_x" ? (seg.a.z + seg.b.z) * 0.5 : (seg.a.x + seg.b.x) * 0.5;
-      const coordBucket = Math.round(constCoord / 0.18);
-      const key = `${seg.axis}|${yBucket}|${coordBucket}`;
-      const list = horizBuckets.get(key);
+      const yBucket = Math.round(((seg.a.y + seg.b.y) * 0.5) / 0.14);
+      const key = `${seg.axis}|${yBucket}`;
+      const list = horizLayers.get(key);
       if (list) list.push(seg);
-      else horizBuckets.set(key, [seg]);
+      else horizLayers.set(key, [seg]);
     }
   }
 
-  for (const [key, bucket] of horizBuckets.entries()) {
-    if (bucket.length < 2) continue;
+  for (const [key, layer] of horizLayers.entries()) {
+    if (layer.length < 2) continue;
     const isX = key.startsWith("horiz_x");
-    // Connected components by span overlap along the corridor axis
     const visited = new Set<number>();
-    for (let i = 0; i < bucket.length; i++) {
+    for (let i = 0; i < layer.length; i++) {
       if (visited.has(i)) continue;
       const comp: WorkSeg[] = [];
       const queue = [i];
       visited.add(i);
       while (queue.length) {
         const curIdx = queue.shift()!;
-        const cur = bucket[curIdx];
+        const cur = layer[curIdx];
         comp.push(cur);
         const curA = isX ? cur.a.x : cur.a.z;
         const curB = isX ? cur.b.x : cur.b.z;
-        for (let j = 0; j < bucket.length; j++) {
+        const curLat = isX ? (cur.a.z + cur.b.z) * 0.5 : (cur.a.x + cur.b.x) * 0.5;
+        for (let j = 0; j < layer.length; j++) {
           if (visited.has(j)) continue;
-          const other = bucket[j];
+          const other = layer[j];
           const othA = isX ? other.a.x : other.a.z;
           const othB = isX ? other.b.x : other.b.z;
-          if (rangesOverlap(curA, curB, othA, othB, 0.04)) {
+          if (!rangesOverlap(curA, curB, othA, othB, 0.04)) continue;
+          const othLat = isX ? (other.a.z + other.b.z) * 0.5 : (other.a.x + other.b.x) * 0.5;
+          const isSwPair =
+            (cur.system === "power" && other.system === "data") ||
+            (cur.system === "data" && other.system === "power");
+          const maxLatGap = isSwPair ? Math.max(swIso * 1.02, pitch * 2) : Math.max(pitch * 1.55, 0.048);
+          if (Math.abs(curLat - othLat) <= maxLatGap) {
             visited.add(j);
             queue.push(j);
           }
@@ -504,8 +531,28 @@ export function assignParallelConduitLanes(
           }
         }
       }
-      // Spread overlapping vertical wall drops along X (or Z if they align more along Z)
-      assignClusterOffsets(comp, "x");
+      // Detect whether this vertical riser cluster sits on a Z-running wall or X-running wall
+      // by inspecting adjacent horizontal segments in the same routes
+      let xSpreadVotes = 0;
+      let zSpreadVotes = 0;
+      for (const seg of comp) {
+        const siblings = routeSegs[seg.routeIdx];
+        const prev = siblings[seg.segIdx - 1];
+        const next = siblings[seg.segIdx + 1];
+        for (const adj of [prev, next]) {
+          if (!adj) continue;
+          if (adj.axis === "horiz_x") {
+            const len = Math.abs(adj.b.x - adj.a.x);
+            if (len < 0.35) zSpreadVotes++; // short perpendicular stub out from Z-running wall -> spread along Z
+            else xSpreadVotes++;
+          } else if (adj.axis === "horiz_z") {
+            const len = Math.abs(adj.b.z - adj.a.z);
+            if (len < 0.35) xSpreadVotes++; // short perpendicular stub out from X-running wall -> spread along X
+            else zSpreadVotes++;
+          }
+        }
+      }
+      assignClusterOffsets(comp, zSpreadVotes > xSpreadVotes ? "z" : "x");
     }
   }
 
@@ -758,7 +805,13 @@ export function buildSmoothRouteBundle(
 ): SmoothRouteBundle {
   const bendRadiusM =
     opts?.bendRadiusM ??
-    (system === "drain" ? 0.08 : system === "cold" || system === "hot" || system === "recirc" ? 0.082 : DEFAULT_BEND_RADIUS_M);
+    (system === "heating_supply" || system === "heating_return"
+      ? 0.068
+      : system === "drain"
+        ? 0.08
+        : system === "cold" || system === "hot" || system === "recirc"
+          ? 0.085
+          : DEFAULT_BEND_RADIUS_M);
   const clampInterval = opts?.clampIntervalM ?? PIPE_CLAMP_INTERVAL_M;
 
   // Detect tee junctions (degree >= 3) on original segments
@@ -859,6 +912,415 @@ export function buildSmoothRouteBundle(
   }
 
   return { segments: outSegs, clamps, insulationSegments, ringMarkers, teePoints, flowPolylines };
+}
+
+// ---------------- 2B. Multi-Conduit Gang Pipe Straps (长排多管联合骑马卡) & Twin PPR Ceiling Hangers ----------------
+
+export type GangPipeStrap = {
+  id: string;
+  system: "power" | "data" | "lighting";
+  axis: "horiz_x" | "horiz_z" | "vertical";
+  center: P3;
+  /** Unit vector along the conduit run */
+  pipeDir: P3;
+  /** Unit vector across the strap crossbar */
+  spanDir: P3;
+  /** Full galvanized crossbar width including twin end mounting flanges (m) */
+  widthM: number;
+  /** Number of parallel conduits clamped together (>= 2) */
+  pipeCount: number;
+  /** Positions of the two end mounting screw heads */
+  screwPositions: [P3, P3];
+  /** Individual pipe centers clamped by this gang strap */
+  pipePositions: P3[];
+};
+
+/**
+ * Generates galvanized metal multi-conduit gang pipe straps (`长排联合骑马卡` with twin end screw heads)
+ * every 750–850mm (default 800mm) across any corridor trunk or wall riser carrying >= 2 parallel conduits.
+ */
+export function buildGangPipeStraps(
+  routedPaths: ParallelRoutedPath[],
+  opts?: { intervalM?: number; maxNeighborGapM?: number },
+): GangPipeStrap[] {
+  const intervalM = opts?.intervalM ?? GANG_STRAP_INTERVAL_M;
+  const maxGap = opts?.maxNeighborGapM ?? 0.062;
+
+  type FlatSeg = {
+    routeId: string;
+    system: "power" | "data" | "lighting";
+    axis: "horiz_x" | "horiz_z" | "vertical";
+    yAvg: number;
+    lat: number;
+    lo: number;
+    hi: number;
+    constOther: number;
+  };
+
+  const candidates: FlatSeg[] = [];
+  for (const rt of routedPaths) {
+    if (rt.system !== "power" && rt.system !== "data" && rt.system !== "lighting") continue;
+    for (const s of rt.segments) {
+      const len = p3Dist(s.a, s.b);
+      if (len < 0.42) continue;
+      const axis = classifySegment(s);
+      if (axis === "horiz_x") {
+        candidates.push({
+          routeId: rt.id,
+          system: rt.system,
+          axis,
+          yAvg: (s.a.y + s.b.y) * 0.5,
+          lat: (s.a.z + s.b.z) * 0.5,
+          lo: Math.min(s.a.x, s.b.x),
+          hi: Math.max(s.a.x, s.b.x),
+          constOther: (s.a.y + s.b.y) * 0.5,
+        });
+      } else if (axis === "horiz_z") {
+        candidates.push({
+          routeId: rt.id,
+          system: rt.system,
+          axis,
+          yAvg: (s.a.y + s.b.y) * 0.5,
+          lat: (s.a.x + s.b.x) * 0.5,
+          lo: Math.min(s.a.z, s.b.z),
+          hi: Math.max(s.a.z, s.b.z),
+          constOther: (s.a.y + s.b.y) * 0.5,
+        });
+      } else if (axis === "vertical") {
+        // Group vertical bundles along their lateral spread axis (X or Z)
+        candidates.push({
+          routeId: rt.id,
+          system: rt.system,
+          axis,
+          yAvg: (s.a.y + s.b.y) * 0.5,
+          lat: (s.a.x + s.b.x) * 0.5,
+          lo: Math.min(s.a.y, s.b.y),
+          hi: Math.max(s.a.y, s.b.y),
+          constOther: (s.a.z + s.b.z) * 0.5,
+        });
+      }
+    }
+  }
+
+  // Also detect vertical wall bundles spread along Z (on Z-running walls)
+  const vertZCands: FlatSeg[] = [];
+  for (const rt of routedPaths) {
+    if (rt.system !== "power" && rt.system !== "data" && rt.system !== "lighting") continue;
+    for (const s of rt.segments) {
+      if (p3Dist(s.a, s.b) < 0.42 || classifySegment(s) !== "vertical") continue;
+      vertZCands.push({
+        routeId: rt.id,
+        system: rt.system,
+        axis: "vertical",
+        yAvg: (s.a.y + s.b.y) * 0.5,
+        lat: (s.a.z + s.b.z) * 0.5,
+        lo: Math.min(s.a.y, s.b.y),
+        hi: Math.max(s.a.y, s.b.y),
+        constOther: (s.a.x + s.b.x) * 0.5,
+      });
+    }
+  }
+
+  const straps: GangPipeStrap[] = [];
+  const groups = new Map<string, { list: FlatSeg[]; vertSpanZ: boolean }>();
+  for (const c of candidates) {
+    const stratum = c.axis === "vertical" ? Math.round(c.constOther / 0.14) : Math.round(c.yAvg / 0.08);
+    const key = `${c.system}|${c.axis}|x|${stratum}`;
+    const entry = groups.get(key);
+    if (entry) entry.list.push(c);
+    else groups.set(key, { list: [c], vertSpanZ: false });
+  }
+  for (const c of vertZCands) {
+    const stratum = Math.round(c.constOther / 0.14);
+    const key = `${c.system}|vertical|z|${stratum}`;
+    const entry = groups.get(key);
+    if (entry) entry.list.push(c);
+    else groups.set(key, { list: [c], vertSpanZ: true });
+  }
+
+  let seq = 0;
+  for (const { list, vertSpanZ } of groups.values()) {
+    if (list.length < 2) continue;
+    const visited = new Set<number>();
+    for (let i = 0; i < list.length; i++) {
+      if (visited.has(i)) continue;
+      const comp: FlatSeg[] = [];
+      const queue = [i];
+      visited.add(i);
+      while (queue.length) {
+        const idx = queue.shift()!;
+        const cur = list[idx];
+        comp.push(cur);
+        for (let j = 0; j < list.length; j++) {
+          if (visited.has(j)) continue;
+          const oth = list[j];
+          const overlap = Math.min(cur.hi, oth.hi) - Math.max(cur.lo, oth.lo);
+          if (overlap < 0.36) continue;
+          const samePlane =
+            cur.axis === "vertical"
+              ? Math.abs(cur.constOther - oth.constOther) <= 0.05
+              : Math.abs(cur.yAvg - oth.yAvg) <= 0.025;
+          if (samePlane && Math.abs(cur.lat - oth.lat) <= maxGap) {
+            visited.add(j);
+            queue.push(j);
+          }
+        }
+      }
+
+      // Need >= 2 distinct conduits in this parallel cluster
+      const distinctRoutes = new Set(comp.map((c) => c.routeId));
+      if (distinctRoutes.size < 2) continue;
+
+      const axis = comp[0].axis;
+      const system = comp[0].system;
+      const minLo = Math.min(...comp.map((c) => c.lo));
+      const maxHi = Math.max(...comp.map((c) => c.hi));
+      const spanLen = maxHi - minLo;
+      if (spanLen < 0.45) continue;
+
+      const margin = Math.min(0.24, spanLen * 0.2);
+      const usable = spanLen - margin * 2;
+      const count = Math.max(1, Math.floor(usable / intervalM) + 1);
+
+      for (let k = 0; k < count; k++) {
+        const posAlong = count === 1 ? (minLo + maxHi) * 0.5 : minLo + margin + (usable * k) / (count - 1);
+        const active = comp.filter((c) => posAlong >= c.lo + 0.05 && posAlong <= c.hi - 0.05);
+        // Deduplicate by lateral coordinate (~12mm tolerance)
+        const byLat: FlatSeg[] = [];
+        for (const a of [...active].sort((u, v) => u.lat - v.lat)) {
+          if (!byLat.length || Math.abs(a.lat - byLat[byLat.length - 1].lat) > 0.012) byLat.push(a);
+        }
+        if (byLat.length < 2) continue;
+
+        const minLat = byLat[0].lat;
+        const maxLat = byLat[byLat.length - 1].lat;
+        const midLat = (minLat + maxLat) * 0.5;
+        const flangeHalf = 0.032; // pipe radius + end flange with mounting screw
+        const widthM = r4(maxLat - minLat + flangeHalf * 2);
+        const screwHalf = widthM * 0.5 - 0.012;
+
+        if (axis === "horiz_x") {
+          const y = r4(byLat.reduce((acc, c) => acc + c.yAvg, 0) / byLat.length);
+          const center: P3 = { x: r4(posAlong), y, z: r4(midLat) };
+          straps.push({
+            id: `gang-${++seq}`,
+            system,
+            axis,
+            center,
+            pipeDir: { x: 1, y: 0, z: 0 },
+            spanDir: { x: 0, y: 0, z: 1 },
+            widthM,
+            pipeCount: byLat.length,
+            screwPositions: [
+              { x: center.x, y, z: r4(midLat - screwHalf) },
+              { x: center.x, y, z: r4(midLat + screwHalf) },
+            ],
+            pipePositions: byLat.map((c) => ({ x: center.x, y, z: r4(c.lat) })),
+          });
+        } else if (axis === "horiz_z") {
+          const y = r4(byLat.reduce((acc, c) => acc + c.yAvg, 0) / byLat.length);
+          const center: P3 = { x: r4(midLat), y, z: r4(posAlong) };
+          straps.push({
+            id: `gang-${++seq}`,
+            system,
+            axis,
+            center,
+            pipeDir: { x: 0, y: 0, z: 1 },
+            spanDir: { x: 1, y: 0, z: 0 },
+            widthM,
+            pipeCount: byLat.length,
+            screwPositions: [
+              { x: r4(midLat - screwHalf), y, z: center.z },
+              { x: r4(midLat + screwHalf), y, z: center.z },
+            ],
+            pipePositions: byLat.map((c) => ({ x: r4(c.lat), y, z: center.z })),
+          });
+        } else if (vertSpanZ) {
+          const x = r4(byLat.reduce((acc, c) => acc + c.constOther, 0) / byLat.length);
+          const center: P3 = { x, y: r4(posAlong), z: r4(midLat) };
+          straps.push({
+            id: `gang-${++seq}`,
+            system,
+            axis,
+            center,
+            pipeDir: { x: 0, y: 1, z: 0 },
+            spanDir: { x: 0, y: 0, z: 1 },
+            widthM,
+            pipeCount: byLat.length,
+            screwPositions: [
+              { x, y: center.y, z: r4(midLat - screwHalf) },
+              { x, y: center.y, z: r4(midLat + screwHalf) },
+            ],
+            pipePositions: byLat.map((c) => ({ x, y: center.y, z: r4(c.lat) })),
+          });
+        } else {
+          const z = r4(byLat.reduce((acc, c) => acc + c.constOther, 0) / byLat.length);
+          const center: P3 = { x: r4(midLat), y: r4(posAlong), z };
+          straps.push({
+            id: `gang-${++seq}`,
+            system,
+            axis,
+            center,
+            pipeDir: { x: 0, y: 1, z: 0 },
+            spanDir: { x: 1, y: 0, z: 0 },
+            widthM,
+            pipeCount: byLat.length,
+            screwPositions: [
+              { x: r4(midLat - screwHalf), y: center.y, z },
+              { x: r4(midLat + screwHalf), y: center.y, z },
+            ],
+            pipePositions: byLat.map((c) => ({ x: r4(c.lat), y: center.y, z })),
+          });
+        }
+      }
+    }
+  }
+
+  return straps;
+}
+
+/** Filters out redundant single-pipe clamps that sit right inside a multi-conduit gang strap footprint. */
+export function filterSingleClampsOutsideGangs(
+  clamps: PipeClampTransform[],
+  gangStraps: GangPipeStrap[],
+): PipeClampTransform[] {
+  if (!gangStraps.length) return clamps;
+  return clamps.filter((c) => {
+    for (const g of gangStraps) {
+      if (Math.abs(c.pos.y - g.center.y) > 0.05) continue;
+      if (g.axis === "horiz_x") {
+        if (Math.abs(c.pos.x - g.center.x) < 0.24 && Math.abs(c.pos.z - g.center.z) <= g.widthM * 0.55) return false;
+      } else if (g.axis === "horiz_z") {
+        if (Math.abs(c.pos.z - g.center.z) < 0.24 && Math.abs(c.pos.x - g.center.x) <= g.widthM * 0.55) return false;
+      } else {
+        if (Math.abs(c.pos.y - g.center.y) < 0.24 && Math.abs(c.pos.x - g.center.x) <= g.widthM * 0.55 && Math.abs(c.pos.z - g.center.z) < 0.08) return false;
+      }
+    }
+    return true;
+  });
+}
+
+export type TwinPprHanger = {
+  id: string;
+  axis: "horiz_x" | "horiz_z";
+  /** Ceiling anchor point of vertical suspension threaded rod */
+  topAnchor: P3;
+  /** Bottom of suspension rod (at lower cold pipe level) */
+  bottomAnchor: P3;
+  /** Upper hot-water PPR clamp center */
+  hotPos: P3;
+  /** Lower cold-water PPR clamp center */
+  coldPos: P3;
+  /** Pipe axis unit direction */
+  pipeDir: P3;
+  /** Rod vertical length from ceiling slab to lower pipe (m) */
+  rodHeightM: number;
+  /** True when clamping paired hot+cold twin pipes; false for solo ceiling PPR hanger */
+  isTwin: boolean;
+};
+
+/**
+ * Generates ceiling suspension twin-pipe PPR metal hanger brackets (`冷热 PPR 双管吊卡支架`)
+ * every 600mm along overhead hot/cold PPR runs (pairing hot at H-0.22m & cold at H-0.34m).
+ */
+export function buildTwinPprHangers(
+  routedPaths: ParallelRoutedPath[],
+  ceilingH: number,
+  opts?: { intervalM?: number },
+): TwinPprHanger[] {
+  const intervalM = opts?.intervalM ?? TWIN_PPR_HANGER_INTERVAL_M;
+  const minCeilY = ceilingH - 0.6;
+
+  type OverheadSeg = {
+    system: "hot" | "cold";
+    axis: "horiz_x" | "horiz_z";
+    a: P3;
+    b: P3;
+    lo: number;
+    hi: number;
+    lat: number;
+    y: number;
+  };
+
+  const hotSegs: OverheadSeg[] = [];
+  const coldSegs: OverheadSeg[] = [];
+
+  for (const rt of routedPaths) {
+    if (rt.system !== "hot" && rt.system !== "cold") continue;
+    for (const s of rt.segments) {
+      const len = p3Dist(s.a, s.b);
+      if (len < 0.35) continue;
+      const axis = classifySegment(s);
+      if (axis !== "horiz_x" && axis !== "horiz_z") continue;
+      const y = (s.a.y + s.b.y) * 0.5;
+      if (y < minCeilY) continue;
+      const entry: OverheadSeg = {
+        system: rt.system,
+        axis,
+        a: s.a,
+        b: s.b,
+        lo: axis === "horiz_x" ? Math.min(s.a.x, s.b.x) : Math.min(s.a.z, s.b.z),
+        hi: axis === "horiz_x" ? Math.max(s.a.x, s.b.x) : Math.max(s.a.z, s.b.z),
+        lat: axis === "horiz_x" ? (s.a.z + s.b.z) * 0.5 : (s.a.x + s.b.x) * 0.5,
+        y,
+      };
+      if (rt.system === "hot") hotSegs.push(entry);
+      else coldSegs.push(entry);
+    }
+  }
+
+  const hangers: TwinPprHanger[] = [];
+  let seq = 0;
+
+  // Pair every overhead cold segment with its parallel overhead hot segment (or emit solo ceiling hanger)
+  for (const cs of coldSegs) {
+    const span = cs.hi - cs.lo;
+    const margin = Math.min(0.18, span * 0.2);
+    const usable = span - margin * 2;
+    const count = Math.max(1, Math.floor(usable / intervalM) + 1);
+    const pipeDir: P3 = cs.axis === "horiz_x" ? { x: 1, y: 0, z: 0 } : { x: 0, y: 0, z: 1 };
+
+    for (let k = 0; k < count; k++) {
+      const along = count === 1 ? (cs.lo + cs.hi) * 0.5 : cs.lo + margin + (usable * k) / (count - 1);
+      const coldPos: P3 =
+        cs.axis === "horiz_x"
+          ? { x: r4(along), y: r4(cs.y), z: r4(cs.lat) }
+          : { x: r4(cs.lat), y: r4(cs.y), z: r4(along) };
+
+      // Look for a matching parallel hot pipe at the same longitudinal station within 0.28m laterally
+      const matchHot = hotSegs.find(
+        (hs) =>
+          hs.axis === cs.axis &&
+          along >= hs.lo - 0.08 &&
+          along <= hs.hi + 0.08 &&
+          Math.abs(hs.lat - cs.lat) <= 0.28,
+      );
+
+      const hotPos: P3 = matchHot
+        ? cs.axis === "horiz_x"
+          ? { x: r4(along), y: r4(matchHot.y), z: r4(matchHot.lat) }
+          : { x: r4(matchHot.lat), y: r4(matchHot.y), z: r4(along) }
+        : { x: coldPos.x, y: r4(Math.min(ceilingH - 0.16, coldPos.y + 0.12)), z: coldPos.z };
+
+      const midX = r4((coldPos.x + hotPos.x) * 0.5);
+      const midZ = r4((coldPos.z + hotPos.z) * 0.5);
+      const topY = r4(ceilingH - 0.008);
+      const botY = r4(Math.min(coldPos.y, hotPos.y) - 0.015);
+      hangers.push({
+        id: `ppr-hgr-${++seq}`,
+        axis: cs.axis,
+        topAnchor: { x: midX, y: topY, z: midZ },
+        bottomAnchor: { x: midX, y: botY, z: midZ },
+        hotPos,
+        coldPos,
+        pipeDir,
+        rodHeightM: r4(Math.max(0.08, topY - botY)),
+        isTwin: Boolean(matchHot),
+      });
+    }
+  }
+
+  return hangers;
 }
 
 // ---------------- 3. 3D Crossing Bridge Arch + 300mm Silver Foil Shield ----------------
@@ -1141,7 +1603,7 @@ export type HeightRulerTarget = {
 
 export type MepInspectorSpec = {
   id: string;
-  kind: "circuit" | "run" | "point";
+  kind: "circuit" | "run" | "point" | "heating";
   title: string;
   badge: string;
   color: string;
@@ -1149,6 +1611,8 @@ export type MepInspectorSpec = {
   lengthM?: number;
   heightMm?: number;
   pointCount?: number;
+  areaM2?: number;
+  loopCount?: number;
   blockedBy?: string;
   blockedSuggestion?: string;
   editablePointId?: string;
@@ -1160,6 +1624,7 @@ export type MepInspectorSpec = {
 export function buildMepInspectorSpec(opts: {
   electrical: ElectricalPlan;
   plumbing: PlumbingPlan;
+  heating?: HeatingPlan | null;
   conflicts: MepFurnitureConflict[];
   highlightedCircuitId: string | null;
   highlightedRunId: string | null;
@@ -1167,10 +1632,11 @@ export function buildMepInspectorSpec(opts: {
   powerStyle?: PowerConduitStyle;
   lang: Lang;
 }): MepInspectorSpec | null {
-  const { electrical, plumbing, conflicts, highlightedCircuitId, highlightedRunId, selectedPointId, lang } = opts;
+  const { electrical, plumbing, heating, conflicts, highlightedCircuitId, highlightedRunId, selectedPointId, lang } = opts;
   const zh = lang === "zh-Hans" || lang === "zh-Hant";
   const powerStyle = opts.powerStyle ?? "red";
   const powerSpec = getPipeSpec("power", { powerStyle });
+  const lightSpec = getPipeSpec("lighting");
   const dataSpec = getPipeSpec("data");
 
   const conflictByPoint = new Map<string, MepFurnitureConflict>();
@@ -1184,21 +1650,27 @@ export function buildMepInspectorSpec(opts: {
       const conf = conflictByPoint.get(pt.id);
       const heightMm = Math.round(pt.h * 1000);
       const isWeak = pt.cls === "data";
-      const pipeColor = isWeak ? dataSpec.color : powerSpec.color;
+      const isLight = pt.cls === "lighting";
+      const pipeColor = isWeak ? dataSpec.color : isLight ? lightSpec.color : powerSpec.color;
+      const activeSpec = isLight ? lightSpec : powerSpec;
       const specLine = isWeak
         ? zh
-          ? `Cat6 六类网线 · Ø20mm 宝石蓝 PVC 管`
-          : `Cat6 UTP · Ø20mm Blue PVC Conduit`
+          ? `Cat6 六类网线 · Ø20mm 宝蓝 PVC 管 · 星型直通弱电箱`
+          : `Cat6 UTP · Ø20mm Blue PVC Conduit · Star Topology`
         : circuit
           ? zh
-            ? `BV ${circuit.cableMm2}mm² · C${circuit.breakerA} ${circuit.rcd ? "漏保" : "空开"} · ${powerSpec.labelZh}`
-            : `BV ${circuit.cableMm2}mm² · C${circuit.breakerA} ${circuit.rcd ? "RCD" : "MCB"} · ${powerSpec.labelEn}`
-          : powerSpec.labelZh;
+            ? `BV-3×${circuit.cableMm2}mm² · C${circuit.breakerA} ${circuit.rcd ? "漏保" : "空开"} · ${activeSpec.labelZh}`
+            : `BV-3×${circuit.cableMm2}mm² · C${circuit.breakerA} ${circuit.rcd ? "RCD" : "MCB"} · ${activeSpec.labelEn}`
+          : activeSpec.labelZh;
       return {
         id: pt.id,
         kind: "point",
         title: `${pt.customLabel ?? DEVICE_LABEL[pt.device][lang]}${circuit ? ` · ${circuit.id}` : ""}`,
-        badge: isWeak ? (zh ? "弱电点位" : "Data Point") : zh ? "强电点位" : "Power Point",
+        badge: isWeak
+          ? (zh ? "弱电点位" : "Data Point")
+          : isLight
+            ? (zh ? "照明点位" : "Lighting Point")
+            : zh ? "强电点位" : "Power Point",
         color: pipeColor,
         specLine,
         lengthM: circuit?.lengthM,
@@ -1221,19 +1693,59 @@ export function buildMepInspectorSpec(opts: {
     }
   }
 
-  // 2. Circuit isolated (strong power / DATA / HVAC)
+  // 2. Circuit isolated (strong power / lighting yellow / star DATA / HVAC)
   if (highlightedCircuitId) {
+    // 2A. Individual star weak-current branch (TD-1, TD-2, ...)
+    const starBranch = electrical.dataRoute?.branches?.find((b) => b.id === highlightedCircuitId);
+    if (starBranch) {
+      const pt = electrical.points.find((p) => p.id === starBranch.pointId);
+      const conf = pt ? conflictByPoint.get(pt.id) : undefined;
+      const roomTitle = pt?.roomName?.[lang] ?? starBranch.roomId;
+      return {
+        id: starBranch.id,
+        kind: "circuit",
+        title: zh
+          ? `${starBranch.id} ${roomTitle}弱电独立单管`
+          : `${starBranch.id} ${roomTitle} Star Data Line`,
+        badge: zh ? "星型弱电蓝管" : "Star Data Blue",
+        color: dataSpec.color,
+        specLine: zh
+          ? `Cat6 六类网线 · Ø20mm 宝蓝 PVC 管 · 国标星型直通弱电箱（不串联）· 强弱隔离 ≥150mm`
+          : `Cat6 UTP · Ø20mm Blue PVC · Dedicated Star Run to NET Box · >=150mm Isolation`,
+        lengthM: starBranch.lengthM,
+        heightMm: pt ? Math.round(pt.h * 1000) : undefined,
+        pointCount: 1,
+        blockedBy: conf?.blockerName[lang],
+        blockedSuggestion: conf?.suggestion[lang],
+        editablePointId: pt?.id,
+        editableRoomId: starBranch.roomId,
+        focusPos: pt ? { x: pt.at.x, y: pt.h, z: pt.at.z } : undefined,
+        rulerTargets: pt && pt.mount === "wall"
+          ? [{
+              id: pt.id,
+              label: `H=${Math.round(pt.h * 1000)}mm`,
+              pos: { x: pt.at.x, y: pt.h, z: pt.at.z },
+              heightMm: Math.round(pt.h * 1000),
+              color: dataSpec.color,
+            }]
+          : [],
+      };
+    }
+
     if (highlightedCircuitId === "DATA" && electrical.dataRoute) {
       const dataPts = electrical.points.filter((p) => p.cls === "data");
       const repPt = dataPts.find((p) => p.mount === "wall") ?? dataPts[0];
       const conf = dataPts.map((p) => conflictByPoint.get(p.id)).find(Boolean);
+      const branchCount = electrical.dataRoute.branches?.length ?? dataPts.length;
       return {
         id: "DATA",
         kind: "circuit",
-        title: zh ? "TD 全屋弱电网线回路" : "TD Whole-Home Data Circuit",
-        badge: zh ? "弱电蓝管" : "Weak Data",
+        title: zh ? `TD 全屋星型弱电（${branchCount} 根独立蓝管）` : `TD Whole-Home Star Data (${branchCount} lines)`,
+        badge: zh ? "星型弱电蓝管" : "Star Data Blue",
         color: dataSpec.color,
-        specLine: zh ? "Cat6 非屏蔽双绞线 · Ø20mm 宝石蓝 PVC 管 · 强弱分离 ≥150mm" : "Cat6 UTP · Ø20mm Blue PVC · >=150mm Isolation",
+        specLine: zh
+          ? `Cat6 六类网线 · Ø20mm 宝蓝 PVC 管 · ${branchCount} 路国标星型直连弱电箱 · 强弱隔离 ≥150mm`
+          : `Cat6 UTP · Ø20mm Blue PVC · ${branchCount} Star Runs to NET Box · >=150mm Isolation`,
         lengthM: electrical.dataRoute.lengthM,
         heightMm: repPt ? Math.round(repPt.h * 1000) : undefined,
         pointCount: dataPts.length,
@@ -1261,16 +1773,20 @@ export function buildMepInspectorSpec(opts: {
       const wallPts = pts.filter((p) => p.mount === "wall");
       const repPt = wallPts[0] ?? pts[0];
       const conf = pts.map((p) => conflictByPoint.get(p.id)).find(Boolean);
-      const clsName = CLASS_LABEL[circuit.cls][lang];
+      const isLight = circuit.cls === "lighting";
+      const activeSpec = isLight ? lightSpec : powerSpec;
+      const clsName = circuit.label?.[lang] ?? CLASS_LABEL[circuit.cls][lang];
       return {
         id: circuit.id,
         kind: "circuit",
         title: `${circuit.id} ${clsName}`,
-        badge: zh ? (powerStyle === "yellow" ? "强电黄管" : "强电红管") : "Power",
-        color: powerSpec.color,
+        badge: isLight
+          ? (zh ? "照明黄管" : "Lighting Yellow")
+          : zh ? (powerStyle === "yellow" ? "强电黄管" : "强电红管") : "Power",
+        color: activeSpec.color,
         specLine: zh
-          ? `BV ${circuit.cableMm2}mm² · C${circuit.breakerA} ${circuit.rcd ? "漏保" : "空开"} · ${powerSpec.labelZh}`
-          : `BV ${circuit.cableMm2}mm² · C${circuit.breakerA} ${circuit.rcd ? "RCD" : "MCB"} · ${powerSpec.labelEn}`,
+          ? `BV-3×${circuit.cableMm2}mm² · C${circuit.breakerA} ${circuit.rcd ? "漏保" : "空开"} · ${activeSpec.labelZh}`
+          : `BV-3×${circuit.cableMm2}mm² · C${circuit.breakerA} ${circuit.rcd ? "RCD" : "MCB"} · ${activeSpec.labelEn}`,
         lengthM: circuit.lengthM,
         heightMm: repPt ? Math.round(repPt.h * 1000) : undefined,
         pointCount: pts.length,
@@ -1284,8 +1800,50 @@ export function buildMepInspectorSpec(opts: {
           label: `H=${Math.round(p.h * 1000)}mm`,
           pos: { x: p.at.x, y: p.h, z: p.at.z },
           heightMm: Math.round(p.h * 1000),
-          color: powerSpec.color,
+          color: activeSpec.color,
         })),
+      };
+    }
+  }
+
+  // 3. Underfloor Heating loop or Copper Manifold isolated
+  if (highlightedRunId && heating?.enabled) {
+    if (highlightedRunId === "UFH-MANIFOLD" || highlightedRunId === "UFH-ALL") {
+      return {
+        id: "UFH-MANIFOLD",
+        kind: "heating",
+        title: zh ? "全屋回字地暖 · 铜质分集水器" : "Whole-Home Spiral UFH · Brass Manifold",
+        badge: zh ? "回字地暖盘管" : "Spiral UFH",
+        color: "#EA580C",
+        specLine: zh
+          ? `PE-RT Ø20mm 双回字盘管 · 间距 ${heating.spacingMm}mm · 供水 ${heating.supplyTempC}°C · 含银灰反射膜底垫`
+          : `PE-RT Ø20mm Bifilar Spiral · ${heating.spacingMm}mm pitch · ${heating.supplyTempC}°C · Reflective Foil`,
+        lengthM: heating.totals.pipeLengthM,
+        areaM2: heating.totals.heatedAreaM2,
+        loopCount: heating.totals.loopCount,
+        focusPos: heating.manifold ? { x: heating.manifold.at.x, y: 0.45, z: heating.manifold.at.z } : undefined,
+        rulerTargets: [],
+      };
+    }
+    const ufhLoop = heating.loops.find((l) => l.id === highlightedRunId);
+    if (ufhLoop) {
+      const entryPt = ufhLoop.path[0];
+      return {
+        id: ufhLoop.id,
+        kind: "heating",
+        title: zh
+          ? `${ufhLoop.id} ${ufhLoop.roomName[lang]}回字地暖回路`
+          : `${ufhLoop.id} ${ufhLoop.roomName[lang]} UFH Loop`,
+        badge: zh ? "回字地暖盘管" : "Spiral UFH",
+        color: "#EA580C",
+        specLine: zh
+          ? `PE-RT Ø20mm 回字盘管 · 间距 ${ufhLoop.spacingMm}mm · 热负荷 ${ufhLoop.heatLoadW}W · 压降 ${ufhLoop.pressureDropKpa}kPa`
+          : `PE-RT Ø20mm Spiral · ${ufhLoop.spacingMm}mm pitch · ${ufhLoop.heatLoadW}W · ${ufhLoop.pressureDropKpa}kPa`,
+        lengthM: ufhLoop.pipeLengthM,
+        areaM2: ufhLoop.heatedAreaM2,
+        loopCount: heating.totals.loopCount,
+        focusPos: entryPt ? { x: entryPt.x, y: 0.032, z: entryPt.z } : undefined,
+        rulerTargets: [],
       };
     }
   }

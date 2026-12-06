@@ -23,11 +23,15 @@ import { applyElectricPointOverrides, auditApplianceReserves, resolveSwitchContr
 import { buildNetwork, INSET, LANE_PITCH, routeRingFinal, routeTree, sweepHorizontalBends, type P3 } from "./routing";
 import { COPPER_RHO, DROP_LIMIT, SIMULTANEITY, resolveElectric, type ResolvedElectric } from "./settings";
 import { dist, project, toSegment, wallIndex } from "./walls";
-import { checkStrongWeakClearance, evaluateWireless, type LowVoltageRoute, type WirelessCoverage } from "./wireless";
+import { checkStrongWeakClearance, evaluateWireless, type LowVoltageBranch, type LowVoltageRoute, type WirelessCoverage } from "./wireless";
 
 export type Circuit = Sizing & {
   id: string;
   cls: CircuitClass;
+  /** Engineering sub-role (e.g. "lighting_public", "general_living", "fridge", "bathroom_bath") */
+  role?: string;
+  /** Localized engineering circuit label (e.g. "L1 客餐厅主灯与灯槽", "主卧普插", "冰箱常电专线") */
+  label?: I18n;
   points: string[];
   rooms: string[];
   lengthM: number; // 线管长度（一管一回路）
@@ -290,8 +294,16 @@ export function electricalPlan(input: PlanInput): ElectricalPlan {
     const db = Math.min(...b.polygon.map((p) => dist(p, origin ?? p)));
     return da - db;
   }).map((r) => r.id);
-  const drafts = groupCircuits(points.filter((p) => p.cls !== "data"), roomOrder, { acType: s.acType });
+  const drafts = groupCircuits(points.filter((p) => p.cls !== "data"), roomOrder, {
+    acType: s.acType,
+    rooms: fp.rooms,
+    socketTopology: standard.socketTopology,
+  });
 
+  const totalFloorPower = drafts.filter((d) => d.cls !== "lighting").length;
+  const totalLighting = drafts.filter((d) => d.cls === "lighting").length;
+  const FLOOR_COLS_PER_ROW = 9;
+  const POWER_BASE_INSET = 0.046;
   let floorLaneSeq = 0;
   let lightLaneSeq = 0;
   let ceilPowerLaneSeq = 0;
@@ -301,14 +313,25 @@ export function electricalPlan(input: PlanInput): ElectricalPlan {
     const loadW = draft.points.reduce((sum, p) => sum + p.loadW, 0);
     const rooms = [...new Set(draft.points.map((p) => p.roomId))];
     const servedAreaM2 = r1(rooms.reduce((sum, rid) => sum + (roomById.get(rid)?.area ?? 0), 0));
-    const base = { id, cls: draft.cls, points: draft.points.map((p) => p.id), rooms, servedAreaM2 };
+    const base = {
+      id,
+      cls: draft.cls,
+      ...(draft.role ? { role: draft.role } : {}),
+      ...(draft.label ? { label: draft.label } : {}),
+      points: draft.points.map((p) => p.id),
+      rooms,
+      servedAreaM2,
+    };
     const isLighting = draft.cls === "lighting";
     const isRingFinal = standard.socketTopology === "ring_final" && draft.cls === "general";
     const useFloorBand = (s.routingMode === "water_top_elec_floor" || s.routingMode === "point_to_point") && !isLighting;
     const laneIdx = isLighting ? lightLaneSeq++ : useFloorBand ? floorLaneSeq++ : ceilPowerLaneSeq++;
+    const sizingOverrides = draft.minBreakerA || draft.minCableMm2
+      ? { minBreakerA: draft.minBreakerA, minCableMm2: draft.minCableMm2 }
+      : undefined;
 
     if (!panel || panel.roomId === s.shelterRoomId) {
-      const sizing = sizeCircuit(draft.cls, loadW, voltage, 0);
+      const sizing = sizeCircuit(draft.cls, loadW, voltage, 0, sizingOverrides);
       return {
         ...base,
         ...sizing,
@@ -328,18 +351,20 @@ export function electricalPlan(input: PlanInput): ElectricalPlan {
       };
     }
 
-    const col = laneIdx % 5;
-    const row = Math.floor(laneIdx / 5);
-    const insetM = INSET + col * LANE_PITCH;
+    const colsPerRow = useFloorBand ? FLOOR_COLS_PER_ROW : isLighting ? 6 : 6;
+    const col = laneIdx % colsPerRow;
+    const row = Math.floor(laneIdx / colsPerRow);
+    const insetM = (useFloorBand ? POWER_BASE_INSET : INSET) + col * LANE_PITCH;
     // Universal vertical ceiling strata across ALL 5 regions (GB/T 50786-2012 & GB/T 50106-2010: 电上水下 + 热上冷下):
-    // - Lighting conduits (WL / PVC20-CE): H - 0.045m .. H - 0.08m (top ceiling cavity, strictly ABOVE lamps at H - 0.16m)
-    // - Overhead power (WX / all_top): H - 0.10m - row * 28mm (below lighting, strictly ABOVE hot water at H - 0.22m)
-    // - Hot water RH: H - 0.22m | HVAC refrigerant: H - 0.28m | Cold water J: H - 0.34m | Weak-power data: floor 0.03m (water_top_elec_floor / point_to_point) or H - 0.45m (all_top)
+    // - Lighting conduits (WL / PVC20-CE yellow): H - 0.06m (top ceiling cavity, strictly ABOVE lamps at H - 0.16m)
+    // - Overhead power (WX / all_top): H - 0.105m - row * 28mm (below lighting, strictly ABOVE hot water at H - 0.22m)
+    // - Floor power (WX / water_top_elec_floor): y = 0.018m (9 side-by-side red conduits in corridor arterial highway, cleanly BELOW UFH at y = 0.032m)
+    // - Hot water RH: H - 0.22m | HVAC refrigerant: H - 0.28m | Cold water J: H - 0.34m | Weak-power star blue: floor 0.018m (>=150mm isolated) or H - 0.45m (all_top)
     const bandY = useFloorBand
-      ? 0.03 + row * LANE_PITCH
+      ? Math.round((0.018 + row * 0.024) * 1000) / 1000
       : isLighting
-        ? Math.round(Math.min(s.ceilingH - 0.03, Math.max(s.ceilingH - 0.08, s.ceilingH - 0.045 - row * LANE_PITCH)) * 1000) / 1000
-        : Math.round(Math.max(1.95, s.ceilingH - 0.18, s.ceilingH - 0.1 - row * LANE_PITCH) * 1000) / 1000;
+        ? Math.round(Math.min(s.ceilingH - 0.03, Math.max(s.ceilingH - 0.09, s.ceilingH - 0.06 - row * LANE_PITCH)) * 1000) / 1000
+        : Math.round(Math.max(1.95, s.ceilingH - 0.18, s.ceilingH - 0.105 - row * LANE_PITCH) * 1000) / 1000;
 
     const net = buildNetwork(fp, idx, draft.points, {
       H: s.ceilingH,
@@ -349,6 +374,8 @@ export function electricalPlan(input: PlanInput): ElectricalPlan {
       bandY,
       insetM,
       laneCol: col,
+      laneCount: isLighting ? totalLighting : Math.min(colsPerRow, totalFloorPower),
+      passOffsetM: useFloorBand ? -0.1 : 0,
       routingMode: s.routingMode,
     });
     const root = net.deviceNode.get(panel.id)!;
@@ -365,7 +392,7 @@ export function electricalPlan(input: PlanInput): ElectricalPlan {
       const lenM = r1(ring.lengthM);
       const chaseM = standard.wallChasingAllowed ? r1(ring.chaseM) : 0;
       // BS 7671 / EMSD CoP / SS 638 Ring Final: 32A MCB, 2.5mm² ring (parallel feed halves voltage drop vs radial)
-      const baseSizing = sizeCircuit(draft.cls, loadW, voltage, ring.farthestM);
+      const baseSizing = sizeCircuit(draft.cls, loadW, voltage, ring.farthestM, sizingOverrides);
       const ringBreakerA = standard.ringCircuitBreakerA ?? 32;
       const ringCableMm2 = 2.5;
       const effLen = ring.ringClosed ? ring.lengthM / 4 : ring.farthestM;
@@ -407,7 +434,7 @@ export function electricalPlan(input: PlanInput): ElectricalPlan {
     const chaseM = standard.wallChasingAllowed ? r1(tree.chaseM) : 0;
     return {
       ...base,
-      ...sizeCircuit(draft.cls, loadW, voltage, tree.farthestM),
+      ...sizeCircuit(draft.cls, loadW, voltage, tree.farthestM, sizingOverrides),
       topology: "radial",
       ringClosed: false,
       lengthM: lenM,
@@ -423,37 +450,83 @@ export function electricalPlan(input: PlanInput): ElectricalPlan {
     };
   });
 
-  // 4. 弱电独立走线（从弱电箱到全部网口与吸顶 AP：水走顶电走地/点对点走地面 0.03m 独立强弱分离通道，全走顶走 H - 0.45m 顶带）
+  // 4. 弱电严格「国标星型拓扑」独立单管（每个网口/光纤/吸顶 AP 独立一根 Ø20 宝蓝管直通弱电箱，严禁多房串联；与强电红管保持 >=150mm 平行隔离带）
   const dataPts = points.filter((p) => p.cls === "data");
   let dataRoute: LowVoltageRoute | undefined;
   if (networkBox && dataPts.length && networkBox.roomId !== s.shelterRoomId) {
     const useDataFloorBand = s.routingMode === "water_top_elec_floor" || s.routingMode === "point_to_point";
-    const dataNet = buildNetwork(fp, idx, dataPts, {
-      H: s.ceilingH,
-      install: s.install,
-      shelter: s.shelterRoomId,
-      panel: networkBox,
-      bandY: useDataFloorBand ? 0.03 : Math.max(1.9, s.ceilingH - 0.45),
-      insetM: useDataFloorBand ? INSET + LANE_PITCH * 6 : INSET + LANE_PITCH * 0.5,
-      laneCol: useDataFloorBand ? 5 : undefined,
-      includeData: true,
-      routingMode: s.routingMode,
+    const strongUsedCols = Math.min(FLOOR_COLS_PER_ROW, Math.max(1, floorLaneSeq));
+    const strongMaxInset = POWER_BASE_INSET + (strongUsedCols - 1) * LANE_PITCH;
+    const dataFloorBaseInset = Math.min(0.43, strongMaxInset + 0.155);
+    const DATA_COLS_PER_ROW = 5;
+
+    const branches: LowVoltageBranch[] = [];
+    const unreached: string[] = [];
+    let totalLen = 0;
+    let totalBends = 0;
+
+    dataPts.forEach((pt, di) => {
+      const dCol = di % DATA_COLS_PER_ROW;
+      const dRow = Math.floor(di / DATA_COLS_PER_ROW);
+      const insetM = useDataFloorBand
+        ? Math.round((dataFloorBaseInset + dCol * LANE_PITCH) * 1000) / 1000
+        : Math.round((INSET + dCol * LANE_PITCH) * 1000) / 1000;
+      const bandY = useDataFloorBand
+        ? Math.round((0.018 + dRow * 0.024) * 1000) / 1000
+        : Math.round(Math.max(1.9, s.ceilingH - 0.45 - dRow * LANE_PITCH) * 1000) / 1000;
+
+      const branchNet = buildNetwork(fp, idx, [pt], {
+        H: s.ceilingH,
+        install: s.install,
+        shelter: s.shelterRoomId,
+        panel: networkBox,
+        bandY,
+        insetM,
+        laneCol: dCol,
+        laneCount: Math.min(DATA_COLS_PER_ROW, dataPts.length),
+        passOffsetM: useDataFloorBand ? 0.22 : 0,
+        includeData: true,
+        routingMode: s.routingMode,
+      });
+      const root = branchNet.deviceNode.get(networkBox.id)!;
+      const term = branchNet.deviceNode.get(pt.id);
+      if (term === undefined) {
+        unreached.push(pt.id);
+        return;
+      }
+      const tree = routeTree(branchNet, root, [term]);
+      if (!tree.reached.has(term)) {
+        unreached.push(pt.id);
+        return;
+      }
+      let segments = tree.edges.map(([a, b]) => ({ a: branchNet.nodes[a].p, b: branchNet.nodes[b].p }));
+      if (s.routingMode === "point_to_point") {
+        segments = sweepHorizontalBends(segments, 0.16);
+      }
+      const bLen = r1(tree.lengthM);
+      totalLen += tree.lengthM;
+      totalBends += tree.bends;
+      branches.push({
+        id: `TD-${di + 1}`,
+        pointId: pt.id,
+        roomId: pt.roomId,
+        device: pt.device,
+        laneIndex: di,
+        lengthM: bLen,
+        bends: tree.bends,
+        segments,
+      });
     });
-    const root = dataNet.deviceNode.get(networkBox.id)!;
-    const terms = dataPts.map((p) => dataNet.deviceNode.get(p.id)).filter((n): n is number => n !== undefined);
-    const tree = routeTree(dataNet, root, terms);
-    const reachedIds = new Set([...tree.reached].map((n) => dataNet.nodes[n].device));
-    let segments = tree.edges.map(([a, b]) => ({ a: dataNet.nodes[a].p, b: dataNet.nodes[b].p }));
-    if (s.routingMode === "point_to_point") {
-      segments = sweepHorizontalBends(segments, 0.16);
-    }
+
     dataRoute = {
       originId: networkBox.id,
+      topology: "star",
       points: dataPts.map((p) => p.id),
-      lengthM: r1(tree.lengthM),
-      bends: tree.bends,
-      unreached: dataPts.filter((p) => !reachedIds.has(p.id)).map((p) => p.id),
-      segments,
+      branches,
+      lengthM: r1(totalLen),
+      bends: totalBends,
+      unreached,
+      segments: branches.flatMap((b) => b.segments),
     };
   }
 

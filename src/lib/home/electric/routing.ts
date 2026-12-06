@@ -48,16 +48,22 @@ export type BuildNetworkOpts = {
   panel?: ElecPoint;
   bandY?: number;
   insetM?: number;
-  /** Column index (0..4) for side-by-side 28mm conduit combing through doorways & shared walls */
+  /** Column index (0..15) for side-by-side 28–32mm conduit combing through doorways & shared walls */
   laneCol?: number;
+  /** Optional total parallel lanes for symmetric doorway comb centering */
+  laneCount?: number;
+  /** Optional lateral shift (m) for doorway/wall pass-through separation (e.g. strong vs weak >=150mm) */
+  passOffsetM?: number;
   includeData?: boolean;
   routingMode?: RoutingMode;
 };
 
 export function buildNetwork(fp: Floorplan, idx: WallIndex, points: ElecPoint[], opts: BuildNetworkOpts): Network {
   const band = r3(opts.bandY ?? opts.H - 0.045);
-  const laneInset = Math.max(0.04, Math.min(0.24, opts.insetM ?? INSET));
-  const passStagger = opts.laneCol !== undefined ? (opts.laneCol - 2) * LANE_PITCH : 0;
+  const laneInset = Math.max(0.04, Math.min(0.56, opts.insetM ?? INSET));
+  const centerIdx = opts.laneCount !== undefined ? (opts.laneCount - 1) * 0.5 : 2;
+  const rawStagger = opts.laneCol !== undefined ? (opts.laneCol - centerIdx) * LANE_PITCH : 0;
+  const passStagger = Math.max(-0.36, Math.min(0.36, rawStagger + (opts.passOffsetM ?? 0)));
   const isPointToPoint = opts.routingMode === "point_to_point";
   const crossCost = opts.install === "trunking" ? 2 : 1; // 明线槽横穿天花中间难看，代价加倍
   const clues = ((fp as Partial<ImportedFloorplan>).wallClues ?? []).filter((c) => c.reason === "label" || c.reason === "thick");
@@ -88,7 +94,7 @@ export function buildNetwork(fp: Floorplan, idx: WallIndex, points: ElecPoint[],
     const xs = room.polygon.map((p) => p.x);
     const zs = room.polygon.map((p) => p.z);
     const minSpan = Math.min(Math.max(...xs) - Math.min(...xs), Math.max(...zs) - Math.min(...zs));
-    const roomInset = Math.min(laneInset, Math.max(0.04, minSpan * 0.28));
+    const roomInset = Math.min(laneInset, Math.max(0.04, minSpan * 0.42));
     const pts = inset(walls, roomInset);
     const corner = pts.map((p) => add({ x: p.x, y: band, z: p.z }));
     roomChannelNodes.set(room.id, [...corner]);

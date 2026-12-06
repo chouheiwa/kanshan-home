@@ -254,7 +254,7 @@ export function electricPoints(
     sw.serves = r.id;
     if (s.smartLevel !== "none") sw.neutral = true;
     switches.set(r.id, sw);
-    if (r.kind === "bedroom" || r.kind === "living" || (r.kind === "other" && r.area >= 6))
+    if (r.kind === "bedroom" || r.kind === "living" || r.kind === "study" || (r.kind === "other" && r.area >= 6))
       place({ device: "socket", cls: "general", wall: wallAt(idx, sw.roomId, sw.wall)!, s: sw.s!, h: 0.3, loadW: 150, reason: R.doorSocket, maxShift: 0.6 });
   }
 
@@ -392,10 +392,11 @@ export function electricPoints(
       const wall = wallAt(idx, a.roomId, a.wall);
       if (wall && place({ device: "data", cls: "data", wall, s: a.s! + 0.25, h: a.h, alt: [0.3], loadW: 0, reason: R.data, forUid: a.forUid, maxShift: 0.4, quiet: true })) done.add(key);
     }
-    for (const r of rooms.filter((x) => x.kind === "bedroom" && !points.some((p) => p.device === "data" && p.roomId === x.id))) {
+    for (const r of rooms.filter((x) => (x.kind === "bedroom" || x.kind === "living" || x.kind === "study") && !points.some((p) => p.device === "data" && p.roomId === x.id))) {
       const sw = switches.get(r.id);
-      const wall = sw && wallAt(idx, r.id, sw.wall);
-      if (wall) place({ device: "data", cls: "data", wall, s: sw.s! + 0.3, h: 0.3, loadW: 0, reason: R.data, maxShift: 0.6 });
+      const wall = (sw && wallAt(idx, r.id, sw.wall)) ?? wallsOf(r.id).sort((a, b) => b.len - a.len)[0];
+      const baseS = sw ? sw.s! + 0.35 : wall ? wall.len * 0.5 : 0.6;
+      if (wall) place({ device: "data", cls: "data", wall, s: baseS, h: 0.3, loadW: 0, reason: R.data, maxShift: 0.8, quiet: true });
     }
   }
 

@@ -86,6 +86,7 @@ const C = {
   ),
   calibrateBtn: tr("Calibrate →", "校准起点 →", "校準起點 →", "調整 →"),
   sysPower: tr("Power", "强电", "強電", "強電"),
+  sysLighting: tr("Lighting", "照明黄管", "照明黃管", "照明黄管"),
   sysData: tr("Weak/LAN", "弱电", "弱電", "弱電"),
   sysCold: tr("Cold", "冷水", "冷水", "給水"),
   sysHot: tr("Hot", "热水", "熱水", "給湯"),
@@ -776,9 +777,10 @@ export function ElectricalPanel({
         {/* Per-system layer switches (synced with 2D & 3D) */}
         <div className="mep-layer-pills" role="group" aria-label="MEP Systems">
           {([
-            ["power", C.sysPower, CLASS_COLOUR.lighting],
-            ["data", C.sysData, CLASS_COLOUR.data],
-            ["cold", C.sysCold, "#2563EB"],
+            ["power", C.sysPower, "#DC2626"],
+            ["lighting", C.sysLighting, "#F59E0B"],
+            ["data", C.sysData, "#2563EB"],
+            ["cold", C.sysCold, "#0EA5E9"],
             ["hot", C.sysHot, "#EF4444"],
             ["drain", C.sysDrain, "#64748B"],
             ["heating", C.sysHeating, "#EA580C"],
@@ -1201,10 +1203,12 @@ export function ElectricalPanel({
           <div className="soft-card elec-card">
             <p className="muted small">{t(C.basis)}</p>
             <PlanDiagram fp={fp} lang={lang}>
-              {visibleSystems.power &&
+              {(visibleSystems.power || visibleSystems.lighting) &&
                 (["halo", "run"] as const).map((layer) => (
                   <g key={layer}>
-                    {plan.circuits.flatMap((c) =>
+                    {plan.circuits
+                      .filter((c) => (c.cls === "lighting" ? visibleSystems.lighting : visibleSystems.power))
+                      .flatMap((c) =>
                       c.segments
                         .filter((s) => Math.hypot(s.a.x - s.b.x, s.a.z - s.b.z) > 0.005)
                         .map((s, i) => (
@@ -1216,7 +1220,7 @@ export function ElectricalPanel({
                             y2={s.b.z}
                             vectorEffect="non-scaling-stroke"
                             strokeLinecap="round"
-                            stroke={layer === "halo" ? "#FFFFFF" : colour(c.cls)}
+                            stroke={layer === "halo" ? "#FFFFFF" : c.cls === "lighting" ? "#F59E0B" : colour(c.cls)}
                             strokeOpacity={layer === "halo" ? dim(c.id) * 0.9 : dim(c.id)}
                             strokeWidth={(selected === c.id ? 3.2 : 1.8) + (layer === "halo" ? 2.4 : 0)}
                           />
@@ -1384,7 +1388,7 @@ export function ElectricalPanel({
                           <span className="chip ok" style={{ marginLeft: 4 }}>{t(C.ringBadge)}</span>
                         )}
                       </td>
-                      <td>{t(CLASS_LABEL[c.cls])}<span className="muted"> · {c.rooms.map(roomName).join("、")}</span></td>
+                      <td>{c.label ? t(c.label) : t(CLASS_LABEL[c.cls])}<span className="muted"> · {c.rooms.map(roomName).join("、")}</span></td>
                       <td className="num">{c.points.length}{c.unreached.length ? <span className="chip warn">−{c.unreached.length}</span> : null}</td>
                       <td className="num">{c.loadW}</td>
                       <td className="num">{c.designA}</td>
