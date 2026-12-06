@@ -75,6 +75,11 @@ export function insightsZhihuSearchCacheKey(query: string, count: number): strin
   return `insights_${ZHIHU_INSIGHTS_CACHE_VERSION}:zhihu_search:count=${clamped}:q=${normalizeZhihuQuery(query)}`;
 }
 
+export function insightsGlobalSearchCacheKey(query: string, count: number): string {
+  const clamped = Math.max(1, Math.min(20, Math.round(count)));
+  return `insights_${ZHIHU_INSIGHTS_CACHE_VERSION}:global_search:count=${clamped}:q=${normalizeZhihuQuery(query)}`;
+}
+
 /** 归一化查询词：去除首尾空白、合并连续空白并转小写，最大化缓存命中率 */
 export function normalizeZhihuQuery(q: string): string {
   return q.trim().replace(/\s+/g, " ").toLowerCase();
@@ -853,7 +858,7 @@ const REGULATORY_ANCHOR_SPECS_BY_REGION: Record<InsightRegionCode, readonly Regu
       id: "hdb-reno-permit",
       code: "HDB-PERMIT",
       country: "SG",
-      query: "Singapore HDB renovation permit guidelines structural wall household shelter",
+      query: "Singapore HDB renovation permit guidelines structural wall household shelter hdb.gov.sg",
       title: "新加坡 HDB 组屋装修许可与防空壕（Household Shelter）结构红线",
       fallbackSnippet:
         "HDB 规定进场拆改前须委任注册承包商并获批 Renovation Permit；所有承重结构墙与防空壕（Household Shelter）严禁违规拆改或钻孔。",
@@ -865,13 +870,13 @@ const REGULATORY_ANCHOR_SPECS_BY_REGION: Record<InsightRegionCode, readonly Regu
       id: "sg-ss638",
       code: "SG-SS638",
       country: "SG",
-      query: "Singapore SS 638 230V 13A BS 1363 electrical code Queen 152x190 mattress",
+      query: "Singapore SS 638 230V 13A BS 1363 electrical code ema.gov.sg",
       title: "新加坡 230V/13A BS 1363 电气规范与 Queen 152×190cm 床垫内径标准",
       fallbackSnippet:
         "新加坡住宅执行 SS 638 电气规范（230V/50Hz、13A BS 1363 Type G 插座、EMA Safety Mark 认证）；当地标准 Queen 床垫为 152×190 cm，国内床架须定制内径。",
       fallbackSourceName: "EMA Singapore / Enterprise Singapore (SS 638)",
       fallbackSourceUrl: "https://www.ema.gov.sg/regulations-licences/electricity",
-      matchKeywords: /ss\s?638|230v|bs\s?1363|queen|152|床垫|ema/i,
+      matchKeywords: /ss\s?638|230v|bs\s?1363|electrical|ema|电气/i,
     },
   ],
   US: [
@@ -879,7 +884,7 @@ const REGULATORY_ANCHOR_SPECS_BY_REGION: Record<InsightRegionCode, readonly Regu
       id: "cpsc-sturdy-act",
       code: "CPSC-STURDY",
       country: "US",
-      query: "US CPSC STURDY Act clothing storage unit furniture tip-over ASTM F2057",
+      query: "US CPSC STURDY Act clothing storage unit furniture tip-over ASTM F2057 cpsc.gov",
       title: "美国 CPSC STURDY Act（ASTM F2057）斗柜/储物柜防倾倒强制标准",
       fallbackSnippet:
         "美国 CPSC 依据 STURDY Act（ASTM F2057）强制要求斗柜、衣柜等储物家具通过抗倾倒稳定性测试并随附防倾倒锚固件与合规标签。",
@@ -891,19 +896,19 @@ const REGULATORY_ANCHOR_SPECS_BY_REGION: Record<InsightRegionCode, readonly Regu
       id: "us-nec-ul",
       code: "US-NEC-UL",
       country: "US",
-      query: "US NEC NFPA 70 120V 60Hz residential electrical code UL listing certification",
+      query: "US NEC NFPA 70 120V 60Hz residential electrical code GFCI nfpa.org ul.com",
       title: "美国 120V/60Hz NEC 住宅电气规范与 UL 安全认证要求",
       fallbackSnippet:
         "美国住宅执行 NFPA 70（NEC）120V/60Hz 供电标准与厨卫 GFCI 漏电保护要求，入境灯具、电动家具与家电须具备 UL / ETL 安全认证标志。",
       fallbackSourceName: "NFPA (NEC) / UL Standards",
       fallbackSourceUrl: "https://www.nfpa.org/codes-and-standards/nfpa-70-standard-development/70",
-      matchKeywords: /nec|nfpa|120v|60hz|ul\b|gfci/i,
+      matchKeywords: /nec|nfpa|120v|60hz|gfci|residential electrical|住宅电气/i,
     },
     {
       id: "us-tsca-vi",
       code: "US-TSCA-VI",
       country: "US",
-      query: "US EPA TSCA Title VI composite wood products formaldehyde emission standard",
+      query: "US EPA TSCA Title VI composite wood products formaldehyde emission standard epa.gov",
       title: "美国 EPA TSCA Title VI 复合木制品人造板甲醛排放强制标准",
       fallbackSnippet:
         "美国 EPA TSCA Title VI（40 CFR Part 770）对进口胶合板、MDF 及刨花板家具设定严格甲醛释放限值，清关须提供第三方 TPC 认证与合规标签。",
@@ -917,37 +922,37 @@ const REGULATORY_ANCHOR_SPECS_BY_REGION: Record<InsightRegionCode, readonly Regu
       id: "hk-bd-mwcs",
       code: "HK-BD-MWCS",
       country: "HK",
-      query: "Hong Kong Buildings Department Minor Works Control System MWCS structural wall balcony",
+      query: "Hong Kong Buildings Department Minor Works Control System MWCS bd.gov.hk",
       title: "香港屋宇署小型工程监管制度（MWCS）与结构墙/露台改动报批红线",
       fallbackSnippet:
         "香港住宅涉及非结构间隔拆改、外墙铝窗或露台工程须按屋宇署小型工程监管制度（MWCS）委任注册承建商呈报；结构主力墙与消防门严禁擅改。",
       fallbackSourceName: "香港屋宇署 Buildings Department (BD)",
       fallbackSourceUrl: "https://www.bd.gov.hk/tc/building-works/minor-works/index.html",
-      matchKeywords: /mwcs|屋宇署|buildings department|小型工程|露台/i,
+      matchKeywords: /mwcs|屋宇署|buildings department|小型工程|minor works/i,
     },
     {
       id: "hk-emsd-wr1",
       code: "HK-EMSD-WR1",
       country: "HK",
-      query: "Hong Kong EMSD Electricity Wiring Regulations 220V BS 1363 WR1 certificate",
+      query: "Hong Kong EMSD Electricity Wiring Regulations WR1 certificate emsd.gov.hk",
       title: "香港机电工程署 EMSD 220V BS 1363 电力布线与 WR1 完工证明",
       fallbackSnippet:
         "香港住宅电力布线（220V/50Hz、BS 1363 13A 三脚方插与环形插座电路）须由 EMSD 注册电业工程人员承造，竣工须签发 WR1 完工证明书。",
       fallbackSourceName: "香港机电工程署 EMSD",
       fallbackSourceUrl: "https://www.emsd.gov.hk/tc/electricity_safety/electricity_legislation/index.html",
-      matchKeywords: /emsd|wr1|机电工程署|环形电路|完工证明/i,
+      matchKeywords: /emsd|wr1|机电工程署|electricity|wiring|完工证明/i,
     },
     {
       id: "hk-epd-noise",
       code: "HK-EPD-NOISE",
       country: "HK",
-      query: "Hong Kong EPD Noise Control Ordinance domestic renovation permitted hours lift protection",
+      query: "Hong Kong EPD Noise Control Ordinance domestic renovation permitted hours epd.gov.hk",
       title: "香港环保署《噪音管制条例》住宅装修施工时段与大件电梯搬运规范",
       fallbackSnippet:
         "香港《噪音管制条例》禁止于平日 19:00–次日 07:00 及公众假期全天进行机动敲凿施工；大件定制柜进场须按屋苑升降机尺寸预约保护板及货梯时段。",
       fallbackSourceName: "香港环境保护署 EPD",
       fallbackSourceUrl: "https://www.epd.gov.hk/epd/tc_chi/environmentinhk/noise/guide_ref/domestic_renovation.html",
-      matchKeywords: /epd|噪音|noise control|电梯|升降机|施工时段/i,
+      matchKeywords: /epd|噪音|noise control|renovation|施工时段/i,
     },
   ],
   JP: [
@@ -955,37 +960,37 @@ const REGULATORY_ANCHOR_SPECS_BY_REGION: Record<InsightRegionCode, readonly Regu
       id: "jp-pse-100v",
       code: "JP-PSE-100V",
       country: "JP",
-      query: "Japan METI PSE Electrical Appliance and Material Safety Act 100V 50Hz 60Hz",
+      query: "Japan METI PSE Electrical Appliance and Material Safety Act 100V meti.go.jp",
       title: "日本经产省 PSE 电气安全认证与 100V（东50Hz/西60Hz）电器电压适配",
       fallbackSnippet:
         "日本《电气用品安全法》要求入境灯具与带电家具取得经产省 PSE 认证标志，并严格适配 100V 电压及东日本 50Hz / 西日本 60Hz 电源频率差异。",
       fallbackSourceName: "日本经济产业省 METI (PSE)",
       fallbackSourceUrl: "https://www.meti.go.jp/english/policy/economy/consumer/pse/index.html",
-      matchKeywords: /pse|meti|100v|50hz|60hz|经产省/i,
+      matchKeywords: /pse|meti|electrical appliance|100v|经产省/i,
     },
     {
       id: "jp-f4star",
       code: "JP-F4STAR",
       country: "JP",
-      query: "Japan Building Standards Act F four star F☆☆☆☆ formaldehyde interior material limit",
+      query: "Japan Building Standards Act sick house formaldehyde F four star mlit.go.jp",
       title: "日本建筑基准法 F☆☆☆☆ 最高环保等级人造板与粘合剂限值",
       fallbackSnippet:
         "日本《建筑基准法》将室内建材甲醛释放分级，F☆☆☆☆（≤0.3 mg/L，使用面积无上限）为住宅全屋定制板材、地板与粘合剂的最高环保等级标准。",
       fallbackSourceName: "日本国土交通省 MLIT / JIS",
       fallbackSourceUrl: "https://www.mlit.go.jp/jutakukentiku/build/sickhouse.html",
-      matchKeywords: /f☆☆☆☆|f4star|four star|建筑基准法|sickhouse|mlit/i,
+      matchKeywords: /f☆☆☆☆|f4star|four star|formaldehyde|建筑基准法|sick\s?house|mlit|シックハウス/i,
     },
     {
       id: "jp-seismic",
       code: "JP-SEISMIC",
       country: "JP",
-      query: "Japan seismic load bearing wall furniture tip-over anchoring earthquake prevention",
+      query: "Japan furniture earthquake tip-over prevention anchoring tfd.metro.tokyo.lg.jp bousai.go.jp",
       title: "日本一户建/公寓耐震壁红线与高位家具防倾倒固定（耐震突っ張り）规范",
       fallbackSnippet:
         "日本一户建木构筋交耐震壁与公寓 RC 剪力墙严禁擅自拆改开洞；衣柜、餐边柜等高位家具须遵循防灾指引配置 L 型墙面锚固或耐震突っ張り撑杆。",
       fallbackSourceName: "东京消防厅 / MLIT 住宅耐震指引",
       fallbackSourceUrl: "https://www.tfd.metro.tokyo.lg.jp/lfe/bou_topic/jisin/point.html",
-      matchKeywords: /seismic|耐震|突っ張り|一户建|防倾倒固定/i,
+      matchKeywords: /seismic|earthquake|家具|転倒|耐震|突っ張り|防倾倒|jisin/i,
     },
   ],
   CN: [
@@ -993,7 +998,7 @@ const REGULATORY_ANCHOR_SPECS_BY_REGION: Record<InsightRegionCode, readonly Regu
       id: "cn-gb-enf",
       code: "CN-GB-ENF",
       country: "CN",
-      query: "中国国家标准 GB/T 39600-2021 人造板 ENF 级 甲醛释放量 0.025",
+      query: "GB/T 39600-2021 人造板及其制品甲醛释放量分级 ENF openstd.samr.gov.cn",
       title: "国家标准 GB/T 39600-2021 人造板 ENF 级（≤0.025 mg/m³）甲醛限值",
       fallbackSnippet:
         "国家标准 GB/T 39600-2021 将人造板甲醛释放量划分为 E1、E0 与最高 ENF 级（≤0.025 mg/m³），佛山全屋定制柜进场前可对照第三方检测报告逐批核验。",
@@ -1005,25 +1010,25 @@ const REGULATORY_ANCHOR_SPECS_BY_REGION: Record<InsightRegionCode, readonly Regu
       id: "cn-gb50327",
       code: "CN-GB50327",
       country: "CN",
-      query: "GB 50327 住宅装饰装修工程施工规范 承重墙 厨卫 48小时 闭水试验",
+      query: "GB 50327 住宅装饰装修工程施工规范 承重墙 防水 mohurd.gov.cn",
       title: "GB 50327 住宅装饰装修工程施工规范（承重墙禁止拆改与厨卫 48h 闭水验收）",
       fallbackSnippet:
         "依据 GB 50327 住宅装饰装修施工规范，严禁拆改承重墙、配重墙与主体梁柱；厨卫防水涂刷到位后须完成 24–48 小时闭水试验且楼下无渗漏验收。",
       fallbackSourceName: "住房和城乡建设部 (GB 50327)",
       fallbackSourceUrl: "https://www.mohurd.gov.cn/",
-      matchKeywords: /50327|承重墙|闭水|防水|施工规范/i,
+      matchKeywords: /50327|承重墙|闭水|防水|装饰装修|施工规范/i,
     },
     {
       id: "cn-gb50054",
       code: "CN-GB50054",
       country: "CN",
-      query: "GB 50054 低压配电设计规范 220V 住宅 强弱电分管间距 漏电保护",
+      query: "GB 50054 低压配电设计规范 住宅电气 漏电保护 mohurd.gov.cn",
       title: "GB 50054 220V 住宅强弱电分管间距与分路漏保配电验收规范",
       fallbackSnippet:
         "依据 GB 50054 低压配电设计规范与 JGJ 242 住宅电气规范，220V/50Hz 强弱电须分管敷设（平行间距 ≥300mm 交叉做屏蔽），插座与厨卫分路配置 30mA 漏保。",
       fallbackSourceName: "住房和城乡建设部 (GB 50054 / JGJ 242)",
       fallbackSourceUrl: "https://www.mohurd.gov.cn/",
-      matchKeywords: /50054|jgj\s?242|强弱电|漏保|配电|220v/i,
+      matchKeywords: /50054|jgj\s?242|强弱电|漏保|配电|低压配电/i,
     },
   ],
 };
@@ -1214,7 +1219,7 @@ async function globalSearchWithMeta(
 
   return runCachedCapability<GlobalSearchItem[]>({
     capability: "global_search",
-    cacheKey: `global_search:count=${clamped}:q=${normalizedKey}`,
+    cacheKey: insightsGlobalSearchCacheKey(trimmed, clamped),
     opts,
     fetcher: async (mode) => {
       const env =
@@ -1451,9 +1456,92 @@ export function getZhihuCapabilitiesSummary(
 export const NON_HOME_NOISE_RE =
   /股价|季报|财报|年报|中报|10-Q|10-K|\bSEC\b|证券交易委员会|内控.{0,4}缺陷|参保人数|英伟达|\bNVIDIA\b|娃哈哈|市值|A股|美股|港股|股市|涨停|跌停|牛市|熊市|\bIPO\b|纳斯达克|道琼斯|标普|美联储|加息|降息|做空|证监会|股票|基金净值|比特币|以太坊|加密货币|芯片|光刻机|显卡|算力|裁员|降薪|暂停生产|破产清算|董事长|宗庆后|宗馥莉|马斯克|特斯拉|新能源车|比亚迪|小米汽车|娱乐圈|明星|红毯|绯闻|塌房|演唱会|综艺|电视剧|票房|影评|球赛|世界杯|\bNBA\b|欧冠|足球|篮球|电竞|战队|夺冠|奥运|金牌|高考|考研|公务员|国考|申论|俄乌|战争|大选|总统|外交|军事|关税战|贸易战/i;
 
-/** 软广/引流/AI 软文占位/货代广告拦截 */
+/** 软广/引流/AI 软文占位/货代广告/低质营销号拦截 */
 const INSIGHT_AD_RE =
-  /(?:加|联系|咨询).{0,6}(?:微信|vx|v信|wx|电话|客服)|微信号|私信.{0,4}(?:报价|咨询)|一站式.{0,8}(?:搞定|DDP|专线|專線)|DDP\s*专线|专线.{0,4}(?:招|欢迎)|免费(?:报价|咨询)|点击.{0,4}(?:链接|主页)|承接.{0,4}(?:海运|集运|装修)|代购.{0,4}微信|以下(?:为您|為您)定制|知乎\/[头頭][条條][风風]格[软軟]文|去除(?:了)?\s*AI\s*的?[机機]械感|全[链鏈]路自[营營]|自[营營][仓倉]|代收集[货貨]|[进進][仓倉][码碼]|跨店[铺鋪]集[货貨]|[国國][际際]搬家(?:公司|[业業][务務])|海[运運]公司(?:精[选選]|推荐)|批发商城|哪家好|口碑解析|实力拆解|招募开启|考察之行/i;
+  /(?:加|联系|咨询).{0,6}(?:微信|vx|v信|wx|电话|客服)|微信号|私信.{0,4}(?:报价|咨询)|一站式.{0,8}(?:搞定|DDP|专线|專線)|DDP\s*专线|专线.{0,4}(?:招|欢迎)|免费(?:报价|咨询)|点击.{0,4}(?:链接|主页)|承接.{0,4}(?:海运|集运|装修)|代购.{0,4}微信|以下(?:为您|為您)定制|知乎\/[头頭][条條][风風]格[软軟]文|去除(?:了)?\s*AI\s*的?[机機]械感|全[链鏈]路自[营營]|自[营營][仓倉]|代收集[货貨]|[进進][仓倉][码碼]|跨店[铺鋪]集[货貨]|[国國][际際]搬家(?:公司|[业業][务務])|海[运運]公司(?:精[选選]|推荐)|批发商城|哪家好|哪家(?:公司)?便宜|口碑好|口碑解析|实力拆解|这\s*\d+\s*家(?:源头厂|工厂|品牌)|散杂船|滚装船|检测认证机构(?:中心)?|快懂百科|市场观察|狮城新闻|图书大百科|招募开启|考察之行/i;
+
+/**
+ * 权威政策核验官方域名白名单（按 5 个国家/地区严格隔离）：
+ * globalChecks 实时全网搜索结果必须同时通过「官方权威域名白名单 + 垃圾信源黑名单 + 主题相关性」三重校验，
+ * 否则一律丢弃垃圾网页并回落到预设的官方部门权威核验锚点。
+ */
+export const OFFICIAL_POLICY_DOMAINS_BY_REGION: Record<InsightRegionCode, readonly string[]> = {
+  US: ["cpsc.gov", "epa.gov", "nfpa.org", "ul.com", "energy.gov", "hud.gov"],
+  HK: ["bd.gov.hk", "emsd.gov.hk", "epd.gov.hk", "housingauthority.gov.hk", "gov.hk"],
+  SG: ["iras.gov.sg", "hdb.gov.sg", "ema.gov.sg", "enterprisesg.gov.sg", "scdf.gov.sg", "gov.sg"],
+  JP: ["meti.go.jp", "mlit.go.jp", "jisc.go.jp", "bousai.go.jp", "tfd.metro.tokyo.lg.jp", "go.jp"],
+  CN: ["gov.cn", "mohurd.gov.cn", "samr.gov.cn", "sac.gov.cn", "std.samr.gov.cn", "openstd.samr.gov.cn", "miit.gov.cn"],
+};
+
+const GLOBAL_CHECK_BLOCKED_HOSTS = [
+  "apps.apple.com",
+  "itunes.apple.com",
+  "play.google.com",
+  "baike.baidu.com",
+  "baike.so.com",
+  "zhihu.com",
+  "xiaohongshu.com",
+  "weibo.com",
+  "toutiao.com",
+  "sohu.com",
+  "163.com",
+  "sina.com.cn",
+  "qq.com",
+  "csdn.net",
+  "jianshu.com",
+  "bilibili.com",
+  "youtube.com",
+  "facebook.com",
+  "instagram.com",
+  "amazon.com",
+  "taobao.com",
+  "jd.com",
+  "tmall.com",
+] as const;
+
+export const GLOBAL_CHECK_NOISE_RE =
+  /apps\.apple\.com|play\.google\.com|on\s+the\s+app\s+store|app\s*store|电子书|電子書|\bmobi\b|\bepub\b|pdf\s+txt|txt\s*下载|图书大百科|狮城新闻|獅城新聞|床单|床單|床褥.{0,8}不配|自动化设备|自動化設備|工业自动化|自动化产线|快懂百科|百度百科|检测认证机构|检测中心|贝斯通|市场观察|市場觀察|免费下载|下载站|软文|加盟|代理招商|买一送一/i;
+
+function hostnameMatchesDomain(hostname: string, domain: string): boolean {
+  const h = hostname.toLowerCase().replace(/\.$/, "");
+  const d = domain.toLowerCase().replace(/\.$/, "");
+  return h === d || h.endsWith(`.${d}`);
+}
+
+export function isAuthoritativePolicyUrl(url: string, country: InsightRegionCode): boolean {
+  let parsed: URL;
+  try {
+    parsed = new URL(url);
+  } catch {
+    return false;
+  }
+  if (parsed.protocol !== "https:" && parsed.protocol !== "http:") return false;
+  const host = parsed.hostname.toLowerCase().replace(/\.$/, "");
+  if (!host) return false;
+  if (GLOBAL_CHECK_BLOCKED_HOSTS.some((blocked) => hostnameMatchesDomain(host, blocked))) {
+    return false;
+  }
+  const allowed = OFFICIAL_POLICY_DOMAINS_BY_REGION[country];
+  return allowed.some((domain) => hostnameMatchesDomain(host, domain));
+}
+
+export function validateGlobalCheckCandidate(
+  item: GlobalSearchItem | undefined | null,
+  spec: Pick<RegulatoryAnchorSpec, "country" | "matchKeywords">,
+): { ok: boolean; reason?: string } {
+  if (!item || item.IsOfflineFallback) return { ok: false, reason: "offline_or_empty" };
+  if (!item.Url || !isAuthoritativePolicyUrl(item.Url, spec.country)) {
+    return { ok: false, reason: "untrusted_domain" };
+  }
+  const hay = `${cleanZhihuText(item.Title ?? "")} ${cleanZhihuText(item.Snippet ?? "")} ${item.Source ?? ""} ${item.Url}`;
+  if (GLOBAL_CHECK_NOISE_RE.test(hay)) {
+    return { ok: false, reason: "noise_blacklist" };
+  }
+  if (!spec.matchKeywords.test(`${item.Title ?? ""} ${item.Snippet ?? ""}`)) {
+    return { ok: false, reason: "topic_mismatch" };
+  }
+  return { ok: true };
+}
 
 /**
  * 高纯度家装/家居/室内改造核心词必中白名单：
@@ -1501,12 +1589,12 @@ const REGION_EXCLUSIVE_PATTERNS: Record<InsightRegionCode, RegExp> = {
   CN: /国内装修|内地装修|国标|GB\/T\s?39600|GB\s?50327|GB\s?50054|闭水试验|国内专线/i,
 };
 
-/** 目标地区强相关性校验：SG/US/HK/JP 必须真实命中目标地区语境（含繁简体） */
+/** 目标地区强相关性校验：SG/US/HK/JP 必须真实命中目标地区语境（含繁简体与常见英文缩写） */
 const REGION_STRICT_PATTERNS: Record<InsightRegionCode, RegExp> = {
-  SG: /新加坡|狮城|獅城|BTO|HDB|组屋|組屋|防空壕|IRAS|SS\s?638|新加坡元|\bSGD\b/i,
-  US: /美国|美國|北美|美西|美东|加州|德州|纽约|紐約|洛杉矶|洛杉磯|西雅图|西雅圖|独立屋|獨立屋|独栋|獨棟|\bHouse\b|CPSC|STURDY|NEC|NFPA\s?70|TSCA|120V|UL认证|UL認證/i,
-  HK: /香港|港人|港楼|港樓|居屋|公屋|私楼|私樓|屋宇署|MWCS|EMSD|WR1|屋苑|港岛|港島|九龙|九龍|新界/i,
-  JP: /日本|东京|東京|大阪|京都|在日|一户建|一戶建|中古公寓|日式|PSE|100V|F☆☆☆☆|F4星|耐震|突っ張り|干湿.*分离|乾濕.*分離|リフォーム/i,
+  SG: /新加坡|狮城|獅城|组屋|組屋|HDB|BTO|\bCondo\b|防空壕|IRAS|SS\s?638|新加坡元|\bSGD\b|\bSG\b|Singapore/i,
+  US: /美国|美國|北美|美西|美东|美式|加州|德州|纽约|紐約|洛杉矶|洛杉磯|西雅图|西雅圖|(?:旧金山|硅谷)湾区|独立屋|獨立屋|独栋|獨棟|\bHouse\b|CPSC|STURDY|NEC|NFPA\s?70|TSCA|120V|UL认证|UL認證|\bUS\b|\bUSA\b/i,
+  HK: /香港|港人|港楼|港樓|港岛|港島|九龙|九龍|新界|居屋|公屋|私楼|私樓|唐楼|唐樓|村屋|屋宇署|MWCS|EMSD|WR1|屋苑|\bHK\b|Hong\s+Kong/i,
+  JP: /日本|东京|東京|大阪|京都|在日|一户建|一戶建|中古公寓|和室|日式|PSE|100V|F☆☆☆☆|F4星|耐震|突っ張り|干湿.*分离|乾濕.*分離|リフォーム|\bJP\b|Japan/i,
   CN: /国内|内地|中国|佛山|顺德|乐从|毛坯|精装|新房|二手房|全屋定制|国标|ENF|水电|闭水|装修|家装/i,
 };
 
@@ -1792,7 +1880,8 @@ export async function getZhihuEcosystemInsights(
       }
     }
 
-    // 3) 精选离线降级兜底：仅在无凭证 / 配额耗尽 / 上游异常且严格过滤后为空时，回退至对应地区真实家装避坑精选条目
+    // 3) 精选离线降级兜底：无凭证 / 配额耗尽 / 上游异常，或严格过滤后有效实时条目不足 2 条时，
+    // 用对应地区严格人工核对的真实家装避坑指南补足（并诚实标注来源为「精选避坑指南」，绝不造假标成热榜）
     if (hotTopics.length === 0) {
       hotTopics = regionOfflineBenchmarks.slice(0, 4).map((item, idx) => {
         const { score, tag } = scoreHotItem(item, { country: normalizedCountry });
@@ -1808,32 +1897,62 @@ export async function getZhihuEcosystemInsights(
           mode: "offline_fallback" as const,
         };
       });
+    } else if (hotTopics.length < 2) {
+      for (const item of regionOfflineBenchmarks) {
+        if (hotTopics.length >= 2) break;
+        const title = cleanZhihuText(item.Title);
+        const normTitle = normalizeZhihuQuery(title);
+        if (!title || seenTitles.has(normTitle)) continue;
+        seenTitles.add(normTitle);
+        const { score, tag } = scoreHotItem(item, { country: normalizedCountry });
+        hotTopics.push({
+          rank: hotTopics.length + 1,
+          title,
+          summary: formatInsightSummary(item.Summary, "地区家装与出海避坑精选要点。"),
+          url: item.Url || "https://www.zhihu.com/hot",
+          tag: tag || "家装避坑",
+          source: "curated_fallback",
+          sourceLabel: "精选避坑指南",
+          relevanceScore: Math.max(1, score),
+          mode: "offline_fallback" as const,
+        });
+      }
     }
 
-    // 2) Global Search regulatory verification: strictly return the 3 authoritative specs for normalizedCountry ONLY
+    // 4) Global Search regulatory verification: strictly return the 3 authoritative specs for normalizedCountry ONLY
+    // 每一条全网搜索结果必须通过「官方权威域名白名单 + 垃圾信源黑名单 + 主题相关性」三重校验，否则坚决丢弃并回落官方权威锚点！
     const regionSpecs = REGULATORY_ANCHOR_SPECS_BY_REGION[normalizedCountry];
 
     const globalSources: ZhihuCacheHitSource[] = [];
-    const globalChecks: GlobalRegulatoryCheck[] = await Promise.all(
-      regionSpecs.map(async (spec) => {
-        const res = await globalSearchWithMeta(spec.query, 2, opts);
-        globalSources.push(res.source);
-        const top = res.data[0];
-        const isLive = Boolean(res.isLive && top && !top.IsOfflineFallback);
-        return {
-          id: spec.id,
-          code: spec.code,
-          country: spec.country,
-          title: isLive && top.Title ? `${spec.title} · ${top.Title}`.slice(0, 96) : spec.title,
-          snippet: (isLive && top.Snippet ? top.Snippet : spec.fallbackSnippet).slice(0, 220),
-          sourceName: isLive && top.Source ? top.Source : spec.fallbackSourceName,
-          sourceUrl: isLive && top.Url ? top.Url : spec.fallbackSourceUrl,
-          verifiedAt: fetchedAt,
-          mode: isLive ? "live" : "offline_fallback",
-          statusLabel: isLive ? LIVE_GLOBAL_STATUS_LABEL : OFFLINE_GLOBAL_STATUS_LABEL,
-        };
-      }),
-    );
+    const globalChecks: GlobalRegulatoryCheck[] = [];
+    for (const spec of regionSpecs) {
+      const res = await globalSearchWithMeta(spec.query, 2, opts);
+      globalSources.push(res.source);
+      const verifiedLive = res.isLive
+        ? res.data.find((candidate) => validateGlobalCheckCandidate(candidate, spec).ok)
+        : undefined;
+      const isLive = Boolean(verifiedLive);
+      globalChecks.push({
+        id: spec.id,
+        code: spec.code,
+        country: spec.country,
+        title:
+          isLive && verifiedLive?.Title
+            ? `${spec.title} · ${cleanZhihuText(verifiedLive.Title)}`.slice(0, 96)
+            : spec.title,
+        snippet: (
+          isLive && verifiedLive?.Snippet
+            ? formatInsightSummary(verifiedLive.Snippet, spec.fallbackSnippet, 220)
+            : spec.fallbackSnippet
+        ).slice(0, 220),
+        sourceName:
+          isLive && verifiedLive?.Source ? cleanZhihuText(verifiedLive.Source) : spec.fallbackSourceName,
+        sourceUrl: isLive && verifiedLive?.Url ? verifiedLive.Url : spec.fallbackSourceUrl,
+        verifiedAt: fetchedAt,
+        mode: isLive ? "live" : "offline_fallback",
+        statusLabel: isLive ? LIVE_GLOBAL_STATUS_LABEL : OFFLINE_GLOBAL_STATUS_LABEL,
+      });
+    }
 
     const globalIsLive = globalChecks.some((c) => c.mode === "live");
     const anyLive = hotIsLive || searchSupplementLive || globalIsLive;
