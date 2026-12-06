@@ -24516,3 +24516,269 @@ picture.kanshan { display: contents; }
     padding: 12px;
   }
 }
+
+
+/* ==========================================================================
+   Item #169: Free Ceiling Lighting Editor + IES Wall-Wash + Cutout Sheet
+   & Interactive Cabinet Free-Grid + Door/Handleless Crafts + Live Foshan BOM
+   ========================================================================== */
+.lighting-daynight-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  margin-top: 8px;
+}
+.lighting-room-select {
+  border: 1px solid var(--line, #E2E8F0);
+  border-radius: 8px;
+  padding: 5px 10px;
+  font-size: 12px;
+  background: #FFFFFF;
+  color: var(--ink, #0F172A);
+  max-width: 100%;
+}
+.lighting-smart-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 10px;
+}
+.lighting-array-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 10px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  background: #F8FAFC;
+  border: 1px solid #E2E8F0;
+}
+.lighting-array-btns {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.lighting-kind-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  margin-top: 10px;
+}
+.lighting-kind-card {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  text-align: left;
+  padding: 9px 10px;
+  border-radius: 10px;
+  border: 1px solid #E2E8F0;
+  background: #FFFFFF;
+  cursor: pointer;
+  min-width: 0;
+  transition: border-color 0.15s ease, background 0.15s ease;
+}
+.lighting-kind-card:hover:not(:disabled) {
+  border-color: #2563EB;
+  background: #F8FAFF;
+}
+.lighting-kind-card.active {
+  border-color: #2563EB;
+  background: #EFF6FF;
+}
+.lighting-kind-card b {
+  font-size: 12.5px;
+  color: #0F172A;
+}
+.lighting-inspector-card {
+  margin-top: 12px;
+  padding: 11px 12px;
+  border-radius: 12px;
+  border: 1px solid #BFDBFE;
+  background: #F8FBFF;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.lighting-inspector-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+.lighting-inspector-grid label,
+.lighting-inspector-grid > div {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+.lighting-inspector-grid select,
+.lighting-inspector-grid input {
+  width: 100%;
+  min-width: 0;
+  border: 1px solid #CBD5E1;
+  border-radius: 8px;
+  padding: 5px 8px;
+  font-size: 12px;
+  background: #FFFFFF;
+}
+.lighting-nudge-btns {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 3px;
+}
+.lighting-nudge-btns .scope-chip {
+  padding: 2px 6px;
+  font-size: 11px;
+}
+.lighting-cutout-bom {
+  margin-top: 12px;
+  padding: 11px 12px;
+  border-radius: 12px;
+  border: 1px solid #E2E8F0;
+  background: #FFFFFF;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.lighting-cutout-kpis {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 14px;
+  padding: 7px 10px;
+  border-radius: 8px;
+  background: #F8FAFC;
+  font-size: 12px;
+  color: #334155;
+}
+.lighting-cutout-kpis b {
+  color: #0F172A;
+}
+.lighting-cutout-table-wrap {
+  width: 100%;
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+}
+.lighting-cutout-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 11px;
+  table-layout: auto;
+}
+.lighting-cutout-table th,
+.lighting-cutout-table td {
+  border-bottom: 1px solid #E2E8F0;
+  padding: 6px 5px;
+  text-align: left;
+  vertical-align: top;
+}
+.lighting-cutout-table th {
+  color: #64748B;
+  font-weight: 600;
+  background: #F8FAFC;
+  white-space: nowrap;
+}
+.lighting-cutout-name-cell {
+  min-width: 112px;
+  line-height: 1.35;
+}
+.lighting-cutout-pill {
+  display: inline-block;
+  margin-top: 2px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: #EFF6FF;
+  color: #1D4ED8;
+  font-size: 10.5px;
+  white-space: nowrap;
+}
+
+/* Custom Cabinet Free-Grid + Door/Handle Crafts + Live Foshan BOM */
+.cab-custom-grid-editor {
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--line-soft, #E2E8F0);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.cab-grid-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.cab-craft-section {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.cab-craft-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 7px;
+}
+.cab-craft-card {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  text-align: left;
+  padding: 8px 10px;
+  border-radius: 10px;
+  border: 1px solid #E2E8F0;
+  background: #FFFFFF;
+  cursor: pointer;
+  min-width: 0;
+  transition: border-color 0.15s ease, background 0.15s ease;
+}
+.cab-craft-card:hover:not(:disabled) {
+  border-color: #2563EB;
+  background: #F8FAFF;
+}
+.cab-craft-card.active {
+  border-color: #2563EB;
+  background: #EFF6FF;
+  box-shadow: 0 0 0 1px rgba(37, 99, 235, 0.25);
+}
+.cab-craft-card b {
+  font-size: 12px;
+  color: #0F172A;
+}
+.cab-live-bom-strip {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: #F8FAFC;
+  border: 1px solid #CBD5E1;
+}
+.cab-live-bom-item {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.cab-live-bom-item span {
+  font-size: 11px;
+  color: #64748B;
+}
+.cab-live-bom-item b {
+  font-size: 12.5px;
+  color: #0F172A;
+  overflow-wrap: anywhere;
+}
+.cab-live-bom-item.price b {
+  color: #1D4ED8;
+  font-size: 14px;
+}
+
+@media (max-width: 640px) {
+  .lighting-kind-grid,
+  .lighting-inspector-grid,
+  .cab-craft-grid,
+  .cab-live-bom-strip {
+    grid-template-columns: 1fr;
+  }
+}

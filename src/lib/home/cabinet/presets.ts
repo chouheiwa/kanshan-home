@@ -1,5 +1,6 @@
 // Stage 3: C-end custom cabinet presets, board formats, 4-language labels, room auto-suggestion & input sanitization.
 import { findItem } from "../catalog";
+import { HANDLE_CRAFTS, sanitizeCabinetGrid, type HandleCraft } from "../cabinetCustom";
 import { tr } from "../electric/labels";
 import { cutDoors, windowFor } from "../geometry";
 import { obbOverlapsPolygon, pointInPolygon } from "../layout";
@@ -49,7 +50,8 @@ export const BOARD_MATERIAL_LABEL: Record<BoardMaterial, I18n> = {
 export const DOOR_STYLE_LABEL: Record<DoorStyle, I18n> = {
   flat_matte: tr("Flat matte melamine", "极简平板（肤感哑光）", "極簡平板（膚感啞光）", "フラットマット"),
   pet_skin: tr("PET anti-fingerprint matte", "PET 高定肤感门板", "PET 高定膚感門板", "PET指紋防止マット"),
-  shaker: tr("Shaker framed door", "简欧 / 美式造型吸塑门", "簡歐 / 美式造型吸塑門", "框組みシェーカー扉"),
+  shaker: tr("Shaker framed door", "法式 / 美式铣型凹凸框门", "法式 / 美式銑型凹凸框門", "框組みシェーカー扉"),
+  louver: tr("Breathable louver door", "百叶透气门", "百葉透氣門", "通気ルーバー扉"),
   glass_alu: tr("Aluminium-framed tinted glass", "极窄铝框长虹/茶玻门", "極窄鋁框長虹/茶玻門", "アルミフレームガラス扉"),
   sliding: tr("Sliding door (space-saving)", "推拉移门（省过道）", "推拉趟門（慳過道）", "引き戸（省スペース）"),
   open: tr("Open shelving (no doors)", "开放格（无门板）", "開放格（無門板）", "オープン収納（扉なし）"),
@@ -1221,6 +1223,10 @@ function sanitizeCabinetSpec(raw: unknown, idx: number, validRooms?: Set<string>
     typeof o.levelIndex === "number" && Number.isFinite(o.levelIndex)
       ? Math.round(clamp(o.levelIndex, -2, 5))
       : undefined;
+  const customGrid = o.customGrid ? sanitizeCabinetGrid(o.customGrid) : undefined;
+  const handleCraft = HANDLE_CRAFTS.includes(o.handleCraft as HandleCraft)
+    ? (o.handleCraft as HandleCraft)
+    : undefined;
 
   return {
     id,
@@ -1247,6 +1253,8 @@ function sanitizeCabinetSpec(raw: unknown, idx: number, validRooms?: Set<string>
     ...(cornerWingMm ? { cornerWingMm } : {}),
     ...(cornerWingSide ? { cornerWingSide } : {}),
     ...(beamNotchMm ? { beamNotchMm } : {}),
+    ...(customGrid ? { customGrid } : {}),
+    ...(handleCraft ? { handleCraft } : {}),
     ...(interiorLed !== undefined ? { interiorLed } : {}),
     ...(bathOptions ? { bathOptions } : {}),
     ...(highLowStepMm !== undefined ? { highLowStepMm } : {}),

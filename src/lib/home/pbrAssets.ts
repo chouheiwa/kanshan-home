@@ -236,17 +236,18 @@ export function resolveSkyDomePalette(lighting?: LightingSettings): SkyDomePalet
   const mood = lighting?.mood ?? "daylight";
   const hour = typeof lighting?.hour === "number" && Number.isFinite(lighting.hour) ? lighting.hour : 10;
 
-  // Cinema night mood or late evening >= 19.5h -> deep architectural twilight
-  if (mood === "cinema" || hour >= 19.5) {
+  // Item #169 Night lights-on mode, Cinema night mood, or late evening >= 19.5h -> deep architectural twilight
+  if (lighting?.nightMode === true || mood === "cinema" || hour >= 19.5) {
+    const isNightLights = lighting?.nightMode === true;
     return {
-      zenithHex: "#172038",
-      horizonHex: "#2d3b59",
-      groundHex: "#1c2434",
+      zenithHex: isNightLights ? "#0f172a" : "#172038",
+      horizonHex: isNightLights ? "#1e293b" : "#2d3b59",
+      groundHex: isNightLights ? "#141c2b" : "#1c2434",
       sunHaloHex: "#f59e0b",
-      sunElevationNorm: 0.04,
+      sunElevationNorm: 0.03,
       sunAzimuthRad: Math.PI * 1.42,
-      backgroundHex: "#1f293d",
-      envIntensity: 0.24,
+      backgroundHex: isNightLights ? "#131c2e" : "#1f293d",
+      envIntensity: isNightLights ? 0.14 : 0.24,
       glassReflectivity: 0.92,
       phase: "twilight",
     };

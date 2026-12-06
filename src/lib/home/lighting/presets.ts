@@ -1,5 +1,6 @@
 // Stage 6: 5 C-end lighting mood presets, Kelvin-to-hex color math, elderly Lux boost, and settings validation.
 import type { Floorplan, Household, I18n } from "../types";
+import { sanitizeCustomLights } from "./customLights";
 import {
   LIGHTING_MOODS,
   SEASONS,
@@ -225,6 +226,19 @@ export function mergeLightingSettings(
 
   if (typeof p.elderlyBoost === "boolean") out.elderlyBoost = p.elderlyBoost;
   else if (p.elderlyBoost !== null && base.elderlyBoost !== undefined) out.elderlyBoost = base.elderlyBoost;
+
+  if (typeof p.nightMode === "boolean") out.nightMode = p.nightMode;
+  else if (p.nightMode !== null && base.nightMode !== undefined) out.nightMode = base.nightMode;
+
+  if (p.customLights === null) {
+    // explicitly cleared
+  } else if (Array.isArray(p.customLights)) {
+    const cleanLights = sanitizeCustomLights(p.customLights, fp);
+    if (cleanLights && cleanLights.length) out.customLights = cleanLights;
+  } else if (base.customLights?.length) {
+    const keptLights = sanitizeCustomLights(base.customLights, fp);
+    if (keptLights && keptLights.length) out.customLights = keptLights;
+  }
 
   const validRoomIds = fp ? new Set(fp.rooms.map((r) => r.id)) : null;
   if (p.roomOverrides === null) {

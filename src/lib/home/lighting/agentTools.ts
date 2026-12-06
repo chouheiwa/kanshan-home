@@ -9,9 +9,25 @@ import { normNorth } from "../north";
 import type { ChatArtifact, Design } from "../types";
 import { fmtRoomLen, unitsOf } from "../units";
 import { analyzeLighting } from "./illuminance";
+import {
+  addCustomLight,
+  buildLightingCutoutBom,
+  createCustomLight,
+  generateNoMainLightPlan,
+  generateWallWashArray,
+} from "./customLights";
 import { LIGHTING_PRESETS, defaultLightingSettings, mergeLightingSettings } from "./presets";
 import { runSunStudy } from "./sunPath";
-import { LIGHTING_MOODS, SEASONS, type LightingMood, type Season } from "./types";
+import {
+  CUSTOM_LIGHT_BEAM_ANGLES,
+  CUSTOM_LIGHT_KINDS,
+  LIGHTING_MOODS,
+  SEASONS,
+  type CustomLightBeamAngle,
+  type CustomLightKind,
+  type LightingMood,
+  type Season,
+} from "./types";
 
 export type LightingToolContext = {
   design: Design;
@@ -25,7 +41,12 @@ export type LightingToolResult = {
   artifact?: ChatArtifact;
 };
 
-export const LIGHTING_TOOL_NAMES = ["set_lighting_mood", "simulate_lighting", "sun_study"] as const;
+export const LIGHTING_TOOL_NAMES = [
+  "set_lighting_mood",
+  "simulate_lighting",
+  "sun_study",
+  "configure_room_lighting",
+] as const;
 export type LightingToolName = (typeof LIGHTING_TOOL_NAMES)[number];
 
 export function isLightingTool(name: string): name is LightingToolName {
@@ -83,6 +104,50 @@ export const LIGHTING_TOOL_DEFS: ToolDef[] = [
           season: { type: "string", enum: SEASONS, description: "equinox, summer (June solstice), or winter (Dec solstice)" },
           hour: { type: "number", description: "Local solar hour 6..20 (default current lighting hour or 15)" },
           north_deg: { type: "number", description: "Optional compass north angle (0–359° clockwise from top of plan) to preview" },
+        },
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "configure_room_lighting",
+      description:
+        "Configure architectural ceiling lighting for a room or the whole home: apply a one-click no-main-light plan (一键无主灯), generate an evenly spaced 300mm wall-wash IES spotlight array (2–5 spots), add a specific fixture (downlight/spotlight/linear/pendant/wall_sconce/yuba), or switch Day/Night lights-on atmosphere. Persists to design.lighting and returns the carpenter cutout aperture (55/75mm) & procurement BOM.",
+      parameters: {
+        type: "object",
+        properties: {
+          action: {
+            type: "string",
+            enum: ["no_main_light_plan", "wall_wash_array", "add_light", "clear_room"],
+            description: "Lighting layout operation to perform (default no_main_light_plan)",
+          },
+          room_id: {
+            type: "string",
+            description: "Target room_id from get_floorplan, or 'all' for whole-home no-main-light plan",
+          },
+          night_mode: {
+            type: "boolean",
+            description: "Optional Day natural light (false) vs Night lights-on IES wall-wash mode (true)",
+          },
+          count: {
+            type: "number",
+            description: "Number of wall-wash spotlights (2–5) when action='wall_wash_array'",
+          },
+          light_kind: {
+            type: "string",
+            enum: CUSTOM_LIGHT_KINDS,
+            description: "Fixture type when action='add_light'",
+          },
+          kelvin: {
+            type: "number",
+            description: "Color temperature in Kelvin (2700 / 3000 / 3500 / 4000 / 5000)",
+          },
+          beam_angle_deg: {
+            type: "number",
+            enum: CUSTOM_LIGHT_BEAM_ANGLES,
+            description: "Beam angle in degrees (15 / 24 / 36 / 60)",
+          },
         },
       },
     },
@@ -264,6 +329,117 @@ export function runLightingTool(
           fixture_count: r.fixtureCount,
           suggestions: r.suggestions.map((s) => s.en),
           explain: r.explain.en,
+        })),
+      },
+    };
+  }
+
+  if (name === "configure_room_lighting") {
+    const action = str("action") ?? "no_main_light_plan";
+    const roomIdArg = str("room_id");
+    const targetRoom =
+      roomIdArg && roomIdArg !== "all"
+        ? fp.rooms.find((r) => r.id === roomIdArg)
+        : fp.rooms.find((r) => r.kind === "living") ?? fp.rooms[0];
+
+    if (roomIdArg && roomIdArg !== "all" && !targetRoom) {
+      return { ok: false, summary: "unknown room", data: { error: `Unknown room_id ${roomIdArg}. Use get_floorplan.` } };
+    }
+    if (roomIdArg && roomIdArg !== "all" && ctx.scope?.length && !ctx.scope.includes(roomIdArg)) {
+      return {
+        ok: false,
+        summary: "outside selected rooms",
+        data: { error: `Room ${roomIdArg} is outside the selected rooms (${ctx.scope.join(", ")}).` },
+      };
+    }
+
+    const base = d.lighting ?? defaultLightingSettings(d.household);
+    let nextLights = [...(base.customLights ?? [])];
+    const kelvin = num("kelvin");
+    const beamRaw = num("beam_angle_deg");
+    const beamAngleDeg =
+      beamRaw !== undefined && (CUSTOM_LIGHT_BEAM_ANGLES as readonly number[]).includes(beamRaw)
+        ? (beamRaw as CustomLightBeamAngle)
+        : 24;
+
+    if (action === "clear_room") {
+      nextLights = roomIdArg === "all" ? [] : nextLights.filter((l) => l.roomId !== targetRoom?.id);
+    } else if (action === "wall_wash_array" && targetRoom) {
+      const cnt = Math.max(2, Math.min(5, Math.round(num("count") ?? 3))) as 2 | 3 | 4 | 5;
+      const spots = generateWallWashArray(fp, targetRoom.id, cnt, {
+        kelvin: kelvin ?? 3000,
+        beamAngleDeg,
+      });
+      nextLights = [
+        ...nextLights.filter((l) => !(l.roomId === targetRoom.id && l.kind === "spotlight")),
+        ...spots,
+      ];
+    } else if (action === "add_light" && targetRoom) {
+      const kindArg = str("light_kind");
+      const kind: CustomLightKind = CUSTOM_LIGHT_KINDS.includes(kindArg as CustomLightKind)
+        ? (kindArg as CustomLightKind)
+        : "spotlight";
+      const xs = targetRoom.polygon.map((p) => p.x);
+      const zs = targetRoom.polygon.map((p) => p.z);
+      const cx = (Math.min(...xs) + Math.max(...xs)) / 2;
+      const cz = (Math.min(...zs) + Math.max(...zs)) / 2;
+      const created = createCustomLight(kind, targetRoom.id, { x: cx, z: cz }, {
+        ...(kelvin !== undefined ? { kelvin } : {}),
+        beamAngleDeg,
+      });
+      nextLights = addCustomLight(nextLights, created);
+    } else {
+      // no_main_light_plan
+      const scopeId = roomIdArg === "all" || !roomIdArg ? "all" : targetRoom!.id;
+      const generated = generateNoMainLightPlan(fp, scopeId, {
+        ...(kelvin !== undefined ? { kelvin } : {}),
+      });
+      nextLights =
+        scopeId === "all"
+          ? generated
+          : [...nextLights.filter((l) => l.roomId !== scopeId), ...generated];
+    }
+
+    const nightMode = bool("night_mode") ?? base.nightMode ?? true;
+    const next = mergeLightingSettings(
+      base,
+      {
+        nightMode,
+        ...(nightMode && base.mood === "daylight" ? { mood: "warm_home", hour: 20 } : {}),
+        customLights: nextLights,
+      },
+      fp,
+    );
+    d.lighting = next;
+    const cutoutBom = buildLightingCutoutBom(next.customLights, fp);
+
+    return {
+      ok: true,
+      summary: `${cutoutBom.totalFixtures} fixtures (${cutoutBom.totalCutoutHoles} cutouts · ¥${cutoutBom.estimatedTotalCny}) · ${next.nightMode ? "Night ON" : "Day"}`,
+      artifact: chatArtifact(d, "lighting"),
+      data: {
+        night_mode: Boolean(next.nightMode),
+        total_fixtures: cutoutBom.totalFixtures,
+        total_cutout_holes: cutoutBom.totalCutoutHoles,
+        total_linear_meters: cutoutBom.totalLinearMeters,
+        total_watts: cutoutBom.totalWatts,
+        estimated_total_cny: cutoutBom.estimatedTotalCny,
+        cutout_items: cutoutBom.items.map((it) => ({
+          kind: it.kind,
+          label: it.label["zh-Hans"],
+          cutout: it.cutoutLabel["zh-Hans"],
+          kelvin: it.kelvin,
+          beam_angle_deg: it.beamAngleDeg,
+          cri: it.cri,
+          qty: it.qty,
+          subtotal_cny: it.subtotalCny,
+        })),
+        by_room: cutoutBom.byRoom.map((r) => ({
+          room_id: r.roomId,
+          room_name: r.roomName["zh-Hans"],
+          count: r.count,
+          cutout_summary: r.cutoutSummary,
+          watts: r.watts,
         })),
       },
     };

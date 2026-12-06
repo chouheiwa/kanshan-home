@@ -8,6 +8,7 @@ export * from "./types";
 export * from "./presets";
 export * from "./geometry";
 export * from "./advanced"; // Stage 11
+export * from "../cabinetCustom"; // Item #169
 export * from "./optimizer";
 export * from "./costing";
 export * from "./export";
@@ -47,9 +48,14 @@ export function buildCabinetBom(settings: CabinetSettings, marketCode = "SG"): C
     "corner_hinge_165",
     "door_straightener",
     "drawer_slide_pair",
+    "trouser_rack",
     "corner_carousel",
     "sliding_track_set",
+    "alu_glass_m2",
+    "gola_profile_m",
+    "push_opener",
     "sensor_led_strip",
+    "led_driver",
     "hanging_rod",
     "handle",
     "shelf_pin",

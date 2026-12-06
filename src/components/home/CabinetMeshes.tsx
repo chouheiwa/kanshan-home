@@ -14,11 +14,73 @@ import { roomInterior } from "@/lib/home/geometry";
 import type { PlacementArrivalSpec } from "@/lib/home/placementChoreography";
 import type { Floorplan } from "@/lib/home/types";
 
+// Module-level cached procedural vertical-rib fluted glass CanvasTexture (长虹玻璃竖向波纹肌理)
+let flutedGlassTex: THREE.CanvasTexture | null = null;
+function getFlutedGlassTexture(): THREE.CanvasTexture | null {
+  if (typeof document === "undefined") return null;
+  if (flutedGlassTex) return flutedGlassTex;
+  const W = 128;
+  const H = 64;
+  const canvas = document.createElement("canvas");
+  canvas.width = W;
+  canvas.height = H;
+  const ctx = canvas.getContext("2d");
+  if (!ctx) return null;
+  const ribs = 14;
+  const ribW = W / ribs;
+  for (let i = 0; i < ribs; i++) {
+    const x0 = i * ribW;
+    const grad = ctx.createLinearGradient(x0, 0, x0 + ribW, 0);
+    grad.addColorStop(0, "rgba(110, 134, 152, 0.94)");
+    grad.addColorStop(0.24, "rgba(245, 250, 254, 1.0)");
+    grad.addColorStop(0.52, "rgba(196, 214, 226, 0.86)");
+    grad.addColorStop(0.82, "rgba(96, 120, 138, 0.96)");
+    grad.addColorStop(1, "rgba(110, 134, 152, 0.94)");
+    ctx.fillStyle = grad;
+    ctx.fillRect(x0, 0, ribW + 0.5, H);
+  }
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(2.5, 1);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.needsUpdate = true;
+  flutedGlassTex = tex;
+  return tex;
+}
+
+// Soft vertical warm glow texture emitted downward from interior 3000K cabinet LED strips
+let cabLedWashTex: THREE.CanvasTexture | null = null;
+function getCabinetLedWashTexture(): THREE.CanvasTexture | null {
+  if (typeof document === "undefined") return null;
+  if (cabLedWashTex) return cabLedWashTex;
+  const W = 64;
+  const H = 128;
+  const canvas = document.createElement("canvas");
+  canvas.width = W;
+  canvas.height = H;
+  const ctx = canvas.getContext("2d");
+  if (!ctx) return null;
+  const grad = ctx.createLinearGradient(0, 0, 0, H);
+  grad.addColorStop(0, "rgba(255, 222, 148, 0.78)");
+  grad.addColorStop(0.32, "rgba(255, 204, 112, 0.36)");
+  grad.addColorStop(0.75, "rgba(255, 196, 98, 0.08)");
+  grad.addColorStop(1, "rgba(255, 196, 98, 0)");
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, W, H);
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.needsUpdate = true;
+  cabLedWashTex = tex;
+  return tex;
+}
+
 type AnimatedCabinetBoxProps = {
   box: BoxMesh3D;
   targetOpenRatio: number;
   highlighted?: boolean;
   isFlutedGlass?: boolean;
+  nightMode?: boolean;
 };
 
 const AnimatedCabinetBox = memo(function AnimatedCabinetBox({
@@ -26,6 +88,7 @@ const AnimatedCabinetBox = memo(function AnimatedCabinetBox({
   targetOpenRatio,
   highlighted,
   isFlutedGlass,
+  nightMode = false,
 }: AnimatedCabinetBoxProps) {
   const animGroupRef = useRef<THREE.Group>(null);
   const ratioRef = useRef(0);
@@ -58,16 +121,23 @@ const AnimatedCabinetBox = memo(function AnimatedCabinetBox({
   const isGlass = box.materialGroup === "glass";
   const isDoor = box.materialGroup === "door";
   const isLed = box.materialGroup === "led";
+  const isGola = box.role === "gola_profile";
+  const useFlutedTex = isGlass && (box.surfaceCraft === "fluted_glass" || isFlutedGlass);
+  const flutedTex = useMemo(() => (useFlutedTex ? getFlutedGlassTexture() : null), [useFlutedTex]);
+  const ledWashTex = useMemo(() => (isLed ? getCabinetLedWashTexture() : null), [isLed]);
 
   const renderMaterial = () => (
     <meshStandardMaterial
       color={box.color}
-      roughness={isLed ? 0.2 : isMetal ? 0.32 : isGlass ? 0.16 : isDoor ? 0.48 : 0.72}
-      metalness={isLed ? 0 : isMetal ? 0.82 : isGlass ? 0.1 : 0.02}
+      map={flutedTex ?? undefined}
+      roughness={isLed ? 0.15 : isGola ? 0.22 : isMetal ? 0.3 : isGlass ? (useFlutedTex ? 0.2 : 0.14) : isDoor ? 0.46 : 0.72}
+      metalness={isLed ? 0 : isGola ? 0.88 : isMetal ? 0.82 : isGlass ? 0.18 : 0.02}
       transparent={isGlass}
-      opacity={isGlass ? (isFlutedGlass ? 0.58 : 0.42) : 1}
-      emissive={isLed ? "#FDE047" : highlighted ? "#2563EB" : "#000000"}
-      emissiveIntensity={isLed ? 1.55 : highlighted ? 0.18 : 0}
+      opacity={isGlass ? (useFlutedTex ? 0.64 : 0.44) : 1}
+      depthWrite={!isGlass}
+      emissive={isLed ? (nightMode ? "#ffc966" : "#fde047") : highlighted ? "#2563EB" : "#000000"}
+      emissiveIntensity={isLed ? (nightMode ? 2.8 : 1.75) : highlighted ? 0.18 : 0}
+      toneMapped={!isLed}
     />
   );
 
@@ -97,12 +167,29 @@ const AnimatedCabinetBox = memo(function AnimatedCabinetBox({
     );
   }
 
-  // Static carcass / shelf / rod / LED strip
+  // Static carcass / shelf / rod / LED strip (LED strips cast a warm downward interior wash)
   return (
-    <mesh position={[box.cx, box.cy, box.cz]} castShadow={!isGlass && !isLed} receiveShadow>
-      <boxGeometry args={[box.sx, box.sy, box.sz]} />
-      {renderMaterial()}
-    </mesh>
+    <group>
+      <mesh position={[box.cx, box.cy, box.cz]} castShadow={!isGlass && !isLed} receiveShadow>
+        <boxGeometry args={[box.sx, box.sy, box.sz]} />
+        {renderMaterial()}
+      </mesh>
+      {isLed && ledWashTex && (
+        <mesh position={[box.cx, box.cy - 0.18, box.cz - 0.04]} raycast={() => null}>
+          <planeGeometry args={[Math.max(0.18, box.sx * 1.04), 0.36]} />
+          <meshBasicMaterial
+            map={ledWashTex}
+            color="#ffd480"
+            transparent
+            opacity={nightMode ? 0.85 : 0.48}
+            blending={THREE.AdditiveBlending}
+            depthWrite={false}
+            side={THREE.DoubleSide}
+            toneMapped={false}
+          />
+        </mesh>
+      )}
+    </group>
   );
 });
 
@@ -111,6 +198,7 @@ type CabinetUnitProps = {
   floorplan?: Floorplan;
   highlighted?: boolean;
   targetOpenRatio: number;
+  nightMode?: boolean;
   arrival?: PlacementArrivalSpec;
   settleSeq?: number;
 };
@@ -662,6 +750,7 @@ const CabinetMeshUnit = memo(function CabinetMeshUnit({
   floorplan,
   highlighted,
   targetOpenRatio,
+  nightMode = false,
   arrival,
   settleSeq = 0,
 }: CabinetUnitProps) {
@@ -779,6 +868,7 @@ const CabinetMeshUnit = memo(function CabinetMeshUnit({
             targetOpenRatio={targetOpenRatio}
             highlighted={highlighted}
             isFlutedGlass={isFlutedGlass}
+            nightMode={nightMode}
           />
         ))}
         {spec.kind === "kitchen_base" && <KitchenBaseFixtures spec={spec} />}
@@ -809,6 +899,8 @@ export type CabinetMeshesProps = {
   // Stage 11: Interactive 3D door & drawer open/close animation
   doorsOpen?: boolean;
   doorOpenRatio?: number;
+  /** Item #169: Night mode boosts interior 3000K cabinet sensor LEDs. */
+  nightMode?: boolean;
   arrivalMap?: ReadonlyMap<string, PlacementArrivalSpec>;
   settleSeq?: number;
 };
@@ -823,6 +915,7 @@ export const CabinetMeshes = memo(function CabinetMeshes({
   highlightId,
   doorsOpen = false,
   doorOpenRatio,
+  nightMode = false,
   arrivalMap,
   settleSeq = 0,
 }: CabinetMeshesProps) {
@@ -843,6 +936,7 @@ export const CabinetMeshes = memo(function CabinetMeshes({
           floorplan={floorplan}
           highlighted={highlightId === spec.id}
           targetOpenRatio={targetRatio}
+          nightMode={nightMode}
           arrival={arrivalMap?.get(spec.id)}
           settleSeq={settleSeq}
         />

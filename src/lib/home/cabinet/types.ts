@@ -31,6 +31,7 @@ export const DOOR_STYLES = [
   "flat_matte",
   "pet_skin",
   "shaker",
+  "louver",
   "glass_alu",
   "sliding",
   "open",
@@ -151,6 +152,10 @@ export type CabinetSpec = {
   };
   /** Item #161: Optional kitchen high-low countertop step height in mm (e.g. 80–100mm). */
   highLowStepMm?: number;
+  /** Item #169: Interactive free-grid recursive interior divisions (horizontal shelves, vertical sub-dividers, drawers, trouser racks, per-cell LEDs). */
+  customGrid?: import("../cabinetCustom").CabinetGridNode;
+  /** Item #169: Handle / handleless craft (bevel_45 / push_open / gola_profile / classic_handle). */
+  handleCraft?: import("../cabinetCustom").HandleCraft;
 };
 
 /** Persisted per-design custom cabinet configuration (stored on Design.cabinets). */
@@ -224,7 +229,13 @@ export type HardwareKind =
   | "door_straightener"
   | "corner_carousel"
   | "corner_hinge_165"
-  | "sensor_led_strip";
+  | "sensor_led_strip"
+  // Item #169: Free-grid & handleless/glass door craft hardware
+  | "trouser_rack"
+  | "push_opener"
+  | "gola_profile_m"
+  | "led_driver"
+  | "alu_glass_m2";
 
 export type HardwareItem = {
   kind: HardwareKind;
@@ -239,7 +250,7 @@ export type HardwareItem = {
 /** Axis-aligned box mesh primitive in cabinet-local metres (origin at bottom-center; front faces +Z). */
 export type BoxMesh3D = {
   id: string;
-  role: PanelRole | "rod" | "handle";
+  role: PanelRole | "rod" | "handle" | "door_frame" | "louver_slat" | "gola_profile" | "trouser_rack";
   cx: number;
   cy: number;
   cz: number;
@@ -248,6 +259,8 @@ export type BoxMesh3D = {
   sz: number;
   color: string;
   materialGroup: MaterialGroup | "metal" | "glass" | "led";
+  /** Optional door surface craft tag for procedural 3D textures (e.g., fluted glass vertical ribs). */
+  surfaceCraft?: "flat" | "shaker" | "louver" | "fluted_glass";
   // Stage 11: optional interactive 3D door/drawer open-close animation metadata
   anim?: {
     kind: "hinged_door" | "sliding_door" | "drawer";

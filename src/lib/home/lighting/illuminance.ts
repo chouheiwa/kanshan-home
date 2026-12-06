@@ -4,6 +4,7 @@ import { WALL_H, roomInterior } from "../geometry";
 import { pointInPolygon } from "../layout";
 import type { ElectricalPlan } from "../electric/plan";
 import type { CatalogItem, Finishes, Floorplan, Household, I18n, Placement, Pt, Room, Units } from "../types";
+import { CUSTOM_LIGHT_CATALOG } from "./customLights";
 import {
   ELDERLY_LUX_BOOST,
   LIGHTING_PRESETS,
@@ -299,11 +300,31 @@ export function analyzeLighting(input: SimulateLightingInput): LightingAnalysis 
     const targetMinLux = Math.round(baseTarget[0] * boost);
     const targetMaxLux = Math.round(baseTarget[1] * boost);
 
-    // 1. Collect base fixtures from ElectricalPlan (if available) or sensible room defaults
+    // 1. Collect base fixtures: prefer user-placed custom ceiling lights in this room if present,
+    // otherwise fall back to ElectricalPlan points or sensible room defaults.
+    const roomCustomLights = (settings.customLights ?? []).filter(
+      (l) => l.roomId === room.id && l.enabled !== false,
+    );
     const elecLights = (elecPlan?.points ?? []).filter(
       (pt) => pt.roomId === room.id && (pt.device === "light" || pt.device === "mirror"),
     );
-    const rawFixtures: FixturePoint[] = elecLights.length
+    const rawFixtures: FixturePoint[] = roomCustomLights.length
+      ? roomCustomLights.map((cl) => {
+          const entry = CUSTOM_LIGHT_CATALOG[cl.kind];
+          return {
+            id: cl.id,
+            roomId: cl.roomId,
+            x: cl.x,
+            z: cl.z,
+            h: cl.kind === "wall_sconce" ? 1.65 : cl.kind === "pendant" ? Math.max(1.85, ceilingH - 0.68) : ceilingH,
+            watts: cl.watts,
+            lumens: Math.round(cl.watts * entry.efficacyLmPerW),
+            kelvin: cl.kelvin,
+            role: cl.group === "wall_wash" || cl.group === "ambient" ? "accent" : "ambient",
+            source: "override_extra" as const,
+          };
+        })
+      : elecLights.length
       ? elecLights.map((pt) => electricalPointToFixture(pt, room, roomKelvin))
       : defaultRoomFixtures(room, ceilingH, roomKelvin);
 

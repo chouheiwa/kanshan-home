@@ -5,6 +5,18 @@ import { chatArtifact } from "../conversation";
 import { designFloorplan } from "../floorplan";
 import type { ChatArtifact, Design } from "../types";
 import { fmtDims, unitsOf } from "../units";
+import {
+  FEATURED_DOOR_CRAFTS,
+  HANDLE_CRAFTS,
+  initCabinetGrid,
+  listGridLeafCells,
+  setGridCellContent,
+  splitGridCellHorizontal,
+  splitGridCellVertical,
+  summarizeCabinetCraftBom,
+  toggleGridCellLed,
+  type HandleCraft,
+} from "../cabinetCustom";
 import { buildCabinetBom } from "./index";
 import {
   BOARD_FORMATS,
@@ -37,7 +49,12 @@ export type CabinetToolResult = {
   artifact?: ChatArtifact;
 };
 
-export const CABINET_TOOL_NAMES = ["add_cabinet", "auto_cabinets", "get_cabinet_bom"] as const;
+export const CABINET_TOOL_NAMES = [
+  "add_cabinet",
+  "auto_cabinets",
+  "get_cabinet_bom",
+  "customize_cabinet_interior",
+] as const;
 export type CabinetToolName = (typeof CABINET_TOOL_NAMES)[number];
 
 export function isCabinetTool(name: string): name is CabinetToolName {
@@ -93,6 +110,28 @@ export const CABINET_TOOL_DEFS: ToolDef[] = [
       description:
         "Compute and return the current custom cabinets' panel cutlist, 2D sheet utilization, edge-banding metres, hardware BOM, flat-pack CBM/weight, anti-pitfall alerts, and transparent projection vs expanded vs GBA/Foshan factory-direct cost comparison.",
       parameters: { type: "object", properties: {} },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "customize_cabinet_interior",
+      description:
+        "Customize a cabinet's interactive free-grid interior (split horizontal shelf, split vertical divider, add 2/3 drawers, add hanging rod, add pull-out trouser rack, enable 3000K cell sensor LED strips), door panel style (flat / shaker / louver / fluted_glass), and handleless craft (bevel_45 / push_open / gola_profile / classic_handle), then recalculate the Foshan factory cutlist BOM & pricing.",
+      parameters: {
+        type: "object",
+        properties: {
+          cabinet_id: { type: "string", description: "Optional existing cabinet_id; if omitted, matches room_id or first wardrobe/cabinet" },
+          room_id: { type: "string", description: "Optional room_id (if no cabinet exists in that room, creates a master wardrobe automatically)" },
+          door_style: { type: "string", enum: FEATURED_DOOR_CRAFTS, description: "Door panel craft: flat, shaker, louver, or fluted_glass" },
+          handle_craft: { type: "string", enum: HANDLE_CRAFTS, description: "Handle craft: bevel_45, push_open, gola_profile, or classic_handle" },
+          split_horizontal: { type: "boolean", description: "Split the first suitable cell horizontally with an extra shelf" },
+          split_vertical: { type: "boolean", description: "Split a cell vertically with an extra divider" },
+          add_drawers: { type: "number", enum: [2, 3], description: "Convert a cell into a 2-drawer or 3-drawer stack" },
+          add_trouser_rack: { type: "boolean", description: "Add a pull-out aluminium trouser rack to a cell" },
+          enable_led: { type: "boolean", description: "Add recessed 3000K motion-sensor LED strips inside grid cells" },
+        },
+      },
     },
   },
 ];
@@ -275,6 +314,130 @@ export function runCabinetTool(
         showroom_expanded_local: bom.cost.expandedQuoteLocal,
         local_retail_range_local: [bom.cost.localRetailLowLocal, bom.cost.localRetailHighLocal],
         flat_pack_cbm: bom.flatPackCbm,
+      },
+    };
+  }
+
+  if (name === "customize_cabinet_interior") {
+    const existing: CabinetSettings = d.cabinets ?? {
+      items: [],
+      boardFormatId: "std_1220x2440",
+      kerfMm: 3,
+      minOffcutMm: 150,
+    };
+    const cabIdArg = str("cabinet_id");
+    const roomIdArg = str("room_id");
+    if (roomIdArg && fp && !fp.rooms.some((r) => r.id === roomIdArg)) {
+      return { ok: false, summary: "unknown room", data: { error: `Unknown room_id ${roomIdArg}. Use get_floorplan.` } };
+    }
+
+    let idx = cabIdArg ? existing.items.findIndex((c) => c.id === cabIdArg) : -1;
+    if (idx < 0 && roomIdArg) {
+      idx = existing.items.findIndex((c) => c.roomId === roomIdArg);
+    }
+    if (idx < 0) {
+      idx = existing.items.findIndex((c) => c.kind === "wardrobe");
+    }
+    if (idx < 0 && existing.items.length > 0) {
+      idx = 0;
+    }
+
+    let targetSpec = idx >= 0 ? structuredClone(existing.items[idx]) : null;
+    if (!targetSpec) {
+      const targetRoom =
+        (roomIdArg ? fp?.rooms.find((r) => r.id === roomIdArg) : undefined) ??
+        fp?.rooms.find((r) => r.kind === "bedroom") ??
+        fp?.rooms[0];
+      targetSpec = createCabinetFromPreset("wardrobe_master_2400", {
+        id: cabIdArg || `cab-${existing.items.length + 1}`,
+        ...(targetRoom ? { roomId: targetRoom.id } : {}),
+      });
+      if (fp && targetRoom) {
+        const placed = placeCabinetOnBestWall(targetRoom, fp, {
+          kind: targetSpec.kind,
+          depthMm: targetSpec.depthMm,
+          maxWidthMm: targetSpec.widthMm,
+          placements: d.placements,
+          existingCabinets: existing.items,
+        });
+        if (placed) {
+          targetSpec.worldPos = placed.worldPos;
+          targetSpec.widthMm = placed.widthMm;
+        }
+      }
+    }
+
+    // Apply door style & handle craft
+    const doorArg = str("door_style");
+    if (doorArg && DOOR_STYLES.includes(doorArg as (typeof DOOR_STYLES)[number])) {
+      targetSpec.doorStyle = doorArg as (typeof DOOR_STYLES)[number];
+    }
+    const handleArg = str("handle_craft");
+    if (handleArg && HANDLE_CRAFTS.includes(handleArg as HandleCraft)) {
+      targetSpec.handleCraft = handleArg as HandleCraft;
+    }
+
+    // Apply free-grid interior mutations
+    let grid = targetSpec.customGrid ? structuredClone(targetSpec.customGrid) : initCabinetGrid(targetSpec);
+    if (args.split_horizontal === true) {
+      const leaves = listGridLeafCells(grid);
+      const pick = leaves.find((l) => l.content !== "drawers") ?? leaves[0];
+      if (pick) grid = splitGridCellHorizontal(grid, pick.id);
+    }
+    if (args.split_vertical === true) {
+      const leaves = listGridLeafCells(grid);
+      const pick = leaves[0];
+      if (pick) grid = splitGridCellVertical(grid, pick.id);
+    }
+    const drawerArg = num("add_drawers");
+    if (drawerArg === 2 || drawerArg === 3) {
+      const leaves = listGridLeafCells(grid);
+      const pick = leaves.find((l) => l.content !== "drawers") ?? leaves[leaves.length - 1];
+      if (pick) grid = setGridCellContent(grid, pick.id, "drawers", { drawerCount: drawerArg });
+    }
+    if (args.add_trouser_rack === true) {
+      const leaves = listGridLeafCells(grid);
+      const pick = leaves.find((l) => l.content !== "drawers" && l.content !== "trouser_rack") ?? leaves[0];
+      if (pick) grid = setGridCellContent(grid, pick.id, "trouser_rack");
+    }
+    if (args.enable_led === true) {
+      const leaves = listGridLeafCells(grid);
+      for (const l of leaves.slice(0, 3)) {
+        grid = toggleGridCellLed(grid, l.id, true);
+      }
+      targetSpec.interiorLed = true;
+    }
+    targetSpec.customGrid = grid;
+
+    const nextItems =
+      idx >= 0
+        ? existing.items.map((it, i) => (i === idx ? targetSpec! : it))
+        : [...existing.items, targetSpec];
+    const merged = mergeCabinetSettings(existing, { ...existing, items: nextItems }, fp ?? undefined);
+    d.cabinets = merged;
+    const bom = buildCabinetBom(merged, d.market);
+    const craft = summarizeCabinetCraftBom(bom);
+
+    return {
+      ok: true,
+      summary: `${targetSpec.doorStyle}/${targetSpec.handleCraft ?? "classic_handle"} · ${craft.totalSheets} sheets · ¥${craft.factoryDirectCny}`,
+      artifact: chatArtifact(d, "cabinets"),
+      data: {
+        cabinet_id: targetSpec.id,
+        door_style: targetSpec.doorStyle,
+        handle_craft: targetSpec.handleCraft ?? "classic_handle",
+        grid_cells: listGridLeafCells(grid).length,
+        total_sheets: craft.totalSheets,
+        expanded_area_m2: craft.expandedAreaM2,
+        factory_direct_cny: craft.factoryDirectCny,
+        drawers_qty: craft.drawersQty,
+        trouser_racks_qty: craft.trouserRacksQty,
+        push_openers_qty: craft.pushOpenersQty,
+        gola_meters: craft.golaMeters,
+        led_meters: craft.ledMeters,
+        led_drivers_qty: craft.ledDriversQty,
+        alu_glass_m2: craft.aluGlassM2,
+        craft_delta_cny: craft.craftDeltaCny,
       },
     };
   }

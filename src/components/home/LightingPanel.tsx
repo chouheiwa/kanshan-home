@@ -3,19 +3,40 @@
 // Stage 6: C-end Lighting Simulation & Year-Round Sun Study panel.
 // 5 one-click lighting mood cards, season + time-of-day sun-study slider, interactive 2D SVG Lux heatmap & sunlight
 // penetration preview, per-room Lux health cards with pass/dim/glare badges & west-sun alerts, 4 languages + metric/imperial.
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { tr } from "@/lib/home/electric/labels";
 import { electricalPlan } from "@/lib/home/electric/plan";
 import { roomInterior, wallSegments } from "@/lib/home/geometry";
 import {
   CARDINAL_LABEL,
+  CUSTOM_LIGHT_BEAM_ANGLES,
+  CUSTOM_LIGHT_CATALOG,
+  CUSTOM_LIGHT_CUTOUTS,
+  CUSTOM_LIGHT_GROUPS,
+  CUSTOM_LIGHT_KELVINS,
+  CUSTOM_LIGHT_KINDS,
+  CUTOUT_LABEL,
   LIGHTING_PRESET_LIST,
   LIGHTING_PRESETS,
+  LIGHT_GROUP_LABEL,
   SEASONS,
   SEASON_LABEL,
+  addCustomLight,
   analyzeLighting,
+  buildLightingCutoutBom,
+  buildLightingCutoutHandoverHtml,
+  createCustomLight,
   defaultLightingSettings,
+  generateNoMainLightPlan,
+  generateWallWashArray,
   kelvinToHex,
+  removeCustomLight,
+  updateCustomLight,
+  type CustomLightBeamAngle,
+  type CustomLightCutout,
+  type CustomLightFixture,
+  type CustomLightGroup,
+  type CustomLightKind,
   type LightingMood,
   type LightingSettings,
   type RoomIlluminanceReport,
@@ -73,6 +94,22 @@ const L = {
   legendBright: tr("Bright / Glare", "高亮 / 眩光", "高亮 / 眩光", "高照度・グレア"),
   legendSunPatch: tr("Direct sun patch", "阳光光斑", "陽光光斑", "直射日照エリア"),
   kelvinWarn: tr("Color temp mismatch", "色温不一致", "色溫不一致", "色温度差あり"),
+  // Item #169: Free Ceiling Lighting Editor + Day/Night IES Wall-Wash + Cutout Sheet
+  dayNatural: tr("Daylight Natural", "白天自然光", "白天自然光", "昼間自然光"),
+  nightLights: tr("Night Lights On", "夜间开灯氛围", "夜間開燈氛圍", "夜間点灯モード"),
+  freeLightMode: tr("Free 3D Placement", "3D 自由布灯", "3D 自由佈燈", "3D自由配置"),
+  editorTitle: tr("Ceiling Free Lighting & IES Wall-Wash", "天花板自由布灯 & 昼夜 IES 洗墙光斑", "天花板自由佈燈 & 晝夜 IES 洗牆光斑", "天井自由照明＆IES壁面ウォッシュ"),
+  noMainLightBtn: tr("One-Click No-Main-Light", "一键无主灯方案", "一鍵無主燈方案", "ワンクリック無主灯プラン"),
+  wallWashArray: tr("Wall-Wash Array (300mm off wall)", "沿墙等距洗墙射灯阵列（离墙300mm）", "沿牆等距洗牆射燈陣列（離牆300mm）", "壁面等間隔スポット配列（壁300mm）"),
+  allRooms: tr("Whole home", "全屋空间", "全屋空間", "家全体"),
+  clearRoomLights: tr("Clear room", "清空当前房", "清空當前房", "この部屋をクリア"),
+  cutoutTitle: tr("Fixture Cutout Aperture (55/75mm) & Procurement Sheet", "《灯具开孔径 (55/75mm) 与采购清单》", "《燈具開孔徑 (55/75mm) 與採購清單》", "照明器具・埋込穴径（55/75mm）調達リスト"),
+  exportCutout: tr("Export / Print Carpenter Cutout Sheet", "导出 / 打印木工开孔交底单", "匯出 / 列印木工開孔交底單", "大工用開口図リストを出力・印刷"),
+  selectedLight: tr("Selected Fixture", "当前选中灯具参数", "當前選中燈具參數", "選択中の照明器具"),
+  beamAngle: tr("Beam angle", "光束角", "光束角", "配光角"),
+  cutoutSpec: tr("Cutout", "开孔规格", "開孔規格", "埋込穴"),
+  switchGroup: tr("Switch group", "开关分组", "開關分組", "スイッチ回路"),
+  deleteLight: tr("Remove light", "删除该灯", "刪除該燈", "削除"),
 };
 
 type LayerMode = "both" | "lux" | "sun";
@@ -86,6 +123,14 @@ type Props = {
   onSave: (lighting: LightingSettings) => Promise<boolean>;
   onOpenNorth?: () => void;
   onPreview?: (lighting: LightingSettings) => void;
+  /** Item #169: Synced 3D light selection & free-placement state with Studio/Scene3D. */
+  externalLighting?: LightingSettings | null;
+  selectedLightId?: string | null;
+  onSelectLight?: (id: string | null) => void;
+  freePlaceActive?: boolean;
+  onToggleFreePlace?: (active: boolean) => void;
+  activePlaceKind?: CustomLightKind;
+  onActivePlaceKindChange?: (kind: CustomLightKind) => void;
 };
 
 function fmtHour(h: number): string {
@@ -108,6 +153,9 @@ function LightingPlanSvg({
   layer,
   selectedRoomId,
   onSelectRoom,
+  customLights,
+  selectedLightId,
+  onSelectLight,
   lang,
 }: {
   fp: Floorplan;
@@ -115,6 +163,9 @@ function LightingPlanSvg({
   layer: LayerMode;
   selectedRoomId: string | null;
   onSelectRoom: (id: string) => void;
+  customLights: CustomLightFixture[];
+  selectedLightId?: string | null;
+  onSelectLight?: (id: string | null) => void;
   lang: Lang;
 }) {
   const pad = 1.1;
@@ -230,21 +281,75 @@ function LightingPlanSvg({
         );
       })}
 
-      {/* Fixture dots */}
-      {analysis.rooms.flatMap((room) =>
-        room.fixtures.map((f) => (
-          <g key={f.id} pointerEvents="none">
-            <circle
-              cx={f.x}
-              cy={f.z}
-              r={f.source === "override_extra" ? 0.13 : 0.16}
-              fill={kelvinToHex(f.kelvin)}
-              stroke="#4b4034"
-              strokeWidth={0.035}
-            />
-          </g>
-        )),
-      )}
+      {/* Fixture dots (custom lights clickable with distinct architectural symbols; fallback to analysis dots) */}
+      {customLights.length > 0
+        ? customLights.map((l) => {
+            const isSel = l.id === selectedLightId;
+            const fill = l.enabled === false ? "#94a3b8" : kelvinToHex(l.kelvin);
+            const rot = l.rotDeg ?? 0;
+            return (
+              <g
+                key={l.id}
+                style={{ cursor: "pointer" }}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onSelectRoom(l.roomId);
+                  onSelectLight?.(l.id);
+                }}
+              >
+                {l.kind === "linear" ? (
+                  <g transform={`translate(${l.x} ${l.z}) rotate(${rot})`}>
+                    <rect
+                      x={-((l.lengthM ?? 1.6) / 2)}
+                      y={-0.06}
+                      width={l.lengthM ?? 1.6}
+                      height={0.12}
+                      rx={0.04}
+                      fill={fill}
+                      stroke={isSel ? "#2563EB" : "#1e293b"}
+                      strokeWidth={isSel ? 0.06 : 0.03}
+                    />
+                  </g>
+                ) : l.kind === "yuba" ? (
+                  <g transform={`translate(${l.x} ${l.z}) rotate(${rot})`}>
+                    <rect
+                      x={-0.28}
+                      y={-0.14}
+                      width={0.56}
+                      height={0.28}
+                      rx={0.04}
+                      fill={fill}
+                      stroke={isSel ? "#2563EB" : "#334155"}
+                      strokeWidth={isSel ? 0.06 : 0.035}
+                    />
+                  </g>
+                ) : (
+                  <circle
+                    cx={l.x}
+                    cy={l.z}
+                    r={l.kind === "pendant" ? 0.2 : l.kind === "spotlight" ? 0.14 : 0.15}
+                    fill={fill}
+                    stroke={isSel ? "#2563EB" : l.kind === "spotlight" ? "#b45309" : "#334155"}
+                    strokeWidth={isSel ? 0.065 : 0.038}
+                  />
+                )}
+              </g>
+            );
+          })
+        : analysis.rooms.flatMap((room) =>
+            room.fixtures.map((f) => (
+              <g key={f.id} pointerEvents="none">
+                <circle
+                  cx={f.x}
+                  cy={f.z}
+                  r={f.source === "override_extra" ? 0.13 : 0.16}
+                  fill={kelvinToHex(f.kelvin)}
+                  stroke="#4b4034"
+                  strokeWidth={0.035}
+                />
+              </g>
+            )),
+          )}
 
       {/* Room labels + live Lux */}
       {fp.rooms.map((room) => {
@@ -312,21 +417,67 @@ function LightingPlanSvg({
   );
 }
 
-export function LightingPanel({ fp, design, catalog, lang, locked, onSave, onOpenNorth, onPreview }: Props) {
+export function LightingPanel({
+  fp,
+  design,
+  catalog,
+  lang,
+  locked,
+  onSave,
+  onOpenNorth,
+  onPreview,
+  externalLighting,
+  selectedLightId: controlledLightId,
+  onSelectLight,
+  freePlaceActive = false,
+  onToggleFreePlace,
+  activePlaceKind: controlledPlaceKind,
+  onActivePlaceKindChange,
+}: Props) {
   const initialSettings = useMemo(
-    () => design.lighting ?? defaultLightingSettings(design.household),
-    [design.lighting, design.household],
+    () => externalLighting ?? design.lighting ?? defaultLightingSettings(design.household),
+    [externalLighting, design.lighting, design.household],
   );
   const [draft, setDraft] = useState<LightingSettings>(initialSettings);
   const [layer, setLayer] = useState<LayerMode>("both");
   const [selectedRoomId, setSelectedRoomId] = useState<string | null>(() => fp.rooms[0]?.id ?? null);
+  const [localSelectedLightId, setLocalSelectedLightId] = useState<string | null>(null);
+  const [localPlaceKind, setLocalPlaceKind] = useState<CustomLightKind>("spotlight");
   const [saveState, setSaveState] = useState<"idle" | "saving" | "saved" | "failed">("idle");
+
+  const selectedLightId = controlledLightId !== undefined ? controlledLightId : localSelectedLightId;
+  const setSelectedLightId = (id: string | null) => {
+    setLocalSelectedLightId(id);
+    onSelectLight?.(id);
+  };
+  const activePlaceKind = controlledPlaceKind ?? localPlaceKind;
+  const setActivePlaceKind = (kind: CustomLightKind) => {
+    setLocalPlaceKind(kind);
+    onActivePlaceKindChange?.(kind);
+  };
+
+  // Track keys emitted by this panel so parent preview echoes never overwrite rapid user clicks
+  const emittedKeysRef = useRef<Set<string>>(new Set());
 
   useEffect(() => {
     setDraft(design.lighting ?? defaultLightingSettings(design.household));
   }, [design.id, design.lighting, design.household]);
 
+  // Sync genuinely external updates (e.g. clicking 3D Day/Night button or 3D click-to-place light) into panel draft
+  const extKey = externalLighting ? JSON.stringify(externalLighting) : "";
   useEffect(() => {
+    if (!externalLighting || !extKey) return;
+    if (emittedKeysRef.current.has(extKey)) return;
+    setDraft((prev) => (JSON.stringify(prev) === extKey ? prev : externalLighting));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [extKey]);
+
+  useEffect(() => {
+    const key = JSON.stringify(draft);
+    if (emittedKeysRef.current.size > 32) {
+      emittedKeysRef.current.clear();
+    }
+    emittedKeysRef.current.add(key);
     onPreview?.(draft);
   }, [draft, onPreview]);
 
@@ -406,6 +557,98 @@ export function LightingPanel({ fp, design, catalog, lang, locked, onSave, onOpe
     setSaveState(ok ? "saved" : "failed");
   }
 
+  const customLights = useMemo(() => draft.customLights ?? [], [draft.customLights]);
+  const cutoutBom = useMemo(() => buildLightingCutoutBom(customLights, fp), [customLights, fp]);
+  const selectedLight = useMemo(
+    () => customLights.find((l) => l.id === selectedLightId) ?? null,
+    [customLights, selectedLightId],
+  );
+  const isNight = draft.nightMode === true;
+
+  function toggleDayNight(nextNight?: boolean) {
+    const target = nextNight !== undefined ? nextNight : !isNight;
+    updateDraft({
+      ...draft,
+      nightMode: target,
+      ...(target && draft.mood === "daylight" ? { mood: "warm_home", hour: 20 } : !target && draft.hour >= 19.5 ? { mood: "daylight", hour: 11 } : {}),
+    });
+  }
+
+  function applyNoMainLight(targetRoom: string | "all") {
+    const generated = generateNoMainLightPlan(fp, targetRoom === "all" ? "all" : targetRoom);
+    const nextLights =
+      targetRoom === "all"
+        ? generated
+        : [...customLights.filter((l) => l.roomId !== targetRoom), ...generated];
+    updateDraft({
+      ...draft,
+      customLights: nextLights,
+    });
+    if (generated[0]) setSelectedLightId(generated[0].id);
+  }
+
+  function applyWallWashArray(count: 2 | 3 | 4 | 5) {
+    const targetRoomId = selectedRoomId ?? fp.rooms[0]?.id;
+    if (!targetRoomId) return;
+    const spots = generateWallWashArray(fp, targetRoomId, count, {
+      kelvin: 3000,
+      beamAngleDeg: 24,
+      cutoutMm: "75mm",
+    });
+    const kept = customLights.filter((l) => !(l.roomId === targetRoomId && l.kind === "spotlight"));
+    updateDraft({
+      ...draft,
+      customLights: [...kept, ...spots],
+    });
+    if (spots[0]) setSelectedLightId(spots[0].id);
+  }
+
+  function addSingleLight(kind: CustomLightKind) {
+    const room = fp.rooms.find((r) => r.id === selectedRoomId) ?? fp.rooms[0];
+    if (!room) return;
+    const ctr = roomInterior(room.polygon);
+    const sameRoomCount = customLights.filter((l) => l.roomId === room.id).length;
+    const jitter = (sameRoomCount % 5) * 0.28 - 0.56;
+    const light = createCustomLight(kind, room.id, { x: ctr.x + jitter * 0.6, z: ctr.z + jitter * 0.4 });
+    updateDraft({
+      ...draft,
+      customLights: addCustomLight(customLights, light),
+    });
+    setSelectedLightId(light.id);
+    setActivePlaceKind(kind);
+  }
+
+  function patchSelectedLight(patch: Partial<Omit<CustomLightFixture, "id">>) {
+    if (!selectedLight) return;
+    updateDraft({
+      ...draft,
+      customLights: updateCustomLight(customLights, selectedLight.id, patch),
+    });
+  }
+
+  function deleteSelectedLight() {
+    if (!selectedLight) return;
+    const next = removeCustomLight(customLights, selectedLight.id);
+    updateDraft({
+      ...draft,
+      customLights: next.length ? next : undefined,
+    });
+    setSelectedLightId(next[0]?.id ?? null);
+  }
+
+  function exportCutoutSheet() {
+    const html = buildLightingCutoutHandoverHtml(cutoutBom, design.title || fp.name["zh-Hans"]);
+    const blob = new Blob([html], { type: "text/html;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `lighting-cutout-sheet-${design.id}.html`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
+
   const sunByRoom = useMemo(
     () => new Map<string, RoomSunReport>(analysis.sunStudy.rooms.map((r) => [r.roomId, r])),
     [analysis.sunStudy.rooms],
@@ -440,6 +683,32 @@ export function LightingPanel({ fp, design, catalog, lang, locked, onSave, onOpe
           }
         />
 
+        {/* Item #169: Prominent Day Natural Light <-> Night Lights-On Switch + Free 3D Placement */}
+        <div className="lighting-daynight-bar" data-testid="lighting-daynight-bar">
+          <button
+            type="button"
+            className={`btn-pill small ${isNight ? "primary" : "ghost"}`}
+            aria-pressed={isNight}
+            disabled={locked}
+            data-testid="lighting-day-night-btn"
+            onClick={() => toggleDayNight()}
+          >
+            {isNight ? `🌙 ${L.nightLights[lang]} ⇄ ☀️ ${L.dayNatural[lang]}` : `☀️ ${L.dayNatural[lang]} ⇄ 🌙 ${L.nightLights[lang]}`}
+          </button>
+          {onToggleFreePlace && (
+            <button
+              type="button"
+              className={`btn-pill small ${freePlaceActive ? "primary" : "ghost"}`}
+              aria-pressed={freePlaceActive}
+              disabled={locked}
+              data-testid="lighting-free-place-btn"
+              onClick={() => onToggleFreePlace(!freePlaceActive)}
+            >
+              💡 {L.freeLightMode[lang]}
+            </button>
+          )}
+        </div>
+
         {/* KPI summary bar */}
         <MetricStrip
           items={[
@@ -449,6 +718,281 @@ export function LightingPanel({ fp, design, catalog, lang, locked, onSave, onOpe
             { label: L.kpiPower[lang], value: `${analysis.totalLightingWatts} W` },
           ]}
         />
+      </div>
+
+      {/* 0. Item #169: Free Ceiling Lighting Layout Editor & IES Wall-Wash Array */}
+      <div className="soft-card lighting-section" data-testid="lighting-custom-editor">
+        <div className="row-between">
+          <div>
+            <h4>{L.editorTitle[lang]}</h4>
+            <p className="muted tiny" style={{ margin: "2px 0 0" }}>
+              {lang === "en"
+                ? "Place 6 fixture types freely, generate 300mm wall-wash scalloped arrays, and switch Night Mode to inspect IES light cones."
+                : "6 类专业灯具自由增删与色温/光束角微调，离墙 300mm 自动投射弧形「小山丘」洗墙光斑。"}
+            </p>
+          </div>
+          <select
+            className="lighting-room-select"
+            aria-label={L.allRooms[lang]}
+            value={selectedRoomId ?? fp.rooms[0]?.id ?? ""}
+            onChange={(e) => setSelectedRoomId(e.target.value)}
+            data-testid="lighting-editor-room-select"
+          >
+            {fp.rooms.map((r) => (
+              <option key={r.id} value={r.id}>
+                {r.name[lang]}
+              </option>
+            ))}
+          </select>
+        </div>
+
+        {/* One-click No-Main-Light & Wall-Wash Array controls */}
+        <div className="lighting-smart-actions">
+          <button
+            type="button"
+            className="btn-pill primary small"
+            disabled={locked}
+            data-testid="lighting-no-main-btn"
+            onClick={() => applyNoMainLight("all")}
+          >
+            ✨ {L.noMainLightBtn[lang]} ({L.allRooms[lang]})
+          </button>
+          <button
+            type="button"
+            className="btn-pill ghost small"
+            disabled={locked}
+            data-testid="lighting-no-main-room-btn"
+            onClick={() => applyNoMainLight(selectedRoomId ?? fp.rooms[0]?.id ?? "all")}
+          >
+            ✨ {lang === "en" ? "Room No-Main" : "当前房无主灯"}
+          </button>
+          {customLights.some((l) => l.roomId === selectedRoomId) && (
+            <button
+              type="button"
+              className="btn-pill ghost small"
+              disabled={locked}
+              onClick={() => {
+                const next = customLights.filter((l) => l.roomId !== selectedRoomId);
+                updateDraft({ ...draft, customLights: next.length ? next : undefined });
+                setSelectedLightId(null);
+              }}
+            >
+              {L.clearRoomLights[lang]}
+            </button>
+          )}
+        </div>
+
+        {/* Wall-Wash Spotlight Array (2/3/4/5) */}
+        <div className="lighting-array-row">
+          <span className="tiny muted">{L.wallWashArray[lang]}</span>
+          <div className="lighting-array-btns">
+            {([2, 3, 4, 5] as const).map((cnt) => (
+              <button
+                key={cnt}
+                type="button"
+                className="scope-chip"
+                disabled={locked}
+                data-testid={`lighting-array-${cnt}`}
+                onClick={() => applyWallWashArray(cnt)}
+              >
+                {cnt} {lang === "en" ? "spots" : "盏"}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        {/* 6 Core Fixture Palette */}
+        <div className="lighting-kind-grid" data-testid="lighting-kind-palette">
+          {CUSTOM_LIGHT_KINDS.map((kind) => {
+            const entry = CUSTOM_LIGHT_CATALOG[kind];
+            const isBrush = activePlaceKind === kind;
+            return (
+              <button
+                key={kind}
+                type="button"
+                className={`lighting-kind-card${isBrush ? " active" : ""}`}
+                disabled={locked}
+                data-testid={`add-light-${kind}`}
+                onClick={() => addSingleLight(kind)}
+              >
+                <div className="row-between">
+                  <b>+ {entry.shortLabel[lang]}</b>
+                  <span className="lighting-k-tag">{CUTOUT_LABEL[entry.defaultCutoutMm][lang]}</span>
+                </div>
+                <small className="muted tiny">{entry.defaultWatts}W · {entry.defaultKelvin}K · {entry.defaultBeamAngleDeg}°</small>
+              </button>
+            );
+          })}
+        </div>
+
+        {/* Selected Custom Light Inspector */}
+        {selectedLight && (
+          <div className="lighting-inspector-card" data-testid="lighting-selected-inspector">
+            <div className="row-between">
+              <div>
+                <b>{L.selectedLight[lang]}: {CUSTOM_LIGHT_CATALOG[selectedLight.kind].shortLabel[lang]}</b>
+                <small className="muted" style={{ marginLeft: 8 }}>
+                  ({selectedLight.x}m, {selectedLight.z}m)
+                </small>
+              </div>
+              <div style={{ display: "flex", gap: 6 }}>
+                <button
+                  type="button"
+                  className="scope-chip"
+                  disabled={locked}
+                  onClick={() => patchSelectedLight({ enabled: selectedLight.enabled === false })}
+                >
+                  {selectedLight.enabled === false ? (lang === "en" ? "OFF" : "已关") : (lang === "en" ? "ON" : "已开")}
+                </button>
+                <button
+                  type="button"
+                  className="btn-pill ghost small danger"
+                  disabled={locked}
+                  data-testid="lighting-delete-selected-btn"
+                  onClick={deleteSelectedLight}
+                >
+                  {L.deleteLight[lang]}
+                </button>
+              </div>
+            </div>
+
+            <div className="lighting-inspector-grid">
+              <label className="tiny">
+                {L.kelvinLabel[lang]}
+                <select
+                  value={selectedLight.kelvin}
+                  disabled={locked}
+                  data-testid="light-edit-kelvin"
+                  onChange={(e) => patchSelectedLight({ kelvin: Number(e.target.value) })}
+                >
+                  {CUSTOM_LIGHT_KELVINS.map((k) => (
+                    <option key={k} value={k}>{k}K</option>
+                  ))}
+                </select>
+              </label>
+              <label className="tiny">
+                {L.beamAngle[lang]}
+                <select
+                  value={selectedLight.beamAngleDeg}
+                  disabled={locked}
+                  data-testid="light-edit-beam"
+                  onChange={(e) => patchSelectedLight({ beamAngleDeg: Number(e.target.value) as CustomLightBeamAngle })}
+                >
+                  {CUSTOM_LIGHT_BEAM_ANGLES.map((deg) => (
+                    <option key={deg} value={deg}>{deg}°</option>
+                  ))}
+                </select>
+              </label>
+              <label className="tiny">
+                {L.cutoutSpec[lang]}
+                <select
+                  value={selectedLight.cutoutMm}
+                  disabled={locked}
+                  data-testid="light-edit-cutout"
+                  onChange={(e) => patchSelectedLight({ cutoutMm: e.target.value as CustomLightCutout })}
+                >
+                  {CUSTOM_LIGHT_CUTOUTS.map((c) => (
+                    <option key={c} value={c}>{CUTOUT_LABEL[c][lang]}</option>
+                  ))}
+                </select>
+              </label>
+              <label className="tiny">
+                {L.switchGroup[lang]}
+                <select
+                  value={selectedLight.group}
+                  disabled={locked}
+                  onChange={(e) => patchSelectedLight({ group: e.target.value as CustomLightGroup })}
+                >
+                  {CUSTOM_LIGHT_GROUPS.map((g) => (
+                    <option key={g} value={g}>{LIGHT_GROUP_LABEL[g][lang]}</option>
+                  ))}
+                </select>
+              </label>
+              <label className="tiny">
+                {lang === "en" ? "Power (W)" : "功率 (W)"}
+                <input
+                  type="number"
+                  min={3}
+                  max={60}
+                  value={selectedLight.watts}
+                  disabled={locked}
+                  onChange={(e) => patchSelectedLight({ watts: Math.max(3, Math.min(60, Number(e.target.value) || 7)) })}
+                />
+              </label>
+              <div className="tiny">
+                <span>{lang === "en" ? "Nudge (±0.1m)" : "坐标微调"}</span>
+                <div className="lighting-nudge-btns">
+                  <button type="button" className="scope-chip" disabled={locked} onClick={() => patchSelectedLight({ x: Math.round((selectedLight.x - 0.1) * 100) / 100 })}>←X</button>
+                  <button type="button" className="scope-chip" disabled={locked} onClick={() => patchSelectedLight({ x: Math.round((selectedLight.x + 0.1) * 100) / 100 })}>X→</button>
+                  <button type="button" className="scope-chip" disabled={locked} onClick={() => patchSelectedLight({ z: Math.round((selectedLight.z - 0.1) * 100) / 100 })}>↑Z</button>
+                  <button type="button" className="scope-chip" disabled={locked} onClick={() => patchSelectedLight({ z: Math.round((selectedLight.z + 0.1) * 100) / 100 })}>↓Z</button>
+                </div>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* 《灯具开孔径 (55/75mm) 与采购清单》 */}
+        <div className="lighting-cutout-bom" data-testid="lighting-cutout-bom">
+          <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+            <div className="row-between">
+              <b style={{ fontSize: 13 }}>{L.cutoutTitle[lang]}</b>
+              <span className="chip ok" style={{ flex: "none" }}>Ra≥97</span>
+            </div>
+            <div>
+              <button
+                type="button"
+                className="btn-pill ghost small"
+                disabled={cutoutBom.totalFixtures === 0}
+                data-testid="lighting-export-cutout-btn"
+                onClick={exportCutoutSheet}
+              >
+                🖨️ {L.exportCutout[lang]}
+              </button>
+            </div>
+          </div>
+          {cutoutBom.totalFixtures === 0 ? (
+            <p className="muted tiny" style={{ margin: "6px 0 0" }}>
+              {lang === "en"
+                ? "Click “One-Click No-Main-Light” or add fixtures above to generate the carpenter cutout & procurement schedule."
+                : "点击上方「一键无主灯方案」或自由添加灯具，自动汇总 Ø55/75mm 木工吊顶开孔与采购清单。"}
+            </p>
+          ) : (
+            <>
+              <div className="lighting-cutout-kpis">
+                <span><b>{cutoutBom.totalFixtures}</b> {lang === "en" ? "fixtures" : "盏灯具"}</span>
+                <span><b>{cutoutBom.totalCutoutHoles}</b> {lang === "en" ? "round holes" : "个圆孔(55/75mm)"}</span>
+                <span><b>{cutoutBom.totalLinearMeters}m</b> {lang === "en" ? "20mm slot" : "线性预埋槽"}</span>
+                <span><b>¥{cutoutBom.estimatedTotalCny.toLocaleString("en")}</b> {lang === "en" ? "est." : "预估采购"}</span>
+              </div>
+              <div className="lighting-cutout-table-wrap">
+                <table className="lighting-cutout-table">
+                  <thead>
+                    <tr>
+                      <th>{lang === "en" ? "Fixture & Cutout" : "灯具 / 开孔径"}</th>
+                      <th>{lang === "en" ? "Optics" : "色温 / 显指"}</th>
+                      <th>{lang === "en" ? "Qty" : "数量"}</th>
+                      <th>{lang === "en" ? "Est." : "预估"}</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {cutoutBom.items.map((it) => (
+                      <tr key={it.key}>
+                        <td className="lighting-cutout-name-cell">
+                          <div>{it.label[lang]}</div>
+                          <b className="lighting-cutout-pill">{it.cutoutLabel[lang]}</b>
+                        </td>
+                        <td>{it.kelvin}K · {it.beamAngleDeg}°<br /><small className="muted">Ra≥{it.cri}</small></td>
+                        <td>{it.qty}{it.totalLinearM ? ` (${it.totalLinearM}m)` : ""}</td>
+                        <td><b>¥{it.subtotalCny.toLocaleString("en")}</b></td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </>
+          )}
+        </div>
       </div>
 
       {/* 1. Five one-click C-end lighting mood cards */}
@@ -602,6 +1146,9 @@ export function LightingPanel({ fp, design, catalog, lang, locked, onSave, onOpe
             layer={layer}
             selectedRoomId={selectedRoomId}
             onSelectRoom={setSelectedRoomId}
+            customLights={customLights}
+            selectedLightId={selectedLightId}
+            onSelectLight={setSelectedLightId}
             lang={lang}
           />
           <p className="muted tiny">{analysis.sunStudy.summary[lang]}</p>

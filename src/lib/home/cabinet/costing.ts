@@ -37,6 +37,7 @@ const DOOR_STYLE_SHEET_ADDER_CNY: Record<DoorStyle, number> = {
   flat_matte: 40,
   pet_skin: 160,
   shaker: 240,
+  louver: 280,
   glass_alu: 380,
   sliding: 210,
   open: 0,
@@ -149,6 +150,14 @@ export function computeCabinetCost(
         hardwareWeightKg += hw.qty * 8.5;
       } else if (hw.kind === "sensor_led_strip") { // Stage 11
         hardwareWeightKg += hw.qty * 0.45;
+      } else if (hw.kind === "trouser_rack") {
+        hardwareWeightKg += hw.qty * 3.6;
+      } else if (hw.kind === "gola_profile_m") {
+        hardwareWeightKg += hw.qty * 0.65;
+      } else if (hw.kind === "alu_glass_m2") {
+        hardwareWeightKg += hw.qty * 9.5;
+      } else if (hw.kind === "led_driver") {
+        hardwareWeightKg += hw.qty * 0.35;
       } else {
         hardwareWeightKg += hw.qty * 0.05;
       }
@@ -157,7 +166,15 @@ export function computeCabinetCost(
 
   const edgeBandingCostCny = r2(edge1m * PUR_EDGE_1MM_CNY_M + edge2m * PUR_EDGE_2MM_CNY_M);
   hardwareCostCny = r2(hardwareCostCny);
-  const cncProcessingCny = r2(layout.totalSheets * CNC_PROCESSING_PER_SHEET_CNY);
+  const bevelDoorLeaves = decompositions.reduce(
+    (s, dec) =>
+      s +
+      (dec.spec.handleCraft === "bevel_45"
+        ? dec.panels.filter((p) => p.role === "door" || p.role === "drawer_front").reduce((a, p) => a + p.qty, 0)
+        : 0),
+    0,
+  );
+  const cncProcessingCny = r2(layout.totalSheets * CNC_PROCESSING_PER_SHEET_CNY + bevelDoorLeaves * 35);
   const factoryDirectCny = r2(boardSheetsCostCny + edgeBandingCostCny + hardwareCostCny + cncProcessingCny);
 
   // 2. Showroom Projection-Area & Expanded-Area Benchmark Quotes (anti-pitfall transparency)
@@ -168,7 +185,7 @@ export function computeCabinetCost(
     const doorMult =
       dec.spec.doorStyle === "glass_alu" || dec.spec.doorStyle === "fluted_glass"
         ? 1.24
-        : dec.spec.doorStyle === "shaker" || dec.spec.doorStyle === "handleless_tall"
+        : dec.spec.doorStyle === "shaker" || dec.spec.doorStyle === "louver" || dec.spec.doorStyle === "handleless_tall"
         ? 1.15
         : dec.spec.doorStyle === "pet_skin"
         ? 1.08

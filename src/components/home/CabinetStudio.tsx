@@ -13,10 +13,15 @@ import {
   CABINET_KIND_LABEL,
   CABINET_KINDS,
   CABINET_PRESETS,
+  DOOR_CRAFT_META,
   DOOR_STYLE_LABEL,
   DOOR_STYLES,
+  FEATURED_DOOR_CRAFTS,
   GRAIN_DIR_LABEL,
   GRAIN_DIRECTIONS,
+  GRID_CELL_CONTENT_LABEL,
+  HANDLE_CRAFTS,
+  HANDLE_CRAFT_META,
   HARDWARE_TIER_LABEL,
   HARDWARE_TIERS,
   ZONE_KIND_LABEL,
@@ -27,13 +32,25 @@ import {
   exportCabinetBomToCsv,
   exportCabinetsToGltf,
   exportCutlistToDxf,
+  initCabinetGrid,
   isFlutedGlassDoor,
   isHandlelessDoor,
+  layoutCabinetGrid,
+  listGridLeafCells,
+  mergeGridCell,
   placeCabinetOnBestWall,
   reorderCabinetZones,
+  resolveDoorCraftVisual,
+  resolveHandleCraft,
+  setGridCellContent,
+  splitGridCellHorizontal,
+  splitGridCellVertical,
   suggestCabinetsForFloorplan,
+  summarizeCabinetCraftBom,
   TALL_DOOR_STRAIGHTENER_THRESHOLD_MM,
+  toggleGridCellLed,
   type BoardMaterial,
+  type CabinetGridNode,
   type CabinetKind,
   type CabinetMepPoint,
   type CabinetSettings,
@@ -41,6 +58,7 @@ import {
   type CutSheet,
   type DoorStyle,
   type GrainDirection,
+  type HandleCraft,
   type HardwareTier,
   type ZoneConfig,
   type ZoneKind,
@@ -196,19 +214,25 @@ function triggerDownload(filename: string, content: string, mime: string) {
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
-/** Crisp SVG Front Elevation preview of a single custom cabinet (with optional X-ray door toggle). */
+/** Crisp SVG Front Elevation preview of a single custom cabinet (supports interactive free-grid cell clicking + door craft overlays). */
 function CabinetElevationSvg({
   spec,
   units,
   lang,
   peekInside,
   doorsOpen = false,
+  activeGrid,
+  selectedCellId,
+  onSelectCell,
 }: {
   spec: CabinetSpec;
   units: Units;
   lang: Lang;
   peekInside: boolean;
   doorsOpen?: boolean;
+  activeGrid?: CabinetGridNode;
+  selectedCellId?: string | null;
+  onSelectCell?: (cellId: string) => void;
 }) {
   const W = spec.widthMm;
   const H = spec.heightMm;
@@ -219,7 +243,7 @@ function CabinetElevationSvg({
   const ox = padX;
   const oy = padY;
   const T = spec.carcassThicknessMm;
-  const kick = spec.kind === "kitchen_wall" ? 0 : spec.toeKickMm;
+  const kick = spec.kind === "kitchen_wall" || spec.kind === "bath_vanity" ? 0 : spec.toeKickMm;
   const innerW = Math.max(200, W - 2 * T);
   const innerH = Math.max(200, H - kick - 2 * T);
   const zones = spec.zones.length ? spec.zones : [{ id: "z1", kind: "shelves" as const, widthRatio: 1, shelves: 3 }];
@@ -235,6 +259,9 @@ function CabinetElevationSvg({
     cx += bw + T;
   });
 
+  const gridLayout = activeGrid ? layoutCabinetGrid(activeGrid, innerW, innerH, T) : null;
+  const handleCraft = resolveHandleCraft(spec);
+  const doorCraftVis = resolveDoorCraftVisual(spec.doorStyle);
   const showClosedDoors = !peekInside && !doorsOpen && spec.doorStyle !== "open";
   const fontSize = Math.max(46, Math.min(72, Math.max(W, H) * 0.028));
 
@@ -283,8 +310,244 @@ function CabinetElevationSvg({
         fillOpacity={0.07}
       />
 
+      {/* Item #169: Interactive Free-Grid Internal Cells (clickable 2D elevation directly synced to 3D & BOM) */}
+      {gridLayout ? (
+        <g>
+          {/* Vertical sub-dividers */}
+          {gridLayout.dividers.map((d, di) => (
+            <rect
+              key={`gdiv-${di}`}
+              x={ox + T + d.xMm - d.wMm / 2}
+              y={oy + T + (innerH - (d.yMm + d.hMm / 2))}
+              width={d.wMm}
+              height={d.hMm}
+              fill={spec.carcassColor}
+              stroke="#5a5248"
+              strokeWidth={4}
+            />
+          ))}
+          {/* Horizontal shelves */}
+          {gridLayout.shelves.map((s, si) => (
+            <rect
+              key={`gsh-${si}`}
+              x={ox + T + s.xMm - s.wMm / 2}
+              y={oy + T + (innerH - (s.yMm + s.hMm / 2))}
+              width={s.wMm}
+              height={s.hMm}
+              fill={spec.carcassColor}
+              stroke="#5a5248"
+              strokeWidth={3}
+            />
+          ))}
+          {/* Interactive clickable leaf cells */}
+          {gridLayout.cells.map((cell) => {
+            const cellX = ox + T + cell.xMm;
+            const cellY = oy + T + (innerH - (cell.yMm + cell.hMm));
+            const isSel = cell.id === selectedCellId;
+            return (
+              <g
+                key={cell.id}
+                data-testid={`grid-cell-${cell.id}`}
+                style={{ cursor: "pointer" }}
+                onClick={() => onSelectCell?.(cell.id)}
+              >
+                <rect
+                  x={cellX + 3}
+                  y={cellY + 3}
+                  width={Math.max(20, cell.wMm - 6)}
+                  height={Math.max(20, cell.hMm - 6)}
+                  fill={isSel ? "#DBEAFE" : "#ffffff"}
+                  fillOpacity={isSel ? 0.42 : 0.12}
+                  stroke={isSel ? "#2563EB" : "#94a3b8"}
+                  strokeWidth={isSel ? 12 : 3}
+                  strokeDasharray={isSel ? undefined : "10 8"}
+                  rx={4}
+                />
+                {/* Cell LED strip glow along top edge */}
+                {cell.ledStrip && (
+                  <rect
+                    x={cellX + 14}
+                    y={cellY + 8}
+                    width={Math.max(20, cell.wMm - 28)}
+                    height={14}
+                    fill="#FDE047"
+                    stroke="#CA8A04"
+                    strokeWidth={3}
+                    rx={4}
+                  />
+                )}
+                {/* Drawers stack */}
+                {cell.content === "drawers" &&
+                  Array.from({ length: cell.drawerCount ?? 3 }).map((_, di) => {
+                    const cnt = cell.drawerCount ?? 3;
+                    const dh = (cell.hMm - 16) / cnt;
+                    const dy = cellY + 8 + di * dh;
+                    return (
+                      <g key={`cdr-${di}`}>
+                        <rect
+                          x={cellX + 10}
+                          y={dy + 4}
+                          width={Math.max(16, cell.wMm - 20)}
+                          height={Math.max(16, dh - 8)}
+                          fill={spec.doorColor}
+                          stroke="#6d6458"
+                          strokeWidth={4}
+                          rx={3}
+                        />
+                        <line
+                          x1={cellX + cell.wMm * 0.36}
+                          y1={dy + dh * 0.5}
+                          x2={cellX + cell.wMm * 0.64}
+                          y2={dy + dh * 0.5}
+                          stroke="#5a5248"
+                          strokeWidth={7}
+                          strokeLinecap="round"
+                        />
+                      </g>
+                    );
+                  })}
+                {/* Hanging rod */}
+                {(cell.content === "hanging_long" || cell.content === "hanging_short") && (
+                  <line
+                    x1={cellX + 18}
+                    y1={cellY + Math.min(110, cell.hMm * 0.18)}
+                    x2={cellX + cell.wMm - 18}
+                    y2={cellY + Math.min(110, cell.hMm * 0.18)}
+                    stroke="#64748b"
+                    strokeWidth={14}
+                    strokeLinecap="round"
+                  />
+                )}
+                {/* Multi-rail pull-out trouser rack */}
+                {cell.content === "trouser_rack" && (
+                  <g>
+                    <rect
+                      x={cellX + 14}
+                      y={cellY + cell.hMm * 0.42}
+                      width={Math.max(20, cell.wMm - 28)}
+                      height={14}
+                      fill="#927d5f"
+                      rx={4}
+                    />
+                    {[0.2, 0.35, 0.5, 0.65, 0.8].map((t, bi) => (
+                      <line
+                        key={bi}
+                        x1={cellX + cell.wMm * t}
+                        y1={cellY + cell.hMm * 0.42}
+                        x2={cellX + cell.wMm * t}
+                        y2={cellY + cell.hMm * 0.72}
+                        stroke="#78716c"
+                        strokeWidth={7}
+                        strokeLinecap="round"
+                      />
+                    ))}
+                  </g>
+                )}
+                {/* Cell label */}
+                {cell.wMm >= 220 && cell.hMm >= 160 && cell.content !== "drawers" && (
+                  <text
+                    x={cellX + cell.wMm / 2}
+                    y={cellY + cell.hMm / 2 + fontSize * 0.25}
+                    textAnchor="middle"
+                    fontSize={Math.max(34, fontSize * 0.62)}
+                    fontWeight={600}
+                    fill={isSel ? "#1D4ED8" : "#475569"}
+                    pointerEvents="none"
+                  >
+                    {GRID_CELL_CONTENT_LABEL[cell.content][lang]}
+                  </text>
+                )}
+              </g>
+            );
+          })}
+          {/* Closed Door Craft Overlay over customGrid */}
+          {showClosedDoors && spec.doorStyle !== "sliding" && (() => {
+            const leafCount = Math.max(1, Math.min(8, Math.round(W / 460)));
+            const leafW = (W - (leafCount + 1) * 6) / leafCount;
+            const isGlass = doorCraftVis === "fluted_glass";
+            return Array.from({ length: leafCount }).map((_, li) => {
+              const lx = ox + 6 + li * (leafW + 6);
+              const isLeftHinge = leafCount === 2 ? li === 0 : li % 2 === 0;
+              const hx = isLeftHinge ? lx + leafW - 36 : lx + 36;
+              const hy = oy + T + innerH * 0.48;
+              return (
+                <g key={`cdl-${li}`} pointerEvents="none">
+                  <rect
+                    x={lx}
+                    y={oy + T + 4}
+                    width={leafW}
+                    height={innerH - 8}
+                    fill={isGlass ? "#93a5b1" : spec.doorColor}
+                    fillOpacity={isGlass ? 0.34 : 0.9}
+                    stroke={isGlass ? "#2a2d34" : "#6b6257"}
+                    strokeWidth={isGlass ? 14 : 5}
+                    rx={3}
+                  />
+                  {doorCraftVis === "fluted_glass" &&
+                    Array.from({ length: 7 }).map((_, fi) => (
+                      <line
+                        key={`cfl-${fi}`}
+                        x1={lx + ((fi + 1) * leafW) / 8}
+                        y1={oy + T + 16}
+                        x2={lx + ((fi + 1) * leafW) / 8}
+                        y2={oy + T + innerH - 16}
+                        stroke="#e2e8f0"
+                        strokeWidth={4}
+                        opacity={0.78}
+                      />
+                    ))}
+                  {doorCraftVis === "shaker" && (
+                    <rect
+                      x={lx + 42}
+                      y={oy + T + 46}
+                      width={Math.max(12, leafW - 84)}
+                      height={Math.max(20, innerH - 92)}
+                      fill="none"
+                      stroke="#78716c"
+                      strokeWidth={6}
+                    />
+                  )}
+                  {doorCraftVis === "louver" &&
+                    Array.from({ length: 12 }).map((_, lvi) => (
+                      <line
+                        key={`clv-${lvi}`}
+                        x1={lx + 32}
+                        y1={oy + T + 46 + ((innerH - 92) * (lvi + 0.5)) / 12}
+                        x2={lx + leafW - 32}
+                        y2={oy + T + 46 + ((innerH - 92) * (lvi + 0.5)) / 12}
+                        stroke="#6b6257"
+                        strokeWidth={9}
+                      />
+                    ))}
+                  {handleCraft === "gola_profile" && (
+                    <rect
+                      x={isLeftHinge ? lx + leafW - 18 : lx + 4}
+                      y={oy + T + 10}
+                      width={14}
+                      height={innerH - 20}
+                      fill="#b89b6a"
+                    />
+                  )}
+                  {handleCraft === "classic_handle" && (
+                    <line
+                      x1={hx}
+                      y1={hy - 70}
+                      x2={hx}
+                      y2={hy + 70}
+                      stroke="#4b4640"
+                      strokeWidth={11}
+                      strokeLinecap="round"
+                    />
+                  )}
+                </g>
+              );
+            });
+          })()}
+        </g>
+      ) : null}
+
       {/* Interior zones (dividers, shelves, rods, drawers, appliance niches) */}
-      {bayLayouts.map(({ zone, x, w, idx }) => {
+      {!gridLayout && bayLayouts.map(({ zone, x, w, idx }) => {
         const yTop = oy + T;
         const yBot = oy + H - kick - T;
         const drawers = zone.drawers ?? (zone.kind === "drawers" ? 3 : 0);
@@ -756,6 +1019,7 @@ export function CabinetStudio({ fp, design, lang, locked, onSave, onPreview, doo
     onToggleDoorsOpen?.(next);
   };
   const [activeSheetIdx, setActiveSheetIdx] = useState(0);
+  const [selectedCellId, setSelectedCellId] = useState<string | null>(null);
   const [saveState, setSaveState] = useState<"idle" | "saving" | "saved" | "error">("idle");
   const [storageProfile, setStorageProfile] = useState<StorageNeedProfile>(() =>
     defaultStorageNeedProfile(design.household),
@@ -816,6 +1080,30 @@ export function CabinetStudio({ fp, design, lang, locked, onSave, onPreview, doo
     [draft.items, selectedId],
   );
   const selectedDec = useMemo(() => (selected ? decomposeCabinet(selected) : null), [selected]);
+  const activeGrid = useMemo(
+    () => (selected ? selected.customGrid ?? initCabinetGrid(selected) : null),
+    [selected],
+  );
+  const activeGridLeaves = useMemo(
+    () => (activeGrid ? listGridLeafCells(activeGrid) : []),
+    [activeGrid],
+  );
+  const effectiveCellId =
+    selectedCellId && activeGridLeaves.some((c) => c.id === selectedCellId)
+      ? selectedCellId
+      : activeGridLeaves[0]?.id ?? null;
+  const selectedCell = activeGridLeaves.find((c) => c.id === effectiveCellId) ?? null;
+  const craftBomSummary = useMemo(() => summarizeCabinetCraftBom(bom), [bom]);
+
+  const applyGridEdit = (updater: (root: CabinetGridNode, cellId: string) => CabinetGridNode) => {
+    if (!selected || !activeGrid || !effectiveCellId) return;
+    const nextGrid = updater(activeGrid, effectiveCellId);
+    const nextLeaves = listGridLeafCells(nextGrid);
+    updateSelected({ customGrid: nextGrid });
+    if (!nextLeaves.some((l) => l.id === effectiveCellId)) {
+      setSelectedCellId(nextLeaves[0]?.id ?? null);
+    }
+  };
 
   const updateSelected = (patch: Partial<CabinetSpec>) => {
     if (!selected) return;
@@ -1396,7 +1684,213 @@ export function CabinetStudio({ fp, design, lang, locked, onSave, onPreview, doo
                     </button>
                   </div>
                 </div>
-                <CabinetElevationSvg spec={selected} units={units} lang={lang} peekInside={peekInside} doorsOpen={doorsOpen} />
+                <CabinetElevationSvg
+                  spec={selected}
+                  units={units}
+                  lang={lang}
+                  peekInside={peekInside}
+                  doorsOpen={doorsOpen}
+                  activeGrid={activeGrid ?? undefined}
+                  selectedCellId={effectiveCellId}
+                  onSelectCell={(cid) => setSelectedCellId(cid)}
+                />
+
+                {/* Item #169: Interactive Free-Grid Editor + 4 Door Crafts + 4 Handle/Handleless Crafts + Live Foshan BOM */}
+                <div className="cab-custom-grid-editor" data-testid="cab-custom-grid-editor">
+                  <div className="row-between">
+                    <div>
+                      <b className="tiny">
+                        {lang === "en" ? "Interactive Free-Grid Interior" : "自由分格 & 内部功能件（点击上方立面格位编辑）"}
+                      </b>
+                      {selectedCell && (
+                        <small className="muted" style={{ marginLeft: 8 }}>
+                          {lang === "en" ? "Selected:" : "当前格:"} {GRID_CELL_CONTENT_LABEL[selectedCell.content][lang]}
+                          {selectedCell.ledStrip ? " · LED 3000K" : ""}
+                        </small>
+                      )}
+                    </div>
+                    {selected.customGrid && (
+                      <button
+                        type="button"
+                        className="lighting-link-btn tiny"
+                        disabled={locked}
+                        data-testid="grid-reset"
+                        onClick={() => updateSelected({ customGrid: undefined })}
+                      >
+                        {lang === "en" ? "Reset grid" : "还原默认分格"}
+                      </button>
+                    )}
+                  </div>
+
+                  <div className="cab-grid-toolbar" data-testid="cab-grid-toolbar">
+                    <button
+                      type="button"
+                      className="scope-chip"
+                      disabled={locked || !effectiveCellId}
+                      data-testid="grid-split-h"
+                      onClick={() => applyGridEdit((root, cid) => splitGridCellHorizontal(root, cid))}
+                    >
+                      ➖ {lang === "en" ? "Add Shelf (H)" : "水平加层板"}
+                    </button>
+                    <button
+                      type="button"
+                      className="scope-chip"
+                      disabled={locked || !effectiveCellId}
+                      data-testid="grid-split-v"
+                      onClick={() => applyGridEdit((root, cid) => splitGridCellVertical(root, cid))}
+                    >
+                      ｜ {lang === "en" ? "Add Divider (V)" : "竖向加隔板"}
+                    </button>
+                    <button
+                      type="button"
+                      className={`scope-chip${selectedCell?.content === "drawers" && selectedCell.drawerCount === 2 ? " active" : ""}`}
+                      disabled={locked || !effectiveCellId}
+                      data-testid="grid-set-drawers-2"
+                      onClick={() => applyGridEdit((root, cid) => setGridCellContent(root, cid, "drawers", { drawerCount: 2 }))}
+                    >
+                      🗄️ {lang === "en" ? "2 Drawers" : "2抽屉组"}
+                    </button>
+                    <button
+                      type="button"
+                      className={`scope-chip${selectedCell?.content === "drawers" && (selectedCell.drawerCount ?? 3) === 3 ? " active" : ""}`}
+                      disabled={locked || !effectiveCellId}
+                      data-testid="grid-set-drawers-3"
+                      onClick={() => applyGridEdit((root, cid) => setGridCellContent(root, cid, "drawers", { drawerCount: 3 }))}
+                    >
+                      🗄️ {lang === "en" ? "3 Drawers" : "3抽屉组"}
+                    </button>
+                    <button
+                      type="button"
+                      className={`scope-chip${selectedCell?.content === "hanging_long" ? " active" : ""}`}
+                      disabled={locked || !effectiveCellId}
+                      data-testid="grid-set-hanging-long"
+                      onClick={() => applyGridEdit((root, cid) => setGridCellContent(root, cid, "hanging_long"))}
+                    >
+                      🧥 {lang === "en" ? "Long Hang" : "长衣挂杆"}
+                    </button>
+                    <button
+                      type="button"
+                      className={`scope-chip${selectedCell?.content === "hanging_short" ? " active" : ""}`}
+                      disabled={locked || !effectiveCellId}
+                      data-testid="grid-set-hanging-short"
+                      onClick={() => applyGridEdit((root, cid) => setGridCellContent(root, cid, "hanging_short"))}
+                    >
+                      👔 {lang === "en" ? "Short Hang" : "短衣挂杆"}
+                    </button>
+                    <button
+                      type="button"
+                      className={`scope-chip${selectedCell?.content === "trouser_rack" ? " active" : ""}`}
+                      disabled={locked || !effectiveCellId}
+                      data-testid="grid-set-trouser-rack"
+                      onClick={() => applyGridEdit((root, cid) => setGridCellContent(root, cid, "trouser_rack"))}
+                    >
+                      👖 {lang === "en" ? "Trouser Rack" : "抽拉裤架"}
+                    </button>
+                    <button
+                      type="button"
+                      className={`scope-chip${selectedCell?.ledStrip ? " active" : ""}`}
+                      disabled={locked || !effectiveCellId}
+                      data-testid="grid-toggle-led"
+                      onClick={() => applyGridEdit((root, cid) => toggleGridCellLed(root, cid))}
+                    >
+                      💡 {lang === "en" ? "3000K LED" : "感应灯带"}
+                    </button>
+                    <button
+                      type="button"
+                      className="scope-chip"
+                      disabled={locked || !effectiveCellId || activeGridLeaves.length <= 1}
+                      data-testid="grid-merge-cell"
+                      onClick={() => applyGridEdit((root, cid) => mergeGridCell(root, cid))}
+                    >
+                      ⊞ {lang === "en" ? "Merge Cell" : "合并格位"}
+                    </button>
+                  </div>
+
+                  {/* 4 Featured Door Panel Crafts */}
+                  <div className="cab-craft-section">
+                    <span className="tiny muted" style={{ fontWeight: 600 }}>
+                      {lang === "en" ? "4 Door Panel Crafts (Live 3D)" : "4 种门板造型（3D 实时立体呈现）"}
+                    </span>
+                    <div className="cab-craft-grid" data-testid="cab-door-craft-grid">
+                      {FEATURED_DOOR_CRAFTS.map((dc) => {
+                        const meta = DOOR_CRAFT_META[dc];
+                        const active = resolveDoorCraftVisual(selected.doorStyle) === dc;
+                        return (
+                          <button
+                            key={dc}
+                            type="button"
+                            className={`cab-craft-card${active ? " active" : ""}`}
+                            aria-pressed={active}
+                            disabled={locked}
+                            data-testid={`door-craft-${dc}`}
+                            onClick={() => updateSelected({ doorStyle: dc as DoorStyle })}
+                          >
+                            <b>{meta.shortLabel[lang]}</b>
+                            <small className="muted tiny">{meta.surchargeNote[lang]}</small>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  {/* 3 Handleless Crafts + Classic Handle */}
+                  <div className="cab-craft-section">
+                    <span className="tiny muted" style={{ fontWeight: 600 }}>
+                      {lang === "en" ? "Handleless & Pull Craft (BOM Sync)" : "3 种无拉手工艺 & 明装拉手（同步报价）"}
+                    </span>
+                    <div className="cab-craft-grid" data-testid="cab-handle-craft-grid">
+                      {HANDLE_CRAFTS.map((hc) => {
+                        const meta = HANDLE_CRAFT_META[hc];
+                        const active = resolveHandleCraft(selected) === hc;
+                        return (
+                          <button
+                            key={hc}
+                            type="button"
+                            className={`cab-craft-card${active ? " active" : ""}`}
+                            aria-pressed={active}
+                            disabled={locked}
+                            data-testid={`handle-craft-${hc}`}
+                            onClick={() => updateSelected({ handleCraft: hc as HandleCraft })}
+                          >
+                            <b>{meta.shortLabel[lang]}</b>
+                            <small className="muted tiny">{meta.costHint[lang]}</small>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  {/* Real-time Foshan Factory Cutlist BOM Sync Strip */}
+                  <div className="cab-live-bom-strip" data-testid="cab-live-bom-strip">
+                    <div className="cab-live-bom-item">
+                      <span>{lang === "en" ? "ENF 1220×2440" : "ENF 板材"}</span>
+                      <b data-testid="live-bom-sheets">{craftBomSummary.totalSheets} {lang === "en" ? "sheets" : "张"}</b>
+                    </div>
+                    <div className="cab-live-bom-item">
+                      <span>{lang === "en" ? "Expanded" : "展开面积"}</span>
+                      <b data-testid="live-bom-expanded">{craftBomSummary.expandedAreaM2} m²</b>
+                    </div>
+                    <div className="cab-live-bom-item">
+                      <span>{lang === "en" ? "Craft Add-ons" : "工艺/五金明细"}</span>
+                      <b data-testid="live-bom-craft-detail">
+                        {[
+                          craftBomSummary.drawersQty > 0 ? `${craftBomSummary.drawersQty}抽` : null,
+                          craftBomSummary.trouserRacksQty > 0 ? `${craftBomSummary.trouserRacksQty}裤架` : null,
+                          craftBomSummary.pushOpenersQty > 0 ? `${craftBomSummary.pushOpenersQty}反弹器` : null,
+                          craftBomSummary.golaMeters > 0 ? `Gola ${craftBomSummary.golaMeters}m` : null,
+                          craftBomSummary.ledMeters > 0 ? `LED ${craftBomSummary.ledMeters}m` : null,
+                          craftBomSummary.aluGlassM2 > 0 ? `玻璃${craftBomSummary.aluGlassM2}㎡` : null,
+                        ]
+                          .filter(Boolean)
+                          .join(" · ") || (lang === "en" ? "Base hardware" : "标准缓冲五金")}
+                      </b>
+                    </div>
+                    <div className="cab-live-bom-item price">
+                      <span>{lang === "en" ? "Foshan Direct" : "佛山拆单直采"}</span>
+                      <b data-testid="live-bom-factory-cny">¥{craftBomSummary.factoryDirectCny.toLocaleString("en")}</b>
+                    </div>
+                  </div>
+                </div>
               </div>
 
               <div className="soft-card cab-controls-card">

@@ -1,12 +1,25 @@
-// Stage 6: Public barrel exports for Lighting Simulation & Year-Round Sun Study engine.
+// Stage 6 + Item #169: Public barrel exports for Lighting Simulation, Free Ceiling Layout, IES Wall-Wash & Sun Study engine.
 export {
+  CUSTOM_LIGHT_BEAM_ANGLES,
+  CUSTOM_LIGHT_CUTOUTS,
+  CUSTOM_LIGHT_GROUPS,
+  CUSTOM_LIGHT_KELVINS,
+  CUSTOM_LIGHT_KINDS,
   LIGHTING_MOODS,
   SEASONS,
   type CardinalDir,
+  type CustomLightBeamAngle,
+  type CustomLightCutout,
+  type CustomLightFixture,
+  type CustomLightGroup,
+  type CustomLightKelvin,
+  type CustomLightKind,
   type FixturePoint,
   type IlluminanceCell,
   type IlluminanceStatus,
   type LightingAnalysis,
+  type LightingCutoutBom,
+  type LightingCutoutBomItem,
   type LightingIssue,
   type LightingMood,
   type LightingMoodPreset,
@@ -21,6 +34,28 @@ export {
   type WestSunSeverity,
   type WindowSunHit,
 } from "./types";
+
+export {
+  CUSTOM_LIGHT_CATALOG,
+  CUTOUT_LABEL,
+  LIGHT_GROUP_LABEL,
+  addCustomLight,
+  buildLightingCutoutBom,
+  buildLightingCutoutHandoverHtml,
+  computeWallWashProjections,
+  createCustomLight,
+  generateNoMainLightPlan,
+  generateWallWashArray,
+  getRoomWallEdges,
+  pickFeatureWallForRoom,
+  removeCustomLight,
+  sanitizeCustomLight,
+  sanitizeCustomLights,
+  updateCustomLight,
+  type CustomLightCatalogEntry,
+  type RoomWallEdge,
+  type WallWashProjection,
+} from "./customLights";
 
 export {
   ELDERLY_LUX_BOOST,

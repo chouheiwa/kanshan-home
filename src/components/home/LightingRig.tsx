@@ -125,6 +125,7 @@ export function LightingRig(props: LightingRigProps) {
 
   const { sun } = analysis.sunStudy;
   const { preset } = analysis;
+  const isNightMode = analysis.settings.nightMode === true;
 
   // Position directional light along sunVector3D away from floorplan center (keep min elevation so shadows stay stable)
   const sunDist = Math.max(14, span * 1.5);
@@ -135,9 +136,9 @@ export function LightingRig(props: LightingRigProps) {
     cz + sz * sunDist,
   ];
 
-  // Dynamic sun intensity driven by solar altitude + mood preset scale
+  // Dynamic sun intensity driven by solar altitude + mood preset scale (dimmed smoothly in Night Mode)
   const altFactor = sun.isDaylight ? Math.max(0.18, Math.sin((Math.max(4, sun.altitudeDeg) * Math.PI) / 180)) : 0.06;
-  const sunIntensity = Math.round(3.8 * altFactor * preset.sunIntensityScale * 100) / 100;
+  const sunIntensity = isNightMode ? 0.08 : Math.round(3.8 * altFactor * preset.sunIntensityScale * 100) / 100;
 
   // Interior ceiling lights capped to top 10 brightest fixtures to keep WebGL shader uniforms lightweight
   const interiorLights = useMemo(() => {
@@ -146,24 +147,32 @@ export function LightingRig(props: LightingRigProps) {
         id: f.id,
         pos: [f.x, Math.min(wallH - 0.14, f.h - 0.12), f.z] as [number, number, number],
         color: kelvinToHex(f.kelvin),
-        intensity: Math.max(1.2, Math.min(22, (f.lumens / 220) * (panorama ? 1.35 : 0.75))),
-        distance: Math.max(4.5, Math.sqrt(room.areaM2) * 1.55),
+        intensity: isNightMode
+          ? Math.max(1.6, Math.min(10.5, (f.lumens / 260) * (panorama ? 1.35 : 0.92)))
+          : Math.max(1.2, Math.min(22, (f.lumens / 220) * (panorama ? 1.35 : 0.75))),
+        distance: Math.max(4.8, Math.sqrt(room.areaM2) * 1.65),
       })),
     );
     return all.sort((a, b) => b.intensity - a.intensity).slice(0, 10);
-  }, [analysis.rooms, wallH, panorama]);
+  }, [analysis.rooms, wallH, panorama, isNightMode]);
 
-  const hemiIntensity = panorama
+  const hemiIntensity = isNightMode
+    ? panorama
+      ? 0.22
+      : 0.1
+    : panorama
     ? Math.max(0.45, 0.95 * preset.ambientMultiplier)
     : Math.max(0.16, 0.34 * preset.ambientMultiplier);
 
   return (
     <group name="stage6-lighting-rig">
-      <hemisphereLight args={[sun.isDaylight ? sun.skyColorHex : preset.skyTintHex, "#b9ad99", hemiIntensity]} />
+      <hemisphereLight
+        args={[isNightMode ? "#26334d" : sun.isDaylight ? sun.skyColorHex : preset.skyTintHex, isNightMode ? "#3b2f24" : "#b9ad99", hemiIntensity]}
+      />
       <directionalLight
         position={sunPos}
         intensity={sunIntensity}
-        color={sun.isDaylight ? sun.sunColorHex : preset.skyTintHex}
+        color={isNightMode ? "#4b628c" : sun.isDaylight ? sun.sunColorHex : preset.skyTintHex}
         castShadow={sunIntensity > 0.2}
         shadow-mapSize={[2048, 2048]}
         shadow-bias={-0.0004}

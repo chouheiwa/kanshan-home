@@ -27,6 +27,7 @@ import type { PlumbingPlan } from "@/lib/home/plumbing/plan";
 import { CabinetMeshes } from "./CabinetMeshes";
 import { CeilingWallMeshes } from "./CeilingWallMeshes"; // Stage 5
 import { LightingRig } from "./LightingRig"; // Stage 6
+import { LightingOverlay3D } from "./LightingOverlay3D"; // Item #169: Free ceiling lighting & IES wall-wash scallops
 import { MepFinishedTerminals3D } from "./MepFinishedTerminals3D";
 import { HvacOverlay3D } from "./HvacOverlay3D";
 import {
@@ -236,6 +237,11 @@ type Props = {
   onBrushFloor?: (roomId: string) => void;
   onEyedropWall?: (roomId: string, wallIndex: number) => void;
   onEyedropFloor?: (roomId: string) => void;
+  // Item #169: Free Ceiling Lighting Editor & IES Wall-Wash interaction
+  selectedLightId?: string | null;
+  onSelectLight?: (id: string | null) => void;
+  freeLightPlaceActive?: boolean;
+  onPlaceLightAt?: (roomId: string, pt: Pt) => void;
 };
 
 type BuildAnimRuntime = {
@@ -556,7 +562,7 @@ function Scene3DInner(props: Props) {
         props.onSelectPlacement?.(null);
       }}
     >
-      <DemandSync trigger={[fp, placements, finishes, props.surfaceFinishes, props.brushMode, props.activeBrushTarget, props.measureActive, props.measureLines, liveDragPos, props.tiling, props.cabinets, props.cabinetDoorsOpen, props.ceilingWall, props.lighting, props.openings, props.levels, props.renovation, props.customAssets, props.selection, props.north, top, props.cutaway, props.highlight, props.xray, props.mepRawXray, props.mepPowerStyle, props.mepShowHeightRuler, props.selectedMepPointId, props.showHvacOverlay, props.mep, props.mepVisibleSystems, props.highlightedCircuitId, props.highlightedRunId, wallH, props.focusRooms, panoramaRoom, isWalk, props.photoCaptureMode, props.walkSpawnRequest, orbiting, dragging, viewMode, activeLevelIndex, props.demoActive, props.demoStepKey, props.demoAnimation, props.fengshui, props.showFengshuiOverlay, props.activeFengshuiFindingId, props.showWifiHeatmap, props.cameraFocus, props.selectedPlacementId, props.furnitureFit, props.kidsRoomVisual, props.showWholeHomeSafetyBeacons, props.activeWholeHomeSafetyId, props.showAirQualityOverlay, props.airQualitySummary, props.activeAirRoomId, props.buildAnimSeq, props.buildAnimSkipSeq]} />
+      <DemandSync trigger={[fp, placements, finishes, props.surfaceFinishes, props.brushMode, props.activeBrushTarget, props.measureActive, props.measureLines, liveDragPos, props.tiling, props.cabinets, props.cabinetDoorsOpen, props.ceilingWall, props.lighting, props.selectedLightId, props.freeLightPlaceActive, props.openings, props.levels, props.renovation, props.customAssets, props.selection, props.north, top, props.cutaway, props.highlight, props.xray, props.mepRawXray, props.mepPowerStyle, props.mepShowHeightRuler, props.selectedMepPointId, props.showHvacOverlay, props.mep, props.mepVisibleSystems, props.highlightedCircuitId, props.highlightedRunId, wallH, props.focusRooms, panoramaRoom, isWalk, props.photoCaptureMode, props.walkSpawnRequest, orbiting, dragging, viewMode, activeLevelIndex, props.demoActive, props.demoStepKey, props.demoAnimation, props.fengshui, props.showFengshuiOverlay, props.activeFengshuiFindingId, props.showWifiHeatmap, props.cameraFocus, props.selectedPlacementId, props.furnitureFit, props.kidsRoomVisual, props.showWholeHomeSafetyBeacons, props.activeWholeHomeSafetyId, props.showAirQualityOverlay, props.airQualitySummary, props.activeAirRoomId, props.buildAnimSeq, props.buildAnimSkipSeq]} />
       <FloorplanBuildDriver
         buildAnimRef={buildAnimRef}
         buildAnimSeq={props.buildAnimSeq ?? 0}
@@ -594,6 +600,21 @@ function Scene3DInner(props: Props) {
         wallH={activeRendered.wallH}
         panorama={!!eye}
       />
+      {/* Item #169: Custom Ceiling Lights + Procedural IES "Little Hill" Wall-Wash Scallops */}
+      {!props.xray && ((props.lighting?.customLights?.length ?? 0) > 0 || props.freeLightPlaceActive) && (
+        <group position={[0, activeRendered.offsetY, 0]}>
+          <LightingOverlay3D
+            floorplan={activeRendered.fp}
+            lights={props.lighting?.customLights ?? []}
+            nightMode={Boolean(props.lighting?.nightMode)}
+            wallH={activeRendered.wallH}
+            selectedLightId={props.selectedLightId}
+            onSelectLight={props.onSelectLight}
+            freePlaceActive={Boolean(props.freeLightPlaceActive)}
+            onPlaceAt={props.onPlaceLightAt}
+          />
+        </group>
+      )}
       {/* 地基：接住阴影（点击空白处清除选中） */}
       <mesh
         rotation={[-Math.PI / 2, 0, 0]}
@@ -877,6 +898,7 @@ function Scene3DInner(props: Props) {
                     floorplan={rl.fp}
                     highlightId={rawXrayActive ? null : selectedCabinetId}
                     doorsOpen={props.cabinetDoorsOpen}
+                    nightMode={Boolean(props.lighting?.nightMode)}
                     arrivalMap={effectiveArrivalMap}
                     settleSeq={props.placementSettleSeq ?? 0}
                   />

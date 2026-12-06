@@ -283,11 +283,12 @@ test("room Lux illuminance, elderly +30% boost, dark-corner flagging, extra fixt
   }
 });
 
-test("standalone agent tools: set_lighting_mood, simulate_lighting, and sun_study", () => {
-  assert.equal(LIGHTING_TOOL_DEFS.length, 3);
+test("standalone agent tools: set_lighting_mood, simulate_lighting, sun_study, and configure_room_lighting", () => {
+  assert.ok(LIGHTING_TOOL_DEFS.length >= 4);
   assert.equal(isLightingTool("set_lighting_mood"), true);
   assert.equal(isLightingTool("simulate_lighting"), true);
   assert.equal(isLightingTool("sun_study"), true);
+  assert.equal(isLightingTool("configure_room_lighting"), true);
   assert.equal(isLightingTool("nonexistent"), false);
 
   const design: Design = {

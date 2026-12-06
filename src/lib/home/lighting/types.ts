@@ -24,6 +24,96 @@ export type LightingMoodPreset = {
   elderlyFriendly: boolean;
 };
 
+export const CUSTOM_LIGHT_KINDS = [
+  "downlight",
+  "spotlight",
+  "linear",
+  "pendant",
+  "wall_sconce",
+  "yuba",
+] as const;
+export type CustomLightKind = (typeof CUSTOM_LIGHT_KINDS)[number];
+
+export const CUSTOM_LIGHT_KELVINS = [2700, 3000, 3500, 4000, 5000] as const;
+export type CustomLightKelvin = (typeof CUSTOM_LIGHT_KELVINS)[number];
+
+export const CUSTOM_LIGHT_BEAM_ANGLES = [15, 24, 36, 60] as const;
+export type CustomLightBeamAngle = (typeof CUSTOM_LIGHT_BEAM_ANGLES)[number];
+
+export const CUSTOM_LIGHT_CUTOUTS = [
+  "55mm",
+  "75mm",
+  "95mm",
+  "slot_20mm",
+  "300x600mm",
+  "surface",
+] as const;
+export type CustomLightCutout = (typeof CUSTOM_LIGHT_CUTOUTS)[number];
+
+export const CUSTOM_LIGHT_GROUPS = ["main", "wall_wash", "ambient"] as const;
+export type CustomLightGroup = (typeof CUSTOM_LIGHT_GROUPS)[number];
+
+export type CustomLightFixture = {
+  id: string;
+  roomId: string;
+  kind: CustomLightKind;
+  /** World X coordinate in metres. */
+  x: number;
+  /** World Z coordinate in metres. */
+  z: number;
+  /** Color temperature in Kelvin (2700 / 3000 / 3500 / 4000 / 5000). */
+  kelvin: number;
+  /** Electrical power in Watts (for linear strips, total watts = 12W/m * lengthM). */
+  watts: number;
+  /** Optical beam spread angle in degrees (15 / 24 / 36 / 60). */
+  beamAngleDeg: number;
+  /** Ceiling/wall cutout aperture specification for carpenter handover. */
+  cutoutMm: CustomLightCutout;
+  /** Switch circuit group: main / wall_wash / ambient. */
+  group: CustomLightGroup;
+  /** Linear strip / magnetic track length in metres (default 1.6m for kind === "linear"). */
+  lengthM?: number;
+  /** Orientation angle in degrees around Y axis (for linear strips, yuba, wall sconces). */
+  rotDeg?: number;
+  /** Color rendering index (default Ra≥97). */
+  cri?: number;
+  /** Toggle individual light on/off (default true). */
+  enabled?: boolean;
+};
+
+export type LightingCutoutBomItem = {
+  key: string;
+  kind: CustomLightKind;
+  label: I18n;
+  cutoutMm: CustomLightCutout;
+  cutoutLabel: I18n;
+  kelvin: number;
+  cri: number;
+  beamAngleDeg: number;
+  unitWatts: number;
+  qty: number;
+  totalLinearM?: number;
+  unitPriceCny: number;
+  subtotalCny: number;
+  roomNames: string[];
+};
+
+export type LightingCutoutBom = {
+  items: LightingCutoutBomItem[];
+  totalFixtures: number;
+  totalCutoutHoles: number;
+  totalLinearMeters: number;
+  totalWatts: number;
+  estimatedTotalCny: number;
+  byRoom: {
+    roomId: string;
+    roomName: I18n;
+    count: number;
+    cutoutSummary: string;
+    watts: number;
+  }[];
+};
+
 export type RoomLightingOverride = {
   kelvin?: number; // 2700–6500K
   dimmer?: number; // 0.1–1.5
@@ -37,6 +127,10 @@ export type LightingSettings = {
   showHeatmap?: boolean;
   elderlyBoost?: boolean; // explicit override; undefined = auto from household seniors
   roomOverrides?: Record<string, RoomLightingOverride>;
+  /** Item #169: Explicit Day natural light vs Night lights-on atmosphere toggle. */
+  nightMode?: boolean;
+  /** Item #169: Per-room custom ceiling/wall lighting fixtures for free layout & IES wall-wash. */
+  customLights?: CustomLightFixture[];
 };
 
 export type MarketSolarProfile = {

@@ -42,7 +42,13 @@ import { ROUTING_MODES, type AgentEvent, type Budget, type CatalogItem, type Cha
 import type { TilingSettings } from "@/lib/home/tiling/types";
 import type { CabinetSettings, CabinetSpec } from "@/lib/home/cabinet/types"; // Stage 3
 import type { CeilingWallSettings } from "@/lib/home/ceilingWall/types"; // Stage 5
-import type { LightingSettings } from "@/lib/home/lighting/types"; // Stage 6
+import {
+  addCustomLight,
+  createCustomLight,
+  defaultLightingSettings,
+  type CustomLightKind,
+  type LightingSettings,
+} from "@/lib/home/lighting"; // Stage 6 + Item #169
 import type { OpeningsSettings } from "@/lib/home/openings/types"; // Stage 8
 import type { LevelsSettings, LevelViewMode } from "@/lib/home/levels/types"; // Stage 8 + Villa B-1
 import type { ConstructionCommandState, Stage3DLinkAction } from "@/lib/home/constructionTypes";
@@ -1345,6 +1351,10 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
   const [previewCabinets, setPreviewCabinets] = useState<CabinetSettings | null>(null);
   const [previewCeilingWall, setPreviewCeilingWall] = useState<CeilingWallSettings | null>(null);
   const [previewLighting, setPreviewLighting] = useState<LightingSettings | null>(null);
+  // Item #169: 3D Free Ceiling Lighting selection & click-to-place mode
+  const [selectedLightId, setSelectedLightId] = useState<string | null>(null);
+  const [freeLightPlaceActive, setFreeLightPlaceActive] = useState(false);
+  const [activeLightPlaceKind, setActiveLightPlaceKind] = useState<CustomLightKind>("spotlight");
   const [previewRenovation, setPreviewRenovation] = useState<RenovationSettings | null>(null); // Stage 11: live 3D renovation preview
   // Item #168 (Kujiale Tier 1): Laser Measure Ruler, Free Wall Edit Preview & Single-Surface Material Brush / Eyedropper
   const [measureActive, setMeasureActive] = useState(false);
@@ -5499,6 +5509,19 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
             onSave={(lighting) => patch({ lighting })}
             onOpenNorth={() => openTool("home", { homeSub: "walls" })}
             onPreview={locked ? undefined : setPreviewLighting}
+            externalLighting={previewLighting}
+            selectedLightId={selectedLightId}
+            onSelectLight={setSelectedLightId}
+            freePlaceActive={freeLightPlaceActive}
+            onToggleFreePlace={(next) => {
+              setFreeLightPlaceActive(next);
+              if (next) {
+                setMeasureActive(false);
+                setBrushMode(null);
+              }
+            }}
+            activePlaceKind={activeLightPlaceKind}
+            onActivePlaceKindChange={setActiveLightPlaceKind}
           />
         </div>
       ) : (
@@ -7157,6 +7180,25 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
                     cabinetDoorsOpen={effectiveCabinetDoorsOpen}
                     ceilingWall={effectiveCeilingWall}
                     lighting={effectiveLighting}
+                    selectedLightId={selectedLightId}
+                    onSelectLight={(id) => {
+                      setSelectedLightId(id);
+                      if (id && activeTool !== "lighting") {
+                        setActiveTool("lighting");
+                      }
+                    }}
+                    freeLightPlaceActive={freeLightPlaceActive && !locked && (viewport === "design" || viewport === "plan")}
+                    onPlaceLightAt={(roomId, pt) => {
+                      if (locked) return;
+                      const base = effectiveLighting ?? defaultLightingSettings(design.household);
+                      const created = createCustomLight(activeLightPlaceKind, roomId, pt);
+                      const next: LightingSettings = {
+                        ...base,
+                        customLights: addCustomLight(base.customLights, created),
+                      };
+                      setPreviewLighting(next);
+                      setSelectedLightId(created.id);
+                    }}
                     openings={design.openings}
                     levels={effectiveLevels}
                     renovation={effectiveRenovation}
@@ -7602,6 +7644,55 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
                       onClick={() => setXray((v) => !v)}
                     >
                       ⚡ {xray ? t("mepXrayOn") : t("mepXray")}
+                    </button>
+                    {/* Item #169: Prominent Day Natural Light <-> Night Lights-On toggle & Free Ceiling Lighting trigger */}
+                    <button
+                      type="button"
+                      className={`xray-btn${effectiveLighting?.nightMode ? " on" : ""}`}
+                      aria-pressed={Boolean(effectiveLighting?.nightMode)}
+                      data-testid="canvas-day-night-btn"
+                      onClick={() => {
+                        const base = effectiveLighting ?? defaultLightingSettings(design.household);
+                        const nextNight = !base.nightMode;
+                        const next: LightingSettings = {
+                          ...base,
+                          nightMode: nextNight,
+                          ...(nextNight && base.mood === "daylight"
+                            ? { mood: "warm_home", hour: 20 }
+                            : !nextNight && base.hour >= 19.5
+                            ? { mood: "daylight", hour: 11 }
+                            : {}),
+                        };
+                        setPreviewLighting(next);
+                        if (!locked && !isGuest) {
+                          void patch({ lighting: next });
+                        }
+                      }}
+                    >
+                      {effectiveLighting?.nightMode
+                        ? (lang === "en" ? "🌙 Night ON" : "🌙 夜间开灯✓")
+                        : (lang === "en" ? "☀️ Day ⇄ 🌙 Night" : "☀️ 白天⇄夜间")}
+                    </button>
+                    <button
+                      type="button"
+                      className={`xray-btn${freeLightPlaceActive ? " on" : ""}`}
+                      aria-pressed={freeLightPlaceActive}
+                      data-testid="canvas-free-light-btn"
+                      onClick={() => {
+                        if (freeLightPlaceActive) {
+                          setFreeLightPlaceActive(false);
+                        } else {
+                          setMeasureActive(false);
+                          setBrushMode(null);
+                          setFreeLightPlaceActive(true);
+                          setActiveTool("lighting");
+                          if (typeof window !== "undefined" && window.innerWidth <= 900) {
+                            setMobileSheet("lighting");
+                          }
+                        }
+                      }}
+                    >
+                      💡 {freeLightPlaceActive ? (lang === "en" ? "Lights ON" : "布灯中✓") : (lang === "en" ? "Free Lights" : "自由布灯")}
                     </button>
                     {/* Item #168: Laser Distance Measure Ruler toggle */}
                     <button
