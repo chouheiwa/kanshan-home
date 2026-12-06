@@ -41,32 +41,51 @@ function parseCsvRow(line: string): string[] {
   return cells;
 }
 
+function floorCodeToOrder(code?: string): number {
+  if (!code) return 0;
+  const mB = code.match(/^B(\d+)$/i);
+  if (mB) return -Number(mB[1]);
+  const mF = code.match(/^(\d+)F$/i);
+  if (mF) return Number(mF[1]) - 1;
+  return 0;
+}
+
 /** Derive deterministic, 100% homeowner-PII-free floor sort key and packing mark (e.g. "B1-影音室-CAB01", "1F-客厅-CAB01", "2F-主卧-CAB02"). */
 function deriveFloorMark(panel: CutlistPanelSpec | undefined, fallbackCode: string, fallbackName: string, rowIdx: number): {
   levelOrder: number;
   floorMark: string;
 } {
+  if (panel?.packingMark) {
+    const levelOrder =
+      panel.levelIndex !== undefined
+        ? panel.levelIndex
+        : floorCodeToOrder(panel.floorCode ?? panel.packingMark.split("-")[0]);
+    return { levelOrder, floorMark: panel.packingMark };
+  }
+
   const code = panel?.partCode ?? fallbackCode;
   const name = panel?.partName ?? fallbackName;
   const combined = `${code} ${name}`;
 
-  let levelOrder = 0;
-  let floorCode = "1F";
-  if (/\bB2\b|地下二层|地下2/i.test(combined)) {
-    levelOrder = -2;
-    floorCode = "B2";
-  } else if (/\bB1\b|地下室|地下一层|地下/i.test(combined)) {
-    levelOrder = -1;
-    floorCode = "B1";
-  } else if (/\b3F\b|三层|3层|阁楼/i.test(combined)) {
-    levelOrder = 2;
-    floorCode = "3F";
-  } else if (/\b2F\b|二层|2层/i.test(combined)) {
-    levelOrder = 1;
-    floorCode = "2F";
-  } else if (/\b4F\b|四层|4层/i.test(combined)) {
-    levelOrder = 3;
-    floorCode = "4F";
+  let levelOrder = panel?.levelIndex ?? 0;
+  let floorCode = panel?.floorCode ?? (levelOrder < 0 ? `B${Math.abs(levelOrder)}` : `${levelOrder + 1}F`);
+  if (!panel?.floorCode && panel?.levelIndex === undefined) {
+    if (/\bB2\b|地下二层|地下2/i.test(combined)) {
+      levelOrder = -2;
+      floorCode = "B2";
+    } else if (/\bB1\b|地下室|地下一层|地下/i.test(combined)) {
+      levelOrder = -1;
+      floorCode = "B1";
+    } else if (/\b3F\b|三层|3层|阁楼/i.test(combined)) {
+      levelOrder = 2;
+      floorCode = "3F";
+    } else if (/\b2F\b|二层|2层/i.test(combined)) {
+      levelOrder = 1;
+      floorCode = "2F";
+    } else if (/\b4F\b|四层|4层/i.test(combined)) {
+      levelOrder = 3;
+      floorCode = "4F";
+    }
   }
 
   // Extract a clean room tag from partName (zero homeowner PII, strictly workshop room category)

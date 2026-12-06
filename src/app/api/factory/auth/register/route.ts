@@ -24,6 +24,7 @@ export async function POST(req: Request) {
   const password = typeof body.password === "string" ? body.password : "";
   const displayName = typeof body.displayName === "string" ? body.displayName : undefined;
   const catalogKey = typeof body.catalogKey === "string" ? body.catalogKey : undefined;
+  const catalogKeys = Array.isArray(body.catalogKeys) ? body.catalogKeys.map(String) : undefined;
   const specialties = Array.isArray(body.specialties) ? body.specialties.map(String) : undefined;
   const supportedPorts = Array.isArray(body.supportedPorts) ? body.supportedPorts.map(String) : undefined;
   const leadDays = body.leadDays !== undefined ? Number(body.leadDays) : undefined;
@@ -41,6 +42,7 @@ export async function POST(req: Request) {
     password,
     displayName,
     catalogKey,
+    catalogKeys,
   });
   if (!created.ok) {
     return Response.json({ error: created.error, code: created.code }, { status: created.status });

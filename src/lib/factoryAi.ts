@@ -504,6 +504,49 @@ export function runAuditOverseasOrder(params: {
     });
   }
 
+  // P0-4: 确定性背板水电/机电开孔、燃气阀与暖通检修口避让检测
+  const panelsWithMep = panels.filter((p) => (p.mepCutouts?.length ?? 0) > 0);
+  const totalMepCutouts = panelsWithMep.reduce((s, p) => s + (p.mepCutouts?.length ?? 0), 0);
+  const hasMepSpecText = /背板水电开孔|MEP_Cutout|墙排下水|燃气阀|扫地机上下水/.test(allTags);
+  if (totalMepCutouts > 0 || hasMepSpecText) {
+    const sampleLabels = panelsWithMep
+      .flatMap((p) => (p.mepCutouts ?? []).map((c) => `${p.partCode}:${c.label}(左${c.offsetLeftMm}/底${c.elevationBottomMm}mm)`))
+      .slice(0, 3)
+      .join("；");
+    const hasGas = /燃气/.test(allTags) || panelsWithMep.some((p) => p.mepCutouts?.some((c) => c.trade === "gas" || /燃气/.test(c.label)));
+    risks.push({
+      severity: "critical",
+      category: "背板 MEP 机电 CNC 预开孔",
+      title: totalMepCutouts > 0
+        ? `检测到 ${totalMepCutouts} 处背板水电/机电开孔坐标${hasGas ? "（含燃气阀高危区）" : ""}`
+        : `询价单含背板水电/机电预开孔要求${hasGas ? "（含燃气阀避让）" : ""}`,
+      workshopAction: `严禁整块背板封死角阀/插座/水口！请在 CNC 开料阶段按坐标预开孔并做切口防潮封边${sampleLabels ? `（如 ${sampleLabels}）` : ""}${hasGas ? "；燃气阀位置须留足散热与检修开启空间（GB 55009）" : ""}。`,
+    });
+    checklist.push(
+      `CNC 背板按毫米坐标完成 ${totalMepCutouts || "全部"} 处水电/机电预开孔并加防潮封边，严禁现场暴力锯板`,
+    );
+  }
+
+  if (/检修口|吊顶净高|空调回风|避梁/.test(allTags)) {
+    risks.push({
+      severity: "warning",
+      category: "暖通检修口与顶部避梁",
+      title: "检测到中央空调 350×350mm 检修口 / 暖通吊顶净高或顶梁避让要求",
+      workshopAction: "通顶柜开料前须核实吊顶净高与中央空调检修口/回风口位置，顶部见光封板或避梁切口须与现场激光复尺一致，禁止封死检修口。",
+    });
+    checklist.push("核验高柜顶部与中央空调 350×350mm 检修口/顶梁净高间隙，留足拆装余量");
+  }
+
+  if (/非标改尺|调墙待复尺/.test(allTags)) {
+    risks.push({
+      severity: "warning",
+      category: "非标改尺 / 调墙待复尺",
+      title: "本单包含非标改尺或调墙待复尺部件，开料前必须二次确认终版尺寸",
+      workshopAction: "对照行内「非标改尺」毫米尺寸单独核对五金跨距与门板比例，确认业主终版复尺签字后再上 CNC 电子锯。",
+    });
+    checklist.push("核实所有非标改尺件毫米尺寸及结构承重，确认终版复尺后再下料");
+  }
+
   const criticalCount = risks.filter((r) => r.severity === "critical").length;
   const warningCount = risks.filter((r) => r.severity === "warning").length;
   const riskScore = Math.min(96, 35 + criticalCount * 22 + warningCount * 10);
@@ -1303,9 +1346,18 @@ export async function runFactoryAiCopilot(
   };
 }
 
-/** 供 /api/factory/orders 转单时根据 RFQ / 拼单明细生成真实感 1220×2440 CNC 板件清单 */
+/** 供 /api/factory/orders 转单时根据 RFQ / 拼单明细生成全量 1220×2440 CNC 板件清单（无前 6 件截断） */
 export function buildCutlistFromLines(
-  lines: { id: string; nameCN: string; qty: number; size: string; material: string }[],
+  lines: {
+    id: string;
+    nameCN: string;
+    qty: number;
+    size: string;
+    material: string;
+    levelIndex?: number;
+    floorCode?: string;
+    packingMark?: string;
+  }[],
   destCode: string,
   batchTag: string,
 ): {
@@ -1320,7 +1372,7 @@ export function buildCutlistFromLines(
   const edge = code === "SG" || code === "HK" || code === "MO" ? "四边 1.5mm PUR 防潮封边" : "四边 1.0mm PUR";
   const panels: CutlistPanelSpec[] = [];
 
-  for (const [idx, l] of lines.slice(0, 6).entries()) {
+  for (const [idx, l] of lines.entries()) {
     const dims = l.size
       .split(/[×xX*]/)
       .map((s) => Number(s.trim()))
@@ -1329,7 +1381,12 @@ export function buildCutlistFromLines(
     const dMm = Math.min(820, Math.max(320, Math.round((dims[1] ?? 55) * 10)));
     const hMm = Math.min(2320, Math.max(450, Math.round((dims[2] ?? 180) * 10)));
     const prefix = l.id.replace(/[^A-Z0-9-]/gi, "").slice(0, 10).toUpperCase() || `ITM${idx + 1}`;
-    const qty = Math.max(1, Math.min(8, l.qty));
+    const qty = Math.max(1, Math.min(12, l.qty));
+    const floorFields = {
+      ...(l.levelIndex !== undefined ? { levelIndex: l.levelIndex } : {}),
+      ...(l.floorCode ? { floorCode: l.floorCode } : {}),
+      ...(l.packingMark ? { packingMark: l.packingMark } : {}),
+    };
 
     panels.push({
       partCode: `${prefix}-SIDE`,
@@ -1341,6 +1398,7 @@ export function buildCutlistFromLines(
       qty: qty * 2,
       edgeBanding: edge,
       grainLock: true,
+      ...floorFields,
     });
     panels.push({
       partCode: `${prefix}-TOP`,
@@ -1352,6 +1410,7 @@ export function buildCutlistFromLines(
       qty: qty * 2,
       edgeBanding: "前边 1.0mm PUR",
       grainLock: false,
+      ...floorFields,
     });
   }
 

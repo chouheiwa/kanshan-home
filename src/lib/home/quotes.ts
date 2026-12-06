@@ -134,14 +134,18 @@ export function reviewQuote(q: FactoryQuote, rfq: Rfq, marketCode: string): Quot
   const extrasTotal = extrasTotalOf(q.extras);
   const computedTotal = Math.round((linesTotal + extrasTotal) * 100) / 100;
 
+  const itemById = new Map(rfq.lines.map((l) => [l.item.id, l.item]));
   for (const l of lines) {
-    const it = findItem(l.itemId)!;
+    const it = itemById.get(l.itemId) ?? findItem(l.itemId);
+    const nameEn = it?.name.en ?? l.nameCN;
+    const nameHant = it?.name["zh-Hant"] ?? l.nameCN;
+    const nameJa = it?.name.ja ?? l.nameCN;
     if (l.unit === undefined)
-      issues.push({ level: "warn", message: I(`${it.name.en}: not quoted. Ask the factory for this item.`, `${l.nameCN}：没有报价，请追问工厂。`, `${it.name["zh-Hant"]}：冇報價，要追問工廠。`, `${it.name.ja}：見積がありません。工場に確認してください。`) });
+      issues.push({ level: "warn", message: I(`${nameEn}: not quoted. Ask the factory for this item.`, `${l.nameCN}：没有报价，请追问工厂。`, `${nameHant}：冇報價，要追問工廠。`, `${nameJa}：見積がありません。工場に確認してください。`) });
     else if (l.level === "risk")
-      issues.push({ level: "risk", message: I(`${it.name.en}: ¥${l.unit} is ${l.deltaPct}% above the reference ¥${l.ref}. Negotiate or compare another factory.`, `${l.nameCN}：报价 ¥${l.unit}，比参考价 ¥${l.ref} 高 ${l.deltaPct}%，建议还价或找第二家比价。`, `${it.name["zh-Hant"]}：報價 ¥${l.unit}，比參考價 ¥${l.ref} 高 ${l.deltaPct}%，建議還價或者搵第二間比較。`, `${it.name.ja}：¥${l.unit} は参考価格 ¥${l.ref} より ${l.deltaPct}% 高いです。価格交渉か相見積をおすすめします。`) });
+      issues.push({ level: "risk", message: I(`${nameEn}: ¥${l.unit} is ${l.deltaPct}% above the reference ¥${l.ref}. Negotiate or compare another factory.`, `${l.nameCN}：报价 ¥${l.unit}，比参考价 ¥${l.ref} 高 ${l.deltaPct}%，建议还价或找第二家比价。`, `${nameHant}：報價 ¥${l.unit}，比參考價 ¥${l.ref} 高 ${l.deltaPct}%，建議還價或者搵第二間比較。`, `${nameJa}：¥${l.unit} は参考価格 ¥${l.ref} より ${l.deltaPct}% 高いです。価格交渉か相見積をおすすめします。`) });
     else if (l.level === "warn")
-      issues.push({ level: "warn", message: I(`${it.name.en}: ¥${l.unit} is ${-l.deltaPct!}% below the reference. Check the material, thickness and hardware have not been downgraded.`, `${l.nameCN}：报价 ¥${l.unit}，比参考价低 ${-l.deltaPct!}%。确认材质、板厚、五金没有降级。`, `${it.name["zh-Hant"]}：報價 ¥${l.unit}，比參考價低 ${-l.deltaPct!}%。確認材質、板厚、五金冇降級。`, `${it.name.ja}：¥${l.unit} は参考価格より ${-l.deltaPct!}% 安いです。素材・板厚・金具の格下げがないか確認してください。`) });
+      issues.push({ level: "warn", message: I(`${nameEn}: ¥${l.unit} is ${-l.deltaPct!}% below the reference. Check the material, thickness and hardware have not been downgraded.`, `${l.nameCN}：报价 ¥${l.unit}，比参考价低 ${-l.deltaPct!}%。确认材质、板厚、五金没有降级。`, `${nameHant}：報價 ¥${l.unit}，比參考價低 ${-l.deltaPct!}%。確認材質、板厚、五金冇降級。`, `${nameJa}：¥${l.unit} は参考価格より ${-l.deltaPct!}% 安いです。素材・板厚・金具の格下げがないか確認してください。`) });
   }
   if (q.totalCny !== undefined && Math.abs(q.totalCny - computedTotal) > 1)
     issues.push({ level: "risk", message: I(`The factory's total ¥${q.totalCny} does not match ${extrasTotal ? "items + extras" : "unit price × quantity"} = ¥${computedTotal} (difference ¥${Math.round((q.totalCny - computedTotal) * 100) / 100}).`, `工厂写的合计 ¥${q.totalCny}，和${extrasTotal ? "商品小计 + 附加费" : "单价 × 数量"}算出的 ¥${computedTotal} 不一致（差 ¥${Math.round((q.totalCny - computedTotal) * 100) / 100}）。`, `工廠寫嘅合計 ¥${q.totalCny}，同${extrasTotal ? "商品小計 + 附加費" : "單價 × 數量"}計出嚟嘅 ¥${computedTotal} 唔夾（差 ¥${Math.round((q.totalCny - computedTotal) * 100) / 100}）。`, `工場の合計 ¥${q.totalCny} が${extrasTotal ? "明細＋付帯費用" : "単価 × 数量"} = ¥${computedTotal} と一致しません（差額 ¥${Math.round((q.totalCny - computedTotal) * 100) / 100}）。`) });

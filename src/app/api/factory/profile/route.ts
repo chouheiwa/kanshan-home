@@ -21,6 +21,7 @@ export async function PATCH(req: Request) {
     moqCny: body.moqCny !== undefined ? Number(body.moqCny) : undefined,
     specialties: Array.isArray(body.specialties) ? body.specialties.map(String) : undefined,
     supportedPorts: Array.isArray(body.supportedPorts) ? body.supportedPorts.map(String) : undefined,
+    catalogKeys: Array.isArray(body.catalogKeys) ? body.catalogKeys.map(String) : undefined,
   });
   if (!res.ok) return Response.json({ error: res.error }, { status: res.status });
   return Response.json({ factory: res.factory });

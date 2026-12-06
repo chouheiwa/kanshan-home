@@ -1,8 +1,13 @@
 // 工厂凭询价单 token 在线回价。token 只对应一张询价单：只能提交这张单的报价，拿不到方案的其他内容。
 // 严格安全保护（Option A）：
 // - 所有报价提交、修订与保存默认条款模板均强制要求已登录合作工厂账号（requireFactorySession + canQuote）及归属匹配。
-import { requireFactorySession } from "@/lib/factoryAuth";
-import { factoryName } from "@/lib/home/factoryInbox";
+import {
+  DEMO_FACTORY_QUOTE_PROTECTED_ERROR,
+  factoryMatchesCatalog,
+  isProtectedDemoFactory,
+  isProtectedDemoRfqTarget,
+  requireFactorySession,
+} from "@/lib/factoryAuth";
 import { LIMITS, clientKey, limited } from "@/lib/rateLimit";
 import { loadDesign, resolveRfqToken, saveFactoryTemplate, saveRfqSnapshot } from "@/lib/home/store";
 import { buildRfqs, rfqFromSnapshot, snapshotRfq } from "@/lib/home/rfq";
@@ -10,17 +15,6 @@ import { object } from "@/lib/home/importPlan";
 import { BodyTooLarge, readBody } from "@/lib/requestBody";
 import { QuoteInputError, submitQuote } from "@/lib/home/quoteSubmit";
 import type { FactoryTemplate } from "@/lib/home/types";
-
-function factoryMatchesRfq(sessionFactory: { name: string; catalogKey: string | null }, rfqFactory: string): boolean {
-  const target = factoryName(rfqFactory);
-  const candidates = [
-    sessionFactory.catalogKey ? factoryName(sessionFactory.catalogKey) : "",
-    factoryName(sessionFactory.name),
-    sessionFactory.catalogKey ?? "",
-    sessionFactory.name,
-  ].filter(Boolean);
-  return candidates.some((c) => c === target || c === rfqFactory);
-}
 
 export async function POST(req: Request, ctx: { params: Promise<{ token: string }> }) {
   const factoryAuth = requireFactorySession(req, "canQuote");
@@ -37,11 +31,14 @@ export async function POST(req: Request, ctx: { params: Promise<{ token: string 
     ? rfqFromSnapshot(ref.snapshot)
     : undefined;
   if (!ref || !d || !rfq) return Response.json({ error: "询价单不存在或已失效。" }, { status: 404 });
-  if (!factoryMatchesRfq(factoryAuth.session.factory, rfq.factory)) {
+  if (!factoryMatchesCatalog(factoryAuth.session.factory, rfq.factory)) {
     return Response.json(
       { error: "权限不足：当前登录工厂与本询价单目标工厂不一致，无权执行此操作。" },
       { status: 403 },
     );
+  }
+  if (isProtectedDemoRfqTarget(factoryAuth.session.factory.id, ref.designId)) {
+    return Response.json({ error: DEMO_FACTORY_QUOTE_PROTECTED_ERROR }, { status: 403 });
   }
   let input: Record<string, unknown>;
   try {
@@ -59,8 +56,8 @@ export async function POST(req: Request, ctx: { params: Promise<{ token: string 
     if (currentRfq && currentRfq.factory === rfq.factory) {
       saveRfqSnapshot(token, snapshotRfq(currentRfq, d.market, d.household));
     }
-    // 可选：保存为本厂默认回价条款模板（跨单一键套用；已通过工厂身份与归属强校验）
-    if (wantsSaveTemplate) {
+    // 可选：保存为本厂默认回价条款模板（跨单一键套用；已通过工厂身份与归属强校验，演示工厂只读保护）
+    if (wantsSaveTemplate && !isProtectedDemoFactory(factoryAuth.session.factory.id)) {
       const q = out.quote;
       const tpl: FactoryTemplate = {
         ...(q.taxMode ? { taxMode: q.taxMode } : {}),

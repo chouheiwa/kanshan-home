@@ -3,8 +3,17 @@
 import crypto from "node:crypto";
 import { hashPassword, resolveAuthSession, type AuthUser } from "./auth";
 import { db, transaction } from "./db";
+import {
+  CATALOG_KEY_OPTIONS,
+  MATERIAL_FACTORY_NAME,
+  factoryMatchesCatalog,
+  normalizeFactoryCatalogKey,
+  resolveFactoryCatalogKeys,
+} from "./home/factoryCatalog";
 import { updateDesign } from "./home/store";
 import type { OrderStage } from "./home/types";
+
+export { CATALOG_KEY_OPTIONS, factoryMatchesCatalog, resolveFactoryCatalogKeys };
 
 export const FACTORY_ROLES = ["owner", "estimator", "production"] as const;
 export type FactoryRole = (typeof FACTORY_ROLES)[number];
@@ -69,6 +78,7 @@ export type FactoryRecord = {
   slug: string;
   name: string;
   catalogKey: string | null;
+  catalogKeys: string[];
   city: string;
   specialties: string[];
   supportedPorts: string[];
@@ -102,6 +112,15 @@ export type FactorySession = {
   permissions: FactoryPermissions;
 };
 
+export type CutlistMepCutout = {
+  label: string;
+  offsetLeftMm: number;
+  elevationBottomMm: number;
+  widthMm?: number;
+  heightMm?: number;
+  trade?: string;
+};
+
 export type CutlistPanelSpec = {
   partCode: string;
   partName: string;
@@ -112,6 +131,10 @@ export type CutlistPanelSpec = {
   qty: number;
   edgeBanding: string;
   grainLock: boolean;
+  levelIndex?: number;
+  floorCode?: string;
+  packingMark?: string;
+  mepCutouts?: CutlistMepCutout[];
 };
 
 export type CutlistSummary = {
@@ -227,11 +250,15 @@ function parseCutlistSummary(raw: unknown): CutlistSummary {
 }
 
 function mapFactoryRow(row: Record<string, unknown>): FactoryRecord {
+  const rawKey = row.catalog_key ? String(row.catalog_key) : null;
+  const parsedKeys = parseJsonArray(row.catalog_keys);
+  const catalogKeys = [...new Set([...parsedKeys, ...(rawKey ? [rawKey] : [])].map((k) => normalizeFactoryCatalogKey(k)).filter(Boolean))];
   return {
     id: String(row.id),
     slug: String(row.slug),
     name: String(row.name),
-    catalogKey: row.catalog_key ? String(row.catalog_key) : null,
+    catalogKey: rawKey ?? catalogKeys[0] ?? null,
+    catalogKeys,
     city: row.city ? String(row.city) : "佛山",
     specialties: parseJsonArray(row.specialties),
     supportedPorts: parseJsonArray(row.supported_ports),
@@ -257,6 +284,14 @@ export const DEMO_FACTORIES = {
     slug: "foshan-muyu",
     name: "佛山南海·木语整屋定制厂",
     catalogKey: "Shunde Mulin Furniture",
+    catalogKeys: [
+      "Shunde Mulin Furniture",
+      "佛山顺德全屋定制板式厂",
+      "Shunde Mulin Kids Factory",
+      "Foshan PetHome Craft",
+      "Shenzhen PetTech Smart Works",
+      MATERIAL_FACTORY_NAME,
+    ],
     city: "佛山南海",
     specialties: ["全屋原木/实木多层定制", "国内直发 ENF 全屋定制", "新加坡 HDB/BTO 出口包装", "北美 STURDY 防倾倒", "母婴防抓耐磨面料"],
     supportedPorts: ["CN", "SG", "MY", "AU", "US", "HK", "JP"],
@@ -264,7 +299,7 @@ export const DEMO_FACTORIES = {
     moqCny: 15000,
     accounts: [
       { username: "foshan_boss", displayName: "厂长·陈志明", role: "owner" as FactoryRole, title: "厂长 / 创始人" },
-      { username: "foshan_quote", displayName: "报价员·林晓燕", role: "estimator" as FactoryRole, title: "海外报价专员" },
+      { username: "foshan_quote", displayName: "报价员·林晓燕", role: "estimator" as FactoryRole, title: "报价与接单专员" },
       { username: "foshan_prod", displayName: "拆单排产·黄师傅", role: "production" as FactoryRole, title: "CNC 拆单与排产主管" },
     ],
   },
@@ -273,9 +308,15 @@ export const DEMO_FACTORIES = {
     slug: "shunde-jiangxin",
     name: "顺德乐从·匠心板式工厂",
     catalogKey: "Lecong Home Studio",
+    catalogKeys: [
+      "Lecong Home Studio",
+      "Lecong Storage Works",
+      "佛山顺德全屋定制板式厂",
+      MATERIAL_FACTORY_NAME,
+    ],
     city: "佛山顺德乐从",
     specialties: ["极简烤漆衣柜系统", "悬浮电视柜", "澳洲/新加坡整柜拼箱", "ISPM-15 出口打木架"],
-    supportedPorts: ["SG", "AU", "HK", "AE"],
+    supportedPorts: ["CN", "SG", "AU", "HK", "AE"],
     leadDays: 20,
     moqCny: 18000,
     accounts: [
@@ -454,8 +495,11 @@ export function ensureDemoFactoryAccounts(): void {
   const nowMs = Date.now();
 
   const upsertFactory = conn.prepare(
-    `INSERT OR IGNORE INTO factories (id, slug, name, catalog_key, city, specialties, supported_ports, lead_days, moq_cny, status, created_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'active', ?)`,
+    `INSERT OR IGNORE INTO factories (id, slug, name, catalog_key, catalog_keys, city, specialties, supported_ports, lead_days, moq_cny, status, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'active', ?)`,
+  );
+  const syncDemoCatalogKeys = conn.prepare(
+    "UPDATE factories SET catalog_keys = ? WHERE id = ?",
   );
   const reactivateFactory = conn.prepare(
     "UPDATE factories SET status = 'active' WHERE id = ? AND status != 'active'",
@@ -479,6 +523,7 @@ export function ensureDemoFactoryAccounts(): void {
       fac.slug,
       fac.name,
       fac.catalogKey,
+      JSON.stringify(fac.catalogKeys),
       fac.city,
       JSON.stringify(fac.specialties),
       JSON.stringify(fac.supportedPorts),
@@ -486,6 +531,7 @@ export function ensureDemoFactoryAccounts(): void {
       fac.moqCny,
       nowIso,
     );
+    syncDemoCatalogKeys.run(JSON.stringify(fac.catalogKeys), fac.id);
     reactivateFactory.run(fac.id);
 
     for (const acc of fac.accounts) {
@@ -812,6 +858,7 @@ export function registerFactoryOrganization(input: {
   password: string;
   displayName?: string;
   catalogKey?: string;
+  catalogKeys?: string[];
 }):
   | { ok: true; user: AuthUser; factory: FactoryRecord; memberId: string }
   | { ok: false; status: 400 | 409; code: string; error: string } {
@@ -834,13 +881,22 @@ export function registerFactoryOrganization(input: {
   }
 
   const city = (input.city ?? "佛山顺德").trim().slice(0, 32) || "佛山顺德";
-  const specialties = (input.specialties ?? ["全屋板式定制", "跨境出口打包"]).map((s) => s.trim()).filter(Boolean).slice(0, 12);
-  const supportedPorts = (input.supportedPorts ?? ["SG", "MY", "AU"])
+  const specialties = (input.specialties ?? ["全屋板式定制", "国内直发与出口打包"]).map((s) => s.trim()).filter(Boolean).slice(0, 12);
+  const supportedPorts = (input.supportedPorts ?? ["CN", "SG", "MY", "AU"])
     .map((p) => p.trim().toUpperCase())
     .filter((p) => ALLOWED_PORTS.has(p));
   const leadDays = Number.isFinite(input.leadDays) ? Math.max(5, Math.min(90, Math.round(input.leadDays!))) : 18;
   const moqCny = Number.isFinite(input.moqCny) ? Math.max(1000, Math.min(1_000_000, Math.round(input.moqCny!))) : 15000;
   const displayName = (input.displayName ?? rawUser).trim().slice(0, 40) || rawUser;
+  const normalizedCatalogKeys = [
+    ...new Set(
+      [...(input.catalogKeys ?? []), ...(input.catalogKey ? [input.catalogKey] : [])]
+        .map((k) => normalizeFactoryCatalogKey(String(k)))
+        .filter(Boolean)
+        .slice(0, 12),
+    ),
+  ];
+  const primaryCatalogKey = normalizedCatalogKeys[0] ?? null;
 
   const userId = `u_${crypto.randomBytes(8).toString("hex")}`;
   const factoryId = `fac_${crypto.randomBytes(8).toString("hex")}`;
@@ -855,14 +911,15 @@ export function registerFactoryOrganization(input: {
       .run(userId, username, hashPassword(input.password), displayName, nowMs);
     conn
       .prepare(
-        `INSERT INTO factories (id, slug, name, catalog_key, city, specialties, supported_ports, lead_days, moq_cny, status, created_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'active', ?)`,
+        `INSERT INTO factories (id, slug, name, catalog_key, catalog_keys, city, specialties, supported_ports, lead_days, moq_cny, status, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'active', ?)`,
       )
       .run(
         factoryId,
         slug,
         factoryName,
-        input.catalogKey?.trim() || null,
+        primaryCatalogKey,
+        normalizedCatalogKeys.length ? JSON.stringify(normalizedCatalogKeys) : null,
         city,
         JSON.stringify(specialties),
         JSON.stringify(supportedPorts.length ? supportedPorts : ["SG"]),
@@ -1059,6 +1116,7 @@ export function updateFactoryProfile(
     moqCny?: number;
     specialties?: string[];
     supportedPorts?: string[];
+    catalogKeys?: string[];
   },
 ): { ok: true; factory: FactoryRecord } | { ok: false; status: 400 | 403 | 404; error: string } {
   if (isProtectedDemoFactory(factoryId)) {
@@ -1096,14 +1154,29 @@ export function updateFactoryProfile(
           .map((p) => String(p).trim().toUpperCase())
           .filter((p) => ALLOWED_PORTS.has(p))
       : current.supportedPorts;
+  const catalogKeys =
+    patch.catalogKeys !== undefined
+      ? [...new Set(patch.catalogKeys.map((k) => normalizeFactoryCatalogKey(String(k))).filter(Boolean))].slice(0, 12)
+      : current.catalogKeys;
+  const primaryCatalogKey = catalogKeys[0] ?? current.catalogKey;
 
   db()
     .prepare(
       `UPDATE factories
-       SET name = ?, city = ?, lead_days = ?, moq_cny = ?, specialties = ?, supported_ports = ?
+       SET name = ?, city = ?, lead_days = ?, moq_cny = ?, specialties = ?, supported_ports = ?, catalog_key = ?, catalog_keys = ?
        WHERE id = ?`,
     )
-    .run(name, city, leadDays, moqCny, JSON.stringify(specialties), JSON.stringify(supportedPorts), factoryId);
+    .run(
+      name,
+      city,
+      leadDays,
+      moqCny,
+      JSON.stringify(specialties),
+      JSON.stringify(supportedPorts),
+      primaryCatalogKey,
+      catalogKeys.length ? JSON.stringify(catalogKeys) : null,
+      factoryId,
+    );
 
   return { ok: true, factory: getFactoryById(factoryId)! };
 }
@@ -1303,6 +1376,7 @@ export function buildOrderCutlistCsv(factory: FactoryRecord, order: FactoryOrder
     "数量",
     "封边工艺",
     "纹理锁定",
+    "背板水电/机电开孔坐标(MEP_Cutout)",
     "套料板数",
     "板材利用率(%)",
     "五金配单",
@@ -1323,6 +1397,15 @@ export function buildOrderCutlistCsv(factory: FactoryRecord, order: FactoryOrder
           grainLock: true,
         },
       ];
+  const formatMepCutouts = (cutouts?: CutlistMepCutout[]) => {
+    if (!cutouts?.length) return "";
+    return cutouts
+      .map(
+        (c) =>
+          `${c.label} (距左${c.offsetLeftMm}mm, 距底${c.elevationBottomMm}mm${c.widthMm && c.heightMm ? `, ${c.widthMm}×${c.heightMm}mm` : ""})`,
+      )
+      .join(" ; ");
+  };
   const rows = panels.map((p) => [
     order.id,
     factory.name,
@@ -1337,6 +1420,7 @@ export function buildOrderCutlistCsv(factory: FactoryRecord, order: FactoryOrder
     p.qty,
     p.edgeBanding,
     p.grainLock ? "锁定直纹" : "可旋转套料",
+    formatMepCutouts(p.mepCutouts),
     order.cutlistSummary.boardCount,
     order.cutlistSummary.utilizationPct,
     order.cutlistSummary.hardwareSummary,

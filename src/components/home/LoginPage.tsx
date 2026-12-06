@@ -9,6 +9,7 @@ import { AUTH_TRUST_BADGES, WECHAT_OAUTH_TIP, isWeChatBrowser } from "@/lib/auth
 import { authCopy, localizeAuthApiError, resolveLoginNotice } from "@/lib/authI18n";
 import { broadcastAuthLogout } from "@/lib/authSync";
 import type { FactoryRole } from "@/lib/factoryAuth";
+import { CATALOG_KEY_OPTIONS } from "@/lib/home/factoryCatalog";
 import type { Lang } from "@/lib/home/types";
 import { KanshanMascot } from "./KanshanMascot";
 import { Brand, LangSwitch, useLang } from "./ui";
@@ -312,6 +313,10 @@ export default function LoginPage({
   const [facName, setFacName] = useState("");
   const [facCity, setFacCity] = useState("");
   const [facDisplayName, setFacDisplayName] = useState("");
+  const [facCatalogKeys, setFacCatalogKeys] = useState<string[]>([
+    "Shunde Mulin Furniture",
+    "佛山顺德全屋定制板式厂",
+  ]);
   const [showPass, setShowPass] = useState(false);
 
   // Zhihu OAuth live configuration status (probed from /api/auth/zhihu/status)
@@ -413,6 +418,7 @@ export default function LoginPage({
           displayName: facDisplayName || undefined,
           username: facUsername,
           password: facPassword,
+          catalogKeys: facCatalogKeys,
           remember: true,
         }),
       });
@@ -992,6 +998,35 @@ export default function LoginPage({
                             placeholder={c("confirmPlaceholder")}
                             aria-label={c("confirmPlaceholder")}
                           />
+                        </div>
+
+                        <div style={{ marginTop: 6, marginBottom: 6 }} data-testid="factory-reg-catalog-keys">
+                          <div className="muted tiny" style={{ marginBottom: 6 }}>
+                            {lang === "en" ? "Supported RFQ Categories (Multi-select)" : "勾选本厂可承接的询价类目（支持多选）"}
+                          </div>
+                          <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
+                            {CATALOG_KEY_OPTIONS.map((opt) => {
+                              const checked = facCatalogKeys.includes(opt.key);
+                              return (
+                                <label
+                                  key={opt.key}
+                                  className={`chip ${checked ? "ok" : "plain"}`}
+                                  style={{ cursor: "pointer", display: "inline-flex", alignItems: "center", gap: 4, fontSize: 12 }}
+                                >
+                                  <input
+                                    type="checkbox"
+                                    checked={checked}
+                                    onChange={(e) =>
+                                      setFacCatalogKeys((cur) =>
+                                        e.target.checked ? [...cur, opt.key] : cur.filter((k) => k !== opt.key),
+                                      )
+                                    }
+                                  />
+                                  <span>{opt.category}</span>
+                                </label>
+                              );
+                            })}
+                          </div>
                         </div>
 
                         {error && <p className="login-alert error" role="alert">{error}</p>}

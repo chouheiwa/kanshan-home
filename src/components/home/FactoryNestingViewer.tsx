@@ -2,7 +2,7 @@
 
 // 佛山车间 1220×2440mm 交互式 CNC 套料排板可视化 + 柜体结构拆解 + 装柜进度条 + 可打印车间工单与分楼层外箱唛头弹窗
 import { useMemo, useState } from "react";
-import type { CutlistPanelSpec, FactoryOrderPublic } from "@/lib/factoryAuth";
+import type { CutlistMepCutout, CutlistPanelSpec, FactoryOrderPublic } from "@/lib/factoryAuth";
 
 export const CNC_BOARD_WIDTH_MM = 1220;
 export const CNC_BOARD_LENGTH_MM = 2440;
@@ -30,6 +30,7 @@ export type PlacedCncPanel = {
   floorMark: string;
   cabinetGroup: string;
   oversizeTrimmed?: boolean;
+  mepCutouts?: CutlistMepCutout[];
 };
 
 export type CncSheetLayout = {
@@ -65,24 +66,42 @@ function inferEdges(edgeBanding: string): { top: boolean; right: boolean; bottom
   return { top: true, right: true, bottom: true, left: true };
 }
 
-function inferFloorMark(partCode: string, partName: string, idx: number): { floorMark: string; cabinetGroup: string } {
-  const hay = `${partCode} ${partName}`;
-  if (/WDR|衣柜|主卧/.test(hay)) {
-    return { floorMark: `2F-主卧-WDR0${(idx % 3) + 1}`, cabinetGroup: "主卧衣柜系统" };
+function inferFloorMark(spec: CutlistPanelSpec, idx: number): { floorMark: string; cabinetGroup: string } {
+  const hay = `${spec.partCode} ${spec.partName}`;
+  const inferGroup = (): string => {
+    if (/WDR|衣柜/.test(hay)) return "衣柜定制系统";
+    if (/BED|床|NS|床头/.test(hay)) return "卧室床架与床头柜";
+    if (/TV|COF|茶几|电视/.test(hay)) return "客厅电视柜与茶几";
+    if (/CRIB|KID|儿童/.test(hay)) return "儿童房定制柜";
+    if (/KIT|厨|餐/.test(hay)) return "厨餐定制柜体";
+    if (/BATH|卫浴|台盆/.test(hay)) return "卫浴台盆定制柜";
+    if (/ENTRY|玄关/.test(hay)) return "玄关鞋柜系统";
+    if (/BALCONY|阳台|洗衣/.test(hay)) return "阳台家政柜";
+    return "标准定制柜体";
+  };
+  const cabinetGroup = inferGroup();
+
+  if (spec.packingMark) {
+    return { floorMark: spec.packingMark, cabinetGroup };
   }
-  if (/BED|床|NS|床头/.test(hay)) {
-    return { floorMark: `2F-主卧-BED0${(idx % 2) + 1}`, cabinetGroup: "卧室床架与床头柜" };
+
+  let floorPrefix = spec.floorCode;
+  if (!floorPrefix && spec.levelIndex !== undefined) {
+    floorPrefix = spec.levelIndex < 0 ? `B${Math.abs(spec.levelIndex)}` : `${spec.levelIndex + 1}F`;
   }
-  if (/TV|COF|茶几|电视|客厅/.test(hay)) {
-    return { floorMark: `1F-客厅-CAB0${(idx % 3) + 1}`, cabinetGroup: "客厅电视柜与茶几" };
+  if (!floorPrefix) {
+    if (/\bB2\b|地下二层/i.test(hay)) floorPrefix = "B2";
+    else if (/\bB1\b|地下室|地下一层/i.test(hay)) floorPrefix = "B1";
+    else if (/\b3F\b|三层|3层|阁楼/i.test(hay)) floorPrefix = "3F";
+    else if (/\b2F\b|二层|2层/i.test(hay)) floorPrefix = "2F";
+    else if (/\b4F\b|四层|4层/i.test(hay)) floorPrefix = "4F";
+    else floorPrefix = "1F";
   }
-  if (/CRIB|US|儿童/.test(hay)) {
-    return { floorMark: `2F-儿童房-KID0${(idx % 2) + 1}`, cabinetGroup: "母婴安全定制柜" };
-  }
-  if (/KIT|厨|餐/.test(hay)) {
-    return { floorMark: `1F-中西双厨-KIT0${(idx % 2) + 1}`, cabinetGroup: "中西双厨高柜" };
-  }
-  return { floorMark: `1F-全屋-CAB0${(idx % 4) + 1}`, cabinetGroup: "标准定制柜体" };
+
+  const roomMatch = spec.partName.match(/(影音室|客餐厅|客厅|餐厅|主卧|次卧|儿童房|书房|衣帽间|厨房|玄关|阳台|卫浴|飘窗)/);
+  const roomTag = roomMatch ? roomMatch[1] : "全屋";
+  const seq = `CAB${String((idx % 99) + 1).padStart(2, "0")}`;
+  return { floorMark: `${floorPrefix}-${roomTag}-${seq}`, cabinetGroup };
 }
 
 /**
@@ -245,7 +264,7 @@ export function packCncSheets(
     rotated: boolean,
   ): PlacedCncPanel {
     const pal = PALETTE[piece.paletteIdx];
-    const { floorMark, cabinetGroup } = inferFloorMark(piece.spec.partCode, piece.spec.partName, piece.seq);
+    const { floorMark, cabinetGroup } = inferFloorMark(piece.spec, piece.seq);
     return {
       uid: piece.uid,
       partCode: piece.spec.partCode,
@@ -267,6 +286,7 @@ export function packCncSheets(
       floorMark,
       cabinetGroup,
       oversizeTrimmed: piece.oversizeTrimmed,
+      ...(piece.spec.mepCutouts?.length ? { mepCutouts: piece.spec.mepCutouts } : {}),
     };
   }
 
@@ -580,6 +600,41 @@ export function FactoryNestingViewer({
                     <line x1={px + p.spanX - 8} y1={py + 6} x2={px + p.spanX - 8} y2={py + p.spanY - 6} stroke="#EA580C" strokeWidth="10" />
                   )}
 
+                  {/* P0-4: 背板水电/机电 CNC 预开孔虚线红框标注 */}
+                  {p.mepCutouts && p.mepCutouts.length > 0 && p.mepCutouts.map((cut, cIdx) => {
+                    const holeW = Math.min(p.spanX * 0.4, Math.max(85, cut.widthMm ?? 110));
+                    const holeH = Math.min(p.spanY * 0.4, Math.max(85, cut.heightMm ?? 110));
+                    const ratioX = p.origLengthMm > 0 ? Math.min(0.85, Math.max(0.1, cut.elevationBottomMm / p.origLengthMm)) : 0.35;
+                    const ratioY = p.origWidthMm > 0 ? Math.min(0.85, Math.max(0.1, cut.offsetLeftMm / p.origWidthMm)) : 0.45;
+                    const cx = px + Math.max(16, Math.min(p.spanX - holeW - 16, p.spanX * ratioX - holeW / 2));
+                    const cy = py + Math.max(16, Math.min(p.spanY - holeH - 16, p.spanY * ratioY - holeH / 2));
+                    return (
+                      <g key={`mep-${p.uid}-${cIdx}`} data-testid={`cnc-mep-cutout-${p.uid}-${cIdx}`}>
+                        <rect
+                          x={cx}
+                          y={cy}
+                          width={holeW}
+                          height={holeH}
+                          fill="rgba(220, 38, 38, 0.16)"
+                          stroke="#DC2626"
+                          strokeWidth="7"
+                          strokeDasharray="18 10"
+                          rx="4"
+                        />
+                        <text
+                          x={cx + holeW / 2}
+                          y={cy + holeH / 2 + 10}
+                          textAnchor="middle"
+                          fill="#991B1B"
+                          fontSize="26"
+                          fontWeight="800"
+                        >
+                          MEP
+                        </text>
+                      </g>
+                    );
+                  })}
+
                   {/* 纹理方向箭头 */}
                   {p.spanX >= 220 && p.spanY >= 120 && (
                     <text
@@ -636,6 +691,7 @@ export function FactoryNestingViewer({
           <div className="fp2-svg-legend">
             <span><i className="fp2-leg-swatch pur" /> 橙边：PUR 防潮封边面</span>
             <span><i className="fp2-leg-swatch offcut" /> 斜线：可回收余料区（{currentSheet.wasteAreaSqm} m²）</span>
+            <span><i style={{ display: "inline-block", width: 14, height: 10, border: "2px dashed #DC2626", background: "rgba(220,38,38,0.14)", verticalAlign: "middle", marginRight: 4 }} /> 红虚线：背板水电/机电 CNC 预开孔</span>
             <span>点击或悬停任意板件查看开料参数</span>
           </div>
         </div>
@@ -680,6 +736,22 @@ export function FactoryNestingViewer({
                     <b>{currentSheet.utilizationPct}%</b>（净用 {currentSheet.usedAreaSqm}㎡ / 余料 {currentSheet.wasteAreaSqm}㎡）
                   </dd>
                 </div>
+                {selectedPanel.mepCutouts && selectedPanel.mepCutouts.length > 0 && (
+                  <div data-testid="cnc-inspector-mep-cutouts">
+                    <dt style={{ color: "#B91C1C" }}>背板 CNC 水电预开孔（{selectedPanel.mepCutouts.length} 处）</dt>
+                    <dd>
+                      <ul style={{ margin: "4px 0 0", paddingLeft: 16, fontSize: 12, lineHeight: 1.5, color: "#991B1B" }}>
+                        {selectedPanel.mepCutouts.map((c, idx) => (
+                          <li key={idx}>
+                            <b>{c.label}</b> · 距左 <span className="fp2-mono">{c.offsetLeftMm}mm</span> · 距底{" "}
+                            <span className="fp2-mono">{c.elevationBottomMm}mm</span>
+                            {c.widthMm && c.heightMm ? `（开孔 ${c.widthMm}×${c.heightMm}mm）` : ""}
+                          </li>
+                        ))}
+                      </ul>
+                    </dd>
+                  </div>
+                )}
               </dl>
             </>
           )}

@@ -13,6 +13,9 @@ type Line = {
   color: string;
   specs: string[];
   target: number;
+  floorCode?: string;
+  packingMark?: string;
+  packingMarks?: string[];
 };
 
 type ExistingQuote = {
@@ -162,6 +165,29 @@ export default function FactoryReply(props: {
 
   return (
     <form className="factory-form" onSubmit={submit}>
+      {!canPerformPrivileged && (
+        <div className="fd-banner warn" role="status" data-testid="factory-reply-auth-banner">
+          <div className="row-between">
+            <div>
+              <b>
+                {!fa?.signedIn
+                  ? "提交报价前请先登录合作工厂账号"
+                  : !fa.isFactoryMember
+                    ? "当前登录账号未绑定合作工厂，暂不可提交回价"
+                    : !fa.matchedFactory
+                      ? `当前已登录「${fa.factoryName ?? "其他工厂"}」，与本询价单目标工厂不一致`
+                      : "当前岗位无报价提交权限（需厂长或报价员账号）"}
+              </b>
+              <p className="small muted">
+                可先浏览下方款式、楼层唛头与工艺要求；完成目标工厂报价账号登录后返回本页即可直接提交报价并同步业主。
+              </p>
+            </div>
+            <a className="btn-pill primary small" href={loginHref}>
+              前往工厂登录 →
+            </a>
+          </div>
+        </div>
+      )}
       {ex?.accepted && (
         <div className="fd-banner ok" role="status">
           <div className="row-between">
@@ -222,17 +248,22 @@ export default function FactoryReply(props: {
           </tr>
         </thead>
         <tbody>
-          {props.lines.map((l) => (
-            <tr key={l.id}>
+          {props.lines.map((l, idx) => (
+            <tr key={`${l.id}::${l.floorCode ?? idx}`}>
               <td data-label="款式">
                 <div className="fr-item">
                   <span className="swatch" style={{ background: l.color }} title={`色号 ${l.color}`} />
                   <div>
+                    {(l.packingMark || l.floorCode) && (
+                      <span className="chip ok" style={{ marginRight: 6 }}>
+                        {l.packingMark ?? l.floorCode}
+                      </span>
+                    )}
                     <b>{l.name}</b> <span className="muted tiny">{l.id}</span>
                     {l.specs.length > 0 && (
                       <div className="chip-row fr-specs">
                         {l.specs.map((sp) => (
-                          <span key={sp} className={`chip ${/带电|STURDY|CPC|易碎|建议改/.test(sp) ? "warn" : "plain"}`}>{sp}</span>
+                          <span key={sp} className={`chip ${/带电|STURDY|CPC|易碎|建议改|非标改尺|背板水电开孔|燃气|检修口|调墙/.test(sp) ? "warn" : "plain"}`}>{sp}</span>
                         ))}
                       </div>
                     )}

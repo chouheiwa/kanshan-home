@@ -290,6 +290,16 @@ const MIGRATIONS: ((db: DatabaseSync) => void)[] = [
       CREATE INDEX IF NOT EXISTS zhihu_api_cache_stale ON zhihu_api_cache (stale_until);
     `);
   },
+  // 19：合作工厂多 catalog_keys 路由映射（JSON 数组，兼容旧 catalog_key 单列，打通定制柜/儿童房/宠物房/建材厂收件箱路由）
+  (db) => {
+    const facCols = new Set(db.prepare("PRAGMA table_info(factories)").all().map((r) => String(r.name)));
+    if (!facCols.has("catalog_keys")) db.exec("ALTER TABLE factories ADD COLUMN catalog_keys TEXT;");
+    db.exec(`
+      UPDATE factories
+      SET catalog_keys = json_array(catalog_key)
+      WHERE catalog_keys IS NULL AND catalog_key IS NOT NULL AND trim(catalog_key) != '';
+    `);
+  },
 ];
 
 /** 当前数据库版本（迁移的个数） */

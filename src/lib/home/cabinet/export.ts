@@ -38,10 +38,15 @@ const MEP_CUTOUT_CABINET_KINDS = new Set<CabinetSpec["kind"]>([
   "sideboard",
   "balcony_laundry",
   "bath_vanity",
+  "entryway",
+  "bay_window_desk",
 ]);
 
 const MEP_KIND_ZH: Record<string, string> = {
   socket: "插座",
+  socket_5hole: "五孔插座(10A)",
+  socket_switched: "带开关插座",
+  socket_16a: "16A大功率插座",
   counter: "台面插座",
   under_sink: "水槽下插座",
   tv: "电视插座组",
@@ -50,7 +55,9 @@ const MEP_KIND_ZH: Record<string, string> = {
   fridge: "冰箱插座",
   water_heater: "热水器口",
   switch: "开关",
+  switch_panel: "开关面板",
   data: "弱电网口",
+  network_rj45: "六类弱电网口",
   washer: "洗衣机点位",
   dryer: "烘干机插座",
   sink: "水槽冷热/排水",
@@ -60,6 +67,14 @@ const MEP_KIND_ZH: Record<string, string> = {
   basin: "台盆水口",
   toilet: "马桶水口",
   shower: "花洒混水口",
+  water_cold_hot: "给水冷热口",
+  drain_floor: "排水地漏",
+  gas_valve: "燃气阀/燃气表口",
+  robot_dock: "扫地机上下水基站",
+  robot_vacuum_dock: "扫地机上下水基站",
+  pet_litter_socket: "智能猫砂盆防泼溅插座",
+  pet_feed_socket: "智能喂食/饮水插座",
+  pet_dryer_socket: "宠物烘干机专线插座",
 };
 
 /** Collect wall-mounted electrical & plumbing MEP points into a normalized list for cabinet back-panel cutout checks. */
@@ -79,6 +94,7 @@ export function collectCabinetMepPoints(
         at: pt.at,
         h: pt.h,
         mount: pt.mount,
+        ...(pt.customLabel ? { label: pt.customLabel } : {}),
       });
     }
   }
@@ -94,6 +110,7 @@ export function collectCabinetMepPoints(
         h: fx.h,
         mount: fx.mount,
         drainDiameterMm: fx.drainDiameterMm,
+        ...(fx.customLabel ? { label: fx.customLabel } : {}),
       });
     }
   }
@@ -132,11 +149,15 @@ export function findCabinetMepCutouts(
     const offsetFromLeftMm = Math.max(0, Math.min(spec.widthMm, Math.round((alongW + wM / 2) * 1000)));
     const elevationFromFloorMm = Math.round(pt.h * 1000);
     const elevationFromCabinetBottomMm = Math.max(0, Math.round((pt.h - elevM) * 1000));
+    const isGas = pt.kind === "gas_valve";
+    const isRobotDock = pt.kind === "robot_dock" || pt.kind === "robot_vacuum_dock";
     const isPlumb =
-      pt.trade === "plumbing" ||
-      ["sink", "dishwasher", "purifier", "disposer", "basin", "toilet", "shower"].includes(pt.kind);
-    const tradeEn = isPlumb ? "PLUMB" : "ELEC";
-    const tradeZh = isPlumb ? "水路" : "电路";
+      !isGas &&
+      !isRobotDock &&
+      (pt.trade === "plumbing" ||
+        ["sink", "dishwasher", "purifier", "disposer", "basin", "toilet", "shower", "water_cold_hot", "drain_floor"].includes(pt.kind));
+    const tradeEn = isGas ? "GAS" : isRobotDock ? "COMBO" : isPlumb ? "PLUMB" : "ELEC";
+    const tradeZh = isGas ? "燃气" : isRobotDock ? "水电基站" : isPlumb ? "水路" : "电路";
     const kindEn = (pt.label || pt.kind).toUpperCase();
     const kindZh = pt.label || MEP_KIND_ZH[pt.kind] || pt.kind.toUpperCase();
     const dn = pt.drainDiameterMm ? ` DN${pt.drainDiameterMm}` : "";

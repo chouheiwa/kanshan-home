@@ -6,12 +6,117 @@ import { db, transaction } from "@/lib/db";
 import { buildCutlistFromLines } from "@/lib/factoryAi";
 import {
   getFactoryOrderForTenant,
+  isDomesticDestination,
   requireFactorySession,
+  type CutlistPanelSpec,
+  type CutlistSummary,
 } from "@/lib/factoryAuth";
+import {
+  BOARD_MATERIAL_LABEL,
+  buildCabinetBom,
+  buildCabinetPackingMarks,
+  CABINET_KIND_LABEL,
+} from "@/lib/home/cabinet";
+import { computeDesignCabinetMepSummary } from "@/lib/home/cabinet/mepBridge";
+import { findEstateFloorplan } from "@/lib/home/estateLibrary";
 import { loadAuthenticatedFactoryDesk } from "@/lib/home/factoryDesk";
 import { object } from "@/lib/home/importPlan";
+import { findVillaTemplate } from "@/lib/home/levels";
+import { PRESETS } from "@/lib/home/presets";
+import { rfqFloorCode } from "@/lib/home/rfq";
+import { loadDesign } from "@/lib/home/store";
+import type { Design } from "@/lib/home/types";
 import { LIMITS, clientKey, limited } from "@/lib/rateLimit";
 import { BodyTooLarge, readBody } from "@/lib/requestBody";
+
+function resolveDesignFpForCutlist(d: Design) {
+  if (d.awaitingFloorplan) return undefined;
+  if (d.importedFloorplan) return d.importedFloorplan;
+  if (!d.floorplanId) return undefined;
+  return (
+    findVillaTemplate(d.floorplanId)?.baseFloorplan ??
+    PRESETS.find((p) => p.id === d.floorplanId) ??
+    findEstateFloorplan(d.floorplanId)
+  );
+}
+
+/** 服务端内部只读加载 design.cabinets，调用真实 buildCabinetBom 生成脱敏 CNC 板件清单（绝不向前端暴露 designId 或业主 PII） */
+function buildRealCabinetCutlistSummary(d: Design, destCode: string, batchTag: string): CutlistSummary | null {
+  if (!d.cabinets?.items?.length) return null;
+  const bom = buildCabinetBom(d.cabinets, d.market);
+  const fp = resolveDesignFpForCutlist(d);
+  const isMultiLevel = Boolean(
+    (d.levels?.enabled && d.levels.levels.length > 1) ||
+      d.cabinets.items.some((c) => c.levelIndex !== undefined && c.levelIndex !== 0),
+  );
+  const packingMarks = buildCabinetPackingMarks(bom.decompositions, { levels: d.levels, floorplan: fp });
+  const mepSummary = computeDesignCabinetMepSummary(d);
+  const isCn = isDomesticDestination(destCode);
+
+  const panels: CutlistPanelSpec[] = [];
+  for (const dec of bom.decompositions) {
+    const cabName = dec.spec.name || CABINET_KIND_LABEL[dec.spec.kind]["zh-Hans"];
+    const lvlIdx = dec.spec.levelIndex ?? 0;
+    const floorCode = rfqFloorCode(lvlIdx);
+    const packingMark = packingMarks[dec.spec.id] ?? `${floorCode}-定制区-CAB01`;
+    const cutouts = mepSummary.cutoutSpecsByCabinetId.get(dec.spec.id) ?? [];
+    const hasBack = dec.panels.some((p) => p.role === "back");
+
+    dec.panels.forEach((p, idx) => {
+      const matLabel = BOARD_MATERIAL_LABEL[p.material]?.["zh-Hans"] ?? p.material;
+      const edgeStr =
+        p.edgeBandMm > 0
+          ? `${p.role === "door" ? "四边" : p.role === "shelf" ? "前边" : "可见边"} ${p.edgeBandThicknessMm.toFixed(1)}mm PUR`
+          : "插槽无封边";
+      const attachCutouts = cutouts.length > 0 && (p.role === "back" || (!hasBack && idx === 0));
+      panels.push({
+        partCode: p.id,
+        partName: `${cabName}·${p.label["zh-Hans"]}`,
+        material: `${matLabel} ${p.thicknessMm}mm`,
+        thicknessMm: p.thicknessMm,
+        widthMm: p.widthMm,
+        lengthMm: p.lengthMm,
+        qty: p.qty,
+        edgeBanding: edgeStr,
+        grainLock: p.grainLock,
+        levelIndex: lvlIdx,
+        floorCode: isMultiLevel ? floorCode : "1F",
+        packingMark,
+        ...(attachCutouts
+          ? {
+              mepCutouts: cutouts.map((c) => ({
+                label: c.label,
+                offsetLeftMm: c.offsetLeftMm,
+                elevationBottomMm: c.elevationBottomMm,
+                widthMm: c.widthMm,
+                heightMm: c.heightMm,
+                trade: c.trade,
+              })),
+            }
+          : {}),
+      });
+    });
+  }
+
+  const hwSummary =
+    bom.hardwareSummary
+      .map((h) => `${h.label["zh-Hans"]} × ${h.qty}${h.unit["zh-Hans"]}`)
+      .join(" · ") || "百隆阻尼缓冲五金套件";
+  const fmt = bom.layout.boardFormat;
+  const boardSpec = `${isCn ? "国标 GB/T 39600 " : ""}ENF 定制原板 ${fmt.widthMm}×${fmt.lengthMm}mm（柜体 ${bom.layout.byGroup.carcass.sheets} 张 / 门板 ${bom.layout.byGroup.door.sheets} 张 / 背板 ${bom.layout.byGroup.back.sheets} 张）`;
+  const packagingNote = isCn
+    ? `按「${batchTag}」国内分房编码贴标，五层防撞纸箱 + 珍珠棉护角，约 ${bom.flatPackCbm} CBM / ${bom.flatPackWeightKg} kg，专线入户并预约上门安装`
+    : `按「${batchTag}」脱敏分箱贴标，出口平板五层纸箱 + ISPM-15 免熏蒸夹板木架，约 ${bom.flatPackCbm} CBM / ${bom.flatPackWeightKg} kg`;
+
+  return {
+    boardCount: bom.totalSheets,
+    utilizationPct: bom.layout.overallUtilizationPct,
+    boardSpec,
+    hardwareSummary: hwSummary,
+    packagingNote,
+    panels,
+  };
+}
 
 export async function POST(req: Request) {
   const auth = requireFactorySession(req, "canQuote");
@@ -167,17 +272,27 @@ export async function POST(req: Request) {
   const title = `${destCode} · ${rfq.estate ? `${rfq.estate} ` : ""}${rfq.no} 整屋定制排产批次`;
   const amountCny = rfq.quote?.totalCny ?? rfq.targetCny;
   const etaDays = rfq.quote?.leadDays ?? rfq.leadDays;
-  const cutlist = buildCutlistFromLines(
-    rfq.lines.map((l) => ({
-      id: l.id,
-      nameCN: l.nameCN,
-      qty: l.qty,
-      size: l.size,
-      material: l.material,
-    })),
-    destCode,
-    `${destCode}-${rfq.no}`,
-  );
+  const hasCustomCabinets = rfq.lines.some((l) => l.id.startsWith("CAB-CUSTOM-"));
+  const internalDesign = resolvedDesignId && hasCustomCabinets ? await loadDesign(resolvedDesignId) : null;
+  const realCabinetCutlist = internalDesign
+    ? buildRealCabinetCutlistSummary(internalDesign, destCode, `${destCode}-${rfq.no}`)
+    : null;
+  const cutlist =
+    realCabinetCutlist ??
+    buildCutlistFromLines(
+      rfq.lines.map((l) => ({
+        id: l.id,
+        nameCN: l.nameCN,
+        qty: l.qty,
+        size: l.size,
+        material: l.material,
+        levelIndex: l.levelIndex,
+        floorCode: l.floorCode,
+        packingMark: l.packingMark,
+      })),
+      destCode,
+      `${destCode}-${rfq.no}`,
+    );
   const note =
     customNote ||
     `由 ${auth.session.user.displayName} 从询价单 ${rfq.no}（${rfq.status === "accepted" ? "业主已采用" : rfq.status === "quoted" ? "已回价" : "待回价预排产"}，共 ${rfq.qty} 件）一键转入车间排产。`;

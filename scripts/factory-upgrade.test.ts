@@ -5,7 +5,7 @@ process.env.KANSHAN_DB = ":memory:";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { authenticateUser, createAuthSession, createIsolatedJudgeUser } from "../src/lib/auth";
-import { DEMO_FACTORY_PASS, ensureDemoFactoryAccounts } from "../src/lib/factoryAuth";
+import { DEMO_FACTORY_PASS, ensureDemoFactoryAccounts, registerFactoryOrganization } from "../src/lib/factoryAuth";
 import { CATALOG, findItem } from "../src/lib/home/catalog";
 import { computeBudget } from "../src/lib/home/budget";
 import { loadFactoryDesk } from "../src/lib/home/factoryDesk";
@@ -91,14 +91,22 @@ test("P0-1: accepted quote locks against accidental overwrite, supports revision
   );
   assert.equal(unauthTplRes.status, 401);
 
-  // 使用本厂认证账号（foshan_boss -> Shunde Mulin Furniture）提交并保存为本厂常用模板
+  // 使用独立注册并绑定 Shunde Mulin Furniture 的本厂认证账号提交并保存为本厂常用模板（演示工厂模板已受 P0-7 只读保护）
   ensureDemoFactoryAccounts();
-  const bossUser = authenticateUser("foshan_boss", DEMO_FACTORY_PASS)!;
-  const bossCookie = `kanshan_auth=${createAuthSession(bossUser.id, false).token}`;
+  const indReg = registerFactoryOrganization({
+    factoryName: "独立测试实木厂",
+    city: "佛山顺德",
+    username: "upgrade_tpl_boss",
+    password: DEMO_FACTORY_PASS,
+    catalogKeys: ["Shunde Mulin Furniture"],
+  });
+  assert.equal(indReg.ok, true);
+  const indUser = authenticateUser("upgrade_tpl_boss", DEMO_FACTORY_PASS)!;
+  const indCookie = `kanshan_auth=${createAuthSession(indUser.id, false).token}`;
   const res1 = await postRfqReply(
     new Request(`http://localhost/api/rfq/${token}`, {
       method: "POST",
-      headers: { "Content-Type": "application/json", cookie: bossCookie },
+      headers: { "Content-Type": "application/json", cookie: indCookie },
       body: JSON.stringify({
         lines: [{ itemId: "TBL-COF-OAK", unitCny: 900 }],
         taxMode: "ex_tax",

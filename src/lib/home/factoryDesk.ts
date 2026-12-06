@@ -20,10 +20,21 @@ import {
   loadFactoryGroupQuotes,
   loadFactoryTemplate,
 } from "./store";
-import { listFactoryOrders, type FactoryOrderPublic, type FactoryRecord } from "../factoryAuth";
+import {
+  listFactoryOrders,
+  resolveFactoryCatalogKeys,
+  type FactoryOrderPublic,
+  type FactoryRecord,
+} from "../factoryAuth";
 
-export async function loadFactoryDesk(factory: string, today = new Date().toISOString().slice(0, 10)) {
-  const info = catalogFactories(CATALOG).find((f) => f.factory === factory);
+export async function loadFactoryDesk(factory: string | string[], today = new Date().toISOString().slice(0, 10)) {
+  const keys = Array.isArray(factory)
+    ? [...new Set(factory.map((f) => f.trim()).filter(Boolean))]
+    : [factory.trim()].filter(Boolean);
+  const primaryFactory = keys[0] ?? (typeof factory === "string" ? factory : "");
+  const allCatalogFactories = catalogFactories(CATALOG);
+  const matchedInfos = allCatalogFactories.filter((f) => keys.includes(f.factory));
+  const info = matchedInfos[0];
   // 拼单：批量单次 JOIN 查出所有拼单成员（消除 G×M 次 N+1 查询）
   const rawGroups = allGroups();
   const membersByGroup = await groupMembersBatch(rawGroups.map((g) => g.id));
@@ -36,14 +47,14 @@ export async function loadFactoryDesk(factory: string, today = new Date().toISOS
     for (const m of members) if (members.length > 1) inGroup.set(m.design.id, { households: members.length, cutoff: g.cutoff });
     groups.push({ g, members, market: estate.market, estate: estate.name["zh-Hans"] });
   }
-  // 询价单：走 rfq_tokens.factory 索引只取本厂（+ 兼容旧版未填 factory 的行），并批量读取涉及的方案
-  const tokens = issuedRfqs(factory);
+  // 询价单：走 rfq_tokens.factory 索引只取本厂多 catalogKeys（+ 兼容旧版未填 factory 的行），并批量读取涉及的方案
+  const tokens = issuedRfqs(keys.length ? keys : primaryFactory);
   const designs = await loadDesignsByIds(tokens.map((t) => t.designId));
   const sources: InboxSource[] = [];
   for (const t of tokens) {
     const design = designs.get(t.designId);
     if (!design) continue;
-    if (!design.placements.length && !t.snapshot) continue;
+    if (!design.placements.length && !design.cabinets?.items?.length && !t.snapshot) continue;
     sources.push({
       design,
       rfqNo: t.rfqNo,
@@ -54,24 +65,25 @@ export async function loadFactoryDesk(factory: string, today = new Date().toISOS
       snapshot: t.snapshot,
     });
   }
-  const rfqs = factoryInbox(factory, sources, today);
-  const fg = factoryGroups(factory, groups, today, loadFactoryGroupQuotes(factory));
+  const rfqs = factoryInbox(keys.length ? keys : primaryFactory, sources, today);
+  const fg = factoryGroups(keys.length ? keys : primaryFactory, groups, today, loadFactoryGroupQuotes(keys.length ? keys : primaryFactory));
   return {
-    factory,
+    factory: primaryFactory,
     city: info?.city,
-    catalogItems: info?.items ?? 0,
+    catalogItems: matchedInfos.reduce((s, f) => s + f.items, 0),
     rfqs,
     stats: inboxStats(rfqs),
     insights: inboxInsights(rfqs),
     groups: fg,
     brief: deskBrief(rfqs, fg),
-    reviews: factoryStats(factory),
+    reviews: factoryStats(primaryFactory),
   };
 }
 
 export type AuthenticatedFactoryDeskPayload = Awaited<ReturnType<typeof loadFactoryDesk>> & {
   factoryProfile: FactoryRecord;
   catalogKey: string;
+  catalogKeys: string[];
   orders: FactoryOrderPublic[];
   template: ReturnType<typeof loadFactoryTemplate>;
   privacyShield: {
@@ -82,21 +94,23 @@ export type AuthenticatedFactoryDeskPayload = Awaited<ReturnType<typeof loadFact
   };
 };
 
-/** 认证版工厂工作台加载：严格按登录工厂的 factory_id 与 catalog_key 隔离，汇总询价、拼单、排产订单与脱敏保护声明 */
+/** 认证版工厂工作台加载：严格按登录工厂的 factory_id 与多 catalog_keys 隔离，汇总询价、拼单、排产订单与脱敏保护声明 */
 export async function loadAuthenticatedFactoryDesk(
   factoryProfile: FactoryRecord,
   today = new Date().toISOString().slice(0, 10),
 ): Promise<AuthenticatedFactoryDeskPayload> {
-  const catalogKey = factoryProfile.catalogKey || factoryProfile.name;
-  const base = await loadFactoryDesk(catalogKey, today);
+  const catalogKeys = resolveFactoryCatalogKeys(factoryProfile);
+  const catalogKey = catalogKeys[0] || factoryProfile.name;
+  const base = await loadFactoryDesk(catalogKeys, today);
   const orders = listFactoryOrders(factoryProfile.id);
-  const template = loadFactoryTemplate(catalogKey);
+  const template = loadFactoryTemplate(catalogKeys);
   return {
     ...base,
     factory: factoryProfile.name,
     city: factoryProfile.city || base.city,
     factoryProfile,
     catalogKey,
+    catalogKeys,
     orders,
     template,
     privacyShield: {

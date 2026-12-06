@@ -280,6 +280,11 @@ export type RfqSnapshotLine = {
   material: string;
   color: string;
   specs: string[];
+  levelIndex?: number;
+  floorCode?: string;
+  packingMark?: string;
+  packingMarks?: string[];
+  customSizeNote?: string;
 };
 export type RfqSnapshot = {
   no: string;

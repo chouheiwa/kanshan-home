@@ -45,7 +45,17 @@ export function summarise(g: GroupOrder, members: GroupMember[], market: string,
   };
 }
 
-export type GroupRfq = { factory: string; city: string; text: string; lines: { itemId: string; nameCN: string; total: number; byHousehold: Record<string, number> }[] };
+export type GroupRfqLine = {
+  itemId: string;
+  nameCN: string;
+  total: number;
+  byHousehold: Record<string, number>;
+  targetCny?: number;
+  size?: string;
+  material?: string;
+  color?: string;
+};
+export type GroupRfq = { factory: string; city: string; text: string; lines: GroupRfqLine[] };
 
 /** 合并询价单：按工厂分组，每款写合计数量和各户（匿名户号）数量，要求按户分开包装贴标签、报阶梯价 */
 export function groupRfqs(g: GroupOrder, members: GroupMember[], market: string, estateName: string): GroupRfq[] {

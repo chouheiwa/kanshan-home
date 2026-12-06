@@ -77,6 +77,7 @@ export async function PATCH(req: Request, ctx: { params: Promise<{ id: string }>
           return cur?.homeId ? await loadHome(cur.homeId) : null;
         })()
       : null;
+  const cabinetRemeasureWarnings: { cabinetId: string; name: string; reason: string }[] = [];
   try {
     const d = await updateDesign(id, (d) => {
       if (typeof market === "string" && findMarket(market)) d.market = market.toUpperCase();
@@ -113,6 +114,56 @@ export async function PATCH(req: Request, ctx: { params: Promise<{ id: string }>
           }
         }
         d.placements = nextPlacements;
+        // P0-6: Check existing custom cabinets against updated wall polygons after free wall edit
+        if (d.cabinets?.items?.length) {
+          d.cabinets = {
+            ...d.cabinets,
+            items: d.cabinets.items.map((cab) => {
+              if (!cab.worldPos) return cab;
+              const matchedRoom =
+                validated.rooms.find((r) => pointInPolygon({ x: cab.worldPos!.x, z: cab.worldPos!.z }, r.polygon)) ??
+                validated.rooms.find((r) => r.id === cab.roomId);
+              if (!matchedRoom) {
+                const reason = "原所属房间在调墙后已移除或合并，开料前必须重新复尺定位";
+                cabinetRemeasureWarnings.push({ cabinetId: cab.id, name: cab.name || cab.kind, reason });
+                return { ...cab, needsRemeasure: true, remeasureReason: reason };
+              }
+              const inside = pointInPolygon({ x: cab.worldPos.x, z: cab.worldPos.z }, matchedRoom.polygon);
+              // Also verify four corners of cabinet footprint stay inside room polygon
+              const rad = (cab.worldPos.rot * Math.PI) / 180;
+              const hw = cab.widthMm / 2000;
+              const hd = cab.depthMm / 2000;
+              const cos = Math.cos(rad);
+              const sin = Math.sin(rad);
+              const corners = [
+                { x: cab.worldPos.x - hw * cos - hd * sin, z: cab.worldPos.z + hw * sin - hd * cos },
+                { x: cab.worldPos.x + hw * cos - hd * sin, z: cab.worldPos.z - hw * sin - hd * cos },
+                { x: cab.worldPos.x - hw * cos + hd * sin, z: cab.worldPos.z + hw * sin + hd * cos },
+                { x: cab.worldPos.x + hw * cos + hd * sin, z: cab.worldPos.z - hw * sin + hd * cos },
+              ];
+              const allCornersInside = inside && corners.every((pt) => pointInPolygon(pt, matchedRoom.polygon));
+              if (!allCornersInside) {
+                const reason = inside
+                  ? "墙体位移后柜体轮廓越出房间边界，请复核柜宽/柜深后再发单排产"
+                  : "墙体移动后柜体中心落出房间边界，已移回室内并标记待复尺";
+                cabinetRemeasureWarnings.push({ cabinetId: cab.id, name: cab.name || cab.kind, reason });
+                const ctr = inside ? cab.worldPos : roomInterior(matchedRoom.polygon);
+                return {
+                  ...cab,
+                  roomId: matchedRoom.id,
+                  worldPos: {
+                    ...cab.worldPos,
+                    x: Math.round(ctr.x * 100) / 100,
+                    z: Math.round(ctr.z * 100) / 100,
+                  },
+                  needsRemeasure: true,
+                  remeasureReason: reason,
+                };
+              }
+              return { ...cab, roomId: matchedRoom.id, needsRemeasure: false, remeasureReason: undefined };
+            }),
+          };
+        }
         if (d.surfaceFinishes) {
           d.surfaceFinishes = mergeSurfaceFinishes(undefined, d.surfaceFinishes, validated);
         }
@@ -587,7 +638,11 @@ export async function PATCH(req: Request, ctx: { params: Promise<{ id: string }>
       return d;
     });
     if (!d) return Response.json({ error: "not found" }, { status: 404 });
-    return Response.json({ design: d, ...report(d) });
+    return Response.json({
+      design: d,
+      ...report(d),
+      ...(cabinetRemeasureWarnings.length ? { cabinetRemeasureWarnings } : {}),
+    });
   } catch (e) {
     return Response.json({ error: (e as Error).message }, { status: 422 });
   }

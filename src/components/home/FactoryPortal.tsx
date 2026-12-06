@@ -14,6 +14,7 @@ import type {
   FactoryRole,
   FactorySession,
 } from "@/lib/factoryAuth";
+import { CATALOG_KEY_OPTIONS } from "@/lib/home/factoryCatalog";
 import type { AuthenticatedFactoryDeskPayload } from "@/lib/home/factoryDesk";
 import {
   inboxToCsv,
@@ -384,12 +385,15 @@ function InlineRfqQuoteForm({
           </tr>
         </thead>
         <tbody>
-          {rfq.lines.map((l) => (
-            <tr key={l.id}>
+          {rfq.lines.map((l, idx) => (
+            <tr key={`${l.id}::${l.floorCode ?? idx}`}>
               <td data-label="款式与规格">
                 <span className="fr-item">
                   <span className="swatch" style={{ background: l.color }} />
                   <span>
+                    {(l.packingMark || l.floorCode) && (
+                      <span className="chip ok" style={{ marginRight: 6 }}>{l.packingMark ?? l.floorCode}</span>
+                    )}
                     <b>{l.nameCN}</b> <small className="muted">{l.id} · {l.size}cm</small>
                   </span>
                 </span>
@@ -733,6 +737,13 @@ export default function FactoryPortal({
   const [profMoq, setProfMoq] = useState(String(initialSession?.factory.moqCny ?? 15000));
   const [profSpecialties, setProfSpecialties] = useState((initialSession?.factory.specialties ?? []).join("，"));
   const [profPorts, setProfPorts] = useState<string[]>(initialSession?.factory.supportedPorts ?? ["SG"]);
+  const [profCatalogKeys, setProfCatalogKeys] = useState<string[]>(
+    initialSession?.factory.catalogKeys?.length
+      ? initialSession.factory.catalogKeys
+      : initialSession?.factory.catalogKey
+        ? [initialSession.factory.catalogKey]
+        : [],
+  );
   const [profBusy, setProfBusy] = useState(false);
   const [profFeedback, setProfFeedback] = useState<{ type: "ok" | "error"; text: string } | null>(null);
 
@@ -1217,6 +1228,7 @@ export default function FactoryPortal({
           moqCny: Number(profMoq),
           specialties,
           supportedPorts: profPorts,
+          catalogKeys: profCatalogKeys,
         }),
       });
       if (res.status === 401) {
@@ -1924,16 +1936,17 @@ export default function FactoryPortal({
                       </div>
 
                       {activeRfq.diff && (
-                        <div className="fd-diff-note">
+                        <div className="fd-diff-note" data-testid="rfq-diff-banner">
                           <b>{activeRfq.diff.removedOrder ? "业主已将贵厂款式从方案移除：" : "业主发单后调整了需求："}</b>
                           {activeRfq.diff.changes
-                            .map((c) =>
-                              c.kind === "added"
-                                ? `新增 ${c.nameCN}×${c.newQty}`
-                                : c.kind === "removed"
-                                ? `移除 ${c.nameCN}×${c.oldQty}`
-                                : `${c.nameCN} ${c.oldQty}→${c.newQty} 件`,
-                            )
+                            .map((c) => {
+                              const fl = c.floorCode ? `[${c.floorCode}] ` : "";
+                              if (c.kind === "added") return `${fl}新增 ${c.nameCN}×${c.newQty}`;
+                              if (c.kind === "removed") return `${fl}移除 ${c.nameCN}×${c.oldQty}`;
+                              if (c.kind === "spec_changed")
+                                return `${fl}规格/工艺变更 ${c.nameCN}（${c.oldSpec ?? "原规格"} → ${c.newSpec ?? "新规格"}）`;
+                              return `${fl}${c.nameCN} ${c.oldQty}→${c.newQty} 件`;
+                            })
                             .join("；")}
                         </div>
                       )}
@@ -2030,17 +2043,22 @@ export default function FactoryPortal({
                             <tr><th>款式与工艺要求</th><th>规格 cm</th><th>材质</th><th className="num">数量</th><th className="num">目标价</th></tr>
                           </thead>
                           <tbody>
-                            {activeRfq.lines.map((l) => (
-                              <tr key={l.id}>
+                            {activeRfq.lines.map((l, idx) => (
+                              <tr key={`${l.id}::${l.floorCode ?? idx}`}>
                                 <td>
                                   <div className="fr-item">
                                     <span className="swatch" style={{ background: l.color }} title={`色号 ${l.color}`} />
                                     <div>
+                                      {(l.packingMark || l.floorCode) && (
+                                        <span className="chip ok" style={{ marginRight: 6 }} data-testid="rfq-line-floor-badge">
+                                          {l.packingMark ?? l.floorCode}
+                                        </span>
+                                      )}
                                       <b>{l.nameCN}</b> <span className="muted tiny">{l.id}</span>
                                       {l.specs.length > 0 && (
                                         <div className="chip-row fr-specs">
                                           {l.specs.map((sp) => (
-                                            <span key={sp} className={`chip ${/带电|STURDY|CPC|易碎|建议改/.test(sp) ? "warn" : "plain"}`}>
+                                            <span key={sp} className={`chip ${/带电|STURDY|CPC|易碎|建议改|非标改尺|背板水电开孔|燃气|检修口|调墙/.test(sp) ? "warn" : "plain"}`}>
                                               {sp}
                                             </span>
                                           ))}
@@ -2678,7 +2696,7 @@ export default function FactoryPortal({
                   </label>
 
                   <div className="field">
-                    <span>支持出口目的国 / 口岸</span>
+                    <span>支持目的国 / 配送区域</span>
                     <div className="fp-port-grid">
                       {PORT_OPTIONS.map((p) => {
                         const checked = profPorts.includes(p.code);
@@ -2695,6 +2713,30 @@ export default function FactoryPortal({
                               }
                             />
                             <span>{p.label}</span>
+                          </label>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  <div className="field" data-testid="profile-catalog-keys">
+                    <span>承接询价目录类目（多 catalog_keys 路由映射）</span>
+                    <div className="fp-port-grid">
+                      {CATALOG_KEY_OPTIONS.map((opt) => {
+                        const checked = profCatalogKeys.includes(opt.key);
+                        return (
+                          <label key={opt.key} className={`fp-port-chip ${checked ? "on" : ""}`}>
+                            <input
+                              type="checkbox"
+                              disabled={!canEditProfileEffective}
+                              checked={checked}
+                              onChange={(e) =>
+                                setProfCatalogKeys((cur) =>
+                                  e.target.checked ? [...cur, opt.key] : cur.filter((x) => x !== opt.key),
+                                )
+                              }
+                            />
+                            <span>{opt.category} · {opt.key}</span>
                           </label>
                         );
                       })}

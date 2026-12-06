@@ -6,7 +6,7 @@ import { groupRfqs, type GroupMember, type GroupOrder, groupStatus } from "./gro
 import { evaluateGroupQuote, type GroupFactoryQuote, type GroupQuoteEval } from "./groupQuote";
 import { findMarket, CN_NAME } from "./markets";
 import { extrasTotalOf } from "./quotes";
-import { buildRfqs, diffRfqSnapshot, itemSpecsCN, materialCN, rfqFromSnapshot, targetPrice, type RfqDiff, type RfqLine } from "./rfq";
+import { buildRfqs, diffRfqSnapshot, materialCN, mergeLineSpecs, rfqFromSnapshot, targetPrice, type RfqDiff, type RfqLine } from "./rfq";
 import { buildTimeline } from "./timeline";
 import type { Design, RfqSnapshot, TaxMode } from "./types";
 
@@ -21,6 +21,11 @@ export type InboxLine = {
   material: string;
   color: string;
   specs: string[];
+  levelIndex?: number;
+  floorCode?: string;
+  packingMark?: string;
+  packingMarks?: string[];
+  customSizeNote?: string;
 };
 
 export type InboxRfq = {
@@ -86,15 +91,21 @@ function tagsFor(d: Design, lines: RfqLine[], requirements: string[], group?: In
   return tags;
 }
 
-/** 这家工厂收到的询价单：新的在前，同状态按交期紧迫程度、签发时间排 */
-export function factoryInbox(factory: string, sources: InboxSource[], today: string): InboxRfq[] {
+/** 这家工厂收到的询价单（支持单工厂名或多 catalogKeys 数组）：新的在前，同状态按交期紧迫程度、签发时间排 */
+export function factoryInbox(factory: string | string[], sources: InboxSource[], today: string): InboxRfq[] {
+  const keySet = new Set(
+    (Array.isArray(factory) ? factory : [factory])
+      .map((f) => factoryName(f).trim())
+      .filter(Boolean),
+  );
+  const matchesKey = (f: string | undefined) => Boolean(f && (keySet.has(f) || keySet.has(factoryName(f))));
   const out: InboxRfq[] = [];
   const seen = new Set<string>();
   for (const s of sources) {
     if (seen.has(s.token)) continue;
     const currentRfq = buildRfqs(s.design).find((r) => r.no === s.rfqNo);
-    const snap = s.snapshot && s.snapshot.factory === factory ? s.snapshot : undefined;
-    const rfq = currentRfq && currentRfq.factory === factory ? currentRfq : snap ? rfqFromSnapshot(snap) : undefined;
+    const snap = s.snapshot && matchesKey(s.snapshot.factory) ? s.snapshot : undefined;
+    const rfq = currentRfq && matchesKey(currentRfq.factory) ? currentRfq : snap ? rfqFromSnapshot(snap) : undefined;
     if (!rfq) continue;
     seen.add(s.token);
     const diff = snap ? diffRfqSnapshot(snap, currentRfq) ?? undefined : undefined;
@@ -132,7 +143,12 @@ export function factoryInbox(factory: string, sources: InboxSource[], today: str
         size: `${Math.round(l.item.w * 100)}×${Math.round(l.item.d * 100)}×${Math.round(l.item.h * 100)}`,
         material: materialCN(l.item.material),
         color: l.item.color,
-        specs: itemSpecsCN(l.item, m, s.design.household),
+        specs: mergeLineSpecs(l, m, s.design.household),
+        ...(l.levelIndex !== undefined ? { levelIndex: l.levelIndex } : {}),
+        ...(l.floorCode ? { floorCode: l.floorCode } : {}),
+        ...(l.packingMark ? { packingMark: l.packingMark } : {}),
+        ...(l.packingMarks?.length ? { packingMarks: l.packingMarks } : {}),
+        ...(l.customSizeNote ? { customSizeNote: l.customSizeNote } : {}),
       })),
       targetCny: lineValue(rfq.lines),
       leadDays: rfq.leadDays,
@@ -235,32 +251,40 @@ export type FactoryGroup = {
   eval?: GroupQuoteEval;
 };
 
-/** 同楼盘拼单里有这家工厂的款：只给户数和合并数量，附已提交的拼单阶梯报价及计算结果 */
+/** 同楼盘拼单里有这家工厂的款（支持单工厂名或多 catalogKeys）：只给户数和合并数量，附已提交的拼单阶梯报价及计算结果 */
 export function factoryGroups(
-  factory: string,
+  factory: string | string[],
   groups: { g: GroupOrder; members: GroupMember[]; market: string; estate: string }[],
   today: string,
   quotes: GroupFactoryQuote[] = [],
 ): FactoryGroup[] {
-  const quoteByGroup = new Map(quotes.filter((q) => q.factory === factory).map((q) => [q.groupId, q]));
+  const keySet = new Set(
+    (Array.isArray(factory) ? factory : [factory])
+      .map((f) => factoryName(f).trim())
+      .filter(Boolean),
+  );
+  const matchesKey = (f: string | undefined) => Boolean(f && (keySet.has(f) || keySet.has(factoryName(f))));
+  const quoteByGroup = new Map(quotes.filter((q) => matchesKey(q.factory)).map((q) => [q.groupId, q]));
   return groups.flatMap(({ g, members, market, estate }) => {
     if (members.length < 2) return [];
-    const mine = groupRfqs(g, members, market, estate).find((r) => factoryName(r.factory) === factory);
-    if (!mine) return [];
+    const mineList = groupRfqs(g, members, market, estate).filter((r) => matchesKey(r.factory));
+    if (!mineList.length) return [];
+    const mine = mineList[0];
     const lines: FactoryGroupLine[] = mine.lines.map((l) => {
-      const it = findItem(l.itemId)!;
+      const it = findItem(l.itemId);
+      const fallbackTarget = l.targetCny ?? 1500;
       return {
         id: l.itemId,
         nameCN: l.nameCN,
         total: l.total,
         households: Object.keys(l.byHousehold).length,
-        size: `${Math.round(it.w * 100)}×${Math.round(it.d * 100)}×${Math.round(it.h * 100)}`,
-        material: materialCN(it.material),
-        color: it.color,
-        target: targetPrice(it),
+        size: it ? `${Math.round(it.w * 100)}×${Math.round(it.d * 100)}×${Math.round(it.h * 100)}` : l.size ?? "120×60×240",
+        material: it ? materialCN(it.material) : l.material ?? "ENF 多层实木板",
+        color: it?.color ?? l.color ?? "#e6e0d4",
+        target: it ? targetPrice(it) : fallbackTarget,
       };
     });
-    const leadDays = Math.max(...mine.lines.map((l) => findItem(l.itemId)?.leadDays ?? 20));
+    const leadDays = Math.max(...mine.lines.map((l) => findItem(l.itemId)?.leadDays ?? 25));
     const q = quoteByGroup.get(g.id);
     const ev = q ? evaluateGroupQuote(q, mine, members.length) : undefined;
     return [{
@@ -273,7 +297,7 @@ export function factoryGroups(
       leadDays,
       lines,
       qty: lines.reduce((s, l) => s + l.total, 0),
-      targetCny: mine.lines.reduce((s, l) => s + l.total * targetPrice(findItem(l.itemId)!), 0),
+      targetCny: lines.reduce((s, l) => s + l.total * l.target, 0),
       ...(q ? { quote: q } : {}),
       ...(ev ? { eval: ev } : {}),
     }];
@@ -321,7 +345,10 @@ export function workshopCopyText(r: InboxRfq): string {
     ...(r.tags.length ? [`整单注意点：${r.tags.join("；")}`] : []),
     "",
     "明细：",
-    ...r.lines.map((l, i) => `${i + 1}. [${l.id}] ${l.nameCN} × ${l.qty} | ${l.size}cm | ${l.material} | 色号 ${l.color} | 目标价 ¥${l.target}${l.specs.length ? `\n   工艺要求：${l.specs.join("；")}` : ""}`),
+    ...r.lines.map((l, i) => {
+      const floorPrefix = l.packingMark ? `[${l.packingMark}] ` : l.floorCode ? `[${l.floorCode}] ` : "";
+      return `${i + 1}. ${floorPrefix}[${l.id}] ${l.nameCN} × ${l.qty} | ${l.size}cm | ${l.material} | 色号 ${l.color} | 目标价 ¥${l.target}${l.specs.length ? `\n   工艺要求：${l.specs.join("；")}` : ""}`;
+    }),
   ];
   return head.join("\n");
 }
@@ -348,7 +375,7 @@ export function inboxToCsv(rfqs: InboxRfq[]): string {
     r.leadDays,
     r.latestWarehouse ?? "",
     r.tags.join(" / "),
-    r.lines.map((l) => `${l.id} ${l.nameCN}×${l.qty}`).join("；"),
+    r.lines.map((l) => `${l.packingMark ? `[${l.packingMark}]` : l.floorCode ? `[${l.floorCode}]` : ""}${l.id} ${l.nameCN}×${l.qty}`).join("；"),
   ]);
   return "\uFEFF" + [header, ...rows].map((row) => row.map(csvCell).join(",")).join("\r\n");
 }

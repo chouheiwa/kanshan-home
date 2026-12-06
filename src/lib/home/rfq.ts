@@ -2,8 +2,10 @@
 // 商品名在目录里是繁体 / 粤语用词，这里换成内地工厂习惯的简体叫法。
 import { findItem } from "./catalog";
 import { buildCabinetBom } from "./cabinet"; // Stage 3
+import { computeDesignCabinetMepSummary } from "./cabinet/mepBridge";
 import { BOARD_MATERIAL_LABEL, CABINET_KIND_LABEL, DOOR_STYLE_LABEL, HARDWARE_TIER_LABEL } from "./cabinet/presets"; // Stage 3
 import { findEstateFloorplan } from "./estateLibrary";
+import { getEffectivePlacementSize } from "./furnitureSizing";
 import { findVillaTemplate } from "./levels";
 import { CN_NAME, findMarket, isDomesticMarket } from "./markets";
 import { getKidsItemCraftTags, isKidsCatalogItem, KIDS_FACTORY_CRAFT_TAGS } from "./kidsRoom";
@@ -100,6 +102,8 @@ export type RfqLine = {
   floorCode?: string;
   packingMark?: string;
   packingMarks?: string[];
+  extraSpecs?: string[];
+  customSizeNote?: string;
 };
 export type Rfq = { no: string; factory: string; city: string; lines: RfqLine[]; requirements: string[]; leadDays: number; text: string };
 
@@ -220,18 +224,49 @@ export function buildRfqs(d: Design, opts: { replyUrl?: (no: string) => string |
   const baseFp = resolveRfqFloorplan(d);
   const byFactory = new Map<string, RfqLine[]>();
 
+  const sizeLabelCm = (w: number, d: number, h: number) => `${Math.round(w * 100)}×${Math.round(d * 100)}×${Math.round(h * 100)}`;
+
   if (!isMultiLevel) {
-    const qty = new Map<string, number>();
-    for (const p of d.placements) qty.set(p.itemId, (qty.get(p.itemId) ?? 0) + 1);
-    for (const [id, n] of qty) {
-      const it = findItem(id);
+    const grouped = new Map<
+      string,
+      { item: CatalogItem; qty: number; customSizeNote?: string }
+    >();
+    for (const p of d.placements) {
+      const it = findItem(p.itemId);
       if (!it) continue;
-      const list = byFactory.get(it.factory) ?? [];
-      list.push({ item: it, nameCN: it.name["zh-Hans"] ?? zhCN(it.name["zh-Hant"]), qty: n, target: targetPrice(it) });
-      byFactory.set(it.factory, list);
+      const eff = getEffectivePlacementSize(p, it);
+      const isCustomResized =
+        Math.abs(eff.w - it.w) > 0.01 ||
+        Math.abs(eff.d - it.d) > 0.01 ||
+        Math.abs(eff.h - it.h) > 0.01;
+      const effSizeStr = sizeLabelCm(eff.w, eff.d, eff.h);
+      const origSizeStr = sizeLabelCm(it.w, it.d, it.h);
+      const key = `${it.id}||${effSizeStr}`;
+      const existing = grouped.get(key);
+      if (existing) {
+        existing.qty += 1;
+      } else {
+        const effItem: CatalogItem = isCustomResized ? { ...it, w: eff.w, d: eff.d, h: eff.h } : it;
+        grouped.set(key, {
+          item: effItem,
+          qty: 1,
+          ...(isCustomResized ? { customSizeNote: `非标改尺（原 ${origSizeStr} → 实需 ${effSizeStr}cm）` } : {}),
+        });
+      }
+    }
+    for (const g of grouped.values()) {
+      const list = byFactory.get(g.item.factory) ?? [];
+      list.push({
+        item: g.item,
+        nameCN: g.item.name["zh-Hans"] ?? zhCN(g.item.name["zh-Hant"]),
+        qty: g.qty,
+        target: targetPrice(g.item),
+        ...(g.customSizeNote ? { customSizeNote: g.customSizeNote, extraSpecs: [g.customSizeNote] } : {}),
+      });
+      byFactory.set(g.item.factory, list);
     }
   } else {
-    // Group per (itemId, levelIndex) and sort strictly by floor (B1 → 1F → 2F → 3F) with explicit Floor Packing Marks
+    // Group per (itemId, levelIndex, effectiveSize) and sort strictly by floor (B1 → 1F → 2F → 3F) with explicit Floor Packing Marks
     const sortedPlacements = [...d.placements].sort((a, b) => {
       const la = a.levelIndex ?? 0;
       const lb = b.levelIndex ?? 0;
@@ -240,24 +275,39 @@ export function buildRfqs(d: Design, opts: { replyUrl?: (no: string) => string |
     const seqByFactory = new Map<string, number>();
     const grouped = new Map<
       string,
-      { item: CatalogItem; levelIndex: number; floorCode: string; qty: number; packingMarks: string[] }
+      { item: CatalogItem; levelIndex: number; floorCode: string; qty: number; packingMarks: string[]; customSizeNote?: string }
     >();
     for (const p of sortedPlacements) {
       const it = findItem(p.itemId);
       if (!it) continue;
+      const eff = getEffectivePlacementSize(p, it);
+      const isCustomResized =
+        Math.abs(eff.w - it.w) > 0.01 ||
+        Math.abs(eff.d - it.d) > 0.01 ||
+        Math.abs(eff.h - it.h) > 0.01;
+      const effSizeStr = sizeLabelCm(eff.w, eff.d, eff.h);
+      const origSizeStr = sizeLabelCm(it.w, it.d, it.h);
       const lvlIdx = p.levelIndex ?? 0;
       const floorCode = rfqFloorCode(lvlIdx);
       const roomCN = compactRoomLabelCN(findRoomForLevel(d, p.roomId, lvlIdx, baseFp));
       const seq = (seqByFactory.get(it.factory) ?? 0) + 1;
       seqByFactory.set(it.factory, seq);
       const mark = formatFloorPackingMark(lvlIdx, roomCN, "F", seq);
-      const key = `${it.factory}||${lvlIdx}||${it.id}`;
+      const key = `${it.factory}||${lvlIdx}||${it.id}||${effSizeStr}`;
       const existing = grouped.get(key);
       if (existing) {
         existing.qty += 1;
         existing.packingMarks.push(mark);
       } else {
-        grouped.set(key, { item: it, levelIndex: lvlIdx, floorCode, qty: 1, packingMarks: [mark] });
+        const effItem: CatalogItem = isCustomResized ? { ...it, w: eff.w, d: eff.d, h: eff.h } : it;
+        grouped.set(key, {
+          item: effItem,
+          levelIndex: lvlIdx,
+          floorCode,
+          qty: 1,
+          packingMarks: [mark],
+          ...(isCustomResized ? { customSizeNote: `非标改尺（原 ${origSizeStr} → 实需 ${effSizeStr}cm）` } : {}),
+        });
       }
     }
     for (const g of grouped.values()) {
@@ -271,6 +321,7 @@ export function buildRfqs(d: Design, opts: { replyUrl?: (no: string) => string |
         floorCode: g.floorCode,
         packingMark: g.packingMarks[0],
         packingMarks: g.packingMarks,
+        ...(g.customSizeNote ? { customSizeNote: g.customSizeNote, extraSpecs: [g.customSizeNote] } : {}),
       });
       byFactory.set(g.item.factory, list);
     }
@@ -297,9 +348,16 @@ export function buildRfqs(d: Design, opts: { replyUrl?: (no: string) => string |
           ? "目的地为南方梅雨回南天湿热区，请控制含水率在 10%–12% 并做封闭防潮漆"
           : "请控制实木含水率在 10%–12%，并做好防开裂处理";
 
+    const customResizedLines = lines.filter((l) => Boolean(l.customSizeNote));
+    const customSizeReq = customResizedLines.length
+      ? [
+          `非标改尺提醒：本单含 ${customResizedLines.length} 项非标改尺件（${customResizedLines.map((l) => `${l.nameCN} ${l.customSizeNote}`).join("；")}），请核实结构承重与改尺附加费后报价。`,
+        ]
+      : [];
     const req = domestic
       ? [
           `交期：请确认 ${lead} 天内可完成生产并发运（以收到定金起算），并注明大货排产周期。`,
+          ...customSizeReq,
           "国内防撞打包：加厚五层瓦楞纸箱 + 护角 + 珍珠棉；单件毛重超过 30kg 或石材/玻璃易碎件加打防撞木框，请提供件数与包装体积（无需出口熏蒸）。",
           ...(isMultiLevel
             ? [
@@ -319,6 +377,7 @@ export function buildRfqs(d: Design, opts: { replyUrl?: (no: string) => string |
         ]
       : [
           `交期：请确认 ${lead} 天内可出货（以收到定金起算），并注明大货生产周期。`,
+          ...customSizeReq,
           "包装：出口五层瓦楞纸箱 + 护角 + 珍珠棉；单件毛重超过 30kg 或易碎件加打木架。请提供每箱尺寸、毛重和体积（装箱单）。",
           ...(isMultiLevel
             ? [
@@ -407,6 +466,9 @@ export function buildCabinetRfq(d: Design, index: number, opts: { replyUrl?: (no
       })
     : bom.decompositions;
 
+  const mepSummary = computeDesignCabinetMepSummary(d);
+  let hasLedCabinet = false;
+
   const lines: RfqLine[] = orderedDecomps.map((dec, idx) => {
     const share = dec.expandedPanelAreaM2 / totalExp;
     const priceCny = Math.max(200, Math.round((bom.cost.factoryDirectCny * share) / 10) * 10);
@@ -418,6 +480,44 @@ export function buildCabinetRfq(d: Design, index: number, opts: { replyUrl?: (no
     const floorCode = rfqFloorCode(lvlIdx);
     const roomCN = compactRoomLabelCN(findRoomForLevel(d, dec.spec.roomId, lvlIdx, baseFp));
     const packingMark = isMultiLevel ? formatFloorPackingMark(lvlIdx, roomCN, "CAB", idx + 1) : undefined;
+    const hasLed = Boolean(dec.spec.interiorLed || dec.spec.bathOptions?.underVanityLed);
+    if (hasLed) hasLedCabinet = true;
+
+    const extraSpecs: string[] = [];
+    if (dec.spec.highLowStepMm && dec.spec.highLowStepMm > 0) {
+      extraSpecs.push(`高低台落差 ${dec.spec.highLowStepMm}mm`);
+    }
+    if (dec.spec.bathOptions?.wallDrainCutout) {
+      extraSpecs.push("墙排下水背板预留开孔");
+    }
+    if (dec.spec.bathOptions?.underVanityLed) {
+      extraSpecs.push("柜底感应灯带（含驱动电源槽）");
+    }
+    if (dec.spec.bathOptions?.wallHungToilet) {
+      extraSpecs.push("壁挂马桶水箱避让");
+    }
+    if (dec.spec.bathOptions?.wetDryShowerCurb) {
+      extraSpecs.push("干湿分离挡水条适配");
+    }
+    if (dec.spec.beamNotchMm && dec.spec.beamNotchMm.widthMm > 0 && dec.spec.beamNotchMm.heightMm > 0) {
+      extraSpecs.push(`顶部避梁切口 ${dec.spec.beamNotchMm.widthMm}×${dec.spec.beamNotchMm.heightMm}mm`);
+    }
+    if (dec.spec.cornerWingMm && dec.spec.cornerWingMm > 0) {
+      extraSpecs.push(`L转角副翼 ${dec.spec.cornerWingMm}mm（${dec.spec.cornerWingSide === "left" ? "左侧" : "右侧"}）`);
+    }
+    if (dec.spec.interiorLed) {
+      extraSpecs.push("柜内感应灯带（含铝槽与变压器位）");
+    }
+    if (dec.spec.needsRemeasure) {
+      extraSpecs.push(`调墙待复尺：${dec.spec.remeasureReason || "户型墙体已调整，开料前须复尺"}`);
+    }
+    for (const hit of mepSummary.byCabinetId.get(dec.spec.id) ?? []) {
+      extraSpecs.push(hit.noteZh);
+    }
+    for (const hw of mepSummary.hvacWarningsByCabinetId.get(dec.spec.id) ?? []) {
+      extraSpecs.push(hw);
+    }
+
     const item: CatalogItem = {
       id,
       category: dec.spec.kind === "wardrobe" ? "wardrobe" : "cabinet",
@@ -440,6 +540,15 @@ export function buildCabinetRfq(d: Design, index: number, opts: { replyUrl?: (no
       leadDays: lead,
       cbm,
       wallAligned: true,
+      ...(hasLed
+        ? {
+            electric: {
+              voltages: [m.voltage],
+              plugSwap: !isDomesticMarket(m.code),
+              certs: [m.electricCert],
+            },
+          }
+        : {}),
     };
     return {
       item,
@@ -447,6 +556,7 @@ export function buildCabinetRfq(d: Design, index: number, opts: { replyUrl?: (no
       qty: 1,
       target: targetPrice(item),
       ...(isMultiLevel ? { levelIndex: lvlIdx, floorCode, packingMark, packingMarks: [packingMark!] } : {}),
+      ...(extraSpecs.length ? { extraSpecs } : {}),
     };
   });
 
@@ -455,14 +565,34 @@ export function buildCabinetRfq(d: Design, index: number, opts: { replyUrl?: (no
     .map((h) => `${h.label["zh-Hans"]}×${h.qty}${h.unit["zh-Hans"]}`)
     .join("，");
   const specSummary = orderedDecomps
-    .map(
-      (dec, idx) =>
-        `#${idx + 1}${isMultiLevel ? `[${lines[idx].packingMark}] ` : " "}${CABINET_KIND_LABEL[dec.spec.kind]["zh-Hans"]}（${BOARD_MATERIAL_LABEL[dec.spec.material]["zh-Hans"]} / ${DOOR_STYLE_LABEL[dec.spec.doorStyle]["zh-Hans"]} / ${HARDWARE_TIER_LABEL[dec.spec.hardwareTier]["zh-Hans"]} / 背板 ${dec.spec.backThicknessMm}mm）`,
-    )
+    .map((dec, idx) => {
+      const adv = (lines[idx].extraSpecs ?? []).slice(0, 4);
+      const advText = adv.length ? ` / ${adv.join(" · ")}` : "";
+      return `#${idx + 1}${isMultiLevel ? `[${lines[idx].packingMark}] ` : " "}${CABINET_KIND_LABEL[dec.spec.kind]["zh-Hans"]}（${BOARD_MATERIAL_LABEL[dec.spec.material]["zh-Hans"]} / ${DOOR_STYLE_LABEL[dec.spec.doorStyle]["zh-Hans"]} / ${HARDWARE_TIER_LABEL[dec.spec.hardwareTier]["zh-Hans"]} / 背板 ${dec.spec.backThicknessMm}mm${advText}）`;
+    })
     .join("；");
   const sampleCabMarks = lines.map((l) => l.packingMark).filter(Boolean).slice(0, 3).join(" / ");
 
   const domestic = isDomesticMarket(m.code);
+  const ledElectricReq = hasLedCabinet
+    ? [
+        domestic
+          ? "带电灯带柜体：配置国内 220V 国标 12V/24V 安全隔离驱动电源，提供国家强制性 CCC（3C）认证编号与合格证，灯槽铝条预埋并通电老化 30 分钟。"
+          : `带电灯带柜体：目的地${CN_NAME[m.code] ?? m.code}电压 ${m.voltage}，插头/接线适配 ${m.plug}，灯带驱动电源须具备 ${m.electricCert} 认证（低压 12V/24V 隔离），出厂通电老化 30 分钟。`,
+      ]
+    : [];
+  const mepCutoutReq =
+    mepSummary.totalCutouts > 0
+      ? [
+          `背板水电/机电 CNC 预开孔：本单共检出 ${mepSummary.totalCutouts} 处墙面水电/机电点位（详见各柜明细距左/离地毫米坐标），请在 CNC 开料阶段预开孔并做切口防潮封边，严禁整板封死角阀/插座${mepSummary.hasGasCutout ? "/燃气阀（须保留检修散热空间）" : ""}${mepSummary.hasRobotDockCutout ? "/扫地机上下水基站" : ""}。`,
+        ]
+      : [];
+  const hvacClearanceReq =
+    mepSummary.globalHvacWarnings.length > 0 || mepSummary.hasHvacHatchConflict
+      ? [
+          `暖通吊顶与空调检修口避让：${mepSummary.globalHvacWarnings.join("；") || "高柜顶部须核对中央空调吊顶净高并预留 350×350mm 检修口开启空间"}。`,
+        ]
+      : [];
   const hasKidsCabinet = !!d.kidsRoom?.enabled && orderedDecomps.some((dec) => dec.spec.roomId === d.kidsRoom?.roomId);
   const kidsCabReq = hasKidsCabinet
     ? [
@@ -472,6 +602,9 @@ export function buildCabinetRfq(d: Design, index: number, opts: { replyUrl?: (no
   const req = domestic
     ? [
         ...kidsCabReq,
+        ...ledElectricReq,
+        ...mepCutoutReq,
+        ...hvacClearanceReq,
         `板材开料与环保：按 ${boardFmt.widthMm}×${boardFmt.lengthMm}mm 原板排料共需 ${bom.totalSheets} 张（柜体 ${bom.layout.byGroup.carcass.sheets} 张 / 门板 ${bom.layout.byGroup.door.sheets} 张 / 背板 ${bom.layout.byGroup.back.sheets} 张，利用率 ${bom.layout.overallUtilizationPct}%），板材锁死国标 GB/T 39600 ENF 级，随单附 DXF 排料图与 CSV 板件清单。`,
         `封边工艺：PUR 封边共 ${bom.totalEdgeBandingM} 米（柜体 1.0mm / 门板四边 2mm 同色激光/PUR 防潮封边），背板采用 9mm 插槽工艺。`,
         `五金明细：${hwText || "按标准缓冲五金配套"}。`,
@@ -486,6 +619,9 @@ export function buildCabinetRfq(d: Design, index: number, opts: { replyUrl?: (no
         ...(opts.replyUrl?.(no) ? [`在线回价：请打开 ${opts.replyUrl(no)} 逐项填写单价和条件（也可以直接回复微信）。`] : []),
       ]
     : [
+        ...ledElectricReq,
+        ...mepCutoutReq,
+        ...hvacClearanceReq,
         `板材开料：按 ${boardFmt.widthMm}×${boardFmt.lengthMm}mm 原板排料共需 ${bom.totalSheets} 张（柜体 ${bom.layout.byGroup.carcass.sheets} 张 / 门板 ${bom.layout.byGroup.door.sheets} 张 / 背板 ${bom.layout.byGroup.back.sheets} 张，利用率 ${bom.layout.overallUtilizationPct}%），随单附 DXF 排料图与 CSV 板件清单。`,
         `封边工艺：PUR 封边共 ${bom.totalEdgeBandingM} 米（柜体 1mm / 门板四边 2mm 同色激光/PUR 封边），背板采用插槽工艺。`,
         `五金明细：${hwText || "按标准缓冲五金配套"}。`,
@@ -590,6 +726,17 @@ export function itemSpecsCN(item: CatalogItem, market: Market, household?: House
   return out;
 }
 
+/** 合并单品常规工艺标签与行内附加工艺（非标改尺、高级柜体、MEP 开孔、暖通避让等），去重输出 */
+export function mergeLineSpecs(line: RfqLine, market: Market, household?: Household): string[] {
+  const base = itemSpecsCN(line.item, market, household);
+  if (!line.extraSpecs?.length) return base;
+  const out = [...base];
+  for (const s of line.extraSpecs) {
+    if (s && !out.includes(s)) out.push(s);
+  }
+  return out;
+}
+
 /** 捕获询价单快照（签发 / 报价时落库，防止后续方案变动导致工厂单据悄悄漂移） */
 export function snapshotRfq(rfq: Rfq, marketCode: string, household?: Household): RfqSnapshot {
   const m = findMarket(marketCode)!;
@@ -601,7 +748,12 @@ export function snapshotRfq(rfq: Rfq, marketCode: string, household?: Household)
     size: `${Math.round(l.item.w * 100)}×${Math.round(l.item.d * 100)}×${Math.round(l.item.h * 100)}`,
     material: materialCN(l.item.material),
     color: l.item.color,
-    specs: itemSpecsCN(l.item, m, household),
+    specs: mergeLineSpecs(l, m, household),
+    ...(l.levelIndex !== undefined ? { levelIndex: l.levelIndex } : {}),
+    ...(l.floorCode ? { floorCode: l.floorCode } : {}),
+    ...(l.packingMark ? { packingMark: l.packingMark } : {}),
+    ...(l.packingMarks?.length ? { packingMarks: l.packingMarks } : {}),
+    ...(l.customSizeNote ? { customSizeNote: l.customSizeNote } : {}),
   }));
   return {
     no: rfq.no,
@@ -618,11 +770,25 @@ export function snapshotRfq(rfq: Rfq, marketCode: string, household?: Household)
 /** 从快照还原 Rfq（当业主删除了该厂所有款式时，仍能稳定查看历史单据并校验） */
 export function rfqFromSnapshot(snap: RfqSnapshot): Rfq {
   const lines: RfqLine[] = snap.lines.flatMap((l) => {
+    const dims = l.size.split("×").map((n) => Number(n) / 100);
     const it = findItem(l.id);
-    if (it) return [{ item: it, nameCN: l.nameCN, qty: l.qty, target: l.target }];
-    // Stage 3: restore custom cabinet RFQ lines cleanly from snapshot
-    if (l.id.startsWith("CAB-CUSTOM-")) {
-      const dims = l.size.split("×").map((n) => Number(n) / 100);
+    const floorExtras = {
+      ...(l.levelIndex !== undefined ? { levelIndex: l.levelIndex } : {}),
+      ...(l.floorCode ? { floorCode: l.floorCode } : {}),
+      ...(l.packingMark ? { packingMark: l.packingMark } : {}),
+      ...(l.packingMarks?.length ? { packingMarks: l.packingMarks } : {}),
+      ...(l.customSizeNote ? { customSizeNote: l.customSizeNote } : {}),
+      ...(l.specs?.length ? { extraSpecs: l.specs } : {}),
+    };
+    if (it) {
+      const effIt =
+        dims.length === 3 && dims.every((x) => Number.isFinite(x) && x > 0)
+          ? { ...it, w: dims[0], d: dims[1], h: dims[2] }
+          : it;
+      return [{ item: effIt, nameCN: l.nameCN, qty: l.qty, target: l.target, ...floorExtras }];
+    }
+    // Stage 3 & material RFQs: restore custom cabinet / material RFQ lines cleanly from snapshot
+    if (l.id.startsWith("CAB-CUSTOM-") || l.id.startsWith("MAT-")) {
       const synth: CatalogItem = {
         id: l.id,
         category: "cabinet",
@@ -640,8 +806,11 @@ export function rfqFromSnapshot(snap: RfqSnapshot): Rfq {
         leadDays: snap.leadDays,
         cbm: 0.4,
         wallAligned: true,
+        ...(l.specs?.some((s) => /带电|灯带/.test(s))
+          ? { electric: { voltages: ["220V"], plugSwap: snap.market !== "CN", certs: [] } }
+          : {}),
       };
-      return [{ item: synth, nameCN: l.nameCN, qty: l.qty, target: l.target }];
+      return [{ item: synth, nameCN: l.nameCN, qty: l.qty, target: l.target, ...floorExtras }];
     }
     return [];
   });
@@ -656,27 +825,102 @@ export function rfqFromSnapshot(snap: RfqSnapshot): Rfq {
   };
 }
 
-export type RfqDiffChange = { itemId: string; nameCN: string; kind: "added" | "removed" | "qty"; oldQty?: number; newQty?: number };
+export type RfqDiffChange = {
+  itemId: string;
+  nameCN: string;
+  kind: "added" | "removed" | "qty" | "spec_changed";
+  oldQty?: number;
+  newQty?: number;
+  floorCode?: string;
+  oldSpec?: string;
+  newSpec?: string;
+};
 export type RfqDiff = { removedOrder: boolean; changes: RfqDiffChange[] };
 
-/** 对比签发/报价时的快照与方案最新询价单的差异；无差异返回 null */
+function diffLineKey(id: string, floorCode?: string): string {
+  return `${id}|${floorCode ?? ""}`;
+}
+
+function lineSizeStr(l: RfqLine): string {
+  return `${Math.round(l.item.w * 100)}×${Math.round(l.item.d * 100)}×${Math.round(l.item.h * 100)}`;
+}
+
+/** 对比签发/报价时的快照与方案最新询价单的差异（含跨楼层区分与尺寸/材质/关键工艺 spec_changed 检测）；无差异返回 null */
 export function diffRfqSnapshot(snap: RfqSnapshot, current: Rfq | undefined): RfqDiff | null {
   if (!current || current.factory !== snap.factory) {
     return {
       removedOrder: true,
-      changes: snap.lines.map((l) => ({ itemId: l.id, nameCN: l.nameCN, kind: "removed", oldQty: l.qty })),
+      changes: snap.lines.map((l) => ({
+        itemId: l.id,
+        nameCN: l.nameCN,
+        kind: "removed",
+        oldQty: l.qty,
+        ...(l.floorCode ? { floorCode: l.floorCode } : {}),
+      })),
     };
   }
-  const oldMap = new Map(snap.lines.map((l) => [l.id, l]));
-  const curMap = new Map(current.lines.map((l) => [l.item.id, l]));
-  const changes: RfqDiffChange[] = [];
-  for (const [id, old] of oldMap) {
-    const cur = curMap.get(id);
-    if (!cur) changes.push({ itemId: id, nameCN: old.nameCN, kind: "removed", oldQty: old.qty });
-    else if (cur.qty !== old.qty) changes.push({ itemId: id, nameCN: old.nameCN, kind: "qty", oldQty: old.qty, newQty: cur.qty });
+  const oldMap = new Map<string, RfqSnapshotLine>();
+  for (const l of snap.lines) {
+    const k = diffLineKey(l.id, l.floorCode);
+    oldMap.set(k, l);
   }
-  for (const [id, cur] of curMap) {
-    if (!oldMap.has(id)) changes.push({ itemId: id, nameCN: cur.nameCN, kind: "added", newQty: cur.qty });
+  const curMap = new Map<string, RfqLine>();
+  for (const l of current.lines) {
+    const k = diffLineKey(l.item.id, l.floorCode);
+    curMap.set(k, l);
+  }
+
+  const changes: RfqDiffChange[] = [];
+  for (const [k, old] of oldMap) {
+    const cur = curMap.get(k);
+    const floorTag = old.floorCode ? { floorCode: old.floorCode } : {};
+    if (!cur) {
+      changes.push({ itemId: old.id, nameCN: old.nameCN, kind: "removed", oldQty: old.qty, ...floorTag });
+      continue;
+    }
+    if (cur.qty !== old.qty) {
+      changes.push({ itemId: old.id, nameCN: old.nameCN, kind: "qty", oldQty: old.qty, newQty: cur.qty, ...floorTag });
+    }
+    const curSize = lineSizeStr(cur);
+    const curMat = materialCN(cur.item.material);
+    const specDiffsOld: string[] = [];
+    const specDiffsNew: string[] = [];
+    if (old.size && curSize && old.size !== curSize) {
+      specDiffsOld.push(`尺寸 ${old.size}cm`);
+      specDiffsNew.push(`尺寸 ${curSize}cm`);
+    }
+    if (old.material && curMat && old.material !== curMat) {
+      specDiffsOld.push(`材质 ${old.material}`);
+      specDiffsNew.push(`材质 ${curMat}`);
+    }
+    const keySpecRe = /非标改尺|背板水电开孔|避梁|L转角|高低台|灯带|墙排|检修口|猫洞|调墙待复尺/;
+    const oldKeySpecs = (old.specs ?? []).filter((s) => keySpecRe.test(s)).sort().join(" / ");
+    const curKeySpecs = (cur.extraSpecs ?? []).filter((s) => keySpecRe.test(s)).sort().join(" / ");
+    if (oldKeySpecs !== curKeySpecs) {
+      if (oldKeySpecs) specDiffsOld.push(oldKeySpecs);
+      if (curKeySpecs) specDiffsNew.push(curKeySpecs);
+    }
+    if (specDiffsOld.length || specDiffsNew.length) {
+      changes.push({
+        itemId: old.id,
+        nameCN: cur.nameCN,
+        kind: "spec_changed",
+        oldSpec: specDiffsOld.join(" · ") || "标准规格",
+        newSpec: specDiffsNew.join(" · ") || "标准规格",
+        ...floorTag,
+      });
+    }
+  }
+  for (const [k, cur] of curMap) {
+    if (!oldMap.has(k)) {
+      changes.push({
+        itemId: cur.item.id,
+        nameCN: cur.nameCN,
+        kind: "added",
+        newQty: cur.qty,
+        ...(cur.floorCode ? { floorCode: cur.floorCode } : {}),
+      });
+    }
   }
   return changes.length ? { removedOrder: false, changes } : null;
 }

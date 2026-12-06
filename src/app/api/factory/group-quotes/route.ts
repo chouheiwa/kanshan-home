@@ -2,6 +2,7 @@
 // 取代旧版无认证的 /api/factory/[token]/group-quotes，严格按登录态工厂身份与 RBAC 鉴权，绝不回传业主隐私或方案 ID。
 import {
   DEMO_FACTORY_QUOTE_PROTECTED_ERROR,
+  factoryMatchesCatalog,
   isProtectedDemoGroupTarget,
   requireFactorySession,
 } from "@/lib/factoryAuth";
@@ -39,9 +40,11 @@ export async function POST(req: Request) {
   const members = await groupMembers(g.id);
   if (members.length < 2) return Response.json({ error: "该拼单目前不足 2 户，暂不支持阶梯报价。" }, { status: 409 });
 
-  const catalogFactory = auth.session.factory.catalogKey || auth.session.factory.name;
-  const rfq = groupRfqs(g, members, estate.market, estate.name["zh-Hans"]).find((r) => factoryName(r.factory) === catalogFactory);
+  const rfq = groupRfqs(g, members, estate.market, estate.name["zh-Hans"]).find((r) =>
+    factoryMatchesCatalog(auth.session.factory, r.factory),
+  );
   if (!rfq) return Response.json({ error: "该拼单中不包含贵厂款式，无权提交跨厂报价。" }, { status: 403 });
+  const catalogFactory = factoryName(rfq.factory);
 
   try {
     const quote = validateGroupQuote(input, rfq, g.id, catalogFactory);

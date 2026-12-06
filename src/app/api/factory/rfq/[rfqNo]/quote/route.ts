@@ -2,9 +2,11 @@
 // 严格租户隔离：只能回复归属本厂 catalog_key 的询价单，绝不向工厂泄露 design_id、home_id 或任何业主 PII。
 import {
   DEMO_FACTORY_QUOTE_PROTECTED_ERROR,
+  factoryMatchesCatalog,
   isProtectedDemoFactory,
   isProtectedDemoRfqTarget,
   requireFactorySession,
+  resolveFactoryCatalogKeys,
 } from "@/lib/factoryAuth";
 import { object } from "@/lib/home/importPlan";
 import { QuoteInputError, submitQuote } from "@/lib/home/quoteSubmit";
@@ -38,8 +40,9 @@ export async function POST(req: Request, ctx: { params: Promise<{ rfqNo: string 
     return Response.json({ error: "提交内容无效。" }, { status: e instanceof BodyTooLarge ? 413 : 400 });
   }
 
-  const catalogFactory = auth.session.factory.catalogKey || auth.session.factory.name;
-  const candidate = issuedRfqs(catalogFactory).find((t) => t.rfqNo === rfqNo);
+  const catalogKeys = resolveFactoryCatalogKeys(auth.session.factory);
+  const primaryCatalogFactory = catalogKeys[0] || auth.session.factory.name;
+  const candidate = issuedRfqs(catalogKeys).find((t) => t.rfqNo === rfqNo);
   if (!candidate) {
     return Response.json({ error: "询价单不存在或不属于贵厂。" }, { status: 404 });
   }
@@ -53,8 +56,8 @@ export async function POST(req: Request, ctx: { params: Promise<{ rfqNo: string 
     return Response.json({ error: DEMO_FACTORY_QUOTE_PROTECTED_ERROR }, { status: 403 });
   }
 
-  const currentRfq = buildRfqs(d).find((r) => r.no === rfqNo && r.factory === catalogFactory);
-  const snap = candidate.snapshot && candidate.snapshot.factory === catalogFactory ? candidate.snapshot : undefined;
+  const currentRfq = buildRfqs(d).find((r) => r.no === rfqNo && factoryMatchesCatalog(auth.session.factory, r.factory));
+  const snap = candidate.snapshot && factoryMatchesCatalog(auth.session.factory, candidate.snapshot.factory) ? candidate.snapshot : undefined;
   const rfq = currentRfq ?? (snap ? rfqFromSnapshot(snap) : undefined);
   if (!rfq) {
     return Response.json({ error: "无权操作其他工厂的询价单。" }, { status: 403 });
@@ -79,7 +82,7 @@ export async function POST(req: Request, ctx: { params: Promise<{ rfqNo: string 
         ...(q.validDays ? { validDays: q.validDays } : {}),
         ...(q.notes ? { notes: q.notes } : {}),
       };
-      saveFactoryTemplate(catalogFactory, tpl);
+      saveFactoryTemplate(primaryCatalogFactory, tpl);
     }
 
     return Response.json({

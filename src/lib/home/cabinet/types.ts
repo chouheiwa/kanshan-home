@@ -156,6 +156,9 @@ export type CabinetSpec = {
   customGrid?: import("../cabinetCustom").CabinetGridNode;
   /** Item #169: Handle / handleless craft (bevel_45 / push_open / gola_profile / classic_handle). */
   handleCraft?: import("../cabinetCustom").HandleCraft;
+  /** P0-6: Set when free wall edit shifts/shrinks room bounds over an existing cabinet. */
+  needsRemeasure?: boolean;
+  remeasureReason?: string;
 };
 
 /** Persisted per-design custom cabinet configuration (stored on Design.cabinets). */

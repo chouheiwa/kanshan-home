@@ -3,10 +3,9 @@
 import { cookies } from "next/headers";
 import { notFound } from "next/navigation";
 import { AUTH_COOKIE, resolveAuthToken } from "@/lib/auth";
-import { resolveFactorySessionFromUser } from "@/lib/factoryAuth";
-import { factoryName } from "@/lib/home/factoryInbox";
+import { factoryMatchesCatalog, resolveFactorySessionFromUser } from "@/lib/factoryAuth";
 import { loadDesign, loadFactoryTemplate, resolveRfqToken } from "@/lib/home/store";
-import { buildRfqs, diffRfqSnapshot, itemSpecsCN, materialCN, rfqFromSnapshot } from "@/lib/home/rfq";
+import { buildRfqs, diffRfqSnapshot, materialCN, mergeLineSpecs, rfqFromSnapshot } from "@/lib/home/rfq";
 import { findMarket, CN_NAME } from "@/lib/home/markets";
 import FactoryReply from "@/components/home/FactoryReply";
 
@@ -31,16 +30,7 @@ export default async function QuotePage({ params }: { params: Promise<{ token: s
   const cookieStore = await cookies();
   const authUser = resolveAuthToken(cookieStore.get(AUTH_COOKIE)?.value);
   const facSession = resolveFactorySessionFromUser(authUser);
-  const targetFac = factoryName(rfq.factory);
-  const matchedFactory = Boolean(
-    facSession &&
-      [
-        facSession.factory.catalogKey ? factoryName(facSession.factory.catalogKey) : "",
-        factoryName(facSession.factory.name),
-        facSession.factory.catalogKey ?? "",
-        facSession.factory.name,
-      ].some((c) => c && (c === targetFac || c === rfq.factory)),
-  );
+  const matchedFactory = Boolean(facSession && factoryMatchesCatalog(facSession.factory, rfq.factory));
   const factoryAuth = {
     signedIn: Boolean(authUser),
     isFactoryMember: Boolean(facSession),
@@ -61,11 +51,13 @@ export default async function QuotePage({ params }: { params: Promise<{ token: s
         <section className="fd-banner warn" role="status">
           <b>{diff.removedOrder ? "提示：业主已在方案中移除了贵厂款式" : "提示：业主在发单后更新了方案需求"}</b>
           <ul>
-            {diff.changes.map((c) => (
-              <li key={`${c.kind}-${c.itemId}`}>
+            {diff.changes.map((c, idx) => (
+              <li key={`${c.kind}-${c.itemId}-${c.floorCode ?? idx}`}>
+                {c.floorCode ? `[${c.floorCode}] ` : ""}
                 {c.kind === "added" && `新增：${c.nameCN}（${c.itemId}）× ${c.newQty}`}
                 {c.kind === "removed" && `移除：${c.nameCN}（${c.itemId}）原 × ${c.oldQty}`}
                 {c.kind === "qty" && `数量变动：${c.nameCN}（${c.itemId}）由 ${c.oldQty} 件改为 ${c.newQty} 件`}
+                {c.kind === "spec_changed" && `规格/工艺变更：${c.nameCN}（${c.itemId}）由「${c.oldSpec ?? "原规格"}」变更为「${c.newSpec ?? "新规格"}」`}
               </li>
             ))}
           </ul>
@@ -87,8 +79,11 @@ export default async function QuotePage({ params }: { params: Promise<{ token: s
           size: `${Math.round(l.item.w * 100)}×${Math.round(l.item.d * 100)}×${Math.round(l.item.h * 100)}`,
           material: materialCN(l.item.material),
           color: l.item.color,
-          specs: itemSpecsCN(l.item, m, d.household),
+          specs: mergeLineSpecs(l, m, d.household),
           target: l.target,
+          ...(l.floorCode ? { floorCode: l.floorCode } : {}),
+          ...(l.packingMark ? { packingMark: l.packingMark } : {}),
+          ...(l.packingMarks?.length ? { packingMarks: l.packingMarks } : {}),
         }))}
         existing={
           existing

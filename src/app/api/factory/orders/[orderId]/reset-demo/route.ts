@@ -3,7 +3,7 @@
 import { requireFactorySession, resetDemoFactoryOrder } from "@/lib/factoryAuth";
 
 export async function POST(req: Request, ctx: { params: Promise<{ orderId: string }> }) {
-  const auth = requireFactorySession(req);
+  const auth = requireFactorySession(req, "canManageProduction");
   if (!auth.ok) return auth.response;
 
   const { orderId } = await ctx.params;

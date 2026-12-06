@@ -853,11 +853,23 @@ export function resolveRfqToken(token: string): { designId: string; rfqNo: strin
   return { designId: String(row.design_id), rfqNo: String(row.rfq_no), ...(snapshot ? { snapshot } : {}) };
 }
 
-/** 签发过回价链接的询价单（业主打开过询价单 = 已经发给工厂），最新在前；传入 factory 时走索引只查该厂及旧版无索引记录 */
-export function issuedRfqs(factory?: string): { token: string; designId: string; rfqNo: string; issuedAt: number; snapshot?: RfqSnapshot }[] {
-  const rows = factory
-    ? db().prepare("SELECT token, design_id, rfq_no, created_at, snapshot FROM rfq_tokens WHERE factory = ? OR factory IS NULL ORDER BY created_at DESC LIMIT 2000").all(factory)
-    : db().prepare("SELECT token, design_id, rfq_no, created_at, snapshot FROM rfq_tokens ORDER BY created_at DESC LIMIT 2000").all();
+/** 签发过回价链接的询价单（业主打开过询价单 = 已经发给工厂），最新在前；传入 factory（单键或多 catalogKeys 数组）时走索引只查本厂及旧版无索引记录 */
+export function issuedRfqs(factory?: string | string[]): { token: string; designId: string; rfqNo: string; issuedAt: number; snapshot?: RfqSnapshot }[] {
+  const keys = Array.isArray(factory)
+    ? [...new Set(factory.map((f) => f.trim()).filter(Boolean))]
+    : factory && factory.trim()
+      ? [factory.trim()]
+      : [];
+  const rows =
+    keys.length === 1
+      ? db().prepare("SELECT token, design_id, rfq_no, created_at, snapshot FROM rfq_tokens WHERE factory = ? OR factory IS NULL ORDER BY created_at DESC LIMIT 2000").all(keys[0])
+      : keys.length > 1
+        ? db()
+            .prepare(
+              `SELECT token, design_id, rfq_no, created_at, snapshot FROM rfq_tokens WHERE factory IN (${keys.map(() => "?").join(",")}) OR factory IS NULL ORDER BY created_at DESC LIMIT 2000`,
+            )
+            .all(...keys)
+        : db().prepare("SELECT token, design_id, rfq_no, created_at, snapshot FROM rfq_tokens ORDER BY created_at DESC LIMIT 2000").all();
   return rows.map((r) => {
     const snapshot = parse<RfqSnapshot>(r.snapshot) ?? undefined;
     return { token: String(r.token), designId: String(r.design_id), rfqNo: String(r.rfq_no), issuedAt: Number(r.created_at), ...(snapshot ? { snapshot } : {}) };
@@ -865,9 +877,15 @@ export function issuedRfqs(factory?: string): { token: string; designId: string;
 }
 
 // ---------- 工厂常用条款模板 ----------
-export function loadFactoryTemplate(factory: string): FactoryTemplate | null {
-  const row = db().prepare("SELECT data FROM factory_templates WHERE factory = ?").get(factory);
-  return row ? parse<FactoryTemplate>(row.data) : null;
+export function loadFactoryTemplate(factory: string | string[]): FactoryTemplate | null {
+  const keys = Array.isArray(factory)
+    ? [...new Set(factory.map((f) => f.trim()).filter(Boolean))]
+    : [factory.trim()].filter(Boolean);
+  for (const k of keys) {
+    const row = db().prepare("SELECT data FROM factory_templates WHERE factory = ?").get(k);
+    if (row) return parse<FactoryTemplate>(row.data);
+  }
+  return null;
 }
 
 export function saveFactoryTemplate(factory: string, tpl: FactoryTemplate) {
@@ -1029,7 +1047,17 @@ export function loadGroupQuotes(groupId: string): GroupFactoryQuote[] {
     .flatMap((r) => parse<GroupFactoryQuote>(r.data) ?? []);
 }
 
-export function loadFactoryGroupQuotes(factory: string): GroupFactoryQuote[] {
-  return db().prepare("SELECT data FROM group_quotes WHERE factory = ? ORDER BY updated_at DESC").all(factory)
+export function loadFactoryGroupQuotes(factory: string | string[]): GroupFactoryQuote[] {
+  const keys = Array.isArray(factory)
+    ? [...new Set(factory.map((f) => f.trim()).filter(Boolean))]
+    : [factory.trim()].filter(Boolean);
+  if (!keys.length) return [];
+  if (keys.length === 1) {
+    return db().prepare("SELECT data FROM group_quotes WHERE factory = ? ORDER BY updated_at DESC").all(keys[0])
+      .flatMap((r) => parse<GroupFactoryQuote>(r.data) ?? []);
+  }
+  return db()
+    .prepare(`SELECT data FROM group_quotes WHERE factory IN (${keys.map(() => "?").join(",")}) ORDER BY updated_at DESC`)
+    .all(...keys)
     .flatMap((r) => parse<GroupFactoryQuote>(r.data) ?? []);
 }
