@@ -213,7 +213,8 @@ function stageText(stage: string | null, lang: Lang, domestic = false): string {
   return (domestic ? STAGE_LABEL_MAP_CN : STAGE_LABEL_MAP)[stage]?.[lang] ?? stage;
 }
 
-const POLL_INTERVAL_MS = 5000;
+const ACTIVE_POLL_INTERVAL_MS = 5000;
+const IDLE_POLL_INTERVAL_MS = 30_000;
 
 export function FactoryFulfillmentCard({
   designId,
@@ -236,6 +237,8 @@ export function FactoryFulfillmentCard({
   const [error, setError] = useState("");
   const inFlightRef = useRef(false);
   const mountedRef = useRef(true);
+  const etagRef = useRef<string | null>(null);
+  const hasActiveOrders = orders.length > 0;
   const t = (k: keyof typeof L) => L[k][lang];
 
   const fetchProgress = useCallback(
@@ -245,11 +248,22 @@ export function FactoryFulfillmentCard({
       if (!opts?.silent) setSyncing(true);
       if (!opts?.silent) setError("");
       try {
+        const headers: HeadersInit = etagRef.current ? { "If-None-Match": etagRef.current } : {};
         const res = await fetch(`/api/designs/${encodeURIComponent(designId)}/factory-progress`, {
           cache: "no-store",
+          headers,
           signal: AbortSignal.timeout(12_000),
         });
+        if (res.status === 304) {
+          if (!mountedRef.current) return;
+          setSyncedAt(new Date().toISOString());
+          setSyncFailed(false);
+          setError("");
+          return;
+        }
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const nextEtag = res.headers.get("etag");
+        if (nextEtag) etagRef.current = nextEtag;
         const data = (await res.json()) as { orders?: FactoryOrderProgress[]; syncedAt?: string };
         if (!mountedRef.current) return;
         setOrders(Array.isArray(data.orders) ? data.orders : []);
@@ -273,13 +287,20 @@ export function FactoryFulfillmentCard({
 
   useEffect(() => {
     mountedRef.current = true;
+    etagRef.current = null;
     void fetchProgress();
+    return () => {
+      mountedRef.current = false;
+    };
+  }, [fetchProgress]);
 
+  useEffect(() => {
+    const intervalMs = hasActiveOrders ? ACTIVE_POLL_INTERVAL_MS : IDLE_POLL_INTERVAL_MS;
     const timer = window.setInterval(() => {
       if (document.visibilityState === "visible") {
         void fetchProgress({ silent: true });
       }
-    }, POLL_INTERVAL_MS);
+    }, intervalMs);
 
     const onVisibilityChange = () => {
       if (document.visibilityState === "visible") {
@@ -289,11 +310,10 @@ export function FactoryFulfillmentCard({
     document.addEventListener("visibilitychange", onVisibilityChange);
 
     return () => {
-      mountedRef.current = false;
       window.clearInterval(timer);
       document.removeEventListener("visibilitychange", onVisibilityChange);
     };
-  }, [fetchProgress]);
+  }, [fetchProgress, hasActiveOrders]);
 
   return (
     <section

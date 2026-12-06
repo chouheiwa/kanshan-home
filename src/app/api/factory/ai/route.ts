@@ -3,11 +3,25 @@
 // 确定性工具算料审单 + 真实 LLM 润色（未配置密钥时 <20ms 无缝离线回退），零业主 PII 泄露。
 import { db } from "@/lib/db";
 import {
+  inferFactoryAiTool,
   runFactoryAiCopilot,
+  type FactoryAiDeskSlice,
   type FactoryAiToolName,
 } from "@/lib/factoryAi";
-import { requireFactorySession } from "@/lib/factoryAuth";
-import { loadAuthenticatedFactoryDesk } from "@/lib/home/factoryDesk";
+import {
+  getFactoryOrderForTenant,
+  listFactoryOrders,
+  requireFactorySession,
+  type FactoryOrderPublic,
+} from "@/lib/factoryAuth";
+import {
+  loadFactoryInboxRfqs,
+  loadLatestFactoryGroup,
+  loadLatestFactoryRfq,
+  loadSingleFactoryGroup,
+  loadSingleFactoryRfq,
+} from "@/lib/home/factoryDesk";
+import type { FactoryGroup, InboxRfq } from "@/lib/home/factoryInbox";
 import { object } from "@/lib/home/importPlan";
 import { LIMITS, clientIp, limited } from "@/lib/rateLimit";
 import { BodyTooLarge, readBody } from "@/lib/requestBody";
@@ -53,13 +67,17 @@ export async function POST(req: Request) {
       ? body.targetMarginPct
       : undefined;
 
-  const desk = await loadAuthenticatedFactoryDesk(auth.session.factory);
+  const resolvedTool: FactoryAiToolName = tool ?? inferFactoryAiTool(message);
+  const factory = auth.session.factory;
 
-  // 严格跨厂租户隔离校验：禁止查询或引用任何不属于本厂的订单/询价/拼单
+  // 定点单查 + 严格跨厂租户隔离校验（零全量 loadAuthenticatedFactoryDesk）
+  let targetOrder: FactoryOrderPublic | null = null;
+  let targetRfq: InboxRfq | null = null;
+  let targetGroup: FactoryGroup | null = null;
+
   if (orderId) {
-    const owned = desk.orders.some((o) => o.id === orderId);
-    if (!owned) {
-      // 检查是否属于其他工厂（统一返回 403 阻止跨厂探测）
+    targetOrder = getFactoryOrderForTenant(factory.id, orderId);
+    if (!targetOrder) {
       const existsOther = db()
         .prepare("SELECT factory_id FROM factory_orders WHERE id = ?")
         .get(orderId) as { factory_id?: string } | undefined;
@@ -73,20 +91,54 @@ export async function POST(req: Request) {
       );
     }
   }
-  if (rfqNo && !desk.rfqs.some((r) => r.no === rfqNo)) {
-    return Response.json(
-      { error: "跨厂租户隔离拦截：该询价单不存在或不属于本工厂。" },
-      { status: 403 },
-    );
+  if (rfqNo) {
+    targetRfq = await loadSingleFactoryRfq(factory, rfqNo);
+    if (!targetRfq) {
+      return Response.json(
+        { error: "跨厂租户隔离拦截：该询价单不存在或不属于本工厂。" },
+        { status: 403 },
+      );
+    }
   }
-  if (groupId && !desk.groups.some((g) => g.id === groupId)) {
-    return Response.json(
-      { error: "跨厂租户隔离拦截：该同楼盘拼单不存在或不包含本厂款式。" },
-      { status: 403 },
-    );
+  if (groupId) {
+    targetGroup = await loadSingleFactoryGroup(factory, groupId);
+    if (!targetGroup) {
+      return Response.json(
+        { error: "跨厂租户隔离拦截：该同楼盘拼单不存在或不包含本厂款式。" },
+        { status: 403 },
+      );
+    }
   }
 
-  const result = await runFactoryAiCopilot(auth.session, desk, {
+  // 仅在 optimize_batch_nesting 时加载本厂在产摘要订单与待回价询价；单单工具零全厂扫描
+  let deskSlice: FactoryAiDeskSlice;
+  if (resolvedTool === "optimize_batch_nesting") {
+    const orders = listFactoryOrders(factory.id, { includePanels: false, eventLimit: 1 });
+    const rfqs = await loadFactoryInboxRfqs(factory);
+    deskSlice = {
+      orders,
+      rfqs,
+      groups: targetGroup ? [targetGroup] : [],
+    };
+  } else if (targetOrder || targetRfq || targetGroup) {
+    deskSlice = {
+      orders: targetOrder ? [targetOrder] : [],
+      rfqs: targetRfq ? [targetRfq] : [],
+      groups: targetGroup ? [targetGroup] : [],
+    };
+  } else {
+    // 无明确单据目标时的默认上下文：各仅取最新 1 条，绝不扫描全厂 100 询价/44 单
+    const latestOrders = listFactoryOrders(factory.id, { includePanels: false, eventLimit: 1, limit: 1 });
+    const latestRfq = await loadLatestFactoryRfq(factory);
+    const latestGroup = !latestRfq && !latestOrders.length ? await loadLatestFactoryGroup(factory) : null;
+    deskSlice = {
+      orders: latestOrders,
+      rfqs: latestRfq ? [latestRfq] : [],
+      groups: latestGroup ? [latestGroup] : [],
+    };
+  }
+
+  const result = await runFactoryAiCopilot(auth.session, deskSlice, {
     message,
     tool,
     orderId,

@@ -117,15 +117,22 @@ export function verifyPassword(password: string, stored: string): boolean {
   }
 }
 
+const adminSeedState = globalThis as typeof globalThis & { kanshanAdminSeededDbs?: WeakMap<object, string> };
+const seededAdminDbs = (adminSeedState.kanshanAdminSeededDbs ??= new WeakMap<object, string>());
+
 /** 幂等初始化默认演示账户（默认 admin / 123456，可通过环境变量覆盖） */
 export function ensureDefaultAdmin(): void {
   const username = (process.env.AUTH_DEFAULT_USER || "admin").trim().toLowerCase();
+  const conn = db();
+  if (seededAdminDbs.get(conn) === username) return;
   const password = process.env.AUTH_DEFAULT_PASS || "123456";
-  const existing = db().prepare("SELECT id FROM users WHERE username = ?").get(username);
-  if (existing) return;
-  db().prepare(
-    "INSERT OR IGNORE INTO users (id, username, password_hash, display_name, role, created_at) VALUES (?, ?, ?, ?, ?, ?)",
-  ).run(crypto.randomBytes(10).toString("hex"), username, hashPassword(password), username === "admin" ? "Admin" : username, "admin", Date.now());
+  const existing = conn.prepare("SELECT id FROM users WHERE username = ?").get(username);
+  if (!existing) {
+    conn.prepare(
+      "INSERT OR IGNORE INTO users (id, username, password_hash, display_name, role, created_at) VALUES (?, ?, ?, ?, ?, ?)",
+    ).run(crypto.randomBytes(10).toString("hex"), username, hashPassword(password), username === "admin" ? "Admin" : username, "admin", Date.now());
+  }
+  seededAdminDbs.set(conn, username);
 }
 
 export function authenticateUser(rawUsername: string, password: string): AuthUser | null {

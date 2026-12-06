@@ -779,8 +779,10 @@ export default function FactoryPortal({
   const [convertBusyKey, setConvertBusyKey] = useState<string | null>(null);
   const [rfqFeedback, setRfqFeedback] = useState<{ type: "ok" | "error"; text: string } | null>(null);
 
-  // MES Orders Master-Detail state
+  // MES Orders Master-Detail state (with on-demand full panels/events cache)
   const [selectedOrderId, setSelectedOrderId] = useState<string | null>(initialDesk?.orders[0]?.id ?? null);
+  const [orderDetailCache, setOrderDetailCache] = useState<Record<string, FactoryOrderPublic>>({});
+  const [orderDetailLoadingId, setOrderDetailLoadingId] = useState<string | null>(null);
   const [orderNotes, setOrderNotes] = useState<Record<string, string>>({});
   const [orderPhotoUrls, setOrderPhotoUrls] = useState<Record<string, string>>({});
   const [photoUploadingId, setPhotoUploadingId] = useState<string | null>(null);
@@ -826,6 +828,7 @@ export default function FactoryPortal({
   const [syncError, setSyncError] = useState<string>("");
   const refreshInFlightRef = useRef(false);
   const mutationInFlightRef = useRef(false);
+  const deskEtagRef = useRef<string | null>(null);
   mutationInFlightRef.current = Boolean(convertBusyKey || orderBusyId || teamBusy || profBusy);
 
   useEffect(() => {
@@ -850,10 +853,17 @@ export default function FactoryPortal({
       refreshInFlightRef.current = true;
       if (!opts?.silent) setRefreshing(true);
       try {
+        const headers: HeadersInit = deskEtagRef.current ? { "If-None-Match": deskEtagRef.current } : {};
         const res = await fetch("/api/factory/desk", {
           cache: "no-store",
+          headers,
           signal: AbortSignal.timeout(15_000),
         });
+        if (res.status === 304) {
+          setSyncError("");
+          setLastSyncedAt(new Date().toISOString());
+          return;
+        }
         if (res.status === 401) {
           handleFactoryUnauthorized();
           return;
@@ -864,8 +874,10 @@ export default function FactoryPortal({
           setSyncError(`工作台数据同步失败（${msg}），将自动重试或点击右上角刷新。`);
           return;
         }
+        const nextEtag = res.headers.get("etag");
+        if (nextEtag) deskEtagRef.current = nextEtag;
         const j = (await res.json()) as { session: FactorySession; desk: AuthenticatedFactoryDeskPayload };
-        setSession(j.session);
+        setSession((prev) => (prev && JSON.stringify(prev) === JSON.stringify(j.session) ? prev : j.session));
         setDesk(j.desk);
         setSyncError("");
         setLastSyncedAt(new Date().toISOString());
@@ -985,10 +997,57 @@ export default function FactoryPortal({
     () => filteredRfqs.find((r) => r.no === selectedRfqNo) ?? filteredRfqs[0] ?? null,
     [filteredRfqs, selectedRfqNo],
   );
-  const activeOrder = useMemo(
+  const activeOrderSummary = useMemo(
     () => orders.find((o) => o.id === selectedOrderId) ?? orders[0] ?? null,
     [orders, selectedOrderId],
   );
+  const activeOrder = useMemo(() => {
+    if (!activeOrderSummary) return null;
+    const cached = orderDetailCache[activeOrderSummary.id];
+    if (cached && cached.updatedAt === activeOrderSummary.updatedAt && !cached.cutlistSummary.panelsOmitted) {
+      return cached;
+    }
+    return activeOrderSummary;
+  }, [activeOrderSummary, orderDetailCache]);
+
+  // 按需拉取当前选中订单的完整 CNC panels 与全量审计流水（列表态剥离 panels，选中即查并按 updatedAt 自动缓存刷新）
+  useEffect(() => {
+    if (!session || tab !== "orders" || !activeOrderSummary) return;
+    const orderId = activeOrderSummary.id;
+    const cached = orderDetailCache[orderId];
+    const needsFetch =
+      activeOrderSummary.cutlistSummary.panelsOmitted === true &&
+      (!cached || cached.updatedAt !== activeOrderSummary.updatedAt);
+    if (!needsFetch) return;
+    let cancelled = false;
+    setOrderDetailLoadingId(orderId);
+    void (async () => {
+      try {
+        const res = await fetch(`/api/factory/orders/${encodeURIComponent(orderId)}`, {
+          cache: "no-store",
+          signal: AbortSignal.timeout(12_000),
+        });
+        if (res.status === 401) {
+          if (!cancelled) handleFactoryUnauthorized();
+          return;
+        }
+        if (!res.ok) return;
+        const j = (await res.json()) as { ok?: boolean; order?: FactoryOrderPublic };
+        if (!cancelled && j.ok && j.order) {
+          setOrderDetailCache((prev) => ({ ...prev, [orderId]: j.order! }));
+        }
+      } catch {
+        // non-fatal: keep summary fallback
+      } finally {
+        if (!cancelled) {
+          setOrderDetailLoadingId((cur) => (cur === orderId ? null : cur));
+        }
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [session, tab, activeOrderSummary, orderDetailCache, handleFactoryUnauthorized]);
 
   // 概览页聚合指标
   const avgUtilizationPct = useMemo(() => {
@@ -1119,6 +1178,7 @@ export default function FactoryPortal({
       }
       if (!res.ok) throw new Error(typeof j.error === "string" ? j.error : `HTTP ${res.status}`);
       const newOrder = j.order as FactoryOrderPublic;
+      setOrderDetailCache((prev) => ({ ...prev, [newOrder.id]: newOrder }));
       setDesk((prev) => (prev ? { ...prev, orders: [newOrder, ...prev.orders] } : prev));
       setSelectedOrderId(newOrder.id);
       setTab("orders");
@@ -1178,11 +1238,13 @@ export default function FactoryPortal({
       }
       const j = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(typeof j.error === "string" ? j.error : `HTTP ${res.status}`);
+      const updatedOrder = j.order as FactoryOrderPublic;
+      setOrderDetailCache((prev) => ({ ...prev, [order.id]: updatedOrder }));
       setDesk((prev) =>
         prev
           ? {
               ...prev,
-              orders: prev.orders.map((o) => (o.id === order.id ? (j.order as FactoryOrderPublic) : o)),
+              orders: prev.orders.map((o) => (o.id === order.id ? updatedOrder : o)),
             }
           : prev,
       );
@@ -1216,11 +1278,13 @@ export default function FactoryPortal({
       }
       const j = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(typeof j.error === "string" ? j.error : `HTTP ${res.status}`);
+      const updatedOrder = j.order as FactoryOrderPublic;
+      setOrderDetailCache((prev) => ({ ...prev, [order.id]: updatedOrder }));
       setDesk((prev) =>
         prev
           ? {
               ...prev,
-              orders: prev.orders.map((o) => (o.id === order.id ? (j.order as FactoryOrderPublic) : o)),
+              orders: prev.orders.map((o) => (o.id === order.id ? updatedOrder : o)),
             }
           : prev,
       );
@@ -2569,16 +2633,24 @@ export default function FactoryPortal({
                         </div>
 
                         {/* Interactive 1220×2440 CNC Board Nesting Visualizer + Container/Truck Meter + Printable Label Modal */}
-                        <FactoryNestingViewer
-                          order={ord}
-                          factoryName={factory.name}
-                          factoryCity={factory.city}
-                          stageLabel={stageLabelFor(ord.stage, ord.destinationCountry)}
-                        />
+                        {orderDetailLoadingId === ord.id && ord.cutlistSummary.panelsOmitted ? (
+                          <div className="fp2-empty-state" data-testid="order-detail-loading">
+                            <p className="muted tiny">正在按需加载该单真实 CNC 板件清单与全量事件流水…</p>
+                          </div>
+                        ) : (
+                          <FactoryNestingViewer
+                            order={ord}
+                            factoryName={factory.name}
+                            factoryCity={factory.city}
+                            stageLabel={stageLabelFor(ord.stage, ord.destinationCountry)}
+                          />
+                        )}
 
                         {/* Workshop Audit Trail */}
                         <div className="fp-audit-box">
-                          <div className="fp-audit-title">工序流转审计日志（{ord.events.length} 条）</div>
+                          <div className="fp-audit-title">
+                            工序流转审计日志（{ord.totalEventsCount ?? ord.events.length} 条）
+                          </div>
                           {ord.events.length === 0 ? (
                             <p className="muted tiny">暂无操作日志。</p>
                           ) : (

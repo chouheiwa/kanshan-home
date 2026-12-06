@@ -6,7 +6,7 @@ import { resolveAuthSession } from "@/lib/auth";
 import { db } from "@/lib/db";
 import {
   DEMO_RESETTABLE_ORDER_IDS,
-  ensureDemoFactoryAccounts,
+  ensureDemoFactoryAccountsOnce,
   resolveFactorySessionFromUser,
 } from "@/lib/factoryAuth";
 import { sitePhotosRootDir } from "@/lib/home/sitePhotosFs";
@@ -27,7 +27,7 @@ export async function GET(req: Request, ctx: { params: Promise<{ orderId: string
     return Response.json({ error: "无效的图片标识。" }, { status: 400 });
   }
 
-  ensureDemoFactoryAccounts();
+  ensureDemoFactoryAccountsOnce();
   const row = db()
     .prepare("SELECT id, factory_id, design_id FROM factory_orders WHERE id = ?")
     .get(orderId) as { id?: string; factory_id?: string; design_id?: string | null } | undefined;

@@ -307,6 +307,26 @@ const MIGRATIONS: ((db: DatabaseSync) => void)[] = [
     const facCols = new Set(db.prepare("PRAGMA table_info(factories)").all().map((r) => String(r.name)));
     if (!facCols.has("certifications")) db.exec("ALTER TABLE factories ADD COLUMN certifications TEXT;");
   },
+  // 21：商家端性能优化 — 补齐 5 个 P0 核心索引 + 6 个 P2 复合索引 + rfq_tokens 物化摘要缓存列
+  (db) => {
+    const rfqCols = new Set(db.prepare("PRAGMA table_info(rfq_tokens)").all().map((r) => String(r.name)));
+    if (!rfqCols.has("design_updated_at")) db.exec("ALTER TABLE rfq_tokens ADD COLUMN design_updated_at INTEGER;");
+    if (!rfqCols.has("inbox_cache")) db.exec("ALTER TABLE rfq_tokens ADD COLUMN inbox_cache TEXT;");
+    db.exec(`
+      CREATE INDEX IF NOT EXISTS idx_factory_orders_design ON factory_orders (design_id, updated_at DESC) WHERE design_id IS NOT NULL;
+      CREATE INDEX IF NOT EXISTS idx_factory_orders_group ON factory_orders (group_id, updated_at DESC) WHERE group_id IS NOT NULL;
+      CREATE INDEX IF NOT EXISTS idx_group_members_design ON group_members (design_id);
+      CREATE INDEX IF NOT EXISTS idx_group_members_home ON group_members (home_id);
+      CREATE INDEX IF NOT EXISTS idx_rfq_tokens_rfq_no ON rfq_tokens (rfq_no);
+      CREATE INDEX IF NOT EXISTS idx_group_orders_created ON group_orders (created_at DESC);
+      CREATE INDEX IF NOT EXISTS idx_group_quotes_factory_updated ON group_quotes (factory, updated_at DESC);
+      CREATE INDEX IF NOT EXISTS idx_group_quotes_group_updated ON group_quotes (group_id, updated_at DESC);
+      CREATE INDEX IF NOT EXISTS idx_factory_reviews_factory_created ON factory_reviews (factory, created_at DESC);
+      CREATE INDEX IF NOT EXISTS idx_factory_members_user_status ON factory_members (user_id, status, created_at ASC);
+      CREATE INDEX IF NOT EXISTS idx_factory_orders_factory_rfq ON factory_orders (factory_id, rfq_no);
+      CREATE INDEX IF NOT EXISTS idx_factory_orders_factory_group ON factory_orders (factory_id, group_id);
+    `);
+  },
 ];
 
 /** 当前数据库版本（迁移的个数） */

@@ -854,7 +854,15 @@ export function resolveRfqToken(token: string): { designId: string; rfqNo: strin
 }
 
 /** 签发过回价链接的询价单（业主打开过询价单 = 已经发给工厂），最新在前；传入 factory（单键或多 catalogKeys 数组）时走索引只查本厂及旧版无索引记录 */
-export function issuedRfqs(factory?: string | string[]): { token: string; designId: string; rfqNo: string; issuedAt: number; snapshot?: RfqSnapshot }[] {
+export function issuedRfqs(factory?: string | string[]): {
+  token: string;
+  designId: string;
+  rfqNo: string;
+  issuedAt: number;
+  snapshot?: RfqSnapshot;
+  designUpdatedAt?: number | null;
+  inboxCache?: string | null;
+}[] {
   const keys = Array.isArray(factory)
     ? [...new Set(factory.map((f) => f.trim()).filter(Boolean))]
     : factory && factory.trim()
@@ -862,17 +870,87 @@ export function issuedRfqs(factory?: string | string[]): { token: string; design
       : [];
   const rows =
     keys.length === 1
-      ? db().prepare("SELECT token, design_id, rfq_no, created_at, snapshot FROM rfq_tokens WHERE factory = ? OR factory IS NULL ORDER BY created_at DESC LIMIT 2000").all(keys[0])
+      ? db().prepare("SELECT token, design_id, rfq_no, created_at, snapshot, design_updated_at, inbox_cache FROM rfq_tokens WHERE factory = ? OR factory IS NULL ORDER BY created_at DESC LIMIT 2000").all(keys[0])
       : keys.length > 1
         ? db()
             .prepare(
-              `SELECT token, design_id, rfq_no, created_at, snapshot FROM rfq_tokens WHERE factory IN (${keys.map(() => "?").join(",")}) OR factory IS NULL ORDER BY created_at DESC LIMIT 2000`,
+              `SELECT token, design_id, rfq_no, created_at, snapshot, design_updated_at, inbox_cache FROM rfq_tokens WHERE factory IN (${keys.map(() => "?").join(",")}) OR factory IS NULL ORDER BY created_at DESC LIMIT 2000`,
             )
             .all(...keys)
-        : db().prepare("SELECT token, design_id, rfq_no, created_at, snapshot FROM rfq_tokens ORDER BY created_at DESC LIMIT 2000").all();
+        : db().prepare("SELECT token, design_id, rfq_no, created_at, snapshot, design_updated_at, inbox_cache FROM rfq_tokens ORDER BY created_at DESC LIMIT 2000").all();
   return rows.map((r) => {
     const snapshot = parse<RfqSnapshot>(r.snapshot) ?? undefined;
-    return { token: String(r.token), designId: String(r.design_id), rfqNo: String(r.rfq_no), issuedAt: Number(r.created_at), ...(snapshot ? { snapshot } : {}) };
+    return {
+      token: String(r.token),
+      designId: String(r.design_id),
+      rfqNo: String(r.rfq_no),
+      issuedAt: Number(r.created_at),
+      ...(snapshot ? { snapshot } : {}),
+      designUpdatedAt: r.design_updated_at !== null && r.design_updated_at !== undefined ? Number(r.design_updated_at) : null,
+      inboxCache: typeof r.inbox_cache === "string" ? r.inbox_cache : null,
+    };
+  });
+}
+
+/** 按 rfq_no 走 idx_rfq_tokens_rfq_no 索引精准单查（O(1)，避免扫 2000 行） */
+export function findIssuedRfqByNo(
+  rfqNo: string,
+  factory?: string | string[],
+): {
+  token: string;
+  designId: string;
+  rfqNo: string;
+  issuedAt: number;
+  factory: string | null;
+  snapshot?: RfqSnapshot;
+  designUpdatedAt?: number | null;
+  inboxCache?: string | null;
+} | null {
+  const cleanNo = rfqNo.trim();
+  if (!cleanNo || cleanNo.length > 64) return null;
+  const rows = db()
+    .prepare(
+      "SELECT token, design_id, rfq_no, created_at, factory, snapshot, design_updated_at, inbox_cache FROM rfq_tokens WHERE rfq_no = ? ORDER BY created_at DESC",
+    )
+    .all(cleanNo) as Record<string, unknown>[];
+  if (!rows.length) return null;
+  const keys = Array.isArray(factory)
+    ? new Set(factory.map((f) => f.trim()).filter(Boolean))
+    : factory && factory.trim()
+      ? new Set([factory.trim()])
+      : null;
+  const matched =
+    keys && keys.size > 0
+      ? rows.find((r) => {
+          const fac = typeof r.factory === "string" && r.factory.trim() ? r.factory.trim() : null;
+          return fac === null || keys.has(fac);
+        })
+      : rows[0];
+  if (!matched) return null;
+  const snapshot = parse<RfqSnapshot>(matched.snapshot) ?? undefined;
+  return {
+    token: String(matched.token),
+    designId: String(matched.design_id),
+    rfqNo: String(matched.rfq_no),
+    issuedAt: Number(matched.created_at),
+    factory: typeof matched.factory === "string" ? matched.factory : null,
+    ...(snapshot ? { snapshot } : {}),
+    designUpdatedAt: matched.design_updated_at !== null && matched.design_updated_at !== undefined ? Number(matched.design_updated_at) : null,
+    inboxCache: typeof matched.inbox_cache === "string" ? matched.inbox_cache : null,
+  };
+}
+
+/** 批量回写 rfq_tokens 物化摘要缓存（供 factoryInbox 在缓存未命中时更新） */
+export function saveRfqInboxCaches(entries: { token: string; designUpdatedAt: number; inboxCache: string }[]): void {
+  if (!entries.length) return;
+  const conn = db();
+  const stmt = conn.prepare(
+    "UPDATE rfq_tokens SET design_updated_at = ?, inbox_cache = ? WHERE token = ? AND (design_updated_at IS NOT ? OR inbox_cache IS NOT ?)",
+  );
+  transaction(conn, () => {
+    for (const e of entries) {
+      stmt.run(e.designUpdatedAt, e.inboxCache, e.token, e.designUpdatedAt, e.inboxCache);
+    }
   });
 }
 
@@ -951,6 +1029,33 @@ export function loadGroup(id: string): GroupOrder | null {
   if (!/^[a-f0-9]{12}$/.test(id)) return null;
   const r = db().prepare("SELECT * FROM group_orders WHERE id = ?").get(id);
   return r ? groupRow(r) : null;
+}
+
+/** 按主键精准读取拼单（兼容演示拼单 ID 如 grp_tengah_a 与随机 hex ID） */
+export function loadGroupById(id: string): GroupOrder | null {
+  const clean = id.trim();
+  if (!clean || clean.length > 64 || !/^[A-Za-z0-9_-]+$/.test(clean)) return null;
+  const r = db().prepare("SELECT * FROM group_orders WHERE id = ?").get(clean);
+  return r ? groupRow(r) : null;
+}
+
+/** 查询单个方案是否加入了多人拼单（命中 idx_group_members_design） */
+export function findDesignGroupInfo(designId: string): { households: number; cutoff: string } | undefined {
+  const row = db()
+    .prepare(
+      `SELECT g.cutoff, COUNT(gm2.home_id) AS n
+       FROM group_members gm
+       JOIN group_orders g ON g.id = gm.group_id
+       JOIN group_members gm2 ON gm2.group_id = gm.group_id
+       WHERE gm.design_id = ?
+       GROUP BY g.id
+       HAVING COUNT(gm2.home_id) > 1
+       ORDER BY g.created_at DESC
+       LIMIT 1`,
+    )
+    .get(designId) as { cutoff?: string; n?: number } | undefined;
+  if (!row?.cutoff || !row.n || row.n <= 1) return undefined;
+  return { households: Number(row.n), cutoff: String(row.cutoff) };
 }
 
 /** 成员和各自参与拼单的方案（单次 JOIN 查询，方案已删除的成员跳过） */

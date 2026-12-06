@@ -147,6 +147,9 @@ export type CutlistSummary = {
   hardwareSummary: string;
   packagingNote: string;
   panels?: CutlistPanelSpec[];
+  panelCount?: number;
+  hasMepCutouts?: boolean;
+  panelsOmitted?: boolean;
 };
 
 export type FactoryOrderEventRecord = {
@@ -179,6 +182,7 @@ export type FactoryOrderPublic = {
   updatedAt: string;
   createdAt: string;
   events: FactoryOrderEventRecord[];
+  totalEventsCount?: number;
 };
 
 const USERNAME_RE = /^[a-zA-Z0-9_\u4e00-\u9fff.-]{3,32}$/;
@@ -496,298 +500,340 @@ export function createJudgeDemoFactoryOrder(
   return { orderId, rfqNo };
 }
 
+const demoSeedState = globalThis as typeof globalThis & { kanshanDemoFactoryDbs?: WeakSet<object> };
+const initializedDemoFactoryDbs = (demoSeedState.kanshanDemoFactoryDbs ??= new WeakSet<object>());
+
+/** 读热路径专用：进程级每个 SQLite 连接仅执行一次初始化，暖态零 SQL、零隐式写锁。 */
+export function ensureDemoFactoryAccountsOnce(): void {
+  const conn = db();
+  if (initializedDemoFactoryDbs.has(conn)) return;
+  ensureDemoFactoryAccounts();
+}
+
 /** 幂等初始化 2 家佛山演示工厂、4 个演示账号与逼真的初始排产履约订单（新库/评委体验零配置开箱即用） */
 export function ensureDemoFactoryAccounts(): void {
   const conn = db();
+  if (initializedDemoFactoryDbs.has(conn)) {
+    // 暖态显式调用仅做纯只读自愈检查（零写锁）；仅当检测到预置演示账号被停用时才触发单条修复
+    const disabled = conn
+      .prepare(
+        `SELECT 1 FROM factory_members m
+         JOIN users u ON u.id = m.user_id
+         WHERE m.status != 'active'
+           AND u.username IN ('foshan_boss', 'foshan_quote', 'foshan_prod', 'foshan_b_boss', 'yajie_boss')
+         LIMIT 1`,
+      )
+      .get();
+    if (disabled) {
+      conn
+        .prepare(
+          `UPDATE factory_members
+           SET status = 'active'
+           WHERE status != 'active'
+             AND user_id IN (
+               SELECT id FROM users WHERE username IN ('foshan_boss', 'foshan_quote', 'foshan_prod', 'foshan_b_boss', 'yajie_boss')
+             )`,
+        )
+        .run();
+    }
+    return;
+  }
+
   const nowIso = new Date().toISOString();
   const nowMs = Date.now();
 
-  const upsertFactory = conn.prepare(
-    `INSERT OR IGNORE INTO factories (id, slug, name, catalog_key, catalog_keys, city, specialties, certifications, supported_ports, lead_days, moq_cny, status, created_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'active', ?)`,
-  );
-  const syncDemoCatalogKeys = conn.prepare(
-    "UPDATE factories SET catalog_keys = ?, certifications = COALESCE(certifications, ?) WHERE id = ?",
-  );
-  const reactivateFactory = conn.prepare(
-    "UPDATE factories SET status = 'active' WHERE id = ? AND status != 'active'",
-  );
-  const findUser = conn.prepare("SELECT id FROM users WHERE username = ?");
-  const insertUser = conn.prepare(
-    `INSERT OR IGNORE INTO users (id, username, password_hash, display_name, role, auth_provider, created_at)
-     VALUES (?, ?, ?, ?, 'owner', 'factory', ?)`,
-  );
-  const insertMember = conn.prepare(
-    `INSERT OR IGNORE INTO factory_members (id, factory_id, user_id, role, title, status, created_at)
-     VALUES (?, ?, ?, ?, ?, 'active', ?)`,
-  );
-  const reactivateMember = conn.prepare(
-    "UPDATE factory_members SET status = 'active' WHERE factory_id = ? AND user_id = ? AND status != 'active'",
-  );
-
-  for (const fac of [DEMO_FACTORIES.muyu, DEMO_FACTORIES.jiangxin]) {
-    upsertFactory.run(
-      fac.id,
-      fac.slug,
-      fac.name,
-      fac.catalogKey,
-      JSON.stringify(fac.catalogKeys),
-      fac.city,
-      JSON.stringify(fac.specialties),
-      JSON.stringify(fac.certifications),
-      JSON.stringify(fac.supportedPorts),
-      fac.leadDays,
-      fac.moqCny,
-      nowIso,
+  transaction(conn, () => {
+    const upsertFactory = conn.prepare(
+      `INSERT OR IGNORE INTO factories (id, slug, name, catalog_key, catalog_keys, city, specialties, certifications, supported_ports, lead_days, moq_cny, status, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'active', ?)`,
     );
-    syncDemoCatalogKeys.run(JSON.stringify(fac.catalogKeys), JSON.stringify(fac.certifications), fac.id);
-    reactivateFactory.run(fac.id);
+    const syncDemoCatalogKeys = conn.prepare(
+      "UPDATE factories SET catalog_keys = ?, certifications = COALESCE(certifications, ?) WHERE id = ? AND (catalog_keys IS NOT ? OR certifications IS NULL)",
+    );
+    const reactivateFactory = conn.prepare(
+      "UPDATE factories SET status = 'active' WHERE id = ? AND status != 'active'",
+    );
+    const findUser = conn.prepare("SELECT id FROM users WHERE username = ?");
+    const insertUser = conn.prepare(
+      `INSERT OR IGNORE INTO users (id, username, password_hash, display_name, role, auth_provider, created_at)
+       VALUES (?, ?, ?, ?, 'owner', 'factory', ?)`,
+    );
+    const insertMember = conn.prepare(
+      `INSERT OR IGNORE INTO factory_members (id, factory_id, user_id, role, title, status, created_at)
+       VALUES (?, ?, ?, ?, ?, 'active', ?)`,
+    );
+    const reactivateMember = conn.prepare(
+      "UPDATE factory_members SET status = 'active' WHERE factory_id = ? AND user_id = ? AND status != 'active'",
+    );
 
-    for (const acc of fac.accounts) {
-      let row = findUser.get(acc.username) as { id?: string } | undefined;
-      if (!row?.id) {
-        const uid = `u_${acc.username}`;
-        insertUser.run(uid, acc.username, hashPassword(DEMO_FACTORY_PASS), acc.displayName, nowMs);
-        row = findUser.get(acc.username) as { id?: string } | undefined;
-      }
-      if (row?.id) {
-        insertMember.run(`fm_${fac.id}_${acc.username}`, fac.id, String(row.id), acc.role, acc.title, nowIso);
-        reactivateMember.run(fac.id, String(row.id));
+    for (const fac of [DEMO_FACTORIES.muyu, DEMO_FACTORIES.jiangxin]) {
+      const catalogKeysJson = JSON.stringify(fac.catalogKeys);
+      const certsJson = JSON.stringify(fac.certifications);
+      upsertFactory.run(
+        fac.id,
+        fac.slug,
+        fac.name,
+        fac.catalogKey,
+        catalogKeysJson,
+        fac.city,
+        JSON.stringify(fac.specialties),
+        certsJson,
+        JSON.stringify(fac.supportedPorts),
+        fac.leadDays,
+        fac.moqCny,
+        nowIso,
+      );
+      syncDemoCatalogKeys.run(catalogKeysJson, certsJson, fac.id, catalogKeysJson);
+      reactivateFactory.run(fac.id);
+
+      for (const acc of fac.accounts) {
+        let row = findUser.get(acc.username) as { id?: string } | undefined;
+        if (!row?.id) {
+          const uid = `u_${acc.username}`;
+          insertUser.run(uid, acc.username, hashPassword(DEMO_FACTORY_PASS), acc.displayName, nowMs);
+          row = findUser.get(acc.username) as { id?: string } | undefined;
+        }
+        if (row?.id) {
+          insertMember.run(`fm_${fac.id}_${acc.username}`, fac.id, String(row.id), acc.role, acc.title, nowIso);
+          reactivateMember.run(fac.id, String(row.id));
+        }
       }
     }
-  }
 
-  // 防御性自愈：确保所有预置演示账号（含 foshan_boss / foshan_quote / foshan_prod / foshan_b_boss / yajie_boss）均处于 active 状态
-  conn
-    .prepare(
-      `UPDATE factory_members
-       SET status = 'active'
-       WHERE status != 'active'
-         AND user_id IN (
-           SELECT id FROM users WHERE username IN ('foshan_boss', 'foshan_quote', 'foshan_prod', 'foshan_b_boss', 'yajie_boss')
-         )`,
-    )
-    .run();
+    // 防御性自愈：确保所有预置演示账号（含 foshan_boss / foshan_quote / foshan_prod / foshan_b_boss / yajie_boss）均处于 active 状态
+    conn
+      .prepare(
+        `UPDATE factory_members
+         SET status = 'active'
+         WHERE status != 'active'
+           AND user_id IN (
+             SELECT id FROM users WHERE username IN ('foshan_boss', 'foshan_quote', 'foshan_prod', 'foshan_b_boss', 'yajie_boss')
+           )`,
+      )
+      .run();
 
-  // 幂等补齐演示排产订单（仅当该工厂还没有任何 factory_orders 记录时写入）
-  const orderCount = conn.prepare("SELECT COUNT(*) AS n FROM factory_orders WHERE factory_id = ?");
-  const insertOrder = conn.prepare(
-    `INSERT OR IGNORE INTO factory_orders (id, factory_id, design_id, rfq_no, group_id, title, destination_country, item_count, amount_cny, stage, eta_days, cutlist_summary, updated_at, created_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-  );
-  const insertEvent = conn.prepare(
-    `INSERT OR IGNORE INTO factory_order_events (id, order_id, actor_user_id, actor_name, actor_role, from_stage, to_stage, note, created_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-  );
-
-  const muyuCount = Number((orderCount.get(DEMO_FACTORIES.muyu.id) as { n?: number } | undefined)?.n ?? 0);
-  if (muyuCount === 0) {
-    const t0 = new Date(Date.now() - 4 * 86_400_000).toISOString();
-    const t1 = new Date(Date.now() - 2 * 86_400_000).toISOString();
-    const t2 = new Date(Date.now() - 12 * 3_600_000).toISOString();
-
-    const ord1Cutlist: CutlistSummary = {
-      boardCount: 24,
-      utilizationPct: 88.6,
-      boardSpec: "ENF 级 18mm 实木多层板（北欧白橡直纹）+ 9mm 背板",
-      hardwareSummary: "百隆快装缓冲铰链 × 32 · 悍高三节静音轨 × 10 · 实木拉手 × 14",
-      packagingNote: "按户贴 SG-TENGAH-A 唛头，床架/衣柜侧板加 ISPM-15 免熏蒸木架",
-      panels: [
-        { partCode: "WDR-SIDE-L", partName: "主卧衣柜左侧板", material: "ENF 实木多层板 18mm", thicknessMm: 18, widthMm: 580, lengthMm: 2280, qty: 2, edgeBanding: "四边 1.0mm PUR", grainLock: true },
-        { partCode: "WDR-DOOR-01", partName: "主卧衣柜平板门", material: "ENF 实木多层板 18mm", thicknessMm: 18, widthMm: 448, lengthMm: 2240, qty: 4, edgeBanding: "四边 1.5mm PUR", grainLock: true },
-        { partCode: "WDR-SHELF", partName: "衣柜活动层板", material: "ENF 实木多层板 18mm", thicknessMm: 18, widthMm: 540, lengthMm: 864, qty: 6, edgeBanding: "前边 1.0mm PUR", grainLock: false },
-        { partCode: "BED-HEAD", partName: "适老高箱床靠背板", material: "北美白橡直拼板 25mm", thicknessMm: 25, widthMm: 1580, lengthMm: 1020, qty: 1, edgeBanding: "圆角 R8 实木封边", grainLock: true },
-        { partCode: "NS-BODY", partName: "床头柜箱体侧板", material: "ENF 实木多层板 18mm", thicknessMm: 18, widthMm: 400, lengthMm: 480, qty: 4, edgeBanding: "四边 1.0mm PUR", grainLock: true },
-      ],
-    };
-
-    const ord2Cutlist: CutlistSummary = {
-      boardCount: 38,
-      utilizationPct: 91.2,
-      boardSpec: "ENF 级 18mm 实木多层板（白橡/胡桃双色批次）",
-      hardwareSummary: "百隆阻尼铰链 × 48 · 防倾倒 L 型拉码 × 9 · 橡胶防滑垫 × 36",
-      packagingNote: "同楼盘 3 户拼单：A/B/C 户分箱独立贴标，广州黄埔集货仓统一拼柜",
-      panels: [
-        { partCode: "GRP-COF-TOP", partName: "原木茶几桌面", material: "北美白橡实木指接板 24mm", thicknessMm: 24, widthMm: 600, lengthMm: 1200, qty: 3, edgeBanding: "倒圆 R6 清漆", grainLock: true },
-        { partCode: "GRP-TV-TOP", partName: "电视柜台面板", material: "ENF 实木多层板 18mm", thicknessMm: 18, widthMm: 420, lengthMm: 1800, qty: 3, edgeBanding: "四边 1.0mm PUR", grainLock: true },
-        { partCode: "GRP-WDR-PT", partName: "双门衣柜立板", material: "ENF 实木多层板 18mm", thicknessMm: 18, widthMm: 580, lengthMm: 2100, qty: 6, edgeBanding: "前边 1.0mm PUR", grainLock: true },
-      ],
-    };
-
-    const ord3Cutlist: CutlistSummary = {
-      boardCount: 14,
-      utilizationPct: 84.5,
-      boardSpec: "CARB-P2 环保实木多层板（北美出口认证）",
-      hardwareSummary: "ASTM F2057 STURDY 防倾倒锚固套件 × 4 · CPC 儿童安全圆角护边 × 8",
-      packagingNote: "附美国 CPC / STURDY 测试声明与干燥剂，双层加固出口纸箱",
-      panels: [
-        { partCode: "US-WDR-SIDE", partName: "儿童房衣柜主立板", material: "CARB-P2 多层板 18mm", thicknessMm: 18, widthMm: 560, lengthMm: 2050, qty: 2, edgeBanding: "四边 R3 柔边封边", grainLock: true },
-        { partCode: "US-CRIB-RAIL", partName: "实木婴儿床护栏条", material: "欧洲榉木实木 22mm", thicknessMm: 22, widthMm: 680, lengthMm: 1280, qty: 2, edgeBanding: "水性无毒清漆", grainLock: true },
-      ],
-    };
-
-    insertOrder.run(
-      "ord_muyu_sg_01",
-      DEMO_FACTORIES.muyu.id,
-      null,
-      "RFQ-TENGAH-01",
-      null,
-      "SG · 登加 BTO 4-Room 适老实木整屋批次",
-      "SG",
-      11,
-      26800,
-      "cutting",
-      14,
-      JSON.stringify(ord1Cutlist),
-      t2,
-      t0,
+    // 幂等补齐演示排产订单（仅当该工厂还没有任何 factory_orders 记录时写入）
+    const orderCount = conn.prepare("SELECT COUNT(*) AS n FROM factory_orders WHERE factory_id = ?");
+    const insertOrder = conn.prepare(
+      `INSERT OR IGNORE INTO factory_orders (id, factory_id, design_id, rfq_no, group_id, title, destination_country, item_count, amount_cny, stage, eta_days, cutlist_summary, updated_at, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     );
-    insertEvent.run("ev_muyu_01a", "ord_muyu_sg_01", "u_foshan_boss", "厂长·陈志明", "owner", null, "confirmed", "定金到账，核对新加坡含水率 10–12% 与适老坐高 ≥45cm 工艺单。", t0);
-    insertEvent.run("ev_muyu_01b", "ord_muyu_sg_01", "u_foshan_prod", "拆单排产·黄师傅", "production", "confirmed", "cutting", "CNC 电子开料锯已排机，24 张 ENF 实木多层板套料利用率 88.6%。", t2);
+    const insertEvent = conn.prepare(
+      `INSERT OR IGNORE INTO factory_order_events (id, order_id, actor_user_id, actor_name, actor_role, from_stage, to_stage, note, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    );
 
-    insertOrder.run(
-      "ord_muyu_grp_02",
-      DEMO_FACTORIES.muyu.id,
-      null,
-      "GRP-TENGAH-3H",
-      null,
-      "SG · 登加同楼盘 3 户拼单阶梯批次",
-      "SG",
-      19,
-      43200,
-      "confirmed",
-      18,
-      JSON.stringify(ord2Cutlist),
-      t1,
-      t1,
-    );
-    insertEvent.run("ev_muyu_02a", "ord_muyu_grp_02", "u_foshan_quote", "报价员·林晓燕", "estimator", null, "confirmed", "3 户成团锁定 9.5 折阶梯价，已分户编排 A/B/C 唛头准备拆单。", t1);
+    const muyuCount = Number((orderCount.get(DEMO_FACTORIES.muyu.id) as { n?: number } | undefined)?.n ?? 0);
+    if (muyuCount === 0) {
+      const t0 = new Date(Date.now() - 4 * 86_400_000).toISOString();
+      const t1 = new Date(Date.now() - 2 * 86_400_000).toISOString();
+      const t2 = new Date(Date.now() - 12 * 3_600_000).toISOString();
 
-    insertOrder.run(
-      "ord_muyu_us_03",
-      DEMO_FACTORIES.muyu.id,
-      null,
-      "RFQ-US-KIDS-03",
-      null,
-      "US · 北美母婴安全实木柜体批次",
-      "US",
-      6,
-      19600,
-      "qc_passed",
-      6,
-      JSON.stringify(ord3Cutlist),
-      t2,
-      t0,
-    );
-    insertEvent.run("ev_muyu_03a", "ord_muyu_us_03", "u_foshan_prod", "拆单排产·黄师傅", "production", "edge_banding", "qc_passed", "已完成 STURDY 防倾倒拉码承重试装与圆角毛刺全检，待打免熏蒸木架。", t2);
-  }
+      const ord1Cutlist: CutlistSummary = {
+        boardCount: 24,
+        utilizationPct: 88.6,
+        boardSpec: "ENF 级 18mm 实木多层板（北欧白橡直纹）+ 9mm 背板",
+        hardwareSummary: "百隆快装缓冲铰链 × 32 · 悍高三节静音轨 × 10 · 实木拉手 × 14",
+        packagingNote: "按户贴 SG-TENGAH-A 唛头，床架/衣柜侧板加 ISPM-15 免熏蒸木架",
+        panels: [
+          { partCode: "WDR-SIDE-L", partName: "主卧衣柜左侧板", material: "ENF 实木多层板 18mm", thicknessMm: 18, widthMm: 580, lengthMm: 2280, qty: 2, edgeBanding: "四边 1.0mm PUR", grainLock: true },
+          { partCode: "WDR-DOOR-01", partName: "主卧衣柜平板门", material: "ENF 实木多层板 18mm", thicknessMm: 18, widthMm: 448, lengthMm: 2240, qty: 4, edgeBanding: "四边 1.5mm PUR", grainLock: true },
+          { partCode: "WDR-SHELF", partName: "衣柜活动层板", material: "ENF 实木多层板 18mm", thicknessMm: 18, widthMm: 540, lengthMm: 864, qty: 6, edgeBanding: "前边 1.0mm PUR", grainLock: false },
+          { partCode: "BED-HEAD", partName: "适老高箱床靠背板", material: "北美白橡直拼板 25mm", thicknessMm: 25, widthMm: 1580, lengthMm: 1020, qty: 1, edgeBanding: "圆角 R8 实木封边", grainLock: true },
+          { partCode: "NS-BODY", partName: "床头柜箱体侧板", material: "ENF 实木多层板 18mm", thicknessMm: 18, widthMm: 400, lengthMm: 480, qty: 4, edgeBanding: "四边 1.0mm PUR", grainLock: true },
+        ],
+      };
 
-  // 幂等补齐佛山木语厂「国内直发 CN」演示订单（兼容新建库与已有演示库平滑升级，实现海外出口与国内直发并列展示）
-  const hasCnOrder = conn
-    .prepare("SELECT 1 FROM factory_orders WHERE id = ?")
-    .get("ord_muyu_cn_04");
-  if (!hasCnOrder) {
-    const tCn0 = new Date(Date.now() - 3 * 86_400_000).toISOString();
-    const tCn1 = new Date(Date.now() - 36 * 3_600_000).toISOString();
-    const tCn2 = new Date(Date.now() - 18 * 3_600_000).toISOString();
+      const ord2Cutlist: CutlistSummary = {
+        boardCount: 38,
+        utilizationPct: 91.2,
+        boardSpec: "ENF 级 18mm 实木多层板（白橡/胡桃双色批次）",
+        hardwareSummary: "百隆阻尼铰链 × 48 · 防倾倒 L 型拉码 × 9 · 橡胶防滑垫 × 36",
+        packagingNote: "同楼盘 3 户拼单：A/B/C 户分箱独立贴标，广州黄埔集货仓统一拼柜",
+        panels: [
+          { partCode: "GRP-COF-TOP", partName: "原木茶几桌面", material: "北美白橡实木指接板 24mm", thicknessMm: 24, widthMm: 600, lengthMm: 1200, qty: 3, edgeBanding: "倒圆 R6 清漆", grainLock: true },
+          { partCode: "GRP-TV-TOP", partName: "电视柜台面板", material: "ENF 实木多层板 18mm", thicknessMm: 18, widthMm: 420, lengthMm: 1800, qty: 3, edgeBanding: "四边 1.0mm PUR", grainLock: true },
+          { partCode: "GRP-WDR-PT", partName: "双门衣柜立板", material: "ENF 实木多层板 18mm", thicknessMm: 18, widthMm: 580, lengthMm: 2100, qty: 6, edgeBanding: "前边 1.0mm PUR", grainLock: true },
+        ],
+      };
 
-    const ord4Cutlist: CutlistSummary = {
-      boardCount: 18,
-      utilizationPct: 89.4,
-      boardSpec: "国标 GB/T 39600 ENF 级 18mm 实木多层板（暖白橡直纹同批次）+ 9mm 背板",
-      hardwareSummary: "百隆快装阻尼铰链 × 36 · 悍高三节静音轨 × 12 · 通顶柜门拉直器 × 4",
-      packagingNote: "CN 国内直发 · 按「空间-柜号」贴分房安装编码贴，五层防撞纸箱 + 珍珠棉护角，4.2m 专线入户并预约师傅上门安装",
-      panels: [
-        { partCode: "CN-WDR-SIDE", partName: "主卧通顶衣柜主立板", material: "ENF 实木多层板 18mm", thicknessMm: 18, widthMm: 580, lengthMm: 2360, qty: 2, edgeBanding: "四边 1.0mm PUR", grainLock: true },
-        { partCode: "CN-WDR-DOOR", partName: "主卧通顶衣柜门板", material: "ENF 实木多层板 18mm", thicknessMm: 18, widthMm: 460, lengthMm: 2320, qty: 4, edgeBanding: "四边 1.0mm PUR", grainLock: true },
-        { partCode: "CN-DIN-CAB", partName: "客厅餐边柜箱体侧板", material: "ENF 实木多层板 18mm", thicknessMm: 18, widthMm: 380, lengthMm: 2150, qty: 2, edgeBanding: "四边 1.0mm PUR", grainLock: true },
-        { partCode: "CN-TV-TOP", partName: "悬浮电视柜台面板", material: "ENF 实木多层板 18mm", thicknessMm: 18, widthMm: 400, lengthMm: 2000, qty: 2, edgeBanding: "四边 1.0mm PUR", grainLock: true },
-        { partCode: "CN-SHELF-01", partName: "玄关及衣柜活动层板", material: "ENF 实木多层板 18mm", thicknessMm: 18, widthMm: 520, lengthMm: 860, qty: 6, edgeBanding: "前边 1.0mm PUR", grainLock: false },
-      ],
-    };
+      const ord3Cutlist: CutlistSummary = {
+        boardCount: 14,
+        utilizationPct: 84.5,
+        boardSpec: "CARB-P2 环保实木多层板（北美出口认证）",
+        hardwareSummary: "ASTM F2057 STURDY 防倾倒锚固套件 × 4 · CPC 儿童安全圆角护边 × 8",
+        packagingNote: "附美国 CPC / STURDY 测试声明与干燥剂，双层加固出口纸箱",
+        panels: [
+          { partCode: "US-WDR-SIDE", partName: "儿童房衣柜主立板", material: "CARB-P2 多层板 18mm", thicknessMm: 18, widthMm: 560, lengthMm: 2050, qty: 2, edgeBanding: "四边 R3 柔边封边", grainLock: true },
+          { partCode: "US-CRIB-RAIL", partName: "实木婴儿床护栏条", material: "欧洲榉木实木 22mm", thicknessMm: 22, widthMm: 680, lengthMm: 1280, qty: 2, edgeBanding: "水性无毒清漆", grainLock: true },
+        ],
+      };
 
-    insertOrder.run(
-      "ord_muyu_cn_04",
-      DEMO_FACTORIES.muyu.id,
-      null,
-      "RFQ-CN-SZ-04",
-      null,
-      "CN · 深圳南山 118㎡ 精装微改 ENF 全屋定制批次",
-      "CN",
-      12,
-      31800,
-      "edge_banding",
-      10,
-      JSON.stringify(ord4Cutlist),
-      tCn2,
-      tCn0,
-    );
-    insertEvent.run(
-      "ev_muyu_04a",
-      "ord_muyu_cn_04",
-      "u_foshan_boss",
-      "厂长·陈志明",
-      "owner",
-      null,
-      "confirmed",
-      "已确认深圳南山现场终版复尺与小区货梯净高 2200mm，锁定 GB/T 39600 ENF 级暖白橡同批次板材排产。",
-      tCn0,
-    );
-    insertEvent.run(
-      "ev_muyu_04b",
-      "ord_muyu_cn_04",
-      "u_foshan_prod",
-      "拆单排产·黄师傅",
-      "production",
-      "confirmed",
-      "cutting",
-      "CNC 电子开料锯下料完成，18 张 ENF 大板套料利用率 89.4%，通顶门板已预留拉直器槽位。",
-      tCn1,
-    );
-    insertEvent.run(
-      "ev_muyu_04c",
-      "ord_muyu_cn_04",
-      "u_foshan_prod",
-      "拆单排产·黄师傅",
-      "production",
-      "cutting",
-      "edge_banding",
-      "全线切换 1.0mm PUR 防潮封边应对华南梅雨季，封边完成后安排质检并预约 4.2m 专线入户与师傅上门安装。",
-      tCn2,
-    );
-  }
+      insertOrder.run(
+        "ord_muyu_sg_01",
+        DEMO_FACTORIES.muyu.id,
+        null,
+        "RFQ-TENGAH-01",
+        null,
+        "SG · 登加 BTO 4-Room 适老实木整屋批次",
+        "SG",
+        11,
+        26800,
+        "cutting",
+        14,
+        JSON.stringify(ord1Cutlist),
+        t2,
+        t0,
+      );
+      insertEvent.run("ev_muyu_01a", "ord_muyu_sg_01", "u_foshan_boss", "厂长·陈志明", "owner", null, "confirmed", "定金到账，核对新加坡含水率 10–12% 与适老坐高 ≥45cm 工艺单。", t0);
+      insertEvent.run("ev_muyu_01b", "ord_muyu_sg_01", "u_foshan_prod", "拆单排产·黄师傅", "production", "confirmed", "cutting", "CNC 电子开料锯已排机，24 张 ENF 实木多层板套料利用率 88.6%。", t2);
 
-  const jiangxinCount = Number((orderCount.get(DEMO_FACTORIES.jiangxin.id) as { n?: number } | undefined)?.n ?? 0);
-  if (jiangxinCount === 0) {
-    const t0 = new Date(Date.now() - 3 * 86_400_000).toISOString();
-    const jxCutlist: CutlistSummary = {
-      boardCount: 18,
-      utilizationPct: 87.1,
-      boardSpec: "ENF 级 18mm 高光PET肤感板（暖白）",
-      hardwareSummary: "海蒂诗静音阻尼铰链 × 28 · 铝合金隐形拉手 × 12",
-      packagingNote: "澳洲海运防潮真空膜 + 护角 + 免熏蒸打木架",
-      panels: [
-        { partCode: "JX-SL-DOOR", partName: "推拉门主门扇", material: "PET 肤感多层板 18mm", thicknessMm: 18, widthMm: 920, lengthMm: 2320, qty: 2, edgeBanding: "四边激光封边", grainLock: false },
-      ],
-    };
-    insertOrder.run(
-      "ord_jiangxin_au_01",
-      DEMO_FACTORIES.jiangxin.id,
-      null,
-      "RFQ-AU-LECONG-01",
-      null,
-      "AU · 墨尔本现代轻奢衣帽间定制批次",
-      "AU",
-      8,
-      24500,
-      "edge_banding",
-      12,
-      JSON.stringify(jxCutlist),
-      t0,
-      t0,
-    );
-    insertEvent.run("ev_jx_01a", "ord_jiangxin_au_01", "u_foshan_b_boss", "厂长·梁国强", "owner", "cutting", "edge_banding", "激光封边线已上线，预计明晚转质检。", t0);
-  }
+      insertOrder.run(
+        "ord_muyu_grp_02",
+        DEMO_FACTORIES.muyu.id,
+        null,
+        "GRP-TENGAH-3H",
+        null,
+        "SG · 登加同楼盘 3 户拼单阶梯批次",
+        "SG",
+        19,
+        43200,
+        "confirmed",
+        18,
+        JSON.stringify(ord2Cutlist),
+        t1,
+        t1,
+      );
+      insertEvent.run("ev_muyu_02a", "ord_muyu_grp_02", "u_foshan_quote", "报价员·林晓燕", "estimator", null, "confirmed", "3 户成团锁定 9.5 折阶梯价，已分户编排 A/B/C 唛头准备拆单。", t1);
+
+      insertOrder.run(
+        "ord_muyu_us_03",
+        DEMO_FACTORIES.muyu.id,
+        null,
+        "RFQ-US-KIDS-03",
+        null,
+        "US · 北美母婴安全实木柜体批次",
+        "US",
+        6,
+        19600,
+        "qc_passed",
+        6,
+        JSON.stringify(ord3Cutlist),
+        t2,
+        t0,
+      );
+      insertEvent.run("ev_muyu_03a", "ord_muyu_us_03", "u_foshan_prod", "拆单排产·黄师傅", "production", "edge_banding", "qc_passed", "已完成 STURDY 防倾倒拉码承重试装与圆角毛刺全检，待打免熏蒸木架。", t2);
+    }
+
+    // 幂等补齐佛山木语厂「国内直发 CN」演示订单（兼容新建库与已有演示库平滑升级，实现海外出口与国内直发并列展示）
+    const hasCnOrder = conn
+      .prepare("SELECT 1 FROM factory_orders WHERE id = ?")
+      .get("ord_muyu_cn_04");
+    if (!hasCnOrder) {
+      const tCn0 = new Date(Date.now() - 3 * 86_400_000).toISOString();
+      const tCn1 = new Date(Date.now() - 36 * 3_600_000).toISOString();
+      const tCn2 = new Date(Date.now() - 18 * 3_600_000).toISOString();
+
+      const ord4Cutlist: CutlistSummary = {
+        boardCount: 18,
+        utilizationPct: 89.4,
+        boardSpec: "国标 GB/T 39600 ENF 级 18mm 实木多层板（暖白橡直纹同批次）+ 9mm 背板",
+        hardwareSummary: "百隆快装阻尼铰链 × 36 · 悍高三节静音轨 × 12 · 通顶柜门拉直器 × 4",
+        packagingNote: "CN 国内直发 · 按「空间-柜号」贴分房安装编码贴，五层防撞纸箱 + 珍珠棉护角，4.2m 专线入户并预约师傅上门安装",
+        panels: [
+          { partCode: "CN-WDR-SIDE", partName: "主卧通顶衣柜主立板", material: "ENF 实木多层板 18mm", thicknessMm: 18, widthMm: 580, lengthMm: 2360, qty: 2, edgeBanding: "四边 1.0mm PUR", grainLock: true },
+          { partCode: "CN-WDR-DOOR", partName: "主卧通顶衣柜门板", material: "ENF 实木多层板 18mm", thicknessMm: 18, widthMm: 460, lengthMm: 2320, qty: 4, edgeBanding: "四边 1.0mm PUR", grainLock: true },
+          { partCode: "CN-DIN-CAB", partName: "客厅餐边柜箱体侧板", material: "ENF 实木多层板 18mm", thicknessMm: 18, widthMm: 380, lengthMm: 2150, qty: 2, edgeBanding: "四边 1.0mm PUR", grainLock: true },
+          { partCode: "CN-TV-TOP", partName: "悬浮电视柜台面板", material: "ENF 实木多层板 18mm", thicknessMm: 18, widthMm: 400, lengthMm: 2000, qty: 2, edgeBanding: "四边 1.0mm PUR", grainLock: true },
+          { partCode: "CN-SHELF-01", partName: "玄关及衣柜活动层板", material: "ENF 实木多层板 18mm", thicknessMm: 18, widthMm: 520, lengthMm: 860, qty: 6, edgeBanding: "前边 1.0mm PUR", grainLock: false },
+        ],
+      };
+
+      insertOrder.run(
+        "ord_muyu_cn_04",
+        DEMO_FACTORIES.muyu.id,
+        null,
+        "RFQ-CN-SZ-04",
+        null,
+        "CN · 深圳南山 118㎡ 精装微改 ENF 全屋定制批次",
+        "CN",
+        12,
+        31800,
+        "edge_banding",
+        10,
+        JSON.stringify(ord4Cutlist),
+        tCn2,
+        tCn0,
+      );
+      insertEvent.run(
+        "ev_muyu_04a",
+        "ord_muyu_cn_04",
+        "u_foshan_boss",
+        "厂长·陈志明",
+        "owner",
+        null,
+        "confirmed",
+        "已确认深圳南山现场终版复尺与小区货梯净高 2200mm，锁定 GB/T 39600 ENF 级暖白橡同批次板材排产。",
+        tCn0,
+      );
+      insertEvent.run(
+        "ev_muyu_04b",
+        "ord_muyu_cn_04",
+        "u_foshan_prod",
+        "拆单排产·黄师傅",
+        "production",
+        "confirmed",
+        "cutting",
+        "CNC 电子开料锯下料完成，18 张 ENF 大板套料利用率 89.4%，通顶门板已预留拉直器槽位。",
+        tCn1,
+      );
+      insertEvent.run(
+        "ev_muyu_04c",
+        "ord_muyu_cn_04",
+        "u_foshan_prod",
+        "拆单排产·黄师傅",
+        "production",
+        "cutting",
+        "edge_banding",
+        "全线切换 1.0mm PUR 防潮封边应对华南梅雨季，封边完成后安排质检并预约 4.2m 专线入户与师傅上门安装。",
+        tCn2,
+      );
+    }
+
+    const jiangxinCount = Number((orderCount.get(DEMO_FACTORIES.jiangxin.id) as { n?: number } | undefined)?.n ?? 0);
+    if (jiangxinCount === 0) {
+      const t0 = new Date(Date.now() - 3 * 86_400_000).toISOString();
+      const jxCutlist: CutlistSummary = {
+        boardCount: 18,
+        utilizationPct: 87.1,
+        boardSpec: "ENF 级 18mm 高光PET肤感板（暖白）",
+        hardwareSummary: "海蒂诗静音阻尼铰链 × 28 · 铝合金隐形拉手 × 12",
+        packagingNote: "澳洲海运防潮真空膜 + 护角 + 免熏蒸打木架",
+        panels: [
+          { partCode: "JX-SL-DOOR", partName: "推拉门主门扇", material: "PET 肤感多层板 18mm", thicknessMm: 18, widthMm: 920, lengthMm: 2320, qty: 2, edgeBanding: "四边激光封边", grainLock: false },
+        ],
+      };
+      insertOrder.run(
+        "ord_jiangxin_au_01",
+        DEMO_FACTORIES.jiangxin.id,
+        null,
+        "RFQ-AU-LECONG-01",
+        null,
+        "AU · 墨尔本现代轻奢衣帽间定制批次",
+        "AU",
+        8,
+        24500,
+        "edge_banding",
+        12,
+        JSON.stringify(jxCutlist),
+        t0,
+        t0,
+      );
+      insertEvent.run("ev_jx_01a", "ord_jiangxin_au_01", "u_foshan_b_boss", "厂长·梁国强", "owner", "cutting", "edge_banding", "激光封边线已上线，预计明晚转质检。", t0);
+    }
+  });
+
+  initializedDemoFactoryDbs.add(conn);
 }
 
 export function getFactoryById(factoryId: string): FactoryRecord | null {
@@ -797,7 +843,7 @@ export function getFactoryById(factoryId: string): FactoryRecord | null {
 
 export function resolveFactorySessionFromUser(user: AuthUser | null): FactorySession | null {
   if (!user) return null;
-  ensureDemoFactoryAccounts();
+  ensureDemoFactoryAccountsOnce();
   const row = db()
     .prepare(
       `SELECT m.id AS member_id, m.role AS member_role, m.title AS member_title, m.status AS member_status,
@@ -829,7 +875,6 @@ export function requireFactorySession(
   req: Request,
   requiredPerm?: keyof FactoryPermissions,
 ): { ok: true; session: FactorySession } | { ok: false; response: Response } {
-  ensureDemoFactoryAccounts();
   const user = resolveAuthSession(req);
   if (!user) {
     return {
@@ -1230,74 +1275,171 @@ function deriveOrderCraftContext(cutlist: CutlistSummary, destinationCountry: st
   };
 }
 
-export function listFactoryOrders(factoryId: string): FactoryOrderPublic[] {
+function mapEventRow(e: Record<string, unknown>): FactoryOrderEventRecord {
+  return {
+    id: String(e.id),
+    orderId: String(e.order_id),
+    actorUserId: e.actor_user_id ? String(e.actor_user_id) : null,
+    actorName: e.actor_name ? String(e.actor_name) : "系统",
+    actorRole: e.actor_role ? String(e.actor_role) : "production",
+    fromStage: e.from_stage ? String(e.from_stage) : null,
+    toStage: isFactoryOrderStage(e.to_stage) ? e.to_stage : "confirmed",
+    note: e.note ? String(e.note) : "",
+    ...(typeof e.photo_url === "string" && e.photo_url ? { photoUrl: e.photo_url } : {}),
+    createdAt: String(e.created_at),
+  };
+}
+
+function mapFactoryOrderRow(
+  r: Record<string, unknown>,
+  events: FactoryOrderEventRecord[],
+  opts?: { includePanels?: boolean; totalEventsCount?: number },
+): FactoryOrderPublic {
+  const fullCutlist = parseCutlistSummary(r.cutlist_summary);
+  const destinationCountry = String(r.destination_country);
+  const craftContext = deriveOrderCraftContext(fullCutlist, destinationCountry);
+  const includePanels = opts?.includePanels !== false;
+  const panelCount = fullCutlist.panels?.length ?? 0;
+  const hasMepCutouts = (craftContext.mepCutoutCount ?? 0) > 0;
+  const cutlistSummary: CutlistSummary = includePanels
+    ? {
+        ...fullCutlist,
+        panelCount,
+        hasMepCutouts,
+      }
+    : {
+        boardCount: fullCutlist.boardCount,
+        utilizationPct: fullCutlist.utilizationPct,
+        boardSpec: fullCutlist.boardSpec,
+        hardwareSummary: fullCutlist.hardwareSummary,
+        packagingNote: fullCutlist.packagingNote,
+        panelCount,
+        hasMepCutouts,
+        panelsOmitted: true,
+      };
+  return {
+    id: String(r.id),
+    factoryId: String(r.factory_id),
+    rfqNo: r.rfq_no ? String(r.rfq_no) : null,
+    groupId: r.group_id ? String(r.group_id) : null,
+    title: String(r.title),
+    destinationCountry,
+    itemCount: Number(r.item_count),
+    amountCny: r.amount_cny !== null && r.amount_cny !== undefined ? Number(r.amount_cny) : null,
+    stage: isFactoryOrderStage(r.stage) ? r.stage : "confirmed",
+    etaDays: r.eta_days !== null && r.eta_days !== undefined ? Number(r.eta_days) : null,
+    cutlistSummary,
+    craftContext,
+    updatedAt: String(r.updated_at),
+    createdAt: String(r.created_at),
+    events,
+    ...(opts?.totalEventsCount !== undefined ? { totalEventsCount: opts.totalEventsCount } : {}),
+  };
+}
+
+export type ListFactoryOrdersOptions = {
+  includePanels?: boolean;
+  eventLimit?: number;
+  limit?: number;
+};
+
+export function listFactoryOrders(factoryId: string, opts?: ListFactoryOrdersOptions): FactoryOrderPublic[] {
   const conn = db();
+  const includePanels = opts?.includePanels !== false;
+  const eventLimit = typeof opts?.eventLimit === "number" && opts.eventLimit > 0 ? Math.floor(opts.eventLimit) : undefined;
+  const limitClause = typeof opts?.limit === "number" && opts.limit > 0 ? ` LIMIT ${Math.floor(opts.limit)}` : "";
+
   const rows = conn
     .prepare(
       `SELECT id, factory_id, rfq_no, group_id, title, destination_country, item_count, amount_cny, stage, eta_days, cutlist_summary, updated_at, created_at
        FROM factory_orders
        WHERE factory_id = ?
-       ORDER BY updated_at DESC`,
+       ORDER BY updated_at DESC${limitClause}`,
     )
     .all(factoryId) as Record<string, unknown>[];
 
   const orderIds = rows.map((r) => String(r.id));
   const eventsByOrder = new Map<string, FactoryOrderEventRecord[]>();
+  const totalEventsByOrder = new Map<string, number>();
   if (orderIds.length) {
     const placeholders = orderIds.map(() => "?").join(",");
-    const evRows = conn
-      .prepare(
-        `SELECT id, order_id, actor_user_id, actor_name, actor_role, from_stage, to_stage, note, photo_url, created_at
-         FROM factory_order_events
-         WHERE order_id IN (${placeholders})
-         ORDER BY created_at DESC`,
-      )
-      .all(...orderIds) as Record<string, unknown>[];
-    for (const e of evRows) {
-      const oid = String(e.order_id);
-      const list = eventsByOrder.get(oid) ?? [];
-      list.push({
-        id: String(e.id),
-        orderId: oid,
-        actorUserId: e.actor_user_id ? String(e.actor_user_id) : null,
-        actorName: e.actor_name ? String(e.actor_name) : "系统",
-        actorRole: e.actor_role ? String(e.actor_role) : "production",
-        fromStage: e.from_stage ? String(e.from_stage) : null,
-        toStage: isFactoryOrderStage(e.to_stage) ? e.to_stage : "confirmed",
-        note: e.note ? String(e.note) : "",
-        ...(typeof e.photo_url === "string" && e.photo_url ? { photoUrl: e.photo_url } : {}),
-        createdAt: String(e.created_at),
-      });
-      eventsByOrder.set(oid, list);
+    if (eventLimit !== undefined) {
+      const evRows = conn
+        .prepare(
+          `SELECT id, order_id, actor_user_id, actor_name, actor_role, from_stage, to_stage, note, photo_url, created_at, total_cnt
+           FROM (
+             SELECT id, order_id, actor_user_id, actor_name, actor_role, from_stage, to_stage, note, photo_url, created_at,
+                    ROW_NUMBER() OVER (PARTITION BY order_id ORDER BY created_at DESC) AS rn,
+                    COUNT(*) OVER (PARTITION BY order_id) AS total_cnt
+             FROM factory_order_events
+             WHERE order_id IN (${placeholders})
+           )
+           WHERE rn <= ?
+           ORDER BY created_at DESC`,
+        )
+        .all(...orderIds, eventLimit) as Record<string, unknown>[];
+      for (const e of evRows) {
+        const oid = String(e.order_id);
+        const list = eventsByOrder.get(oid) ?? [];
+        list.push(mapEventRow(e));
+        eventsByOrder.set(oid, list);
+        if (!totalEventsByOrder.has(oid)) totalEventsByOrder.set(oid, Number(e.total_cnt ?? list.length));
+      }
+    } else {
+      const evRows = conn
+        .prepare(
+          `SELECT id, order_id, actor_user_id, actor_name, actor_role, from_stage, to_stage, note, photo_url, created_at
+           FROM factory_order_events
+           WHERE order_id IN (${placeholders})
+           ORDER BY created_at DESC`,
+        )
+        .all(...orderIds) as Record<string, unknown>[];
+      for (const e of evRows) {
+        const oid = String(e.order_id);
+        const list = eventsByOrder.get(oid) ?? [];
+        list.push(mapEventRow(e));
+        eventsByOrder.set(oid, list);
+      }
     }
   }
 
   return rows.map((r) => {
-    const cutlistSummary = parseCutlistSummary(r.cutlist_summary);
-    const destinationCountry = String(r.destination_country);
-    return {
-      id: String(r.id),
-      factoryId: String(r.factory_id),
-      rfqNo: r.rfq_no ? String(r.rfq_no) : null,
-      groupId: r.group_id ? String(r.group_id) : null,
-      title: String(r.title),
-      destinationCountry,
-      itemCount: Number(r.item_count),
-      amountCny: r.amount_cny !== null && r.amount_cny !== undefined ? Number(r.amount_cny) : null,
-      stage: isFactoryOrderStage(r.stage) ? r.stage : "confirmed",
-      etaDays: r.eta_days !== null && r.eta_days !== undefined ? Number(r.eta_days) : null,
-      cutlistSummary,
-      craftContext: deriveOrderCraftContext(cutlistSummary, destinationCountry),
-      updatedAt: String(r.updated_at),
-      createdAt: String(r.created_at),
-      events: eventsByOrder.get(String(r.id)) ?? [],
-    };
+    const oid = String(r.id);
+    const evs = eventsByOrder.get(oid) ?? [];
+    const totalEventsCount = eventLimit !== undefined ? (totalEventsByOrder.get(oid) ?? 0) : evs.length;
+    return mapFactoryOrderRow(r, evs, { includePanels, totalEventsCount });
   });
 }
 
+/** 单行精准查询某工厂名下的单笔排产订单（含完整 panels 与完整事件流水，零 PII / 零 design_id） */
 export function getFactoryOrderForTenant(factoryId: string, orderId: string): FactoryOrderPublic | null {
-  const orders = listFactoryOrders(factoryId);
-  return orders.find((o) => o.id === orderId) ?? null;
+  const conn = db();
+  const row = conn
+    .prepare(
+      `SELECT id, factory_id, rfq_no, group_id, title, destination_country, item_count, amount_cny, stage, eta_days, cutlist_summary, updated_at, created_at
+       FROM factory_orders
+       WHERE id = ? AND factory_id = ?`,
+    )
+    .get(orderId, factoryId) as Record<string, unknown> | undefined;
+  if (!row) return null;
+  const evRows = conn
+    .prepare(
+      `SELECT id, order_id, actor_user_id, actor_name, actor_role, from_stage, to_stage, note, photo_url, created_at
+       FROM factory_order_events
+       WHERE order_id = ?
+       ORDER BY created_at DESC`,
+    )
+    .all(orderId) as Record<string, unknown>[];
+  const events = evRows.map(mapEventRow);
+  return mapFactoryOrderRow(row, events, { includePanels: true, totalEventsCount: events.length });
+}
+
+/** 超轻量订单归属校验（仅 SELECT 1，供图片上传等不需解析板件 JSON 的接口使用） */
+export function assertFactoryOrderOwnership(factoryId: string, orderId: string): boolean {
+  const row = db()
+    .prepare("SELECT 1 FROM factory_orders WHERE id = ? AND factory_id = ? LIMIT 1")
+    .get(orderId, factoryId);
+  return Boolean(row);
 }
 
 const STAGE_TO_DESIGN_MILESTONE: Record<FactoryOrderStage, OrderStage> = {

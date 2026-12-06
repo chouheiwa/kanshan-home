@@ -1,15 +1,15 @@
 // GET /api/designs/[id]/factory-progress
 // 业主端实时读取关联佛山合作工厂的 6 阶段排产履约进度与车间审计流水（纯 GET，严格脱敏，支持 ?demo=1 只读模式）。
+import crypto from "node:crypto";
 import { db } from "@/lib/db";
 import {
-  ensureDemoFactoryAccounts,
+  ensureDemoFactoryAccountsOnce,
   FACTORY_ORDER_STAGES,
   isFactoryOrderStage,
   stageLabelForOrder,
   type CutlistSummary,
   type FactoryOrderStage,
 } from "@/lib/factoryAuth";
-import { loadDesign, loadHome } from "@/lib/home/store";
 import { assertDesignAccess } from "@/lib/session";
 
 export type HomeownerFactoryEvent = {
@@ -95,16 +95,25 @@ export async function GET(req: Request, ctx: { params: Promise<{ id: string }> }
   const denied = await assertDesignAccess(req, id, "read");
   if (denied) return denied;
 
-  const design = await loadDesign(id);
-  if (!design) {
+  ensureDemoFactoryAccountsOnce();
+  const conn = db();
+
+  // 轻量单查方案归属与示范屋标记（零大 JSON 解析）
+  const meta = conn
+    .prepare(
+      `SELECT d.id, d.home_id, h.is_demo
+       FROM designs d
+       LEFT JOIN homes h ON h.id = d.home_id
+       WHERE d.id = ?`,
+    )
+    .get(id) as { id?: string; home_id?: string | null; is_demo?: number | null } | undefined;
+  if (!meta?.id) {
     return Response.json({ error: "not found" }, { status: 404 });
   }
+  const homeId = meta.home_id ? String(meta.home_id) : null;
+  const isDemoHome = Number(meta.is_demo) === 1;
 
-  ensureDemoFactoryAccounts();
-  const conn = db();
-  const home = design.homeId ? await loadHome(design.homeId) : undefined;
-
-  // 1. 直接按 design_id 关联的佛山工厂排产单
+  // 1. 直接按 design_id 关联的佛山工厂排产单（命中 idx_factory_orders_design）
   let rows = conn
     .prepare(
       `SELECT fo.id, fo.rfq_no, fo.title, fo.destination_country, f.name AS factory_name, f.city AS factory_city,
@@ -116,12 +125,18 @@ export async function GET(req: Request, ctx: { params: Promise<{ id: string }> }
     )
     .all(id) as unknown as OrderRow[];
 
-  // 2. 若未直接关联，仅查询当前方案/房屋已显式加入（group_members）的拼单组排产单，严禁向非成员泄露同楼盘其他拼单
+  // 2. 若未直接关联，仅查询当前方案/房屋已显式加入（group_members）的拼单组排产单（UNION 分别命中 design_id / home_id 索引，零全表扫描）
   if (rows.length === 0) {
     const groupIds = new Set<string>();
     const memberRows = (
-      design.homeId
-        ? conn.prepare("SELECT group_id FROM group_members WHERE design_id = ? OR home_id = ?").all(id, design.homeId)
+      homeId
+        ? conn
+            .prepare(
+              `SELECT group_id FROM group_members WHERE design_id = ?
+               UNION
+               SELECT group_id FROM group_members WHERE home_id = ?`,
+            )
+            .all(id, homeId)
         : conn.prepare("SELECT group_id FROM group_members WHERE design_id = ?").all(id)
     ) as { group_id?: string }[];
     for (const r of memberRows) {
@@ -145,7 +160,7 @@ export async function GET(req: Request, ctx: { params: Promise<{ id: string }> }
   }
 
   // 3. 官方只读示范屋（?demo=1）回退展示佛山南海·木语整屋定制厂实时演示单，确保评委在示范屋开箱即可体验双边联动
-  if (rows.length === 0 && home?.isDemo) {
+  if (rows.length === 0 && isDemoHome) {
     rows = conn
       .prepare(
         `SELECT fo.id, fo.rfq_no, fo.title, fo.destination_country, f.name AS factory_name, f.city AS factory_city,
@@ -159,6 +174,32 @@ export async function GET(req: Request, ctx: { params: Promise<{ id: string }> }
   }
 
   const orderIds = rows.map((r) => String(r.id));
+
+  // 弱 ETag 校验：基于匹配订单水位 + 事件水位提前命中 304 Not Modified，跳过 cutlist JSON 解析与序列化
+  let evWatermark = "0:";
+  if (orderIds.length > 0) {
+    const placeholders = orderIds.map(() => "?").join(",");
+    const wm = conn
+      .prepare(
+        `SELECT COUNT(*) AS n, MAX(created_at) AS latest
+         FROM factory_order_events
+         WHERE order_id IN (${placeholders})`,
+      )
+      .get(...orderIds) as { n?: number; latest?: string | null } | undefined;
+    evWatermark = `${Number(wm?.n ?? 0)}:${wm?.latest ?? ""}`;
+  }
+  const etagInput = `${id}|${rows.map((r) => `${r.id}:${r.stage}:${r.updated_at}:${r.eta_days ?? ""}:${r.cutlist_summary ? r.cutlist_summary.length : 0}`).join(",")}|${evWatermark}`;
+  const etag = `W/"fp-${crypto.createHash("sha256").update(etagInput).digest("hex").slice(0, 16)}"`;
+  if (req.headers.get("if-none-match") === etag) {
+    return new Response(null, {
+      status: 304,
+      headers: {
+        ETag: etag,
+        "Cache-Control": "private, no-cache",
+      },
+    });
+  }
+
   const eventsByOrder = new Map<string, HomeownerFactoryEvent[]>();
 
   if (orderIds.length > 0) {
@@ -221,7 +262,8 @@ export async function GET(req: Request, ctx: { params: Promise<{ id: string }> }
     },
     {
       headers: {
-        "Cache-Control": "no-store",
+        ETag: etag,
+        "Cache-Control": "private, no-cache",
       },
     },
   );

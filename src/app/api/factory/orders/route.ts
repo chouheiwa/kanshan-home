@@ -19,7 +19,7 @@ import {
 } from "@/lib/home/cabinet";
 import { computeDesignCabinetMepSummary } from "@/lib/home/cabinet/mepBridge";
 import { findEstateFloorplan } from "@/lib/home/estateLibrary";
-import { loadAuthenticatedFactoryDesk } from "@/lib/home/factoryDesk";
+import { loadSingleFactoryGroup, loadSingleFactoryRfq } from "@/lib/home/factoryDesk";
 import { object } from "@/lib/home/importPlan";
 import { findVillaTemplate } from "@/lib/home/levels";
 import { PRESETS } from "@/lib/home/presets";
@@ -164,7 +164,6 @@ export async function POST(req: Request) {
   const groupId = typeof body.groupId === "string" ? body.groupId.trim() : "";
   const customNote = typeof body.note === "string" ? body.note.trim().slice(0, 260) : "";
 
-  const desk = await loadAuthenticatedFactoryDesk(auth.session.factory);
   const conn = db();
   const nowIso = new Date().toISOString();
 
@@ -172,7 +171,7 @@ export async function POST(req: Request) {
     if (!groupId) {
       return Response.json({ error: "缺少拼单编号 groupId。" }, { status: 400 });
     }
-    const group = desk.groups.find((g) => g.id === groupId);
+    const group = await loadSingleFactoryGroup(auth.session.factory, groupId);
     if (!group) {
       return Response.json({ error: "该同楼盘拼单不存在或不包含本厂款式。" }, { status: 404 });
     }
@@ -271,7 +270,7 @@ export async function POST(req: Request) {
   if (!rfqNo) {
     return Response.json({ error: "缺少询价单号 rfqNo。" }, { status: 400 });
   }
-  const rfq = desk.rfqs.find((r) => r.no === rfqNo);
+  const rfq = await loadSingleFactoryRfq(auth.session.factory, rfqNo);
   if (!rfq) {
     return Response.json({ error: "询价单不存在或不属于本工厂。" }, { status: 404 });
   }

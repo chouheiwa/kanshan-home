@@ -12,7 +12,44 @@ import {
   isFactoryOnlyUser,
   resolveAuthSession,
 } from "./auth";
-import { loadDesign, loadHome } from "./home/store";
+import { db } from "./db";
+
+const SAFE_ID_RE = /^[a-z0-9]{6,20}$/;
+
+function readHomeAccessMeta(homeId: string): { id: string; isDemo: boolean; userId: string | null } | null {
+  if (!SAFE_ID_RE.test(homeId)) return null;
+  const row = db()
+    .prepare("SELECT id, is_demo, user_id FROM homes WHERE id = ?")
+    .get(homeId) as { id?: string; is_demo?: number | null; user_id?: string | null } | undefined;
+  if (!row?.id) return null;
+  return {
+    id: String(row.id),
+    isDemo: Number(row.is_demo) === 1,
+    userId: row.user_id ? String(row.user_id) : null,
+  };
+}
+
+function readDesignAccessMeta(designId: string): { id: string; homeId: string | null; homeExists: boolean; isDemo: boolean; userId: string | null } | null {
+  if (!SAFE_ID_RE.test(designId)) return null;
+  const row = db()
+    .prepare(
+      `SELECT d.id, d.home_id, h.id AS home_exists, h.is_demo, h.user_id
+       FROM designs d
+       LEFT JOIN homes h ON h.id = d.home_id
+       WHERE d.id = ?`,
+    )
+    .get(designId) as
+    | { id?: string; home_id?: string | null; home_exists?: string | null; is_demo?: number | null; user_id?: string | null }
+    | undefined;
+  if (!row?.id) return null;
+  return {
+    id: String(row.id),
+    homeId: row.home_id ? String(row.home_id) : null,
+    homeExists: Boolean(row.home_exists),
+    isDemo: Number(row.is_demo) === 1,
+    userId: row.user_id ? String(row.user_id) : null,
+  };
+}
 
 export const SESSION_COOKIE = "kanshan_sid";
 const SID_RE = /^[a-f0-9]{24,48}$/;
@@ -83,7 +120,7 @@ export async function assertHomeAccess(req: Request, homeId: string, mode: "read
     }
   }
 
-  const home = await loadHome(homeId);
+  const home = readHomeAccessMeta(homeId);
   if (!home) return null;
   if (home.isDemo) {
     if (mode === "write") {
@@ -99,10 +136,10 @@ export async function assertHomeAccess(req: Request, homeId: string, mode: "read
   return Response.json({ error: "not found" }, { status: 404 });
 }
 
-/** 校验对指定方案的访问权限（通过反查所属房屋实现）。 */
+/** 校验对指定方案的访问权限（单次轻量 SQL 联查，零 JSON 解析）。 */
 export async function assertDesignAccess(req: Request, designId: string, mode: "read" | "write"): Promise<Response | null> {
+  const authUser = resolveAuthSession(req);
   if (mode === "write") {
-    const authUser = resolveAuthSession(req);
     if (!authUser) {
       return authRequiredResponse("请先登录后再执行此操作。");
     }
@@ -110,12 +147,22 @@ export async function assertDesignAccess(req: Request, designId: string, mode: "
       return factoryCannotAccessOwnerResponse("write_design");
     }
   }
-  const d = await loadDesign(designId);
-  if (!d) return null;
-  if (!d.homeId) {
+  const meta = readDesignAccessMeta(designId);
+  if (!meta) return null;
+  if (!meta.homeId) {
     return Response.json({ error: "not found" }, { status: 404 });
   }
-  return assertHomeAccess(req, d.homeId, mode);
+  if (!meta.homeExists) return null;
+  if (meta.isDemo) {
+    if (mode === "write") {
+      return Response.json({ error: "Demo home is read-only. Clone it to your workspace first." }, { status: 403 });
+    }
+    return null;
+  }
+  if (meta.userId && authUser && !isFactoryOnlyUser(authUser) && authUser.id === meta.userId) {
+    return null;
+  }
+  return Response.json({ error: "not found" }, { status: 404 });
 }
 
 /**
@@ -125,7 +172,7 @@ export async function assertDesignAccess(req: Request, designId: string, mode: "
  * - "missing"：已登录但房屋不存在或非本人私有 -> 展示 404 / missing 防止越权探测。
  */
 export async function classifyHomePageAccess(req: Request, homeId: string): Promise<"ok" | "missing" | "login_required"> {
-  const home = await loadHome(homeId);
+  const home = readHomeAccessMeta(homeId);
   if (home?.isDemo) return "ok";
 
   const authUser = resolveAuthSession(req);
@@ -136,7 +183,12 @@ export async function classifyHomePageAccess(req: Request, homeId: string): Prom
 }
 
 export async function classifyDesignPageAccess(req: Request, designId: string): Promise<"ok" | "missing" | "login_required"> {
-  const d = await loadDesign(designId);
-  if (!d || !d.homeId) return resolveAuthSession(req) ? "missing" : "login_required";
-  return classifyHomePageAccess(req, d.homeId);
+  const meta = readDesignAccessMeta(designId);
+  if (!meta || !meta.homeId || !meta.homeExists) return resolveAuthSession(req) ? "missing" : "login_required";
+  if (meta.isDemo) return "ok";
+  const authUser = resolveAuthSession(req);
+  if (!authUser) return "login_required";
+  if (isFactoryOnlyUser(authUser)) return "missing";
+  if (meta.userId && authUser.id === meta.userId) return "ok";
+  return "missing";
 }

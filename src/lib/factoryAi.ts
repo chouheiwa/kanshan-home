@@ -21,6 +21,9 @@ import { estimateUnifiedBoardSheets } from "./home/factoryCatalog";
 import type { FactoryGroup, InboxRfq } from "./home/factoryInbox";
 import { stripPiiForFactoryDraft } from "./home/zhihuDraft";
 
+/** AI 副驾所需最小工作台切片（兼容完整 AuthenticatedFactoryDeskPayload，避免无谓全量加载） */
+export type FactoryAiDeskSlice = Pick<AuthenticatedFactoryDeskPayload, "orders" | "rfqs" | "groups">;
+
 export type FactoryAiToolName =
   | "audit_overseas_order"
   | "calculate_tiered_quote"
@@ -819,7 +822,7 @@ export function runCalculateTieredQuote(params: {
  * Tool 3: optimize_batch_nesting (多单同色合单套料 & 装柜 / 国内货车配载优化)
  * ========================================================================== */
 export function runOptimizeBatchNesting(
-  desk: AuthenticatedFactoryDeskPayload,
+  desk: Pick<FactoryAiDeskSlice, "orders" | "rfqs">,
   options?: {
     focusOrder?: FactoryOrderPublic | null;
     focusRfq?: InboxRfq | null;
@@ -1226,7 +1229,7 @@ function formatDeterministicReply(result: FactoryAiToolResult): string {
  */
 export async function runFactoryAiCopilot(
   session: FactorySession,
-  desk: AuthenticatedFactoryDeskPayload,
+  desk: FactoryAiDeskSlice,
   req: FactoryAiCopilotRequest,
 ): Promise<FactoryAiCopilotResponse> {
   const detStart = Date.now();

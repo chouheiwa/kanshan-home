@@ -5,7 +5,7 @@ import FactoryPortal from "@/components/home/FactoryPortal";
 import { LangProvider } from "@/components/home/ui";
 import { AUTH_COOKIE, ensureDefaultAdmin, resolveAuthToken } from "@/lib/auth";
 import {
-  ensureDemoFactoryAccounts,
+  ensureDemoFactoryAccountsOnce,
   listFactoryMembers,
   resolveFactorySessionFromUser,
 } from "@/lib/factoryAuth";
@@ -24,7 +24,7 @@ export default async function FactoryPortalPage({
   searchParams?: Promise<{ lang?: string }>;
 }) {
   ensureDefaultAdmin();
-  ensureDemoFactoryAccounts();
+  ensureDemoFactoryAccountsOnce();
   const sp = searchParams ? await searchParams : undefined;
   const initialLang = await resolveServerLang(sp?.lang, "zh-Hans");
   const cookieStore = await cookies();
@@ -45,7 +45,10 @@ export default async function FactoryPortalPage({
     );
   }
 
-  const desk = await loadAuthenticatedFactoryDesk(session.factory);
+  const desk = await loadAuthenticatedFactoryDesk(session.factory, undefined, {
+    includePanels: false,
+    eventLimit: 3,
+  });
   const members = session.permissions.canManageMembers ? listFactoryMembers(session.factory.id) : [];
 
   return (
