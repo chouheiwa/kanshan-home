@@ -11,6 +11,7 @@ import {
   type MepVerticalRiser,
 } from "../mep/crossings";
 import { resolveMepOrigins, type ResolvedOrigin } from "../mep/origins";
+import { MEP_WALL_BOX_SPECS, clampWallBoxElevation, findBestWallSpotAcrossRooms } from "../mep/wallSpans";
 import { resolveMepStandard, type MepRegionalStandard, type MepSocketTopology } from "../mep/standards";
 import { computeWifiCoverage, type WifiCoverageResult } from "../mep/wifiHeatmap";
 import type { CatalogItem, ElectricSettings, Floorplan, I18n, MepRegionCode, Placement, UtilityPoint } from "../types";
@@ -143,16 +144,35 @@ function snapMarkedPoint(
 ): ElecPoint | undefined {
   let room = fp.rooms.find((r) => pointInPolygon(marked, r.polygon));
   let wall = room && [...(idx.byRoom.get(room.id) ?? [])].sort((a, b) => toSegment(a, marked) - toSegment(b, marked))[0];
-  if ((!room || !wall) && marked.kind === "ac_outdoor") {
+  if (!room || !wall) {
     const allWalls = [...idx.byRoom.values()].flat().sort((a, b) => toSegment(a, marked) - toSegment(b, marked));
-    wall = allWalls[0];
-    room = wall ? fp.rooms.find((r) => r.id === wall!.roomId) : undefined;
+    const nearest = allWalls[0];
+    if (nearest && (marked.kind === "ac_outdoor" || toSegment(nearest, marked) <= 0.25)) {
+      wall = nearest;
+      room = fp.rooms.find((r) => r.id === nearest.roomId);
+    }
   }
   if (!room || !wall) return undefined;
-  const at = Math.max(0.15, Math.min(wall.len - 0.15, project(wall, marked).s));
+  const spec =
+    marked.kind === "panel"
+      ? MEP_WALL_BOX_SPECS.panel
+      : marked.kind === "network"
+        ? MEP_WALL_BOX_SPECS.network
+        : MEP_WALL_BOX_SPECS.ac_outdoor;
+  const safeH = clampWallBoxElevation(h, spec.heightM);
+  const otherRooms = fp.rooms.filter((r) => r.id !== room!.id && r.kind !== "void" && r.kind !== "courtyard");
+  const spot = findBestWallSpotAcrossRooms(fp, idx, [room, ...otherRooms], spec, {
+    y: safeH,
+    preferredWall: wall,
+    preferredS: project(wall, marked).s,
+    nearPt: marked,
+    preferExteriorWalls: marked.kind === "ac_outdoor",
+  });
+  const hostWall = spot?.wall ?? wall;
+  const at = spot ? spot.s : Math.max(0.15, Math.min(wall.len - 0.15, project(wall, marked).s));
   return {
-    id, device, cls, roomId: room.id, mount: "wall", wall: wall.index, s: at, h, loadW: 0,
-    at: { x: wall.a.x + wall.u.x * at, z: wall.a.z + wall.u.z * at },
+    id, device, cls, roomId: hostWall.roomId, mount: "wall", wall: hostWall.index, s: Math.round(at * 1000) / 1000, h: safeH, loadW: 0,
+    at: { x: Math.round((hostWall.a.x + hostWall.u.x * at) * 1000) / 1000, z: Math.round((hostWall.a.z + hostWall.u.z * at) * 1000) / 1000 },
     reason,
   };
 }
@@ -191,18 +211,11 @@ export function electricalPlan(input: PlanInput): ElectricalPlan {
   const s = resolveElectric(effectiveSettingsInput, fp, effectiveRegionCode ?? market, totalLevels);
   const voltage = standard.nominalVoltageV;
   const idx = wallIndex(fp);
-  const { points: autoPoints, skipped, shower } = electricPoints(fp, placements, lookup, s, idx, input.petHome ?? undefined);
-  const hiddenSet = new Set(s.hiddenAutoPointIds);
-  const hiddenAutoPoints = autoPoints.filter((p) => hiddenSet.has(p.id));
-  const points = applyElectricPointOverrides(fp, idx, autoPoints, s);
   const issues: ElecIssue[] = [];
   const roomById = new Map(fp.rooms.map((r) => [r.id, r]));
   const roomName = (id: string) => roomById.get(id)?.name ?? tr(id, id, id, id);
 
-  // 0. 强弱电墙面竖槽 >= 300mm 自动错位避让
-  enforceStrongWeakWallClearance(fp, idx, points, 0.3);
-
-  // 1. 起点解析：优先保留用户标注，缺省自动从户型几何智能推断
+  // 1. 起点解析：优先保留用户标注，缺省自动从户型几何智能推断（先定位强/弱电箱，再让墙面开关插座避让电箱包围盒）
   const resolved = resolveMepOrigins(fp, input.utilityPoints, levels, { shelterRoomId: s.shelterRoomId });
   const markedPanel = input.utilityPoints?.find((p) => p.kind === "panel");
   const markedNetwork = input.utilityPoints?.find((p) => p.kind === "network");
@@ -231,6 +244,18 @@ export function electricalPlan(input: PlanInput): ElectricalPlan {
       .map((pt, i) => snapMarkedPoint(fp, idx, pt, `ac-out-${i + 1}`, "ac_outdoor", "ac", 2.2, tr(`Outdoor AC unit #${i + 1} (marked by you)`, `空调外机 #${i + 1}（你标的位置）`, `冷氣室外機 #${i + 1}（你標嘅位置）`, `エアコン室外機 #${i + 1}（指定位置）`)))
       .filter((x): x is ElecPoint => !!x);
   }
+
+  const reservedWallBoxes = [
+    ...(panel ? [{ roomId: panel.roomId, wallIndex: panel.wall, s: panel.s, h: panel.h, widthM: MEP_WALL_BOX_SPECS.panel.widthM, heightM: MEP_WALL_BOX_SPECS.panel.heightM }] : []),
+    ...(networkBox ? [{ roomId: networkBox.roomId, wallIndex: networkBox.wall, s: networkBox.s, h: networkBox.h, widthM: MEP_WALL_BOX_SPECS.network.widthM, heightM: MEP_WALL_BOX_SPECS.network.heightM }] : []),
+  ];
+  const { points: autoPoints, skipped, shower } = electricPoints(fp, placements, lookup, s, idx, input.petHome ?? undefined, reservedWallBoxes);
+  const hiddenSet = new Set(s.hiddenAutoPointIds);
+  const hiddenAutoPoints = autoPoints.filter((p) => hiddenSet.has(p.id));
+  const points = applyElectricPointOverrides(fp, idx, autoPoints, s);
+
+  // 0. 强弱电墙面竖槽 >= 300mm 自动错位避让
+  enforceStrongWeakWallClearance(fp, idx, points, 0.3);
 
   const originsInferred = inferredOrigins.length > 0;
   if (originsInferred) {

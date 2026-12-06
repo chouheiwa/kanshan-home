@@ -4,31 +4,29 @@
 import { runTool } from "@/lib/agent/tools";
 import { buildDemoAirQualitySettings } from "@/lib/home/airQuality";
 import { SAMPLE_ESTATES, estateProject, suggestedMoveIn } from "@/lib/home/estates";
-import { roomInterior } from "@/lib/home/geometry";
+import { wallAt, wallIndex } from "@/lib/home/electric/walls";
+import { resolveMepOrigins, type ResolvedOrigin } from "@/lib/home/mep/origins";
 import { PRESETS } from "@/lib/home/presets";
 import { createHome, homeDesigns, listHomes, saveDesign } from "@/lib/home/store";
 import { homeSummary, type HomeSummary } from "@/lib/home/summary";
 import type { ElectricSettings, Floorplan, UtilityPoint } from "@/lib/home/types";
 
 function buildDemoMepOrigins(fp: Floorplan): UtilityPoint[] {
-  const living = fp.rooms.find((r) => r.kind === "living") ?? fp.rooms[0];
-  const kitchen = fp.rooms.find((r) => r.kind === "kitchen") ?? fp.rooms[0];
-  const baths = fp.rooms.filter((r) => r.kind === "bathroom");
-  const livC = roomInterior(living.polygon);
-  const kitC = roomInterior(kitchen.polygon);
-  const livMinX = Math.min(...living.polygon.map((p) => p.x));
-  const livMaxZ = Math.max(...living.polygon.map((p) => p.z));
-  const kitMaxX = Math.max(...kitchen.polygon.map((p) => p.x));
+  const idx = wallIndex(fp);
+  const resolved = resolveMepOrigins(fp);
+  const toPoint = (o: ResolvedOrigin): UtilityPoint => {
+    const w = wallAt(idx, o.roomId, o.wallIndex);
+    // Offset slightly inward along the host wall normal so pointInPolygon unambiguously matches the host room
+    const x = w ? o.x + w.n.x * 0.12 : o.x;
+    const z = w ? o.z + w.n.z * 0.12 : o.z;
+    return { kind: o.kind, x: Math.round(x * 1000) / 1000, z: Math.round(z * 1000) / 1000 };
+  };
   return [
-    { kind: "panel", x: Math.round((livMinX + 0.35) * 100) / 100, z: Math.round((livMaxZ - 0.35) * 100) / 100 },
-    { kind: "network", x: Math.round((livC.x - 0.3) * 100) / 100, z: Math.round((livMaxZ - 0.35) * 100) / 100 },
-    { kind: "supply", x: Math.round(kitC.x * 100) / 100, z: Math.round(kitC.z * 100) / 100 },
-    { kind: "stack", x: Math.round((kitMaxX - 0.25) * 100) / 100, z: Math.round(kitC.z * 100) / 100 },
-    ...baths.map((b) => {
-      const bc = roomInterior(b.polygon);
-      return { kind: "stack" as const, x: Math.round(bc.x * 100) / 100, z: Math.round(bc.z * 100) / 100 };
-    }),
-    { kind: "ac_outdoor", x: Math.round((kitMaxX - 0.2) * 100) / 100, z: Math.round((kitC.z - 0.3) * 100) / 100 },
+    ...(resolved.panel ? [toPoint(resolved.panel)] : []),
+    ...(resolved.network ? [toPoint(resolved.network)] : []),
+    ...(resolved.supply ? [toPoint(resolved.supply)] : []),
+    ...resolved.stacks.map(toPoint),
+    ...resolved.acOutdoors.map(toPoint),
   ];
 }
 

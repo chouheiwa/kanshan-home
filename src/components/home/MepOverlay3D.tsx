@@ -28,7 +28,8 @@ import type { ElecPoint } from "@/lib/home/electric/fixtures";
 import { CLASS_COLOUR, CLASS_LABEL, DEVICE_LABEL } from "@/lib/home/electric/labels";
 import type { Circuit, ElectricalPlan } from "@/lib/home/electric/plan";
 import type { P3 } from "@/lib/home/electric/routing";
-import { toSegment, wallAt, wallIndex } from "@/lib/home/electric/walls";
+import { project, toSegment, wallAt, wallIndex } from "@/lib/home/electric/walls";
+import { maxSafeBoxWidthAt } from "@/lib/home/mep/wallSpans";
 import type { HeatingPlan } from "@/lib/home/heating/types";
 import type { LevelsSettings, LevelViewMode } from "@/lib/home/levels/types";
 import type { MepFurnitureConflict } from "@/lib/home/mep/conflicts";
@@ -1223,6 +1224,7 @@ const Pz30DistributionBox = memo(function Pz30DistributionBox({
   plaqueFg,
   hasRingFinal,
   boxOpacity,
+  maxWidthM,
   onOver,
   onOut,
   onClick,
@@ -1237,6 +1239,7 @@ const Pz30DistributionBox = memo(function Pz30DistributionBox({
   plaqueFg: string;
   hasRingFinal: boolean;
   boxOpacity: number;
+  maxWidthM?: number;
   onOver: () => void;
   onOut: () => void;
   onClick: () => void;
@@ -1245,7 +1248,8 @@ const Pz30DistributionBox = memo(function Pz30DistributionBox({
   const strongCount = Math.max(8, Math.min(14, Math.max(1, circuitCount - lightingCount)));
   const topLightCount = Math.max(2, Math.min(4, lightingCount || 2));
   const mcbPerRow = Math.max(7, Math.min(11, Math.ceil((circuitCount + 2) / 2)));
-  const boxW = Math.max(0.42, Math.min(0.56, 0.14 + strongCount * 0.032));
+  const rawW = Math.max(0.42, Math.min(0.52, 0.14 + strongCount * 0.032));
+  const boxW = maxWidthM && maxWidthM > 0.24 ? Math.min(rawW, Math.max(0.32, maxWidthM)) : rawW;
   const fanSpan = boxW - 0.07;
 
   return (
@@ -1382,6 +1386,7 @@ const NetWeakCurrentBox = memo(function NetWeakCurrentBox({
   branchCount,
   plaqueText,
   boxOpacity,
+  maxWidthM,
   onOver,
   onOut,
   onClick,
@@ -1391,13 +1396,15 @@ const NetWeakCurrentBox = memo(function NetWeakCurrentBox({
   branchCount: number;
   plaqueText: string;
   boxOpacity: number;
+  maxWidthM?: number;
   onOver: () => void;
   onOut: () => void;
   onClick: () => void;
 }) {
   const transparent = boxOpacity < 0.99;
   const pipes = Math.max(3, Math.min(8, branchCount || 4));
-  const boxW = Math.max(0.32, Math.min(0.42, 0.14 + pipes * 0.036));
+  const rawW = Math.max(0.32, Math.min(0.42, 0.14 + pipes * 0.036));
+  const boxW = maxWidthM && maxWidthM > 0.22 ? Math.min(rawW, Math.max(0.28, maxWidthM)) : rawW;
   const fanSpan = boxW - 0.08;
   return (
     <group
@@ -1472,6 +1479,7 @@ const CopperUfhManifold = memo(function CopperUfhManifold({
   zh,
   boxOpacity,
   isHighlighted,
+  maxWidthM,
   onOver,
   onOut,
   onClick,
@@ -1484,14 +1492,17 @@ const CopperUfhManifold = memo(function CopperUfhManifold({
   zh: boolean;
   boxOpacity: number;
   isHighlighted: boolean;
+  maxWidthM?: number;
   onOver: () => void;
   onOut: () => void;
   onClick: () => void;
 }) {
   const transparent = boxOpacity < 0.99;
   const nPorts = Math.max(3, Math.min(10, ports || 4));
-  const barLen = Math.max(0.32, Math.min(0.62, 0.12 + nPorts * 0.052));
-  const boxW = barLen + 0.1;
+  const rawBarLen = Math.max(0.32, Math.min(0.56, 0.12 + nPorts * 0.052));
+  const rawBoxW = rawBarLen + 0.1;
+  const boxW = maxWidthM && maxWidthM > 0.28 ? Math.min(rawBoxW, Math.max(0.34, maxWidthM)) : rawBoxW;
+  const barLen = Math.max(0.24, boxW - 0.1);
 
   return (
     <group
@@ -1755,14 +1766,28 @@ type RenderRoute = {
   baseOpacity?: number;
 };
 
-function resolveWallRotY(fp: Floorplan | undefined, roomId: string, wallIdx: number | undefined, at: { x: number; z: number }): number {
-  if (!fp) return 0;
+function resolveWallMount(
+  fp: Floorplan | undefined,
+  roomId: string,
+  wallIdx: number | undefined,
+  at: { x: number; z: number },
+  y: number,
+  heightM: number,
+  avoidWindows = true,
+): { rotY: number; maxWidthM?: number } {
+  if (!fp) return { rotY: 0 };
   const idx = wallIndex(fp);
   const roomWalls = idx.byRoom.get(roomId) ?? [];
   const wall =
     (wallIdx !== undefined ? wallAt(idx, roomId, wallIdx) : undefined) ??
     [...roomWalls].sort((a, b) => toSegment(a, at) - toSegment(b, at))[0];
-  return wall ? Math.atan2(wall.n.x, wall.n.z) : 0;
+  if (!wall) return { rotY: 0 };
+  const s = project(wall, at).s;
+  const safeW = maxSafeBoxWidthAt(fp, wall, s, y, heightM, 0.04, avoidWindows);
+  return {
+    rotY: Math.atan2(wall.n.x, wall.n.z),
+    maxWidthM: safeW !== null && safeW > 0 ? safeW : undefined,
+  };
 }
 
 export const MepOverlay3D = memo(function MepOverlay3D({
@@ -2575,25 +2600,32 @@ export const MepOverlay3D = memo(function MepOverlay3D({
     return { fromY, toY, sleeveYs };
   }, [showMultiFloorRisers, levels, sortedLevels, viewMode, wallH]);
 
-  const panelRotY = useMemo(
+  const panelMount = useMemo(
     () =>
       electrical.panel
-        ? resolveWallRotY(floorplan, electrical.panel.roomId, electrical.panel.wall, electrical.panel.at)
-        : 0,
+        ? resolveWallMount(floorplan, electrical.panel.roomId, electrical.panel.wall, electrical.panel.at, electrical.panel.h, 0.34, true)
+        : { rotY: 0 },
     [floorplan, electrical.panel],
   );
-  const netRotY = useMemo(
+  const netMount = useMemo(
     () =>
       electrical.networkBox
-        ? resolveWallRotY(floorplan, electrical.networkBox.roomId, electrical.networkBox.wall, electrical.networkBox.at)
-        : 0,
+        ? resolveWallMount(floorplan, electrical.networkBox.roomId, electrical.networkBox.wall, electrical.networkBox.at, electrical.networkBox.h, 0.25, true)
+        : { rotY: 0 },
     [floorplan, electrical.networkBox],
   );
-  const ufhRotY = useMemo(
+  const supplyMount = useMemo(
+    () =>
+      plumbing.supply
+        ? resolveWallMount(floorplan, plumbing.supply.roomId, plumbing.supply.wall, plumbing.supply.at, plumbing.supply.h, 0.28, true)
+        : { rotY: 0 },
+    [floorplan, plumbing.supply],
+  );
+  const ufhMount = useMemo(
     () =>
       heating?.manifold
-        ? resolveWallRotY(floorplan, heating.manifold.roomId, heating.manifold.wallIndex, heating.manifold.at)
-        : 0,
+        ? resolveWallMount(floorplan, heating.manifold.roomId, heating.manifold.wallIndex, heating.manifold.at, 0.48, 0.34, true)
+        : { rotY: 0 },
     [floorplan, heating?.manifold],
   );
   const lightingCircuitCount = useMemo(
@@ -2911,7 +2943,8 @@ export const MepOverlay3D = memo(function MepOverlay3D({
           return (
             <Pz30DistributionBox
               pos={[electrical.panel.at.x, electrical.panel.h, electrical.panel.at.z]}
-              rotY={panelRotY}
+              rotY={panelMount.rotY}
+              maxWidthM={panelMount.maxWidthM}
               circuitCount={electrical.circuits.length}
               lightingCount={lightingCircuitCount}
               powerColor={powerSpec.color}
@@ -2941,7 +2974,8 @@ export const MepOverlay3D = memo(function MepOverlay3D({
           return (
             <NetWeakCurrentBox
               pos={[electrical.networkBox.at.x, electrical.networkBox.h, electrical.networkBox.at.z]}
-              rotY={netRotY}
+              rotY={netMount.rotY}
+              maxWidthM={netMount.maxWidthM}
               branchCount={dataStarCount}
               plaqueText={zh ? `NET 星型弱电箱 (${dataStarCount}管)` : `NET Star Box (${dataStarCount})`}
               boxOpacity={boxOpacity}
@@ -2975,6 +3009,7 @@ export const MepOverlay3D = memo(function MepOverlay3D({
           return (
             <group
               position={[plumbing.supply.at.x, plumbing.supply.h, plumbing.supply.at.z]}
+              rotation={[0, supplyMount.rotY, 0]}
               onPointerOver={(e) => { e.stopPropagation(); handleHoverNode(valveTip); }}
               onPointerOut={(e) => { e.stopPropagation(); handleHoverNode(null); }}
               onClick={(e) => { e.stopPropagation(); handleClickNode(valveTip); }}
@@ -3071,7 +3106,8 @@ export const MepOverlay3D = memo(function MepOverlay3D({
           return (
             <CopperUfhManifold
               pos={[heating.manifold.at.x, 0.48, heating.manifold.at.z]}
-              rotY={ufhRotY}
+              rotY={ufhMount.rotY}
+              maxWidthM={ufhMount.maxWidthM}
               ports={heating.totals.loopCount}
               heatedAreaM2={heating.totals.heatedAreaM2}
               pipeLengthM={heating.totals.pipeLengthM}

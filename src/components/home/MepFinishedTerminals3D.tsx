@@ -15,6 +15,14 @@ import type { ElectricalPlan } from "@/lib/home/electric/plan";
 import { toSegment, wallAt, wallIndex, type Wall } from "@/lib/home/electric/walls";
 import { buildWallOpenings, WALL_H } from "@/lib/home/geometry";
 import type { MepFurnitureConflict } from "@/lib/home/mep/conflicts";
+import {
+  MEP_WALL_BOX_SPECS,
+  clampWallBoxElevation,
+  findBestWallSpot,
+  findSpotOnWall,
+  isBoxContainedInSolidSpan,
+  type MepWallBoxSpec,
+} from "@/lib/home/mep/wallSpans";
 import type { PlumbFixture } from "@/lib/home/plumbing/fixtures";
 import type { PlumbingPlan } from "@/lib/home/plumbing/plan";
 import type { Floorplan, MepRegionCode, Pt } from "@/lib/home/types";
@@ -115,6 +123,57 @@ function resolveWallPlacement(
     rotY: Math.atan2(wall.n.x, wall.n.z),
     wall,
     s,
+  };
+}
+
+function clampPlacementToSolidWall(
+  fp: Floorplan,
+  pos: WallPlacement | null,
+  spec: MepWallBoxSpec,
+  wallH: number,
+  offset = PLATE_OFFSET,
+): WallPlacement | null {
+  if (!pos) return null;
+  const safeY = clampWallBoxElevation(pos.y, spec.heightM, wallH);
+  const check = isBoxContainedInSolidSpan(
+    fp,
+    pos.wall,
+    pos.s,
+    safeY,
+    spec.widthM,
+    spec.heightM,
+    spec.minMarginM,
+    spec.avoidWindowsAtAllHeights,
+  );
+  if (check.valid) {
+    return safeY === pos.y ? pos : { ...pos, y: safeY };
+  }
+  const spot =
+    findSpotOnWall(fp, pos.wall, {
+      widthM: spec.widthM,
+      heightM: spec.heightM,
+      y: safeY,
+      preferredS: pos.s,
+      marginM: spec.preferredMarginM,
+      avoidWindowsAtAllHeights: spec.avoidWindowsAtAllHeights,
+    }) ??
+    findSpotOnWall(fp, pos.wall, {
+      widthM: spec.widthM,
+      heightM: spec.heightM,
+      y: safeY,
+      preferredS: pos.s,
+      marginM: spec.minMarginM,
+      avoidWindowsAtAllHeights: spec.avoidWindowsAtAllHeights,
+    });
+  if (!spot) return { ...pos, y: safeY };
+  const distOut = WALL_HALF_T + offset;
+  return {
+    x: spot.wall.a.x + spot.wall.u.x * spot.s + spot.wall.n.x * distOut,
+    y: safeY,
+    z: spot.wall.a.z + spot.wall.u.z * spot.s + spot.wall.n.z * distOut,
+    rotY: Math.atan2(spot.wall.n.x, spot.wall.n.z),
+    wall: spot.wall,
+    s: spot.s,
   };
 }
 
@@ -467,8 +526,9 @@ export const MepFinishedTerminals3D = memo(function MepFinishedTerminals3D({
           x: (item.pt.at.x + pairedData.pt.at.x) / 2,
           z: (item.pt.at.z + pairedData.pt.at.z) / 2,
         };
-        const midPos =
+        const rawMidPos =
           resolveWallPlacement(wIdx, item.pt.roomId, item.pos.wall.index, midAt, item.pt.h) ?? item.pos;
+        const midPos = clampPlacementToSolidWall(floorplan, rawMidPos, MEP_WALL_BOX_SPECS.dual_media, wallH) ?? rawMidPos;
         plateList.push({
           id: `${item.pt.id}-dual`,
           pt: item.pt,
@@ -496,53 +556,83 @@ export const MepFinishedTerminals3D = memo(function MepFinishedTerminals3D({
         if (roomsWithThermo.has(roomId)) continue;
         const sw = plateList.find((p) => p.kind === "switch" && (p.pt.serves === roomId || p.pt.roomId === roomId));
         if (sw) {
-          const offsetS = sw.pos.s + 0.16 <= sw.pos.wall.len - 0.14 ? sw.pos.s + 0.16 : sw.pos.s - 0.16;
-          const at = {
-            x: sw.pos.wall.a.x + sw.pos.wall.u.x * offsetS,
-            z: sw.pos.wall.a.z + sw.pos.wall.u.z * offsetS,
-          };
-          const pos = resolveWallPlacement(wIdx, sw.pt.roomId, sw.pos.wall.index, at, 1.4);
-          if (pos) {
-            plateList.push({
-              id: `thermo-auto-${roomId}`,
-              pt: { ...sw.pt, id: `thermo-auto-${roomId}`, device: "thermostat", h: 1.4, at },
-              pos,
-              kind: "thermostat",
-              wetCover: false,
-              smartNeutral: false,
-            });
+          const prefS = sw.pos.s + 0.16 <= sw.pos.wall.len - 0.14 ? sw.pos.s + 0.16 : sw.pos.s - 0.16;
+          const thermoSpot = findSpotOnWall(floorplan, sw.pos.wall, {
+            widthM: MEP_WALL_BOX_SPECS.plate86.widthM,
+            heightM: MEP_WALL_BOX_SPECS.plate86.heightM,
+            y: 1.4,
+            preferredS: prefS,
+            marginM: MEP_WALL_BOX_SPECS.plate86.minMarginM,
+            avoid: [{ x: sw.pt.at.x, z: sw.pt.at.z, minGap: 0.12, roomId: sw.pos.wall.roomId, wallIndex: sw.pos.wall.index, s: sw.pos.s, widthM: 0.086, sameWallEdgeGapM: 0.04 }],
+          });
+          if (thermoSpot) {
+            const at = {
+              x: thermoSpot.wall.a.x + thermoSpot.wall.u.x * thermoSpot.s,
+              z: thermoSpot.wall.a.z + thermoSpot.wall.u.z * thermoSpot.s,
+            };
+            const pos = resolveWallPlacement(wIdx, sw.pt.roomId, thermoSpot.wall.index, at, 1.4);
+            if (pos) {
+              plateList.push({
+                id: `thermo-auto-${roomId}`,
+                pt: { ...sw.pt, id: `thermo-auto-${roomId}`, device: "thermostat", h: 1.4, at },
+                pos,
+                kind: "thermostat",
+                wetCover: false,
+                smartNeutral: false,
+              });
+            }
           }
         }
       }
     }
 
     const dbPos = electrical.panel
-      ? resolveWallPlacement(wIdx, electrical.panel.roomId, electrical.panel.wall, electrical.panel.at, electrical.panel.h, 0.004)
+      ? clampPlacementToSolidWall(
+          floorplan,
+          resolveWallPlacement(wIdx, electrical.panel.roomId, electrical.panel.wall, electrical.panel.at, electrical.panel.h, 0.004),
+          { ...MEP_WALL_BOX_SPECS.panel, widthM: 0.38, heightM: 0.28 },
+          wallH,
+          0.004,
+        )
       : null;
     const netPos = electrical.networkBox
-      ? resolveWallPlacement(wIdx, electrical.networkBox.roomId, electrical.networkBox.wall, electrical.networkBox.at, electrical.networkBox.h, 0.004)
+      ? clampPlacementToSolidWall(
+          floorplan,
+          resolveWallPlacement(wIdx, electrical.networkBox.roomId, electrical.networkBox.wall, electrical.networkBox.at, electrical.networkBox.h, 0.004),
+          { ...MEP_WALL_BOX_SPECS.network, widthM: 0.32, heightM: 0.24 },
+          wallH,
+          0.004,
+        )
       : null;
 
     // 2. Wall-mounted Split / Multi-Split AC Indoor Units (at h = 2.25m beside each device === "ac" point)
     const acUnits: SplitAcUnit[] = [];
     if (acType === "split" || acType === "multi") {
-      const unitH = Math.min(wallH - 0.24, 2.25);
+      const unitH = clampWallBoxElevation(Math.min(wallH - 0.24, 2.25), MEP_WALL_BOX_SPECS.split_ac.heightM, wallH, { ceilingClearM: 0.08 });
       for (const item of placed) {
         if (item.pt.device !== "ac") continue;
         const w = item.pos.wall;
-        // Place the 0.86m indoor unit cleanly beside the AC socket toward wall centre
+        // Place the 0.86m indoor unit cleanly beside the AC socket on a verified solid wall span
         const shiftDir = w.len / 2 >= item.pos.s ? 1 : -1;
         const desiredS = item.pos.s + shiftDir * 0.58;
-        const clampedS = Math.max(0.48, Math.min(w.len - 0.48, desiredS));
-        const cx = w.a.x + w.u.x * clampedS + w.n.x * (WALL_HALF_T + 0.105);
-        const cz = w.a.z + w.u.z * clampedS + w.n.z * (WALL_HALF_T + 0.105);
+        const roomWalls = wIdx.byRoom.get(item.pt.roomId) ?? [w];
+        const acSpot = findBestWallSpot(
+          floorplan,
+          [w, ...roomWalls.filter((rw) => rw !== w)],
+          MEP_WALL_BOX_SPECS.split_ac,
+          { y: unitH, preferredWall: w, preferredS: desiredS },
+        );
+        if (!acSpot) continue;
+        const hostW = acSpot.wall;
+        const cx = hostW.a.x + hostW.u.x * acSpot.s + hostW.n.x * (WALL_HALF_T + 0.105);
+        const cz = hostW.a.z + hostW.u.z * acSpot.s + hostW.n.z * (WALL_HALF_T + 0.105);
         acUnits.push({
           id: `ac-indoor-${item.pt.id}`,
           x: cx,
           y: unitH,
           z: cz,
-          rotY: Math.atan2(w.n.x, w.n.z),
-          wall: w,
+          rotY: Math.atan2(hostW.n.x, hostW.n.z),
+          wall: hostW,
         });
       }
     }
@@ -625,7 +715,7 @@ export const MepFinishedTerminals3D = memo(function MepFinishedTerminals3D({
       splitAcUnits: acUnits,
       trunkRuns: trunks,
     };
-  }, [electrical, wIdx, roomById, acType, wallH, isTrunking, effectiveH]);
+  }, [floorplan, electrical, wIdx, roomById, acType, wallH, isTrunking, effectiveH]);
 
   // 4. Plumbing finished hardware (water heater, gas heater, floor drains, washer taps, under-sink/vanity angle valves)
   const { waterHeaters, floorDrains, washerTaps, angleValves } = useMemo(() => {
@@ -648,9 +738,12 @@ export const MepFinishedTerminals3D = memo(function MepFinishedTerminals3D({
       if (!pos) continue;
 
       if (f.kind === "gas_heater" && heaterSetting === "gas") {
-        heaters.push({ id: f.id, pos, mode: "gas", zeroCold });
+        const clamped = clampPlacementToSolidWall(floorplan, pos, MEP_WALL_BOX_SPECS.gas_heater, wallH, 0.004) ?? pos;
+        heaters.push({ id: f.id, pos: clamped, mode: "gas", zeroCold });
       } else if (f.kind === "water_heater" && hasWaterHeater) {
-        heaters.push({ id: f.id, pos, mode: heaterSetting === "storage" ? "storage" : "instant" });
+        const whSpec = heaterSetting === "storage" ? MEP_WALL_BOX_SPECS.water_heater_storage : MEP_WALL_BOX_SPECS.water_heater_instant;
+        const clamped = clampPlacementToSolidWall(floorplan, pos, whSpec, wallH, 0.004) ?? pos;
+        heaters.push({ id: f.id, pos: clamped, mode: heaterSetting === "storage" ? "storage" : "instant" });
       } else if (f.kind === "washer") {
         washers.push({ id: f.id, pos });
       } else if (f.kind === "sink" || f.kind === "basin" || f.kind === "toilet" || f.kind === "water_manual" || f.kind === "robot_dock") {
@@ -662,13 +755,15 @@ export const MepFinishedTerminals3D = memo(function MepFinishedTerminals3D({
     if (hasWaterHeater && heaters.length === 0) {
       for (const pt of electrical.points) {
         if ((pt.device !== "water_heater" && pt.device !== "gas_valve") || pt.mount !== "wall") continue;
-        const pos = resolveWallPlacement(wIdx, pt.roomId, pt.wall, pt.at, pt.h, 0.004);
+        const rawPos = resolveWallPlacement(wIdx, pt.roomId, pt.wall, pt.at, pt.h, 0.004);
+        const whSpec = heaterSetting === "gas" ? MEP_WALL_BOX_SPECS.gas_heater : heaterSetting === "storage" ? MEP_WALL_BOX_SPECS.water_heater_storage : MEP_WALL_BOX_SPECS.water_heater_instant;
+        const pos = clampPlacementToSolidWall(floorplan, rawPos, whSpec, wallH, 0.004);
         if (pos) heaters.push({ id: pt.id, pos, mode: heaterSetting === "gas" ? "gas" : heaterSetting === "storage" ? "storage" : "instant", zeroCold });
       }
     }
 
     return { waterHeaters: heaters, floorDrains: drains, washerTaps: washers, angleValves: valves };
-  }, [plumbing.fixtures, electrical.points, electrical.settings.waterHeater, electrical.settings.zeroColdWater, wIdx]);
+  }, [floorplan, wallH, plumbing.fixtures, electrical.points, electrical.settings.waterHeater, electrical.settings.zeroColdWater, wIdx]);
 
   // 5. Ceiling hardware (bath exhaust fan, PoE AP disc, electric drying rack)
   const ceilingTerminals = useMemo(() => {

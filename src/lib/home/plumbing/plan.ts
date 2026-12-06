@@ -4,6 +4,7 @@ import { pointInPolygon } from "../layout";
 import type { LevelsSettings } from "../levels/types";
 import { buildMultiLevelRisers, type MepVerticalRiser } from "../mep/crossings";
 import { resolveMepOrigins, type ResolvedOrigin } from "../mep/origins";
+import { MEP_WALL_BOX_SPECS, clampWallBoxElevation, findBestWallSpotAcrossRooms } from "../mep/wallSpans";
 import { resolveMepStandard, type MepPlumbingTopology, type MepRegionalStandard } from "../mep/standards";
 import type { CatalogItem, ElectricSettings, Floorplan, I18n, MepRegionCode, Placement, Room, UtilityPoint } from "../types";
 import { tr } from "../electric/labels";
@@ -100,15 +101,32 @@ export const COLD_WATER_DROP_M = 0.34;
 const WET_KINDS = new Set<Room["kind"]>(["bathroom", "kitchen", "balcony", "laundry"]);
 
 function snapOrigin(fp: Floorplan, idx: ReturnType<typeof wallIndex>, pt: UtilityPoint, id: string, h: number, systems: PlumbSystem[], reason: I18n): PlumbFixture | null {
-  const room = fp.rooms.find((r) => pointInPolygon(pt, r.polygon));
+  let room = fp.rooms.find((r) => pointInPolygon(pt, r.polygon));
+  let wall = room && [...(idx.byRoom.get(room.id) ?? [])].sort((a, b) => toSegment(a, pt) - toSegment(b, pt))[0];
+  if (!room || !wall) {
+    const allWalls = [...idx.byRoom.values()].flat().sort((a, b) => toSegment(a, pt) - toSegment(b, pt));
+    const nearest = allWalls[0];
+    if (nearest && toSegment(nearest, pt) <= 0.25) {
+      wall = nearest;
+      room = fp.rooms.find((r) => r.id === nearest.roomId);
+    }
+  }
   if (!room) return null;
-  const walls = idx.byRoom.get(room.id) ?? [];
-  const wall = [...walls].sort((a, b) => toSegment(a, pt) - toSegment(b, pt))[0];
   if (!wall) return { id, kind: pt.kind as "supply" | "stack", roomId: room.id, at: { x: pt.x, z: pt.z }, h, mount: "floor", systems, reason };
-  const s = Math.max(0.15, Math.min(wall.len - 0.15, project(wall, pt).s));
+  const spec = pt.kind === "stack" ? MEP_WALL_BOX_SPECS.stack : MEP_WALL_BOX_SPECS.supply;
+  const safeH = pt.kind === "stack" ? h : clampWallBoxElevation(h, spec.heightM);
+  const otherRooms = fp.rooms.filter((r) => r.id !== room!.id && r.kind !== "void" && r.kind !== "courtyard");
+  const spot = findBestWallSpotAcrossRooms(fp, idx, [room, ...otherRooms], spec, {
+    y: pt.kind === "stack" ? spec.heightM / 2 : safeH,
+    preferredWall: wall,
+    preferredS: project(wall, pt).s,
+    nearPt: pt,
+  });
+  const hostWall = spot?.wall ?? wall;
+  const s = spot ? spot.s : Math.max(0.15, Math.min(wall.len - 0.15, project(wall, pt).s));
   return {
-    id, kind: pt.kind as "supply" | "stack", roomId: room.id, mount: "wall", wall: wall.index, s: Math.round(s * 1000) / 1000, h,
-    at: { x: Math.round((wall.a.x + wall.u.x * s) * 1000) / 1000, z: Math.round((wall.a.z + wall.u.z * s) * 1000) / 1000 },
+    id, kind: pt.kind as "supply" | "stack", roomId: hostWall.roomId, mount: "wall", wall: hostWall.index, s: Math.round(s * 1000) / 1000, h: safeH,
+    at: { x: Math.round((hostWall.a.x + hostWall.u.x * s) * 1000) / 1000, z: Math.round((hostWall.a.z + hostWall.u.z * s) * 1000) / 1000 },
     systems, reason,
   };
 }
