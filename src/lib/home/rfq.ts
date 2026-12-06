@@ -223,7 +223,20 @@ export function designTag(designId: string): string {
 /** 询价单号：方案摘要 + 工厂序号（按工厂第一次出现的顺序） */
 export const rfqNo = (designId: string, i: number) => `RFQ-${designTag(designId)}-${String(i).padStart(2, "0")}`;
 
-export function buildRfqs(d: Design, opts: { replyUrl?: (no: string) => string | null | undefined } = {}): Rfq[] {
+export type BuildRfqsCacheOut = {
+  cabinetBomSheets?: number;
+  cabinetMepSummary?: ReturnType<typeof computeDesignCabinetMepSummary>;
+};
+
+export type BuildRfqsOptions = {
+  replyUrl?: (no: string) => string | null | undefined;
+  /** 仅构建指定目标工厂集合的询价单（未命中定制柜/建材厂时跳过重型 BOM/MEP/建材计算，保持序号严格一致） */
+  targetFactories?: ReadonlySet<string>;
+  /** 回传单次计算的中间结果，避免 factoryInbox 二次重算 MEP / BOM */
+  outCache?: BuildRfqsCacheOut;
+};
+
+export function buildRfqs(d: Design, opts: BuildRfqsOptions = {}): Rfq[] {
   const m = findMarket(d.market)!;
   const isMultiLevel = Boolean(d.levels?.enabled && d.levels.levels.length > 1);
   const baseFp = resolveRfqFloorplan(d);
@@ -461,14 +474,21 @@ export function buildRfqs(d: Design, opts: { replyUrl?: (no: string) => string |
   });
   // Stage 3: Append custom cabinet factory RFQ when design has configured cabinets
   let nextIdx = i + 1;
-  const cabRfq = buildCabinetRfq(d, nextIdx, opts);
-  if (cabRfq) {
-    out.push(cabRfq);
+  const hasCabinets = Boolean(d.cabinets?.items?.length);
+  const wantCabinet = !opts.targetFactories || opts.targetFactories.has(CABINET_FACTORY_NAME);
+  if (hasCabinets) {
+    if (wantCabinet) {
+      const cabRfq = buildCabinetRfq(d, nextIdx, opts);
+      if (cabRfq) out.push(cabRfq);
+    }
     nextIdx++;
   }
   // P1-6: Append Foshan direct material RFQ when surfaceFinishes / tiling / openings are configured
-  const matRfq = buildMaterialRfq(d, nextIdx, opts);
-  if (matRfq) out.push(matRfq);
+  const wantMaterial = !opts.targetFactories || opts.targetFactories.has(MATERIAL_FACTORY_NAME);
+  if (wantMaterial) {
+    const matRfq = buildMaterialRfq(d, nextIdx, opts);
+    if (matRfq) out.push(matRfq);
+  }
   return out;
 }
 
@@ -490,12 +510,13 @@ function cabinetMaterialTag(m: string): string {
   }
 }
 
-export function buildCabinetRfq(d: Design, index: number, opts: { replyUrl?: (no: string) => string | null | undefined } = {}): Rfq | null {
+export function buildCabinetRfq(d: Design, index: number, opts: BuildRfqsOptions = {}): Rfq | null {
   if (!d.cabinets?.items?.length) return null;
   const m = findMarket(d.market)!;
   const isMultiLevel = Boolean(d.levels?.enabled && d.levels.levels.length > 1);
   const baseFp = resolveRfqFloorplan(d);
   const bom = buildCabinetBom(d.cabinets, d.market);
+  if (opts.outCache) opts.outCache.cabinetBomSheets = bom.totalSheets;
   const no = rfqNo(d.id, index);
   const city = "佛山顺德";
   const lead = 25;
@@ -511,6 +532,7 @@ export function buildCabinetRfq(d: Design, index: number, opts: { replyUrl?: (no
     : bom.decompositions;
 
   const mepSummary = computeDesignCabinetMepSummary(d);
+  if (opts.outCache) opts.outCache.cabinetMepSummary = mepSummary;
   let hasLedCabinet = false;
 
   const hasEmbeddedCatLitter = Boolean(

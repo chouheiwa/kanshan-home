@@ -355,45 +355,48 @@ export function packCncSheets(
   return computed.map((s, idx) => ({ sheetIndex: idx + 1, ...s }));
 }
 
-/** 生成确定性 SVG 条码图形（仅由脱敏订单号/箱唛编码驱动，零外部库） */
+/** 生成确定性 SVG 条码图形（单 <path> 合并，仅 1 个 SVG 节点，消除大单 DOM/SVG 爆炸） */
 function DeterministicBarcode({ code }: { code: string }) {
-  const bars: { x: number; w: number }[] = [];
-  let x = 2;
-  for (let i = 0; i < Math.max(22, code.length * 2); i++) {
-    const ch = code.charCodeAt(i % code.length);
-    const w = ((ch + i * 7) % 3) + 1;
-    const gap = ((ch + i * 3) % 2) + 1;
-    if (x + w < 156) {
-      bars.push({ x, w });
-      x += w + gap;
+  const pathD = useMemo(() => {
+    const segs: string[] = [];
+    let x = 2;
+    const len = Math.max(22, code.length * 2);
+    for (let i = 0; i < len; i++) {
+      const ch = code.charCodeAt(i % code.length);
+      const w = ((ch + i * 7) % 3) + 1;
+      const gap = ((ch + i * 3) % 2) + 1;
+      if (x + w < 156) {
+        segs.push(`M${x} 3h${w}v26h-${w}Z`);
+        x += w + gap;
+      }
     }
-  }
+    return segs.join("");
+  }, [code]);
   return (
-    <svg viewBox="0 0 160 36" className="fp2-barcode-svg" aria-hidden="true">
-      <rect x="0" y="0" width="160" height="36" fill="#FFFFFF" />
-      {bars.map((b, i) => (
-        <rect key={i} x={b.x} y="3" width={b.w} height="26" fill="#0F172A" />
-      ))}
+    <svg viewBox="0 0 160 36" className="fp2-barcode-svg" style={{ background: "#FFFFFF" }} aria-hidden="true">
+      <path d={pathD} fill="#0F172A" />
     </svg>
   );
 }
 
-/** 确定性微缩 2D-QR 矩阵图案（用于外箱贴纸预览） */
+/** 确定性微缩 2D-QR 矩阵图案（单 <path> 合并，仅 1 个 SVG 节点，替代 ~50 个 <rect>） */
 function DeterministicMatrix({ seed }: { seed: string }) {
-  const cells: { r: number; c: number }[] = [];
-  for (let r = 0; r < 9; r++) {
-    for (let c = 0; c < 9; c++) {
-      const corner = (r < 3 && c < 3) || (r < 3 && c > 5) || (r > 5 && c < 3);
-      const hash = (seed.charCodeAt((r * 9 + c) % seed.length) + r * 13 + c * 29) % 5;
-      if (corner || hash < 2) cells.push({ r, c });
+  const pathD = useMemo(() => {
+    const segs: string[] = [];
+    for (let r = 0; r < 9; r++) {
+      for (let c = 0; c < 9; c++) {
+        const corner = (r < 3 && c < 3) || (r < 3 && c > 5) || (r > 5 && c < 3);
+        const hash = (seed.charCodeAt((r * 9 + c) % seed.length) + r * 13 + c * 29) % 5;
+        if (corner || hash < 2) {
+          segs.push(`M${c * 9 + 4} ${r * 9 + 4}h7.5v7.5h-7.5Z`);
+        }
+      }
     }
-  }
+    return segs.join("");
+  }, [seed]);
   return (
-    <svg viewBox="0 0 90 90" className="fp2-qr-svg" aria-hidden="true">
-      <rect x="0" y="0" width="90" height="90" fill="#FFFFFF" rx="4" />
-      {cells.map((cell, i) => (
-        <rect key={i} x={cell.c * 9 + 4} y={cell.r * 9 + 4} width="7.5" height="7.5" rx="1" fill="#0F172A" />
-      ))}
+    <svg viewBox="0 0 90 90" className="fp2-qr-svg" style={{ background: "#FFFFFF" }} aria-hidden="true">
+      <path d={pathD} fill="#0F172A" />
     </svg>
   );
 }
@@ -409,9 +412,12 @@ export function FactoryNestingViewer({
   factoryCity: string;
   stageLabel: string;
 }) {
+  const panels = order.cutlistSummary.panels;
+  const panelCountKey = panels?.length ?? 0;
+  const panelsRef = useMemo(() => panels, [order.id, order.updatedAt, panelCountKey]); // eslint-disable-line react-hooks/exhaustive-deps
   const sheets = useMemo(
-    () => packCncSheets(order.cutlistSummary.panels),
-    [order.cutlistSummary.panels],
+    () => packCncSheets(panelsRef),
+    [panelsRef],
   );
   const [sheetIdx, setSheetIdx] = useState(0);
   const safeSheetIdx = Math.min(sheetIdx, Math.max(0, sheets.length - 1));
@@ -421,7 +427,9 @@ export function FactoryNestingViewer({
   const [labelModalOpen, setLabelModalOpen] = useState(false);
   const [labelPage, setLabelPage] = useState(1);
   const [showAllLabels, setShowAllLabels] = useState(false);
+  const [expandedLabelCap, setExpandedLabelCap] = useState(24);
   const LABELS_PER_PAGE = 6;
+  const EXPAND_BATCH_SIZE = 24;
 
   const selectedPanel =
     currentSheet?.panels.find((p) => p.uid === selectedUid) ??
@@ -491,8 +499,9 @@ export function FactoryNestingViewer({
   const totalLabelPages = Math.max(1, Math.ceil(crateLabels.length / LABELS_PER_PAGE));
   const safeLabelPage = Math.min(labelPage, totalLabelPages);
   const visibleCrateLabels = showAllLabels
-    ? crateLabels
+    ? crateLabels.slice(0, expandedLabelCap)
     : crateLabels.slice((safeLabelPage - 1) * LABELS_PER_PAGE, safeLabelPage * LABELS_PER_PAGE);
+  const hasMoreExpandedLabels = showAllLabels && expandedLabelCap < crateLabels.length;
 
   if (!currentSheet) return null;
 
@@ -921,7 +930,15 @@ export function FactoryNestingViewer({
                 </p>
               </div>
               <div className="fp2-modal-actions">
-                <button type="button" className="fp2-btn primary" onClick={() => window.print()}>
+                <button
+                  type="button"
+                  className="fp2-btn primary"
+                  onClick={() => {
+                    setShowAllLabels(true);
+                    setExpandedLabelCap(crateLabels.length);
+                    window.requestAnimationFrame(() => window.print());
+                  }}
+                >
                   {isDomesticCn ? "🖨 立即打印工单 / 安装贴纸" : "🖨 立即打印工单 / 唛头"}
                 </button>
                 <button
@@ -997,7 +1014,12 @@ export function FactoryNestingViewer({
                       type="button"
                       className="fp2-btn secondary"
                       data-testid="toggle-all-crate-labels"
-                      onClick={() => setShowAllLabels((v) => !v)}
+                      onClick={() => {
+                        setShowAllLabels((v) => {
+                          if (!v) setExpandedLabelCap(EXPAND_BATCH_SIZE);
+                          return !v;
+                        });
+                      }}
                     >
                       {showAllLabels ? "收起分页" : `展开全部 ${crateLabels.length} 组`}
                     </button>
@@ -1051,6 +1073,25 @@ export function FactoryNestingViewer({
                   );
                 })}
               </div>
+              {hasMoreExpandedLabels && (
+                <div className="no-print" style={{ display: "flex", justifyContent: "center", gap: 8, marginTop: 12 }}>
+                  <button
+                    type="button"
+                    className="fp2-btn secondary"
+                    data-testid="load-more-crate-labels"
+                    onClick={() => setExpandedLabelCap((c) => Math.min(crateLabels.length, c + EXPAND_BATCH_SIZE))}
+                  >
+                    继续加载下一批（已显示 {visibleCrateLabels.length}/{crateLabels.length} 组）
+                  </button>
+                  <button
+                    type="button"
+                    className="fp2-btn ghost"
+                    onClick={() => setExpandedLabelCap(crateLabels.length)}
+                  >
+                    显示全部 {crateLabels.length} 组（打印全量）
+                  </button>
+                </div>
+              )}
             </div>
           </div>
         </div>

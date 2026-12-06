@@ -151,6 +151,17 @@ export const B2B_DICT = {
 
 export type B2bKey = keyof typeof B2B_DICT;
 
+export const FACTORY_REVIEW_TAG_LABELS: Record<
+  "onTime" | "goodPack" | "asDescribed" | "responsive" | "fairPrice",
+  Tri
+> = {
+  onTime: { "zh-Hans": "货期准", "zh-Hant": "貨期準", en: "On-time delivery" },
+  goodPack: { "zh-Hans": "包装好", "zh-Hant": "包裝好", en: "Good packaging" },
+  asDescribed: { "zh-Hans": "货对板", "zh-Hant": "貨對板", en: "As described" },
+  responsive: { "zh-Hans": "沟通顺畅", "zh-Hant": "溝通順暢", en: "Responsive" },
+  fairPrice: { "zh-Hans": "价格实在", "zh-Hant": "價格實在", en: "Fair price" },
+};
+
 export function b2bT(lang: Lang | B2bLang | undefined, key: B2bKey): string {
   return B2B_DICT[key][toB2bLang(lang)];
 }

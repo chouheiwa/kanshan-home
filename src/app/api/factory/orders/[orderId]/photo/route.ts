@@ -2,7 +2,7 @@
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
-import { getFactoryOrderForTenant, requireFactorySession } from "@/lib/factoryAuth";
+import { assertFactoryOrderOwnership, requireFactorySession } from "@/lib/factoryAuth";
 import { sitePhotosRootDir } from "@/lib/home/sitePhotosFs";
 import { LIMITS, clientKey, limited } from "@/lib/rateLimit";
 
@@ -37,8 +37,7 @@ export async function POST(req: Request, ctx: { params: Promise<{ orderId: strin
   if (!SAFE_ID_RE.test(orderId)) {
     return Response.json({ error: "无效的订单编号。" }, { status: 400 });
   }
-  const order = getFactoryOrderForTenant(auth.session.factory.id, orderId);
-  if (!order) {
+  if (!assertFactoryOrderOwnership(auth.session.factory.id, orderId)) {
     return Response.json({ error: "生产订单不存在或不属于本工厂。" }, { status: 404 });
   }
 

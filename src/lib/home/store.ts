@@ -189,6 +189,29 @@ export async function loadDesign(id: string): Promise<Design | null> {
   return readDesign(id)?.design ?? null;
 }
 
+/** 批量按 id 读取方案及其有效更新时间戳（取 design.updatedAt 与 home.updatedAt 最大值，供 inbox_cache 精准失效） */
+export async function loadDesignsWithStampByIds(ids: string[]): Promise<Map<string, { design: Design; stamp: number }>> {
+  const unique = [...new Set(ids.filter(safe))];
+  const out = new Map<string, { design: Design; stamp: number }>();
+  if (!unique.length) return out;
+  for (let i = 0; i < unique.length; i += SQL_BATCH) {
+    const chunk = unique.slice(i, i + SQL_BATCH);
+    const placeholders = chunk.map(() => "?").join(",");
+    const rows = db().prepare(`${SELECT_DESIGN} WHERE d.id IN (${placeholders})`).all(...chunk);
+    for (const r of rows) {
+      const loaded = assemble(r);
+      if (loaded) {
+        const stamp = Math.max(
+          loaded.design.updatedAt ?? loaded.design.createdAt ?? 0,
+          loaded.home?.updatedAt ?? loaded.home?.createdAt ?? 0,
+        );
+        out.set(loaded.design.id, { design: loaded.design, stamp });
+      }
+    }
+  }
+  return out;
+}
+
 /** 批量按 id 读取方案（单次 IN 查询，避免 N+1） */
 export async function loadDesignsByIds(ids: string[]): Promise<Map<string, Design>> {
   const unique = [...new Set(ids.filter(safe))];
@@ -839,10 +862,12 @@ export function rfqToken(designId: string, rfqNo: string, snapshot?: RfqSnapshot
   return String(db().prepare("SELECT token FROM rfq_tokens WHERE design_id = ? AND rfq_no = ?").get(designId, rfqNo)!.token);
 }
 
-/** 更新某张询价单 token 对应的规格快照（例如工厂按最新需求重新报价时同步） */
+/** 更新某张询价单 token 对应的规格快照（例如工厂按最新需求重新报价时同步），并同步失效物化缓存 */
 export function saveRfqSnapshot(token: string, snapshot: RfqSnapshot) {
   if (!/^[A-Za-z0-9_-]{16,64}$/.test(token)) return;
-  db().prepare("UPDATE rfq_tokens SET snapshot = ?, factory = ? WHERE token = ?").run(JSON.stringify(snapshot), snapshot.factory, token);
+  db()
+    .prepare("UPDATE rfq_tokens SET snapshot = ?, factory = ?, design_updated_at = NULL, inbox_cache = NULL WHERE token = ?")
+    .run(JSON.stringify(snapshot), snapshot.factory, token);
 }
 
 export function resolveRfqToken(token: string): { designId: string; rfqNo: string; snapshot?: RfqSnapshot } | null {

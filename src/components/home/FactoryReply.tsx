@@ -6,7 +6,7 @@ import { FACTORY_ECO_GRADE_LABELS, type FactoryEcoGrade } from "@/lib/home/facto
 import { B2B_LANG_OPTIONS, b2bT, toB2bLang } from "@/lib/home/factoryI18n";
 import { isDomesticMarket } from "@/lib/home/markets";
 import type { FactoryTemplate, QuoteExtras, QuoteLine, TaxMode } from "@/lib/home/types";
-import { useLang } from "./ui";
+import { useLangValue } from "./langContext";
 
 type Line = {
   id: string;
@@ -58,7 +58,7 @@ export default function FactoryReply(props: {
   template?: FactoryTemplate;
   factoryAuth?: FactoryAuthState;
 }) {
-  const [lang, setLang] = useLang();
+  const [lang, setLang] = useLangValue();
   const b2bLang = toB2bLang(lang);
   const bt = (k: Parameters<typeof b2bT>[1]) => b2bT(b2bLang, k);
   const isDomestic = isDomesticMarket(props.market);

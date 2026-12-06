@@ -2,7 +2,8 @@
 import type { Metadata } from "next";
 import { cookies } from "next/headers";
 import FactoryPortal from "@/components/home/FactoryPortal";
-import { LangProvider } from "@/components/home/ui";
+import { LangProvider } from "@/components/home/langContext";
+import "./factory.css";
 import { AUTH_COOKIE, ensureDefaultAdmin, resolveAuthToken } from "@/lib/auth";
 import {
   ensureDemoFactoryAccountsOnce,

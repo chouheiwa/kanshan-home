@@ -12,7 +12,7 @@ import { object } from "@/lib/home/importPlan";
 import { QuoteInputError, submitQuote } from "@/lib/home/quoteSubmit";
 import { buildRfqs, rfqFromSnapshot, snapshotRfq } from "@/lib/home/rfq";
 import {
-  issuedRfqs,
+  findIssuedRfqByNo,
   loadDesign,
   saveFactoryTemplate,
   saveRfqSnapshot,
@@ -42,7 +42,7 @@ export async function POST(req: Request, ctx: { params: Promise<{ rfqNo: string 
 
   const catalogKeys = resolveFactoryCatalogKeys(auth.session.factory);
   const primaryCatalogFactory = catalogKeys[0] || auth.session.factory.name;
-  const candidate = issuedRfqs(catalogKeys).find((t) => t.rfqNo === rfqNo);
+  const candidate = findIssuedRfqByNo(rfqNo, catalogKeys);
   if (!candidate) {
     return Response.json({ error: "询价单不存在或不属于贵厂。" }, { status: 404 });
   }

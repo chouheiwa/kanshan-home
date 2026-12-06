@@ -9,7 +9,7 @@
 import { useEffect, useRef, useState, type MouseEvent } from "react";
 import { KanshanLogo } from "@/components/home/KanshanLogo";
 import { KanshanMascot } from "@/components/home/KanshanMascot";
-import { useLang } from "@/components/home/ui";
+import { useLangValue } from "@/components/home/langContext";
 import {
   AUTH_TRUST_BADGES,
   WECHAT_OAUTH_TIP,
@@ -48,7 +48,7 @@ export function AuthModal({
   options: AuthModalOptions;
   onClose: () => void;
 }) {
-  const [lang] = useLang();
+  const [lang] = useLangValue();
   const [zhihuConfigured, setZhihuConfigured] = useState<boolean | null>(null);
   const [missingEnv, setMissingEnv] = useState<string[]>([]);
   const [inWeChat, setInWeChat] = useState(false);

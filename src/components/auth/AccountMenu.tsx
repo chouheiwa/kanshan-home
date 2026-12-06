@@ -6,7 +6,7 @@
 // - 临时评委账号（judge_*）：清晰标识「临时体验」徽章并提供前往知乎账号登录绑定并迁移当前方案的入口；
 // - 已登录：显示用户名胶囊、工厂工作台入口（若是工厂成员）与退出按钮。
 import { useEffect, useState } from "react";
-import { useLang } from "@/components/home/ui";
+import { useLangValue } from "@/components/home/langContext";
 import { authCopy } from "@/lib/authI18n";
 import { redirectAfterPrivateLogout } from "@/lib/authSync";
 import type { Lang } from "@/lib/home/types";
@@ -29,7 +29,7 @@ export function AccountMenu({
   onAfterLogout?: () => void | Promise<void>;
 }) {
   const { user, isJudge, factory, loading, logout, openAuthModal, registerProtectedRoute } = useAuth();
-  const [clientLang] = useLang();
+  const [clientLang] = useLangValue();
   const lang = langOverride ?? clientLang;
   const [nextPath, setNextPath] = useState("/");
   const [busy, setBusy] = useState(false);

@@ -10,7 +10,7 @@ import {
   useState,
   type ReactNode,
 } from "react";
-import { useLang } from "@/components/home/ui";
+import { useLangValue } from "@/components/home/langContext";
 import type { AnonQuotasSnapshot } from "@/lib/anonQuota";
 import type { AccountScope, AuthUser } from "@/lib/auth";
 import { authCopy } from "@/lib/authI18n";
@@ -121,7 +121,7 @@ export function parseClaimedCount(raw: string | null | undefined): number | null
 }
 
 export function AuthProvider({ children }: { children: ReactNode }) {
-  const [lang] = useLang();
+  const [lang] = useLangValue();
   const langRef = useRef<Lang>(lang);
   langRef.current = lang;
 

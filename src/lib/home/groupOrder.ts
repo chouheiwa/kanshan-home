@@ -59,10 +59,66 @@ export type GroupRfqLine = {
 };
 export type GroupRfq = { factory: string; city: string; text: string; lines: GroupRfqLine[] };
 
+type CachedGroupCabItem = {
+  key: string;
+  nameCN: string;
+  size: string;
+  material: string;
+  color: string;
+  targetCny: number;
+};
+
+const CAB_GROUP_BOM_CACHE = new Map<string, CachedGroupCabItem[]>();
+const CAB_GROUP_BOM_CACHE_MAX = 500;
+
+function getGroupCabinetItems(design: Design, market: string): CachedGroupCabItem[] {
+  if (!design.cabinets?.items?.length) return [];
+  const cacheKey = `${design.id}:${design.updatedAt ?? 0}:${market}:${design.cabinets.items.length}`;
+  if (design.updatedAt) {
+    const hit = CAB_GROUP_BOM_CACHE.get(cacheKey);
+    if (hit) return hit;
+  }
+  const bom = buildCabinetBom(design.cabinets, market);
+  const totalExp = bom.decompositions.reduce((s, dec) => s + dec.expandedPanelAreaM2, 0) || 1;
+  const items: CachedGroupCabItem[] = bom.decompositions.map((dec) => {
+    const share = dec.expandedPanelAreaM2 / totalExp;
+    const unitTarget = Math.max(200, Math.round((bom.cost.factoryDirectCny * share * 0.92) / 10) * 10);
+    const kindCN = CABINET_KIND_LABEL[dec.spec.kind]["zh-Hans"];
+    return {
+      key: `CAB-GRP-${dec.spec.kind.toUpperCase()}`,
+      nameCN: `定制${kindCN}`,
+      size: `${Math.round(dec.spec.widthMm / 10)}×${Math.round(dec.spec.depthMm / 10)}×${Math.round(dec.spec.heightMm / 10)}`,
+      material: BOARD_MATERIAL_LABEL[dec.spec.material]["zh-Hans"],
+      color: dec.spec.doorColor,
+      targetCny: unitTarget,
+    };
+  });
+  if (design.updatedAt) {
+    if (CAB_GROUP_BOM_CACHE.size >= CAB_GROUP_BOM_CACHE_MAX) {
+      const oldest = CAB_GROUP_BOM_CACHE.keys().next().value;
+      if (oldest !== undefined) CAB_GROUP_BOM_CACHE.delete(oldest);
+    }
+    CAB_GROUP_BOM_CACHE.set(cacheKey, items);
+  }
+  return items;
+}
+
 /** 合并询价单：按工厂分组（含成品家具 + 全屋定制柜），每款写合计数量和各户（匿名户号）数量，区分国内同小区团购与海外同楼盘拼柜 */
-export function groupRfqs(g: GroupOrder, members: GroupMember[], market: string, estateName: string): GroupRfq[] {
+export function groupRfqs(
+  g: GroupOrder,
+  members: GroupMember[],
+  market: string,
+  estateName: string,
+  targetFactories?: ReadonlySet<string>,
+): GroupRfq[] {
   const m = findMarket(market)!;
   const domestic = isDomesticMarket(market);
+  const matchesTarget = (rawFactory: string) => {
+    if (!targetFactories) return true;
+    const clean = rawFactory.replace(" (sample)", "").trim();
+    return targetFactories.has(rawFactory) || targetFactories.has(clean);
+  };
+  const wantCabinet = !targetFactories || targetFactories.has(CABINET_FACTORY_NAME);
   type AccRow = {
     total: number;
     byHousehold: Record<string, number>;
@@ -79,7 +135,7 @@ export function groupRfqs(g: GroupOrder, members: GroupMember[], market: string,
     const code = householdCode(i);
     for (const p of mem.design.placements) {
       const it = findItem(p.itemId);
-      if (!it) continue;
+      if (!it || !matchesTarget(it.factory)) continue;
       const items = byFactory.get(it.factory) ?? new Map<string, AccRow>();
       const row = items.get(it.id) ?? {
         total: 0,
@@ -97,30 +153,25 @@ export function groupRfqs(g: GroupOrder, members: GroupMember[], market: string,
       items.set(it.id, row);
       byFactory.set(it.factory, items);
     }
-    // P1-4: Include custom cabinets in same-estate / same-compound group orders
-    if (mem.design.cabinets?.items?.length) {
-      const bom = buildCabinetBom(mem.design.cabinets, market);
-      const totalExp = bom.decompositions.reduce((s, dec) => s + dec.expandedPanelAreaM2, 0) || 1;
+    // P1-4: Include custom cabinets in same-estate / same-compound group orders (skip when targetFactories excludes cabinet factory)
+    if (wantCabinet && mem.design.cabinets?.items?.length) {
+      const cabRows = getGroupCabinetItems(mem.design, market);
       const cabItems = byFactory.get(CABINET_FACTORY_NAME) ?? new Map<string, AccRow>();
-      for (const dec of bom.decompositions) {
-        const key = `CAB-GRP-${dec.spec.kind.toUpperCase()}`;
-        const share = dec.expandedPanelAreaM2 / totalExp;
-        const unitTarget = Math.max(200, Math.round((bom.cost.factoryDirectCny * share * 0.92) / 10) * 10);
-        const kindCN = CABINET_KIND_LABEL[dec.spec.kind]["zh-Hans"];
-        const row = cabItems.get(key) ?? {
+      for (const ci of cabRows) {
+        const row = cabItems.get(ci.key) ?? {
           total: 0,
           byHousehold: {},
-          nameCN: `定制${kindCN}`,
-          size: `${Math.round(dec.spec.widthMm / 10)}×${Math.round(dec.spec.depthMm / 10)}×${Math.round(dec.spec.heightMm / 10)}`,
-          material: BOARD_MATERIAL_LABEL[dec.spec.material]["zh-Hans"],
-          color: dec.spec.doorColor,
-          targetCny: unitTarget,
+          nameCN: ci.nameCN,
+          size: ci.size,
+          material: ci.material,
+          color: ci.color,
+          targetCny: ci.targetCny,
           city: "佛山顺德",
           leadDays: 25,
         };
         row.total++;
         row.byHousehold[code] = (row.byHousehold[code] ?? 0) + 1;
-        cabItems.set(key, row);
+        cabItems.set(ci.key, row);
       }
       byFactory.set(CABINET_FACTORY_NAME, cabItems);
     }

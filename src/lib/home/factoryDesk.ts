@@ -13,6 +13,7 @@ import {
   inboxInsights,
   inboxStats,
   type FactoryGroup,
+  type InboxCacheWriteEntry,
   type InboxRfq,
   type InboxSource,
 } from "./factoryInbox";
@@ -24,11 +25,12 @@ import {
   groupMembersBatch,
   issuedRfqs,
   loadDesign,
-  loadDesignsByIds,
+  loadDesignsWithStampByIds,
   loadFactoryGroupQuotes,
   loadFactoryTemplate,
   loadGroupById,
   loadGroupQuotes,
+  saveRfqInboxCaches,
 } from "./store";
 import {
   listFactoryOrders,
@@ -72,23 +74,15 @@ export async function loadFactoryDesk(factory: string | string[], today = new Da
     for (const m of members) if (members.length > 1) inGroup.set(m.design.id, { households: members.length, cutoff: g.cutoff });
     groups.push({ g, members, market: estate.market, estate: estate.name["zh-Hans"] });
   }
-  // 询价单：走 rfq_tokens.factory 索引只取本厂多 catalogKeys（+ 兼容旧版未填 factory 的行），并批量读取涉及的方案
+  // 询价单：走 rfq_tokens.factory 索引只取本厂多 catalogKeys（+ 兼容旧版未填 factory 的行），并批量读取涉及的方案与物化缓存
   const tokens = issuedRfqs(keys.length ? keys : primaryFactory);
-  const designs = await loadDesignsByIds(tokens.map((t) => t.designId));
+  const designsWithStamp = await loadDesignsWithStampByIds(tokens.map((t) => t.designId));
   const sources: InboxSource[] = [];
   for (const t of tokens) {
-    const design = designs.get(t.designId);
-    if (!design) continue;
-    const hasMaterialConfig = Boolean(
-      (design.surfaceFinishes &&
-        (Object.keys(design.surfaceFinishes.walls ?? {}).length > 0 ||
-          Object.keys(design.surfaceFinishes.floors ?? {}).length > 0)) ||
-        (design.tiling &&
-          (Object.keys(design.tiling.rooms ?? {}).length > 0 ||
-            Object.keys(design.tiling.walls ?? {}).length > 0)) ||
-        design.openings?.items?.length,
-    );
-    if (!design.placements.length && !design.cabinets?.items?.length && !hasMaterialConfig && !t.snapshot) continue;
+    const entry = designsWithStamp.get(t.designId);
+    if (!entry) continue;
+    const { design, stamp } = entry;
+    if (!hasRfqEligibleContent(design, Boolean(t.snapshot))) continue;
     sources.push({
       design,
       rfqNo: t.rfqNo,
@@ -97,9 +91,16 @@ export async function loadFactoryDesk(factory: string | string[], today = new Da
       estate: findEstate(design.estateId)?.name["zh-Hans"],
       group: inGroup.get(design.id),
       snapshot: t.snapshot,
+      effectiveUpdatedAt: stamp,
+      cachedDesignUpdatedAt: t.designUpdatedAt,
+      cachedInboxJson: t.inboxCache,
     });
   }
-  const rfqs = factoryInbox(keys.length ? keys : primaryFactory, sources, today);
+  const cacheWrites: InboxCacheWriteEntry[] = [];
+  const rfqs = factoryInbox(keys.length ? keys : primaryFactory, sources, today, {
+    onCacheWrite: (e) => cacheWrites.push(e),
+  });
+  if (cacheWrites.length > 0) saveRfqInboxCaches(cacheWrites);
   const fg = factoryGroups(keys.length ? keys : primaryFactory, groups, today, loadFactoryGroupQuotes(keys.length ? keys : primaryFactory));
   return {
     factory: primaryFactory,
@@ -266,7 +267,7 @@ export function computeFactoryDeskEtag(session: FactorySession, today = new Date
   return `W/"desk-${hash}"`;
 }
 
-/** 定点单查某工厂名下的一张询价单（走 idx_rfq_tokens_rfq_no，避免全量加载工作台） */
+/** 定点单查某工厂名下的一张询价单（走 idx_rfq_tokens_rfq_no + 复用 inbox_cache，避免全量加载工作台） */
 export async function loadSingleFactoryRfq(
   factoryProfile: FactoryRecord,
   rfqNo: string,
@@ -275,18 +276,23 @@ export async function loadSingleFactoryRfq(
   const catalogKeys = resolveFactoryCatalogKeys(factoryProfile);
   const tokenRow = findIssuedRfqByNo(rfqNo, catalogKeys);
   if (!tokenRow) return null;
-  const design = await loadDesign(tokenRow.designId);
-  if (!design || !hasRfqEligibleContent(design, Boolean(tokenRow.snapshot))) return null;
+  const entry = (await loadDesignsWithStampByIds([tokenRow.designId])).get(tokenRow.designId);
+  if (!entry || !hasRfqEligibleContent(entry.design, Boolean(tokenRow.snapshot))) return null;
   const source: InboxSource = {
-    design,
+    design: entry.design,
     rfqNo: tokenRow.rfqNo,
     token: tokenRow.token,
     issuedAt: tokenRow.issuedAt,
-    estate: findEstate(design.estateId)?.name["zh-Hans"],
-    group: findDesignGroupInfo(design.id),
+    estate: findEstate(entry.design.estateId)?.name["zh-Hans"],
+    group: findDesignGroupInfo(entry.design.id),
     snapshot: tokenRow.snapshot,
+    effectiveUpdatedAt: entry.stamp,
+    cachedDesignUpdatedAt: tokenRow.designUpdatedAt,
+    cachedInboxJson: tokenRow.inboxCache,
   };
-  const list = factoryInbox(catalogKeys, [source], today);
+  const cacheWrites: InboxCacheWriteEntry[] = [];
+  const list = factoryInbox(catalogKeys, [source], today, { onCacheWrite: (e) => cacheWrites.push(e) });
+  if (cacheWrites.length > 0) saveRfqInboxCaches(cacheWrites);
   return list.find((r) => r.no === rfqNo) ?? null;
 }
 
@@ -313,7 +319,7 @@ export async function loadSingleFactoryGroup(
   return fg[0] ?? null;
 }
 
-/** 轻量加载本厂询价单收件箱（不含拼单/排产单/口碑，供 AI 批量合单套料等场景按需调用） */
+/** 轻量加载本厂询价单收件箱（不含拼单/排产单/口碑，复用 inbox_cache，供 AI 批量合单套料等场景按需调用） */
 export async function loadFactoryInboxRfqs(
   factoryProfile: FactoryRecord,
   today = new Date().toISOString().slice(0, 10),
@@ -321,21 +327,27 @@ export async function loadFactoryInboxRfqs(
   const catalogKeys = resolveFactoryCatalogKeys(factoryProfile);
   const tokens = issuedRfqs(catalogKeys);
   if (!tokens.length) return [];
-  const designs = await loadDesignsByIds(tokens.map((t) => t.designId));
+  const designsWithStamp = await loadDesignsWithStampByIds(tokens.map((t) => t.designId));
   const sources: InboxSource[] = [];
   for (const t of tokens) {
-    const design = designs.get(t.designId);
-    if (!design || !hasRfqEligibleContent(design, Boolean(t.snapshot))) continue;
+    const entry = designsWithStamp.get(t.designId);
+    if (!entry || !hasRfqEligibleContent(entry.design, Boolean(t.snapshot))) continue;
     sources.push({
-      design,
+      design: entry.design,
       rfqNo: t.rfqNo,
       token: t.token,
       issuedAt: t.issuedAt,
-      estate: findEstate(design.estateId)?.name["zh-Hans"],
+      estate: findEstate(entry.design.estateId)?.name["zh-Hans"],
       snapshot: t.snapshot,
+      effectiveUpdatedAt: entry.stamp,
+      cachedDesignUpdatedAt: t.designUpdatedAt,
+      cachedInboxJson: t.inboxCache,
     });
   }
-  return factoryInbox(catalogKeys, sources, today);
+  const cacheWrites: InboxCacheWriteEntry[] = [];
+  const res = factoryInbox(catalogKeys, sources, today, { onCacheWrite: (e) => cacheWrites.push(e) });
+  if (cacheWrites.length > 0) saveRfqInboxCaches(cacheWrites);
+  return res;
 }
 
 /** 轻量获取本厂最新 1 张可用询价单（无明确目标时的 AI 默认上下文，避免全量扫 100 张） */

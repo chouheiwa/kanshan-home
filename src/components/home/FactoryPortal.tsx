@@ -21,14 +21,14 @@ import {
   FACTORY_ECO_GRADE_LABELS,
   type FactoryEcoGrade,
 } from "@/lib/home/factoryCatalog";
-import { B2B_LANG_OPTIONS, b2bT, toB2bLang } from "@/lib/home/factoryI18n";
+import { B2B_LANG_OPTIONS, b2bT, FACTORY_REVIEW_TAG_LABELS, toB2bLang } from "@/lib/home/factoryI18n";
 import type { AuthenticatedFactoryDeskPayload } from "@/lib/home/factoryDesk";
 import {
   inboxToCsv,
   workshopCopyText,
   type FactoryGroup,
   type InboxRfq,
-} from "@/lib/home/factoryInbox";
+} from "@/lib/home/factoryInboxFormat";
 import {
   discountLabelCN,
   type GroupFactoryQuote,
@@ -40,8 +40,7 @@ import { buildFactoryZhihuDraft } from "@/lib/home/zhihuDraft";
 import { FactoryAiCopilot, type FactoryAiContextTarget } from "./FactoryAiCopilot";
 import { FactoryNestingViewer } from "./FactoryNestingViewer";
 import { Kanshan } from "./Kanshan";
-import { T } from "./i18n";
-import { Brand, useLang } from "./ui";
+import { Brand, useLangValue } from "./langContext";
 import { ZhihuDraftModal } from "./ZhihuBits";
 
 const FACTORY_ROLE_LABELS: Record<FactoryRole, string> = {
@@ -122,14 +121,6 @@ const ROLE_BADGE_CLASS: Record<FactoryRole, string> = {
   estimator: "fp-role-estimator",
   production: "fp-role-production",
 };
-
-const TAG_KEY = {
-  onTime: "tagOnTime",
-  goodPack: "tagGoodPack",
-  asDescribed: "tagAsDescribed",
-  responsive: "tagResponsive",
-  fairPrice: "tagFairPrice",
-} as const;
 
 const PORT_OPTIONS = [
   { code: "CN", label: "CN 国内直发（全国专线入户）" },
@@ -751,7 +742,7 @@ export default function FactoryPortal({
   initialMembers: FactoryMemberRecord[];
   signedInUser: AuthUser | null;
 }) {
-  const [lang, setLang] = useLang();
+  const [lang, setLang] = useLangValue();
   const b2bLang = toB2bLang(lang);
   const bt = (k: Parameters<typeof b2bT>[1]) => b2bT(b2bLang, k);
   const [session, setSession] = useState<FactorySession | null>(initialSession);
@@ -3075,7 +3066,7 @@ export default function FactoryPortal({
                       <div className="chip-row">
                         {desk.reviews.tags.map((t) => (
                           <span key={t.tag} className="chip ok">
-                            {T[TAG_KEY[t.tag]]["zh-Hans"]} × {t.n}
+                            {FACTORY_REVIEW_TAG_LABELS[t.tag][b2bLang]} × {t.n}
                           </span>
                         ))}
                       </div>

@@ -4,57 +4,91 @@
 import { buildCabinetBom } from "./cabinet";
 import { computeDesignCabinetMepSummary } from "./cabinet/mepBridge";
 import { findItem } from "./catalog";
-import { buildConstructionGantt } from "./constructionTracker";
+import { buildConstructionGantt, type ConstructionGanttPlan } from "./constructionTracker";
 import type { FactoryCraftContext } from "./factoryCatalog";
+import {
+  inboxToCsv,
+  workshopCopyText,
+  type FactoryGroup,
+  type FactoryGroupLine,
+  type InboxInsights,
+  type InboxLine,
+  type InboxRfq,
+  type InboxStats,
+  type InboxStatus,
+} from "./factoryInboxFormat";
 import { groupRfqs, type GroupMember, type GroupOrder, groupStatus } from "./groupOrder";
-import { evaluateGroupQuote, type GroupFactoryQuote, type GroupQuoteEval } from "./groupQuote";
+import { evaluateGroupQuote, type GroupFactoryQuote } from "./groupQuote";
 import { findMarket, CN_NAME } from "./markets";
 import { extrasTotalOf } from "./quotes";
-import { buildRfqs, diffRfqSnapshot, materialCN, mergeLineSpecs, rfqFromSnapshot, targetPrice, type RfqDiff, type RfqLine } from "./rfq";
+import {
+  buildRfqs,
+  diffRfqSnapshot,
+  materialCN,
+  mergeLineSpecs,
+  rfqFromSnapshot,
+  targetPrice,
+  type BuildRfqsCacheOut,
+  type Rfq,
+  type RfqLine,
+} from "./rfq";
 import { buildTimeline } from "./timeline";
-import type { Design, RfqSnapshot, TaxMode } from "./types";
+import type { Design, RfqSnapshot } from "./types";
 
-export type InboxStatus = "new" | "quoted" | "accepted";
-
-export type InboxLine = {
-  id: string;
-  nameCN: string;
-  qty: number;
-  target: number;
-  size: string;
-  material: string;
-  color: string;
-  specs: string[];
-  levelIndex?: number;
-  floorCode?: string;
-  packingMark?: string;
-  packingMarks?: string[];
-  customSizeNote?: string;
+export {
+  inboxToCsv,
+  workshopCopyText,
+  type FactoryGroup,
+  type FactoryGroupLine,
+  type InboxInsights,
+  type InboxLine,
+  type InboxRfq,
+  type InboxStats,
+  type InboxStatus,
 };
 
-export type InboxRfq = {
-  no: string;
-  token: string; // 回价链接 /q/<token>
+export type InboxSource = {
+  design: Design;
+  rfqNo: string;
+  token: string;
   issuedAt: number;
-  market: string;
-  dest: string;
   estate?: string;
-  qty: number;
-  lines: InboxLine[];
-  targetCny: number;
-  leadDays: number;
-  /** 按业主入住日倒排：最晚下定金、最晚交到集货仓；没填入住日时没有 */
-  latestDeposit?: string;
-  latestWarehouse?: string;
-  urgency: "late" | "tight" | "ok" | "open";
-  tags: string[];
-  status: InboxStatus;
-  quote?: { totalCny: number; extrasTotal?: number; taxMode?: TaxMode; leadDays?: number; revision?: number; needsReconfirm?: boolean; ecoGrade?: string; ecoReportNo?: string; at: number };
-  diff?: RfqDiff; // 业主在签发 / 报价后改动了方案时的差异说明
-  craftContext?: FactoryCraftContext; // P1-5: 脱敏工艺上下文（零业主 PII）
+  group?: { households: number; cutoff: string };
+  snapshot?: RfqSnapshot;
+  /** 方案+房屋有效更新时间戳（用于匹配 rfq_tokens.design_updated_at） */
+  effectiveUpdatedAt?: number;
+  /** 数据库中 rfq_tokens.design_updated_at 缓存水位 */
+  cachedDesignUpdatedAt?: number | null;
+  /** 数据库中 rfq_tokens.inbox_cache 序列化缓存 */
+  cachedInboxJson?: string | null;
 };
 
-export type InboxSource = { design: Design; rfqNo: string; token: string; issuedAt: number; estate?: string; group?: { households: number; cutoff: string }; snapshot?: RfqSnapshot };
+export type InboxCacheWriteEntry = {
+  token: string;
+  designUpdatedAt: number;
+  inboxCache: string;
+};
+
+export type FactoryInboxOptions = {
+  onCacheWrite?: (entry: InboxCacheWriteEntry) => void;
+};
+
+const INBOX_CACHE_VERSION = 1;
+
+type SerializedInboxCache = {
+  v: number;
+  factory: string;
+  today: string;
+  estate: string;
+  groupKey: string;
+  snapSig: string;
+  item: InboxRfq;
+};
+
+function snapshotSignature(snap?: RfqSnapshot): string {
+  if (!snap) return "";
+  return `${snap.factory}|${snap.capturedAt}|${snap.lines.length}`;
+}
 
 const DAY = 86_400_000;
 const days = (from: string, to: string) => Math.round((Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / DAY);
@@ -76,7 +110,13 @@ export function catalogFactories(catalog: { factory: string; city: string }[]): 
 }
 
 /** 从方案推出给工厂看的需求要点 */
-function tagsFor(d: Design, lines: RfqLine[], requirements: string[], group?: InboxSource["group"], today?: string): string[] {
+function tagsFor(
+  d: Design,
+  lines: RfqLine[],
+  requirements: string[],
+  group?: InboxSource["group"],
+  gantt?: ConstructionGanttPlan | null,
+): string[] {
   const m = findMarket(d.market)!;
   const tags: string[] = [];
   if (group) tags.push(`同楼盘拼单 ${group.households} 户`);
@@ -108,20 +148,15 @@ function tagsFor(d: Design, lines: RfqLine[], requirements: string[], group?: In
     tags.push(m.code === "JP" ? "高标环保：F☆☆☆☆ / ENF + 检测号" : m.code === "US" ? "高标环保：CARB-P2 / ENF + 检测号" : "高标环保：ENF 级 + CMA检测号");
   }
   if (lines.some((l) => Boolean(l.customSizeNote))) tags.push("含非标改尺件");
-  if (d.construction?.schedule) {
-    try {
-      const gantt = buildConstructionGantt(d, undefined, { asOfDate: today });
-      const carp = gantt.stages.find((st) => st.id === "carpentry_cabinet_measure");
-      const inst = gantt.stages.find((st) => st.id === "install_grout");
-      if (inst?.startDate) {
-        tags.push(
-          carp?.status === "passed"
-            ? `木工已复尺 · 预计进场 ${inst.startDate}`
-            : `施工甘特排期 · 预计进场 ${inst.startDate}`,
-        );
-      }
-    } catch {
-      // ignore invalid schedule
+  if (gantt) {
+    const carp = gantt.stages.find((st) => st.id === "carpentry_cabinet_measure");
+    const inst = gantt.stages.find((st) => st.id === "install_grout");
+    if (inst?.startDate) {
+      tags.push(
+        carp?.status === "passed"
+          ? `木工已复尺 · 预计进场 ${inst.startDate}`
+          : `施工甘特排期 · 预计进场 ${inst.startDate}`,
+      );
     }
   }
   if (requirements.some((r) => /STURDY/.test(r))) tags.push("美国 STURDY 防倾倒");
@@ -129,8 +164,13 @@ function tagsFor(d: Design, lines: RfqLine[], requirements: string[], group?: In
   return tags;
 }
 
-/** 这家工厂收到的询价单（支持单工厂名或多 catalogKeys 数组）：新的在前，同状态按交期紧迫程度、签发时间排 */
-export function factoryInbox(factory: string | string[], sources: InboxSource[], today: string): InboxRfq[] {
+/** 这家工厂收到的询价单（支持单工厂名或多 catalogKeys 数组）：物化摘要缓存命中跳过 MEP/套料重算 + 同方案严格去重记忆化 */
+export function factoryInbox(
+  factory: string | string[],
+  sources: InboxSource[],
+  today: string,
+  opts?: FactoryInboxOptions,
+): InboxRfq[] {
   const keySet = new Set(
     (Array.isArray(factory) ? factory : [factory])
       .map((f) => factoryName(f).trim())
@@ -139,9 +179,69 @@ export function factoryInbox(factory: string | string[], sources: InboxSource[],
   const matchesKey = (f: string | undefined) => Boolean(f && (keySet.has(f) || keySet.has(factoryName(f))));
   const out: InboxRfq[] = [];
   const seen = new Set<string>();
+
+  // 同一轮次内按 designId 严格记忆化：每个 design 最多调用一次 buildRfqs 与 buildConstructionGantt
+  const rfqsByDesign = new Map<string, { rfqs: Rfq[]; outCache: BuildRfqsCacheOut }>();
+  const ganttByDesign = new Map<string, ConstructionGanttPlan | null>();
+
+  const getDesignRfqs = (d: Design) => {
+    const existing = rfqsByDesign.get(d.id);
+    if (existing) return existing;
+    const outCache: BuildRfqsCacheOut = {};
+    const rfqs = buildRfqs(d, { targetFactories: keySet, outCache });
+    const entry = { rfqs, outCache };
+    rfqsByDesign.set(d.id, entry);
+    return entry;
+  };
+
+  const getDesignGantt = (d: Design): ConstructionGanttPlan | null => {
+    if (!d.construction?.schedule) return null;
+    if (ganttByDesign.has(d.id)) return ganttByDesign.get(d.id) ?? null;
+    let res: ConstructionGanttPlan | null = null;
+    try {
+      res = buildConstructionGantt(d, undefined, { asOfDate: today });
+    } catch {
+      res = null;
+    }
+    ganttByDesign.set(d.id, res);
+    return res;
+  };
+
   for (const s of sources) {
     if (seen.has(s.token)) continue;
-    const currentRfq = buildRfqs(s.design).find((r) => r.no === s.rfqNo);
+    const effectiveStamp = s.effectiveUpdatedAt ?? s.design.updatedAt ?? 0;
+    const groupKey = s.group ? `${s.group.households}:${s.group.cutoff}` : "";
+    const estateStr = s.estate ?? "";
+    const snapSig = snapshotSignature(s.snapshot);
+
+    // 1. 尝试命中 rfq_tokens.inbox_cache 物化摘要缓存（零 buildRfqs / 零 MEP / 零 4 策略 2D 套料！）
+    if (
+      s.cachedInboxJson &&
+      effectiveStamp > 0 &&
+      s.cachedDesignUpdatedAt === effectiveStamp
+    ) {
+      try {
+        const parsed = JSON.parse(s.cachedInboxJson) as Partial<SerializedInboxCache>;
+        if (
+          parsed.v === INBOX_CACHE_VERSION &&
+          parsed.today === today &&
+          parsed.estate === estateStr &&
+          parsed.groupKey === groupKey &&
+          parsed.snapSig === snapSig &&
+          matchesKey(parsed.factory) &&
+          parsed.item
+        ) {
+          seen.add(s.token);
+          out.push(parsed.item);
+          continue;
+        }
+      } catch {
+        // 缓存损坏时静默回退重算
+      }
+    }
+
+    const { rfqs: designRfqs, outCache } = getDesignRfqs(s.design);
+    const currentRfq = designRfqs.find((r) => r.no === s.rfqNo);
     const snap = s.snapshot && matchesKey(s.snapshot.factory) ? s.snapshot : undefined;
     const rfq = currentRfq && matchesKey(currentRfq.factory) ? currentRfq : snap ? rfqFromSnapshot(snap) : undefined;
     if (!rfq) continue;
@@ -160,29 +260,28 @@ export function factoryInbox(factory: string | string[], sources: InboxSource[],
       const left = days(today, tl.latestOrder);
       urgency = left < 0 ? "late" : left <= 14 ? "tight" : "ok";
     }
-    const tags = tagsFor(s.design, rfq.lines, rfq.requirements, s.group, today);
+    const gantt = getDesignGantt(s.design);
+    const tags = tagsFor(s.design, rfq.lines, rfq.requirements, s.group, gantt);
     if (urgency === "late") tags.unshift("交期已紧：需加急");
     else if (urgency === "tight") tags.unshift("两周内要下定金");
     const extrasTotal = quote ? extrasTotalOf(quote.extras) : 0;
     const quoteLinesSum = quote ? rfq.lines.reduce((n, l) => n + (byId.get(l.item.id) ?? 0) * l.qty, 0) : 0;
 
-    // P1-5: 组装脱敏工艺上下文（零业主 PII）
+    // P1-5: 组装脱敏工艺上下文（零业主 PII）— 严格复用单次 buildRfqs 产出的 MEP 与 BOM 结果，零二次重算！
     const isCabinetRfq = rfq.lines.some((l) => l.item.id.startsWith("CAB-CUSTOM-"));
-    const mepSummary = isCabinetRfq && s.design.cabinets?.items?.length ? computeDesignCabinetMepSummary(s.design) : null;
+    const mepSummary =
+      isCabinetRfq && s.design.cabinets?.items?.length
+        ? (outCache.cabinetMepSummary ?? computeDesignCabinetMepSummary(s.design))
+        : null;
     const exactSheetCount =
       isCabinetRfq && s.design.cabinets?.items?.length
-        ? buildCabinetBom(s.design.cabinets, s.design.market).totalSheets
+        ? (outCache.cabinetBomSheets ?? buildCabinetBom(s.design.cabinets, s.design.market).totalSheets)
         : undefined;
     let targetInstallDate: string | undefined;
     let carpentryMeasured: boolean | undefined;
-    if (s.design.construction?.schedule) {
-      try {
-        const gantt = buildConstructionGantt(s.design, undefined, { asOfDate: today });
-        targetInstallDate = gantt.stages.find((st) => st.id === "install_grout")?.startDate;
-        carpentryMeasured = gantt.stages.find((st) => st.id === "carpentry_cabinet_measure")?.status === "passed";
-      } catch {
-        // non-fatal
-      }
+    if (gantt) {
+      targetInstallDate = gantt.stages.find((st) => st.id === "install_grout")?.startDate;
+      carpentryMeasured = gantt.stages.find((st) => st.id === "carpentry_cabinet_measure")?.status === "passed";
     }
     const floorSummary = [...new Set(rfq.lines.map((l) => l.floorCode).filter((x): x is string => Boolean(x)))];
     const hasEmbeddedCatLitter = Boolean(
@@ -208,7 +307,7 @@ export function factoryInbox(factory: string | string[], sources: InboxSource[],
       ...(rfq.lines.some((l) => Boolean(l.customSizeNote)) ? { hasCustomResizedItems: true } : {}),
     };
 
-    out.push({
+    const item: InboxRfq = {
       no: rfq.no,
       token: s.token,
       issuedAt: s.issuedAt,
@@ -253,14 +352,31 @@ export function factoryInbox(factory: string | string[], sources: InboxSource[],
         : undefined,
       ...(diff ? { diff } : {}),
       ...(Object.keys(craftContext).length > 0 ? { craftContext } : {}),
-    });
+    };
+
+    out.push(item);
+
+    if (opts?.onCacheWrite && effectiveStamp > 0) {
+      const payload: SerializedInboxCache = {
+        v: INBOX_CACHE_VERSION,
+        factory: rfq.factory,
+        today,
+        estate: estateStr,
+        groupKey,
+        snapSig,
+        item,
+      };
+      opts.onCacheWrite({
+        token: s.token,
+        designUpdatedAt: effectiveStamp,
+        inboxCache: JSON.stringify(payload),
+      });
+    }
   }
   const statusRank: Record<InboxStatus, number> = { new: 0, quoted: 1, accepted: 2 };
   const urgencyRank = { late: 0, tight: 1, ok: 2, open: 3 };
   return out.sort((a, b) => statusRank[a.status] - statusRank[b.status] || urgencyRank[a.urgency] - urgencyRank[b.urgency] || (a.latestDeposit ?? "9").localeCompare(b.latestDeposit ?? "9") || b.issuedAt - a.issuedAt);
 }
-
-export type InboxStats = { total: number; new: number; quoted: number; accepted: number; targetCny: number; openTargetCny: number; items: number; dests: { dest: string; n: number }[] };
 
 export function inboxStats(rfqs: InboxRfq[]): InboxStats {
   const dests = new Map<string, number>();
@@ -278,12 +394,6 @@ export function inboxStats(rfqs: InboxRfq[]): InboxStats {
 }
 
 const STYLE_CN: Record<string, string> = { japandi: "日式原木", nordic: "北欧", modern: "现代简约", industrial: "工业风", classic: "经典", luxe: "轻奢", tropical: "热带度假" };
-
-export type InboxInsights = {
-  topItems: { id: string; nameCN: string; qty: number; rfqs: number }[];
-  styles: { style: string; share: number }[];
-  families: { label: string; n: number }[];
-};
 
 /** 海外需求洞察：热门款、风格偏好（按件数加权）、家庭特征（按询价单计） */
 export function inboxInsights(rfqs: InboxRfq[]): InboxInsights {
@@ -309,32 +419,6 @@ export function inboxInsights(rfqs: InboxRfq[]): InboxInsights {
   };
 }
 
-export type FactoryGroupLine = {
-  id: string;
-  nameCN: string;
-  total: number;
-  households: number;
-  size: string;
-  material: string;
-  color: string;
-  target: number;
-};
-
-export type FactoryGroup = {
-  id: string;
-  estate: string;
-  dest: string;
-  households: number;
-  cutoff: string;
-  status: "open" | "closed";
-  leadDays: number;
-  lines: FactoryGroupLine[];
-  qty: number;
-  targetCny: number;
-  quote?: GroupFactoryQuote;
-  eval?: GroupQuoteEval;
-};
-
 /** 同楼盘拼单里有这家工厂的款（支持单工厂名或多 catalogKeys）：只给户数和合并数量，附已提交的拼单阶梯报价及计算结果 */
 export function factoryGroups(
   factory: string | string[],
@@ -351,7 +435,7 @@ export function factoryGroups(
   const quoteByGroup = new Map(quotes.filter((q) => matchesKey(q.factory)).map((q) => [q.groupId, q]));
   return groups.flatMap(({ g, members, market, estate }) => {
     if (members.length < 2) return [];
-    const mineList = groupRfqs(g, members, market, estate).filter((r) => matchesKey(r.factory));
+    const mineList = groupRfqs(g, members, market, estate, keySet).filter((r) => matchesKey(r.factory));
     if (!mineList.length) return [];
     const mine = mineList[0];
     const lines: FactoryGroupLine[] = mine.lines.map((l) => {
@@ -417,49 +501,4 @@ export function deskBrief(rfqs: InboxRfq[], groups: FactoryGroup[]): string[] {
     out.push(`注意：请在报价里写明${list}${/[A-Za-z0-9]$/.test(list) ? " " : ""}的认证或测试要求。`);
   }
   return out;
-}
-
-/** 一键复制给车间师傅 / 财务的简体中文核价与排产单（不含任何业主隐私和方案 id） */
-export function workshopCopyText(r: InboxRfq): string {
-  const isDomestic = r.market === "CN";
-  const head = [
-    `【车间核价 / 排产单】${r.no}`,
-    `${isDomestic ? "国内直发目的地" : "出口目的地"}：${r.dest}${r.estate ? `（${r.estate}）` : ""} | 总计：${r.qty} 件 / ${r.lines.length} 款`,
-    `要求交期：${r.leadDays} 天内${isDomestic ? "发货" : "出货"}${r.latestWarehouse ? ` | ${isDomestic ? "预计最晚专线发出" : "最晚交集货仓"}：${r.latestWarehouse}` : ""}`,
-    ...(r.tags.length ? [`整单注意点：${r.tags.join("；")}`] : []),
-    "",
-    "明细：",
-    ...r.lines.map((l, i) => {
-      const floorPrefix = l.packingMark ? `[${l.packingMark}] ` : l.floorCode ? `[${l.floorCode}] ` : "";
-      return `${i + 1}. ${floorPrefix}[${l.id}] ${l.nameCN} × ${l.qty} | ${l.size}cm | ${l.material} | 色号 ${l.color} | 目标价 ¥${l.target}${l.specs.length ? `\n   工艺要求：${l.specs.join("；")}` : ""}`;
-    }),
-  ];
-  return head.join("\n");
-}
-
-const csvCell = (v: string | number | undefined) => {
-  const s = String(v ?? "");
-  return /[",\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
-};
-
-/** 导出工作台询价列表为 CSV（带 UTF-8 BOM，Excel 直接打开不乱码，不含业主隐私和方案 id） */
-export function inboxToCsv(rfqs: InboxRfq[]): string {
-  const statusCN: Record<InboxStatus, string> = { new: "待回价", quoted: "已回价", accepted: "业主已采用" };
-  const header = ["询价单号", "状态", "目的地", "楼盘", "件数", "款数", "目标货值(元)", "已报总价(元)", "税票类型", "要求交期(天)", "最晚送仓日", "需求要点", "款号明细"];
-  const rows = rfqs.map((r) => [
-    r.no,
-    statusCN[r.status],
-    r.dest,
-    r.estate ?? "",
-    r.qty,
-    r.lines.length,
-    r.targetCny,
-    r.quote?.totalCny ?? "",
-    r.quote?.taxMode === "vat13" ? "含13%专票" : r.quote?.taxMode === "ex_tax" ? "出厂未税" : "",
-    r.leadDays,
-    r.latestWarehouse ?? "",
-    r.tags.join(" / "),
-    r.lines.map((l) => `${l.packingMark ? `[${l.packingMark}]` : l.floorCode ? `[${l.floorCode}]` : ""}${l.id} ${l.nameCN}×${l.qty}`).join("；"),
-  ]);
-  return "\uFEFF" + [header, ...rows].map((row) => row.map(csvCell).join(",")).join("\r\n");
 }

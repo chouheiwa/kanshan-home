@@ -1611,9 +1611,56 @@ const csvCell = (v: string | number | boolean | undefined | null) => {
   return /[",\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
 };
 
-/** 生成脱敏的佛山车间 CNC 开料清单 CSV（带 UTF-8 BOM，零业主 PII、零 design_id） */
+function floorCodeToOrder(code?: string): number {
+  if (!code) return 0;
+  const mB = code.match(/^B(\d+)$/i);
+  if (mB) return -Number(mB[1]);
+  const mF = code.match(/^(\d+)F$/i);
+  if (mF) return Number(mF[1]) - 1;
+  return 0;
+}
+
+/** 确定性推导零业主 PII 的楼层排序键与分箱贴标（如 B1-影音室-CAB01 / 1F-客厅-CAB01 / 2F-主卧-CAB02） */
+function deriveCutlistFloorMark(panel: CutlistPanelSpec, rowIdx: number): { levelOrder: number; floorMark: string } {
+  if (panel.packingMark) {
+    const levelOrder =
+      panel.levelIndex !== undefined
+        ? panel.levelIndex
+        : floorCodeToOrder(panel.floorCode ?? panel.packingMark.split("-")[0]);
+    return { levelOrder, floorMark: panel.packingMark };
+  }
+  const combined = `${panel.partCode} ${panel.partName}`;
+  let levelOrder = panel.levelIndex ?? 0;
+  let floorCode = panel.floorCode ?? (levelOrder < 0 ? `B${Math.abs(levelOrder)}` : `${levelOrder + 1}F`);
+  if (!panel.floorCode && panel.levelIndex === undefined) {
+    if (/\bB2\b|地下二层|地下2/i.test(combined)) {
+      levelOrder = -2;
+      floorCode = "B2";
+    } else if (/\bB1\b|地下室|地下一层|地下/i.test(combined)) {
+      levelOrder = -1;
+      floorCode = "B1";
+    } else if (/\b3F\b|三层|3层|阁楼/i.test(combined)) {
+      levelOrder = 2;
+      floorCode = "3F";
+    } else if (/\b2F\b|二层|2层/i.test(combined)) {
+      levelOrder = 1;
+      floorCode = "2F";
+    } else if (/\b4F\b|四层|4层/i.test(combined)) {
+      levelOrder = 3;
+      floorCode = "4F";
+    }
+  }
+  const roomMatch = panel.partName.match(/(影音室|客餐厅|客厅|餐厅|主卧|次卧|儿童房|书房|衣帽间|厨房|玄关|和室|阁楼|阳台|卫浴)/);
+  const roomTag = roomMatch ? roomMatch[1] : levelOrder < 0 ? "地下室" : levelOrder === 2 ? "阁楼" : "标准区";
+  const seq = `CAB${String(rowIdx + 1).padStart(2, "0")}`;
+  return { levelOrder, floorMark: `${floorCode}-${roomTag}-${seq}` };
+}
+
+/** 一次成型生成脱敏的佛山车间 CNC 开料清单 CSV（含楼层分箱贴标并按 B1→1F→2F→3F 预排序，带 UTF-8 BOM，零二次反解析、零业主 PII） */
 export function buildOrderCutlistCsv(factory: FactoryRecord, order: FactoryOrderPublic): string {
   const isCn = isDomesticDestination(order.destinationCountry);
+  const stageLbl = stageLabelForOrder(order.stage, order.destinationCountry);
+  const destLabel = isCn ? "CN 国内直发" : order.destinationCountry;
   const header = [
     "订单编号",
     "生产工厂",
@@ -1633,6 +1680,7 @@ export function buildOrderCutlistCsv(factory: FactoryRecord, order: FactoryOrder
     "板材利用率(%)",
     "五金配单",
     isCn ? "国内直发包装与安装说明" : "出口包装要求",
+    "楼层分箱贴标 (Floor Mark)",
   ];
   const panels: CutlistPanelSpec[] = order.cutlistSummary.panels?.length
     ? order.cutlistSummary.panels
@@ -1658,25 +1706,34 @@ export function buildOrderCutlistCsv(factory: FactoryRecord, order: FactoryOrder
       )
       .join(" ; ");
   };
-  const rows = panels.map((p) => [
-    order.id,
-    factory.name,
-    isCn ? "CN 国内直发" : order.destinationCountry,
-    stageLabelForOrder(order.stage, order.destinationCountry),
-    p.partCode,
-    p.partName,
-    p.material,
-    p.thicknessMm,
-    p.widthMm,
-    p.lengthMm,
-    p.qty,
-    p.edgeBanding,
-    p.grainLock ? "锁定直纹" : "可旋转套料",
-    formatMepCutouts(p.mepCutouts),
-    order.cutlistSummary.boardCount,
-    order.cutlistSummary.utilizationPct,
-    order.cutlistSummary.hardwareSummary,
-    order.cutlistSummary.packagingNote,
-  ]);
-  return "\uFEFF" + [header, ...rows].map((r) => r.map(csvCell).join(",")).join("\r\n");
+  const enriched = panels.map((p, idx) => {
+    const { levelOrder, floorMark } = deriveCutlistFloorMark(p, idx);
+    return {
+      levelOrder,
+      idx,
+      cells: [
+        order.id,
+        factory.name,
+        destLabel,
+        stageLbl,
+        p.partCode,
+        p.partName,
+        p.material,
+        p.thicknessMm,
+        p.widthMm,
+        p.lengthMm,
+        p.qty,
+        p.edgeBanding,
+        p.grainLock ? "锁定直纹" : "可旋转套料",
+        formatMepCutouts(p.mepCutouts),
+        order.cutlistSummary.boardCount,
+        order.cutlistSummary.utilizationPct,
+        order.cutlistSummary.hardwareSummary,
+        order.cutlistSummary.packagingNote,
+        floorMark,
+      ],
+    };
+  });
+  enriched.sort((a, b) => a.levelOrder - b.levelOrder || a.idx - b.idx);
+  return "\uFEFF" + [header, ...enriched.map((r) => r.cells)].map((r) => r.map(csvCell).join(",")).join("\r\n");
 }

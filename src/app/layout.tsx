@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 import { AuthProvider } from "@/components/auth/AuthProvider";
-import { LangProvider } from "@/components/home/ui";
+import { LangProvider } from "@/components/home/langContext";
 import { htmlLangAttr, resolveServerLang } from "@/lib/i18nServer";
 import "./globals.css";
 
