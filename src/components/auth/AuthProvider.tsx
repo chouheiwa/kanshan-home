@@ -31,6 +31,14 @@ export type AuthFactorySummary = {
   role: FactoryRole;
 };
 
+export type InitialAuthSnapshot = {
+  hydrated: boolean;
+  user: AuthUser | null;
+  isJudge: boolean;
+  accountScope: AccountScope | null;
+  factory: AuthFactorySummary | null;
+};
+
 export type AuthSuccessMeta = {
   homeId?: string;
   designId?: string;
@@ -120,17 +128,24 @@ export function parseClaimedCount(raw: string | null | undefined): number | null
   return n;
 }
 
-export function AuthProvider({ children }: { children: ReactNode }) {
+export function AuthProvider({
+  children,
+  initialAuth,
+}: {
+  children: ReactNode;
+  initialAuth?: InitialAuthSnapshot;
+}) {
   const [lang] = useLangValue();
   const langRef = useRef<Lang>(lang);
   langRef.current = lang;
 
-  const [user, setUser] = useState<AuthUser | null>(null);
-  const [isJudge, setIsJudge] = useState(false);
-  const [accountScope, setAccountScope] = useState<AccountScope | null>(null);
-  const [factory, setFactory] = useState<AuthFactorySummary | null>(null);
+  const hasInitialAuth = Boolean(initialAuth?.hydrated);
+  const [user, setUser] = useState<AuthUser | null>(initialAuth?.user ?? null);
+  const [isJudge, setIsJudge] = useState(Boolean(initialAuth?.isJudge));
+  const [accountScope, setAccountScope] = useState<AccountScope | null>(initialAuth?.accountScope ?? null);
+  const [factory, setFactory] = useState<AuthFactorySummary | null>(initialAuth?.factory ?? null);
   const [quotas, setQuotas] = useState<AnonQuotasSnapshot | null>(null);
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(!hasInitialAuth);
   const [modalOpts, setModalOpts] = useState<AuthModalOptions | null>(null);
   const [resumedIntent, setResumedIntent] = useState<PendingAuthIntent | null>(null);
   const [toast, setToast] = useState<string | null>(null);
@@ -213,7 +228,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     let cancelled = false;
     void (async () => {
-      const nextUser = await refreshAuth();
+      // RootLayout 已通过 SSR 注入初始会话态时，跳过首屏冗余的 GET /api/auth/me 请求
+      const resolveInitialUser = async (): Promise<AuthUser | null> => {
+        if (hasInitialAuth) return initialAuth?.user ?? null;
+        const nextUser = await refreshAuth();
+        return nextUser;
+      };
+      const nextUser = await resolveInitialUser();
       if (cancelled) return;
 
       let showedClaimToast = false;

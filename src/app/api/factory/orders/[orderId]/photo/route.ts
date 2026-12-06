@@ -1,7 +1,9 @@
-// POST /api/factory/orders/[orderId]/photo：车间质检/包装实拍照片上传（仅限本厂 canManageProduction 角色，严格租户隔离 + 类型与体积校验）
+// POST /api/factory/orders/[orderId]/photo：车间质检/包装实拍照片上传
+// 使用 sharp 异步压缩为 WebP 主图（最长边 ≤1600px, q=82）+ 320px 缩略图（-thumb.webp），全程异步落盘无主线程阻塞
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
+import sharp from "sharp";
 import { assertFactoryOrderOwnership, requireFactorySession } from "@/lib/factoryAuth";
 import { sitePhotosRootDir } from "@/lib/home/sitePhotosFs";
 import { LIMITS, clientKey, limited } from "@/lib/rateLimit";
@@ -24,6 +26,29 @@ function detectImageType(buf: Buffer): { mime: string; ext: "jpg" | "png" | "web
     return { mime: "image/webp", ext: "webp" };
   }
   return null;
+}
+
+async function compressWorkshopPhoto(
+  buf: Buffer,
+  fallback: { mime: string; ext: "jpg" | "png" | "webp" },
+): Promise<{ mainBuf: Buffer; thumbBuf: Buffer | null; mime: string; ext: "jpg" | "png" | "webp" }> {
+  try {
+    const [mainBuf, thumbBuf] = await Promise.all([
+      sharp(buf)
+        .rotate()
+        .resize({ width: 1600, height: 1600, fit: "inside", withoutEnlargement: true })
+        .webp({ quality: 82 })
+        .toBuffer(),
+      sharp(buf)
+        .rotate()
+        .resize({ width: 320, height: 320, fit: "inside", withoutEnlargement: true })
+        .webp({ quality: 75 })
+        .toBuffer(),
+    ]);
+    return { mainBuf, thumbBuf, mime: "image/webp", ext: "webp" };
+  } catch {
+    return { mainBuf: buf, thumbBuf: null, mime: fallback.mime, ext: fallback.ext };
+  }
 }
 
 export async function POST(req: Request, ctx: { params: Promise<{ orderId: string }> }) {
@@ -81,24 +106,35 @@ export async function POST(req: Request, ctx: { params: Promise<{ orderId: strin
     return Response.json({ error: "文件内容不是有效的 PNG / JPEG / WebP 图片。" }, { status: 400 });
   }
 
-  const photoId = `qc_${crypto.randomBytes(6).toString("hex")}.${detected.ext}`;
+  const compressed = await compressWorkshopPhoto(buf, detected);
+  const stem = `qc_${crypto.randomBytes(6).toString("hex")}`;
+  const photoId = `${stem}.${compressed.ext}`;
+  const thumbFile = `${stem}-thumb.webp`;
   const root = sitePhotosRootDir();
   const dir = path.resolve(root, "factory-orders", orderId);
   const absFile = path.resolve(dir, photoId);
-  if (!absFile.startsWith(root + path.sep)) {
+  const absThumb = path.resolve(dir, thumbFile);
+  if (!absFile.startsWith(root + path.sep) || !absThumb.startsWith(root + path.sep)) {
     return Response.json({ error: "非法文件路径。" }, { status: 400 });
   }
 
-  fs.mkdirSync(dir, { recursive: true });
-  fs.writeFileSync(absFile, buf);
+  await fs.promises.mkdir(dir, { recursive: true });
+  await Promise.all([
+    fs.promises.writeFile(absFile, compressed.mainBuf),
+    ...(compressed.thumbBuf ? [fs.promises.writeFile(absThumb, compressed.thumbBuf)] : []),
+  ]);
 
+  const photoUrl = `/api/factory/orders/${encodeURIComponent(orderId)}/photo/${encodeURIComponent(photoId)}`;
   return Response.json(
     {
       ok: true,
       photoId,
-      mime: detected.mime,
-      bytes: buf.length,
-      photoUrl: `/api/factory/orders/${encodeURIComponent(orderId)}/photo/${encodeURIComponent(photoId)}`,
+      mime: compressed.mime,
+      bytes: compressed.mainBuf.length,
+      ...(compressed.thumbBuf ? { thumbBytes: compressed.thumbBuf.length } : {}),
+      originalBytes: buf.length,
+      photoUrl,
+      thumbUrl: `${photoUrl}?thumb=1`,
     },
     { status: 201 },
   );

@@ -138,15 +138,73 @@ export async function POST(req: Request) {
     };
   }
 
-  const result = await runFactoryAiCopilot(auth.session, deskSlice, {
-    message,
-    tool,
-    orderId,
-    rfqNo,
-    groupId,
-    targetMarginPct,
-    bossNote,
+  const wantStream =
+    (req.headers.get("accept") ?? "").includes("text/event-stream") || body.stream === true;
+
+  if (!wantStream) {
+    const result = await runFactoryAiCopilot(auth.session, deskSlice, {
+      message,
+      tool,
+      orderId,
+      rfqNo,
+      groupId,
+      targetMarginPct,
+      bossNote,
+      signal: req.signal,
+    });
+    return Response.json(result);
+  }
+
+  // 两段式 SSE 流式响应：第 1 帧 <20ms 立即推送确定性工具结构化卡片，第 2 阶段流式推送 LLM 润色正文并做数值守卫最终校验
+  const encoder = new TextEncoder();
+  const stream = new ReadableStream<Uint8Array>({
+    async start(controller) {
+      let closed = false;
+      const sendEvent = (eventName: string, data: unknown) => {
+        if (closed || req.signal.aborted) return;
+        try {
+          controller.enqueue(encoder.encode(`event: ${eventName}\ndata: ${JSON.stringify(data)}\n\n`));
+        } catch {
+          closed = true;
+        }
+      };
+      try {
+        const finalResult = await runFactoryAiCopilot(auth.session, deskSlice, {
+          message,
+          tool,
+          orderId,
+          rfqNo,
+          groupId,
+          targetMarginPct,
+          bossNote,
+          signal: req.signal,
+          onToolResult: (stage1) => sendEvent("tool_result", stage1),
+          onDelta: (text) => sendEvent("delta", { text }),
+        });
+        sendEvent("done", finalResult);
+      } catch (err) {
+        if (!req.signal.aborted) {
+          sendEvent("error", { error: (err as Error)?.message || "AI 副驾生成失败" });
+        }
+      } finally {
+        if (!closed) {
+          closed = true;
+          try {
+            controller.close();
+          } catch {
+            // already closed
+          }
+        }
+      }
+    },
   });
 
-  return Response.json(result);
+  return new Response(stream, {
+    status: 200,
+    headers: {
+      "Content-Type": "text/event-stream; charset=utf-8",
+      "Cache-Control": "no-cache, no-transform",
+      "X-Accel-Buffering": "no",
+    },
+  });
 }

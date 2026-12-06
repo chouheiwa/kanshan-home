@@ -1,7 +1,7 @@
 "use client";
 
 // 佛山车间 1220×2440mm 交互式 CNC 套料排板可视化 + 柜体结构拆解 + 装柜进度条 + 可打印车间工单与分楼层外箱唛头弹窗
-import { useMemo, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { CutlistMepCutout, CutlistPanelSpec, FactoryOrderPublic } from "@/lib/factoryAuth";
 
 export const CNC_BOARD_WIDTH_MM = 1220;
@@ -401,6 +401,294 @@ function DeterministicMatrix({ seed }: { seed: string }) {
   );
 }
 
+/** 独立 React.memo 的 CNC SVG 套料画布：仅靠 CSS :hover 即时高亮，悬停检视零重渲染整张 SVG 画布 */
+const CncSheetCanvas = memo(function CncSheetCanvas({
+  orderId,
+  sheet,
+  selectedUid,
+  onSelectPanel,
+  onHoverPanel,
+}: {
+  orderId: string;
+  sheet: CncSheetLayout;
+  selectedUid: string | null;
+  onSelectPanel: (uid: string) => void;
+  onHoverPanel: (uid: string) => void;
+}) {
+  const padLeft = 110;
+  const padTop = 95;
+  const vbW = CNC_BOARD_LENGTH_MM + padLeft + 55;
+  const vbH = CNC_BOARD_WIDTH_MM + padTop + 55;
+
+  return (
+    <div className="fp2-svg-stage">
+      <svg
+        viewBox={`0 0 ${vbW} ${vbH}`}
+        className="fp2-cnc-svg"
+        role="img"
+        aria-label={`大板 #${sheet.sheetIndex} 1220×2440mm CNC 开料套料图`}
+      >
+        <defs>
+          <pattern id={`offcut-${orderId}`} width="36" height="36" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
+            <line x1="0" y1="0" x2="0" y2="36" stroke="#CBD5E1" strokeWidth="4" />
+          </pattern>
+        </defs>
+
+        {/* 顶部长度标尺 2440 mm */}
+        <line x1={padLeft} y1="42" x2={padLeft + CNC_BOARD_LENGTH_MM} y2="42" stroke="#64748B" strokeWidth="4" />
+        <line x1={padLeft} y1="26" x2={padLeft} y2="58" stroke="#64748B" strokeWidth="4" />
+        <line x1={padLeft + CNC_BOARD_LENGTH_MM} y1="26" x2={padLeft + CNC_BOARD_LENGTH_MM} y2="58" stroke="#64748B" strokeWidth="4" />
+        <text
+          x={padLeft + CNC_BOARD_LENGTH_MM / 2}
+          y="32"
+          textAnchor="middle"
+          fill="#334155"
+          fontSize="38"
+          fontWeight="700"
+          fontFamily="monospace"
+        >
+          2440 mm（大板长度 · 纹理主向 →）
+        </text>
+
+        {/* 左侧宽度标尺 1220 mm */}
+        <line x1="48" y1={padTop} x2="48" y2={padTop + CNC_BOARD_WIDTH_MM} stroke="#64748B" strokeWidth="4" />
+        <line x1="32" y1={padTop} x2="64" y2={padTop} stroke="#64748B" strokeWidth="4" />
+        <line x1="32" y1={padTop + CNC_BOARD_WIDTH_MM} x2="64" y2={padTop + CNC_BOARD_WIDTH_MM} stroke="#64748B" strokeWidth="4" />
+        <text
+          x="36"
+          y={padTop + CNC_BOARD_WIDTH_MM / 2}
+          textAnchor="middle"
+          fill="#334155"
+          fontSize="38"
+          fontWeight="700"
+          fontFamily="monospace"
+          transform={`rotate(-90 36 ${padTop + CNC_BOARD_WIDTH_MM / 2})`}
+        >
+          1220 mm
+        </text>
+
+        {/* 整张大板底板（斜线表示余料/废料区） */}
+        <rect
+          x={padLeft}
+          y={padTop}
+          width={CNC_BOARD_LENGTH_MM}
+          height={CNC_BOARD_WIDTH_MM}
+          fill={`url(#offcut-${orderId})`}
+          stroke="#0F172A"
+          strokeWidth="6"
+          rx="6"
+        />
+
+        {/* 各切割板件 */}
+        {sheet.panels.map((p) => {
+          const px = padLeft + p.x;
+          const py = padTop + p.y;
+          const isSelected = selectedUid === p.uid;
+          const showText = p.spanX >= 260 && p.spanY >= 140;
+          return (
+            <g
+              key={p.uid}
+              className={`fp2-cnc-panel-group${isSelected ? " is-selected" : ""}`}
+              data-testid={`cnc-panel-${p.uid}`}
+              onMouseEnter={() => onHoverPanel(p.uid)}
+              onClick={() => onSelectPanel(p.uid)}
+              style={{ cursor: "pointer" }}
+            >
+              <rect
+                className="fp2-cnc-panel-rect"
+                x={px}
+                y={py}
+                width={p.spanX}
+                height={p.spanY}
+                fill={p.color}
+                stroke={isSelected ? "#0F172A" : p.stroke}
+                strokeWidth={isSelected ? 10 : 5}
+                rx="4"
+              />
+
+              {/* PUR 四边封边高亮橙色边条 */}
+              {p.edges.top && (
+                <line x1={px + 6} y1={py + 8} x2={px + p.spanX - 6} y2={py + 8} stroke="#EA580C" strokeWidth="10" />
+              )}
+              {p.edges.bottom && (
+                <line x1={px + 6} y1={py + p.spanY - 8} x2={px + p.spanX - 6} y2={py + p.spanY - 8} stroke="#EA580C" strokeWidth="10" />
+              )}
+              {p.edges.left && (
+                <line x1={px + 8} y1={py + 6} x2={px + 8} y2={py + p.spanY - 6} stroke="#EA580C" strokeWidth="10" />
+              )}
+              {p.edges.right && (
+                <line x1={px + p.spanX - 8} y1={py + 6} x2={px + p.spanX - 8} y2={py + p.spanY - 6} stroke="#EA580C" strokeWidth="10" />
+              )}
+
+              {/* P0-4: 背板水电/机电 CNC 预开孔虚线红框标注 */}
+              {p.mepCutouts && p.mepCutouts.length > 0 && p.mepCutouts.map((cut, cIdx) => {
+                const holeW = Math.min(p.spanX * 0.4, Math.max(85, cut.widthMm ?? 110));
+                const holeH = Math.min(p.spanY * 0.4, Math.max(85, cut.heightMm ?? 110));
+                const ratioX = p.origLengthMm > 0 ? Math.min(0.85, Math.max(0.1, cut.elevationBottomMm / p.origLengthMm)) : 0.35;
+                const ratioY = p.origWidthMm > 0 ? Math.min(0.85, Math.max(0.1, cut.offsetLeftMm / p.origWidthMm)) : 0.45;
+                const cx = px + Math.max(16, Math.min(p.spanX - holeW - 16, p.spanX * ratioX - holeW / 2));
+                const cy = py + Math.max(16, Math.min(p.spanY - holeH - 16, p.spanY * ratioY - holeH / 2));
+                return (
+                  <g key={`mep-${p.uid}-${cIdx}`} data-testid={`cnc-mep-cutout-${p.uid}-${cIdx}`}>
+                    <rect
+                      x={cx}
+                      y={cy}
+                      width={holeW}
+                      height={holeH}
+                      fill="rgba(220, 38, 38, 0.16)"
+                      stroke="#DC2626"
+                      strokeWidth="7"
+                      strokeDasharray="18 10"
+                      rx="4"
+                    />
+                    <text
+                      x={cx + holeW / 2}
+                      y={cy + holeH / 2 + 10}
+                      textAnchor="middle"
+                      fill="#991B1B"
+                      fontSize="26"
+                      fontWeight="800"
+                    >
+                      MEP
+                    </text>
+                  </g>
+                );
+              })}
+
+              {/* 纹理方向箭头 */}
+              {p.spanX >= 220 && p.spanY >= 120 && (
+                <text
+                  x={px + p.spanX - 24}
+                  y={py + 48}
+                  textAnchor="end"
+                  fill={p.stroke}
+                  fontSize="34"
+                  fontWeight="700"
+                >
+                  {p.grainLock ? "↔ 锁纹" : "↻ 活纹"}
+                </text>
+              )}
+
+              {showText && (
+                <>
+                  <text
+                    x={px + 24}
+                    y={py + 56}
+                    fill="#0F172A"
+                    fontSize="40"
+                    fontWeight="800"
+                    fontFamily="monospace"
+                  >
+                    {p.partCode}
+                  </text>
+                  <text
+                    x={px + 24}
+                    y={py + 106}
+                    fill="#334155"
+                    fontSize="34"
+                    fontWeight="600"
+                  >
+                    {p.spanX} × {p.spanY} × {p.thicknessMm}mm
+                  </text>
+                  {p.spanY >= 190 && (
+                    <text
+                      x={px + 24}
+                      y={py + 154}
+                      fill={p.stroke}
+                      fontSize="30"
+                      fontWeight="700"
+                    >
+                      {p.floorMark}
+                    </text>
+                  )}
+                </>
+              )}
+            </g>
+          );
+        })}
+      </svg>
+
+      <div className="fp2-svg-legend">
+        <span><i className="fp2-leg-swatch pur" /> 橙边：PUR 防潮封边面</span>
+        <span><i className="fp2-leg-swatch offcut" /> 斜线：可回收余料区（{sheet.wasteAreaSqm} m²）</span>
+        <span><i style={{ display: "inline-block", width: 14, height: 10, border: "2px dashed #DC2626", background: "rgba(220,38,38,0.14)", verticalAlign: "middle", marginRight: 4 }} /> 红虚线：背板水电/机电 CNC 预开孔</span>
+        <span>点击锁定或悬停板件查看开料参数</span>
+      </div>
+    </div>
+  );
+});
+
+/** 独立 React.memo 的板件实时检视卡 */
+const CncPanelInspector = memo(function CncPanelInspector({
+  panel,
+  sheet,
+}: {
+  panel: PlacedCncPanel | null;
+  sheet: CncSheetLayout;
+}) {
+  return (
+    <aside className="fp2-panel-inspector" data-testid="cnc-panel-inspector">
+      <div className="fp2-inspector-head">
+        <span className="fp2-inspector-tag">板件实时检视</span>
+        <strong>{panel ? panel.partCode : "—"}</strong>
+      </div>
+
+      {panel && (
+        <>
+          <div className="fp2-inspector-name">{panel.partName}</div>
+          <dl className="fp2-inspector-dl">
+            <div>
+              <dt>精确开料尺寸</dt>
+              <dd className="fp2-mono">
+                {panel.origLengthMm} × {panel.origWidthMm} × {panel.thicknessMm} mm
+              </dd>
+            </div>
+            <div>
+              <dt>板材与纹理</dt>
+              <dd>
+                {panel.material} ·{" "}
+                <b>{panel.grainLock ? "锁定直纹 ↔" : "可 90° 旋转套料 ↻"}</b>
+              </dd>
+            </div>
+            <div>
+              <dt>封边工艺</dt>
+              <dd className="fp2-pur-text">{panel.edgeBanding}</dd>
+            </div>
+            <div>
+              <dt>分楼层装箱唛头</dt>
+              <dd>
+                <span className="fp2-floor-badge">{panel.floorMark}</span>
+              </dd>
+            </div>
+            <div>
+              <dt>本张大板利用率</dt>
+              <dd className="fp2-mono">
+                <b>{sheet.utilizationPct}%</b>（净用 {sheet.usedAreaSqm}㎡ / 余料 {sheet.wasteAreaSqm}㎡）
+              </dd>
+            </div>
+            {panel.mepCutouts && panel.mepCutouts.length > 0 && (
+              <div data-testid="cnc-inspector-mep-cutouts">
+                <dt style={{ color: "#B91C1C" }}>背板 CNC 水电预开孔（{panel.mepCutouts.length} 处）</dt>
+                <dd>
+                  <ul style={{ margin: "4px 0 0", paddingLeft: 16, fontSize: 12, lineHeight: 1.5, color: "#991B1B" }}>
+                    {panel.mepCutouts.map((c, idx) => (
+                      <li key={idx}>
+                        <b>{c.label}</b> · 距左 <span className="fp2-mono">{c.offsetLeftMm}mm</span> · 距底{" "}
+                        <span className="fp2-mono">{c.elevationBottomMm}mm</span>
+                        {c.widthMm && c.heightMm ? `（开孔 ${c.widthMm}×${c.heightMm}mm）` : ""}
+                      </li>
+                    ))}
+                  </ul>
+                </dd>
+              </div>
+            )}
+          </dl>
+        </>
+      )}
+    </aside>
+  );
+});
+
 export function FactoryNestingViewer({
   order,
   factoryName,
@@ -424,6 +712,8 @@ export function FactoryNestingViewer({
   const currentSheet = sheets[safeSheetIdx];
 
   const [selectedUid, setSelectedUid] = useState<string | null>(null);
+  const [hoveredUid, setHoveredUid] = useState<string | null>(null);
+  const hoverTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [labelModalOpen, setLabelModalOpen] = useState(false);
   const [labelPage, setLabelPage] = useState(1);
   const [showAllLabels, setShowAllLabels] = useState(false);
@@ -431,8 +721,33 @@ export function FactoryNestingViewer({
   const LABELS_PER_PAGE = 6;
   const EXPAND_BATCH_SIZE = 24;
 
+  useEffect(() => {
+    return () => {
+      if (hoverTimerRef.current) clearTimeout(hoverTimerRef.current);
+    };
+  }, []);
+
+  const handleSelectPanel = useCallback((uid: string) => {
+    if (hoverTimerRef.current) {
+      clearTimeout(hoverTimerRef.current);
+      hoverTimerRef.current = null;
+    }
+    setSelectedUid(uid);
+    setHoveredUid(uid);
+  }, []);
+
+  // 轻量节流悬停检视更新（仅更新右侧 CncPanelInspector，不触发左侧 SVG 画布重渲染）
+  const handleHoverPanel = useCallback((uid: string) => {
+    if (hoverTimerRef.current) clearTimeout(hoverTimerRef.current);
+    hoverTimerRef.current = setTimeout(() => {
+      setHoveredUid(uid);
+      hoverTimerRef.current = null;
+    }, 90);
+  }, []);
+
+  const inspectedUid = hoveredUid ?? selectedUid;
   const selectedPanel =
-    currentSheet?.panels.find((p) => p.uid === selectedUid) ??
+    currentSheet?.panels.find((p) => p.uid === inspectedUid) ??
     currentSheet?.panels[0] ??
     null;
 
@@ -505,11 +820,6 @@ export function FactoryNestingViewer({
 
   if (!currentSheet) return null;
 
-  const padLeft = 110;
-  const padTop = 95;
-  const vbW = CNC_BOARD_LENGTH_MM + padLeft + 55;
-  const vbH = CNC_BOARD_WIDTH_MM + padTop + 55;
-
   return (
     <div className="fp2-nesting-shell" data-testid="cnc-nesting-viewer">
       {/* 顶部控制栏：大板切换器 + 打印车间工单 & 唛头 */}
@@ -525,7 +835,9 @@ export function FactoryNestingViewer({
               className={`fp2-sheet-tab ${idx === safeSheetIdx ? "on" : ""}`}
               onClick={() => {
                 setSheetIdx(idx);
-                setSelectedUid(s.panels[0]?.uid ?? null);
+                const firstUid = s.panels[0]?.uid ?? null;
+                setSelectedUid(firstUid);
+                setHoveredUid(firstUid);
               }}
             >
               <span>大板 #{s.sheetIndex}</span>
@@ -550,262 +862,16 @@ export function FactoryNestingViewer({
         </div>
       </div>
 
-      {/* 主体：左侧 SVG 套料蓝图 + 右侧板件实时检视卡 */}
+      {/* 主体：左侧独立 React.memo SVG 套料蓝图 + 右侧独立 React.memo 板件实时检视卡 */}
       <div className="fp2-nesting-grid">
-        <div className="fp2-svg-stage">
-          <svg
-            viewBox={`0 0 ${vbW} ${vbH}`}
-            className="fp2-cnc-svg"
-            role="img"
-            aria-label={`大板 #${currentSheet.sheetIndex} 1220×2440mm CNC 开料套料图`}
-          >
-            <defs>
-              <pattern id={`offcut-${order.id}`} width="36" height="36" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
-                <line x1="0" y1="0" x2="0" y2="36" stroke="#CBD5E1" strokeWidth="4" />
-              </pattern>
-            </defs>
-
-            {/* 顶部长度标尺 2440 mm */}
-            <line x1={padLeft} y1="42" x2={padLeft + CNC_BOARD_LENGTH_MM} y2="42" stroke="#64748B" strokeWidth="4" />
-            <line x1={padLeft} y1="26" x2={padLeft} y2="58" stroke="#64748B" strokeWidth="4" />
-            <line x1={padLeft + CNC_BOARD_LENGTH_MM} y1="26" x2={padLeft + CNC_BOARD_LENGTH_MM} y2="58" stroke="#64748B" strokeWidth="4" />
-            <text
-              x={padLeft + CNC_BOARD_LENGTH_MM / 2}
-              y="32"
-              textAnchor="middle"
-              fill="#334155"
-              fontSize="38"
-              fontWeight="700"
-              fontFamily="monospace"
-            >
-              2440 mm（大板长度 · 纹理主向 →）
-            </text>
-
-            {/* 左侧宽度标尺 1220 mm */}
-            <line x1="48" y1={padTop} x2="48" y2={padTop + CNC_BOARD_WIDTH_MM} stroke="#64748B" strokeWidth="4" />
-            <line x1="32" y1={padTop} x2="64" y2={padTop} stroke="#64748B" strokeWidth="4" />
-            <line x1="32" y1={padTop + CNC_BOARD_WIDTH_MM} x2="64" y2={padTop + CNC_BOARD_WIDTH_MM} stroke="#64748B" strokeWidth="4" />
-            <text
-              x="36"
-              y={padTop + CNC_BOARD_WIDTH_MM / 2}
-              textAnchor="middle"
-              fill="#334155"
-              fontSize="38"
-              fontWeight="700"
-              fontFamily="monospace"
-              transform={`rotate(-90 36 ${padTop + CNC_BOARD_WIDTH_MM / 2})`}
-            >
-              1220 mm
-            </text>
-
-            {/* 整张大板底板（斜线表示余料/废料区） */}
-            <rect
-              x={padLeft}
-              y={padTop}
-              width={CNC_BOARD_LENGTH_MM}
-              height={CNC_BOARD_WIDTH_MM}
-              fill={`url(#offcut-${order.id})`}
-              stroke="#0F172A"
-              strokeWidth="6"
-              rx="6"
-            />
-
-            {/* 各切割板件 */}
-            {currentSheet.panels.map((p) => {
-              const px = padLeft + p.x;
-              const py = padTop + p.y;
-              const isSelected = selectedPanel?.uid === p.uid;
-              const showText = p.spanX >= 260 && p.spanY >= 140;
-              return (
-                <g
-                  key={p.uid}
-                  className="fp2-cnc-panel-group"
-                  data-testid={`cnc-panel-${p.uid}`}
-                  onMouseEnter={() => setSelectedUid(p.uid)}
-                  onClick={() => setSelectedUid(p.uid)}
-                  style={{ cursor: "pointer" }}
-                >
-                  <rect
-                    x={px}
-                    y={py}
-                    width={p.spanX}
-                    height={p.spanY}
-                    fill={p.color}
-                    stroke={isSelected ? "#0F172A" : p.stroke}
-                    strokeWidth={isSelected ? 10 : 5}
-                    rx="4"
-                  />
-
-                  {/* PUR 四边封边高亮橙色边条 */}
-                  {p.edges.top && (
-                    <line x1={px + 6} y1={py + 8} x2={px + p.spanX - 6} y2={py + 8} stroke="#EA580C" strokeWidth="10" />
-                  )}
-                  {p.edges.bottom && (
-                    <line x1={px + 6} y1={py + p.spanY - 8} x2={px + p.spanX - 6} y2={py + p.spanY - 8} stroke="#EA580C" strokeWidth="10" />
-                  )}
-                  {p.edges.left && (
-                    <line x1={px + 8} y1={py + 6} x2={px + 8} y2={py + p.spanY - 6} stroke="#EA580C" strokeWidth="10" />
-                  )}
-                  {p.edges.right && (
-                    <line x1={px + p.spanX - 8} y1={py + 6} x2={px + p.spanX - 8} y2={py + p.spanY - 6} stroke="#EA580C" strokeWidth="10" />
-                  )}
-
-                  {/* P0-4: 背板水电/机电 CNC 预开孔虚线红框标注 */}
-                  {p.mepCutouts && p.mepCutouts.length > 0 && p.mepCutouts.map((cut, cIdx) => {
-                    const holeW = Math.min(p.spanX * 0.4, Math.max(85, cut.widthMm ?? 110));
-                    const holeH = Math.min(p.spanY * 0.4, Math.max(85, cut.heightMm ?? 110));
-                    const ratioX = p.origLengthMm > 0 ? Math.min(0.85, Math.max(0.1, cut.elevationBottomMm / p.origLengthMm)) : 0.35;
-                    const ratioY = p.origWidthMm > 0 ? Math.min(0.85, Math.max(0.1, cut.offsetLeftMm / p.origWidthMm)) : 0.45;
-                    const cx = px + Math.max(16, Math.min(p.spanX - holeW - 16, p.spanX * ratioX - holeW / 2));
-                    const cy = py + Math.max(16, Math.min(p.spanY - holeH - 16, p.spanY * ratioY - holeH / 2));
-                    return (
-                      <g key={`mep-${p.uid}-${cIdx}`} data-testid={`cnc-mep-cutout-${p.uid}-${cIdx}`}>
-                        <rect
-                          x={cx}
-                          y={cy}
-                          width={holeW}
-                          height={holeH}
-                          fill="rgba(220, 38, 38, 0.16)"
-                          stroke="#DC2626"
-                          strokeWidth="7"
-                          strokeDasharray="18 10"
-                          rx="4"
-                        />
-                        <text
-                          x={cx + holeW / 2}
-                          y={cy + holeH / 2 + 10}
-                          textAnchor="middle"
-                          fill="#991B1B"
-                          fontSize="26"
-                          fontWeight="800"
-                        >
-                          MEP
-                        </text>
-                      </g>
-                    );
-                  })}
-
-                  {/* 纹理方向箭头 */}
-                  {p.spanX >= 220 && p.spanY >= 120 && (
-                    <text
-                      x={px + p.spanX - 24}
-                      y={py + 48}
-                      textAnchor="end"
-                      fill={p.stroke}
-                      fontSize="34"
-                      fontWeight="700"
-                    >
-                      {p.grainLock ? "↔ 锁纹" : "↻ 活纹"}
-                    </text>
-                  )}
-
-                  {showText && (
-                    <>
-                      <text
-                        x={px + 24}
-                        y={py + 56}
-                        fill="#0F172A"
-                        fontSize="40"
-                        fontWeight="800"
-                        fontFamily="monospace"
-                      >
-                        {p.partCode}
-                      </text>
-                      <text
-                        x={px + 24}
-                        y={py + 106}
-                        fill="#334155"
-                        fontSize="34"
-                        fontWeight="600"
-                      >
-                        {p.spanX} × {p.spanY} × {p.thicknessMm}mm
-                      </text>
-                      {p.spanY >= 190 && (
-                        <text
-                          x={px + 24}
-                          y={py + 154}
-                          fill={p.stroke}
-                          fontSize="30"
-                          fontWeight="700"
-                        >
-                          {p.floorMark}
-                        </text>
-                      )}
-                    </>
-                  )}
-                </g>
-              );
-            })}
-          </svg>
-
-          <div className="fp2-svg-legend">
-            <span><i className="fp2-leg-swatch pur" /> 橙边：PUR 防潮封边面</span>
-            <span><i className="fp2-leg-swatch offcut" /> 斜线：可回收余料区（{currentSheet.wasteAreaSqm} m²）</span>
-            <span><i style={{ display: "inline-block", width: 14, height: 10, border: "2px dashed #DC2626", background: "rgba(220,38,38,0.14)", verticalAlign: "middle", marginRight: 4 }} /> 红虚线：背板水电/机电 CNC 预开孔</span>
-            <span>点击或悬停任意板件查看开料参数</span>
-          </div>
-        </div>
-
-        {/* 右侧：当前选中板件实时检视卡 */}
-        <aside className="fp2-panel-inspector" data-testid="cnc-panel-inspector">
-          <div className="fp2-inspector-head">
-            <span className="fp2-inspector-tag">板件实时检视</span>
-            <strong>{selectedPanel ? selectedPanel.partCode : "—"}</strong>
-          </div>
-
-          {selectedPanel && (
-            <>
-              <div className="fp2-inspector-name">{selectedPanel.partName}</div>
-              <dl className="fp2-inspector-dl">
-                <div>
-                  <dt>精确开料尺寸</dt>
-                  <dd className="fp2-mono">
-                    {selectedPanel.origLengthMm} × {selectedPanel.origWidthMm} × {selectedPanel.thicknessMm} mm
-                  </dd>
-                </div>
-                <div>
-                  <dt>板材与纹理</dt>
-                  <dd>
-                    {selectedPanel.material} ·{" "}
-                    <b>{selectedPanel.grainLock ? "锁定直纹 ↔" : "可 90° 旋转套料 ↻"}</b>
-                  </dd>
-                </div>
-                <div>
-                  <dt>封边工艺</dt>
-                  <dd className="fp2-pur-text">{selectedPanel.edgeBanding}</dd>
-                </div>
-                <div>
-                  <dt>分楼层装箱唛头</dt>
-                  <dd>
-                    <span className="fp2-floor-badge">{selectedPanel.floorMark}</span>
-                  </dd>
-                </div>
-                <div>
-                  <dt>本张大板利用率</dt>
-                  <dd className="fp2-mono">
-                    <b>{currentSheet.utilizationPct}%</b>（净用 {currentSheet.usedAreaSqm}㎡ / 余料 {currentSheet.wasteAreaSqm}㎡）
-                  </dd>
-                </div>
-                {selectedPanel.mepCutouts && selectedPanel.mepCutouts.length > 0 && (
-                  <div data-testid="cnc-inspector-mep-cutouts">
-                    <dt style={{ color: "#B91C1C" }}>背板 CNC 水电预开孔（{selectedPanel.mepCutouts.length} 处）</dt>
-                    <dd>
-                      <ul style={{ margin: "4px 0 0", paddingLeft: 16, fontSize: 12, lineHeight: 1.5, color: "#991B1B" }}>
-                        {selectedPanel.mepCutouts.map((c, idx) => (
-                          <li key={idx}>
-                            <b>{c.label}</b> · 距左 <span className="fp2-mono">{c.offsetLeftMm}mm</span> · 距底{" "}
-                            <span className="fp2-mono">{c.elevationBottomMm}mm</span>
-                            {c.widthMm && c.heightMm ? `（开孔 ${c.widthMm}×${c.heightMm}mm）` : ""}
-                          </li>
-                        ))}
-                      </ul>
-                    </dd>
-                  </div>
-                )}
-              </dl>
-            </>
-          )}
-        </aside>
+        <CncSheetCanvas
+          orderId={order.id}
+          sheet={currentSheet}
+          selectedUid={selectedUid ?? currentSheet.panels[0]?.uid ?? null}
+          onSelectPanel={handleSelectPanel}
+          onHoverPanel={handleHoverPanel}
+        />
+        <CncPanelInspector panel={selectedPanel} sheet={currentSheet} />
       </div>
 
       {/* 下排：柜体模块等轴测结构拆解 + 20GP / 40HQ 装柜进度条 */}

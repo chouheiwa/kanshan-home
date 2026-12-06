@@ -2013,3 +2013,22 @@
 }
 
 
+
+/* P2-3: CSS-only CNC SVG panel hover highlight (zero React re-render on hover) + list pagination bar */
+.fp2-cnc-panel-group:hover > .fp2-cnc-panel-rect {
+  stroke: #0f172a;
+  stroke-width: 9;
+  filter: brightness(0.96);
+}
+.fp2-pagination-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 10px 12px;
+  border-top: 1px solid #e2e8f0;
+  background: #f8fafc;
+  font-size: 12px;
+  color: #475569;
+  flex-wrap: wrap;
+}

@@ -8,6 +8,7 @@ import type {
   CalculateTieredQuoteResult,
   DraftBilingualReplyResult,
   FactoryAiCopilotResponse,
+  FactoryAiStage1Event,
   FactoryAiToolName,
   OptimizeBatchNestingResult,
 } from "@/lib/factoryAi";
@@ -465,11 +466,40 @@ export function FactoryAiCopilot({
   const [busy, setBusy] = useState(false);
   const [stepText, setStepText] = useState("");
   const scrollRef = useRef<HTMLDivElement>(null);
+  const abortRef = useRef<AbortController | null>(null);
+
+  // 关闭抽屉或卸载时立即中止进行中的上游 AI 请求
+  useEffect(() => {
+    if (!open && abortRef.current) {
+      abortRef.current.abort();
+      abortRef.current = null;
+      setBusy(false);
+      setStepText("");
+    }
+  }, [open]);
+
+  useEffect(() => {
+    return () => {
+      if (abortRef.current) {
+        abortRef.current.abort();
+        abortRef.current = null;
+      }
+    };
+  }, []);
 
   async function sendPrompt(prompt: string, explicitTool?: FactoryAiToolName) {
     const clean = prompt.trim();
     if (!clean && !explicitTool) return;
+
+    // 取消前一个尚未结束的请求，避免并发乱序回写
+    if (abortRef.current) {
+      abortRef.current.abort();
+    }
+    const controller = new AbortController();
+    abortRef.current = controller;
+
     const userId = `u_${Date.now()}`;
+    const assistantId = `a_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
     setMessages((prev) => [
       ...prev,
       { id: userId, role: "user", text: clean || explicitTool || "执行工厂 AI 分析" },
@@ -477,13 +507,10 @@ export function FactoryAiCopilot({
     setBusy(true);
     setStepText("步骤 1/2：确定性工厂引擎核定板材、成本与出口规范…");
 
-    const stepTimer = setTimeout(() => {
-      setStepText("步骤 2/2：AI 副驾综合生成车间指导建议…");
-    }, 650);
-
     try {
       const payload: Record<string, unknown> = {
         message: clean,
+        stream: true,
         ...(explicitTool ? { tool: explicitTool } : {}),
         ...(contextTarget.kind === "order" && contextTarget.id ? { orderId: contextTarget.id } : {}),
         ...(contextTarget.kind === "rfq" && contextTarget.id ? { rfqNo: contextTarget.id } : {}),
@@ -492,19 +519,131 @@ export function FactoryAiCopilot({
       };
       const res = await fetch("/api/factory/ai", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: {
+          "Content-Type": "application/json",
+          Accept: "text/event-stream, application/json",
+        },
         body: JSON.stringify(payload),
+        signal: controller.signal,
       });
-      const j = await res.json().catch(() => ({}));
+
+      const ct = res.headers.get("content-type") ?? "";
       if (!res.ok) {
+        const j = await res.json().catch(() => ({}));
         throw new Error(typeof j.error === "string" ? j.error : `HTTP ${res.status}`);
       }
-      const data = j as FactoryAiCopilotResponse;
-      setMessages((prev) => [
-        ...prev,
-        { id: `a_${Date.now()}`, role: "assistant", text: data.reply, response: data },
-      ]);
+
+      if (ct.includes("text/event-stream") && res.body) {
+        const reader = res.body.getReader();
+        const decoder = new TextDecoder();
+        let buffer = "";
+        let createdBubble = false;
+
+        const upsertAssistant = (updater: (cur: ChatEntry | null) => ChatEntry) => {
+          setMessages((prev) => {
+            const idx = prev.findIndex((m) => m.id === assistantId);
+            if (idx === -1) return [...prev, updater(null)];
+            const next = [...prev];
+            next[idx] = updater(next[idx]);
+            return next;
+          });
+        };
+
+        const handleSseBlock = (block: string) => {
+          let eventName = "message";
+          const dataLines: string[] = [];
+          for (const line of block.split("\n")) {
+            if (line.startsWith("event:")) eventName = line.slice(6).trim();
+            else if (line.startsWith("data:")) dataLines.push(line.slice(5).trim());
+          }
+          if (!dataLines.length) return;
+          const rawData = dataLines.join("\n");
+          let parsed: unknown;
+          try {
+            parsed = JSON.parse(rawData);
+          } catch {
+            return;
+          }
+          if (eventName === "tool_result") {
+            const stage1 = parsed as FactoryAiStage1Event;
+            createdBubble = true;
+            setStepText(
+              stage1.willStreamLlm
+                ? `步骤 2/2：确定性核算完成（${stage1.deterministicMs}ms），AI 正在流式生成车间建议…`
+                : "确定性核算完成，正在整理车间指导建议…",
+            );
+            const partialResponse: FactoryAiCopilotResponse = {
+              ok: true,
+              toolUsed: stage1.toolUsed,
+              mode: "deterministic_offline",
+              model: stage1.willStreamLlm ? "streaming" : "deterministic-engine-v2",
+              reply: "",
+              toolResult: stage1.toolResult,
+              deterministicMs: stage1.deterministicMs,
+              trustedAudit: stage1.trustedAudit,
+            };
+            upsertAssistant(() => ({
+              id: assistantId,
+              role: "assistant",
+              text: "",
+              response: partialResponse,
+            }));
+          } else if (eventName === "delta") {
+            const deltaText = (parsed as { text?: string })?.text ?? "";
+            if (!deltaText) return;
+            createdBubble = true;
+            upsertAssistant((cur) => ({
+              id: assistantId,
+              role: "assistant",
+              text: `${cur?.text ?? ""}${deltaText}`,
+              response: cur?.response,
+            }));
+          } else if (eventName === "done") {
+            const data = parsed as FactoryAiCopilotResponse;
+            createdBubble = true;
+            upsertAssistant(() => ({
+              id: assistantId,
+              role: "assistant",
+              text: data.reply,
+              response: data,
+            }));
+          } else if (eventName === "error") {
+            const msg = (parsed as { error?: string })?.error || "AI 副驾生成失败";
+            upsertAssistant(() => ({
+              id: assistantId,
+              role: "assistant",
+              text: "",
+              error: msg,
+            }));
+          }
+        };
+
+        for (;;) {
+          const { value, done } = await reader.read();
+          if (done) break;
+          buffer += decoder.decode(value, { stream: true });
+          const blocks = buffer.split("\n\n");
+          buffer = blocks.pop() ?? "";
+          for (const block of blocks) {
+            if (block.trim()) handleSseBlock(block);
+          }
+        }
+        if (buffer.trim()) handleSseBlock(buffer);
+        if (!createdBubble && !controller.signal.aborted) {
+          throw new Error("AI 副驾未返回有效响应。");
+        }
+      } else {
+        const j = await res.json().catch(() => ({}));
+        const data = j as FactoryAiCopilotResponse;
+        setMessages((prev) => [
+          ...prev,
+          { id: assistantId, role: "assistant", text: data.reply, response: data },
+        ]);
+      }
     } catch (err) {
+      if ((err as Error)?.name === "AbortError" || controller.signal.aborted) {
+        return;
+      }
       setMessages((prev) => [
         ...prev,
         {
@@ -515,9 +654,11 @@ export function FactoryAiCopilot({
         },
       ]);
     } finally {
-      clearTimeout(stepTimer);
-      setBusy(false);
-      setStepText("");
+      if (abortRef.current === controller) {
+        abortRef.current = null;
+        setBusy(false);
+        setStepText("");
+      }
     }
   }
 

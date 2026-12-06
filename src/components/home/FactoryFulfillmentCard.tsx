@@ -481,8 +481,10 @@ export function FactoryFulfillmentCard({
                             <a href={ev.photoUrl} target="_blank" rel="noreferrer" title="查看车间质检实拍大图">
                               {/* eslint-disable-next-line @next/next/no-img-element */}
                               <img
-                                src={ev.photoUrl}
+                                src={`${ev.photoUrl}?thumb=1`}
                                 alt="佛山车间质检/包装实拍"
+                                loading="lazy"
+                                decoding="async"
                                 data-testid="factory-event-photo"
                                 style={{
                                   width: 120,

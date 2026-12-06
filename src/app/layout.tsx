@@ -1,6 +1,9 @@
 import type { Metadata } from "next";
-import { AuthProvider } from "@/components/auth/AuthProvider";
+import { cookies } from "next/headers";
+import { AuthProvider, type InitialAuthSnapshot } from "@/components/auth/AuthProvider";
 import { LangProvider } from "@/components/home/langContext";
+import { AUTH_COOKIE, isJudgeUser, resolveAccountScope, resolveAuthToken } from "@/lib/auth";
+import { resolveFactorySessionFromUser } from "@/lib/factoryAuth";
 import { htmlLangAttr, resolveServerLang } from "@/lib/i18nServer";
 import "./globals.css";
 
@@ -52,11 +55,28 @@ export const metadata: Metadata = {
 
 export default async function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {
   const initialLang = await resolveServerLang(undefined, "zh-Hans");
+  const cookieStore = await cookies();
+  const authToken = cookieStore.get(AUTH_COOKIE)?.value;
+  const user = resolveAuthToken(authToken);
+  const facSession = user ? resolveFactorySessionFromUser(user) : null;
+  const initialAuth: InitialAuthSnapshot = {
+    hydrated: true,
+    user,
+    isJudge: isJudgeUser(user),
+    accountScope: resolveAccountScope(user),
+    factory: facSession
+      ? {
+          id: facSession.factory.id,
+          name: facSession.factory.name,
+          role: facSession.member.role,
+        }
+      : null,
+  };
   return (
     <html lang={htmlLangAttr(initialLang)}>
       <body>
         <LangProvider initialLang={initialLang}>
-          <AuthProvider>{children}</AuthProvider>
+          <AuthProvider initialAuth={initialAuth}>{children}</AuthProvider>
         </LangProvider>
       </body>
     </html>

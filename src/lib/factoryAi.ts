@@ -150,6 +150,15 @@ export type FactoryAiToolResult =
   | OptimizeBatchNestingResult
   | DraftBilingualReplyResult;
 
+export type FactoryAiStage1Event = {
+  ok: true;
+  toolUsed: FactoryAiToolName;
+  toolResult: FactoryAiToolResult;
+  deterministicMs: number;
+  willStreamLlm: boolean;
+  trustedAudit: FactoryAiCopilotResponse["trustedAudit"];
+};
+
 export type FactoryAiCopilotRequest = {
   message?: string;
   tool?: FactoryAiToolName;
@@ -159,6 +168,12 @@ export type FactoryAiCopilotRequest = {
   targetMarginPct?: number;
   bossNote?: string;
   skipLlm?: boolean;
+  /** 可选：用于客户端取消/抽屉关闭时立即中止上游 LLM 请求 */
+  signal?: AbortSignal;
+  /** 可选：两段式 SSE 第 1 帧回调（<20ms 确定性工具结构化结果就绪即触发） */
+  onToolResult?: (stage1: FactoryAiStage1Event) => void;
+  /** 可选：两段式 SSE 第 2 阶段 LLM 文本增量回调 */
+  onDelta?: (delta: string) => void;
 };
 
 export const FACTORY_AI_LLM_TIMEOUT_MS = 12_000;
@@ -1297,12 +1312,38 @@ export async function runFactoryAiCopilot(
   const authoritativeMetrics = extractMetricsFromFactoryResult(toolResult);
   const deterministicMs = Math.max(0, Date.now() - detStart);
   const cfg = llmConfig();
+  const trustedAudit: FactoryAiCopilotResponse["trustedAudit"] = {
+    badge: "✓ 可信 AI · AI 辅助审单沟通，成本/板材/尺寸 100% 确定性引擎核定",
+    piiIsolated: true,
+    tenantFactoryId: session.factory.id,
+    tenantFactoryName: session.factory.name,
+    rbacRole: session.member.role,
+    rbacRoleLabel: FACTORY_ROLE_LABELS[session.member.role],
+    canApplyQuote: session.permissions.canQuote,
+    canManageProduction: session.permissions.canManageProduction,
+  };
+  const canTryLlm = Boolean(!req.skipLlm && cfg.apiKey && !req.signal?.aborted);
+  const llmBudget = canTryLlm ? consumeDailyLlmBudget(1) : { allowed: false };
+  const willStreamLlm = Boolean(canTryLlm && llmBudget.allowed);
+
+  // 两段式 SSE 第 1 帧：<20ms 立即推送确定性引擎核定的结构化卡片
+  if (req.onToolResult) {
+    req.onToolResult({
+      ok: true,
+      toolUsed: toolName,
+      toolResult,
+      deterministicMs,
+      willStreamLlm,
+      trustedAudit,
+    });
+  }
+
   let finalReply = deterministicText;
   let mode: FactoryAiCopilotResponse["mode"] = "deterministic_offline";
   let usedModel = "deterministic-engine-v2";
   let numericGuard: NumericGuardSummary | undefined;
 
-  if (!req.skipLlm && cfg.apiKey && consumeDailyLlmBudget(1).allowed) {
+  if (willStreamLlm && !req.signal?.aborted) {
     try {
       const systemPrompt = [
         "你是「看山工厂 AI 副驾」，专为广东佛山定制家具合作工厂（厂长/报价员/拆单师傅）服务，同时支持海外出口单与「国内直发 CN」批次。",
@@ -1321,13 +1362,40 @@ export async function runFactoryAiCopilot(
         `确定性引擎核定结果 JSON：\n${JSON.stringify(toolResult)}`,
       ].join("\n\n");
 
+      let inThinkBlock = false;
+      const onStreamDelta = req.onDelta
+        ? (chunk: string) => {
+            if (req.signal?.aborted) return;
+            let text = chunk;
+            if (text.includes("<think>")) {
+              inThinkBlock = true;
+              text = text.replace(/<think>[\s\S]*/g, "");
+            }
+            if (inThinkBlock) {
+              const endIdx = chunk.indexOf("</think>");
+              if (endIdx >= 0) {
+                inThinkBlock = false;
+                text = chunk.slice(endIdx + "</think>".length);
+              } else {
+                return;
+              }
+            }
+            if (text) req.onDelta!(text);
+          }
+        : undefined;
+
       const llmRes = await chat(
         [
           { role: "system", content: systemPrompt },
           { role: "user", content: userPrompt },
         ],
         [],
-        { timeoutMs: FACTORY_AI_LLM_TIMEOUT_MS, maxRetries: 0 },
+        {
+          timeoutMs: FACTORY_AI_LLM_TIMEOUT_MS,
+          maxRetries: 0,
+          signal: req.signal,
+          ...(onStreamDelta ? { onDelta: onStreamDelta } : {}),
+        },
       );
 
       if (llmRes.content && llmRes.content.trim().length >= 20) {
@@ -1361,7 +1429,7 @@ export async function runFactoryAiCopilot(
         }
       }
     } catch {
-      // 网络波动、超时或配额不足时无缝回退至确定性文本，确保副驾 100% 可用
+      // 网络波动、超时或客户端取消时无缝回退至确定性文本，确保副驾 100% 可用
       finalReply = deterministicText;
       mode = "deterministic_offline";
       usedModel = "deterministic-engine-v2";
@@ -1389,16 +1457,7 @@ export async function runFactoryAiCopilot(
     toolResult,
     deterministicMs,
     ...(numericGuard ? { numericGuard } : {}),
-    trustedAudit: {
-      badge: "✓ 可信 AI · AI 辅助审单沟通，成本/板材/尺寸 100% 确定性引擎核定",
-      piiIsolated: true,
-      tenantFactoryId: session.factory.id,
-      tenantFactoryName: session.factory.name,
-      rbacRole: session.member.role,
-      rbacRoleLabel: FACTORY_ROLE_LABELS[session.member.role],
-      canApplyQuote: session.permissions.canQuote,
-      canManageProduction: session.permissions.canManageProduction,
-    },
+    trustedAudit,
   };
 }
 
