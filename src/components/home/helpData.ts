@@ -262,8 +262,8 @@ export const HELP_FEATURES: readonly HelpFeatureItem[] = [
     },
     where: {
       en: "Left Rail → Plan & MEP → Origins / MEP Design",
-      "zh-Hans": "左轨 → 户型水电 → 水电标点 / 水电电路",
-      "zh-Hant": "左軌 → 戶型水電 → 水電標點 / 水電電路",
+      "zh-Hans": "左轨 → 户型水电 → 管线点位 / 水电电路",
+      "zh-Hant": "左軌 → 戶型水電 → 管線點位 / 水電電路",
       ja: "左レール → 間取・設備 → 設備起点 / 電気・配管",
     },
     desc: {
@@ -345,7 +345,7 @@ export const HELP_FEATURES: readonly HelpFeatureItem[] = [
       ja: "赤青解体・新設壁（耐力壁ロック）、アーチ・ニッチ＆物件間取り庫",
     },
     where: {
-      en: "Left Rail → Plan & MEP → Demolition & Shapes / New Home",
+      en: "Left Rail → Plan & MEP → Demolition / New Home",
       "zh-Hans": "左轨 → 户型水电 → 拆改造型 / 新建项目小区户型库",
       "zh-Hant": "左軌 → 戶型水電 → 拆改造型 / 新建項目屋苑戶型庫",
       ja: "左レール → 間取・設備 → 解体・造作 / 新規作成ライブラリ",

@@ -531,6 +531,7 @@ export function RenovationPanel({ fp, design, lang, locked, onSave, onPreview, o
           onChange={setSubTab}
           ariaLabel={R.title[lang]}
           compact
+          columns={2}
           items={[
             {
               id: "walls",

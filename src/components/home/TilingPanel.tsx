@@ -285,6 +285,7 @@ export function TilingPanel({ fp, design, lang, catalog, locked, focusRoomId, on
           value={subTab}
           onChange={setSubTab}
           ariaLabel={t(C.tabFloor)}
+          compact
           items={[
             { id: "floor", label: t(C.tabFloor), badge: plan.rooms.length },
             { id: "wall", label: t(C.tabWall), badge: plan.bom.drillHoleCount },

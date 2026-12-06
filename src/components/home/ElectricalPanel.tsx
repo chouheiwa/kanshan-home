@@ -34,7 +34,7 @@ import { MepHvacErvCard } from "./MepHvacErvCard";
 import { MepHandoverSheetCard } from "./MepHandoverSheetCard";
 
 const C = {
-  tabElectric: tr("Electrical & Smart", "电路与弱电", "電路與弱電", "電気・弱電"),
+  tabElectric: tr("Elec & Smart", "电路与弱电", "電路與弱電", "電気・弱電"),
   tabPlumbing: tr("Plumbing", "水路自动走管", "水路自動走喉", "給排水配管"),
   tabHeating: tr("Heating & BOM", "地暖与水电BOM", "地暖與水電BOM", "床暖房・積算BOM"),
   tabElevation: tr("Wall elevation", "墙面展开图", "牆面展開圖", "壁面展開図"),
@@ -841,6 +841,8 @@ export function ElectricalPanel({
           value={subTab}
           onChange={setSubTab}
           ariaLabel={t(C.brief)}
+          compact
+          columns={2}
           items={[
             { id: "electric", label: t(C.tabElectric), badge: plan.circuits.length },
             { id: "plumbing", label: t(C.tabPlumbing), badge: plumb.runs.length || plumb.fixtures.length },

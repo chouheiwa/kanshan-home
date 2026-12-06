@@ -80,7 +80,7 @@ const C = {
   ),
   advTitle: tr("Board grain & back-panel specs", "进阶板材工艺参数（纹路/背板）", "進階板材工藝參數（紋路/背板）", "木目方向・背板仕様（詳細）"),
   tabDesign: tr("Design", "柜体立面", "櫃體立面", "設計・立面"),
-  tabStorageKb: tr("Storage & Kitchen/Bath", "收纳与厨卫", "收納與廚衛", "収納・水回り"),
+  tabStorageKb: tr("Storage & Bath", "收纳与厨卫", "收納與廚衛", "収納・水回り"),
   tabCost: tr("Pricing", "透明核价", "透明核價", "見積・防坑"),
   tabCutlist: tr("Cutlist", "板材排料", "板材排料", "板取り出力"),
   bathOptionsTitle: tr("Bathroom 3D Fixtures & Wall-Hung Toilet", "卫浴悬浮柜细节 & 壁挂马桶 3D 预览", "衛浴懸浮櫃細節 & 壁掛馬桶 3D 預覽", "洗面・壁掛けトイレ3Dオプション"),
@@ -1251,6 +1251,8 @@ export function CabinetStudio({ fp, design, lang, locked, onSave, onPreview, doo
           value={subTab}
           onChange={setSubTab}
           ariaLabel={C.studioTitle[lang]}
+          compact
+          columns={2}
           items={[
             { id: "design", label: C.tabDesign[lang] },
             { id: "storage_kb", label: C.tabStorageKb[lang] },

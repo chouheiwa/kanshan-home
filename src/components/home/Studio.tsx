@@ -5312,13 +5312,15 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
             onChange={setHomeSub}
             ariaLabel={t("railHome")}
             compact
+            columns={3}
+            className="home-sub-tabs"
             items={[
-              { id: "walls", label: t("railHomeWalls") },
+              { id: "walls", label: t("railHomeWalls"), testId: "home-tab-walls" },
               { id: "renovation", label: t("railHomeRenovation"), testId: "home-tab-renovation" }, // Stage 11
-              { id: "utilities", label: t("railHomeUtilities") },
-              { id: "electrical", label: t("railHomeElectrical") },
-              { id: "elevations", label: lang === "en" ? "4-Way Elevations" : "四向立面图", testId: "home-tab-elevations" }, // Item #170
-              { id: "delivery", label: t("railHomeDelivery") },
+              { id: "utilities", label: t("railHomeUtilities"), testId: "home-tab-utilities" },
+              { id: "electrical", label: t("railHomeElectrical"), testId: "home-tab-electrical" },
+              { id: "elevations", label: t("railHomeElevations"), testId: "home-tab-elevations" }, // Item #170
+              { id: "delivery", label: t("railHomeDelivery"), testId: "home-tab-delivery" },
             ]}
           />
           {homeSub === "renovation" && ( // Stage 11
@@ -5634,6 +5636,7 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
             onChange={setStyleSub}
             ariaLabel={t("railStyle")}
             compact
+            columns={2}
             items={[
               { id: "themes", label: t("styleTabThemes") },
               {

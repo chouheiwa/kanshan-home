@@ -548,6 +548,7 @@ export function ConstructionCommandPanel({
         onChange={setSubTab}
         ariaLabel={lang === "en" ? "Construction Command Tabs" : "施工控费功能切换"}
         compact
+        columns={2}
         items={[
           { id: "gantt", label: TAB_LABELS.gantt[lang], badge: gantt.urgentReminders.length || undefined, badgeTone: gantt.urgentReminders.length ? "warn" : undefined },
           { id: "inspection", label: TAB_LABELS.inspection[lang], badge: inspection.needsFixCount || undefined, badgeTone: inspection.needsFixCount ? "risk" : undefined },

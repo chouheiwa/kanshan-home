@@ -558,10 +558,11 @@ export const T = {
   fsFacing: { en: "Facing", "zh-Hans": "朝", "zh-Hant": "朝", ja: "向" },
   railDecorTiling: { en: "Tiling", "zh-Hans": "铺砖", "zh-Hant": "鋪磚", ja: "タイル" },
   railDecorCeiling: { en: "Ceiling & Wall", "zh-Hans": "顶墙", "zh-Hant": "頂牆", ja: "天井・壁" },
-  railDecorOpenings: { en: "Openings & Floors", "zh-Hans": "门窗楼层", "zh-Hant": "門窗樓層", ja: "窓・多層" },
+  railDecorOpenings: { en: "Doors & Floors", "zh-Hans": "门窗楼层", "zh-Hant": "門窗樓層", ja: "窓・多層" },
   railHomeWalls: { en: "Walls & Plan", "zh-Hans": "户型墙体", "zh-Hant": "戶型牆體", ja: "間取・壁" },
-  railHomeUtilities: { en: "Origins", "zh-Hans": "水电标点", "zh-Hant": "水電標點", ja: "設備起点" },
+  railHomeUtilities: { en: "Origins", "zh-Hans": "管线点位", "zh-Hant": "管線點位", ja: "設備起点" },
   railHomeElectrical: { en: "MEP Design", "zh-Hans": "水电电路", "zh-Hant": "水電電路", ja: "電気・配管" },
+  railHomeElevations: { en: "Elevations", "zh-Hans": "四向立面", "zh-Hant": "四向立面", ja: "4方向立面" },
   railHomeDelivery: { en: "Delivery", "zh-Hans": "入户设置", "zh-Hant": "入戶設定", ja: "搬入条件" },
   styleTabThemes: { en: "Themes & Budget", "zh-Hans": "整屋换装", "zh-Hant": "整屋換裝", ja: "テーマ切替" },
   styleTabFinishes: { en: "Wall & Floor", "zh-Hans": "墙地换色", "zh-Hant": "牆地換色", ja: "壁・床色" },
@@ -919,7 +920,7 @@ export const T = {
   videoExportReady: { en: "Video exported", "zh-Hans": "视频已导出", "zh-Hant": "影片已匯出", ja: "動画を書き出しました" },
   videoExportStoryboard: { en: "Storyboard PNG exported", "zh-Hans": "已导出分镜长图 PNG", "zh-Hant": "已匯出分鏡長圖 PNG", ja: "ストーリーボードPNGを出力しました" },
   // Stage 11: Non-Standard Renovation & Demolition
-  railHomeRenovation: { en: "Demolition & Shapes", "zh-Hans": "拆改造型", "zh-Hant": "拆改造型", ja: "解体・造作" },
+  railHomeRenovation: { en: "Demolition", "zh-Hans": "拆改造型", "zh-Hant": "拆改造型", ja: "解体・造作" },
   tabRenovation: { en: "Demolition & Structural", "zh-Hans": "拆改与造型", "zh-Hant": "拆改與造型", ja: "解体・構造造作" },
   // Mainland China (CN) Domestic Mode Copy Overrides
   crossBorderDetailCn: { en: "Factory-direct total", "zh-Hans": "工厂直采总价", "zh-Hant": "工廠直採總價", ja: "工場直買総額" },

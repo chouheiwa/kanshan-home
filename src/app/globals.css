@@ -1732,7 +1732,7 @@ picture.kanshan { display: contents; }
 
 /* Stage 8: Parametric Openings / Balcony Enclosure & Multi-Level Staircase Studio */
 .st8-panel, .st8-stack { display: grid; gap: 12px; }
-.st8-subtabs, .st8-actions, .st8-pills, .st8-checks { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.st8-actions, .st8-pills, .st8-checks { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .st8-subtabs .scope-chip.active, .st8-pills .scope-chip.active { background: var(--brand); color: #fff; border-color: var(--brand); }
 .st8-toolbar, .st8-card, .st8-empty { display: grid; gap: 10px; }
 .st8-grid-2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; align-items: start; }
@@ -1798,7 +1798,7 @@ picture.kanshan { display: contents; }
   padding: 2px 8px;
 }
 
-/* Unified Segmented Control shared across ALL Stage 1–8 panels */
+/* Unified Segmented Control shared across ALL Stage 1–11 panels */
 .ks-segmented {
   display: grid;
   grid-auto-flow: column;
@@ -1808,6 +1808,28 @@ picture.kanshan { display: contents; }
   border-radius: 999px;
   background: var(--bg-deep);
   border: 1px solid var(--line);
+}
+.ks-segmented.cols-2 {
+  grid-auto-flow: row;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 4px;
+  padding: 4px;
+}
+.ks-segmented.cols-3 {
+  grid-auto-flow: row;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 4px;
+  padding: 4px;
+}
+/* Safety net inside narrow drawers & mobile sheets: never cram 5-6 tabs into 1 single row */
+.wb-drawer .ks-segmented[data-count="5"],
+.wb-drawer .ks-segmented[data-count="6"],
+.wb-mobile-sheet .ks-segmented[data-count="5"],
+.wb-mobile-sheet .ks-segmented[data-count="6"] {
+  grid-auto-flow: row;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 4px;
+  padding: 4px;
 }
 .ks-segmented button {
   border: 0;
@@ -1836,8 +1858,29 @@ picture.kanshan { display: contents; }
   padding: 4px 6px;
   font-size: 12px;
 }
+.wb-drawer .ks-segmented.compact button,
+.wb-mobile-sheet .ks-segmented.compact button {
+  padding: 4px 5px;
+  gap: 3px;
+}
+.wb-drawer .ks-segmented .tab-badge,
+.wb-mobile-sheet .ks-segmented .tab-badge {
+  padding: 2px 4px;
+}
+.ks-segmented.cols-2 button,
+.ks-segmented.cols-3 button {
+  min-height: 32px;
+  padding: 5px 6px;
+  font-size: 12px;
+}
+.ks-segmented.cols-2 button > span,
+.ks-segmented.cols-3 button > span {
+  overflow: visible;
+  text-overflow: clip;
+}
 .ks-segmented button:hover:not([aria-selected="true"]) {
   color: var(--ink);
+  background: rgba(255, 255, 255, 0.55);
 }
 .ks-segmented button[aria-selected="true"],
 .ks-segmented button.active {
@@ -2774,7 +2817,9 @@ picture.kanshan { display: contents; }
   grid-template-columns: minmax(0, 1fr);
 }
 .wb-drawer:not(.wide) .lighting-mood-grid,
-.wb-mobile-sheet .lighting-mood-grid {
+.wb-mobile-sheet .lighting-mood-grid,
+.wb-drawer:not(.wide) .elev4-dir-row,
+.wb-mobile-sheet .elev4-dir-row {
   grid-template-columns: repeat(2, minmax(0, 1fr));
 }
 .wb-drawer .cab-form-grid,
@@ -3216,11 +3261,21 @@ picture.kanshan { display: contents; }
   background: var(--bg-deep);
   border: 1px solid var(--line);
 }
+.ks-segmented.cols-2,
+.ks-segmented.cols-3 {
+  border-radius: 10px;
+  padding: 4px;
+  gap: 4px;
+}
 .ks-segmented button,
 .mep-tabs button,
 .inspector-tabs button,
 .login-role-switch button {
   border-radius: 6px;
+}
+.ks-segmented.cols-2 button,
+.ks-segmented.cols-3 button {
+  border-radius: 7px;
 }
 .ks-segmented button[aria-selected="true"],
 .ks-segmented button.active,

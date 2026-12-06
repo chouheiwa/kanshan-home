@@ -34,7 +34,7 @@ const COPY = {
   resetAll: tr("Reset All", "清空覆写", "清空覆寫", "リセット"),
   tabPaint: tr("Wall Paints", "乳胶漆色卡", "乳膠漆色卡", "ペイント"),
   tabFeature: tr("Accent Walls", "网红背景墙", "網紅背景牆", "アクセント壁"),
-  tabFloor: tr("Floors", "鱼骨/人字地板", "魚骨/人字地板", "床・寄木"),
+  tabFloor: tr("Floors", "鱼骨拼地板", "魚骨拼地板", "床・寄木"),
   quickRoom: tr("Target Room", "当前房间", "當前房間", "対象部屋"),
   paintAllWalls: tr("Paint All 4 Walls", "一键刷同房间四面墙", "一鍵刷同房間四面牆", "部屋全壁を一括塗装"),
   paintFloor: tr("Apply to Room Floor", "铺贴该房间地面", "鋪貼該房間地面", "この部屋の床に適用"),

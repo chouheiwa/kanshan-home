@@ -59,7 +59,7 @@ export type SegmentedTabOption<T extends string> = {
   testId?: string;
 };
 
-/** Unified Warm-Wood Gallery segmented tab control (.ks-segmented) shared across all Stage 1–8 panels. */
+/** Unified segmented tab control (.ks-segmented) shared across all Stage 1–11 panels. */
 export function SegmentedTabs<T extends string>({
   items,
   value,
@@ -67,6 +67,7 @@ export function SegmentedTabs<T extends string>({
   ariaLabel,
   className = "",
   compact = false,
+  columns,
 }: {
   items: readonly SegmentedTabOption<T>[];
   value: T;
@@ -74,12 +75,15 @@ export function SegmentedTabs<T extends string>({
   ariaLabel: string;
   className?: string;
   compact?: boolean;
+  /** Render as a multi-row grid (2 or 3 columns) so labels never truncate in narrow sidebars. */
+  columns?: 2 | 3;
 }) {
   return (
     <div
-      className={`ks-segmented${compact ? " compact" : ""}${className ? ` ${className}` : ""}`}
+      className={`ks-segmented${compact ? " compact" : ""}${columns ? ` cols-${columns}` : ""}${className ? ` ${className}` : ""}`}
       role="tablist"
       aria-label={ariaLabel}
+      data-count={items.length}
     >
       {items.map((item) => {
         const active = item.id === value;

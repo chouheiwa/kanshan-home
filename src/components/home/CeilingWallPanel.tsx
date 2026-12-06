@@ -46,9 +46,9 @@ const C = {
     "配吊頂樣式、窗簾盒與電視/床頭背景牆，即時校核淨高並聯動 3D。",
     "天井形状・カーテンボックス・アクセント壁を3D連動で設計します。",
   ),
-  tabCeiling: tr("Ceiling builder", "顶面吊顶", "頂面吊頂", "天井デザイン"),
+  tabCeiling: tr("Ceilings", "顶面吊顶", "頂面吊頂", "天井デザイン"),
   tabFeature: tr("Feature walls", "背景墙造型", "背景牆造型", "アクセント壁"),
-  tabBom: tr("Carpentry BOM", "木工算量清单", "木工算料清單", "造作BOM積算"),
+  tabBom: tr("BOM", "木工算量", "木工算料", "造作BOM"),
   autoStyle: tr("Auto-style home", "一键精装顶墙", "一鍵精裝頂牆", "おまかせ提案"),
   slabHeight: tr("Slab height", "原始层高", "原始樓底", "構造天井高"),
   save: tr("Save ceiling & walls", "保存顶墙方案", "儲存頂牆方案", "設定を保存"),
@@ -591,6 +591,7 @@ export function CeilingWallPanel({
           value={subTab}
           onChange={setSubTab}
           ariaLabel={t(C.panelTitle)}
+          compact
           items={[
             { id: "ceiling", label: t(C.tabCeiling) },
             { id: "feature", label: t(C.tabFeature) },

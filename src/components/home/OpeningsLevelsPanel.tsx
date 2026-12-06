@@ -76,9 +76,9 @@ const tr = (en: string, hans: string, hant: string, ja: string): I18n => ({
 const COPY = {
   titleOpenings: tr("Windows, Doors & Balcony Enclosure", "自由门窗与封阳台核价", "自由門窗與封露台核價", "窓・ドア・バルコニー囲い見積"),
   titleLevels: tr("Multi-Level Floors & Staircases", "多楼层切换与参数化楼梯", "多樓層切換與參數化樓梯", "多階層間取り・階段設計"),
-  subOpenings: tr("Windows & Balcony", "门窗与室内门", "門窗與室內門", "窓・室内ドア"),
-  subElevations: tr("4-Way Elevations", "四向立面图", "四向立面圖", "4方向立面図"),
-  subLevels: tr("Floors & Stairs", "多楼层楼梯", "多樓層樓梯", "多階層・階段"),
+  subOpenings: tr("Openings", "门窗定制", "門窗訂製", "窓・ドア"),
+  subElevations: tr("4-Way", "四向立面", "四向立面", "4方向立面"),
+  subLevels: tr("Levels", "多楼层", "多樓層", "多階層"),
   interiorDoorTitle: tr("4 Interior Door Styles (Live 3D + Takeoff)", "4 类室内门 3D 实时选型与算量", "4 類室內門 3D 即時選型與算量", "4種室内ドア 3Dリアルタイム選定"),
   mullionQuickTitle: tr("Window Free Mullion & Sash Config", "窗户自由分格与开启扇配置", "窗戶自由分格與開啟扇配置", "窓の自由分割・開閉設定"),
   transomPosLabel: tr("Transom / Guardrail Bar", "横梃（气窗 / 护栏）", "橫梃（氣窗 / 護欄）", "欄間・安全横桟"),
@@ -702,6 +702,7 @@ export function OpeningsLevelsPanel({
           onChange={setSubTab}
           ariaLabel={COPY.subOpenings[lang]}
           className="st8-subtabs"
+          compact
           items={[
             { id: "openings", label: COPY.subOpenings[lang], badge: bom.totalOpenings, testId: "openings-subtab-openings" },
             { id: "levels", label: COPY.subLevels[lang], badge: `${levelSummary.levelCount}F`, testId: "openings-subtab-levels" },
