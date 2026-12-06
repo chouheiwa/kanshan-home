@@ -18,7 +18,7 @@ import { findItem } from "../catalog";
 import { CLASS_COLOUR, tr, type CircuitClass } from "../electric/labels";
 import { electricalPlan, type ElectricalPlan } from "../electric/plan";
 import { roomInterior } from "../geometry";
-import { heatingPlan } from "../heating";
+import { heatingPlan, sampleSmoothHeatingPath2D } from "../heating";
 import type { HeatingPlan } from "../heating/types";
 import { computeStairGeometry, filterCabinetsForLevel, filterPlacementsForLevel, resolveLevelFloorplan } from "../levels";
 import type { FloorLevel, LevelsSettings } from "../levels/types";
@@ -1638,36 +1638,33 @@ function renderSheet05Mep(
   if (ctx.heating?.enabled) {
     const supplyCol = rgb(0.92, 0.35, 0.05);
     const returnCol = rgb(0.01, 0.52, 0.78);
+    const drawSmoothHeat = (pts: Pt[], color: ReturnType<typeof rgb>, thickness: number, opacity: number, dashArray?: number[]) => {
+      const smooth = sampleSmoothHeatingPath2D(pts);
+      for (let i = 1; i < smooth.length; i++) {
+        page.drawLine({
+          start: vp.toPdf(smooth[i - 1]),
+          end: vp.toPdf(smooth[i]),
+          thickness,
+          color,
+          opacity,
+          ...(dashArray ? { dashArray } : {}),
+        });
+      }
+    };
     for (const loop of ctx.heating.loops) {
-      for (const seg of loop.supplySegments ?? []) {
+      drawSmoothHeat(loop.supplyTrunk, supplyCol, 0.85, 0.85);
+      drawSmoothHeat(loop.returnTrunk, returnCol, 0.85, 0.85, [2, 1.5]);
+      const smoothCoil = sampleSmoothHeatingPath2D(loop.path);
+      const half = Math.ceil((smoothCoil.length - 1) / 2);
+      for (let i = 1; i < smoothCoil.length; i++) {
         page.drawLine({
-          start: vp.toPdf(seg.a),
-          end: vp.toPdf(seg.b),
-          thickness: 0.85,
-          color: supplyCol,
-          opacity: 0.85,
-        });
-      }
-      for (const seg of loop.returnSegments ?? []) {
-        page.drawLine({
-          start: vp.toPdf(seg.a),
-          end: vp.toPdf(seg.b),
-          thickness: 0.85,
-          color: returnCol,
-          opacity: 0.85,
-          dashArray: [2, 1.5],
-        });
-      }
-      const half = Math.ceil(loop.segments.length / 2);
-      loop.segments.forEach((seg, idx) => {
-        page.drawLine({
-          start: vp.toPdf(seg.a),
-          end: vp.toPdf(seg.b),
+          start: vp.toPdf(smoothCoil[i - 1]),
+          end: vp.toPdf(smoothCoil[i]),
           thickness: 0.7,
-          color: idx < half ? supplyCol : returnCol,
-          opacity: 0.72,
+          color: i - 1 < half ? supplyCol : returnCol,
+          opacity: 0.74,
         });
-      });
+      }
     }
     if (ctx.heating.manifold) {
       const mp = vp.toPdf(ctx.heating.manifold.at);

@@ -2124,13 +2124,13 @@ export const MepOverlay3D = memo(function MepOverlay3D({
         const isLoopHl = highlightedRunId === loop.id || highlightedRunId === "UFH-MANIFOLD" || highlightedRunId === "UFH-ALL";
         const loopSegs: { a: P3; b: P3 }[] = [];
         for (const s of loop.supplySegments ?? []) {
-          loopSegs.push({ a: { x: s.a.x, y: UFH_Y + 0.002, z: s.a.z }, b: { x: s.b.x, y: UFH_Y + 0.002, z: s.b.z } });
+          loopSegs.push({ a: { x: s.a.x, y: UFH_Y + 0.003, z: s.a.z }, b: { x: s.b.x, y: UFH_Y + 0.003, z: s.b.z } });
         }
         for (const s of loop.segments) {
           loopSegs.push({ a: { x: s.a.x, y: UFH_Y, z: s.a.z }, b: { x: s.b.x, y: UFH_Y, z: s.b.z } });
         }
         for (const s of loop.returnSegments ?? []) {
-          loopSegs.push({ a: { x: s.a.x, y: UFH_Y - 0.001, z: s.a.z }, b: { x: s.b.x, y: UFH_Y - 0.001, z: s.b.z } });
+          loopSegs.push({ a: { x: s.a.x, y: UFH_Y - 0.003, z: s.a.z }, b: { x: s.b.x, y: UFH_Y - 0.003, z: s.b.z } });
         }
         if (loopSegs.length) {
           metaList.push({

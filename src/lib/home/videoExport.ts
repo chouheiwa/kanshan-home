@@ -5,7 +5,7 @@ import { findItem } from "./catalog";
 import { CLASS_COLOUR } from "./electric/labels";
 import { electricalPlan, type ElectricalPlan } from "./electric/plan";
 import { roomInterior, wallSegments } from "./geometry";
-import { heatingPlan, type HeatingPlan } from "./heating";
+import { heatingPlan, sampleSmoothHeatingPath2D, type HeatingPlan } from "./heating";
 import { pointInPolygon } from "./layout";
 import { PLUMB_COLOUR } from "./plumbing/labels";
 import { plumbingPlan, type PlumbingPlan } from "./plumbing/plan";
@@ -770,7 +770,10 @@ export function renderMepGrowthFrame(
     ctx.lineWidth = 1.75;
     ctx.globalAlpha = 0.85;
     for (const loop of timeline.heating.loops) {
-      drawPartialSegments(ctx, loop.segments, ev.heatingProgress, proj.toX, proj.toY);
+      const smooth = sampleSmoothHeatingPath2D(loop.path);
+      const smoothSegs: { a: Pt; b: Pt }[] = [];
+      for (let i = 1; i < smooth.length; i++) smoothSegs.push({ a: smooth[i - 1], b: smooth[i] });
+      drawPartialSegments(ctx, smoothSegs.length ? smoothSegs : loop.segments, ev.heatingProgress, proj.toX, proj.toY);
     }
     ctx.restore();
   }

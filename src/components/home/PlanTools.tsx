@@ -48,7 +48,7 @@ import {
 } from "@/lib/home/takeoff/scale";
 import { CLASS_COLOUR } from "@/lib/home/electric/labels";
 import { electricalPlan } from "@/lib/home/electric/plan";
-import { heatingPlan } from "@/lib/home/heating";
+import { heatingPathToSvgD, heatingPlan } from "@/lib/home/heating";
 import type { LevelsSettings } from "@/lib/home/levels/types";
 import { detectMepCrossings } from "@/lib/home/mep/crossings";
 import { PLUMB_COLOUR } from "@/lib/home/plumbing/labels";
@@ -2680,22 +2680,55 @@ function MepPlanOverlaySvg({
             />
           ));
       })}
-      {/* UFH connected supply/return trunks & coils */}
+      {/* UFH connected supply/return trunks & coils (smooth circular-arc bends) */}
       {layers.heating &&
         heat?.enabled &&
-        heat.loops.map((loop) => (
-          <g key={`mh-${loop.id}`}>
-            {loop.supplySegments.map((s, i) => (
-              <line key={`hs-${i}`} x1={s.a.x} y1={s.a.z} x2={s.b.x} y2={s.b.z} stroke="#EA580C" strokeWidth={1.4} vectorEffect="non-scaling-stroke" opacity={0.85} />
-            ))}
-            {loop.segments.map((s, i) => (
-              <line key={`hc-${i}`} x1={s.a.x} y1={s.a.z} x2={s.b.x} y2={s.b.z} stroke="#F97316" strokeWidth={1.1} vectorEffect="non-scaling-stroke" opacity={0.7} />
-            ))}
-            {loop.returnSegments.map((s, i) => (
-              <line key={`hr-${i}`} x1={s.a.x} y1={s.a.z} x2={s.b.x} y2={s.b.z} stroke="#0284C7" strokeWidth={1.4} strokeDasharray="4 2" vectorEffect="non-scaling-stroke" opacity={0.82} />
-            ))}
-          </g>
-        ))}
+        heat.loops.map((loop) => {
+          const supD = heatingPathToSvgD(loop.supplyTrunk);
+          const coilD = heatingPathToSvgD(loop.path);
+          const retD = heatingPathToSvgD(loop.returnTrunk);
+          return (
+            <g key={`mh-${loop.id}`}>
+              {supD && (
+                <path
+                  d={supD}
+                  fill="none"
+                  stroke="#EA580C"
+                  strokeWidth={1.4}
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  vectorEffect="non-scaling-stroke"
+                  opacity={0.85}
+                />
+              )}
+              {coilD && (
+                <path
+                  d={coilD}
+                  fill="none"
+                  stroke="#F97316"
+                  strokeWidth={1.15}
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  vectorEffect="non-scaling-stroke"
+                  opacity={0.78}
+                />
+              )}
+              {retD && (
+                <path
+                  d={retD}
+                  fill="none"
+                  stroke="#0284C7"
+                  strokeWidth={1.4}
+                  strokeDasharray="4 2"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  vectorEffect="non-scaling-stroke"
+                  opacity={0.82}
+                />
+              )}
+            </g>
+          );
+        })}
       {/* Crossing bridge symbols (⌒ + silver ring) */}
       {crossings.map((cr) => (
         <g key={cr.id}>

@@ -17,7 +17,7 @@ import { MEP_REGIONAL_STANDARDS, PRIMARY_MEP_REGIONS, resolveMepStandard } from 
 import { WIFI_TOPOLOGY_META } from "@/lib/home/mep/wifiHeatmap";
 import { plumbingPlan, PLUMB_KIND_LABEL, PLUMB_SYSTEM_LABEL } from "@/lib/home/plumbing/plan";
 import { PLUMB_COLOUR, type PlumbSystem } from "@/lib/home/plumbing/labels";
-import { HEATING_PATTERNS, HEATING_SYSTEMS, heatingPlan, type HeatingPattern, type HeatingSettings, type HeatingSystem } from "@/lib/home/heating";
+import { HEATING_PATTERNS, HEATING_SYSTEMS, heatingPathToSvgD, heatingPlan, type HeatingPattern, type HeatingSettings, type HeatingSystem } from "@/lib/home/heating";
 import { buildMepBom, mepBomToCsv } from "@/lib/home/mepBom";
 import {
   AC_TYPES, INSTALL_METHODS, KITCHEN_APPLIANCES, LAUNDRY_APPLIANCES, ROUTING_MODES, SMART_LEVELS, SMART_PROTOCOLS, WATER_HEATERS, WIFI_TOPOLOGIES,
@@ -1734,33 +1734,55 @@ export function ElectricalPanel({
                   </label>
                 </div>
                 <PlanDiagram fp={fp} lang={lang}>
-                  {heat.loops.map((loop, li) => (
-                    <g key={loop.id}>
-                      {/* Supply trunk (red-orange) */}
-                      {loop.supplySegments.map((seg, si) => (
-                        <line key={`${loop.id}-sup-${si}`} x1={seg.a.x} y1={seg.a.z} x2={seg.b.x} y2={seg.b.z} stroke="#EA580C" strokeWidth={1.8} strokeLinecap="round" vectorEffect="non-scaling-stroke" opacity={0.92} />
-                      ))}
-                      {/* Room coil */}
-                      {loop.segments.map((seg, si) => (
-                        <line
-                          key={`${loop.id}-${si}`}
-                          x1={seg.a.x}
-                          y1={seg.a.z}
-                          x2={seg.b.x}
-                          y2={seg.b.z}
-                          stroke={li % 2 === 0 ? "#EA580C" : "#C2410C"}
-                          strokeWidth={1.5}
-                          strokeLinecap="round"
-                          vectorEffect="non-scaling-stroke"
-                          opacity={0.84}
-                        />
-                      ))}
-                      {/* Return trunk (blue-cyan) */}
-                      {loop.returnSegments.map((seg, si) => (
-                        <line key={`${loop.id}-ret-${si}`} x1={seg.a.x} y1={seg.a.z} x2={seg.b.x} y2={seg.b.z} stroke="#0284C7" strokeWidth={1.6} strokeDasharray="4 2" strokeLinecap="round" vectorEffect="non-scaling-stroke" opacity={0.86} />
-                      ))}
-                    </g>
-                  ))}
+                  {heat.loops.map((loop, li) => {
+                    const supD = heatingPathToSvgD(loop.supplyTrunk);
+                    const coilD = heatingPathToSvgD(loop.path);
+                    const retD = heatingPathToSvgD(loop.returnTrunk);
+                    return (
+                      <g key={loop.id}>
+                        {/* Supply trunk (red-orange) */}
+                        {supD && (
+                          <path
+                            d={supD}
+                            fill="none"
+                            stroke="#EA580C"
+                            strokeWidth={1.8}
+                            strokeLinecap="round"
+                            strokeLinejoin="round"
+                            vectorEffect="non-scaling-stroke"
+                            opacity={0.92}
+                          />
+                        )}
+                        {/* Room coil (smooth rounded bends) */}
+                        {coilD && (
+                          <path
+                            d={coilD}
+                            fill="none"
+                            stroke={li % 2 === 0 ? "#EA580C" : "#C2410C"}
+                            strokeWidth={1.5}
+                            strokeLinecap="round"
+                            strokeLinejoin="round"
+                            vectorEffect="non-scaling-stroke"
+                            opacity={0.86}
+                          />
+                        )}
+                        {/* Return trunk (blue-cyan) */}
+                        {retD && (
+                          <path
+                            d={retD}
+                            fill="none"
+                            stroke="#0284C7"
+                            strokeWidth={1.6}
+                            strokeDasharray="4 2"
+                            strokeLinecap="round"
+                            strokeLinejoin="round"
+                            vectorEffect="non-scaling-stroke"
+                            opacity={0.86}
+                          />
+                        )}
+                      </g>
+                    );
+                  })}
                   {heat.manifold && (
                     <g>
                       <rect x={heat.manifold.at.x - span * 0.025} y={heat.manifold.at.z - span * 0.015} width={span * 0.05} height={span * 0.03} fill="#b45309" rx={span * 0.004} />

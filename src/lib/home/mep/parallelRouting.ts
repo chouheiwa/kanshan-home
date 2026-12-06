@@ -614,6 +614,8 @@ export type SmoothPolylineOpts = {
   bendRadiusM?: number;
   /** Number of arc subdivisions per corner (default 6). */
   arcSteps?: number;
+  /** Maximum tangent setback as a fraction of the shorter adjacent segment (default 0.42). */
+  maxSetbackRatio?: number;
 };
 
 /**
@@ -670,7 +672,7 @@ export function generateSmoothBendPolyline(points: P3[], opts?: SmoothPolylineOp
       continue;
     }
 
-    const maxSetback = Math.min(lenIn, lenOut) * 0.42;
+    const maxSetback = Math.min(lenIn, lenOut) * (opts?.maxSetbackRatio ?? 0.42);
     const setback = Math.min(bendRadiusM * tanHalf, maxSetback);
     if (setback < 0.01) {
       out.push(curr);
@@ -806,7 +808,7 @@ export function buildSmoothRouteBundle(
   const bendRadiusM =
     opts?.bendRadiusM ??
     (system === "heating_supply" || system === "heating_return"
-      ? 0.068
+      ? 0.075
       : system === "drain"
         ? 0.08
         : system === "cold" || system === "hot" || system === "recirc"
@@ -839,7 +841,11 @@ export function buildSmoothRouteBundle(
 
   for (const chain of chained) {
     const spec = getPipeSpec(system, { powerStyle: opts?.powerStyle, dn: chain.dn, isJpHeader: opts?.isJpHeader });
-    const smoothPts = generateSmoothBendPolyline(chain.points, { bendRadiusM, arcSteps: 6 });
+    const smoothPts = generateSmoothBendPolyline(chain.points, {
+      bendRadiusM,
+      arcSteps: 6,
+      maxSetbackRatio: system === "heating_supply" || system === "heating_return" ? 0.46 : 0.42,
+    });
     if (smoothPts.length >= 2) flowPolylines.push(smoothPts);
 
     for (let i = 0; i < smoothPts.length - 1; i++) {

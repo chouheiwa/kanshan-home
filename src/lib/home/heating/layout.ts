@@ -23,6 +23,9 @@ import {
 const r1 = (n: number) => Math.round(n * 10) / 10;
 const r2 = (n: number) => Math.round(n * 100) / 100;
 const r3 = (n: number) => Math.round(n * 1000) / 1000;
+const r4 = (n: number) => Math.round(n * 10000) / 10000;
+const ceilMm = (n: number) => Math.ceil(n * 1000 - 1e-9) / 1000;
+const floorMm = (n: number) => Math.floor(n * 1000 + 1e-9) / 1000;
 
 /** Markets where winter radiant floor heating is practically relevant */
 export const COLD_CLIMATE_MARKETS = new Set(["US", "JP", "AU", "CN"]);
@@ -33,6 +36,8 @@ const MAX_LOOP_M = 100;
 const EDGE_INSET_M = 0.15;
 /** Twin trunk spacing (50mm = 0.05m) */
 export const UFH_TRUNK_SPACING_M = 0.05;
+/** Default PE-RT / PEX-a smooth bend radius (75mm, compliant with JGJ 142 ≥ 5×D_outer) */
+export const UFH_DEFAULT_BEND_RADIUS_M = 0.075;
 
 type KeepOutBox = { minX: number; maxX: number; minZ: number; maxZ: number };
 
@@ -126,41 +131,119 @@ function scanlineIntervals(poly: Pt[], z: number, keepOuts: KeepOutBox[] = []): 
     const x1 = xs[i + 1] - EDGE_INSET_M;
     if (x1 - x0 >= 0.2) out.push([x0, x1]);
   }
-  return keepOuts.length ? subtractKeepOuts(out, z, keepOuts) : out;
+  // Also enforce EDGE_INSET_M vertical clearance from interior horizontal walls of concave polygons
+  const edgeKeepOuts: KeepOutBox[] = keepOuts.length ? [...keepOuts] : [];
+  for (let i = 0; i < poly.length; i++) {
+    const a = poly[i];
+    const b = poly[(i + 1) % poly.length];
+    if (Math.abs(a.z - b.z) < 1e-4 && Math.abs(z - a.z) < EDGE_INSET_M - 1e-4) {
+      edgeKeepOuts.push({
+        minX: Math.min(a.x, b.x) - EDGE_INSET_M,
+        maxX: Math.max(a.x, b.x) + EDGE_INSET_M,
+        minZ: a.z - EDGE_INSET_M,
+        maxZ: a.z + EDGE_INSET_M,
+      });
+    }
+  }
+  return edgeKeepOuts.length ? subtractKeepOuts(out, z, edgeKeepOuts) : out;
 }
 
-/** Generate serpentine meander path clipped to a room polygon, keep-out zones, and optional x-slice [clipX0, clipX1]. */
-function buildSerpentinePath(poly: Pt[], spacingM: number, clipX?: [number, number], keepOuts: KeepOutBox[] = []): Pt[] {
-  const zs = poly.map((p) => p.z);
-  const minZ = Math.min(...zs) + EDGE_INSET_M;
-  const maxZ = Math.max(...zs) - EDGE_INSET_M;
-  const pts: Pt[] = [];
-  let dir = 1;
-  for (let z = minZ; z <= maxZ + 1e-6; z += spacingM) {
-    const segs = scanlineIntervals(poly, z, keepOuts)
-      .map(([a, b]): [number, number] => [
-        clipX ? Math.max(a, clipX[0]) : a,
-        clipX ? Math.min(b, clipX[1]) : b,
-      ])
-      .filter(([a, b]) => b - a >= 0.18);
-    if (!segs.length) continue;
-    const [x0, x1] = segs.sort((p, q) => (q[1] - q[0]) - (p[1] - p[0]))[0];
-    if (dir > 0) {
-      pts.push({ x: r2(x0), z: r2(z) }, { x: r2(x1), z: r2(z) });
-    } else {
-      pts.push({ x: r2(x1), z: r2(z) }, { x: r2(x0), z: r2(z) });
+const ORTHO_EPS = 1e-4;
+
+/**
+ * Remove zero-length duplicates, merge collinear consecutive segments, and collapse
+ * any zero-spacing 180° reversal so every remaining turn is strictly 90°.
+ */
+function cleanOrthogonalPath(pts: Pt[]): Pt[] {
+  const out: Pt[] = [];
+  for (const raw of pts) {
+    if (!Number.isFinite(raw.x) || !Number.isFinite(raw.z)) continue;
+    const p: Pt = { x: r3(raw.x), z: r3(raw.z) };
+    if (out.length && Math.hypot(p.x - out[out.length - 1].x, p.z - out[out.length - 1].z) < ORTHO_EPS) {
+      continue;
     }
-    dir = -dir;
+    out.push(p);
   }
-  return pts;
+  let changed = true;
+  while (changed && out.length >= 3) {
+    changed = false;
+    for (let i = 1; i < out.length - 1; i++) {
+      const a = out[i - 1];
+      const b = out[i];
+      const c = out[i + 1];
+      const sameX = Math.abs(a.x - b.x) < ORTHO_EPS && Math.abs(b.x - c.x) < ORTHO_EPS;
+      const sameZ = Math.abs(a.z - b.z) < ORTHO_EPS && Math.abs(b.z - c.z) < ORTHO_EPS;
+      if (sameX || sameZ) {
+        // Collinear (either straight-through or zero-gap 180° backtrack): drop middle vertex b
+        out.splice(i, 1);
+        // If dropping b caused a and c to coincide, drop c as well
+        if (i < out.length && Math.hypot(out[i].x - out[i - 1].x, out[i].z - out[i - 1].z) < ORTHO_EPS) {
+          out.splice(i, 1);
+        }
+        changed = true;
+        break;
+      }
+    }
+  }
+  return out;
+}
+
+function distPointToSeg2D(p: Pt, a: Pt, b: Pt): number {
+  const vx = b.x - a.x;
+  const vz = b.z - a.z;
+  const len2 = vx * vx + vz * vz;
+  if (len2 < 1e-12) return Math.hypot(p.x - a.x, p.z - a.z);
+  const t = Math.max(0, Math.min(1, ((p.x - a.x) * vx + (p.z - a.z) * vz) / len2));
+  return Math.hypot(p.x - (a.x + t * vx), p.z - (a.z + t * vz));
+}
+
+function isPointSafeInsidePolygon(p: Pt, poly: Pt[], minWallDist = EDGE_INSET_M - 0.002): boolean {
+  if (!pointInPolygon(p, poly)) return false;
+  for (let i = 0; i < poly.length; i++) {
+    if (distPointToSeg2D(p, poly[i], poly[(i + 1) % poly.length]) < minWallDist) return false;
+  }
+  return true;
+}
+
+/** Check whether an axis-aligned rectangle [x0, x1] × [z0, z1] stays strictly inside polygon `poly` with wall inset clearance. */
+function isBoxInsidePolygon(x0: number, x1: number, z0: number, z1: number, poly: Pt[]): boolean {
+  if (x1 <= x0 || z1 <= z0) return false;
+  const cx = (x0 + x1) * 0.5;
+  const cz = (z0 + z1) * 0.5;
+  const samples: Pt[] = [
+    { x: x0, z: z0 },
+    { x: x1, z: z0 },
+    { x: x1, z: z1 },
+    { x: x0, z: z1 },
+    { x: cx, z: z0 },
+    { x: cx, z: z1 },
+    { x: x0, z: cz },
+    { x: x1, z: cz },
+    { x: cx, z: cz },
+  ];
+  const nx = Math.max(2, Math.ceil((x1 - x0) / 0.35));
+  const nz = Math.max(2, Math.ceil((z1 - z0) / 0.35));
+  for (let i = 1; i < nx; i++) {
+    const x = x0 + ((x1 - x0) * i) / nx;
+    samples.push({ x, z: z0 }, { x, z: z1 });
+  }
+  for (let j = 1; j < nz; j++) {
+    const z = z0 + ((z1 - z0) * j) / nz;
+    samples.push({ x: x0, z }, { x: x1, z });
+  }
+  return samples.every((p) => isPointSafeInsidePolygon(p, poly));
 }
 
 /**
- * Generate counter-flow bifilar spiral (double spiral / 回字形双回盘管) path inside the largest
- * clear inscribed zone of a room slice, trimming away edge-aligned fixed wardrobes & cabinets first.
- * Falls back cleanly to keep-out-clipped serpentine when interior obstacles or concave shapes intrude.
+ * Trim an inset room bounding box away from wall-aligned keep-out zones (wardrobes, cabinets, showers),
+ * returning the largest clear axis-aligned rectangle plus whether any keep-out still intrudes.
  */
-function buildSpiralPath(poly: Pt[], spacingM: number, clipX?: [number, number], keepOuts: KeepOutBox[] = []): Pt[] {
+function computeTrimmedClearBox(
+  poly: Pt[],
+  spacingM: number,
+  clipX?: [number, number],
+  keepOuts: KeepOutBox[] = [],
+): { x0: number; x1: number; z0: number; z1: number; stillHits: boolean } {
   const xs = poly.map((p) => p.x);
   const zs = poly.map((p) => p.z);
   let x0 = Math.max(Math.min(...xs) + EDGE_INSET_M, clipX ? clipX[0] : -Infinity);
@@ -168,12 +251,11 @@ function buildSpiralPath(poly: Pt[], spacingM: number, clipX?: [number, number],
   let z0 = Math.min(...zs) + EDGE_INSET_M;
   let z1 = Math.max(...zs) - EDGE_INSET_M;
 
-  // Trim inscribed spiral box cleanly away from wall-backed wardrobes / fixed cabinets
   if (keepOuts.length) {
     const pad = 0.08;
+    const minSide = Math.max(0.24, spacingM * 1.5);
     for (const b of keepOuts) {
       if (b.maxX <= x0 + 0.02 || b.minX >= x1 - 0.02 || b.maxZ <= z0 + 0.02 || b.minZ >= z1 - 0.02) continue;
-      // Evaluate 4 single-edge trims and choose the trim that keeps the largest clear area
       const cands: Array<[number, number, number, number]> = [
         [Math.max(x0, b.maxX + pad), x1, z0, z1],
         [x0, Math.min(x1, b.minX - pad), z0, z1],
@@ -185,7 +267,7 @@ function buildSpiralPath(poly: Pt[], spacingM: number, clipX?: [number, number],
       for (const c of cands) {
         const w = c[1] - c[0];
         const h = c[3] - c[2];
-        if (w >= spacingM * 2.5 && h >= spacingM * 2.5 && w * h > bestArea) {
+        if (w >= minSide && h >= minSide && w * h > bestArea) {
           bestArea = w * h;
           best = c;
         }
@@ -194,55 +276,371 @@ function buildSpiralPath(poly: Pt[], spacingM: number, clipX?: [number, number],
         [x0, x1, z0, z1] = best;
       }
     }
-    const stillHits = keepOuts.some((b) => b.maxX > x0 + 0.03 && b.minX < x1 - 0.03 && b.maxZ > z0 + 0.03 && b.minZ < z1 - 0.03);
-    if (stillHits) {
-      const serp = buildSerpentinePath(poly, spacingM, clipX, keepOuts);
-      if (serp.length >= 4) return serp;
+  }
+  const stillHits = keepOuts.some(
+    (b) => b.maxX > x0 + 0.03 && b.minX < x1 - 0.03 && b.maxZ > z0 + 0.03 && b.minZ < z1 - 0.03,
+  );
+  return { x0: ceilMm(x0), x1: floorMm(x1), z0: ceilMm(z0), z1: floorMm(z1), stillHits };
+}
+
+/** Choose an even number of pipe tracks (>= 2) whose pitch stays close to spacingM without over-crowding bends. */
+function pickEvenTracks(span: number, spacingM: number): number {
+  const minPitch = Math.max(0.11, spacingM * 0.72);
+  const ideal = span / spacingM + 1;
+  const lo = Math.max(2, Math.floor(ideal / 2) * 2);
+  const hi = lo + 2;
+  const pitchLo = span / (lo - 1);
+  const pitchHi = span / (hi - 1);
+  if (pitchHi >= minPitch && Math.abs(pitchHi - spacingM) < Math.abs(pitchLo - spacingM)) {
+    return hi;
+  }
+  return lo;
+}
+
+/**
+ * Provably orthogonal, non-self-intersecting counter-flow bifilar double-spiral (双回字盘管)
+ * on an M × N even-grid lattice (M >= 2, N >= 2, both even).
+ *
+ * By induction on peeling 2-track outer frames (w -= 4, h -= 4):
+ * - Every consecutive step changes exactly one axis (strictly 0°/90° orthogonal, ZERO diagonals).
+ * - Every corner is strictly 90° (ZERO acute angles, ZERO 180° hairpin overlaps).
+ * - Visits every lattice cell once (Hamiltonian path, ZERO self-intersections).
+ * - Narrow strips (w or h < 4×spacing → M or N = 2 or 4) automatically yield a clean
+ *   2-track U-loop or 4-track nested loop along the long axis with flush ends.
+ */
+function buildEvenGridBifilarSpiral(x0: number, x1: number, z0: number, z1: number, spacingM: number): Pt[] {
+  const W = x1 - x0;
+  const H = z1 - z0;
+  if (W < 0.14 || H < 0.14) {
+    if (W >= H && W >= 0.08) {
+      const midZ = r3((z0 + z1) * 0.5);
+      return cleanOrthogonalPath([{ x: x0, z: midZ }, { x: x1, z: midZ }]);
     }
+    if (H >= 0.08) {
+      const midX = r3((x0 + x1) * 0.5);
+      return cleanOrthogonalPath([{ x: midX, z: z0 }, { x: midX, z: z1 }]);
+    }
+    return [];
   }
 
-  const corners = [
-    { x: x0, z: z0 },
-    { x: x1, z: z0 },
-    { x: x1, z: z1 },
-    { x: x0, z: z1 },
-  ];
-  if (x1 - x0 < spacingM * 2 || z1 - z0 < spacingM * 2 || !corners.every((c) => pointInPolygon(c, poly))) {
+  const M = pickEvenTracks(W, spacingM);
+  const N = pickEvenTracks(H, spacingM);
+  const xs: number[] = Array.from({ length: M }, (_, i) => (i === 0 ? x0 : i === M - 1 ? x1 : r3(x0 + (W * i) / (M - 1))));
+  const zs: number[] = Array.from({ length: N }, (_, j) => (j === 0 ? z0 : j === N - 1 ? z1 : r3(z0 + (H * j) / (N - 1))));
+
+  const supIdx: Array<[number, number]> = [];
+  const retIdx: Array<[number, number]> = [];
+  let lx = 0;
+  let rx = M - 1;
+  let tz = 0;
+  let bz = N - 1;
+
+  while (true) {
+    const w = rx - lx + 1;
+    const h = bz - tz + 1;
+    if (h === 2) {
+      supIdx.push([lx, tz], [rx, tz]);
+      retIdx.push([lx, tz + 1], [rx, tz + 1]);
+      break;
+    }
+    if (w === 2) {
+      supIdx.push([lx, tz], [lx + 1, tz], [lx + 1, bz]);
+      retIdx.push([lx, tz + 1], [lx, bz]);
+      break;
+    }
+    if (h === 4) {
+      supIdx.push([lx, tz], [rx, tz], [rx, bz], [lx, bz], [lx, tz + 2], [rx - 1, tz + 2]);
+      retIdx.push([lx, tz + 1], [rx - 1, tz + 1]);
+      break;
+    }
+    if (w === 4) {
+      supIdx.push([lx, tz], [rx, tz], [rx, bz], [lx, bz], [lx, tz + 2], [lx + 1, tz + 2], [lx + 1, bz - 1]);
+      retIdx.push([lx, tz + 1], [lx + 2, tz + 1], [lx + 2, bz - 1]);
+      break;
+    }
+    // w >= 6 && h >= 6 (both even): peel 2-track outer bifilar shell
+    supIdx.push([lx, tz], [rx, tz], [rx, bz], [lx, bz], [lx, tz + 2]);
+    retIdx.push([lx, tz + 1], [rx - 1, tz + 1], [rx - 1, bz - 1], [lx + 1, bz - 1], [lx + 1, tz + 3]);
+    lx += 2;
+    rx -= 2;
+    tz += 2;
+    bz -= 2;
+  }
+
+  retIdx.reverse();
+  const rawPts = [...supIdx, ...retIdx].map(([i, j]) => ({ x: xs[i], z: zs[j] }));
+  return cleanOrthogonalPath(rawPts);
+}
+
+/** Generate a strictly orthogonal rectangular serpentine along the room's longer axis. */
+function buildRectSerpentine(x0: number, x1: number, z0: number, z1: number, spacingM: number): Pt[] {
+  const W = x1 - x0;
+  const H = z1 - z0;
+  if (W < 0.14 || H < 0.14) {
+    if (W >= H && W >= 0.08) {
+      const midZ = r3((z0 + z1) * 0.5);
+      return cleanOrthogonalPath([{ x: x0, z: midZ }, { x: x1, z: midZ }]);
+    }
+    if (H >= 0.08) {
+      const midX = r3((x0 + x1) * 0.5);
+      return cleanOrthogonalPath([{ x: midX, z: z0 }, { x: midX, z: z1 }]);
+    }
+    return [];
+  }
+
+  const minPitch = Math.max(0.11, spacingM * 0.72);
+  const pts: Pt[] = [];
+  if (W >= H) {
+    let rows = Math.max(2, Math.round(H / spacingM) + 1);
+    while (rows > 2 && H / (rows - 1) < minPitch) rows--;
+    const zs = Array.from({ length: rows }, (_, j) => (j === 0 ? z0 : j === rows - 1 ? z1 : r3(z0 + (H * j) / (rows - 1))));
+    let dir = 1;
+    for (const z of zs) {
+      if (dir > 0) {
+        pts.push({ x: x0, z }, { x: x1, z });
+      } else {
+        pts.push({ x: x1, z }, { x: x0, z });
+      }
+      dir = -dir;
+    }
+  } else {
+    let cols = Math.max(2, Math.round(W / spacingM) + 1);
+    while (cols > 2 && W / (cols - 1) < minPitch) cols--;
+    const xs = Array.from({ length: cols }, (_, i) => (i === 0 ? x0 : i === cols - 1 ? x1 : r3(x0 + (W * i) / (cols - 1))));
+    let dir = 1;
+    for (const x of xs) {
+      if (dir > 0) {
+        pts.push({ x, z: z0 }, { x, z: z1 });
+      } else {
+        pts.push({ x, z: z1 }, { x, z: z0 });
+      }
+      dir = -dir;
+    }
+  }
+  return cleanOrthogonalPath(pts);
+}
+
+/** Check if a point lies inside any keep-out box (strict interior). */
+function pointInKeepOuts(p: Pt, keepOuts: KeepOutBox[]): boolean {
+  return keepOuts.some((b) => p.x > b.minX + 0.01 && p.x < b.maxX - 0.01 && p.z > b.minZ + 0.01 && p.z < b.maxZ - 0.01);
+}
+
+/** Generate strictly orthogonal serpentine meander path clipped to a room polygon, keep-out zones, and optional x-slice. */
+function buildSerpentinePath(poly: Pt[], spacingM: number, clipX?: [number, number], keepOuts: KeepOutBox[] = []): Pt[] {
+  const box = computeTrimmedClearBox(poly, spacingM, clipX, keepOuts);
+  if (!box.stillHits && box.x1 - box.x0 >= 0.14 && box.z1 - box.z0 >= 0.14 && isBoxInsidePolygon(box.x0, box.x1, box.z0, box.z1, poly)) {
+    return buildRectSerpentine(box.x0, box.x1, box.z0, box.z1, spacingM);
+  }
+
+  // Concave polygon or interior obstacle fallback: scanline rows with clamped orthogonal 90° turns (ZERO diagonal jumps)
+  const zs = poly.map((p) => p.z);
+  const minZ = ceilMm(Math.min(...zs) + EDGE_INSET_M);
+  const maxZ = floorMm(Math.max(...zs) - EDGE_INSET_M);
+  const spanZ = maxZ - minZ;
+  if (spanZ < 0.04) return [];
+  const stepCount = Math.max(1, Math.floor(spanZ / spacingM));
+  const rowStep = spanZ / stepCount;
+
+  type ScanRow = { z: number; a: number; b: number };
+  const rows: ScanRow[] = [];
+  for (let i = 0; i <= stepCount; i++) {
+    const z = i === 0 ? minZ : i === stepCount ? maxZ : r3(minZ + rowStep * i);
+    const segs = scanlineIntervals(poly, z, keepOuts)
+      .map(([a, b]): [number, number] => [
+        ceilMm(clipX ? Math.max(a, clipX[0]) : a),
+        floorMm(clipX ? Math.min(b, clipX[1]) : b),
+      ])
+      .filter(([a, b]) => b - a >= 0.18);
+    if (!segs.length) continue;
+    const [a, b] = segs.sort((p, q) => (q[1] - q[0]) - (p[1] - p[0]))[0];
+    rows.push({ z, a, b });
+  }
+  if (!rows.length) return [];
+  if (rows.length === 1) {
+    return cleanOrthogonalPath([{ x: rows[0].a, z: rows[0].z }, { x: rows[0].b, z: rows[0].z }]);
+  }
+
+  // Partition rows into contiguous orthogonally connectable chains and pick the longest valid chain
+  const buildChain = (slice: ScanRow[]): Pt[] => {
+    const pts: Pt[] = [];
+    let dir = 1;
+    let curStartX = slice[0].a;
+    for (let i = 0; i < slice.length; i++) {
+      const row = slice[i];
+      let endX = dir > 0 ? row.b : row.a;
+      if (i + 1 < slice.length) {
+        const next = slice[i + 1];
+        const turnX = dir > 0 ? Math.min(row.b, next.b) : Math.max(row.a, next.a);
+        const turnValid =
+          (dir > 0 ? turnX - curStartX >= 0.1 : curStartX - turnX >= 0.1) &&
+          (dir > 0 ? turnX - next.a >= 0.1 : next.b - turnX >= 0.1);
+        const midPt = { x: turnX, z: (row.z + next.z) * 0.5 };
+        if (!turnValid || !pointInPolygon(midPt, poly) || pointInKeepOuts(midPt, keepOuts)) {
+          // Close cleanly on current row without jumping diagonally
+          if (dir > 0 ? endX - curStartX >= 0.08 : curStartX - endX >= 0.08) {
+            pts.push({ x: curStartX, z: row.z }, { x: endX, z: row.z });
+          }
+          break;
+        }
+        endX = turnX;
+      }
+      if (dir > 0 ? endX - curStartX < 0.08 : curStartX - endX < 0.08) break;
+      pts.push({ x: curStartX, z: row.z }, { x: endX, z: row.z });
+      curStartX = endX;
+      dir = -dir;
+    }
+    return cleanOrthogonalPath(pts);
+  };
+
+  let bestPath: Pt[] = [];
+  let bestLen = 0;
+  for (let start = 0; start < rows.length; start++) {
+    const cand = buildChain(rows.slice(start));
+    const len = pathLengthM(cand);
+    if (len > bestLen) {
+      bestLen = len;
+      bestPath = cand;
+    }
+  }
+  return bestPath;
+}
+
+/**
+ * Generate counter-flow bifilar spiral (double spiral / 回字形双回盘管) path inside the largest
+ * clear inscribed zone of a room slice, trimming away edge-aligned fixed wardrobes & cabinets first.
+ * Narrow rooms (width < 4×spacing) cleanly produce 2-track U-loop or 4-track nested orthogonal coils.
+ * Falls back cleanly to orthogonal keep-out-clipped serpentine when interior obstacles or concave shapes intrude.
+ */
+function buildSpiralPath(poly: Pt[], spacingM: number, clipX?: [number, number], keepOuts: KeepOutBox[] = []): Pt[] {
+  const box = computeTrimmedClearBox(poly, spacingM, clipX, keepOuts);
+  if (box.stillHits) {
+    const serp = buildSerpentinePath(poly, spacingM, clipX, keepOuts);
+    if (serp.length >= 2) return serp;
+  }
+
+  const { x0, x1, z0, z1 } = box;
+  if (x1 - x0 < 0.14 || z1 - z0 < 0.14 || !isBoxInsidePolygon(x0, x1, z0, z1, poly)) {
     return buildSerpentinePath(poly, spacingM, clipX, keepOuts);
   }
 
-  const supply: Pt[] = [];
-  const step = spacingM * 2;
-  let lx = x0, rx = x1, tz = z0, bz = z1;
-  while (rx - lx >= spacingM && bz - tz >= spacingM) {
-    supply.push({ x: r2(lx), z: r2(tz) });
-    supply.push({ x: r2(rx), z: r2(tz) });
-    supply.push({ x: r2(rx), z: r2(bz) });
-    if (bz - tz < step || rx - lx < step) break;
-    supply.push({ x: r2(lx + step), z: r2(bz) });
-    lx += step;
-    tz += step;
-    rx -= step;
-    bz -= step;
+  return buildEvenGridBifilarSpiral(x0, x1, z0, z1, spacingM);
+}
+
+/**
+ * Convert an orthogonal UFH coil/trunk polyline into an SVG `<path d="...">` string with
+ * smooth circular-arc bends (`R` clamped to <= 0.48 × adjacent segment lengths per JGJ 142).
+ */
+export function heatingPathToSvgD(pts: Pt[], bendRadiusM = UFH_DEFAULT_BEND_RADIUS_M): string {
+  const clean = cleanOrthogonalPath(pts);
+  if (clean.length < 2) return "";
+  const parts: string[] = [`M ${r4(clean[0].x)} ${r4(clean[0].z)}`];
+  for (let i = 1; i < clean.length - 1; i++) {
+    const prev = clean[i - 1];
+    const curr = clean[i];
+    const next = clean[i + 1];
+    const inX = curr.x - prev.x;
+    const inZ = curr.z - prev.z;
+    const outX = next.x - curr.x;
+    const outZ = next.z - curr.z;
+    const lenIn = Math.hypot(inX, inZ);
+    const lenOut = Math.hypot(outX, outZ);
+    if (lenIn < 0.01 || lenOut < 0.01) {
+      parts.push(`L ${r4(curr.x)} ${r4(curr.z)}`);
+      continue;
+    }
+    const uInX = inX / lenIn;
+    const uInZ = inZ / lenIn;
+    const uOutX = outX / lenOut;
+    const uOutZ = outZ / lenOut;
+    const dot = Math.max(-1, Math.min(1, uInX * uOutX + uInZ * uOutZ));
+    if (dot > 0.99 || dot < -0.99) {
+      parts.push(`L ${r4(curr.x)} ${r4(curr.z)}`);
+      continue;
+    }
+    const theta = Math.acos(dot);
+    const tanHalf = Math.tan(theta * 0.5);
+    const setback = Math.min(bendRadiusM * tanHalf, lenIn * 0.48, lenOut * 0.48);
+    const radius = setback / tanHalf;
+    if (setback < 0.005 || radius < 0.005) {
+      parts.push(`L ${r4(curr.x)} ${r4(curr.z)}`);
+      continue;
+    }
+    const pStartX = curr.x - uInX * setback;
+    const pStartZ = curr.z - uInZ * setback;
+    const pEndX = curr.x + uOutX * setback;
+    const pEndZ = curr.z + uOutZ * setback;
+    const cross = uInX * uOutZ - uInZ * uOutX;
+    const sweep = cross > 0 ? 1 : 0;
+    parts.push(`L ${r4(pStartX)} ${r4(pStartZ)}`);
+    parts.push(`A ${r4(radius)} ${r4(radius)} 0 0 ${sweep} ${r4(pEndX)} ${r4(pEndZ)}`);
   }
-  const ret: Pt[] = [];
-  lx = x0 + spacingM;
-  tz = z0 + spacingM;
-  rx = x1 - spacingM;
-  bz = z1 - spacingM;
-  while (rx - lx >= spacingM * 0.5 && bz - tz >= spacingM * 0.5) {
-    ret.push({ x: r2(lx), z: r2(tz) });
-    ret.push({ x: r2(rx), z: r2(tz) });
-    ret.push({ x: r2(rx), z: r2(bz) });
-    if (bz - tz < step || rx - lx < step) break;
-    ret.push({ x: r2(lx + step), z: r2(bz) });
-    lx += step;
-    tz += step;
-    rx -= step;
-    bz -= step;
+  const last = clean[clean.length - 1];
+  parts.push(`L ${r4(last.x)} ${r4(last.z)}`);
+  return parts.join(" ");
+}
+
+/**
+ * Sample a 2D UFH polyline into smooth circular-arc points for Canvas / PDF renderers.
+ */
+export function sampleSmoothHeatingPath2D(pts: Pt[], bendRadiusM = UFH_DEFAULT_BEND_RADIUS_M, arcSteps = 6): Pt[] {
+  const clean = cleanOrthogonalPath(pts);
+  if (clean.length <= 2) return clean;
+  const out: Pt[] = [clean[0]];
+  for (let i = 1; i < clean.length - 1; i++) {
+    const prev = clean[i - 1];
+    const curr = clean[i];
+    const next = clean[i + 1];
+    const inX = curr.x - prev.x;
+    const inZ = curr.z - prev.z;
+    const outX = next.x - curr.x;
+    const outZ = next.z - curr.z;
+    const lenIn = Math.hypot(inX, inZ);
+    const lenOut = Math.hypot(outX, outZ);
+    if (lenIn < 0.01 || lenOut < 0.01) {
+      out.push(curr);
+      continue;
+    }
+    const uInX = inX / lenIn;
+    const uInZ = inZ / lenIn;
+    const uOutX = outX / lenOut;
+    const uOutZ = outZ / lenOut;
+    const dot = Math.max(-1, Math.min(1, uInX * uOutX + uInZ * uOutZ));
+    if (dot > 0.99 || dot < -0.99) {
+      out.push(curr);
+      continue;
+    }
+    const theta = Math.acos(dot);
+    const halfTheta = theta * 0.5;
+    const tanHalf = Math.tan(halfTheta);
+    const setback = Math.min(bendRadiusM * tanHalf, lenIn * 0.48, lenOut * 0.48);
+    if (setback < 0.005) {
+      out.push(curr);
+      continue;
+    }
+    const pStart = { x: curr.x - uInX * setback, z: curr.z - uInZ * setback };
+    const pEnd = { x: curr.x + uOutX * setback, z: curr.z + uOutZ * setback };
+    const w = Math.cos(halfTheta);
+    for (let s = 0; s <= arcSteps; s++) {
+      const t = s / arcSteps;
+      const omt = 1 - t;
+      const b0 = omt * omt;
+      const b1 = 2 * omt * t * w;
+      const b2 = t * t;
+      const denom = b0 + b1 + b2 || 1;
+      const pt = {
+        x: r4((b0 * pStart.x + b1 * curr.x + b2 * pEnd.x) / denom),
+        z: r4((b0 * pStart.z + b1 * curr.z + b2 * pEnd.z) / denom),
+      };
+      if (Math.hypot(pt.x - out[out.length - 1].x, pt.z - out[out.length - 1].z) > 0.002) {
+        out.push(pt);
+      }
+    }
   }
-  ret.reverse();
-  return [...supply, ...ret];
+  const last = clean[clean.length - 1];
+  if (Math.hypot(last.x - out[out.length - 1].x, last.z - out[out.length - 1].z) > 0.002) {
+    out.push(last);
+  }
+  return out;
 }
 
 function pathLengthM(pts: Pt[]): number {
@@ -324,31 +722,84 @@ function roomKeepOuts(
   return boxes;
 }
 
-/** Orthogonalize a polyline (a -> b) into crisp L-bend segments when turning between room center / doorway / coil */
+/** Orthogonalize a polyline step (a -> b) into crisp axis-aligned L-bend segments (zero diagonals). */
 function orthogonalStep(a: Pt, b: Pt): Pt[] {
-  if (Math.abs(a.x - b.x) < 0.03 || Math.abs(a.z - b.z) < 0.03) return [b];
-  return [{ x: r3(b.x), z: r3(a.z) }, b];
+  const ax = r3(a.x), az = r3(a.z), bx = r3(b.x), bz = r3(b.z);
+  if (Math.abs(ax - bx) < ORTHO_EPS && Math.abs(az - bz) < ORTHO_EPS) return [];
+  if (Math.abs(ax - bx) < ORTHO_EPS || Math.abs(az - bz) < ORTHO_EPS) return [{ x: bx, z: bz }];
+  return [{ x: bx, z: az }, { x: bx, z: bz }];
 }
 
-/** Offset a polyline perpendicularly by `offsetM` (keeping endpoints anchored smoothly) */
+/**
+ * Offset an orthogonal polyline perpendicularly by `offsetM` while keeping every segment
+ * strictly axis-aligned (exact line-intersection corners + orthogonal endpoint transitions).
+ */
 function offsetPolyline(pts: Pt[], offsetM: number, startPt: Pt, endPt: Pt): Pt[] {
-  if (pts.length < 2) return [startPt, endPt];
-  const shifted: Pt[] = [startPt];
-  for (let i = 1; i < pts.length - 1; i++) {
-    const prev = pts[i - 1], cur = pts[i], next = pts[i + 1];
-    const d1x = cur.x - prev.x, d1z = cur.z - prev.z;
-    const l1 = Math.hypot(d1x, d1z) || 1;
-    const n1x = -d1z / l1, n1z = d1x / l1;
-    const d2x = next.x - cur.x, d2z = next.z - cur.z;
-    const l2 = Math.hypot(d2x, d2z) || 1;
-    const n2x = -d2z / l2, n2z = d2x / l2;
-    let nx = n1x + n2x, nz = n1z + n2z;
-    const nl = Math.hypot(nx, nz);
-    if (nl < 0.1) { nx = n1x; nz = n1z; } else { nx /= nl; nz /= nl; }
-    shifted.push({ x: r3(cur.x + nx * offsetM), z: r3(cur.z + nz * offsetM) });
+  const sp: Pt = { x: r3(startPt.x), z: r3(startPt.z) };
+  const ep: Pt = { x: r3(endPt.x), z: r3(endPt.z) };
+  const clean = cleanOrthogonalPath(pts);
+  if (clean.length < 2) return cleanOrthogonalPath([sp, ...orthogonalStep(sp, ep)]);
+
+  type OrthoLine = { horiz: boolean; coord: number };
+  const lines: OrthoLine[] = [];
+  for (let i = 1; i < clean.length; i++) {
+    const a = clean[i - 1];
+    const b = clean[i];
+    const dx = b.x - a.x;
+    const dz = b.z - a.z;
+    if (Math.abs(dx) >= Math.abs(dz)) {
+      const dir = dx >= 0 ? 1 : -1;
+      lines.push({ horiz: true, coord: r3(a.z + dir * offsetM) });
+    } else {
+      const dir = dz >= 0 ? 1 : -1;
+      lines.push({ horiz: false, coord: r3(a.x - dir * offsetM) });
+    }
   }
-  shifted.push(endPt);
-  return shifted;
+  if (!lines.length) return cleanOrthogonalPath([sp, ...orthogonalStep(sp, ep)]);
+
+  const out: Pt[] = [sp];
+  const first = lines[0];
+  const last = lines[lines.length - 1];
+
+  if (lines.length === 1) {
+    if (first.horiz) {
+      out.push({ x: sp.x, z: first.coord }, { x: ep.x, z: first.coord }, ep);
+    } else {
+      out.push({ x: first.coord, z: sp.z }, { x: first.coord, z: ep.z }, ep);
+    }
+    return cleanOrthogonalPath(out);
+  }
+
+  // Anchor start onto first shifted line orthogonally
+  if (first.horiz) {
+    out.push({ x: sp.x, z: first.coord });
+  } else {
+    out.push({ x: first.coord, z: sp.z });
+  }
+
+  // Exact intersection between every consecutive pair of shifted H/V lines
+  for (let i = 0; i < lines.length - 1; i++) {
+    const l1 = lines[i];
+    const l2 = lines[i + 1];
+    if (l1.horiz !== l2.horiz) {
+      const x = l1.horiz ? l2.coord : l1.coord;
+      const z = l1.horiz ? l1.coord : l2.coord;
+      out.push({ x, z });
+    } else {
+      const cur = clean[i + 1];
+      const prev = out[out.length - 1];
+      const nextPt = l2.horiz ? { x: cur.x, z: l2.coord } : { x: l2.coord, z: cur.z };
+      out.push(...orthogonalStep(prev, nextPt));
+    }
+  }
+
+  // Anchor last shifted line onto endPt orthogonally
+  if (last.horiz) {
+    out.push({ x: ep.x, z: last.coord }, ep);
+  } else {
+    out.push({ x: last.coord, z: ep.z }, ep);
+  }
+  return cleanOrthogonalPath(out);
 }
 
 /**
