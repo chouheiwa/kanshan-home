@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useId, useMemo, useRef, useState, type MouseEvent, type ReactNode } from "react";
+import { useEffect, useId, useMemo, useRef, useState, type MouseEvent, type PointerEvent, type ReactNode } from "react";
 import { DEFAULT_FINISHES, FLOORS, WALLPAPERS } from "@/lib/home/finishes";
 import { roomInterior, wallSegments } from "@/lib/home/geometry";
 import { distanceToEdge, ROOM_KINDS, validateImportedPlan } from "@/lib/home/importPlan";
@@ -269,6 +269,39 @@ const copy = {
   pointType: ["Point type", "點位類型", "設備の種類", "点位类型"],
   door: ["Edit doors", "修正門位", "ドア位置を修正", "修正门位"],
   doors: ["Click a wall to add a door. Click a door to remove it.", "點牆加入門位，再點門位可以刪除。", "壁をクリックしてドアを追加し、ドアをクリックして削除します。", "点击墙体添加门，再次点击门可以删除。"],
+  overlayToggle: ["Overlay original", "原圖疊底", "元図面を重ねる", "原图叠底"],
+  overlayOpacity: ["Opacity", "透明度", "不透明度", "透明度"],
+  drawRoom: ["+ Draw room", "+ 拖框加房間", "+ 部屋枠を追加", "+ 拖框加房间"],
+  drawRoomHint: [
+    "Drag directly over the floor plan to add a room rectangle (magnetically snaps to neighboring walls).",
+    "在底圖上按住拖拽即可框選新增房間（自動吸附相鄰牆線）。",
+    "図面上でドラッグして新しい部屋枠を追加（隣接壁に自動吸着）。",
+    "在底图上按住左键拖拽即可框选添加新房间（自动吸附相邻墙线）。",
+  ],
+  dragEdge: ["Align walls", "拖邊對齊", "壁辺を微調整", "拖边对齐"],
+  dragEdgeHint: [
+    "Drag any blue room edge handle to align walls directly with the original drawing underneath.",
+    "拖動藍色房間邊線即可精準對齊底圖牆體。",
+    "青い部屋の辺ハンドルをドラッグして元図面の壁に合わせます。",
+    "拖动任意蓝色房间边线，直接对照原图底图对齐墙体。",
+  ],
+  renameRoom: ["Rename room", "重命名房間", "部屋名を変更", "重命名房间"],
+  engineVision: ["AI Vision", "AI 視覺識房", "AI視覚認識", "AI 视觉识房"],
+  engineCv: ["Enhanced CV", "智能圖形識別", "ローカル高精度認識", "本地增强识图"],
+  engineCad: ["CAD Vector", "CAD 矢量", "CADベクター", "CAD 矢量"],
+  detectedAreaBadge: ["Drawing ~%s m²", "圖面標註約 %s㎡", "図面表記 約%s㎡", "图面标注约 %s㎡"],
+  lowConfidenceTip: [
+    "Faint lines or wide openings detected — original underlay is active so you can quickly draw or align rooms in seconds.",
+    "圖紙較淡或牆體缺口較大，已開啟半透明原圖疊底：可用「拖框加房間」或「拖邊對齊」快速修正。",
+    "図面が薄い、または開口が大きいため元図面を透過表示しています。「部屋枠を追加」「壁辺を微調整」で素早く修正できます。",
+    "图纸较淡或墙体缺口较大，已默认开启半透明原图叠底：可用「拖框加房间」或「拖边对齐」几秒拉齐！",
+  ],
+  overlapHint: [
+    "That box overlaps an existing room. Draw in an open area or delete the mismatched room first.",
+    "新框與已有房間重疊，請在空白區域拉框，或先刪除誤識房間。",
+    "既存の部屋と重なっています。空きエリアで描くか、誤認識の部屋を先に削除してください。",
+    "新框与已有房间重叠，请在空白区域拉框，或先删除误识房间。",
+  ],
   showDims: ["Show dimensions", "顯示尺寸標註", "寸法を表示", "显示尺寸标注"],
   edit2d: ["2D wall & dimension editor", "2D 牆體與尺寸編輯", "2D壁・寸法エディタ", "2D 墙体与尺寸编辑"],
   edit2dHint: ["Click any wall to adjust its exact length, thickness, or add doors & windows.", "點選任意牆體即可修改精準長度、牆厚，或者加門開窗。", "壁をクリックすると正確な長さ・厚みの変更やドア・窓の追加ができます。", "点击任意墙体即可修改精准长度、墙厚，或者加门开窗。"],
@@ -432,7 +465,7 @@ function Modal({
   );
 }
 
-export type Drawing = Floorplan & Partial<Pick<ImportedFloorplan, "wallClues" | "scaleProvenance">>;
+export type Drawing = Floorplan & Partial<Pick<ImportedFloorplan, "wallClues" | "scaleProvenance" | "recognition">>;
 type DiagramRoutes = ReturnType<typeof utilityRoutes>;
 const colours: Record<UtilityPoint["kind"], string> = {
   panel: "#955315", power: "#955315",
@@ -441,6 +474,17 @@ const colours: Record<UtilityPoint["kind"], string> = {
   network: "#7c3aed",
   ac_outdoor: "#0f766e",
   ufh_manifold: "#ea580c",
+};
+
+const ROOM_OVERLAY_FILL: Partial<Record<Room["kind"], string>> = {
+  living: "#fef3c7",
+  dining: "#fde68a",
+  bedroom: "#e0e7ff",
+  kitchen: "#dcfce7",
+  bathroom: "#dbeafe",
+  balcony: "#d1fae5",
+  study: "#ede9fe",
+  genkan: "#f3f4f6",
 };
 
 /** children：叠加在户型上的 SVG（坐标 = 户型米制坐标，y 轴即 z） */
@@ -453,6 +497,13 @@ export function PlanDiagram({
   showDimensions = false,
   units = "metric",
   revealRooms = false,
+  underlayImage,
+  underlayOpacity = 0,
+  underlayRect,
+  interactiveMode = false,
+  onPointerDownSvg,
+  onPointerMoveSvg,
+  onPointerUpSvg,
   children,
 }: {
   fp: Drawing;
@@ -463,14 +514,22 @@ export function PlanDiagram({
   showDimensions?: boolean;
   units?: Units;
   revealRooms?: boolean;
+  underlayImage?: string;
+  underlayOpacity?: number;
+  underlayRect?: { x: number; y: number; w: number; h: number } | null;
+  interactiveMode?: boolean;
+  onPointerDownSvg?: (event: PointerEvent<SVGSVGElement>) => void;
+  onPointerMoveSvg?: (event: PointerEvent<SVGSVGElement>) => void;
+  onPointerUpSvg?: (event: PointerEvent<SVGSVGElement>) => void;
   children?: ReactNode;
 }) {
   const { minX, minZ, maxX, maxZ } = fp.bounds;
   const span = Math.max(maxX - minX, maxZ - minZ, 1);
-  const inset = showDimensions ? Math.max(1.35, span * 0.14) : span * 0.06;
+  const inset = showDimensions ? Math.max(1.35, span * 0.14) : span * 0.08;
   const walls = useMemo(() => wallSegments(fp), [fp]);
   const dims = useMemo(() => (showDimensions ? computeDimensionChains(fp, { units }) : []), [fp, showDimensions, units]);
   const t = translate(lang);
+  const hasUnderlay = Boolean(underlayImage && underlayRect && underlayOpacity > 0.01);
 
   function pick(event: MouseEvent<SVGSVGElement>) {
     if (!onPick) return;
@@ -485,20 +544,69 @@ export function PlanDiagram({
   const dimFont = Math.min(0.22, span / 55);
 
   return (
-    <svg className={`plan-diagram${onPick ? " plan-diagram-pick" : ""}`} viewBox={`${minX - inset} ${minZ - inset} ${maxX - minX + inset * 2} ${maxZ - minZ + inset * 2}`} onClick={onPick ? pick : undefined} role="img" aria-label={t("review")}>
+    <svg
+      className={`plan-diagram${onPick || interactiveMode ? " plan-diagram-pick" : ""}${hasUnderlay ? " has-underlay" : ""}`}
+      viewBox={`${minX - inset} ${minZ - inset} ${maxX - minX + inset * 2} ${maxZ - minZ + inset * 2}`}
+      onClick={onPick ? pick : undefined}
+      onPointerDown={onPointerDownSvg}
+      onPointerMove={onPointerMoveSvg}
+      onPointerUp={onPointerUpSvg}
+      onPointerCancel={onPointerUpSvg}
+      style={interactiveMode ? { touchAction: "none" } : undefined}
+      role="img"
+      aria-label={t("review")}
+    >
+      {hasUnderlay && underlayImage && underlayRect && (
+        <image
+          data-testid="plan-underlay-image"
+          href={underlayImage}
+          x={underlayRect.x}
+          y={underlayRect.y}
+          width={underlayRect.w}
+          height={underlayRect.h}
+          preserveAspectRatio="none"
+          opacity={underlayOpacity}
+          pointerEvents="none"
+        />
+      )}
       {fp.rooms.map((room, roomIdx) => {
         const c = roomInterior(room.polygon);
+        const fill = hasUnderlay ? (ROOM_OVERLAY_FILL[room.kind] ?? "#fbf7ef") : "#fbf7ef";
         return (
           <g key={room.id}>
             <polygon
               className={revealRooms ? "pi-reveal-room" : undefined}
               style={revealRooms ? { animationDelay: `${roomIdx * 90}ms` } : undefined}
-              fill="#fbf7ef"
+              fill={fill}
+              fillOpacity={hasUnderlay ? 0.44 : 1}
               points={room.polygon.map((p) => `${p.x},${p.z}`).join(" ")}
             />
-            <text x={c.x} y={c.z} textAnchor="middle" fontSize={fontSize} fill="#5e594f">{room.name[lang]}</text>
+            <text
+              x={c.x}
+              y={c.z}
+              textAnchor="middle"
+              fontSize={fontSize}
+              fontWeight={hasUnderlay ? 600 : 500}
+              fill={hasUnderlay ? "#0f172a" : "#5e594f"}
+              paintOrder={hasUnderlay ? "stroke" : undefined}
+              stroke={hasUnderlay ? "rgba(255,255,255,0.88)" : undefined}
+              strokeWidth={hasUnderlay ? fontSize * 0.24 : undefined}
+              pointerEvents="none"
+            >
+              {room.name[lang]}
+            </text>
             {showDimensions && (
-              <text x={c.x} y={c.z + fontSize * 1.15} textAnchor="middle" fontSize={fontSize * 0.78} fill="#8c8578">
+              <text
+                x={c.x}
+                y={c.z + fontSize * 1.15}
+                textAnchor="middle"
+                fontSize={fontSize * 0.78}
+                fill={hasUnderlay ? "#1e293b" : "#8c8578"}
+                paintOrder={hasUnderlay ? "stroke" : undefined}
+                stroke={hasUnderlay ? "rgba(255,255,255,0.85)" : undefined}
+                strokeWidth={hasUnderlay ? fontSize * 0.18 : undefined}
+                pointerEvents="none"
+              >
                 {fmtArea(room.area, units)}
               </text>
             )}
@@ -514,8 +622,8 @@ export function PlanDiagram({
           y1={a.z}
           x2={b.x}
           y2={b.z}
-          stroke="#3f463b"
-          strokeWidth={3}
+          stroke={hasUnderlay ? "#1d4ed8" : "#3f463b"}
+          strokeWidth={hasUnderlay ? 3.2 : 3}
           vectorEffect="non-scaling-stroke"
           strokeLinecap="round"
         />
@@ -834,6 +942,20 @@ export function FloorplanImport({
   const [editDoors, setEditDoors] = useState(false);
   const [showDims, setShowDims] = useState(true);
   const [edit2dMode, setEdit2dMode] = useState(false);
+  const [showOverlay, setShowOverlay] = useState(true);
+  const [overlayOpacity, setOverlayOpacity] = useState(0.45);
+  const [drawRoomMode, setDrawRoomMode] = useState(false);
+  const [drawRoomKind, setDrawRoomKind] = useState<Room["kind"]>("bedroom");
+  const [dragEdgeMode, setDragEdgeMode] = useState(false);
+  const [drawDraft, setDrawDraft] = useState<{ start: Pt; end: Pt } | null>(null);
+  const [edgeDrag, setEdgeDrag] = useState<{
+    roomId: string;
+    axis: "x" | "z";
+    origVal: number;
+    curVal: number;
+    edgeMin: number;
+    edgeMax: number;
+  } | null>(null);
   const [error, setError] = useState("");
   const [revealScan, setRevealScan] = useState(false);
 
@@ -882,6 +1004,12 @@ export function FloorplanImport({
     setConfirmed(false);
     setEditDoors(false);
     setEdit2dMode(false);
+    setShowOverlay(true);
+    setOverlayOpacity(0.45);
+    setDrawRoomMode(false);
+    setDragEdgeMode(false);
+    setDrawDraft(null);
+    setEdgeDrag(null);
     setActiveSheet(null);
     setPdfThumbs([]);
     setPickPts([]);
@@ -1255,6 +1383,213 @@ export function FloorplanImport({
       setPlan({ ...plan, doors: [...plan.doors, { ...at, id: crypto.randomUUID(), rad: 0 }] });
       setConfirmed(false);
     }
+  }
+
+  // Pixel-aligned underlay bounds computed from recognition.sourceCrop so the original image sits directly beneath vector walls
+  const underlayRect = useMemo(() => {
+    if (!sourceImage || !plan) return null;
+    const { minX, minZ, maxX, maxZ } = plan.bounds;
+    const w = Math.max(0.5, maxX - minX);
+    const h = Math.max(0.5, maxZ - minZ);
+    const crop = plan.recognition?.sourceCrop;
+    if (crop && crop.w > 0.05 && crop.h > 0.05) {
+      const imgW = w / crop.w;
+      const imgH = h / crop.h;
+      return { x: minX - crop.x * imgW, y: minZ - crop.y * imgH, w: imgW, h: imgH };
+    }
+    return { x: minX, y: minZ, w, h };
+  }, [sourceImage, plan]);
+
+  const wallAnchors = useMemo(() => {
+    if (!plan) return { xs: [] as number[], zs: [] as number[] };
+    const xs: number[] = [];
+    const zs: number[] = [];
+    for (const r of plan.rooms) {
+      for (const p of r.polygon) {
+        xs.push(p.x);
+        zs.push(p.z);
+      }
+    }
+    return { xs, zs };
+  }, [plan]);
+
+  function snapWorldValue(val: number, anchors: number[], step = 0.05, magnet = 0.16): number {
+    let best = val;
+    let bestD = magnet;
+    for (const a of anchors) {
+      const d = Math.abs(val - a);
+      if (d < bestD) {
+        bestD = d;
+        best = a;
+      }
+    }
+    if (bestD < magnet) return Math.round(best * 1000) / 1000;
+    return Math.round(val / step) * step;
+  }
+
+  function svgPointerToWorld(event: PointerEvent<SVGSVGElement>): Pt | null {
+    const ctm = event.currentTarget.getScreenCTM();
+    if (!ctm) return null;
+    const loc = new DOMPoint(event.clientX, event.clientY).matrixTransform(ctm.inverse());
+    return { x: Math.round(loc.x * 1000) / 1000, z: Math.round(loc.y * 1000) / 1000 };
+  }
+
+  function commitEditedPlan(
+    nextRooms: Array<{ kind: Room["kind"]; label?: string; polygon: Pt[] }>,
+    nextDoors?: Pt[],
+  ): boolean {
+    if (!plan) return false;
+    try {
+      const validated = validateImportedPlan({
+        format: plan.format,
+        rooms: nextRooms,
+        doors: nextDoors ?? plan.doors.map((d) => ({ x: d.x, z: d.z })),
+        wallClues: plan.wallClues,
+        scaleProvenance: plan.scaleProvenance,
+        recognition: plan.recognition,
+      });
+      setPlan(validated);
+      setError("");
+      setConfirmed(Boolean(onCreateNow));
+      return true;
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e);
+      setError(/overlap/i.test(msg) ? t("overlapHint") : msg);
+      return false;
+    }
+  }
+
+  function handleCanvasPointerDown(event: PointerEvent<SVGSVGElement>) {
+    if (!plan || busy) return;
+    if (drawRoomMode) {
+      const pt = svgPointerToWorld(event);
+      if (!pt) return;
+      const snapped: Pt = {
+        x: snapWorldValue(pt.x, wallAnchors.xs, 0.1, 0.18),
+        z: snapWorldValue(pt.z, wallAnchors.zs, 0.1, 0.18),
+      };
+      event.currentTarget.setPointerCapture(event.pointerId);
+      setDrawDraft({ start: snapped, end: snapped });
+      setError("");
+    }
+  }
+
+  function handleCanvasPointerMove(event: PointerEvent<SVGSVGElement>) {
+    if (!plan || busy) return;
+    if (drawRoomMode && drawDraft) {
+      const pt = svgPointerToWorld(event);
+      if (!pt) return;
+      const snapped: Pt = {
+        x: snapWorldValue(pt.x, wallAnchors.xs, 0.1, 0.18),
+        z: snapWorldValue(pt.z, wallAnchors.zs, 0.1, 0.18),
+      };
+      setDrawDraft({ ...drawDraft, end: snapped });
+      return;
+    }
+    if (dragEdgeMode && edgeDrag) {
+      const pt = svgPointerToWorld(event);
+      if (!pt) return;
+      const raw = edgeDrag.axis === "x" ? pt.x : pt.z;
+      const otherAnchors = (edgeDrag.axis === "x" ? wallAnchors.xs : wallAnchors.zs).filter(
+        (v) => Math.abs(v - edgeDrag.origVal) > 0.08,
+      );
+      const curVal = snapWorldValue(raw, otherAnchors, 0.05, 0.16);
+      setEdgeDrag({ ...edgeDrag, curVal });
+    }
+  }
+
+  function handleCanvasPointerUp(event: PointerEvent<SVGSVGElement>) {
+    if (!plan || busy) return;
+    if (event.currentTarget.hasPointerCapture?.(event.pointerId)) {
+      event.currentTarget.releasePointerCapture(event.pointerId);
+    }
+    if (drawRoomMode && drawDraft) {
+      const x1 = Math.min(drawDraft.start.x, drawDraft.end.x);
+      const x2 = Math.max(drawDraft.start.x, drawDraft.end.x);
+      const z1 = Math.min(drawDraft.start.z, drawDraft.end.z);
+      const z2 = Math.max(drawDraft.start.z, drawDraft.end.z);
+      setDrawDraft(null);
+      if (x2 - x1 >= 0.6 && z2 - z1 >= 0.6 && (x2 - x1) * (z2 - z1) >= 0.5) {
+        const nextRooms = [
+          ...plan.rooms.map((r) => ({ kind: r.kind, label: r.importLabel, polygon: r.polygon })),
+          {
+            kind: drawRoomKind,
+            polygon: [
+              { x: x1, z: z1 },
+              { x: x2, z: z1 },
+              { x: x2, z: z2 },
+              { x: x1, z: z2 },
+            ],
+          },
+        ];
+        commitEditedPlan(nextRooms);
+      }
+      return;
+    }
+    if (dragEdgeMode && edgeDrag) {
+      const { roomId, axis, origVal, curVal } = edgeDrag;
+      setEdgeDrag(null);
+      if (Math.abs(curVal - origVal) < 0.03) return;
+      const nextRooms = plan.rooms.map((r) => {
+        if (r.id !== roomId) return { kind: r.kind, label: r.importLabel, polygon: r.polygon };
+        const moved = r.polygon.map((p) => {
+          if (axis === "x" && Math.abs(p.x - origVal) < 0.06) return { x: curVal, z: p.z };
+          if (axis === "z" && Math.abs(p.z - origVal) < 0.06) return { x: p.x, z: curVal };
+          return p;
+        });
+        return { kind: r.kind, label: r.importLabel, polygon: moved };
+      });
+      commitEditedPlan(nextRooms);
+    }
+  }
+
+  function removePlanRoom(roomId: string) {
+    if (!plan || plan.rooms.length <= 1) return;
+    const remaining = plan.rooms
+      .filter((r) => r.id !== roomId)
+      .map((r) => ({ kind: r.kind, label: r.importLabel, polygon: r.polygon }));
+    commitEditedPlan(remaining);
+  }
+
+  function renameRoom(roomId: string, nextLabel: string) {
+    if (!plan) return;
+    const cleaned = nextLabel.slice(0, 50);
+    setPlan({
+      ...plan,
+      rooms: plan.rooms.map((r) =>
+        r.id === roomId
+          ? {
+              ...r,
+              importLabel: cleaned.trim() || undefined,
+              name: cleaned.trim()
+                ? { en: cleaned, "zh-Hans": cleaned, "zh-Hant": cleaned, ja: cleaned }
+                : r.name,
+            }
+          : r,
+      ),
+    });
+  }
+
+  function changeRoomKind(roomId: string, kind: Room["kind"]) {
+    if (!plan) return;
+    setPlan({
+      ...plan,
+      rooms: plan.rooms.map((r, idx) => {
+        if (r.id !== roomId) return r;
+        if (r.importLabel) return { ...r, kind };
+        const base = copy[kind];
+        return {
+          ...r,
+          kind,
+          name: {
+            en: `${base[0]} ${idx + 1}`,
+            "zh-Hant": `${base[1]} ${idx + 1}`,
+            ja: `${base[2]} ${idx + 1}`,
+            "zh-Hans": `${base[3]} ${idx + 1}`,
+          },
+        };
+      }),
+    });
   }
 
   const lastCheck = provenance?.checks[provenance.checks.length - 1];
@@ -1742,6 +2077,22 @@ export function FloorplanImport({
                   {autoWidthUsedM !== null && (
                     <span className="pi-stat-badge soft">{t("autoEstimatedBadge").replace("%s", String(autoWidthUsedM))}</span>
                   )}
+                  {plan.recognition && (
+                    <span className="pi-stat-badge engine" data-testid="plan-engine-badge">
+                      {t(
+                        plan.recognition.engine === "vision_ai"
+                          ? "engineVision"
+                          : plan.recognition.engine === "cad"
+                            ? "engineCad"
+                            : "engineCv",
+                      )}
+                    </span>
+                  )}
+                  {plan.recognition?.detectedAreaM2 && (
+                    <span className="pi-stat-badge soft">
+                      {t("detectedAreaBadge").replace("%s", String(plan.recognition.detectedAreaM2))}
+                    </span>
+                  )}
                 </div>
               </div>
               <div className="pi-review-tools">
@@ -1760,22 +2111,115 @@ export function FloorplanImport({
               </div>
             </div>
 
+            {plan.recognition?.confidence === "low" && (
+              <div className="pi-low-conf-banner" role="status" data-testid="plan-low-confidence-tip">
+                <span>{t("lowConfidenceTip")}</span>
+              </div>
+            )}
+
             <div className="pi-toggle-bar">
+              {sourceImage && !edit2dMode && (
+                <div className="pi-overlay-control">
+                  <label className={`pi-toggle-pill${showOverlay ? " on" : ""}`}>
+                    <input
+                      type="checkbox"
+                      checked={showOverlay}
+                      data-testid="plan-overlay-toggle"
+                      onChange={(e) => setShowOverlay(e.target.checked)}
+                    />
+                    <span>{t("overlayToggle")}</span>
+                  </label>
+                  {showOverlay && (
+                    <label className="pi-opacity-slider" aria-label={t("overlayOpacity")}>
+                      <span>{Math.round(overlayOpacity * 100)}%</span>
+                      <input
+                        type="range"
+                        min={10}
+                        max={85}
+                        step={5}
+                        value={Math.round(overlayOpacity * 100)}
+                        data-testid="plan-overlay-opacity"
+                        onChange={(e) => setOverlayOpacity(Number(e.target.value) / 100)}
+                      />
+                    </label>
+                  )}
+                </div>
+              )}
               <label className={`pi-toggle-pill${showDims ? " on" : ""}`}>
                 <input type="checkbox" checked={showDims} onChange={(e) => setShowDims(e.target.checked)} />
                 <span>{t("showDims")}</span>
               </label>
+              {!edit2dMode && (
+                <>
+                  <label className={`pi-toggle-pill${drawRoomMode ? " on" : ""}`}>
+                    <input
+                      type="checkbox"
+                      checked={drawRoomMode}
+                      data-testid="plan-draw-room-toggle"
+                      onChange={(e) => {
+                        const on = e.target.checked;
+                        setDrawRoomMode(on);
+                        if (on) { setDragEdgeMode(false); setEditDoors(false); }
+                        setDrawDraft(null);
+                      }}
+                    />
+                    <span>{t("drawRoom")}</span>
+                  </label>
+                  <label className={`pi-toggle-pill${dragEdgeMode ? " on" : ""}`}>
+                    <input
+                      type="checkbox"
+                      checked={dragEdgeMode}
+                      data-testid="plan-drag-edge-toggle"
+                      onChange={(e) => {
+                        const on = e.target.checked;
+                        setDragEdgeMode(on);
+                        if (on) { setDrawRoomMode(false); setEditDoors(false); }
+                        setEdgeDrag(null);
+                      }}
+                    />
+                    <span>{t("dragEdge")}</span>
+                  </label>
+                  <label className={`pi-toggle-pill${editDoors ? " on" : ""}`}>
+                    <input
+                      type="checkbox"
+                      checked={editDoors}
+                      onChange={(e) => {
+                        const on = e.target.checked;
+                        setEditDoors(on);
+                        if (on) { setDrawRoomMode(false); setDragEdgeMode(false); }
+                      }}
+                    />
+                    <span>{t("door")}</span>
+                  </label>
+                </>
+              )}
               <label className={`pi-toggle-pill${edit2dMode ? " on" : ""}`}>
-                <input type="checkbox" checked={edit2dMode} onChange={(e) => { setEdit2dMode(e.target.checked); if (e.target.checked) setEditDoors(false); }} />
+                <input
+                  type="checkbox"
+                  checked={edit2dMode}
+                  onChange={(e) => {
+                    const on = e.target.checked;
+                    setEdit2dMode(on);
+                    if (on) { setEditDoors(false); setDrawRoomMode(false); setDragEdgeMode(false); }
+                  }}
+                />
                 <span>{t("edit2d")}</span>
               </label>
-              {!edit2dMode && (
-                <label className={`pi-toggle-pill${editDoors ? " on" : ""}`}>
-                  <input type="checkbox" checked={editDoors} onChange={(e) => setEditDoors(e.target.checked)} />
-                  <span>{t("door")}</span>
-                </label>
-              )}
             </div>
+
+            {drawRoomMode && !edit2dMode && (
+              <div className="pi-quick-bar">
+                <label className="plan2d-inline">
+                  <span>{t("roomKindLabel")}</span>
+                  <select value={drawRoomKind} onChange={(e) => setDrawRoomKind(e.target.value as Room["kind"])}>
+                    {ROOM_KINDS.map((k) => <option key={k} value={k}>{t(k)}</option>)}
+                  </select>
+                </label>
+                <span className="pi-quick-hint">{t("drawRoomHint")}</span>
+              </div>
+            )}
+
+            {dragEdgeMode && !edit2dMode && <p className="pi-inline-hint">{t("dragEdgeHint")}</p>}
 
             <div className={`pi-canvas-frame${revealScan ? " is-revealing" : ""}`}>
               {edit2dMode ? (
@@ -1789,7 +2233,101 @@ export function FloorplanImport({
                   }}
                 />
               ) : (
-                <PlanDiagram fp={plan} lang={lang} showDimensions={showDims} units={units} revealRooms={revealScan} onPick={editDoors && !busy ? doorAt : undefined} />
+                <PlanDiagram
+                  fp={plan}
+                  lang={lang}
+                  showDimensions={showDims}
+                  units={units}
+                  revealRooms={revealScan}
+                  underlayImage={sourceImage && showOverlay ? sourceImage : undefined}
+                  underlayOpacity={sourceImage && showOverlay ? overlayOpacity : 0}
+                  underlayRect={underlayRect}
+                  interactiveMode={drawRoomMode || dragEdgeMode}
+                  onPointerDownSvg={drawRoomMode ? handleCanvasPointerDown : undefined}
+                  onPointerMoveSvg={drawRoomMode || dragEdgeMode ? handleCanvasPointerMove : undefined}
+                  onPointerUpSvg={drawRoomMode || dragEdgeMode ? handleCanvasPointerUp : undefined}
+                  onPick={editDoors && !drawRoomMode && !dragEdgeMode && !busy ? doorAt : undefined}
+                >
+                  {drawDraft && (() => {
+                    const x = Math.min(drawDraft.start.x, drawDraft.end.x);
+                    const z = Math.min(drawDraft.start.z, drawDraft.end.z);
+                    const w = Math.abs(drawDraft.end.x - drawDraft.start.x);
+                    const h = Math.abs(drawDraft.end.z - drawDraft.start.z);
+                    const span = Math.max(plan.bounds.maxX - plan.bounds.minX, plan.bounds.maxZ - plan.bounds.minZ, 1);
+                    return (
+                      <g pointerEvents="none">
+                        <rect
+                          x={x}
+                          y={z}
+                          width={w}
+                          height={h}
+                          fill="rgba(37, 99, 235, 0.2)"
+                          stroke="#2563EB"
+                          strokeWidth={2.5}
+                          strokeDasharray="6 4"
+                          vectorEffect="non-scaling-stroke"
+                        />
+                        {w >= 0.4 && h >= 0.4 && (
+                          <text
+                            x={x + w / 2}
+                            y={z + h / 2}
+                            textAnchor="middle"
+                            fontSize={Math.min(0.26, span / 44)}
+                            fontWeight={600}
+                            fill="#1D4ED8"
+                          >
+                            {fmtRoomLen(w, units)} × {fmtRoomLen(h, units)} · {fmtArea(w * h, units)}
+                          </text>
+                        )}
+                      </g>
+                    );
+                  })()}
+                  {dragEdgeMode &&
+                    plan.rooms.map((room) =>
+                      room.polygon.map((a, i) => {
+                        const b = room.polygon[(i + 1) % room.polygon.length];
+                        const dx = Math.abs(b.x - a.x);
+                        const dz = Math.abs(b.z - a.z);
+                        const isVert = dx < 0.06 && dz > 0.35;
+                        const isHoriz = dz < 0.06 && dx > 0.35;
+                        if (!isVert && !isHoriz) return null;
+                        const axis = isVert ? "x" : "z";
+                        const origVal = isVert ? (a.x + b.x) / 2 : (a.z + b.z) / 2;
+                        const active = edgeDrag && edgeDrag.roomId === room.id && edgeDrag.axis === axis && Math.abs(edgeDrag.origVal - origVal) < 0.05;
+                        const drawX1 = isVert ? (active ? edgeDrag.curVal : a.x) : a.x;
+                        const drawX2 = isVert ? (active ? edgeDrag.curVal : b.x) : b.x;
+                        const drawZ1 = isHoriz ? (active ? edgeDrag.curVal : a.z) : a.z;
+                        const drawZ2 = isHoriz ? (active ? edgeDrag.curVal : b.z) : b.z;
+                        return (
+                          <line
+                            key={`edge-${room.id}-${i}`}
+                            x1={drawX1}
+                            y1={drawZ1}
+                            x2={drawX2}
+                            y2={drawZ2}
+                            stroke={active ? "#DC2626" : "#2563EB"}
+                            strokeWidth={active ? 6 : 5}
+                            strokeOpacity={active ? 0.95 : 0.65}
+                            vectorEffect="non-scaling-stroke"
+                            style={{ cursor: isVert ? "ew-resize" : "ns-resize" }}
+                            onPointerDown={(e) => {
+                              e.stopPropagation();
+                              const svg = e.currentTarget.ownerSVGElement;
+                              if (svg) svg.setPointerCapture(e.pointerId);
+                              setEdgeDrag({
+                                roomId: room.id,
+                                axis,
+                                origVal,
+                                curVal: origVal,
+                                edgeMin: isVert ? Math.min(a.z, b.z) : Math.min(a.x, b.x),
+                                edgeMax: isVert ? Math.max(a.z, b.z) : Math.max(a.x, b.x),
+                              });
+                            }}
+                          />
+                        );
+                      }),
+                    )}
+                </PlanDiagram>
               )}
               {revealScan && (
                 <>
@@ -1821,23 +2359,44 @@ export function FloorplanImport({
 
             <div className="plan-room-list pi-room-grid">
               {plan.rooms.map((room) => (
-                <label key={room.id} className="pi-room-card">
-                  <span className="pi-room-card-head">
-                    <span className="pi-room-name">{room.name[lang]}</span>
+                <div key={room.id} className="pi-room-card">
+                  <div className="pi-room-card-head">
+                    <input
+                      type="text"
+                      className="pi-room-name-input"
+                      value={room.name[lang]}
+                      aria-label={t("renameRoom")}
+                      disabled={busy}
+                      onChange={(e) => renameRoom(room.id, e.target.value)}
+                    />
                     <span className="pi-room-area">{fmtArea(room.area, units)}</span>
-                  </span>
-                  <select
-                    value={room.kind}
-                    disabled={busy}
-                    onChange={(e) => {
-                      const kind = ROOM_KINDS.find((k) => k === e.target.value);
-                      if (!kind) return;
-                      setPlan({ ...plan, rooms: plan.rooms.map((r) => r.id === room.id ? { ...r, kind } : r) });
-                    }}
-                  >
-                    {ROOM_KINDS.map((kind) => <option key={kind} value={kind}>{t(kind)}</option>)}
-                  </select>
-                </label>
+                    {plan.rooms.length > 1 && (
+                      <button
+                        type="button"
+                        className="pi-room-del-btn"
+                        title={t("removeRoom")}
+                        aria-label={t("removeRoom")}
+                        disabled={busy}
+                        onClick={() => removePlanRoom(room.id)}
+                      >
+                        ×
+                      </button>
+                    )}
+                  </div>
+                  <label className="pi-room-kind-label">
+                    <select
+                      value={room.kind}
+                      disabled={busy}
+                      onChange={(e) => {
+                        const kind = ROOM_KINDS.find((k) => k === e.target.value);
+                        if (!kind) return;
+                        changeRoomKind(room.id, kind);
+                      }}
+                    >
+                      {ROOM_KINDS.map((kind) => <option key={kind} value={kind}>{t(kind)}</option>)}
+                    </select>
+                  </label>
+                </div>
               ))}
             </div>
 

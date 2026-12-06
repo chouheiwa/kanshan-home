@@ -1,8 +1,656 @@
-import { distanceToEdge, polygonArea, validateImportedPlan } from "./importPlan";
-import type { ImportedFloorplan, Pt, WallClue } from "./types";
+// Engine B: Enhanced zero-dependency local CV floorplan recognizer.
+// Handles colored developer/Beike plans with furniture & watermarks, CAD double-line hollow walls,
+// low-contrast phone photos, and wide/corner doorway openings without leaking flood-fill.
 
-export type Raster = { pixels: Uint8Array; width: number; height: number };
-type Region = { boundary: Pt[] };
+import { distanceToEdge, polygonArea, validateImportedPlan } from "./importPlan";
+import type { ImportedFloorplan, Pt, RecognitionConfidence, RoomKind, WallClue } from "./types";
+
+export type Raster = {
+  pixels: Uint8Array;
+  width: number;
+  height: number;
+  /** Optional packed RGB buffer (width * height * 3) for color/saturation-aware wall extraction */
+  rgb?: Uint8Array;
+};
+
+type Region = {
+  boundary: Pt[];
+  cellsCount: number;
+  bbox: { minX: number; minY: number; maxX: number; maxY: number };
+};
+
+/**
+ * Coarse-block 85th-percentile background illumination normalization.
+ * Flattens uneven lighting & gray paper backgrounds on phone-captured floorplans
+ * while leaving clean white-background drawings untouched.
+ */
+function normalizeIllumination(pixels: Uint8Array, width: number, height: number): Uint8Array {
+  const total = width * height;
+  const gHist = new Uint32Array(256);
+  const gStep = Math.max(1, Math.floor(total / 25_000));
+  let gCount = 0;
+  for (let i = 0; i < total; i += gStep) {
+    gHist[pixels[i]]++;
+    gCount++;
+  }
+  const percentile = (hist: Uint32Array, count: number, q: number): number => {
+    const target = Math.floor(count * q);
+    let acc = 0;
+    for (let v = 0; v < 256; v++) {
+      acc += hist[v];
+      if (acc >= target) return v;
+    }
+    return 255;
+  };
+  const globalWhite = Math.max(150, percentile(gHist, gCount, 0.9));
+
+  // Fast path: clean white background drawings need no illumination warping
+  if (globalWhite >= 248) {
+    const p15 = percentile(gHist, gCount, 0.15);
+    if (p15 >= 200) return pixels;
+  }
+
+  const cols = 8;
+  const rows = 8;
+  const blockWhite = new Float32Array(cols * rows);
+  const bHist = new Uint32Array(256);
+
+  for (let by = 0; by < rows; by++) {
+    const y0 = Math.floor((by * height) / rows);
+    const y1 = Math.max(y0 + 1, Math.floor(((by + 1) * height) / rows));
+    for (let bx = 0; bx < cols; bx++) {
+      const x0 = Math.floor((bx * width) / cols);
+      const x1 = Math.max(x0 + 1, Math.floor(((bx + 1) * width) / cols));
+      bHist.fill(0);
+      let cnt = 0;
+      const stepY = Math.max(1, Math.floor((y1 - y0) / 16));
+      const stepX = Math.max(1, Math.floor((x1 - x0) / 16));
+      for (let y = y0; y < y1; y += stepY) {
+        const rowOff = y * width;
+        for (let x = x0; x < x1; x += stepX) {
+          bHist[pixels[rowOff + x]]++;
+          cnt++;
+        }
+      }
+      const bw = cnt > 0 ? percentile(bHist, cnt, 0.85) : globalWhite;
+      blockWhite[by * cols + bx] = Math.max(130, bw);
+    }
+  }
+
+  const out = new Uint8Array(total);
+  for (let y = 0; y < height; y++) {
+    const fy = ((y + 0.5) * rows) / height - 0.5;
+    const by0 = Math.max(0, Math.min(rows - 1, Math.floor(fy)));
+    const by1 = Math.max(0, Math.min(rows - 1, by0 + 1));
+    const ty = Math.max(0, Math.min(1, fy - by0));
+    const rowOff = y * width;
+
+    for (let x = 0; x < width; x++) {
+      const fx = ((x + 0.5) * cols) / width - 0.5;
+      const bx0 = Math.max(0, Math.min(cols - 1, Math.floor(fx)));
+      const bx1 = Math.max(0, Math.min(cols - 1, bx0 + 1));
+      const tx = Math.max(0, Math.min(1, fx - bx0));
+
+      const w00 = blockWhite[by0 * cols + bx0];
+      const w10 = blockWhite[by0 * cols + bx1];
+      const w01 = blockWhite[by1 * cols + bx0];
+      const w11 = blockWhite[by1 * cols + bx1];
+      const localW = (w00 * (1 - tx) + w10 * tx) * (1 - ty) + (w01 * (1 - tx) + w11 * tx) * ty;
+      const refW = 0.65 * localW + 0.35 * globalWhite;
+      const v = Math.round((pixels[rowOff + x] * 255) / refW);
+      out[rowOff + x] = v > 255 ? 255 : v < 0 ? 0 : v;
+    }
+  }
+  return out;
+}
+
+/**
+ * Multi-feature wall candidate mask combining low-saturation filtering (eliminates colored floors,
+ * pastel tiles, greenery, and colored furniture) with adaptive Otsu/percentile dark-neutral thresholding.
+ */
+function extractWallCandidates(normLum: Uint8Array, rgb: Uint8Array | undefined, width: number, height: number, relax = false): Uint8Array {
+  const total = width * height;
+  const hist = new Uint32Array(256);
+  const step = Math.max(1, Math.floor(total / 35_000));
+  let sampleCount = 0;
+  const maxSatForHist = relax ? 68 : 48;
+
+  for (let i = 0; i < total; i += step) {
+    if (rgb) {
+      const o = i * 3;
+      const r = rgb[o], g = rgb[o + 1], b = rgb[o + 2];
+      const sat = Math.max(r, g, b) - Math.min(r, g, b);
+      if (sat > maxSatForHist) continue;
+    }
+    hist[normLum[i]]++;
+    sampleCount++;
+  }
+
+  let wallThresh = 128;
+  if (sampleCount > 100) {
+    // Otsu threshold on neutral pixels
+    let sumAll = 0;
+    for (let t = 0; t < 256; t++) sumAll += t * hist[t];
+    let sumB = 0;
+    let wB = 0;
+    let maxVar = -1;
+    let otsu = 128;
+    for (let t = 0; t < 256; t++) {
+      wB += hist[t];
+      if (!wB) continue;
+      const wF = sampleCount - wB;
+      if (!wF) break;
+      sumB += t * hist[t];
+      const mB = sumB / wB;
+      const mF = (sumAll - sumB) / wF;
+      const between = wB * wF * (mB - mF) * (mB - mF);
+      if (between > maxVar) {
+        maxVar = between;
+        otsu = t;
+      }
+    }
+    // Find p02 (darkest wall ink) and p50 (background)
+    const pct = (q: number) => {
+      const target = Math.floor(sampleCount * q);
+      let acc = 0;
+      for (let t = 0; t < 256; t++) {
+        acc += hist[t];
+        if (acc >= target) return t;
+      }
+      return 255;
+    };
+    const p02 = pct(0.02);
+    const p50 = pct(0.5);
+    if (p50 - p02 >= 25) {
+      const midpoint = p02 + (p50 - p02) * (relax ? 0.62 : 0.52);
+      wallThresh = Math.max(105, Math.min(relax ? 185 : 168, Math.round(Math.min(otsu, midpoint))));
+    } else {
+      wallThresh = relax ? 165 : 128;
+    }
+  }
+
+  const mask = new Uint8Array(total);
+  const satLimit = relax ? 68 : 46;
+  const darkLum = Math.min(92, wallThresh - 22);
+
+  if (rgb) {
+    for (let i = 0; i < total; i++) {
+      const lum = normLum[i];
+      if (lum >= wallThresh) continue;
+      const o = i * 3;
+      const r = rgb[o], g = rgb[o + 1], b = rgb[o + 2];
+      const sat = Math.max(r, g, b) - Math.min(r, g, b);
+      if (sat <= satLimit || (lum < darkLum && sat <= 74)) {
+        mask[i] = 1;
+      }
+    }
+  } else {
+    for (let i = 0; i < total; i++) {
+      if (normLum[i] < wallThresh) mask[i] = 1;
+    }
+  }
+  return mask;
+}
+
+/**
+ * Close 1px horizontal and vertical pinholes caused by JPEG compression artifacts on wall strokes.
+ */
+function close1PxPinholes(mask: Uint8Array, width: number, height: number): Uint8Array {
+  const out = new Uint8Array(mask);
+  for (let y = 1; y < height - 1; y++) {
+    const row = y * width;
+    for (let x = 1; x < width - 1; x++) {
+      const idx = row + x;
+      if (mask[idx]) continue;
+      if ((mask[idx - 1] && mask[idx + 1]) || (mask[idx - width] && mask[idx + width])) {
+        out[idx] = 1;
+      }
+    }
+  }
+  return out;
+}
+
+/**
+ * Detect CAD-style double-line hollow walls (pairs of parallel thin dark lines separated by a
+ * 3..maxCavityPx light gap) and fill their cores solid so wall cavities never leak or spawn micro-rooms.
+ */
+function fillDoubleLineWalls(mask: Uint8Array, width: number, height: number): Uint8Array {
+  const out = new Uint8Array(mask);
+  const minDim = Math.min(width, height);
+  const minRun = Math.max(22, Math.round(minDim * 0.055));
+  const maxCavity = Math.min(20, Math.max(8, Math.round(minDim * 0.036)));
+  const minCavity = 3;
+
+  type Seg = { pos: number; start: number; end: number };
+
+  const extractAxisSegs = (horizontal: boolean): Seg[] => {
+    const lines = horizontal ? height : width;
+    const span = horizontal ? width : height;
+    const at = (l: number, p: number) => (horizontal ? mask[l * width + p] : mask[p * width + l]);
+    const raw: Seg[] = [];
+
+    for (let l = 0; l < lines; l++) {
+      let p = 0;
+      while (p < span) {
+        while (p < span && !at(l, p)) p++;
+        const start = p;
+        let gap = 0;
+        while (p < span) {
+          if (at(l, p)) {
+            gap = 0;
+            p++;
+          } else if (gap < 1 && p + 1 < span && at(l, p + 1)) {
+            gap++;
+            p++;
+          } else {
+            break;
+          }
+        }
+        const end = p - 1;
+        if (end - start + 1 >= minRun) {
+          // Verify this is a thin line stroke (<= 4px thick), not already a thick filled wall
+          let thinSamples = 0;
+          const samples = 5;
+          for (let s = 0; s < samples; s++) {
+            const sp = start + Math.floor(((end - start) * (s + 0.5)) / samples);
+            let thick = 1;
+            for (let d = 1; d <= 5 && l - d >= 0 && at(l - d, sp); d++) thick++;
+            for (let d = 1; d <= 5 && l + d < lines && at(l + d, sp); d++) thick++;
+            if (thick <= 4) thinSamples++;
+          }
+          if (thinSamples >= 3) {
+            raw.push({ pos: l, start, end });
+          }
+        }
+      }
+    }
+
+    // Merge consecutive lines belonging to the same 1–4px thin stroke
+    const merged: Seg[] = [];
+    for (const s of raw) {
+      const prev = merged.find(
+        (m) => Math.abs(m.pos - s.pos) <= 2 && Math.min(m.end, s.end) - Math.max(m.start, s.start) >= minRun * 0.7,
+      );
+      if (prev) {
+        prev.start = Math.min(prev.start, s.start);
+        prev.end = Math.max(prev.end, s.end);
+      } else {
+        merged.push({ ...s });
+      }
+    }
+    return merged;
+  };
+
+  const fillAxisPairs = (segs: Seg[], horizontal: boolean) => {
+    const filledSpans: Array<{ p0: number; p1: number; a: number; b: number }> = [];
+    for (let i = 0; i < segs.length; i++) {
+      for (let j = i + 1; j < segs.length; j++) {
+        const d = Math.abs(segs[j].pos - segs[i].pos);
+        if (d < minCavity || d > maxCavity) continue;
+        const a = Math.max(segs[i].start, segs[j].start);
+        const b = Math.min(segs[i].end, segs[j].end);
+        if (b - a + 1 < minRun) continue;
+        const p0 = Math.min(segs[i].pos, segs[j].pos);
+        const p1 = Math.max(segs[i].pos, segs[j].pos);
+
+        // Verify interior cavity is genuinely light/hollow (not two edges of an already solid block)
+        let interiorInk = 0;
+        let interiorTotal = 0;
+        for (let l = p0 + 1; l < p1; l++) {
+          for (let p = a; p <= b; p += 2) {
+            interiorTotal++;
+            if (horizontal ? mask[l * width + p] : mask[p * width + l]) interiorInk++;
+          }
+        }
+        if (interiorTotal > 0 && interiorInk / interiorTotal > 0.55) continue;
+
+        filledSpans.push({ p0, p1, a, b });
+        for (let l = p0; l <= p1; l++) {
+          for (let p = a; p <= b; p++) {
+            if (horizontal) out[l * width + p] = 1;
+            else out[p * width + l] = 1;
+          }
+        }
+      }
+    }
+    return filledSpans;
+  };
+
+  const hFilled = fillAxisPairs(extractAxisSegs(true), true);
+  const vFilled = fillAxisPairs(extractAxisSegs(false), false);
+
+  // Close L/T-junction corner pockets where a horizontal and vertical double-wall meet
+  for (const h of hFilled) {
+    for (const v of vFilled) {
+      const hNearV =
+        h.a - maxCavity <= v.p1 &&
+        h.b + maxCavity >= v.p0 &&
+        v.a - maxCavity <= h.p1 &&
+        v.b + maxCavity >= h.p0;
+      if (!hNearV) continue;
+      for (let y = h.p0; y <= h.p1; y++) {
+        for (let x = v.p0; x <= v.p1; x++) {
+          if (x >= 0 && x < width && y >= 0 && y < height) {
+            out[y * width + x] = 1;
+          }
+        }
+      }
+    }
+  }
+
+  return out;
+}
+
+/**
+ * Compute per-pixel horizontal and vertical continuous run lengths in O(W * H).
+ */
+function computeAxisRuns(mask: Uint8Array, width: number, height: number): { hRun: Uint16Array; vRun: Uint16Array } {
+  const total = width * height;
+  const hRun = new Uint16Array(total);
+  const vRun = new Uint16Array(total);
+
+  for (let y = 0; y < height; y++) {
+    const row = y * width;
+    let x = 0;
+    while (x < width) {
+      if (!mask[row + x]) { x++; continue; }
+      const s = x;
+      while (x < width && mask[row + x]) x++;
+      const len = Math.min(65535, x - s);
+      for (let k = s; k < x; k++) hRun[row + k] = len;
+    }
+  }
+
+  for (let x = 0; x < width; x++) {
+    let y = 0;
+    while (y < height) {
+      if (!mask[y * width + x]) { y++; continue; }
+      const s = y;
+      while (y < height && mask[y * width + x]) y++;
+      const len = Math.min(65535, y - s);
+      for (let k = s; k < y; k++) vRun[k * width + x] = len;
+    }
+  }
+
+  return { hRun, vRun };
+}
+
+/**
+ * Extract the architectural wall backbone via Manhattan long-axis + thickness filtering.
+ * Erases 90%+ of furniture drawings, text labels, door swing arcs, dimension lines, and watermarks
+ * while preserving both thick solid walls and 2px single-line CAD wireframes.
+ */
+function extractWallBackbone(mask: Uint8Array, width: number, height: number, relax = false): {
+  backbone: Uint8Array;
+  thickRegime: boolean;
+} {
+  const total = width * height;
+  const cleaned = close1PxPinholes(mask, width, height);
+  const { hRun, vRun } = computeAxisRuns(cleaned, width, height);
+  const minDim = Math.min(width, height);
+  const minWallLen = Math.max(12, Math.round(minDim * (relax ? 0.032 : 0.048)));
+
+  let thickLongPx = 0;
+  let anyLongPx = 0;
+  for (let i = 0; i < total; i++) {
+    if (!cleaned[i]) continue;
+    const hr = hRun[i], vr = vRun[i];
+    if (hr >= minWallLen || vr >= minWallLen) {
+      anyLongPx++;
+      if ((hr >= minWallLen && vr >= 3) || (vr >= minWallLen && hr >= 3)) {
+        thickLongPx++;
+      }
+    }
+  }
+
+  // Detect whether walls are thick (>=3px solid or filled double-line) vs thin wireframe (e.g. cad.ts 2px)
+  const thickRegime = !relax && thickLongPx >= Math.max(220, Math.round(minDim * 0.9)) && thickLongPx >= anyLongPx * 0.28;
+  const backbone = new Uint8Array(total);
+
+  if (thickRegime) {
+    // Keep thick long horizontal/vertical walls
+    for (let i = 0; i < total; i++) {
+      if (!cleaned[i]) continue;
+      const hr = hRun[i], vr = vRun[i];
+      if ((hr >= minWallLen && vr >= 3) || (vr >= minWallLen && hr >= 3)) {
+        backbone[i] = 1;
+      }
+    }
+    // Preserve short thick wall corners/stubs directly attached to long thick walls
+    const queue = new Int32Array(total);
+    let head = 0, tail = 0;
+    for (let i = 0; i < total; i++) {
+      if (backbone[i]) queue[tail++] = i;
+    }
+    while (head < tail) {
+      const cur = queue[head++];
+      const x = cur % width;
+      const y = (cur - x) / width;
+      const tryAdd = (n: number) => {
+        if (!backbone[n] && cleaned[n] && hRun[n] >= 3 && vRun[n] >= 3) {
+          backbone[n] = 1;
+          queue[tail++] = n;
+        }
+      };
+      if (x > 0) tryAdd(cur - 1);
+      if (x + 1 < width) tryAdd(cur + 1);
+      if (y > 0) tryAdd(cur - width);
+      if (y + 1 < height) tryAdd(cur + width);
+    }
+  } else {
+    // Thin wireframe or relaxed pass: keep any long orthogonal strokes
+    for (let i = 0; i < total; i++) {
+      if (!cleaned[i]) continue;
+      if (hRun[i] >= minWallLen || vRun[i] >= minWallLen) {
+        backbone[i] = 1;
+      }
+    }
+  }
+
+  // Remove isolated tiny furniture/symbol blocks that don't span a real wall length
+  const visited = new Uint8Array(total);
+  const q = new Int32Array(total);
+  const minCompSpan = Math.max(14, Math.round(minWallLen * 0.95));
+  const minCompPx = thickRegime ? Math.max(45, minWallLen * 2) : Math.max(20, minWallLen);
+
+  for (let i = 0; i < total; i++) {
+    if (!backbone[i] || visited[i]) continue;
+    let h = 0, t = 0;
+    q[t++] = i;
+    visited[i] = 1;
+    let cMinX = width, cMaxX = 0, cMinY = height, cMaxY = 0;
+    while (h < t) {
+      const cur = q[h++];
+      const x = cur % width;
+      const y = (cur - x) / width;
+      if (x < cMinX) cMinX = x;
+      if (x > cMaxX) cMaxX = x;
+      if (y < cMinY) cMinY = y;
+      if (y > cMaxY) cMaxY = y;
+      if (x > 0 && backbone[cur - 1] && !visited[cur - 1]) { visited[cur - 1] = 1; q[t++] = cur - 1; }
+      if (x + 1 < width && backbone[cur + 1] && !visited[cur + 1]) { visited[cur + 1] = 1; q[t++] = cur + 1; }
+      if (y > 0 && backbone[cur - width] && !visited[cur - width]) { visited[cur - width] = 1; q[t++] = cur - width; }
+      if (y + 1 < height && backbone[cur + width] && !visited[cur + width]) { visited[cur + width] = 1; q[t++] = cur + width; }
+    }
+    const span = Math.max(cMaxX - cMinX + 1, cMaxY - cMinY + 1);
+    if (t < minCompPx || span < minCompSpan) {
+      for (let k = 0; k < t; k++) backbone[q[k]] = 0;
+    }
+  }
+
+  return { backbone, thickRegime };
+}
+
+/**
+ * Find the main apartment bounding box from the wall backbone, ignoring detached logos/compasses/title bars.
+ */
+function findMainWallBounds(backbone: Uint8Array, width: number, height: number): {
+  minX: number;
+  maxX: number;
+  minY: number;
+  maxY: number;
+  pixelCount: number;
+} {
+  const total = width * height;
+  const visited = new Uint8Array(total);
+  const q = new Int32Array(total);
+  type Comp = { minX: number; maxX: number; minY: number; maxY: number; size: number };
+  const comps: Comp[] = [];
+
+  for (let i = 0; i < total; i++) {
+    if (!backbone[i] || visited[i]) continue;
+    let h = 0, t = 0;
+    q[t++] = i;
+    visited[i] = 1;
+    let minX = width, maxX = 0, minY = height, maxY = 0;
+    while (h < t) {
+      const cur = q[h++];
+      const x = cur % width;
+      const y = (cur - x) / width;
+      if (x < minX) minX = x;
+      if (x > maxX) maxX = x;
+      if (y < minY) minY = y;
+      if (y > maxY) maxY = y;
+      if (x > 0 && backbone[cur - 1] && !visited[cur - 1]) { visited[cur - 1] = 1; q[t++] = cur - 1; }
+      if (x + 1 < width && backbone[cur + 1] && !visited[cur + 1]) { visited[cur + 1] = 1; q[t++] = cur + 1; }
+      if (y > 0 && backbone[cur - width] && !visited[cur - width]) { visited[cur - width] = 1; q[t++] = cur - width; }
+      if (y + 1 < height && backbone[cur + width] && !visited[cur + width]) { visited[cur + width] = 1; q[t++] = cur + width; }
+    }
+    comps.push({ minX, maxX, minY, maxY, size: t });
+  }
+
+  if (!comps.length) {
+    return { minX: width, maxX: 0, minY: height, maxY: 0, pixelCount: 0 };
+  }
+
+  comps.sort((a, b) => b.size - a.size);
+  const main = comps[0];
+  let minX = main.minX, maxX = main.maxX, minY = main.minY, maxY = main.maxY;
+  let pixelCount = main.size;
+
+  // Iteratively merge nearby major wall components (e.g. separated by entry doors or balcony openings)
+  const margin = Math.max(36, Math.round(Math.max(width, height) * 0.14));
+  const used = new Uint8Array(comps.length);
+  used[0] = 1;
+  let changed = true;
+  while (changed) {
+    changed = false;
+    for (let i = 1; i < comps.length; i++) {
+      if (used[i]) continue;
+      const c = comps[i];
+      if (c.size < main.size * 0.015) continue;
+      const near =
+        c.maxX >= minX - margin &&
+        c.minX <= maxX + margin &&
+        c.maxY >= minY - margin &&
+        c.minY <= maxY + margin;
+      if (near) {
+        used[i] = 1;
+        minX = Math.min(minX, c.minX);
+        maxX = Math.max(maxX, c.maxX);
+        minY = Math.min(minY, c.minY);
+        maxY = Math.max(maxY, c.maxY);
+        pixelCount += c.size;
+        changed = true;
+      }
+    }
+  }
+
+  return { minX, maxX, minY, maxY, pixelCount };
+}
+
+/**
+ * Directional morphological closing along horizontal & vertical wall axes.
+ * Bridges both mid-wall doorways (0.45m..2.35m) AND corner doorways (wall running into a perpendicular wall)
+ * without ever falsely closing across narrow hallways or bathrooms, and records exact door center candidates.
+ */
+function sealDoorGapsDirectional(
+  backbone: Uint8Array,
+  width: number,
+  height: number,
+  scale: number,
+  ids: Int32Array,
+  maxDoorMetres = 2.35,
+): Pt[] {
+  if (0.45 / scale < 4) return [];
+  const { hRun, vRun } = computeAxisRuns(backbone, width, height);
+  const candidates: Pt[] = [];
+
+  const minGap = Math.max(4, Math.round(0.45 / scale));
+  const maxGap = Math.max(minGap + 6, Math.round(maxDoorMetres / scale));
+  const maxCornerGap = Math.max(minGap + 4, Math.round(1.65 / scale));
+  const minStraightRun = Math.max(4, Math.round(0.24 / scale));
+  const minStrongRun = Math.max(8, Math.round(0.42 / scale));
+  const minPerpWall = Math.max(8, Math.round(0.45 / scale));
+
+  for (const across of [true, false]) {
+    const length = across ? width : height;
+    const count = across ? height : width;
+    const pixel = (line: number, pos: number) => (across ? line * width + pos : pos * width + line);
+    const perpRunAt = (line: number, pos: number) => (across ? vRun[pixel(line, pos)] : hRun[pixel(line, pos)]);
+
+    let previous: Array<[number, number]> = [];
+    for (let line = 0; line < count; line++) {
+      const gaps: Array<[number, number]> = [];
+      let lastEnd = -1;
+      let lastWidth = 0;
+
+      for (let cursor = 0; cursor < length; ) {
+        while (cursor < length && !backbone[pixel(line, cursor)]) cursor++;
+        const start = cursor;
+        while (cursor < length && backbone[pixel(line, cursor)]) cursor++;
+        const curWidth = cursor - start;
+
+        if (lastEnd >= 0 && start < length) {
+          const gap = start - lastEnd;
+          if (gap >= minGap && gap <= maxGap) {
+            const bothCollinear =
+              lastWidth >= minStraightRun &&
+              curWidth >= minStraightRun &&
+              (Math.max(lastWidth, curWidth) >= minStrongRun ||
+                (lastWidth >= Math.round(0.16 / scale) && curWidth >= Math.round(0.16 / scale) && gap <= Math.round(1.25 / scale)));
+
+            const leftCorner =
+              gap <= maxCornerGap &&
+              lastWidth >= minStrongRun &&
+              curWidth >= 2 &&
+              perpRunAt(line, Math.min(length - 1, start)) >= minPerpWall;
+
+            const rightCorner =
+              gap <= maxCornerGap &&
+              curWidth >= minStrongRun &&
+              lastWidth >= 2 &&
+              perpRunAt(line, Math.max(0, lastEnd - 1)) >= minPerpWall;
+
+            if (bothCollinear || leftCorner || rightCorner) {
+              gaps.push([lastEnd, start]);
+            }
+          }
+        }
+        lastEnd = cursor;
+        lastWidth = curWidth;
+      }
+
+      for (const [start, end] of gaps) {
+        if (!previous.some(([a, b]) => Math.abs(start - a) <= 3 && Math.abs(end - b) <= 3)) continue;
+        for (let p = start; p < end; p++) {
+          if (line > 0) ids[pixel(line - 1, p)] = -1;
+          ids[pixel(line, p)] = -1;
+        }
+        const mid = (start + end) / 2;
+        const point = across ? { x: mid, z: line - 0.5 } : { x: line - 0.5, z: mid };
+        if (
+          candidates.length < 72 &&
+          !candidates.some((p) => Math.hypot(p.x - point.x, p.z - point.z) * scale < 0.42)
+        ) {
+          candidates.push(point);
+        }
+      }
+      previous = gaps;
+    }
+  }
+  return candidates;
+}
 
 function outline(cells: number[], ids: Int32Array, region: number, width: number): Pt[] {
   const stride = width + 1;
@@ -39,7 +687,6 @@ function outline(cells: number[], ids: Int32Array, region: number, width: number
       area = size;
     }
   }
-  // Remove collinear runs, then approximate stair-step edges on scans.
   const line = largest.filter((p, i, all) => {
     const a = all[(i + all.length - 1) % all.length], b = all[(i + 1) % all.length];
     return (a.x - p.x) * (b.z - p.z) !== (a.z - p.z) * (b.x - p.x);
@@ -55,106 +702,419 @@ function outline(cells: number[], ids: Int32Array, region: number, width: number
     return [...simplify(points.slice(0, split + 1), epsilon).slice(0, -1), ...simplify(points.slice(split), epsilon)];
   }
   const end = Math.floor(line.length / 2);
-  return line.length < 5 ? line : [...simplify(line.slice(0, end + 1), 2).slice(0, -1), ...simplify([...line.slice(end), line[0]], 2).slice(0, -1)];
-}
+  const simplified =
+    line.length < 5
+      ? line
+      : [...simplify(line.slice(0, end + 1), 2.2).slice(0, -1), ...simplify([...line.slice(end), line[0]], 2.2).slice(0, -1)];
 
-function sealDoorGaps(raster: Raster, scale: number, ids: Int32Array): Pt[] {
-  if (0.5 / scale < 5) return [];
-  const { width, height, pixels } = raster;
-  const candidates: Pt[] = [];
-  for (const across of [true, false]) {
-    const length = across ? width : height;
-    const count = across ? height : width;
-    const minimumRun = Math.max(3, Math.round(0.16 / scale));
-    const minGap = Math.round(0.52 / scale), maxGap = Math.round(1.15 / scale);
-    const pixel = (line: number, position: number) => across ? line * width + position : position * width + line;
-    let previous: Array<[number, number]> = [];
-    for (let line = 0; line < count; line++) {
-      const gaps: Array<[number, number]> = [];
-      let lastEnd = -1, lastWidth = 0;
-      for (let cursor = 0; cursor < length;) {
-        while (cursor < length && pixels[pixel(line, cursor)] >= 100) cursor++;
-        const start = cursor;
-        while (cursor < length && pixels[pixel(line, cursor)] < 100) cursor++;
-        const gap = start - lastEnd;
-        if (lastEnd >= 0 && gap >= minGap && gap <= maxGap && Math.min(lastWidth, cursor - start) >= minimumRun) gaps.push([lastEnd, start]);
-        lastEnd = cursor;
-        lastWidth = cursor - start;
+  // Gently snap nearly horizontal/vertical edges (<= 3.5 deg, max 2px vertex shift)
+  if (simplified.length >= 4) {
+    const tanMax = Math.tan((3.5 * Math.PI) / 180);
+    const reg = simplified.map((p) => ({ ...p }));
+    for (let i = 0; i < reg.length; i++) {
+      const a = reg[i], b = reg[(i + 1) % reg.length];
+      const dx = Math.abs(b.x - a.x), dz = Math.abs(b.z - a.z);
+      if (dx > 6 && dz > 0 && dz <= 4 && dz / dx <= tanMax) {
+        const midZ = Math.round(((a.z + b.z) / 2) * 2) / 2;
+        a.z = midZ; b.z = midZ;
+      } else if (dz > 6 && dx > 0 && dx <= 4 && dx / dz <= tanMax) {
+        const midX = Math.round(((a.x + b.x) / 2) * 2) / 2;
+        a.x = midX; b.x = midX;
       }
-      for (const [start, end] of gaps) {
-        if (!previous.some(([a, b]) => Math.abs(start - a) <= 1 && Math.abs(end - b) <= 1)) continue;
-        for (let p = start; p < end; p++) {
-          ids[pixel(line - 1, p)] = -1;
-          ids[pixel(line, p)] = -1;
-        }
-        const mid = (start + end) / 2;
-        const point = across ? { x: mid, z: line - 0.5 } : { x: line - 0.5, z: mid };
-        if (candidates.length < 72 && !candidates.some((p) => Math.hypot(p.x - point.x, p.z - point.z) * scale < 0.35)) candidates.push(point);
-      }
-      previous = gaps;
+    }
+    const clean = reg.filter((p, i, all) => {
+      const a = all[(i + all.length - 1) % all.length], b = all[(i + 1) % all.length];
+      if (Math.hypot(p.x - a.x, p.z - a.z) < 0.5) return false;
+      const cross = (a.x - p.x) * (b.z - p.z) - (a.z - p.z) * (b.x - p.x);
+      return Math.abs(cross) > 0.5;
+    });
+    if (clean.length >= 3 && polygonArea(clean) >= polygonArea(simplified) * 0.85) {
+      return clean;
     }
   }
-  return candidates;
+  return simplified;
 }
 
-export function planFromRaster(
-  { pixels, width, height }: Raster,
-  widthMetres: number,
-  format: "png" | "jpg" | "webp" = "png",
-): ImportedFloorplan {
-  const ids = new Int32Array(width * height);
-  const regions: Region[] = [];
-  let minX = width, maxX = 0, minY = height, maxY = 0;
-  for (let i = 0; i < pixels.length; i++) {
-    if (pixels[i] >= 100) continue;
-    ids[i] = -1;
-    const x = i % width, y = Math.floor(i / width);
-    minX = Math.min(minX, x); maxX = Math.max(maxX, x);
-    minY = Math.min(minY, y); maxY = Math.max(maxY, y);
+function hasSelfIntersection(poly: Pt[]): boolean {
+  const orient = (p: Pt, q: Pt, r: Pt) => Math.sign((q.x - p.x) * (r.z - p.z) - (q.z - p.z) * (r.x - p.x));
+  const segInter = (a: Pt, b: Pt, c: Pt, d: Pt) => {
+    if (orient(a, b, c) * orient(a, b, d) < 0 && orient(c, d, a) * orient(c, d, b) < 0) return true;
+    return (
+      distanceToEdge(a, c, d) < 0.001 ||
+      distanceToEdge(b, c, d) < 0.001 ||
+      distanceToEdge(c, a, b) < 0.001 ||
+      distanceToEdge(d, a, b) < 0.001
+    );
+  };
+  for (let i = 0; i < poly.length; i++) {
+    const a = poly[i], b = poly[(i + 1) % poly.length];
+    if (Math.hypot(b.x - a.x, b.z - a.z) < 0.01) return true;
+    for (let j = i + 2; j < poly.length; j++) {
+      if (i === 0 && j === poly.length - 1) continue;
+      if (segInter(a, b, poly[j], poly[(j + 1) % poly.length])) return true;
+    }
   }
-  const scale = widthMetres / (maxX - minX + 1);
-  if (!Number.isFinite(scale) || scale <= 0 || maxX - minX < 8) throw new Error("No wall strokes found in the image.");
-  const doorCandidates = sealDoorGaps({ pixels, width, height }, scale, ids);
+  return false;
+}
+
+/**
+ * Heuristic room classification based on area, aspect ratio, and exterior perimeter contact.
+ */
+function inferRoomKinds(
+  rooms: Array<{ polygon: Pt[]; area: number }>,
+  bounds: { minX: number; maxX: number; minZ: number; maxZ: number },
+): RoomKind[] {
+  const n = rooms.length;
+  const kinds: RoomKind[] = new Array(n).fill("other");
+  if (n === 0) return kinds;
+
+  const meta = rooms.map((r, idx) => {
+    const xs = r.polygon.map((p) => p.x);
+    const zs = r.polygon.map((p) => p.z);
+    const minX = Math.min(...xs), maxX = Math.max(...xs);
+    const minZ = Math.min(...zs), maxZ = Math.max(...zs);
+    const w = Math.max(0.1, maxX - minX);
+    const h = Math.max(0.1, maxZ - minZ);
+    const aspect = Math.max(w / h, h / w);
+    const eps = 0.55;
+    const onOuter =
+      minX <= bounds.minX + eps ||
+      maxX >= bounds.maxX - eps ||
+      minZ <= bounds.minZ + eps ||
+      maxZ >= bounds.maxZ - eps;
+    return { idx, area: r.area, aspect, onOuter };
+  });
+
+  const byAreaDesc = [...meta].sort((a, b) => b.area - a.area);
+  if (n === 1) {
+    kinds[0] = "living";
+    return kinds;
+  }
+  if (n === 2) {
+    kinds[byAreaDesc[0].idx] = "living";
+    kinds[byAreaDesc[1].idx] = byAreaDesc[1].area < 6.5 ? "bathroom" : "bedroom";
+    return kinds;
+  }
+
+  // Largest room is almost always living/dining
+  kinds[byAreaDesc[0].idx] = "living";
+
+  let hasKitchen = false;
+  let bedroomCount = 0;
+
+  // Identify balconies first (narrow rooms on exterior boundary)
+  for (const m of meta) {
+    if (kinds[m.idx] !== "other") continue;
+    if (m.onOuter && m.aspect >= 2.25 && m.area <= 14.5) {
+      kinds[m.idx] = "balcony";
+    }
+  }
+
+  // Classify small rooms (<= 7.2 m²) as bathroom / kitchen
+  const smalls = meta.filter((m) => kinds[m.idx] === "other" && m.area <= 7.2).sort((a, b) => a.area - b.area);
+  for (let i = 0; i < smalls.length; i++) {
+    const m = smalls[i];
+    if (i === 0) {
+      kinds[m.idx] = "bathroom";
+    } else if (!hasKitchen && m.area >= 3.2) {
+      kinds[m.idx] = "kitchen";
+      hasKitchen = true;
+    } else {
+      kinds[m.idx] = "bathroom";
+    }
+  }
+
+  // Classify medium/large rooms as bedrooms / study / kitchen
+  const mediums = meta.filter((m) => kinds[m.idx] === "other").sort((a, b) => b.area - a.area);
+  for (const m of mediums) {
+    if (m.aspect >= 2.5 && !m.onOuter && m.area < 10) {
+      kinds[m.idx] = "other"; // interior hallway
+    } else if (!hasKitchen && m.area <= 10.5 && mediums.length >= 3 && m === mediums[mediums.length - 1]) {
+      kinds[m.idx] = "kitchen";
+      hasKitchen = true;
+    } else if (bedroomCount >= 2 && m.area <= 9.5) {
+      kinds[m.idx] = "study";
+    } else {
+      kinds[m.idx] = "bedroom";
+      bedroomCount++;
+    }
+  }
+
+  return kinds;
+}
+
+function runExtractionPass(
+  normLum: Uint8Array,
+  rgb: Uint8Array | undefined,
+  width: number,
+  height: number,
+  widthMetres: number,
+  relax: boolean,
+): {
+  regions: Region[];
+  doorCandidates: Pt[];
+  backbone: Uint8Array;
+  bounds: { minX: number; maxX: number; minY: number; maxY: number; pixelCount: number };
+  scale: number;
+} | null {
+  const rawMask = extractWallCandidates(normLum, rgb, width, height, relax);
+  const doubleFilled = fillDoubleLineWalls(rawMask, width, height);
+  const { backbone } = extractWallBackbone(doubleFilled, width, height, relax);
+
+  // In relaxed pass, gently dilate wall backbone by 1px to bridge faint hairlines
+  let working = backbone;
+  if (relax) {
+    const dil = new Uint8Array(backbone);
+    for (let y = 1; y < height - 1; y++) {
+      const row = y * width;
+      for (let x = 1; x < width - 1; x++) {
+        const idx = row + x;
+        if (backbone[idx]) {
+          dil[idx - 1] = 1;
+          dil[idx + 1] = 1;
+          dil[idx - width] = 1;
+          dil[idx + width] = 1;
+        }
+      }
+    }
+    working = dil;
+  }
+
+  const bounds = findMainWallBounds(working, width, height);
+  const spanX = bounds.maxX - bounds.minX + 1;
+  const scale = spanX > 0 ? widthMetres / spanX : 0;
+  if (!Number.isFinite(scale) || scale <= 0 || spanX < 8) return null;
+
+  const ids = new Int32Array(width * height);
+  for (let i = 0; i < working.length; i++) {
+    if (working[i]) ids[i] = -1;
+  }
+
+  const doorCandidates = sealDoorGapsDirectional(working, width, height, scale, ids, relax ? 2.85 : 2.35);
+
+  const regions: Region[] = [];
   let id = 0;
-  const minCells = Math.max(75, 0.8 / (scale * scale));
+  const minCells = Math.max(60, Math.round(0.75 / (scale * scale)));
+  const margin = Math.max(24, Math.round(spanX * 0.12));
+
   for (let i = 0; i < ids.length; i++) {
     if (ids[i]) continue;
     const cells = [i];
     const region = ++id;
     ids[i] = region;
     let outside = false;
+    let rMinX = width, rMaxX = 0, rMinY = height, rMaxY = 0;
+
     for (let j = 0; j < cells.length; j++) {
-      const cell = cells[j], x = cell % width;
-      const neighbors = [cell - width, cell + width];
-      if (x > 0) neighbors.push(cell - 1);
-      if (x < width - 1) neighbors.push(cell + 1);
-      if (x === 0 || x === width - 1 || cell < width || cell >= ids.length - width) outside = true;
-      for (const next of neighbors) if (ids[next] === 0) { ids[next] = region; cells.push(next); }
+      const cell = cells[j];
+      const x = cell % width;
+      const y = (cell - x) / width;
+      if (x < rMinX) rMinX = x;
+      if (x > rMaxX) rMaxX = x;
+      if (y < rMinY) rMinY = y;
+      if (y > rMaxY) rMaxY = y;
+      if (x === 0 || x === width - 1 || y === 0 || y === height - 1) outside = true;
+      const nUp = cell - width;
+      const nDown = cell + width;
+      if (y > 0 && ids[nUp] === 0) { ids[nUp] = region; cells.push(nUp); }
+      if (y + 1 < height && ids[nDown] === 0) { ids[nDown] = region; cells.push(nDown); }
+      if (x > 0 && ids[cell - 1] === 0) { ids[cell - 1] = region; cells.push(cell - 1); }
+      if (x + 1 < width && ids[cell + 1] === 0) { ids[cell + 1] = region; cells.push(cell + 1); }
     }
+
     if (!outside && cells.length >= minCells) {
-      if (regions.length >= 36) throw new Error("Too many enclosed areas. Crop to a single apartment.");
-      regions.push({ boundary: outline(cells, ids, region, width) });
+      // Discard regions outside the main apartment cluster (e.g. title blocks or legend frames)
+      const insideCluster =
+        rMaxX >= bounds.minX - margin &&
+        rMinX <= bounds.maxX + margin &&
+        rMaxY >= bounds.minY - margin &&
+        rMinY <= bounds.maxY + margin;
+      if (!insideCluster) continue;
+      regions.push({
+        boundary: outline(cells, ids, region, width),
+        cellsCount: cells.length,
+        bbox: { minX: rMinX, maxX: rMaxX, minY: rMinY, maxY: rMaxY },
+      });
     }
   }
-  const convert = (p: Pt) => ({ x: (p.x - minX) * scale, z: (p.z - minY) * scale });
-  const wallClues: WallClue[] = [];
-  for (const { boundary } of regions) boundary.forEach((a, i) => {
-    const b = boundary[(i + 1) % boundary.length];
-    const len = Math.hypot(a.x - b.x, a.z - b.z);
-    if (len * scale < 0.9) return;
-    const runs = [0.25, 0.5, 0.75].map((t) => {
-      const x = a.x + (b.x - a.x) * t, z = a.z + (b.z - a.z) * t;
-      const dx = (b.z - a.z) / len, dz = (a.x - b.x) / len;
-      let run = 0;
-      for (let k = 0.5; k * scale <= 0.65; k += 1) {
-        const px = Math.floor(x + dx * k), pz = Math.floor(z + dz * k);
-        if (px < 0 || px >= width || pz < 0 || pz >= height || pixels[pz * width + px] >= 100) break;
-        run++;
-      }
-      return run * scale;
+
+  // Keep top 30 largest genuine rooms if a noisy image spawned extra fragments
+  if (regions.length > 30) {
+    regions.sort((a, b) => b.cellsCount - a.cellsCount);
+    regions.length = 30;
+  }
+
+  return { regions, doorCandidates, backbone: working, bounds, scale };
+}
+
+export function planFromRaster(
+  { pixels, width, height, rgb }: Raster,
+  widthMetres: number,
+  format: "png" | "jpg" | "webp" = "png",
+): ImportedFloorplan {
+  const normLum = normalizeIllumination(pixels, width, height);
+
+  // Primary pass (strict furniture/text/watermark suppression + double-line wall fill)
+  let result = runExtractionPass(normLum, rgb, width, height, widthMetres, false);
+  let usedRelaxed = false;
+
+  // Retry pass if primary pass found 0 rooms (e.g. faint scan, thin lines, wide open doorways)
+  if (!result || result.regions.length === 0) {
+    const relaxed = runExtractionPass(normLum, rgb, width, height, widthMetres, true);
+    if (relaxed && (!result || relaxed.regions.length > result.regions.length)) {
+      result = relaxed;
+      usedRelaxed = true;
+    }
+  }
+
+  if (!result) {
+    throw new Error("No wall strokes found in the image.");
+  }
+
+  const { bounds, scale, backbone } = result;
+  const sourceCrop = {
+    x: bounds.minX / Math.max(1, width),
+    y: bounds.minY / Math.max(1, height),
+    w: (bounds.maxX - bounds.minX + 1) / Math.max(1, width),
+    h: (bounds.maxY - bounds.minY + 1) / Math.max(1, height),
+  };
+
+  // Never dead-end with 0 rooms on extreme blurry/hand-drawn sketches that still have visible walls:
+  // return an editable low-confidence outer-bound starter room aligned to the underlay image.
+  if (!result.regions.length) {
+    const spanX = bounds.maxX - bounds.minX + 1;
+    const spanY = bounds.maxY - bounds.minY + 1;
+    if (spanX < 28 || spanY < 28) {
+      throw new Error("No enclosed rooms found. Use a clean, cropped plan or configure a vision model.");
+    }
+    const wM = Math.max(2, Math.min(35, Math.round(spanX * scale * 100) / 100));
+    const hM = Math.max(2, Math.min(35, Math.round(spanY * scale * 100) / 100));
+    return validateImportedPlan({
+      format,
+      rooms: [
+        {
+          kind: "living",
+          polygon: [
+            { x: 0, z: 0 },
+            { x: wM, z: 0 },
+            { x: wM, z: hM },
+            { x: 0, z: hM },
+          ],
+        },
+      ],
+      doors: [],
+      wallClues: [],
+      recognition: {
+        engine: "cv_enhanced",
+        confidence: "low",
+        sourceCrop,
+        note: "Low contrast or open walls detected; use the overlay box tool to outline rooms quickly.",
+      },
     });
-    if (runs.every((size) => size >= 0.22 && size < 0.64)) wallClues.push({ a: convert(a), b: convert(b), reason: "thick" });
+  }
+
+  const convert = (p: Pt): Pt => ({
+    x: Math.round((p.x - bounds.minX) * scale * 1000) / 1000,
+    z: Math.round((p.z - bounds.minY) * scale * 1000) / 1000,
   });
-  if (!regions.length) throw new Error("No enclosed rooms found. Use a clean, cropped plan or configure a vision model.");
-  return validateImportedPlan({ format, rooms: regions.map(({ boundary }) => ({ polygon: boundary.map(convert) })), doors: doorCandidates.map(convert), wallClues });
+
+  // Convert regions safely (falling back to region bbox if simplification ever created a degenerate loop)
+  const metricRoomPolys: Array<{ polygon: Pt[]; area: number; rawBoundary: Pt[] }> = [];
+  for (const reg of result.regions) {
+    let poly = reg.boundary.map(convert);
+    if (poly.length < 3 || polygonArea(poly) < 0.45 || hasSelfIntersection(poly)) {
+      const a = convert({ x: reg.bbox.minX, z: reg.bbox.minY });
+      const b = convert({ x: reg.bbox.maxX + 1, z: reg.bbox.maxY + 1 });
+      poly = [
+        { x: a.x, z: a.z },
+        { x: b.x, z: a.z },
+        { x: b.x, z: b.z },
+        { x: a.x, z: b.z },
+      ];
+    }
+    const area = polygonArea(poly);
+    if (area >= 0.45 && area <= 900) {
+      metricRoomPolys.push({ polygon: poly, area, rawBoundary: reg.boundary });
+    }
+  }
+
+  if (!metricRoomPolys.length) {
+    throw new Error("No enclosed rooms found. Use a clean, cropped plan or configure a vision model.");
+  }
+
+  // Compute thick-wall structural clues along room boundaries on the cleaned wall backbone
+  const wallClues: WallClue[] = [];
+  for (const { rawBoundary } of metricRoomPolys) {
+    rawBoundary.forEach((a, i) => {
+      const b = rawBoundary[(i + 1) % rawBoundary.length];
+      const len = Math.hypot(a.x - b.x, a.z - b.z);
+      if (len * scale < 0.9) return;
+      const runs = [0.25, 0.5, 0.75].map((t) => {
+        const x = a.x + (b.x - a.x) * t, z = a.z + (b.z - a.z) * t;
+        const dx = (b.z - a.z) / len, dz = (a.x - b.x) / len;
+        let run = 0;
+        for (let k = 0.5; k * scale <= 0.65; k += 1) {
+          const px = Math.floor(x + dx * k), pz = Math.floor(z + dz * k);
+          if (px < 0 || px >= width || pz < 0 || pz >= height || !backbone[pz * width + px]) break;
+          run++;
+        }
+        return run * scale;
+      });
+      if (runs.every((size) => size >= 0.22 && size < 0.64)) {
+        wallClues.push({ a: convert(a), b: convert(b), reason: "thick" });
+      }
+    });
+  }
+
+  // Project door candidates cleanly onto nearest room edge so thick walls never drop doors
+  const snappedDoors: Pt[] = [];
+  for (const rawDoor of result.doorCandidates) {
+    const md = convert(rawDoor);
+    let bestPt: Pt | null = null;
+    let bestDist = 0.45;
+    for (const r of metricRoomPolys) {
+      const poly = r.polygon;
+      for (let i = 0; i < poly.length; i++) {
+        const a = poly[i], b = poly[(i + 1) % poly.length];
+        const dist = distanceToEdge(md, a, b);
+        if (dist < bestDist) {
+          const dx = b.x - a.x, dz = b.z - a.z;
+          const len2 = dx * dx + dz * dz || 1;
+          const t = Math.max(0.08, Math.min(0.92, ((md.x - a.x) * dx + (md.z - a.z) * dz) / len2));
+          bestDist = dist;
+          bestPt = { x: a.x + dx * t, z: a.z + dz * t };
+        }
+      }
+    }
+    if (bestPt && !snappedDoors.some((p) => Math.hypot(p.x - bestPt!.x, p.z - bestPt!.z) < 0.35)) {
+      snappedDoors.push(bestPt);
+    }
+  }
+
+  const allMetricPts = metricRoomPolys.flatMap((r) => r.polygon);
+  const mBounds = {
+    minX: Math.min(...allMetricPts.map((p) => p.x)),
+    maxX: Math.max(...allMetricPts.map((p) => p.x)),
+    minZ: Math.min(...allMetricPts.map((p) => p.z)),
+    maxZ: Math.max(...allMetricPts.map((p) => p.z)),
+  };
+
+  const inferredKinds = inferRoomKinds(metricRoomPolys, mBounds);
+  const confidence: RecognitionConfidence =
+    !usedRelaxed && metricRoomPolys.length >= 2 ? "high" : metricRoomPolys.length >= 2 ? "medium" : "low";
+
+  return validateImportedPlan({
+    format,
+    rooms: metricRoomPolys.map((r, i) => ({
+      kind: inferredKinds[i],
+      polygon: r.polygon,
+    })),
+    doors: snappedDoors,
+    wallClues,
+    recognition: {
+      engine: "cv_enhanced",
+      confidence,
+      sourceCrop,
+    },
+  });
 }

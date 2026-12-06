@@ -363,10 +363,25 @@ export type AgentEvent =
   | { type: "error"; message: string };
 
 export type WallClue = { a: Pt; b: Pt; reason: "label" | "thick" };
+export type RecognitionEngine = "vision_ai" | "cv_enhanced" | "cad" | "manual";
+export type RecognitionConfidence = "high" | "medium" | "low";
+export type RecognitionMeta = {
+  engine: RecognitionEngine;
+  confidence: RecognitionConfidence;
+  /** Normalized [0..1] bounding box of the recognized plan within the original uploaded image, for pixel-aligned underlay */
+  sourceCrop?: { x: number; y: number; w: number; h: number };
+  /** Floor area printed on the drawing itself if detected by VLM */
+  detectedAreaM2?: number;
+  /** Optional diagnostic or low-confidence guidance message */
+  note?: string;
+  /** Vision model identifier when engine === "vision_ai" */
+  model?: string;
+};
 export type ImportedFloorplan = Floorplan & {
   format: "png" | "jpg" | "webp" | "dxf" | "dwg" | "pdf";
   wallClues: WallClue[];
   scaleProvenance?: import("./takeoff/scale").ScaleProvenance;
+  recognition?: RecognitionMeta;
 };
 export type Finishes = { wallColor: string; wallpaper: "plain" | "linen" | "stripe"; floor: "oak" | "walnut" | "tile" };
 export const UTILITY_KINDS = ["panel", "supply", "stack", "network", "ac_outdoor", "ufh_manifold", "power", "water", "drain"] as const;
