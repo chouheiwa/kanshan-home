@@ -19,7 +19,12 @@ export const MAX_PLAN_BYTES = 10 * 1024 * 1024;
 
 export function scaleImportedPlanToArea(plan: ImportedFloorplan, targetAreaM2: number): ImportedFloorplan {
   if (!Number.isFinite(targetAreaM2) || targetAreaM2 < 10 || targetAreaM2 > 1500) return plan;
-  const rawArea = plan.rooms.reduce((sum, r) => sum + r.area, 0);
+  const totalArea = plan.rooms.reduce((sum, r) => sum + r.area, 0);
+  const indoorArea = plan.rooms
+    .filter((r) => r.kind !== "courtyard" && r.kind !== "terrace")
+    .reduce((sum, r) => sum + r.area, 0);
+  // Outdoor sunken courtyards / rooftop terraces are excluded from residential floor area (建筑面积/套内面积)
+  const rawArea = indoorArea > 0.5 && indoorArea >= totalArea * 0.25 ? indoorArea : totalArea;
   if (!Number.isFinite(rawArea) || rawArea <= 0.1) return plan;
   const k = Math.max(0.15, Math.min(6, Math.sqrt(targetAreaM2 / rawArea)));
   if (Math.abs(k - 1) < 0.002) return plan;

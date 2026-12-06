@@ -104,27 +104,43 @@ function normalizeIllumination(pixels: Uint8Array, width: number, height: number
   return out;
 }
 
+function isGreenFoliage(r: number, g: number, b: number, lum: number): boolean {
+  if (g > r + 4 && g > b + 4) return true;
+  if (g > r + 2 && g > b + 2 && g - Math.min(r, b) > Math.max(6, lum * 0.14)) return true;
+  return false;
+}
+
 /**
- * Multi-feature wall candidate mask combining low-saturation filtering (eliminates colored floors,
- * pastel tiles, greenery, and colored furniture) with adaptive Otsu/percentile dark-neutral thresholding.
+ * Multi-feature wall candidate mask combining low-saturation + anti-foliage filtering
+ * (eliminates colored floors, pastel tiles, dark green garden/courtyard tree shadows, and colored furniture)
+ * with adaptive Otsu/percentile dark-neutral thresholding.
  */
 function extractWallCandidates(normLum: Uint8Array, rgb: Uint8Array | undefined, width: number, height: number, relax = false): Uint8Array {
   const total = width * height;
   const hist = new Uint32Array(256);
   const step = Math.max(1, Math.floor(total / 35_000));
   let sampleCount = 0;
+  let pureBlackSamples = 0;
   const maxSatForHist = relax ? 68 : 48;
 
   for (let i = 0; i < total; i += step) {
     if (rgb) {
       const o = i * 3;
       const r = rgb[o], g = rgb[o + 1], b = rgb[o + 2];
+      if (isGreenFoliage(r, g, b, normLum[i])) continue;
       const sat = Math.max(r, g, b) - Math.min(r, g, b);
       if (sat > maxSatForHist) continue;
+      if (normLum[i] < 60 && sat <= 20) pureBlackSamples++;
+    } else if (normLum[i] < 60) {
+      pureBlackSamples++;
     }
     hist[normLum[i]]++;
     sampleCount++;
   }
+
+  // Detect crisp solid-black architectural wall drawings (typical of developer color brochures & CAD exports)
+  // vs low-contrast gray phone photos (which have virtually no pure-black < 60 neutral pixels).
+  const crispBlackWalls = Boolean(rgb) && sampleCount > 200 && pureBlackSamples / sampleCount >= 0.004;
 
   let wallThresh = 128;
   if (sampleCount > 100) {
@@ -149,7 +165,6 @@ function extractWallCandidates(normLum: Uint8Array, rgb: Uint8Array | undefined,
         otsu = t;
       }
     }
-    // Find p02 (darkest wall ink) and p50 (background)
     const pct = (q: number) => {
       const target = Math.floor(sampleCount * q);
       let acc = 0;
@@ -169,9 +184,14 @@ function extractWallCandidates(normLum: Uint8Array, rgb: Uint8Array | undefined,
     }
   }
 
+  if (crispBlackWalls) {
+    // Tight threshold keeps solid black walls crisp while stripping medium-gray furniture, shadows & courtyard foliage
+    wallThresh = Math.min(wallThresh, relax ? 122 : 94);
+  }
+
   const mask = new Uint8Array(total);
-  const satLimit = relax ? 68 : 46;
-  const darkLum = Math.min(92, wallThresh - 22);
+  const satLimit = crispBlackWalls ? (relax ? 36 : 26) : relax ? 68 : 46;
+  const darkLum = crispBlackWalls ? 65 : Math.min(92, wallThresh - 22);
 
   if (rgb) {
     for (let i = 0; i < total; i++) {
@@ -179,8 +199,9 @@ function extractWallCandidates(normLum: Uint8Array, rgb: Uint8Array | undefined,
       if (lum >= wallThresh) continue;
       const o = i * 3;
       const r = rgb[o], g = rgb[o + 1], b = rgb[o + 2];
+      if (isGreenFoliage(r, g, b, lum)) continue;
       const sat = Math.max(r, g, b) - Math.min(r, g, b);
-      if (sat <= satLimit || (lum < darkLum && sat <= 74)) {
+      if (sat <= satLimit || (lum < darkLum && sat <= (crispBlackWalls ? 34 : 74))) {
         mask[i] = 1;
       }
     }
@@ -388,7 +409,7 @@ function extractWallBackbone(mask: Uint8Array, width: number, height: number, re
   const cleaned = close1PxPinholes(mask, width, height);
   const { hRun, vRun } = computeAxisRuns(cleaned, width, height);
   const minDim = Math.min(width, height);
-  const minWallLen = Math.max(12, Math.round(minDim * (relax ? 0.032 : 0.048)));
+  const minWallLen = Math.max(10, Math.round(minDim * (relax ? 0.022 : 0.028)));
 
   let thickLongPx = 0;
   let anyLongPx = 0;
@@ -570,6 +591,7 @@ function sealDoorGapsDirectional(
   height: number,
   scale: number,
   ids: Int32Array,
+  bounds: { minX: number; maxX: number; minY: number; maxY: number },
   maxDoorMetres = 2.35,
 ): Pt[] {
   if (0.45 / scale < 4) return [];
@@ -577,10 +599,13 @@ function sealDoorGapsDirectional(
   const candidates: Pt[] = [];
 
   const minGap = Math.max(4, Math.round(0.45 / scale));
-  const maxGap = Math.max(minGap + 6, Math.round(maxDoorMetres / scale));
-  const maxCornerGap = Math.max(minGap + 4, Math.round(1.65 / scale));
-  const minStraightRun = Math.max(4, Math.round(0.24 / scale));
-  const minStrongRun = Math.max(8, Math.round(0.42 / scale));
+  const maxDoorGap = Math.max(minGap + 6, Math.round(maxDoorMetres / scale));
+  // Collinear wall piers flanking wide bay windows or balcony sliding doors can span up to ~3.6m
+  const maxWindowGap = Math.max(maxDoorGap, Math.round(3.6 / scale));
+  // Interior corner doors are typically 0.7m..1.45m; keep <= 1.55m so T-walls never bridge across narrow rooms
+  const maxCornerGap = Math.max(minGap + 4, Math.round(1.55 / scale));
+  const minPierRun = Math.max(4, Math.round(0.22 / scale));
+  const minStrongRun = Math.max(7, Math.round(0.38 / scale));
   const minPerpWall = Math.max(8, Math.round(0.45 / scale));
 
   for (const across of [true, false]) {
@@ -588,10 +613,48 @@ function sealDoorGapsDirectional(
     const count = across ? height : width;
     const pixel = (line: number, pos: number) => (across ? line * width + pos : pos * width + line);
     const perpRunAt = (line: number, pos: number) => (across ? vRun[pixel(line, pos)] : hRun[pixel(line, pos)]);
+    // A genuine collinear pier has wall-thickness perpendicular run at one of its tips
+    // (as opposed to a crossing perpendicular T-wall whose perpendicular run spans the whole room on both ends)
+    const maxPierTipPerp = Math.max(8, Math.round(0.48 / scale));
+    const isCollinearPier = (line: number, segStart: number, segEnd: number): boolean => {
+      const segLen = segEnd - segStart;
+      if (segLen < minPierRun) return false;
+      const pA = perpRunAt(line, Math.min(segEnd - 1, segStart + 1));
+      const pB = perpRunAt(line, Math.max(segStart, segEnd - 2));
+      return Math.min(pA, pB) <= maxPierTipPerp;
+    };
+
+    const axisMin = across ? bounds.minY : bounds.minX;
+    const axisMax = across ? bounds.maxY : bounds.maxX;
+    const outerBand = Math.max(12, Math.round((axisMax - axisMin) * 0.12));
+    // Check whether a gap [gStart, gEnd] on `line` sits on the building's exterior facade
+    const isExteriorGap = (line: number, gStart: number, gEnd: number): boolean => {
+      if (line <= axisMin + outerBand || line >= axisMax - outerBand) return true;
+      const pad = Math.max(2, Math.floor((gEnd - gStart) * 0.2));
+      const a = gStart + pad;
+      const b = gEnd - pad;
+      if (b <= a) return false;
+      const step = Math.max(2, Math.floor((b - a) / 8));
+      let clearNeg = true;
+      for (let l = line - 6; l >= 0 && clearNeg; l -= 4) {
+        for (let p = a; p <= b; p += step) {
+          if (backbone[pixel(l, p)]) { clearNeg = false; break; }
+        }
+      }
+      if (clearNeg) return true;
+      let clearPos = true;
+      for (let l = line + 6; l < count && clearPos; l += 4) {
+        for (let p = a; p <= b; p += step) {
+          if (backbone[pixel(l, p)]) { clearPos = false; break; }
+        }
+      }
+      return clearPos;
+    };
 
     let previous: Array<[number, number]> = [];
     for (let line = 0; line < count; line++) {
       const gaps: Array<[number, number]> = [];
+      let lastStart = -1;
       let lastEnd = -1;
       let lastWidth = 0;
 
@@ -603,21 +666,27 @@ function sealDoorGapsDirectional(
 
         if (lastEnd >= 0 && start < length) {
           const gap = start - lastEnd;
-          if (gap >= minGap && gap <= maxGap) {
+          if (gap >= minGap && gap <= maxWindowGap) {
+            const leftPier = isCollinearPier(line, lastStart, lastEnd);
+            const rightPier = isCollinearPier(line, start, cursor);
+
             const bothCollinear =
-              lastWidth >= minStraightRun &&
-              curWidth >= minStraightRun &&
-              (Math.max(lastWidth, curWidth) >= minStrongRun ||
-                (lastWidth >= Math.round(0.16 / scale) && curWidth >= Math.round(0.16 / scale) && gap <= Math.round(1.25 / scale)));
+              leftPier &&
+              rightPier &&
+              (Math.max(lastWidth, curWidth) >= minStrongRun || gap <= Math.round(1.25 / scale));
+
+            const cornerAllowed = gap <= maxCornerGap || isExteriorGap(line, lastEnd, start);
 
             const leftCorner =
-              gap <= maxCornerGap &&
+              cornerAllowed &&
+              leftPier &&
               lastWidth >= minStrongRun &&
               curWidth >= 2 &&
               perpRunAt(line, Math.min(length - 1, start)) >= minPerpWall;
 
             const rightCorner =
-              gap <= maxCornerGap &&
+              cornerAllowed &&
+              rightPier &&
               curWidth >= minStrongRun &&
               lastWidth >= 2 &&
               perpRunAt(line, Math.max(0, lastEnd - 1)) >= minPerpWall;
@@ -627,6 +696,7 @@ function sealDoorGapsDirectional(
             }
           }
         }
+        lastStart = start;
         lastEnd = cursor;
         lastWidth = curWidth;
       }
@@ -637,13 +707,16 @@ function sealDoorGapsDirectional(
           if (line > 0) ids[pixel(line - 1, p)] = -1;
           ids[pixel(line, p)] = -1;
         }
-        const mid = (start + end) / 2;
-        const point = across ? { x: mid, z: line - 0.5 } : { x: line - 0.5, z: mid };
-        if (
-          candidates.length < 72 &&
-          !candidates.some((p) => Math.hypot(p.x - point.x, p.z - point.z) * scale < 0.42)
-        ) {
-          candidates.push(point);
+        // Only emit door markers for doorway-sized spans (<= maxDoorGap); wider spans are windows/glazing
+        if (end - start <= maxDoorGap) {
+          const mid = (start + end) / 2;
+          const point = across ? { x: mid, z: line - 0.5 } : { x: line - 0.5, z: mid };
+          if (
+            candidates.length < 72 &&
+            !candidates.some((p) => Math.hypot(p.x - point.x, p.z - point.z) * scale < 0.42)
+          ) {
+            candidates.push(point);
+          }
         }
       }
       previous = gaps;
@@ -810,8 +883,8 @@ function inferRoomKinds(
     }
   }
 
-  // Classify small rooms (<= 7.2 m²) as bathroom / kitchen
-  const smalls = meta.filter((m) => kinds[m.idx] === "other" && m.area <= 7.2).sort((a, b) => a.area - b.area);
+  // Classify small rooms (<= 5.8 m²) as bathroom / kitchen / storage
+  const smalls = meta.filter((m) => kinds[m.idx] === "other" && m.area <= 5.8).sort((a, b) => a.area - b.area);
   for (let i = 0; i < smalls.length; i++) {
     const m = smalls[i];
     if (i === 0) {
@@ -890,7 +963,7 @@ function runExtractionPass(
     if (working[i]) ids[i] = -1;
   }
 
-  const doorCandidates = sealDoorGapsDirectional(working, width, height, scale, ids, relax ? 2.85 : 2.35);
+  const doorCandidates = sealDoorGapsDirectional(working, width, height, scale, ids, bounds, relax ? 2.85 : 2.35);
 
   const regions: Region[] = [];
   let id = 0;
@@ -1036,6 +1109,14 @@ export function planFromRaster(
     if (area >= 0.45 && area <= 900) {
       metricRoomPolys.push({ polygon: poly, area, rawBoundary: reg.boundary });
     }
+  }
+
+  // Discard tiny wardrobe/shaft slivers (< 1.5 m²) when >= 5 substantial rooms already exist
+  const substantialCount = metricRoomPolys.filter((r) => r.area >= 1.5).length;
+  if (substantialCount >= 5) {
+    const filteredRooms = metricRoomPolys.filter((r) => r.area >= 1.5);
+    metricRoomPolys.length = 0;
+    metricRoomPolys.push(...filteredRooms);
   }
 
   if (!metricRoomPolys.length) {

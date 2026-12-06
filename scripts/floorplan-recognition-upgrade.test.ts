@@ -321,3 +321,69 @@ test("Graceful low-confidence fallback: open hand-drawn sketch returns editable 
   assert.ok(plan.rooms.length >= 1, "Must return editable starter room instead of 0-room dead end");
   assert.ok(plan.recognition?.sourceCrop, "Provides sourceCrop so user can draw rooms over the original image");
 });
+
+test("Scenario 5: Developer brochure JPG with huge white header, dark-green sunken garden foliage, exterior bay windows & courtyard-aware area scaling", async () => {
+  const brochureSvg = Buffer.from(`
+    <svg width="800" height="1000" xmlns="http://www.w3.org/2000/svg">
+      <rect width="800" height="1000" fill="#fbfaf7"/>
+      <!-- Large gold marketing title in top 22% -->
+      <text x="400" y="120" font-size="64" font-weight="bold" fill="#8f743c" text-anchor="middle">102 m2</text>
+      <!-- Indoor apartment block: y=220..600, x=180..620 -->
+      <rect x="180" y="220" width="440" height="380" fill="#dadad7"/>
+      <!-- Large dark-green sunken courtyard with shaded shrubs below y=600..880 -->
+      <rect x="180" y="605" width="440" height="260" fill="#526942"/>
+      <circle cx="240" cy="700" r="55" fill="#2d4224"/>
+      <circle cx="350" cy="760" r="65" fill="#25381f"/>
+      <circle cx="520" cy="720" r="60" fill="#314728"/>
+      <circle cx="440" cy="660" r="40" fill="#293d22"/>
+      <rect x="300" y="690" width="120" height="90" fill="#9a9894"/>
+      <!-- Solid black architectural walls (5 rooms) with wide exterior bay windows & interior corner doors -->
+      <g stroke="#0d0e10" stroke-width="10" stroke-linecap="square" fill="none">
+        <!-- Top wall with kitchen window gap cleanly inside center bay -->
+        <path d="M180 220 H390 M475 220 H620"/>
+        <!-- Left & right outer walls -->
+        <path d="M180 220 V600 M620 220 V600"/>
+        <!-- Bottom wall with wide bay window gap on master bed & living -->
+        <path d="M180 600 H230 M340 600 H420 M550 600 H620"/>
+        <!-- Interior partitions with corner & mid-wall doors -->
+        <path d="M360 220 V290 M360 345 V600"/>
+        <path d="M510 220 V295 M510 350 V600"/>
+        <path d="M180 410 H315 M510 410 H620"/>
+      </g>
+    </svg>
+  `);
+  const jpg = await sharp(brochureSvg).jpeg({ quality: 84 }).toBuffer();
+  const plan = await readUploadedPlan(jpg, "jpg", 11);
+
+  assert.equal(plan.recognition?.engine, "cv_enhanced");
+  assert.ok(plan.recognition?.sourceCrop, "sourceCrop computed");
+  // Verify dark green garden below y=0.60 was rejected (crop height stays on building, not extending to y=0.87)
+  const crop = plan.recognition!.sourceCrop!;
+  assert.ok(crop.y >= 0.19 && crop.y <= 0.25, `Expected crop.y near 0.22, got ${crop.y}`);
+  assert.ok(crop.h <= 0.44, `Expected courtyard foliage excluded (crop.h <= 0.44), got ${crop.h}`);
+  assert.ok(plan.rooms.length >= 5, `Expected >= 5 indoor rooms extracted, got ${plan.rooms.length}`);
+
+  // Also verify courtyard-aware area scaling in stitchVisionFloorplan does not shrink indoor rooms
+  const vlmWithCourtyard = stitchVisionFloorplan(
+    {
+      totalAreaM2: 100,
+      areaKind: "net",
+      rooms: [
+        { kind: "living", label: "客厅", bbox: [300, 200, 700, 550] },
+        { kind: "bedroom", label: "主卧", bbox: [100, 350, 300, 550] },
+        { kind: "bedroom", label: "次卧", bbox: [700, 350, 900, 550] },
+        { kind: "kitchen", label: "厨房", bbox: [100, 200, 300, 350] },
+        { kind: "bathroom", label: "卫生间", bbox: [700, 200, 900, 350] },
+        { kind: "courtyard", label: "下沉庭院", bbox: [100, 550, 900, 900] },
+      ],
+    },
+    { aspect: 1.2, fallbackWidthMetres: 10, format: "jpg", targetAreaM2: 95 },
+  );
+  const indoorSum = vlmWithCourtyard.rooms
+    .filter((r) => r.kind !== "courtyard")
+    .reduce((s, r) => s + r.area, 0);
+  assert.ok(
+    Math.abs(indoorSum - 95) < 3,
+    `Indoor rooms must scale to ~95m² without being shrunk by outdoor courtyard, got ${indoorSum}`,
+  );
+});

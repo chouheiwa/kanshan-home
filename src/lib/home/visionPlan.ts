@@ -582,7 +582,12 @@ export function stitchVisionFloorplan(
         : undefined);
 
   if (desiredAreaM2 && desiredAreaM2 >= 10 && desiredAreaM2 <= 1500) {
-    const rawMetricArea = stitchedRooms.reduce((sum, r) => sum + r.area * scale * (scale * aspect), 0);
+    const totalMetricArea = stitchedRooms.reduce((sum, r) => sum + r.area * scale * (scale * aspect), 0);
+    const indoorMetricArea = stitchedRooms
+      .filter((r) => r.kind !== "courtyard" && r.kind !== "terrace")
+      .reduce((sum, r) => sum + r.area * scale * (scale * aspect), 0);
+    const rawMetricArea =
+      indoorMetricArea > 0.5 && indoorMetricArea >= totalMetricArea * 0.25 ? indoorMetricArea : totalMetricArea;
     if (rawMetricArea > 0.5) {
       const k = Math.max(0.25, Math.min(4.5, Math.sqrt(desiredAreaM2 / rawMetricArea)));
       scale *= k;
