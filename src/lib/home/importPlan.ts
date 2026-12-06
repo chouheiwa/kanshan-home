@@ -1,7 +1,7 @@
 import { pointInPolygon } from "./layout";
 import { boundsOf, splitTJunctions } from "./presets";
 import { sanitizeScaleProvenance } from "./takeoff/scale";
-import type { ImportedFloorplan, Pt, Room, WallClue } from "./types";
+import type { ImportedFloorplan, Pt, RecognitionMeta, Room, WallClue } from "./types";
 
 export const ROOM_KINDS = [
   "living",
@@ -44,7 +44,7 @@ const labels: Record<Room["kind"], [string, string, string, string]> = {
 
 export function roomKind(label: string): Room["kind"] {
   const norm = label.replaceAll("_", " ");
-  if (/genkan|玄关|玄關|玄関/i.test(norm)) return "genkan";
+  if (/genkan|玄关|玄關|玄関|门厅|門廳|入户/i.test(norm)) return "genkan";
   if (/washitsu|tatami|和室|榻榻米|畳/i.test(norm)) return "washitsu";
   if (/stair|楼梯|樓梯|階段/i.test(norm)) return "stairwell";
   if (/void|atrium|挑空|中庭|吹抜|吹き抜け/i.test(norm)) return "void";
@@ -53,12 +53,12 @@ export function roomKind(label: string): Room["kind"] {
   if (/courtyard|garden|yard|庭院|花园|花園|中庭|庭/i.test(norm)) return "courtyard";
   if (/terrace|rooftop|屋顶露台|屋頂露台|テラス/i.test(norm)) return "terrace";
   if (/laundry|utility|洗衣|家政|脱衣|ランドリー/i.test(norm)) return "laundry";
-  if (/study|office|书房|書房|書斎/i.test(norm)) return "study";
-  if (/dining|餐厅|餐廳|ダイニング/i.test(norm)) return "dining";
+  if (/study|office|书房|書房|書斎|多功能/i.test(norm)) return "study";
+  if (/living|客餐厅|客餐廳|客厅|客廳|起居|横厅|竖厅|リビング/i.test(norm)) return "living";
+  if (/dining|餐厅|餐廳|饭厅|飯廳|ダイニング/i.test(norm)) return "dining";
   if (/kitchen|厨房|廚房|キッチン/i.test(norm)) return "kitchen";
-  if (/bath|toilet|\bwc\b|卫生间|衛生間|浴室|洗手間|厕所/i.test(norm)) return "bathroom";
-  if (/living|客厅|客廳|饭厅|飯廳|リビング/i.test(norm)) return "living";
-  if (/bed|卧室|臥室|睡房|寝室/i.test(norm)) return "bedroom";
+  if (/bath|toilet|\bwc\b|卫生间|衛生間|主卫|客卫|公卫|明卫|暗卫|浴室|洗手間|厕所/i.test(norm)) return "bathroom";
+  if (/bed|卧室|臥室|主卧|次卧|儿童房|兒童房|老人房|客房|睡房|寝室/i.test(norm)) return "bedroom";
   if (/balcony|阳台|陽台|露台|バルコニー/i.test(norm)) return "balcony";
   return "other";
 }
@@ -96,6 +96,37 @@ function intersects(a: Pt, b: Pt, c: Pt, d: Pt): boolean {
   if (orient(a, b, c) * orient(a, b, d) < 0 && orient(c, d, a) * orient(c, d, b) < 0) return true;
   return distanceToEdge(a, c, d) < 0.0005 || distanceToEdge(b, c, d) < 0.0005 ||
     distanceToEdge(c, a, b) < 0.0005 || distanceToEdge(d, a, b) < 0.0005;
+}
+
+function sanitizeRecognitionMeta(value: unknown): RecognitionMeta | undefined {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return undefined;
+  const raw = value as Record<string, unknown>;
+  const engine = raw.engine;
+  if (engine !== "vision_ai" && engine !== "cv_enhanced" && engine !== "cad" && engine !== "manual") return undefined;
+  const confidence = raw.confidence === "high" || raw.confidence === "medium" || raw.confidence === "low" ? raw.confidence : "medium";
+  const meta: RecognitionMeta = { engine, confidence };
+  if (raw.sourceCrop && typeof raw.sourceCrop === "object" && !Array.isArray(raw.sourceCrop)) {
+    const c = raw.sourceCrop as Record<string, unknown>;
+    const x = Number(c.x), y = Number(c.y), w = Number(c.w), h = Number(c.h);
+    if (Number.isFinite(x) && Number.isFinite(y) && Number.isFinite(w) && Number.isFinite(h) && w > 0.05 && h > 0.05 && x >= -0.05 && y >= -0.05 && w <= 1.1 && h <= 1.1) {
+      meta.sourceCrop = {
+        x: Math.max(0, Math.min(0.95, Math.round(x * 10000) / 10000)),
+        y: Math.max(0, Math.min(0.95, Math.round(y * 10000) / 10000)),
+        w: Math.max(0.05, Math.min(1, Math.round(w * 10000) / 10000)),
+        h: Math.max(0.05, Math.min(1, Math.round(h * 10000) / 10000)),
+      };
+    }
+  }
+  if (typeof raw.detectedAreaM2 === "number" && Number.isFinite(raw.detectedAreaM2) && raw.detectedAreaM2 >= 10 && raw.detectedAreaM2 <= 1500) {
+    meta.detectedAreaM2 = Math.round(raw.detectedAreaM2 * 10) / 10;
+  }
+  if (typeof raw.note === "string" && raw.note.trim()) {
+    meta.note = raw.note.replace(/[\x00-\x1f\x7f]/g, " ").trim().slice(0, 200);
+  }
+  if (typeof raw.model === "string" && raw.model.trim()) {
+    meta.model = raw.model.replace(/[\x00-\x1f\x7f]/g, " ").trim().slice(0, 80);
+  }
+  return meta;
 }
 
 export function validateImportedPlan(input: unknown): ImportedFloorplan {
@@ -152,10 +183,12 @@ export function validateImportedPlan(input: unknown): ImportedFloorplan {
     return onPlan(a) && onPlan(b) && distance(a, b) >= 0.2 ? [{ a, b, reason }] : [];
   });
   const scaleProvenance = sanitizeScaleProvenance(raw.scaleProvenance);
+  const recognition = sanitizeRecognitionMeta(raw.recognition);
   // Bounds and room IDs are always regenerated, including on confirmation.
   return {
     id: "imported", format, rooms: splitTJunctions(rooms), doors, wallClues, bounds,
     ...(scaleProvenance ? { scaleProvenance } : {}),
+    ...(recognition ? { recognition } : {}),
     name: { en: "My imported home", "zh-Hans": "我的户型", "zh-Hant": "我嘅戶型", ja: "取り込んだ間取り" },
     blurb: { en: "Imported floor plan", "zh-Hans": "导入户型", "zh-Hant": "匯入戶型", ja: "取り込んだ間取り" },
     source: format.toUpperCase(),
