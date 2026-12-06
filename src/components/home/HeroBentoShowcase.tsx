@@ -568,7 +568,7 @@ export function HeroBentoShowcase({
             </div>
           </article>
 
-          {/* ── Tile C (span 6, Interactive!): 模拟人生家具卖场尺码模拟器 ── */}
+          {/* ── Tile C (span 6, Interactive!): 自由家具卖场尺码模拟器 ── */}
           <article
             className="kh-bento-card kh-bento-c kh-reveal-card"
             style={{ transitionDelay: "140ms" }}
@@ -577,15 +577,15 @@ export function HeroBentoShowcase({
           >
             <div className="kh-bento-card-head">
               <div>
-                <span className="kh-bento-kicker">03 · SIMS-STYLE CLEARANCE ENGINE</span>
+                <span className="kh-bento-kicker">03 · INTERACTIVE CLEARANCE ENGINE</span>
                 <h3>
                   {lang === "en"
-                    ? "Furniture Showroom Sizer Simulator"
+                    ? "Interactive Furniture Sizer Simulator"
                     : lang === "ja"
-                      ? "シムズ風・家具サイズ＆通路幅シミュレーター"
+                      ? "自由サイズ・家具＆通路幅シミュレーター"
                       : lang === "zh-Hant"
-                        ? "模擬人生傢俬賣場尺碼模擬器"
-                        : "模拟人生家具卖场尺码模拟器"}
+                        ? "自由傢俬賣場尺碼模擬器"
+                        : "自由家具卖场尺码模拟器"}
                 </h3>
               </div>
               <span className={`kh-bento-score-pill is-${fit.tone}`} data-testid="bento-sizer-score">
