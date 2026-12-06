@@ -35,7 +35,8 @@ import { resolveServerLang } from "@/lib/i18nServer";
 import { CopyButton, ExportPlanButtons, PrintButton, ShareButton } from "@/components/home/ExportActions";
 import { ExportRfqSection } from "@/components/home/ExportRfqSection";
 import { AccountMenu } from "@/components/auth/AccountMenu";
-import { PanoramaTour } from "@/components/home/PanoramaTour"; // Stage 7
+import { ShareTourSection } from "@/components/home/ShareTourSection"; // Stage 7 + Item #170
+import { RoomElevationPanel } from "@/components/home/RoomElevationPanel"; // Item #170
 import { PublishToZhihu, ZHIHU_S3_FEEDBACK_LABEL, ZHIHU_S3_PLAZA_FEEDBACK_URL, ZhihuQuestions } from "@/components/home/ZhihuBits";
 import { FeedbackWidget } from "@/components/home/Feedback";
 import { advisoriesForMarket } from "@/lib/home/advisory";
@@ -1197,6 +1198,9 @@ export default async function ExportView({ d, langParam, mode, shareToken: token
             tiling={d.tiling}
             cabinets={d.cabinets}
             ceilingWall={d.ceilingWall}
+            openings={d.openings}
+            surfaceFinishes={d.surfaceFinishes}
+            finishes={d.finishes}
             renovation={d.renovation}
             themeMeta={d.themeMeta}
             market={d.market}
@@ -1224,20 +1228,43 @@ export default async function ExportView({ d, langParam, mode, shareToken: token
         </div>
       </header>
 
-      {/* Stage 7: Multi-Room 720° Hotspot Panorama Tour (strictly share-token safe — no designId passed) */}
-      <section className="ex-tour no-print" data-testid="export-panorama-tour">
-        <h2>{t("tourHeading")}</h2>
-        <PanoramaTour
+      {/* Stage 7 + Item #170: Multi-Room 720° Hotspot Panorama Tour with 1-click immersive mode (strictly share-token safe — zero designId) */}
+      <ShareTourSection
+        fp={fp}
+        placements={d.placements}
+        catalog={usedCatalog}
+        finishes={d.finishes}
+        surfaceFinishes={d.surfaceFinishes}
+        tiling={d.tiling}
+        cabinets={d.cabinets}
+        themeMeta={d.themeMeta}
+        lang={lang}
+        units={units}
+        northDeg={d.north}
+        isShareMode={!owner}
+      />
+
+      {/* Item #170: Interactive Per-Room 4-Way Wall Elevations (A/B/C/D) Blueprint Viewer */}
+      <section className="ex-elevations no-print" data-testid="export-room-elevations">
+        <RoomElevationPanel
           fp={fp}
           placements={d.placements}
           catalog={usedCatalog}
           finishes={d.finishes}
-          tiling={d.tiling}
-          themeMeta={d.themeMeta}
+          surfaceFinishes={d.surfaceFinishes}
+          ceilingWall={d.ceilingWall}
+          cabinets={d.cabinets}
+          openings={d.openings}
+          electricSettings={d.electric}
+          utilityPoints={d.utilityPoints}
+          elecPlan={mepElec}
+          plumbPlan={mepPlumb}
+          market={d.market}
+          ceilingH={d.ceilingWall?.ceilingHeightM ?? d.electric?.ceilingH}
           lang={lang}
           units={units}
-          northDeg={d.north}
           compact
+          requireLogin={true}
         />
       </section>
 

@@ -50,6 +50,15 @@ import {
   type LightingSettings,
 } from "@/lib/home/lighting"; // Stage 6 + Item #169
 import type { OpeningsSettings } from "@/lib/home/openings/types"; // Stage 8
+import type { RoomWallElevation } from "@/lib/home/elevations"; // Item #170
+import {
+  autoNameCameraBookmark,
+  generateDefaultTourKeyframes,
+  generateRecommendedBookmarks,
+  sampleKeyframeTrajectory,
+  type CameraBookmark,
+} from "@/lib/home/cameraPresets"; // Item #170
+import type { LiveCameraPose } from "./Scene3D"; // Item #170
 import type { LevelsSettings, LevelViewMode } from "@/lib/home/levels/types"; // Stage 8 + Villa B-1
 import type { ConstructionCommandState, Stage3DLinkAction } from "@/lib/home/constructionTypes";
 import type { ConstructionTab } from "./ConstructionCommandPanel";
@@ -260,6 +269,7 @@ const LightingPanel = dynamic(() => import("./LightingPanel").then((m) => m.Ligh
 const ThemeSandboxPanel = dynamic(() => import("./ThemeSandboxPanel").then((m) => m.ThemeSandboxPanel), { ssr: false, loading: () => <div className="scene-loading">…</div> }); // Stage 7
 const PanoramaTour = dynamic(() => import("./PanoramaTour").then((m) => m.PanoramaTour), { ssr: false, loading: () => <div className="scene-loading">…</div> }); // Stage 7
 const OpeningsLevelsPanel = dynamic(() => import("./OpeningsLevelsPanel").then((m) => m.OpeningsLevelsPanel), { ssr: false, loading: () => <div className="scene-loading">…</div> }); // Stage 8
+const RoomElevationPanel = dynamic(() => import("./RoomElevationPanel").then((m) => m.RoomElevationPanel), { ssr: false, loading: () => <div className="scene-loading">…</div> }); // Item #170
 const RenovationPanel = dynamic(() => import("./RenovationPanel").then((m) => m.RenovationPanel), { ssr: false, loading: () => <div className="scene-loading">…</div> }); // Stage 11
 const MaterialBrushPanel = dynamic(() => import("./MaterialBrushPanel").then((m) => m.MaterialBrushPanel), { ssr: false, loading: () => <div className="scene-loading">…</div> }); // Item #168
 const WallEditCanvas = dynamic(() => import("./WallEditCanvas").then((m) => m.WallEditCanvas), { ssr: false, loading: () => <div className="scene-loading">…</div> }); // Item #168
@@ -285,7 +295,7 @@ type Pending = {
 type InspectorTab = "plan" | "check" | "order" | "tools";
 type ViewportMode = "design" | "walk" | "plan" | "panorama" | "photo";
 type RailTool = "home" | "style" | "decor" | "cabinets" | "lighting" | "fengshui" | "kids" | "pet" | "construction" | "budget";
-type HomeSubTab = "walls" | "renovation" | "utilities" | "electrical" | "delivery"; // Stage 11: added renovation sub-tab
+type HomeSubTab = "walls" | "renovation" | "utilities" | "electrical" | "elevations" | "delivery"; // Stage 11 + Item #170: added elevations sub-tab
 type StyleSubTab = "themes" | "brush" | "finishes" | "furniture"; // Item #168: added single-surface Material Brush & Eyedropper sub-tab
 type DecorSubTab = "tiling" | "ceiling_wall" | "openings";
 
@@ -303,6 +313,7 @@ type DesignPatch = {
   lighting?: LightingSettings | null;
   themeMeta?: import("@/lib/home/themes/types").ThemeMetadata | null;
   openings?: OpeningsSettings | null;
+  cameraBookmarks?: CameraBookmark[] | null; // Item #170
   levels?: LevelsSettings | null;
   renovation?: RenovationSettings | null; // Stage 11
   utilityPoints?: UtilityPoint[];
@@ -1415,11 +1426,26 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
   const savingRef = useRef(false);
   const stageRef = useRef<HTMLElement>(null);
   const sceneCaptureRef = useRef<RoomSnapshotCaptureFn | null>(null);
+  const cameraReadRef = useRef<(() => LiveCameraPose | null) | null>(null);
+  const webglCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const captureRoom3D = useCallback(
-    (targetRoomId?: string, opts?: { width?: number; height?: number }) =>
-      sceneCaptureRef.current?.(targetRoomId, opts) ?? null,
+    (
+      targetRoomId?: string,
+      opts?: { width?: number; height?: number; customCamera?: { pos: [number, number, number]; target: [number, number, number]; fov?: number } },
+    ) => sceneCaptureRef.current?.(targetRoomId, opts) ?? null,
     [],
   );
+  // Item #170: Multi-Camera Bookmarks, Live 3D Trajectory Preview / WebM Recording & 720° Material Tags
+  const [bookmarkBarOpen, setBookmarkBarOpen] = useState(false);
+  const [localBookmarks, setLocalBookmarks] = useState<CameraBookmark[] | null>(null);
+  const [showTourAnnotations, setShowTourAnnotations] = useState(true);
+  const [renderInitTab, setRenderInitTab] = useState<"ai_fast" | "virtual_staging" | "video_export">("ai_fast");
+  const [trajectoryPose, setTrajectoryPose] = useState<{ pos: [number, number, number]; target: [number, number, number]; fov?: number } | null>(null);
+  const [trajectoryPlaying, setTrajectoryPlaying] = useState(false);
+  const [trajectoryRecording, setTrajectoryRecording] = useState(false);
+  const [trajectoryNotice, setTrajectoryNotice] = useState<string>("");
+  const trajectoryRafRef = useRef<number | null>(null);
+  const trajectoryStopRef = useRef<(() => void) | null>(null);
   const [photoRoom, setPhotoRoom] = useState<string | null>(null);
   const [stageCaptureUrl, setStageCaptureUrl] = useState<string | null>(null); // Stage 10
   const [renders, setRenders] = useState<RenderInfo[]>(() => initial?.renders ?? []);
@@ -1855,6 +1881,7 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
     setBrushUndoStack([]);
     setMeasureLines([]);
     setMeasurePendingPt(null);
+    setLocalBookmarks(null);
   }, [st?.design.id, demo.active]);
 
   // 面板联动 3D 平滑飞镜 + 聚光灯焦点状态
@@ -1871,6 +1898,274 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
   useEffect(() => {
     setCameraFocus(null);
   }, [activeTool, st?.design.id, activeLevelIndex]);
+
+  const effectiveBookmarks: CameraBookmark[] = useMemo(
+    () => localBookmarks ?? st?.design.cameraBookmarks ?? [],
+    [localBookmarks, st?.design.cameraBookmarks],
+  );
+
+  const commitBookmarks = useCallback(
+    (next: CameraBookmark[]) => {
+      setLocalBookmarks(next);
+      if (!isGuest && !demo.active && !home?.isDemo && !savingRef.current) {
+        void patch({ cameraBookmarks: next });
+      }
+    },
+    [isGuest, demo.active, home?.isDemo, patch],
+  );
+
+  const handleSaveCurrentBookmark = useCallback(() => {
+    const fp = activeFloorplan ?? readyPlan;
+    if (!fp) return;
+    const pose = cameraReadRef.current?.();
+    const fallbackPos: [number, number, number] = pose
+      ? pose.pos
+      : [
+          Math.round(((fp.bounds.minX + fp.bounds.maxX) / 2 + 2.8) * 100) / 100,
+          3.8,
+          Math.round(((fp.bounds.minZ + fp.bounds.maxZ) / 2 + 3.2) * 100) / 100,
+        ];
+    const fallbackTarget: [number, number, number] = pose
+      ? pose.target
+      : [
+          Math.round(((fp.bounds.minX + fp.bounds.maxX) / 2) * 100) / 100,
+          0.9,
+          Math.round(((fp.bounds.minZ + fp.bounds.maxZ) / 2) * 100) / 100,
+        ];
+    const auto = autoNameCameraBookmark(fp, fallbackPos, fallbackTarget, effectiveBookmarks.length, lang);
+    const bm: CameraBookmark = {
+      id: `cam-${Date.now().toString(36).slice(-5)}`,
+      name: auto.name,
+      roomId: auto.roomId,
+      pos: fallbackPos,
+      target: fallbackTarget,
+      fov: pose?.fov ?? 52,
+      createdAt: Date.now(),
+    };
+    commitBookmarks([...effectiveBookmarks, bm]);
+    flashKanshan(lang === "en" ? `Saved camera: ${bm.name}` : `已收藏机位：${bm.name}`, "ok");
+  }, [activeFloorplan, readyPlan, effectiveBookmarks, lang, commitBookmarks]);
+
+  const handleGenerateRecommendedBookmarks = useCallback(() => {
+    const fp = activeFloorplan ?? readyPlan;
+    if (!fp) return;
+    const presets = generateRecommendedBookmarks(fp, scenePlacements, lang);
+    commitBookmarks(presets);
+    flashKanshan(lang === "en" ? "Generated 4 flagship camera views" : "已一键生成全屋 4 大推荐机位", "ok");
+  }, [activeFloorplan, readyPlan, scenePlacements, lang, commitBookmarks]);
+
+  const handleDeleteBookmark = useCallback(
+    (id: string) => {
+      commitBookmarks(effectiveBookmarks.filter((b) => b.id !== id));
+    },
+    [effectiveBookmarks, commitBookmarks],
+  );
+
+  const stopTrajectoryPlayback = useCallback(() => {
+    if (trajectoryRafRef.current !== null) {
+      cancelAnimationFrame(trajectoryRafRef.current);
+      trajectoryRafRef.current = null;
+    }
+    trajectoryStopRef.current?.();
+    trajectoryStopRef.current = null;
+    setTrajectoryPlaying(false);
+    setTrajectoryRecording(false);
+    setTrajectoryPose(null);
+  }, []);
+
+  useEffect(() => () => stopTrajectoryPlayback(), [stopTrajectoryPlayback]);
+
+  const handleFocusBookmark = useCallback(
+    (bm: CameraBookmark) => {
+      stopTrajectoryPlayback();
+      if (viewport !== "design") {
+        setPhotoRoom(null);
+        setViewport("design");
+      }
+      focusCamera({
+        x: bm.target[0],
+        y: bm.target[1],
+        z: bm.target[2],
+        fromPos: bm.pos,
+        fov: bm.fov,
+        label: bm.name,
+        color: "#2563EB",
+        radius: 0.3,
+      });
+    },
+    [stopTrajectoryPlayback, viewport, focusCamera],
+  );
+
+  const handleFocusWallCamera = useCallback(
+    (elev: RoomWallElevation) => {
+      stopTrajectoryPlayback();
+      if (viewport !== "design") {
+        setPhotoRoom(null);
+        setViewport("design");
+      }
+      focusCamera({
+        x: elev.cameraFocus.x,
+        y: elev.cameraFocus.y,
+        z: elev.cameraFocus.z,
+        fromPos: elev.cameraFocus.fromPos,
+        distance: elev.cameraFocus.distance,
+        label: elev.cameraFocus.label,
+        color: "#0284C7",
+        radius: 0.35,
+      });
+    },
+    [stopTrajectoryPlayback, viewport, focusCamera],
+  );
+
+  const handlePreviewTrajectory3D = useCallback(
+    (customFrames?: CameraBookmark[], secPerSeg = 3) => {
+      const fp = activeFloorplan ?? readyPlan;
+      if (!fp) return;
+      stopTrajectoryPlayback();
+      const frames =
+        customFrames && customFrames.length >= 2
+          ? customFrames
+          : effectiveBookmarks.length >= 2
+            ? effectiveBookmarks
+            : generateDefaultTourKeyframes(fp, scenePlacements, lang);
+      if (frames.length < 2) return;
+      if (viewport !== "design") {
+        setPhotoRoom(null);
+        setViewport("design");
+      }
+      setTrajectoryNotice("");
+      setTrajectoryPlaying(true);
+      const totalMs = Math.max(2000, (frames.length - 1) * secPerSeg * 1000);
+      const startTs = performance.now();
+      const step = (now: number) => {
+        const p = Math.min(1, (now - startTs) / totalMs);
+        const pose = sampleKeyframeTrajectory(frames, p, { secPerSegment: secPerSeg });
+        if (pose) {
+          setTrajectoryPose({ pos: pose.pos, target: pose.target, fov: pose.fov });
+        }
+        if (p < 1) {
+          trajectoryRafRef.current = requestAnimationFrame(step);
+        } else {
+          trajectoryRafRef.current = null;
+          setTrajectoryPlaying(false);
+        }
+      };
+      trajectoryRafRef.current = requestAnimationFrame(step);
+    },
+    [activeFloorplan, readyPlan, stopTrajectoryPlayback, effectiveBookmarks, scenePlacements, lang, viewport],
+  );
+
+  const handleRecordWebm3D = useCallback(async () => {
+    const fp = activeFloorplan ?? readyPlan;
+    if (!fp || trajectoryRecording) return;
+    stopTrajectoryPlayback();
+    const frames =
+      effectiveBookmarks.length >= 2
+        ? effectiveBookmarks
+        : generateDefaultTourKeyframes(fp, scenePlacements, lang);
+    if (frames.length < 2) return;
+    if (viewport !== "design") {
+      setPhotoRoom(null);
+      setViewport("design");
+    }
+
+    const canvas = webglCanvasRef.current ?? stageRef.current?.querySelector("canvas") ?? null;
+    const canCapture =
+      Boolean(canvas) &&
+      typeof canvas?.captureStream === "function" &&
+      typeof MediaRecorder !== "undefined";
+
+    if (!canCapture || !canvas) {
+      setTrajectoryNotice(
+        lang === "en"
+          ? "Browser lacks live WebM MediaRecorder — previewing smooth 3D trajectory instead."
+          : "当前浏览器环境不支持实时 WebM 编码，已自动切换为平滑 3D 轨迹预览（可在效果图→视频导出获取分镜）。",
+      );
+      handlePreviewTrajectory3D(frames, 2);
+      return;
+    }
+
+    const preferredMime = ["video/webm;codecs=vp9", "video/webm;codecs=vp8", "video/webm"].find((m) => {
+      try {
+        return MediaRecorder.isTypeSupported(m);
+      } catch {
+        return false;
+      }
+    });
+
+    try {
+      const stream = canvas.captureStream(30);
+      const recorder = preferredMime
+        ? new MediaRecorder(stream, { mimeType: preferredMime, videoBitsPerSecond: 3_500_000 })
+        : new MediaRecorder(stream);
+      const chunks: BlobPart[] = [];
+      recorder.ondataavailable = (ev) => {
+        if (ev.data && ev.data.size > 0) chunks.push(ev.data);
+      };
+      recorder.onstop = () => {
+        stream.getTracks().forEach((tr) => tr.stop());
+        if (chunks.length > 0) {
+          const blob = new Blob(chunks, { type: preferredMime ?? "video/webm" });
+          const url = URL.createObjectURL(blob);
+          const a = document.createElement("a");
+          a.href = url;
+          a.download = `kanshan-3d-tour-${fp.id}.webm`;
+          document.body.appendChild(a);
+          a.click();
+          a.remove();
+          setTimeout(() => URL.revokeObjectURL(url), 1500);
+          setTrajectoryNotice(lang === "en" ? "Exported WebM tour video ✓" : "已录制并导出室内漫游 WebM 视频 ✓");
+        }
+        setTrajectoryRecording(false);
+        setTrajectoryPlaying(false);
+      };
+      recorder.onerror = () => {
+        setTrajectoryNotice(
+          lang === "en" ? "WebM codec unavailable in headless mode — trajectory previewed." : "当前环境编码器受限，已降级完成轨迹演示。",
+        );
+        setTrajectoryRecording(false);
+        setTrajectoryPlaying(false);
+      };
+
+      setTrajectoryRecording(true);
+      setTrajectoryPlaying(true);
+      setTrajectoryNotice(lang === "en" ? "Recording 30fps WebM tour…" : "正在 30fps 录制室内漫游视频…");
+      recorder.start(200);
+
+      const totalMs = Math.max(2400, (frames.length - 1) * 2000);
+      const startTs = performance.now();
+      trajectoryStopRef.current = () => {
+        try {
+          if (recorder.state !== "inactive") recorder.stop();
+        } catch {}
+      };
+      const tick = (now: number) => {
+        const p = Math.min(1, (now - startTs) / totalMs);
+        const pose = sampleKeyframeTrajectory(frames, p, { secPerSegment: 2 });
+        if (pose) setTrajectoryPose({ pos: pose.pos, target: pose.target, fov: pose.fov });
+        if (p < 1) {
+          trajectoryRafRef.current = requestAnimationFrame(tick);
+        } else {
+          trajectoryRafRef.current = null;
+          try {
+            if (recorder.state !== "inactive") recorder.stop();
+          } catch {
+            setTrajectoryRecording(false);
+            setTrajectoryPlaying(false);
+          }
+        }
+      };
+      trajectoryRafRef.current = requestAnimationFrame(tick);
+    } catch {
+      setTrajectoryNotice(
+        lang === "en"
+          ? "WebM capture unsupported here — switched to live 3D trajectory preview."
+          : "当前环境不支持实时 WebM 录制，已优雅降级为 3D 轨迹预览。",
+      );
+      setTrajectoryRecording(false);
+      handlePreviewTrajectory3D(frames, 2);
+    }
+  }, [activeFloorplan, readyPlan, trajectoryRecording, stopTrajectoryPlayback, effectiveBookmarks, scenePlacements, lang, viewport, handlePreviewTrajectory3D]);
 
   // Unified 3D Staggered Placement Choreography & Spatial Layout Narration Driver
   // Powers BOTH ?demo=1 walkthroughs AND formal AI chat (auto_furnish / place_items / add_cabinet) & manual adds identically.
@@ -5022,6 +5317,7 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
               { id: "renovation", label: t("railHomeRenovation"), testId: "home-tab-renovation" }, // Stage 11
               { id: "utilities", label: t("railHomeUtilities") },
               { id: "electrical", label: t("railHomeElectrical") },
+              { id: "elevations", label: lang === "en" ? "4-Way Elevations" : "四向立面图", testId: "home-tab-elevations" }, // Item #170
               { id: "delivery", label: t("railHomeDelivery") },
             ]}
           />
@@ -5142,6 +5438,29 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
                   onClearFocusEditPoint={() => setFocusEditMepPointId(null)}
                 />
               </div>
+            ) : <div className="soft-card"><p className="muted small">{t("awaitingStage")}</p></div>
+          )}
+          {homeSub === "elevations" && ( // Item #170: Per-Room 4-Way Wall Elevations (A/B/C/D)
+            activeFloorplan ? (
+              <RoomElevationPanel
+                fp={activeFloorplan}
+                placements={activeLevelPlacements}
+                catalog={effectiveCatalog}
+                finishes={demoDesign?.finishes ?? design.finishes}
+                surfaceFinishes={effectiveSurfaceFinishes}
+                ceilingWall={effectiveCeilingWall}
+                cabinets={effectiveCabinets}
+                openings={design.openings}
+                electricSettings={design.electric}
+                utilityPoints={design.utilityPoints}
+                elecPlan={mepPlans?.electrical}
+                plumbPlan={mepPlans?.plumbing}
+                market={design.market}
+                ceilingH={syncedCeilingH}
+                lang={lang}
+                units={units}
+                onFocusWallCamera={handleFocusWallCamera}
+              />
             ) : <div className="soft-card"><p className="muted small">{t("awaitingStage")}</p></div>
           )}
           {homeSub === "delivery" && (
@@ -5461,7 +5780,15 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
           ) : decorSub === "ceiling_wall" ? (
             <CeilingWallPanel fp={activeFloorplan} design={activeLevelDesign ?? demoDesign ?? design} lang={lang} catalog={effectiveCatalog} locked={locked} focusRoomId={focusRoomId} focusSubTab={focusCwSubTab} isCeilingLookUpActive={viewport === "walk"} onToggleCeilingLookUp={handleCeilingLookUp} onFocusRoom={(rid) => focusRoomCamera(rid)} onSave={(ceilingWall) => patch({ ceilingWall, ...(typeof ceilingWall.ceilingHeightM === "number" ? { electric: { ceilingH: ceilingWall.ceilingHeightM } } : {}) })} onPreview={locked ? undefined : setPreviewCeilingWall} />
           ) : (
-            <OpeningsLevelsPanel fp={readyPlan} design={effectiveLevels ? { ...design, levels: effectiveLevels } : design} lang={lang} locked={locked} onSaveOpenings={(openings) => patch({ openings })} onSaveLevels={(levels) => patch({ levels })} />
+            <OpeningsLevelsPanel
+              fp={readyPlan}
+              design={effectiveLevels ? { ...design, levels: effectiveLevels } : design}
+              lang={lang}
+              locked={locked}
+              onSaveOpenings={(openings) => patch({ openings })}
+              onSaveLevels={(levels) => patch({ levels })}
+              onFocusWallCamera={handleFocusWallCamera}
+            />
           )}
         </div>
       );
@@ -7080,6 +7407,14 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
                 </select>
                 <button
                   type="button"
+                  aria-pressed={showTourAnnotations}
+                  data-testid="tour-3d-annotations-toggle"
+                  onClick={() => setShowTourAnnotations((v) => !v)}
+                >
+                  🏷 {lang === "en" ? "Material Tags" : "材质与预算标注"}
+                </button>
+                <button
+                  type="button"
                   disabled={!isGuest && locked}
                   onClick={() => {
                     if (isGuest) {
@@ -7114,7 +7449,9 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
                     placements={activeLevelPlacements}
                     catalog={catalog}
                     finishes={design.finishes}
+                    surfaceFinishes={effectiveSurfaceFinishes}
                     tiling={effectiveTiling}
+                    cabinets={effectiveCabinets}
                     themeMeta={design.themeMeta}
                     lang={lang}
                     units={units}
@@ -7274,6 +7611,11 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
                     onBrushFloor={handleBrushFloor}
                     onEyedropWall={handleEyedropWall}
                     onEyedropFloor={handleEyedropFloor}
+                    cameraReadRef={cameraReadRef}
+                    webglCanvasRef={webglCanvasRef}
+                    trajectoryPose={trajectoryPose}
+                    onSelectPanoramaRoom={setPanoramaRoom}
+                    showTourAnnotations={showTourAnnotations}
                   />
                 </SceneBoundary>
               )}
@@ -7459,6 +7801,91 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
                 />
               )}
 
+              {/* Item #170: Floating Multi-Camera Bookmarks & Keyframe Trajectory Bar */}
+              {bookmarkBarOpen && readyPlan && (viewport === "design" || viewport === "plan") && (
+                <div className="cam-bookmark-hud" data-testid="camera-bookmarks-bar" role="region" aria-label="Camera Bookmarks">
+                  <div className="cam-bm-top">
+                    <span className="cam-bm-title">
+                      📷 {lang === "en" ? "Camera Views & Walkthrough" : "多机位收藏 · 漫游轨迹"}
+                    </span>
+                    <div className="cam-bm-actions">
+                      <button
+                        type="button"
+                        className="btn-pill ghost small"
+                        data-testid="stage-save-bookmark-btn"
+                        onClick={handleSaveCurrentBookmark}
+                      >
+                        {lang === "en" ? "+ Save View" : "+ 收藏当前机位"}
+                      </button>
+                      <button
+                        type="button"
+                        className="btn-pill ghost small"
+                        data-testid="stage-gen-presets-btn"
+                        onClick={handleGenerateRecommendedBookmarks}
+                      >
+                        {lang === "en" ? "✨ 4 Presets" : "✨ 4大推荐机位"}
+                      </button>
+                      <button
+                        type="button"
+                        className="btn-pill ghost small"
+                        data-testid="stage-preview-trajectory-btn"
+                        onClick={() => (trajectoryPlaying ? stopTrajectoryPlayback() : handlePreviewTrajectory3D())}
+                      >
+                        {trajectoryPlaying ? (lang === "en" ? "⏹ Stop" : "⏹ 停止预览") : (lang === "en" ? "▶ Preview Path" : "▶ 预览轨迹")}
+                      </button>
+                      <button
+                        type="button"
+                        className="btn-pill ghost small"
+                        disabled={trajectoryRecording}
+                        data-testid="stage-record-webm-btn"
+                        onClick={() => void handleRecordWebm3D()}
+                      >
+                        {trajectoryRecording ? (lang === "en" ? "● Rec…" : "● 录制中…") : (lang === "en" ? "🎥 Export WebM" : "🎥 录制 WebM")}
+                      </button>
+                      <button
+                        type="button"
+                        className="btn-pill primary small"
+                        data-testid="stage-batch-render-btn"
+                        onClick={() => {
+                          setRenderInitTab("ai_fast");
+                          switchViewport("photo");
+                        }}
+                      >
+                        {lang === "en" ? "Batch Render" : "批量出图"}
+                      </button>
+                      <button
+                        type="button"
+                        className="kj-hud-btn is-close"
+                        aria-label="Close bookmarks"
+                        onClick={() => setBookmarkBarOpen(false)}
+                      >
+                        ✕
+                      </button>
+                    </div>
+                  </div>
+                  {effectiveBookmarks.length > 0 && (
+                    <div className="cam-bm-chips">
+                      {effectiveBookmarks.map((bm, idx) => (
+                        <button
+                          key={bm.id}
+                          type="button"
+                          className="cam-bm-chip"
+                          data-testid={`stage-bookmark-chip-${idx}`}
+                          onClick={() => handleFocusBookmark(bm)}
+                        >
+                          {idx + 1}. {bm.name}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                  {trajectoryNotice && (
+                    <div className="tiny muted" style={{ marginTop: 4 }} data-testid="trajectory-notice">
+                      {trajectoryNotice}
+                    </div>
+                  )}
+                </div>
+              )}
+
               {/* Photorealistic Render Panel */}
               {activeFloorplan && photoRoom && (viewport === "photo" || viewport === "panorama") && (
                 <RenderPanel
@@ -7477,6 +7904,13 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
                   initialCaptureDataUrl={stageCaptureUrl}
                   onCaptureRoom3D={captureRoom3D}
                   onBlockedAction={(label) => promptWriteBlocked(label, "ai_render")}
+                  initialSubTab={renderInitTab}
+                  bookmarks={effectiveBookmarks}
+                  onSaveCurrentBookmark={handleSaveCurrentBookmark}
+                  onGenerateRecommendedBookmarks={handleGenerateRecommendedBookmarks}
+                  onDeleteBookmark={handleDeleteBookmark}
+                  onFocusBookmark={handleFocusBookmark}
+                  onPreviewTrajectory3D={handlePreviewTrajectory3D}
                 />
               )}
             </div>
@@ -7693,6 +8127,16 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
                       }}
                     >
                       💡 {freeLightPlaceActive ? (lang === "en" ? "Lights ON" : "布灯中✓") : (lang === "en" ? "Free Lights" : "自由布灯")}
+                    </button>
+                    {/* Item #170: Multi-Camera Bookmarks & Keyframe Trajectory Toggle */}
+                    <button
+                      type="button"
+                      className={`xray-btn${bookmarkBarOpen ? " on" : ""}`}
+                      aria-pressed={bookmarkBarOpen}
+                      data-testid="canvas-bookmarks-btn"
+                      onClick={() => setBookmarkBarOpen((v) => !v)}
+                    >
+                      📷 {lang === "en" ? `Views (${effectiveBookmarks.length})` : `多机位 (${effectiveBookmarks.length})`}
                     </button>
                     {/* Item #168: Laser Distance Measure Ruler toggle */}
                     <button

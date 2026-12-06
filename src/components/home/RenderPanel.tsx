@@ -3,6 +3,7 @@
 // Stage 10: Pure Web/AI Render & Video Studio workspace inside 效果图.
 // 3 clean tabs: AI 10 秒快渲 | 毛坯照一键翻新 | 漫游与水电视频 — 100% self-contained, zero external render binaries.
 import { useState } from "react";
+import type { CameraBookmark } from "@/lib/home/cameraPresets";
 import type { CatalogItem, Design, Floorplan, Lang } from "@/lib/home/types";
 import { AiRenderPanel } from "./AiRenderPanel";
 import { T } from "./i18n";
@@ -24,11 +25,38 @@ export function RenderPanel(props: {
   catalog?: Map<string, CatalogItem>;
   locked?: boolean;
   initialCaptureDataUrl?: string | null;
-  onCaptureRoom3D?: (roomId?: string, opts?: { width?: number; height?: number }) => string | null;
+  onCaptureRoom3D?: (
+    roomId?: string,
+    opts?: { width?: number; height?: number; customCamera?: { pos: [number, number, number]; target: [number, number, number]; fov?: number } },
+  ) => string | null;
   onBlockedAction?: (actionLabel: string) => void;
+  initialSubTab?: RenderSubTab;
+  bookmarks?: CameraBookmark[];
+  onSaveCurrentBookmark?: () => void;
+  onGenerateRecommendedBookmarks?: () => void;
+  onDeleteBookmark?: (id: string) => void;
+  onFocusBookmark?: (bm: CameraBookmark) => void;
+  onPreviewTrajectory3D?: (bookmarks: CameraBookmark[], secPerSegment: number) => void;
 }) {
-  const { fp, roomId, t, design, catalog, locked = false, initialCaptureDataUrl, onCaptureRoom3D, onBlockedAction } = props;
-  const [subTab, setSubTab] = useState<RenderSubTab>("ai_fast");
+  const {
+    fp,
+    roomId,
+    t,
+    design,
+    catalog,
+    locked = false,
+    initialCaptureDataUrl,
+    onCaptureRoom3D,
+    onBlockedAction,
+    initialSubTab = "ai_fast",
+    bookmarks,
+    onSaveCurrentBookmark,
+    onGenerateRecommendedBookmarks,
+    onDeleteBookmark,
+    onFocusBookmark,
+    onPreviewTrajectory3D,
+  } = props;
+  const [subTab, setSubTab] = useState<RenderSubTab>(initialSubTab);
 
   const effectiveDesign: Design = design ?? {
     id: props.designId,
@@ -85,6 +113,11 @@ export function RenderPanel(props: {
             initialCaptureDataUrl={initialCaptureDataUrl}
             onCaptureRoom3D={onCaptureRoom3D}
             onBlockedAction={onBlockedAction}
+            bookmarks={bookmarks}
+            onSaveCurrentBookmark={onSaveCurrentBookmark}
+            onGenerateRecommendedBookmarks={onGenerateRecommendedBookmarks}
+            onDeleteBookmark={onDeleteBookmark}
+            onFocusBookmark={onFocusBookmark}
           />
         )}
         {subTab === "virtual_staging" && (
@@ -108,6 +141,8 @@ export function RenderPanel(props: {
             catalog={effectiveCatalog}
             lang={props.lang}
             t={t}
+            bookmarks={bookmarks}
+            onPreviewTrajectory3D={onPreviewTrajectory3D}
           />
         )}
       </div>

@@ -3,19 +3,21 @@
 import { useState } from "react";
 import { useAuth } from "@/components/auth/AuthProvider";
 import { exportPlanToDxf } from "@/lib/home/plan2d/dxfExport";
-import { exportConstructionPackDxf, exportConstructionPackPdf } from "@/lib/home/plan2d/sheetPack"; // Stage 7
+import { exportConstructionPackDxf, exportConstructionPackPdf, exportRoomElevationsPdf } from "@/lib/home/plan2d/sheetPack"; // Stage 7 + Item #170
 import { exportMarkedPdf } from "@/lib/home/takeoff/markedPdf";
 import type { ScaleProvenance } from "@/lib/home/takeoff/scale";
 import type { ElectricalPlan } from "@/lib/home/electric/plan";
 import type { HeatingPlan } from "@/lib/home/heating/types"; // Stage 7
 import type { LevelsSettings } from "@/lib/home/levels/types";
+import type { OpeningsSettings } from "@/lib/home/openings/types"; // Item #170
 import type { PlumbingPlan } from "@/lib/home/plumbing/plan";
 import type { CabinetSettings } from "@/lib/home/cabinet/types"; // Stage 7
 import type { CeilingWallSettings } from "@/lib/home/ceilingWall/types"; // Stage 5 + 7 synergy
 import type { RenovationSettings } from "@/lib/home/renovation/types"; // Stage 11
+import type { SurfaceFinishesState } from "@/lib/home/surfaceBrush"; // Item #170
 import type { ThemeMetadata } from "@/lib/home/themes/types"; // Stage 7
 import type { TilingSettings } from "@/lib/home/tiling/types"; // Stage 7
-import type { CatalogItem, Floorplan, Lang, Placement, Units, WallClue } from "@/lib/home/types";
+import type { CatalogItem, Finishes, Floorplan, Lang, Placement, Units, WallClue } from "@/lib/home/types";
 
 export function CopyButton({ text, label, done }: { text: string; label: string; done: string }) {
   const { requireAuth } = useAuth();
@@ -257,6 +259,9 @@ export type PlanExportButtonsProps = {
   tiling?: TilingSettings; // Stage 7
   cabinets?: CabinetSettings; // Stage 7
   ceilingWall?: CeilingWallSettings; // Stage 5 + 7 synergy
+  openings?: OpeningsSettings; // Item #170
+  surfaceFinishes?: SurfaceFinishesState; // Item #170
+  finishes?: Finishes; // Item #170
   renovation?: RenovationSettings; // Stage 11: Sheet 01 Red/Blue demolition & structural overlay
   themeMeta?: ThemeMetadata; // Stage 7
   market?: string; // Stage 7
@@ -289,6 +294,9 @@ export function ExportPlanButtons({
   tiling,
   cabinets,
   ceilingWall,
+  openings,
+  surfaceFinishes,
+  finishes,
   renovation,
   themeMeta,
   market,
@@ -301,7 +309,7 @@ export function ExportPlanButtons({
   shareMode = false,
 }: PlanExportButtonsProps) {
   const { user, requireAuth } = useAuth();
-  const [busy, setBusy] = useState<"dxf" | "pdf" | "pack-pdf" | "pack-dxf" | null>(null);
+  const [busy, setBusy] = useState<"dxf" | "pdf" | "pack-pdf" | "pack-dxf" | "elev-pdf" | null>(null);
   const lockedGuestShare = shareMode && requireLogin && !user;
   const lockedTip =
     lang === "en"
@@ -398,6 +406,9 @@ export function ExportPlanButtons({
         tiling,
         cabinets,
         ceilingWall,
+        openings,
+        surfaceFinishes,
+        finishes,
         renovation,
         themeMeta,
         electrical,
@@ -410,6 +421,40 @@ export function ExportPlanButtons({
       const copy = new Uint8Array(bytes.byteLength);
       copy.set(bytes);
       triggerDownload(new Blob([copy], { type: "application/pdf" }), `${safeBase}-6sheet-pack.pdf`);
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  async function downloadElevationsPdf() {
+    setBusy("elev-pdf");
+    try {
+      const bytes = await exportRoomElevationsPdf({
+        fp,
+        projectName: title,
+        market,
+        lang,
+        units,
+        placements,
+        lookup,
+        tiling,
+        cabinets,
+        ceilingWall,
+        openings,
+        surfaceFinishes,
+        finishes,
+        renovation,
+        themeMeta,
+        electrical,
+        plumbing,
+        heating,
+        levels: fp.levels,
+        ceilingH,
+        northDeg,
+      });
+      const copy = new Uint8Array(bytes.byteLength);
+      copy.set(bytes);
+      triggerDownload(new Blob([copy], { type: "application/pdf" }), `${safeBase}-4way-elevations.pdf`);
     } finally {
       setBusy(null);
     }
@@ -429,6 +474,9 @@ export function ExportPlanButtons({
         tiling,
         cabinets,
         ceilingWall,
+        openings,
+        surfaceFinishes,
+        finishes,
         renovation,
         themeMeta,
         electrical,
@@ -476,6 +524,14 @@ export function ExportPlanButtons({
               {busy === "pack-dxf" ? busyLabel : packDxfLabel}
             </button>
           )}
+          <button
+            type="button"
+            disabled={busy !== null}
+            onClick={() => guardExport(lang === "en" ? "4-Way Elevations (PDF)" : "分房间四向立面图 (PDF)", downloadElevationsPdf)}
+            data-testid="export-elevations-pdf"
+          >
+            {busy === "elev-pdf" ? busyLabel : lang === "en" ? "4-Way Elevations (PDF)" : "分房间四向立面图 (PDF)"}
+          </button>
           <button type="button" disabled={busy !== null} onClick={() => guardExport(pdfLabel, downloadPdf)}>
             {busy === "pdf" ? busyLabel : pdfLabel}
           </button>

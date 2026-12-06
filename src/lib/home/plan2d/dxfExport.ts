@@ -8,6 +8,7 @@ import type { HeatingPlan } from "../heating/types";
 import { computeStairGeometry, filterPlacementsForLevel, resolveLevelFloorplan } from "../levels";
 import type { LevelsSettings } from "../levels/types";
 import { detectMepCrossings } from "../mep/crossings";
+import { emitRoomElevationsToDxf, type RoomFourWayElevations } from "../elevations";
 import type { PlumbingPlan } from "../plumbing/plan";
 import type { CatalogItem, Floorplan, Lang, Placement, Pt, Room, Units, WallClue } from "../types";
 import { fmtArea } from "../units";
@@ -42,6 +43,8 @@ export type DxfExportOptions = {
   levels?: LevelsSettings;
   /** Optional specific level index to export; omit to export all floors side-by-side when levels.enabled. */
   levelIndex?: number;
+  /** Optional per-room 4-way (A/B/C/D) wall elevations emitted onto A-ELEV & A-DIM. */
+  roomElevations?: RoomFourWayElevations[];
   /** Optional drawing title. */
   title?: string;
 };
@@ -71,6 +74,7 @@ const LAYERS: LayerDef[] = [
   { name: "P-WATER", color: 5 },
   { name: "P-DRAIN", color: 3 },
   { name: "H-HEAT", color: 10 },
+  { name: "A-ELEV", color: 7 },
   { name: "A-TITLE", color: 7 },
 ];
 
@@ -582,6 +586,19 @@ export function exportPlanToDxf(fp: Floorplan & { wallClues?: WallClue[]; levels
   // 6 & 7. Split Electrical, Plumbing & Heating MEP layers (skips degenerate zero-length vertical LINEs -> emits riser CIRCLEs)
   emitMepToDxf(dxf, opts.electrical, opts.plumbing, opts.heating, 0);
 
+  // 7b. Optional 4-Way Room Wall Elevations (A-North / B-South / C-East / D-West)
+  let outMaxX = resolvedFp.bounds.maxX;
+  let outMaxZ = resolvedFp.bounds.maxZ;
+  if (opts.roomElevations?.length) {
+    const eb = emitRoomElevationsToDxf(opts.roomElevations, dxf, {
+      originX: resolvedFp.bounds.minX,
+      originZ: resolvedFp.bounds.maxZ + 2.2,
+      maxRooms: 6,
+    });
+    outMaxX = Math.max(outMaxX, eb.maxX);
+    outMaxZ = Math.max(outMaxZ, eb.maxZ);
+  }
+
   // 8. Title block footer
   const qty = computeQuantities(model);
   const titleText = opts.title ?? resolvedFp.name[lang] ?? resolvedFp.name.en ?? "Kanshan Home Plan";
@@ -592,7 +609,7 @@ export function exportPlanToDxf(fp: Floorplan & { wallClues?: WallClue[]; levels
     `${titleText} | Area: ${fmtArea(qty.totalAreaM2, units)} | Rooms: ${qty.rooms.length} | Units: ${dxfUnit}`,
   );
 
-  return dxf.build(dxfUnit, resolvedFp.bounds);
+  return dxf.build(dxfUnit, { ...resolvedFp.bounds, maxX: outMaxX, maxZ: outMaxZ });
 }
 
 function dxfElecTag(device: string, h: number): string {

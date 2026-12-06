@@ -36,6 +36,7 @@ import { applyPetFriendlyLayout, mergePetHomeSettings } from "@/lib/home/petHome
 import { mergeWholeHomeSafetyState } from "@/lib/home/wholeHomeChildSafety"; // Item #161
 import { mergeAirQualitySettings } from "@/lib/home/airQuality"; // Item #161
 import { mergeConstructionState } from "@/lib/home/constructionTracker";
+import { mergeCameraBookmarks } from "@/lib/home/cameraPresets"; // Item #170
 import { sanitizeCustomSize, withoutCustomSize } from "@/lib/home/furnitureSizing"; // 家具卖场尺码模拟器
 import { requireUserSession } from "@/lib/auth";
 import { assertDesignAccess } from "@/lib/session";
@@ -236,6 +237,11 @@ export async function PATCH(req: Request, ctx: { params: Promise<{ id: string }>
       if (body.construction !== undefined) {
         if (body.construction === null) delete d.construction;
         else d.construction = mergeConstructionState(d.construction, body.construction);
+      }
+      // Item #170: 3D multi-camera bookmarks & keyframe tour persistence
+      if (body.cameraBookmarks !== undefined) {
+        if (body.cameraBookmarks === null) delete d.cameraBookmarks;
+        else d.cameraBookmarks = mergeCameraBookmarks(d.cameraBookmarks, body.cameraBookmarks);
       }
       if (body.applyKidsRoom !== undefined) {
         if (d.awaitingFloorplan) throw new Error("Add a floor plan before configuring a growable kids' room.");

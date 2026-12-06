@@ -7,7 +7,10 @@
 import { memo, useEffect, useMemo } from "react";
 import * as THREE from "three";
 import { computeMullionCells } from "@/lib/home/openings/calc";
+import { isDoorKind } from "@/lib/home/openings/presets";
 import type { OpeningConfig, OpeningsSettings } from "@/lib/home/openings/types";
+import { findSurfaceMaterial, wallSurfaceKey, type SurfaceFinishesState } from "@/lib/home/surfaceBrush";
+import { doorsOf, wallIndex } from "@/lib/home/walls";
 import { computeStairGeometry } from "@/lib/home/levels/stairs";
 import { resolveLevelFloorplan } from "@/lib/home/levels/multiLevel";
 import type {
@@ -547,15 +550,20 @@ const OpeningMeshUnit = memo(function OpeningMeshUnit({
   cfg,
   floorplan,
   highlighted,
+  wallColor = "#f4efe6",
+  surfaceFinishes,
 }: {
   cfg: OpeningConfig;
   floorplan?: Floorplan;
   highlighted?: boolean;
+  wallColor?: string;
+  surfaceFinishes?: SurfaceFinishesState;
 }) {
   const cells = useMemo(() => computeMullionCells(cfg), [cfg]);
+  const doorFlag = isDoorKind(cfg.kind);
 
   const transform = useMemo(() => {
-    const sillM = cfg.sillHeightMm / 1000;
+    const sillM = doorFlag ? 0 : cfg.sillHeightMm / 1000;
     if (cfg.worldPos) {
       return {
         x: cfg.worldPos.x,
@@ -566,6 +574,17 @@ const OpeningMeshUnit = memo(function OpeningMeshUnit({
     }
     const room = cfg.roomId && floorplan ? floorplan.rooms.find((r) => r.id === cfg.roomId) : undefined;
     if (room && floorplan) {
+      // Interior doors snap directly into the room's doorway on the partition wall!
+      if (doorFlag) {
+        const idx = wallIndex(floorplan);
+        const roomDoors = doorsOf(floorplan, idx, room.id);
+        const firstDoor = roomDoors[0];
+        if (firstDoor) {
+          const w = firstDoor.wall;
+          const rotY = -Math.atan2(w.b.z - w.a.z, w.b.x - w.a.x);
+          return { x: firstDoor.at.x, y: 0, z: firstDoor.at.z, rotY };
+        }
+      }
       const win = windowFor(room, floorplan);
       if (win) {
         return {
@@ -579,15 +598,131 @@ const OpeningMeshUnit = memo(function OpeningMeshUnit({
       return { x: c.x, y: sillM, z: c.z, rotY: 0 };
     }
     return { x: 0, y: sillM, z: 0, rotY: 0 };
-  }, [cfg.worldPos, cfg.roomId, cfg.sillHeightMm, floorplan]);
+  }, [cfg.worldPos, cfg.roomId, cfg.sillHeightMm, doorFlag, floorplan]);
+
+  // Wall-matched color for invisible door (reads surfaceFinishes or room default wallColor)
+  const matchedWallColor = useMemo(() => {
+    if (cfg.kind !== "invisible") return cfg.frameColor;
+    if (cfg.roomId && surfaceFinishes?.walls) {
+      for (let i = 0; i < 6; i++) {
+        const matId = surfaceFinishes.walls[wallSurfaceKey(cfg.roomId, i)];
+        const spec = findSurfaceMaterial(matId);
+        if (spec) return spec.swatchHex;
+      }
+    }
+    return wallColor || cfg.frameColor;
+  }, [cfg.kind, cfg.roomId, cfg.frameColor, surfaceFinishes, wallColor]);
 
   const wM = cfg.widthMm / 1000;
   const hM = cfg.heightMm / 1000;
-  const frameDepth = cfg.profile === "al_108" ? 0.108 : cfg.profile === "al_80" ? 0.08 : cfg.profile === "al_70" ? 0.07 : 0.036;
-  const frameFace = cfg.profile === "slim_16" ? 0.022 : 0.055;
+  const frameDepth = cfg.profile === "al_108" ? 0.108 : cfg.profile === "al_80" ? 0.08 : cfg.profile === "al_70" ? 0.07 : 0.042;
+  const frameFace = cfg.profile === "slim_16" ? 0.02 : 0.055;
   const glassStyle = GLASS_TINT[cfg.glass];
   const emissive = highlighted ? "#2563EB" : "#000000";
   const emissiveInt = highlighted ? 0.25 : 0;
+
+  // 1. Solid Wood Composite Interior Door (极简平板烤漆/实木复合门 + 磁吸静音锁)
+  if (cfg.kind === "solid_wood") {
+    const casingW = 0.042;
+    const casingD = 0.135;
+    const leafW = Math.max(0.45, wM - casingW * 2);
+    const leafH = Math.max(1.6, hM - casingW);
+    return (
+      <group
+        name={`parametric-opening-${cfg.id}`}
+        position={[transform.x, transform.y, transform.z]}
+        rotation={[0, transform.rotY, 0]}
+      >
+        {/* Minimalist perimeter door casing (top, left, right) */}
+        <mesh position={[0, hM - casingW / 2, 0]} castShadow receiveShadow>
+          <boxGeometry args={[wM + 0.02, casingW, casingD]} />
+          <meshStandardMaterial color={cfg.frameColor} roughness={0.48} metalness={0.04} emissive={emissive} emissiveIntensity={emissiveInt} />
+        </mesh>
+        <mesh position={[-wM / 2 + casingW / 2, hM / 2, 0]} castShadow receiveShadow>
+          <boxGeometry args={[casingW, hM, casingD]} />
+          <meshStandardMaterial color={cfg.frameColor} roughness={0.48} metalness={0.04} />
+        </mesh>
+        <mesh position={[wM / 2 - casingW / 2, hM / 2, 0]} castShadow receiveShadow>
+          <boxGeometry args={[casingW, hM, casingD]} />
+          <meshStandardMaterial color={cfg.frameColor} roughness={0.48} metalness={0.04} />
+        </mesh>
+        {/* 45mm Flush Solid-Wood Composite Door Leaf */}
+        <mesh position={[0, leafH / 2, 0]} castShadow receiveShadow>
+          <boxGeometry args={[leafW, leafH, 0.046]} />
+          <meshStandardMaterial color={cfg.frameColor} roughness={0.42} metalness={0.05} emissive={emissive} emissiveIntensity={emissiveInt} />
+        </mesh>
+        {/* Subtle horizontal architectural reveal grooves on both faces */}
+        {[0.32, 0.68].map((frac, gi) => (
+          <mesh key={gi} position={[0, leafH * frac, 0]}>
+            <boxGeometry args={[leafW - 0.08, 0.008, 0.05]} />
+            <meshStandardMaterial color="#8c8070" roughness={0.6} />
+          </mesh>
+        ))}
+        {/* Matte Black Silent Magnetic Lock Handle (both sides) */}
+        <group position={[leafW / 2 - 0.07, 1.0, 0]}>
+          <mesh position={[0, 0, 0.032]} castShadow>
+            <boxGeometry args={[0.125, 0.02, 0.026]} />
+            <meshStandardMaterial color="#18191b" roughness={0.26} metalness={0.85} />
+          </mesh>
+          <mesh position={[0, 0, -0.032]} castShadow>
+            <boxGeometry args={[0.125, 0.02, 0.026]} />
+            <meshStandardMaterial color="#18191b" roughness={0.26} metalness={0.85} />
+          </mesh>
+          <mesh position={[0.045, 0, 0]}>
+            <boxGeometry args={[0.026, 0.068, 0.052]} />
+            <meshStandardMaterial color="#18191b" roughness={0.28} metalness={0.85} />
+          </mesh>
+        </group>
+      </group>
+    );
+  }
+
+  // 2. Wall-Flush Invisible Door (同色墙面隐形门 — 无门套线 + 4mm 极简缝隙 + 暗藏液压合页)
+  if (cfg.kind === "invisible") {
+    const gap = 0.008;
+    return (
+      <group
+        name={`parametric-opening-${cfg.id}`}
+        position={[transform.x, transform.y, transform.z]}
+        rotation={[0, transform.rotY, 0]}
+      >
+        {/* Dark 4mm architectural shadow-reveal perimeter gap (zero protruding casing!) */}
+        <mesh position={[0, hM - gap / 2, 0]}>
+          <boxGeometry args={[wM, gap, 0.122]} />
+          <meshStandardMaterial color="#25282e" roughness={0.75} metalness={0.2} />
+        </mesh>
+        <mesh position={[-wM / 2 + gap / 2, hM / 2, 0]}>
+          <boxGeometry args={[gap, hM, 0.122]} />
+          <meshStandardMaterial color="#25282e" roughness={0.75} metalness={0.2} />
+        </mesh>
+        <mesh position={[wM / 2 - gap / 2, hM / 2, 0]}>
+          <boxGeometry args={[gap, hM, 0.122]} />
+          <meshStandardMaterial color="#25282e" roughness={0.75} metalness={0.2} />
+        </mesh>
+        {/* Wall-matched flush invisible door leaf (aligned cleanly with wall plane) */}
+        <mesh position={[0, (hM - gap) / 2, 0]} castShadow receiveShadow>
+          <boxGeometry args={[wM - gap * 2.2, hM - gap * 1.4, 0.114]} />
+          <meshStandardMaterial color={matchedWallColor} roughness={0.72} metalness={0.02} emissive={emissive} emissiveIntensity={emissiveInt} />
+        </mesh>
+        {/* Two brushed-metal 3D concealed hydraulic hinge knuckles on hinge edge */}
+        {[0.22, 0.78].map((frac, hi) => (
+          <mesh key={hi} position={[-wM / 2 + 0.014, hM * frac, 0.06]} castShadow>
+            <cylinderGeometry args={[0.011, 0.011, 0.11, 12]} />
+            <meshStandardMaterial color="#94a3b8" roughness={0.25} metalness={0.88} />
+          </mesh>
+        ))}
+        {/* Minimalist recessed invisible-door magnetic lever */}
+        <mesh position={[wM / 2 - 0.085, 1.0, 0.064]} castShadow>
+          <boxGeometry args={[0.11, 0.016, 0.018]} />
+          <meshStandardMaterial color="#475569" roughness={0.32} metalness={0.78} />
+        </mesh>
+        <mesh position={[wM / 2 - 0.085, 1.0, -0.064]} castShadow>
+          <boxGeometry args={[0.11, 0.016, 0.018]} />
+          <meshStandardMaterial color="#475569" roughness={0.32} metalness={0.78} />
+        </mesh>
+      </group>
+    );
+  }
 
   return (
     <group
@@ -595,15 +730,36 @@ const OpeningMeshUnit = memo(function OpeningMeshUnit({
       position={[transform.x, transform.y, transform.z]}
       rotation={[0, transform.rotY, 0]}
     >
-      {/* Outer perimeter frame: top, bottom, left, right */}
+      {/* Top Hanging Heavy-Duty Rail & Roller Carriages for pocket_sliding (吊轨极窄推拉/联动折叠门) */}
+      {cfg.kind === "pocket_sliding" && (
+        <group position={[0, hM + 0.045, 0.015]}>
+          <mesh castShadow>
+            <boxGeometry args={[wM + 0.24, 0.062, 0.058]} />
+            <meshStandardMaterial color={cfg.frameColor} roughness={0.3} metalness={0.75} />
+          </mesh>
+          {Array.from({ length: Math.max(2, cfg.mullionCols) }).map((_, ri) => {
+            const rx = -wM / 2 + (wM * (ri + 0.5)) / Math.max(2, cfg.mullionCols);
+            return (
+              <mesh key={`roller-${ri}`} position={[rx, -0.036, 0.012]} castShadow>
+                <boxGeometry args={[0.11, 0.024, 0.028]} />
+                <meshStandardMaterial color="#94a3b8" roughness={0.24} metalness={0.85} />
+              </mesh>
+            );
+          })}
+        </group>
+      )}
+
+      {/* Outer perimeter frame: top, bottom (omitted for floor-free pocket_sliding), left, right */}
       <mesh position={[0, hM - frameFace / 2, 0]} castShadow receiveShadow>
         <boxGeometry args={[wM, frameFace, frameDepth]} />
         <meshStandardMaterial color={cfg.frameColor} roughness={0.42} metalness={0.58} emissive={emissive} emissiveIntensity={emissiveInt} />
       </mesh>
-      <mesh position={[0, frameFace / 2, 0]} castShadow receiveShadow>
-        <boxGeometry args={[wM, frameFace, frameDepth]} />
-        <meshStandardMaterial color={cfg.frameColor} roughness={0.42} metalness={0.58} emissive={emissive} emissiveIntensity={emissiveInt} />
-      </mesh>
+      {cfg.kind !== "pocket_sliding" && (
+        <mesh position={[0, frameFace / 2, 0]} castShadow receiveShadow>
+          <boxGeometry args={[wM, frameFace, frameDepth]} />
+          <meshStandardMaterial color={cfg.frameColor} roughness={0.42} metalness={0.58} emissive={emissive} emissiveIntensity={emissiveInt} />
+        </mesh>
+      )}
       <mesh position={[-wM / 2 + frameFace / 2, hM / 2, 0]} castShadow receiveShadow>
         <boxGeometry args={[frameFace, hM, frameDepth]} />
         <meshStandardMaterial color={cfg.frameColor} roughness={0.42} metalness={0.58} emissive={emissive} emissiveIntensity={emissiveInt} />
@@ -613,20 +769,27 @@ const OpeningMeshUnit = memo(function OpeningMeshUnit({
         <meshStandardMaterial color={cfg.frameColor} roughness={0.42} metalness={0.58} emissive={emissive} emissiveIntensity={emissiveInt} />
       </mesh>
 
-      {/* Mullion cells, glass panes, operable sash sub-frames & fluted ribs */}
+      {/* Mullion cells, horizontal transom rails, glass panes, operable sash sub-frames & fluted ribs */}
       {cells.map((cell) => {
         const cw = cell.widthMm / 1000;
         const ch = cell.heightMm / 1000;
         const cx = -wM / 2 + (cell.xMm + cell.widthMm / 2) / 1000;
         const cy = hM - (cell.yMm + cell.heightMm / 2) / 1000;
-        const isFluted = cfg.glass === "fluted_tempered";
-        const ribCount = isFluted ? Math.max(4, Math.min(18, Math.round(cw * 22))) : 0;
+        const isFluted = cfg.glass === "fluted_tempered" || cfg.kind === "fluted_glass_door";
+        const ribCount = isFluted ? Math.max(5, Math.min(20, Math.round(cw * 24))) : 0;
 
         return (
           <group key={`${cell.col}-${cell.row}`} position={[cx, cy, 0]}>
             {cell.col < cfg.mullionCols - 1 && (
               <mesh position={[cw / 2, 0, 0]} castShadow>
                 <boxGeometry args={[frameFace * 0.72, ch, frameDepth * 0.92]} />
+                <meshStandardMaterial color={cfg.frameColor} roughness={0.44} metalness={0.56} />
+              </mesh>
+            )}
+            {/* Horizontal transom bar between rows */}
+            {cell.row > 0 && (
+              <mesh position={[0, ch / 2, 0]} castShadow>
+                <boxGeometry args={[cw, frameFace * 0.75, frameDepth * 0.94]} />
                 <meshStandardMaterial color={cfg.frameColor} roughness={0.44} metalness={0.56} />
               </mesh>
             )}
@@ -1326,6 +1489,8 @@ export type OpeningsLevelsMeshesProps = {
   floorplan?: Floorplan;
   household?: Household;
   highlightOpeningId?: string | null;
+  wallColor?: string;
+  surfaceFinishes?: SurfaceFinishesState;
   /** When true, Scene3D orchestrates per-level slabs/stairs/guardrails directly; render only openings + exterior shell + exploded guides here. */
   sceneManagesLevels?: boolean;
 };
@@ -1341,6 +1506,8 @@ export const OpeningsLevelsMeshes = memo(function OpeningsLevelsMeshes({
   floorplan,
   household,
   highlightOpeningId,
+  wallColor,
+  surfaceFinishes,
   sceneManagesLevels = false,
 }: OpeningsLevelsMeshesProps) {
   const hasOpenings = Boolean(openings?.items?.length);
@@ -1363,6 +1530,8 @@ export const OpeningsLevelsMeshes = memo(function OpeningsLevelsMeshes({
           cfg={cfg}
           floorplan={floorplan}
           highlighted={highlightOpeningId === cfg.id}
+          wallColor={wallColor}
+          surfaceFinishes={surfaceFinishes}
         />
       ))}
 

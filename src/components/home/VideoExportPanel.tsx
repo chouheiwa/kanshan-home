@@ -13,11 +13,151 @@ import {
   sampleWalkthroughSpline,
   type VideoExportResult,
 } from "@/lib/home/videoExport";
+import {
+  generateDefaultTourKeyframes,
+  sampleKeyframeTrajectory,
+  type CameraBookmark,
+} from "@/lib/home/cameraPresets";
+import { roomInterior, wallSegments } from "@/lib/home/geometry";
 import type { CatalogItem, Design, Floorplan, Lang } from "@/lib/home/types";
 import { useAuth } from "@/components/auth/AuthProvider";
 import { T } from "./i18n";
 
-type VideoMode = "mep_growth" | "walkthrough";
+type VideoMode = "keyframe_tour" | "mep_growth" | "walkthrough";
+
+/** Render one crisp frame of the Keyframe Camera Trajectory Walkthrough on HTML5 Canvas (30fps MediaRecorder source). */
+function renderKeyframeTrajectoryFrame(
+  ctx: CanvasRenderingContext2D,
+  width: number,
+  height: number,
+  fp: Floorplan,
+  bookmarks: CameraBookmark[],
+  progress01: number,
+  secPerSegment: number,
+  lang: Lang,
+) {
+  const pose = sampleKeyframeTrajectory(bookmarks, progress01, { secPerSegment });
+  ctx.fillStyle = "#F8FAFC";
+  ctx.fillRect(0, 0, width, height);
+
+  const pad = 58;
+  const spanX = Math.max(0.5, fp.bounds.maxX - fp.bounds.minX);
+  const spanZ = Math.max(0.5, fp.bounds.maxZ - fp.bounds.minZ);
+  const scale = Math.min((width - pad * 2) / spanX, (height - pad * 2 - 52) / spanZ);
+  const ox = (width - spanX * scale) * 0.5 - fp.bounds.minX * scale;
+  const oz = (height - 52 - spanZ * scale) * 0.5 - fp.bounds.minZ * scale;
+  const toX = (x: number) => ox + x * scale;
+  const toY = (z: number) => oz + z * scale;
+
+  // Rooms
+  for (const r of fp.rooms) {
+    if (r.polygon.length < 3) continue;
+    ctx.fillStyle = "#FFFFFF";
+    ctx.strokeStyle = "#CBD5E1";
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    r.polygon.forEach((p, idx) => {
+      if (idx === 0) ctx.moveTo(toX(p.x), toY(p.z));
+      else ctx.lineTo(toX(p.x), toY(p.z));
+    });
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+
+    const ctr = roomInterior(r.polygon);
+    ctx.fillStyle = "#475569";
+    ctx.font = "600 12px -apple-system,BlinkMacSystemFont,sans-serif";
+    ctx.textAlign = "center";
+    ctx.fillText(r.name[lang], toX(ctr.x), toY(ctr.z));
+  }
+
+  // Walls
+  ctx.strokeStyle = "#0F172A";
+  ctx.lineWidth = 4;
+  ctx.beginPath();
+  for (const seg of wallSegments(fp)) {
+    ctx.moveTo(toX(seg.a.x), toY(seg.a.z));
+    ctx.lineTo(toX(seg.b.x), toY(seg.b.z));
+  }
+  ctx.stroke();
+
+  // Smooth Catmull-Rom trajectory curve
+  if (bookmarks.length >= 2) {
+    ctx.strokeStyle = "#2563EB";
+    ctx.lineWidth = 3;
+    ctx.setLineDash([7, 5]);
+    ctx.beginPath();
+    for (let i = 0; i <= 80; i++) {
+      const sp = sampleKeyframeTrajectory(bookmarks, i / 80, { secPerSegment });
+      if (!sp) continue;
+      const sx = toX(sp.pos[0]);
+      const sy = toY(sp.pos[2]);
+      if (i === 0) ctx.moveTo(sx, sy);
+      else ctx.lineTo(sx, sy);
+    }
+    ctx.stroke();
+    ctx.setLineDash([]);
+  }
+
+  // Keyframe station badges
+  bookmarks.forEach((bm, idx) => {
+    const bx = toX(bm.pos[0]);
+    const by = toY(bm.pos[2]);
+    ctx.fillStyle = "#1E293B";
+    ctx.beginPath();
+    ctx.arc(bx, by, 10, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = "#FFFFFF";
+    ctx.font = "700 10px ui-monospace,monospace";
+    ctx.textAlign = "center";
+    ctx.fillText(String(idx + 1), bx, by + 3.5);
+    ctx.fillStyle = "#0F172A";
+    ctx.font = "600 11px -apple-system,BlinkMacSystemFont,sans-serif";
+    ctx.fillText(bm.name.slice(0, 14), bx, by - 14);
+  });
+
+  // Live animated camera frustum wedge
+  if (pose) {
+    const cx = toX(pose.pos[0]);
+    const cy = toY(pose.pos[2]);
+    const tx = toX(pose.target[0]);
+    const ty = toY(pose.target[2]);
+    const ang = Math.atan2(ty - cy, tx - cx);
+    const coneLen = 46;
+    const halfFov = ((pose.fov * 0.45) * Math.PI) / 180;
+    ctx.fillStyle = "rgba(37, 99, 235, 0.24)";
+    ctx.beginPath();
+    ctx.moveTo(cx, cy);
+    ctx.arc(cx, cy, coneLen, ang - halfFov, ang + halfFov);
+    ctx.closePath();
+    ctx.fill();
+
+    ctx.fillStyle = "#2563EB";
+    ctx.beginPath();
+    ctx.arc(cx, cy, 7, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = "#FFFFFF";
+    ctx.lineWidth = 2;
+    ctx.stroke();
+  }
+
+  // Bottom HUD bar
+  ctx.fillStyle = "#0F172A";
+  ctx.fillRect(0, height - 46, width, 46);
+  ctx.fillStyle = "#FFFFFF";
+  ctx.font = "600 13px -apple-system,BlinkMacSystemFont,sans-serif";
+  ctx.textAlign = "left";
+  const label = pose
+    ? `${pose.activeLabel} · ${pose.timeSec.toFixed(1)}s / ${pose.totalDurationSec.toFixed(0)}s`
+    : lang === "en"
+      ? "Keyframe Camera Walkthrough"
+      : "关键帧路径漫游视频";
+  ctx.fillText(label, 18, height - 18);
+  ctx.textAlign = "right";
+  ctx.fillStyle = "#93C5FD";
+  ctx.font = "600 11px ui-monospace,monospace";
+  ctx.fillText(`${bookmarks.length} KEYFRAMES · CATMULL-ROM · 30FPS`, width - 18, height - 18);
+}
 
 export function VideoExportPanel(props: {
   design: Design;
@@ -25,11 +165,16 @@ export function VideoExportPanel(props: {
   catalog: Map<string, CatalogItem>;
   lang: Lang;
   t: (k: keyof typeof T) => string;
+  bookmarks?: CameraBookmark[];
+  initialMode?: VideoMode;
+  onPreviewTrajectory3D?: (bookmarks: CameraBookmark[], secPerSegment: number) => void;
 }) {
-  const { design, fp, catalog, lang, t } = props;
+  const { design, fp, catalog, lang, t, bookmarks: propBookmarks, initialMode = "mep_growth", onPreviewTrajectory3D } = props;
   const { requireAuth } = useAuth();
 
-  const [videoMode, setVideoMode] = useState<VideoMode>("mep_growth");
+  const [videoMode, setVideoMode] = useState<VideoMode>(initialMode);
+  const [secPerSegment, setSecPerSegment] = useState<number>(3);
+  const [customTourFrames, setCustomTourFrames] = useState<CameraBookmark[] | null>(null);
   const [durationSec, setDurationSec] = useState<number>(8);
   const [progress, setProgress] = useState<number>(0.18);
   const [playing, setPlaying] = useState<boolean>(false);
@@ -37,6 +182,17 @@ export function VideoExportPanel(props: {
   const [recordPct, setRecordPct] = useState<number>(0);
   const [exportInfo, setExportInfo] = useState<{ url: string; filename: string; mode: VideoExportResult["mode"] } | null>(null);
   const [err, setErr] = useState<string>("");
+
+  const activeKeyframes = useMemo(() => {
+    if (customTourFrames && customTourFrames.length >= 2) return customTourFrames;
+    if (propBookmarks && propBookmarks.length >= 2) return propBookmarks;
+    return generateDefaultTourKeyframes(fp, design.placements, lang);
+  }, [customTourFrames, propBookmarks, fp, design.placements, lang]);
+
+  const effectiveDurationSec =
+    videoMode === "keyframe_tour"
+      ? Math.max(2, Math.max(1, activeKeyframes.length - 1) * secPerSegment)
+      : durationSec;
 
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const rafRef = useRef<number | null>(null);
@@ -68,13 +224,15 @@ export function VideoExportPanel(props: {
       const canvas = canvasRef.current;
       const ctx = canvas?.getContext("2d");
       if (!canvas || !ctx) return;
-      if (videoMode === "mep_growth") {
+      if (videoMode === "keyframe_tour") {
+        renderKeyframeTrajectoryFrame(ctx, canvas.width, canvas.height, fp, activeKeyframes, p, secPerSegment, lang);
+      } else if (videoMode === "mep_growth") {
         renderMepGrowthFrame(ctx, canvas.width, canvas.height, fp, design, mepTimeline, p, lang, catalog);
       } else {
         renderWalkthroughFrame(ctx, canvas.width, canvas.height, fp, design, walkthroughSpline, p, lang, catalog);
       }
     },
-    [videoMode, fp, design, mepTimeline, walkthroughSpline, lang, catalog],
+    [videoMode, fp, activeKeyframes, secPerSegment, design, mepTimeline, walkthroughSpline, lang, catalog],
   );
 
   // Redraw immediately whenever progress, mode, or floorplan changes
@@ -90,7 +248,7 @@ export function VideoExportPanel(props: {
       const dt = Math.min(0.1, (now - lastTsRef.current) / 1000);
       lastTsRef.current = now;
       setProgress((prev) => {
-        const next = prev + dt / Math.max(2, durationSec);
+        const next = prev + dt / Math.max(2, effectiveDurationSec);
         if (next >= 1) {
           setPlaying(false);
           return 1;
@@ -103,7 +261,7 @@ export function VideoExportPanel(props: {
     return () => {
       if (rafRef.current !== null) cancelAnimationFrame(rafRef.current);
     };
-  }, [playing, recording, durationSec]);
+  }, [playing, recording, effectiveDurationSec]);
 
   // Cleanup object URL & active recording on unmount
   useEffect(() => {
@@ -139,9 +297,9 @@ export function VideoExportPanel(props: {
     try {
       const out = await recordCanvasVideo({
         canvas,
-        durationSec: Math.min(8, durationSec),
-        fps: 24,
-        baseFilename: `kanshan-${videoMode === "mep_growth" ? "mep-growth" : "walkthrough"}`,
+        durationSec: Math.min(12, effectiveDurationSec),
+        fps: videoMode === "keyframe_tour" ? 30 : 24,
+        baseFilename: `kanshan-${videoMode === "keyframe_tour" ? "keyframe-tour" : videoMode === "mep_growth" ? "mep-growth" : "walkthrough"}`,
         renderAt: (p) => {
           drawFrame(p);
           setProgress(p);
@@ -192,6 +350,19 @@ export function VideoExportPanel(props: {
             <button
               type="button"
               role="tab"
+              aria-selected={videoMode === "keyframe_tour"}
+              className={videoMode === "keyframe_tour" ? "active" : ""}
+              data-testid="video-tab-keyframe"
+              onClick={() => {
+                setPlaying(false);
+                setVideoMode("keyframe_tour");
+              }}
+            >
+              {lang === "en" ? "Keyframe Tour" : "关键帧路径漫游"}
+            </button>
+            <button
+              type="button"
+              role="tab"
               aria-selected={videoMode === "mep_growth"}
               className={videoMode === "mep_growth" ? "active" : ""}
               data-testid="video-tab-mep"
@@ -218,18 +389,34 @@ export function VideoExportPanel(props: {
           </div>
 
           <div className="video-stage-actions">
-            <label className="video-dur-select">
-              <span className="muted tiny">{t("videoDurationLabel")}</span>
-              <select
-                value={durationSec}
-                disabled={recording}
-                onChange={(e) => setDurationSec(Number(e.target.value))}
-              >
-                <option value={6}>6s</option>
-                <option value={8}>8s</option>
-                <option value={12}>12s</option>
-              </select>
-            </label>
+            {videoMode === "keyframe_tour" ? (
+              <label className="video-dur-select">
+                <span className="muted tiny">{lang === "en" ? "Per segment" : "每段时长"}</span>
+                <select
+                  value={secPerSegment}
+                  disabled={recording}
+                  data-testid="video-seg-duration-select"
+                  onChange={(e) => setSecPerSegment(Number(e.target.value))}
+                >
+                  <option value={2}>2s</option>
+                  <option value={3}>3s</option>
+                  <option value={4}>4s</option>
+                </select>
+              </label>
+            ) : (
+              <label className="video-dur-select">
+                <span className="muted tiny">{t("videoDurationLabel")}</span>
+                <select
+                  value={durationSec}
+                  disabled={recording}
+                  onChange={(e) => setDurationSec(Number(e.target.value))}
+                >
+                  <option value={6}>6s</option>
+                  <option value={8}>8s</option>
+                  <option value={12}>12s</option>
+                </select>
+              </label>
+            )}
           </div>
         </div>
 
@@ -286,7 +473,62 @@ export function VideoExportPanel(props: {
 
       {/* Right Inspector & Video Recorder Sidebar */}
       <aside className="video-sidebar">
-        {videoMode === "mep_growth" ? (
+        {videoMode === "keyframe_tour" ? (
+          <div className="ai-control-block" data-testid="video-keyframe-panel">
+            <div className="row-between" style={{ marginBottom: 6 }}>
+              <label className="ai-block-label" style={{ margin: 0 }}>
+                {lang === "en" ? "Keyframe Walkthrough Path" : "关键帧路径漫游视频"}
+              </label>
+              <span className="tiny muted">
+                {effectiveDurationSec}s ({Math.max(1, activeKeyframes.length - 1)} × {secPerSegment}s)
+              </span>
+            </div>
+            <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginBottom: 8 }}>
+              <button
+                type="button"
+                className="btn-pill ghost small"
+                disabled={recording}
+                data-testid="video-load-default-path-btn"
+                onClick={() => {
+                  setCustomTourFrames(generateDefaultTourKeyframes(fp, design.placements, lang));
+                  setProgress(0);
+                }}
+              >
+                {lang === "en" ? "Load 4-Room Default Path" : "载入默认 4 机位路径"}
+              </button>
+              {onPreviewTrajectory3D && (
+                <button
+                  type="button"
+                  className="btn-pill ghost small"
+                  disabled={recording}
+                  data-testid="video-preview-3d-path-btn"
+                  onClick={() => onPreviewTrajectory3D(activeKeyframes, secPerSegment)}
+                >
+                  🎬 {lang === "en" ? "Fly in 3D Stage" : "在 3D 画布预览轨迹"}
+                </button>
+              )}
+            </div>
+            <div className="mep-stage-list">
+              {activeKeyframes.map((bm, i) => (
+                <button
+                  key={bm.id}
+                  type="button"
+                  className="mep-stage-item"
+                  onClick={() => {
+                    setPlaying(false);
+                    setProgress(activeKeyframes.length > 1 ? i / (activeKeyframes.length - 1) : 0);
+                  }}
+                >
+                  <span className="mep-stage-dot" style={{ background: "#2563EB" }} />
+                  <span className="mep-stage-copy">
+                    <b>{i + 1}. {bm.name}</b>
+                    <small>FOV {bm.fov ?? 56}° · y={bm.pos[1].toFixed(2)}m</small>
+                  </span>
+                </button>
+              ))}
+            </div>
+          </div>
+        ) : videoMode === "mep_growth" ? (
           <div className="ai-control-block">
             <label className="ai-block-label">{t("videoMepStagesTitle")}</label>
             <div className="mep-stage-list" data-testid="mep-growth-stages">

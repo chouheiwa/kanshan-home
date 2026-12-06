@@ -12,16 +12,28 @@ import {
   FRAME_COLOR_SWATCHES,
   GLASS_SPEC_LABEL,
   GLASS_SPECS,
+  INTERIOR_DOOR_KINDS,
+  INTERIOR_DOOR_PRESETS,
   isDoorKind,
+  isInteriorDoorKind,
   OPENING_KIND_LABEL,
   OPENING_KINDS,
   OPENING_PRESETS,
   PROFILE_SERIES,
   PROFILE_SERIES_LABEL,
   suggestOpeningsForFloorplan,
+  TRANSOM_POSITION_LABEL,
+  TRANSOM_POSITIONS,
+  WINDOW_SASH_MODE_LABEL,
+  WINDOW_SASH_MODES,
+  type InteriorDoorKind,
   type OpeningConfig,
   type OpeningsSettings,
+  type TransomPosition,
+  type WindowSashMode,
 } from "@/lib/home/openings";
+import type { RoomWallElevation } from "@/lib/home/elevations";
+import { RoomElevationPanel } from "./RoomElevationPanel";
 import {
   computeStairGeometry,
   createDuplexTemplate,
@@ -64,8 +76,17 @@ const tr = (en: string, hans: string, hant: string, ja: string): I18n => ({
 const COPY = {
   titleOpenings: tr("Windows, Doors & Balcony Enclosure", "自由门窗与封阳台核价", "自由門窗與封露台核價", "窓・ドア・バルコニー囲い見積"),
   titleLevels: tr("Multi-Level Floors & Staircases", "多楼层切换与参数化楼梯", "多樓層切換與參數化樓梯", "多階層間取り・階段設計"),
-  subOpenings: tr("Windows & Balcony", "门窗封阳台", "門窗封露台", "窓・バルコニー"),
+  subOpenings: tr("Windows & Balcony", "门窗与室内门", "門窗與室內門", "窓・室内ドア"),
+  subElevations: tr("4-Way Elevations", "四向立面图", "四向立面圖", "4方向立面図"),
   subLevels: tr("Floors & Stairs", "多楼层楼梯", "多樓層樓梯", "多階層・階段"),
+  interiorDoorTitle: tr("4 Interior Door Styles (Live 3D + Takeoff)", "4 类室内门 3D 实时选型与算量", "4 類室內門 3D 即時選型與算量", "4種室内ドア 3Dリアルタイム選定"),
+  mullionQuickTitle: tr("Window Free Mullion & Sash Config", "窗户自由分格与开启扇配置", "窗戶自由分格與開啟扇配置", "窓の自由分割・開閉設定"),
+  transomPosLabel: tr("Transom / Guardrail Bar", "横梃（气窗 / 护栏）", "橫梃（氣窗 / 護欄）", "欄間・安全横桟"),
+  sashModeLabel: tr("Sash Opening Mode", "开启扇类型", "開啟扇類型", "開閉方式"),
+  undo: tr("Undo", "撤销", "復原", "元に戻す"),
+  redo: tr("Redo", "重做", "重做", "やり直し"),
+  interiorDoorsStat: tr("Interior doors", "室内门", "室內門", "室内ドア"),
+  windowAreaStat: tr("Window enclosure", "断桥铝封窗", "斷橋鋁封窗", "断熱窓面積"),
   autoOpenings: tr("Auto-match whole home", "一键配全屋门窗", "一鍵配全屋門窗", "全室の窓・ドアを自動提案"),
   addPreset: tr("+ Add preset…", "+ 添加门窗预设…", "+ 新增門窗預設…", "＋プリセット追加…"),
   duplicate: tr("Duplicate", "复制一樘", "複製一樘", "複製"),
@@ -208,8 +229,22 @@ function OpeningElevationSvg({ cfg, units }: { cfg: OpeningConfig; units: Units 
 
   return (
     <svg className="st8-elev-svg" viewBox={`0 0 ${vbW} ${vbH}`} role="img" aria-label="Opening elevation preview">
-      {/* Outer frame */}
-      <rect x={padX} y={padY} width={dw} height={dh} fill={cfg.frameColor} rx={3} />
+      {/* Outer frame (invisible door uses flush dashed reveal gap without heavy casing) */}
+      <rect
+        x={padX}
+        y={padY}
+        width={dw}
+        height={dh}
+        fill={cfg.kind === "invisible" ? "#efeae0" : cfg.frameColor}
+        stroke={cfg.kind === "invisible" ? "#475569" : "none"}
+        strokeWidth={cfg.kind === "invisible" ? 1.5 : 0}
+        strokeDasharray={cfg.kind === "invisible" ? "5 3" : undefined}
+        rx={cfg.kind === "invisible" ? 1 : 3}
+      />
+      {/* Top hanging rail beam for pocket_sliding */}
+      {cfg.kind === "pocket_sliding" && (
+        <rect x={padX - 10} y={padY - 9} width={dw + 20} height={8} fill="#1f2022" rx={2} />
+      )}
       {/* Cells */}
       {cells.map((cell) => {
         const x = padX + cell.xMm * scale;
@@ -217,13 +252,22 @@ function OpeningElevationSvg({ cfg, units }: { cfg: OpeningConfig; units: Units 
         const w = cell.widthMm * scale;
         const h = cell.heightMm * scale;
         const inset = Math.max(2, (cell.operable ? 5 : 2.5));
-        const isFluted = cfg.glass === "fluted_tempered";
+        const isSolidPanel = cfg.kind === "solid_wood" || cfg.kind === "invisible";
+        const isFluted = cfg.glass === "fluted_tempered" || cfg.kind === "fluted_glass_door";
         const isLowE = cfg.glass === "double_lowe" || cfg.glass === "triple_lowe";
-        const glassFill = isFluted ? "#e6f0f3" : isLowE ? "#c5e4ec" : "#d8ebf5";
+        const glassFill = isSolidPanel
+          ? cfg.kind === "invisible"
+            ? "#f1ece2"
+            : cfg.frameColor
+          : isFluted
+            ? "#e6f0f3"
+            : isLowE
+              ? "#c5e4ec"
+              : "#d8ebf5";
 
         return (
           <g key={`${cell.col}-${cell.row}`}>
-            {cell.operable && (
+            {cell.operable && !isSolidPanel && (
               <rect x={x + 1.5} y={y + 1.5} width={Math.max(4, w - 3)} height={Math.max(4, h - 3)} fill="none" stroke="#F8FAFC" strokeWidth={1.2} strokeDasharray="3 2" />
             )}
             <rect
@@ -232,16 +276,28 @@ function OpeningElevationSvg({ cfg, units }: { cfg: OpeningConfig; units: Units 
               width={Math.max(4, w - inset * 2)}
               height={Math.max(4, h - inset * 2)}
               fill={glassFill}
-              stroke={cfg.frameColor}
-              strokeWidth={1.2}
+              stroke={cfg.kind === "invisible" ? "#64748B" : cfg.frameColor}
+              strokeWidth={cfg.kind === "invisible" ? 0.9 : 1.2}
             />
+            {/* Solid wood / Invisible door hardware details */}
+            {isSolidPanel && (
+              <>
+                {cfg.kind === "invisible" && (
+                  <>
+                    <rect x={x + inset + 1} y={y + h * 0.18} width={4} height={14} rx={1} fill="#64748B" />
+                    <rect x={x + inset + 1} y={y + h * 0.74} width={4} height={14} rx={1} fill="#64748B" />
+                  </>
+                )}
+                <rect x={x + w - inset - 14} y={y + h * 0.52} width={10} height={3.5} rx={1.5} fill="#1f2326" />
+              </>
+            )}
             {/* Fluted glass vertical lines */}
-            {isFluted &&
+            {!isSolidPanel && isFluted &&
               Array.from({ length: Math.max(4, Math.min(16, Math.floor(w / 7))) }).map((_, i, arr) => {
                 const lx = x + inset + ((w - inset * 2) * (i + 1)) / (arr.length + 1);
                 return <line key={i} x1={lx} y1={y + inset} x2={lx} y2={y + h - inset} stroke="#9bb7c2" strokeWidth={0.8} opacity={0.75} />;
               })}
-            {/* Casement hinge triangle or sliding/folding arrow */}
+            {/* Casement / tilt-turn hinge triangle or sliding/folding arrow */}
             {cell.operable && !isDoorKind(cfg.kind) && cfg.kind !== "sliding_window" && (
               <>
                 <polyline
@@ -251,10 +307,19 @@ function OpeningElevationSvg({ cfg, units }: { cfg: OpeningConfig; units: Units 
                   strokeWidth={1.1}
                   strokeDasharray="4 3"
                 />
+                {cfg.sashMode === "tilt_turn" && (
+                  <polyline
+                    points={`${x + inset},${y + h - inset} ${x + w / 2},${y + inset} ${x + w - inset},${y + h - inset}`}
+                    fill="none"
+                    stroke="#2563EB"
+                    strokeWidth={1.0}
+                    strokeDasharray="3 3"
+                  />
+                )}
                 <rect x={x + w - inset - 4} y={y + h / 2 - 7} width={3} height={14} rx={1} fill="#1f2326" />
               </>
             )}
-            {cell.operable && (isDoorKind(cfg.kind) || cfg.kind === "sliding_window") && (
+            {cell.operable && !isSolidPanel && (isDoorKind(cfg.kind) || cfg.kind === "sliding_window") && (
               <g stroke="#2a4858" strokeWidth={1.3} fill="none">
                 <line x1={x + w * 0.3} y1={y + h * 0.5} x2={x + w * 0.7} y2={y + h * 0.5} />
                 <polyline points={`${x + w * 0.62},${y + h * 0.44} ${x + w * 0.7},${y + h * 0.5} ${x + w * 0.62},${y + h * 0.56}`} />
@@ -369,6 +434,7 @@ export type OpeningsLevelsPanelProps = {
   locked: boolean;
   onSaveOpenings: (next: OpeningsSettings) => Promise<boolean>;
   onSaveLevels: (next: LevelsSettings) => Promise<boolean>;
+  onFocusWallCamera?: (elev: RoomWallElevation) => void;
 };
 
 export function OpeningsLevelsPanel({
@@ -378,9 +444,12 @@ export function OpeningsLevelsPanel({
   locked,
   onSaveOpenings,
   onSaveLevels,
+  onFocusWallCamera,
 }: OpeningsLevelsPanelProps) {
-  const [subTab, setSubTab] = useState<"openings" | "levels">("openings");
+  const [subTab, setSubTab] = useState<"openings" | "elevations" | "levels">("openings");
   const [selectedId, setSelectedId] = useState<string | null>(() => design.openings?.items?.[0]?.id ?? null);
+  const [undoStack, setUndoStack] = useState<OpeningsSettings[]>([]);
+  const [redoStack, setRedoStack] = useState<OpeningsSettings[]>([]);
   const [vendorTotalInput, setVendorTotalInput] = useState<string>("");
   const [vendorUnitInput, setVendorUnitInput] = useState<string>("");
 
@@ -436,9 +505,82 @@ export function OpeningsLevelsPanel({
   const hasBasement = sortedLevels.some((l) => l.levelIndex < 0);
   const hasAtriumVoid = (levels.voids ?? []).some((v) => v.kind === "atrium");
 
-  const commitOpenings = async (next: OpeningsSettings, focusId?: string) => {
+  const commitOpenings = async (next: OpeningsSettings, focusId?: string, opts?: { skipHistory?: boolean }) => {
+    if (!opts?.skipHistory) {
+      setUndoStack((prev) => [...prev.slice(-14), structuredClone(openings)]);
+      setRedoStack([]);
+    }
     if (focusId) setSelectedId(focusId);
     await onSaveOpenings(next);
+  };
+
+  const handleUndoOpenings = () => {
+    if (locked || !undoStack.length) return;
+    const prev = undoStack[undoStack.length - 1];
+    setUndoStack((s) => s.slice(0, -1));
+    setRedoStack((r) => [...r.slice(-14), structuredClone(openings)]);
+    void commitOpenings(prev, prev.items[0]?.id, { skipHistory: true });
+  };
+
+  const handleRedoOpenings = () => {
+    if (locked || !redoStack.length) return;
+    const next = redoStack[redoStack.length - 1];
+    setRedoStack((r) => r.slice(0, -1));
+    setUndoStack((s) => [...s.slice(-14), structuredClone(openings)]);
+    void commitOpenings(next, next.items[0]?.id, { skipHistory: true });
+  };
+
+  const selectInteriorDoorStyle = (kind: InteriorDoorKind) => {
+    const preset = INTERIOR_DOOR_PRESETS.find((p) => p.kind === kind) ?? INTERIOR_DOOR_PRESETS[0];
+    if (activeItem && isDoorKind(activeItem.kind)) {
+      updateActiveOpening({
+        kind,
+        presetId: preset.id,
+        profile: preset.defaults.profile,
+        glass: preset.defaults.glass,
+        frameColor: preset.defaults.frameColor,
+        sillHeightMm: 0,
+        mullionCols: preset.defaults.mullionCols,
+        openingSashes: preset.defaults.openingSashes,
+        widthMm: kind === "pocket_sliding" ? Math.max(1600, activeItem.widthMm) : Math.min(1200, Math.max(820, activeItem.widthMm)),
+      });
+      return;
+    }
+    // Otherwise create a new interior door linked to the first matching room (or current active room)
+    const id = `door-${Date.now().toString(36).slice(-4)}`;
+    const matchedRoom =
+      (activeItem?.roomId ? fp.rooms.find((r) => r.id === activeItem.roomId) : undefined) ??
+      fp.rooms.find((r) => preset.roomKinds.includes(r.kind)) ??
+      fp.rooms[0];
+    const item = createOpeningFromPreset(preset.id, {
+      id,
+      roomId: matchedRoom?.id,
+      name: `${matchedRoom?.name[lang] ?? ""} ${preset.label[lang]}`.trim().slice(0, 36),
+      floorLevel: openings.buildingFloor ?? 8,
+    });
+    void commitOpenings({ ...openings, items: [...openings.items, item] }, id);
+  };
+
+  const applyWindowSashMode = (mode: WindowSashMode) => {
+    if (!activeItem) return;
+    if (mode === "fixed_floor_glass") {
+      updateActiveOpening({ sashMode: mode, kind: "casement_window", openingSashes: 0, sillHeightMm: Math.min(activeItem.sillHeightMm, 450) });
+    } else if (mode === "tilt_turn") {
+      updateActiveOpening({ sashMode: mode, kind: "casement_window", openingSashes: Math.max(1, Math.min(2, activeItem.mullionCols)) });
+    } else if (mode === "sliding") {
+      updateActiveOpening({ sashMode: mode, kind: "sliding_window", openingSashes: Math.max(2, Math.min(activeItem.mullionCols, 2)) });
+    } else {
+      updateActiveOpening({ sashMode: mode, kind: "bay_window", cornerPosts: Math.max(1, activeItem.cornerPosts || 2), openingSashes: Math.max(1, activeItem.openingSashes || 1) });
+    }
+  };
+
+  const applyTransomPosition = (pos: TransomPosition) => {
+    if (!activeItem) return;
+    if (pos === "none") {
+      updateActiveOpening({ transomRow: false, transomPosition: undefined });
+    } else {
+      updateActiveOpening({ transomRow: true, transomPosition: pos });
+    }
   };
 
   const updateActiveOpening = (patch: Partial<OpeningConfig>) => {
@@ -546,7 +688,13 @@ export function OpeningsLevelsPanel({
     <div className="st8-panel">
       <div className="soft-card st8-head-card">
         <PanelHeader
-          title={subTab === "openings" ? COPY.titleOpenings[lang] : COPY.titleLevels[lang]}
+          title={
+            subTab === "openings"
+              ? COPY.titleOpenings[lang]
+              : subTab === "elevations"
+                ? COPY.subElevations[lang]
+                : COPY.titleLevels[lang]
+          }
           lang={lang}
         />
         <SegmentedTabs
@@ -555,11 +703,31 @@ export function OpeningsLevelsPanel({
           ariaLabel={COPY.subOpenings[lang]}
           className="st8-subtabs"
           items={[
-            { id: "openings", label: COPY.subOpenings[lang], badge: bom.totalOpenings },
-            { id: "levels", label: COPY.subLevels[lang], badge: `${levelSummary.levelCount}F` },
+            { id: "openings", label: COPY.subOpenings[lang], badge: bom.totalOpenings, testId: "openings-subtab-openings" },
+            { id: "levels", label: COPY.subLevels[lang], badge: `${levelSummary.levelCount}F`, testId: "openings-subtab-levels" },
+            { id: "elevations", label: COPY.subElevations[lang], badge: "A-D", testId: "openings-subtab-elevations" },
           ]}
         />
       </div>
+
+      {subTab === "elevations" && (
+        <RoomElevationPanel
+          fp={fp}
+          placements={design.placements}
+          finishes={design.finishes}
+          surfaceFinishes={design.surfaceFinishes}
+          ceilingWall={design.ceilingWall}
+          cabinets={design.cabinets}
+          openings={design.openings}
+          electricSettings={design.electric}
+          utilityPoints={design.utilityPoints}
+          market={design.market}
+          ceilingH={design.ceilingWall?.ceilingHeightM ?? design.electric?.ceilingH}
+          lang={lang}
+          units={units}
+          onFocusWallCamera={onFocusWallCamera}
+        />
+      )}
 
       {subTab === "openings" && (
         <div className="st8-stack">
@@ -572,7 +740,8 @@ export function OpeningsLevelsPanel({
                 disabled={locked}
                 onClick={() => {
                   const next = suggestOpeningsForFloorplan(fp, openings.buildingFloor ?? 8);
-                  void commitOpenings(next, next.items[0]?.id);
+                  const firstWindow = next.items.find((o) => !isDoorKind(o.kind)) ?? next.items[0];
+                  void commitOpenings(next, firstWindow?.id);
                 }}
               >
                 {COPY.autoOpenings[lang]}
@@ -590,7 +759,59 @@ export function OpeningsLevelsPanel({
                     {p.label[lang]} ({formatOpeningDims(p.defaults, units)})
                   </option>
                 ))}
+                {INTERIOR_DOOR_PRESETS.map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.label[lang]} ({formatOpeningDims(p.defaults, units)})
+                  </option>
+                ))}
               </select>
+              <button
+                type="button"
+                className="btn-pill ghost small"
+                disabled={locked || undoStack.length === 0}
+                data-testid="openings-undo-btn"
+                onClick={handleUndoOpenings}
+              >
+                ↶ {COPY.undo[lang]}
+              </button>
+              <button
+                type="button"
+                className="btn-pill ghost small"
+                disabled={locked || redoStack.length === 0}
+                data-testid="openings-redo-btn"
+                onClick={handleRedoOpenings}
+              >
+                ↷ {COPY.redo[lang]}
+              </button>
+            </div>
+            {/* Item #170: 4 Interior Door Styles Real-Time 3D Selector */}
+            <div className="st8-interior-doors" data-testid="interior-door-selector">
+              <div className="row-between" style={{ marginBottom: 6 }}>
+                <span className="tiny muted" style={{ fontWeight: 700 }}>{COPY.interiorDoorTitle[lang]}</span>
+                <span className="tiny" style={{ color: "#2563EB", fontWeight: 600 }} data-testid="interior-door-summary">
+                  {COPY.interiorDoorsStat[lang]}: {bom.totalInteriorDoors} · ¥{bom.interiorDoorCny.toLocaleString("en")}
+                </span>
+              </div>
+              <div className="st8-door-grid">
+                {INTERIOR_DOOR_KINDS.map((dk) => {
+                  const preset = INTERIOR_DOOR_PRESETS.find((p) => p.kind === dk)!;
+                  const isActive = activeItem?.kind === dk;
+                  return (
+                    <button
+                      key={dk}
+                      type="button"
+                      disabled={locked}
+                      aria-pressed={isActive}
+                      className={`st8-door-card${isActive ? " active" : ""}`}
+                      data-testid={`interior-door-${dk}`}
+                      onClick={() => selectInteriorDoorStyle(dk)}
+                    >
+                      <b>{OPENING_KIND_LABEL[dk][lang]}</b>
+                      <small className="muted">{preset.blurb[lang].slice(0, 38)}</small>
+                    </button>
+                  );
+                })}
+              </div>
             </div>
             {openings.items.length > 0 && (
               <div className="st8-pills">
@@ -598,6 +819,8 @@ export function OpeningsLevelsPanel({
                   <button
                     key={o.id}
                     type="button"
+                    data-is-door={isDoorKind(o.kind) ? "true" : "false"}
+                    data-kind={o.kind}
                     className={`scope-chip${activeItem?.id === o.id ? " active" : ""}`}
                     onClick={() => setSelectedId(o.id)}
                   >
@@ -681,6 +904,72 @@ export function OpeningsLevelsPanel({
                 </div>
 
                 <div className="soft-card st8-card">
+                  {/* Item #170: Window Free Mullion (1-5 bays), Transom & Sash Mode Quick Controls */}
+                  {!isDoorKind(activeItem.kind) && (
+                    <div className="st8-mullion-quick" data-testid="window-mullion-editor">
+                      <div className="tiny muted" style={{ fontWeight: 700, marginBottom: 6 }}>{COPY.mullionQuickTitle[lang]}</div>
+                      <div className="st8-quick-row">
+                        <span className="tiny">{COPY.cols[lang]}:</span>
+                        <div className="st8-seg-btns">
+                          {[1, 2, 3, 4, 5].map((n) => (
+                            <button
+                              key={n}
+                              type="button"
+                              disabled={locked}
+                              aria-pressed={activeItem.mullionCols === n}
+                              className={`scope-chip${activeItem.mullionCols === n ? " active" : ""}`}
+                              data-testid={`mullion-cols-${n}`}
+                              onClick={() => updateActiveOpening({ mullionCols: n, openingSashes: Math.min(n, activeItem.openingSashes) })}
+                            >
+                              {n}格
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                      <div className="st8-quick-row">
+                        <span className="tiny">{COPY.transomPosLabel[lang]}:</span>
+                        <div className="st8-seg-btns">
+                          {TRANSOM_POSITIONS.map((pos) => {
+                            const curPos: TransomPosition = activeItem.transomPosition ?? (activeItem.transomRow ? "bottom" : "none");
+                            return (
+                              <button
+                                key={pos}
+                                type="button"
+                                disabled={locked}
+                                aria-pressed={curPos === pos}
+                                className={`scope-chip${curPos === pos ? " active" : ""}`}
+                                data-testid={`transom-pos-${pos}`}
+                                onClick={() => applyTransomPosition(pos)}
+                              >
+                                {TRANSOM_POSITION_LABEL[pos][lang]}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                      <div className="st8-quick-row">
+                        <span className="tiny">{COPY.sashModeLabel[lang]}:</span>
+                        <div className="st8-seg-btns">
+                          {WINDOW_SASH_MODES.map((sm) => {
+                            const active = activeItem.sashMode === sm || (!activeItem.sashMode && sm === "tilt_turn" && activeItem.kind === "casement_window");
+                            return (
+                              <button
+                                key={sm}
+                                type="button"
+                                disabled={locked}
+                                aria-pressed={active}
+                                className={`scope-chip${active ? " active" : ""}`}
+                                data-testid={`sash-mode-${sm}`}
+                                onClick={() => applyWindowSashMode(sm)}
+                              >
+                                {WINDOW_SASH_MODE_LABEL[sm][lang]}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    </div>
+                  )}
                   <div className="cab-form-grid">
                     <label className="field">
                       <span>{COPY.roomLink[lang]}</span>
@@ -907,8 +1196,16 @@ export function OpeningsLevelsPanel({
                         <td>+¥{bom.waterproofAndHardwareCny.toLocaleString("en")}</td>
                       </tr>
                       <tr>
+                        <td>{COPY.windowAreaStat[lang]}</td>
+                        <td data-testid="openings-window-area"><b>{fmtArea(bom.windowEnclosureAreaM2, units)}</b></td>
+                      </tr>
+                      <tr>
+                        <td>{COPY.interiorDoorsStat[lang]} ({bom.totalInteriorDoors})</td>
+                        <td data-testid="openings-interior-doors-cost"><b>¥{bom.interiorDoorCny.toLocaleString("en")}</b></td>
+                      </tr>
+                      <tr>
                         <td><b>{COPY.allInTotal[lang]}</b> ({fmtArea(bom.totalGrossAreaM2, units)})</td>
-                        <td><b>{fmtMoney(bom.totalCny)}</b></td>
+                        <td data-testid="openings-total-cny"><b>{fmtMoney(bom.totalCny)}</b></td>
                       </tr>
                     </tbody>
                   </table>
