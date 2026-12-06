@@ -1,6 +1,8 @@
 import { expect, test } from "@playwright/test";
 import { trackPageErrors } from "./helpers";
 
+test.use({ locale: "zh-CN" });
+
 test("factory portal v2 E2E: /login?tab=factory -> 5-section SaaS workbench -> CNC nesting & crate label -> AI Copilot -> 3-role RBAC -> responsive check", async ({ page, request }) => {
   const errors = trackPageErrors(page);
 
@@ -28,7 +30,7 @@ test("factory portal v2 E2E: /login?tab=factory -> 5-section SaaS workbench -> C
   // 4. 验证 v2 左侧工业边栏身份卡、角色徽章、跨境隐私隔离盾与演示工厂只读保护徽章
   await expect(page.getByTestId("factory-portal-name")).toContainText("佛山南海·木语整屋定制厂");
   await expect(page.getByTestId("factory-role-pill")).toContainText("厂长 / 管理员");
-  await expect(page.getByTestId("privacy-shield-badge")).toContainText("跨境最小信息隔离");
+  await expect(page.getByTestId("privacy-shield-badge")).toContainText("最小信息隔离");
   await expect(page.getByTestId("demo-factory-protected-badge")).toBeVisible();
 
   // 5. Tab 1: 总览驾驶舱 — 4-KPI + AI 快捷启动 + 紧急交期

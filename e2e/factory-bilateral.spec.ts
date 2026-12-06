@@ -1,6 +1,8 @@
 import { expect, test } from "@playwright/test";
 import { readMeta, trackPageErrors } from "./helpers";
 
+test.use({ locale: "zh-CN" });
+
 test("factory bilateral E2E: authenticated /factory filter/specs/swatches -> update tiered group quote -> community page reflects new tier -> reply page lock & totals", async ({ page }) => {
   const errors = trackPageErrors(page);
   const meta = readMeta();

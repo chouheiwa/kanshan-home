@@ -11,7 +11,7 @@ test("mobile E2E (390x844): factory reply, desk & Option A Studio fit viewport c
   const replyOverflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
   expect(replyOverflow).toBeLessThanOrEqual(2);
 
-  await page.getByRole("button", { name: "一键按目标价填入" }).click();
+  await page.getByRole("button", { name: /按参考价填入|Fill Reference Prices/ }).click();
   const firstInput = page.locator(".factory-table tbody tr").first().locator('input[type="number"]').first();
   expect(Number(await firstInput.inputValue())).toBeGreaterThan(0);
 

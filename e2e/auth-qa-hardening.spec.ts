@@ -15,7 +15,7 @@ test.describe("Auth QA Hardening Regressions (P0-2, P0-3, P1-1..P1-9, P2-1..P2-6
       const heading = page.locator("h1").first();
       await expect(topbar).toBeVisible();
       await expect(heading).toBeVisible();
-      await expect(heading).toContainText("佛山合作工厂");
+      await expect(heading).toContainText(/佛山合作工厂|Foshan Partner Factory/);
 
       const topbarBox = await topbar.boundingBox();
       const headingBox = await heading.boundingBox();
