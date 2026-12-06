@@ -2,8 +2,8 @@
 // Handles colored developer/Beike plans with furniture & watermarks, CAD double-line hollow walls,
 // low-contrast phone photos, and wide/corner doorway openings without leaking flood-fill.
 
-import { distanceToEdge, polygonArea, validateImportedPlan } from "./importPlan";
-import type { ImportedFloorplan, Pt, RecognitionConfidence, RoomKind, WallClue } from "./types";
+import { buildRoomLabelName, distanceToEdge, polygonArea, validateImportedPlan } from "./importPlan";
+import type { ExcludedOutdoorZone, ImportedFloorplan, Pt, RecognitionConfidence, RoomKind, WallClue } from "./types";
 
 export type Raster = {
   pixels: Uint8Array;
@@ -17,6 +17,8 @@ type Region = {
   boundary: Pt[];
   cellsCount: number;
   bbox: { minX: number; minY: number; maxX: number; maxY: number };
+  /** Fraction of pixels in this region matching rich outdoor lawn/foliage colors (0..1) */
+  greenLawnRatio: number;
 };
 
 /**
@@ -107,6 +109,18 @@ function normalizeIllumination(pixels: Uint8Array, width: number, height: number
 function isGreenFoliage(r: number, g: number, b: number, lum: number): boolean {
   if (g > r + 4 && g > b + 4) return true;
   if (g > r + 2 && g > b + 2 && g - Math.min(r, b) > Math.max(6, lum * 0.14)) return true;
+  return false;
+}
+
+/**
+ * Stricter outdoor lawn/garden/shrub pixel detector used for classifying enclosed regions.
+ * Distinguishes rich outdoor grass & foliage from light pastel indoor/balcony floor tints (e.g. #d8ecd8).
+ */
+function isOutdoorLawnPixel(r: number, g: number, b: number, lum: number): boolean {
+  if (g <= r + 8 || g <= b + 8) return false;
+  const greenExcess = g - Math.max(r, b);
+  if (lum < 195 && (greenExcess >= 10 || (g - Math.min(r, b)) / Math.max(1, g) >= 0.16)) return true;
+  if (greenExcess >= 24) return true;
   return false;
 }
 
@@ -977,6 +991,7 @@ function runExtractionPass(
     ids[i] = region;
     let outside = false;
     let rMinX = width, rMaxX = 0, rMinY = height, rMaxY = 0;
+    let lawnPx = 0;
 
     for (let j = 0; j < cells.length; j++) {
       const cell = cells[j];
@@ -986,6 +1001,10 @@ function runExtractionPass(
       if (x > rMaxX) rMaxX = x;
       if (y < rMinY) rMinY = y;
       if (y > rMaxY) rMaxY = y;
+      if (rgb) {
+        const o = cell * 3;
+        if (isOutdoorLawnPixel(rgb[o], rgb[o + 1], rgb[o + 2], normLum[cell])) lawnPx++;
+      }
       if (x === 0 || x === width - 1 || y === 0 || y === height - 1) outside = true;
       const nUp = cell - width;
       const nDown = cell + width;
@@ -1007,6 +1026,7 @@ function runExtractionPass(
         boundary: outline(cells, ids, region, width),
         cellsCount: cells.length,
         bbox: { minX: rMinX, maxX: rMaxX, minY: rMinY, maxY: rMaxY },
+        greenLawnRatio: cells.length > 0 ? lawnPx / cells.length : 0,
       });
     }
   }
@@ -1024,6 +1044,7 @@ export function planFromRaster(
   { pixels, width, height, rgb }: Raster,
   widthMetres: number,
   format: "png" | "jpg" | "webp" = "png",
+  options?: { includeOutdoor?: boolean },
 ): ImportedFloorplan {
   const normLum = normalizeIllumination(pixels, width, height);
 
@@ -1092,40 +1113,118 @@ export function planFromRaster(
   });
 
   // Convert regions safely (falling back to region bbox if simplification ever created a degenerate loop)
-  const metricRoomPolys: Array<{ polygon: Pt[]; area: number; rawBoundary: Pt[] }> = [];
+  type ExtractedItem = {
+    pxPoly: Pt[];
+    rawBoundary: Pt[];
+    area: number;
+    greenLawnRatio: number;
+    isOutdoor: boolean;
+    kind: RoomKind;
+  };
+  const extractedItems: ExtractedItem[] = [];
   for (const reg of result.regions) {
-    let poly = reg.boundary.map(convert);
+    let pxPoly = reg.boundary;
+    let poly = pxPoly.map(convert);
     if (poly.length < 3 || polygonArea(poly) < 0.45 || hasSelfIntersection(poly)) {
-      const a = convert({ x: reg.bbox.minX, z: reg.bbox.minY });
-      const b = convert({ x: reg.bbox.maxX + 1, z: reg.bbox.maxY + 1 });
-      poly = [
-        { x: a.x, z: a.z },
-        { x: b.x, z: a.z },
-        { x: b.x, z: b.z },
-        { x: a.x, z: b.z },
+      pxPoly = [
+        { x: reg.bbox.minX, z: reg.bbox.minY },
+        { x: reg.bbox.maxX + 1, z: reg.bbox.minY },
+        { x: reg.bbox.maxX + 1, z: reg.bbox.maxY + 1 },
+        { x: reg.bbox.minX, z: reg.bbox.maxY + 1 },
       ];
+      poly = pxPoly.map(convert);
     }
     const area = polygonArea(poly);
     if (area >= 0.45 && area <= 900) {
-      metricRoomPolys.push({ polygon: poly, area, rawBoundary: reg.boundary });
+      const isOutdoorLawn =
+        (reg.greenLawnRatio >= 0.22 && area >= 4.0) ||
+        (reg.greenLawnRatio >= 0.38 && area >= 2.0);
+      extractedItems.push({
+        pxPoly,
+        rawBoundary: reg.boundary,
+        area,
+        greenLawnRatio: reg.greenLawnRatio,
+        isOutdoor: isOutdoorLawn,
+        kind: isOutdoorLawn ? "courtyard" : "other",
+      });
     }
   }
 
   // Discard tiny wardrobe/shaft slivers (< 1.5 m²) when >= 5 substantial rooms already exist
-  const substantialCount = metricRoomPolys.filter((r) => r.area >= 1.5).length;
+  const substantialCount = extractedItems.filter((r) => r.area >= 1.5).length;
   if (substantialCount >= 5) {
-    const filteredRooms = metricRoomPolys.filter((r) => r.area >= 1.5);
-    metricRoomPolys.length = 0;
-    metricRoomPolys.push(...filteredRooms);
+    const filteredRooms = extractedItems.filter((r) => r.area >= 1.5);
+    extractedItems.length = 0;
+    extractedItems.push(...filteredRooms);
   }
 
-  if (!metricRoomPolys.length) {
+  if (!extractedItems.length) {
     throw new Error("No enclosed rooms found. Use a clean, cropped plan or configure a vision model.");
   }
 
-  // Compute thick-wall structural clues along room boundaries on the cleaned wall backbone
+  // Classify indoor rooms first so outdoor greenery never steals the "living" classification
+  const indoorItems = extractedItems.filter((r) => !r.isOutdoor);
+  const outdoorItems = extractedItems.filter((r) => r.isOutdoor);
+
+  const shouldFilterOutdoor = !options?.includeOutdoor && indoorItems.length > 0;
+  const keptItems = shouldFilterOutdoor ? indoorItems : extractedItems;
+  const excludedItems = shouldFilterOutdoor ? outdoorItems : [];
+
+  // Re-anchor 0-based coordinates when outdoor zones are excluded, and align sourceCrop strictly to kept room polygons
+  const keptPxPts = keptItems.flatMap((r) => r.pxPoly);
+  const keptPxMinX = Math.min(...keptPxPts.map((p) => p.x));
+  const keptPxMaxX = Math.max(...keptPxPts.map((p) => p.x));
+  const keptPxMinY = Math.min(...keptPxPts.map((p) => p.z));
+  const keptPxMaxY = Math.max(...keptPxPts.map((p) => p.z));
+
+  const originPxX = excludedItems.length > 0 ? keptPxMinX : bounds.minX;
+  const originPxY = excludedItems.length > 0 ? keptPxMinY : bounds.minY;
+
+  const alignedConvert = (p: Pt): Pt => ({
+    x: Math.round((p.x - originPxX) * scale * 1000) / 1000,
+    z: Math.round((p.z - originPxY) * scale * 1000) / 1000,
+  });
+
+  const alignedSourceCrop = {
+    x: keptPxMinX / Math.max(1, width),
+    y: keptPxMinY / Math.max(1, height),
+    w: Math.max(1, keptPxMaxX - keptPxMinX) / Math.max(1, width),
+    h: Math.max(1, keptPxMaxY - keptPxMinY) / Math.max(1, height),
+  };
+
+  const keptMetric = keptItems.map((it) => {
+    const polygon = it.pxPoly.map(alignedConvert);
+    return { ...it, polygon, area: polygonArea(polygon) };
+  });
+  const excludedMetric = excludedItems.map((it) => {
+    const polygon = it.pxPoly.map(alignedConvert);
+    return { ...it, polygon, area: polygonArea(polygon) };
+  });
+
+  // Infer kinds for indoor rooms only (courtyard/terrace outdoor items keep their outdoor kind)
+  const indoorKeptIdx = keptMetric
+    .map((r, i) => ({ r, i }))
+    .filter(({ r }) => !r.isOutdoor);
+  if (indoorKeptIdx.length > 0) {
+    const indoorPts = indoorKeptIdx.flatMap(({ r }) => r.polygon);
+    const mBounds = {
+      minX: Math.min(...indoorPts.map((p) => p.x)),
+      maxX: Math.max(...indoorPts.map((p) => p.x)),
+      minZ: Math.min(...indoorPts.map((p) => p.z)),
+      maxZ: Math.max(...indoorPts.map((p) => p.z)),
+    };
+    const inferredKinds = inferRoomKinds(
+      indoorKeptIdx.map(({ r }) => ({ polygon: r.polygon, area: r.area })),
+      mBounds,
+    );
+    indoorKeptIdx.forEach(({ i }, idx) => {
+      keptMetric[i].kind = inferredKinds[idx];
+    });
+  }
+
+  // Compute thick-wall structural clues along active (indoor) room boundaries on the cleaned wall backbone
   const wallClues: WallClue[] = [];
-  for (const { rawBoundary } of metricRoomPolys) {
+  for (const { rawBoundary } of keptMetric) {
     rawBoundary.forEach((a, i) => {
       const b = rawBoundary[(i + 1) % rawBoundary.length];
       const len = Math.hypot(a.x - b.x, a.z - b.z);
@@ -1142,52 +1241,93 @@ export function planFromRaster(
         return run * scale;
       });
       if (runs.every((size) => size >= 0.22 && size < 0.64)) {
-        wallClues.push({ a: convert(a), b: convert(b), reason: "thick" });
+        wallClues.push({ a: alignedConvert(a), b: alignedConvert(b), reason: "thick" });
       }
     });
   }
 
-  // Project door candidates cleanly onto nearest room edge so thick walls never drop doors
-  const snappedDoors: Pt[] = [];
-  for (const rawDoor of result.doorCandidates) {
-    const md = convert(rawDoor);
-    let bestPt: Pt | null = null;
-    let bestDist = 0.45;
-    for (const r of metricRoomPolys) {
-      const poly = r.polygon;
-      for (let i = 0; i < poly.length; i++) {
-        const a = poly[i], b = poly[(i + 1) % poly.length];
-        const dist = distanceToEdge(md, a, b);
-        if (dist < bestDist) {
-          const dx = b.x - a.x, dz = b.z - a.z;
-          const len2 = dx * dx + dz * dz || 1;
-          const t = Math.max(0.08, Math.min(0.92, ((md.x - a.x) * dx + (md.z - a.z) * dz) / len2));
-          bestDist = dist;
-          bestPt = { x: a.x + dx * t, z: a.z + dz * t };
-        }
-      }
+  // Project door candidates cleanly onto nearest active room edge, excluding strictly outdoor-perimeter doors
+  const keptEdges: Array<{ a: Pt; b: Pt }> = [];
+  for (const r of keptMetric) {
+    for (let i = 0; i < r.polygon.length; i++) {
+      keptEdges.push({ a: r.polygon[i], b: r.polygon[(i + 1) % r.polygon.length] });
     }
-    if (bestPt && !snappedDoors.some((p) => Math.hypot(p.x - bestPt!.x, p.z - bestPt!.z) < 0.35)) {
-      snappedDoors.push(bestPt);
+  }
+  const outdoorOnlyEdges: Array<{ a: Pt; b: Pt }> = [];
+  for (const r of excludedMetric) {
+    for (let i = 0; i < r.polygon.length; i++) {
+      const a = r.polygon[i], b = r.polygon[(i + 1) % r.polygon.length];
+      const mid = { x: (a.x + b.x) / 2, z: (a.z + b.z) / 2 };
+      if (!keptEdges.some((e) => distanceToEdge(mid, e.a, e.b) < 0.16)) {
+        outdoorOnlyEdges.push({ a, b });
+      }
     }
   }
 
-  const allMetricPts = metricRoomPolys.flatMap((r) => r.polygon);
-  const mBounds = {
-    minX: Math.min(...allMetricPts.map((p) => p.x)),
-    maxX: Math.max(...allMetricPts.map((p) => p.x)),
-    minZ: Math.min(...allMetricPts.map((p) => p.z)),
-    maxZ: Math.max(...allMetricPts.map((p) => p.z)),
+  const projectDoor = (md: Pt, edges: Array<{ a: Pt; b: Pt }>, maxDist: number): { pt: Pt; dist: number } | null => {
+    let bestPt: Pt | null = null;
+    let bestDist = maxDist;
+    for (const { a, b } of edges) {
+      const dist = distanceToEdge(md, a, b);
+      if (dist < bestDist) {
+        const dx = b.x - a.x, dz = b.z - a.z;
+        const len2 = dx * dx + dz * dz || 1;
+        const t = Math.max(0.08, Math.min(0.92, ((md.x - a.x) * dx + (md.z - a.z) * dz) / len2));
+        bestDist = dist;
+        bestPt = { x: a.x + dx * t, z: a.z + dz * t };
+      }
+    }
+    return bestPt ? { pt: bestPt, dist: bestDist } : null;
   };
 
-  const inferredKinds = inferRoomKinds(metricRoomPolys, mBounds);
+  const snappedDoors: Pt[] = [];
+  const excludedOutdoorDoors: Pt[] = [];
+  for (const rawDoor of result.doorCandidates) {
+    const md = alignedConvert(rawDoor);
+    const indoorHit = projectDoor(md, keptEdges, 0.45);
+    if (outdoorOnlyEdges.length > 0) {
+      const outdoorHit = projectDoor(md, outdoorOnlyEdges, 0.45);
+      if (outdoorHit && (!indoorHit || (indoorHit.dist > 0.2 && outdoorHit.dist + 0.12 < indoorHit.dist))) {
+        if (!excludedOutdoorDoors.some((p) => Math.hypot(p.x - outdoorHit.pt.x, p.z - outdoorHit.pt.z) < 0.35)) {
+          excludedOutdoorDoors.push(outdoorHit.pt);
+        }
+        continue;
+      }
+    }
+    if (indoorHit && !snappedDoors.some((p) => Math.hypot(p.x - indoorHit.pt.x, p.z - indoorHit.pt.z) < 0.35)) {
+      snappedDoors.push(indoorHit.pt);
+    }
+  }
+
+  const excludedOutdoor: ExcludedOutdoorZone[] = excludedMetric
+    .map((r, i): ExcludedOutdoorZone | null => {
+      const area = Math.round(r.area * 10) / 10;
+      if (area < 0.4 || area > 1000) return null;
+      const idx = i + 1;
+      const kind: RoomKind = r.kind === "terrace" ? "terrace" : "courtyard";
+      const nameObj = buildRoomLabelName(kind, "", idx);
+      return {
+        name: nameObj["zh-Hans"],
+        kind,
+        area,
+        room: {
+          id: `outdoor-${idx}`,
+          kind,
+          area,
+          polygon: r.polygon,
+          name: nameObj,
+        },
+      };
+    })
+    .filter((entry): entry is ExcludedOutdoorZone => entry !== null);
+
   const confidence: RecognitionConfidence =
-    !usedRelaxed && metricRoomPolys.length >= 2 ? "high" : metricRoomPolys.length >= 2 ? "medium" : "low";
+    !usedRelaxed && keptMetric.length >= 2 ? "high" : keptMetric.length >= 2 ? "medium" : "low";
 
   return validateImportedPlan({
     format,
-    rooms: metricRoomPolys.map((r, i) => ({
-      kind: inferredKinds[i],
+    rooms: keptMetric.map((r) => ({
+      kind: r.kind,
       polygon: r.polygon,
     })),
     doors: snappedDoors,
@@ -1195,7 +1335,9 @@ export function planFromRaster(
     recognition: {
       engine: "cv_enhanced",
       confidence,
-      sourceCrop,
+      sourceCrop: alignedSourceCrop,
+      ...(excludedOutdoor.length > 0 ? { excludedOutdoor } : {}),
+      ...(excludedOutdoorDoors.length > 0 ? { excludedOutdoorDoors } : {}),
     },
   });
 }

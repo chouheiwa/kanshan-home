@@ -365,6 +365,13 @@ export type AgentEvent =
 export type WallClue = { a: Pt; b: Pt; reason: "label" | "thick" };
 export type RecognitionEngine = "vision_ai" | "cv_enhanced" | "cad" | "manual";
 export type RecognitionConfidence = "high" | "medium" | "low";
+export type FloorplanZone = "indoor" | "outdoor";
+export type ExcludedOutdoorZone = {
+  name: string;
+  kind: RoomKind;
+  area: number;
+  room: Room;
+};
 export type RecognitionMeta = {
   engine: RecognitionEngine;
   confidence: RecognitionConfidence;
@@ -376,6 +383,10 @@ export type RecognitionMeta = {
   note?: string;
   /** Vision model identifier when engine === "vision_ai" */
   model?: string;
+  /** Outdoor zones (courtyards, gardens, lawns, terraces, public corridors) auto-filtered out by default */
+  excludedOutdoor?: ExcludedOutdoorZone[];
+  /** Doors strictly on excluded outdoor perimeters, preserved for optional user restoration */
+  excludedOutdoorDoors?: Pt[];
 };
 export type ImportedFloorplan = Floorplan & {
   format: "png" | "jpg" | "webp" | "dxf" | "dwg" | "pdf";

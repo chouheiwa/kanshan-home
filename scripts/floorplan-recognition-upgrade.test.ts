@@ -15,7 +15,7 @@ process.env.RATE_LIMIT = "0";
 process.env.FLOORPLAN_VISION_BASE_URL = "";
 process.env.FLOORPLAN_VISION_MODEL = "";
 
-import { distanceToEdge } from "../src/lib/home/importPlan";
+import { applyIncludeOutdoor, distanceToEdge, isOutdoorRoom } from "../src/lib/home/importPlan";
 import { readUploadedPlan } from "../src/lib/home/readPlan";
 import { stitchVisionFloorplan } from "../src/lib/home/visionPlan";
 
@@ -386,4 +386,220 @@ test("Scenario 5: Developer brochure JPG with huge white header, dark-green sunk
     Math.abs(indoorSum - 95) < 3,
     `Indoor rooms must scale to ~95m² without being shrunk by outdoor courtyard, got ${indoorSum}`,
   );
+  // Item #164: courtyard is excluded from plan.rooms by default and stored in recognition.excludedOutdoor
+  assert.equal(vlmWithCourtyard.rooms.some((r) => r.kind === "courtyard"), false, "Courtyard must be excluded by default");
+  assert.equal(vlmWithCourtyard.recognition?.excludedOutdoor?.length, 1, "Excluded courtyard recorded in metadata");
+});
+
+test("Item #164: Indoor/outdoor classifier distinguishes courtyards, gardens, terraces & public zones from indoor rooms & balconies", () => {
+  const outdoorCases = [
+    { kind: "courtyard", label: "下沉庭院" },
+    { kind: "terrace", label: "屋顶露台" },
+    { kind: "other", label: "私家花园" },
+    { kind: "balcony", label: "室外露台" },
+    { kind: "other", label: "大露台" },
+    { kind: "other", label: "草坪" },
+    { kind: "other", label: "外廊" },
+    { kind: "other", label: "架空层" },
+    { kind: "other", label: "公共走道" },
+    { kind: "other", label: "公摊" },
+    { kind: "other", label: "电梯厅" },
+    { kind: "stairwell", label: "楼梯间外部" },
+    { kind: "other", label: "Private Garden" },
+    { kind: "other", label: "Patio" },
+    { kind: "other", label: "Outdoor Lawn" },
+    { kind: "other", label: "空地", zone: "outdoor" },
+  ];
+  for (const c of outdoorCases) {
+    assert.equal(isOutdoorRoom(c), true, `Expected outdoor for ${JSON.stringify(c)}`);
+  }
+
+  const indoorCases = [
+    { kind: "living", label: "客厅" },
+    { kind: "dining", label: "餐厅" },
+    { kind: "bedroom", label: "主卧室" },
+    { kind: "bedroom", label: "次卧室" },
+    { kind: "kitchen", label: "厨房" },
+    { kind: "bathroom", label: "卫生间" },
+    { kind: "genkan", label: "玄关" },
+    { kind: "other", label: "储藏间" },
+    { kind: "stairwell", label: "楼梯间" },
+    { kind: "balcony", label: "开敞阳台" },
+    { kind: "balcony", label: "景观阳台" },
+    { kind: "balcony", label: "生活阳台" },
+    // Even if VLM mistakenly tags an attached open balcony as zone="outdoor", keep it indoor
+    { kind: "balcony", label: "开敞阳台", zone: "outdoor" },
+  ];
+  for (const c of indoorCases) {
+    assert.equal(isOutdoorRoom(c), false, `Expected indoor for ${JSON.stringify(c)}`);
+  }
+});
+
+test("Item #164: VLM stitcher excludes outdoor zones & outdoor-only doors by default, locks sourceCrop alignment, and supports includeOutdoor toggle", () => {
+  const trimBox = { x: 0.1, y: 0.12, w: 0.8, h: 0.78 };
+  const rawVlm = {
+    totalAreaM2: 102,
+    areaKind: "net",
+    rooms: [
+      { kind: "bedroom", zone: "indoor", label: "次卧室", bbox: [150, 100, 350, 300] as [number, number, number, number] },
+      { kind: "kitchen", zone: "indoor", label: "厨房", bbox: [350, 100, 650, 220] as [number, number, number, number] },
+      { kind: "dining", zone: "indoor", label: "餐厅", bbox: [350, 220, 650, 360] as [number, number, number, number] },
+      { kind: "bathroom", zone: "indoor", label: "卫生间", bbox: [650, 100, 850, 260] as [number, number, number, number] },
+      { kind: "genkan", zone: "indoor", label: "玄关", bbox: [650, 260, 850, 380] as [number, number, number, number] },
+      { kind: "bedroom", zone: "indoor", label: "主卧室", bbox: [100, 300, 350, 560] as [number, number, number, number] },
+      { kind: "living", zone: "indoor", label: "客厅", bbox: [350, 360, 650, 560] as [number, number, number, number] },
+      { kind: "bedroom", zone: "indoor", label: "次卧室", bbox: [650, 380, 850, 560] as [number, number, number, number] },
+      // Protruding open balcony (mistakenly tagged zone="outdoor" by VLM -> must STILL stay indoor!)
+      { kind: "balcony", zone: "outdoor", label: "开敞阳台", bbox: [380, 560, 620, 640] as [number, number, number, number] },
+      // Outdoor zones that MUST be auto-filtered by default
+      { kind: "courtyard", zone: "outdoor", label: "下沉庭院", bbox: [100, 560, 850, 920] as [number, number, number, number] },
+      { kind: "other", label: "私家花园", bbox: [850, 560, 960, 920] as [number, number, number, number] },
+      { kind: "balcony", label: "室外露台", bbox: [850, 380, 960, 560] as [number, number, number, number] },
+    ],
+    doors: [
+      { x: 850, z: 320, kind: "entry" },       // Indoor entry door -> KEEP
+      { x: 350, z: 440, kind: "interior" },    // Master bed door -> KEEP
+      { x: 500, z: 560, kind: "interior" },    // Living <-> 开敞阳台 door -> KEEP
+      { x: 500, z: 640, kind: "interior" },    // 开敞阳台 south edge -> KEEP
+      { x: 480, z: 920, kind: "entry" },       // Courtyard outer south fence gate -> EXCLUDE
+      { x: 960, z: 740, kind: "entry" },       // Private garden outer east gate -> EXCLUDE
+    ],
+  };
+
+  // 1. Default recognition: pure indoor only (9 rooms including 开敞阳台), 3 outdoor zones excluded
+  const indoorPlan = stitchVisionFloorplan(rawVlm, {
+    aspect: 1.25,
+    fallbackWidthMetres: 10,
+    targetAreaM2: 102,
+    format: "jpg",
+    trimBox,
+    model: "test-vlm",
+  });
+
+  assert.equal(indoorPlan.rooms.length, 9, `Expected 9 indoor rooms (incl. 开敞阳台), got ${indoorPlan.rooms.length}`);
+  assert.ok(indoorPlan.rooms.some((r) => r.name["zh-Hans"] === "开敞阳台" && r.kind === "balcony"), "开敞阳台 must remain indoor");
+  assert.equal(
+    indoorPlan.rooms.some((r) => ["下沉庭院", "私家花园", "室外露台"].includes(r.name["zh-Hans"])),
+    false,
+    "Outdoor zones must not appear in default plan.rooms",
+  );
+
+  const indoorTotalArea = indoorPlan.rooms.reduce((s, r) => s + r.area, 0);
+  assert.ok(Math.abs(indoorTotalArea - 102) < 2, `Indoor area must be ~102m², got ${indoorTotalArea}`);
+
+  const excluded = indoorPlan.recognition?.excludedOutdoor ?? [];
+  assert.equal(excluded.length, 3, `Expected 3 excluded outdoor zones, got ${excluded.length}`);
+  assert.ok(excluded.some((z) => z.name === "下沉庭院" && z.kind === "courtyard" && z.area > 30));
+  assert.ok(excluded.some((z) => z.name === "私家花园" && z.kind === "courtyard"));
+  assert.ok(excluded.some((z) => z.name === "室外露台" && z.kind === "terrace"));
+
+  // Outdoor-only perimeter doors excluded; indoor & balcony doors preserved
+  assert.equal(indoorPlan.doors.length, 4, `Expected 4 indoor/balcony doors, got ${indoorPlan.doors.length}`);
+  assert.ok((indoorPlan.recognition?.excludedOutdoorDoors?.length ?? 0) >= 2, "Garden outer gates saved in excludedOutdoorDoors");
+
+  // sourceCrop must match ONLY pure indoor normalized bounds [100..850] x [100..640] mapped through trimBox
+  const crop = indoorPlan.recognition!.sourceCrop!;
+  const expectedCrop = {
+    x: trimBox.x + 0.1 * trimBox.w,
+    y: trimBox.y + 0.1 * trimBox.h,
+    w: 0.75 * trimBox.w,
+    h: 0.54 * trimBox.h,
+  };
+  assert.ok(Math.abs(crop.x - expectedCrop.x) < 0.005, `sourceCrop.x drift: ${crop.x} vs ${expectedCrop.x}`);
+  assert.ok(Math.abs(crop.y - expectedCrop.y) < 0.005, `sourceCrop.y drift: ${crop.y} vs ${expectedCrop.y}`);
+  assert.ok(Math.abs(crop.w - expectedCrop.w) < 0.005, `sourceCrop.w drift: ${crop.w} vs ${expectedCrop.w}`);
+  assert.ok(Math.abs(crop.h - expectedCrop.h) < 0.005, `sourceCrop.h drift: ${crop.h} vs ${expectedCrop.h}`);
+
+  // Compute world-space image rect before & after toggling includeOutdoor -> MUST stay identical (zero underlay drift!)
+  const calcUnderlay = (p: typeof indoorPlan) => {
+    const c = p.recognition!.sourceCrop!;
+    const bw = p.bounds.maxX - p.bounds.minX;
+    const bh = p.bounds.maxZ - p.bounds.minZ;
+    const imgW = bw / c.w;
+    const imgH = bh / c.h;
+    return { x: p.bounds.minX - c.x * imgW, y: p.bounds.minZ - c.y * imgH, w: imgW, h: imgH };
+  };
+  const underlayBefore = calcUnderlay(indoorPlan);
+
+  // 2. Toggle includeOutdoor ON via applyIncludeOutdoor
+  const savedOutdoor = {
+    zones: indoorPlan.recognition!.excludedOutdoor!,
+    doors: indoorPlan.recognition!.excludedOutdoorDoors ?? [],
+  };
+  const withOutdoor = applyIncludeOutdoor(indoorPlan, true, savedOutdoor);
+  assert.equal(withOutdoor.rooms.length, 12, "Restoring outdoor zones yields all 12 rooms cleanly with zero overlap");
+  assert.ok(withOutdoor.rooms.some((r) => r.name["zh-Hans"] === "下沉庭院" && r.kind === "courtyard"));
+  assert.ok(withOutdoor.doors.length >= 6, `Garden perimeter gates restored, got ${withOutdoor.doors.length}`);
+
+  const underlayWithOutdoor = calcUnderlay(withOutdoor);
+  assert.ok(Math.abs(underlayWithOutdoor.x - underlayBefore.x) < 0.05, "Underlay X must not drift when including outdoor");
+  assert.ok(Math.abs(underlayWithOutdoor.y - underlayBefore.y) < 0.05, "Underlay Y must not drift when including outdoor");
+  assert.ok(Math.abs(underlayWithOutdoor.w - underlayBefore.w) < 0.08, "Underlay W must not drift when including outdoor");
+  assert.ok(Math.abs(underlayWithOutdoor.h - underlayBefore.h) < 0.08, "Underlay H must not drift when including outdoor");
+
+  // 3. Toggle includeOutdoor back OFF -> returns to exact pure indoor rooms & sourceCrop
+  const backIndoor = applyIncludeOutdoor(withOutdoor, false, savedOutdoor);
+  assert.equal(backIndoor.rooms.length, 9, "Unchecking includeOutdoor restores exact 9 indoor rooms");
+  assert.equal(backIndoor.recognition?.excludedOutdoor?.length, 3, "excludedOutdoor metadata restored");
+  assert.ok(Math.abs(backIndoor.recognition!.sourceCrop!.h - crop.h) < 0.002, "sourceCrop.h restored exactly");
+
+  // 4. Direct stitchVisionFloorplan with includeOutdoor: true keeps all 12 rooms and still scales indoor rooms to ~102m²
+  const directOutdoor = stitchVisionFloorplan(rawVlm, {
+    aspect: 1.25,
+    fallbackWidthMetres: 10,
+    targetAreaM2: 102,
+    format: "jpg",
+    trimBox,
+    includeOutdoor: true,
+  });
+  assert.equal(directOutdoor.rooms.length, 12);
+  assert.equal(directOutdoor.recognition?.excludedOutdoor, undefined);
+  const directIndoorArea = directOutdoor.rooms
+    .filter((r) => !isOutdoorRoom({ kind: r.kind, label: r.importLabel ?? r.name["zh-Hans"] }))
+    .reduce((s, r) => s + r.area, 0);
+  assert.ok(Math.abs(directIndoorArea - 102) < 2, `Indoor area stays ~102m² even when includeOutdoor=true, got ${directIndoorArea}`);
+});
+
+test("Item #164: Local CV engine (rasterPlan) auto-filters fenced green lawn courtyard into excludedOutdoor and preserves indoor sourceCrop", async () => {
+  const fencedGardenSvg = Buffer.from(`
+    <svg width="800" height="900" xmlns="http://www.w3.org/2000/svg">
+      <rect width="800" height="900" fill="#ffffff"/>
+      <!-- 4 indoor rooms: y=100..500, x=120..680 -->
+      <rect x="120" y="100" width="280" height="200" fill="#f3e7d3"/>
+      <rect x="400" y="100" width="280" height="200" fill="#e5edf4"/>
+      <rect x="120" y="300" width="280" height="200" fill="#efe2cd"/>
+      <rect x="400" y="300" width="280" height="200" fill="#e8efe4"/>
+      <!-- Fenced green outdoor lawn courtyard: y=500..800, x=120..680 -->
+      <rect x="120" y="500" width="560" height="300" fill="#527a3d"/>
+      <circle cx="220" cy="640" r="45" fill="#2e5224"/>
+      <circle cx="580" cy="670" r="50" fill="#355d29"/>
+      <!-- Solid black walls enclosing both the 4 indoor rooms AND the fenced courtyard -->
+      <g stroke="#111111" stroke-width="12" stroke-linecap="square" fill="none">
+        <path d="M120 100 H680 V800 H120 Z"/>
+        <path d="M120 300 H220 M280 300 H520 M580 300 H680"/>
+        <path d="M120 500 H360 M440 500 H680"/>
+        <path d="M400 100 V170 M400 230 V500"/>
+      </g>
+    </svg>
+  `);
+  const jpg = await sharp(fencedGardenSvg).jpeg({ quality: 85 }).toBuffer();
+
+  // Default CV extraction excludes the fenced green lawn courtyard
+  const indoorCv = await readUploadedPlan(jpg, "jpg", undefined, 100);
+  assert.equal(indoorCv.recognition?.engine, "cv_enhanced");
+  assert.equal(indoorCv.rooms.length, 4, `Expected 4 indoor rooms in CV mode, got ${indoorCv.rooms.length}`);
+  assert.equal(indoorCv.rooms.some((r) => r.kind === "courtyard"), false);
+  const cvIndoorArea = indoorCv.rooms.reduce((s, r) => s + r.area, 0);
+  assert.ok(Math.abs(cvIndoorArea - 100) < 3, `Expected CV indoor area ~100m², got ${cvIndoorArea}`);
+  assert.equal(indoorCv.recognition?.excludedOutdoor?.length, 1, "Fenced green lawn courtyard recorded in excludedOutdoor");
+  assert.equal(indoorCv.recognition!.excludedOutdoor![0].kind, "courtyard");
+  // sourceCrop height must wrap only indoor y=100..500 (~44% of 900px), NOT extend down to y=800 (~78%)
+  const cvCrop = indoorCv.recognition!.sourceCrop!;
+  assert.ok(cvCrop.h < 0.52, `CV sourceCrop.h must cover indoor block only (< 0.52), got ${cvCrop.h}`);
+
+  // Optional includeOutdoor: true keeps all 5 regions (4 indoor + 1 courtyard)
+  const fullCv = await readUploadedPlan(jpg, "jpg", undefined, 100, { includeOutdoor: true });
+  assert.equal(fullCv.rooms.length, 5, `Expected 5 regions when includeOutdoor=true, got ${fullCv.rooms.length}`);
+  assert.ok(fullCv.rooms.some((r) => r.kind === "courtyard"), "Courtyard restored when includeOutdoor=true");
+  assert.ok(fullCv.recognition!.sourceCrop!.h > 0.7, `Full sourceCrop.h covers building + courtyard, got ${fullCv.recognition!.sourceCrop!.h}`);
 });

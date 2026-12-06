@@ -22,9 +22,13 @@ export async function POST(req: Request) {
   if (width !== undefined && (!Number.isFinite(width) || width < 1 || width > 60)) return Response.json({ error: "Enter a plan width from 1 to 60 metres." }, { status: 400 });
   const area = query.has("area") ? Number(query.get("area")) : undefined;
   if (area !== undefined && (!Number.isFinite(area) || area < 10 || area > 1500)) return Response.json({ error: "Enter an approximate floor area from 10 to 1500 m²." }, { status: 400 });
+  const includeOutdoorParam = query.get("includeOutdoor");
+  const includeOutdoor = includeOutdoorParam === "1" || includeOutdoorParam === "true";
 
   try {
-    return Response.json(await readUploadedPlan(await readBody(req, MAX_PLAN_BYTES), format, width, area));
+    return Response.json(
+      await readUploadedPlan(await readBody(req, MAX_PLAN_BYTES), format, width, area, { includeOutdoor }),
+    );
   } catch (error) {
     if (error instanceof BodyTooLarge) return Response.json({ error: "Upload a file under 10 MB." }, { status: 413 });
     return Response.json({ error: error instanceof Error && error.message.length < 180 ? error.message : "Could not read the floor plan." }, { status: 422 });

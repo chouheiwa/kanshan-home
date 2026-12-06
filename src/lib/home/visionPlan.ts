@@ -7,9 +7,25 @@ import { jsonrepair } from "jsonrepair";
 import sharp from "sharp";
 import { llmConfig } from "../agent/llm";
 import type { RasterPlanFormat } from "./imageFormats";
-import { distanceToEdge, polygonArea, ROOM_KINDS, roomKind, validateImportedPlan } from "./importPlan";
+import {
+  buildRoomLabelName,
+  distanceToEdge,
+  isOutdoorRoom,
+  polygonArea,
+  ROOM_KINDS,
+  roomKind,
+  validateImportedPlan,
+} from "./importPlan";
 import { pointInPolygon } from "./layout";
-import type { ImportedFloorplan, Pt, RecognitionConfidence, RoomKind, WallClue } from "./types";
+import type {
+  ExcludedOutdoorZone,
+  FloorplanZone,
+  ImportedFloorplan,
+  Pt,
+  RecognitionConfidence,
+  RoomKind,
+  WallClue,
+} from "./types";
 
 export type VisionProviderConfig = {
   baseUrl: string;
@@ -22,6 +38,7 @@ export type NormalizedCropBox = { x: number; y: number; w: number; h: number };
 
 export type RawVisionRoom = {
   kind?: string;
+  zone?: FloorplanZone | string;
   label?: string;
   polygon?: Array<{ x: number; z?: number; y?: number }>;
   bbox?: [number, number, number, number] | { x1: number; z1?: number; y1?: number; x2: number; z2?: number; y2?: number };
@@ -62,6 +79,8 @@ export type StitchVisionOptions = {
   /** Trim box mapping the VLM image [0..1] back into the original uploaded image [0..1] */
   trimBox?: NormalizedCropBox;
   model?: string;
+  /** When true, keep outdoor zones (courtyard/garden/terrace) inside plan.rooms instead of auto-filtering them */
+  includeOutdoor?: boolean;
 };
 
 // Negative cache for models that explicitly reject multimodal image_url payloads (10 min TTL)
@@ -117,9 +136,14 @@ function markModelUnsupported(cfg: VisionProviderConfig): void {
   unsupportedModels.set(`${cfg.baseUrl}|${cfg.model}`, Date.now() + UNSUPPORTED_TTL_MS);
 }
 
-const VISION_USER_PROMPT = `Extract every individual room, doorway center, and printed total area (if shown) from this floor plan as strict JSON only:
-{"totalAreaM2":null,"areaKind":null,"rooms":[{"kind":"living|dining|bedroom|kitchen|bathroom|balcony|study|genkan|laundry|other","label":"中文房间名","bbox":[x1,z1,x2,z2]}],"doors":[{"x":500,"z":420,"kind":"entry|interior"}]}
-Coordinates x (left->right) and z (top->bottom) are integers in 0..1000 across the full image. Ignore furniture/watermarks/titles; adjacent rooms share wall edges. For an L-shaped room use "polygon":[{"x":0,"z":0},...] instead of bbox. Set totalAreaM2 to any printed area number ("gross" for 建面, "net" for 套内). Return JSON only.`;
+const VISION_USER_PROMPT = `Extract every individual room/zone, doorway center, and printed total area (if shown) from this floor plan as strict JSON only:
+{"totalAreaM2":null,"areaKind":null,"rooms":[{"kind":"living|dining|bedroom|kitchen|bathroom|balcony|study|genkan|laundry|courtyard|terrace|other","zone":"indoor|outdoor","label":"中文房间名","bbox":[x1,z1,x2,z2]}],"doors":[{"x":500,"z":420,"kind":"entry|interior"}]}
+Rules:
+- Coordinates x (left->right) and z (top->bottom) are integers in 0..1000 across the full image.
+- Always classify "zone": mark sunken courtyards (下沉庭院), courtyards/gardens (庭院/私家花园/花园/院子/草坪), outdoor/rooftop/large terraces (室外露台/屋顶露台/大露台), exterior corridors/public lobbies/elevator halls (外廊/架空层/公共走道/公摊/电梯厅) as "zone":"outdoor" (kind "courtyard" or "terrace").
+- Mark all interior rooms (客厅/餐厅/主卧/次卧/儿童房/书房/厨房/卫生间/玄关/储藏间/衣帽间/走廊) AND attached residential balconies (阳台/开敞阳台/景观阳台/生活阳台, kind "balcony") as "zone":"indoor".
+- Ignore furniture/watermarks/titles; adjacent rooms share wall edges. For an L-shaped room use "polygon":[{"x":0,"z":0},...] instead of bbox.
+- Set totalAreaM2 to any printed area number ("gross" for 建面, "net" for 套内). Return JSON only.`;
 
 function extractJsonText(raw: string): string {
   // Remove reasoning blocks like <think>...</think>
@@ -159,6 +183,7 @@ function parseNormPt(v: unknown): Pt | null {
 type ParsedRoom = {
   kind: RoomKind;
   label: string;
+  isOutdoor: boolean;
   polygon: Pt[];
   bbox: { minX: number; minZ: number; maxX: number; maxZ: number };
   area: number;
@@ -235,11 +260,19 @@ function parseRawRoom(raw: RawVisionRoom): ParsedRoom | null {
   if (area < 120) return null; // tiny sliver < ~11x11 in 0..1000 space
   const label = typeof raw.label === "string" ? raw.label.replace(/[\x00-\x1f\x7f]/g, " ").trim().slice(0, 50) : "";
   const rawKind = typeof raw.kind === "string" ? raw.kind.trim().toLowerCase() : "";
+  const rawZone = typeof raw.zone === "string" ? raw.zone.trim().toLowerCase() : undefined;
   let kind: RoomKind = ROOM_KINDS.find((k) => k === rawKind) ?? "other";
   if (kind === "other" && label) {
     kind = roomKind(label);
   }
-  return { kind, label, polygon: poly, bbox: bboxOfPoly(poly), area };
+  const isOutdoor = isOutdoorRoom({ kind, label, zone: rawZone });
+  if (isOutdoor && label && (kind === "other" || kind === "balcony")) {
+    const inferred = roomKind(label);
+    if (inferred === "courtyard" || inferred === "terrace") {
+      kind = inferred;
+    }
+  }
+  return { kind, label, isOutdoor, polygon: poly, bbox: bboxOfPoly(poly), area };
 }
 
 /**
@@ -498,16 +531,25 @@ export function stitchVisionFloorplan(
           if (winner < 0) {
             winner = rIdx;
           } else {
-            // Prefer smaller area room (e.g. bathroom tucked in L-shaped living corner);
-            // if similar area, prefer room whose center is closer
-            const aWin = deduped[winner].area;
-            const aCur = r.area;
-            if (aCur < aWin * 0.85) {
+            // Indoor rooms strictly take precedence over outdoor zones (e.g. protruding balcony vs courtyard bbox)
+            const winOut = deduped[winner].isOutdoor;
+            const curOut = r.isOutdoor;
+            if (winOut && !curOut) {
               winner = rIdx;
-            } else if (aWin >= aCur * 0.85) {
-              const dWin = Math.hypot(cx - centroids[winner].x, cz - centroids[winner].z);
-              const dCur = Math.hypot(cx - centroids[rIdx].x, cz - centroids[rIdx].z);
-              if (dCur < dWin) winner = rIdx;
+            } else if (!winOut && curOut) {
+              // keep indoor winner
+            } else {
+              // Prefer smaller area room (e.g. bathroom tucked in L-shaped living corner);
+              // if similar area, prefer room whose center is closer
+              const aWin = deduped[winner].area;
+              const aCur = r.area;
+              if (aCur < aWin * 0.85) {
+                winner = rIdx;
+              } else if (aWin >= aCur * 0.85) {
+                const dWin = Math.hypot(cx - centroids[winner].x, cz - centroids[winner].z);
+                const dCur = Math.hypot(cx - centroids[rIdx].x, cz - centroids[rIdx].z);
+                if (dCur < dWin) winner = rIdx;
+              }
             }
           }
         }
@@ -523,6 +565,7 @@ export function stitchVisionFloorplan(
       return {
         kind: r.kind,
         label: r.label,
+        isOutdoor: r.isOutdoor,
         polygon: poly,
         area: polygonArea(poly),
       };
@@ -546,14 +589,23 @@ export function stitchVisionFloorplan(
     throw new Error("No non-overlapping rooms survived stitching.");
   }
 
-  // Limit to 36 rooms (sorted by area descending if ever exceeded)
-  if (stitchedRooms.length > 36) {
-    stitchedRooms = stitchedRooms.sort((a, b) => b.area - a.area).slice(0, 36);
+  // Partition indoor vs outdoor zones: exclude outdoor zones (courtyard, garden, lawn, terrace, public corridors)
+  // from plan.rooms by default while keeping indoor rooms & attached balconies intact.
+  const indoorStitched = stitchedRooms.filter((r) => !r.isOutdoor);
+  const outdoorStitched = stitchedRooms.filter((r) => r.isOutdoor);
+  const shouldFilterOutdoor = !opts.includeOutdoor && indoorStitched.length > 0;
+  let keptStitched = shouldFilterOutdoor ? indoorStitched : stitchedRooms;
+  const excludedStitched = shouldFilterOutdoor ? outdoorStitched : [];
+
+  // Limit active rooms to 36 (sorted by area descending if ever exceeded)
+  if (keptStitched.length > 36) {
+    keptStitched = keptStitched.sort((a, b) => b.area - a.area).slice(0, 36);
   }
 
-  // Compute normalized bounds of final stitched rooms
-  const finalXs = stitchedRooms.flatMap((r) => r.polygon.map((p) => p.x));
-  const finalZs = stitchedRooms.flatMap((r) => r.polygon.map((p) => p.z));
+  // Compute normalized bounds strictly from active (pure indoor by default) stitched rooms
+  // so 0-based coordinates and sourceCrop align 100% pixel-accurately with the original underlay image.
+  const finalXs = keptStitched.flatMap((r) => r.polygon.map((p) => p.x));
+  const finalZs = keptStitched.flatMap((r) => r.polygon.map((p) => p.z));
   const minX = Math.min(...finalXs);
   const maxX = Math.max(...finalXs);
   const minZ = Math.min(...finalZs);
@@ -582,10 +634,8 @@ export function stitchVisionFloorplan(
         : undefined);
 
   if (desiredAreaM2 && desiredAreaM2 >= 10 && desiredAreaM2 <= 1500) {
-    const totalMetricArea = stitchedRooms.reduce((sum, r) => sum + r.area * scale * (scale * aspect), 0);
-    const indoorMetricArea = stitchedRooms
-      .filter((r) => r.kind !== "courtyard" && r.kind !== "terrace")
-      .reduce((sum, r) => sum + r.area * scale * (scale * aspect), 0);
+    const totalMetricArea = keptStitched.reduce((sum, r) => sum + r.area * scale * (scale * aspect), 0);
+    const indoorMetricArea = indoorStitched.reduce((sum, r) => sum + r.area * scale * (scale * aspect), 0);
     const rawMetricArea =
       indoorMetricArea > 0.5 && indoorMetricArea >= totalMetricArea * 0.25 ? indoorMetricArea : totalMetricArea;
     if (rawMetricArea > 0.5) {
@@ -599,13 +649,19 @@ export function stitchVisionFloorplan(
     z: Math.round((p.z - minZ) * scale * aspect * 1000) / 1000,
   });
 
-  const metricRooms = stitchedRooms.map((r) => ({
+  const metricRooms = keptStitched.map((r) => ({
     kind: r.kind,
     label: r.label,
     polygon: r.polygon.map(toMetric),
   }));
 
-  // Build wall edge catalog to classify shared interior walls vs exterior walls for accurate door snapping
+  const excludedMetricRooms = excludedStitched.map((r) => ({
+    kind: r.kind,
+    label: r.label,
+    polygon: r.polygon.map(toMetric),
+  }));
+
+  // Build wall edge catalog from active (indoor) rooms to classify shared interior vs exterior walls
   type EdgeInfo = { a: Pt; b: Pt; shared: boolean };
   const allEdges: EdgeInfo[] = [];
   for (let i = 0; i < metricRooms.length; i++) {
@@ -638,38 +694,88 @@ export function stitchVisionFloorplan(
     }
   }
 
+  // Catalog exterior-only edges of excluded outdoor zones (edges NOT touching any indoor wall)
+  const outdoorOnlyEdges: Array<{ a: Pt; b: Pt }> = [];
+  for (const r of excludedMetricRooms) {
+    const poly = r.polygon;
+    for (let k = 0; k < poly.length; k++) {
+      const a = poly[k];
+      const b = poly[(k + 1) % poly.length];
+      if (Math.hypot(b.x - a.x, b.z - a.z) < 0.15) continue;
+      const mid = { x: (a.x + b.x) / 2, z: (a.z + b.z) / 2 };
+      const touchesIndoor = allEdges.some((e) => distanceToEdge(mid, e.a, e.b) < 0.16);
+      if (!touchesIndoor) {
+        outdoorOnlyEdges.push({ a, b });
+      }
+    }
+  }
+
+  const projectOntoEdges = (
+    mp: Pt,
+    edges: Array<{ a: Pt; b: Pt; shared?: boolean }>,
+    maxDist: number,
+    preferExterior?: boolean,
+  ): { pt: Pt; rawDist: number } | null => {
+    let bestPt: Pt | null = null;
+    let bestRawDist = Infinity;
+    let bestScore = Infinity;
+    for (const edge of edges) {
+      const dx = edge.b.x - edge.a.x;
+      const dz = edge.b.z - edge.a.z;
+      const len = Math.hypot(dx, dz);
+      if (len < 0.2) continue;
+      let t = ((mp.x - edge.a.x) * dx + (mp.z - edge.a.z) * dz) / (len * len);
+      const margin = Math.min(0.28 / len, 0.35);
+      t = Math.max(margin, Math.min(1 - margin, t));
+      const proj = { x: edge.a.x + dx * t, z: edge.a.z + dz * t };
+      const dist = Math.hypot(mp.x - proj.x, mp.z - proj.z);
+      if (dist > maxDist) continue;
+      const bonus =
+        preferExterior === undefined
+          ? 0
+          : preferExterior
+            ? edge.shared
+              ? 0.18
+              : 0
+            : edge.shared
+              ? 0
+              : 0.18;
+      const score = dist + bonus;
+      if (score < bestScore) {
+        bestScore = score;
+        bestRawDist = dist;
+        bestPt = { x: Math.round(proj.x * 1000) / 1000, z: Math.round(proj.z * 1000) / 1000 };
+      }
+    }
+    return bestPt ? { pt: bestPt, rawDist: bestRawDist } : null;
+  };
+
   const snappedDoors: Pt[] = [];
+  const excludedOutdoorDoors: Pt[] = [];
   if (Array.isArray(raw.doors)) {
     for (const d of raw.doors.slice(0, 72)) {
       const norm = parseNormPt(d);
       if (!norm) continue;
       const mp = toMetric(norm);
       const preferExterior = d.kind === "entry";
-      let bestPt: Pt | null = null;
-      let bestScore = Infinity;
+      const indoorHit = projectOntoEdges(mp, allEdges, 0.95, preferExterior);
 
-      for (const edge of allEdges) {
-        const dx = edge.b.x - edge.a.x;
-        const dz = edge.b.z - edge.a.z;
-        const len = Math.hypot(dx, dz);
-        if (len < 0.2) continue;
-        let t = ((mp.x - edge.a.x) * dx + (mp.z - edge.a.z) * dz) / (len * len);
-        const margin = Math.min(0.28 / len, 0.35);
-        t = Math.max(margin, Math.min(1 - margin, t));
-        const proj = { x: edge.a.x + dx * t, z: edge.a.z + dz * t };
-        const dist = Math.hypot(mp.x - proj.x, mp.z - proj.z);
-        if (dist > 0.95) continue;
-        // Prefer shared walls for interior doors and exterior walls for entry doors
-        const bonus = preferExterior ? (edge.shared ? 0.18 : 0) : edge.shared ? 0 : 0.18;
-        const score = dist + bonus;
-        if (score < bestScore) {
-          bestScore = score;
-          bestPt = { x: Math.round(proj.x * 1000) / 1000, z: Math.round(proj.z * 1000) / 1000 };
+      if (outdoorOnlyEdges.length > 0) {
+        const outdoorHit = projectOntoEdges(mp, outdoorOnlyEdges, 0.95);
+        // Drop doors that belong strictly to an outdoor perimeter (far from indoor walls / closer to garden fence)
+        if (
+          outdoorHit &&
+          (!indoorHit || (indoorHit.rawDist > 0.25 && outdoorHit.rawDist + 0.15 < indoorHit.rawDist))
+        ) {
+          if (!excludedOutdoorDoors.some((p) => Math.hypot(p.x - outdoorHit.pt.x, p.z - outdoorHit.pt.z) < 0.45)) {
+            excludedOutdoorDoors.push(outdoorHit.pt);
+          }
+          continue;
         }
       }
 
-      if (bestPt && !snappedDoors.some((p) => Math.hypot(p.x - bestPt!.x, p.z - bestPt!.z) < 0.45)) {
-        snappedDoors.push(bestPt);
+      if (indoorHit && !snappedDoors.some((p) => Math.hypot(p.x - indoorHit.pt.x, p.z - indoorHit.pt.z) < 0.45)) {
+        snappedDoors.push(indoorHit.pt);
       }
     }
   }
@@ -691,7 +797,29 @@ export function stitchVisionFloorplan(
     }
   }
 
-  // Compute sourceCrop back in original uploaded image [0..1] coords for exact underlay alignment
+  const excludedOutdoor: ExcludedOutdoorZone[] = excludedMetricRooms
+    .map((r, i): ExcludedOutdoorZone | null => {
+      const area = Math.round(polygonArea(r.polygon) * 10) / 10;
+      if (area < 0.4 || area > 1000) return null;
+      const idx = i + 1;
+      const nameObj = buildRoomLabelName(r.kind, r.label, idx);
+      return {
+        name: r.label || nameObj["zh-Hans"],
+        kind: r.kind,
+        area,
+        room: {
+          id: `outdoor-${idx}`,
+          kind: r.kind,
+          area,
+          polygon: r.polygon,
+          importLabel: r.label || undefined,
+          name: nameObj,
+        },
+      };
+    })
+    .filter((entry): entry is ExcludedOutdoorZone => entry !== null);
+
+  // Compute sourceCrop back in original uploaded image [0..1] coords strictly for active rooms
   const trim = opts.trimBox ?? { x: 0, y: 0, w: 1, h: 1 };
   const sourceCrop: NormalizedCropBox = {
     x: trim.x + (minX / 1000) * trim.w,
@@ -714,6 +842,8 @@ export function stitchVisionFloorplan(
       sourceCrop,
       ...(detectedAreaM2 ? { detectedAreaM2 } : {}),
       ...(opts.model ? { model: opts.model } : {}),
+      ...(excludedOutdoor.length > 0 ? { excludedOutdoor } : {}),
+      ...(excludedOutdoorDoors.length > 0 ? { excludedOutdoorDoors } : {}),
     },
   });
 }
@@ -781,6 +911,7 @@ export async function recognizeFloorplanWithVision(
     explicitWidthMetres?: number;
     targetAreaM2?: number;
     timeoutMs?: number;
+    includeOutdoor?: boolean;
   },
 ): Promise<ImportedFloorplan | null> {
   const cfg = resolveFloorplanVisionConfig();
@@ -867,5 +998,6 @@ export async function recognizeFloorplanWithVision(
     format: opts.format,
     trimBox,
     model: cfg.model,
+    includeOutdoor: opts.includeOutdoor,
   });
 }

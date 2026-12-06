@@ -1,7 +1,7 @@
 import { pointInPolygon } from "./layout";
 import { boundsOf, splitTJunctions } from "./presets";
 import { sanitizeScaleProvenance } from "./takeoff/scale";
-import type { ImportedFloorplan, Pt, RecognitionMeta, Room, WallClue } from "./types";
+import type { ExcludedOutdoorZone, FloorplanZone, ImportedFloorplan, Pt, RecognitionMeta, Room, WallClue } from "./types";
 
 export const ROOM_KINDS = [
   "living",
@@ -42,6 +42,59 @@ const labels: Record<Room["kind"], [string, string, string, string]> = {
   other: ["Room", "房間", "部屋", "房间"],
 };
 
+export const OUTDOOR_LABEL_RE =
+  /(?:下沉)?庭院|私家花园|私家花園|花园|花園|院子|前院|后院|後院|草坪|室外露台|屋[顶頂]露台|大露台|外廊|架空[层層]|露天|[绿綠]化|公共走道|公[摊攤]|[电電]梯[厅廳]|[楼樓]梯[间間]外部|\bcourtyard\b|\bgarden\b|\byard\b|\bpatio\b|\blawn\b|\boutdoor\b|\bterrace\b|\brooftop\b|ルーフテラス|テラス/i;
+const INDOOR_BALCONY_RE = /阳台|陽台|\bbalcony\b|バルコニー/i;
+
+export function classifyRoomZone(input: {
+  kind?: Room["kind"] | string;
+  label?: string;
+  zone?: string;
+}): FloorplanZone {
+  const label = (input.label ?? "").replaceAll("_", " ").trim();
+  const kind = typeof input.kind === "string" ? input.kind.trim().toLowerCase() : "";
+  const zone = typeof input.zone === "string" ? input.zone.trim().toLowerCase() : "";
+
+  // 1. Explicit outdoor keywords in label always classify as outdoor
+  if (label && OUTDOOR_LABEL_RE.test(label)) return "outdoor";
+
+  // 2. Explicit outdoor kinds (courtyard / terrace) are always outdoor
+  if (kind === "courtyard" || kind === "terrace") return "outdoor";
+
+  // 3. Attached residential balconies (开敞阳台 / 景观阳台 / 生活阳台) stay indoor by default
+  if (kind === "balcony" || (label && INDOOR_BALCONY_RE.test(label))) return "indoor";
+
+  // 4. Honor explicit VLM outdoor tag for other exterior / public spaces
+  if (zone === "outdoor") return "outdoor";
+
+  return "indoor";
+}
+
+export function isOutdoorRoom(input: {
+  kind?: Room["kind"] | string;
+  label?: string;
+  zone?: string;
+}): boolean {
+  return classifyRoomZone(input) === "outdoor";
+}
+
+export function defaultRoomName(kind: Room["kind"], index1Based: number): Room["name"] {
+  const names = labels[kind];
+  return {
+    en: `${names[0]} ${index1Based}`,
+    "zh-Hans": `${names[3]} ${index1Based}`,
+    "zh-Hant": `${names[1]} ${index1Based}`,
+    ja: `${names[2]} ${index1Based}`,
+  };
+}
+
+export function buildRoomLabelName(kind: Room["kind"], label: string, index1Based: number): Room["name"] {
+  const cleaned = label.replace(/[\x00-\x1f\x7f]/g, " ").trim().slice(0, 55);
+  return cleaned
+    ? { en: cleaned, "zh-Hans": cleaned, "zh-Hant": cleaned, ja: cleaned }
+    : defaultRoomName(kind, index1Based);
+}
+
 export function roomKind(label: string): Room["kind"] {
   const norm = label.replaceAll("_", " ");
   if (/genkan|玄关|玄關|玄関|门厅|門廳|入户/i.test(norm)) return "genkan";
@@ -50,8 +103,8 @@ export function roomKind(label: string): Room["kind"] {
   if (/void|atrium|挑空|中庭|吹抜|吹き抜け/i.test(norm)) return "void";
   if (/garage|carport|车库|車庫|ガレージ|駐車/i.test(norm)) return "garage";
   if (/basement|cellar|地下|地庫|地窖/i.test(norm)) return "basement";
-  if (/courtyard|garden|yard|庭院|花园|花園|中庭|庭/i.test(norm)) return "courtyard";
-  if (/terrace|rooftop|屋顶露台|屋頂露台|テラス/i.test(norm)) return "terrace";
+  if (/courtyard|garden|yard|patio|lawn|庭院|花园|花園|院子|前院|后院|後院|草坪|绿化|綠化|中庭|庭/i.test(norm)) return "courtyard";
+  if (/terrace|rooftop|室外露台|屋顶露台|屋頂露台|大露台|露天|外廊|テラス/i.test(norm)) return "terrace";
   if (/laundry|utility|洗衣|家政|脱衣|ランドリー/i.test(norm)) return "laundry";
   if (/study|office|书房|書房|書斎|多功能/i.test(norm)) return "study";
   if (/living|客餐厅|客餐廳|客厅|客廳|起居|横厅|竖厅|リビング/i.test(norm)) return "living";
@@ -126,6 +179,74 @@ function sanitizeRecognitionMeta(value: unknown): RecognitionMeta | undefined {
   if (typeof raw.model === "string" && raw.model.trim()) {
     meta.model = raw.model.replace(/[\x00-\x1f\x7f]/g, " ").trim().slice(0, 80);
   }
+  if (Array.isArray(raw.excludedOutdoor) && raw.excludedOutdoor.length > 0) {
+    const cleaned: ExcludedOutdoorZone[] = [];
+    for (const entry of raw.excludedOutdoor.slice(0, 16)) {
+      if (!entry || typeof entry !== "object" || Array.isArray(entry)) continue;
+      const e = entry as Record<string, unknown>;
+      const rawRoom = e.room && typeof e.room === "object" && !Array.isArray(e.room)
+        ? (e.room as Record<string, unknown>)
+        : null;
+      if (!rawRoom || !Array.isArray(rawRoom.polygon) || rawRoom.polygon.length < 3 || rawRoom.polygon.length > 100) continue;
+      let polygon: Pt[];
+      try {
+        polygon = rawRoom.polygon.map(metricPoint);
+      } catch {
+        continue;
+      }
+      if (distance(polygon[0], polygon[polygon.length - 1]) < 0.001) polygon.pop();
+      const area = polygonArea(polygon);
+      if (polygon.length < 3 || area < 0.4 || area > 1000) continue;
+      let badPoly = false;
+      for (let j = 0; j < polygon.length && !badPoly; j++) {
+        const a = polygon[j], b = polygon[(j + 1) % polygon.length];
+        if (distance(a, b) < 0.005) { badPoly = true; break; }
+        for (let k = j + 2; k < polygon.length; k++) {
+          if (j === 0 && k === polygon.length - 1) continue;
+          if (intersects(a, b, polygon[k], polygon[(k + 1) % polygon.length])) { badPoly = true; break; }
+        }
+      }
+      if (badPoly) continue;
+      const kind = ROOM_KINDS.find((k) => k === rawRoom.kind) ?? ROOM_KINDS.find((k) => k === e.kind) ?? "courtyard";
+      const labelRaw =
+        typeof rawRoom.importLabel === "string"
+          ? rawRoom.importLabel
+          : typeof rawRoom.label === "string"
+            ? rawRoom.label
+            : typeof e.name === "string"
+              ? e.name
+              : "";
+      const label = labelRaw.replace(/[\x00-\x1f\x7f]/g, " ").trim().slice(0, 55);
+      const roundedArea = Math.round(area * 10) / 10;
+      const idx = cleaned.length + 1;
+      const room: Room = {
+        id: `outdoor-${idx}`,
+        kind,
+        area: roundedArea,
+        polygon,
+        importLabel: label || undefined,
+        name: buildRoomLabelName(kind, label, idx),
+      };
+      cleaned.push({
+        name: label || labels[kind][3],
+        kind,
+        area: roundedArea,
+        room,
+      });
+    }
+    if (cleaned.length > 0) meta.excludedOutdoor = cleaned;
+  }
+  if (Array.isArray(raw.excludedOutdoorDoors) && raw.excludedOutdoorDoors.length > 0) {
+    const cleanedDoors: Pt[] = [];
+    for (const d of raw.excludedOutdoorDoors.slice(0, 36)) {
+      try {
+        cleanedDoors.push(metricPoint(d));
+      } catch {
+        // skip invalid door point
+      }
+    }
+    if (cleanedDoors.length > 0) meta.excludedOutdoorDoors = cleanedDoors;
+  }
   return meta;
 }
 
@@ -193,4 +314,120 @@ export function validateImportedPlan(input: unknown): ImportedFloorplan {
     blurb: { en: "Imported floor plan", "zh-Hans": "导入户型", "zh-Hant": "匯入戶型", ja: "取り込んだ間取り" },
     source: format.toUpperCase(),
   };
+}
+
+/**
+ * Remap normalized [0..1] sourceCrop when a plan's metric bounds change (e.g. toggling outdoor zones
+ * or editing rooms) so the pixel-aligned original underlay stays locked in world coordinates with zero drift.
+ */
+export function remapSourceCropForBounds(
+  prevBounds: { minX: number; maxX: number; minZ: number; maxZ: number },
+  prevCrop: { x: number; y: number; w: number; h: number } | undefined,
+  nextBounds: { minX: number; maxX: number; minZ: number; maxZ: number },
+): { x: number; y: number; w: number; h: number } | undefined {
+  if (!prevCrop || prevCrop.w <= 0.05 || prevCrop.h <= 0.05) return prevCrop;
+  const prevW = Math.max(0.5, prevBounds.maxX - prevBounds.minX);
+  const prevH = Math.max(0.5, prevBounds.maxZ - prevBounds.minZ);
+  const imgW = prevW / prevCrop.w;
+  const imgH = prevH / prevCrop.h;
+  const imgX0 = prevBounds.minX - prevCrop.x * imgW;
+  const imgY0 = prevBounds.minZ - prevCrop.y * imgH;
+  const nextW = Math.max(0.5, nextBounds.maxX - nextBounds.minX);
+  const nextH = Math.max(0.5, nextBounds.maxZ - nextBounds.minZ);
+  return {
+    x: Math.max(0, Math.min(0.95, Math.round(((nextBounds.minX - imgX0) / imgW) * 10000) / 10000)),
+    y: Math.max(0, Math.min(0.95, Math.round(((nextBounds.minZ - imgY0) / imgH) * 10000) / 10000)),
+    w: Math.max(0.05, Math.min(1, Math.round((nextW / imgW) * 10000) / 10000)),
+    h: Math.max(0.05, Math.min(1, Math.round((nextH / imgH) * 10000) / 10000)),
+  };
+}
+
+function sameRoomFootprint(a: { polygon: Pt[]; area: number }, b: { polygon: Pt[]; area: number }): boolean {
+  if (Math.abs(a.area - b.area) > 0.25) return false;
+  const box = (pts: Pt[]) => ({
+    minX: Math.min(...pts.map((p) => p.x)),
+    maxX: Math.max(...pts.map((p) => p.x)),
+    minZ: Math.min(...pts.map((p) => p.z)),
+    maxZ: Math.max(...pts.map((p) => p.z)),
+  });
+  const ba = box(a.polygon), bb = box(b.polygon);
+  return (
+    Math.abs(ba.minX - bb.minX) < 0.06 &&
+    Math.abs(ba.maxX - bb.maxX) < 0.06 &&
+    Math.abs(ba.minZ - bb.minZ) < 0.06 &&
+    Math.abs(ba.maxZ - bb.maxZ) < 0.06
+  );
+}
+
+/**
+ * Toggle optional inclusion of auto-filtered outdoor zones (courtyards / gardens / terraces)
+ * while keeping sourceCrop locked to the exact same original-image world coordinates.
+ */
+export function applyIncludeOutdoor(
+  plan: ImportedFloorplan,
+  include: boolean,
+  savedOutdoor?: { zones: ExcludedOutdoorZone[]; doors?: Pt[] },
+): ImportedFloorplan {
+  const zones = savedOutdoor?.zones ?? plan.recognition?.excludedOutdoor ?? [];
+  const extraDoors = savedOutdoor?.doors ?? plan.recognition?.excludedOutdoorDoors ?? [];
+  if (!zones.length) return plan;
+
+  if (include) {
+    const existing = plan.rooms.map((r) => ({
+      kind: r.kind,
+      label: r.importLabel ?? "",
+      polygon: r.polygon,
+    }));
+    const toAdd = zones
+      .filter((z) => !plan.rooms.some((r) => sameRoomFootprint(r, z.room)))
+      .map((z) => ({
+        kind: z.room.kind,
+        label: z.room.importLabel ?? z.name,
+        polygon: z.room.polygon,
+      }));
+    if (!toAdd.length) return plan;
+    const nextRooms = [...existing, ...toAdd];
+    const nextBounds = boundsOf(nextRooms.map((r) => ({ polygon: r.polygon } as Room)));
+    const nextCrop = remapSourceCropForBounds(plan.bounds, plan.recognition?.sourceCrop, nextBounds);
+    return validateImportedPlan({
+      format: plan.format,
+      rooms: nextRooms,
+      doors: [...plan.doors.map((d) => ({ x: d.x, z: d.z })), ...extraDoors],
+      wallClues: plan.wallClues,
+      scaleProvenance: plan.scaleProvenance,
+      recognition: plan.recognition
+        ? {
+            ...plan.recognition,
+            sourceCrop: nextCrop,
+            excludedOutdoor: undefined,
+            excludedOutdoorDoors: undefined,
+          }
+        : undefined,
+    });
+  }
+
+  // Restore indoor-only plan by stripping previously restored outdoor zones
+  const remaining = plan.rooms.filter((r) => !zones.some((z) => sameRoomFootprint(r, z.room)));
+  if (!remaining.length || remaining.length === plan.rooms.length) return plan;
+  const nextBounds = boundsOf(remaining);
+  const nextCrop = remapSourceCropForBounds(plan.bounds, plan.recognition?.sourceCrop, nextBounds);
+  return validateImportedPlan({
+    format: plan.format,
+    rooms: remaining.map((r) => ({
+      kind: r.kind,
+      label: r.importLabel ?? "",
+      polygon: r.polygon,
+    })),
+    doors: plan.doors.map((d) => ({ x: d.x, z: d.z })),
+    wallClues: plan.wallClues,
+    scaleProvenance: plan.scaleProvenance,
+    recognition: plan.recognition
+      ? {
+          ...plan.recognition,
+          sourceCrop: nextCrop,
+          excludedOutdoor: zones,
+          ...(extraDoors.length > 0 ? { excludedOutdoorDoors: extraDoors } : {}),
+        }
+      : undefined,
+  });
 }

@@ -10,7 +10,7 @@ import {
   isRasterPlanFormat,
   normalizePlanFormatParam,
 } from "./imageFormats";
-import { validateImportedPlan } from "./importPlan";
+import { isOutdoorRoom, polygonArea, validateImportedPlan } from "./importPlan";
 import { planFromRaster } from "./rasterPlan";
 import type { ImportedFloorplan } from "./types";
 import { recognizeFloorplanWithVision, resolveFloorplanVisionConfig } from "./visionPlan";
@@ -21,7 +21,7 @@ export function scaleImportedPlanToArea(plan: ImportedFloorplan, targetAreaM2: n
   if (!Number.isFinite(targetAreaM2) || targetAreaM2 < 10 || targetAreaM2 > 1500) return plan;
   const totalArea = plan.rooms.reduce((sum, r) => sum + r.area, 0);
   const indoorArea = plan.rooms
-    .filter((r) => r.kind !== "courtyard" && r.kind !== "terrace")
+    .filter((r) => !isOutdoorRoom({ kind: r.kind, label: r.importLabel ?? r.name["zh-Hans"] }))
     .reduce((sum, r) => sum + r.area, 0);
   // Outdoor sunken courtyards / rooftop terraces are excluded from residential floor area (建筑面积/套内面积)
   const rawArea = indoorArea > 0.5 && indoorArea >= totalArea * 0.25 ? indoorArea : totalArea;
@@ -29,6 +29,33 @@ export function scaleImportedPlanToArea(plan: ImportedFloorplan, targetAreaM2: n
   const k = Math.max(0.15, Math.min(6, Math.sqrt(targetAreaM2 / rawArea)));
   if (Math.abs(k - 1) < 0.002) return plan;
   const scalePt = (p: { x: number; z: number }) => ({ x: p.x * k, z: p.z * k });
+  const scaledRecognition = plan.recognition
+    ? {
+        ...plan.recognition,
+        ...(plan.recognition.excludedOutdoor?.length
+          ? {
+              excludedOutdoor: plan.recognition.excludedOutdoor.map((z) => {
+                const scaledPoly = z.room.polygon.map(scalePt);
+                const scaledArea = Math.round(polygonArea(scaledPoly) * 10) / 10;
+                return {
+                  ...z,
+                  area: scaledArea,
+                  room: {
+                    ...z.room,
+                    area: scaledArea,
+                    polygon: scaledPoly,
+                  },
+                };
+              }),
+            }
+          : {}),
+        ...(plan.recognition.excludedOutdoorDoors?.length
+          ? {
+              excludedOutdoorDoors: plan.recognition.excludedOutdoorDoors.map(scalePt),
+            }
+          : {}),
+      }
+    : undefined;
   return validateImportedPlan({
     format: plan.format,
     rooms: plan.rooms.map((r) => ({
@@ -43,7 +70,7 @@ export function scaleImportedPlanToArea(plan: ImportedFloorplan, targetAreaM2: n
       reason: w.reason,
     })),
     ...(plan.scaleProvenance ? { scaleProvenance: plan.scaleProvenance } : {}),
-    ...(plan.recognition ? { recognition: plan.recognition } : {}),
+    ...(scaledRecognition ? { recognition: scaledRecognition } : {}),
   });
 }
 
@@ -62,6 +89,7 @@ export async function readUploadedPlan(
   rawFormat: string,
   widthMetres?: number,
   targetAreaM2?: number,
+  options?: { includeOutdoor?: boolean },
 ): Promise<ImportedFloorplan> {
   if (!bytes.length || bytes.length > MAX_PLAN_BYTES) throw new Error("Upload a file under 10 MB.");
   const format = normalizePlanFormatParam(rawFormat);
@@ -116,6 +144,7 @@ export async function readUploadedPlan(
         fallbackWidthMetres: effectiveWidth,
         explicitWidthMetres: widthMetres,
         targetAreaM2,
+        includeOutdoor: options?.includeOutdoor,
       });
       if (visionPlan && visionPlan.rooms.length >= 2) {
         return !widthMetres && targetAreaM2 ? scaleImportedPlanToArea(visionPlan, targetAreaM2) : visionPlan;
@@ -142,6 +171,7 @@ export async function readUploadedPlan(
       { pixels, rgb, width: info.width, height: info.height },
       effectiveWidth,
       detected,
+      { includeOutdoor: options?.includeOutdoor },
     );
     // If VLM returned 1 room and CV also found only 1 low-confidence room, prefer VLM's semantic result
     if (visionPlan && traced.rooms.length <= 1 && traced.recognition?.confidence === "low") {

@@ -3,7 +3,13 @@
 import { useEffect, useId, useMemo, useRef, useState, type MouseEvent, type PointerEvent, type ReactNode } from "react";
 import { DEFAULT_FINISHES, FLOORS, WALLPAPERS } from "@/lib/home/finishes";
 import { roomInterior, wallSegments } from "@/lib/home/geometry";
-import { distanceToEdge, ROOM_KINDS, validateImportedPlan } from "@/lib/home/importPlan";
+import {
+  applyIncludeOutdoor,
+  distanceToEdge,
+  remapSourceCropForBounds,
+  ROOM_KINDS,
+  validateImportedPlan,
+} from "@/lib/home/importPlan";
 import { pointInPolygon } from "@/lib/home/layout";
 import { computeDimensionChains, computeQuantities } from "@/lib/home/plan2d/dimensions";
 import {
@@ -53,6 +59,7 @@ import {
   type CatalogItem,
   type Design,
   type ElectricSettings,
+  type ExcludedOutdoorZone,
   type Finishes,
   type Floorplan,
   type ImportedFloorplan,
@@ -290,6 +297,19 @@ const copy = {
   engineCv: ["Enhanced CV", "智能圖形識別", "ローカル高精度認識", "本地增强识图"],
   engineCad: ["CAD Vector", "CAD 矢量", "CADベクター", "CAD 矢量"],
   detectedAreaBadge: ["Drawing ~%s m²", "圖面標註約 %s㎡", "図面表記 約%s㎡", "图面标注约 %s㎡"],
+  outdoorFilteredBanner: [
+    "Auto-filtered outdoor zone: %s — keeping indoor spaces only",
+    "已自動過濾戶外區：%s，僅保留純室內空間",
+    "屋外エリアを自動除外しました：%s（室内空間のみ保持）",
+    "已自动过滤户外区：%s，仅保留纯室内空间",
+  ],
+  outdoorIncludedBanner: [
+    "Outdoor zone included: %s (uncheck to restore indoor-only area & budget)",
+    "已臨時包含戶外區：%s（取消勾選可恢復純室內面積與預算）",
+    "屋外エリアを含めています：%s（チェックを外すと室内のみの面積・予算に戻ります）",
+    "已临时包含户外区：%s（取消勾选可恢复纯室内面积与预算）",
+  ],
+  includeOutdoor: ["Include outdoor", "包含戶外區", "屋外エリアを含める", "包含户外区"],
   lowConfidenceTip: [
     "Faint lines or wide openings detected — original underlay is active so you can quickly draw or align rooms in seconds.",
     "圖紙較淡或牆體缺口較大，已開啟半透明原圖疊底：可用「拖框加房間」或「拖邊對齊」快速修正。",
@@ -485,6 +505,8 @@ const ROOM_OVERLAY_FILL: Partial<Record<Room["kind"], string>> = {
   balcony: "#d1fae5",
   study: "#ede9fe",
   genkan: "#f3f4f6",
+  courtyard: "#bbf7d0",
+  terrace: "#d9f99d",
 };
 
 /** children：叠加在户型上的 SVG（坐标 = 户型米制坐标，y 轴即 z） */
@@ -944,6 +966,8 @@ export function FloorplanImport({
   const [edit2dMode, setEdit2dMode] = useState(false);
   const [showOverlay, setShowOverlay] = useState(true);
   const [overlayOpacity, setOverlayOpacity] = useState(0.45);
+  const [includeOutdoor, setIncludeOutdoor] = useState(false);
+  const [savedOutdoor, setSavedOutdoor] = useState<{ zones: ExcludedOutdoorZone[]; doors: Pt[] } | null>(null);
   const [drawRoomMode, setDrawRoomMode] = useState(false);
   const [drawRoomKind, setDrawRoomKind] = useState<Room["kind"]>("bedroom");
   const [dragEdgeMode, setDragEdgeMode] = useState(false);
@@ -1006,6 +1030,8 @@ export function FloorplanImport({
     setEdit2dMode(false);
     setShowOverlay(true);
     setOverlayOpacity(0.45);
+    setIncludeOutdoor(false);
+    setSavedOutdoor(null);
     setDrawRoomMode(false);
     setDragEdgeMode(false);
     setDrawDraft(null);
@@ -1207,6 +1233,15 @@ export function FloorplanImport({
       }
       if (!res.ok) throw new Error(body.error);
       setPlan(body);
+      setIncludeOutdoor(false);
+      setSavedOutdoor(
+        body.recognition?.excludedOutdoor?.length
+          ? {
+              zones: body.recognition.excludedOutdoor,
+              doors: body.recognition.excludedOutdoorDoors ?? [],
+            }
+          : null,
+      );
       setSourceImage(isRasterPlanFormat(detected) ? preparedPreviewUrl : "");
       setConfirmed(Boolean(onCreateNow));
     } catch (e) {
@@ -1322,6 +1357,15 @@ export function FloorplanImport({
         scaleProvenance: provenance ?? createProvenance(cal, activeSheet.sourceFormat, { sourceName: fileName, pageNumber: activeSheet.pageNumber }),
       });
       setPlan(normalized);
+      setIncludeOutdoor(false);
+      setSavedOutdoor(
+        normalized.recognition?.excludedOutdoor?.length
+          ? {
+              zones: normalized.recognition.excludedOutdoor,
+              doors: normalized.recognition.excludedOutdoorDoors ?? [],
+            }
+          : null,
+      );
       setSourceImage(activeSheet.dataUrl);
       setConfirmed(Boolean(onCreateNow));
     } catch (e) {
@@ -1351,6 +1395,8 @@ export function FloorplanImport({
         scaleProvenance: provenance ?? createProvenance(cal, activeSheet.sourceFormat, { sourceName: fileName, pageNumber: activeSheet.pageNumber }),
       });
       setPlan(built);
+      setIncludeOutdoor(false);
+      setSavedOutdoor(null);
       setSourceImage(activeSheet.dataUrl);
       setConfirmed(false);
       setError("");
@@ -1440,7 +1486,7 @@ export function FloorplanImport({
   ): boolean {
     if (!plan) return false;
     try {
-      const validated = validateImportedPlan({
+      const prelim = validateImportedPlan({
         format: plan.format,
         rooms: nextRooms,
         doors: nextDoors ?? plan.doors.map((d) => ({ x: d.x, z: d.z })),
@@ -1448,6 +1494,11 @@ export function FloorplanImport({
         scaleProvenance: plan.scaleProvenance,
         recognition: plan.recognition,
       });
+      const nextCrop = remapSourceCropForBounds(plan.bounds, plan.recognition?.sourceCrop, prelim.bounds);
+      const validated =
+        prelim.recognition && nextCrop
+          ? { ...prelim, recognition: { ...prelim.recognition, sourceCrop: nextCrop } }
+          : prelim;
       setPlan(validated);
       setError("");
       setConfirmed(Boolean(onCreateNow));
@@ -1458,6 +1509,36 @@ export function FloorplanImport({
       return false;
     }
   }
+
+  function toggleIncludeOutdoor(next: boolean) {
+    if (!plan || !savedOutdoor?.zones.length) return;
+    try {
+      const updated = applyIncludeOutdoor(plan, next, savedOutdoor);
+      setPlan(updated);
+      setIncludeOutdoor(next);
+      setError("");
+      setConfirmed(Boolean(onCreateNow));
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e);
+      setError(/overlap/i.test(msg) ? t("overlapHint") : msg);
+    }
+  }
+
+  const excludedOutdoorZones = savedOutdoor?.zones ?? plan?.recognition?.excludedOutdoor ?? [];
+  const outdoorSummary = useMemo(() => {
+    if (!excludedOutdoorZones.length) return "";
+    const sep = lang === "en" ? ", " : "、";
+    return excludedOutdoorZones
+      .map((z) => {
+        const zoneName = z.room.name[lang] || z.name;
+        const areaText =
+          units === "metric" && lang !== "en"
+            ? `${Math.round(z.area * 10) / 10}㎡`
+            : fmtArea(z.area, units);
+        return lang === "en" ? `${zoneName} (${areaText})` : `${zoneName}（${areaText}）`;
+      })
+      .join(sep);
+  }, [excludedOutdoorZones, lang, units]);
 
   function handleCanvasPointerDown(event: PointerEvent<SVGSVGElement>) {
     if (!plan || busy) return;
@@ -2111,6 +2192,19 @@ export function FloorplanImport({
               </div>
             </div>
 
+            {excludedOutdoorZones.length > 0 && (
+              <div
+                className={`pi-outdoor-filter-banner${includeOutdoor ? " included" : ""}`}
+                role="status"
+                data-testid="plan-outdoor-filter-banner"
+              >
+                <span className="pi-outdoor-filter-dot" aria-hidden="true" />
+                <span>
+                  {t(includeOutdoor ? "outdoorIncludedBanner" : "outdoorFilteredBanner").replace("%s", outdoorSummary)}
+                </span>
+              </div>
+            )}
+
             {plan.recognition?.confidence === "low" && (
               <div className="pi-low-conf-banner" role="status" data-testid="plan-low-confidence-tip">
                 <span>{t("lowConfidenceTip")}</span>
@@ -2149,6 +2243,17 @@ export function FloorplanImport({
                 <input type="checkbox" checked={showDims} onChange={(e) => setShowDims(e.target.checked)} />
                 <span>{t("showDims")}</span>
               </label>
+              {excludedOutdoorZones.length > 0 && !edit2dMode && (
+                <label className={`pi-toggle-pill${includeOutdoor ? " on" : ""}`}>
+                  <input
+                    type="checkbox"
+                    checked={includeOutdoor}
+                    data-testid="plan-include-outdoor-toggle"
+                    onChange={(e) => toggleIncludeOutdoor(e.target.checked)}
+                  />
+                  <span>{t("includeOutdoor")}</span>
+                </label>
+              )}
               {!edit2dMode && (
                 <>
                   <label className={`pi-toggle-pill${drawRoomMode ? " on" : ""}`}>
