@@ -1014,7 +1014,7 @@ export function toManualImportedFloorplan(
     name: fp.name,
     blurb: fp.blurb,
     market: fp.market,
-    source: fp.source || "Kujiale-style Free Wall Editor",
+    source: fp.source || "Free Wall Editor",
     rooms,
     doors: fp.doors.map((d) => ({ ...d, x: r3(d.x), z: r3(d.z) })),
     bounds: boundsOf(rooms),
