@@ -7,6 +7,7 @@ import { tr } from "../electric/labels";
 import type { ElecPoint } from "../electric/fixtures";
 import type { P3 } from "../electric/routing";
 import { along, doorsOf, wallAt, type WallIndex } from "../electric/walls";
+import { MEP_WALL_BOX_SPECS, isBoxContainedInSolidSpan } from "./wallSpans";
 import type { LowVoltageRoute } from "../electric/wireless";
 import type { LevelsSettings } from "../levels/types";
 import type { Floorplan, I18n } from "../types";
@@ -102,6 +103,7 @@ export function enforceStrongWeakWallClearance(
         const cand = d.s + sign * offset;
         if (cand < lo || cand > hi) continue;
         if (doors.some((dr) => Math.abs(dr.s - cand) < 0.55)) continue;
+        if (!isBoxContainedInSolidSpan(fp, wall, cand, d.h, MEP_WALL_BOX_SPECS.plate86.widthM, MEP_WALL_BOX_SPECS.plate86.heightM, MEP_WALL_BOX_SPECS.plate86.minMarginM).valid) continue;
         const gap = Math.min(...powers.map((p) => Math.abs(p.s! - cand)));
         if (gap >= minClearanceM && offset < bestDistFromOrig) {
           bestS = cand;

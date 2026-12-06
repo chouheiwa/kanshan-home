@@ -18,6 +18,7 @@ import { tr } from "../electric/labels";
 import { DEFAULT_CEILING_H, defaultWifiTopology } from "../electric/settings";
 import { along, dist, doorsOf, project, toSegment, wallAt, wallIndex, type Wall, type WallIndex } from "../electric/walls";
 import { resolveMepOrigins } from "./origins";
+import { MEP_WALL_BOX_SPECS, isBoxContainedInSolidSpan } from "./wallSpans";
 import type {
   CatalogItem,
   ElectricSettings,
@@ -794,7 +795,17 @@ function resolveWeakCurrentBox(
     const netWall = netRoom ? wallAt(idx, netRoom.id, origins.network.wallIndex) : undefined;
     if (netRoom && netWall) {
       const s = Math.max(0.18, Math.min(netWall.len - 0.18, origins.network.s ?? project(netWall, origins.network).s));
-      if (!isInsideDoorOrWindow(fp, idx, netRoom, netWall, s)) {
+      const boxFits = isBoxContainedInSolidSpan(
+        fp,
+        netWall,
+        s,
+        WIFI_WEAK_BOX_Y,
+        MEP_WALL_BOX_SPECS.network.widthM,
+        MEP_WALL_BOX_SPECS.network.heightM,
+        MEP_WALL_BOX_SPECS.network.minMarginM,
+        true,
+      ).valid;
+      if (boxFits && !isInsideDoorOrWindow(fp, idx, netRoom, netWall, s)) {
         return buildBox(netRoom, netWall, s);
       }
       // Shift cleanly along the same room's walls near the entry door / marked point to escape doorway/window

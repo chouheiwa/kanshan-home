@@ -4,9 +4,10 @@ import type { CabinetSettings } from "../cabinet/types";
 import { roomInterior } from "../geometry";
 import { footprint, pointInPolygon } from "../layout";
 import { tr } from "../electric/labels";
-import { along, dist, doorsOf, wallIndex, type WallIndex } from "../electric/walls";
+import { along, dist, doorsOf, wallAt, wallIndex, type WallIndex } from "../electric/walls";
 import { findMarket } from "../markets";
 import { resolveMepOrigins } from "../mep/origins";
+import { MEP_WALL_BOX_SPECS, isBoxContainedInSolidSpan } from "../mep/wallSpans";
 import type { CatalogItem, Floorplan, I18n, Placement, Pt, Room, UtilityPoint } from "../types";
 import {
   HEATING_PATTERNS,
@@ -509,28 +510,54 @@ export function heatingPlan(input: {
   if (manualUfh && origins.ufhManifold) {
     manifoldLoc = {
       roomId: origins.ufhManifold.roomId,
-      at: { x: r2(origins.ufhManifold.x), z: r2(origins.ufhManifold.z) },
+      at: { x: r3(origins.ufhManifold.x), z: r3(origins.ufhManifold.z) },
       wallIndex: origins.ufhManifold.wallIndex,
       inferred: false,
       reason: origins.ufhManifold.reason,
     };
   } else if (manualSupply && origins.supply) {
-    manifoldLoc = {
-      roomId: origins.supply.roomId,
-      at: { x: r2(origins.supply.x), z: r2(origins.supply.z) },
-      wallIndex: origins.supply.wallIndex,
-      inferred: false,
-      reason: tr(
-        "Placed beside the marked main water supply for short boiler/heat-pump headers.",
-        "靠近已标注的主进水口，缩短锅炉/热泵主干管距离。",
-        "靠近已標註嘅主入水口，縮短鍋爐／熱泵主幹管距離。",
-        "指定された給水元栓の近くに配置し、熱源ヘッダーを最短化しています。",
-      ),
-    };
+    // Only reuse manualSupply position for the wider UFH manifold cabinet if its host solid span fits the manifold width
+    const supWall = wallAt(idx, origins.supply.roomId, origins.supply.wallIndex);
+    const ufhSpec = MEP_WALL_BOX_SPECS.ufh_manifold;
+    const fitsAtSupply =
+      supWall &&
+      origins.supply.s !== undefined &&
+      isBoxContainedInSolidSpan(
+        fp,
+        supWall,
+        origins.supply.s,
+        ufhSpec.defaultY,
+        ufhSpec.widthM,
+        ufhSpec.heightM,
+        ufhSpec.minMarginM,
+        true,
+      ).valid;
+    if (fitsAtSupply) {
+      manifoldLoc = {
+        roomId: origins.supply.roomId,
+        at: { x: r3(origins.supply.x), z: r3(origins.supply.z) },
+        wallIndex: origins.supply.wallIndex,
+        inferred: false,
+        reason: tr(
+          "Placed beside the marked main water supply for short boiler/heat-pump headers.",
+          "靠近已标注的主进水口，缩短锅炉/热泵主干管距离。",
+          "靠近已標註嘅主入水口，縮短鍋爐／熱泵主幹管距離。",
+          "指定された給水元栓の近くに配置し、熱源ヘッダーを最短化しています。",
+        ),
+      };
+    } else if (origins.ufhManifold) {
+      manifoldLoc = {
+        roomId: origins.ufhManifold.roomId,
+        at: { x: r3(origins.ufhManifold.x), z: r3(origins.ufhManifold.z) },
+        wallIndex: origins.ufhManifold.wallIndex,
+        inferred: origins.ufhManifold.inferred,
+        reason: origins.ufhManifold.reason,
+      };
+    }
   } else if (origins.ufhManifold) {
     manifoldLoc = {
       roomId: origins.ufhManifold.roomId,
-      at: { x: r2(origins.ufhManifold.x), z: r2(origins.ufhManifold.z) },
+      at: { x: r3(origins.ufhManifold.x), z: r3(origins.ufhManifold.z) },
       wallIndex: origins.ufhManifold.wallIndex,
       inferred: origins.ufhManifold.inferred,
       reason: origins.ufhManifold.reason,

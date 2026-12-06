@@ -8,6 +8,7 @@ import { tr, type CircuitClass, type DeviceKind } from "./labels";
 import type { ManualPointKind } from "./manualTypes";
 import type { ResolvedElectric } from "./settings";
 import { along, dist, doorsOf, project, toSegment, wallAt, wallIndex, type DoorOnWall, type Wall, type WallIndex } from "./walls";
+import { MEP_WALL_BOX_SPECS, isBoxContainedInSolidSpan } from "../mep/wallSpans";
 
 export const CEILING_FIXTURE_DROP_M = 0.16; // 吸顶灯/筒灯/排气扇/吸顶AP 安装高度低于天花顶板 160mm，严格位于顶面线管下方
 
@@ -114,6 +115,7 @@ export function electricPoints(
   s: ResolvedElectric,
   idx: WallIndex = wallIndex(fp),
   petHome?: PetHomeSettings,
+  reservedWallBoxes: Array<{ roomId: string; wallIndex?: number; s?: number; h: number; widthM: number; heightM: number }> = [],
 ) {
   const H = s.ceilingH;
   const rooms = fp.rooms.filter((r) => r.id !== s.shelterRoomId);
@@ -127,6 +129,18 @@ export function electricPoints(
 
   // ---------- 不能放点的地方 ----------
   for (const r of rooms) for (const d of doors.get(r.id)!) blockers.push({ wall: d.wall, s0: d.s - 0.55, s1: d.s + 0.55, bottom: 0, top: 2.35 });
+  for (const rb of reservedWallBoxes) {
+    if (rb.wallIndex === undefined || rb.s === undefined) continue;
+    const rw = wallAt(idx, rb.roomId, rb.wallIndex);
+    if (!rw) continue;
+    blockers.push({
+      wall: rw,
+      s0: rb.s - rb.widthM / 2 - 0.08,
+      s1: rb.s + rb.widthM / 2 + 0.08,
+      bottom: Math.max(0, rb.h - rb.heightM / 2 - 0.06),
+      top: rb.h + rb.heightM / 2 + 0.06,
+    });
+  }
   const windows = new Map<string, { wall: Wall; s0: number; s1: number }>();
   for (const r of rooms) {
     const win = windowFor(r, fp);
@@ -158,9 +172,31 @@ export function electricPoints(
     return !!sh && dist(p, sh.door) > 0.6 * sh.reach;
   };
 
-  function free(w: Wall, at: number, h: number, ignoreShower = false) {
-    if (at < 0.15 || at > w.len - 0.15) return false;
-    if (blockers.some((b) => b.wall === w && at >= b.s0 && at <= b.s1 && h >= b.bottom && h <= b.top)) return false;
+  function deviceEnvelope(device: DeviceKind): { widthM: number; heightM: number; marginM: number } {
+    if (device === "water_heater") {
+      const spec = s.waterHeater === "storage" ? MEP_WALL_BOX_SPECS.water_heater_storage : MEP_WALL_BOX_SPECS.water_heater_instant;
+      return { widthM: spec.widthM, heightM: spec.heightM, marginM: spec.minMarginM };
+    }
+    if (device === "gas_valve") {
+      return { widthM: MEP_WALL_BOX_SPECS.gas_heater.widthM, heightM: MEP_WALL_BOX_SPECS.gas_heater.heightM, marginM: MEP_WALL_BOX_SPECS.gas_heater.minMarginM };
+    }
+    if (device === "tv") {
+      return { widthM: MEP_WALL_BOX_SPECS.dual_media.widthM, heightM: MEP_WALL_BOX_SPECS.dual_media.heightM, marginM: MEP_WALL_BOX_SPECS.dual_media.minMarginM };
+    }
+    return { widthM: MEP_WALL_BOX_SPECS.plate86.widthM, heightM: MEP_WALL_BOX_SPECS.plate86.heightM, marginM: MEP_WALL_BOX_SPECS.plate86.minMarginM };
+  }
+
+  function free(
+    w: Wall,
+    at: number,
+    h: number,
+    ignoreShower = false,
+    env: { widthM: number; heightM: number; marginM: number } = { widthM: 0.096, heightM: 0.104, marginM: 0.05 },
+  ) {
+    const halfW = env.widthM / 2;
+    if (at < Math.max(0.15, halfW + env.marginM) || at > w.len - Math.max(0.15, halfW + env.marginM)) return false;
+    if (!isBoxContainedInSolidSpan(fp, w, at, h, env.widthM, env.heightM, env.marginM).valid) return false;
+    if (blockers.some((b) => b.wall === w && at + halfW >= b.s0 && at - halfW <= b.s1 && h >= b.bottom && h <= b.top)) return false;
     if (!ignoreShower && h < 1.8 && inShower(w.roomId, along(w, at))) return false;
     return !points.some((q) => q.mount === "wall" && q.roomId === w.roomId && q.wall === w.index && Math.abs(q.s! - at) < 0.2 && Math.abs(q.h - h) < 0.3);
   }
@@ -168,11 +204,12 @@ export function electricPoints(
   // alt：首选高度放不下时的备选高度（例如床靠窗时，床头插座降到窗台以下）
   type Want = { device: DeviceKind; cls: CircuitClass; wall: Wall; s: number; h: number; alt?: number[]; loadW: number; reason: I18n; forUid?: string; maxShift?: number; ignoreShower?: boolean; quiet?: boolean };
   function place(o: Want): ElecPoint | null {
+    const env = deviceEnvelope(o.device);
     const steps = Math.round((o.maxShift ?? 1.2) / 0.05);
     for (const h of [o.h, ...(o.alt ?? [])]) for (let k = 0; k <= steps; k++) {
       for (const sign of k === 0 ? [0] : [1, -1]) {
         const at = o.s + sign * k * 0.05;
-        if (!free(o.wall, at, h, o.ignoreShower)) continue;
+        if (!free(o.wall, at, h, o.ignoreShower, env)) continue;
         const pt: ElecPoint = {
           id: `e${++seq}`, device: o.device, cls: o.cls, roomId: o.wall.roomId,
           roomName: roomById.get(o.wall.roomId)?.name,
@@ -307,8 +344,21 @@ export function electricPoints(
     place({ device: "hood", cls: "kitchen", wall: counter, s: hobS, h: 2.1, loadW: 200, reason: R.hood, maxShift: 0.4 });
     place({ device: "flue_valve", cls: "kitchen", wall: counter, s: Math.min(counter.len - 0.25, hobS + 0.3), h: Math.min(r3(H - 0.15), 2.35), loadW: 0, reason: R.flueValve, maxShift: 0.6, quiet: true });
     if (s.waterHeater === "gas") {
-      const extWall = [...wallsOf(r.id)].sort((a, b) => b.exterior - a.exterior || b.len - a.len)[0] ?? counter;
-      place({ device: "gas_valve", cls: "kitchen", wall: extWall, s: Math.max(0.35, Math.min(extWall.len - 0.35, extWall.len * 0.25)), h: 1.45, loadW: 100, reason: R.gasHeater, maxShift: 0.8, quiet: true });
+      const gasWalls = [...wallsOf(r.id)].sort((a, b) => b.exterior - a.exterior || b.len - a.len);
+      for (const gw of gasWalls) {
+        const placedGas = place({
+          device: "gas_valve",
+          cls: "kitchen",
+          wall: gw,
+          s: Math.max(0.35, Math.min(gw.len - 0.35, gw.len * 0.25)),
+          h: 1.45,
+          loadW: 100,
+          reason: R.gasHeater,
+          maxShift: Math.max(0.8, gw.len),
+          quiet: true,
+        });
+        if (placedGas) break;
+      }
     }
     if (s.kitchen.includes("hob")) place({ device: "hob", cls: "hob", wall: counter, s: hobS, h: 0.5, loadW: 4000, reason: R.hob, maxShift: 0.4 });
     if (s.kitchen.includes("oven")) place({ device: "oven", cls: "oven", wall: counter, s: hobS + 0.6, h: 0.5, loadW: 2500, reason: R.oven, maxShift: 0.4 });
@@ -350,8 +400,27 @@ export function electricPoints(
     }
     if (s.waterHeater === "storage" || s.waterHeater === "instant") {
       const target = sh?.door ?? roomInterior(r.polygon);
-      const wall = [...walls].sort((a, b) => dist(along(b, b.len / 2), target) - dist(along(a, a.len / 2), target))[0];
-      if (wall) place({ device: "water_heater", cls: "water_heater", wall, s: wall.len / 2, h: s.waterHeater === "storage" ? 1.9 : 1.8, loadW: s.waterHeater === "storage" ? 2500 : 4500, reason: s.waterHeater === "storage" ? R.storage : R.instant, maxShift: 0.8, ignoreShower: true });
+      const rankedWalls = [...walls].sort((a, b) => dist(along(b, b.len / 2), target) - dist(along(a, a.len / 2), target));
+      const whReason = s.waterHeater === "storage" ? R.storage : R.instant;
+      const whH = s.waterHeater === "storage" ? 1.9 : 1.8;
+      const whLoad = s.waterHeater === "storage" ? 2500 : 4500;
+      let whPlaced: ElecPoint | null = null;
+      for (const wall of rankedWalls) {
+        whPlaced = place({
+          device: "water_heater",
+          cls: "water_heater",
+          wall,
+          s: wall.len / 2,
+          h: whH,
+          loadW: whLoad,
+          reason: whReason,
+          maxShift: Math.max(0.8, wall.len),
+          ignoreShower: true,
+          quiet: true,
+        });
+        if (whPlaced) break;
+      }
+      if (!whPlaced) skipped.push({ device: "water_heater", roomId: r.id, reason: whReason });
     }
   }
 

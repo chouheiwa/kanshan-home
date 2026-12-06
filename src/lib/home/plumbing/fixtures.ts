@@ -8,6 +8,7 @@ import type { CatalogItem, Floorplan, I18n, Placement, Pt } from "../types";
 import { tr } from "../electric/labels";
 import type { ResolvedElectric } from "../electric/settings";
 import { along, dist, doorsOf, project, toSegment, wallIndex, type Wall, type WallIndex } from "../electric/walls";
+import { MEP_WALL_BOX_SPECS, findBestWallSpot, type MepWallBoxSpec } from "../mep/wallSpans";
 import type { PlumbKind, PlumbSystem } from "./labels";
 
 export type PlumbingFixtureContext = {
@@ -106,12 +107,38 @@ export function plumbingFixtures(
     return null;
   };
 
-  const wallPt = (kind: PlumbKind, wall: Wall, atS: number, h: number, systems: PlumbSystem[], reason: I18n, drainDiameterMm?: 50 | 110): PlumbFixture => {
-    const clamped = Math.max(0.2, Math.min(wall.len - 0.2, atS));
-    const p = along(wall, clamped);
+  const plumbSpecFor = (kind: PlumbKind): MepWallBoxSpec => {
+    if (kind === "water_heater") {
+      return s.waterHeater === "storage" ? MEP_WALL_BOX_SPECS.water_heater_storage : MEP_WALL_BOX_SPECS.water_heater_instant;
+    }
+    if (kind === "gas_heater") return MEP_WALL_BOX_SPECS.gas_heater;
+    return MEP_WALL_BOX_SPECS.plumb_valve;
+  };
+
+  const wallPt = (
+    kind: PlumbKind,
+    wall: Wall,
+    atS: number,
+    h: number,
+    systems: PlumbSystem[],
+    reason: I18n,
+    drainDiameterMm?: 50 | 110,
+    fallbackWalls?: Wall[],
+  ): PlumbFixture => {
+    const spec = plumbSpecFor(kind);
+    const roomWalls = fallbackWalls?.length ? fallbackWalls : wallsOf(wall.roomId);
+    const candidates = [wall, ...roomWalls.filter((w) => w !== wall)];
+    const spot = findBestWallSpot(fp, candidates, spec, {
+      y: h,
+      preferredWall: wall,
+      preferredS: atS,
+    });
+    const hostWall = spot?.wall ?? wall;
+    const clamped = spot ? spot.s : Math.max(0.2, Math.min(wall.len - 0.2, atS));
+    const p = along(hostWall, clamped);
     const fx: PlumbFixture = {
-      id: `w${++seq}`, kind, roomId: wall.roomId, at: { x: r3(p.x), z: r3(p.z) }, h, mount: "wall",
-      wall: wall.index, s: r3(clamped), systems, reason,
+      id: `w${++seq}`, kind, roomId: hostWall.roomId, at: { x: r3(p.x), z: r3(p.z) }, h, mount: "wall",
+      wall: hostWall.index, s: r3(clamped), systems, reason,
       ...(drainDiameterMm ? { drainDiameterMm } : {}),
     };
     out.push(fx);
@@ -184,12 +211,13 @@ export function plumbingFixtures(
       placedShower?.wall ??
       [...candidates].sort((a, b) => dist(along(b, b.len / 2), doorAt) - dist(along(a, a.len / 2), doorAt))[0];
     const showerS = placedShower?.s ?? showerWall.len / 2;
-    wallPt("shower", showerWall, showerS, 1.1, hasHot ? ["cold", "hot"] : ["cold"], R.shower);
+    const showerFx = wallPt("shower", showerWall, showerS, 1.1, hasHot ? ["cold", "hot"] : ["cold"], R.shower, undefined, candidates);
+    const actualShowerWall = walls.find((w) => w.index === showerFx.wall) ?? showerWall;
     const inside = roomInterior(r.polygon);
-    const shPos = along(showerWall, showerS);
+    const shPos = along(actualShowerWall, showerFx.s ?? showerS);
     const drainAt = placedShower
       ? { x: placedShower.p.x, z: placedShower.p.z }
-      : { x: shPos.x + showerWall.n.x * 0.35, z: shPos.z + showerWall.n.z * 0.35 };
+      : { x: shPos.x + actualShowerWall.n.x * 0.35, z: shPos.z + actualShowerWall.n.z * 0.35 };
     floorPt("floor_drain", r.id, pointInPolygon(drainAt, r.polygon) ? drainAt : inside, ["drain"], R.showerDrain, 50);
 
     // 3. 马桶：优先锚定实际摆放的马桶，否则选第三面墙或洗手盆同墙另一侧
@@ -200,11 +228,12 @@ export function plumbingFixtures(
       (thirdWall === basinWall
         ? (basinS < thirdWall.len / 2 ? Math.min(thirdWall.len - 0.35, basinS + 0.75) : Math.max(0.35, basinS - 0.75))
         : thirdWall.len / 2);
-    wallPt("toilet", thirdWall, toiletS, 0.25, ["cold", "drain"], R.toilet, 110);
+    wallPt("toilet", thirdWall, toiletS, 0.25, ["cold", "drain"], R.toilet, 110, candidates);
 
-    // 4. 热水器：电热水器放卫生间离门最远墙高位；燃气热水器严禁放卫生间（GB 55009）
+    // 4. 热水器：电热水器放卫生间离门最远实墙高位（避开窗户与墙角）；燃气热水器严禁放卫生间（GB 55009）
     if (hasHot && s.waterHeater !== "gas") {
-      wallPt("water_heater", showerWall, Math.max(0.3, showerWall.len - 0.35), s.waterHeater === "storage" ? 1.9 : 1.75, ["cold", "hot"], R.heater);
+      const whWalls = [...walls].sort((a, b) => dist(along(b, b.len / 2), doorAt) - dist(along(a, a.len / 2), doorAt));
+      wallPt("water_heater", whWalls[0], whWalls[0].len / 2, s.waterHeater === "storage" ? 1.9 : 1.75, ["cold", "hot"], R.heater, undefined, whWalls);
     }
   }
 
