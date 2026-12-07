@@ -1815,19 +1815,26 @@ export function buildMepInspectorSpec(opts: {
   // 3. Underfloor Heating loop or Copper Manifold isolated
   if (highlightedRunId && heating?.enabled) {
     if (highlightedRunId === "UFH-MANIFOLD" || highlightedRunId === "UFH-ALL") {
+      const mH = Math.round((heating.manifold?.h ?? 0.37) * 1000);
+      const enc = heating.manifold?.enclosureKind;
+      const inKitchenCab = enc === "kitchen_base" || enc === "kitchen_counter" || enc === "kitchen_cabinet_zone";
+      const encZh = inKitchenCab ? `厨房橱柜地柜内暗装 (H=${mH}mm)` : `设备柜检修暗箱 (H=${mH}mm)`;
+      const encEn = inKitchenCab ? `Concealed in Kitchen Base Cabinet (H=${mH}mm)` : `Concealed Utility Box (H=${mH}mm)`;
       return {
         id: "UFH-MANIFOLD",
         kind: "heating",
-        title: zh ? "全屋回字地暖 · 铜质分集水器" : "Whole-Home Spiral UFH · Brass Manifold",
+        title: zh ? "全屋回字地暖 · 铜质分集水器（橱柜暗装）" : "Whole-Home Spiral UFH · Concealed Brass Manifold",
         badge: zh ? "回字地暖盘管" : "Spiral UFH",
         color: "#EA580C",
         specLine: zh
-          ? `PE-RT Ø20mm 双回字盘管 · 间距 ${heating.spacingMm}mm · 供水 ${heating.supplyTempC}°C · 含银灰反射膜底垫`
-          : `PE-RT Ø20mm Bifilar Spiral · ${heating.spacingMm}mm pitch · ${heating.supplyTempC}°C · Reflective Foil`,
+          ? `${encZh} · PE-RT Ø20mm 双回字盘管 · 间距 ${heating.spacingMm}mm · 供水 ${heating.supplyTempC}°C`
+          : `${encEn} · PE-RT Ø20mm Bifilar Spiral · ${heating.spacingMm}mm pitch · ${heating.supplyTempC}°C`,
         lengthM: heating.totals.pipeLengthM,
         areaM2: heating.totals.heatedAreaM2,
         loopCount: heating.totals.loopCount,
-        focusPos: heating.manifold ? { x: heating.manifold.at.x, y: 0.45, z: heating.manifold.at.z } : undefined,
+        focusPos: heating.manifold
+          ? { x: heating.manifold.at.x, y: heating.manifold.h ?? 0.37, z: heating.manifold.at.z }
+          : undefined,
         rulerTargets: [],
       };
     }

@@ -80,6 +80,13 @@ export type HeatingIssue = {
   loopId?: string;
 };
 
+export type UfhManifoldEnclosureKind =
+  | "kitchen_base"
+  | "kitchen_counter"
+  | "kitchen_cabinet_zone"
+  | "utility_cabinet"
+  | "recessed_box";
+
 export type HeatingPlan = {
   enabled: boolean;
   recommendedForMarket: boolean;
@@ -92,10 +99,16 @@ export type HeatingPlan = {
   manifold?: {
     roomId: string;
     at: Pt;
+    /** Center height above floor in meters (default 0.37m, concealed inside 820mm kitchen base cabinet) */
+    h?: number;
     wallIndex?: number;
     wallNormal?: Pt;
     barDir?: Pt;
     barLenM?: number;
+    /** How the manifold is concealed (inside kitchen base cabinet, kitchen counter, cabinet zone, or utility box) */
+    enclosureKind?: UfhManifoldEnclosureKind;
+    /** ID of the enclosing custom kitchen_base / utility cabinet when matched */
+    enclosedInCabinetId?: string;
     ports: number;
     inferred?: boolean;
     reason: I18n;

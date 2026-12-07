@@ -25,6 +25,7 @@ import {
   type HeatingPlan,
   type HeatingSettings,
   type HeatingSystem,
+  type UfhManifoldEnclosureKind,
 } from "./types";
 
 const r1 = (n: number) => Math.round(n * 10) / 10;
@@ -1559,22 +1560,54 @@ export function heatingPlan(input: {
 
   const idx = wallIndex(fp);
   const roomById = new Map(fp.rooms.map((r) => [r.id, r]));
-  const origins = resolveMepOrigins(fp, utilityPoints, undefined, { shelterRoomId });
+  const origins = resolveMepOrigins(fp, utilityPoints, undefined, {
+    shelterRoomId,
+    cabinets,
+    placements,
+    lookup,
+  });
   const manualSupply = utilityPoints?.find((p) => p.kind === "supply");
   const manualUfh = utilityPoints?.find((p) => p.kind === "ufh_manifold");
 
-  let manifoldLoc: { roomId: string; at: Pt; wallIndex?: number; inferred: boolean; reason: I18n } | undefined;
+  let manifoldLoc:
+    | {
+        roomId: string;
+        at: Pt;
+        h: number;
+        wallIndex?: number;
+        enclosureKind?: UfhManifoldEnclosureKind;
+        enclosedInCabinetId?: string;
+        inferred: boolean;
+        reason: I18n;
+      }
+    | undefined;
+  const ufhSpec = MEP_WALL_BOX_SPECS.ufh_manifold;
   if (manualUfh && origins.ufhManifold) {
     manifoldLoc = {
       roomId: origins.ufhManifold.roomId,
       at: { x: r3(origins.ufhManifold.x), z: r3(origins.ufhManifold.z) },
+      h: origins.ufhManifold.h,
       wallIndex: origins.ufhManifold.wallIndex,
+      enclosureKind: origins.ufhManifold.enclosureKind,
+      enclosedInCabinetId: origins.ufhManifold.enclosedInCabinetId,
       inferred: false,
+      reason: origins.ufhManifold.reason,
+    };
+  } else if (origins.ufhManifold) {
+    // Always prioritize cabinet-concealed UFH manifold (kitchen_base / kitchen_counter / kitchen_cabinet_zone / utility_cabinet)
+    // over a raw wall-mounted main water supply valve so the manifold is NEVER stranded naked on an opposite aisle wall!
+    manifoldLoc = {
+      roomId: origins.ufhManifold.roomId,
+      at: { x: r3(origins.ufhManifold.x), z: r3(origins.ufhManifold.z) },
+      h: origins.ufhManifold.h,
+      wallIndex: origins.ufhManifold.wallIndex,
+      enclosureKind: origins.ufhManifold.enclosureKind,
+      enclosedInCabinetId: origins.ufhManifold.enclosedInCabinetId,
+      inferred: origins.ufhManifold.inferred,
       reason: origins.ufhManifold.reason,
     };
   } else if (manualSupply && origins.supply) {
     const supWall = wallAt(idx, origins.supply.roomId, origins.supply.wallIndex);
-    const ufhSpec = MEP_WALL_BOX_SPECS.ufh_manifold;
     const fitsAtSupply =
       supWall &&
       origins.supply.s !== undefined &&
@@ -1586,13 +1619,15 @@ export function heatingPlan(input: {
         ufhSpec.widthM,
         ufhSpec.heightM,
         ufhSpec.minMarginM,
-        true,
+        ufhSpec.avoidWindowsAtAllHeights,
       ).valid;
     if (fitsAtSupply) {
       manifoldLoc = {
         roomId: origins.supply.roomId,
         at: { x: r3(origins.supply.x), z: r3(origins.supply.z) },
+        h: ufhSpec.defaultY,
         wallIndex: origins.supply.wallIndex,
+        enclosureKind: "recessed_box",
         inferred: false,
         reason: tr(
           "Placed beside the marked main water supply for short boiler/heat-pump headers.",
@@ -1601,23 +1636,7 @@ export function heatingPlan(input: {
           "指定された給水元栓の近くに配置し、熱源ヘッダーを最短化しています。",
         ),
       };
-    } else if (origins.ufhManifold) {
-      manifoldLoc = {
-        roomId: origins.ufhManifold.roomId,
-        at: { x: r3(origins.ufhManifold.x), z: r3(origins.ufhManifold.z) },
-        wallIndex: origins.ufhManifold.wallIndex,
-        inferred: origins.ufhManifold.inferred,
-        reason: origins.ufhManifold.reason,
-      };
     }
-  } else if (origins.ufhManifold) {
-    manifoldLoc = {
-      roomId: origins.ufhManifold.roomId,
-      at: { x: r3(origins.ufhManifold.x), z: r3(origins.ufhManifold.z) },
-      wallIndex: origins.ufhManifold.wallIndex,
-      inferred: origins.ufhManifold.inferred,
-      reason: origins.ufhManifold.reason,
-    };
   }
 
   // Resolve manifold host wall & exact 3D-aligned coordinate frame
@@ -1635,7 +1654,15 @@ export function heatingPlan(input: {
       // Matches Three.js rotY = Math.atan2(n.x, n.z) local +X axis = (cos(rotY), -sin(rotY)) = (n.z, -n.x)
       manifoldBarDir = { x: manifoldNormal.z, z: -manifoldNormal.x };
       const sOnWall = project(manifoldWall, manifoldLoc.at).s;
-      const safeW = maxSafeBoxWidthAt(fp, manifoldWall, sOnWall, 0.48, 0.34, 0.04, true);
+      const safeW = maxSafeBoxWidthAt(
+        fp,
+        manifoldWall,
+        sOnWall,
+        manifoldLoc.h,
+        ufhSpec.heightM,
+        0.04,
+        ufhSpec.avoidWindowsAtAllHeights,
+      );
       if (safeW !== null && safeW > 0.28) manifoldMaxSafeW = safeW;
     }
   }
@@ -2045,14 +2072,14 @@ export function heatingPlan(input: {
     const maxFanDepth = Math.max(0.25, mRoomDepth - 0.2);
 
     cwRanks.forEach((rank, idxInGroup) => {
-      const dS = Math.min(maxFanDepth, 0.12 + idxInGroup * 2 * TRUNK_GRID_M);
-      const dR = Math.min(maxFanDepth, 0.12 + (idxInGroup * 2 + 1) * TRUNK_GRID_M);
+      const dS = Math.min(maxFanDepth, 0.16 + idxInGroup * 2 * TRUNK_GRID_M);
+      const dR = Math.min(maxFanDepth, 0.16 + (idxInGroup * 2 + 1) * TRUNK_GRID_M);
       pipeStepDepth.set(`${rank}|S`, dS);
       pipeStepDepth.set(`${rank}|R`, dR);
     });
     [...ccwRanks].reverse().forEach((rank, idxInGroup) => {
-      const dR = Math.min(maxFanDepth, 0.12 + idxInGroup * 2 * TRUNK_GRID_M);
-      const dS = Math.min(maxFanDepth, 0.12 + (idxInGroup * 2 + 1) * TRUNK_GRID_M);
+      const dR = Math.min(maxFanDepth, 0.16 + idxInGroup * 2 * TRUNK_GRID_M);
+      const dS = Math.min(maxFanDepth, 0.16 + (idxInGroup * 2 + 1) * TRUNK_GRID_M);
       pipeStepDepth.set(`${rank}|R`, dR);
       pipeStepDepth.set(`${rank}|S`, dS);
     });
@@ -2064,14 +2091,14 @@ export function heatingPlan(input: {
     loopOrder.forEach((loopIdx, rank) => {
       const xLocal = loopCount === 1 ? 0 : portSpanM / 2 - (portSpanM * rank) / (loopCount - 1);
       const halfPair = Math.min(0.011, loopCount > 1 ? (portSpanM / (loopCount - 1)) * 0.24 : 0.011);
-      const wallDropOff = 0.042; // Exact match to CopperUfhManifold3D header bar local Z = 0.042m
-      const dS = pipeStepDepth.get(`${rank}|S`) ?? 0.15;
-      const dR = pipeStepDepth.get(`${rank}|R`) ?? 0.20;
+      const wallDropOff = 0.095; // Exact match to CopperUfhManifold header bar local Z = 0.095m (in front of 60mm wall half-thickness, strictly inside 600mm cabinet cavity!)
+      const dS = pipeStepDepth.get(`${rank}|S`) ?? 0.18;
+      const dR = pipeStepDepth.get(`${rank}|R`) ?? 0.23;
       // Snap floor landing normal coordinate cleanly onto the 50mm world grid!
       const landNormS = snap50(baseNormalCoord + manifoldNormal.x * dS + manifoldNormal.z * dS) - baseNormalCoord;
       const landNormR = snap50(baseNormalCoord + manifoldNormal.x * dR + manifoldNormal.z * dR) - baseNormalCoord;
-      const effDS = Math.max(0.09, Math.min(maxFanDepth, Math.abs(landNormS)));
-      const effDR = Math.max(0.09, Math.min(maxFanDepth, Math.abs(landNormR)));
+      const effDS = Math.max(0.14, Math.min(maxFanDepth, Math.abs(landNormS)));
+      const effDR = Math.max(0.14, Math.min(maxFanDepth, Math.abs(landNormR)));
 
       const supplyAt: Pt = {
         x: r3(manifoldLoc!.at.x + manifoldNormal.x * wallDropOff + manifoldBarDir.x * (xLocal + halfPair)),
@@ -2282,7 +2309,9 @@ export function heatingPlan(input: {
       const room = roomById.get(roomId);
       if (!room) continue;
       const highwayBoxes = roomHighwayKeepOuts.get(roomId) ?? [];
-      const furnKeepOuts = roomKeepOuts(room, fp, idx, placements, lookup, cabinets);
+      // Inside the manifold room (kitchen), floor heating trunks at y = 0.032m run cleanly underneath
+      // the 100mm kitchen base cabinet toe-kick, so don't penalize the host cabinet footprint!
+      const furnKeepOuts = roomId === manifoldLoc.roomId ? [] : roomKeepOuts(room, fp, idx, placements, lookup, cabinets);
       // Mark every coil box inside this room as high-cost obstacle so trunks NEVER cross coils
       const coilBoxes: KeepOutBox[] = draftLoops
         .filter((dl) => dl.room.id === roomId && dl.path.length >= 2)
@@ -2587,10 +2616,13 @@ export function heatingPlan(input: {
     ? {
         roomId: manifoldLoc.roomId,
         at: manifoldLoc.at,
+        h: manifoldLoc.h,
         ...(manifoldLoc.wallIndex !== undefined ? { wallIndex: manifoldLoc.wallIndex } : {}),
         wallNormal: manifoldNormal,
         barDir: manifoldBarDir,
         barLenM,
+        ...(manifoldLoc.enclosureKind ? { enclosureKind: manifoldLoc.enclosureKind } : {}),
+        ...(manifoldLoc.enclosedInCabinetId ? { enclosedInCabinetId: manifoldLoc.enclosedInCabinetId } : {}),
         ports: loops.length,
         inferred: manifoldLoc.inferred,
         reason: manifoldLoc.reason,

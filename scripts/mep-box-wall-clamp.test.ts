@@ -225,7 +225,7 @@ test("1. All built-in floorplans (presets, estate library, multi-story villas): 
       }
     }
 
-    // UFH Manifold
+    // UFH Manifold (concealed inside kitchen base cabinet at y=0.37m, h=0.26m -> strictly below window sill)
     if (heat.manifold) {
       assertBoxStrictlyInSolidSpan(
         `${t.name} UFH_MANIFOLD`,
@@ -233,11 +233,11 @@ test("1. All built-in floorplans (presets, estate library, multi-story villas): 
         heat.manifold.roomId,
         heat.manifold.wallIndex,
         heat.manifold.at,
-        MEP_WALL_BOX_SPECS.ufh_manifold.defaultY,
+        heat.manifold.h ?? MEP_WALL_BOX_SPECS.ufh_manifold.defaultY,
         MEP_WALL_BOX_SPECS.ufh_manifold.widthM,
         MEP_WALL_BOX_SPECS.ufh_manifold.heightM,
         MEP_WALL_BOX_SPECS.ufh_manifold.minMarginM,
-        true,
+        MEP_WALL_BOX_SPECS.ufh_manifold.avoidWindowsAtAllHeights,
       );
       // UFH supply/return trunks connect to the manifold
       for (const loop of heat.loops) {

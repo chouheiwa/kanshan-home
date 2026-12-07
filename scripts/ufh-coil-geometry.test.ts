@@ -5,6 +5,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { CATALOG, findItem } from "../src/lib/home/catalog";
+import { suggestCabinetsForFloorplan } from "../src/lib/home/cabinet/presets";
 import { wallIndex } from "../src/lib/home/electric/walls";
 import { ESTATE_FLOORPLANS } from "../src/lib/home/estateLibrary";
 import {
@@ -527,5 +528,84 @@ test("6. Item #189 Preset Trunk-vs-Coil Planar Separation: 0 trunks plow across 
         }
       }
     }
+  }
+});
+
+test("7. Item #189 UFH Manifold Concealed Inside Kitchen Base Cabinet (350–500mm height, strictly inside cabinet width & depth, never exposed in living/bedroom)", () => {
+  for (const fp of PRESETS) {
+    const cabs = suggestCabinetsForFloorplan(fp, 2.6);
+    const kb = cabs.items.find((c) => c.kind === "kitchen_base" && c.worldPos);
+    assert.ok(kb?.worldPos, `preset:${fp.id} has generated kitchen_base cabinet`);
+
+    // Test both WITH custom cabinets (Tier 1: strictly inside kitchen_base) AND WITHOUT cabinets (Tier 3: pre-aligned kitchen cabinet zone)
+    const planWithCab = heatingPlan({
+      fp,
+      market: "CN",
+      settings: { enabled: true, system: "hydronic", pattern: "spiral", spacingMm: 180, dryZonesOnly: true },
+      cabinets: cabs,
+    });
+    const m = planWithCab.manifold;
+    assert.ok(m, `preset:${fp.id}: manifold exists`);
+    assert.equal(m.roomId, kb.roomId, `preset:${fp.id}: manifold placed inside kitchen room`);
+    assert.equal(m.enclosureKind, "kitchen_base", `preset:${fp.id}: manifold tagged as kitchen_base enclosure`);
+    assert.equal(m.enclosedInCabinetId, kb.id, `preset:${fp.id}: manifold linked to kitchen_base cabinet ${kb.id}`);
+
+    // Elevation strictly inside 350–500mm cabinet cavity (above 100mm toe-kick & below countertop/window sill)
+    const mh = m.h ?? 0;
+    assert.ok(mh >= 0.35 && mh <= 0.5, `preset:${fp.id}: manifold height ${mh}m in [0.35, 0.50]m`);
+
+    // Horizontal position strictly inside the kitchen_base cabinet's lateral span & flush with cabinet back wall
+    const rad = (kb.worldPos.rot * Math.PI) / 180;
+    const inX = Math.sin(rad);
+    const inZ = Math.cos(rad);
+    const rightX = Math.cos(rad);
+    const rightZ = -Math.sin(rad);
+    const relX = m.at.x - kb.worldPos.x;
+    const relZ = m.at.z - kb.worldPos.z;
+    const lateralOff = Math.abs(relX * rightX + relZ * rightZ);
+    const depthOff = relX * inX + relZ * inZ; // back wall sits around -(depth/2 + wallHalfT)
+    assert.ok(
+      lateralOff <= kb.widthMm / 2000 - 0.12,
+      `preset:${fp.id}: manifold lateral offset ${lateralOff.toFixed(3)}m exceeds cabinet half-width ${(kb.widthMm / 2000).toFixed(3)}m`,
+    );
+    assert.ok(
+      depthOff <= -kb.depthMm / 2000 + 0.12 && depthOff >= -kb.depthMm / 2000 - 0.18,
+      `preset:${fp.id}: manifold sits on cabinet rear wall (depthOff=${depthOff.toFixed(3)}m)`,
+    );
+
+    // Every loop trunk still maintains 0 solid-wall crossings & 0 coil crossings when routed from inside kitchen_base!
+    const idx = wallIndex(fp);
+    const allWalls = [...idx.byRoom.values()].flat();
+    for (const lp of planWithCab.loops) {
+      assert.ok(lp.manifoldPort, `preset:${fp.id}/${lp.id}: manifoldPort present`);
+      for (const seg of [...lp.supplySegments, ...lp.returnSegments]) {
+        for (const w of allWalls) {
+          const hit = properSegIntersect(seg.a, seg.b, w.a, w.b);
+          if (!hit) continue;
+          const insideDoor = fp.doors.some((d) => Math.hypot(d.x - hit.x, d.z - hit.z) <= 0.48);
+          assert.ok(insideDoor, `preset:${fp.id}/${lp.id}: solid-wall crossing from cabinet manifold at (${hit.x.toFixed(2)},${hit.z.toFixed(2)})`);
+        }
+        for (const other of planWithCab.loops) {
+          for (const cseg of other.segments) {
+            assert.equal(
+              properSegIntersect(seg.a, seg.b, cseg.a, cseg.b),
+              null,
+              `preset:${fp.id}/${lp.id}: trunk from cabinet manifold crosses coil ${other.id}`,
+            );
+          }
+        }
+      }
+    }
+
+    // Without cabinets placed yet: still stays in kitchen cabinet zone (NEVER naked in living/bedroom or balcony!)
+    const planNoCab = heatingPlan({
+      fp,
+      market: "CN",
+      settings: { enabled: true, system: "hydronic", pattern: "spiral", spacingMm: 180, dryZonesOnly: true },
+    });
+    assert.ok(planNoCab.manifold, `preset:${fp.id} (no cabinets): manifold exists`);
+    const hostRoom = fp.rooms.find((r) => r.id === planNoCab.manifold!.roomId);
+    assert.equal(hostRoom?.kind, "kitchen", `preset:${fp.id} (no cabinets): manifold stays in kitchen cabinet zone (got ${hostRoom?.kind})`);
+    assert.equal(planNoCab.manifold.enclosureKind, "kitchen_cabinet_zone");
   }
 });

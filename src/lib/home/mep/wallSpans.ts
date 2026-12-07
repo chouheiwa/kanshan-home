@@ -61,12 +61,12 @@ export const MEP_WALL_BOX_SPECS = {
     avoidWindowsAtAllHeights: true,
   },
   ufh_manifold: {
-    widthM: 0.62, // X-Ray copper manifold 0.42–0.72m (capped to host span if tighter)
-    heightM: 0.34,
-    defaultY: 0.48,
+    widthM: 0.62, // X-Ray copper manifold 0.42–0.62m (capped to host span if tighter)
+    heightM: 0.26, // Compact cabinet-concealed height (y ∈ [0.24, 0.50m]: strictly inside 820mm kitchen base cabinet & below 0.55m window sill)
+    defaultY: 0.37,
     preferredMarginM: 0.12,
     minMarginM: 0.08,
-    avoidWindowsAtAllHeights: true,
+    avoidWindowsAtAllHeights: false, // Concealed inside kitchen base cabinet strictly below window sill (0.50m < 0.55m)
   },
   supply: {
     widthM: 0.38, // Covers JP Header Box 0.38m & standard main shutoff valve

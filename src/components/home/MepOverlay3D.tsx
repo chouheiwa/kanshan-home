@@ -1481,6 +1481,7 @@ const CopperUfhManifold = memo(function CopperUfhManifold({
   isHighlighted,
   maxWidthM,
   barLenOverrideM,
+  inKitchenCabinet,
   onOver,
   onOut,
   onClick,
@@ -1495,6 +1496,7 @@ const CopperUfhManifold = memo(function CopperUfhManifold({
   isHighlighted: boolean;
   maxWidthM?: number;
   barLenOverrideM?: number;
+  inKitchenCabinet?: boolean;
   onOver: () => void;
   onOut: () => void;
   onClick: () => void;
@@ -1529,9 +1531,9 @@ const CopperUfhManifold = memo(function CopperUfhManifold({
         onClick();
       }}
     >
-      {/* Recessed wall manifold cabinet backplate */}
-      <mesh position={[0, 0, -0.025]}>
-        <boxGeometry args={[boxW, 0.34, 0.06]} />
+      {/* Recessed manifold inspection backbox flush against cabinet rear wall (local Z = +0.06m wall face) */}
+      <mesh position={[0, 0, 0.036]}>
+        <boxGeometry args={[boxW, 0.26, 0.056]} />
         <meshStandardMaterial
           color={isHighlighted ? "#431407" : "#1E293B"}
           roughness={0.42}
@@ -1540,98 +1542,116 @@ const CopperUfhManifold = memo(function CopperUfhManifold({
           opacity={boxOpacity}
         />
       </mesh>
-      <mesh position={[0, 0, 0.008]}>
-        <boxGeometry args={[boxW - 0.04, 0.29, 0.01]} />
+      <mesh position={[0, 0, 0.066]}>
+        <boxGeometry args={[boxW - 0.036, 0.22, 0.008]} />
         <meshStandardMaterial color="#F1F5F9" roughness={0.6} transparent={transparent} opacity={boxOpacity} />
       </mesh>
 
-      {/* Upper Burnished Brass Supply Header Bar (黄铜供水集管) */}
-      <mesh position={[0, 0.075, 0.042]} rotation={[0, 0, Math.PI / 2]}>
-        <cylinderGeometry args={[0.02, 0.02, barLen, 16]} />
+      {/* Upper Burnished Brass Supply Header Bar (黄铜供水主管 at local Z = 0.095m inside kitchen base cabinet cavity) */}
+      <mesh position={[0, 0.055, 0.095]} rotation={[0, 0, Math.PI / 2]}>
+        <cylinderGeometry args={[0.018, 0.018, barLen, 16]} />
         <meshStandardMaterial
           color="#D97706"
           emissive="#EA580C"
-          emissiveIntensity={isHighlighted ? 0.55 : 0.18}
+          emissiveIntensity={isHighlighted ? 0.55 : 0.22}
           metalness={0.86}
           roughness={0.22}
           transparent={transparent}
           opacity={boxOpacity}
         />
       </mesh>
-      {/* Lower Burnished Brass Return Header Bar (黄铜回水集管) */}
-      <mesh position={[0, -0.055, 0.042]} rotation={[0, 0, Math.PI / 2]}>
-        <cylinderGeometry args={[0.02, 0.02, barLen, 16]} />
+      {/* Lower Burnished Brass Return Header Bar (黄铜回水主管) */}
+      <mesh position={[0, -0.052, 0.095]} rotation={[0, 0, Math.PI / 2]}>
+        <cylinderGeometry args={[0.018, 0.018, barLen, 16]} />
         <meshStandardMaterial
           color="#CA8A04"
           emissive="#D97706"
-          emissiveIntensity={isHighlighted ? 0.45 : 0.14}
+          emissiveIntensity={isHighlighted ? 0.45 : 0.16}
           metalness={0.86}
           roughness={0.24}
           transparent={transparent}
           opacity={boxOpacity}
         />
       </mesh>
-      {/* Twin side brass mounting brackets & main ball shutoff valves */}
+      {/* Twin side galvanized mounting brackets, manual air-bleed valve, pressure gauge & drain cock */}
       {[-1, 1].map((side) => (
         <group key={`br-${side}`}>
-          <mesh position={[side * (barLen / 2 - 0.015), 0.01, 0.026]}>
-            <boxGeometry args={[0.018, 0.2, 0.032]} />
+          <mesh position={[side * (barLen / 2 - 0.015), 0.002, 0.078]}>
+            <boxGeometry args={[0.016, 0.17, 0.03]} />
             <meshStandardMaterial color="#94A3B8" metalness={0.8} roughness={0.28} transparent={transparent} opacity={boxOpacity} />
           </mesh>
-          {/* End pressure gauge / auto air-bleed valve */}
-          <mesh position={[side * (barLen / 2 + 0.016), 0.075, 0.042]}>
-            <cylinderGeometry args={[0.015, 0.015, 0.036, 12]} />
+          {/* End manual air-bleed valve (手动排气阀) / main shutoff union */}
+          <mesh position={[side * (barLen / 2 + 0.016), 0.075, 0.095]}>
+            <cylinderGeometry args={[0.013, 0.015, 0.038, 12]} />
             <meshStandardMaterial color="#F59E0B" metalness={0.85} roughness={0.24} transparent={transparent} opacity={boxOpacity} />
+          </mesh>
+          {/* Lower end brass drain cock (排污阀) / return end cap */}
+          <mesh position={[side * (barLen / 2 + 0.016), -0.068, 0.095]}>
+            <cylinderGeometry args={[0.011, 0.013, 0.028, 10]} />
+            <meshStandardMaterial color="#B45309" metalness={0.82} roughness={0.26} transparent={transparent} opacity={boxOpacity} />
           </mesh>
         </group>
       ))}
+      {/* Front-facing pressure gauge dial (压力表) on left supply header end */}
+      <mesh position={[-(barLen / 2 + 0.016), 0.055, 0.114]} rotation={[Math.PI / 2, 0, 0]}>
+        <cylinderGeometry args={[0.016, 0.016, 0.01, 14]} />
+        <meshStandardMaterial color="#F8FAFC" roughness={0.25} metalness={0.2} transparent={transparent} opacity={boxOpacity} />
+      </mesh>
       {/* Individual Red Supply Flow-Meter Valve Heads + Blue Return Actuator Valve Heads + Brass Compression Unions */}
-      {/* Exact port X coordinates match layout.ts manifoldPortByLoop (+barDir for rank 0 -> -barDir for rank N-1) */}
+      {/* Exact port X & Z (=0.095m) match layout.ts manifoldPortByLoop (+barDir for rank 0 -> -barDir for rank N-1) */}
       {Array.from({ length: nPorts }).map((_, i) => {
         const span = Math.max(0.14, barLen - 0.09);
         const x = nPorts === 1 ? 0 : span / 2 - (span * i) / (nPorts - 1);
         const halfPair = Math.min(0.011, nPorts > 1 ? (span / (nPorts - 1)) * 0.24 : 0.011);
         return (
           <group key={`port-${i}`}>
-            {/* Red thermal supply flow-meter valve knob (上排红阀头) */}
-            <mesh position={[x + halfPair, 0.112, 0.042]}>
-              <cylinderGeometry args={[0.012, 0.014, 0.032, 10]} />
+            {/* Red thermal supply flow-meter regulating valve knob (上排红流量计调节阀) */}
+            <mesh position={[x + halfPair, 0.09, 0.095]}>
+              <cylinderGeometry args={[0.011, 0.013, 0.03, 10]} />
               <meshStandardMaterial color="#EF4444" emissive="#EF4444" emissiveIntensity={0.35} roughness={0.3} transparent={transparent} opacity={boxOpacity} />
             </mesh>
             {/* Brass compression union nut under upper supply header (connects to live continuous supply riser) */}
-            <mesh position={[x + halfPair, 0.048, 0.042]}>
-              <cylinderGeometry args={[0.013, 0.013, 0.024, 10]} />
+            <mesh position={[x + halfPair, 0.032, 0.095]}>
+              <cylinderGeometry args={[0.012, 0.012, 0.022, 10]} />
               <meshStandardMaterial color="#D97706" metalness={0.85} roughness={0.25} transparent={transparent} opacity={boxOpacity} />
             </mesh>
-            {/* Blue thermal return actuator valve knob (下排蓝阀头) */}
-            <mesh position={[x - halfPair, -0.02, 0.042]}>
-              <cylinderGeometry args={[0.012, 0.014, 0.03, 10]} />
+            {/* Blue thermal return actuator valve knob (下排蓝温控调节阀) */}
+            <mesh position={[x - halfPair, -0.02, 0.095]}>
+              <cylinderGeometry args={[0.011, 0.013, 0.028, 10]} />
               <meshStandardMaterial color="#0284C7" emissive="#0EA5E9" emissiveIntensity={0.35} roughness={0.3} transparent={transparent} opacity={boxOpacity} />
             </mesh>
             {/* Brass compression union nut under lower return header (connects to live continuous return riser) */}
-            <mesh position={[x - halfPair, -0.082, 0.042]}>
-              <cylinderGeometry args={[0.013, 0.013, 0.024, 10]} />
+            <mesh position={[x - halfPair, -0.075, 0.095]}>
+              <cylinderGeometry args={[0.012, 0.012, 0.022, 10]} />
               <meshStandardMaterial color="#CA8A04" metalness={0.85} roughness={0.25} transparent={transparent} opacity={boxOpacity} />
             </mesh>
           </group>
         );
       })}
       <EquipmentPlaque
-        text={zh ? `铜质分集水器 · ${ports}路 ${heatedAreaM2}㎡` : `Brass Manifold · ${ports} Loops ${heatedAreaM2}㎡`}
+        text={
+          inKitchenCabinet
+            ? zh
+              ? `橱柜地柜内 · 铜质分集水器 (${ports}路)`
+              : `In Kitchen Cabinet · Brass Manifold (${ports}L)`
+            : zh
+              ? `暗装铜质分集水器 · ${ports}路 ${heatedAreaM2}㎡`
+              : `Concealed Brass Manifold · ${ports} Loops`
+        }
         bg="#9A3412"
         fg="#FFF7ED"
-        position={[0, 0.28, 0.03]}
-        width={0.58}
-        height={0.12}
+        position={[0, 0.32, 0.1]}
+        width={0.62}
+        height={0.115}
         opacity={boxOpacity}
       />
       <EquipmentPlaque
-        text={zh ? `盘管总长 ${pipeLengthM}m · PE-RT Ø20` : `Total Coil ${pipeLengthM}m · PE-RT Ø20`}
+        text={zh ? `盘管总长 ${pipeLengthM}m · PE-RT Ø20 · 离地${Math.round(pos[1] * 1000)}mm` : `Total ${pipeLengthM}m · PE-RT Ø20 · H=${Math.round(pos[1] * 1000)}mm`}
         bg="rgba(15, 23, 42, 0.92)"
         fg="#FDBA74"
-        position={[0, 0.19, 0.03]}
-        width={0.48}
-        height={0.095}
+        position={[0, 0.23, 0.1]}
+        width={0.56}
+        height={0.092}
         opacity={boxOpacity}
       />
     </group>
@@ -2129,12 +2149,13 @@ export const MepOverlay3D = memo(function MepOverlay3D({
     }
 
     // 5. Underfloor Heating (UFH) — JGJ 142 continuous planar bifilar double-spiral loops at unified y = 0.032m
-    //    with smooth 90° vertical riser bends directly into the 3D brass manifold ports & distinct supply (warm red-orange)
-    //    vs return (golden amber-orange) counter-flow coloring!
+    //    with smooth 90° vertical riser bends directly into the 3D brass manifold ports (concealed inside kitchen base cabinet)
+    //    & distinct supply (warm red-orange) vs return (golden amber-orange) counter-flow coloring!
     if (visibleSystems.heating && heating?.enabled && heating.loops.length) {
       const UFH_Y = 0.032;
-      const MANIFOLD_SUPPLY_Y = 0.525; // Connects cleanly inside upper brass supply compression union (0.48 + 0.048)
-      const MANIFOLD_RETURN_Y = 0.398; // Connects cleanly inside lower brass return compression union (0.48 - 0.082)
+      const manifoldCenterY = heating.manifold?.h ?? 0.37;
+      const MANIFOLD_SUPPLY_Y = manifoldCenterY + 0.032; // Connects cleanly inside upper brass supply compression union
+      const MANIFOLD_RETURN_Y = manifoldCenterY - 0.075; // Connects cleanly inside lower brass return compression union
       for (const loop of heating.loops) {
         const isLoopHl = highlightedRunId === loop.id || highlightedRunId === "UFH-MANIFOLD" || highlightedRunId === "UFH-ALL";
         const splitIdx = Math.max(
@@ -2459,13 +2480,14 @@ export const MepOverlay3D = memo(function MepOverlay3D({
     const blueMats: THREE.Matrix4[] = [];
     if (!visibleSystems.heating || !heating?.enabled || !heating.loops.length) return { redMats, blueMats };
     const UFH_Y = 0.032;
+    const manifoldCenterY = heating.manifold?.h ?? 0.37;
     const SLEEVE_R = 0.0142; // Ø28.4mm corrugated sleeve wrapping cleanly around Ø20mm PE-RT pipe
     for (const loop of heating.loops) {
       if (loop.manifoldPort) {
         const s = loop.manifoldPort.supplyAt;
         const r = loop.manifoldPort.returnAt;
-        const mSup = segmentMatrix({ x: s.x, y: 0.11, z: s.z }, { x: s.x, y: 0.48, z: s.z }, SLEEVE_R);
-        const mRet = segmentMatrix({ x: r.x, y: 0.11, z: r.z }, { x: r.x, y: 0.36, z: r.z }, SLEEVE_R);
+        const mSup = segmentMatrix({ x: s.x, y: 0.09, z: s.z }, { x: s.x, y: manifoldCenterY + 0.012, z: s.z }, SLEEVE_R);
+        const mRet = segmentMatrix({ x: r.x, y: 0.09, z: r.z }, { x: r.x, y: manifoldCenterY - 0.092, z: r.z }, SLEEVE_R);
         if (mSup) redMats.push(mSup);
         if (mRet) blueMats.push(mRet);
       }
@@ -2716,7 +2738,15 @@ export const MepOverlay3D = memo(function MepOverlay3D({
   const ufhMount = useMemo(
     () =>
       heating?.manifold
-        ? resolveWallMount(floorplan, heating.manifold.roomId, heating.manifold.wallIndex, heating.manifold.at, 0.48, 0.34, true)
+        ? resolveWallMount(
+            floorplan,
+            heating.manifold.roomId,
+            heating.manifold.wallIndex,
+            heating.manifold.at,
+            heating.manifold.h ?? 0.37,
+            0.26,
+            false,
+          )
         : { rotY: 0 },
     [floorplan, heating?.manifold],
   );
@@ -3212,23 +3242,31 @@ export const MepOverlay3D = memo(function MepOverlay3D({
         {/* 3D Copper/Brass UFH Distribution Manifold (上下双排黄铜集管 + 红/蓝温控阀头) */}
         {visibleSystems.heating && heating?.enabled && heating.manifold && (() => {
           const isManifoldHl = highlightedRunId === "UFH-MANIFOLD" || highlightedRunId === "UFH-ALL";
+          const manifoldY = heating.manifold.h ?? 0.37;
+          const enc = heating.manifold.enclosureKind;
+          const inKitchenCab = enc === "kitchen_base" || enc === "kitchen_counter" || enc === "kitchen_cabinet_zone";
           const ufhTip: MepTooltipInfo = {
             id: "equip-ufh-manifold",
-            title: zh
-              ? `铜质分集水器 · ${heating.totals.loopCount} 回路`
-              : `Brass UFH Manifold · ${heating.totals.loopCount} Loops`,
+            title: inKitchenCab
+              ? zh
+                ? `厨房橱柜地柜内 · 铜质分集水器 (${heating.totals.loopCount} 回路)`
+                : `In Kitchen Base Cabinet · Brass Manifold (${heating.totals.loopCount} Loops)`
+              : zh
+                ? `暗装铜质分集水器 · ${heating.totals.loopCount} 回路`
+                : `Concealed Brass Manifold · ${heating.totals.loopCount} Loops`,
             subtitle: zh
-              ? `采暖面积 ${heating.totals.heatedAreaM2}㎡ · 盘管总长 ${heating.totals.pipeLengthM}m · PE-RT Ø20 (${heating.spacingMm}mm)`
-              : `Heated ${heating.totals.heatedAreaM2}㎡ · Total ${heating.totals.pipeLengthM}m · PE-RT Ø20 (${heating.spacingMm}mm)`,
+              ? `离地 ${Math.round(manifoldY * 1000)}mm · 采暖面积 ${heating.totals.heatedAreaM2}㎡ · 盘管总长 ${heating.totals.pipeLengthM}m · PE-RT Ø20`
+              : `H=${Math.round(manifoldY * 1000)}mm · Heated ${heating.totals.heatedAreaM2}㎡ · Total ${heating.totals.pipeLengthM}m · PE-RT Ø20`,
             color: "#EA580C",
-            pos: [heating.manifold.at.x, 0.85, heating.manifold.at.z],
+            pos: [heating.manifold.at.x, manifoldY + 0.38, heating.manifold.at.z],
           };
           return (
             <CopperUfhManifold
-              pos={[heating.manifold.at.x, 0.48, heating.manifold.at.z]}
+              pos={[heating.manifold.at.x, manifoldY, heating.manifold.at.z]}
               rotY={ufhMount.rotY}
               maxWidthM={ufhMount.maxWidthM}
               barLenOverrideM={heating.manifold.barLenM}
+              inKitchenCabinet={inKitchenCab}
               ports={heating.totals.loopCount}
               heatedAreaM2={heating.totals.heatedAreaM2}
               pipeLengthM={heating.totals.pipeLengthM}
