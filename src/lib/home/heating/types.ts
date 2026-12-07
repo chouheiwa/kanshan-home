@@ -21,6 +21,19 @@ export type HeatingSettings = {
   dryZonesOnly?: boolean;
 };
 
+export type HeatingDoorwaySleeve = {
+  a: Pt;
+  b: Pt;
+  kind: "supply" | "return";
+  doorId?: string;
+};
+
+export type HeatingManifoldPort = {
+  portIndex: number;
+  supplyAt: Pt;
+  returnAt: Pt;
+};
+
 export type HeatingLoop = {
   id: string;
   roomId: string;
@@ -42,12 +55,20 @@ export type HeatingLoop = {
   /** 2D path coordinates on floor plane (for 2D SVG & 3D X-ray visualization) */
   path: Pt[];
   segments: { a: Pt; b: Pt }[];
+  /** Vertex index in `path` where supply half reaches center turnaround and transitions to return half */
+  coilSplitIndex?: number;
   /** Routed supply trunk (red-orange) from UFH manifold through doorways to coil entry */
   supplyTrunk: Pt[];
   /** Routed return trunk (amber-blue) from coil exit through doorways back to UFH manifold (50mm spacing) */
   returnTrunk: Pt[];
   supplySegments: { a: Pt; b: Pt }[];
   returnSegments: { a: Pt; b: Pt }[];
+  /** Exact world XY floor projection of this loop's manifold supply/return riser ports */
+  manifoldPort?: HeatingManifoldPort;
+  /** JGJ 142 doorway protective corrugated sleeve segments along supply/return threshold crossings */
+  doorwaySleeves?: HeatingDoorwaySleeve[];
+  /** True only when a floorplan lacked an explicit interior door into this room */
+  usedWallFallback?: boolean;
   /** Bounding zone of the heated coil area (for rendering silver reflective grid underlay mat) */
   underlayBox?: { minX: number; maxX: number; minZ: number; maxZ: number };
 };
@@ -68,7 +89,17 @@ export type HeatingPlan = {
   spacingMm: number;
   supplyTempC: number;
   originsInferred?: boolean;
-  manifold?: { roomId: string; at: Pt; wallIndex?: number; ports: number; inferred?: boolean; reason: I18n };
+  manifold?: {
+    roomId: string;
+    at: Pt;
+    wallIndex?: number;
+    wallNormal?: Pt;
+    barDir?: Pt;
+    barLenM?: number;
+    ports: number;
+    inferred?: boolean;
+    reason: I18n;
+  };
   loops: HeatingLoop[];
   issues: HeatingIssue[];
   totals: {

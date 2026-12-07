@@ -1480,6 +1480,7 @@ const CopperUfhManifold = memo(function CopperUfhManifold({
   boxOpacity,
   isHighlighted,
   maxWidthM,
+  barLenOverrideM,
   onOver,
   onOut,
   onClick,
@@ -1493,16 +1494,22 @@ const CopperUfhManifold = memo(function CopperUfhManifold({
   boxOpacity: number;
   isHighlighted: boolean;
   maxWidthM?: number;
+  barLenOverrideM?: number;
   onOver: () => void;
   onOut: () => void;
   onClick: () => void;
 }) {
   const transparent = boxOpacity < 0.99;
-  const nPorts = Math.max(3, Math.min(10, ports || 4));
-  const rawBarLen = Math.max(0.32, Math.min(0.56, 0.12 + nPorts * 0.052));
+  const nPorts = Math.max(1, Math.min(12, ports || 4));
+  const rawBarLen = Math.max(0.32, Math.min(0.56, 0.12 + Math.max(3, Math.min(10, nPorts)) * 0.052));
   const rawBoxW = rawBarLen + 0.1;
-  const boxW = maxWidthM && maxWidthM > 0.28 ? Math.min(rawBoxW, Math.max(0.34, maxWidthM)) : rawBoxW;
-  const barLen = Math.max(0.24, boxW - 0.1);
+  const boxW =
+    barLenOverrideM && barLenOverrideM > 0.2
+      ? barLenOverrideM + 0.1
+      : maxWidthM && maxWidthM > 0.28
+        ? Math.min(rawBoxW, Math.max(0.34, maxWidthM))
+        : rawBoxW;
+  const barLen = barLenOverrideM && barLenOverrideM > 0.2 ? barLenOverrideM : Math.max(0.24, boxW - 0.1);
 
   return (
     <group
@@ -1578,31 +1585,33 @@ const CopperUfhManifold = memo(function CopperUfhManifold({
           </mesh>
         </group>
       ))}
-      {/* Individual Red Supply Flow-Meter Valve Heads + Blue Return Actuator Valve Heads + PE-RT Drop Risers */}
+      {/* Individual Red Supply Flow-Meter Valve Heads + Blue Return Actuator Valve Heads + Brass Compression Unions */}
+      {/* Exact port X coordinates match layout.ts manifoldPortByLoop (+barDir for rank 0 -> -barDir for rank N-1) */}
       {Array.from({ length: nPorts }).map((_, i) => {
-        const span = barLen - 0.09;
-        const x = nPorts === 1 ? 0 : -span / 2 + (span * i) / (nPorts - 1);
+        const span = Math.max(0.14, barLen - 0.09);
+        const x = nPorts === 1 ? 0 : span / 2 - (span * i) / (nPorts - 1);
+        const halfPair = Math.min(0.011, nPorts > 1 ? (span / (nPorts - 1)) * 0.24 : 0.011);
         return (
           <group key={`port-${i}`}>
-            {/* Red thermal supply valve knob (上排红阀头) */}
-            <mesh position={[x, 0.112, 0.042]}>
-              <cylinderGeometry args={[0.013, 0.015, 0.032, 10]} />
+            {/* Red thermal supply flow-meter valve knob (上排红阀头) */}
+            <mesh position={[x + halfPair, 0.112, 0.042]}>
+              <cylinderGeometry args={[0.012, 0.014, 0.032, 10]} />
               <meshStandardMaterial color="#EF4444" emissive="#EF4444" emissiveIntensity={0.35} roughness={0.3} transparent={transparent} opacity={boxOpacity} />
             </mesh>
-            {/* Brass union + warm orange PE-RT supply drop to floor */}
-            <mesh position={[x - 0.008, -0.17, 0.036]}>
-              <cylinderGeometry args={[0.0095, 0.0095, 0.45, 8]} />
-              <meshStandardMaterial color="#EA580C" emissive="#EA580C" emissiveIntensity={0.18} roughness={0.36} transparent={transparent} opacity={boxOpacity} />
+            {/* Brass compression union nut under upper supply header (connects to live continuous supply riser) */}
+            <mesh position={[x + halfPair, 0.048, 0.042]}>
+              <cylinderGeometry args={[0.013, 0.013, 0.024, 10]} />
+              <meshStandardMaterial color="#D97706" metalness={0.85} roughness={0.25} transparent={transparent} opacity={boxOpacity} />
             </mesh>
-            {/* Blue thermal return valve knob (下排蓝阀头) */}
-            <mesh position={[x, -0.02, 0.042]}>
-              <cylinderGeometry args={[0.013, 0.015, 0.03, 10]} />
+            {/* Blue thermal return actuator valve knob (下排蓝阀头) */}
+            <mesh position={[x - halfPair, -0.02, 0.042]}>
+              <cylinderGeometry args={[0.012, 0.014, 0.03, 10]} />
               <meshStandardMaterial color="#0284C7" emissive="#0EA5E9" emissiveIntensity={0.35} roughness={0.3} transparent={transparent} opacity={boxOpacity} />
             </mesh>
-            {/* Blue/orange PE-RT return drop to floor */}
-            <mesh position={[x + 0.008, -0.23, 0.048]}>
-              <cylinderGeometry args={[0.0095, 0.0095, 0.34, 8]} />
-              <meshStandardMaterial color="#FB923C" emissive="#F97316" emissiveIntensity={0.14} roughness={0.36} transparent={transparent} opacity={boxOpacity} />
+            {/* Brass compression union nut under lower return header (connects to live continuous return riser) */}
+            <mesh position={[x - halfPair, -0.082, 0.042]}>
+              <cylinderGeometry args={[0.013, 0.013, 0.024, 10]} />
+              <meshStandardMaterial color="#CA8A04" metalness={0.85} roughness={0.25} transparent={transparent} opacity={boxOpacity} />
             </mesh>
           </group>
         );
@@ -1691,7 +1700,7 @@ const UfhReflectiveGridOverlay = memo(function UfhReflectiveGridOverlay({
       {boxes.map((b) => (
         <mesh
           key={`ufh-mat-${b.key}`}
-          position={[b.cx, 0.025, b.cz]}
+          position={[b.cx, 0.018, b.cz]}
           rotation={[-Math.PI / 2, 0, 0]}
         >
           <planeGeometry args={[b.w, b.d]} />
@@ -1701,8 +1710,10 @@ const UfhReflectiveGridOverlay = memo(function UfhReflectiveGridOverlay({
             metalness={0.48}
             roughness={0.34}
             transparent
-            opacity={dimmed ? 0.08 : 0.34}
+            opacity={dimmed ? 0.08 : 0.32}
             depthWrite={false}
+            polygonOffset
+            polygonOffsetFactor={-1}
           />
         </mesh>
       ))}
@@ -2117,34 +2128,85 @@ export const MepOverlay3D = memo(function MepOverlay3D({
       });
     }
 
-    // 5. Underfloor Heating (UFH) — Individual clickable bifilar spiral loops at y = 0.032m (cleanly above floor electrical conduits)
+    // 5. Underfloor Heating (UFH) — JGJ 142 continuous planar bifilar double-spiral loops at unified y = 0.032m
+    //    with smooth 90° vertical riser bends directly into the 3D brass manifold ports & distinct supply (warm red-orange)
+    //    vs return (golden amber-orange) counter-flow coloring!
     if (visibleSystems.heating && heating?.enabled && heating.loops.length) {
       const UFH_Y = 0.032;
+      const MANIFOLD_SUPPLY_Y = 0.525; // Connects cleanly inside upper brass supply compression union (0.48 + 0.048)
+      const MANIFOLD_RETURN_Y = 0.398; // Connects cleanly inside lower brass return compression union (0.48 - 0.082)
       for (const loop of heating.loops) {
         const isLoopHl = highlightedRunId === loop.id || highlightedRunId === "UFH-MANIFOLD" || highlightedRunId === "UFH-ALL";
-        const loopSegs: { a: P3; b: P3 }[] = [];
-        for (const s of loop.supplySegments ?? []) {
-          loopSegs.push({ a: { x: s.a.x, y: UFH_Y + 0.003, z: s.a.z }, b: { x: s.b.x, y: UFH_Y + 0.003, z: s.b.z } });
+        const splitIdx = Math.max(
+          1,
+          Math.min(loop.path.length - 1, loop.coilSplitIndex ?? Math.floor(loop.path.length / 2)),
+        );
+        const supPts3D: P3[] = [];
+        if (loop.manifoldPort) {
+          supPts3D.push({ x: loop.manifoldPort.supplyAt.x, y: MANIFOLD_SUPPLY_Y, z: loop.manifoldPort.supplyAt.z });
         }
-        for (const s of loop.segments) {
-          loopSegs.push({ a: { x: s.a.x, y: UFH_Y, z: s.a.z }, b: { x: s.b.x, y: UFH_Y, z: s.b.z } });
+        for (const p of loop.supplyTrunk ?? []) {
+          supPts3D.push({ x: p.x, y: UFH_Y, z: p.z });
         }
-        for (const s of loop.returnSegments ?? []) {
-          loopSegs.push({ a: { x: s.a.x, y: UFH_Y - 0.003, z: s.a.z }, b: { x: s.b.x, y: UFH_Y - 0.003, z: s.b.z } });
+        for (let i = 0; i <= splitIdx && i < loop.path.length; i++) {
+          const p = loop.path[i];
+          supPts3D.push({ x: p.x, y: UFH_Y, z: p.z });
         }
-        if (loopSegs.length) {
+
+        const retPts3D: P3[] = [];
+        for (let i = splitIdx; i < loop.path.length; i++) {
+          const p = loop.path[i];
+          retPts3D.push({ x: p.x, y: UFH_Y, z: p.z });
+        }
+        for (const p of loop.returnTrunk ?? []) {
+          retPts3D.push({ x: p.x, y: UFH_Y, z: p.z });
+        }
+        if (loop.manifoldPort) {
+          retPts3D.push({ x: loop.manifoldPort.returnAt.x, y: MANIFOLD_RETURN_Y, z: loop.manifoldPort.returnAt.z });
+        }
+
+        const toSegs3D = (pts: P3[]) => {
+          const segs: { a: P3; b: P3 }[] = [];
+          for (let i = 1; i < pts.length; i++) {
+            const a = pts[i - 1];
+            const b = pts[i];
+            if (Math.hypot(b.x - a.x, b.y - a.y, b.z - a.z) >= 0.004) {
+              segs.push({ a, b });
+            }
+          }
+          return segs;
+        };
+
+        const supSegs = toSegs3D(supPts3D);
+        const retSegs = toSegs3D(retPts3D);
+        const tooltipTitle = zh
+          ? `${loop.id} ${loop.roomName[lang]}双回字地暖盘管 · PE-RT Ø20`
+          : `${loop.id} ${loop.roomName[lang]} Bifilar Spiral UFH · PE-RT Ø20`;
+        const tooltipSubtitle = zh
+          ? `管间距 ${loop.spacingMm}mm · 采暖 ${loop.heatedAreaM2}㎡ · 管长 ${loop.pipeLengthM}m · 供水橙红 / 回水琥珀`
+          : `${loop.spacingMm}mm pitch · ${loop.heatedAreaM2}㎡ · ${loop.pipeLengthM}m · Supply Red-Orange / Return Amber`;
+
+        if (supSegs.length) {
           metaList.push({
-            input: { id: `ufh-loop-${loop.id}`, system: "heating_supply", segments: loopSegs },
+            input: { id: `ufh-loop-${loop.id}-sup`, system: "heating_supply", segments: supSegs },
             highlightKey: loop.id,
             kind: "run",
             colorOverride: "#EA580C",
             isHighlighted: isLoopHl,
-            tooltipTitle: zh
-              ? `${loop.id} ${loop.roomName[lang]}回字地暖盘管 · PE-RT Ø20`
-              : `${loop.id} ${loop.roomName[lang]} Spiral UFH · PE-RT Ø20`,
-            tooltipSubtitle: zh
-              ? `管间距 ${loop.spacingMm}mm · 采暖 ${loop.heatedAreaM2}㎡ · 管长 ${loop.pipeLengthM}m · 汇入铜质分集水器`
-              : `${loop.spacingMm}mm pitch · ${loop.heatedAreaM2}㎡ · ${loop.pipeLengthM}m · To Brass Manifold`,
+            tooltipTitle,
+            tooltipSubtitle,
+            skipTees: true,
+          });
+        }
+        if (retSegs.length) {
+          metaList.push({
+            input: { id: `ufh-loop-${loop.id}-ret`, system: "heating_return", segments: retSegs },
+            highlightKey: loop.id,
+            kind: "run",
+            colorOverride: "#F59E0B",
+            isHighlighted: isLoopHl,
+            tooltipTitle,
+            tooltipSubtitle,
             skipTees: true,
           });
         }
@@ -2390,6 +2452,36 @@ export const MepOverlay3D = memo(function MepOverlay3D({
     powerConduitStyle,
     roomNameMap,
   ]);
+
+  // JGJ 142 Red Supply / Blue Return protective corrugated insulation sleeves at manifold drops & doorway crossings
+  const ufhSleeveBatches = useMemo(() => {
+    const redMats: THREE.Matrix4[] = [];
+    const blueMats: THREE.Matrix4[] = [];
+    if (!visibleSystems.heating || !heating?.enabled || !heating.loops.length) return { redMats, blueMats };
+    const UFH_Y = 0.032;
+    const SLEEVE_R = 0.0142; // Ø28.4mm corrugated sleeve wrapping cleanly around Ø20mm PE-RT pipe
+    for (const loop of heating.loops) {
+      if (loop.manifoldPort) {
+        const s = loop.manifoldPort.supplyAt;
+        const r = loop.manifoldPort.returnAt;
+        const mSup = segmentMatrix({ x: s.x, y: 0.11, z: s.z }, { x: s.x, y: 0.48, z: s.z }, SLEEVE_R);
+        const mRet = segmentMatrix({ x: r.x, y: 0.11, z: r.z }, { x: r.x, y: 0.36, z: r.z }, SLEEVE_R);
+        if (mSup) redMats.push(mSup);
+        if (mRet) blueMats.push(mRet);
+      }
+      for (const sl of loop.doorwaySleeves ?? []) {
+        const m = segmentMatrix(
+          { x: sl.a.x, y: UFH_Y, z: sl.a.z },
+          { x: sl.b.x, y: UFH_Y, z: sl.b.z },
+          SLEEVE_R,
+        );
+        if (!m) continue;
+        if (sl.kind === "supply") redMats.push(m);
+        else blueMats.push(m);
+      }
+    }
+    return { redMats, blueMats };
+  }, [visibleSystems.heating, heating]);
 
   // Combined strong/weak & water/power crossings (aligned to exact combed 3D coordinates!)
   const crossings = useMemo<MepCrossing[]>(() => {
@@ -2740,12 +2832,40 @@ export const MepOverlay3D = memo(function MepOverlay3D({
           );
         })}
 
-        {/* Silver-Gray Reflective Grid Foil Underlay Mat beneath Dry-Zone UFH Coils (y = 0.025m) */}
+        {/* Silver-Gray Reflective Grid Foil Underlay Mat beneath Dry-Zone UFH Coils (y = 0.018m) */}
         {visibleSystems.heating && heating?.enabled && heating.loops.length > 0 && (
           <UfhReflectiveGridOverlay
             heating={heating}
             dimmed={anyHighlight && !highlightedRunId?.startsWith("H") && highlightedRunId !== "UFH-MANIFOLD"}
           />
+        )}
+
+        {/* JGJ 142 Red Supply / Blue Return Corrugated Protective Sleeves (分集水器下引护套管 + 过门伸缩缝波纹护套管) */}
+        {(ufhSleeveBatches.redMats.length > 0 || ufhSleeveBatches.blueMats.length > 0) && (
+          <group name="mep-ufh-corrugated-sleeves">
+            {ufhSleeveBatches.redMats.length > 0 && (
+              <InstancedBatch
+                geometry={unitCyl}
+                color="#DC2626"
+                matrices={ufhSleeveBatches.redMats}
+                opacity={anyHighlight && !highlightedRunId?.startsWith("H") && highlightedRunId !== "UFH-MANIFOLD" ? 0.16 : 0.94}
+                emissiveIntensity={0.22}
+                metalness={0.1}
+                roughness={0.48}
+              />
+            )}
+            {ufhSleeveBatches.blueMats.length > 0 && (
+              <InstancedBatch
+                geometry={unitCyl}
+                color="#0284C7"
+                matrices={ufhSleeveBatches.blueMats}
+                opacity={anyHighlight && !highlightedRunId?.startsWith("H") && highlightedRunId !== "UFH-MANIFOLD" ? 0.16 : 0.94}
+                emissiveIntensity={0.22}
+                metalness={0.1}
+                roughness={0.48}
+              />
+            )}
+          </group>
         )}
 
         {/* Galvanized Multi-Conduit Gang Pipe Straps (长排联合骑马卡 + 两侧固定螺丝帽 every 800mm) */}
@@ -3108,6 +3228,7 @@ export const MepOverlay3D = memo(function MepOverlay3D({
               pos={[heating.manifold.at.x, 0.48, heating.manifold.at.z]}
               rotY={ufhMount.rotY}
               maxWidthM={ufhMount.maxWidthM}
+              barLenOverrideM={heating.manifold.barLenM}
               ports={heating.totals.loopCount}
               heatedAreaM2={heating.totals.heatedAreaM2}
               pipeLengthM={heating.totals.pipeLengthM}

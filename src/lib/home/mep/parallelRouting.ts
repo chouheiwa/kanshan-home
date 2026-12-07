@@ -808,7 +808,7 @@ export function buildSmoothRouteBundle(
   const bendRadiusM =
     opts?.bendRadiusM ??
     (system === "heating_supply" || system === "heating_return"
-      ? 0.075
+      ? 0.08
       : system === "drain"
         ? 0.08
         : system === "cold" || system === "hot" || system === "recirc"
@@ -843,8 +843,8 @@ export function buildSmoothRouteBundle(
     const spec = getPipeSpec(system, { powerStyle: opts?.powerStyle, dn: chain.dn, isJpHeader: opts?.isJpHeader });
     const smoothPts = generateSmoothBendPolyline(chain.points, {
       bendRadiusM,
-      arcSteps: 6,
-      maxSetbackRatio: system === "heating_supply" || system === "heating_return" ? 0.46 : 0.42,
+      arcSteps: system === "heating_supply" || system === "heating_return" ? 8 : 6,
+      maxSetbackRatio: system === "heating_supply" || system === "heating_return" ? 0.48 : 0.42,
     });
     if (smoothPts.length >= 2) flowPolylines.push(smoothPts);
 

@@ -5,6 +5,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { CATALOG, findItem } from "../src/lib/home/catalog";
+import { wallIndex } from "../src/lib/home/electric/walls";
 import { ESTATE_FLOORPLANS } from "../src/lib/home/estateLibrary";
 import {
   UFH_DEFAULT_BEND_RADIUS_M,
@@ -400,6 +401,131 @@ test("4. Unified 2D SVG arc renderer & 3D smooth bend bundle produce valid JGJ 1
         Number.isFinite(s.a.x) && Number.isFinite(s.a.z) && Number.isFinite(s.b.x) && Number.isFinite(s.b.z),
         `${loop.id}: finite 3D bend segment`,
       );
+    }
+  }
+});
+
+/** Proper open-interval 2D segment intersection check (returns hit point or null) */
+function properSegIntersect(a: Pt, b: Pt, c: Pt, d: Pt): Pt | null {
+  const rx = b.x - a.x;
+  const rz = b.z - a.z;
+  const sx = d.x - c.x;
+  const sz = d.z - c.z;
+  const denom = rx * sz - rz * sx;
+  if (Math.abs(denom) < 1e-8) return null;
+  const qpx = c.x - a.x;
+  const qpz = c.z - a.z;
+  const t = (qpx * sz - qpz * sx) / denom;
+  const u = (qpx * rz - qpz * rx) / denom;
+  if (t > 1e-3 && t < 1 - 1e-3 && u > 1e-3 && u < 1 - 1e-3) {
+    return { x: a.x + t * rx, z: a.z + t * rz };
+  }
+  return null;
+}
+
+test("5. Item #189 JGJ 142 Invariants across ALL built-in floorplans: 0 solid-wall crossings, 100% closed-loop manifold port continuity & doorway sleeves", () => {
+  const allFloorplans: Array<{ label: string; fp: Floorplan }> = [
+    ...PRESETS.map((fp) => ({ label: `preset:${fp.id}`, fp })),
+    ...ESTATE_FLOORPLANS.map((e) => ({ label: `estate:${e.id}`, fp: e.floorplan })),
+    ...VILLA_TEMPLATES.flatMap((v) =>
+      v.levels.levels.map((lv) => ({
+        label: `villa:${v.id}:L${lv.levelIndex}`,
+        fp: resolveLevelFloorplan(v.baseFloorplan, v.levels, lv.levelIndex),
+      })),
+    ),
+  ];
+
+  for (const { label, fp } of allFloorplans) {
+    const plan = heatingPlan({
+      fp,
+      market: "CN",
+      settings: { enabled: true, system: "hydronic", pattern: "spiral", spacingMm: 180, dryZonesOnly: true },
+    });
+    assert.ok(plan.manifold, `${label}: manifold exists`);
+    const idx = wallIndex(fp);
+    const allWalls = [...idx.byRoom.values()].flat();
+
+    for (const loop of plan.loops) {
+      // 1. Exact closed-loop continuity: manifoldPort -> supplyTrunk -> coil -> returnTrunk -> manifoldPort
+      assert.ok(loop.manifoldPort, `${label}/${loop.id}: has exact manifoldPort`);
+      assert.ok(loop.supplyTrunk.length >= 2 && loop.returnTrunk.length >= 2, `${label}/${loop.id}: non-empty supply/return trunks`);
+
+      const supStartErr = Math.hypot(
+        loop.supplyTrunk[0].x - loop.manifoldPort.supplyAt.x,
+        loop.supplyTrunk[0].z - loop.manifoldPort.supplyAt.z,
+      );
+      const retEndErr = Math.hypot(
+        loop.returnTrunk.at(-1)!.x - loop.manifoldPort.returnAt.x,
+        loop.returnTrunk.at(-1)!.z - loop.manifoldPort.returnAt.z,
+      );
+      const supCoilErr = Math.hypot(
+        loop.supplyTrunk.at(-1)!.x - loop.path[0].x,
+        loop.supplyTrunk.at(-1)!.z - loop.path[0].z,
+      );
+      const retCoilErr = Math.hypot(
+        loop.returnTrunk[0].x - loop.path.at(-1)!.x,
+        loop.returnTrunk[0].z - loop.path.at(-1)!.z,
+      );
+      assert.ok(supStartErr <= 0.002, `${label}/${loop.id}: supplyTrunk[0] anchored to manifoldPort (${supStartErr})`);
+      assert.ok(retEndErr <= 0.002, `${label}/${loop.id}: returnTrunk[last] anchored to manifoldPort (${retEndErr})`);
+      assert.ok(supCoilErr <= 0.002, `${label}/${loop.id}: supplyTrunk[last] anchored to coil entry (${supCoilErr})`);
+      assert.ok(retCoilErr <= 0.002, `${label}/${loop.id}: returnTrunk[0] anchored to coil exit (${retCoilErr})`);
+
+      // Manifold port lies strictly on the room-interior side of the manifold wall
+      if (plan.manifold.wallNormal) {
+        const dotS =
+          (loop.manifoldPort.supplyAt.x - plan.manifold.at.x) * plan.manifold.wallNormal.x +
+          (loop.manifoldPort.supplyAt.z - plan.manifold.at.z) * plan.manifold.wallNormal.z;
+        const dotR =
+          (loop.manifoldPort.returnAt.x - plan.manifold.at.x) * plan.manifold.wallNormal.x +
+          (loop.manifoldPort.returnAt.z - plan.manifold.at.z) * plan.manifold.wallNormal.z;
+        assert.ok(dotS > 0.02 && dotR > 0.02, `${label}/${loop.id}: manifold port faces strictly into room`);
+      }
+
+      // 2. Doorway protective sleeves present whenever loop exits manifold room
+      if (loop.roomId !== plan.manifold.roomId && !loop.usedWallFallback) {
+        assert.ok((loop.doorwaySleeves?.length ?? 0) >= 2, `${label}/${loop.id}: emits red/blue doorway sleeves`);
+      }
+
+      // 3. ZERO solid-wall crossings (any wall intersection must lie inside a real 0.90m door cutout)
+      if (!loop.usedWallFallback) {
+        for (const seg of [...loop.supplySegments, ...loop.returnSegments]) {
+          for (const w of allWalls) {
+            const hit = properSegIntersect(seg.a, seg.b, w.a, w.b);
+            if (!hit) continue;
+            const insideDoorOpening = fp.doors.some((d) => Math.hypot(d.x - hit.x, d.z - hit.z) <= 0.48);
+            assert.ok(
+              insideDoorOpening,
+              `${label}/${loop.id}: solid-wall penetration at (${hit.x.toFixed(3)}, ${hit.z.toFixed(3)})`,
+            );
+          }
+        }
+      }
+    }
+  }
+});
+
+test("6. Item #189 Preset Trunk-vs-Coil Planar Separation: 0 trunks plow across any room heating coil", () => {
+  for (const fp of PRESETS) {
+    const plan = heatingPlan({
+      fp,
+      market: "CN",
+      settings: { enabled: true, system: "hydronic", pattern: "spiral", spacingMm: 180, dryZonesOnly: true },
+    });
+    for (const lp of plan.loops) {
+      const trunkSegs = [...lp.supplySegments, ...lp.returnSegments];
+      for (const seg of trunkSegs) {
+        for (const other of plan.loops) {
+          for (const cseg of other.segments) {
+            const hit = properSegIntersect(seg.a, seg.b, cseg.a, cseg.b);
+            assert.equal(
+              hit,
+              null,
+              `preset:${fp.id} trunk ${lp.id} crosses coil ${other.id} (${other.roomId}) at ${hit ? `${hit.x.toFixed(2)},${hit.z.toFixed(2)}` : ""}`,
+            );
+          }
+        }
+      }
     }
   }
 });
