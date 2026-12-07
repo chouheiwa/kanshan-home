@@ -5,6 +5,7 @@
 import { windowFor } from "../geometry";
 import { distanceToEdge, polygonArea } from "../importPlan";
 import { boundsOf, splitTJunctions } from "../presets";
+import { getEffectiveWallClues } from "../structuralGuard";
 import type { Door, Floorplan, I18n, Pt, Room, WallClue } from "../types";
 
 export const DEFAULT_INTERIOR_WALL_M = 0.12;
@@ -193,7 +194,7 @@ export function fromFloorplan(
   });
 
   const nodeById = new Map(nodes.map((n) => [n.id, n]));
-  const wallClues = fp.wallClues ?? [];
+  const wallClues = getEffectiveWallClues(fp);
   const walls: WallEdge[] = [];
 
   for (const { startId, endId, roomCount } of wallUsage.values()) {

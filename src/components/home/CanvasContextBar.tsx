@@ -2,7 +2,9 @@
 
 // Stage 9: Floating Coohom/Figma-style Direct Manipulation Context Bar ("点谁改谁").
 // Appears at top-center of the 3D canvas whenever a furniture item, room floor, wall, or custom cabinet is selected.
+import { useEffect, useState } from "react";
 import { tr } from "@/lib/home/electric/labels";
+import { STRUCTURAL_LEGEND_COPY, type StructuralWallKind } from "@/lib/home/structuralGuard";
 import { fmtArea, fmtDims, fmtRoomLen } from "@/lib/home/units";
 import type { CabinetSpec } from "@/lib/home/cabinet/types";
 import type { CatalogItem, I18n, Lang, Placement, Room, Units } from "@/lib/home/types";
@@ -11,7 +13,20 @@ import { Icon } from "./ui";
 export type CanvasSelection =
   | { kind: "furniture"; uid: string }
   | { kind: "room"; roomId: string }
-  | { kind: "wall"; wallIdx: number; roomId?: string; label: string; lenM: number }
+  | {
+      kind: "wall";
+      wallIdx: number;
+      wallId?: string;
+      roomId?: string;
+      roomIds?: string[];
+      label: string;
+      lenM: number;
+      isLoadBearing?: boolean;
+      structuralKind?: StructuralWallKind;
+      canMerge?: boolean;
+      reason?: string;
+      legalWarning?: string;
+    }
   | { kind: "cabinet"; cabinetId: string };
 
 const L = {
@@ -31,6 +46,9 @@ const L = {
   badgeRoom: tr("Floor", "房间地面", "房間地面", "床・部屋"),
   badgeWall: tr("Wall", "墙面", "牆面", "壁面"),
   badgeCabinet: tr("Cabinet", "定制柜", "訂造櫃", "造作収納"),
+  demolishWall: tr("Demolish & Merge", "打通此墙合并空间", "打通此牆合併空間", "壁を撤去して空間統合"),
+  demolishWallDemo: tr("Preview Merge", "预览打通 / 拆改说明", "預覽打通 / 拆改說明", "撤去プレビュー"),
+  viewLawHint: tr("View structural rule", "查看禁拆法规", "查看禁拆法規", "法令を確認"),
   barLabel: tr("Selected element quick actions", "当前选中元素快捷操作", "目前選中元素快捷操作", "選択要素クイック操作"),
 };
 
@@ -58,6 +76,8 @@ type Props = {
   // Wall actions
   onOpenFeatureWall: (roomId?: string) => void;
   onOpenOpenings: () => void;
+  onDemolishWall?: (sel: Extract<CanvasSelection, { kind: "wall" }>) => void;
+  readOnlyDemo?: boolean;
   // Cabinet actions
   onEditCabinet: (cabinetId: string) => void;
   onStepCabinetWidth: (cabinetId: string, deltaMm: number) => void;
@@ -66,6 +86,20 @@ type Props = {
 export function CanvasContextBar(props: Props) {
   const { selection, lang, units, locked } = props;
   const t = (x: I18n) => x[lang];
+  const [showLegal, setShowLegal] = useState(false);
+
+  const selKey =
+    selection.kind === "wall"
+      ? `wall:${selection.wallIdx}:${selection.wallId ?? ""}`
+      : selection.kind === "furniture"
+        ? `f:${selection.uid}`
+        : selection.kind === "room"
+          ? `r:${selection.roomId}`
+          : `c:${selection.cabinetId}`;
+
+  useEffect(() => {
+    setShowLegal(false);
+  }, [selKey]);
 
   if (selection.kind === "furniture") {
     const it = props.catalogItem;
@@ -205,58 +239,106 @@ export function CanvasContextBar(props: Props) {
   }
 
   if (selection.kind === "wall") {
+    const isBearing = Boolean(selection.isLoadBearing);
+    const badgeText =
+      selection.structuralKind === "shelter"
+        ? `🛡️ ${t(STRUCTURAL_LEGEND_COPY.badgeShelter)}`
+        : selection.structuralKind === "counterweight"
+          ? `🔒 ${t(STRUCTURAL_LEGEND_COPY.badgeCounterweight)}`
+          : isBearing
+            ? `🔒 ${t(STRUCTURAL_LEGEND_COPY.badgeLocked)}`
+            : `▭ ${t(STRUCTURAL_LEGEND_COPY.badgePartition)}`;
+    const legalText = selection.legalWarning || selection.reason;
     return (
-      <div
-        className="ctx-bar"
-        role="toolbar"
-        aria-label={t(L.barLabel)}
-        data-testid="canvas-context-bar"
-        data-selection-kind="wall"
-      >
-        <div className="ctx-bar-info">
-          <span className="ctx-bar-tag">{t(L.badgeWall)}</span>
-          <b className="ctx-bar-title">{selection.label}</b>
-          <small className="ctx-bar-meta">{fmtRoomLen(selection.lenM, units)}</small>
-        </div>
-        <span className="ctx-bar-sep" aria-hidden="true" />
-        <div className="ctx-bar-actions">
-          <button
-            type="button"
-            className="ctx-btn primary"
-            data-testid="ctx-wall-feature"
-            onClick={() => props.onOpenFeatureWall(selection.roomId)}
-          >
-            {t(L.featureWall)}
-          </button>
-          <button
-            type="button"
-            className="ctx-btn"
-            data-testid="ctx-wall-openings"
-            onClick={props.onOpenOpenings}
-          >
-            <Icon name="door" size={13} /> {t(L.openingsCfg)}
-          </button>
-          {props.onOpenAssetUpload && !locked && (
+      <div className="ctx-bar-stack">
+        <div
+          className="ctx-bar"
+          role="toolbar"
+          aria-label={t(L.barLabel)}
+          data-testid="canvas-context-bar"
+          data-selection-kind="wall"
+          data-wall-load-bearing={isBearing ? "true" : "false"}
+        >
+          <div className="ctx-bar-info">
+            <span className="ctx-bar-tag">{t(L.badgeWall)}</span>
+            <b className="ctx-bar-title">{selection.label}</b>
+            <small className="ctx-bar-meta">{fmtRoomLen(selection.lenM, units)}</small>
+            {isBearing ? (
+              <button
+                type="button"
+                className="ctx-wall-badge is-bearing"
+                data-testid="ctx-wall-structural-badge"
+                title={t(L.viewLawHint)}
+                onClick={() => setShowLegal((v) => !v)}
+              >
+                {badgeText}
+              </button>
+            ) : (
+              <span className="ctx-wall-badge is-partition" data-testid="ctx-wall-structural-badge">
+                {badgeText}
+              </span>
+            )}
+          </div>
+          <span className="ctx-bar-sep" aria-hidden="true" />
+          <div className="ctx-bar-actions">
+            {!isBearing && selection.canMerge && props.onDemolishWall && (
+              <button
+                type="button"
+                className="ctx-btn primary"
+                data-testid="ctx-wall-demolish"
+                onClick={() => props.onDemolishWall?.(selection)}
+              >
+                🔨 {props.readOnlyDemo ? t(L.demolishWallDemo) : t(L.demolishWall)}
+              </button>
+            )}
+            {!props.readOnlyDemo && (
+              <>
+                <button
+                  type="button"
+                  className={`ctx-btn${isBearing || !selection.canMerge ? " primary" : ""}`}
+                  data-testid="ctx-wall-feature"
+                  onClick={() => props.onOpenFeatureWall(selection.roomId)}
+                >
+                  {t(L.featureWall)}
+                </button>
+                <button
+                  type="button"
+                  className="ctx-btn"
+                  data-testid="ctx-wall-openings"
+                  onClick={props.onOpenOpenings}
+                >
+                  <Icon name="door" size={13} /> {t(L.openingsCfg)}
+                </button>
+                {props.onOpenAssetUpload && !locked && (
+                  <button
+                    type="button"
+                    className="ctx-btn"
+                    data-testid="ctx-wall-texture"
+                    onClick={() => props.onOpenAssetUpload?.("wall", selection.roomId ?? "*")}
+                  >
+                    <Icon name="upload" size={13} /> {t(L.customTexture)}
+                  </button>
+                )}
+              </>
+            )}
             <button
               type="button"
-              className="ctx-btn"
-              data-testid="ctx-wall-texture"
-              onClick={() => props.onOpenAssetUpload?.("wall", selection.roomId ?? "*")}
+              className="ctx-btn close"
+              aria-label={t(L.close)}
+              title={t(L.close)}
+              data-testid="ctx-close"
+              onClick={props.onClose}
             >
-              <Icon name="upload" size={13} /> {t(L.customTexture)}
+              <Icon name="close" size={14} />
             </button>
-          )}
-          <button
-            type="button"
-            className="ctx-btn close"
-            aria-label={t(L.close)}
-            title={t(L.close)}
-            data-testid="ctx-close"
-            onClick={props.onClose}
-          >
-            <Icon name="close" size={14} />
-          </button>
+          </div>
         </div>
+        {isBearing && showLegal && legalText && (
+          <div className="ctx-wall-legal-popover" role="alert" data-testid="ctx-wall-legal-warning">
+            <b>🔒 {badgeText}</b>
+            <p>{legalText}</p>
+          </div>
+        )}
       </div>
     );
   }

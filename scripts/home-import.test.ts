@@ -38,7 +38,7 @@ test("a PNG drawing becomes scaled rooms and thick-wall clues without a vision m
   const plan = await readUploadedPlan(png, "png", 8);
   assert.equal(plan.rooms.length, 2);
   assert.ok(plan.rooms.every((r) => r.area > 12 && r.area < 16));
-  assert.ok(plan.wallClues.some((w) => w.reason === "thick"));
+  assert.ok(plan.wallClues.some((w) => w.reason === "solid_fill" || w.reason === "thick"));
   await assert.rejects(readUploadedPlan(png, "png"), /width/i);
 });
 

@@ -103,7 +103,7 @@ test("readUploadedPlan parses real FF D8 FF JPEG, EXIF-rotated JPEG, and WebP fl
     assert.equal(plan.rooms.length, 2, `format=${fmt} detects 2 enclosed rooms`);
     assert.ok(plan.rooms.every((r) => r.area > 12 && r.area < 16));
     assert.ok(plan.doors.length >= 1, `format=${fmt} detects partition door`);
-    assert.ok(plan.wallClues.some((w) => w.reason === "thick"), `format=${fmt} detects thick wall clues`);
+    assert.ok(plan.wallClues.some((w) => w.reason === "solid_fill" || w.reason === "thick"), `format=${fmt} detects solid/thick wall clues`);
   }
 
   // Real-world WeChat/browser quirk: JPEG bytes with misnamed .png format param still parse cleanly via magic bytes

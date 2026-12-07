@@ -47,6 +47,7 @@ export type Floorplan = {
   rooms: Room[];
   doors: Door[];
   bounds: { minX: number; maxX: number; minZ: number; maxZ: number };
+  wallClues?: WallClue[];
 };
 
 export type Shape = "sofa" | "bed" | "table" | "chair" | "cabinet" | "wardrobe" | "desk" | "lamp" | "rug" | "shelf" | "nightstand" | "cushion";
@@ -374,7 +375,9 @@ export type AgentEvent =
   | { type: "done" }
   | { type: "error"; message: string };
 
-export type WallClue = { a: Pt; b: Pt; reason: "label" | "thick" };
+export const WALL_CLUE_REASONS = ["solid_fill", "label", "thick", "shelter", "counterweight"] as const;
+export type WallClueReason = (typeof WALL_CLUE_REASONS)[number];
+export type WallClue = { a: Pt; b: Pt; reason: WallClueReason };
 export type RecognitionEngine = "vision_ai" | "cv_enhanced" | "cad" | "manual";
 export type RecognitionConfidence = "high" | "medium" | "low";
 export type FloorplanZone = "indoor" | "outdoor";

@@ -5,6 +5,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { tr } from "@/lib/home/electric/labels";
 import { roomInterior } from "@/lib/home/geometry";
+import { STRUCTURAL_LEGEND_COPY } from "@/lib/home/structuralGuard";
 import {
   computeWallEditImpact,
   extractEditableWalls,
@@ -53,12 +54,14 @@ type Props = {
   fp: Floorplan & { wallClues?: WallClue[] };
   lang: Lang;
   ceilingH?: number;
+  market?: string;
+  shelterRoomId?: string;
   readOnly?: boolean;
   onApply: (nextFp: Floorplan) => Promise<boolean> | boolean;
   onClose?: () => void;
 };
 
-export function WallEditCanvas({ fp, lang, ceilingH = 2.6, readOnly, onApply, onClose }: Props) {
+export function WallEditCanvas({ fp, lang, ceilingH = 2.6, market, shelterRoomId, readOnly, onApply, onClose }: Props) {
   const [draftFp, setDraftFp] = useState<Floorplan & { wallClues?: WallClue[] }>(fp);
   const [history, setHistory] = useState<Array<Floorplan & { wallClues?: WallClue[] }>>([]);
   const [selectedWallId, setSelectedWallId] = useState<string | null>(null);
@@ -94,7 +97,11 @@ export function WallEditCanvas({ fp, lang, ceilingH = 2.6, readOnly, onApply, on
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [fpSig]);
 
-  const walls = useMemo(() => extractEditableWalls(draftFp), [draftFp]);
+  const [hoveredWallId, setHoveredWallId] = useState<string | null>(null);
+  const walls = useMemo(
+    () => extractEditableWalls(draftFp, { shelterRoomId, market: market ?? draftFp.market }),
+    [draftFp, shelterRoomId, market],
+  );
   const dims = useMemo(() => getRoomDimensions(draftFp), [draftFp]);
   const impact = useMemo(() => computeWallEditImpact(fp, draftFp, ceilingH), [fp, draftFp, ceilingH]);
   const selectedWall = walls.find((w) => w.id === selectedWallId) ?? null;
@@ -102,14 +109,20 @@ export function WallEditCanvas({ fp, lang, ceilingH = 2.6, readOnly, onApply, on
 
   const commitDraft = (next: Floorplan, msg: string) => {
     setHistory((prev) => [...prev.slice(-14), draftFp]);
-    setDraftFp({ ...next, wallClues: draftFp.wallClues });
+    setDraftFp({ ...next, wallClues: next.wallClues ?? draftFp.wallClues });
     setFeedback({ text: msg, tone: "ok" });
   };
 
   const handleStepWall = (wall: EditableWall, deltaMm: number) => {
-    const res = moveEditableWall(draftFp, wall.id, deltaMm / 1000);
+    const res = moveEditableWall(draftFp, wall.id, deltaMm / 1000, {
+      shelterRoomId,
+      market: market ?? draftFp.market,
+    });
     if (!res.ok || !res.floorplan) {
-      setFeedback({ text: res.errorI18n?.[lang] ?? res.error ?? "Cannot move wall.", tone: "warn" });
+      setFeedback({
+        text: res.errorI18n?.[lang] ?? res.error ?? "Cannot move wall.",
+        tone: res.blocked ? "blocked" : "warn",
+      });
       return;
     }
     const sign = deltaMm > 0 ? "+" : "";
@@ -122,7 +135,10 @@ export function WallEditCanvas({ fp, lang, ceilingH = 2.6, readOnly, onApply, on
   };
 
   const handleMergeWall = (wall: EditableWall) => {
-    const res = mergeRoomsAcrossWall(draftFp, wall.id);
+    const res = mergeRoomsAcrossWall(draftFp, wall.id, {
+      shelterRoomId,
+      market: market ?? draftFp.market,
+    });
     if (!res.ok || !res.floorplan) {
       setFeedback({
         text: res.errorI18n?.[lang] ?? res.error ?? "Blocked.",
@@ -227,6 +243,16 @@ export function WallEditCanvas({ fp, lang, ceilingH = 2.6, readOnly, onApply, on
   const handleWallPointerDown = (e: React.PointerEvent, wall: EditableWall) => {
     e.stopPropagation();
     setSelectedWallId(wall.id);
+    if (wall.isLoadBearing) {
+      setFeedback({
+        text:
+          wall.legalWarning?.[lang] ??
+          wall.loadBearingReason?.[lang] ??
+          COPY.loadBearingLocked[lang],
+        tone: "blocked",
+      });
+      return;
+    }
     if (!wall.moveAxis) return;
     try {
       (e.currentTarget as Element).setPointerCapture(e.pointerId);
@@ -255,10 +281,13 @@ export function WallEditCanvas({ fp, lang, ceilingH = 2.6, readOnly, onApply, on
     // Snap to crisp 50mm (0.05m) architectural grid increments
     const snappedM = Math.round(rawDeltaM / 0.05) * 0.05;
     if (Math.abs(snappedM - drag.lastDeltaM) < 0.01) return;
-    const res = moveEditableWall(drag.baseFp, drag.wall.id, snappedM);
+    const res = moveEditableWall(drag.baseFp, drag.wall.id, snappedM, {
+      shelterRoomId,
+      market: market ?? drag.baseFp.market,
+    });
     if (res.ok && res.floorplan) {
       drag.lastDeltaM = snappedM;
-      setDraftFp({ ...res.floorplan, wallClues: drag.baseFp.wallClues });
+      setDraftFp({ ...res.floorplan, wallClues: res.floorplan.wallClues ?? drag.baseFp.wallClues });
       const deltaMm = Math.round(snappedM * 1000);
       const sign = deltaMm > 0 ? "+" : "";
       setDragLabel(`${drag.wall.label[lang]} ${sign}${deltaMm} mm`);
@@ -373,12 +402,12 @@ export function WallEditCanvas({ fp, lang, ceilingH = 2.6, readOnly, onApply, on
       <div className="kj-wall-svg-wrap">
         <div className="kj-wall-svg-hint">
           <span>{dragLabel ? `↔ ${dragLabel}` : COPY.dragHint[lang]}</span>
-          <span className="kj-wall-legend">
+          <span className="kj-wall-legend" data-testid="walledit-structural-legend">
             <i>
-              <b style={{ background: "#0066FF" }} /> {lang === "en" ? "Movable/Mergeable" : "可拖/可打通"}
+              <b className="kj-wall-swatch-solid" /> {STRUCTURAL_LEGEND_COPY.loadBearing[lang]}
             </i>
             <i>
-              <b style={{ background: "#DC2626" }} /> {lang === "en" ? "Load-Bearing Lock" : "🔒承重锁"}
+              <b className="kj-wall-swatch-hollow" /> {STRUCTURAL_LEGEND_COPY.partition[lang]}
             </i>
           </span>
         </div>
@@ -516,51 +545,94 @@ export function WallEditCanvas({ fp, lang, ceilingH = 2.6, readOnly, onApply, on
             />
           )}
 
-          {/* Interactive Draggable Walls */}
+          {/* Interactive Walls (Sales-Office Standard: Solid Thick Charcoal = Load-Bearing, Hollow White Double-Line = Partition) */}
           {walls.map((w) => {
             const isSelected = w.id === selectedWallId;
-            const stroke = isSelected
-              ? "#0066FF"
-              : w.canMerge
-                ? "#2563EB"
-                : w.isLoadBearing
-                  ? "#DC2626"
-                  : "#475569";
-            const cursor = w.moveAxis === "x" ? "ew-resize" : w.moveAxis === "z" ? "ns-resize" : "pointer";
+            const isHovered = w.id === hoveredWallId;
+            const isSpecialBearing = w.structuralKind === "shelter" || w.structuralKind === "counterweight";
+            const cursor = w.isLoadBearing
+              ? "not-allowed"
+              : w.moveAxis === "x"
+                ? "ew-resize"
+                : w.moveAxis === "z"
+                  ? "ns-resize"
+                  : "pointer";
             return (
               <g
                 key={w.id}
                 data-testid={`editable-wall-${w.id}`}
+                data-wall-load-bearing={w.isLoadBearing ? "true" : "false"}
+                data-wall-kind={w.structuralKind}
                 style={{ cursor }}
+                onPointerEnter={() => setHoveredWallId(w.id)}
+                onPointerLeave={() => setHoveredWallId((cur) => (cur === w.id ? null : cur))}
                 onPointerDown={(e) => handleWallPointerDown(e, w)}
               >
-                {/* Wide invisible hit target for easy dragging */}
+                {/* Wide invisible hit target for easy dragging/clicking */}
                 <line
                   x1={w.a.x}
                   y1={w.a.z}
                   x2={w.b.x}
                   y2={w.b.z}
                   stroke="transparent"
-                  strokeWidth={0.42}
+                  strokeWidth={0.44}
                 />
-                <line
-                  x1={w.a.x}
-                  y1={w.a.z}
-                  x2={w.b.x}
-                  y2={w.b.z}
-                  stroke={stroke}
-                  strokeWidth={isSelected ? 0.22 : w.isLoadBearing ? 0.16 : 0.14}
-                  strokeLinecap="round"
-                />
+                {w.isLoadBearing ? (
+                  <>
+                    {/* Solid thick charcoal-black load-bearing / shear / exterior / shelter wall */}
+                    {(isSelected || isSpecialBearing) && (
+                      <line
+                        x1={w.a.x}
+                        y1={w.a.z}
+                        x2={w.b.x}
+                        y2={w.b.z}
+                        stroke="#DC2626"
+                        strokeWidth={isSelected ? 0.29 : 0.25}
+                        strokeLinecap="square"
+                      />
+                    )}
+                    <line
+                      x1={w.a.x}
+                      y1={w.a.z}
+                      x2={w.b.x}
+                      y2={w.b.z}
+                      stroke={isSelected ? "#7F1D1D" : "#0F172A"}
+                      strokeWidth={isSelected ? 0.22 : 0.2}
+                      strokeLinecap="square"
+                    />
+                  </>
+                ) : (
+                  <>
+                    {/* Hollow double-line non-load-bearing partition wall (dark twin borders + white inner core) */}
+                    <line
+                      x1={w.a.x}
+                      y1={w.a.z}
+                      x2={w.b.x}
+                      y2={w.b.z}
+                      stroke={isSelected || isHovered ? "#2563EB" : "#334155"}
+                      strokeWidth={isSelected || isHovered ? 0.18 : 0.14}
+                      strokeLinecap="butt"
+                    />
+                    <line
+                      x1={w.a.x}
+                      y1={w.a.z}
+                      x2={w.b.x}
+                      y2={w.b.z}
+                      stroke={isSelected || isHovered ? "#DBEAFE" : "#FFFFFF"}
+                      strokeWidth={isSelected || isHovered ? 0.09 : 0.075}
+                      strokeLinecap="butt"
+                    />
+                  </>
+                )}
                 {w.isLoadBearing && !w.isExterior && (
                   <text
                     x={w.mid.x}
-                    y={w.mid.z - 0.16}
+                    y={w.mid.z - 0.18}
                     textAnchor="middle"
                     fontSize={0.26}
                     fill="#B91C1C"
                   >
-                    🔒
+                    {w.structuralKind === "shelter" ? "🛡️" : "🔒"}
                   </text>
                 )}
               </g>

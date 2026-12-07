@@ -75,6 +75,11 @@ import { THEME_TOOL_DEFS, isThemeTool, runThemeTool } from "../home/themes/agent
 import { OPENINGS_LEVELS_TOOL_DEFS, isOpeningsLevelsTool, runOpeningsLevelsTool } from "../home/openings/agentTools"; // Stage 8
 import { AI_RENDER_TOOL_DEFS, isAiRenderTool, runAiRenderTool } from "../home/aiRender/agentTools"; // Stage 10
 import { RENOVATION_TOOL_DEFS, isRenovationTool, runRenovationTool } from "../home/renovation/agentTools"; // Stage 11
+import { buildRenovationBom, emptyRenovationSettings, mergeRenovationSettings } from "../home/renovation";
+import { checkWallDemolitionGuard, getEffectiveWallClues } from "../home/structuralGuard";
+import { extractEditableWalls, mergeRoomsAcrossWall, toManualImportedFloorplan } from "../home/wallEdit";
+import { pointInPolygon } from "../home/layout";
+import { roomInterior } from "../home/geometry";
 import { buildConstructionGantt, buildSiteInspectionSummary } from "../home/constructionTracker";
 import { evaluateMaterialComparisons, summarizeExpenseLedger } from "../home/expenseLedger";
 import { RENO_PHASES, type RenoPhase } from "../home/checklists";
@@ -706,6 +711,26 @@ export const TOOL_DEFS: ToolDef[] = [
   ...AI_RENDER_TOOL_DEFS,
   // Stage 11: Red/Blue Wall Demolition, Structural Elements, Floor Borders/Tracks & Estate Floorplan Library tools
   ...RENOVATION_TOOL_DEFS,
+  {
+    type: "function",
+    function: {
+      name: "demolish_partition_wall",
+      description:
+        "Really demolish a non-load-bearing interior partition wall in 2D/3D and merge the two adjacent rooms into one open space, while automatically logging the red demolition takeoff in design.renovation.walls. Always enforces the authoritative server-side structural guard — strictly blocks exterior walls, solid-filled RC shear walls, balcony counterweight walls, and Singapore HDB Household Shelter walls (ignoring any guessed is_load_bearing flag). Pass wall_id from get_floorplan OR room_a + room_b.",
+      parameters: {
+        type: "object",
+        properties: {
+          wall_id: { type: "string", description: "Exact wall_id returned by get_floorplan.walls" },
+          room_a: { type: "string", description: "First room ID or name (e.g. 'living' or '客厅')" },
+          room_b: { type: "string", description: "Second adjacent room ID or name (e.g. 'kitchen' or '厨房')" },
+          is_load_bearing: {
+            type: "boolean",
+            description: "Ignored by the server structural guard (kept for schema compatibility only).",
+          },
+        },
+      },
+    },
+  },
   // 装修落地指挥台：确定性查询施工甘特图进度、7 阶段验收未通过项、实支记账与增项超 10% 风险、主材误工预警
   {
     type: "function",
@@ -938,8 +963,8 @@ const CONTEXTUAL_TOOL_GROUPS: Array<{
     tools: ["generate_ai_render", "virtual_stage_room"],
   },
   {
-    pattern: /拆墙|敲墙|拆改|红蓝图|承重墙|配重墙|烟道|柱子|拱门|壁龛|波导线|磁吸轨道|户型库|搜户型|demoli|hack|knock|structural|column|flue|arch|niche|magnetic track|floorplan library/i,
-    tools: ["plan_wall_demolition", "add_structural_element", "configure_floor_border_track", "search_estate_floorplans"],
+    pattern: /拆墙|敲墙|拆改|打通|合并|隔断|红蓝图|承重墙|配重墙|防空壕|防空洞|剪力墙|烟道|柱子|拱门|壁龛|波导线|磁吸轨道|户型库|搜户型|demoli|hack|knock|merge|partition|load.?bearing|shelter|structural|column|flue|arch|niche|magnetic track|floorplan library/i,
+    tools: ["demolish_partition_wall", "plan_wall_demolition", "add_structural_element", "configure_floor_border_track", "search_estate_floorplans"],
   },
   {
     pattern: /风水|堪輿|堪舆|穿堂|财位|財位|床头|床頭|靠山|冲门|沖門|水火|屏风|屏風|罗盘|羅盤|煞|格局|朝向|坐向|fengshui|feng shui|harmony|wealth corner/i,
@@ -1699,13 +1724,16 @@ export async function runTool(name: string, args: Record<string, unknown>, ctx: 
       const roomId = str("room_id");
       if (roomId && !fp?.rooms.some((room) => room.id === roomId)) return { ok: false, summary: "unknown room", data: { error: "Use a room_id from get_floorplan." } };
       const artifact = chatArtifact(d, kind, roomId);
-      const wallClues = kind === "walls" ? (d.importedFloorplan?.wallClues ?? []) : undefined;
+      const wallClues = kind === "walls" && fp ? getEffectiveWallClues(fp, { electric: d.electric }) : undefined;
       return {
         ok: true, summary: kind, artifact,
         data: {
           result: kind, room_id: roomId,
           status: kind === "panorama-image" ? "export view opened; the workspace will queue the image" : "available in the conversation",
           wall_clues: wallClues && {
+            solid_fill: wallClues.filter((clue) => clue.reason === "solid_fill").length,
+            shelter: wallClues.filter((clue) => clue.reason === "shelter").length,
+            counterweight: wallClues.filter((clue) => clue.reason === "counterweight").length,
             label: wallClues.filter((clue) => clue.reason === "label").length,
             thick: wallClues.filter((clue) => clue.reason === "thick").length,
             verified: false,
@@ -2089,12 +2117,32 @@ export async function runTool(name: string, args: Record<string, unknown>, ctx: 
           };
         });
 
+      const describeWalls = (plan: typeof fp) => {
+        const roomNameById = new Map(plan.rooms.map((r) => [r.id, r.name[d.lang] || r.name.en]));
+        return extractEditableWalls(plan, {
+          shelterRoomId: d.electric?.shelterRoomId,
+          market: d.market,
+        }).map((w) => ({
+          wall_id: w.id,
+          rooms: w.roomIds.map((rid) => roomNameById.get(rid) ?? rid),
+          room_ids: w.roomIds,
+          length_m: w.lengthM,
+          thickness_mm: w.thicknessMm,
+          is_exterior: w.isExterior,
+          is_load_bearing: w.isLoadBearing,
+          kind: w.structuralKind,
+          reason: (w.loadBearingReason ?? w.label)[d.lang],
+          can_merge: w.canMerge,
+        }));
+      };
+
       const isMulti = Boolean(d.levels?.enabled && d.levels.levels.length > 1);
       if (!isMulti) {
         const rooms = describeRooms(fp.rooms);
+        const walls = describeWalls(fp);
         return {
           ok: true, summary: `${rooms.length} rooms`,
-          data: { rooms, doors: fp.doors.length, finishes: d.finishes, placed: d.placements.map((p) => brief(p, d)), market: d.market, units, household: householdBrief(d.household), ...(scope ? { selected_rooms: scope, note: "Only change furniture in the selected rooms this turn." } : {}) },
+          data: { rooms, walls, doors: fp.doors.length, finishes: d.finishes, placed: d.placements.map((p) => brief(p, d)), market: d.market, units, household: householdBrief(d.household), ...(scope ? { selected_rooms: scope, note: "Only change furniture in the selected rooms this turn." } : {}) },
         };
       }
 
@@ -2149,6 +2197,7 @@ export async function runTool(name: string, args: Record<string, unknown>, ctx: 
           stairs,
           levels: levelsInfo,
           rooms: activeRooms,
+          walls: describeWalls(activeFp),
           doors: activeFp.doors.length,
           finishes: d.finishes,
           placed: d.placements.map((p) => brief(p, d)),
@@ -2163,6 +2212,153 @@ export async function runTool(name: string, args: Record<string, unknown>, ctx: 
           units,
           household: householdBrief(d.household),
           ...(scope ? { selected_rooms: scope, note: "Only change furniture in the selected rooms this turn." } : {}),
+        },
+      };
+    }
+    case "demolish_partition_wall": {
+      if (!fp) {
+        return { ok: false, summary: "needs a floor plan", data: { error: "Select or upload a floor plan first." } };
+      }
+      const wallId = str("wall_id");
+      const rawA = str("room_a")?.trim().toLowerCase();
+      const rawB = str("room_b")?.trim().toLowerCase();
+      const walls = extractEditableWalls(fp, {
+        shelterRoomId: d.electric?.shelterRoomId,
+        market: d.market,
+      });
+
+      const matchRoomId = (query?: string): string | undefined => {
+        if (!query) return undefined;
+        const exactId = fp.rooms.find((r) => r.id.toLowerCase() === query);
+        if (exactId) return exactId.id;
+        const byName = fp.rooms.find((r) =>
+          Object.values(r.name).some((n) => n.toLowerCase() === query || n.toLowerCase().includes(query)),
+        );
+        if (byName) return byName.id;
+        const byKind = fp.rooms.find((r) => r.kind.toLowerCase() === query);
+        return byKind?.id;
+      };
+
+      let target = wallId ? walls.find((w) => w.id === wallId) : undefined;
+      if (!target && rawA && rawB) {
+        const idA = matchRoomId(rawA);
+        const idB = matchRoomId(rawB);
+        if (idA && idB && idA !== idB) {
+          target = walls.find((w) => w.roomIds.includes(idA) && w.roomIds.includes(idB));
+        }
+      }
+
+      if (!target) {
+        return {
+          ok: false,
+          summary: "shared wall not found",
+          data: {
+            error: "No matching wall found. Call get_floorplan to inspect available walls and room IDs.",
+            available_mergeable_walls: walls
+              .filter((w) => w.canMerge)
+              .map((w) => ({ wall_id: w.id, room_ids: w.roomIds, label: w.label[d.lang] })),
+          },
+        };
+      }
+
+      // Server-side authoritative guard — ALWAYS ignores any LLM-supplied `is_load_bearing: false`!
+      const guard = checkWallDemolitionGuard(fp, target, {
+        shelterRoomId: d.electric?.shelterRoomId,
+        market: d.market,
+      });
+      if (guard.blocked) {
+        return {
+          ok: false,
+          summary: `Blocked: ${guard.kind} structural wall`,
+          data: {
+            blocked: true,
+            code: "LOAD_BEARING_BLOCKED",
+            wall_id: target.id,
+            structural_kind: guard.kind,
+            reason: guard.reason[d.lang],
+            warning: (guard.legalWarning ?? guard.reason)[d.lang],
+          },
+        };
+      }
+
+      const merged = mergeRoomsAcrossWall(fp, target.id, {
+        shelterRoomId: d.electric?.shelterRoomId,
+        market: d.market,
+      });
+      if (!merged.ok || !merged.floorplan) {
+        return {
+          ok: false,
+          summary: merged.blocked ? "Blocked by structural guard" : "merge failed",
+          data: {
+            blocked: Boolean(merged.blocked),
+            error: merged.errorI18n?.[d.lang] ?? merged.error ?? "Could not merge rooms across this wall.",
+          },
+        };
+      }
+
+      const nextImported = toManualImportedFloorplan(merged.floorplan);
+      d.importedFloorplan = nextImported;
+      d.floorplanId = nextImported.id;
+      d.floorplanRevision = (d.floorplanRevision ?? 0) + 1;
+      delete d.awaitingFloorplan;
+
+      // Reconcile existing placements into merged room polygons
+      const nextPlacements: Placement[] = [];
+      for (const p of d.placements) {
+        const containingRoom =
+          nextImported.rooms.find((r) => pointInPolygon({ x: p.x, z: p.z }, r.polygon)) ??
+          nextImported.rooms.find((r) => r.id === p.roomId);
+        if (!containingRoom) continue;
+        if (pointInPolygon({ x: p.x, z: p.z }, containingRoom.polygon)) {
+          nextPlacements.push({ ...p, roomId: containingRoom.id });
+        } else {
+          const ctr = roomInterior(containingRoom.polygon);
+          nextPlacements.push({
+            ...p,
+            roomId: containingRoom.id,
+            x: Math.round(ctr.x * 100) / 100,
+            z: Math.round(ctr.z * 100) / 100,
+          });
+        }
+      }
+      d.placements = nextPlacements;
+
+      // Record red dashed demolition takeoff entry for budget, rubble haulage & construction sheets
+      const curReno = d.renovation ?? emptyRenovationSettings();
+      const demoRecord = {
+        id: `demo-${Date.now().toString(36).slice(-4)}${curReno.walls.length + 1}`,
+        roomId: target.roomIds[0],
+        label: target.label[d.lang],
+        p1: target.a,
+        p2: target.b,
+        thicknessMm: target.thicknessMm,
+        heightM: d.electric?.ceilingH ?? 2.6,
+        kind: "demolish" as const,
+        isLoadBearing: false,
+        material: "brick" as const,
+      };
+      d.renovation = mergeRenovationSettings(curReno, { walls: [...curReno.walls, demoRecord] }, nextImported);
+      const bom = buildRenovationBom(d.renovation, nextImported, d.market, d.electric?.shelterRoomId);
+      const rep = report(d);
+
+      return {
+        ok: true,
+        summary: `Demolished ${target.label[d.lang]} (${nextImported.rooms.length} rooms remaining)`,
+        artifact: chatArtifact(d, "renovation", target.roomIds[0]),
+        data: {
+          demolished_wall_id: target.id,
+          demolished_label: target.label[d.lang],
+          merged_room_ids: target.roomIds,
+          remaining_room_count: nextImported.rooms.length,
+          impact: merged.impact,
+          demolition_takeoff: {
+            demolish_area_m2: bom.demolition.demolishAreaM2,
+            rubble_bags: bom.demolition.rubbleBags,
+            haulage_trips: bom.demolition.haulageTrips,
+            range_local: [bom.demolition.lowLocal, bom.demolition.highLocal],
+            currency: bom.currency,
+          },
+          total_budget_local: rep.budget.totalLocal,
         },
       };
     }

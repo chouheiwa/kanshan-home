@@ -4,6 +4,12 @@ import { tr } from "./electric/labels";
 import { buildRoomLabelName, defaultRoomName, distanceToEdge, polygonArea } from "./importPlan";
 import { pointInPolygon } from "./layout";
 import { boundsOf, splitTJunctions } from "./presets";
+import {
+  checkWallDemolitionGuard,
+  getEffectiveWallClues,
+  isValidWallClueReason,
+  type StructuralWallKind,
+} from "./structuralGuard";
 import type { Door, Floorplan, I18n, ImportedFloorplan, Pt, Room, RoomKind, WallClue } from "./types";
 
 const EPS = 0.035;
@@ -26,7 +32,10 @@ export type EditableWall = {
   roomIds: string[];
   isExterior: boolean;
   isLoadBearing: boolean;
+  structuralKind: StructuralWallKind;
+  thicknessMm: number;
   loadBearingReason?: I18n;
+  legalWarning?: I18n;
   canMerge: boolean;
   label: I18n;
 };
@@ -166,14 +175,6 @@ export function getRoomDimensions(fp: Floorplan): RoomDimensionSummary[] {
   });
 }
 
-function matchesWallClue(a: Pt, b: Pt, clues: WallClue[]): WallClue | undefined {
-  const mid = { x: (a.x + b.x) / 2, z: (a.z + b.z) / 2 };
-  return clues.find((c) => {
-    const cmid = { x: (c.a.x + c.b.x) / 2, z: (c.a.z + c.b.z) / 2 };
-    return distanceToEdge(mid, c.a, c.b) < 0.18 || distanceToEdge(cmid, a, b) < 0.18;
-  });
-}
-
 function roomPairLabel(rooms: Room[]): I18n {
   if (rooms.length === 2) {
     return {
@@ -202,9 +203,10 @@ function roomPairLabel(rooms: Room[]): I18n {
  */
 export function extractEditableWalls(
   fp: Floorplan & { wallClues?: WallClue[] },
-  opts?: { extraLoadBearingIds?: ReadonlySet<string> },
+  opts?: { extraLoadBearingIds?: ReadonlySet<string>; shelterRoomId?: string; market?: string },
 ): EditableWall[] {
-  const clues = fp.wallClues ?? [];
+  const effectiveClues = getEffectiveWallClues(fp, { shelterRoomId: opts?.shelterRoomId });
+  const effectiveFp = effectiveClues.length ? { ...fp, wallClues: effectiveClues } : fp;
   type RawEdge = {
     a: Pt;
     b: Pt;
@@ -260,35 +262,15 @@ export function extractEditableWalls(
     if (seenKey.has(dedupeKey)) continue;
     seenKey.add(dedupeKey);
 
-    const isExterior = adjacentRooms.length < 2;
-    const clue = matchesWallClue(e.a, e.b, clues);
     const id = `w-${e.orientation[0]}-${Math.round(mid.x * 100)}-${Math.round(mid.z * 100)}`;
     const forcedBearing = Boolean(opts?.extraLoadBearingIds?.has(id));
-    const isLoadBearing = isExterior || Boolean(clue) || forcedBearing;
-
-    let loadBearingReason: I18n | undefined;
-    if (isExterior) {
-      loadBearingReason = tr(
-        "Exterior perimeter / party wall — cannot be demolished.",
-        "建筑外墙 / 分户承重墙，严禁拆除打通！",
-        "建築外牆 / 分戶承重牆，嚴禁拆除打通！",
-        "外壁・戸境壁のため解体不可です。",
-      );
-    } else if (clue) {
-      loadBearingReason = tr(
-        "Blueprint structural / thick shear wall — Load-Bearing Lock active.",
-        "户型图标注加粗承重剪力墙，已触发承重安全锁，严禁拆改！",
-        "戶型圖標註加粗承重剪力牆，已觸發承重安全鎖，嚴禁拆改！",
-        "図面上の構造耐力壁のため、安全ロックで解体禁止です。",
-      );
-    } else if (forcedBearing) {
-      loadBearingReason = tr(
-        "Marked as structural load-bearing wall — protected.",
-        "已标记为结构承重墙，严禁拆改！",
-        "已標記為結構承重牆，嚴禁拆改！",
-        "構造耐力壁として保護されています。",
-      );
-    }
+    const guard = checkWallDemolitionGuard(effectiveFp, { a: e.a, b: e.b }, {
+      shelterRoomId: opts?.shelterRoomId,
+      market: opts?.market ?? fp.market,
+      forceLoadBearing: forcedBearing,
+    });
+    const isExterior = adjacentRooms.length < 2 || guard.classification.isExterior;
+    const isLoadBearing = guard.isLoadBearing;
 
     const roomsForLabel = roomIds
       .map((rid) => fp.rooms.find((r) => r.id === rid))
@@ -309,7 +291,10 @@ export function extractEditableWalls(
       roomIds,
       isExterior,
       isLoadBearing,
-      loadBearingReason,
+      structuralKind: guard.kind,
+      thicknessMm: guard.classification.thicknessMm,
+      loadBearingReason: isLoadBearing ? guard.reason : undefined,
+      legalWarning: guard.legalWarning,
       canMerge: roomIds.length === 2 && !isLoadBearing,
       label: roomPairLabel(roomsForLabel),
     });
@@ -427,19 +412,36 @@ export function moveEditableWall(
   fp: Floorplan & { wallClues?: WallClue[] },
   wallId: string,
   deltaM: number,
-  opts?: { minRoomSpanM?: number },
+  opts?: { minRoomSpanM?: number; shelterRoomId?: string; market?: string },
 ): WallEditResult {
   const minSpan = opts?.minRoomSpanM ?? 1.0;
   if (!Number.isFinite(deltaM) || Math.abs(deltaM) < 0.005) {
     return { ok: true, floorplan: fp, impact: computeWallEditImpact(fp, fp) };
   }
-  const walls = extractEditableWalls(fp);
+  const walls = extractEditableWalls(fp, { shelterRoomId: opts?.shelterRoomId, market: opts?.market });
   const target = walls.find((w) => w.id === wallId);
   if (!target) {
     return {
       ok: false,
       error: "Wall not found.",
       errorI18n: tr("Wall not found.", "未找到该面墙体。", "未找到該面牆體。", "指定の壁が見つかりません。"),
+    };
+  }
+  if (target.isLoadBearing) {
+    const msg =
+      target.legalWarning ??
+      target.loadBearingReason ??
+      tr(
+        "Structural Safety Lock: Exterior, load-bearing, counterweight, and shelter walls cannot be shifted or demolished.",
+        "承重安全锁拦截：外墙、承重剪力墙、配重墙及防空壕墙体严禁推拉位移或拆改！",
+        "承重安全鎖攔截：外牆、承重剪力牆、配重牆及防空壕牆體嚴禁推拉位移或拆改！",
+        "構造安全ロック：外壁・耐力壁・シェルター壁は移動・解体禁止です。",
+      );
+    return {
+      ok: false,
+      blocked: true,
+      error: msg["zh-Hans"],
+      errorI18n: msg,
     };
   }
   if (!target.moveAxis) {
@@ -563,11 +565,13 @@ export function moveEditableWall(
     ...r,
     area: r1(polygonArea(r.polygon)),
   }));
+  const effectiveClues = getEffectiveWallClues(fp, { shelterRoomId: opts?.shelterRoomId });
   const nextFp: Floorplan = {
     ...fp,
     rooms: normalizedRooms,
     doors: nextDoors,
     bounds: boundsOf(normalizedRooms),
+    ...(effectiveClues.length ? { wallClues: effectiveClues } : {}),
   };
 
   return {
@@ -610,19 +614,18 @@ export function setRoomDimensionMm(
     return { ok: true, floorplan: fp, impact: computeWallEditImpact(fp, fp) };
   }
 
-  // Prefer moving the max-side boundary wall of this room; if blocked, try the min-side wall inverted
+  // Prefer non-load-bearing interior walls only; load-bearing/exterior walls remain locked
   const walls = extractEditableWalls(fp).filter((w) => w.moveAxis === axis && w.roomIds.includes(roomId));
   const maxCoord = axis === "x" ? bb.maxX : bb.maxZ;
   const minCoord = axis === "x" ? bb.minX : bb.minZ;
   const maxWall = walls.find((w) => Math.abs(w.coord - maxCoord) < EPS);
   const minWall = walls.find((w) => Math.abs(w.coord - minCoord) < EPS);
 
-  // Prefer interior wall first when resizing so outer apartment envelope stays stable if possible
   const candidates: Array<{ wall: EditableWall; delta: number }> = [];
-  if (maxWall && !maxWall.isExterior) candidates.push({ wall: maxWall, delta: deltaM });
-  if (minWall && !minWall.isExterior) candidates.push({ wall: minWall, delta: -deltaM });
-  if (maxWall && maxWall.isExterior) candidates.push({ wall: maxWall, delta: deltaM });
-  if (minWall && minWall.isExterior) candidates.push({ wall: minWall, delta: -deltaM });
+  if (maxWall && !maxWall.isLoadBearing) candidates.push({ wall: maxWall, delta: deltaM });
+  if (minWall && !minWall.isLoadBearing) candidates.push({ wall: minWall, delta: -deltaM });
+  if (maxWall && maxWall.isLoadBearing) candidates.push({ wall: maxWall, delta: deltaM });
+  if (minWall && minWall.isLoadBearing) candidates.push({ wall: minWall, delta: -deltaM });
 
   let lastErr: WallEditResult = { ok: false, error: "No movable wall found for this room." };
   for (const cand of candidates) {
@@ -757,7 +760,7 @@ const ROOM_MERGE_PRIORITY: Partial<Record<RoomKind, number>> = {
 export function mergeRoomsAcrossWall(
   fp: Floorplan & { wallClues?: WallClue[] },
   wallId: string,
-  opts?: { extraLoadBearingIds?: ReadonlySet<string> },
+  opts?: { extraLoadBearingIds?: ReadonlySet<string>; shelterRoomId?: string; market?: string },
 ): WallEditResult {
   const walls = extractEditableWalls(fp, opts);
   const wall = walls.find((w) => w.id === wallId);
@@ -770,6 +773,7 @@ export function mergeRoomsAcrossWall(
   }
   if (wall.isLoadBearing) {
     const msg =
+      wall.legalWarning ??
       wall.loadBearingReason ??
       tr(
         "Load-Bearing Safety Lock: structural wall cannot be demolished!",
@@ -847,11 +851,13 @@ export function mergeRoomsAcrossWall(
     area: r1(polygonArea(r.polygon)),
   }));
 
+  const effectiveClues = getEffectiveWallClues(fp, { shelterRoomId: opts?.shelterRoomId });
   const nextFp: Floorplan = {
     ...fp,
     rooms: normalizedRooms,
     doors: nextDoors,
     bounds: boundsOf(normalizedRooms),
+    ...(effectiveClues.length ? { wallClues: effectiveClues } : {}),
   };
 
   return {
@@ -987,11 +993,13 @@ export function splitRoomWithWall(
     area: r1(polygonArea(r.polygon)),
   }));
 
+  const effectiveClues = getEffectiveWallClues(fp);
   const nextFp: Floorplan = {
     ...fp,
     rooms: normalizedRooms,
     doors: nextDoors,
     bounds: boundsOf(normalizedRooms),
+    ...(effectiveClues.length ? { wallClues: effectiveClues } : {}),
   };
 
   return {
@@ -1009,6 +1017,7 @@ export function toManualImportedFloorplan(
     ...r,
     area: r1(polygonArea(r.polygon)),
   }));
+  const wallClues = getEffectiveWallClues(fp);
   return {
     id: fp.id.startsWith("custom-") ? fp.id : `custom-${fp.id}`,
     name: fp.name,
@@ -1019,7 +1028,7 @@ export function toManualImportedFloorplan(
     doors: fp.doors.map((d) => ({ ...d, x: r3(d.x), z: r3(d.z) })),
     bounds: boundsOf(rooms),
     format: fp.format ?? "dxf",
-    wallClues: fp.wallClues ?? [],
+    wallClues,
     recognition: {
       engine: "manual",
       confidence: "high",
@@ -1113,7 +1122,7 @@ export function validateWallEditedPlan(input: unknown): ImportedFloorplan {
   const wallClues: WallClue[] = (Array.isArray(raw.wallClues) ? raw.wallClues : []).slice(0, 140).flatMap((c) => {
     if (!c || typeof c !== "object" || Array.isArray(c)) return [];
     const obj = c as Record<string, unknown>;
-    if (obj.reason !== "label" && obj.reason !== "thick") return [];
+    if (!isValidWallClueReason(obj.reason)) return [];
     const a = obj.a as Record<string, unknown> | undefined;
     const b = obj.b as Record<string, unknown> | undefined;
     const ax = Number(a?.x), az = Number(a?.z), bx = Number(b?.x), bz = Number(b?.z);

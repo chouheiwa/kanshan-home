@@ -248,9 +248,16 @@ function close1PxPinholes(mask: Uint8Array, width: number, height: number): Uint
 /**
  * Detect CAD-style double-line hollow walls (pairs of parallel thin dark lines separated by a
  * 3..maxCavityPx light gap) and fill their cores solid so wall cavities never leak or spawn micro-rooms.
+ * Also preserves `hollowDoubleLineMask` so downstream load-bearing wall detection never mislabels
+ * hollow double-line partition walls as solid-filled structural walls.
  */
-function fillDoubleLineWalls(mask: Uint8Array, width: number, height: number): Uint8Array {
+function fillDoubleLineWalls(
+  mask: Uint8Array,
+  width: number,
+  height: number,
+): { filled: Uint8Array; hollowDoubleLineMask: Uint8Array } {
   const out = new Uint8Array(mask);
+  const hollowDoubleLineMask = new Uint8Array(mask.length);
   const minDim = Math.min(width, height);
   const minRun = Math.max(22, Math.round(minDim * 0.055));
   const maxCavity = Math.min(20, Math.max(8, Math.round(minDim * 0.036)));
@@ -340,10 +347,18 @@ function fillDoubleLineWalls(mask: Uint8Array, width: number, height: number): U
         if (interiorTotal > 0 && interiorInk / interiorTotal > 0.55) continue;
 
         filledSpans.push({ p0, p1, a, b });
+        const padLo = Math.max(0, p0 - 1);
+        const padHi = Math.min((horizontal ? height : width) - 1, p1 + 1);
         for (let l = p0; l <= p1; l++) {
           for (let p = a; p <= b; p++) {
             if (horizontal) out[l * width + p] = 1;
             else out[p * width + l] = 1;
+          }
+        }
+        for (let l = padLo; l <= padHi; l++) {
+          for (let p = a; p <= b; p++) {
+            if (horizontal) hollowDoubleLineMask[l * width + p] = 1;
+            else hollowDoubleLineMask[p * width + l] = 1;
           }
         }
       }
@@ -367,13 +382,14 @@ function fillDoubleLineWalls(mask: Uint8Array, width: number, height: number): U
         for (let x = v.p0; x <= v.p1; x++) {
           if (x >= 0 && x < width && y >= 0 && y < height) {
             out[y * width + x] = 1;
+            hollowDoubleLineMask[y * width + x] = 1;
           }
         }
       }
     }
   }
 
-  return out;
+  return { filled: out, hollowDoubleLineMask };
 }
 
 /**
@@ -941,11 +957,13 @@ function runExtractionPass(
   regions: Region[];
   doorCandidates: Pt[];
   backbone: Uint8Array;
+  rawMask: Uint8Array;
+  hollowDoubleLineMask: Uint8Array;
   bounds: { minX: number; maxX: number; minY: number; maxY: number; pixelCount: number };
   scale: number;
 } | null {
   const rawMask = extractWallCandidates(normLum, rgb, width, height, relax);
-  const doubleFilled = fillDoubleLineWalls(rawMask, width, height);
+  const { filled: doubleFilled, hollowDoubleLineMask } = fillDoubleLineWalls(rawMask, width, height);
   const { backbone } = extractWallBackbone(doubleFilled, width, height, relax);
 
   // In relaxed pass, gently dilate wall backbone by 1px to bridge faint hairlines
@@ -1037,7 +1055,7 @@ function runExtractionPass(
     regions.length = 30;
   }
 
-  return { regions, doorCandidates, backbone: working, bounds, scale };
+  return { regions, doorCandidates, backbone: working, rawMask, hollowDoubleLineMask, bounds, scale };
 }
 
 export function planFromRaster(
@@ -1065,7 +1083,7 @@ export function planFromRaster(
     throw new Error("No wall strokes found in the image.");
   }
 
-  const { bounds, scale, backbone } = result;
+  const { bounds, scale, backbone, rawMask, hollowDoubleLineMask } = result;
   const sourceCrop = {
     x: bounds.minX / Math.max(1, width),
     y: bounds.minY / Math.max(1, height),
@@ -1222,26 +1240,45 @@ export function planFromRaster(
     });
   }
 
-  // Compute thick-wall structural clues along active (indoor) room boundaries on the cleaned wall backbone
+  // Compute solid-filled load-bearing structural clues along active (indoor) room boundaries:
+  // Explicitly excludes walls covered by `hollowDoubleLineMask` so CAD hollow double-line partition walls
+  // are NEVER misclassified as solid load-bearing walls!
   const wallClues: WallClue[] = [];
   for (const { rawBoundary } of keptMetric) {
     rawBoundary.forEach((a, i) => {
       const b = rawBoundary[(i + 1) % rawBoundary.length];
       const len = Math.hypot(a.x - b.x, a.z - b.z);
-      if (len * scale < 0.9) return;
-      const runs = [0.25, 0.5, 0.75].map((t) => {
+      if (len * scale < 0.85) return;
+      const samples = [0.2, 0.35, 0.5, 0.65, 0.8].map((t) => {
         const x = a.x + (b.x - a.x) * t, z = a.z + (b.z - a.z) * t;
         const dx = (b.z - a.z) / len, dz = (a.x - b.x) / len;
         let run = 0;
+        let hollowHits = 0;
+        let rawSolidHits = 0;
         for (let k = 0.5; k * scale <= 0.65; k += 1) {
           const px = Math.floor(x + dx * k), pz = Math.floor(z + dz * k);
-          if (px < 0 || px >= width || pz < 0 || pz >= height || !backbone[pz * width + px]) break;
+          if (px < 0 || px >= width || pz < 0 || pz >= height) break;
+          const idx = pz * width + px;
+          if (!backbone[idx]) break;
           run++;
+          if (hollowDoubleLineMask[idx]) hollowHits++;
+          if (rawMask[idx]) rawSolidHits++;
         }
-        return run * scale;
+        return {
+          thickM: run * scale,
+          run,
+          hollowHits,
+          rawSolidHits,
+        };
       });
-      if (runs.every((size) => size >= 0.22 && size < 0.64)) {
-        wallClues.push({ a: alignedConvert(a), b: alignedConvert(b), reason: "thick" });
+      const totalRun = samples.reduce((s, r) => s + r.run, 0);
+      if (totalRun < 5) return;
+      const hollowRatio = samples.reduce((s, r) => s + r.hollowHits, 0) / totalRun;
+      if (hollowRatio >= 0.3) return; // Hollow double-line partition wall -> non-load-bearing
+      const solidInkRatio = samples.reduce((s, r) => s + r.rawSolidHits, 0) / totalRun;
+      const thickSamples = samples.filter((s) => s.thickM >= 0.2 && s.thickM < 0.64).length;
+      if (thickSamples >= 4 && solidInkRatio >= 0.72) {
+        wallClues.push({ a: alignedConvert(a), b: alignedConvert(b), reason: "solid_fill" });
       }
     });
   }

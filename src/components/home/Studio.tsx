@@ -82,6 +82,8 @@ import {
   resolveLevelFloorplan,
 } from "@/lib/home/levels/multiLevel"; // Villa Stage B-1
 import type { RenovationSettings } from "@/lib/home/renovation/types"; // Stage 11
+import { emptyRenovationSettings } from "@/lib/home/renovation/decorAdvanced";
+import { STRUCTURAL_LEGEND_COPY } from "@/lib/home/structuralGuard";
 import type { HomeSummary, PlanSummary } from "@/lib/home/summary";
 import { BRIEF_KEY, Brand, Icon, LangSwitch, PlanOutlineSvg, checkLabel, count, detectClientLang, displayHomeName, money, readSavedLang, rememberLang, useLang, type IconName } from "./ui";
 import { BudgetExtras, FreightQuoteCard, PoolCard, QuotesCard, SetMatchCard, SimilarCard, TimelineCard, freightLabel } from "./Flow";
@@ -212,7 +214,7 @@ import {
   formatSurfaceMaterialName,
   type SurfaceFinishesState,
 } from "@/lib/home/surfaceBrush";
-import { toManualImportedFloorplan } from "@/lib/home/wallEdit";
+import { extractEditableWalls, mergeRoomsAcrossWall, toManualImportedFloorplan, type EditableWall } from "@/lib/home/wallEdit";
 import { captureStageCanvasDataUrl } from "@/lib/home/aiRender"; // Stage 10
 import {
   BUILD_ANIM_SPEC,
@@ -5422,6 +5424,7 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
                 onSave={(renovation) => patch({ renovation })}
                 onPreview={locked ? undefined : setPreviewRenovation}
                 onOpenWallEditor={() => setWallEditOpen(true)}
+                onDemolishPartitionWall={handleDemolishPartitionWall}
               />
             ) : <div className="soft-card"><p className="muted small">{t("awaitingStage")}</p></div>
           )}
@@ -6723,6 +6726,82 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
     [readOnly, locked, patch, lang, flashKanshan],
   );
 
+  const handleDemolishPartitionWall = useCallback(
+    async (wall: EditableWall): Promise<boolean> => {
+      const baseFp = activeFloorplan ?? readyPlan;
+      if (!baseFp) return false;
+      const merged = mergeRoomsAcrossWall(baseFp, wall.id, {
+        shelterRoomId: design.electric?.shelterRoomId,
+        market: design.market,
+      });
+      if (!merged.ok || !merged.floorplan) {
+        flashKanshan(
+          merged.errorI18n?.[lang] ?? merged.error ?? (lang === "en" ? "Structural wall cannot be demolished." : "承重墙严禁拆改！"),
+          "warn",
+        );
+        return false;
+      }
+      const baseReno = effectiveRenovation ?? emptyRenovationSettings();
+      const demoRecord = {
+        id: `demo-${Date.now().toString(36).slice(-4)}${baseReno.walls.length + 1}`,
+        roomId: wall.roomIds[0],
+        label: wall.label[lang],
+        p1: wall.a,
+        p2: wall.b,
+        thicknessMm: wall.thicknessMm,
+        heightM: syncedCeilingH ?? 2.6,
+        kind: "demolish" as const,
+        isLoadBearing: false,
+        material: "brick" as const,
+      };
+      const nextReno: RenovationSettings = {
+        ...baseReno,
+        walls: [...baseReno.walls, demoRecord],
+      };
+
+      if (readOnly || locked) {
+        setPreviewFloorplan(merged.floorplan);
+        setPreviewRenovation(nextReno);
+        setSelection(null);
+        flashKanshan(
+          lang === "en"
+            ? `Knocked down "${wall.label.en}" & merged rooms in 2D/3D (local preview)!`
+            : `已打通非承重隔断「${wall.label[lang]}」，2D/3D 空间已实时贯通合并（本地预览）！`,
+          "ok",
+        );
+        return true;
+      }
+
+      const payload = toManualImportedFloorplan(merged.floorplan);
+      const ok = await patch({ wallEditFloorplan: payload, renovation: nextReno });
+      if (ok) {
+        setPreviewFloorplan(null);
+        setPreviewRenovation(null);
+        setSelection(null);
+        flashKanshan(
+          lang === "en"
+            ? `Knocked down "${wall.label.en}", merged rooms in 2D/3D & logged demolition takeoff!`
+            : `已打通非承重隔断「${wall.label[lang]}」，2D/3D 空间已真实贯通并记入拆改工程量！`,
+          "ok",
+        );
+      }
+      return ok;
+    },
+    [
+      activeFloorplan,
+      readyPlan,
+      design.electric?.shelterRoomId,
+      design.market,
+      effectiveRenovation,
+      syncedCeilingH,
+      readOnly,
+      locked,
+      patch,
+      lang,
+      flashKanshan,
+    ],
+  );
+
   // ESC key clears active laser lines / exits measure or brush tool cleanly
   useEffect(() => {
     if (!measureActive && !brushMode && !wallEditOpen) return;
@@ -7627,13 +7706,18 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
               </div>
             )}
 
-            {/* Stage 9: Floating Coohom/Figma-style Direct Manipulation Context Bar ("点谁改谁") */}
-            {selection && readyPlan && (viewport === "design" || viewport === "plan") && !isGuest && !demo.active && !isDemoReadOnly && (
+            {/* Stage 9 + Item #197: Floating Direct Manipulation Context Bar (wall structural badges also visible on read-only demo homes) */}
+            {selection &&
+              readyPlan &&
+              (viewport === "design" || viewport === "plan") &&
+              !demo.active &&
+              (selection.kind === "wall" || (!isGuest && !isDemoReadOnly)) && (
               <CanvasContextBar
                 selection={selection}
                 lang={lang}
                 units={units}
                 locked={locked}
+                readOnlyDemo={isDemoReadOnly || isGuest}
                 placement={selectedPlacement}
                 catalogItem={selectedCatalogItem}
                 canSwapVariant={selectedCategoryVariants.length >= 2}
@@ -7661,9 +7745,33 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
                   openTool("decor", { decorSub: "ceiling_wall" });
                 }}
                 onOpenOpenings={() => openTool("decor", { decorSub: "openings" })}
+                onDemolishWall={(sel) => {
+                  const baseFp = activeFloorplan ?? readyPlan;
+                  if (!baseFp || !sel.wallId) return;
+                  const target = extractEditableWalls(baseFp, {
+                    shelterRoomId: design.electric?.shelterRoomId,
+                    market: design.market,
+                  }).find((w) => w.id === sel.wallId);
+                  if (target) void handleDemolishPartitionWall(target);
+                }}
                 onEditCabinet={() => openTool("cabinets")}
                 onStepCabinetWidth={(cabId, deltaMm) => void handleStepCabinetWidth(cabId, deltaMm)}
               />
+            )}
+
+            {/* Item #197: Sales-Office 2D Architectural Structural Wall Legend Pill (visible in 2D Plan view on desktop & mobile) */}
+            {readyPlan && viewport === "plan" && !demo.active && (
+              <div className="plan-2d-wall-legend" data-testid="plan-2d-wall-legend" role="note">
+                <span className="plan-2d-legend-item">
+                  <b className="kj-wall-swatch-solid" aria-hidden="true" />
+                  <span>{STRUCTURAL_LEGEND_COPY.loadBearing[lang]}</span>
+                </span>
+                <span className="plan-2d-legend-sep" aria-hidden="true">|</span>
+                <span className="plan-2d-legend-item">
+                  <b className="kj-wall-swatch-hollow" aria-hidden="true" />
+                  <span>{STRUCTURAL_LEGEND_COPY.partition[lang]}</span>
+                </span>
+              </div>
             )}
 
             {/* 家具卖场尺码模拟器：登录后点选任意家具即弹出尺码 / 匹配度面板（测距标尺或材质刷激活时自动让出画布） */}
@@ -7894,8 +8002,16 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
                     designId={design.id}
                     customAssets={design.customAssets}
                     selection={selection}
-                    onSelect={(viewport === "design" || viewport === "plan") && !locked ? setSelection : undefined}
+                    onSelect={
+                      (viewport === "design" || viewport === "plan") && !demo.active
+                        ? (sel) => {
+                            if (locked && sel && sel.kind !== "wall") return;
+                            setSelection(sel);
+                          }
+                        : undefined
+                    }
                     market={design.market}
+                    shelterRoomId={design.electric?.shelterRoomId}
                     north={design.north}
                     household={design.household}
                     panoramaRoom={viewport === "panorama" ? activeRoom ?? undefined : undefined}
@@ -8086,6 +8202,8 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
                       fp={activeFloorplan ?? readyPlan}
                       lang={lang}
                       ceilingH={syncedCeilingH}
+                      market={design.market}
+                      shelterRoomId={design.electric?.shelterRoomId}
                       readOnly={readOnly || locked}
                       onApply={handleApplyWallEdit}
                       onClose={() => setWallEditOpen(false)}

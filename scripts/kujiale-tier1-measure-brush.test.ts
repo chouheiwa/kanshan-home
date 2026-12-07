@@ -163,15 +163,20 @@ test("3. Free wall drag/resize keeps shared rooms airtight and recalculates area
   assert.ok(masterAfter.areaM2 > masterBefore.areaM2, "Master room area must increase");
   assert.ok(bed2After.areaM2 < bed2Before.areaM2, "Bedroom 2 area must decrease symmetrically");
 
-  // Pushing an exterior wall expands total net area & recalculates tiling boxes + paint area
+  // Item #197: Exterior perimeter walls are hard-locked by the structural guard and cannot be shifted
   const walls = extractEditableWalls(fpHdb);
   const rightOuter = walls.find((w) => w.isExterior && w.moveAxis === "x" && Math.abs(w.coord - fpHdb.bounds.maxX) < 0.05);
   assert.ok(rightOuter, "Should locate right exterior wall");
-  const expanded = moveEditableWall(fpHdb, rightOuter.id, 0.6);
-  assert.equal(expanded.ok, true, expanded.error);
-  assert.ok(expanded.impact!.deltaAreaM2 >= 1.5, `Expected >=1.5m² net area increase, got ${expanded.impact!.deltaAreaM2}`);
-  assert.ok(expanded.impact!.deltaTilingBoxes > 0, "Tiling box count must increase with area");
-  assert.ok(expanded.impact!.deltaWallPaintAreaM2 > 0, "Wall paint area must increase");
+  const blockedOuter = moveEditableWall(fpHdb, rightOuter.id, 0.6);
+  assert.equal(blockedOuter.ok, false, "Exterior wall must be locked against shifting");
+  assert.equal(blockedOuter.blocked, true, "Exterior wall shift must report blocked=true");
+
+  // Shifting an interior non-load-bearing shared wall recalculates room areas cleanly
+  const livingKitchen = walls.find((w) => w.canMerge && w.roomIds.includes("living") && w.roomIds.includes("kitchen"));
+  assert.ok(livingKitchen, "Should locate interior non-load-bearing living <-> kitchen partition");
+  const shiftedPart = moveEditableWall(fpHdb, livingKitchen.id, 0.4);
+  assert.equal(shiftedPart.ok, true, shiftedPart.error);
+  assert.ok(shiftedPart.impact!.roomDiffs.length >= 2, "Adjacent rooms must update area symmetrically");
 });
 
 test("4. Non-load-bearing wall merge produces union polygon, load-bearing wall is strictly blocked, and room split works", () => {

@@ -136,12 +136,16 @@ function markModelUnsupported(cfg: VisionProviderConfig): void {
   unsupportedModels.set(`${cfg.baseUrl}|${cfg.model}`, Date.now() + UNSUPPORTED_TTL_MS);
 }
 
-const VISION_USER_PROMPT = `Extract every individual room/zone, doorway center, and printed total area (if shown) from this floor plan as strict JSON only:
-{"totalAreaM2":null,"areaKind":null,"rooms":[{"kind":"living|dining|bedroom|kitchen|bathroom|balcony|study|genkan|laundry|courtyard|terrace|other","zone":"indoor|outdoor","label":"中文房间名","bbox":[x1,z1,x2,z2]}],"doors":[{"x":500,"z":420,"kind":"entry|interior"}]}
+const VISION_USER_PROMPT = `Extract every individual room/zone, doorway center, load-bearing structural wall clues, and printed total area (if shown) from this floor plan as strict JSON only:
+{"totalAreaM2":null,"areaKind":null,"rooms":[{"kind":"living|dining|bedroom|kitchen|bathroom|balcony|study|genkan|laundry|courtyard|terrace|other","zone":"indoor|outdoor","label":"中文房间名","bbox":[x1,z1,x2,z2]}],"doors":[{"x":500,"z":420,"kind":"entry|interior"}],"wallClues":[{"a":{"x":120,"z":450},"b":{"x":420,"z":450},"reason":"solid_fill|label|thick|shelter|counterweight"}]}
 Rules:
 - Coordinates x (left->right) and z (top->bottom) are integers in 0..1000 across the full image.
 - Always classify "zone": mark sunken courtyards (下沉庭院), courtyards/gardens (庭院/私家花园/花园/院子/草坪), outdoor/rooftop/large terraces (室外露台/屋顶露台/大露台), exterior corridors/public lobbies/elevator halls (外廊/架空层/公共走道/公摊/电梯厅) as "zone":"outdoor" (kind "courtyard" or "terrace").
 - Mark all interior rooms (客厅/餐厅/主卧/次卧/儿童房/书房/厨房/卫生间/玄关/储藏间/衣帽间/走廊) AND attached residential balconies (阳台/开敞阳台/景观阳台/生活阳台, kind "balcony") as "zone":"indoor".
+- Structural walls ("wallClues") follow architectural sales-office drawing standards:
+  * Solid pure-black filled thick walls / solid black square structural columns -> output in "wallClues" with "reason":"solid_fill".
+  * White hollow double-line walls / thin light-gray partition walls -> non-load-bearing partitions, DO NOT put them in "wallClues".
+  * Walls with text annotations such as "承重墙 / 剪力墙 / load-bearing" -> "reason":"label"; "配重墙 / balcony counterweight" -> "reason":"counterweight"; "防空壕 / 防空洞 / Household Shelter / HS / Bomb Shelter" -> "reason":"shelter".
 - Ignore furniture/watermarks/titles; adjacent rooms share wall edges. For an L-shaped room use "polygon":[{"x":0,"z":0},...] instead of bbox.
 - Set totalAreaM2 to any printed area number ("gross" for 建面, "net" for 套内). Return JSON only.`;
 
@@ -780,19 +784,98 @@ export function stitchVisionFloorplan(
     }
   }
 
+  const normalizeClueReason = (rawReason: unknown): WallClue["reason"] | null => {
+    if (typeof rawReason !== "string") return null;
+    const norm = rawReason.trim().toLowerCase();
+    if (norm === "solid_fill" || norm === "solid" || norm === "shear" || norm === "load_bearing" || norm === "bearing") {
+      return "solid_fill";
+    }
+    if (norm === "shelter" || norm === "household_shelter" || norm === "bomb_shelter" || norm === "hs") {
+      return "shelter";
+    }
+    if (norm === "counterweight" || norm === "balcony_counterweight" || norm === "parapet") {
+      return "counterweight";
+    }
+    if (norm === "label") return "label";
+    if (norm === "thick") return "thick";
+    return null;
+  };
+
+  const snapClueToWallEdge = (a: Pt, b: Pt): { a: Pt; b: Pt } | null => {
+    const dx = b.x - a.x;
+    const dz = b.z - a.z;
+    const len = Math.hypot(dx, dz);
+    if (len < 0.25) return null;
+    const ux = dx / len;
+    const uz = dz / len;
+    const mid = { x: (a.x + b.x) / 2, z: (a.z + b.z) / 2 };
+
+    let bestEdge: EdgeInfo | null = null;
+    let bestScore = Infinity;
+    for (const edge of allEdges) {
+      const edx = edge.b.x - edge.a.x;
+      const edz = edge.b.z - edge.a.z;
+      const elen = Math.hypot(edx, edz);
+      if (elen < 0.25) continue;
+      const eux = edx / elen;
+      const euz = edz / elen;
+      const cos = Math.abs(ux * eux + uz * euz);
+      if (cos < 0.85) continue;
+      const dist = distanceToEdge(mid, edge.a, edge.b);
+      if (dist > 0.65) continue;
+      // Prefer shared interior edges slightly when equidistant so interior shear walls snap cleanly
+      const score = dist + (edge.shared ? 0 : 0.04);
+      if (score < bestScore) {
+        bestScore = score;
+        bestEdge = edge;
+      }
+    }
+    if (!bestEdge) return { a, b };
+
+    const edx = bestEdge.b.x - bestEdge.a.x;
+    const edz = bestEdge.b.z - bestEdge.a.z;
+    const elen = Math.hypot(edx, edz) || 1;
+    const eux = edx / elen;
+    const euz = edz / elen;
+    const ta = Math.max(0, Math.min(elen, (a.x - bestEdge.a.x) * eux + (a.z - bestEdge.a.z) * euz));
+    const tb = Math.max(0, Math.min(elen, (b.x - bestEdge.a.x) * eux + (b.z - bestEdge.a.z) * euz));
+    const lo = Math.min(ta, tb);
+    const hi = Math.max(ta, tb);
+    if (hi - lo < 0.25) return { a: bestEdge.a, b: bestEdge.b };
+    const snapA: Pt = {
+      x: Math.round((bestEdge.a.x + eux * lo) * 1000) / 1000,
+      z: Math.round((bestEdge.a.z + euz * lo) * 1000) / 1000,
+    };
+    const snapB: Pt = {
+      x: Math.round((bestEdge.a.x + eux * hi) * 1000) / 1000,
+      z: Math.round((bestEdge.a.z + euz * hi) * 1000) / 1000,
+    };
+    return { a: snapA, b: snapB };
+  };
+
   const wallClues: WallClue[] = [];
   if (Array.isArray(raw.wallClues)) {
     for (const entry of raw.wallClues.slice(0, 140)) {
       if (!entry || typeof entry !== "object") continue;
-      const reason = entry.reason === "label" ? "label" : entry.reason === "thick" ? "thick" : null;
+      const reason = normalizeClueReason(entry.reason);
       if (!reason) continue;
       const pa = parseNormPt(entry.a);
       const pb = parseNormPt(entry.b);
       if (!pa || !pb) continue;
       const a = toMetric(pa);
       const b = toMetric(pb);
-      if (Math.hypot(b.x - a.x, b.z - a.z) >= 0.3) {
-        wallClues.push({ a, b, reason });
+      const snapped = snapClueToWallEdge(a, b);
+      if (!snapped || Math.hypot(snapped.b.x - snapped.a.x, snapped.b.z - snapped.a.z) < 0.25) continue;
+      const dup = wallClues.some(
+        (c) =>
+          c.reason === reason &&
+          ((Math.hypot(c.a.x - snapped.a.x, c.a.z - snapped.a.z) < 0.2 &&
+            Math.hypot(c.b.x - snapped.b.x, c.b.z - snapped.b.z) < 0.2) ||
+            (Math.hypot(c.a.x - snapped.b.x, c.a.z - snapped.b.z) < 0.2 &&
+              Math.hypot(c.b.x - snapped.a.x, c.b.z - snapped.a.z) < 0.2)),
+      );
+      if (!dup) {
+        wallClues.push({ a: snapped.a, b: snapped.b, reason });
       }
     }
   }

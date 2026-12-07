@@ -1,10 +1,19 @@
 // 内置典型户型（示意，按常见户型的尺度手绘，不对应任何真实楼盘）。
 // 坐标单位米，x 向右、z 向「下」（与 3D 世界坐标一致）。房间用矩形拼成，门用墙上的点表示（每个点开 0.9m 门洞，
 // 几个点挨着就是一扇宽推拉门）。
-import type { Door, Floorplan, I18n, Pt, Room } from "./types";
+import type { Door, Floorplan, I18n, Pt, Room, WallClue, WallClueReason } from "./types";
 
 type RoomSpec = { id: string; kind: Room["kind"]; name: I18n; rect: [number, number, number, number] };
-type PresetSpec = { id: string; name: I18n; blurb: I18n; market: string; rooms: RoomSpec[]; doors: [number, number][] };
+type WallClueSpec = { a: [number, number]; b: [number, number]; reason: WallClueReason };
+type PresetSpec = {
+  id: string;
+  name: I18n;
+  blurb: I18n;
+  market: string;
+  rooms: RoomSpec[];
+  doors: [number, number][];
+  wallClues?: WallClueSpec[];
+};
 
 const N = {
   living: { en: "Living / Dining", "zh-Hans": "客饭厅", "zh-Hant": "客飯廳", ja: "リビング・ダイニング" },
@@ -49,6 +58,11 @@ const SPECS: PresetSpec[] = [
       [7.4, 7.4], // 睡房二 ↔ 浴室二
       [9.7, 4.4], // 睡房三
     ],
+    wallClues: [
+      { a: [0, 4.4], b: [4.2, 4.4], reason: "solid_fill" }, // 客厅 ↔ 主卧 钢筋混凝土剪力墙
+      { a: [7, 3.0], b: [10.4, 3.0], reason: "shelter" }, // 新加坡 HDB 防空壕核心承重墙
+      { a: [9.0, 4.4], b: [9.0, 8.4], reason: "solid_fill" }, // 浴室 ↔ 睡房三 剪力墙
+    ],
   },
   {
     id: "sg-hdb-3rm",
@@ -74,6 +88,10 @@ const SPECS: PresetSpec[] = [
       [4.6, 4], // 卧室二
       [7.4, 4], // 浴室
       [6.6, 6.8], // 卧室二 ↔ 浴室二
+    ],
+    wallClues: [
+      { a: [0, 4], b: [3.8, 4], reason: "solid_fill" }, // 客厅 ↔ 主卧 剪力墙
+      { a: [6, 2.6], b: [8.6, 2.6], reason: "shelter" }, // 新加坡 HDB 防空壕结构墙
     ],
   },
   {
@@ -105,6 +123,11 @@ const SPECS: PresetSpec[] = [
       [7.6, 7.7], // 卧室二 ↔ 浴室二
       [10.2, 4.6], // 卧室三
     ],
+    wallClues: [
+      { a: [0, 4.6], b: [4.4, 4.6], reason: "solid_fill" }, // 客厅 ↔ 主卧 剪力墙
+      { a: [7.6, 3.0], b: [11, 3.0], reason: "shelter" }, // 新加坡 HDB 防空壕结构墙
+      { a: [9.2, 4.6], b: [9.2, 8.8], reason: "solid_fill" }, // 浴室 ↔ 卧室三 剪力墙
+    ],
   },
   {
     id: "sg-condo-2br",
@@ -129,6 +152,10 @@ const SPECS: PresetSpec[] = [
       [4.6, 4.2], // 睡房二
       [6.8, 5.2], // 睡房二 ↔ 浴室二
     ],
+    wallClues: [
+      { a: [0, 4.2], b: [3.8, 4.2], reason: "solid_fill" }, // 客厅 ↔ 主卧 结构剪力墙
+      { a: [6, 2.6], b: [6, 4.2], reason: "solid_fill" }, // 客厅 ↔ 浴室 结构核心墙
+    ],
   },
   {
     id: "jp-2ldk",
@@ -150,6 +177,10 @@ const SPECS: PresetSpec[] = [
       [5.5, 3.6], // 浴室
       [2.6, 4.5], // 主卧
       [4.2, 4.5], // 次卧
+    ],
+    wallClues: [
+      { a: [0, 4.5], b: [3.4, 4.5], reason: "solid_fill" }, // LDK ↔ 主寝室 耐力壁
+      { a: [5.5, 2.4], b: [5.5, 4.5], reason: "solid_fill" }, // LDK ↔ 浴室 構造壁
     ],
   },
   {
@@ -173,6 +204,11 @@ const SPECS: PresetSpec[] = [
       [3.8, 5.0],
       [5.8, 5.4],
       [3.8, 7.8],
+    ],
+    wallClues: [
+      { a: [3.8, 0], b: [3.8, 4.0], reason: "solid_fill" }, // 客餐厅 ↔ 主卧 钢筋混凝土剪力墙
+      { a: [0, 0], b: [3.8, 0], reason: "counterweight" }, // 南向阳台配重墙（严禁拆除）
+      { a: [3.8, 4.0], b: [5.8, 4.0], reason: "solid_fill" }, // 主卧 ↔ 浴室 结构剪力墙
     ],
   },
   {
@@ -203,6 +239,11 @@ const SPECS: PresetSpec[] = [
       [0, 2.2],
       [0, 4.8],
       [5.4, 7.6],
+    ],
+    wallClues: [
+      { a: [0, 5.4], b: [4.4, 5.4], reason: "solid_fill" }, // 大横厅 ↔ 主卧 承重剪力墙
+      { a: [0, 0], b: [7.2, 0], reason: "counterweight" }, // 观景长阳台配重墙
+      { a: [0, 0], b: [0, 3.8], reason: "solid_fill" }, // 大横厅 ↔ 卧室三 结构剪力墙
     ],
   },
 ];
@@ -262,7 +303,22 @@ function build(s: PresetSpec): Floorplan {
     })),
   );
   const doors: Door[] = s.doors.map(([x, z], i) => ({ id: `d${i}`, ...sh({ x, z }), rad: 0 }));
-  return { id: s.id, name: s.name, blurb: s.blurb, market: s.market, source: "Sample floor plan (hand-drawn, typical layout)", rooms, doors, bounds: boundsOf(rooms) };
+  const wallClues: WallClue[] = (s.wallClues ?? []).map((c) => ({
+    a: sh({ x: c.a[0], z: c.a[1] }),
+    b: sh({ x: c.b[0], z: c.b[1] }),
+    reason: c.reason,
+  }));
+  return {
+    id: s.id,
+    name: s.name,
+    blurb: s.blurb,
+    market: s.market,
+    source: "Sample floor plan (hand-drawn, typical layout)",
+    rooms,
+    doors,
+    bounds: boundsOf(rooms),
+    ...(wallClues.length ? { wallClues } : {}),
+  };
 }
 
 export const PRESETS: Floorplan[] = SPECS.map(build);

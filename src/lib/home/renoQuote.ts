@@ -1024,8 +1024,25 @@ export function reviewRenoQuote(
     }
   }
 
-  // ---------- 中国大陆装修报价专项避坑核查（5 大高频陷阱） ----------
+  // ---------- 中国大陆装修报价专项避坑核查（含承重墙/配重墙红牌禁拆 + 5 大高频陷阱） ----------
   if (cn) {
+    // 0. 承重墙 / 剪力墙 / 阳台配重墙 / 承重门洞 违规拆改红牌拦截
+    const loadBearingHackRe =
+      /(?:砸|拆(?:除|改)?|打掉|削薄|扩(?:大|宽)|开洞|开门)\s*[^\n]{0,8}(?:承重墙|剪力墙|主力墙|配重墙|承重门洞|阳台配重)|(?:承重墙|剪力墙|阳台配重墙|配重墙)\s*[^\n]{0,8}(?:拆除|拆改|打拆|砸除|开洞|开门|扩洞|改造|拆除清运)/i;
+    if (loadBearingHackRe.test(text)) {
+      issues.push({
+        level: "risk",
+        code: "cn_load_bearing_demolition",
+        cat: "demolition",
+        message: tr(
+          "CRITICAL LEGAL RED FLAG: The quote includes demolishing/cutting a load-bearing shear wall, balcony counterweight wall, or structural doorway! Under Mainland China's Residential Interior Decoration Regulations (Order No. 110), altering structural/load-bearing walls is strictly illegal — remove this item immediately and verify building structural drawings with property management.",
+          "【严重红牌违法预警】报价单包含「砸承重墙 / 拆剪力墙 / 拆阳台配重墙 / 扩承重门洞」等危险拆改项！依据住建部《住宅室内装饰装修管理办法》第五条，严禁变动建筑主体与承重结构及阳台配重墙，违者将面临责令复原、高额罚款及严重安全法律责任，请立即删除该项并核对物业原始结构图！",
+          "【嚴重紅牌違法預警】報價單包含「砸承重牆 / 拆剪力牆 / 拆露台配重牆 / 擴承重門洞」等危險拆改項！依據法規嚴禁變動建築主體與承重結構，請立即刪除該項並核對物業原始結構圖！",
+          "【重大法令違反警告】見積に耐力壁・剪力壁・バルコニー配重壁の解体または開口拡大が含まれています。建築安全法規で厳禁されているため、直ちに削除してください。",
+        ),
+      });
+    }
+
     // 1. 水电预估低开高走 / 按米虚报：水电仅写“预估按实结算”未封顶或无点位/米数单价
     const mepLines = normLines.filter((l) => l.cat === "wiring" || l.cat === "plumbing" || /水电/i.test(l.text));
     const hasMepText = mepLines.length > 0 || /水电改造|水电工程|水电预估/i.test(text);

@@ -111,6 +111,8 @@ import {
   type PlacementArrivalSpec,
 } from "@/lib/home/placementChoreography";
 import type { CanvasSelection } from "./CanvasContextBar";
+import { checkWallDemolitionGuard, type StructuralWallKind } from "@/lib/home/structuralGuard";
+import { extractEditableWalls } from "@/lib/home/wallEdit";
 import {
   FirstPersonController,
   type VirtualPadState,
@@ -171,6 +173,7 @@ type Props = {
   selection?: CanvasSelection | null; // Stage 9: active direct manipulation selection
   onSelect?: (sel: CanvasSelection | null) => void; // Stage 9: raycast selection callback (undefined in Demo Mode)
   market?: string;
+  shelterRoomId?: string;
   north?: number;
   household?: Household;
   panoramaRoom?: Room;
@@ -808,6 +811,8 @@ function Scene3DInner(props: Props) {
                 <Walls
                   fp={rl.fp}
                   lang={props.lang}
+                  market={props.market}
+                  shelterRoomId={props.shelterRoomId}
                   top={!!top}
                   cutaway={!!props.cutaway && !eye && !top}
                   panorama={!!eye}
@@ -2850,6 +2855,8 @@ type WallSurfaceFaceSpec = {
 function Walls({
   fp,
   lang,
+  market,
+  shelterRoomId,
   top,
   cutaway,
   center,
@@ -2876,6 +2883,8 @@ function Walls({
 }: {
   fp: Floorplan;
   lang: Lang;
+  market?: string;
+  shelterRoomId?: string;
   top: boolean;
   cutaway: boolean;
   center: Pt;
@@ -2910,10 +2919,18 @@ function Walls({
     if (!cutouts?.length) return raw;
     return raw.filter((w) => !isOpenAtriumGalleryEdge(w.mid, w.n, fp, cutouts));
   }, [fp, wallH, center.x, center.z, cutaway, cutouts]);
+  const editableWalls = useMemo(
+    () => extractEditableWalls(fp, { shelterRoomId, market: market ?? fp.market }),
+    [fp, shelterRoomId, market],
+  );
   return (
     <group>
       {walls.map((w, i) => {
         const owner = wallOwnerInfo(w, fp, lang);
+        const guard = checkWallDemolitionGuard(fp, { a: w.a, b: w.b }, { shelterRoomId, market: market ?? fp.market });
+        const matchedEditable = editableWalls.find(
+          (ew) => Math.hypot(ew.mid.x - w.mid.x, ew.mid.z - w.mid.z) < 0.25,
+        );
         const wallBinding = (owner.roomId ? customWalls?.[owner.roomId] : undefined) ?? customWalls?.["*"];
         // Item #168: Resolve independent interior wall faces (+Z and -Z) mapped to canonical `roomId:wallIndex`
         const lzX = -Math.sin(w.ang);
@@ -2960,6 +2977,9 @@ function Walls({
             wallIndex={i}
             totalWalls={walls.length}
             buildAnimRef={buildAnimRef}
+            top={top}
+            isLoadBearing={guard.isLoadBearing}
+            structuralKind={guard.kind}
             solid={top || panorama || cutaway}
             cutaway={cutaway}
             xray={!!xray}
@@ -2981,7 +3001,21 @@ function Walls({
             inwardLocalZ={owner.inwardLocalZ}
             onSelect={
               onSelectWall
-                ? () => onSelectWall({ kind: "wall", wallIdx: i, roomId: owner.roomId, label: owner.label, lenM: w.len })
+                ? () =>
+                    onSelectWall({
+                      kind: "wall",
+                      wallIdx: i,
+                      wallId: matchedEditable?.id,
+                      roomId: owner.roomId,
+                      roomIds: matchedEditable?.roomIds ?? guard.classification.adjacentRoomIds,
+                      label: matchedEditable ? matchedEditable.label[lang] : owner.label,
+                      lenM: w.len,
+                      isLoadBearing: guard.isLoadBearing,
+                      structuralKind: guard.kind,
+                      canMerge: Boolean(matchedEditable?.canMerge && !guard.isLoadBearing),
+                      reason: guard.reason[lang],
+                      legalWarning: guard.legalWarning?.[lang],
+                    })
                 : undefined
             }
           />
@@ -3002,6 +3036,9 @@ function Wall({
   wallIndex = 0,
   totalWalls = 1,
   buildAnimRef,
+  top = false,
+  isLoadBearing = false,
+  structuralKind = "partition",
   solid,
   cutaway,
   xray,
@@ -3027,6 +3064,9 @@ function Wall({
   wallIndex?: number;
   totalWalls?: number;
   buildAnimRef?: React.MutableRefObject<BuildAnimRuntime>;
+  top?: boolean;
+  isLoadBearing?: boolean;
+  structuralKind?: StructuralWallKind;
   solid: boolean;
   cutaway: boolean;
   xray: boolean;
@@ -3050,6 +3090,7 @@ function Wall({
 }) {
   const gl = useThree((s) => s.gl);
   const invalidate = useThree((s) => s.invalidate);
+  const wallT = isLoadBearing ? 0.22 : WALL_T;
   const [hoveredFaceZ, setHoveredFaceZ] = useState<1 | -1 | null>(null);
   const wallBrushInteractive =
     !rawXray &&
@@ -3192,11 +3233,11 @@ function Wall({
               onSelect();
             }}
           >
-            <boxGeometry args={[p.w + (w.openings.length ? 0.01 : WALL_T), p.h, WALL_T]} />
+            <boxGeometry args={[p.w + (w.openings.length ? 0.01 : wallT), p.h, wallT]} />
             {rawXray ? (
               <meshStandardMaterial
                 key="raw-concrete-wall"
-                color="#CBD5E1"
+                color={isLoadBearing ? "#94A3B8" : "#CBD5E1"}
                 roughness={0.92}
                 metalness={0.04}
                 transparent
@@ -3206,7 +3247,7 @@ function Wall({
             ) : bareWallPbr ? (
               <meshStandardMaterial
                 key="bare-plaster-wall"
-                color="#ffffff"
+                color={isLoadBearing ? "#B0B7C3" : "#ECE8E1"}
                 map={bareWallPbr.map}
                 bumpMap={bareWallPbr.bumpMap}
                 bumpScale={bareWallPbr.bumpScale}
@@ -3214,8 +3255,8 @@ function Wall({
                 roughness={bareWallPbr.roughness}
                 metalness={bareWallPbr.metalness}
                 envMapIntensity={bareWallPbr.envMapIntensity}
-                emissive={selected ? "#2563EB" : "#000000"}
-                emissiveIntensity={selected ? 0.14 : 0}
+                emissive={selected ? (isLoadBearing ? "#DC2626" : "#2563EB") : "#000000"}
+                emissiveIntensity={selected ? 0.18 : 0}
               />
             ) : (
               <meshStandardMaterial
@@ -3227,14 +3268,14 @@ function Wall({
                 roughnessMap={customMap ? null : pbr.roughnessMap}
                 roughness={customMap ? 0.78 : pbr.roughness}
                 envMapIntensity={pbr.envMapIntensity}
-                emissive={selected ? "#2563EB" : "#000000"}
-                emissiveIntensity={selected ? 0.14 : 0}
+                emissive={selected ? (isLoadBearing ? "#DC2626" : "#2563EB") : "#000000"}
+                emissiveIntensity={selected ? 0.18 : 0}
               />
             )}
           </mesh>
           {rawXray && (
             <group position={[p.cx, p.y0 + p.h / 2, 0]}>
-              <RawWallPanelEdges w={p.w + (w.openings.length ? 0.01 : WALL_T)} h={p.h} d={WALL_T} />
+              <RawWallPanelEdges w={p.w + (w.openings.length ? 0.01 : wallT)} h={p.h} d={wallT} />
             </group>
           )}
           {/* Item #168: Per-face single-wall PBR finish (`roomId:wallIndex`) + translucent brush/eyedropper hover highlight */}
@@ -3246,7 +3287,7 @@ function Wall({
               <group key={`sf-${face.localZ}`}>
                 {facePbr && (
                   <mesh
-                    position={[p.cx, p.y0 + p.h / 2, face.localZ * (WALL_T / 2 + 0.0045)]}
+                    position={[p.cx, p.y0 + p.h / 2, face.localZ * (wallT / 2 + 0.0045)]}
                     receiveShadow
                     raycast={wallBrushInteractive ? undefined : () => null}
                     onPointerOver={
@@ -3278,7 +3319,7 @@ function Wall({
                         : undefined
                     }
                   >
-                    <boxGeometry args={[Math.max(0.02, p.w + (w.openings.length ? 0.004 : WALL_T - 0.01)), p.h, 0.007]} />
+                    <boxGeometry args={[Math.max(0.02, p.w + (w.openings.length ? 0.004 : wallT - 0.01)), p.h, 0.007]} />
                     <meshStandardMaterial
                       color="#ffffff"
                       map={facePbr.map}
@@ -3293,7 +3334,7 @@ function Wall({
                 )}
                 {wallBrushInteractive && (
                   <mesh
-                    position={[p.cx, p.y0 + p.h / 2, face.localZ * (WALL_T / 2 + 0.011)]}
+                    position={[p.cx, p.y0 + p.h / 2, face.localZ * (wallT / 2 + 0.011)]}
                     userData={{ rawEdge: true }}
                     onPointerOver={(e) => {
                       if (opacityRef.current < 0.4) return;
@@ -3328,7 +3369,7 @@ function Wall({
           {kidsWallFace && !xray && !bareShell && (
             <>
               <mesh
-                position={[p.cx, p.y0 + p.h / 2, kidsWallFace.localZ * (WALL_T / 2 + 0.004)]}
+                position={[p.cx, p.y0 + p.h / 2, kidsWallFace.localZ * (wallT / 2 + 0.004)]}
                 receiveShadow
                 raycast={() => null}
               >
@@ -3340,7 +3381,7 @@ function Wall({
                   position={[
                     p.cx,
                     p.y0 + Math.min(1.05, p.y0 + p.h) / 2,
-                    kidsWallFace.localZ * (WALL_T / 2 + 0.0085),
+                    kidsWallFace.localZ * (wallT / 2 + 0.0085),
                   ]}
                   receiveShadow
                   raycast={() => null}
@@ -3351,29 +3392,71 @@ function Wall({
               )}
             </>
           )}
+          {/* Item #197: Sales-office 2D top-down architectural section cap:
+              - Load-bearing / exterior / shelter / counterweight: solid thick charcoal-black (#0F172A, ~0.24m)
+              - Non-load-bearing partition: crisp hollow double-line (white core + twin dark outline rails, ~0.125m) */}
+          {top && !rawXray && p.y0 + p.h >= effectiveH - 0.02 && (
+            isLoadBearing ? (
+              <group userData={{ rawEdge: true }}>
+                <mesh position={[p.cx, effectiveH + 0.02, 0]} raycast={() => null}>
+                  <boxGeometry args={[p.w + (w.openings.length ? 0.016 : wallT + 0.02), 0.026, wallT + 0.02]} />
+                  <meshBasicMaterial color={selected ? "#DC2626" : "#0F172A"} toneMapped={false} />
+                </mesh>
+                {(structuralKind === "shelter" || structuralKind === "counterweight") && (
+                  <>
+                    <mesh position={[p.cx, effectiveH + 0.036, (wallT + 0.02) / 2 - 0.012]} raycast={() => null}>
+                      <boxGeometry args={[p.w + (w.openings.length ? 0.016 : wallT + 0.02), 0.012, 0.024]} />
+                      <meshBasicMaterial color="#DC2626" toneMapped={false} />
+                    </mesh>
+                    <mesh position={[p.cx, effectiveH + 0.036, -((wallT + 0.02) / 2 - 0.012)]} raycast={() => null}>
+                      <boxGeometry args={[p.w + (w.openings.length ? 0.016 : wallT + 0.02), 0.012, 0.024]} />
+                      <meshBasicMaterial color="#DC2626" toneMapped={false} />
+                    </mesh>
+                  </>
+                )}
+              </group>
+            ) : (
+              <group userData={{ rawEdge: true }}>
+                {/* White hollow core */}
+                <mesh position={[p.cx, effectiveH + 0.022, 0]} raycast={() => null}>
+                  <boxGeometry args={[p.w + (w.openings.length ? 0.012 : wallT), 0.022, 0.074]} />
+                  <meshBasicMaterial color={selected ? "#DBEAFE" : "#FFFFFF"} toneMapped={false} />
+                </mesh>
+                {/* Twin crisp dark outline rails */}
+                <mesh position={[p.cx, effectiveH + 0.026, 0.05]} raycast={() => null}>
+                  <boxGeometry args={[p.w + (w.openings.length ? 0.012 : wallT + 0.008), 0.026, 0.026]} />
+                  <meshBasicMaterial color={selected ? "#2563EB" : "#334155"} toneMapped={false} />
+                </mesh>
+                <mesh position={[p.cx, effectiveH + 0.026, -0.05]} raycast={() => null}>
+                  <boxGeometry args={[p.w + (w.openings.length ? 0.012 : wallT + 0.008), 0.026, 0.026]} />
+                  <meshBasicMaterial color={selected ? "#2563EB" : "#334155"} toneMapped={false} />
+                </mesh>
+              </group>
+            )
+          )}
           {/* Low-wall cutaway architectural top section cap */}
           {cutaway && p.y0 + p.h >= effectiveH - 0.02 && (
             <mesh position={[p.cx, effectiveH + 0.008, 0]}>
-              <boxGeometry args={[p.w + (w.openings.length ? 0.012 : WALL_T), 0.016, WALL_T + 0.008]} />
-              <meshStandardMaterial color={CUT_CAP_COLOR} roughness={0.85} />
+              <boxGeometry args={[p.w + (w.openings.length ? 0.012 : wallT), 0.016, wallT + 0.008]} />
+              <meshStandardMaterial color={isLoadBearing ? "#334155" : CUT_CAP_COLOR} roughness={0.85} />
             </mesh>
           )}
         </group>
       ))}
       {!bareShell && w.skirting.map((sk, idx) => (
         <mesh key={`sk-${idx}`} position={[sk.cx, 0.045, 0]}>
-          <boxGeometry args={[sk.w + (w.openings.length ? 0.01 : WALL_T), 0.09, WALL_T + 0.018]} />
+          <boxGeometry args={[sk.w + (w.openings.length ? 0.01 : wallT), 0.09, wallT + 0.018]} />
           <meshStandardMaterial color="#e3ddd3" roughness={0.55} />
         </mesh>
       ))}
       {/* Glowing Zhihu-blue top ridge crest during 2D -> 3D wall extrusion (hidden at rest) */}
       <group ref={ridgeRef} visible={false} position={[0, effectiveH + 0.008, 0]} userData={{ buildGlow: true }}>
         <mesh userData={{ buildGlow: true }} raycast={() => null}>
-          <boxGeometry args={[w.len + WALL_T + 0.015, 0.042, WALL_T + 0.036]} />
+          <boxGeometry args={[w.len + wallT + 0.015, 0.042, wallT + 0.036]} />
           <meshBasicMaterial ref={ridgeCoreMatRef} color="#0066FF" transparent opacity={0} depthWrite={false} />
         </mesh>
         <mesh position={[0, 0.018, 0]} userData={{ buildGlow: true }} raycast={() => null}>
-          <boxGeometry args={[w.len + WALL_T + 0.05, 0.075, WALL_T + 0.085]} />
+          <boxGeometry args={[w.len + wallT + 0.05, 0.075, wallT + 0.085]} />
           <meshBasicMaterial ref={ridgeHaloMatRef} color="#60A5FA" transparent opacity={0} depthWrite={false} />
         </mesh>
       </group>
@@ -3391,16 +3474,16 @@ function Wall({
           return (
             <group key={`op-${idx}`}>
               <mesh position={[cx - ow / 2 + FRAME_T / 2, visH / 2, 0]} castShadow>
-                <boxGeometry args={[FRAME_T, visH, WALL_T + 0.022]} />
+                <boxGeometry args={[FRAME_T, visH, wallT + 0.022]} />
                 <meshStandardMaterial color={DOOR_FRAME_COLOR} roughness={0.52} />
               </mesh>
               <mesh position={[cx + ow / 2 - FRAME_T / 2, visH / 2, 0]} castShadow>
-                <boxGeometry args={[FRAME_T, visH, WALL_T + 0.022]} />
+                <boxGeometry args={[FRAME_T, visH, wallT + 0.022]} />
                 <meshStandardMaterial color={DOOR_FRAME_COLOR} roughness={0.52} />
               </mesh>
               {hasHeader && (
                 <mesh position={[cx, op.top - FRAME_T / 2, 0]} castShadow>
-                  <boxGeometry args={[ow, FRAME_T, WALL_T + 0.022]} />
+                  <boxGeometry args={[ow, FRAME_T, wallT + 0.022]} />
                   <meshStandardMaterial color={DOOR_FRAME_COLOR} roughness={0.52} />
                 </mesh>
               )}
@@ -3414,26 +3497,26 @@ function Wall({
         return (
           <group key={`op-${idx}`}>
             <mesh position={[cx, op.bottom + 0.015, 0]} castShadow receiveShadow>
-              <boxGeometry args={[ow + 0.06, 0.032, WALL_T + 0.055]} />
+              <boxGeometry args={[ow + 0.06, 0.032, wallT + 0.055]} />
               <meshStandardMaterial color={WIN_SILL_COLOR} roughness={0.42} envMapIntensity={0.8} />
             </mesh>
             <mesh position={[cx - ow / 2 + FRAME_T / 2, cy, 0]}>
-              <boxGeometry args={[FRAME_T, visH, WALL_T * 0.72]} />
+              <boxGeometry args={[FRAME_T, visH, wallT * 0.72]} />
               <meshStandardMaterial color={WIN_FRAME_COLOR} metalness={0.45} roughness={0.34} />
             </mesh>
             <mesh position={[cx + ow / 2 - FRAME_T / 2, cy, 0]}>
-              <boxGeometry args={[FRAME_T, visH, WALL_T * 0.72]} />
+              <boxGeometry args={[FRAME_T, visH, wallT * 0.72]} />
               <meshStandardMaterial color={WIN_FRAME_COLOR} metalness={0.45} roughness={0.34} />
             </mesh>
             {ow >= 1.1 && (
               <mesh position={[cx, cy, 0]}>
-                <boxGeometry args={[FRAME_T * 0.7, visH, WALL_T * 0.55]} />
+                <boxGeometry args={[FRAME_T * 0.7, visH, wallT * 0.55]} />
                 <meshStandardMaterial color={WIN_FRAME_COLOR} metalness={0.45} roughness={0.34} />
               </mesh>
             )}
             {hasTopBar && (
               <mesh position={[cx, op.top - FRAME_T / 2, 0]}>
-                <boxGeometry args={[ow, FRAME_T, WALL_T * 0.72]} />
+                <boxGeometry args={[ow, FRAME_T, wallT * 0.72]} />
                 <meshStandardMaterial color={WIN_FRAME_COLOR} metalness={0.45} roughness={0.34} />
               </mesh>
             )}
@@ -3461,7 +3544,7 @@ function Wall({
               const drapeH = rodTopY - drapeBotY;
               if (drapeH < 0.6) return null;
               const drapeW = Math.min(0.42, ow * 0.23);
-              const zIn = inwardLocalZ * (WALL_T / 2 + 0.075);
+              const zIn = inwardLocalZ * (wallT / 2 + 0.075);
               const rodW = Math.min(w.len - 0.12, ow + drapeW * 1.45);
               const leftX = cx - ow / 2 + drapeW * 0.18;
               const rightX = cx + ow / 2 - drapeW * 0.18;

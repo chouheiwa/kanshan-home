@@ -299,7 +299,7 @@ export function validateImportedPlan(input: unknown): ImportedFloorplan {
     .map((p, i) => ({ ...p, id: `door-${i + 1}`, rad: 0 }));
   const wallClues: WallClue[] = (Array.isArray(raw.wallClues) ? raw.wallClues : []).slice(0, 140).flatMap((entry) => {
     const { a: start, b: end, reason } = object(entry);
-    if (reason !== "label" && reason !== "thick") return [];
+    if (reason !== "solid_fill" && reason !== "label" && reason !== "thick" && reason !== "shelter" && reason !== "counterweight") return [];
     const a = metricPoint(start), b = metricPoint(end);
     return onPlan(a) && onPlan(b) && distance(a, b) >= 0.2 ? [{ a, b, reason }] : [];
   });

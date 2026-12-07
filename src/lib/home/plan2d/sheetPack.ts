@@ -671,6 +671,12 @@ function drawScaleBar(page: PDFPage, font: PDFFont, vp: ViewportTransform, units
   page.drawText(toPdfSafeText(fmtRoomLen(barMetres, units)), { x: barX + barPt - 10, y: barY + 5.5, size: 6.2, font, color: COLORS.muted });
   const printRatio = Math.max(10, Math.round((1 / (vp.ptPerM / (72 / 0.0254))) / 5) * 5);
   page.drawText(`SCALE ~ 1:${printRatio}`, { x: barX + barPt + 12, y: barY + 0.5, size: 6.5, font, color: COLORS.muted });
+  // Compact sales-office architectural wall legend next to scale bar
+  const legX = barX + barPt + 84;
+  page.drawRectangle({ x: legX, y: barY, width: 10, height: 3.8, color: rgb(0.06, 0.09, 0.16) });
+  page.drawText("Load-bearing", { x: legX + 13, y: barY + 0.5, size: 5.8, font, color: COLORS.ink });
+  page.drawRectangle({ x: legX + 64, y: barY, width: 10, height: 3.8, color: rgb(1, 1, 1), borderColor: rgb(0.18, 0.22, 0.28), borderWidth: 0.7 });
+  page.drawText("Partition", { x: legX + 77, y: barY + 0.5, size: 5.8, font, color: COLORS.ink });
 }
 
 function drawBasePlan(
@@ -692,26 +698,38 @@ function drawBasePlan(
     });
   }
 
-  // Thick walls
+  // Sales-office architectural wall rendering:
+  // - Load-bearing / exterior / structural walls: solid charcoal-black fill (#0F172A)
+  // - Non-load-bearing interior partition walls: crisp hollow double-line (white core + dark outline)
   for (const mitre of mitres) {
     const wall = wallById.get(mitre.wallId);
-    const isStructural = opts.highlightStructural && wall?.role === "structural";
+    const isLoadBearing = wall?.role === "structural" || wall?.role === "exterior";
     drawPolygonPath(page, mitre.outline.map(vp.toPdf), {
-      fill: isStructural ? COLORS.warn : opts.fadeWalls ? rgb(0.56, 0.58, 0.56) : rgb(0.24, 0.27, 0.23),
-      stroke: opts.fadeWalls ? rgb(0.45, 0.47, 0.45) : rgb(0.15, 0.17, 0.15),
-      strokeWidth: 0.45,
+      fill: isLoadBearing
+        ? opts.fadeWalls
+          ? rgb(0.32, 0.36, 0.42)
+          : rgb(0.06, 0.09, 0.16)
+        : rgb(1, 1, 1),
+      stroke: isLoadBearing
+        ? opts.fadeWalls
+          ? rgb(0.25, 0.28, 0.34)
+          : rgb(0.06, 0.09, 0.16)
+        : opts.fadeWalls
+          ? rgb(0.45, 0.48, 0.52)
+          : rgb(0.18, 0.22, 0.28),
+      strokeWidth: isLoadBearing ? 0.5 : 0.65,
     });
   }
 
-  // Structural wall clues
+  // Subtle crimson accent on special structural clues (shelter / counterweight) when highlighting structural
   if (opts.highlightStructural) {
     for (const clue of ctx.model.wallClues ?? ctx.fp.wallClues ?? []) {
+      if (clue.reason !== "shelter" && clue.reason !== "counterweight") continue;
       page.drawLine({
         start: vp.toPdf(clue.a),
         end: vp.toPdf(clue.b),
-        thickness: 2,
-        color: COLORS.warn,
-        dashArray: clue.reason === "thick" ? [4, 2] : undefined,
+        thickness: 1.6,
+        color: rgb(0.86, 0.15, 0.15),
         lineCap: LineCapStyle.Round,
       });
     }

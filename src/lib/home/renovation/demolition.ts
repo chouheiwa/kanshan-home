@@ -3,6 +3,7 @@
 // masonry/light-partition/glass material takeoffs, plastering areas, and market-aware cost ranges.
 import { tr } from "../electric/labels";
 import { findMarket, MARKETS } from "../markets";
+import { checkWallDemolitionGuard } from "../structuralGuard";
 import type { Floorplan, I18n, Pt, WallClue } from "../types";
 import type {
   DemolitionSafetyIssue,
@@ -60,31 +61,39 @@ export function wallLengthM(w: Pick<WallModification, "p1" | "p2">): number {
   return Math.hypot(w.p2.x - w.p1.x, w.p2.z - w.p1.z);
 }
 
-/** Distance from point p to segment (a, b). */
-function pointToSegmentDist(p: Pt, a: Pt, b: Pt): number {
-  const dx = b.x - a.x;
-  const dz = b.z - a.z;
-  const len2 = dx * dx + dz * dz;
-  if (len2 < 1e-9) return Math.hypot(p.x - a.x, p.z - a.z);
-  const t = Math.max(0, Math.min(1, ((p.x - a.x) * dx + (p.z - a.z) * dz) / len2));
-  return Math.hypot(p.x - (a.x + dx * t), p.z - (a.z + dz * t));
-}
-
-function segmentsNear(a1: Pt, a2: Pt, b1: Pt, b2: Pt, tolM = 0.25): boolean {
-  const midA = { x: (a1.x + a2.x) / 2, z: (a1.z + a2.z) / 2 };
-  const midB = { x: (b1.x + b2.x) / 2, z: (b1.z + b2.z) / 2 };
-  return (
-    pointToSegmentDist(midA, b1, b2) <= tolM ||
-    pointToSegmentDist(midB, a1, a2) <= tolM
-  );
-}
-
-/** Strict Load-Bearing Safety Lock check for a single wall modification. */
-export function canDemolishWall(wall: WallModification): { allowed: boolean; reason?: I18n } {
+/** Strict Load-Bearing Safety Lock check for a single wall modification (hard-blocks exterior, shear, counterweight & shelter walls). */
+export function canDemolishWall(
+  wall: WallModification,
+  opts?: { fp?: Floorplan & { wallClues?: WallClue[] }; shelterRoomId?: string; marketCode?: string },
+): { allowed: boolean; blocked?: boolean; reason?: I18n; legalWarning?: I18n } {
   if (wall.kind !== "demolish") return { allowed: true };
+
+  if (opts?.fp) {
+    const guard = checkWallDemolitionGuard(opts.fp, wall, {
+      shelterRoomId: opts.shelterRoomId,
+      market: opts.marketCode ?? opts.fp.market,
+      forceLoadBearing: wall.isLoadBearing,
+    });
+    if (guard.blocked) {
+      const warn = guard.legalWarning ?? guard.reason;
+      return {
+        allowed: false,
+        blocked: true,
+        legalWarning: warn,
+        reason: {
+          en: `SAFETY LOCK: Wall "${wall.label || wall.id}" — ${warn.en}`,
+          "zh-Hans": `安全锁拦截：墙体「${wall.label || wall.id}」— ${warn["zh-Hans"]}`,
+          "zh-Hant": `安全鎖攔截：牆體「${wall.label || wall.id}」— ${warn["zh-Hant"]}`,
+          ja: `安全ロック：壁「${wall.label || wall.id}」— ${warn.ja}`,
+        },
+      };
+    }
+  }
+
   if (wall.isLoadBearing) {
     return {
       allowed: false,
+      blocked: true,
       reason: tr(
         `SAFETY LOCK: Wall "${wall.label || wall.id}" is marked load-bearing (${wall.thicknessMm}mm). Demolishing structural shear/bearing walls is strictly prohibited without licensed structural engineer approval.`,
         `安全锁拦截：墙体「${wall.label || wall.id}」（厚 ${wall.thicknessMm}mm）标记为承重/剪力墙，严禁擅自拆除！如确需局部开洞，须先取得物业与持牌结构工程师审批。`,
@@ -96,31 +105,17 @@ export function canDemolishWall(wall: WallModification): { allowed: boolean; rea
   return { allowed: true };
 }
 
-/** Check if a wall segment lies on the outer bounding envelope of the floorplan. */
-function isNearPerimeter(w: WallModification, fp?: Floorplan): boolean {
-  if (!fp) return false;
-  const { minX, maxX, minZ, maxZ } = fp.bounds;
-  const tol = 0.12;
-  const onLeft = Math.abs(w.p1.x - minX) < tol && Math.abs(w.p2.x - minX) < tol;
-  const onRight = Math.abs(w.p1.x - maxX) < tol && Math.abs(w.p2.x - maxX) < tol;
-  const onTop = Math.abs(w.p1.z - minZ) < tol && Math.abs(w.p2.z - minZ) < tol;
-  const onBot = Math.abs(w.p1.z - maxZ) < tol && Math.abs(w.p2.z - maxZ) < tol;
-  return onLeft || onRight || onTop || onBot;
-}
-
 /**
  * Evaluate all red (demolish) & blue (build_new) wall modifications:
- * - Enforces Load-Bearing Safety Lock (blocks removing structural bearing walls)
- * - Flags proximity to imported floorplan structural clues or exterior perimeter walls
+ * - Enforces Load-Bearing Safety Lock (hard-blocks removing structural bearing, exterior, counterweight & shelter walls)
  * - Computes exact demolition area, rubble bags, haulage trips, new wall areas, plastering, and market-aware cost range.
  */
 export function evaluateDemolition(
   walls: WallModification[],
-  opts: { fp?: Floorplan & { wallClues?: WallClue[] }; marketCode?: string } = {},
+  opts: { fp?: Floorplan & { wallClues?: WallClue[] }; marketCode?: string; shelterRoomId?: string } = {},
 ): DemolitionSummary {
   const market = findMarket(opts.marketCode ?? "SG") ?? MARKETS[0];
   const laborMult = MARKET_RENO_LABOR_MULT[market.code] ?? 2.0;
-  const wallClues = opts.fp?.wallClues ?? [];
 
   const issues: DemolitionSafetyIssue[] = [];
   const blockedWallIds: string[] = [];
@@ -148,7 +143,11 @@ export function evaluateDemolition(
     const thickM = Math.max(0.04, w.thicknessMm / 1000);
 
     if (w.kind === "demolish") {
-      const check = canDemolishWall(w);
+      const check = canDemolishWall(w, {
+        fp: opts.fp,
+        marketCode: market.code,
+        shelterRoomId: opts.shelterRoomId,
+      });
       if (!check.allowed) {
         blockedWallIds.push(w.id);
         issues.push({
@@ -157,35 +156,8 @@ export function evaluateDemolition(
           code: "LOAD_BEARING_BLOCKED",
           message: check.reason!,
         });
-        // Blocked load-bearing walls are NEVER included in executable demolition takeoff
+        // Blocked load-bearing/exterior/shelter/counterweight walls are NEVER included in executable demolition takeoff
         continue;
-      }
-
-      // Heuristic structural warnings for non-marked walls
-      if (wallClues.some((c) => segmentsNear(w.p1, w.p2, c.a, c.b, 0.28))) {
-        issues.push({
-          wallId: w.id,
-          level: "warn",
-          code: "STRUCTURAL_CLUE_NEARBY",
-          message: tr(
-            `Wall "${w.label || w.id}" overlaps a thick/structural wall clue on the blueprint. Verify with management before cutting.`,
-            `墙体「${w.label || w.id}」与原始户型图加粗/疑似承重墙线索重合，动工前务必核对物业建筑结构图。`,
-            `牆體「${w.label || w.id}」與原始戶型圖加粗/疑似承重牆線索重合，動工前務必核對物業建築結構圖。`,
-            `壁「${w.label || w.id}」は図面上の構造壁ヒント付近にあります。施工前に管理組合の竣工図で確認してください。`,
-          ),
-        });
-      } else if (isNearPerimeter(w, opts.fp)) {
-        issues.push({
-          wallId: w.id,
-          level: "warn",
-          code: "EXTERIOR_WALL_RISK",
-          message: tr(
-            `Wall "${w.label || w.id}" sits on the exterior envelope. Exterior/party walls usually cannot be removed.`,
-            `墙体「${w.label || w.id}」位于外立面或分户墙边界，通常严禁拆除或外扩，请向物业确认。`,
-            `牆體「${w.label || w.id}」位於外立面或分戶牆邊界，通常嚴禁拆除或外擴，請向物業確認。`,
-            `壁「${w.label || w.id}」は外周・戸境壁ライン上にあります。撤去不可の場合が多いため事前確認が必要です。`,
-          ),
-        });
       }
 
       validDemolishCount++;

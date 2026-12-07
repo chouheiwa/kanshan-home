@@ -26,9 +26,10 @@ export function buildRenovationBom(
   settings: RenovationSettings,
   fp?: Floorplan & { wallClues?: WallClue[] },
   marketCode = "SG",
+  shelterRoomId?: string,
 ): RenovationBom {
   const market = findMarket(marketCode) ?? MARKETS[0];
-  const demolition = evaluateDemolition(settings.walls, { fp, marketCode: market.code });
+  const demolition = evaluateDemolition(settings.walls, { fp, marketCode: market.code, shelterRoomId });
   const structural = evaluateStructuralElements(settings.structural, { fp, marketCode: market.code });
   const decor = evaluateDecorAdvanced(settings.floorBorders, settings.magneticTracks, { fp, marketCode: market.code });
 

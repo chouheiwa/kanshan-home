@@ -5,7 +5,7 @@ import { tr } from "./electric/labels";
 import { VILLA_TEMPLATES, type VillaTemplateId } from "./levels/villaTemplates";
 import type { BuildingType } from "./levels/types";
 import { boundsOf, splitTJunctions } from "./presets";
-import type { Door, Floorplan, I18n, Pt, Room } from "./types";
+import type { Door, Floorplan, I18n, Pt, Room, WallClue, WallClueReason } from "./types";
 
 export type EstateRegion = "SG" | "CN" | "HK" | "JP" | "AU" | "US";
 
@@ -40,6 +40,8 @@ export type EstateSearchFilter = {
 
 type RoomDef = { id: string; kind: Room["kind"]; name: I18n; rect: [number, number, number, number] };
 
+type WallClueSpec = { a: [number, number]; b: [number, number]; reason: WallClueReason };
+
 type RawEstateSpec = {
   id: string;
   region: EstateRegion;
@@ -51,6 +53,7 @@ type RawEstateSpec = {
   tags: string[];
   rooms: RoomDef[];
   doors: [number, number][];
+  wallClues?: WallClueSpec[];
 };
 
 const RN = {
@@ -81,6 +84,80 @@ const rectPts = ([x0, z0, x1, z1]: RoomDef["rect"]): Pt[] => [
   { x: x0, z: z1 },
 ];
 
+function sharedRectEdge(r1: RoomDef["rect"], r2: RoomDef["rect"]): [Pt, Pt] | null {
+  const eps = 0.02;
+  // Vertical shared edge
+  if (Math.abs(r1[2] - r2[0]) < eps || Math.abs(r2[2] - r1[0]) < eps) {
+    const x = Math.abs(r1[2] - r2[0]) < eps ? r1[2] : r1[0];
+    const z0 = Math.max(r1[1], r2[1]);
+    const z1 = Math.min(r1[3], r2[3]);
+    if (z1 - z0 >= 0.8) return [{ x, z: z0 }, { x, z: z1 }];
+  }
+  // Horizontal shared edge
+  if (Math.abs(r1[3] - r2[1]) < eps || Math.abs(r2[3] - r1[1]) < eps) {
+    const z = Math.abs(r1[3] - r2[1]) < eps ? r1[3] : r1[1];
+    const x0 = Math.max(r1[0], r2[0]);
+    const x1 = Math.min(r1[2], r2[2]);
+    if (x1 - x0 >= 0.8) return [{ x: x0, z }, { x: x1, z }];
+  }
+  return null;
+}
+
+function buildEstateWallClues(spec: RawEstateSpec, shift: (p: Pt) => Pt): WallClue[] {
+  if (spec.wallClues?.length) {
+    return spec.wallClues.map((c) => ({
+      a: shift({ x: c.a[0], z: c.a[1] }),
+      b: shift({ x: c.b[0], z: c.b[1] }),
+      reason: c.reason,
+    }));
+  }
+  const byId = new Map(spec.rooms.map((r) => [r.id, r]));
+  const clues: WallClue[] = [];
+  const pushPair = (idA: string, idB: string, reason: WallClueReason) => {
+    const a = byId.get(idA);
+    const b = byId.get(idB);
+    if (!a || !b) return;
+    const edge = sharedRectEdge(a.rect, b.rect);
+    if (!edge) return;
+    clues.push({ a: shift(edge[0]), b: shift(edge[1]), reason });
+  };
+
+  // Primary interior RC shear wall between living room and master bedroom (realistic structural bay line)
+  pushPair("living", "master", "solid_fill");
+
+  // Regional structural cores:
+  if (spec.region === "SG" && spec.id.includes("bto")) {
+    // Singapore HDB BTO Household Shelter structural wall (kitchen ↔ hall)
+    pushPair("kitchen", "hall", "shelter");
+    pushPair("bath", "bed3", "solid_fill");
+  } else if (spec.region === "CN") {
+    // Mainland China balcony counterweight wall (配重墙) + wet-core shear wall
+    if (byId.has("balcony") && !spec.id.includes("89")) {
+      pushPair("balcony", "living", "counterweight");
+    }
+    pushPair("master", "bath", "solid_fill");
+    if (clues.length < 2) pushPair("living", "bath", "solid_fill");
+  } else {
+    // HK / JP / AU / US structural core wall around wet core / shaft
+    pushPair("living", "bath", "solid_fill");
+    if (clues.length < 2) pushPair("living", "bath2", "solid_fill");
+    if (clues.length < 2) pushPair("master", "bath", "solid_fill");
+  }
+
+  // Fallback: ensure at least 1 interior structural shear wall while keeping other partitions open
+  if (clues.length === 0) {
+    for (let i = 0; i < spec.rooms.length && clues.length === 0; i++) {
+      for (let j = i + 1; j < spec.rooms.length && clues.length === 0; j++) {
+        const ra = spec.rooms[i], rb = spec.rooms[j];
+        if ((ra.id === "living" && rb.id === "kitchen") || (ra.id === "kitchen" && rb.id === "living")) continue;
+        const edge = sharedRectEdge(ra.rect, rb.rect);
+        if (edge) clues.push({ a: shift(edge[0]), b: shift(edge[1]), reason: "solid_fill" });
+      }
+    }
+  }
+  return clues;
+}
+
 function buildEstateEntry(spec: RawEstateSpec): EstateFloorplanEntry {
   const xs = spec.rooms.flatMap((r) => [r.rect[0], r.rect[2]]);
   const zs = spec.rooms.flatMap((r) => [r.rect[1], r.rect[3]]);
@@ -98,6 +175,7 @@ function buildEstateEntry(spec: RawEstateSpec): EstateFloorplanEntry {
     })),
   );
   const doors: Door[] = spec.doors.map(([x, z], i) => ({ id: `ed${i}`, ...shift({ x, z }), rad: 0 }));
+  const wallClues = buildEstateWallClues(spec, shift);
   const areaM2 = Math.round(rooms.reduce((s, r) => s + r.area, 0));
   const bedrooms = rooms.filter((r) => r.kind === "bedroom").length;
   const bathrooms = rooms.filter((r) => r.kind === "bathroom").length;
@@ -116,6 +194,7 @@ function buildEstateEntry(spec: RawEstateSpec): EstateFloorplanEntry {
     rooms,
     doors,
     bounds: boundsOf(rooms),
+    ...(wallClues.length ? { wallClues } : {}),
   };
 
   return {

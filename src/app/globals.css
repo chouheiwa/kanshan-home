@@ -25530,3 +25530,252 @@ picture.kanshan { display: contents; }
     text-align: center;
   }
 }
+
+
+/* ==========================================================================
+   Item #197: Sales-Office Solid vs Hollow Structural Walls, Legend & Badges
+   ========================================================================== */
+
+.kj-wall-swatch-solid {
+  display: inline-block;
+  width: 14px;
+  height: 7px;
+  border-radius: 1.5px;
+  background: #0F172A;
+  border: 1px solid #0F172A;
+  vertical-align: middle;
+  flex: none;
+}
+
+.kj-wall-swatch-hollow {
+  display: inline-block;
+  width: 14px;
+  height: 7px;
+  border-radius: 1.5px;
+  background: #FFFFFF;
+  border: 1.5px solid #334155;
+  box-shadow: inset 0 0 0 1px #FFFFFF;
+  vertical-align: middle;
+  flex: none;
+}
+
+.kj-wall-legend b.kj-wall-swatch-solid,
+.kj-wall-legend b.kj-wall-swatch-hollow {
+  width: 14px;
+  height: 7px;
+  border-radius: 1.5px;
+}
+
+.plan-2d-wall-legend {
+  position: absolute;
+  top: 14px;
+  left: 14px;
+  z-index: 14;
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  max-width: calc(100% - 28px);
+  padding: 7px 12px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.94);
+  backdrop-filter: blur(10px);
+  border: 1px solid rgba(15, 23, 42, 0.12);
+  box-shadow: 0 6px 20px rgba(15, 23, 42, 0.10);
+  color: #0F172A;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.25;
+  pointer-events: auto;
+}
+
+.plan-2d-legend-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+}
+
+.plan-2d-legend-sep {
+  color: #CBD5E1;
+  font-weight: 400;
+}
+
+.plan-structural-legend {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px 14px;
+  margin: 8px 0 4px;
+  padding: 6px 10px;
+  border-radius: 8px;
+  background: #F8FAFC;
+  border: 1px solid #E2E8F0;
+}
+
+.plan-structural-legend span {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: #334155;
+  font-weight: 600;
+}
+
+.ctx-bar-stack {
+  position: absolute;
+  top: 12px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 16;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  max-width: calc(100% - 24px);
+}
+
+.ctx-bar-stack > .ctx-bar {
+  position: static;
+  transform: none;
+  max-width: 100%;
+}
+
+.ctx-wall-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 9px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  font-weight: 700;
+  white-space: nowrap;
+  line-height: 1.3;
+}
+
+.ctx-wall-badge.is-bearing {
+  background: #FEF2F2;
+  color: #B91C1C;
+  border: 1px solid #FCA5A5;
+  cursor: pointer;
+}
+
+.ctx-wall-badge.is-bearing:hover {
+  background: #FEE2E2;
+  border-color: #DC2626;
+}
+
+.ctx-wall-badge.is-partition {
+  background: #ECFDF5;
+  color: #047857;
+  border: 1px solid #6EE7B7;
+}
+
+.ctx-wall-legal-popover {
+  max-width: min(520px, 100%);
+  padding: 10px 14px;
+  border-radius: 12px;
+  background: #FEF2F2;
+  border: 1.5px solid #DC2626;
+  box-shadow: 0 10px 28px rgba(185, 28, 28, 0.18);
+  color: #7F1D1D;
+  font-size: 12px;
+  line-height: 1.55;
+}
+
+.ctx-wall-legal-popover b {
+  display: block;
+  margin-bottom: 4px;
+  color: #B91C1C;
+  font-size: 12.5px;
+}
+
+.ctx-wall-legal-popover p {
+  margin: 0;
+}
+
+.reno-shared-walls {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-bottom: 12px;
+  padding: 10px;
+  border-radius: 10px;
+  background: #F8FAFC;
+  border: 1px solid #E2E8F0;
+}
+
+.reno-shared-walls-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.reno-shared-wall-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.reno-shared-wall-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 7px 9px;
+  border-radius: 8px;
+  background: #FFFFFF;
+  border: 1px solid #E2E8F0;
+}
+
+.reno-shared-wall-row.is-bearing {
+  border-color: #FECACA;
+  background: #FFFDFD;
+}
+
+.reno-shared-wall-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.reno-shared-wall-meta b {
+  font-size: 12.5px;
+  color: #0F172A;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.reno-wall-locked-btn {
+  color: #B91C1C !important;
+  border-color: #FCA5A5 !important;
+  background: #FEF2F2 !important;
+  flex: none;
+}
+
+.reno-wall-locked-btn:hover {
+  background: #FEE2E2 !important;
+}
+
+@media (max-width: 768px) {
+  .plan-2d-wall-legend {
+    top: 56px;
+    left: 10px;
+    right: 10px;
+    max-width: calc(100% - 20px);
+    padding: 6px 10px;
+    border-radius: 12px;
+    font-size: 11px;
+    gap: 4px 8px;
+    justify-content: center;
+  }
+  .plan-2d-legend-sep {
+    display: none;
+  }
+  .ctx-bar-stack {
+    top: 56px;
+    max-width: calc(100% - 16px);
+  }
+}

@@ -3,6 +3,7 @@
 import { useEffect, useId, useMemo, useRef, useState, type MouseEvent, type PointerEvent, type ReactNode } from "react";
 import { DEFAULT_FINISHES, FLOORS, WALLPAPERS } from "@/lib/home/finishes";
 import { roomInterior, wallSegments } from "@/lib/home/geometry";
+import { classifyFloorplanWall, getEffectiveWallClues, STRUCTURAL_LEGEND_COPY } from "@/lib/home/structuralGuard";
 import {
   applyIncludeOutdoor,
   distanceToEdge,
@@ -635,23 +636,100 @@ export function PlanDiagram({
           </g>
         );
       })}
-      {walls.map(({ a, b }, i) => (
+      {walls.map(({ a, b }, i) => {
+        const cls = classifyFloorplanWall(fp, { a, b }, { market: fp.market });
+        const isSpecial = cls.kind === "shelter" || cls.kind === "counterweight";
+        if (hasUnderlay) {
+          return (
+            <line
+              key={i}
+              className={revealRooms ? "pi-reveal-wall" : undefined}
+              style={revealRooms ? { animationDelay: `${110 + Math.min(i, 12) * 32}ms` } : undefined}
+              x1={a.x}
+              y1={a.z}
+              x2={b.x}
+              y2={b.z}
+              stroke={cls.isLoadBearing ? "#0f172a" : "#1d4ed8"}
+              strokeWidth={cls.isLoadBearing ? 4.4 : 2.6}
+              vectorEffect="non-scaling-stroke"
+              strokeLinecap="round"
+            />
+          );
+        }
+        return (
+          <g
+            key={i}
+            className={revealRooms ? "pi-reveal-wall" : undefined}
+            style={revealRooms ? { animationDelay: `${110 + Math.min(i, 12) * 32}ms` } : undefined}
+          >
+            {cls.isLoadBearing ? (
+              <>
+                {isSpecial && (
+                  <line
+                    x1={a.x}
+                    y1={a.z}
+                    x2={b.x}
+                    y2={b.z}
+                    stroke="#dc2626"
+                    strokeWidth={6.4}
+                    vectorEffect="non-scaling-stroke"
+                    strokeLinecap="square"
+                  />
+                )}
+                <line
+                  x1={a.x}
+                  y1={a.z}
+                  x2={b.x}
+                  y2={b.z}
+                  stroke="#0f172a"
+                  strokeWidth={4.8}
+                  vectorEffect="non-scaling-stroke"
+                  strokeLinecap="square"
+                />
+              </>
+            ) : (
+              <>
+                <line
+                  x1={a.x}
+                  y1={a.z}
+                  x2={b.x}
+                  y2={b.z}
+                  stroke="#334155"
+                  strokeWidth={3.6}
+                  vectorEffect="non-scaling-stroke"
+                  strokeLinecap="butt"
+                />
+                <line
+                  x1={a.x}
+                  y1={a.z}
+                  x2={b.x}
+                  y2={b.z}
+                  stroke="#ffffff"
+                  strokeWidth={1.8}
+                  vectorEffect="non-scaling-stroke"
+                  strokeLinecap="butt"
+                />
+              </>
+            )}
+          </g>
+        );
+      })}
+      {fp.doors.map((d) => <circle key={d.id} cx={d.x} cy={d.z} r={span * 0.013} fill="#7a8d6d"><title>{t("door")}</title></circle>)}
+      {getEffectiveWallClues(fp).filter((c) => c.reason === "shelter" || c.reason === "counterweight" || c.reason === "label").map(({ a, b, reason }, i) => (
         <line
-          key={i}
-          className={revealRooms ? "pi-reveal-wall" : undefined}
-          style={revealRooms ? { animationDelay: `${110 + Math.min(i, 12) * 32}ms` } : undefined}
+          key={`clue-${i}`}
           x1={a.x}
           y1={a.z}
           x2={b.x}
           y2={b.z}
-          stroke={hasUnderlay ? "#1d4ed8" : "#3f463b"}
-          strokeWidth={hasUnderlay ? 3.2 : 3}
+          stroke={reason === "shelter" || reason === "counterweight" ? "#dc2626" : "#0f172a"}
+          strokeWidth={reason === "shelter" || reason === "counterweight" ? 2.2 : 1.5}
+          strokeDasharray={reason === "label" ? "4 3" : undefined}
           vectorEffect="non-scaling-stroke"
-          strokeLinecap="round"
-        />
+        >
+          <title>{t(reason === "label" ? "clueLabel" : "clueThickness")}</title>
+        </line>
       ))}
-      {fp.doors.map((d) => <circle key={d.id} cx={d.x} cy={d.z} r={span * 0.013} fill="#7a8d6d"><title>{t("door")}</title></circle>)}
-      {fp.wallClues?.map(({ a, b, reason }, i) => <line key={i} x1={a.x} y1={a.z} x2={b.x} y2={b.z} stroke="#d57527" strokeWidth={4} strokeDasharray={reason === "thick" ? "5 4" : undefined} vectorEffect="non-scaling-stroke"><title>{t(reason === "label" ? "clueLabel" : "clueThickness")}</title></line>)}
       {dims.map((dim) => {
         const mx = (dim.offsetA.x + dim.offsetB.x) / 2;
         const mz = (dim.offsetA.z + dim.offsetB.z) / 2;
@@ -772,14 +850,15 @@ export function Plan2DEditor({
         {mitres.map((m) => {
           const wall = model.walls.find((w) => w.id === m.wallId);
           const isSel = m.wallId === selectedWallId;
-          const fill = isSel ? "#2a6f52" : wall?.role === "structural" ? "#d57527" : "#3f463b";
+          const isBearing = wall?.role === "structural" || wall?.role === "exterior";
+          const fill = isSel ? "#2563EB" : isBearing ? "#0F172A" : "#FFFFFF";
           return (
             <polygon
               key={m.wallId}
               points={m.outline.map((p) => `${p.x},${p.z}`).join(" ")}
               fill={fill}
-              stroke={isSel ? "#174230" : "#242822"}
-              strokeWidth={isSel ? 2 : 0.8}
+              stroke={isSel ? "#1D4ED8" : isBearing ? "#0F172A" : "#334155"}
+              strokeWidth={isSel ? 2 : isBearing ? 0.9 : 1.3}
               vectorEffect="non-scaling-stroke"
               style={{ cursor: "pointer" }}
               onClick={() => selectWall(m.wallId)}
@@ -2975,8 +3054,12 @@ export function WallReview({
   const [showDims, setShowDims] = useState(true);
   const [show2d, setShow2d] = useState(false);
   const [showMep, setShowMep] = useState(false);
-  const labels = fp.wallClues?.filter((clue) => clue.reason === "label").length ?? 0;
-  const thick = fp.wallClues?.filter((clue) => clue.reason === "thick").length ?? 0;
+  const effectiveClues = useMemo(
+    () => getEffectiveWallClues(fp, { electric: design?.electric }),
+    [fp, design?.electric],
+  );
+  const labels = effectiveClues.filter((clue) => clue.reason === "label" || clue.reason === "shelter" || clue.reason === "counterweight").length;
+  const thick = effectiveClues.filter((clue) => clue.reason === "thick" || clue.reason === "solid_fill").length;
   const catalogItems = useMemo(() => (catalog instanceof Map ? [...catalog.values()] : catalog), [catalog]);
   const catalogMap = useMemo(() => (catalog instanceof Map ? catalog : new Map((catalog ?? []).map((c) => [c.id, c]))), [catalog]);
   const market = design?.market ?? fp.market ?? "SG";
@@ -3028,6 +3111,10 @@ export function WallReview({
           )}
         </PlanDiagram>
       )}
+      <div className="plan-structural-legend muted tiny" data-testid="plan-tools-wall-legend">
+        <span><b className="kj-wall-swatch-solid" /> {STRUCTURAL_LEGEND_COPY.loadBearing[lang]}</span>
+        <span><b className="kj-wall-swatch-hollow" /> {STRUCTURAL_LEGEND_COPY.partition[lang]}</span>
+      </div>
       <p>{t("clues").replace("%s", String(labels)).replace("%s", String(thick))}</p>
       <p>{t("structural")}</p>
     </section>

@@ -1,6 +1,7 @@
 import { validateFinishes } from "@/lib/home/finishes";
 import { mergeSurfaceFinishes } from "@/lib/home/surfaceBrush"; // Item #168
 import { validateWallEditedPlan } from "@/lib/home/wallEdit"; // Item #168
+import { checkWallDemolitionGuard, detectStructuralViolationInFloorplanEdit } from "@/lib/home/structuralGuard";
 import { mergeTilingSettings } from "@/lib/home/tiling/presets";
 import { mergeCabinetSettings } from "@/lib/home/cabinet/presets"; // Stage 3
 import { mergeCeilingWallSettings } from "@/lib/home/ceilingWall/presets"; // Stage 5
@@ -40,6 +41,10 @@ import { mergeCameraBookmarks } from "@/lib/home/cameraPresets"; // Item #170
 import { sanitizeCustomSize, withoutCustomSize } from "@/lib/home/furnitureSizing"; // 家具卖场尺码模拟器
 import { requireUserSession } from "@/lib/auth";
 import { assertDesignAccess } from "@/lib/session";
+
+class StructuralGuardError extends Error {
+  code = "LOAD_BEARING_BLOCKED" as const;
+}
 
 export async function GET(req: Request, ctx: { params: Promise<{ id: string }> }) {
   const id = (await ctx.params).id;
@@ -88,9 +93,20 @@ export async function PATCH(req: Request, ctx: { params: Promise<{ id: string }>
         if ((d.placements.length || d.utilityPoints?.length) && body.replacePlan !== true) throw new Error("Confirm replacing the plan and clearing its furniture and service points.");
         applyConversationPlan(d, validateImportedPlan(body.importedFloorplan));
       } else if (body.wallEditFloorplan !== undefined) {
-        // Item #168: Free wall drag / resize / room merge-split — updates custom polygon geometry
-        // while intelligently preserving valid placements, finishes, surfaceFinishes & MEP settings!
+        // Item #168 + Item #197: Free wall drag / resize / room merge-split with server-side Load-Bearing Safety Guard!
+        const prevFp = d.awaitingFloorplan ? null : designFloorplan(d);
         const validated = validateWallEditedPlan(body.wallEditFloorplan);
+        if (prevFp) {
+          const violation = detectStructuralViolationInFloorplanEdit(prevFp, validated, {
+            shelterRoomId: d.electric?.shelterRoomId,
+            market: d.market,
+          });
+          if (violation) {
+            throw new StructuralGuardError(
+              (violation.legalWarning ?? violation.reason)[d.lang] ?? violation.reason["zh-Hans"],
+            );
+          }
+        }
         d.importedFloorplan = validated;
         d.floorplanId = validated.id;
         d.floorplanRevision = (d.floorplanRevision ?? 0) + 1;
@@ -262,11 +278,29 @@ export async function PATCH(req: Request, ctx: { params: Promise<{ id: string }>
         if (body.customAssets === null) delete d.customAssets;
         else d.customAssets = mergeCustomAssets(d.customAssets, body.customAssets, d.awaitingFloorplan ? undefined : designFloorplan(d));
       }
-      // Stage 11: wall demolition/reconstruction, structural elements, floor borders & magnetic tracks persistence
+      // Stage 11 + Item #197: wall demolition/reconstruction with hard server-side structural guard (400 rejection)
       if (body.renovation !== undefined) {
         if (d.awaitingFloorplan) throw new Error("Add a floor plan before configuring renovation changes.");
-        if (body.renovation === null) delete d.renovation;
-        else d.renovation = mergeRenovationSettings(d.renovation, body.renovation, designFloorplan(d));
+        if (body.renovation === null) {
+          delete d.renovation;
+        } else {
+          const fp = designFloorplan(d);
+          const mergedReno = mergeRenovationSettings(d.renovation, body.renovation, fp);
+          for (const w of mergedReno.walls) {
+            if (w.kind !== "demolish") continue;
+            const guard = checkWallDemolitionGuard(fp, w, {
+              shelterRoomId: d.electric?.shelterRoomId,
+              market: d.market,
+              forceLoadBearing: w.isLoadBearing,
+            });
+            if (guard.blocked) {
+              throw new StructuralGuardError(
+                (guard.legalWarning ?? guard.reason)[d.lang] ?? guard.reason["zh-Hans"],
+              );
+            }
+          }
+          d.renovation = mergedReno;
+        }
       }
       // Growable Kids Room 3D Engine: persist settings & optionally run atomic 3-stage layout evolution
       if (body.kidsRoom !== undefined) {
@@ -650,6 +684,12 @@ export async function PATCH(req: Request, ctx: { params: Promise<{ id: string }>
       ...(cabinetRemeasureWarnings.length ? { cabinetRemeasureWarnings } : {}),
     });
   } catch (e) {
+    if (e instanceof StructuralGuardError) {
+      return Response.json(
+        { error: e.message, blocked: true, code: e.code },
+        { status: 400 },
+      );
+    }
     return Response.json({ error: (e as Error).message }, { status: 422 });
   }
 }

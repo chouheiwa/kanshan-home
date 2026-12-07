@@ -6,6 +6,8 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { tr } from "@/lib/home/electric/labels";
 import { roomInterior } from "@/lib/home/geometry";
+import { STRUCTURAL_LEGEND_COPY } from "@/lib/home/structuralGuard";
+import { extractEditableWalls, type EditableWall } from "@/lib/home/wallEdit";
 import {
   buildRenovationBom,
   emptyRenovationSettings,
@@ -94,6 +96,18 @@ const R = {
   emptyDecor: tr("No floor borders or magnetic tracks configured yet.", "暂无波打线或磁吸轨道配置，点击上方按钮添加。", "暫無波打線或磁吸軌道配置，點擊上方按鈕新增。", "床ボーダーやマグネットレールはまだありません。"),
   explainTitle: tr("Detailed takeoff & construction notes", "详细工程算量与工艺交底", "詳細工程算量與工藝交底", "詳細積算・施工メモ"),
   blockedBadge: tr("BLOCKED", "已拦截", "已攔截", "ブロック"),
+  sharedWallsTitle: tr(
+    "Interior Shared Walls (Real 2D/3D Demolition)",
+    "户内共享隔墙 · 承重识别与真打通",
+    "戶內共享隔牆 · 承重識別與真打通",
+    "室内間仕切り壁・耐力判定と撤去統合",
+  ),
+  demolishMergeBtn: tr("Demolish & Merge", "真打通合并空间", "真打通合併空間", "壁を撤去して空間統合"),
+  lockedBtn: tr("Locked · No Demolition", "严禁拆改（查看法规）", "嚴禁拆改（查看法規）", "解体厳禁（法令確認）"),
+  partitionTag: tr("Hollow · Removable", "空心非承重 · 可打通", "空心非承重 · 可打通", "非耐力・撤去可"),
+  bearingTag: tr("Solid · Load-Bearing", "实心承重墙 · 不可拆", "實心承重牆 · 不可拆", "耐力壁・解体不可"),
+  shelterTag: tr("HDB Shelter · Protected", "防空壕 · 严禁拆改", "防空壕 · 嚴禁拆改", "シェルター・加工厳禁"),
+  counterweightTag: tr("Counterweight · Protected", "阳台配重墙 · 不可拆", "露台配重牆 · 不可拆", "配重壁・解体不可"),
 };
 
 const BORDER_SWATCHES = ["#1E293B", "#334155", "#78716C", "#92400E", "#1F2937", "#B45309"];
@@ -108,19 +122,22 @@ type Props = {
   onSave: (renovation: RenovationSettings) => Promise<boolean>;
   onPreview?: (renovation: RenovationSettings) => void;
   onOpenWallEditor?: () => void;
+  onDemolishPartitionWall?: (wall: EditableWall) => Promise<boolean> | boolean;
 };
 
-/** Interactive 2D Red/Blue Demolition, Reconstruction, Structural & Track Plan SVG. */
+/** Interactive 2D Red/Blue Demolition, Reconstruction, Structural & Track Plan SVG (Sales-Office Solid vs Hollow Wall Standard). */
 function RenovationPlanSvg({
   fp,
   settings,
   lang,
   units,
+  editableWalls,
 }: {
   fp: Floorplan;
   settings: RenovationSettings;
   lang: Lang;
   units: Units;
+  editableWalls: EditableWall[];
 }) {
   const pad = 0.85;
   const minX = fp.bounds.minX - pad;
@@ -144,8 +161,7 @@ function RenovationPlanSvg({
             <polygon
               points={pts}
               fill="#F8FAFC"
-              stroke="#CBD5E1"
-              strokeWidth={0.07}
+              stroke="none"
             />
             <text
               x={c.x}
@@ -157,6 +173,60 @@ function RenovationPlanSvg({
             >
               {room.name[lang]}
             </text>
+          </g>
+        );
+      })}
+
+      {/* Sales-Office Architectural Base Walls: Solid Charcoal (#0F172A) = Load-Bearing, Hollow White Double-Line = Partition */}
+      {editableWalls.map((w) => {
+        const isSpecial = w.structuralKind === "shelter" || w.structuralKind === "counterweight";
+        return (
+          <g key={`base-${w.id}`}>
+            {w.isLoadBearing ? (
+              <>
+                {isSpecial && (
+                  <line
+                    x1={w.a.x}
+                    y1={w.a.z}
+                    x2={w.b.x}
+                    y2={w.b.z}
+                    stroke="#DC2626"
+                    strokeWidth={0.22}
+                    strokeLinecap="square"
+                  />
+                )}
+                <line
+                  x1={w.a.x}
+                  y1={w.a.z}
+                  x2={w.b.x}
+                  y2={w.b.z}
+                  stroke="#0F172A"
+                  strokeWidth={0.18}
+                  strokeLinecap="square"
+                />
+              </>
+            ) : (
+              <>
+                <line
+                  x1={w.a.x}
+                  y1={w.a.z}
+                  x2={w.b.x}
+                  y2={w.b.z}
+                  stroke="#334155"
+                  strokeWidth={0.13}
+                  strokeLinecap="butt"
+                />
+                <line
+                  x1={w.a.x}
+                  y1={w.a.z}
+                  x2={w.b.x}
+                  y2={w.b.z}
+                  stroke="#FFFFFF"
+                  strokeWidth={0.07}
+                  strokeLinecap="butt"
+                />
+              </>
+            )}
           </g>
         );
       })}
@@ -313,7 +383,7 @@ function defaultWallSegment(fp: Floorplan, index: number): { p1: Pt; p2: Pt; roo
   };
 }
 
-export function RenovationPanel({ fp, design, lang, locked, onSave, onPreview, onOpenWallEditor }: Props) {
+export function RenovationPanel({ fp, design, lang, locked, onSave, onPreview, onOpenWallEditor, onDemolishPartitionWall }: Props) {
   const units = unitsOf(design);
   const initialSettings = useMemo<RenovationSettings>(
     () => (design.renovation ? structuredClone(design.renovation) : emptyRenovationSettings()),
@@ -323,6 +393,8 @@ export function RenovationPanel({ fp, design, lang, locked, onSave, onPreview, o
   const [draft, setDraft] = useState<RenovationSettings>(initialSettings);
   const [subTab, setSubTab] = useState<SubTab>("walls");
   const [saveState, setSaveState] = useState<"idle" | "saving" | "saved" | "error">("idle");
+  const [structuralBlockMsg, setStructuralBlockMsg] = useState<string | null>(null);
+  const [demolishingWallId, setDemolishingWallId] = useState<string | null>(null);
 
   useEffect(() => {
     onPreview?.(draft);
@@ -340,8 +412,37 @@ export function RenovationPanel({ fp, design, lang, locked, onSave, onPreview, o
   }, [design.id, design.floorplanRevision, savedKey]);
 
   const dirty = useMemo(() => JSON.stringify(draft) !== JSON.stringify(initialSettings), [draft, initialSettings]);
-  const bom = useMemo(() => buildRenovationBom(draft, fp, design.market), [draft, fp, design.market]);
+  const shelterRoomId = design.electric?.shelterRoomId;
+  const editableWalls = useMemo(
+    () => extractEditableWalls(fp, { shelterRoomId, market: design.market }),
+    [fp, shelterRoomId, design.market],
+  );
+  const interiorSharedWalls = useMemo(
+    () => editableWalls.filter((w) => w.roomIds.length === 2),
+    [editableWalls],
+  );
+  const bom = useMemo(
+    () => buildRenovationBom(draft, fp, design.market, shelterRoomId),
+    [draft, fp, design.market, shelterRoomId],
+  );
   const ceilingH = design.electric?.ceilingH ?? 2.6;
+
+  const handleRealDemolishWall = async (wall: EditableWall) => {
+    if (wall.isLoadBearing) {
+      setStructuralBlockMsg(
+        wall.legalWarning?.[lang] ?? wall.loadBearingReason?.[lang] ?? R.safetyLockBanner[lang],
+      );
+      return;
+    }
+    setStructuralBlockMsg(null);
+    if (!onDemolishPartitionWall) return;
+    setDemolishingWallId(wall.id);
+    try {
+      await onDemolishPartitionWall(wall);
+    } finally {
+      setDemolishingWallId(null);
+    }
+  };
 
   const updateDraft = (updater: (prev: RenovationSettings) => RenovationSettings) => {
     setDraft((prev) => updater(prev));
@@ -569,14 +670,25 @@ export function RenovationPanel({ fp, design, lang, locked, onSave, onPreview, o
 
         {/* Interactive 2D Red/Blue Demolition & Architectural Overlay SVG */}
         <div className="reno-svg-card">
-          <RenovationPlanSvg fp={fp} settings={draft} lang={lang} units={units} />
+          <RenovationPlanSvg fp={fp} settings={draft} lang={lang} units={units} editableWalls={editableWalls} />
           <div className="reno-legend muted tiny">
+            <span><b className="kj-wall-swatch-solid" />{STRUCTURAL_LEGEND_COPY.loadBearing[lang]}</span>
+            <span><b className="kj-wall-swatch-hollow" />{STRUCTURAL_LEGEND_COPY.partition[lang]}</span>
             <span><i style={{ background: "#EF4444" }} />{R.legendDemo[lang]}</span>
             <span><i style={{ background: "#2563EB" }} />{R.legendNew[lang]}</span>
-            <span><i style={{ background: "#B91C1C" }} />🔒 {R.legendLocked[lang]}</span>
-            <span><i style={{ background: "#475569" }} />{R.legendStruct[lang]}</span>
           </div>
         </div>
+
+        {/* Immediate Structural Prohibition Alert when clicking a Load-Bearing / Shelter / Counterweight Wall */}
+        {structuralBlockMsg && (
+          <div className="reno-safety-alert" role="alert" data-testid="reno-structural-block-alert">
+            <div className="row-between">
+              <b>🔒 {R.safetyLockBanner[lang]}</b>
+              <button type="button" className="icon-btn" onClick={() => setStructuralBlockMsg(null)} aria-label="Close">×</button>
+            </div>
+            <p style={{ margin: "6px 0 0", fontSize: 12, lineHeight: 1.5 }}>{structuralBlockMsg}</p>
+          </div>
+        )}
 
         {/* Load-Bearing Safety Lock Alert Banner */}
         {blockedIssues.length > 0 && (
@@ -604,6 +716,66 @@ export function RenovationPanel({ fp, design, lang, locked, onSave, onPreview, o
       {/* TAB 1: RED/BLUE WALL DEMOLITION & RECONSTRUCTION */}
       {subTab === "walls" && (
         <div className="soft-card reno-section">
+          {/* Real Interior Shared Partition Walls (One-Click 2D/3D Demolition vs Hard Structural Lock) */}
+          {interiorSharedWalls.length > 0 && (
+            <div className="reno-shared-walls" data-testid="reno-shared-walls-list">
+              <div className="reno-shared-walls-head">
+                <strong className="small">{R.sharedWallsTitle[lang]}</strong>
+                <span className="muted tiny">
+                  {interiorSharedWalls.filter((w) => w.canMerge).length} {lang === "en" ? "removable" : "面可打通"} ·{" "}
+                  {interiorSharedWalls.filter((w) => w.isLoadBearing).length} {lang === "en" ? "protected" : "面禁拆"}
+                </span>
+              </div>
+              <div className="reno-shared-wall-rows">
+                {interiorSharedWalls.map((w) => {
+                  const tag =
+                    w.structuralKind === "shelter"
+                      ? R.shelterTag[lang]
+                      : w.structuralKind === "counterweight"
+                        ? R.counterweightTag[lang]
+                        : w.isLoadBearing
+                          ? R.bearingTag[lang]
+                          : R.partitionTag[lang];
+                  return (
+                    <div
+                      key={w.id}
+                      className={`reno-shared-wall-row${w.isLoadBearing ? " is-bearing" : " is-partition"}`}
+                      data-testid={`reno-shared-wall-${w.id}`}
+                    >
+                      <div className="reno-shared-wall-meta">
+                        <b>{w.label[lang]}</b>
+                        <span className="muted tiny">
+                          {w.lengthMm} mm · {w.isLoadBearing ? "🔒 " : "▭ "}
+                          {tag}
+                        </span>
+                      </div>
+                      {w.isLoadBearing ? (
+                        <button
+                          type="button"
+                          className="btn-pill ghost small reno-wall-locked-btn"
+                          data-testid={`reno-locked-wall-${w.id}`}
+                          onClick={() => void handleRealDemolishWall(w)}
+                        >
+                          🔒 {R.lockedBtn[lang]}
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          className="btn-pill primary small"
+                          disabled={demolishingWallId === w.id}
+                          data-testid={`reno-demolish-wall-${w.id}`}
+                          onClick={() => void handleRealDemolishWall(w)}
+                        >
+                          🔨 {demolishingWallId === w.id ? R.saving[lang] : R.demolishMergeBtn[lang]}
+                        </button>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
           <div className="reno-action-row">
             <button
               type="button"

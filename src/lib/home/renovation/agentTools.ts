@@ -9,6 +9,7 @@ import { chatArtifact } from "../conversation";
 import { searchEstateFloorplans, type EstateRegion } from "../estateLibrary";
 import { designFloorplan } from "../floorplan";
 import { roomInterior } from "../geometry";
+import { checkWallDemolitionGuard } from "../structuralGuard";
 import type { ChatArtifact, Design, Pt } from "../types";
 import { fmtArea, fmtRoomLen, unitsOf } from "../units";
 import { buildRenovationBom } from "./index";
@@ -232,25 +233,44 @@ export function runRenovationTool(
         ? "brick"
         : "light_partition";
 
+    // Authoritative server-side geometric guard: NEVER trust LLM's `is_load_bearing: false` guess!
+    const geometricGuard =
+      kind === "demolish"
+        ? checkWallDemolitionGuard(fp, { a: p1, b: p2 }, {
+            shelterRoomId: d.electric?.shelterRoomId,
+            market: d.market,
+            forceLoadBearing: bool("is_load_bearing"),
+          })
+        : null;
+    const enforcedLoadBearing = Boolean(geometricGuard?.blocked || bool("is_load_bearing"));
+
     const candidate: WallModification = {
       id: `wall-${current.walls.length + 1}`,
       ...(roomId ? { roomId } : {}),
       ...(str("label") ? { label: str("label") } : {}),
       p1,
       p2,
-      thicknessMm: num("thickness_mm") ?? (bool("is_load_bearing") ? 200 : material === "glass_partition" ? 60 : 120),
+      thicknessMm: num("thickness_mm") ?? (enforcedLoadBearing ? 220 : material === "glass_partition" ? 60 : 120),
       heightM: num("height_m") ?? (d.electric?.ceilingH ?? 2.6),
       kind,
-      isLoadBearing: bool("is_load_bearing") ?? false,
+      isLoadBearing: enforcedLoadBearing,
       material,
     };
 
-    const safetyCheck = canDemolishWall(candidate);
+    const safetyCheck = canDemolishWall(candidate, {
+      fp,
+      shelterRoomId: d.electric?.shelterRoomId,
+      marketCode: d.market,
+    });
     const merged = mergeRenovationSettings(current, { walls: [...current.walls, candidate] }, fp);
     d.renovation = merged;
-    const bom = buildRenovationBom(merged, fp, d.market);
+    const bom = buildRenovationBom(merged, fp, d.market, d.electric?.shelterRoomId);
 
-    if (!safetyCheck.allowed) {
+    if (!safetyCheck.allowed || geometricGuard?.blocked) {
+      const warn =
+        geometricGuard?.legalWarning?.[d.lang] ??
+        safetyCheck.reason?.[d.lang] ??
+        safetyCheck.reason?.en;
       return {
         ok: false,
         summary: "Load-bearing safety lock blocked demolition",
@@ -258,7 +278,8 @@ export function runRenovationTool(
         data: {
           blocked: true,
           code: "LOAD_BEARING_BLOCKED",
-          warning: safetyCheck.reason?.[d.lang] ?? safetyCheck.reason?.en,
+          structural_kind: geometricGuard?.kind ?? "shear",
+          warning: warn,
           wall_id: candidate.id,
           blocked_load_bearing_count: bom.demolition.blockedLoadBearingCount,
         },

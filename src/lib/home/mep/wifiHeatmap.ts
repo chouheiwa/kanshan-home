@@ -266,7 +266,7 @@ export function extractWifiWalls(
   shelterRoomId?: string,
 ): WifiWallSegment[] {
   const clues = ((fp as Partial<ImportedFloorplan>).wallClues ?? []).filter(
-    (c) => c.reason === "label" || c.reason === "thick",
+    (c) => Boolean(c.reason),
   );
   const roomById = new Map(fp.rooms.map((r) => [r.id, r]));
   const walls: WifiWallSegment[] = [];

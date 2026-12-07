@@ -58,7 +58,7 @@ export function evaluateWireless(
   origin: Pt,
   opts: { ceilingH: number; shelterRoomId?: string; placeAps: boolean; protocol: string },
 ): WirelessCoverage {
-  const clues = ((fp as Partial<ImportedFloorplan>).wallClues ?? []).filter((c) => c.reason === "label" || c.reason === "thick");
+  const clues = ((fp as Partial<ImportedFloorplan>).wallClues ?? []).filter((c) => Boolean(c.reason));
   const sources: Pt[] = [origin];
   const aps: ElecPoint[] = [];
   const evalAll = (): RoomSignal[] =>
