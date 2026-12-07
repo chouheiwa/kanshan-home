@@ -17,9 +17,11 @@ import {
   getDistinctDirectLicenses,
   getOpenSourceStats,
   OPEN_SOURCE_CATEGORIES,
+  OPEN_SOURCE_INSPIRATIONS,
   OPEN_SOURCE_PAGE_COPY,
   type DependencyScopeFilter,
   type OpenSourceCategoryId,
+  type OpenSourceInspirationItem,
   type OpenSourceItemKind,
 } from "@/lib/openSourceCredits";
 import { KanshanLogo } from "./KanshanLogo";
@@ -40,6 +42,19 @@ function licenseToneClass(license: string): string {
   if (norm.includes("isc") || norm.includes("zlib") || norm.includes("bsd")) return "is-permissive";
   if (norm.includes("ofl") || norm.includes("cc0") || norm.includes("public domain")) return "is-open-data";
   return "is-custom";
+}
+
+function inspirationLicenseTone(kind: OpenSourceInspirationItem["licenseKind"]): string {
+  switch (kind) {
+    case "mit":
+      return "is-mit";
+    case "apache":
+      return "is-apache";
+    case "cc0":
+      return "is-open-data";
+    case "inspiration-only":
+      return "is-guardrail";
+  }
 }
 
 export default function OpenSourceCreditsPage() {
@@ -203,6 +218,10 @@ export default function OpenSourceCreditsPage() {
                   <span>{cat.title[lang]}</span>
                 </a>
               ))}
+              <a href="#inspirations" className="kh-help-anchor kh-oss-anchor-featured">
+                <Icon name="compass" size={14} />
+                <span>{copy.jumpInspirations}</span>
+              </a>
               <a href="#dependencies" className="kh-help-anchor">
                 <Icon name="plan" size={14} />
                 <span>{copy.jumpDeps}</span>
@@ -280,10 +299,107 @@ export default function OpenSourceCreditsPage() {
           );
         })}
 
+        {/* Dedicated Section: Open-Source Architectural Inspirations & Clean-Room Self-Built Acknowledgements */}
+        <section
+          id="inspirations"
+          className="kh-band kh-band-white kh-oss-section kh-oss-insp-band"
+          aria-labelledby="insp-h"
+          data-testid="oss-inspirations-section"
+        >
+          <div className="kh-container">
+            <div className="kh-oss-insp-head">
+              <span className="kh-oss-insp-eyebrow">
+                <Icon name="compass" size={14} />
+                <span>{copy.inspirationsEyebrow}</span>
+              </span>
+              <div className="kh-oss-cat-head kh-oss-insp-title-bar">
+                <div>
+                  <h2 id="insp-h">{copy.inspirationsTitle}</h2>
+                  <p>{copy.inspirationsSubtitle}</p>
+                </div>
+                <span className="kh-oss-cat-count">{OPEN_SOURCE_INSPIRATIONS.length}</span>
+              </div>
+            </div>
+
+            {/* Clean-Room & Open-Source License Compliance Statement Card */}
+            <div className="kh-oss-compliance-card" data-testid="oss-cleanroom-compliance-card">
+              <div className="kh-oss-compliance-head">
+                <span className="kh-oss-compliance-icon" aria-hidden="true">
+                  <Icon name="shield" size={18} />
+                </span>
+                <div>
+                  <h3>{copy.complianceTitle}</h3>
+                  <p>{copy.complianceBody}</p>
+                </div>
+              </div>
+              <div className="kh-oss-compliance-points">
+                <span>
+                  <Icon name="check" size={13} />
+                  {copy.compliancePoint1}
+                </span>
+                <span>
+                  <Icon name="check" size={13} />
+                  {copy.compliancePoint2}
+                </span>
+                <span>
+                  <Icon name="check" size={13} />
+                  {copy.compliancePoint3}
+                </span>
+              </div>
+            </div>
+
+            {/* 9 Verified Open-Source Inspirations Grid */}
+            <div className="kh-oss-insp-grid">
+              {OPEN_SOURCE_INSPIRATIONS.map((item) => (
+                <a
+                  key={item.id}
+                  href={item.url}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className={`kh-oss-insp-card${item.licenseKind === "inspiration-only" ? " is-guardrail-card" : ""}`}
+                  data-testid={`oss-insp-card-${item.id}`}
+                >
+                  <div className="kh-oss-card-top">
+                    <div className="kh-oss-card-title-wrap">
+                      <h3>{item.repoSlug}</h3>
+                      <span className="kh-oss-ext-arrow" aria-hidden="true">
+                        ↗
+                      </span>
+                    </div>
+                    <span className={`kh-oss-lic-pill ${inspirationLicenseTone(item.licenseKind)}`}>
+                      {item.licenseLabel ? item.licenseLabel[lang] : item.license}
+                    </span>
+                  </div>
+
+                  <div className="kh-oss-insp-badges">
+                    <span
+                      className={`kh-oss-cleanroom-pill ${
+                        item.cleanRoomBuilt ? "is-cleanroom" : "is-cc0-asset"
+                      }`}
+                    >
+                      <Icon name={item.cleanRoomBuilt ? "shield" : "palette"} size={12} />
+                      <span>
+                        {item.cleanRoomBuilt ? copy.inspirationsCleanRoomTag : copy.inspirationsAssetTag}
+                      </span>
+                    </span>
+                  </div>
+
+                  <p className="kh-oss-card-role">{item.direction[lang]}</p>
+
+                  <div className="kh-oss-insp-foot">
+                    <span className="kh-oss-insp-mod-label">{copy.inspirationsModuleLabel}</span>
+                    <code className="kh-oss-pkg-code">{item.kanshanModule}</code>
+                  </div>
+                </a>
+              ))}
+            </div>
+          </div>
+        </section>
+
         {/* Complete Direct Dependencies License Table synced from package.json */}
         <section
           id="dependencies"
-          className="kh-band kh-band-white kh-oss-section"
+          className="kh-band kh-band-muted kh-oss-section"
           aria-labelledby="deps-h"
           data-testid="oss-dependencies-section"
         >
@@ -450,7 +566,7 @@ export default function OpenSourceCreditsPage() {
         {/* Bottom MIT Open Source & Community Co-Creation Card */}
         <section
           id="contribute"
-          className="kh-band kh-band-muted kh-oss-section kh-oss-mit-band"
+          className="kh-band kh-band-white kh-oss-section kh-oss-mit-band"
           aria-labelledby="mit-h"
           data-testid="oss-mit-contribute-card"
         >

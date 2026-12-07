@@ -26,6 +26,7 @@ import {
   getAllCuratedNpmPackages,
   getOpenSourceStats,
   OPEN_SOURCE_CATEGORIES,
+  OPEN_SOURCE_INSPIRATIONS,
   OPEN_SOURCE_PAGE_COPY,
 } from "../src/lib/openSourceCredits";
 
@@ -37,7 +38,7 @@ const pkgJson = JSON.parse(readSrc("package.json")) as {
 };
 
 const FORBIDDEN_BRAND_PATTERN =
-  /酷家乐|酷家樂|Coohom|Kujiale|模拟人生|模擬人生|The Sims|Sims-style|シムズ|\bBlender\b|住小帮|土巴兔|三维家|躺平设计家|SketchUp|AutoCAD/i;
+  /酷家乐|酷家樂|Coohom|Kujiale|模拟人生|模擬人生|The Sims|Sims-style|シムズ|\bBlender\b|住小帮|土巴兔|三维家|躺平设计家|SketchUp|AutoCAD|立邦|多乐士|多樂士|Nippon|Dulux/i;
 
 const VALID_LICENSE_PATTERN =
   /^(MIT|Apache-2\.0|ISC|Zlib|BSD-3-Clause|OFL-1\.1|CC0-1\.0|Public Domain|Realsee SDK License)(\s*\/\s*(MIT|Apache-2\.0|ISC|Zlib|BSD-3-Clause|OFL-1\.1|CC0-1\.0|Public Domain))*$/;
@@ -142,6 +143,15 @@ test("Item #198: 4-language copy is complete, non-empty, and 100% brand-clean ac
       assert.ok(dep.purpose[lang].trim().length > 3, `Dependency ${dep.name} purpose[${lang}] too short`);
       assert.equal(FORBIDDEN_BRAND_PATTERN.test(dep.purpose[lang]), false, `Competitor term in dep ${dep.name}`);
     }
+
+    for (const insp of OPEN_SOURCE_INSPIRATIONS) {
+      assert.ok(insp.direction[lang].trim().length > 8, `Inspiration ${insp.id} direction[${lang}] too short`);
+      assert.equal(FORBIDDEN_BRAND_PATTERN.test(insp.direction[lang]), false, `Competitor term in inspiration ${insp.id}`);
+      if (insp.licenseLabel) {
+        assert.ok(insp.licenseLabel[lang].trim().length > 3, `Inspiration ${insp.id} licenseLabel[${lang}] empty`);
+        assert.equal(FORBIDDEN_BRAND_PATTERN.test(insp.licenseLabel[lang]), false);
+      }
+    }
   }
 
   for (const rel of [
@@ -183,6 +193,16 @@ test("Item #198: /open-source route exists and SSR renders all 5 categories, dir
         html.includes(`data-testid="oss-category-${cat.id}"`),
         `Missing category ${cat.id} on /open-source (${lang})`,
       );
+    }
+
+    assert.match(html, /data-testid="oss-inspirations-section"/, `Missing inspirations section (${lang})`);
+    assert.match(html, /data-testid="oss-cleanroom-compliance-card"/, `Missing clean-room compliance card (${lang})`);
+    for (const insp of OPEN_SOURCE_INSPIRATIONS) {
+      assert.ok(
+        html.includes(`data-testid="oss-insp-card-${insp.id}"`),
+        `Missing inspiration card ${insp.id} on /open-source (${lang})`,
+      );
+      assert.ok(html.includes(insp.url), `Missing inspiration URL ${insp.url} on /open-source (${lang})`);
     }
 
     for (const depName of Object.keys(pkgJson.dependencies ?? {})) {
@@ -231,4 +251,34 @@ test("Item #198: all 4 site-wide entries (Homepage topbar, Homepage footer, /hel
     assert.match(loginHtml, /data-testid="login-open-source-link"/, `Missing /login /open-source link (${lang})`);
     assert.ok(loginHtml.includes('href="/open-source"'), `/login (${lang}) missing href="/open-source"`);
   }
+});
+
+test("Item #198 follow-up: all 9 verified architectural inspirations & EasyTile clean-room compliance guardrail are accurate", () => {
+  assert.equal(OPEN_SOURCE_INSPIRATIONS.length, 9, "Expected exactly 9 verified architectural inspiration entries");
+
+  const expectedRepos = [
+    ["laurent512/opencalque", "https://github.com/laurent512/opencalque", "MIT"],
+    ["HexNinja555/opentakeoff", "https://github.com/HexNinja555/opentakeoff", "Apache-2.0"],
+    ["egmalt/house-planner", "https://github.com/egmalt/house-planner", "MIT"],
+    ["RajwanYair/WoodworkingShop", "https://github.com/RajwanYair/WoodworkingShop", "MIT"],
+    ["pascalorg/editor", "https://github.com/pascalorg/editor", "MIT"],
+    ["estimatorsuite/construction-calculators", "https://github.com/estimatorsuite/construction-calculators", "MIT"],
+    ["zx029w/zhuangxiu-skills", "https://github.com/zx029w/zhuangxiu-skills", "MIT"],
+    ["jingguanzhang/EasyTile", "https://github.com/jingguanzhang/EasyTile", "仅产品交互启发 / 零代码复用"],
+    ["polyhaven.com", "https://polyhaven.com", "CC0-1.0"],
+  ] as const;
+
+  for (const [slug, url, license] of expectedRepos) {
+    const found = OPEN_SOURCE_INSPIRATIONS.find((i) => i.repoSlug === slug);
+    assert.ok(found, `Missing expected inspiration entry: ${slug}`);
+    assert.equal(found.url, url, `Unexpected URL for ${slug}`);
+    assert.equal(found.license, license, `Unexpected license for ${slug}`);
+  }
+
+  const easyTile = OPEN_SOURCE_INSPIRATIONS.find((i) => i.repoSlug === "jingguanzhang/EasyTile");
+  assert.ok(easyTile);
+  assert.equal(easyTile.licenseKind, "inspiration-only");
+  assert.equal(easyTile.cleanRoomBuilt, true);
+  assert.match(easyTile.kanshanModule, /src\/lib\/home\/tiling\//);
+  assert.match(easyTile.direction["zh-Hans"], /零复制.*净室自研/);
 });

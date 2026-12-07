@@ -41,6 +41,23 @@ export type DirectDependencyEntry = {
   purpose: Record<Lang, string>;
 };
 
+export type OpenSourceInspirationItem = {
+  id: string;
+  name: string;
+  repoSlug: string;
+  url: string;
+  license: string;
+  /** Optional localized display text for non-SPDX compliance badges */
+  licenseLabel?: Record<Lang, string>;
+  /** Visual tone for license/compliance pill */
+  licenseKind: "mit" | "apache" | "cc0" | "inspiration-only";
+  /** Whether Kanshan built a clean-room TS implementation (true) or consumes CC0 assets (false) */
+  cleanRoomBuilt: boolean;
+  /** Kanshan clean-room module path hint */
+  kanshanModule: string;
+  direction: Record<Lang, string>;
+};
+
 export type OpenSourcePageCopy = {
   pageTitle: string;
   pageDescription: string;
@@ -54,6 +71,7 @@ export type OpenSourcePageCopy = {
   statDirectLabel: string;
   statLicenseLabel: string;
   statOwnLabel: string;
+  jumpInspirations: string;
   jumpDeps: string;
   jumpContribute: string;
   kindNpm: string;
@@ -61,6 +79,17 @@ export type OpenSourcePageCopy = {
   kindAsset: string;
   kindEcosystem: string;
   visitProject: string;
+  inspirationsEyebrow: string;
+  inspirationsTitle: string;
+  inspirationsSubtitle: string;
+  inspirationsCleanRoomTag: string;
+  inspirationsAssetTag: string;
+  inspirationsModuleLabel: string;
+  complianceTitle: string;
+  complianceBody: string;
+  compliancePoint1: string;
+  compliancePoint2: string;
+  compliancePoint3: string;
   depsTitle: string;
   depsSubtitle: string;
   depsSearchPlaceholder: string;
@@ -111,6 +140,7 @@ export const OPEN_SOURCE_PAGE_COPY: Record<Lang, OpenSourcePageCopy> = {
     statDirectLabel: "全量登记依赖包",
     statLicenseLabel: "核心许可证覆盖",
     statOwnLabel: "全栈开源协议",
+    jumpInspirations: "开源思路借鉴与净室自研",
     jumpDeps: "完整依赖清单",
     jumpContribute: "MIT 与共建",
     kindNpm: "npm 包",
@@ -118,6 +148,19 @@ export const OPEN_SOURCE_PAGE_COPY: Record<Lang, OpenSourcePageCopy> = {
     kindAsset: "字体 / 材质",
     kindEcosystem: "开放生态",
     visitProject: "访问项目 ↗",
+    inspirationsEyebrow: "坦诚披露 · 尊重上游 · 净室原创",
+    inspirationsTitle: "开源家装工具思路借鉴与净室自研致谢",
+    inspirationsSubtitle:
+      "除上述直接依赖库外，看山家装在二维画墙、PDF 识房、3D 水电剖视、定制柜套料、空间净空、算量公式与排砖交互等工程思路上，也深受以下 9 个优秀开源项目与开放社区的启发。我们如实公开致谢，并明确区分「思路借鉴」与「净室原生自研」边界。",
+    inspirationsCleanRoomTag: "净室原生 TypeScript 自研 · 零复制上游源码",
+    inspirationsAssetTag: "CC0 1.0 公共领域开放资产社区",
+    inspirationsModuleLabel: "看山自研对应模块",
+    complianceTitle: "开源协议合规与净室自研声明",
+    complianceBody:
+      "看山家装（MIT License）始终坚持「尊重上游、公开致谢、净室原生自研」的工程原则：下列灵感来源仅借鉴工程架构、数据模型与算法思想，看山的核心业务引擎均以纯 TypeScript 原生从零重构，零复制上游源码与模型权重，并主动规避所有 GPL / AGPL 及闭源专有项目，确保整仓版权 100% 清晰合规。",
+    compliancePoint1: "零复制上游源码 · 100% 纯 TypeScript 净室重写",
+    compliancePoint2: "主动规避 GPL / AGPL / 闭源专有代码污染",
+    compliancePoint3: "对无许可证仓库严守零代码复用商业合规红线",
     depsTitle: "完整直接依赖许可证一览",
     depsSubtitle:
       "直接同步自本仓库 package.json（含全部 dependencies 与 devDependencies），零隐藏依赖、零 GPL 传染性源码。",
@@ -168,6 +211,7 @@ export const OPEN_SOURCE_PAGE_COPY: Record<Lang, OpenSourcePageCopy> = {
     statDirectLabel: "全量登記依賴包",
     statLicenseLabel: "核心許可證覆蓋",
     statOwnLabel: "全棧開源協議",
+    jumpInspirations: "開源思路借鑑與淨室自研",
     jumpDeps: "完整依賴清單",
     jumpContribute: "MIT 與共建",
     kindNpm: "npm 套件",
@@ -175,6 +219,19 @@ export const OPEN_SOURCE_PAGE_COPY: Record<Lang, OpenSourcePageCopy> = {
     kindAsset: "字體 / 材質",
     kindEcosystem: "開放生態",
     visitProject: "造訪專案 ↗",
+    inspirationsEyebrow: "坦誠披露 · 尊重上游 · 淨室原創",
+    inspirationsTitle: "開源家裝工具思路借鑑與淨室自研致謝",
+    inspirationsSubtitle:
+      "除上述直接依賴庫外，看山家裝在二維畫牆、PDF 識房、3D 水電剖視、客製櫃套料、空間淨空、算量公式與排磚互動等工程思路上，也深受以下 9 個優秀開源專案與開放社群的啟發。我們如實公開致謝，並明確區分「思路借鑑」與「淨室原生自研」邊界。",
+    inspirationsCleanRoomTag: "淨室原生 TypeScript 自研 · 零複製上游源碼",
+    inspirationsAssetTag: "CC0 1.0 公共領域開放資產社群",
+    inspirationsModuleLabel: "看山自研對應模組",
+    complianceTitle: "開源協議合規與淨室自研聲明",
+    complianceBody:
+      "看山家裝（MIT License）始終堅持「尊重上游、公開致謝、淨室原生自研」的工程原則：下列靈感來源僅借鑑工程架構、資料模型與演算法思想，看山的核心業務引擎均以純 TypeScript 原生從零重構，零複製上游源碼與模型權重，並主動規避所有 GPL / AGPL 及閉源專有專案，確保整倉版權 100% 清晰合規。",
+    compliancePoint1: "零複製上游源碼 · 100% 純 TypeScript 淨室重寫",
+    compliancePoint2: "主動規避 GPL / AGPL / 閉源專有程式碼污染",
+    compliancePoint3: "對無許可證倉庫嚴守零程式碼複用商業合規紅線",
     depsTitle: "完整直接依賴許可證一覽",
     depsSubtitle:
       "直接同步自本倉庫 package.json（含全部 dependencies 與 devDependencies），零隱藏依賴、零 GPL 傳染性源碼。",
@@ -225,6 +282,7 @@ export const OPEN_SOURCE_PAGE_COPY: Record<Lang, OpenSourcePageCopy> = {
     statDirectLabel: "Direct Packages Audited",
     statLicenseLabel: "Core License Clarity",
     statOwnLabel: "Full-Stack License",
+    jumpInspirations: "Clean-Room Inspirations",
     jumpDeps: "All Direct Packages",
     jumpContribute: "MIT & Contributing",
     kindNpm: "npm package",
@@ -232,6 +290,19 @@ export const OPEN_SOURCE_PAGE_COPY: Record<Lang, OpenSourcePageCopy> = {
     kindAsset: "fonts / CC0",
     kindEcosystem: "ecosystem",
     visitProject: "Visit project ↗",
+    inspirationsEyebrow: "Full Transparency · Respect Upstream · Clean-Room Built",
+    inspirationsTitle: "Open-Source Architectural Inspirations & Clean-Room Acknowledgements",
+    inspirationsSubtitle:
+      "Beyond direct runtime packages, Kanshan Home's architectural ideas for 2D wall drawing, PDF room takeoff, 3D MEP cutaway, parametric cabinet nesting, spatial clearance fields, material calculators, and tile layout UX were inspired by these 9 open-source projects and communities. We acknowledge every inspiration transparently while drawing a clear line between conceptual inspiration and clean-room TypeScript implementation.",
+    inspirationsCleanRoomTag: "Clean-Room Native TypeScript · Zero Upstream Code Copied",
+    inspirationsAssetTag: "CC0 1.0 Public Domain Open Asset Community",
+    inspirationsModuleLabel: "Kanshan Native Module",
+    complianceTitle: "Open-Source License Compliance & Clean-Room Statement",
+    complianceBody:
+      "Kanshan Home (MIT License) follows a strict principle of honoring upstream authors, acknowledging inspirations openly, and engineering core domain modules from scratch in native TypeScript. Zero upstream source files or model weights are copied, and all GPL, AGPL, and closed-source proprietary dependencies are proactively avoided so copyright boundaries remain 100% clean.",
+    compliancePoint1: "Zero copied upstream code · 100% clean-room native TypeScript",
+    compliancePoint2: "Zero GPL / AGPL / closed-source proprietary contamination",
+    compliancePoint3: "Strict zero-code-reuse guardrail for unlicensed repositories",
     depsTitle: "Complete Direct Dependency Licenses",
     depsSubtitle:
       "Synced directly from package.json (every runtime dependency and devDependency) with clear SPDX licensing and zero vendored GPL/AGPL code.",
@@ -282,6 +353,7 @@ export const OPEN_SOURCE_PAGE_COPY: Record<Lang, OpenSourcePageCopy> = {
     statDirectLabel: "全登録パッケージ",
     statLicenseLabel: "ライセンス透明性",
     statOwnLabel: "公開ライセンス",
+    jumpInspirations: "設計着想とクリーンルーム自研",
     jumpDeps: "直接依存一覧",
     jumpContribute: "MIT・共創参加",
     kindNpm: "npm パッケージ",
@@ -289,6 +361,19 @@ export const OPEN_SOURCE_PAGE_COPY: Record<Lang, OpenSourcePageCopy> = {
     kindAsset: "フォント / CC0",
     kindEcosystem: "エコシステム",
     visitProject: "プロジェクトへ ↗",
+    inspirationsEyebrow: "透明な開示 · 上流への敬意 · クリーンルーム自研",
+    inspirationsTitle: "オープンソース建築ツール着想とクリーンルーム自研への謝辞",
+    inspirationsSubtitle:
+      "直接依存ライブラリに加え、2D 壁描画、PDF 部屋拾い出し、3D 水電断面表示、キャビネット板取り、空間クリアランス、数量積算、タイル割付 UX などの設計思想において、以下 9 つの優れたオープンソースプロジェクトとコミュニティから大きな着想を得ています。",
+    inspirationsCleanRoomTag: "クリーンルーム純 TypeScript 自研 · 上流ソース複製ゼロ",
+    inspirationsAssetTag: "CC0 1.0 パブリックドメイン素材コミュニティ",
+    inspirationsModuleLabel: "看山独自実装モジュール",
+    complianceTitle: "オープンソースライセンス遵守・クリーンルーム自研宣言",
+    complianceBody:
+      "看山ホーム（MIT License）は「上流への敬意・透明な謝辞・クリーンルーム純 TypeScript 自研」を徹底しています。下記プロジェクトからは設計・アルゴリズムの着想のみを得ており、中核エンジンはすべてゼロからネイティブ TypeScript で再構築し、GPL / AGPL および非公開商用コードの混入を完全に回避しています。",
+    compliancePoint1: "上流ソース複製ゼロ · 100% 純 TypeScript クリーンルーム自研",
+    compliancePoint2: "GPL / AGPL / プロプライエタリ依存を完全に回避",
+    compliancePoint3: "ライセンス未付与リポジトリに対する厳格なコード非流用",
     depsTitle: "直接依存パッケージ・ライセンス一覧",
     depsSubtitle:
       "本リポジトリの package.json（全 dependencies / devDependencies）と自動同期。GPL/AGPL ソースの混入ゼロを徹底しています。",
@@ -750,20 +835,173 @@ export const OPEN_SOURCE_CATEGORIES: readonly OpenSourceCategory[] = [
         },
       },
       {
-        id: "open-aec-inspirations",
-        name: "Open AEC & Spatial Community Inspirations",
-        packageName: "opentakeoff · opencalque · house-planner · WoodworkingShop · pascalorg/editor",
+        id: "open-standards-formats",
+        name: "Open Spatial & Document Standards",
+        packageName: "glTF 2.0 · ASCII DXF · PDF 1.7 · JSON-RPC 2.0",
         kind: "ecosystem",
-        url: "https://github.com/chouheiwa/kanshan-home/blob/main/THIRD_PARTY_NOTICES.md",
+        url: "https://www.khronos.org/gltf/",
         license: "MIT / Apache-2.0",
         role: {
-          "zh-Hans": "感谢上述宽松协议开源项目的工程思路启发（PDF 算量、2D 墙图、地暖算料、定制柜 2D 排料与空间净距校验），看山家装全部模块均采用零拷贝原生 TypeScript 重写。",
-          "zh-Hant": "感謝上述寬鬆協議開源專案的工程思路啟發（PDF 算量、2D 牆圖、地暖算料、客製櫃 2D 排料與空間淨距校驗），看山家裝全部模組均採用零拷貝原生 TypeScript 重寫。",
-          en: "Grateful acknowledgement to permissive open-source AEC projects (including construction-calculators & zhuangxiu-skills) that inspired our clean-room TypeScript engines.",
-          ja: "PDF 拾い出し・2D 壁図・床暖房・家具板取り・空間クリアランス等の着想源となった寛容ライセンス建築 OSS 群へ感謝。",
+          "zh-Hans": "依托 glTF 2.0、ASCII DXF、PDF 与 JSON-RPC 等开放行业标准，让看山导出的 3D 模型、施工图与板材开料单可无锁定自由流转。",
+          "zh-Hant": "依託 glTF 2.0、ASCII DXF、PDF 與 JSON-RPC 等開放產業標準，讓看山匯出的 3D 模型、施工圖與板材開料單可無鎖定自由流轉。",
+          en: "Built on open industry formats (glTF 2.0, ASCII DXF, PDF, JSON-RPC) so exported 3D scenes, drawings, and CNC cutlists stay lock-in free.",
+          ja: "glTF 2.0・ASCII DXF・PDF・JSON-RPC 等のオープン標準を採用し、3D モデルや施工図・板取りデータをロックインなく流通可能に。",
         },
       },
     ],
+  },
+];
+
+export const OPEN_SOURCE_INSPIRATIONS: readonly OpenSourceInspirationItem[] = [
+  {
+    id: "insp-opencalque",
+    name: "opencalque",
+    repoSlug: "laurent512/opencalque",
+    url: "https://github.com/laurent512/opencalque",
+    license: "MIT",
+    licenseKind: "mit",
+    cleanRoomBuilt: true,
+    kanshanModule: "src/lib/home/plan2d/",
+    direction: {
+      "zh-Hans": "借鉴 2D 建筑交互式画墙、斜接墙角、精准尺寸标注与 CAD DXF 导出工程思路。",
+      "zh-Hant": "借鑑 2D 建築互動式畫牆、斜接牆角、精準尺寸標註與 CAD DXF 匯出工程思路。",
+      en: "Inspired our interactive 2D wall-graph editor, mitered wall corners, dimension chains, and pure-TS ASCII DXF export.",
+      ja: "2D インタラクティブ壁描画、留め継ぎ角処理、精密寸法線、CAD DXF 出力の設計思想を着想源としました。",
+    },
+  },
+  {
+    id: "insp-opentakeoff",
+    name: "opentakeoff",
+    repoSlug: "HexNinja555/opentakeoff",
+    url: "https://github.com/HexNinja555/opentakeoff",
+    license: "Apache-2.0",
+    licenseKind: "apache",
+    cleanRoomBuilt: true,
+    kanshanModule: "src/lib/home/takeoff/",
+    direction: {
+      "zh-Hans": "借鉴 PDF 户型图导入、两点比例尺标定、抗阴影一键区域识房与测量溯源思路。",
+      "zh-Hant": "借鑑 PDF 戶型圖匯入、兩點比例尺標定、抗陰影一鍵區域識房與測量溯源思路。",
+      en: "Inspired PDF floorplan ingestion, two-point scale calibration, shadow-resilient flood-fill room tracing, and measurement auditability.",
+      ja: "PDF 間取り取り込み、2点縮尺校正、影に強いワンクリック部屋認識、計測トレーサビリティを着想源としました。",
+    },
+  },
+  {
+    id: "insp-house-planner",
+    name: "house-planner",
+    repoSlug: "egmalt/house-planner",
+    url: "https://github.com/egmalt/house-planner",
+    license: "MIT",
+    licenseKind: "mit",
+    cleanRoomBuilt: true,
+    kanshanModule: "src/lib/home/heating/ · mepBom.ts · Scene3D.tsx",
+    direction: {
+      "zh-Hans": "借鉴 React 19 + R3F 下的 3D 门窗开洞、低墙剖视、地暖回路与水电 MEP BOM 清单结构思路。",
+      "zh-Hant": "借鑑 React 19 + R3F 下的 3D 門窗開洞、低牆剖視、地暖迴路與水電 MEP BOM 清單結構思路。",
+      en: "Inspired React 19 + R3F 3D door/window cutouts, low-wall cutaway mode, underfloor heating loops, and priced MEP BOM structures.",
+      ja: "React 19 + R3F における 3D 開口表現、低壁断面表示、床暖房ループ、水電 MEP BOM 構造を着想源としました。",
+    },
+  },
+  {
+    id: "insp-woodworkingshop",
+    name: "WoodworkingShop",
+    repoSlug: "RajwanYair/WoodworkingShop",
+    url: "https://github.com/RajwanYair/WoodworkingShop",
+    license: "MIT",
+    licenseKind: "mit",
+    cleanRoomBuilt: true,
+    kanshanModule: "src/lib/home/cabinet/",
+    direction: {
+      "zh-Hans": "借鉴纯 TypeScript 参数化衣柜/橱柜分格与 2D 标准板材套料开料（MaxRects / Guillotine）算法思路。",
+      "zh-Hant": "借鑑純 TypeScript 參數化衣櫃/櫥櫃分格與 2D 標準板材套料開料（MaxRects / Guillotine）演算法思路。",
+      en: "Inspired pure-TypeScript parametric wardrobe/cabinet decomposition and 2D sheet nesting (MaxRects / Guillotine) with kerf & grain constraints.",
+      ja: "純 TypeScript によるパラメトリック収納分割と 2D 規格板材ネスティング（MaxRects / Guillotine）を着想源としました。",
+    },
+  },
+  {
+    id: "insp-pascal-editor",
+    name: "pascalorg/editor",
+    repoSlug: "pascalorg/editor",
+    url: "https://github.com/pascalorg/editor",
+    license: "MIT",
+    licenseKind: "mit",
+    cleanRoomBuilt: true,
+    kanshanModule: "src/lib/home/spatial/",
+    direction: {
+      "zh-Hans": "借鉴空间可用场（usage-field）净空校验内核、建筑节点 Schema 规范与 AI 工具原语设计思想。",
+      "zh-Hant": "借鑑空間可用場（usage-field）淨空校驗核心、建築節點 Schema 規範與 AI 工具原語設計思想。",
+      en: "Inspired the continuous spatial usage-field clearance kernel, architectural node schema design, and composable AI tool primitives.",
+      ja: "空間利用場（usage-field）クリアランス検証核、建築ノード Schema 設計、AI ツールプリミティブ思想を着想源としました。",
+    },
+  },
+  {
+    id: "insp-construction-calculators",
+    name: "construction-calculators",
+    repoSlug: "estimatorsuite/construction-calculators",
+    url: "https://github.com/estimatorsuite/construction-calculators",
+    license: "MIT",
+    licenseKind: "mit",
+    cleanRoomBuilt: true,
+    kanshanModule: "src/lib/home/calculators/",
+    direction: {
+      "zh-Hans": "借鉴 14 项室内装修主辅材纯函数算量公式参考（净室改写适配多地区单价与公英制切换）。",
+      "zh-Hant": "借鑑 14 項室內裝修主輔材純函數算量公式參考（淨室改寫適配多地區單價與公英制切換）。",
+      en: "Inspired 14 pure-function indoor material & remodel quantity calculators, rewritten clean-room with multi-region pricing and metric/imperial units.",
+      ja: "14種の内装資材純関数積算式を参考にし、多地域単価とメートル/ヤードポンド切替対応へクリーンルーム再実装しました。",
+    },
+  },
+  {
+    id: "insp-zhuangxiu-skills",
+    name: "zhuangxiu-skills",
+    repoSlug: "zx029w/zhuangxiu-skills",
+    url: "https://github.com/zx029w/zhuangxiu-skills",
+    license: "MIT",
+    licenseKind: "mit",
+    cleanRoomBuilt: true,
+    kanshanModule: "src/lib/home/contractAudit.ts · rules.ts",
+    direction: {
+      "zh-Hans": "借鉴中文家装工种避坑维度与现场验收清单结构参考（仅蒸馏工程规则维度，不照搬第三方原文）。",
+      "zh-Hant": "借鑑中文家裝工種避坑維度與現場驗收清單結構參考（僅蒸餾工程規則維度，不照搬第三方原文）。",
+      en: "Inspired structured renovation trade pitfall dimensions and on-site inspection checklists (numerical thresholds distilled only; zero prose copied).",
+      ja: "内装工程別の注意点分類と現場検査チェックリスト構造を参考にしました（数値基準のみ抽出し原文コピーはゼロ）。",
+    },
+  },
+  {
+    id: "insp-easytile",
+    name: "EasyTile",
+    repoSlug: "jingguanzhang/EasyTile",
+    url: "https://github.com/jingguanzhang/EasyTile",
+    license: "仅产品交互启发 / 零代码复用",
+    licenseLabel: {
+      "zh-Hans": "仅产品交互启发 / 零代码复用",
+      "zh-Hant": "僅產品互動啟發 / 零程式碼複用",
+      en: "UX Inspiration Only · Zero Code Reuse",
+      ja: "UX着想のみ · コード流用ゼロ",
+    },
+    licenseKind: "inspiration-only",
+    cleanRoomBuilt: true,
+    kanshanModule: "src/lib/home/tiling/",
+    direction: {
+      "zh-Hans": "启发了「可视化精细排砖与起铺点寻优」的交互理念；因原仓库无开源许可证，看山严格遵循商业合规红线，零复制其代码与权重，排砖与算量引擎全部在 src/lib/home/tiling/ 以纯 TypeScript 从零净室自研。",
+      "zh-Hant": "啟發了「視覺化精細排磚與起鋪點尋優」的互動理念；因原倉庫無開源許可證，看山嚴格遵循商業合規紅線，零複製其程式碼與權重，排磚與算量引擎全部在 src/lib/home/tiling/ 以純 TypeScript 從零淨室自研。",
+      en: "Inspired the interactive visual tile-layout & origin-optimization concept; because the upstream repository carries no open-source license, Kanshan strictly enforces zero code or weight reuse and built the entire tiling & cut-waste engine from scratch in clean-room TypeScript under src/lib/home/tiling/.",
+      ja: "「視覚的タイル割付と開始点最適化」の UX 着想を得ました。元リポジトリにオープンソースライセンスがないため、商用コンプライアンスに従いコード・重みは一切流用せず、src/lib/home/tiling/ にて純 TypeScript でゼロからクリーンルーム実装しています。",
+    },
+  },
+  {
+    id: "insp-poly-haven",
+    name: "Poly Haven",
+    repoSlug: "polyhaven.com",
+    url: "https://polyhaven.com",
+    license: "CC0-1.0",
+    licenseKind: "cc0",
+    cleanRoomBuilt: false,
+    kanshanModule: "public/models/ · public/hdri/ · scripts/fetch-textures.py",
+    direction: {
+      "zh-Hans": "致谢开放 CC0 1.0 公共领域 PBR 材质贴图、HDRI 室内光照与 3D 家具网格资产社区生态。",
+      "zh-Hant": "致謝開放 CC0 1.0 公共領域 PBR 材質貼圖、HDRI 室內光照與 3D 傢俬網格資產社群生態。",
+      en: "Grateful acknowledgement to the open CC0 1.0 community ecosystem providing public-domain PBR textures, HDRI lighting, and 3D furniture meshes.",
+      ja: "CC0 1.0 パブリックドメインで PBR テクスチャ・HDRI 環境光・3D 家具モデルを提供するオープンコミュニティへ感謝。",
+    },
   },
 ];
 
