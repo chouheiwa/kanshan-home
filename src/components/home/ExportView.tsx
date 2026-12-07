@@ -38,6 +38,7 @@ import { AccountMenu } from "@/components/auth/AccountMenu";
 import { ShareTourSection } from "@/components/home/ShareTourSection"; // Stage 7 + Item #170
 import { RoomElevationPanel } from "@/components/home/RoomElevationPanel"; // Item #170
 import { PublishToZhihu, ZHIHU_S3_FEEDBACK_LABEL, ZHIHU_S3_PLAZA_FEEDBACK_URL, ZhihuQuestions } from "@/components/home/ZhihuBits";
+import { ZhihuSharePostEntryCard } from "@/components/home/ZhihuSharePostModal";
 import { FeedbackWidget } from "@/components/home/Feedback";
 import { advisoriesForMarket } from "@/lib/home/advisory";
 import { anchorsForMarket } from "@/lib/home/anchors";
@@ -1138,6 +1139,17 @@ export default async function ExportView({ d, langParam, mode, shareToken: token
   const pageTitle = d.placements.length === 0 && hasHardDecorOrCustom ? t("titleDesign") : t("title");
 
   const { verified: verifiedAnchors, boundaries: boundaryAnchors } = anchorsForMarket(d.market);
+  // Share-mode safe design payload for client ZhihuSharePostModal (zero designId/quotes leak on /s/<token>)
+  const zhihuShareDesign: Design = owner
+    ? d
+    : {
+        ...d,
+        id: "shared",
+        homeId: "",
+        messages: [],
+        quotes: undefined,
+        notes: [],
+      };
 
   return (
     <main className="export">
@@ -1227,6 +1239,19 @@ export default async function ExportView({ d, langParam, mode, shareToken: token
           <LangLinkDropdown lang={lang} />
         </div>
       </header>
+
+      {/* Item #195 Entry B: Zero-login-wall Zhihu Anti-Pitfall Review Post & Share Poster Card */}
+      <ZhihuSharePostEntryCard
+        design={zhihuShareDesign}
+        floorplan={fp}
+        lang={lang}
+        homeName={fp.name[lang]}
+        budget={b}
+        compliance={compliance}
+        electrical={mepElec}
+        heating={mepHeat}
+        testId="export-zhihu-share-card"
+      />
 
       {/* Stage 7 + Item #170: Multi-Room 720° Hotspot Panorama Tour with 1-click immersive mode (strictly share-token safe — zero designId) */}
       <ShareTourSection

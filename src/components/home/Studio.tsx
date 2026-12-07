@@ -28,6 +28,7 @@ import { FinishControls, FloorplanImport, UtilityEditor, WallReview } from "./Pl
 import type { MepSubTab } from "./ElectricalPanel";
 import { DEFAULT_MEP_VISIBLE, type MepVisibleSystems } from "./MepOverlay3D";
 import { ZhihuSignals } from "./ZhihuBits";
+import { ZhihuSharePostModal } from "./ZhihuSharePostModal";
 import { AccessCard, AdvisoryCard, ComparePlans, HomeVr } from "./StudioCards";
 import { Bubble } from "./ChatBubble";
 import { FeedbackWidget } from "./Feedback";
@@ -1448,6 +1449,28 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
     ) => sceneCaptureRef.current?.(targetRoomId, opts) ?? null,
     [],
   );
+  // Item #195: Zhihu anti-pitfall review post & share poster modal (zero login wall)
+  const [zhihuShareOpen, setZhihuShareOpen] = useState(false);
+  const [zhihuShareShot, setZhihuShareShot] = useState<string | null>(null);
+  const captureLive3DSnapshot = useCallback((): string | null => {
+    const pose = cameraReadRef.current?.();
+    if (pose && sceneCaptureRef.current) {
+      const liveShot = sceneCaptureRef.current(undefined, {
+        width: 1080,
+        height: 620,
+        customCamera: { pos: pose.pos, target: pose.target, fov: pose.fov },
+      });
+      if (liveShot) return liveShot;
+    }
+    const roomShot = sceneCaptureRef.current?.(undefined, { width: 1080, height: 620 });
+    if (roomShot) return roomShot;
+    return captureStageCanvasDataUrl(stageRef.current, 1080);
+  }, []);
+  const openZhihuShareModal = useCallback(() => {
+    const shot = captureLive3DSnapshot();
+    setZhihuShareShot(shot);
+    setZhihuShareOpen(true);
+  }, [captureLive3DSnapshot]);
   // Item #170: Multi-Camera Bookmarks, Live 3D Trajectory Preview / WebM Recording & 720° Material Tags
   const [bookmarkBarOpen, setBookmarkBarOpen] = useState(false);
   const [localBookmarks, setLocalBookmarks] = useState<CameraBookmark[] | null>(null);
@@ -5546,6 +5569,46 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
                 </label>
               </div>
               <AccessCard design={design} t={t} units={units} locked={locked} onChange={(access) => patch({ access })} />
+              <div className="zsp-drawer-card" data-testid="delivery-zhihu-share-cta">
+                <div className="zsp-drawer-card-top">
+                  <span className="zsp-zhihu-badge">知乎双向闭环</span>
+                  <span className="zsp-drawer-free">
+                    {lang === "en" ? "No Login Needed" : lang === "ja" ? "ログイン不要" : "免登录直出"}
+                  </span>
+                </div>
+                <div className="zsp-drawer-card-title">
+                  {lang === "en"
+                    ? "Zhihu Renovation Review Post & Share Poster"
+                    : lang === "ja"
+                      ? "知乎リフォーム実録＆シェアポスター"
+                      : lang === "zh-Hant"
+                        ? "知乎曬家復盤帖 & 高清對比分享圖"
+                        : "知乎晒家复盘帖 & 高清对比分享图"}
+                </div>
+                <p className="zsp-drawer-card-desc">
+                  {lang === "en"
+                    ? "Export real 3D takeoff, 4-stage budget & Foshan direct savings into a Zhihu Article/Pin + PNG card."
+                    : lang === "ja"
+                      ? "3D 積算・4段階予算・設備検証をそのまま知乎投稿文＋高画質PNGカードに変換。"
+                      : lang === "zh-Hant"
+                        ? "把真實 3D 算量、四階段總賬與水電避坑核驗，一鍵轉為知乎長文/想法 + 曬家分享圖。"
+                        : "把真实 3D 算量、四阶段总账与水电避坑核验，一键转为知乎长文/想法 + 晒家分享图。"}
+                </p>
+                <button
+                  type="button"
+                  className="zsp-drawer-cta-btn"
+                  data-testid="delivery-zhihu-share-btn"
+                  onClick={openZhihuShareModal}
+                >
+                  {lang === "en"
+                    ? "✨ Generate Zhihu Review & PNG"
+                    : lang === "ja"
+                      ? "✨ 知乎レビュー・PNGを生成"
+                      : lang === "zh-Hant"
+                        ? "✨ 一鍵生成知乎避坑復盤帖"
+                        : "✨ 一键生成知乎避坑复盘帖"}
+                </button>
+              </div>
               <div className="soft-card"><HomeVr key={currentHome.id} designId={currentHome.id} t={t} locked={locked} /></div>
             </div>
           )}
@@ -6075,6 +6138,64 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
           )}
         </div>
 
+        {/* Item #195 Entry A: Bidirectional Zhihu Ecosystem Loop CTA Card (Zero login wall — works in guest demo & logged-in studio) */}
+        {readyPlan && (
+          <div className="zsp-drawer-card" data-testid="budget-zhihu-share-cta">
+            <div className="zsp-drawer-card-top">
+              <span className="zsp-zhihu-badge">
+                {lang === "en"
+                  ? "Zhihu Ecosystem Loop"
+                  : lang === "ja"
+                    ? "知乎双方向ループ"
+                    : lang === "zh-Hant"
+                      ? "知乎生態雙向閉環"
+                      : "知乎生态双向闭环"}
+              </span>
+              <span className="zsp-drawer-free">
+                {lang === "en"
+                  ? "Free · Instant PNG"
+                  : lang === "ja"
+                    ? "無料・PNG付"
+                    : lang === "zh-Hant"
+                      ? "免登入 · 含曬家圖"
+                      : "免登录 · 含晒家图"}
+              </span>
+            </div>
+            <div className="zsp-drawer-card-title">
+              {lang === "en"
+                ? "Turn This 3D Plan into a Zhihu Review Post"
+                : lang === "ja"
+                  ? "この 3D プランを知乎実録＆シェアカード化"
+                  : lang === "zh-Hant"
+                    ? "一鍵生成知乎避坑復盤帖（反哺知乎社區）"
+                    : "一键生成知乎避坑复盘帖（反哺知乎社区）"}
+            </div>
+            <p className="zsp-drawer-card-desc">
+              {lang === "en"
+                ? "Real 4-stage budget, MEP/cabinet checks & Foshan savings → Zhihu Article / Pin + 3D PNG poster."
+                : lang === "ja"
+                  ? "4段階予算・水電/収納検証・仏山直採の節約額を、そのまま知乎長文/ピン＋3Dシェア画像に。"
+                  : lang === "zh-Hant"
+                    ? "知乎避坑入庫 → 3D 算量核驗 → 一鍵生成長文/想法草稿與 3D 曬家對比圖。"
+                    : "知乎避坑入库 → 3D 算量核验 → 一键生成长文/想法草稿与 3D 晒家对比图。"}
+            </p>
+            <button
+              type="button"
+              className="zsp-drawer-cta-btn"
+              data-testid="budget-zhihu-share-btn"
+              onClick={openZhihuShareModal}
+            >
+              {lang === "en"
+                ? "✨ Generate Zhihu Review & Share Card"
+                : lang === "ja"
+                  ? "✨ 知乎レビュー・シェア図を生成"
+                  : lang === "zh-Hant"
+                    ? "✨ 一鍵生成知乎避坑復盤帖"
+                    : "✨ 一键生成知乎避坑复盘帖"}
+            </button>
+          </div>
+        )}
+
         <SegmentedTabs
           value={tab}
           onChange={selectTab}
@@ -6161,6 +6282,25 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
               )}
               {!pending && currentSt.compliance.length > 0 && (
                 <ZhihuSignals designId={design.id} issues={currentSt.compliance} lang={lang} labels={Object.fromEntries(Object.entries(KIND_LABEL).map(([k, v]) => [k, t(v)]))} demoMode={demo.active} />
+              )}
+              {readyPlan && (
+                <button
+                  type="button"
+                  className="zsp-inline-loop-btn"
+                  data-testid="check-tab-zhihu-share-btn"
+                  onClick={openZhihuShareModal}
+                >
+                  <span>
+                    {lang === "en"
+                      ? "✨ Share Verified Pitfalls & 3D Card Back to Zhihu"
+                      : lang === "ja"
+                        ? "✨ 検証済みリスク＆3Dカードを知乎へ投稿"
+                        : lang === "zh-Hant"
+                          ? "✨ 把以上避坑實測一鍵生成知乎復盤帖 + 曬家圖"
+                          : "✨ 把以上避坑实测一键生成知乎复盘帖 + 晒家图"}
+                  </span>
+                  <span aria-hidden="true">→</span>
+                </button>
               )}
             </div>
 
@@ -6985,6 +7125,26 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
                 : undefined
             }
           />
+
+          {readyPlan && (
+            <button
+              type="button"
+              className="btn-pill small wb-zhihu-share-cta"
+              data-testid="topbar-zhihu-share-cta"
+              title={
+                lang === "en"
+                  ? "Generate Zhihu Review Post & 3D Share Poster"
+                  : lang === "ja"
+                    ? "知乎実録・3Dシェアカードを生成"
+                    : lang === "zh-Hant"
+                      ? "一鍵生成知乎避坑復盤帖 & 曬家分享圖"
+                      : "一键生成知乎避坑复盘帖 & 晒家分享图"
+              }
+              onClick={openZhihuShareModal}
+            >
+              <span>✨ {lang === "en" ? "Zhihu Post" : lang === "ja" ? "知乎シェア" : lang === "zh-Hant" ? "曬家復盤" : "晒家复盘"}</span>
+            </button>
+          )}
 
           <a
             className={`btn-pill primary small wb-export-cta${demoHighlight === "topbar-export" ? " demo-spotlight" : ""}`}
@@ -8641,6 +8801,26 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
           callout={demoStep.spotlightCallout[lang]}
           stepNumber={demoStep.stepNumber}
           lang={lang}
+        />
+      )}
+      {/* Item #195: Zero-login-wall Zhihu Anti-Pitfall Review Post & High-Res Share Poster Modal */}
+      {(activeFloorplan ?? readyPlan) && (
+        <ZhihuSharePostModal
+          open={zhihuShareOpen}
+          onClose={() => setZhihuShareOpen(false)}
+          design={design}
+          floorplan={(activeFloorplan ?? readyPlan)!}
+          lang={lang}
+          homeName={homeTitle}
+          budget={currentSt.budget}
+          compliance={currentSt.compliance}
+          electrical={elecPlan}
+          heating={heatPlan}
+          fengshui={fengshuiReport}
+          petAudit={petAuditReport}
+          initialSnapshotDataUrl={zhihuShareShot}
+          onCaptureSnapshot={captureLive3DSnapshot}
+          onNotify={showToast}
         />
       )}
     </div>
