@@ -5,6 +5,7 @@ import { optimizeCutlist } from "./optimizer";
 import type { CabinetBom, CabinetSettings, HardwareItem, HardwareKind } from "./types";
 
 export * from "./types";
+export * from "./clearance";
 export * from "./presets";
 export * from "./geometry";
 export * from "./advanced"; // Stage 11

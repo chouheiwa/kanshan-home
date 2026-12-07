@@ -1,6 +1,7 @@
 // Stage 7: Deterministic whole-home style theme application & multi-theme cost comparison engine.
 // Non-destructively updates finishes, per-room tiling, custom cabinet finishes, furniture style variants, and theme metadata.
 import { computeBudget } from "../budget";
+import { cabinetDoorClearanceObb, clearanceObbOverlaps, furnitureBlocksCabinetDoor, makeClearanceObb } from "../cabinet/clearance";
 import { suggestCabinetsForFloorplan } from "../cabinet/presets";
 import type { CabinetSettings } from "../cabinet/types";
 import { defaultCeilingWallSettings } from "../ceilingWall/presets"; // Stage 5 synergy
@@ -207,14 +208,31 @@ export function applyThemeToCabinets(
   if (!base?.items?.length) return base;
 
   const prof = theme.cabinets;
+  const placements = opts.placements ?? [];
   return {
     ...base,
     items: base.items.map((cab) => {
       const isKitchen =
         cab.kind === "kitchen_base" || cab.kind === "kitchen_wall" || cab.kind === "kitchen_tall";
       // Sliding doors only apply to tall wardrobes; keep hinged/pet/flat on kitchen & TV units
-      const doorStyle =
+      let doorStyle =
         prof.doorStyle === "sliding" && cab.kind !== "wardrobe" ? "flat_matte" : prof.doorStyle;
+      // Preserve sliding door if switching to hinged (550mm clearance) would collide with existing room furniture
+      if (cab.doorStyle === "sliding" && doorStyle !== "sliding" && cab.worldPos && placements.length) {
+        const hingedDoorObb = cabinetDoorClearanceObb({ ...cab, doorStyle });
+        if (hingedDoorObb) {
+          const cabLevel = cab.levelIndex ?? 0;
+          const wouldBlock = placements.some((p) => {
+            if ((p.levelIndex ?? 0) !== cabLevel) return false;
+            if (cab.roomId && p.roomId !== cab.roomId) return false;
+            const it = findItem(p.itemId);
+            if (!it || !furnitureBlocksCabinetDoor(it)) return false;
+            const pObb = makeClearanceObb(p.x, p.z, it.w, it.d, p.rot);
+            return clearanceObbOverlaps(pObb, hingedDoorObb, 0.01);
+          });
+          if (wouldBlock) doorStyle = "sliding";
+        }
+      }
       return {
         ...cab,
         material: isKitchen ? prof.wetMaterial : prof.material,

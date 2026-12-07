@@ -1529,6 +1529,9 @@ export async function runTool(name: string, args: Record<string, unknown>, ctx: 
           if (placed) {
             nextSpec.worldPos = placed.worldPos;
             if (num("width_mm") === undefined) nextSpec.widthMm = placed.widthMm;
+            if (str("door_style") === undefined && placed.recommendedDoorStyle) {
+              nextSpec.doorStyle = placed.recommendedDoorStyle;
+            }
           }
         }
       }
@@ -2360,10 +2363,13 @@ export async function runTool(name: string, args: Record<string, unknown>, ctx: 
         }
         if (room.kind === "living") {
           const sofa = tryPlace(isUs ? "SOF-ND-3" : "SOF-JP-3", room.id);
+          const hasCustomTvWall = (d.cabinets?.items ?? []).some(
+            (c) => c.kind === "tv_wall" && c.roomId === room.id && (c.levelIndex ?? 0) === levelIndex,
+          );
           if (sofa) {
             tryPlace("RUG-WOOL-2x3", room.id, sofa.uid);
             tryPlace("TBL-COF-OAK", room.id, sofa.uid);
-            const tv = tryPlace("CAB-TV-OAK", room.id, undefined, sofa.uid);
+            const tv = hasCustomTvWall ? null : tryPlace("CAB-TV-OAK", room.id, undefined, sofa.uid);
             tryPlace(isJp ? "LMP-FLR-WASHI" : "LMP-FLR-PAPER", room.id, sofa.uid);
             tryPlace("PLT-OLIVE-150", room.id, tv?.uid ?? sofa.uid);
           }
@@ -2380,7 +2386,17 @@ export async function runTool(name: string, args: Record<string, unknown>, ctx: 
             for (let i = 0; i < cnt; i++) tryPlace("CHR-DIN-WD", room.id, tbl.uid);
           }
         } else if (room.kind === "bedroom") {
-          const bed = tryPlace(room.area >= 14 ? "BED-Q-OAK" : room.area >= 11 ? "BED-Q-PINE" : "BED-S-90", room.id);
+          const bedChain =
+            room.area >= 14
+              ? ["BED-Q-OAK", "BED-Q-PINE", "BED-D-MT", "BED-S-90"]
+              : room.area >= 11
+                ? ["BED-Q-PINE", "BED-D-MT", "BED-S-90"]
+                : ["BED-S-90"];
+          let bed: Placement | null = null;
+          for (const bedId of bedChain) {
+            bed = tryPlace(bedId, room.id);
+            if (bed) break;
+          }
           if (bed) {
             tryPlace("RUG-BED-12x18", room.id, bed.uid);
             tryPlace("NS-OAK", room.id, bed.uid);

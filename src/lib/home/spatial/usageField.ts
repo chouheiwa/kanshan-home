@@ -5,6 +5,20 @@
 // connected-component reachability (60cm default; 90cm wheelchair/walker accessibility mode).
 
 import type { CabinetSettings, CabinetSpec } from "../cabinet/types";
+import {
+  CABINET_DOOR_CLEARANCE_HINGED_M,
+  CABINET_DOOR_CLEARANCE_SLIDING_M,
+  CABINET_ELEVATED_THRESHOLD_M,
+  cabinetBodyObb,
+  cabinetDoorClearanceDepthM,
+  cabinetDoorClearanceObb,
+  checkFurnitureCabinetConflict,
+  furnitureBlocksCabinetDoor,
+  isFloorStandingCabinet,
+  oppositeWallOrientation,
+  sameWallOrientation,
+  type CabinetConflictResult,
+} from "../cabinet/clearance";
 import { CABINET_KIND_LABEL } from "../cabinet/presets";
 import { findItem } from "../catalog";
 import { tr } from "../electric/labels";
@@ -451,10 +465,23 @@ export type SpatialTarget = {
   interactionSides: InteractionSide[];
 };
 
+export {
+  CABINET_DOOR_CLEARANCE_HINGED_M,
+  CABINET_DOOR_CLEARANCE_SLIDING_M,
+  CABINET_ELEVATED_THRESHOLD_M,
+  cabinetBodyObb,
+  cabinetDoorClearanceDepthM,
+  cabinetDoorClearanceObb,
+  checkFurnitureCabinetConflict,
+  furnitureBlocksCabinetDoor,
+  isFloorStandingCabinet,
+  oppositeWallOrientation,
+  sameWallOrientation,
+  type CabinetConflictResult,
+};
+
 export function cabinetFloorObb(spec: CabinetSpec): OrientedBox | null {
-  if (!spec.worldPos) return null;
-  if ((spec.worldPos.elevationM ?? 0) >= ELEVATED_CABINET_THRESHOLD_M) return null;
-  return makeOrientedBox(spec.worldPos.x, spec.worldPos.z, spec.widthMm / 1000, spec.depthMm / 1000, spec.worldPos.rot);
+  return cabinetBodyObb(spec);
 }
 
 export function cabinetLabel(spec: CabinetSpec): I18n {

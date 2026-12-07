@@ -1160,7 +1160,13 @@ export function CabinetStudio({ fp, design, lang, locked, onSave, onPreview, doo
     const nextItem = createCabinetFromPreset(presetId, {
       id,
       ...(matchingRoom ? { roomId: matchingRoom.id } : {}),
-      ...(placed ? { widthMm: placed.widthMm, worldPos: placed.worldPos } : {}),
+      ...(placed
+        ? {
+            widthMm: placed.widthMm,
+            worldPos: placed.worldPos,
+            ...(placed.recommendedDoorStyle ? { doorStyle: placed.recommendedDoorStyle } : {}),
+          }
+        : {}),
     });
     setDraft((prev) => ({ ...prev, items: [...prev.items, nextItem] }));
     setSelectedId(id);
@@ -1185,7 +1191,13 @@ export function CabinetStudio({ fp, design, lang, locked, onSave, onPreview, doo
       ...structuredClone(selected),
       id,
       name: selected.name ? `${selected.name} 2` : undefined,
-      ...(placed ? { widthMm: placed.widthMm, worldPos: placed.worldPos } : {}),
+      ...(placed
+        ? {
+            widthMm: placed.widthMm,
+            worldPos: placed.worldPos,
+            ...(placed.recommendedDoorStyle ? { doorStyle: placed.recommendedDoorStyle } : {}),
+          }
+        : {}),
     };
     setDraft((prev) => ({ ...prev, items: [...prev.items, copy] }));
     setSelectedId(id);
@@ -1916,7 +1928,15 @@ export function CabinetStudio({ fp, design, lang, locked, onSave, onPreview, doo
                           : null;
                         updateSelected({
                           roomId: nextRoomId,
-                          ...(placed ? { worldPos: placed.worldPos } : nextRoomId ? {} : { worldPos: undefined }),
+                          ...(placed
+                            ? {
+                                widthMm: placed.widthMm,
+                                worldPos: placed.worldPos,
+                                ...(placed.recommendedDoorStyle ? { doorStyle: placed.recommendedDoorStyle } : {}),
+                              }
+                            : nextRoomId
+                              ? {}
+                              : { worldPos: undefined }),
                         });
                       }}
                     >

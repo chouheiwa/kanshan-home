@@ -6,7 +6,7 @@ import { findItem } from "./catalog";
 import { getEffectivePlacementSize } from "./furnitureSizing";
 import { cutDoors, doorGaps, wallSegments, windowFor, type WindowSpec } from "./geometry";
 import { pointInPolygon, validate, type ValidateOptions } from "./layout";
-import { makeOrientedBox, obbOverlaps, pointToObbDist, cabinetFloorObb, type OrientedBox } from "./spatial/usageField";
+import { makeOrientedBox, obbOverlaps, pointToObbDist, cabinetFloorObb, sameWallOrientation, type OrientedBox } from "./spatial/usageField";
 import { PRESETS } from "./presets";
 import { findEstateFloorplan } from "./estateLibrary";
 import { computeStairGeometry, filterCabinetsForLevel, filterPlacementsForLevel, resolveLevelFloorplan } from "./levels";
@@ -1423,6 +1423,15 @@ function bestWallPlacement(
       const rot = rotFromFront(n);
       const windowWall = win ? distPointSeg(mid, win.a, win.b) < l / 2 : false;
       if (excludeWindowWall && windowWall) continue;
+      // Never reposition a bed onto a custom wardrobe's wall or a sofa onto a custom TV wall
+      const conflictsCabWall = tallCabinets.some((c) => {
+        if (!c.worldPos) return false;
+        if (c.roomId && c.roomId !== room.id) return false;
+        if (isBed && c.kind === "wardrobe") return sameWallOrientation(rot, c.worldPos.rot, 0.7);
+        if (!isBed && c.kind === "tv_wall") return sameWallOrientation(rot, c.worldPos.rot, 0.5);
+        return false;
+      });
+      if (conflictsCabWall) continue;
       for (let t = size.w / 2; t <= l - size.w / 2 + 1e-6; t += 0.12) {
         const tc = Math.min(t, l - size.w / 2);
         const c = add(add(seg.a, u, tc), n, size.d / 2 + 0.065);

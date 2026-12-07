@@ -2,6 +2,9 @@
 // Clean-room native TypeScript inspired by pascalorg/editor (MIT).
 
 export {
+  CABINET_DOOR_CLEARANCE_HINGED_M,
+  CABINET_DOOR_CLEARANCE_SLIDING_M,
+  CABINET_ELEVATED_THRESHOLD_M,
   DEFAULT_CLEARANCE_M,
   DEFAULT_DOOR_LEAF_M,
   DEFAULT_DOOR_OPENING_M,
@@ -9,14 +12,21 @@ export {
   WHEELCHAIR_TURNING_DIAMETER_M,
   analyzeFloorplanUsage,
   buildRoomUsageField,
+  cabinetBodyObb,
+  cabinetDoorClearanceDepthM,
+  cabinetDoorClearanceObb,
   cabinetFloorObb,
   cabinetLabel,
+  checkFurnitureCabinetConflict,
+  furnitureBlocksCabinetDoor,
+  isFloorStandingCabinet,
   makeOrientedBox,
   obbAabb,
   obbCorners,
   obbDoorSwingPenetration,
   obbInsidePolygon,
   obbOverlaps,
+  oppositeWallOrientation,
   pointInDoorSwing,
   pointInPolygon2D,
   pointToObbDist,
@@ -25,10 +35,12 @@ export {
   resolveMobilityContext,
   resolveRoomDoorSwings,
   roomHasAngledWalls,
+  sameWallOrientation,
   sampleUsageFieldAt,
 } from "./usageField";
 
 export type {
+  CabinetConflictResult,
   DoorAnalysis,
   DoorSwingConflict,
   DoorSwingGeometry,
