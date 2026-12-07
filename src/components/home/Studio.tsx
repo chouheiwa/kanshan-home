@@ -68,6 +68,11 @@ import {
   STAGE_TO_3D_VIEW_LINK,
   type HouseStage,
 } from "@/lib/home/renovationStages";
+import {
+  MOBILE_BANNER_COPY,
+  type MobileDockOverlay,
+} from "@/lib/home/mobileStudioToolbar";
+import { MobileCanvasCapsule, MobileCanvasOverlays } from "./MobileCanvasDock";
 import type { ConstructionTab } from "./ConstructionCommandPanel";
 import {
   filterCabinetsForLevel,
@@ -1363,6 +1368,7 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
   const [decorSub, setDecorSub] = useState<DecorSubTab>("tiling");
   const [chatOpen, setChatOpen] = useState(false);
   const [mobileSheet, setMobileSheet] = useState<RailTool | "chat" | null>(null);
+  const [mobileDockOverlay, setMobileDockOverlay] = useState<MobileDockOverlay>(null);
 
   // Live WYSIWYG draft preview overlays (instant 3D canvas feedback while editing drawer panels)
   const [previewTiling, setPreviewTiling] = useState<TilingSettings | null>(null);
@@ -2418,6 +2424,12 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
   // 装修落地指挥台：3D 强联动状态与工序视口回调（点击甘特图阶段/验收阶段自动切换 4 阶段图层/透视/剖视/柜门/镜头聚焦）
   const [activeConstruction3D, setActiveConstruction3D] = useState<Stage3DLinkAction | null>(null);
   const [constructionInitialTab, setConstructionInitialTab] = useState<ConstructionTab>("gantt");
+  useEffect(() => {
+    if (mobileSheet || demo.active || (viewport !== "design" && viewport !== "plan")) {
+      setMobileDockOverlay(null);
+    }
+  }, [mobileSheet, demo.active, viewport]);
+
   const handleSelectHouseStageFromPanel = useCallback(
     (stage: HouseStage) => {
       setHouseStage(stage);
@@ -6683,6 +6695,85 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
     return demoStep.liveActionPill[lang];
   })();
 
+  const handleToggleDayNight = () => {
+    const base = effectiveLighting ?? defaultLightingSettings(design.household);
+    const nextNight = !base.nightMode;
+    const next: LightingSettings = {
+      ...base,
+      nightMode: nextNight,
+      ...(nextNight && base.mood === "daylight"
+        ? { mood: "warm_home", hour: 20 }
+        : !nextNight && base.hour >= 19.5
+        ? { mood: "daylight", hour: 11 }
+        : {}),
+    };
+    setPreviewLighting(next);
+    if (!locked && !isGuest) {
+      void patch({ lighting: next });
+    }
+  };
+
+  const handleToggleFreeLight = () => {
+    if (freeLightPlaceActive) {
+      setFreeLightPlaceActive(false);
+    } else {
+      setMeasureActive(false);
+      setBrushMode(null);
+      setFreeLightPlaceActive(true);
+      setActiveTool("lighting");
+      if (typeof window !== "undefined" && window.innerWidth <= 900) {
+        setMobileSheet("lighting");
+      }
+    }
+  };
+
+  const handleToggleBrush = () => {
+    if (brushMode) {
+      setBrushMode(null);
+    } else {
+      setMeasureActive(false);
+      setBrushMode("brush");
+      setActiveTool("style");
+      setStyleSub("brush");
+      if (typeof window !== "undefined" && window.innerWidth <= 900) {
+        setMobileSheet("style");
+      }
+    }
+  };
+
+  const handleToggleHvacOverlay = () => {
+    setShowHvacOverlay((prev) => {
+      const next = !prev;
+      if (next && hvacPlan && !hvacPlan.isCentralAc && !hvacPlan.erv.enabled) {
+        setElectricPreviewPatch((cur) => ({
+          ...(cur ?? {}),
+          acType: "multi",
+          hvac: { ...(cur?.hvac ?? {}), ervMode: "ceiling_supply_return" },
+        }));
+      }
+      return next;
+    });
+  };
+
+  const handleOpenAssetUpload = () => {
+    if (isGuest || isDemoReadOnly) {
+      promptWriteBlocked(t("uploadAssetsShort"));
+      return;
+    }
+    setAssetModal({ open: true, tab: "texture" });
+  };
+
+  const handleResetMobileDefaultView = () => {
+    setCutaway(false);
+    setShowWifiHeatmap(false);
+    setShowHvacOverlay(false);
+    setBookmarkBarOpen(false);
+    setFreeLightPlaceActive(false);
+    setMeasureActive(false);
+    setBrushMode(null);
+    setWallEditOpen(false);
+  };
+
   return (
     <div className={`studio wb-shell${demo.active ? " demo-active" : ""}`}>
       {actionDialog}
@@ -6916,28 +7007,36 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
 
       {isGuest && !demo.active ? (
         <div className="demo-banner guest-readonly-banner" role="status" data-testid="guest-readonly-banner">
-          <span>
+          <span className="demo-banner-copy-desktop">
             🔒 {t("guestDemoBanner")}
           </span>
-          <span style={{ display: "inline-flex", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
+          <span className="demo-banner-copy-mobile">
+            🔒 {MOBILE_BANNER_COPY.guestShort[lang]}
+          </span>
+          <span className="demo-banner-actions">
             <button
               type="button"
               className="btn-pill primary small"
               data-testid="guest-banner-login-btn"
               onClick={() => gateGuest(lang === "en" ? "Clone, Edit & AI Design" : "免费设计我家 · 解锁 AI 对话与编辑", undefined, "general")}
             >
-              {lang === "en"
-                ? "Free Design · Sign In with Zhihu"
-                : lang === "ja"
-                  ? "無料設計・知乎ログイン"
-                  : lang === "zh-Hant"
-                    ? "免費設計我家 / 知乎登入"
-                    : "免费设计我家 / 知乎登录"}
+              <span className="demo-banner-btn-desktop">
+                {lang === "en"
+                  ? "Free Design · Sign In with Zhihu"
+                  : lang === "ja"
+                    ? "無料設計・知乎ログイン"
+                    : lang === "zh-Hant"
+                      ? "免費設計我家 / 知乎登入"
+                      : "免费设计我家 / 知乎登录"}
+              </span>
+              <span className="demo-banner-btn-mobile">
+                {MOBILE_BANNER_COPY.zhihuLoginShort[lang]}
+              </span>
             </button>
             {isDemoReadOnly && (
               <button
                 type="button"
-                className="btn-pill ghost small"
+                className="btn-pill ghost small demo-banner-secondary-btn"
                 disabled={cloningDemo}
                 data-testid="demo-clone-btn"
                 onClick={() => void cloneThisDemo()}
@@ -6949,7 +7048,8 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
         </div>
       ) : isDemoReadOnly && !demo.active ? (
         <div className="demo-banner" role="status" data-testid="demo-readonly-banner">
-          <span>✨ {t("demoReadOnlyBanner")}</span>
+          <span className="demo-banner-copy-desktop">✨ {t("demoReadOnlyBanner")}</span>
+          <span className="demo-banner-copy-mobile">✨ {MOBILE_BANNER_COPY.demoShort[lang]}</span>
           <button
             type="button"
             className="btn-pill primary small"
@@ -6957,7 +7057,10 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
             data-testid="demo-clone-btn"
             onClick={() => void cloneThisDemo()}
           >
-            {cloningDemo ? t("cloningDemo") : t("cloneDemo")}
+            <span className="demo-banner-btn-desktop">{cloningDemo ? t("cloningDemo") : t("cloneDemo")}</span>
+            <span className="demo-banner-btn-mobile">
+              {cloningDemo ? MOBILE_BANNER_COPY.cloningShort[lang] : MOBILE_BANNER_COPY.cloneShort[lang]}
+            </span>
           </button>
         </div>
       ) : null}
@@ -8196,6 +8299,27 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
                         })}
                       </div>
                     )}
+                    {/* Mobile (<768px): Ultra-clean single-row floating capsule bar (Stage / MEP / Day-Night / Tools) */}
+                    <MobileCanvasCapsule
+                      lang={lang}
+                      viewport={viewport}
+                      demoActive={demo.active}
+                      overlay={mobileDockOverlay}
+                      onOverlayChange={setMobileDockOverlay}
+                      houseStage={houseStage}
+                      xray={xray}
+                      onToggleXray={() => setXray((v) => !v)}
+                      nightMode={Boolean(effectiveLighting?.nightMode)}
+                      onToggleDayNight={handleToggleDayNight}
+                      cutaway={cutaway}
+                      showWifiHeatmap={showWifiHeatmap}
+                      showHvacOverlay={showHvacOverlay}
+                      bookmarkBarOpen={bookmarkBarOpen}
+                      freeLightPlaceActive={freeLightPlaceActive}
+                      measureActive={measureActive}
+                      brushMode={brushMode}
+                      wallEditOpen={wallEditOpen}
+                    />
                     <div className={`stage-badge wb-canvas-controls${demoHighlight === "controls-mep-cutaway" ? " demo-spotlight" : ""}`} role="toolbar" aria-label={t("plan")}>
                     <button
                       type="button"
@@ -8211,23 +8335,7 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
                       className={`xray-btn${effectiveLighting?.nightMode ? " on" : ""}`}
                       aria-pressed={Boolean(effectiveLighting?.nightMode)}
                       data-testid="canvas-day-night-btn"
-                      onClick={() => {
-                        const base = effectiveLighting ?? defaultLightingSettings(design.household);
-                        const nextNight = !base.nightMode;
-                        const next: LightingSettings = {
-                          ...base,
-                          nightMode: nextNight,
-                          ...(nextNight && base.mood === "daylight"
-                            ? { mood: "warm_home", hour: 20 }
-                            : !nextNight && base.hour >= 19.5
-                            ? { mood: "daylight", hour: 11 }
-                            : {}),
-                        };
-                        setPreviewLighting(next);
-                        if (!locked && !isGuest) {
-                          void patch({ lighting: next });
-                        }
-                      }}
+                      onClick={handleToggleDayNight}
                     >
                       {effectiveLighting?.nightMode
                         ? (lang === "en" ? "🌙 Night ON" : "🌙 夜间开灯✓")
@@ -8238,19 +8346,7 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
                       className={`xray-btn${freeLightPlaceActive ? " on" : ""}`}
                       aria-pressed={freeLightPlaceActive}
                       data-testid="canvas-free-light-btn"
-                      onClick={() => {
-                        if (freeLightPlaceActive) {
-                          setFreeLightPlaceActive(false);
-                        } else {
-                          setMeasureActive(false);
-                          setBrushMode(null);
-                          setFreeLightPlaceActive(true);
-                          setActiveTool("lighting");
-                          if (typeof window !== "undefined" && window.innerWidth <= 900) {
-                            setMobileSheet("lighting");
-                          }
-                        }
-                      }}
+                      onClick={handleToggleFreeLight}
                     >
                       💡 {freeLightPlaceActive ? (lang === "en" ? "Lights ON" : "布灯中✓") : (lang === "en" ? "Free Lights" : "自由布灯")}
                     </button>
@@ -8280,19 +8376,7 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
                       className={`xray-btn${brushMode ? " on" : ""}`}
                       aria-pressed={Boolean(brushMode)}
                       data-testid="canvas-brush-btn"
-                      onClick={() => {
-                        if (brushMode) {
-                          setBrushMode(null);
-                        } else {
-                          setMeasureActive(false);
-                          setBrushMode("brush");
-                          setActiveTool("style");
-                          setStyleSub("brush");
-                          if (typeof window !== "undefined" && window.innerWidth <= 900) {
-                            setMobileSheet("style");
-                          }
-                        }
-                      }}
+                      onClick={handleToggleBrush}
                     >
                       🖌️ {brushMode === "eyedropper" ? (lang === "en" ? "Eyedropper✓" : "材质吸管✓") : brushMode === "brush" ? (lang === "en" ? "Brush ON" : "材质刷✓") : (lang === "en" ? "Material Brush" : "材质刷")}
                     </button>
@@ -8322,19 +8406,7 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
                       className={`xray-btn${showHvacOverlay ? " on" : ""}`}
                       aria-pressed={showHvacOverlay}
                       data-testid="canvas-hvac-overlay-btn"
-                      onClick={() => {
-                        setShowHvacOverlay((prev) => {
-                          const next = !prev;
-                          if (next && hvacPlan && !hvacPlan.isCentralAc && !hvacPlan.erv.enabled) {
-                            setElectricPreviewPatch((cur) => ({
-                              ...(cur ?? {}),
-                              acType: "multi",
-                              hvac: { ...(cur?.hvac ?? {}), ervMode: "ceiling_supply_return" },
-                            }));
-                          }
-                          return next;
-                        });
-                      }}
+                      onClick={handleToggleHvacOverlay}
                     >
                       ❄️ {showHvacOverlay ? (lang === "en" ? "HVAC/ERV ON" : "空调新风 3D✓") : (lang === "en" ? "AC & ERV 3D" : "空调新风 3D")}
                     </button>
@@ -8371,13 +8443,7 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
                       disabled={busyLocked}
                       title={t("uploadAssets")}
                       data-testid="open-asset-upload-btn"
-                      onClick={() => {
-                        if (isGuest || isDemoReadOnly) {
-                          promptWriteBlocked(t("uploadAssetsShort"));
-                          return;
-                        }
-                        setAssetModal({ open: true, tab: "texture" });
-                      }}
+                      onClick={handleOpenAssetUpload}
                     >
                       {isGuest ? "🔒 " : ""}
                       <Icon name="upload" size={12} /> {t("uploadAssetsShort")}
@@ -8454,7 +8520,54 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
         )}
       </div>
 
-      {/* 3. Mobile Native-Feeling Slide-Up Bottom Sheet + Fixed Bottom Navigation Bar */}
+      {/* 3. Mobile Native-Feeling Slide-Up Bottom Sheet + Canvas Quick Overlays + Fixed Bottom Navigation Bar */}
+      {(viewport === "design" || viewport === "plan") && readyPlan && !demo.active && (
+        <MobileCanvasOverlays
+          lang={lang}
+          viewport={viewport}
+          demoActive={demo.active}
+          overlay={mobileDockOverlay}
+          onOverlayChange={setMobileDockOverlay}
+          houseStage={houseStage}
+          onSelectHouseStage={setHouseStage}
+          xray={xray}
+          onToggleXray={() => setXray((v) => !v)}
+          nightMode={Boolean(effectiveLighting?.nightMode)}
+          onToggleDayNight={handleToggleDayNight}
+          cutaway={cutaway}
+          onToggleCutaway={() => setCutaway((v) => !v)}
+          showWifiHeatmap={showWifiHeatmap}
+          onToggleWifiHeatmap={() => setShowWifiHeatmap((v) => !v)}
+          showHvacOverlay={showHvacOverlay}
+          onToggleHvacOverlay={handleToggleHvacOverlay}
+          bookmarkBarOpen={bookmarkBarOpen}
+          bookmarkCount={effectiveBookmarks.length}
+          onToggleBookmarks={() => setBookmarkBarOpen((v) => !v)}
+          onToggleFullscreen={toggleFullscreen}
+          hasImportedFloorplan={Boolean(design.importedFloorplan)}
+          buildAnimPlaying={buildAnimHud.visible && buildAnimHud.phase !== "done"}
+          onReplayBuildAnim={startBuildAnim}
+          freeLightPlaceActive={freeLightPlaceActive}
+          onToggleFreeLight={handleToggleFreeLight}
+          measureActive={measureActive}
+          onToggleMeasure={handleToggleMeasure}
+          brushMode={brushMode}
+          onToggleBrush={handleToggleBrush}
+          wallEditOpen={wallEditOpen}
+          onOpenWallEdit={() => setWallEditOpen(true)}
+          isGuest={isGuest}
+          busyLocked={busyLocked}
+          onOpenAssetUpload={handleOpenAssetUpload}
+          locked={locked}
+          undoCount={historyMeta.undo}
+          redoCount={historyMeta.redo}
+          onUndo={() => void undo()}
+          onRedo={() => void redo()}
+          onResetDefaultView={handleResetMobileDefaultView}
+          closeLabel={t("drawerClose")}
+        />
+      )}
+
       {mobileSheet && (
         <div className="wb-mobile-sheet-backdrop" onClick={() => setMobileSheet(null)}>
           <div className="wb-mobile-sheet" data-testid="mobile-sheet" onClick={(e) => e.stopPropagation()}>
