@@ -1325,3 +1325,140 @@ export function pbrSurfaceMaterial(
   cache.set(key, set);
   return set;
 }
+
+/**
+ * Bare-shell stage (1. 毛坯) realistic troweled cement screed floor PBR set.
+ * Distinct from X-Ray blueprint grid: authentic matte grey concrete slab with trowel clouds,
+ * fine mineral aggregate speckle, and faint screed control joints.
+ */
+export function pbrBareConcreteFloor(gl?: THREE.WebGLRenderer): PbrTextureSet {
+  const key = "pbr:bare-concrete-floor:v1";
+  const cache = pbrStoreFor(gl);
+  const hit = cache.get(key);
+  if (hit) return hit;
+
+  const S = 512;
+  const r = rng(918273);
+  const baseHex = "#b3b0a9";
+  const [cAlb, gAlb] = makeCanvas(S);
+  const [cBmp, gBmp] = makeCanvas(S);
+  const [cRgh, gRgh] = makeCanvas(S);
+
+  gAlb.fillStyle = baseHex;
+  gAlb.fillRect(0, 0, S, S);
+  gBmp.fillStyle = gray(184);
+  gBmp.fillRect(0, 0, S, S);
+  gRgh.fillStyle = gray(232);
+  gRgh.fillRect(0, 0, S, S);
+
+  // Subtle hand-troweled cement moisture/density patches
+  for (let k = 0; k < 56; k++) {
+    const cx = r() * S;
+    const cy = r() * S;
+    const rad = 28 + r() * 96;
+    const delta = (r() - 0.5) * 0.11;
+    const ga = gAlb.createRadialGradient(cx, cy, 4, cx, cy, rad);
+    ga.addColorStop(0, shadeHex(baseHex, delta));
+    ga.addColorStop(1, hexToRgba(baseHex, 0));
+    gAlb.fillStyle = ga;
+    gAlb.fillRect(0, 0, S, S);
+
+    const gb = gBmp.createRadialGradient(cx, cy, 2, cx, cy, rad * 0.85);
+    gb.addColorStop(0, gray(184 + delta * 360));
+    gb.addColorStop(1, "rgba(184,184,184,0)");
+    gBmp.fillStyle = gb;
+    gBmp.fillRect(0, 0, S, S);
+  }
+
+  // Fine mineral aggregate speckle & micro pits
+  for (let i = 0; i < 2400; i++) {
+    const x = r() * S;
+    const y = r() * S;
+    const sz = 1 + r() * 2.2;
+    const dark = r() > 0.42;
+    gAlb.fillStyle = dark ? "rgba(82, 80, 76, 0.16)" : "rgba(235, 232, 226, 0.14)";
+    gAlb.fillRect(x, y, sz, sz);
+    gBmp.fillStyle = dark ? gray(140) : gray(215);
+    gBmp.fillRect(x, y, sz, sz);
+  }
+
+  // Faint concrete screed expansion hairline joint (repeats every 1.8m)
+  gAlb.strokeStyle = "rgba(92, 90, 86, 0.22)";
+  gAlb.lineWidth = 1.5;
+  gAlb.beginPath();
+  gAlb.moveTo(1, 0);
+  gAlb.lineTo(1, S);
+  gAlb.moveTo(0, 1);
+  gAlb.lineTo(S, 1);
+  gAlb.stroke();
+
+  const rep = 1 / 1.8;
+  const set: PbrTextureSet = {
+    map: wrapTexture(cAlb, rep, rep, true),
+    bumpMap: wrapTexture(cBmp, rep, rep, false),
+    roughnessMap: wrapTexture(cRgh, rep, rep, false),
+    bumpScale: 0.022,
+    roughness: 0.94,
+    metalness: 0.02,
+    envMapIntensity: 0.24,
+  };
+  cache.set(key, set);
+  return set;
+}
+
+/**
+ * Bare-shell stage (1. 毛坯) raw cement-mortar wall plaster PBR set.
+ */
+export function pbrBareConcreteWall(wallLen: number, gl?: THREE.WebGLRenderer): PbrTextureSet {
+  const repX = Math.max(1, Math.round(wallLen / 1.6));
+  const key = `pbr:bare-concrete-wall:${repX}:v1`;
+  const cache = pbrStoreFor(gl);
+  const hit = cache.get(key);
+  if (hit) return hit;
+
+  const S = 512;
+  const r = rng(445566);
+  const baseHex = "#c7c4be";
+  const [cAlb, gAlb] = makeCanvas(S);
+  const [cBmp, gBmp] = makeCanvas(S);
+  const [cRgh, gRgh] = makeCanvas(S);
+
+  gAlb.fillStyle = baseHex;
+  gAlb.fillRect(0, 0, S, S);
+  gBmp.fillStyle = gray(190);
+  gBmp.fillRect(0, 0, S, S);
+  gRgh.fillStyle = gray(238);
+  gRgh.fillRect(0, 0, S, S);
+
+  for (let k = 0; k < 44; k++) {
+    const cx = r() * S;
+    const cy = r() * S;
+    const rad = 26 + r() * 88;
+    const delta = (r() - 0.5) * 0.095;
+    const ga = gAlb.createRadialGradient(cx, cy, 4, cx, cy, rad);
+    ga.addColorStop(0, shadeHex(baseHex, delta));
+    ga.addColorStop(1, hexToRgba(baseHex, 0));
+    gAlb.fillStyle = ga;
+    gAlb.fillRect(0, 0, S, S);
+  }
+
+  for (let i = 0; i < 1600; i++) {
+    const x = r() * S;
+    const y = r() * S;
+    const sz = 1 + r() * 1.8;
+    gAlb.fillStyle = r() > 0.5 ? "rgba(96, 94, 90, 0.12)" : "rgba(240, 238, 232, 0.12)";
+    gAlb.fillRect(x, y, sz, sz);
+  }
+
+  const set: PbrTextureSet = {
+    map: wrapTexture(cAlb, repX, 1.4, true),
+    bumpMap: wrapTexture(cBmp, repX, 1.4, false),
+    roughnessMap: wrapTexture(cRgh, repX, 1.4, false),
+    bumpScale: 0.018,
+    roughness: 0.95,
+    metalness: 0.01,
+    envMapIntensity: 0.22,
+  };
+  cache.set(key, set);
+  return set;
+}

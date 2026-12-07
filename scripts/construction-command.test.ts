@@ -132,14 +132,14 @@ test("1. Gantt engine: 10 stages, area/feature duration scaling, 3D linking & ur
     },
   });
 
-  assert.equal(gantt.stages.length, 10);
+  assert.equal(gantt.stages.length, 12);
   assert.deepEqual(
     gantt.stages.map((s) => s.id),
     [...CONSTRUCTION_STAGE_IDS],
   );
   assert.equal(gantt.completedCount, 2);
   assert.equal(gantt.activeCount, 1);
-  assert.ok(gantt.totalDays >= 70 && gantt.totalDays <= 140, `unexpected totalDays=${gantt.totalDays}`);
+  assert.ok(gantt.totalDays >= 80 && gantt.totalDays <= 160, `unexpected totalDays=${gantt.totalDays}`);
 
   // Verify 3D strong linking descriptors
   const mepStage = gantt.stages.find((s) => s.id === "mep_rough_in")!;
@@ -174,10 +174,10 @@ test("1. Gantt engine: 10 stages, area/feature duration scaling, 3D linking & ur
   assert.ok(noDemo.totalDays < gantt.totalDays);
 });
 
-test("2. 7-phase site inspection activates checklists.ts, tracks progress, sanitizes persistence & exports HTML", () => {
+test("2. 9-phase site inspection activates checklists.ts, tracks progress, sanitizes persistence & exports HTML", () => {
   const design = makeSampleDesign();
   const rawChecklists = phasedRenovationChecklists(design, SAMPLE_FP);
-  assert.equal(rawChecklists.length, 7);
+  assert.equal(rawChecklists.length, 9);
 
   const merged = mergeConstructionState(undefined, {
     inspections: {
@@ -191,7 +191,7 @@ test("2. 7-phase site inspection activates checklists.ts, tracks progress, sanit
   });
 
   const summary = buildSiteInspectionSummary(design, SAMPLE_FP, merged);
-  assert.equal(summary.phases.length, 7);
+  assert.equal(summary.phases.length, 9);
   assert.equal(summary.passedCount, 2);
   assert.equal(summary.needsFixCount, 1);
   assert.equal(summary.needsFixItems[0].itemId, "mep_electric_sep");
@@ -243,7 +243,7 @@ test("3. Expense ledger: whole-home total completion (OpeningsBom + RenovationBo
   });
 
   const ledger = summarizeExpenseLedger(design, SAMPLE_FP);
-  assert.equal(ledger.categories.length, 12);
+  assert.equal(ledger.categories.length, 13);
 
   // Verify OpeningsBom, RenovationBom, aux calculators, and appliances slots are transparently populated
   const windowsLine = ledger.categories.find((c) => c.category === "windows_doors")!;

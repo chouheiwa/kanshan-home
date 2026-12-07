@@ -22,10 +22,12 @@ import {
   type PaymentKind,
   type ProcurementStatus,
 } from "./constructionTypes";
+import { findItem } from "./catalog";
 import { tr } from "./electric/labels";
 import { findMarket, MARKETS } from "./markets";
 import { buildOpeningsBom } from "./openings/calc";
 import { buildRenovationBom } from "./renovation";
+import { isSoftDecorCategory } from "./renovationStages";
 import { computeThemeCostBreakdown } from "./themes/apply";
 import { validDate } from "./timeline";
 import type { Design, Floorplan, I18n, WallClue } from "./types";
@@ -41,6 +43,7 @@ export const EXPENSE_CATEGORY_LABELS: Record<ExpenseCategory, I18n> = {
   custom_cabinets: tr("Custom Cabinets", "全屋定制", "全屋定制", "造作収納"),
   sanitary_bath: tr("Sanitary & Kitchen Fixtures", "洁具卫浴", "潔具衛浴", "衛生機器・水栓"),
   lighting_switches: tr("Lighting & Switches", "灯具开关", "燈具開關", "照明・スイッチ"),
+  soft_decor: tr("Soft Decor, Curtains & Art", "软装布艺与装饰", "軟裝布藝與裝飾", "ソフト装飾・カーテン"),
   appliances: tr("Whole-Home Appliances", "全屋家电", "全屋家電", "家電一式"),
   furniture: tr("Loose Furniture", "活动家具", "活動傢俬", "置き家具"),
   design_supervision: tr("Design, Mgmt & Contingency", "设计监理与管理", "設計監理與管理", "設計・管理・予備費"),
@@ -69,6 +72,7 @@ export const MATERIAL_CATEGORY_LABELS: Record<MaterialCategory, I18n> = {
   wooden_doors: tr("Interior Doors", "木门套线", "木門套線", "室内ドア"),
   sanitary: tr("Sanitary Ware", "卫浴洁具", "衛浴潔具", "衛生機器"),
   flooring: tr("Flooring", "木地板", "木地板", "フローリング"),
+  soft_decor: tr("Curtains & Soft Decor", "窗帘软装", "窗簾軟裝", "カーテン・装飾"),
   appliances: tr("Appliances", "厨电家电", "廚電家電", "家電"),
   lighting: tr("Lighting & Switches", "灯具开关", "燈具開關", "照明器具"),
   other: tr("Other Materials", "其他主材", "其他主材", "その他建材"),
@@ -202,6 +206,14 @@ export function summarizeExpenseLedger(
       market.perCny,
   );
 
+  // Soft decor budget slot (curtains/drapery baseline + any placed rugs/lamps/plants/mirrors)
+  const placedSoftDecorCny = (design.placements ?? []).reduce((sum, pl) => {
+    const it = findItem(pl.itemId);
+    return it && isSoftDecorCategory(it.category) ? sum + it.priceCny : sum;
+  }, 0);
+  const curtainsBaselineCny = 3600 + areaM2 * 48;
+  const softDecorLocal = Math.round((curtainsBaselineCny + placedSoftDecorCny) * market.perCny);
+
   // Whole-home appliances budget slot (fridge, washer/dryer, kitchen hood/hob/dishwasher, TV/AC allowance)
   const appliancesLocal = Math.round((24000 + Math.max(0, areaM2 - 70) * 160) * market.perCny);
 
@@ -272,6 +284,13 @@ export function summarizeExpenseLedger(
       amount: lightingSwitchesLocal,
       source: "indoor_calc",
       note: tr("Switches, sockets & lighting fixtures", "开关面板与灯具预算槽位", "開關面板與燈具預算槽位", "スイッチ・照明予算枠"),
+    },
+    soft_decor: {
+      amount: softDecorLocal,
+      source: placedSoftDecorCny > 0 ? "theme_ledger" : "allowance",
+      note: placedSoftDecorCny > 0
+        ? tr("Curtains + 3D rugs, lamps & plants", "窗帘布艺 + 3D 软装摆件清单", "窗簾布藝 + 3D 軟裝擺件清單", "カーテン＋3D装飾品より")
+        : tr("Curtains, wall art, rugs & greenery slot", "窗帘布艺、挂画地毯与绿植预算槽位", "窗簾布藝、掛畫地氈與綠植槽位", "カーテン・ラグ・装飾予算枠"),
     },
     appliances: {
       amount: appliancesLocal,

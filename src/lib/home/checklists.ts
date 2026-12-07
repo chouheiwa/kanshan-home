@@ -207,7 +207,7 @@ export function arrivalChecklist(d: Design, lang: Lang): string[] {
   return (isDomesticMarket(d.market) ? ARRIVAL_CN : ARRIVAL)[lang](d.placements.length, boxes);
 }
 
-// ---------- Stage 2: Phased On-Site Renovation Inspection Checklists (7 phases tied to timeline.ts) ----------
+// ---------- Stage 2 + 4-Stage Expansion: Phased On-Site Renovation Inspection Checklists (9 phases tied to timeline.ts) ----------
 
 export const RENO_PHASES = [
   "demolition",
@@ -217,6 +217,8 @@ export const RENO_PHASES = [
   "carpentry",
   "painting",
   "handover",
+  "soft_decor",
+  "furnishing",
 ] as const;
 export type RenoPhase = (typeof RENO_PHASES)[number];
 
@@ -588,6 +590,111 @@ export function phasedRenovationChecklists(
             domestic
               ? "GB 50325 室内空気検査合格を確認し、竣工配管写真と書面保証書（一般2年・防水5年）を受領後に最終残金を支払うこと。"
               : "竣工配管写真・図面、電気工事証明、書面保証書を受領し、是正完了確認後に最終残金を支払うこと。",
+          ),
+        },
+      ],
+    },
+    {
+      phase: "soft_decor",
+      title: tr("Phase 8 · Soft Decor, Curtains & Accent Lighting", "阶段 8 · 软装布艺与灯饰验收", "階段 8 · 軟裝布藝與燈飾驗收", "第8段階・ソフト装飾・カーテン・照明検査"),
+      daysBeforeMoveIn: 3,
+      targetDate: dateFor(3),
+      linkedTimelineStep: "arrive",
+      items: [
+        {
+          id: "soft_curtains_tracks",
+          critical: true,
+          threshold: "1.5–2 cm floor clearance, smooth silent tracks",
+          text: tr(
+            "Verify curtain tracks/motorized rails glide quietly inside pelmets, hems hover 1.5–2 cm above finished floors, and blackout shading blocks side light bleed in bedrooms.",
+            "核对窗帘轨道/电动电机藏入窗帘盒运行顺滑静音，布帘离地 1.5–2 cm 不拖地，卧室遮光帘闭合无明显漏光。",
+            "核對窗簾路軌/電動電機藏入窗簾盒運行順滑靜音，布簾離地 1.5–2 cm，睡房遮光無明顯漏光。",
+            "カーテンレール・電動モーターの静音動作、床から1.5〜2cmの丈調整、寝室の遮光性を確認。",
+          ),
+        },
+        {
+          id: "soft_art_rugs_lamps",
+          critical: true,
+          text: tr(
+            "Check framed wall art and full-length mirrors are anchored away from concealed MEP lines, rugs lie flat with odour-free backing, and floor/table lamps pass live power & dimming tests.",
+            "确认挂画与穿衣镜打孔避开留底水电管线且固定牢靠，地毯平铺无异味折痕，落地灯/台灯/氛围灯逐一通电测色温与调光。",
+            "確認掛畫與穿衣鏡避開水電管線固定牢靠，地氈平鋪無異味，落地燈/枱燈通電測色溫。",
+            "アート・姿見鏡が隠蔽配管を避けて確実に固定され、ラグの無臭・平坦性、スタンド照明の通電調光を確認。",
+          ),
+        },
+        {
+          id: "soft_plants_textiles",
+          critical: false,
+          text: tr(
+            "Confirm indoor plants/planters have drip saucers protecting wood floors and cushion covers match swatch colours under evening lighting.",
+            "确认室内绿植/花箱配防漏接水托盘保护木地板，布艺抱枕与地垫色差在夜间主灯下核对一致。",
+            "確認室內綠植配防漏托盤保護木地板，布藝色差於夜間燈光下核對一致。",
+            "観葉植物の受け皿による床保護、夜間照明下でのファブリック色味を確認。",
+          ),
+        },
+      ],
+    },
+    {
+      phase: "furnishing",
+      title: tr("Phase 9 · Loose Furniture Delivery & Unboxing QC", "阶段 9 · 家具入场拆箱与安装验收", "階段 9 · 傢俬入場拆箱與安裝驗收", "第9段階・家具搬入・開梱・設置検収"),
+      daysBeforeMoveIn: 1,
+      targetDate: dateFor(1),
+      linkedTimelineStep: "deliver",
+      items: [
+        {
+          id: "furn_carton_unbox_video",
+          critical: true,
+          text: tr(
+            domestic
+              ? "Count all cartons against the factory delivery note before signing, note any crushed/wet boxes on the receipt, and record a continuous unboxing video for stone/glass fragile pieces."
+              : "Count cartons against the packing list before signing, photograph crushed/wet cartons on the delivery note, and film an uncut unboxing video for every carton.",
+            domestic
+              ? "签收前按发货清单逐件点数，外箱磕碰/受潮当场拍照并在物流单注明；石材/玻璃等易碎件拆箱全程拍连续视频留证。"
+              : "签收前按装箱单点数，外箱压坏/受潮当场拍照注明；每箱拆箱拍连续不剪辑视频作为理赔凭证。",
+            domestic
+              ? "簽收前按發貨清單點數，外箱破損當場拍照註明；易碎件拆箱拍連續影片留證。"
+              : "簽收前按裝箱單點數，外箱壓爛當場影相註明；拆箱拍連續影片留證。",
+            domestic
+              ? "受領前に出荷明細と箱数を照合し破損を記録、石材・ガラス等の壊れ物は連続開梱動画を撮影すること。"
+              : "受領前にパッキングリストと箱数を照合し、全箱を途切れない動画で開梱撮影すること。",
+          ),
+        },
+        {
+          id: "furn_dim_hardware_level",
+          critical: true,
+          threshold: "±5 mm size tolerance, level doors & drawers",
+          text: tr(
+            domestic
+              ? "Measure every piece against the RFQ, verify colour/ENF board markings and soft-close hardware, and confirm installers level all cabinet doors and clear all walkways before leaving."
+              : "Measure every piece against the shopping list, verify colour, hardware, fittings & manuals, and test all doors/drawers for smooth alignment before installers leave.",
+            domestic
+              ? "对着采购/询价单复核尺寸（±5mm）、颜色、五金品牌与 ENF 环保标码，所有柜门/抽屉调平无晃动且通道净距达标再让师傅离开。"
+              : "对着采购清单量尺寸、核对颜色与五金配件说明书，门板抽屉调平顺滑无异响再让安装师傅离开。",
+            domestic
+              ? "對照詢價單核對尺寸、顏色、五金及 ENF 標碼，所有門縫調平穩固後再確認完工。"
+              : "對照採購清單核對尺寸、顏色與五金配件，門板抽屜調平順滑後再簽收。",
+            domestic
+              ? "寸法（±5mm）・色・金物・ENF等級を照合し、扉と引出しの建付け調整完了まで立会確認すること。"
+              : "寸法・色・金物・付属品を照合し、扉や引出しの水平調整完了まで確認すること。",
+          ),
+        },
+        {
+          id: "furn_electric_cleanup_air",
+          critical: true,
+          threshold: domestic ? "220V/3C live test + GB 50325 air check" : "Voltage/plug live test + 48h claim window",
+          text: tr(
+            domestic
+              ? "Power-test every 220V/3C appliance/electric desk on site, confirm cartons & wooden crates are cleared to designated bulky-waste areas, and verify GB 50325 ventilation before move-in."
+              : "Plug in and test all electrical items on site, report any transit damage within 48 hours, confirm crates are removed, and ventilate board/lacquer pieces 7–14 days before move-in.",
+            domestic
+              ? "带电家具/220V 3C 家电当场通电测试，确认师傅带走纸箱木架至指定大件垃圾点；软硬装全部就位后通风并按 GB 50325 复测达标入住。"
+              : "带电家具与家电在师傅离开前通电测试，破损 48 小时内带视频通知售后/保险，确认清运废木架并通风 7–14 天入住。",
+            domestic
+              ? "220V/3C 帶電產品當場通電測試，確認師傅清理紙箱木架，並按 GB 50325 通風檢測達標後入伙。"
+              : "帶電產品即場通電測試，破損 48 小時內申報，確認清走木架並通風 7–14 日入伙。",
+            domestic
+              ? "220V/3C 電気製品を現地通電テストし、梱包材・木枠を搬出後、GB 50325 基準の換気確認をして入居すること。"
+              : "電気製品を現地通電テストし、破損は48時間以内に申告、木枠撤去と7〜14日の換気後に引渡すこと。",
           ),
         },
       ],

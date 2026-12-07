@@ -1,5 +1,6 @@
 // Construction Command Center shared browser-safe domain types.
 import type { RenoPhase } from "./checklists";
+import type { HouseStage } from "./renovationStages";
 import type { I18n, RoomKind } from "./types";
 
 export const CONSTRUCTION_STAGE_IDS = [
@@ -13,6 +14,8 @@ export const CONSTRUCTION_STAGE_IDS = [
   "painting_putty",
   "install_grout",
   "cleaning_handover",
+  "soft_decor_install",
+  "furniture_move_in",
 ] as const;
 export type ConstructionStageId = (typeof CONSTRUCTION_STAGE_IDS)[number];
 
@@ -41,6 +44,7 @@ export const EXPENSE_CATEGORIES = [
   "custom_cabinets",
   "sanitary_bath",
   "lighting_switches",
+  "soft_decor",
   "appliances",
   "furniture",
   "design_supervision",
@@ -72,6 +76,7 @@ export const MATERIAL_CATEGORIES = [
   "wooden_doors",
   "sanitary",
   "flooring",
+  "soft_decor",
   "appliances",
   "lighting",
   "other",
@@ -88,11 +93,14 @@ export type Stage3DLinkKind =
   | "ceiling"
   | "walls_finish"
   | "cabinets"
-  | "handover";
+  | "handover"
+  | "soft_decor"
+  | "furnish";
 
 export type Stage3DLinkAction = {
   stageId: ConstructionStageId;
   kind: Stage3DLinkKind;
+  houseStage?: HouseStage;
   label: I18n;
   xray?: boolean;
   cutaway?: boolean;

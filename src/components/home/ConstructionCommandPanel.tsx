@@ -1,11 +1,13 @@
 "use client";
 
-// Construction Command Center Panel (装修落地指挥台)
-// 4 compact tabs: 工期甘特 (10-stage Gantt + 3D linking) / 现场验收 (7-phase checklists.ts + site photo archive) /
-// 记账比价 (Whole-home total ledger + real expenses + >10% change-order alert + multi-vendor comparison) /
+// Construction Command Center Panel (装修落地指挥台 · 四阶段全链路总控)
+// Top 4-Stage Overview Strip (毛坯 / 硬装 / 软装 / 家具入场) + 4 compact tabs:
+// 工期甘特 (12-stage Gantt + 3D linking + Stage 4 supply-chain bridge) /
+// 现场验收 (9-phase checklists.ts incl. soft decor & furniture unboxing + site photo archive) /
+// 记账比价 (13-bucket whole-home ledger + real expenses + >10% change-order alert + multi-vendor comparison) /
 // 辅材算量 (Interactive UI for all 14 indoor.ts calculators).
 
-import { useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   CALCULATOR_IDS,
   CALCULATOR_LABELS,
@@ -14,6 +16,7 @@ import {
   type FastTilePattern,
   type RemodelTier,
 } from "@/lib/home/calculators";
+import { findItem } from "@/lib/home/catalog";
 import type { RenoPhase } from "@/lib/home/checklists";
 import { prepareRasterPlanUpload } from "@/lib/home/clientImage";
 import {
@@ -55,11 +58,29 @@ import {
 } from "@/lib/home/expenseLedger";
 import { RASTER_IMAGE_ACCEPT } from "@/lib/home/imageFormats";
 import { tr } from "@/lib/home/electric/labels";
+import {
+  aggregateFourStageOverview,
+  EXPENSE_CATEGORY_TO_PHASE,
+  getRenovationPhaseMeta,
+  INSPECTION_PHASE_TO_HOUSE_PHASE,
+  type HouseStage,
+} from "@/lib/home/renovationStages";
+import { buildTimeline, timelineSummary } from "@/lib/home/timeline";
 import { unitsOf } from "@/lib/home/units";
 import type { Design, Floorplan, Lang, WallClue } from "@/lib/home/types";
 import { SegmentedTabs } from "./PanelPrimitives";
 
 export type ConstructionTab = "gantt" | "inspection" | "ledger" | "calculators";
+
+type FactoryOrderBrief = {
+  orderId: string;
+  factoryName: string;
+  stageLabel: string;
+  stageIndex: number;
+  totalStages: number;
+  etaDays: number | null;
+  itemCount: number;
+};
 
 type Props = {
   design: Design;
@@ -70,7 +91,10 @@ type Props = {
   isDemoReadOnly: boolean;
   isGuest: boolean;
   activeStageId: ConstructionStageId | null;
+  activeHouseStage?: HouseStage;
+  budgetLeadDays?: number;
   initialTab?: ConstructionTab;
+  onSelectHouseStage?: (stage: HouseStage) => void;
   onFocus3DStage: (action: Stage3DLinkAction) => void;
   onSaveConstruction: (next: ConstructionCommandState) => Promise<boolean>;
   onPhotoStateUpdated: (design: Design) => void;
@@ -99,7 +123,10 @@ export function ConstructionCommandPanel({
   isDemoReadOnly,
   isGuest,
   activeStageId,
+  activeHouseStage,
+  budgetLeadDays,
   initialTab = "gantt",
+  onSelectHouseStage,
   onFocus3DStage,
   onSaveConstruction,
   onPhotoStateUpdated,
@@ -107,9 +134,28 @@ export function ConstructionCommandPanel({
   onNotify,
 }: Props) {
   const [subTab, setSubTab] = useState<ConstructionTab>(initialTab);
+  const [selectedHousePhase, setSelectedHousePhase] = useState<HouseStage | "all">("all");
+  const [factoryOrders, setFactoryOrders] = useState<FactoryOrderBrief[]>([]);
   // In read-only / demo mode, allow interactive local exploration (preview) while blocking persistence with login prompt
   const demoSeed = useMemo(() => buildDemoConstructionState(design, fp), [design.id, design.market, fp]);
   const [previewState, setPreviewState] = useState<ConstructionCommandState | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    fetch(`/api/designs/${encodeURIComponent(design.id)}/factory-progress`, { cache: "no-store" })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data: { orders?: FactoryOrderBrief[] } | null) => {
+        if (!cancelled && Array.isArray(data?.orders)) {
+          setFactoryOrders(data.orders);
+        }
+      })
+      .catch(() => {
+        /* guest / offline fallback: keep empty */
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [design.id]);
 
   const effectiveState: ConstructionCommandState = useMemo(() => {
     if (previewState) return previewState;
@@ -138,6 +184,40 @@ export function ConstructionCommandPanel({
     () => evaluateMaterialComparisons(materialItems, gantt),
     [materialItems, gantt],
   );
+
+  // 4-Stage Aggregated Overview (毛坯 / 硬装 / 软装 / 家具入场)
+  const fourStageOverview = useMemo(
+    () => aggregateFourStageOverview(gantt.stages, ledger.categories),
+    [gantt.stages, ledger.categories],
+  );
+
+  // Stage 4 Furniture Procurement Reverse-Schedule Bridge (from timeline.ts)
+  const furnitureTimeline = useMemo(() => {
+    const inferredLead =
+      budgetLeadDays ??
+      Math.max(
+        15,
+        ...(design.placements ?? []).map((p) => findItem(p.itemId)?.leadDays ?? 20),
+      );
+    return buildTimeline(
+      { leadDays: inferredLead, market: design.market },
+      design.moveIn || gantt.endDate,
+    );
+  }, [budgetLeadDays, design.placements, design.market, design.moveIn, gantt.endDate]);
+
+  function handleSelectHousePhaseCard(phase: HouseStage) {
+    const nextFilter: HouseStage | "all" = selectedHousePhase === phase ? "all" : phase;
+    setSelectedHousePhase(nextFilter);
+    // Always sync 3D viewport to the clicked phase so 3D and Construction Panel stay tightly coupled
+    onSelectHouseStage?.(phase);
+    // Keep inspection phase tab aligned when filtered
+    const firstMatchingInspection = inspection.phases.find(
+      (p) => INSPECTION_PHASE_TO_HOUSE_PHASE[p.checklist.phase] === phase,
+    );
+    if (firstMatchingInspection) {
+      setSelectedPhase(firstMatchingInspection.checklist.phase);
+    }
+  }
 
   const [saving, setSaving] = useState(false);
 
@@ -529,6 +609,45 @@ export function ConstructionCommandPanel({
 
   const urgentCount = gantt.urgentReminders.length + comparison.urgentCount;
 
+  const filteredGanttStages = useMemo(
+    () =>
+      selectedHousePhase === "all"
+        ? gantt.stages
+        : gantt.stages.filter((s) => s.housePhase === selectedHousePhase),
+    [gantt.stages, selectedHousePhase],
+  );
+
+  const filteredInspectionPhases = useMemo(
+    () =>
+      selectedHousePhase === "all"
+        ? inspection.phases
+        : inspection.phases.filter(
+            (p) => INSPECTION_PHASE_TO_HOUSE_PHASE[p.checklist.phase] === selectedHousePhase,
+          ),
+    [inspection.phases, selectedHousePhase],
+  );
+
+  const effectiveActivePhase =
+    filteredInspectionPhases.find((p) => p.checklist.phase === selectedPhase) ??
+    filteredInspectionPhases[0] ??
+    activePhase;
+
+  const filteredLedgerCategories = useMemo(
+    () =>
+      selectedHousePhase === "all"
+        ? ledger.categories
+        : ledger.categories.filter(
+            (c) => EXPENSE_CATEGORY_TO_PHASE[c.category] === selectedHousePhase,
+          ),
+    [ledger.categories, selectedHousePhase],
+  );
+
+  const filteredExpenses = useMemo(() => {
+    const all = effectiveState.ledger?.expenses ?? [];
+    if (selectedHousePhase === "all") return all;
+    return all.filter((e) => EXPENSE_CATEGORY_TO_PHASE[e.category] === selectedHousePhase);
+  }, [effectiveState.ledger?.expenses, selectedHousePhase]);
+
   return (
     <div className="wb-drawer-stack cc-root" data-testid="construction-command-panel">
       {/* Compact Read-Only Demo Banner */}
@@ -536,11 +655,73 @@ export function ConstructionCommandPanel({
         <div className="cc-demo-note" data-testid="cc-readonly-banner">
           <span>
             {lang === "en"
-              ? "Previewing interactive construction showcase — click any Gantt stage to sync 3D layers. Sign in to save & upload photos."
-              : "示范屋可完整体验 3D 联动甘特图、验收清单与比价样例；登录后即可保存排期、记账与上传实景留底。"}
+              ? "Previewing interactive construction showcase — click any phase or Gantt stage to sync 3D layers. Sign in to save & upload photos."
+              : "示范屋可完整体验四阶段 3D 联动甘特图、验收清单与比价样例；登录后即可保存排期、记账与上传实景留底。"}
           </span>
         </div>
       )}
+
+      {/* Top 4-Stage Master Overview Strip (1. 毛坯 / 2. 硬装 / 3. 软装 / 4. 家具入场) */}
+      <div className="cc-four-stage-wrap" data-testid="cc-four-stage-overview">
+        <div className="row-between cc-four-stage-head">
+          <strong className="small">
+            {lang === "en" ? "4-Stage Renovation Overview" : "四阶段总览 · 点选联动 3D"}
+          </strong>
+          {selectedHousePhase !== "all" ? (
+            <button
+              type="button"
+              className="cc-phase-reset-btn"
+              data-testid="cc-phase-filter-all"
+              onClick={() => setSelectedHousePhase("all")}
+            >
+              {lang === "en" ? "Show All 4" : "查看全部 4 阶段"}
+            </button>
+          ) : (
+            <span className="muted tiny">
+              {lang === "en" ? "Click to filter & sync 3D" : "点击筛选并切换 3D 视图"}
+            </span>
+          )}
+        </div>
+        <div className="cc-four-stage-grid" role="group" aria-label={lang === "en" ? "Four Renovation Phases" : "四阶段装修总览"}>
+          {fourStageOverview.map((ov) => {
+            const isFiltered = selectedHousePhase === ov.phase;
+            const is3dActive = activeHouseStage === ov.phase;
+            return (
+              <button
+                key={ov.phase}
+                type="button"
+                data-testid={`cc-house-phase-${ov.phase}`}
+                aria-pressed={isFiltered}
+                className={`cc-four-stage-card${isFiltered ? " selected" : ""}${is3dActive ? " synced-3d" : ""}`}
+                style={{ "--phase-accent": ov.meta.accentColor } as React.CSSProperties}
+                onClick={() => handleSelectHousePhaseCard(ov.phase)}
+              >
+                <div className="cc-fs-top">
+                  <span className="cc-fs-title">
+                    <i style={{ background: ov.meta.accentColor }} aria-hidden="true" />
+                    <b>{ov.meta.title[lang]}</b>
+                  </span>
+                  <span className="cc-fs-days">
+                    {ov.totalDays}{lang === "en" ? "d" : "天"}
+                  </span>
+                </div>
+                <div className="cc-fs-budget">
+                  <span className="cc-fs-paid">{fmtMoney(ledger.currency, ov.paidLocal)}</span>
+                  <span className="muted"> / {fmtMoney(ledger.currency, ov.budgetLocal)}</span>
+                </div>
+                <div className="cc-fs-prog-row">
+                  <div className="cc-fs-bar" aria-hidden="true">
+                    <i style={{ width: `${ov.progressPct}%`, background: ov.meta.accentColor }} />
+                  </div>
+                  <span className="cc-fs-pct">
+                    {ov.completedStageCount}/{ov.stageCount}
+                  </span>
+                </div>
+              </button>
+            );
+          })}
+        </div>
+      </div>
 
       {/* 4 Compact Tabs */}
       <SegmentedTabs
@@ -563,7 +744,7 @@ export function ConstructionCommandPanel({
           <div className="dark-card cc-hero-card">
             <div className="row-between">
               <span className="on-dark-muted small">
-                {lang === "en" ? "Hard-Decor Schedule · 10 Stages" : "硬装全流程排期 · 10 大关键工序"}
+                {lang === "en" ? "Full 4-Stage Schedule · 12 Milestones" : "四阶段全链路排期 · 12 道关键工序"}
               </span>
               <span className="cc-pill-light">
                 {gantt.completedCount}/{gantt.stages.filter((s) => !s.skipped).length} · {gantt.progressPct}%
@@ -635,13 +816,18 @@ export function ConstructionCommandPanel({
 
           <div className="soft-card cc-gantt-list">
             <div className="row-between" style={{ marginBottom: 6 }}>
-              <strong className="small">{lang === "en" ? "Click any stage to sync 3D view" : "点击任意工序立即联动 3D 视口"}</strong>
+              <strong className="small">
+                {selectedHousePhase === "all"
+                  ? (lang === "en" ? "Click any stage to sync 3D view" : "点击任意工序立即联动 3D 阶段视口")
+                  : `${getRenovationPhaseMeta(selectedHousePhase).title[lang]} · ${filteredGanttStages.length} ${lang === "en" ? "stages" : "道工序"}`}
+              </strong>
               <span className="muted tiny">{lang === "en" ? "Timeline Bar" : "甘特进度条"}</span>
             </div>
-            {gantt.stages.map((st) => {
+            {filteredGanttStages.map((st) => {
               const leftPct = gantt.totalDays > 0 ? (st.startDayOffset / gantt.totalDays) * 100 : 0;
               const widthPct = gantt.totalDays > 0 ? Math.max(4, (st.durationDays / gantt.totalDays) * 100) : 10;
               const isLinked = activeStageId === st.id;
+              const phaseMeta = getRenovationPhaseMeta(st.housePhase);
               return (
                 <div
                   key={st.id}
@@ -653,7 +839,15 @@ export function ConstructionCommandPanel({
                 >
                   <div className="cc-stage-head">
                     <div className="cc-stage-title">
-                      <b>{st.name[lang]}</b>
+                      <div className="cc-stage-title-row">
+                        <span
+                          className="cc-stage-phase-tag"
+                          style={{ background: phaseMeta.badgeBg, color: phaseMeta.accentColor }}
+                        >
+                          {phaseMeta.shortTitle[lang]}
+                        </span>
+                        <b>{st.name[lang]}</b>
+                      </div>
                       <span className="muted tiny">
                         {st.skipped
                           ? (lang === "en" ? "Skipped" : "本案不含")
@@ -737,16 +931,72 @@ export function ConstructionCommandPanel({
               );
             })}
           </div>
+
+          {/* Stage 4 Supply-Chain & Factory Fulfillment Bridge (eliminates split between site Gantt & furniture procurement) */}
+          {(selectedHousePhase === "all" || selectedHousePhase === "furnish") && (
+            <div className="soft-card cc-supply-bridge" data-testid="cc-furnish-supply-bridge">
+              <div className="row-between" style={{ marginBottom: 6 }}>
+                <strong className="small">
+                  🚚 {lang === "en" ? "Stage 4 · Furniture Procurement & Factory Sync" : "4. 家具入场 · 采购倒排与佛山产线联动"}
+                </strong>
+                <span className={`cc-tl-badge ${furnitureTimeline.status}`}>
+                  {furnitureTimeline.status === "ok"
+                    ? (lang === "en" ? "On Track" : "排期充裕")
+                    : furnitureTimeline.status === "tight"
+                      ? (lang === "en" ? "Tight" : "节点偏紧")
+                      : (lang === "en" ? "Urgent" : "需加急")}
+                </span>
+              </div>
+              <p className="muted tiny" style={{ margin: "0 0 8px", lineHeight: 1.45 }}>
+                {timelineSummary(furnitureTimeline, lang, design.market)}
+              </p>
+              <div className="cc-supply-milestones">
+                <div>
+                  <span className="muted tiny">{lang === "en" ? "Latest RFQ" : "最晚询价复尺"}</span>
+                  <b>{furnitureTimeline.latestRfq}</b>
+                </div>
+                <div>
+                  <span className="muted tiny">{lang === "en" ? "Deposit & Produce" : "定金排产日"}</span>
+                  <b>{furnitureTimeline.latestOrder}</b>
+                </div>
+                <div>
+                  <span className="muted tiny">{lang === "en" ? "Target Move-In" : "目标入住日"}</span>
+                  <b>{furnitureTimeline.moveIn}</b>
+                </div>
+              </div>
+              {factoryOrders.length > 0 ? (
+                <div className="cc-factory-sync-list">
+                  {factoryOrders.slice(0, 3).map((ord) => (
+                    <div key={ord.orderId} className="cc-factory-sync-row">
+                      <span>
+                        <b>{ord.factoryName}</b> · {ord.itemCount}{lang === "en" ? " pcs" : "件"}
+                      </span>
+                      <span className="cc-factory-sync-stage">
+                        {ord.stageLabel} ({ord.stageIndex + 1}/{ord.totalStages})
+                        {ord.etaDays != null ? ` · ETA ${ord.etaDays}d` : ""}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              ) : (
+                <div className="muted tiny" style={{ marginTop: 6 }}>
+                  {lang === "en"
+                    ? `${design.placements.length} catalog item(s) planned · Send RFQs from the Order drawer to sync live Foshan factory stages here.`
+                    : `当前已配 ${design.placements.length} 件家具/软装 · 在「落单」抽屉向佛山工厂发单后，此处自动实时同步 6 道车间排产进度。`}
+                </div>
+              )}
+            </div>
+          )}
         </div>
       )}
 
-      {/* ==================== TAB 2: 7-PHASE SITE INSPECTION & PHOTOS ==================== */}
+      {/* ==================== TAB 2: 9-PHASE SITE INSPECTION & PHOTOS ==================== */}
       {subTab === "inspection" && (
         <div className="wb-drawer-section" data-testid="cc-tab-inspection">
           <div className="dark-card cc-hero-card">
             <div className="row-between">
               <span className="on-dark-muted small">
-                {lang === "en" ? "7-Phase Site Acceptance & Archive" : "7 阶段硬装现场验收与留底"}
+                {lang === "en" ? "9-Phase Site, Soft-Decor & Delivery QC" : "9 阶段全链路验收（含软装与家具拆箱）"}
               </span>
               <span className="cc-pill-light">
                 {inspection.passedCount}/{inspection.totalItems} · {inspection.overallPct}%
@@ -772,10 +1022,11 @@ export function ConstructionCommandPanel({
             </div>
           </div>
 
-          {/* 7-Phase Selector Pills */}
+          {/* 9-Phase Selector Pills (filtered when a top-level house phase is selected) */}
           <div className="cc-phase-pills" role="tablist">
-            {inspection.phases.map((p, idx) => {
-              const active = p.checklist.phase === activePhase?.checklist.phase;
+            {filteredInspectionPhases.map((p) => {
+              const globalIdx = inspection.phases.findIndex((x) => x.checklist.phase === p.checklist.phase);
+              const active = p.checklist.phase === effectiveActivePhase?.checklist.phase;
               return (
                 <button
                   key={p.checklist.phase}
@@ -786,7 +1037,7 @@ export function ConstructionCommandPanel({
                   className={`cc-phase-pill${active ? " active" : ""}${p.needsFixCount > 0 ? " has-fix" : ""}`}
                   onClick={() => setSelectedPhase(p.checklist.phase)}
                 >
-                  <span>P{idx + 1}</span>
+                  <span>P{globalIdx + 1}</span>
                   <em>
                     {p.passedCount}/{p.totalItems - p.naCount}
                   </em>
@@ -795,33 +1046,33 @@ export function ConstructionCommandPanel({
             })}
           </div>
 
-          {activePhase && (
+          {effectiveActivePhase && (
             <div className="soft-card cc-phase-card" data-testid="cc-active-phase-card">
               <div className="row-between" style={{ gap: 8 }}>
                 <div>
-                  <strong className="small">{activePhase.checklist.title[lang]}</strong>
+                  <strong className="small">{effectiveActivePhase.checklist.title[lang]}</strong>
                   <div className="muted tiny">
-                    {activePhase.passedCount}/{activePhase.totalItems - activePhase.naCount} ({activePhase.pct}%)
-                    {activePhase.needsFixCount > 0 && (
-                      <span className="cc-text-risk"> · {activePhase.needsFixCount} {lang === "en" ? "fix" : "项待整改"}</span>
+                    {effectiveActivePhase.passedCount}/{effectiveActivePhase.totalItems - effectiveActivePhase.naCount} ({effectiveActivePhase.pct}%)
+                    {effectiveActivePhase.needsFixCount > 0 && (
+                      <span className="cc-text-risk"> · {effectiveActivePhase.needsFixCount} {lang === "en" ? "fix" : "项待整改"}</span>
                     )}
                   </div>
                 </div>
                 <button
                   type="button"
                   className="cc-3d-link-btn"
-                  onClick={() => onFocus3DStage(activePhase.view3d)}
+                  onClick={() => onFocus3DStage(effectiveActivePhase.view3d)}
                 >
                   🎯 3D
                 </button>
               </div>
 
               <div className="cc-progress-track light">
-                <i style={{ width: `${activePhase.pct}%` }} />
+                <i style={{ width: `${effectiveActivePhase.pct}%` }} />
               </div>
 
               <div className="cc-check-list">
-                {activePhase.checklist.items.map((item) => {
+                {effectiveActivePhase.checklist.items.map((item) => {
                   const rec = effectiveState.inspections?.checks?.[item.id];
                   const st: InspectionCheckStatus = rec?.status ?? "pending";
                   return (
@@ -867,7 +1118,7 @@ export function ConstructionCommandPanel({
               <div className="cc-photo-section" data-testid="cc-photo-archive">
                 <div className="row-between" style={{ marginBottom: 6 }}>
                   <strong className="small">
-                    📷 {lang === "en" ? "Concealed-Work Photo Archive" : "隐蔽工程实景拍照留底"} ({activePhase.photos.length})
+                    📷 {lang === "en" ? "Concealed-Work Photo Archive" : "现场实景拍照留底"} ({effectiveActivePhase.photos.length})
                   </strong>
                 </div>
                 <div className="cc-photo-upload-row">
@@ -903,7 +1154,7 @@ export function ConstructionCommandPanel({
                   </button>
                 </div>
 
-                {activePhase.photos.length === 0 ? (
+                {effectiveActivePhase.photos.length === 0 ? (
                   <p className="muted tiny" style={{ margin: "6px 0 0" }}>
                     {lang === "en"
                       ? "No photos in this phase yet. Supports JPG/PNG/WebP with auto-compression."
@@ -911,7 +1162,7 @@ export function ConstructionCommandPanel({
                   </p>
                 ) : (
                   <div className="cc-photo-grid">
-                    {activePhase.photos.map((ph) => {
+                    {effectiveActivePhase.photos.map((ph) => {
                       const src = ph.demoPreviewSvg ?? sitePhotoUrl(design.id, ph.id);
                       return (
                         <div key={ph.id} className="cc-photo-card">
@@ -967,7 +1218,7 @@ export function ConstructionCommandPanel({
           <div className="dark-card cc-kpi-card">
             <div className="row-between" style={{ marginBottom: 8 }}>
               <span className="on-dark-muted small">
-                {lang === "en" ? "Whole-Home Landing Ledger (12 Buckets)" : "全屋真实落地总账（含封窗/拆改/辅材/家电）"}
+                {lang === "en" ? "Whole-Home Landing Ledger (13 Buckets)" : "全屋真实落地总账（含软装/封窗/拆改/家电）"}
               </span>
               <span className="cc-pill-light">{ledger.paidPct}% {lang === "en" ? "paid" : "已付"}</span>
             </div>
@@ -1018,16 +1269,20 @@ export function ConstructionCommandPanel({
             </div>
           )}
 
-          {/* 12-Category Whole-Home Budget vs Paid Table */}
+          {/* 13-Category Whole-Home Budget vs Paid Table (filtered by active house phase when selected) */}
           <details className="soft-card cc-details" open>
             <summary className="small">
-              <strong>{lang === "en" ? "12-Category Full Budget Breakdown" : "全屋 12 大项预算 vs 实付明细"}</strong>
+              <strong>
+                {selectedHousePhase === "all"
+                  ? (lang === "en" ? "13-Category Full Budget Breakdown" : "全屋 13 大项预算 vs 实付明细")
+                  : `${getRenovationPhaseMeta(selectedHousePhase).title[lang]} · ${lang === "en" ? "Budget Breakdown" : "预算与实付明细"}`}
+              </strong>
               <span className="muted tiny">
-                {lang === "en" ? "Incl. Openings/Demo/Calc/Appliances" : "已补齐封窗/拆改/算量/洁具家电"}
+                {lang === "en" ? "Incl. Soft Decor / Openings / Demo / Appliances" : "已补齐软装/封窗/拆改/洁具家电"}
               </span>
             </summary>
             <div className="cc-cat-list">
-              {ledger.categories.map((c) => {
+              {filteredLedgerCategories.map((c) => {
                 const pct = c.budgetLocal > 0 ? Math.min(100, Math.round((c.paidLocal / c.budgetLocal) * 100)) : 0;
                 return (
                   <div key={c.category} className={`cc-cat-row${c.overBudget ? " over" : ""}`}>
@@ -1103,9 +1358,9 @@ export function ConstructionCommandPanel({
               + {lang === "en" ? "Add Expense Entry" : "记入装修实支账本"}
             </button>
 
-            {(effectiveState.ledger?.expenses ?? []).length > 0 && (
+            {filteredExpenses.length > 0 && (
               <div className="cc-exp-list">
-                {(effectiveState.ledger?.expenses ?? []).slice(0, 12).map((e) => (
+                {filteredExpenses.slice(0, 12).map((e) => (
                   <div key={e.id} className="cc-exp-row">
                     <div>
                       <div className="cc-exp-top">

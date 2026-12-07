@@ -8,6 +8,11 @@ import {
   type RenoPhase,
 } from "./checklists";
 import { tr } from "./electric/labels";
+import {
+  STAGE_TO_3D_VIEW_LINK,
+  STAGE_TO_HOUSE_PHASE,
+  type HouseStage,
+} from "./renovationStages";
 import { validDate } from "./timeline";
 import type { Design, Floorplan, I18n, Lang } from "./types";
 import {
@@ -94,6 +99,7 @@ export type StageProcurementReminder = {
 export type ComputedGanttStage = {
   id: ConstructionStageId;
   order: number;
+  housePhase: HouseStage;
   name: I18n;
   shortName: I18n;
   summary: I18n;
@@ -167,6 +173,7 @@ export const STAGE_TEMPLATES: readonly StageTemplate[] = [
     linkedInspectionPhase: "demolition",
     view3d: {
       kind: "overview",
+      houseStage: "bare",
       label: tr("Whole-Home Site Protection View", "全屋开工保护视角", "全屋開工保護視角", "全室養生ビュー"),
       xray: false,
       cutaway: true,
@@ -205,6 +212,7 @@ export const STAGE_TEMPLATES: readonly StageTemplate[] = [
     linkedInspectionPhase: "demolition",
     view3d: {
       kind: "renovation",
+      houseStage: "bare",
       label: tr("3D Red/Blue Demolition & Masonry Layer", "3D 红蓝拆改砌墙图层", "3D 紅藍拆改砌牆圖層", "3D 解体・新設壁レイヤー"),
       xray: false,
       cutaway: true,
@@ -243,6 +251,7 @@ export const STAGE_TEMPLATES: readonly StageTemplate[] = [
     ),
     view3d: {
       kind: "openings",
+      houseStage: "hard",
       label: tr("3D Balcony & Window Openings Focus", "3D 封窗门窗洞口聚焦", "3D 封窗門窗洞口聚焦", "3D サッシ・開口部フォーカス"),
       xray: false,
       cutaway: false,
@@ -282,6 +291,7 @@ export const STAGE_TEMPLATES: readonly StageTemplate[] = [
     linkedInspectionPhase: "mep_rough_in",
     view3d: {
       kind: "mep_xray",
+      houseStage: "bare",
       label: tr("3D X-Ray MEP Conduit & Piping Layer", "3D 水电透视图层", "3D 水電透視圖層", "3D 設備配管透視レイヤー"),
       xray: true,
       cutaway: false,
@@ -321,6 +331,7 @@ export const STAGE_TEMPLATES: readonly StageTemplate[] = [
     linkedInspectionPhase: "waterproofing",
     view3d: {
       kind: "waterproof_heating",
+      houseStage: "bare",
       label: tr("3D Wet-Zone Plumbing & Heating X-Ray", "3D 涉水与地暖透视聚焦", "3D 涉水與地暖透視聚焦", "3D 水回り・床暖房透視"),
       xray: true,
       cutaway: false,
@@ -361,6 +372,7 @@ export const STAGE_TEMPLATES: readonly StageTemplate[] = [
     linkedInspectionPhase: "tiling",
     view3d: {
       kind: "tiling",
+      houseStage: "hard",
       label: tr("3D Tiling Layout & Wet-Zone Highlight", "3D 瓦工铺贴效果高亮", "3D 瓦工鋪貼效果高亮", "3D タイル仕上げハイライト"),
       xray: false,
       cutaway: false,
@@ -400,6 +412,7 @@ export const STAGE_TEMPLATES: readonly StageTemplate[] = [
     linkedInspectionPhase: "carpentry",
     view3d: {
       kind: "ceiling",
+      houseStage: "hard",
       label: tr("3D Ceiling Framing & Feature Wall View", "3D 木工吊顶与造型视角", "3D 木工假天花與造型視角", "3D 天井・造作壁ビュー"),
       xray: false,
       cutaway: false,
@@ -439,6 +452,7 @@ export const STAGE_TEMPLATES: readonly StageTemplate[] = [
     linkedInspectionPhase: "painting",
     view3d: {
       kind: "walls_finish",
+      houseStage: "hard",
       label: tr("3D Wall Finishes & Grazing-Light View", "3D 墙面饰面与漆面视角", "3D 牆面飾面與漆面視角", "3D 壁仕上げビュー"),
       xray: false,
       cutaway: false,
@@ -478,6 +492,7 @@ export const STAGE_TEMPLATES: readonly StageTemplate[] = [
     linkedInspectionPhase: "carpentry",
     view3d: {
       kind: "cabinets",
+      houseStage: "hard",
       label: tr("3D Custom Cabinets & Fixtures Showcase", "3D 全屋定制柜与安装高亮", "3D 全屋定制櫃與安裝高亮", "3D 造作収納ハイライト"),
       xray: false,
       cutaway: false,
@@ -517,12 +532,79 @@ export const STAGE_TEMPLATES: readonly StageTemplate[] = [
     linkedInspectionPhase: "handover",
     view3d: {
       kind: "handover",
-      label: tr("3D Final Handover Whole-Home Tour", "3D 竣工整屋验收全景", "3D 竣工整屋驗收全景", "3D 竣工全体ビュー"),
+      houseStage: "hard",
+      label: tr("3D Hard-Finish Handover Overview", "3D 硬装竣工全景验收", "3D 硬裝竣工全景驗收", "3D 内装竣工全体ビュー"),
       xray: false,
       cutaway: false,
       accentColor: "#059669",
     },
     estimateDays: () => 18,
+    reminders: [],
+  },
+  {
+    id: "soft_decor_install",
+    name: tr(
+      "11. Soft Decor, Curtains, Rugs & Accent Lighting",
+      "11. 软装布艺与灯饰进场",
+      "11. 軟裝布藝與燈飾進場",
+      "11. ソフト装飾・カーテン・照明搬入",
+    ),
+    shortName: tr("Soft Decor", "软装进场", "軟裝進場", "ソフト装飾"),
+    summary: tr(
+      "Install curtain tracks/drapery, framed wall art, rugs, indoor plants, floor/table lamps & mirrors.",
+      "安装窗帘轨道布艺、墙面挂画、地毯绿植、装饰落地灯与穿衣镜，核对夜间色温与软装配色。",
+      "安裝窗簾路軌布藝、牆面掛畫、地氈綠植、裝飾燈與穿衣鏡，核對夜間色溫配色。",
+      "カーテン・アート・ラグ・観葉植物・フロアランプ・姿見を設置し色味と調光を確認。",
+    ),
+    linkedInspectionPhase: "soft_decor",
+    view3d: {
+      kind: "soft_decor",
+      houseStage: "soft",
+      label: tr("3D Soft Decor & Drapery Stage", "3D 软装布艺与挂画阶段", "3D 軟裝布藝與掛畫階段", "3D ソフト装飾ステージ"),
+      xray: false,
+      cutaway: false,
+      accentColor: "#7C3AED",
+    },
+    estimateDays: () => 5,
+    reminders: [
+      {
+        id: "rem_soft_curtains_order",
+        leadDays: 10,
+        linkedCategory: "soft_decor",
+        text: tr(
+          "Measure window pelmets & order custom curtains/rugs 10 days before soft-decor install.",
+          "软装进场前 10 天完成窗帘复尺下单与地毯/挂画备货",
+          "軟裝進場前 10 天完成窗簾複尺下單與地氈掛畫備貨",
+          "ソフト装飾の10日前までにカーテン採寸発注・ラグ手配を完了",
+        ),
+      },
+    ],
+  },
+  {
+    id: "furniture_move_in",
+    name: tr(
+      "12. Loose Furniture Delivery, Assembly & Final Sign-Off",
+      "12. 成品家具送装入场与验收",
+      "12. 成品傢俬送裝入場與驗收",
+      "12. 家具搬入・組立・最終検収",
+    ),
+    shortName: tr("Furnishing", "家具入场", "傢俬入場", "家具搬入"),
+    summary: tr(
+      "Factory-direct furniture delivery, uncut unboxing video, hardware/level check, 220V/3C live test & move-in.",
+      "对接佛山工厂/专线物流送装入户、拆箱验货与调平、带电通电测试、清理包材后达标入住。",
+      "對接工廠專線送裝入戶、拆箱驗貨調平、通電測試與清運包材，達標入伙。",
+      "工場直採家具の搬入・開梱動画記録・水平調整・通電テスト・梱包撤去後に入居。",
+    ),
+    linkedInspectionPhase: "furnishing",
+    view3d: {
+      kind: "furnish",
+      houseStage: "furnish",
+      label: tr("3D Full Move-In Furnished View", "3D 家具入场完整精装全景", "3D 傢俬入場完整精裝全景", "3D 家具搬入・完成ビュー"),
+      xray: false,
+      cutaway: false,
+      accentColor: "#059669",
+    },
+    estimateDays: () => 5,
     reminders: [],
   },
 ];
@@ -618,6 +700,7 @@ export function buildConstructionGantt(
     stages.push({
       id: tpl.id,
       order: i + 1,
+      housePhase: STAGE_TO_HOUSE_PHASE[tpl.id],
       name: tpl.name,
       shortName: tpl.shortName,
       summary: tpl.summary,
@@ -631,7 +714,11 @@ export function buildConstructionGantt(
       status,
       note: override?.note,
       linkedInspectionPhase: tpl.linkedInspectionPhase,
-      view3d: { ...tpl.view3d, stageId: tpl.id },
+      view3d: {
+        ...tpl.view3d,
+        houseStage: tpl.view3d.houseStage ?? STAGE_TO_3D_VIEW_LINK[tpl.id].houseStage,
+        stageId: tpl.id,
+      },
       reminders,
     });
 
@@ -694,12 +781,18 @@ const PHASE_TO_STAGE: Record<RenoPhase, ConstructionStageId> = {
   carpentry: "carpentry_cabinet_measure",
   painting: "painting_putty",
   handover: "cleaning_handover",
+  soft_decor: "soft_decor_install",
+  furnishing: "furniture_move_in",
 };
 
 export function stage3dLinkForPhase(phase: RenoPhase): Stage3DLinkAction {
   const stageId = PHASE_TO_STAGE[phase];
   const tpl = STAGE_TEMPLATES.find((t) => t.id === stageId) ?? STAGE_TEMPLATES[0];
-  return { ...tpl.view3d, stageId: tpl.id };
+  return {
+    ...tpl.view3d,
+    houseStage: tpl.view3d.houseStage ?? STAGE_TO_3D_VIEW_LINK[tpl.id].houseStage,
+    stageId: tpl.id,
+  };
 }
 
 export function buildSiteInspectionSummary(
@@ -1163,6 +1256,8 @@ export function buildDemoConstructionState(
         painting_putty: { status: "not_started", durationDays: 12 },
         install_grout: { status: "not_started", durationDays: 12 },
         cleaning_handover: { status: "not_started", durationDays: 18 },
+        soft_decor_install: { status: "not_started", durationDays: 5 },
+        furniture_move_in: { status: "not_started", durationDays: 5 },
       },
     },
     inspections: {

@@ -61,6 +61,13 @@ import {
 import type { LiveCameraPose } from "./Scene3D"; // Item #170
 import type { LevelsSettings, LevelViewMode } from "@/lib/home/levels/types"; // Stage 8 + Villa B-1
 import type { ConstructionCommandState, Stage3DLinkAction } from "@/lib/home/constructionTypes";
+import {
+  getRenovationPhaseMeta,
+  isPlacementVisibleInStage,
+  RENOVATION_PHASES,
+  STAGE_TO_3D_VIEW_LINK,
+  type HouseStage,
+} from "@/lib/home/renovationStages";
 import type { ConstructionTab } from "./ConstructionCommandPanel";
 import {
   filterCabinetsForLevel,
@@ -1477,6 +1484,7 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
     setTab(next);
     setVisitedTabs((prev) => (prev.has(next) ? prev : new Set(prev).add(next)));
   }, []);
+  const [houseStage, setHouseStage] = useState<HouseStage>("furnish");
   const [xray, setXray] = useState(false);
   const [mepRawXray, setMepRawXray] = useState(true);
   const [mepFloorHeatOverlay, setMepFloorHeatOverlay] = useState(false);
@@ -2407,17 +2415,35 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
     [focusCamera, focusRoomCamera, lang],
   );
 
-  // 装修落地指挥台：3D 强联动状态与工序视口回调（点击甘特图阶段/验收阶段自动切换 3D 透视/剖视/柜门/镜头聚焦）
+  // 装修落地指挥台：3D 强联动状态与工序视口回调（点击甘特图阶段/验收阶段自动切换 4 阶段图层/透视/剖视/柜门/镜头聚焦）
   const [activeConstruction3D, setActiveConstruction3D] = useState<Stage3DLinkAction | null>(null);
   const [constructionInitialTab, setConstructionInitialTab] = useState<ConstructionTab>("gantt");
+  const handleSelectHouseStageFromPanel = useCallback(
+    (stage: HouseStage) => {
+      setHouseStage(stage);
+      if (viewport !== "design" && viewport !== "plan") {
+        setViewport("design");
+      }
+      if (stage !== "bare") {
+        setXray(false);
+      }
+    },
+    [viewport],
+  );
   const handleConstruction3DLink = useCallback(
     (action: Stage3DLinkAction) => {
       setActiveConstruction3D(action);
       if (viewport !== "design" && viewport !== "plan") {
         setViewport("design");
       }
+      const linkedStage = action.houseStage ?? STAGE_TO_3D_VIEW_LINK[action.stageId]?.houseStage;
+      if (linkedStage) {
+        setHouseStage(linkedStage);
+      }
       if (action.xray !== undefined) {
         setXray(action.xray);
+      } else if (linkedStage && linkedStage !== "bare") {
+        setXray(false);
       }
       if (action.mepSystems) {
         setMepVisibleSystems({
@@ -4075,6 +4101,9 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
 
   async function applyFix(uid: string, toItemId: string) {
     if (!st || locked) return;
+    if (houseStage !== "furnish") {
+      setHouseStage("furnish");
+    }
     const ok = await patch({ applyFix: { uid, toItemId } });
     if (ok) flashKanshan(t("kanshanFixed"), "ok");
   }
@@ -4708,7 +4737,31 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
   const handleSendText = useCallback((msg: string) => { void sendRef.current(msg); }, []);
   const handleStopChat = useCallback(() => { chatAbort.current?.abort(); }, []);
   const handleOpenImport = useCallback(() => { setImportOpen(true); }, []);
-  const handleSceneMove = useCallback((uid: string, x: number, z: number) => { void moveItemRef.current(uid, x, z); }, []);
+  const ensureStageVisibleForFurniture = useCallback(
+    (category?: string) => {
+      if (houseStage === "furnish") return;
+      if (category && isPlacementVisibleInStage(category, houseStage)) return;
+      setHouseStage("furnish");
+      flashKanshan(
+        lang === "en"
+          ? "Switched to 4. Furnishing view so loose furniture is visible."
+          : lang === "ja"
+            ? "家具を表示するため「4. 家具搬入」ビューに切り替えました。"
+            : lang === "zh-Hant"
+              ? "已自動切換至「4. 傢俬入場」視圖以顯示傢俬。"
+              : "已自动切换至「4. 家具入场」视图以显示家具。",
+        "ok",
+      );
+    },
+    [houseStage, lang, flashKanshan],
+  );
+  const handleSceneMove = useCallback(
+    (uid: string, x: number, z: number) => {
+      ensureStageVisibleForFurniture();
+      void moveItemRef.current(uid, x, z);
+    },
+    [ensureStageVisibleForFurniture],
+  );
   const handleSceneMoveBlocked = useCallback((reason: string) => {
     const msg = localizeStudioApiError(reason, lang);
     setError(msg);
@@ -4956,6 +5009,7 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
                     return;
                   }
                   if (locked) return;
+                  ensureStageVisibleForFurniture(it.category);
                   if (viewport === "design" || viewport === "plan") {
                     setSizerUid(p.uid);
                     setSizerOverride(null);
@@ -5616,7 +5670,10 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
           isDemoReadOnly={isDemoReadOnly}
           isGuest={isGuest}
           activeStageId={activeConstruction3D?.stageId ?? null}
+          activeHouseStage={houseStage}
+          budgetLeadDays={b.leadDays}
           initialTab={constructionInitialTab}
+          onSelectHouseStage={handleSelectHouseStageFromPanel}
           onFocus3DStage={handleConstruction3DLink}
           onSaveConstruction={(construction) => patch({ construction })}
           onPhotoStateUpdated={(updatedDesign) => {
@@ -5694,7 +5751,10 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
                       ...(nextDesign.lighting ? { lighting: nextDesign.lighting } : {}),
                       ...(nextDesign.themeMeta ? { themeMeta: nextDesign.themeMeta } : {}),
                     });
-                    if (ok) flashKanshan(summaryText, "ok");
+                    if (ok) {
+                      if (houseStage !== "furnish") setHouseStage("furnish");
+                      flashKanshan(summaryText, "ok");
+                    }
                     return ok;
                   }}
                 />
@@ -6957,6 +7017,32 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
               </nav>
             )}
 
+            {/* Lightweight 4-Stage Renovation Indicator Banner when layers are filtered (bare / hard / soft) */}
+            {!demo.active && houseStage !== "furnish" && (viewport === "design" || viewport === "plan") && readyPlan && (() => {
+              const meta = getRenovationPhaseMeta(houseStage);
+              return (
+                <div
+                  className={`house-stage-banner${effectiveXray ? " under-xray" : ""}`}
+                  data-testid="house-stage-banner"
+                  role="status"
+                >
+                  <span className="house-stage-banner-dot" style={{ background: meta.accentColor }} aria-hidden="true" />
+                  <span className="house-stage-banner-text">
+                    <b>{lang === "en" ? `Stage: ${meta.title.en}` : `当前阶段：${meta.title[lang]}`}</b>
+                    <span>（{meta.hiddenHint[lang]}）</span>
+                  </span>
+                  <button
+                    type="button"
+                    className="house-stage-restore-btn"
+                    data-testid="house-stage-restore-furnish"
+                    onClick={() => setHouseStage("furnish")}
+                  >
+                    {lang === "en" ? "Back to Full Furnished" : lang === "ja" ? "完成ビューへ戻る" : lang === "zh-Hant" ? "切回完整精裝" : "切回完整精装"}
+                  </button>
+                </div>
+              );
+            })()}
+
             {/* Interactive GB Template-Site 3D X-Ray Control Bar + Craft Switcher */}
             {(viewport === "design" || viewport === "plan") && readyPlan && effectiveXray && (
               <div className="xray-hud-stack">
@@ -7554,6 +7640,7 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
                     onMoveBlocked={(viewport === "design" || viewport === "plan") && !locked ? handleSceneMoveBlocked : undefined}
                     units={units}
                     focusRooms={scoped}
+                    houseStage={demo.active ? "furnish" : houseStage}
                     xray={effectiveXray && (viewport === "design" || viewport === "plan")}
                     mepRawXray={mepRawXray}
                     mepPowerStyle={mepPowerStyle}
@@ -8073,7 +8160,43 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
                 )}
 
                 {(viewport === "design" || viewport === "plan") && readyPlan && (
-                  <div className={`stage-badge wb-canvas-controls${demoHighlight === "controls-mep-cutaway" ? " demo-spotlight" : ""}`} role="toolbar" aria-label={t("plan")}>
+                  <div className="wb-canvas-bottom-right">
+                    {!demo.active && (
+                      <div
+                        className="house-stage-bar"
+                        role="tablist"
+                        aria-label={lang === "en" ? "4-Stage Renovation View" : "装修四阶段 3D 视图切换"}
+                        data-testid="house-stage-switcher"
+                      >
+                        {RENOVATION_PHASES.map((ph) => {
+                          const active = houseStage === ph.id;
+                          return (
+                            <button
+                              key={ph.id}
+                              type="button"
+                              role="tab"
+                              aria-selected={active}
+                              data-testid={`house-stage-btn-${ph.id}`}
+                              data-stage={ph.id}
+                              className={`house-stage-pill${active ? " active" : ""}`}
+                              style={active ? ({ "--stage-accent": ph.accentColor } as React.CSSProperties) : undefined}
+                              title={ph.description[lang]}
+                              onClick={() => setHouseStage(ph.id)}
+                            >
+                              <span
+                                className="house-stage-step-dot"
+                                style={{ background: active ? "#ffffff" : ph.accentColor }}
+                                aria-hidden="true"
+                              >
+                                {ph.order}
+                              </span>
+                              <span className="house-stage-label">{ph.shortTitle[lang]}</span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    )}
+                    <div className={`stage-badge wb-canvas-controls${demoHighlight === "controls-mep-cutaway" ? " demo-spotlight" : ""}`} role="toolbar" aria-label={t("plan")}>
                     <button
                       type="button"
                       className={`xray-btn${xray ? " on" : ""}`}
@@ -8289,6 +8412,7 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
                     <button type="button" className="xray-btn" onClick={toggleFullscreen} title={t("fullscreen")} aria-label={t("fullscreen")}>
                       <Icon name="fullscreen" size={13} />
                     </button>
+                  </div>
                   </div>
                 )}
               </div>
