@@ -1,7 +1,8 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import { Brand, Icon, LangSwitch, useLang } from "./ui";
+import { GITHUB_REPO_URL, OSS_COPY } from "@/lib/openSource";
+import { Brand, GitHubIcon, Icon, LangSwitch, useLang } from "./ui";
 import { AccountMenu } from "@/components/auth/AccountMenu";
 import {
   filterHelpFeatures,
@@ -364,7 +365,20 @@ export default function HelpPage() {
           <span>
             <b>{t("title")}</b> · {t("tagline")}
           </span>
-          <span className="muted">{t("demoData")}</span>
+          <div className="kh-footer-links">
+            <a
+              href={GITHUB_REPO_URL}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="kh-footer-oss-inline"
+              data-testid="help-footer-github-oss-link"
+              title={OSS_COPY[lang].heroBadgeTitle}
+            >
+              <GitHubIcon size={14} />
+              <span>{OSS_COPY[lang].compactLinkText}</span>
+            </a>
+            <span className="muted">{t("demoData")}</span>
+          </div>
         </div>
       </footer>
     </div>

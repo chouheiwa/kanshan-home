@@ -16,7 +16,8 @@ import { HeroSpatialCanvas } from "./HeroSpatialCanvas";
 import { HeroBentoShowcase } from "./HeroBentoShowcase";
 import { ZhihuInsightsCard } from "./ZhihuInsightsCard";
 import { useScrollReveal } from "./useScrollReveal";
-import { Brand, Icon, LangSwitch, PlanOutlineSvg, ago, checkLabel, count, displayHomeName, money, useLang, type IconName, type Translate } from "./ui";
+import { GITHUB_REPO_URL, OSS_COPY } from "@/lib/openSource";
+import { Brand, GitHubIcon, Icon, LangSwitch, PlanOutlineSvg, ago, checkLabel, count, displayHomeName, money, useLang, type IconName, type Translate } from "./ui";
 
 const HACKATHON_S3_PLAZA_URL =
   process.env.NEXT_PUBLIC_S3_PLAZA_URL ||
@@ -1229,6 +1230,7 @@ export default function HomesPage({ heroKpis }: { heroKpis?: HeroKpiStats } = {}
   );
 
   const cinemaCopy = HERO_CINEMA_COPY[lang];
+  const ossCopy = OSS_COPY[lang];
   const quickHookCopy = HERO_QUICK_HOOK_COPY[lang];
   const stageCopy = HERO_STAGE_COPY[lang];
   const stageSpeeches = HERO_STAGE_SPEECHES[lang];
@@ -1278,6 +1280,18 @@ export default function HomesPage({ heroKpis }: { heroKpis?: HeroKpiStats } = {}
           </div>
 
           <div className="kh-nav-right">
+            <a
+              className="kh-nav-oss-pill"
+              href={GITHUB_REPO_URL}
+              target="_blank"
+              rel="noopener noreferrer"
+              data-testid="nav-github-oss-link"
+              title={ossCopy.navTitle}
+              aria-label={ossCopy.navTitle}
+            >
+              <GitHubIcon size={14} className="kh-nav-oss-icon" />
+              <span className="kh-nav-oss-label">{ossCopy.navLabel}</span>
+            </a>
             <LangSwitch lang={lang} onChange={setLang} />
             <AccountMenu
               loginMode="link"
@@ -1336,6 +1350,20 @@ export default function HomesPage({ heroKpis }: { heroKpis?: HeroKpiStats } = {}
                   >
                     <span aria-hidden="true" className="kh-plaza-star">★</span>
                     <span>{cinemaCopy.plazaShort}</span>
+                  </a>
+                  <a
+                    href={GITHUB_REPO_URL}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    data-testid="hero-github-oss-badge"
+                    className="kh-oss-chip-hero"
+                    title={ossCopy.heroBadgeTitle}
+                    aria-label={ossCopy.heroBadgeTitle}
+                  >
+                    <span className="kh-oss-pulse-dot" aria-hidden="true" />
+                    <GitHubIcon size={14} className="kh-oss-gh-icon" />
+                    <span>{ossCopy.heroBadge}</span>
+                    <span className="kh-oss-chip-sheen" aria-hidden="true" />
                   </a>
                 </div>
 
@@ -2026,16 +2054,57 @@ export default function HomesPage({ heroKpis }: { heroKpis?: HeroKpiStats } = {}
         </section>
       </main>
 
-      <footer className="kh-footer">
-        <div className="kh-container kh-footer-inner">
-          <span className="kh-footer-brand">
-            <KanshanLogo size={24} variant="badge" animated />
-            <b>{t("title")}</b>
-            <span className="muted">· {t("tagline")}</span>
-          </span>
-          <div className="kh-footer-links">
-            <a href="/help">{t("navHelp")}</a>
-            <span className="muted">{t("demoData")}</span>
+      <footer className="kh-footer kh-footer-oss-enhanced">
+        <div className="kh-container">
+          <div className="kh-footer-oss-card" data-testid="footer-oss-card">
+            <div className="kh-footer-oss-info">
+              <span className="kh-footer-oss-icon-box" aria-hidden="true">
+                <GitHubIcon size={19} />
+              </span>
+              <div className="kh-footer-oss-copy">
+                <div className="kh-footer-oss-headline">
+                  <span className="kh-footer-mit-pill">{ossCopy.footerBadge}</span>
+                  <strong>{ossCopy.footerTitle}</strong>
+                </div>
+                <p className="kh-footer-oss-sub">{ossCopy.footerSub}</p>
+              </div>
+            </div>
+            <div className="kh-footer-oss-actions">
+              <a
+                href={GITHUB_REPO_URL}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="kh-footer-oss-btn is-github"
+                data-testid="footer-github-oss-link"
+                title={ossCopy.heroBadgeTitle}
+              >
+                <GitHubIcon size={15} className="kh-footer-oss-btn-icon" />
+                <span>{ossCopy.footerLinkText}</span>
+              </a>
+              <a
+                href={HACKATHON_S3_PLAZA_URL}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="kh-footer-oss-btn is-plaza"
+                data-testid="footer-zhihu-s3-link"
+                title={HACKATHON_PLAZA_COPY[lang]}
+              >
+                <span aria-hidden="true" className="kh-footer-plaza-star">★</span>
+                <span>{ossCopy.footerPlazaLabel}</span>
+              </a>
+            </div>
+          </div>
+
+          <div className="kh-footer-inner kh-footer-meta-row">
+            <span className="kh-footer-brand">
+              <KanshanLogo size={24} variant="badge" animated />
+              <b>{t("title")}</b>
+              <span className="muted">· {t("tagline")}</span>
+            </span>
+            <div className="kh-footer-links">
+              <a href="/help">{t("navHelp")}</a>
+              <span className="muted">{t("demoData")}</span>
+            </div>
           </div>
         </div>
       </footer>

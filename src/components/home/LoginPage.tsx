@@ -12,7 +12,8 @@ import type { FactoryRole } from "@/lib/factoryAuth";
 import { CATALOG_KEY_OPTIONS } from "@/lib/home/factoryCatalog";
 import type { Lang } from "@/lib/home/types";
 import { KanshanMascot } from "./KanshanMascot";
-import { Brand, LangSwitch, useLang } from "./ui";
+import { GITHUB_REPO_URL, OSS_COPY } from "@/lib/openSource";
+import { Brand, GitHubIcon, LangSwitch, useLang } from "./ui";
 
 const IS_DEV_ENV = process.env.NODE_ENV !== "production";
 
@@ -1042,6 +1043,19 @@ export default function LoginPage({
             )}
           </div>
           <p className="login-privacy muted tiny">{c("privacyFooter")}</p>
+          <div className="login-oss-row">
+            <a
+              href={GITHUB_REPO_URL}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="kh-footer-oss-inline"
+              data-testid="login-github-oss-link"
+              title={OSS_COPY[lang].heroBadgeTitle}
+            >
+              <GitHubIcon size={13} />
+              <span>{OSS_COPY[lang].footerLinkText}</span>
+            </a>
+          </div>
         </section>
       </main>
     </div>
