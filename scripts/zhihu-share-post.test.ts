@@ -275,4 +275,8 @@ test("Zero forbidden commercial brand terms and zero login wall in Item #195 sou
 
   const exportSrc = fs.readFileSync(path.join(root, "src/components/home/ExportView.tsx"), "utf8");
   assert.ok(exportSrc.includes("ZhihuSharePostEntryCard"), "ExportView must expose Entry B inside Delivery & Export center");
+
+  const posterSrc = fs.readFileSync(path.join(root, "src/lib/home/zhihuSharePoster.ts"), "utf8");
+  assert.ok(posterSrc.includes("/kanshan/brand-icon-128.png"), "Poster must load official Kanshan Home / Liu Kanshan brand icon");
+  assert.ok(!posterSrc.includes("roof + peak"), "Poster must NOT draw mountain peak icons");
 });

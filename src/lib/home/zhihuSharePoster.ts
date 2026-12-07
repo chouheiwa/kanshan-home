@@ -7,6 +7,8 @@ import type { Floorplan, Lang, Placement } from "./types";
 
 const POSTER_W = 1080;
 const POSTER_H = 1620;
+const OFFICIAL_BRAND_ICON_URL = "/kanshan/brand-icon-128.png";
+const FALLBACK_BRAND_ICON_URL = "/icon.png";
 
 const FONT_SANS =
   '-apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans SC", "Helvetica Neue", Arial, sans-serif';
@@ -297,6 +299,67 @@ export type RenderZhihuPosterInput = {
   snapshotDataUrl?: string | null;
 };
 
+function drawLiuKanshanFallbackIcon(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  size: number,
+) {
+  ctx.save();
+  drawRoundedRect(ctx, x, y, size, size, Math.round(size * 0.27));
+  const bg = ctx.createLinearGradient(x, y, x + size, y + size);
+  bg.addColorStop(0, "#0066FF");
+  bg.addColorStop(1, "#003EB3");
+  ctx.fillStyle = bg;
+  ctx.fill();
+  ctx.clip();
+
+  const cx = x + size * 0.5;
+  const cy = y + size * 0.57;
+
+  // Minimalist cute Liu Kanshan arctic fox silhouette (ears + rounded face + eyes + nose)
+  ctx.fillStyle = "#FFFFFF";
+  // Left pointed fox ear
+  ctx.beginPath();
+  ctx.moveTo(cx - size * 0.24, cy - size * 0.08);
+  ctx.lineTo(cx - size * 0.19, cy - size * 0.36);
+  ctx.lineTo(cx - size * 0.04, cy - size * 0.16);
+  ctx.closePath();
+  ctx.fill();
+
+  // Right pointed fox ear
+  ctx.beginPath();
+  ctx.moveTo(cx + size * 0.24, cy - size * 0.08);
+  ctx.lineTo(cx + size * 0.19, cy - size * 0.36);
+  ctx.lineTo(cx + size * 0.04, cy - size * 0.16);
+  ctx.closePath();
+  ctx.fill();
+
+  // Soft white arctic fox head & muzzle
+  ctx.beginPath();
+  ctx.ellipse(cx, cy, size * 0.27, size * 0.22, 0, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Subtle light-blue AR visor tint across eyes
+  drawRoundedRect(ctx, cx - size * 0.19, cy - size * 0.09, size * 0.38, size * 0.11, size * 0.05);
+  ctx.fillStyle = "rgba(125, 211, 252, 0.72)";
+  ctx.fill();
+
+  // Two crisp dark eyes
+  ctx.fillStyle = "#0F172A";
+  ctx.beginPath();
+  ctx.arc(cx - size * 0.09, cy - size * 0.035, size * 0.028, 0, Math.PI * 2);
+  ctx.arc(cx + size * 0.09, cy - size * 0.035, size * 0.028, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Signature round dark arctic fox nose
+  ctx.beginPath();
+  ctx.ellipse(cx, cy + size * 0.075, size * 0.065, size * 0.048, 0, 0, Math.PI * 2);
+  ctx.fill();
+
+  ctx.restore();
+}
+
 /**
  * Renders a crisp 1080×1620 vertical Zhihu Share Poster PNG data URL entirely on Canvas 2D.
  */
@@ -305,6 +368,13 @@ export async function renderZhihuSharePosterDataUrl(
 ): Promise<string> {
   if (typeof document === "undefined") return "";
   const { metrics: m, floorplan, placements, lang, snapshotDataUrl } = input;
+
+  // Load live 3D screenshot + official Kanshan Home / Liu Kanshan brand icon concurrently
+  const [heroImg, primaryBrandImg] = await Promise.all([
+    snapshotDataUrl ? loadImage(snapshotDataUrl) : Promise.resolve(null),
+    loadImage(OFFICIAL_BRAND_ICON_URL),
+  ]);
+  const brandImg = primaryBrandImg ?? (await loadImage(FALLBACK_BRAND_ICON_URL));
 
   const canvas = document.createElement("canvas");
   canvas.width = POSTER_W;
@@ -351,33 +421,25 @@ export async function renderZhihuSharePosterDataUrl(
   const innerW = cardW - 88;
   let cursorY = cardY + 44;
 
-  // 3. Top Brand Bar: Kanshan Home + Zhihu Hackathon S3 badge
-  // Brand icon badge
-  drawRoundedRect(ctx, innerX, cursorY, 48, 48, 14);
-  const logoGrad = ctx.createLinearGradient(innerX, cursorY, innerX + 48, cursorY + 48);
-  logoGrad.addColorStop(0, "#0066FF");
-  logoGrad.addColorStop(1, "#2563EB");
-  ctx.fillStyle = logoGrad;
-  ctx.fill();
-
-  // Crisp architectural roof + peak glyph inside logo badge
-  ctx.strokeStyle = "#FFFFFF";
-  ctx.lineWidth = 3.2;
-  ctx.lineCap = "round";
-  ctx.lineJoin = "round";
-  ctx.beginPath();
-  ctx.moveTo(innerX + 12, cursorY + 26);
-  ctx.lineTo(innerX + 24, cursorY + 14);
-  ctx.lineTo(innerX + 36, cursorY + 26);
-  ctx.moveTo(innerX + 15, cursorY + 34);
-  ctx.lineTo(innerX + 22, cursorY + 25);
-  ctx.lineTo(innerX + 27, cursorY + 30);
-  ctx.lineTo(innerX + 33, cursorY + 23);
-  ctx.stroke();
+  // 3. Top Brand Bar: Official Kanshan Home / Liu Kanshan Brand Icon + Zhihu Hackathon S3 badge
+  const iconSize = 52;
+  if (brandImg) {
+    ctx.save();
+    drawRoundedRect(ctx, innerX, cursorY - 2, iconSize, iconSize, 14);
+    ctx.clip();
+    ctx.drawImage(brandImg, innerX, cursorY - 2, iconSize, iconSize);
+    ctx.restore();
+    drawRoundedRect(ctx, innerX, cursorY - 2, iconSize, iconSize, 14);
+    ctx.strokeStyle = "rgba(0, 102, 255, 0.22)";
+    ctx.lineWidth = 1.5;
+    ctx.stroke();
+  } else {
+    drawLiuKanshanFallbackIcon(ctx, innerX, cursorY - 2, iconSize);
+  }
 
   ctx.fillStyle = "#0F172A";
   ctx.font = `700 28px ${FONT_SANS}`;
-  ctx.fillText(POSTER_COPY.brand[lang], innerX + 62, cursorY + 33);
+  ctx.fillText(POSTER_COPY.brand[lang], innerX + 66, cursorY + 34);
 
   // Right Hackathon S3 Pill
   const badgeText = POSTER_COPY.hackathonBadge[lang];
@@ -400,7 +462,7 @@ export async function renderZhihuSharePosterDataUrl(
 
   // 4. Hero 3D Visual Frame (912 × 548)
   const heroH = 548;
-  const img = snapshotDataUrl ? await loadImage(snapshotDataUrl) : null;
+  const img = heroImg;
 
   ctx.save();
   drawRoundedRect(ctx, innerX, cursorY, innerW, heroH, 22);
