@@ -1,7 +1,7 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import { GITHUB_REPO_URL, OSS_COPY } from "@/lib/openSource";
+import { GITHUB_REPO_URL, OPEN_SOURCE_PAGE_PATH, OSS_COPY } from "@/lib/openSource";
 import { Brand, GitHubIcon, Icon, LangSwitch, useLang } from "./ui";
 import { AccountMenu } from "@/components/auth/AccountMenu";
 import {
@@ -74,6 +74,9 @@ export default function HelpPage() {
               <a href="/">{t("navHome")}</a>
               <a href="/help" className="active" aria-current="page">
                 {t("navHelp")}
+              </a>
+              <a href={OPEN_SOURCE_PAGE_PATH} data-testid="help-nav-open-source-link">
+                {OSS_COPY[lang].creditsNavLabel}
               </a>
             </nav>
           </div>
@@ -366,6 +369,9 @@ export default function HelpPage() {
             <b>{t("title")}</b> · {t("tagline")}
           </span>
           <div className="kh-footer-links">
+            <a href={OPEN_SOURCE_PAGE_PATH} data-testid="help-footer-open-source-link">
+              {OSS_COPY[lang].creditsLinkLabel}
+            </a>
             <a
               href={GITHUB_REPO_URL}
               target="_blank"

@@ -12,7 +12,7 @@ import type { FactoryRole } from "@/lib/factoryAuth";
 import { CATALOG_KEY_OPTIONS } from "@/lib/home/factoryCatalog";
 import type { Lang } from "@/lib/home/types";
 import { KanshanMascot } from "./KanshanMascot";
-import { GITHUB_REPO_URL, OSS_COPY } from "@/lib/openSource";
+import { GITHUB_REPO_URL, OPEN_SOURCE_PAGE_PATH, OSS_COPY } from "@/lib/openSource";
 import { Brand, GitHubIcon, LangSwitch, useLang } from "./ui";
 
 const IS_DEV_ENV = process.env.NODE_ENV !== "production";
@@ -1054,6 +1054,14 @@ export default function LoginPage({
             >
               <GitHubIcon size={13} />
               <span>{OSS_COPY[lang].footerLinkText}</span>
+            </a>
+            <a
+              href={OPEN_SOURCE_PAGE_PATH}
+              className="kh-footer-oss-inline is-credits-pill"
+              data-testid="login-open-source-link"
+              title={OSS_COPY[lang].creditsLinkLabel}
+            >
+              <span>{OSS_COPY[lang].creditsCardCta}</span>
             </a>
           </div>
         </section>

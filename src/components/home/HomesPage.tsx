@@ -16,7 +16,7 @@ import { HeroSpatialCanvas } from "./HeroSpatialCanvas";
 import { HeroBentoShowcase } from "./HeroBentoShowcase";
 import { ZhihuInsightsCard } from "./ZhihuInsightsCard";
 import { useScrollReveal } from "./useScrollReveal";
-import { GITHUB_REPO_URL, OSS_COPY } from "@/lib/openSource";
+import { GITHUB_REPO_URL, OPEN_SOURCE_PAGE_PATH, OSS_COPY } from "@/lib/openSource";
 import { Brand, GitHubIcon, Icon, LangSwitch, PlanOutlineSvg, ago, checkLabel, count, displayHomeName, money, useLang, type IconName, type Translate } from "./ui";
 
 const HACKATHON_S3_PLAZA_URL =
@@ -1276,6 +1276,9 @@ export default function HomesPage({ heroKpis }: { heroKpis?: HeroKpiStats } = {}
               </a>
               <a href="/factory">{t("navFactory")}</a>
               <a href="/help">{t("navHelp")}</a>
+              <a href={OPEN_SOURCE_PAGE_PATH} data-testid="nav-open-source-link">
+                {ossCopy.creditsNavLabel}
+              </a>
             </nav>
           </div>
 
@@ -2082,6 +2085,15 @@ export default function HomesPage({ heroKpis }: { heroKpis?: HeroKpiStats } = {}
                 <span>{ossCopy.footerLinkText}</span>
               </a>
               <a
+                href={OPEN_SOURCE_PAGE_PATH}
+                className="kh-footer-oss-btn is-credits"
+                data-testid="footer-open-source-credits-link"
+                title={ossCopy.creditsLinkLabel}
+              >
+                <Icon name="shield" size={14} />
+                <span>{ossCopy.creditsCardCta}</span>
+              </a>
+              <a
                 href={HACKATHON_S3_PLAZA_URL}
                 target="_blank"
                 rel="noopener noreferrer"
@@ -2103,6 +2115,9 @@ export default function HomesPage({ heroKpis }: { heroKpis?: HeroKpiStats } = {}
             </span>
             <div className="kh-footer-links">
               <a href="/help">{t("navHelp")}</a>
+              <a href={OPEN_SOURCE_PAGE_PATH} data-testid="footer-meta-open-source-link">
+                {ossCopy.creditsLinkLabel}
+              </a>
               <span className="muted">{t("demoData")}</span>
             </div>
           </div>
