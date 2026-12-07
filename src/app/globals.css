@@ -6857,18 +6857,25 @@ picture.kanshan { display: contents; }
   align-self: center;
 }
 .estate-lib-grid {
-  max-height: 410px;
+  grid-auto-rows: max-content;
+  align-items: stretch;
+  max-height: 560px;
   overflow-y: auto;
   padding-right: 2px;
 }
 .estate-lib-card {
   display: flex;
   flex-direction: column;
+  align-items: stretch;
   gap: 4px;
   text-align: left;
   background: #FFFFFF;
   border: 1px solid var(--line, #E2E8F0);
   transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+.estate-lib-card .row-between {
+  width: 100%;
+  align-items: center;
 }
 .estate-lib-card.picked,
 .estate-lib-card[aria-pressed="true"] {
@@ -20060,15 +20067,18 @@ picture.kanshan { display: contents; }
 .nh-quick-grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  grid-auto-rows: max-content;
+  align-items: stretch;
   gap: 12px;
 }
 .nh-plan-card-wrap {
   display: flex;
   flex-direction: column;
+  min-height: max-content;
   border-radius: 14px;
   border: 1.5px solid #E2E8F0;
   background: #FFFFFF;
-  overflow: hidden;
+  overflow: visible;
   transition: border-color 150ms ease, box-shadow 150ms ease, transform 150ms ease;
 }
 .nh-plan-card-wrap:hover {
@@ -20082,17 +20092,25 @@ picture.kanshan { display: contents; }
 }
 .nh-plan-card-wrap > button.sample {
   border: 0;
-  border-radius: 0;
+  border-radius: 12.5px 12.5px 0 0;
   box-shadow: none;
-  flex: 1;
+  flex: 1 0 auto;
+  height: auto;
   width: 100%;
+  align-items: stretch;
   margin: 0;
   background: transparent;
 }
+.nh-plan-card-wrap > button.sample .row-between {
+  width: 100%;
+  align-items: center;
+}
 .nh-card-quick-btn {
+  flex: 0 0 auto;
   width: 100%;
   border: 0;
   border-top: 1px solid #EEF2F7;
+  border-radius: 0 0 12.5px 12.5px;
   background: #F8FAFF;
   color: #0052CC;
   font-size: 12.5px;
@@ -20416,19 +20434,36 @@ picture.kanshan { display: contents; }
     max-width: 100%;
     flex: 1 1 100%;
   }
+  .nh-cat-tabs-row {
+    overflow-x: visible;
+  }
   .nh-cat-tabs-row .ks-segmented {
-    display: flex;
-    flex-wrap: nowrap;
-    width: max-content;
-    min-width: 100%;
+    display: grid;
+    grid-auto-flow: row;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    width: 100%;
+    min-width: 0;
     gap: 4px;
+    padding: 4px;
+    border-radius: 10px;
   }
   .nh-cat-tabs-row .ks-segmented button {
-    flex: 0 0 auto;
-    white-space: nowrap;
+    width: 100%;
+    min-height: 36px;
+    padding: 6px 8px;
+    white-space: normal;
+    text-align: center;
+    line-height: 1.25;
+  }
+  .nh-cat-tabs-row .ks-segmented button > span {
+    white-space: normal;
     overflow: visible;
     text-overflow: clip;
-    padding: 6px 11px;
+  }
+  .estate-lib-grid {
+    max-height: none;
+    overflow-y: visible;
+    padding-right: 0;
   }
   .nh-quick-grid {
     grid-template-columns: minmax(0, 1fr);

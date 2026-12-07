@@ -155,13 +155,48 @@ test.describe("Item #158 — Growth Conversion & Ultra-Simple 1-Step /homes/new"
       const newOverflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
       expect(newOverflow, `/homes/new 390px overflow ${newOverflow}px`).toBeLessThanOrEqual(2);
 
-      // Verify all 4 mobile category tabs render full text with ZERO ellipsis truncation
-      const tabButtons = page.locator('[data-testid="newhome-category-tabs"] [role="tab"]');
+      // Verify all 4 mobile category tabs render full text with ZERO ellipsis truncation & zero right-edge clipping
+      const tabsContainer = page.getByTestId("newhome-category-tabs");
+      const tabsBox = await tabsContainer.boundingBox();
+      expect(tabsBox).toBeTruthy();
+      const tabButtons = tabsContainer.locator('[role="tab"]');
       const tabCount = await tabButtons.count();
       expect(tabCount).toBe(4);
       for (let i = 0; i < tabCount; i++) {
         const truncated = await tabButtons.nth(i).evaluate((el) => el.scrollWidth - el.clientWidth);
         expect(truncated, `Category tab #${i} text truncated by ${truncated}px`).toBeLessThanOrEqual(2);
+        const btnBox = await tabButtons.nth(i).boundingBox();
+        expect(btnBox).toBeTruthy();
+        expect(btnBox!.x + btnBox!.width, `Category tab #${i} clipped past right edge`).toBeLessThanOrEqual(
+          tabsBox!.x + tabsBox!.width + 2,
+        );
+      }
+
+      // Verify preset cards across CN / SG / Villa / Community have zero vertical clipping and full CTA visibility
+      for (const tabId of ["newhome-cat-cn", "newhome-cat-sg", "newhome-cat-villa", "newhome-cat-community"] as const) {
+        await page.getByTestId(tabId).click();
+        const cardReport = await page.evaluate(() => {
+          const wraps = [...document.querySelectorAll(".nh-plan-card-wrap")];
+          return wraps.map((w) => {
+            const btn = w.querySelector("button.sample");
+            const qbtn = w.querySelector(".nh-card-quick-btn");
+            const wr = w.getBoundingClientRect();
+            const qr = qbtn ? qbtn.getBoundingClientRect() : null;
+            return {
+              wrapH: wr.height,
+              wrapVClip: w.scrollHeight - w.clientHeight,
+              btnVClip: btn ? btn.scrollHeight - btn.clientHeight : 0,
+              qbtnVisible: qr ? qr.height >= 30 && qr.bottom <= wr.bottom + 2 : false,
+            };
+          });
+        });
+        expect(cardReport.length, `${tabId} should render preset cards`).toBeGreaterThan(0);
+        for (const c of cardReport) {
+          expect(c.wrapH, `${tabId} card collapsed vertically`).toBeGreaterThanOrEqual(120);
+          expect(c.wrapVClip, `${tabId} card wrap clipped vertically`).toBeLessThanOrEqual(2);
+          expect(c.btnVClip, `${tabId} card button clipped vertically`).toBeLessThanOrEqual(2);
+          expect(c.qbtnVisible, `${tabId} card CTA button clipped/hidden`).toBe(true);
+        }
       }
 
       expect(errors).toEqual([]);
