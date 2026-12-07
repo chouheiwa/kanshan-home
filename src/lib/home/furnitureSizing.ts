@@ -1,6 +1,13 @@
 // 家具卖场尺码模拟器（Sims 式）：纯函数尺码预设 + 房间匹配度与四向净距引擎。
 // 零依赖、确定性：只依赖 ./types，不读数据库、不碰 three.js，前后端与单测共用。
 // 约定：家具局部 +X 为宽（w）、局部 +Z 为正面（d）；rot 绕 y 轴（度），与 layout.ts / Scene3D 一致。
+import type { CabinetSettings, CabinetSpec } from "./cabinet/types";
+import {
+  cabinetBodyObb,
+  cabinetDoorClearanceDepthM,
+  cabinetDoorClearanceObb,
+  furnitureBlocksCabinetDoor,
+} from "./cabinet/clearance";
 import type { CatalogItem, Door, Placement, Pt, Room } from "./types";
 
 // ---------- 尺码边界与有效尺码 ----------
@@ -515,6 +522,7 @@ function evaluateCore(
   doors: Door[],
   others: { p: Placement; it: CatalogItem; size: EffectiveSize }[],
   nonSeatingEnds?: { left: boolean; right: boolean },
+  roomCabinets: CabinetSpec[] = [],
 ): Core {
   const box = makeBox(placement.x, placement.z, size.w, size.d, placement.rot);
   const level = placement.levelIndex ?? 0;
@@ -607,6 +615,28 @@ function evaluateCore(
       }
     }
 
+    // 2b) 全屋定制柜本体（避免与落地定制柜重叠或无净距）
+    for (const cab of roomCabinets) {
+      if (isDecor(item)) continue;
+      const cob = cabinetBodyObb(cab);
+      if (!cob) continue;
+      const cN = cob.cx * sd.nx + cob.cz * sd.nz;
+      const halfN = Math.abs(cob.ux * sd.nx + cob.uz * sd.nz) * cob.halfW + Math.abs(cob.fx * sd.nx + cob.fz * sd.nz) * cob.halfD;
+      const cT = cob.cx * sd.tx + cob.cz * sd.tz;
+      const halfT = Math.abs(cob.ux * sd.tx + cob.uz * sd.tz) * cob.halfW + Math.abs(cob.fx * sd.tx + cob.fz * sd.tz) * cob.halfD;
+      const myC = box.cx * sd.tx + box.cz * sd.tz;
+      if (cT + halfT <= myC - sd.latHalf + EPS || cT - halfT >= myC + sd.latHalf - EPS) continue;
+      if (cN + halfN <= edgeProj - EPS) continue;
+      const gap = cN - halfN - edgeProj;
+      if (gap < best.dist) {
+        const lat = clamp(cT, myC - sd.latHalf, myC + sd.latHalf);
+        const sx = box.cx + sd.nx * sd.half + sd.tx * lat;
+        const sz = box.cz + sd.nz * sd.half + sd.tz * lat;
+        const cabTitle = cab.name?.trim() ? `定制柜（${cab.name.trim()}）` : "定制柜";
+        best = { dist: gap, by: cabTitle, start: [sx, sz], end: [sx + sd.nx * gap, sz + sd.nz * gap] };
+      }
+    }
+
     // 3) 门扇开启区：以门洞中心为圆心的圆形区域
     for (const d of doorZones) {
       if (isDecor(item)) continue;
@@ -647,12 +677,31 @@ function evaluateCore(
     });
   }
 
-  // 整体穿墙 / 与其它家具重叠
+  // 整体穿墙 / 与其它家具或定制柜重叠 / 阻挡定制柜门开启净距
   const outsideWall = poly.length >= 3 && !boxInsidePoly(box, poly);
   for (const o of others) {
     if (isDecor(o.it) || isDecor(item)) continue;
     const ob = makeBox(o.p.x, o.p.z, o.size.w, o.size.d, o.p.rot);
     if (boxesOverlap(box, ob)) overlaps.push(itemLabel(o.it, "其它家具"));
+  }
+  const cabDoorBlocks: string[] = [];
+  if (!isDecor(item) && roomCabinets.length) {
+    const checksDoor = furnitureBlocksCabinetDoor(item);
+    for (const cab of roomCabinets) {
+      const cabTitle = cab.name?.trim() ? `定制柜（${cab.name.trim()}）` : "定制柜";
+      const cob = cabinetBodyObb(cab);
+      if (cob && boxesOverlap(box, cob)) {
+        overlaps.push(cabTitle);
+        continue;
+      }
+      if (checksDoor) {
+        const clearM = cabinetDoorClearanceDepthM(cab);
+        const doorObb = cabinetDoorClearanceObb(cab, { depthOverrideM: clearM });
+        if (doorObb && boxesOverlap(box, doorObb)) {
+          cabDoorBlocks.push(`${cabTitle}柜门开启区（需 ≥${Math.round(clearM * 100)}cm）`);
+        }
+      }
+    }
   }
   if (outsideWall && worstOutside <= 0) {
     // 四向采样都没抓到（完全在墙外）：取中心到墙的距离
@@ -680,7 +729,7 @@ function evaluateCore(
   let score = wsum > 0 ? (100 * sum) / wsum : 100;
   score -= clamp((roomAreaRatio - 40) * 0.8, 0, 25);
 
-  const anyConflict = outsideWall || overlaps.length > 0 || clearances.some((c) => c.status === "conflict");
+  const anyConflict = outsideWall || overlaps.length > 0 || cabDoorBlocks.length > 0 || clearances.some((c) => c.status === "conflict");
   const anyTight = clearances.some((c) => c.status === "tight") || roomAreaRatio > 55;
   const status: FitStatus = anyConflict ? "conflict" : anyTight ? "tight" : "fit";
   score = Math.round(clamp(score, 0, 100));
@@ -695,6 +744,9 @@ function evaluateCore(
   }
   for (const name of [...new Set(overlaps)]) {
     issues.push(`与${name}重叠，请缩小尺码或挪开 10cm 以上`);
+  }
+  for (const desc of [...new Set(cabDoorBlocks)]) {
+    issues.push(`阻挡${desc}，柜门将无法正常打开，请挪开或调整尺寸`);
   }
   for (const c of clearances) {
     if (c.status === "fit") continue;
@@ -744,6 +796,7 @@ export function evaluateFurnitureFit(
   rooms: Room[],
   doors: Door[],
   allPlacements: Placement[],
+  cabinets?: CabinetSettings,
 ): FurnitureFitReport {
   const item = catalog.get(placement.itemId);
   if (!item) {
@@ -804,12 +857,15 @@ export function evaluateFurnitureFit(
     }
   }
 
-  const core = evaluateCore(placement, item, eff, rooms, doors, others, nonSeatingEnds);
+  const roomCabinets = (cabinets?.items ?? []).filter(
+    (c) => (c.levelIndex ?? 0) === level && (!c.roomId || !placement.roomId || c.roomId === placement.roomId),
+  );
+  const core = evaluateCore(placement, item, eff, rooms, doors, others, nonSeatingEnds, roomCabinets);
 
   // 最佳尺码：能拿到「完美匹配」的最大预设；都不行就取分数最高的
   let best: { preset: FurnitureSizePreset; score: number; status: FitStatus } | null = null;
   for (const preset of getFurnitureSizePresets(placement.itemId, item)) {
-    const c = evaluateCore(placement, item, { w: preset.w, d: preset.d, h: preset.h }, rooms, doors, others, nonSeatingEnds);
+    const c = evaluateCore(placement, item, { w: preset.w, d: preset.d, h: preset.h }, rooms, doors, others, nonSeatingEnds, roomCabinets);
     const better =
       !best ||
       (c.status === "fit" && best.status !== "fit") ||

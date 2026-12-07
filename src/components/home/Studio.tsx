@@ -6283,8 +6283,8 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
   const sizerReport = useMemo(() => {
     const fp = activeFloorplan ?? readyPlan;
     if (!sizerPlacement || !sizerItem || !fp) return null;
-    return evaluateFurnitureFit(sizerPlacement, effectiveCatalog, fp.rooms, fp.doors, scenePlacements);
-  }, [sizerPlacement, sizerItem, activeFloorplan, readyPlan, effectiveCatalog, scenePlacements]);
+    return evaluateFurnitureFit(sizerPlacement, effectiveCatalog, fp.rooms, fp.doors, scenePlacements, effectiveCabinets);
+  }, [sizerPlacement, sizerItem, activeFloorplan, readyPlan, effectiveCatalog, scenePlacements, effectiveCabinets]);
   const sizerFit = sizerPlacement && sizerReport ? { placement: sizerPlacement, report: sizerReport } : null;
 
   /** 落库：改尺码是「如实保存 + 报告冲突」，不是拒绝保存；上一次保存还在路上时稍后重试。 */

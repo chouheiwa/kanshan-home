@@ -270,6 +270,9 @@ export function runCabinetTool(
         if (placed) {
           nextSpec.worldPos = placed.worldPos;
           if (num("width_mm") === undefined) nextSpec.widthMm = placed.widthMm;
+          if (str("door_style") === undefined && placed.recommendedDoorStyle) {
+            nextSpec.doorStyle = placed.recommendedDoorStyle;
+          }
         }
       }
     }

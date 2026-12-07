@@ -7,16 +7,20 @@ import type { CabinetSettings } from "./cabinet/types";
 import type { LevelsSettings } from "./levels/types";
 import { getBlockedFloorPolygonsForLevel } from "./levels/multiLevel";
 import {
+  cabinetDoorClearanceObb,
   cabinetFloorObb,
   cabinetLabel,
+  checkFurnitureCabinetConflict,
   makeOrientedBox,
   obbAabb,
   obbCorners,
   obbDoorSwingPenetration,
   obbInsidePolygon,
   obbOverlaps,
+  oppositeWallOrientation,
   pointToObbDist,
   resolveRoomDoorSwings,
+  sameWallOrientation,
   type OrientedBox,
 } from "./spatial/usageField";
 import type { CatalogItem, Floorplan, Placement, Pt, Room } from "./types";
@@ -151,14 +155,13 @@ export function validate(fp: Floorplan, placements: Placement[], cand: Placement
     if (obbOverlaps(obb, otherObb, 0.005)) return { ok: false, reason: `overlaps ${other.name.en}` };
   }
   if (item.shape !== "rug" && opts?.cabinets?.items?.length) {
-    for (const cab of opts.cabinets.items) {
-      if ((cab.levelIndex ?? 0) !== candLevel) continue;
-      if (cab.roomId && cab.roomId !== room.id) continue;
-      const cabObb = cabinetFloorObb(cab);
-      if (!cabObb) continue;
-      if (obbOverlaps(obb, cabObb, 0.005)) {
-        return { ok: false, reason: `overlaps custom cabinet ${cabinetLabel(cab).en}` };
-      }
+    const cabConflict = checkFurnitureCabinetConflict(obb, item, opts.cabinets.items, {
+      roomId: room.id,
+      levelIndex: candLevel,
+      labelOf: (cab) => cabinetLabel(cab).en,
+    });
+    if (cabConflict) {
+      return { ok: false, reason: cabConflict.reason };
     }
   }
   return { ok: true };
@@ -562,8 +565,12 @@ export function autoPlace(
         })
         .filter((x): x is ReturnType<typeof makeOrientedBox> => x !== null);
       const cabObbs = (opts?.cabinets?.items ?? [])
-        .filter((c) => !c.roomId || c.roomId === roomId)
+        .filter((c) => (c.levelIndex ?? 0) === targetLevel && (!c.roomId || c.roomId === roomId))
         .map((c) => cabinetFloorObb(c))
+        .filter((x): x is ReturnType<typeof makeOrientedBox> => x !== null);
+      const cabDoorObbs = (opts?.cabinets?.items ?? [])
+        .filter((c) => (c.levelIndex ?? 0) === targetLevel && (!c.roomId || c.roomId === roomId))
+        .map((c) => cabinetDoorClearanceObb(c))
         .filter((x): x is ReturnType<typeof makeOrientedBox> => x !== null);
       const chairW = 0.56;
       const chairD = 0.56;
@@ -607,9 +614,11 @@ export function autoPlace(
           const minLoungeDist = Math.min(...loungeObbs.map((lo) => pointToObbDist({ x: tblObb.cx, z: tblObb.cz }, lo)));
           const distPenalty = Math.hypot(c.x - targetX, c.z - targetZ);
           const missingChairs = chairsTotal - chairsOk;
+          const cabDoorPenalty = cabDoorObbs.some((cd) => obbOverlaps(tblObb, cd, 0.01)) ? 10.0 : 0;
           const penalty =
             distPenalty +
             missingChairs * 3.5 +
+            cabDoorPenalty +
             (loungeClear ? 0 : 4.0) +
             Math.max(0, 1.8 - minLoungeDist) * 2.0 +
             (c.rot === 0 ? 0 : 0.15);
@@ -619,7 +628,7 @@ export function autoPlace(
     }
   }
 
-  // Wardrobe clearance: prefer walls with clear door-opening space in front and not sharing the bed's headboard wall
+  // Wardrobe clearance: prefer walls with clear door-opening space in front and NEVER share the bed's headboard wall
   if (item.shape === "wardrobe" && !anchor) {
     const roomBeds = roomPlacements
       .map((p) => ({ p, it: findItem(p.itemId) }))
@@ -644,8 +653,29 @@ export function autoPlace(
             c.rot,
           );
           const frontBlocked = otherObbs.some((o) => obbOverlaps(frontBox, o, 0.01));
-          const sameWallAsBed = roomBeds.some((b) => Math.abs(((b.p.rot - c.rot + 540) % 360) - 180) > 150);
-          return { ...c, score: c.score + (frontBlocked ? 3.0 : 0) + (sameWallAsBed ? 1.0 : 0) };
+          const sameWallAsBed = roomBeds.some((b) => sameWallOrientation(b.p.rot, c.rot, 0.7));
+          return { ...c, score: c.score + (frontBlocked ? 6.0 : 0) + (sameWallAsBed ? 4.5 : 0) };
+        })
+        .sort((p, q) => p.score - q.score);
+    }
+  }
+
+  // Bed placement vs existing custom wardrobes: avoid sharing the wardrobe's wall orientation
+  if (item.shape === "bed" && !anchor && opts?.cabinets?.items?.length) {
+    const roomWardrobes = opts.cabinets.items.filter(
+      (c) =>
+        c.kind === "wardrobe" &&
+        c.worldPos &&
+        (c.levelIndex ?? 0) === targetLevel &&
+        (!c.roomId || c.roomId === roomId),
+    );
+    if (roomWardrobes.length) {
+      cands = cands
+        .map((c) => {
+          const sameWallAsWdr = roomWardrobes.some(
+            (w) => w.worldPos && sameWallOrientation(w.worldPos.rot, c.rot, 0.7),
+          );
+          return { ...c, score: c.score + (sameWallAsWdr ? 6.0 : 0) };
         })
         .sort((p, q) => p.score - q.score);
     }
@@ -686,8 +716,25 @@ export function autoPlace(
   if (faceP && !anchor) {
     const tr = (faceP.rot * Math.PI) / 180;
     const tf = { x: Math.sin(tr), z: Math.cos(tr) };
+    // For wide/open living rooms (e.g. balcony glass door opposite a custom TV wall), add floating sofa candidates facing the TV wall
+    const wallCandCount = cands.length;
+    if (item.shape === "sofa") {
+      const oppRot = (Math.round(faceP.rot) + 180) % 360;
+      const rightX = Math.cos(tr);
+      const rightZ = -Math.sin(tr);
+      for (const viewDist of [2.6, 2.9, 3.2, 2.3, 3.5]) {
+        for (const lat of [0, -0.4, 0.4, -0.8, 0.8]) {
+          cands.push({
+            x: round(faceP.x + tf.x * viewDist + rightX * lat),
+            z: round(faceP.z + tf.z * viewDist + rightZ * lat),
+            rot: oppRot,
+            score: 0.45 + Math.abs(viewDist - 2.8) * 0.2,
+          });
+        }
+      }
+    }
     cands = cands
-      .map((c) => {
+      .map((c, idx) => {
         const r = (c.rot * Math.PI) / 180;
         const dx = faceP.x - c.x;
         const dz = faceP.z - c.z;
@@ -695,7 +742,11 @@ export function autoPlace(
         const a = (Math.sin(r) * dx + Math.cos(r) * dz) / d; // 候选正面朝向目标的程度
         const b = -(tf.x * dx + tf.z * dz) / d; // 目标正面朝向候选的程度
         const lateral = Math.abs(dx * tf.z - dz * tf.x); // 偏离目标正前方的距离
-        return { ...c, score: -(a + b) * 5 + lateral };
+        const sameWallPenalty = sameWallOrientation(c.rot, faceP.rot, 0.5) ? 24 : 0;
+        const oppBonus = oppositeWallOrientation(c.rot, faceP.rot, 0.5) ? -1.5 : 0;
+        // Prefer solid-wall backed sofa whenever an opposing solid wall exists; use floating sofa in open-plan rooms
+        const floatingPenalty = idx >= wallCandCount ? 2.5 : 0;
+        return { ...c, score: -(a + b) * 5 + lateral + sameWallPenalty + oppBonus + floatingPenalty };
       })
       .sort((p, q) => p.score - q.score);
   }
@@ -703,9 +754,12 @@ export function autoPlace(
   const swingOpts: ValidateOptions = { ...opts, checkDoorSwing: true };
   const passes = (cand: Placement, strictSwing: boolean) => validate(fp, placements, cand, strictSwing ? swingOpts : opts).ok;
 
-  // 床：优先选床头两侧都能放下床头柜且不挡门扇的位置
+  // 床：优先选床头两侧都能放下床头柜且不挡门扇/不堵定制柜门的位置
   if (item.shape === "bed") {
-    const ns = { w: 0.45, d: 0.4, h: 0.5 } as CatalogItem;
+    const ns = { w: 0.45, d: 0.4, h: 0.5, shape: "nightstand", category: "nightstand" } as CatalogItem;
+    const roomCabItems = (opts?.cabinets?.items ?? []).filter(
+      (c) => (c.levelIndex ?? 0) === targetLevel && (!c.roomId || c.roomId === roomId),
+    );
     for (const strictSwing of opts?.checkDoorSwing ? [true] : [true, false]) {
       for (const c of cands.slice(0, 4000)) {
         const cand: Placement = { uid, itemId, roomId, x: round(c.x), z: round(c.z), rot: c.rot, ...levelTag };
@@ -715,8 +769,14 @@ export function autoPlace(
           const lx = s * (item.w / 2 + ns.w / 2 + 0.05);
           const lz = -item.d / 2 + ns.d / 2 + 0.02;
           const p = { x: c.x + lx * Math.cos(rad) + lz * Math.sin(rad), z: c.z - lx * Math.sin(rad) + lz * Math.cos(rad) };
-          const corners = obbCorners(makeOrientedBox(p.x, p.z, ns.w, ns.d, c.rot));
-          return corners.every((q) => pointInPolygon(q, room.polygon)) && fp.doors.every((dr) => Math.hypot(dr.x - p.x, dr.z - p.z) > 0.7);
+          const nsObb = makeOrientedBox(p.x, p.z, ns.w, ns.d, c.rot);
+          const corners = obbCorners(nsObb);
+          if (!corners.every((q) => pointInPolygon(q, room.polygon))) return false;
+          if (!fp.doors.every((dr) => Math.hypot(dr.x - p.x, dr.z - p.z) > 0.7)) return false;
+          if (roomCabItems.length && checkFurnitureCabinetConflict(nsObb, ns, roomCabItems, { roomId, levelIndex: targetLevel })) {
+            return false;
+          }
+          return true;
         });
         if (ok) return cand;
       }
@@ -870,13 +930,12 @@ function hasDirectOverlap(
     if (obbOverlaps(obb, otherObb, 0.005)) return `overlaps ${other.name.en}`;
   }
   if (item.shape !== "rug" && opts?.cabinets?.items?.length) {
-    for (const cab of opts.cabinets.items) {
-      if ((cab.levelIndex ?? 0) !== candLevel) continue;
-      if (cab.roomId && cab.roomId !== cand.roomId) continue;
-      const cabObb = cabinetFloorObb(cab);
-      if (!cabObb) continue;
-      if (obbOverlaps(obb, cabObb, 0.005)) return `overlaps custom cabinet ${cabinetLabel(cab).en}`;
-    }
+    const cabConflict = checkFurnitureCabinetConflict(obb, item, opts.cabinets.items, {
+      roomId: cand.roomId,
+      levelIndex: candLevel,
+      labelOf: (cab) => cabinetLabel(cab).en,
+    });
+    if (cabConflict) return cabConflict.reason;
   }
   return null;
 }
@@ -939,9 +998,15 @@ export function resolveMovedPlacement(
     const exact: Placement = { ...p, roomId: containingRoom.id, x: rx, z: rz };
     const chk = validate(fp, others, exact, opts);
     if (chk.ok) return { ok: true, placement: exact, clamped: false };
-    // Never wall-clamp away from an explicit overlap with another piece or custom cabinet
+    // Never wall-clamp away from an explicit overlap with another piece, custom cabinet, or cabinet door clearance
     const overlapReason = hasDirectOverlap(others, exact, item, opts);
-    if (overlapReason) return { ok: false, reason: overlapReason, code: "overlap" };
+    if (overlapReason) {
+      return {
+        ok: false,
+        reason: overlapReason,
+        code: overlapReason.startsWith("blocks custom cabinet") ? "blocked" : "overlap",
+      };
+    }
     const code = classifyValidateFailure(chk.reason);
     if (code === "out_of_room") {
       const clamped = findClosestWallClampedSpot(fp, others, exact, containingRoom, target, target, maxClamp, opts);

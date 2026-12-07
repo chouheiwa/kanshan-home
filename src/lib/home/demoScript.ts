@@ -1639,10 +1639,11 @@ export function buildShowroomPlacements(fp: Floorplan, baseDesign: Design): Plac
     .filter((p) => Boolean(findItem(p.itemId)) && (p.levelIndex ?? 0) === 0)
     .map((p) => ({ ...p }));
 
+  const baseCabOpts = baseDesign.cabinets?.items?.length ? { cabinets: baseDesign.cabinets } : undefined;
   const placements: Placement[] = [];
   // Keep valid non-overlapping base placements first
   for (const p of existing) {
-    if (validate(fp, placements, p, { checkDoorSwing: false }).ok) {
+    if (validate(fp, placements, p, { checkDoorSwing: false, ...baseCabOpts }).ok) {
       placements.push(p);
     }
   }
@@ -1665,6 +1666,7 @@ export function buildShowroomPlacements(fp: Floorplan, baseDesign: Design): Plac
       if (!findItem(itemId)) return null;
       const p = autoPlace(fp, placements, nextUid("sh"), itemId, roomId, nearUid, facingUid, {
         checkDoorSwing: true,
+        ...baseCabOpts,
       });
       if (p) placements.push(p);
       return p;
@@ -1682,10 +1684,13 @@ export function buildShowroomPlacements(fp: Floorplan, baseDesign: Design): Plac
     if (room.kind === "living") {
       if (roomItems(room.id).length === 0) {
         const sofa = tryPlace("SOF-JP-3", room.id);
+        const hasCustomTvWall = (baseDesign.cabinets?.items ?? []).some(
+          (c) => c.kind === "tv_wall" && c.roomId === room.id && (c.levelIndex ?? 0) === 0,
+        );
         if (sofa) {
           tryPlace("RUG-WOOL-2x3", room.id, undefined, sofa.uid);
           tryPlace("TBL-COF-OAK", room.id, undefined, sofa.uid);
-          const tv = tryPlace("CAB-TV-OAK", room.id, undefined, undefined, sofa.uid);
+          const tv = hasCustomTvWall ? null : tryPlace("CAB-TV-OAK", room.id, undefined, undefined, sofa.uid);
           tryPlace("LMP-FLR-PAPER", room.id, undefined, sofa.uid);
           tryPlace("PLT-OLIVE-150", room.id, undefined, tv?.uid ?? sofa.uid);
         }
@@ -1706,14 +1711,27 @@ export function buildShowroomPlacements(fp: Floorplan, baseDesign: Design): Plac
       }
     } else if (room.kind === "bedroom") {
       if (roomItems(room.id).length === 0) {
-        const bed = tryPlace(room.area >= 14 ? "BED-Q-OAK" : room.area >= 10.5 ? "BED-Q-PINE" : "BED-S-90", room.id);
+        const bedChain =
+          room.area >= 14
+            ? ["BED-Q-OAK", "BED-Q-PINE", "BED-D-MT", "BED-S-90"]
+            : room.area >= 10.5
+              ? ["BED-Q-PINE", "BED-D-MT", "BED-S-90"]
+              : ["BED-S-90"];
+        let bed: Placement | null = null;
+        for (const bedId of bedChain) {
+          bed = tryPlace(bedId, room.id);
+          if (bed) break;
+        }
         if (bed) {
           tryPlace("RUG-BED-12x18", room.id, undefined, bed.uid);
           tryPlace("NS-OAK", room.id, "NS-PINE", bed.uid);
           if (room.area >= 13) tryPlace("NS-OAK", room.id, "NS-PINE", bed.uid);
-          if (room.area >= 12) {
+          const hasCustomWardrobe = (baseDesign.cabinets?.items ?? []).some(
+            (c) => c.kind === "wardrobe" && c.roomId === room.id && (c.levelIndex ?? 0) === 0,
+          );
+          if (room.area >= 12 && !hasCustomWardrobe) {
             tryPlace("WDR-2D-OAK", room.id);
-          } else {
+          } else if (room.area < 12) {
             const desk = tryPlace("DSK-OAK-12", room.id, "DSK-PINE");
             if (desk) tryPlace("CHR-OFF", room.id, undefined, desk.uid);
           }
