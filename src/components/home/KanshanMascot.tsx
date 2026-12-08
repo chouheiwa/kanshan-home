@@ -5,6 +5,7 @@
 // across 6 semantic actions, with automatic native <picture> fallback to
 // /kanshan/static.png under prefers-reduced-motion: reduce.
 import { useState } from "react";
+import { resolvePublicAssetUrl } from "@/lib/home/assetUrl";
 
 export type MascotVariant = "hero" | "avatar" | "guide";
 export type MascotMood = "idle" | "working" | "wave" | "excited";
@@ -63,7 +64,8 @@ export function KanshanMascot({
   const baseAction: KanshanAction = action ?? moodToKanshanAction(mood);
   const activeAction: KanshanAction =
     interactive && hovered ? (hoverAction ?? (baseAction === "sway" ? "ball" : "sway")) : baseAction;
-  const assetSrc = KANSHAN_ASSET_MAP[activeAction];
+  const assetSrc = resolvePublicAssetUrl(KANSHAN_ASSET_MAP[activeAction]);
+  const staticSrc = resolvePublicAssetUrl(KANSHAN_STATIC_SRC);
 
   const triggerCheer = () => {
     if (!interactive) return;
@@ -87,7 +89,7 @@ export function KanshanMascot({
 
   const media = (
     <picture className="ks-fox-picture">
-      <source srcSet={KANSHAN_STATIC_SRC} media="(prefers-reduced-motion: reduce)" />
+      <source srcSet={staticSrc} media="(prefers-reduced-motion: reduce)" />
       {/* eslint-disable-next-line @next/next/no-img-element */}
       <img
         src={assetSrc}

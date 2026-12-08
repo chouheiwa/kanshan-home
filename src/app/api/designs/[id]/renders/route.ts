@@ -1,7 +1,7 @@
 // Stage 10: Pure-TS room render route (replaces legacy server render queue with zero external binaries).
 import { buildArchitecturalPrompt, isAiRenderStyle, type AiRenderStyle } from "@/lib/home/aiRender";
 import { decodeImageDataUrl, newAiRenderId, renderWithProvider, synthesizeRoomBasePng } from "@/lib/home/aiRender/provider";
-import { listJobs, saveRenderArtifact } from "@/lib/home/aiRender/store";
+import { listJobs, persistRenderImageToOss, saveRenderArtifact } from "@/lib/home/aiRender/store";
 import { designFloorplan } from "@/lib/home/floorplan";
 import { object } from "@/lib/home/importPlan";
 import { loadDesign } from "@/lib/home/store";
@@ -64,8 +64,10 @@ export async function POST(req: Request, ctx: { params: Promise<{ id: string }> 
   const decoded = decodeImageDataUrl(out.afterDataUrl, 8_000_000);
   if (!decoded) return Response.json({ error: "Failed to encode rendered image." }, { status: 500 });
 
+  const renderId = newAiRenderId();
+  const cdnUrl = (await persistRenderImageToOss(renderId, decoded.buffer, decoded.mime)) ?? undefined;
   const record = saveRenderArtifact({
-    id: newAiRenderId(),
+    id: renderId,
     designId: d.id,
     roomId,
     quality,
@@ -73,6 +75,7 @@ export async function POST(req: Request, ctx: { params: Promise<{ id: string }> 
     style,
     mode: out.mode,
     providerLabel: out.providerLabel,
+    cdnUrl,
   });
 
   return Response.json(record);

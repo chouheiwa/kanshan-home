@@ -14,6 +14,7 @@ import {
   type VideoRoomChapter,
 } from "@/lib/home/aiVideoRenderTypes";
 import { DEMO_H3_SHOWCASE_ASSETS, type DemoH3ShowcaseStage } from "@/lib/home/demoScript";
+import { resolvePublicAssetUrl } from "@/lib/home/assetUrl";
 import type { Lang } from "@/lib/home/types";
 import { RoomChapterVideoPlayer } from "./RoomChapterVideoPlayer";
 
@@ -162,9 +163,9 @@ export function DemoH3ShowcaseStage(props: {
     durationSec: number;
     chapters: readonly VideoRoomChapter[];
   }>(() => ({
-    videoUrl: DEMO_H3_SHOWCASE_ASSETS.h3VideoUrl,
-    posterUrl: DEMO_H3_SHOWCASE_ASSETS.h3ImageUrl,
-    input3dUrl: DEMO_H3_SHOWCASE_ASSETS.input3dUrl,
+    videoUrl: resolvePublicAssetUrl(DEMO_H3_SHOWCASE_ASSETS.h3VideoUrl),
+    posterUrl: resolvePublicAssetUrl(DEMO_H3_SHOWCASE_ASSETS.h3ImageUrl),
+    input3dUrl: resolvePublicAssetUrl(DEMO_H3_SHOWCASE_ASSETS.input3dUrl),
     durationSec: DEMO_H3_SHOWCASE_ASSETS.videoDurationSec,
     chapters: DEMO_H3_SHOWCASE_ASSETS.chapters,
   }));
@@ -185,9 +186,9 @@ export function DemoH3ShowcaseStage(props: {
       .then((data) => {
         if (!alive || !data?.videoUrl) return;
         setShowcaseMedia({
-          videoUrl: data.videoUrl,
-          posterUrl: data.posterUrl || DEMO_H3_SHOWCASE_ASSETS.h3ImageUrl,
-          input3dUrl: data.input3dUrl || DEMO_H3_SHOWCASE_ASSETS.input3dUrl,
+          videoUrl: resolvePublicAssetUrl(data.videoUrl),
+          posterUrl: resolvePublicAssetUrl(data.posterUrl || DEMO_H3_SHOWCASE_ASSETS.h3ImageUrl),
+          input3dUrl: resolvePublicAssetUrl(data.input3dUrl || DEMO_H3_SHOWCASE_ASSETS.input3dUrl),
           durationSec: data.durationSec || DEMO_H3_SHOWCASE_ASSETS.videoDurationSec,
           chapters:
             data.chapters && data.chapters.length > 0 ? data.chapters : WHOLE_HOUSE_SHOWCASE_CHAPTERS,

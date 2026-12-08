@@ -6,6 +6,7 @@ import fs from "node:fs";
 import path from "node:path";
 import type { Design, Floorplan } from "../types";
 import type { AiRenderKind, AiRenderMode, AiRenderStyle } from "./types";
+import { isAliyunOssConfigured, uploadBufferToOss } from "@/lib/storage/aliyunOss";
 
 export type StoredRenderRecord = {
   id: string;
@@ -20,6 +21,7 @@ export type StoredRenderRecord = {
   style?: AiRenderStyle;
   mode?: AiRenderMode;
   providerLabel?: string;
+  cdnUrl?: string;
   cached?: boolean;
   error?: string;
 };
@@ -53,6 +55,7 @@ export function saveRenderArtifact(opts: {
   style?: AiRenderStyle;
   mode?: AiRenderMode;
   providerLabel?: string;
+  cdnUrl?: string;
 }): StoredRenderRecord {
   const id =
     opts.id && isValidRenderId(opts.id)
@@ -72,6 +75,7 @@ export function saveRenderArtifact(opts: {
     style: opts.style,
     mode: opts.mode,
     providerLabel: opts.providerLabel,
+    ...(opts.cdnUrl ? { cdnUrl: opts.cdnUrl } : {}),
   };
   try {
     fs.mkdirSync(outDir(), { recursive: true });
@@ -223,6 +227,7 @@ export type CachedCloudRenderMeta = {
   roomId?: string;
   providerLabel: string;
   modelName: string;
+  cdnUrl?: string;
   createdAt: number;
 };
 
@@ -268,6 +273,7 @@ export function writeCloudRenderCache(opts: {
   pngBuffer: Buffer;
   providerLabel: string;
   modelName: string;
+  cdnUrl?: string;
 }): boolean {
   if (opts.mode !== "cloud_ai") return false;
   if (!SHA256_HEX_RE.test(opts.cacheKey)) return false;
@@ -282,6 +288,7 @@ export function writeCloudRenderCache(opts: {
       roomId: opts.roomId,
       providerLabel: opts.providerLabel,
       modelName: opts.modelName,
+      ...(opts.cdnUrl ? { cdnUrl: opts.cdnUrl } : {}),
       createdAt: Date.now(),
     };
     fs.writeFileSync(cacheImagePath(opts.cacheKey), opts.pngBuffer);
@@ -290,4 +297,28 @@ export function writeCloudRenderCache(opts: {
   } catch {
     return false;
   }
+}
+
+/**
+ * Persists a rendered image buffer to Aliyun OSS under `renders/images/<id>.<ext>`
+ * when OSS env vars are configured. Returns the CDN URL on success or `null` otherwise.
+ */
+export async function persistRenderImageToOss(
+  id: string,
+  imageBuffer: Buffer,
+  mimeType = "image/png",
+): Promise<string | null> {
+  if (!isValidRenderId(id) || !imageBuffer.byteLength) return null;
+  if (!isAliyunOssConfigured()) return null;
+  const normMime = mimeType.toLowerCase();
+  const ext = normMime === "image/jpeg" ? "jpg" : normMime === "image/webp" ? "webp" : "png";
+  const contentType = normMime === "image/jpeg" || normMime === "image/webp" ? normMime : "image/png";
+  const uploaded = await uploadBufferToOss({
+    objectKey: `renders/images/${id}.${ext}`,
+    body: imageBuffer,
+    contentType,
+    cacheControl: "public, max-age=2592000",
+    timeoutMs: 30_000,
+  });
+  return uploaded?.url ?? null;
 }

@@ -11,6 +11,7 @@ import {
   type VideoRoomChapter,
 } from "@/lib/home/aiVideoRenderTypes";
 import type { Lang } from "@/lib/home/types";
+import { resolvePublicAssetUrl } from "@/lib/home/assetUrl";
 
 const CHAPTER_NAV_ARIA: Record<Lang, string> = {
   "zh-Hans": "全屋空间章节跳转",
@@ -155,14 +156,18 @@ export function RoomChapterVideoPlayer(props: {
 
   const activeChapter = activeIdx >= 0 && activeIdx < chapters.length ? chapters[activeIdx] : null;
 
+  const resolvedSrc = resolvePublicAssetUrl(src);
+  const resolvedPoster = poster ? resolvePublicAssetUrl(poster) : undefined;
+
   return (
     <div className="room-chapter-player-shell">
       <div className={`${wrapClassName} room-chapter-video-frame`} data-testid={wrapTestId}>
         <video
           ref={assignRef}
-          key={src}
-          src={src}
-          poster={poster}
+          key={resolvedSrc}
+          src={resolvedSrc}
+          poster={resolvedPoster}
+          crossOrigin="anonymous"
           autoPlay={autoPlay}
           controls
           playsInline

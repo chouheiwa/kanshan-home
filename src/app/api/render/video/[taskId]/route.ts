@@ -14,7 +14,9 @@ import {
   isVideoTaskStage,
   MINIMAX_H3_VIDEO_MODEL,
   normalizeUpstreamChapters,
+  persistVideoBufferToOss,
   readCachedVideoStat,
+  resolveCachedVideoUrl,
   updateVideoTask,
   VIDEO_STAGE_LABELS,
   videoFileApiUrl,
@@ -49,7 +51,7 @@ export async function GET(req: Request, ctx: { params: Promise<{ taskId: string 
     return Response.json({ error: "无权查看其他用户的视频渲染任务。" }, { status: 403 });
   }
 
-  // Already persisted locally
+  // Already persisted locally (or on OSS CDN)
   if (task.status === "succeeded" && hasCachedVideo(task.cacheKey)) {
     const stat = readCachedVideoStat(task.cacheKey);
     const doneRes: VideoGenerationResult = {
@@ -61,7 +63,7 @@ export async function GET(req: Request, ctx: { params: Promise<{ taskId: string 
       stage: "done",
       progress: 100,
       cached: true,
-      videoUrl: videoFileApiUrl(task.cacheKey),
+      videoUrl: task.videoUrl || resolveCachedVideoUrl(task.cacheKey, stat?.meta),
       model: MINIMAX_H3_VIDEO_MODEL,
       width: task.width,
       height: task.height,
@@ -194,6 +196,7 @@ export async function GET(req: Request, ctx: { params: Promise<{ taskId: string 
   }
 
   if (status === "succeeded") {
+    let ossUrl: string | null = null;
     if (!hasCachedVideo(task.cacheKey)) {
       let fileRes: Response;
       try {
@@ -212,7 +215,9 @@ export async function GET(req: Request, ctx: { params: Promise<{ taskId: string 
       if (!arr.byteLength || arr.byteLength > MAX_VIDEO_BYTES) {
         return Response.json({ error: "MP4 成片文件异常或超出大小限制。" }, { status: 502 });
       }
-      const saved = writeCachedVideoAtomic(task.cacheKey, Buffer.from(arr), {
+      const mp4Buffer = Buffer.from(arr);
+      ossUrl = await persistVideoBufferToOss(task.cacheKey, mp4Buffer);
+      const saved = writeCachedVideoAtomic(task.cacheKey, mp4Buffer, {
         mode,
         chainMode,
         designId: task.designId,
@@ -225,13 +230,17 @@ export async function GET(req: Request, ctx: { params: Promise<{ taskId: string 
         model: MINIMAX_H3_VIDEO_MODEL,
         totalRooms,
         chapters,
+        ossUrl: ossUrl ?? undefined,
       });
-      if (!saved.ok) {
+      if (!saved.ok && !ossUrl) {
         return Response.json({ error: "本地缓存写入 MP4 失败，请检查磁盘权限。" }, { status: 500 });
       }
+    } else {
+      const stat = readCachedVideoStat(task.cacheKey);
+      ossUrl = stat?.meta?.ossUrl ?? null;
     }
 
-    const url = videoFileApiUrl(task.cacheKey);
+    const url = ossUrl || videoFileApiUrl(task.cacheKey);
     updateVideoTask(taskId, {
       mode,
       chainMode,

@@ -1,5 +1,7 @@
 "use client";
 
+import { resolvePublicAssetUrl } from "@/lib/home/assetUrl";
+
 export type KanshanLogoVariant = "badge" | "mark" | "mono";
 
 export const KANSHAN_BRAND_ICON_128 = "/kanshan/brand-icon-128.png";
@@ -33,7 +35,7 @@ export function KanshanLogo({
     .join(" ");
 
   const isBadge = variant === "badge";
-  const src = size <= 64 ? KANSHAN_BRAND_ICON_128 : KANSHAN_BRAND_ICON_512;
+  const src = resolvePublicAssetUrl(size <= 64 ? KANSHAN_BRAND_ICON_128 : KANSHAN_BRAND_ICON_512);
 
   return (
     <span

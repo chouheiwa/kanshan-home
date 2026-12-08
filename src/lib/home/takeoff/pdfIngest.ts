@@ -3,6 +3,7 @@
 
 import { parseScaleRatio } from "./scale";
 import { rgbaToGrayscale, type GrayscaleRaster } from "./oneclick";
+import { resolvePublicAssetUrl } from "../assetUrl";
 
 export const MAX_PDF_BYTES = 15 * 1024 * 1024;
 export const DEFAULT_THUMBNAIL_DPI = 56;
@@ -75,7 +76,7 @@ let workerConfigured = false;
 async function getPdfJs() {
   const pdfjs = await import("pdfjs-dist");
   if (!workerConfigured && typeof window !== "undefined") {
-    pdfjs.GlobalWorkerOptions.workerSrc = "/pdf.worker.min.mjs";
+    pdfjs.GlobalWorkerOptions.workerSrc = resolvePublicAssetUrl("/pdf.worker.min.mjs");
     workerConfigured = true;
   }
   return pdfjs;

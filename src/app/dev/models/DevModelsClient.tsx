@@ -4,13 +4,18 @@ import { Suspense, useMemo } from "react";
 import { Canvas } from "@react-three/fiber";
 import { Environment, Lightformer, OrbitControls, Text, useGLTF } from "@react-three/drei";
 import * as THREE from "three";
+import { resolvePublicAssetUrl } from "@/lib/home/assetUrl";
+
+const configureGltfLoader: NonNullable<Parameters<typeof useGLTF>[3]> = (loader) => {
+  loader.setCrossOrigin("anonymous");
+};
 
 const ALL = ["modern_wooden_cabinet", "coffee_table_round_01", "dining_chair_02", "modern_arm_chair_01", "Shelf_01"];
 
 const IDS = typeof window !== "undefined" && new URLSearchParams(location.search).get("ids") ? new URLSearchParams(location.search).get("ids")!.split(",") : ALL;
 
 function Model({ id, x, z }: { id: string; x: number; z: number }) {
-  const { scene } = useGLTF(`/models/${id}/model.glb`);
+  const { scene } = useGLTF(resolvePublicAssetUrl(`/models/${id}/model.glb`), true, true, configureGltfLoader);
   const { obj, size } = useMemo(() => {
     const o = scene.clone(true);
     const b = new THREE.Box3().setFromObject(o);

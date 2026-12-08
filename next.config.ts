@@ -9,9 +9,33 @@ const SECURITY_HEADERS = [
   { key: "Permissions-Policy", value: "camera=(), microphone=(), geolocation=()" },
 ];
 
+const assetCdnUrl = (process.env.NEXT_PUBLIC_ASSET_CDN_URL || "").trim().replace(/\/+$/, "");
+
+function buildRemotePatterns(): NonNullable<NextConfig["images"]>["remotePatterns"] {
+  const patterns: NonNullable<NonNullable<NextConfig["images"]>["remotePatterns"]> = [
+    { protocol: "https", hostname: "cdn.kanshanhome.chouheiwa.top", pathname: "/**" },
+  ];
+  if (assetCdnUrl) {
+    try {
+      const parsed = new URL(assetCdnUrl);
+      const protocol = parsed.protocol === "http:" ? "http" : "https";
+      if (!patterns.some((p) => p.hostname === parsed.hostname && p.protocol === protocol)) {
+        patterns.push({ protocol, hostname: parsed.hostname, pathname: "/**" });
+      }
+    } catch {
+      // Ignore malformed NEXT_PUBLIC_ASSET_CDN_URL during config parsing
+    }
+  }
+  return patterns;
+}
+
 const nextConfig: NextConfig = {
   // 允许把生产构建输出到别的目录，避免和正在运行的开发服务器抢 .next
   distDir: process.env.NEXT_DIST_DIR || ".next",
+  assetPrefix: assetCdnUrl || undefined,
+  images: {
+    remotePatterns: buildRemotePatterns(),
+  },
   compress: true,
   experimental: {
     optimizePackageImports: ["@react-three/drei", "three"],

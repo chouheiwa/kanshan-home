@@ -18,6 +18,7 @@ import {
   pbrWoodGrainSet,
 } from "./textures";
 import { WALL_H, buildWallOpenings, photoCamera, type WallWithOpenings } from "@/lib/home/geometry";
+import { resolvePublicAssetUrl } from "@/lib/home/assetUrl";
 import { footprint, pointInPolygon, resolveMovedPlacement, type MoveResolution } from "@/lib/home/layout";
 import { boundsOf } from "@/lib/home/presets";
 import { fmtArea, fmtDims } from "@/lib/home/units";
@@ -4278,10 +4279,15 @@ class ModelErrorBoundary extends Component<
   }
 }
 
+const configureGltfLoader: NonNullable<Parameters<typeof useGLTF>[3]> = (loader) => {
+  loader.setCrossOrigin("anonymous");
+};
+
 /** 写实模型（支持内置 /models/<id>/model.glb 与用户自定义上传 /api/designs/.../assets/...）：按目录尺寸逐轴缩放，底部落地、居中 */
 function ModelFit({ id, w, d, h }: { id: string; w: number; d: number; h: number }) {
-  const url = id.startsWith("/") || id.startsWith("http") ? id : `/models/${id}/model.glb`;
-  const { scene } = useGLTF(url);
+  const rawUrl = id.startsWith("/") || id.startsWith("http") ? id : `/models/${id}/model.glb`;
+  const url = resolvePublicAssetUrl(rawUrl);
+  const { scene } = useGLTF(url, true, true, configureGltfLoader);
   const invalidate = useThree((s) => s.invalidate);
   const obj = useMemo(() => {
     const o = scene.clone(true);

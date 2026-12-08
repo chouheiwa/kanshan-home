@@ -14,7 +14,8 @@
     "test:e2e:headed": "playwright test --headed",
     "check": "tsc --noEmit && npm test",
     "fill-hant": "tsx scripts/fill-hant.ts",
-    "mcp": "tsx scripts/mcp-server.ts"
+    "mcp": "tsx scripts/mcp-server.ts",
+    "oss:sync": "node scripts/sync-static-to-oss.mjs"
   },
   "dependencies": {
     "@react-three/drei": "10.7.6",

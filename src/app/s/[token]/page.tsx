@@ -2,6 +2,7 @@
 // S3 社区传播裂变入口：顶部呈现只读浏览与知乎登录后同款体验 CTA，帮助知乎/微信读者一键转化。
 import { notFound } from "next/navigation";
 import { loadDesign, resolveShareToken } from "@/lib/home/store";
+import { resolvePublicAssetUrl } from "@/lib/home/assetUrl";
 import ExportView from "@/components/home/ExportView";
 import { type Lang } from "@/lib/home/types";
 import { resolveServerLang } from "@/lib/i18nServer";
@@ -95,7 +96,7 @@ export default async function SharePage({
             >
               {/* eslint-disable-next-line @next/next/no-img-element */}
               <img
-                src="/kanshan/brand-icon-128.png"
+                src={resolvePublicAssetUrl("/kanshan/brand-icon-128.png")}
                 alt=""
                 width={18}
                 height={18}

@@ -7,6 +7,7 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { resolveAiRenderV1BaseUrl } from "./aiRender/provider";
+import { isAliyunOssConfigured, uploadBufferToOss } from "@/lib/storage/aliyunOss";
 import {
   DEFAULT_VIDEO_CHAIN_MODE,
   DEFAULT_VIDEO_DURATION_SEC,
@@ -78,6 +79,7 @@ export type CachedVideoMeta = {
   model: string;
   totalRooms?: number;
   chapters?: VideoRoomChapter[];
+  ossUrl?: string;
   createdAt: number;
 };
 
@@ -262,6 +264,7 @@ export function writeCachedVideoAtomic(
       model: meta?.model ?? MINIMAX_H3_VIDEO_MODEL,
       totalRooms: meta?.totalRooms,
       chapters: meta?.chapters,
+      ossUrl: meta?.ossUrl,
       createdAt: Date.now(),
     };
     const tmpMeta = `${metaPath}.${crypto.randomBytes(4).toString("hex")}.tmp`;
@@ -433,4 +436,34 @@ export function getVideoUpstreamConfig(): { v1BaseUrl: string; apiKey: string } 
 
 export function videoFileApiUrl(cacheKey: string): string {
   return `/api/render/video/file/${cacheKey}`;
+}
+
+export function resolveCachedVideoUrl(
+  cacheKey: string,
+  meta?: Pick<CachedVideoMeta, "ossUrl"> | null,
+): string {
+  const ossUrl = meta?.ossUrl?.trim();
+  if (ossUrl) return ossUrl;
+  return videoFileApiUrl(cacheKey);
+}
+
+/**
+ * Persists a generated MP4 video buffer to Aliyun OSS under `renders/videos/<cacheKey>.mp4`
+ * when OSS env vars are configured. Returns the fast CDN URL on success, or `null` to fall back
+ * seamlessly to local disk streaming (`/api/render/video/file/<cacheKey>`).
+ */
+export async function persistVideoBufferToOss(
+  cacheKey: string,
+  mp4Buffer: Buffer,
+): Promise<string | null> {
+  if (!isValidVideoCacheKey(cacheKey) || !mp4Buffer.byteLength) return null;
+  if (!isAliyunOssConfigured()) return null;
+  const uploaded = await uploadBufferToOss({
+    objectKey: `renders/videos/${cacheKey}.mp4`,
+    body: mp4Buffer,
+    contentType: "video/mp4",
+    cacheControl: "public, max-age=2592000",
+    timeoutMs: 60_000,
+  });
+  return uploaded?.url ?? null;
 }

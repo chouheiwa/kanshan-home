@@ -7,6 +7,7 @@ import type { HomeSummary, PlanSummary } from "@/lib/home/summary";
 import type { Lang } from "@/lib/home/types";
 import { fmtArea } from "@/lib/home/units";
 import { appendDemoQuery } from "@/lib/home/demoScript"; // Demo Mode
+import { resolvePublicAssetUrl } from "@/lib/home/assetUrl";
 import { useActionDialog } from "./ActionDialog";
 import { AccountMenu } from "@/components/auth/AccountMenu";
 import { useAuth } from "@/components/auth/AuthProvider";
@@ -1535,7 +1536,7 @@ export default function HomesPage({ heroKpis }: { heroKpis?: HeroKpiStats } = {}
                       {/* Base layer (z-0): 100% pixel-aligned raw concrete bare-shell apartment */}
                       {/* eslint-disable-next-line @next/next/no-img-element */}
                       <img
-                        src="/showcase/hero-living-bare.jpg"
+                        src={resolvePublicAssetUrl("/showcase/hero-living-bare.jpg")}
                         alt={stageCopy.bareAlt}
                         className="kh-hero-img kh-hero-layer-bare"
                         data-testid="hero-bare-img"
@@ -1545,7 +1546,7 @@ export default function HomesPage({ heroKpis }: { heroKpis?: HeroKpiStats } = {}
                       {/* Animated reveal layer (z-10): final sunny furnished showroom dynamically clipped */}
                       {/* eslint-disable-next-line @next/next/no-img-element */}
                       <img
-                        src="/showcase/hero-living.jpg"
+                        src={resolvePublicAssetUrl("/showcase/hero-living.jpg")}
                         alt={t("heroHeadline")}
                         className="kh-hero-img kh-hero-layer-final"
                         data-testid="hero-finished-img"
@@ -2224,7 +2225,7 @@ function ShowroomCard({
     >
       <div className="kh-sr-cover">
         {/* eslint-disable-next-line @next/next/no-img-element */}
-        <img src={sr.image} alt={t(sr.titleKey)} className="kh-sr-img" loading="lazy" />
+        <img src={resolvePublicAssetUrl(sr.image)} alt={t(sr.titleKey)} className="kh-sr-img" loading="lazy" />
         <span className="kh-sr-tag">{t(sr.tagKey)}</span>
       </div>
       <div className="kh-sr-body">

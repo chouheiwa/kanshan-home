@@ -3,6 +3,7 @@
 // architectural vector floorplan fallback using the real room polygons — zero blank/black frames.
 
 import { fmtCurrencyAmount, type ZhihuSharePostMetrics } from "./zhihuSharePost";
+import { resolvePublicAssetUrl } from "./assetUrl";
 import type { Floorplan, Lang, Placement } from "./types";
 
 const POSTER_W = 1080;
@@ -372,7 +373,7 @@ export async function renderZhihuSharePosterDataUrl(
   // Load live 3D screenshot + official Kanshan Home / Liu Kanshan brand icon concurrently
   const [heroImg, primaryBrandImg] = await Promise.all([
     snapshotDataUrl ? loadImage(snapshotDataUrl) : Promise.resolve(null),
-    loadImage(OFFICIAL_BRAND_ICON_URL),
+    loadImage(resolvePublicAssetUrl(OFFICIAL_BRAND_ICON_URL)),
   ]);
   const brandImg = primaryBrandImg ?? (await loadImage(FALLBACK_BRAND_ICON_URL));
 

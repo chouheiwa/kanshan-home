@@ -9,6 +9,7 @@
 // - Zero-login instant showcase playback (`showcase: true`); strict 401 auth enforcement for live GPU generation.
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useAuth } from "@/components/auth/AuthProvider";
+import { resolvePublicAssetUrl } from "@/lib/home/assetUrl";
 import { extractGuideFromCanvas, renderArchitecturalRoomCanvas } from "@/lib/home/aiRender";
 import {
   DEFAULT_VIDEO_CHAIN_MODE,
@@ -728,10 +729,11 @@ export function AiVideoRenderPanel(props: {
   const activeStepIdx = getVideoStageStepIndex(stage, activeGenMode);
   const progressSteps = activeGenMode === "whole_house" ? WHOLE_HOUSE_PROGRESS_STEPS : VIDEO_PROGRESS_STEPS;
   const currentRoomObj = fp.rooms.find((r) => r.id === roomId);
-  const downloadHref = videoResult?.videoUrl
-    ? videoResult.videoUrl.startsWith("/api/render/video/file/")
-      ? `${videoResult.videoUrl}?download=1`
-      : videoResult.videoUrl
+  const resolvedVideoUrl = videoResult?.videoUrl ? resolvePublicAssetUrl(videoResult.videoUrl) : "";
+  const downloadHref = resolvedVideoUrl
+    ? resolvedVideoUrl.startsWith("/api/render/video/file/")
+      ? `${resolvedVideoUrl}?download=1`
+      : resolvedVideoUrl
     : "";
 
   const isDualFrameMode = videoMode === "single_room" && motionPreset === "first_last_flythrough";
@@ -931,8 +933,8 @@ export function AiVideoRenderPanel(props: {
             </div>
           ) : videoResult?.videoUrl && !isDualFrameMode ? (
             <RoomChapterVideoPlayer
-              src={videoResult.videoUrl}
-              poster={videoResult.posterUrl || startFrameUrl || SHOWCASE_DEMO_POSTER_URL}
+              src={resolvePublicAssetUrl(videoResult.videoUrl)}
+              poster={resolvePublicAssetUrl(videoResult.posterUrl || startFrameUrl || SHOWCASE_DEMO_POSTER_URL)}
               chapters={videoResult.chapters}
               lang={lang}
               muted={muted}

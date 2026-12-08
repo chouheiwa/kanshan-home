@@ -5,6 +5,7 @@
 // so the whole-house MP4 can be dropped in with zero code changes.
 import fs from "node:fs";
 import path from "node:path";
+import { resolvePublicAssetUrl } from "./assetUrl";
 import {
   DEFAULT_VIDEO_CHAIN_MODE,
   DEFAULT_VIDEO_FPS,
@@ -125,9 +126,9 @@ export function resolveWholeHouseShowcaseManifest(opts?: {
       hasWholeHouseAsset: true,
       mode: "whole_house",
       chainMode,
-      videoUrl: WHOLE_HOUSE_SHOWCASE_VIDEO_URL,
-      posterUrl,
-      input3dUrl,
+      videoUrl: resolvePublicAssetUrl(WHOLE_HOUSE_SHOWCASE_VIDEO_URL),
+      posterUrl: resolvePublicAssetUrl(posterUrl),
+      input3dUrl: resolvePublicAssetUrl(input3dUrl),
       model: MINIMAX_H3_VIDEO_MODEL,
       width,
       height,
@@ -143,9 +144,9 @@ export function resolveWholeHouseShowcaseManifest(opts?: {
     hasWholeHouseAsset: false,
     mode: requestedMode ?? "whole_house",
     chainMode: DEFAULT_VIDEO_CHAIN_MODE,
-    videoUrl: SHOWCASE_DEMO_VIDEO_URL,
-    posterUrl: SHOWCASE_DEMO_POSTER_URL,
-    input3dUrl: SHOWCASE_DEMO_3D_INPUT_URL,
+    videoUrl: resolvePublicAssetUrl(SHOWCASE_DEMO_VIDEO_URL),
+    posterUrl: resolvePublicAssetUrl(SHOWCASE_DEMO_POSTER_URL),
+    input3dUrl: resolvePublicAssetUrl(SHOWCASE_DEMO_3D_INPUT_URL),
     model: MINIMAX_H3_VIDEO_MODEL,
     width: DEFAULT_VIDEO_WIDTH,
     height: DEFAULT_VIDEO_HEIGHT,

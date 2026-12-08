@@ -10,6 +10,7 @@ import { authCopy, localizeAuthApiError, resolveLoginNotice } from "@/lib/authI1
 import { broadcastAuthLogout } from "@/lib/authSync";
 import type { FactoryRole } from "@/lib/factoryAuth";
 import { CATALOG_KEY_OPTIONS } from "@/lib/home/factoryCatalog";
+import { resolvePublicAssetUrl } from "@/lib/home/assetUrl";
 import type { Lang } from "@/lib/home/types";
 import { KanshanMascot } from "./KanshanMascot";
 import { GITHUB_REPO_URL, OPEN_SOURCE_PAGE_PATH, OSS_COPY } from "@/lib/openSource";
@@ -533,7 +534,7 @@ export default function LoginPage({
           <div className="login-showcase login-photo-showcase">
             {/* eslint-disable-next-line @next/next/no-img-element */}
             <img
-              src="/showcase/hero-living.jpg"
+              src={resolvePublicAssetUrl("/showcase/hero-living.jpg")}
               alt={c("brandName")}
               className="login-showcase-img"
             />

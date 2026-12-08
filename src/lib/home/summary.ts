@@ -44,7 +44,7 @@ const r2 = (n: number) => Math.round(n * 100) / 100;
 
 export function coverFor(designId: string): string | undefined {
   const job = listJobs(designId).find((j) => j.status === "done" && j.quality !== "panorama");
-  return job ? `/api/renders/${job.id}/image` : undefined;
+  return job ? (job.cdnUrl || `/api/renders/${job.id}/image`) : undefined;
 }
 
 export function planSummary(d: Design): PlanSummary {

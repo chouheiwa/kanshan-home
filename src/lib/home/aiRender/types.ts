@@ -110,6 +110,8 @@ export type AiRenderResult = {
   roomKind?: Room["kind"];
   beforeDataUrl: string;
   afterDataUrl: string;
+  /** Optional Aliyun OSS / CDN URL when persistent cloud object storage is configured. */
+  cdnUrl?: string;
   guideDataUrl?: string;
   promptUsed: string;
   negativePrompt: string;
@@ -135,6 +137,7 @@ export type AiRenderHistoryItem = {
   providerLabel: string;
   hasMask: boolean;
   cacheHit?: boolean;
+  cdnUrl?: string;
 };
 
 export type ArchitecturalPromptBundle = {

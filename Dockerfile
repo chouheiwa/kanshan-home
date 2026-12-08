@@ -9,8 +9,10 @@ RUN npm ci
 FROM node:22-slim AS builder
 WORKDIR /app
 ARG NEXT_PUBLIC_SITE_URL=https://kanshanhome.chouheiwa.top
+ARG NEXT_PUBLIC_ASSET_CDN_URL=
 ENV NEXT_TELEMETRY_DISABLED=1 \
-    NEXT_PUBLIC_SITE_URL=$NEXT_PUBLIC_SITE_URL
+    NEXT_PUBLIC_SITE_URL=$NEXT_PUBLIC_SITE_URL \
+    NEXT_PUBLIC_ASSET_CDN_URL=$NEXT_PUBLIC_ASSET_CDN_URL
 COPY --from=deps /app/node_modules ./node_modules
 COPY . .
 RUN npm run build

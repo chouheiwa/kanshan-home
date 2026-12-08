@@ -16,6 +16,7 @@ import {
   computeCloudRenderCacheKey,
   computeDesignStructuralHash,
   computeLightingSignature,
+  persistRenderImageToOss,
   readCloudRenderCache,
   saveRenderArtifact,
   sha256Hex,
@@ -124,11 +125,14 @@ export async function POST(req: Request, ctx: { params: Promise<{ id: string }> 
       modelName,
     });
 
+    const renderId = newAiRenderId();
     let out: { mode: "cloud_ai" | "studio_preview"; afterDataUrl: string; providerLabel: string; elapsedMs: number };
     let cacheHit = false;
+    let cdnUrl: string | undefined;
     const cached = !bypassCache ? readCloudRenderCache(cacheKey) : null;
     if (cached) {
       cacheHit = true;
+      cdnUrl = cached.cdnUrl;
       out = {
         mode: "cloud_ai",
         afterDataUrl: cached.afterDataUrl,
@@ -152,31 +156,34 @@ export async function POST(req: Request, ctx: { params: Promise<{ id: string }> 
           { status: 502 },
         );
       }
-      if (out.mode === "cloud_ai") {
-        const decodedCloud = decodeImageDataUrl(out.afterDataUrl, 16_000_000);
-        if (decodedCloud) {
+      const decodedOut = decodeImageDataUrl(out.afterDataUrl, 16_000_000);
+      if (decodedOut) {
+        cdnUrl = (await persistRenderImageToOss(renderId, decodedOut.buffer, decodedOut.mime)) ?? undefined;
+        if (out.mode === "cloud_ai") {
           writeCloudRenderCache({
             cacheKey,
             mode: out.mode,
             kind: "virtual_staging",
             style,
             roomId: `staging:${roomKind}`,
-            pngBuffer: decodedCloud.buffer,
+            pngBuffer: decodedOut.buffer,
             providerLabel: out.providerLabel,
             modelName,
+            cdnUrl,
           });
         }
       }
     }
 
     const result: AiRenderResult = {
-      id: newAiRenderId(),
+      id: renderId,
       kind: "virtual_staging",
       mode: out.mode,
       style,
       roomKind,
       beforeDataUrl: rawPhotoDataUrl,
       afterDataUrl: out.afterDataUrl,
+      ...(cdnUrl ? { cdnUrl } : {}),
       promptUsed: built.prompt,
       negativePrompt: built.negativePrompt,
       elapsedMs: out.elapsedMs,
@@ -200,6 +207,7 @@ export async function POST(req: Request, ctx: { params: Promise<{ id: string }> 
       providerLabel: result.providerLabel,
       hasMask: false,
       cacheHit,
+      ...(cdnUrl ? { cdnUrl } : {}),
     });
 
     return Response.json(result);
@@ -258,11 +266,14 @@ export async function POST(req: Request, ctx: { params: Promise<{ id: string }> 
     modelName,
   });
 
+  const renderId = newAiRenderId();
   let out: { mode: "cloud_ai" | "studio_preview"; afterDataUrl: string; providerLabel: string; elapsedMs: number };
   let cacheHit = false;
+  let cdnUrl: string | undefined;
   const cached = !bypassCache ? readCloudRenderCache(cacheKey) : null;
   if (cached) {
     cacheHit = true;
+    cdnUrl = cached.cdnUrl;
     out = {
       mode: "cloud_ai",
       afterDataUrl: cached.afterDataUrl,
@@ -288,31 +299,34 @@ export async function POST(req: Request, ctx: { params: Promise<{ id: string }> 
         { status: 502 },
       );
     }
-    if (out.mode === "cloud_ai") {
-      const decodedCloud = decodeImageDataUrl(out.afterDataUrl, 16_000_000);
-      if (decodedCloud) {
+    const decodedOut = decodeImageDataUrl(out.afterDataUrl, 16_000_000);
+    if (decodedOut) {
+      cdnUrl = (await persistRenderImageToOss(renderId, decodedOut.buffer, decodedOut.mime)) ?? undefined;
+      if (out.mode === "cloud_ai") {
         writeCloudRenderCache({
           cacheKey,
           mode: out.mode,
           kind,
           style,
           roomId,
-          pngBuffer: decodedCloud.buffer,
+          pngBuffer: decodedOut.buffer,
           providerLabel: out.providerLabel,
           modelName,
+          cdnUrl,
         });
       }
     }
   }
 
   const result: AiRenderResult = {
-    id: newAiRenderId(),
+    id: renderId,
     kind,
     mode: out.mode,
     style,
     roomId,
     beforeDataUrl: sourceImageDataUrl,
     afterDataUrl: out.afterDataUrl,
+    ...(cdnUrl ? { cdnUrl } : {}),
     guideDataUrl: guideImageDataUrl,
     promptUsed: promptBundle.prompt,
     negativePrompt: promptBundle.negativePrompt,
@@ -336,6 +350,7 @@ export async function POST(req: Request, ctx: { params: Promise<{ id: string }> 
     providerLabel: result.providerLabel,
     hasMask,
     cacheHit,
+    ...(cdnUrl ? { cdnUrl } : {}),
   });
 
   // Persist completed room render PNG + metadata for Home covers, ExportView, and Community Gallery
@@ -350,6 +365,7 @@ export async function POST(req: Request, ctx: { params: Promise<{ id: string }> 
       style: result.style,
       mode: result.mode,
       providerLabel: result.providerLabel,
+      cdnUrl,
     });
   }
 
