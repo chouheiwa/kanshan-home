@@ -11,6 +11,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useAuth } from "@/components/auth/AuthProvider";
 import { extractGuideFromCanvas, renderArchitecturalRoomCanvas } from "@/lib/home/aiRender";
 import {
+  DEFAULT_VIDEO_CHAIN_MODE,
   DEFAULT_VIDEO_DURATION_SEC,
   DEFAULT_WHOLE_HOUSE_CLIP_DURATION_SEC,
   DEFAULT_WHOLE_HOUSE_TRANSITION_SEC,
@@ -411,6 +412,7 @@ export function AiVideoRenderPanel(props: {
             width: 960,
             height: 544,
             lang,
+            chainMode: DEFAULT_VIDEO_CHAIN_MODE,
             onProgress: (p) => {
               if (!mountedRef.current) return;
               if (p.firstFrameDataUrl) {
@@ -435,16 +437,18 @@ export function AiVideoRenderPanel(props: {
 
         if (!mountedRef.current) return;
 
-        // Build clean room payloads with deterministic 2D fallback if WebGL returned null for any room
+        // Build clean room payloads for FL2VA First-Last-Frame Chaining:
+        // [room[0].first, room[1].first, ..., room[N-1].first] + room[N-1].last (for smooth closing glide)
         const tourRoomsPayload: WholeHouseTourRoomInput[] = orderedSelectedRooms.map((planRoom, idx) => {
           const cap = capturedFrames[idx];
+          const isFinalRoom = idx === orderedSelectedRooms.length - 1;
           let firstUrl = cap?.firstFrameDataUrl ?? null;
-          let lastUrl = cap?.lastFrameDataUrl ?? null;
+          let lastUrl = isFinalRoom ? (cap?.lastFrameDataUrl ?? null) : null;
           if (!firstUrl) {
             const fallback = captureFrameForRoom(planRoom.roomId, planRoom.startPose);
             firstUrl = fallback.url;
           }
-          if (!lastUrl) {
+          if (isFinalRoom && !lastUrl) {
             const fallbackEnd = onCaptureRoom3D?.(planRoom.roomId, {
               width: 960,
               height: 544,
@@ -482,6 +486,7 @@ export function AiVideoRenderPanel(props: {
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
             mode: "whole_house",
+            chainMode: DEFAULT_VIDEO_CHAIN_MODE,
             designId: design.id,
             stylePrompt: customPrompt.trim() || undefined,
             ratio: "16:9",
@@ -734,6 +739,7 @@ export function AiVideoRenderPanel(props: {
     orderedSelectedRooms.length,
     DEFAULT_WHOLE_HOUSE_CLIP_DURATION_SEC,
     DEFAULT_WHOLE_HOUSE_TRANSITION_SEC,
+    DEFAULT_VIDEO_CHAIN_MODE,
   );
   const isMultiFloorPlan = useMemo(
     () => new Set(plannedRooms.map((r) => r.levelIndex)).size > 1,
@@ -1061,7 +1067,7 @@ export function AiVideoRenderPanel(props: {
               </div>
 
               <div className="ai-video-tour-summary" data-testid="ai-video-tour-summary">
-                <span>🎬 {formatEstimatedTourSummary(orderedSelectedRooms.length, estimatedTourSec, lang)}</span>
+                <span>🔗 {t("aiVideoFl2vaChainBadge")} · {formatEstimatedTourSummary(orderedSelectedRooms.length, estimatedTourSec, lang)}</span>
                 <span className="muted tiny">
                   {orderedSelectedRooms.length}/{WHOLE_HOUSE_MAX_ROOMS}
                 </span>

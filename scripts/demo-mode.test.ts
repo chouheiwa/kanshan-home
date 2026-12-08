@@ -157,7 +157,7 @@ test("DEMO_STEPS defines 6 authentic conversational build-from-empty-room turns 
     [
       'plan_3d_tour_cameras("whole_house")',
       'minimax_h3_image("1536×896", steps=6)',
-      'minimax_h3_tour("FL2VA-Turbo8", "whole_house")',
+      'minimax_h3_tour("FL2VA-Chain", "fl2v_chain")',
     ],
   );
   for (const lang of LANGS) {

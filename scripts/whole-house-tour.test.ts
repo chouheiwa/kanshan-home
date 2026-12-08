@@ -36,6 +36,8 @@ import type { LevelsSettings } from "../src/lib/home/levels/types";
 import { PRESETS } from "../src/lib/home/presets";
 import { LANGS, type Floorplan, type Placement, type Room } from "../src/lib/home/types";
 import {
+  areRoomsDoorConnected,
+  areRoomsWallAdjacent,
   computeRoomWalkthroughPoses,
   estimateWholeHouseDurationSec,
   minDistanceToPolygonEdges,
@@ -72,11 +74,7 @@ test("wholeHouseTourPlanner: orders rooms naturally, filters slivers/voids, sele
 
   // Living room must appear before bedrooms and bathrooms in default tour order
   const livingIdx = plans.findIndex((p) => p.kind === "living");
-  const bedIdx = plans.findIndex((p) => p.kind === "bedroom");
-  const bathIdx = plans.findIndex((p) => p.kind === "bathroom");
-  assert.ok(livingIdx >= 0, "living room should be present");
-  if (bedIdx >= 0) assert.ok(livingIdx < bedIdx, "living should come before bedroom");
-  if (bedIdx >= 0 && bathIdx >= 0) assert.ok(bedIdx < bathIdx, "bedroom should come before bathroom");
+  assert.equal(livingIdx, 0, "living/entry room should start the walking route");
 
   // Every planned room has valid interior Start & End poses strictly inside its polygon
   for (const plan of plans) {
@@ -92,6 +90,105 @@ test("wholeHouseTourPlanner: orders rooms naturally, filters slivers/voids, sele
     assert.ok(glideDist >= 0.08, `start & end poses should move smoothly in ${room.id} (got ${glideDist.toFixed(3)}m)`);
     assert.ok(plan.promptEn.includes("Warm modern cream wood minimalism"));
     assert.equal(FORBIDDEN_BRAND_RE.test(plan.promptEn), false);
+  }
+});
+
+test("wholeHouseTourPlanner: spatial walking-route ordering follows doorway & wall connectivity without hopping", () => {
+  // Linear spatial corridor layout:
+  // [Entry 0..2] --door--> [Living 2..6] --door--> [Master Bed 6..10] --door--> [Bath 10..12] --door--> [Study 12..16]
+  // Notice Master Bed is doorway-connected to Living & Bath, and Study is far right past Bath.
+  // Spatial walking route MUST visit in real walking order: entry -> living -> master -> bath -> study!
+  const rooms: Room[] = [
+    {
+      id: "study_far",
+      name: { en: "Far Study", "zh-Hans": "远端书房", "zh-Hant": "遠端書房", ja: "書斎" },
+      kind: "study",
+      area: 12,
+      polygon: [
+        { x: 12, z: 0 },
+        { x: 16, z: 0 },
+        { x: 16, z: 3 },
+        { x: 12, z: 3 },
+      ],
+    },
+    {
+      id: "bath_mid",
+      name: { en: "Middle Bath", "zh-Hans": "中段卫生间", "zh-Hant": "中段浴室", ja: "浴室" },
+      kind: "bathroom",
+      area: 6,
+      polygon: [
+        { x: 10, z: 0 },
+        { x: 12, z: 0 },
+        { x: 12, z: 3 },
+        { x: 10, z: 3 },
+      ],
+    },
+    {
+      id: "master_mid",
+      name: { en: "Master Bedroom", "zh-Hans": "主卧", "zh-Hant": "主臥", ja: "主寝室" },
+      kind: "bedroom",
+      area: 12,
+      polygon: [
+        { x: 6, z: 0 },
+        { x: 10, z: 0 },
+        { x: 10, z: 3 },
+        { x: 6, z: 3 },
+      ],
+    },
+    {
+      id: "living",
+      name: { en: "Living Room", "zh-Hans": "客厅", "zh-Hant": "客廳", ja: "リビング" },
+      kind: "living",
+      area: 12,
+      polygon: [
+        { x: 2, z: 0 },
+        { x: 6, z: 0 },
+        { x: 6, z: 3 },
+        { x: 2, z: 3 },
+      ],
+    },
+    {
+      id: "entry",
+      name: { en: "Entry Foyer", "zh-Hans": "玄关", "zh-Hant": "玄關", ja: "玄関" },
+      kind: "genkan",
+      area: 6,
+      polygon: [
+        { x: 0, z: 0 },
+        { x: 2, z: 0 },
+        { x: 2, z: 3 },
+        { x: 0, z: 3 },
+      ],
+    },
+  ];
+  const doors = [
+    { id: "d1", x: 2, z: 1.5, rad: 0 },
+    { id: "d2", x: 6, z: 1.5, rad: 0 },
+    { id: "d3", x: 10, z: 1.5, rad: 0 },
+    { id: "d4", x: 12, z: 1.5, rad: 0 },
+  ];
+  const fp: Floorplan = {
+    id: "walk-route-test",
+    name: { en: "Walk Route", "zh-Hans": "动线测试", "zh-Hant": "動線測試", ja: "動線テスト" },
+    blurb: { en: "", "zh-Hans": "", "zh-Hant": "", ja: "" },
+    source: "test",
+    rooms,
+    doors,
+    bounds: { minX: 0, maxX: 16, minZ: 0, maxZ: 3 },
+  };
+
+  assert.equal(areRoomsDoorConnected(rooms[4], rooms[3], doors), true);
+  assert.equal(areRoomsWallAdjacent(rooms[3], rooms[2]), true);
+  assert.equal(areRoomsDoorConnected(rooms[4], rooms[0], doors), false);
+
+  const planned = planWholeHouseTour({ floorplan: fp });
+  assert.deepEqual(
+    planned.map((p) => p.roomId),
+    ["entry", "living", "master_mid", "bath_mid", "study_far"],
+    "rooms must follow the continuous real-world doorway walking sequence",
+  );
+  assert.equal(planned[0].connectedToPrev, false);
+  for (let i = 1; i < planned.length; i++) {
+    assert.equal(planned[i].connectedToPrev, true, `step ${i} (${planned[i].roomId}) should be spatially connected to prev`);
   }
 });
 
@@ -233,7 +330,8 @@ test("whole-house chapters, 4-language i18n, duration estimate, and showcase man
   assert.equal(findActiveChapterIndex(chapters, 4.5), 1);
   assert.equal(findActiveChapterIndex(chapters, 8.2), 2);
   assert.equal(findActiveChapterIndex(chapters, 13.0), 3);
-  assert.equal(estimateWholeHouseDurationSec(4, 4.0, 0.45), 14.7);
+  assert.equal(estimateWholeHouseDurationSec(4, 4.0, 0.45, "fl2v_chain"), 16);
+  assert.equal(estimateWholeHouseDurationSec(4, 4.0, 0.45, "xfade"), 14.7);
 
   for (const lang of LANGS) {
     for (let i = 0; i < chapters.length; i++) {
@@ -253,6 +351,7 @@ test("whole-house chapters, 4-language i18n, duration estimate, and showcase man
   const newKeys: Array<keyof typeof T> = [
     "aiVideoModeWholeHouse",
     "aiVideoModeSingleRoom",
+    "aiVideoFl2vaChainBadge",
     "aiVideoTourRoomsTitle",
     "aiVideoSelectCorePreset",
     "aiVideoQualityFast",
@@ -336,11 +435,12 @@ test("POST /api/render/video (whole_house) & GET /api/render/video/[taskId]: aut
             task_id: "vid_tour_h3_001",
             status: "queued",
             mode: "whole_house",
+            chain_mode: lastTourBody.chain_mode ?? "fl2v_chain",
             total_rooms: rooms.length,
             width: 960,
             height: 544,
             fps: 24,
-            duration_s: 11.1,
+            duration_s: 12.0,
             status_url: "/v1/videos/tasks/vid_tour_h3_001",
             video_url: "/v1/videos/tasks/vid_tour_h3_001/file",
           }),
@@ -359,6 +459,7 @@ test("POST /api/render/video (whole_house) & GET /api/render/video/[taskId]: aut
             status: "running",
             stage: "rendering_room",
             mode: "whole_house",
+            chain_mode: "fl2v_chain",
             progress: 48,
             elapsed_s: 61.2,
             current_room_index: 1,
@@ -367,7 +468,7 @@ test("POST /api/render/video (whole_house) & GET /api/render/video/[taskId]: aut
             width: 960,
             height: 544,
             fps: 24,
-            duration_s: 11.1,
+            duration_s: 12.0,
             chapters: [
               { id: "living", name: "客厅", name_en: "Living Room", start_s: 0.0, end_s: 4.0 },
             ],
@@ -381,6 +482,7 @@ test("POST /api/render/video (whole_house) & GET /api/render/video/[taskId]: aut
           status: "succeeded",
           stage: "done",
           mode: "whole_house",
+          chain_mode: "fl2v_chain",
           progress: 100,
           elapsed_s: 148.5,
           current_room_index: 2,
@@ -389,11 +491,11 @@ test("POST /api/render/video (whole_house) & GET /api/render/video/[taskId]: aut
           width: 960,
           height: 544,
           fps: 24,
-          duration_s: 11.1,
+          duration_s: 12.0,
           chapters: [
             { id: "living", name: "客厅", name_en: "Living Room", start_s: 0.0, end_s: 4.0 },
-            { id: "master", name: "主卧", name_en: "Master Bedroom", start_s: 3.55, end_s: 7.55 },
-            { id: "bath", name: "卫生间", name_en: "Bathroom", start_s: 7.1, end_s: 11.1 },
+            { id: "master", name: "主卧", name_en: "Master Bedroom", start_s: 4.0, end_s: 8.0 },
+            { id: "bath", name: "卫生间", name_en: "Bathroom", start_s: 8.0, end_s: 12.0 },
           ],
           video_url: "/v1/videos/tasks/vid_tour_h3_001/file",
         }),
@@ -425,9 +527,9 @@ test("POST /api/render/video (whole_house) & GET /api/render/video/[taskId]: aut
     const frameA = await makeTestJpegDataUrl([200, 185, 160]);
     const frameB = await makeTestJpegDataUrl([170, 180, 195]);
     const sampleRooms = [
-      { id: "living", name: "客厅", nameEn: "Living Room", prompt: "Living walkthrough", firstFrameDataUrl: frameA, lastFrameDataUrl: frameB },
+      { id: "living", name: "客厅", nameEn: "Living Room", prompt: "Living walkthrough", firstFrameDataUrl: frameA },
       { id: "master", name: "主卧", nameEn: "Master Bedroom", prompt: "Master walkthrough", firstFrameDataUrl: frameA },
-      { id: "bath", name: "卫生间", nameEn: "Bathroom", prompt: "Bath walkthrough", firstFrameDataUrl: frameB },
+      { id: "bath", name: "卫生间", nameEn: "Bathroom", prompt: "Bath walkthrough", firstFrameDataUrl: frameB, lastFrameDataUrl: frameA },
     ];
 
     // 1. Showcase request (`showcase: true`) requires NO login & returns chapters[]
@@ -523,18 +625,21 @@ test("POST /api/render/video (whole_house) & GET /api/render/video/[taskId]: aut
       taskId: string;
       cacheKey: string;
       mode: string;
+      chainMode: string;
       totalRooms: number;
       status: string;
     };
     assert.equal(submitJson.taskId, "vid_tour_h3_001");
     assert.equal(submitJson.mode, "whole_house");
+    assert.equal(submitJson.chainMode, "fl2v_chain");
     assert.equal(submitJson.totalRooms, 3);
     assert.equal(isValidVideoCacheKey(submitJson.cacheKey), true);
     assert.equal(tourCalls, 1);
 
-    // Verify exact Colab /v1/videos/tour JSON contract forwarded
+    // Verify exact Colab /v1/videos/tour JSON contract forwarded with chain_mode: "fl2v_chain" default
     assert.ok(lastTourBody);
     const forwarded = lastTourBody as Record<string, unknown>;
+    assert.equal(forwarded.chain_mode, "fl2v_chain");
     assert.equal(forwarded.style_prompt, "Warm minimalist wood");
     assert.equal(forwarded.clip_duration, 4.0);
     assert.equal(forwarded.transition_s, 0.45);
@@ -542,10 +647,12 @@ test("POST /api/render/video (whole_house) & GET /api/render/video/[taskId]: aut
     const forwardedRooms = forwarded.rooms as Array<Record<string, unknown>>;
     assert.equal(forwardedRooms.length, 3);
     assert.equal(typeof forwardedRooms[0].first_frame_b64, "string");
-    assert.equal(typeof forwardedRooms[0].last_frame_b64, "string");
+    assert.equal(forwardedRooms[0].last_frame_b64, undefined);
+    assert.equal(typeof forwardedRooms[2].first_frame_b64, "string");
+    assert.equal(typeof forwardedRooms[2].last_frame_b64, "string");
     assert.equal(forwardedRooms[0].name_en, "Living Room");
 
-    // 5. Poll 1: propagates per-room progress & currentRoomName
+    // 5. Poll 1: propagates per-room progress, chainMode & currentRoomName
     const poll1 = await videoTaskGet(
       new Request(`http://localhost/api/render/video/${submitJson.taskId}`, {
         headers: { cookie: ownerCookie },
@@ -557,6 +664,7 @@ test("POST /api/render/video (whole_house) & GET /api/render/video/[taskId]: aut
       status: string;
       stage: string;
       mode: string;
+      chainMode: string;
       progress: number;
       currentRoomIndex: number;
       totalRooms: number;
@@ -566,13 +674,14 @@ test("POST /api/render/video (whole_house) & GET /api/render/video/[taskId]: aut
     assert.equal(poll1Json.status, "running");
     assert.equal(poll1Json.stage, "rendering_room");
     assert.equal(poll1Json.mode, "whole_house");
+    assert.equal(poll1Json.chainMode, "fl2v_chain");
     assert.equal(poll1Json.progress, 48);
     assert.equal(poll1Json.currentRoomIndex, 1);
     assert.equal(poll1Json.totalRooms, 3);
     assert.equal(poll1Json.currentRoomName, "主卧");
     assert.equal(poll1Json.chapters.length, 1);
 
-    // 6. Poll 2: succeeded -> downloads MP4, persists atomically with chapters[]
+    // 6. Poll 2: succeeded -> downloads MP4, persists atomically with chapters[] & chainMode
     const poll2 = await videoTaskGet(
       new Request(`http://localhost/api/render/video/${submitJson.taskId}`, {
         headers: { cookie: ownerCookie },
@@ -584,6 +693,7 @@ test("POST /api/render/video (whole_house) & GET /api/render/video/[taskId]: aut
       status: string;
       stage: string;
       mode: string;
+      chainMode: string;
       videoUrl: string;
       durationSec: number;
       chapters: VideoRoomChapter[];
@@ -591,13 +701,14 @@ test("POST /api/render/video (whole_house) & GET /api/render/video/[taskId]: aut
     assert.equal(poll2Json.status, "succeeded");
     assert.equal(poll2Json.stage, "done");
     assert.equal(poll2Json.mode, "whole_house");
-    assert.equal(poll2Json.durationSec, 11.1);
+    assert.equal(poll2Json.chainMode, "fl2v_chain");
+    assert.equal(poll2Json.durationSec, 12.0);
     assert.equal(poll2Json.chapters.length, 3);
-    assert.equal(poll2Json.chapters[1].startSec, 3.55);
+    assert.equal(poll2Json.chapters[1].startSec, 4.0);
     assert.equal(poll2Json.chapters[2].nameEn, "Bathroom");
     assert.equal(poll2Json.videoUrl, `/api/render/video/file/${submitJson.cacheKey}`);
 
-    // 7. Repeat POST hits persistent disk cache (200 OK, 0 new upstream calls, preserves chapters[])
+    // 7. Repeat POST hits persistent disk cache (200 OK, 0 new upstream calls, preserves chapters[] & chainMode)
     const cacheHitRes = await videoPost(
       new Request("http://localhost/api/render/video", {
         method: "POST",
@@ -617,18 +728,21 @@ test("POST /api/render/video (whole_house) & GET /api/render/video/[taskId]: aut
     const cacheHitJson = (await cacheHitRes.json()) as {
       cached: boolean;
       mode: string;
+      chainMode: string;
       chapters: VideoRoomChapter[];
       videoUrl: string;
     };
     assert.equal(cacheHitJson.cached, true);
     assert.equal(cacheHitJson.mode, "whole_house");
+    assert.equal(cacheHitJson.chainMode, "fl2v_chain");
     assert.equal(cacheHitJson.chapters.length, 3);
     assert.equal(cacheHitJson.videoUrl, `/api/render/video/file/${submitJson.cacheKey}`);
     assert.equal(tourCalls, 1);
 
-    // Deterministic whole-house cache key check
+    // Deterministic whole-house cache key check (room ordering & chainMode both affect key)
     const whKey1 = computeWholeHouseCacheKey({
       designId: "d1",
+      chainMode: "fl2v_chain",
       clipDuration: 4.0,
       transitionSeconds: 0.45,
       enhanceKeyframes: false,
@@ -636,12 +750,22 @@ test("POST /api/render/video (whole_house) & GET /api/render/video/[taskId]: aut
     });
     const whKey2 = computeWholeHouseCacheKey({
       designId: "d1",
+      chainMode: "fl2v_chain",
       clipDuration: 4.0,
       transitionSeconds: 0.45,
       enhanceKeyframes: false,
       rooms: [{ id: "bed", firstFrameHash: "bbb" }, { id: "living", firstFrameHash: "aaa" }],
     });
+    const whKeyXfade = computeWholeHouseCacheKey({
+      designId: "d1",
+      chainMode: "xfade",
+      clipDuration: 4.0,
+      transitionSeconds: 0.45,
+      enhanceKeyframes: false,
+      rooms: [{ id: "living", firstFrameHash: "aaa" }, { id: "bed", firstFrameHash: "bbb" }],
+    });
     assert.notEqual(whKey1, whKey2, "reordering rooms must produce a distinct whole-house cache key");
+    assert.notEqual(whKey1, whKeyXfade, "changing chainMode fl2v_chain vs xfade must produce a distinct cache key");
   } finally {
     clearVideoTasksForTests();
     await new Promise<void>((resolve) => server.close(() => resolve()));

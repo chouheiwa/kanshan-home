@@ -139,12 +139,12 @@ const AI_STEPS: readonly {
       en: "\"Render a MiniMax-H3-Image photoreal still & whole-house multi-room walkthrough video\"",
       ja: "「MiniMax-H3-Imageで実写パース化し、MiniMax-H3で全室実景漫遊動画を生成して」",
     },
-    toolCall: 'minimax_h3_tour("FL2VA-Turbo8", "whole_house")',
+    toolCall: 'minimax_h3_tour("FL2VA-Chain", "fl2v_chain")',
     aiReply: {
-      "zh-Hans": "100% 锁定 3D 几何直出电影实景图 + 全屋章节漫游视频！",
-      "zh-Hant": "100% 鎖定 3D 幾何直出電影實景圖 + 全屋章節漫遊影片！",
-      en: "100% 3D-locked 1536×896 photoreal still + whole-house chapter video ready!",
-      ja: "3D幾何100%ロックで1536×896実写＆全室チャプター漫遊動画を生成！",
+      "zh-Hans": "100% 锁定 3D 几何直出电影实景图 + 首尾帧无缝串联全屋漫游视频！",
+      "zh-Hant": "100% 鎖定 3D 幾何直出電影實景圖 + 首尾幀無縫串聯全屋漫遊影片！",
+      en: "100% 3D-locked 1536×896 still + seamless FL2VA first-last-frame whole-house tour!",
+      ja: "3D幾何100%ロックで1536×896実写＆FL2VA首尾無縫連結の全室動画を生成！",
     },
   },
 ];

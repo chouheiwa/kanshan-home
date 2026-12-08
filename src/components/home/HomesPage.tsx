@@ -556,18 +556,18 @@ const WORKFLOW_STEPS: readonly WorkflowStepSpec[] = [
     tag: { "zh-Hans": "全屋实景", "zh-Hant": "全屋實景", en: "H3 Tour", ja: "H3全室動画" },
     title: { "zh-Hans": "全屋实景漫游视频", "zh-Hant": "全屋實景漫遊影片", en: "Whole-House AI Video", ja: "全室AI実景動画" },
     desc: {
-      "zh-Hans": "开源 MiniMax-H3-Image 写实图 + MiniMax-H3 FL2VA 全屋多空间章节实景漫游视频（含 32kHz 立体声）",
-      "zh-Hant": "開源 MiniMax-H3-Image 寫實圖 + MiniMax-H3 FL2VA 全屋多空間章節實景漫遊影片（含 32kHz 立體聲）",
-      en: "Open-source MiniMax-H3-Image photoreal still + MiniMax-H3 FL2VA whole-house multi-room chapter walkthrough video",
-      ja: "オープンソース MiniMax-H3-Image 実写 ＋ MiniMax-H3 全室マルチ空間チャプター実景動画",
+      "zh-Hans": "开源 MiniMax-H3-Image 写实图 + MiniMax-H3 FL2VA 首尾帧无缝串联（一镜到底）全屋漫游视频与空间章节",
+      "zh-Hant": "開源 MiniMax-H3-Image 寫實圖 + MiniMax-H3 FL2VA 首尾幀無縫串聯（一鏡到底）全屋漫遊影片與空間章節",
+      en: "Open-source MiniMax-H3-Image photoreal still + MiniMax-H3 FL2VA seamless first-last-frame whole-house video with chapters",
+      ja: "オープンソース MiniMax-H3-Image 実写 ＋ MiniMax-H3 FL2VA 首尾フレーム無縫連結 全室ウォーク動画＆チャプター",
     },
     prompt: {
-      "zh-Hans": "「用 MiniMax-H3-Image 渲电影实景图，再一键生成全屋多空间实景漫游视频」",
-      "zh-Hant": "「用 MiniMax-H3-Image 渲電影實景圖，再一鍵生成全屋多空間實景漫遊影片」",
-      en: "\"Render a MiniMax-H3-Image photoreal still & generate a whole-house multi-room walkthrough video\"",
-      ja: "「MiniMax-H3-Image で実写化し、MiniMax-H3 で全室マルチ空間の実景ウォーク動画を生成して」",
+      "zh-Hans": "「用 MiniMax-H3-Image 渲电影实景图，再以首尾帧无缝串联生成一整套全屋实景漫游视频」",
+      "zh-Hant": "「用 MiniMax-H3-Image 渲電影實景圖，再以首尾幀無縫串聯生成一整套全屋實景漫遊影片」",
+      en: "\"Render a MiniMax-H3-Image photoreal still & chain the whole home via FL2VA first-last-frame into one seamless video\"",
+      ja: "「MiniMax-H3-Image で実写化し、FL2VA首尾フレーム連結で全室一鏡通しの実景動画を生成して」",
     },
-    metric: { "zh-Hans": "自动多房间 3D 机位 · 空间章节秒切", "zh-Hant": "自動多房間 3D 機位 · 空間章節秒切", en: "Auto 3D multi-room · Interactive chapters", ja: "全室3D自動撮影 · 空間チャプター切替" },
+    metric: { "zh-Hans": "FL2VA 首尾帧一镜到底 · 空间章节秒切", "zh-Hant": "FL2VA 首尾幀一鏡到底 · 空間章節秒切", en: "FL2VA first-last chain · Clickable chapters", ja: "FL2VA首尾無縫連結 · 空間チャプター切替" },
   },
 ];
 

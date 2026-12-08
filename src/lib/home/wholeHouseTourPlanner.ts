@@ -25,6 +25,8 @@ export type TourCameraPose = {
   fov: number;
 };
 
+export type WholeHouseChainMode = "fl2v_chain" | "xfade";
+
 export type WholeHouseTourRoomPlan = {
   /** Stable unique identifier across floors (e.g. `living` or `L1:bed1`). */
   id: string;
@@ -39,6 +41,8 @@ export type WholeHouseTourRoomPlan = {
   ceilingH: number;
   defaultSelected: boolean;
   orderPriority: number;
+  /** True when spatially connected (shared doorway or shared wall) to the preceding room on the walking route. */
+  connectedToPrev: boolean;
   startPose: TourCameraPose;
   endPose: TourCameraPose;
   furnitureKeywords: string[];
@@ -599,10 +603,106 @@ export function buildRoomWalkthroughPrompt(opts: {
   return parts.join(" ");
 }
 
+export function areRoomsDoorConnected(
+  roomA: Room,
+  roomB: Room,
+  doors: ReadonlyArray<{ x: number; z: number }>,
+  toleranceM = 0.35,
+): boolean {
+  for (const d of doors) {
+    if (
+      minDistanceToPolygonEdges(d, roomA.polygon) <= toleranceM &&
+      minDistanceToPolygonEdges(d, roomB.polygon) <= toleranceM
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
+export function areRoomsWallAdjacent(roomA: Room, roomB: Room, toleranceM = 0.25): boolean {
+  const sampleEdgePts = (poly: Pt[]): Pt[] => {
+    const pts: Pt[] = [];
+    for (let i = 0; i < poly.length; i++) {
+      const a = poly[i];
+      const b = poly[(i + 1) % poly.length];
+      pts.push(a, { x: (a.x + b.x) / 2, z: (a.z + b.z) / 2 });
+    }
+    return pts;
+  };
+  for (const p of sampleEdgePts(roomA.polygon)) {
+    if (minDistanceToPolygonEdges(p, roomB.polygon) <= toleranceM) return true;
+  }
+  for (const p of sampleEdgePts(roomB.polygon)) {
+    if (minDistanceToPolygonEdges(p, roomA.polygon) <= toleranceM) return true;
+  }
+  return false;
+}
+
+/**
+ * Order a set of same-floor rooms into a spatially coherent real-world walking route:
+ * - Starts at Entry (`genkan`) / Living Room (`living`), or highest architectural priority room.
+ * - Greedily advances to the nearest spatially connected room (doorway connectivity > shared-wall adjacency > proximity)
+ *   so FL2VA First-Last-Frame Chaining transitions flow smoothly from room to room without awkward jumps.
+ */
+export function orderRoomsByWalkingRoute<T extends { room: Room; area: number; priority: number }>(
+  entries: T[],
+  doors: ReadonlyArray<{ x: number; z: number }>,
+): Array<T & { connectedToPrev: boolean }> {
+  if (entries.length <= 1) {
+    return entries.map((e) => ({ ...e, connectedToPrev: false }));
+  }
+
+  const centers = new Map<T, Pt>();
+  for (const e of entries) {
+    centers.set(e, findDeepInteriorPoint(e.room.polygon));
+  }
+
+  // Pick natural walkthrough start room (Entry / Living Room first, tie-broken by larger area)
+  const remaining = [...entries].sort((a, b) => {
+    if (a.priority !== b.priority) return a.priority - b.priority;
+    return b.area - a.area;
+  });
+
+  const start = remaining.shift()!;
+  const ordered: Array<T & { connectedToPrev: boolean }> = [{ ...start, connectedToPrev: false }];
+
+  while (remaining.length > 0) {
+    const cur = ordered[ordered.length - 1];
+    const curCenter = centers.get(cur) ?? findDeepInteriorPoint(cur.room.polygon);
+
+    let bestIdx = 0;
+    let bestScore = Infinity;
+    let bestConnected = false;
+
+    for (let i = 0; i < remaining.length; i++) {
+      const cand = remaining[i];
+      const candCenter = centers.get(cand) ?? findDeepInteriorPoint(cand.room.polygon);
+      const dist = Math.hypot(candCenter.x - curCenter.x, candCenter.z - curCenter.z);
+      const doorLink = areRoomsDoorConnected(cur.room, cand.room, doors);
+      const wallLink = !doorLink && areRoomsWallAdjacent(cur.room, cand.room);
+      const linkFactor = doorLink ? 0.25 : wallLink ? 0.45 : 1.0;
+      // Gentle architectural flow tie-break (keeps living -> kitchen/dining -> bedrooms -> bath natural when equidistant)
+      const priorityNudge = Math.max(0, cand.priority - 10) * 0.032;
+      const score = dist * linkFactor + priorityNudge;
+      if (score < bestScore) {
+        bestScore = score;
+        bestIdx = i;
+        bestConnected = doorLink || wallLink;
+      }
+    }
+
+    const [next] = remaining.splice(bestIdx, 1);
+    ordered.push({ ...next, connectedToPrev: bestConnected });
+  }
+
+  return ordered;
+}
+
 /**
  * Plan a complete Whole-House Multi-Room Walkthrough across single-floor or multi-floor homes.
- * Returns all valid tourable rooms ordered in a natural architectural tour sequence, with up to
- * `maxDefaultRooms` (default 5) core rooms pre-selected.
+ * Returns all valid tourable rooms ordered along a spatially adjacent real-world walking route
+ * (ideal for FL2VA First-Last-Frame Chaining), with up to `maxDefaultRooms` (default 5) core rooms pre-selected.
  */
 export function planWholeHouseTour(opts: WholeHouseTourPlanOptions): WholeHouseTourRoomPlan[] {
   const {
@@ -698,11 +798,11 @@ export function planWholeHouseTour(opts: WholeHouseTourPlanOptions): WholeHouseT
 
   const activeEntries = rawEntries.length > 0 ? rawEntries : fallbackEntries.slice(0, 3);
 
-  // Sort in natural tour order: floor bucket order -> room architectural priority -> larger area first
+  // Pick up to `maxDefaultRooms` diverse core rooms first (by floor order -> priority -> area)
   const bucketRank = new Map<number, number>();
   buckets.forEach((b, i) => bucketRank.set(b.levelIndex, i));
 
-  activeEntries.sort((a, b) => {
+  const prioritized = [...activeEntries].sort((a, b) => {
     const ba = bucketRank.get(a.bucket.levelIndex) ?? 0;
     const bb = bucketRank.get(b.bucket.levelIndex) ?? 0;
     if (ba !== bb) return ba - bb;
@@ -710,40 +810,55 @@ export function planWholeHouseTour(opts: WholeHouseTourPlanOptions): WholeHouseT
     return b.area - a.area;
   });
 
-  // Determine default selected rooms (up to maxDefaultRooms, preferring diverse core kinds)
   const cap = clamp(Math.trunc(maxDefaultRooms), WHOLE_HOUSE_MIN_ROOMS, WHOLE_HOUSE_MAX_ROOMS);
-  const selectedIndices = new Set<number>();
+  const selectedSet = new Set<RawRoomEntry>();
 
-  if (activeEntries.length <= cap) {
-    activeEntries.forEach((_, idx) => selectedIndices.add(idx));
+  if (prioritized.length <= cap) {
+    prioritized.forEach((e) => selectedSet.add(e));
   } else {
-    // Pass 1: pick first occurrence of each core room kind (plus up to 2 bedrooms for master + secondary/kids)
     const kindCount = new Map<RoomKind, number>();
-    for (let i = 0; i < activeEntries.length && selectedIndices.size < cap; i++) {
-      const kind = activeEntries[i].room.kind;
+    for (const entry of prioritized) {
+      if (selectedSet.size >= cap) break;
+      const kind = entry.room.kind;
       const count = kindCount.get(kind) ?? 0;
       const limit = kind === "bedroom" ? 2 : 1;
       if (count < limit) {
-        selectedIndices.add(i);
+        selectedSet.add(entry);
         kindCount.set(kind, count + 1);
       }
     }
-    // Pass 2: fill any remaining slots in priority order
-    for (let i = 0; i < activeEntries.length && selectedIndices.size < cap; i++) {
-      if (!selectedIndices.has(i)) {
-        selectedIndices.add(i);
-      }
+    for (const entry of prioritized) {
+      if (selectedSet.size >= cap) break;
+      if (!selectedSet.has(entry)) selectedSet.add(entry);
+    }
+  }
+
+  // Order each floor's selected rooms along a continuous spatial walking route, followed by unselected rooms
+  type OrderedRoomEntry = RawRoomEntry & { connectedToPrev: boolean; defaultSelected: boolean };
+  const orderedEntries: OrderedRoomEntry[] = [];
+
+  for (const bucket of buckets) {
+    const floorSelected = activeEntries.filter((e) => e.bucket === bucket && selectedSet.has(e));
+    const floorUnselected = activeEntries.filter((e) => e.bucket === bucket && !selectedSet.has(e));
+
+    const walkedSelected = orderRoomsByWalkingRoute(floorSelected, bucket.fp.doors);
+    for (const w of walkedSelected) {
+      orderedEntries.push({ ...w, defaultSelected: true });
+    }
+    const walkedUnselected = orderRoomsByWalkingRoute(floorUnselected, bucket.fp.doors);
+    for (const w of walkedUnselected) {
+      orderedEntries.push({ ...w, defaultSelected: false });
     }
   }
 
   // Ensure unique IDs across multi-floor rooms
   const idCounts = new Map<string, number>();
-  for (const e of activeEntries) {
+  for (const e of orderedEntries) {
     idCounts.set(e.room.id, (idCounts.get(e.room.id) ?? 0) + 1);
   }
 
-  return activeEntries.map((entry, idx) => {
-    const { room, area, bucket, priority } = entry;
+  return orderedEntries.map((entry) => {
+    const { room, area, bucket, priority, connectedToPrev, defaultSelected } = entry;
     const uniqueId =
       isMultiLevel && (idCounts.get(room.id) ?? 0) > 1
         ? `L${bucket.levelIndex}_${room.id}`
@@ -772,8 +887,9 @@ export function planWholeHouseTour(opts: WholeHouseTourPlanOptions): WholeHouseT
       levelLabel: isMultiLevel ? bucket.levelLabel : undefined,
       elevationM: bucket.elevationM,
       ceilingH: bucket.ceilingH,
-      defaultSelected: selectedIndices.has(idx),
+      defaultSelected,
       orderPriority: priority,
+      connectedToPrev,
       startPose,
       endPose,
       furnitureKeywords,
@@ -782,8 +898,14 @@ export function planWholeHouseTour(opts: WholeHouseTourPlanOptions): WholeHouseT
   });
 }
 
-export function estimateWholeHouseDurationSec(roomCount: number, clipDuration = 4.0, transitionSec = 0.45): number {
+export function estimateWholeHouseDurationSec(
+  roomCount: number,
+  clipDuration = 4.0,
+  transitionSec = 0.45,
+  chainMode: WholeHouseChainMode = "fl2v_chain",
+): number {
   const n = Math.max(1, Math.min(WHOLE_HOUSE_MAX_ROOMS, Math.trunc(roomCount)));
-  const raw = n * clipDuration - Math.max(0, n - 1) * transitionSec;
+  // In FL2VA First-Last-Frame Chaining, segments concatenate seamlessly with zero dissolve overlap
+  const raw = chainMode === "fl2v_chain" ? n * clipDuration : n * clipDuration - Math.max(0, n - 1) * transitionSec;
   return Math.max(3, Math.round(raw * 10) / 10);
 }

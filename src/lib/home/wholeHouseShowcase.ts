@@ -6,6 +6,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import {
+  DEFAULT_VIDEO_CHAIN_MODE,
   DEFAULT_VIDEO_FPS,
   DEFAULT_VIDEO_HEIGHT,
   DEFAULT_VIDEO_WIDTH,
@@ -21,6 +22,7 @@ import {
   WHOLE_HOUSE_SHOWCASE_POSTER_URL,
   WHOLE_HOUSE_SHOWCASE_VIDEO_URL,
   normalizeUpstreamChapters,
+  type VideoChainMode,
   type VideoGenerationMode,
   type VideoGenerationResult,
   type VideoRoomChapter,
@@ -29,6 +31,7 @@ import {
 export type WholeHouseShowcaseManifest = {
   hasWholeHouseAsset: boolean;
   mode: VideoGenerationMode;
+  chainMode: VideoChainMode;
   videoUrl: string;
   posterUrl: string;
   input3dUrl: string;
@@ -117,6 +120,7 @@ export function resolveWholeHouseShowcaseManifest(opts?: {
     return {
       hasWholeHouseAsset: true,
       mode: "whole_house",
+      chainMode: DEFAULT_VIDEO_CHAIN_MODE,
       videoUrl: WHOLE_HOUSE_SHOWCASE_VIDEO_URL,
       posterUrl,
       input3dUrl,
@@ -134,6 +138,7 @@ export function resolveWholeHouseShowcaseManifest(opts?: {
   return {
     hasWholeHouseAsset: false,
     mode: requestedMode ?? "whole_house",
+    chainMode: DEFAULT_VIDEO_CHAIN_MODE,
     videoUrl: SHOWCASE_DEMO_VIDEO_URL,
     posterUrl: SHOWCASE_DEMO_POSTER_URL,
     input3dUrl: SHOWCASE_DEMO_3D_INPUT_URL,
@@ -153,6 +158,7 @@ export function buildWholeHouseShowcaseResult(opts?: {
   const manifest = resolveWholeHouseShowcaseManifest(opts);
   return {
     mode: manifest.mode,
+    chainMode: manifest.chainMode,
     status: "succeeded",
     stage: "done",
     progress: 100,

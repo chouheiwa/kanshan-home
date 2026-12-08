@@ -264,8 +264,8 @@ const CONTROLS_LABEL: Record<
     mepLabel: "3D MEP X-Ray",
     fengshuiLabel: "Spatial Fengshui",
     openRenderStudio: "Open Render Studio · Whole-House Video →",
-    h3CardTitle: "MiniMax-H3-Image + Whole-House Walkthrough",
-    h3CardSub: "100% open-source · 1536×896 still + multi-room chapter tour video",
+    h3CardTitle: "MiniMax-H3-Image + FL2VA Whole-House Chain",
+    h3CardSub: "100% open-source · 1536×896 still + seamless first-last-frame whole-house tour",
   },
   "zh-Hans": {
     play: "自动演练",
@@ -288,8 +288,8 @@ const CONTROLS_LABEL: Record<
     mepLabel: "3D 水电透视",
     fengshuiLabel: "格局风水化解",
     openRenderStudio: "进入全屋实景视频工作台 →",
-    h3CardTitle: "MiniMax-H3-Image + 全屋实景漫游视频",
-    h3CardSub: "100% 开源模型 · 1536×896 实景图 + 全屋多空间章节漫游视频",
+    h3CardTitle: "MiniMax-H3-Image + 全屋首尾帧漫游视频",
+    h3CardSub: "100% 开源模型 · 1536×896 实景图 + FL2VA 首尾帧一镜到底全屋漫游",
   },
   "zh-Hant": {
     play: "自動演練",
@@ -312,8 +312,8 @@ const CONTROLS_LABEL: Record<
     mepLabel: "3D 水電透視",
     fengshuiLabel: "格局風水化解",
     openRenderStudio: "進入全屋實景影片工作台 →",
-    h3CardTitle: "MiniMax-H3-Image + 全屋實景漫遊影片",
-    h3CardSub: "100% 開源模型 · 1536×896 實景圖 + 全屋多空間章節漫遊影片",
+    h3CardTitle: "MiniMax-H3-Image + 全屋首尾幀漫遊影片",
+    h3CardSub: "100% 開源模型 · 1536×896 實景圖 + FL2VA 首尾幀一鏡到底全屋漫遊",
   },
   ja: {
     play: "自動再生",
@@ -336,8 +336,8 @@ const CONTROLS_LABEL: Record<
     mepLabel: "3D設備X-Ray",
     fengshuiLabel: "空間風水改善",
     openRenderStudio: "全室実景動画スタジオで試す →",
-    h3CardTitle: "MiniMax-H3-Image ＋ 全室実景ウォーク動画",
-    h3CardSub: "100%オープンソース · 1536×896実写 ＋ 全室チャプター漫遊動画",
+    h3CardTitle: "MiniMax-H3-Image ＋ 全室FL2VA一鏡動画",
+    h3CardSub: "100%オープンソース · 1536×896実写 ＋ 首尾フレーム無縫連結全室動画",
   },
 };
 

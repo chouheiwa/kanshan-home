@@ -13,6 +13,7 @@ import {
   buildVideoMotionPrompt,
   computeVideoCacheKey,
   computeWholeHouseCacheKey,
+  DEFAULT_VIDEO_CHAIN_MODE,
   DEFAULT_VIDEO_DURATION_SEC,
   DEFAULT_VIDEO_FPS,
   DEFAULT_VIDEO_HEIGHT,
@@ -24,6 +25,7 @@ import {
   hasCachedVideo,
   isGlobalVideoQueueFull,
   isValidVideoTaskId,
+  isVideoChainMode,
   isVideoGenerationMode,
   isVideoMotionPreset,
   MINIMAX_H3_VIDEO_MODEL,
@@ -32,6 +34,7 @@ import {
   registerVideoTask,
   SHOWCASE_VIDEO_DURATION_SEC,
   videoFileApiUrl,
+  type VideoChainMode,
   type VideoGenerationMode,
   type VideoGenerationResult,
   type VideoMotionPreset,
@@ -75,8 +78,9 @@ function buildEstimatedChapters(
   rooms: Array<{ id: string; name: string; nameEn?: string }>,
   clipDuration: number,
   transitionSeconds: number,
+  chainMode: VideoChainMode = DEFAULT_VIDEO_CHAIN_MODE,
 ): VideoRoomChapter[] {
-  const step = Math.max(0.5, clipDuration - transitionSeconds);
+  const step = chainMode === "fl2v_chain" ? clipDuration : Math.max(0.5, clipDuration - transitionSeconds);
   return rooms.map((r, i) => {
     const startSec = Math.round(i * step * 100) / 100;
     const endSec = Math.round((startSec + clipDuration) * 100) / 100;
@@ -162,6 +166,8 @@ export async function POST(req: Request) {
       );
     }
 
+    const rawChainMode = body.chainMode ?? body.chain_mode;
+    const chainMode: VideoChainMode = isVideoChainMode(rawChainMode) ? rawChainMode : DEFAULT_VIDEO_CHAIN_MODE;
     const stylePrompt = typeof body.stylePrompt === "string" ? body.stylePrompt.trim().slice(0, 480) : "";
     const ratio =
       typeof body.ratio === "string" && /^\d{1,2}:\d{1,2}$/.test(body.ratio.trim()) ? body.ratio.trim() : "16:9";
@@ -267,6 +273,7 @@ export async function POST(req: Request) {
 
     const cacheKey = computeWholeHouseCacheKey({
       designId: designId || `user:${auth.user.id}`,
+      chainMode,
       stylePrompt,
       clipDuration,
       transitionSeconds,
@@ -282,8 +289,13 @@ export async function POST(req: Request) {
       })),
     });
 
-    const estimatedDuration = estimateWholeHouseDurationSec(normalizedRooms.length, clipDuration, transitionSeconds);
-    const estimatedChapters = buildEstimatedChapters(normalizedRooms, clipDuration, transitionSeconds);
+    const estimatedDuration = estimateWholeHouseDurationSec(
+      normalizedRooms.length,
+      clipDuration,
+      transitionSeconds,
+      chainMode,
+    );
+    const estimatedChapters = buildEstimatedChapters(normalizedRooms, clipDuration, transitionSeconds, chainMode);
 
     // Check persistent disk cache first
     if (!forceRegenerate && hasCachedVideo(cacheKey)) {
@@ -291,6 +303,7 @@ export async function POST(req: Request) {
       const cachedRes: VideoGenerationResult = {
         cacheKey,
         mode: "whole_house",
+        chainMode: stat?.meta?.chainMode ?? chainMode,
         status: "succeeded",
         stage: "done",
         progress: 100,
@@ -315,6 +328,7 @@ export async function POST(req: Request) {
           taskId: activeUserTask.taskId,
           cacheKey: activeUserTask.cacheKey,
           mode: activeUserTask.mode,
+          chainMode: activeUserTask.chainMode ?? chainMode,
           status: activeUserTask.status,
           stage: activeUserTask.stage,
           progress: 10,
@@ -358,6 +372,7 @@ export async function POST(req: Request) {
     }
 
     const tourPayload: Record<string, unknown> = {
+      chain_mode: chainMode,
       style_prompt:
         stylePrompt ||
         "Warm modern minimalist interior photography, natural daylight, oak wood flooring, refined plaster walls, architectural magazine lighting",
@@ -441,9 +456,10 @@ export async function POST(req: Request) {
       taskId,
       cacheKey,
       mode: "whole_house",
+      chainMode,
       userId: auth.user.id,
       designId: designId || `user:${auth.user.id}`,
-      cameraKey: `tour:${normalizedRooms.map((r) => r.id).join("+")}`,
+      cameraKey: `tour:${chainMode}:${normalizedRooms.map((r) => r.id).join("+")}`,
       motionPreset: "first_last_flythrough",
       durationSec: resDuration,
       width: resWidth,
@@ -461,6 +477,7 @@ export async function POST(req: Request) {
       taskId,
       cacheKey,
       mode: "whole_house",
+      chainMode,
       status: "queued",
       stage: "queued",
       progress: 4,

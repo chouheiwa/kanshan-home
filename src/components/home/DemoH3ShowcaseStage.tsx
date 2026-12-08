@@ -44,22 +44,22 @@ const COPY: Record<Lang, CopyPack> = {
     geometryLockBadge: "MiniMax-H3-Image · 100% 锁定 3D 几何",
     videoEngineBadge: (n, d) =>
       n > 1
-        ? `MiniMax-H3 全屋漫游 · ${n} 个空间 · ${d.toFixed(1)}s · 32kHz 立体声`
-        : `MiniMax-H3 实景漫游 · ${d.toFixed(2)}s · 32kHz 立体声`,
+        ? `MiniMax-H3 首尾帧一镜到底 · ${n} 个空间 · ${d.toFixed(1)}s · 32kHz 立体声`
+        : `MiniMax-H3 FL2VA 首尾帧串联 · ${d.toFixed(2)}s · 32kHz 立体声`,
     tabImage: "① 3D ⇄ H3 电影实景图",
-    tabVideo: "② 全屋实景漫游视频",
+    tabVideo: "② 全屋首尾帧漫游视频",
     before3dTag: "3D 原图机位",
     afterH3Tag: "MiniMax-H3-Image 写实图",
     dragHint: "拖动滑杆对比 3D 与电影实景（零畸变、零塑料感）",
-    autoNextHint: (s) => `${s}s 后自动播放全屋实景漫游视频`,
+    autoNextHint: (s) => `${s}s 后自动播放全屋首尾帧漫游视频`,
     unmuteCta: "🔊 开启 32kHz 立体声环境音",
     muteCta: "🔇 静音环境音（立体声播放中）",
     openStudioCta: "进入全屋实景视频工作台 →",
     openStudioCtaShort: "全屋视频工作台 →",
     videoSpecLine: (n, d) =>
       n > 1
-        ? `MiniMax-H3 FL2VA 全屋多空间连贯漫游 · ${n} 间实景章节 · ${d.toFixed(1)}s · 960×544 @ 24fps · 32kHz 立体声`
-        : `MiniMax-H3 FL2VA 8 步 Turbo · 960×544 @ 24fps · ${d.toFixed(2)}s · 原生 32kHz 立体声（支持工作台一键生成全屋漫游）`,
+        ? `MiniMax-H3 FL2VA 首尾帧无缝串联（一镜到底）· ${n} 间空间章节 · ${d.toFixed(1)}s · 960×544 @ 24fps · 32kHz 立体声`
+        : `MiniMax-H3 FL2VA 首尾帧串联引擎 · 960×544 @ 24fps · ${d.toFixed(2)}s · 32kHz 立体声（工作台一键串联全屋）`,
     imageSpecLine: "MiniMax-H3-Image 6 步写实重渲染 · 1536×896 · 严守原 3D 墙体门窗与家具位置",
     replayCompareBtn: "↺ 对比 3D 原图",
   },
@@ -68,22 +68,22 @@ const COPY: Record<Lang, CopyPack> = {
     geometryLockBadge: "MiniMax-H3-Image · 100% 鎖定 3D 幾何",
     videoEngineBadge: (n, d) =>
       n > 1
-        ? `MiniMax-H3 全屋漫遊 · ${n} 個空間 · ${d.toFixed(1)}s · 32kHz 立體聲`
-        : `MiniMax-H3 實景漫遊 · ${d.toFixed(2)}s · 32kHz 立體聲`,
+        ? `MiniMax-H3 首尾幀一鏡到底 · ${n} 個空間 · ${d.toFixed(1)}s · 32kHz 立體聲`
+        : `MiniMax-H3 FL2VA 首尾幀串聯 · ${d.toFixed(2)}s · 32kHz 立體聲`,
     tabImage: "① 3D ⇄ H3 電影實景圖",
-    tabVideo: "② 全屋實景漫遊影片",
+    tabVideo: "② 全屋首尾幀漫遊影片",
     before3dTag: "3D 原圖機位",
     afterH3Tag: "MiniMax-H3-Image 寫實圖",
     dragHint: "拖曳滑桿對比 3D 與電影實景（零畸變、零塑膠感）",
-    autoNextHint: (s) => `${s}s 後自動播放全屋實景漫遊影片`,
+    autoNextHint: (s) => `${s}s 後自動播放全屋首尾幀漫遊影片`,
     unmuteCta: "🔊 開啟 32kHz 立體聲環境音",
     muteCta: "🔇 靜音環境音（立體聲播放中）",
     openStudioCta: "進入全屋實景影片工作台 →",
     openStudioCtaShort: "全屋影片工作台 →",
     videoSpecLine: (n, d) =>
       n > 1
-        ? `MiniMax-H3 FL2VA 全屋多空間連貫漫遊 · ${n} 間實景章節 · ${d.toFixed(1)}s · 960×544 @ 24fps · 32kHz 立體聲`
-        : `MiniMax-H3 FL2VA 8 步 Turbo · 960×544 @ 24fps · ${d.toFixed(2)}s · 原生 32kHz 立體聲`,
+        ? `MiniMax-H3 FL2VA 首尾幀無縫串聯（一鏡到底）· ${n} 間空間章節 · ${d.toFixed(1)}s · 960×544 @ 24fps · 32kHz 立體聲`
+        : `MiniMax-H3 FL2VA 首尾幀串聯引擎 · 960×544 @ 24fps · ${d.toFixed(2)}s · 32kHz 立體聲`,
     imageSpecLine: "MiniMax-H3-Image 6 步寫實重渲染 · 1536×896 · 嚴守原 3D 牆體門窗與傢俬位置",
     replayCompareBtn: "↺ 對比 3D 原圖",
   },
@@ -92,22 +92,22 @@ const COPY: Record<Lang, CopyPack> = {
     geometryLockBadge: "MiniMax-H3-Image · 100% 3D Geometry Locked",
     videoEngineBadge: (n, d) =>
       n > 1
-        ? `MiniMax-H3 Whole-House Tour · ${n} Rooms · ${d.toFixed(1)}s · 32kHz Stereo`
-        : `MiniMax-H3 Walkthrough · ${d.toFixed(2)}s · 32kHz Stereo`,
+        ? `MiniMax-H3 FL2VA Chain · ${n} Rooms · ${d.toFixed(1)}s · 32kHz Stereo`
+        : `MiniMax-H3 FL2VA Chain · ${d.toFixed(2)}s · 32kHz Stereo`,
     tabImage: "① 3D ⇄ H3 Photoreal Still",
-    tabVideo: "② Whole-House Walkthrough Video",
+    tabVideo: "② FL2VA Whole-House Chain Video",
     before3dTag: "Original 3D View",
     afterH3Tag: "MiniMax-H3-Image Still",
     dragHint: "Drag slider to compare 3D vs photoreal output (zero geometry drift)",
-    autoNextHint: (s) => `Auto-playing whole-house walkthrough video in ${s}s`,
+    autoNextHint: (s) => `Auto-playing seamless FL2VA whole-house video in ${s}s`,
     unmuteCta: "🔊 Enable 32kHz Stereo Audio",
     muteCta: "🔇 Mute Stereo Audio (Playing)",
     openStudioCta: "Open Whole-House Video Studio →",
     openStudioCtaShort: "Video Studio →",
     videoSpecLine: (n, d) =>
       n > 1
-        ? `MiniMax-H3 FL2VA Multi-Room Whole-House Tour · ${n} Room Chapters · ${d.toFixed(1)}s · 960×544 @ 24fps · 32kHz Stereo`
-        : `MiniMax-H3 FL2VA 8-Step Turbo · 960×544 @ 24fps · ${d.toFixed(2)}s · Native 32kHz Stereo`,
+        ? `MiniMax-H3 FL2VA First-Last-Frame Seamless Chain · ${n} Room Chapters · ${d.toFixed(1)}s · 960×544 @ 24fps · 32kHz Stereo`
+        : `MiniMax-H3 FL2VA Seamless Chain Engine · 960×544 @ 24fps · ${d.toFixed(2)}s · Native 32kHz Stereo`,
     imageSpecLine: "MiniMax-H3-Image 6-Step Photoreal · 1536×896 · Locks every 3D wall, window & furniture item",
     replayCompareBtn: "↺ Compare 3D",
   },
@@ -116,22 +116,22 @@ const COPY: Record<Lang, CopyPack> = {
     geometryLockBadge: "MiniMax-H3-Image · 3D幾何100%ロック",
     videoEngineBadge: (n, d) =>
       n > 1
-        ? `MiniMax-H3 全室漫遊 · ${n} 空間 · ${d.toFixed(1)}s · 32kHzステレオ`
-        : `MiniMax-H3 実景漫遊 · ${d.toFixed(2)}s · 32kHzステレオ`,
+        ? `MiniMax-H3 FL2VA 一鏡連結 · ${n} 空間 · ${d.toFixed(1)}s · 32kHzステレオ`
+        : `MiniMax-H3 FL2VA 首尾連結 · ${d.toFixed(2)}s · 32kHzステレオ`,
     tabImage: "① 3D ⇄ H3 実写パース",
-    tabVideo: "② 全室実景ウォークスルー動画",
+    tabVideo: "② 全室FL2VA一鏡ウォーク動画",
     before3dTag: "3D 原図視点",
     afterH3Tag: "MiniMax-H3-Image 実写",
     dragHint: "スライダーで3D原図と映画品質実写を比較（歪みゼロ）",
-    autoNextHint: (s) => `${s}秒後に全室実景ウォークスルー動画を自動再生`,
+    autoNextHint: (s) => `${s}秒後に全室FL2VAシームレス動画を自動再生`,
     unmuteCta: "🔊 32kHz ステレオ環境音をオン",
     muteCta: "🔇 環境音をミュート（再生中）",
     openStudioCta: "全室動画スタジオで試す →",
     openStudioCtaShort: "動画スタジオ →",
     videoSpecLine: (n, d) =>
       n > 1
-        ? `MiniMax-H3 FL2VA 全室マルチ空間ウォーク · ${n}チャプター · ${d.toFixed(1)}s · 960×544 @ 24fps · 32kHzステレオ`
-        : `MiniMax-H3 FL2VA 8ステップTurbo · 960×544 @ 24fps · ${d.toFixed(2)}s · 32kHzステレオ`,
+        ? `MiniMax-H3 FL2VA 首尾フレーム無縫連結（一鏡通し）· ${n}チャプター · ${d.toFixed(1)}s · 960×544 @ 24fps · 32kHzステレオ`
+        : `MiniMax-H3 FL2VA 首尾フレーム連結エンジン · 960×544 @ 24fps · ${d.toFixed(2)}s · 32kHzステレオ`,
     imageSpecLine: "MiniMax-H3-Image 6ステップ実写化 · 1536×896 · 全壁・窓・家具座標を厳密固定",
     replayCompareBtn: "↺ 3D比較へ",
   },

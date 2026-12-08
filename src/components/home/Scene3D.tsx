@@ -153,6 +153,7 @@ export type WholeHouseTourCaptureFn = (
     width?: number;
     height?: number;
     lang?: Lang;
+    chainMode?: "fl2v_chain" | "xfade";
     onProgress?: (progress: WholeHouseTourCaptureProgress) => void;
   },
 ) => Promise<WholeHouseTourCaptureFrame[]>;
@@ -1700,10 +1701,14 @@ function RoomSnapshotBridge({
       };
 
       try {
+        const chainMode = opts?.chainMode ?? "fl2v_chain";
         for (let i = 0; i < rooms.length; i++) {
           const room = rooms[i];
           const firstFrameDataUrl = renderPoseDataUrl(room.startPose);
-          const lastFrameDataUrl = renderPoseDataUrl(room.endPose);
+          // In FL2VA First-Last-Frame Chaining, intermediate rooms chain directly to the next room's hero frame,
+          // and the final room (or single-room tour) supplies its smooth end pose to close the continuous chain.
+          const needLastFrame = chainMode === "xfade" || i === rooms.length - 1;
+          const lastFrameDataUrl = needLastFrame ? renderPoseDataUrl(room.endPose) : null;
           const frame: WholeHouseTourCaptureFrame = {
             id: room.id,
             roomId: room.roomId,

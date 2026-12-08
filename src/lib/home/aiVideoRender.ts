@@ -8,6 +8,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { resolveAiRenderV1BaseUrl } from "./aiRender/provider";
 import {
+  DEFAULT_VIDEO_CHAIN_MODE,
   DEFAULT_VIDEO_DURATION_SEC,
   DEFAULT_VIDEO_FPS,
   DEFAULT_VIDEO_HEIGHT,
@@ -16,6 +17,7 @@ import {
   DEFAULT_WHOLE_HOUSE_TRANSITION_SEC,
   MINIMAX_H3_VIDEO_MODEL,
   SHOWCASE_VIDEO_DURATION_SEC,
+  type VideoChainMode,
   type VideoGenerationMode,
   type VideoGenerationResult,
   type VideoMotionPreset,
@@ -46,6 +48,7 @@ export type VideoCacheKeyInput = {
 
 export type WholeHouseCacheKeyInput = {
   designId: string;
+  chainMode?: VideoChainMode;
   stylePrompt?: string;
   clipDuration: number;
   transitionSeconds: number;
@@ -64,6 +67,7 @@ export type WholeHouseCacheKeyInput = {
 export type CachedVideoMeta = {
   cacheKey: string;
   mode?: VideoGenerationMode;
+  chainMode?: VideoChainMode;
   designId?: string;
   cameraKey?: string;
   motionPreset?: VideoMotionPreset;
@@ -81,6 +85,7 @@ export type VideoTaskRecord = {
   taskId: string;
   cacheKey: string;
   mode: VideoGenerationMode;
+  chainMode?: VideoChainMode;
   userId: string;
   designId: string;
   cameraKey: string;
@@ -151,8 +156,9 @@ export function computeWholeHouseCacheKey(input: WholeHouseCacheKeyInput): strin
     Math.round(Math.max(0, Math.min(1.5, input.transitionSeconds ?? DEFAULT_WHOLE_HOUSE_TRANSITION_SEC)) * 100) / 100;
   const normStyle = (input.stylePrompt ?? "").trim().replace(/\s+/g, " ").toLowerCase();
   const payload = JSON.stringify([
-    "minimax-h3-whole-house-v1",
+    "minimax-h3-whole-house-v2",
     input.designId.trim(),
+    input.chainMode ?? DEFAULT_VIDEO_CHAIN_MODE,
     normStyle,
     clipDuration,
     transitionSeconds,
@@ -245,6 +251,7 @@ export function writeCachedVideoAtomic(
     const record: CachedVideoMeta = {
       cacheKey,
       mode: meta?.mode ?? "single_room",
+      chainMode: meta?.chainMode,
       designId: meta?.designId,
       cameraKey: meta?.cameraKey,
       motionPreset: meta?.motionPreset,
@@ -361,6 +368,7 @@ export function updateVideoTask(
     Pick<
       VideoTaskRecord,
       | "mode"
+      | "chainMode"
       | "status"
       | "stage"
       | "videoUrl"

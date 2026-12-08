@@ -9,6 +9,7 @@ import {
   getVideoUpstreamConfig,
   hasCachedVideo,
   isValidVideoTaskId,
+  isVideoChainMode,
   isVideoGenerationMode,
   isVideoTaskStage,
   MINIMAX_H3_VIDEO_MODEL,
@@ -18,6 +19,7 @@ import {
   VIDEO_STAGE_LABELS,
   videoFileApiUrl,
   writeCachedVideoAtomic,
+  type VideoChainMode,
   type VideoGenerationMode,
   type VideoGenerationResult,
   type VideoTaskStage,
@@ -54,6 +56,7 @@ export async function GET(req: Request, ctx: { params: Promise<{ taskId: string 
       taskId,
       cacheKey: task.cacheKey,
       mode: task.mode,
+      chainMode: task.chainMode ?? stat?.meta?.chainMode,
       status: "succeeded",
       stage: "done",
       progress: 100,
@@ -98,6 +101,7 @@ export async function GET(req: Request, ctx: { params: Promise<{ taskId: string 
     status?: string;
     stage?: string;
     mode?: string;
+    chain_mode?: string;
     progress?: number;
     elapsed_s?: number;
     width?: number;
@@ -112,6 +116,9 @@ export async function GET(req: Request, ctx: { params: Promise<{ taskId: string 
   } | null;
 
   const mode: VideoGenerationMode = isVideoGenerationMode(payload?.mode) ? payload.mode : task.mode;
+  const chainMode: VideoChainMode | undefined = isVideoChainMode(payload?.chain_mode)
+    ? payload.chain_mode
+    : task.chainMode;
   const rawStatus = payload?.status;
   const status: VideoTaskStatus =
     rawStatus === "succeeded" || rawStatus === "failed" || rawStatus === "running" || rawStatus === "queued"
@@ -167,6 +174,7 @@ export async function GET(req: Request, ctx: { params: Promise<{ taskId: string 
       taskId,
       cacheKey: task.cacheKey,
       mode,
+      chainMode,
       status: "failed",
       stage: "failed",
       progress: 0,
@@ -206,6 +214,7 @@ export async function GET(req: Request, ctx: { params: Promise<{ taskId: string 
       }
       const saved = writeCachedVideoAtomic(task.cacheKey, Buffer.from(arr), {
         mode,
+        chainMode,
         designId: task.designId,
         cameraKey: task.cameraKey,
         motionPreset: task.motionPreset,
@@ -225,6 +234,7 @@ export async function GET(req: Request, ctx: { params: Promise<{ taskId: string 
     const url = videoFileApiUrl(task.cacheKey);
     updateVideoTask(taskId, {
       mode,
+      chainMode,
       status: "succeeded",
       stage: "done",
       videoUrl: url,
@@ -240,6 +250,7 @@ export async function GET(req: Request, ctx: { params: Promise<{ taskId: string 
       taskId,
       cacheKey: task.cacheKey,
       mode,
+      chainMode,
       status: "succeeded",
       stage: "done",
       progress: 100,
@@ -265,6 +276,7 @@ export async function GET(req: Request, ctx: { params: Promise<{ taskId: string 
 
   updateVideoTask(taskId, {
     mode,
+    chainMode,
     status,
     stage,
     width,
@@ -281,6 +293,7 @@ export async function GET(req: Request, ctx: { params: Promise<{ taskId: string 
       taskId,
       cacheKey: task.cacheKey,
       mode,
+      chainMode,
       status,
       stage,
       stageLabels: VIDEO_STAGE_LABELS[stage],

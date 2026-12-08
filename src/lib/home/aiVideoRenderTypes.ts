@@ -5,6 +5,10 @@ import type { I18n, Lang } from "./types";
 export const VIDEO_GENERATION_MODES = ["whole_house", "single_room"] as const;
 export type VideoGenerationMode = (typeof VIDEO_GENERATION_MODES)[number];
 
+export const VIDEO_CHAIN_MODES = ["fl2v_chain", "xfade"] as const;
+export type VideoChainMode = (typeof VIDEO_CHAIN_MODES)[number];
+export const DEFAULT_VIDEO_CHAIN_MODE: VideoChainMode = "fl2v_chain";
+
 export const VIDEO_MOTION_PRESETS = ["push_in", "pan_sweep", "first_last_flythrough"] as const;
 export type VideoMotionPreset = (typeof VIDEO_MOTION_PRESETS)[number];
 
@@ -193,10 +197,10 @@ export const VIDEO_STAGE_LABELS: Record<VideoTaskStage, I18n> = {
     ja: "8ステップ高速デノイズ生成中",
   },
   rendering_room: {
-    en: "Rendering Whole-House Room Segment",
-    "zh-Hans": "正在逐空间渲染实景漫游镜头",
-    "zh-Hant": "正在逐空間渲染實景漫遊鏡頭",
-    ja: "各空間の実景ウォークスルーを描画中",
+    en: "Chaining FL2VA Whole-House Segment",
+    "zh-Hans": "正在 FL2VA 首尾帧无缝串联各空间镜头",
+    "zh-Hant": "正在 FL2VA 首尾幀無縫串聯各空間鏡頭",
+    ja: "FL2VA首尾フレーム連結で各空間を描画中",
   },
   decoding: {
     en: "Decoding 24fps Frames & Audio",
@@ -205,10 +209,10 @@ export const VIDEO_STAGE_LABELS: Record<VideoTaskStage, I18n> = {
     ja: "24fps映像・ステレオ音声を復号中",
   },
   stitching: {
-    en: "Cinematic Crossfade Stitching & Chapter Indexing",
-    "zh-Hans": "正在电影级转场拼接与章节封包",
-    "zh-Hant": "正在電影級轉場拼接與章節封包",
-    ja: "シネマティック転場合成・チャプター生成中",
+    en: "Seamless FL2VA Chain Assembly & Chapter Indexing",
+    "zh-Hans": "正在首尾帧无缝串联封包与章节索引",
+    "zh-Hant": "正在首尾幀無縫串聯封包與章節索引",
+    ja: "FL2VAシームレス連結・チャプター生成中",
   },
   encoding_mp4: {
     en: "Packaging H.264 MP4 (+faststart)",
@@ -282,12 +286,12 @@ export const WHOLE_HOUSE_PROGRESS_STEPS: ReadonlyArray<{
   {
     key: "rooms",
     stages: ["encoding", "denoising", "rendering_room", "decoding"],
-    label: { en: "Multi-Room Render", "zh-Hans": "逐空间渲染", "zh-Hant": "逐空間渲染", ja: "各空間描画" },
+    label: { en: "FL2VA Chain", "zh-Hans": "首尾帧串联", "zh-Hant": "首尾幀串聯", ja: "FL2VA連結" },
   },
   {
     key: "stitch",
     stages: ["stitching", "encoding_mp4"],
-    label: { en: "Cinematic Stitch", "zh-Hans": "转场拼接", "zh-Hant": "轉場拼接", ja: "転場合成" },
+    label: { en: "Seamless Pack", "zh-Hans": "一镜封包", "zh-Hant": "一鏡封包", ja: "無縫封包" },
   },
   {
     key: "done",
@@ -335,6 +339,10 @@ export const FALLBACK_SHOWCASE_CHAPTERS: readonly VideoRoomChapter[] = [
 
 export function isVideoGenerationMode(v: unknown): v is VideoGenerationMode {
   return typeof v === "string" && (VIDEO_GENERATION_MODES as readonly string[]).includes(v);
+}
+
+export function isVideoChainMode(v: unknown): v is VideoChainMode {
+  return typeof v === "string" && (VIDEO_CHAIN_MODES as readonly string[]).includes(v);
 }
 
 export function isVideoMotionPreset(v: unknown): v is VideoMotionPreset {
@@ -497,6 +505,7 @@ export type VideoGenerationResult = {
   taskId?: string;
   cacheKey?: string;
   mode?: VideoGenerationMode;
+  chainMode?: VideoChainMode;
   status: VideoTaskStatus;
   stage: VideoTaskStage;
   progress: number;
