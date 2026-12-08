@@ -207,7 +207,7 @@ import { customAssetToCatalogItem, type CustomAssetsState } from "@/lib/home/cus
 import { CanvasContextBar, type CanvasSelection } from "./CanvasContextBar";
 import { FirstPersonHUD } from "./FirstPersonHUD";
 import type { VirtualPadState, WalkSpawnRequest, WalkTelemetry } from "./FirstPersonController";
-import type { CameraFocusTarget, RoomSnapshotCaptureFn } from "./Scene3D";
+import type { CameraFocusTarget, RoomSnapshotCaptureFn, WholeHouseTourCaptureFn } from "./Scene3D";
 import type { LaserMeasureLine } from "@/lib/home/measure";
 import {
   SURFACE_MATERIALS,
@@ -1487,6 +1487,7 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
   const savingRef = useRef(false);
   const stageRef = useRef<HTMLElement>(null);
   const sceneCaptureRef = useRef<RoomSnapshotCaptureFn | null>(null);
+  const sceneTourCaptureRef = useRef<WholeHouseTourCaptureFn | null>(null);
   const cameraReadRef = useRef<(() => LiveCameraPose | null) | null>(null);
   const webglCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const captureRoom3D = useCallback(
@@ -1494,6 +1495,15 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
       targetRoomId?: string,
       opts?: { width?: number; height?: number; customCamera?: { pos: [number, number, number]; target: [number, number, number]; fov?: number } },
     ) => sceneCaptureRef.current?.(targetRoomId, opts) ?? null,
+    [],
+  );
+  const captureWholeHouseTour = useCallback<WholeHouseTourCaptureFn>(
+    async (rooms, opts) => {
+      if (sceneTourCaptureRef.current) {
+        return sceneTourCaptureRef.current(rooms, opts);
+      }
+      return rooms.map((r) => ({ id: r.id, roomId: r.roomId, firstFrameDataUrl: null, lastFrameDataUrl: null }));
+    },
     [],
   );
   // Item #195: Zhihu anti-pitfall review post & share poster modal (zero login wall)
@@ -8107,6 +8117,7 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
                     walkMode={viewport === "walk"}
                     photoCaptureMode={viewport === "photo"}
                     captureRef={sceneCaptureRef}
+                    tourCaptureRef={sceneTourCaptureRef}
                     walkSpawnRequest={walkSpawnReq}
                     walkVirtualPadRef={walkPadRef}
                     walkWakeCanvasRef={walkWakeRef}
@@ -8529,11 +8540,14 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
                   panorama={viewport === "panorama"}
                   onClose={() => viewport === "photo" ? switchViewport("design") : setPhotoRoom(null)}
                   design={activeLevelDesign ?? demoDesign ?? design}
+                  baseFloorplan={readyPlan ?? activeFloorplan}
+                  allPlacements={scenePlacements}
                   catalog={catalog}
                   locked={locked}
                   isDemoHome={Boolean(home?.isDemo || demo.active)}
                   initialCaptureDataUrl={stageCaptureUrl}
                   onCaptureRoom3D={captureRoom3D}
+                  onCaptureWholeHouseTour={captureWholeHouseTour}
                   onBlockedAction={(label) => promptWriteBlocked(label, "ai_render")}
                   initialSubTab={renderInitTab}
                   bookmarks={effectiveBookmarks}

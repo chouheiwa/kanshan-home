@@ -5,7 +5,8 @@
 import { useState } from "react";
 import type { AiRenderResult } from "@/lib/home/aiRender";
 import type { CameraBookmark } from "@/lib/home/cameraPresets";
-import type { CatalogItem, Design, Floorplan, Lang } from "@/lib/home/types";
+import type { CatalogItem, Design, Floorplan, Lang, Placement } from "@/lib/home/types";
+import type { WholeHouseTourCaptureFn } from "./Scene3D";
 import { AiRenderPanel } from "./AiRenderPanel";
 import { AiVideoRenderPanel } from "./AiVideoRenderPanel";
 import { T } from "./i18n";
@@ -24,6 +25,8 @@ export function RenderPanel(props: {
   panorama: boolean;
   onClose: () => void;
   design?: Design;
+  baseFloorplan?: Floorplan;
+  allPlacements?: Placement[];
   catalog?: Map<string, CatalogItem>;
   locked?: boolean;
   isDemoHome?: boolean;
@@ -32,6 +35,7 @@ export function RenderPanel(props: {
     roomId?: string,
     opts?: { width?: number; height?: number; customCamera?: { pos: [number, number, number]; target: [number, number, number]; fov?: number } },
   ) => string | null;
+  onCaptureWholeHouseTour?: WholeHouseTourCaptureFn;
   onBlockedAction?: (actionLabel: string) => void;
   initialSubTab?: RenderSubTab;
   bookmarks?: CameraBookmark[];
@@ -46,11 +50,14 @@ export function RenderPanel(props: {
     roomId,
     t,
     design,
+    baseFloorplan,
+    allPlacements,
     catalog,
     locked = false,
     isDemoHome = false,
     initialCaptureDataUrl,
     onCaptureRoom3D,
+    onCaptureWholeHouseTour,
     onBlockedAction,
     initialSubTab = "ai_fast",
     bookmarks,
@@ -137,6 +144,8 @@ export function RenderPanel(props: {
           <AiVideoRenderPanel
             design={effectiveDesign}
             fp={fp}
+            baseFloorplan={baseFloorplan}
+            allPlacements={allPlacements}
             roomId={roomId}
             setRoomId={props.setRoomId}
             catalog={effectiveCatalog}
@@ -146,6 +155,7 @@ export function RenderPanel(props: {
             initialCaptureDataUrl={initialCaptureDataUrl}
             latestAiImageDataUrl={latestAiImageDataUrl}
             onCaptureRoom3D={onCaptureRoom3D}
+            onCaptureWholeHouseTour={onCaptureWholeHouseTour}
             bookmarks={bookmarks}
             onFocusBookmark={onFocusBookmark}
           />

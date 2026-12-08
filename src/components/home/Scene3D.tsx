@@ -107,6 +107,7 @@ import type {
 } from "./FirstPersonController";
 import { computeInteriorPhotoCamera, hasMeaningfulPixels } from "@/lib/home/aiRender";
 import { buildRoomMaterialAnnotations, buildTourGraph } from "@/lib/home/tour"; // Item #170: 3D 720° hotspots & material tags
+import type { WholeHouseTourRoomPlan } from "@/lib/home/wholeHouseTourPlanner";
 
 // Lazy-load heavy optional 3D overlays & postprocessing so the initial Scene3D chunk renders Frame 1 fast on slow networks.
 const ScenePostProcessing = lazy(() => import("./ScenePostProcessing"));
@@ -129,6 +130,32 @@ export type RoomSnapshotCaptureFn = (
   roomId?: string,
   opts?: { width?: number; height?: number; customCamera?: { pos: [number, number, number]; target: [number, number, number]; fov?: number } },
 ) => string | null;
+
+export type WholeHouseTourCaptureProgress = {
+  roomIndex: number;
+  totalRooms: number;
+  roomId: string;
+  roomName: string;
+  firstFrameDataUrl: string | null;
+  lastFrameDataUrl: string | null;
+};
+
+export type WholeHouseTourCaptureFrame = {
+  id: string;
+  roomId: string;
+  firstFrameDataUrl: string | null;
+  lastFrameDataUrl: string | null;
+};
+
+export type WholeHouseTourCaptureFn = (
+  rooms: WholeHouseTourRoomPlan[],
+  opts?: {
+    width?: number;
+    height?: number;
+    lang?: Lang;
+    onProgress?: (progress: WholeHouseTourCaptureProgress) => void;
+  },
+) => Promise<WholeHouseTourCaptureFrame[]>;
 
 const WALL_T = 0.12;
 const CUTAWAY_H = 1.08; // Stage 2: Low-Wall Cutaway / Dollhouse view height (m)
@@ -240,6 +267,7 @@ type Props = {
   // On-demand synchronous interior 3D snapshot capture for AI Render Studio
   photoCaptureMode?: boolean;
   captureRef?: React.MutableRefObject<RoomSnapshotCaptureFn | null>;
+  tourCaptureRef?: React.MutableRefObject<WholeHouseTourCaptureFn | null>;
   // 2D Blueprint -> 3D Extrusion Build Animation (after floorplan import / replay)
   buildAnimSeq?: number;
   buildAnimSkipSeq?: number;
@@ -638,6 +666,7 @@ function Scene3DInner(props: Props) {
       />
       <RoomSnapshotBridge
         captureRef={props.captureRef}
+        tourCaptureRef={props.tourCaptureRef}
         webglCanvasRef={props.webglCanvasRef}
         floorplan={activeRendered.fp}
         placements={activeRendered.placements}
@@ -1409,6 +1438,7 @@ const ProceduralStudioEnvironment = memo(function ProceduralStudioEnvironment({
  */
 function RoomSnapshotBridge({
   captureRef,
+  tourCaptureRef,
   webglCanvasRef,
   floorplan,
   placements,
@@ -1417,6 +1447,7 @@ function RoomSnapshotBridge({
   wallH,
 }: {
   captureRef?: React.MutableRefObject<RoomSnapshotCaptureFn | null>;
+  tourCaptureRef?: React.MutableRefObject<WholeHouseTourCaptureFn | null>;
   webglCanvasRef?: React.MutableRefObject<HTMLCanvasElement | null>;
   floorplan: Floorplan;
   placements: Placement[];
@@ -1578,6 +1609,156 @@ function RoomSnapshotBridge({
       }
     };
   }, [captureRef, gl, scene, camera, invalidate]);
+
+  // Item #206: Automatic multi-room Start/End unobstructed interior capture for Whole-House AI Video Walkthrough
+  useEffect(() => {
+    if (!tourCaptureRef) return;
+    const captureWholeHouseTour: WholeHouseTourCaptureFn = async (rooms, opts) => {
+      const results: WholeHouseTourCaptureFrame[] = [];
+      if (!rooms.length) return results;
+
+      const ctx = gl.getContext();
+      if (!ctx || ctx.isContextLost()) {
+        return rooms.map((r) => ({ id: r.id, roomId: r.roomId, firstFrameDataUrl: null, lastFrameDataUrl: null }));
+      }
+
+      const targetW = Math.min(1280, Math.max(480, Math.round(opts?.width ?? 960)));
+      const targetH = Math.min(720, Math.max(272, Math.round(opts?.height ?? 544)));
+      const lang: Lang = opts?.lang ?? "zh-Hans";
+
+      // Save user's exact camera & renderer state so `finally` always restores cleanly
+      const savedCamPos = camera.position.clone();
+      const savedCamQuat = camera.quaternion.clone();
+      const savedCamFov = camera instanceof THREE.PerspectiveCamera ? camera.fov : null;
+
+      const savedWalls: Array<{
+        mat: THREE.MeshStandardMaterial;
+        opacity: number;
+        transparent: boolean;
+        depthWrite: boolean;
+      }> = [];
+      scene.traverse((obj) => {
+        if (!obj.userData?.wallGroup) return;
+        obj.traverse((child) => {
+          const mesh = child as THREE.Mesh;
+          if (!mesh.isMesh || !mesh.material || child.userData?.glass) return;
+          const mat = mesh.material as THREE.MeshStandardMaterial;
+          if (mat.opacity < 0.99 || mat.transparent) {
+            savedWalls.push({
+              mat,
+              opacity: mat.opacity,
+              transparent: mat.transparent,
+              depthWrite: mat.depthWrite,
+            });
+            mat.opacity = 1;
+            mat.transparent = false;
+            mat.depthWrite = true;
+            mat.needsUpdate = true;
+          }
+        });
+      });
+
+      const prevSize = new THREE.Vector2();
+      gl.getSize(prevSize);
+      const prevDpr = gl.getPixelRatio();
+      const prevToneMapping = gl.toneMapping;
+      const prevExposure = gl.toneMappingExposure;
+      const prevTarget = gl.getRenderTarget();
+      const prevAutoClear = gl.autoClear;
+
+      const renderPoseDataUrl = (pose: { pos: [number, number, number]; target: [number, number, number]; fov: number }): string | null => {
+        const capCam = new THREE.PerspectiveCamera(pose.fov || 62, targetW / targetH, 0.05, 220);
+        capCam.position.set(...pose.pos);
+        capCam.lookAt(...pose.target);
+        capCam.aspect = targetW / targetH;
+        capCam.updateProjectionMatrix();
+        capCam.updateMatrixWorld(true);
+
+        gl.setRenderTarget(null);
+        gl.autoClear = true;
+        gl.setPixelRatio(1);
+        gl.setSize(targetW, targetH, false);
+        gl.toneMapping = THREE.ACESFilmicToneMapping;
+        gl.toneMappingExposure = 1.04;
+        gl.clear(true, true, true);
+        gl.render(scene, capCam);
+
+        let valid = true;
+        if (typeof document !== "undefined") {
+          const probe = document.createElement("canvas");
+          probe.width = 64;
+          probe.height = 40;
+          const pctx = probe.getContext("2d");
+          if (pctx) {
+            pctx.drawImage(gl.domElement, 0, 0, 64, 40);
+            valid = hasMeaningfulPixels(pctx.getImageData(0, 0, 64, 40).data);
+          }
+        }
+        if (!valid) return null;
+        const encoded = gl.domElement.toDataURL("image/jpeg", 0.92);
+        return encoded && encoded.startsWith("data:image/jpeg;base64,") && encoded.length > 256 ? encoded : null;
+      };
+
+      try {
+        for (let i = 0; i < rooms.length; i++) {
+          const room = rooms[i];
+          const firstFrameDataUrl = renderPoseDataUrl(room.startPose);
+          const lastFrameDataUrl = renderPoseDataUrl(room.endPose);
+          const frame: WholeHouseTourCaptureFrame = {
+            id: room.id,
+            roomId: room.roomId,
+            firstFrameDataUrl,
+            lastFrameDataUrl,
+          };
+          results.push(frame);
+          opts?.onProgress?.({
+            roomIndex: i,
+            totalRooms: rooms.length,
+            roomId: room.roomId,
+            roomName: room.name[lang] ?? room.name["zh-Hans"] ?? room.name.en,
+            firstFrameDataUrl,
+            lastFrameDataUrl,
+          });
+          // Yield a short tick between rooms so the progress UI & preview strip paint smoothly
+          if (i + 1 < rooms.length) {
+            await new Promise((resolve) => setTimeout(resolve, 16));
+          }
+        }
+      } finally {
+        for (const s of savedWalls) {
+          s.mat.opacity = s.opacity;
+          s.mat.transparent = s.transparent;
+          s.mat.depthWrite = s.depthWrite;
+          s.mat.needsUpdate = true;
+        }
+        camera.position.copy(savedCamPos);
+        camera.quaternion.copy(savedCamQuat);
+        if (savedCamFov !== null && camera instanceof THREE.PerspectiveCamera) {
+          camera.fov = savedCamFov;
+          camera.updateProjectionMatrix();
+        }
+        camera.updateMatrixWorld(true);
+        gl.toneMapping = prevToneMapping;
+        gl.toneMappingExposure = prevExposure;
+        gl.autoClear = prevAutoClear;
+        gl.setPixelRatio(prevDpr);
+        if (prevSize.x > 0 && prevSize.y > 0) {
+          gl.setSize(prevSize.x, prevSize.y, false);
+        }
+        gl.setRenderTarget(prevTarget);
+        gl.render(scene, camera);
+        invalidate();
+      }
+      return results;
+    };
+
+    tourCaptureRef.current = captureWholeHouseTour;
+    return () => {
+      if (tourCaptureRef.current === captureWholeHouseTour) {
+        tourCaptureRef.current = null;
+      }
+    };
+  }, [tourCaptureRef, gl, scene, camera, invalidate]);
 
   return null;
 }

@@ -12,17 +12,21 @@ import {
   DEFAULT_VIDEO_FPS,
   DEFAULT_VIDEO_HEIGHT,
   DEFAULT_VIDEO_WIDTH,
+  DEFAULT_WHOLE_HOUSE_CLIP_DURATION_SEC,
+  DEFAULT_WHOLE_HOUSE_TRANSITION_SEC,
   MINIMAX_H3_VIDEO_MODEL,
-  SHOWCASE_DEMO_POSTER_URL,
-  SHOWCASE_DEMO_VIDEO_URL,
   SHOWCASE_VIDEO_DURATION_SEC,
+  type VideoGenerationMode,
   type VideoGenerationResult,
   type VideoMotionPreset,
+  type VideoRoomChapter,
   type VideoTaskStage,
   type VideoTaskStatus,
 } from "./aiVideoRenderTypes";
+import { buildWholeHouseShowcaseResult } from "./wholeHouseShowcase";
 
 export * from "./aiVideoRenderTypes";
+export { buildWholeHouseShowcaseResult, resolveWholeHouseShowcaseManifest } from "./wholeHouseShowcase";
 
 const SHA256_HEX_RE = /^[a-f0-9]{64}$/;
 const VIDEO_TASK_ID_RE = /^vid_[a-zA-Z0-9_-]{3,80}$/;
@@ -40,8 +44,26 @@ export type VideoCacheKeyInput = {
   lastFrameHash?: string;
 };
 
+export type WholeHouseCacheKeyInput = {
+  designId: string;
+  stylePrompt?: string;
+  clipDuration: number;
+  transitionSeconds: number;
+  enhanceKeyframes: boolean;
+  ratio?: string;
+  width?: number;
+  height?: number;
+  rooms: Array<{
+    id: string;
+    prompt?: string;
+    firstFrameHash: string;
+    lastFrameHash?: string;
+  }>;
+};
+
 export type CachedVideoMeta = {
   cacheKey: string;
+  mode?: VideoGenerationMode;
   designId?: string;
   cameraKey?: string;
   motionPreset?: VideoMotionPreset;
@@ -50,12 +72,15 @@ export type CachedVideoMeta = {
   height: number;
   fps: number;
   model: string;
+  totalRooms?: number;
+  chapters?: VideoRoomChapter[];
   createdAt: number;
 };
 
 export type VideoTaskRecord = {
   taskId: string;
   cacheKey: string;
+  mode: VideoGenerationMode;
   userId: string;
   designId: string;
   cameraKey: string;
@@ -66,6 +91,10 @@ export type VideoTaskRecord = {
   fps: number;
   status: VideoTaskStatus;
   stage: VideoTaskStage;
+  totalRooms?: number;
+  currentRoomIndex?: number;
+  currentRoomName?: string;
+  chapters?: VideoRoomChapter[];
   createdAt: number;
   updatedAt: number;
   videoUrl?: string;
@@ -111,6 +140,32 @@ export function computeVideoCacheKey(input: VideoCacheKeyInput): string {
     normPrompt,
     input.sourceHash ?? "",
     input.lastFrameHash ?? "",
+  ]);
+  return crypto.createHash("sha256").update(payload).digest("hex");
+}
+
+export function computeWholeHouseCacheKey(input: WholeHouseCacheKeyInput): string {
+  const clipDuration =
+    Math.round(Math.max(2, Math.min(8, input.clipDuration || DEFAULT_WHOLE_HOUSE_CLIP_DURATION_SEC)) * 10) / 10;
+  const transitionSeconds =
+    Math.round(Math.max(0, Math.min(1.5, input.transitionSeconds ?? DEFAULT_WHOLE_HOUSE_TRANSITION_SEC)) * 100) / 100;
+  const normStyle = (input.stylePrompt ?? "").trim().replace(/\s+/g, " ").toLowerCase();
+  const payload = JSON.stringify([
+    "minimax-h3-whole-house-v1",
+    input.designId.trim(),
+    normStyle,
+    clipDuration,
+    transitionSeconds,
+    Boolean(input.enhanceKeyframes),
+    input.ratio ?? "16:9",
+    input.width ?? DEFAULT_VIDEO_WIDTH,
+    input.height ?? DEFAULT_VIDEO_HEIGHT,
+    input.rooms.map((r) => [
+      r.id.trim(),
+      (r.prompt ?? "").trim().replace(/\s+/g, " ").toLowerCase(),
+      r.firstFrameHash,
+      r.lastFrameHash ?? "",
+    ]),
   ]);
   return crypto.createHash("sha256").update(payload).digest("hex");
 }
@@ -189,6 +244,7 @@ export function writeCachedVideoAtomic(
 
     const record: CachedVideoMeta = {
       cacheKey,
+      mode: meta?.mode ?? "single_room",
       designId: meta?.designId,
       cameraKey: meta?.cameraKey,
       motionPreset: meta?.motionPreset,
@@ -197,6 +253,8 @@ export function writeCachedVideoAtomic(
       height: meta?.height ?? DEFAULT_VIDEO_HEIGHT,
       fps: meta?.fps ?? DEFAULT_VIDEO_FPS,
       model: meta?.model ?? MINIMAX_H3_VIDEO_MODEL,
+      totalRooms: meta?.totalRooms,
+      chapters: meta?.chapters,
       createdAt: Date.now(),
     };
     const tmpMeta = `${metaPath}.${crypto.randomBytes(4).toString("hex")}.tmp`;
@@ -276,11 +334,14 @@ function pruneExpiredTasks(now = Date.now()): void {
   }
 }
 
-export function registerVideoTask(record: Omit<VideoTaskRecord, "createdAt" | "updatedAt">): VideoTaskRecord {
+export function registerVideoTask(
+  record: Omit<VideoTaskRecord, "createdAt" | "updatedAt" | "mode"> & { mode?: VideoGenerationMode },
+): VideoTaskRecord {
   pruneExpiredTasks();
   const now = Date.now();
   const full: VideoTaskRecord = {
     ...record,
+    mode: record.mode ?? "single_room",
     createdAt: now,
     updatedAt: now,
   };
@@ -296,7 +357,23 @@ export function getVideoTask(taskId: string): VideoTaskRecord | null {
 
 export function updateVideoTask(
   taskId: string,
-  patch: Partial<Pick<VideoTaskRecord, "status" | "stage" | "videoUrl" | "error" | "durationSec" | "width" | "height">>,
+  patch: Partial<
+    Pick<
+      VideoTaskRecord,
+      | "mode"
+      | "status"
+      | "stage"
+      | "videoUrl"
+      | "error"
+      | "durationSec"
+      | "width"
+      | "height"
+      | "totalRooms"
+      | "currentRoomIndex"
+      | "currentRoomName"
+      | "chapters"
+    >
+  >,
 ): VideoTaskRecord | null {
   const existing = taskMap.get(taskId);
   if (!existing) return null;
@@ -336,21 +413,8 @@ export function clearVideoTasksForTests(): void {
   taskMap.clear();
 }
 
-export function buildShowcaseDemoVideoResult(): VideoGenerationResult {
-  return {
-    status: "succeeded",
-    stage: "done",
-    progress: 100,
-    cached: true,
-    showcase: true,
-    videoUrl: SHOWCASE_DEMO_VIDEO_URL,
-    posterUrl: SHOWCASE_DEMO_POSTER_URL,
-    model: MINIMAX_H3_VIDEO_MODEL,
-    width: DEFAULT_VIDEO_WIDTH,
-    height: DEFAULT_VIDEO_HEIGHT,
-    fps: DEFAULT_VIDEO_FPS,
-    durationSec: SHOWCASE_VIDEO_DURATION_SEC,
-  };
+export function buildShowcaseDemoVideoResult(requestedMode?: VideoGenerationMode): VideoGenerationResult {
+  return buildWholeHouseShowcaseResult({ requestedMode });
 }
 
 export function getVideoUpstreamConfig(): { v1BaseUrl: string; apiKey: string } {

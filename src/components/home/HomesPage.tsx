@@ -553,21 +553,21 @@ const WORKFLOW_STEPS: readonly WorkflowStepSpec[] = [
   },
   {
     num: "06",
-    tag: { "zh-Hans": "开源实景", "zh-Hant": "開源實景", en: "H3 Cinema", ja: "H3実景動画" },
-    title: { "zh-Hans": "MiniMax-H3 实景视频", "zh-Hant": "MiniMax-H3 實景影片", en: "MiniMax-H3 Video", ja: "MiniMax-H3 実景動画" },
+    tag: { "zh-Hans": "全屋实景", "zh-Hant": "全屋實景", en: "H3 Tour", ja: "H3全室動画" },
+    title: { "zh-Hans": "全屋实景漫游视频", "zh-Hant": "全屋實景漫遊影片", en: "Whole-House AI Video", ja: "全室AI実景動画" },
     desc: {
-      "zh-Hans": "开源 MiniMax-H3-Image 写实图 + MiniMax-H3 FL2VA 5.17s 含 32kHz 立体声实景漫游视频",
-      "zh-Hant": "開源 MiniMax-H3-Image 寫實圖 + MiniMax-H3 FL2VA 5.17s 含 32kHz 立體聲實景漫遊影片",
-      en: "Open-source MiniMax-H3-Image photoreal still + MiniMax-H3 FL2VA 5.17s 32kHz stereo walkthrough video",
-      ja: "オープンソース MiniMax-H3-Image 実写 ＋ MiniMax-H3 5.17s 32kHzステレオ実景動画",
+      "zh-Hans": "开源 MiniMax-H3-Image 写实图 + MiniMax-H3 FL2VA 全屋多空间章节实景漫游视频（含 32kHz 立体声）",
+      "zh-Hant": "開源 MiniMax-H3-Image 寫實圖 + MiniMax-H3 FL2VA 全屋多空間章節實景漫遊影片（含 32kHz 立體聲）",
+      en: "Open-source MiniMax-H3-Image photoreal still + MiniMax-H3 FL2VA whole-house multi-room chapter walkthrough video",
+      ja: "オープンソース MiniMax-H3-Image 実写 ＋ MiniMax-H3 全室マルチ空間チャプター実景動画",
     },
     prompt: {
-      "zh-Hans": "「用 MiniMax-H3-Image 把客厅渲成电影级实景图，再生成 5 秒实景漫游视频」",
-      "zh-Hant": "「用 MiniMax-H3-Image 把客廳渲成電影級實景圖，再生成 5 秒實景漫遊影片」",
-      en: "\"Render the living room with MiniMax-H3-Image & generate a 5s MiniMax-H3 walkthrough video\"",
-      ja: "「MiniMax-H3-Image で実写化し、MiniMax-H3 で5秒の実景ウォークスルー動画を生成して」",
+      "zh-Hans": "「用 MiniMax-H3-Image 渲电影实景图，再一键生成全屋多空间实景漫游视频」",
+      "zh-Hant": "「用 MiniMax-H3-Image 渲電影實景圖，再一鍵生成全屋多空間實景漫遊影片」",
+      en: "\"Render a MiniMax-H3-Image photoreal still & generate a whole-house multi-room walkthrough video\"",
+      ja: "「MiniMax-H3-Image で実写化し、MiniMax-H3 で全室マルチ空間の実景ウォーク動画を生成して」",
     },
-    metric: { "zh-Hans": "100% 锁定 3D 几何 · 5.17s 含立体声", "zh-Hant": "100% 鎖定 3D 幾何 · 5.17s 含立體聲", en: "100% 3D geometry locked · 5.17s stereo", ja: "3D幾何100%ロック · 5.17s ステレオ" },
+    metric: { "zh-Hans": "自动多房间 3D 机位 · 空间章节秒切", "zh-Hant": "自動多房間 3D 機位 · 空間章節秒切", en: "Auto 3D multi-room · Interactive chapters", ja: "全室3D自動撮影 · 空間チャプター切替" },
   },
 ];
 

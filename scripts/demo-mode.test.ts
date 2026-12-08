@@ -155,9 +155,9 @@ test("DEMO_STEPS defines 6 authentic conversational build-from-empty-room turns 
   assert.deepEqual(
     turn6.toolCalls.map((t) => t.code),
     [
-      'lock_3d_camera("living_room")',
+      'plan_3d_tour_cameras("whole_house")',
       'minimax_h3_image("1536×896", steps=6)',
-      'minimax_h3_video("FL2VA-Turbo8", "5.17s·32kHz")',
+      'minimax_h3_tour("FL2VA-Turbo8", "whole_house")',
     ],
   );
   for (const lang of LANGS) {
