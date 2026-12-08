@@ -1,11 +1,9 @@
 "use client";
 
-import { memo, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { Component, lazy, memo, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Canvas, useFrame, useThree } from "@react-three/fiber";
-import { Environment, Html, OrbitControls, RoundedBox, useGLTF } from "@react-three/drei";
+import { Environment, Html, Lightformer, OrbitControls, RoundedBox, useGLTF } from "@react-three/drei";
 import type { ComponentRef } from "react";
-import { EffectComposer, N8AO, SMAA, ToneMapping, Vignette } from "@react-three/postprocessing";
-import { ToneMappingMode } from "postprocessing";
 import * as THREE from "three";
 import {
   contactShadowTexture,
@@ -31,14 +29,8 @@ import { CeilingWallMeshes } from "./CeilingWallMeshes"; // Stage 5
 import { LightingRig } from "./LightingRig"; // Stage 6
 import { LightingOverlay3D } from "./LightingOverlay3D"; // Item #169: Free ceiling lighting & IES wall-wash scallops
 import { MepFinishedTerminals3D } from "./MepFinishedTerminals3D";
-import { HvacOverlay3D } from "./HvacOverlay3D";
-import {
-  DEFAULT_MEP_VISIBLE,
-  MepGhostContext,
-  MepOverlay3D,
-  XrayGhostWrapper,
-  type MepVisibleSystems,
-} from "./MepOverlay3D";
+import { DEFAULT_MEP_VISIBLE, type MepVisibleSystems } from "@/lib/home/mep/visibility";
+import { MepGhostContext, XrayGhostWrapper } from "./MepGhostContext";
 import type { HvacPlan } from "@/lib/home/hvac/types";
 import { detectMepFurnitureConflicts } from "@/lib/home/mep/conflicts";
 import type { HeightRulerTarget, PowerConduitStyle } from "@/lib/home/mep/parallelRouting";
@@ -56,14 +48,9 @@ import {
   type CutoutOpening,
 } from "./OpeningsLevelsMeshes"; // Stage 8 + Villa Stage B-1
 import { RenovationMeshes } from "./RenovationMeshes"; // Stage 11
-import { FengshuiOverlay3D } from "./FengshuiOverlay3D"; // 格局风水 2D/3D 冲线与明财位叠层
-import { SafetyAirOverlay3D } from "./SafetyAirOverlay3D"; // Item #161 全屋适娃安全 3D 信标 + 空气质量热力标
 import type { AirQualitySummary } from "@/lib/home/airQuality";
 import type { PetAuditCheck } from "@/lib/home/petHome";
 import type { WholeHomeSafetyCheck } from "@/lib/home/wholeHomeChildSafety";
-import { WifiHeatmapOverlay3D } from "./WifiHeatmapOverlay3D"; // 全屋 5GHz Wi-Fi 信号热力图与有线回程 3D 叠层
-import { FurnitureFitOverlay3D } from "./FurnitureFitOverlay3D"; // 家具卖场尺码模拟器：Sims 式净距与匹配度叠层
-import { LaserMeasureOverlay3D } from "./LaserMeasureOverlay3D"; // Item #168: 3D/2D 激光测距标尺 + 选中家具实时四向净距线
 import { computeFourWayClearance, type LaserMeasureLine } from "@/lib/home/measure";
 import { findSurfaceMaterial, wallSurfaceKey, type SurfaceFinishesState, type SurfaceTargetKind } from "@/lib/home/surfaceBrush";
 import type { FengshuiReport } from "@/lib/home/fengshui";
@@ -113,14 +100,24 @@ import {
 import type { CanvasSelection } from "./CanvasContextBar";
 import { checkWallDemolitionGuard, type StructuralWallKind } from "@/lib/home/structuralGuard";
 import { extractEditableWalls } from "@/lib/home/wallEdit";
-import {
-  FirstPersonController,
-  type VirtualPadState,
-  type WalkSpawnRequest,
-  type WalkTelemetry,
+import type {
+  VirtualPadState,
+  WalkSpawnRequest,
+  WalkTelemetry,
 } from "./FirstPersonController";
 import { computeInteriorPhotoCamera, hasMeaningfulPixels } from "@/lib/home/aiRender";
 import { buildRoomMaterialAnnotations, buildTourGraph } from "@/lib/home/tour"; // Item #170: 3D 720° hotspots & material tags
+
+// Lazy-load heavy optional 3D overlays & postprocessing so the initial Scene3D chunk renders Frame 1 fast on slow networks.
+const ScenePostProcessing = lazy(() => import("./ScenePostProcessing"));
+const MepOverlay3D = lazy(() => import("./MepOverlay3D").then((m) => ({ default: m.MepOverlay3D })));
+const HvacOverlay3D = lazy(() => import("./HvacOverlay3D").then((m) => ({ default: m.HvacOverlay3D })));
+const FengshuiOverlay3D = lazy(() => import("./FengshuiOverlay3D").then((m) => ({ default: m.FengshuiOverlay3D })));
+const WifiHeatmapOverlay3D = lazy(() => import("./WifiHeatmapOverlay3D").then((m) => ({ default: m.WifiHeatmapOverlay3D })));
+const SafetyAirOverlay3D = lazy(() => import("./SafetyAirOverlay3D").then((m) => ({ default: m.SafetyAirOverlay3D })));
+const FurnitureFitOverlay3D = lazy(() => import("./FurnitureFitOverlay3D").then((m) => ({ default: m.FurnitureFitOverlay3D })));
+const LaserMeasureOverlay3D = lazy(() => import("./LaserMeasureOverlay3D").then((m) => ({ default: m.LaserMeasureOverlay3D })));
+const FirstPersonController = lazy(() => import("./FirstPersonController").then((m) => ({ default: m.FirstPersonController })));
 
 export type LiveCameraPose = {
   pos: [number, number, number];
@@ -270,6 +267,10 @@ type Props = {
   trajectoryPose?: { pos: [number, number, number]; target: [number, number, number]; fov?: number } | null;
   onSelectPanoramaRoom?: (roomId: string) => void;
   showTourAnnotations?: boolean;
+  // Item #207: Slow-network progressive loading lifecycle callbacks
+  onCanvasCreated?: () => void;
+  onFirstFrameReady?: () => void;
+  onWebGLError?: (reason: string) => void;
 };
 
 type BuildAnimRuntime = {
@@ -292,7 +293,24 @@ function Scene3DInner(props: Props) {
     cameraYielded: false,
   });
   const [labels, setLabels] = useState<HTMLDivElement | null>(null);
+  const [firstFramePainted, setFirstFramePainted] = useState(false);
   const [dragging, setDragging] = useState(false);
+  const canvasKey = `${fp.id}-${panoramaRoom ? `pano-${panoramaRoom.id}` : "scene"}`;
+  const onFirstFrameReadyRef = useRef(props.onFirstFrameReady);
+  onFirstFrameReadyRef.current = props.onFirstFrameReady;
+  const onCanvasCreatedRef = useRef(props.onCanvasCreated);
+  onCanvasCreatedRef.current = props.onCanvasCreated;
+  const onWebGLErrorRef = useRef(props.onWebGLError);
+  onWebGLErrorRef.current = props.onWebGLError;
+
+  useEffect(() => {
+    setFirstFramePainted(false);
+  }, [canvasKey]);
+
+  const handleFirstFramePainted = useCallback(() => {
+    setFirstFramePainted(true);
+    onFirstFrameReadyRef.current?.();
+  }, []);
   const [liveDragPos, setLiveDragPos] = useState<{ uid: string; x: number; z: number } | null>(null);
   const [orbiting, setOrbiting] = useState(false);
   const settleTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -570,19 +588,35 @@ function Scene3DInner(props: Props) {
   const cameraPosition = lookTarget && lookVector ? lookTarget.clone().add(lookVector.setLength(0.002)) : null;
 
   return (
-    <div className="scene-surface" ref={surfaceRef} data-demo-active={props.demoActive ? "true" : undefined} data-walk-mode={isWalk ? "true" : undefined}>
+    <div
+      className="scene-surface"
+      ref={surfaceRef}
+      data-demo-active={props.demoActive ? "true" : undefined}
+      data-walk-mode={isWalk ? "true" : undefined}
+      data-first-frame-ready={firstFramePainted ? "true" : "false"}
+    >
     <div className="scene-labels" ref={setLabels} />
     {labels && <Canvas
-      key={`${fp.id}-${panoramaRoom ? `pano-${panoramaRoom.id}` : "scene"}`}
+      key={canvasKey}
       frameloop="demand"
       shadows={{ enabled: true, type: THREE.PCFShadowMap }}
       dpr={orbiting || dragging ? 1 : [1, 1.75]}
-      gl={{ antialias: false, toneMapping: THREE.NoToneMapping, powerPreference: "high-performance" }}
+      gl={{ antialias: true, toneMapping: THREE.ACESFilmicToneMapping, powerPreference: "high-performance" }}
       camera={{
         position: cameraPosition ?? (top ? [cx, effectiveSpan * 1.7 + cy, cz + 0.001] : [cx + effectiveSpan * 0.62, effectiveSpan * 0.92 + cy * 0.65, cz + effectiveSpan * 0.88]),
         fov: eye ? 68 : 38,
         near: isWalk ? 0.08 : panoEye ? 0.015 : 0.05,
         far: 220,
+      }}
+      onCreated={({ gl, invalidate }) => {
+        onCanvasCreatedRef.current?.();
+        const canvasEl = gl.domElement;
+        const handleContextLost = (ev: Event) => {
+          ev.preventDefault();
+          onWebGLErrorRef.current?.("webgl_context_lost");
+        };
+        canvasEl.addEventListener("webglcontextlost", handleContextLost, { once: true });
+        invalidate();
       }}
       onPointerMissed={() => {
         if (props.measureActive || props.brushMode) return;
@@ -590,6 +624,7 @@ function Scene3DInner(props: Props) {
         props.onSelectPlacement?.(null);
       }}
     >
+      <FirstFrameNotifier canvasKey={canvasKey} onFirstFrameReady={handleFirstFramePainted} />
       <DemandSync trigger={[fp, placements, finishes, props.surfaceFinishes, props.brushMode, props.activeBrushTarget, props.measureActive, props.measureLines, liveDragPos, props.tiling, props.cabinets, props.cabinetDoorsOpen, props.ceilingWall, props.lighting, props.selectedLightId, props.freeLightPlaceActive, props.openings, props.levels, props.renovation, props.customAssets, props.selection, props.north, top, props.cutaway, props.highlight, props.houseStage, props.xray, props.mepRawXray, props.mepPowerStyle, props.mepShowHeightRuler, props.selectedMepPointId, props.showHvacOverlay, props.mep, props.mepVisibleSystems, props.highlightedCircuitId, props.highlightedRunId, wallH, props.focusRooms, panoramaRoom, props.showTourAnnotations, props.trajectoryPose, isWalk, props.photoCaptureMode, props.walkSpawnRequest, orbiting, dragging, viewMode, activeLevelIndex, props.demoActive, props.demoStepKey, props.demoAnimation, props.fengshui, props.showFengshuiOverlay, props.activeFengshuiFindingId, props.showWifiHeatmap, props.cameraFocus, props.selectedPlacementId, props.furnitureFit, props.kidsRoomVisual, props.showWholeHomeSafetyBeacons, props.activeWholeHomeSafetyId, props.showAirQualityOverlay, props.airQualitySummary, props.activeAirRoomId, props.buildAnimSeq, props.buildAnimSkipSeq]} />
       <FloorplanBuildDriver
         buildAnimRef={buildAnimRef}
@@ -615,7 +650,10 @@ function Scene3DInner(props: Props) {
       {!(props.xray && !eye && (props.mepRawXray ?? true)) && (
         <OutdoorSkyDome center={[cx, 0, cz]} radius={Math.max(54, effectiveSpan * 4.8)} palette={skyPalette} />
       )}
-      <Environment files="/hdri/lebombo_1k.hdr" environmentIntensity={skyPalette.envIntensity} />
+      {/* Zero-network procedural studio IBL environment (replaces 1.44 MB HDRI download, 0ms latency, never suspends Scene3D) */}
+      <Suspense fallback={null}>
+        <ProceduralStudioEnvironment palette={skyPalette} />
+      </Suspense>
       <LightingRig
         floorplan={activeRendered.fp}
         lighting={props.lighting}
@@ -660,66 +698,74 @@ function Scene3DInner(props: Props) {
         <planeGeometry args={[effectiveSpan * 5, effectiveSpan * 5]} />
         <meshStandardMaterial color={props.xray && !eye && (props.mepRawXray ?? true) ? "#DCE3EC" : skyPalette.groundHex} roughness={0.95} />
       </mesh>
-      {/* Kujiale-Grade 3D X-Ray MEP Overlay (active floor conduits/pipes + multi-level inter-floor vertical risers) */}
+      {/* 3D X-Ray MEP Overlay (lazy-loaded only when X-Ray is enabled) */}
       {props.xray && !eye && props.mep && (
-        <MepOverlay3D
-          floorplan={activeRendered.fp}
-          electrical={props.mep.electrical}
-          plumbing={props.mep.plumbing}
-          heating={props.mep.heating}
-          levels={props.levels}
-          activeLevelIndex={activeLevelIndex}
-          viewMode={viewMode}
-          activeOffsetY={activeRendered.offsetY}
-          wallH={activeRendered.wallH}
-          lang={props.lang}
-          visibleSystems={props.mepVisibleSystems ?? DEFAULT_MEP_VISIBLE}
-          highlightedCircuitId={props.highlightedCircuitId}
-          highlightedRunId={props.highlightedRunId}
-          selectedPointId={props.selectedMepPointId}
-          onSelectCircuit={props.onSelectCircuit}
-          onSelectRun={props.onSelectRun}
-          onSelectPoint={props.onSelectMepPoint}
-          conflicts={mepConflicts}
-          powerConduitStyle={props.mepPowerStyle ?? "red"}
-          showHeightRuler={Boolean(props.mepShowHeightRuler)}
-          heightRulerTargets={props.mepHeightRulerTargets}
-        />
+        <Suspense fallback={null}>
+          <MepOverlay3D
+            floorplan={activeRendered.fp}
+            electrical={props.mep.electrical}
+            plumbing={props.mep.plumbing}
+            heating={props.mep.heating}
+            levels={props.levels}
+            activeLevelIndex={activeLevelIndex}
+            viewMode={viewMode}
+            activeOffsetY={activeRendered.offsetY}
+            wallH={activeRendered.wallH}
+            lang={props.lang}
+            visibleSystems={props.mepVisibleSystems ?? DEFAULT_MEP_VISIBLE}
+            highlightedCircuitId={props.highlightedCircuitId}
+            highlightedRunId={props.highlightedRunId}
+            selectedPointId={props.selectedMepPointId}
+            onSelectCircuit={props.onSelectCircuit}
+            onSelectRun={props.onSelectRun}
+            onSelectPoint={props.onSelectMepPoint}
+            conflicts={mepConflicts}
+            powerConduitStyle={props.mepPowerStyle ?? "red"}
+            showHeightRuler={Boolean(props.mepShowHeightRuler)}
+            heightRulerTargets={props.mepHeightRulerTargets}
+          />
+        </Suspense>
       )}
 
-      {/* Item #160: True 3D Central AC Multi-Split (Indoor Units / 350×350 Hatches / Condensate) + Whole-Home ERV Ducts & Beam-Crossing Nodes */}
+      {/* Item #160: True 3D Central AC Multi-Split + Whole-Home ERV Ducts (lazy-loaded on demand) */}
       {(props.showHvacOverlay || (props.xray && (props.mepVisibleSystems ?? DEFAULT_MEP_VISIBLE).hvac)) && !eye && props.mep?.hvac && (
-        <HvacOverlay3D
-          hvac={props.mep.hvac}
-          lang={props.lang}
-          offsetY={activeRendered.offsetY}
-          showLabels={labels && !top}
-        />
+        <Suspense fallback={null}>
+          <HvacOverlay3D
+            hvac={props.mep.hvac}
+            lang={props.lang}
+            offsetY={activeRendered.offsetY}
+            showLabels={labels && !top}
+          />
+        </Suspense>
       )}
 
-      {/* 格局风水叠层：冲线虚线带 + 床头/沙发靠山色带 + 入户门箭头 + 明财位翠金信标 + 前景指北标 */}
+      {/* 格局风水叠层（按需懒加载） */}
       {props.showFengshuiOverlay && props.fengshui && !eye && (
-        <FengshuiOverlay3D
-          report={props.fengshui}
-          activeFindingId={props.activeFengshuiFindingId}
-          lang={props.lang}
-          labels={labels}
-          top={!!top}
-          offsetY={activeRendered.offsetY}
-          bounds={activeRendered.fp.bounds}
-        />
+        <Suspense fallback={null}>
+          <FengshuiOverlay3D
+            report={props.fengshui}
+            activeFindingId={props.activeFengshuiFindingId}
+            lang={props.lang}
+            labels={labels}
+            top={!!top}
+            offsetY={activeRendered.offsetY}
+            bounds={activeRendered.fp.bounds}
+          />
+        </Suspense>
       )}
 
-      {/* 全屋 5GHz Wi-Fi 信号热力图 + 节点波纹环 + 弱电箱回程走线 3D/2D 叠层 */}
+      {/* 全屋 5GHz Wi-Fi 信号热力图（按需懒加载） */}
       {props.showWifiHeatmap && props.mep?.electrical.wifi && !eye && (
-        <WifiHeatmapOverlay3D
-          floorplan={activeRendered.fp}
-          wifi={props.mep.electrical.wifi}
-          lang={props.lang}
-          labels={labels}
-          top={!!top}
-          offsetY={activeRendered.offsetY}
-        />
+        <Suspense fallback={null}>
+          <WifiHeatmapOverlay3D
+            floorplan={activeRendered.fp}
+            wifi={props.mep.electrical.wifi}
+            lang={props.lang}
+            labels={labels}
+            top={!!top}
+            offsetY={activeRendered.offsetY}
+          />
+        </Suspense>
       )}
 
       {/* 面板联动 3D 聚光灯焦点环 + 悬浮指示徽标 */}
@@ -732,23 +778,25 @@ function Scene3DInner(props: Props) {
         />
       )}
 
-      {/* Item #161 + #165: 全屋适娃安全 / 宠物友好 6 项 3D 信标 & 完工甲醛/TVOC 分房间 3D 状态标注 */}
+      {/* Item #161 + #165: 全屋适娃安全 / 宠物友好 6 项 3D 信标 & 完工甲醛/TVOC 分房间 3D 状态标注（按需懒加载） */}
       {(props.showWholeHomeSafetyBeacons || props.showPetAuditBeacons || props.showAirQualityOverlay) && !eye && (
-        <SafetyAirOverlay3D
-          fp={activeRendered.fp}
-          lang={props.lang}
-          labels={labels}
-          offsetY={activeRendered.offsetY}
-          showSafetyBeacons={props.showWholeHomeSafetyBeacons}
-          safetyChecks={props.wholeHomeSafetyChecks}
-          activeSafetyId={props.activeWholeHomeSafetyId}
-          showPetBeacons={props.showPetAuditBeacons}
-          petAuditChecks={props.petAuditChecks}
-          activePetAuditId={props.activePetAuditId}
-          showAirOverlay={props.showAirQualityOverlay}
-          airSummary={props.airQualitySummary}
-          activeAirRoomId={props.activeAirRoomId}
-        />
+        <Suspense fallback={null}>
+          <SafetyAirOverlay3D
+            fp={activeRendered.fp}
+            lang={props.lang}
+            labels={labels}
+            offsetY={activeRendered.offsetY}
+            showSafetyBeacons={props.showWholeHomeSafetyBeacons}
+            safetyChecks={props.wholeHomeSafetyChecks}
+            activeSafetyId={props.activeWholeHomeSafetyId}
+            showPetBeacons={props.showPetAuditBeacons}
+            petAuditChecks={props.petAuditChecks}
+            activePetAuditId={props.activePetAuditId}
+            showAirOverlay={props.showAirQualityOverlay}
+            airSummary={props.airQualitySummary}
+            activeAirRoomId={props.activeAirRoomId}
+          />
+        </Suspense>
       )}
 
       {/* Multi-Level 3D Orchestrator: Single / Stacked / Exploded Floors + 4-Stage Layers + Raw/Standard X-Ray Ghosting */}
@@ -991,15 +1039,17 @@ function Scene3DInner(props: Props) {
                   );
                 })()}
               </XrayGhostWrapper>
-              {/* 家具卖场尺码模拟器：选中家具的净距 / 匹配度叠层（不参与拾取） */}
+              {/* 家具卖场尺码模拟器：选中家具的净距 / 匹配度叠层（按需懒加载） */}
               {props.furnitureFit && !eye && !rawXrayActive && visibleStagePlacements.some((q) => q.uid === props.furnitureFit!.placement.uid) && (
-                <FurnitureFitOverlay3D
-                  placement={props.furnitureFit.placement}
-                  report={props.furnitureFit.report}
-                  labels={labels}
-                  top={!!top}
-                  hideClearanceLines={Boolean(activeFourWayClearance)}
-                />
+                <Suspense fallback={null}>
+                  <FurnitureFitOverlay3D
+                    placement={props.furnitureFit.placement}
+                    report={props.furnitureFit.report}
+                    labels={labels}
+                    top={!!top}
+                    hideClearanceLines={Boolean(activeFourWayClearance)}
+                  />
+                </Suspense>
               )}
               {isPrimaryDecorFloor && (
                 <RenovationMeshes renovation={props.renovation} floorplan={rl.fp} ceilingH={rl.wallH} />
@@ -1045,42 +1095,46 @@ function Scene3DInner(props: Props) {
       </MepGhostContext.Provider>
         );
       })()}
-      {/* Item #168: 3D/2D Laser Distance Measure Ruler + Auto 4-Way Clearance Lines */}
+      {/* Item #168: 3D/2D Laser Distance Measure Ruler + Auto 4-Way Clearance Lines (lazy-loaded on demand) */}
       {!eye && (props.measureActive || (props.measureLines?.length ?? 0) > 0 || activeFourWayClearance) && (
-        <LaserMeasureOverlay3D
-          floorplan={activeRendered.fp}
-          placements={activeRendered.placements}
-          catalog={catalog}
-          cabinets={activeRendered.cabinets}
-          labels={labels}
-          lang={props.lang}
-          offsetY={activeRendered.offsetY}
-          top={!!top}
-          measureActive={Boolean(props.measureActive)}
-          measureLines={props.measureLines ?? []}
-          onAddMeasureLine={props.onAddMeasureLine}
-          onMeasurePendingChange={props.onMeasurePendingChange}
-          fourWayClearance={activeFourWayClearance}
-        />
+        <Suspense fallback={null}>
+          <LaserMeasureOverlay3D
+            floorplan={activeRendered.fp}
+            placements={activeRendered.placements}
+            catalog={catalog}
+            cabinets={activeRendered.cabinets}
+            labels={labels}
+            lang={props.lang}
+            offsetY={activeRendered.offsetY}
+            top={!!top}
+            measureActive={Boolean(props.measureActive)}
+            measureLines={props.measureLines ?? []}
+            onAddMeasureLine={props.onAddMeasureLine}
+            onMeasurePendingChange={props.onMeasurePendingChange}
+            fourWayClearance={activeFourWayClearance}
+          />
+        </Suspense>
       )}
-      <EffectComposer multisampling={0} enableNormalPass={false}>
-        <N8AO halfRes aoRadius={0.7} distanceFalloff={0.8} intensity={4.5} quality="medium" />
-        <SMAA />
-        <ToneMapping mode={ToneMappingMode.ACES_FILMIC} />
-        <Vignette offset={0.25} darkness={0.28} />
-      </EffectComposer>
+      {/* Deferred Postprocessing (N8AO + SMAA + ACES Filmic + Vignette): mounts lazily after Frame 1 paints */}
+      {firstFramePainted && (
+        <Suspense fallback={null}>
+          <ScenePostProcessing />
+        </Suspense>
+      )}
       {isWalk ? (
-        <FirstPersonController
-          floorplan={activeRendered.fp}
-          placements={activeRendered.placements}
-          catalog={catalog}
-          lang={props.lang}
-          floorElevation={activeRendered.offsetY}
-          spawnRequest={props.walkSpawnRequest}
-          virtualPadRef={props.walkVirtualPadRef}
-          wakeCanvasRef={props.walkWakeCanvasRef}
-          onTelemetry={props.onWalkTelemetry}
-        />
+        <Suspense fallback={null}>
+          <FirstPersonController
+            floorplan={activeRendered.fp}
+            placements={activeRendered.placements}
+            catalog={catalog}
+            lang={props.lang}
+            floorElevation={activeRendered.offsetY}
+            spawnRequest={props.walkSpawnRequest}
+            virtualPadRef={props.walkVirtualPadRef}
+            wakeCanvasRef={props.walkWakeCanvasRef}
+            onTelemetry={props.onWalkTelemetry}
+          />
+        </Suspense>
       ) : lookTarget
         ? <OrbitControls makeDefault target={lookTarget} enablePan={false} enableZoom={false} minDistance={0.002} maxDistance={0.002} enableDamping rotateSpeed={-0.48} minPolarAngle={0.1} maxPolarAngle={Math.PI - 0.1} onStart={() => handleOrbit(true)} onEnd={() => handleOrbit(false)} />
         : (
@@ -1252,6 +1306,100 @@ function DemandSync({ trigger }: { trigger: unknown[] }) {
   }, [invalidate, trigger]);
   return null;
 }
+
+/**
+ * Fires `onFirstFrameReady` strictly after Three.js executes its first real WebGL render pass
+ * AND the browser completes the following animation frame paint, guaranteeing zero blank-white flash.
+ */
+function FirstFrameNotifier({
+  canvasKey,
+  onFirstFrameReady,
+}: {
+  canvasKey: string;
+  onFirstFrameReady?: () => void;
+}) {
+  const invalidate = useThree((s) => s.invalidate);
+  const firedRef = useRef(false);
+  const cbRef = useRef(onFirstFrameReady);
+  cbRef.current = onFirstFrameReady;
+
+  useEffect(() => {
+    firedRef.current = false;
+    invalidate();
+  }, [canvasKey, invalidate]);
+
+  useFrame(() => {
+    if (firedRef.current) return;
+    firedRef.current = true;
+    requestAnimationFrame(() => {
+      cbRef.current?.();
+    });
+  });
+
+  return null;
+}
+
+/**
+ * Zero-network procedural architectural studio environment (replaces 1.44 MB HDRI download).
+ * Renders crisp overhead softbox + warm sun key + cool sky fill + subtle ground bounce in 0ms.
+ */
+const ProceduralStudioEnvironment = memo(function ProceduralStudioEnvironment({
+  palette,
+}: {
+  palette: SkyDomePalette;
+}) {
+  const invalidate = useThree((s) => s.invalidate);
+  useEffect(() => {
+    invalidate();
+  }, [palette.phase, palette.envIntensity, invalidate]);
+
+  const isNight = palette.phase === "twilight";
+  const isGolden = palette.phase === "golden_hour";
+  const keyColor = isNight ? "#60a5fa" : isGolden ? "#ffcf86" : "#fff7ea";
+  const fillColor = isNight ? "#1e3a8a" : palette.horizonHex;
+  const zenithColor = isNight ? "#1e293b" : palette.zenithHex;
+
+  return (
+    <Environment key={palette.phase} resolution={128} frames={1} environmentIntensity={palette.envIntensity}>
+      {/* Overhead architectural daylight skylight */}
+      <Lightformer
+        form="rect"
+        intensity={isNight ? 0.8 : 2.1}
+        position={[0, 10, 0]}
+        rotation={[Math.PI / 2, 0, 0]}
+        scale={[18, 18, 1]}
+        color={zenithColor}
+      />
+      {/* Primary warm window / sun bounce panel */}
+      <Lightformer
+        form="rect"
+        intensity={isNight ? 0.9 : isGolden ? 2.8 : 2.3}
+        position={[10, 5, 8]}
+        rotation={[0, -Math.PI / 3, 0]}
+        scale={[10, 7, 1]}
+        color={keyColor}
+      />
+      {/* Secondary cool sky fill on opposite wall */}
+      <Lightformer
+        form="rect"
+        intensity={isNight ? 0.65 : 1.35}
+        position={[-10, 4, -7]}
+        rotation={[0, (Math.PI * 2) / 3, 0]}
+        scale={[12, 6, 1]}
+        color={fillColor}
+      />
+      {/* Warm architectural floor bounce */}
+      <Lightformer
+        form="rect"
+        intensity={isNight ? 0.35 : 0.75}
+        position={[0, -6, 0]}
+        rotation={[-Math.PI / 2, 0, 0]}
+        scale={[20, 20, 1]}
+        color={palette.groundHex}
+      />
+    </Environment>
+  );
+});
 
 /**
  * Synchronous on-demand interior 3D snapshot capturer.
@@ -3904,9 +4052,11 @@ function Furniture({
         {/* 尺码模拟器：整件家具（含写实模型 / 程序化外形 / 软装点缀）按自定义尺码等比拉伸 */}
         <group scale={[size.sx, size.sy, size.sz]}>
           {item.model ? (
-            <Suspense fallback={<Procedural item={item} kidsPalette={kidsPalette} />}>
-              <ModelFit id={item.model} w={item.w} d={item.d} h={item.h} />
-            </Suspense>
+            <ModelErrorBoundary fallback={<Procedural item={item} kidsPalette={kidsPalette} />}>
+              <Suspense fallback={<Procedural item={item} kidsPalette={kidsPalette} />}>
+                <ModelFit id={item.model} w={item.w} d={item.d} h={item.h} />
+              </Suspense>
+            </ModelErrorBoundary>
           ) : (
             <Procedural item={item} kidsPalette={kidsPalette} />
           )}
@@ -3926,6 +4076,20 @@ function Furniture({
       )}
     </group>
   );
+}
+
+/** Per-item ErrorBoundary so a failed/timed-out GLB fetch falls back cleanly to procedural furniture without crashing the 3D Canvas. */
+class ModelErrorBoundary extends Component<
+  { fallback: ReactNode; children: ReactNode },
+  { failed: boolean }
+> {
+  state = { failed: false };
+  static getDerivedStateFromError() {
+    return { failed: true };
+  }
+  render() {
+    return this.state.failed ? this.props.fallback : this.props.children;
+  }
 }
 
 /** 写实模型（支持内置 /models/<id>/model.glb 与用户自定义上传 /api/designs/.../assets/...）：按目录尺寸逐轴缩放，底部落地、居中 */

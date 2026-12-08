@@ -24,9 +24,14 @@ import { roomInterior } from "@/lib/home/geometry";
 import { detectMepCrossings } from "@/lib/home/mep/crossings";
 import { detectMepFurnitureConflicts } from "@/lib/home/mep/conflicts";
 import { buildMepInspectorSpec, type PowerConduitStyle } from "@/lib/home/mep/parallelRouting";
-import { FinishControls, FloorplanImport, UtilityEditor, WallReview } from "./PlanTools";
 import type { MepSubTab } from "./ElectricalPanel";
-import { DEFAULT_MEP_VISIBLE, type MepVisibleSystems } from "./MepOverlay3D";
+import { DEFAULT_MEP_VISIBLE, type MepVisibleSystems } from "@/lib/home/mep/visibility";
+import {
+  createInitialSceneLoadingState,
+  transitionSceneLoading,
+  type SceneLoadingState,
+} from "@/lib/home/sceneLoading";
+import { BlueprintStageFallback } from "./BlueprintStageFallback";
 import { ZhihuSignals } from "./ZhihuBits";
 import { ZhihuSharePostModal } from "./ZhihuSharePostModal";
 import { AccessCard, AdvisoryCard, ComparePlans, HomeVr } from "./StudioCards";
@@ -275,7 +280,32 @@ const BUILD_HUD_COPY = {
   },
 } satisfies Record<string, Record<Lang, string>>;
 
-const Scene3D = dynamic(() => import("./Scene3D"), { ssr: false, loading: () => <div className="scene-loading">3D…</div> });
+let scene3dChunkResolved = false;
+const scene3dChunkListeners = new Set<() => void>();
+let scene3dChunkPromise: Promise<typeof import("./Scene3D")> | null = null;
+
+function loadScene3DModule(): Promise<typeof import("./Scene3D")> {
+  if (!scene3dChunkPromise) {
+    scene3dChunkPromise = import("./Scene3D")
+      .then((mod) => {
+        scene3dChunkResolved = true;
+        for (const fn of scene3dChunkListeners) fn();
+        scene3dChunkListeners.clear();
+        return mod;
+      })
+      .catch((err) => {
+        scene3dChunkPromise = null;
+        throw err;
+      });
+  }
+  return scene3dChunkPromise;
+}
+
+const Scene3D = dynamic(() => loadScene3DModule(), { ssr: false, loading: () => null });
+const FinishControls = dynamic(() => import("./PlanTools").then((m) => m.FinishControls), { ssr: false, loading: () => <div className="scene-loading">…</div> });
+const FloorplanImport = dynamic(() => import("./PlanTools").then((m) => m.FloorplanImport), { ssr: false, loading: () => <div className="scene-loading">…</div> });
+const UtilityEditor = dynamic(() => import("./PlanTools").then((m) => m.UtilityEditor), { ssr: false, loading: () => <div className="scene-loading">…</div> });
+const WallReview = dynamic(() => import("./PlanTools").then((m) => m.WallReview), { ssr: false, loading: () => <div className="scene-loading">…</div> });
 const AssetUploadModal = dynamic(() => import("./AssetUploadModal").then((m) => m.AssetUploadModal), { ssr: false }); // Stage 9
 const ElectricalPanel = dynamic(() => import("./ElectricalPanel").then((m) => m.ElectricalPanel), { ssr: false, loading: () => <div className="scene-loading">…</div> });
 const TilingPanel = dynamic(() => import("./TilingPanel").then((m) => m.TilingPanel), { ssr: false, loading: () => <div className="scene-loading">…</div> });
@@ -568,9 +598,15 @@ function describeXrayCraft(region: MepRegionCode, mode: RoutingMode, lang: Lang)
   return `${short} · All-Top Orthogonal (All electrical & water overhead)`;
 }
 
-class SceneBoundary extends Component<{ fallback: ReactNode; children: ReactNode }, { failed: boolean }> {
+class SceneBoundary extends Component<
+  { fallback: ReactNode; onError?: (reason: string) => void; children: ReactNode },
+  { failed: boolean }
+> {
   state = { failed: false };
   static getDerivedStateFromError() { return { failed: true }; }
+  componentDidCatch(err: Error) {
+    this.props.onError?.(err?.message || "scene_render_error");
+  }
   render() { return this.state.failed ? this.props.fallback : this.props.children; }
 }
 
@@ -1365,6 +1401,14 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
 
   // Option A Shell State: pure 4-mode viewport + left rail contextual right drawer + floating AI copilot
   const [viewport, setViewport] = useState<ViewportMode>("design");
+  // Item #207: Zero-blank-screen progressive 3D loading state machine & retry counter
+  const [sceneRetrySeq, setSceneRetrySeq] = useState(0);
+  const [sceneLoading, setSceneLoading] = useState<SceneLoadingState>(() =>
+    createInitialSceneLoadingState(0, scene3dChunkResolved),
+  );
+  const [sceneOverlayMounted, setSceneOverlayMounted] = useState(true);
+  const sceneLoadStartRef = useRef<number>(Date.now());
+  const scene3dReady = sceneLoading.stage === "ready";
   const [activeTool, setActiveTool] = useState<RailTool | null>("budget");
   const [drawerWide, setDrawerWide] = useState(false);
   const [homeSub, setHomeSub] = useState<HomeSubTab>("walls");
@@ -1582,6 +1626,90 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
   const fp = st?.design.awaitingFloorplan ? null : st?.design.importedFloorplan ?? presetFloorplan;
   const baseReadyPlan = fp && (!st?.design.floorplanId || fp.id === st.design.floorplanId) ? fp : null;
   const readyPlan = previewFloorplan ?? baseReadyPlan;
+  const sceneViewportActive =
+    viewport === "design" ||
+    viewport === "walk" ||
+    viewport === "plan" ||
+    viewport === "photo" ||
+    (viewport === "panorama" && tour3d);
+  const sceneMountKey = `${st?.design.id ?? ""}/${st?.design.floorplanRevision ?? 0}/${viewport === "panorama" ? "pano" : "3d"}/${sceneRetrySeq}`;
+  const prevSceneMountKeyRef = useRef(sceneMountKey);
+
+  // Eagerly preload Scene3D chunk immediately on Studio mount so download runs in parallel with hydration.
+  useEffect(() => {
+    if (scene3dChunkResolved) {
+      setSceneLoading((cur) => transitionSceneLoading(cur, { type: "chunk_loaded" }));
+      return;
+    }
+    const onResolved = () => {
+      setSceneLoading((cur) => transitionSceneLoading(cur, { type: "chunk_loaded" }));
+    };
+    scene3dChunkListeners.add(onResolved);
+    void loadScene3DModule().catch((err) => {
+      setSceneLoading((cur) =>
+        transitionSceneLoading(cur, {
+          type: "error",
+          reason: err instanceof Error ? err.message : "chunk_load_failed",
+        }),
+      );
+    });
+    return () => {
+      scene3dChunkListeners.delete(onResolved);
+    };
+  }, [sceneRetrySeq]);
+
+  // Reset progressive loading state only when SceneBoundary actually remounts (design switch / retry).
+  useEffect(() => {
+    if (prevSceneMountKeyRef.current === sceneMountKey) return;
+    prevSceneMountKeyRef.current = sceneMountKey;
+    sceneLoadStartRef.current = Date.now();
+    setSceneOverlayMounted(true);
+    setSceneLoading(createInitialSceneLoadingState(sceneRetrySeq, scene3dChunkResolved));
+  }, [sceneMountKey, sceneRetrySeq]);
+
+  // Drive smooth milestone progress, 4s slow-network hint, and 25s stall recovery timer.
+  useEffect(() => {
+    if (!sceneViewportActive || sceneLoading.stage === "ready" || sceneLoading.stage === "error") return;
+    const id = window.setInterval(() => {
+      const elapsedMs = Date.now() - sceneLoadStartRef.current;
+      setSceneLoading((cur) => transitionSceneLoading(cur, { type: "tick", elapsedMs }));
+    }, 250);
+    return () => window.clearInterval(id);
+  }, [sceneViewportActive, sceneLoading.stage]);
+
+  // Keep Blueprint overlay mounted briefly so opacity-0 fade-out completes smoothly with zero flash.
+  useEffect(() => {
+    if (!scene3dReady) {
+      setSceneOverlayMounted(true);
+      return;
+    }
+    const tId = window.setTimeout(() => setSceneOverlayMounted(false), 360);
+    return () => window.clearTimeout(tId);
+  }, [scene3dReady]);
+
+  const handleSceneCanvasCreated = useCallback(() => {
+    setSceneLoading((cur) => transitionSceneLoading(cur, { type: "canvas_created" }));
+  }, []);
+  const handleSceneFirstFrameReady = useCallback(() => {
+    setSceneLoading((cur) => transitionSceneLoading(cur, { type: "first_frame_ready" }));
+  }, []);
+  const handleSceneError = useCallback((reason: string) => {
+    setSceneLoading((cur) => transitionSceneLoading(cur, { type: "error", reason }));
+  }, []);
+  const handleRetryScene3D = useCallback(() => {
+    sceneLoadStartRef.current = Date.now();
+    setSceneOverlayMounted(true);
+    setSceneLoading((cur) =>
+      transitionSceneLoading(cur, { type: "retry", chunkAlreadyLoaded: scene3dChunkResolved }),
+    );
+    setSceneRetrySeq((n) => n + 1);
+  }, []);
+  const handleFallbackSwitchTo2D = useCallback(() => {
+    setViewport("plan");
+  }, []);
+  const handleFallbackSwitchTo3D = useCallback(() => {
+    setViewport("design");
+  }, []);
   const dPlacements = st?.design.placements;
   const dUtilityPoints = st?.design.utilityPoints;
   const dElectric = st?.design.electric;
@@ -7897,7 +8025,18 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
             )}
 
             <div className="stage-body">
-              {!readyPlan && !design.awaitingFloorplan && <div className="scene-loading">3D…</div>}
+              {!readyPlan && !design.awaitingFloorplan && (
+                <BlueprintStageFallback
+                  floorplan={null}
+                  lang={lang}
+                  loadingState={sceneLoading}
+                  mode="loading"
+                  withDemoDock={demo.active}
+                  onSwitchTo2D={handleFallbackSwitchTo2D}
+                  onSwitchTo3D={handleFallbackSwitchTo3D}
+                  onRetry3D={handleRetryScene3D}
+                />
+              )}
               {!readyPlan && design.awaitingFloorplan && (
                 <div className="stage-empty">
                   <span className="drop-icon"><Icon name="upload" size={28} /></span>
@@ -7954,13 +8093,8 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
               )}
 
               {/* Live Interactive 3D / First-Person Walk / 2D Plan / 3D Room Orbit / Hidden Interior Capture Viewport */}
-              {readyPlan && (viewport === "design" || viewport === "walk" || viewport === "plan" || viewport === "photo" || (viewport === "panorama" && tour3d)) && (
-                <SceneBoundary key={`${design.id}/${design.floorplanRevision ?? 0}/${viewport === "panorama" ? "pano" : "3d"}`} fallback={
-                  <div className="scene-loading scene-unavailable">
-                    <p>{t("sceneUnavailable")}</p>
-                    <button type="button" className="btn-pill ghost" onClick={() => openTool("home", { homeSub: "walls" })}>{t("tabWalls")}</button>
-                  </div>
-                }>
+              {readyPlan && sceneViewportActive && (
+                <SceneBoundary key={sceneMountKey} onError={handleSceneError} fallback={null}>
                   <Scene3D
                     floorplan={readyPlan}
                     placements={scenePlacements}
@@ -8091,8 +8225,27 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
                     trajectoryPose={trajectoryPose}
                     onSelectPanoramaRoom={setPanoramaRoom}
                     showTourAnnotations={showTourAnnotations}
+                    onCanvasCreated={handleSceneCanvasCreated}
+                    onFirstFrameReady={handleSceneFirstFrameReady}
+                    onWebGLError={handleSceneError}
                   />
                 </SceneBoundary>
+              )}
+
+              {/* Item #207: Zero-Blank-Screen Instant Architectural Blueprint + Progressive 3D Loading Overlay */}
+              {readyPlan && sceneViewportActive && sceneOverlayMounted && (
+                <BlueprintStageFallback
+                  floorplan={readyPlan}
+                  placements={scenePlacements}
+                  catalog={effectiveCatalog}
+                  lang={lang}
+                  loadingState={sceneLoading}
+                  mode={viewport === "plan" ? "plan2d" : "loading"}
+                  withDemoDock={demo.active}
+                  onSwitchTo2D={handleFallbackSwitchTo2D}
+                  onSwitchTo3D={handleFallbackSwitchTo3D}
+                  onRetry3D={handleRetryScene3D}
+                />
               )}
 
               {/* Item #168: Floating Laser Measure HUD Pill (click 2 points, clear, ESC exit) */}
@@ -8509,7 +8662,7 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
                     "/homes/new",
                   )
                 }
-                isStepReady={Boolean(readyPlan)}
+                isStepReady={Boolean(readyPlan && (scene3dReady || viewport === "plan"))}
                 isPlacementChoreographyActive={placementChoreoBusy}
                 liveStatusText={demoLiveStatusText}
                 placementNarration={activePlacementBeat?.headline ?? null}

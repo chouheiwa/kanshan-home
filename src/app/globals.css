@@ -27725,3 +27725,502 @@ picture.kanshan { display: contents; }
     animation: none;
   }
 }
+
+/* ==========================================================================
+   Item #207: Zero-Blank-Screen Instant Architectural Blueprint & Progressive 3D Loader
+   ========================================================================== */
+
+.bp-stage-overlay {
+  position: absolute;
+  inset: 0;
+  z-index: 6;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  background: radial-gradient(circle at 50% 42%, #ffffff 0%, #f5f7fb 68%, #edf1f7 100%);
+  opacity: 1;
+  transition: opacity 300ms ease;
+  box-sizing: border-box;
+  padding: 24px 24px 80px;
+}
+
+.bp-stage-overlay--ready {
+  opacity: 0;
+  pointer-events: none;
+}
+
+@media (min-width: 1024px) {
+  .bp-stage-overlay--with-demo {
+    padding-right: min(410px, 34vw);
+  }
+}
+
+.bp-grid-bg {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background-image:
+    linear-gradient(to right, rgba(0, 102, 255, 0.045) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(0, 102, 255, 0.045) 1px, transparent 1px),
+    linear-gradient(to right, rgba(15, 23, 42, 0.03) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(15, 23, 42, 0.03) 1px, transparent 1px);
+  background-size: 96px 96px, 96px 96px, 24px 24px, 24px 24px;
+  mask-image: radial-gradient(ellipse 84% 80% at 50% 48%, rgba(0, 0, 0, 0.95) 0%, rgba(0, 0, 0, 0.35) 100%);
+}
+
+.bp-svg-wrap {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  max-width: 820px;
+  max-height: 620px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: none;
+}
+
+.bp-stage-overlay--plan2d .bp-svg-wrap {
+  max-width: 960px;
+  max-height: 760px;
+}
+
+.bp-svg {
+  width: 100%;
+  height: 100%;
+  display: block;
+  filter: drop-shadow(0 6px 20px rgba(15, 23, 42, 0.05));
+}
+
+.bp-svg--skeleton {
+  animation: bpSkeletonPulse 2.2s ease-in-out infinite;
+}
+
+.bp-room-text-group text {
+  font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Helvetica Neue", sans-serif;
+  user-select: none;
+}
+
+.bp-card-anchor {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: inherit;
+  pointer-events: none;
+}
+
+.bp-load-card {
+  pointer-events: auto;
+  width: min(410px, calc(100% - 24px));
+  max-width: 100%;
+  background: rgba(255, 255, 255, 0.88);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  border: 1px solid rgba(15, 23, 42, 0.09);
+  border-radius: 16px;
+  box-shadow: 0 12px 32px rgba(15, 23, 42, 0.08), 0 1px 2px rgba(15, 23, 42, 0.04);
+  padding: 16px 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 11px;
+  color: #0f172a;
+  box-sizing: border-box;
+}
+
+.bp-load-card--recovery {
+  border-color: rgba(245, 158, 11, 0.35);
+}
+
+.bp-card-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.bp-pill-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: #0066ff;
+  background: rgba(0, 102, 255, 0.08);
+  border: 1px solid rgba(0, 102, 255, 0.14);
+  border-radius: 999px;
+  padding: 3px 10px;
+  max-width: 100%;
+}
+
+.bp-badge-meta {
+  color: #475569;
+  font-weight: 500;
+  padding-left: 5px;
+  border-left: 1px solid rgba(0, 102, 255, 0.18);
+  font-variant-numeric: tabular-nums;
+}
+
+.bp-pulse-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #0066ff;
+  box-shadow: 0 0 0 3px rgba(0, 102, 255, 0.18);
+  flex: none;
+  animation: bpDotPulse 1.5s ease-in-out infinite;
+}
+
+.bp-pulse-dot.is-warn {
+  background: #f59e0b;
+  box-shadow: 0 0 0 3px rgba(245, 158, 11, 0.2);
+}
+
+.bp-pct-badge {
+  font-size: 12.5px;
+  font-weight: 700;
+  color: #0f172a;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.01em;
+}
+
+.bp-stage-row {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+}
+
+.bp-spinner {
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  border: 2px solid rgba(0, 102, 255, 0.18);
+  border-top-color: #0066ff;
+  flex: none;
+  animation: bpSpin 0.85s linear infinite;
+}
+
+.bp-warn-icon {
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: rgba(245, 158, 11, 0.14);
+  color: #b45309;
+  font-size: 12px;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+}
+
+.bp-stage-title {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.38;
+  color: #0f172a;
+}
+
+.bp-progress-track {
+  position: relative;
+  width: 100%;
+  height: 6px;
+  border-radius: 999px;
+  background: rgba(15, 23, 42, 0.08);
+  overflow: hidden;
+}
+
+.bp-progress-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #0066ff 0%, #3b82f6 65%, #38bdf8 100%);
+  transition: width 260ms cubic-bezier(0.22, 1, 0.36, 1);
+  position: relative;
+}
+
+.bp-progress-fill::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(90deg, transparent 0%, rgba(255, 255, 255, 0.45) 50%, transparent 100%);
+  animation: bpShimmer 1.4s ease-in-out infinite;
+}
+
+.bp-progress-fill.is-stalled {
+  background: linear-gradient(90deg, #f59e0b 0%, #fbbf24 100%);
+}
+
+.bp-milestones {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.bp-milestone {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11.5px;
+  color: #64748b;
+  padding: 4px 7px;
+  border-radius: 8px;
+  background: rgba(248, 250, 252, 0.85);
+  border: 1px solid rgba(15, 23, 42, 0.05);
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.bp-milestone.is-active {
+  color: #0066ff;
+  background: rgba(0, 102, 255, 0.07);
+  border-color: rgba(0, 102, 255, 0.18);
+  font-weight: 600;
+}
+
+.bp-milestone.is-done {
+  color: #047857;
+  background: rgba(16, 185, 129, 0.08);
+  border-color: rgba(16, 185, 129, 0.18);
+  font-weight: 500;
+}
+
+.bp-milestone-dot {
+  width: 15px;
+  height: 15px;
+  border-radius: 50%;
+  font-size: 10px;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  background: rgba(100, 116, 139, 0.14);
+  color: #475569;
+}
+
+.bp-milestone.is-active .bp-milestone-dot {
+  background: #0066ff;
+  color: #ffffff;
+}
+
+.bp-milestone.is-done .bp-milestone-dot {
+  background: #10b981;
+  color: #ffffff;
+}
+
+.bp-slow-hint,
+.bp-recovery-hint {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.45;
+  padding: 7px 10px;
+  border-radius: 10px;
+}
+
+.bp-slow-hint {
+  color: #1d4ed8;
+  background: rgba(0, 102, 255, 0.06);
+  border: 1px solid rgba(0, 102, 255, 0.12);
+}
+
+.bp-recovery-hint {
+  color: #92400e;
+  background: rgba(245, 158, 11, 0.09);
+  border: 1px solid rgba(245, 158, 11, 0.22);
+}
+
+.bp-card-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding-top: 2px;
+}
+
+.bp-btn {
+  appearance: none;
+  border-radius: 999px;
+  font-size: 12.5px;
+  font-weight: 600;
+  padding: 7px 14px;
+  min-height: 34px;
+  cursor: pointer;
+  transition: background 160ms ease, border-color 160ms ease, color 160ms ease, transform 120ms ease;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  white-space: nowrap;
+}
+
+.bp-btn:active {
+  transform: scale(0.98);
+}
+
+.bp-btn--primary {
+  background: #0066ff;
+  color: #ffffff;
+  border: 1px solid #0066ff;
+  box-shadow: 0 2px 8px rgba(0, 102, 255, 0.24);
+}
+
+.bp-btn--primary:hover {
+  background: #0052cc;
+}
+
+.bp-btn--secondary,
+.bp-btn--escape {
+  background: rgba(255, 255, 255, 0.94);
+  color: #0f172a;
+  border: 1px solid rgba(15, 23, 42, 0.14);
+}
+
+.bp-btn--secondary:hover,
+.bp-btn--escape:hover {
+  border-color: #0066ff;
+  color: #0066ff;
+  background: rgba(0, 102, 255, 0.04);
+}
+
+.bp-btn--sm {
+  font-size: 12px;
+  padding: 5px 12px;
+  min-height: 30px;
+}
+
+/* Instant 2D Plan Escape Hatch HUD */
+.bp-plan2d-hud {
+  position: absolute;
+  top: 14px;
+  left: 14px;
+  right: 14px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  pointer-events: none;
+}
+
+@media (min-width: 1024px) {
+  .bp-stage-overlay--with-demo .bp-plan2d-hud {
+    right: min(416px, calc(34vw + 14px));
+  }
+}
+
+.bp-plan2d-tag {
+  pointer-events: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 12px;
+  font-weight: 600;
+  color: #0f172a;
+  background: rgba(255, 255, 255, 0.92);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  border: 1px solid rgba(15, 23, 42, 0.1);
+  border-radius: 999px;
+  padding: 5px 12px;
+  box-shadow: 0 2px 10px rgba(15, 23, 42, 0.06);
+}
+
+.bp-plan2d-actions {
+  pointer-events: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+@keyframes bpSpin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes bpDotPulse {
+  0%, 100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.55;
+    transform: scale(0.86);
+  }
+}
+
+@keyframes bpShimmer {
+  0% {
+    transform: translateX(-100%);
+  }
+  100% {
+    transform: translateX(100%);
+  }
+}
+
+@keyframes bpSkeletonPulse {
+  0%, 100% {
+    opacity: 0.95;
+  }
+  50% {
+    opacity: 0.55;
+  }
+}
+
+@media (max-width: 768px) {
+  .bp-stage-overlay {
+    padding: 16px 14px 136px;
+  }
+  .bp-load-card {
+    width: min(350px, calc(100% - 12px));
+    padding: 13px 14px;
+    gap: 9px;
+    border-radius: 14px;
+  }
+  .bp-stage-title {
+    font-size: 13px;
+  }
+  .bp-pill-badge {
+    font-size: 11px;
+    padding: 2px 8px;
+  }
+  .bp-badge-meta {
+    display: none;
+  }
+  .bp-milestone {
+    font-size: 10.5px;
+    padding: 3px 5px;
+    gap: 4px;
+  }
+  .bp-card-actions {
+    justify-content: stretch;
+  }
+  .bp-card-actions .bp-btn {
+    flex: 1 1 auto;
+  }
+  .bp-plan2d-hud {
+    top: 10px;
+    left: 10px;
+    right: 10px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .bp-spinner,
+  .bp-pulse-dot,
+  .bp-progress-fill::after,
+  .bp-svg--skeleton {
+    animation: none;
+  }
+  .bp-stage-overlay,
+  .bp-progress-fill {
+    transition: none;
+  }
+}

@@ -1,7 +1,6 @@
 // Multi-page PDF floorplan inspection & browser rendering using pdfjs-dist (Apache-2.0) and pdf-lib (MIT).
 // Clean-room pure TypeScript inspired by HexNinja555/opentakeoff (Apache-2.0).
 
-import { PDFDocument } from "pdf-lib";
 import { parseScaleRatio } from "./scale";
 import { rgbaToGrayscale, type GrayscaleRaster } from "./oneclick";
 
@@ -52,6 +51,7 @@ export async function inspectPdfBytes(bytes: Uint8Array | ArrayBuffer): Promise<
   if (!isPdfBytes(data)) {
     throw new Error("Invalid PDF file header.");
   }
+  const { PDFDocument } = await import("pdf-lib");
   const doc = await PDFDocument.load(data, { ignoreEncryption: true });
   const pages: PdfPageSummary[] = doc.getPages().map((page, idx) => {
     const { width, height } = page.getSize();

@@ -2,7 +2,7 @@
 // 开发用：预览 public/models 里的模型，检查外观和朝向（红色箭头 = +z，即家具应该朝向的正面）
 import { Suspense, useMemo } from "react";
 import { Canvas } from "@react-three/fiber";
-import { Environment, OrbitControls, Text, useGLTF } from "@react-three/drei";
+import { Environment, Lightformer, OrbitControls, Text, useGLTF } from "@react-three/drei";
 import * as THREE from "three";
 
 const ALL = ["modern_wooden_cabinet", "coffee_table_round_01", "dining_chair_02", "modern_arm_chair_01", "Shelf_01"];
@@ -39,7 +39,11 @@ export default function DevModelsClient() {
     <div style={{ height: "100vh" }}>
       <Canvas camera={{ position: IDS.length > 6 ? [6, 14, 16] : [0, 3.2, 6], fov: 45 }}>
         <color attach="background" args={["#eeeae3"]} />
-        <Environment files="/hdri/lebombo_1k.hdr" />
+        <Environment resolution={128} frames={1}>
+          <Lightformer form="rect" intensity={1.8} position={[0, 8, 0]} rotation={[Math.PI / 2, 0, 0]} scale={[14, 14, 1]} color="#f8fafc" />
+          <Lightformer form="rect" intensity={2.2} position={[8, 4, 6]} rotation={[0, -Math.PI / 4, 0]} scale={[8, 6, 1]} color="#fff5e6" />
+          <Lightformer form="rect" intensity={1.1} position={[-8, 3, -4]} rotation={[0, Math.PI / 3, 0]} scale={[8, 6, 1]} color="#dbeafe" />
+        </Environment>
         <Suspense fallback={null}>
           {IDS.map((id, i) => (
             <Model key={id} id={id} x={(i % 6) * 2.6 - (Math.min(IDS.length, 6) - 1) * 1.3} z={Math.floor(i / 6) * 3 - 4} />

@@ -13,6 +13,9 @@ const nextConfig: NextConfig = {
   // 允许把生产构建输出到别的目录，避免和正在运行的开发服务器抢 .next
   distDir: process.env.NEXT_DIST_DIR || ".next",
   compress: true,
+  experimental: {
+    optimizePackageImports: ["@react-three/drei", "three"],
+  },
   async headers() {
     return [
       { source: "/:path*", headers: SECURITY_HEADERS },

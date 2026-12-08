@@ -23,7 +23,7 @@ import {
   AC_TYPES, INSTALL_METHODS, KITCHEN_APPLIANCES, LAUNDRY_APPLIANCES, ROUTING_MODES, SMART_LEVELS, SMART_PROTOCOLS, WATER_HEATERS, WIFI_TOPOLOGIES,
   type CatalogItem, type Design, type ElectricSettings, type I18n, type Lang, type MepRegionCode, type RoutingMode, type Units, type UtilityPoint, type WifiTopology,
 } from "@/lib/home/types";
-import { DEFAULT_MEP_VISIBLE, type MepVisibleSystems } from "./MepOverlay3D";
+import { DEFAULT_MEP_VISIBLE, type MepVisibleSystems } from "@/lib/home/mep/visibility";
 import { PlanDiagram, type Drawing } from "./PlanTools";
 import { bigInputOf, fmtArea, fmtRoomLen, metresFromBig, unitsOf } from "@/lib/home/units";
 import { PanelHeader, SegmentedTabs } from "./PanelPrimitives";

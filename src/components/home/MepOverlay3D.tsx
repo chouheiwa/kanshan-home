@@ -10,16 +10,13 @@
 // - 3D raised crossing bridge arch (+25–36mm) + centered 300mm metallic silver aluminum-foil EMI shield
 // - Single-circuit / star-data / lighting / UFH isolation (0.12 dimming) + smooth `useFrame` glowing flow pulse particles
 import {
-  createContext,
   memo,
   useCallback,
-  useContext,
   useEffect,
   useLayoutEffect,
   useMemo,
   useRef,
   useState,
-  type ReactNode,
 } from "react";
 import { Html } from "@react-three/drei";
 import { useFrame, useThree, type ThreeEvent } from "@react-three/fiber";
@@ -61,148 +58,9 @@ import { PLUMB_KIND_LABEL } from "@/lib/home/plumbing/labels";
 import type { PlumbingPlan } from "@/lib/home/plumbing/plan";
 import type { Floorplan, I18n, Lang, MepRegionCode } from "@/lib/home/types";
 import { computeLevelRenderOffsetY } from "./OpeningsLevelsMeshes";
-
-export type MepVisibleSystems = {
-  power: boolean;
-  lighting: boolean;
-  data: boolean;
-  cold: boolean;
-  hot: boolean;
-  drain: boolean;
-  heating: boolean;
-  hvac: boolean;
-};
-
-export const DEFAULT_MEP_VISIBLE: MepVisibleSystems = {
-  power: true,
-  lighting: true,
-  data: true,
-  cold: true,
-  hot: true,
-  drain: true,
-  heating: true,
-  hvac: true,
-};
-
-// ---------------- X-Ray Ghost Context & Wrapper ----------------
-
-export type MepGhostState = {
-  xrayGhost: boolean;
-  rawXrayMode: boolean;
-  ghostOpacity: number;
-};
-
-export const MepGhostContext = createContext<MepGhostState>({
-  xrayGhost: false,
-  rawXrayMode: false,
-  ghostOpacity: 0.18,
-});
-
-export function useMepGhost(): MepGhostState {
-  return useContext(MepGhostContext);
-}
-
-type SavedMatState = {
-  transparent: boolean;
-  opacity: number;
-  depthWrite: boolean;
-  wireframe: boolean;
-};
-
-const NOOP_RAYCAST: THREE.Object3D["raycast"] = () => {};
-
-/**
- * Cleanly ghosts furniture, cabinets, and ceilings in X-Ray mode.
- * In `rawXrayMode` (毛坯 X 光专场模式), furniture drops to 0.08 faint non-blocking ghost
- * (`disableRaycast = true`) so conduits/86 boxes are 100% crisp and clickable without obstruction.
- */
-export function XrayGhostWrapper({
-  active,
-  opacity = 0.18,
-  disableRaycast = false,
-  wireframe = false,
-  children,
-}: {
-  active: boolean;
-  opacity?: number;
-  disableRaycast?: boolean;
-  wireframe?: boolean;
-  children: ReactNode;
-}) {
-  const groupRef = useRef<THREE.Group>(null);
-  const savedMats = useRef<WeakMap<THREE.Material, SavedMatState>>(new WeakMap());
-  const savedShadows = useRef<WeakMap<THREE.Object3D, boolean>>(new WeakMap());
-  const savedRaycasts = useRef<WeakMap<THREE.Object3D, THREE.Object3D["raycast"]>>(new WeakMap());
-  const invalidate = useThree((s) => s.invalidate);
-
-  useLayoutEffect(() => {
-    const grp = groupRef.current;
-    if (!grp) return;
-
-    const applyToMaterial = (mat: THREE.Material) => {
-      const m = mat as THREE.MeshStandardMaterial;
-      if (active) {
-        if (!savedMats.current.has(mat)) {
-          savedMats.current.set(mat, {
-            transparent: Boolean(m.transparent),
-            opacity: typeof m.opacity === "number" ? m.opacity : 1,
-            depthWrite: m.depthWrite !== undefined ? Boolean(m.depthWrite) : true,
-            wireframe: Boolean(m.wireframe),
-          });
-        }
-        const orig = savedMats.current.get(mat)!;
-        m.transparent = true;
-        m.opacity = Math.min(orig.opacity, opacity);
-        m.depthWrite = false;
-        if ("wireframe" in m) m.wireframe = wireframe ? true : orig.wireframe;
-        m.needsUpdate = true;
-      } else {
-        const orig = savedMats.current.get(mat);
-        if (orig) {
-          m.transparent = orig.transparent;
-          m.opacity = orig.opacity;
-          m.depthWrite = orig.depthWrite;
-          if ("wireframe" in m) m.wireframe = orig.wireframe;
-          m.needsUpdate = true;
-          savedMats.current.delete(mat);
-        }
-      }
-    };
-
-    grp.traverse((obj) => {
-      const mesh = obj as THREE.Mesh;
-      if (!mesh.isMesh || !mesh.material) return;
-      if (active) {
-        if (!savedShadows.current.has(obj)) savedShadows.current.set(obj, mesh.castShadow);
-        mesh.castShadow = false;
-        if (disableRaycast) {
-          if (!savedRaycasts.current.has(obj)) savedRaycasts.current.set(obj, obj.raycast);
-          obj.raycast = NOOP_RAYCAST;
-        } else if (savedRaycasts.current.has(obj)) {
-          obj.raycast = savedRaycasts.current.get(obj)!;
-          savedRaycasts.current.delete(obj);
-        }
-      } else {
-        if (savedShadows.current.has(obj)) {
-          mesh.castShadow = savedShadows.current.get(obj)!;
-          savedShadows.current.delete(obj);
-        }
-        if (savedRaycasts.current.has(obj)) {
-          obj.raycast = savedRaycasts.current.get(obj)!;
-          savedRaycasts.current.delete(obj);
-        }
-      }
-      if (Array.isArray(mesh.material)) {
-        for (const mat of mesh.material) applyToMaterial(mat);
-      } else {
-        applyToMaterial(mesh.material);
-      }
-    });
-    invalidate();
-  }, [active, opacity, disableRaycast, wireframe, children, invalidate]);
-
-  return <group ref={groupRef}>{children}</group>;
-}
+import { DEFAULT_MEP_VISIBLE, type MepVisibleSystems } from "@/lib/home/mep/visibility";
+export { DEFAULT_MEP_VISIBLE, type MepVisibleSystems } from "@/lib/home/mep/visibility";
+export { MepGhostContext, useMepGhost, XrayGhostWrapper, type MepGhostState } from "./MepGhostContext";
 
 // ---------------- Shared Geometry Matrix Builders ----------------
 
