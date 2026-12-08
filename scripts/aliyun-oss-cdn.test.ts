@@ -8,6 +8,7 @@ import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
+import zlib from "node:zlib";
 import sharp from "sharp";
 import { POST as videoPost } from "../src/app/api/render/video/route";
 import { GET as videoTaskGet } from "../src/app/api/render/video/[taskId]/route";
@@ -606,6 +607,117 @@ test("scripts/sync-static-to-oss.mjs: exits 0 cleanly when OSS env vars are unse
     assert.equal(result.status, 0, `expected exit 0, got ${result.status}: ${result.stderr}`);
     assert.match(result.stdout, /skipping static asset sync/i);
   } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test("scripts/sync-static-to-oss.mjs: pre-gzips .glb with Content-Encoding: gzip and compares compressed size on HEAD", async () => {
+  const { collectSyncItems, prepareItemPayload, shouldSkipRemote, uploadItem } = await import(
+    "./sync-static-to-oss.mjs"
+  );
+
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "kanshan-oss-glb-"));
+  const origFetch = globalThis.fetch;
+  try {
+    const modelDir = path.join(tmpDir, "public", "models", "test_chair");
+    const showcaseDir = path.join(tmpDir, "public", "showcase");
+    fs.mkdirSync(modelDir, { recursive: true });
+    fs.mkdirSync(showcaseDir, { recursive: true });
+
+    // Highly compressible synthetic GLB payload (starts with glTF magic header)
+    const rawGlb = Buffer.concat([
+      Buffer.from("glTF", "ascii"),
+      Buffer.from("KANSHAN_MESH_VERTEX_DATA_".repeat(500), "utf8"),
+    ]);
+    const glbPath = path.join(modelDir, "model.glb");
+    fs.writeFileSync(glbPath, rawGlb);
+
+    const jpgBytes = Buffer.from("ffd8ffe000104a4649460001", "hex");
+    fs.writeFileSync(path.join(showcaseDir, "cover.jpg"), jpgBytes);
+
+    const items = collectSyncItems(tmpDir);
+    const glbItem = items.find((it: { objectKey: string }) => it.objectKey === "models/test_chair/model.glb");
+    const jpgItem = items.find((it: { objectKey: string }) => it.objectKey === "showcase/cover.jpg");
+    assert.ok(glbItem, "expected .glb item to be collected");
+    assert.ok(jpgItem, "expected .jpg item to be collected");
+    assert.equal(glbItem.preGzip, true);
+    assert.equal(glbItem.contentEncoding, "gzip");
+    assert.equal(glbItem.contentType, "model/gltf-binary");
+    assert.equal(jpgItem.preGzip, false);
+    assert.equal(jpgItem.contentEncoding, undefined);
+
+    const payload = prepareItemPayload(glbItem);
+    assert.equal(payload.contentEncoding, "gzip");
+    assert.ok(payload.size < rawGlb.byteLength, `expected gzipped size (${payload.size}) < raw (${rawGlb.byteLength})`);
+    assert.deepEqual(zlib.gunzipSync(payload.body), rawGlb);
+
+    const config = {
+      bucket: "kanshan-home-assets",
+      endpointProtocol: "https:",
+      endpointHost: "oss-cn-beijing-internal.aliyuncs.com",
+      accessKeyId: "LTAI5tTestGlb",
+      accessKeySecret: "TestGlbSecret",
+    };
+
+    // 1. PUT sends Content-Encoding: gzip and compressed body bytes
+    let putHeaders: Record<string, string> = {};
+    let putBody = Buffer.alloc(0);
+    globalThis.fetch = (async (_input: string | URL | Request, init?: RequestInit) => {
+      putHeaders = (init?.headers as Record<string, string>) || {};
+      putBody = Buffer.from(init?.body as Uint8Array);
+      return new Response(null, { status: 200 });
+    }) as typeof fetch;
+
+    const bytesSent = await uploadItem(config, glbItem, payload);
+    assert.equal(bytesSent, payload.size);
+    assert.equal(putHeaders["Content-Type"], "model/gltf-binary");
+    assert.equal(putHeaders["Content-Encoding"], "gzip");
+    assert.equal(putBody.byteLength, payload.size);
+    assert.deepEqual(zlib.gunzipSync(putBody), rawGlb);
+
+    // 2. Non-.glb PUT omits Content-Encoding
+    let jpgHeaders: Record<string, string> = {};
+    globalThis.fetch = (async (_input: string | URL | Request, init?: RequestInit) => {
+      jpgHeaders = (init?.headers as Record<string, string>) || {};
+      return new Response(null, { status: 200 });
+    }) as typeof fetch;
+    await uploadItem(config, jpgItem);
+    assert.equal(jpgHeaders["Content-Encoding"], undefined);
+
+    // 3. HEAD skip matches compressed Content-Length + Content-Encoding: gzip + compressed MD5 ETag
+    const compressedMd5 = crypto.createHash("md5").update(payload.body).digest("hex");
+    globalThis.fetch = (async () =>
+      new Response(null, {
+        status: 200,
+        headers: {
+          "content-length": String(payload.size),
+          "content-encoding": "gzip",
+          etag: `"${compressedMd5.toUpperCase()}"`,
+        },
+      })) as typeof fetch;
+    assert.equal(await shouldSkipRemote(config, glbItem, payload), true);
+
+    // 4. HEAD does NOT skip if remote is uncompressed (missing Content-Encoding or raw size)
+    globalThis.fetch = (async () =>
+      new Response(null, {
+        status: 200,
+        headers: {
+          "content-length": String(rawGlb.byteLength),
+        },
+      })) as typeof fetch;
+    assert.equal(await shouldSkipRemote(config, glbItem, payload), false);
+
+    globalThis.fetch = (async () =>
+      new Response(null, {
+        status: 200,
+        headers: {
+          "content-length": String(payload.size),
+          etag: `"${compressedMd5}"`,
+        },
+      })) as typeof fetch;
+    assert.equal(await shouldSkipRemote(config, glbItem, payload), false);
+  } finally {
+    globalThis.fetch = origFetch;
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 });

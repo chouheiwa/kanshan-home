@@ -15,11 +15,14 @@
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
+import zlib from "node:zlib";
 
 const IMMUTABLE_CACHE_CONTROL = "public, max-age=31536000, immutable";
 const PUBLIC_ASSET_CACHE_CONTROL = "public, max-age=2592000";
 const DEFAULT_CONCURRENCY = 6;
 const REQUEST_TIMEOUT_MS = 60_000;
+const PRE_GZIP_EXTENSIONS = new Set([".glb"]);
 
 const CONTENT_TYPE_MAP = new Map([
   [".js", "application/javascript; charset=utf-8"],
@@ -130,11 +133,14 @@ function walkDirFiles(absDir, keyPrefix, cacheControl, immutable, out) {
         const rel = path.relative(absDir, full).split(path.sep).join("/");
         const objectKey = `${keyPrefix}/${rel}`;
         const st = fs.statSync(full);
+        const preGzip = PRE_GZIP_EXTENSIONS.has(path.extname(full).toLowerCase());
         out.push({
           filePath: full,
           objectKey,
           size: st.size,
           contentType: getContentType(full),
+          contentEncoding: preGzip ? "gzip" : undefined,
+          preGzip,
           cacheControl,
           immutable,
         });
@@ -143,7 +149,7 @@ function walkDirFiles(absDir, keyPrefix, cacheControl, immutable, out) {
   }
 }
 
-function collectSyncItems(cwd) {
+export function collectSyncItems(cwd) {
   const items = [];
   const distDir = (process.env.NEXT_DIST_DIR || ".next").trim() || ".next";
 
@@ -177,6 +183,8 @@ function collectSyncItems(cwd) {
         objectKey: "pdf.worker.min.mjs",
         size: st.size,
         contentType: getContentType(pdfWorker),
+        contentEncoding: undefined,
+        preGzip: false,
         cacheControl: PUBLIC_ASSET_CACHE_CONTROL,
         immutable: false,
       });
@@ -187,7 +195,33 @@ function collectSyncItems(cwd) {
   return items;
 }
 
-async function shouldSkipRemote(config, item) {
+/**
+ * @param {{ filePath: string; preGzip?: boolean }} item
+ * @returns {{ body: Buffer; size: number; contentEncoding: string | undefined }}
+ */
+export function prepareItemPayload(item) {
+  const raw = fs.readFileSync(item.filePath);
+  if (item.preGzip) {
+    const compressed = zlib.gzipSync(raw, { level: zlib.constants.Z_BEST_COMPRESSION });
+    return {
+      body: compressed,
+      size: compressed.byteLength,
+      contentEncoding: "gzip",
+    };
+  }
+  return {
+    body: raw,
+    size: raw.byteLength,
+    contentEncoding: undefined,
+  };
+}
+
+/**
+ * @param {{ bucket: string; endpointProtocol: string; endpointHost: string; accessKeyId: string; accessKeySecret: string }} config
+ * @param {{ filePath: string; objectKey: string; size: number; contentEncoding?: string; immutable?: boolean }} item
+ * @param {{ body: Buffer; size: number; contentEncoding?: string } | null} [preparedPayload]
+ */
+export async function shouldSkipRemote(config, item, preparedPayload = null) {
   const date = new Date().toUTCString();
   const auth = buildAuthHeader({
     method: "HEAD",
@@ -210,9 +244,18 @@ async function shouldSkipRemote(config, item) {
     });
     if (!res.ok) return false;
 
+    const expectedSize = preparedPayload ? preparedPayload.size : item.size;
     const remoteLen = Number.parseInt(res.headers.get("content-length") || "", 10);
-    if (!Number.isFinite(remoteLen) || remoteLen !== item.size) {
+    if (!Number.isFinite(remoteLen) || remoteLen !== expectedSize) {
       return false;
+    }
+
+    const expectedEncoding = preparedPayload ? preparedPayload.contentEncoding : item.contentEncoding;
+    if (expectedEncoding) {
+      const remoteEncoding = (res.headers.get("content-encoding") || "").trim().toLowerCase();
+      if (remoteEncoding !== expectedEncoding) {
+        return false;
+      }
     }
 
     // Content-hashed Next.js static chunks with matching size are immutable
@@ -221,7 +264,8 @@ async function shouldSkipRemote(config, item) {
     // For public assets, also verify single-part MD5 ETag when provided by OSS
     const rawEtag = (res.headers.get("etag") || "").replace(/^"+|"+$/g, "").toLowerCase();
     if (/^[a-f0-9]{32}$/.test(rawEtag)) {
-      const localMd5 = crypto.createHash("md5").update(fs.readFileSync(item.filePath)).digest("hex");
+      const body = preparedPayload ? preparedPayload.body : fs.readFileSync(item.filePath);
+      const localMd5 = crypto.createHash("md5").update(body).digest("hex");
       return localMd5 === rawEtag;
     }
 
@@ -231,8 +275,13 @@ async function shouldSkipRemote(config, item) {
   }
 }
 
-async function uploadItem(config, item) {
-  const body = fs.readFileSync(item.filePath);
+/**
+ * @param {{ bucket: string; endpointProtocol: string; endpointHost: string; accessKeyId: string; accessKeySecret: string }} config
+ * @param {{ filePath: string; objectKey: string; contentType: string; cacheControl: string; preGzip?: boolean }} item
+ * @param {{ body: Buffer; size: number; contentEncoding?: string } | null} [preparedPayload]
+ */
+export async function uploadItem(config, item, preparedPayload = null) {
+  const payload = preparedPayload || prepareItemPayload(item);
   const date = new Date().toUTCString();
   const auth = buildAuthHeader({
     method: "PUT",
@@ -244,21 +293,27 @@ async function uploadItem(config, item) {
     accessKeySecret: config.accessKeySecret,
   });
 
+  const headers = {
+    Authorization: auth,
+    Date: date,
+    "Content-Type": item.contentType,
+    "Cache-Control": item.cacheControl,
+  };
+  if (payload.contentEncoding) {
+    headers["Content-Encoding"] = payload.contentEncoding;
+  }
+
   const res = await fetch(buildObjectUrl(config, item.objectKey), {
     method: "PUT",
-    headers: {
-      Authorization: auth,
-      Date: date,
-      "Content-Type": item.contentType,
-      "Cache-Control": item.cacheControl,
-    },
-    body: new Uint8Array(body),
+    headers,
+    body: new Uint8Array(payload.body),
     signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
   });
 
   if (!res.ok) {
     throw new Error(`HTTP ${res.status} ${res.statusText}`);
   }
+  return payload.size;
 }
 
 async function runPool(items, concurrency, worker) {
@@ -332,8 +387,9 @@ async function main() {
 
   await runPool(items, concurrency, async (item) => {
     try {
+      const preparedPayload = item.preGzip ? prepareItemPayload(item) : null;
       if (!force && !dryRun) {
-        const identical = await shouldSkipRemote(config, item);
+        const identical = await shouldSkipRemote(config, item, preparedPayload);
         if (identical) {
           skipped += 1;
           return;
@@ -341,12 +397,12 @@ async function main() {
       }
       if (dryRun) {
         uploaded += 1;
-        uploadedBytes += item.size;
+        uploadedBytes += preparedPayload ? preparedPayload.size : item.size;
         return;
       }
-      await uploadItem(config, item);
+      const bytesSent = await uploadItem(config, item, preparedPayload);
       uploaded += 1;
-      uploadedBytes += item.size;
+      uploadedBytes += bytesSent;
     } catch (err) {
       failed += 1;
       console.error(
@@ -365,7 +421,14 @@ async function main() {
   }
 }
 
-main().catch((err) => {
-  console.error("[oss:sync] Fatal error:", err instanceof Error ? err.message : String(err));
-  process.exit(1);
-});
+const isDirectRun =
+  typeof process.argv[1] === "string" &&
+  fs.existsSync(process.argv[1]) &&
+  fs.realpathSync(path.resolve(process.argv[1])) === fs.realpathSync(fileURLToPath(import.meta.url));
+
+if (isDirectRun) {
+  main().catch((err) => {
+    console.error("[oss:sync] Fatal error:", err instanceof Error ? err.message : String(err));
+    process.exit(1);
+  });
+}
