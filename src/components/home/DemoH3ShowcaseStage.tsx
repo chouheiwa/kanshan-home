@@ -9,7 +9,7 @@
 //                   prominent unmute toggle + Render Studio CTA).
 import { useEffect, useRef, useState } from "react";
 import {
-  FALLBACK_SHOWCASE_CHAPTERS,
+  WHOLE_HOUSE_SHOWCASE_CHAPTERS,
   type VideoGenerationResult,
   type VideoRoomChapter,
 } from "@/lib/home/aiVideoRenderTypes";
@@ -166,7 +166,7 @@ export function DemoH3ShowcaseStage(props: {
     posterUrl: DEMO_H3_SHOWCASE_ASSETS.h3ImageUrl,
     input3dUrl: DEMO_H3_SHOWCASE_ASSETS.input3dUrl,
     durationSec: DEMO_H3_SHOWCASE_ASSETS.videoDurationSec,
-    chapters: FALLBACK_SHOWCASE_CHAPTERS,
+    chapters: DEMO_H3_SHOWCASE_ASSETS.chapters,
   }));
 
   const mountedAtRef = useRef<number>(Date.now());
@@ -190,7 +190,7 @@ export function DemoH3ShowcaseStage(props: {
           input3dUrl: data.input3dUrl || DEMO_H3_SHOWCASE_ASSETS.input3dUrl,
           durationSec: data.durationSec || DEMO_H3_SHOWCASE_ASSETS.videoDurationSec,
           chapters:
-            data.chapters && data.chapters.length > 0 ? data.chapters : FALLBACK_SHOWCASE_CHAPTERS,
+            data.chapters && data.chapters.length > 0 ? data.chapters : WHOLE_HOUSE_SHOWCASE_CHAPTERS,
         });
       })
       .catch(() => {

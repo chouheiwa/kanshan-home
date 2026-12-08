@@ -4,6 +4,14 @@
 // plus open-source MiniMax-H3-Image photoreal rendering & MiniMax-H3 5.17s room walkthrough video,
 // with 100% real deterministic engine math (ZERO DB mutations, ZERO external LLM calls,
 // ZERO hardcoded fake prices or Zhihu counts).
+import {
+  DEFAULT_VIDEO_CHAIN_MODE,
+  WHOLE_HOUSE_SHOWCASE_3D_INPUT_URL,
+  WHOLE_HOUSE_SHOWCASE_CHAPTERS,
+  WHOLE_HOUSE_SHOWCASE_DURATION_SEC,
+  WHOLE_HOUSE_SHOWCASE_POSTER_URL,
+  WHOLE_HOUSE_SHOWCASE_VIDEO_URL,
+} from "./aiVideoRenderTypes";
 import { checkAccess, checkCompliance, computeBudget } from "./budget";
 import { buildCabinetBom } from "./cabinet";
 import { suggestCabinetsForFloorplan } from "./cabinet/presets";
@@ -129,12 +137,14 @@ export type DemoVisualStage = {
   h3ShowcaseStage: DemoH3ShowcaseStage;
 };
 
-/** Pre-rendered authentic open-source MiniMax-H3-Image & MiniMax-H3 walkthrough assets bundled in public/demos/. */
+/** Pre-rendered authentic open-source MiniMax-H3-Image & MiniMax-H3 FL2VA Whole-House assets bundled in public/demos/. */
 export const DEMO_H3_SHOWCASE_ASSETS = {
-  input3dUrl: "/demos/minimax-h3-living-3d-input.jpg",
-  h3ImageUrl: "/demos/minimax-h3-living-poster.jpg",
-  h3VideoUrl: "/demos/minimax-h3-living-showcase.mp4",
-  videoDurationSec: 5.17,
+  input3dUrl: WHOLE_HOUSE_SHOWCASE_3D_INPUT_URL,
+  h3ImageUrl: WHOLE_HOUSE_SHOWCASE_POSTER_URL,
+  h3VideoUrl: WHOLE_HOUSE_SHOWCASE_VIDEO_URL,
+  videoDurationSec: WHOLE_HOUSE_SHOWCASE_DURATION_SEC,
+  chainMode: DEFAULT_VIDEO_CHAIN_MODE,
+  chapters: WHOLE_HOUSE_SHOWCASE_CHAPTERS,
   imageResolution: "1536×896",
   videoResolution: "960×544",
   videoFps: 24,

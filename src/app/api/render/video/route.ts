@@ -107,7 +107,7 @@ export async function POST(req: Request) {
 
   const mode: VideoGenerationMode = isVideoGenerationMode(body.mode)
     ? body.mode
-    : Array.isArray(body.rooms)
+    : Array.isArray(body.rooms) || body.showcase === true
       ? "whole_house"
       : "single_room";
 

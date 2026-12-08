@@ -1,0 +1,46 @@
+{
+  "chain_mode": "fl2v_chain",
+  "duration_s": 20.54,
+  "width": 960,
+  "height": 544,
+  "fps": 24,
+  "file_size_bytes": 4759633,
+  "chapters": [
+    {
+      "id": "living",
+      "name": "客厅",
+      "name_en": "Living Room",
+      "name_ja": "リビング",
+      "name_zh_tw": "客廳",
+      "start_s": 0.0,
+      "end_s": 5.17
+    },
+    {
+      "id": "dining",
+      "name": "餐厅",
+      "name_en": "Dining Room",
+      "name_ja": "ダイニング",
+      "name_zh_tw": "餐廳",
+      "start_s": 5.17,
+      "end_s": 10.29
+    },
+    {
+      "id": "kitchen",
+      "name": "厨房",
+      "name_en": "Kitchen",
+      "name_ja": "キッチン",
+      "name_zh_tw": "廚房",
+      "start_s": 10.29,
+      "end_s": 15.42
+    },
+    {
+      "id": "master",
+      "name": "主卧",
+      "name_en": "Master Bedroom",
+      "name_ja": "主寝室",
+      "name_zh_tw": "主臥",
+      "start_s": 15.42,
+      "end_s": 20.54
+    }
+  ]
+}

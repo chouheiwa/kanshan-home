@@ -532,7 +532,7 @@ test("POST /api/render/video (whole_house) & GET /api/render/video/[taskId]: aut
       { id: "bath", name: "卫生间", nameEn: "Bathroom", prompt: "Bath walkthrough", firstFrameDataUrl: frameB, lastFrameDataUrl: frameA },
     ];
 
-    // 1. Showcase request (`showcase: true`) requires NO login & returns chapters[]
+    // 1. Showcase request (`showcase: true`) requires NO login & returns real bundled 20.54s 4-room FL2VA chapters[]
     const showcaseRes = await videoPost(
       new Request("http://localhost/api/render/video", {
         method: "POST",
@@ -543,14 +543,41 @@ test("POST /api/render/video (whole_house) & GET /api/render/video/[taskId]: aut
     assert.equal(showcaseRes.status, 200);
     const showcaseJson = (await showcaseRes.json()) as {
       mode: string;
+      chainMode: string;
       showcase: boolean;
+      isFallbackShowcase?: boolean;
       videoUrl: string;
+      posterUrl: string;
+      input3dUrl: string;
+      durationSec: number;
+      width: number;
+      height: number;
+      fps: number;
       chapters: VideoRoomChapter[];
     };
     assert.equal(showcaseJson.mode, "whole_house");
+    assert.equal(showcaseJson.chainMode, "fl2v_chain");
     assert.equal(showcaseJson.showcase, true);
-    assert.ok(showcaseJson.videoUrl.startsWith("/demos/"));
-    assert.ok(Array.isArray(showcaseJson.chapters) && showcaseJson.chapters.length >= 1);
+    assert.equal(showcaseJson.isFallbackShowcase, false);
+    assert.equal(showcaseJson.videoUrl, WHOLE_HOUSE_SHOWCASE_VIDEO_URL);
+    assert.equal(showcaseJson.posterUrl, "/demos/minimax-h3-whole-house-poster.jpg");
+    assert.equal(showcaseJson.input3dUrl, "/demos/minimax-h3-whole-house-3d-input.jpg");
+    assert.equal(showcaseJson.durationSec, 20.54);
+    assert.equal(showcaseJson.width, 960);
+    assert.equal(showcaseJson.height, 544);
+    assert.equal(showcaseJson.fps, 24);
+    assert.equal(showcaseJson.chapters.length, 4);
+    assert.deepEqual(
+      showcaseJson.chapters.map((c) => [c.id, c.startSec, c.endSec]),
+      [
+        ["living", 0, 5.17],
+        ["dining", 5.17, 10.29],
+        ["kitchen", 10.29, 15.42],
+        ["master", 15.42, 20.54],
+      ],
+    );
+    assert.equal(getLocalizedChapterName(showcaseJson.chapters[1], "ja"), "ダイニング");
+    assert.equal(getLocalizedChapterName(showcaseJson.chapters[3], "zh-Hant"), "主臥");
     assert.equal(tourCalls, 0);
 
     // 2. Unauthenticated whole-house generation MUST return 401 AUTH_REQUIRED

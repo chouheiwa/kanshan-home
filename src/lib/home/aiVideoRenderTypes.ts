@@ -47,6 +47,7 @@ export const DEFAULT_VIDEO_DURATION_SEC = 5.0;
 export const DEFAULT_WHOLE_HOUSE_CLIP_DURATION_SEC = 4.0;
 export const DEFAULT_WHOLE_HOUSE_TRANSITION_SEC = 0.45;
 export const SHOWCASE_VIDEO_DURATION_SEC = 5.17;
+export const WHOLE_HOUSE_SHOWCASE_DURATION_SEC = 20.54;
 export const DEFAULT_VIDEO_WIDTH = 960;
 export const DEFAULT_VIDEO_HEIGHT = 544;
 export const DEFAULT_VIDEO_FPS = 24;
@@ -326,6 +327,41 @@ export const ROOM_CHAPTER_I18N: Record<string, I18n> = {
   washitsu: { "zh-Hans": "和室", "zh-Hant": "和室", en: "Tatami Room", ja: "和室" },
 };
 
+export const WHOLE_HOUSE_SHOWCASE_CHAPTERS: readonly VideoRoomChapter[] = [
+  {
+    id: "living",
+    name: "客厅",
+    nameEn: "Living Room",
+    nameI18n: { "zh-Hans": "客厅", "zh-Hant": "客廳", en: "Living Room", ja: "リビング" },
+    startSec: 0.0,
+    endSec: 5.17,
+  },
+  {
+    id: "dining",
+    name: "餐厅",
+    nameEn: "Dining Room",
+    nameI18n: { "zh-Hans": "餐厅", "zh-Hant": "餐廳", en: "Dining Room", ja: "ダイニング" },
+    startSec: 5.17,
+    endSec: 10.29,
+  },
+  {
+    id: "kitchen",
+    name: "厨房",
+    nameEn: "Kitchen",
+    nameI18n: { "zh-Hans": "厨房", "zh-Hant": "廚房", en: "Kitchen", ja: "キッチン" },
+    startSec: 10.29,
+    endSec: 15.42,
+  },
+  {
+    id: "master",
+    name: "主卧",
+    nameEn: "Master Bedroom",
+    nameI18n: { "zh-Hans": "主卧", "zh-Hant": "主臥", en: "Master Bedroom", ja: "主寝室" },
+    startSec: 15.42,
+    endSec: 20.54,
+  },
+];
+
 export const FALLBACK_SHOWCASE_CHAPTERS: readonly VideoRoomChapter[] = [
   {
     id: "living",
@@ -473,11 +509,24 @@ export function normalizeUpstreamChapters(raw: unknown): VideoRoomChapter[] | un
     const endSec = Number.isFinite(rawEnd) ? Math.max(startSec + 0.1, Math.round(rawEnd * 100) / 100) : startSec + 4;
     const dict = lookupChapterI18n({ id, name, nameEn });
     const rawI18n = rec.nameI18n && typeof rec.nameI18n === "object" ? (rec.nameI18n as Partial<I18n>) : undefined;
+    const nameJa = typeof rec.name_ja === "string" && rec.name_ja.trim() ? rec.name_ja.trim() : undefined;
+    const nameZhTw = typeof rec.name_zh_tw === "string" && rec.name_zh_tw.trim() ? rec.name_zh_tw.trim() : undefined;
+    const mergedI18n: Partial<I18n> | undefined =
+      rawI18n || nameJa || nameZhTw || dict
+        ? {
+            ...(dict ?? {}),
+            "zh-Hans": name,
+            ...(nameEn ? { en: nameEn } : {}),
+            ...(nameJa ? { ja: nameJa } : {}),
+            ...(nameZhTw ? { "zh-Hant": nameZhTw } : {}),
+            ...(rawI18n ?? {}),
+          }
+        : undefined;
     out.push({
       id,
       name,
       nameEn: nameEn ?? dict?.en,
-      nameI18n: rawI18n ?? dict ?? undefined,
+      nameI18n: mergedI18n,
       startSec,
       endSec,
     });
