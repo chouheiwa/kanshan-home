@@ -166,6 +166,8 @@ export function AiRenderPanel(props: {
   onGenerateRecommendedBookmarks?: () => void;
   onDeleteBookmark?: (id: string) => void;
   onFocusBookmark?: (bm: CameraBookmark) => void;
+  onRenderComplete?: (res: AiRenderResult) => void;
+  onOpenAiVideo?: (imageDataUrl?: string) => void;
 }) {
   const {
     mode,
@@ -185,6 +187,8 @@ export function AiRenderPanel(props: {
     onGenerateRecommendedBookmarks,
     onDeleteBookmark,
     onFocusBookmark,
+    onRenderComplete,
+    onOpenAiVideo,
   } = props;
   const { handleAuthRequired } = useAuth();
 
@@ -542,6 +546,7 @@ export function AiRenderPanel(props: {
       }
       if (!res.ok) throw new Error(data.error ?? `HTTP ${res.status}`);
       setResult(data);
+      onRenderComplete?.(data);
       setCompareView("slider");
       setWipePct(50);
       setShowGuide(false);
@@ -678,6 +683,9 @@ export function AiRenderPanel(props: {
               <span className="muted tiny">{t("aiStagingStageHint")}</span>
             ) : (
               <>
+                <span className="chip ok ai-engine-chip" data-testid="ai-image-engine-badge">
+                  {t("aiRenderEngineImageBadge")}
+                </span>
                 <span
                   className={`chip ${captureSource === "3d_live" ? "ok" : "plain"}`}
                   data-testid="ai-capture-source-badge"
@@ -692,6 +700,16 @@ export function AiRenderPanel(props: {
             )}
           </div>
           <div className="ai-render-stage-actions">
+            {mode === "fast_render" && onOpenAiVideo && (
+              <button
+                type="button"
+                className="btn-pill ghost small ai-open-video-cta"
+                onClick={() => onOpenAiVideo(result?.afterDataUrl || sourceDataUrl || undefined)}
+                data-testid="ai-open-video-cta"
+              >
+                🎬 {t("aiRenderOpenVideoCta")}
+              </button>
+            )}
             {mode === "fast_render" && !result && (
               <>
                 <button

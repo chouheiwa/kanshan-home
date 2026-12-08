@@ -7,8 +7,11 @@ import { getStylePreset } from "./prompts";
 import type { AiRenderKind, AiRenderMode, AiRenderStyle, StudioGradeParams } from "./types";
 
 const MAX_DIM = 1344;
-export const DEFAULT_CLOUD_TIMEOUT_MS = 65_000;
+export const MIN_CLOUD_TIMEOUT_MS = 210_000;
+export const DEFAULT_CLOUD_TIMEOUT_MS = 210_000;
+export const MAX_CLOUD_TIMEOUT_MS = 600_000;
 export const DEFAULT_AI_RENDER_SIZE = "1344x832";
+export const DEFAULT_AI_RENDER_MODEL = "MiniMax-H3-Image-INT8";
 const MAX_REMOTE_IMAGE_BYTES = 16_000_000;
 
 export function getCloudTimeoutMs(): number {
@@ -16,7 +19,13 @@ export function getCloudTimeoutMs(): number {
   if (!raw) return DEFAULT_CLOUD_TIMEOUT_MS;
   const parsed = Number.parseInt(raw, 10);
   if (!Number.isFinite(parsed) || parsed < 1_000) return DEFAULT_CLOUD_TIMEOUT_MS;
-  return Math.min(300_000, parsed);
+  return Math.min(MAX_CLOUD_TIMEOUT_MS, Math.max(MIN_CLOUD_TIMEOUT_MS, parsed));
+}
+
+export function resolveAiRenderV1BaseUrl(rawBaseUrl?: string): string {
+  const base = (rawBaseUrl ?? process.env.AI_RENDER_BASE_URL?.trim() ?? "https://api.openai.com/v1").replace(/\/+$/, "");
+  if (/\/v1$/i.test(base)) return base;
+  return `${base}/v1`;
 }
 
 export function getCloudRenderSize(): { sizeStr: string; width: number; height: number } {
@@ -31,7 +40,7 @@ export function getCloudRenderSize(): { sizeStr: string; width: number; height: 
 }
 
 export function getCloudModelName(): string {
-  return process.env.AI_RENDER_MODEL?.trim() || "gpt-image-1";
+  return process.env.AI_RENDER_MODEL?.trim() || DEFAULT_AI_RENDER_MODEL;
 }
 
 export type ProviderRenderInput = {
@@ -314,7 +323,7 @@ export async function renderWithProvider(input: ProviderRenderInput): Promise<Pr
     return renderStudioPreview(input);
   }
 
-  const baseUrl = (process.env.AI_RENDER_BASE_URL?.trim() || "https://api.openai.com/v1").replace(/\/+$/, "");
+  const baseUrl = resolveAiRenderV1BaseUrl();
   const model = getCloudModelName();
   const timeoutMs = getCloudTimeoutMs();
   const { sizeStr, width: targetW, height: targetH } = getCloudRenderSize();
@@ -342,6 +351,7 @@ export async function renderWithProvider(input: ProviderRenderInput): Promise<Pr
     form.append("model", model);
     form.append("prompt", input.prompt.slice(0, 3800));
     form.append("size", sizeStr);
+    form.append("response_format", "b64_json");
     form.append("image", new Blob([new Uint8Array(pngSrc)], { type: "image/png" }), "source.png");
 
     if (input.maskDataUrl) {

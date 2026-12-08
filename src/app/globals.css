@@ -6774,6 +6774,312 @@ picture.kanshan { display: contents; }
   background: #F0FDF4;
   border: 1px solid #BBF7D0;
 }
+
+/* Item #202: MiniMax-H3-Image Engine Badge & MiniMax-H3 AI Room Walkthrough Video Studio */
+.render-studio-tabs button.render-tab-h3-video {
+  color: #1D4ED8;
+  font-weight: 600;
+}
+.render-studio-tabs button.render-tab-h3-video.active {
+  background: #EFF6FF;
+  color: #1D4ED8;
+  box-shadow: 0 1px 3px rgba(37, 99, 235, 0.16);
+}
+.ai-engine-chip {
+  font-weight: 600;
+  letter-spacing: 0.01em;
+}
+.ai-open-video-cta {
+  border-color: #BFDBFE;
+  background: #EFF6FF;
+  color: #1D4ED8;
+  font-weight: 600;
+}
+.ai-open-video-cta:hover {
+  background: #DBEAFE;
+  border-color: #93C5FD;
+}
+.ai-video-viewport {
+  background: #0F172A;
+  border-color: #1E293B;
+  min-height: 300px;
+}
+.ai-video-player-wrap {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: #0B1120;
+  border-radius: 10px;
+  overflow: hidden;
+}
+.ai-video-player {
+  display: block;
+  width: 100%;
+  height: auto;
+  max-height: 100%;
+  aspect-ratio: 16 / 9;
+  object-fit: contain;
+  background: #0B1120;
+  border-radius: 8px;
+}
+.ai-video-caption-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding: 6px 10px;
+  border-radius: 9px;
+  background: #F8FAFC;
+  border: 1px solid #E2E8F0;
+}
+.ai-video-caption-text {
+  font-size: 11.5px;
+  color: #334155;
+  line-height: 1.4;
+}
+.ai-video-progress-stage {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  min-height: 300px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  padding: 16px;
+}
+.ai-video-progress-bg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  filter: blur(8px) brightness(0.45);
+  transform: scale(1.06);
+}
+.ai-video-progress-overlay {
+  position: relative;
+  z-index: 2;
+  width: min(560px, 100%);
+  background: rgba(15, 23, 42, 0.86);
+  backdrop-filter: blur(10px);
+  border: 1px solid rgba(148, 163, 184, 0.28);
+  border-radius: 14px;
+  padding: 16px 18px;
+  color: #F8FAFC;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  box-shadow: 0 20px 48px rgba(15, 23, 42, 0.45);
+}
+.ai-video-progress-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.ai-video-elapsed {
+  font-size: 12px;
+  font-weight: 600;
+  color: #93C5FD;
+  font-variant-numeric: tabular-nums;
+}
+.ai-video-progress-title {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 600;
+  color: #FFFFFF;
+}
+.ai-video-stage-text {
+  margin: 0;
+  font-size: 12.5px;
+  color: #CBD5E1;
+}
+.ai-video-progress-track {
+  height: 7px;
+  border-radius: 999px;
+  background: rgba(148, 163, 184, 0.25);
+  overflow: hidden;
+}
+.ai-video-progress-track i {
+  display: block;
+  height: 100%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #3B82F6, #60A5FA);
+  transition: width 0.35s ease;
+}
+.ai-video-stepper {
+  list-style: none;
+  margin: 2px 0 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 6px;
+}
+.ai-video-step {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: 4px;
+  font-size: 10.5px;
+  color: #94A3B8;
+}
+.ai-video-step-dot {
+  width: 22px;
+  height: 22px;
+  border-radius: 999px;
+  border: 1px solid rgba(148, 163, 184, 0.4);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 11px;
+  font-weight: 700;
+  color: #CBD5E1;
+  background: rgba(30, 41, 59, 0.8);
+}
+.ai-video-step.done {
+  color: #86EFAC;
+}
+.ai-video-step.done .ai-video-step-dot {
+  background: #16A34A;
+  border-color: #22C55E;
+  color: #FFFFFF;
+}
+.ai-video-step.active {
+  color: #93C5FD;
+  font-weight: 600;
+}
+.ai-video-step.active .ai-video-step-dot {
+  background: #2563EB;
+  border-color: #60A5FA;
+  color: #FFFFFF;
+  box-shadow: 0 0 0 3px rgba(59, 130, 246, 0.32);
+}
+.ai-video-eta-note {
+  margin: 0;
+  font-size: 11.5px;
+  color: #94A3B8;
+  line-height: 1.45;
+}
+.ai-video-dual-stage {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  height: 100%;
+  padding: 10px;
+  background: #0F172A;
+}
+.ai-video-frame-card {
+  width: 100%;
+  aspect-ratio: 16 / 10;
+  height: auto;
+  min-height: 180px;
+  background: #1E293B;
+  border-color: #334155;
+}
+.ai-video-frame-card .ai-compare-img {
+  object-fit: cover;
+  background: #0F172A;
+}
+.ai-video-dual-arrow {
+  padding: 4px 8px;
+  border-radius: 999px;
+  background: rgba(37, 99, 235, 0.2);
+  border: 1px solid rgba(96, 165, 250, 0.45);
+  color: #BFDBFE;
+  font-size: 11px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+.ai-video-end-empty {
+  width: 100%;
+  height: 100%;
+  min-height: 200px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  padding: 16px;
+  gap: 6px;
+  color: #CBD5E1;
+}
+.ai-video-end-empty small {
+  font-size: 11px;
+  color: #94A3B8;
+  line-height: 1.4;
+}
+.ai-video-motion-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.ai-video-motion-card {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  width: 100%;
+  text-align: left;
+  padding: 8px 10px;
+  border-radius: 10px;
+  border: 1px solid #E2E8F0;
+  background: #FFFFFF;
+  cursor: pointer;
+  transition: border-color 0.15s ease, background 0.15s ease;
+}
+.ai-video-motion-card.active {
+  border-color: #2563EB;
+  background: #EFF6FF;
+}
+.ai-video-motion-card b {
+  font-size: 12px;
+  color: #0F172A;
+}
+.ai-video-motion-card small {
+  font-size: 10.5px;
+  color: #64748B;
+  line-height: 1.35;
+}
+.ai-video-motion-badge {
+  font-size: 10px;
+  font-weight: 600;
+  padding: 2px 6px;
+  border-radius: 999px;
+  background: #F1F5F9;
+  color: #475569;
+  white-space: nowrap;
+}
+.ai-video-motion-card.active .ai-video-motion-badge {
+  background: #DBEAFE;
+  color: #1D4ED8;
+}
+.ai-video-end-picker {
+  background: #F8FAFC;
+  border: 1px solid #E2E8F0;
+  border-radius: 10px;
+  padding: 8px 9px;
+}
+.ai-video-demo-banner {
+  font-size: 11.5px;
+  line-height: 1.45;
+  color: #1E40AF;
+  background: #EFF6FF;
+  border: 1px solid #BFDBFE;
+  border-radius: 8px;
+  padding: 7px 9px;
+}
+.ai-video-showcase-btn {
+  width: 100%;
+  justify-content: center;
+}
 .sr-only {
   position: absolute;
   width: 1px;
@@ -6797,9 +7103,20 @@ picture.kanshan { display: contents; }
     min-height: 220px;
     aspect-ratio: 16 / 10;
   }
+  .ai-video-viewport {
+    aspect-ratio: auto;
+    min-height: 210px;
+  }
   .ai-side-by-side {
     grid-template-columns: minmax(0, 1fr);
     height: auto;
+  }
+  .ai-video-dual-stage {
+    grid-template-columns: minmax(0, 1fr);
+    height: auto;
+  }
+  .ai-video-dual-arrow {
+    justify-self: center;
   }
 }
 @media (max-width: 560px) {
@@ -6812,6 +7129,15 @@ picture.kanshan { display: contents; }
   }
   .render-studio-body {
     padding: 8px;
+  }
+  .ai-video-stepper {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+  .ai-video-progress-overlay {
+    padding: 12px;
+  }
+  .ai-video-frame-card {
+    min-height: 160px;
   }
 }
 

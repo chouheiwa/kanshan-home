@@ -1477,7 +1477,7 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
   const [bookmarkBarOpen, setBookmarkBarOpen] = useState(false);
   const [localBookmarks, setLocalBookmarks] = useState<CameraBookmark[] | null>(null);
   const [showTourAnnotations, setShowTourAnnotations] = useState(true);
-  const [renderInitTab, setRenderInitTab] = useState<"ai_fast" | "virtual_staging" | "video_export">("ai_fast");
+  const [renderInitTab, setRenderInitTab] = useState<"ai_fast" | "ai_video" | "virtual_staging" | "video_export">("ai_fast");
   const [trajectoryPose, setTrajectoryPose] = useState<{ pos: [number, number, number]; target: [number, number, number]; fov?: number } | null>(null);
   const [trajectoryPlaying, setTrajectoryPlaying] = useState(false);
   const [trajectoryRecording, setTrajectoryRecording] = useState(false);
@@ -4228,7 +4228,9 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
   }
 
   function switchViewport(next: ViewportMode) {
-    if (next === "photo" && isGuest) {
+    // Public demo showroom opens RenderPanel read-only so unauthenticated visitors can preview
+    // the real MiniMax-H3 showcase video in 0.5s; live GPU image/video generation stays auth-gated.
+    if (next === "photo" && isGuest && !home?.isDemo && !demo.active) {
       gateGuest(t("vpRender"), undefined, "ai_render");
       return;
     }
@@ -8372,6 +8374,7 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
                   design={activeLevelDesign ?? demoDesign ?? design}
                   catalog={catalog}
                   locked={locked}
+                  isDemoHome={Boolean(home?.isDemo || demo.active)}
                   initialCaptureDataUrl={stageCaptureUrl}
                   onCaptureRoom3D={captureRoom3D}
                   onBlockedAction={(label) => promptWriteBlocked(label, "ai_render")}

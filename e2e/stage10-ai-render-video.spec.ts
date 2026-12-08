@@ -40,8 +40,9 @@ test("Stage 10 E2E: AI 10s Render + Before/After wipe, Virtual Staging, 5-Stage 
 
   await page.locator('.wb-viewport-nav [data-viewport="photo"]').click();
   await expect(page.getByTestId("render-studio-panel")).toBeVisible();
-  // Strictly 3 clean tabs (AI 10s Render | Virtual Staging | Walkthrough & MEP Video), zero legacy local renderer tab
-  await expect(page.getByTestId("render-studio-tabs").locator('[role="tab"]')).toHaveCount(3);
+  // Strictly 4 clean tabs (AI Photo | AI Room Video | Virtual Staging | Walkthrough & MEP Video), zero legacy local renderer tab
+  await expect(page.getByTestId("render-studio-tabs").locator('[role="tab"]')).toHaveCount(4);
+  await expect(page.getByTestId("render-subtab-ai_video")).toBeVisible();
   await expect(page.getByTestId("render-studio-panel")).not.toContainText(/Blender/i);
   await expect(page.getByTestId("ai-fast-render-panel")).toBeVisible();
 

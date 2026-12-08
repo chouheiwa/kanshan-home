@@ -72,12 +72,15 @@ test("Cinematic AI Render: timeout & landscape size defaults and env overrides",
     delete process.env.AI_RENDER_TIMEOUT_MS;
     delete process.env.AI_RENDER_SIZE;
     assert.equal(getCloudTimeoutMs(), DEFAULT_CLOUD_TIMEOUT_MS);
-    assert.equal(DEFAULT_CLOUD_TIMEOUT_MS, 65_000);
+    assert.equal(DEFAULT_CLOUD_TIMEOUT_MS, 210_000);
     assert.deepEqual(getCloudRenderSize(), { sizeStr: DEFAULT_AI_RENDER_SIZE, width: 1344, height: 832 });
 
+    // Lower env values respect the 210_000ms MiniMax-H3-Image floor; higher values apply directly
     process.env.AI_RENDER_TIMEOUT_MS = "90000";
+    assert.equal(getCloudTimeoutMs(), 210_000);
+    process.env.AI_RENDER_TIMEOUT_MS = "240000";
     process.env.AI_RENDER_SIZE = "1280x768";
-    assert.equal(getCloudTimeoutMs(), 90_000);
+    assert.equal(getCloudTimeoutMs(), 240_000);
     assert.deepEqual(getCloudRenderSize(), { sizeStr: "1280x768", width: 1280, height: 768 });
   } finally {
     if (prevTimeout === undefined) delete process.env.AI_RENDER_TIMEOUT_MS;

@@ -1,15 +1,17 @@
 "use client";
 
-// Stage 10: Pure Web/AI Render & Video Studio workspace inside 效果图.
-// 3 clean tabs: AI 10 秒快渲 | 毛坯照一键翻新 | 漫游与水电视频 — 100% self-contained, zero external render binaries.
+// Stage 10 + Item #202: Pure Web/AI Render & Video Studio workspace inside 效果图.
+// 4 clean tabs: AI 写实效果图 (MiniMax-H3-Image) | AI 房间实景视频 (MiniMax-H3) | 毛坯照一键翻新 | 漫游与水电视频
 import { useState } from "react";
+import type { AiRenderResult } from "@/lib/home/aiRender";
 import type { CameraBookmark } from "@/lib/home/cameraPresets";
 import type { CatalogItem, Design, Floorplan, Lang } from "@/lib/home/types";
 import { AiRenderPanel } from "./AiRenderPanel";
+import { AiVideoRenderPanel } from "./AiVideoRenderPanel";
 import { T } from "./i18n";
 import { VideoExportPanel } from "./VideoExportPanel";
 
-type RenderSubTab = "ai_fast" | "virtual_staging" | "video_export";
+export type RenderSubTab = "ai_fast" | "ai_video" | "virtual_staging" | "video_export";
 
 export function RenderPanel(props: {
   designId: string;
@@ -24,6 +26,7 @@ export function RenderPanel(props: {
   design?: Design;
   catalog?: Map<string, CatalogItem>;
   locked?: boolean;
+  isDemoHome?: boolean;
   initialCaptureDataUrl?: string | null;
   onCaptureRoom3D?: (
     roomId?: string,
@@ -45,6 +48,7 @@ export function RenderPanel(props: {
     design,
     catalog,
     locked = false,
+    isDemoHome = false,
     initialCaptureDataUrl,
     onCaptureRoom3D,
     onBlockedAction,
@@ -57,6 +61,7 @@ export function RenderPanel(props: {
     onPreviewTrajectory3D,
   } = props;
   const [subTab, setSubTab] = useState<RenderSubTab>(initialSubTab);
+  const [latestAiImageDataUrl, setLatestAiImageDataUrl] = useState<string | null>(null);
 
   const effectiveDesign: Design = design ?? {
     id: props.designId,
@@ -76,6 +81,7 @@ export function RenderPanel(props: {
           {(
             [
               ["ai_fast", "renderTabAiFast"],
+              ["ai_video", "renderTabAiVideo"],
               ["virtual_staging", "renderTabVirtualStaging"],
               ["video_export", "renderTabVideoExport"],
             ] as const
@@ -85,11 +91,11 @@ export function RenderPanel(props: {
               type="button"
               role="tab"
               aria-selected={subTab === id}
-              className={subTab === id ? "active" : ""}
+              className={`${subTab === id ? "active" : ""}${id === "ai_video" ? " render-tab-h3-video" : ""}`}
               data-testid={`render-subtab-${id}`}
               onClick={() => setSubTab(id)}
             >
-              {t(labelKey)}
+              {id === "ai_video" ? `🎬 ${t(labelKey)}` : t(labelKey)}
             </button>
           ))}
         </div>
@@ -117,6 +123,30 @@ export function RenderPanel(props: {
             onSaveCurrentBookmark={onSaveCurrentBookmark}
             onGenerateRecommendedBookmarks={onGenerateRecommendedBookmarks}
             onDeleteBookmark={onDeleteBookmark}
+            onFocusBookmark={onFocusBookmark}
+            onRenderComplete={(res: AiRenderResult) => {
+              if (res.afterDataUrl) setLatestAiImageDataUrl(res.afterDataUrl);
+            }}
+            onOpenAiVideo={(imgUrl?: string) => {
+              if (imgUrl) setLatestAiImageDataUrl(imgUrl);
+              setSubTab("ai_video");
+            }}
+          />
+        )}
+        {subTab === "ai_video" && (
+          <AiVideoRenderPanel
+            design={effectiveDesign}
+            fp={fp}
+            roomId={roomId}
+            setRoomId={props.setRoomId}
+            catalog={effectiveCatalog}
+            lang={props.lang}
+            t={t}
+            isDemoHome={isDemoHome}
+            initialCaptureDataUrl={initialCaptureDataUrl}
+            latestAiImageDataUrl={latestAiImageDataUrl}
+            onCaptureRoom3D={onCaptureRoom3D}
+            bookmarks={bookmarks}
             onFocusBookmark={onFocusBookmark}
           />
         )}
