@@ -54,7 +54,7 @@ test("Item #136 Part 2: HomesPage wires 3-stage bare-shell -> laser-scan -> fina
   assert.match(src, /1:\s*"idle"/);
   assert.match(src, /2:\s*"laptop"/);
   assert.match(src, /3:\s*"greet"/);
-  assert.ok(src.includes("这套 95㎡ 毛坯空房，交给看山帮你 5 轮对话装成精装样板间～"));
+  assert.ok(src.includes("这套 95㎡ 毛坯空房，交给看山帮你 6 轮对话装成精装样板间并直出实景视频～"));
   assert.ok(src.includes("正在同步生成硬装吊顶、水电点位与全屋软装摆位…"));
   assert.ok(src.includes("精装样板间落地！支持第一人称进屋逛双卫厨房、点餐桌测尺码！"));
 

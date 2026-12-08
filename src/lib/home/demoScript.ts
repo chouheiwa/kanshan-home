@@ -1,6 +1,7 @@
-// Pure-TS 5-Turn Conversational AI Build-from-Bare-Shell Demo Engine (?demo=1):
-// Transforms a bare shell empty apartment (Stage 0) step-by-step across 5 authentic
-// Homeowner × AI Agent dialogue turns into a magazine-grade furnished showroom home,
+// Pure-TS 6-Turn Conversational AI Build-from-Bare-Shell Demo Engine (?demo=1):
+// Transforms a bare shell empty apartment (Stage 0) step-by-step across 6 authentic
+// Homeowner × AI Agent dialogue turns into a magazine-grade furnished showroom home
+// plus open-source MiniMax-H3-Image photoreal rendering & MiniMax-H3 5.17s room walkthrough video,
 // with 100% real deterministic engine math (ZERO DB mutations, ZERO external LLM calls,
 // ZERO hardcoded fake prices or Zhihu counts).
 import { checkAccess, checkCompliance, computeBudget } from "./budget";
@@ -44,7 +45,8 @@ export type DemoDomTarget =
   | "mep-panel"
   | "fengshui-panel"
   | "trust-ai-panel"
-  | "factory-sync-panel";
+  | "factory-sync-panel"
+  | "h3-showcase-stage";
 
 export type DemoHighlightTarget =
   | "viewport-2d"
@@ -64,7 +66,8 @@ export type DemoAnimationKind =
   | "sun_sweep"
   | "mep_circuits"
   | "trusted_ai_walkthrough"
-  | "hero_orbit";
+  | "hero_orbit"
+  | "minimax_h3_showcase";
 
 export type DemoCameraTarget = {
   /** Normalized offset from home center (cx, cy, cz) scaled by home bounding span */
@@ -109,8 +112,10 @@ export type DemoPacingSpeed = "1x" | "2x" | "instant";
 
 export type DemoTurnPhase = "typing" | "thinking" | "tools" | "replying" | "done";
 
+export type DemoH3ShowcaseStage = "none" | "h3_image" | "h3_video";
+
 export type DemoVisualStage = {
-  /** Which turn (0..5) the 3D scene represents */
+  /** Which turn (0..6) the 3D scene represents */
   turn: DemoTurnNumber;
   /** Number of tools completed inside `turn` (0..N; >= N means full turn applied) */
   completedTools: number;
@@ -120,7 +125,21 @@ export type DemoVisualStage = {
   fengshuiOverlay: boolean;
   /** Whether 3D custom cabinet doors should animate open at this sub-stage */
   cabinetDoorsOpen: boolean;
+  /** Sub-stage for Turn 6 MiniMax-H3 cinema showcase ("none" | "h3_image" | "h3_video") */
+  h3ShowcaseStage: DemoH3ShowcaseStage;
 };
+
+/** Pre-rendered authentic open-source MiniMax-H3-Image & MiniMax-H3 walkthrough assets bundled in public/demos/. */
+export const DEMO_H3_SHOWCASE_ASSETS = {
+  input3dUrl: "/demos/minimax-h3-living-3d-input.jpg",
+  h3ImageUrl: "/demos/minimax-h3-living-poster.jpg",
+  h3VideoUrl: "/demos/minimax-h3-living-showcase.mp4",
+  videoDurationSec: 5.17,
+  imageResolution: "1536×896",
+  videoResolution: "960×544",
+  videoFps: 24,
+  audioSampleRateKhz: 32,
+} as const;
 
 export type DemoToolCallPill = {
   id: string;
@@ -133,13 +152,13 @@ export type DemoToolCallPill = {
   durationMs: number;
 };
 
-export type DemoTurnNumber = 0 | 1 | 2 | 3 | 4 | 5;
+export type DemoTurnNumber = 0 | 1 | 2 | 3 | 4 | 5 | 6;
 
 export type DemoStep = {
   id: string;
-  stepNumber: 1 | 2 | 3 | 4 | 5;
+  stepNumber: 1 | 2 | 3 | 4 | 5 | 6;
   durationMs: number;
-  /** Compact pill label in the 5-turn stepper bar */
+  /** Compact pill label in the 6-turn stepper bar */
   turnLabel: I18n;
   /** Visual state transition tag (e.g. "毛坯 → 精装硬装") */
   stageTransition: I18n;
@@ -169,7 +188,7 @@ export type DemoAct = DemoStep;
 
 export type DemoPlaybackState = {
   active: boolean;
-  /** -1 = Stage 0 Bare Shell Empty Apartment (毛坯空房); 0..4 = Dialogue Turn 1..5 */
+  /** -1 = Stage 0 Bare Shell Empty Apartment (毛坯空房); 0..5 = Dialogue Turn 1..6 */
   stepIndex: number;
   playing: boolean;
 };
@@ -186,7 +205,7 @@ export type DemoEnrichOverrides = {
   themeId?: StyleThemeId;
   lightingHour?: number;
   coveBoost?: boolean;
-  /** Explicit conversational turn override (0 = bare shell, 1..5 = cumulative turn state). */
+  /** Explicit conversational turn override (0 = bare shell, 1..6 = cumulative turn state). */
   conversationalTurn?: DemoTurnNumber;
 };
 
@@ -265,16 +284,16 @@ export const DEMO_BARE_SHELL_META = {
   stepNumber: 0 as const,
   badge: tr("Stage 0 · Bare Shell", "第 0 幕 · 毛坯空房", "第 0 幕 · 毛坯空房", "第0幕 · スケルトン空室"),
   title: tr(
-    "Bare Shell Empty Apartment — Ready for AI Conversation",
-    "毛坯空房初始态：准备通过 5 轮对话装成精装样板间",
-    "毛坯空房初始態：準備透過 5 輪對話裝成精裝樣板間",
-    "スケルトン空室：5ターンのAI対話でモデルルームへ変身",
+    "Bare Shell Empty Apartment — Ready for 6-Turn AI Conversation",
+    "毛坯空房初始态：准备通过 6 轮对话装成精装样板间并生成实景视频",
+    "毛坯空房初始態：準備透過 6 輪對話裝成精裝樣板間並生成實景影片",
+    "スケルトン空室：6ターンのAI対話でモデルルーム＆実景動画まで完成",
   ),
   summary: tr(
-    "Raw concrete floor · unpainted plaster walls · no ceiling drop · 0 furniture · 0 custom cabinets. Watch the AI Agent build the whole home live in 3D as we chat.",
-    "当前 3D 为真实毛坯空房（水泥灰地坪 · 原坯墙面 · 无吊顶 · 0 家具 · 0 定制柜）。点下方按钮，看业主与 AI 通过 5 轮对话一步步落地精装样板间。",
-    "目前 3D 為真實毛坯空房（水泥灰地坪 · 原坯牆面 · 無假天花 · 0 傢俬 · 0 訂造櫃）。點下方按鈕，看業主與 AI 透過 5 輪對話一步步落地精裝樣板間。",
-    "現在の3Dはコンクリート床・無塗装壁・天井造作なし・家具0点の空室状態です。5ターンの対話でリアルタイムに完成させていきます。",
+    "Raw concrete floor · unpainted plaster walls · no ceiling drop · 0 furniture · 0 custom cabinets. Watch the AI Agent build the whole home live in 3D, then render a MiniMax-H3-Image still & 5.17s walkthrough video.",
+    "当前 3D 为真实毛坯空房（水泥灰地坪 · 原坯墙面 · 无吊顶 · 0 家具 · 0 定制柜）。点下方按钮，看业主与 AI 通过 6 轮对话一步步落地精装样板间、佛山算账并直出 MiniMax-H3 实景图与漫游视频。",
+    "目前 3D 為真實毛坯空房（水泥灰地坪 · 原坯牆面 · 無假天花 · 0 傢俬 · 0 訂造櫃）。點下方按鈕，看業主與 AI 透過 6 輪對話一步步落地精裝樣板間並直出 MiniMax-H3 實景圖與漫遊影片。",
+    "現在の3Dはコンクリート床・無塗装壁・天井造作なし・家具0点の空室状態です。6ターンのAI対話で精装3DからMiniMax-H3実写パース＆実景動画まで一気に完成させます。",
   ),
   startCta: tr(
     "Send Turn 1 Prompt · Hard Finishes & Ceiling",
@@ -618,7 +637,7 @@ export function describeDemoSunHour(hour: number, lang: Lang): string {
   return tr(`${clock} Warm 3000K Home`, `${clock} 归家暖光`, `${clock} 歸家暖光`, `${clock} 帰宅3000K暖光`)[lang];
 }
 
-// ── 5 Authentic Homeowner × AI Agent Dialogue Turns ──
+// ── 6 Authentic Homeowner × AI Agent Dialogue Turns ──
 export const DEMO_STEPS: readonly DemoStep[] = [
   {
     id: "turn-1-hard-decor",
@@ -652,10 +671,10 @@ export const DEMO_STEPS: readonly DemoStep[] = [
       "第1ターン適用：クリームウッド内装＆天井",
     ),
     spotlightHint: tr(
-      "Stage 1 / 5 · Bare Shell → Hard Finishes & Floating Ceiling",
-      "第 1 / 5 轮 · 毛坯空房 → 奶油原木硬装与悬浮吊顶",
-      "第 1 / 5 輪 · 毛坯空房 → 奶油原木硬裝與懸浮吊頂",
-      "第1 / 5ターン · 空室 → 内装＆フローティング天井",
+      "Stage 1 / 6 · Bare Shell → Hard Finishes & Floating Ceiling",
+      "第 1 / 6 轮 · 毛坯空房 → 奶油原木硬装与悬浮吊顶",
+      "第 1 / 6 輪 · 毛坯空房 → 奶油原木硬裝與懸浮吊頂",
+      "第1 / 6ターン · 空室 → 内装＆フローティング天井",
     ),
     userPrompt: tr(
       "For this 95m² 3-bed 2-bath apartment, I want a Modern Cream Wood vibe with a floating no-main-light ceiling in the living room and soft-matte herringbone wood-grain tile throughout. Set the hard-finish baseline first.",
@@ -793,10 +812,10 @@ export const DEMO_STEPS: readonly DemoStep[] = [
       "第2ターン適用：全室家具＆水回り完了",
     ),
     spotlightHint: tr(
-      "Stage 2 / 5 · Empty Rooms → Magazine-Grade Furnished Showroom",
-      "第 2 / 5 轮 · 空房 → 拎包入住精装样板间",
-      "第 2 / 5 輪 · 空房 → 拎包入住精裝樣板間",
-      "第2 / 5ターン · 空室 → フル装備モデルルーム",
+      "Stage 2 / 6 · Empty Rooms → Magazine-Grade Furnished Showroom",
+      "第 2 / 6 轮 · 空房 → 拎包入住精装样板间",
+      "第 2 / 6 輪 · 空房 → 拎包入住精裝樣板間",
+      "第2 / 6ターン · 空室 → フル装備モデルルーム",
     ),
     userPrompt: tr(
       "The hard finishes look great! Now furnish the living room, dining area, master & secondary bedrooms, balcony, kitchen, and BOTH bathrooms to magazine showroom standards.",
@@ -922,10 +941,10 @@ export const DEMO_STEPS: readonly DemoStep[] = [
       "第3ターン適用：造作収納＆仏山直採見積",
     ),
     spotlightHint: tr(
-      "Stage 3 / 5 · Parametric Custom Cabinets + Foshan Factory Costing",
-      "第 3 / 5 轮 · 方案 → 全屋定制柜与佛山源头工厂省钱核价",
-      "第 3 / 5 輪 · 方案 → 全屋訂造櫃與佛山源頭工廠慳錢核價",
-      "第3 / 5ターン · 造作収納＆仏山工場直採コスト比較",
+      "Stage 3 / 6 · Parametric Custom Cabinets + Foshan Factory Costing",
+      "第 3 / 6 轮 · 方案 → 全屋定制柜与佛山源头工厂省钱核价",
+      "第 3 / 6 輪 · 方案 → 全屋訂造櫃與佛山源頭工廠慳錢核價",
+      "第3 / 6ターン · 造作収納＆仏山工場直採コスト比較",
     ),
     userPrompt: tr(
       "I want to source the entry shoe cabinet, TV wall unit, master wardrobe, and kitchen cabinets direct from a Foshan factory. Generate the custom cabinets and show how much I save vs local contractors.",
@@ -1051,10 +1070,10 @@ export const DEMO_STEPS: readonly DemoStep[] = [
       "第4ターン適用：3D配管＆風水改善",
     ),
     spotlightHint: tr(
-      "Stage 4 / 5 · Hidden MEP X-Ray + Deterministic Fengshui Remedy",
-      "第 4 / 5 轮 · 隐蔽工程 3D 水电透视 + 格局风水一键化解",
-      "第 4 / 5 輪 · 隱蔽工程 3D 水電透視 + 格局風水一鍵化解",
-      "第4 / 5ターン · 3D設備X-Ray＋空間風水改善",
+      "Stage 4 / 6 · Hidden MEP X-Ray + Deterministic Fengshui Remedy",
+      "第 4 / 6 轮 · 隐蔽工程 3D 水电透视 + 格局风水一键化解",
+      "第 4 / 6 輪 · 隱蔽工程 3D 水電透視 + 格局風水一鍵化解",
+      "第4 / 6ターン · 3D設備X-Ray＋空間風水改善",
     ),
     userPrompt: tr(
       "How should the electrical and plumbing lines run safely without pitfalls? Also check our floorplan Fengshui harmony and apply remedies directly if there are any clashes.",
@@ -1192,10 +1211,10 @@ export const DEMO_STEPS: readonly DemoStep[] = [
       "第5ターン完了：知乎検証・仏山発注・実AI引継",
     ),
     spotlightHint: tr(
-      "Stage 5 / 5 · Completed Showroom · Take Over Real AI or Open /factory",
-      "第 5 / 5 轮 · 满配完工 · 接管真实 AI 副驾或直连佛山工厂 /factory",
-      "第 5 / 5 輪 · 滿配完工 · 接管真實 AI 副駕或直連佛山工廠 /factory",
-      "第5 / 5ターン · 完成 · 実AIへ引継または /factory へ",
+      "Stage 5 / 6 · Zhihu Pitfall Audit & Foshan Factory /factory RFQ",
+      "第 5 / 6 轮 · 知乎避坑复核 + 直连佛山工厂 /factory",
+      "第 5 / 6 輪 · 知乎避坑覆核 + 直連佛山工廠 /factory",
+      "第5 / 6ターン · 知乎検証＆仏山工場 /factory 連携",
     ),
     userPrompt: tr(
       "Run a final pitfall review against Zhihu renovation lessons, and if everything checks out, prepare a quotable Foshan factory CNC & furniture RFQ pack!",
@@ -1288,6 +1307,172 @@ export const DEMO_STEPS: readonly DemoStep[] = [
       highlightTarget: "topbar-export",
       domTarget: "factory-sync-panel",
       animation: "hero_orbit",
+    },
+  },
+  {
+    id: "turn-6-minimax-h3",
+    stepNumber: 6,
+    durationMs: 11000,
+    turnLabel: tr("6 H3 Video", "6 H3 实景视频", "6 H3 實景影片", "6 H3実景動画"),
+    stageTransition: tr(
+      "3D → MiniMax-H3-Image → 5.17s Video",
+      "3D → 电影实景图 → 5.17s 实景视频",
+      "3D → 電影實景圖 → 5.17s 實景影片",
+      "3D → H3実写 → 5.17s動画",
+    ),
+    badge: tr(
+      "Turn 6 · MiniMax-H3 Cinema & Video",
+      "第 6 轮 · MiniMax-H3 电影实景图 + 漫游视频",
+      "第 6 輪 · MiniMax-H3 電影實景圖 + 漫遊影片",
+      "第6ターン · MiniMax-H3 実写＆動画",
+    ),
+    title: tr(
+      "Open-Source MiniMax-H3-Image Photoreal Render + MiniMax-H3 5.17s Walkthrough Video",
+      "开源 MiniMax-H3-Image 电影级实景图 + MiniMax-H3 5.17s 实景漫游视频",
+      "開源 MiniMax-H3-Image 電影級實景圖 + MiniMax-H3 5.17s 實景漫遊影片",
+      "オープンソース MiniMax-H3-Image 実写レンダリング ＋ MiniMax-H3 5.17s 実景動画",
+    ),
+    narration: tr(
+      "Locks the exact 3D living-room camera & furniture geometry, runs open-source MiniMax-H3-Image (1536×896) for architectural photography realism, then generates a 5.17s MiniMax-H3 FL2VA walkthrough video with native 32kHz stereo ambience.",
+      "锁定当前示范屋 3D 客厅机位与家具几何，先以开源 MiniMax-H3-Image 6 步渲出电影级写实实景图（1536×896），再由 MiniMax-H3 FL2VA 8 步 Turbo 生成 5.17s 含 32kHz 立体声实景漫游视频。",
+      "鎖定目前示範屋 3D 客廳機位與傢俬幾何，先以開源 MiniMax-H3-Image 6 步渲出電影級寫實實景圖（1536×896），再由 MiniMax-H3 FL2VA 8 步 Turbo 生成 5.17s 含 32kHz 立體聲實景漫遊影片。",
+      "現在の3Dリビング視点と家具ジオメトリを厳密に固定し、MiniMax-H3-Image（1536×896）で映画品質の実写へ変換後、MiniMax-H3 FL2VAで32kHzステレオ音声付き5.17s実景動画を生成します。",
+    ),
+    liveActionPill: tr(
+      "MiniMax-H3 Cinema Live: 3D → MiniMax-H3-Image Photoreal Still → 5.17s MiniMax-H3 Walkthrough Video",
+      "MiniMax-H3 实景压轴：3D 原图 → MiniMax-H3-Image 电影级实景图 → MiniMax-H3 5.17s 立体声漫游视频",
+      "MiniMax-H3 實景壓軸：3D 原圖 → MiniMax-H3-Image 電影級實景圖 → MiniMax-H3 5.17s 立體聲漫遊影片",
+      "MiniMax-H3 圧巻フィナーレ：3D原図 → MiniMax-H3-Image 実写 → MiniMax-H3 5.17s 立体音響動画",
+    ),
+    spotlightCallout: tr(
+      "Turn 6 finale: MiniMax-H3-Image photoreal still + MiniMax-H3 5.17s walkthrough video",
+      "第 6 轮压轴：MiniMax-H3-Image 电影级实景图 + MiniMax-H3 5.17s 实景漫游视频",
+      "第 6 輪壓軸：MiniMax-H3-Image 電影級實景圖 + MiniMax-H3 5.17s 實景漫遊影片",
+      "第6ターン圧巻：MiniMax-H3-Image 実写パース ＋ MiniMax-H3 5.17s 動画",
+    ),
+    spotlightHint: tr(
+      "Stage 6 / 6 · MiniMax-H3-Image Photoreal Render + MiniMax-H3 5.17s Walkthrough Video",
+      "第 6 / 6 轮 · MiniMax-H3-Image 写实图 + MiniMax-H3 5.17s 实景漫游视频",
+      "第 6 / 6 輪 · MiniMax-H3-Image 寫實圖 + MiniMax-H3 5.17s 實景漫遊影片",
+      "第6 / 6ターン · MiniMax-H3-Image 実写＋MiniMax-H3 5.17s 実景動画",
+    ),
+    userPrompt: tr(
+      "Finally, render our living room into a cinematic photoreal still with MiniMax-H3-Image, then generate a 5-second MiniMax-H3 walkthrough video!",
+      "最后用 MiniMax-H3-Image 把客厅渲成电影级实景图，再用 MiniMax-H3 生成一段 5 秒实景漫游视频看看！",
+      "最後用 MiniMax-H3-Image 把客廳渲成電影級實景圖，再用 MiniMax-H3 生成一段 5 秒實景漫遊影片睇睇！",
+      "仕上げに MiniMax-H3-Image でリビングを映画品質の実写パースにし、MiniMax-H3 で5秒の実景ウォークスルー動画も生成してください！",
+    ),
+    thinkingDurationMs: 1900,
+    thinkingSteps: [
+      tr(
+        "① Lock 3D living-room camera & furniture geometry: preserve exact wall structure, window frames, sofa, coffee table, TV console & dining layout with zero distortion.",
+        "① 锁定 3D 客厅机位与家具几何：严格守住原墙体门窗、沙发、茶几、电视柜、绿植与餐桌空间位置，零畸变、零擅自改户型。",
+        "① 鎖定 3D 客廳機位與傢俬幾何：嚴格守住原牆體門窗、梳化、茶几、電視櫃、綠植與餐桌空間位置，零畸變、零擅自改戶型。",
+        "① 3Dリビング視点と家具ジオメトリを固定：壁・窓・ソファ・テーブル・TVボードの配置を100%保持し、歪みゼロを担保。",
+      ),
+      tr(
+        "② Run open-source MiniMax-H3-Image 6-step photoreal re-rendering (1536×896): synthesize natural window daylight, oak grain, woven upholstery & architectural shadow depth.",
+        "② MiniMax-H3-Image 6 步写实重渲染（1536×896）：注入自然窗光漫反射、实木纹理、织物褶皱与建筑摄影景深，彻底告别 3D 塑料感。",
+        "② MiniMax-H3-Image 6 步寫實重渲染（1536×896）：注入自然窗光漫反射、實木紋理、織物褶皺與建築攝影景深，徹底告別 3D 塑膠感。",
+        "② オープンソース MiniMax-H3-Image 6ステップ実写再レンダリング（1536×896）：自然光・木目・ファブリック質感を映画品質で再現。",
+      ),
+      tr(
+        "③ Run open-source MiniMax-H3 FL2VA 8-step Turbo video engine: generate a 5.17s room walkthrough video (960×544 @ 24fps) with native 32kHz stereo room ambience.",
+        "③ MiniMax-H3 FL2VA 8 步 Turbo 生成 5.17s 实景漫游视频（960×544 @ 24fps，原生含 32kHz 立体声环境音），平滑推进展现真实居住氛围。",
+        "③ MiniMax-H3 FL2VA 8 步 Turbo 生成 5.17s 實景漫遊影片（960×544 @ 24fps，原生含 32kHz 立體聲環境音），平滑推進展現真實居住氛圍。",
+        "③ MiniMax-H3 FL2VA 8ステップTurbo動画エンジンで5.17s実景ウォークスルー動画（960×544 @ 24fps・32kHzステレオ音声付）を生成。",
+      ),
+    ],
+    toolCalls: [
+      {
+        id: "t6-lock-camera",
+        code: 'lock_3d_camera("living_room")',
+        label: tr(
+          "① Lock 3D living-room camera & furniture geometry",
+          "① 锁定 3D 客厅机位与家具几何",
+          "① 鎖定 3D 客廳機位與傢俬幾何",
+          "① 3Dリビング視点と家具ジオメトリ固定",
+        ),
+        runningHint: tr(
+          "Locking 3D living-room camera pose, window daylight axis & exact furniture bounds…",
+          "正在锁定示范屋 3D 客厅机位、自然采光轴线与全部家具几何边界…",
+          "正在鎖定示範屋 3D 客廳機位、自然採光軸線與全部傢俬幾何邊界…",
+          "3Dリビングのカメラ座標・採光軸・全家具の幾何境界をロック中…",
+        ),
+        durationMs: 850,
+      },
+      {
+        id: "t6-h3-image",
+        code: 'minimax_h3_image("1536×896", steps=6)',
+        label: tr(
+          "② MiniMax-H3-Image 6-step photoreal render (1536×896)",
+          "② MiniMax-H3-Image 6 步写实重渲染（1536×896）",
+          "② MiniMax-H3-Image 6 步寫實重渲染（1536×896）",
+          "② MiniMax-H3-Image 6ステップ実写化（1536×896）",
+        ),
+        runningHint: tr(
+          "Rendering architectural photography still via open-source MiniMax-H3-Image (1536×896)…",
+          "正在由开源 MiniMax-H3-Image 进行 6 步电影级写实重渲染（1536×896）…",
+          "正在由開源 MiniMax-H3-Image 進行 6 步電影級寫實重渲染（1536×896）…",
+          "MiniMax-H3-Image（1536×896）で建築写真クオリティの実写パースを生成中…",
+        ),
+        durationMs: 1100,
+      },
+      {
+        id: "t6-h3-video",
+        code: 'minimax_h3_video("FL2VA-Turbo8", "5.17s·32kHz")',
+        label: tr(
+          "③ MiniMax-H3 FL2VA 8-step Turbo 5.17s walkthrough video (32kHz stereo)",
+          "③ MiniMax-H3 FL2VA 8 步 Turbo 生成 5.17s 实景漫游视频（含 32kHz 立体声）",
+          "③ MiniMax-H3 FL2VA 8 步 Turbo 生成 5.17s 實景漫遊影片（含 32kHz 立體聲）",
+          "③ MiniMax-H3 FL2VA 8ステップ 5.17s 実景漫遊動画（32kHzステレオ）",
+        ),
+        runningHint: tr(
+          "Generating 5.17s smooth push-in walkthrough MP4 (960×544 @ 24fps + 32kHz stereo audio)…",
+          "正在由开源 MiniMax-H3 FL2VA 8 步 Turbo 生成 5.17s 实景漫游视频（含 32kHz 立体声）…",
+          "正在由開源 MiniMax-H3 FL2VA 8 步 Turbo 生成 5.17s 實景漫遊影片（含 32kHz 立體聲）…",
+          "MiniMax-H3 FL2VA 8ステップTurboで5.17s実景ウォークスルー動画（32kHzステレオ）を生成中…",
+        ),
+        durationMs: 1150,
+      },
+    ],
+    aiReplyTemplate: tr(
+      "Cinematic photoreal render & walkthrough video are live on stage — **100% generated by open-source MiniMax-H3-Image + MiniMax-H3** directly from this showroom's 3D living-room view:\n- **MiniMax-H3-Image (1536×896 · 6-step)**: Strictly locks every original 3D wall, window, curtain, sofa, lamp & dining table — **zero geometric distortion, zero plastic CGI feel**\n- **MiniMax-H3 FL2VA (8-step Turbo · 5.17s @ 24fps)**: Smooth eye-level room walkthrough with **native 32kHz stereo ambience** (tap **🔊 Enable 32kHz Stereo** on the video stage to listen)\n- **Try Any Room Yourself**: Open **Render Studio → AI Room Video** anytime to regenerate stills or **dual-camera first→last frame flythroughs** for any room in your plan!",
+      "电影级实景图与 5.17s 实景漫游视频已在左侧画布呈现——本画面 **100% 由开源模型 MiniMax-H3-Image + MiniMax-H3** 基于当前示范屋 3D 客厅机位真实生成：\n- **MiniMax-H3-Image 写实图（1536×896 · 6 步）**：严守原 3D 墙体门窗、窗帘、沙发、茶几、落地灯与餐桌全部几何位置，**零畸变、零塑料感**\n- **MiniMax-H3 实景漫游视频（FL2VA 8 步 Turbo · 5.17s · 24fps）**：平滑推进展示实木纹理与光影纵深，原生含 **32kHz 立体声环境音**（点画布角落 **「🔊 开启 32kHz 立体声环境音」** 即可聆听）\n- **随时自由体验**：可点击 **「效果图 → AI 房间实景视频」**，按任意房间或**双机位首尾帧一镜到底**重新生成属于你家的实景漫游大片！",
+      "電影級實景圖與 5.17s 實景漫遊影片已在左側畫布呈現——本畫面 **100% 由開源模型 MiniMax-H3-Image + MiniMax-H3** 基於目前示範屋 3D 客廳機位真實生成：\n- **MiniMax-H3-Image 寫實圖（1536×896 · 6 步）**：嚴守原 3D 牆體門窗、窗簾、梳化、茶几與餐桌全部幾何位置，**零畸變、零塑膠感**\n- **MiniMax-H3 實景漫遊影片（FL2VA 8 步 Turbo · 5.17s · 24fps）**：平滑推進展現實木紋理與光影縱深，原生含 **32kHz 立體聲環境音**\n- **隨時自由體驗**：可點擊 **「效果圖 → AI 房間實景影片」**，按任意房間或**雙機位首尾幀一鏡到底**重新生成專屬實景漫遊大片！",
+      "映画品質の実写パースと5.17s実景ウォークスルー動画をステージに表示しました — 本映像は現在のモデルルーム3Dリビング視点から **オープンソース MiniMax-H3-Image ＋ MiniMax-H3 で100%リアル生成** したものです：\n- **MiniMax-H3-Image（1536×896 · 6ステップ）**：元の3D壁・窓・家具配置を厳密にロックし、**歪みゼロ・CG特有のプラスチック感ゼロ**\n- **MiniMax-H3 FL2VA（8ステップTurbo · 5.17s · 24fps）**：自然な前進カメラワークと **32kHzステレオ環境音** を同時生成\n- **お好みの部屋で再生成**：**「レンダリング → AI実景動画」** から任意の部屋や**2視点シームレス移動**でいつでも再生成できます！",
+    ),
+    auditNote: tr(
+      "100% Open-Source MiniMax-H3-Image + MiniMax-H3 · 3D Geometry Locked · 5.17s · 32kHz Stereo",
+      "100% 开源模型 MiniMax-H3-Image + MiniMax-H3 真实生成 · 100% 锁定 3D 几何 · 5.17s 含 32kHz 立体声",
+      "100% 開源模型 MiniMax-H3-Image + MiniMax-H3 真實生成 · 100% 鎖定 3D 幾何 · 5.17s 含 32kHz 立體聲",
+      "100% オープンソース MiniMax-H3-Image ＋ MiniMax-H3 実生成 · 3D幾何ロック · 5.17s 32kHzステレオ",
+    ),
+    cameraTarget: {
+      pos: [0.46, 0.42, 0.56],
+      lookAt: [-0.08, 0.16, -0.1],
+      slowOrbitDegPerSec: 1.8,
+      transitionMs: 1100,
+      focusHint: "living",
+    },
+    action: {
+      viewport: "design",
+      activeTool: null,
+      cutaway: false,
+      xray: false,
+      fengshuiOverlay: false,
+      cabinetDoorsOpen: false,
+      copilotOpen: false,
+      copilotSamplePrompt: tr(
+        "Keep this full showroom setup and render the master bedroom or restyle into Japandi Wabi-Sabi.",
+        "保留这套满配精装方案，帮我继续调整主卧格局或切换日式侘寂风再渲实景图。",
+        "保留這套滿配精裝方案，幫我繼續調整主臥格局或切換日式侘寂風再渲實景圖。",
+        "この完成モデルルームを保ったまま、主寝室を調整するかジャパンディ侘び寂びへ変更してください。",
+      ),
+      lightingMood: "warm_home",
+      highlightTarget: "topbar-export",
+      domTarget: "h3-showcase-stage",
+      animation: "minimax_h3_showcase",
     },
   },
 ];
@@ -1455,6 +1640,7 @@ export function resolveDemoVisualStage(
       xray: false,
       fengshuiOverlay: false,
       cabinetDoorsOpen: false,
+      h3ShowcaseStage: "none",
     };
   }
   const step = getDemoStep(turn - 1);
@@ -1474,6 +1660,7 @@ export function resolveDemoVisualStage(
       xray: false,
       fengshuiOverlay: false,
       cabinetDoorsOpen: effectiveCompleted >= 1,
+      h3ShowcaseStage: "none",
     };
   }
   if (turn === 4) {
@@ -1483,6 +1670,7 @@ export function resolveDemoVisualStage(
       xray: effectiveCompleted >= 1,
       fengshuiOverlay: effectiveCompleted >= 2,
       cabinetDoorsOpen: false,
+      h3ShowcaseStage: "none",
     };
   }
   if (turn === 5) {
@@ -1494,6 +1682,27 @@ export function resolveDemoVisualStage(
       xray: stillOnTurn4,
       fengshuiOverlay: stillOnTurn4,
       cabinetDoorsOpen: false,
+      h3ShowcaseStage: "none",
+    };
+  }
+  if (turn === 6) {
+    // Turn 6 MiniMax-H3 Cinema Showcase:
+    // - Tool 0 (typing/thinking/locking camera): live 3D living room
+    // - Tool 1..2 (h3_image): 3D ⇄ MiniMax-H3-Image photoreal reveal
+    // - Tool 3+ (replying/done): MiniMax-H3 5.17s walkthrough video
+    const h3ShowcaseStage: DemoH3ShowcaseStage =
+      effectiveCompleted <= 0
+        ? "none"
+        : effectiveCompleted < totalTools
+          ? "h3_image"
+          : "h3_video";
+    return {
+      turn,
+      completedTools: effectiveCompleted,
+      xray: false,
+      fengshuiOverlay: false,
+      cabinetDoorsOpen: false,
+      h3ShowcaseStage,
     };
   }
   return {
@@ -1502,6 +1711,7 @@ export function resolveDemoVisualStage(
     xray: false,
     fengshuiOverlay: false,
     cabinetDoorsOpen: false,
+    h3ShowcaseStage: "none",
   };
 }
 
@@ -2000,6 +2210,7 @@ export function buildConversationalDemoBundle(
     3: preTurn4Metrics,
     4: postTurn4Metrics,
     5: postTurn4Metrics,
+    6: postTurn4Metrics,
   };
 
   return {
@@ -2042,9 +2253,12 @@ export function selectConversationalDemoState(
     if (completedTools <= 0) design = bundle.turn3Design;
     else if (completedTools < 3) design = bundle.preRemedyDesign;
     else design = bundle.turn4Design;
-  } else {
+  } else if (turn === 5) {
     if (completedTools <= 0) design = bundle.turn4Design;
     else design = bundle.turn5Design;
+  } else {
+    // Turn 6 (MiniMax-H3 Showcase): full warm finished showroom underneath the cinema showcase stage
+    design = bundle.turn5Design;
   }
 
   return {

@@ -1,0 +1,438 @@
+"use client";
+
+// Item #203: Cinematic MiniMax-H3-Image + MiniMax-H3 5.17s Walkthrough Video Showcase Stage
+// rendered inside the Demo Mode (?demo=1) Turn 6 viewport.
+// Two smooth, zero-wait beats:
+//   Beat A (~3.4s): 3D Original ⇄ MiniMax-H3-Image (1536×896) interactive & animated geometry-locked reveal
+//   Beat B (auto):  Real MiniMax-H3 FL2VA 5.17s (960×544 @ 24fps) walkthrough MP4 auto-playing muted
+//                   with prominent "🔊 开启 32kHz 立体声环境音" unmute toggle & "进入效果图工作台体验 →" CTA.
+import { useEffect, useRef, useState } from "react";
+import { DEMO_H3_SHOWCASE_ASSETS, type DemoH3ShowcaseStage } from "@/lib/home/demoScript";
+import type { Lang } from "@/lib/home/types";
+
+type BeatMode = "h3_image" | "h3_video";
+
+type CopyPack = {
+  openSourceBadge: string;
+  geometryLockBadge: string;
+  videoEngineBadge: string;
+  tabImage: string;
+  tabVideo: string;
+  before3dTag: string;
+  afterH3Tag: string;
+  dragHint: string;
+  autoNextHint: (sec: number) => string;
+  unmuteCta: string;
+  muteCta: string;
+  openStudioCta: string;
+  openStudioCtaShort: string;
+  videoSpecLine: string;
+  imageSpecLine: string;
+  replayCompareBtn: string;
+};
+
+const COPY: Record<Lang, CopyPack> = {
+  "zh-Hans": {
+    openSourceBadge: "100% 开源模型实拍成片",
+    geometryLockBadge: "MiniMax-H3-Image · 100% 锁定 3D 几何",
+    videoEngineBadge: "MiniMax-H3 FL2VA · 5.17s · 32kHz 立体声",
+    tabImage: "① 3D ⇄ H3 电影实景图",
+    tabVideo: "② 5.17s 实景漫游视频",
+    before3dTag: "3D 原图机位",
+    afterH3Tag: "MiniMax-H3-Image 写实图",
+    dragHint: "拖动滑杆对比 3D 与电影实景（零畸变、零塑料感）",
+    autoNextHint: (s) => `${s}s 后自动播放 5.17s 实景漫游视频`,
+    unmuteCta: "🔊 开启 32kHz 立体声环境音",
+    muteCta: "🔇 静音环境音（立体声播放中）",
+    openStudioCta: "进入效果图工作台体验 →",
+    openStudioCtaShort: "效果图工作台 →",
+    videoSpecLine: "MiniMax-H3 FL2VA 8 步 Turbo · 960×544 @ 24fps · 5.17s · 原生 32kHz 立体声",
+    imageSpecLine: "MiniMax-H3-Image 6 步写实重渲染 · 1536×896 · 严守原 3D 墙体门窗与家具位置",
+    replayCompareBtn: "↺ 对比 3D 原图",
+  },
+  "zh-Hant": {
+    openSourceBadge: "100% 開源模型實拍成片",
+    geometryLockBadge: "MiniMax-H3-Image · 100% 鎖定 3D 幾何",
+    videoEngineBadge: "MiniMax-H3 FL2VA · 5.17s · 32kHz 立體聲",
+    tabImage: "① 3D ⇄ H3 電影實景圖",
+    tabVideo: "② 5.17s 實景漫遊影片",
+    before3dTag: "3D 原圖機位",
+    afterH3Tag: "MiniMax-H3-Image 寫實圖",
+    dragHint: "拖曳滑桿對比 3D 與電影實景（零畸變、零塑膠感）",
+    autoNextHint: (s) => `${s}s 後自動播放 5.17s 實景漫遊影片`,
+    unmuteCta: "🔊 開啟 32kHz 立體聲環境音",
+    muteCta: "🔇 靜音環境音（立體聲播放中）",
+    openStudioCta: "進入效果圖工作台體驗 →",
+    openStudioCtaShort: "效果圖工作台 →",
+    videoSpecLine: "MiniMax-H3 FL2VA 8 步 Turbo · 960×544 @ 24fps · 5.17s · 原生 32kHz 立體聲",
+    imageSpecLine: "MiniMax-H3-Image 6 步寫實重渲染 · 1536×896 · 嚴守原 3D 牆體門窗與傢俬位置",
+    replayCompareBtn: "↺ 對比 3D 原圖",
+  },
+  en: {
+    openSourceBadge: "100% Open-Source Authentic Output",
+    geometryLockBadge: "MiniMax-H3-Image · 100% 3D Geometry Locked",
+    videoEngineBadge: "MiniMax-H3 FL2VA · 5.17s · 32kHz Stereo",
+    tabImage: "① 3D ⇄ H3 Photoreal Still",
+    tabVideo: "② 5.17s Walkthrough Video",
+    before3dTag: "Original 3D View",
+    afterH3Tag: "MiniMax-H3-Image Still",
+    dragHint: "Drag slider to compare 3D vs photoreal output (zero geometry drift)",
+    autoNextHint: (s) => `Auto-playing 5.17s walkthrough video in ${s}s`,
+    unmuteCta: "🔊 Enable 32kHz Stereo Audio",
+    muteCta: "🔇 Mute Stereo Audio (Playing)",
+    openStudioCta: "Open Render Studio →",
+    openStudioCtaShort: "Render Studio →",
+    videoSpecLine: "MiniMax-H3 FL2VA 8-Step Turbo · 960×544 @ 24fps · 5.17s · Native 32kHz Stereo",
+    imageSpecLine: "MiniMax-H3-Image 6-Step Photoreal · 1536×896 · Locks every 3D wall, window & furniture item",
+    replayCompareBtn: "↺ Compare 3D",
+  },
+  ja: {
+    openSourceBadge: "100% オープンソース実生成",
+    geometryLockBadge: "MiniMax-H3-Image · 3D幾何100%ロック",
+    videoEngineBadge: "MiniMax-H3 FL2VA · 5.17s · 32kHzステレオ",
+    tabImage: "① 3D ⇄ H3 実写パース",
+    tabVideo: "② 5.17s 実景漫遊動画",
+    before3dTag: "3D 原図視点",
+    afterH3Tag: "MiniMax-H3-Image 実写",
+    dragHint: "スライダーで3D原図と映画品質実写を比較（歪みゼロ）",
+    autoNextHint: (s) => `${s}秒後に5.17s実景ウォークスルー動画を自動再生`,
+    unmuteCta: "🔊 32kHz ステレオ環境音をオン",
+    muteCta: "🔇 環境音をミュート（再生中）",
+    openStudioCta: "レンダリング工房で試す →",
+    openStudioCtaShort: "レンダリング工房 →",
+    videoSpecLine: "MiniMax-H3 FL2VA 8ステップTurbo · 960×544 @ 24fps · 5.17s · 32kHzステレオ",
+    imageSpecLine: "MiniMax-H3-Image 6ステップ実写化 · 1536×896 · 全壁・窓・家具座標を厳密固定",
+    replayCompareBtn: "↺ 3D比較へ",
+  },
+};
+
+const BEAT_A_HOLD_MS = 3600;
+
+export function DemoH3ShowcaseStage(props: {
+  lang: Lang;
+  stage: Exclude<DemoH3ShowcaseStage, "none">;
+  onOpenRenderStudio: () => void;
+}) {
+  const { lang, stage, onOpenRenderStudio } = props;
+  const c = COPY[lang];
+
+  // Start on Beat A (3D ⇄ MiniMax-H3-Image comparison) so viewers always witness the 3D → photoreal leap first,
+  // then seamlessly transition to Beat B (5.17s auto-playing muted MiniMax-H3 video) once Beat A completes & stage === "h3_video".
+  const [activeBeat, setActiveBeat] = useState<BeatMode>("h3_image");
+  const [userLockedBeat, setUserLockedBeat] = useState(false);
+  const [comparePct, setComparePct] = useState(22);
+  const [userDragged, setUserDragged] = useState(false);
+  const [muted, setMuted] = useState(true);
+  const [countdownSec, setCountdownSec] = useState(4);
+
+  const mountedAtRef = useRef<number>(Date.now());
+  const videoRef = useRef<HTMLVideoElement | null>(null);
+  const compareBoxRef = useRef<HTMLDivElement | null>(null);
+  const draggingRef = useRef(false);
+
+  // Smooth automated reveal sweep on Beat A (22% -> 82% -> 58%) unless user drags or prefers-reduced-motion
+  useEffect(() => {
+    if (activeBeat !== "h3_image" || userDragged) return;
+    const reduced =
+      typeof window !== "undefined" && Boolean(window.matchMedia?.("(prefers-reduced-motion: reduce)").matches);
+    if (reduced) {
+      setComparePct(62);
+      return;
+    }
+
+    let raf = 0;
+    const startTs = performance.now();
+    const tick = (now: number) => {
+      const elapsed = now - startTs;
+      if (elapsed < 1800) {
+        const t = elapsed / 1800;
+        const eased = 1 - Math.pow(1 - t, 3);
+        setComparePct(Math.round(18 + eased * 68)); // 18% -> 86%
+        raf = requestAnimationFrame(tick);
+      } else if (elapsed < 2600) {
+        const t = (elapsed - 1800) / 800;
+        const eased = t * t * (3 - 2 * t);
+        setComparePct(Math.round(86 - eased * 26)); // 86% -> 60% balanced split
+        raf = requestAnimationFrame(tick);
+      } else {
+        setComparePct(60);
+      }
+    };
+    raf = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(raf);
+  }, [activeBeat, userDragged]);
+
+  // Automatic transition Beat A -> Beat B once stage reaches "h3_video" and Beat A has had ~3.6s of screen time
+  useEffect(() => {
+    if (userLockedBeat || activeBeat !== "h3_image" || stage !== "h3_video") return;
+
+    const elapsed = Date.now() - mountedAtRef.current;
+    const remaining = Math.max(0, BEAT_A_HOLD_MS - elapsed);
+    setCountdownSec(Math.max(1, Math.ceil(remaining / 1000)));
+
+    const countdownInterval = window.setInterval(() => {
+      const left = Math.max(0, BEAT_A_HOLD_MS - (Date.now() - mountedAtRef.current));
+      setCountdownSec(Math.max(1, Math.ceil(left / 1000)));
+    }, 300);
+
+    const switchTimer = window.setTimeout(() => {
+      setActiveBeat("h3_video");
+    }, remaining);
+
+    return () => {
+      window.clearInterval(countdownInterval);
+      window.clearTimeout(switchTimer);
+    };
+  }, [stage, activeBeat, userLockedBeat]);
+
+  // Ensure video plays cleanly (muted by default for Chrome/Safari autoplay compliance) and pauses/mutes cleanly on leave/unmount
+  useEffect(() => {
+    const vid = videoRef.current;
+    if (activeBeat !== "h3_video" || !vid) return;
+
+    vid.muted = muted;
+    const playPromise = vid.play();
+    if (playPromise && typeof playPromise.catch === "function") {
+      playPromise.catch(() => {
+        // Fallback: guarantee muted autoplay never throws unhandled rejections
+        if (videoRef.current) {
+          videoRef.current.muted = true;
+          setMuted(true);
+          videoRef.current.play().catch(() => {});
+        }
+      });
+    }
+
+    return () => {
+      vid.pause();
+      vid.muted = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeBeat]);
+
+  // Keep DOM video.muted synced with state
+  useEffect(() => {
+    const vid = videoRef.current;
+    if (vid) vid.muted = muted;
+  }, [muted]);
+
+  // Safety unmount cleanup so audio can never leak after exiting Demo Mode or stepping back
+  useEffect(() => {
+    return () => {
+      const vid = videoRef.current;
+      if (vid) {
+        vid.pause();
+        vid.muted = true;
+        try {
+          vid.currentTime = 0;
+        } catch {}
+      }
+    };
+  }, []);
+
+  const updateCompareFromClientX = (clientX: number) => {
+    const box = compareBoxRef.current;
+    if (!box) return;
+    const rect = box.getBoundingClientRect();
+    if (rect.width <= 0) return;
+    const pct = ((clientX - rect.left) / rect.width) * 100;
+    setUserDragged(true);
+    setComparePct(Math.max(5, Math.min(95, Math.round(pct))));
+  };
+
+  const handleToggleMute = () => {
+    const next = !muted;
+    setMuted(next);
+    const vid = videoRef.current;
+    if (vid) {
+      vid.muted = next;
+      if (!next && vid.paused) {
+        vid.play().catch(() => {});
+      }
+    }
+  };
+
+  const handleSelectBeat = (beat: BeatMode) => {
+    setUserLockedBeat(true);
+    if (beat === "h3_image" && videoRef.current) {
+      videoRef.current.pause();
+      videoRef.current.muted = true;
+    }
+    setActiveBeat(beat);
+  };
+
+  return (
+    <section
+      className="demo-h3-stage"
+      data-testid="demo-h3-showcase-stage"
+      data-demo-target="h3-showcase-stage"
+      data-h3-beat={activeBeat}
+      aria-label={c.geometryLockBadge}
+    >
+      {/* Top Cinema Header: Engine Badge + 2-Stage Switcher */}
+      <header className="demo-h3-head">
+        <div className="demo-h3-badges">
+          <span className="demo-h3-pill primary" data-testid="demo-h3-engine-badge">
+            <span className="demo-h3-live-dot" aria-hidden="true" />
+            {activeBeat === "h3_image" ? c.geometryLockBadge : c.videoEngineBadge}
+          </span>
+          <span className="demo-h3-pill subtle">{c.openSourceBadge}</span>
+        </div>
+
+        <div className="demo-h3-tabs" role="tablist" aria-label="MiniMax-H3 Showcase Stages">
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeBeat === "h3_image"}
+            className={`demo-h3-tab${activeBeat === "h3_image" ? " active" : ""}`}
+            data-testid="demo-h3-tab-image"
+            onClick={() => handleSelectBeat("h3_image")}
+          >
+            {c.tabImage}
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeBeat === "h3_video"}
+            className={`demo-h3-tab${activeBeat === "h3_video" ? " active" : ""}`}
+            data-testid="demo-h3-tab-video"
+            onClick={() => handleSelectBeat("h3_video")}
+          >
+            {c.tabVideo}
+          </button>
+        </div>
+      </header>
+
+      {/* Main 16:9 Cinema Frame */}
+      <div className="demo-h3-viewport">
+        {activeBeat === "h3_image" ? (
+          <div
+            ref={compareBoxRef}
+            className="demo-h3-compare"
+            data-testid="demo-h3-image-compare"
+            onPointerDown={(e) => {
+              draggingRef.current = true;
+              (e.currentTarget as HTMLElement).setPointerCapture?.(e.pointerId);
+              updateCompareFromClientX(e.clientX);
+            }}
+            onPointerMove={(e) => {
+              if (!draggingRef.current) return;
+              updateCompareFromClientX(e.clientX);
+            }}
+            onPointerUp={() => {
+              draggingRef.current = false;
+            }}
+            onPointerCancel={() => {
+              draggingRef.current = false;
+            }}
+          >
+            {/* Base layer: Original 3D Living Room View */}
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img
+              src={DEMO_H3_SHOWCASE_ASSETS.input3dUrl}
+              alt={c.before3dTag}
+              className="demo-h3-media-img"
+              draggable={false}
+            />
+
+            {/* Top clipped layer: MiniMax-H3-Image Photoreal Render */}
+            <div
+              className="demo-h3-after-clip"
+              style={{ clipPath: `inset(0 ${100 - comparePct}% 0 0)` }}
+            >
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img
+                src={DEMO_H3_SHOWCASE_ASSETS.h3ImageUrl}
+                alt={c.afterH3Tag}
+                className="demo-h3-media-img"
+                draggable={false}
+              />
+            </div>
+
+            {/* Laser Wipe Divider */}
+            <div
+              className="demo-h3-divider"
+              style={{ left: `${comparePct}%` }}
+              aria-hidden="true"
+            >
+              <span className="demo-h3-divider-knob">⇄</span>
+            </div>
+
+            {/* Corner Tags */}
+            <span className="demo-h3-corner-tag left" data-testid="demo-h3-after-tag">
+              ✦ {c.afterH3Tag}
+            </span>
+            <span className="demo-h3-corner-tag right" data-testid="demo-h3-before-tag">
+              {c.before3dTag}
+            </span>
+
+            {/* Bottom Floating Hint inside Compare Frame */}
+            <div className="demo-h3-compare-hint">
+              <span>{c.dragHint}</span>
+              {!userLockedBeat && stage === "h3_video" && (
+                <span className="demo-h3-countdown" data-testid="demo-h3-auto-countdown">
+                  {c.autoNextHint(countdownSec)}
+                </span>
+              )}
+            </div>
+          </div>
+        ) : (
+          <div className="demo-h3-video-wrap" data-testid="demo-h3-video-wrap">
+            <video
+              ref={videoRef}
+              src={DEMO_H3_SHOWCASE_ASSETS.h3VideoUrl}
+              poster={DEMO_H3_SHOWCASE_ASSETS.h3ImageUrl}
+              autoPlay
+              muted={muted}
+              loop
+              playsInline
+              controls
+              preload="auto"
+              className="demo-h3-video-el"
+              data-testid="demo-h3-video-player"
+            />
+
+            {/* Prominent Corner Unmute Pill (top-right inside video frame, never blocking native bottom controls) */}
+            <button
+              type="button"
+              className={`demo-h3-audio-btn${muted ? " is-muted" : " is-live"}`}
+              data-testid="demo-h3-audio-toggle"
+              onClick={handleToggleMute}
+            >
+              {muted ? c.unmuteCta : c.muteCta}
+            </button>
+          </div>
+        )}
+      </div>
+
+      {/* Footer Spec + Action Controls */}
+      <footer className="demo-h3-foot">
+        <span className="demo-h3-spec">
+          {activeBeat === "h3_image" ? c.imageSpecLine : c.videoSpecLine}
+        </span>
+
+        <div className="demo-h3-foot-actions">
+          {activeBeat === "h3_video" && (
+            <button
+              type="button"
+              className="demo-h3-btn ghost"
+              data-testid="demo-h3-replay-compare"
+              onClick={() => handleSelectBeat("h3_image")}
+            >
+              {c.replayCompareBtn}
+            </button>
+          )}
+          <button
+            type="button"
+            className="demo-h3-btn primary"
+            data-testid="demo-h3-open-render-studio"
+            onClick={onOpenRenderStudio}
+          >
+            <span className="demo-h3-btn-label-full">🎬 {c.openStudioCta}</span>
+            <span className="demo-h3-btn-label-short">🎬 {c.openStudioCtaShort}</span>
+          </button>
+        </div>
+      </footer>
+    </section>
+  );
+}

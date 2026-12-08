@@ -1,6 +1,8 @@
 "use client";
 
-// Demo Mode: 5-Turn User × Liu Kanshan AI Agent Conversational Build-from-Bare-Shell Dock.
+// Demo Mode: 6-Turn User × Liu Kanshan AI Agent Conversational Build-from-Bare-Shell Dock
+// (Turns 1-5: Bare Shell -> Finishes -> Furnish -> Cabinets -> MEP/Fengshui -> Zhihu/RFQ;
+//  Turn 6 Finale: Open-Source MiniMax-H3-Image Photoreal Still + MiniMax-H3 5.17s Walkthrough Video).
 // Authentic 4-phase choreography per turn:
 //   1. typing   (~1.2–1.6s @1x) — Homeowner types in bottom composer with blinking caret & Send flash
 //   2. thinking (~1.5–2.0s @1x) — Official 3D Liu Kanshan switches to `laptop`, streams spatial/engineering reasoning
@@ -121,7 +123,7 @@ const PACING_COPY: Record<
     composerSendingTag: (n) => `Sending Turn ${n} prompt…`,
     composerWorkingTag: (n) => `Liu Kanshan is executing Turn ${n}…`,
     composerReadyTag: "Simulated homeowner input · Click Next or Send",
-    composerFinishedTag: "5-turn demo complete · Take over Real AI anytime",
+    composerFinishedTag: "6-turn demo complete · Take over Real AI anytime",
     composerSend: "Send",
     thinkingActive: (s) => `Liu Kanshan is thinking… (${s}s)`,
     thinkingDone: (s, open) => `Finished thinking (${s}s · click to ${open ? "collapse" : "expand"})`,
@@ -142,12 +144,12 @@ const PACING_COPY: Record<
     skipAnim: "跳过动效",
     composerPlaceholder: "告诉刘看山你想怎么装...",
     composerWorking: "刘看山正在思考并分步执行 3D 任务…",
-    composerFinished: "5 轮演练已完成 · 点下方「立即接管真 AI 副驾」自由提问",
+    composerFinished: "6 轮演练已完成 · 点下方「立即接管真 AI 副驾」自由提问",
     composerTypingTag: (n) => `正在模拟业主输入第 ${n} 轮需求…`,
     composerSendingTag: (n) => `正在发送第 ${n} 轮需求…`,
     composerWorkingTag: (n) => `刘看山正在执行第 ${n} 轮方案…`,
     composerReadyTag: "模拟业主输入框 · 点「下一步」或右侧发送",
-    composerFinishedTag: "5 轮演练已完成 · 随时可接管真 AI 自由提问",
+    composerFinishedTag: "6 轮演练已完成 · 随时可接管真 AI 自由提问",
     composerSend: "发送",
     thinkingActive: (s) => `刘看山正在思考… (${s}s)`,
     thinkingDone: (s, open) => `已完成思考（耗时 ${s}s · 点击${open ? "收起" : "展开"}）`,
@@ -168,12 +170,12 @@ const PACING_COPY: Record<
     skipAnim: "跳過動效",
     composerPlaceholder: "告訴劉看山你想點裝修...",
     composerWorking: "劉看山正在思考並分步執行 3D 任務…",
-    composerFinished: "5 輪演練已完成 · 點下方「立即接管真 AI 副駕」自由提問",
+    composerFinished: "6 輪演練已完成 · 點下方「立即接管真 AI 副駕」自由提問",
     composerTypingTag: (n) => `正在模擬業主輸入第 ${n} 輪需求…`,
     composerSendingTag: (n) => `正在發送第 ${n} 輪需求…`,
     composerWorkingTag: (n) => `劉看山正在執行第 ${n} 輪方案…`,
     composerReadyTag: "模擬業主輸入框 · 點「下一步」或右側發送",
-    composerFinishedTag: "5 輪演練已完成 · 隨時可接管真 AI 自由提問",
+    composerFinishedTag: "6 輪演練已完成 · 隨時可接管真 AI 自由提問",
     composerSend: "發送",
     thinkingActive: (s) => `劉看山正在思考… (${s}s)`,
     thinkingDone: (s, open) => `已完成思考（耗時 ${s}s · 點擊${open ? "收起" : "展開"}）`,
@@ -199,7 +201,7 @@ const PACING_COPY: Record<
     composerSendingTag: (n) => `第${n}ターンの要望を送信中…`,
     composerWorkingTag: (n) => `劉看山が第${n}ターンを実行中…`,
     composerReadyTag: "オーナー入力デモ ·「次へ」または送信をクリック",
-    composerFinishedTag: "5ターン完了 · いつでも実AIへ引継ぎ可能",
+    composerFinishedTag: "6ターン完了 · いつでも実AIへ引継ぎ可能",
     composerSend: "送信",
     thinkingActive: (s) => `劉看山が思考中… (${s}s)`,
     thinkingDone: (s, open) => `思考完了（${s}s · クリックで${open ? "閉じる" : "開く"}）`,
@@ -236,6 +238,9 @@ const CONTROLS_LABEL: Record<
     savingsLabel: string;
     mepLabel: string;
     fengshuiLabel: string;
+    openRenderStudio: string;
+    h3CardTitle: string;
+    h3CardSub: string;
   }
 > = {
   en: {
@@ -258,6 +263,9 @@ const CONTROLS_LABEL: Record<
     savingsLabel: "Est. Savings",
     mepLabel: "3D MEP X-Ray",
     fengshuiLabel: "Spatial Fengshui",
+    openRenderStudio: "Open Render Studio · AI Room Video →",
+    h3CardTitle: "MiniMax-H3-Image + MiniMax-H3 Cinema",
+    h3CardSub: "100% open-source · 1536×896 still + 5.17s 32kHz stereo video",
   },
   "zh-Hans": {
     play: "自动演练",
@@ -279,6 +287,9 @@ const CONTROLS_LABEL: Record<
     savingsLabel: "确定性核定省下",
     mepLabel: "3D 水电透视",
     fengshuiLabel: "格局风水化解",
+    openRenderStudio: "进入效果图工作台体验 →",
+    h3CardTitle: "MiniMax-H3-Image + MiniMax-H3 实景大片",
+    h3CardSub: "100% 开源模型 · 1536×896 实景图 + 5.17s 含 32kHz 立体声视频",
   },
   "zh-Hant": {
     play: "自動演練",
@@ -300,6 +311,9 @@ const CONTROLS_LABEL: Record<
     savingsLabel: "確定性核定慳下",
     mepLabel: "3D 水電透視",
     fengshuiLabel: "格局風水化解",
+    openRenderStudio: "進入效果圖工作台體驗 →",
+    h3CardTitle: "MiniMax-H3-Image + MiniMax-H3 實景大片",
+    h3CardSub: "100% 開源模型 · 1536×896 實景圖 + 5.17s 含 32kHz 立體聲影片",
   },
   ja: {
     play: "自動再生",
@@ -321,13 +335,16 @@ const CONTROLS_LABEL: Record<
     savingsLabel: "推定節約額",
     mepLabel: "3D設備X-Ray",
     fengshuiLabel: "空間風水改善",
+    openRenderStudio: "レンダリング工房で実景動画を試す →",
+    h3CardTitle: "MiniMax-H3-Image ＋ MiniMax-H3 実景シネマ",
+    h3CardSub: "100%オープンソース · 1536×896実写 ＋ 5.17s 32kHzステレオ動画",
   },
 };
 
 const MOBILE_PEEK_COPY: Record<
   Lang,
   {
-    stageTags: readonly [string, string, string, string, string, string];
+    stageTags: readonly [string, string, string, string, string, string, string];
     speedShort: Record<DemoPacingSpeed, string>;
     expand: string;
     collapse: string;
@@ -349,11 +366,11 @@ const MOBILE_PEEK_COPY: Record<
   }
 > = {
   en: {
-    stageTags: ["Bare", "Finishes", "Furnish", "Cabinets", "MEP", "Ready"],
+    stageTags: ["Bare", "Finishes", "Furnish", "Cabinets", "MEP", "Audit", "H3 Video"],
     speedShort: { "1x": "1×", "2x": "2×", instant: "Max" },
     expand: "Expand",
     collapse: "Collapse",
-    barePrompt: "Bare shell ready · Watch AI build this 3D home in 5 turns",
+    barePrompt: "Bare shell ready · Watch AI build this 3D home & H3 video in 6 turns",
     startTurn1: "Start Turn 1 AI Build",
     nextTurn: (n, tot) => `Next ${n}/${tot}`,
     pause: "Pause",
@@ -370,11 +387,11 @@ const MOBILE_PEEK_COPY: Record<
     speedCycleTitle: "Switch pacing speed (1× / 2× / Instant)",
   },
   "zh-Hans": {
-    stageTags: ["毛坯", "硬装", "软装", "定制柜", "水电", "完工"],
+    stageTags: ["毛坯", "硬装", "软装", "定制柜", "水电", "避坑", "H3实景"],
     speedShort: { "1x": "1×", "2x": "2×", instant: "极速" },
     expand: "展开",
     collapse: "收起",
-    barePrompt: "毛坯空房就绪 · 5 轮对话看 AI 实时装成精装样板间",
+    barePrompt: "毛坯空房就绪 · 6 轮对话看 AI 装成精装并直出 H3 实景视频",
     startTurn1: "开始第 1 轮 AI 造家",
     nextTurn: (n, tot) => `下一步 ${n}/${tot}`,
     pause: "暂停",
@@ -391,11 +408,11 @@ const MOBILE_PEEK_COPY: Record<
     speedCycleTitle: "切换演练节奏（1× / 2× / 极速）",
   },
   "zh-Hant": {
-    stageTags: ["毛坯", "硬裝", "軟裝", "訂造櫃", "水電", "完工"],
+    stageTags: ["毛坯", "硬裝", "軟裝", "訂造櫃", "水電", "避坑", "H3實景"],
     speedShort: { "1x": "1×", "2x": "2×", instant: "極速" },
     expand: "展開",
     collapse: "收起",
-    barePrompt: "毛坯空房就緒 · 5 輪對話看 AI 即時裝成精裝樣板間",
+    barePrompt: "毛坯空房就緒 · 6 輪對話看 AI 裝成精裝並直出 H3 實景影片",
     startTurn1: "開始第 1 輪 AI 造家",
     nextTurn: (n, tot) => `下一步 ${n}/${tot}`,
     pause: "暫停",
@@ -412,11 +429,11 @@ const MOBILE_PEEK_COPY: Record<
     speedCycleTitle: "切換演練節奏（1× / 2× / 極速）",
   },
   ja: {
-    stageTags: ["空室", "内装", "家具", "収納", "設備", "完成"],
+    stageTags: ["空室", "内装", "家具", "収納", "設備", "監査", "H3動画"],
     speedShort: { "1x": "1×", "2x": "2×", instant: "即時" },
     expand: "展開",
     collapse: "閉じる",
-    barePrompt: "空室スタンバイ · 5ターンのAI対話で3D空間が完成",
+    barePrompt: "空室スタンバイ · 6ターンのAI対話で3D＆実景動画まで完成",
     startTurn1: "第1ターン AI家づくり",
     nextTurn: (n, tot) => `次へ ${n}/${tot}`,
     pause: "一時停止",
@@ -485,7 +502,7 @@ const HACKATHON_S3_PLAZA_URL =
 
 type Props = {
   lang: Lang;
-  /** -1 = Stage 0 Bare Shell Empty Apartment; 0..4 = Dialogue Turn 1..5 */
+  /** -1 = Stage 0 Bare Shell Empty Apartment; 0..5 = Dialogue Turn 1..6 */
   stepIndex: number;
   playing: boolean;
   /** Legacy prop kept optional for compatibility */
@@ -520,6 +537,7 @@ type Props = {
   launchingRealAi?: boolean;
   onOpenBudgetDrawer?: () => void;
   onEnterFirstPersonWalk?: () => void;
+  onOpenRenderStudio?: () => void;
   onPrev: () => void;
   onNext: () => void;
   onJump: (index: number) => void;
@@ -650,6 +668,7 @@ export function DemoDirector({
   launchingRealAi = false,
   onOpenBudgetDrawer,
   onEnterFirstPersonWalk,
+  onOpenRenderStudio,
   onPrev,
   onNext,
   onJump,
@@ -1174,7 +1193,7 @@ export function DemoDirector({
     const onVisualStage = callbacksRef.current.onVisualStageChange;
     if (!onVisualStage) return;
     const stage = resolveDemoVisualStage(activeTurn, effectivePhase, effectiveCompletedTools);
-    const key = `${stage.turn}:${stage.completedTools}:${stage.xray ? 1 : 0}:${stage.fengshuiOverlay ? 1 : 0}:${stage.cabinetDoorsOpen ? 1 : 0}`;
+    const key = `${stage.turn}:${stage.completedTools}:${stage.xray ? 1 : 0}:${stage.fengshuiOverlay ? 1 : 0}:${stage.cabinetDoorsOpen ? 1 : 0}:${stage.h3ShowcaseStage}`;
     if (lastEmittedStageKeyRef.current === key) return;
     lastEmittedStageKeyRef.current = key;
     onVisualStage(stage);
@@ -1229,11 +1248,17 @@ export function DemoDirector({
       : speed === "2x"
         ? 550
         : 1000
-    : speed === "instant"
-      ? 950
-      : speed === "2x"
-        ? 1150
-        : 2200;
+    : isLast
+      ? speed === "instant"
+        ? 1400
+        : speed === "2x"
+          ? 3600
+          : 6500
+      : speed === "instant"
+        ? 950
+        : speed === "2x"
+          ? 1150
+          : 2200;
 
   useEffect(() => {
     if (!playing || !targetReady) return;
@@ -1272,16 +1297,25 @@ export function DemoDirector({
     if (el) el.scrollTop = el.scrollHeight;
   }, [activeTurn, effectivePhase]);
 
-  // Smoothly scroll chat timeline to the latest reasoning line / tool pill / streamed reply (and on mobile expand)
+  // Smoothly scroll chat timeline to the latest reasoning line / tool pill / streamed reply (and on mobile expand).
+  // On the finale turn (Turn 6) once settled in "done", anchor at the Turn 6 header so the homeowner prompt,
+  // MiniMax-H3 tool badges & reply stay prominently visible instead of being pushed above the fold by the handover card.
   const replyScrollBucket = effectivePhase === "replying" ? Math.floor(effectiveReplyVisibleChars / 28) : 0;
   useEffect(() => {
     const el = timelineRef.current;
     if (!el) return;
     const raf = requestAnimationFrame(() => {
+      if (activeTurn === total && effectivePhase === "done") {
+        const finaleEl = el.querySelector<HTMLElement>(`[data-testid="demo-turn-${total}"]`);
+        if (finaleEl) {
+          el.scrollTo({ top: Math.max(0, finaleEl.offsetTop - 8), behavior: mobileExpanded ? "auto" : "smooth" });
+          return;
+        }
+      }
       el.scrollTo({ top: el.scrollHeight, behavior: mobileExpanded ? "auto" : "smooth" });
     });
     return () => cancelAnimationFrame(raf);
-  }, [activeTurn, effectivePhase, effectiveThinkingVisibleCount, effectiveCompletedTools, replyScrollBucket, mobileExpanded]);
+  }, [activeTurn, total, effectivePhase, effectiveThinkingVisibleCount, effectiveCompletedTools, replyScrollBucket, mobileExpanded]);
 
   // Keyboard shortcuts: ArrowRight / ArrowLeft, Space, Escape to exit
   useEffect(() => {
@@ -1453,7 +1487,7 @@ export function DemoDirector({
         </div>
 
         <div className="demo-mobile-progress" aria-hidden="true">
-          {[0, 1, 2, 3, 4, 5].map((idx) => (
+          {[0, 1, 2, 3, 4, 5, 6].map((idx) => (
             <span
               key={idx}
               className={`demo-mobile-dot${idx === activeTurn ? " active" : idx < activeTurn ? " done" : ""}`}
@@ -1613,7 +1647,7 @@ export function DemoDirector({
           )}
         </div>
 
-        {/* Clickable Bare Shell (0) + 5-Turn Stepper Bar */}
+        {/* Clickable Bare Shell (0) + 6-Turn Stepper Bar */}
         <div className="demo-turn-stepper" role="tablist" aria-label={t("demoStepJump")}>
           <button
             type="button"
@@ -1628,19 +1662,20 @@ export function DemoDirector({
           {DEMO_STEPS.map((s, idx) => {
             const done = activeTurn > s.stepNumber;
             const active = activeTurn === s.stepNumber;
+            const isFinale = s.stepNumber === total;
             return (
               <button
                 key={s.id}
                 type="button"
                 role="tab"
                 aria-selected={active}
-                className={`demo-turn-pill${done ? " done" : ""}${active ? " active" : ""}`}
+                className={`demo-turn-pill${done ? " done" : ""}${active ? " active" : ""}${isFinale ? " is-finale" : ""}`}
                 title={`${s.stepNumber}/${total} · ${s.title[lang]}`}
                 aria-label={`${s.stepNumber}/${total} ${s.title[lang]}`}
                 data-testid={`demo-step-dot-${s.stepNumber}`}
                 onClick={() => handleJump(idx)}
               >
-                {s.turnLabel[lang]}
+                {isFinale ? `🎬 ${s.turnLabel[lang]}` : s.turnLabel[lang]}
               </button>
             );
           })}
@@ -1964,9 +1999,49 @@ export function DemoDirector({
                         {/* Deterministic Audit Strip */}
                         <div className="demo-turn-audit">{auditText}</div>
 
-                        {/* Turn 5 Final Handover Card: Strong Conversion Card + Bilateral Links + Take Over Real AI */}
+                        {/* Turn 5 Inline Factory RFQ Shortcut Strip */}
                         {step.stepNumber === 5 && (
-                          <div className="demo-handover-card" data-testid="demo-turn5-handover-card">
+                          <div className="demo-handover-links" data-testid="demo-turn5-rfq-links" style={{ marginTop: 6 }}>
+                            <a
+                              href={DEMO_BILATERAL_LINKS.factoryPortal}
+                              className="demo-handover-chip primary-chip"
+                              data-testid="demo-turn5-factory-portal"
+                            >
+                              🏭 {labels.factoryPortal}
+                            </a>
+                            {designId && (
+                              <a
+                                href={`/d/${designId}`}
+                                target="_blank"
+                                rel="noreferrer"
+                                className="demo-handover-chip"
+                              >
+                                📐 {labels.sixSheetPack}
+                              </a>
+                            )}
+                          </div>
+                        )}
+
+                        {/* Turn 6 Finale: MiniMax-H3 Render Studio CTA + Strong Conversion Card + Bilateral Links */}
+                        {step.stepNumber === 6 && (
+                          <div className="demo-handover-card" data-testid="demo-turn6-handover-card">
+                            {onOpenRenderStudio && (
+                              <div className="demo-h3-dock-card" data-testid="demo-turn6-h3-card">
+                                <div className="demo-h3-dock-card-meta">
+                                  <strong>🎬 {labels.h3CardTitle}</strong>
+                                  <span>{labels.h3CardSub}</span>
+                                </div>
+                                <button
+                                  type="button"
+                                  className="demo-h3-dock-cta"
+                                  data-testid="demo-dock-open-render-studio"
+                                  onClick={onOpenRenderStudio}
+                                >
+                                  {labels.openRenderStudio}
+                                </button>
+                              </div>
+                            )}
+
                             <div className="demo-complete-cta-card" data-testid="demo-complete-conversion-card">
                               <span className="demo-complete-badge">✦ {completeCopy.badge}</span>
                               <h4 className="demo-complete-headline">{completeCopy.headline}</h4>

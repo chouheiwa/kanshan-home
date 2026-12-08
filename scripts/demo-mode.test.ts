@@ -1,10 +1,13 @@
-// Unit tests for 5-Turn Conversational Build-from-Bare-Shell Demo (?demo=1): npx tsx --test scripts/demo-mode.test.ts
+// Unit tests for 6-Turn Conversational Build-from-Bare-Shell + MiniMax-H3 Showcase Demo (?demo=1): npx tsx --test scripts/demo-mode.test.ts
 import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
 import test from "node:test";
 import {
   DEMO_AGENT_SCENARIOS,
   DEMO_BARE_SHELL_META,
   DEMO_BILATERAL_LINKS,
+  DEMO_H3_SHOWCASE_ASSETS,
   DEMO_HANDOVER_SUGGESTIONS,
   DEMO_INTERACTIVE_AGENT_COMMANDS,
   DEMO_STEPS,
@@ -47,11 +50,12 @@ import { LANGS, type Design } from "../src/lib/home/types";
 const VALID_VIEWPORTS = new Set(["design", "plan", "panorama", "photo"]);
 const VALID_RAILS = new Set(["home", "style", "decor", "cabinets", "lighting", "fengshui", "budget", null]);
 
-test("DEMO_STEPS defines 5 authentic conversational build-from-empty-room turns with complete 4-language copy, tool calls & camera choreography", () => {
-  assert.equal(DEMO_STEPS.length, 5);
+test("DEMO_STEPS defines 6 authentic conversational build-from-empty-room turns (incl. MiniMax-H3 finale) with complete 4-language copy, tool calls & camera choreography", () => {
+  assert.equal(DEMO_STEPS.length, 6);
   assert.equal(DEMO_BILATERAL_LINKS.createHome, "/homes/new");
   assert.equal(DEMO_BILATERAL_LINKS.factoryPortal, "/factory");
   assert.equal(DEMO_HANDOVER_SUGGESTIONS.length, 3);
+  const FORBIDDEN_BRANDS = [/酷家乐/i, /coohom/i, /模拟人生/i, /the sims/i, /三维家/i, /homestyler/i];
 
   const ids = new Set<string>();
   for (let i = 0; i < DEMO_STEPS.length; i++) {
@@ -89,11 +93,17 @@ test("DEMO_STEPS defines 5 authentic conversational build-from-empty-room turns 
         const txt = field[lang];
         assert.ok(typeof txt === "string" && txt.trim().length > 0, `missing ${lang} copy in ${s.id}`);
         assert.ok(!txt.includes("@auto"), `unexpected @auto placeholder in ${s.id}`);
+        for (const rx of FORBIDDEN_BRANDS) {
+          assert.ok(!rx.test(txt), `forbidden third-party brand matched ${rx} in ${s.id} (${lang})`);
+        }
       }
       for (const stepLine of s.thinkingSteps) {
         const lineTxt = stepLine[lang];
         assert.ok(typeof lineTxt === "string" && lineTxt.trim().length > 10, `missing ${lang} thinkingStep in ${s.id}`);
         assert.ok(!lineTxt.includes("@auto"), `unexpected @auto in thinkingSteps of ${s.id}`);
+        for (const rx of FORBIDDEN_BRANDS) {
+          assert.ok(!rx.test(lineTxt), `forbidden third-party brand matched ${rx} in thinkingSteps of ${s.id} (${lang})`);
+        }
       }
       for (const tc of s.toolCalls) {
         assert.ok(tc.code.trim().length > 3);
@@ -133,6 +143,41 @@ test("DEMO_STEPS defines 5 authentic conversational build-from-empty-room turns 
   assert.equal(DEMO_STEPS[4].action.xray, false);
   assert.equal(DEMO_STEPS[4].action.fengshuiOverlay, false);
   assert.equal(DEMO_STEPS[4].action.lightingMood, "warm_home");
+
+  // Turn 6 Finale: Open-Source MiniMax-H3-Image + MiniMax-H3 5.17s Walkthrough Video
+  const turn6 = DEMO_STEPS[5];
+  assert.equal(turn6.id, "turn-6-minimax-h3");
+  assert.equal(turn6.stepNumber, 6);
+  assert.equal(turn6.action.animation, "minimax_h3_showcase");
+  assert.equal(turn6.action.domTarget, "h3-showcase-stage");
+  assert.equal(turn6.action.xray, false);
+  assert.equal(turn6.action.fengshuiOverlay, false);
+  assert.deepEqual(
+    turn6.toolCalls.map((t) => t.code),
+    [
+      'lock_3d_camera("living_room")',
+      'minimax_h3_image("1536×896", steps=6)',
+      'minimax_h3_video("FL2VA-Turbo8", "5.17s·32kHz")',
+    ],
+  );
+  for (const lang of LANGS) {
+    assert.ok(turn6.userPrompt[lang].includes("MiniMax-H3-Image"), `Turn 6 userPrompt (${lang}) mentions MiniMax-H3-Image`);
+    assert.ok(turn6.userPrompt[lang].includes("MiniMax-H3"), `Turn 6 userPrompt (${lang}) mentions MiniMax-H3`);
+    assert.ok(turn6.aiReplyTemplate[lang].includes("MiniMax-H3-Image"), `Turn 6 reply (${lang}) mentions MiniMax-H3-Image`);
+    assert.ok(turn6.aiReplyTemplate[lang].includes("MiniMax-H3"), `Turn 6 reply (${lang}) mentions MiniMax-H3`);
+    assert.ok(turn6.auditNote[lang].includes("MiniMax-H3-Image"), `Turn 6 auditNote (${lang}) mentions MiniMax-H3-Image`);
+  }
+
+  // Bundled Turn 6 showcase media assets exist in public/demos/
+  for (const url of [
+    DEMO_H3_SHOWCASE_ASSETS.input3dUrl,
+    DEMO_H3_SHOWCASE_ASSETS.h3ImageUrl,
+    DEMO_H3_SHOWCASE_ASSETS.h3VideoUrl,
+  ]) {
+    const filePath = path.join(process.cwd(), "public", url.replace(/^\//, ""));
+    assert.ok(fs.existsSync(filePath), `Bundled MiniMax-H3 demo asset must exist: ${filePath}`);
+    assert.ok(fs.statSync(filePath).size > 10_000, `Bundled MiniMax-H3 demo asset must be non-empty: ${filePath}`);
+  }
 });
 
 test("buildConversationalDemoState deterministically transforms Bare Shell (Stage 0) through Turns 1..5 with 0 clipping and real engine metrics", () => {
@@ -200,6 +245,13 @@ test("buildConversationalDemoState deterministically transforms Bare Shell (Stag
   assert.equal(s5.design.lighting?.mood, "warm_home");
   assert.ok(s5.design.placements.length >= s2.design.placements.length);
   assert.equal(s5.design.cabinets?.items.length, s3.design.cabinets?.items.length);
+
+  // Turn 6: MiniMax-H3 Cinema Showcase preserves full finished showroom underneath cleanly
+  const s6 = buildConversationalDemoState(fp, baseDesign, 6);
+  assert.equal(s6.turn, 6);
+  assert.equal(s6.design.lighting?.mood, "warm_home");
+  assert.equal(s6.design.placements.length, s5.design.placements.length);
+  assert.equal(s6.design.cabinets?.items.length, s5.design.cabinets?.items.length);
 
   // Jumping directly to Turn 3 produces exact same deterministic result
   const s3Jump = buildConversationalDemoState(fp, baseDesign, 3);
@@ -302,18 +354,21 @@ test("deterministic demo playback state transitions (Bare Shell -1 -> Turn 1..5)
 
   state = toggleDemoPlay(state);
   assert.equal(state.playing, true);
-  // Advance from Bare Shell (-1) through Turn 1 (0) .. Turn 5 (4)
+  // Advance from Bare Shell (-1) through Turn 1 (0) .. Turn 6 (5)
   for (let expected = 0; expected < DEMO_STEPS.length; expected++) {
     state = nextDemoStep(state);
     assert.equal(state.stepIndex, expected);
     assert.equal(demoTurnFromStepIndex(state.stepIndex), expected + 1);
   }
-  assert.equal(state.stepIndex, 4);
+  assert.equal(state.stepIndex, 5);
   state = nextDemoStep(state);
-  assert.equal(state.stepIndex, 4);
+  assert.equal(state.stepIndex, 5);
   assert.equal(state.playing, false);
 
-  // Pressing play at final Turn 5 restarts smoothly from Bare Shell (-1)
+  // Stepping back from Turn 6 cleanly returns to Turn 5
+  assert.equal(prevDemoStep(state).stepIndex, 4);
+
+  // Pressing play at final Turn 6 restarts smoothly from Bare Shell (-1)
   state = toggleDemoPlay(state);
   assert.equal(state.stepIndex, -1);
   assert.equal(state.playing, true);
@@ -324,9 +379,9 @@ test("deterministic demo playback state transitions (Bare Shell -1 -> Turn 1..5)
   state = resetDemoToBareShell(state);
   assert.deepEqual(state, { active: true, stepIndex: -1, playing: false });
 
-  assert.equal(jumpToDemoStep(state, 99).stepIndex, 4);
+  assert.equal(jumpToDemoStep(state, 99).stepIndex, 5);
   assert.equal(jumpToDemoStep(state, -5).stepIndex, -1);
-  assert.equal(getDemoStep(999).stepNumber, 5);
+  assert.equal(getDemoStep(999).stepNumber, 6);
   assert.equal(getDemoStep(-10).stepNumber, 1);
 
   assert.equal(shouldAutoStartDemo("?demo=1"), true);
@@ -338,7 +393,8 @@ test("deterministic demo playback state transitions (Bare Shell -1 -> Turn 1..5)
   assert.equal(parseDemoStepParam("?demo=1&step=1"), 0);
   assert.equal(parseDemoStepParam("?demo=1&step=3"), 2);
   assert.equal(parseDemoStepParam("?demo=1&step=5"), 4);
-  assert.equal(parseDemoStepParam("?demo=1&step=99"), 4);
+  assert.equal(parseDemoStepParam("?demo=1&step=6"), 5);
+  assert.equal(parseDemoStepParam("?demo=1&step=99"), 5);
 
   assert.equal(appendDemoQuery("/h/h1?plan=d1"), "/h/h1?plan=d1&demo=1");
   assert.equal(appendDemoQuery("/h/h1", 3), "/h/h1?demo=1&step=3");
@@ -442,6 +498,18 @@ test("realistic 4-phase pacing helpers & progressive per-tool 3D sub-stage mutat
   assert.equal(resolveDemoVisualStage(5, "tools", 0).xray, true);
   assert.equal(resolveDemoVisualStage(5, "tools", 1).xray, false);
   assert.equal(resolveDemoVisualStage(5, "done", 2).fengshuiOverlay, false);
+  assert.equal(resolveDemoVisualStage(5, "done", 2).h3ShowcaseStage, "none");
+
+  // Turn 6 MiniMax-H3 Showcase progression & clean exit reset
+  assert.equal(resolveDemoVisualStage(6, "typing", 0).h3ShowcaseStage, "none");
+  assert.equal(resolveDemoVisualStage(6, "thinking", 0).h3ShowcaseStage, "none");
+  assert.equal(resolveDemoVisualStage(6, "tools", 0).h3ShowcaseStage, "none");
+  assert.equal(resolveDemoVisualStage(6, "tools", 1).h3ShowcaseStage, "h3_image");
+  assert.equal(resolveDemoVisualStage(6, "tools", 2).h3ShowcaseStage, "h3_image");
+  assert.equal(resolveDemoVisualStage(6, "tools", 3).h3ShowcaseStage, "h3_video");
+  assert.equal(resolveDemoVisualStage(6, "replying", 3).h3ShowcaseStage, "h3_video");
+  assert.equal(resolveDemoVisualStage(6, "done", 3).h3ShowcaseStage, "h3_video");
+  assert.equal(resolveDemoVisualStage(0, "done", 0).h3ShowcaseStage, "none");
 });
 
 test("advanceDemoTypingTick is strictly monotonic, prefix-consistent, and immune to mid-turn 1x <-> 2x speed toggles", () => {

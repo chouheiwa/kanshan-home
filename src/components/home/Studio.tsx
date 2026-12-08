@@ -148,6 +148,7 @@ import {
   type PlacementSpeed,
 } from "@/lib/home/placementChoreography";
 import { DemoDirector } from "./DemoDirector";
+import { DemoH3ShowcaseStage } from "./DemoH3ShowcaseStage";
 import { DemoSpotlight } from "./DemoSpotlight";
 // Stage 9: Global Multi-Module Undo/Redo, Canvas Direct Manipulation & Custom Asset Upload
 import {
@@ -1738,6 +1739,9 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
   const demoStep = demo.active && demoActiveTurn > 0 ? getDemoStep(demoActiveTurn - 1) : null;
   const demoHighlight = demoStep?.action.highlightTarget ?? null;
   const demoAnim = demoStep?.action.animation ?? null;
+  const demoH3ShowcaseStage =
+    demo.active && demoVisualStage.turn === 6 ? demoVisualStage.h3ShowcaseStage : "none";
+  const demoH3ShowcaseActive = demoH3ShowcaseStage !== "none";
 
   // Clear live draft overlays when active design changes or tool switches away
   const activeDesignId = st?.design.id;
@@ -6996,7 +7000,7 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
   };
 
   return (
-    <div className={`studio wb-shell${demo.active ? " demo-active" : ""}`}>
+    <div className={`studio wb-shell${demo.active ? " demo-active" : ""}${demoH3ShowcaseActive ? " demo-h3-active" : ""}`}>
       {actionDialog}
       {importDialog}
       {/* Stage 9: Custom Showroom Texture Cropper & .glb Upload Modal */}
@@ -8473,7 +8477,20 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
               </div>
             )}
 
-            {/* Demo Mode: 5-Turn AI Conversational Demo Dock */}
+            {/* Demo Mode Turn 6 Cinema Showcase: 3D ⇄ MiniMax-H3-Image Photoreal Still + MiniMax-H3 5.17s Walkthrough Video */}
+            {demo.active && readyPlan && demoH3ShowcaseStage !== "none" && (
+              <DemoH3ShowcaseStage
+                lang={lang}
+                stage={demoH3ShowcaseStage}
+                onOpenRenderStudio={() => {
+                  setRenderInitTab("ai_video");
+                  exitDemo();
+                  switchViewport("photo");
+                }}
+              />
+            )}
+
+            {/* Demo Mode: 6-Turn AI Conversational Demo Dock */}
             {demo.active && readyPlan && (
               <DemoDirector
                 lang={lang}
@@ -8506,6 +8523,11 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
                 onEnterFirstPersonWalk={() => {
                   exitDemo();
                   switchViewport("walk");
+                }}
+                onOpenRenderStudio={() => {
+                  setRenderInitTab("ai_video");
+                  exitDemo();
+                  switchViewport("photo");
                 }}
                 onPrev={handleDemoPrev}
                 onNext={handleDemoNext}

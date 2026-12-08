@@ -130,6 +130,23 @@ const AI_STEPS: readonly {
       ja: "海上輸送・税込 SGD 15,800、現地相場より44%節約！",
     },
   },
+  {
+    num: "06",
+    label: { "zh-Hans": "H3实景", "zh-Hant": "H3實景", en: "H3 Video", ja: "H3動画" },
+    userPrompt: {
+      "zh-Hans": "「用 MiniMax-H3-Image 把客厅渲成电影级实景图，再生成 5 秒实景漫游视频」",
+      "zh-Hant": "「用 MiniMax-H3-Image 把客廳渲成電影級實景圖，再生成 5 秒實景漫遊影片」",
+      en: "\"Render a MiniMax-H3-Image photoreal still & 5s MiniMax-H3 walkthrough video\"",
+      ja: "「MiniMax-H3-Imageで実写パース化し、MiniMax-H3で5秒実景動画を生成して」",
+    },
+    toolCall: 'minimax_h3_video("FL2VA-Turbo8", "5.17s")',
+    aiReply: {
+      "zh-Hans": "100% 锁定 3D 几何直出 1536×896 电影实景图 + 5.17s 立体声漫游视频！",
+      "zh-Hant": "100% 鎖定 3D 幾何直出 1536×896 電影實景圖 + 5.17s 立體聲漫遊影片！",
+      en: "100% 3D-locked 1536×896 photoreal still + 5.17s 32kHz stereo video ready!",
+      ja: "3D幾何100%ロックで1536×896実写＆5.17sステレオ漫遊動画を生成！",
+    },
+  },
 ];
 
 function computeTableFit(lengthCm: number, lang: Lang) {
@@ -353,7 +370,7 @@ export function HeroBentoShowcase({
         </div>
 
         <div className="kh-bento-grid">
-          {/* ── Tile A (span 7): 5 轮对话式 AI 造家 ── */}
+          {/* ── Tile A (span 7): 6 轮对话式 AI 造家 ── */}
           <article
             className="kh-bento-card kh-bento-a kh-reveal-card"
             style={{ transitionDelay: "0ms" }}
@@ -367,22 +384,22 @@ export function HeroBentoShowcase({
                 <span className="kh-bento-kicker">01 · CONVERSATIONAL 3D AGENT</span>
                 <h3>
                   {lang === "en"
-                    ? "5-Turn Conversational AI Home Builder"
+                    ? "6-Turn Conversational AI Home Builder"
                     : lang === "ja"
-                      ? "5ターン対話式 AI 3Dホーム生成"
+                      ? "6ターン対話式 AI 3Dホーム生成"
                       : lang === "zh-Hant"
-                        ? "5 輪對話式 AI 造家"
-                        : "5 轮对话式 AI 造家"}
+                        ? "6 輪對話式 AI 造家"
+                        : "6 轮对话式 AI 造家"}
                 </h3>
               </div>
               <span className="kh-bento-live-pill">
                 <i className="kh-radar-dot cyan" aria-hidden="true" />
-                <span>Turn {aiStep + 1} / 5</span>
+                <span>Turn {aiStep + 1} / {AI_STEPS.length}</span>
               </span>
             </div>
 
             {/* Glowing step progress connector */}
-            <div className="kh-bento-ai-steps" role="tablist" aria-label="AI 5-turn steps">
+            <div className="kh-bento-ai-steps" role="tablist" aria-label="AI 6-turn steps">
               <span
                 className="kh-bento-ai-progress"
                 style={{ width: `${(aiStep / (AI_STEPS.length - 1)) * 100}%` }}
