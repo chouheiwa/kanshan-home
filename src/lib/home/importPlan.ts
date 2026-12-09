@@ -710,6 +710,28 @@ export function isUploadedImportedFloorplan(
 }
 
 /**
+ * Choose shared-wall adjacency gap tolerance when re-evaluating topology quality.
+ * Centerline-snapped CV plans, VLM plans, and CAD plans meet at 0.00m (well within 0.14m),
+ * while legacy persisted raster/CV plans may retain 0.16m..0.38m physical wall thickness gaps
+ * (still strictly below true floating-island gaps >= 0.55m).
+ */
+export function resolveAdjacencyGapTolM(
+  fp?: {
+    format?: string;
+    recognition?: { engine?: string; fromUpload?: boolean; sourceImageAsset?: unknown };
+  } | null,
+): number {
+  const eng = fp?.recognition?.engine;
+  if (eng === "cv_enhanced" || eng === "cv_vlm_hybrid") return 0.42;
+  const fmt = fp?.format?.toLowerCase();
+  const isRaster = fmt === "jpg" || fmt === "jpeg" || fmt === "png" || fmt === "webp";
+  if (eng === "manual" && isRaster && (fp?.recognition?.fromUpload || fp?.recognition?.sourceImageAsset)) {
+    return 0.42;
+  }
+  return 0.14;
+}
+
+/**
  * Remap normalized [0..1] sourceCrop when a plan's metric bounds change (e.g. toggling outdoor zones
  * or editing rooms) so the pixel-aligned original underlay stays locked in world coordinates with zero drift.
  */

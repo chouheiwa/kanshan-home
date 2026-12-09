@@ -26,8 +26,8 @@ const TEST_UPLOADS_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "kanshan-fp-harde
 process.env.KANSHAN_UPLOADS_DIR = TEST_UPLOADS_DIR;
 
 import { AUTH_COOKIE, createAuthSession, registerUser } from "../src/lib/auth";
-import { evaluateFloorplanQuality } from "../src/lib/home/importPlan";
-import { analyzeRasterStructure } from "../src/lib/home/rasterPlan";
+import { evaluateFloorplanQuality, resolveAdjacencyGapTolM } from "../src/lib/home/importPlan";
+import { analyzeRasterStructure, snapAdjacentRoomWallsToCenterline } from "../src/lib/home/rasterPlan";
 import { clearPlanRecognitionCache, readUploadedPlan } from "../src/lib/home/readPlan";
 import {
   fuseCvGeometryWithVlmLabels,
@@ -652,12 +652,178 @@ test("Phase 2: analyzeRasterStructure extracts normalized mainBounds & Manhattan
   assert.equal(fused.recognition?.connectedComponents, 1);
   assert.ok(fused.rooms.some((r) => r.name["zh-Hans"] === "大客厅"), "Must transfer VLM labels onto CV polygons");
 
-  // Also test mergeRoomsAcrossWall with correctionMode=true (used by import review quick-merge)
-  const sharedWall = extractEditableWalls(vlmLabeled).find((w) => w.roomIds.length === 2);
-  assert.ok(sharedWall, "Must find a shared wall between adjacent stitched rooms");
-  const merged = mergeRoomsAcrossWall(vlmLabeled, sharedWall!.id, { correctionMode: true });
-  assert.equal(merged.ok, true, merged.error);
-  assert.equal(merged.floorplan!.rooms.length, vlmLabeled.rooms.length - 1);
+  // Also verify CV-VLM hybrid fused plan itself now has zero-gap shared walls & supports direct room merge!
+  const sharedHybridWall = extractEditableWalls(fused).find((w) => w.roomIds.length === 2);
+  assert.ok(sharedHybridWall, "Centerline-snapped CV-VLM hybrid plan must expose zero-gap shared walls");
+  const mergedHybrid = mergeRoomsAcrossWall(fused, sharedHybridWall!.id, { correctionMode: true });
+  assert.equal(mergedHybrid.ok, true, mergedHybrid.error);
+  assert.equal(mergedHybrid.floorplan!.rooms.length, fused.rooms.length - 1);
+});
+
+test("P1 Regression: CV raster centerline snapping closes 12px-18px physical wall gaps to zero-gap shared walls while still catching >1m floating islands", async () => {
+  clearPlanRecognitionCache();
+
+  // 1. Realistic 4-room raster floorplan: thick 16px exterior walls + 11px (~0.17m) interior partition walls with doorways
+  const REALISTIC_4ROOM_SVG = Buffer.from(`
+    <svg width="860" height="620" xmlns="http://www.w3.org/2000/svg">
+      <rect width="860" height="620" fill="#ffffff"/>
+      <rect x="110" y="90" width="320" height="220" fill="#f5ead8"/>
+      <rect x="430" y="90" width="310" height="220" fill="#e6eef5"/>
+      <rect x="110" y="310" width="320" height="230" fill="#efe2cd"/>
+      <rect x="430" y="310" width="310" height="230" fill="#e9f2e9"/>
+      <path d="M110 90 H740 V540 H110 Z" stroke="#111111" stroke-width="16" stroke-linecap="square" fill="none"/>
+      <path d="M430 90 V165 M430 235 V380 M430 450 V540" stroke="#111111" stroke-width="11" stroke-linecap="square" fill="none"/>
+      <path d="M110 310 H230 M300 310 H555 M625 310 H740" stroke="#111111" stroke-width="11" stroke-linecap="square" fill="none"/>
+    </svg>
+  `);
+  const jpg4 = await sharp(REALISTIC_4ROOM_SVG).jpeg({ quality: 88 }).toBuffer();
+  const cvPlan = await readUploadedPlan(jpg4, "jpg", undefined, undefined, {
+    estimatedWidthMetres: 10,
+    engine: "cv",
+  });
+
+  assert.equal(cvPlan.recognition?.engine, "cv_enhanced");
+  assert.equal(cvPlan.rooms.length, 4);
+
+  // Strict 0.14m tolerance (same as VLM/DXF) MUST pass with 1 connected component & confidence="high"
+  const strictQuality = evaluateFloorplanQuality(cvPlan.rooms, cvPlan.bounds, {
+    adjacencyGapTolM: 0.14,
+    minSharedEdgeM: 0.35,
+  });
+  assert.equal(strictQuality.connectedComponents, 1, `Expected 1 connected component under strict 0.14m tol, got ${strictQuality.connectedComponents}`);
+  assert.equal(strictQuality.confidence, "high", `Expected high confidence, got ${strictQuality.confidence} (${JSON.stringify(strictQuality.issues)})`);
+  assert.equal(strictQuality.isolatedRoomIds.length, 0);
+
+  // P1-2: extractEditableWalls must detect shared interior non-load-bearing walls (roomIds.length === 2, canMerge === true)
+  const walls = extractEditableWalls(cvPlan, { market: "CN" });
+  const sharedWalls = walls.filter((w) => w.roomIds.length === 2);
+  const nonBearingShared = sharedWalls.filter((w) => !w.isLoadBearing && w.canMerge);
+  assert.ok(sharedWalls.length >= 4, `Expected >= 4 shared interior walls on 4-room CV plan, got ${sharedWalls.length}`);
+  assert.ok(nonBearingShared.length >= 2, `Expected >= 2 non-load-bearing mergeable interior walls, got ${nonBearingShared.length}`);
+
+  // P1-1: dragRoomEdgeCoupled shifts shared interior wall cleanly across adjacent rooms with zero overlap & conserved total area
+  const dragWall = nonBearingShared.find((w) => w.moveAxis === "x") ?? sharedWalls.find((w) => w.moveAxis !== null)!;
+  assert.ok(dragWall && dragWall.moveAxis);
+  const totalAreaBefore = cvPlan.rooms.reduce((s, r) => s + r.area, 0);
+  const dragged = dragRoomEdgeCoupled(
+    cvPlan,
+    dragWall.roomIds[0],
+    dragWall.moveAxis!,
+    dragWall.coord,
+    dragWall.coord + 0.35,
+    dragWall.spanMin,
+    dragWall.spanMax,
+  );
+  assert.equal(dragged.ok, true, `Coupled drag on CV shared wall must succeed: ${dragged.error}`);
+  const totalAreaAfter = dragged.floorplan!.rooms.reduce((s, r) => s + r.area, 0);
+  assert.ok(
+    Math.abs(totalAreaAfter - totalAreaBefore) <= 0.3,
+    `Total area must be conserved during coupled drag (${totalAreaBefore} -> ${totalAreaAfter})`,
+  );
+
+  // P1-2: mergeRoomsAcrossWall succeeds in standard mode (no correctionMode needed) on non-load-bearing CV wall
+  const merged = mergeRoomsAcrossWall(cvPlan, nonBearingShared[0].id, { market: "CN" });
+  assert.equal(merged.ok, true, `Standard merge on non-load-bearing CV wall must succeed: ${merged.error}`);
+  assert.equal(merged.floorplan!.rooms.length, 3);
+
+  // P1-3: Persisting a correction save on this CV home MUST keep confidence="high" and connectedComponents=1
+  const ownerCookie = makeOwnerCookie("cv_p1_owner");
+  const createRes = await postHomes(
+    new Request("http://localhost/api/homes", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Cookie: ownerCookie },
+      body: JSON.stringify({
+        name: "CV Centerline Snapped Home",
+        market: "CN",
+        lang: "zh-Hans",
+        floorplanId: null,
+        importedFloorplan: cvPlan,
+      }),
+    }),
+  );
+  assert.equal(createRes.status, 200);
+  const created = await createRes.json();
+  const designId = created.design.id as string;
+  const extWall = extractEditableWalls(created.design.importedFloorplan, { market: "CN" })
+    .filter((w) => w.isExterior && w.moveAxis === "x")
+    .sort((a, b) => b.coord - a.coord)[0];
+  assert.ok(extWall);
+  const movedExt = moveEditableWall(created.design.importedFloorplan, extWall!.id, 0.3, {
+    market: "CN",
+    correctionMode: true,
+  });
+  assert.equal(movedExt.ok, true, movedExt.error);
+  const corrRes = await patchDesign(
+    new Request(`http://localhost/api/designs/${designId}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json", Cookie: ownerCookie },
+      body: JSON.stringify({
+        wallEditFloorplan: toManualImportedFloorplan(movedExt.floorplan!),
+        floorplanCorrectionMode: true,
+      }),
+    }),
+    { params: Promise.resolve({ id: designId }) },
+  );
+  assert.equal(corrRes.status, 200);
+  const corrBody = await corrRes.json();
+  assert.equal(corrBody.design.importedFloorplan.recognition.connectedComponents, 1);
+  assert.equal(corrBody.design.importedFloorplan.recognition.confidence, "high");
+  assert.equal(corrBody.design.importedFloorplan.recognition.isolatedRoomIds, undefined);
+
+  // 2. True floating-island raster image (> 1.1m open void between 2 connected rooms and detached 3rd room) MUST NOT be bridged!
+  const ISLAND_SVG = Buffer.from(`
+    <svg width="900" height="560" xmlns="http://www.w3.org/2000/svg">
+      <rect width="900" height="560" fill="#ffffff"/>
+      <rect x="60" y="90" width="220" height="320" fill="#f5ead8"/>
+      <rect x="280" y="90" width="220" height="320" fill="#e6eef5"/>
+      <rect x="610" y="120" width="210" height="290" fill="#efe2cd"/>
+      <g stroke="#111111" stroke-width="14" stroke-linecap="square" fill="none">
+        <path d="M60 90 H500 V410 H60 Z M280 90 V210 M280 290 V410"/>
+        <path d="M610 120 H820 V410 H610 Z"/>
+        <!-- Thin bottom baseline keeps detached room inside main drawing footprint while leaving 110px (~1.7m) empty void between rooms -->
+        <path d="M500 410 H610"/>
+      </g>
+    </svg>
+  `);
+  const islandJpg = await sharp(ISLAND_SVG).jpeg({ quality: 88 }).toBuffer();
+  const islandPlan = await readUploadedPlan(islandJpg, "jpg", undefined, undefined, {
+    estimatedWidthMetres: 12,
+    engine: "cv",
+  });
+  assert.equal(islandPlan.rooms.length, 3, "Island raster should detect 3 rooms");
+  assert.equal(islandPlan.recognition?.confidence, "low", "True >1m floating island must remain confidence=low");
+  assert.ok(
+    (islandPlan.recognition?.connectedComponents ?? 1) >= 2,
+    `True >1m island must stay disconnected, got connectedComponents=${islandPlan.recognition?.connectedComponents}`,
+  );
+  assert.ok((islandPlan.recognition?.isolatedRoomIds?.length ?? 0) >= 1, "Detached island room must be listed in isolatedRoomIds");
+
+  // 3. Defense-in-depth for legacy persisted CV floorplans with 0.18m gaps: dragRoomEdgeCoupled & resolveAdjacencyGapTolM
+  const legacyGappedFp = {
+    ...cvPlan,
+    rooms: [
+      { ...cvPlan.rooms[0], id: "r1", polygon: [{ x: 0, z: 0 }, { x: 4.0, z: 0 }, { x: 4.0, z: 4.0 }, { x: 0, z: 4.0 }], area: 16 },
+      { ...cvPlan.rooms[1], id: "r2", polygon: [{ x: 4.18, z: 0 }, { x: 8.18, z: 0 }, { x: 8.18, z: 4.0 }, { x: 4.18, z: 4.0 }], area: 16 },
+    ],
+    doors: [],
+    bounds: { minX: 0, maxX: 8.18, minZ: 0, maxZ: 4.0 },
+  };
+  const legacyDragged = dragRoomEdgeCoupled(legacyGappedFp, "r1", "x", 4.0, 4.5, 0, 4.0);
+  assert.equal(legacyDragged.ok, true, `Legacy 0.18m gapped CV drag must succeed without overlap: ${legacyDragged.error}`);
+  assert.equal(resolveAdjacencyGapTolM(legacyGappedFp), 0.42);
+  // Direct unit check on snapAdjacentRoomWallsToCenterline: closes 0.18m gap to 0.000m, leaves 1.2m gap untouched
+  const directSnap = snapAdjacentRoomWallsToCenterline([
+    [{ x: 0, z: 0 }, { x: 4.0, z: 0 }, { x: 4.0, z: 4.0 }, { x: 0, z: 4.0 }],
+    [{ x: 4.18, z: 0 }, { x: 8.18, z: 0 }, { x: 8.18, z: 4.0 }, { x: 4.18, z: 4.0 }],
+    [{ x: 9.4, z: 0 }, { x: 12.0, z: 0 }, { x: 12.0, z: 4.0 }, { x: 9.4, z: 4.0 }],
+  ]);
+  const r0MaxX = Math.max(...directSnap[0].map((p) => p.x));
+  const r1MinX = Math.min(...directSnap[1].map((p) => p.x));
+  const r1MaxX = Math.max(...directSnap[1].map((p) => p.x));
+  const r2MinX = Math.min(...directSnap[2].map((p) => p.x));
+  assert.equal(r0MaxX, 4.09);
+  assert.equal(r1MinX, 4.09, "0.18m wall gap must snap to exact centerline 4.09m");
+  assert.ok(r2MinX - r1MaxX > 1.0, "1.22m floating island gap must NEVER be bridged");
 });
 
 test("Phase 2: Vision gateway auto-degrades when optional parameters (response_format/seed/temperature) are rejected with 400/422", async () => {

@@ -1107,18 +1107,65 @@ export function dragRoomEdgeCoupled(
     }
   }
 
-  const nextRooms: Room[] = fp.rooms.map((room) => {
-    const poly = room.polygon.map((pt) => {
-      const onLine = axis === "x" ? Math.abs(pt.x - origVal) < tol : Math.abs(pt.z - origVal) < tol;
-      const spanVal = axis === "x" ? pt.z : pt.x;
-      if (onLine && spanVal >= coupledMin - tol && spanVal <= coupledMax + tol) {
-        return axis === "x" ? { x: r3(nextVal), z: pt.z } : { x: pt.x, z: r3(nextVal) };
-      }
-      return { ...pt };
+  const shiftSpan = (rooms: Room[], coord: number, target: number, sMin: number, sMax: number): Room[] =>
+    rooms.map((room) => {
+      const poly = room.polygon.map((pt) => {
+        const onLine = axis === "x" ? Math.abs(pt.x - coord) < tol : Math.abs(pt.z - coord) < tol;
+        const spanVal = axis === "x" ? pt.z : pt.x;
+        if (onLine && spanVal >= sMin - tol && spanVal <= sMax + tol) {
+          return axis === "x" ? { x: r3(target), z: pt.z } : { x: pt.x, z: r3(target) };
+        }
+        return { ...pt };
+      });
+      const cleaned = cleanPolygon(poly);
+      return { ...room, polygon: cleaned, area: r1(polygonArea(cleaned)) };
     });
-    const cleaned = cleanPolygon(poly);
-    return { ...room, polygon: cleaned, area: r1(polygonArea(cleaned)) };
-  });
+
+  let nextRooms: Room[] = shiftSpan(fp.rooms, origVal, nextVal, coupledMin, coupledMax);
+
+  // Defense-in-depth for legacy persisted CV floorplans that still retain a thin physical wall gap (0.06m..0.42m):
+  // if shifting the dragged face overlaps a neighbor sitting across a legacy wall gap, shift that opposing wall face too.
+  if (roomsOverlapPairwise(nextRooms)) {
+    const legacyWallLines: Array<{ coord: number; sMin: number; sMax: number }> = [];
+    for (const room of fp.rooms) {
+      if (room.id === roomId) continue;
+      const poly = room.polygon;
+      for (let i = 0; i < poly.length; i++) {
+        const a = poly[i];
+        const b = poly[(i + 1) % poly.length];
+        const aligned =
+          axis === "x"
+            ? Math.abs(a.x - b.x) < tol && Math.abs(b.z - a.z) >= 0.25
+            : Math.abs(a.z - b.z) < tol && Math.abs(b.x - a.x) >= 0.25;
+        if (!aligned) continue;
+        const c = axis === "x" ? (a.x + b.x) / 2 : (a.z + b.z) / 2;
+        const signedGap = c - origVal;
+        const inDragDir = deltaM > 0 ? signedGap > tol && signedGap <= 0.42 : signedGap < -tol && signedGap >= -0.42;
+        if (!inDragDir) continue;
+        const s0 = axis === "x" ? Math.min(a.z, b.z) : Math.min(a.x, b.x);
+        const s1 = axis === "x" ? Math.max(a.z, b.z) : Math.max(a.x, b.x);
+        const ov = Math.min(coupledMax, s1) - Math.max(coupledMin, s0);
+        if (ov >= 0.25) {
+          const existing = legacyWallLines.find((l) => Math.abs(l.coord - c) < tol);
+          if (existing) {
+            existing.sMin = Math.min(existing.sMin, s0);
+            existing.sMax = Math.max(existing.sMax, s1);
+          } else {
+            legacyWallLines.push({ coord: c, sMin: s0, sMax: s1 });
+          }
+        }
+      }
+    }
+    if (legacyWallLines.length > 0) {
+      let coupledLegacy = nextRooms;
+      for (const line of legacyWallLines) {
+        coupledLegacy = shiftSpan(coupledLegacy, line.coord, r3(line.coord + deltaM), line.sMin, line.sMax);
+      }
+      if (!roomsOverlapPairwise(coupledLegacy)) {
+        nextRooms = coupledLegacy;
+      }
+    }
+  }
 
   // Verify the moved room and all coupled rooms stay valid & non-overlapping
   if (!nextRooms.some((r) => r.id === roomId)) {

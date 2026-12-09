@@ -5,7 +5,12 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { tr } from "@/lib/home/electric/labels";
 import { roomInterior } from "@/lib/home/geometry";
-import { evaluateFloorplanQuality, remapSourceCropForBounds, ROOM_KINDS } from "@/lib/home/importPlan";
+import {
+  evaluateFloorplanQuality,
+  remapSourceCropForBounds,
+  resolveAdjacencyGapTolM,
+  ROOM_KINDS,
+} from "@/lib/home/importPlan";
 import { STRUCTURAL_LEGEND_COPY } from "@/lib/home/structuralGuard";
 import {
   addCorrectionRoom,
@@ -21,7 +26,7 @@ import {
   splitRoomWithWall,
   type EditableWall,
 } from "@/lib/home/wallEdit";
-import type { Floorplan, Lang, Pt, RoomKind, WallClue } from "@/lib/home/types";
+import type { Floorplan, ImportedFloorplan, Lang, Pt, RoomKind, WallClue } from "@/lib/home/types";
 
 const COPY = {
   title: tr("Free Wall Resize & Room Merge/Split", "自由拖墙改尺寸 & 拆改打通编辑器", "自由拖牆改尺寸 & 拆改打通編輯器", "自由間取り壁移動・統合・分割エディタ"),
@@ -87,8 +92,14 @@ const SPLIT_ROOM_KIND_OPTIONS: Array<{ kind: RoomKind; label: ReturnType<typeof 
   { kind: "other", label: tr("Storage / Utility", "储物/多功能间", "儲物/多功能間", "収納・多目的室") },
 ];
 
+type EditableFloorplanInput = Floorplan & {
+  wallClues?: WallClue[];
+  format?: ImportedFloorplan["format"];
+  recognition?: ImportedFloorplan["recognition"];
+};
+
 type Props = {
-  fp: Floorplan & { wallClues?: WallClue[] };
+  fp: EditableFloorplanInput;
   lang: Lang;
   ceilingH?: number;
   market?: string;
@@ -117,8 +128,8 @@ export function WallEditCanvas({
   onApply,
   onClose,
 }: Props) {
-  const [draftFp, setDraftFp] = useState<Floorplan & { wallClues?: WallClue[] }>(fp);
-  const [history, setHistory] = useState<Array<Floorplan & { wallClues?: WallClue[] }>>([]);
+  const [draftFp, setDraftFp] = useState<EditableFloorplanInput>(fp);
+  const [history, setHistory] = useState<EditableFloorplanInput[]>([]);
   const [selectedWallId, setSelectedWallId] = useState<string | null>(null);
   const [editingDim, setEditingDim] = useState<{ roomId: string; axis: "x" | "z"; valueMm: string } | null>(null);
   const [splitRoomId, setSplitRoomId] = useState<string>(
@@ -142,7 +153,7 @@ export function WallEditCanvas({
     wall: EditableWall;
     startClientX: number;
     startClientY: number;
-    baseFp: Floorplan & { wallClues?: WallClue[] };
+    baseFp: EditableFloorplanInput;
     lastDeltaM: number;
   } | null>(null);
   const [dragLabel, setDragLabel] = useState<string | null>(null);
@@ -166,8 +177,12 @@ export function WallEditCanvas({
   const dims = useMemo(() => getRoomDimensions(draftFp), [draftFp]);
   const impact = useMemo(() => computeWallEditImpact(fp, draftFp, ceilingH), [fp, draftFp, ceilingH]);
   const draftQuality = useMemo(
-    () => evaluateFloorplanQuality(draftFp.rooms, draftFp.bounds, { adjacencyGapTolM: 0.14, minSharedEdgeM: 0.3 }),
-    [draftFp.rooms, draftFp.bounds],
+    () =>
+      evaluateFloorplanQuality(draftFp.rooms, draftFp.bounds, {
+        adjacencyGapTolM: resolveAdjacencyGapTolM(draftFp),
+        minSharedEdgeM: 0.3,
+      }),
+    [draftFp],
   );
   const underlayRect = useMemo(() => {
     if (!underlayImageUrl || !showUnderlay) return null;
@@ -187,7 +202,12 @@ export function WallEditCanvas({
 
   const commitDraft = (next: Floorplan, msg: string) => {
     setHistory((prev) => [...prev.slice(-14), draftFp]);
-    setDraftFp({ ...next, wallClues: next.wallClues ?? draftFp.wallClues });
+    setDraftFp({
+      ...next,
+      wallClues: next.wallClues ?? draftFp.wallClues,
+      format: draftFp.format,
+      recognition: draftFp.recognition,
+    });
     setFeedback({ text: msg, tone: "ok" });
   };
 
@@ -402,7 +422,12 @@ export function WallEditCanvas({
     });
     if (res.ok && res.floorplan) {
       drag.lastDeltaM = snappedM;
-      setDraftFp({ ...res.floorplan, wallClues: res.floorplan.wallClues ?? drag.baseFp.wallClues });
+      setDraftFp({
+        ...res.floorplan,
+        wallClues: res.floorplan.wallClues ?? drag.baseFp.wallClues,
+        format: drag.baseFp.format,
+        recognition: drag.baseFp.recognition,
+      });
       const deltaMm = Math.round(snappedM * 1000);
       const sign = deltaMm > 0 ? "+" : "";
       setDragLabel(`${drag.wall.label[lang]} ${sign}${deltaMm} mm`);
@@ -1087,7 +1112,12 @@ export function WallEditCanvas({
                     const res = renameCorrectionRoom(draftFp, room.id, e.target.value);
                     if (res.ok && res.floorplan) {
                       setHistory((prev) => (prev.length ? prev : [draftFp]));
-                      setDraftFp({ ...res.floorplan, wallClues: draftFp.wallClues });
+                      setDraftFp({
+                        ...res.floorplan,
+                        wallClues: draftFp.wallClues,
+                        format: draftFp.format,
+                        recognition: draftFp.recognition,
+                      });
                     }
                   }}
                 />

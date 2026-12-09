@@ -2,8 +2,17 @@
 // Handles colored developer/Beike plans with furniture & watermarks, CAD double-line hollow walls,
 // low-contrast phone photos, and wide/corner doorway openings without leaking flood-fill.
 
-import { buildRoomLabelName, distanceToEdge, evaluateFloorplanQuality, polygonArea, validateImportedPlan } from "./importPlan";
-import type { ExcludedOutdoorZone, ImportedFloorplan, Pt, RoomKind, WallClue } from "./types";
+import {
+  buildRoomLabelName,
+  distanceToEdge,
+  evaluateFloorplanQuality,
+  polygonArea,
+  remapSourceCropForBounds,
+  validateImportedPlan,
+} from "./importPlan";
+import { pointInPolygon } from "./layout";
+import { boundsOf, splitTJunctions } from "./presets";
+import type { ExcludedOutdoorZone, ImportedFloorplan, Pt, Room, RoomKind, WallClue } from "./types";
 
 export type RasterStructureAnalysis = {
   /** Normalized [0..1] bounding box of the detected main architectural wall backbone */
@@ -1163,6 +1172,386 @@ export function analyzeRasterStructure({ pixels, width, height, rgb }: Raster): 
   };
 }
 
+const r3 = (v: number) => Math.round(v * 1000) / 1000;
+
+function cleanOrthoPolygon(poly: Pt[]): Pt[] {
+  let pts = poly.map((p) => ({ x: r3(p.x), z: r3(p.z) }));
+  for (let pass = 0; pass < 3 && pts.length >= 3; pass++) {
+    const dedup: Pt[] = [];
+    for (const p of pts) {
+      const prev = dedup[dedup.length - 1];
+      if (!prev || Math.hypot(p.x - prev.x, p.z - prev.z) >= 0.008) {
+        dedup.push(p);
+      }
+    }
+    while (dedup.length >= 2 && Math.hypot(dedup[0].x - dedup[dedup.length - 1].x, dedup[0].z - dedup[dedup.length - 1].z) < 0.008) {
+      dedup.pop();
+    }
+    if (dedup.length < 3) return dedup;
+    const pruned: Pt[] = [];
+    for (let i = 0; i < dedup.length; i++) {
+      const prev = dedup[(i + dedup.length - 1) % dedup.length];
+      const cur = dedup[i];
+      const next = dedup[(i + 1) % dedup.length];
+      const dx1 = cur.x - prev.x;
+      const dz1 = cur.z - prev.z;
+      const dx2 = next.x - cur.x;
+      const dz2 = next.z - cur.z;
+      const len1 = Math.hypot(dx1, dz1);
+      const len2 = Math.hypot(dx2, dz2);
+      if (len1 < 0.008 || len2 < 0.008) continue;
+      const cross = Math.abs(dx1 * dz2 - dz1 * dx2);
+      const span = Math.hypot(next.x - prev.x, next.z - prev.z);
+      if (cross <= 0.002 * Math.max(0.5, span)) continue;
+      pruned.push(cur);
+    }
+    if (pruned.length === pts.length) break;
+    pts = pruned;
+  }
+  return pts;
+}
+
+function isValidSnappedPolygon(poly: Pt[]): boolean {
+  if (poly.length < 3 || polygonArea(poly) < 0.45) return false;
+  for (let i = 0; i < poly.length; i++) {
+    const a = poly[i];
+    const b = poly[(i + 1) % poly.length];
+    if (Math.hypot(b.x - a.x, b.z - a.z) < 0.006) return false;
+  }
+  return !hasSelfIntersection(poly);
+}
+
+function polygonsOverlapStrict(polys: Pt[][]): boolean {
+  const inside = (p: Pt, poly: Pt[]) =>
+    pointInPolygon(p, poly) &&
+    poly.every((q, k) => distanceToEdge(p, q, poly[(k + 1) % poly.length]) > 0.025);
+  const samples = (poly: Pt[]) => {
+    const pts = poly.flatMap((p, k) => {
+      const q = poly[(k + 1) % poly.length];
+      return [p, { x: (p.x + q.x) / 2, z: (p.z + q.z) / 2 }];
+    });
+    const cx = poly.reduce((s, p) => s + p.x, 0) / poly.length;
+    const cz = poly.reduce((s, p) => s + p.z, 0) / poly.length;
+    pts.push({ x: cx, z: cz });
+    return pts;
+  };
+  for (let i = 0; i < polys.length; i++) {
+    const a = polys[i];
+    const sA = samples(a);
+    for (let j = i + 1; j < polys.length; j++) {
+      const b = polys[j];
+      if (sA.some((p) => inside(p, b)) || samples(b).some((p) => inside(p, a))) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+/**
+ * Snap opposing parallel interior room walls separated by physical wall thickness (0.002m < gap <= 0.45m)
+ * onto their shared wall centerline so CV-traced rooms achieve the same zero-gap shared-wall topology as
+ * VLM & DXF floorplans. Gaps > 0.45m (true floating island rooms) are NEVER bridged.
+ */
+export function snapAdjacentRoomWallsToCenterline(
+  polygons: Pt[][],
+  opts?: { maxGapM?: number; minOverlapM?: number },
+): Pt[][] {
+  if (polygons.length < 2) return polygons.map((poly) => poly.map((p) => ({ ...p })));
+  const maxGapM = opts?.maxGapM ?? 0.45;
+  const minOverlapM = opts?.minOverlapM ?? 0.35;
+
+  type AxisEdge = {
+    rIdx: number;
+    eIdx: number;
+    coord: number;
+    sMin: number;
+    sMax: number;
+    len: number;
+    outward: 1 | -1;
+  };
+  type FacingPair = {
+    e1: AxisEdge;
+    e2: AxisEdge;
+    mid: number;
+    gap: number;
+    oMin: number;
+    oMax: number;
+    overlap: number;
+  };
+
+  let working = polygons.map((poly) => poly.map((p) => ({ x: r3(p.x), z: r3(p.z) })));
+
+  for (const axis of ["x", "z"] as const) {
+    const edges: AxisEdge[] = [];
+    for (let rIdx = 0; rIdx < working.length; rIdx++) {
+      const poly = working[rIdx];
+      for (let eIdx = 0; eIdx < poly.length; eIdx++) {
+        const a = poly[eIdx];
+        const b = poly[(eIdx + 1) % poly.length];
+        const isAligned =
+          axis === "x"
+            ? Math.abs(b.x - a.x) <= 0.045 && Math.abs(b.z - a.z) >= 0.2
+            : Math.abs(b.z - a.z) <= 0.045 && Math.abs(b.x - a.x) >= 0.2;
+        if (!isAligned) continue;
+        const coord = axis === "x" ? (a.x + b.x) / 2 : (a.z + b.z) / 2;
+        const sMin = axis === "x" ? Math.min(a.z, b.z) : Math.min(a.x, b.x);
+        const sMax = axis === "x" ? Math.max(a.z, b.z) : Math.max(a.x, b.x);
+        const len = sMax - sMin;
+        const midS = (sMin + sMax) / 2;
+        const probeNeg = axis === "x" ? { x: coord - 0.03, z: midS } : { x: midS, z: coord - 0.03 };
+        const probePos = axis === "x" ? { x: coord + 0.03, z: midS } : { x: midS, z: coord + 0.03 };
+        const inNeg = pointInPolygon(probeNeg, poly);
+        const inPos = pointInPolygon(probePos, poly);
+        if (inNeg === inPos) continue;
+        edges.push({
+          rIdx,
+          eIdx,
+          coord,
+          sMin,
+          sMax,
+          len,
+          outward: inNeg ? 1 : -1,
+        });
+      }
+    }
+
+    const rawPairs: FacingPair[] = [];
+    for (const e1 of edges) {
+      if (e1.outward !== 1) continue;
+      for (const e2 of edges) {
+        if (e2.outward !== -1 || e2.rIdx === e1.rIdx) continue;
+        const gap = e2.coord - e1.coord;
+        if (gap <= 0.002 || gap > maxGapM) continue;
+        const oMin = Math.max(e1.sMin, e2.sMin);
+        const oMax = Math.min(e1.sMax, e2.sMax);
+        const overlap = oMax - oMin;
+        const reqOverlap = Math.max(0.2, Math.min(minOverlapM, Math.min(e1.len, e2.len) * 0.5));
+        if (overlap < reqOverlap) continue;
+        const mid = (e1.coord + e2.coord) / 2;
+        // Ensure no third room occupies the gap between e1 and e2
+        let blocked = false;
+        for (const t of [0.25, 0.5, 0.75]) {
+          const s = oMin + overlap * t;
+          const pt = axis === "x" ? { x: mid, z: s } : { x: s, z: mid };
+          for (let k = 0; k < working.length; k++) {
+            if (k === e1.rIdx || k === e2.rIdx) continue;
+            if (pointInPolygon(pt, working[k])) {
+              blocked = true;
+              break;
+            }
+          }
+          if (blocked) break;
+        }
+        if (blocked) continue;
+        rawPairs.push({ e1, e2, mid, gap, oMin, oMax, overlap });
+      }
+    }
+
+    if (!rawPairs.length) continue;
+
+    // Discard shadowed farther pairs when a closer opposing neighbor already covers >= 50% of the span
+    const pairs = rawPairs.filter((p) => {
+      for (const other of rawPairs) {
+        if (other === p) continue;
+        const sameFace =
+          (other.e1.rIdx === p.e1.rIdx && other.e1.eIdx === p.e1.eIdx) ||
+          (other.e2.rIdx === p.e2.rIdx && other.e2.eIdx === p.e2.eIdx);
+        if (!sameFace || other.gap + 0.05 >= p.gap) continue;
+        const cov = Math.min(p.oMax, other.oMax) - Math.max(p.oMin, other.oMin);
+        if (cov >= p.overlap * 0.5) return false;
+      }
+      return true;
+    });
+
+    // Cluster collinearly aligned facing pairs into unified wall planes (gives crisp 4-way T/cross junctions)
+    const visited = new Uint8Array(pairs.length);
+    const clusters: Array<{ pairs: FacingPair[]; target: number; totalOverlap: number }> = [];
+    for (let i = 0; i < pairs.length; i++) {
+      if (visited[i]) continue;
+      visited[i] = 1;
+      const queue = [i];
+      const members: FacingPair[] = [];
+      let minMid = pairs[i].mid;
+      let maxMid = pairs[i].mid;
+      for (let head = 0; head < queue.length; head++) {
+        const cur = pairs[queue[head]];
+        members.push(cur);
+        for (let j = 0; j < pairs.length; j++) {
+          if (visited[j]) continue;
+          const cand = pairs[j];
+          const nextMin = Math.min(minMid, cand.mid);
+          const nextMax = Math.max(maxMid, cand.mid);
+          if (Math.abs(cur.mid - cand.mid) > 0.12 || nextMax - nextMin > 0.18) continue;
+          const spanTouch = Math.max(cur.oMin, cand.oMin) <= Math.min(cur.oMax, cand.oMax) + maxGapM + 0.12;
+          if (!spanTouch) continue;
+          visited[j] = 1;
+          minMid = nextMin;
+          maxMid = nextMax;
+          queue.push(j);
+        }
+      }
+      const totalOverlap = members.reduce((s, m) => s + m.overlap, 0);
+      const target = r3(members.reduce((s, m) => s + m.mid * m.overlap, 0) / Math.max(1e-6, totalOverlap));
+      clusters.push({ pairs: members, target, totalOverlap });
+    }
+
+    clusters.sort((a, b) => b.totalOverlap - a.totalOverlap);
+
+    // Apply each wall-plane cluster monotonically with strict per-cluster validity & non-overlap guard
+    for (const cluster of clusters) {
+      const touched = new Map<number, Array<{ eIdx: number; origCoord: number }>>();
+      const addTouch = (e: AxisEdge) => {
+        const list = touched.get(e.rIdx) ?? [];
+        if (!list.some((x) => x.eIdx === e.eIdx)) {
+          list.push({ eIdx: e.eIdx, origCoord: e.coord });
+          touched.set(e.rIdx, list);
+        }
+      };
+      for (const p of cluster.pairs) {
+        addTouch(p.e1);
+        addTouch(p.e2);
+      }
+
+      const cand = working.map((poly) => poly.map((pt) => ({ ...pt })));
+      let valid = true;
+
+      for (const [rIdx, edgeRefs] of touched.entries()) {
+        const poly = cand[rIdx];
+        const n = poly.length;
+        const vertexMask = new Uint8Array(n);
+        for (const { eIdx, origCoord } of edgeRefs) {
+          const i1 = eIdx;
+          const i2 = (eIdx + 1) % n;
+          vertexMask[i1] = 1;
+          vertexMask[i2] = 1;
+          // Propagate across any contiguous collinear vertices along the same wall face so edges never tilt
+          let prev = (i1 + n - 1) % n;
+          let steps = 0;
+          while (steps < n && !vertexMask[prev]) {
+            const v = axis === "x" ? poly[prev].x : poly[prev].z;
+            if (Math.abs(v - origCoord) <= 0.03) {
+              vertexMask[prev] = 1;
+              prev = (prev + n - 1) % n;
+              steps++;
+            } else {
+              break;
+            }
+          }
+          let next = (i2 + 1) % n;
+          steps = 0;
+          while (steps < n && !vertexMask[next]) {
+            const v = axis === "x" ? poly[next].x : poly[next].z;
+            if (Math.abs(v - origCoord) <= 0.03) {
+              vertexMask[next] = 1;
+              next = (next + 1) % n;
+              steps++;
+            } else {
+              break;
+            }
+          }
+        }
+
+        for (let k = 0; k < n; k++) {
+          if (!vertexMask[k]) continue;
+          if (axis === "x") poly[k].x = cluster.target;
+          else poly[k].z = cluster.target;
+        }
+        const cleaned = cleanOrthoPolygon(poly);
+        if (!isValidSnappedPolygon(cleaned)) {
+          valid = false;
+          break;
+        }
+        cand[rIdx] = cleaned;
+      }
+
+      if (valid && !polygonsOverlapStrict(cand)) {
+        working = cand;
+      }
+    }
+  }
+
+  // Insert explicit T-junction vertices where snapped walls meet perpendicular shared walls
+  const dummyRooms: Room[] = working.map((polygon, i) => ({
+    id: `snap-${i}`,
+    kind: "other",
+    name: { en: "", "zh-Hans": "", "zh-Hant": "", ja: "" },
+    polygon,
+    area: polygonArea(polygon),
+  }));
+  const withT = splitTJunctions(dummyRooms).map((r) => r.polygon);
+  if (withT.every(isValidSnappedPolygon) && !polygonsOverlapStrict(withT)) {
+    return withT;
+  }
+  return working;
+}
+
+function snapRasterWallCluesToRooms(wallClues: WallClue[], polygons: Pt[][]): WallClue[] {
+  if (!wallClues.length || !polygons.length) return wallClues;
+  const edges: Array<{ a: Pt; b: Pt; ux: number; uz: number; len: number }> = [];
+  for (const poly of polygons) {
+    for (let i = 0; i < poly.length; i++) {
+      const a = poly[i];
+      const b = poly[(i + 1) % poly.length];
+      const dx = b.x - a.x;
+      const dz = b.z - a.z;
+      const len = Math.hypot(dx, dz);
+      if (len < 0.25) continue;
+      edges.push({ a, b, ux: dx / len, uz: dz / len, len });
+    }
+  }
+
+  const out: WallClue[] = [];
+  for (const clue of wallClues) {
+    const dx = clue.b.x - clue.a.x;
+    const dz = clue.b.z - clue.a.z;
+    const len = Math.hypot(dx, dz);
+    if (len < 0.25) continue;
+    const ux = dx / len;
+    const uz = dz / len;
+    const mid = { x: (clue.a.x + clue.b.x) / 2, z: (clue.a.z + clue.b.z) / 2 };
+
+    let best: (typeof edges)[number] | null = null;
+    let bestDist = 0.35;
+    for (const edge of edges) {
+      const cos = Math.abs(ux * edge.ux + uz * edge.uz);
+      if (cos < 0.88) continue;
+      const d = distanceToEdge(mid, edge.a, edge.b);
+      if (d < bestDist) {
+        bestDist = d;
+        best = edge;
+      }
+    }
+
+    let snapA = clue.a;
+    let snapB = clue.b;
+    if (best) {
+      const ta = Math.max(0, Math.min(best.len, (clue.a.x - best.a.x) * best.ux + (clue.a.z - best.a.z) * best.uz));
+      const tb = Math.max(0, Math.min(best.len, (clue.b.x - best.a.x) * best.ux + (clue.b.z - best.a.z) * best.uz));
+      const lo = Math.min(ta, tb);
+      const hi = Math.max(ta, tb);
+      if (hi - lo >= 0.25) {
+        snapA = { x: r3(best.a.x + best.ux * lo), z: r3(best.a.z + best.uz * lo) };
+        snapB = { x: r3(best.a.x + best.ux * hi), z: r3(best.a.z + best.uz * hi) };
+      } else {
+        snapA = { x: r3(best.a.x), z: r3(best.a.z) };
+        snapB = { x: r3(best.b.x), z: r3(best.b.z) };
+      }
+    }
+
+    const dup = out.some(
+      (c) =>
+        c.reason === clue.reason &&
+        ((Math.hypot(c.a.x - snapA.x, c.a.z - snapA.z) < 0.2 &&
+          Math.hypot(c.b.x - snapB.x, c.b.z - snapB.z) < 0.2) ||
+          (Math.hypot(c.a.x - snapB.x, c.a.z - snapB.z) < 0.2 &&
+            Math.hypot(c.b.x - snapA.x, c.b.z - snapA.z) < 0.2)),
+    );
+    if (!dup) out.push({ a: snapA, b: snapB, reason: clue.reason });
+  }
+  return out;
+}
+
 export function planFromRaster(
   { pixels, width, height, rgb }: Raster,
   widthMetres: number,
@@ -1315,10 +1704,24 @@ export function planFromRaster(
     h: Math.max(1, keptPxMaxY - keptPxMinY) / Math.max(1, height),
   };
 
-  const keptMetric = keptItems.map((it) => {
+  const keptMetricRaw = keptItems.map((it) => {
     const polygon = it.pxPoly.map(alignedConvert);
     return { ...it, polygon, area: polygonArea(polygon) };
   });
+  // Snap adjacent parallel interior walls across physical wall thickness (<= 0.45m) onto their shared centerline
+  // so CV floorplans share exact zero-gap topology with VLM & DXF plans without bridging real island voids (> 0.45m).
+  const preSnapBounds = boundsOf(keptMetricRaw.map((r) => ({ polygon: r.polygon }) as Room));
+  const snappedPolys = snapAdjacentRoomWallsToCenterline(
+    keptMetricRaw.map((r) => r.polygon),
+    { maxGapM: 0.45, minOverlapM: 0.35 },
+  );
+  const keptMetric = keptMetricRaw.map((it, idx) => {
+    const polygon = snappedPolys[idx] ?? it.polygon;
+    return { ...it, polygon, area: polygonArea(polygon) };
+  });
+  const postSnapBounds = boundsOf(keptMetric.map((r) => ({ polygon: r.polygon }) as Room));
+  const finalSourceCrop =
+    remapSourceCropForBounds(preSnapBounds, alignedSourceCrop, postSnapBounds) ?? alignedSourceCrop;
   const excludedMetric = excludedItems.map((it) => {
     const polygon = it.pxPoly.map(alignedConvert);
     return { ...it, polygon, area: polygonArea(polygon) };
@@ -1387,6 +1790,11 @@ export function planFromRaster(
       }
     });
   }
+
+  const snappedWallClues = snapRasterWallCluesToRooms(
+    wallClues,
+    keptMetric.map((r) => r.polygon),
+  );
 
   // Project door candidates cleanly onto nearest active room edge, excluding strictly outdoor-perimeter doors
   const keptEdges: Array<{ a: Pt; b: Pt }> = [];
@@ -1470,19 +1878,20 @@ export function planFromRaster(
       polygon: r.polygon,
     })),
     doors: snappedDoors,
-    wallClues,
+    wallClues: snappedWallClues,
     recognition: {
       engine: "cv_enhanced",
       confidence: !usedRelaxed && keptMetric.length >= 2 ? "high" : keptMetric.length >= 2 ? "medium" : "low",
-      sourceCrop: alignedSourceCrop,
+      sourceCrop: finalSourceCrop,
       ...(excludedOutdoor.length > 0 ? { excludedOutdoor } : {}),
       ...(excludedOutdoorDoors.length > 0 ? { excludedOutdoorDoors } : {}),
     },
   });
 
-  // Pixel-traced rooms are separated by physical wall thickness (~0.15m..0.38m), so allow 0.45m adjacency tolerance
+  // After centerline snapping, adjacent CV rooms touch at 0.00m (<= 0.14m); keep 0.42m fallback only for rare oblique walls
+  // while strictly rejecting real floating islands (>= 0.55m).
   const quality = evaluateFloorplanQuality(prelimPlan.rooms, prelimPlan.bounds, {
-    adjacencyGapTolM: 0.45,
+    adjacencyGapTolM: 0.42,
     minSharedEdgeM: 0.35,
     usedRelaxedCv: usedRelaxed,
   });

@@ -29,6 +29,7 @@ import {
   isUploadedImportedFloorplan,
   object,
   remapSourceCropForBounds,
+  resolveAdjacencyGapTolM,
   validateImportedPlan,
 } from "@/lib/home/importPlan";
 import { saveFloorplanSourceImage } from "@/lib/home/floorplanImageFs";
@@ -141,7 +142,10 @@ export async function PATCH(req: Request, ctx: { params: Promise<{ id: string }>
             ? remapSourceCropForBounds(prevFp.bounds, prevRec.sourceCrop, validated.bounds)
             : prevRec?.sourceCrop;
         const quality = evaluateFloorplanQuality(validated.rooms, validated.bounds, {
-          adjacencyGapTolM: 0.14,
+          adjacencyGapTolM: resolveAdjacencyGapTolM({
+            format: validated.format,
+            recognition: prevRec ?? (wasUploadedPlan ? { engine: "manual", fromUpload: true } : undefined),
+          }),
           minSharedEdgeM: 0.3,
         });
         validated.recognition = {
