@@ -136,7 +136,7 @@ test("Item #155 E2E: /homes/new single-floor JPG upload, Studio replace JPG + on
   const autoRecPromise = page.waitForResponse(
     (r) => r.url().includes("/api/floorplan/import") && r.request().method() === "POST",
   );
-  await dialog.getByRole("button", { name: /自动识别整页|Auto-recognize page/ }).click();
+  await dialog.getByRole("button", { name: /自动识别整页|auto-recognize page/i }).click();
   const autoRecRes = await autoRecPromise;
   expect(autoRecRes.status()).toBe(200);
   await expect(dialog.locator(".plan-room-list label")).toHaveCount(2);
