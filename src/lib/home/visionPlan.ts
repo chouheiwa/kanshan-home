@@ -96,9 +96,9 @@ export type StitchVisionOptions = {
 const unsupportedModels = new Map<string, number>();
 const UNSUPPORTED_TTL_MS = 10 * 60 * 1000;
 
-export const DEFAULT_FLOORPLAN_VISION_MAX_TOKENS = 16_384;
-export const MAX_FLOORPLAN_VISION_MAX_TOKENS = 32_768;
-export const DEFAULT_FLOORPLAN_VISION_TIMEOUT_MS = 95_000;
+export const DEFAULT_FLOORPLAN_VISION_MAX_TOKENS = 24_576;
+export const MAX_FLOORPLAN_VISION_MAX_TOKENS = 65_536;
+export const DEFAULT_FLOORPLAN_VISION_TIMEOUT_MS = 150_000;
 
 export function resolveFloorplanVisionMaxTokens(): number {
   const raw = process.env.FLOORPLAN_VISION_MAX_TOKENS?.trim();
@@ -110,17 +110,17 @@ export function resolveFloorplanVisionMaxTokens(): number {
 
 export function resolveFloorplanVisionReasoningEffort(): "low" | "medium" | "high" | null {
   const raw = process.env.FLOORPLAN_VISION_REASONING_EFFORT;
-  if (raw === undefined) return "low";
+  if (raw === undefined) return "medium";
   const norm = raw.trim().toLowerCase();
   if (norm === "" || norm === "none" || norm === "off" || norm === "disabled") return null;
   if (norm === "low" || norm === "medium" || norm === "high") return norm;
-  return "low";
+  return "medium";
 }
 
 function resolveFloorplanVisionTimeoutMs(explicitMs?: number): number {
   const raw = explicitMs ?? (Number(process.env.FLOORPLAN_VISION_TIMEOUT_MS) || DEFAULT_FLOORPLAN_VISION_TIMEOUT_MS);
   if (!Number.isFinite(raw)) return DEFAULT_FLOORPLAN_VISION_TIMEOUT_MS;
-  return Math.max(5_000, Math.min(115_000, Math.round(raw)));
+  return Math.max(5_000, Math.min(175_000, Math.round(raw)));
 }
 
 function logVisionEvent(data: Record<string, unknown>): void {
@@ -1312,20 +1312,21 @@ export async function prepareImageForVision(
     }
   }
 
-  // Gently upscale low-res brochure drawings (e.g. 533x399 -> ~1066x798..1280px) so small room labels & mm dimensions stay crisp for VLM OCR
+  // Keep VLM input at high resolution (1536..1600px) and gently upscale low-res brochure drawings
+  // (e.g. 533x399 -> ~1419x1536px) so small room labels & mm dimensions stay sharp for OCR accuracy.
   const maxCropDim = Math.max(croppedW, croppedH);
   let pipeline = working;
-  if (maxCropDim > 1536) {
-    pipeline = pipeline.resize(1536, 1536, { fit: "inside", withoutEnlargement: true });
-  } else if (maxCropDim < 1200) {
-    const targetMax = Math.min(1360, Math.max(1200, Math.round(maxCropDim * 2)));
+  if (maxCropDim > 1600) {
+    pipeline = pipeline.resize(1600, 1600, { fit: "inside", withoutEnlargement: true });
+  } else if (maxCropDim < 1536) {
+    const targetMax = Math.min(1600, Math.max(1536, Math.round(maxCropDim * 2)));
     const targetW = croppedW >= croppedH ? targetMax : Math.max(1, Math.round((croppedW / maxCropDim) * targetMax));
     const targetH = croppedH > croppedW ? targetMax : Math.max(1, Math.round((croppedH / maxCropDim) * targetMax));
     pipeline = pipeline.resize(targetW, targetH, { kernel: sharp.kernel.lanczos3 });
   }
 
   const { data: jpeg, info } = await pipeline
-    .jpeg({ quality: 90, mozjpeg: true })
+    .jpeg({ quality: 92, mozjpeg: true })
     .toBuffer({ resolveWithObject: true });
 
   // Only project CV Manhattan wall peaks when CV geometry itself passed the reliability gate
@@ -1377,11 +1378,12 @@ async function callVisionCompletion(
   ];
 
   const maxTokens = resolveFloorplanVisionMaxTokens();
-  const fallbackMaxTokens = Math.min(8_192, maxTokens);
+  const midMaxTokens = Math.min(16_384, maxTokens);
+  const lowMaxTokens = Math.min(8_192, maxTokens);
   const effort = resolveFloorplanVisionReasoningEffort();
 
-  // Clean 4-step compatibility fallback chain:
-  // - Always preserves reasoning_effort (default "low") & generous max_tokens (default 16384) on thinking models
+  // Accuracy-first 5-step compatibility fallback chain (24576 -> 24576 no-json_object -> 16384 -> 8192 -> omit):
+  // - Defaults to reasoning_effort="medium" & max_tokens=24576 so thinking models never truncate <think> or JSON
   // - Never pairs extreme top_p with temperature, and never sends temperature: 0 (invalid on gateways requiring (0, 1])
   const variants: Array<{ body: Record<string, unknown>; maxTokens: number | null; reasoningEffort: string | null }> = [
     {
@@ -1410,11 +1412,22 @@ async function callVisionCompletion(
     {
       body: {
         model: cfg.model,
+        ...(effort ? { reasoning_effort: effort } : {}),
         temperature: 0.1,
-        max_tokens: fallbackMaxTokens,
+        max_tokens: midMaxTokens,
         messages,
       },
-      maxTokens: fallbackMaxTokens,
+      maxTokens: midMaxTokens,
+      reasoningEffort: effort,
+    },
+    {
+      body: {
+        model: cfg.model,
+        temperature: 0.1,
+        max_tokens: lowMaxTokens,
+        messages,
+      },
+      maxTokens: lowMaxTokens,
       reasoningEffort: null,
     },
     {
@@ -1754,7 +1767,7 @@ export async function recognizeFloorplanWithVision(
       : `${cfg.baseUrl}/v1/chat/completions`;
   const totalBudgetMs = resolveFloorplanVisionTimeoutMs(opts.timeoutMs);
   const deadlineAt = Date.now() + totalBudgetMs;
-  const firstCallMaxMs = Math.min(55_000, totalBudgetMs);
+  const firstCallMaxMs = Math.min(90_000, totalBudgetMs);
   const trustedCvBounds = appliedCvCrop ? (opts.cvStructure?.mainBounds ?? null) : null;
 
   const parsed1 = await callVisionCompletion(
@@ -1791,7 +1804,7 @@ export async function recognizeFloorplanWithVision(
     Boolean(plan1.recognition?.issues?.some((it) => it.code === "duplicate_kitchen" || it.code === "oversized_bathroom"));
 
   const remainingForRetry = deadlineAt - Date.now();
-  if (!hasRealDefect || remainingForRetry < 22_000) return plan1;
+  if (!hasRealDefect || remainingForRetry < 25_000) return plan1;
 
   try {
     const retryPrompt = buildSelfCheckCorrectionPrompt(plan1, orphanClues1);
@@ -1801,7 +1814,7 @@ export async function recognizeFloorplanWithVision(
       retryPrompt,
       dataUrl,
       deadlineAt,
-      Math.min(35_000, remainingForRetry),
+      Math.min(55_000, remainingForRetry),
       { pass: "retry", appliedCvCrop, trimBox },
     );
     if (!parsed2) return plan1;

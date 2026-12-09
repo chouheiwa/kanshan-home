@@ -5,7 +5,7 @@ import { normalizePlanFormatParam } from "@/lib/home/imageFormats";
 import { MAX_PLAN_BYTES, readUploadedPlan } from "@/lib/home/readPlan";
 import { BodyTooLarge, readBody } from "@/lib/requestBody";
 
-export const maxDuration = 120;
+export const maxDuration = 180;
 
 function logImportSummary(data: Record<string, unknown>): void {
   try {

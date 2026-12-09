@@ -257,8 +257,8 @@ test("Phase 2: Self-check retry rescues broken VLM pass, and CV-VLM hybrid fusio
   let callCount = 0;
   let scenario: "retry_fixes" | "always_broken" = "retry_fixes";
   let sawCorrectionPrompt = false;
-  let sawDefaultReasoningLow = false;
-  let sawDefaultMaxTokens16k = false;
+  let sawDefaultReasoningMedium = false;
+  let sawDefaultMaxTokens24k = false;
   let sawUnsafeSampling = false;
 
   const brokenPayload = {
@@ -289,8 +289,8 @@ test("Phase 2: Self-check retry rescues broken VLM pass, and CV-VLM hybrid fusio
     for await (const c of req) chunks.push(c);
     const body = JSON.parse(Buffer.concat(chunks).toString("utf8"));
     callCount++;
-    if (body.reasoning_effort === "low") sawDefaultReasoningLow = true;
-    if (body.max_tokens === 16384) sawDefaultMaxTokens16k = true;
+    if (body.reasoning_effort === "medium") sawDefaultReasoningMedium = true;
+    if (body.max_tokens === 24576) sawDefaultMaxTokens24k = true;
     if (body.top_p !== undefined || body.seed !== undefined || body.temperature === 0) sawUnsafeSampling = true;
     const textPart = body.messages?.[0]?.content?.[0]?.text ?? "";
     if (typeof textPart === "string" && textPart.includes("CORRECTION PASS")) {
@@ -319,8 +319,8 @@ test("Phase 2: Self-check retry rescues broken VLM pass, and CV-VLM hybrid fusio
     // 1. First pass broken -> automatic 1x self-check retry fixes it!
     scenario = "retry_fixes";
     const rescued = await readUploadedPlan(jpg, "jpg", undefined, undefined, { estimatedWidthMetres: 10 });
-    assert.equal(sawDefaultReasoningLow, true, "Must default to reasoning_effort=low for thinking models");
-    assert.equal(sawDefaultMaxTokens16k, true, "Must default to max_tokens=16384 headroom");
+    assert.equal(sawDefaultReasoningMedium, true, "Must default to reasoning_effort=medium for accuracy-first spatial reasoning");
+    assert.equal(sawDefaultMaxTokens24k, true, "Must default to max_tokens=24576 headroom");
     assert.equal(sawUnsafeSampling, false, "Must NEVER send top_p, seed, or temperature=0");
     assert.equal(sawCorrectionPrompt, true, "Must trigger 1x CORRECTION PASS self-check retry on broken topology");
     assert.equal(callCount, 2, "Expected 2 calls (initial + 1 self-check retry)");
@@ -896,7 +896,7 @@ test("Phase 2: Vision gateway auto-degrades when optional parameters (response_f
 
   try {
     const plan = await readUploadedPlan(jpg, "jpg", undefined, undefined, { estimatedWidthMetres: 10 });
-    assert.equal(attempts, 4, "Should degrade cleanly across 4 payload variants until minimal payload succeeds");
+    assert.equal(attempts, 5, "Should degrade cleanly across 5 payload variants (24576 json -> 24576 -> 16384 -> 8192 -> minimal) until minimal payload succeeds");
     assert.equal(plan.recognition?.engine, "vision_ai");
     assert.equal(plan.recognition?.confidence, "high");
     assert.equal(plan.rooms.length, 4);
@@ -912,23 +912,23 @@ test("Phase 2: Vision gateway auto-degrades when optional parameters (response_f
   }
 });
 
-test("P0-1: Vision config defaults (reasoning_effort=low, max_tokens=16384), env overrides, unclosed <think> guard, and HTTP-200 base_resp fallback", async () => {
+test("P0-1: Vision config defaults (reasoning_effort=medium, max_tokens=24576), env overrides up to 65536, unclosed <think> guard, and 24576->16384->8192 fallback", async () => {
   const prevMax = process.env.FLOORPLAN_VISION_MAX_TOKENS;
   const prevEff = process.env.FLOORPLAN_VISION_REASONING_EFFORT;
   try {
     delete process.env.FLOORPLAN_VISION_MAX_TOKENS;
     delete process.env.FLOORPLAN_VISION_REASONING_EFFORT;
-    assert.equal(resolveFloorplanVisionMaxTokens(), 16384);
-    assert.equal(resolveFloorplanVisionReasoningEffort(), "low");
-
-    process.env.FLOORPLAN_VISION_MAX_TOKENS = "32768";
-    process.env.FLOORPLAN_VISION_REASONING_EFFORT = "medium";
-    assert.equal(resolveFloorplanVisionMaxTokens(), 32768);
+    assert.equal(resolveFloorplanVisionMaxTokens(), 24576);
     assert.equal(resolveFloorplanVisionReasoningEffort(), "medium");
+
+    process.env.FLOORPLAN_VISION_MAX_TOKENS = "65536";
+    process.env.FLOORPLAN_VISION_REASONING_EFFORT = "high";
+    assert.equal(resolveFloorplanVisionMaxTokens(), 65536);
+    assert.equal(resolveFloorplanVisionReasoningEffort(), "high");
 
     process.env.FLOORPLAN_VISION_MAX_TOKENS = "999999";
     process.env.FLOORPLAN_VISION_REASONING_EFFORT = "none";
-    assert.equal(resolveFloorplanVisionMaxTokens(), 32768, "Must clamp max_tokens at 32768");
+    assert.equal(resolveFloorplanVisionMaxTokens(), 65536, "Must clamp max_tokens at 65536");
     assert.equal(resolveFloorplanVisionReasoningEffort(), null, "none disables reasoning_effort");
   } finally {
     if (prevMax === undefined) delete process.env.FLOORPLAN_VISION_MAX_TOKENS;
@@ -947,7 +947,7 @@ test("P0-1: Vision config defaults (reasoning_effort=low, max_tokens=16384), env
   assert.equal(closed.truncatedThink, false);
   assert.equal(closed.json, '{"rooms":[]}');
 
-  // Gateway returning HTTP 200 provider base_resp error on Variant 0 + localized 400 on Variant 1 must degrade cleanly to Variant 2
+  // Gateway stepping across Variant 0 (base_resp) -> Variant 1 (24576 cap) -> Variant 2 (16384 cap + reasoning_effort) -> Variant 3 (8192)
   clearPlanRecognitionCache();
   const seenBodies: Array<Record<string, unknown>> = [];
   const server = createServer(async (req, res) => {
@@ -962,6 +962,12 @@ test("P0-1: Vision config defaults (reasoning_effort=low, max_tokens=16384), env
       return;
     }
     if (seenBodies.length === 2) {
+      // Localized Chinese HTTP 400 rejection on 24576 max_tokens cap
+      res.statusCode = 400;
+      res.end(JSON.stringify({ message: "max_tokens 超限：最大 16384" }));
+      return;
+    }
+    if (seenBodies.length === 3) {
       // Localized Chinese HTTP 400 rejection on reasoning_effort / 16384
       res.statusCode = 400;
       res.end(JSON.stringify({ message: "不支持的参数：reasoning_effort 或 max_tokens 超限" }));
@@ -1005,21 +1011,25 @@ test("P0-1: Vision config defaults (reasoning_effort=low, max_tokens=16384), env
 
   try {
     const plan = await readUploadedPlan(jpg, "jpg", undefined, undefined, { estimatedWidthMetres: 11.5 });
-    assert.equal(seenBodies.length, 3, "Must step from Variant 0 (base_resp) -> Variant 1 (CN 400) -> Variant 2");
-    assert.equal(seenBodies[0].reasoning_effort, "low");
-    assert.equal(seenBodies[0].max_tokens, 16384);
+    assert.equal(seenBodies.length, 4, "Must step cleanly 24576(json) -> 24576 -> 16384 -> 8192");
+    assert.equal(seenBodies[0].reasoning_effort, "medium");
+    assert.equal(seenBodies[0].max_tokens, 24576);
     assert.equal(seenBodies[0].temperature, 0.1);
     assert.equal(seenBodies[0].top_p, undefined);
     assert.equal(seenBodies[0].seed, undefined);
     assert.deepEqual(seenBodies[0].response_format, { type: "json_object" });
 
     assert.equal(seenBodies[1].response_format, undefined);
-    assert.equal(seenBodies[1].reasoning_effort, "low");
-    assert.equal(seenBodies[1].max_tokens, 16384);
+    assert.equal(seenBodies[1].reasoning_effort, "medium");
+    assert.equal(seenBodies[1].max_tokens, 24576);
 
-    assert.equal(seenBodies[2].reasoning_effort, undefined);
-    assert.equal(seenBodies[2].max_tokens, 8192);
-    assert.equal(seenBodies[2].temperature, 0.1, "Must NEVER send temperature=0 on any variant");
+    assert.equal(seenBodies[2].response_format, undefined);
+    assert.equal(seenBodies[2].reasoning_effort, "medium");
+    assert.equal(seenBodies[2].max_tokens, 16384);
+
+    assert.equal(seenBodies[3].reasoning_effort, undefined);
+    assert.equal(seenBodies[3].max_tokens, 8192);
+    assert.equal(seenBodies[3].temperature, 0.1, "Must NEVER send temperature=0 on any variant");
 
     assert.equal(plan.recognition?.engine, "vision_ai");
     assert.equal(plan.rooms.length, 4);
@@ -1070,7 +1080,7 @@ test("P0-2: prepareImageForVision skips CV pre-crop on low-CV-fill 533x399 broch
   assert.equal(prep.appliedCvCrop, false, "Must skip CV pre-crop when CV structure is unreliable");
   assert.equal(prep.cvWallPeaks, undefined, "Must NOT inject noisy CV peaks when CV pre-crop is skipped");
   assert.ok(prep.trimBox.w >= 0.78 && prep.trimBox.h >= 0.78, `Outer mm dimensions must remain inside trimBox, got ${JSON.stringify(prep.trimBox)}`);
-  assert.ok(Math.max(prepMeta.width ?? 0, prepMeta.height ?? 0) >= 1000, "Small 533x399 brochure should gently upscale for crisp OCR");
+  assert.ok(Math.max(prepMeta.width ?? 0, prepMeta.height ?? 0) >= 1536 && Math.max(prepMeta.width ?? 0, prepMeta.height ?? 0) <= 1600, "Small 533x399 brochure should upscale into 1536..1600px for crisp OCR");
 
   // Soft cv_bounds_mismatch + low_bbox_fill on a connected L-shaped VLM plan must stay medium (NOT downgraded to low)
   const lShapeRooms = [
