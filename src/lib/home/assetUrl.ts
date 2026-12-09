@@ -1,7 +1,9 @@
 // Centralized static public asset CDN URL resolver (Item #208).
-// Offloads heavy static assets (/models/*, /demos/*, /showcase/*, /kanshan/*, /pdf.worker.min.mjs)
+// Offloads heavy static assets (/models/*, /demos/*, /showcase/*, /kanshan/*)
 // to NEXT_PUBLIC_ASSET_CDN_URL when configured, with 100% graceful fallback to local relative paths
 // when unset (dev, offline, CI, and unit tests).
+// Note: /pdf.worker.min.mjs MUST stay same-origin (excluded from CDN rewriting) because browsers
+// reject cross-origin `new Worker(url, { type: "module" })` with SecurityError.
 
 const CDN_ELIGIBLE_PREFIXES = [
   "/models/",
@@ -10,7 +12,7 @@ const CDN_ELIGIBLE_PREFIXES = [
   "/kanshan/",
 ] as const;
 
-const CDN_ELIGIBLE_EXACT_PATHS = new Set<string>(["/pdf.worker.min.mjs"]);
+const CDN_ELIGIBLE_EXACT_PATHS = new Set<string>();
 
 const ABSOLUTE_OR_INLINE_RE = /^(?:https?:|data:|blob:)/i;
 

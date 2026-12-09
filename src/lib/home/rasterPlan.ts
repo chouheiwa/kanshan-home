@@ -22,6 +22,14 @@ export type RasterStructureAnalysis = {
   /** Strong horizontal wall Y coordinates normalized to [0..1] of image height */
   hPeaks: number[];
   wallPixelCount: number;
+  /** Number of interior enclosed rooms found inside mainBounds by local CV */
+  enclosedRoomCount?: number;
+  /** Connected components count across those enclosed rooms (1 = fully connected) */
+  connectedComponents?: number;
+  /** Ratio of enclosed room area to mainBounds pixel area (0..1) */
+  bboxFillRatio?: number;
+  /** True only when CV extracted >= 3 connected rooms with strong footprint fill, safe for VLM pre-crop/peak-snap */
+  cvCropReliable?: boolean;
 };
 
 export type Raster = {
@@ -1083,7 +1091,16 @@ function runExtractionPass(
  */
 export function analyzeRasterStructure({ pixels, width, height, rgb }: Raster): RasterStructureAnalysis {
   if (!width || !height || pixels.length < width * height) {
-    return { mainBounds: null, vPeaks: [], hPeaks: [], wallPixelCount: 0 };
+    return {
+      mainBounds: null,
+      vPeaks: [],
+      hPeaks: [],
+      wallPixelCount: 0,
+      enclosedRoomCount: 0,
+      connectedComponents: 0,
+      bboxFillRatio: 0,
+      cvCropReliable: false,
+    };
   }
   const normLum = normalizeIllumination(pixels, width, height);
   let rawMask = extractWallCandidates(normLum, rgb, width, height, false);
@@ -1101,7 +1118,16 @@ export function analyzeRasterStructure({ pixels, width, height, rgb }: Raster): 
   const spanX = bounds.maxX - bounds.minX + 1;
   const spanY = bounds.maxY - bounds.minY + 1;
   if (bounds.pixelCount < 40 || spanX < 24 || spanY < 24) {
-    return { mainBounds: null, vPeaks: [], hPeaks: [], wallPixelCount: bounds.pixelCount };
+    return {
+      mainBounds: null,
+      vPeaks: [],
+      hPeaks: [],
+      wallPixelCount: bounds.pixelCount,
+      enclosedRoomCount: 0,
+      connectedComponents: 0,
+      bboxFillRatio: 0,
+      cvCropReliable: false,
+    };
   }
 
   const colCounts = new Float32Array(width);
@@ -1159,16 +1185,113 @@ export function analyzeRasterStructure({ pixels, width, height, rgb }: Raster): 
   const vPeaks = extractPeaks(colCounts, bounds.minX, bounds.maxX, Math.max(10, spanY * 0.14), width);
   const hPeaks = extractPeaks(rowCounts, bounds.minY, bounds.maxY, Math.max(10, spanX * 0.14), height);
 
+  // Fast enclosed-room topology reliability probe so noisy colored brochures never blind-crop VLM input
+  const nominalScale = 10 / Math.max(1, spanX);
+  const probeIds = new Int32Array(width * height);
+  for (let i = 0; i < backbone.length; i++) {
+    if (backbone[i]) probeIds[i] = -1;
+  }
+  sealDoorGapsDirectional(backbone, width, height, nominalScale, probeIds, bounds, 2.35);
+
+  const minProbeCells = Math.max(60, Math.round(0.75 / (nominalScale * nominalScale)));
+  const probeMargin = Math.max(24, Math.round(spanX * 0.12));
+  const probeRegions: Array<{ cells: number; minX: number; maxX: number; minY: number; maxY: number }> = [];
+  let probeId = 0;
+  for (let i = 0; i < probeIds.length; i++) {
+    if (probeIds[i]) continue;
+    const region = ++probeId;
+    probeIds[i] = region;
+    const stack = [i];
+    let outside = false;
+    let rMinX = width, rMaxX = 0, rMinY = height, rMaxY = 0;
+    for (let head = 0; head < stack.length; head++) {
+      const cell = stack[head];
+      const cx = cell % width;
+      const cy = (cell - cx) / width;
+      if (cx < rMinX) rMinX = cx;
+      if (cx > rMaxX) rMaxX = cx;
+      if (cy < rMinY) rMinY = cy;
+      if (cy > rMaxY) rMaxY = cy;
+      if (cx === 0 || cx === width - 1 || cy === 0 || cy === height - 1) outside = true;
+      if (cy > 0 && probeIds[cell - width] === 0) { probeIds[cell - width] = region; stack.push(cell - width); }
+      if (cy + 1 < height && probeIds[cell + width] === 0) { probeIds[cell + width] = region; stack.push(cell + width); }
+      if (cx > 0 && probeIds[cell - 1] === 0) { probeIds[cell - 1] = region; stack.push(cell - 1); }
+      if (cx + 1 < width && probeIds[cell + 1] === 0) { probeIds[cell + 1] = region; stack.push(cell + 1); }
+    }
+    if (
+      !outside &&
+      stack.length >= minProbeCells &&
+      rMaxX >= bounds.minX - probeMargin &&
+      rMinX <= bounds.maxX + probeMargin &&
+      rMaxY >= bounds.minY - probeMargin &&
+      rMinY <= bounds.maxY + probeMargin
+    ) {
+      probeRegions.push({ cells: stack.length, minX: rMinX, maxX: rMaxX, minY: rMinY, maxY: rMaxY });
+    }
+  }
+
+  const enclosedRoomCount = probeRegions.length;
+  const totalEnclosedCells = probeRegions.reduce((s, r) => s + r.cells, 0);
+  const bboxFillRatio = Math.round(Math.min(1, totalEnclosedCells / Math.max(1, spanX * spanY)) * 1000) / 1000;
+
+  let connectedComponents = 0;
+  if (enclosedRoomCount > 0) {
+    const gapPx = Math.max(8, Math.round(0.48 / nominalScale));
+    const minOverlapPx = Math.max(6, Math.round(0.35 / nominalScale));
+    const seen = new Uint8Array(enclosedRoomCount);
+    const touches = (
+      a: { minX: number; maxX: number; minY: number; maxY: number },
+      b: { minX: number; maxX: number; minY: number; maxY: number },
+    ) => {
+      const ovX = Math.min(a.maxX, b.maxX) - Math.max(a.minX, b.minX);
+      const ovY = Math.min(a.maxY, b.maxY) - Math.max(a.minY, b.minY);
+      const gapX = Math.max(0, Math.max(a.minX - b.maxX, b.minX - a.maxX));
+      const gapY = Math.max(0, Math.max(a.minY - b.maxY, b.minY - a.maxY));
+      return (gapX <= gapPx && ovY >= minOverlapPx) || (gapY <= gapPx && ovX >= minOverlapPx);
+    };
+    for (let i = 0; i < enclosedRoomCount; i++) {
+      if (seen[i]) continue;
+      connectedComponents++;
+      seen[i] = 1;
+      const q = [i];
+      for (let h = 0; h < q.length; h++) {
+        const cur = q[h];
+        for (let j = 0; j < enclosedRoomCount; j++) {
+          if (!seen[j] && touches(probeRegions[cur], probeRegions[j])) {
+            seen[j] = 1;
+            q.push(j);
+          }
+        }
+      }
+    }
+  }
+
+  const normW = spanX / Math.max(1, width);
+  const normH = spanY / Math.max(1, height);
+  const normAreaFrac = normW * normH;
+  const cvCropReliable =
+    enclosedRoomCount >= 3 &&
+    connectedComponents === 1 &&
+    bboxFillRatio >= 0.45 &&
+    normW >= 0.18 &&
+    normH >= 0.18 &&
+    normAreaFrac >= 0.35 &&
+    normAreaFrac <= 0.85;
+
   return {
     mainBounds: {
       x: bounds.minX / Math.max(1, width),
       y: bounds.minY / Math.max(1, height),
-      w: spanX / Math.max(1, width),
-      h: spanY / Math.max(1, height),
+      w: normW,
+      h: normH,
     },
     vPeaks,
     hPeaks,
     wallPixelCount: bounds.pixelCount,
+    enclosedRoomCount,
+    connectedComponents,
+    bboxFillRatio,
+    cvCropReliable,
   };
 }
 

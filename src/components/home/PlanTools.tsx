@@ -36,7 +36,12 @@ import {
 } from "@/lib/home/imageFormats";
 import { prepareImageDataUrl, prepareRasterPlanUpload, rasterFileToTakeoff } from "@/lib/home/clientImage";
 import { captureRoomAtPoint, type GrayscaleRaster } from "@/lib/home/takeoff/oneclick";
-import { openPdfInBrowser, type BrowserPdfHandle, type RenderedPdfPage } from "@/lib/home/takeoff/pdfIngest";
+import {
+  buildSheetRecognitionQuery,
+  openPdfInBrowser,
+  type BrowserPdfHandle,
+  type RenderedPdfPage,
+} from "@/lib/home/takeoff/pdfIngest";
 import {
   appendDimensionCheck,
   calibrateFromPageWidth,
@@ -267,7 +272,22 @@ const copy = {
   roomKindLabel: ["Room type", "房間類型", "部屋の種類", "房间类型"],
   capturedCount: ["Captured rooms (%s)", "已擷取房間（%s 間）", "取得済みの部屋（%s室）", "已捕获房间（%s 间）"],
   removeRoom: ["Remove", "移除", "削除", "移除"],
-  autoRecognizePage: ["Auto-recognize page", "自動識別整頁", "ページを自動認識", "自动识别整页"],
+  autoRecognizePage: ["AI auto-recognize page", "AI 自動識別整頁", "AIでページを自動認識", "AI 自动识别整页"],
+  pdfPickHint: [
+    "Click any page to AI-recognize automatically, or choose manual calibration.",
+    "點擊任意頁直接 AI 自動識別，亦可選擇手動校準識房。",
+    "ページをクリックするとAIが自動認識します（手動校正も選択可）。",
+    "点击任意页直接 AI 自动识别，也可点下方切换手动校准识房。",
+  ],
+  pdfManualShort: ["Manual calibrate", "手動校準", "手動校正", "手动校准"],
+  pdfRetryLoad: ["Retry PDF", "重試載入 PDF", "PDFを再読込", "重试加载 PDF"],
+  pdfLoadError: [
+    "Could not open this PDF (%s). Try exporting as JPG/PNG or retry.",
+    "無法解析該 PDF（%s），請重試或另存為 JPG/PNG 後上傳。",
+    "PDFを読み込めませんでした（%s）。再試行するかJPG/PNGで書き出してください。",
+    "无法解析该 PDF（%s），请点击重试或另存为 JPG/PNG 后上传。",
+  ],
+  pdfBackToPages: ["Pick another page", "切換 PDF 頁面", "別ページを選ぶ", "切换 PDF 页面"],
   proceedReview: ["Review rooms →", "核對並編輯 →", "確認・編集へ →", "核对并编辑 →"],
   captureFailed: ["Could not enclose that room (wall gap or outside boundary). Try clicking near the room center.", "未能閉合該房間（可能喺牆外或有大缺口），請嘗試點房間中央。", "部屋を閉じられませんでした（壁の外側または大きな開口）。部屋の中央付近をクリックしてください。", "未能闭合该房间（可能在墙外或有大缺口），请尝试点击房间中央。"],
   review: ["Review recognized rooms", "核對識別結果", "認識結果を確認", "核对识别结果"],
@@ -1100,7 +1120,11 @@ export function FloorplanImport({
   // PDF multi-page + interactive takeoff state
   const pdfHandleRef = useRef<BrowserPdfHandle | null>(null);
   const [pdfThumbs, setPdfThumbs] = useState<Array<{ pageNumber: number; url: string; scaleLabel?: string }>>([]);
-  const [activeSheet, setActiveSheet] = useState<(RenderedPdfPage & { sourceFormat: "pdf" | RasterPlanFormat; uploadFormat: RasterPlanFormat }) | null>(null);
+  type ActiveSheetState = Omit<RenderedPdfPage, "uploadFormat"> & {
+    sourceFormat: "pdf" | RasterPlanFormat;
+    uploadFormat: RasterPlanFormat;
+  };
+  const [activeSheet, setActiveSheet] = useState<ActiveSheetState | null>(null);
   const [takeoffStep, setTakeoffStep] = useState<"calibrate" | "check" | "capture">("calibrate");
   const [pickPts, setPickPts] = useState<PxPoint[]>([]);
   const [knownLenInput, setKnownLenInput] = useState(units === "imperial" ? "12" : "4");
@@ -1153,29 +1177,45 @@ export function FloorplanImport({
     if (fileInputRef.current) fileInputRef.current.value = "";
   }
 
-  async function selectPdfPage(handle: BrowserPdfHandle, pageNumber: number) {
+  async function selectPdfPage(
+    handle: BrowserPdfHandle,
+    pageNumber: number,
+    opts?: { autoRecognize?: boolean },
+  ) {
     setBusy(true);
     setError("");
     try {
       const rendered = await handle.renderPage(pageNumber);
-      setActiveSheet({ ...rendered, sourceFormat: "pdf", uploadFormat: "png" });
+      const sheet: ActiveSheetState = {
+        ...rendered,
+        sourceFormat: "pdf",
+        uploadFormat: rendered.uploadFormat ?? "jpg",
+      };
+      setActiveSheet(sheet);
       setPickPts([]);
       setCapturedRooms([]);
+      let nextCal: ScaleCalibration | null = null;
+      let nextProv: ScaleProvenance | null = null;
       if (rendered.detectedScale) {
-        const cal = calibrateFromRatio(rendered.detectedScale.ratio, rendered.dpi, {
+        nextCal = calibrateFromRatio(rendered.detectedScale.ratio, rendered.dpi, {
           labelText: rendered.detectedScale.label,
           pageNumber,
         });
-        setCalibration(cal);
-        setProvenance(createProvenance(cal, "pdf", { sourceName: fileName, pageNumber }));
+        nextProv = createProvenance(nextCal, "pdf", { sourceName: fileName, pageNumber });
+        setCalibration(nextCal);
+        setProvenance(nextProv);
         setTakeoffStep("capture");
       } else {
         setCalibration(null);
         setProvenance(null);
         setTakeoffStep("calibrate");
       }
+      if (opts?.autoRecognize !== false) {
+        await autoRecognizeSheet(sheet, { calibration: nextCal, provenance: nextProv });
+      }
     } catch (e) {
-      setError((e as Error).message);
+      const msg = (e as Error)?.message || "unknown error";
+      setError(t("pdfLoadError").replace("%s", msg));
     } finally {
       setBusy(false);
     }
@@ -1210,7 +1250,7 @@ export function FloorplanImport({
       const handle = await openPdfInBrowser(await file.arrayBuffer());
       pdfHandleRef.current = handle;
       if (handle.info.pageCount === 1) {
-        await selectPdfPage(handle, 1);
+        await selectPdfPage(handle, 1, { autoRecognize: true });
       } else {
         const thumbs: Array<{ pageNumber: number; url: string; scaleLabel?: string }> = [];
         for (const p of handle.info.pages.slice(0, 12)) {
@@ -1220,7 +1260,8 @@ export function FloorplanImport({
         setPdfThumbs(thumbs);
       }
     } catch (e) {
-      setError((e as Error).message);
+      const msg = (e as Error)?.message || "unknown error";
+      setError(t("pdfLoadError").replace("%s", msg));
     } finally {
       setBusy(false);
     }
@@ -1459,25 +1500,43 @@ export function FloorplanImport({
     }
   }
 
-  async function autoRecognizeActiveSheet() {
-    if (!activeSheet?.pngBlob) return;
+  async function autoRecognizeSheet(
+    sheet: ActiveSheetState,
+    opts?: {
+      calibration?: ScaleCalibration | null;
+      provenance?: ScaleProvenance | null;
+      forceRefresh?: boolean;
+      engine?: "auto" | "cv";
+    },
+  ) {
+    if (!sheet.pngBlob) {
+      setError(t("pdfLoadError").replace("%s", "image export unavailable"));
+      return;
+    }
     if (onBeforeRecognize && !onBeforeRecognize()) {
       return;
     }
     setBusy(true);
     setError("");
     try {
-      const cal = calibration ?? calibrateFromPageWidth(activeSheet.width, 10, { pageNumber: activeSheet.pageNumber, dpi: activeSheet.dpi });
-      const widthM = Math.max(1, Math.min(60, Math.round(activeSheet.width * cal.metresPerPixel * 100) / 100));
-      const query = new URLSearchParams(
-        calibration
-          ? { format: activeSheet.uploadFormat, width: String(widthM) }
-          : { format: activeSheet.uploadFormat, estimatedWidth: String(widthM), autoScale: "1" },
-      );
+      const activeCal = opts?.calibration !== undefined ? opts.calibration : calibration;
+      const activeProv = opts?.provenance !== undefined ? opts.provenance : provenance;
+      const { query, estimatedWidthM } = buildSheetRecognitionQuery({
+        uploadFormat: sheet.uploadFormat,
+        width: sheet.width,
+        height: sheet.height,
+        units,
+        rawWidth: widthInput,
+        rawArea: areaInput,
+        calibration: activeCal,
+      });
+      if (opts?.forceRefresh) query.set("forceRefresh", "1");
+      if (opts?.engine === "cv") query.set("engine", "cv");
+      setAutoWidthUsedM(estimatedWidthM);
       const res = await fetch(`/api/floorplan/import?${query}`, {
         method: "POST",
         headers: { "Content-Type": "application/octet-stream" },
-        body: activeSheet.pngBlob,
+        body: sheet.pngBlob,
       });
       const body = await res.json().catch(() => ({}));
       if (
@@ -1486,18 +1545,27 @@ export function FloorplanImport({
           intent: "create_home",
           nextPath: "/homes/new?resume=1&upload=1",
           onAuthed: () => {
-            void autoRecognizeActiveSheet();
+            void autoRecognizeSheet(sheet, opts);
           },
         })
       ) {
         return;
       }
       if (!res.ok) throw new Error(body.error);
+      const fallbackWidthM = estimatedWidthM ?? 11.5;
+      const fallbackCal =
+        activeCal ??
+        calibrateFromPageWidth(sheet.width, fallbackWidthM, { pageNumber: sheet.pageNumber, dpi: sheet.dpi });
       const normalized = validateImportedPlan({
         ...body,
-        format: activeSheet.sourceFormat,
-        scaleProvenance: provenance ?? createProvenance(cal, activeSheet.sourceFormat, { sourceName: fileName, pageNumber: activeSheet.pageNumber }),
+        format: sheet.sourceFormat,
+        scaleProvenance:
+          activeProv ?? createProvenance(fallbackCal, sheet.sourceFormat, { sourceName: fileName, pageNumber: sheet.pageNumber }),
       });
+      const needsReviewConfirm = Boolean(
+        normalized.recognition &&
+          (normalized.recognition.confidence !== "high" || (normalized.recognition.issues?.length ?? 0) > 0),
+      );
       setPlan(normalized);
       setIncludeOutdoor(false);
       setSavedOutdoor(
@@ -1508,18 +1576,23 @@ export function FloorplanImport({
             }
           : null,
       );
-      setSourceImage(activeSheet.dataUrl);
-      setUnderlayDataUrl(activeSheet.dataUrl);
-      const needsReviewConfirm = Boolean(
-        normalized.recognition &&
-          (normalized.recognition.confidence !== "high" || (normalized.recognition.issues?.length ?? 0) > 0),
-      );
+      setSourceImage(sheet.dataUrl);
+      setUnderlayDataUrl(sheet.dataUrl);
+      if (needsReviewConfirm) {
+        setShowOverlay(true);
+        setOverlayOpacity((prev) => Math.max(prev, 0.5));
+      }
       setConfirmed(Boolean(onCreateNow) && !needsReviewConfirm);
     } catch (e) {
       setError((e as Error).message);
     } finally {
       setBusy(false);
     }
+  }
+
+  async function autoRecognizeActiveSheet() {
+    if (!activeSheet) return;
+    await autoRecognizeSheet(activeSheet);
   }
 
   function finalizeCapturedRooms() {
@@ -2179,7 +2252,17 @@ export function FloorplanImport({
               <button type="button" className="pi-btn-secondary" disabled={busy} onClick={onClose}>
                 {t("cancel")}
               </button>
-              {format !== "pdf" && (
+              {format === "pdf" && selectedFile ? (
+                <button
+                  type="button"
+                  className="pi-btn-primary"
+                  disabled={busy}
+                  onClick={() => void handleFileSelect(selectedFile)}
+                >
+                  {busy && <span className="pi-spinner light" aria-hidden="true" />}
+                  <span>{t(busy ? "loadingPdf" : "pdfRetryLoad")}</span>
+                </button>
+              ) : (
                 <button type="submit" className="pi-btn-primary" disabled={!selectedFile || busy}>
                   {busy ? (
                     <span className="pi-spinner light" aria-hidden="true" />
@@ -2202,22 +2285,68 @@ export function FloorplanImport({
               <h3>{t("pickPage").replace("%s", String(pdfHandleRef.current?.info.pageCount ?? pdfThumbs.length))}</h3>
               <button type="button" className="pi-mini-btn" disabled={busy} onClick={clearSelection}>{t("retry")}</button>
             </div>
+            <div className="pi-hint-bar">
+              <span>{t("pdfPickHint")}</span>
+              <label className="plan2d-inline pi-pdf-area-inline">
+                <span>{t("areaLabel")}</span>
+                <input
+                  type="number"
+                  min={units === "imperial" ? 110 : 10}
+                  max={units === "imperial" ? 16000 : 1500}
+                  step="any"
+                  value={areaInput}
+                  disabled={busy}
+                  onChange={(e) => {
+                    setAreaInput(e.target.value);
+                    if (e.target.value.trim()) setWidthInput("");
+                  }}
+                  placeholder={units === "imperial" ? "sq ft" : "㎡"}
+                  style={{ width: 84 }}
+                />
+              </label>
+            </div>
             <div className="pdf-page-grid">
               {pdfThumbs.map((thumb) => (
-                <button
-                  key={thumb.pageNumber}
-                  type="button"
-                  className="pdf-page-card"
-                  disabled={busy}
-                  onClick={() => pdfHandleRef.current && void selectPdfPage(pdfHandleRef.current, thumb.pageNumber)}
-                >
-                  {/* eslint-disable-next-line @next/next/no-img-element */}
-                  <img src={thumb.url} alt={t("pageNum").replace("%s", String(thumb.pageNumber))} />
-                  <span className="pdf-page-num">{t("pageNum").replace("%s", String(thumb.pageNumber))}</span>
-                  {thumb.scaleLabel && <small className="pdf-scale-badge">{t("detectedScale").replace("%s", thumb.scaleLabel)}</small>}
-                </button>
+                <div key={thumb.pageNumber} className="pdf-page-tile">
+                  <button
+                    type="button"
+                    className="pdf-page-card"
+                    data-testid={`pdf-page-ai-${thumb.pageNumber}`}
+                    disabled={busy}
+                    onClick={() =>
+                      pdfHandleRef.current &&
+                      void selectPdfPage(pdfHandleRef.current, thumb.pageNumber, { autoRecognize: true })
+                    }
+                  >
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                    <img src={thumb.url} alt={t("pageNum").replace("%s", String(thumb.pageNumber))} />
+                    <span className="pdf-page-num">{t("pageNum").replace("%s", String(thumb.pageNumber))}</span>
+                    {thumb.scaleLabel && <small className="pdf-scale-badge">{t("detectedScale").replace("%s", thumb.scaleLabel)}</small>}
+                  </button>
+                  <button
+                    type="button"
+                    className="pi-mini-btn ghost pdf-page-manual-btn"
+                    data-testid={`pdf-page-manual-${thumb.pageNumber}`}
+                    disabled={busy}
+                    onClick={() =>
+                      pdfHandleRef.current &&
+                      void selectPdfPage(pdfHandleRef.current, thumb.pageNumber, { autoRecognize: false })
+                    }
+                  >
+                    {t("pdfManualShort")}
+                  </button>
+                </div>
               ))}
             </div>
+            {busy && (
+              <div className="pi-scanning-banner" role="status">
+                <span className="pi-spinner" aria-hidden="true" />
+                <div>
+                  <b>{t("scanningTitle")}</b>
+                  <p>{t("scanningSub")}</p>
+                </div>
+              </div>
+            )}
             {error && <p className="pi-error-banner error" role="alert">{error}</p>}
           </div>
           <footer className="pi-footer">
@@ -2242,7 +2371,14 @@ export function FloorplanImport({
                   {t("stepCapture")}
                 </button>
               </div>
-              <button type="button" className="pi-mini-btn" disabled={busy} onClick={clearSelection}>{t("retry")}</button>
+              <div className="pi-file-actions">
+                {pdfThumbs.length > 0 && (
+                  <button type="button" className="pi-mini-btn" disabled={busy} onClick={() => { setActiveSheet(null); setError(""); }}>
+                    {t("pdfBackToPages")}
+                  </button>
+                )}
+                <button type="button" className="pi-mini-btn" disabled={busy} onClick={clearSelection}>{t("retry")}</button>
+              </div>
             </div>
 
             <div className="pi-hint-bar">
@@ -2349,9 +2485,6 @@ export function FloorplanImport({
                   </select>
                 </label>
                 <div className="pi-control-spacer" />
-                <button type="button" className="pi-mini-btn accent" disabled={busy || !activeSheet.pngBlob} onClick={() => void autoRecognizeActiveSheet()}>
-                  {t(busy ? "recognizing" : "autoRecognizePage")}
-                </button>
                 <button type="button" className="pi-btn-primary compact" disabled={!capturedRooms.length || busy} onClick={finalizeCapturedRooms}>
                   {t("proceedReview")}
                 </button>
@@ -2374,8 +2507,38 @@ export function FloorplanImport({
               </div>
             )}
 
+            {busy && (
+              <div className="pi-scanning-banner" role="status">
+                <span className="pi-spinner" aria-hidden="true" />
+                <div>
+                  <b>{t("scanningTitle")}</b>
+                  <p>{t("scanningSub")}</p>
+                </div>
+              </div>
+            )}
+
             {error && <p className="pi-error-banner error" role="alert">{error}</p>}
           </div>
+          <footer className="pi-footer pi-takeoff-footer">
+            <span className="pi-footer-tip">{fileName}</span>
+            <div className="pi-footer-actions">
+              {capturedRooms.length > 0 && takeoffStep !== "capture" && (
+                <button type="button" className="pi-btn-secondary" disabled={busy} onClick={finalizeCapturedRooms}>
+                  {t("proceedReview")}
+                </button>
+              )}
+              <button
+                type="button"
+                className="pi-btn-primary"
+                data-testid="plan-takeoff-auto-recognize"
+                disabled={busy || !activeSheet.pngBlob}
+                onClick={() => void autoRecognizeActiveSheet()}
+              >
+                {busy && <span className="pi-spinner light" aria-hidden="true" />}
+                <span>{t(busy ? "recognizing" : "autoRecognizePage")}</span>
+              </button>
+            </div>
+          </footer>
         </div>
       ) : plan ? (
         <div className="plan-review pi-stage-wrap">
@@ -2452,6 +2615,45 @@ export function FloorplanImport({
                       onClick={() => {
                         setPlan(null);
                         void openRasterInteractive();
+                      }}
+                    >
+                      {t("switchInteractive")}
+                    </button>
+                  </>
+                )}
+                {!isRaster && activeSheet && (
+                  <>
+                    <button
+                      type="button"
+                      className="pi-mini-btn"
+                      data-testid="plan-re-recognize-btn"
+                      disabled={busy}
+                      onClick={() => void autoRecognizeSheet(activeSheet, { forceRefresh: true, engine: "auto" })}
+                    >
+                      {t("reRecognize")}
+                    </button>
+                    {pdfThumbs.length > 0 && (
+                      <button
+                        type="button"
+                        className="pi-mini-btn"
+                        disabled={busy}
+                        onClick={() => {
+                          setPlan(null);
+                          setActiveSheet(null);
+                          setError("");
+                        }}
+                      >
+                        {t("pdfBackToPages")}
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      className="pi-mini-btn accent"
+                      data-testid="plan-switch-interactive-btn"
+                      disabled={busy}
+                      onClick={() => {
+                        setPlan(null);
+                        setError("");
                       }}
                     >
                       {t("switchInteractive")}

@@ -96,6 +96,41 @@ export type StitchVisionOptions = {
 const unsupportedModels = new Map<string, number>();
 const UNSUPPORTED_TTL_MS = 10 * 60 * 1000;
 
+export const DEFAULT_FLOORPLAN_VISION_MAX_TOKENS = 16_384;
+export const MAX_FLOORPLAN_VISION_MAX_TOKENS = 32_768;
+export const DEFAULT_FLOORPLAN_VISION_TIMEOUT_MS = 95_000;
+
+export function resolveFloorplanVisionMaxTokens(): number {
+  const raw = process.env.FLOORPLAN_VISION_MAX_TOKENS?.trim();
+  if (!raw) return DEFAULT_FLOORPLAN_VISION_MAX_TOKENS;
+  const parsed = Number(raw);
+  if (!Number.isFinite(parsed) || parsed < 1024) return DEFAULT_FLOORPLAN_VISION_MAX_TOKENS;
+  return Math.min(MAX_FLOORPLAN_VISION_MAX_TOKENS, Math.round(parsed));
+}
+
+export function resolveFloorplanVisionReasoningEffort(): "low" | "medium" | "high" | null {
+  const raw = process.env.FLOORPLAN_VISION_REASONING_EFFORT;
+  if (raw === undefined) return "low";
+  const norm = raw.trim().toLowerCase();
+  if (norm === "" || norm === "none" || norm === "off" || norm === "disabled") return null;
+  if (norm === "low" || norm === "medium" || norm === "high") return norm;
+  return "low";
+}
+
+function resolveFloorplanVisionTimeoutMs(explicitMs?: number): number {
+  const raw = explicitMs ?? (Number(process.env.FLOORPLAN_VISION_TIMEOUT_MS) || DEFAULT_FLOORPLAN_VISION_TIMEOUT_MS);
+  if (!Number.isFinite(raw)) return DEFAULT_FLOORPLAN_VISION_TIMEOUT_MS;
+  return Math.max(5_000, Math.min(115_000, Math.round(raw)));
+}
+
+function logVisionEvent(data: Record<string, unknown>): void {
+  try {
+    console.info(`[floorplan.vision] ${JSON.stringify(data)}`);
+  } catch {
+    // Never let diagnostics disrupt recognition flow
+  }
+}
+
 export function resolveFloorplanVisionConfig(): VisionProviderConfig | null {
   if (process.env.FLOORPLAN_VISION_DISABLED === "1") return null;
   const explicitBaseRaw = process.env.FLOORPLAN_VISION_BASE_URL;
@@ -158,9 +193,18 @@ Strict Rules:
    * Walls labelled "承重墙/剪力墙/load-bearing" -> "label"; "配重墙" -> "counterweight"; "防空壕/Household Shelter/HS" -> "shelter".
 6. Ignore furniture/watermarks/titles. Set totalAreaM2 to any printed area number ("gross" for 建面, "net" for 套内). Return valid JSON only.`;
 
-function extractJsonText(raw: string): string {
-  // Remove reasoning blocks like <think>...</think>
+/**
+ * Extract JSON payload from a VLM response, safely stripping closed `<think>...</think>` blocks.
+ * If an opening `<think>` has no closing `</think>` (truncated reasoning), refuses to pluck `{...}`
+ * from inside the incomplete thought trace and reports `truncatedThink: true`.
+ */
+export function extractVisionJsonText(raw: string): { json: string; truncatedThink: boolean } {
+  // Remove complete <think>...</think> blocks first
   let cleaned = raw.replace(/<think>[\s\S]*?<\/think>/gi, "").trim();
+  // Detect unclosed <think> (reasoning truncated before closing tag)
+  if (/<think\b/i.test(cleaned)) {
+    return { json: "", truncatedThink: true };
+  }
   const fence = cleaned.match(/```(?:json)?\s*([\s\S]*?)```/i);
   if (fence && fence[1]) cleaned = fence[1].trim();
   const firstBrace = cleaned.indexOf("{");
@@ -168,7 +212,11 @@ function extractJsonText(raw: string): string {
   if (firstBrace >= 0 && lastBrace > firstBrace) {
     cleaned = cleaned.slice(firstBrace, lastBrace + 1);
   }
-  return cleaned;
+  return { json: cleaned, truncatedThink: false };
+}
+
+function extractJsonText(raw: string): string {
+  return extractVisionJsonText(raw).json;
 }
 
 function parseFiniteNum(v: unknown): number | null {
@@ -1189,6 +1237,7 @@ export async function prepareImageForVision(
   aspect: number;
   trimBox: NormalizedCropBox;
   cvWallPeaks?: { xs: number[]; zs: number[] };
+  appliedCvCrop: boolean;
 }> {
   const base = sharp(bytes, { limitInputPixels: 40_000_000 }).rotate().flatten({ background: "#ffffff" });
   const { data: orientedPng, info: origInfo } = await base.clone().png().toBuffer({ resolveWithObject: true });
@@ -1196,14 +1245,25 @@ export async function prepareImageForVision(
   const origH = Math.max(1, origInfo.height);
 
   let working = sharp(orientedPng);
+  let croppedW = origW;
+  let croppedH = origH;
   let trimBox: NormalizedCropBox = { x: 0, y: 0, w: 1, h: 1 };
   let appliedCvCrop = false;
 
-  // Prefer deterministic CV main-wall pre-crop (with 9% padding to keep room labels & printed dimensions intact)
+  // Gate CV main-wall pre-crop strictly on verified topology quality (>= 3 connected enclosed rooms,
+  // >= 45% footprint fill, 0.35..0.85 image area) with generous 15% padding so outer mm dimension chains stay intact.
   const mb = cvStructure?.mainBounds;
-  if (mb && mb.w >= 0.18 && mb.h >= 0.18 && mb.w * mb.h <= 0.86) {
-    const padX = Math.max(0.06, mb.w * 0.095);
-    const padY = Math.max(0.06, mb.h * 0.095);
+  const cvReliable =
+    Boolean(cvStructure?.cvCropReliable) &&
+    Boolean(mb) &&
+    mb!.w >= 0.18 &&
+    mb!.h >= 0.18 &&
+    mb!.w * mb!.h >= 0.35 &&
+    mb!.w * mb!.h <= 0.85;
+
+  if (cvReliable && mb) {
+    const padX = Math.max(0.08, mb.w * 0.15);
+    const padY = Math.max(0.08, mb.h * 0.15);
     const x0 = Math.max(0, mb.x - padX);
     const y0 = Math.max(0, mb.y - padY);
     const x1 = Math.min(1, mb.x + mb.w + padX);
@@ -1214,6 +1274,8 @@ export async function prepareImageForVision(
     const height = Math.min(origH - top, Math.max(1, Math.ceil((y1 - y0) * origH)));
     if (width >= 120 && height >= 120) {
       working = sharp(orientedPng).extract({ left, top, width, height });
+      croppedW = width;
+      croppedH = height;
       trimBox = {
         x: left / origW,
         y: top / origH,
@@ -1236,6 +1298,8 @@ export async function prepareImageForVision(
       // Only apply trim if it preserves a meaningful floor plan (>= 120px and >= 20% of area)
       if (tw >= 120 && th >= 120 && tw * th >= origW * origH * 0.2) {
         working = sharp(trimmed.data);
+        croppedW = tw;
+        croppedH = th;
         trimBox = {
           x: dx / origW,
           y: dy / origH,
@@ -1248,14 +1312,25 @@ export async function prepareImageForVision(
     }
   }
 
-  const { data: jpeg, info } = await working
-    .resize(1536, 1536, { fit: "inside", withoutEnlargement: true })
+  // Gently upscale low-res brochure drawings (e.g. 533x399 -> ~1066x798..1280px) so small room labels & mm dimensions stay crisp for VLM OCR
+  const maxCropDim = Math.max(croppedW, croppedH);
+  let pipeline = working;
+  if (maxCropDim > 1536) {
+    pipeline = pipeline.resize(1536, 1536, { fit: "inside", withoutEnlargement: true });
+  } else if (maxCropDim < 1200) {
+    const targetMax = Math.min(1360, Math.max(1200, Math.round(maxCropDim * 2)));
+    const targetW = croppedW >= croppedH ? targetMax : Math.max(1, Math.round((croppedW / maxCropDim) * targetMax));
+    const targetH = croppedH > croppedW ? targetMax : Math.max(1, Math.round((croppedH / maxCropDim) * targetMax));
+    pipeline = pipeline.resize(targetW, targetH, { kernel: sharp.kernel.lanczos3 });
+  }
+
+  const { data: jpeg, info } = await pipeline
     .jpeg({ quality: 90, mozjpeg: true })
     .toBuffer({ resolveWithObject: true });
 
-  // Project CV Manhattan wall peaks from original [0..1] image coords into cropped VLM 0..1000 space
+  // Only project CV Manhattan wall peaks when CV geometry itself passed the reliability gate
   let cvWallPeaks: { xs: number[]; zs: number[] } | undefined;
-  if (cvStructure && (cvStructure.vPeaks.length > 0 || cvStructure.hPeaks.length > 0)) {
+  if (appliedCvCrop && cvStructure && (cvStructure.vPeaks.length > 0 || cvStructure.hPeaks.length > 0)) {
     const xs = cvStructure.vPeaks
       .map((px) => ((px - trimBox.x) / Math.max(1e-4, trimBox.w)) * 1000)
       .filter((v) => v >= 0 && v <= 1000);
@@ -1272,15 +1347,24 @@ export async function prepareImageForVision(
     aspect: info.height / Math.max(1, info.width),
     trimBox,
     cvWallPeaks,
+    appliedCvCrop,
   };
 }
+
+type VisionCallContext = {
+  pass: "initial" | "retry";
+  appliedCvCrop: boolean;
+  trimBox: NormalizedCropBox;
+};
 
 async function callVisionCompletion(
   cfg: VisionProviderConfig,
   endpoint: string,
   prompt: string,
   dataUrl: string,
-  timeoutMs: number,
+  deadlineAt: number,
+  maxCallTimeoutMs: number,
+  ctx: VisionCallContext,
 ): Promise<RawVisionResponse | null> {
   const messages = [
     {
@@ -1292,84 +1376,314 @@ async function callVisionCompletion(
     },
   ];
 
-  // Try deterministic structured JSON payload first; gracefully strip optional fields if gateway rejects them
-  const variants: Array<Record<string, unknown>> = [
+  const maxTokens = resolveFloorplanVisionMaxTokens();
+  const fallbackMaxTokens = Math.min(8_192, maxTokens);
+  const effort = resolveFloorplanVisionReasoningEffort();
+
+  // Clean 4-step compatibility fallback chain:
+  // - Always preserves reasoning_effort (default "low") & generous max_tokens (default 16384) on thinking models
+  // - Never pairs extreme top_p with temperature, and never sends temperature: 0 (invalid on gateways requiring (0, 1])
+  const variants: Array<{ body: Record<string, unknown>; maxTokens: number | null; reasoningEffort: string | null }> = [
     {
-      model: cfg.model,
-      temperature: 0.01,
-      top_p: 0.1,
-      seed: 42,
-      max_tokens: 4096,
-      response_format: { type: "json_object" },
-      messages,
+      body: {
+        model: cfg.model,
+        ...(effort ? { reasoning_effort: effort } : {}),
+        temperature: 0.1,
+        max_tokens: maxTokens,
+        response_format: { type: "json_object" },
+        messages,
+      },
+      maxTokens,
+      reasoningEffort: effort,
     },
     {
-      model: cfg.model,
-      temperature: 0.01,
-      top_p: 0.1,
-      max_tokens: 4096,
-      messages,
+      body: {
+        model: cfg.model,
+        ...(effort ? { reasoning_effort: effort } : {}),
+        temperature: 0.1,
+        max_tokens: maxTokens,
+        messages,
+      },
+      maxTokens,
+      reasoningEffort: effort,
     },
     {
-      model: cfg.model,
-      temperature: 0,
-      max_tokens: 4096,
-      messages,
+      body: {
+        model: cfg.model,
+        temperature: 0.1,
+        max_tokens: fallbackMaxTokens,
+        messages,
+      },
+      maxTokens: fallbackMaxTokens,
+      reasoningEffort: null,
     },
     {
-      model: cfg.model,
-      max_tokens: 4096,
-      messages,
+      body: {
+        model: cfg.model,
+        messages,
+      },
+      maxTokens: null,
+      reasoningEffort: null,
     },
   ];
 
-  let res: Response | null = null;
   for (let i = 0; i < variants.length; i++) {
-    res = await fetch(endpoint, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        ...(cfg.apiKey ? { Authorization: `Bearer ${cfg.apiKey}` } : {}),
-      },
-      signal: AbortSignal.timeout(timeoutMs),
-      body: JSON.stringify(variants[i]),
-    });
-
-    if (res.ok) break;
-    const errText = await res.text().catch(() => "");
-    if (
-      (res.status === 400 || res.status === 422) &&
-      /image_url|vision|multimodal|not support.*image|unsupported.*content|invalid.*type/i.test(errText)
-    ) {
-      markModelUnsupported(cfg);
+    const remainingBudget = deadlineAt - Date.now();
+    if (remainingBudget < 1_500) {
+      logVisionEvent({
+        event: "budget_exhausted",
+        pass: ctx.pass,
+        model: cfg.model,
+        variantIdx: i,
+        appliedCvCrop: ctx.appliedCvCrop,
+        trimBox: ctx.trimBox,
+      });
       return null;
     }
-    if (
-      (res.status === 400 || res.status === 422) &&
-      i < variants.length - 1 &&
-      /response_format|seed|top_p|temperature|json_object|unsupported|invalid.*param|unknown.*field/i.test(errText)
-    ) {
-      continue;
+
+    const v = variants[i];
+    const callTimeoutMs = Math.max(1_500, Math.min(maxCallTimeoutMs, remainingBudget));
+    const t0 = Date.now();
+    let res: Response;
+    try {
+      res = await fetch(endpoint, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          ...(cfg.apiKey ? { Authorization: `Bearer ${cfg.apiKey}` } : {}),
+        },
+        signal: AbortSignal.timeout(callTimeoutMs),
+        body: JSON.stringify(v.body),
+      });
+    } catch (err) {
+      const elapsedMs = Date.now() - t0;
+      const errMsg = err instanceof Error ? `${err.name}: ${err.message}` : String(err);
+      logVisionEvent({
+        event: "fetch_error",
+        pass: ctx.pass,
+        model: cfg.model,
+        variantIdx: i,
+        maxTokens: v.maxTokens,
+        reasoningEffort: v.reasoningEffort,
+        httpStatus: null,
+        elapsedMs,
+        appliedCvCrop: ctx.appliedCvCrop,
+        trimBox: ctx.trimBox,
+        errSnippet: errMsg.slice(0, 240),
+      });
+      throw err;
     }
-    return null;
+
+    const elapsedMs = Date.now() - t0;
+    if (!res.ok) {
+      const errText = await res.text().catch(() => "");
+      const errSnippet = errText.replace(/\s+/g, " ").trim().slice(0, 240);
+      logVisionEvent({
+        event: "http_error",
+        pass: ctx.pass,
+        model: cfg.model,
+        variantIdx: i,
+        maxTokens: v.maxTokens,
+        reasoningEffort: v.reasoningEffort,
+        httpStatus: res.status,
+        elapsedMs,
+        appliedCvCrop: ctx.appliedCvCrop,
+        trimBox: ctx.trimBox,
+        errSnippet,
+      });
+      if (
+        (res.status === 400 || res.status === 422) &&
+        /image_url|vision|multimodal|not support.*image|unsupported.*content|invalid.*type/i.test(errText)
+      ) {
+        markModelUnsupported(cfg);
+        return null;
+      }
+      // On any 400/422 (English or localized provider messages), step down to the next compatible variant
+      if ((res.status === 400 || res.status === 422) && i < variants.length - 1) {
+        continue;
+      }
+      return null;
+    }
+
+    let payload: {
+      choices?: Array<{
+        finish_reason?: string | null;
+        message?: {
+          content?: string | Array<{ type?: string; text?: string }> | null;
+          reasoning_content?: string | null;
+        };
+      }>;
+      usage?: {
+        prompt_tokens?: number;
+        completion_tokens?: number;
+        total_tokens?: number;
+      };
+      base_resp?: { status_code?: number; status_msg?: string };
+      error?: { message?: string; code?: string | number };
+    };
+    try {
+      payload = (await res.json()) as typeof payload;
+    } catch (err) {
+      logVisionEvent({
+        event: "invalid_http_json",
+        pass: ctx.pass,
+        model: cfg.model,
+        variantIdx: i,
+        maxTokens: v.maxTokens,
+        reasoningEffort: v.reasoningEffort,
+        httpStatus: res.status,
+        elapsedMs,
+        appliedCvCrop: ctx.appliedCvCrop,
+        trimBox: ctx.trimBox,
+        errSnippet: (err instanceof Error ? err.message : String(err)).slice(0, 240),
+      });
+      return null;
+    }
+
+    const choice = payload.choices?.[0];
+    const finishReason = choice?.finish_reason ?? null;
+    const msgContent = choice?.message?.content;
+    const reasoningStr = typeof choice?.message?.reasoning_content === "string" ? choice.message.reasoning_content : "";
+    const contentStr =
+      typeof msgContent === "string"
+        ? msgContent
+        : Array.isArray(msgContent)
+          ? msgContent.map((part) => (typeof part?.text === "string" ? part.text : "")).join("\n")
+          : "";
+    const promptTokens = payload.usage?.prompt_tokens ?? null;
+    const completionTokens = payload.usage?.completion_tokens ?? null;
+
+    // Handle gateways that return HTTP 200 with a provider-level error envelope (e.g. base_resp.status_code !== 0)
+    const providerErrCode =
+      payload.base_resp && typeof payload.base_resp.status_code === "number" && payload.base_resp.status_code !== 0
+        ? payload.base_resp.status_code
+        : payload.error?.code ?? null;
+    const providerErrMsg =
+      (payload.base_resp?.status_msg || payload.error?.message || "").replace(/\s+/g, " ").trim().slice(0, 240);
+
+    if (!contentStr && (providerErrCode !== null || providerErrMsg)) {
+      logVisionEvent({
+        event: "provider_error_200",
+        pass: ctx.pass,
+        model: cfg.model,
+        variantIdx: i,
+        maxTokens: v.maxTokens,
+        reasoningEffort: v.reasoningEffort,
+        httpStatus: res.status,
+        finishReason,
+        promptTokens,
+        completionTokens,
+        reasoningLen: reasoningStr.length,
+        contentLen: 0,
+        elapsedMs,
+        appliedCvCrop: ctx.appliedCvCrop,
+        trimBox: ctx.trimBox,
+        errSnippet: `${providerErrCode ?? ""} ${providerErrMsg}`.trim().slice(0, 240),
+      });
+      if (i < variants.length - 1) {
+        continue;
+      }
+      return null;
+    }
+
+    if (!contentStr || contentStr.length > 150_000) {
+      logVisionEvent({
+        event: "empty_content",
+        pass: ctx.pass,
+        model: cfg.model,
+        variantIdx: i,
+        maxTokens: v.maxTokens,
+        reasoningEffort: v.reasoningEffort,
+        httpStatus: res.status,
+        finishReason,
+        promptTokens,
+        completionTokens,
+        reasoningLen: reasoningStr.length,
+        contentLen: contentStr.length,
+        elapsedMs,
+        appliedCvCrop: ctx.appliedCvCrop,
+        trimBox: ctx.trimBox,
+      });
+      if (i < variants.length - 1 && deadlineAt - Date.now() >= 15_000) {
+        continue;
+      }
+      return null;
+    }
+
+    const extracted = extractVisionJsonText(contentStr);
+    if (extracted.truncatedThink || !extracted.json) {
+      logVisionEvent({
+        event: extracted.truncatedThink ? "truncated_think" : "empty_json",
+        pass: ctx.pass,
+        model: cfg.model,
+        variantIdx: i,
+        maxTokens: v.maxTokens,
+        reasoningEffort: v.reasoningEffort,
+        httpStatus: res.status,
+        finishReason,
+        promptTokens,
+        completionTokens,
+        reasoningLen: reasoningStr.length,
+        contentLen: contentStr.length,
+        elapsedMs,
+        appliedCvCrop: ctx.appliedCvCrop,
+        trimBox: ctx.trimBox,
+      });
+      if (i < variants.length - 1 && deadlineAt - Date.now() >= 15_000) {
+        continue;
+      }
+      return null;
+    }
+
+    try {
+      const parsed = JSON.parse(jsonrepair(extracted.json)) as RawVisionResponse;
+      logVisionEvent({
+        event: "ok",
+        pass: ctx.pass,
+        model: cfg.model,
+        variantIdx: i,
+        maxTokens: v.maxTokens,
+        reasoningEffort: v.reasoningEffort,
+        httpStatus: res.status,
+        finishReason,
+        promptTokens,
+        completionTokens,
+        reasoningLen: reasoningStr.length,
+        contentLen: contentStr.length,
+        elapsedMs,
+        appliedCvCrop: ctx.appliedCvCrop,
+        trimBox: ctx.trimBox,
+        retryTriggered: ctx.pass === "retry",
+        rawRooms: Array.isArray(parsed?.rooms) ? parsed.rooms.length : 0,
+      });
+      return parsed;
+    } catch (err) {
+      logVisionEvent({
+        event: "json_parse_error",
+        pass: ctx.pass,
+        model: cfg.model,
+        variantIdx: i,
+        maxTokens: v.maxTokens,
+        reasoningEffort: v.reasoningEffort,
+        httpStatus: res.status,
+        finishReason,
+        promptTokens,
+        completionTokens,
+        reasoningLen: reasoningStr.length,
+        contentLen: contentStr.length,
+        elapsedMs,
+        appliedCvCrop: ctx.appliedCvCrop,
+        trimBox: ctx.trimBox,
+        errSnippet: (err instanceof Error ? err.message : String(err)).slice(0, 240),
+      });
+      if (i < variants.length - 1 && deadlineAt - Date.now() >= 15_000) {
+        continue;
+      }
+      throw err;
+    }
   }
 
-  if (!res || !res.ok) return null;
-
-  const payload = (await res.json()) as {
-    choices?: Array<{ message?: { content?: string | Array<{ type?: string; text?: string }> } }>;
-  };
-  const msgContent = payload.choices?.[0]?.message?.content;
-  const contentStr =
-    typeof msgContent === "string"
-      ? msgContent
-      : Array.isArray(msgContent)
-        ? msgContent.map((part) => (typeof part?.text === "string" ? part.text : "")).join("\n")
-        : "";
-  if (!contentStr || contentStr.length > 150_000) return null;
-
-  const jsonStr = extractJsonText(contentStr);
-  return JSON.parse(jsonrepair(jsonStr)) as RawVisionResponse;
+  return null;
 }
 
 function buildSelfCheckCorrectionPrompt(
@@ -1411,8 +1725,9 @@ Re-inspect the floor plan carefully from scratch and output a single fully-conne
 }
 
 /**
- * Attempt multimodal Vision LLM floorplan recognition with CV-guided pre-crop, Manhattan wall peak snapping,
- * and automatic 1x defect-feedback self-check retry whenever topology/quality defects are detected.
+ * Attempt multimodal Vision LLM floorplan recognition with reliability-gated CV pre-crop,
+ * Manhattan wall peak snapping, and automatic 1x defect-feedback self-check retry whenever
+ * severe topology or semantic defects are detected within the total request budget.
  * Returns null cleanly (never crashes upload) if unconfigured, unsupported, timed out, or unparseable.
  */
 export async function recognizeFloorplanWithVision(
@@ -1430,16 +1745,27 @@ export async function recognizeFloorplanWithVision(
   const cfg = resolveFloorplanVisionConfig();
   if (!cfg || isModelMarkedUnsupported(cfg)) return null;
 
-  const { jpeg, aspect, trimBox, cvWallPeaks } = await prepareImageForVision(bytes, opts.cvStructure);
+  const { jpeg, aspect, trimBox, cvWallPeaks, appliedCvCrop } = await prepareImageForVision(bytes, opts.cvStructure);
   const dataUrl = `data:image/jpeg;base64,${jpeg.toString("base64")}`;
 
   const endpoint =
     /\/v\d+$/.test(cfg.baseUrl) || cfg.baseUrl.endsWith("/compatible-mode/v1")
       ? `${cfg.baseUrl}/chat/completions`
       : `${cfg.baseUrl}/v1/chat/completions`;
-  const timeoutMs = opts.timeoutMs ?? 45_000;
+  const totalBudgetMs = resolveFloorplanVisionTimeoutMs(opts.timeoutMs);
+  const deadlineAt = Date.now() + totalBudgetMs;
+  const firstCallMaxMs = Math.min(55_000, totalBudgetMs);
+  const trustedCvBounds = appliedCvCrop ? (opts.cvStructure?.mainBounds ?? null) : null;
 
-  const parsed1 = await callVisionCompletion(cfg, endpoint, VISION_USER_PROMPT, dataUrl, timeoutMs);
+  const parsed1 = await callVisionCompletion(
+    cfg,
+    endpoint,
+    VISION_USER_PROMPT,
+    dataUrl,
+    deadlineAt,
+    firstCallMaxMs,
+    { pass: "initial", appliedCvCrop, trimBox },
+  );
   if (!parsed1) return null;
 
   const orphanClues1: Array<{ a: Pt; b: Pt }> = [];
@@ -1453,22 +1779,31 @@ export async function recognizeFloorplanWithVision(
     model: cfg.model,
     includeOutdoor: opts.includeOutdoor,
     cvWallPeaks,
-    cvMainBounds: opts.cvStructure?.mainBounds ?? null,
+    cvMainBounds: trustedCvBounds,
     orphanCluesOut: orphanClues1,
   });
 
-  // Trigger 1x self-check retry whenever topology breaks, confidence is low, or CV bounds diverge significantly
-  const needsRetry =
-    plan1.recognition?.confidence === "low" ||
+  // Only spend a 1x self-check retry on real topology breaks or severe semantic defects (NEVER solely cv_bounds_mismatch)
+  const hasRealDefect =
+    plan1.rooms.length < 2 ||
     (plan1.recognition?.connectedComponents ?? 1) > 1 ||
     (plan1.recognition?.orphanWallCluesCount ?? 0) >= 2 ||
-    Boolean(plan1.recognition?.issues?.some((it) => it.code === "duplicate_kitchen" || it.code === "cv_bounds_mismatch"));
+    Boolean(plan1.recognition?.issues?.some((it) => it.code === "duplicate_kitchen" || it.code === "oversized_bathroom"));
 
-  if (!needsRetry) return plan1;
+  const remainingForRetry = deadlineAt - Date.now();
+  if (!hasRealDefect || remainingForRetry < 22_000) return plan1;
 
   try {
     const retryPrompt = buildSelfCheckCorrectionPrompt(plan1, orphanClues1);
-    const parsed2 = await callVisionCompletion(cfg, endpoint, retryPrompt, dataUrl, Math.min(timeoutMs, 35_000));
+    const parsed2 = await callVisionCompletion(
+      cfg,
+      endpoint,
+      retryPrompt,
+      dataUrl,
+      deadlineAt,
+      Math.min(35_000, remainingForRetry),
+      { pass: "retry", appliedCvCrop, trimBox },
+    );
     if (!parsed2) return plan1;
     const plan2 = stitchVisionFloorplan(parsed2, {
       aspect,
@@ -1480,10 +1815,19 @@ export async function recognizeFloorplanWithVision(
       model: cfg.model,
       includeOutdoor: opts.includeOutdoor,
       cvWallPeaks,
-      cvMainBounds: opts.cvStructure?.mainBounds ?? null,
+      cvMainBounds: trustedCvBounds,
     });
     return scoreRecognizedFloorplan(plan2) > scoreRecognizedFloorplan(plan1) ? plan2 : plan1;
-  } catch {
+  } catch (err) {
+    logVisionEvent({
+      event: "retry_error",
+      pass: "retry",
+      model: cfg.model,
+      appliedCvCrop,
+      trimBox,
+      retryTriggered: true,
+      errSnippet: (err instanceof Error ? err.message : String(err)).slice(0, 240),
+    });
     return plan1;
   }
 }

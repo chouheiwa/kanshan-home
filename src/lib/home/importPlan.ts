@@ -437,11 +437,16 @@ export function evaluateFloorplanQuality(
 
   const errorCount = issues.filter((it) => it.severity === "error").length;
   const warnCount = issues.filter((it) => it.severity === "warn").length;
+  // cv_bounds_mismatch is a soft informational alignment hint (colored brochures often have noisy CV bounds)
+  // and must NOT combine with low_bbox_fill on L-shaped apartments to falsely downgrade a connected plan to "low".
+  const significantWarnCount = issues.filter(
+    (it) => it.severity === "warn" && it.code !== "cv_bounds_mismatch",
+  ).length;
 
   let confidence: RecognitionConfidence;
   if (n <= 1 || connectedComponents > 1 || orphanWallCluesCount >= 2 || errorCount > 0) {
     confidence = "low";
-  } else if (warnCount >= 2) {
+  } else if (significantWarnCount >= 2) {
     confidence = "low";
   } else if (warnCount >= 1 || opts?.usedRelaxedCv) {
     confidence = "medium";

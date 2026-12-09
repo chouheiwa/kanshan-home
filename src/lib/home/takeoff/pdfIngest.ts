@@ -8,6 +8,8 @@ import { resolvePublicAssetUrl } from "../assetUrl";
 export const MAX_PDF_BYTES = 15 * 1024 * 1024;
 export const DEFAULT_THUMBNAIL_DPI = 56;
 export const DEFAULT_CAPTURE_DPI = 150;
+export const PDF_RENDER_MAX_DIM_PX = 1800;
+export const PDF_UPLOAD_MAX_BYTES = 3.5 * 1024 * 1024;
 
 export type PdfPageSummary = {
   pageNumber: number;
@@ -32,9 +34,137 @@ export type RenderedPdfPage = {
   scale: number;
   dataUrl: string;
   raster: GrayscaleRaster;
+  /** Compressed upload blob (JPEG preferred, PNG fallback) ready for `/api/floorplan/import` */
   pngBlob?: Blob;
+  uploadFormat?: "jpg" | "png";
   detectedScale: { ratio: number; label: string } | null;
 };
+
+/**
+ * Decode a `data:image/...;base64,...` URL into a Blob.
+ * Used as a Safari-safe fallback when `canvas.toBlob` returns `null` under memory pressure.
+ */
+export function dataUrlToBlob(dataUrl: string): Blob | undefined {
+  const m = /^data:([^;,]+);base64,(.+)$/i.exec(dataUrl.trim());
+  if (!m) return undefined;
+  const mime = m[1];
+  const b64 = m[2].replace(/\s+/g, "");
+  try {
+    const bin = typeof atob === "function" ? atob(b64) : Buffer.from(b64, "base64").toString("binary");
+    const out = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+    return new Blob([out], { type: mime });
+  } catch {
+    return undefined;
+  }
+}
+
+export type CanvasEncoderLike = {
+  toDataURL: (type?: string, quality?: number) => string;
+  toBlob: (cb: (blob: Blob | null) => void, type?: string, quality?: number) => void;
+};
+
+/**
+ * Encode a rendered PDF page canvas into a compact JPEG (<= 3.5 MB) for `/api/floorplan/import`
+ * while gracefully falling back to `dataUrlToBlob` if Safari's `canvas.toBlob` returns `null`.
+ */
+export async function encodeCanvasForFloorplanUpload(
+  canvas: CanvasEncoderLike,
+  opts?: { maxBytes?: number },
+): Promise<{ dataUrl: string; blob: Blob | undefined; format: "jpg" | "png" }> {
+  const maxBytes = opts?.maxBytes ?? PDF_UPLOAD_MAX_BYTES;
+  const toBlobAsync = (mime: string, quality?: number) =>
+    new Promise<Blob | null>((resolve) => {
+      try {
+        canvas.toBlob((b) => resolve(b), mime, quality);
+      } catch {
+        resolve(null);
+      }
+    });
+
+  let dataUrl = "";
+  try {
+    dataUrl = canvas.toDataURL("image/jpeg", 0.88);
+  } catch {
+    dataUrl = "";
+  }
+  if (!dataUrl || !dataUrl.startsWith("data:image/")) {
+    try {
+      dataUrl = canvas.toDataURL("image/png");
+    } catch {
+      dataUrl = "";
+    }
+  }
+
+  let blob = await toBlobAsync("image/jpeg", 0.88);
+  if (blob && blob.size > maxBytes) {
+    const smaller = await toBlobAsync("image/jpeg", 0.76);
+    if (smaller) blob = smaller;
+  }
+  if (blob && blob.size > maxBytes) {
+    const tiny = await toBlobAsync("image/jpeg", 0.64);
+    if (tiny) blob = tiny;
+  }
+  if (blob) {
+    const format: "jpg" | "png" = blob.type === "image/png" ? "png" : "jpg";
+    return { dataUrl, blob, format };
+  }
+
+  // Safari memory-pressure fallback: decode dataUrl directly when canvas.toBlob returns null
+  const fromDataUrl = dataUrl ? dataUrlToBlob(dataUrl) : undefined;
+  const format: "jpg" | "png" =
+    fromDataUrl?.type === "image/png" || dataUrl.startsWith("data:image/png") ? "png" : "jpg";
+  return { dataUrl, blob: fromDataUrl, format };
+}
+
+export function buildSheetRecognitionQuery(params: {
+  uploadFormat: "jpg" | "png" | "webp";
+  width: number;
+  height: number;
+  units?: "metric" | "imperial";
+  rawWidth?: string;
+  rawArea?: string;
+  calibration?: { metresPerPixel: number } | null;
+}): { query: URLSearchParams; estimatedWidthM: number | null } {
+  const query = new URLSearchParams({ format: params.uploadFormat });
+  const units = params.units ?? "metric";
+  const rawWidth = (params.rawWidth ?? "").trim();
+  const rawArea = (params.rawArea ?? "").trim();
+
+  if (rawWidth) {
+    const num = Number(rawWidth);
+    if (Number.isFinite(num) && num > 0) {
+      const metres = units === "imperial" ? Math.round(num * 0.3048 * 1000) / 1000 : num;
+      if (metres >= 1 && metres <= 60) {
+        query.set("width", String(metres));
+        return { query, estimatedWidthM: null };
+      }
+    }
+  }
+
+  if (params.calibration && Number.isFinite(params.calibration.metresPerPixel) && params.calibration.metresPerPixel > 0) {
+    const widthM = Math.max(1, Math.min(60, Math.round(params.width * params.calibration.metresPerPixel * 100) / 100));
+    query.set("width", String(widthM));
+    return { query, estimatedWidthM: null };
+  }
+
+  if (rawArea) {
+    const areaNum = Number(rawArea);
+    if (Number.isFinite(areaNum) && areaNum > 0) {
+      const areaM2 = units === "imperial" ? Math.round((areaNum / 10.7639) * 10) / 10 : areaNum;
+      if (areaM2 >= 10 && areaM2 <= 1500) {
+        query.set("area", String(areaM2));
+        return { query, estimatedWidthM: null };
+      }
+    }
+  }
+
+  const aspect = params.width > 0 && params.height > 0 ? params.width / params.height : 1.35;
+  const estimatedM = Math.min(18, Math.max(8, Math.round(aspect * 8.5 * 2) / 2));
+  query.set("estimatedWidth", String(estimatedM));
+  query.set("autoScale", "1");
+  return { query, estimatedWidthM: estimatedM };
+}
 
 export function isPdfBytes(bytes: Uint8Array): boolean {
   if (bytes.length < 5) return false;
@@ -74,8 +204,10 @@ export async function inspectPdfBytes(bytes: Uint8Array | ArrayBuffer): Promise<
 let workerConfigured = false;
 
 async function getPdfJs() {
-  const pdfjs = await import("pdfjs-dist");
+  // Use pdfjs-dist legacy build for broad Safari compatibility (avoids ES2025/2026 worker crashes on Safari < 26.2)
+  const pdfjs = await import("pdfjs-dist/legacy/build/pdf.mjs");
   if (!workerConfigured && typeof window !== "undefined") {
+    // Always resolve via same-origin path (resolvePublicAssetUrl excludes /pdf.worker.min.mjs from cross-origin CDN)
     pdfjs.GlobalWorkerOptions.workerSrc = resolvePublicAssetUrl("/pdf.worker.min.mjs");
     workerConfigured = true;
   }
@@ -173,16 +305,15 @@ export async function openPdfInBrowser(input: ArrayBuffer | Uint8Array): Promise
       const page = await doc.getPage(pageNumber);
       const vp1 = page.getViewport({ scale: 1 });
       let scale = clampedDpi / 72;
-      // Cap rendered canvas to 2200px max dimension so browser memory & flood-fill remain instant
+      // Cap rendered canvas to 1800px max dimension so Safari memory, flood-fill, and JPEG upload stay fast & < 10 MB
       const maxEdge = Math.max(vp1.width * scale, vp1.height * scale);
-      if (maxEdge > 2200) scale *= 2200 / maxEdge;
+      if (maxEdge > PDF_RENDER_MAX_DIM_PX) scale *= PDF_RENDER_MAX_DIM_PX / maxEdge;
       const effectiveDpi = Math.round(scale * 72);
 
       const { canvas, ctx, width, height } = await renderToCanvas(pageNumber, scale);
       const imageData = ctx.getImageData(0, 0, width, height);
       const raster = rgbaToGrayscale(imageData.data, width, height);
-      const dataUrl = canvas.toDataURL("image/png");
-      const pngBlob = await new Promise<Blob | undefined>((resolve) => canvas.toBlob((b) => resolve(b ?? undefined), "image/png"));
+      const encoded = await encodeCanvasForFloorplanUpload(canvas);
       const summary = pages.find((p) => p.pageNumber === pageNumber);
 
       return {
@@ -191,9 +322,10 @@ export async function openPdfInBrowser(input: ArrayBuffer | Uint8Array): Promise
         height,
         dpi: effectiveDpi,
         scale,
-        dataUrl,
+        dataUrl: encoded.dataUrl,
         raster,
-        pngBlob,
+        pngBlob: encoded.blob,
+        uploadFormat: encoded.format,
         detectedScale: summary?.detectedScale ?? null,
       };
     },

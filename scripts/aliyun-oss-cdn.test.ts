@@ -101,9 +101,10 @@ test("resolvePublicAssetUrl: unset env passthrough, CDN prefixing, trailing slas
       resolvePublicAssetUrl("/kanshan/brand-icon-128.png"),
       "https://cdn.kanshanhome.chouheiwa.top/kanshan/brand-icon-128.png",
     );
+    // PDF worker MUST stay same-origin even when CDN is enabled (browsers reject cross-origin ESM Worker with SecurityError)
     assert.equal(
       resolvePublicAssetUrl("/pdf.worker.min.mjs"),
-      "https://cdn.kanshanhome.chouheiwa.top/pdf.worker.min.mjs",
+      "/pdf.worker.min.mjs",
     );
 
     // Non-rewritten paths (API, page routes, absolute URLs, data/blob URLs)

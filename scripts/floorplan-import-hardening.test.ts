@@ -26,11 +26,21 @@ const TEST_UPLOADS_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "kanshan-fp-harde
 process.env.KANSHAN_UPLOADS_DIR = TEST_UPLOADS_DIR;
 
 import { AUTH_COOKIE, createAuthSession, registerUser } from "../src/lib/auth";
+import { resolvePublicAssetUrl } from "../src/lib/home/assetUrl";
 import { evaluateFloorplanQuality, resolveAdjacencyGapTolM } from "../src/lib/home/importPlan";
 import { analyzeRasterStructure, snapAdjacentRoomWallsToCenterline } from "../src/lib/home/rasterPlan";
 import { clearPlanRecognitionCache, readUploadedPlan } from "../src/lib/home/readPlan";
 import {
+  buildSheetRecognitionQuery,
+  dataUrlToBlob,
+  encodeCanvasForFloorplanUpload,
+} from "../src/lib/home/takeoff/pdfIngest";
+import {
+  extractVisionJsonText,
   fuseCvGeometryWithVlmLabels,
+  prepareImageForVision,
+  resolveFloorplanVisionMaxTokens,
+  resolveFloorplanVisionReasoningEffort,
   stitchVisionFloorplan,
 } from "../src/lib/home/visionPlan";
 import {
@@ -247,7 +257,9 @@ test("Phase 2: Self-check retry rescues broken VLM pass, and CV-VLM hybrid fusio
   let callCount = 0;
   let scenario: "retry_fixes" | "always_broken" = "retry_fixes";
   let sawCorrectionPrompt = false;
-  let sawForbiddenReasoningLow = false;
+  let sawDefaultReasoningLow = false;
+  let sawDefaultMaxTokens16k = false;
+  let sawUnsafeSampling = false;
 
   const brokenPayload = {
     totalAreaM2: 100,
@@ -277,7 +289,9 @@ test("Phase 2: Self-check retry rescues broken VLM pass, and CV-VLM hybrid fusio
     for await (const c of req) chunks.push(c);
     const body = JSON.parse(Buffer.concat(chunks).toString("utf8"));
     callCount++;
-    if (body.reasoning_effort === "low") sawForbiddenReasoningLow = true;
+    if (body.reasoning_effort === "low") sawDefaultReasoningLow = true;
+    if (body.max_tokens === 16384) sawDefaultMaxTokens16k = true;
+    if (body.top_p !== undefined || body.seed !== undefined || body.temperature === 0) sawUnsafeSampling = true;
     const textPart = body.messages?.[0]?.content?.[0]?.text ?? "";
     if (typeof textPart === "string" && textPart.includes("CORRECTION PASS")) {
       sawCorrectionPrompt = true;
@@ -305,7 +319,9 @@ test("Phase 2: Self-check retry rescues broken VLM pass, and CV-VLM hybrid fusio
     // 1. First pass broken -> automatic 1x self-check retry fixes it!
     scenario = "retry_fixes";
     const rescued = await readUploadedPlan(jpg, "jpg", undefined, undefined, { estimatedWidthMetres: 10 });
-    assert.equal(sawForbiddenReasoningLow, false, "Must NEVER send reasoning_effort=low");
+    assert.equal(sawDefaultReasoningLow, true, "Must default to reasoning_effort=low for thinking models");
+    assert.equal(sawDefaultMaxTokens16k, true, "Must default to max_tokens=16384 headroom");
+    assert.equal(sawUnsafeSampling, false, "Must NEVER send top_p, seed, or temperature=0");
     assert.equal(sawCorrectionPrompt, true, "Must trigger 1x CORRECTION PASS self-check retry on broken topology");
     assert.equal(callCount, 2, "Expected 2 calls (initial + 1 self-check retry)");
     assert.equal(rescued.recognition?.engine, "vision_ai");
@@ -894,4 +910,284 @@ test("Phase 2: Vision gateway auto-degrades when optional parameters (response_f
     if (prevKey === undefined) delete process.env.FLOORPLAN_VISION_API_KEY;
     else process.env.FLOORPLAN_VISION_API_KEY = prevKey;
   }
+});
+
+test("P0-1: Vision config defaults (reasoning_effort=low, max_tokens=16384), env overrides, unclosed <think> guard, and HTTP-200 base_resp fallback", async () => {
+  const prevMax = process.env.FLOORPLAN_VISION_MAX_TOKENS;
+  const prevEff = process.env.FLOORPLAN_VISION_REASONING_EFFORT;
+  try {
+    delete process.env.FLOORPLAN_VISION_MAX_TOKENS;
+    delete process.env.FLOORPLAN_VISION_REASONING_EFFORT;
+    assert.equal(resolveFloorplanVisionMaxTokens(), 16384);
+    assert.equal(resolveFloorplanVisionReasoningEffort(), "low");
+
+    process.env.FLOORPLAN_VISION_MAX_TOKENS = "32768";
+    process.env.FLOORPLAN_VISION_REASONING_EFFORT = "medium";
+    assert.equal(resolveFloorplanVisionMaxTokens(), 32768);
+    assert.equal(resolveFloorplanVisionReasoningEffort(), "medium");
+
+    process.env.FLOORPLAN_VISION_MAX_TOKENS = "999999";
+    process.env.FLOORPLAN_VISION_REASONING_EFFORT = "none";
+    assert.equal(resolveFloorplanVisionMaxTokens(), 32768, "Must clamp max_tokens at 32768");
+    assert.equal(resolveFloorplanVisionReasoningEffort(), null, "none disables reasoning_effort");
+  } finally {
+    if (prevMax === undefined) delete process.env.FLOORPLAN_VISION_MAX_TOKENS;
+    else process.env.FLOORPLAN_VISION_MAX_TOKENS = prevMax;
+    if (prevEff === undefined) delete process.env.FLOORPLAN_VISION_REASONING_EFFORT;
+    else process.env.FLOORPLAN_VISION_REASONING_EFFORT = prevEff;
+  }
+
+  // Unclosed <think> with embedded example JSON must be rejected as truncatedThink (never plucked)
+  const unclosed = extractVisionJsonText('<think>Let me output {"rooms":[{"kind":"living","bbox":[0,0,500,500]}]} soon...');
+  assert.equal(unclosed.truncatedThink, true);
+  assert.equal(unclosed.json, "");
+
+  // Closed <think>...</think> followed by real JSON extracts cleanly
+  const closed = extractVisionJsonText('<think>thinking {"dummy":1}</think>\n```json\n{"rooms":[]}\n```');
+  assert.equal(closed.truncatedThink, false);
+  assert.equal(closed.json, '{"rooms":[]}');
+
+  // Gateway returning HTTP 200 provider base_resp error on Variant 0 + localized 400 on Variant 1 must degrade cleanly to Variant 2
+  clearPlanRecognitionCache();
+  const seenBodies: Array<Record<string, unknown>> = [];
+  const server = createServer(async (req, res) => {
+    const chunks: Buffer[] = [];
+    for await (const c of req) chunks.push(c);
+    const body = JSON.parse(Buffer.concat(chunks).toString("utf8")) as Record<string, unknown>;
+    seenBodies.push(body);
+    res.setHeader("Content-Type", "application/json");
+    if (seenBodies.length === 1) {
+      // HTTP 200 with provider-level base_resp error and null choices
+      res.end(JSON.stringify({ base_resp: { status_code: 2013, status_msg: "参数不合法" }, choices: null }));
+      return;
+    }
+    if (seenBodies.length === 2) {
+      // Localized Chinese HTTP 400 rejection on reasoning_effort / 16384
+      res.statusCode = 400;
+      res.end(JSON.stringify({ message: "不支持的参数：reasoning_effort 或 max_tokens 超限" }));
+      return;
+    }
+    res.end(
+      JSON.stringify({
+        choices: [
+          {
+            finish_reason: "stop",
+            message: {
+              reasoning_content: "step-by-step floorplan analysis",
+              content: JSON.stringify({
+                envelope: [120, 120, 880, 880],
+                totalAreaM2: 97,
+                areaKind: "gross",
+                rooms: [
+                  { kind: "living", label: "客厅", bbox: [120, 120, 500, 500] },
+                  { kind: "kitchen", label: "厨房", bbox: [500, 120, 880, 500] },
+                  { kind: "bedroom", label: "主卧", bbox: [120, 500, 500, 880] },
+                  { kind: "bedroom", label: "次卧", bbox: [500, 500, 880, 880] },
+                ],
+              }),
+            },
+          },
+        ],
+        usage: { prompt_tokens: 900, completion_tokens: 420 },
+      }),
+    );
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const port = (server.address() as { port: number }).port;
+  const jpg = await sharp(CLEAN_4ROOM_SVG).jpeg({ quality: 86 }).toBuffer();
+
+  const prevBase = process.env.FLOORPLAN_VISION_BASE_URL;
+  const prevModel = process.env.FLOORPLAN_VISION_MODEL;
+  const prevKey = process.env.FLOORPLAN_VISION_API_KEY;
+  process.env.FLOORPLAN_VISION_BASE_URL = `http://127.0.0.1:${port}/v1`;
+  process.env.FLOORPLAN_VISION_MODEL = "mock-thinking-model";
+  process.env.FLOORPLAN_VISION_API_KEY = "test-key";
+
+  try {
+    const plan = await readUploadedPlan(jpg, "jpg", undefined, undefined, { estimatedWidthMetres: 11.5 });
+    assert.equal(seenBodies.length, 3, "Must step from Variant 0 (base_resp) -> Variant 1 (CN 400) -> Variant 2");
+    assert.equal(seenBodies[0].reasoning_effort, "low");
+    assert.equal(seenBodies[0].max_tokens, 16384);
+    assert.equal(seenBodies[0].temperature, 0.1);
+    assert.equal(seenBodies[0].top_p, undefined);
+    assert.equal(seenBodies[0].seed, undefined);
+    assert.deepEqual(seenBodies[0].response_format, { type: "json_object" });
+
+    assert.equal(seenBodies[1].response_format, undefined);
+    assert.equal(seenBodies[1].reasoning_effort, "low");
+    assert.equal(seenBodies[1].max_tokens, 16384);
+
+    assert.equal(seenBodies[2].reasoning_effort, undefined);
+    assert.equal(seenBodies[2].max_tokens, 8192);
+    assert.equal(seenBodies[2].temperature, 0.1, "Must NEVER send temperature=0 on any variant");
+
+    assert.equal(plan.recognition?.engine, "vision_ai");
+    assert.equal(plan.rooms.length, 4);
+  } finally {
+    server.close();
+    clearPlanRecognitionCache();
+    if (prevBase === undefined) delete process.env.FLOORPLAN_VISION_BASE_URL;
+    else process.env.FLOORPLAN_VISION_BASE_URL = prevBase;
+    if (prevModel === undefined) delete process.env.FLOORPLAN_VISION_MODEL;
+    else process.env.FLOORPLAN_VISION_MODEL = prevModel;
+    if (prevKey === undefined) delete process.env.FLOORPLAN_VISION_API_KEY;
+    else process.env.FLOORPLAN_VISION_API_KEY = prevKey;
+  }
+});
+
+test("P0-2: prepareImageForVision skips CV pre-crop on low-CV-fill 533x399 brochure (preserving outer mm dimensions) & hybrid arbitration keeps complete VLM over incomplete CV", async () => {
+  // 533x399 brochure with outer mm dimension lines, dark furniture blocks, and wide open bottom glazing so CV leaks
+  const BROCHURE_533_SVG = Buffer.from(`
+  <svg width="533" height="399" xmlns="http://www.w3.org/2000/svg">
+    <rect width="533" height="399" fill="#ffffff"/>
+    <text x="266" y="18" font-size="11" fill="#333" text-anchor="middle">1250  1480  2755  2555  825</text>
+    <text x="266" y="388" font-size="11" fill="#333" text-anchor="middle">850  1505  950  2030  1805</text>
+    <text x="16" y="200" font-size="11" fill="#333">9390</text>
+    <text x="500" y="200" font-size="11" fill="#333">10115</text>
+    <!-- Top two small enclosed rooms -->
+    <rect x="145" y="55" width="90" height="80" fill="#eef1f5" stroke="#111111" stroke-width="7"/>
+    <rect x="235" y="55" width="110" height="80" fill="#f7eed8" stroke="#111111" stroke-width="7"/>
+    <!-- Lower living + bedrooms with wide unsealed bottom bay-window openings so CV flood-fill leaks out -->
+    <rect x="145" y="135" width="240" height="190" fill="#fbf3dc"/>
+    <path d="M145 135 V325 M385 135 V325" stroke="#111111" stroke-width="7" fill="none"/>
+    <!-- Dark furniture block inside lower area -->
+    <rect x="295" y="210" width="70" height="45" fill="#50443c"/>
+  </svg>
+  `);
+  const jpg = await sharp(BROCHURE_533_SVG).jpeg({ quality: 88 }).toBuffer();
+  const { data: rgbBuf, info } = await sharp(jpg).removeAlpha().toColourspace("srgb").raw().toBuffer({ resolveWithObject: true });
+  const rgb = new Uint8Array(rgbBuf.buffer, rgbBuf.byteOffset, rgbBuf.byteLength);
+  const pixels = new Uint8Array(info.width * info.height);
+  for (let i = 0; i < pixels.length; i++) {
+    pixels[i] = Math.round(0.299 * rgb[i * 3] + 0.587 * rgb[i * 3 + 1] + 0.114 * rgb[i * 3 + 2]);
+  }
+
+  const cvStruct = analyzeRasterStructure({ pixels, rgb, width: info.width, height: info.height });
+  assert.equal(cvStruct.cvCropReliable, false, "Leaking brochure with low CV room count/fill must NOT mark cvCropReliable");
+
+  const prep = await prepareImageForVision(jpg, cvStruct);
+  const prepMeta = await sharp(prep.jpeg).metadata();
+  assert.equal(prep.appliedCvCrop, false, "Must skip CV pre-crop when CV structure is unreliable");
+  assert.equal(prep.cvWallPeaks, undefined, "Must NOT inject noisy CV peaks when CV pre-crop is skipped");
+  assert.ok(prep.trimBox.w >= 0.78 && prep.trimBox.h >= 0.78, `Outer mm dimensions must remain inside trimBox, got ${JSON.stringify(prep.trimBox)}`);
+  assert.ok(Math.max(prepMeta.width ?? 0, prepMeta.height ?? 0) >= 1000, "Small 533x399 brochure should gently upscale for crisp OCR");
+
+  // Soft cv_bounds_mismatch + low_bbox_fill on a connected L-shaped VLM plan must stay medium (NOT downgraded to low)
+  const lShapeRooms = [
+    { id: "r1", kind: "living" as const, area: 28, polygon: [{ x: 2, z: 0 }, { x: 6, z: 0 }, { x: 6, z: 7 }, { x: 2, z: 7 }] },
+    { id: "r2", kind: "bedroom" as const, area: 14, polygon: [{ x: 6, z: 0 }, { x: 9.5, z: 0 }, { x: 9.5, z: 4 }, { x: 6, z: 4 }] },
+    { id: "r3", kind: "bedroom" as const, area: 12, polygon: [{ x: 0, z: 4 }, { x: 2, z: 4 }, { x: 2, z: 10 }, { x: 0, z: 10 }] },
+  ];
+  const lBounds = { minX: 0, maxX: 9.5, minZ: 0, maxZ: 10 };
+  const lQuality = evaluateFloorplanQuality(lShapeRooms, lBounds, { cvBoundsMismatchRatio: 0.4 });
+  assert.equal(lQuality.connectedComponents, 1);
+  assert.equal(lQuality.confidence, "medium", "Soft cv_bounds_mismatch + low_bbox_fill must NOT downgrade connected plan to low");
+
+  // Hybrid arbitration must NOT overwrite a 5-room VLM plan with an incomplete 2-room CV fragment
+  clearPlanRecognitionCache();
+  const server = createServer(async (req, res) => {
+    for await (const _c of req) {
+      // drain
+    }
+    res.setHeader("Content-Type", "application/json");
+    res.end(
+      JSON.stringify({
+        choices: [
+          {
+            message: {
+              content: JSON.stringify({
+                envelope: [120, 120, 880, 880],
+                totalAreaM2: 97,
+                areaKind: "gross",
+                rooms: [
+                  { kind: "bathroom", label: "卫生间B", bbox: [250, 120, 420, 340] },
+                  { kind: "kitchen", label: "厨房", bbox: [420, 120, 620, 340] },
+                  { kind: "bedroom", label: "卧室B", bbox: [620, 120, 820, 340] },
+                  { kind: "living", label: "客厅", bbox: [320, 340, 660, 820] },
+                  { kind: "bedroom", label: "卧室A", bbox: [660, 480, 850, 820] },
+                  // Intentionally slightly detached room so arbitration runs against incomplete 2-room CV
+                  { kind: "bedroom", label: "卧室C", bbox: [100, 620, 240, 860] },
+                ],
+              }),
+            },
+          },
+        ],
+      }),
+    );
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const port = (server.address() as { port: number }).port;
+  const prevBase = process.env.FLOORPLAN_VISION_BASE_URL;
+  const prevModel = process.env.FLOORPLAN_VISION_MODEL;
+  const prevKey = process.env.FLOORPLAN_VISION_API_KEY;
+  process.env.FLOORPLAN_VISION_BASE_URL = `http://127.0.0.1:${port}/v1`;
+  process.env.FLOORPLAN_VISION_MODEL = "mock-vlm-arbitration";
+  process.env.FLOORPLAN_VISION_API_KEY = "test-key";
+
+  try {
+    const plan = await readUploadedPlan(jpg, "jpg", undefined, undefined, { estimatedWidthMetres: 11.5 });
+    assert.equal(plan.recognition?.engine, "vision_ai", "Incomplete 2-room CV must NEVER hijack 6-room VLM via cv_vlm_hybrid");
+    assert.equal(plan.rooms.length, 6);
+  } finally {
+    server.close();
+    clearPlanRecognitionCache();
+    if (prevBase === undefined) delete process.env.FLOORPLAN_VISION_BASE_URL;
+    else process.env.FLOORPLAN_VISION_BASE_URL = prevBase;
+    if (prevModel === undefined) delete process.env.FLOORPLAN_VISION_MODEL;
+    else process.env.FLOORPLAN_VISION_MODEL = prevModel;
+    if (prevKey === undefined) delete process.env.FLOORPLAN_VISION_API_KEY;
+    else process.env.FLOORPLAN_VISION_API_KEY = prevKey;
+  }
+});
+
+test("P0-3: PDF worker stays same-origin under CDN, JPEG upload encoder falls back cleanly when canvas.toBlob returns null, and sheet query preserves area & aspect ratio", async () => {
+  // 1. /pdf.worker.min.mjs must never be rewritten to a cross-origin CDN
+  const prevCdn = process.env.NEXT_PUBLIC_ASSET_CDN_URL;
+  process.env.NEXT_PUBLIC_ASSET_CDN_URL = "https://cdn.kanshanhome.chouheiwa.top";
+  try {
+    assert.equal(resolvePublicAssetUrl("/pdf.worker.min.mjs"), "/pdf.worker.min.mjs");
+  } finally {
+    if (prevCdn === undefined) delete process.env.NEXT_PUBLIC_ASSET_CDN_URL;
+    else process.env.NEXT_PUBLIC_ASSET_CDN_URL = prevCdn;
+  }
+
+  // 2. Compressed JPEG encoding + Safari null-toBlob dataUrl fallback
+  const sampleJpeg = await sharp(CLEAN_4ROOM_SVG).resize(320, 240).jpeg({ quality: 82 }).toBuffer();
+  const sampleDataUrl = `data:image/jpeg;base64,${sampleJpeg.toString("base64")}`;
+  const decoded = dataUrlToBlob(sampleDataUrl);
+  assert.ok(decoded && decoded.size === sampleJpeg.length && decoded.type === "image/jpeg");
+
+  const normalEnc = await encodeCanvasForFloorplanUpload({
+    toDataURL: () => sampleDataUrl,
+    toBlob: (cb, mime) => cb(new Blob([new Uint8Array(sampleJpeg)], { type: mime ?? "image/jpeg" })),
+  });
+  assert.equal(normalEnc.format, "jpg");
+  assert.ok(normalEnc.blob && normalEnc.blob.size === sampleJpeg.length);
+
+  const safariFallbackEnc = await encodeCanvasForFloorplanUpload({
+    toDataURL: () => sampleDataUrl,
+    toBlob: (cb) => cb(null), // simulate Safari memory-pressure null return
+  });
+  assert.equal(safariFallbackEnc.format, "jpg");
+  assert.ok(safariFallbackEnc.blob && safariFallbackEnc.blob.size === sampleJpeg.length, "Must fall back to dataUrlToBlob when canvas.toBlob returns null");
+
+  // 3. buildSheetRecognitionQuery passes area, explicit width, calibration, and aspect-aware estimatedWidth (never hardcoded 10)
+  const qArea = buildSheetRecognitionQuery({ uploadFormat: "jpg", width: 1272, height: 1800, rawArea: "97" });
+  assert.equal(qArea.query.get("format"), "jpg");
+  assert.equal(qArea.query.get("area"), "97");
+  assert.equal(qArea.query.get("estimatedWidth"), null);
+
+  const qAspectWide = buildSheetRecognitionQuery({ uploadFormat: "jpg", width: 1600, height: 1000 });
+  assert.equal(qAspectWide.query.get("autoScale"), "1");
+  assert.equal(qAspectWide.query.get("estimatedWidth"), "13.5");
+  assert.equal(qAspectWide.estimatedWidthM, 13.5);
+
+  const qCal = buildSheetRecognitionQuery({
+    uploadFormat: "jpg",
+    width: 1555,
+    height: 2200,
+    calibration: { metresPerPixel: 0.008 },
+  });
+  assert.equal(qCal.query.get("width"), "12.44");
+  assert.equal(qCal.query.get("autoScale"), null);
 });
