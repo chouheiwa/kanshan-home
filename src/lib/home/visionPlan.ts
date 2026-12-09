@@ -6,10 +6,12 @@
 import { jsonrepair } from "jsonrepair";
 import sharp from "sharp";
 import { llmConfig } from "../agent/llm";
+import { roomInterior } from "./geometry";
 import type { RasterPlanFormat } from "./imageFormats";
 import {
   buildRoomLabelName,
   distanceToEdge,
+  evaluateFloorplanQuality,
   isOutdoorRoom,
   polygonArea,
   ROOM_KINDS,
@@ -17,12 +19,12 @@ import {
   validateImportedPlan,
 } from "./importPlan";
 import { pointInPolygon } from "./layout";
+import type { RasterStructureAnalysis } from "./rasterPlan";
 import type {
   ExcludedOutdoorZone,
   FloorplanZone,
   ImportedFloorplan,
   Pt,
-  RecognitionConfidence,
   RoomKind,
   WallClue,
 } from "./types";
@@ -61,6 +63,7 @@ export type RawVisionResponse = {
   totalAreaM2?: number | string | null;
   areaKind?: "gross" | "net" | string | null;
   printedWidthM?: number | string | null;
+  envelope?: [number, number, number, number] | null;
   rooms: RawVisionRoom[];
   doors?: RawVisionDoor[];
   wallClues?: RawVisionWallClue[];
@@ -81,6 +84,12 @@ export type StitchVisionOptions = {
   model?: string;
   /** When true, keep outdoor zones (courtyard/garden/terrace) inside plan.rooms instead of auto-filtering them */
   includeOutdoor?: boolean;
+  /** Strong CV Manhattan wall peaks in VLM 0..1000 space for snapping drifted coordinates onto real pixel walls */
+  cvWallPeaks?: { xs: number[]; zs: number[] };
+  /** Main building wall bounding box in original image [0..1] space from deterministic CV backbone */
+  cvMainBounds?: NormalizedCropBox | null;
+  /** Optional collector for dropped unsnapped wall clues (used for self-check retry prompts) */
+  orphanCluesOut?: Array<{ a: Pt; b: Pt }>;
 };
 
 // Negative cache for models that explicitly reject multimodal image_url payloads (10 min TTL)
@@ -136,18 +145,18 @@ function markModelUnsupported(cfg: VisionProviderConfig): void {
   unsupportedModels.set(`${cfg.baseUrl}|${cfg.model}`, Date.now() + UNSUPPORTED_TTL_MS);
 }
 
-const VISION_USER_PROMPT = `Extract every individual room/zone, doorway center, load-bearing structural wall clues, and printed total area (if shown) from this floor plan as strict JSON only:
-{"totalAreaM2":null,"areaKind":null,"rooms":[{"kind":"living|dining|bedroom|kitchen|bathroom|balcony|study|genkan|laundry|courtyard|terrace|other","zone":"indoor|outdoor","label":"中文房间名","bbox":[x1,z1,x2,z2]}],"doors":[{"x":500,"z":420,"kind":"entry|interior"}],"wallClues":[{"a":{"x":120,"z":450},"b":{"x":420,"z":450},"reason":"solid_fill|label|thick|shelter|counterweight"}]}
-Rules:
-- Coordinates x (left->right) and z (top->bottom) are integers in 0..1000 across the full image.
-- Always classify "zone": mark sunken courtyards (下沉庭院), courtyards/gardens (庭院/私家花园/花园/院子/草坪), outdoor/rooftop/large terraces (室外露台/屋顶露台/大露台), exterior corridors/public lobbies/elevator halls (外廊/架空层/公共走道/公摊/电梯厅) as "zone":"outdoor" (kind "courtyard" or "terrace").
-- Mark all interior rooms (客厅/餐厅/主卧/次卧/儿童房/书房/厨房/卫生间/玄关/储藏间/衣帽间/走廊) AND attached residential balconies (阳台/开敞阳台/景观阳台/生活阳台, kind "balcony") as "zone":"indoor".
-- Structural walls ("wallClues") follow architectural sales-office drawing standards:
-  * Solid pure-black filled thick walls / solid black square structural columns -> output in "wallClues" with "reason":"solid_fill".
-  * White hollow double-line walls / thin light-gray partition walls -> non-load-bearing partitions, DO NOT put them in "wallClues".
-  * Walls with text annotations such as "承重墙 / 剪力墙 / load-bearing" -> "reason":"label"; "配重墙 / balcony counterweight" -> "reason":"counterweight"; "防空壕 / 防空洞 / Household Shelter / HS / Bomb Shelter" -> "reason":"shelter".
-- Ignore furniture/watermarks/titles; adjacent rooms share wall edges. For an L-shaped room use "polygon":[{"x":0,"z":0},...] instead of bbox.
-- Set totalAreaM2 to any printed area number ("gross" for 建面, "net" for 套内). Return JSON only.`;
+const VISION_USER_PROMPT = `Extract the outer building envelope, every individual room/zone, doorway centers, load-bearing structural wall clues, and printed total area (if shown) from this floor plan as strict JSON only:
+{"envelope":[minX,minZ,maxX,maxZ],"totalAreaM2":null,"areaKind":null,"rooms":[{"kind":"living|dining|bedroom|kitchen|bathroom|balcony|study|genkan|laundry|courtyard|terrace|other","zone":"indoor|outdoor","label":"中文房间名","bbox":[x1,z1,x2,z2]}],"doors":[{"x":500,"z":420,"kind":"entry|interior"}],"wallClues":[{"a":{"x":120,"z":450},"b":{"x":420,"z":450},"reason":"solid_fill|label|thick|shelter|counterweight"}]}
+Strict Rules:
+1. Coordinates x (left->right) and z (top->bottom) are integers in 0..1000 across the full image. First anchor "envelope" to the exact outer walls of the apartment, then fill every room strictly inside it.
+2. Topology MUST be continuous and airtight: EVERY indoor room must share at least one wall edge with another indoor room (NO floating/detached island rooms and NO unexplained blank voids between rooms). Include transitional hallways, dining areas, foyers, or L-shaped living rooms ("polygon":[{"x":0,"z":0},...]) so all rooms connect seamlessly.
+3. Transcribe printed room labels verbatim from the drawing (e.g. "主卧", "次卧", "卧室B", "客厅", "厨房", "卫生间"). Unless explicitly printed as dual kitchens ("中厨"/"西厨"), a residential apartment normally has AT MOST 1 kitchen — NEVER mislabel a bedroom or dining area as a second kitchen.
+4. Always classify "zone": mark sunken courtyards (下沉庭院), courtyards/gardens (庭院/私家花园/花园/院子/草坪), outdoor/rooftop/large terraces (室外露台/屋顶露台/大露台), exterior corridors/public lobbies/elevator halls (外廊/架空层/公共走道/公摊/电梯厅) as "zone":"outdoor" (kind "courtyard" or "terrace"). Mark all interior rooms AND attached residential balconies (阳台/开敞阳台/景观阳台/生活阳台, kind "balcony") as "zone":"indoor".
+5. Structural walls ("wallClues") follow architectural drawing standards:
+   * Solid pure-black filled thick walls / solid black structural columns -> "reason":"solid_fill".
+   * White hollow double-line walls / thin light-gray partition walls -> non-load-bearing, DO NOT include in "wallClues".
+   * Walls labelled "承重墙/剪力墙/load-bearing" -> "label"; "配重墙" -> "counterweight"; "防空壕/Household Shelter/HS" -> "shelter".
+6. Ignore furniture/watermarks/titles. Set totalAreaM2 to any printed area number ("gross" for 建面, "net" for 套内). Return valid JSON only.`;
 
 function extractJsonText(raw: string): string {
   // Remove reasoning blocks like <think>...</think>
@@ -456,6 +465,46 @@ export function stitchVisionFloorplan(
   }
 
   // Compute overall span in normalized 0..1000 space
+  const rawXs = parsed.flatMap((r) => r.polygon.map((p) => p.x));
+  const rawZs = parsed.flatMap((r) => r.polygon.map((p) => p.z));
+  const rawSpanX = Math.max(...rawXs) - Math.min(...rawXs);
+  const rawSpanZ = Math.max(...rawZs) - Math.min(...rawZs);
+  if (rawSpanX < 40 || rawSpanZ < 40) {
+    throw new Error("Vision floorplan span is too small.");
+  }
+
+  // Optional CV Manhattan Wall Peak Snapping: pull drifted VLM edges onto real pixel wall lines first
+  if (opts.cvWallPeaks && (opts.cvWallPeaks.xs.length > 0 || opts.cvWallPeaks.zs.length > 0)) {
+    const peakTolX = Math.max(14, Math.min(34, rawSpanX * 0.032));
+    const peakTolZ = Math.max(14, Math.min(34, rawSpanZ * 0.032));
+    const snapValToPeaks = (v: number, peaks: number[], tol: number): number => {
+      let best = v;
+      let bestD = tol;
+      for (const pk of peaks) {
+        const d = Math.abs(v - pk);
+        if (d < bestD) {
+          bestD = d;
+          best = pk;
+        }
+      }
+      return best;
+    };
+    parsed = parsed
+      .map((r) => {
+        const snappedPoly = removeCollinearPts(
+          r.polygon.map((p) => ({
+            x: opts.cvWallPeaks!.xs.length ? snapValToPeaks(p.x, opts.cvWallPeaks!.xs, peakTolX) : p.x,
+            z: opts.cvWallPeaks!.zs.length ? snapValToPeaks(p.z, opts.cvWallPeaks!.zs, peakTolZ) : p.z,
+          })),
+          0.5,
+        );
+        const area = polygonArea(snappedPoly);
+        return snappedPoly.length >= 3 && area >= 120
+          ? { ...r, polygon: snappedPoly, area, bbox: bboxOfPoly(snappedPoly) }
+          : r;
+      });
+  }
+
   const allXs = parsed.flatMap((r) => r.polygon.map((p) => p.x));
   const allZs = parsed.flatMap((r) => r.polygon.map((p) => p.z));
   const spanX = Math.max(...allXs) - Math.min(...allXs);
@@ -830,7 +879,8 @@ export function stitchVisionFloorplan(
         bestEdge = edge;
       }
     }
-    if (!bestEdge) return { a, b };
+    // Never keep floating unsnapped structural clues in empty space — treat them as missed-room evidence!
+    if (!bestEdge) return null;
 
     const edx = bestEdge.b.x - bestEdge.a.x;
     const edz = bestEdge.b.z - bestEdge.a.z;
@@ -854,6 +904,7 @@ export function stitchVisionFloorplan(
   };
 
   const wallClues: WallClue[] = [];
+  let orphanWallCluesCount = 0;
   if (Array.isArray(raw.wallClues)) {
     for (const entry of raw.wallClues.slice(0, 140)) {
       if (!entry || typeof entry !== "object") continue;
@@ -864,8 +915,19 @@ export function stitchVisionFloorplan(
       if (!pa || !pb) continue;
       const a = toMetric(pa);
       const b = toMetric(pb);
+      if (Math.hypot(b.x - a.x, b.z - a.z) < 0.25) continue;
       const snapped = snapClueToWallEdge(a, b);
-      if (!snapped || Math.hypot(snapped.b.x - snapped.a.x, snapped.b.z - snapped.a.z) < 0.25) continue;
+      if (!snapped) {
+        // Ignore clues strictly on excluded outdoor perimeters, count all others as orphan structural walls
+        const mid = { x: (a.x + b.x) / 2, z: (a.z + b.z) / 2 };
+        const onOutdoor = outdoorOnlyEdges.some((e) => distanceToEdge(mid, e.a, e.b) < 0.65);
+        if (!onOutdoor) {
+          orphanWallCluesCount++;
+          opts.orphanCluesOut?.push({ a, b });
+        }
+        continue;
+      }
+      if (Math.hypot(snapped.b.x - snapped.a.x, snapped.b.z - snapped.a.z) < 0.25) continue;
       const dup = wallClues.some(
         (c) =>
           c.reason === reason &&
@@ -911,17 +973,45 @@ export function stitchVisionFloorplan(
     h: (normH / 1000) * trim.h,
   };
 
-  const confidence: RecognitionConfidence =
-    metricRooms.length >= 3 ? "high" : metricRooms.length >= 2 ? "medium" : "low";
+  // Compare full stitched bounding box (including excluded outdoor if any) against CV wall backbone bounds
+  let cvBoundsMismatchRatio: number | undefined;
+  if (opts.cvMainBounds && opts.cvMainBounds.w > 0.1 && opts.cvMainBounds.h > 0.1) {
+    const allStitchedXs = stitchedRooms.flatMap((r) => r.polygon.map((p) => p.x));
+    const allStitchedZs = stitchedRooms.flatMap((r) => r.polygon.map((p) => p.z));
+    const allCrop: NormalizedCropBox = {
+      x: trim.x + (Math.min(...allStitchedXs) / 1000) * trim.w,
+      y: trim.y + (Math.min(...allStitchedZs) / 1000) * trim.h,
+      w: ((Math.max(...allStitchedXs) - Math.min(...allStitchedXs)) / 1000) * trim.w,
+      h: ((Math.max(...allStitchedZs) - Math.min(...allStitchedZs)) / 1000) * trim.h,
+    };
+    const cv = opts.cvMainBounds;
+    const ox1 = Math.max(allCrop.x, cv.x);
+    const oy1 = Math.max(allCrop.y, cv.y);
+    const ox2 = Math.min(allCrop.x + allCrop.w, cv.x + cv.w);
+    const oy2 = Math.min(allCrop.y + allCrop.h, cv.y + cv.h);
+    const inter = ox2 > ox1 && oy2 > oy1 ? (ox2 - ox1) * (oy2 - oy1) : 0;
+    const union = allCrop.w * allCrop.h + cv.w * cv.h - inter;
+    const iou = union > 0 ? inter / union : 0;
+    // Also compare indoor-only crop against CV in case CV excluded outdoor garden foliage
+    const ix1 = Math.max(sourceCrop.x, cv.x);
+    const iy1 = Math.max(sourceCrop.y, cv.y);
+    const ix2 = Math.min(sourceCrop.x + sourceCrop.w, cv.x + cv.w);
+    const iy2 = Math.min(sourceCrop.y + sourceCrop.h, cv.y + cv.h);
+    const iInter = ix2 > ix1 && iy2 > iy1 ? (ix2 - ix1) * (iy2 - iy1) : 0;
+    const iUnion = sourceCrop.w * sourceCrop.h + cv.w * cv.h - iInter;
+    const iIou = iUnion > 0 ? iInter / iUnion : 0;
+    const bestIou = Math.max(iou, iIou);
+    cvBoundsMismatchRatio = Math.round((1 - bestIou) * 1000) / 1000;
+  }
 
-  return validateImportedPlan({
+  const prelimPlan = validateImportedPlan({
     format: opts.format,
     rooms: metricRooms,
     doors: snappedDoors,
     wallClues,
     recognition: {
       engine: "vision_ai",
-      confidence,
+      confidence: "high",
       sourceCrop,
       ...(detectedAreaM2 ? { detectedAreaM2 } : {}),
       ...(opts.model ? { model: opts.model } : {}),
@@ -929,16 +1019,176 @@ export function stitchVisionFloorplan(
       ...(excludedOutdoorDoors.length > 0 ? { excludedOutdoorDoors } : {}),
     },
   });
+
+  const quality = evaluateFloorplanQuality(prelimPlan.rooms, prelimPlan.bounds, {
+    adjacencyGapTolM: 0.08,
+    minSharedEdgeM: 0.35,
+    orphanWallCluesCount,
+    cvBoundsMismatchRatio,
+  });
+
+  return {
+    ...prelimPlan,
+    recognition: {
+      ...prelimPlan.recognition!,
+      confidence: quality.confidence,
+      connectedComponents: quality.connectedComponents,
+      ...(quality.isolatedRoomIds.length > 0 ? { isolatedRoomIds: quality.isolatedRoomIds } : {}),
+      ...(orphanWallCluesCount > 0 ? { orphanWallCluesCount } : {}),
+      bboxFillRatio: quality.bboxFillRatio,
+      ...(quality.issues.length > 0 ? { issues: quality.issues } : {}),
+    },
+  };
 }
 
 /**
- * Prepare a clean, EXIF-oriented, auto-trimmed <=1280px JPEG for VLM consumption,
- * preserving the exact trim crop mapping back to the original uploaded image.
+ * Score a recognized plan so multi-attempt self-check retries and CV-VLM arbitration pick the highest quality topology.
  */
-async function prepareImageForVision(bytes: Buffer): Promise<{
+export function scoreRecognizedFloorplan(plan: ImportedFloorplan): number {
+  const rec = plan.recognition;
+  let score = 100;
+  const comps = rec?.connectedComponents ?? 1;
+  if (comps > 1) score -= 55 + (comps - 2) * 20;
+  score -= (rec?.isolatedRoomIds?.length ?? 0) * 15;
+  score -= (rec?.orphanWallCluesCount ?? 0) * 18;
+  for (const issue of rec?.issues ?? []) {
+    if (issue.code === "cv_fallback_used") continue;
+    score -= issue.severity === "error" ? 25 : 10;
+  }
+  const fill = rec?.bboxFillRatio ?? 0.8;
+  score += Math.min(20, Math.round(fill * 20));
+  if (plan.rooms.length >= 3) score += 8;
+  if (plan.rooms.length <= 1) score -= 35;
+  return score;
+}
+
+/**
+ * Fuse deterministic connected CV polygons (`cvPlan`) with semantic room labels from VLM (`vlmPlan`).
+ * Transfers Chinese/English labels & room kinds via normalized original-image coordinates while preventing
+ * accidental duplicate kitchen labels, preserving pixel-accurate CV geometry and doors.
+ */
+export function fuseCvGeometryWithVlmLabels(
+  cvPlan: ImportedFloorplan,
+  vlmPlan: ImportedFloorplan,
+): ImportedFloorplan {
+  const toOrigNorm = (
+    p: Pt,
+    bounds: { minX: number; maxX: number; minZ: number; maxZ: number },
+    crop?: NormalizedCropBox,
+  ): Pt => {
+    const bw = Math.max(0.5, bounds.maxX - bounds.minX);
+    const bh = Math.max(0.5, bounds.maxZ - bounds.minZ);
+    const nx = (p.x - bounds.minX) / bw;
+    const nz = (p.z - bounds.minZ) / bh;
+    if (!crop) return { x: nx, z: nz };
+    return { x: crop.x + nx * crop.w, z: crop.y + nz * crop.h };
+  };
+
+  const vlmNormRooms = vlmPlan.rooms.map((r) => {
+    const poly = r.polygon.map((p) => toOrigNorm(p, vlmPlan.bounds, vlmPlan.recognition?.sourceCrop));
+    const center = toOrigNorm(roomInterior(r.polygon), vlmPlan.bounds, vlmPlan.recognition?.sourceCrop);
+    return {
+      room: r,
+      poly,
+      center,
+      normArea: polygonArea(poly),
+    };
+  });
+
+  let assignedKitchen = false;
+  const dualKitchenRe = /中厨|西厨|中西厨|wet\s*kitchen|dry\s*kitchen/i;
+
+  const fusedRooms = cvPlan.rooms.map((cvRoom) => {
+    const cvCenter = toOrigNorm(roomInterior(cvRoom.polygon), cvPlan.bounds, cvPlan.recognition?.sourceCrop);
+    // 1. Prefer VLM room whose normalized polygon strictly contains the CV room centroid (smallest area wins)
+    const containing = vlmNormRooms
+      .filter((v) => pointInPolygon(cvCenter, v.poly))
+      .sort((a, b) => a.normArea - b.normArea);
+
+    let matched = containing[0]?.room ?? null;
+
+    // 2. Otherwise fall back to nearest VLM room centroid within 14% of image span
+    if (!matched) {
+      let bestDist = 0.14;
+      for (const v of vlmNormRooms) {
+        const d = Math.hypot(cvCenter.x - v.center.x, cvCenter.z - v.center.z);
+        if (d < bestDist) {
+          bestDist = d;
+          matched = v.room;
+        }
+      }
+    }
+
+    let kind = matched?.kind ?? cvRoom.kind;
+    let label = matched?.importLabel ?? (matched ? matched.name["zh-Hans"] : "");
+
+    // Guard against transferring a duplicate hallucinated kitchen onto a second CV room
+    if (kind === "kitchen") {
+      if (assignedKitchen && !dualKitchenRe.test(label)) {
+        kind = cvRoom.kind !== "kitchen" ? cvRoom.kind : cvRoom.area >= 9 ? "bedroom" : "other";
+        label = "";
+      } else {
+        assignedKitchen = true;
+      }
+    }
+
+    return {
+      kind,
+      label,
+      polygon: cvRoom.polygon,
+    };
+  });
+
+  const prelim = validateImportedPlan({
+    format: cvPlan.format,
+    rooms: fusedRooms,
+    doors: cvPlan.doors.map((d) => ({ x: d.x, z: d.z })),
+    wallClues: cvPlan.wallClues,
+    scaleProvenance: cvPlan.scaleProvenance,
+    recognition: {
+      engine: "cv_vlm_hybrid",
+      confidence: "medium",
+      sourceCrop: cvPlan.recognition?.sourceCrop,
+      ...(vlmPlan.recognition?.detectedAreaM2 ? { detectedAreaM2: vlmPlan.recognition.detectedAreaM2 } : {}),
+      ...(vlmPlan.recognition?.model ? { model: vlmPlan.recognition.model } : {}),
+      ...(cvPlan.recognition?.excludedOutdoor ? { excludedOutdoor: cvPlan.recognition.excludedOutdoor } : {}),
+      ...(cvPlan.recognition?.excludedOutdoorDoors ? { excludedOutdoorDoors: cvPlan.recognition.excludedOutdoorDoors } : {}),
+      note: "已结合本地墙体几何骨架与 AI 房间语义标签，确保户型连通不断裂。",
+    },
+  });
+
+  const quality = evaluateFloorplanQuality(prelim.rooms, prelim.bounds, {
+    adjacencyGapTolM: 0.45,
+    minSharedEdgeM: 0.35,
+    cvFallbackUsed: true,
+  });
+
+  return {
+    ...prelim,
+    recognition: {
+      ...prelim.recognition!,
+      confidence: quality.confidence,
+      connectedComponents: quality.connectedComponents,
+      ...(quality.isolatedRoomIds.length > 0 ? { isolatedRoomIds: quality.isolatedRoomIds } : {}),
+      bboxFillRatio: quality.bboxFillRatio,
+      issues: quality.issues,
+    },
+  };
+}
+
+/**
+ * Prepare a clean, EXIF-oriented, CV-pre-cropped <=1536px JPEG for VLM consumption,
+ * preserving the exact trim crop mapping back to the original uploaded image and
+ * projecting CV Manhattan wall peaks into the cropped VLM 0..1000 space.
+ */
+export async function prepareImageForVision(
+  bytes: Buffer,
+  cvStructure?: RasterStructureAnalysis | null,
+): Promise<{
   jpeg: Buffer;
   aspect: number;
   trimBox: NormalizedCropBox;
+  cvWallPeaks?: { xs: number[]; zs: number[] };
 }> {
   const base = sharp(bytes, { limitInputPixels: 40_000_000 }).rotate().flatten({ background: "#ffffff" });
   const { data: orientedPng, info: origInfo } = await base.clone().png().toBuffer({ resolveWithObject: true });
@@ -947,117 +1197,164 @@ async function prepareImageForVision(bytes: Buffer): Promise<{
 
   let working = sharp(orientedPng);
   let trimBox: NormalizedCropBox = { x: 0, y: 0, w: 1, h: 1 };
+  let appliedCvCrop = false;
 
-  try {
-    const trimmed = await sharp(orientedPng)
-      .trim({ background: "#ffffff", threshold: 16 })
-      .toBuffer({ resolveWithObject: true });
-    const tw = trimmed.info.width;
-    const th = trimmed.info.height;
-    const dx = Math.max(0, -(trimmed.info.trimOffsetLeft ?? 0));
-    const dy = Math.max(0, -(trimmed.info.trimOffsetTop ?? 0));
-    // Only apply trim if it preserves a meaningful floor plan (>= 120px and >= 20% of area)
-    if (tw >= 120 && th >= 120 && tw * th >= origW * origH * 0.2) {
-      working = sharp(trimmed.data);
+  // Prefer deterministic CV main-wall pre-crop (with 9% padding to keep room labels & printed dimensions intact)
+  const mb = cvStructure?.mainBounds;
+  if (mb && mb.w >= 0.18 && mb.h >= 0.18 && mb.w * mb.h <= 0.86) {
+    const padX = Math.max(0.06, mb.w * 0.095);
+    const padY = Math.max(0.06, mb.h * 0.095);
+    const x0 = Math.max(0, mb.x - padX);
+    const y0 = Math.max(0, mb.y - padY);
+    const x1 = Math.min(1, mb.x + mb.w + padX);
+    const y1 = Math.min(1, mb.y + mb.h + padY);
+    const left = Math.max(0, Math.floor(x0 * origW));
+    const top = Math.max(0, Math.floor(y0 * origH));
+    const width = Math.min(origW - left, Math.max(1, Math.ceil((x1 - x0) * origW)));
+    const height = Math.min(origH - top, Math.max(1, Math.ceil((y1 - y0) * origH)));
+    if (width >= 120 && height >= 120) {
+      working = sharp(orientedPng).extract({ left, top, width, height });
       trimBox = {
-        x: dx / origW,
-        y: dy / origH,
-        w: tw / origW,
-        h: th / origH,
+        x: left / origW,
+        y: top / origH,
+        w: width / origW,
+        h: height / origH,
       };
+      appliedCvCrop = true;
     }
-  } catch {
-    // Ignore trim errors on uniform/borderless images
+  }
+
+  if (!appliedCvCrop) {
+    try {
+      const trimmed = await sharp(orientedPng)
+        .trim({ background: "#ffffff", threshold: 16 })
+        .toBuffer({ resolveWithObject: true });
+      const tw = trimmed.info.width;
+      const th = trimmed.info.height;
+      const dx = Math.max(0, -(trimmed.info.trimOffsetLeft ?? 0));
+      const dy = Math.max(0, -(trimmed.info.trimOffsetTop ?? 0));
+      // Only apply trim if it preserves a meaningful floor plan (>= 120px and >= 20% of area)
+      if (tw >= 120 && th >= 120 && tw * th >= origW * origH * 0.2) {
+        working = sharp(trimmed.data);
+        trimBox = {
+          x: dx / origW,
+          y: dy / origH,
+          w: tw / origW,
+          h: th / origH,
+        };
+      }
+    } catch {
+      // Ignore trim errors on uniform/borderless images
+    }
   }
 
   const { data: jpeg, info } = await working
-    .resize(960, 960, { fit: "inside", withoutEnlargement: true })
-    .jpeg({ quality: 84, mozjpeg: true })
+    .resize(1536, 1536, { fit: "inside", withoutEnlargement: true })
+    .jpeg({ quality: 90, mozjpeg: true })
     .toBuffer({ resolveWithObject: true });
+
+  // Project CV Manhattan wall peaks from original [0..1] image coords into cropped VLM 0..1000 space
+  let cvWallPeaks: { xs: number[]; zs: number[] } | undefined;
+  if (cvStructure && (cvStructure.vPeaks.length > 0 || cvStructure.hPeaks.length > 0)) {
+    const xs = cvStructure.vPeaks
+      .map((px) => ((px - trimBox.x) / Math.max(1e-4, trimBox.w)) * 1000)
+      .filter((v) => v >= 0 && v <= 1000);
+    const zs = cvStructure.hPeaks
+      .map((py) => ((py - trimBox.y) / Math.max(1e-4, trimBox.h)) * 1000)
+      .filter((v) => v >= 0 && v <= 1000);
+    if (xs.length || zs.length) {
+      cvWallPeaks = { xs, zs };
+    }
+  }
 
   return {
     jpeg,
     aspect: info.height / Math.max(1, info.width),
     trimBox,
+    cvWallPeaks,
   };
 }
 
-/**
- * Attempt multimodal Vision LLM floorplan recognition.
- * Returns null cleanly (never crashes upload) if unconfigured, unsupported, timed out, or unparseable.
- */
-export async function recognizeFloorplanWithVision(
-  bytes: Buffer,
-  opts: {
-    format: RasterPlanFormat;
-    fallbackWidthMetres: number;
-    explicitWidthMetres?: number;
-    targetAreaM2?: number;
-    timeoutMs?: number;
-    includeOutdoor?: boolean;
-  },
-): Promise<ImportedFloorplan | null> {
-  const cfg = resolveFloorplanVisionConfig();
-  if (!cfg || isModelMarkedUnsupported(cfg)) return null;
+async function callVisionCompletion(
+  cfg: VisionProviderConfig,
+  endpoint: string,
+  prompt: string,
+  dataUrl: string,
+  timeoutMs: number,
+): Promise<RawVisionResponse | null> {
+  const messages = [
+    {
+      role: "user",
+      content: [
+        { type: "text", text: prompt },
+        { type: "image_url", image_url: { url: dataUrl } },
+      ],
+    },
+  ];
 
-  const { jpeg, aspect, trimBox } = await prepareImageForVision(bytes);
-  const dataUrl = `data:image/jpeg;base64,${jpeg.toString("base64")}`;
+  // Try deterministic structured JSON payload first; gracefully strip optional fields if gateway rejects them
+  const variants: Array<Record<string, unknown>> = [
+    {
+      model: cfg.model,
+      temperature: 0.01,
+      top_p: 0.1,
+      seed: 42,
+      max_tokens: 4096,
+      response_format: { type: "json_object" },
+      messages,
+    },
+    {
+      model: cfg.model,
+      temperature: 0.01,
+      top_p: 0.1,
+      max_tokens: 4096,
+      messages,
+    },
+    {
+      model: cfg.model,
+      temperature: 0,
+      max_tokens: 4096,
+      messages,
+    },
+    {
+      model: cfg.model,
+      max_tokens: 4096,
+      messages,
+    },
+  ];
 
-  const endpoint =
-    /\/v\d+$/.test(cfg.baseUrl) || cfg.baseUrl.endsWith("/compatible-mode/v1")
-      ? `${cfg.baseUrl}/chat/completions`
-      : `${cfg.baseUrl}/v1/chat/completions`;
-  const baseBody = {
-    model: cfg.model,
-    temperature: 0,
-    max_tokens: 4096,
-    messages: [
-      {
-        role: "user",
-        content: [
-          { type: "text", text: VISION_USER_PROMPT },
-          { type: "image_url", image_url: { url: dataUrl } },
-        ],
-      },
-    ],
-  };
-
-  const sendRequest = (includeReasoningEffort: boolean) =>
-    fetch(endpoint, {
+  let res: Response | null = null;
+  for (let i = 0; i < variants.length; i++) {
+    res = await fetch(endpoint, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
         ...(cfg.apiKey ? { Authorization: `Bearer ${cfg.apiKey}` } : {}),
       },
-      signal: AbortSignal.timeout(opts.timeoutMs ?? 45_000),
-      body: JSON.stringify(includeReasoningEffort ? { ...baseBody, reasoning_effort: "low" } : baseBody),
+      signal: AbortSignal.timeout(timeoutMs),
+      body: JSON.stringify(variants[i]),
     });
 
-  let res = await sendRequest(true);
-  if (!res.ok && res.status === 400) {
-    const errText = await res.text().catch(() => "");
-    if (/reasoning_effort/i.test(errText)) {
-      res = await sendRequest(false);
-    } else {
-      if (
-        /image_url|vision|multimodal|not support.*image|unsupported.*content|invalid.*type/i.test(errText)
-      ) {
-        markModelUnsupported(cfg);
-      }
-      return null;
-    }
-  }
-
-  if (!res.ok) {
+    if (res.ok) break;
     const errText = await res.text().catch(() => "");
     if (
-      res.status === 400 &&
+      (res.status === 400 || res.status === 422) &&
       /image_url|vision|multimodal|not support.*image|unsupported.*content|invalid.*type/i.test(errText)
     ) {
       markModelUnsupported(cfg);
+      return null;
+    }
+    if (
+      (res.status === 400 || res.status === 422) &&
+      i < variants.length - 1 &&
+      /response_format|seed|top_p|temperature|json_object|unsupported|invalid.*param|unknown.*field/i.test(errText)
+    ) {
+      continue;
     }
     return null;
   }
+
+  if (!res || !res.ok) return null;
 
   const payload = (await res.json()) as {
     choices?: Array<{ message?: { content?: string | Array<{ type?: string; text?: string }> } }>;
@@ -1072,8 +1369,81 @@ export async function recognizeFloorplanWithVision(
   if (!contentStr || contentStr.length > 150_000) return null;
 
   const jsonStr = extractJsonText(contentStr);
-  const parsed = JSON.parse(jsonrepair(jsonStr)) as RawVisionResponse;
-  return stitchVisionFloorplan(parsed, {
+  return JSON.parse(jsonrepair(jsonStr)) as RawVisionResponse;
+}
+
+function buildSelfCheckCorrectionPrompt(
+  plan: ImportedFloorplan,
+  orphanClues: Array<{ a: Pt; b: Pt }>,
+): string {
+  const notes: string[] = [];
+  const rec = plan.recognition;
+  if ((rec?.connectedComponents ?? 1) > 1) {
+    const detached = (rec?.isolatedRoomIds ?? [])
+      .map((id) => plan.rooms.find((r) => r.id === id)?.name["zh-Hans"] ?? id)
+      .join(", ");
+    notes.push(`- CRITICAL TOPOLOGY ERROR: Room(s) [${detached}] were detached/floating with empty gaps separating them from the main apartment. You missed a connecting hallway, dining area, or shrank the living room boundary.`);
+  }
+  for (const issue of rec?.issues ?? []) {
+    if (issue.code === "duplicate_kitchen") {
+      notes.push(`- SEMANTIC ERROR: Multiple rooms were labeled as kitchen (${issue.message.en}). Re-read the printed room labels carefully — bedrooms/dining rooms must NOT be labeled as kitchen.`);
+    } else if (issue.code === "oversized_bathroom") {
+      notes.push(`- BOUNDARY ERROR: ${issue.message.en}`);
+    } else if (issue.code === "low_bbox_fill") {
+      notes.push(`- MISSING SPACE: ${issue.message.en}`);
+    } else if (issue.code === "cv_bounds_mismatch") {
+      notes.push(`- ALIGNMENT ERROR: Your outer room bounds did not align with the main black wall frame on the drawing.`);
+    }
+  }
+  if (orphanClues.length > 0) {
+    const sample = orphanClues
+      .slice(0, 3)
+      .map((c) => `(${c.a.x.toFixed(1)},${c.a.z.toFixed(1)})-(${c.b.x.toFixed(1)},${c.b.z.toFixed(1)})`)
+      .join("; ");
+    notes.push(`- MISSED ROOMS NEAR SOLID WALLS: Solid load-bearing walls were detected in empty voids at ${sample} with no rooms attached.`);
+  }
+
+  return `${VISION_USER_PROMPT}
+
+CORRECTION PASS — your previous extraction had these defects that MUST be fixed:
+${notes.join("\n")}
+Re-inspect the floor plan carefully from scratch and output a single fully-connected, accurately-labeled JSON with zero floating rooms.`;
+}
+
+/**
+ * Attempt multimodal Vision LLM floorplan recognition with CV-guided pre-crop, Manhattan wall peak snapping,
+ * and automatic 1x defect-feedback self-check retry whenever topology/quality defects are detected.
+ * Returns null cleanly (never crashes upload) if unconfigured, unsupported, timed out, or unparseable.
+ */
+export async function recognizeFloorplanWithVision(
+  bytes: Buffer,
+  opts: {
+    format: RasterPlanFormat;
+    fallbackWidthMetres: number;
+    explicitWidthMetres?: number;
+    targetAreaM2?: number;
+    timeoutMs?: number;
+    includeOutdoor?: boolean;
+    cvStructure?: RasterStructureAnalysis | null;
+  },
+): Promise<ImportedFloorplan | null> {
+  const cfg = resolveFloorplanVisionConfig();
+  if (!cfg || isModelMarkedUnsupported(cfg)) return null;
+
+  const { jpeg, aspect, trimBox, cvWallPeaks } = await prepareImageForVision(bytes, opts.cvStructure);
+  const dataUrl = `data:image/jpeg;base64,${jpeg.toString("base64")}`;
+
+  const endpoint =
+    /\/v\d+$/.test(cfg.baseUrl) || cfg.baseUrl.endsWith("/compatible-mode/v1")
+      ? `${cfg.baseUrl}/chat/completions`
+      : `${cfg.baseUrl}/v1/chat/completions`;
+  const timeoutMs = opts.timeoutMs ?? 45_000;
+
+  const parsed1 = await callVisionCompletion(cfg, endpoint, VISION_USER_PROMPT, dataUrl, timeoutMs);
+  if (!parsed1) return null;
+
+  const orphanClues1: Array<{ a: Pt; b: Pt }> = [];
+  const plan1 = stitchVisionFloorplan(parsed1, {
     aspect,
     fallbackWidthMetres: opts.fallbackWidthMetres,
     explicitWidthMetres: opts.explicitWidthMetres,
@@ -1082,5 +1452,38 @@ export async function recognizeFloorplanWithVision(
     trimBox,
     model: cfg.model,
     includeOutdoor: opts.includeOutdoor,
+    cvWallPeaks,
+    cvMainBounds: opts.cvStructure?.mainBounds ?? null,
+    orphanCluesOut: orphanClues1,
   });
+
+  // Trigger 1x self-check retry whenever topology breaks, confidence is low, or CV bounds diverge significantly
+  const needsRetry =
+    plan1.recognition?.confidence === "low" ||
+    (plan1.recognition?.connectedComponents ?? 1) > 1 ||
+    (plan1.recognition?.orphanWallCluesCount ?? 0) >= 2 ||
+    Boolean(plan1.recognition?.issues?.some((it) => it.code === "duplicate_kitchen" || it.code === "cv_bounds_mismatch"));
+
+  if (!needsRetry) return plan1;
+
+  try {
+    const retryPrompt = buildSelfCheckCorrectionPrompt(plan1, orphanClues1);
+    const parsed2 = await callVisionCompletion(cfg, endpoint, retryPrompt, dataUrl, Math.min(timeoutMs, 35_000));
+    if (!parsed2) return plan1;
+    const plan2 = stitchVisionFloorplan(parsed2, {
+      aspect,
+      fallbackWidthMetres: opts.fallbackWidthMetres,
+      explicitWidthMetres: opts.explicitWidthMetres,
+      targetAreaM2: opts.targetAreaM2,
+      format: opts.format,
+      trimBox,
+      model: cfg.model,
+      includeOutdoor: opts.includeOutdoor,
+      cvWallPeaks,
+      cvMainBounds: opts.cvStructure?.mainBounds ?? null,
+    });
+    return scoreRecognizedFloorplan(plan2) > scoreRecognizedFloorplan(plan1) ? plan2 : plan1;
+  } catch {
+    return plan1;
+  }
 }

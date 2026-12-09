@@ -20,14 +20,27 @@ export async function POST(req: Request) {
   if (!format) return Response.json({ error: "Choose a JPG, JPEG, PNG, WebP, DXF, or DWG." }, { status: 415 });
   const width = query.has("width") ? Number(query.get("width")) : undefined;
   if (width !== undefined && (!Number.isFinite(width) || width < 1 || width > 60)) return Response.json({ error: "Enter a plan width from 1 to 60 metres." }, { status: 400 });
+  const estimatedWidth = query.has("estimatedWidth") ? Number(query.get("estimatedWidth")) : undefined;
+  if (estimatedWidth !== undefined && (!Number.isFinite(estimatedWidth) || estimatedWidth < 1 || estimatedWidth > 60)) {
+    return Response.json({ error: "Estimated width must be from 1 to 60 metres." }, { status: 400 });
+  }
   const area = query.has("area") ? Number(query.get("area")) : undefined;
   if (area !== undefined && (!Number.isFinite(area) || area < 10 || area > 1500)) return Response.json({ error: "Enter an approximate floor area from 10 to 1500 m²." }, { status: 400 });
   const includeOutdoorParam = query.get("includeOutdoor");
   const includeOutdoor = includeOutdoorParam === "1" || includeOutdoorParam === "true";
+  const forceRefreshParam = query.get("forceRefresh");
+  const forceRefresh = forceRefreshParam === "1" || forceRefreshParam === "true";
+  const rawEngine = query.get("engine")?.trim().toLowerCase();
+  const engine = rawEngine === "cv" || rawEngine === "vision" ? rawEngine : "auto";
 
   try {
     return Response.json(
-      await readUploadedPlan(await readBody(req, MAX_PLAN_BYTES), format, width, area, { includeOutdoor }),
+      await readUploadedPlan(await readBody(req, MAX_PLAN_BYTES), format, width, area, {
+        includeOutdoor,
+        estimatedWidthMetres: estimatedWidth,
+        forceRefresh,
+        engine,
+      }),
     );
   } catch (error) {
     if (error instanceof BodyTooLarge) return Response.json({ error: "Upload a file under 10 MB." }, { status: 413 });

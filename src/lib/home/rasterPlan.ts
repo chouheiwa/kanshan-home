@@ -2,8 +2,18 @@
 // Handles colored developer/Beike plans with furniture & watermarks, CAD double-line hollow walls,
 // low-contrast phone photos, and wide/corner doorway openings without leaking flood-fill.
 
-import { buildRoomLabelName, distanceToEdge, polygonArea, validateImportedPlan } from "./importPlan";
-import type { ExcludedOutdoorZone, ImportedFloorplan, Pt, RecognitionConfidence, RoomKind, WallClue } from "./types";
+import { buildRoomLabelName, distanceToEdge, evaluateFloorplanQuality, polygonArea, validateImportedPlan } from "./importPlan";
+import type { ExcludedOutdoorZone, ImportedFloorplan, Pt, RoomKind, WallClue } from "./types";
+
+export type RasterStructureAnalysis = {
+  /** Normalized [0..1] bounding box of the detected main architectural wall backbone */
+  mainBounds: { x: number; y: number; w: number; h: number } | null;
+  /** Strong vertical wall X coordinates normalized to [0..1] of image width */
+  vPeaks: number[];
+  /** Strong horizontal wall Y coordinates normalized to [0..1] of image height */
+  hPeaks: number[];
+  wallPixelCount: number;
+};
 
 export type Raster = {
   pixels: Uint8Array;
@@ -1058,6 +1068,101 @@ function runExtractionPass(
   return { regions, doorCandidates, backbone: working, rawMask, hollowDoubleLineMask, bounds, scale };
 }
 
+/**
+ * Extract normalized main wall bounding box and Manhattan horizontal/vertical wall projection peaks
+ * from a raster floorplan. Used both for high-res VLM pre-cropping and VLM-to-CV wall peak snapping.
+ */
+export function analyzeRasterStructure({ pixels, width, height, rgb }: Raster): RasterStructureAnalysis {
+  if (!width || !height || pixels.length < width * height) {
+    return { mainBounds: null, vPeaks: [], hPeaks: [], wallPixelCount: 0 };
+  }
+  const normLum = normalizeIllumination(pixels, width, height);
+  let rawMask = extractWallCandidates(normLum, rgb, width, height, false);
+  let { filled } = fillDoubleLineWalls(rawMask, width, height);
+  let { backbone } = extractWallBackbone(filled, width, height, false);
+  let bounds = findMainWallBounds(backbone, width, height);
+
+  if (bounds.pixelCount < Math.max(80, Math.round(Math.min(width, height) * 0.25))) {
+    rawMask = extractWallCandidates(normLum, rgb, width, height, true);
+    ({ filled } = fillDoubleLineWalls(rawMask, width, height));
+    ({ backbone } = extractWallBackbone(filled, width, height, true));
+    bounds = findMainWallBounds(backbone, width, height);
+  }
+
+  const spanX = bounds.maxX - bounds.minX + 1;
+  const spanY = bounds.maxY - bounds.minY + 1;
+  if (bounds.pixelCount < 40 || spanX < 24 || spanY < 24) {
+    return { mainBounds: null, vPeaks: [], hPeaks: [], wallPixelCount: bounds.pixelCount };
+  }
+
+  const colCounts = new Float32Array(width);
+  const rowCounts = new Float32Array(height);
+  for (let y = bounds.minY; y <= bounds.maxY; y++) {
+    const rowOff = y * width;
+    let rSum = 0;
+    for (let x = bounds.minX; x <= bounds.maxX; x++) {
+      if (backbone[rowOff + x]) {
+        colCounts[x]++;
+        rSum++;
+      }
+    }
+    rowCounts[y] = rSum;
+  }
+
+  const extractPeaks = (counts: Float32Array, start: number, end: number, minHeight: number, totalDim: number): number[] => {
+    const raw: Array<{ pos: number; val: number }> = [];
+    let i = start;
+    while (i <= end) {
+      if (counts[i] < minHeight) {
+        i++;
+        continue;
+      }
+      let wSum = 0;
+      let pSum = 0;
+      let maxV = 0;
+      while (i <= end && counts[i] >= minHeight * 0.65) {
+        wSum += counts[i];
+        pSum += i * counts[i];
+        if (counts[i] > maxV) maxV = counts[i];
+        i++;
+      }
+      if (wSum > 0 && maxV >= minHeight) {
+        raw.push({ pos: pSum / wSum, val: maxV });
+      }
+    }
+    // Merge peaks closer than ~1.5% of span
+    const minSep = Math.max(4, Math.round((end - start + 1) * 0.015));
+    const merged: Array<{ pos: number; val: number }> = [];
+    for (const pk of raw) {
+      const prev = merged[merged.length - 1];
+      if (prev && pk.pos - prev.pos <= minSep) {
+        if (pk.val > prev.val) {
+          prev.pos = pk.pos;
+          prev.val = pk.val;
+        }
+      } else {
+        merged.push({ ...pk });
+      }
+    }
+    return merged.map((m) => Math.max(0, Math.min(1, m.pos / Math.max(1, totalDim))));
+  };
+
+  const vPeaks = extractPeaks(colCounts, bounds.minX, bounds.maxX, Math.max(10, spanY * 0.14), width);
+  const hPeaks = extractPeaks(rowCounts, bounds.minY, bounds.maxY, Math.max(10, spanX * 0.14), height);
+
+  return {
+    mainBounds: {
+      x: bounds.minX / Math.max(1, width),
+      y: bounds.minY / Math.max(1, height),
+      w: spanX / Math.max(1, width),
+      h: spanY / Math.max(1, height),
+    },
+    vPeaks,
+    hPeaks,
+    wallPixelCount: bounds.pixelCount,
+  };
+}
+
 export function planFromRaster(
   { pixels, width, height, rgb }: Raster,
   widthMetres: number,
@@ -1358,10 +1463,7 @@ export function planFromRaster(
     })
     .filter((entry): entry is ExcludedOutdoorZone => entry !== null);
 
-  const confidence: RecognitionConfidence =
-    !usedRelaxed && keptMetric.length >= 2 ? "high" : keptMetric.length >= 2 ? "medium" : "low";
-
-  return validateImportedPlan({
+  const prelimPlan = validateImportedPlan({
     format,
     rooms: keptMetric.map((r) => ({
       kind: r.kind,
@@ -1371,10 +1473,29 @@ export function planFromRaster(
     wallClues,
     recognition: {
       engine: "cv_enhanced",
-      confidence,
+      confidence: !usedRelaxed && keptMetric.length >= 2 ? "high" : keptMetric.length >= 2 ? "medium" : "low",
       sourceCrop: alignedSourceCrop,
       ...(excludedOutdoor.length > 0 ? { excludedOutdoor } : {}),
       ...(excludedOutdoorDoors.length > 0 ? { excludedOutdoorDoors } : {}),
     },
   });
+
+  // Pixel-traced rooms are separated by physical wall thickness (~0.15m..0.38m), so allow 0.45m adjacency tolerance
+  const quality = evaluateFloorplanQuality(prelimPlan.rooms, prelimPlan.bounds, {
+    adjacencyGapTolM: 0.45,
+    minSharedEdgeM: 0.35,
+    usedRelaxedCv: usedRelaxed,
+  });
+
+  return {
+    ...prelimPlan,
+    recognition: {
+      ...prelimPlan.recognition!,
+      confidence: quality.confidence,
+      connectedComponents: quality.connectedComponents,
+      ...(quality.isolatedRoomIds.length > 0 ? { isolatedRoomIds: quality.isolatedRoomIds } : {}),
+      bboxFillRatio: quality.bboxFillRatio,
+      ...(quality.issues.length > 0 ? { issues: quality.issues } : {}),
+    },
+  };
 }

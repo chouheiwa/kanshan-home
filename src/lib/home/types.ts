@@ -378,9 +378,30 @@ export type AgentEvent =
 export const WALL_CLUE_REASONS = ["solid_fill", "label", "thick", "shelter", "counterweight"] as const;
 export type WallClueReason = (typeof WALL_CLUE_REASONS)[number];
 export type WallClue = { a: Pt; b: Pt; reason: WallClueReason };
-export type RecognitionEngine = "vision_ai" | "cv_enhanced" | "cad" | "manual";
+export type RecognitionEngine = "vision_ai" | "cv_enhanced" | "cv_vlm_hybrid" | "cad" | "manual";
 export type RecognitionConfidence = "high" | "medium" | "low";
 export type FloorplanZone = "indoor" | "outdoor";
+export type FloorplanQualityIssueCode =
+  | "isolated_room"
+  | "disconnected_components"
+  | "orphan_wall_clues"
+  | "duplicate_kitchen"
+  | "oversized_bathroom"
+  | "low_bbox_fill"
+  | "cv_bounds_mismatch"
+  | "cv_fallback_used";
+export type FloorplanQualityIssue = {
+  code: FloorplanQualityIssueCode;
+  severity: "warn" | "error";
+  message: I18n;
+  roomIds?: string[];
+};
+export type FloorplanSourceImageAsset = {
+  id: string;
+  mime: "image/jpeg" | "image/png" | "image/webp";
+  width?: number;
+  height?: number;
+};
 export type ExcludedOutdoorZone = {
   name: string;
   kind: RoomKind;
@@ -396,8 +417,22 @@ export type RecognitionMeta = {
   detectedAreaM2?: number;
   /** Optional diagnostic or low-confidence guidance message */
   note?: string;
-  /** Vision model identifier when engine === "vision_ai" */
+  /** Vision model identifier when engine === "vision_ai" or "cv_vlm_hybrid" */
   model?: string;
+  /** Structured topology & semantic quality warnings computed deterministically after stitching */
+  issues?: FloorplanQualityIssue[];
+  /** Number of 4-connected room components via shared walls (1 = fully connected apartment) */
+  connectedComponents?: number;
+  /** Room IDs detached from the main connected floorplan graph */
+  isolatedRoomIds?: string[];
+  /** Count of raw VLM wall clues that failed to snap to any room wall (strong missed-room signal) */
+  orphanWallCluesCount?: number;
+  /** Ratio of summed room area to outer bounding box area (0..1) */
+  bboxFillRatio?: number;
+  /** Persisted compressed original floorplan underlay image metadata (streamed via /api/designs/[id]/floorplan-image) */
+  sourceImageAsset?: FloorplanSourceImageAsset;
+  /** True when this floorplan originated from a user-uploaded drawing/CAD (gates Recognition Correction Mode) */
+  fromUpload?: boolean;
   /** Outdoor zones (courtyards, gardens, lawns, terraces, public corridors) auto-filtered out by default */
   excludedOutdoor?: ExcludedOutdoorZone[];
   /** Doors strictly on excluded outdoor perimeters, preserved for optional user restoration */

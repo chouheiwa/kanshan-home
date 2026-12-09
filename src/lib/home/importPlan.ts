@@ -1,7 +1,20 @@
 import { pointInPolygon } from "./layout";
 import { boundsOf, splitTJunctions } from "./presets";
 import { sanitizeScaleProvenance } from "./takeoff/scale";
-import type { ExcludedOutdoorZone, FloorplanZone, ImportedFloorplan, Pt, RecognitionMeta, Room, WallClue } from "./types";
+import type {
+  ExcludedOutdoorZone,
+  FloorplanQualityIssue,
+  FloorplanQualityIssueCode,
+  FloorplanSourceImageAsset,
+  FloorplanZone,
+  I18n,
+  ImportedFloorplan,
+  Pt,
+  RecognitionConfidence,
+  RecognitionMeta,
+  Room,
+  WallClue,
+} from "./types";
 
 export const ROOM_KINDS = [
   "living",
@@ -151,11 +164,358 @@ function intersects(a: Pt, b: Pt, c: Pt, d: Pt): boolean {
     distanceToEdge(c, a, b) < 0.0005 || distanceToEdge(d, a, b) < 0.0005;
 }
 
+const VALID_ISSUE_CODES: ReadonlySet<string> = new Set<FloorplanQualityIssueCode>([
+  "isolated_room",
+  "disconnected_components",
+  "orphan_wall_clues",
+  "duplicate_kitchen",
+  "oversized_bathroom",
+  "low_bbox_fill",
+  "cv_bounds_mismatch",
+  "cv_fallback_used",
+]);
+
+const DUAL_KITCHEN_RE = /中厨|西厨|中西厨|开放厨房|湿厨|干厨|中式厨房|西式厨房|wet\s*kitchen|dry\s*kitchen|chinese\s*kitchen|western\s*kitchen/i;
+
+export type FloorplanQualityReport = {
+  confidence: RecognitionConfidence;
+  connectedComponents: number;
+  isolatedRoomIds: string[];
+  orphanWallCluesCount: number;
+  bboxFillRatio: number;
+  issues: FloorplanQualityIssue[];
+};
+
+function roomsShareWall(a: Pt[], b: Pt[], gapTolM: number, minOverlapM: number): boolean {
+  for (let i = 0; i < a.length; i++) {
+    const a1 = a[i];
+    const a2 = a[(i + 1) % a.length];
+    const dx1 = a2.x - a1.x;
+    const dz1 = a2.z - a1.z;
+    const len1 = Math.hypot(dx1, dz1);
+    if (len1 < 0.1) continue;
+    const ux1 = dx1 / len1;
+    const uz1 = dz1 / len1;
+
+    for (let j = 0; j < b.length; j++) {
+      const b1 = b[j];
+      const b2 = b[(j + 1) % b.length];
+      const dx2 = b2.x - b1.x;
+      const dz2 = b2.z - b1.z;
+      const len2 = Math.hypot(dx2, dz2);
+      if (len2 < 0.1) continue;
+      const ux2 = dx2 / len2;
+      const uz2 = dz2 / len2;
+
+      // Nearly parallel segments (within ~18 degrees)
+      const cos = Math.abs(ux1 * ux2 + uz1 * uz2);
+      if (cos < 0.95) continue;
+
+      // Perpendicular separation between the two parallel wall lines
+      const perp1 = Math.abs((b1.x - a1.x) * -uz1 + (b1.z - a1.z) * ux1);
+      const perp2 = Math.abs((b2.x - a1.x) * -uz1 + (b2.z - a1.z) * ux1);
+      if (Math.max(perp1, perp2) > gapTolM) continue;
+
+      // Longitudinal overlap along segment a's axis
+      const t1 = (b1.x - a1.x) * ux1 + (b1.z - a1.z) * uz1;
+      const t2 = (b2.x - a1.x) * ux1 + (b2.z - a1.z) * uz1;
+      const lo = Math.max(0, Math.min(t1, t2));
+      const hi = Math.min(len1, Math.max(t1, t2));
+      const overlap = hi - lo;
+      const req = Math.min(minOverlapM, Math.min(len1, len2) * 0.5);
+      if (overlap >= req) return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * Deterministic topology & semantic quality evaluator for recognized/edited floorplans.
+ * Checks shared-wall room graph connectivity, orphan load-bearing clues, bbox fill ratio,
+ * duplicate single-instance rooms (e.g. two kitchens), oversized wet rooms, and CV alignment.
+ */
+export function evaluateFloorplanQuality(
+  rooms: Array<{ id: string; kind: Room["kind"]; area: number; polygon: Pt[]; name?: I18n; importLabel?: string }>,
+  bounds: { minX: number; maxX: number; minZ: number; maxZ: number },
+  opts?: {
+    adjacencyGapTolM?: number;
+    minSharedEdgeM?: number;
+    orphanWallCluesCount?: number;
+    cvBoundsMismatchRatio?: number;
+    usedRelaxedCv?: boolean;
+    cvFallbackUsed?: boolean;
+  },
+): FloorplanQualityReport {
+  const n = rooms.length;
+  const gapTol = opts?.adjacencyGapTolM ?? 0.08;
+  const minOverlap = opts?.minSharedEdgeM ?? 0.35;
+  const orphanWallCluesCount = Math.max(0, Math.round(opts?.orphanWallCluesCount ?? 0));
+
+  const spanW = Math.max(0.5, bounds.maxX - bounds.minX);
+  const spanH = Math.max(0.5, bounds.maxZ - bounds.minZ);
+  const totalRoomArea = rooms.reduce((s, r) => s + Math.max(0, r.area), 0);
+  const bboxFillRatio = Math.round(Math.min(1, totalRoomArea / (spanW * spanH)) * 1000) / 1000;
+
+  // Build undirected shared-wall adjacency graph
+  const adj: number[][] = Array.from({ length: n }, () => []);
+  for (let i = 0; i < n; i++) {
+    for (let j = i + 1; j < n; j++) {
+      if (roomsShareWall(rooms[i].polygon, rooms[j].polygon, gapTol, minOverlap)) {
+        adj[i].push(j);
+        adj[j].push(i);
+      }
+    }
+  }
+
+  // Connected components via BFS
+  const visited = new Uint8Array(n);
+  const components: number[][] = [];
+  for (let i = 0; i < n; i++) {
+    if (visited[i]) continue;
+    const comp: number[] = [];
+    const q = [i];
+    visited[i] = 1;
+    for (let head = 0; head < q.length; head++) {
+      const cur = q[head];
+      comp.push(cur);
+      for (const nb of adj[cur]) {
+        if (!visited[nb]) {
+          visited[nb] = 1;
+          q.push(nb);
+        }
+      }
+    }
+    components.push(comp);
+  }
+
+  const connectedComponents = components.length;
+  const isolatedRoomIds: string[] = [];
+  if (connectedComponents > 1 && n >= 2) {
+    // Sort components by total area descending; rooms outside the main component are detached/isolated
+    const sortedComps = [...components].sort(
+      (c1, c2) =>
+        c2.reduce((s, idx) => s + rooms[idx].area, 0) - c1.reduce((s, idx) => s + rooms[idx].area, 0),
+    );
+    for (let c = 1; c < sortedComps.length; c++) {
+      for (const idx of sortedComps[c]) {
+        isolatedRoomIds.push(rooms[idx].id);
+      }
+    }
+  }
+
+  const issues: FloorplanQualityIssue[] = [];
+  const labelOf = (r: (typeof rooms)[number]) =>
+    r.importLabel?.trim() || r.name?.["zh-Hans"] || r.name?.en || r.id;
+
+  // 1. Topology connectivity check (hard error -> confidence = "low")
+  if (connectedComponents > 1 && isolatedRoomIds.length > 0) {
+    const detachedNamesZh = isolatedRoomIds
+      .map((id) => {
+        const r = rooms.find((x) => x.id === id);
+        return r ? labelOf(r) : id;
+      })
+      .join("、");
+    const detachedNamesEn = isolatedRoomIds
+      .map((id) => {
+        const r = rooms.find((x) => x.id === id);
+        return r ? r.importLabel?.trim() || r.name?.en || r.id : id;
+      })
+      .join(", ");
+    issues.push({
+      code: isolatedRoomIds.length === 1 ? "isolated_room" : "disconnected_components",
+      severity: "error",
+      roomIds: isolatedRoomIds,
+      message: {
+        en: `Disconnected room(s) detected (${detachedNamesEn}) with no shared wall to the main layout — likely a missed hallway or shifted boundary.`,
+        "zh-Hans": `检测到 ${isolatedRoomIds.length} 间悬空脱节房间（${detachedNamesZh}）未与主户型共墙相连，可能遗漏了过渡空间或边界偏移。`,
+        "zh-Hant": `偵測到 ${isolatedRoomIds.length} 間懸空脫節房間（${detachedNamesZh}）未與主戶型共牆相連，可能遺漏了過渡空間或邊界偏移。`,
+        ja: `主間取りと壁を共有していない孤立した部屋（${detachedNamesZh}）を検出しました。廊下の見落としや境界ズレの可能性があります。`,
+      },
+    });
+  }
+
+  // 2. Orphan structural wall clues check (unmatched solid walls floating in voids)
+  if (orphanWallCluesCount >= 1) {
+    issues.push({
+      code: "orphan_wall_clues",
+      severity: orphanWallCluesCount >= 2 ? "error" : "warn",
+      message: {
+        en: `${orphanWallCluesCount} structural wall segment(s) on the drawing had no matching room boundary — check for missing rooms in empty gaps.`,
+        "zh-Hans": `图纸中有 ${orphanWallCluesCount} 段实心墙体未落到任何已识别房间边界上，空缺区域可能漏识了房间。`,
+        "zh-Hant": `圖紙中有 ${orphanWallCluesCount} 段實心牆體未落到任何已識別房間邊界上，空缺區域可能漏識了房間。`,
+        ja: `図面上の構造壁 ${orphanWallCluesCount} 箇所が部屋の境界と一致しませんでした。空白エリアに部屋の見落としがある可能性があります。`,
+      },
+    });
+  }
+
+  // 3. Semantic sanity: duplicate kitchen (without explicit wet/dry or Chinese/Western labels)
+  const indoorRooms = rooms.filter(
+    (r) => !isOutdoorRoom({ kind: r.kind, label: r.importLabel ?? r.name?.["zh-Hans"] }),
+  );
+  const kitchens = indoorRooms.filter((r) => r.kind === "kitchen");
+  if (kitchens.length >= 2) {
+    const hasExplicitDualLabel = kitchens.some((k) => DUAL_KITCHEN_RE.test(labelOf(k)));
+    if (!hasExplicitDualLabel) {
+      issues.push({
+        code: "duplicate_kitchen",
+        severity: "warn",
+        roomIds: kitchens.map((k) => k.id),
+        message: {
+          en: `${kitchens.length} kitchens were recognized (${kitchens.map((k) => `${k.area} m²`).join(", ")}) — check if one should be a bedroom, dining room, or study.`,
+          "zh-Hans": `识别出 ${kitchens.length} 间「厨房」（${kitchens.map((k) => `${k.area}㎡`).join("、")}），请核对是否存在功能区误判（如卧室/餐厅误标为厨房）。`,
+          "zh-Hant": `識別出 ${kitchens.length} 間「廚房」（${kitchens.map((k) => `${k.area}㎡`).join("、")}），請核對是否存在功能區誤判。`,
+          ja: `キッチンが ${kitchens.length} 室認識されました（${kitchens.map((k) => `${k.area}㎡`).join("・")}）。寝室やダイニングの誤判定がないかご確認ください。`,
+        },
+      });
+    }
+  }
+
+  // 4. Semantic sanity: abnormally large bathroom (> 10 m² and larger than smallest bedroom or > 16% of total area)
+  const bedrooms = indoorRooms.filter((r) => r.kind === "bedroom");
+  const minBedroomArea = bedrooms.length ? Math.min(...bedrooms.map((b) => b.area)) : Infinity;
+  const oversizedBaths = indoorRooms.filter(
+    (r) =>
+      r.kind === "bathroom" &&
+      r.area > 10 &&
+      (r.area >= minBedroomArea || (totalRoomArea > 20 && r.area / totalRoomArea > 0.16)),
+  );
+  if (oversizedBaths.length > 0 && totalRoomArea < 220) {
+    issues.push({
+      code: "oversized_bathroom",
+      severity: "warn",
+      roomIds: oversizedBaths.map((b) => b.id),
+      message: {
+        en: `Bathroom area looks unusually large (${oversizedBaths.map((b) => `${b.area} m²`).join(", ")}) — verify room boundaries or total area scale.`,
+        "zh-Hans": `部分卫生间面积偏大（${oversizedBaths.map((b) => `${labelOf(b)} ${b.area}㎡`).join("、")}），请对照原图核对墙体边界或总面积比例。`,
+        "zh-Hant": `部分衛生間面積偏大（${oversizedBaths.map((b) => `${labelOf(b)} ${b.area}㎡`).join("、")}），請對照原圖核對牆體邊界或總面積比例。`,
+        ja: `浴室の面積が通常より大きく認識されています（${oversizedBaths.map((b) => `${b.area}㎡`).join("・")}）。境界線や縮尺をご確認ください。`,
+      },
+    });
+  }
+
+  // 5. Large interior void / low bounding-box fill ratio
+  if (n >= 3 && bboxFillRatio < 0.65) {
+    issues.push({
+      code: "low_bbox_fill",
+      severity: "warn",
+      message: {
+        en: `Recognized rooms cover only ${Math.round(bboxFillRatio * 100)}% of the outer footprint — check for missed rooms or large empty gaps.`,
+        "zh-Hans": `已识别房间仅占外框面积的 ${Math.round(bboxFillRatio * 100)}%，请核对空缺区域是否漏识房间。`,
+        "zh-Hant": `已識別房間僅佔外框面積的 ${Math.round(bboxFillRatio * 100)}%，請核對空缺區域是否漏識房間。`,
+        ja: `認識された部屋が外枠面積の ${Math.round(bboxFillRatio * 100)}% のみです。見落としの部屋がないかご確認ください。`,
+      },
+    });
+  }
+
+  // 6. Significant divergence between VLM bounding box and deterministic CV wall backbone
+  if (typeof opts?.cvBoundsMismatchRatio === "number" && opts.cvBoundsMismatchRatio > 0.22) {
+    issues.push({
+      code: "cv_bounds_mismatch",
+      severity: "warn",
+      message: {
+        en: "AI room outline drifted from detected wall strokes on the drawing — toggle the original overlay to verify alignment.",
+        "zh-Hans": "AI 识别外框与图纸墙体像素骨架存在一定偏移，建议开启原图叠底核对边界。",
+        "zh-Hant": "AI 識別外框與圖紙牆體像素骨架存在一定偏移，建議開啟原圖疊底核對邊界。",
+        ja: "AI認識の外枠と図面の壁線にズレがあります。元図面の重ね合わせ表示で位置をご確認ください。",
+      },
+    });
+  }
+
+  // 7. Honest notice when CV-VLM hybrid fallback rescued a broken VLM topology
+  if (opts?.cvFallbackUsed) {
+    issues.push({
+      code: "cv_fallback_used",
+      severity: "warn",
+      message: {
+        en: "Combined local wall-tracing geometry with AI room labels to prevent disconnected rooms — please verify room names.",
+        "zh-Hans": "已自动结合本地墙体骨架轮廓与 AI 房间语义标签，避免房间脱节；请核对各房间名称与尺寸。",
+        "zh-Hant": "已自動結合本地牆體骨架輪廓與 AI 房間語義標籤，避免房間脫節；請核對各房間名稱與尺寸。",
+        ja: "部屋の分離を防ぐため、ローカル壁認識の形状とAIの部屋ラベルを統合しました。部屋名と寸法をご確認ください。",
+      },
+    });
+  }
+
+  const errorCount = issues.filter((it) => it.severity === "error").length;
+  const warnCount = issues.filter((it) => it.severity === "warn").length;
+
+  let confidence: RecognitionConfidence;
+  if (n <= 1 || connectedComponents > 1 || orphanWallCluesCount >= 2 || errorCount > 0) {
+    confidence = "low";
+  } else if (warnCount >= 2) {
+    confidence = "low";
+  } else if (warnCount >= 1 || opts?.usedRelaxedCv) {
+    confidence = "medium";
+  } else {
+    confidence = "high";
+  }
+
+  return {
+    confidence,
+    connectedComponents,
+    isolatedRoomIds,
+    orphanWallCluesCount,
+    bboxFillRatio,
+    issues,
+  };
+}
+
+function sanitizeQualityIssues(raw: unknown): FloorplanQualityIssue[] | undefined {
+  if (!Array.isArray(raw) || !raw.length) return undefined;
+  const out: FloorplanQualityIssue[] = [];
+  for (const item of raw.slice(0, 12)) {
+    if (!item || typeof item !== "object" || Array.isArray(item)) continue;
+    const o = item as Record<string, unknown>;
+    if (typeof o.code !== "string" || !VALID_ISSUE_CODES.has(o.code)) continue;
+    const severity = o.severity === "error" ? "error" : "warn";
+    const m = o.message && typeof o.message === "object" && !Array.isArray(o.message)
+      ? (o.message as Record<string, unknown>)
+      : null;
+    if (!m) continue;
+    const cleanText = (v: unknown) =>
+      typeof v === "string" ? v.replace(/[\x00-\x1f\x7f]/g, " ").trim().slice(0, 260) : "";
+    const zhHans = cleanText(m["zh-Hans"]) || cleanText(m.en);
+    const en = cleanText(m.en) || zhHans;
+    if (!en) continue;
+    const zhHant = cleanText(m["zh-Hant"]) || zhHans;
+    const ja = cleanText(m.ja) || en;
+    const roomIds = Array.isArray(o.roomIds)
+      ? o.roomIds.filter((id): id is string => typeof id === "string" && id.length <= 48).slice(0, 24)
+      : undefined;
+    out.push({
+      code: o.code as FloorplanQualityIssueCode,
+      severity,
+      message: { en, "zh-Hans": zhHans, "zh-Hant": zhHant, ja },
+      ...(roomIds?.length ? { roomIds } : {}),
+    });
+  }
+  return out.length ? out : undefined;
+}
+
+function sanitizeSourceImageAsset(raw: unknown): FloorplanSourceImageAsset | undefined {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return undefined;
+  const o = raw as Record<string, unknown>;
+  const id = typeof o.id === "string" ? o.id.trim() : "";
+  if (!/^[a-zA-Z0-9_-]{6,48}$/.test(id)) return undefined;
+  const mime = o.mime;
+  if (mime !== "image/jpeg" && mime !== "image/png" && mime !== "image/webp") return undefined;
+  const width = typeof o.width === "number" && Number.isFinite(o.width) && o.width > 0 && o.width <= 8000 ? Math.round(o.width) : undefined;
+  const height = typeof o.height === "number" && Number.isFinite(o.height) && o.height > 0 && o.height <= 8000 ? Math.round(o.height) : undefined;
+  return { id, mime, ...(width ? { width } : {}), ...(height ? { height } : {}) };
+}
+
 function sanitizeRecognitionMeta(value: unknown): RecognitionMeta | undefined {
   if (!value || typeof value !== "object" || Array.isArray(value)) return undefined;
   const raw = value as Record<string, unknown>;
   const engine = raw.engine;
-  if (engine !== "vision_ai" && engine !== "cv_enhanced" && engine !== "cad" && engine !== "manual") return undefined;
+  if (
+    engine !== "vision_ai" &&
+    engine !== "cv_enhanced" &&
+    engine !== "cv_vlm_hybrid" &&
+    engine !== "cad" &&
+    engine !== "manual"
+  ) {
+    return undefined;
+  }
   const confidence = raw.confidence === "high" || raw.confidence === "medium" || raw.confidence === "low" ? raw.confidence : "medium";
   const meta: RecognitionMeta = { engine, confidence };
   if (raw.sourceCrop && typeof raw.sourceCrop === "object" && !Array.isArray(raw.sourceCrop)) {
@@ -179,6 +539,24 @@ function sanitizeRecognitionMeta(value: unknown): RecognitionMeta | undefined {
   if (typeof raw.model === "string" && raw.model.trim()) {
     meta.model = raw.model.replace(/[\x00-\x1f\x7f]/g, " ").trim().slice(0, 80);
   }
+  const issues = sanitizeQualityIssues(raw.issues);
+  if (issues) meta.issues = issues;
+  if (typeof raw.connectedComponents === "number" && Number.isFinite(raw.connectedComponents) && raw.connectedComponents >= 1 && raw.connectedComponents <= 36) {
+    meta.connectedComponents = Math.round(raw.connectedComponents);
+  }
+  if (Array.isArray(raw.isolatedRoomIds) && raw.isolatedRoomIds.length > 0) {
+    const ids = raw.isolatedRoomIds.filter((x): x is string => typeof x === "string" && x.length <= 48).slice(0, 36);
+    if (ids.length) meta.isolatedRoomIds = ids;
+  }
+  if (typeof raw.orphanWallCluesCount === "number" && Number.isFinite(raw.orphanWallCluesCount) && raw.orphanWallCluesCount >= 0 && raw.orphanWallCluesCount <= 200) {
+    meta.orphanWallCluesCount = Math.round(raw.orphanWallCluesCount);
+  }
+  if (typeof raw.bboxFillRatio === "number" && Number.isFinite(raw.bboxFillRatio) && raw.bboxFillRatio >= 0 && raw.bboxFillRatio <= 1) {
+    meta.bboxFillRatio = Math.round(raw.bboxFillRatio * 1000) / 1000;
+  }
+  const sourceImageAsset = sanitizeSourceImageAsset(raw.sourceImageAsset);
+  if (sourceImageAsset) meta.sourceImageAsset = sourceImageAsset;
+  if (raw.fromUpload === true) meta.fromUpload = true;
   if (Array.isArray(raw.excludedOutdoor) && raw.excludedOutdoor.length > 0) {
     const cleaned: ExcludedOutdoorZone[] = [];
     for (const entry of raw.excludedOutdoor.slice(0, 16)) {
@@ -314,6 +692,21 @@ export function validateImportedPlan(input: unknown): ImportedFloorplan {
     blurb: { en: "Imported floor plan", "zh-Hans": "导入户型", "zh-Hant": "匯入戶型", ja: "取り込んだ間取り" },
     source: format.toUpperCase(),
   };
+}
+
+/**
+ * Determine whether an ImportedFloorplan truly originated from a user-uploaded floorplan/CAD
+ * (as opposed to a built-in preset floorplan that later underwent a standard wall edit).
+ * Used to strictly gate Recognition Correction Mode so built-in presets can NEVER bypass load-bearing locks.
+ */
+export function isUploadedImportedFloorplan(
+  fp: ImportedFloorplan | null | undefined,
+): boolean {
+  if (!fp) return false;
+  if (fp.recognition?.fromUpload === true) return true;
+  if (fp.recognition?.sourceImageAsset) return true;
+  if (fp.recognition?.engine && fp.recognition.engine !== "manual") return true;
+  return fp.id === "imported" || fp.id === "custom-imported";
 }
 
 /**

@@ -1,3 +1,4 @@
+import crypto from "node:crypto";
 import { execFile } from "node:child_process";
 import { mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -11,11 +12,62 @@ import {
   normalizePlanFormatParam,
 } from "./imageFormats";
 import { isOutdoorRoom, polygonArea, validateImportedPlan } from "./importPlan";
-import { planFromRaster } from "./rasterPlan";
+import { analyzeRasterStructure, planFromRaster } from "./rasterPlan";
 import type { ImportedFloorplan } from "./types";
-import { recognizeFloorplanWithVision, resolveFloorplanVisionConfig } from "./visionPlan";
+import {
+  fuseCvGeometryWithVlmLabels,
+  recognizeFloorplanWithVision,
+  resolveFloorplanVisionConfig,
+  scoreRecognizedFloorplan,
+} from "./visionPlan";
 
 export const MAX_PLAN_BYTES = 10 * 1024 * 1024;
+
+// Same-image deterministic recognition cache (keyed by image SHA-256 + scaling/engine options)
+const PLAN_CACHE_MAX = 64;
+const PLAN_CACHE_TTL_MS = 30 * 60 * 1000;
+const planRecognitionCache = new Map<string, { plan: ImportedFloorplan; expiresAt: number }>();
+
+export function clearPlanRecognitionCache(): void {
+  planRecognitionCache.clear();
+}
+
+function getCachedPlan(key: string): ImportedFloorplan | null {
+  const hit = planRecognitionCache.get(key);
+  if (!hit) return null;
+  if (Date.now() > hit.expiresAt) {
+    planRecognitionCache.delete(key);
+    return null;
+  }
+  // Refresh LRU order
+  planRecognitionCache.delete(key);
+  planRecognitionCache.set(key, hit);
+  return structuredClone(hit.plan);
+}
+
+function setCachedPlan(key: string, plan: ImportedFloorplan): void {
+  const rec = plan.recognition;
+  // Cache high-confidence plans (or connected medium-confidence plans) so repeated uploads stay 100% consistent
+  if (!rec || rec.confidence === "low" || (rec.connectedComponents ?? 1) > 1) return;
+  if (planRecognitionCache.size >= PLAN_CACHE_MAX) {
+    const oldest = planRecognitionCache.keys().next().value;
+    if (oldest) planRecognitionCache.delete(oldest);
+  }
+  planRecognitionCache.set(key, {
+    plan: structuredClone(plan),
+    expiresAt: Date.now() + PLAN_CACHE_TTL_MS,
+  });
+}
+
+export type ReadUploadedPlanOptions = {
+  includeOutdoor?: boolean;
+  /** Non-authoritative auto-estimated width used ONLY as fallback when neither explicit width nor printed/target area is available */
+  estimatedWidthMetres?: number;
+  /** Bypass same-image deterministic cache (used by "重新识别" button) */
+  forceRefresh?: boolean;
+  /** Force specific recognition engine ("auto" = Vision + CV arbitration, "cv" = deterministic local CV only) */
+  engine?: "auto" | "cv" | "vision";
+};
 
 export function scaleImportedPlanToArea(plan: ImportedFloorplan, targetAreaM2: number): ImportedFloorplan {
   if (!Number.isFinite(targetAreaM2) || targetAreaM2 < 10 || targetAreaM2 > 1500) return plan;
@@ -89,7 +141,7 @@ export async function readUploadedPlan(
   rawFormat: string,
   widthMetres?: number,
   targetAreaM2?: number,
-  options?: { includeOutdoor?: boolean },
+  options?: ReadUploadedPlanOptions,
 ): Promise<ImportedFloorplan> {
   if (!bytes.length || bytes.length > MAX_PLAN_BYTES) throw new Error("Upload a file under 10 MB.");
   const format = normalizePlanFormatParam(rawFormat);
@@ -128,33 +180,34 @@ export async function readUploadedPlan(
   if (!isRasterPlanFormat(format)) throw new Error("Upload a JPG, JPEG, PNG, WebP, ASCII DXF, or DWG file.");
   const detected = detectRasterFormatFromBytes(bytes);
   if (!detected) throw new Error("Upload a valid JPG, JPEG, PNG, WebP, ASCII DXF, or DWG file.");
-  if (!widthMetres && !targetAreaM2) {
+  const estimatedWidth = options?.estimatedWidthMetres;
+  if (!widthMetres && !targetAreaM2 && !estimatedWidth) {
     throw new Error("Enter the actual plan width in metres or approximate floor area for an image floor plan.");
   }
   const effectiveWidth =
     widthMetres ??
+    estimatedWidth ??
     Math.min(24, Math.max(6, Math.round(Math.sqrt((targetAreaM2 ?? 100) * 1.25) * 10) / 10));
 
-  // Engine A: Multimodal Vision LLM + Geometric Orthogonal Snap Stitcher
-  let visionPlan: ImportedFloorplan | null = null;
-  if (resolveFloorplanVisionConfig()) {
-    try {
-      visionPlan = await recognizeFloorplanWithVision(bytes, {
-        format: detected,
-        fallbackWidthMetres: effectiveWidth,
-        explicitWidthMetres: widthMetres,
-        targetAreaM2,
-        includeOutdoor: options?.includeOutdoor,
-      });
-      if (visionPlan && visionPlan.rooms.length >= 2) {
-        return !widthMetres && targetAreaM2 ? scaleImportedPlanToArea(visionPlan, targetAreaM2) : visionPlan;
-      }
-    } catch {
-      // Gracefully degrade to enhanced local CV engine whenever vision fails, times out, or is unsupported.
-    }
+  const requestedEngine = options?.engine ?? "auto";
+  const visionCfg = requestedEngine === "cv" ? null : resolveFloorplanVisionConfig();
+  const imgHash = crypto.createHash("sha256").update(bytes).digest("hex");
+  const cacheKey = [
+    imgHash,
+    requestedEngine,
+    visionCfg ? `${visionCfg.baseUrl}|${visionCfg.model}` : "cv_only",
+    options?.includeOutdoor ? "1" : "0",
+    widthMetres ?? "",
+    targetAreaM2 ?? "",
+    estimatedWidth ?? "",
+  ].join("|");
+
+  if (!options?.forceRefresh && requestedEngine !== "cv") {
+    const cached = getCachedPlan(cacheKey);
+    if (cached) return cached;
   }
 
-  // Engine B: Enhanced color/saturation + double-line + Manhattan backbone + directional door-seal CV engine
+  // Decode raster once up front so both deterministic CV backbone & Vision pre-crop/snapping share identical pixel space.
   // .rotate() normalizes EXIF Orientation on phone-captured JPEGs before resizing/tracing.
   const image = sharp(bytes, { limitInputPixels: 40_000_000 }).rotate().flatten({ background: "#ffffff" });
   const { data: rgbBuf, info } = await image
@@ -166,6 +219,40 @@ export async function readUploadedPlan(
 
   const rgb = new Uint8Array(rgbBuf.buffer, rgbBuf.byteOffset, rgbBuf.byteLength);
   const pixels = rgbToLuminance(rgb, info.width, info.height);
+  const cvStructure = analyzeRasterStructure({ pixels, rgb, width: info.width, height: info.height });
+
+  const finalize = (plan: ImportedFloorplan): ImportedFloorplan => {
+    const scaled = !widthMetres && targetAreaM2 ? scaleImportedPlanToArea(plan, targetAreaM2) : plan;
+    if (requestedEngine !== "cv") {
+      setCachedPlan(cacheKey, scaled);
+    }
+    return scaled;
+  };
+
+  // Engine A: Multimodal Vision LLM + CV-Guided Pre-Crop + Manhattan Wall Peak Snap + 1x Self-Check Retry
+  let visionPlan: ImportedFloorplan | null = null;
+  if (visionCfg) {
+    try {
+      visionPlan = await recognizeFloorplanWithVision(bytes, {
+        format: detected,
+        fallbackWidthMetres: effectiveWidth,
+        explicitWidthMetres: widthMetres,
+        targetAreaM2,
+        includeOutdoor: options?.includeOutdoor,
+        cvStructure,
+      });
+      const vComps = visionPlan?.recognition?.connectedComponents ?? 1;
+      const vConf = visionPlan?.recognition?.confidence;
+      // Fast-accept when VLM produced >= 2 connected rooms without severe topology degradation
+      if (visionPlan && visionPlan.rooms.length >= 2 && vComps === 1 && vConf !== "low") {
+        return finalize(visionPlan);
+      }
+    } catch {
+      // Gracefully degrade to enhanced local CV engine whenever vision fails, times out, or is unsupported.
+    }
+  }
+
+  // Engine B: Enhanced deterministic local CV engine (used when Vision is disabled, forced CV, failed, or degraded)
   try {
     const traced = planFromRaster(
       { pixels, rgb, width: info.width, height: info.height },
@@ -173,14 +260,41 @@ export async function readUploadedPlan(
       detected,
       { includeOutdoor: options?.includeOutdoor },
     );
-    // If VLM returned 1 room and CV also found only 1 low-confidence room, prefer VLM's semantic result
-    if (visionPlan && traced.rooms.length <= 1 && traced.recognition?.confidence === "low") {
-      return !widthMetres && targetAreaM2 ? scaleImportedPlanToArea(visionPlan, targetAreaM2) : visionPlan;
+
+    if (visionPlan && requestedEngine !== "cv") {
+      const cvConnected = (traced.recognition?.connectedComponents ?? 1) === 1;
+      const vDisconnected = (visionPlan.recognition?.connectedComponents ?? 1) > 1;
+      const vLow = visionPlan.recognition?.confidence === "low";
+
+      // If VLM had floating islands or low-confidence topology while CV extracted >= 2 connected rooms,
+      // fuse deterministic connected CV geometry with VLM's semantic room labels!
+      if ((vDisconnected || vLow) && traced.rooms.length >= 2 && cvConnected) {
+        const hybrid = fuseCvGeometryWithVlmLabels(traced, visionPlan);
+        // Scale hybrid to detectedAreaM2 if no explicit width or target area was supplied by user
+        const hybridTargetArea =
+          !widthMetres && !targetAreaM2 && hybrid.recognition?.detectedAreaM2
+            ? Math.round(hybrid.recognition.detectedAreaM2 * 0.85 * 10) / 10
+            : targetAreaM2;
+        const scaledHybrid = !widthMetres && hybridTargetArea ? scaleImportedPlanToArea(hybrid, hybridTargetArea) : hybrid;
+        setCachedPlan(cacheKey, scaledHybrid);
+        return scaledHybrid;
+      }
+
+      // If CV found only 1 low-confidence room, prefer VLM's multi-room semantic result
+      if (traced.rooms.length <= 1 && traced.recognition?.confidence === "low") {
+        return finalize(visionPlan);
+      }
+
+      // Otherwise arbitrate strictly by topological quality score
+      if (scoreRecognizedFloorplan(visionPlan) >= scoreRecognizedFloorplan(traced)) {
+        return finalize(visionPlan);
+      }
     }
-    return !widthMetres && targetAreaM2 ? scaleImportedPlanToArea(traced, targetAreaM2) : traced;
+
+    return finalize(traced);
   } catch (err) {
     if (visionPlan) {
-      return !widthMetres && targetAreaM2 ? scaleImportedPlanToArea(visionPlan, targetAreaM2) : visionPlan;
+      return finalize(visionPlan);
     }
     throw err;
   }

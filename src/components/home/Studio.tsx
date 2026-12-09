@@ -21,6 +21,7 @@ import { getStyleTheme } from "@/lib/home/themes/presets";
 import type { StyleThemeId } from "@/lib/home/themes/types";
 import { buildCabinetBom, CABINET_KIND_LABEL, collectCabinetMepPoints } from "@/lib/home/cabinet";
 import { roomInterior } from "@/lib/home/geometry";
+import { isUploadedImportedFloorplan } from "@/lib/home/importPlan";
 import { detectMepCrossings } from "@/lib/home/mep/crossings";
 import { detectMepFurnitureConflicts } from "@/lib/home/mep/conflicts";
 import { buildMepInspectorSpec, type PowerConduitStyle } from "@/lib/home/mep/parallelRouting";
@@ -1433,6 +1434,8 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
   const [measureLines, setMeasureLines] = useState<LaserMeasureLine[]>([]);
   const [measurePendingPt, setMeasurePendingPt] = useState<{ x: number; z: number } | null>(null);
   const [wallEditOpen, setWallEditOpen] = useState(false);
+  const [showPlanUnderlay, setShowPlanUnderlay] = useState(false);
+  const [planUnderlayOpacity, setPlanUnderlayOpacity] = useState(0.45);
   const [previewFloorplan, setPreviewFloorplan] = useState<Floorplan | null>(null);
   const [brushMode, setBrushMode] = useState<"brush" | "eyedropper" | null>(null);
   const [activeBrushMaterialId, setActiveBrushMaterialId] = useState<string>("wall-fluted-oak-slats");
@@ -5105,11 +5108,16 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
   };
 
   const importDialog = importOpen && (
-    <FloorplanImport lang={lang} units={units} onClose={() => setImportOpen(false)} onSave={async (plan) => {
+    <FloorplanImport lang={lang} units={units} onClose={() => setImportOpen(false)} onSave={async (plan, sourceImageDataUrl) => {
       const replacing = !design.awaitingFloorplan;
       if (replacing && !(await askConfirm(t("switchFp"), { danger: true }))) return false;
       const resume = design.messages.at(-1)?.artifacts?.some((artifact) => artifact.kind === "upload");
-      const attached = await update(st, { importedFloorplan: plan, expectedFloorplanRevision: design.floorplanRevision ?? 0, replacePlan: replacing });
+      const attached = await update(st, {
+        importedFloorplan: plan,
+        ...(sourceImageDataUrl ? { floorplanSourceImageDataUrl: sourceImageDataUrl } : {}),
+        expectedFloorplanRevision: design.floorplanRevision ?? 0,
+        replacePlan: replacing,
+      });
       if (!attached) return false;
       setImportOpen(false);
       startBuildAnim();
@@ -6843,7 +6851,7 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
   }, [commitSurfaceFinishes, lang]);
 
   const handleApplyWallEdit = useCallback(
-    async (nextFp: Floorplan): Promise<boolean> => {
+    async (nextFp: Floorplan, opts?: { correctionMode?: boolean }): Promise<boolean> => {
       if (readOnly || locked) {
         setPreviewFloorplan(nextFp);
         flashKanshan(
@@ -6855,13 +6863,16 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
         return true;
       }
       const payload = toManualImportedFloorplan(nextFp);
-      const ok = await patch({ wallEditFloorplan: payload });
+      const ok = await patch({
+        wallEditFloorplan: payload,
+        ...(opts?.correctionMode ? { floorplanCorrectionMode: true } : {}),
+      });
       if (ok) {
         setPreviewFloorplan(null);
         flashKanshan(
           lang === "en"
             ? "Saved custom wall layout & recalculated 3D, tiling, paint, MEP & budget!"
-            : "已保存自定义户型改墙方案，3D 墙体、净面积、铺砖、水电与全屋总预算已同步重算！",
+            : "已保存户型修正方案，3D 墙体、净面积、铺砖、水电与全屋总预算已同步重算！",
           "ok",
         );
       }
@@ -7903,7 +7914,7 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
               />
             )}
 
-            {/* Item #197: Sales-Office 2D Architectural Structural Wall Legend Pill (visible in 2D Plan view on desktop & mobile) */}
+            {/* Item #197: Sales-Office 2D Architectural Structural Wall Legend Pill + Optional Persisted Underlay Toggle */}
             {readyPlan && viewport === "plan" && !demo.active && (
               <div className="plan-2d-wall-legend" data-testid="plan-2d-wall-legend" role="note">
                 <span className="plan-2d-legend-item">
@@ -7915,6 +7926,32 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
                   <b className="kj-wall-swatch-hollow" aria-hidden="true" />
                   <span>{STRUCTURAL_LEGEND_COPY.partition[lang]}</span>
                 </span>
+                {design.importedFloorplan?.recognition?.sourceImageAsset && (
+                  <>
+                    <span className="plan-2d-legend-sep" aria-hidden="true">|</span>
+                    <label className="plan-2d-underlay-toggle" data-testid="studio-2d-underlay-toggle">
+                      <input
+                        type="checkbox"
+                        checked={showPlanUnderlay}
+                        onChange={(e) => setShowPlanUnderlay(e.target.checked)}
+                      />
+                      <span>{lang === "en" ? "Original overlay" : "对照原图"}</span>
+                    </label>
+                    {showPlanUnderlay && (
+                      <input
+                        type="range"
+                        min={15}
+                        max={80}
+                        step={5}
+                        value={Math.round(planUnderlayOpacity * 100)}
+                        aria-label={lang === "en" ? "Overlay opacity" : "原图透明度"}
+                        data-testid="studio-2d-underlay-opacity"
+                        className="plan-2d-underlay-slider"
+                        onChange={(e) => setPlanUnderlayOpacity(Number(e.target.value) / 100)}
+                      />
+                    )}
+                  </>
+                )}
               </div>
             )}
 
@@ -8113,6 +8150,13 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
                     currency={cur}
                     highlight={hl}
                     top={viewport === "plan"}
+                    underlayImageUrl={
+                      viewport === "plan" && showPlanUnderlay && design.importedFloorplan?.recognition?.sourceImageAsset
+                        ? `/api/designs/${encodeURIComponent(design.id)}/floorplan-image?v=${encodeURIComponent(design.importedFloorplan.recognition.sourceImageAsset.id)}`
+                        : undefined
+                    }
+                    underlaySourceCrop={design.importedFloorplan?.recognition?.sourceCrop}
+                    underlayOpacity={showPlanUnderlay ? planUnderlayOpacity : 0}
                     cutaway={cutaway && viewport === "design"}
                     walkMode={viewport === "walk"}
                     photoCaptureMode={viewport === "photo"}
@@ -8375,6 +8419,13 @@ export default function Studio({ homeId, initial }: { homeId: string; initial?: 
                       market={design.market}
                       shelterRoomId={design.electric?.shelterRoomId}
                       readOnly={readOnly || locked}
+                      underlayImageUrl={
+                        design.importedFloorplan?.recognition?.sourceImageAsset
+                          ? `/api/designs/${encodeURIComponent(design.id)}/floorplan-image?v=${encodeURIComponent(design.importedFloorplan.recognition.sourceImageAsset.id)}`
+                          : undefined
+                      }
+                      sourceCrop={design.importedFloorplan?.recognition?.sourceCrop}
+                      allowCorrectionMode={isUploadedImportedFloorplan(design.importedFloorplan)}
                       onApply={handleApplyWallEdit}
                       onClose={() => setWallEditOpen(false)}
                     />

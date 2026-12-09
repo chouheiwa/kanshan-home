@@ -1,6 +1,7 @@
 import { LIMITS, clientKey, limited } from "@/lib/rateLimit";
 import { BodyTooLarge, readBody } from "@/lib/requestBody";
-import { createHome, homeDesignsBatch, listHomes } from "@/lib/home/store";
+import { createHome, homeDesignsBatch, listHomes, updateHome } from "@/lib/home/store";
+import { saveFloorplanSourceImage } from "@/lib/home/floorplanImageFs";
 import { homeSummary } from "@/lib/home/summary";
 import { findMarket } from "@/lib/home/markets";
 import { listFloorplans } from "@/lib/home/floorplan";
@@ -51,7 +52,13 @@ export async function POST(req: Request) {
     return Response.json({ error: "bad name, market or lang" }, { status: 400 });
   let importedFloorplan: ImportedFloorplan | undefined;
   try {
-    if (input.importedFloorplan !== undefined) importedFloorplan = validateImportedPlan(input.importedFloorplan);
+    if (input.importedFloorplan !== undefined) {
+      importedFloorplan = validateImportedPlan(input.importedFloorplan);
+      importedFloorplan.recognition = {
+        ...(importedFloorplan.recognition ?? { engine: "manual", confidence: "high" }),
+        fromUpload: true,
+      };
+    }
   } catch (e) {
     return Response.json({ error: (e as Error).message }, { status: 422 });
   }
@@ -115,5 +122,35 @@ export async function POST(req: Request) {
     ...(matchedVilla && !initialLevels ? { villaTemplateId: matchedVilla.id } : {}),
     ...(initialLevels ? { initialLevels } : {}),
   });
+
+  // Optionally persist compressed original floorplan underlay image (< 350KB) linked to the newly created home
+  if (importedFloorplan && typeof input.floorplanSourceImageDataUrl === "string" && input.floorplanSourceImageDataUrl.startsWith("data:image/")) {
+    try {
+      const savedAsset = await saveFloorplanSourceImage(created.home.id, input.floorplanSourceImageDataUrl);
+      if (savedAsset) {
+        const updatedHome = await updateHome(created.home.id, (h) => {
+          if (h.importedFloorplan) {
+            h.importedFloorplan = {
+              ...h.importedFloorplan,
+              recognition: {
+                ...(h.importedFloorplan.recognition ?? { engine: "manual", confidence: "high" }),
+                sourceImageAsset: savedAsset,
+              },
+            };
+          }
+          return h;
+        });
+        if (updatedHome) {
+          created.home = updatedHome;
+          if (created.design.importedFloorplan) {
+            created.design.importedFloorplan = updatedHome.importedFloorplan;
+          }
+        }
+      }
+    } catch {
+      // Never block home creation if underlay persistence fails
+    }
+  }
+
   return Response.json(created);
 }

@@ -240,6 +240,10 @@ type Props = {
   showWholeHomeSafetyBeacons?: boolean;
   wholeHomeSafetyChecks?: WholeHomeSafetyCheck[];
   activeWholeHomeSafetyId?: string | null;
+  /** Optional persisted original floorplan underlay image for 2D plan comparison */
+  underlayImageUrl?: string;
+  underlaySourceCrop?: { x: number; y: number; w: number; h: number };
+  underlayOpacity?: number;
   /** Item #165: 宠物友好 & 童宠共存 6 项 3D 飞镜信标 */
   showPetAuditBeacons?: boolean;
   petAuditChecks?: PetAuditCheck[];
@@ -655,7 +659,7 @@ function Scene3DInner(props: Props) {
       }}
     >
       <FirstFrameNotifier canvasKey={canvasKey} onFirstFrameReady={handleFirstFramePainted} />
-      <DemandSync trigger={[fp, placements, finishes, props.surfaceFinishes, props.brushMode, props.activeBrushTarget, props.measureActive, props.measureLines, liveDragPos, props.tiling, props.cabinets, props.cabinetDoorsOpen, props.ceilingWall, props.lighting, props.selectedLightId, props.freeLightPlaceActive, props.openings, props.levels, props.renovation, props.customAssets, props.selection, props.north, top, props.cutaway, props.highlight, props.houseStage, props.xray, props.mepRawXray, props.mepPowerStyle, props.mepShowHeightRuler, props.selectedMepPointId, props.showHvacOverlay, props.mep, props.mepVisibleSystems, props.highlightedCircuitId, props.highlightedRunId, wallH, props.focusRooms, panoramaRoom, props.showTourAnnotations, props.trajectoryPose, isWalk, props.photoCaptureMode, props.walkSpawnRequest, orbiting, dragging, viewMode, activeLevelIndex, props.demoActive, props.demoStepKey, props.demoAnimation, props.fengshui, props.showFengshuiOverlay, props.activeFengshuiFindingId, props.showWifiHeatmap, props.cameraFocus, props.selectedPlacementId, props.furnitureFit, props.kidsRoomVisual, props.showWholeHomeSafetyBeacons, props.activeWholeHomeSafetyId, props.showAirQualityOverlay, props.airQualitySummary, props.activeAirRoomId, props.buildAnimSeq, props.buildAnimSkipSeq]} />
+      <DemandSync trigger={[fp, placements, finishes, props.surfaceFinishes, props.brushMode, props.activeBrushTarget, props.measureActive, props.measureLines, liveDragPos, props.tiling, props.cabinets, props.cabinetDoorsOpen, props.ceilingWall, props.lighting, props.selectedLightId, props.freeLightPlaceActive, props.openings, props.levels, props.renovation, props.customAssets, props.selection, props.north, top, props.cutaway, props.highlight, props.houseStage, props.xray, props.mepRawXray, props.mepPowerStyle, props.mepShowHeightRuler, props.selectedMepPointId, props.showHvacOverlay, props.mep, props.mepVisibleSystems, props.highlightedCircuitId, props.highlightedRunId, wallH, props.focusRooms, panoramaRoom, props.showTourAnnotations, props.trajectoryPose, isWalk, props.photoCaptureMode, props.walkSpawnRequest, orbiting, dragging, viewMode, activeLevelIndex, props.demoActive, props.demoStepKey, props.demoAnimation, props.fengshui, props.showFengshuiOverlay, props.activeFengshuiFindingId, props.showWifiHeatmap, props.cameraFocus, props.selectedPlacementId, props.furnitureFit, props.kidsRoomVisual, props.showWholeHomeSafetyBeacons, props.activeWholeHomeSafetyId, props.showAirQualityOverlay, props.airQualitySummary, props.activeAirRoomId, props.buildAnimSeq, props.buildAnimSkipSeq, props.underlayImageUrl, props.underlayOpacity]} />
       <FloorplanBuildDriver
         buildAnimRef={buildAnimRef}
         buildAnimSeq={props.buildAnimSeq ?? 0}
@@ -697,6 +701,7 @@ function Scene3DInner(props: Props) {
         electrical={props.mep?.electrical}
         wallH={activeRendered.wallH}
         panorama={!!eye}
+        top={!!top}
       />
       {/* Item #169: Custom Ceiling Lights + Procedural IES "Little Hill" Wall-Wash Scallops */}
       {!props.xray && ((props.lighting?.customLights?.length ?? 0) > 0 || props.freeLightPlaceActive) && (
@@ -717,7 +722,7 @@ function Scene3DInner(props: Props) {
       <mesh
         rotation={[-Math.PI / 2, 0, 0]}
         position={[cx, groundY, cz]}
-        receiveShadow
+        receiveShadow={!top}
         onClick={(e) => {
           if (props.measureActive || props.brushMode) return;
           e.stopPropagation();
@@ -729,6 +734,16 @@ function Scene3DInner(props: Props) {
         <planeGeometry args={[effectiveSpan * 5, effectiveSpan * 5]} />
         <meshStandardMaterial color={props.xray && !eye && (props.mepRawXray ?? true) ? "#DCE3EC" : skyPalette.groundHex} roughness={0.95} />
       </mesh>
+      {/* 2D 平面视图下的原始上传户型图对照底图（按 sourceCrop 像素对齐，仅在开启叠底时渲染） */}
+      {top && !eye && props.underlayImageUrl && (props.underlayOpacity ?? 0) > 0.01 && (
+        <FloorplanUnderlayPlane
+          url={props.underlayImageUrl}
+          bounds={activeRendered.fp.bounds}
+          sourceCrop={props.underlaySourceCrop}
+          opacity={props.underlayOpacity ?? 0.45}
+          y={activeRendered.offsetY + 0.018}
+        />
+      )}
       {/* 3D X-Ray MEP Overlay (lazy-loaded only when X-Ray is enabled) */}
       {props.xray && !eye && props.mep && (
         <Suspense fallback={null}>
@@ -1268,6 +1283,72 @@ function OutdoorSkyDome({ center, radius, palette }: { center: [number, number, 
   return (
     <mesh position={center} material={mat} renderOrder={-10} raycast={() => null}>
       <sphereGeometry args={[radius, 32, 20]} />
+    </mesh>
+  );
+}
+
+/** 2D 平面图模式下的像素对齐原图对照底图（与 PlanTools sourceCrop 公式完全一致） */
+function FloorplanUnderlayPlane({
+  url,
+  bounds,
+  sourceCrop,
+  opacity,
+  y,
+}: {
+  url: string;
+  bounds: { minX: number; maxX: number; minZ: number; maxZ: number };
+  sourceCrop?: { x: number; y: number; w: number; h: number };
+  opacity: number;
+  y: number;
+}) {
+  const invalidate = useThree((s) => s.invalidate);
+  const [tex, setTex] = useState<THREE.Texture | null>(null);
+
+  useEffect(() => {
+    let alive = true;
+    const loader = new THREE.TextureLoader();
+    loader.load(
+      url,
+      (loaded) => {
+        if (!alive) {
+          loaded.dispose();
+          return;
+        }
+        loaded.colorSpace = THREE.SRGBColorSpace;
+        loaded.needsUpdate = true;
+        setTex(loaded);
+        invalidate();
+      },
+      undefined,
+      () => {
+        if (alive) setTex(null);
+      },
+    );
+    return () => {
+      alive = false;
+    };
+  }, [url, invalidate]);
+
+  useEffect(() => () => { tex?.dispose(); }, [tex]);
+
+  const rect = useMemo(() => {
+    const w = Math.max(0.5, bounds.maxX - bounds.minX);
+    const h = Math.max(0.5, bounds.maxZ - bounds.minZ);
+    if (sourceCrop && sourceCrop.w > 0.05 && sourceCrop.h > 0.05) {
+      const imgW = w / sourceCrop.w;
+      const imgH = h / sourceCrop.h;
+      const x0 = bounds.minX - sourceCrop.x * imgW;
+      const z0 = bounds.minZ - sourceCrop.y * imgH;
+      return { cx: x0 + imgW / 2, cz: z0 + imgH / 2, w: imgW, h: imgH };
+    }
+    return { cx: (bounds.minX + bounds.maxX) / 2, cz: (bounds.minZ + bounds.maxZ) / 2, w, h };
+  }, [bounds.minX, bounds.maxX, bounds.minZ, bounds.maxZ, sourceCrop]);
+
+  if (!tex) return null;
+  return (
+    <mesh position={[rect.cx, y, rect.cz]} rotation={[-Math.PI / 2, 0, 0]} renderOrder={2} raycast={() => null}>
+      <planeGeometry args={[rect.w, rect.h]} />
+      <meshBasicMaterial map={tex} transparent opacity={Math.max(0.05, Math.min(0.9, opacity))} depthWrite={false} toneMapped={false} />
     </mesh>
   );
 }
@@ -3487,10 +3568,10 @@ function Wall({
         }
         mat.depthWrite = true;
       }
-      if (obj.userData.wallPanel) m.castShadow = true;
+      if (obj.userData.wallPanel) m.castShadow = !top;
     });
     invalidate();
-  }, [solid, xray, rawXray, bareShell, invalidate]);
+  }, [solid, top, xray, rawXray, bareShell, invalidate]);
 
   useFrame(({ camera, invalidate }) => {
     const grp = groupRef.current;
@@ -3548,7 +3629,7 @@ function Wall({
         }
         mat.depthWrite = flags.depthWrite;
       }
-      if (obj.userData.wallPanel) m.castShadow = next > 0.6;
+      if (obj.userData.wallPanel) m.castShadow = !top && next > 0.6;
     });
     if (next !== target) invalidate();
   });
@@ -3559,8 +3640,8 @@ function Wall({
         <group key={`p-${idx}`}>
           <mesh
             position={[p.cx, p.y0 + p.h / 2, 0]}
-            castShadow={!rawXray}
-            receiveShadow={!rawXray}
+            castShadow={!rawXray && !top}
+            receiveShadow={!rawXray && !top}
             userData={{ wallPanel: true }}
             onClick={(e) => {
               if (!onSelect || rawXray || opacityRef.current < 0.5) return;

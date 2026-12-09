@@ -18681,13 +18681,50 @@ picture.kanshan { display: contents; }
   border-color: #A7F3D0;
 }
 .pi-low-conf-banner {
-  padding: 9px 13px;
+  padding: 10px 13px;
   border-radius: 10px;
   background: #FFFBEB;
   border: 1px solid #FDE68A;
   color: #92400E;
   font-size: 12.5px;
   line-height: 1.5;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+.pi-low-conf-banner.is-severe {
+  background: #FEF2F2;
+  border-color: #FECACA;
+  color: #991B1B;
+}
+.pi-quality-issue-list {
+  margin: 0;
+  padding-left: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  font-size: 12px;
+}
+.pi-merge-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+  padding: 7px 10px;
+  border-radius: 10px;
+  background: #F8FAFC;
+  border: 1px solid #E2E8F0;
+}
+.pi-merge-label {
+  font-size: 12px;
+  font-weight: 600;
+  color: #475569;
+  white-space: nowrap;
+}
+.pi-merge-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
 }
 .pi-outdoor-filter-banner {
   display: flex;
@@ -23069,6 +23106,151 @@ picture.kanshan { display: contents; }
   color: #1E40AF;
   font-size: 11.5px;
   font-weight: 600;
+}
+.kj-wall-assist-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 7px 10px;
+  border-radius: 10px;
+  background: #F8FAFC;
+  border: 1px solid #E2E8F0;
+}
+.kj-wall-assist-group {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.kj-assist-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  border: 1px solid #CBD5E1;
+  background: #FFFFFF;
+  color: #334155;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.kj-assist-pill.on {
+  border-color: #2563EB;
+  background: #EFF6FF;
+  color: #1D4ED8;
+}
+.kj-assist-pill.warn.on {
+  border-color: #D97706;
+  background: #FFFBEB;
+  color: #B45309;
+}
+.kj-assist-opacity {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11.5px;
+  color: #475569;
+}
+.kj-assist-opacity input[type="range"] {
+  width: 72px;
+}
+.kj-topo-chip {
+  font-size: 11.5px;
+  font-weight: 700;
+  padding: 3px 9px;
+  border-radius: 999px;
+}
+.kj-topo-chip.is-ok {
+  background: #ECFDF5;
+  color: #047857;
+  border: 1px solid #A7F3D0;
+}
+.kj-topo-chip.is-broken {
+  background: #FEF2F2;
+  color: #B91C1C;
+  border: 1px solid #FECACA;
+}
+.kj-wall-correction-banner {
+  padding: 9px 12px;
+  border-radius: 10px;
+  background: #FFFBEB;
+  border: 1px solid #FDE68A;
+  color: #92400E;
+  font-size: 12px;
+  line-height: 1.5;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.kj-wall-correction-banner p {
+  margin: 0;
+}
+.kj-correction-draw-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.kj-correction-draw-row select {
+  padding: 4px 8px;
+  border-radius: 8px;
+  border: 1px solid #CBD5E1;
+  background: #FFFFFF;
+  font-size: 12px;
+}
+.kj-correction-rooms {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 9px 10px;
+  border-radius: 10px;
+  background: #F8FAFC;
+  border: 1px solid #E2E8F0;
+}
+.kj-correction-room-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  gap: 6px;
+}
+.kj-correction-room-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  background: #FFFFFF;
+  border: 1px solid #E2E8F0;
+  border-radius: 8px;
+  padding: 5px 7px;
+}
+.kj-correction-room-row input[type="text"] {
+  flex: 1 1 80px;
+  min-width: 0;
+  padding: 3px 6px;
+  border: 1px solid #CBD5E1;
+  border-radius: 6px;
+  font-size: 12px;
+}
+.kj-correction-room-row select {
+  padding: 3px 5px;
+  border: 1px solid #CBD5E1;
+  border-radius: 6px;
+  font-size: 11.5px;
+  background: #FFFFFF;
+}
+.plan-2d-underlay-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  cursor: pointer;
+  font-weight: 600;
+  color: #1D4ED8;
+  white-space: nowrap;
+}
+.plan-2d-underlay-slider {
+  width: 58px;
+  vertical-align: middle;
 }
 .kj-wall-impact-strip {
   display: grid;

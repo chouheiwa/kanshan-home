@@ -5,18 +5,23 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { tr } from "@/lib/home/electric/labels";
 import { roomInterior } from "@/lib/home/geometry";
+import { evaluateFloorplanQuality, remapSourceCropForBounds, ROOM_KINDS } from "@/lib/home/importPlan";
 import { STRUCTURAL_LEGEND_COPY } from "@/lib/home/structuralGuard";
 import {
+  addCorrectionRoom,
+  changeCorrectionRoomKind,
   computeWallEditImpact,
+  deleteCorrectionRoom,
   extractEditableWalls,
   getRoomDimensions,
   mergeRoomsAcrossWall,
   moveEditableWall,
+  renameCorrectionRoom,
   setRoomDimensionMm,
   splitRoomWithWall,
   type EditableWall,
 } from "@/lib/home/wallEdit";
-import type { Floorplan, Lang, RoomKind, WallClue } from "@/lib/home/types";
+import type { Floorplan, Lang, Pt, RoomKind, WallClue } from "@/lib/home/types";
 
 const COPY = {
   title: tr("Free Wall Resize & Room Merge/Split", "自由拖墙改尺寸 & 拆改打通编辑器", "自由拖牆改尺寸 & 拆改打通編輯器", "自由間取り壁移動・統合・分割エディタ"),
@@ -41,6 +46,38 @@ const COPY = {
     "公開示範屋本地預覽模式：點擊「套用到 3D 戶型」將即時聯動更新 3D 牆體、淨面積、鋪磚與預算（不改動公共示範屋庫）。",
     "デモローカルプレビュー：3D・面積・積算に即時反映されます（DBには保存されません）。",
   ),
+  underlayToggle: tr("Overlay original", "对照原图底图", "對照原圖底圖", "元図面を重ねる"),
+  correctionToggle: tr("Recognition Correction Mode", "户型识别纠偏模式", "戶型識別糾偏模式", "認識結果の補正モード"),
+  correctionBanner: tr(
+    "Recognition Correction Mode active: exterior/misrecognized boundaries are unlocked so you can align walls with the original drawing, rename/reclassify rooms, or add/delete rooms. Switch OFF for standard renovation load-bearing safety lock.",
+    "当前处于「户型识别纠偏模式」：仅用于修正导入识别偏差（已临时解锁误判外墙，可对齐底图、补画/删除房间及修改房名与功能区）。如需模拟装修砸墙拆改，请关闭本开关以恢复常规承重墙安全锁。",
+    "目前處於「戶型識別糾偏模式」：僅用於修正匯入識別偏差（已臨時解鎖誤判外牆，可對齊底圖、補畫/刪除房間及修改房名）。如需模擬裝修拆改，請關閉本開關恢復承重鎖。",
+    "認識結果の補正モード：図面認識のズレ修正用です（外壁移動・部屋の追加削除・名称変更が可能）。通常のリノベ解体検討時はオフにして耐力壁ロックを有効にしてください。",
+  ),
+  drawRoomBtn: tr("+ Draw missing room", "+ 拖框补画房间", "+ 拖框補畫房間", "+ 部屋を追加描画"),
+  roomListTitle: tr("Rooms (rename / type / remove)", "房间名称与功能区纠偏", "房間名稱與功能區糾偏", "部屋名・用途の補正"),
+  topoOk: tr("All rooms connected", "拓扑连通正常", "拓撲連通正常", "全室連結OK"),
+  topoBroken: tr("Disconnected room(s) detected", "存在悬空脱节房间", "存在懸空脫節房間", "孤立した部屋あり"),
+};
+
+const ROOM_KIND_LABELS: Record<RoomKind, ReturnType<typeof tr>> = {
+  living: tr("Living", "客厅", "客廳", "リビング"),
+  dining: tr("Dining", "餐厅", "餐廳", "ダイニング"),
+  bedroom: tr("Bedroom", "卧室", "睡房", "寝室"),
+  kitchen: tr("Kitchen", "厨房", "廚房", "キッチン"),
+  bathroom: tr("Bathroom", "卫生间", "浴室", "浴室"),
+  balcony: tr("Balcony", "阳台", "露台", "バルコニー"),
+  study: tr("Study", "书房", "書房", "書斎"),
+  genkan: tr("Entry", "玄关", "玄關", "玄関"),
+  laundry: tr("Laundry", "洗衣房", "洗衣房", "ランドリー"),
+  washitsu: tr("Tatami", "和室", "和室", "和室"),
+  stairwell: tr("Stairwell", "楼梯间", "樓梯間", "階段室"),
+  void: tr("Void", "挑空", "挑空", "吹き抜け"),
+  courtyard: tr("Courtyard", "庭院", "庭院", "中庭"),
+  terrace: tr("Terrace", "露台", "露台", "テラス"),
+  basement: tr("Basement", "地下室", "地庫", "地下室"),
+  garage: tr("Garage", "车库", "車庫", "車庫"),
+  other: tr("Other", "其他", "其他", "その他"),
 };
 
 const SPLIT_ROOM_KIND_OPTIONS: Array<{ kind: RoomKind; label: ReturnType<typeof tr> }> = [
@@ -57,11 +94,29 @@ type Props = {
   market?: string;
   shelterRoomId?: string;
   readOnly?: boolean;
-  onApply: (nextFp: Floorplan) => Promise<boolean> | boolean;
+  /** Optional persisted original uploaded floorplan image URL for side-by-side overlay comparison */
+  underlayImageUrl?: string;
+  /** Original normalized sourceCrop matching `fp.bounds` */
+  sourceCrop?: { x: number; y: number; w: number; h: number };
+  /** True only for user-uploaded imported floorplans (enables Recognition Correction Mode toggle) */
+  allowCorrectionMode?: boolean;
+  onApply: (nextFp: Floorplan, opts?: { correctionMode?: boolean }) => Promise<boolean> | boolean;
   onClose?: () => void;
 };
 
-export function WallEditCanvas({ fp, lang, ceilingH = 2.6, market, shelterRoomId, readOnly, onApply, onClose }: Props) {
+export function WallEditCanvas({
+  fp,
+  lang,
+  ceilingH = 2.6,
+  market,
+  shelterRoomId,
+  readOnly,
+  underlayImageUrl,
+  sourceCrop,
+  allowCorrectionMode = false,
+  onApply,
+  onClose,
+}: Props) {
   const [draftFp, setDraftFp] = useState<Floorplan & { wallClues?: WallClue[] }>(fp);
   const [history, setHistory] = useState<Array<Floorplan & { wallClues?: WallClue[] }>>([]);
   const [selectedWallId, setSelectedWallId] = useState<string | null>(null);
@@ -74,6 +129,12 @@ export function WallEditCanvas({ fp, lang, ceilingH = 2.6, market, shelterRoomId
   const [splitKind, setSplitKind] = useState<RoomKind>("study");
   const [feedback, setFeedback] = useState<{ text: string; tone: "ok" | "warn" | "blocked" } | null>(null);
   const [busy, setBusy] = useState(false);
+  const [showUnderlay, setShowUnderlay] = useState(Boolean(underlayImageUrl));
+  const [underlayOpacity, setUnderlayOpacity] = useState(0.42);
+  const [correctionMode, setCorrectionMode] = useState(false);
+  const [drawRoomActive, setDrawRoomActive] = useState(false);
+  const [drawRoomKind, setDrawRoomKind] = useState<RoomKind>("bedroom");
+  const [drawDraft, setDrawDraft] = useState<{ start: Pt; end: Pt } | null>(null);
 
   // Live SVG drag state
   const svgRef = useRef<SVGSVGElement>(null);
@@ -104,6 +165,23 @@ export function WallEditCanvas({ fp, lang, ceilingH = 2.6, market, shelterRoomId
   );
   const dims = useMemo(() => getRoomDimensions(draftFp), [draftFp]);
   const impact = useMemo(() => computeWallEditImpact(fp, draftFp, ceilingH), [fp, draftFp, ceilingH]);
+  const draftQuality = useMemo(
+    () => evaluateFloorplanQuality(draftFp.rooms, draftFp.bounds, { adjacencyGapTolM: 0.14, minSharedEdgeM: 0.3 }),
+    [draftFp.rooms, draftFp.bounds],
+  );
+  const underlayRect = useMemo(() => {
+    if (!underlayImageUrl || !showUnderlay) return null;
+    const remapped = remapSourceCropForBounds(fp.bounds, sourceCrop, draftFp.bounds);
+    const { minX: bx0, minZ: bz0, maxX: bx1, maxZ: bz1 } = draftFp.bounds;
+    const w = Math.max(0.5, bx1 - bx0);
+    const h = Math.max(0.5, bz1 - bz0);
+    if (remapped && remapped.w > 0.05 && remapped.h > 0.05) {
+      const imgW = w / remapped.w;
+      const imgH = h / remapped.h;
+      return { x: bx0 - remapped.x * imgW, y: bz0 - remapped.y * imgH, w: imgW, h: imgH };
+    }
+    return { x: bx0, y: bz0, w, h };
+  }, [underlayImageUrl, showUnderlay, fp.bounds, sourceCrop, draftFp.bounds]);
   const selectedWall = walls.find((w) => w.id === selectedWallId) ?? null;
   const hasChanges = history.length > 0 || impact.deltaAreaM2 !== 0 || impact.beforeRoomCount !== impact.afterRoomCount;
 
@@ -117,6 +195,7 @@ export function WallEditCanvas({ fp, lang, ceilingH = 2.6, market, shelterRoomId
     const res = moveEditableWall(draftFp, wall.id, deltaMm / 1000, {
       shelterRoomId,
       market: market ?? draftFp.market,
+      correctionMode: allowCorrectionMode && correctionMode,
     });
     if (!res.ok || !res.floorplan) {
       setFeedback({
@@ -138,6 +217,7 @@ export function WallEditCanvas({ fp, lang, ceilingH = 2.6, market, shelterRoomId
     const res = mergeRoomsAcrossWall(draftFp, wall.id, {
       shelterRoomId,
       market: market ?? draftFp.market,
+      correctionMode: allowCorrectionMode && correctionMode,
     });
     if (!res.ok || !res.floorplan) {
       setFeedback({
@@ -151,7 +231,7 @@ export function WallEditCanvas({ fp, lang, ceilingH = 2.6, market, shelterRoomId
       res.floorplan,
       lang === "en"
         ? `Knocked down shared wall & merged ${wall.label.en}!`
-        : `已打通非承重墙，合并「${wall.label[lang]}」为连通大空间！`,
+        : `已打通墙体，合并「${wall.label[lang]}」为连通空间！`,
     );
   };
 
@@ -160,7 +240,11 @@ export function WallEditCanvas({ fp, lang, ceilingH = 2.6, market, shelterRoomId
     const targetMm = Number(editingDim.valueMm);
     const roomBefore = dims.find((d) => d.roomId === editingDim.roomId);
     const prevMm = editingDim.axis === "x" ? roomBefore?.widthMm : roomBefore?.depthMm;
-    const res = setRoomDimensionMm(draftFp, editingDim.roomId, editingDim.axis, targetMm);
+    const res = setRoomDimensionMm(draftFp, editingDim.roomId, editingDim.axis, targetMm, {
+      correctionMode: allowCorrectionMode && correctionMode,
+      shelterRoomId,
+      market: market ?? draftFp.market,
+    });
     if (!res.ok || !res.floorplan) {
       setFeedback({ text: res.errorI18n?.[lang] ?? res.error ?? "Invalid dimension.", tone: "warn" });
       return;
@@ -214,7 +298,7 @@ export function WallEditCanvas({ fp, lang, ceilingH = 2.6, market, shelterRoomId
   const handleApplyTo3D = async () => {
     setBusy(true);
     try {
-      const ok = await onApply(draftFp);
+      const ok = await onApply(draftFp, { correctionMode: allowCorrectionMode && correctionMode });
       if (ok) {
         setFeedback({
           text: readOnly
@@ -239,11 +323,36 @@ export function WallEditCanvas({ fp, lang, ceilingH = 2.6, market, shelterRoomId
   const vbW = Math.max(5, draftFp.bounds.maxX - draftFp.bounds.minX + pad * 2);
   const vbH = Math.max(5, draftFp.bounds.maxZ - draftFp.bounds.minZ + pad * 2);
 
+  const isWallLockedInMode = (w: EditableWall) =>
+    w.isLoadBearing &&
+    (!(allowCorrectionMode && correctionMode) || w.structuralKind === "shelter" || w.structuralKind === "counterweight");
+
+  const svgClientToWorld = (clientX: number, clientY: number): Pt | null => {
+    const svg = svgRef.current;
+    if (!svg) return null;
+    const rect = svg.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return null;
+    const x = minX + ((clientX - rect.left) / rect.width) * vbW;
+    const z = minZ + ((clientY - rect.top) / rect.height) * vbH;
+    return { x: Math.round(x / 0.05) * 0.05, z: Math.round(z / 0.05) * 0.05 };
+  };
+
+  const handleSvgPointerDown = (e: React.PointerEvent) => {
+    if (!allowCorrectionMode || !correctionMode || !drawRoomActive) return;
+    const pt = svgClientToWorld(e.clientX, e.clientY);
+    if (!pt) return;
+    try {
+      (e.currentTarget as Element).setPointerCapture(e.pointerId);
+    } catch {}
+    setDrawDraft({ start: pt, end: pt });
+  };
+
   // SVG pointer drag handlers for free wall push/pull
   const handleWallPointerDown = (e: React.PointerEvent, wall: EditableWall) => {
+    if (allowCorrectionMode && correctionMode && drawRoomActive) return;
     e.stopPropagation();
     setSelectedWallId(wall.id);
-    if (wall.isLoadBearing) {
+    if (isWallLockedInMode(wall)) {
       setFeedback({
         text:
           wall.legalWarning?.[lang] ??
@@ -267,6 +376,11 @@ export function WallEditCanvas({ fp, lang, ceilingH = 2.6, market, shelterRoomId
   };
 
   const handleSvgPointerMove = (e: React.PointerEvent) => {
+    if (drawDraft && allowCorrectionMode && correctionMode && drawRoomActive) {
+      const pt = svgClientToWorld(e.clientX, e.clientY);
+      if (pt) setDrawDraft((prev) => (prev ? { ...prev, end: pt } : null));
+      return;
+    }
     const drag = dragRef.current;
     const svg = svgRef.current;
     if (!drag || !svg || !drag.wall.moveAxis) return;
@@ -284,6 +398,7 @@ export function WallEditCanvas({ fp, lang, ceilingH = 2.6, market, shelterRoomId
     const res = moveEditableWall(drag.baseFp, drag.wall.id, snappedM, {
       shelterRoomId,
       market: market ?? drag.baseFp.market,
+      correctionMode: allowCorrectionMode && correctionMode,
     });
     if (res.ok && res.floorplan) {
       drag.lastDeltaM = snappedM;
@@ -295,6 +410,26 @@ export function WallEditCanvas({ fp, lang, ceilingH = 2.6, market, shelterRoomId
   };
 
   const handleSvgPointerUp = () => {
+    if (drawDraft && allowCorrectionMode && correctionMode && drawRoomActive) {
+      const draft = drawDraft;
+      setDrawDraft(null);
+      const res = addCorrectionRoom(draftFp, {
+        kind: drawRoomKind,
+        x1: draft.start.x,
+        z1: draft.start.z,
+        x2: draft.end.x,
+        z2: draft.end.z,
+      });
+      if (!res.ok || !res.floorplan) {
+        setFeedback({ text: res.errorI18n?.[lang] ?? res.error ?? "Cannot add room.", tone: "warn" });
+      } else {
+        commitDraft(
+          res.floorplan,
+          lang === "en" ? "Added new room rectangle." : "已补画新房间，请核对位置与功能区名称。",
+        );
+      }
+      return;
+    }
     const drag = dragRef.current;
     if (!drag) return;
     dragRef.current = null;
@@ -345,6 +480,98 @@ export function WallEditCanvas({ fp, lang, ceilingH = 2.6, market, shelterRoomId
       </div>
 
       {readOnly && <div className="kj-wall-demo-banner">{COPY.demoNote[lang]}</div>}
+
+      {/* Original Underlay & Recognition Correction Mode Toolbar (compact & mobile-friendly) */}
+      {(underlayImageUrl || allowCorrectionMode) && (
+        <div className="kj-wall-assist-bar" data-testid="wall-edit-assist-bar">
+          {underlayImageUrl && (
+            <div className="kj-wall-assist-group">
+              <label className={`kj-assist-pill${showUnderlay ? " on" : ""}`}>
+                <input
+                  type="checkbox"
+                  checked={showUnderlay}
+                  data-testid="walledit-underlay-toggle"
+                  onChange={(e) => setShowUnderlay(e.target.checked)}
+                />
+                <span>{COPY.underlayToggle[lang]}</span>
+              </label>
+              {showUnderlay && (
+                <label className="kj-assist-opacity">
+                  <span>{Math.round(underlayOpacity * 100)}%</span>
+                  <input
+                    type="range"
+                    min={10}
+                    max={85}
+                    step={5}
+                    value={Math.round(underlayOpacity * 100)}
+                    data-testid="walledit-underlay-opacity"
+                    onChange={(e) => setUnderlayOpacity(Number(e.target.value) / 100)}
+                  />
+                </label>
+              )}
+            </div>
+          )}
+          {allowCorrectionMode && !readOnly && (
+            <div className="kj-wall-assist-group">
+              <label className={`kj-assist-pill warn${correctionMode ? " on" : ""}`}>
+                <input
+                  type="checkbox"
+                  checked={correctionMode}
+                  data-testid="walledit-correction-mode-toggle"
+                  onChange={(e) => {
+                    const next = e.target.checked;
+                    setCorrectionMode(next);
+                    if (!next) {
+                      setDrawRoomActive(false);
+                      setDrawDraft(null);
+                    }
+                  }}
+                />
+                <span>{COPY.correctionToggle[lang]}</span>
+              </label>
+              <span
+                className={`kj-topo-chip ${draftQuality.connectedComponents > 1 ? "is-broken" : "is-ok"}`}
+                data-testid="walledit-topology-badge"
+              >
+                {draftQuality.connectedComponents > 1 ? `⚠ ${COPY.topoBroken[lang]}` : `✓ ${COPY.topoOk[lang]}`}
+              </span>
+            </div>
+          )}
+        </div>
+      )}
+
+      {allowCorrectionMode && correctionMode && (
+        <div className="kj-wall-correction-banner" data-testid="walledit-correction-banner" role="status">
+          <p>{COPY.correctionBanner[lang]}</p>
+          <div className="kj-correction-draw-row">
+            <label className={`kj-assist-pill${drawRoomActive ? " on" : ""}`}>
+              <input
+                type="checkbox"
+                checked={drawRoomActive}
+                data-testid="walledit-draw-room-toggle"
+                onChange={(e) => {
+                  setDrawRoomActive(e.target.checked);
+                  setDrawDraft(null);
+                }}
+              />
+              <span>{COPY.drawRoomBtn[lang]}</span>
+            </label>
+            {drawRoomActive && (
+              <select
+                value={drawRoomKind}
+                data-testid="walledit-draw-room-kind"
+                onChange={(e) => setDrawRoomKind(e.target.value as RoomKind)}
+              >
+                {ROOM_KINDS.map((k) => (
+                  <option key={k} value={k}>
+                    {ROOM_KIND_LABELS[k][lang]}
+                  </option>
+                ))}
+              </select>
+            )}
+          </div>
+        </div>
+      )}
 
       {/* Impact Summary Strip (Area / Paint / Tiling / Budget Delta) */}
       <div className="kj-wall-impact-strip" data-testid="wall-edit-impact">
@@ -416,9 +643,11 @@ export function WallEditCanvas({ fp, lang, ceilingH = 2.6, market, shelterRoomId
           ref={svgRef}
           className="kj-wall-svg"
           viewBox={`${minX} ${minZ} ${vbW} ${vbH}`}
+          onPointerDown={handleSvgPointerDown}
           onPointerMove={handleSvgPointerMove}
           onPointerUp={handleSvgPointerUp}
           onPointerCancel={handleSvgPointerUp}
+          style={drawRoomActive && correctionMode ? { cursor: "crosshair", touchAction: "none" } : undefined}
         >
           {/* Subtle architectural blueprint grid */}
           <defs>
@@ -428,18 +657,35 @@ export function WallEditCanvas({ fp, lang, ceilingH = 2.6, market, shelterRoomId
           </defs>
           <rect x={minX} y={minZ} width={vbW} height={vbH} fill="url(#kj-wall-grid)" />
 
+          {/* Pixel-aligned original floorplan underlay image */}
+          {underlayImageUrl && underlayRect && showUnderlay && (
+            <image
+              data-testid="walledit-underlay-image"
+              href={underlayImageUrl}
+              x={underlayRect.x}
+              y={underlayRect.y}
+              width={underlayRect.w}
+              height={underlayRect.h}
+              preserveAspectRatio="none"
+              opacity={underlayOpacity}
+              pointerEvents="none"
+            />
+          )}
+
           {/* Room Polygons + Clickable Millimeter Dimension Labels */}
           {draftFp.rooms.map((room) => {
             const pts = room.polygon.map((p) => `${p.x},${p.z}`).join(" ");
             const ctr = roomInterior(room.polygon);
             const dim = dims.find((d) => d.roomId === room.id);
+            const isIsolated = draftQuality.isolatedRoomIds.includes(room.id);
             return (
               <g key={room.id}>
                 <polygon
                   points={pts}
-                  fill={room.id === splitRoomId ? "#EFF6FF" : "#FFFFFF"}
-                  stroke="#94A3B8"
-                  strokeWidth={0.05}
+                  fill={isIsolated ? "#FEF2F2" : room.id === splitRoomId ? "#EFF6FF" : "#FFFFFF"}
+                  fillOpacity={underlayRect && showUnderlay ? 0.48 : 1}
+                  stroke={isIsolated ? "#DC2626" : "#94A3B8"}
+                  strokeWidth={isIsolated ? 0.08 : 0.05}
                 />
                 <text
                   x={ctr.x}
@@ -545,12 +791,28 @@ export function WallEditCanvas({ fp, lang, ceilingH = 2.6, market, shelterRoomId
             />
           )}
 
+          {/* Preview drawn missing room rectangle in Recognition Correction Mode */}
+          {drawDraft && (
+            <rect
+              x={Math.min(drawDraft.start.x, drawDraft.end.x)}
+              y={Math.min(drawDraft.start.z, drawDraft.end.z)}
+              width={Math.abs(drawDraft.end.x - drawDraft.start.x)}
+              height={Math.abs(drawDraft.end.z - drawDraft.start.z)}
+              fill="rgba(37, 99, 235, 0.2)"
+              stroke="#2563EB"
+              strokeWidth={0.07}
+              strokeDasharray="0.16 0.1"
+              pointerEvents="none"
+            />
+          )}
+
           {/* Interactive Walls (Sales-Office Standard: Solid Thick Charcoal = Load-Bearing, Hollow White Double-Line = Partition) */}
           {walls.map((w) => {
             const isSelected = w.id === selectedWallId;
             const isHovered = w.id === hoveredWallId;
             const isSpecialBearing = w.structuralKind === "shelter" || w.structuralKind === "counterweight";
-            const cursor = w.isLoadBearing
+            const lockedNow = isWallLockedInMode(w);
+            const cursor = lockedNow
               ? "not-allowed"
               : w.moveAxis === "x"
                 ? "ew-resize"
@@ -686,8 +948,12 @@ export function WallEditCanvas({ fp, lang, ceilingH = 2.6, market, shelterRoomId
         <div className="kj-selected-wall-card" data-testid="selected-wall-controls">
           <div className="kj-selected-wall-head">
             <strong>{selectedWall.label[lang]}</strong>
-            <span className={`kj-wall-badge ${selectedWall.isLoadBearing ? "is-locked" : "is-open"}`}>
-              {selectedWall.isLoadBearing ? `🔒 ${COPY.loadBearingLocked[lang]}` : `${selectedWall.lengthMm} mm`}
+            <span className={`kj-wall-badge ${isWallLockedInMode(selectedWall) ? "is-locked" : "is-open"}`}>
+              {isWallLockedInMode(selectedWall)
+                ? `🔒 ${COPY.loadBearingLocked[lang]}`
+                : allowCorrectionMode && correctionMode && selectedWall.isLoadBearing
+                  ? `✏️ ${selectedWall.lengthMm} mm`
+                  : `${selectedWall.lengthMm} mm`}
             </span>
           </div>
 
@@ -804,6 +1070,64 @@ export function WallEditCanvas({ fp, lang, ceilingH = 2.6, market, shelterRoomId
           </button>
         </div>
       </div>
+
+      {/* Inline Room Rename / Kind / Delete editor in Recognition Correction Mode */}
+      {allowCorrectionMode && correctionMode && (
+        <div className="kj-correction-rooms" data-testid="walledit-correction-rooms">
+          <strong className="small">{COPY.roomListTitle[lang]}</strong>
+          <div className="kj-correction-room-grid">
+            {draftFp.rooms.map((room) => (
+              <div key={room.id} className="kj-correction-room-row">
+                <input
+                  type="text"
+                  value={room.name[lang]}
+                  aria-label={room.id}
+                  data-testid={`correction-room-name-${room.id}`}
+                  onChange={(e) => {
+                    const res = renameCorrectionRoom(draftFp, room.id, e.target.value);
+                    if (res.ok && res.floorplan) {
+                      setHistory((prev) => (prev.length ? prev : [draftFp]));
+                      setDraftFp({ ...res.floorplan, wallClues: draftFp.wallClues });
+                    }
+                  }}
+                />
+                <select
+                  value={room.kind}
+                  data-testid={`correction-room-kind-${room.id}`}
+                  onChange={(e) => {
+                    const res = changeCorrectionRoomKind(draftFp, room.id, e.target.value as RoomKind);
+                    if (res.ok && res.floorplan) commitDraft(res.floorplan, lang === "en" ? "Updated room type." : "已修改房间类型。");
+                  }}
+                >
+                  {ROOM_KINDS.map((k) => (
+                    <option key={k} value={k}>
+                      {ROOM_KIND_LABELS[k][lang]}
+                    </option>
+                  ))}
+                </select>
+                <span className="tiny muted">{room.area}㎡</span>
+                {draftFp.rooms.length > 1 && (
+                  <button
+                    type="button"
+                    className="btn-pill ghost small"
+                    data-testid={`correction-room-del-${room.id}`}
+                    onClick={() => {
+                      const res = deleteCorrectionRoom(draftFp, room.id);
+                      if (res.ok && res.floorplan) {
+                        commitDraft(res.floorplan, lang === "en" ? "Removed room." : "已移除误识房间。");
+                      } else {
+                        setFeedback({ text: res.errorI18n?.[lang] ?? res.error ?? "Cannot delete room.", tone: "warn" });
+                      }
+                    }}
+                  >
+                    ✕
+                  </button>
+                )}
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
 
       {/* Feedback Banner */}
       {feedback && (

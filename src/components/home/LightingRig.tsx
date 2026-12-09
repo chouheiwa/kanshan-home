@@ -27,6 +27,8 @@ export type LightingRigProps = {
   electrical?: ElectricalPlan | null;
   wallH?: number;
   panorama?: boolean;
+  /** True in 2D top-down plan mode: suppresses oblique directional wall shadows and uses flat overhead illumination. */
+  top?: boolean;
 };
 
 /** Map normalized Lux ratio (0..1.5) into a perceptual floor heatmap color: indigo (dark) -> emerald (pass) -> amber/red (glare). */
@@ -80,6 +82,71 @@ function IlluminanceHeatmapMesh({ cells, cellSizeM }: { cells: IlluminanceCell[]
   );
 }
 
+export type DirectionalLightingConfig = {
+  target: [number, number, number];
+  position: [number, number, number];
+  intensity: number;
+  castShadow: boolean;
+  hemiIntensity: number;
+};
+
+/** Pure deterministic directional & hemisphere lighting solver for 3D vs 2D top-down plan mode. */
+export function resolveDirectionalLightingConfig(input: {
+  bounds: { minX: number; maxX: number; minZ: number; maxZ: number };
+  sunVector3D: [number, number, number];
+  altitudeDeg: number;
+  isDaylight: boolean;
+  sunIntensityScale: number;
+  ambientMultiplier: number;
+  isNightMode: boolean;
+  panorama: boolean;
+  top: boolean;
+}): DirectionalLightingConfig {
+  const cx = (input.bounds.minX + input.bounds.maxX) / 2;
+  const cz = (input.bounds.minZ + input.bounds.maxZ) / 2;
+  const span = Math.max(8, input.bounds.maxX - input.bounds.minX, input.bounds.maxZ - input.bounds.minZ);
+  const sunDist = Math.max(14, span * 1.5);
+  const [sx, sy, sz] = input.sunVector3D;
+
+  const position: [number, number, number] = input.top
+    ? [cx, Math.max(18, span * 2), cz]
+    : [cx + sx * sunDist, Math.max(2.5, sy * sunDist), cz + sz * sunDist];
+
+  const altFactor = input.isDaylight
+    ? Math.max(0.18, Math.sin((Math.max(4, input.altitudeDeg) * Math.PI) / 180))
+    : 0.06;
+
+  const intensity = input.top
+    ? input.isNightMode
+      ? 0.45
+      : 1.35
+    : input.isNightMode
+      ? 0.08
+      : Math.round(3.8 * altFactor * input.sunIntensityScale * 100) / 100;
+
+  const castShadow = !input.top && intensity > 0.2;
+
+  const hemiIntensity = input.top
+    ? input.isNightMode
+      ? 0.45
+      : 0.95
+    : input.isNightMode
+      ? input.panorama
+        ? 0.22
+        : 0.1
+      : input.panorama
+        ? Math.max(0.45, 0.95 * input.ambientMultiplier)
+        : Math.max(0.16, 0.34 * input.ambientMultiplier);
+
+  return {
+    target: [cx, 0, cz],
+    position,
+    intensity,
+    castShadow,
+    hemiIntensity,
+  };
+}
+
 export function LightingRig(props: LightingRigProps) {
   const {
     floorplan: fp,
@@ -93,9 +160,11 @@ export function LightingRig(props: LightingRigProps) {
     electrical,
     wallH = WALL_H,
     panorama = false,
+    top = false,
   } = props;
 
   const invalidate = useThree((s) => s.invalidate);
+  const sunTarget = useMemo(() => new THREE.Object3D(), []);
 
   const analysis = useMemo(
     () =>
@@ -123,22 +192,31 @@ export function LightingRig(props: LightingRigProps) {
   const span = Math.max(8, fp.bounds.maxX - fp.bounds.minX, fp.bounds.maxZ - fp.bounds.minZ);
   const shadowHalf = Math.max(9, span * 0.72);
 
+  useLayoutEffect(() => {
+    sunTarget.position.set(cx, 0, cz);
+    sunTarget.updateMatrixWorld();
+    invalidate();
+  }, [sunTarget, cx, cz, invalidate]);
+
   const { sun } = analysis.sunStudy;
   const { preset } = analysis;
   const isNightMode = analysis.settings.nightMode === true;
 
-  // Position directional light along sunVector3D away from floorplan center (keep min elevation so shadows stay stable)
-  const sunDist = Math.max(14, span * 1.5);
-  const [sx, sy, sz] = sun.sunVector3D;
-  const sunPos: [number, number, number] = [
-    cx + sx * sunDist,
-    Math.max(2.5, sy * sunDist),
-    cz + sz * sunDist,
-  ];
-
-  // Dynamic sun intensity driven by solar altitude + mood preset scale (dimmed smoothly in Night Mode)
-  const altFactor = sun.isDaylight ? Math.max(0.18, Math.sin((Math.max(4, sun.altitudeDeg) * Math.PI) / 180)) : 0.06;
-  const sunIntensity = isNightMode ? 0.08 : Math.round(3.8 * altFactor * preset.sunIntensityScale * 100) / 100;
+  const dirCfg = resolveDirectionalLightingConfig({
+    bounds: fp.bounds,
+    sunVector3D: sun.sunVector3D,
+    altitudeDeg: sun.altitudeDeg,
+    isDaylight: sun.isDaylight,
+    sunIntensityScale: preset.sunIntensityScale,
+    ambientMultiplier: preset.ambientMultiplier,
+    isNightMode,
+    panorama,
+    top,
+  });
+  const sunPos = dirCfg.position;
+  const sunIntensity = dirCfg.intensity;
+  const castDirectionalShadow = dirCfg.castShadow;
+  const hemiIntensity = dirCfg.hemiIntensity;
 
   // Interior ceiling lights capped to top 10 brightest fixtures to keep WebGL shader uniforms lightweight
   const interiorLights = useMemo(() => {
@@ -156,24 +234,30 @@ export function LightingRig(props: LightingRigProps) {
     return all.sort((a, b) => b.intensity - a.intensity).slice(0, 10);
   }, [analysis.rooms, wallH, panorama, isNightMode]);
 
-  const hemiIntensity = isNightMode
-    ? panorama
-      ? 0.22
-      : 0.1
-    : panorama
-    ? Math.max(0.45, 0.95 * preset.ambientMultiplier)
-    : Math.max(0.16, 0.34 * preset.ambientMultiplier);
-
   return (
     <group name="stage6-lighting-rig">
+      <primitive object={sunTarget} position={[cx, 0, cz]} />
       <hemisphereLight
-        args={[isNightMode ? "#26334d" : sun.isDaylight ? sun.skyColorHex : preset.skyTintHex, isNightMode ? "#3b2f24" : "#b9ad99", hemiIntensity]}
+        args={[
+          top
+            ? isNightMode
+              ? "#3b4d70"
+              : "#f8fafc"
+            : isNightMode
+              ? "#26334d"
+              : sun.isDaylight
+                ? sun.skyColorHex
+                : preset.skyTintHex,
+          top ? "#e2e8f0" : isNightMode ? "#3b2f24" : "#b9ad99",
+          hemiIntensity,
+        ]}
       />
       <directionalLight
         position={sunPos}
+        target={sunTarget}
         intensity={sunIntensity}
-        color={isNightMode ? "#4b628c" : sun.isDaylight ? sun.sunColorHex : preset.skyTintHex}
-        castShadow={sunIntensity > 0.2}
+        color={top ? "#ffffff" : isNightMode ? "#4b628c" : sun.isDaylight ? sun.sunColorHex : preset.skyTintHex}
+        castShadow={castDirectionalShadow}
         shadow-mapSize={[2048, 2048]}
         shadow-bias={-0.0004}
         shadow-normalBias={0.03}

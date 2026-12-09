@@ -1,7 +1,13 @@
 // Item #168 (Kujiale Tier 1): Free Wall Drag / Resize + Non-Load-Bearing Wall Demolition/Merge/Split Engine
 // Pure deterministic polygon geometry (zero Three.js dependency, shared by 2D Wall Editor, API, and unit tests).
 import { tr } from "./electric/labels";
-import { buildRoomLabelName, defaultRoomName, distanceToEdge, polygonArea } from "./importPlan";
+import {
+  buildRoomLabelName,
+  defaultRoomName,
+  distanceToEdge,
+  polygonArea,
+  ROOM_KINDS,
+} from "./importPlan";
 import { pointInPolygon } from "./layout";
 import { boundsOf, splitTJunctions } from "./presets";
 import {
@@ -403,18 +409,41 @@ export function computeWallEditImpact(beforeFp: Floorplan, afterFp: Floorplan, c
   };
 }
 
+function roomsOverlapPairwise(rooms: Array<{ polygon: Pt[] }>): boolean {
+  const inside = (p: Pt, poly: Pt[]) =>
+    pointInPolygon(p, poly) &&
+    poly.every((q, k) => distanceToEdge(p, q, poly[(k + 1) % poly.length]) > 0.025);
+  const samples = (poly: Pt[]) =>
+    poly.flatMap((p, k) => {
+      const q = poly[(k + 1) % poly.length];
+      return [p, { x: (p.x + q.x) / 2, z: (p.z + q.z) / 2 }];
+    });
+  for (let i = 0; i < rooms.length; i++) {
+    for (let j = i + 1; j < rooms.length; j++) {
+      const a = rooms[i].polygon;
+      const b = rooms[j].polygon;
+      if (samples(a).some((p) => inside(p, b)) || samples(b).some((p) => inside(p, a))) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
 /**
  * Push or pull an axis-aligned wall by `deltaM` (meters) along its normal axis.
  * Automatically shifts all collinear shared vertices across adjacent rooms so rooms stay 100% airtight,
  * shifts doors on the wall, and recomputes exact room areas & bounds.
+ * When `correctionMode` is true (recognition correction on uploaded plans), exterior & misclassified shear walls
+ * are unlocked while preserving non-overlap and minimum room span invariants.
  */
 export function moveEditableWall(
   fp: Floorplan & { wallClues?: WallClue[] },
   wallId: string,
   deltaM: number,
-  opts?: { minRoomSpanM?: number; shelterRoomId?: string; market?: string },
+  opts?: { minRoomSpanM?: number; shelterRoomId?: string; market?: string; correctionMode?: boolean },
 ): WallEditResult {
-  const minSpan = opts?.minRoomSpanM ?? 1.0;
+  const minSpan = opts?.minRoomSpanM ?? (opts?.correctionMode ? 0.65 : 1.0);
   if (!Number.isFinite(deltaM) || Math.abs(deltaM) < 0.005) {
     return { ok: true, floorplan: fp, impact: computeWallEditImpact(fp, fp) };
   }
@@ -427,7 +456,10 @@ export function moveEditableWall(
       errorI18n: tr("Wall not found.", "未找到该面墙体。", "未找到該面牆體。", "指定の壁が見つかりません。"),
     };
   }
-  if (target.isLoadBearing) {
+  const blockInCurrentMode =
+    target.isLoadBearing &&
+    (!opts?.correctionMode || target.structuralKind === "shelter" || target.structuralKind === "counterweight");
+  if (blockInCurrentMode) {
     const msg =
       target.legalWarning ??
       target.loadBearingReason ??
@@ -510,17 +542,18 @@ export function moveEditableWall(
     return { ...room, polygon: cleaned, area };
   });
 
-  // Validate all rooms remain well-formed (>= minSpan, area >= 1.5 m², no self-intersection)
+  // Validate all rooms remain well-formed (>= minSpan, area >= 1.5 m² or 0.6 m² in correctionMode, no self-intersection, no overlap)
+  const minAreaM2 = opts?.correctionMode ? 0.6 : 1.5;
   for (const r of nextRooms) {
-    if (r.polygon.length < 3 || r.area < 1.5) {
+    if (r.polygon.length < 3 || r.area < minAreaM2) {
       return {
         ok: false,
-        error: `Room "${r.name["zh-Hans"]}" would become too small (< 1.5 m²).`,
+        error: `Room "${r.name["zh-Hans"]}" would become too small (< ${minAreaM2} m²).`,
         errorI18n: tr(
-          `Room "${r.name.en}" would become too small (< 1.5 m²).`,
-          `推拉过度：「${r.name["zh-Hans"]}」面积将小于 1.5㎡，已自动限位。`,
-          `推拉過度：「${r.name["zh-Hant"]}」面積將小於 1.5㎡，已自動限位。`,
-          `「${r.name.ja}」の面積が1.5㎡未満になるため制限しました。`,
+          `Room "${r.name.en}" would become too small (< ${minAreaM2} m²).`,
+          `推拉过度：「${r.name["zh-Hans"]}」面积将小于 ${minAreaM2}㎡，已自动限位。`,
+          `推拉過度：「${r.name["zh-Hant"]}」面積將小於 ${minAreaM2}㎡，已自動限位。`,
+          `「${r.name.ja}」の面積が${minAreaM2}㎡未満になるため制限しました。`,
         ),
       };
     }
@@ -549,6 +582,18 @@ export function moveEditableWall(
         ),
       };
     }
+  }
+  if (roomsOverlapPairwise(nextRooms)) {
+    return {
+      ok: false,
+      error: "Wall move would cause adjacent rooms to overlap.",
+      errorI18n: tr(
+        "Wall move would overlap another room — reduce the offset or align the neighboring room first.",
+        "该方向推拉会与其他房间重叠，请减小幅度或先调整相邻房间。",
+        "該方向推拉會與其他房間重疊，請減小幅度或先調整相鄰房間。",
+        "壁の移動により他の部屋と重なります。移動量を小さくしてください。",
+      ),
+    };
   }
 
   // Move any doors sitting on the shifted wall line so openings remain aligned
@@ -590,6 +635,7 @@ export function setRoomDimensionMm(
   roomId: string,
   axis: "x" | "z",
   targetMm: number,
+  opts?: { correctionMode?: boolean; shelterRoomId?: string; market?: string },
 ): WallEditResult {
   if (!Number.isFinite(targetMm) || targetMm < 1000 || targetMm > 20000) {
     return {
@@ -629,7 +675,7 @@ export function setRoomDimensionMm(
 
   let lastErr: WallEditResult = { ok: false, error: "No movable wall found for this room." };
   for (const cand of candidates) {
-    const res = moveEditableWall(fp, cand.wall.id, cand.delta);
+    const res = moveEditableWall(fp, cand.wall.id, cand.delta, opts);
     if (res.ok) return res;
     lastErr = res;
   }
@@ -760,7 +806,7 @@ const ROOM_MERGE_PRIORITY: Partial<Record<RoomKind, number>> = {
 export function mergeRoomsAcrossWall(
   fp: Floorplan & { wallClues?: WallClue[] },
   wallId: string,
-  opts?: { extraLoadBearingIds?: ReadonlySet<string>; shelterRoomId?: string; market?: string },
+  opts?: { extraLoadBearingIds?: ReadonlySet<string>; shelterRoomId?: string; market?: string; correctionMode?: boolean },
 ): WallEditResult {
   const walls = extractEditableWalls(fp, opts);
   const wall = walls.find((w) => w.id === wallId);
@@ -771,7 +817,10 @@ export function mergeRoomsAcrossWall(
       errorI18n: tr("Shared wall not found.", "未找到对应隔墙。", "未找到對應隔牆。", "対象の壁が見つかりません。"),
     };
   }
-  if (wall.isLoadBearing) {
+  const blockMerge =
+    wall.isLoadBearing &&
+    (!opts?.correctionMode || wall.structuralKind === "shelter" || wall.structuralKind === "counterweight");
+  if (blockMerge) {
     const msg =
       wall.legalWarning ??
       wall.loadBearingReason ??
@@ -1009,9 +1058,254 @@ export function splitRoomWithWall(
   };
 }
 
+/**
+ * Drag a single room edge in pre-import / correction mode while automatically coupling collinear shared walls
+ * across adjacent rooms so shared boundaries stay airtight without causing overlap errors or tearing gaps.
+ */
+export function dragRoomEdgeCoupled(
+  fp: Floorplan & { wallClues?: WallClue[] },
+  roomId: string,
+  axis: "x" | "z",
+  origVal: number,
+  nextVal: number,
+  edgeMin: number,
+  edgeMax: number,
+): WallEditResult {
+  const deltaM = r3(nextVal - origVal);
+  if (!Number.isFinite(deltaM) || Math.abs(deltaM) < 0.02) {
+    return { ok: true, floorplan: fp, impact: computeWallEditImpact(fp, fp) };
+  }
+  const tol = 0.06;
+  let coupledMin = Math.min(edgeMin, edgeMax);
+  let coupledMax = Math.max(edgeMin, edgeMax);
+  let expanded = true;
+  while (expanded) {
+    expanded = false;
+    for (const room of fp.rooms) {
+      const poly = room.polygon;
+      for (let i = 0; i < poly.length; i++) {
+        const a = poly[i];
+        const b = poly[(i + 1) % poly.length];
+        const onLine =
+          axis === "x"
+            ? Math.abs(a.x - origVal) < tol && Math.abs(b.x - origVal) < tol
+            : Math.abs(a.z - origVal) < tol && Math.abs(b.z - origVal) < tol;
+        if (!onLine) continue;
+        const s0 = axis === "x" ? Math.min(a.z, b.z) : Math.min(a.x, b.x);
+        const s1 = axis === "x" ? Math.max(a.z, b.z) : Math.max(a.x, b.x);
+        if (s1 >= coupledMin - tol && s0 <= coupledMax + tol) {
+          if (s0 < coupledMin - 1e-4) {
+            coupledMin = s0;
+            expanded = true;
+          }
+          if (s1 > coupledMax + 1e-4) {
+            coupledMax = s1;
+            expanded = true;
+          }
+        }
+      }
+    }
+  }
+
+  const nextRooms: Room[] = fp.rooms.map((room) => {
+    const poly = room.polygon.map((pt) => {
+      const onLine = axis === "x" ? Math.abs(pt.x - origVal) < tol : Math.abs(pt.z - origVal) < tol;
+      const spanVal = axis === "x" ? pt.z : pt.x;
+      if (onLine && spanVal >= coupledMin - tol && spanVal <= coupledMax + tol) {
+        return axis === "x" ? { x: r3(nextVal), z: pt.z } : { x: pt.x, z: r3(nextVal) };
+      }
+      return { ...pt };
+    });
+    const cleaned = cleanPolygon(poly);
+    return { ...room, polygon: cleaned, area: r1(polygonArea(cleaned)) };
+  });
+
+  // Verify the moved room and all coupled rooms stay valid & non-overlapping
+  if (!nextRooms.some((r) => r.id === roomId)) {
+    return { ok: false, error: "Room not found." };
+  }
+  for (const r of nextRooms) {
+    const bb = roomBounds(r.polygon);
+    if (
+      r.polygon.length < 3 ||
+      r.area < 0.5 ||
+      bb.maxX - bb.minX < 0.5 ||
+      bb.maxZ - bb.minZ < 0.5 ||
+      hasSelfIntersection(r.polygon)
+    ) {
+      return {
+        ok: false,
+        error: "Edge drag would collapse or fold a room.",
+        errorI18n: tr(
+          "Edge drag would make a room too narrow or self-intersect.",
+          "拖边幅度过大，会导致相邻房间过窄或交叉，已自动拦截。",
+          "拖邊幅度過大，會導致相鄰房間過窄或交叉，已自動攔截。",
+          "辺の移動により部屋が狭すぎるか交差してしまいます。",
+        ),
+      };
+    }
+  }
+  if (roomsOverlapPairwise(nextRooms)) {
+    return {
+      ok: false,
+      error: "Edge drag would cause rooms to overlap.",
+      errorI18n: tr(
+        "Edge drag overlaps another room — adjust the neighboring wall first.",
+        "拖动后会与其他房间重叠，请先调整相邻房间边界。",
+        "拖動後會與其他房間重疊，請先調整相鄰房間邊界。",
+        "他の部屋と重なります。隣接する壁を先に調整してください。",
+      ),
+    };
+  }
+
+  const nextDoors: Door[] = fp.doors.map((d) => {
+    const onLine = axis === "x" ? Math.abs(d.x - origVal) < 0.14 : Math.abs(d.z - origVal) < 0.14;
+    const spanVal = axis === "x" ? d.z : d.x;
+    if (onLine && spanVal >= coupledMin - 0.15 && spanVal <= coupledMax + 0.15) {
+      return axis === "x" ? { ...d, x: r3(nextVal) } : { ...d, z: r3(nextVal) };
+    }
+    return { ...d };
+  });
+
+  const normalizedRooms = splitTJunctions(nextRooms).map((r) => ({
+    ...r,
+    area: r1(polygonArea(r.polygon)),
+  }));
+  const nextFp: Floorplan = {
+    ...fp,
+    rooms: normalizedRooms,
+    doors: nextDoors,
+    bounds: boundsOf(normalizedRooms),
+  };
+  return { ok: true, floorplan: nextFp, impact: computeWallEditImpact(fp, nextFp) };
+}
+
+/** Rename a room in recognition correction mode. */
+export function renameCorrectionRoom(
+  fp: Floorplan & { wallClues?: WallClue[] },
+  roomId: string,
+  nextLabel: string,
+): WallEditResult {
+  const cleaned = nextLabel.replace(/[\x00-\x1f\x7f]/g, " ").trim().slice(0, 50);
+  if (!cleaned) return { ok: false, error: "Room name cannot be empty." };
+  if (!fp.rooms.some((r) => r.id === roomId)) return { ok: false, error: "Room not found." };
+  const nextRooms = fp.rooms.map((r) =>
+    r.id === roomId
+      ? {
+          ...r,
+          importLabel: cleaned,
+          name: { en: cleaned, "zh-Hans": cleaned, "zh-Hant": cleaned, ja: cleaned },
+        }
+      : r,
+  );
+  const nextFp: Floorplan = { ...fp, rooms: nextRooms };
+  return { ok: true, floorplan: nextFp, impact: computeWallEditImpact(fp, nextFp) };
+}
+
+/** Change a room's functional kind in recognition correction mode. */
+export function changeCorrectionRoomKind(
+  fp: Floorplan & { wallClues?: WallClue[] },
+  roomId: string,
+  nextKind: RoomKind,
+): WallEditResult {
+  if (!ROOM_KINDS.includes(nextKind)) return { ok: false, error: "Invalid room kind." };
+  if (!fp.rooms.some((r) => r.id === roomId)) return { ok: false, error: "Room not found." };
+  const nextRooms = fp.rooms.map((r, idx) =>
+    r.id === roomId
+      ? {
+          ...r,
+          kind: nextKind,
+          ...(r.importLabel ? {} : { name: defaultRoomName(nextKind, idx + 1) }),
+        }
+      : r,
+  );
+  const nextFp: Floorplan = { ...fp, rooms: nextRooms };
+  return { ok: true, floorplan: nextFp, impact: computeWallEditImpact(fp, nextFp) };
+}
+
+/** Delete a hallucinated room in recognition correction mode (keeps at least 1 room). */
+export function deleteCorrectionRoom(
+  fp: Floorplan & { wallClues?: WallClue[] },
+  roomId: string,
+): WallEditResult {
+  if (fp.rooms.length <= 1) {
+    return {
+      ok: false,
+      error: "At least one room must remain.",
+      errorI18n: tr("At least one room must remain.", "至少保留 1 个房间。", "至少保留 1 個房間。", "最低1部屋は残す必要があります。"),
+    };
+  }
+  const remaining = fp.rooms.filter((r) => r.id !== roomId);
+  if (remaining.length === fp.rooms.length) return { ok: false, error: "Room not found." };
+  const normalizedRooms = splitTJunctions(remaining).map((r) => ({ ...r, area: r1(polygonArea(r.polygon)) }));
+  const nextDoors = fp.doors.filter((d) =>
+    normalizedRooms.some((r) =>
+      r.polygon.some((a, i) => distanceToEdge(d, a, r.polygon[(i + 1) % r.polygon.length]) < 0.35),
+    ),
+  );
+  const nextFp: Floorplan = { ...fp, rooms: normalizedRooms, doors: nextDoors, bounds: boundsOf(normalizedRooms) };
+  return { ok: true, floorplan: nextFp, impact: computeWallEditImpact(fp, nextFp) };
+}
+
+/** Add a rectangular room in recognition correction mode (rejects overlaps & tiny slivers). */
+export function addCorrectionRoom(
+  fp: Floorplan & { wallClues?: WallClue[] },
+  spec: { kind: RoomKind; label?: string; x1: number; z1: number; x2: number; z2: number },
+): WallEditResult {
+  if (fp.rooms.length >= 36) return { ok: false, error: "Maximum 36 rooms supported." };
+  const x1 = r3(Math.min(spec.x1, spec.x2));
+  const x2 = r3(Math.max(spec.x1, spec.x2));
+  const z1 = r3(Math.min(spec.z1, spec.z2));
+  const z2 = r3(Math.max(spec.z1, spec.z2));
+  if (x2 - x1 < 0.6 || z2 - z1 < 0.6 || (x2 - x1) * (z2 - z1) < 0.6) {
+    return {
+      ok: false,
+      error: "New room must be at least 0.6m × 0.6m.",
+      errorI18n: tr("New room must be at least 0.6m × 0.6m.", "新增房间尺寸不能小于 0.6m × 0.6m。", "新增房間尺寸不能小於 0.6m × 0.6m。", "新しい部屋は 0.6m × 0.6m 以上必要です。"),
+    };
+  }
+  const poly: Pt[] = [
+    { x: x1, z: z1 },
+    { x: x2, z: z1 },
+    { x: x2, z: z2 },
+    { x: x1, z: z2 },
+  ];
+  const existingIds = new Set(fp.rooms.map((r) => r.id));
+  let idx = fp.rooms.length + 1;
+  while (existingIds.has(`room-${idx}`)) idx++;
+  const newRoom: Room = {
+    id: `room-${idx}`,
+    kind: ROOM_KINDS.includes(spec.kind) ? spec.kind : "other",
+    name: spec.label?.trim() ? buildRoomLabelName(spec.kind, spec.label, idx) : defaultRoomName(spec.kind, idx),
+    ...(spec.label?.trim() ? { importLabel: spec.label.trim().slice(0, 50) } : {}),
+    polygon: poly,
+    area: r1(polygonArea(poly)),
+  };
+  const nextRoomsRaw = [...fp.rooms, newRoom];
+  if (roomsOverlapPairwise(nextRoomsRaw)) {
+    return {
+      ok: false,
+      error: "New room overlaps an existing room.",
+      errorI18n: tr(
+        "New room overlaps an existing room — draw in an open area.",
+        "新框与已有房间重叠，请在空白区域补画，或先删除误识房间。",
+        "新框與已有房間重疊，請在空白區域補畫，或先刪除誤識房間。",
+        "既存の部屋と重なっています。空きスペースに描いてください。",
+      ),
+    };
+  }
+  const normalizedRooms = splitTJunctions(nextRoomsRaw).map((r) => ({ ...r, area: r1(polygonArea(r.polygon)) }));
+  const nextFp: Floorplan = { ...fp, rooms: normalizedRooms, bounds: boundsOf(normalizedRooms) };
+  return { ok: true, floorplan: nextFp, impact: computeWallEditImpact(fp, nextFp) };
+}
+
 /** Convert an edited Floorplan into a valid ImportedFloorplan payload for PATCH /api/designs/[id]. */
 export function toManualImportedFloorplan(
-  fp: Floorplan & { wallClues?: WallClue[]; format?: ImportedFloorplan["format"] },
+  fp: Floorplan & {
+    wallClues?: WallClue[];
+    format?: ImportedFloorplan["format"];
+    recognition?: ImportedFloorplan["recognition"];
+  },
 ): ImportedFloorplan {
   const rooms = splitTJunctions(fp.rooms).map((r) => ({
     ...r,
@@ -1030,6 +1324,7 @@ export function toManualImportedFloorplan(
     format: fp.format ?? "dxf",
     wallClues,
     recognition: {
+      ...(fp.recognition ?? {}),
       engine: "manual",
       confidence: "high",
     },
@@ -1042,7 +1337,10 @@ export function toManualImportedFloorplan(
  * while preserving stable room IDs (`living`, `master`, etc.) and i18n room names so `surfaceFinishes`,
  * `tiling`, `placements`, and `cabinets` remain cleanly linked.
  */
-export function validateWallEditedPlan(input: unknown): ImportedFloorplan {
+export function validateWallEditedPlan(
+  input: unknown,
+  opts?: { checkOverlap?: boolean },
+): ImportedFloorplan {
   if (!input || typeof input !== "object" || Array.isArray(input)) {
     throw new Error("Invalid wall-edited floor plan.");
   }
@@ -1092,8 +1390,16 @@ export function validateWallEditedPlan(input: unknown): ImportedFloorplan {
           : fallback["zh-Hant"],
       ja: typeof rawName?.ja === "string" && rawName.ja.trim() ? rawName.ja.trim().slice(0, 60) : fallback.ja,
     };
-    return { id, kind, name, polygon: cleaned, area };
+    const importLabel =
+      typeof r.importLabel === "string" && r.importLabel.trim()
+        ? r.importLabel.replace(/[\x00-\x1f\x7f]/g, " ").trim().slice(0, 55)
+        : undefined;
+    return { id, kind, name, polygon: cleaned, area, ...(importLabel ? { importLabel } : {}) };
   });
+
+  if (opts?.checkOverlap && roomsOverlapPairwise(rooms)) {
+    throw new Error("Room outlines overlap. Adjust boundaries before saving.");
+  }
 
   const normalizedRooms = splitTJunctions(rooms).map((r) => ({
     ...r,

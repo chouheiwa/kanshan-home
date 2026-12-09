@@ -311,6 +311,7 @@ type SubmitOverrides = {
   floorplanId?: string | null;
   villaTemplateId?: string;
   importedFloorplan?: ImportedFloorplan;
+  floorplanSourceImageDataUrl?: string;
   name?: string;
   market?: string;
   estateId?: string | null;
@@ -332,6 +333,7 @@ export default function NewHome() {
   );
   const [importOpen, setImportOpen] = useState(false);
   const [importInitialFile, setImportInitialFile] = useState<File | null>(null);
+  const [importSourceImageDataUrl, setImportSourceImageDataUrl] = useState<string | undefined>(undefined);
   const [name, setName] = useState("");
   const [market, setMarket] = useState(initialLangCfg.market);
   const [renovationStatus, setRenovationStatus] = useState<RenovationStatus>("rough");
@@ -760,6 +762,9 @@ export default function NewHome() {
             lang,
             floorplanId: effectiveFloorplanId,
             importedFloorplan: effectiveImported,
+            ...((overrides?.floorplanSourceImageDataUrl ?? (effectiveImported ? importSourceImageDataUrl : undefined))
+              ? { floorplanSourceImageDataUrl: overrides?.floorplanSourceImageDataUrl ?? importSourceImageDataUrl }
+              : {}),
             ...(effectiveVillaId ? { villaTemplateId: effectiveVillaId } : {}),
             ...(customLevels ? { initialLevels: customLevels } : {}),
             access,
@@ -1000,10 +1005,12 @@ export default function NewHome() {
           }}
           onCreateNow={
             isSingleFloorImport
-              ? async (plan, uploadedFileName) => {
+              ? async (plan, uploadedFileName, sourceImageDataUrl) => {
                   setChoice({ kind: "import", plan });
+                  setImportSourceImageDataUrl(sourceImageDataUrl);
                   return doSubmit({
                     importedFloorplan: plan,
+                    floorplanSourceImageDataUrl: sourceImageDataUrl,
                     fileName: uploadedFileName,
                     fallbackLabel: plan.name[lang],
                     estateId: null,
@@ -1011,7 +1018,7 @@ export default function NewHome() {
                 }
               : undefined
           }
-          onSave={async (plan) => {
+          onSave={async (plan, sourceImageDataUrl) => {
             if (importTargetLevel !== null) {
               setCustomFloors((prev) =>
                 prev.map((f) =>
@@ -1024,6 +1031,7 @@ export default function NewHome() {
               return true;
             }
             setChoice({ kind: "import", plan });
+            setImportSourceImageDataUrl(sourceImageDataUrl);
             setImportInitialFile(null);
             setImportOpen(false);
             return true;

@@ -7,10 +7,12 @@ import { classifyFloorplanWall, getEffectiveWallClues, STRUCTURAL_LEGEND_COPY } 
 import {
   applyIncludeOutdoor,
   distanceToEdge,
+  evaluateFloorplanQuality,
   remapSourceCropForBounds,
   ROOM_KINDS,
   validateImportedPlan,
 } from "@/lib/home/importPlan";
+import { dragRoomEdgeCoupled, extractEditableWalls, mergeRoomsAcrossWall } from "@/lib/home/wallEdit";
 import { pointInPolygon } from "@/lib/home/layout";
 import { computeDimensionChains, computeQuantities } from "@/lib/home/plan2d/dimensions";
 import {
@@ -32,7 +34,7 @@ import {
   isRasterPlanFormat,
   type RasterPlanFormat,
 } from "@/lib/home/imageFormats";
-import { prepareRasterPlanUpload, rasterFileToTakeoff } from "@/lib/home/clientImage";
+import { prepareImageDataUrl, prepareRasterPlanUpload, rasterFileToTakeoff } from "@/lib/home/clientImage";
 import { captureRoomAtPoint, type GrayscaleRaster } from "@/lib/home/takeoff/oneclick";
 import { openPdfInBrowser, type BrowserPdfHandle, type RenderedPdfPage } from "@/lib/home/takeoff/pdfIngest";
 import {
@@ -295,8 +297,25 @@ const copy = {
   ],
   renameRoom: ["Rename room", "重命名房間", "部屋名を変更", "重命名房间"],
   engineVision: ["AI Vision", "AI 視覺識房", "AI視覚認識", "AI 视觉识房"],
-  engineCv: ["Enhanced CV", "智能圖形識別", "ローカル高精度認識", "本地增强识图"],
+  engineCv: ["Enhanced CV", "智能圖形識別", "ローカル高精度認識", "本地精准识图"],
+  engineHybrid: ["CV + AI Hybrid", "CV+AI 融合識別", "CV+AI ハイブリッド", "CV+AI 融合识别"],
   engineCad: ["CAD Vector", "CAD 矢量", "CADベクター", "CAD 矢量"],
+  reRecognize: ["Re-recognize", "重新識別", "再認識", "重新识别"],
+  switchToCv: ["Use local CV", "切換本地精準識圖", "ローカル認識に切替", "切换本地精准识图"],
+  switchInteractive: ["Click-to-capture", "原圖一鍵識房", "ワンクリック取得", "原图一键识房"],
+  mergeAdjacentLabel: ["Merge adjacent:", "合併相鄰房間：", "隣接室を統合：", "合并相邻房间："],
+  qualityAlertTitle: [
+    "Recognition needs your review — check highlighted issues against the original underlay before entering 3D:",
+    "偵測到識別異常，請對照原圖底圖核對或修正後再進入 3D：",
+    "認識結果に確認が必要な項目があります。元図面と照合・修正してから 3D へ進んでください：",
+    "检测到以下识别异常，请对照原图底图核对或修正后再进入 3D：",
+  ],
+  confirmAfterAlert: [
+    "I reviewed the warnings and verified room outlines against the original drawing.",
+    "我已核對上述異常並對照原圖確認房間輪廓。",
+    "警告内容を確認し、元図面と照合しました。",
+    "我已核对上述异常并对照原图确认房间轮廓。",
+  ],
   detectedAreaBadge: ["Drawing ~%s m²", "圖面標註約 %s㎡", "図面表記 約%s㎡", "图面标注约 %s㎡"],
   outdoorFilteredBanner: [
     "Auto-filtered outdoor zone: %s — keeping indoor spaces only",
@@ -1008,12 +1027,12 @@ export function FloorplanImport({
 }: {
   lang: Lang;
   onClose: () => void;
-  onSave: (plan: ImportedFloorplan) => Promise<boolean>;
+  onSave: (plan: ImportedFloorplan, sourceImageDataUrl?: string) => Promise<boolean>;
   /** Optional 1-step handler (used on /homes/new single-floor upload) to create home & jump straight to 3D Studio. */
-  onCreateNow?: (plan: ImportedFloorplan, fileName: string) => Promise<boolean>;
+  onCreateNow?: (plan: ImportedFloorplan, fileName: string, sourceImageDataUrl?: string) => Promise<boolean>;
   /** Optional pre-recognize guard (returns false if caller intercepted with contextual AuthModal). */
   onBeforeRecognize?: () => boolean;
-  /** "onboarding" simplifies /homes/new review (hides premature DXF/PDF export & drops mandatory checkbox). */
+  /** "onboarding" simplifies /homes/new review (hides premature DXF/PDF export & drops mandatory checkbox when confidence is high). */
   mode?: "onboarding" | "studio";
   units?: Units;
   initialFile?: File | null;
@@ -1033,6 +1052,7 @@ export function FloorplanImport({
   const [widthInput, setWidthInput] = useState("");
   const [autoWidthUsedM, setAutoWidthUsedM] = useState<number | null>(null);
   const [sourceImage, setSourceImage] = useState("");
+  const [underlayDataUrl, setUnderlayDataUrl] = useState("");
   const [dragOver, setDragOver] = useState(false);
   useEffect(() => () => { if (sourceImage && sourceImage.startsWith("blob:")) URL.revokeObjectURL(sourceImage); }, [sourceImage]);
   useEffect(() => () => { if (selectedPreviewUrl && selectedPreviewUrl.startsWith("blob:")) URL.revokeObjectURL(selectedPreviewUrl); }, [selectedPreviewUrl]);
@@ -1100,6 +1120,7 @@ export function FloorplanImport({
   function resetAll() {
     setPlan(null);
     setSourceImage("");
+    setUnderlayDataUrl("");
     setSelectedPreviewUrl("");
     setImageDims(null);
     setAutoWidthUsedM(null);
@@ -1239,11 +1260,10 @@ export function FloorplanImport({
     }
   }
 
-  async function recognize(form: HTMLFormElement) {
-    const data = new FormData(form);
-    const formFile = data.get("plan");
-    const file = selectedFile ?? (formFile instanceof File && formFile.size ? formFile : null);
-    if (!file || !file.size) return;
+  async function runRecognitionRequest(
+    file: File,
+    opts?: { rawWidth?: string; rawArea?: string; forceRefresh?: boolean; engine?: "auto" | "cv" },
+  ) {
     const detected = detectFloorplanFormat(file);
     if (!detected) {
       setError(t("unsupportedFile"));
@@ -1264,6 +1284,7 @@ export function FloorplanImport({
       let uploadFormat: string = detected;
       let preparedW = 0;
       let preparedH = 0;
+      let persistedUnderlay = "";
       if (isRasterPlanFormat(detected)) {
         const prepared = await prepareRasterPlanUpload(file);
         uploadBlob = prepared.blob;
@@ -1271,11 +1292,16 @@ export function FloorplanImport({
         preparedPreviewUrl = prepared.previewUrl;
         preparedW = prepared.width;
         preparedH = prepared.height;
+        persistedUnderlay = await prepareImageDataUrl(file, {
+          maxDim: 1280,
+          maxBytes: 340 * 1024,
+          preferMime: "image/jpeg",
+        }).catch(() => "");
       }
       const query = new URLSearchParams({ format: uploadFormat });
-      const rawWidth = String(data.get("width") ?? widthInput ?? "").trim();
-      const rawArea = String(data.get("area") ?? areaInput ?? "").trim();
-      // 优先使用显式宽度（米/英尺）；其次使用更符合业主直觉的房屋大致面积（㎡/sq ft）；均留空时按图幅纵横比智能估算
+      const rawWidth = String(opts?.rawWidth ?? widthInput ?? "").trim();
+      const rawArea = String(opts?.rawArea ?? areaInput ?? "").trim();
+      // 优先使用显式宽度（米/英尺）；其次使用房屋大致面积；均留空时仅传非权威估算宽度 estimatedWidth，避免覆盖图面印刷面积校准！
       if (rawWidth) {
         const num = Number(rawWidth);
         query.set("width", units === "imperial" ? String(Math.round(metresFromBig(num, "imperial") * 1000) / 1000) : rawWidth);
@@ -1290,11 +1316,14 @@ export function FloorplanImport({
       } else if (isRasterPlanFormat(detected)) {
         const aspect = preparedW > 0 && preparedH > 0 ? preparedW / preparedH : 1.35;
         const estimatedM = Math.min(18, Math.max(8, Math.round(aspect * 8.5 * 2) / 2));
-        query.set("width", String(estimatedM));
+        query.set("estimatedWidth", String(estimatedM));
+        query.set("autoScale", "1");
         setAutoWidthUsedM(estimatedM);
       } else {
         setAutoWidthUsedM(null);
       }
+      if (opts?.forceRefresh) query.set("forceRefresh", "1");
+      if (opts?.engine === "cv") query.set("engine", "cv");
       const res = await fetch(`/api/floorplan/import?${query}`, { method: "POST", headers: { "Content-Type": "application/octet-stream" }, body: uploadBlob });
       const body = await res.json().catch(() => ({}));
       if (
@@ -1303,7 +1332,7 @@ export function FloorplanImport({
           intent: "create_home",
           nextPath: "/homes/new?resume=1&upload=1",
           onAuthed: () => {
-            void recognize(form);
+            void runRecognitionRequest(file, opts);
           },
         })
       ) {
@@ -1311,24 +1340,54 @@ export function FloorplanImport({
         return;
       }
       if (!res.ok) throw new Error(body.error);
-      setPlan(body);
+      const imported = body as ImportedFloorplan;
+      const needsReviewConfirm = Boolean(
+        imported.recognition &&
+          (imported.recognition.confidence !== "high" || (imported.recognition.issues?.length ?? 0) > 0),
+      );
+      setPlan(imported);
       setIncludeOutdoor(false);
       setSavedOutdoor(
-        body.recognition?.excludedOutdoor?.length
+        imported.recognition?.excludedOutdoor?.length
           ? {
-              zones: body.recognition.excludedOutdoor,
-              doors: body.recognition.excludedOutdoorDoors ?? [],
+              zones: imported.recognition.excludedOutdoor,
+              doors: imported.recognition.excludedOutdoorDoors ?? [],
             }
           : null,
       );
       setSourceImage(isRasterPlanFormat(detected) ? preparedPreviewUrl : "");
-      setConfirmed(Boolean(onCreateNow));
+      setUnderlayDataUrl(isRasterPlanFormat(detected) ? persistedUnderlay : "");
+      if (needsReviewConfirm) {
+        setShowOverlay(true);
+        setOverlayOpacity((prev) => Math.max(prev, 0.5));
+      }
+      setConfirmed(Boolean(onCreateNow) && !needsReviewConfirm);
     } catch (e) {
       if (preparedPreviewUrl) URL.revokeObjectURL(preparedPreviewUrl);
       setError((e as Error).message);
     } finally {
       setBusy(false);
     }
+  }
+
+  async function recognize(form: HTMLFormElement) {
+    const data = new FormData(form);
+    const formFile = data.get("plan");
+    const file = selectedFile ?? (formFile instanceof File && formFile.size ? formFile : null);
+    if (!file || !file.size) return;
+    await runRecognitionRequest(file, {
+      rawWidth: String(data.get("width") ?? widthInput ?? ""),
+      rawArea: String(data.get("area") ?? areaInput ?? ""),
+    });
+  }
+
+  async function reRecognizeCurrent(opts: { forceRefresh?: boolean; engine?: "auto" | "cv" }) {
+    if (!selectedFile || busy) return;
+    await runRecognitionRequest(selectedFile, {
+      rawWidth: widthInput,
+      rawArea: areaInput,
+      ...opts,
+    });
   }
 
   function handleTakeoffClick(event: MouseEvent<SVGSVGElement>) {
@@ -1410,7 +1469,11 @@ export function FloorplanImport({
     try {
       const cal = calibration ?? calibrateFromPageWidth(activeSheet.width, 10, { pageNumber: activeSheet.pageNumber, dpi: activeSheet.dpi });
       const widthM = Math.max(1, Math.min(60, Math.round(activeSheet.width * cal.metresPerPixel * 100) / 100));
-      const query = new URLSearchParams({ format: activeSheet.uploadFormat, width: String(widthM) });
+      const query = new URLSearchParams(
+        calibration
+          ? { format: activeSheet.uploadFormat, width: String(widthM) }
+          : { format: activeSheet.uploadFormat, estimatedWidth: String(widthM), autoScale: "1" },
+      );
       const res = await fetch(`/api/floorplan/import?${query}`, {
         method: "POST",
         headers: { "Content-Type": "application/octet-stream" },
@@ -1446,7 +1509,12 @@ export function FloorplanImport({
           : null,
       );
       setSourceImage(activeSheet.dataUrl);
-      setConfirmed(Boolean(onCreateNow));
+      setUnderlayDataUrl(activeSheet.dataUrl);
+      const needsReviewConfirm = Boolean(
+        normalized.recognition &&
+          (normalized.recognition.confidence !== "high" || (normalized.recognition.issues?.length ?? 0) > 0),
+      );
+      setConfirmed(Boolean(onCreateNow) && !needsReviewConfirm);
     } catch (e) {
       setError((e as Error).message);
     } finally {
@@ -1477,6 +1545,7 @@ export function FloorplanImport({
       setIncludeOutdoor(false);
       setSavedOutdoor(null);
       setSourceImage(activeSheet.dataUrl);
+      setUnderlayDataUrl(activeSheet.dataUrl);
       setConfirmed(false);
       setError("");
     } catch (e) {
@@ -1574,13 +1643,29 @@ export function FloorplanImport({
         recognition: plan.recognition,
       });
       const nextCrop = remapSourceCropForBounds(plan.bounds, plan.recognition?.sourceCrop, prelim.bounds);
-      const validated =
-        prelim.recognition && nextCrop
-          ? { ...prelim, recognition: { ...prelim.recognition, sourceCrop: nextCrop } }
-          : prelim;
+      const gapTol = prelim.recognition?.engine === "cv_enhanced" || prelim.recognition?.engine === "cv_vlm_hybrid" ? 0.45 : 0.14;
+      const quality = evaluateFloorplanQuality(prelim.rooms, prelim.bounds, {
+        adjacencyGapTolM: gapTol,
+        minSharedEdgeM: 0.3,
+      });
+      const validated: ImportedFloorplan = prelim.recognition
+        ? {
+            ...prelim,
+            recognition: {
+              ...prelim.recognition,
+              confidence: quality.confidence,
+              connectedComponents: quality.connectedComponents,
+              isolatedRoomIds: quality.isolatedRoomIds.length ? quality.isolatedRoomIds : undefined,
+              bboxFillRatio: quality.bboxFillRatio,
+              issues: quality.issues.length ? quality.issues : undefined,
+              ...(nextCrop ? { sourceCrop: nextCrop } : {}),
+            },
+          }
+        : prelim;
+      const stillHasIssues = quality.confidence !== "high" || quality.issues.length > 0;
       setPlan(validated);
       setError("");
-      setConfirmed(Boolean(onCreateNow));
+      setConfirmed(Boolean(onCreateNow) && !stillHasIssues);
       return true;
     } catch (e) {
       const msg = e instanceof Error ? e.message : String(e);
@@ -1593,10 +1678,14 @@ export function FloorplanImport({
     if (!plan || !savedOutdoor?.zones.length) return;
     try {
       const updated = applyIncludeOutdoor(plan, next, savedOutdoor);
+      const hasAlerts = Boolean(
+        updated.recognition &&
+          (updated.recognition.confidence !== "high" || (updated.recognition.issues?.length ?? 0) > 0),
+      );
       setPlan(updated);
       setIncludeOutdoor(next);
       setError("");
-      setConfirmed(Boolean(onCreateNow));
+      setConfirmed(Boolean(onCreateNow) && !hasAlerts);
     } catch (e) {
       const msg = e instanceof Error ? e.message : String(e);
       setError(/overlap/i.test(msg) ? t("overlapHint") : msg);
@@ -1687,19 +1776,18 @@ export function FloorplanImport({
       return;
     }
     if (dragEdgeMode && edgeDrag) {
-      const { roomId, axis, origVal, curVal } = edgeDrag;
+      const { roomId, axis, origVal, curVal, edgeMin, edgeMax } = edgeDrag;
       setEdgeDrag(null);
       if (Math.abs(curVal - origVal) < 0.03) return;
-      const nextRooms = plan.rooms.map((r) => {
-        if (r.id !== roomId) return { kind: r.kind, label: r.importLabel, polygon: r.polygon };
-        const moved = r.polygon.map((p) => {
-          if (axis === "x" && Math.abs(p.x - origVal) < 0.06) return { x: curVal, z: p.z };
-          if (axis === "z" && Math.abs(p.z - origVal) < 0.06) return { x: p.x, z: curVal };
-          return p;
-        });
-        return { kind: r.kind, label: r.importLabel, polygon: moved };
-      });
-      commitEditedPlan(nextRooms);
+      const coupled = dragRoomEdgeCoupled(plan, roomId, axis, origVal, curVal, edgeMin, edgeMax);
+      if (!coupled.ok || !coupled.floorplan) {
+        setError(coupled.errorI18n?.[lang] ?? coupled.error ?? t("overlapHint"));
+        return;
+      }
+      commitEditedPlan(
+        coupled.floorplan.rooms.map((r) => ({ kind: r.kind, label: r.importLabel, polygon: r.polygon })),
+        coupled.floorplan.doors.map((d) => ({ x: d.x, z: d.z })),
+      );
     }
   }
 
@@ -1711,44 +1799,111 @@ export function FloorplanImport({
     commitEditedPlan(remaining);
   }
 
+  const mergeableAdjacentPairs = useMemo(() => {
+    if (!plan || plan.rooms.length < 2) return [];
+    const seen = new Set<string>();
+    const out: Array<{ wallId: string; label: string }> = [];
+    for (const w of extractEditableWalls(plan)) {
+      if (w.roomIds.length !== 2) continue;
+      const key = [...w.roomIds].sort().join("|");
+      if (seen.has(key)) continue;
+      seen.add(key);
+      const rA = plan.rooms.find((r) => r.id === w.roomIds[0]);
+      const rB = plan.rooms.find((r) => r.id === w.roomIds[1]);
+      if (!rA || !rB) continue;
+      out.push({ wallId: w.id, label: `${rA.name[lang]} + ${rB.name[lang]}` });
+      if (out.length >= 6) break;
+    }
+    return out;
+  }, [plan, lang]);
+
+  function mergeAdjacentRooms(wallId: string) {
+    if (!plan || busy) return;
+    const merged = mergeRoomsAcrossWall(plan, wallId, { correctionMode: true });
+    if (!merged.ok || !merged.floorplan) {
+      setError(merged.errorI18n?.[lang] ?? merged.error ?? t("overlapHint"));
+      return;
+    }
+    commitEditedPlan(
+      merged.floorplan.rooms.map((r) => ({ kind: r.kind, label: r.importLabel, polygon: r.polygon })),
+      merged.floorplan.doors.map((d) => ({ x: d.x, z: d.z })),
+    );
+  }
+
   function renameRoom(roomId: string, nextLabel: string) {
     if (!plan) return;
     const cleaned = nextLabel.slice(0, 50);
+    const nextRooms = plan.rooms.map((r) =>
+      r.id === roomId
+        ? {
+            ...r,
+            importLabel: cleaned.trim() || undefined,
+            name: cleaned.trim()
+              ? { en: cleaned, "zh-Hans": cleaned, "zh-Hant": cleaned, ja: cleaned }
+              : r.name,
+          }
+        : r,
+    );
+    const quality = plan.recognition
+      ? evaluateFloorplanQuality(nextRooms, plan.bounds, {
+          adjacencyGapTolM:
+            plan.recognition.engine === "cv_enhanced" || plan.recognition.engine === "cv_vlm_hybrid" ? 0.45 : 0.14,
+          minSharedEdgeM: 0.3,
+          orphanWallCluesCount: plan.recognition.orphanWallCluesCount,
+        })
+      : null;
     setPlan({
       ...plan,
-      rooms: plan.rooms.map((r) =>
-        r.id === roomId
-          ? {
-              ...r,
-              importLabel: cleaned.trim() || undefined,
-              name: cleaned.trim()
-                ? { en: cleaned, "zh-Hans": cleaned, "zh-Hant": cleaned, ja: cleaned }
-                : r.name,
-            }
-          : r,
-      ),
+      rooms: nextRooms,
+      ...(plan.recognition && quality
+        ? {
+            recognition: {
+              ...plan.recognition,
+              confidence: quality.confidence,
+              issues: quality.issues.length ? quality.issues : undefined,
+            },
+          }
+        : {}),
     });
   }
 
   function changeRoomKind(roomId: string, kind: Room["kind"]) {
     if (!plan) return;
+    const nextRooms = plan.rooms.map((r, idx) => {
+      if (r.id !== roomId) return r;
+      if (r.importLabel) return { ...r, kind };
+      const base = copy[kind];
+      return {
+        ...r,
+        kind,
+        name: {
+          en: `${base[0]} ${idx + 1}`,
+          "zh-Hant": `${base[1]} ${idx + 1}`,
+          ja: `${base[2]} ${idx + 1}`,
+          "zh-Hans": `${base[3]} ${idx + 1}`,
+        },
+      };
+    });
+    const quality = plan.recognition
+      ? evaluateFloorplanQuality(nextRooms, plan.bounds, {
+          adjacencyGapTolM:
+            plan.recognition.engine === "cv_enhanced" || plan.recognition.engine === "cv_vlm_hybrid" ? 0.45 : 0.14,
+          minSharedEdgeM: 0.3,
+          orphanWallCluesCount: plan.recognition.orphanWallCluesCount,
+        })
+      : null;
     setPlan({
       ...plan,
-      rooms: plan.rooms.map((r, idx) => {
-        if (r.id !== roomId) return r;
-        if (r.importLabel) return { ...r, kind };
-        const base = copy[kind];
-        return {
-          ...r,
-          kind,
-          name: {
-            en: `${base[0]} ${idx + 1}`,
-            "zh-Hant": `${base[1]} ${idx + 1}`,
-            ja: `${base[2]} ${idx + 1}`,
-            "zh-Hans": `${base[3]} ${idx + 1}`,
-          },
-        };
-      }),
+      rooms: nextRooms,
+      ...(plan.recognition && quality
+        ? {
+            recognition: {
+              ...plan.recognition,
+              confidence: quality.confidence,
+              issues: quality.issues.length ? quality.issues : undefined,
+            },
+          }
+        : {}),
     });
   }
 
@@ -2242,9 +2397,11 @@ export function FloorplanImport({
                       {t(
                         plan.recognition.engine === "vision_ai"
                           ? "engineVision"
-                          : plan.recognition.engine === "cad"
-                            ? "engineCad"
-                            : "engineCv",
+                          : plan.recognition.engine === "cv_vlm_hybrid"
+                            ? "engineHybrid"
+                            : plan.recognition.engine === "cad"
+                              ? "engineCad"
+                              : "engineCv",
                       )}
                     </span>
                   )}
@@ -2267,6 +2424,40 @@ export function FloorplanImport({
                     filenameBase="kanshan-imported-plan"
                   />
                 )}
+                {isRaster && selectedFile && (
+                  <>
+                    <button
+                      type="button"
+                      className="pi-mini-btn"
+                      data-testid="plan-re-recognize-btn"
+                      disabled={busy}
+                      onClick={() => void reRecognizeCurrent({ forceRefresh: true, engine: "auto" })}
+                    >
+                      {t("reRecognize")}
+                    </button>
+                    <button
+                      type="button"
+                      className="pi-mini-btn"
+                      data-testid="plan-switch-cv-btn"
+                      disabled={busy}
+                      onClick={() => void reRecognizeCurrent({ forceRefresh: true, engine: "cv" })}
+                    >
+                      {t("switchToCv")}
+                    </button>
+                    <button
+                      type="button"
+                      className="pi-mini-btn accent"
+                      data-testid="plan-switch-interactive-btn"
+                      disabled={busy}
+                      onClick={() => {
+                        setPlan(null);
+                        void openRasterInteractive();
+                      }}
+                    >
+                      {t("switchInteractive")}
+                    </button>
+                  </>
+                )}
                 <button type="button" className="pi-mini-btn" disabled={busy} onClick={clearSelection}>{t("retry")}</button>
               </div>
             </div>
@@ -2284,9 +2475,27 @@ export function FloorplanImport({
               </div>
             )}
 
-            {plan.recognition?.confidence === "low" && (
-              <div className="pi-low-conf-banner" role="status" data-testid="plan-low-confidence-tip">
-                <span>{t("lowConfidenceTip")}</span>
+            {(plan.recognition?.confidence === "low" ||
+              plan.recognition?.confidence === "medium" ||
+              (plan.recognition?.issues?.length ?? 0) > 0) && (
+              <div
+                className={`pi-low-conf-banner${plan.recognition?.confidence === "low" ? " is-severe" : ""}`}
+                role="alert"
+                data-testid="plan-low-confidence-tip"
+              >
+                <strong>
+                  {plan.recognition?.issues?.length ? t("qualityAlertTitle") : t("lowConfidenceTip")}
+                </strong>
+                {plan.recognition?.issues && plan.recognition.issues.length > 0 && (
+                  <ul className="pi-quality-issue-list" data-testid="plan-quality-issues">
+                    {plan.recognition.issues.map((issue, idx) => (
+                      <li key={`${issue.code}-${idx}`} data-issue-code={issue.code} data-severity={issue.severity}>
+                        {issue.severity === "error" ? "⛔ " : "⚠️ "}
+                        {issue.message[lang]}
+                      </li>
+                    ))}
+                  </ul>
+                )}
               </div>
             )}
 
@@ -2541,6 +2750,26 @@ export function FloorplanImport({
               <p>{t("structural")}</p>
             </div>
 
+            {mergeableAdjacentPairs.length > 0 && !edit2dMode && (
+              <div className="pi-merge-bar" data-testid="plan-merge-adjacent-bar">
+                <span className="pi-merge-label">{t("mergeAdjacentLabel")}</span>
+                <div className="pi-merge-chips">
+                  {mergeableAdjacentPairs.map((pair) => (
+                    <button
+                      key={pair.wallId}
+                      type="button"
+                      className="pi-mini-btn"
+                      data-testid={`plan-merge-btn-${pair.wallId}`}
+                      disabled={busy}
+                      onClick={() => mergeAdjacentRooms(pair.wallId)}
+                    >
+                      {pair.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+
             <div className="plan-room-list pi-room-grid">
               {plan.rooms.map((room) => (
                 <div key={room.id} className="pi-room-card">
@@ -2587,15 +2816,22 @@ export function FloorplanImport({
             {error && <p className="pi-error-banner error" role="alert">{error}</p>}
           </div>
 
+          {(() => {
+            const hasQualityAlerts = Boolean(
+              plan.recognition &&
+                (plan.recognition.confidence !== "high" || (plan.recognition.issues?.length ?? 0) > 0),
+            );
+            const mustConfirm = !isOnboarding || hasQualityAlerts;
+            return (
           <footer className="pi-footer pi-review-footer">
-            {isOnboarding ? (
+            {isOnboarding && !hasQualityAlerts ? (
               <p className="pi-onboarding-hint" data-testid="plan-import-onboarding-hint">
                 {t("onboardingReviewHint")}
               </p>
             ) : (
-              <label className={`pi-confirm-check${confirmed ? " checked" : ""}`}>
+              <label className={`pi-confirm-check${confirmed ? " checked" : ""}`} data-testid="plan-confirm-check">
                 <input type="checkbox" checked={confirmed} onChange={(e) => setConfirmed(e.target.checked)} />
-                <span>{t("confirm")}</span>
+                <span>{hasQualityAlerts ? t("confirmAfterAlert") : t("confirm")}</span>
               </label>
             )}
             <div className="pi-footer-actions">
@@ -2605,11 +2841,11 @@ export function FloorplanImport({
                     type="button"
                     className="pi-btn-secondary"
                     data-testid="plan-import-use-draft"
-                    disabled={(!isOnboarding && !confirmed) || busy}
+                    disabled={(mustConfirm && !confirmed) || busy}
                     onClick={async () => {
                       setBusy(true);
                       setError("");
-                      if (!(await onSave(plan))) setError(t("failed"));
+                      if (!(await onSave(plan, underlayDataUrl || undefined))) setError(t("failed"));
                       setBusy(false);
                     }}
                   >
@@ -2619,11 +2855,11 @@ export function FloorplanImport({
                     type="button"
                     className="pi-btn-primary"
                     data-testid="plan-import-create-now"
-                    disabled={(!isOnboarding && !confirmed) || busy}
+                    disabled={(mustConfirm && !confirmed) || busy}
                     onClick={async () => {
                       setBusy(true);
                       setError("");
-                      if (!(await onCreateNow(plan, fileName))) setError(t("failed"));
+                      if (!(await onCreateNow(plan, fileName, underlayDataUrl || undefined))) setError(t("failed"));
                       setBusy(false);
                     }}
                   >
@@ -2639,7 +2875,7 @@ export function FloorplanImport({
                   onClick={async () => {
                     setBusy(true);
                     setError("");
-                    if (!await onSave(plan)) setError(t("failed"));
+                    if (!await onSave(plan, underlayDataUrl || undefined)) setError(t("failed"));
                     setBusy(false);
                   }}
                 >
@@ -2649,6 +2885,8 @@ export function FloorplanImport({
               )}
             </div>
           </footer>
+            );
+          })()}
         </div>
       ) : null}
     </Modal>

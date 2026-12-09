@@ -24,7 +24,14 @@ import { roomInterior } from "@/lib/home/geometry"; // Stage 9
 import { autoPlace, pointInPolygon, resolveMovedPlacement, validate } from "@/lib/home/layout"; // Stage 9
 import { applyConversationPlan } from "@/lib/home/conversation";
 import { listJobs } from "@/lib/home/aiRender/store"; // Stage 10
-import { object, validateImportedPlan } from "@/lib/home/importPlan";
+import {
+  evaluateFloorplanQuality,
+  isUploadedImportedFloorplan,
+  object,
+  remapSourceCropForBounds,
+  validateImportedPlan,
+} from "@/lib/home/importPlan";
+import { saveFloorplanSourceImage } from "@/lib/home/floorplanImageFs";
 import { LANGS, ORDER_STAGES, type Lang, type OrderStage, type Placement } from "@/lib/home/types";
 import { validDate } from "@/lib/home/timeline";
 import { isUnits } from "@/lib/home/units";
@@ -69,19 +76,27 @@ export async function PATCH(req: Request, ctx: { params: Promise<{ id: string }>
   if (denied) return denied;
   let body: Record<string, unknown>;
   try {
-    body = object(JSON.parse((await readBody(req, 512 * 1024)).toString("utf8")));
+    body = object(JSON.parse((await readBody(req, 1536 * 1024)).toString("utf8")));
   } catch (error) {
     return error instanceof BodyTooLarge
       ? Response.json({ error: "Design payload is too large." }, { status: 413 })
       : Response.json({ error: "Invalid design data." }, { status: 400 });
   }
   const { market, lang, floorplanId, access } = body;
+  const needPreLoad =
+    body.fengshuiRemedy !== undefined ||
+    (body.importedFloorplan !== undefined && typeof body.floorplanSourceImageDataUrl === "string");
+  const preLoadedDesign = needPreLoad ? await loadDesign(id) : null;
   const homeForFs =
-    body.fengshuiRemedy !== undefined
-      ? await (async () => {
-          const cur = await loadDesign(id);
-          return cur?.homeId ? await loadHome(cur.homeId) : null;
-        })()
+    body.fengshuiRemedy !== undefined && preLoadedDesign?.homeId
+      ? await loadHome(preLoadedDesign.homeId)
+      : null;
+  const savedUnderlayAsset =
+    body.importedFloorplan !== undefined &&
+    typeof body.floorplanSourceImageDataUrl === "string" &&
+    body.floorplanSourceImageDataUrl.startsWith("data:image/") &&
+    preLoadedDesign?.homeId
+      ? await saveFloorplanSourceImage(preLoadedDesign.homeId, body.floorplanSourceImageDataUrl).catch(() => null)
       : null;
   const cabinetRemeasureWarnings: { cabinetId: string; name: string; reason: string }[] = [];
   try {
@@ -91,12 +106,24 @@ export async function PATCH(req: Request, ctx: { params: Promise<{ id: string }>
       if (body.importedFloorplan !== undefined) {
         if ((d.floorplanRevision ?? 0) !== body.expectedFloorplanRevision) throw new Error("The floor plan changed. Reopen the upload before replacing it.");
         if ((d.placements.length || d.utilityPoints?.length) && body.replacePlan !== true) throw new Error("Confirm replacing the plan and clearing its furniture and service points.");
-        applyConversationPlan(d, validateImportedPlan(body.importedFloorplan));
+        const validatedImport = validateImportedPlan(body.importedFloorplan);
+        validatedImport.recognition = {
+          ...(validatedImport.recognition ?? { engine: "manual", confidence: "high" }),
+          fromUpload: true,
+          ...(savedUnderlayAsset ? { sourceImageAsset: savedUnderlayAsset } : {}),
+        };
+        applyConversationPlan(d, validatedImport);
       } else if (body.wallEditFloorplan !== undefined) {
         // Item #168 + Item #197: Free wall drag / resize / room merge-split with server-side Load-Bearing Safety Guard!
+        // Recognition Correction Mode (`floorplanCorrectionMode: true`) is strictly restricted to user-uploaded
+        // imported floorplans (`isUploadedImportedFloorplan(prevImported)`) so built-in preset homes can NEVER
+        // bypass load-bearing locks even after an earlier legal partition edit.
         const prevFp = d.awaitingFloorplan ? null : designFloorplan(d);
-        const validated = validateWallEditedPlan(body.wallEditFloorplan);
-        if (prevFp) {
+        const prevImported = d.importedFloorplan;
+        const wasUploadedPlan = isUploadedImportedFloorplan(prevImported);
+        const isRecognitionCorrection = body.floorplanCorrectionMode === true && wasUploadedPlan;
+        const validated = validateWallEditedPlan(body.wallEditFloorplan, { checkOverlap: isRecognitionCorrection });
+        if (prevFp && !isRecognitionCorrection) {
           const violation = detectStructuralViolationInFloorplanEdit(prevFp, validated, {
             shelterRoomId: d.electric?.shelterRoomId,
             market: d.market,
@@ -107,6 +134,28 @@ export async function PATCH(req: Request, ctx: { params: Promise<{ id: string }>
             );
           }
         }
+        // Preserve persisted source underlay asset & keep sourceCrop locked to updated world bounds
+        const prevRec = prevImported?.recognition;
+        const nextCrop =
+          prevFp && prevRec?.sourceCrop
+            ? remapSourceCropForBounds(prevFp.bounds, prevRec.sourceCrop, validated.bounds)
+            : prevRec?.sourceCrop;
+        const quality = evaluateFloorplanQuality(validated.rooms, validated.bounds, {
+          adjacencyGapTolM: 0.14,
+          minSharedEdgeM: 0.3,
+        });
+        validated.recognition = {
+          ...(prevRec ? { ...prevRec } : {}),
+          engine: "manual",
+          confidence: quality.confidence,
+          connectedComponents: quality.connectedComponents,
+          ...(quality.isolatedRoomIds.length > 0 ? { isolatedRoomIds: quality.isolatedRoomIds } : { isolatedRoomIds: undefined }),
+          bboxFillRatio: quality.bboxFillRatio,
+          ...(quality.issues.length > 0 ? { issues: quality.issues } : { issues: undefined }),
+          ...(nextCrop ? { sourceCrop: nextCrop } : {}),
+          ...(prevRec?.sourceImageAsset ? { sourceImageAsset: prevRec.sourceImageAsset } : {}),
+          ...(wasUploadedPlan ? { fromUpload: true } : { fromUpload: undefined }),
+        };
         d.importedFloorplan = validated;
         d.floorplanId = validated.id;
         d.floorplanRevision = (d.floorplanRevision ?? 0) + 1;
